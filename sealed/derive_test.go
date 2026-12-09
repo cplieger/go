@@ -86,11 +86,11 @@ func TestKeyID(t *testing.T) {
 	})
 }
 
-// TestSubkey checks Subkey against the RFC 5869 §2 transcription under
+// TestDerive checks Derive's key against the RFC 5869 §2 transcription under
 // docs/format.md's info "sealed/subkey" NUL label: one key per label,
 // derived from the current key, the same at every call. TestVectors holds
 // it to an independent implementation.
-func TestSubkey(t *testing.T) {
+func TestDerive(t *testing.T) {
 	r := ringSealer(t, k2, k1)
 	seen := map[[32]byte]Label{}
 	for _, tc := range []struct {
@@ -107,16 +107,16 @@ func TestSubkey(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := derivedBytes(r, label)
 			if err != nil {
-				t.Fatalf("Subkey: %v", err)
+				t.Fatalf("derived key: %v", err)
 			}
 			if want := refHKDF(k2[:], nil, "sealed/subkey\x00"+string(label), keyLen); !bytes.Equal(got[:], want) {
-				t.Errorf("Subkey = %x, want the current key's %x", got, want)
+				t.Errorf("derived key = %x, want the current key's %x", got, want)
 			}
 			if again, err := derivedBytes(r, label); err != nil || again != got {
-				t.Errorf("second Subkey = %x, %v; want %x", again, err, got)
+				t.Errorf("second derived key = %x, %v; want %x", again, err, got)
 			}
 			if other, ok := seen[got]; ok {
-				t.Errorf("same Subkey as label %q", other)
+				t.Errorf("same derived key as label %q", other)
 			}
 			seen[got] = label
 		})

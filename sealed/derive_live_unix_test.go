@@ -19,7 +19,8 @@ const (
 // before the key exists it answers ErrNoKey, it seals once Create installs a
 // key, with the key RFC 5869 derives for its label and no ttl bound; a
 // rotation leaves it the new key alone, so a value it sealed before no
-// longer opens; and it answers ErrNoKey once the key file closes.
+// longer opens; and once the key file closes it answers ErrNoKey and holds
+// no derived key.
 func TestDeriveFollowsTheKeyFile(t *testing.T) {
 	f := openKeyFile(t, filepath.Join(privateDir(t), "sealing.key"), WithLongestTTL(time.Second))
 	d := f.Sealer().Derive(liveLabel)
@@ -55,6 +56,9 @@ func TestDeriveFollowsTheKeyFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkNoKey(t, d)
+	if d.src.derived.Load() != nil {
+		t.Error("the derived key is still held after the key file closed and a call ran")
+	}
 }
 
 // TestDeriveOfKeylessAndFixedParents checks that Derive never panics on a
@@ -91,12 +95,14 @@ func TestDeriveOfKeylessAndFixedParents(t *testing.T) {
 
 // TestDeriveConcurrentWithCreateAndClose seals and opens on a derived Sealer
 // while its key file creates its key and then closes, under the race
-// detector: every call answers a value, ErrNoKey, or, for an Open that
-// straddles the change, ErrInvalid, and never anything else.
+// detector: every call answers a value or ErrNoKey, and at least one Seal
+// and Open round trip succeeds under the key before the close.
 func TestDeriveConcurrentWithCreateAndClose(t *testing.T) {
 	f := openKeyFile(t, filepath.Join(privateDir(t), "sealing.key"))
 	d := f.Sealer().Derive(liveLabel)
 	stop := make(chan struct{})
+	worked := make(chan struct{})
+	var once sync.Once
 	var wg sync.WaitGroup
 	for range 4 {
 		wg.Go(func() {
@@ -113,8 +119,12 @@ func TestDeriveConcurrentWithCreateAndClose(t *testing.T) {
 					}
 					continue
 				}
-				if _, _, err := d.Open(livePurpose, v); err != nil && !errors.Is(err, ErrNoKey) && !errors.Is(err, ErrInvalid) {
-					t.Errorf("Open = %v, want nil, ErrNoKey or ErrInvalid", err)
+				p, _, err := d.Open(livePurpose, v)
+				switch {
+				case err == nil && string(p) == "p":
+					once.Do(func() { close(worked) })
+				case !errors.Is(err, ErrNoKey):
+					t.Errorf("Open = %q, %v; want p or ErrNoKey", p, err)
 				}
 			}
 		})
@@ -122,7 +132,11 @@ func TestDeriveConcurrentWithCreateAndClose(t *testing.T) {
 	if err := f.Create(t.Context()); err != nil {
 		t.Error(err)
 	}
-	time.Sleep(20 * time.Millisecond) // real work under the key before the close
+	select {
+	case <-worked:
+	case <-time.After(10 * time.Second):
+		t.Error("no Seal and Open round trip succeeded under the key")
+	}
 	if err := f.Close(); err != nil {
 		t.Error(err)
 	}

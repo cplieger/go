@@ -130,10 +130,10 @@ func (e *RetireRefusalError) Code() string {
 // docs/rotation.md's "Retiring the previous key" holds, its wait the larger
 // of the recorded bound and the KeyFile's WithLongestTTL, then retires the
 // key in place, and copies the key file. A Sealer Derive made needs no
-// rebuild, since it holds only the current key. A
-// call after a stop finishes a retire write the KeyFile could not install,
-// checking no condition again, and ends once the copy is checked to hold
-// the current key alone. Calls on one KeyFile run one at a time.
+// rebuild, since it holds only the current key. A call after a stop
+// finishes a retire write the KeyFile could not install, checking no
+// condition again, and ends once the copy is checked to hold the current
+// key alone. Calls on one KeyFile run one at a time.
 func RetireKey(ctx context.Context, in RetireInput) (RetireReport, error) {
 	names, err := retireNames(in)
 	if err != nil {

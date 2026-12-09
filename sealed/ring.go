@@ -42,10 +42,13 @@ type keySource struct {
 	bounded bool
 }
 
-// derivedRing caches a derived source's ring r, built from its parent's
-// ring from: the ring pointer changes at every install, so a match means
-// the parent's key has not changed.
-type derivedRing struct{ from, r *ring }
+// derivedRing caches a derived source's ring r, built from the parent's
+// current key whose id is from. Keying on the id, not the parent's ring,
+// keeps no reference to the parent's previous key.
+type derivedRing struct {
+	r    *ring
+	from string
+}
 
 func newRingKey(key [keyLen]byte) (ringKey, error) {
 	id, err := keyID(key[:])
@@ -74,19 +77,21 @@ func (s *keySource) load() *ring {
 	case s.parent == nil:
 		return s.ring.Load()
 	}
-	from := s.parent.load()
-	if from == nil {
+	pr := s.parent.load()
+	if pr == nil {
+		s.derived.Store(nil) // drop the derived key once the parent holds none
 		return nil
 	}
-	if d := s.derived.Load(); d != nil && d.from == from {
+	cur := pr.keys[0]
+	if d := s.derived.Load(); d != nil && d.from == cur.id {
 		return d.r
 	}
-	key, err := derivedKey(from.keys[0].bytes(), useDerived, string(s.label))
+	key, err := derivedKey(cur.bytes(), useDerived, string(s.label))
 	if err == nil {
 		var rk ringKey
 		if rk, err = newRingKey(key); err == nil {
 			r := &ring{keys: [2]ringKey{rk}, n: 1}
-			s.derived.Store(&derivedRing{from: from, r: r})
+			s.derived.Store(&derivedRing{from: cur.id, r: r})
 			return r
 		}
 	}

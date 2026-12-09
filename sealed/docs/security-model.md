@@ -9,7 +9,7 @@ This page says what sealed protects, what it assumes and where its limits are, f
 - A failed open answers `ErrInvalid` with no detail. The value may have been malformed, too long, changed, sealed for another purpose or under a key the `Sealer` does not hold. `ErrExpired` comes only after a value authenticates, so a forged value never reads as expired.
 - The expiry is inside the ciphertext, so a client holding a cookie or a cursor cannot read when it was made. No value carries a key id, so the values a client holds do not link to a key.
 - The key file is refused when another user could read or replace it, and it is written at 0600 in a private directory.
-- Keys are held in memory as `masked` secrets, so no `fmt` verb, `log/slog` handler or JSON encoder shows one. No field holds a derived key or a cipher. Each call copies the key it uses and derives its keys into new memory, which the module never zeroes, so those bytes stay in memory until the garbage collector reuses it.
+- Keys are held in memory as `masked` secrets, so no `fmt` verb, `log/slog` handler or JSON encoder shows one. No field holds a cipher. The one derived key a field holds is a `Sealer` from `Derive`'s own key, kept as a `masked` secret while its parent's current key stays the same and dropped at its first call after the parent holds no key. Every other call copies the key it uses and derives its purpose and `MAC` keys into new memory, which the module never zeroes, so those bytes stay in memory until the garbage collector reuses it.
 - A key-file error names the path and the line number, never a key, a line's text or a purpose.
 - Key ids and MAC tags are not secret. An id is an HKDF output of its key and reveals nothing of it.
 

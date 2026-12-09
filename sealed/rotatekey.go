@@ -37,12 +37,12 @@ var errHookFailed = errors.New("sealed: re-seal hook failed")
 
 // RunRotateKey is the rotate-key command. Run it only with the app stopped,
 // from the host command that holds the app's store leases, so no running
-// app seals under the old key while its hooks re-seal. It takes no argument, copies the key
-// file before and after the rotation, runs every hook's Reseal once, and
-// answers 5 while a hook still counts a value needing the previous key;
-// RetireKey, never this, retires that key. It resumes an interrupted run,
-// and runs one at a time with RetireKey on one KeyFile. Its cases, output
-// and exit codes are in docs/rotation.md.
+// app seals under the old key while its hooks re-seal. It takes no
+// argument, copies the key file before and after the rotation, runs every
+// hook's Reseal once, and answers 5 while a hook still counts a value
+// needing the previous key; RetireKey, never this, retires that key. It
+// resumes an interrupted run, and runs one at a time with RetireKey on one
+// KeyFile. Its cases, output and exit codes are in docs/rotation.md.
 func RunRotateKey(ctx context.Context, in RotateInput, args []string, stdout, stderr io.Writer) int {
 	hooks, err := rotateHooks(in, args)
 	if err != nil {

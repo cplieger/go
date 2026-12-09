@@ -855,13 +855,13 @@ func TestRetireKeyOneAtATime(t *testing.T) {
 	checkRetired(t, fx)
 }
 
-// TestRetireKeySubkeyPending checks a Subkey holder's count, judged with
+// TestRetireKeyDerivedPending checks a derived holder's count, judged with
 // the before copy as Before: after a completed rotation its store is given
-// back a value under the old key's subkey and one under neither; it counts
+// back a value under the old key's derivation and one under neither; it counts
 // 1 and RetireKey refuses naming it; with before-C moved aside it refuses
-// ErrCopyMismatch before any count runs; with the old-subkey value sealed
+// ErrCopyMismatch before any count runs; with the old derived value sealed
 // again it retires.
-func TestRetireKeySubkeyPending(t *testing.T) {
+func TestRetireKeyDerivedPending(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		const holder = "accounts.totp"
 		path := filepath.Join(privateDir(t), "sealing.key")
@@ -875,7 +875,7 @@ func TestRetireKeySubkeyPending(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		h := &subkeyHolder{values: map[string]string{"user/1": v0}}
+		h := &derivedHolder{values: map[string]string{"user/1": v0}}
 		if code, _, errOut := runRotate(t, f, map[string]ResealHook{holder: h.hook(t)}); code != 0 {
 			t.Fatalf("rotation: exit %d, stderr %q; want 0", code, errOut)
 		}
@@ -937,10 +937,9 @@ func TestRetireKeySubkeyPending(t *testing.T) {
 }
 
 // TestRetireNeedsNoRestart pins the fact the no-restart condition rests on:
-// a key file rotated by RunRotateKey, closed and opened again as the app's
-// start would, gives every Subkey from the new key, as format.md's
-// derivation computes it from the key file's current key, and still does
-// after RetireKey.
+// after RunRotateKey, a Sealer from Derive holds the new key's derivation,
+// as format.md computes it, and one held across RetireKey keeps it and
+// still opens what it sealed.
 func TestRetireNeedsNoRestart(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		fx := rotatedForRetire(t, "a")
@@ -951,11 +950,25 @@ func TestRetireNeedsNoRestart(t *testing.T) {
 			t.Fatal(err)
 		}
 		labels := []Label{"example/totp", "example/device", "example/csrf"}
+		held := map[Label]*Sealer{}
+		sealedBefore := map[Label]string{}
+		for _, l := range labels {
+			held[l] = fx.f.Sealer().Derive(l)
+			v, err := held[l].SealAtRest(holderPurpose, []byte(l))
+			if err != nil {
+				t.Fatal(err)
+			}
+			sealedBefore[l] = v
+		}
 		check := func(when string) {
 			for _, l := range labels {
-				got, err := derivedBytes(fx.f.Sealer(), l)
-				if want := refHKDF(newKey, nil, "sealed/subkey\x00"+string(l), keyLen); err != nil || string(got[:]) != string(want) {
-					t.Errorf("%s: Subkey(%s) = %x, %v; want the new key's %x", when, l, got, err, want)
+				key := held[l].load()
+				want := refHKDF(newKey, nil, "sealed/subkey\x00"+string(l), keyLen)
+				if key == nil || string(key.keys[0].bytes()) != string(want) {
+					t.Errorf("%s: held Derive(%s) holds no key or another; want the new key's %x", when, l, want)
+				}
+				if p, current, err := held[l].OpenAtRest(holderPurpose, sealedBefore[l]); err != nil || !current || string(p) != string(l) {
+					t.Errorf("%s: held Derive(%s).OpenAtRest = %q, %v, %v; want %s, current", when, l, p, current, err, l)
 				}
 			}
 		}

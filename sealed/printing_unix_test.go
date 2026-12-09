@@ -33,6 +33,7 @@ func TestPrinting(t *testing.T) {
 				{In: reflect.TypeFor[pendingWrite](), Name: "at"},
 				{In: reflect.TypeFor[fileState](), Name: "installed"},
 				{In: reflect.TypeFor[keySource](), Name: "label"},
+				{In: reflect.TypeFor[derivedRing](), Name: "from"},
 			},
 		}
 		for _, line := range maskedtest.Unmasked(allow, reflect.TypeFor[*Sealer](), reflect.TypeFor[*KeyFile]()) {

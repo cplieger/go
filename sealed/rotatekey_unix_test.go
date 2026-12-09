@@ -533,29 +533,20 @@ func TestRotateKeyExpiringDoesNotBlock(t *testing.T) {
 
 const holderLabel Label = "example/totp"
 
-// subkeyHolder is a holder of SealAtRest values on a Subkey of the key
-// file, judged by two subkeys as ResealPending's doc says.
-type subkeyHolder struct {
+// derivedHolder is a holder of SealAtRest values on a Sealer from Derive,
+// judged by in.Sealer's and in.Before's Derive as ResealPending's doc says.
+type derivedHolder struct {
 	values   map[string]string
 	pendings []ResealPending
 }
 
-func subkeySealers(t *testing.T, in ResealInput) (live, before *Sealer) {
-	t.Helper()
-	l, err := derivedBytes(in.Sealer, holderLabel)
-	if err != nil {
-		t.Fatalf("Subkey: %v", err)
-	}
-	b, err := derivedBytes(in.Before, holderLabel)
-	if err != nil {
-		t.Fatalf("Before.Subkey: %v", err)
-	}
-	return New(l), New(b)
+func derivedSealers(in ResealInput) (live, before *Sealer) {
+	return in.Sealer.Derive(holderLabel), in.Before.Derive(holderLabel)
 }
 
-func (h *subkeyHolder) hook(t *testing.T) ResealHook {
+func (h *derivedHolder) hook(t *testing.T) ResealHook {
 	pending := func(_ context.Context, in ResealInput) (ResealPending, error) {
-		live, before := subkeySealers(t, in)
+		live, before := derivedSealers(in)
 		var p ResealPending
 		for ref, v := range h.values {
 			if _, _, err := live.OpenAtRest(holderPurpose, v); err == nil {
@@ -576,7 +567,7 @@ func (h *subkeyHolder) hook(t *testing.T) ResealHook {
 			if _, err := pending(ctx, in); err != nil {
 				return 0, err
 			}
-			live, before := subkeySealers(t, in)
+			live, before := derivedSealers(in)
 			n := 0
 			for ref, v := range h.values {
 				p, _, err := before.OpenAtRest(holderPurpose, v)
@@ -593,11 +584,11 @@ func (h *subkeyHolder) hook(t *testing.T) ResealHook {
 	}
 }
 
-// TestRotateKeySubkeyHolder checks a holder on a Subkey: the pre-check
+// TestRotateKeyDerivedHolder checks a holder on a Sealer from Derive: the pre-check
 // counts nothing stale or unopenable, its count after rotate (taken at the
 // start of its Reseal) is one stale value and none unopenable, the run
-// exits 0, and the value then opens under the new key's subkey.
-func TestRotateKeySubkeyHolder(t *testing.T) {
+// exits 0, and the value then opens under the new key's derivation.
+func TestRotateKeyDerivedHolder(t *testing.T) {
 	path := filepath.Join(privateDir(t), "sealing.key")
 	f := createKeyFile(t, path)
 	sub, err := derivedBytes(f.Sealer(), holderLabel)
@@ -608,7 +599,7 @@ func TestRotateKeySubkeyHolder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := &subkeyHolder{values: map[string]string{"user/1": v}}
+	h := &derivedHolder{values: map[string]string{"user/1": v}}
 	code, _, errOut := runRotate(t, f, map[string]ResealHook{"accounts.totp": h.hook(t)})
 	if code != 0 {
 		t.Fatalf("exit %d, stderr %q; want 0", code, errOut)
@@ -627,33 +618,33 @@ func TestRotateKeySubkeyHolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	if p, _, err := New(newSub).OpenAtRest(holderPurpose, h.values["user/1"]); err != nil || string(p) != "totp" {
-		t.Errorf("value under the new subkey opens %q, %v; want totp", p, err)
+		t.Errorf("value under the new derived key opens %q, %v; want totp", p, err)
 	}
 }
 
-// subkeyPair is the subkeys of a ResealInput's Before and Sealer.
-type subkeyPair struct{ before, live [32]byte }
+// derivedPair is the derived keys of a ResealInput's Before and Sealer.
+type derivedPair struct{ before, live [32]byte }
 
-func pairOf(t *testing.T, in ResealInput) subkeyPair {
+func pairOf(t *testing.T, in ResealInput) derivedPair {
 	t.Helper()
 	b, err := derivedBytes(in.Before, holderLabel)
 	if err != nil {
-		t.Fatalf("Before.Subkey: %v", err)
+		t.Fatalf("Before derived key: %v", err)
 	}
 	l, err := derivedBytes(in.Sealer, holderLabel)
 	if err != nil {
-		t.Fatalf("Sealer.Subkey: %v", err)
+		t.Fatalf("Sealer derived key: %v", err)
 	}
-	return subkeyPair{before: b, live: l}
+	return derivedPair{before: b, live: l}
 }
 
-// TestRotateKeyBeforeIsOldKey checks that a subkey holder takes the old
-// subkey from in.Before: in the Reseal of a fresh run (row 2) and of a
-// resume after rotate (row 4), in.Before's subkey is the pre-rotation key
-// file's and in.Sealer's the new key's; in the fresh run's pre-check the
-// two are equal.
+// TestRotateKeyBeforeIsOldKey checks that a derived holder takes the old
+// key's derivation from in.Before: in the Reseal of a fresh run (row 2)
+// and of a resume after rotate (row 4), in.Before's derived key is the
+// pre-rotation key file's and in.Sealer's the new key's; in the fresh
+// run's pre-check the two are equal.
 func TestRotateKeyBeforeIsOldKey(t *testing.T) {
-	recording := func(t *testing.T, pending, reseal *[]subkeyPair) ResealHook {
+	recording := func(t *testing.T, pending, reseal *[]derivedPair) ResealHook {
 		return ResealHook{
 			Pending: func(_ context.Context, in ResealInput) (ResealPending, error) {
 				*pending = append(*pending, pairOf(t, in))
@@ -679,7 +670,7 @@ func TestRotateKeyBeforeIsOldKey(t *testing.T) {
 				}
 				f = reopen(t, f, path)
 			}
-			var pending, reseal []subkeyPair
+			var pending, reseal []derivedPair
 			if code, _, errOut := runRotate(t, f, map[string]ResealHook{"a": recording(t, &pending, &reseal)}); code != 0 {
 				t.Fatalf("exit %d, stderr %q; want 0", code, errOut)
 			}
@@ -688,13 +679,13 @@ func TestRotateKeyBeforeIsOldKey(t *testing.T) {
 				t.Fatal(err)
 			}
 			if newSub == oldSub {
-				t.Fatal("the new key's subkey equals the old key's")
+				t.Fatal("the new key's derived key equals the old key's")
 			}
-			if len(reseal) != 1 || reseal[0] != (subkeyPair{before: oldSub, live: newSub}) {
-				t.Errorf("Reseal's subkeys = %x; want before the old key's, live the new key's", reseal)
+			if len(reseal) != 1 || reseal[0] != (derivedPair{before: oldSub, live: newSub}) {
+				t.Errorf("Reseal's derived keys = %x; want before the old key's, live the new key's", reseal)
 			}
-			if !resumed && (len(pending) == 0 || pending[0] != (subkeyPair{before: oldSub, live: oldSub})) {
-				t.Errorf("pre-check subkeys = %x; want both the old key's", pending)
+			if !resumed && (len(pending) == 0 || pending[0] != (derivedPair{before: oldSub, live: oldSub})) {
+				t.Errorf("pre-check derived keys = %x; want both the old key's", pending)
 			}
 		})
 	}

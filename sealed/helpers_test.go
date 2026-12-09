@@ -166,7 +166,7 @@ func checkNoKey(t *testing.T, s *Sealer) {
 		t.Errorf("OpenAtRest = %q, %v, %v", p, cur, err)
 	}
 	if key, err := derivedBytes(s, label); key != [32]byte{} || !errors.Is(err, ErrNoKey) {
-		t.Errorf("Subkey = %x, %v", key, err)
+		t.Errorf("derived key = %x, %v", key, err)
 	}
 	if gotID, gotTag, err := s.MAC(label, []byte("x")); gotID != "" || gotTag != nil || !errors.Is(err, ErrNoKey) {
 		t.Errorf("MAC = %q, %x, %v", gotID, gotTag, err)
