@@ -82,13 +82,16 @@ func TestCutDeviceSelectorAt(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			device, names := cutDeviceSelectorAt(tt.p, tt.deviceRooted)
-			if device != tt.wantDevice || names != tt.wantNames {
-				t.Errorf("cutDeviceSelectorAt(%q, %v) = (%q, %q), want (%q, %q)", tt.p, tt.deviceRooted, device, names, tt.wantDevice, tt.wantNames)
+			// The helper cuts at filepath.Separator, so the slash-written table is
+			// respelled for the platform running it; on Windows the separator is `\`.
+			p, wantNames, wantInertly := filepath.FromSlash(tt.p), filepath.FromSlash(tt.wantNames), filepath.FromSlash(tt.wantInertly)
+			device, names := cutDeviceSelectorAt(p, tt.deviceRooted)
+			if device != tt.wantDevice || names != wantNames {
+				t.Errorf("cutDeviceSelectorAt(%q, %v) = (%q, %q), want (%q, %q)", p, tt.deviceRooted, device, names, tt.wantDevice, wantNames)
 			}
-			device, names = cutDeviceSelectorAt(tt.p, false)
-			if device != "" || names != tt.wantInertly {
-				t.Errorf("cutDeviceSelectorAt(%q, false) = (%q, %q), want (%q, %q): the arm is inert off Plan 9", tt.p, device, names, "", tt.wantInertly)
+			device, names = cutDeviceSelectorAt(p, false)
+			if device != "" || names != wantInertly {
+				t.Errorf("cutDeviceSelectorAt(%q, false) = (%q, %q), want (%q, %q): the arm is inert off Plan 9", p, device, names, "", wantInertly)
 			}
 		})
 	}
