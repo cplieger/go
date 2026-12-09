@@ -17,6 +17,8 @@ This page covers where to put the key file, how one process holds it and how its
 
 Where nothing is at the path, it returns a `KeyFile` holding no key, whose `Sealer` answers `ErrNoKey` from every otherwise valid call that needs a key. Any error from `OpenKeyFile` is a key outage, never a reason to make a new key. An app that keeps running through one hands its stores a nil `*Sealer`, which also answers `ErrNoKey` from every otherwise valid call that needs a key, and shows its key-file state. The nil `KeyFile` returned with the error gives a `Sealer` that holds no key from its `Sealer` method.
 
+Pass `WithLongestTTL(d)` to `OpenKeyFile`, with `d` the longest ttl any code passes to `Seal` on the key file's `Sealer`, in the running app and in the host command that runs `rotate-key` alike. That `Sealer` refuses a longer `Seal` with `ErrLongTTL`, and every `Seal` when no bound was declared. `KeyFile.LongestTTL` reads the bound back. [The longest ttl](rotation.md#the-longest-ttl) says why the retire needs it.
+
 Call `Create` only at the app's first start, or when the app gives up what a lost key file sealed, since a new key opens nothing sealed before it. Create the file only when the app's store holds no sealed value. A lost key file then shows as an outage instead of a silent new key. `Create` answers `ErrKeyExists` and writes nothing when the `KeyFile` holds a key or anything is at the path. The one exception is a file this `KeyFile` wrote that answered `ErrNotDurable`, as [Writes that survive a power loss](durability.md#writes-that-survive-a-power-loss) describes.
 
 ## One process holds the file
@@ -53,6 +55,7 @@ The errors `rotate-key` and `RetireKey` add are in [What it prints](rotation.md#
 | Error | When | What to do |
 | --- | --- | --- |
 | `ErrNoKey` | An otherwise valid call needs a key, and no key file exists yet or the `KeyFile` is closed | Call `Create` at a first start, or show the missing-key state |
+| `ErrLongTTL` | A `Seal` on the key file's `Sealer` with a ttl over the bound `WithLongestTTL` declared, or any `Seal` when none was | Raise the bound in the app's configuration to cover that ttl, or seal the value on a `Sealer` built from a `Subkey` |
 | `ErrUnsafeKeyFile` | Another user could read or replace the key file, its directory or its lock file. One the app's user cannot open also matches `fs.ErrPermission` | Fix the owner and mode, or remove the symlink. After a change of the app's user id, give the files to the new user |
 | `ErrKeyFileFormat` | Not a key file this release reads, or over 512 bytes | Restore the key file from a backup, or run the release that wrote it |
 | `ErrKeyFileInUse` | Another `KeyFile` held the lease until the context ended | Stop the other holder, or wait longer |

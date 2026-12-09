@@ -126,7 +126,7 @@ func checkComplete(t *testing.T, f *KeyFile, path, c, keyBefore string, lo, hi i
 	if rotated < lo || rotated > hi {
 		t.Errorf("rotated %d, want within %d to %d", rotated, lo, hi)
 	}
-	lines := []string{"sealed rotation 1", "old " + c, "new " + ids.Current, "rotated " + m[1], "state resealed"}
+	lines := []string{"sealed rotation 1", "old " + c, "new " + ids.Current, "rotated " + m[1], "ttl 0", "state resealed"}
 	for _, name := range slices.Sorted(maps.Keys(holders)) {
 		lines = append(lines, "hook "+name)
 	}
@@ -371,7 +371,7 @@ func TestRotateKeyRecheck(t *testing.T) {
 		if code, _, errOut := runRotate(t, f, map[string]ResealHook{"b": b.hook(), "a": h.hook()}); code != 0 {
 			t.Fatalf("exit %d, stderr %q; want 0", code, errOut)
 		}
-		want := recordText("sealed rotation 1", "old "+ids.Previous, "new "+ids.Current, "rotated "+rotated, "state resealed", "hook a", "hook b")
+		want := recordText("sealed rotation 1", "old "+ids.Previous, "new "+ids.Current, "rotated "+rotated, "ttl 0", "state resealed", "hook a", "hook b")
 		if got := readFile(t, recPath); got != want {
 			t.Errorf("record = %q, want %q", got, want)
 		}
@@ -403,7 +403,7 @@ func TestRotateKeyAdoptsUnrecorded(t *testing.T) {
 		"from retired-C": func(t *testing.T, path, c, keyBefore string) {
 			oldID, _ := recordIDs()
 			placeCopy(t, path, "retired-"+c, keyBefore)
-			placeCopy(t, path, recordName, recordText("sealed rotation 1", "old "+oldID, "new "+c, "rotated 946684800", "state done", "hook a"))
+			placeCopy(t, path, recordName, recordText("sealed rotation 1", "old "+oldID, "new "+c, "rotated 946684800", "ttl 0", "state done", "hook a"))
 		},
 	}
 	for name, place := range adopted {
@@ -421,7 +421,7 @@ func TestRotateKeyAdoptsUnrecorded(t *testing.T) {
 		"no rotation directory": func(*testing.T, string, string, string) {},
 		"no copy": func(t *testing.T, path, c, _ string) {
 			oldID, _ := recordIDs()
-			placeCopy(t, path, recordName, recordText("sealed rotation 1", "old "+oldID, "new "+c, "rotated 946684800", "state done", "hook a"))
+			placeCopy(t, path, recordName, recordText("sealed rotation 1", "old "+oldID, "new "+c, "rotated 946684800", "ttl 0", "state done", "hook a"))
 		},
 		"before-C holding another key": func(t *testing.T, path, c, _ string) {
 			placeCopy(t, path, "before-"+c, otherKeyFile(t))
@@ -445,6 +445,93 @@ func TestRotateKeyAdoptsUnrecorded(t *testing.T) {
 			}
 		})
 	}
+}
+
+// ttlLine is the record's ttl line's value.
+var ttlLine = regexp.MustCompile(`(?m)^ttl (\d+)$`)
+
+// recordedTTL returns the ttl line of the record beside the key file at
+// path.
+func recordedTTL(t *testing.T, path string) string {
+	t.Helper()
+	rec := readFile(t, filepath.Join(path+rotationSuffix, recordName))
+	m := ttlLine.FindStringSubmatch(rec)
+	if m == nil {
+		t.Fatalf("record %q has no ttl line", rec)
+	}
+	return m[1]
+}
+
+// TestRotateKeyRecordsTTL checks that the record holds the offline key
+// file's bound as its ttl line, in whole seconds rounded up, written when
+// the record first names the new key: in a fresh run, a run resumed after
+// a rotate with no new id recorded, and an adopted rotation; and that a
+// check again under another bound keeps it.
+func TestRotateKeyRecordsTTL(t *testing.T) {
+	fresh := map[string]struct {
+		opts []KeyFileOption
+		want string
+	}{
+		"24 hours":   {[]KeyFileOption{WithLongestTTL(24 * time.Hour)}, "86400"},
+		"sub-second": {[]KeyFileOption{WithLongestTTL(1500 * time.Millisecond)}, "2"},
+		"none":       {nil, "0"},
+	}
+	for name, c := range fresh {
+		t.Run("fresh "+name, func(t *testing.T) {
+			path := filepath.Join(privateDir(t), "sealing.key")
+			f := createKeyFile(t, path, c.opts...)
+			h := newAtRestHolder(t, f.Sealer(), "settings/a")
+			if code, _, errOut := runRotate(t, f, map[string]ResealHook{"a": h.hook()}); code != 0 {
+				t.Fatalf("exit %d, stderr %q; want 0", code, errOut)
+			}
+			if got := recordedTTL(t, path); got != c.want {
+				t.Errorf("ttl %s, want %s", got, c.want)
+			}
+		})
+	}
+	inProcess := map[string]func(t *testing.T, path, c, keyBefore string){
+		"resumed after rotate": func(t *testing.T, path, c, keyBefore string) {
+			placeCopy(t, path, "before-"+c, keyBefore)
+			placeCopy(t, path, recordName, recordText("sealed rotation 1", "old "+c, "state rotating"))
+		},
+		"adopted": func(t *testing.T, path, c, keyBefore string) {
+			placeCopy(t, path, "before-"+c, keyBefore)
+		},
+	}
+	for name, place := range inProcess {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(privateDir(t), "sealing.key")
+			f := createKeyFile(t, path)
+			c, keyBefore := fileIDs(t, path).Current, readFile(t, path)
+			h := newAtRestHolder(t, f.Sealer(), "settings/a")
+			place(t, path, c, keyBefore)
+			if err := f.rotate(t.Context()); err != nil {
+				t.Fatalf("rotate: %v", err)
+			}
+			f = reopen(t, f, path, WithLongestTTL(24*time.Hour))
+			if code, _, errOut := runRotate(t, f, map[string]ResealHook{"a": h.hook()}); code != 0 {
+				t.Fatalf("exit %d, stderr %q; want 0", code, errOut)
+			}
+			if got := recordedTTL(t, path); got != "86400" {
+				t.Errorf("ttl %s, want 86400", got)
+			}
+		})
+	}
+	t.Run("check again under another bound", func(t *testing.T) {
+		path := filepath.Join(privateDir(t), "sealing.key")
+		f := createKeyFile(t, path, WithLongestTTL(24*time.Hour))
+		h := newAtRestHolder(t, f.Sealer(), "settings/a")
+		if code, _, errOut := runRotate(t, f, map[string]ResealHook{"a": h.hook()}); code != 0 {
+			t.Fatalf("rotation: exit %d, stderr %q; want 0", code, errOut)
+		}
+		f = reopen(t, f, path, WithLongestTTL(time.Hour))
+		if code, _, errOut := runRotate(t, f, map[string]ResealHook{"a": h.hook()}); code != 0 {
+			t.Fatalf("check again: exit %d, stderr %q; want 0", code, errOut)
+		}
+		if got := recordedTTL(t, path); got != "86400" {
+			t.Errorf("ttl %s, want 86400", got)
+		}
+	})
 }
 
 // TestRotateKeyBeforeCopyLost checks that after rotate, a before-C removed
@@ -546,7 +633,7 @@ func TestRotateKeyCaseTable(t *testing.T) {
 	}
 	keep := func(*testing.T, string, KeyIDs) {}
 	retiredRecord := func(t *testing.T, path string, ids KeyIDs) {
-		placeCopy(t, path, recordName, recordText("sealed rotation 1", "old "+ids.Previous, "new "+ids.Current, "rotated 946684800", "state retired", "hook a"))
+		placeCopy(t, path, recordName, recordText("sealed rotation 1", "old "+ids.Previous, "new "+ids.Current, "rotated 946684800", "ttl 0", "state retired", "hook a"))
 	}
 	retiredCopy := func(t *testing.T, path string, ids KeyIDs) {
 		placeCopy(t, path, "retired-"+ids.Current, readFile(t, path))
@@ -564,7 +651,7 @@ func TestRotateKeyCaseTable(t *testing.T) {
 		}},
 		{name: "2 no record", exit: 0, setup: oneKey(func(*testing.T, string, string, string) {})},
 		{name: "2 done with new C", exit: 0, setup: oneKey(func(t *testing.T, path, c, _ string) {
-			placeCopy(t, path, recordName, recordText("sealed rotation 1", "old "+oldID, "new "+c, "rotated 946684800", "state done", "hook a"))
+			placeCopy(t, path, recordName, recordText("sealed rotation 1", "old "+oldID, "new "+c, "rotated 946684800", "ttl 0", "state done", "hook a"))
 		})},
 		{name: "2 before-C holding other IDs", exit: 4, err: "ErrCopyMismatch", setup: oneKey(func(t *testing.T, path, c, _ string) {
 			placeCopy(t, path, "before-"+c, otherKeyFile(t))
@@ -614,22 +701,22 @@ func TestRotateKeyCaseTable(t *testing.T) {
 			return reopen(t, f, path), h
 		}},
 		{name: "10 one key, a record of other keys", exit: 1, err: "ErrRotationUnknown", noWrite: true, setup: oneKey(func(t *testing.T, path, _, _ string) {
-			placeCopy(t, path, recordName, recordText("sealed rotation 1", "old "+oldID, "new "+newID, "rotated 946684800", "state resealed", "hook a"))
+			placeCopy(t, path, recordName, recordText("sealed rotation 1", "old "+oldID, "new "+newID, "rotated 946684800", "ttl 0", "state resealed", "hook a"))
 		})},
 		{name: "10 one key, rotating with a new key", exit: 1, err: "ErrRotationUnknown", noWrite: true, setup: oneKey(func(t *testing.T, path, c, _ string) {
-			placeCopy(t, path, recordName, recordText("sealed rotation 1", "old "+c, "new "+newID, "rotated 946684800", "state rotating"))
+			placeCopy(t, path, recordName, recordText("sealed rotation 1", "old "+c, "new "+newID, "rotated 946684800", "ttl 0", "state rotating"))
 		})},
 		{name: "10 one key, rotating of another key", exit: 1, err: "ErrRotationUnknown", noWrite: true, setup: oneKey(func(t *testing.T, path, _, _ string) {
 			placeCopy(t, path, recordName, recordText("sealed rotation 1", "old "+oldID, "state rotating"))
 		})},
 		{name: "10 two keys, rotating of another old key", exit: 1, err: "ErrRotationUnknown", noWrite: true, setup: stoppedAfterRotate(func(t *testing.T, path string, ids KeyIDs) {
-			placeCopy(t, path, recordName, recordText("sealed rotation 1", "old "+oldID, "new "+ids.Current, "rotated 946684800", "state rotating"))
+			placeCopy(t, path, recordName, recordText("sealed rotation 1", "old "+oldID, "new "+ids.Current, "rotated 946684800", "ttl 0", "state rotating"))
 		})},
 		{name: "10 two keys, the record's reversed", exit: 1, err: "ErrRotationUnknown", noWrite: true, setup: stoppedAfterRotate(func(t *testing.T, path string, ids KeyIDs) {
-			placeCopy(t, path, recordName, recordText("sealed rotation 1", "old "+ids.Current, "new "+ids.Previous, "rotated 946684800", "state rotating"))
+			placeCopy(t, path, recordName, recordText("sealed rotation 1", "old "+ids.Current, "new "+ids.Previous, "rotated 946684800", "ttl 0", "state rotating"))
 		})},
 		{name: "10 two keys, resealed of other keys", exit: 1, err: "ErrRotationUnknown", noWrite: true, setup: stoppedAfterRotate(func(t *testing.T, path string, ids KeyIDs) {
-			placeCopy(t, path, recordName, recordText("sealed rotation 1", "old "+ids.Previous, "new "+newID, "rotated 946684800", "state resealed", "hook a"))
+			placeCopy(t, path, recordName, recordText("sealed rotation 1", "old "+ids.Previous, "new "+newID, "rotated 946684800", "ttl 0", "state resealed", "hook a"))
 		})},
 		{name: "10 undecodable record", exit: 1, err: "ErrRotationUnknown", noWrite: true, setup: oneKey(func(t *testing.T, path, _, _ string) {
 			placeCopy(t, path, recordName, "sealed rotation 2\n")

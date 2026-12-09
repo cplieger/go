@@ -24,6 +24,11 @@ var ErrTooLarge = errors.New("sealed: payload too large")
 // ErrShortTTL is Seal's refusal of a ttl under one second.
 var ErrShortTTL = errors.New("sealed: ttl under one second")
 
+// ErrLongTTL is the refusal, by the Sealer a KeyFile hands out, of a Seal
+// whose ttl is over the bound WithLongestTTL declared, and of every Seal
+// where none was declared.
+var ErrLongTTL = errors.New("sealed: ttl over the key file's longest ttl")
+
 // ErrKeyExists is Create's answer when the KeyFile holds a key or
 // anything is at its path other than a file this KeyFile wrote and did
 // not install (see ErrNotDurable). Create then writes nothing. A Create
@@ -81,9 +86,8 @@ var ErrCopyMismatch = errors.New("sealed: key file copy does not match")
 // ErrMisuse is the answer of RunRotateKey and RetireKey to a wiring fault
 // of the program that calls them: a nil KeyFile, no holder or more than
 // 4,096, a holder name outside 1 to 257 bytes of a-z, 0-9 and "._/-", a nil
-// function, a LongestTTL under one second, a negative count from a
-// RetireKey PendingCount, or an argument to the command. Nothing is
-// written.
+// function, a negative count from a RetireKey PendingCount, or an argument
+// to the command. Nothing is written.
 var ErrMisuse = errors.New("sealed: misuse")
 
 // ErrUnopenable is RunRotateKey's answer when a holder lists stored values
@@ -119,9 +123,9 @@ var ErrNoRotation = errors.New("sealed: no rotation to retire")
 // record or copy to fix.
 var ErrRotationIncomplete = errors.New("sealed: rotation incomplete")
 
-// ErrRetireWait is RetireKey's refusal before the app's longest sealing
-// lifetime has passed since the rotation; RetireRefusalError.NotBefore is when
-// it has.
+// ErrRetireWait is RetireKey's refusal before the larger of the bound the
+// rotation recorded and the KeyFile's WithLongestTTL has passed since the
+// rotation; RetireRefusalError.NotBefore is when it has.
 var ErrRetireWait = errors.New("sealed: longest ttl not passed since the rotation")
 
 // ErrValuesPending is RetireKey's refusal while a holder still counts

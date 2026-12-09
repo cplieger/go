@@ -16,15 +16,15 @@ func recordIDs() (oldID, newID string) { return strings.Repeat("0a", 16), string
 func recordText(lines ...string) string { return strings.Join(lines, "\n") + "\n" }
 
 // TestRecordFormat checks the rotation record against docs/format.md's
-// grammar: the version line, old, then new and rotated together, the
+// grammar: the version line, old, then new, rotated and ttl together, the
 // state, then one hook line per hook in name order, refusing every other
 // text with errRecordFormat.
 func TestRecordFormat(t *testing.T) {
 	oldID, newID := recordIDs()
 	golden := recordText("sealed rotation 1", "old "+oldID, "new "+newID, "rotated 946684800",
-		"state resealed", "hook accounts.users", "hook product.settings")
+		"ttl 86400", "state resealed", "hook accounts.users", "hook product.settings")
 	t.Run("golden", func(t *testing.T) {
-		r := record{oldID: oldID, newID: newID, rotated: 946684800, state: stateResealed, hooks: []string{"product.settings", "accounts.users"}}
+		r := record{oldID: oldID, newID: newID, rotated: 946684800, ttl: 86400, state: stateResealed, hooks: []string{"product.settings", "accounts.users"}}
 		if got := string(encodeRecord(&r)); got != golden {
 			t.Errorf("encodeRecord =\n%s\nwant\n%s", got, golden)
 		}
@@ -32,8 +32,8 @@ func TestRecordFormat(t *testing.T) {
 		if err != nil {
 			t.Fatalf("parseRecord: %v", err)
 		}
-		if got.oldID != oldID || got.newID != newID || got.rotated != 946684800 || got.state != stateResealed {
-			t.Errorf("parseRecord = %+v; want old %s, new %s, rotated 946684800, resealed", got, oldID, newID)
+		if got.oldID != oldID || got.newID != newID || got.rotated != 946684800 || got.ttl != 86400 || got.state != stateResealed {
+			t.Errorf("parseRecord = %+v; want old %s, new %s, rotated 946684800, ttl 86400, resealed", got, oldID, newID)
 		}
 		if want := []string{"accounts.users", "product.settings"}; !slices.Equal(got.hooks, want) {
 			t.Errorf("hooks = %q, want %q", got.hooks, want)
@@ -45,9 +45,9 @@ func TestRecordFormat(t *testing.T) {
 			state recordState
 		}{
 			"rotating before rotate": {recordText("sealed rotation 1", "old "+oldID, "state rotating"), stateRotating},
-			"rotating after rotate":  {recordText("sealed rotation 1", "old "+oldID, "new "+newID, "rotated 0", "state rotating"), stateRotating},
-			"retired":                {recordText("sealed rotation 1", "old "+oldID, "new "+newID, "rotated 7", "state retired", "hook a"), stateRetired},
-			"done":                   {recordText("sealed rotation 1", "old "+oldID, "new "+newID, "rotated 7", "state done", "hook a"), stateDone},
+			"rotating after rotate":  {recordText("sealed rotation 1", "old "+oldID, "new "+newID, "rotated 0", "ttl 0", "state rotating"), stateRotating},
+			"retired":                {recordText("sealed rotation 1", "old "+oldID, "new "+newID, "rotated 7", "ttl 7", "state retired", "hook a"), stateRetired},
+			"done":                   {recordText("sealed rotation 1", "old "+oldID, "new "+newID, "rotated 7", "ttl 9223372036", "state done", "hook a"), stateDone},
 		}
 		for name, c := range cases {
 			t.Run(name, func(t *testing.T) {
@@ -66,7 +66,7 @@ func TestRecordFormat(t *testing.T) {
 	})
 	t.Run("holder name bounds", func(t *testing.T) {
 		longest := strings.Repeat("n", 128) + "." + strings.Repeat("t", 128)
-		text := recordText("sealed rotation 1", "old "+oldID, "new "+newID, "rotated 7", "state resealed", "hook -./_09az", "hook "+longest)
+		text := recordText("sealed rotation 1", "old "+oldID, "new "+newID, "rotated 7", "ttl 0", "state resealed", "hook -./_09az", "hook "+longest)
 		if _, err := parseRecord([]byte(text)); err != nil {
 			t.Errorf("parseRecord of a 257-byte name and every alphabet class = %v, want nil", err)
 		}
@@ -83,7 +83,7 @@ func TestRecordFormat(t *testing.T) {
 			t.Errorf("parseRecord of 4,097 hooks = %v, want errRecordFormat", err)
 		}
 	})
-	head := []string{"sealed rotation 1", "old " + oldID, "new " + newID, "rotated 7"}
+	head := []string{"sealed rotation 1", "old " + oldID, "new " + newID, "rotated 7", "ttl 0"}
 	resealed := func(lines ...string) string { return recordText(append(slices.Clone(head), lines...)...) }
 	undecodable := map[string]string{
 		"empty":                 "",
@@ -95,13 +95,22 @@ func TestRecordFormat(t *testing.T) {
 		"no old line":           recordText("sealed rotation 1", "state rotating"),
 		"uppercase id":          recordText("sealed rotation 1", "old "+strings.ToUpper(oldID), "state rotating"),
 		"short id":              recordText("sealed rotation 1", "old "+oldID[1:], "state rotating"),
-		"new equal to old":      recordText("sealed rotation 1", "old "+oldID, "new "+oldID, "rotated 7", "state rotating"),
+		"new equal to old":      recordText("sealed rotation 1", "old "+oldID, "new "+oldID, "rotated 7", "ttl 0", "state rotating"),
 		"new without rotated":   recordText("sealed rotation 1", "old "+oldID, "new "+newID, "state rotating"),
 		"rotated without new":   recordText("sealed rotation 1", "old "+oldID, "rotated 7", "state rotating"),
-		"negative rotated":      recordText("sealed rotation 1", "old "+oldID, "new "+newID, "rotated -1", "state rotating"),
-		"leading zero":          recordText("sealed rotation 1", "old "+oldID, "new "+newID, "rotated 07", "state rotating"),
-		"plus sign":             recordText("sealed rotation 1", "old "+oldID, "new "+newID, "rotated +7", "state rotating"),
-		"rotated past int64":    recordText("sealed rotation 1", "old "+oldID, "new "+newID, "rotated 9223372036854775808", "state rotating"),
+		"negative rotated":      recordText("sealed rotation 1", "old "+oldID, "new "+newID, "rotated -1", "ttl 0", "state rotating"),
+		"leading zero":          recordText("sealed rotation 1", "old "+oldID, "new "+newID, "rotated 07", "ttl 0", "state rotating"),
+		"plus sign":             recordText("sealed rotation 1", "old "+oldID, "new "+newID, "rotated +7", "ttl 0", "state rotating"),
+		"rotated past int64":    recordText("sealed rotation 1", "old "+oldID, "new "+newID, "rotated 9223372036854775808", "ttl 0", "state rotating"),
+		"new with no ttl line":  recordText("sealed rotation 1", "old "+oldID, "new "+newID, "rotated 7", "state resealed", "hook a"),
+		"rotating with no ttl":  recordText("sealed rotation 1", "old "+oldID, "new "+newID, "rotated 7", "state rotating"),
+		"ttl without new":       recordText("sealed rotation 1", "old "+oldID, "ttl 0", "state rotating"),
+		"ttl before rotated":    recordText("sealed rotation 1", "old "+oldID, "new "+newID, "ttl 0", "rotated 7", "state rotating"),
+		"negative ttl":          recordText("sealed rotation 1", "old "+oldID, "new "+newID, "rotated 7", "ttl -1", "state resealed", "hook a"),
+		"ttl leading zero":      recordText("sealed rotation 1", "old "+oldID, "new "+newID, "rotated 7", "ttl 01", "state resealed", "hook a"),
+		"ttl plus sign":         recordText("sealed rotation 1", "old "+oldID, "new "+newID, "rotated 7", "ttl +1", "state resealed", "hook a"),
+		"empty ttl":             recordText("sealed rotation 1", "old "+oldID, "new "+newID, "rotated 7", "ttl ", "state resealed", "hook a"),
+		"ttl past a Duration":   recordText("sealed rotation 1", "old "+oldID, "new "+newID, "rotated 7", "ttl 9223372037", "state resealed", "hook a"),
 		"no state":              recordText("sealed rotation 1", "old "+oldID),
 		"unknown state":         recordText("sealed rotation 1", "old "+oldID, "state paused"),
 		"empty state":           recordText("sealed rotation 1", "old "+oldID, "state "),

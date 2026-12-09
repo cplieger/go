@@ -275,9 +275,9 @@ func (r *rotateRun) twoKeys(ctx context.Context, live KeyIDs, rec *record, found
 	switch {
 	case found && rec.state == stateRotating && rec.oldID == c && (rec.newID == "" || rec.newID == n):
 		r.say("case: resumed after Rotate")
-		return r.resume(ctx, *rec, true)
+		return r.resume(ctx, rec, true)
 	case found && rec.state == stateResealed && rec.oldID == c && rec.newID == n:
-		return r.recheck(ctx, *rec)
+		return r.recheck(ctx, rec)
 	case !found || (rec.state == stateDone && rec.newID == c):
 		return r.adopt(ctx, live)
 	}
@@ -342,17 +342,17 @@ func (r *rotateRun) fresh(ctx context.Context, c string, rotating bool) error {
 	if err := r.kf.rotate(ctx); err != nil {
 		return stopBefore(err, "the key file")
 	}
-	return r.resume(ctx, rec, false)
+	return r.resume(ctx, &rec, false)
 }
 
 // resume is row 4, and the rest of rows 2, 3 and 9 once rotate landed:
-// the new key's ID and the rotation time, the after copy, the before copy
+// the new key's ID, the rotation time and the bound, the after copy, the before copy
 // opened as Before, then the pre-check where precheck is set, the re-seal,
 // the completion check and the record's resealed.
-func (r *rotateRun) resume(ctx context.Context, rec record, precheck bool) error {
+func (r *rotateRun) resume(ctx context.Context, rec *record, precheck bool) error {
 	if rec.newID == "" {
-		rec.newID, rec.rotated = r.kf.Sealer().KeyIDs().Current, rotationTime(time.Now())
-		if err := r.dir.writeRecord(ctx, &rec); err != nil {
+		rec.newID, rec.rotated, rec.ttl = r.kf.Sealer().KeyIDs().Current, rotationTime(time.Now()), recordTTL(r.kf.LongestTTL())
+		if err := r.dir.writeRecord(ctx, rec); err != nil {
 			return stopAfter(err, "the rotation record")
 		}
 	}
@@ -367,7 +367,7 @@ func (r *rotateRun) resume(ctx context.Context, rec record, precheck bool) error
 		return err
 	}
 	rec.state, rec.hooks = stateResealed, r.names()
-	if err := r.dir.writeRecord(ctx, &rec); err != nil {
+	if err := r.dir.writeRecord(ctx, rec); err != nil {
 		return stopAfter(err, "the rotation record")
 	}
 	r.sayRotated(rec.rotated)
@@ -376,7 +376,7 @@ func (r *rotateRun) resume(ctx context.Context, rec record, precheck bool) error
 
 // recheck is rows 5 and 6: a rotation recorded complete, checked again, or
 // its missing after copy taken.
-func (r *rotateRun) recheck(ctx context.Context, rec record) error {
+func (r *rotateRun) recheck(ctx context.Context, rec *record) error {
 	data, ids, err := r.kf.keyFileBytes(ctx)
 	if err != nil {
 		return stopAfter(err, "the key file")
@@ -405,7 +405,7 @@ func (r *rotateRun) recheck(ctx context.Context, rec record) error {
 	}
 	if names := r.names(); !slices.Equal(rec.hooks, names) {
 		rec.hooks = names
-		if err := r.dir.writeRecord(ctx, &rec); err != nil {
+		if err := r.dir.writeRecord(ctx, rec); err != nil {
 			return stopAfter(err, "the rotation record")
 		}
 	}
@@ -448,11 +448,11 @@ func (r *rotateRun) adopt(ctx context.Context, live KeyIDs) error {
 	}
 	r.say("case: rotated outside rotate-key, adopted")
 	r.sayCopy(before, want)
-	rec := record{oldID: c, newID: live.Current, rotated: rotationTime(time.Now()), state: stateRotating}
+	rec := record{oldID: c, newID: live.Current, rotated: rotationTime(time.Now()), ttl: recordTTL(r.kf.LongestTTL()), state: stateRotating}
 	if err := r.dir.writeRecord(ctx, &rec); err != nil {
 		return stopAfter(err, "the rotation record")
 	}
-	return r.resume(ctx, rec, true)
+	return r.resume(ctx, &rec, true)
 }
 
 // afterCopy checks the after copy of the key file holding new as its

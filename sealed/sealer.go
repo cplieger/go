@@ -81,10 +81,11 @@ type KeyIDs struct {
 
 // Sealer seals and opens values under a ring of at most two keys: the
 // current key seals, and the current and previous keys open. Build one with
-// KeyFile.Sealer, New or NewEphemeral. The zero Sealer and a nil *Sealer
-// hold no key, so every call that needs one answers ErrNoKey, though Seal
-// and SealAtRest answer ErrTooLarge or ErrShortTTL first. A Sealer is safe
-// for concurrent use, and no printer shows its keys.
+// KeyFile.Sealer, New or NewEphemeral; only a KeyFile's has a ttl bound
+// (WithLongestTTL). The zero Sealer and a nil *Sealer hold no key, so every
+// call that needs one answers ErrNoKey, though Seal and SealAtRest answer
+// ErrTooLarge or ErrShortTTL first. A Sealer is safe for concurrent use,
+// and no printer shows its keys.
 type Sealer struct {
 	src *keySource
 }
@@ -136,16 +137,19 @@ func (s *Sealer) load() *ring {
 // from now, rounded down to the whole second, sealed under the current key
 // with a fresh random 96-bit nonce. Past 2^32 seals of one purpose under one
 // key (NIST SP 800-38D §8.3), a repeated nonce reveals the XOR of two
-// payloads and that purpose's authentication key, after which forgeries are
-// trivial (RFC 5116 §5.1.1). It refuses a payload over MaxPayload
-// (ErrTooLarge) and a ttl under one second (ErrShortTTL), with or without a
-// key, and answers ErrNoKey from a Sealer holding none.
+// payloads and that purpose's authentication key, making forgeries trivial
+// (RFC 5116 §5.1.1). With or without a key it refuses a payload over
+// MaxPayload (ErrTooLarge), a ttl under one second (ErrShortTTL) and one over
+// a KeyFile's WithLongestTTL (ErrLongTTL); keyless, it answers ErrNoKey.
 func (s *Sealer) Seal(purpose Purpose, payload []byte, ttl time.Duration) (string, error) {
 	if len(payload) > MaxPayload {
 		return "", ErrTooLarge
 	}
 	if ttl < time.Second {
 		return "", ErrShortTTL
+	}
+	if s != nil && s.src != nil && s.src.bounded && ttl > s.src.bound {
+		return "", ErrLongTTL
 	}
 	// The clock is read before the keys, so a value sealed under a key that
 	// a rotation replaces expires within ttl of the rotation.

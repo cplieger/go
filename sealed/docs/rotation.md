@@ -16,13 +16,23 @@ Run `rotate-key` only from the host command that holds the app's store leases, n
 1. Stop the app.
 2. Run `rotate-key`. It answers 0 once the rotation is complete, and prints the time it rotated. Any other answer says what to do, and running it again resumes where it stopped.
 3. Start the app.
-4. Wait until the app's longest sealing lifetime has passed since the printed time.
+4. Wait until the key file's longest ttl has passed since the printed time, as [The longest ttl](#the-longest-ttl) says.
 5. Run `admin retire-key`.
 6. Keep an off-host copy of each new copy in the rotation directory, as [The rotation directory](#the-rotation-directory) says.
 
 Run one key change at a time. `rotate-key` refuses to start while the last retire's copy is missing, and `admin retire-key` refuses until a rotation is complete.
 
 An unexpired session, sign-in cookie or other expiring value never stops `rotate-key`. `Open` does not return a value's expiry, so sealing an expiring value again would give it a new life. Such values are not sealed again: they expire during step 4's wait.
+
+## The longest ttl
+
+The retire's wait is bounded by a number the key file enforces, not one the app asserts. Open the key file with `OpenKeyFile(ctx, path, sealed.WithLongestTTL(d))`, where `d` is the longest ttl any code passes to `Seal` on the key file's `Sealer`: the app's own sessions and flows, and every library the app hands that `Sealer` to, such as httpwire's page cursors. The host command that runs `rotate-key` and the running app pass the same `d`, from the app's configuration. `KeyFile.LongestTTL` reads it back, so the program that composes both can compare them.
+
+- The key file's `Sealer` refuses a `Seal` whose ttl is over `d` with `ErrLongTTL`. A key file opened with no bound, or with one under a second, refuses every `Seal`. `SealAtRest` takes no bound. A missed issuer therefore fails at its first `Seal`, in the app's tests, instead of outliving the retire.
+- `rotate-key` records the offline key file's `d` in the rotation record, in whole seconds rounded up, when the record first names the new key.
+- `admin retire-key` waits until the rotation time plus the larger of the recorded bound and the running key file's own. A bound lowered after the rotation cannot shorten the wait.
+- Values sealed before a bound was lowered keep their ttl. After lowering it, run the app on the new bound for the old bound's length before the next `rotate-key`, which records the new one.
+- Put a value a client holds for long, such as a trusted-device cookie, on a `Sealer` built with `New` from a `Subkey`, which takes no bound. A rotation changes that subkey, so such values stop opening at the app's start after `rotate-key`.
 
 ## What rotate-key does in each case
 
@@ -31,9 +41,9 @@ An unexpired session, sign-in cookie or other expiring value never stops `rotate
 | # | Key ids | Record | What it does | Exit |
 | --- | --- | --- | --- | --- |
 | 1 | no key | any | refuses `ErrNoKey`: the app's first start creates the key | 1 |
-| 2 | `{C}` | absent, or `done` with new `C` | a fresh rotation: the pre-check, the copy `before-C` (an existing one holding `C` alone is reused, one holding other ids refuses with exit 4), the record `rotating`, the rotation to a new key `N`, the record's new id and time, the copy `after-N`, the re-seal, the completion check and the record `resealed` | 0 |
+| 2 | `{C}` | absent, or `done` with new `C` | a fresh rotation: the pre-check, the copy `before-C` (an existing one holding `C` alone is reused, one holding other ids refuses with exit 4), the record `rotating`, the rotation to a new key `N`, the record's new id, time and bound, the copy `after-N`, the re-seal, the completion check and the record `resealed` | 0 |
 | 3 | `{C}` | `rotating`, old `C`, no new id | the rotation never landed: as row 2 | 0 |
-| 4 | `{N, C}` | `rotating`, old `C` | resumed after the rotation: records `N` and the time where absent, takes `after-N` where absent, then the pre-check, the re-seal, the completion check and the record `resealed` | 0 |
+| 4 | `{N, C}` | `rotating`, old `C` | resumed after the rotation: records `N`, the time and the bound where absent, takes `after-N` where absent, then the pre-check, the re-seal, the completion check and the record `resealed` | 0 |
 | 5 | `{N, C}` | `resealed`, old `C`, new `N`, `after-N` present | checks again: the pre-check, every hook's re-seal and the completion check, so a value a hook missed is sealed again here, and prints the rotation time again | 0 |
 | 6 | `{N, C}` | `resealed`, old `C`, new `N`, `after-N` missing | takes `after-N` again, checked, prints the rotation time again and stops | 0 |
 | 7 | `{N}` | `resealed` or `retired`, new `N`, `retired-N` missing | refuses `ErrRetireUnfinished`: a retire landed and its copy is missing | 1 |
@@ -43,7 +53,7 @@ An unexpired session, sign-in cookie or other expiring value never stops `rotate
 
 Every run after the rotation landed uses `before-C`, read without being written, as the key file before the rotation: a hook gets it as `ResealInput.Before`. A missing `before-C`, or one holding other ids, stops the run with exit 5 and `ErrCopyMismatch`. Put back its off-host copy and run `rotate-key` again. The live key file is never rolled back to it.
 
-An adopted rotation records the run's own time as its rotation time, later than the real one, so the retire's wait only gets longer.
+An adopted rotation records the run's own time as its rotation time, later than the real one, so the retire's wait only gets longer, and the run's own bound.
 
 ## Exit codes
 
@@ -122,13 +132,13 @@ Each holder of the key file, a store or file whose values are sealed under it, g
 
 ## Retiring the previous key
 
-`admin retire-key` calls `RetireKey` with the app's key file, every holder's count under its holder name, and the longest ttl the app passes to `Seal`. It writes nothing until every condition holds:
+`admin retire-key` calls `RetireKey` with the app's key file, opened with its `WithLongestTTL`, and every holder's count under its holder name. It writes nothing until every condition holds:
 
 1. A retire already landed: it finishes the missing `retired-<new id>` and the record, or does nothing.
 2. The key file holds a previous key.
 3. The record shows a completed rotation of exactly these two keys.
 4. `after-<new id>` is present, matches the key file and holds both ids.
-5. The longest ttl has passed since the recorded rotation time.
+5. The larger of the bound the rotation recorded and the key file's own has passed since the recorded rotation time.
 6. Every holder's count, judged with `before-<old id>` as `ResealInput.Before`, is zero, and the counts' holder names are exactly the record's hook names.
 
 Then it removes the previous key from the key file, from the `Sealer` the app already holds at once, and takes `retired-<new id>`, checked to hold the new key alone. A call stopped after the key file changed finishes on the next call.

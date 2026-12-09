@@ -27,10 +27,6 @@ type RetireInput struct {
 	// Pending holds every holder's count, keyed by the holder's name in
 	// RotateInput.Hooks. At least one and at most 4,096.
 	Pending map[string]PendingCount
-	// LongestTTL is the longest ttl the app passes to Seal; at least one
-	// second, Seal's own floor. An app that seals no expiring value passes
-	// time.Second.
-	LongestTTL time.Duration
 }
 
 // RetireReport is what a RetireKey that answered nil did.
@@ -122,13 +118,13 @@ func (e *RetireRefusalError) Code() string {
 }
 
 // RetireKey retires the previous key of a rotation rotate-key completed,
-// from the running app's admin verb. It refuses, writing nothing, until the
-// conditions in docs/rotation.md, "Retiring the previous key", hold, then
-// retires the key in place and copies the key file. It rebuilds no Subkey
-// holder: Subkey derives from the current key alone, and rotate-key runs
-// with the app stopped, so the app's start took every subkey from the new
-// key. A call after a stop finishes the retire and its copy. Calls on one
-// KeyFile run one at a time.
+// from the running app's admin verb. It refuses, writing nothing, until
+// docs/rotation.md's "Retiring the previous key" holds, its wait the larger
+// of the recorded bound and the KeyFile's WithLongestTTL, then retires the
+// key in place and copies the key file. It rebuilds no Subkey holder, since
+// Subkey derives from the current key alone and the app's start after
+// rotate-key, run with the app stopped, took every one. A call after a stop
+// finishes the retire and its copy; calls on one KeyFile run one at a time.
 func RetireKey(ctx context.Context, in RetireInput) (RetireReport, error) {
 	names, err := retireNames(in)
 	if err != nil {
@@ -175,8 +171,6 @@ func retireNames(in RetireInput) ([]string, error) {
 		return nil, fmt.Errorf("%w: no holder", ErrMisuse)
 	case len(in.Pending) > maxHooks:
 		return nil, fmt.Errorf("%w: %d holders, over %d", ErrMisuse, len(in.Pending), maxHooks)
-	case in.LongestTTL < time.Second:
-		return nil, fmt.Errorf("%w: LongestTTL under one second", ErrMisuse)
 	}
 	names := slices.Sorted(maps.Keys(in.Pending))
 	for _, name := range names {
@@ -253,7 +247,8 @@ func (r *retireRun) check(ctx context.Context) error {
 	case err != nil:
 		return err
 	}
-	if notBefore := time.Unix(r.rec.rotated, 0).Add(r.in.LongestTTL); time.Now().Before(notBefore) {
+	wait := max(time.Duration(r.rec.ttl)*time.Second, r.f.LongestTTL())
+	if notBefore := time.Unix(r.rec.rotated, 0).Add(wait); time.Now().Before(notBefore) {
 		ref := r.refuse(ErrRetireWait)
 		ref.NotBefore = notBefore
 		return ref

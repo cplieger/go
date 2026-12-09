@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/cplieger/go/filesafe"
 )
@@ -149,15 +150,33 @@ type noCopy struct{}
 func (*noCopy) Lock()   {}
 func (*noCopy) Unlock() {}
 
-// OpenKeyFile reads the key file at path, an absolute path. Where no file
-// is, it creates nothing and returns a KeyFile holding no key. Otherwise it
-// takes the lease on path+".lock", creating that empty file if needed and
-// waiting until ctx ends (ErrKeyFileInUse), refuses a file another user
-// could read or replace (ErrUnsafeKeyFile) or this release does not read
-// (ErrKeyFileFormat), and writes the file again, serving its keys only once
-// that write is durable (ErrNotDurable). On any error a caller that keeps
-// running hands its stores a nil *Sealer, which holds no key.
-func OpenKeyFile(ctx context.Context, path string) (*KeyFile, error) {
+// KeyFileOption configures OpenKeyFile.
+type KeyFileOption func(*keyFileConfig)
+
+type keyFileConfig struct {
+	longestTTL time.Duration
+}
+
+// WithLongestTTL declares d as the longest ttl the KeyFile's Sealer takes
+// in Seal: a Seal over it answers ErrLongTTL, so the bound covers every
+// issuer that holds that Sealer. RunRotateKey records it with the
+// rotation, and RetireKey waits for the larger of the recorded and the
+// live bound. Without it, or with a d under one second, the Sealer refuses
+// every Seal; a negative d counts as zero. SealAtRest takes no bound. The
+// last WithLongestTTL wins.
+func WithLongestTTL(d time.Duration) KeyFileOption {
+	return func(c *keyFileConfig) { c.longestTTL = max(d, 0) }
+}
+
+// OpenKeyFile reads the key file at path, an absolute path, skipping a nil
+// option. Where no file is, it creates nothing and returns a KeyFile holding
+// no key. Otherwise it takes the lease on path+".lock", creating that empty
+// file if needed and waiting until ctx ends (ErrKeyFileInUse), refuses a
+// file another user could read or replace (ErrUnsafeKeyFile) or this release
+// does not read (ErrKeyFileFormat), and writes the file again, serving its
+// keys only once that write is durable (ErrNotDurable). On any error a
+// caller that keeps running hands its stores a nil *Sealer, holding no key.
+func OpenKeyFile(ctx context.Context, path string, opts ...KeyFileOption) (*KeyFile, error) {
 	if err := filesafe.ValidatePath(path); err != nil {
 		return nil, fmt.Errorf("sealed: key file path: %w", err)
 	}
@@ -165,7 +184,13 @@ func OpenKeyFile(ctx context.Context, path string) (*KeyFile, error) {
 	if platformRefusal != "" {
 		return nil, unsupportedErr(path)
 	}
-	st := &fileState{src: &keySource{}, closing: make(chan struct{})}
+	var cfg keyFileConfig
+	for _, o := range opts {
+		if o != nil {
+			o(&cfg)
+		}
+	}
+	st := &fileState{src: &keySource{bound: cfg.longestTTL, bounded: true}, closing: make(chan struct{})}
 	if err := st.open(ctx, path); err != nil {
 		return nil, err
 	}
@@ -557,6 +582,15 @@ func (f *KeyFile) Sealer() *Sealer {
 		return &Sealer{}
 	}
 	return &Sealer{src: f.st.src}
+}
+
+// LongestTTL returns the bound WithLongestTTL declared when f was opened,
+// zero where none was. A nil or zero f answers zero.
+func (f *KeyFile) LongestTTL() time.Duration {
+	if f == nil || f.st == nil {
+		return 0
+	}
+	return f.st.src.bound
 }
 
 // Close releases f's lease and its keys: f's Sealer holds no key, and f's

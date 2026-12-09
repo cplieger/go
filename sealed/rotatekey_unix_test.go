@@ -126,12 +126,12 @@ func fileIDs(t *testing.T, path string) KeyIDs {
 
 // reopen closes f and opens the key file at path again, as the next run's
 // process would.
-func reopen(t *testing.T, f *KeyFile, path string) *KeyFile {
+func reopen(t *testing.T, f *KeyFile, path string, opts ...KeyFileOption) *KeyFile {
 	t.Helper()
 	if err := f.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
 	}
-	return openKeyFile(t, path)
+	return openKeyFile(t, path, opts...)
 }
 
 // readFile returns the bytes at path, failing the test where none are.
@@ -276,7 +276,7 @@ func TestRotateKeyFresh(t *testing.T) {
 	if lo, hi := ceilSecond(start), ceilSecond(end); rotated < lo || rotated > hi {
 		t.Errorf("rotated %d, want within %d to %d", rotated, lo, hi)
 	}
-	want := fmt.Sprintf("sealed rotation 1\nold %s\nnew %s\nrotated %d\nstate resealed\nhook accounts.users\nhook product.settings\n", c, ids.Current, rotated)
+	want := fmt.Sprintf("sealed rotation 1\nold %s\nnew %s\nrotated %d\nttl 0\nstate resealed\nhook accounts.users\nhook product.settings\n", c, ids.Current, rotated)
 	if rec != want {
 		t.Errorf("record = %q, want %q", rec, want)
 	}
@@ -501,7 +501,7 @@ func TestRotateKeyHookCachedBeforeRotate(t *testing.T) {
 func TestRotateKeyExpiringDoesNotBlock(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		path := filepath.Join(privateDir(t), "sealing.key")
-		f := createKeyFile(t, path)
+		f := createKeyFile(t, path, WithLongestTTL(time.Hour))
 		s := f.Sealer()
 		live, err := s.Seal(holderPurpose, []byte("session"), time.Hour)
 		if err != nil {

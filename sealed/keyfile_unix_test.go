@@ -70,9 +70,9 @@ func writeKeyFile(t *testing.T, dir, text string, mode os.FileMode) string {
 
 // openKeyFile opens path, failing the test on an error, and closes the
 // KeyFile when the test ends.
-func openKeyFile(t *testing.T, path string) *KeyFile {
+func openKeyFile(t *testing.T, path string, opts ...KeyFileOption) *KeyFile {
 	t.Helper()
-	f, err := OpenKeyFile(t.Context(), path)
+	f, err := OpenKeyFile(t.Context(), path, opts...)
 	if err != nil {
 		t.Fatalf("OpenKeyFile: %v", err)
 	}
@@ -111,17 +111,17 @@ func checkKeyless(t *testing.T, f *KeyFile, err error) {
 
 // openKeyless opens path, where nothing is, as a keyless KeyFile, and
 // closes it when the test ends.
-func openKeyless(t *testing.T, path string) *KeyFile {
+func openKeyless(t *testing.T, path string, opts ...KeyFileOption) *KeyFile {
 	t.Helper()
-	f, err := OpenKeyFile(t.Context(), path)
+	f, err := OpenKeyFile(t.Context(), path, opts...)
 	checkKeyless(t, f, err)
 	return f
 }
 
 // createKeyFile opens path, where nothing is, and creates its key file.
-func createKeyFile(t *testing.T, path string) *KeyFile {
+func createKeyFile(t *testing.T, path string, opts ...KeyFileOption) *KeyFile {
 	t.Helper()
-	f := openKeyless(t, path)
+	f := openKeyless(t, path, opts...)
 	if err := f.Create(t.Context()); err != nil {
 		t.Fatalf("Create: %v", err)
 	}

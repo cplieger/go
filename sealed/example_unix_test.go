@@ -64,7 +64,9 @@ func ExampleRunRotateKey() {
 	}
 	defer os.RemoveAll(dir)
 	ctx := context.Background()
-	keys, err := sealed.OpenKeyFile(ctx, filepath.Join(dir, "keys", "sealing.key"))
+	// The longest ttl the app passes to Seal, from its configuration: the
+	// offline command and the running app pass the same.
+	keys, err := sealed.OpenKeyFile(ctx, filepath.Join(dir, "keys", "sealing.key"), sealed.WithLongestTTL(time.Second))
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -89,9 +91,8 @@ func ExampleRunRotateKey() {
 	// The running app's admin retire-key, with the holder's count under the
 	// name its hook has.
 	retire := sealed.RetireInput{
-		KeyFile:    keys,
-		Pending:    map[string]sealed.PendingCount{"example.tokens": store.count},
-		LongestTTL: time.Second, // the app seals no expiring value
+		KeyFile: keys,
+		Pending: map[string]sealed.PendingCount{"example.tokens": store.count},
 	}
 	_, err = sealed.RetireKey(ctx, retire)
 	refusal, ok := errors.AsType[*sealed.RetireRefusalError](err)

@@ -52,19 +52,21 @@ A rotation keeps its progress and its copies of the key file in the rotation dir
 
 Each copy is a key file in the grammar above, read with its rules. A copy is written only under a name where nothing is, then read back and compared with the key file byte for byte and with the key ids the step expects. A copy that is missing, differs or holds other ids is `ErrCopyMismatch`. A copy is never written over and never installed as the key file.
 
-The record holds key ids and a time, never a key:
+The record holds key ids, a time and a ttl, never a key:
 
 ```abnf
-record        = rec-version old-line [new-line rotated-line] state-line *hook-line
+record        = rec-version old-line [new-line rotated-line ttl-line] state-line *hook-line
 rec-version   = %s"sealed rotation 1" LF
 old-line      = %s"old" SP id LF
 new-line      = %s"new" SP id LF
 rotated-line  = %s"rotated" SP unix LF
+ttl-line      = %s"ttl" SP seconds LF
 state-line    = %s"state" SP state LF
 state         = %s"rotating" / %s"resealed" / %s"retired" / %s"done"
 hook-line     = %s"hook" SP holder LF
 holder        = 1*257(%x61-7A / %x30-39 / "." / "_" / "/" / "-")
 unix          = "0" / (%x31-39 *18%x30-39)   ; Unix seconds, at most 2^63 - 1
+seconds       = "0" / (%x31-39 *9%x30-39)    ; at most 9,223,372,036
 ```
 
 A reader refuses a record that breaks one of these rules, at most 1,077,504 bytes are read, and every refusal is the same answer:
@@ -73,8 +75,11 @@ A reader refuses a record that breaks one of these rules, at most 1,077,504 byte
 2. The new id differs from the old one.
 3. A `rotating` record has no hook line. Every other state has a new line and at least one hook line.
 4. The hook lines are in strictly increasing byte order, at most 4,096 of them.
+5. The ttl is at most 9,223,372,036.
 
 `rotated` is the time the rotation's key file write returned, in Unix seconds rounded up, so the retire's wait never ends early. A resume that finds the rotation landed with no time recorded, and a rotation adopted from outside the two verbs, record the run's own time, which is later.
+
+`ttl` is the bound the key file was opened with in the run that first named the new key (`WithLongestTTL`), in whole seconds rounded up, and at most the 9,223,372,036 seconds a Go `time.Duration` holds. A record with a new line and no ttl line is refused.
 
 ## Sealed values
 

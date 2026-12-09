@@ -906,8 +906,8 @@ func TestPreRenameFailure(t *testing.T) {
 		start func(t *testing.T, path string) *KeyFile
 		write func(*KeyFile, context.Context) error
 	}{
-		{"Create", openKeyless, (*KeyFile).Create},
-		{"rotate", createKeyFile, (*KeyFile).rotate},
+		{"Create", func(t *testing.T, path string) *KeyFile { return openKeyless(t, path) }, (*KeyFile).Create},
+		{"rotate", func(t *testing.T, path string) *KeyFile { return createKeyFile(t, path) }, (*KeyFile).rotate},
 		{"retire", func(t *testing.T, path string) *KeyFile {
 			f := createKeyFile(t, path)
 			if err := f.rotate(t.Context()); err != nil {

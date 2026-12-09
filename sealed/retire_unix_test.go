@@ -32,10 +32,19 @@ type retireFixture struct {
 	rotated int64
 }
 
+// rotatedForRetire is rotatedWithTTL with no bound declared, offline or
+// live.
 func rotatedForRetire(t *testing.T, names ...string) *retireFixture {
 	t.Helper()
+	return rotatedWithTTL(t, 0, 0, names...)
+}
+
+// rotatedWithTTL is a retireFixture whose rotation ran on a key file opened
+// with the bound offline, and whose app opened it again with live.
+func rotatedWithTTL(t *testing.T, offline, live time.Duration, names ...string) *retireFixture {
+	t.Helper()
 	path := filepath.Join(privateDir(t), "sealing.key")
-	f := createKeyFile(t, path)
+	f := createKeyFile(t, path, WithLongestTTL(offline))
 	c := fileIDs(t, path).Current
 	old, err := f.Sealer().SealAtRest(holderPurpose, []byte("old"))
 	if err != nil {
@@ -50,7 +59,7 @@ func rotatedForRetire(t *testing.T, names ...string) *retireFixture {
 	if code, _, errOut := runRotate(t, f, hooks); code != 0 {
 		t.Fatalf("rotation: exit %d, stderr %q; want 0", code, errOut)
 	}
-	f = reopen(t, f, path)
+	f = reopen(t, f, path, WithLongestTTL(live))
 	m := rotatedTimes.FindStringSubmatch(readFile(t, path+rotationSuffix+"/record"))
 	if m == nil {
 		t.Fatal("the record has no rotated line")
@@ -72,16 +81,16 @@ func (fx *retireFixture) counts() map[string]PendingCount {
 	return counts
 }
 
-func (fx *retireFixture) input(longest time.Duration) RetireInput {
-	return RetireInput{KeyFile: fx.f, Pending: fx.counts(), LongestTTL: longest}
+func (fx *retireFixture) input() RetireInput {
+	return RetireInput{KeyFile: fx.f, Pending: fx.counts()}
 }
 
 func (fx *retireFixture) rotationPath(name string) string {
 	return filepath.Join(fx.path+rotationSuffix, name)
 }
 
-// pastWait advances a bubble's clock past a one-second LongestTTL from a
-// rotation time rounded up to its second.
+// pastWait advances a bubble's clock past a rotation time rounded up to its
+// second, and past a one-second bound from it.
 func pastWait() { time.Sleep(2 * time.Second) }
 
 // checkRetireRefusal checks that err is a *RetireRefusalError for sentinel with
@@ -122,7 +131,7 @@ func TestRetireKeyRefusesBeforeWrite(t *testing.T) {
 	}{
 		"no rotation": {func(t *testing.T) (RetireInput, KeyIDs) {
 			f := createKeyFile(t, filepath.Join(privateDir(t), "sealing.key"))
-			return RetireInput{KeyFile: f, Pending: map[string]PendingCount{"a": zeroCount}, LongestTTL: time.Second}, f.Sealer().KeyIDs()
+			return RetireInput{KeyFile: f, Pending: map[string]PendingCount{"a": zeroCount}}, f.Sealer().KeyIDs()
 		}, refusal{sentinel: ErrNoRotation, code: "key_no_rotation"}},
 		"previous key gone before the re-seal": {func(t *testing.T) (RetireInput, KeyIDs) {
 			path := filepath.Join(privateDir(t), "sealing.key")
@@ -134,7 +143,7 @@ func TestRetireKeyRefusesBeforeWrite(t *testing.T) {
 				t.Fatal(err)
 			}
 			pastWait()
-			return RetireInput{KeyFile: f, Pending: map[string]PendingCount{"a": zeroCount}, LongestTTL: time.Second}, f.Sealer().KeyIDs()
+			return RetireInput{KeyFile: f, Pending: map[string]PendingCount{"a": zeroCount}}, f.Sealer().KeyIDs()
 		}, refusal{sentinel: ErrNoRotation, code: "key_no_rotation"}},
 		"rotation stopped before its re-seal": {func(t *testing.T) (RetireInput, KeyIDs) {
 			path := filepath.Join(privateDir(t), "sealing.key")
@@ -144,7 +153,7 @@ func TestRetireKeyRefusesBeforeWrite(t *testing.T) {
 			}
 			f = reopen(t, f, path)
 			pastWait()
-			return RetireInput{KeyFile: f, Pending: map[string]PendingCount{"a": zeroCount}, LongestTTL: time.Second}, f.Sealer().KeyIDs()
+			return RetireInput{KeyFile: f, Pending: map[string]PendingCount{"a": zeroCount}}, f.Sealer().KeyIDs()
 		}, refusal{sentinel: ErrRotationIncomplete, code: "key_rotation_incomplete"}},
 		"rotated with no record": {func(t *testing.T) (RetireInput, KeyIDs) {
 			f := createKeyFile(t, filepath.Join(privateDir(t), "sealing.key"))
@@ -152,7 +161,7 @@ func TestRetireKeyRefusesBeforeWrite(t *testing.T) {
 				t.Fatal(err)
 			}
 			pastWait()
-			return RetireInput{KeyFile: f, Pending: map[string]PendingCount{"a": zeroCount}, LongestTTL: time.Second}, f.Sealer().KeyIDs()
+			return RetireInput{KeyFile: f, Pending: map[string]PendingCount{"a": zeroCount}}, f.Sealer().KeyIDs()
 		}, refusal{sentinel: ErrRotationIncomplete, code: "key_rotation_incomplete"}},
 		"record not readable": {func(t *testing.T) (RetireInput, KeyIDs) {
 			fx := rotatedForRetire(t, "a")
@@ -160,7 +169,7 @@ func TestRetireKeyRefusesBeforeWrite(t *testing.T) {
 				t.Fatal(err)
 			}
 			pastWait()
-			return fx.input(time.Second), fx.f.Sealer().KeyIDs()
+			return fx.input(), fx.f.Sealer().KeyIDs()
 		}, refusal{sentinel: ErrRotationIncomplete, code: "key_rotation_incomplete"}},
 		"after copy missing": {func(t *testing.T) (RetireInput, KeyIDs) {
 			fx := rotatedForRetire(t, "a")
@@ -168,7 +177,7 @@ func TestRetireKeyRefusesBeforeWrite(t *testing.T) {
 				t.Fatal(err)
 			}
 			pastWait()
-			return fx.input(time.Second), fx.f.Sealer().KeyIDs()
+			return fx.input(), fx.f.Sealer().KeyIDs()
 		}, refusal{sentinel: ErrCopyMismatch, code: "key_copy_mismatch"}},
 		"after copy of another key file": {func(t *testing.T) (RetireInput, KeyIDs) {
 			fx := rotatedForRetire(t, "a")
@@ -176,20 +185,29 @@ func TestRetireKeyRefusesBeforeWrite(t *testing.T) {
 				t.Fatal(err)
 			}
 			pastWait()
-			return fx.input(time.Second), fx.f.Sealer().KeyIDs()
+			return fx.input(), fx.f.Sealer().KeyIDs()
 		}, refusal{sentinel: ErrCopyMismatch, code: "key_copy_mismatch"}},
 		"longest ttl not passed": {func(t *testing.T) (RetireInput, KeyIDs) {
-			fx := rotatedForRetire(t, "a")
+			fx := rotatedWithTTL(t, day, day, "a")
 			pastWait()
-			return fx.input(day), fx.f.Sealer().KeyIDs()
+			return fx.input(), fx.f.Sealer().KeyIDs()
 		}, refusal{sentinel: ErrRetireWait, code: "key_retire_wait", notBefore: day}},
+		"record with no ttl line": {func(t *testing.T) (RetireInput, KeyIDs) {
+			fx := rotatedForRetire(t, "a")
+			text := recordText("sealed rotation 1", "old "+fx.c, "new "+fx.n, "rotated "+strconv.FormatInt(fx.rotated, 10), "state resealed", "hook a")
+			if err := os.WriteFile(fx.rotationPath(recordName), []byte(text), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			pastWait()
+			return fx.input(), fx.f.Sealer().KeyIDs()
+		}, refusal{sentinel: ErrRotationIncomplete, code: "key_rotation_incomplete"}},
 		"before copy missing": {func(t *testing.T) (RetireInput, KeyIDs) {
 			fx := rotatedForRetire(t, "a")
 			if err := os.Remove(fx.rotationPath(beforePrefix + fx.c)); err != nil {
 				t.Fatal(err)
 			}
 			pastWait()
-			return fx.input(time.Second), fx.f.Sealer().KeyIDs()
+			return fx.input(), fx.f.Sealer().KeyIDs()
 		}, refusal{sentinel: ErrCopyMismatch, code: "key_copy_mismatch"}},
 		"before copy of another key file": {func(t *testing.T) (RetireInput, KeyIDs) {
 			fx := rotatedForRetire(t, "a")
@@ -197,13 +215,13 @@ func TestRetireKeyRefusesBeforeWrite(t *testing.T) {
 				t.Fatal(err)
 			}
 			pastWait()
-			return fx.input(time.Second), fx.f.Sealer().KeyIDs()
+			return fx.input(), fx.f.Sealer().KeyIDs()
 		}, refusal{sentinel: ErrCopyMismatch, code: "key_copy_mismatch"}},
 		"a holder counts a value": {func(t *testing.T) (RetireInput, KeyIDs) {
 			fx := rotatedForRetire(t, "a", "b")
 			fx.holders["b"].values["settings/restored"] = fx.old
 			pastWait()
-			return fx.input(time.Second), fx.f.Sealer().KeyIDs()
+			return fx.input(), fx.f.Sealer().KeyIDs()
 		}, refusal{sentinel: ErrValuesPending, code: "key_values_pending", pending: []HolderCount{{"b", 1}}}},
 	}
 	for name, tc := range cases {
@@ -259,33 +277,29 @@ func TestRetireKeyMisuse(t *testing.T) {
 	}
 	cases := map[string]func(fx *retireFixture) RetireInput{
 		"nil KeyFile": func(*retireFixture) RetireInput {
-			return RetireInput{Pending: map[string]PendingCount{"a": zeroCount}, LongestTTL: time.Second}
+			return RetireInput{Pending: map[string]PendingCount{"a": zeroCount}}
 		},
-		"nil Pending": func(fx *retireFixture) RetireInput { return RetireInput{KeyFile: fx.f, LongestTTL: time.Second} },
+		"nil Pending": func(fx *retireFixture) RetireInput { return RetireInput{KeyFile: fx.f} },
 		"empty Pending": func(fx *retireFixture) RetireInput {
-			return RetireInput{KeyFile: fx.f, Pending: map[string]PendingCount{}, LongestTTL: time.Second}
+			return RetireInput{KeyFile: fx.f, Pending: map[string]PendingCount{}}
 		},
 		"over 4096 names": func(fx *retireFixture) RetireInput {
-			return RetireInput{KeyFile: fx.f, Pending: over, LongestTTL: time.Second}
+			return RetireInput{KeyFile: fx.f, Pending: over}
 		},
 		"nil function": func(fx *retireFixture) RetireInput {
-			return RetireInput{KeyFile: fx.f, Pending: map[string]PendingCount{"a": nil}, LongestTTL: time.Second}
+			return RetireInput{KeyFile: fx.f, Pending: map[string]PendingCount{"a": nil}}
 		},
 		"empty name": func(fx *retireFixture) RetireInput {
-			return RetireInput{KeyFile: fx.f, Pending: map[string]PendingCount{"a": zeroCount, "": zeroCount}, LongestTTL: time.Second}
+			return RetireInput{KeyFile: fx.f, Pending: map[string]PendingCount{"a": zeroCount, "": zeroCount}}
 		},
 		"258-byte name": func(fx *retireFixture) RetireInput {
-			return RetireInput{KeyFile: fx.f, Pending: map[string]PendingCount{"a": zeroCount, strings.Repeat("a", 258): zeroCount}, LongestTTL: time.Second}
+			return RetireInput{KeyFile: fx.f, Pending: map[string]PendingCount{"a": zeroCount, strings.Repeat("a", 258): zeroCount}}
 		},
 		"a byte outside the alphabet": func(fx *retireFixture) RetireInput {
-			return RetireInput{KeyFile: fx.f, Pending: map[string]PendingCount{"A": zeroCount}, LongestTTL: time.Second}
+			return RetireInput{KeyFile: fx.f, Pending: map[string]PendingCount{"A": zeroCount}}
 		},
-		"zero LongestTTL": func(fx *retireFixture) RetireInput {
-			return RetireInput{KeyFile: fx.f, Pending: map[string]PendingCount{"a": zeroCount}}
-		},
-		"LongestTTL under one second": func(fx *retireFixture) RetireInput { return fx.input(time.Second - time.Nanosecond) },
 		"a negative count": func(fx *retireFixture) RetireInput {
-			return RetireInput{KeyFile: fx.f, Pending: map[string]PendingCount{"a": func(context.Context, ResealInput) (int, error) { return -1, nil }}, LongestTTL: time.Second}
+			return RetireInput{KeyFile: fx.f, Pending: map[string]PendingCount{"a": func(context.Context, ResealInput) (int, error) { return -1, nil }}}
 		},
 	}
 	for name, input := range cases {
@@ -308,38 +322,63 @@ func TestRetireKeyMisuse(t *testing.T) {
 	t.Run("keyless KeyFile", func(t *testing.T) {
 		dir := privateDir(t)
 		f := openKeyless(t, filepath.Join(dir, "sealing.key"))
-		_, err := RetireKey(t.Context(), RetireInput{KeyFile: f, Pending: map[string]PendingCount{"a": zeroCount}, LongestTTL: time.Second})
+		_, err := RetireKey(t.Context(), RetireInput{KeyFile: f, Pending: map[string]PendingCount{"a": zeroCount}})
 		if !errors.Is(err, ErrNoKey) {
 			t.Errorf("RetireKey = %v, want ErrNoKey", err)
 		}
 		checkEmptyDir(t, dir)
 	})
 	t.Run("zero KeyFile", func(t *testing.T) {
-		_, err := RetireKey(t.Context(), RetireInput{KeyFile: &KeyFile{}, Pending: map[string]PendingCount{"a": zeroCount}, LongestTTL: time.Second})
+		_, err := RetireKey(t.Context(), RetireInput{KeyFile: &KeyFile{}, Pending: map[string]PendingCount{"a": zeroCount}})
 		if !errors.Is(err, ErrNoKey) {
 			t.Errorf("RetireKey = %v, want ErrNoKey", err)
 		}
 	})
 }
 
-// TestRetireKeyWaitsLongestTTL checks the wait: one nanosecond before the
-// recorded rotation time plus LongestTTL it refuses with that time as
-// NotBefore, and at it, it retires.
+// TestRetireKeyWaitsLongestTTL checks the wait: until the recorded
+// rotation time plus the larger of the bound the rotation recorded and the
+// live key file's, so a bound that shrank after the rotation cannot
+// shorten it. One nanosecond before, it refuses with that time as
+// NotBefore; at it, it retires.
 func TestRetireKeyWaitsLongestTTL(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		fx := rotatedForRetire(t, "a")
-		notBefore := time.Unix(fx.rotated, 0).Add(time.Hour)
-		time.Sleep(time.Until(notBefore) - time.Nanosecond)
-		_, err := RetireKey(t.Context(), fx.input(time.Hour))
-		ref := checkRetireRefusal(t, err, ErrRetireWait, "key_retire_wait", KeyIDs{Current: fx.n, Previous: fx.c})
-		if !ref.NotBefore.Equal(notBefore) {
-			t.Errorf("NotBefore = %v, want %v", ref.NotBefore, notBefore)
-		}
-		time.Sleep(time.Nanosecond)
-		rep, err := RetireKey(t.Context(), fx.input(time.Hour))
-		if err != nil || rep.Retired != fx.c {
-			t.Errorf("at the wait's end RetireKey = %+v, %v; want %s retired", rep, err, fx.c)
-		}
+	cases := map[string]struct {
+		offline, live, wait time.Duration
+	}{
+		"recorded 24 hours, live 1 hour":  {24 * time.Hour, time.Hour, 24 * time.Hour},
+		"recorded 1 hour, live 24 hours":  {time.Hour, 24 * time.Hour, 24 * time.Hour},
+		"both 1 hour":                     {time.Hour, time.Hour, time.Hour},
+		"recorded none, live 1 hour":      {0, time.Hour, time.Hour},
+		"recorded 1.5 seconds, live none": {1500 * time.Millisecond, 0, 2 * time.Second},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				fx := rotatedWithTTL(t, c.offline, c.live, "a")
+				notBefore := time.Unix(fx.rotated, 0).Add(c.wait)
+				time.Sleep(time.Until(notBefore) - time.Nanosecond)
+				_, err := RetireKey(t.Context(), fx.input())
+				ref := checkRetireRefusal(t, err, ErrRetireWait, "key_retire_wait", KeyIDs{Current: fx.n, Previous: fx.c})
+				if !ref.NotBefore.Equal(notBefore) {
+					t.Errorf("NotBefore = %v, want %v", ref.NotBefore, notBefore)
+				}
+				time.Sleep(time.Nanosecond)
+				rep, err := RetireKey(t.Context(), fx.input())
+				if err != nil || rep.Retired != fx.c {
+					t.Errorf("at the wait's end RetireKey = %+v, %v; want %s retired", rep, err, fx.c)
+				}
+			})
+		})
+	}
+	t.Run("none declared", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			fx := rotatedForRetire(t, "a")
+			time.Sleep(time.Until(time.Unix(fx.rotated, 0)))
+			rep, err := RetireKey(t.Context(), fx.input())
+			if err != nil || rep.Retired != fx.c {
+				t.Errorf("at the rotation time RetireKey = %+v, %v; want %s retired", rep, err, fx.c)
+			}
+		})
 	})
 }
 
@@ -371,7 +410,7 @@ func TestRetireKeySumsCounts(t *testing.T) {
 				return answers[name], nil
 			}
 		}
-		in := RetireInput{KeyFile: fx.f, Pending: counts, LongestTTL: time.Second}
+		in := RetireInput{KeyFile: fx.f, Pending: counts}
 		before := treeState(t, fx.path)
 		_, err := RetireKey(t.Context(), in)
 		ref := checkRetireRefusal(t, err, ErrValuesPending, "key_values_pending", KeyIDs{Current: fx.n, Previous: fx.c})
@@ -408,7 +447,7 @@ func TestRetireKeySumsCounts(t *testing.T) {
 		for _, name := range names {
 			ordered[name] = func(context.Context, ResealInput) (int, error) { calls = append(calls, name); return 0, nil }
 		}
-		if _, err := RetireKey(t.Context(), RetireInput{KeyFile: many.f, Pending: ordered, LongestTTL: time.Second}); err != nil {
+		if _, err := RetireKey(t.Context(), RetireInput{KeyFile: many.f, Pending: ordered}); err != nil {
 			t.Fatal(err)
 		}
 		if !slices.Equal(calls, names) {
@@ -443,7 +482,7 @@ func TestRetireKeyHolderNamesMatch(t *testing.T) {
 					counts[n] = func(context.Context, ResealInput) (int, error) { ran++; return 0, nil }
 				}
 				before := treeState(t, fx.path)
-				_, err := RetireKey(t.Context(), RetireInput{KeyFile: fx.f, Pending: counts, LongestTTL: time.Second})
+				_, err := RetireKey(t.Context(), RetireInput{KeyFile: fx.f, Pending: counts})
 				ref := checkRetireRefusal(t, err, ErrValuesPending, "key_values_pending", KeyIDs{Current: fx.n, Previous: fx.c})
 				if !slices.Equal(ref.Pending, tc.want) {
 					t.Errorf("Pending = %v, want %v", ref.Pending, tc.want)
@@ -469,7 +508,7 @@ func TestRetireKeyInPlace(t *testing.T) {
 		if p, cur, err := s.OpenAtRest(holderPurpose, fx.old); err != nil || cur || string(p) != "old" {
 			t.Fatalf("before the retire the old value opens %q, %v, %v; want old, not current", p, cur, err)
 		}
-		rep, err := RetireKey(t.Context(), fx.input(time.Second))
+		rep, err := RetireKey(t.Context(), fx.input())
 		if want := (RetireReport{Retired: fx.c, Current: fx.n, Copy: "retired-" + fx.n}); err != nil || rep != want {
 			t.Fatalf("RetireKey = %+v, %v; want %+v", rep, err, want)
 		}
@@ -488,7 +527,7 @@ func TestRetireKeyInPlace(t *testing.T) {
 		if got, want := readFile(t, fx.rotationPath(rep.Copy)), readFile(t, fx.path); got != want {
 			t.Errorf("%s = %q, want the key file %q", rep.Copy, got, want)
 		}
-		want := recordText("sealed rotation 1", "old "+fx.c, "new "+fx.n, "rotated "+strconv.FormatInt(fx.rotated, 10), "state done", "hook a")
+		want := recordText("sealed rotation 1", "old "+fx.c, "new "+fx.n, "rotated "+strconv.FormatInt(fx.rotated, 10), "ttl 0", "state done", "hook a")
 		if got := readFile(t, fx.rotationPath(recordName)); got != want {
 			t.Errorf("record = %q, want %q", got, want)
 		}
@@ -517,7 +556,7 @@ func TestRetireKeyFinishesCopy(t *testing.T) {
 				fx := rotatedForRetire(t, "a")
 				pastWait()
 				fired := stopOnce(t, stopRefused, nil, match)
-				if _, err := RetireKey(t.Context(), fx.input(time.Second)); err == nil || !*fired {
+				if _, err := RetireKey(t.Context(), fx.input()); err == nil || !*fired {
 					t.Fatalf("stopped call = %v, fired %v; want an error", err, *fired)
 				}
 				if got := fileIDs(t, fx.path); got != (KeyIDs{Current: fx.n}) {
@@ -529,7 +568,7 @@ func TestRetireKeyFinishesCopy(t *testing.T) {
 					t.Errorf("rotate-key: exit %d, stderr %q; want 1, ErrRetireUnfinished", code, errOut)
 				}
 				f = reopen(t, f, fx.path)
-				rep, err := RetireKey(t.Context(), RetireInput{KeyFile: f, Pending: fx.counts(), LongestTTL: time.Second})
+				rep, err := RetireKey(t.Context(), RetireInput{KeyFile: f, Pending: fx.counts()})
 				if want := (RetireReport{Current: fx.n, Copy: "retired-" + fx.n}); err != nil || rep != want {
 					t.Fatalf("next RetireKey = %+v, %v; want %+v", rep, err, want)
 				}
@@ -542,10 +581,10 @@ func TestRetireKeyFinishesCopy(t *testing.T) {
 			fx := rotatedForRetire(t, "a")
 			pastWait()
 			stopOnce(t, stopRefused, nil, func(n string, d []byte) bool { return isRecord(n, d, "state done") })
-			if _, err := RetireKey(t.Context(), fx.input(time.Second)); err == nil {
+			if _, err := RetireKey(t.Context(), fx.input()); err == nil {
 				t.Fatal("stopped call = nil, want an error")
 			}
-			rep, err := RetireKey(t.Context(), fx.input(time.Second))
+			rep, err := RetireKey(t.Context(), fx.input())
 			if want := (RetireReport{Current: fx.n, Copy: "retired-" + fx.n}); err != nil || rep != want {
 				t.Fatalf("next RetireKey = %+v, %v; want %+v", rep, err, want)
 			}
@@ -558,13 +597,13 @@ func TestRetireKeyFinishesCopy(t *testing.T) {
 				fx := rotatedForRetire(t, "a")
 				pastWait()
 				stopOnce(t, kind, nil, func(n string, _ []byte) bool { return n == filepath.Base(fx.path) })
-				if _, err := RetireKey(t.Context(), fx.input(time.Second)); err == nil {
+				if _, err := RetireKey(t.Context(), fx.input()); err == nil {
 					t.Fatal("stopped call = nil, want an error")
 				}
 				if got := fx.f.Sealer().KeyIDs(); got != (KeyIDs{Current: fx.n, Previous: fx.c}) {
 					t.Errorf("Sealer ids after the stop = %+v, want both keys", got)
 				}
-				rep, err := RetireKey(t.Context(), fx.input(time.Second))
+				rep, err := RetireKey(t.Context(), fx.input())
 				if want := (RetireReport{Retired: fx.c, Current: fx.n, Copy: "retired-" + fx.n}); err != nil || rep != want {
 					t.Fatalf("next RetireKey = %+v, %v; want %+v", rep, err, want)
 				}
@@ -587,7 +626,7 @@ func checkRetired(t *testing.T, fx *retireFixture) {
 	if got := fileIDs(t, fx.rotationPath(retiredPrefix+fx.n)); got != (KeyIDs{Current: fx.n}) {
 		t.Errorf("retired-N ids = %+v, want %s alone", got, fx.n)
 	}
-	want := recordText("sealed rotation 1", "old "+fx.c, "new "+fx.n, "rotated "+strconv.FormatInt(fx.rotated, 10), "state done", "hook a")
+	want := recordText("sealed rotation 1", "old "+fx.c, "new "+fx.n, "rotated "+strconv.FormatInt(fx.rotated, 10), "ttl 0", "state done", "hook a")
 	if got := readFile(t, fx.rotationPath(recordName)); got != want {
 		t.Errorf("record = %q, want %q", got, want)
 	}
@@ -600,18 +639,18 @@ func TestRetireKeyIdempotent(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		fx := rotatedForRetire(t, "a")
 		pastWait()
-		if _, err := RetireKey(t.Context(), fx.input(time.Second)); err != nil {
+		if _, err := RetireKey(t.Context(), fx.input()); err != nil {
 			t.Fatal(err)
 		}
 		before := treeState(t, fx.path)
 		want := RetireReport{Current: fx.n, Copy: "retired-" + fx.n}
-		if rep, err := RetireKey(t.Context(), fx.input(time.Second)); err != nil || rep != want {
+		if rep, err := RetireKey(t.Context(), fx.input()); err != nil || rep != want {
 			t.Errorf("second call = %+v, %v; want %+v", rep, err, want)
 		}
 		checkTreeUnchanged(t, fx.path, before)
 		f := reopen(t, fx.f, fx.path)
 		before = treeState(t, fx.path)
-		if rep, err := RetireKey(t.Context(), RetireInput{KeyFile: f, Pending: fx.counts(), LongestTTL: time.Second}); err != nil || rep != want {
+		if rep, err := RetireKey(t.Context(), RetireInput{KeyFile: f, Pending: fx.counts()}); err != nil || rep != want {
 			t.Errorf("call after a restart = %+v, %v; want %+v", rep, err, want)
 		}
 		checkTreeUnchanged(t, fx.path, before)
@@ -635,7 +674,7 @@ func TestRetireKeyOneAtATime(t *testing.T) {
 		inFlight.Add(-1)
 		return 0, nil
 	}
-	in := RetireInput{KeyFile: fx.f, Pending: map[string]PendingCount{"a": count}, LongestTTL: time.Second}
+	in := RetireInput{KeyFile: fx.f, Pending: map[string]PendingCount{"a": count}}
 	start := make(chan struct{})
 	reports := make([]RetireReport, 2)
 	errs := make([]error, 2)
@@ -705,7 +744,7 @@ func TestRetireKeySubkeyPending(t *testing.T) {
 			p, err := h.hook(t).Pending(ctx, in)
 			return p.Stale, err
 		}
-		in := RetireInput{KeyFile: f, Pending: map[string]PendingCount{holder: count}, LongestTTL: time.Second}
+		in := RetireInput{KeyFile: f, Pending: map[string]PendingCount{holder: count}}
 		pastWait()
 		live := KeyIDs{Current: n, Previous: c}
 
@@ -769,7 +808,7 @@ func TestRetireNeedsNoRestart(t *testing.T) {
 			}
 		}
 		check("after the start")
-		if _, err := RetireKey(t.Context(), fx.input(time.Second)); err != nil {
+		if _, err := RetireKey(t.Context(), fx.input()); err != nil {
 			t.Fatal(err)
 		}
 		check("after RetireKey")

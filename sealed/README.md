@@ -26,12 +26,13 @@ go get github.com/cplieger/go/sealed/v2@latest
 
 ## Usage
 
-Open the key file at start, create it at the first start, and hand its `Sealer` to every store:
+Open the key file at start, with the longest ttl the app passes to `Seal`, create it at the first start, and hand its `Sealer` to every store:
 
 ```go
 const tokenPurpose sealed.Purpose = "example/github-token"
 
-keys, err := sealed.OpenKeyFile(ctx, cfg.KeyPath) // your app's own setting, an absolute path
+// cfg is your app's own settings: an absolute path, and the longest ttl it seals with
+keys, err := sealed.OpenKeyFile(ctx, cfg.KeyPath, sealed.WithLongestTTL(cfg.SessionTTL))
 if err != nil {
 	return err // ErrUnsafeKeyFile, ErrKeyFileFormat, ErrKeyFileInUse: a key outage, never a new key
 }
@@ -60,9 +61,8 @@ func rotateKey(ctx context.Context, keys *sealed.KeyFile, args []string) int {
 // The running app's admin retire-key.
 func retireKey(ctx context.Context, keys *sealed.KeyFile) (sealed.RetireReport, error) {
 	return sealed.RetireKey(ctx, sealed.RetireInput{
-		KeyFile:    keys,
-		Pending:    map[string]sealed.PendingCount{"app.tokens": tokens.Pending},
-		LongestTTL: sessionTTL, // the longest ttl the app passes to Seal
+		KeyFile: keys, // opened with the same WithLongestTTL as the host command's
+		Pending: map[string]sealed.PendingCount{"app.tokens": tokens.Pending},
 	}) // *RetireRefusalError: its Code() and facts say which condition is unmet
 }
 ```
@@ -71,13 +71,13 @@ The package examples on pkg.go.dev show a first start, a rotation and its retire
 
 ## API
 
-- Key file: `OpenKeyFile`, and on `KeyFile`, `Sealer`, `Create` and `Close`.
+- Key file: `OpenKeyFile` with `KeyFileOption` and `WithLongestTTL`, and on `KeyFile`, `Sealer`, `Create`, `LongestTTL` and `Close`.
 - Key changes: `RunRotateKey` with `RotateInput`, and `RetireKey` with `RetireInput`, `RetireReport`, `RetireRefusalError` and `HolderCount`.
 - Re-seal hooks: `ResealHook`, `ResealInput`, `ResealPending` and `PendingCount`.
 - Sealers: `New` and `NewEphemeral`, and on `Sealer`, `Seal`, `Open`, `SealAtRest`, `OpenAtRest` and `KeyIDs`, with the `Purpose` and `KeyIDs` types.
 - Derived keys: `Subkey`, `MAC` and `VerifyMAC` on `Sealer`, by `Label`.
 - Sizes: `MaxPayload`, `MaxAtRestPayload`, `ExpiringLen` and `AtRestLen`.
-- Errors for `errors.Is`: `ErrNoKey`, `ErrInvalid`, `ErrExpired`, `ErrTooLarge`, `ErrShortTTL`, `ErrKeyExists`, `ErrKeyFileChanged`, `ErrNotDurable`, `ErrKeyFileInUse`, `ErrKeyFileFormat` and `ErrUnsafeKeyFile`. For the key changes: `ErrMisuse`, `ErrUnopenable`, `ErrRotationUnknown`, `ErrRetireUnfinished`, `ErrCopyMismatch`, `ErrResealIncomplete`, `ErrNoRotation`, `ErrRotationIncomplete`, `ErrRetireWait` and `ErrValuesPending`.
+- Errors for `errors.Is`: `ErrNoKey`, `ErrInvalid`, `ErrExpired`, `ErrTooLarge`, `ErrShortTTL`, `ErrLongTTL`, `ErrKeyExists`, `ErrKeyFileChanged`, `ErrNotDurable`, `ErrKeyFileInUse`, `ErrKeyFileFormat` and `ErrUnsafeKeyFile`. For the key changes: `ErrMisuse`, `ErrUnopenable`, `ErrRotationUnknown`, `ErrRetireUnfinished`, `ErrCopyMismatch`, `ErrResealIncomplete`, `ErrNoRotation`, `ErrRotationIncomplete`, `ErrRetireWait` and `ErrValuesPending`.
 
 The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/sealed/v2).
 
@@ -98,6 +98,7 @@ Each value is sealed for a `Purpose`, bytes you declare once as a constant, and 
 - `Seal` makes an expiring value for a cookie, URL or cursor, from at most `MaxPayload`, 3,035 bytes. Its value is 4,096 characters, the most a browser keeps for a cookie's name and value together by [section 5.6 of the cookie draft](https://datatracker.ietf.org/doc/html/draft-ietf-httpbis-rfc6265bis-22#section-5.6), so leave room for the name.
 - `SealAtRest` makes a value with no expiry for a store, from at most `MaxAtRestPayload`, 64 KiB.
 - `Seal` and `Open` read the clock. A value opens until its ttl, rounded down to the second, so a clock set back lengthens every live value's life.
+- The key file's `Sealer` refuses a `Seal` whose ttl is over the bound `WithLongestTTL` declared, with `ErrLongTTL`, and every `Seal` when none was declared. The retire waits that long after a rotation, so declare a bound that covers every expiring value sealed on that `Sealer`, by your code and by every library you hand it to. A value a client holds for long, such as a trusted-device cookie, goes on a `Sealer` built with `New` from a `Subkey`, which takes no bound.
 
 `Subkey` derives a 32-byte key by a `Label` for a library that takes one key, and `MAC` and `VerifyMAC` sign and check bytes under the current or previous key. A `Subkey` is a copy that keeps the key it came from, so take each one at the app's start. Keep stored values on the key file's `Sealer`.
 

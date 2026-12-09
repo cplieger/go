@@ -393,7 +393,7 @@ func TestRotateRetire(t *testing.T) {
 // are ErrInvalid and the re-sealed one still opens.
 func TestRingAcrossRotation(t *testing.T) {
 	const purpose Purpose = "example/rotation"
-	f := createKeyFile(t, filepath.Join(privateDir(t), "sealing.key"))
+	f := createKeyFile(t, filepath.Join(privateDir(t), "sealing.key"), WithLongestTTL(time.Hour))
 	s := f.Sealer()
 	vals := map[string]string{}
 	for _, k := range kinds {
@@ -1574,7 +1574,7 @@ func TestSealExpiryAcrossRotate(t *testing.T) {
 			purpose Purpose = "example/expiry"
 			ttl             = time.Minute
 		)
-		f := createKeyFile(t, filepath.Join(privateDir(t), "sealing.key"))
+		f := createKeyFile(t, filepath.Join(privateDir(t), "sealing.key"), WithLongestTTL(ttl))
 		s := f.Sealer()
 		var rotated time.Time
 		old := loadSealRing
@@ -2185,13 +2185,13 @@ func TestNotDurable(t *testing.T) {
 		write func(*KeyFile, context.Context) error
 		after func(t *testing.T, f *KeyFile, path string, ids KeyIDs)
 	}{
-		{"Create", openKeyless, (*KeyFile).Create, func(t *testing.T, f *KeyFile, path string, _ KeyIDs) {
+		{"Create", func(t *testing.T, path string) *KeyFile { return openKeyless(t, path) }, (*KeyFile).Create, func(t *testing.T, f *KeyFile, path string, _ KeyIDs) {
 			if err := f.Create(t.Context()); err != nil {
 				t.Fatalf("Create over its own write = %v, want nil", err)
 			}
 			checkSeals(t, f.Sealer(), lineIDs(readKeyLines(t, path)))
 		}},
-		{"rotate", createKeyFile, (*KeyFile).rotate, checkRotateRetry},
+		{"rotate", func(t *testing.T, path string) *KeyFile { return createKeyFile(t, path) }, (*KeyFile).rotate, checkRotateRetry},
 		{"retire", func(t *testing.T, path string) *KeyFile {
 			f := createKeyFile(t, path)
 			if err := f.rotate(t.Context()); err != nil {

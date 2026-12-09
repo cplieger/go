@@ -5,11 +5,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/cplieger/go/filesafe"
 )
@@ -35,6 +37,10 @@ const recordVersion = "sealed rotation 1"
 // maxHolderName is the longest holder name: a bolttable qualified table
 // name, a namespace ID, ".", and a table ID, each ID at most 128 bytes.
 const maxHolderName = 257
+
+// maxRecordTTL is the largest ttl a record holds: whole seconds a
+// time.Duration holds, so RetireKey's wait cannot overflow.
+const maxRecordTTL = math.MaxInt64 / int64(time.Second)
 
 // maxHooks bounds a rotation's hooks, so every record fits maxRecordLen.
 const maxHooks = 4096
@@ -64,14 +70,15 @@ var stateWords = [...]string{
 	stateDone:     "done",
 }
 
-// record is the rotation record: the old key's ID, the new key's ID and
-// the rotation time once rotate returned, the state, and the hooks the last
-// re-seal ran.
+// record is the rotation record: the old key's ID; once rotate returned,
+// the new key's ID, the rotation time and the offline key file's bound in
+// whole seconds; the state; and the hooks the last re-seal ran.
 type record struct {
 	oldID   string
 	newID   string
 	hooks   []string
 	rotated int64
+	ttl     int64
 	state   recordState
 }
 
@@ -80,7 +87,7 @@ func encodeRecord(r *record) []byte {
 	b := append([]byte(recordVersion), '\n')
 	b = fmt.Appendf(b, "old %s\n", r.oldID)
 	if r.newID != "" {
-		b = fmt.Appendf(b, "new %s\nrotated %d\n", r.newID, r.rotated)
+		b = fmt.Appendf(b, "new %s\nrotated %d\nttl %d\n", r.newID, r.rotated, r.ttl)
 	}
 	b = fmt.Appendf(b, "state %s\n", stateWords[r.state])
 	for _, h := range slices.Sorted(slices.Values(r.hooks)) {
@@ -141,6 +148,10 @@ func (l *recordLines) head() (r record, ok bool) {
 		if r.rotated, err = strconv.ParseInt(v, 10, 64); err != nil || r.rotated < 0 {
 			return r, false
 		}
+		v, _ = l.next("ttl")
+		if r.ttl, err = strconv.ParseInt(v, 10, 64); err != nil || r.ttl < 0 || r.ttl > maxRecordTTL {
+			return r, false
+		}
 	}
 	state, _ := l.next("state")
 	i := slices.Index(stateWords[:], state)
@@ -172,6 +183,16 @@ func (r *record) consistent() bool {
 		return len(r.hooks) == 0
 	}
 	return r.newID != "" && len(r.hooks) > 0
+}
+
+// recordTTL returns the record's ttl for a bound d: its whole seconds
+// rounded up, so the retire's wait never ends early.
+func recordTTL(d time.Duration) int64 {
+	s := int64(d / time.Second)
+	if d%time.Second != 0 {
+		s++
+	}
+	return min(s, maxRecordTTL)
 }
 
 // validKeyID reports whether s is a key ID: 32 lowercase hex characters.

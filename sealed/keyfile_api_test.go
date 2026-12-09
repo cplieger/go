@@ -13,9 +13,9 @@ import (
 
 // TestNoExportedKeyChange reads the package's exported API as go doc
 // builds it (go/doc over this build's non-test files) and checks that
-// KeyFile's only exported methods are Close, Create and Sealer, so the
-// rotate-key command and RetireKey stay an app's only key changes, and
-// that ErrRotationPending, whose only producer is unexported, is gone.
+// KeyFile's only exported methods are Close, Create, LongestTTL and Sealer,
+// so the rotate-key command and RetireKey stay an app's only key changes,
+// and that ErrRotationPending, whose only producer is unexported, is gone.
 func TestNoExportedKeyChange(t *testing.T) {
 	bp, err := build.Default.ImportDir(".", 0)
 	if err != nil {
@@ -44,7 +44,7 @@ func TestNoExportedKeyChange(t *testing.T) {
 		}
 	}
 	slices.Sort(methods)
-	if want := []string{"Close", "Create", "Sealer"}; !slices.Equal(methods, want) {
+	if want := []string{"Close", "Create", "LongestTTL", "Sealer"}; !slices.Equal(methods, want) {
 		t.Errorf("KeyFile's exported methods = %v, want %v", methods, want)
 	}
 	var vars []string
