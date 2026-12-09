@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -198,6 +199,31 @@ func FuzzMatch(f *testing.F) {
 	})
 }
 
+// The refresh names the gitleaks binary TestParity runs, and the release tag
+// it must report, in these variables.
+const (
+	gitleaksEnv        = "SECRETSCAN_GITLEAKS"
+	gitleaksVersionEnv = "SECRETSCAN_GITLEAKS_VERSION"
+)
+
+// pinLine is the version record of rules_gen.go's header, the line the
+// generator's ReadPin reads.
+var pinLine = regexp.MustCompile(`(?m)^// gitleaks (v\S+), commit [0-9a-f]{40}, config/gitleaks\.toml$`)
+
+// pinnedTag returns the gitleaks release tag rules_gen.go was generated from.
+func pinnedTag(t *testing.T) string {
+	t.Helper()
+	b, err := os.ReadFile("rules_gen.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := pinLine.FindSubmatch(b)
+	if m == nil {
+		t.Fatal("rules_gen.go records no gitleaks pin")
+	}
+	return string(m[1])
+}
+
 type leak struct {
 	RuleID string `json:"RuleID"`
 }
@@ -205,14 +231,17 @@ type leak struct {
 // TestParity runs each case through the gitleaks CLI with the pinned rules,
 // its inline allow marker and decoding off as Match has them, and checks
 // that the first rule gitleaks names in match order is the recorded one, or
-// that it names none for a false case. The refresh runs it with the release
-// it proposes; without gitleaks on PATH the test is skipped.
+// that it names none for a false case. TestGolden only holds Match to
+// testdata/golden.json; this test alone shows those answers are gitleaks'.
+// With gitleaksEnv set it fails rather than skip; without it, it runs the
+// gitleaks on PATH, which must report the pinned tag, and skips if none.
 func TestParity(t *testing.T) {
-	bin, err := exec.LookPath("gitleaks")
-	if err != nil {
-		t.Skip("gitleaks is not on PATH")
-	}
+	bin, tag := parityBinary(t)
 	box := newSandbox(t)
+	version := box.version(t, bin)
+	if strings.TrimPrefix(version, "v") != strings.TrimPrefix(tag, "v") {
+		t.Fatalf("%s reports version %q, want %s", bin, version, tag)
+	}
 	want := readGolden(t)
 	pos := make(map[string]int, len(rules))
 	for i, r := range rules {
@@ -224,10 +253,12 @@ func TestParity(t *testing.T) {
 		}
 		return -1 // an id outside the table ranks first, so it fails the check
 	}
-	for name, s := range cases(t) {
+	all := cases(t)
+	t.Logf("gitleaks %s reports version %s; checking %d cases", bin, version, len(all))
+	for name, s := range all {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			cmd := box.command(t.Context(), bin)
+			cmd := box.command(t.Context(), bin, scanArgs...)
 			cmd.Stdin = strings.NewReader(s)
 			var stderr bytes.Buffer
 			cmd.Stderr = &stderr
@@ -254,8 +285,95 @@ func TestParity(t *testing.T) {
 	}
 }
 
-// sandbox is where TestParity runs gitleaks. The refresh puts an unreviewed
-// release first on PATH, so the binary inherits no environment variable,
+// parityBinary returns the gitleaks binary TestParity runs and the tag it
+// must report.
+func parityBinary(t *testing.T) (bin, tag string) {
+	t.Helper()
+	bin, ok := os.LookupEnv(gitleaksEnv)
+	if !ok {
+		path, err := exec.LookPath("gitleaks")
+		if err != nil {
+			t.Skip("gitleaks is not on PATH, so the recorded answers were not re-derived against the gitleaks CLI; TestGolden still checks them against " + goldenFile)
+		}
+		return path, pinnedTag(t)
+	}
+	tag = os.Getenv(gitleaksVersionEnv)
+	if tag == "" {
+		t.Fatalf("%s is set and %s is empty", gitleaksEnv, gitleaksVersionEnv)
+	}
+	// A bare name would resolve through PATH, and a relative path against the
+	// sandbox's directory.
+	if !filepath.IsAbs(bin) {
+		t.Fatalf("%s=%q is not an absolute path", gitleaksEnv, bin)
+	}
+	return bin, tag
+}
+
+// TestParityFailsClosed runs TestParity in a child test binary with a
+// gitleaks binary it must refuse, and checks that the child fails and why.
+func TestParityFailsClosed(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pinned := pinnedTag(t)
+	missing := filepath.Join(t.TempDir(), "gitleaks")
+	for _, tc := range []struct {
+		name, want string
+		script     bool // the case needs a shell-script stand-in
+		env        func(dir string) []string
+	}{
+		{"missing explicit binary", missing, false, func(string) []string {
+			return []string{gitleaksEnv + "=" + missing, gitleaksVersionEnv + "=" + pinned}
+		}},
+		{"explicit binary with an empty tag", "is empty", false, func(string) []string {
+			return []string{gitleaksEnv + "=" + missing, gitleaksVersionEnv + "="}
+		}},
+		{"explicit binary by bare name", "not an absolute path", false, func(string) []string {
+			return []string{gitleaksEnv + "=gitleaks", gitleaksVersionEnv + "=" + pinned}
+		}},
+		{"explicit binary not executable", "permission denied", true, func(dir string) []string {
+			bin := filepath.Join(dir, "gitleaks")
+			if err := os.Chmod(bin, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			return []string{gitleaksEnv + "=" + bin, gitleaksVersionEnv + "=" + pinned}
+		}},
+		{"explicit binary reports another version", `version "8.0.0"`, true, func(dir string) []string {
+			return []string{gitleaksEnv + "=" + filepath.Join(dir, "gitleaks"), gitleaksVersionEnv + "=" + pinned}
+		}},
+		{"binary on PATH reports another version", `version "8.0.0"`, true, func(dir string) []string {
+			return []string{"PATH=" + dir}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if tc.script {
+				if runtime.GOOS == "windows" {
+					t.Skip("the stand-in is a shell script")
+				}
+				writeExecutable(t, filepath.Join(dir, "gitleaks"), []byte("#!/bin/sh\necho 8.0.0\n"))
+			}
+			cmd := exec.CommandContext(t.Context(), exe, "-test.run=^TestParity$", "-test.count=1")
+			for _, kv := range os.Environ() {
+				if k, _, _ := strings.Cut(kv, "="); k != gitleaksEnv && k != gitleaksVersionEnv {
+					cmd.Env = append(cmd.Env, kv)
+				}
+			}
+			cmd.Env = append(cmd.Env, tc.env(dir)...)
+			out, err := cmd.CombinedOutput()
+			if err == nil {
+				t.Fatalf("TestParity passed:\n%s", out)
+			}
+			if !strings.Contains(string(out), tc.want) {
+				t.Errorf("TestParity failed without naming %s:\n%s", tc.want, out)
+			}
+		})
+	}
+}
+
+// sandbox is where TestParity runs gitleaks. The refresh hands it an
+// unreviewed release, so the binary inherits no environment variable,
 // gets only a PATH naming its own directory and an empty HOME, and runs in
 // dir, which holds only the pinned config.
 type sandbox struct {
@@ -284,13 +402,31 @@ func newSandbox(t *testing.T) sandbox {
 	return box
 }
 
-func (b sandbox) command(ctx context.Context, bin string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, bin, "stdin", "--config", "gitleaks.toml",
-		"--ignore-gitleaks-allow", "--max-decode-depth=0", "--no-banner", "--log-level=error",
-		"--exit-code=0", "--report-format=json", "--report-path=-")
+// scanArgs scan standard input and report every leak as JSON.
+var scanArgs = []string{
+	"stdin", "--config", "gitleaks.toml",
+	"--ignore-gitleaks-allow", "--max-decode-depth=0", "--no-banner", "--log-level=error",
+	"--exit-code=0", "--report-format=json", "--report-path=-",
+}
+
+func (b sandbox) command(ctx context.Context, bin string, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Dir = b.dir
 	cmd.Env = []string{"PATH=" + filepath.Dir(bin), "HOME=" + b.home}
 	return cmd
+}
+
+// version returns what bin's version subcommand prints, run in b.
+func (b sandbox) version(t *testing.T, bin string) string {
+	t.Helper()
+	cmd := b.command(t.Context(), bin, "version")
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("%s version: %v: %s", bin, err, stderr.Bytes())
+	}
+	return strings.TrimSpace(string(out))
 }
 
 // TestMain runs the test binary as TestSandbox's gitleaks stand-in when it
@@ -340,8 +476,12 @@ func TestSandbox(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	b, err := os.ReadFile(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
 	bin := filepath.Join(t.TempDir(), "gitleaks")
-	copyExecutable(t, exe, bin)
+	writeExecutable(t, bin, b)
 	box := newSandbox(t)
 	out, err := box.command(t.Context(), bin).Output()
 	if err != nil {
@@ -375,15 +515,11 @@ func TestSandbox(t *testing.T) {
 	}
 }
 
-// copyExecutable copies src to an executable dst. It writes under
+// writeExecutable writes b to an executable dst. It writes under
 // syscall.ForkLock, because a child forked while dst is open for writing
 // keeps it busy and its exec fails with ETXTBSY: https://go.dev/issue/22315
-func copyExecutable(t *testing.T, src, dst string) {
+func writeExecutable(t *testing.T, dst string, b []byte) {
 	t.Helper()
-	b, err := os.ReadFile(src)
-	if err != nil {
-		t.Fatal(err)
-	}
 	syscall.ForkLock.RLock()
 	defer syscall.ForkLock.RUnlock()
 	if err := os.WriteFile(dst, b, 0o700); err != nil {

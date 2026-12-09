@@ -8,10 +8,10 @@
 // release and cplieger/ci's pin, then "no change" or every path it would
 // change. With -out it writes the proposal cplieger/ci's community data
 // refresh opens a pull request from.
-// It proposes nothing, and fails, when the new config holds a key or rule
-// class this package does not know, a regex Go's regexp refuses, or when the
-// gitleaks CLI of the new release disagrees with a re-recorded answer or
-// changes a staged generated file while it runs.
+// It proposes nothing, and fails, on a config key or rule class this package
+// does not know, a regex Go's regexp refuses, a parity test that fails, skips
+// or does not run, or a gitleaks CLI of the new release that changes a staged
+// generated file while it runs.
 // It sends no credential; docs/refresh.md says why.
 package main
 
@@ -29,6 +29,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -53,7 +54,12 @@ type request struct {
 	module, release, out string
 }
 
-type goFunc func(ctx context.Context, dir string, env []string, args ...string) error
+type goFunc func(ctx context.Context, dir string, env []string, args ...string) ([]byte, error)
+
+// gitleaks is the gitleaks binary at path, which must report release tag.
+type gitleaks struct {
+	path, tag string
+}
 
 // The files a refresh may change, relative to the secretscan module; the
 // proposal names them relative to the repository, under repoDir.
@@ -173,7 +179,7 @@ func move(ctx context.Context, module string, old map[string][]byte, to gen.Pin,
 	if err != nil {
 		return proposal{}, err
 	}
-	golden, err := regolden(ctx, module, map[string][]byte{rulesFile: src, pinnedFile: gz}, bin, goRun)
+	golden, err := regolden(ctx, module, map[string][]byte{rulesFile: src, pinnedFile: gz}, gitleaks{path: filepath.Join(bin, "gitleaks"), tag: to.Tag}, goRun)
 	if err != nil {
 		return proposal{}, err
 	}
@@ -230,9 +236,9 @@ func exposure(tab *gen.Table, content map[string][]byte) error {
 }
 
 // regolden writes files into a copy of module, re-records golden.json there
-// and runs the parity test with the gitleaks binary in bin first on PATH.
+// and runs the parity test with cli.
 // The copy is needed because the answers come from a build of the new rules.
-func regolden(ctx context.Context, module string, files map[string][]byte, bin string, goRun goFunc) ([]byte, error) {
+func regolden(ctx context.Context, module string, files map[string][]byte, cli gitleaks, goRun goFunc) ([]byte, error) {
 	stage, err := os.MkdirTemp("", "secretscan-refresh-")
 	if err != nil {
 		return nil, err
@@ -248,8 +254,7 @@ func regolden(ctx context.Context, module string, files map[string][]byte, bin s
 			return nil, err
 		}
 	}
-	env := []string{"GOWORK=off", "PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH")}
-	err = goRun(ctx, stage, append(slices.Clone(env), "UPDATE_GOLDEN=1"), "test", "-count=1", "-run", "^TestGolden$", ".")
+	_, err = goRun(ctx, stage, []string{"GOWORK=off", "UPDATE_GOLDEN=1"}, "test", "-count=1", "-run", "^TestGolden$", ".")
 	if err != nil {
 		return nil, fmt.Errorf("re-record %s: %w", goldenFile, err)
 	}
@@ -259,23 +264,30 @@ func regolden(ctx context.Context, module string, files map[string][]byte, bin s
 	if err != nil {
 		return nil, err
 	}
-	err = parity(ctx, stage, env, goRun)
+	err = parity(ctx, stage, cli, goRun)
 	if err != nil {
 		return nil, err
 	}
 	return golden, nil
 }
 
-// parity runs the parity test in stage. The gitleaks binary it runs is the
-// unreviewed release, so parity fails when a generated file in stage
-// changes during the run.
-func parity(ctx context.Context, stage string, env []string, goRun goFunc) error {
+// parity runs the parity test in stage with cli. The gitleaks binary it runs
+// is the unreviewed release, so parity fails when a generated file in stage
+// changes during the run. A run that exits 0 counts only with a PASS line
+// for TestParity itself, so a skipped or absent test refuses the proposal.
+func parity(ctx context.Context, stage string, cli gitleaks, goRun goFunc) error {
 	before, err := digests(stage)
 	if err != nil {
 		return err
 	}
-	if err = goRun(ctx, stage, env, "test", "-count=1", "-run", "^TestParity$", "."); err != nil {
-		return fmt.Errorf("the gitleaks CLI disagrees with a re-recorded answer: %w", err)
+	env := []string{"GOWORK=off", "SECRETSCAN_GITLEAKS=" + cli.path, "SECRETSCAN_GITLEAKS_VERSION=" + cli.tag}
+	// -json=false overrides a GOFLAGS=-json, whose output holds no PASS line.
+	out, err := goRun(ctx, stage, env, "test", "-count=1", "-json=false", "-v", "-run", "^TestParity$", ".")
+	if err != nil {
+		return fmt.Errorf("parity test failed: %w", err)
+	}
+	if !passLine.Match(out) {
+		return errors.New("TestParity did not pass: go test reported no PASS line for it")
 	}
 	after, err := digests(stage)
 	if err != nil {
@@ -288,6 +300,8 @@ func parity(ctx context.Context, stage string, env []string, goRun goFunc) error
 	}
 	return nil
 }
+
+var passLine = regexp.MustCompile(`(?m)^--- PASS: TestParity \(`)
 
 // digests returns the SHA-256 of each generated file under dir.
 func digests(dir string) (map[string][sha256.Size]byte, error) {
@@ -448,16 +462,17 @@ func (p proposal) write(dir string) error {
 }
 
 // goCommand runs go in dir with goEnv(os.Environ(), env).
-func goCommand(ctx context.Context, dir string, env []string, args ...string) error {
+func goCommand(ctx context.Context, dir string, env []string, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, "go", args...)
 	cmd.Dir = dir
 	cmd.Env = goEnv(os.Environ(), env)
-	cmd.Stdout = os.Stderr
+	var out bytes.Buffer
+	cmd.Stdout = io.MultiWriter(&out, os.Stderr)
 	cmd.Stderr = os.Stderr
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("go %s: %w", strings.Join(args, " "), err)
+		return nil, fmt.Errorf("go %s: %w", strings.Join(args, " "), err)
 	}
-	return nil
+	return out.Bytes(), nil
 }
 
 // dropped names the variables goEnv keeps from go: CI, because the golden
