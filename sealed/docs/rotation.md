@@ -143,15 +143,17 @@ Each holder of the key file, a store or file whose values are sealed under it, g
 
 Then it removes the previous key from the key file, from the `Sealer` the app already holds at once, and takes `retired-<new id>`, checked to hold the new key alone. A call stopped after the key file changed finishes on the next call. While the running app still holds both keys, because the key file's write landed and was not reported durable, the next call finishes that write without checking conditions 4 to 6 again: the key file already holds the new key alone, so `after-<new id>` no longer matches it. After a restart the key file holds the new key alone, and condition 1 applies.
 
-A refusal is a `*RetireRefusalError` carrying facts, never prose: its code, the key ids, the time the wait ends and each holder's count.
+A refusal is a `*RetireRefusalError` carrying facts, never prose: its code, the key ids, the copy that failed its check, the time the wait ends and each holder's count. `key_copy_mismatch` has one fix per copy, so its `Copy` picks the row.
 
-| Code | Error | Fix |
-| --- | --- | --- |
-| `key_no_rotation` | `ErrNoRotation` | run rotate-key with the app stopped first |
-| `key_rotation_incomplete` | `ErrRotationIncomplete` | run rotate-key with the app stopped. It resumes, or names the record or copy to fix |
-| `key_copy_mismatch` | `ErrCopyMismatch` | run rotate-key with the app stopped, which takes the after copy again. For the before copy, put back its off-host copy |
-| `key_retire_wait` | `ErrRetireWait` | run admin retire-key again once the time the refusal carries has passed |
-| `key_values_pending` | `ErrValuesPending` | stop the app and run rotate-key again, which seals the named holders' values again. A holder counted -1 or listed with no hook is wired under another name in one of the two maps |
+| Code | Copy | Error | Fix |
+| --- | --- | --- | --- |
+| `key_no_rotation` | | `ErrNoRotation` | run rotate-key with the app stopped first |
+| `key_rotation_incomplete` | | `ErrRotationIncomplete` | run rotate-key with the app stopped. It resumes, or names the record or copy to fix |
+| `key_copy_mismatch` | `after` | `ErrCopyMismatch` | move aside a present `after-<new id>`, then run rotate-key with the app stopped, which takes it again |
+| `key_copy_mismatch` | `before` | `ErrCopyMismatch` | move aside a present `before-<old id>`, put back its protected off-host copy, then run admin retire-key again. rotate-key cannot take it again, since the key file no longer holds the old key alone |
+| `key_copy_mismatch` | `retired` | `ErrCopyMismatch` | move aside the present `retired-<new id>`, then run admin retire-key again, which takes it again |
+| `key_retire_wait` | | `ErrRetireWait` | run admin retire-key again once the time the refusal carries has passed |
+| `key_values_pending` | | `ErrValuesPending` | stop the app and run rotate-key again, which seals the named holders' values again. A holder counted -1 or listed with no hook is wired under another name in one of the two maps |
 
 ### Why the retire needs no restart
 

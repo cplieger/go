@@ -79,8 +79,8 @@ var ErrUnsafeKeyFile = errors.New("sealed: key file not private")
 // ErrCopyMismatch is the answer when a copy of the key file in the
 // rotation directory is missing, differs from the key file, holds other key
 // IDs than the step needs, or is not a key file this release reads; a copy
-// present is never replaced. Put back the copy the error names, from its
-// off-host copy (docs/rotation.md).
+// present is never replaced. RetireRefusalError.Copy names the copy, and
+// docs/rotation.md gives each copy's fix.
 var ErrCopyMismatch = errors.New("sealed: key file copy does not match")
 
 // ErrMisuse is the answer of RunRotateKey and RetireKey to a wiring fault

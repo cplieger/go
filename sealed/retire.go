@@ -47,7 +47,7 @@ type HolderCount struct {
 
 // RetireRefusalError is a refusal of RetireKey: the condition is not met, and
 // nothing was written. Err is the sentinel naming which one. Every field is
-// a key ID, a time, a holder name or a count.
+// a key ID, a time, a copy, a holder name or a count.
 type RetireRefusalError struct {
 	NotBefore time.Time // ErrRetireWait: when the wait ends
 	// Err is ErrNoRotation, ErrRotationIncomplete, ErrCopyMismatch,
@@ -55,6 +55,10 @@ type RetireRefusalError struct {
 	Err      error
 	Current  string // live current key ID
 	Previous string // live previous key ID, empty when none
+	// Copy, for ErrCopyMismatch, names the copy that failed its check:
+	// "before" for before-<old id>, "after" for after-<new id>, "retired"
+	// for retired-<new id>.
+	Copy string
 	// Pending, for ErrValuesPending, holds in name order each holder whose
 	// count is above zero, and each name in one map and not the other: -1
 	// for a hook the record lists and the counts lack, 0 for a count the
@@ -87,6 +91,10 @@ func (e *RetireRefusalError) Error() string {
 	if e.Previous != "" {
 		b.WriteString(", previous ")
 		b.WriteString(strconv.Quote(e.Previous))
+	}
+	if e.Copy != "" {
+		b.WriteString(", copy ")
+		b.WriteString(strconv.Quote(e.Copy))
 	}
 	if !e.NotBefore.IsZero() {
 		b.WriteString(", not before ")
@@ -201,6 +209,14 @@ func (r *retireRun) refuse(err error) *RetireRefusalError {
 	return &RetireRefusalError{Err: err, Current: r.live.Current, Previous: r.live.Previous}
 }
 
+// refuseCopy refuses ErrCopyMismatch for the copy named which, as
+// RetireRefusalError.Copy names it.
+func (r *retireRun) refuseCopy(which string) *RetireRefusalError {
+	ref := r.refuse(ErrCopyMismatch)
+	ref.Copy = which
+	return ref
+}
+
 // oneKey is steps 1 and 2 for a key file holding one key: a retire landed
 // when the record names it the new key past its re-seal.
 func (r *retireRun) oneKey(ctx context.Context) (RetireReport, error) {
@@ -243,7 +259,7 @@ func (r *retireRun) check(ctx context.Context) error {
 	found, err := r.dir.checkCopy(ctx, afterPrefix+r.rec.newID, ids, data)
 	switch {
 	case errors.Is(err, ErrCopyMismatch) || (err == nil && !found):
-		return r.refuse(ErrCopyMismatch)
+		return r.refuseCopy("after")
 	case err != nil:
 		return err
 	}
@@ -256,7 +272,7 @@ func (r *retireRun) check(ctx context.Context) error {
 	before, err := r.dir.openCopy(ctx, beforePrefix+r.rec.oldID, KeyIDs{Current: r.rec.oldID})
 	switch {
 	case errors.Is(err, ErrCopyMismatch):
-		return r.refuse(ErrCopyMismatch)
+		return r.refuseCopy("before")
 	case err != nil:
 		return err
 	}
@@ -323,7 +339,7 @@ func (r *retireRun) finish(ctx context.Context, retired string) (RetireReport, e
 	found, err := r.dir.checkCopy(ctx, name, want, nil)
 	switch {
 	case errors.Is(err, ErrCopyMismatch) && retired == "":
-		return RetireReport{}, r.refuse(ErrCopyMismatch)
+		return RetireReport{}, r.refuseCopy("retired")
 	case err != nil:
 		return RetireReport{}, err
 	case !found:

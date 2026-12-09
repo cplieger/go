@@ -122,6 +122,7 @@ func TestRetireKeyRefusesBeforeWrite(t *testing.T) {
 	type refusal struct {
 		sentinel  error
 		code      string
+		copy      string
 		pending   []HolderCount
 		notBefore time.Duration // past the recorded rotation time
 	}
@@ -178,7 +179,7 @@ func TestRetireKeyRefusesBeforeWrite(t *testing.T) {
 			}
 			pastWait()
 			return fx.input(), fx.f.Sealer().KeyIDs()
-		}, refusal{sentinel: ErrCopyMismatch, code: "key_copy_mismatch"}},
+		}, refusal{sentinel: ErrCopyMismatch, code: "key_copy_mismatch", copy: "after"}},
 		"after copy of another key file": {func(t *testing.T) (RetireInput, KeyIDs) {
 			fx := rotatedForRetire(t, "a")
 			if err := os.WriteFile(fx.rotationPath(afterPrefix+fx.n), []byte(otherKeyFile(t)), 0o600); err != nil {
@@ -186,7 +187,7 @@ func TestRetireKeyRefusesBeforeWrite(t *testing.T) {
 			}
 			pastWait()
 			return fx.input(), fx.f.Sealer().KeyIDs()
-		}, refusal{sentinel: ErrCopyMismatch, code: "key_copy_mismatch"}},
+		}, refusal{sentinel: ErrCopyMismatch, code: "key_copy_mismatch", copy: "after"}},
 		"longest ttl not passed": {func(t *testing.T) (RetireInput, KeyIDs) {
 			fx := rotatedWithTTL(t, day, day, "a")
 			pastWait()
@@ -208,7 +209,7 @@ func TestRetireKeyRefusesBeforeWrite(t *testing.T) {
 			}
 			pastWait()
 			return fx.input(), fx.f.Sealer().KeyIDs()
-		}, refusal{sentinel: ErrCopyMismatch, code: "key_copy_mismatch"}},
+		}, refusal{sentinel: ErrCopyMismatch, code: "key_copy_mismatch", copy: "before"}},
 		"before copy of another key file": {func(t *testing.T) (RetireInput, KeyIDs) {
 			fx := rotatedForRetire(t, "a")
 			if err := os.WriteFile(fx.rotationPath(beforePrefix+fx.c), []byte(otherKeyFile(t)), 0o600); err != nil {
@@ -216,7 +217,7 @@ func TestRetireKeyRefusesBeforeWrite(t *testing.T) {
 			}
 			pastWait()
 			return fx.input(), fx.f.Sealer().KeyIDs()
-		}, refusal{sentinel: ErrCopyMismatch, code: "key_copy_mismatch"}},
+		}, refusal{sentinel: ErrCopyMismatch, code: "key_copy_mismatch", copy: "before"}},
 		"a holder counts a value": {func(t *testing.T) (RetireInput, KeyIDs) {
 			fx := rotatedForRetire(t, "a", "b")
 			fx.holders["b"].values["settings/restored"] = fx.old
@@ -236,6 +237,9 @@ func TestRetireKeyRefusesBeforeWrite(t *testing.T) {
 				}
 				_, err := RetireKey(t.Context(), in)
 				ref := checkRetireRefusal(t, err, tc.want.sentinel, tc.want.code, live)
+				if ref.Copy != tc.want.copy {
+					t.Errorf("Copy = %q, want %q", ref.Copy, tc.want.copy)
+				}
 				if !slices.Equal(ref.Pending, tc.want.pending) {
 					t.Errorf("Pending = %v, want %v", ref.Pending, tc.want.pending)
 				}
@@ -250,6 +254,81 @@ func TestRetireKeyRefusesBeforeWrite(t *testing.T) {
 				if got := in.KeyFile.Sealer().KeyIDs(); got != live {
 					t.Errorf("Sealer ids = %+v, want %+v", got, live)
 				}
+			})
+		})
+	}
+}
+
+// TestRetireKeyCopyFixes checks each copy's key_copy_mismatch against its
+// fix in docs/rotation.md: a missing or mismatched after-N refuses with
+// Copy "after" and retires once rotate-key, run with the app stopped and the
+// bad copy moved aside, takes it again; a missing or mismatched before-C
+// refuses with Copy "before", which rotate-key cannot fix, and retires once
+// the protected backup is put back.
+func TestRetireKeyCopyFixes(t *testing.T) {
+	remove := func(t *testing.T, path string) {
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	replace := func(t *testing.T, path string) {
+		if err := os.WriteFile(path, []byte(otherKeyFile(t)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// rerunRotate is the after copy's fix: move a present copy aside, then
+	// run rotate-key with the app stopped.
+	rerunRotate := func(t *testing.T, fx *retireFixture, name, _ string) {
+		if err := os.Rename(fx.rotationPath(name), fx.rotationPath(name+".aside")); err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(err)
+		}
+		fx.f = reopen(t, fx.f, fx.path)
+		if code, _, errOut := runRotate(t, fx.f, map[string]ResealHook{"a": fx.holders["a"].hook()}); code != 0 {
+			t.Fatalf("rotate-key: exit %d, stderr %q; want 0", code, errOut)
+		}
+	}
+	// restoreBackup is the before copy's fix, once rotate-key is seen not to
+	// be one.
+	restoreBackup := func(t *testing.T, fx *retireFixture, name, backup string) {
+		fx.f = reopen(t, fx.f, fx.path)
+		code, _, errOut := runRotate(t, fx.f, map[string]ResealHook{"a": fx.holders["a"].hook()})
+		if code != 5 || !strings.HasPrefix(errOut, "rotate-key: ErrCopyMismatch\n") {
+			t.Errorf("rotate-key: exit %d, stderr %q; want 5, ErrCopyMismatch", code, errOut)
+		}
+		placeCopy(t, fx.path, name, backup)
+	}
+	after := func(fx *retireFixture) string { return afterPrefix + fx.n }
+	before := func(fx *retireFixture) string { return beforePrefix + fx.c }
+	cases := map[string]struct {
+		name   func(fx *retireFixture) string
+		damage func(t *testing.T, path string)
+		fix    func(t *testing.T, fx *retireFixture, name, backup string)
+		copy   string
+	}{
+		"after missing":     {after, remove, rerunRotate, "after"},
+		"after mismatched":  {after, replace, rerunRotate, "after"},
+		"before missing":    {before, remove, restoreBackup, "before"},
+		"before mismatched": {before, replace, restoreBackup, "before"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				fx := rotatedForRetire(t, "a")
+				pastWait()
+				copyName := tc.name(fx)
+				backup := readFile(t, fx.rotationPath(copyName))
+				tc.damage(t, fx.rotationPath(copyName))
+				_, err := RetireKey(t.Context(), fx.input())
+				if ref := checkRetireRefusal(t, err, ErrCopyMismatch, "key_copy_mismatch", KeyIDs{Current: fx.n, Previous: fx.c}); ref.Copy != tc.copy {
+					t.Errorf("Copy = %q, want %q", ref.Copy, tc.copy)
+				}
+				tc.fix(t, fx, copyName, backup)
+				fx.f = reopen(t, fx.f, fx.path)
+				rep, err := RetireKey(t.Context(), fx.input())
+				if want := (RetireReport{Retired: fx.c, Current: fx.n, Copy: retiredPrefix + fx.n}); err != nil || rep != want {
+					t.Fatalf("RetireKey after the fix = %+v, %v; want %+v", rep, err, want)
+				}
+				checkRetired(t, fx)
 			})
 		})
 	}
@@ -542,11 +621,11 @@ func TestRetireKeyInPlace(t *testing.T) {
 // TestRetireKeyFinishesCopy checks each stop after the retire's write
 // resumed to done: with retired-N missing, rotate-key refuses
 // ErrRetireUnfinished and the next RetireKey takes it, answering Retired
-// empty; a write the KeyFile could not install, the file holding N alone
-// while the Sealer serves both keys, is finished with after-N gone, since
-// no condition is checked again; a retired-N published and unchecked is
-// checked, ending done holding N alone and refusing ErrCopyMismatch,
-// writing nothing, holding both keys.
+// empty; a write the KeyFile could not install is finished with after-N
+// gone, since no condition is checked again; a retired-N published and
+// unchecked is checked, ending done holding N alone, and one holding both
+// keys refuses ErrCopyMismatch with Copy "retired", writing nothing, until
+// it is moved aside.
 func TestRetireKeyFinishesCopy(t *testing.T) {
 	landed := map[string]func(n string, d []byte) bool{
 		"stop at retired-N":                func(n string, _ []byte) bool { return strings.HasPrefix(n, retiredPrefix) },
@@ -658,8 +737,18 @@ func TestRetireKeyFinishesCopy(t *testing.T) {
 			placeCopy(t, fx.path, retiredPrefix+fx.n, readFile(t, fx.rotationPath(afterPrefix+fx.n)))
 			before := treeState(t, fx.path)
 			_, err := RetireKey(t.Context(), fx.input())
-			checkRetireRefusal(t, err, ErrCopyMismatch, "key_copy_mismatch", KeyIDs{Current: fx.n})
+			if ref := checkRetireRefusal(t, err, ErrCopyMismatch, "key_copy_mismatch", KeyIDs{Current: fx.n}); ref.Copy != "retired" {
+				t.Errorf("Copy = %q, want retired", ref.Copy)
+			}
 			checkTreeUnchanged(t, fx.path, before)
+			if err := os.Rename(fx.rotationPath(retiredPrefix+fx.n), fx.rotationPath(retiredPrefix+fx.n+".aside")); err != nil {
+				t.Fatal(err)
+			}
+			rep, err := RetireKey(t.Context(), fx.input())
+			if want := (RetireReport{Current: fx.n, Copy: retiredPrefix + fx.n}); err != nil || rep != want {
+				t.Fatalf("RetireKey after the fix = %+v, %v; want %+v", rep, err, want)
+			}
+			checkRetired(t, fx)
 		})
 	})
 }
@@ -810,7 +899,9 @@ func TestRetireKeySubkeyPending(t *testing.T) {
 		}
 		before, ran = treeState(t, path), 0
 		_, err = RetireKey(t.Context(), in)
-		checkRetireRefusal(t, err, ErrCopyMismatch, "key_copy_mismatch", live)
+		if ref := checkRetireRefusal(t, err, ErrCopyMismatch, "key_copy_mismatch", live); ref.Copy != "before" {
+			t.Errorf("Copy = %q, want before", ref.Copy)
+		}
 		if ran != 0 {
 			t.Errorf("%d counts ran with before-C missing, want none", ran)
 		}
@@ -864,33 +955,40 @@ func TestRetireNeedsNoRestart(t *testing.T) {
 }
 
 // TestRetireKeyRefusalTable checks docs/rotation.md's retire table against
-// every wire code RetireRefusalError answers: one row per code, naming the
-// sentinel whose refusal answers it.
+// every wire code RetireRefusalError answers: one row per code, and for
+// key_copy_mismatch one per copy, before, after and retired, naming the sentinel
+// whose refusal answers it.
 func TestRetireKeyRefusalTable(t *testing.T) {
 	sentinels := map[string]error{
 		"ErrNoRotation": ErrNoRotation, "ErrRotationIncomplete": ErrRotationIncomplete,
 		"ErrCopyMismatch": ErrCopyMismatch, "ErrRetireWait": ErrRetireWait, "ErrValuesPending": ErrValuesPending,
 	}
-	doc := map[string]string{}
-	for _, row := range docTable(t, "## Retiring the previous key") {
-		if _, dup := doc[row[0]]; dup {
-			t.Errorf("docs/rotation.md lists %s twice", row[0])
+	type row struct{ code, copy string }
+	doc := map[row]bool{}
+	for _, cells := range docTable(t, "## Retiring the previous key") {
+		r := row{code: cells[0], copy: cells[1]}
+		if doc[r] {
+			t.Errorf("docs/rotation.md lists %s, copy %q, twice", r.code, r.copy)
 		}
-		doc[row[0]] = row[1]
-		err, ok := sentinels[row[1]]
+		doc[r] = true
+		err, ok := sentinels[cells[2]]
 		if !ok {
-			t.Errorf("docs/rotation.md row %s names %q, no refusal sentinel", row[0], row[1])
+			t.Errorf("docs/rotation.md row %s names %q, no refusal sentinel", r.code, cells[2])
 			continue
 		}
-		if got := (&RetireRefusalError{Err: err}).Code(); got != row[0] {
-			t.Errorf("docs/rotation.md gives %s the code %s; its refusal answers %q", row[1], row[0], got)
+		if got := (&RetireRefusalError{Err: err, Copy: r.copy}).Code(); got != r.code {
+			t.Errorf("docs/rotation.md gives %s the code %s; its refusal answers %q", cells[2], r.code, got)
 		}
 	}
-	var codes []string
+	want := map[row]bool{}
 	for _, c := range refusalCodes {
-		codes = append(codes, c.code)
+		if c.err == ErrCopyMismatch {
+			want[row{c.code, "after"}], want[row{c.code, "before"}], want[row{c.code, "retired"}] = true, true, true
+			continue
+		}
+		want[row{c.code, ""}] = true
 	}
-	if got := slices.Sorted(maps.Keys(doc)); !slices.Equal(got, slices.Sorted(slices.Values(codes))) {
-		t.Errorf("docs/rotation.md codes = %v, want %v", got, codes)
+	if !maps.Equal(doc, want) {
+		t.Errorf("docs/rotation.md rows = %v, want %v", doc, want)
 	}
 }

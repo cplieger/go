@@ -67,4 +67,15 @@ func TestRetireRefusal(t *testing.T) {
 			}
 		}
 	})
+	t.Run("copy", func(t *testing.T) {
+		cur, prev := recordIDs()
+		for _, copyName := range []string{"before", "after", "retired"} {
+			msg := (&RetireRefusalError{Err: ErrCopyMismatch, Current: cur, Previous: prev, Copy: copyName}).Error()
+			for _, want := range []string{ErrCopyMismatch.Error(), cur, prev, copyName} {
+				if !strings.Contains(msg, want) {
+					t.Errorf("Error() = %q, missing %q", msg, want)
+				}
+			}
+		}
+	})
 }
