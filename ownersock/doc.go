@@ -32,7 +32,8 @@
 //
 // [Client] returns an *http.Client that dials the socket. Its dial and
 // refusal errors are [*Error] values carrying one of [CodePeerRefused],
-// [CodeUnavailable] or [CodeDenied] and a hint a command-line tool can print.
-// The codes are stable strings a command-line tool may map to its own
-// sentences.
+// [CodeUnavailable], [CodeDenied] or [CodeDialFailed] and a hint a
+// command-line tool can print. The codes are stable strings a command-line
+// tool may map to its own sentences. No message or hint names the socket
+// path, which [Error.Path] carries and the caller passed.
 package ownersock
