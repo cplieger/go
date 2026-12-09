@@ -2,6 +2,7 @@ package envx
 
 import (
 	"errors"
+	"net/url"
 	"strings"
 	"testing"
 )
@@ -19,19 +20,19 @@ func recordProxy(got *proxyArgs, err error) func(string, string, string) (int, e
 	}
 }
 
-// TestProxyReadsTheKeys pins the keys and their order, as httpproxy's
-// FromEnvironment reads them: uppercase first, then lowercase, empty as
-// unset.
+// TestProxyReadsTheKeys pins the keys and their order, as x/net's
+// httpproxy.FromEnvironment reads them from v0.58.0: lowercase first, then
+// uppercase, empty as unset.
 func TestProxyReadsTheKeys(t *testing.T) {
 	for name, tc := range map[string]struct {
 		env  map[string]string
 		want proxyArgs
 	}{
 		"none set":            {env: map[string]string{}, want: proxyArgs{}},
-		"uppercase":           {env: map[string]string{"HTTP_PROXY": "http://a:1", "HTTPS_PROXY": "http://b:2", "NO_PROXY": "c"}, want: proxyArgs{"http://a:1", "http://b:2", "c"}},
-		"lowercase fallback":  {env: map[string]string{"http_proxy": "http://a:1", "https_proxy": "http://b:2", "no_proxy": "c"}, want: proxyArgs{"http://a:1", "http://b:2", "c"}},
-		"uppercase wins":      {env: map[string]string{"HTTPS_PROXY": "http://up:1", "https_proxy": "http://low:2"}, want: proxyArgs{https: "http://up:1"}},
-		"empty uppercase":     {env: map[string]string{"HTTPS_PROXY": "", "https_proxy": "http://low:2"}, want: proxyArgs{https: "http://low:2"}},
+		"uppercase alone":     {env: map[string]string{"HTTP_PROXY": "http://a:1", "HTTPS_PROXY": "http://b:2", "NO_PROXY": "c"}, want: proxyArgs{"http://a:1", "http://b:2", "c"}},
+		"lowercase alone":     {env: map[string]string{"http_proxy": "http://a:1", "https_proxy": "http://b:2", "no_proxy": "c"}, want: proxyArgs{"http://a:1", "http://b:2", "c"}},
+		"lowercase wins":      {env: map[string]string{"HTTPS_PROXY": "http://up:1", "https_proxy": "http://low:2"}, want: proxyArgs{https: "http://low:2"}},
+		"empty lowercase":     {env: map[string]string{"https_proxy": "", "HTTPS_PROXY": "http://up:2"}, want: proxyArgs{https: "http://up:2"}},
 		"empty both is unset": {env: map[string]string{"NO_PROXY": "", "no_proxy": ""}, want: proxyArgs{}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -47,42 +48,67 @@ func TestProxyReadsTheKeys(t *testing.T) {
 	}
 }
 
-// TestProxyRefusalNamesKeysNotValues checks the refusal: it names the keys
-// that supplied a value, wraps build's error, and never shows a value, even
-// when build's error text holds one.
-func TestProxyRefusalNamesKeysNotValues(t *testing.T) {
-	const secret = "http://user:hunter2@proxy:3128"
-	env := map[string]string{"https_proxy": secret, "NO_PROXY": "internal"}
-	src := Source{Lookup: mapLookup(env)}
-	sentinel := errors.New("https proxy: path not allowed")
-	var got proxyArgs
-
-	t.Run("build's own reason", func(t *testing.T) {
-		_, err := src.Proxy(recordProxy(&got, sentinel))
-		if !errors.Is(err, sentinel) {
-			t.Errorf("Proxy = %v, want it to wrap build's error", err)
+// TestProxyRefusalShowsNoValue checks the refusal for each key: it names
+// the keys that supplied a value and wraps a clean error from build, and
+// when build's error carries a value in any form url.Parse and httpproxy
+// write it (raw, %q-quoted, its userinfo, its password), no rendering of
+// the refusal or of anything it wraps shows it.
+func TestProxyRefusalShowsNoValue(t *testing.T) {
+	const password = `hun"ter2`
+	const value = `http://bob:hun%22ter2@proxy:3128`
+	for _, key := range []string{"HTTP_PROXY", "https_proxy", "NO_PROXY"} {
+		src := Source{Lookup: mapLookup(map[string]string{key: value})}
+		var got proxyArgs
+		t.Run(key+" clean reason", func(t *testing.T) {
+			clean := errors.New("proxy: path not allowed")
+			_, err := src.Proxy(recordProxy(&got, clean))
+			if want := "environment variable " + key + ": proxy: path not allowed"; err == nil || err.Error() != want {
+				t.Errorf("Proxy error = %q, want %q", err, want)
+			}
+			if !errors.Is(err, clean) {
+				t.Errorf("Proxy = %v, want it to wrap a clean build error", err)
+			}
+		})
+		parseErr := &url.Error{Op: "parse", URL: value + "\n", Err: errors.New("net/url: invalid control character in URL")}
+		for name, leaky := range map[string]error{
+			"url.Parse's quoted error": parseErr,
+			"the raw value":            errors.New("bad proxy " + value),
+			"the userinfo":             errors.New("bad userinfo bob:" + password),
+			"the password alone":       errors.New("rejected password " + password),
+		} {
+			t.Run(key+" "+name, func(t *testing.T) {
+				_, err := src.Proxy(recordProxy(&got, leaky))
+				if err == nil {
+					t.Fatal("Proxy = nil, want the refusal")
+				}
+				for e := err; e != nil; e = errors.Unwrap(e) {
+					if s := e.Error(); strings.Contains(s, "ter2") {
+						t.Errorf("a rendering shows the password: %q", s)
+					}
+				}
+				if !strings.HasPrefix(err.Error(), "environment variable "+key+": ") || !strings.Contains(err.Error(), "[redacted]") {
+					t.Errorf("Proxy error = %q, want the key and a redacted reason", err)
+				}
+			})
 		}
-		want := "environment variable https_proxy, NO_PROXY: https proxy: path not allowed"
-		if err == nil || err.Error() != want {
-			t.Errorf("Proxy error = %q, want %q", err, want)
-		}
-	})
-	t.Run("a reason that echoes a value", func(t *testing.T) {
-		leaky := errors.New("bad proxy " + secret)
-		_, err := src.Proxy(recordProxy(&got, leaky))
-		if err == nil || strings.Contains(err.Error(), "hunter2") || strings.Contains(err.Error(), "internal") {
-			t.Errorf("Proxy error = %q, want no value in it", err)
-		}
-		if !errors.Is(err, leaky) {
-			t.Errorf("Proxy = %v, want it still to wrap build's error", err)
-		}
-		if !strings.HasPrefix(err.Error(), "environment variable https_proxy, NO_PROXY: ") {
-			t.Errorf("Proxy error = %q, want it to name the keys", err)
+	}
+	t.Run("a value with a trailing newline", func(t *testing.T) {
+		// url.Parse's error quotes the value, so the raw value with its
+		// newline is not a substring of it.
+		v := "http://bob:hunter2@proxy:3128\n"
+		src := Source{Lookup: mapLookup(map[string]string{"HTTPS_PROXY": v})}
+		_, err := src.Proxy(func(_, hs, _ string) (int, error) {
+			_, err := url.Parse(hs)
+			return 0, err
+		})
+		if err == nil || strings.Contains(err.Error(), "hunter2") || errors.Unwrap(err) != nil {
+			t.Errorf("Proxy error = %q, unwrap %v; want no password and nothing wrapped", err, errors.Unwrap(err))
 		}
 	})
 	t.Run("no key set", func(t *testing.T) {
-		_, err := Source{Lookup: mapLookup(map[string]string{})}.Proxy(recordProxy(&got, sentinel))
-		if err == nil || err.Error() != "outbound proxy settings: https proxy: path not allowed" {
+		var got proxyArgs
+		_, err := Source{Lookup: mapLookup(map[string]string{})}.Proxy(recordProxy(&got, errors.New("proxy: refused")))
+		if err == nil || err.Error() != "outbound proxy settings: proxy: refused" {
 			t.Errorf("Proxy error = %q", err)
 		}
 	})

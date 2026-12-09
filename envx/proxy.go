@@ -2,25 +2,30 @@ package envx
 
 import (
 	"fmt"
+	"net/url"
+	"strconv"
 	"strings"
+
+	"github.com/cplieger/go/textsafe"
 )
 
-// proxyKeys are the outbound proxy settings Proxy reads, each with the
-// lowercase form it falls back to, in golang.org/x/net/http/httpproxy's
-// FromEnvironment order.
+// proxyKeys are the outbound proxy settings Proxy reads, lowercase form
+// first, the order golang.org/x/net/http/httpproxy's FromEnvironment reads
+// them in from x/net v0.58.0 (golang/go#79656).
 var proxyKeys = [3][2]Key{
-	{"HTTP_PROXY", "http_proxy"},
-	{"HTTPS_PROXY", "https_proxy"},
-	{"NO_PROXY", "no_proxy"},
+	{"http_proxy", "HTTP_PROXY"},
+	{"https_proxy", "HTTPS_PROXY"},
+	{"no_proxy", "NO_PROXY"},
 }
 
-// Proxy reads the outbound proxy settings HTTP_PROXY, HTTPS_PROXY and
-// NO_PROXY, each falling back to its lowercase form when the uppercase one
+// Proxy reads the outbound proxy settings, http_proxy, https_proxy and
+// no_proxy, each falling back to its uppercase form when the lowercase one
 // is empty or unset, and passes them to build once, an unset one as "".
 // Pass httpclient.ProxyFunc as build. A refusal from build comes back
-// wrapped, naming the keys that supplied a value and never a value: when
-// build's error text holds one of them, that text is dropped and the error
-// still wraps it for errors.Is and errors.As.
+// naming the keys that supplied a value, with build's text in which every
+// form of a value, or its userinfo, reads "[redacted]"; it wraps build's
+// error only when nothing was redacted, so no rendering reachable from it
+// shows a value.
 func Proxy[T any](build func(httpProxy, httpsProxy, noProxy string) (T, error)) (T, error) {
 	return Source{}.Proxy(build)
 }
@@ -43,22 +48,35 @@ func (s Source) Proxy[T any](build func(httpProxy, httpsProxy, noProxy string) (
 		return got, nil
 	}
 	var zero T
-	return zero, &proxyError{keys: from, reason: proxyReason(err, values), err: err}
+	text := err.Error()
+	reason, _ := textsafe.RedactSingleLineCapped(text, 4*len(text)+64, "...", proxyNeedles(values)...)
+	pe := &proxyError{keys: from, reason: reason}
+	if reason == textsafe.SanitizeSingleLine(text) {
+		pe.err = err
+	}
+	return zero, pe
 }
 
-// proxyReason is err's text, or a fixed sentence when the text holds one of
-// the values read, which can carry a proxy password.
-func proxyReason(err error, values [3]string) string {
-	text := err.Error()
+// proxyNeedles is every form in which a parser's error can carry a
+// setting: the value, its %q spelling (net/url's and httpproxy's errors
+// quote the URL), and the userinfo and password of one that parses.
+func proxyNeedles(values [3]string) []string {
+	var needles []string
 	for _, v := range values {
-		if v != "" && strings.Contains(text, v) {
-			return "the proxy parser's error held a setting's value, so it is not shown"
+		if v == "" {
+			continue
+		}
+		q := strconv.Quote(v)
+		needles = append(needles, v, q[1:len(q)-1])
+		if u, err := url.Parse(v); err == nil && u.User != nil {
+			p, _ := u.User.Password()
+			needles = append(needles, u.User.String(), p)
 		}
 	}
-	return text
+	return needles
 }
 
-// proxyError is Proxy's refusal. Its text is the keys and the reason alone.
+// proxyError is Proxy's refusal: the keys and the redacted reason.
 type proxyError struct {
 	err    error
 	reason string
