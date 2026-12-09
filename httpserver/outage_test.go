@@ -246,6 +246,18 @@ func TestOutagePageRefusesUnknownClass(t *testing.T) {
 			if !strings.Contains(err.Error(), accountsRow) {
 				t.Errorf("error %q does not name the file %q", err, accountsRow)
 			}
+			_, want, ok := strings.Cut(err.Error(), "; want ")
+			if !ok {
+				t.Fatalf("error %q does not list the classes", err)
+			}
+			listed := strings.Split(strings.ReplaceAll(want, " or ", ", "), ", ")
+			var classes []string
+			for _, c := range outageClassList {
+				classes = append(classes, string(c))
+			}
+			if !slices.Equal(listed, classes) {
+				t.Errorf("error lists classes %q; want %q", listed, classes)
+			}
 		})
 	}
 }
