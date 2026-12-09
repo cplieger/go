@@ -725,6 +725,54 @@ func TestRunWithOpsOpsGraceIsShortAndNotAnError(t *testing.T) {
 	}
 }
 
+// An ops accept failure whose drain outlives the ops grace keeps the failure's
+// own reason, and warns about the probe the grace cut off.
+func TestRunWithOpsOpsFailureWithExpiredDrainKeepsItsReason(t *testing.T) {
+	h := &captureHandler{}
+	c := opsConfig("127.0.0.1:0")
+	c.Logger = slog.New(h)
+	started, unblock := make(chan struct{}), make(chan struct{})
+	t.Cleanup(func() { close(unblock) })
+	c.Healthz = http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		close(started)
+		<-unblock
+	})
+	o := listenOps(t, c)
+	done := make(chan error, 1)
+	go func() { done <- httpserver.RunWithOps(context.WithoutCancel(t.Context()), o) }()
+	opsAddr := o.Addr().String()
+	go func() {
+		req, _ := http.NewRequestWithContext(context.WithoutCancel(t.Context()), http.MethodGet, "http://"+opsAddr+"/healthz", nil)
+		if resp, err := http.DefaultClient.Do(req); err == nil {
+			_ = resp.Body.Close()
+		}
+	}()
+	<-started
+	_ = httpserver.OpsListener(o).Close()
+	select {
+	case err := <-done:
+		if want := "httpserver: OPS_LISTEN_ADDR stopped: its listener was closed"; err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("RunWithOps = %v, want it to carry %q", err, want)
+		}
+		if !errors.Is(err, net.ErrClosed) || !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("RunWithOps = %v, want the serve error and the expired drain reachable", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("RunWithOps did not return after the ops listener failed")
+	}
+	var warned bool
+	for _, r := range h.snapshot() {
+		if r.Level == slog.LevelWarn && attrsOf(r)["setting"] == "OPS_LISTEN_ADDR" {
+			warned = true
+			refusesTheBoundAddress(t, "the grace-expiry WARN", recordText(r), opsAddr)
+			warnsWith(t, "the grace-expiry WARN", r, "setting", "grace")
+		}
+	}
+	if !warned {
+		t.Error("no WARN naming OPS_LISTEN_ADDR for the probe cut at the grace's end")
+	}
+}
+
 // countCloseListener counts the closes performed on it and releases the real
 // socket on the first.
 type countCloseListener struct {

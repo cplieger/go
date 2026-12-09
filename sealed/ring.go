@@ -3,6 +3,7 @@ package sealed
 import (
 	"crypto/rand"
 	"sync/atomic"
+	"time"
 
 	"github.com/cplieger/go/filesafe"
 	"github.com/cplieger/go/masked"
@@ -26,9 +27,13 @@ type ringKey struct {
 // Sealer sees each install at its next call. lease is the KeyFile's, read
 // and set under its mu. Held here, it stays reachable while any Sealer is,
 // so the lock file's finalizer cannot close it and drop the lease early.
+// bound, where bounded, is the longest ttl Seal takes: a KeyFile's source
+// alone has one, set before any Sealer reads it.
 type keySource struct {
-	lease *filesafe.Lease
-	ring  atomic.Pointer[ring]
+	lease   *filesafe.Lease
+	ring    atomic.Pointer[ring]
+	bound   time.Duration
+	bounded bool
 }
 
 func newRingKey(key [keyLen]byte) (ringKey, error) {

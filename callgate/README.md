@@ -36,7 +36,7 @@ gate, err := callgate.New(callgate.Config{
 if err != nil {
     return err
 }
-b := gate.Bind(apiKey)
+b := gate.Bind(ctx, apiKey)
 err = b.Call(ctx, callgate.Person, func(ctx context.Context) error {
     return client.Rescan(ctx, id)
 })
@@ -110,6 +110,7 @@ callgate has no retry loop, status table, budget reserve, counter shared across 
 - [The cache and open checks](docs/cache-and-open-checks.md): `Cache`, `Checker`.
 - [Refusal codes](docs/codes.md): the codes a refusal carries.
 - [Unsupported by design](docs/non-goals.md): what is left out.
+- [Upgrading](docs/migrating.md): the edits each breaking release needs.
 
 ## Contributing
 

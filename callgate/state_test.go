@@ -18,7 +18,7 @@ import (
 func TestStateShowsWorst(t *testing.T) {
 	inBubble(t, "cooling_over_wait_and_hold", func(t *testing.T) {
 		g := newGate(t, newStore())
-		b := g.Bind(secret("key-a"))
+		b := g.Bind(t.Context(), secret("key-a"))
 		cool(t, b)
 		_ = b.Call(t.Context(), callgate.Person, returns(refused()))
 		_, _ = g.Probe(t.Context(), secret("key-draft"), returns(limited(callgate.Answer{RetryAfter: time.Hour})))
@@ -28,7 +28,7 @@ func TestStateShowsWorst(t *testing.T) {
 	})
 	inBubble(t, "wait_over_hold", func(t *testing.T) {
 		g := newGate(t, newStore())
-		b := g.Bind(secret("key-a"))
+		b := g.Bind(t.Context(), secret("key-a"))
 		start := time.Now()
 		_ = b.Call(t.Context(), callgate.Person, returns(refused()))
 		_, _ = g.Probe(t.Context(), secret("key-draft"), returns(limited(callgate.Answer{RetryAfter: time.Hour})))
@@ -38,7 +38,7 @@ func TestStateShowsWorst(t *testing.T) {
 	})
 	inBubble(t, "disabled_over_all", func(t *testing.T) {
 		g := newGate(t, newStore())
-		b := g.Bind(secret("key-a"))
+		b := g.Bind(t.Context(), secret("key-a"))
 		cool(t, b)
 		_ = b.Call(t.Context(), callgate.Person, returns(attributedRefused()))
 		if s := g.State(); s.Health != callgate.HealthDisabled || s.Code != callgate.StateCredentialDisabled || s.Reason == "" {
@@ -47,7 +47,7 @@ func TestStateShowsWorst(t *testing.T) {
 	})
 	inBubble(t, "ok_after_hold_passes", func(t *testing.T) {
 		g := newGate(t, newStore())
-		_ = g.Bind(secret("key-a")).Call(t.Context(), callgate.Person, returns(limited(callgate.Answer{RetryAfter: time.Minute})))
+		_ = g.Bind(t.Context(), secret("key-a")).Call(t.Context(), callgate.Person, returns(limited(callgate.Answer{RetryAfter: time.Minute})))
 		time.Sleep(time.Minute)
 		if s := g.State(); s.Health != callgate.HealthOK || s.Code != "" {
 			t.Errorf("State after the hold passed = %+v, want ok", s)
@@ -75,7 +75,7 @@ func TestObserverState(t *testing.T) {
 				mu.Unlock()
 			}
 		})
-		b := g.Bind(secret("key-a"))
+		b := g.Bind(t.Context(), secret("key-a"))
 		_ = b.Call(t.Context(), callgate.Person, returns(nil))
 		_ = b.Call(t.Context(), callgate.Person, returns(limited(callgate.Answer{RetryAfter: 2 * time.Minute})))
 		_, _ = ran(t, b, callgate.Person)
@@ -122,7 +122,7 @@ func TestObserverStateAtUntil(t *testing.T) {
 	}
 	inBubble(t, "hold_ends", func(t *testing.T) {
 		g, got := watch(t)
-		_ = g.Bind(secret("key-a")).Call(t.Context(), callgate.Person, returns(limited(callgate.Answer{RetryAfter: time.Minute})))
+		_ = g.Bind(t.Context(), secret("key-a")).Call(t.Context(), callgate.Person, returns(limited(callgate.Answer{RetryAfter: time.Minute})))
 		time.Sleep(time.Hour)
 		if want := []seen{{callgate.StateSlowed, 0}, {"", time.Minute}}; !slices.Equal(got(), want) {
 			t.Errorf("Observer.State = %v, want %v", got(), want)
@@ -133,7 +133,7 @@ func TestObserverStateAtUntil(t *testing.T) {
 	})
 	inBubble(t, "cooldown_ends_on_a_running_hold", func(t *testing.T) {
 		g, got := watch(t, func(c *callgate.Config) { c.PoolOf = poolOf })
-		b := g.Bind(secret("key-a"))
+		b := g.Bind(t.Context(), secret("key-a"))
 		cool(t, b)
 		_ = b.Call(t.Context(), callgate.Person, returns(limited(callgate.Answer{Pool: "search", RetryAfter: 10 * time.Minute})))
 		time.Sleep(time.Hour)
@@ -146,7 +146,7 @@ func TestObserverStateAtUntil(t *testing.T) {
 	})
 	inBubble(t, "credential_wait_ends", func(t *testing.T) {
 		g, got := watch(t)
-		_ = g.Bind(secret("key-a")).Call(t.Context(), callgate.Person, returns(refused()))
+		_ = g.Bind(t.Context(), secret("key-a")).Call(t.Context(), callgate.Person, returns(refused()))
 		time.Sleep(time.Hour)
 		if want := []seen{{callgate.StateCredentialWait, 0}, {"", 5 * time.Minute}}; !slices.Equal(got(), want) {
 			t.Errorf("Observer.State = %v, want %v", got(), want)
@@ -157,7 +157,7 @@ func TestObserverStateAtUntil(t *testing.T) {
 			c.TimeCap = &callgate.TimeCap{Window: time.Minute, Cap: 30 * time.Second}
 		})
 		rt := g.Wrap(&upstream{took: 30 * time.Second})
-		_ = g.Bind(secret("key-a")).Call(t.Context(), callgate.Background, attempt(rt, "", nil))
+		_ = g.Bind(t.Context(), secret("key-a")).Call(t.Context(), callgate.Background, attempt(rt, "", nil))
 		time.Sleep(time.Hour)
 		if want := []seen{{callgate.StatePaced, 30 * time.Second}, {"", 90 * time.Second}}; !slices.Equal(got(), want) {
 			t.Errorf("Observer.State = %v, want %v", got(), want)
@@ -165,7 +165,7 @@ func TestObserverStateAtUntil(t *testing.T) {
 	})
 	inBubble(t, "disabled_has_no_end", func(t *testing.T) {
 		g, got := watch(t)
-		_ = g.Bind(secret("key-a")).Call(t.Context(), callgate.Person, returns(attributedRefused()))
+		_ = g.Bind(t.Context(), secret("key-a")).Call(t.Context(), callgate.Person, returns(attributedRefused()))
 		time.Sleep(48 * time.Hour)
 		if want := []seen{{callgate.StateCredentialDisabled, 0}}; !slices.Equal(got(), want) {
 			t.Errorf("Observer.State = %v, want %v", got(), want)
@@ -212,21 +212,21 @@ func TestObserverMayForget(t *testing.T) {
 	}
 	inBubble(t, "record_read_after_restart", func(t *testing.T) {
 		st := newStore()
-		disable(t, newGate(t, st).Bind(secret("key-a")))
+		disable(t, newGate(t, st).Bind(t.Context(), secret("key-a")))
 		g, errs := watch(t, st)
-		_, _ = ran(t, g.Bind(secret("key-a")), callgate.Person)
+		_, _ = ran(t, g.Bind(t.Context(), secret("key-a")), callgate.Person)
 		check(t, errs())
 	})
 	inBubble(t, "record_write_fails", func(t *testing.T) {
 		st := newStore()
 		st.fault(&st.putErr, errBusy)
 		g, errs := watch(t, st)
-		_ = g.Bind(secret("key-a")).Call(t.Context(), callgate.Person, returns(attributedRefused()))
+		_ = g.Bind(t.Context(), secret("key-a")).Call(t.Context(), callgate.Person, returns(attributedRefused()))
 		check(t, errs())
 	})
 	inBubble(t, "probe_clears_record", func(t *testing.T) {
 		g, errs := watch(t, newStore())
-		_ = g.Bind(secret("key-a")).Call(t.Context(), callgate.Person, returns(attributedRefused()))
+		_ = g.Bind(t.Context(), secret("key-a")).Call(t.Context(), callgate.Person, returns(attributedRefused()))
 		if _, err := g.Probe(t.Context(), secret("key-a"), returns(nil)); err != nil {
 			t.Fatalf("Probe: %v", err)
 		}
@@ -234,7 +234,7 @@ func TestObserverMayForget(t *testing.T) {
 	})
 	inBubble(t, "forget_clears_record", func(t *testing.T) {
 		g, errs := watch(t, newStore())
-		_ = g.Bind(secret("key-a")).Call(t.Context(), callgate.Person, returns(attributedRefused()))
+		_ = g.Bind(t.Context(), secret("key-a")).Call(t.Context(), callgate.Person, returns(attributedRefused()))
 		ctx, cancel := context.WithTimeout(t.Context(), time.Hour)
 		defer cancel()
 		if err := g.Forget(ctx, secret("key-a")); err != nil {
@@ -265,7 +265,7 @@ func TestObserverCall(t *testing.T) {
 				mu.Unlock()
 			}
 		})
-		b := g.Bind(secret("key-a"))
+		b := g.Bind(t.Context(), secret("key-a"))
 		slow := func(err error) func(context.Context) error {
 			return func(context.Context) error { time.Sleep(3 * time.Second); return err }
 		}
@@ -312,7 +312,7 @@ func TestDeferredAnswersReserve(t *testing.T) {
 				return []callgate.Pool{{Name: "graphql", Reset: reset.Add(time.Hour)}, {Name: "core", Remaining: 50, Limit: 5000, Reset: reset}}
 			}
 		})
-		b := g.Bind(secret("key-a"))
+		b := g.Bind(t.Context(), secret("key-a"))
 		err := b.Call(t.Context(), callgate.Background, returns(wrapped()))
 		refusedUntil(t, err, "upstream_reserve", reset)
 		if !errors.Is(err, clientErr) {
@@ -329,13 +329,13 @@ func TestDeferredAnswersReserve(t *testing.T) {
 		}
 	})
 	inBubble(t, "no_budget", func(t *testing.T) {
-		b := newGate(t, newStore()).Bind(secret("key-a"))
+		b := newGate(t, newStore()).Bind(t.Context(), secret("key-a"))
 		refusedUntil(t, b.Call(t.Context(), callgate.Background, returns(wrapped())), "upstream_reserve", time.Time{})
 	})
 	inBubble(t, "pool_not_in_budget", func(t *testing.T) {
 		b := newGate(t, newStore(), func(c *callgate.Config) {
 			c.Budget = func() []callgate.Pool { return []callgate.Pool{{Name: "graphql", Reset: time.Now().Add(time.Hour)}} }
-		}).Bind(secret("key-a"))
+		}).Bind(t.Context(), secret("key-a"))
 		refusedUntil(t, b.Call(t.Context(), callgate.Background, returns(wrapped())), "upstream_reserve", time.Time{})
 	})
 }
@@ -428,7 +428,7 @@ func TestStatePerPool(t *testing.T) {
 		})
 		rt := g.Wrap(&upstream{took: 30 * time.Second})
 		start := time.Now()
-		_ = g.Bind(secret("key-a")).Call(t.Context(), callgate.Background, attempt(rt, "search", nil))
+		_ = g.Bind(t.Context(), secret("key-a")).Call(t.Context(), callgate.Background, attempt(rt, "search", nil))
 		samePools(t, g.State(), []poolRow{{name: "search", code: callgate.StatePaced, until: start.Add(90 * time.Second)}})
 	})
 	inBubble(t, "observer_hears_each_pool", func(t *testing.T) {

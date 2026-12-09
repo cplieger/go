@@ -6,7 +6,7 @@ import (
 	"log"
 	"time"
 
-	"github.com/cplieger/go/sealed"
+	"github.com/cplieger/go/sealed/v2"
 )
 
 func ExampleSealer_Seal() {

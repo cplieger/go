@@ -29,7 +29,7 @@ func hold(t *testing.T, ctx context.Context, b *callgate.Binding, c callgate.Cla
 
 func TestPersonFirstInSlots(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		b := newGate(t, newStore()).Bind(secret("key-a"))
+		b := newGate(t, newStore()).Bind(t.Context(), secret("key-a"))
 		var wg sync.WaitGroup
 		free1 := hold(t, t.Context(), b, callgate.Background, &wg)
 		free2 := hold(t, t.Context(), b, callgate.Background, &wg)
@@ -69,7 +69,7 @@ func TestPersonFirstInSlots(t *testing.T) {
 
 func TestSlotsBound(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		b := newGate(t, newStore()).Bind(secret("key-a"))
+		b := newGate(t, newStore()).Bind(t.Context(), secret("key-a"))
 		var inFlight, peak atomic.Int32
 		release := make(chan struct{})
 		var wg sync.WaitGroup
@@ -96,7 +96,7 @@ func TestSlotsBound(t *testing.T) {
 
 func TestHeldTakesNoSlot(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		b := newGate(t, newStore()).Bind(secret("key-a"))
+		b := newGate(t, newStore()).Bind(t.Context(), secret("key-a"))
 		var wg sync.WaitGroup
 		free1 := hold(t, t.Context(), b, callgate.Person, &wg)
 		free2 := hold(t, t.Context(), b, callgate.Person, &wg)
@@ -111,7 +111,7 @@ func TestHeldTakesNoSlot(t *testing.T) {
 
 func TestSlotWaitCancelled(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		b := newGate(t, newStore()).Bind(secret("key-a"))
+		b := newGate(t, newStore()).Bind(t.Context(), secret("key-a"))
 		var wg sync.WaitGroup
 		free1 := hold(t, t.Context(), b, callgate.Person, &wg)
 		free2 := hold(t, t.Context(), b, callgate.Person, &wg)
@@ -150,7 +150,7 @@ func TestSlotWaitCancelled(t *testing.T) {
 // live caller.
 func TestSlotWaitCancelledFirstInLine(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		b := newGate(t, newStore()).Bind(secret("key-a"))
+		b := newGate(t, newStore()).Bind(t.Context(), secret("key-a"))
 		var wg sync.WaitGroup
 		free1 := hold(t, t.Context(), b, callgate.Person, &wg)
 		free2 := hold(t, t.Context(), b, callgate.Person, &wg)
@@ -176,7 +176,7 @@ func TestSlotWaitCancelledFirstInLine(t *testing.T) {
 
 func TestSpacingPacesBackground(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		b := newGate(t, newStore(), func(c *callgate.Config) { c.Spacing = 5 * time.Second }).Bind(secret("key-a"))
+		b := newGate(t, newStore(), func(c *callgate.Config) { c.Spacing = 5 * time.Second }).Bind(t.Context(), secret("key-a"))
 		start := time.Now()
 		var mu sync.Mutex
 		var auto []time.Duration
@@ -210,7 +210,7 @@ func TestSpacingPacesBackground(t *testing.T) {
 
 func TestPaceCancelled(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		b := newGate(t, newStore(), func(c *callgate.Config) { c.Spacing = time.Minute }).Bind(secret("key-a"))
+		b := newGate(t, newStore(), func(c *callgate.Config) { c.Spacing = time.Minute }).Bind(t.Context(), secret("key-a"))
 		_ = b.Call(t.Context(), callgate.Background, returns(nil))
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 		defer cancel()
@@ -232,7 +232,7 @@ func TestPaceCancelled(t *testing.T) {
 // waits Spacing from the call's real start.
 func TestPaceStartTakenWithSlot(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		b := newGate(t, newStore(), func(c *callgate.Config) { c.Spacing = 5 * time.Second }).Bind(secret("key-a"))
+		b := newGate(t, newStore(), func(c *callgate.Config) { c.Spacing = 5 * time.Second }).Bind(t.Context(), secret("key-a"))
 		start := time.Now()
 		_ = b.Call(t.Context(), callgate.Background, returns(nil))
 		var wg sync.WaitGroup
@@ -262,7 +262,7 @@ func TestPaceStartTakenWithSlot(t *testing.T) {
 // that never ran.
 func TestPaceStartGivenBackOnRefusal(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		b := newGate(t, newStore(), func(c *callgate.Config) { c.Spacing = 10 * time.Minute }).Bind(secret("key-a"))
+		b := newGate(t, newStore(), func(c *callgate.Config) { c.Spacing = 10 * time.Minute }).Bind(t.Context(), secret("key-a"))
 		_ = b.Call(t.Context(), callgate.Background, returns(nil))
 		paced := make(chan error, 1)
 		go func() { paced <- b.Call(t.Context(), callgate.Background, returns(nil)) }()
@@ -285,7 +285,7 @@ func TestPaceStartGivenBackOnRefusal(t *testing.T) {
 // last real start, under the Spacing current at that start.
 func TestPaceFromRealStart(t *testing.T) {
 	inBubble(t, "two_queued_behind_busy_slots", func(t *testing.T) {
-		b := newGate(t, newStore(), func(c *callgate.Config) { c.Spacing = 10 * time.Second }).Bind(secret("key-a"))
+		b := newGate(t, newStore(), func(c *callgate.Config) { c.Spacing = 10 * time.Second }).Bind(t.Context(), secret("key-a"))
 		start := time.Now()
 		var wg sync.WaitGroup
 		for range 2 {
@@ -313,7 +313,7 @@ func TestPaceFromRealStart(t *testing.T) {
 		}
 	})
 	inBubble(t, "queued_in_order", func(t *testing.T) {
-		b := newGate(t, newStore(), func(c *callgate.Config) { c.Spacing = 10 * time.Second }).Bind(secret("key-a"))
+		b := newGate(t, newStore(), func(c *callgate.Config) { c.Spacing = 10 * time.Second }).Bind(t.Context(), secret("key-a"))
 		start := time.Now()
 		var mu sync.Mutex
 		var order []int
@@ -341,7 +341,7 @@ func TestPaceFromRealStart(t *testing.T) {
 	respaced := func(t *testing.T, from, to time.Duration, waiter bool) time.Duration {
 		st := newStore()
 		g := newGate(t, st, func(c *callgate.Config) { c.Spacing = from })
-		b := g.Bind(secret("key-a"))
+		b := g.Bind(t.Context(), secret("key-a"))
 		start := time.Now()
 		_ = b.Call(t.Context(), callgate.Background, returns(nil))
 		var at time.Duration
@@ -385,7 +385,7 @@ func TestPaceFromRealStart(t *testing.T) {
 // wakes the call paced behind it.
 func TestStartTakenWhenFnRuns(t *testing.T) {
 	inBubble(t, "after_a_trial_wait", func(t *testing.T) {
-		b := newGate(t, newStore(), func(c *callgate.Config) { c.Spacing = 65 * time.Second }).Bind(secret("key-a"))
+		b := newGate(t, newStore(), func(c *callgate.Config) { c.Spacing = 65 * time.Second }).Bind(t.Context(), secret("key-a"))
 		curveHeld(t, b)
 		start := time.Now()
 		var mu sync.Mutex
@@ -413,7 +413,7 @@ func TestStartTakenWhenFnRuns(t *testing.T) {
 	})
 	inBubble(t, "released_binding_ahead", func(t *testing.T) {
 		g := newGate(t, newStore(), func(c *callgate.Config) { c.Spacing = 65 * time.Second })
-		ahead, b := g.Bind(secret("key-a")), g.Bind(secret("key-b"))
+		ahead, b := g.Bind(t.Context(), secret("key-a")), g.Bind(t.Context(), secret("key-b"))
 		curveHeld(t, b)
 		start := time.Now()
 		var wg sync.WaitGroup
@@ -445,7 +445,7 @@ func TestPriorityStartsFirst(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		st := newStore()
 		g := newGate(t, st, func(c *callgate.Config) { c.Spacing = 10 * time.Second })
-		b := g.Bind(secret("key-a"))
+		b := g.Bind(t.Context(), secret("key-a"))
 		start := time.Now()
 		_ = b.Call(t.Context(), callgate.Background, returns(nil))
 		var mu sync.Mutex
@@ -488,7 +488,7 @@ func TestTimeCap(t *testing.T) {
 		u := &upstream{took: 10 * time.Second}
 		g := newGate(t, newStore(), timeCap)
 		rt := g.Wrap(u)
-		b := g.Bind(secret("key-a"))
+		b := g.Bind(t.Context(), secret("key-a"))
 		start := time.Now()
 		for range 3 {
 			if err := b.Call(t.Context(), callgate.Background, attempt(rt, "core", nil)); err != nil {
@@ -514,7 +514,7 @@ func TestTimeCap(t *testing.T) {
 		u := &upstream{took: 10 * time.Second}
 		g := newGate(t, newStore(), timeCap)
 		rt := g.Wrap(u)
-		b := g.Bind(secret("key-a"))
+		b := g.Bind(t.Context(), secret("key-a"))
 		for range 2 {
 			if err := b.Call(t.Context(), callgate.Background, attempt(rt, "graphql", nil)); err != nil {
 				t.Fatalf("a graphql attempt under its cap: %v", err)
@@ -535,7 +535,7 @@ func TestTimeCap(t *testing.T) {
 	inBubble(t, "body_time_counts", func(t *testing.T) {
 		g := newGate(t, newStore(), timeCap)
 		rt := g.Wrap(&slowBody{took: 31 * time.Second})
-		b := g.Bind(secret("key-a"))
+		b := g.Bind(t.Context(), secret("key-a"))
 		_ = b.Call(t.Context(), callgate.Background, attempt(rt, "core", nil))
 		refusal(t, b.Call(t.Context(), callgate.Background, returns(nil)), "upstream_paced")
 	})
@@ -544,7 +544,7 @@ func TestTimeCap(t *testing.T) {
 		rt := g.Wrap(roundTripFunc(func(r *http.Request) (*http.Response, error) {
 			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: &partsBody{parts: []string{"o", "k"}, gap: 31 * time.Second}, Request: r}, nil
 		}))
-		b := g.Bind(secret("key-a"))
+		b := g.Bind(t.Context(), secret("key-a"))
 		_ = b.Call(t.Context(), callgate.Background, attempt(rt, "core", nil))
 		refusal(t, b.Call(t.Context(), callgate.Background, returns(nil)), "upstream_paced")
 	})
@@ -557,7 +557,7 @@ func TestTimeCap(t *testing.T) {
 			c.TimeCap = &callgate.TimeCap{Window: time.Minute, Cap: 15 * time.Second}
 		})
 		rt := g.Wrap(u)
-		b := g.Bind(secret("key-a"))
+		b := g.Bind(t.Context(), secret("key-a"))
 		start := time.Now()
 		if err := b.Call(t.Context(), callgate.Background, attempt(rt, "", nil)); err != nil {
 			t.Fatalf("the first attempt: %v", err)
@@ -573,7 +573,7 @@ func TestTimeCap(t *testing.T) {
 	inBubble(t, "person_attempts_count", func(t *testing.T) {
 		g := newGate(t, newStore(), timeCap)
 		rt := g.Wrap(&upstream{took: 10 * time.Second})
-		b := g.Bind(secret("key-a"))
+		b := g.Bind(t.Context(), secret("key-a"))
 		for range 3 {
 			if err := b.Call(t.Context(), callgate.Person, attempt(rt, "core", nil)); err != nil {
 				t.Fatalf("a Person attempt: %v", err)
@@ -592,7 +592,7 @@ func TestHeldOutsidePacing(t *testing.T) {
 			c.TimeCap = &callgate.TimeCap{Window: time.Minute, Cap: 30 * time.Second}
 		})
 		rt := g.Wrap(&upstream{took: 31 * time.Second})
-		b := g.Bind(secret("key-a"))
+		b := g.Bind(t.Context(), secret("key-a"))
 		_ = b.Call(t.Context(), callgate.Background, attempt(rt, "", nil))
 		refusal(t, b.Call(t.Context(), callgate.Background, returns(nil)), callgate.CodePaced)
 		start := time.Now()

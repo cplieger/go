@@ -90,8 +90,8 @@ func ExampleBinding_Call() {
 		fmt.Println(err)
 		return
 	}
-	b := gate.Bind(masked.NewSecret("api-key"))
 	ctx := context.Background()
+	b := gate.Bind(ctx, masked.NewSecret("api-key"))
 
 	err = b.Call(ctx, callgate.Background, func(context.Context) error {
 		return &statusError{status: http.StatusTooManyRequests, retryAfter: 2 * time.Minute}

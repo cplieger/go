@@ -83,9 +83,9 @@ func openArchive(t *testing.T, s *Sealer, a archive) error {
 // with a key-file copy that holds the key that sealed it, and a tag verifies
 // with one that holds the key its id names, as a Tink keyset decrypts only
 // under its own keys (https://developers.google.com/tink/design/keysets).
-// So after Retire, an archive under the previous key opens only with a copy
+// So after retire, an archive under the previous key opens only with a copy
 // made before it, and one sealed across a rotation only with a copy made
-// between Rotate and Retire, which a Retire run before that copy loses.
+// between rotate and retire, which a retire run before that copy loses.
 func TestBackupCopies(t *testing.T) {
 	path := filepath.Join(privateDir(t), "sealing.key")
 	live := createKeyFile(t, path)
@@ -95,8 +95,8 @@ func TestBackupCopies(t *testing.T) {
 	early := exportArchive(t, s, []string{first}, []string{"first token"})
 	afterCreate := backupKeyFile(t, path)
 
-	if err := live.Rotate(t.Context()); err != nil {
-		t.Fatalf("Rotate: %v", err)
+	if err := live.rotate(t.Context()); err != nil {
+		t.Fatalf("rotate: %v", err)
 	}
 	afterRotate := backupKeyFile(t, path)
 	second := sealStored(t, s, "second token")
@@ -104,8 +104,8 @@ func TestBackupCopies(t *testing.T) {
 	resealed := sealStored(t, s, "first token")
 	current := exportArchive(t, s, []string{resealed, second}, []string{"first token", "second token"})
 
-	if err := live.Retire(t.Context()); err != nil {
-		t.Fatalf("Retire: %v", err)
+	if err := live.retire(t.Context()); err != nil {
+		t.Fatalf("retire: %v", err)
 	}
 	afterRetire := backupKeyFile(t, path)
 
@@ -114,8 +114,8 @@ func TestBackupCopies(t *testing.T) {
 		opens      map[string]bool
 	}{
 		{"the copy after Create", afterCreate, map[string]bool{"early": true}},
-		{"the copy after Rotate", afterRotate, map[string]bool{"early": true, "mixed": true, "current": true}},
-		{"the copy after Retire", afterRetire, map[string]bool{"current": true}},
+		{"the copy after rotate", afterRotate, map[string]bool{"early": true, "mixed": true, "current": true}},
+		{"the copy after retire", afterRetire, map[string]bool{"current": true}},
 	}
 	archives := []struct {
 		name string
@@ -134,7 +134,7 @@ func TestBackupCopies(t *testing.T) {
 			}
 		}
 	}
-	t.Run("the live key file after Retire", func(t *testing.T) {
+	t.Run("the live key file after retire", func(t *testing.T) {
 		check(t, s, map[string]bool{"current": true})
 	})
 	for _, c := range copies {
@@ -143,22 +143,22 @@ func TestBackupCopies(t *testing.T) {
 			check(t, f.Sealer(), c.opens)
 		})
 	}
-	// The same steps with the copy after Rotate missed: an archive exported
-	// between Rotate and Retire then opens with no copy, since only the
+	// The same steps with the copy after rotate missed: an archive exported
+	// between rotate and retire then opens with no copy, since only the
 	// two-key file held both keys its values and tag need.
-	t.Run("a Retire before the copy after Rotate", func(t *testing.T) {
+	t.Run("a retire before the copy after rotate", func(t *testing.T) {
 		path := filepath.Join(privateDir(t), "sealing.key")
 		live := createKeyFile(t, path)
 		s := live.Sealer()
 		first := sealStored(t, s, "first token")
 		afterCreate := backupKeyFile(t, path)
-		if err := live.Rotate(t.Context()); err != nil {
-			t.Fatalf("Rotate: %v", err)
+		if err := live.rotate(t.Context()); err != nil {
+			t.Fatalf("rotate: %v", err)
 		}
 		second := sealStored(t, s, "second token")
 		mixed := exportArchive(t, s, []string{first, second}, []string{"first token", "second token"})
-		if err := live.Retire(t.Context()); err != nil {
-			t.Fatalf("Retire: %v", err)
+		if err := live.retire(t.Context()); err != nil {
+			t.Fatalf("retire: %v", err)
 		}
 		for _, copyPath := range []string{afterCreate, backupKeyFile(t, path)} {
 			if err := openArchive(t, openKeyFile(t, copyPath).Sealer(), mixed); !errors.Is(err, ErrInvalid) {

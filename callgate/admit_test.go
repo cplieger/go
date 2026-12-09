@@ -50,7 +50,7 @@ func TestAdmitOpenGate(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		g := newGate(t, newStore(), hookFed)
 		admitted(t, t.Context(), g, read).Done(true, http.StatusOK)
-		b := g.Bind(secret("key-a"))
+		b := g.Bind(t.Context(), secret("key-a"))
 		if err := b.Call(t.Context(), callgate.Background, func(ctx context.Context) error {
 			admitted(t, ctx, g, knownWrite).Done(true, http.StatusOK)
 			return nil
@@ -63,7 +63,7 @@ func TestAdmitOpenGate(t *testing.T) {
 func TestAdmitRefusesLeftGate(t *testing.T) {
 	inBubble(t, "binding_released", func(t *testing.T) {
 		g := newGate(t, newStore(), hookFed)
-		b := g.Bind(secret("key-a"))
+		b := g.Bind(t.Context(), secret("key-a"))
 		var err error
 		_ = b.Call(t.Context(), callgate.Person, func(ctx context.Context) error {
 			b.Release()
@@ -92,7 +92,7 @@ func TestAdmitRefusesLeftGate(t *testing.T) {
 func TestAdmitRefusesHeld(t *testing.T) {
 	inBubble(t, "whole_service", func(t *testing.T) {
 		g := newGate(t, newStore(), hookFed)
-		b := g.Bind(secret("key-a"))
+		b := g.Bind(t.Context(), secret("key-a"))
 		start := time.Now()
 		_ = b.Call(t.Context(), callgate.Person, func(ctx context.Context) error {
 			admitted(t, ctx, g, read).Done(true, http.StatusTooManyRequests)
@@ -107,7 +107,7 @@ func TestAdmitRefusesHeld(t *testing.T) {
 	})
 	inBubble(t, "pool", func(t *testing.T) {
 		g := newGate(t, newStore(), hookFed)
-		b := g.Bind(secret("key-a"))
+		b := g.Bind(t.Context(), secret("key-a"))
 		_ = b.Call(t.Context(), callgate.Person, returns(limited(callgate.Answer{Pool: "search", RetryAfter: time.Minute})))
 		refusedAdmit(t, t.Context(), g, callgate.Attempt{Pool: "search", Known: true}, "upstream_held")
 		refusedAdmit(t, t.Context(), g, read, "upstream_held")
@@ -123,7 +123,7 @@ func TestAdmitPoolTimeCap(t *testing.T) {
 		g := newGate(t, newStore(), hookFed, func(c *callgate.Config) {
 			c.TimeCap = &callgate.TimeCap{Window: time.Minute, PoolCap: map[string]time.Duration{"graphql": 20 * time.Second}}
 		})
-		b := g.Bind(secret("key-a"))
+		b := g.Bind(t.Context(), secret("key-a"))
 		graphql := callgate.Attempt{Pool: "graphql", Known: true}
 		start := time.Now()
 		var err error
@@ -155,7 +155,7 @@ func TestAdmittedDone(t *testing.T) {
 	graphql := callgate.Attempt{Pool: "graphql", Known: true}
 	inBubble(t, "once", func(t *testing.T) {
 		g := newGate(t, newStore(), hookFed, timeCap)
-		b := g.Bind(secret("key-a"))
+		b := g.Bind(t.Context(), secret("key-a"))
 		err := b.Call(t.Context(), callgate.Background, func(ctx context.Context) error {
 			adm := admitted(t, ctx, g, graphql)
 			time.Sleep(10 * time.Second)
@@ -171,7 +171,7 @@ func TestAdmittedDone(t *testing.T) {
 	})
 	inBubble(t, "not_dispatched", func(t *testing.T) {
 		g := newGate(t, newStore(), hookFed, timeCap)
-		b := g.Bind(secret("key-a"))
+		b := g.Bind(t.Context(), secret("key-a"))
 		err := b.Call(t.Context(), callgate.Background, func(ctx context.Context) error {
 			adm := admitted(t, ctx, g, graphql)
 			time.Sleep(20 * time.Second)
@@ -231,7 +231,7 @@ func TestAdmitInsideAct(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		logs, buf := logTo()
 		g := newGate(t, newStore(), hookFed, logs)
-		b := g.Bind(secret("key-a"))
+		b := g.Bind(t.Context(), secret("key-a"))
 		var err error
 		res := b.Act(t.Context(), callgate.Person, func(ctx context.Context) error {
 			admitted(t, ctx, g, knownWrite).Done(false, 0)
@@ -264,7 +264,7 @@ func TestAdmittedDoneRecordsForAct(t *testing.T) {
 		g := newGate(t, newStore(), hookFed, func(c *callgate.Config) {
 			c.WriteCap = &callgate.WriteCap{Store: ws, Windows: []callgate.WriteWindow{{Limit: 1, Window: time.Hour}}}
 		})
-		b := g.Bind(secret("key-a"))
+		b := g.Bind(t.Context(), secret("key-a"))
 		res := b.Act(t.Context(), callgate.Person, func(ctx context.Context) error {
 			admitted(t, ctx, g, knownWrite).Done(true, http.StatusOK)
 			_, err := g.Admit(ctx, knownWrite)
@@ -281,7 +281,7 @@ func TestAdmittedDoneRecordsForAct(t *testing.T) {
 func TestAdmittedDoneNoAnswer(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		g := newGate(t, newStore(), hookFed)
-		b := g.Bind(secret("key-a"))
+		b := g.Bind(t.Context(), secret("key-a"))
 		res := b.Act(t.Context(), callgate.Person, func(ctx context.Context) error {
 			admitted(t, ctx, g, knownWrite).Done(true, 0)
 			return errors.New("connection reset")
@@ -312,7 +312,7 @@ func TestAdmittedDoneStatusTeaches(t *testing.T) {
 	}
 	inBubble(t, "ok_teaches_nothing", func(t *testing.T) {
 		g := newGate(t, newStore(), hookFed, full)
-		b := g.Bind(secret("key-a"))
+		b := g.Bind(t.Context(), secret("key-a"))
 		for range 5 {
 			call(t, g, b, http.StatusOK)
 		}
@@ -322,7 +322,7 @@ func TestAdmittedDoneStatusTeaches(t *testing.T) {
 	})
 	inBubble(t, "retried_status_is_transient", func(t *testing.T) {
 		g := newGate(t, newStore(), hookFed, full)
-		b := g.Bind(secret("key-a"))
+		b := g.Bind(t.Context(), secret("key-a"))
 		for range 5 {
 			call(t, g, b, http.StatusServiceUnavailable)
 		}
@@ -334,7 +334,7 @@ func TestAdmittedDoneStatusTeaches(t *testing.T) {
 		for range 5 {
 			admitted(t, t.Context(), g, read).Done(true, http.StatusServiceUnavailable)
 		}
-		if called, err := ran(t, g.Bind(secret("key-a")), callgate.Background); !called || err != nil {
+		if called, err := ran(t, g.Bind(t.Context(), secret("key-a")), callgate.Background); !called || err != nil {
 			t.Fatalf("Background after five standalone 503s: ran %v, err %v", called, err)
 		}
 	})

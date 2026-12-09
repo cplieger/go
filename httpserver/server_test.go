@@ -153,9 +153,9 @@ func closedListener(t *testing.T) net.Listener {
 	return ln
 }
 
-// The default fatal path is unchanged: a serve error returns from Run with
-// NEITHER graceful hook invoked. This is the behavior WithServeExit is opt-in
-// against, so it is pinned rather than assumed.
+// Without WithServeExit, a serve error returns from Run with NEITHER graceful
+// hook invoked. This is the behavior WithServeExit is opt-in against, so it is
+// pinned rather than assumed.
 func TestRun_fatalServeErrorSkipsGracefulHooksByDefault(t *testing.T) {
 	var preDrainCalled, teardownCalled atomic.Bool
 	runErr := httpserver.Run(t.Context(), httpserver.New(nil), closedListener(t), httpserver.WithTeardown(func(context.Context) { teardownCalled.Store(true) }), httpserver.WithPreDrain(func(context.Context) { preDrainCalled.Store(true) }))
@@ -294,6 +294,135 @@ func TestRun_nilServeExitIgnored(t *testing.T) {
 	if !ran.Load() {
 		t.Error("a trailing WithServeExit(nil) cleared the earlier hook")
 	}
+}
+
+// blockedHandlerServer serves one request whose handler stays in flight until
+// release is called, then breaks the accept loop under it, so Run takes the
+// serve-error path with a live handler. handlerDone is set as the handler
+// returns.
+func blockedHandlerServer(t *testing.T, grace time.Duration, handlerDone *atomic.Bool, opts ...httpserver.RunOption) (done <-chan error, release func()) {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	entered := make(chan struct{})
+	unblock := make(chan struct{})
+	var once sync.Once
+	release = func() { once.Do(func() { close(unblock) }) }
+	t.Cleanup(release)
+	srv := httpserver.New(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		close(entered)
+		<-unblock
+		w.WriteHeader(http.StatusOK)
+		handlerDone.Store(true)
+	}))
+	t.Cleanup(func() { _ = srv.Close() })
+
+	runDone := make(chan error, 1)
+	go func() {
+		runDone <- httpserver.Run(context.Background(), srv, ln, append([]httpserver.RunOption{httpserver.WithShutdownGrace(grace)}, opts...)...)
+	}()
+	go func() {
+		client := &http.Client{Timeout: 10 * time.Second}
+		if resp, err := client.Get("http://" + ln.Addr().String() + "/"); err == nil {
+			_ = resp.Body.Close()
+		}
+	}()
+	select {
+	case <-entered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("handler never became in-flight")
+	}
+	_ = ln.Close()
+	return runDone, release
+}
+
+// The serve-exit hook must not start while a handler the dead accept loop had
+// already accepted is still running: Run drains before it.
+func TestRun_serveExitWaitsForInFlightHandler(t *testing.T) {
+	started := make(chan struct{})
+	var handlerDone atomic.Bool
+	var handlerDoneAtStart bool
+	done, release := blockedHandlerServer(t, 5*time.Second, &handlerDone, httpserver.WithServeExit(func(context.Context) {
+		handlerDoneAtStart = handlerDone.Load()
+		close(started)
+	}))
+
+	select {
+	case <-started:
+		t.Fatal("serve-exit hook started while the handler was still in flight")
+	case <-time.After(200 * time.Millisecond):
+	}
+	release()
+
+	select {
+	case runErr := <-done:
+		if runErr == nil {
+			t.Error("Run = nil, want the serve error from the broken accept loop")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run did not return after the handler finished")
+	}
+	if !handlerDoneAtStart {
+		t.Error("serve-exit hook ran before the in-flight handler returned")
+	}
+}
+
+// Without a serve-exit hook, Run still drains before it returns.
+func TestRun_serveErrorDrainsWithoutServeExit(t *testing.T) {
+	var handlerDone atomic.Bool
+	done, release := blockedHandlerServer(t, 5*time.Second, &handlerDone)
+
+	select {
+	case <-done:
+		t.Fatal("Run returned while the handler was still in flight")
+	case <-time.After(200 * time.Millisecond):
+	}
+	release()
+
+	select {
+	case runErr := <-done:
+		if runErr == nil {
+			t.Error("Run = nil, want the serve error from the broken accept loop")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run did not return after the handler finished")
+	}
+	if !handlerDone.Load() {
+		t.Error("Run returned before the in-flight handler finished")
+	}
+}
+
+// A drain that outlives the grace still runs the serve-exit hook, and Run
+// reports both the serve error and the expired drain.
+func TestRun_serveExitRunsWhenDrainTimesOut(t *testing.T) {
+	const grace = 100 * time.Millisecond
+	var ran, handlerDone atomic.Bool
+	done, release := blockedHandlerServer(t, grace, &handlerDone, httpserver.WithServeExit(func(context.Context) { ran.Store(true) }))
+
+	var runErr error
+	select {
+	case runErr = <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run did not return after the drain's grace expired")
+	}
+	if !ran.Load() {
+		t.Error("serve-exit hook did not run after the drain timed out")
+	}
+	if handlerDone.Load() {
+		t.Error("the handler returned before the grace expired; the drain did not time out")
+	}
+	if _, ok := errors.AsType[*net.OpError](runErr); !ok {
+		t.Errorf("Run = %v, want the accept loop's serve error", runErr)
+	}
+	if !errors.Is(runErr, context.DeadlineExceeded) {
+		t.Errorf("Run = %v, want the expired drain joined after the serve error", runErr)
+	}
+	if errors.Is(runErr, httpserver.ErrShutdownGraceExpired) {
+		t.Error("a serve failure was marked as a grace expiry")
+	}
+	release()
 }
 
 // TestRun_nilServerOrListenerPanicsInTheCaller pins that a nil srv or ln is
@@ -1148,6 +1277,9 @@ func TestRun_serveErrorTakesPrecedenceOverGraceExpiry(t *testing.T) {
 	}
 	if errors.Is(runErr, httpserver.ErrShutdownGraceExpired) {
 		t.Error("the serve error was marked as a grace expiry; the marker belongs to the shutdown error only")
+	}
+	if !errors.Is(runErr, context.DeadlineExceeded) {
+		t.Errorf("Run = %v, want the shutdown error joined after the serve error", runErr)
 	}
 
 	releaseHandler()

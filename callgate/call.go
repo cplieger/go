@@ -236,13 +236,16 @@ func (b *Binding) admitSlot(ctx context.Context, c Class, paced *starter) (Confi
 	}
 }
 
-// admit is the admission rules, the first-call record check included,
+// admit is the admission rules, the record check included,
 // waiting while another call's trial runs. It returns the Config the call
 // runs under and, when take is set, whether it runs the trial; then a
 // Background call's paced start is taken too, or errRepace when not due.
 func (b *Binding) admit(ctx context.Context, c Class, take bool, paced *starter) (Config, bool, error) {
 	for {
-		if err := b.checkRecord(ctx); err != nil {
+		switch err := b.checkRecord(ctx); {
+		case errors.Is(err, errUnchecked):
+			return Config{}, false, b.g.busy()
+		case err != nil:
 			return Config{}, false, err
 		}
 		if paced != nil {

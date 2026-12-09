@@ -39,6 +39,48 @@ The file is written only as a whole, through filesafe's atomic write, so it is n
 
 Beside it, the lock file `<path>.lock` holds the lease. filesafe creates it at 0600 in the key file's directory, which must exist. It is empty, nothing reads or writes its content, and it is not part of the format. A backup copies the key file alone, and a restored key file without a lock file gets a new one at its first open.
 
+## The rotation directory
+
+A rotation keeps its progress and its copies of the key file in the rotation directory, the key file's path with `.rotation` added: for `/keys/sealed.key`, `/keys/sealed.key.rotation/`. It is made at 0700 on first use, and it is refused (`ErrUnsafeKeyFile`) when it is a symlink, not a directory, another user's or open to group or other. Every file in it is written whole through filesafe's atomic write at 0600, and a step goes on only once filesafe reports the write durable.
+
+| Name | Holds |
+| --- | --- |
+| `record` | the rotation record, below |
+| `before-<old id>` | the key file before the rotation, the old key current |
+| `after-<new id>` | the key file after the rotation, both keys |
+| `retired-<new id>` | the key file after the retire, the new key alone |
+
+Each copy is a key file in the grammar above, read with its rules. A copy is written only under a name where nothing is, then read back and compared with the key file byte for byte and with the key ids the step expects. A copy that is missing, differs or holds other ids is `ErrCopyMismatch`. A copy is never written over and never installed as the key file.
+
+The record holds key ids, a time and a ttl, never a key:
+
+```abnf
+record        = rec-version old-line [new-line rotated-line ttl-line] state-line *hook-line
+rec-version   = %s"sealed rotation 1" LF
+old-line      = %s"old" SP id LF
+new-line      = %s"new" SP id LF
+rotated-line  = %s"rotated" SP unix LF
+ttl-line      = %s"ttl" SP seconds LF
+state-line    = %s"state" SP state LF
+state         = %s"rotating" / %s"resealed" / %s"retired" / %s"done"
+hook-line     = %s"hook" SP holder LF
+holder        = 1*257(%x61-7A / %x30-39 / "." / "_" / "/" / "-")
+unix          = "0" / (%x31-39 *18%x30-39)   ; Unix seconds, at most 2^63 - 1
+seconds       = "0" / (%x31-39 *9%x30-39)    ; at most 9,223,372,036
+```
+
+A reader refuses a record that breaks one of these rules, at most 1,077,504 bytes are read, and every refusal is the same answer:
+
+1. The bytes match the grammar exactly, as for the key file.
+2. The new id differs from the old one.
+3. A `rotating` record has no hook line. Every other state has a new line and at least one hook line.
+4. The hook lines are in strictly increasing byte order, at most 4,096 of them.
+5. The ttl is at most 9,223,372,036.
+
+`rotated` is the time the rotation's key file write returned, in Unix seconds rounded up, so the retire's wait never ends early while the wall clock does not step backward between a `Seal` and the rotation. A resume that finds the rotation landed with no time recorded, and a rotation adopted from outside the two verbs, record the run's own time, which is later.
+
+`ttl` is the bound the key file was opened with in the run that first named the new key (`WithLongestTTL`), in whole seconds rounded up, and at most the 9,223,372,036 seconds a Go `time.Duration` holds. A record with a new line and no ttl line is refused.
+
 ## Sealed values
 
 An expiring value, made by `Seal`:

@@ -22,7 +22,7 @@ func TestZeroKeyFile(t *testing.T) {
 	t.Chdir(dir)
 	var f KeyFile
 	writes := func(when string) {
-		for name, write := range map[string]func(context.Context) error{"Create": f.Create, "Rotate": f.Rotate, "Retire": f.Retire} {
+		for name, write := range map[string]func(context.Context) error{"Create": f.Create, "rotate": f.rotate, "retire": f.retire} {
 			if err := write(t.Context()); !errors.Is(err, filesafe.ErrEmptyPath) {
 				t.Errorf("%s %s = %v, want filesafe.ErrEmptyPath", name, when, err)
 			}
