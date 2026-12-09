@@ -110,6 +110,25 @@ func TestTransports_dial_direct_despite_proxy_environment(t *testing.T) {
 	}
 }
 
+func TestRetryRoundTripper_nil_base_dials_direct_despite_proxy_environment(t *testing.T) {
+	proxy := newRecordingProxy(t)
+	setProxyEnv(t, proxy.URL)
+	cfg := httpclient.TransportConfig{MaxAttempts: 1}
+	for name, client := range map[string]*http.Client{
+		"NewRetryRoundTripper": {Transport: httpclient.NewRetryRoundTripper(nil, cfg)},
+		"NewRetry":             httpclient.NewRetry(nil, httpclient.DefaultRedirectPolicy, cfg),
+		"zero value":           {Transport: &httpclient.RetryRoundTripper{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			client.Timeout = 5 * time.Second
+			get(t, client, "https://"+proxyTarget+"/")
+			if hits := proxy.received(); len(hits) != 0 {
+				t.Errorf("proxy from HTTPS_PROXY received %+v, want nothing", hits)
+			}
+		})
+	}
+}
+
 func TestTransports_WithProxy_dials_through_the_proxy(t *testing.T) {
 	for name, build := range transportBuilders(t) {
 		t.Run(name, func(t *testing.T) {

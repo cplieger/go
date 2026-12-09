@@ -1366,6 +1366,26 @@ func cloneTransport(rt http.RoundTripper) *http.Transport {
 	return nil
 }
 
+// sharedDirect is the proxy-cleared transport a RetryRoundTripper with no
+// base sends through; one value, so those round trippers share its pool.
+var sharedDirect = newSharedDirect()
+
+func newSharedDirect() *http.Transport {
+	if initTransport == nil {
+		return nil
+	}
+	return configureTransport(initTransport.Clone(), nil)
+}
+
+// directTransport returns sharedDirect, checked as an interface value so a
+// missing snapshot panics here instead of as a typed nil in RoundTrip.
+func directTransport() http.RoundTripper {
+	if sharedDirect == nil {
+		panic("httpclient: http.DefaultTransport was not *http.Transport when httpclient initialized")
+	}
+	return sharedDirect
+}
+
 // New returns an *http.Client with the given timeout, DefaultRedirectPolicy
 // and its own clone of http.DefaultTransport as it stood when this package
 // initialized, so no later change to the global reaches it. The transport

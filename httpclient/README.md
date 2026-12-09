@@ -4,7 +4,7 @@
 
 httpclient makes your Go HTTP calls survive flaky servers, with retries, backoff and Retry-After built in.
 
-It replaces the retry loop, status check and redirect policy you would otherwise write around `net/http`, and it hands back a plain `*http.Client`. At run time it uses the standard library and `golang.org/x/net`, and it is licensed under Apache-2.0.
+It replaces the retry loop, status check and redirect policy you would otherwise write around `net/http`, and it hands back a plain `*http.Client`. At run time it uses the standard library, `golang.org/x/net` and, through it, `golang.org/x/text`, and it is licensed under Apache-2.0.
 
 ## Why use it
 
@@ -107,7 +107,7 @@ In its log lines and error messages, `GetBytes` renders a URL as its scheme and 
 
 ## Outbound proxy
 
-`New`, `CloneDefaultTransport` and `CATransport` build transports that dial every host direct. httpclient never reads `HTTP_PROXY`, `HTTPS_PROXY` or `NO_PROXY`. Your app reads them once at start and passes the result:
+`New`, `CloneDefaultTransport` and `CATransport` build transports that dial every host direct, and so does a `NewRetry` or `NewRetryRoundTripper` given a `nil` base. httpclient never reads `HTTP_PROXY`, `HTTPS_PROXY` or `NO_PROXY`. Your app reads them once at start and passes the result:
 
 ```go
 proxy, err := httpclient.ProxyFunc(cfg.HTTPProxy, cfg.HTTPSProxy, cfg.NoProxy)
@@ -117,11 +117,11 @@ if err != nil {
 client := httpclient.New(30*time.Second, httpclient.WithProxy(proxy))
 ```
 
-A refusal is a `*ProxyError`. Its `ProxyReason()` method returns the rule alone, a fixed text such as `has_path`, for a config layer that names the setting itself. With envx, the wiring is one line: `proxy, err := envx.Proxy(httpclient.ProxyFunc)`.
+A refusal is a `*ProxyError`. Its `ProxyReason()` method returns the rule alone, a fixed text such as `has_path`, for a config layer that names the setting itself. envx's `Proxy`, in envx's next dev tag, reads the three variables and calls `ProxyFunc` in one line.
 
 `ProxyFunc` matches hosts as net/http does for the same three variables: an `https` request takes the HTTPS proxy, an `http` request takes the HTTP proxy, a host `NO_PROXY` names dials direct, and `localhost` and loopback addresses are never proxied. Each proxy must be a full `http://` or `https://` URL with a host and an optional port, and no path, query or fragment. A bare `host:port` is refused rather than read as `http`. Credentials in the URL are sent to the proxy as `Proxy-Authorization`, and no error renders them. An empty value is unset, and three empty values give a function that never proxies.
 
-`New` clones `http.DefaultTransport` as it stood when httpclient was initialized, so a program that changes the global later does not change its clients. `NewRetry` and `NewRetryRoundTripper` with a `nil` base use `http.DefaultTransport` itself, which follows the environment, so pass them a `CloneDefaultTransport()` result instead.
+`New` clones `http.DefaultTransport` as it stood when httpclient was initialized, so a program that changes the global later does not change its clients. A retry round tripper with a `nil` base sends through one shared clone of that same snapshot, with no proxy. To proxy its requests, pass it a base built with `WithProxy`.
 
 ## Unsupported by design
 
