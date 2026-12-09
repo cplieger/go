@@ -125,6 +125,25 @@ func TestPackagesError(t *testing.T) {
 	}
 }
 
+// TestLoadPackages_Race loads several module roots that share standard
+// library types, under the race detector its assertion, and checks every
+// root comes back type-checked.
+func TestLoadPackages_Race(t *testing.T) {
+	roots := []string{"github.com/cplieger/go/wiregen/v3/testdata/maps", "github.com/cplieger/go/httpwire"}
+	pkgs, err := loadUncached(t.Context(), roots)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if err := packagesError(pkgs, roots); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	for _, p := range pkgs {
+		if p.Types == nil || !p.Types.Complete() || p.TypesInfo == nil || len(p.TypesInfo.Defs) == 0 {
+			t.Errorf("root %s is not type-checked", p.PkgPath)
+		}
+	}
+}
+
 // TestNewASTEngine_emptyLoad pins that a load answering no packages and a nil
 // error fails Generate with the missing root instead of panicking.
 func TestNewASTEngine_emptyLoad(t *testing.T) {

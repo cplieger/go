@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"go/ast"
 	"go/constant"
+	"go/importer"
 	"go/token"
 	"go/types"
+	"io"
 	"maps"
 	"math"
 	"os"
@@ -405,12 +407,12 @@ func (g *generator) rootPackages() []string {
 	return paths
 }
 
-// loadPackages loads and type-checks paths and every module package they
-// import from source, and the standard library from export data: the engine
-// reads syntax (field docs, Bounds bodies) only of module packages, and
-// type-checking the standard library from source doubled each load's time
-// and multiplied its memory tenfold. The engine only reads what it returns,
-// which lets a test binary share one load across tests.
+// loadPackages loads paths and every module package they import from source,
+// and type-checks them against the standard library's export data: the
+// engine reads syntax (field docs, Bounds bodies) only of module packages,
+// and type-checking the standard library from source doubled each load's
+// time and multiplied its memory tenfold. The engine only reads what it
+// returns, which lets a test binary share one load across tests.
 var loadPackages = func(ctx context.Context, paths []string) ([]*packages.Package, error) {
 	cfg := loadConfig(ctx, packages.NeedName|packages.NeedImports|packages.NeedDeps|packages.NeedModule)
 	graph, err := packages.Load(cfg, paths...)
@@ -423,9 +425,106 @@ var loadPackages = func(ctx context.Context, paths []string) ([]*packages.Packag
 			roots = append(roots, p.PkgPath)
 		}
 	})
-	return packages.Load(loadConfig(ctx, packages.NeedSyntax|packages.NeedFiles|packages.NeedTypes|
-		packages.NeedTypesInfo|packages.NeedName|packages.NeedImports|packages.NeedTypesSizes), roots...)
+	pkgs, err := packages.Load(loadConfig(ctx, packages.NeedSyntax|packages.NeedFiles|packages.NeedExportFile|
+		packages.NeedName|packages.NeedImports|packages.NeedTypesSizes|packages.NeedModule), roots...)
+	if err != nil {
+		return nil, err
+	}
+	return pkgs, checkPackages(ctx, pkgs)
 }
+
+// checkPackages type-checks the parsed roots, each root's imports before it,
+// importing a root from its own check and any other package from the export
+// data go list wrote, through one importer so a type has one identity.
+func checkPackages(ctx context.Context, roots []*packages.Package) error {
+	if len(roots) == 0 {
+		return nil // packagesError reports each missing root
+	}
+	isRoot := make(map[*packages.Package]bool, len(roots))
+	for _, p := range roots {
+		isRoot[p] = true
+	}
+	exports := make(map[string]string)
+	var order []*packages.Package
+	packages.Visit(roots, nil, func(p *packages.Package) {
+		exports[p.PkgPath] = p.ExportFile
+		if isRoot[p] {
+			order = append(order, p)
+		}
+	})
+	fromExport := importer.ForCompiler(roots[0].Fset, "gc", func(path string) (io.ReadCloser, error) {
+		if exports[path] == "" {
+			return nil, fmt.Errorf("go list wrote no export data for %s", path)
+		}
+		return os.Open(exports[path])
+	})
+	// One root at a time: concurrent checks sharing export-data types race
+	// inside go/types in Go 1.27.5 (https://go.dev/issue/81122).
+	for _, p := range order {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		checkPackage(p, fromExport)
+	}
+	return nil
+}
+
+// checkPackage type-checks p's syntax into p.Types and p.TypesInfo, reporting
+// each type error in p.Errors as go/packages does.
+func checkPackage(p *packages.Package, fromExport types.Importer) {
+	conf := &types.Config{
+		Importer: importerFunc(func(path string) (*types.Package, error) {
+			if path == "unsafe" {
+				return types.Unsafe, nil
+			}
+			imp := p.Imports[path]
+			if imp == nil {
+				return nil, fmt.Errorf("go list reported no package %s", path)
+			}
+			if imp.Types == nil {
+				t, err := fromExport.Import(imp.PkgPath)
+				if err != nil {
+					return nil, err
+				}
+				imp.Types = t
+			}
+			return imp.Types, nil
+		}),
+		Sizes: p.TypesSizes,
+		Error: func(err error) {
+			var te types.Error
+			if !errors.As(err, &te) {
+				p.Errors = append(p.Errors, packages.Error{Pos: "-", Msg: err.Error(), Kind: packages.UnknownError})
+				return
+			}
+			p.TypeErrors = append(p.TypeErrors, te)
+			p.Errors = append(p.Errors, packages.Error{Pos: te.Fset.Position(te.Pos).String(), Msg: te.Msg, Kind: packages.TypeError})
+		},
+	}
+	if p.Module != nil && p.Module.GoVersion != "" {
+		conf.GoVersion = "go" + p.Module.GoVersion
+	}
+	p.Types = types.NewPackage(p.PkgPath, p.Name)
+	p.TypesInfo = &types.Info{
+		Types:        make(map[ast.Expr]types.TypeAndValue),
+		Defs:         make(map[*ast.Ident]types.Object),
+		Uses:         make(map[*ast.Ident]types.Object),
+		Implicits:    make(map[ast.Node]types.Object),
+		Instances:    make(map[*ast.Ident]types.Instance),
+		Scopes:       make(map[ast.Node]*types.Scope),
+		Selections:   make(map[*ast.SelectorExpr]*types.Selection),
+		FileVersions: make(map[*ast.File]string),
+	}
+	_ = types.NewChecker(conf, p.Fset, p.Types, p.TypesInfo).Files(p.Syntax) // every error reached conf.Error
+	p.IllTyped = len(p.Errors) > 0
+	for _, imp := range p.Imports {
+		p.IllTyped = p.IllTyped || imp.IllTyped
+	}
+}
+
+type importerFunc func(path string) (*types.Package, error)
+
+func (f importerFunc) Import(path string) (*types.Package, error) { return f(path) }
 
 // loadConfig is the go/packages config used to load the registered packages
 // with CGO disabled. ctx bounds the load, which runs the go command as a
