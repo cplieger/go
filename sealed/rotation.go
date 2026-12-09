@@ -186,7 +186,8 @@ func (r *record) consistent() bool {
 }
 
 // recordTTL returns the record's ttl for a bound d: its whole seconds
-// rounded up, so the retire's wait never ends early.
+// rounded up, so the retire's wait never ends early, capped at
+// maxRecordTTL, which no Seal's expiry, floored to the second, passes.
 func recordTTL(d time.Duration) int64 {
 	s := int64(d / time.Second)
 	if d%time.Second != 0 {

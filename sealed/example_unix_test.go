@@ -64,8 +64,10 @@ func ExampleRunRotateKey() {
 	}
 	defer os.RemoveAll(dir)
 	ctx := context.Background()
-	// The longest ttl the app passes to Seal, from its configuration: the
-	// offline command and the running app pass the same.
+	// A one-second bound, so the retire below waits it out. An app passes
+	// its longest Seal ttl from its configuration, the same in the offline
+	// command and the running app, or no WithLongestTTL when it seals no
+	// expiring value.
 	keys, err := sealed.OpenKeyFile(ctx, filepath.Join(dir, "keys", "sealing.key"), sealed.WithLongestTTL(time.Second))
 	if err != nil {
 		log.Fatal(err)

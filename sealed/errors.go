@@ -24,9 +24,9 @@ var ErrTooLarge = errors.New("sealed: payload too large")
 // ErrShortTTL is Seal's refusal of a ttl under one second.
 var ErrShortTTL = errors.New("sealed: ttl under one second")
 
-// ErrLongTTL is the refusal, by the Sealer a KeyFile hands out, of a Seal
-// whose ttl is over the bound WithLongestTTL declared, and of every Seal
-// where none was declared.
+// ErrLongTTL is the refusal, by the Sealer of a KeyFile that OpenKeyFile
+// returned, of a Seal whose ttl is over the bound WithLongestTTL declared,
+// and of every Seal where none was declared.
 var ErrLongTTL = errors.New("sealed: ttl over the key file's longest ttl")
 
 // ErrKeyExists is Create's answer when the KeyFile holds a key or
