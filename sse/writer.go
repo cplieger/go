@@ -29,21 +29,14 @@ type Writer struct {
 	failed     bool
 }
 
-// NewWriter starts an event stream on w for the request r, with no hub: it
-// sets Content-Type text/event-stream, Cache-Control no-cache, no-transform
-// and X-Accel-Buffering no, sets both the write and the read deadline to
-// writeTimeout from now, writes the 200 and flushes it, and only then clears
-// the read deadline, so an HTTP/1 request body Go consumes before the first
-// response byte is read under the same bound as the flush.
-//
-// Before it commits anything it returns an error wrapping
-// ErrStreamingUnsupported when no http.Flusher, or no working write or read
-// deadline, is reachable through w's Unwrap chain, one wrapping ErrConfig for
-// a writeTimeout at or below zero, and context.Cause of r's context once that
-// context is done; in each case w saw no header and no WriteHeader. Any
-// other error is a transport failure after the 200 was committed: the
-// handler writes nothing more and returns. The stream lives as long as r's
-// context: once it is done, Event writes nothing.
+// NewWriter starts an event stream on w for r with no hub: it writes the
+// stream headers and the 200 and flushes them, holding the read deadline at
+// the write deadline until that flush returns, since HTTP/1 reads an unread
+// request body first. Before it commits anything it returns an error wrapping
+// ErrStreamingUnsupported (no reachable flusher or working deadlines) or
+// ErrConfig (writeTimeout <= 0), or the cause of r's done context, and w saw
+// no header; any other error is a transport failure after the 200. Once r's
+// context is done, Event writes nothing.
 func NewWriter(w http.ResponseWriter, r *http.Request, writeTimeout time.Duration) (*Writer, error) {
 	if writeTimeout <= 0 {
 		return nil, fmt.Errorf("%w: NewWriter writeTimeout is not positive", ErrConfig)

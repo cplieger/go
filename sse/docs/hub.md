@@ -23,7 +23,7 @@ Each option refuses its own value at once. The rules that compare two options ru
 | `WithClientBuffer(n)` | `max(replay size, 256)` | at or below zero |
 | `WithMaxClients(n)` | `0`, unlimited | never, and zero or negative means unlimited; the cap is per audience |
 | `WithKeepalive(d)` | `15s` | below 1ms |
-| `WithKeepaliveEvent(name)` | `sse:keepalive` | CR or LF in the name, or long enough that the hello could exceed `MaxFrameBytes`; `""` selects the `: keepalive` comment form |
+| `WithKeepaliveEvent(name)` | `sse:keepalive` | a name other than the default with the `sse:` prefix, CR or LF in the name, a name that is not valid UTF-8, or one long enough that the hello could exceed `MaxFrameBytes`; `""` selects the `: keepalive` comment form |
 | `WithBuild(id)` | `""`, the hello carries no `build` | not valid UTF-8, or long enough that the hello could exceed `MaxFrameBytes` |
 | `WithReconnectDelay(d)` | `1500ms` | below 1ms |
 | `WithWriteTimeout(d)` | `2 × keepalive` | at or below the keepalive |
@@ -55,13 +55,23 @@ The TTL floor is the client's watchdog window plus its 30-second backoff cap. Th
 
 `(*Hub).Serve(w, r, grant, opts ...ServeOption)` subscribes one request whose principal may read `grant` and streams until the peer leaves, the request context ends, the client is reset as slow, a write fails, or the hub shuts down. It writes the response headers, the `retry:` field, the hello, the replay, the keepalives and the `sse:reset` frame.
 
-The request context is the stream's lifetime. Each frame is admitted at the moment it leaves the connection's queue or its replay for the writer: every handshake part, replay frame, frame, keepalive, position mark, hook frame and `sse:reset`. Once the context is done, `Serve` admits nothing more and drops what is queued, and `Serve` on a context already done writes and subscribes nothing. A frame admitted before the end may finish within its write deadline, with the frames admitted before it in the same flush. Bytes net/http, the kernel or a proxy already accepted can still reach the client: the guarantee is the order of admission against the context's end at the server. Run `Serve` under a context that ends with the principal's credential and view. On an httpwire Stream row behind access's Guard, that is the hold context the Guard returns. sse runs no recheck of its own.
+The request context is the stream's lifetime. Each frame is admitted at the moment it leaves the connection's queue or its replay for the writer: every handshake part, replay frame, frame, keepalive, position mark, hook frame and `sse:reset`. Once the context is done, `Serve` admits nothing more and drops what is queued, and `Serve` on a context already done writes and subscribes nothing. A frame admitted before the end may finish within its write deadline, with the frames admitted before it in the same flush. Bytes net/http, the kernel or a proxy already accepted can still reach the client: the guarantee is the order of admission against the context's end at the server.
+
+Run `Serve` under a context that ends with the principal's credential and view. On an httpwire Stream row behind access's Guard, that is the hold context the Guard returns: from httpwire's Keyed tag, a holding row runs only under that context, and an admission on a holding row that carries none is refused. sse runs no recheck of its own, so the hold is how a stream meets rules 2.10 and 3.11 of access's [app security standard][std]. From the access tag carrying AC4, access cancels a principal's holds synchronously, in the change's own call right after commit, and its periodic recheck, at least once per the shortest keepalive interval the app's streams use, covers what raises no event, such as a deadline or a rotation overlap's end. An app whose own object authorization narrows, a share withdrawn or a membership dropped, calls access's `EndHolds(userID)` right after its commit, and the reconnect takes the new view. Until your app pins httpwire's Keyed tag and the access tag carrying AC4, it keeps its own stream recheck.
+
+[std]: https://github.com/cplieger/access/blob/7ec1a84/docs/app-security-standard.md
 
 Every write runs under `WithWriteTimeout`, and the deadline is cleared after it. A peer that stopped reading then ends its own connection, and the stream goroutine is not held. `Serve` answers 500 `streaming_unsupported` when no working write or read deadline is reachable through the `ResponseWriter`'s Unwrap chain, as it does for a missing flusher: net/http's HTTP/1.1 and HTTP/2 writers support both, and a wrapper that unwraps reaches them. The read deadline stays at the handshake flush's write deadline until that flush returns, so a client that never finishes its request body is disconnected within the write timeout; then `Serve` clears it, so a stream stays open on a server that sets `ReadTimeout`.
 
 `Serve` finds an `http.Flusher` through any `Unwrap()` chain of the `ResponseWriter`. It answers 500 `streaming_unsupported` only when no flusher exists at any depth. It answers 503 `sse_unavailable` to a connection whose audience is at the client cap, or after `Shutdown`.
 
 The grant is required: the topics the request's principal may read through your API, which the server derives from the principal. The connection hears broadcasts plus the grant's topics. `sse.All()` hears every topic, `sse.Topics("a", "b")` broadcasts plus `a` and `b`, and the zero `Scope` or `sse.Topics()` broadcasts only, so a forgotten grant hears nothing private. A broadcast reaches every connection of a hub, so a hub carries as broadcasts only what every principal it serves may read. A grant takes any topic: a set the server chooses is never encoded.
+
+Derive the grant from the check your API runs for the same read, never from the kind of credential. For example, a hub that carries access's security log on the topic `security_log` grants `sse.Topics("security_log")` exactly when access's `(*Service).AdmitsSecurityLog(ctx, p)`, from the access tag carrying AC10, admits the principal, and the zero `Scope` otherwise.
+
+A topic names one set of readers for the hub's life, and every frame retained on it stays readable by every grant admitted to that topic for its replay lifetime. Use stable recipient identifiers, such as a user, key or view ID, never a reusable name or slot. To reassign a topic, or to make its history private to fewer principals, use a fresh topic identifier, or retire the history under a fresh epoch: end the old holds, shut down the old hub, which resets every connection with `sse:reset` so each one reconnects, and serve the new view from a new `Hub`, whose epochs and buffers are fresh. A grant cannot correct a stale grant or a reassigned topic.
+
+No topic filters a connect hook's frames, a broadcast or a digest's subjects, so your API's read check covers all three. A `WithOnConnect` hook writes only what the connection's principal may read, a broadcast carries only what every principal of the hub may read, and your digest `Resolver` answers `StatusForbidden` for each subject the caller may not read.
 
 `Serve` takes three options:
 
@@ -75,6 +85,19 @@ The grant is required: the topics the request's principal may read through your 
 
 A `WithRequestScope` connection narrowed below its grant gets position marks once a second, carrying its audience's head, so its cursor stays inside the replay buffer while frames outside its scope flow. A connection whose scope is its whole grant gets none.
 
+## A stream without a hub
+
+`NewWriter(w, r, writeTimeout)` starts an event stream on one request with no hub, for events that belong to that connection alone: no fan-out, cursor or replay. It sets the stream headers and writes and flushes the 200 under the deadline rule `Serve` follows, then returns the `Writer` a `WithOnConnect` hook receives. Each `Writer.Event(name, data)` is its own bounded write and flush, and no frame carries an id. A hubless `Writer` has no keepalive name, so it refuses a name with the `sse:` prefix or CR or LF, a name or data that is not valid UTF-8, and a frame above `MaxFrameBytes`.
+
+`NewWriter`'s errors fall on either side of the commit:
+
+- Before it commits anything, it returns an error wrapping `ErrStreamingUnsupported` when no flusher or no working write or read deadline is reachable, one wrapping `ErrConfig` for a `writeTimeout` at or below zero, or the cause of `r`'s context once that context is done, and `w` has seen no header. Write your own `streaming_unsupported` refusal for the first two, since a handler that returns having written nothing sends net/http's empty 200. Return silently on the cause: a cancelled hold can still have a connected peer, which must hear nothing more.
+- Any other error is a transport failure after the 200 was committed. Return without writing, since a second status would land inside the event stream.
+
+The stream lives as long as `r`'s context: once it is done, `Event` writes nothing and returns its cause. A `Writer` is valid only until its handler returns and is not safe for concurrent use, so one loop in the handler writes every frame, selecting on the request context and on your own shutdown signal. `http.Server.Shutdown` waits for active handlers and cancels no request context, so a hubless stream ends at shutdown only when that loop writes its last frame and returns.
+
+`NewReader(r)` reads an event stream from Go, under the browser's event-stream grammar: each `Next` returns one dispatched `Frame`, its `ID`, `Event` and `Data`. It never holds more than `MaxFrameBytes` of one block plus a 64 KiB read buffer, whatever the peer sends. A block above `MaxFrameBytes` is `ErrFrameTooLarge` as soon as it passes the bound, a line that is not valid UTF-8 is `ErrInvalidUTF8`, EOF inside a block is `io.ErrUnexpectedEOF` and EOF between blocks is `io.EOF`; once `Next` returns an error, every later call returns it again. Where the TypeScript parser decodes invalid UTF-8 as U+FFFD, `Reader` refuses it, because every sse writer refuses it before writing. A `retry:` field and a block with no `data:` line dispatch nothing. To bound silence, start a watchdog before the first `Next`, since comment lines can arrive indefinitely without a frame, reset it on each frame, and close the response body when it fires, which unblocks `Next`.
+
 ## Publishing
 
 `(*Hub).Publish(Event) error` appends the frame to the replay buffer of every audience whose grant matches its topic, at that audience's next offset, and sends it to every matching client without blocking. A client whose buffer is full is reset as slow and dropped. A frame on a topic no audience grants reaches no one and returns nil.
@@ -83,7 +106,7 @@ An `Event` with the empty `Topic` reaches every client. An empty `Name` writes n
 
 Checks run in a fixed order before a frame is accepted:
 
-1. A name that starts with `sse:` or holds CR or LF returns `ErrEventName`, and so does a non-empty name that equals the configured keepalive name. The error never quotes the name, which can come from configuration.
+1. A name that starts with `sse:` or holds CR or LF returns `ErrEventName`, a name that is not valid UTF-8 returns `ErrInvalidUTF8`, and a non-empty name that equals the configured keepalive name returns `ErrEventName`. The error never quotes the name, which can come from configuration.
 2. `Data` that is not valid UTF-8 returns `ErrInvalidUTF8`.
 3. A frame whose encoding with the widest legal id, `MaxOffset`'s 16 digits, is above `MaxFrameBytes` returns `ErrFrameTooLarge`. The limit is 1 MiB and includes the blank line that ends the frame. It depends on no audience's offset, so a frame reaches all of its audiences or none.
 

@@ -80,6 +80,7 @@ Three compiled examples in `example_test.go` cover the next steps, and `go test`
 
 - `New`, `MustNew` and fourteen `With*` options build a hub. `ErrConfig` wraps every refusal. `WithErrors` sets the responder that writes every error the hub answers, and `CodeSpecs` lists those codes with their status and remediation, for your error catalog.
 - `Serve`, which takes the connection's grant, with `WithRequestScope`, `WithOnConnect` and `WithClientTag`, streams one request. `Writer.Event` writes initial state from the hook. `Scope`, `All`, `Topics`, `ValidTopic`, `MaxScopeTopics` and `MaxScopeHeaderBytes` describe a grant and a connection's scope, and `ScopeHandler` lets a client narrow it within the grant.
+- `NewWriter` starts a stream on one request with no hub, and refuses a `ResponseWriter` that cannot flush or bound its writes with `ErrStreamingUnsupported`. `NewReader` reads a stream from Go, one bounded `Frame` per `Next`.
 - `Publish` sends a frame to every audience whose grant matches its topic, and returns nil, or `ErrEventName`, `ErrFrameTooLarge` or `ErrInvalidUTF8`.
 - `DigestHandler`, which takes the caller's grant function, a `Resolver` and two `WithDigest*` options and returns an error wrapping `ErrConfig` for a refused one, answers a client that reconciles. A resolver receives `Held` subjects and answers one `State` each, with a `Subject`, a `Version` and a `Status` (`StatusCurrent`, `StatusGone` or `StatusForbidden`).
 - `Position` and `Snapshot`, each for one grant, and `ClientCount`, `QueuedFrames` and `Shutdown` inspect and stop the hub.
@@ -116,7 +117,7 @@ The client needs Chrome 98, Firefox 97 or Safari 15.4 or later. `SharedWorker` i
 
 ## Documentation
 
-- [Running the hub](docs/hub.md) covers every option, serving, publishing, presence and the test helpers, for anyone wiring the hub into a server.
+- [Running the hub](docs/hub.md) covers every option, serving, a stream without a hub, publishing, presence and the test helpers, for anyone wiring the hub into a server.
 - [The wire contract](docs/wire.md) describes the cursor, the stream, the hello and the digest, for anyone writing a client or reading a stream by hand.
 - [The change feed](docs/feed.md) describes the `changed` and `listening` frames, the `Feed-Position` header and how the client applies them, for anyone emitting or reading the feed.
 - [feedwire](feedwire/README.md) lists the feed's bounds, its frozen members and the lockstep rule.

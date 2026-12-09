@@ -17,8 +17,8 @@ import (
 )
 
 // Serve starts an httptest server whose every request is h.Serve under grant
-// with opts and returns its URL. The server closes at test cleanup; the caller still owns the
-// hub and shuts it down.
+// with opts and returns its URL. The server closes at test cleanup; the caller
+// still owns the hub and shuts it down.
 func Serve(t testing.TB, h *sse.Hub, grant sse.Scope, opts ...sse.ServeOption) string {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -49,11 +49,9 @@ type Frame struct {
 // first n dispatched frames, or every frame up to EOF when n <= 0. It uses
 // the parser behind sse.Reader, with its bound and refusals: a block above
 // sse.MaxFrameBytes is sse.ErrFrameTooLarge, a line that is not valid UTF-8
-// sse.ErrInvalidUTF8, and EOF inside a block io.ErrUnexpectedEOF.
-//
-// This is the one-shot form: the parser is discarded on return, and with it
-// any bytes it read past frame n. Read successive batches off one live
-// stream through a FrameReader instead.
+// sse.ErrInvalidUTF8, and EOF inside a block io.ErrUnexpectedEOF. The parser
+// and any bytes it read past frame n are discarded on return, so read
+// successive batches off one live stream through a FrameReader instead.
 func ReadFrames(r io.Reader, n int) ([]Frame, error) {
 	return NewFrameReader(r).Read(n)
 }
