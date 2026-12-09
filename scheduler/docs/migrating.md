@@ -2,6 +2,23 @@
 
 This page lists, newest first, what each release of scheduler asks you to change. A release not listed here needs no change on your side.
 
+## Upgrading to v3.0.0-dev.4
+
+`RunLoop` now runs on a `Cadence`, the value `Executor.Schedule` takes, counted from the end of the last run that counts, and `Stamp.LastRun` answers that end. `Start` answers a key a stored job holds for another request with `ErrKeyMismatch`, and a start whose answer depends on the stored records waits until `Run` has read them. Make these edits in order:
+
+1. Replace `LoopOptions.Interval: d` with `Cadence: scheduler.Scheduled(d)`, so a `ParseInterval` result passes `Cadence: scheduler.Scheduled(sched.Interval)`. `Scheduled` raises an interval under 1 second to 1 second, where `RunLoop` returned at once on an `Interval` that was not positive, so a loop that relied on that passes `scheduler.TriggerOnly()` or is not started.
+2. Replace `FireOnStart: true` with no `Last`. A zero `Last` runs the job at once.
+3. Replace `FirstDelay: stamp.Remaining(iv, now, p)`, with its `FireOnStart: stamp.Due(iv, now, p)`, with `Last: stamp.LastRun(p)`.
+4. A loop that set neither `FireOnStart` nor `FirstDelay` waited one interval before its first run. Pass `Last: time.Now()` to keep that wait, since a loop with no `Last` now runs at start.
+5. Replace any other call of `Stamp.Due` or `Stamp.Remaining` with `Stamp.LastRun(policy)`. It answers when the last run that qualifies under `policy` ended, zero when none does, and the current time for a record dated after it, so such a record still costs at most one cadence. With `last := stamp.LastRun(p)` and a positive `iv`, `Due(iv, now, p)` is `last.IsZero() || now.Sub(last) >= iv`, and `Remaining(iv, now, p)` is zero for a zero `last`, else `iv - now.Sub(last)` floored at zero.
+6. `Jitter` now spreads the first wait of an interval loop too, where `FirstDelay` was not jittered. Set `Jitter: 0` where the first run must come exactly one interval after `Last`.
+7. Answer `ErrKeyMismatch` as `idempotency_key_reused`, which httpwire's catalog sends as 422. `Start` answers it, writing and running nothing, to a keyed start whose key a stored job holds under another `Fingerprint`; it used to answer that job as a replay. Drop any fingerprint comparison of your own after a `Replayed` answer.
+8. In a `Records` implementation, `Insert` and `ByKey` answer the record that holds the key whatever its `Fingerprint`, since the executor compares it. `schedulertest.Records` now checks this, so a store that refused a held key under another fingerprint answers the held record instead.
+9. Call `Run` before or beside the first `Start` of a kind with `Fresh` or `Kept`. Such a start now waits until the executor has read `Records.LastEnds`, at `Run`'s start or at the end of a hold, so a `Start` made before `Run` on the same goroutine waits until its context ends. Give each such `Start` a context that ends, bounded by its request's deadline.
+10. Answer the `ErrStoreUnavailable` such a `Start` returns while that read fails as you answer a failed record write, `store_unavailable`. It comes at once, with nothing written, until one of the read's retries answers.
+
+Two further changes ask for no edit. `Run` dispatches no job of any kind admitted before that read answers, so a job started before `Run` runs only after the read. And `Daily(hour, minute, loc)` is new, a cadence at a wall-clock time in `loc` for both `Schedule` and `RunLoop`: its `==` compares the location pointer, and each `time.LoadLocation` call answers a new one, so load each zone once, or a `Schedule` with another copy of the zone counts as a cadence change.
+
 ## Upgrading to v3.0.0
 
 This page is the upgrade record for the release. Work through the whole list below before you move. The release notes name the steps that stop a build, and the rest change the shape of log lines and what a call answers.

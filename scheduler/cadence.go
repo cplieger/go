@@ -13,8 +13,8 @@ type Cadence struct {
 	minute int // Daily's minute of the day in loc, 0 to 1439
 }
 
-// Scheduled is a job every interval, jittered ±10 % at each wake; an interval
-// under 1 second is raised to it.
+// Scheduled is a job every interval, an interval under 1 second raised to it.
+// The executor jitters each wake ±10 %, and RunLoop by LoopOptions.Jitter.
 func Scheduled(every time.Duration) Cadence {
 	return Cadence{every: max(every, time.Second)}
 }
