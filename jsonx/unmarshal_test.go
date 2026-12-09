@@ -1,7 +1,6 @@
 package jsonx_test
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"maps"
@@ -294,28 +293,6 @@ func TestUnmarshalRefusesARepeatedKeyInAnIgnoredSubtree(t *testing.T) {
 	err := jsonx.Unmarshal([]byte(`{"keep":1,"drop":{"a":1,"A":2}}`), &got, generous())
 	if !errors.Is(err, jsonx.ErrDuplicateKey) {
 		t.Errorf("error = %v, want ErrDuplicateKey", err)
-	}
-}
-
-// TestUnmarshalFoldsNamesAsTheDestinationSeesThem pins the fold against
-// encoding/json's own handling of invalid UTF-8: it replaces each bad byte
-// with U+FFFD, so two names differing only in such bytes are one name at the
-// destination. The oracle is asserted here rather than assumed.
-func TestUnmarshalFoldsNamesAsTheDestinationSeesThem(t *testing.T) {
-	t.Parallel()
-	body := []byte("{\"a\xff\":1,\"a\xfe\":2}")
-
-	var oracle map[string]int
-	if err := json.Unmarshal(body, &oracle); err != nil {
-		t.Fatalf("oracle: json.Unmarshal = %v, want nil", err)
-	}
-	if len(oracle) != 1 {
-		t.Fatalf("oracle: json.Unmarshal built %d entries from %q, want 1 folded entry", len(oracle), body)
-	}
-
-	var got map[string]int
-	if err := jsonx.Unmarshal(body, &got, generous()); !errors.Is(err, jsonx.ErrDuplicateKey) {
-		t.Errorf("Unmarshal = %v, want ErrDuplicateKey", err)
 	}
 }
 
@@ -736,53 +713,93 @@ func TestAMalformedErrorNamesTheEndOfTheLastCompleteToken(t *testing.T) {
 	}
 }
 
-// TestUnmarshalReplacesInvalidUTF8AsJSONUnmarshalDoes pins U+FFFD for a bad
-// byte in a value and in a lone name, and the encoded byte kept in a raw
-// destination, with json.Unmarshal as the oracle.
-func TestUnmarshalReplacesInvalidUTF8AsJSONUnmarshalDoes(t *testing.T) {
+// TestUnmarshalRefusesTextThatIsNotInterchangeableUnicode pins the text rule
+// of RFC 8259 §8.1 and RFC 7493 §2.1 in names and values, where json.Unmarshal
+// substitutes U+FFFD or keeps the code point.
+func TestUnmarshalRefusesTextThatIsNotInterchangeableUnicode(t *testing.T) {
 	t.Parallel()
-	t.Run("a string value", func(t *testing.T) {
-		t.Parallel()
-		body := []byte("\"a\xff\"")
-		var oracle string
-		if err := json.Unmarshal(body, &oracle); err != nil || oracle != "a\uFFFD" {
-			t.Fatalf("oracle: json.Unmarshal = %q, %v, want \"a\\uFFFD\"", oracle, err)
-		}
-		var got string
-		if err := jsonx.Unmarshal(body, &got, generous()); err != nil || got != "a\uFFFD" {
-			t.Errorf("Unmarshal = %q, %v, want \"a\\uFFFD\", nil", got, err)
-		}
-	})
-	t.Run("a single name", func(t *testing.T) {
-		t.Parallel()
-		body := []byte("{\"a\xff\":1}")
-		var oracle map[string]int
-		if err := json.Unmarshal(body, &oracle); err != nil || !maps.Equal(oracle, map[string]int{"a\uFFFD": 1}) {
-			t.Fatalf("oracle: json.Unmarshal = %v, %v, want map[a\\uFFFD:1]", oracle, err)
-		}
-		var got map[string]int
-		if err := jsonx.Unmarshal(body, &got, generous()); err != nil || !maps.Equal(got, map[string]int{"a\uFFFD": 1}) {
-			t.Errorf("Unmarshal = %v, %v, want map[a\\uFFFD:1], nil", got, err)
-		}
-	})
-	// A destination that keeps the encoded bytes is not a decoded string, so
-	// the replacement has not happened yet: the invalid byte stays until
-	// something decodes the raw member into a Go string.
-	t.Run("a raw member", func(t *testing.T) {
-		t.Parallel()
-		body := []byte("{\"data\":\"a\xff\"}")
-		type held struct {
-			Data json.RawMessage `json:"data"`
-		}
-		var oracle held
-		if err := json.Unmarshal(body, &oracle); err != nil || !bytes.Contains(oracle.Data, []byte{0xff}) {
-			t.Fatalf("oracle: json.Unmarshal = %q, %v, want the 0xff byte kept", oracle.Data, err)
-		}
-		var got held
-		if err := jsonx.Unmarshal(body, &got, generous()); err != nil || !bytes.Equal(got.Data, oracle.Data) {
-			t.Errorf("Unmarshal = %q, %v, want %q, nil", got.Data, err, oracle.Data)
-		}
-	})
+	type held struct {
+		Data json.RawMessage `json:"data"`
+	}
+	for _, tc := range []struct {
+		name string
+		body string
+		dst  any
+	}{
+		{"an invalid byte in a value", "{\"a\":\"x\xffy\"}", nil},
+		{"an invalid byte in a name", "{\"a\xff\":1}", nil},
+		{"a truncated sequence in a value", "[\"x\xe2\x82y\"]", nil},
+		{"an invalid byte in a raw member", "{\"data\":\"x\xff\"}", new(held)},
+		{"a lone high surrogate", `["\ud800"]`, nil},
+		{"a lone low surrogate", `["\udc00"]`, nil},
+		{"a high surrogate before a non-surrogate escape", `["\ud800\u0041"]`, nil},
+		{"a lone surrogate in a name", `{"\ud800":1}`, nil},
+		{"a raw U+FFFE", "[\"x\uFFFE\"]", nil},
+		{"an escaped U+FFFE", `["x\ufffe"]`, nil},
+		{"a raw U+FDD0", "[\"\uFDD0\"]", nil},
+		{"an escaped U+FDD0", `["\uFDD0"]`, nil},
+		{"a raw U+1FFFF", "[\"\U0001FFFF\"]", nil},
+		{"an escaped U+1FFFF", `["\ud83f\udfff"]`, nil},
+		{"a noncharacter in a name", `{"\uffff":1}`, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if tc.dst == nil {
+				tc.dst = new(any)
+			}
+			err := jsonx.Unmarshal([]byte(tc.body), tc.dst, generous())
+			if !errors.Is(err, jsonx.ErrInvalidUTF8) {
+				t.Fatalf("Unmarshal(%q) = %v, want ErrInvalidUTF8", tc.body, err)
+			}
+			if errors.Is(err, jsonx.ErrMalformed) {
+				t.Errorf("Unmarshal(%q) = %v, want no ErrMalformed", tc.body, err)
+			}
+		})
+	}
+}
+
+// TestUnmarshalAcceptsASupplementaryPlanePair pins the other side of the
+// surrogate rule: a high surrogate followed by its low half is one code point.
+func TestUnmarshalAcceptsASupplementaryPlanePair(t *testing.T) {
+	t.Parallel()
+	var got map[string]string
+	if err := jsonx.Unmarshal([]byte(`{"\ud83d\ude00":"\ud83d\ude00"}`), &got, generous()); err != nil {
+		t.Fatalf("Unmarshal = %v, want nil", err)
+	}
+	if got["\U0001F600"] != "\U0001F600" {
+		t.Errorf("Unmarshal = %q, want map[U+1F600:U+1F600]", got)
+	}
+}
+
+// TestAnInvalidTextErrorCarriesNoDocumentBytes pins the diagnostic policy for
+// the text refusal: neither the offending sequence nor the string around it
+// reaches the message.
+func TestAnInvalidTextErrorCarriesNoDocumentBytes(t *testing.T) {
+	t.Parallel()
+	const marker = "MARKERabcdefghij"
+	for _, tc := range []struct {
+		name    string
+		body    string
+		offense string
+	}{
+		{"an invalid byte", "{\"" + marker + "\xff\":1}", "\xff"},
+		{"a lone surrogate", `{"a":"` + marker + `\ud800"}`, `\ud800`},
+		{"an escaped noncharacter", `{"a":"` + marker + `\ufffe"}`, `\ufffe`},
+		{"a raw noncharacter", "{\"a\":\"" + marker + "\uFFFE\"}", "\uFFFE"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			err := jsonx.Unmarshal([]byte(tc.body), new(any), generous())
+			if !errors.Is(err, jsonx.ErrInvalidUTF8) {
+				t.Fatalf("Unmarshal(%q) = %v, want ErrInvalidUTF8", tc.body, err)
+			}
+			for _, part := range []string{marker, tc.offense} {
+				if strings.Contains(err.Error(), part) {
+					t.Errorf("error %q carries the document bytes %q", err, part)
+				}
+			}
+		})
+	}
 }
 
 // TestALimitErrorUnwrapsToErrLimit pins the wrap the ErrLimit doc promises,

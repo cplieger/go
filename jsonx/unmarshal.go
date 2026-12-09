@@ -6,6 +6,7 @@ import (
 	"encoding/json/jsontext"
 	"fmt"
 	"reflect"
+	"unicode"
 )
 
 // Unmarshal decodes one whole JSON value from data into v under lim, bounding the
@@ -54,15 +55,14 @@ func applyBounds(data []byte, lim Limits) error {
 }
 
 func newBounder(data []byte, lim Limits) *bounder {
-	// Both allowances hand the question to a stricter owner: duplicate names
-	// are the fold check below, which refuses more than RFC uniqueness does,
-	// and invalid UTF-8 is what the decode half will replace with U+FFFD.
-	return &bounder{
-		dec: jsontext.NewDecoder(bytes.NewReader(data),
-			jsontext.AllowDuplicateNames(true), jsontext.AllowInvalidUTF8(true)),
-		data: data,
-		lim:  lim,
-	}
+	return &bounder{dec: newTokenizer(data, false), data: data, lim: lim}
+}
+
+// newTokenizer allows duplicate names because the bounder's own key rule
+// refuses more than RFC uniqueness does.
+func newTokenizer(data []byte, allowInvalidUTF8 bool) *jsontext.Decoder {
+	return jsontext.NewDecoder(bytes.NewReader(data),
+		jsontext.AllowDuplicateNames(true), jsontext.AllowInvalidUTF8(allowInvalidUTF8))
 }
 
 // bounder is one counting walk over one document.
@@ -71,11 +71,15 @@ type bounder struct {
 	// stack holds one frame per open container and is retained past a pop, so
 	// a run of small sibling containers reuses one fold set per depth level
 	// rather than allocating one per container.
-	stack    []boundFrame
-	data     []byte
+	stack []boundFrame
+	data  []byte
+	// text holds the last unescaped string, reused across strings.
+	text     []byte
 	lim      Limits
 	elements int
 	depth    int
+	// reads counts the tokens read so far, which readFault replays.
+	reads int
 }
 
 // boundFrame is one open container's state.
@@ -90,11 +94,7 @@ type boundFrame struct {
 // the input to end.
 func (b *bounder) run() error {
 	for {
-		tok, err := b.dec.ReadToken()
-		if err != nil {
-			return b.malformed()
-		}
-		if err := b.token(tok); err != nil {
+		if err := b.step(); err != nil {
 			return err
 		}
 		if b.depth == 0 {
@@ -103,7 +103,60 @@ func (b *bounder) run() error {
 	}
 }
 
-// token applies the bounds for one token. A container opener is itself a value
+// step reads one token. A string is read as its raw value, which borrows the
+// decoder's buffer, because Token.String copies every string it returns.
+func (b *bounder) step() error {
+	if b.dec.PeekKind() == '"' {
+		raw, err := b.dec.ReadValue()
+		if err != nil {
+			return b.readFault()
+		}
+		b.reads++
+		return b.str(raw)
+	}
+	tok, err := b.dec.ReadToken()
+	if err != nil {
+		return b.readFault()
+	}
+	b.reads++
+	return b.token(tok)
+}
+
+// str applies the text rule and the bounds for one string, a name or a value.
+func (b *bounder) str(raw jsontext.Value) error {
+	text := raw[1 : len(raw)-1]
+	if bytes.IndexByte(text, '\\') >= 0 {
+		// ReadValue has validated raw, so the unquote cannot fail.
+		b.text, _ = jsontext.AppendUnquote(b.text[:0], raw)
+		text = b.text
+	}
+	if hasNoncharacter(text) {
+		return b.invalidText(b.dec.InputOffset() - int64(len(raw)))
+	}
+	if f := b.open(); f != nil && f.object && f.expectName {
+		return b.name(string(text))
+	}
+	if err := b.element(); err != nil {
+		return err
+	}
+	b.valueDone()
+	return nil
+}
+
+// hasNoncharacter reports a Unicode noncharacter in valid UTF-8 text. RFC 7493
+// §2.1 bars them from I-JSON, and jsontext accepts them raw and escaped. Every
+// noncharacter is at or above U+FDD0, which keeps the table lookup off the
+// common path.
+func hasNoncharacter(text []byte) bool {
+	for _, r := range string(text) {
+		if r >= 0xFDD0 && unicode.Is(unicode.Noncharacter_Code_Point, r) {
+			return true
+		}
+	}
+	return false
+}
+
+// token applies the bounds for one token other than a string. A container opener is itself a value
 // in its parent, so it is charged before its frame is pushed: charging only
 // non-delimiter tokens would count an array of empty objects as one element
 // however long it is.
@@ -118,9 +171,6 @@ func (b *bounder) token(tok jsontext.Token) error {
 		b.depth--
 		b.valueDone()
 		return nil
-	}
-	if f := b.open(); f != nil && f.object && f.expectName {
-		return b.name(tok)
 	}
 	if err := b.element(); err != nil {
 		return err
@@ -153,13 +203,12 @@ func (b *bounder) element() error {
 // Matching is folded, not exact, because json.Unmarshal matches struct fields
 // case-insensitively: two names that fold together are one field at the
 // destination, and nothing downstream can tell which occurrence won.
-func (b *bounder) name(tok jsontext.Token) error {
+func (b *bounder) name(key string) error {
 	if err := b.charge(); err != nil {
 		return err
 	}
 	f := b.open()
 	f.expectName = false
-	key := tok.String()
 	folded := foldKey(key)
 	if _, dup := f.seen[folded]; dup {
 		return fmt.Errorf("%w: %q", ErrDuplicateKey, keySnippet(key))
@@ -229,7 +278,33 @@ func (b *bounder) limit(kind Kind, n int) error {
 	return &LimitError{Kind: kind, Limit: n, Offset: int(b.dec.InputOffset())}
 }
 
-// malformed translates any tokenizer error. Its offset is where the last
+// readFault classifies a tokenizer refusal. Whether invalid UTF-8 or a lone
+// surrogate escape caused it shows only in an unexported error value, so the
+// reads are replayed with invalid text allowed: if the refused token then
+// reads, its text was the only fault. The replay runs on refusal alone.
+func (b *bounder) readFault() error {
+	lenient := newTokenizer(b.data, true)
+	for range b.reads + 1 {
+		var err error
+		if lenient.PeekKind() == '"' {
+			_, err = lenient.ReadValue()
+		} else {
+			_, err = lenient.ReadToken()
+		}
+		if err != nil {
+			return b.malformed()
+		}
+	}
+	return b.invalidText(b.dec.InputOffset())
+}
+
+// invalidText builds an ErrInvalidUTF8 refusal for the string at or after
+// offset, quoting none of it.
+func (b *bounder) invalidText(offset int64) error {
+	return fmt.Errorf("%w: in the string after byte %d", ErrInvalidUTF8, offset)
+}
+
+// malformed translates any other tokenizer error. Its offset is where the last
 // complete token ends, at or before the fault: the fault's own position lives
 // only in jsontext.SyntacticError, whose contents are documented as subject to
 // change and whose text quotes document bytes on their way to a log line.

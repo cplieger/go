@@ -27,6 +27,12 @@ var (
 	// error carries the byte offset where the last complete token ends, at or
 	// before the fault rather than at it, and no document bytes.
 	ErrMalformed = errors.New("jsonx: malformed JSON")
+	// ErrInvalidUTF8 reports a string, a name or a value, that is not
+	// interchangeable Unicode text under RFC 8259 §8.1 and RFC 7493 §2.1:
+	// invalid UTF-8, an escaped surrogate with no partner, or a noncharacter,
+	// raw or escaped. The wrapping error carries a byte offset at or before
+	// the string and no document bytes.
+	ErrInvalidUTF8 = errors.New("jsonx: invalid Unicode text in a string")
 )
 
 // Kind names which bound a *LimitError reports, so a consumer can branch or
