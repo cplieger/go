@@ -30,8 +30,18 @@ func withNow(now func() time.Time) Option {
 	}
 }
 
-// mustNew is New for a test's own fixture; a refusal is a setup failure.
+// mustNew is New for a test's own fixture with its All() audience created,
+// so frames published before the first connection reach its ring; a refusal
+// is a setup failure.
 func mustNew(t testing.TB, opts ...Option) *Hub {
+	t.Helper()
+	h := bareHub(t, opts...)
+	h.Position(All())
+	return h
+}
+
+// bareHub is New with no audience.
+func bareHub(t testing.TB, opts ...Option) *Hub {
 	t.Helper()
 	h, err := New(opts...)
 	if err != nil {
@@ -68,7 +78,8 @@ func captureLog() (*slog.Logger, *logBuffer) {
 const replayTTL = 10 * time.Minute
 
 // dataOfFrameSize returns Data such that an unnamed frame with an id of the
-// given digit count encodes to exactly size bytes.
+// given digit count encodes to exactly size bytes; Publish sizes a frame at
+// digits(MaxOffset).
 func dataOfFrameSize(size, offsetDigits int) []byte {
 	return bytes.Repeat([]byte{'x'}, size-frameSize(0, [][]byte{nil}, 0)-idLineBytes(offsetDigits))
 }
@@ -77,16 +88,20 @@ func dataOfFrameSize(size, offsetDigits int) []byte {
 // configuration error.
 func mustDigestHandler(t testing.TB, h *Hub, resolve Resolver, opts ...DigestOption) http.Handler {
 	t.Helper()
-	handler, err := h.DigestHandler(resolve, opts...)
+	handler, err := h.DigestHandler(allGrant, resolve, opts...)
 	if err != nil {
 		t.Fatalf("DigestHandler: %v", err)
 	}
 	return handler
 }
 
-// topicReq is the subscription WithTopic(topic) asks for.
-func topicReq(topic string) subRequest {
-	return subRequest{scope: topicScope(topic), topic: topic}
+// allGrant is a DigestHandler grant function for a hub whose every principal
+// reads every topic.
+func allGrant(*http.Request) Scope { return All() }
+
+// grantReq is the subscription a Serve call under grant asks for.
+func grantReq(grant Scope) subRequest {
+	return subRequest{grant: grant, scope: grant}
 }
 
 // liveRecorder is a ResponseRecorder whose deadline setters accept and
@@ -111,7 +126,7 @@ func serveLive(t *testing.T, h *Hub, r *http.Request, opts ...ServeOption) *live
 	served := make(chan struct{})
 	go func() {
 		defer close(served)
-		h.Serve(rec, r.WithContext(ctx), opts...)
+		h.Serve(rec, r.WithContext(ctx), All(), opts...)
 	}()
 	synctest.Wait()
 	cancel()

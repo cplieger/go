@@ -180,7 +180,7 @@ func TestWriterEvent_refusalsWriteNothing(t *testing.T) {
 		})
 	}
 	h := mustNew(t)
-	if _, err := h.Publish(Event{Name: "a\xffb"}); !errors.Is(err, ErrInvalidUTF8) {
+	if err := h.Publish(Event{Name: "a\xffb"}); !errors.Is(err, ErrInvalidUTF8) {
 		t.Errorf("Publish(name with 0xFF) error = %v, want ErrInvalidUTF8", err)
 	}
 }
@@ -322,7 +322,7 @@ func TestStream_unfinishedRequestBodyIsBounded(t *testing.T) {
 	t.Cleanup(func() { _ = h.Shutdown(context.Background()) })
 	rows := map[string]func(w http.ResponseWriter, r *http.Request){
 		"NewWriter": func(w http.ResponseWriter, r *http.Request) { _, _ = NewWriter(w, r, realWriteTimeout) },
-		"Serve":     func(w http.ResponseWriter, r *http.Request) { h.Serve(w, r) },
+		"Serve":     func(w http.ResponseWriter, r *http.Request) { h.Serve(w, r, All()) },
 	}
 	for name, handle := range rows {
 		t.Run(name, func(t *testing.T) {
@@ -381,7 +381,7 @@ func TestServe_noDeadline500(t *testing.T) {
 			h := mustNew(t, quiet)
 			w := newProbeWriter()
 			w.writeErr, w.readErr = row.writeErr, row.readErr
-			h.Serve(w, liveRequest(t))
+			h.Serve(w, liveRequest(t), All())
 			if len(w.statuses) != 1 || w.statuses[0] != http.StatusInternalServerError {
 				t.Errorf("statuses = %v, want one 500", w.statuses)
 			}

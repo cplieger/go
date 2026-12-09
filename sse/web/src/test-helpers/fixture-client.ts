@@ -19,7 +19,6 @@ interface FixturePresence {
 interface FixturePresenceEvent {
   readonly at: string;
   readonly kind: "connected" | "disconnected";
-  readonly topic: string;
   readonly verdict: string;
   readonly cause: string;
   readonly write: string;

@@ -3,11 +3,14 @@ package sse
 import (
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"mime"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/cplieger/go/httpserver/v3"
@@ -36,22 +39,22 @@ const (
 	connBytes         = 16
 )
 
-// Scope is the set of topics a connection receives beside broadcasts, the
+// Scope is a set of topics a connection receives beside broadcasts, the
 // events published with an empty Topic, which every connection receives. The
-// zero value is everything.
+// zero value is broadcasts only.
 type Scope struct {
 	topics map[string]struct{}
-	scoped bool
+	all    bool
 }
 
-// All is the scope that receives every event, the zero Scope.
-func All() Scope { return Scope{} }
+// All is the scope that receives every event.
+func All() Scope { return Scope{all: true} }
 
 // Topics is the scope that receives broadcasts plus events on any of topics;
 // with no topics it receives broadcasts only. It copies its arguments and
 // drops "", which names no topic a scope could add.
 func Topics(topics ...string) Scope {
-	s := Scope{scoped: true, topics: make(map[string]struct{}, len(topics))}
+	s := Scope{topics: make(map[string]struct{}, len(topics))}
 	for _, t := range topics {
 		if t != "" {
 			s.topics[t] = struct{}{}
@@ -60,30 +63,71 @@ func Topics(topics ...string) Scope {
 	return s
 }
 
-// topicScope is WithTopic's scope: "" is everything, any other topic itself.
-func topicScope(topic string) Scope {
-	if topic == "" {
-		return All()
-	}
-	return Topics(topic)
-}
-
 // matches reports whether a connection in this scope receives an event
 // published on topic.
 func (s Scope) matches(topic string) bool {
-	if topic == "" || !s.scoped {
+	if topic == "" || s.all {
 		return true
 	}
 	_, ok := s.topics[topic]
 	return ok
 }
 
+// within returns the topics s and grant both name: what a client asking for
+// s hears under grant.
+func (s Scope) within(grant Scope) Scope {
+	switch {
+	case grant.all:
+		return s
+	case s.all:
+		return grant
+	}
+	out := Scope{topics: make(map[string]struct{}, min(len(s.topics), len(grant.topics)))}
+	for t := range s.topics {
+		if _, ok := grant.topics[t]; ok {
+			out.topics[t] = struct{}{}
+		}
+	}
+	return out
+}
+
+// equal reports whether s and o receive the same events.
+func (s Scope) equal(o Scope) bool {
+	if s.all || o.all {
+		return s.all == o.all
+	}
+	if len(s.topics) != len(o.topics) {
+		return false
+	}
+	for t := range s.topics {
+		if _, ok := o.topics[t]; !ok {
+			return false
+		}
+	}
+	return true
+}
+
+// key is an injective encoding of the audience s names: a tag byte for All,
+// otherwise the sorted topics, each prefixed by its length as a uvarint, so
+// no two distinct topic sets share a key.
+func (s Scope) key() string {
+	if s.all {
+		return "\x00"
+	}
+	topics := slices.Sorted(maps.Keys(s.topics))
+	b := []byte{1}
+	for _, t := range topics {
+		b = binary.AppendUvarint(b, uint64(len(t)))
+		b = append(b, t...)
+	}
+	return string(b)
+}
+
 // ValidTopic reports whether topic may appear in a scope a client supplies: 1
 // to 128 bytes of printable ASCII (0x21 to 0x7E) other than '"' and '\'. The
 // grammar keeps the SSE-Topics header byte-identical to its JSON form, since
 // fetch refuses a header byte above 255 and JSON escapes nothing it admits.
-// WithTopic and WithScope accept any topic: a set the server chooses is never
-// encoded.
+// A grant accepts any topic: a set the server chooses is never encoded.
 func ValidTopic(topic string) bool {
 	if topic == "" || len(topic) > maxTopicBytes {
 		return false
@@ -98,7 +142,7 @@ func ValidTopic(topic string) bool {
 
 var errScope = errors.New("sse: invalid scope")
 
-// parseScope decodes a client-supplied scope, JSON null (everything) or an
+// parseScope decodes a client-supplied scope, JSON null (all) or an
 // array of topics, applying ValidTopic and MaxScopeTopics.
 func parseScope(raw []byte) (Scope, error) {
 	var topics []string
@@ -119,7 +163,8 @@ func parseScope(raw []byte) (Scope, error) {
 	return Topics(topics...), nil
 }
 
-// requestScope reads the SSE-Topics header: absent is everything.
+// requestScope reads the SSE-Topics header: absent is All, which the grant
+// then bounds.
 func requestScope(r *http.Request) (Scope, error) {
 	values := r.Header.Values(scopeHeader)
 	switch len(values) {
@@ -155,9 +200,10 @@ type scopeResponse struct {
 }
 
 // ScopeHandler answers POST application/json {"conn","seq","topics"}, which
-// replaces the scope of a live WithRequestScope connection, with 200
-// {"epoch","offset"}: offset is the hub head at the swap, the last offset
-// matched against the old scope. A seq at or below the last applied answers 409.
+// replaces the scope of a live WithRequestScope connection with topics
+// intersected with its grant, with 200 {"epoch","offset"}: offset is the
+// connection's audience's head at the swap, the last offset matched against
+// the old scope. A seq at or below the last applied answers 409.
 // authorize receives the owner WithRequestScope recorded and judges ownership,
 // never topics (403). Mount it inside the application's authentication and
 // cross-origin middleware. A nil authorize returns an error wrapping ErrConfig.
@@ -180,14 +226,14 @@ func (h *Hub) ScopeHandler(authorize func(r *http.Request, owner any) error) (ht
 			h.cfg.errs(w, r, http.StatusForbidden, "scope_forbidden", "not this connection's owner")
 			return
 		}
-		offset, err := h.setScopeSeq(req.Conn, uint64(req.Seq), s) //nolint:gosec // G115: decodeScopeRequest refuses a seq at or below zero
+		answer, err := h.setScopeSeq(req.Conn, uint64(req.Seq), s) //nolint:gosec // G115: decodeScopeRequest refuses a seq at or below zero
 		switch {
 		case errors.Is(err, errUnknownConn):
 			h.cfg.errs(w, r, http.StatusNotFound, "scope_conn", "no live connection")
 		case errors.Is(err, errStaleSeq):
 			h.cfg.errs(w, r, http.StatusConflict, "scope_stale", "a later request already applied")
 		default:
-			httpserver.WriteJSON(w, scopeResponse{Epoch: h.epoch, Offset: offset})
+			httpserver.WriteJSON(w, answer)
 		}
 	}), nil
 }
@@ -246,17 +292,17 @@ func (h *Hub) connOwner(conn string) (any, bool) {
 // Publish holds while it matches, so one head splits the stream exactly, and
 // applies a request only when seq is above the last one applied: a request a
 // client abandoned can still reach the handler after a later one.
-func (h *Hub) setScopeSeq(conn string, seq uint64, s Scope) (uint64, error) {
+func (h *Hub) setScopeSeq(conn string, seq uint64, s Scope) (scopeResponse, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	c, ok := h.byConn[conn]
 	if !ok || h.closed {
-		return 0, errUnknownConn
+		return scopeResponse{}, errUnknownConn
 	}
 	if seq <= c.lastSeq {
-		return 0, errStaleSeq
+		return scopeResponse{}, errStaleSeq
 	}
 	c.lastSeq = seq
-	c.scope = s
-	return h.seq, nil
+	c.scope = s.within(c.aud.grant)
+	return scopeResponse{Epoch: c.aud.epoch, Offset: c.aud.seq}, nil
 }

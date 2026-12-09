@@ -34,9 +34,6 @@ const (
 type PresenceEvent struct {
 	At   time.Time
 	Kind PresenceKind
-	// Topic is the WithTopic value: "" for a WithScope or WithRequestScope
-	// connection, and for everything.
-	Topic string
 	// Verdict is the hello's verdict on connected; empty on disconnected.
 	Verdict Verdict
 	// Cause is set on disconnected; empty on connected.
@@ -45,6 +42,7 @@ type PresenceEvent struct {
 	// or PresenceWriteHook on a dead event, PresenceWriteReset on an evicted or
 	// shutdown event whose reset write failed; empty otherwise.
 	Write PresenceWrite
+	// Epoch is the connection's audience's epoch.
 	Epoch string
 	// Tag is the WithClientTag value, or "" when none was passed or it failed
 	// the grammar. A presence table folds clients by it.
@@ -99,8 +97,7 @@ func (h *Hub) presenceEvent(c *client, kind PresenceKind) PresenceEvent {
 	return PresenceEvent{
 		At:         h.cfg.now(),
 		Kind:       kind,
-		Topic:      c.topic,
-		Epoch:      h.epoch,
+		Epoch:      c.aud.epoch,
 		Tag:        c.tag,
 		ClientID:   c.id,
 		TopicCount: c.topicCount,

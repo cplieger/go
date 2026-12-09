@@ -52,7 +52,7 @@ func startRealServer(t *testing.T, srv *httptest.Server, h *Hub) *httptest.Serve
 func newRealServer(t *testing.T, h *Hub, opts ...ServeOption) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		h.Serve(w, r, opts...)
+		h.Serve(w, r, All(), opts...)
 	}))
 	return startRealServer(t, srv, h)
 }
@@ -132,9 +132,9 @@ func TestServe_slowClientReceivesReset(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		logger, logged := captureLog()
 		h := mustNew(t, WithLogger(logger), WithClientBuffer(4))
-		srv := startServer(t, h, WithOnConnect(func(*Writer, Hello) error {
+		srv := startServer(t, h, All(), WithOnConnect(func(*Writer, Hello) error {
 			for i := range 5 {
-				if _, err := h.Publish(Event{Data: []byte("burst")}); err != nil {
+				if err := h.Publish(Event{Data: []byte("burst")}); err != nil {
 					t.Errorf("Publish #%d in the hook: %v", i+1, err)
 				}
 			}
@@ -172,9 +172,9 @@ func TestServe_wedgedPeerWriteTimeout(t *testing.T) {
 	readHello(t, sc)
 	pollUntil(t, 5*time.Second, "the client to register", func() bool { return h.ClientCount() == 1 })
 
-	payload := dataOfFrameSize(MaxFrameBytes, 2)
+	payload := dataOfFrameSize(MaxFrameBytes, digits(MaxOffset))
 	for i := range wedgeFrames {
-		if _, err := h.Publish(Event{Data: payload}); err != nil {
+		if err := h.Publish(Event{Data: payload}); err != nil {
 			t.Fatalf("Publish #%d error = %v", i+1, err)
 		}
 	}
@@ -205,7 +205,7 @@ func TestServe_h2IdleGapDoesNotExpireDeadline(t *testing.T) {
 	// place a stream can idle for 2 × writeTimeout with no write is inside the
 	// hook; a deadline left armed by the handshake flush fires there.
 	unstarted := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		h.Serve(w, r, WithOnConnect(func(sw *Writer, _ Hello) error {
+		h.Serve(w, r, All(), WithOnConnect(func(sw *Writer, _ Hello) error {
 			time.Sleep(2 * realWriteTimeout)
 			err := sw.Event("after-gap", []byte("ok"))
 			hookErr <- err
@@ -227,7 +227,7 @@ func TestServe_h2IdleGapDoesNotExpireDeadline(t *testing.T) {
 		t.Fatalf("Writer.Event after a %v idle gap = %v, want nil", 2*realWriteTimeout, err)
 	}
 	pollUntil(t, 5*time.Second, "the client to register", func() bool { return h.ClientCount() == 1 })
-	if _, err := h.Publish(Event{Data: []byte("live")}); err != nil {
+	if err := h.Publish(Event{Data: []byte("live")}); err != nil {
 		t.Fatal(err)
 	}
 	readUntil(t, sc, func(l string) bool { return l == "data: live" })
@@ -236,7 +236,7 @@ func TestServe_h2IdleGapDoesNotExpireDeadline(t *testing.T) {
 func TestServe_survivesServerReadTimeout(t *testing.T) {
 	h := mustNew(t, WithKeepalive(realKeepalive))
 	unstarted := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		h.Serve(w, r)
+		h.Serve(w, r, All())
 	}))
 	unstarted.Config.ReadTimeout = 200 * time.Millisecond
 	unstarted.Start()
@@ -285,12 +285,12 @@ func TestServe_atMostOneFrameAfterReset(t *testing.T) {
 	for run := range 200 {
 		logger, _ := captureLog()
 		h := mustNew(t, WithLogger(logger), WithClientBuffer(4))
-		sub, err := h.subscribe(topicReq(""), Cursor{}, false)
+		sub, err := h.subscribe(grantReq(All()), Cursor{}, false)
 		if err != nil {
 			t.Fatal(err)
 		}
 		for range 4 {
-			if _, err := h.Publish(Event{Data: []byte("queued")}); err != nil {
+			if err := h.Publish(Event{Data: []byte("queued")}); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -299,7 +299,7 @@ func TestServe_atMostOneFrameAfterReset(t *testing.T) {
 			// One publish fills the slot the drain just freed; the next overflows
 			// and evicts this client under the hub lock.
 			for range 2 {
-				if _, err := h.Publish(Event{Data: []byte("overflow")}); err != nil {
+				if err := h.Publish(Event{Data: []byte("overflow")}); err != nil {
 					t.Errorf("run %d: Publish in trigger: %v", run, err)
 				}
 			}
@@ -327,7 +327,7 @@ func TestServe_hookWriteTimeoutEndsConnection(t *testing.T) {
 	logger, logged := captureLog()
 	h := mustNew(t, WithLogger(logger), WithKeepalive(realKeepalive), WithWriteTimeout(realWriteTimeout))
 	hookErr := make(chan error, 1)
-	payload := dataOfFrameSize(MaxFrameBytes, 2)
+	payload := dataOfFrameSize(MaxFrameBytes, digits(MaxOffset))
 	srv := newRealServer(t, h, WithOnConnect(func(sw *Writer, _ Hello) error {
 		for range wedgeFrames {
 			if err := sw.Event("", payload); err != nil {
@@ -360,7 +360,7 @@ func TestServe_peerCloseEndsStream(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		logger, logged := captureLog()
 		h := mustNew(t, WithLogger(logger))
-		srv := startServer(t, h)
+		srv := startServer(t, h, All())
 		resp, sc := openStream(t, srv, srv.URL, nil)
 		readHello(t, sc)
 		requireClients(t, h, 1)
@@ -381,9 +381,9 @@ func TestServe_resetUnwrittenOnWedgedPeer(t *testing.T) {
 	readHello(t, sc)
 	pollUntil(t, 5*time.Second, "the client to register", func() bool { return h.ClientCount() == 1 })
 
-	payload := dataOfFrameSize(MaxFrameBytes, 2)
+	payload := dataOfFrameSize(MaxFrameBytes, digits(MaxOffset))
 	for i := range wedgeFrames {
-		if _, err := h.Publish(Event{Data: payload}); err != nil {
+		if err := h.Publish(Event{Data: payload}); err != nil {
 			t.Fatalf("Publish #%d error = %v", i+1, err)
 		}
 	}
@@ -394,7 +394,7 @@ func TestServe_resetUnwrittenOnWedgedPeer(t *testing.T) {
 	// its own write is still pending against the peer.
 	overflow := wedgeFrames - h.QueuedFrames() + 1
 	for i := range overflow {
-		if _, err := h.Publish(Event{Data: payload}); err != nil {
+		if err := h.Publish(Event{Data: payload}); err != nil {
 			t.Fatalf("overflow Publish #%d error = %v", i+1, err)
 		}
 	}

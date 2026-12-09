@@ -89,8 +89,8 @@ func TestParseScope(t *testing.T) {
 			if err != nil {
 				t.Fatalf("parseScope(%s) = %v", tc.raw, err)
 			}
-			if s.scoped == tc.all {
-				t.Fatalf("parseScope(%s) everything = %v, want %v", tc.raw, !s.scoped, tc.all)
+			if !s.all == tc.all {
+				t.Fatalf("parseScope(%s) everything = %v, want %v", tc.raw, s.all, tc.all)
 			}
 			if len(s.topics) != len(tc.topics) {
 				t.Fatalf("parseScope(%s) holds %d topics, want %d", tc.raw, len(s.topics), len(tc.topics))
@@ -112,10 +112,10 @@ func TestRequestScopeHeader(t *testing.T) {
 		}
 		return r
 	}
-	if s, err := requestScope(req()); err != nil || s.scoped {
+	if s, err := requestScope(req()); err != nil || !s.all {
 		t.Errorf("no header = (%+v, %v), want everything", s, err)
 	}
-	if s, err := requestScope(req(`["run:a"]`)); err != nil || !s.scoped || !s.matches("run:a") || s.matches("run:b") {
+	if s, err := requestScope(req(`["run:a"]`)); err != nil || s.all || !s.matches("run:a") || s.matches("run:b") {
 		t.Errorf(`header ["run:a"] = (%+v, %v), want that set`, s, err)
 	}
 	long := `["` + strings.Repeat("x", MaxScopeHeaderBytes) + `"]`
@@ -133,7 +133,7 @@ func TestRequestScopeHeader(t *testing.T) {
 func TestScope_deliveryByScope(t *testing.T) {
 	h := mustNew(t, withEpoch(testEpoch))
 	subscribeTo := func(s Scope) *subscription {
-		sub, err := h.subscribe(subRequest{scope: s}, Cursor{}, false)
+		sub, err := h.subscribe(grantReq(s), Cursor{}, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -143,7 +143,7 @@ func TestScope_deliveryByScope(t *testing.T) {
 	runA, runB := subscribeTo(Topics("run:a")), subscribeTo(Topics("run:b"))
 	broadcasts, everything := subscribeTo(Topics()), subscribeTo(All())
 	for _, topic := range []string{"run:a", "run:b", "", "chat"} {
-		if _, err := h.Publish(Event{Topic: topic, Data: []byte(topic)}); err != nil {
+		if err := h.Publish(Event{Topic: topic, Data: []byte(topic)}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -170,51 +170,17 @@ func TestScope_deliveryByScope(t *testing.T) {
 	}
 }
 
-func TestScope_lastOptionWins(t *testing.T) {
-	for _, tc := range []struct {
-		name        string
-		opts        []ServeOption
-		wantScoped  bool
-		wantRequest bool
-		wantTopic   string
-	}{
-		{"WithTopic then WithScope", []ServeOption{WithTopic("t"), WithScope(Topics("a", "b"))}, true, false, ""},
-		{"WithScope then WithTopic", []ServeOption{WithScope(Topics("b")), WithTopic("a")}, true, false, "a"},
-		{"WithRequestScope then WithTopic everything", []ServeOption{WithRequestScope("p"), WithTopic("")}, false, false, ""},
-		{"WithTopic then WithRequestScope", []ServeOption{WithTopic("t"), WithRequestScope("p")}, false, true, ""},
-		{"WithRequestScope then WithScope", []ServeOption{WithRequestScope("p"), WithScope(Topics("a"))}, true, false, ""},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			var sc serveConfig
-			for _, o := range tc.opts {
-				o(&sc)
-			}
-			if sc.scope.scoped != tc.wantScoped || sc.requestScope != tc.wantRequest || sc.topic != tc.wantTopic {
-				t.Errorf("config = (scoped %v, request %v, topic %q), want (%v, %v, %q)",
-					sc.scope.scoped, sc.requestScope, sc.topic, tc.wantScoped, tc.wantRequest, tc.wantTopic)
-			}
-			if (sc.owner != nil) != tc.wantRequest {
-				t.Errorf("owner = %v, want one only under WithRequestScope", sc.owner)
-			}
-			if tc.wantScoped && (!sc.scope.matches("a") || sc.scope.matches("z") || !sc.scope.matches("")) {
-				t.Errorf("scope admits a %v, z %v, broadcasts %v; want only its own topics and broadcasts",
-					sc.scope.matches("a"), sc.scope.matches("z"), sc.scope.matches(""))
-			}
-		})
-	}
-}
-
 func TestScope_connMintedOnlyForRequestScope(t *testing.T) {
 	h := mustNew(t, withEpoch(testEpoch))
-	plain, err := h.subscribe(topicReq("t"), Cursor{}, false)
+	plain, err := h.subscribe(grantReq(Topics("t")), Cursor{}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer h.unsubscribe(plain.c)
 	if plain.hello.Conn != "" {
-		t.Errorf("a WithTopic connection's hello carries conn %q, want none", plain.hello.Conn)
+		t.Errorf("a connection without WithRequestScope carries conn %q, want none", plain.hello.Conn)
 	}
-	rescopable, err := h.subscribe(subRequest{scope: All(), rescopable: true}, Cursor{}, false)
+	rescopable, err := h.subscribe(subRequest{grant: All(), scope: All(), rescopable: true}, Cursor{}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -235,7 +201,7 @@ func TestScope_connMintedOnlyForRequestScope(t *testing.T) {
 func TestServe_helloCarriesConnUnderRequestScope(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := mustNew(t, withEpoch(testEpoch))
-		srv := startServer(t, h, WithRequestScope("p"))
+		srv := startServer(t, h, All(), WithRequestScope("p"))
 		resp, sc := openStream(t, srv, srv.URL, http.Header{scopeHeader: {`["run:a"]`}})
 		defer resp.Body.Close()
 		_, lines := readHello(t, sc)
@@ -260,7 +226,7 @@ func TestServe_refusesABadScopeHeader(t *testing.T) {
 		r := httptest.NewRequest(http.MethodGet, "/", http.NoBody)
 		r.Header.Set(scopeHeader, value)
 		w := newLiveRecorder()
-		h.Serve(w, r, WithRequestScope("p"))
+		h.Serve(w, r, All(), WithRequestScope("p"))
 		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `"sse_scope"`) {
 			t.Errorf("SSE-Topics %s answered %d %s, want 400 sse_scope", value, w.Code, w.Body.String())
 		}
@@ -277,7 +243,7 @@ func TestScope_replyCapCountsEligibleFrames(t *testing.T) {
 	h := mustNew(t, withEpoch(testEpoch), WithReplay(1024), WithReplayTTL(replayTTL), WithReplyMaxEvents(256))
 	publish := func(topic string, n int) {
 		for range n {
-			if _, err := h.Publish(Event{Topic: topic, Data: []byte("x")}); err != nil {
+			if err := h.Publish(Event{Topic: topic, Data: []byte("x")}); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -285,7 +251,7 @@ func TestScope_replyCapCountsEligibleFrames(t *testing.T) {
 	publish("seed", 1)
 	publish("run:a", 1)
 	publish("run:b", 300)
-	sub, err := h.subscribe(subRequest{scope: Topics("run:a")}, Cursor{Epoch: testEpoch, Offset: 1}, true)
+	sub, err := h.subscribe(subRequest{grant: All(), scope: Topics("run:a")}, Cursor{Epoch: testEpoch, Offset: 1}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -294,7 +260,7 @@ func TestScope_replyCapCountsEligibleFrames(t *testing.T) {
 	}
 	h.unsubscribe(sub.c)
 
-	wide, err := h.subscribe(subRequest{scope: Topics("run:b")}, Cursor{Epoch: testEpoch, Offset: 1}, true)
+	wide, err := h.subscribe(subRequest{grant: All(), scope: Topics("run:b")}, Cursor{Epoch: testEpoch, Offset: 1}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -309,11 +275,11 @@ func TestScope_replyCapCountsEligibleFrames(t *testing.T) {
 func TestScope_floorStaysUnfiltered(t *testing.T) {
 	h := mustNew(t, withEpoch(testEpoch), WithReplay(4), WithReplayTTL(replayTTL))
 	for range 10 {
-		if _, err := h.Publish(Event{Topic: "run:b", Data: []byte("x")}); err != nil {
+		if err := h.Publish(Event{Topic: "run:b", Data: []byte("x")}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	sub, err := h.subscribe(subRequest{scope: Topics("run:a")}, Cursor{Epoch: testEpoch, Offset: 2}, true)
+	sub, err := h.subscribe(subRequest{grant: All(), scope: Topics("run:a")}, Cursor{Epoch: testEpoch, Offset: 2}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -332,7 +298,7 @@ func TestScope_presenceDescribesTheConnectScope(t *testing.T) {
 		mu.Unlock()
 	}))
 	synctest.Test(t, func(t *testing.T) {
-		srv := startServer(t, h, WithRequestScope("p"))
+		srv := startServer(t, h, All(), WithRequestScope("p"))
 		resp, sc := openStream(t, srv, srv.URL, http.Header{scopeHeader: {`["run:a","run:b"]`}})
 		readHello(t, sc)
 		resp.Body.Close()
@@ -343,8 +309,8 @@ func TestScope_presenceDescribesTheConnectScope(t *testing.T) {
 	if len(events) == 0 {
 		t.Fatal("no presence event")
 	}
-	if ev := events[0]; !ev.Scoped || ev.TopicCount != 2 || ev.Topic != "" {
-		t.Errorf("connected event = (scoped %v, %d topics, topic %q), want (true, 2, \"\")", ev.Scoped, ev.TopicCount, ev.Topic)
+	if ev := events[0]; !ev.Scoped || ev.TopicCount != 2 {
+		t.Errorf("connected event = (scoped %v, %d topics), want (true, 2)", ev.Scoped, ev.TopicCount)
 	}
 }
 
@@ -364,7 +330,7 @@ func scopeServer(t *testing.T, h *Hub, authorize func(r *http.Request, owner any
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := startServer(t, h, WithRequestScope("p"))
+	srv := startServer(t, h, All(), WithRequestScope("p"))
 	return srv, handler
 }
 
@@ -388,7 +354,7 @@ func TestScopeHandler_nilAuthorize(t *testing.T) {
 func TestScopeHandler_answers(t *testing.T) {
 	h := mustNew(t, withEpoch(testEpoch))
 	_, handler := scopeServer(t, h, nil)
-	sub, err := h.subscribe(subRequest{scope: Topics("run:a"), owner: "p", rescopable: true}, Cursor{}, false)
+	sub, err := h.subscribe(subRequest{grant: All(), scope: Topics("run:a"), owner: "p", rescopable: true}, Cursor{}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -429,7 +395,7 @@ func TestScopeHandler_answers(t *testing.T) {
 		})
 	}
 	for range 3 {
-		if _, err := h.Publish(Event{Data: []byte("x")}); err != nil {
+		if err := h.Publish(Event{Data: []byte("x")}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -445,7 +411,7 @@ func TestScopeHandler_answers(t *testing.T) {
 		t.Fatalf("an explicit null answered %d %s, want 200", all.Code, all.Body.String())
 	}
 	h.mu.Lock()
-	everything := !h.byConn[hello.Conn].scope.scoped
+	everything := h.byConn[hello.Conn].scope.all
 	h.mu.Unlock()
 	if !everything {
 		t.Error("an explicit null did not widen the connection to everything")
@@ -463,13 +429,13 @@ func TestScopeHandler_answers(t *testing.T) {
 
 func TestScopeHandler_unknownAfterSlowEviction(t *testing.T) {
 	h := mustNew(t, withEpoch(testEpoch), WithClientBuffer(clientBufferFloor))
-	sub, err := h.subscribe(subRequest{scope: All(), rescopable: true}, Cursor{}, false)
+	sub, err := h.subscribe(subRequest{grant: All(), scope: All(), rescopable: true}, Cursor{}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer h.wg.Done()
 	for range clientBufferFloor + 1 {
-		if _, err := h.Publish(Event{Data: []byte("x")}); err != nil {
+		if err := h.Publish(Event{Data: []byte("x")}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -498,7 +464,7 @@ func TestScopeResponse_offsetAtMaxOffset(t *testing.T) {
 // and the stream fits the ring.
 func TestSetScopeSeq_splitsTheStreamAtOneHead(t *testing.T) {
 	h := mustNew(t, withEpoch(testEpoch), WithClientBuffer(4096), WithReplay(1024), WithReplayTTL(replayTTL))
-	sub, err := h.subscribe(subRequest{scope: Topics("a"), rescopable: true}, Cursor{}, false)
+	sub, err := h.subscribe(subRequest{grant: All(), scope: Topics("a"), rescopable: true}, Cursor{}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -519,7 +485,7 @@ func TestSetScopeSeq_splitsTheStreamAtOneHead(t *testing.T) {
 					runtime.Gosched()
 					continue
 				}
-				if _, err := h.Publish(Event{Topic: topic, Data: []byte(topic)}); err != nil {
+				if err := h.Publish(Event{Topic: topic, Data: []byte(topic)}); err != nil {
 					t.Error(err)
 					return
 				}
@@ -530,19 +496,20 @@ func TestSetScopeSeq_splitsTheStreamAtOneHead(t *testing.T) {
 	}
 	close(start)
 	deadline := time.Now().Add(30 * time.Second)
-	for h.Position().Head < 250 {
+	for h.Position(All()).Head < 250 {
 		if time.Now().After(deadline) {
-			t.Fatalf("head %d: the publishers stopped before 250", h.Position().Head)
+			t.Fatalf("head %d: the publishers stopped before 250", h.Position(All()).Head)
 		}
 		runtime.Gosched()
 	}
-	split, err := h.setScopeSeq(sub.hello.Conn, 1, Topics("b"))
+	answer, err := h.setScopeSeq(sub.hello.Conn, 1, Topics("b"))
+	split := answer.Offset
 	swapped.Store(true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	wg.Wait()
-	if head := h.Position().Head; split < 250 || split >= head {
+	if head := h.Position(All()).Head; split < 250 || split >= head {
 		t.Fatalf("split %d, want mid-stream in [250, %d)", split, head)
 	}
 	got := map[uint64]string{}
@@ -550,7 +517,7 @@ func TestSetScopeSeq_splitsTheStreamAtOneHead(t *testing.T) {
 		e := <-sub.c.ch
 		got[e.offset] = e.event.Topic
 	}
-	for _, e := range h.ring.since(0, All()) {
+	for _, e := range audienceOf(h, All()).ring.since(0, All()) {
 		topic, delivered := got[e.offset]
 		want := (e.offset <= split && e.event.Topic == "a") || (e.offset > split && e.event.Topic == "b")
 		if delivered != want {
@@ -642,12 +609,12 @@ func marksOf(t *testing.T, sc *bufio.Scanner, n int) []string {
 func TestScope_marksKeepANarrowCursorInsideTheRing(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := mustNew(t, withEpoch(testEpoch), WithReplay(1024), WithReplayTTL(replayTTL))
-		srv := startServer(t, h, WithRequestScope("p"))
+		srv := startServer(t, h, All(), WithRequestScope("p"))
 		header := http.Header{scopeHeader: {`["run:a"]`}}
 		resp, sc := openStream(t, srv, srv.URL, header)
 		readHello(t, sc)
 		for range 1100 {
-			if _, err := h.Publish(Event{Topic: "run:b", Data: []byte("x")}); err != nil {
+			if err := h.Publish(Event{Topic: "run:b", Data: []byte("x")}); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -687,7 +654,7 @@ func TestScope_marksFollowTheLiveScope(t *testing.T) {
 			t.Fatalf("narrowing answered %d %s", w.Code, w.Body.String())
 		}
 		for range 5 {
-			if _, err := h.Publish(Event{Topic: "run:b", Data: []byte("x")}); err != nil {
+			if err := h.Publish(Event{Topic: "run:b", Data: []byte("x")}); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -702,12 +669,12 @@ func TestScope_marksFollowTheLiveScope(t *testing.T) {
 // lock is held: a peer that stopped reading must not block Publish.
 func TestScope_markWritesOutsideTheLock(t *testing.T) {
 	h := mustNew(t, withEpoch(testEpoch))
-	sub, err := h.subscribe(subRequest{scope: Topics("run:a")}, Cursor{}, false)
+	sub, err := h.subscribe(subRequest{grant: All(), scope: Topics("run:a")}, Cursor{}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer h.unsubscribe(sub.c)
-	if _, err := h.Publish(Event{Topic: "run:b", Data: []byte("x")}); err != nil {
+	if err := h.Publish(Event{Topic: "run:b", Data: []byte("x")}); err != nil {
 		t.Fatal(err)
 	}
 	rw := &blockingWriter{header: http.Header{}, entered: make(chan struct{}), release: make(chan struct{})}
@@ -717,7 +684,7 @@ func TestScope_markWritesOutsideTheLock(t *testing.T) {
 	<-rw.entered
 	published := make(chan error, 1)
 	go func() {
-		_, err := h.Publish(Event{Topic: "run:b", Data: []byte("y")})
+		err := h.Publish(Event{Topic: "run:b", Data: []byte("y")})
 		published <- err
 	}()
 	select {
@@ -736,7 +703,7 @@ func TestScope_markWritesOutsideTheLock(t *testing.T) {
 		t.Errorf("mark wrote %q, want %q", got, want)
 	}
 
-	if _, err := h.Publish(Event{Topic: "run:a", Data: []byte("queued")}); err != nil {
+	if err := h.Publish(Event{Topic: "run:a", Data: []byte("queued")}); err != nil {
 		t.Fatal(err)
 	}
 	quiet := &bytes.Buffer{}
@@ -813,12 +780,12 @@ func TestScope_marksOnlyWhereTheCursorLags(t *testing.T) {
 			}
 		}
 		post(1, `["run:a"]`)
-		if _, err := h.Publish(Event{Topic: "run:b", Data: []byte("b")}); err != nil {
+		if err := h.Publish(Event{Topic: "run:b", Data: []byte("b")}); err != nil {
 			t.Fatal(err)
 		}
 		post(2, "null")
 		time.Sleep(2 * scopeMarkInterval)
-		if _, err := h.Publish(Event{Topic: "run:c", Data: []byte("c")}); err != nil {
+		if err := h.Publish(Event{Topic: "run:c", Data: []byte("c")}); err != nil {
 			t.Fatal(err)
 		}
 		if block := nextBlock(t, sc); len(block) < 2 {
@@ -829,14 +796,14 @@ func TestScope_marksOnlyWhereTheCursorLags(t *testing.T) {
 		defer narrow.Body.Close()
 		readHello(t, sc2)
 		synctest.Wait()
-		if _, err := h.Publish(Event{Topic: "run:a", Data: []byte("a2")}); err != nil {
+		if err := h.Publish(Event{Topic: "run:a", Data: []byte("a2")}); err != nil {
 			t.Fatal(err)
 		}
 		if block := nextBlock(t, sc2); len(block) < 2 {
 			t.Fatalf("scoped connection: first block %q, want the frame", block)
 		}
 		time.Sleep(2 * scopeMarkInterval)
-		if _, err := h.Publish(Event{Topic: "run:a", Data: []byte("a3")}); err != nil {
+		if err := h.Publish(Event{Topic: "run:a", Data: []byte("a3")}); err != nil {
 			t.Fatal(err)
 		}
 		if block := nextBlock(t, sc2); len(block) < 2 {
@@ -851,11 +818,11 @@ func TestScope_firstMarkIsImmediateOnResume(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := mustNew(t, withEpoch(testEpoch), WithReplay(64), WithReplayTTL(replayTTL))
 		for range 3 {
-			if _, err := h.Publish(Event{Topic: "run:b", Data: []byte("x")}); err != nil {
+			if err := h.Publish(Event{Topic: "run:b", Data: []byte("x")}); err != nil {
 				t.Fatal(err)
 			}
 		}
-		srv := startServer(t, h, WithRequestScope("p"))
+		srv := startServer(t, h, All(), WithRequestScope("p"))
 		header := http.Header{
 			scopeHeader:     {`["run:a"]`},
 			"Last-Event-ID": {(Cursor{Epoch: testEpoch, Offset: 1}).String()},
@@ -881,12 +848,12 @@ func TestScope_firstMarkAfterAFilteredReplay(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := mustNew(t, withEpoch(testEpoch), WithReplay(64), WithReplayTTL(replayTTL))
 		for _, topic := range []string{"run:b", "run:a", "run:b", "run:b"} {
-			if _, err := h.Publish(Event{Topic: topic, Data: []byte("x")}); err != nil {
+			if err := h.Publish(Event{Topic: topic, Data: []byte("x")}); err != nil {
 				t.Fatal(err)
 			}
 		}
-		srv := startServer(t, h, WithTopic("run:a"))
-		header := http.Header{"Last-Event-ID": {(Cursor{Epoch: testEpoch, Offset: 1}).String()}}
+		srv := startServer(t, h, All(), WithRequestScope("p"))
+		header := http.Header{"Last-Event-ID": {(Cursor{Epoch: testEpoch, Offset: 1}).String()}, scopeHeader: {`["run:a"]`}}
 		resp, sc := openStream(t, srv, srv.URL, header)
 		defer resp.Body.Close()
 		if hello, _ := readHello(t, sc); !hello.Resumed {
@@ -908,16 +875,16 @@ func TestScope_firstMarkAfterAFreshHelloIsPastItsHead(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := mustNew(t, withEpoch(testEpoch), WithReplay(64), WithReplayTTL(replayTTL))
 		for range 3 {
-			if _, err := h.Publish(Event{Topic: "run:b", Data: []byte("x")}); err != nil {
+			if err := h.Publish(Event{Topic: "run:b", Data: []byte("x")}); err != nil {
 				t.Fatal(err)
 			}
 		}
-		srv := startServer(t, h, WithTopic("run:a"))
-		resp, sc := openStream(t, srv, srv.URL, nil)
+		srv := startServer(t, h, All(), WithRequestScope("p"))
+		resp, sc := openStream(t, srv, srv.URL, http.Header{scopeHeader: {`["run:a"]`}})
 		defer resp.Body.Close()
 		readHello(t, sc)
 		time.Sleep(2 * scopeMarkInterval)
-		if _, err := h.Publish(Event{Topic: "run:b", Data: []byte("x")}); err != nil {
+		if err := h.Publish(Event{Topic: "run:b", Data: []byte("x")}); err != nil {
 			t.Fatal(err)
 		}
 		time.Sleep(scopeMarkInterval)
@@ -927,19 +894,19 @@ func TestScope_firstMarkAfterAFreshHelloIsPastItsHead(t *testing.T) {
 	})
 }
 
-// A set the server chooses is never encoded, so WithScope takes any topic and
-// mints no conn.
-func TestScope_withScopeTakesAnyTopic(t *testing.T) {
+// A grant the server chooses is never encoded, so it takes any topic, and
+// without WithRequestScope it mints no conn.
+func TestGrant_takesAnyTopic(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := mustNew(t, withEpoch(testEpoch))
-		srv := startServer(t, h, WithScope(Topics("run a", "run:\u00e9")))
+		srv := startServer(t, h, Topics("run a", "run:\u00e9"))
 		resp, sc := openStream(t, srv, srv.URL, nil)
 		defer resp.Body.Close()
 		hello, _ := readHello(t, sc)
 		if hello.Conn != "" {
-			t.Errorf("a WithScope hello carries conn %q, want none", hello.Conn)
+			t.Errorf("a hello without WithRequestScope carries conn %q, want none", hello.Conn)
 		}
-		if _, err := h.Publish(Event{Topic: "run a", Data: []byte("spaced")}); err != nil {
+		if err := h.Publish(Event{Topic: "run a", Data: []byte("spaced")}); err != nil {
 			t.Fatal(err)
 		}
 		if block := nextBlock(t, sc); !slices.Contains(block, "data: spaced") {

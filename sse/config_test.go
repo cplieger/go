@@ -163,7 +163,7 @@ func TestNew_largestAcceptedBuildServesHelloWithinFrameCap(t *testing.T) {
 		t.Errorf("served fresh hello with a %d-byte build is %d bytes, above MaxFrameBytes (%d)", refused-1, size, MaxFrameBytes)
 	}
 	widest, err := json.Marshal(Hello{
-		Epoch:          h.epoch,
+		Epoch:          h.Position(All()).Epoch,
 		Conn:           strings.Repeat("A", 22),
 		Verdict:        VerdictCursorInvalid,
 		KeepaliveEvent: h.cfg.keepaliveEvent,
@@ -192,8 +192,8 @@ func TestNew_noOptionsIsConstructible(t *testing.T) {
 	if got := h.cfg.replyMax; got != 0 {
 		t.Errorf("New() replyMax = %d, want 0", got)
 	}
-	if got := len(h.epoch); got != 16 || !isEpoch(h.epoch) {
-		t.Errorf("New() epoch = %q, want 16 lowercase hex characters", h.epoch)
+	if epoch := h.Position(All()).Epoch; !isEpoch(epoch) {
+		t.Errorf("New() audience epoch = %q, want 16 lowercase hex characters", epoch)
 	}
 }
 

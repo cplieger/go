@@ -19,40 +19,20 @@ type ServeOption func(*serveConfig)
 type serveConfig struct {
 	owner        any
 	onConnect    func(w *Writer, h Hello) error
-	scope        Scope
-	topic        string
 	tag          string
 	requestScope bool
 }
 
-// WithTopic subscribes the connection to broadcasts plus events scoped to
-// topic. The empty topic (the default) receives everything. WithTopic,
-// WithScope and WithRequestScope set one scope; the last applied wins.
-func WithTopic(topic string) ServeOption {
-	return func(c *serveConfig) {
-		c.scope, c.topic, c.requestScope, c.owner = topicScope(topic), topic, false, nil
-	}
-}
-
-// WithScope subscribes the connection to a scope the server chooses, which
-// the client cannot change. The last of WithTopic, WithScope and
-// WithRequestScope applied wins.
-func WithScope(s Scope) ServeOption {
-	return func(c *serveConfig) {
-		c.scope, c.topic, c.requestScope, c.owner = s, "", false, nil
-	}
-}
-
-// WithRequestScope takes the scope from the client's SSE-Topics header
-// (absent is everything; outside the grammar is 400 sse_scope) and lets
-// ScopeHandler replace it; the hello's Conn names the connection, and owner,
-// typically the principal, is what authorize receives. A scope grants
-// nothing: the client may ask for every topic, so keep a topic from a
-// principal by not publishing it on a hub that principal reads. The last of
-// WithTopic, WithScope and WithRequestScope applied wins.
+// WithRequestScope lets the client narrow the connection's scope within the
+// grant Serve was given: the SSE-Topics header (absent is the whole grant;
+// outside the grammar is 400 sse_scope) sets it at connect, and ScopeHandler
+// replaces it, each intersected with the grant, so the connection hears
+// broadcasts plus the topics both name. The hello's Conn names the
+// connection; owner, typically the principal, is what ScopeHandler's
+// authorize receives.
 func WithRequestScope(owner any) ServeOption {
 	return func(c *serveConfig) {
-		c.scope, c.topic, c.requestScope, c.owner = All(), "", true, owner
+		c.requestScope, c.owner = true, owner
 	}
 }
 
@@ -75,17 +55,15 @@ func WithClientTag(tag string) ServeOption {
 	return func(c *serveConfig) { c.tag = tag }
 }
 
-// Serve subscribes the request to the hub and streams until the peer leaves,
-// the request context ends, the client is reset as slow, a write fails, or
-// the hub shuts down. It owns the response headers, the retry: field, the
-// hello, the Last-Event-ID replay, keepalives and the sse:reset frame.
-//
-// It answers 503 sse_unavailable over the client cap or after Shutdown, 500
-// streaming_unsupported when no http.Flusher, or no working write or read
-// deadline, is reachable through the ResponseWriter's Unwrap chain, and 400
-// sse_scope (WithRequestScope). The read deadline stays at the handshake
-// flush's write deadline until that flush returns.
-func (h *Hub) Serve(w http.ResponseWriter, r *http.Request, opts ...ServeOption) {
+// Serve streams to one request whose principal may read grant (the zero
+// Scope is broadcasts only), or under WithRequestScope the client's scope
+// intersected with it; its hello, ids, replay and marks are its audience's.
+// It streams until the peer leaves, the request context ends, the client is
+// reset as slow, a write fails, or the hub shuts down. It answers 503
+// sse_unavailable when its audience is at the client cap or after Shutdown,
+// 500 streaming_unsupported when no http.Flusher, or no working write or read
+// deadline, is reachable through the Unwrap chain, and 400 sse_scope.
+func (h *Hub) Serve(w http.ResponseWriter, r *http.Request, grant Scope, opts ...ServeOption) {
 	var sc serveConfig
 	for _, opt := range opts {
 		if opt != nil {
@@ -112,7 +90,7 @@ func (h *Hub) Serve(w http.ResponseWriter, r *http.Request, opts ...ServeOption)
 		h.cfg.errs(w, r, http.StatusInternalServerError, "streaming_unsupported", "streaming not supported")
 		return
 	}
-	req, ok := h.connectRequest(w, r, &sc, tag)
+	req, ok := h.connectRequest(w, r, grant, &sc, tag)
 	if !ok {
 		return
 	}
@@ -156,8 +134,8 @@ func (h *Hub) Serve(w http.ResponseWriter, r *http.Request, opts ...ServeOption)
 // connectRequest builds the subscription a Serve call asks for; under
 // WithRequestScope it reads SSE-Topics and answers a refusal itself, and ok is
 // false once it has.
-func (h *Hub) connectRequest(w http.ResponseWriter, r *http.Request, sc *serveConfig, tag string) (subRequest, bool) {
-	req := subRequest{scope: sc.scope, topic: sc.topic, tag: tag, owner: sc.owner, rescopable: sc.requestScope}
+func (h *Hub) connectRequest(w http.ResponseWriter, r *http.Request, grant Scope, sc *serveConfig, tag string) (subRequest, bool) {
+	req := subRequest{grant: grant, scope: grant, tag: tag, owner: sc.owner, rescopable: sc.requestScope}
 	if !sc.requestScope {
 		return req, true
 	}
@@ -183,7 +161,7 @@ func (h *Hub) serveConnected(ctx context.Context, sw *Writer, sub *subscription,
 			if sw.failed {
 				return h.endOnWriteError(sw, c, PresenceWriteHook, err)
 			}
-			h.logger.Warn("sse: connect hook failed", "epoch", h.epoch, "verdict", sub.hello.Verdict, "client_id", c.id)
+			h.logger.Warn("sse: connect hook failed", "epoch", c.aud.epoch, "verdict", sub.hello.Verdict, "client_id", c.id)
 			if isClosed(c.reset) {
 				return resetDeparture(c, nil)
 			}
@@ -253,31 +231,33 @@ func (h *Hub) stream(ctx context.Context, sw *Writer, c *client) departure {
 }
 
 // startMarks starts a connection's position marks, writing the first at once:
-// a connection that is or may become scoped needs them, and one that receives
-// everything for its whole life gets a nil channel, which never fires.
+// a WithRequestScope connection may narrow below its grant and needs them,
+// and any other hears its whole audience and gets a nil channel, which never
+// fires.
 func (h *Hub) startMarks(sw *Writer, c *client) (marks <-chan time.Time, stop func(), err error) {
-	if !c.scoped && c.conn == "" {
+	if c.conn == "" {
 		return nil, func() {}, nil
 	}
 	ticker := time.NewTicker(scopeMarkInterval)
 	return ticker.C, ticker.Stop, h.mark(sw, c)
 }
 
-// mark writes an id-only block with the hub head when the live scope is not
-// everything, the channel is empty and the head moved past the last id
-// written, so out-of-scope traffic cannot push the floor past a narrow cursor.
+// mark writes an id-only block with the audience head when the live scope is
+// narrower than the grant, the channel is empty and the head moved past the
+// last id written, so frames outside the live scope cannot push the floor
+// past a narrow cursor.
 // The check holds the lock and the write does not: every matching frame at or
 // below that head was already written by this goroutine, and a later one
 // drains after the mark. A WHATWG parser records the id and dispatches nothing.
 func (h *Hub) mark(sw *Writer, c *client) error {
 	h.mu.Lock()
-	scoped, empty, seq := c.scope.scoped, len(c.ch) == 0, h.seq
+	narrowed, empty, seq := !c.scope.equal(c.aud.grant), len(c.ch) == 0, c.aud.seq
 	h.mu.Unlock()
-	if !scoped || !empty || seq <= sw.lastOffset {
+	if !narrowed || !empty || seq <= sw.lastOffset {
 		return nil
 	}
 	err := sw.writeAndFlush(sw.timeout, func(w io.Writer) error {
-		return writeFrame(w, Cursor{Epoch: h.epoch, Offset: seq}.String(), "", nil)
+		return writeFrame(w, Cursor{Epoch: c.aud.epoch, Offset: seq}.String(), "", nil)
 	})
 	if err == nil {
 		sw.lastOffset = seq
@@ -298,7 +278,7 @@ func (h *Hub) drain(sw *Writer, c *client, first *entry) error {
 				return nil
 			default:
 			}
-			if err := h.writeEntry(w, &e); err != nil {
+			if err := writeEntry(w, c.aud.epoch, &e); err != nil {
 				return err
 			}
 			sw.lastOffset = e.offset
@@ -327,7 +307,7 @@ func (h *Hub) writeHandshake(w io.Writer, sub *subscription) error {
 		return err
 	}
 	for i := range sub.replay {
-		if err := h.writeEntry(w, &sub.replay[i]); err != nil {
+		if err := writeEntry(w, sub.hello.Epoch, &sub.replay[i]); err != nil {
 			return err
 		}
 	}
@@ -347,8 +327,8 @@ func handshakeOffset(sub *subscription, cur Cursor) uint64 {
 	return sub.hello.Head
 }
 
-func (h *Hub) writeEntry(w io.Writer, e *entry) error {
-	id := Cursor{Epoch: h.epoch, Offset: e.offset}.String()
+func writeEntry(w io.Writer, epoch string, e *entry) error {
+	id := Cursor{Epoch: epoch, Offset: e.offset}.String()
 	return writeFrame(w, id, e.event.Name, splitDataLines(e.event.Data))
 }
 

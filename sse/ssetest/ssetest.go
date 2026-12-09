@@ -16,13 +16,13 @@ import (
 	"github.com/cplieger/go/sse/v3/internal/eventstream"
 )
 
-// Serve starts an httptest server whose every request is h.Serve with opts and
-// returns its URL. The server closes at test cleanup; the caller still owns the
+// Serve starts an httptest server whose every request is h.Serve under grant
+// with opts and returns its URL. The server closes at test cleanup; the caller still owns the
 // hub and shuts it down.
-func Serve(t testing.TB, h *sse.Hub, opts ...sse.ServeOption) string {
+func Serve(t testing.TB, h *sse.Hub, grant sse.Scope, opts ...sse.ServeOption) string {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		h.Serve(w, r, opts...)
+		h.Serve(w, r, grant, opts...)
 	}))
 	t.Cleanup(func() {
 		srv.CloseClientConnections()

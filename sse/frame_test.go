@@ -3,6 +3,7 @@ package sse
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -49,35 +50,30 @@ func TestWriteFrame_table(t *testing.T) {
 	}
 }
 
-func TestFrameSize_exactAtOffsetBoundaries(t *testing.T) {
-	tests := []struct {
-		name   string
-		seq    uint64
-		digits int
-	}{
-		{name: "Offset1", seq: 0, digits: 1},
-		{name: "Offset9", seq: 8, digits: 1},
-		{name: "Offset10", seq: 9, digits: 2},
-		{name: "MaxOffset", seq: MaxOffset - 1, digits: 16},
+// Publish sizes every frame at MaxOffset's id width, whatever the audience's
+// next offset, and each ring charges the frame at its own id.
+func TestPublish_frameLimitAtEveryOffset(t *testing.T) {
+	widest := dataOfFrameSize(MaxFrameBytes, digits(MaxOffset))
+	var buf bytes.Buffer
+	if err := writeFrame(&buf, Cursor{Epoch: testEpoch, Offset: MaxOffset}.String(), "", splitDataLines(widest)); err != nil {
+		t.Fatalf("Setup: writeFrame: %v", err)
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			h := mustNew(t, withEpoch(testEpoch))
-			h.seq = tt.seq
-			exact := dataOfFrameSize(MaxFrameBytes, tt.digits)
-			var buf bytes.Buffer
-			if err := writeFrame(&buf, Cursor{Epoch: testEpoch, Offset: tt.seq + 1}.String(), "", splitDataLines(exact)); err != nil {
-				t.Fatalf("Setup: writeFrame: %v", err)
+	if buf.Len() != MaxFrameBytes {
+		t.Fatalf("Setup: encoded frame at MaxOffset is %d bytes, want %d", buf.Len(), MaxFrameBytes)
+	}
+	for _, seq := range []uint64{0, 8, 9, MaxOffset - 1} {
+		t.Run(fmt.Sprint(seq+1), func(t *testing.T) {
+			h := mustNew(t, withEpoch(testEpoch), WithReplay(4), WithReplayTTL(replayTTL))
+			audienceOf(h, All()).seq = seq
+			if err := h.Publish(Event{Data: dataOfFrameSize(MaxFrameBytes+1, digits(MaxOffset))}); !errors.Is(err, ErrFrameTooLarge) {
+				t.Errorf("Publish(one byte over at MaxOffset's width) at offset %d = %v, want ErrFrameTooLarge", seq+1, err)
 			}
-			if buf.Len() != MaxFrameBytes {
-				t.Fatalf("Setup: encoded frame at offset %d is %d bytes, want %d", tt.seq+1, buf.Len(), MaxFrameBytes)
+			if err := h.Publish(Event{Data: widest}); err != nil {
+				t.Errorf("Publish(%d bytes at MaxOffset's width) at offset %d = %v, want nil", MaxFrameBytes, seq+1, err)
 			}
-			if _, err := h.Publish(Event{Data: exact}); err != nil {
-				t.Errorf("Publish(%d-byte frame at offset %d) error = %v, want nil", MaxFrameBytes, tt.seq+1, err)
-			}
-			h.seq = tt.seq
-			if _, err := h.Publish(Event{Data: dataOfFrameSize(MaxFrameBytes+1, tt.digits)}); !errors.Is(err, ErrFrameTooLarge) {
-				t.Errorf("Publish(%d-byte frame at offset %d) error = %v, want ErrFrameTooLarge", MaxFrameBytes+1, tt.seq+1, err)
+			want := MaxFrameBytes - idLineBytes(digits(MaxOffset)) + idLineBytes(digits(seq+1))
+			if got := ringBytes(h, All()); got != want {
+				t.Errorf("ring charged %d at offset %d, want %d", got, seq+1, want)
 			}
 		})
 	}
@@ -85,17 +81,18 @@ func TestFrameSize_exactAtOffsetBoundaries(t *testing.T) {
 
 func TestPublish_frameTooLargeLeavesNoTrace(t *testing.T) {
 	h := mustNew(t, WithReplay(8), WithReplayTTL(replayTTL))
-	_, err := h.Publish(Event{Data: dataOfFrameSize(MaxFrameBytes+1, 1)})
+	err := h.Publish(Event{Data: dataOfFrameSize(MaxFrameBytes+1, 1)})
 	if !errors.Is(err, ErrFrameTooLarge) {
 		t.Fatalf("Publish(oversize) error = %v, want ErrFrameTooLarge", err)
 	}
-	if !strings.Contains(err.Error(), "1048577") || !strings.Contains(err.Error(), "1048576") {
-		t.Errorf("Publish(oversize) error = %q, want the size and the cap", err)
+	sized := fmt.Sprint(MaxFrameBytes + 1 - idLineBytes(1) + idLineBytes(digits(MaxOffset)))
+	if !strings.Contains(err.Error(), sized) || !strings.Contains(err.Error(), "1048576") {
+		t.Errorf("Publish(oversize) error = %q, want the size at MaxOffset's id width (%s) and the cap", err, sized)
 	}
-	if got := h.Position().Head; got != 0 {
+	if got := h.Position(All()).Head; got != 0 {
 		t.Errorf("Position().Head after a refused frame = %d, want 0", got)
 	}
-	if got := h.Snapshot(); len(got) != 0 {
+	if got := h.Snapshot(All()); len(got) != 0 {
 		t.Errorf("Snapshot() after a refused frame has %d entries, want 0", len(got))
 	}
 }
@@ -118,17 +115,17 @@ func TestWriterEvent_frameTooLargeBoundary(t *testing.T) {
 
 func TestPublish_invalidUTF8Refused(t *testing.T) {
 	h := mustNew(t, WithReplay(8), WithReplayTTL(replayTTL))
-	_, err := h.Publish(Event{Data: []byte("ok\xffbad")})
+	err := h.Publish(Event{Data: []byte("ok\xffbad")})
 	if !errors.Is(err, ErrInvalidUTF8) {
 		t.Fatalf("Publish(invalid UTF-8) error = %v, want ErrInvalidUTF8", err)
 	}
 	if !strings.Contains(err.Error(), "offset 2") {
 		t.Errorf("Publish(invalid UTF-8) error = %q, want the byte offset 2", err)
 	}
-	if got := h.Position().Head; got != 0 {
+	if got := h.Position(All()).Head; got != 0 {
 		t.Errorf("Position().Head after a refused frame = %d, want 0", got)
 	}
-	if got := h.Snapshot(); len(got) != 0 {
+	if got := h.Snapshot(All()); len(got) != 0 {
 		t.Errorf("Snapshot() after a refused frame has %d entries, want 0", len(got))
 	}
 }
@@ -150,11 +147,11 @@ func mustPanic(t *testing.T, want string, fn func()) {
 func TestPublish_reservedNameRefused(t *testing.T) {
 	h := mustNew(t)
 	for _, name := range []string{"sse:hello", "sse:reset", "sse:anything", "sse:"} {
-		if _, err := h.Publish(Event{Name: name}); !errors.Is(err, ErrEventName) {
+		if err := h.Publish(Event{Name: name}); !errors.Is(err, ErrEventName) {
 			t.Errorf("Publish(%q) error = %v, want ErrEventName", name, err)
 		}
 	}
-	if got := h.Position().Head; got != 0 {
+	if got := h.Position(All()).Head; got != 0 {
 		t.Errorf("Position().Head after refused names = %d, want 0", got)
 	}
 }
@@ -164,7 +161,7 @@ func TestPublish_reservedNameRefused(t *testing.T) {
 func TestPublish_crlfNameRefused(t *testing.T) {
 	h := mustNew(t)
 	for _, name := range []string{"beat\nid: 9", "beat\rid: 9", "\n", "\r\n"} {
-		_, err := h.Publish(Event{Name: name})
+		err := h.Publish(Event{Name: name})
 		if !errors.Is(err, ErrEventName) {
 			t.Errorf("Publish(%q) error = %v, want ErrEventName", name, err)
 		}
@@ -176,7 +173,7 @@ func TestPublish_crlfNameRefused(t *testing.T) {
 
 func TestPublish_keepaliveNameCollisionRefused(t *testing.T) {
 	h := mustNew(t, WithKeepaliveEvent("heartbeat"))
-	if _, err := h.Publish(Event{Name: "heartbeat"}); !errors.Is(err, ErrEventName) {
+	if err := h.Publish(Event{Name: "heartbeat"}); !errors.Is(err, ErrEventName) {
 		t.Errorf("Publish(heartbeat) error = %v, want ErrEventName", err)
 	}
 
@@ -193,10 +190,10 @@ func TestPublish_keepaliveNameCollisionRefused(t *testing.T) {
 	}
 
 	comment := mustNew(t, WithKeepaliveEvent(""))
-	if _, err := comment.Publish(Event{Name: "heartbeat"}); err != nil {
+	if err := comment.Publish(Event{Name: "heartbeat"}); err != nil {
 		t.Errorf("Publish(heartbeat) under WithKeepaliveEvent(\"\") error = %v, want nil", err)
 	}
-	if _, err := comment.Publish(Event{Name: ""}); err != nil {
+	if err := comment.Publish(Event{Name: ""}); err != nil {
 		t.Errorf("Publish(empty name) under WithKeepaliveEvent(\"\") error = %v, want nil", err)
 	}
 }

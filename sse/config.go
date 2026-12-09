@@ -45,6 +45,7 @@ type config struct {
 	build           string
 	keepalive       time.Duration
 	ttl             time.Duration
+	lifetime        time.Duration
 	writeTimeout    time.Duration
 	reconnectDelay  time.Duration
 	ringSize        int
@@ -74,8 +75,11 @@ func defaultConfig() config {
 // applied, so option order never changes the verdict.
 type Option func(*config) error
 
-// WithReplay sets the ring capacity in events (default 0, no replay). A
-// non-zero capacity requires WithReplayTTL. Negative is refused.
+// WithReplay sets each audience's ring capacity in events (default 0, no
+// replay). A non-zero capacity requires WithReplayTTL. Negative is refused.
+// The hub holds one audience, and so up to one ring, per distinct grant with
+// a connection or used within one replay lifetime: WithReplayTTL when replay
+// is on, otherwise the client's reconnect window.
 func WithReplay(n int) Option {
 	return func(c *config) error {
 		if n < 0 {
@@ -86,8 +90,9 @@ func WithReplay(n int) Option {
 	}
 }
 
-// WithReplayTTL sets the maximum age of a ring entry (no default; required when
-// WithReplay is non-zero). Refused at or below zero, and refused below
+// WithReplayTTL sets the maximum age of a ring entry, and the time an
+// audience with no connection is kept (no default; required when WithReplay
+// is non-zero). Refused at or below zero, and refused below
 // max(3 × keepalive, 15s) + 30s, the window a client needs to reconnect after a
 // half-open stream.
 func WithReplayTTL(d time.Duration) Option {
@@ -100,9 +105,10 @@ func WithReplayTTL(d time.Duration) Option {
 	}
 }
 
-// WithReplayMaxBytes caps the sum of encoded frame bytes the ring holds
-// (default 64 × MaxFrameBytes); the oldest entries are evicted when an append
-// would exceed it. Refused below MaxFrameBytes.
+// WithReplayMaxBytes caps the sum of encoded frame bytes each audience's ring
+// holds (default 64 × MaxFrameBytes); the oldest entries are evicted when an
+// append would exceed it. A frame's Data is shared by every ring holding it.
+// Refused below MaxFrameBytes.
 func WithReplayMaxBytes(n int) Option {
 	return func(c *config) error {
 		if n < MaxFrameBytes {
@@ -141,8 +147,9 @@ func WithClientBuffer(n int) Option {
 	}
 }
 
-// WithMaxClients caps concurrent clients; Serve answers 503 beyond it. Zero or
-// negative means unlimited.
+// WithMaxClients caps each audience's concurrent connections; Serve answers
+// 503 sse_unavailable to a connection whose audience is at the cap. Zero or
+// negative means unlimited. Another audience's connections never count.
 func WithMaxClients(n int) Option {
 	return func(c *config) error {
 		c.maxClients = max(n, 0)
@@ -266,6 +273,10 @@ func validate(c *config) error {
 	}
 	if !c.clientBufferSet {
 		c.clientBuffer = max(c.ringSize, clientBufferFloor)
+	}
+	c.lifetime = replayTTLFloor(c.keepalive)
+	if c.ringSize > 0 {
+		c.lifetime = c.ttl
 	}
 	return checkHelloSize(c)
 }

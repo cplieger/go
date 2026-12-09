@@ -53,9 +53,9 @@ func TestFramingCorpus_golden(t *testing.T) {
 	for _, in := range inputs {
 		c := framingCase{Name: in.name, ID: in.id, Event: in.event, Input: in.input, InputHex: hex.EncodeToString([]byte(in.input))}
 		h := mustNew(t, withEpoch(testEpoch))
-		if _, err := h.Publish(Event{Name: in.event, Data: []byte(in.input)}); errors.Is(err, ErrInvalidUTF8) {
+		if err := h.Publish(Event{Name: in.event, Data: []byte(in.input)}); errors.Is(err, ErrInvalidUTF8) {
 			c.InvalidUTF8 = true
-			if head := h.Position().Head; head != 0 {
+			if head := h.Position(All()).Head; head != 0 {
 				t.Errorf("Position().Head after refused %s = %d, want 0", in.name, head)
 			}
 			got = append(got, c)

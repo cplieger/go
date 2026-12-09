@@ -17,12 +17,12 @@ func TestShutdown_thenPublishNeverDoubleCloses(t *testing.T) {
 	logger, _ := captureLog()
 	const buffer = 4
 	h := mustNew(t, WithLogger(logger), WithClientBuffer(buffer))
-	sub, err := h.subscribe(topicReq(""), Cursor{}, false)
+	sub, err := h.subscribe(grantReq(All()), Cursor{}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for range buffer {
-		if _, err := h.Publish(Event{Data: []byte("fill")}); err != nil {
+		if err := h.Publish(Event{Data: []byte("fill")}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -30,9 +30,8 @@ func TestShutdown_thenPublishNeverDoubleCloses(t *testing.T) {
 	go func() { shutdownErr <- h.Shutdown(context.Background()) }()
 	<-sub.c.reset
 	for i := range 2 * buffer {
-		got, err := h.Publish(Event{Data: []byte("after")})
-		if got != 0 || err != nil {
-			t.Errorf("Publish #%d after Shutdown = (%d, %v), want (0, nil)", i+1, got, err)
+		if err := h.Publish(Event{Data: []byte("after")}); err != nil {
+			t.Errorf("Publish #%d after Shutdown = %v, want nil", i+1, err)
 		}
 	}
 	if sub.c.reason != reasonShutdown {
@@ -48,7 +47,7 @@ func TestShutdown_connectStorm(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		logger, _ := captureLog()
 		h := mustNew(t, WithLogger(logger))
-		srv := startServer(t, h)
+		srv := startServer(t, h, All())
 		const n = 64
 		var hellos, refusals, other atomic.Int32
 		var wg sync.WaitGroup
@@ -108,7 +107,7 @@ func TestShutdown_blocksUntilGoroutinesExit(t *testing.T) {
 		logger, _ := captureLog()
 		h := mustNew(t, WithLogger(logger))
 		release := make(chan struct{})
-		srv := startServer(t, h, WithOnConnect(func(*Writer, Hello) error {
+		srv := startServer(t, h, All(), WithOnConnect(func(*Writer, Hello) error {
 			<-release
 			return nil
 		}))
@@ -146,7 +145,7 @@ func TestServe_afterShutdown503(t *testing.T) {
 		if err := h.Shutdown(t.Context()); err != nil {
 			t.Fatal(err)
 		}
-		srv := startServer(t, h)
+		srv := startServer(t, h, All())
 		resp, sc := openStream(t, srv, srv.URL, nil)
 		defer resp.Body.Close()
 		if resp.StatusCode != http.StatusServiceUnavailable {
@@ -166,7 +165,7 @@ func TestShutdown_ctxExpiryReturnsErr(t *testing.T) {
 		logger, logged := captureLog()
 		h := mustNew(t, WithLogger(logger))
 		release := make(chan struct{})
-		srv := startServer(t, h, WithOnConnect(func(*Writer, Hello) error {
+		srv := startServer(t, h, All(), WithOnConnect(func(*Writer, Hello) error {
 			<-release
 			return nil
 		}))
@@ -200,9 +199,9 @@ func TestShutdown_evictedClientNotCountedWhileDraining(t *testing.T) {
 		logger, _ := captureLog()
 		h := mustNew(t, WithLogger(logger), WithClientBuffer(2))
 		var countInsideHook atomic.Int32
-		srv := startServer(t, h, WithOnConnect(func(*Writer, Hello) error {
+		srv := startServer(t, h, All(), WithOnConnect(func(*Writer, Hello) error {
 			for range 3 {
-				if _, err := h.Publish(Event{Data: []byte("x")}); err != nil {
+				if err := h.Publish(Event{Data: []byte("x")}); err != nil {
 					return err
 				}
 			}

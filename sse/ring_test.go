@@ -8,23 +8,28 @@ import (
 func TestRing_evictsByAge(t *testing.T) {
 	now := time.Unix(1_000_000, 0)
 	h := mustNew(t, WithReplay(8), WithReplayTTL(replayTTL), withNow(func() time.Time { return now }))
+	pin, err := h.subscribe(grantReq(All()), Cursor{}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.unsubscribe(pin.c)
 	for range 3 {
-		if _, err := h.Publish(Event{Data: []byte("e")}); err != nil {
+		if err := h.Publish(Event{Data: []byte("e")}); err != nil {
 			t.Fatalf("Setup: Publish: %v", err)
 		}
 	}
-	if got := h.Position(); got.Floor != 1 || got.Head != 3 {
+	if got := h.Position(All()); got.Floor != 1 || got.Head != 3 {
 		t.Fatalf("Position() before expiry = %+v, want Floor 1 Head 3", got)
 	}
 	now = now.Add(replayTTL)
-	if got := h.Position().Floor; got != 1 {
+	if got := h.Position(All()).Floor; got != 1 {
 		t.Errorf("Position().Floor at exactly the TTL = %d, want 1 (an entry at max age survives)", got)
 	}
 	now = now.Add(time.Nanosecond)
-	if got := h.Position(); got.Floor != 0 || got.Head != 3 {
+	if got := h.Position(All()); got.Floor != 0 || got.Head != 3 {
 		t.Errorf("Position() past the TTL without a Publish = %+v, want Floor 0 Head 3", got)
 	}
-	sub, err := h.subscribe(topicReq(""), Cursor{Epoch: h.epoch, Offset: 1}, true)
+	sub, err := h.subscribe(grantReq(All()), Cursor{Epoch: pin.hello.Epoch, Offset: 1}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,15 +42,16 @@ func TestRing_evictsByAge(t *testing.T) {
 func TestRing_evictsByBytes(t *testing.T) {
 	h := mustNew(t, withEpoch(testEpoch), WithReplay(1024), WithReplayTTL(replayTTL), WithReplayMaxBytes(4*MaxFrameBytes))
 	for i := range 5 {
-		if _, err := h.Publish(Event{Data: dataOfFrameSize(MaxFrameBytes, 1)}); err != nil {
+		if err := h.Publish(Event{Data: dataOfFrameSize(MaxFrameBytes, digits(MaxOffset))}); err != nil {
 			t.Fatalf("Publish(frame %d) error = %v", i+1, err)
 		}
 	}
-	if got := h.Position(); got.Floor != 2 || got.Head != 5 {
+	if got := h.Position(All()); got.Floor != 2 || got.Head != 5 {
 		t.Fatalf("Position() after five %d-byte frames under a 4-frame cap = %+v, want Floor 2 Head 5", MaxFrameBytes, got)
 	}
-	if got := h.ring.bytes; got != 4*MaxFrameBytes {
-		t.Errorf("ring bytes = %d, want %d", got, 4*MaxFrameBytes)
+	charged := MaxFrameBytes - idLineBytes(digits(MaxOffset)) + idLineBytes(1)
+	if got := ringBytes(h, All()); got != 4*charged {
+		t.Errorf("ring bytes = %d, want %d (four frames, each charged at its own one-digit id)", got, 4*charged)
 	}
 
 	// A cursor names the last offset the client holds, so offset 1 needs 2..5,
@@ -59,7 +65,7 @@ func TestRing_evictsByBytes(t *testing.T) {
 		{offset: 1, wantVerdict: VerdictResumed, wantReplay: 4},
 		{offset: 2, wantVerdict: VerdictResumed, wantReplay: 3},
 	} {
-		sub, err := h.subscribe(topicReq(""), Cursor{Epoch: testEpoch, Offset: tt.offset}, true)
+		sub, err := h.subscribe(grantReq(All()), Cursor{Epoch: testEpoch, Offset: tt.offset}, true)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -71,13 +77,13 @@ func TestRing_evictsByBytes(t *testing.T) {
 
 	// The ring sits exactly at the cap, so one more byte over it evicts the
 	// oldest entry: the sum is the bound that binds, not the count or the age.
-	if _, err := h.Publish(Event{Data: make([]byte, 32)}); err != nil {
+	if err := h.Publish(Event{Data: make([]byte, 32)}); err != nil {
 		t.Fatalf("Publish(32 bytes) error = %v", err)
 	}
-	if got := h.Position(); got.Floor != 3 || got.Head != 6 {
+	if got := h.Position(All()); got.Floor != 3 || got.Head != 6 {
 		t.Errorf("Position() after a 32-byte sixth frame = %+v, want Floor 3 Head 6", got)
 	}
-	if got := h.ring.len(); got != 4 {
+	if got := audienceOf(h, All()).ring.len(); got != 4 {
 		t.Errorf("ring holds %d entries after the sixth publish, want 4", got)
 	}
 }
@@ -118,10 +124,10 @@ func TestRing_zeroCapacityIsInert(t *testing.T) {
 	}
 
 	h := mustNew(t)
-	if _, err := h.Publish(Event{Data: []byte("x")}); err != nil {
+	if err := h.Publish(Event{Data: []byte("x")}); err != nil {
 		t.Fatal(err)
 	}
-	if got := h.Position(); got.Floor != 0 || got.Head != 1 {
+	if got := h.Position(All()); got.Floor != 0 || got.Head != 1 {
 		t.Errorf("Position() with no ring = %+v, want Floor 0 Head 1", got)
 	}
 }

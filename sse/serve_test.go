@@ -17,10 +17,10 @@ import (
 // startServer wraps a hub in an httptest server on Go 1.27's in-memory
 // network, which keeps every goroutine inside the synctest bubble. Client() is
 // called eagerly because srv.URL stays "" until the first Client call.
-func startServer(t *testing.T, h *Hub, opts ...ServeOption) *httptest.Server {
+func startServer(t *testing.T, h *Hub, grant Scope, opts ...ServeOption) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		h.Serve(w, r, opts...)
+		h.Serve(w, r, grant, opts...)
 	}))
 	_ = srv.Client()
 	return srv
@@ -126,7 +126,7 @@ func dataLines(lines []string) []string {
 func TestServe_headers(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := mustNew(t)
-		srv := startServer(t, h)
+		srv := startServer(t, h, All())
 		resp, sc := openStream(t, srv, srv.URL, nil)
 		defer resp.Body.Close()
 		if got := resp.Header.Get("Content-Type"); got != "text/event-stream" {
@@ -159,7 +159,7 @@ func TestServe_retryThenHelloThenReplayInOneFlush(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := mustNew(t, withEpoch(testEpoch), WithReplay(8), WithReplayTTL(replayTTL))
 		for i := 1; i <= 3; i++ {
-			if _, err := h.Publish(Event{Data: fmt.Appendf(nil, "e%d", i)}); err != nil {
+			if err := h.Publish(Event{Data: fmt.Appendf(nil, "e%d", i)}); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -167,7 +167,7 @@ func TestServe_retryThenHelloThenReplayInOneFlush(t *testing.T) {
 		counter := &flushCounter{}
 		srv := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			counter.ResponseWriter = w
-			h.Serve(counter, r, WithOnConnect(func(*Writer, Hello) error {
+			h.Serve(counter, r, All(), WithOnConnect(func(*Writer, Hello) error {
 				flushesAtHook.Store(counter.flushes.Load())
 				return nil
 			}))
@@ -197,10 +197,10 @@ func TestServe_retryThenHelloThenReplayInOneFlush(t *testing.T) {
 func TestServe_helloJSON(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := mustNew(t, withEpoch(testEpoch), WithReplay(8), WithReplayTTL(replayTTL), WithKeepalive(20*time.Second))
-		if _, err := h.Publish(Event{Data: []byte("x")}); err != nil {
+		if err := h.Publish(Event{Data: []byte("x")}); err != nil {
 			t.Fatal(err)
 		}
-		srv := startServer(t, h)
+		srv := startServer(t, h, All())
 		resp, sc := openStream(t, srv, srv.URL, nil)
 		defer resp.Body.Close()
 		_, lines := readHello(t, sc)
@@ -234,11 +234,11 @@ func TestServe_freshHelloHasNoReplay(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := mustNew(t, WithReplay(8), WithReplayTTL(replayTTL))
 		for range 3 {
-			if _, err := h.Publish(Event{Data: []byte("old")}); err != nil {
+			if err := h.Publish(Event{Data: []byte("old")}); err != nil {
 				t.Fatal(err)
 			}
 		}
-		srv := startServer(t, h)
+		srv := startServer(t, h, All())
 		resp, sc := openStream(t, srv, srv.URL, nil)
 		defer resp.Body.Close()
 		hello, _ := readHello(t, sc)
@@ -246,7 +246,7 @@ func TestServe_freshHelloHasNoReplay(t *testing.T) {
 			t.Errorf("hello = %+v, want fresh, not resumed, head 3, floor 1", hello)
 		}
 		requireClients(t, h, 1)
-		if _, err := h.Publish(Event{Data: []byte("live")}); err != nil {
+		if err := h.Publish(Event{Data: []byte("live")}); err != nil {
 			t.Fatal(err)
 		}
 		lines := readUntil(t, sc, func(l string) bool { return l == "data: live" })
@@ -260,11 +260,11 @@ func TestServe_resumedReplaysAfterCursor(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := mustNew(t, withEpoch(testEpoch), WithReplay(8), WithReplayTTL(replayTTL))
 		for i := 1; i <= 4; i++ {
-			if _, err := h.Publish(Event{Name: "n", Data: fmt.Appendf(nil, "e%d", i)}); err != nil {
+			if err := h.Publish(Event{Name: "n", Data: fmt.Appendf(nil, "e%d", i)}); err != nil {
 				t.Fatal(err)
 			}
 		}
-		srv := startServer(t, h)
+		srv := startServer(t, h, All())
 		resp, sc := openStream(t, srv, srv.URL, http.Header{"Last-Event-ID": {testEpoch + ":2"}})
 		defer resp.Body.Close()
 		hello, _ := readHello(t, sc)
@@ -283,11 +283,11 @@ func TestServe_epochChangedReplaysNothing(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := mustNew(t, withEpoch(testEpoch), WithReplay(8), WithReplayTTL(replayTTL))
 		for range 3 {
-			if _, err := h.Publish(Event{Data: []byte("old")}); err != nil {
+			if err := h.Publish(Event{Data: []byte("old")}); err != nil {
 				t.Fatal(err)
 			}
 		}
-		srv := startServer(t, h)
+		srv := startServer(t, h, All())
 		resp, sc := openStream(t, srv, srv.URL, http.Header{"Last-Event-ID": {"00000000000000ff:1"}})
 		defer resp.Body.Close()
 		hello, _ := readHello(t, sc)
@@ -295,7 +295,7 @@ func TestServe_epochChangedReplaysNothing(t *testing.T) {
 			t.Errorf("hello = %+v, want epoch_changed carrying the hub's epoch", hello)
 		}
 		requireClients(t, h, 1)
-		if _, err := h.Publish(Event{Data: []byte("live")}); err != nil {
+		if err := h.Publish(Event{Data: []byte("live")}); err != nil {
 			t.Fatal(err)
 		}
 		lines := readUntil(t, sc, func(l string) bool { return l == "data: live" })
@@ -309,10 +309,10 @@ func TestServe_invalidCursorHello(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		logger, logged := captureLog()
 		h := mustNew(t, WithLogger(logger), WithReplay(8), WithReplayTTL(replayTTL))
-		if _, err := h.Publish(Event{Data: []byte("old")}); err != nil {
+		if err := h.Publish(Event{Data: []byte("old")}); err != nil {
 			t.Fatal(err)
 		}
-		srv := startServer(t, h)
+		srv := startServer(t, h, All())
 		const raw = "SECRET-LOOKING-VALUE-42"
 		resp, sc := openStream(t, srv, srv.URL, http.Header{"Last-Event-ID": {raw}})
 		defer resp.Body.Close()
@@ -335,7 +335,7 @@ func TestServe_topicFilter(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := mustNew(t)
 		srv := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			h.Serve(w, r, WithTopic(r.URL.Query().Get("topic")))
+			h.Serve(w, r, Topics(r.URL.Query().Get("topic")))
 		}))
 		_ = srv.Client()
 		resp, sc := openStream(t, srv, srv.URL+"?topic=a", nil)
@@ -343,7 +343,7 @@ func TestServe_topicFilter(t *testing.T) {
 		readHello(t, sc)
 		requireClients(t, h, 1)
 		for _, ev := range []Event{{Topic: "b", Data: []byte("skip")}, {Topic: "a", Data: []byte("take")}, {Data: []byte("broadcast")}} {
-			if _, err := h.Publish(ev); err != nil {
+			if err := h.Publish(ev); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -358,7 +358,7 @@ func TestServe_keepaliveNamedByDefault(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		const interval = 20 * time.Millisecond
 		h := mustNew(t, WithKeepalive(interval))
-		srv := startServer(t, h)
+		srv := startServer(t, h, All())
 		resp, sc := openStream(t, srv, srv.URL, nil)
 		defer resp.Body.Close()
 		hello, _ := readHello(t, sc)
@@ -389,7 +389,7 @@ func TestServe_keepaliveCommentForm(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		const interval = 20 * time.Millisecond
 		h := mustNew(t, WithKeepalive(interval), WithKeepaliveEvent(""))
-		srv := startServer(t, h)
+		srv := startServer(t, h, All())
 		resp, sc := openStream(t, srv, srv.URL, nil)
 		defer resp.Body.Close()
 		hello, _ := readHello(t, sc)
@@ -413,7 +413,7 @@ func TestServe_keepaliveNeverEntersRing(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		const interval = 20 * time.Millisecond
 		h := mustNew(t, withEpoch(testEpoch), WithReplay(2), WithReplayTTL(replayTTL), WithKeepalive(interval))
-		srv := startServer(t, h)
+		srv := startServer(t, h, All())
 		resp, sc := openStream(t, srv, srv.URL, nil)
 		defer resp.Body.Close()
 		readHello(t, sc)
@@ -421,13 +421,13 @@ func TestServe_keepaliveNeverEntersRing(t *testing.T) {
 		for range 3 {
 			readUntil(t, sc, func(l string) bool { return l == "data: {}" })
 		}
-		if got := h.Snapshot(); len(got) != 0 {
+		if got := h.Snapshot(All()); len(got) != 0 {
 			t.Errorf("Snapshot() after 3 keepalives = %+v, want the ring untouched", got)
 		}
-		if got := h.Position(); got.Floor != 0 || got.Head != 0 {
+		if got := h.Position(All()); got.Floor != 0 || got.Head != 0 {
 			t.Errorf("Position() after 3 keepalives = %+v, want Floor 0 Head 0", got)
 		}
-		if _, err := h.Publish(Event{Data: []byte("real")}); err != nil {
+		if err := h.Publish(Event{Data: []byte("real")}); err != nil {
 			t.Fatal(err)
 		}
 		lines := readUntil(t, sc, func(l string) bool { return l == "data: real" })
@@ -441,12 +441,12 @@ func TestServe_onConnectWritesIdlessFrames(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := mustNew(t, withEpoch(testEpoch))
 		var hookHello Hello
-		srv := startServer(t, h, WithOnConnect(func(w *Writer, hello Hello) error {
+		srv := startServer(t, h, All(), WithOnConnect(func(w *Writer, hello Hello) error {
 			hookHello = hello
 			if err := w.Event("", []byte("unnamed")); err != nil {
 				return err
 			}
-			if _, err := h.Publish(Event{Data: []byte("during-hook")}); err != nil {
+			if err := h.Publish(Event{Data: []byte("during-hook")}); err != nil {
 				return err
 			}
 			return w.Event("state", []byte("named"))
@@ -470,7 +470,7 @@ func TestServe_hookErrorEndsAfterHello(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		logger, logged := captureLog()
 		h := mustNew(t, WithLogger(logger))
-		srv := startServer(t, h, WithOnConnect(func(*Writer, Hello) error { return errors.New("boom") }))
+		srv := startServer(t, h, All(), WithOnConnect(func(*Writer, Hello) error { return errors.New("boom") }))
 		resp, sc := openStream(t, srv, srv.URL, nil)
 		defer resp.Body.Close()
 		readHello(t, sc)
@@ -506,7 +506,7 @@ func TestServe_failedHookWriteKeepsTheHookErrorOutOfTheLog(t *testing.T) {
 		h := mustNew(t, WithLogger(logger), withEpoch(testEpoch))
 		var fail atomic.Bool
 		srv := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			h.Serve(&failingWriter{ResponseWriter: w, fail: &fail}, r, WithOnConnect(func(sw *Writer, _ Hello) error {
+			h.Serve(&failingWriter{ResponseWriter: w, fail: &fail}, r, All(), WithOnConnect(func(sw *Writer, _ Hello) error {
 				fail.Store(true)
 				if err := sw.Event("state", []byte("x")); err != nil {
 					return fmt.Errorf("hook on topic tenant-marker: %w", err)
@@ -555,14 +555,14 @@ func TestServe_clientTagGrammar(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				logger, logged := captureLog()
 				h := mustNew(t, WithLogger(logger))
-				srv := startServer(t, h, WithClientTag(tt.tag))
+				srv := startServer(t, h, All(), WithClientTag(tt.tag))
 				resp, sc := openStream(t, srv, srv.URL, nil)
 				defer resp.Body.Close()
 				readHello(t, sc)
 				requireClients(t, h, 1)
 				h.mu.Lock()
 				var got string
-				for c := range h.clients {
+				for c := range h.audiences[All().key()].clients {
 					got = c.tag
 				}
 				h.mu.Unlock()
@@ -594,7 +594,7 @@ func TestServe_maxClients503(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		logger, logged := captureLog()
 		h := mustNew(t, WithMaxClients(1), WithLogger(logger))
-		srv := startServer(t, h)
+		srv := startServer(t, h, All())
 		resp1, sc := openStream(t, srv, srv.URL, nil)
 		defer resp1.Body.Close()
 		readHello(t, sc)
@@ -630,7 +630,7 @@ func TestServe_noFlusher500LogsOnce(t *testing.T) {
 	h2 := mustNew(t, WithLogger(logger))
 	for _, h := range []*Hub{h1, h1, h2} {
 		rec := &noFlushRecorder{header: make(http.Header)}
-		h.Serve(rec, httptest.NewRequest(http.MethodGet, "/events", http.NoBody))
+		h.Serve(rec, httptest.NewRequest(http.MethodGet, "/events", http.NoBody), All())
 		if rec.status != http.StatusInternalServerError {
 			t.Errorf("status = %d, want 500", rec.status)
 		}
@@ -653,7 +653,7 @@ func TestServe_flushesThroughUnwrapChain(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := mustNew(t)
 		srv := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			h.Serve(&unwrapOnlyWriter{ResponseWriter: w}, r)
+			h.Serve(&unwrapOnlyWriter{ResponseWriter: w}, r, All())
 		}))
 		_ = srv.Client()
 		resp, sc := openStream(t, srv, srv.URL, nil)
@@ -663,7 +663,7 @@ func TestServe_flushesThroughUnwrapChain(t *testing.T) {
 		}
 		readHello(t, sc)
 		requireClients(t, h, 1)
-		if _, err := h.Publish(Event{Data: []byte("via-unwrap")}); err != nil {
+		if err := h.Publish(Event{Data: []byte("via-unwrap")}); err != nil {
 			t.Fatal(err)
 		}
 		readUntil(t, sc, func(l string) bool { return l == "data: via-unwrap" })

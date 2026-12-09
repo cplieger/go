@@ -187,7 +187,7 @@ func TestFixture_controlRoutes(t *testing.T) {
 		if len(resp.Offsets) != 2 || resp.Offsets[0] != "1" || resp.Offsets[1] != "2" || resp.Head != "2" {
 			t.Errorf("publish response = %+v, want offsets [1 2] head 2", resp)
 		}
-		if got := f.currentHub().Snapshot(); len(got) != 2 || got[1].Event.Topic != "tp" || got[1].Event.Name != "n" || string(got[1].Event.Data) != "hi" {
+		if got := f.currentHub().Snapshot(sse.All()); len(got) != 2 || got[1].Event.Topic != "tp" || got[1].Event.Name != "n" || string(got[1].Event.Data) != "hi" {
 			t.Errorf("ring = %+v, want two frames on topic tp named n carrying hi", got)
 		}
 		if status := post(t, base+"/control/publish", `{"size":1048576}`, nil, &resp); status != http.StatusOK {
@@ -197,7 +197,7 @@ func TestFixture_controlRoutes(t *testing.T) {
 		if status := post(t, base+"/control/publish", `{"size":1048577}`, nil, &refused); status != http.StatusUnprocessableEntity || refused["code"] != "publish_refused" {
 			t.Errorf("publish of MaxFrameBytes+1 = %d %v, want 422 publish_refused", status, refused)
 		}
-		if got := f.currentHub().Position().Head; got != 3 {
+		if got := f.currentHub().Position(sse.All()).Head; got != 3 {
 			t.Errorf("head after the refused publish = %d, want 3", got)
 		}
 	})
@@ -490,8 +490,8 @@ func TestFixture_restartMintsNewEpoch(t *testing.T) {
 		st := state(t, base)
 		return len(st.Events) == 2 && st.Events[1].Cause == sse.PresenceShutdown
 	})
-	if f.currentHub().Position().Epoch != restarted.Epoch {
-		t.Errorf("currentHub() epoch = %q, want the restarted %q", f.currentHub().Position().Epoch, restarted.Epoch)
+	if f.currentHub().Position(sse.All()).Epoch != restarted.Epoch {
+		t.Errorf("currentHub() epoch = %q, want the restarted %q", f.currentHub().Position(sse.All()).Epoch, restarted.Epoch)
 	}
 	reconnected, _, again := openEvents(t, base, http.Header{"Last-Event-ID": {first.Epoch + ":1"}})
 	defer reconnected.Body.Close()
@@ -547,7 +547,7 @@ func TestFixture_publishSizeIsExactAtTheFirstOffset(t *testing.T) {
 	if status := post(t, base+"/control/publish", `{"size":1048576}`, nil, &resp); status != http.StatusOK || resp.Head != "1" {
 		t.Errorf("publish of an exactly MaxFrameBytes frame on a fresh hub = %d %+v, want 200 at offset 1", status, resp)
 	}
-	if got := f.currentHub().Position().Head; got != 1 {
+	if got := f.currentHub().Position(sse.All()).Head; got != 1 {
 		t.Errorf("head = %d, want 1 (only the frame at the cap was accepted)", got)
 	}
 }
@@ -580,7 +580,7 @@ func TestPublishRefusesUnboundedControl(t *testing.T) {
 			t.Errorf("POST /control/publish %s = %d, want %d", body, got, http.StatusBadRequest)
 		}
 	}
-	if head := f.currentHub().Position().Head; head != 0 {
+	if head := f.currentHub().Position(sse.All()).Head; head != 0 {
 		t.Errorf("hub head after refused publishes = %d, want 0", head)
 	}
 }

@@ -131,16 +131,18 @@ type digestResponse struct {
 	MustRefetch bool            `json:"must_refetch"`
 }
 
-// DigestHandler answers POST application/json digest requests: which of the
-// client's held subjects changed or were removed, pinned to the hub's epoch
-// and head. Mount it inside the application's authentication and cross-origin
-// middleware; it performs neither check itself. The response is must_refetch
-// when the request epoch is absent or not this hub's, when resolve fails, or
-// when its output does not match the request by key, including a Status
-// outside StatusCurrent, StatusGone and StatusForbidden; every well-formed
-// request is answered 200. A nil resolve or a refused option returns an error
-// wrapping ErrConfig and no handler. A nil option is skipped.
-func (h *Hub) DigestHandler(resolve Resolver, opts ...DigestOption) (http.Handler, error) {
+// DigestHandler answers POST application/json digest requests, which of the
+// held subjects changed or were removed, at the audience of grant(r), the
+// grant the caller's Serve passes. It checks neither authentication nor
+// origin: mount it inside that middleware. An empty subject list answers
+// checked 0 at that position whatever its epoch; otherwise an epoch not the
+// audience's, a resolve error or an answer not matching the request by key or
+// Status answers must_refetch, every well-formed request 200. A nil grant or
+// resolve, or a refused option, returns an error wrapping ErrConfig.
+func (h *Hub) DigestHandler(grant func(r *http.Request) Scope, resolve Resolver, opts ...DigestOption) (http.Handler, error) {
+	if grant == nil {
+		return nil, fmt.Errorf("%w: DigestHandler needs a grant function", ErrConfig)
+	}
 	if resolve == nil {
 		return nil, fmt.Errorf("%w: DigestHandler needs a Resolver", ErrConfig)
 	}
@@ -176,7 +178,7 @@ func (h *Hub) DigestHandler(resolve Resolver, opts ...DigestOption) (http.Handle
 			h.cfg.errs(w, r, http.StatusBadRequest, "digest_invalid", msg)
 			return
 		}
-		h.answerDigest(w, r, &req, resolve)
+		h.answerDigest(w, r, &req, grant(r), resolve)
 	}), nil
 }
 
@@ -195,15 +197,15 @@ func buildDigestConfig(opts []DigestOption) (digestConfig, error) {
 	return cfg, nil
 }
 
-func (h *Hub) answerDigest(w http.ResponseWriter, r *http.Request, req *digestRequest, resolve Resolver) {
+func (h *Hub) answerDigest(w http.ResponseWriter, r *http.Request, req *digestRequest, grant Scope, resolve Resolver) {
 	subjects := *req.Subjects
 	if len(subjects) == 0 {
-		writeDigest(w, h.Position(), nil, nil, 0, false)
+		writeDigest(w, h.Position(grant), nil, nil, 0, false)
 		return
 	}
-	if req.Epoch != h.epoch {
-		h.logger.Debug("sse: digest epoch mismatch", "epoch", h.epoch)
-		writeDigest(w, h.Position(), nil, nil, 0, true)
+	if epoch := h.Position(grant).Epoch; req.Epoch != epoch {
+		h.logger.Debug("sse: digest epoch mismatch", "epoch", epoch)
+		writeDigest(w, h.Position(grant), nil, nil, 0, true)
 		return
 	}
 	held := make([]Held, len(subjects))
@@ -213,17 +215,17 @@ func (h *Hub) answerDigest(w http.ResponseWriter, r *http.Request, req *digestRe
 	states, err := resolve(r.Context(), held)
 	if err != nil {
 		h.logger.Warn("sse: digest resolver failed", "subjects", len(held))
-		writeDigest(w, h.Position(), nil, nil, 0, true)
+		writeDigest(w, h.Position(grant), nil, nil, 0, true)
 		return
 	}
 	changed, removed, mismatch := matchByKey(held, states)
 	if mismatch != "" {
 		h.logger.Error("sse: digest resolver output does not match request",
 			"class", mismatch, "request_subjects", len(held), "resolver_states", len(states))
-		writeDigest(w, h.Position(), nil, nil, 0, true)
+		writeDigest(w, h.Position(grant), nil, nil, 0, true)
 		return
 	}
-	writeDigest(w, h.Position(), changed, removed, len(held), false)
+	writeDigest(w, h.Position(grant), changed, removed, len(held), false)
 }
 
 // writeDigest renders the response; Position is read by the caller after the

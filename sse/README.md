@@ -47,14 +47,14 @@ func main() {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/events", func(w http.ResponseWriter, r *http.Request) {
-		hub.Serve(w, r, sse.WithTopic(r.URL.Query().Get("room")))
+		hub.Serve(w, r, sse.All())
 	})
 
 	ticker := time.NewTicker(time.Second)
 	go func() {
 		for t := range ticker.C {
 			data := []byte(`{"at":"` + t.Format(time.RFC3339) + `"}`)
-			if _, err := hub.Publish(sse.Event{Name: "tick", Data: data}); err != nil {
+			if err := hub.Publish(sse.Event{Name: "tick", Data: data}); err != nil {
 				log.Print(err)
 			}
 		}
@@ -66,7 +66,7 @@ func main() {
 }
 ```
 
-This hub keeps the last 1024 frames for up to 10 minutes and sends at most 256 of them to one reconnecting client. `MustNew` panics on a refused setting. `New` takes the same options and returns an error that wraps `ErrConfig` instead. The browser side of the same endpoint is the `createStream` example in [web/README.md](web/README.md).
+This hub keeps the last 1024 frames for up to 10 minutes and sends at most 256 of them to one reconnecting client. `sse.All()` is the connection's grant, the topics its principal may read: here every one. `MustNew` panics on a refused setting. `New` takes the same options and returns an error that wraps `ErrConfig` instead. The browser side of the same endpoint is the `createStream` example in [web/README.md](web/README.md).
 
 Three compiled examples in `example_test.go` cover the next steps, and `go test` keeps them true:
 
@@ -74,15 +74,15 @@ Three compiled examples in `example_test.go` cover the next steps, and `go test`
 - `ExampleHub_DigestHandler` mounts `DigestHandler` behind `httpserver.RouteTimeout`, which bounds your resolver.
 - `ExampleNew` shows a refused setting.
 
-`Publish` refuses a frame over 1 MiB with `ErrFrameTooLarge`, invalid UTF-8 with `ErrInvalidUTF8` and a reserved or line-breaking event name with `ErrEventName`, before any state changes. After `Shutdown` it drops a valid frame and returns `(0, nil)`. For a large payload, publish a small frame that tells the client to fetch it. With httpserver, call `Shutdown(ctx)` from the `WithPreDrain` hook of `httpserver.Run`, so streams end before the HTTP server drains.
+`Publish` refuses a frame over 1 MiB, sized with the widest legal id, with `ErrFrameTooLarge`, invalid UTF-8 with `ErrInvalidUTF8` and a reserved or line-breaking event name with `ErrEventName`, before any state changes. After `Shutdown` it drops a valid frame and returns nil. For a large payload, publish a small frame that tells the client to fetch it. With httpserver, call `Shutdown(ctx)` from the `WithPreDrain` hook of `httpserver.Run`, so streams end before the HTTP server drains.
 
 ## API
 
 - `New`, `MustNew` and fourteen `With*` options build a hub. `ErrConfig` wraps every refusal. `WithErrors` sets the responder that writes every error the hub answers, and `CodeSpecs` lists those codes with their status and remediation, for your error catalog.
-- `Serve`, with `WithTopic`, `WithScope`, `WithRequestScope`, `WithOnConnect` and `WithClientTag`, streams one request. `Writer.Event` writes initial state from the hook. `Scope`, `All`, `Topics`, `ValidTopic`, `MaxScopeTopics` and `MaxScopeHeaderBytes` describe a connection's scope, and `ScopeHandler` lets a client replace it.
-- `Publish` sends a frame and returns its offset, `(0, nil)` once the hub is shut down, or `ErrEventName`, `ErrFrameTooLarge` or `ErrInvalidUTF8`.
-- `DigestHandler`, which takes a `Resolver` and two `WithDigest*` options and returns an error wrapping `ErrConfig` for a refused one, answers a client that reconciles. A resolver receives `Held` subjects and answers one `State` each, with a `Subject`, a `Version` and a `Status` (`StatusCurrent`, `StatusGone` or `StatusForbidden`).
-- `Position`, `Snapshot`, `ClientCount`, `QueuedFrames` and `Shutdown` inspect and stop the hub.
+- `Serve`, which takes the connection's grant, with `WithRequestScope`, `WithOnConnect` and `WithClientTag`, streams one request. `Writer.Event` writes initial state from the hook. `Scope`, `All`, `Topics`, `ValidTopic`, `MaxScopeTopics` and `MaxScopeHeaderBytes` describe a grant and a connection's scope, and `ScopeHandler` lets a client narrow it within the grant.
+- `Publish` sends a frame to every audience whose grant matches its topic, and returns nil, or `ErrEventName`, `ErrFrameTooLarge` or `ErrInvalidUTF8`.
+- `DigestHandler`, which takes the caller's grant function, a `Resolver` and two `WithDigest*` options and returns an error wrapping `ErrConfig` for a refused one, answers a client that reconciles. A resolver receives `Held` subjects and answers one `State` each, with a `Subject`, a `Version` and a `Status` (`StatusCurrent`, `StatusGone` or `StatusForbidden`).
+- `Position` and `Snapshot`, each for one grant, and `ClientCount`, `QueuedFrames` and `Shutdown` inspect and stop the hub.
 - `Hello`, `Verdict`, `Cursor`, `ParseCursor`, `Wire`, `MaxOffset` and `MaxFrameBytes` describe the wire. `PresenceEvent`, with its `PresenceKind`, `PresenceCause` and `PresenceWrite` values, is what the presence hook receives.
 - `feedwire` encodes and decodes the change feed's `changed` and `listening` frames and its `Feed-Position` header, with `Version`, `MaxRev` and the name checks.
 - `ssetest` holds `Serve`, `ReadFrames`, `FrameReader`, `Recorder` and `RetryEvent` for your tests.
@@ -96,7 +96,7 @@ Every connection opens with an `sse:hello` frame. Its `resumed` field is true on
 
 With `WithBuild(id)`, the hello also carries `build`, the server's build. A page that reconnects to a redeployed server learns it from the hello, before its revalidation reads anything, and the TypeScript client hands it to `revalidate` as `ctx.build`.
 
-The hub runs inside one Go process and keeps its replay buffer in memory. Two processes never share a buffer. A client that falls too far behind gets an `sse:reset` frame and is dropped, so `Publish` never waits for it. The epoch is minted when the hub is created. A client that reconnects after a restart, or to another process, presents a cursor from another epoch and reconciles.
+The hub runs inside one Go process and keeps its replay buffers in memory, one per audience: the connections served under one grant. Each audience has its own epoch and offsets, so a frame on a topic outside a grant moves nothing that grant's connections read. Two processes never share a buffer. A client that falls too far behind gets an `sse:reset` frame and is dropped, so `Publish` never waits for it. An audience's epoch is minted when the audience is created. A client that reconnects after a restart, to another process, or under another grant presents a cursor from another epoch and reconciles.
 
 To reconcile, the client posts the versions it holds to `DigestHandler`. Your `Resolver` answers each item's current version, and the handler replies with what changed or was removed. Mount it and the `Serve` route behind your own authentication and cross-origin checks, because the hub performs neither.
 

@@ -206,7 +206,7 @@ func (fr *feedRegistry) handleCreate(w http.ResponseWriter, r *http.Request) {
 		sse.WithReplay(feedReplay), sse.WithReplayTTL(fixtureReplayTTL), sse.WithClientBuffer(fixtureClientBuffer),
 	}, fr.opts...)
 	s := &feedSession{
-		hub:     sse.MustNew(hubOpts...),
+		hub:     newHub(hubOpts),
 		hubOpts: hubOpts,
 		conns:   make(map[int]*feedConn),
 		reads:   make(map[string]int),
@@ -334,7 +334,7 @@ func (s *feedSession) serveEvents(w http.ResponseWriter, r *http.Request) {
 		delete(s.conns, id)
 		s.mu.Unlock()
 	}()
-	hub.Serve(w, r.WithContext(ctx), sse.WithOnConnect(func(sw *sse.Writer, _ sse.Hello) error { return s.writeListening(sw) }))
+	hub.Serve(w, r.WithContext(ctx), sse.All(), sse.WithOnConnect(func(sw *sse.Writer, _ sse.Hello) error { return s.writeListening(sw) }))
 }
 
 // writeListening is the connect hook: the session's floors are copied under
@@ -608,7 +608,7 @@ func (s *feedSession) publishCommitsLocked(src *feedSource, rows []commitRow, ki
 		}
 		data, err := feedwire.EncodeChanged(c)
 		if err == nil {
-			_, err = s.hub.Publish(sse.Event{Name: "changed", Data: data})
+			err = s.hub.Publish(sse.Event{Name: "changed", Data: data})
 		}
 		if err != nil {
 			return err
@@ -682,7 +682,7 @@ func (s *feedSession) publishSource(w http.ResponseWriter, r *http.Request, name
 	}
 	data, err := feedwire.EncodeListening(feedwire.Listening{Sources: []feedwire.ListeningSource{src.listening()}})
 	if err == nil {
-		_, err = s.hub.Publish(sse.Event{Name: "listening", Data: data})
+		err = s.hub.Publish(sse.Event{Name: "listening", Data: data})
 	}
 	if err != nil {
 		httpserver.WriteError(w, r, http.StatusUnprocessableEntity, "publish_refused", err.Error())
@@ -745,7 +745,7 @@ func (s *feedSession) handleDrop(w http.ResponseWriter, r *http.Request) {
 	}
 	if !req.Resume {
 		for range feedFiller {
-			if _, err := hub.Publish(sse.Event{Name: "filler", Data: []byte("{}")}); err != nil {
+			if err := hub.Publish(sse.Event{Name: "filler", Data: []byte("{}")}); err != nil {
 				httpserver.WriteError(w, r, http.StatusUnprocessableEntity, "publish_refused", err.Error())
 				return
 			}
@@ -780,7 +780,7 @@ func endConns(ctx context.Context, conns []*feedConn) error {
 // its revision and rows, as a process restart does: each stream ends with
 // sse:reset and reconnects to an epoch_changed hello.
 func (s *feedSession) handleRestart(w http.ResponseWriter, r *http.Request) {
-	next := sse.MustNew(s.hubOpts...)
+	next := newHub(s.hubOpts)
 	s.mu.Lock()
 	old := s.hub
 	s.hub = next
@@ -835,7 +835,7 @@ func (s *feedSession) handleBadFrame(w http.ResponseWriter, r *http.Request) {
 	if req.Kind == "other-epoch" {
 		data, _ = feedwire.EncodeChanged(feedwire.Changed{Source: src.name, Epoch: randomHex(16), Rev: rev, Kinds: kinds})
 	}
-	if _, err := s.hub.Publish(sse.Event{Name: "changed", Data: data}); err != nil {
+	if err := s.hub.Publish(sse.Event{Name: "changed", Data: data}); err != nil {
 		httpserver.WriteError(w, r, http.StatusUnprocessableEntity, "publish_refused", err.Error())
 		return
 	}

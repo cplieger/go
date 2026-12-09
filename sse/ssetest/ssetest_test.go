@@ -52,6 +52,7 @@ func mustHub(t *testing.T, opts ...sse.Option) *sse.Hub {
 	if err != nil {
 		t.Fatalf("Setup: sse.New: %v", err)
 	}
+	h.Position(sse.All())
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -81,14 +82,14 @@ func get(t *testing.T, url string, header http.Header) *http.Response {
 
 func TestReadFrames_parsesEncoderOutput(t *testing.T) {
 	h := mustHub(t, sse.WithReplay(8), sse.WithReplayTTL(10*time.Minute))
-	if _, err := h.Publish(sse.Event{Data: []byte("line one\r\nline two\nline three")}); err != nil {
+	if err := h.Publish(sse.Event{Data: []byte("line one\r\nline two\nline three")}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.Publish(sse.Event{Name: "named", Data: []byte(`{"n":2}`)}); err != nil {
+	if err := h.Publish(sse.Event{Name: "named", Data: []byte(`{"n":2}`)}); err != nil {
 		t.Fatal(err)
 	}
-	epoch := h.Position().Epoch
-	url := Serve(t, h)
+	epoch := h.Position(sse.All()).Epoch
+	url := Serve(t, h, sse.All())
 	resp := get(t, url, http.Header{"Last-Event-ID": {epoch + ":0"}})
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -194,10 +195,10 @@ func TestRecorder_holdsALiveStream(t *testing.T) {
 		served := make(chan struct{})
 		go func() {
 			defer close(served)
-			h.Serve(rec, httptest.NewRequestWithContext(ctx, http.MethodGet, "/events", http.NoBody))
+			h.Serve(rec, httptest.NewRequestWithContext(ctx, http.MethodGet, "/events", http.NoBody), sse.All())
 		}()
 		synctest.Wait()
-		if _, err := h.Publish(sse.Event{Name: "note", Data: []byte("one")}); err != nil {
+		if err := h.Publish(sse.Event{Name: "note", Data: []byte("one")}); err != nil {
 			t.Fatal(err)
 		}
 		synctest.Wait()
