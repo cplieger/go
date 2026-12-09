@@ -132,7 +132,8 @@ func (*Recorder) SetWriteDeadline(time.Time) error { return nil }
 // SetReadDeadline accepts the deadline and enforces nothing.
 func (*Recorder) SetReadDeadline(time.Time) error { return nil }
 
-// Frames parses everything written so far.
+// Frames parses every block written and closed so far; a block not yet closed is left out, not
+// reported as io.ErrUnexpectedEOF, since the stream may still be writing it.
 func (r *Recorder) Frames() ([]Frame, error) {
 	frames, err := ReadFrames(bytes.NewReader(r.Body.Bytes()), 0)
 	if errors.Is(err, io.ErrUnexpectedEOF) {

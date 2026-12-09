@@ -287,7 +287,7 @@ func blockData(blocks []string) []string {
 
 func isHello(block string) bool { return strings.Contains(block, "event: "+helloEvent) }
 
-// S1: frames queued behind a write blocked in the drain when the context is
+// Frames queued behind a write blocked in the drain when the context is
 // cancelled are never admitted.
 func TestRecheck_queuedFramesBehindABlockedDrainWriteAreDropped(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -339,7 +339,7 @@ func dueAtCancel(t *testing.T, opts []Option, grant Scope, hdr http.Header, serv
 	}
 }
 
-// S2: a keepalive due on an idle stream at the cancel is not written.
+// A keepalive due on an idle stream at the cancel is not written.
 func TestRecheck_keepaliveDueAtTheCancelIsNotWritten(t *testing.T) {
 	const keepalive = 10 * time.Second
 	dueAtCancel(t, []Option{WithKeepalive(keepalive)}, All(), nil, nil,
@@ -351,7 +351,7 @@ func TestRecheck_keepaliveDueAtTheCancelIsNotWritten(t *testing.T) {
 		})
 }
 
-// S3: a position mark due at the cancel is not written.
+// A position mark due at the cancel is not written.
 func TestRecheck_markDueAtTheCancelIsNotWritten(t *testing.T) {
 	dueAtCancel(t, []Option{WithKeepalive(time.Hour)}, Topics("a", "b"), http.Header{scopeHeader: {`["a"]`}},
 		[]ServeOption{WithRequestScope("p")},
@@ -368,7 +368,7 @@ func TestRecheck_markDueAtTheCancelIsNotWritten(t *testing.T) {
 		})
 }
 
-// S4: Shutdown signalled at the cancel writes no sse:reset.
+// Shutdown signalled at the cancel writes no sse:reset.
 func TestRecheck_shutdownAtTheCancelWritesNoReset(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		rc := newRecheck(t)
@@ -394,7 +394,7 @@ func TestRecheck_shutdownAtTheCancelWritesNoReset(t *testing.T) {
 	})
 }
 
-// S5: a connect hook's Event after the cancel writes nothing, and the
+// A connect hook's Event after the cancel writes nothing, and the
 // departure is closed whatever the hook returns.
 func TestRecheck_hookEventAfterTheCancel(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -419,7 +419,7 @@ func TestRecheck_hookEventAfterTheCancel(t *testing.T) {
 	})
 }
 
-// S6: Serve on a context already done writes nothing and subscribes nothing.
+// Serve on a context already done writes nothing and subscribes nothing.
 func TestRecheck_serveOnADoneContext(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		rc := newRecheck(t)
@@ -444,7 +444,7 @@ func TestRecheck_serveOnADoneContext(t *testing.T) {
 	})
 }
 
-// S12: a replay is admitted frame by frame.
+// A replay is admitted frame by frame.
 func TestRecheck_replayIsAdmittedFrameByFrame(t *testing.T) {
 	run := func(t *testing.T, block string, slow bool) *recheck {
 		rc := newRecheck(t, WithReplay(8), WithReplayTTL(replayTTL), WithClientBuffer(1))
@@ -498,7 +498,7 @@ func TestRecheck_replayIsAdmittedFrameByFrame(t *testing.T) {
 	})
 }
 
-// S13: a frame queued while a keepalive's Write is blocked, then cancelled,
+// A frame queued while a keepalive's Write is blocked, then cancelled,
 // is never admitted.
 func TestRecheck_frameQueuedBehindABlockedKeepalive(t *testing.T) {
 	const keepalive = 10 * time.Second
@@ -524,7 +524,7 @@ func TestRecheck_frameQueuedBehindABlockedKeepalive(t *testing.T) {
 	}
 }
 
-// S14: a cancel right after a frame's admission lets that frame finish and
+// A cancel right after a frame's admission lets that frame finish and
 // admits nothing behind it.
 func TestRecheck_cancelAfterAdmission(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -555,7 +555,7 @@ func TestRecheck_cancelAfterAdmission(t *testing.T) {
 	})
 }
 
-// S15: a flush blocked at the cancel ends the stream within the write
+// A flush blocked at the cancel ends the stream within the write
 // timeout, and nothing behind it is admitted; the admitted frame's failed
 // flush makes the departure dead.
 func TestRecheck_blockedFlushEndsWithinTheWriteTimeout(t *testing.T) {

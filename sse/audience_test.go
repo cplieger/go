@@ -90,7 +90,7 @@ func publishOn(t *testing.T, h *Hub, topic, data string) {
 
 func lastEventID(id string) http.Header { return http.Header{"Last-Event-ID": {id}} }
 
-// A1 (CF-5): frames on another grant's topic and that grant's connections
+// Frames on another grant's topic and that grant's connections
 // move nothing a connection under grant ta observes.
 func TestAudience_otherGrantsMoveNothingAObserves(t *testing.T) {
 	quiet := runOtherGrantScript(t, 0)
@@ -167,7 +167,7 @@ func runOtherGrantScript(t *testing.T, noise int) (obs []string) {
 	return obs
 }
 
-// A2: a connection whose live scope is its whole grant writes no mark, and
+// A connection whose live scope is its whole grant writes no mark, and
 // its cursor stays inside its own ring however much another grant publishes.
 func TestAudience_wholeGrantWritesNoMarks(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -202,7 +202,7 @@ func TestAudience_wholeGrantWritesNoMarks(t *testing.T) {
 	})
 }
 
-// A3: a narrowed connection's marks carry its audience's head, which steps on
+// A narrowed connection's marks carry its audience's head, which steps on
 // every topic of the grant and broadcasts and never on another topic; the
 // scope POST answers the same head.
 func TestAudience_marksCarryTheAudienceHead(t *testing.T) {
@@ -239,7 +239,7 @@ func TestAudience_marksCarryTheAudienceHead(t *testing.T) {
 	})
 }
 
-// A4 (CF-3's reconnect): a cursor from one grant presented under a narrower
+// A cursor from one grant presented under a narrower
 // one replays nothing.
 func TestAudience_cursorFromAnotherGrantStartsFresh(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -275,7 +275,7 @@ func subscribeUnder(t *testing.T, h *Hub, grant Scope, cur Cursor, present bool)
 	return sub
 }
 
-// A5: audience identity.
+// Audience identity.
 func TestAudience_identity(t *testing.T) {
 	h := bareHub(t, WithReplay(64), WithReplayTTL(replayTTL))
 	ab := h.Position(Topics("a", "b")).Epoch
@@ -336,7 +336,7 @@ func TestScopeKey_isInjective(t *testing.T) {
 	}
 }
 
-// A6: a broadcast steps each audience's own head once and sits once in each
+// A broadcast steps each audience's own head once and sits once in each
 // ring.
 func TestAudience_broadcastStepsEveryAudienceOnce(t *testing.T) {
 	h := bareHub(t, WithReplay(64), WithReplayTTL(replayTTL))
@@ -357,7 +357,7 @@ func TestAudience_broadcastStepsEveryAudienceOnce(t *testing.T) {
 	}
 }
 
-// A7: a frame no audience grants reaches no ring.
+// A frame no audience grants reaches no ring.
 func TestAudience_ungrantedTopicMovesNothing(t *testing.T) {
 	h := bareHub(t, WithReplay(64), WithReplayTTL(replayTTL))
 	h.Position(Topics("x"))
@@ -372,7 +372,7 @@ func TestAudience_ungrantedTopicMovesNothing(t *testing.T) {
 	}
 }
 
-// A8: Position creates the audience a later connection joins.
+// Position creates the audience a later connection joins.
 func TestAudience_positionCreatesTheAudience(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := bareHub(t)
@@ -398,7 +398,7 @@ func mustDigestHandlerFor(t testing.TB, h *Hub, grant func(*http.Request) Scope,
 	return handler
 }
 
-// A9: a digest is judged and positioned at the caller's audience.
+// A digest is judged and positioned at the caller's audience.
 func TestAudience_digestAtTheCallersAudience(t *testing.T) {
 	h := bareHub(t, WithReplay(64), WithReplayTTL(replayTTL))
 	other := h.Position(All()).Epoch
@@ -416,7 +416,7 @@ func TestAudience_digestAtTheCallersAudience(t *testing.T) {
 	}
 }
 
-// A10: the frame limit is fixed at MaxOffset's id width, so acceptance and
+// The frame limit is fixed at MaxOffset's id width, so acceptance and
 // what A reads do not depend on another audience's offsets.
 func TestAudience_frameLimitIsFixed(t *testing.T) {
 	h := bareHub(t, WithReplay(64), WithReplayTTL(replayTTL))
@@ -473,7 +473,7 @@ func TestAudience_ringChargesItsOwnIDWidth(t *testing.T) {
 	}
 }
 
-// A11 (retirement), with a keepalive of one second and replay lifetime T.
+// Idle audiences retire, with a keepalive of one second and replay lifetime T.
 func TestAudience_idleAudiencesRetire(t *testing.T) {
 	const keepalive = time.Second
 	ttl := replayTTLFloor(keepalive)
@@ -622,7 +622,7 @@ func TestAudience_sweepArmedOnlyWhileAnAudienceIsIdle(t *testing.T) {
 	})
 }
 
-// A14: WithMaxClients caps each audience, so B holding or freeing its slot
+// WithMaxClients caps each audience, so B holding or freeing its slot
 // changes nothing about A's connects.
 func TestAudience_clientBudgetIsPerAudience(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -668,7 +668,7 @@ func TestAudience_clientBudgetIsPerAudience(t *testing.T) {
 	})
 }
 
-// A12: Shutdown resets every audience's clients.
+// Shutdown resets every audience's clients.
 func TestAudience_shutdownResetsEveryAudience(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := bareHub(t)
@@ -688,7 +688,7 @@ func TestAudience_shutdownResetsEveryAudience(t *testing.T) {
 	})
 }
 
-// A13: Snapshot reads one audience's ring with its offsets.
+// Snapshot reads one audience's ring with its offsets.
 func TestAudience_snapshotIsTheGrantsRing(t *testing.T) {
 	h := bareHub(t, WithReplay(64), WithReplayTTL(replayTTL))
 	h.Position(Topics("a"))
@@ -709,7 +709,7 @@ func TestAudience_snapshotIsTheGrantsRing(t *testing.T) {
 	}
 }
 
-// C1 and C2 (CF-4): the zero Scope and Topics() hear broadcasts only, and
+// The zero Scope and Topics() hear broadcasts only, and
 // WithRequestScope under them cannot widen that.
 func TestGrant_zeroScopeIsBroadcastsOnly(t *testing.T) {
 	for name, tc := range map[string]struct {
@@ -736,7 +736,7 @@ func TestGrant_zeroScopeIsBroadcastsOnly(t *testing.T) {
 	}
 }
 
-// S7 to S10: the client's scope is intersected with the grant.
+// The client's scope is intersected with the grant.
 func TestRequestScope_intersectsTheGrant(t *testing.T) {
 	publishAll := func(t *testing.T, h *Hub) {
 		for _, topic := range []string{"a", "b", "c", ""} {
@@ -757,7 +757,7 @@ func TestRequestScope_intersectsTheGrant(t *testing.T) {
 			data = append(data, f.data)
 		}
 	}
-	t.Run("S7 a header wider than the grant", func(t *testing.T) {
+	t.Run("a header wider than the grant", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			h := bareHub(t)
 			s := connectTo(t, startServer(t, h, Topics("a"), WithRequestScope("p")), http.Header{scopeHeader: {`["a","b"]`}})
@@ -768,7 +768,7 @@ func TestRequestScope_intersectsTheGrant(t *testing.T) {
 			}
 		})
 	})
-	t.Run("S8 no header is the whole grant", func(t *testing.T) {
+	t.Run("no header is the whole grant", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			h := bareHub(t)
 			s := connectTo(t, startServer(t, h, Topics("a"), WithRequestScope("p")), nil)
@@ -785,7 +785,7 @@ func TestRequestScope_intersectsTheGrant(t *testing.T) {
 			}
 		})
 	})
-	t.Run("S9 a scope POST outside the grant", func(t *testing.T) {
+	t.Run("a scope POST outside the grant", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			h := bareHub(t)
 			handler, err := h.ScopeHandler(func(*http.Request, any) error { return nil })
@@ -804,7 +804,7 @@ func TestRequestScope_intersectsTheGrant(t *testing.T) {
 			}
 		})
 	})
-	t.Run("S10 a resume replays the intersection", func(t *testing.T) {
+	t.Run("a resume replays the intersection", func(t *testing.T) {
 		for name, header := range map[string]string{"inside": `["a"]`, "wider": `["a","c"]`} {
 			t.Run(name, func(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {
