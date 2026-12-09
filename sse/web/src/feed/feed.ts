@@ -224,11 +224,11 @@ export function createFeed<R extends Record<string, unknown>>(o: FeedOptions<R>)
       : () => {
           attachment?.reconnect();
         };
-  const reconnectFresh =
+  const resetStream =
     o.stream === undefined
-      ? o.reconnect
-      : () => {
-          attachment?.reconnect({ resetCursor: true });
+      ? o.reset
+      : (change: string) => {
+          attachment?.reset(change);
         };
 
   // The wait after the nth consecutive failure: the stream runtime's reconnect delay for attempt n.
@@ -300,7 +300,9 @@ export function createFeed<R extends Record<string, unknown>>(o: FeedOptions<R>)
 
   function stale(sub: Sub): void {
     endWait(sub);
-    sub.src.inFlight?.subs.delete(sub);
+    leaveFlight(sub);
+    // A replaced read left running could still commit rows the new one does not vouch for.
+    sub.read?.controller.abort();
     sub.watermark = null;
     sub.marked = false;
     const r: Read = { controller: new AbortController(), missing: false, at: null, dirty: false };
@@ -438,6 +440,15 @@ export function createFeed<R extends Record<string, unknown>>(o: FeedOptions<R>)
         src.timer = null;
       }
       flush(src);
+    }
+  }
+
+  // A flight that serves no subscription would hold back the source's next catch-up.
+  function leaveFlight(sub: Sub): void {
+    const flight = sub.src.inFlight;
+    if (flight?.subs.delete(sub) === true && flight.subs.size === 0) {
+      flight.controller.abort();
+      endFlight(sub.src, flight);
     }
   }
 
@@ -628,6 +639,12 @@ export function createFeed<R extends Record<string, unknown>>(o: FeedOptions<R>)
         continue;
       }
       const floors = [...ls.floors].filter(([k]) => kindSource.get(k) === src);
+      // A connection's view may have narrowed under the same source name: what was read or is
+      // being read under the old epoch may hold rows the new view withholds.
+      const moved = l.wire !== null && src.epoch !== null && src.epoch !== ls.epoch;
+      if (moved) {
+        lose(src);
+      }
       if (src.retryWait !== null) {
         clearTimeout(src.retryWait);
         src.retryWait = null;
@@ -643,7 +660,10 @@ export function createFeed<R extends Record<string, unknown>>(o: FeedOptions<R>)
       for (const sub of src.subs) {
         sub.otherEpochStaled = false;
         const wm = sub.watermark;
-        if (sub.wait !== null) {
+        if (moved) {
+          sub.otherEpochStaled = true;
+          stale(sub);
+        } else if (sub.wait !== null) {
           stale(sub);
         } else if (sub.read === null && wm !== null && wm.epoch !== src.epoch) {
           sub.otherEpochStaled = true;
@@ -729,11 +749,7 @@ export function createFeed<R extends Record<string, unknown>>(o: FeedOptions<R>)
     sub.read = null;
     endWait(sub);
     sub.src.subs.delete(sub);
-    const flight = sub.src.inFlight;
-    if (flight !== null && [...flight.subs].every((s) => s.stopped)) {
-      flight.controller.abort();
-      endFlight(sub.src, flight);
-    }
+    leaveFlight(sub);
   }
 
   function take(frame: Frame): boolean {
@@ -812,21 +828,24 @@ export function createFeed<R extends Record<string, unknown>>(o: FeedOptions<R>)
         set.delete(entry);
       };
     },
-    reset() {
+    reset(change) {
       for (const src of sources.values()) {
         lose(src);
         src.retries = 0;
       }
+      // A sink's clear() may already have started a read, which is this account's.
       for (const src of sources.values()) {
         for (const sub of [...src.subs]) {
-          if (!sub.stopped) {
-            sub.failures = 0;
-            sub.otherEpochStaled = false;
+          sub.failures = 0;
+          sub.otherEpochStaled = false;
+          if (!sub.stopped && sub.read === null) {
             stale(sub);
           }
         }
       }
-      callApp(reconnectFresh);
+      callApp(() => {
+        resetStream(change);
+      });
     },
     onDelivered(listener) {
       const entry = (frame: Frame): void => {

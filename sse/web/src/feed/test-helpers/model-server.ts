@@ -59,6 +59,8 @@ interface Pending {
   readonly source: string;
   /** The sink whose read asked for this page. */
   readonly sink: ModelSink | null;
+  /** The read's signal: an aborted read is no longer in flight. */
+  readonly signal?: AbortSignal;
   /** Answers it; `answer` is the catch-up answer the sinks' writes come from. */
   deliver(): ChangesAnswer<ModelRows> | null;
   fail(refused: boolean): void;
@@ -128,6 +130,7 @@ export class ModelWorld {
   readonly sinks: ModelSink[] = [];
   readonly feed: Feed<ModelRows>;
   readonly reconnect = vi.fn<() => void>();
+  readonly reset = vi.fn<(change: string) => void>();
   /** Catch-ups and re-reads the feed has asked for. */
   requests = 0;
   private readonly sources = new Map<string, ModelSource>();
@@ -166,6 +169,7 @@ export class ModelWorld {
       logged: LOGGED_SOURCES,
       catchUp: (q, signal) => this.catchUp(q, signal),
       reconnect: this.reconnect,
+      reset: this.reset,
       random: () => 0.5,
     });
   }
@@ -341,7 +345,9 @@ export class ModelWorld {
    */
   read(sink: ModelSink, seed: (headers: Headers) => void, signal: AbortSignal): Promise<void> {
     this.requests++;
-    if (this.pending.some((p) => p.what === "page" && p.sink === sink)) {
+    if (
+      this.pending.some((p) => p.what === "page" && p.sink === sink && p.signal?.aborted !== true)
+    ) {
       this.violations.push(`${sink.kind}: a second read while one is in flight`);
     }
     sink.heard = false;
@@ -353,6 +359,7 @@ export class ModelWorld {
         what: "page",
         source: KINDS[sink.kind],
         sink,
+        signal,
         deliver: () => {
           if (signal.aborted) {
             reject(new Error("read aborted"));
@@ -390,7 +397,11 @@ export class ModelWorld {
     signal: AbortSignal,
   ): Promise<CatchUpResult> {
     this.requests++;
-    if (this.pending.some((p) => p.what === "catchup" && p.source === q.source)) {
+    if (
+      this.pending.some(
+        (p) => p.what === "catchup" && p.source === q.source && p.signal?.aborted !== true,
+      )
+    ) {
       this.violations.push(`${q.source}: a second catch-up while one is in flight`);
     }
     if (this.issued.get(`${q.source}/${q.epoch}`)?.has(q.since) !== true) {
@@ -408,9 +419,12 @@ export class ModelWorld {
       what: "catchup",
       source: q.source,
       sink: null,
+      signal,
       deliver: () => {
+        // A fetch the feed aborted rejects, as the read path's does.
         if (signal.aborted) {
-          this.violations.push(`${q.source}: an aborted catch-up was answered`);
+          resolve({ ok: false, failure: "retry" });
+          return null;
         }
         resolve({ ok: true, answer });
         return answer;

@@ -5,6 +5,7 @@ import {
   advance,
   changed,
   harness,
+  lastRead,
   listening,
   position,
   settle,
@@ -205,5 +206,24 @@ describe("one end condition", () => {
       expect(s.log).toEqual(["read", "read"]);
       expect(h.calls).toHaveLength(0);
     }
+  });
+});
+
+describe("a reread leaving a catch-up", () => {
+  it("a catch-up whose only subscription rereads is aborted, so the next change sends its own", async () => {
+    const h = harness();
+    h.feed.onFrame(store({ runs: 1 }));
+    const s = sink();
+    const sub = await watchAt(h.feed, "runs", s, position(["store", E1, 1]));
+    h.feed.onFrame(changed("store", E1, 2, ["runs"]));
+    await advance(COALESCE);
+    sub.reread();
+    await lastRead(s).answer(position(["store", E1, 2]));
+    h.feed.onFrame(changed("store", E1, 3, ["runs"]));
+    await advance(COALESCE);
+    expect({ aborted: h.calls[0]?.signal.aborted, sent: h.calls.map((c) => c.q.since) }).toEqual({
+      aborted: true,
+      sent: [1, 2],
+    });
   });
 });

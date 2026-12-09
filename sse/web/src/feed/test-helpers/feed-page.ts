@@ -168,6 +168,9 @@ export function feedPage(opts: FeedPageOptions): FeedPage {
         attachment?.reconnect();
       }
     },
+    reset(change) {
+      attachment?.reset(change);
+    },
     ...(opts.coalesceMs === undefined ? {} : { coalesceMs: opts.coalesceMs }),
     ...(opts.random === undefined ? {} : { random: opts.random }),
     ...(opts.timing === undefined ? {} : { timing: opts.timing }),

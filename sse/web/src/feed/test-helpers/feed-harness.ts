@@ -242,6 +242,7 @@ export interface Harness {
   readonly feed: Feed<Rows>;
   readonly calls: CatchUpCall[];
   readonly reconnect: ReturnType<typeof vi.fn<() => void>>;
+  readonly reset: ReturnType<typeof vi.fn<(change: string) => void>>;
   readonly wires: string[];
 }
 
@@ -249,6 +250,7 @@ export function harness(over: Partial<Omit<FeedOptions<Rows>, "stream">> = {}): 
   const calls: CatchUpCall[] = [];
   const wires: string[] = [];
   const reconnect = vi.fn<() => void>();
+  const reset = vi.fn<(change: string) => void>();
   const catchUp: CatchUp<Rows> = (q, signal) => {
     const result = deferred<CatchUpResult>();
     calls.push({
@@ -282,8 +284,9 @@ export function harness(over: Partial<Omit<FeedOptions<Rows>, "stream">> = {}): 
     logged: LOGGED_SOURCES,
     catchUp,
     reconnect,
+    reset,
     onWire: (w) => wires.push(w),
     ...over,
   });
-  return { feed, calls, reconnect, wires };
+  return { feed, calls, reconnect, reset, wires };
 }

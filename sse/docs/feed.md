@@ -84,7 +84,7 @@ A sink's `read` reads the kind in full and passes its `signal` to its requests. 
 | A server writing another feed format | none | no feed frame applies until a `listening` frame of the tab's own format, which checks every subscription |
 | Churn on a source with no log | each `changed` frame | one full read per `coalesceMs` window, and one more only when its position is below the floor, or it has none and heard a frame while in flight |
 | A full read in flight, or one that failed | the frames that arrive during the read | the re-reading state above |
-| An account change, each tab calling `reset()` | the new connection's `listening` frame | every read and catch-up aborts and applies nothing, each sink `clear()`s, each subscription reads in full, and the stream reconnects without its cursor; tabs resetting together share one reconnect of the worker's stream |
+| An account change, each tab calling `reset(change)` | the new connection's `listening` frame | every read and catch-up aborts and applies nothing, each sink `clear()`s, each subscription reads in full, and the stream reconnects without its cursor; tabs resetting for one change share one connection of the worker's stream, and a newer change supersedes it |
 | A frame the tab could not read | none until the reconnect | lost track: one `reconnect()`, then the new `listening` frame checks every subscription |
 | A catch-up answered `maintenance` while the server replaces a file | the reopen's `listening` frame | the catch-up is sent again on the curve; the reopen's frame ends the wait and reads each subscription of the source again once |
 

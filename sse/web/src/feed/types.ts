@@ -79,11 +79,13 @@ export interface FeedStream {
 export type FeedOptions<R extends Record<string, unknown>> = FeedOptionsBase<R> &
   (
     | {
-        /** Reconnects the stream; called once per lost-track episode and once per `reset()`. */
+        /** Reconnects the stream, keeping its cursor; called once per lost-track episode. */
         readonly reconnect: () => void;
+        /** Called by `reset(change)` with its `change`: the app's `TabAttachment.reset(change)`. */
+        readonly reset: (change: string) => void;
         readonly stream?: never;
       }
-    | { readonly stream: FeedStream; readonly reconnect?: never }
+    | { readonly stream: FeedStream; readonly reconnect?: never; readonly reset?: never }
   );
 
 interface FeedOptionsBase<R extends Record<string, unknown>> {
@@ -139,11 +141,12 @@ export interface Feed<R extends Record<string, unknown>> {
   /**
    * For an account change: aborts every read and catch-up, forgets each source's epoch and floors
    * and each subscription's position, calls each sink's `clear()`, starts each subscription's full
-   * read, then reconnects the stream (`stream`'s without its cursor, else the app's `reconnect`).
+   * read, then resets the stream (`stream`'s attachment's `reset(change)`, else the app's `reset`).
    * A seed or answer of a read or catch-up from before the call is ignored. Each tab calls it from
-   * its own transport's account-change announcement: the feed passes it to no other tab.
+   * its own transport's account-change announcement with the generation that announcement carries,
+   * the same in every tab; `change` is compared only for equality and passed to no other tab.
    */
-  reset(): void;
+  reset(change: string): void;
   /** This tab's attachment to the stream `stream` named; null when the app attaches it itself. */
   readonly attachment: TabAttachment | null;
 }

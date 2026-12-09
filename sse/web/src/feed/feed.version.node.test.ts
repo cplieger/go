@@ -10,6 +10,7 @@ const base: FeedOptions<Record<string, unknown>> = {
   logged: gen.LOGGED_SOURCES,
   catchUp: () => new Promise(() => undefined),
   reconnect: () => undefined,
+  reset: () => undefined,
 };
 
 describe("createFeed", () => {

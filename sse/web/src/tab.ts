@@ -91,11 +91,16 @@ export interface TabAttachment {
   mode(): "worker" | "fallback";
   /** Reports a stamp this tab applied, into the host's version map or the fallback's. */
   observe(subject: Subject, version: string, epoch: string): void;
-  /**
-   * Reconnects the stream this tab is attached to; `resetCursor` drops the cursor first. In worker
-   * mode a `resetCursor` call joins the one any tab made until that call's connection opens.
-   */
+  /** Reconnects the stream this tab is attached to; `resetCursor` drops the cursor first. */
   reconnect(opts?: { readonly resetCursor?: boolean }): void;
+  /**
+   * For account change `change`, an opaque string every tab's announcement of it carries, compared
+   * only for equality: drops the cursor and opens a new connection, starting a stopped stream. In
+   * worker mode it joins a reset of the same change whose connection has not opened, supersedes one
+   * of another change, and the tab delivers no frame until the host confirms it. Ignored after
+   * `detach()`.
+   */
+  reset(change: string): void;
   /** Presents `tag` as SSE-Client from the next connect, reconnecting once; "" is ignored. */
   setTag(tag: string): void;
   /**
@@ -169,6 +174,8 @@ export function attachToWorker(opts: AttachOptions): TabAttachment {
   let capability: "unknown" | "yes" | "no" = "unknown";
   let sentSeq = 0;
   let lastFrameCursor: Cursor | null = null;
+  /** The change of a reset the host has not confirmed: frames posted before it are dropped. */
+  let fence: string | null = null;
 
   const now = (): number => Date.now();
 
@@ -226,6 +233,13 @@ export function attachToWorker(opts: AttachOptions): TabAttachment {
       scope,
       ...(carried === null ? {} : { scopeSeq: carried.seq }),
     };
+  }
+
+  // A reset posted to a link that went away is posted again to the next host this tab attaches to.
+  function postFence(): void {
+    if (fence !== null) {
+      post({ type: "reset", change: fence });
+    }
   }
 
   /** Records a call under a fresh seq; the newest pending call carries the tab's current scope. */
@@ -334,6 +348,7 @@ export function attachToWorker(opts: AttachOptions): TabAttachment {
     };
     next.port.start();
     post(attachMessage(hadWorker));
+    postFence();
     emit({ kind: "worker_spawned" });
     lastPortMessageAt = now();
     if (visibility.isVisible()) {
@@ -402,6 +417,9 @@ export function attachToWorker(opts: AttachOptions): TabAttachment {
       case "stale":
         return;
       case "frame":
+        if (fence !== null) {
+          return;
+        }
         if (message.frame.id !== null) {
           lastFrameCursor = message.frame.id;
         }
@@ -432,6 +450,11 @@ export function attachToWorker(opts: AttachOptions): TabAttachment {
         return;
       case "scope_failed":
         settleScopes(message.seq, message.cause);
+        return;
+      case "reset_done":
+        if (message.change === fence) {
+          fence = null;
+        }
         return;
     }
   }
@@ -468,6 +491,8 @@ export function attachToWorker(opts: AttachOptions): TabAttachment {
     post({ type: "detach", cause: "fallback" });
     abandon();
     mode = "fallback";
+    // The fallback's first request carries the current credential and no cursor.
+    fence = null;
     triedThisVisible = true;
     startFallback();
     emit({ kind: "worker_unavailable", cause });
@@ -518,6 +543,7 @@ export function attachToWorker(opts: AttachOptions): TabAttachment {
       };
       post({ type: "heartbeat_ack", seq: data.seq });
       post(attachMessage(true));
+      postFence();
       lastPortMessageAt = now();
       if (visibility.isVisible()) {
         armWatchdog();
@@ -617,6 +643,25 @@ export function attachToWorker(opts: AttachOptions): TabAttachment {
         return;
       }
       post({ type: "reconnect", resetCursor });
+    },
+    reset(change) {
+      if (detached) {
+        return;
+      }
+      if (mode === "fallback") {
+        if (fallback === null) {
+          return;
+        }
+        fallback.stream.resetCursor();
+        if (fallback.stream.state().kind === "stopped") {
+          fallback.stream.start();
+        } else {
+          fallback.stream.reconnect();
+        }
+        return;
+      }
+      fence = change;
+      postFence();
     },
     setTag(next) {
       if (next === "") {

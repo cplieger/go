@@ -59,6 +59,8 @@ export type TabToWorker =
       readonly epoch: string;
     }
   | { readonly type: "reconnect"; readonly resetCursor: boolean }
+  /** `TabAttachment.reset`: answered with `reset_done` carrying the same `change`. */
+  | { readonly type: "reset"; readonly change: string }
   | { readonly type: "set_tag"; readonly tag: string }
   | { readonly type: "revalidate_done"; readonly runId: number }
   | {
@@ -100,7 +102,9 @@ export type WorkerToTab =
       readonly epoch: string;
       readonly offset: string;
     }
-  | { readonly type: "scope_failed"; readonly seq: number; readonly cause: ScopeFailure };
+  | { readonly type: "scope_failed"; readonly seq: number; readonly cause: ScopeFailure }
+  /** Every frame after it comes from a connection the tab's `reset` of `change` started or joined. */
+  | { readonly type: "reset_done"; readonly change: string };
 
 const TAB_TYPES: ReadonlySet<string> = new Set<TabToWorker["type"]>([
   "attach",
@@ -111,6 +115,7 @@ const TAB_TYPES: ReadonlySet<string> = new Set<TabToWorker["type"]>([
   "heartbeat_ack",
   "observed",
   "reconnect",
+  "reset",
   "set_tag",
   "revalidate_done",
   "revalidate_failed",
@@ -128,6 +133,7 @@ const WORKER_TYPES: ReadonlySet<string> = new Set<WorkerToTab["type"]>([
   "state",
   "scope_set",
   "scope_failed",
+  "reset_done",
 ]);
 
 function typeOf(value: unknown): string | null {

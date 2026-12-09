@@ -76,10 +76,10 @@ export type HostStream = Omit<Stream, "setScope">;
 
 /**
  * The profile's stream owner: one stream, one cursor and one version map behind however many tabs.
- * The stream starts when the first tab attaches, and it is stopped by `close()`, by a `logout` detach
- * or by a 401 (createStream's `auth_lost`, which every tab receives), not by the last port going
- * away, since the browser keeps a SharedWorker alive for its owner documents and a tab that
- * navigates is expected back.
+ * The stream starts when the first tab attaches or a tab resets it, and it is stopped by `close()`,
+ * by a `logout` detach or by a 401 (createStream's `auth_lost`, which every tab receives), not by
+ * the last port going away, since the browser keeps a SharedWorker alive for its owner documents
+ * and a tab that navigates is expected back.
  */
 export interface WorkerHost {
   /** Called from the SharedWorker's onconnect with each new port. */
@@ -153,8 +153,8 @@ export function createWorkerHost(opts: WorkerHostOptions): WorkerHost {
   let union: readonly string[] | null = null;
   let helloGeneration = -1;
   let retained: Frame | null = null;
-  /** A cursor-dropping reconnect's connection has not opened yet. */
-  let freshPending = false;
+  /** The account change whose reset's connection has not opened yet. */
+  let pendingChange: string | null = null;
 
   const now = (): number => Date.now();
 
@@ -288,7 +288,7 @@ export function createWorkerHost(opts: WorkerHostOptions): WorkerHost {
     onLifecycle(event) {
       if (event.kind === "state") {
         if (event.to === "open" || event.to === "stopped") {
-          freshPending = false;
+          pendingChange = null;
         }
         if (event.from === "open") {
           retained = null;
@@ -626,16 +626,13 @@ export function createWorkerHost(opts: WorkerHostOptions): WorkerHost {
         opts.versions.observe(message.subject, message.version, message.epoch);
         return;
       case "reconnect":
-        // Every tab's feed resets on one account change, so their cursor-dropping reconnects join
-        // the first until its connection opens; one after that opens another.
         if (message.resetCursor) {
-          if (freshPending) {
-            return;
-          }
-          freshPending = true;
           stream.resetCursor();
         }
         stream.reconnect();
+        return;
+      case "reset":
+        reset(entry, message.change);
         return;
       case "set_tag":
         adoptTag(message.tag);
@@ -676,6 +673,24 @@ export function createWorkerHost(opts: WorkerHostOptions): WorkerHost {
         return;
       }
     }
+  }
+
+  /**
+   * Every tab announces one account change, so a reset of the change whose connection has not
+   * opened joins it. Any other change supersedes it: that request may carry the earlier account's
+   * credential, and its answer, a 401 included, must never reach the new account's tabs.
+   */
+  function reset(entry: PortEntry, change: string): void {
+    if (change !== pendingChange) {
+      pendingChange = change;
+      stream.resetCursor();
+      if (stream.state().kind === "stopped") {
+        stream.start();
+      } else {
+        stream.reconnect();
+      }
+    }
+    post(entry, { type: "reset_done", change });
   }
 
   function tick(): void {

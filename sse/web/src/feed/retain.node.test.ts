@@ -91,6 +91,29 @@ describe("retainListening", () => {
     expect(held(raised).sources["live"]).toEqual({ epoch: E1, floors: { queue: 6 } });
   });
 
+  it("a connection's frame keeps only the sources it names, after a replayed source-only frame", () => {
+    const got = fold(
+      listening(
+        [
+          { source: "store", epoch: E1, floors: { runs: 1 } },
+          { source: "settings", epoch: E1, floors: { settings: 1 } },
+        ],
+        W1,
+      ),
+      listening([{ source: "settings", epoch: E1, floors: { settings: 2 } }]),
+      listening([{ source: "store", epoch: E1, floors: { runs: 3 } }], W1),
+    );
+    expect(held(got).sources).toEqual({ store: { epoch: E1, floors: { runs: 3 } } });
+  });
+
+  it("a frame without wire merges into the sources held", () => {
+    const got = fold(
+      listening([{ source: "store", epoch: E1, floors: { runs: 1 } }], W1),
+      listening([{ source: "settings", epoch: E1, floors: { settings: 2 } }]),
+    );
+    expect(Object.keys(held(got).sources).sort()).toEqual(["settings", "store"]);
+  });
+
   it("a changed frame for a source it holds nothing for, or on another epoch, leaves it unchanged", () => {
     const retained = fold(listening([{ source: "store", epoch: E1, floors: { runs: 5 } }], W1));
     expect(retainListening(retained, changed("live", E1, 9, ["queue"]))).toBe(retained);

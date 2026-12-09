@@ -6,6 +6,12 @@ import {
   helloFrame,
   scriptedFetch,
 } from "../test-helpers/scripted-fetch.js";
+import {
+  type SharedWorkerLike,
+  type TabAttachment,
+  type TabFallback,
+  attachToWorker,
+} from "../tab.js";
 import { type WorkerHost, createWorkerHost } from "../worker.js";
 import { createFeed } from "./feed.js";
 import { feedHostOptions } from "./host-options.js";
@@ -82,22 +88,63 @@ describe("Feed.reset in one tab", () => {
     h.feed.onFrame(store({ runs: 1 }));
     const s = accountSink();
     h.feed.watch("runs", s.sink);
-    h.feed.reset();
+    h.feed.reset("b");
     await s.reads[1]?.release(["b1"], at(1, E2));
     await s.reads[0]?.release(["a1"], at(1));
     expect(s.shown).toEqual(["b1"]);
   });
 
-  it("a catch-up in flight across the reset is refused", async () => {
+  it("a catch-up in flight across the reset is aborted and its answer applies nothing, on the same epoch", async () => {
     const h = harness();
     h.feed.onFrame(store({ runs: 1 }));
     const s = sink();
     await watchAt(h.feed, "runs", s, at(1));
     h.feed.onFrame(changed("store", E1, 2, ["runs"]));
     await advance(COALESCE);
-    h.feed.reset();
-    await h.calls[0]?.answer({ rev: 2, upserts: { runs: [{ id: "old" }] } });
-    expect(s.upserted).toEqual([]);
+    const old = h.calls[0];
+    if (old === undefined) {
+      throw new Error("no catch-up went out");
+    }
+    h.feed.reset("b");
+    lastRead(s).seed(at(1));
+    lastRead(s).resolve();
+    await settle();
+    h.feed.onFrame(store({ runs: 1 }));
+    await old.answer({ rev: 2, upserts: { runs: [{ id: "old" }] } });
+    expect({ aborted: old.signal.aborted, upserted: s.upserted }).toEqual({
+      aborted: true,
+      upserted: [],
+    });
+  });
+
+  it("a read the sink's clear() starts is the one read: reset starts no second read over it", async () => {
+    const h = harness();
+    h.feed.onFrame(store({ runs: 1 }));
+    const signals: AbortSignal[] = [];
+    let sub: { reread(): void } | null = null;
+    const s: FeedSink<Row> = {
+      read(_seed, signal) {
+        signals.push(signal);
+        return new Promise(() => undefined);
+      },
+      clear() {
+        sub?.reread();
+      },
+    };
+    sub = h.feed.watch("runs", s);
+    signals.length = 0;
+    h.feed.reset("b");
+    h.feed.reset("c");
+    expect(signals.map((x) => x.aborted)).toEqual([true, false]);
+  });
+
+  it("calls the app's reset with the change, and never its reconnect", () => {
+    const h = harness();
+    h.feed.reset("b");
+    expect({ reset: h.reset.mock.calls, reconnect: h.reconnect.mock.calls.length }).toEqual({
+      reset: [["b"]],
+      reconnect: 0,
+    });
   });
 
   it("a seed of a read from before the reset is ignored", async () => {
@@ -106,7 +153,7 @@ describe("Feed.reset in one tab", () => {
     const s = sink();
     h.feed.watch("runs", s);
     const before = lastRead(s);
-    h.feed.reset();
+    h.feed.reset("b");
     const after = lastRead(s);
     after.seed(at(7));
     before.seed(at(2));
@@ -116,12 +163,6 @@ describe("Feed.reset in one tab", () => {
     h.feed.onFrame(store({ runs: 5 }));
     await advance(COALESCE);
     expect(h.calls).toEqual([]);
-  });
-
-  it("calls the app's reconnect once when the app attaches the stream", () => {
-    const h = harness();
-    h.feed.reset();
-    expect(h.reconnect).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -183,12 +224,12 @@ describe("Feed.reset over the shared worker", () => {
     await flush(10);
   }
 
-  it("two tabs resetting within one pending reconnect reconnect the worker once, and each tab's sinks clear", async () => {
+  it("two tabs resetting for one change while its connection opens reconnect the worker once, and each tab's sinks clear", async () => {
     const a = tab();
     const b = tab();
     await openLatest();
-    a.feed.reset();
-    b.feed.reset();
+    a.feed.reset("b");
+    b.feed.reset("b");
     await flush(10);
     expect({ connects: sf.connections.length, a: a.sink.log, b: b.sink.log }).toEqual({
       connects: 2,
@@ -200,10 +241,103 @@ describe("Feed.reset over the shared worker", () => {
   it("a reset after the reset's connection opened reconnects once more", async () => {
     const a = tab();
     await openLatest();
-    a.feed.reset();
+    a.feed.reset("b");
     await openLatest();
-    a.feed.reset();
+    a.feed.reset("b");
     await flush(10);
     expect(sf.connections).toHaveLength(3);
+  });
+
+  it("a newer change supersedes a reset whose connection is still opening", async () => {
+    const a = tab();
+    const b = tab();
+    await openLatest();
+    sf.expect({ holdHeaders: true });
+    a.feed.reset("b");
+    await flush(10);
+    b.feed.reset("c");
+    await flush(10);
+    expect({
+      connects: sf.connections.length,
+      aborted: sf.connections[1]?.request.aborted,
+    }).toEqual({ connects: 3, aborted: true });
+  });
+
+  it("the previous account's request answering after the next account's reset reaches no tab", async () => {
+    const a = tab();
+    await openLatest();
+    sf.expect({ holdHeaders: true });
+    a.feed.reset("A");
+    await flush(10);
+    const delivered: string[] = [];
+    a.feed.onDelivered((f) => delivered.push(f.data));
+    a.feed.reset("B");
+    await flush(10);
+    const old = sf.connections[1];
+    old?.respond();
+    old?.push(helloFrame());
+    old?.push(`event: listening\ndata: ${store({ runs: 1 }).data}\n\n`);
+    await flush(10);
+    expect({ aborted: old?.request.aborted, delivered }).toEqual({ aborted: true, delivered: [] });
+  });
+
+  it("a signed-out 401 answering after the next account's reset leaves the new connection running", async () => {
+    const a = tab();
+    await openLatest();
+    sf.expect({ status: 401, noBody: true, holdHeaders: true });
+    a.feed.reset("A");
+    await flush(10);
+    a.feed.reset("B");
+    await flush(10);
+    sf.connections[1]?.respond();
+    await flush(10);
+    expect({ state: host.stream().state().kind, connects: sf.connections.length }).toEqual({
+      state: "connecting",
+      connects: 3,
+    });
+  });
+
+  it("an app-attached feed's reset reaches the stream through the app's reset, with no cursor", async () => {
+    let link: TabAttachment | null = null;
+    const feed = createFeed<Record<string, Row>>({
+      feedVersion: FEED_VERSION,
+      kinds: KINDS,
+      logged: LOGGED_SOURCES,
+      catchUp: () => new Promise(() => undefined),
+      reconnect: () => link?.reconnect(),
+      reset: (change) => link?.reset(change),
+    });
+    const Worker = (globalThis as unknown as { SharedWorker: new () => SharedWorkerLike })
+      .SharedWorker;
+    link = attachToWorker({
+      supported: true,
+      spawn: () => new Worker(),
+      fallback: (): TabFallback => {
+        throw new Error("no fallback in this test");
+      },
+      onFrame: (f) => {
+        feed.onFrame(f);
+      },
+    });
+    await flush(10);
+    sf.connections[0]?.push(helloFrame({ head: "5" }));
+    await flush(10);
+    feed.reset("b");
+    await flush(10);
+    expect(sf.connections[1]?.request.headers).not.toHaveProperty("Last-Event-ID");
+    link.detach();
+  });
+
+  it("a reset starts a stream a 401 stopped", async () => {
+    sf.expect({ status: 401, noBody: true });
+    const a = tab();
+    await flush(10);
+    expect(host.stream().state().kind).toBe("stopped");
+    a.feed.reset("B");
+    await openLatest();
+    expect({ state: host.stream().state().kind, connects: sf.connections.length }).toEqual({
+      state: "open",
+      connects: 2,
+    });
   });
 });
