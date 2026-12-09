@@ -122,7 +122,7 @@ export async function readKind(session: FeedSession, kind: string): Promise<Kind
 export const streamPath = (session: FeedSession): string =>
   `${new URL(session.base).pathname}/events`;
 
-/** The session's `changes.read` as a feed's `catchUp`. */
+/** The session's `changes.get` as a feed's `catchUp`. */
 export function catchUpOf(session: FeedSession): CatchUp<Rows> {
   return async (q, signal) => {
     const params = new URLSearchParams({

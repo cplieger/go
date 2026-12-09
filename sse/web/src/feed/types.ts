@@ -3,7 +3,7 @@ import type { Frame } from "../stream.js";
 import type { TabAttachment } from "../tab.js";
 import type { TimingConfig } from "../timing.js";
 
-/** The `changes.read` answer: the rows of every asked kind changed since the request's revision. */
+/** The `changes.get` answer: the rows of every asked kind changed since the request's revision. */
 export interface ChangesAnswer<R extends Record<string, unknown>> {
   readonly source: string;
   readonly epoch: string;
@@ -23,7 +23,7 @@ export interface ChangesAnswer<R extends Record<string, unknown>> {
 export type CatchUpFailure = "retry" | "refused";
 
 /**
- * Sends one `changes.read` request. The feed aborts `signal` once every subscription the request
+ * Sends one `changes.get` request. The feed aborts `signal` once every subscription the request
  * still answers has stopped, or the connection's view no longer holds its source.
  */
 export type CatchUp<R extends Record<string, unknown>> = (
