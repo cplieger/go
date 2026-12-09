@@ -11,16 +11,12 @@ import (
 	"unicode"
 )
 
-// plan is how the counting pass treats a container whose destination is one
-// type: which names repeat, and where each member or element is decoded.
-//
-// Two names repeat when canon maps them to one string, nil meaning exactly
-// equal. An object decoded into a struct folds its names, because
-// json.Unmarshal matches struct fields case-insensitively, so two names that
-// fold together are one field and nothing downstream can tell which
-// occurrence won. A map or an interface keeps every distinct name as its own
-// key, a numeric map key compared by value. Every destination the walk cannot
-// resolve folds.
+// plan is how the counting pass treats a container decoded into one type:
+// which names repeat, canon mapping two names to one string (nil: exactly
+// equal), and where each member or element decodes. A struct folds, since
+// json.Unmarshal matches its fields case-insensitively; a map or an interface
+// keeps each distinct name, a numeric map key compared by value; anything the
+// walk cannot resolve folds, which never refuses less than the destination.
 type plan struct {
 	canon func(string) string
 	// exact and folded map a struct's member names, as written and folded,

@@ -7,16 +7,17 @@ import (
 	"fmt"
 	"reflect"
 	"unicode"
+	"unicode/utf8"
 )
 
 // Unmarshal decodes one whole JSON value from data into v under lim, bounding the
 // bytes, the elements at every depth, the nesting depth and anything after the
-// value; docs/capped-decoding.md has every rule and the error vocabulary. v must
-// be a non-nil pointer ([ErrNoDestination]), nothing is built into it unless the
-// whole document passes, and on success *v is REPLACED by a copy, so a type whose
-// UnmarshalJSON keeps its own address decodes through a pointer: var p *T;
-// Unmarshal(data, &p, lim). An object repeating a key folded case-insensitively is
-// [ErrDuplicateKey], a map included, since a struct field takes either spelling.
+// value. v must be a non-nil pointer ([ErrNoDestination]); nothing is built into it
+// unless the whole document passes, and on success *v is REPLACED by a copy, so a
+// type whose UnmarshalJSON keeps its own address decodes through a pointer. A key
+// repeated case-insensitively into a struct, or exactly into a map, is
+// [ErrDuplicateKey]; invalid UTF-8, a lone surrogate or a noncharacter is
+// [ErrInvalidUTF8]. docs/capped-decoding.md has every rule and error.
 func Unmarshal(data []byte, v any, lim Limits) error {
 	dst := reflect.ValueOf(v)
 	if dst.Kind() != reflect.Pointer || dst.IsNil() {
@@ -45,8 +46,8 @@ func Unmarshal(data []byte, v any, lim Limits) error {
 	return nil
 }
 
-// applyBounds walks data as a token stream, applying every bound and the
-// duplicate-key rule before any value is built, so a refusal costs the walk
+// applyBounds walks data as a token stream, applying every bound, the text
+// rule and the duplicate-key rule before any value is built, so a refusal costs the walk
 // alone. It runs on jsontext rather than encoding/json's own tokenizer because
 // ReadToken returns a struct: a v1 Token is an any, which allocates a Go value
 // for every string value this walk never reads.
@@ -69,7 +70,7 @@ func newTokenizer(data []byte, allowInvalidUTF8 bool) *jsontext.Decoder {
 type bounder struct {
 	dec *jsontext.Decoder
 	// stack holds one frame per open container and is retained past a pop, so
-	// a run of small sibling containers reuses one fold set per depth level
+	// a run of small sibling containers reuses one name set per depth level
 	// rather than allocating one per container.
 	stack []boundFrame
 	// root is the destination type of the top-level value.
@@ -154,18 +155,20 @@ func (b *bounder) str(raw jsontext.Value) error {
 // noncharacter is at or above U+FDD0, which keeps the table lookup off the
 // common path.
 func hasNoncharacter(text []byte) bool {
-	for _, r := range string(text) {
+	for len(text) > 0 {
+		r, n := utf8.DecodeRune(text)
 		if r >= 0xFDD0 && unicode.Is(unicode.Noncharacter_Code_Point, r) {
 			return true
 		}
+		text = text[n:]
 	}
 	return false
 }
 
-// token applies the bounds for one token other than a string. A container opener is itself a value
-// in its parent, so it is charged before its frame is pushed: charging only
-// non-delimiter tokens would count an array of empty objects as one element
-// however long it is.
+// token applies the bounds for one token other than a string. A container
+// opener is itself a value in its parent, so it is charged before its frame is
+// pushed: charging only non-delimiter tokens would count an array of empty
+// objects as one element however long it is.
 func (b *bounder) token(tok jsontext.Token) error {
 	switch k := tok.Kind(); k {
 	case '{', '[':
@@ -238,7 +241,7 @@ func (b *bounder) charge() error {
 	return nil
 }
 
-// maxReusedSeen is the widest fold set a frame keeps for its next container.
+// maxReusedSeen is the widest name set a frame keeps for its next container.
 // clear walks a map's table directory, which a wide set keeps after it is
 // emptied, so a kept wide set would charge every later small sibling at that
 // depth a walk sized by the wide one, not by its own few names.
@@ -280,7 +283,7 @@ func (b *bounder) open() *boundFrame {
 }
 
 // valueDone re-arms the enclosing object for its next name, so a string in
-// name position is never charged as a value or folded as one.
+// name position is never charged as a value or compared as one.
 func (b *bounder) valueDone() {
 	if f := b.open(); f != nil && f.object {
 		f.expectName = true
