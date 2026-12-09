@@ -9,7 +9,7 @@ A key file changes keys only through these two verbs:
 - **`rotate-key`**, the host command `RunRotateKey` runs, with the app stopped. It makes a new current key, keeps the old one as the previous key, and seals every holder's stored values again under the new key. It never retires the previous key. In an app built on bolttable it is `store rotate-key`.
 - **`admin retire-key`**, the running app's admin verb, which calls `RetireKey`. It removes the previous key once nothing needs it, and refuses until then.
 
-Run `rotate-key` only from the host command that holds the app's store leases, never in the running app: it does not rebuild what the running app holds on a `Subkey`.
+Run `rotate-key` only from the host command that holds the app's store leases, never in the running app, so no running app seals under the old key while the hooks re-seal.
 
 ## The order of a rotation
 
@@ -26,13 +26,13 @@ An unexpired session, sign-in cookie or other expiring value never stops `rotate
 
 ## The longest ttl
 
-The retire's wait covers every value sealed under the bound the rotation recorded or the running key file's own, and the key file's `Sealer` enforces that bound at `Seal`. A value sealed under a larger bound that was lowered at or before the rotation is the operator's to wait out, as below. Open the key file with `OpenKeyFile(ctx, path, sealed.WithLongestTTL(d))`, where `d` is the longest ttl any code passes to `Seal` on the key file's `Sealer`: the app's own sessions and flows, and every library the app hands that `Sealer` to. A value on a `Sealer` built from a `Subkey`, such as httpwire's page cursors, is not counted. The host command that runs `rotate-key` and the running app pass the same `d`, from the app's configuration. `KeyFile.LongestTTL` reads it back, so the program that composes both can compare them.
+The retire's wait covers every value sealed under the bound the rotation recorded or the running key file's own, and the key file's `Sealer` enforces that bound at `Seal`. A value sealed under a larger bound that was lowered at or before the rotation is the operator's to wait out, as below. Open the key file with `OpenKeyFile(ctx, path, sealed.WithLongestTTL(d))`, where `d` is the longest ttl any code passes to `Seal` on the key file's `Sealer`: the app's own sessions and flows, and every library the app hands that `Sealer` to. A value on a `Sealer` from `Derive`, such as httpwire's page cursors, is not counted. The host command that runs `rotate-key` and the running app pass the same `d`, from the app's configuration. `KeyFile.LongestTTL` reads it back, so the program that composes both can compare them.
 
 - The key file's `Sealer` refuses a `Seal` whose ttl is over `d` with `ErrLongTTL`. A key file opened with no bound, or with one under a second, refuses every `Seal`. `SealAtRest` takes no bound. A missed issuer therefore fails at its first `Seal`, in the app's tests, instead of outliving the retire.
 - `rotate-key` records the offline key file's `d` in the rotation record, in whole seconds rounded up, when the record first names the new key.
 - `admin retire-key` waits until the rotation time plus the larger of the recorded bound and the running key file's own. A bound lowered after the rotation cannot shorten the wait.
 - Values sealed before a bound was lowered keep their ttl. After lowering it, run the app on the new bound for the old bound's length before the next `rotate-key`, which records the new one.
-- Put a value a client holds for long, such as a trusted-device cookie, on a `Sealer` built with `New` from a `Subkey`, which takes no bound. A rotation changes that subkey, so such values stop opening at the app's start after `rotate-key`.
+- Put a value a client holds for long, such as a trusted-device cookie, on a `Sealer` from `Derive`, which takes no bound. It follows the key file's current key alone, so such values stop opening once `rotate-key` has run.
 
 ## What rotate-key does in each case
 
@@ -125,7 +125,7 @@ Each holder of the key file, a store or file whose values are sealed under it, g
 - `Pending` counts the holder's values that need the previous key (`Stale`) and names those that open under no key (`Unopenable`). It writes nothing. `Reseal` seals each stale value again under its own purpose and answers how many. A second call answers 0. Both run in name order, `Pending` before and after `Reseal`.
 - Both see only values sealed with `SealAtRest`. An expiring value is never counted, sealed again or named.
 - Each call judges against the key file as it stands at that call. A holder whose store keeps per-open state opens the store inside each call, so a hook built before the rotation still counts what the rotation made stale.
-- A holder on the key file's own `Sealer` judges a value with `ResealInput.Sealer`: current true is current, current false is stale, and no open is unopenable. A holder on a `Subkey` takes the old subkey from `ResealInput.Before` and the new one from `ResealInput.Sealer`: a value that opens under the new subkey is current, one that opens only under the old is stale, and one that opens under neither is unopenable.
+- A holder on the key file's own `Sealer` judges a value with `ResealInput.Sealer`: current true is current, current false is stale, and no open is unopenable. A holder on a `Sealer` from `Derive` judges with `ResealInput.Before.Derive(label)` and `ResealInput.Sealer.Derive(label)`: a value that opens under the second is current, one that opens only under the first is stale, and one that opens under neither is unopenable.
 - A reference names a value the operator can clear, such as a settings path, a user id or a record id: never a value, a URL or stored bytes.
 - A holder that stores a `MAC` tag makes it again in `Reseal`.
 - A hook seals and writes only its own holder's values.
@@ -157,7 +157,7 @@ A refusal is a `*RetireRefusalError` carrying facts, never prose: its code, the 
 
 ### Why the retire needs no restart
 
-`RetireKey` rebuilds nothing that holds a `Subkey`, and that is safe for one reason: a `Subkey` derives only from the current key, and `rotate-key` runs with the app stopped. The app's start after the rotation took every `Subkey` from the new key, so no holder in the running app has the previous one, and the retire removes only the previous key. Stored values sit on the key file's own `Sealer`, which the retire updates in place. No exported call rotates a key in a running process, so this holds for every app.
+`RetireKey` rebuilds nothing a `Sealer` from `Derive` holds, and that is safe for one reason: `Derive` follows only the current key, and the retire removes only the previous one, so no derived key changes. Stored values sit on the key file's own `Sealer`, which the retire updates in place. No exported call rotates a key in a running process, so this holds for every app.
 
 ## After a leaked key
 

@@ -340,7 +340,7 @@ func TestDestinationsReconfigured(t *testing.T) {
 	inBubble(t, "admitted_set_kept", func(t *testing.T) {
 		st := newStore()
 		g := newGate(t, st)
-		b := g.Bind(secret("key"))
+		b := g.Bind(t.Context(), secret("key"))
 		up := &redirector{from: "/never"}
 		client := &http.Client{Transport: g.Wrap(up)}
 		moved := func(c *callgate.Config) { c.Destinations = []string{"http://moved.test/"} }
@@ -389,7 +389,7 @@ func TestNoDestinations(t *testing.T) {
 		if err := newGate(t, st).Reconfigure(config(st, none)); err != nil {
 			t.Fatalf("Reconfigure to no Destinations: %v", err)
 		}
-		if err := g.Bind(secret("key-a")).Call(context.Background(), callgate.Person, returns(nil)); err != nil {
+		if err := g.Bind(t.Context(), secret("key-a")).Call(context.Background(), callgate.Person, returns(nil)); err != nil {
 			t.Fatalf("Call on a hook-fed gate: %v", err)
 		}
 	})

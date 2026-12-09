@@ -1,6 +1,7 @@
 package wiregen
 
 import (
+	"context"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -59,28 +60,138 @@ func TestFieldDoc_scopedToDeclaringField(t *testing.T) {
 		"export interface Beta {\n  /** BetaPathDoc marks beta. */\n  path: string;\n}")
 }
 
-// TestPackagesError_formatsErrorsWithAndWithoutPosition pins how packagesError
-// assembles a load/type-error message: an error carrying a source position is
-// rendered "wiregen: package <path>: <pos>: <msg>" (the position lets a
-// consumer jump to the offending source), while an error with no position is
-// rendered "wiregen: package <path>: <msg>" with no stray ": " separator. Every
-// error reported for the package is aggregated into the returned error.
-func TestPackagesError_formatsErrorsWithAndWithoutPosition(t *testing.T) {
-	pkgs := []*packages.Package{{
-		PkgPath: "example.com/broken",
-		Errors: []packages.Error{
-			{Pos: "broken.go:3:9", Msg: "undefined: Foo"},
-			{Pos: "", Msg: "could not import dep"},
+// TestPackagesError pins how packagesError reports a load: every error in the
+// graph, positioned or not and a dependency's included, and otherwise a
+// requested root that is missing or ill-typed.
+func TestPackagesError(t *testing.T) {
+	dep := &packages.Package{PkgPath: "example.com/dep", Errors: []packages.Error{{Msg: "could not load export data"}}}
+	cases := []struct {
+		name  string
+		pkgs  []*packages.Package
+		roots []string
+		want  string
+	}{
+		{
+			name: "errors with and without a position",
+			pkgs: []*packages.Package{{
+				PkgPath: "example.com/broken",
+				Errors: []packages.Error{
+					{Pos: "broken.go:3:9", Msg: "undefined: Foo"},
+					{Pos: "", Msg: "could not import dep"},
+				},
+			}},
+			roots: []string{"example.com/broken"},
+			want: "wiregen: package example.com/broken: broken.go:3:9: undefined: Foo\n" +
+				"wiregen: package example.com/broken: could not import dep",
 		},
-	}}
-	err := packagesError(pkgs)
-	if err == nil {
-		t.Fatal("packagesError returned nil, want an aggregated error")
+		{
+			name: "a dependency's error",
+			pkgs: []*packages.Package{{
+				PkgPath:  "example.com/root",
+				IllTyped: true,
+				Imports:  map[string]*packages.Package{"example.com/dep": dep},
+			}},
+			roots: []string{"example.com/root"},
+			want:  "wiregen: package example.com/dep: could not load export data",
+		},
+		{
+			name:  "an empty load",
+			roots: []string{"example.com/a", "example.com/b"},
+			want: "wiregen: package example.com/a: the load returned no package\n" +
+				"wiregen: package example.com/b: the load returned no package",
+		},
+		{
+			name:  "an ill-typed root with no error",
+			pkgs:  []*packages.Package{{PkgPath: "example.com/root", IllTyped: true}},
+			roots: []string{"example.com/root"},
+			want:  "wiregen: package example.com/root: type-checking failed with no error reported",
+		},
+		{
+			name:  "a clean load",
+			pkgs:  []*packages.Package{{PkgPath: "example.com/root"}},
+			roots: []string{"example.com/root"},
+		},
 	}
-	want := "wiregen: package example.com/broken: broken.go:3:9: undefined: Foo\n" +
-		"wiregen: package example.com/broken: could not import dep"
-	if got := err.Error(); got != want {
-		t.Errorf("packagesError =\n%q\nwant\n%q", got, want)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := ""
+			if err := packagesError(tc.pkgs, tc.roots); err != nil {
+				got = err.Error()
+			}
+			if got != tc.want {
+				t.Errorf("packagesError =\n%q\nwant\n%q", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestLoadPackages_stdlibRoot loads a standard-library root beside a module
+// root that reaches it through export data, and checks the module root sees
+// the root's one package.
+func TestLoadPackages_stdlibRoot(t *testing.T) {
+	roots := []string{"time", "github.com/cplieger/go/httpwire"}
+	pkgs, err := loadUncached(t.Context(), roots)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if err := packagesError(pkgs, roots); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	byPath := make(map[string]*types.Package)
+	note := func(pkg *types.Package) {
+		if prev, ok := byPath[pkg.Path()]; ok && prev != pkg {
+			t.Errorf("two packages for %s", pkg.Path())
+		}
+		byPath[pkg.Path()] = pkg
+	}
+	packages.Visit(pkgs, nil, func(p *packages.Package) {
+		if p.Types == nil {
+			return
+		}
+		note(p.Types)
+		for _, imp := range p.Types.Imports() {
+			note(imp)
+		}
+	})
+	root := pkgs[slices.IndexFunc(pkgs, func(p *packages.Package) bool { return p.PkgPath == "time" })]
+	if byPath["time"] != root.Types {
+		t.Errorf("the time package the others import is not the time root's")
+	}
+	if byPath["context"] == nil {
+		t.Fatal("no loaded package imports context, which reads time from export data")
+	}
+}
+
+// TestLoadPackages_Race loads two module roots that share standard-library
+// imports and, run under -race, checks each root is type-checked.
+func TestLoadPackages_Race(t *testing.T) {
+	roots := []string{"github.com/cplieger/go/wiregen/v3/testdata/maps", "github.com/cplieger/go/httpwire"}
+	pkgs, err := loadUncached(t.Context(), roots)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if err := packagesError(pkgs, roots); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	for _, p := range pkgs {
+		if p.Types == nil || !p.Types.Complete() || p.TypesInfo == nil || len(p.TypesInfo.Defs) == 0 {
+			t.Errorf("root %s is not type-checked", p.PkgPath)
+		}
+	}
+}
+
+// TestNewASTEngine_emptyLoad pins that a load answering no packages and a nil
+// error fails Generate with the missing root instead of panicking.
+func TestNewASTEngine_emptyLoad(t *testing.T) {
+	load := loadPackages
+	t.Cleanup(func() { loadPackages = load })
+	loadPackages = func(context.Context, []string) ([]*packages.Package, error) { return nil, nil }
+
+	r := &Registry{Enums: []EnumRef{{Type: Type{PkgPath: crossrefPkg, Name: "Color"}}}}
+	_, err := newASTEngine(t.Context(), mustGenerator(t, r))
+	want := "wiregen: package " + crossrefPkg + ": the load returned no package"
+	if err == nil || err.Error() != want {
+		t.Errorf("newASTEngine error = %v, want %q", err, want)
 	}
 }
 

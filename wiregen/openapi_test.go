@@ -169,13 +169,14 @@ func TestOpenAPIDocumentValidatesAgainstOAS31(t *testing.T) {
 }
 
 // TestOpenAPIComponents pins which components exist: each type in the
-// directions it crosses, the request form suffixed Input where the two differ.
+// directions it crosses, the request form suffixed Input where a type crosses
+// both ways and the two differ.
 func TestOpenAPIComponents(t *testing.T) {
 	doc := mustGen(t, fullReg(t).openapiFile)
 	got := componentNames(t, doc)
 	want := []string{
-		"CreateInput", "Detail", "Envelope", "FieldError", "FieldRange", "Item", "Level", "RangeUnit", "RetimeInput",
-		"Shared", "SharedInput", "ShiftInput", "ShiftInput.none", "ShiftInput.shift", "ShiftKind", "Stamped", "Tick", "Upstream",
+		"Create", "Detail", "FieldError", "FieldRange", "Item", "ItemInput", "Level", "RangeUnit", "Retime",
+		"Shared", "SharedInput", "Shift", "Shift.none", "Shift.shift", "ShiftKind", "Stamped", "Tick", "Upstream",
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("components = %v, want %v", got, want)
@@ -230,7 +231,7 @@ func componentNames(t *testing.T, doc string) []string {
 func TestNullabilityByDirection(t *testing.T) {
 	doc := mustGen(t, fullReg(t).openapiFile)
 	detail := compiled(t, doc, "#/components/schemas/Detail")
-	create := compiled(t, doc, "#/components/schemas/CreateInput")
+	create := compiled(t, doc, "#/components/schemas/Create")
 	full := openapi.Detail{Level: openapi.LevelHigh, Raw: json.RawMessage(`{"a":1}`)}
 	validCreate := map[string]any{"labels": map[string]string{}, "files": []string{"a"}, "shared": map[string]any{}, "limit": 1, "level": "low"}
 	with := func(k string, v any) string {
@@ -297,18 +298,18 @@ func TestNullabilityByDirection(t *testing.T) {
 		if !slices.Contains(shared["required"].([]any), any("hint")) || input["required"] != nil {
 			t.Errorf("Shared required %v, SharedInput required %v; want hint only in the response form", shared["required"], input["required"])
 		}
-		if got := prop(t, component(t, doc, "CreateInput"), "shared"); got != `{"$ref":"#/components/schemas/SharedInput"}` {
-			t.Errorf("CreateInput.shared = %s, want the Input form", got)
+		if got := prop(t, component(t, doc, "Create"), "shared"); got != `{"$ref":"#/components/schemas/SharedInput"}` {
+			t.Errorf("Create.shared = %s, want the Input form", got)
 		}
 	})
 }
 
 func TestUnionDiscriminator(t *testing.T) {
 	doc := mustGen(t, fullReg(t).openapiFile)
-	if got, want := mustJSON(t, component(t, doc, "ShiftInput")), `{"discriminator":{"mapping":{"none":"#/components/schemas/ShiftInput.none","shift":"#/components/schemas/ShiftInput.shift"},"propertyName":"kind"},"oneOf":[{"$ref":"#/components/schemas/ShiftInput.none"},{"$ref":"#/components/schemas/ShiftInput.shift"}]}`; got != want {
-		t.Errorf("ShiftInput = %s, want %s", got, want)
+	if got, want := mustJSON(t, component(t, doc, "Shift")), `{"discriminator":{"mapping":{"none":"#/components/schemas/Shift.none","shift":"#/components/schemas/Shift.shift"},"propertyName":"kind"},"oneOf":[{"$ref":"#/components/schemas/Shift.none"},{"$ref":"#/components/schemas/Shift.shift"}]}`; got != want {
+		t.Errorf("Shift = %s, want %s", got, want)
 	}
-	s := compiled(t, doc, "#/components/schemas/ShiftInput")
+	s := compiled(t, doc, "#/components/schemas/Shift")
 	for body, ok := range map[string]bool{
 		`{"kind":"none"}`:           true,
 		`{"kind":"shift","ms":3}`:   true,
@@ -387,7 +388,7 @@ func TestOpenAPIOperations(t *testing.T) {
 		{"path and header parameters", "put", "/api/items/{id}/timing", "parameters", `[{"in":"path","name":"id","required":true,"schema":{"maximum":9007199254740991,"minimum":-9007199254740991,"type":"integer"}},{"in":"header","name":"Wire-Version","required":false,"schema":{"maxLength":16,"minLength":16,"pattern":"^[\\x20-\\x7E]*$","type":"string"}},{"description":"The account the request was built for, as an RFC 9651 String: the Account-Hint of the answer the screen was built from, \"\" signed out. Required on a write by a signed-in session; a write with no principal may omit it. A request authenticated by anything but a session must omit it. A malformed value, or one naming another account, is refused account_mismatch.","in":"header","name":"Account-Expect","required":false,"schema":{"minLength":2,"pattern":"^[\\x20-\\x7E]*$","type":"string"}}]`},
 		{"query parameters", "get", "/api/items", "parameters", `[{"in":"query","name":"limit","required":false,"schema":{"maximum":500,"minimum":1,"type":"integer"}},{"in":"query","name":"cursor","required":true,"schema":{"type":"string"}}]`},
 		{"path parameter", "get", "/api/items/{id}", "parameters", `[{"in":"path","name":"id","required":true,"schema":{"maximum":9007199254740991,"minimum":-9007199254740991,"type":"integer"}}]`},
-		{"request body", "post", "/api/items", "requestBody", `{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/CreateInput"}}},"required":true}`},
+		{"request body", "post", "/api/items", "requestBody", `{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/Create"}}},"required":true}`},
 		{"declared success status", "post", "/api/items", "responses", `{"202":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/Item"}}},"description":"Accepted"}}`},
 		{"array response", "get", "/api/items", "responses", `{"200":{"content":{"application/json":{"schema":{"items":{"$ref":"#/components/schemas/Item"},"type":["array","null"]}}},"description":"OK"}}`},
 		{"no body is 204", "delete", "/api/items/{id}", "responses", `{"204":{"description":"No Content"}}`},
@@ -427,14 +428,27 @@ func TestOpenAPIOperations(t *testing.T) {
 			}
 			return e
 		}
-		envelope := map[string]any{"application/json": map[string]any{"schema": map[string]any{"$ref": "#/components/schemas/Envelope"}}}
+		// The envelope inline with its status's codes, which
+		// TestEnvelopePerStatus holds, and a detail no value satisfies: no
+		// code here declares one.
+		base := plainEnvelope(t, decodeDoc(t, doc))
+		if got := mustJSON(t, obj(base["properties"])["detail"]); got != `{"enum":[]}` {
+			t.Fatalf("detail = %s, want an empty enum", got)
+		}
+		envelope := func(codes ...any) map[string]any {
+			s := maps.Clone(base)
+			props := maps.Clone(obj(s["properties"]))
+			props["code"] = map[string]any{"type": "string", "enum": codes}
+			s["properties"] = props
+			return map[string]any{"application/json": map[string]any{"schema": s}}
+		}
 		want := map[string]any{
 			"404": map[string]any{
-				"content": envelope, "description": "Not Found: not_found, removed",
+				"content": envelope("not_found", "removed"), "description": "Not Found: not_found, removed",
 				"x-error-codes": map[string]any{"not_found": entry("not_found"), "removed": entry("removed")},
 			},
 			"500": map[string]any{
-				"content": envelope, "description": "Internal Server Error: internal_error",
+				"content": envelope("internal_error"), "description": "Internal Server Error: internal_error",
 				"x-error-codes": map[string]any{"internal_error": entry("internal_error")},
 			},
 		}
@@ -584,9 +598,10 @@ func TestRefPropertyName(t *testing.T) {
 	})
 }
 
-// TestClosedObjects holds every struct component closed and a map open, and
-// the document's validator to the verdict httpwire's binder gives an unknown
-// member (objectSchema says why they must agree).
+// TestClosedObjects holds every struct component to a stated
+// additionalProperties and a map open, and a request's validator to the
+// verdict httpwire's binder gives an unknown member (objectSchema says why
+// they must agree; TestDirectionalObjects holds which form is closed).
 func TestClosedObjects(t *testing.T) {
 	docs := map[string]string{
 		"table":          string(generatedDoc(t, servedTable(), table.GuardCodes)),
@@ -601,8 +616,8 @@ func TestClosedObjects(t *testing.T) {
 			_, isStruct := m["properties"]
 			addl, stated := m["additionalProperties"]
 			switch {
-			case isStruct && addl != false:
-				t.Errorf("%s: component %s is a struct with additionalProperties %v, want false", doc, name, addl)
+			case isStruct && addl != false && addl != true:
+				t.Errorf("%s: component %s is a struct with additionalProperties %v, want it stated", doc, name, addl)
 			case !isStruct && stated && addl == false:
 				t.Errorf("%s: component %s has no properties and is closed", doc, name)
 			}

@@ -34,13 +34,13 @@ type Address struct {
 
 // User represents a registered user in the system.
 type User struct {
-	Age     *int     `json:"age,omitempty"`
+	Age     *int32   `json:"age,omitempty"`
 	Address Address  `json:"address"`
 	Name    string   `json:"name"`
 	Email   string   `json:"email,omitempty"`
 	Status  Status   `json:"status"`
 	Tags    []string `json:"tags,omitempty"`
-	ID      int      `json:"id"`
+	ID      int32    `json:"id"`
 }
 
 // Notification is the payload for toast notifications.
@@ -99,7 +99,7 @@ type HasMap struct {
 
 // Base is embedded by other types for testing.
 type Base struct {
-	ID        int       `json:"id"`
+	ID        int32     `json:"id"`
 	CreatedAt time.Time `json:"created_at"`
 }
 

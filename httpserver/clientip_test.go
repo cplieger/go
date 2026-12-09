@@ -11,7 +11,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/go/httpserver/v3"
-	"github.com/cplieger/go/ssrf"
+	"github.com/cplieger/go/ssrf/v2"
 )
 
 var provenanceTrusted = []netip.Prefix{

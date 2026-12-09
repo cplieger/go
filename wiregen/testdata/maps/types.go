@@ -95,7 +95,7 @@ type Keyed map[Key]string
 
 // Opt has a field a request may omit, so its request form differs.
 type Opt struct {
-	N *int `json:"n"`
+	N *int32 `json:"n"`
 }
 
 // Opts maps a name to an Opt.
@@ -109,7 +109,7 @@ type GL[T any] []T
 
 // Nested carries the nested instances.
 type Nested struct {
-	Maps   G[G[int]]      `json:"maps"`
+	Maps   G[G[int16]]    `json:"maps"`
 	Slices GL[GL[string]] `json:"slices"`
 }
 
@@ -118,7 +118,7 @@ type GLoop[T any] map[string]GLoop[T]
 
 // HasGLoop carries a GLoop.
 type HasGLoop struct {
-	Loop GLoop[int] `json:"loop"`
+	Loop GLoop[int16] `json:"loop"`
 }
 
 // SL is a slice that reaches itself.
@@ -217,7 +217,7 @@ func (t *Tag) UnmarshalText(b []byte) error { *t = Tag(b); return nil }
 
 // Coded is an int read through its pointer UnmarshalJSON, which wins over
 // UnmarshalText.
-type Coded int
+type Coded int32
 
 // UnmarshalText is never called: UnmarshalJSON wins.
 func (c *Coded) UnmarshalText([]byte) error { return errors.New("not text") }

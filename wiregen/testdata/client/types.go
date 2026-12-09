@@ -25,13 +25,13 @@ type ListQuery struct {
 	// Cursor resumes the list after the item it names.
 	Cursor string `json:"cursor,omitempty"`
 	Kind   Genre  `json:"kind,omitempty"`
-	Limit  int    `json:"limit,omitempty"`
+	Limit  int32  `json:"limit,omitempty"`
 	Fresh  bool   `json:"fresh,omitempty"`
 }
 
 // RequiredQuery is a query whose one field is required.
 type RequiredQuery struct {
-	Key int `json:"key"`
+	Key int32 `json:"key"`
 }
 
 // Item is a response row.
@@ -58,12 +58,12 @@ type ErrorBody struct {
 
 // Position is an event frame's data.
 type Position struct {
-	Rev int `json:"rev"`
+	Rev int32 `json:"rev"`
 }
 
 // Tick is a second event frame's data.
 type Tick struct {
-	At int `json:"at"`
+	At int32 `json:"at"`
 }
 
 // NestedQuery has a struct field no URL argument can carry.

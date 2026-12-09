@@ -181,12 +181,13 @@ func TestMarshalerRefused(t *testing.T) {
 
 // The ,string option applies where encoding/json applies it, a boolean,
 // number or string under at most one pointer with no marshaler, and is
-// refused elsewhere, where encoding/json ignores it.
+// refused elsewhere, where encoding/json ignores it. A signed integer keeps
+// its Range, which the binder checks on the number the text carries.
 func TestStrictQuoted(t *testing.T) {
 	err := generateErr(t, strictReg(nil, wiregen.TypeRef[strict.Quoted]()))
-	wantRefusals(t, err, "Quoted.Values", "Quoted.PP", "Quoted.Lvl", "Quoted.D")
+	wantRefusals(t, err, "Quoted.Values", "Quoted.PP", "Quoted.Lvl")
 	if err != nil {
-		for _, ok := range []string{"Quoted.N:", "Quoted.P:", "Quoted.F:"} {
+		for _, ok := range []string{"Quoted.N:", "Quoted.P:", "Quoted.F:", "Quoted.D:"} {
 			if strings.Contains(err.Error(), ok) {
 				t.Errorf("%s is refused, but encoding/json quotes it:\n%v", ok, err)
 			}

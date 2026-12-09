@@ -15,7 +15,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/go/httpcache"
-	"github.com/cplieger/go/httpclient"
+	"github.com/cplieger/go/httpclient/v2"
 )
 
 // The owner tests are written from RFC 9110 section 13.1 (the validators a client

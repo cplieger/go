@@ -26,12 +26,12 @@ For fields wiregen can model, each arbitrary comes from the same metadata as its
 - A `[]byte` is a base64 string.
 - A `json.RawMessage` is any JSON value.
 - A slice or a map is a small collection over its element's arbitrary.
-- A bounded type draws within its bounds: an integer within its `Range`, a string within its `MaxBytes`, and a slice within its `Count`. A `json:",string"` field draws text matching its JSON grammar.
+- A bounded type draws within its bounds: an integer within its `Range`, a string within its `MaxBytes`, and a slice within its `Count`. A `json:",string"` field draws text matching its JSON grammar, an integer's within its kind's range and `Range`.
 - A union draws from any of its cases, the tag fixed to the case's value.
 
 ## Properties of the module
 
 - Every type is tied through one `fc.letrec`, so a self reference resolves, and so does a mutual cycle such as `A` holding a `B` that holds an `A`. A type that can reach itself draws from `fc.oneof` with `maxDepth: 5`. Its first branches are leaves, with recursive optional fields absent, recursive required pointer fields `null` and recursive collections empty. Every emitted collection and every such `oneof` share one `depthIdentifier`, so depth counts across the whole model. At depth 5 a recursive type is forced to its leaf.
 - An optional field is absent, never set to `undefined`. `fc.record`'s `requiredKeys` lists the required fields. The two are the same to JSON, and absence is the only one assignable to the emitted `key?: T` under `exactOptionalPropertyTypes`.
-- A map key is any string, `"__proto__"` included, which the decoders keep as an own property. An integer key, one that is not an `encoding.TextMarshaler`, is the decimal text of an integer within its kind, clipped to JavaScript's safe integers, as encoding/json writes it.
+- A map key is any string, `"__proto__"` included, which the decoders keep as an own property. An integer key, one that is not an `encoding.TextMarshaler`, is the decimal text of an integer within its kind, drawn as a bigint, as encoding/json writes it.
 - A required pointer field and a pointer element of a slice or map are drawn as `null` some of the time, as `encoding/json` writes a nil one.

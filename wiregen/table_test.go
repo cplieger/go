@@ -41,6 +41,16 @@ func derivedTable(t *testing.T, edit ...func(*httpwire.Table)) *httpwire.Table {
 	return d
 }
 
+// derive is tbl as Derive answers it under the fixture guard's codes.
+func derive(t *testing.T, tbl *httpwire.Table) *httpwire.Table {
+	t.Helper()
+	d, err := httpwire.Derive(tbl, table.GuardCodes)
+	if err != nil {
+		t.Fatalf("Derive: %v", err)
+	}
+	return d
+}
+
 // fixtureInfo is the fixture document's info.
 func fixtureInfo() wiregen.OpenAPIInfo {
 	return wiregen.OpenAPIInfo{Title: "Fixture", Version: "1.0.0"}
@@ -421,21 +431,35 @@ func TestTableStreamEvents(t *testing.T) {
 	})
 }
 
-func TestTableEnvelopeSchema(t *testing.T) {
-	d := derivedTable(t)
-	doc := tableDoc(t, d)
-	for _, ep := range tableRows(d) {
-		for key, resp := range obj(operationOf(doc, &ep)["responses"]) {
-			if status, _ := strconv.Atoi(key); status < 400 {
-				continue
-			}
-			if got := refName(obj(obj(obj(obj(resp)["content"])["application/json"])["schema"])); got != "Envelope" {
-				t.Errorf("%s %s body = %q, want Envelope", ep.Name, key, got)
+// plainEnvelope is the first inline error envelope of doc's operations, by
+// path and status.
+func plainEnvelope(t *testing.T, doc map[string]any) map[string]any {
+	t.Helper()
+	paths := obj(doc["paths"])
+	for _, path := range slices.Sorted(maps.Keys(paths)) {
+		for _, op := range obj(paths[path]) {
+			responses := obj(obj(op)["responses"])
+			for _, status := range slices.Sorted(maps.Keys(responses)) {
+				s := obj(obj(obj(obj(responses[status])["content"])["application/json"])["schema"])
+				if status >= "400" && s["type"] == "object" {
+					return s
+				}
 			}
 		}
 	}
+	t.Fatal("no operation answers an inline error envelope")
+	return nil
+}
+
+// TestTableEnvelopeSchema: each error response carries the envelope inline,
+// which no component repeats, with httpwire's own types as components.
+func TestTableEnvelopeSchema(t *testing.T) {
+	doc := tableDoc(t, derivedTable(t))
 	schemas := obj(obj(doc["components"])["schemas"])
-	env := obj(schemas["Envelope"])
+	if schemas["Envelope"] != nil {
+		t.Errorf("components.schemas.Envelope = %v, want none: no schema references it", schemas["Envelope"])
+	}
+	env := plainEnvelope(t, doc)
 	required := func(s map[string]any) []string {
 		var out []string
 		vals, _ := s["required"].([]any)
@@ -484,11 +508,23 @@ func TestTableEnvelopeSchema(t *testing.T) {
 	if want := []string{string(httpwire.RangeBytes), string(httpwire.RangeCharacters), string(httpwire.RangeItems), string(httpwire.RangeValue)}; !slices.Equal(units, want) {
 		t.Errorf("RangeUnit enum = %v, want %v", units, want)
 	}
-	bounds, _ := httpwire.Bounds(reflect.TypeFor[httpwire.FieldRange]())
-	for _, m := range []string{"min", "max"} {
-		p := obj(obj(fr["properties"])[m])
-		if p["type"] != "integer" || p["minimum"] != float64(bounds[m].Min) || p["maximum"] != float64(bounds[m].Max) {
-			t.Errorf("FieldRange %s = %v, want an integer within %v", m, p, bounds[m])
+	// Each integer member of httpwire's own types states httpwire.Bounds.
+	schemas["Envelope"] = env
+	for _, tc := range []struct {
+		component string
+		typ       reflect.Type
+		members   []string
+	}{
+		{"FieldRange", reflect.TypeFor[httpwire.FieldRange](), []string{"min", "max"}},
+		{"Envelope", reflect.TypeFor[httpwire.Envelope](), []string{"retry_after_ms"}},
+		{"Upstream", reflect.TypeFor[httpwire.Upstream](), []string{"status"}},
+	} {
+		bounds, _ := httpwire.Bounds(tc.typ)
+		for _, m := range tc.members {
+			p := obj(obj(obj(schemas[tc.component])["properties"])[m])
+			if p["type"] != "integer" || p["minimum"] != float64(bounds[m].Min) || p["maximum"] != float64(bounds[m].Max) {
+				t.Errorf("%s %s = %v, want an integer within %v", tc.component, m, p, bounds[m])
+			}
 		}
 	}
 }
@@ -539,9 +575,10 @@ func TestPageAndListSchemas(t *testing.T) {
 			t.Errorf("%s = %v, want an optional string", c, s)
 		}
 	}
+	bounds, _ := httpwire.Bounds(reflect.TypeFor[httpwire.List[table.Note]]())
 	for _, n := range []string{"offset", "total"} {
-		if s := obj(obj(list["properties"])[n]); s["type"] != "integer" {
-			t.Errorf("%s = %v, want an integer", n, s)
+		if s := obj(obj(list["properties"])[n]); s["type"] != "integer" || s["minimum"] != float64(bounds[n].Min) || s["maximum"] != float64(bounds[n].Max) {
+			t.Errorf("%s = %v, want an integer within %v", n, s, bounds[n])
 		}
 	}
 }
@@ -593,7 +630,7 @@ func TestTableRefusals(t *testing.T) {
 		{name: "a code the catalog lacks", want: `row notes.read: code "note_missing" is not in the table's Catalog`, edit: func(r *wiregen.Registry) {
 			tbl := *r.Table
 			tbl.Catalog = httpwire.NewCatalog()
-			for _, code := range []httpserver.ErrorCode{"job_busy", "auth_required", "auth_forbidden"} {
+			for _, code := range []httpserver.ErrorCode{"job_busy", "arr_failure", "auth_required", "auth_forbidden"} {
 				s, _ := table.Catalog().Lookup(code)
 				if err := tbl.Catalog.Add(code, s); err != nil {
 					t.Fatal(err)

@@ -1,5 +1,7 @@
-// Package hosttable holds a second fixture httpwire table, a host's own
-// API beside the product table, generated to a document of its own.
+// Package hosttable holds a runner host's two listeners, trimmed from
+// manade's host API: Table, the host's own rows under /api, and Ops, the
+// operations rows at the root. Each table is generated to a document of its
+// own and serves it as an ordinary row.
 package hosttable
 
 import (
@@ -11,30 +13,108 @@ import (
 
 // Status is the host's status.
 type Status struct {
-	Version string `json:"version"`
-	Uptime  int64  `json:"uptime_s"`
+	InstanceID string `json:"instance_id"`
+	Version    string `json:"version"`
+	Ready      bool   `json:"ready"`
 }
 
-// Restart is a restart request's body.
-type Restart struct {
-	Reason string `json:"reason"`
+// RunnerName is a runner's container name.
+type RunnerName string
+
+// MaxBytes bounds a runner name.
+func (RunnerName) MaxBytes() int { return 64 }
+
+// RunnerParams is a runner row's path.
+type RunnerParams struct {
+	Name RunnerName `json:"name"`
 }
 
-// Table answers a fresh, underived host table.
+// Runner is one runner the host holds.
+type Runner struct {
+	Name    RunnerName `json:"name"`
+	Profile string     `json:"profile"`
+}
+
+// RunnerList is every runner the host holds.
+type RunnerList struct {
+	Runners []Runner `json:"runners"`
+}
+
+// Event is one runner change, or a heartbeat with no runner.
+type Event struct {
+	Runner RunnerName `json:"runner,omitempty"`
+}
+
+// Health is the ops listener's liveness answer.
+type Health struct {
+	OK bool `json:"ok"`
+}
+
+// The document rows' names.
+const (
+	DocumentRow    = "host.document"
+	OpsDocumentRow = "ops.document"
+)
+
+// public admits every row: the listener that admitted the connection
+// authenticates it before any row runs.
+var public = httpwire.Access{Class: httpwire.Public}
+
+// Table answers a fresh, underived table of the host's own rows.
 func Table() *httpwire.Table {
-	public := httpwire.Access{Class: httpwire.Public}
 	return &httpwire.Table{
 		Catalog: httpwire.NewCatalog(),
-		Prefix:  "/host",
+		Prefix:  "/api",
 		Endpoints: []httpwire.Endpoint{
 			{
-				Name: "host.status", Method: http.MethodGet, Path: "/status", Summary: "Host status", Description: "Reads the host's status.",
-				Response: reflect.TypeFor[Status](), Access: public,
+				Name: "status.get", Method: http.MethodGet, Path: "/status", Access: public,
+				Summary: "Read the host's status", Description: "Answers the host's instance, version and readiness.",
+				Response: reflect.TypeFor[Status](),
 			},
 			{
-				Name: "host.restart", Method: http.MethodPost, Path: "/restart", Summary: "Restart", Description: "Restarts the host.",
-				Request: reflect.TypeFor[Restart](), Access: public,
+				Name: "runners.list", Method: http.MethodGet, Path: "/runners", Access: public,
+				Summary: "List the runners", Description: "Answers every runner the host holds.",
+				Response: reflect.TypeFor[RunnerList](),
 			},
+			{
+				Name: "runners.delete", Method: http.MethodDelete, Path: "/runners/{name}", Access: public,
+				Summary:     "Remove a runner",
+				Description: "Removes the runner, answering its diagnostics tar, or 204 when it has none.",
+				Kind:        httpwire.Raw, ContentTypes: []string{"application/x-tar"},
+				Successes: []httpwire.Success{{Status: http.StatusNoContent}},
+				Params:    reflect.TypeFor[RunnerParams](),
+			},
+			{
+				Name: "events.stream", Method: http.MethodGet, Path: "/events", Access: public,
+				Summary: "Stream runner changes", Description: "Streams each runner change and a heartbeat while none changes.",
+				Kind: httpwire.Stream,
+				Events: []httpwire.Event{
+					{Name: "heartbeat", Data: reflect.TypeFor[Event]()},
+					{Name: "runner", Data: reflect.TypeFor[Event]()},
+				},
+			},
+			httpwire.DocumentEndpoint(DocumentRow, public),
+		},
+	}
+}
+
+// Ops answers a fresh, underived table of the operations listener's rows,
+// at the root.
+func Ops() *httpwire.Table {
+	return &httpwire.Table{
+		Catalog: httpwire.NewCatalog(),
+		Endpoints: []httpwire.Endpoint{
+			{
+				Name: "ops.health", Method: http.MethodGet, Path: "/healthz", Access: public,
+				Summary: "Read liveness", Description: "Answers while the process serves.",
+				Response: reflect.TypeFor[Health](),
+			},
+			{
+				Name: "ops.metrics", Method: http.MethodGet, Path: "/metrics", Access: public,
+				Summary: "Read the metrics", Description: "Answers the process's metrics in the Prometheus text format.",
+				Kind: httpwire.Raw, ContentTypes: []string{"text/plain"},
+			},
+			httpwire.DocumentEndpoint(OpsDocumentRow, public),
 		},
 	}
 }

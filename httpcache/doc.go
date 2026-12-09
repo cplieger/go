@@ -6,7 +6,7 @@
 // [NewRoundTripper] puts the cache beneath any [net/http.Client].
 // [New] with [Cache.Begin] is the same cache for code that sends, reads and
 // decodes its own answers, sent through a [Guard]. Retries are not this
-// package's job: put github.com/cplieger/go/httpclient's RetryRoundTripper
+// package's job: put github.com/cplieger/go/httpclient/v2's RetryRoundTripper
 // beneath the cache.
 //
 // docs/caching.md holds the full contract: what is kept, when a 304 serves

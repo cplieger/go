@@ -65,7 +65,7 @@ func TestHoldCheckedAtGrant(t *testing.T) {
 			c.Classify = limitedOf
 			c.WriteCap = &callgate.WriteCap{Store: bs, Windows: []callgate.WriteWindow{{Limit: 10, Window: time.Hour}}}
 		})
-		b := g.Bind(secret("key-a"))
+		b := g.Bind(t.Context(), secret("key-a"))
 		rt := g.Wrap(u)
 		start := time.Now()
 		got := make(chan error, 1)
@@ -108,7 +108,7 @@ func TestHoldCheckedAtGrant(t *testing.T) {
 				return limitedOf(err)
 			}
 		})
-		b := g.Bind(secret("key-a"))
+		b := g.Bind(t.Context(), secret("key-a"))
 		client := &http.Client{Transport: g.Wrap(u)}
 		start := time.Now()
 		go func() {
@@ -142,7 +142,7 @@ func TestHeadersHoldWithRetryAfter(t *testing.T) {
 	cancelled := func(t *testing.T, g *callgate.Gate, at callgate.Attempt, status int, hdr http.Header) {
 		t.Helper()
 		ctx, cancel := context.WithCancel(t.Context())
-		err := g.Bind(secret("key-a")).Call(ctx, callgate.Person, func(ctx context.Context) error {
+		err := g.Bind(t.Context(), secret("key-a")).Call(ctx, callgate.Person, func(ctx context.Context) error {
 			adm := admitted(t, ctx, g, at)
 			adm.Headers(status, hdr)
 			cancel()
@@ -218,7 +218,7 @@ func TestCallClassifiesWithItsConfig(t *testing.T) {
 		g := newGate(t, st, first)
 		client := &http.Client{Transport: g.Wrap(u)}
 		start := time.Now()
-		err := g.Bind(secret("key-a")).Call(t.Context(), callgate.Person, func(ctx context.Context) error {
+		err := g.Bind(t.Context(), secret("key-a")).Call(t.Context(), callgate.Person, func(ctx context.Context) error {
 			if err := fetch(ctx, client, "/api"); err != nil {
 				return err
 			}
@@ -254,7 +254,7 @@ func TestCallClassifiesWithItsConfig(t *testing.T) {
 		st := newStore()
 		g := newGate(t, st, hookFed, first)
 		start := time.Now()
-		_ = g.Bind(secret("key-a")).Call(t.Context(), callgate.Person, func(ctx context.Context) error {
+		_ = g.Bind(t.Context(), secret("key-a")).Call(t.Context(), callgate.Person, func(ctx context.Context) error {
 			if err := g.Reconfigure(config(st, hookFed, second)); err != nil {
 				return err
 			}
@@ -280,7 +280,7 @@ func TestOneRefusalHoldsOnce(t *testing.T) {
 	}
 	inBubble(t, "retry_after_from_arrival", func(t *testing.T) {
 		g := newGate(t, newStore(), func(c *callgate.Config) { c.PoolOf = pathPool })
-		b := g.Bind(secret("key-a"))
+		b := g.Bind(t.Context(), secret("key-a"))
 		client := &http.Client{Transport: g.Wrap(slow(http.StatusTooManyRequests, retryAfter60(), 20*time.Second))}
 		start := time.Now()
 		_ = b.Call(t.Context(), callgate.Person, func(ctx context.Context) error {
@@ -291,7 +291,7 @@ func TestOneRefusalHoldsOnce(t *testing.T) {
 	})
 	inBubble(t, "another_scope_holds_on_its_own", func(t *testing.T) {
 		g := newGate(t, newStore(), func(c *callgate.Config) { c.PoolOf = pathPool })
-		b := g.Bind(secret("key-a"))
+		b := g.Bind(t.Context(), secret("key-a"))
 		client := &http.Client{Transport: g.Wrap(slow(http.StatusTooManyRequests, retryAfter60(), 20*time.Second))}
 		_ = b.Call(t.Context(), callgate.Person, func(ctx context.Context) error {
 			_ = fetch(ctx, client, "/core")
@@ -305,7 +305,7 @@ func TestOneRefusalHoldsOnce(t *testing.T) {
 		client := &http.Client{Transport: g.Wrap(slow(http.StatusTooManyRequests, retryAfter60(), 20*time.Second))}
 		start := time.Now()
 		_, _ = g.Probe(t.Context(), secret("key-a"), func(ctx context.Context) error { return fetch(ctx, client, "/core") })
-		_, err := ran(t, g.Bind(secret("key-a")), callgate.Person)
+		_, err := ran(t, g.Bind(t.Context(), secret("key-a")), callgate.Person)
 		refusedUntil(t, err, callgate.CodeHeld, start.Add(time.Minute))
 	})
 	inBubble(t, "no_end_steps_once", func(t *testing.T) {
@@ -316,7 +316,7 @@ func TestOneRefusalHoldsOnce(t *testing.T) {
 			return classify(err)
 		}
 		g := newGate(t, newStore(), func(c *callgate.Config) { c.Classify = noEnd })
-		b := g.Bind(secret("key-a"))
+		b := g.Bind(t.Context(), secret("key-a"))
 		client := &http.Client{Transport: g.Wrap(slow(http.StatusTooManyRequests, nil, 61*time.Second))}
 		_ = b.Call(t.Context(), callgate.Person, func(ctx context.Context) error { return fetch(ctx, client, "/core") })
 		if called, err := ran(t, b, callgate.Person); !called || err != nil {
@@ -327,7 +327,7 @@ func TestOneRefusalHoldsOnce(t *testing.T) {
 		g := newGate(t, newStore(), hookFed)
 		core := callgate.Attempt{Pool: "core", Known: true}
 		start := time.Now()
-		_ = g.Bind(secret("key-a")).Call(t.Context(), callgate.Person, func(ctx context.Context) error {
+		_ = g.Bind(t.Context(), secret("key-a")).Call(t.Context(), callgate.Person, func(ctx context.Context) error {
 			admitted(t, ctx, g, core).Done(true, http.StatusTooManyRequests)
 			return limited(callgate.Answer{Pool: "core", Reset: start.Add(5 * time.Second)})
 		})
@@ -344,7 +344,7 @@ func TestOneRefusalHoldsOnce(t *testing.T) {
 		_, bb := add(t, &s, st, "user:2", nil, callgate.InGroup("app:1"))
 		_, bc := add(t, &s, st, "user:3", nil, callgate.InGroup("app:1"))
 		client := &http.Client{Transport: a.Wrap(slow(http.StatusTooManyRequests, retryAfter60(), 50*time.Second))}
-		_ = a.Bind(secret("key-user:1")).Call(t.Context(), callgate.Person, func(ctx context.Context) error { return fetch(ctx, client, "/core") })
+		_ = a.Bind(t.Context(), secret("key-user:1")).Call(t.Context(), callgate.Person, func(ctx context.Context) error { return fetch(ctx, client, "/core") })
 		time.Sleep(20 * time.Second)
 		_ = bb.Call(t.Context(), callgate.Background, returns(limited(callgate.Answer{RetryAfter: 10 * time.Second})))
 		if called, err := ran(t, bc, callgate.Person); !called || err != nil {

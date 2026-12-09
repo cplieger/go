@@ -456,30 +456,30 @@ func TestMACAcrossRotation(t *testing.T) {
 	}
 }
 
-// TestSubkeyAcrossRotation checks the Subkey godoc on a key file: the same
-// key after a restart (the KeyFile closed, the path opened again), equal
-// to the RFC 5869 §2 transcription under the file's current key, and a new
-// one after rotate. The copy taken before keeps its key through rotate and
-// retire: a New Sealer over it opens what it sealed, never with current
-// false, and one over the new Subkey refuses it (RFC 5116 §2.2: FAIL
-// unless the key matches).
-func TestSubkeyAcrossRotation(t *testing.T) {
+// TestDeriveAcrossRotation checks Derive's key on a key file: the same key
+// after a restart (the KeyFile closed, the path opened again), equal to the
+// RFC 5869 §2 transcription under the file's current key, and a new one
+// after rotate. A New Sealer over the old derived bytes opens what it
+// sealed through rotate and retire, never with current false, and one over
+// the new derived bytes refuses it (RFC 5116 §2.2: FAIL unless the key
+// matches).
+func TestDeriveAcrossRotation(t *testing.T) {
 	const label Label = "example/cursor"
 	path := filepath.Join(privateDir(t), "sealing.key")
 	a := createKeyFile(t, path)
-	before, err := a.Sealer().Subkey(label)
+	before, err := derivedBytes(a.Sealer(), label)
 	if err != nil {
-		t.Fatalf("Subkey: %v", err)
+		t.Fatalf("derived key: %v", err)
 	}
 	if want := refHKDF(readKeyLines(t, path)[0].key[:], nil, "sealed/subkey\x00"+string(label), keyLen); !bytes.Equal(before[:], want) {
-		t.Errorf("Subkey = %x, want the current key's %x", before, want)
+		t.Errorf("derived key = %x, want the current key's %x", before, want)
 	}
 	if err := a.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
 	}
 	b := openKeyFile(t, path)
-	if again, err := b.Sealer().Subkey(label); err != nil || again != before {
-		t.Errorf("Subkey after a restart = %x, %v; want %x", again, err, before)
+	if again, err := derivedBytes(b.Sealer(), label); err != nil || again != before {
+		t.Errorf("derived key after a restart = %x, %v; want %x", again, err, before)
 	}
 	value, err := New(before).SealAtRest("example/cursor", []byte("c"))
 	if err != nil {
@@ -488,21 +488,21 @@ func TestSubkeyAcrossRotation(t *testing.T) {
 	if err := b.rotate(t.Context()); err != nil {
 		t.Fatalf("rotate: %v", err)
 	}
-	after, err := b.Sealer().Subkey(label)
+	after, err := derivedBytes(b.Sealer(), label)
 	if err != nil || after == before {
-		t.Fatalf("Subkey after rotate = %x, %v; want a new key", after, err)
+		t.Fatalf("derived key after rotate = %x, %v; want a new key", after, err)
 	}
 	if want := refHKDF(readKeyLines(t, path)[0].key[:], nil, "sealed/subkey\x00"+string(label), keyLen); !bytes.Equal(after[:], want) {
-		t.Errorf("Subkey after rotate = %x, want the new current key's %x", after, want)
+		t.Errorf("derived key after rotate = %x, want the new current key's %x", after, want)
 	}
 	if err := b.retire(t.Context()); err != nil {
 		t.Fatalf("retire: %v", err)
 	}
 	if p, cur, err := New(before).OpenAtRest("example/cursor", value); err != nil || !cur || string(p) != "c" {
-		t.Errorf("New(the old Subkey).OpenAtRest after retire = %q, %v, %v; want c, true, nil", p, cur, err)
+		t.Errorf("New(the old derived key).OpenAtRest after retire = %q, %v, %v; want c, true, nil", p, cur, err)
 	}
 	if _, _, err := New(after).OpenAtRest("example/cursor", value); !errors.Is(err, ErrInvalid) {
-		t.Errorf("New(the new Subkey).OpenAtRest(the old value) = %v, want ErrInvalid", err)
+		t.Errorf("New(the new derived key).OpenAtRest(the old value) = %v, want ErrInvalid", err)
 	}
 }
 

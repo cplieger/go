@@ -83,7 +83,7 @@ func fetch(ctx context.Context, c *http.Client, path string) error {
 func limitGate(t *testing.T, up http.RoundTripper) (*callgate.Gate, *callgate.Binding, *http.Client) {
 	t.Helper()
 	g := newGate(t, newStore(), func(c *callgate.Config) { c.Classify = limitedOf })
-	return g, g.Bind(secret("key-a")), &http.Client{Transport: g.Wrap(up)}
+	return g, g.Bind(t.Context(), secret("key-a")), &http.Client{Transport: g.Wrap(up)}
 }
 
 func notSent(t *testing.T, up *scripted, path string) {
@@ -220,7 +220,7 @@ func TestLimitHoldsAtHeaders(t *testing.T) {
 			return classify(err)
 		}
 		g := newGate(t, newStore(), func(c *callgate.Config) { c.Classify = unavailable })
-		b, client := g.Bind(secret("key-a")), &http.Client{Transport: g.Wrap(up)}
+		b, client := g.Bind(t.Context(), secret("key-a")), &http.Client{Transport: g.Wrap(up)}
 		start := time.Now()
 		go func() {
 			_ = b.Call(t.Context(), callgate.Person, func(ctx context.Context) error { return fetch(ctx, client, "/unavailable") })
@@ -250,7 +250,7 @@ func TestLimitHoldsAtHeaders(t *testing.T) {
 	})
 	inBubble(t, "admitted_done", func(t *testing.T) {
 		g := newGate(t, newStore(), hookFed)
-		b := g.Bind(secret("key-a"))
+		b := g.Bind(t.Context(), secret("key-a"))
 		start := time.Now()
 		_ = b.Call(t.Context(), callgate.Person, func(ctx context.Context) error {
 			admitted(t, ctx, g, read).Done(true, http.StatusTooManyRequests)
@@ -276,7 +276,7 @@ func TestLimitHoldsAtHeaders(t *testing.T) {
 		_, err := g.Admit(t.Context(), core)
 		refusedUntil(t, err, callgate.CodeHeld, start.Add(time.Minute))
 		admitted(t, t.Context(), g, search).Done(true, http.StatusOK)
-		if called, err := ran(t, g.Bind(secret("key-a")), callgate.Person); !called || err != nil {
+		if called, err := ran(t, g.Bind(t.Context(), secret("key-a")), callgate.Person); !called || err != nil {
 			t.Errorf("a call during core's hold: ran %v, err %v, want it run", called, err)
 		}
 	})
@@ -384,7 +384,7 @@ func TestHoldOutlivesRebuiltClient(t *testing.T) {
 		g := newGate(t, st, mod)
 		until := time.Now().Add(time.Hour)
 		old := &scripted{answer: func(r *http.Request) *http.Response { return reply(r, http.StatusServiceUnavailable, nil, nil) }}
-		_ = g.Bind(secret("key-a")).Call(t.Context(), callgate.Person, func(ctx context.Context) error {
+		_ = g.Bind(t.Context(), secret("key-a")).Call(t.Context(), callgate.Person, func(ctx context.Context) error {
 			return fetch(ctx, &http.Client{Transport: g.Wrap(old)}, "/robots.txt")
 		})
 
@@ -393,7 +393,7 @@ func TestHoldOutlivesRebuiltClient(t *testing.T) {
 		}
 		fresh := &scripted{answer: func(r *http.Request) *http.Response { return reply(r, http.StatusOK, nil, nil) }}
 		client := &http.Client{Transport: g.Wrap(fresh)}
-		b := g.Bind(secret("key-b"))
+		b := g.Bind(t.Context(), secret("key-b"))
 		_, err := g.Probe(t.Context(), secret("key-b"), func(ctx context.Context) error { return fetch(ctx, client, "/robots.txt") })
 		refusedUntil(t, err, callgate.CodeHeld, until)
 		err = b.Call(t.Context(), callgate.Person, func(ctx context.Context) error { return fetch(ctx, client, "/robots.txt") })

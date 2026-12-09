@@ -4,7 +4,7 @@ import "time"
 
 // TypeAlias tests that type aliases are resolved properly.
 type MyString = string
-type MyInt = int
+type MyInt = int32
 
 // HasAliases uses type aliases as field types.
 type HasAliases struct {
@@ -27,7 +27,7 @@ type DoublePtr struct {
 
 // MapOfMap has a map[string]map[string]int field.
 type MapOfMap struct {
-	Nested map[string]map[string]int `json:"nested"`
+	Nested map[string]map[string]int32 `json:"nested"`
 }
 
 // TagOmitemptyRequired: omitempty but non-pointer → should still be optional.

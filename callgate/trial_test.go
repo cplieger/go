@@ -72,7 +72,7 @@ func burst(t *testing.T, b1, b2 *callgate.Binding, first, second error) {
 
 func TestHalfOpenRead(t *testing.T) {
 	inBubble(t, "rest_wait_then_run", func(t *testing.T) {
-		b := newGate(t, newStore()).Bind(secret("key-a"))
+		b := newGate(t, newStore()).Bind(t.Context(), secret("key-a"))
 		curveHeld(t, b)
 		var entered atomic.Int32
 		release := make(chan struct{})
@@ -98,7 +98,7 @@ func TestHalfOpenRead(t *testing.T) {
 		}
 	})
 	inBubble(t, "limit_holds_on_next_step", func(t *testing.T) {
-		b := newGate(t, newStore()).Bind(secret("key-a"))
+		b := newGate(t, newStore()).Bind(t.Context(), secret("key-a"))
 		curveHeld(t, b)
 		var entered atomic.Int32
 		release := make(chan struct{})
@@ -115,7 +115,7 @@ func TestHalfOpenRead(t *testing.T) {
 		}
 	})
 	inBubble(t, "no_answer_hands_trial_on", func(t *testing.T) {
-		b := newGate(t, newStore()).Bind(secret("key-a"))
+		b := newGate(t, newStore()).Bind(t.Context(), secret("key-a"))
 		curveHeld(t, b)
 		var entered atomic.Int32
 		first, second := make(chan struct{}), make(chan struct{})
@@ -140,7 +140,7 @@ func TestHalfOpenRead(t *testing.T) {
 		}
 	})
 	inBubble(t, "panicking_trial_hands_on", func(t *testing.T) {
-		b := newGate(t, newStore()).Bind(secret("key-a"))
+		b := newGate(t, newStore()).Bind(t.Context(), secret("key-a"))
 		curveHeld(t, b)
 		panicked := make(chan any, 1)
 		release := make(chan struct{})
@@ -165,7 +165,7 @@ func TestHalfOpenRead(t *testing.T) {
 		}
 	})
 	inBubble(t, "stated_end_owes_none", func(t *testing.T) {
-		b := newGate(t, newStore()).Bind(secret("key-a"))
+		b := newGate(t, newStore()).Bind(t.Context(), secret("key-a"))
 		_ = b.Call(t.Context(), callgate.Background, returns(limited(callgate.Answer{RetryAfter: time.Minute})))
 		time.Sleep(time.Minute)
 		var entered atomic.Int32
@@ -184,7 +184,7 @@ func TestHalfOpenRead(t *testing.T) {
 		}
 	})
 	inBubble(t, "stated_limit_ends_trial", func(t *testing.T) {
-		b := newGate(t, newStore()).Bind(secret("key-a"))
+		b := newGate(t, newStore()).Bind(t.Context(), secret("key-a"))
 		curveHeld(t, b)
 		_ = b.Call(t.Context(), callgate.Background, returns(limited(callgate.Answer{RetryAfter: 30 * time.Second})))
 		time.Sleep(30 * time.Second)
@@ -238,7 +238,7 @@ func TestHalfOpenRead(t *testing.T) {
 	} {
 		inBubble(t, "probe_hold_outlives_trial_"+end.name, func(t *testing.T) {
 			g := newGate(t, newStore())
-			b := g.Bind(secret("key-a"))
+			b := g.Bind(t.Context(), secret("key-a"))
 			curveHeld(t, b)
 			var entered atomic.Int32
 			release := make(chan struct{})
@@ -250,7 +250,7 @@ func TestHalfOpenRead(t *testing.T) {
 			close(release)
 			<-trial
 			time.Sleep(2 * time.Minute)
-			other := g.Bind(secret("key-b"))
+			other := g.Bind(t.Context(), secret("key-b"))
 			callsEnter(t, 1, other, other)
 		})
 		inBubble(t, "group_probe_hold_outlives_trial_"+end.name, func(t *testing.T) {
@@ -274,20 +274,20 @@ func TestHalfOpenRead(t *testing.T) {
 		})
 	}
 	inBubble(t, "burst_stated_answer_owes_none", func(t *testing.T) {
-		b := newGate(t, newStore()).Bind(secret("key-a"))
+		b := newGate(t, newStore()).Bind(t.Context(), secret("key-a"))
 		burst(t, b, b, limited(callgate.Answer{}), limited(callgate.Answer{RetryAfter: 2 * time.Minute}))
 		time.Sleep(2 * time.Minute)
 		callsEnter(t, 2, b, b)
 	})
 	inBubble(t, "burst_shorter_stated_answer_keeps_trial", func(t *testing.T) {
-		b := newGate(t, newStore()).Bind(secret("key-a"))
+		b := newGate(t, newStore()).Bind(t.Context(), secret("key-a"))
 		burst(t, b, b, limited(callgate.Answer{}), limited(callgate.Answer{RetryAfter: 30 * time.Second}))
 		time.Sleep(time.Minute)
 		callsEnter(t, 1, b, b)
 	})
 	inBubble(t, "probe_stated_limit_owes_none", func(t *testing.T) {
 		g := newGate(t, newStore())
-		b := g.Bind(secret("key-a"))
+		b := g.Bind(t.Context(), secret("key-a"))
 		curveHeld(t, b)
 		holdByProbe(t, g)
 		time.Sleep(time.Hour)
@@ -326,7 +326,7 @@ func TestHalfOpenRead(t *testing.T) {
 	})
 	inBubble(t, "probe_stated_hold_then_trial_limit_owes_trial", func(t *testing.T) {
 		g := newGate(t, newStore())
-		b := g.Bind(secret("key-a"))
+		b := g.Bind(t.Context(), secret("key-a"))
 		curveHeld(t, b)
 		var entered atomic.Int32
 		release := make(chan struct{})
@@ -338,7 +338,7 @@ func TestHalfOpenRead(t *testing.T) {
 		close(release)
 		<-trial
 		time.Sleep(10 * time.Minute)
-		other := g.Bind(secret("key-b"))
+		other := g.Bind(t.Context(), secret("key-b"))
 		callsEnter(t, 1, other, other)
 	})
 	inBubble(t, "group_probe_stated_hold_then_trial_limit_owes_trial", func(t *testing.T) {
@@ -361,7 +361,7 @@ func TestHalfOpenRead(t *testing.T) {
 		callsEnter(t, 1, b2, b2)
 	})
 	inBubble(t, "burst_unstated_answer_after_stated_owes_trial", func(t *testing.T) {
-		b := newGate(t, newStore()).Bind(secret("key-a"))
+		b := newGate(t, newStore()).Bind(t.Context(), secret("key-a"))
 		burst(t, b, b, limited(callgate.Answer{RetryAfter: 2 * time.Minute}), limited(callgate.Answer{}))
 		time.Sleep(2 * time.Minute)
 		callsEnter(t, 1, b, b)
@@ -437,7 +437,7 @@ func TestHalfOpenRead(t *testing.T) {
 		callsEnter(t, 2, b2, b2)
 	})
 	inBubble(t, "wait_ends_with_its_caller", func(t *testing.T) {
-		b := newGate(t, newStore()).Bind(secret("key-a"))
+		b := newGate(t, newStore()).Bind(t.Context(), secret("key-a"))
 		curveHeld(t, b)
 		release := make(chan struct{})
 		defer close(release)
@@ -475,7 +475,7 @@ func TestHalfOpenRead(t *testing.T) {
 func TestLongHoldLogsNothing(t *testing.T) {
 	inBubble(t, "gate", func(t *testing.T) {
 		logs, buf := logTo()
-		b := newGate(t, newStore(), logs).Bind(secret("key-a"))
+		b := newGate(t, newStore(), logs).Bind(t.Context(), secret("key-a"))
 		_ = b.Call(t.Context(), callgate.Background, returns(limited(callgate.Answer{RetryAfter: 10 * 24 * time.Hour})))
 		if out := buf.String(); out != "" {
 			t.Errorf("log %q for a ten-day hold, want none", out)

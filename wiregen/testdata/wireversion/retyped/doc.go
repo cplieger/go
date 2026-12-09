@@ -8,5 +8,5 @@ type Doc struct {
 	// Summary sums it up.
 	Summary string `json:"summary"`
 	// Info is a count about it.
-	Info int `json:"info"`
+	Info int32 `json:"info"`
 }

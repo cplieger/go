@@ -10,6 +10,7 @@ import (
 	"go/token"
 	"go/types"
 	"maps"
+	"math"
 	"os"
 	"reflect"
 	"regexp"
@@ -19,6 +20,7 @@ import (
 	"unicode"
 
 	"github.com/cplieger/go/httpwire"
+	"golang.org/x/tools/go/gcexportdata"
 	"golang.org/x/tools/go/packages"
 )
 
@@ -52,12 +54,16 @@ type fieldInfo struct {
 	// Elem is a slice's element or a map's value, planned like a field.
 	Elem   *fieldInfo
 	Bounds *bounds // from the field type's bound methods; nil: none
-	// KeyRange is an integer map key's range, which encoding/json writes and
-	// reads as decimal text; nil for a string or encoding.TextMarshaler key.
-	KeyRange *[2]int64
-	// IntRange is an integer value's Go kind range clipped to JavaScript's
-	// safe integers; checkedBounds narrows it by a declared Range.
+	// KeyRange is an integer map key's range as decimal text, which
+	// encoding/json writes and reads back; nil for a string or
+	// encoding.TextMarshaler key.
+	KeyRange *[2]string
+	// IntRange is an integer value's Go kind range, a uint64's top held at
+	// the int64 one; checkedBounds narrows it by a declared Range.
 	IntRange *[2]int64
+	// Quoted is the field as planned without its ,string option: the scalar
+	// a path or query value carries, since the binder parses it unquoted.
+	Quoted *fieldInfo
 	// Refusals are why this field cannot cross the wire; Generate fails
 	// listing every one.
 	Refusals []string
@@ -133,12 +139,21 @@ type astEngine struct {
 	// never crosses the wire, so it is neither registered nor checked.
 	selected map[*types.Var]bool
 	gen      *generator
+	forms    *inputs // requestForms' answer, once types are planned
 	// sizes is the target's, from the loaded packages: int, uint and
 	// uintptr are 32 or 64 bits by GOARCH.
 	sizes types.Sizes
 	// types are every registered and reached type, by TS name.
 	types    []*typeInfo
 	refusals []string
+}
+
+// requestForms answers the TS request forms of the planned types.
+func (e *astEngine) requestForms() *inputs {
+	if e.forms == nil {
+		e.forms = newInputs(e)
+	}
+	return e.forms
 }
 
 func newASTEngine(ctx context.Context, g *generator) (*astEngine, error) {
@@ -163,7 +178,7 @@ func newASTEngine(ctx context.Context, g *generator) (*astEngine, error) {
 		}
 		return nil, fmt.Errorf("wiregen: load packages: %w", err)
 	}
-	if err := packagesError(pkgs); err != nil {
+	if err := packagesError(pkgs, pkgPaths); err != nil {
 		return nil, err
 	}
 	if e.sizes = pkgs[0].TypesSizes; e.sizes == nil {
@@ -239,10 +254,12 @@ func (e *astEngine) refuseUndecodable() {
 }
 
 // usedDirections returns the directions each type's component is emitted
-// in: those it is reached in from the endpoints' bodies, events and
-// the error envelope, then the response form of every other type that is not only
-// an endpoint's parameters, which become parameters instead. The walk visits
-// every field of each form it emits, so every $ref resolves.
+// in: those it is reached in from the endpoints' bodies, events and the
+// error envelope's fields, then the response form of every other type that
+// is not only an endpoint's parameters, which become parameters instead.
+// The envelope itself gets no component: each error response carries its
+// schema inline. The walk visits every field of each form it emits, so
+// every $ref resolves.
 func (e *astEngine) usedDirections() map[string]map[direction]bool {
 	used := map[string]map[direction]bool{}
 	params := map[string]bool{}
@@ -252,14 +269,17 @@ func (e *astEngine) usedDirections() map[string]map[direction]bool {
 		for _, s := range ep.Successes {
 			e.reach(used, s.Response, dirResponse)
 		}
+		for _, er := range ep.Errors {
+			e.reach(used, er.detail, dirResponse)
+		}
 		params[ep.Params.Name], params[ep.Query.Name] = true, true
 	}
 	for _, ev := range e.gen.Events {
 		e.reach(used, ev.Data, dirResponse)
 	}
-	e.reach(used, e.gen.errorEnvelope, dirResponse)
+	e.reachFields(used, e.gen.errorEnvelope, dirResponse)
 	for _, wt := range e.gen.Types {
-		if len(used[wt.Name]) == 0 && !params[wt.Name] {
+		if len(used[wt.Name]) == 0 && !params[wt.Name] && wt != e.gen.errorEnvelope {
 			e.reach(used, wt, dirResponse)
 		}
 	}
@@ -335,8 +355,16 @@ func (e *astEngine) reach(used map[string]map[direction]bool, wt Type, d directi
 		used[wt.Name] = map[direction]bool{}
 	}
 	used[wt.Name][d] = true
-	ti := e.byName[wt.Name]
-	for _, top := range ti.graphFields() {
+	e.reachFields(used, wt, d)
+}
+
+// reachFields records in used every registered type wt's fields reach, in
+// direction d.
+func (e *astEngine) reachFields(used map[string]map[direction]bool, wt Type, d direction) {
+	if wt == (Type{}) {
+		return
+	}
+	for _, top := range e.byName[wt.Name].graphFields() {
 		for f := top; f != nil; f = f.Elem {
 			if f.Kind == kindStruct || f.mapRef() {
 				e.reach(used, Type{PkgPath: e.gen.typeNames[f.GoTypeName], Name: f.GoTypeName}, d)
@@ -378,38 +406,190 @@ func (g *generator) rootPackages() []string {
 	return paths
 }
 
-// loadPackages loads and type-checks paths. The engine only reads what it
-// returns, which lets a test binary share one load across tests.
+// loadPackages loads paths and every module package they import, and
+// type-checks them from source against every other package's export data:
+// the engine reads syntax (field docs, Bounds bodies) only of those
+// packages, and type-checking the standard library from source doubled each
+// load's time and multiplied its memory tenfold. The engine only reads what
+// it returns, which lets a test binary share one load across tests.
 var loadPackages = func(ctx context.Context, paths []string) ([]*packages.Package, error) {
-	return packages.Load(loadConfig(ctx), paths...)
+	cfg := loadConfig(ctx, packages.NeedName|packages.NeedImports|packages.NeedDeps|packages.NeedModule)
+	graph, err := packages.Load(cfg, paths...)
+	if err != nil {
+		return nil, err
+	}
+	roots := slices.Clone(paths)
+	packages.Visit(graph, nil, func(p *packages.Package) {
+		if p.Module != nil && !slices.Contains(roots, p.PkgPath) {
+			roots = append(roots, p.PkgPath)
+		}
+	})
+	pkgs, err := packages.Load(loadConfig(ctx, packages.NeedSyntax|packages.NeedFiles|packages.NeedExportFile|
+		packages.NeedName|packages.NeedImports|packages.NeedTypesSizes|packages.NeedModule), roots...)
+	if err != nil {
+		return nil, err
+	}
+	return pkgs, checkPackages(ctx, pkgs)
 }
 
-// loadConfig is the go/packages config used to load and type-check the
-// registered packages with CGO disabled. ctx bounds the load, which runs the
-// go command as a subprocess: cancelling it aborts the load rather than
-// leaving the caller with no way to stop it.
-func loadConfig(ctx context.Context) *packages.Config {
-	return &packages.Config{
-		Context: ctx,
-		Mode: packages.NeedSyntax | packages.NeedFiles | packages.NeedTypes |
-			packages.NeedTypesInfo | packages.NeedName | packages.NeedImports |
-			packages.NeedDeps | packages.NeedTypesSizes,
-		Env: append(defaultEnv(), "CGO_ENABLED=0"),
+// checkPackages type-checks the parsed roots, each root's imports before it,
+// through one package map: a root is its own check's package, and any other
+// package is read from the export data go list wrote, so export data naming a
+// root resolves to it and every type has one identity.
+func checkPackages(ctx context.Context, roots []*packages.Package) error {
+	if len(roots) == 0 {
+		return nil // packagesError reports each missing root
+	}
+	isRoot := make(map[*packages.Package]bool, len(roots))
+	for _, p := range roots {
+		isRoot[p] = true
+	}
+	ex := &exportReader{fset: roots[0].Fset, files: make(map[string]string), known: make(map[string]*types.Package)}
+	var order []*packages.Package
+	packages.Visit(roots, nil, func(p *packages.Package) {
+		ex.files[p.PkgPath] = p.ExportFile
+		if isRoot[p] {
+			order = append(order, p)
+		}
+	})
+	// One root at a time: concurrent checks sharing export-data types race
+	// inside go/types in Go 1.27.5 (https://go.dev/issue/81122).
+	for _, p := range order {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		p.Types = types.NewPackage(p.PkgPath, p.Name)
+		ex.known[p.PkgPath] = p.Types
+		checkPackage(p, ex)
+	}
+	return nil
+}
+
+// exportReader reads packages from go list's export files into one package
+// map, which also holds every root checked from source.
+type exportReader struct {
+	fset  *token.FileSet
+	files map[string]string // export file by package path
+	known map[string]*types.Package
+}
+
+func (ex *exportReader) read(path string) (*types.Package, error) {
+	if pkg := ex.known[path]; pkg != nil && pkg.Complete() {
+		return pkg, nil
+	}
+	if ex.files[path] == "" {
+		return nil, fmt.Errorf("go list wrote no export data for %s", path)
+	}
+	f, err := os.Open(ex.files[path])
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	// Go 1.27's go list -export writes an archive, which only NewReader opens.
+	r, err := gcexportdata.NewReader(f) //nolint:staticcheck // see above
+	if err != nil {
+		return nil, fmt.Errorf("export data for %s: %w", path, err)
+	}
+	return gcexportdata.Read(r, ex.fset, ex.known, path)
+}
+
+// importer answers p's imports: a package already typed (a root, or one read
+// before) as it is, any other from export data.
+func (ex *exportReader) importer(p *packages.Package) types.Importer {
+	return importerFunc(func(path string) (*types.Package, error) {
+		if path == "unsafe" {
+			return types.Unsafe, nil
+		}
+		imp := p.Imports[path]
+		if imp == nil {
+			return nil, fmt.Errorf("no metadata for %s", path)
+		}
+		if imp.Types == nil {
+			t, err := ex.read(imp.PkgPath)
+			if err != nil {
+				return nil, err
+			}
+			imp.Types = t
+		}
+		return imp.Types, nil
+	})
+}
+
+// checkPackage type-checks p's syntax into p.Types, which the caller creates
+// and registers, and p.TypesInfo, reporting each type error in p.Errors as
+// go/packages does.
+func checkPackage(p *packages.Package, ex *exportReader) {
+	conf := &types.Config{
+		Importer: ex.importer(p),
+		Sizes:    p.TypesSizes,
+		Error: func(err error) {
+			if te, ok := errors.AsType[types.Error](err); ok {
+				p.TypeErrors = append(p.TypeErrors, te)
+				p.Errors = append(p.Errors, packages.Error{Pos: te.Fset.Position(te.Pos).String(), Msg: te.Msg, Kind: packages.TypeError})
+			}
+		},
+	}
+	if p.Module != nil && p.Module.GoVersion != "" {
+		conf.GoVersion = "go" + p.Module.GoVersion
+	}
+	p.TypesInfo = &types.Info{
+		Types:        make(map[ast.Expr]types.TypeAndValue),
+		Defs:         make(map[*ast.Ident]types.Object),
+		Uses:         make(map[*ast.Ident]types.Object),
+		Implicits:    make(map[ast.Node]types.Object),
+		Instances:    make(map[*ast.Ident]types.Instance),
+		Scopes:       make(map[ast.Node]*types.Scope),
+		Selections:   make(map[*ast.SelectorExpr]*types.Selection),
+		FileVersions: make(map[*ast.File]string),
+	}
+	if err := types.NewChecker(conf, p.Fset, p.Types, p.TypesInfo).Files(p.Syntax); err != nil && len(p.Errors) == 0 {
+		p.Errors = append(p.Errors, packages.Error{Pos: "-", Msg: err.Error(), Kind: packages.UnknownError})
+	}
+	p.IllTyped = len(p.Errors) > 0
+	for _, imp := range p.Imports {
+		p.IllTyped = p.IllTyped || imp.IllTyped
 	}
 }
 
-// packagesError aggregates every load/type error reported across pkgs, or
-// returns nil. Reporting all errors at once lets a consumer fix a
-// multi-package or multi-error misconfiguration in a single run.
-func packagesError(pkgs []*packages.Package) error {
+type importerFunc func(path string) (*types.Package, error)
+
+func (f importerFunc) Import(path string) (*types.Package, error) { return f(path) }
+
+// loadConfig is the go/packages config used to load the registered packages
+// with CGO disabled. ctx bounds the load, which runs the go command as a
+// subprocess: cancelling it aborts the load rather than leaving the caller
+// with no way to stop it.
+func loadConfig(ctx context.Context, mode packages.LoadMode) *packages.Config {
+	return &packages.Config{Context: ctx, Mode: mode, Env: append(defaultEnv(), "CGO_ENABLED=0")}
+}
+
+// packagesError aggregates every load/type error reported across the graph
+// rooted at pkgs, so a consumer fixes them in one run; with none, it reports
+// each requested root the load did not return or could not type-check. An
+// export-data load can answer a failed go list with no packages and a nil
+// error (https://github.com/golang/go/issues/83189).
+func packagesError(pkgs []*packages.Package, roots []string) error {
 	var errs []error
-	for _, pkg := range pkgs {
+	packages.Visit(pkgs, func(pkg *packages.Package) bool {
 		for _, e := range pkg.Errors {
 			msg := e.Msg
 			if e.Pos != "" {
 				msg = e.Pos + ": " + e.Msg
 			}
 			errs = append(errs, fmt.Errorf("wiregen: package %s: %s", pkg.PkgPath, msg))
+		}
+		return true
+	}, nil)
+	if len(errs) > 0 {
+		return errors.Join(errs...)
+	}
+	for _, root := range roots {
+		i := slices.IndexFunc(pkgs, func(p *packages.Package) bool { return p.PkgPath == root })
+		switch {
+		case i < 0:
+			errs = append(errs, fmt.Errorf("wiregen: package %s: the load returned no package", root))
+		case pkgs[i].IllTyped:
+			errs = append(errs, fmt.Errorf("wiregen: package %s: type-checking failed with no error reported", root))
 		}
 	}
 	return errors.Join(errs...)
@@ -961,10 +1141,14 @@ func ownEmbeds(embeds []embedInfo, owner Type) {
 func (e *astEngine) resolveNamedField(f *types.Var, tag jsonTag, depth int, pkg *packages.Package, allPkgs map[string]*packages.Package) fieldInfo {
 	quoted := tag.quoted && quotable(f.Type())
 	fi := e.resolveFieldType(f.Type(), depth)
+	fi.WireName = cmp.Or(tag.name, f.Name())
+	if b := libraryBounds(f, fi.WireName); b != nil && fi.Bounds == nil {
+		fi.Bounds = b
+	}
 	if quoted {
 		fi.quote()
 	}
-	fi.WireName = cmp.Or(tag.name, f.Name())
+	fi.refuseWide()
 	fi.Tagged = tag.name != ""
 	fi.GoName = f.Name()
 	fi.Doc = findFieldDoc(f, pkg, allPkgs)
@@ -1015,15 +1199,38 @@ func (e *astEngine) applyConst(tag string, fi *fieldInfo) {
 
 // quote plans fi under the ,string option, which encoding/json applies to
 // the scalar it resolved to: the value crosses as the text of its JSON
-// encoding, held to that encoding's grammar.
+// encoding, held to that encoding's grammar. A signed integer keeps its
+// Range, which the binder checks on the number the text carries.
 func (fi *fieldInfo) quote() {
 	switch {
-	case fi.Bounds != nil:
+	case fi.Bounds != nil && (fi.Kind != kindInt || !fi.Bounds.hasRange):
 		fi.refuse("is bounded, and a ,string field crosses as text its bounds do not describe")
 	case fi.Kind != kindRefused:
-		fi.Bounds = &bounds{pattern: quotedPatterns[fi.Kind]}
+		plain := *fi
+		fi.Quoted = &plain
+		fi.Bounds = &bounds{pattern: quotedPatterns[fi.Kind], decimal: plain.decimalRange()}
 		fi.Kind, fi.TSType = kindQuoted, tsString
 	}
+}
+
+// decimalRange is integer fi's checked range as decimal text, a 64-bit
+// unsigned kind's top past the int64 one IntRange holds; nil for any other
+// kind.
+func (fi *fieldInfo) decimalRange() *[2]string {
+	if fi.Kind != kindInt && fi.Kind != kindUint {
+		return nil
+	}
+	c := fi.checkedBounds()
+	return decimalText(&[2]int64{c.min, c.max}, fi.Kind == kindUint)
+}
+
+// decimalText is integer range r as decimal text, an unsigned top held at
+// the int64 one (kindRange) written as 2^64-1.
+func decimalText(r *[2]int64, unsigned bool) *[2]string {
+	if unsigned && r[1] == math.MaxInt64 {
+		return &[2]string{"0", strconv.FormatUint(math.MaxUint64, 10)}
+	}
+	return &[2]string{strconv.FormatInt(r[0], 10), strconv.FormatInt(r[1], 10)}
 }
 
 // quotedPatterns are the texts encoding/json writes under ,string, by the
@@ -1303,7 +1510,7 @@ func (e *astEngine) applyBounds(t *types.Named, fullName string, fi *fieldInfo) 
 	fi.Bounds = b
 	// A Range on a non-integer leaves IntRange nil; misfit refused it above.
 	if c := fi.checkedBounds(); fi.IntRange != nil && c.hasRange && c.min > c.max {
-		fi.refuse(fmt.Sprintf("%s Range %d to %d lies outside %d to %d, its kind's range within JavaScript's safe integers", fullName, b.min, b.max, fi.IntRange[0], fi.IntRange[1]))
+		fi.refuse(fmt.Sprintf("%s Range %d to %d lies outside %d to %d, its kind's range", fullName, b.min, b.max, fi.IntRange[0], fi.IntRange[1]))
 	}
 }
 
@@ -1446,6 +1653,7 @@ func (e *astEngine) resolveSliceType(ut *types.Slice, fi *fieldInfo) {
 		return
 	}
 	elemFI := e.resolveFieldType(elem, 0)
+	elemFI.refuseWide()
 	ts := elemFI.memberTS()
 	if elemFI.nullable() {
 		ts = "(" + ts + ")"
@@ -1456,6 +1664,7 @@ func (e *astEngine) resolveSliceType(ut *types.Slice, fi *fieldInfo) {
 
 func (e *astEngine) resolveMapType(ut *types.Map, fi *fieldInfo) {
 	valFI := e.resolveFieldType(ut.Elem(), 0)
+	valFI.refuseWide()
 	fi.Kind, fi.TSType, fi.Elem = kindMap, "{ [key: string]: "+valFI.memberTS()+" }", &valFI
 	fi.inheritRefusals("map value", &valFI)
 	e.planMapKey(ut.Key(), fi)
@@ -1481,7 +1690,7 @@ func (e *astEngine) planMapKey(key types.Type, fi *fieldInfo) {
 		// A map key is not addressable, so a pointer receiver's MarshalText
 		// is never called, but its UnmarshalText reads the key back, and need
 		// not accept the decimal written.
-		fi.KeyRange = e.integerRange(b.Kind())
+		fi.KeyRange = decimalText(e.integerRange(b.Kind()), b.Info()&types.IsUnsigned != 0)
 		if unmarshals {
 			fi.InRefusals = append(fi.InRefusals, "map key "+key.String()+" is written as a decimal integer but read through UnmarshalText, which need not accept it")
 		}
@@ -1509,10 +1718,8 @@ func (e *astEngine) integerRange(k types.BasicKind) *[2]int64 {
 	return kindRange(k)
 }
 
-// kindRange is the range of an integer kind, a machine-sized one at 64 bits,
-// clipped to JavaScript's safe integers, the widest range fc.integer draws.
+// kindRange is the range of an integer kind, a machine-sized one at 64 bits.
 func kindRange(k types.BasicKind) *[2]int64 {
-	const safe = maxSafeInteger
 	switch k {
 	case types.Int8:
 		return &[2]int64{-1 << 7, 1<<7 - 1}
@@ -1527,9 +1734,9 @@ func kindRange(k types.BasicKind) *[2]int64 {
 	case types.Uint32:
 		return &[2]int64{0, 1<<32 - 1}
 	case types.Uint, types.Uint64, types.Uintptr:
-		return &[2]int64{0, safe}
+		return &[2]int64{0, math.MaxInt64}
 	}
-	return &[2]int64{-safe, safe}
+	return &[2]int64{math.MinInt64, math.MaxInt64}
 }
 
 // mapRef reports that f references a registered named map by name, its value

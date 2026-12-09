@@ -23,8 +23,8 @@ type ResealHook struct {
 
 // ResealInput is what a hook seals and opens with. Before the rotation
 // Sealer holds the old key alone; after it, the new key seals and both
-// open. A holder that keeps values on a Subkey takes the old subkey from
-// Before and the new one from Sealer, since Subkey derives from the
+// open. A holder that keeps values on a derived Sealer judges them with
+// Before.Derive and Sealer.Derive of its label, since Derive follows the
 // current key only.
 type ResealInput struct {
 	// Sealer is the live key file's Sealer.
@@ -38,14 +38,14 @@ type ResealInput struct {
 // ResealPending is a hook's count, over SealAtRest values only. A holder on
 // the key file's own Sealer judges each value with in.Sealer: current true
 // is current, current false is Stale, no open is Unopenable. A holder on a
-// Subkey judges with two subkeys: a value that opens under in.Sealer's is
-// current, one that opens only under in.Before's is Stale, and one that
-// opens under neither is Unopenable.
+// derived Sealer judges with both Derive views: a value that opens under
+// in.Sealer's is current, one that opens only under in.Before's is Stale,
+// and one that opens under neither is Unopenable.
 type ResealPending struct {
 	// Unopenable names each value no key the file holds opens, by a
 	// reference the operator can clear (a settings path, a user ID, a
 	// record ID): never a value, a URL or stored bytes.
 	Unopenable []string
-	// Stale is how many values need the previous key (or subkey).
+	// Stale is how many values need the previous key, or its derived key.
 	Stale int
 }

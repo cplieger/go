@@ -178,6 +178,9 @@ func (g *generator) eachType(fn func(*Type)) {
 		for j := range e.Successes {
 			slots = append(slots, &e.Successes[j].Response)
 		}
+		for j := range e.Errors {
+			slots = append(slots, &e.Errors[j].detail)
+		}
 	}
 	for i := range g.Events {
 		slots = append(slots, &g.Events[i].Data)

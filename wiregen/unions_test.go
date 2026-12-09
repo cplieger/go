@@ -98,13 +98,10 @@ func TestUnion_Decoder(t *testing.T) {
 		"export const decodeTiming: Decoder<Timing> = (v) => {",
 		`const tag = reqOneOf(o, "kind", ["identity", "shift", "linear"] as const, "$.timing");`,
 		`    case "identity": {`,
-		`      refuseKeys(o, ["ms", "scale", "offset_ms"], "$.timing");`,
 		`      const out: globalThis.Extract<Timing, { kind: "identity" }> = {`,
 		`        kind: tag,`,
-		`      refuseKeys(o, ["scale", "offset_ms"], "$.timing");`,
 		`      const out: globalThis.Extract<Timing, { kind: "shift" }> = {`,
-		`      refuseKeys(o, ["side"], "$.shape");`,
-		"import { own, asObject, reqNum, reqRaw, reqOneOf, decodeArray, refuseKeys, checkRange, type Decoder }",
+		"import { own, asObject, reqNum, reqRaw, reqOneOf, decodeArray, checkRange, type Decoder }",
 		`timing: decodeTiming(reqRaw(o, "timing", "$.holder")),`,
 	} {
 		if !strings.Contains(out, want) {
@@ -271,8 +268,6 @@ func TestUnion_PayloadTypes(t *testing.T) {
 	decoders := mustGen(t, commandReg().decodersFile)
 	for _, want := range []string{
 		`    case "close": {`,
-		`      refuseKeys(o, ["payload"], "$.command");`,
-		`      refuseKeys(o, ["chat_id"], "$.command");`,
 		"decodeCreateChat(",
 		"decodeRename(",
 	} {
@@ -303,7 +298,7 @@ func TestUnion_PayloadOpenAPI(t *testing.T) {
 		`{"type":"rename","chat_id":"c","payload":{"name":"n"}}`: true,
 		`{"type":"close","chat_id":"c"}`:                         true,
 		`{"type":"create","payload":{"name":"n"}}`:               false,
-		`{"type":"close","payload":{"name":"n"}}`:                false,
+		`{"type":"close","payload":{"name":"n"}}`:                true,
 	} {
 		if err := validates(t, s, body); (err == nil) != ok {
 			t.Errorf("%s: validates = %v, want ok %v", body, err, ok)
@@ -321,9 +316,9 @@ func TestUnion_PayloadTypeReachedOnlyThroughPayload(t *testing.T) {
 	doc := mustGen(t, r.openapiFile)
 	// Nested is reached only through the rename payload of a request body, so
 	// its request form exists and the request case references it.
-	component(t, doc, "NestedInput")
-	if got := prop(t, component(t, doc, "CommandInput.rename"), "payload"); got != `{"anyOf":[{"$ref":"#/components/schemas/NestedInput"},{"type":"null"}]}` {
-		t.Errorf("the request rename payload = %s, want a nullable NestedInput $ref", got)
+	component(t, doc, "Nested")
+	if got := prop(t, component(t, doc, "Command.rename"), "payload"); got != `{"anyOf":[{"$ref":"#/components/schemas/Nested"},{"type":"null"}]}` {
+		t.Errorf("the request rename payload = %s, want a nullable Nested $ref", got)
 	}
 	if _, err := r.arbitrariesFile(t.Context()); err != nil {
 		t.Fatalf("arbitraries: %v", err)

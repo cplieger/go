@@ -2,7 +2,7 @@
   "components": {
     "schemas": {
       "Page": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "properties": {
           "items": {
             "items": {
@@ -17,8 +17,8 @@
             "type": "string"
           },
           "total": {
-            "maximum": 9007199254740991,
-            "minimum": -9007199254740991,
+            "maximum": 2147483647,
+            "minimum": -2147483648,
             "type": "integer"
           }
         },
@@ -29,11 +29,11 @@
         "type": "object"
       },
       "Peer": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "properties": {
           "id": {
-            "maximum": 9007199254740991,
-            "minimum": -9007199254740991,
+            "maximum": 2147483647,
+            "minimum": -2147483648,
             "type": "integer"
           },
           "name": {

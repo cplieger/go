@@ -2,13 +2,21 @@
 
 This page lists, newest first, what each release of sealed changed in its answers and what an app does about it. It is for a developer moving an app to a newer release. Every release reads the key files earlier releases wrote and opens the values they sealed, as [Versioning](format.md#versioning) promises. So no upgrade migrates a key or a value.
 
+## Upgrading to v2.0.0-dev.2
+
+`Sealer.Subkey` is replaced by `Sealer.Derive`, which returns a `Sealer` that follows its parent's key instead of a copy of one derived key.
+
+1. Replace `sealed.New(key)` over `s.Subkey(label)` with `s.Derive(label)`. Call it once, at construction, even while `s` holds no key: the derived `Sealer` answers `ErrNoKey` until the key file has a key, takes the new key after `rotate-key`, and answers `ErrNoKey` once the key file closes. The derivation is unchanged, so every value sealed under `New(s.Subkey(label))` opens under `s.Derive(label)`.
+2. In a re-seal hook or pending count whose holder keeps values on a derived `Sealer`, replace the two subkeys with `in.Before.Derive(label)` and `in.Sealer.Derive(label)`.
+3. Delete any code that re-derives a subkey at each call or caches one by its bytes to follow a key created later or a close.
+
 ## Upgrading to v2.0.0-dev.1
 
 sealed moves to a v2 module in which an app changes its keys only through two verbs: the `rotate-key` command, run with the app stopped, and the running app's retire. No key file or value format changed, so v2 reads every key file v1 wrote and opens every value it sealed. Make these edits, in order:
 
 1. Move each library you hand the key file's `Sealer` to onto its sealed v2 release first, such as httpwire for `WithSealer`. A v2 `*Sealer` is another type than a v1 `*Sealer`, so a library still on v1 does not take it.
 2. Change every import of `github.com/cplieger/go/sealed` to `github.com/cplieger/go/sealed/v2`, and the require in `go.mod` with it.
-3. Pass `sealed.WithLongestTTL(d)` to every `OpenKeyFile`, the running app's and the host command's, with `d` from the app's configuration covering every expiring value sealed on the key file's `Sealer`: the app's own and those of every library it hands that `Sealer` to, and those the v1 build sealed before the upgrade. The key file's `Sealer` now refuses a `Seal` over `d` with `ErrLongTTL`, and every `Seal` when no bound is passed, so an app that seals no expiring value passes none. Put a value a client holds for long, such as a trusted-device cookie, on a `Sealer` built with `New` from a `Subkey` instead, as access does, and httpwire will. `SealAtRest` is unchanged.
+3. Pass `sealed.WithLongestTTL(d)` to every `OpenKeyFile`, the running app's and the host command's, with `d` from the app's configuration covering every expiring value sealed on the key file's `Sealer`: the app's own and those of every library it hands that `Sealer` to, and those the v1 build sealed before the upgrade. The key file's `Sealer` now refuses a `Seal` over `d` with `ErrLongTTL`, and every `Seal` when no bound is passed, so an app that seals no expiring value passes none. Put a value a client holds for long, such as a trusted-device cookie, on a `Sealer` built with `New` from a `Subkey` instead. `SealAtRest` is unchanged.
 4. Replace each call to `KeyFile.Rotate`, which is no longer exported, with a host command that runs `RunRotateKey` with the app stopped. Pass it the open `KeyFile`, the command's arguments, its stdout and stderr, and a `ResealHook` for each store that holds sealed values, under a holder name of a-z, 0-9 and `._/-`. Return its exit code. [Rotating and retiring keys](rotation.md) gives its cases, output and exit codes, and what a hook must do.
 5. Replace each call to `KeyFile.Retire`, which is no longer exported, with the running app's admin verb calling `RetireKey`. Pass it the same `KeyFile` and each store's `PendingCount` under the holder name its hook has. It waits for the larger of the bound `rotate-key` recorded and the key file's own. Answer a `*RetireRefusalError` by its `Code()` and its facts, and a `key_copy_mismatch` also by its `Copy`, `before`, `after` or `retired`, since each copy has its own fix in [rotation.md](rotation.md#retiring-the-previous-key).
 6. Delete every match on `ErrRotationPending`, which is removed: `rotate-key` makes a new key only while the key file holds one, and otherwise resumes or checks again the rotation already made.

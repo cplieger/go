@@ -72,11 +72,11 @@ export const decodeUser: Decoder<User> = (v) => {
     address: decodeAddress(reqRaw(o, "address", "$.user")),
     name: reqStr(o, "name", "$.user"),
     status: reqOneOf(o, "status", STATUSS, "$.user"),
-    id: checkRange(reqNum(o, "id", "$.user"), -9007199254740991, 9007199254740991, "$.user.id"),
+    id: checkRange(reqNum(o, "id", "$.user"), -2147483648, 2147483647, "$.user.id"),
   };
   {
     const $v = own(o, "age");
-    if ($v !== undefined && $v !== null) out.age = checkRange(reqNum(o, "age", "$.user"), -9007199254740991, 9007199254740991, "$.user.age");
+    if ($v !== undefined && $v !== null) out.age = checkRange(reqNum(o, "age", "$.user"), -2147483648, 2147483647, "$.user.age");
   }
   {
     const $v = own(o, "email");
@@ -92,7 +92,7 @@ export const decodeUser: Decoder<User> = (v) => {
 export const decodeWithEmbedding: Decoder<WithEmbedding> = (v) => {
   const o = asObject(v, "$.with_embedding");
   const out: WithEmbedding = {
-    id: checkRange(reqNum(o, "id", "$.with_embedding"), -9007199254740991, 9007199254740991, "$.with_embedding.id"),
+    id: checkRange(reqNum(o, "id", "$.with_embedding"), -2147483648, 2147483647, "$.with_embedding.id"),
     created_at: reqStr(o, "created_at", "$.with_embedding"),
     name: reqStr(o, "name", "$.with_embedding"),
   };

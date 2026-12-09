@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -32,10 +33,13 @@ func wantUnavailable(t *testing.T, err error, path string, cause syscall.Errno) 
 	if oerr.Code != CodeUnavailable || oerr.Path != path {
 		t.Errorf("Code, Path = %q, %q; want %q, %q", oerr.Code, oerr.Path, CodeUnavailable, path)
 	}
-	for _, want := range []string{path, "running", "in-process"} {
+	for _, want := range []string{"running", "in-process"} {
 		if !strings.Contains(oerr.Hint, want) {
 			t.Errorf("hint %q, want it to carry %q", oerr.Hint, want)
 		}
+	}
+	if strings.Contains(oerr.Hint, path) {
+		t.Errorf("hint %q names the path", oerr.Hint)
 	}
 	if !errors.Is(err, cause) {
 		t.Errorf("error %v does not match %v", err, cause)
@@ -158,8 +162,11 @@ func TestDialError_classifies(t *testing.T) {
 		if oerr.Code != CodeDenied || oerr.Path != path {
 			t.Errorf("Code, Path = %q, %q; want %q, %q", oerr.Code, oerr.Path, CodeDenied, path)
 		}
-		if !strings.Contains(oerr.Hint, runAsTheServersUser) || !strings.Contains(oerr.Hint, path) {
-			t.Errorf("hint %q, want it to name the path and %q", oerr.Hint, runAsTheServersUser)
+		if !strings.Contains(oerr.Hint, runAsTheServersUser) {
+			t.Errorf("hint %q, want it to carry %q", oerr.Hint, runAsTheServersUser)
+		}
+		if strings.Contains(oerr.Hint, path) {
+			t.Errorf("hint %q names the path", oerr.Hint)
 		}
 		if !errors.Is(err, syscall.EACCES) {
 			t.Errorf("error %v does not match EACCES", err)
@@ -171,13 +178,17 @@ func TestDialError_classifies(t *testing.T) {
 	t.Run("ECONNREFUSED is admin_unavailable", func(t *testing.T) {
 		wantUnavailable(t, dialError(path, dial(syscall.ECONNREFUSED)), path, syscall.ECONNREFUSED)
 	})
-	t.Run("any other error carries no code", func(t *testing.T) {
+	t.Run("any other error is admin_dial_failed", func(t *testing.T) {
 		err := dialError(path, dial(syscall.EMFILE))
-		if oerr, ok := errors.AsType[*Error](err); ok {
-			t.Errorf("EMFILE got code %q, want none", oerr.Code)
+		oerr := asError(t, err)
+		if oerr.Code != CodeDialFailed || oerr.Path != path {
+			t.Errorf("Code, Path = %q, %q; want %q, %q", oerr.Code, oerr.Path, CodeDialFailed, path)
 		}
-		if !errors.Is(err, syscall.EMFILE) || !strings.Contains(err.Error(), path) {
-			t.Errorf("error %v, want EMFILE wrapped with the path", err)
+		if !errors.Is(err, syscall.EMFILE) {
+			t.Errorf("error %v does not match EMFILE", err)
+		}
+		if msg := err.Error(); strings.Contains(msg, path) || !strings.Contains(msg, "too many open files") {
+			t.Errorf("error %q, want the operating system's reason and no path", msg)
 		}
 	})
 }
@@ -191,7 +202,53 @@ func TestClient_aPathTooLongToDialCarriesNoCode(t *testing.T) {
 	if oerr, ok := errors.AsType[*Error](err); ok {
 		t.Errorf("got code %q, want none", oerr.Code)
 	}
-	if !strings.Contains(err.Error(), path) {
-		t.Errorf("error %v, want it to name the path", err)
+	msg := err.Error()
+	if strings.Contains(msg, path) {
+		t.Errorf("error %q names the path", msg)
+	}
+	if !strings.Contains(msg, strconv.Itoa(len(path))) || !strings.Contains(msg, "107") {
+		t.Errorf("error %q, want the path's length and the limit", msg)
+	}
+}
+
+// credSock shapes a socket path like a credential, so any part of it that
+// reaches a message is visible in the test's output.
+const credSock = "api-key-AKIAIOSFODNN7EXAMPLE.sock"
+
+// TestCredentialShapedPath checks the ruling on every code Client answers: no
+// message or hint holds the socket path or its name, Error.Path holds the
+// path whole, and the operating system's reason still matches with errors.Is.
+func TestCredentialShapedPath(t *testing.T) {
+	path := filepath.Join(shortRoot(t), credSock)
+	dial := func(errno syscall.Errno) error {
+		return &net.OpError{Op: "dial", Net: "unix", Err: os.NewSyscallError("connect", errno)}
+	}
+	for _, tc := range []struct {
+		name  string
+		errno syscall.Errno
+		code  string
+	}{
+		{name: "denied", errno: syscall.EACCES, code: CodeDenied},
+		{name: "unavailable", errno: syscall.ENOENT, code: CodeUnavailable},
+		{name: "dial failed", errno: syscall.EMFILE, code: CodeDialFailed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := dialError(path, dial(tc.errno))
+			oerr := asError(t, err)
+			if oerr.Code != tc.code || oerr.Path != path {
+				t.Errorf("Code, Path = %q, %q; want %q, %q", oerr.Code, oerr.Path, tc.code, path)
+			}
+			for _, leak := range []string{path, credSock} {
+				if strings.Contains(err.Error(), leak) {
+					t.Errorf("error %q names %q", err, leak)
+				}
+				if strings.Contains(oerr.Hint, leak) {
+					t.Errorf("hint %q names %q", oerr.Hint, leak)
+				}
+			}
+			if !errors.Is(err, tc.errno) {
+				t.Errorf("error %v does not match %v", err, tc.errno)
+			}
+		})
 	}
 }

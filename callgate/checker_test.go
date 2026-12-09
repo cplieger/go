@@ -287,7 +287,7 @@ func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
 func TestReadSource(t *testing.T) {
 	type row struct{ Title string }
 	inBubble(t, "found", func(t *testing.T) {
-		b := newGate(t, newStore()).Bind(secret("key-a"))
+		b := newGate(t, newStore()).Bind(t.Context(), secret("key-a"))
 		got, found, err := callgate.ReadSource(t.Context(), 10*time.Second, b, func(context.Context) (row, bool, error) {
 			return row{Title: "Show"}, true, nil
 		})
@@ -296,7 +296,7 @@ func TestReadSource(t *testing.T) {
 		}
 	})
 	inBubble(t, "gone", func(t *testing.T) {
-		b := newGate(t, newStore()).Bind(secret("key-a"))
+		b := newGate(t, newStore()).Bind(t.Context(), secret("key-a"))
 		got, found, err := callgate.ReadSource(t.Context(), 10*time.Second, b, func(context.Context) (row, bool, error) {
 			return row{Title: "stale"}, false, nil
 		})
@@ -305,7 +305,7 @@ func TestReadSource(t *testing.T) {
 		}
 	})
 	inBubble(t, "error", func(t *testing.T) {
-		b := newGate(t, newStore()).Bind(secret("key-a"))
+		b := newGate(t, newStore()).Bind(t.Context(), secret("key-a"))
 		fail := okErr(500)
 		got, found, err := callgate.ReadSource(t.Context(), 10*time.Second, b, func(context.Context) (row, bool, error) {
 			return row{Title: "partial"}, true, fail
@@ -315,7 +315,7 @@ func TestReadSource(t *testing.T) {
 		}
 	})
 	inBubble(t, "deadline", func(t *testing.T) {
-		b := newGate(t, newStore()).Bind(secret("key-a"))
+		b := newGate(t, newStore()).Bind(t.Context(), secret("key-a"))
 		start := time.Now()
 		_, found, err := callgate.ReadSource(t.Context(), 10*time.Second, b, func(ctx context.Context) (row, bool, error) {
 			<-ctx.Done()
@@ -330,7 +330,7 @@ func TestReadSource(t *testing.T) {
 	})
 	inBubble(t, "late_error", func(t *testing.T) {
 		g := newGate(t, newStore())
-		b := g.Bind(secret("key-a"))
+		b := g.Bind(t.Context(), secret("key-a"))
 		late := attributedRefused()
 		_, found, err := callgate.ReadSource(t.Context(), 10*time.Second, b, func(ctx context.Context) (row, bool, error) {
 			<-ctx.Done()
@@ -344,7 +344,7 @@ func TestReadSource(t *testing.T) {
 		}
 	})
 	inBubble(t, "person_through_cooldown", func(t *testing.T) {
-		b := newGate(t, newStore()).Bind(secret("key-a"))
+		b := newGate(t, newStore()).Bind(t.Context(), secret("key-a"))
 		cool(t, b)
 		_, found, err := callgate.ReadSource(t.Context(), 10*time.Second, b, func(context.Context) (row, bool, error) {
 			return row{Title: "Show"}, true, nil
@@ -354,7 +354,7 @@ func TestReadSource(t *testing.T) {
 		}
 	})
 	inBubble(t, "gate_refusal", func(t *testing.T) {
-		b := newGate(t, newStore()).Bind(secret("key-a"))
+		b := newGate(t, newStore()).Bind(t.Context(), secret("key-a"))
 		_ = b.Call(t.Context(), callgate.Person, returns(limited(callgate.Answer{RetryAfter: time.Minute})))
 		called := false
 		_, found, err := callgate.ReadSource(t.Context(), 10*time.Second, b, func(context.Context) (row, bool, error) {
@@ -367,7 +367,7 @@ func TestReadSource(t *testing.T) {
 		refusal(t, err, callgate.CodeHeld)
 	})
 	inBubble(t, "no_deadline", func(t *testing.T) {
-		b := newGate(t, newStore()).Bind(secret("key-a"))
+		b := newGate(t, newStore()).Bind(t.Context(), secret("key-a"))
 		called := false
 		_, found, err := callgate.ReadSource(t.Context(), 0, b, func(context.Context) (row, bool, error) {
 			called = true
@@ -378,7 +378,7 @@ func TestReadSource(t *testing.T) {
 		}
 	})
 	inBubble(t, "caller_left", func(t *testing.T) {
-		b := newGate(t, newStore()).Bind(secret("key-a"))
+		b := newGate(t, newStore()).Bind(t.Context(), secret("key-a"))
 		ctx, cancel := context.WithCancel(t.Context())
 		_, found, err := callgate.ReadSource(ctx, 10*time.Second, b, func(context.Context) (row, bool, error) {
 			cancel()

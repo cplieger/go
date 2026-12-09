@@ -56,7 +56,9 @@ func (k endpointKind) String() string {
 // table, so every endpoint listing it gives the same Status.
 type errorRef struct {
 	// entry is the code's catalog entry, its x-error-codes members.
-	entry  map[string]any
+	entry map[string]any
+	// detail is the code's Catalog.Detail type; zero for a code with none.
+	detail Type
 	Code   string
 	Status int
 }
@@ -241,7 +243,7 @@ func codesName(fn string) string { return fn + "Codes" }
 // clientReserved are the identifiers every client file binds or exports
 // itself, which no endpoint-derived name may take.
 var clientReserved = []string{
-	"clientRequest", tsClientResult, tsEndpointSpec, "ClientOpts", "qs", "decodeBlob", "unsafeSegment", "unsafeHeader", "buildSpec", "ENDPOINTS",
+	"clientRequest", tsClientResult, tsEndpointSpec, "ClientOpts", "qs", "decodeBlob", "unsafeSegment", "unsafeHeader", "buildSpec", "unsendable", "noDetail", "ENDPOINTS",
 	tsConditionalSpec, tsNotModified,
 }
 
@@ -593,6 +595,9 @@ func isHexDigit(c byte) bool {
 
 // argField is one member of an endpoint's arguments object.
 type argField struct {
+	// check is a ,string integer's bounds, which request() checks before
+	// sending; nil for any other argument.
+	check    *bounds
 	name     string
 	header   string // a Headers field's header name, which request() sends it as
 	tsType   string // a list's element type
@@ -605,6 +610,9 @@ type argField struct {
 // query fields, its body and its header arguments, in that order.
 type endpointArgs struct {
 	body string // the body's TS type; "" when the endpoint takes none
+	// request is a JSON body's registered type, whose send check request()
+	// calls when checkBody.
+	request string
 	// bodyTypes are a bytes body's media types; with more than one, the
 	// caller names the one it sends as bodyType.
 	bodyTypes []string
@@ -612,6 +620,8 @@ type endpointArgs struct {
 	query     []argField
 	headers   []argField
 	ifMatch   bool // takes ifMatch, the tag a read answered
+	checkBody bool
+	bodyNull  bool // a named map body, which may be null
 }
 
 // The argument names of an IfMatch row's tag, of a conditional row's
@@ -650,12 +660,13 @@ func (a *endpointArgs) segmentParams() []argField {
 // mayRefuse reports whether request() may answer no request: a formatted
 // header, a path param or a text header can refuse its argument.
 func (a *endpointArgs) mayRefuse() bool {
-	return a.formatted() || len(a.segmentParams()) > 0 || slices.ContainsFunc(a.headers, argField.isText)
+	return a.formatted() || len(a.segmentParams()) > 0 || slices.ContainsFunc(a.headers, func(f argField) bool { return f.isText() }) ||
+		a.checkBody || slices.ContainsFunc(slices.Concat(a.params, a.query), func(f argField) bool { return f.check != nil })
 }
 
 // isText reports whether f is a text header argument, whose value request()
 // checks against the header grammar.
-func (f argField) isText() bool { return f.tsType == tsString }
+func (f *argField) isText() bool { return f.tsType == tsString }
 
 // optional reports whether every member is optional, so the whole object may
 // be omitted.
@@ -709,7 +720,10 @@ func (g *generator) resolveArgs(e *endpoint, engine *astEngine) (*endpointArgs, 
 		}
 	}
 	if e.Request != (Type{}) {
-		args.body = e.Request.Name
+		forms := engine.requestForms()
+		args.body, args.request = forms.name(e.Request.Name), e.Request.Name
+		args.bodyNull = forms.bodyType(e.Request.Name) != args.body
+		args.checkBody = newSendChecks(engine).typeChecked(e.Request.Name)
 	}
 	if len(e.RequestTypes) > 0 {
 		args.body, args.bodyTypes = tsBlob, e.RequestTypes
@@ -827,12 +841,15 @@ func scalarFields(e *endpoint, role string, wt Type, engine *astEngine) ([]argFi
 		f := &ti.Fields[i]
 		at := fmt.Sprintf("wiregen: endpoint %s %s field %s.%s", e.Name, role, label, f.GoName)
 		arg := argField{name: f.WireName, tsType: f.TSType, doc: f.Doc, optional: f.optionalIn()}
-		if f.Kind == kindSlice {
+		switch {
+		case f.Kind == kindSlice:
 			if why := listRefusal(f, role); why != "" {
 				return nil, errors.New(at + " " + why)
 			}
 			arg.tsType, arg.list = f.Elem.TSType, true
-		} else if !urlScalar(f) {
+		case f.Kind == kindQuoted && f.Bounds.decimal != nil:
+			arg.check = f.Bounds
+		case !urlScalar(f):
 			return nil, fmt.Errorf("%s is %s; a URL argument is a string, number, boolean, enum or time, and a Query field may also be a list of one whose type declares MaxItems", at, f.TSType)
 		}
 		if engine.gen.o.tsDir != "" && !isValidTSIdent(f.WireName) {
@@ -878,6 +895,7 @@ func urlScalar(f *fieldInfo) bool {
 // clientState accumulates which shared plumbing the emitted endpoints use.
 type clientState struct {
 	used        *usedIdents
+	checks      *sendChecks
 	spec        bool
 	functions   bool
 	conditional bool
@@ -886,6 +904,9 @@ type clientState struct {
 	blob        bool
 	segments    bool
 	headerText  bool
+	unsendable  bool
+	withDetail  bool // a client function decodes a typed detail
+	noDetail    bool // a client function's codes declare no detail
 }
 
 // generateClient writes the client module: per endpoint an arguments
@@ -893,14 +914,21 @@ type clientState struct {
 // transport's EndpointSpec and whose decode reads a success by its status,
 // and for JSON and raw endpoints a function returning ClientResult; then
 // ENDPOINTS, every descriptor by endpoint name, and the clientConstants.
-func (g *generator) generateClient(w *strings.Builder, args map[string]*endpointArgs) {
-	st := &clientState{used: newUsedIdents()}
+func (g *generator) generateClient(w *strings.Builder, args map[string]*endpointArgs, engine *astEngine) {
+	st := &clientState{used: newUsedIdents(), checks: newSendChecks(engine)}
 	var body strings.Builder
 	for i := range g.endpoints {
 		e := &g.endpoints[i]
 		emitEndpoint(&body, e, args[e.Name], st)
 	}
+	var checks strings.Builder
+	st.checks.emit(&checks, st.used)
 
+	details := g.errorDetails()
+	for _, d := range details {
+		st.used.decoderRef(decoderName(d.detail.Name))
+		st.used.typeRef(d.detail.Name)
+	}
 	w.WriteString(headerComment)
 	g.emitClientImports(w, st)
 	if st.functions {
@@ -924,6 +952,11 @@ func (g *generator) generateClient(w *strings.Builder, args map[string]*endpoint
 		w.WriteString("function buildSpec<S>(build: () => S): S | undefined {\n")
 		w.WriteString("  try {\n    return build();\n  } catch {\n    return undefined;\n  }\n}\n\n")
 	}
+	if st.unsendable {
+		w.WriteString("function unsendable(check: () => unknown): boolean {\n")
+		w.WriteString("  try {\n    check();\n    return false;\n  } catch {\n    return true;\n  }\n}\n\n")
+	}
+	w.WriteString(checks.String())
 	if st.headerText {
 		// Headers throws on a value past Latin-1, sends the rest as bytes
 		// httpwire decodes otherwise and strips an edge space (Fetch
@@ -945,6 +978,12 @@ func (g *generator) generateClient(w *strings.Builder, args map[string]*endpoint
 		w.WriteString("  if (!(v instanceof globalThis.Blob)) {\n    throw new globalThis.TypeError(\"$: expected Blob\");\n  }\n")
 		w.WriteString("  return v;\n")
 		w.WriteString("}\n\n")
+	}
+	if len(details) > 0 {
+		emitDetailNarrowing(w, details, st.withDetail)
+	}
+	if st.noDetail {
+		w.WriteString(noDetailFunc)
 	}
 	w.WriteString(body.String())
 	g.emitEndpointsMap(w)
@@ -1023,6 +1062,8 @@ func emitEndpoint(w *strings.Builder, e *endpoint, args *endpointArgs, st *clien
 	}
 	st.functions = true
 	st.notModified = st.notModified || e.validator
+	st.withDetail = st.withDetail || detailed(e.Errors)
+	st.noDetail = st.noDetail || !detailed(e.Errors)
 	w.WriteString(doc)
 	emitFunction(w, e, args, param, result)
 }
@@ -1050,6 +1091,13 @@ func emitFunction(w *strings.Builder, e *endpoint, args *endpointArgs, param, re
 	sig = joinParams(sig, "opts?: ClientOpts")
 	typeArgs := result + ", " + errType + ", " + answerStatuses(e)
 	plain := tsClientResult + "<" + typeArgs + ">"
+	request := "clientRequest<" + typeArgs + ">(buildSpec(() => " + desc + ".request(" + call + ")), " + desc + ".decode, opts)"
+	if detailed(e.Errors) {
+		plain = "Detailed<" + plain + ">"
+		request = "withDetail(" + request + ")"
+	} else {
+		request = "noDetail(" + request + ")"
+	}
 	returns := plain
 	if e.validator {
 		returns += " | " + tsNotModified
@@ -1058,7 +1106,7 @@ func emitFunction(w *strings.Builder, e *endpoint, args *endpointArgs, param, re
 	w.WriteString("export function " + fn + "(" + sig + "): globalThis.Promise<" + returns + "> {\n")
 	// A request() that refused an argument answers undefined, which the
 	// transport answers invalid without sending.
-	w.WriteString("  return clientRequest<" + typeArgs + ">(buildSpec(() => " + desc + ".request(" + call + ")), " + desc + ".decode, opts);\n")
+	w.WriteString("  return " + request + ";\n")
 	w.WriteString("}\n\n")
 }
 
@@ -1209,6 +1257,9 @@ func emitArgsInterface(w *strings.Builder, name string, args *endpointArgs, used
 		var types strings.Builder
 		writeQuoted(&types, args.bodyTypes, " | ")
 		member(jsDoc("", "The body's media type."), argBodyType, types.String(), false)
+	case args.bodyNull:
+		used.typeRef(args.body)
+		member("", "body", args.body+" | null", false)
 	case args.body != "":
 		used.typeRef(args.body)
 		member("", "body", args.body, false)
@@ -1240,7 +1291,16 @@ func emitRequestBody(w *strings.Builder, e *endpoint, codes string, args *endpoi
 			st.segments = true
 			w.WriteString("    if (unsafeSegment(" + local + ")) {\n      return undefined;\n    }\n")
 		}
+		emitSendCheck(w, "", p.check.validatorCheck(local, "\"$\"", st.used), p.check != nil, st)
 	}
+	for i := range args.query {
+		if q := &args.query[i]; q.check != nil {
+			local := queryLocal(i)
+			w.WriteString("    const " + local + " = " + queryRead(q) + ";\n")
+			emitSendCheck(w, local+" !== undefined && ", q.check.validatorCheck(local, "\"$\"", st.used), true, st)
+		}
+	}
+	emitBodyCheck(w, args, st)
 	sendsHeaders := emitSpecHeaders(w, args, st)
 	w.WriteString("    return {\n")
 	w.WriteString("      method: \"" + e.Method + "\",\n")
@@ -1256,6 +1316,8 @@ func emitRequestBody(w *strings.Builder, e *endpoint, codes string, args *endpoi
 		w.WriteString("      body: { kind: \"bytes\", value: args.body, type: \"" + tsStringLiteral(args.bodyTypes[0]) + "\" },\n")
 	case len(args.bodyTypes) > 1:
 		w.WriteString("      body: { kind: \"bytes\", value: args.body, type: args." + argBodyType + " },\n")
+	case args.checkBody:
+		w.WriteString("      body: { kind: \"json\", value: body },\n")
 	case args.body != "":
 		w.WriteString("      body: { kind: \"json\", value: args.body },\n")
 	}
@@ -1284,7 +1346,8 @@ func emitSpecHeaders(w *strings.Builder, args *endpointArgs, st *clientState) bo
 	}
 	// No prototype, so a header named __proto__ is an own entry.
 	w.WriteString("    const headers: globalThis.Record<string, string> = globalThis.Object.create(null);\n")
-	for i, h := range args.headers {
+	for i := range args.headers {
+		h := &args.headers[i]
 		st.headerText = st.headerText || h.isText()
 		emitHeaderArg(w, h, i)
 	}
@@ -1370,7 +1433,7 @@ func emitFormatted(w *strings.Builder, formatter, arg, header string) {
 // header from its text, an optional one only when it is an own property of
 // the arguments, as a query field is read, and not undefined. The argument
 // is read once: a getter could answer a value first and undefined after.
-func emitHeaderArg(w *strings.Builder, h argField, i int) {
+func emitHeaderArg(w *strings.Builder, h *argField, i int) {
 	read := argsName + "." + h.name
 	if h.optional {
 		read = "globalThis.Object.hasOwn(" + argsName + ", \"" + h.name + "\") ? " + read + " : undefined"
@@ -1396,6 +1459,46 @@ func emitHeaderArg(w *strings.Builder, h argField, i int) {
 	w.WriteString("    " + set + "\n")
 }
 
+// queryRead is the expression reading query argument f.
+func queryRead(f *argField) string {
+	read := argsName + "." + f.name
+	if f.optional {
+		// An omitted __proto__ or constructor would read the inherited
+		// prototype or Object, which qs then iterates or stringifies.
+		read = "globalThis.Object.hasOwn(" + argsName + ", \"" + f.name + "\") ? " + read + " : undefined"
+	}
+	return read
+}
+
+// queryLocal names request()'s local holding the i-th query argument, read
+// once when request() checks it.
+func queryLocal(i int) string { return "qry" + strconv.Itoa(i) }
+
+// emitBodyCheck writes request()'s check of a JSON body holding a value
+// sendChecks reads; a null named map body has none to check.
+func emitBodyCheck(w *strings.Builder, args *endpointArgs, st *clientState) {
+	if !args.checkBody {
+		return
+	}
+	w.WriteString("    const body = args.body;\n")
+	guard := ""
+	if args.bodyNull {
+		guard = "body !== null && "
+	}
+	emitSendCheck(w, guard, st.checks.call(args.request, "body"), true, st)
+}
+
+// emitSendCheck writes the statement answering no request when check, a TS
+// expression that throws on a value the binder refuses, throws; guard
+// prefixes the condition, and on false nothing is written.
+func emitSendCheck(w *strings.Builder, guard, check string, on bool, st *clientState) {
+	if !on {
+		return
+	}
+	st.unsendable = true
+	w.WriteString("    if (" + guard + "unsendable(() => " + strings.TrimSuffix(check, ";") + ")) {\n      return undefined;\n    }\n")
+}
+
 // segmentLocal names request()'s local holding the i-th path argument;
 // arguments are read as members of args, so no argument name collides.
 func segmentLocal(i int) string { return "seg" + strconv.Itoa(i) }
@@ -1416,12 +1519,11 @@ func pathExpr(path string, args *endpointArgs, st *clientState) string {
 	}
 	st.qs = true
 	entries := make([]string, 0, len(args.query))
-	for _, f := range args.query {
-		read := argsName + "." + f.name
-		if f.optional {
-			// An omitted __proto__ or constructor would read the inherited
-			// prototype or Object, which qs then iterates or stringifies.
-			read = "globalThis.Object.hasOwn(" + argsName + ", \"" + f.name + "\") ? " + read + " : undefined"
+	for i := range args.query {
+		f := &args.query[i]
+		read := queryRead(f)
+		if f.check != nil {
+			read = queryLocal(i)
 		}
 		entries = append(entries, "[\""+f.name+"\", "+read+"]")
 	}
@@ -1549,8 +1651,14 @@ func (g *generator) emitClientImports(w *strings.Builder, st *clientState) {
 	if formatters := formatterImports(g.endpoints); len(formatters) > 0 {
 		w.WriteString("import { " + strings.Join(formatters, ", ") + " } from \"@cplieger/httpwire\";\n")
 	}
-	if st.used.helpers[helperDecodeArray] {
-		w.WriteString("import { decodeArray } from \"" + moduleImport(validatorsFile) + "\";\n")
+	var helpers []string
+	for _, h := range validatorsExports {
+		if st.used.helpers[h] {
+			helpers = append(helpers, h)
+		}
+	}
+	if len(helpers) > 0 {
+		w.WriteString("import { " + strings.Join(helpers, ", ") + " } from \"" + moduleImport(validatorsFile) + "\";\n")
 	}
 	if decoders := slices.Sorted(maps.Keys(st.used.decoders)); len(decoders) > 0 {
 		w.WriteString("import { " + strings.Join(decoders, ", ") + " } from \"" + moduleImport(decodersFile) + "\";\n")
@@ -1560,3 +1668,80 @@ func (g *generator) emitClientImports(w *strings.Builder, st *clientState) {
 	}
 	w.WriteString("\n")
 }
+
+// errorDetails is each code of the endpoints' unions that declares a detail
+// type, once, in first-seen order: ERROR_CODES' order.
+func (g *generator) errorDetails() []errorRef {
+	var out []errorRef
+	seen := map[string]bool{}
+	for i := range g.endpoints {
+		for _, er := range g.endpoints[i].Errors {
+			if er.detail != (Type{}) && !seen[er.Code] {
+				seen[er.Code] = true
+				out = append(out, er)
+			}
+		}
+	}
+	return out
+}
+
+// detailIdents are the names emitDetailNarrowing binds in the client.
+var detailIdents = []string{"ErrorDetails", "DetailArm", "Detailed", "withDetail"}
+
+// emitDetailNarrowing writes ErrorDetails, each detailed code's type; the
+// Detailed result type, whose http arm carries detail as its code's type;
+// and withDetail, which decodes an http failure's detail with its
+// ERROR_CODES entry's decoder and answers decode when it does not hold or
+// the code declares no detail, only when a client function calls it, as
+// noUnusedLocals refuses it unused.
+func emitDetailNarrowing(w *strings.Builder, details []errorRef, withDetail bool) {
+	w.WriteString("/** Each error code's typed detail, for the codes that declare one. */\n")
+	w.WriteString("export interface ErrorDetails {\n")
+	for _, d := range details {
+		w.WriteString("  readonly " + tsQuotedKey(d.Code) + ": " + d.detail.Name + ";\n")
+	}
+	w.WriteString("}\n\n")
+	w.WriteString("type DetailArm<R, C> = C extends keyof ErrorDetails\n")
+	w.WriteString("  ? globalThis.Omit<R, \"code\" | \"detail\"> & { readonly code: C; readonly detail?: ErrorDetails[C] }\n")
+	w.WriteString("  : globalThis.Omit<R, \"code\"> & { readonly code: C };\n\n")
+	w.WriteString("/** R with an http failure's detail typed by its code. */\n")
+	w.WriteString("export type Detailed<R> = R extends { readonly failure: \"http\"; readonly code: infer C } ? DetailArm<R, C> : R;\n\n")
+	if withDetail {
+		w.WriteString(withDetailFunc)
+	}
+}
+
+const withDetailFunc = `async function withDetail<R>(answer: globalThis.Promise<R>): globalThis.Promise<Detailed<R>> {
+  const r = await answer;
+  const v = r as { readonly failure?: unknown; readonly code?: unknown; readonly status?: unknown; readonly headers?: unknown; readonly envelope?: { readonly detail?: unknown } };
+  const entry = v.failure === "http" && typeof v.code === "string" && globalThis.Object.hasOwn(ERROR_CODES, v.code)
+    ? (ERROR_CODES as globalThis.Record<string, { readonly detail?: (d: unknown) => unknown }>)[v.code]
+    : undefined;
+  const raw = v.envelope?.detail;
+  if (entry === undefined || raw === undefined) {
+    return r as unknown as Detailed<R>;
+  }
+  try {
+    if (entry.detail === undefined) {
+      throw new globalThis.TypeError("$.detail: the code declares no detail");
+    }
+    return { ...r, detail: entry.detail(raw) } as unknown as Detailed<R>;
+  } catch {
+    return { ok: false, failure: "decode", status: v.status, headers: v.headers } as unknown as Detailed<R>;
+  }
+}
+
+`
+
+// noDetailFunc answers decode for an http failure carrying a detail, which
+// a row whose codes declare none never answers: httpwire writes
+// internal_error in its place.
+const noDetailFunc = `async function noDetail<R>(answer: globalThis.Promise<R>): globalThis.Promise<R> {
+  const r = await answer;
+  const v = r as { readonly failure?: unknown; readonly status?: unknown; readonly headers?: unknown; readonly envelope?: { readonly detail?: unknown } };
+  return v.failure === "http" && v.envelope?.detail !== undefined
+    ? ({ ok: false, failure: "decode", status: v.status, headers: v.headers } as unknown as R)
+    : r;
+}
+
+`

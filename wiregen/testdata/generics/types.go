@@ -11,7 +11,7 @@ import (
 // Peer is a struct a test registers and passes as a type argument.
 type Peer struct {
 	Name string `json:"name"`
-	ID   int    `json:"id"`
+	ID   int32  `json:"id"`
 }
 
 // List is a cursor page of T.
@@ -35,13 +35,13 @@ type Tree[T any] struct {
 // Page embeds an instantiation beside a field of its own.
 type Page struct {
 	List[Peer]
-	Total int `json:"total"`
+	Total int32 `json:"total"`
 }
 
 // Holder carries instantiations as fields.
 type Holder struct {
-	Peers  List[Peer] `json:"peers"`
-	Counts List[int]  `json:"counts"`
+	Peers  List[Peer]  `json:"peers"`
+	Counts List[int16] `json:"counts"`
 }
 
 // HasUnregistered carries an instantiation a test does not register.
@@ -71,7 +71,7 @@ type Dir[T any] struct {
 
 // Dir_PeerInput is spelled as Dir[Peer]'s request component.
 type Dir_PeerInput struct {
-	Z int `json:"z"`
+	Z int32 `json:"z"`
 }
 
 // Aliased carries instantiations whose argument is a predeclared alias.
@@ -82,17 +82,17 @@ type Aliased struct {
 
 // List_Peer is spelled as List[Peer]'s derived name.
 type List_Peer struct {
-	X int `json:"x"`
+	X int32 `json:"x"`
 }
 
 // Maß has a name outside OpenAPI's component-name set.
 type Maß struct {
-	N int `json:"n"`
+	N int32 `json:"n"`
 }
 
 // Unregistered is a struct no test registers.
 type Unregistered struct {
-	A int `json:"a"`
+	A int32 `json:"a"`
 }
 
 // Command is a union whose payload a test types with an instantiation.

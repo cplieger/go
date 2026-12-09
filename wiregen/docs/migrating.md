@@ -2,6 +2,29 @@
 
 Each breaking release of wiregen v3 lists here what to change before upgrading to it, newest first, in three parts: your source, the wire, and stored state.
 
+## Upgrading to v3.0.0-dev.23
+
+v3.0.0-dev.19 to v3.0.0-dev.22 carry v3.0.0-dev.18's API with newer dependencies, so these steps apply from any of them. This release builds on httpwire v1.0.0-dev.20.
+
+### Source
+
+- Update an annotation naming as `ClientResult<…>` the result of a row whose error union holds a code with a detail type (`httpwire.SetDetail`): it is now `Detailed<ClientResult<…>>`, whose `http` arm carries `detail?` typed by its code, and a detail that breaks its type answers `decode` ([Typed error detail](http-client.md#typed-error-detail)). Such a client claims `ErrorDetails`, `Detailed`, `DetailArm` and `withDetail`; rename an app type of one of those names.
+- Give every integer field whose range can pass ±(2^53-1) a type with a `Range` within it, or tag it `json:",string"`: an `int64` or `uint64` with no `Range`, and an `int`, `uint` or `uintptr` on a 64-bit target, are refused, since a JavaScript number past 2^53-1 is not exact. Only a signed type takes a `Range`, as httpwire's `Derive` requires: move an unsigned type with a `Range` to its signed kind. A `,string` field is a TypeScript `string` holding the decimal text, checked against its kind's range and a signed type's `Range`, which it keeps. Give a wide slice element or map value a struct of its own holding a `,string` member, since `,string` does not reach into a collection ([Type mapping](type-mapping.md#field-rules)).
+- Give a `Const` whose value is past ±(2^53-1) a value within it, or send it another way: `Generate` refuses it, since a TypeScript number literal cannot hold it exactly.
+- Update an annotation of a request body built in TypeScript whose type a response also carries and whose request form differs: the body argument now takes `<Type>Input`, in which a pointer is optional and a nilable field admits `null`. Such a client claims `<Type>Input`; rename an app type of that name.
+
+### Wire
+
+- A status where one of a row's codes declares a detail type answers a `oneOf` of one `Envelope.<code>` component per code at that status, discriminated by `code`, in place of `Envelope`: read a detailed code's error body as its variant, whose `detail` is the code's type.
+- Every other error status's body is the envelope's schema inline, its `code` an `enum` of the codes the row answers at that status, in place of a `$ref` to `Envelope`, and the document has no `Envelope` component. A code that declares no detail type states `detail` as `{"enum": []}`, and the client answers `decode` for an `http` failure whose code declares no detail but carries one, as httpwire's binder never writes one.
+- A struct's response component states `additionalProperties: true`, and only its request form stays closed: a validator reading answers admits a member it does not know. A type that crosses one way is one component under its own name, with no `Input` suffix; only a type that crosses both ways keeps an `Input` request form. Update a reference to a one-way `<Type>Input` component.
+- The generated decoders and the client refuse an integer map key outside its kind's range or two keys naming one integer, as httpwire's binder does.
+- The generated decoders refuse an integer past ±(2^53-1) (`Number.isSafeInteger`), and httpwire's own integers carry the ranges `httpwire.Bounds` states: `retry_after_ms` from 0, an upstream `status` from 100 to 599, a list's `offset` and `total` from 0 to 999,999,999,999,999.
+
+### Stored state
+
+None. Regenerate every output and commit it. A field promoted from a standard-library struct no longer carries its doc comment as JSDoc.
+
 ## Upgrading to v3.0.0-dev.18
 
 v3.0.0-dev.2 to v3.0.0-dev.17 carry v3.0.0-dev.1's API with newer dependencies, so these steps apply from any earlier v3 tag. This release builds on httpwire v1.0.0-dev.20.
@@ -19,6 +42,7 @@ v3.0.0-dev.2 to v3.0.0-dev.17 carry v3.0.0-dev.1's API with newer dependencies, 
 - Pass a `Keyed` row's idempotency key as `opts.key` in place of `{attempt: {state, request}}`; `KeyedOpts`, `KeyedResult`, `ActionState`, `Prepared` and `Expect` are gone. Pass the expected account as `opts.expect`, a string, in place of `Expect {account, generation}`. Read a `Keyed` row's window from its `request()` spec as `replay.windowMs`; descriptors drop `idempotencyWindowMs`.
 - On a `Public` conditional row, pass the validator as the second argument, then the options: `coversGet({id}, etag, opts)` in place of `coversGet({id, ifNoneMatch: etag})`, and `coversGetEndpoint.request({id}, etag)` likewise. A conditional row that is not `Public` takes no validator and its result has no `NotModified` arm, since its answers are `no-store`: drop the argument.
 - Pass each `Headers` field of a row as its own argument, named from the header in camel case (`Fixture-As` is `fixtureAs`), and the body of a `RequestTypes` row as a `Blob`, with `bodyType` when the row lists more than one media type.
+- Drop a `HEAD` row, which Generate refuses as httpwire's `Derive` does: its GET row answers HEAD with no body. A hand-written transport treats a HEAD spec built from a GET descriptor as a read: it sends no `Wire-Version` and matches the GET row's `route`.
 - Mark the change feed row with httpwire's `Feed`: the row name `events.stream` no longer yields `x-feed` and `FEED_VERSION`. A `ClientHeader` naming a header httpwire or the transport sets is refused.
 - Set `WithTSDir` to write TypeScript: a run without it now writes only the document, and a run that sets neither `WithTSDir` nor `WithOpenAPIFiles` is refused. `WithArbitraries(true)`, `WithDeadsetEdges`, `Registry.Constants` and a registry with no `Table` are refused without `WithTSDir`.
 - Drop from `Types` every struct or named map a row, event or union reaches: it is generated as if listed. Two reached types with one generated name are refused naming both import paths; rename one.
@@ -42,6 +66,7 @@ v3.0.0-dev.2 to v3.0.0-dev.17 carry v3.0.0-dev.1's API with newer dependencies, 
 - A conditional read's 200 declares a required `ETag` header, and a `RequestTypes` row a required `requestBody` with one entry per media type.
 - Every write declares an `Account-Expect` header parameter, required on a `SetsCredential` row.
 - Every spec a descriptor builds carries `wire`, its document's `WIRE_VERSION`, which the transport sends as a write's `Wire-Version`.
+- `WIRE_VERSION` is the API document's `httpwire.WireVersion`, so it changes only when the document does: a deploy that changes only the front-end bundle keeps it, and an app that offers a reload on a new bundle compares a build id of its own.
 
 ### Stored state
 

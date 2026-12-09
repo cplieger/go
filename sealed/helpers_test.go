@@ -165,8 +165,8 @@ func checkNoKey(t *testing.T, s *Sealer) {
 	if p, cur, err := s.OpenAtRest(purpose, atRest); p != nil || cur || !errors.Is(err, ErrNoKey) {
 		t.Errorf("OpenAtRest = %q, %v, %v", p, cur, err)
 	}
-	if key, err := s.Subkey(label); key != [32]byte{} || !errors.Is(err, ErrNoKey) {
-		t.Errorf("Subkey = %x, %v", key, err)
+	if key, err := derivedBytes(s, label); key != [32]byte{} || !errors.Is(err, ErrNoKey) {
+		t.Errorf("derived key = %x, %v", key, err)
 	}
 	if gotID, gotTag, err := s.MAC(label, []byte("x")); gotID != "" || gotTag != nil || !errors.Is(err, ErrNoKey) {
 		t.Errorf("MAC = %q, %x, %v", gotID, gotTag, err)
@@ -269,4 +269,14 @@ func (v *testVectors) key(tb testing.TB, name string) [keyLen]byte {
 	}
 	tb.Fatalf("the vectors hold no 32-byte key %q", name)
 	return [keyLen]byte{}
+}
+
+// derivedBytes is the key s.Derive(label) holds now, for tests that compare
+// a derivation with its reference or keep a copy across a rotation.
+func derivedBytes(s *Sealer, label Label) ([32]byte, error) {
+	r := s.Derive(label).load()
+	if r == nil {
+		return [32]byte{}, ErrNoKey
+	}
+	return [32]byte(r.keys[0].bytes()), nil
 }

@@ -33,7 +33,7 @@ type Priority string
 const PriorityLow Priority = "low"
 
 type Meta struct {
-	Rev int ` + "`json:\"rev\"`" + `
+	Rev int32 ` + "`json:\"rev\"`" + `
 }
 
 type Base struct {
@@ -65,21 +65,21 @@ type User struct {
 	Stamp
 	*Note
 	Mark
-	ID     int    ` + "`json:\"id\"`" + `
+	ID     int32    ` + "`json:\"id\"`" + `
 	Name   string ` + "`json:\"display-name\"`" + `
-	Größe  int    ` + "`json:\"größe\"`" + `
+	Größe  int32    ` + "`json:\"größe\"`" + `
 	Status Status ` + "`json:\"status\"`" + `
 	Tag    string ` + "`json:\"#tag\"`" + `
-	One    int    ` + "`json:\"١\"`" + `
-	Third  int    ` + "`json:\"٣d\"`" + `
+	One    int32    ` + "`json:\"١\"`" + `
+	Third  int32    ` + "`json:\"٣d\"`" + `
 	Label  string ` + "`json:\"display name\"`" + `
 }
 
 type Event struct {
 	Kind  string ` + "`json:\"kind\"`" + `
-	Only  int    ` + "`json:\"only,omitempty\"`" + `
+	Only  int32    ` + "`json:\"only,omitempty\"`" + `
 	Both  string ` + "`json:\"both,omitempty\"`" + `
-	Other int    ` + "`json:\"other,omitempty\"`" + `
+	Other int32    ` + "`json:\"other,omitempty\"`" + `
 }
 
 type Other struct {
@@ -397,8 +397,8 @@ func TestDeadsetEdges_EmbedFromInsideTheRootGetsItsEdge(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	writeFile(t, filepath.Join(p, "inner", "base", "base.go"), "package base\n\ntype Base struct {\n\tRev int `json:\"rev\"`\n}\n")
-	writeFile(t, filepath.Join(p, "outer", "outer.go"), "package outer\n\nimport \""+mod+"/inner/base\"\n\ntype User struct {\n\tbase.Base\n\tID int `json:\"id\"`\n}\n")
+	writeFile(t, filepath.Join(p, "inner", "base", "base.go"), "package base\n\ntype Base struct {\n\tRev int32 `json:\"rev\"`\n}\n")
+	writeFile(t, filepath.Join(p, "outer", "outer.go"), "package outer\n\nimport \""+mod+"/inner/base\"\n\ntype User struct {\n\tbase.Base\n\tID int32 `json:\"id\"`\n}\n")
 	root := filepath.Join(p, "inner")
 	r := &wiregen.Registry{Types: []wiregen.Type{{PkgPath: mod + "/outer", Name: "User"}}}
 	doc, err := generateEdges(t, root, r)

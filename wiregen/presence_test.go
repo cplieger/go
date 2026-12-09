@@ -22,23 +22,23 @@ func presenceReg() *testRegistry {
 // What encoding/json writes for nil pointers, collections and embeds, at
 // every depth, is what the decoder reads and the response schema admits.
 func TestPresence_decoderAndSchemaAcceptEncodingJSON(t *testing.T) {
-	one := 1
+	one := int32(1)
 	onePtr := &one
-	var nilInt *int
+	var nilInt *int32
 	var nilSlice []string
-	var nilMap map[string]int
+	var nilMap map[string]int32
 	var nilBytes []byte
 	s := "s"
 	instances := map[string]presence.Wire{
 		"zero": {},
 		"nil under non-nil pointers": {
 			Base: &presence.Base{}, Items: &nilSlice, Map: &nilMap, Bytes: &nilBytes,
-			Deep: &nilInt, DeepReq: &nilInt, Elems: []*int{nil, &one},
+			Deep: &nilInt, DeepReq: &nilInt, Elems: []*int32{nil, &one},
 			Vals: map[string]*string{"k": nil}, Nested: []*presence.Inner{nil, {}},
 		},
 		"populated": {
-			Base: &presence.Base{ID: 2}, Items: &[]string{"a"}, Map: &map[string]int{"k": 1},
-			Bytes: &[]byte{1}, Deep: &onePtr, DeepReq: &onePtr, Elems: []*int{&one},
+			Base: &presence.Base{ID: 2}, Items: &[]string{"a"}, Map: &map[string]int32{"k": 1},
+			Bytes: &[]byte{1}, Deep: &onePtr, DeepReq: &onePtr, Elems: []*int32{&one},
 			Vals: map[string]*string{"k": &s}, Nested: []*presence.Inner{{A: 1}},
 			Struct: presence.Inner{A: 1}, Quoted: &one, Some: &presence.Some{"a"},
 			Octets: []presence.Octet{1, 2}, Name: "n",

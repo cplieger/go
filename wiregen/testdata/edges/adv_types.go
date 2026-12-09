@@ -17,7 +17,7 @@ type PtrToSlice struct {
 
 // PtrToMap has *map[string]int (pointer to map).
 type PtrToMap struct {
-	Data *map[string]int `json:"data,omitempty"`
+	Data *map[string]int32 `json:"data,omitempty"`
 }
 
 // SliceOfPtrs has []*string.
@@ -27,7 +27,7 @@ type SliceOfPtrs struct {
 
 // MapOfPtrs has map[string]*int.
 type MapOfPtrs struct {
-	Scores map[string]*int `json:"scores"`
+	Scores map[string]*int32 `json:"scores"`
 }
 
 // TimeSlice has []time.Time.
@@ -52,7 +52,7 @@ type DeeplyNestedMap struct {
 
 // SliceOfSliceOfSlice has [][][]int.
 type SliceOfSliceOfSlice struct {
-	Cube [][][]int `json:"cube"`
+	Cube [][][]int32 `json:"cube"`
 }
 
 // RawSlice has []json.RawMessage.
@@ -68,13 +68,13 @@ type EmbedBase2 struct {
 
 type EmbedOverride struct {
 	EmbedBase2
-	X int `json:"x"` // Direct field wins over embedded
+	X int32 `json:"x"` // Direct field wins over embedded
 }
 
 // TwoLevelEmbed: A -> B -> C, with field override at different depths.
 type Level3 struct {
 	Name string `json:"name"`
-	Age  int    `json:"age"`
+	Age  int32  `json:"age"`
 }
 
 type Level2 struct {
@@ -101,7 +101,7 @@ type TagOnlyOptions struct {
 // AllPointerFields: every field is a pointer.
 type AllPointerFields struct {
 	A *string  `json:"a"`
-	B *int     `json:"b"`
+	B *int32   `json:"b"`
 	C *bool    `json:"c"`
 	D *float64 `json:"d"`
 }

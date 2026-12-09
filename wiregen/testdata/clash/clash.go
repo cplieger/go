@@ -40,5 +40,5 @@ type decodeList_Peer struct {
 // __proto__ is a type whose name an object literal's key would turn into a
 // prototype.
 type __proto__ struct {
-	At int `json:"at"`
+	At int32 `json:"at"`
 }

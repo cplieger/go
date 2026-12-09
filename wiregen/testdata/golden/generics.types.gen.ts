@@ -47,7 +47,7 @@ export interface FieldRange {
 /** Holder carries instantiations as fields. */
 export interface Holder {
   peers: List_Peer;
-  counts: List_int;
+  counts: List_int16;
 }
 
 /** List is a cursor page of T. */
@@ -63,7 +63,7 @@ export interface List_Peer {
 }
 
 /** List is a cursor page of T. */
-export interface List_int {
+export interface List_int16 {
   next?: string;
   items: number[];
 }
@@ -81,8 +81,8 @@ export interface Peer {
 }
 
 /** Tree reaches its own instance. */
-export interface Tree_int {
-  kids: Tree_int[];
+export interface Tree_int16 {
+  kids: Tree_int16[];
   value: number;
 }
 

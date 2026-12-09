@@ -9,3 +9,9 @@ type Color string
 
 // DepRed must never appear in crossref.Color's discovered values.
 const DepRed Color = "DEPRED"
+
+// Base is embedded by crossref.Wrapped from this package.
+type Base struct {
+	// BaseNoteDoc marks the embedded note.
+	Note string `json:"note"`
+}

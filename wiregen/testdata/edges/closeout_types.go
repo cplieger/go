@@ -30,7 +30,7 @@ type HasDeepTimeAlias struct {
 // --- Embedded pointer to struct with field conflicts ---
 
 type EmbedPtrBase struct {
-	ID   int    `json:"id"`
+	ID   int32  `json:"id"`
 	Name string `json:"name"`
 }
 

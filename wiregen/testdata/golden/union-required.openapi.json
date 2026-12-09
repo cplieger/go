@@ -27,7 +27,7 @@
         ]
       },
       "Checked.error": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "properties": {
           "detail": {},
           "failure": {
@@ -45,7 +45,7 @@
         "type": "object"
       },
       "Checked.gone": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "properties": {
           "state": {
             "const": "gone"
@@ -61,7 +61,7 @@
         "type": "object"
       },
       "Checked.unchanged": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "properties": {
           "state": {
             "const": "unchanged"
@@ -76,7 +76,7 @@
         "type": "object"
       },
       "Checked.updated": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "properties": {
           "state": {
             "const": "updated"
@@ -92,7 +92,7 @@
         "type": "object"
       },
       "Stored": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "properties": {
           "path": {
             "type": "string"

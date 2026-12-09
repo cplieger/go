@@ -6,7 +6,7 @@
 // [Sealer] seals under the current key and opens under either, and reports
 // which one opened a value, so the caller can seal a stored value again.
 // Every value is bound to a [Purpose], and a Sealer derives keys for other
-// uses by a [Label]: [Sealer.Subkey] and [Sealer.MAC].
+// uses by a [Label]: [Sealer.Derive] and [Sealer.MAC].
 //
 // A KeyFile holding a key holds the file's lease until [KeyFile.Close]. Its
 // keys change only through [RunRotateKey], run with the app stopped, and

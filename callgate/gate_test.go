@@ -79,7 +79,7 @@ func TestAdmissionOrder(t *testing.T) {
 	inBubble(t, "released_first", func(t *testing.T) {
 		st := newStore()
 		g := newGate(t, st)
-		b := g.Bind(secret("key-a"))
+		b := g.Bind(t.Context(), secret("key-a"))
 		_ = b.Call(t.Context(), callgate.Person, returns(attributedRefused()))
 		b.Release()
 		if called, err := ran(t, b, callgate.Person); called || !errors.Is(err, callgate.ErrReleased) {
@@ -88,9 +88,9 @@ func TestAdmissionOrder(t *testing.T) {
 	})
 	inBubble(t, "unreadable_record_refuses_5s", func(t *testing.T) {
 		st := newStore()
-		disable(t, newGate(t, st).Bind(secret("key-a")))
-		b := newGate(t, st).Bind(secret("key-a"))
+		disable(t, newGate(t, st).Bind(t.Context(), secret("key-a")))
 		st.fault(&st.readErr, errBusy)
+		b := newGate(t, st).Bind(t.Context(), secret("key-a"))
 		start := time.Now()
 		called, err := ran(t, b, callgate.Person)
 		if called {
@@ -107,7 +107,7 @@ func TestAdmissionOrder(t *testing.T) {
 	})
 	inBubble(t, "disabled_before_hold", func(t *testing.T) {
 		g := newGate(t, newStore())
-		b := g.Bind(secret("key-a"))
+		b := g.Bind(t.Context(), secret("key-a"))
 		_ = b.Call(t.Context(), callgate.Person, returns(attributedRefused()))
 		holdByProbe(t, g)
 		called, err := ran(t, b, callgate.Person)
@@ -118,7 +118,7 @@ func TestAdmissionOrder(t *testing.T) {
 	})
 	inBubble(t, "hold_every_class", func(t *testing.T) {
 		g := newGate(t, newStore())
-		b := g.Bind(secret("key-a"))
+		b := g.Bind(t.Context(), secret("key-a"))
 		start := time.Now()
 		_ = b.Call(t.Context(), callgate.Background, returns(limited(callgate.Answer{RetryAfter: 2 * time.Minute})))
 		for _, c := range []callgate.Class{callgate.Person, callgate.Background, callgate.Held} {
@@ -131,7 +131,7 @@ func TestAdmissionOrder(t *testing.T) {
 	})
 	inBubble(t, "hold_before_credential_wait", func(t *testing.T) {
 		g := newGate(t, newStore())
-		b := g.Bind(secret("key-a"))
+		b := g.Bind(t.Context(), secret("key-a"))
 		_ = b.Call(t.Context(), callgate.Person, returns(refused()))
 		start := time.Now()
 		holdByProbe(t, g)
@@ -140,7 +140,7 @@ func TestAdmissionOrder(t *testing.T) {
 	})
 	inBubble(t, "credential_wait_every_class", func(t *testing.T) {
 		g := newGate(t, newStore())
-		b := g.Bind(secret("key-a"))
+		b := g.Bind(t.Context(), secret("key-a"))
 		start := time.Now()
 		_ = b.Call(t.Context(), callgate.Person, returns(refused()))
 		for _, c := range []callgate.Class{callgate.Person, callgate.Background, callgate.Held} {
@@ -153,7 +153,7 @@ func TestAdmissionOrder(t *testing.T) {
 	})
 	inBubble(t, "credential_wait_before_cooling", func(t *testing.T) {
 		g := newGate(t, newStore())
-		b := g.Bind(secret("key-a"))
+		b := g.Bind(t.Context(), secret("key-a"))
 		cool(t, b)
 		start := time.Now()
 		_ = b.Call(t.Context(), callgate.Person, returns(refused()))
@@ -162,7 +162,7 @@ func TestAdmissionOrder(t *testing.T) {
 	})
 	inBubble(t, "cooling_background_only", func(t *testing.T) {
 		g := newGate(t, newStore())
-		b := g.Bind(secret("key-a"))
+		b := g.Bind(t.Context(), secret("key-a"))
 		start := time.Now()
 		cool(t, b)
 		called, err := ran(t, b, callgate.Background)
@@ -182,7 +182,7 @@ func TestAdmissionOrder(t *testing.T) {
 			c.TimeCap = &callgate.TimeCap{Window: time.Minute, Cap: 30 * time.Second}
 		})
 		rt := g.Wrap(u)
-		b := g.Bind(secret("key-a"))
+		b := g.Bind(t.Context(), secret("key-a"))
 		_ = b.Call(t.Context(), callgate.Person, attempt(rt, "", nil))
 		cool(t, b)
 		_, err := ran(t, b, callgate.Background)
@@ -190,7 +190,7 @@ func TestAdmissionOrder(t *testing.T) {
 	})
 	inBubble(t, "second_admission_after_slot_wait", func(t *testing.T) {
 		g := newGate(t, newStore())
-		b := g.Bind(secret("key-a"))
+		b := g.Bind(t.Context(), secret("key-a"))
 		release := make(chan struct{})
 		limitedDone := make(chan struct{})
 		var wg sync.WaitGroup
@@ -235,12 +235,12 @@ func TestFirstCallReadsRecord(t *testing.T) {
 	// as after a restart.
 	restarted := func(t *testing.T) (*store, *callgate.Gate) {
 		st := newStore()
-		disable(t, newGate(t, st).Bind(secret("key-a")))
+		disable(t, newGate(t, st).Bind(t.Context(), secret("key-a")))
 		return st, newGate(t, st)
 	}
 	inBubble(t, "matching", func(t *testing.T) {
 		_, g := restarted(t)
-		called, err := ran(t, g.Bind(secret("key-a")), callgate.Person)
+		called, err := ran(t, g.Bind(t.Context(), secret("key-a")), callgate.Person)
 		if called {
 			t.Error("the disabled key ran after a restart")
 		}
@@ -251,8 +251,8 @@ func TestFirstCallReadsRecord(t *testing.T) {
 	})
 	inBubble(t, "verify_fails", func(t *testing.T) {
 		st, g := restarted(t)
-		b := g.Bind(secret("key-a"))
 		st.fault(&st.hashErr, errBusy)
+		b := g.Bind(t.Context(), secret("key-a"))
 		start := time.Now()
 		called, err := ran(t, b, callgate.Person)
 		st.fault(&st.hashErr, nil)
@@ -263,8 +263,8 @@ func TestFirstCallReadsRecord(t *testing.T) {
 	})
 	inBubble(t, "old_key_leaves_record", func(t *testing.T) {
 		st, g := restarted(t)
-		old := g.Bind(secret("key-old"))
-		g.Bind(secret("key-a"))
+		old := g.Bind(t.Context(), secret("key-old"))
+		g.Bind(t.Context(), secret("key-a"))
 		if called, err := ran(t, old, callgate.Person); !called || err != nil {
 			t.Errorf("an old key's first call: ran %v, err %v; want it run", called, err)
 		}
@@ -274,13 +274,13 @@ func TestFirstCallReadsRecord(t *testing.T) {
 	})
 	inBubble(t, "new_key_keeps_record", func(t *testing.T) {
 		st, g := restarted(t)
-		if called, err := ran(t, g.Bind(secret("key-b")), callgate.Person); !called || err != nil {
+		if called, err := ran(t, g.Bind(t.Context(), secret("key-b")), callgate.Person); !called || err != nil {
 			t.Errorf("a new key's first call: ran %v, err %v; want it run", called, err)
 		}
 		if fps := st.fingerprints(service); !slices.Equal(fps, []string{"fp:key-a"}) {
 			t.Errorf("records after a new key's first call = %v, want key-a's kept", fps)
 		}
-		if called, err := ran(t, g.Bind(secret("key-a")), callgate.Person); called {
+		if called, err := ran(t, g.Bind(t.Context(), secret("key-a")), callgate.Person); called {
 			t.Error("the refused key ran once a new key had run")
 		} else {
 			refusal(t, err, "upstream_credential_disabled")
@@ -288,7 +288,7 @@ func TestFirstCallReadsRecord(t *testing.T) {
 	})
 	inBubble(t, "no_credential", func(t *testing.T) {
 		g := newGate(t, newStore())
-		if called, err := ran(t, g.Bind(masked.Secret{}), callgate.Background); !called || err != nil {
+		if called, err := ran(t, g.Bind(t.Context(), masked.Secret{}), callgate.Background); !called || err != nil {
 			t.Errorf("a service with no credential: ran %v, err %v", called, err)
 		}
 	})
@@ -298,7 +298,7 @@ func TestRefusalLadder(t *testing.T) {
 	inBubble(t, "unattributed_three_in_a_row", func(t *testing.T) {
 		st := newStore()
 		g := newGate(t, st)
-		b := g.Bind(secret("key-a"))
+		b := g.Bind(t.Context(), secret("key-a"))
 		_ = b.Call(t.Context(), callgate.Background, returns(refused()))
 		if got := waitOf(t, b.Call(t.Context(), callgate.Person, returns(nil)), "upstream_credential_wait"); got != 5*time.Minute {
 			t.Errorf("after one refusal the wait is %v, want 5m", got)
@@ -329,7 +329,7 @@ func TestRefusalLadder(t *testing.T) {
 	inBubble(t, "attributed_disables_at_once", func(t *testing.T) {
 		st := newStore()
 		g := newGate(t, st)
-		b := g.Bind(secret("key-a"))
+		b := g.Bind(t.Context(), secret("key-a"))
 		_ = b.Call(t.Context(), callgate.Person, returns(attributedRefused()))
 		if _, found := st.record(t); !found {
 			t.Error("an attributed refusal wrote no record")
@@ -339,7 +339,7 @@ func TestRefusalLadder(t *testing.T) {
 	})
 	inBubble(t, "success_between_resets", func(t *testing.T) {
 		g := newGate(t, newStore())
-		b := g.Bind(secret("key-a"))
+		b := g.Bind(t.Context(), secret("key-a"))
 		for range 4 {
 			_ = b.Call(t.Context(), callgate.Background, returns(refused()))
 			time.Sleep(5 * time.Minute)
@@ -352,7 +352,7 @@ func TestRefusalLadder(t *testing.T) {
 	})
 	inBubble(t, "reason_names_cause", func(t *testing.T) {
 		st := newStore()
-		b := newGate(t, st).Bind(secret("key-a"))
+		b := newGate(t, st).Bind(t.Context(), secret("key-a"))
 		body := &upErr{msg: `401 {"error":"bad key key-a in header"}`, a: callgate.Answer{Kind: callgate.Refused, Attributed: true, Status: http.StatusUnauthorized}}
 		_ = b.Call(t.Context(), callgate.Person, returns(body))
 		rec, _ := st.record(t)
@@ -390,7 +390,7 @@ func TestRecordWriteBounded(t *testing.T) {
 		if err != nil {
 			t.Fatalf("New: %v", err)
 		}
-		b := g.Bind(secret("key-a"))
+		b := g.Bind(t.Context(), secret("key-a"))
 		ctx, cancel := context.WithCancel(t.Context())
 		start := time.Now()
 		_ = b.Call(ctx, callgate.Background, func(context.Context) error {
@@ -412,7 +412,7 @@ func TestOKWithErrorTeachesNothing(t *testing.T) {
 	// passed and a running cooldown, then sends three errors classified OK.
 	waitedRefusalAndCooling := func(t *testing.T) (*callgate.Gate, *callgate.Binding) {
 		g := newGate(t, newStore())
-		b := g.Bind(secret("key-a"))
+		b := g.Bind(t.Context(), secret("key-a"))
 		_ = b.Call(t.Context(), callgate.Person, returns(refused()))
 		time.Sleep(5 * time.Minute)
 		cool(t, b)
@@ -451,7 +451,7 @@ func TestOKWithErrorTeachesNothing(t *testing.T) {
 	})
 	inBubble(t, "401_404_401_401", func(t *testing.T) {
 		st := newStore()
-		b := newGate(t, st).Bind(secret("key-a"))
+		b := newGate(t, st).Bind(t.Context(), secret("key-a"))
 		for _, step := range []struct {
 			err  error
 			wait time.Duration
@@ -504,7 +504,7 @@ func TestGateRefusalNeverClassified(t *testing.T) {
 func TestCancelledCallsTeachNoFailure(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		g := newGate(t, newStore())
-		b := g.Bind(secret("key-a"))
+		b := g.Bind(t.Context(), secret("key-a"))
 		for _, fail := range []error{transient(httpclient.CauseReset), transient(httpclient.CauseReset), transient(httpclient.CauseReset), transient(httpclient.CauseReset), transient(httpclient.CauseReset), attributedRefused()} {
 			ctx, cancel := context.WithCancel(t.Context())
 			err := b.Call(ctx, callgate.Person, func(context.Context) error { cancel(); return fail })
@@ -521,10 +521,10 @@ func TestCancelledCallsTeachNoFailure(t *testing.T) {
 func TestCredentialLRU(t *testing.T) {
 	inBubble(t, "fifth_evicts_oldest", func(t *testing.T) {
 		g := newGate(t, newStore())
-		a := g.Bind(secret("key-a"))
+		a := g.Bind(t.Context(), secret("key-a"))
 		_ = a.Call(t.Context(), callgate.Background, returns(refused()))
 		for _, k := range []string{"key-b", "key-c", "key-d", "key-e"} {
-			g.Bind(secret(k))
+			g.Bind(t.Context(), secret(k))
 		}
 		if called, err := ran(t, a, callgate.Background); !called || err != nil {
 			t.Errorf("the least recently used key kept its wait: ran %v, err %v", called, err)
@@ -532,10 +532,10 @@ func TestCredentialLRU(t *testing.T) {
 	})
 	inBubble(t, "four_kept", func(t *testing.T) {
 		g := newGate(t, newStore())
-		a := g.Bind(secret("key-a"))
+		a := g.Bind(t.Context(), secret("key-a"))
 		_ = a.Call(t.Context(), callgate.Background, returns(refused()))
 		for _, k := range []string{"key-b", "key-c", "key-d"} {
-			g.Bind(secret(k))
+			g.Bind(t.Context(), secret(k))
 		}
 		_, err := ran(t, a, callgate.Background)
 		refusal(t, err, "upstream_credential_wait")
@@ -548,12 +548,12 @@ func TestOldCredentialDisabledAlone(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		st := newStore()
 		g := newGate(t, st)
-		old := g.Bind(secret("key-a"))
+		old := g.Bind(t.Context(), secret("key-a"))
 		for _, wait := range []time.Duration{5 * time.Minute, 30 * time.Minute} {
 			_ = old.Call(t.Context(), callgate.Background, returns(refused()))
 			time.Sleep(wait)
 		}
-		newest := g.Bind(secret("key-b"))
+		newest := g.Bind(t.Context(), secret("key-b"))
 		_ = old.Call(t.Context(), callgate.Background, returns(refused()))
 		if fps := st.fingerprints(service); !slices.Equal(fps, []string{"fp:key-a"}) {
 			t.Errorf("records = %v, want the old key's own", fps)
@@ -576,14 +576,14 @@ func TestReleasedBindingRefusesAndIgnores(t *testing.T) {
 	inBubble(t, "ignored_answers", func(t *testing.T) {
 		g := newGate(t, newStore())
 		inFlight := func(err error) {
-			b := g.Bind(secret("key-a"))
+			b := g.Bind(t.Context(), secret("key-a"))
 			_ = b.Call(t.Context(), callgate.Person, func(context.Context) error { b.Release(); return err })
 		}
 		inFlight(attributedRefused())
 		for range 5 {
 			inFlight(transient(httpclient.CauseDNS))
 		}
-		live := g.Bind(secret("key-a"))
+		live := g.Bind(t.Context(), secret("key-a"))
 		if called, err := ran(t, live, callgate.Background); !called || err != nil {
 			t.Errorf("after released refusals and transients: ran %v, err %v", called, err)
 		}
@@ -597,26 +597,26 @@ func TestReleasedBindingRefusesAndIgnores(t *testing.T) {
 	})
 	inBubble(t, "limited_learned", func(t *testing.T) {
 		g := newGate(t, newStore())
-		old := g.Bind(secret("key-a"))
+		old := g.Bind(t.Context(), secret("key-a"))
 		start := time.Now()
 		_ = old.Call(t.Context(), callgate.Person, func(context.Context) error {
 			old.Release()
 			return limited(callgate.Answer{RetryAfter: 2 * time.Minute})
 		})
-		_, err := ran(t, g.Bind(secret("key-b")), callgate.Person)
+		_, err := ran(t, g.Bind(t.Context(), secret("key-b")), callgate.Person)
 		refusedUntil(t, err, "upstream_held", start.Add(2*time.Minute))
 	})
 	inBubble(t, "limited_pool_learned", func(t *testing.T) {
 		u := &upstream{}
 		g := newGate(t, newStore(), func(c *callgate.Config) { c.PoolOf = poolOf })
 		rt := g.Wrap(u)
-		old := g.Bind(secret("key-a"))
+		old := g.Bind(t.Context(), secret("key-a"))
 		start := time.Now()
 		_ = old.Call(t.Context(), callgate.Person, func(context.Context) error {
 			old.Release()
 			return limited(callgate.Answer{Pool: "search", RetryAfter: 2 * time.Minute})
 		})
-		b := g.Bind(secret("key-b"))
+		b := g.Bind(t.Context(), secret("key-b"))
 		heldOn(t, b, rt, u, "search", start.Add(2*time.Minute))
 		runsOn(t, b, rt, u, "download")
 	})
@@ -625,7 +625,7 @@ func TestReleasedBindingRefusesAndIgnores(t *testing.T) {
 func TestLimitedNeverCountsTowardDisable(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		st := newStore()
-		b := newGate(t, st).Bind(secret("key-a"))
+		b := newGate(t, st).Bind(t.Context(), secret("key-a"))
 		for range 5 {
 			_ = b.Call(t.Context(), callgate.Person, returns(limited(callgate.Answer{Status: http.StatusForbidden})))
 			time.Sleep(15 * time.Minute)
@@ -641,7 +641,7 @@ func TestLimitedNeverCountsTowardDisable(t *testing.T) {
 }
 
 func TestUnknownClassRefused(t *testing.T) {
-	b := newGate(t, newStore()).Bind(secret("key-a"))
+	b := newGate(t, newStore()).Bind(t.Context(), secret("key-a"))
 	if called, err := ran(t, b, callgate.Class(0)); called || err == nil {
 		t.Errorf("a call of class 0: ran %v, err %v; want a refusal", called, err)
 	}
@@ -650,7 +650,7 @@ func TestUnknownClassRefused(t *testing.T) {
 func TestOwnDeadlineIsTransient(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		g := newGate(t, newStore())
-		b := g.Bind(secret("key-a"))
+		b := g.Bind(t.Context(), secret("key-a"))
 		for range 5 {
 			err := b.Call(t.Context(), callgate.Person, func(ctx context.Context) error {
 				ctx, cancel := context.WithTimeout(ctx, time.Second)
@@ -677,7 +677,7 @@ func TestConfigCopiedAtNew(t *testing.T) {
 		})
 		caps["graphql"] = time.Hour
 		rt := g.Wrap(&upstream{took: 20 * time.Second})
-		b := g.Bind(secret("key-a"))
+		b := g.Bind(t.Context(), secret("key-a"))
 		_ = b.Call(t.Context(), callgate.Background, attempt(rt, "graphql", nil))
 		refusal(t, b.Call(t.Context(), callgate.Background, attempt(rt, "graphql", nil)), "upstream_paced")
 	})

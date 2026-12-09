@@ -77,13 +77,13 @@ func (t *Text) UnmarshalText(b []byte) error {
 // Inner is a nested struct.
 type Inner struct {
 	B *string `json:"b,omitempty"`
-	A int     `json:"a"`
+	A int32   `json:"a"`
 }
 
 // Base is embedded by value.
 type Base struct {
 	Tag string `json:"tag,omitempty"`
-	ID  int    `json:"id"`
+	ID  int32  `json:"id"`
 }
 
 // Extra is embedded through a pointer.
@@ -92,7 +92,7 @@ type Extra struct {
 }
 
 type base struct {
-	N      *int   `json:"n,omitempty"`
+	N      *int32 `json:"n,omitempty"`
 	Hidden string `json:"hidden"`
 }
 
@@ -106,14 +106,14 @@ type Fields struct {
 	At       time.Time         `json:"at"`
 	OEPtr    *string           `json:"oe_ptr,omitempty"`
 	PP       **string          `json:"pp"`
-	PSlice   *[]int            `json:"p_slice,omitempty"`
+	PSlice   *[]int32          `json:"p_slice,omitempty"`
 	QPtr     *int64            `json:"q_ptr,string"`
 	TextPtr  *Text             `json:"text_ptr"`
-	OEMap    map[string]int    `json:"oe_map,omitempty"`
+	OEMap    map[string]int32  `json:"oe_map,omitempty"`
 	MapPtr   map[string]*Inner `json:"map_ptr"`
 	Levels   map[string]Level  `json:"levels"`
-	IntKeys  map[int]string    `json:"int_keys"`
-	LevelKey map[Level]int     `json:"level_key"`
+	IntKeys  map[int32]string  `json:"int_keys"`
+	LevelKey map[Level]int32   `json:"level_key"`
 	*Extra
 	QStr     string          `json:"q_str,string"`
 	OEStr    string          `json:"oe_str,omitempty"`
@@ -124,7 +124,7 @@ type Fields struct {
 	Colors   []Color         `json:"colors"`
 	Bytes    []byte          `json:"bytes"`
 	Raw      json.RawMessage `json:"raw"`
-	Elems    []*int          `json:"elems"`
+	Elems    []*int32        `json:"elems"`
 	Nested   [][]string      `json:"nested"`
 	OZStruct Inner           `json:"oz_struct,omitzero"`
 	OEStruct Inner           `json:"oe_struct,omitempty"`
@@ -132,9 +132,9 @@ type Fields struct {
 	base
 	QInt   int     `json:"q_int,string"`
 	QFloat float64 `json:"q_float,string"`
-	OEInt  int     `json:"oe_int,omitempty"`
+	OEInt  int32   `json:"oe_int,omitempty"`
 	F64    float64 `json:"f64"`
-	I64    int64   `json:"i64"`
+	I64    int32   `json:"i64"`
 	U8     uint8   `json:"u8"`
 	Level  Level   `json:"level"`
 	QBool  bool    `json:"q_bool,string"`
@@ -157,7 +157,7 @@ type Req struct {
 // to an unexported struct.
 type SeedReqEmbedPtr struct {
 	*hidden
-	ID int `json:"id"`
+	ID int32 `json:"id"`
 }
 
 // OutLevel has MarshalText but no UnmarshalText.

@@ -161,20 +161,9 @@ export function decodeRecord<T>(v: unknown, decode: Decoder<T>, path = "$"): glo
   );
 }
 
-/** Refuses a present, non-null value at any of keys: a field another union
- *  case owns. */
-export function refuseKeys(o: globalThis.Record<string, unknown>, keys: readonly string[], path = "$"): void {
-  for (const k of keys) {
-    const v = own(o, k);
-    if (v !== undefined && v !== null) {
-      fail(`${path}.${k}`, "not allowed in this case");
-    }
-  }
-}
-
 /** Checks v is an integer from lo to hi. */
 export function checkRange(v: number, lo: number, hi: number, path = "$"): number {
-  if (!globalThis.Number.isInteger(v) || v < lo || v > hi) {
+  if (!globalThis.Number.isSafeInteger(v) || v < lo || v > hi) {
     fail(path, `expected an integer from ${globalThis.String(lo)} to ${globalThis.String(hi)}, got ${globalThis.String(v)}`);
   }
   return v;
@@ -205,6 +194,33 @@ export function checkPattern<T extends string>(s: T, pattern: string, path = "$"
     fail(path, `expected a match of ${pattern}`);
   }
   return s;
+}
+
+/** Checks s, decimal text checkPattern already matched, names an integer
+ *  from lo to hi, given as decimal text: a 64-bit integer passes the
+ *  numbers a JavaScript number holds exactly. */
+export function checkDecimal<T extends string>(s: T, lo: string, hi: string, path = "$"): T {
+  const n = globalThis.BigInt(s);
+  if (n < globalThis.BigInt(lo) || n > globalThis.BigInt(hi)) {
+    fail(path, `expected an integer from ${lo} to ${hi}, got ${s}`);
+  }
+  return s;
+}
+
+/** Checks each of o's keys matches pattern and names an integer from lo
+ *  to hi, given as decimal text, and that no two keys name one integer,
+ *  which encoding/json would read into one entry ("0" and "-0"). */
+export function checkKeys<T extends object>(o: T, pattern: string, lo: string, hi: string, path = "$"): T {
+  const seen = new globalThis.Set<bigint>();
+  for (const k of globalThis.Object.keys(o)) {
+    const at = `${path}.${k}`;
+    const n = globalThis.BigInt(checkDecimal(checkPattern(k, pattern, at), lo, hi, at));
+    if (seen.has(n)) {
+      fail(at, "names the same integer key as another member");
+    }
+    seen.add(n);
+  }
+  return o;
 }
 
 /** Checks a holds lo to hi items. */
