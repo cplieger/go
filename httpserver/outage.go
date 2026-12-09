@@ -36,17 +36,18 @@ type OutageFile struct {
 }
 
 // OutageClass is why a file cannot open, from a closed set: OutagePage
-// refuses any value but the six constants.
+// refuses any value but the seven constants.
 type OutageClass string
 
 // The outage classes, each with the one sentence the page writes for it.
 const (
-	OutageDamaged    OutageClass = "damaged"    // "The file is damaged."
-	OutageFormat     OutageClass = "format"     // "The file was written by another version of <app>, or is not <app>'s file."
-	OutageNewer      OutageClass = "newer"      // "The file was written by a newer version of <app>."
-	OutageUnreadable OutageClass = "unreadable" // "The file cannot be read."
-	OutageKey        OutageClass = "key"        // "The key file is missing or does not match this accounts file."
-	OutageUnwritable OutageClass = "unwritable" // "The file cannot be written. Free space on its disk."
+	OutageDamaged        OutageClass = "damaged"         // "The file is damaged."
+	OutageFormat         OutageClass = "format"          // "The file was written by another version of <app>, or is not <app>'s file."
+	OutageNewer          OutageClass = "newer"           // "The file was written by a newer version of <app>."
+	OutageUnreadable     OutageClass = "unreadable"      // "The file cannot be read."
+	OutageKey            OutageClass = "key"             // "The key file is missing or does not match this accounts file."
+	OutageUnwritable     OutageClass = "unwritable"      // "The file cannot be written. Free space on its disk."
+	OutageUpgradeBlocked OutageClass = "upgrade_blocked" // "The file needs an upgrade step or a fix that this version of <app> cannot apply."
 )
 
 // OutageCommand is one command line that recovers the files, as run in the
@@ -59,12 +60,13 @@ type OutageCommand struct {
 // outageSentence is each class's sentence, OutageConfig.App written in place
 // of <app>.
 var outageSentence = map[OutageClass]string{
-	OutageDamaged:    "The file is damaged.",
-	OutageFormat:     "The file was written by another version of <app>, or is not <app>'s file.",
-	OutageNewer:      "The file was written by a newer version of <app>.",
-	OutageUnreadable: "The file cannot be read.",
-	OutageKey:        "The key file is missing or does not match this accounts file.",
-	OutageUnwritable: "The file cannot be written. Free space on its disk.",
+	OutageDamaged:        "The file is damaged.",
+	OutageFormat:         "The file was written by another version of <app>, or is not <app>'s file.",
+	OutageNewer:          "The file was written by a newer version of <app>.",
+	OutageUnreadable:     "The file cannot be read.",
+	OutageKey:            "The key file is missing or does not match this accounts file.",
+	OutageUnwritable:     "The file cannot be written. Free space on its disk.",
+	OutageUpgradeBlocked: "The file needs an upgrade step or a fix that this version of <app> cannot apply.",
 }
 
 const (
@@ -177,7 +179,7 @@ func newOutageView(c OutageConfig) (outageView, error) { //nolint:gocritic // hu
 		}
 		sentence, ok := outageSentence[f.Class]
 		if !ok {
-			return outageView{}, fmt.Errorf("httpserver: outage file %q has class %q; want damaged, format, newer, unreadable, key or unwritable",
+			return outageView{}, fmt.Errorf("httpserver: outage file %q has class %q; want damaged, format, newer, unreadable, key, unwritable or upgrade_blocked",
 				name, textsafe.SanitizeSingleLineBounded(string(f.Class), maxErrorValue))
 		}
 		v.Files = append(v.Files, outageFileView{Name: name, Sentence: strings.ReplaceAll(sentence, "<app>", c.App)})
