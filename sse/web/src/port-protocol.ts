@@ -59,6 +59,8 @@ export type TabToWorker =
       readonly epoch: string;
     }
   | { readonly type: "reconnect"; readonly resetCursor: boolean }
+  /** `TabAttachment.reset`: answered with `reset_done` carrying the same `change`. */
+  | { readonly type: "reset"; readonly change: string }
   | { readonly type: "set_tag"; readonly tag: string }
   | { readonly type: "revalidate_done"; readonly runId: number }
   | {
@@ -71,11 +73,17 @@ export type TabToWorker =
   | { readonly type: "frame_failed"; readonly generation: number; readonly cursor: Cursor | null }
   | { readonly type: "set_scope"; readonly seq: number; readonly topics: readonly string[] | null };
 
+/** A StreamState as a host posts it: an older host's `open` record carries no `build`. */
+type PortStreamState =
+  | Exclude<StreamState, { kind: "open" }>
+  | (Omit<Extract<StreamState, { kind: "open" }>, "build"> & { readonly build?: string | null });
+
 /**
  * Every message the host sends a tab. A `heartbeat` must be answered with `heartbeat_ack`, or the
  * host expires the port and stops folding this tab's readings; a `revalidate_run` must be answered
  * with `revalidate_done` or `revalidate_failed` carrying its `runId`, or the run stays pending until
- * the port expires or leaves, or the run's signal aborts (at `revalidateTimeoutMs` and on `stop()`).
+ * the port expires or leaves, or the run's signal aborts (at `revalidateTimeoutMs`, on `stop()` and
+ * on a reset).
  * A `state` message precedes the `lifecycle` record of the same transition, so a handler of that
  * record reads the new state.
  */
@@ -87,7 +95,7 @@ export type WorkerToTab =
   | { readonly type: "revalidate_run"; readonly runId: number; readonly ctx: PortRevalidateContext }
   | { readonly type: "stale" }
   /** `scope` is true from a host that takes `set_scope`; an older host omits it. */
-  | { readonly type: "state"; readonly state: StreamState; readonly scope?: true }
+  | { readonly type: "state"; readonly state: PortStreamState; readonly scope?: true }
   /** Answers `set_scope` seq `seq`, and every earlier pending seq the same answer covers. */
   | {
       readonly type: "scope_set";
@@ -95,7 +103,9 @@ export type WorkerToTab =
       readonly epoch: string;
       readonly offset: string;
     }
-  | { readonly type: "scope_failed"; readonly seq: number; readonly cause: ScopeFailure };
+  | { readonly type: "scope_failed"; readonly seq: number; readonly cause: ScopeFailure }
+  /** Every frame after it comes from a connection the tab's `reset` of `change` started or joined. */
+  | { readonly type: "reset_done"; readonly change: string };
 
 const TAB_TYPES: ReadonlySet<string> = new Set<TabToWorker["type"]>([
   "attach",
@@ -106,6 +116,7 @@ const TAB_TYPES: ReadonlySet<string> = new Set<TabToWorker["type"]>([
   "heartbeat_ack",
   "observed",
   "reconnect",
+  "reset",
   "set_tag",
   "revalidate_done",
   "revalidate_failed",
@@ -123,6 +134,7 @@ const WORKER_TYPES: ReadonlySet<string> = new Set<WorkerToTab["type"]>([
   "state",
   "scope_set",
   "scope_failed",
+  "reset_done",
 ]);
 
 function typeOf(value: unknown): string | null {

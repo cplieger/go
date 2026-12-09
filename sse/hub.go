@@ -26,8 +26,9 @@ type Event struct {
 	Data []byte
 }
 
-// Position is the hub's replay window at one instant: the epoch, the oldest
-// offset the ring can replay (0 when empty) and the newest offset published.
+// Position is one audience's replay window at one instant: the epoch, the
+// oldest offset its ring can replay (0 when empty) and the newest offset
+// published to it.
 type Position struct {
 	Epoch string
 	Floor uint64
@@ -58,11 +59,11 @@ var (
 // under the hub lock; every other field but reason is fixed at subscribe.
 type client struct {
 	owner      any
+	aud        *audience
 	scope      Scope
 	ch         chan entry
 	reset      chan struct{}
 	reason     string
-	topic      string
 	tag        string
 	conn       string
 	id         uint64
@@ -77,33 +78,43 @@ type subscription struct {
 	hello  Hello
 }
 
-// subRequest is what one Serve call subscribes with. topic is WithTopic's
-// value, kept for logs and presence; scope is what delivery matches.
+// subRequest is what one Serve call subscribes with: the grant its audience
+// is keyed by and the scope the client asked for within it.
 type subRequest struct {
 	owner      any
+	grant      Scope
 	scope      Scope
-	topic      string
 	tag        string
 	rescopable bool
 }
 
-// Hub is a broadcast fan-out for Server-Sent Events with a replay ring. The
-// zero value and a nil *Hub are not usable; construct with New or MustNew.
-// Safe for concurrent use by any number of publishers and subscribers.
+// audience is every connection a hub serves under one grant, with its own
+// epoch, sequence and ring. idle is when it last had no connection, which
+// starts its lifetime. Guarded by the hub lock; epoch and grant never change.
+type audience struct {
+	grant   Scope
+	ring    *ring
+	clients map[*client]struct{}
+	idle    time.Time
+	epoch   string
+	seq     uint64
+}
+
+// Hub is a broadcast fan-out for Server-Sent Events with one replay ring per
+// audience. The zero value and a nil *Hub are not usable; construct with New
+// or MustNew. Safe for concurrent use by any number of publishers and
+// subscribers.
 type Hub struct {
-	logger       *slog.Logger
-	ring         *ring
-	clients      map[*client]struct{}
-	byConn       map[string]*client
-	epoch        string
-	cfg          config
-	wg           sync.WaitGroup
-	mu           sync.Mutex
-	seq          uint64
-	nextClientID uint64
-	flusherOnce  sync.Once
-	deadlineOnce sync.Once
-	closed       bool
+	logger          *slog.Logger
+	audiences       map[string]*audience
+	byConn          map[string]*client
+	sweep           *time.Timer
+	cfg             config
+	wg              sync.WaitGroup
+	mu              sync.Mutex
+	nextClientID    uint64
+	unsupportedOnce sync.Once
+	closed          bool
 }
 
 // New returns a Hub configured by opts, or an error wrapping ErrConfig for an
@@ -121,16 +132,11 @@ func New(opts ...Option) (*Hub, error) {
 	if err := validate(&cfg); err != nil {
 		return nil, err
 	}
-	if cfg.epoch == "" {
-		cfg.epoch = newEpoch()
-	}
 	return &Hub{
-		logger:  cfg.logger,
-		ring:    newRing(cfg.ringSize),
-		clients: make(map[*client]struct{}),
-		byConn:  make(map[string]*client),
-		epoch:   cfg.epoch,
-		cfg:     cfg,
+		logger:    cfg.logger,
+		audiences: make(map[string]*audience),
+		byConn:    make(map[string]*client),
+		cfg:       cfg,
 	}, nil
 }
 
@@ -145,49 +151,82 @@ func MustNew(opts ...Option) *Hub {
 	return h
 }
 
-// Publish assigns the event the next offset, appends it to the ring and fans
-// it out to every matching client without blocking; a client whose buffer is
-// full is reset as slow and dropped. It returns the offset, or (0, nil) for a
-// valid frame after Shutdown (dropped). A Name outside Event's grammar returns
-// ErrEventName, Data that is not UTF-8 returns ErrInvalidUTF8 and an encoded
-// frame above MaxFrameBytes returns ErrFrameTooLarge; no refusal consumes an
-// offset or touches the ring, before or after Shutdown. Like every Hub method,
-// it needs a Hub from New or MustNew; a nil *Hub panics.
-func (h *Hub) Publish(ev Event) (uint64, error) {
+// Publish appends ev to the ring of every audience whose grant matches its
+// Topic and fans it out without blocking; a client whose buffer is full is
+// reset as slow. It returns nil for a frame no audience grants or after
+// Shutdown, ErrEventName, ErrInvalidUTF8, or ErrFrameTooLarge when the frame
+// encoded with MaxOffset's 16-digit id exceeds MaxFrameBytes. No refusal
+// depends on or touches an audience, so a frame reaches all of its audiences
+// or none; each ring charges its own encoded size. A nil *Hub panics.
+func (h *Hub) Publish(ev Event) error {
 	if err := checkEventName(ev.Name, h.cfg.keepaliveEvent); err != nil {
-		return 0, err
+		return err
 	}
 	if err := checkData(ev.Data); err != nil {
-		return 0, err
+		return err
 	}
 	lines := splitDataLines(ev.Data)
 	base := frameSize(len(ev.Name), lines, 0)
-	if screen := base + idLineBytes(1); screen > MaxFrameBytes {
-		return 0, tooLarge(screen)
+	if size := base + idLineBytes(digits(MaxOffset)); size > MaxFrameBytes {
+		return tooLarge(size)
 	}
 
 	h.mu.Lock()
-	size := base + idLineBytes(digits(h.seq+1))
-	if size > MaxFrameBytes {
-		h.mu.Unlock()
-		return 0, tooLarge(size)
-	}
 	if h.closed {
 		h.mu.Unlock()
-		return 0, nil
+		return nil
 	}
 	now := h.cfg.now()
-	h.ring.evict(now, h.cfg.ttl, h.cfg.maxBytes)
-	if h.seq == MaxOffset {
-		h.mu.Unlock()
-		panic("sse: offset would exceed MaxOffset")
+	matched := h.matchLocked(ev.Topic, now)
+	var evicted []eviction
+	for _, a := range matched {
+		evicted = h.appendLocked(a, ev, base, now, evicted)
 	}
-	h.seq++
-	e := entry{at: now, event: ev, offset: h.seq, size: size}
-	h.ring.append(&e)
-	h.ring.evict(now, h.cfg.ttl, h.cfg.maxBytes)
-	var evicted []*client
-	for c := range h.clients {
+	h.mu.Unlock()
+
+	for _, ev := range evicted {
+		h.logger.Warn("sse: evicting slow client", "client_id", ev.c.id, "queued", len(ev.c.ch), "head", ev.head)
+	}
+	return nil
+}
+
+// eviction is a client Publish reset as slow, with its audience's head then.
+type eviction struct {
+	c    *client
+	head uint64
+}
+
+// matchLocked retires expired audiences and returns those whose grant
+// matches topic, panicking before any is touched when one would pass
+// MaxOffset.
+func (h *Hub) matchLocked(topic string, now time.Time) []*audience {
+	var matched []*audience
+	for key, a := range h.audiences {
+		if h.expiredLocked(a, now) {
+			delete(h.audiences, key)
+			continue
+		}
+		if !a.grant.matches(topic) {
+			continue
+		}
+		if a.seq == MaxOffset {
+			h.mu.Unlock()
+			panic("sse: offset would exceed MaxOffset")
+		}
+		matched = append(matched, a)
+	}
+	return matched
+}
+
+// appendLocked numbers ev in a, appends it to a's ring charged at its own
+// id, and queues it to a's matching clients, resetting a full one as slow.
+func (h *Hub) appendLocked(a *audience, ev Event, base int, now time.Time, evicted []eviction) []eviction {
+	a.ring.evict(now, h.cfg.ttl, h.cfg.maxBytes)
+	a.seq++
+	e := entry{at: now, event: ev, offset: a.seq, size: base + idLineBytes(digits(a.seq))}
+	a.ring.append(&e)
+	a.ring.evict(now, h.cfg.ttl, h.cfg.maxBytes)
+	for c := range a.clients {
 		if !c.scope.matches(ev.Topic) {
 			continue
 		}
@@ -196,34 +235,36 @@ func (h *Hub) Publish(ev Event) (uint64, error) {
 		default:
 			c.reason = reasonSlow
 			close(c.reset)
-			delete(h.clients, c)
-			delete(h.byConn, c.conn)
-			evicted = append(evicted, c)
+			h.dropLocked(c, now)
+			evicted = append(evicted, eviction{c: c, head: a.seq})
 		}
 	}
-	head := h.seq
-	h.mu.Unlock()
-
-	for _, c := range evicted {
-		h.logger.Warn("sse: evicting slow client", "client_id", c.id, "queued", len(c.ch), "head", head)
-	}
-	return head, nil
+	return evicted
 }
 
-// Position returns the replay window after evicting expired entries, so its
-// Floor is the one a subscription at this instant would be judged against.
-func (h *Hub) Position() Position {
+// Position returns grant's audience's replay window after evicting expired
+// entries, creating the audience when no Serve has used grant yet, so its
+// Epoch is the one a later connection under grant receives and its Floor the
+// one a subscription at this instant would be judged against.
+func (h *Hub) Position(grant Scope) Position {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.ring.evict(h.cfg.now(), h.cfg.ttl, h.cfg.maxBytes)
-	return Position{Epoch: h.epoch, Floor: h.ring.floor(), Head: h.seq}
+	now := h.cfg.now()
+	a := h.observeLocked(grant, now)
+	a.ring.evict(now, h.cfg.ttl, h.cfg.maxBytes)
+	return Position{Epoch: a.epoch, Floor: a.ring.floor(), Head: a.seq}
 }
 
-// Snapshot returns a copy of the ring, oldest first, with each entry's Data
-// cloned so the caller cannot change replay bytes. A diagnostic surface.
-func (h *Hub) Snapshot() []ReplayEvent {
+// Snapshot returns grant's audience's ring after evicting expired entries,
+// oldest first, each entry with that audience's offset and a copy of its Data,
+// creating the audience as Position does. A diagnostic for tests and
+// debugging.
+func (h *Hub) Snapshot(grant Scope) []ReplayEvent {
 	h.mu.Lock()
-	entries := h.ring.since(0, All())
+	now := h.cfg.now()
+	a := h.observeLocked(grant, now)
+	a.ring.evict(now, h.cfg.ttl, h.cfg.maxBytes)
+	entries := a.ring.since(0, All())
 	h.mu.Unlock()
 	out := make([]ReplayEvent, len(entries))
 	for i, e := range entries {
@@ -234,14 +275,23 @@ func (h *Hub) Snapshot() []ReplayEvent {
 	return out
 }
 
-// ClientCount returns the number of subscribed clients: registered and not yet
-// reset as slow. A connection inside its WithOnConnect hook is counted; one that
-// Publish evicted is not, even while its goroutine is still writing the reset.
-// After Shutdown it counts the goroutines still draining.
+// ClientCount returns the number of subscribed clients across every
+// audience: registered and not yet reset as slow. A connection inside its
+// WithOnConnect hook is counted; one that Publish evicted is not, even while
+// its goroutine is still writing the reset. After Shutdown it counts the
+// goroutines still draining. Operator-only: no client reads it.
 func (h *Hub) ClientCount() int {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return len(h.clients)
+	return h.clientsLocked()
+}
+
+func (h *Hub) clientsLocked() int {
+	n := 0
+	for _, a := range h.audiences {
+		n += len(a.clients)
+	}
+	return n
 }
 
 // QueuedFrames returns the sum of frames queued across client channels.
@@ -249,8 +299,10 @@ func (h *Hub) QueuedFrames() int {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	n := 0
-	for c := range h.clients {
-		n += len(c.ch)
+	for _, a := range h.audiences {
+		for c := range a.clients {
+			n += len(c.ch)
+		}
 	}
 	return n
 }
@@ -263,9 +315,15 @@ func (h *Hub) Shutdown(ctx context.Context) error {
 	h.mu.Lock()
 	if !h.closed {
 		h.closed = true
-		for c := range h.clients {
-			c.reason = reasonShutdown
-			close(c.reset)
+		for _, a := range h.audiences {
+			for c := range a.clients {
+				c.reason = reasonShutdown
+				close(c.reset)
+			}
+		}
+		if h.sweep != nil {
+			h.sweep.Stop()
+			h.sweep = nil
 		}
 	}
 	h.mu.Unlock()
@@ -284,6 +342,75 @@ func (h *Hub) Shutdown(ctx context.Context) error {
 	}
 }
 
+// audienceLocked returns grant's audience, replacing one that outlived its
+// lifetime idle with a fresh audience, whose new epoch tells every cursor of
+// the old one to start over.
+func (h *Hub) audienceLocked(grant Scope, now time.Time) *audience {
+	key := grant.key()
+	if a, ok := h.audiences[key]; ok && !h.expiredLocked(a, now) {
+		return a
+	}
+	a := &audience{grant: grant, ring: newRing(h.cfg.ringSize), clients: make(map[*client]struct{}), idle: now, epoch: h.mintEpoch()}
+	h.audiences[key] = a
+	return a
+}
+
+// observeLocked is audienceLocked for a caller that connects nothing, so the
+// audience may be idle and the sweep must run.
+func (h *Hub) observeLocked(grant Scope, now time.Time) *audience {
+	a := h.audienceLocked(grant, now)
+	if len(a.clients) == 0 {
+		h.armSweepLocked()
+	}
+	return a
+}
+
+func (h *Hub) expiredLocked(a *audience, now time.Time) bool {
+	return len(a.clients) == 0 && now.Sub(a.idle) > h.cfg.lifetime
+}
+
+// mintEpoch hands the pinned test epoch to the first audience only.
+func (h *Hub) mintEpoch() string {
+	if e := h.cfg.epoch; e != "" {
+		h.cfg.epoch = ""
+		return e
+	}
+	return newEpoch()
+}
+
+// armSweepLocked starts the retirement sweep unless one is pending: it runs
+// only while some audience is idle, so a hub whose audiences all have a
+// connection, or a dropped hub, holds no timer.
+func (h *Hub) armSweepLocked() {
+	if h.sweep == nil && !h.closed {
+		h.sweep = time.AfterFunc(h.cfg.keepalive, h.sweepIdle)
+	}
+}
+
+// sweepIdle retires idle audiences past their lifetime and evicts expired
+// entries from every other ring, so a quiet hub releases abandoned grants.
+func (h *Hub) sweepIdle() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.sweep = nil
+	if h.closed {
+		return
+	}
+	now := h.cfg.now()
+	idle := false
+	for key, a := range h.audiences {
+		if h.expiredLocked(a, now) {
+			delete(h.audiences, key)
+			continue
+		}
+		a.ring.evict(now, h.cfg.ttl, h.cfg.maxBytes)
+		idle = idle || len(a.clients) == 0
+	}
+	if idle {
+		h.armSweepLocked()
+	}
+}
+
 // subscribe is the one critical section a connection's position rests on:
 // eviction, verdict, replay copy, hello, channel, wg.Add and registration all
 // happen under the lock, so no later Publish can allocate an offset at or
@@ -294,34 +421,37 @@ func (h *Hub) subscribe(req subRequest, cur Cursor, present bool) (*subscription
 		h.mu.Unlock()
 		return nil, errShutdown
 	}
-	if h.cfg.maxClients > 0 && len(h.clients) >= h.cfg.maxClients {
+	now := h.cfg.now()
+	a := h.audienceLocked(req.grant, now)
+	if h.cfg.maxClients > 0 && len(a.clients) >= h.cfg.maxClients {
 		h.mu.Unlock()
 		return nil, errClientCap
 	}
-	h.ring.evict(h.cfg.now(), h.cfg.ttl, h.cfg.maxBytes)
-	floor, head := h.ring.floor(), h.seq
-	// The reply cap counts what this connection would receive, so out-of-scope
-	// traffic cannot push a short reconnect past it.
+	a.ring.evict(now, h.cfg.ttl, h.cfg.maxBytes)
+	floor, head := a.ring.floor(), a.seq
+	scope := req.scope.within(req.grant)
+	// The reply cap counts what this connection would receive, so frames
+	// outside its live scope cannot push a short reconnect past it.
 	var replay []entry
 	matched := func() int {
-		replay = h.ring.since(cur.Offset, req.scope)
+		replay = a.ring.since(cur.Offset, scope)
 		return len(replay)
 	}
-	verdict, resumed := resolve(cur, present, h.epoch, floor, head, h.ring.len(), h.cfg.replyMax, matched)
+	verdict, resumed := resolve(cur, present, a.epoch, floor, head, a.ring.len(), h.cfg.replyMax, matched)
 	if !resumed {
 		replay = nil
 	}
 	c := &client{
-		owner:  req.owner,
-		scope:  req.scope,
-		ch:     make(chan entry, h.cfg.clientBuffer),
-		reset:  make(chan struct{}),
-		topic:  req.topic,
-		tag:    req.tag,
-		id:     h.nextClientID + 1,
-		scoped: req.scope.scoped,
+		owner:      req.owner,
+		aud:        a,
+		scope:      scope,
+		ch:         make(chan entry, h.cfg.clientBuffer),
+		reset:      make(chan struct{}),
+		tag:        req.tag,
+		id:         h.nextClientID + 1,
+		topicCount: len(scope.topics),
+		scoped:     !scope.all,
 	}
-	c.topicCount = len(req.scope.topics)
 	if req.rescopable {
 		c.conn = newConn()
 		h.byConn[c.conn] = c
@@ -331,7 +461,7 @@ func (h *Hub) subscribe(req subRequest, cur Cursor, present bool) (*subscription
 		replay: replay,
 		hello: Hello{
 			Wire:           Wire,
-			Epoch:          h.epoch,
+			Epoch:          a.epoch,
 			Floor:          floor,
 			Head:           head,
 			Resumed:        resumed,
@@ -344,22 +474,36 @@ func (h *Hub) subscribe(req subRequest, cur Cursor, present bool) (*subscription
 	}
 	h.nextClientID++
 	h.wg.Add(1)
-	h.clients[sub.c] = struct{}{}
-	n := len(h.clients)
+	a.clients[c] = struct{}{}
+	n := h.clientsLocked()
 	h.mu.Unlock()
 
 	h.logger.Debug("sse: client connected",
-		"epoch", h.epoch, "verdict", verdict, "head", head, "floor", floor,
+		"epoch", a.epoch, "verdict", verdict, "head", head, "floor", floor,
 		"replayed", len(replay), "client_id", c.id, "scoped", c.scoped, "topic_count", c.topicCount, "clients", n)
 	return sub, nil
+}
+
+// dropLocked unregisters c; an audience losing its last connection starts
+// its lifetime.
+func (h *Hub) dropLocked(c *client, now time.Time) {
+	delete(h.byConn, c.conn)
+	a := c.aud
+	if _, ok := a.clients[c]; !ok {
+		return
+	}
+	delete(a.clients, c)
+	if len(a.clients) == 0 {
+		a.idle = now
+		h.armSweepLocked()
+	}
 }
 
 func (h *Hub) unsubscribe(c *client) {
 	defer h.wg.Done()
 	h.mu.Lock()
-	delete(h.clients, c)
-	delete(h.byConn, c.conn)
-	n := len(h.clients)
+	h.dropLocked(c, h.cfg.now())
+	n := h.clientsLocked()
 	h.mu.Unlock()
 	h.logger.Debug("sse: client disconnected", "client_id", c.id, "clients", n)
 }

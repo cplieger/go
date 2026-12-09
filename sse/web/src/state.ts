@@ -22,6 +22,8 @@ export type StreamState =
       readonly attempt: number;
       /** The hello's keepalive_ms. */
       readonly keepaliveMs: number;
+      /** The hello's build stamp; null when it carried none. */
+      readonly build: string | null;
       readonly visible: boolean;
       readonly online: boolean;
     }
@@ -78,6 +80,7 @@ export function toStreamState(s: ClientState): StreamState {
         generation: s.generation,
         attempt: s.attempt,
         keepaliveMs: s.keepaliveMs,
+        build: s.build,
         visible: s.visible,
         online: s.online,
       };

@@ -85,16 +85,16 @@ var quiet = WithLogger(slog.New(slog.DiscardHandler))
 var hubRefusals = []hubRefusal{
 	{code: "streaming_unsupported", serve: func(_ *testing.T, h *Hub, r *http.Request) *httptest.ResponseRecorder {
 		rec := httptest.NewRecorder()
-		h.Serve(noFlush{rec}, r)
+		h.Serve(noFlush{rec}, r, All())
 		return rec
 	}},
 	{code: "sse_unavailable", serve: func(t *testing.T, h *Hub, r *http.Request) *httptest.ResponseRecorder {
 		if err := h.Shutdown(t.Context()); err != nil {
 			t.Fatal(err)
 		}
-		rec := httptest.NewRecorder()
-		h.Serve(rec, r)
-		return rec
+		rec := newLiveRecorder()
+		h.Serve(rec, r, All())
+		return rec.ResponseRecorder
 	}},
 }
 
@@ -164,7 +164,7 @@ func TestWithErrors_handlerRefusalsGoThroughTheResponder(t *testing.T) {
 
 	connect := httptest.NewRequest(http.MethodGet, "/events", http.NoBody)
 	connect.Header.Set(scopeHeader, `[""]`)
-	h.Serve(httptest.NewRecorder(), connect, WithRequestScope("p"))
+	h.Serve(newLiveRecorder(), connect, All(), WithRequestScope("p"))
 	scopeGet := httptest.NewRequest(http.MethodGet, "/scope", http.NoBody)
 	scope.ServeHTTP(httptest.NewRecorder(), scopeGet)
 	digestGet := httptest.NewRequest(http.MethodGet, "/digest", http.NoBody)

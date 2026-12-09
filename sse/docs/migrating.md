@@ -2,6 +2,66 @@
 
 This page lists, newest first, what each release of sse asks you to change. A release not listed here needs no change on your side.
 
+## Upgrading to v3.0.0-dev.6
+
+These changes ship in `sse/v3.0.0-dev.6`, the Go module and `@cplieger/sse` `3.0.0-dev.6` together, so move both halves in one change. An app still on `sse/v2` takes the v3.0.0-dev.1 steps below first.
+
+New, and needing no change: `NewWriter`, `NewReader`, `Frame` and `ErrStreamingUnsupported` ([A stream without a hub](hub.md#a-stream-without-a-hub)), `Feed.onDelivered(listener)`, `Feed.reset(change)`, which every tab calls from its transport's account-change announcement with that change's generation, and `TabAttachment.reset(change)` ([web/README.md](../web/README.md)).
+
+### The Go hub
+
+1. `Serve` takes the connection's grant, the topics its principal may read through your API, as its third argument: `hub.Serve(w, r, sse.All())` or `hub.Serve(w, r, sse.Topics(userID))`. Derive it on the server from the principal ([Serving a stream](hub.md#serving-a-stream)). `ssetest.Serve(t, hub, grant, opts...)` takes it too.
+2. The zero `Scope` now means broadcasts only, where it meant every topic. Pass `sse.All()` where every topic of the hub may reach every principal it serves.
+3. `WithTopic`, `WithScope` and `PresenceEvent.Topic` are gone. What `WithTopic(t)` named with a nonempty `t` is the grant `sse.Topics(t)`. `WithTopic("")` named every topic: replace it with `sse.All()` where the handler meant every topic, never with `sse.Topics("")`, which hears broadcasts only. What `WithScope(s)` named is the grant `s`. Update a presence consumer that read `Topic`.
+4. Under `WithRequestScope`, the scope the client asks for is intersected with the grant, and a topic outside the grant is dropped, not refused. Have your tabs ask within their grant.
+5. Each grant is its own audience, with its own epoch, offsets and replay buffer. `Position(grant)` and `Snapshot(grant)` take the grant, and `DigestHandler(grant, resolve, opts...)` takes a `func(*http.Request) sse.Scope` that returns the caller's grant, the one its `Serve` uses. A nil grant function is `ErrConfig`.
+6. An audience's buffer holds only frames published after the audience exists. Where a gauge or a test reads frames before any connection, create the audience right after `New` with a `Position(grant)` call.
+7. An audience with no connection for its replay lifetime retires (`WithReplayTTL`, or the client's reconnect window with replay off), and its next use mints a fresh epoch, which a client reads as `epoch_changed`. A test whose fake clock passes that lifetime with no connection open loses its audience and the frames in it: keep an `ssetest.Serve` connection open across the wait, or stay inside one lifetime.
+8. `Publish` returns only an error. Drop the discarded offset.
+9. `WithMaxClients` caps each audience's connections, where it capped the hub's.
+10. `Publish` sizes every frame with `MaxOffset`'s 16-digit id, so the largest frame it accepts is up to 15 bytes smaller than before. Larger ones return `ErrFrameTooLarge`.
+11. Position marks go only to a `WithRequestScope` connection narrowed below its grant.
+12. An event name that is not valid UTF-8 returns `ErrInvalidUTF8` from `Publish` and `Writer.Event`. `New` refuses `WithKeepaliveEvent` with a name that is not valid UTF-8, or that carries the `sse:` prefix and is not the default `sse:keepalive`, with `ErrConfig`.
+
+### The stream's lifetime
+
+1. A stream lives exactly as long as its request's context. `Serve` admits no frame, keepalive, mark or `sse:reset` once the context is done, and drops what is queued and the rest of a replay. `Serve` on a context that is already done writes nothing and subscribes nothing.
+2. Run `Serve` under a context that ends with the principal's credential and view: on an httpwire Stream row behind access's Guard, the hold context, which httpwire guarantees on every holding row from its Keyed tag. From the access tag carrying AC4, that context ends on any change to the principal's credential or view, on `EndHolds(userID)` and at access's periodic recheck. Keep your own stream recheck until you pin both tags, and call `EndHolds(userID)` after a commit that narrows your own object authorization ([Serving a stream](hub.md#serving-a-stream)).
+3. A departure's `Cause` is `closed` whenever the context's end caused it, a connect hook that fails after the end included, where that reported `hook_failed`. A write admitted while the context was live that then fails stays `dead`, though net/http cancels the request context on that failure.
+4. A test that serves under an already-cancelled context to read the handshake synchronously now gets nothing, whatever it serves into. Move it onto a live stream: `ssetest.Serve` with `ssetest.NewFrameReader`, or `ssetest.NewRecorder()` inside a `synctest` bubble, cancelling the context after `synctest.Wait`. A refusal such as the 400 `sse_scope` is then served on a live context too.
+
+### Writers and deadlines
+
+1. `Serve` answers 500 `streaming_unsupported` when no working write or read deadline is reachable through the `ResponseWriter`'s Unwrap chain, as it does for a missing flusher, where it streamed unbounded. A bare `httptest.NewRecorder()` is such a writer: serve into `ssetest.NewRecorder()` in process. A wrapper of your own unwraps to the writer beneath.
+2. `ssetest.Recorder`'s deadline setters accept a deadline and enforce none, where they answered `http.ErrNotSupported`.
+3. The Warn `sse: response writer does not support write deadlines; streams run unbounded` and the Debug `sse: clear read deadline` lines are gone, and the Error line `sse: response writer cannot flush; streaming refused` now reads `sse: response writer cannot flush or bound its writes; streaming refused`. Update a log query on either.
+4. `Serve` holds the read deadline through the handshake flush, so a client that never finishes its request body is disconnected within the write timeout. Nothing changes in your code.
+
+### ssetest's reader
+
+1. `ReadFrames`, `FrameReader` and `Recorder.Frames` parse with the parser behind `sse.Reader`: a block above `MaxFrameBytes` returns `sse.ErrFrameTooLarge` and a line that is not valid UTF-8 `sse.ErrInvalidUTF8`. `ReadFrames` and `FrameReader` return `io.ErrUnexpectedEOF` for EOF inside a block, where a partial block at EOF was dropped; `Recorder.Frames` still drops a block not yet closed, since the stream may still be writing it. Errors latch.
+2. A block holding both a `retry:` field and `data:` returns the `RetryEvent` frame, then its data frame, where the data frame was dropped. A `retry:` value that is not all ASCII digits is ignored, so it returns no `RetryEvent` frame.
+
+### The TypeScript client
+
+1. The `open` `StreamState` carries `build: string | null`, the build its hello announced. A test that builds an `open` `StreamState` literal adds it. Read `state().build` in your `open` handler where you read the build before your reads.
+2. A feed the app attaches itself, with `reconnect` in place of `stream`, also takes `reset: (change) => link.reset(change)`, which `Feed.reset(change)` calls; `reconnect` keeps the cursor and is called only to recover lost track.
+3. `FeedSink.stale()` is now `read(seed, signal)`, and a sink implements `clear()`. `watch(kind, sink)` loses its `seed` parameter and starts the first read itself, so move your first load into the sink's `read`, and `Subscription.seed` becomes `reread()`, for a screen's Retry. The sink calls `seed` with every page's headers, passes `signal` to its requests and commits no row once it aborted ([The change feed](feed.md)).
+4. A paged read pages by keyset or over a stable snapshot, or restarts an offset traversal when the collection changes during it, and stages pages by key until the read succeeds.
+5. A read is positioned at its lowest seed. A read that rejects after a seed has failed. A subscription read during a catch-up takes none of that catch-up's answer. A read with no position that heard a frame is read again once. A connection's `listening` frame that omits a source, or names it under a new epoch, aborts that source's reads, drops its catch-up and calls `clear()` on its sinks.
+
+6. `reset(change)` abandons the in-flight `revalidate` run as `stop()` does: its `signal` aborts and its answer, a 401 included, is dropped, and the run stays owed for the next hello. `RevalidateContext.signal` is aborted by `stop()`, at the timeout and by a reset; `reconnect()` and `reconnect({ resetCursor: true })` still leave it running. A `revalidate` body that passes `signal` to its requests needs no change.
+7. Serve the worker script under a content-hashed URL, as webbundle does, so a tab never attaches to a host from an older build, which would never confirm its `reset(change)`.
+
+### In marotte
+
+marotte takes the v3.0.0-dev.1 steps, then:
+
+- The Go hub: `Serve(w, r, sse.All(), sse.WithRequestScope(...), ...)` in `internal/agent/sse.go`, its two `Publish` calls without the offset, `Position(sse.All())` at its 140 `Position()` sites (one in `runtime.go`, the rest in its tests), `Snapshot(sse.All())` at its 17 test sites (`sse_test.go` 7, `shared_test.go` 2, `agent_terminal_output_test.go` 2, `model_switch_effort_test.go` 2, and one each in `agent_ignore_test.go`, `agent_terminal_test.go`, `live_settings_test.go` and `session_reopen_test.go`), `DigestHandler` with a grant function returning `sse.All()` in `digest.go`, and one `Position(sse.All())` right after `sse.MustNew` in `runtime.go`. With no tab connected for a replay lifetime, that audience retires and returns on a fresh epoch.
+- The stream's lifetime, step 4: `hookOnlyContext` in `sse_budget_test.go` is an already-done context, so its tests move onto a live stream and the helper goes: `TestPresenceHook_ForwardsConnectAndDisconnectWithTheTag` (`alive_route_test.go`), the `SSE-Topics` refusal table in `sse_scope_test.go`, `TestHandleSSE_ReplaysSinceLastEventID`, `TestHandleSSE_AResumePastTheReplyCapIsAGap` and the `Last-Event-ID` push table in `sse_test.go`, `TestHandleSSE_ReplaysTheSteerRows` (`steer_buffer_test.go`) and `coldConnectAs` (`sse_budget_test.go`).
+- Writers and deadlines, step 1: the live-context sites serve into `ssetest.NewRecorder()`: `TestHandleSSE_KeepaliveIsANamedIDLessFrameOutsideTheRing` (`sse_test.go`), `connectPage` (`bridge_v3_hostreq_test.go`) and `serveConnect`'s recorder for `liveConnectAs` (`sse_budget_test.go`). `TestHandleSSE_RejectsNonFlusher` keeps its 500.
+- The TypeScript client, step 1: the `open` state literal in `static-src/sse-adapter.test.ts` adds `build`, and the `open` handler reads `state().build`.
+
 ## Upgrading to v3.0.0-dev.1
 
 These changes ship first in `sse/v3.0.0-dev.1`. The highest stable tag is `sse/v2.2.1`.

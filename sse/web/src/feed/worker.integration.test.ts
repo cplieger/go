@@ -52,23 +52,34 @@ function tab(session: FeedSession): Tab {
 const opened = (t: Tab): boolean => t.events.some((e) => e.kind === "state" && e.to === "open");
 
 async function watchRuns(session: FeedSession, feed: Feed<Rows>): Promise<Map<string, string>> {
-  const first = await readKind(session, "runs");
-  if (first === null) {
-    throw new Error("the first read of runs failed");
-  }
-  const rows = new Map(first.rows.map((r) => [r.key, r.value]));
-  feed.watch(
-    "runs",
-    {
-      upsert(upserts) {
-        for (const r of upserts) {
+  const rows = new Map<string, string>();
+  let first: Promise<void> | null = null;
+  feed.watch("runs", {
+    upsert(upserts) {
+      for (const r of upserts) {
+        rows.set(r.key, r.value);
+      }
+    },
+    read(seed) {
+      const read = (async () => {
+        const answer = await readKind(session, "runs");
+        if (answer === null) {
+          throw new Error("the read of runs failed");
+        }
+        rows.clear();
+        for (const r of answer.rows) {
           rows.set(r.key, r.value);
         }
-      },
-      stale: () => Promise.resolve(),
+        seed(answer.headers);
+      })();
+      first ??= read;
+      return read;
     },
-    first.headers,
-  );
+    clear() {
+      rows.clear();
+    },
+  });
+  await first;
   return rows;
 }
 

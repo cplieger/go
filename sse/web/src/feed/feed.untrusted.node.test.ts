@@ -11,6 +11,7 @@ import {
   position,
   settle,
   sink,
+  watchAt,
   type Harness,
 } from "./test-helpers/feed-harness.js";
 import { FEED_VERSION } from "./version.js";
@@ -52,8 +53,8 @@ describe("rule 8: another feed format", () => {
     h.feed.onFrame(both({ runs: 100 }, { queue: 5 }));
     const runs = sink();
     const queue = sink();
-    h.feed.watch("runs", runs, position(["store", E1, 100]));
-    h.feed.watch("queue", queue, position(["live", E2, 5]));
+    await watchAt(h.feed, "runs", runs, position(["store", E1, 100]));
+    await watchAt(h.feed, "queue", queue, position(["live", E2, 5]));
 
     expect(
       h.feed.onFrame(
@@ -76,14 +77,14 @@ describe("rule 8: another feed format", () => {
     expect(h.wires).toEqual([W1]);
     expect(h.reconnect).not.toHaveBeenCalled();
     expect(h.calls).toHaveLength(0);
-    expect(runs.log).toEqual([]);
-    expect(queue.log).toEqual([]);
+    expect(runs.log).toEqual(["read"]);
+    expect(queue.log).toEqual(["read"]);
 
     // A rolled-back server: its frame checks every subscription as a first frame does.
     h.feed.onFrame(both({ runs: 200 }, { queue: 5 }));
     await advance(COALESCE);
     expect(queries(h)).toEqual([{ source: "store", epoch: E1, since: 100, kinds: ["runs"] }]);
-    expect(queue.log).toEqual([]);
+    expect(queue.log).toEqual(["read"]);
     await advance(10_000);
     expect(h.calls).toHaveLength(1);
   });
@@ -104,28 +105,28 @@ describe("rule 8: another feed format", () => {
     const h = harness({ random: () => 0.999 });
     h.feed.onFrame(both({ runs: 150 }, {}));
     const queue = sink();
-    h.feed.watch("queue", queue, position());
+    await watchAt(h.feed, "queue", queue, position());
     const runs = sink();
-    h.feed.watch("runs", runs, position(["store", E1, 100]));
+    await watchAt(h.feed, "runs", runs, position(["store", E1, 100]));
     h.feed.onFrame(changed("live", E2, 1, ["queue"]));
     await advance(COALESCE);
-    expect(queue.log).toEqual(["stale"]);
+    expect(queue.log).toEqual(["read", "read"]);
     await h.calls[0]?.fail("retry");
-    queue.reads[0]?.resolve();
+    queue.reads[1]?.resolve();
     await settle();
 
     // queue's read failed and waits on the backoff, runs waits on the retry, and frames mark both.
     h.feed.onFrame(changed("store", E1, 160, ["runs"]));
     h.feed.onFrame(changed("live", E2, 2, ["queue"]));
     const unlogged = sink();
-    h.feed.watch("queue", unlogged, position());
+    await watchAt(h.feed, "queue", unlogged, position());
     h.feed.onFrame(changed("live", E2, 3, ["queue"]));
     h.feed.onFrame(listening([], W1, FEED_VERSION + 1));
     await advance(60_000);
     expect(h.calls).toHaveLength(1);
-    expect(queue.log).toEqual(["stale"]);
-    expect(unlogged.log).toEqual([]);
-    expect(runs.log).toEqual([]);
+    expect(queue.log).toEqual(["read", "read"]);
+    expect(unlogged.log).toEqual(["read"]);
+    expect(runs.log).toEqual(["read"]);
   });
 
   it("an own-format frame that does not parse ends another format's path and is lost track", () => {
@@ -146,12 +147,12 @@ describe("rule 8: lost track", () => {
     h.feed.onFrame(listening([{ source: "store", epoch: E1, floors: { runs: 100 } }], W2));
     expect(h.wires).toEqual([W2]);
     const runs = sink();
-    h.feed.watch("runs", runs, position(["store", E1, 100]));
+    await watchAt(h.feed, "runs", runs, position(["store", E1, 100]));
     h.feed.onFrame(changed("store", E1, 101, ["runs"]));
     await advance(COALESCE);
     expect(queries(h)).toEqual([{ source: "store", epoch: E1, since: 100, kinds: ["runs"] }]);
     await h.calls[0]?.answer({ rev: 101, upserts: { runs: [{ id: "r1" }] } });
-    expect(runs.log).toEqual(["upsert r1"]);
+    expect(runs.log).toEqual(["read", "upsert r1"]);
 
     expect(() => h.feed.onFrame(malformed)).toThrow();
     expect(h.reconnect).toHaveBeenCalledTimes(1);
@@ -168,7 +169,7 @@ describe("rule 8: lost track", () => {
     expect(h.wires).toEqual([W2, W2]);
   });
 
-  it("lost track: one reconnect per episode, one catch-up per logged source and one stale() per unlogged subscription after the reconnect's listening frame, none after without a new frame", async () => {
+  it("lost track: one reconnect per episode, one catch-up per logged source and one read per unlogged subscription after the reconnect's listening frame, none after without a new frame", async () => {
     const h = harness();
     h.feed.onFrame(both({ runs: 100, budgets: 100 }, { queue: 100 }));
     const subs = {
@@ -179,12 +180,12 @@ describe("rule 8: lost track", () => {
       queueB: sink(),
       queueAhead: sink(),
     };
-    h.feed.watch("runs", subs.runs, position(["store", E1, 100]));
-    h.feed.watch("runs", subs.runsAhead, position(["store", E1, 120]));
-    h.feed.watch("budgets", subs.budgets, position(["store", E1, 100]));
-    h.feed.watch("queue", subs.queueA, position(["live", E2, 100]));
-    h.feed.watch("queue", subs.queueB, position(["live", E2, 100]));
-    h.feed.watch("queue", subs.queueAhead, position(["live", E2, 110]));
+    await watchAt(h.feed, "runs", subs.runs, position(["store", E1, 100]));
+    await watchAt(h.feed, "runs", subs.runsAhead, position(["store", E1, 120]));
+    await watchAt(h.feed, "budgets", subs.budgets, position(["store", E1, 100]));
+    await watchAt(h.feed, "queue", subs.queueA, position(["live", E2, 100]));
+    await watchAt(h.feed, "queue", subs.queueB, position(["live", E2, 100]));
+    await watchAt(h.feed, "queue", subs.queueAhead, position(["live", E2, 110]));
 
     expect(() => h.feed.onFrame(malformed)).toThrow();
     expect(h.reconnect).toHaveBeenCalledTimes(1);
@@ -196,26 +197,27 @@ describe("rule 8: lost track", () => {
     expect(queries(h)).toEqual([
       { source: "store", epoch: E1, since: 100, kinds: ["budgets", "runs"] },
     ]);
-    expect(subs.queueA.log).toEqual(["stale"]);
-    expect(subs.queueB.log).toEqual(["stale"]);
-    expect(subs.queueAhead.log).toEqual([]);
-    expect(subs.runsAhead.log).toEqual([]);
+    expect(subs.queueA.log).toEqual(["read", "read"]);
+    expect(subs.queueB.log).toEqual(["read", "read"]);
+    expect(subs.queueAhead.log).toEqual(["read"]);
+    expect(subs.runsAhead.log).toEqual(["read"]);
 
     await advance(10_000);
     expect(h.calls).toHaveLength(1);
-    expect(subs.queueA.log).toEqual(["stale"]);
+    expect(subs.queueA.log).toEqual(["read", "read"]);
     expect(h.reconnect).toHaveBeenCalledTimes(1);
   });
 
-  it("a seed during an episode waits and is checked once", async () => {
+  it("a read settled during an episode waits and is checked once", async () => {
     const h = harness();
     h.feed.onFrame(both({ runs: 100 }, {}));
     const s = sink();
-    const sub = h.feed.watch("runs", s, position(["store", E1, 100]));
+    const sub = await watchAt(h.feed, "runs", s, position(["store", E1, 100]));
     expect(() => h.feed.onFrame(malformed)).toThrow();
 
-    sub.seed(position(["store", E1, 90]));
-    h.feed.watch("runs", sink(), position(["store", E1, 95]));
+    sub.reread();
+    await s.reads[1]?.answer(position(["store", E1, 90]));
+    await watchAt(h.feed, "runs", sink(), position(["store", E1, 95]));
     await advance(1_000);
     expect(h.calls).toHaveLength(0);
 
@@ -225,7 +227,7 @@ describe("rule 8: lost track", () => {
     await h.calls[0]?.answer({ rev: 100 });
     await advance(10_000);
     expect(h.calls).toHaveLength(1);
-    expect(s.log).toEqual([]);
+    expect(s.log).toEqual(["read", "read"]);
   });
 
   it("a second bad frame inside an episode calls no second reconnect()", () => {
@@ -275,7 +277,7 @@ describe("rule 8: lost track", () => {
     const h = harness();
     h.feed.onFrame(both({ runs: 100 }, {}));
     const s = sink();
-    h.feed.watch("runs", s, position(["store", E1, 100]));
+    await watchAt(h.feed, "runs", s, position(["store", E1, 100]));
     expect(() => h.feed.onFrame(changed("store", E3, 101, ["runs"]))).toThrow();
     expect(h.reconnect).toHaveBeenCalledTimes(1);
 
@@ -283,7 +285,7 @@ describe("rule 8: lost track", () => {
     h.feed.onFrame(changed("store", E1, 102, ["runs"]));
     await advance(1_000);
     expect(h.calls).toHaveLength(0);
-    expect(s.log).toEqual([]);
+    expect(s.log).toEqual(["read"]);
 
     h.feed.onFrame(both({ runs: 102 }, {}));
     await advance(COALESCE);
@@ -311,7 +313,7 @@ describe("rule 8: lost track", () => {
   it("the reconnect's frame waits coalesceMs from its own marks, not a window opened before the bad frame", async () => {
     const h = harness();
     h.feed.onFrame(both({ runs: 100 }, {}));
-    h.feed.watch("runs", sink(), position(["store", E1, 100]));
+    await watchAt(h.feed, "runs", sink(), position(["store", E1, 100]));
     h.feed.onFrame(changed("store", E1, 101, ["runs"]));
     await advance(20);
     expect(() => h.feed.onFrame(malformed)).toThrow();
@@ -326,7 +328,7 @@ describe("rule 8: lost track", () => {
   it("a catch-up queued before the bad frame is not sent when the one in flight settles", async () => {
     const h = harness();
     h.feed.onFrame(both({ runs: 100 }, {}));
-    h.feed.watch("runs", sink(), position(["store", E1, 100]));
+    await watchAt(h.feed, "runs", sink(), position(["store", E1, 100]));
     h.feed.onFrame(changed("store", E1, 101, ["runs"]));
     await advance(COALESCE);
     h.feed.onFrame(changed("store", E1, 102, ["runs"]));
@@ -351,7 +353,7 @@ describe("rule 8: lost track", () => {
     const h = harness();
     h.feed.onFrame(both({ runs: 150 }, {}));
     const s = sink();
-    h.feed.watch("runs", s, position(["store", E1, 100]));
+    await watchAt(h.feed, "runs", s, position(["store", E1, 100]));
     await advance(COALESCE);
     expect(h.calls).toHaveLength(1);
     expect(() => h.feed.onFrame(malformed)).toThrow();
@@ -359,7 +361,7 @@ describe("rule 8: lost track", () => {
 
     await h.calls[0]?.answer({ rev: 150, upserts: { runs: [{ id: "r1" }] } });
     await advance(1_000);
-    expect(s.log).toEqual([]);
+    expect(s.log).toEqual(["read"]);
     expect(h.calls).toHaveLength(1);
 
     h.feed.onFrame(both({ runs: 150 }, {}));
@@ -373,17 +375,18 @@ describe("rule 8: lost track", () => {
   it("a failed re-read's wait running when track is lost is ended by the reconnect's frame", async () => {
     const h = harness({ random: () => 0.999 });
     h.feed.onFrame(both({}, { queue: 5 }));
-    const s = failingSink();
-    h.feed.watch("queue", s, position());
+    const s = failingSink("reject", position());
+    h.feed.watch("queue", s);
+    await settle();
     h.feed.onFrame(changed("live", E2, 6, ["queue"]));
     await advance(COALESCE);
-    expect(s.times).toHaveLength(1);
+    expect(s.times).toHaveLength(2);
     expect(() => h.feed.onFrame(malformed)).toThrow();
     await advance(100);
-    expect(s.times).toHaveLength(1);
+    expect(s.times).toHaveLength(2);
     h.feed.onFrame(both({}, { queue: 7 }));
     await settle();
-    expect(s.times).toHaveLength(2);
+    expect(s.times).toHaveLength(3);
   });
 });
 
@@ -393,7 +396,7 @@ describe("rule 8: newer build", () => {
     const heard: string[] = [];
     h.feed.onListening("store", () => heard.push("store"));
     const runs = sink();
-    h.feed.watch("runs", runs, position(["store", E1, 100]));
+    await watchAt(h.feed, "runs", runs, position(["store", E1, 100]));
     const frame = listening(
       [
         { source: "store", epoch: E1, floors: { jobs: 500, runs: 100 } },
@@ -421,17 +424,17 @@ describe("rule 8: newer build", () => {
   it("a changed frame for a source with no current epoch is ignored", async () => {
     const h = harness();
     const runs = sink();
-    h.feed.watch("runs", runs, position());
+    await watchAt(h.feed, "runs", runs, position());
     const queue = sink();
-    h.feed.watch("queue", queue, position());
+    await watchAt(h.feed, "queue", queue, position());
     expect(() => h.feed.onFrame(changed("store", E1, 5, ["runs"]))).not.toThrow();
     h.feed.onFrame(listening([{ source: "store", epoch: E1, floors: {} }]));
     await advance(COALESCE);
-    expect(runs.log).toEqual(["stale"]);
+    expect(runs.log).toEqual(["read", "read"]);
 
     expect(() => h.feed.onFrame(changed("live", E2, 5, ["queue"]))).not.toThrow();
     await advance(1_000);
-    expect(queue.log).toEqual([]);
+    expect(queue.log).toEqual(["read"]);
     expect(h.reconnect).not.toHaveBeenCalled();
   });
 });
@@ -440,7 +443,7 @@ describe("rule 9: wire version", () => {
   it("a listening frame without wire parses and calls no onWire", async () => {
     const h = harness();
     const runs = sink();
-    h.feed.watch("runs", runs, position(["store", E1, 100]));
+    await watchAt(h.feed, "runs", runs, position(["store", E1, 100]));
     h.feed.onFrame(listening([{ source: "store", epoch: E1, floors: { runs: 101 } }]));
     await advance(COALESCE);
     expect(h.wires).toEqual([]);
@@ -473,7 +476,7 @@ describe("rule 9: wire version", () => {
       throw listenerError;
     });
     h.feed.onListening("store", () => heard.push("second"));
-    h.feed.watch("runs", sink(), position(["store", E1, 100]));
+    await watchAt(h.feed, "runs", sink(), position(["store", E1, 100]));
 
     expect(() =>
       h.feed.onFrame(listening([{ source: "store", epoch: E1, floors: { runs: 101 } }], W1)),

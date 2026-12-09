@@ -8,7 +8,15 @@ import { createVersionMap } from "./versions.js";
 describe("connectionOf", () => {
   it.each<[StreamState, Connection]>([
     [
-      { kind: "open", generation: 1, attempt: 0, keepaliveMs: 15000, visible: true, online: true },
+      {
+        kind: "open",
+        generation: 1,
+        attempt: 0,
+        keepaliveMs: 15000,
+        build: null,
+        visible: true,
+        online: true,
+      },
       { state: "live", since: null },
     ],
     [

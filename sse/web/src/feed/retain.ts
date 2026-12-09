@@ -109,6 +109,15 @@ function foldListening(r: Retained | null, retained: Frame | null, data: string)
     }
     sources.set(s.source, { epoch: s.epoch, floors });
   }
+  // A connection's frame names its whole view, as the tab's lose path reads it.
+  if (p.listening.wire !== null) {
+    const named = new Set(p.listening.sources.map((s) => s.source));
+    for (const name of sources.keys()) {
+      if (!named.has(name)) {
+        sources.delete(name);
+      }
+    }
+  }
   return bounded({ feed: FEED_VERSION, wire, sources, lost: false });
 }
 
@@ -138,7 +147,8 @@ function foldChanged(r: Retained | null, retained: Frame | null, data: string): 
 /**
  * The worker host's `retain` for the change feed: folds `listening` and `changed` frames into one
  * `listening` frame that an attaching tab applies as its connection's. Per source a new epoch
- * replaces the entry, else each kind keeps its higher floor; `wire` is the newest one seen. Another
+ * replaces the entry, else each kind keeps its higher floor; a frame carrying `wire` drops every
+ * source it does not name; `wire` is the newest one seen. Another
  * feed format is kept as its frozen members only. A feed frame that does not parse marks it lost
  * (the tab's lost track) until the host clears it. Undeclared names are kept for the tab to drop.
  */

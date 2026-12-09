@@ -1,9 +1,10 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   E1,
   E2,
   changed,
   harness,
+  lastRead,
   listening,
   position,
   sink,
@@ -40,11 +41,12 @@ describe("onListening", () => {
       h.feed.onFrame(listening([{ source: "store", epoch: E1, floors: { runs: 1 } }]));
       const s = sink();
       h.feed.onListening("store", () => {
-        h.feed.watch("runs", s, position(["store", E2, 1]));
+        h.feed.watch("runs", s);
       });
       h.feed.onFrame(listening([{ source: "store", epoch: E2, floors: { runs: 5 } }]));
+      await lastRead(s).answer(position(["store", E2, 1]));
       await vi.advanceTimersByTimeAsync(50);
-      expect(s.log).toEqual([]);
+      expect(s.log).toEqual(["read"]);
       expect(h.calls.map((c) => c.q)).toEqual([
         { source: "store", epoch: E2, since: 1, kinds: ["runs"] },
       ]);
@@ -61,5 +63,61 @@ describe("onListening", () => {
     expect(() => h.feed.onFrame({ type: "listening", data: "{", id: null })).toThrow();
     h.feed.onFrame(listening([{ source: "jobs", epoch: E1, floors: {} }]));
     expect(heard).toEqual([]);
+  });
+});
+
+describe("a connection's listening frame moving a known source's epoch", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+  const W = "0123456789abcdef";
+  const conn = (epoch: string) => listening([{ source: "store", epoch, floors: { runs: 1 } }], W);
+
+  it("aborts the read in flight under the old view, clears the sink and reads again at once", () => {
+    const h = harness();
+    h.feed.onFrame(conn(E1));
+    const s = sink();
+    h.feed.watch("runs", s);
+    const before = lastRead(s);
+    h.feed.onFrame(conn(E2));
+    expect({ aborted: before.signal.aborted, log: s.log }).toEqual({
+      aborted: true,
+      log: ["read", "clear", "read"],
+    });
+  });
+
+  it("clears a sink that read under the old view", async () => {
+    const h = harness();
+    h.feed.onFrame(conn(E1));
+    const s = sink();
+    h.feed.watch("runs", s);
+    await lastRead(s).answer(position(["store", E1, 1]));
+    h.feed.onFrame(conn(E2));
+    expect(s.log).toEqual(["read", "clear", "read"]);
+  });
+
+  it("aborts a catch-up in flight under the old view", async () => {
+    const h = harness();
+    h.feed.onFrame(conn(E1));
+    const s = sink();
+    h.feed.watch("runs", s);
+    await lastRead(s).answer(position(["store", E1, 1]));
+    h.feed.onFrame(changed("store", E1, 2, ["runs"]));
+    await vi.advanceTimersByTimeAsync(50);
+    h.feed.onFrame(conn(E2));
+    expect(h.calls[0]?.signal.aborted).toBe(true);
+  });
+
+  it("a reopen frame without wire on a new epoch reads again without clearing", async () => {
+    const h = harness();
+    h.feed.onFrame(conn(E1));
+    const s = sink();
+    h.feed.watch("runs", s);
+    await lastRead(s).answer(position(["store", E1, 1]));
+    h.feed.onFrame(listening([{ source: "store", epoch: E2, floors: { runs: 1 } }]));
+    expect(s.log).toEqual(["read", "read"]);
   });
 });

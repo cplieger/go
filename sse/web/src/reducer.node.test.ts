@@ -65,6 +65,7 @@ const openVisible: ClientState = {
   openedAt: T0,
   lastByteAt: T0,
   keepaliveMs: 15_000,
+  build: null,
   visible: true,
   hiddenAt: null,
   online: true,

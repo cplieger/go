@@ -107,7 +107,7 @@ export interface RevalidateContext {
   readonly full: boolean;
   /** The latest hello's build stamp for a `hello` run; null for another cause or an unstamped hello. */
   readonly build: string | null;
-  /** Aborted by stop() and at revalidateTimeoutMs, never by reconnect(). */
+  /** Aborted by stop(), at revalidateTimeoutMs, and by a reset, never by reconnect(). */
   readonly signal: AbortSignal;
 }
 
@@ -147,6 +147,11 @@ export interface Stream {
 export interface StreamInternals {
   /** Schedules a revalidate under the single-flight rule, as an effect would. */
   revalidate(cause: RevalidateCause, full: boolean): void;
+  /**
+   * For an account change: aborts the in-flight revalidate's signal and drops its answer, a 401
+   * included, as stop() does; the run stays owed for the next hello.
+   */
+  abandonRun(): void;
   /** Sets the queued slot's sticky full without starting a run. */
   queueFull(): void;
   /** The scope the server is guaranteed to hold now; `null` is everything. */
@@ -158,8 +163,6 @@ export interface StreamInternals {
    * while `assured()` does not cover it or the cursor is null.
    */
   coveredSince(scope: readonly string[] | null): Cursor | null;
-  /** The open connection's hello build stamp; null when the stream is not open or the hello carried none. */
-  build(): string | null;
 }
 
 type HeldEntry =
@@ -1008,6 +1011,23 @@ export function createStream(opts: StreamOptions): Stream {
     }
   }
 
+  // The abandoned and queued runs stay owed, so the next hello reconciles.
+  function abandonRun(reason: string): void {
+    if (inflight !== null || queued !== null) {
+      unverified = true;
+      unverifiedFull ||= (inflight?.full ?? false) || (queued?.full ?? false);
+    }
+    if (inflight !== null) {
+      const current = inflight;
+      inflight = null;
+      if (current.timer !== null) {
+        clearTimeout(current.timer);
+      }
+      current.controller.abort(new DOMException(reason, "AbortError"));
+    }
+    queued = null;
+  }
+
   function assured(): ScopeValue {
     if (connScope === null) {
       return [];
@@ -1327,19 +1347,7 @@ export function createStream(opts: StreamOptions): Stream {
         unsubscribe();
       }
       unsubscribes = [];
-      if (inflight !== null || queued !== null) {
-        unverified = true;
-        unverifiedFull ||= (inflight?.full ?? false) || (queued?.full ?? false);
-      }
-      if (inflight !== null) {
-        const current = inflight;
-        inflight = null;
-        if (current.timer !== null) {
-          clearTimeout(current.timer);
-        }
-        current.controller.abort(new DOMException("stream stopped", "AbortError"));
-      }
-      queued = null;
+      abandonRun("stream stopped");
     },
     reconnect() {
       dispatch({ type: "reconnect", now: now() });
@@ -1365,6 +1373,9 @@ export function createStream(opts: StreamOptions): Stream {
   };
   internals.set(stream, {
     revalidate: schedule,
+    abandonRun() {
+      abandonRun("stream reset");
+    },
     queueFull() {
       queued = { cause: queued?.cause ?? "hello", full: true, build: queued?.build ?? null };
     },
@@ -1376,9 +1387,13 @@ export function createStream(opts: StreamOptions): Stream {
       };
     },
     coveredSince,
-    build: () => (state.kind === "open" ? serverBuild : null),
   });
   return stream;
+}
+
+/** StreamInternals.abandonRun; a stream createStream did not make has no run of ours to abandon. */
+export function abandonRun(stream: Stream): void {
+  internals.get(stream)?.abandonRun();
 }
 
 /** The host-side controls of a stream created by createStream. Throws on a foreign object. */

@@ -3,7 +3,7 @@ import type { Frame } from "../stream.js";
 import type { TabAttachment } from "../tab.js";
 import type { TimingConfig } from "../timing.js";
 
-/** The `changes.read` answer: the rows of every asked kind changed since the request's revision. */
+/** The `changes.get` answer: the rows of every asked kind changed since the request's revision. */
 export interface ChangesAnswer<R extends Record<string, unknown>> {
   readonly source: string;
   readonly epoch: string;
@@ -22,7 +22,10 @@ export interface ChangesAnswer<R extends Record<string, unknown>> {
  */
 export type CatchUpFailure = "retry" | "refused";
 
-/** Sends one `changes.read` request. The feed aborts `signal` once every subscription in the request has stopped. */
+/**
+ * Sends one `changes.get` request. The feed aborts `signal` once every subscription the request
+ * still answers has stopped, or the connection's view no longer holds its source.
+ */
 export type CatchUp<R extends Record<string, unknown>> = (
   q: {
     readonly source: string;
@@ -36,15 +39,21 @@ export type CatchUp<R extends Record<string, unknown>> = (
   | { readonly ok: false; readonly failure: CatchUpFailure }
 >;
 
-/** Where one subscription's changes go. */
+/** Where one subscription's changes go. A sink's keyed `upsert` and `remove` tolerate a repeat delivery of a row. */
 export interface FeedSink<Row> {
   upsert?(rows: readonly Row[]): void;
   remove?(keys: readonly string[]): void;
   /**
-   * Re-reads in full and returns that read's promise, calling the subscription's `seed` with the
-   * read's headers before it settles. A settling with no `seed` is a failed read.
+   * Reads the kind in full and returns that read's promise, calling `seed` with each response's
+   * headers (every page's) before it settles; a call after it settled or `signal` aborted is
+   * ignored. A read that rejects, throws, or settles with no `seed` call has failed. Pages by
+   * keyset or a stable snapshot, or restarts an offset traversal when the collection changed;
+   * stages pages by key, shows them only once the read succeeded unaborted, passes `signal` to
+   * its requests and commits no row once it aborted: the feed aborts a read of a lost source.
    */
-  stale(): PromiseLike<unknown>;
+  read(seed: (headers: Headers) => void, signal: AbortSignal): PromiseLike<unknown>;
+  /** Drops every row the sink shows: its source left the connection's view. */
+  clear(): void;
 }
 
 /** The stream every tab shares through the shipped `@cplieger/sse/feed/worker` entry. */
@@ -70,11 +79,13 @@ export interface FeedStream {
 export type FeedOptions<R extends Record<string, unknown>> = FeedOptionsBase<R> &
   (
     | {
-        /** Reconnects the stream; called once per lost-track episode. */
+        /** Reconnects the stream, keeping its cursor; called once per lost-track episode. */
         readonly reconnect: () => void;
+        /** Called by `reset(change)` with its `change`: the app's `TabAttachment.reset(change)`. */
+        readonly reset: (change: string) => void;
         readonly stream?: never;
       }
-    | { readonly stream: FeedStream; readonly reconnect?: never }
+    | { readonly stream: FeedStream; readonly reconnect?: never; readonly reset?: never }
   );
 
 interface FeedOptionsBase<R extends Record<string, unknown>> {
@@ -96,19 +107,21 @@ interface FeedOptionsBase<R extends Record<string, unknown>> {
 }
 
 export interface Subscription {
-  /** The sink no longer listens. */
+  /** The sink no longer listens; a read in flight is aborted. */
   stop(): void;
-  /** A full re-read's response headers: its `Feed-Position` becomes this subscription's watermark. */
-  seed(headers: Headers): void;
+  /**
+   * Reads the kind again at once, as a screen's Retry does. Does nothing while a read is in
+   * flight or after `stop()`; during a failed read's backoff wait it ends the wait.
+   */
+  reread(): void;
 }
 
 export interface Feed<R extends Record<string, unknown>> {
-  /** `seed` is the first read's response headers. Throws `RangeError` for an undeclared kind. */
-  watch<K extends string>(
-    kind: K,
-    sink: FeedSink<K extends keyof R ? R[K] : never>,
-    seed: Headers,
-  ): Subscription;
+  /**
+   * Starts the kind's first read through `sink.read` before it returns. Throws `RangeError` for
+   * an undeclared kind.
+   */
+  watch<K extends string>(kind: K, sink: FeedSink<K extends keyof R ? R[K] : never>): Subscription;
   /**
    * `true` when the frame was the feed's (`changed` or `listening`). Throws for a feed frame that
    * loses track (it fails the parse, or is a `changed` frame on another epoch than its source's),
@@ -117,6 +130,23 @@ export interface Feed<R extends Record<string, unknown>> {
   onFrame(frame: Frame): boolean;
   /** Called after each applied listening frame of `source`; returns the unsubscribe. */
   onListening(source: string, listener: () => void): () => void;
+  /**
+   * Called after each frame the feed took: one `onFrame` returned `true` for without throwing,
+   * on whichever path it arrived (the app's `onFrame`, the shared worker, the fallback stream).
+   * `frame` is the delivered frame itself, not a copy: a listener must not mutate it. A
+   * `listening` frame of another feed format, or a `changed` frame of an undeclared source, is
+   * taken and reported though it changes nothing. Returns the unsubscribe.
+   */
+  onDelivered(listener: (frame: Frame) => void): () => void;
+  /**
+   * For an account change: aborts every read and catch-up, forgets each source's epoch and floors
+   * and each subscription's position, calls each sink's `clear()`, starts each subscription's full
+   * read, then resets the stream (`stream`'s attachment's `reset(change)`, else the app's `reset`).
+   * A seed or answer of a read or catch-up from before the call is ignored. Each tab calls it from
+   * its own transport's account-change announcement with the generation that announcement carries,
+   * the same in every tab; `change` is compared only for equality and passed to no other tab.
+   */
+  reset(change: string): void;
   /** This tab's attachment to the stream `stream` named; null when the app attaches it itself. */
   readonly attachment: TabAttachment | null;
 }

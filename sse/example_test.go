@@ -24,18 +24,20 @@ func ExampleNew() {
 	if err != nil {
 		panic(err)
 	}
+	// An audience's ring holds what is published after it exists.
+	hub.Position(sse.All())
 
-	offset, err := hub.Publish(sse.Event{Name: "notify", Data: []byte(`{"n":1}`)})
-	fmt.Println(offset, err)
+	err = hub.Publish(sse.Event{Name: "notify", Data: []byte(`{"n":1}`)})
+	fmt.Println(err)
 
-	pos := hub.Position()
+	pos := hub.Position(sse.All())
 	fmt.Println(pos.Floor, pos.Head)
 
 	// A ring without an age bound is refused at construction.
 	_, err = sse.New(sse.WithReplay(1024))
 	fmt.Println(errors.Is(err, sse.ErrConfig))
 	// Output:
-	// 1 <nil>
+	// <nil>
 	// 1 1
 	// true
 }
@@ -45,7 +47,7 @@ func ExampleHub_Serve() {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/events", func(w http.ResponseWriter, r *http.Request) {
-		hub.Serve(w, r,
+		hub.Serve(w, r, sse.All(),
 			sse.WithOnConnect(func(w *sse.Writer, h sse.Hello) error {
 				return w.Event("connected", fmt.Appendf(nil, `{"resumed":%t}`, h.Resumed))
 			}),
@@ -69,7 +71,7 @@ func ExampleHub_Serve() {
 	fmt.Println(frames[1].Event, describe(frames[1].Data))
 	fmt.Println(frames[2].Event, frames[2].Data)
 
-	if _, err := hub.Publish(sse.Event{Name: "notify", Data: []byte(`{"n":1}`)}); err != nil {
+	if err := hub.Publish(sse.Event{Name: "notify", Data: []byte(`{"n":1}`)}); err != nil {
 		panic(err)
 	}
 	live, err := firstStream.Read(1)
@@ -84,7 +86,7 @@ func ExampleHub_Serve() {
 	first.Body.Close()
 
 	// A frame published while the client is away is replayed on resume.
-	if _, err := hub.Publish(sse.Event{Name: "notify", Data: []byte(`{"n":2}`)}); err != nil {
+	if err := hub.Publish(sse.Event{Name: "notify", Data: []byte(`{"n":2}`)}); err != nil {
 		panic(err)
 	}
 	second, err := open(srv, cursor.String())
@@ -137,14 +139,14 @@ func ExampleHub_DigestHandler() {
 		}
 		return states, nil
 	}
-	digest, err := hub.DigestHandler(resolve)
+	digest, err := hub.DigestHandler(func(*http.Request) sse.Scope { return sse.All() }, resolve)
 	if err != nil {
 		panic(err)
 	}
 	srv := httptest.NewServer(httpserver.RouteTimeout(digest, 10*time.Second, "digest timed out"))
 	defer srv.Close()
 
-	body := fmt.Sprintf(`{"epoch":%q,"subjects":[{"kind":"chat","ref":"c1","version":"5"},{"kind":"chat","ref":"c2","version":"1"}]}`, hub.Position().Epoch)
+	body := fmt.Sprintf(`{"epoch":%q,"subjects":[{"kind":"chat","ref":"c1","version":"5"},{"kind":"chat","ref":"c2","version":"1"}]}`, hub.Position(sse.All()).Epoch)
 	resp, err := srv.Client().Post(srv.URL, "application/json", strings.NewReader(body))
 	if err != nil {
 		panic(err)

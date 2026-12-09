@@ -120,6 +120,8 @@ export interface HarnessOptions {
   readonly alive?: StreamOptions["alive"];
   readonly versions?: VersionMap;
   readonly onFrame?: (frame: Frame) => void;
+  /** Called with each lifecycle record after the harness recorded it. */
+  readonly onLifecycle?: (ev: LifecycleEvent) => void;
   readonly minWire?: number;
   readonly maxWire?: number;
   readonly scopeUrl?: string;
@@ -154,6 +156,7 @@ export function harness(opts: HarnessOptions = {}): Harness {
     },
     onLifecycle(ev) {
       events.push(ev);
+      opts.onLifecycle?.(ev);
     },
     revalidate(ctx) {
       return new Promise<void>((resolve, reject) => {
