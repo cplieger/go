@@ -80,7 +80,7 @@ func ExampleOutagePage() {
 	fmt.Println(err)
 	// Output:
 	// 503 no-store
-	// httpserver: outage file "DATA_PATH" has class "corrupt"; want damaged, format, newer, unreadable, key or unwritable
+	// httpserver: outage file "DATA_PATH" has class "corrupt"; want damaged, format, newer, unreadable, key, unwritable or upgrade_blocked
 }
 
 func ExampleKeyedRateLimiter_Middleware() {

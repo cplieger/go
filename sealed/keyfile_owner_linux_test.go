@@ -336,8 +336,8 @@ func TestReadOnlyKeyDir(t *testing.T) {
 // after Create, which this user can no longer search (path_resolution(7):
 // EACCES): the lease check's refused lookup of the lock file is the
 // directory's refusal, ErrUnsafeKeyFile matching filesafe.ErrNotOwned and
-// fs.ErrPermission and naming it, from Rotate and Retire, keeping the keys;
-// once the directory is this user's again, Rotate writes. Only root takes a
+// fs.ErrPermission and naming it, from rotate and retire, keeping the keys;
+// once the directory is this user's again, rotate writes. Only root takes a
 // directory from another user, so an unprivileged suite has TestNotDurable's
 // stubbed lookup alone.
 func TestForeignKeyDirTaken(t *testing.T) {
@@ -377,15 +377,15 @@ func TestForeignKeyDirTaken(t *testing.T) {
 	for _, w := range []struct {
 		name  string
 		write func(context.Context) error
-	}{{"Rotate", f.Rotate}, {"Retire", f.Retire}} {
+	}{{"rotate", f.rotate}, {"retire", f.retire}} {
 		t.Run(w.name, func(t *testing.T) {
 			checkErr(t, w.write(t.Context()), dir, []error{ErrUnsafeKeyFile, filesafe.ErrNotOwned, fs.ErrPermission}, []error{ErrKeyFileChanged})
 		})
 	}
 	checkSeals(t, f.Sealer(), ids)
 	awaitParent(t)
-	if err := f.Rotate(t.Context()); err != nil {
-		t.Fatalf("Rotate with the directory given back: %v", err)
+	if err := f.rotate(t.Context()); err != nil {
+		t.Fatalf("rotate with the directory given back: %v", err)
 	}
 }
 

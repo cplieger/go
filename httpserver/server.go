@@ -153,9 +153,9 @@ type runConfig struct {
 // RunOption configures Run.
 type RunOption func(*runConfig)
 
-// WithShutdownGrace sets how long Run allows for graceful shutdown: the window
-// for the pre-drain hook to run, for in-flight requests to finish, and for the
-// WithTeardown hook to run. Defaults to 5s.
+// WithShutdownGrace sets how long Run allows for shutdown: the window for the
+// pre-drain hook to run, for in-flight requests to finish, and for the
+// WithTeardown or WithServeExit hook to run. Defaults to 5s.
 func WithShutdownGrace(d time.Duration) RunOption {
 	return func(c *runConfig) { c.shutdownGrace = d }
 }
@@ -190,30 +190,14 @@ func WithTeardown(fn func(ctx context.Context)) RunOption {
 	}
 }
 
-// WithServeExit registers an opt-in teardown hook Run invokes when srv.Serve
-// returns on its own — before ctx is ever cancelled — in place of the graceful
-// sequence. That covers a fatal serve error (the listener or the accept loop is
-// gone) and a Shutdown or Close the caller drove itself outside Run. Exactly
-// one of the two paths runs per Run call: with the hook registered, either
-// pre-drain -> Shutdown -> teardown ran, or fn did. Without it, Run keeps
-// today's behavior of returning the serve error with NEITHER hook invoked, so
-// an existing caller sees no change. A nil fn is ignored.
-//
-// fn receives a context bounded by the shutdown grace period, and gets the
-// whole budget: there was no drain to share it with. Run does NOT call
-// srv.Shutdown on this path — Serve has already returned and closed the
-// listener, so a drain would only spend fn's budget waiting on connections
-// whose accept loop is already dead.
-//
-// WithPreDrain and WithTeardown are NOT reused here, because both are documented
-// against a graceful stop that this path is not: ctx is still LIVE (nothing
-// cancelled it), and there is no drain for a pre-drain phase to precede. That
-// matters for what fn must do — a teardown that waits on a goroutine keyed to
-// ctx (a background loop stopped by the same signal context) has to cancel it
-// inside fn, by calling the signal context's stop function, or it waits out the
-// whole grace for a goroutine nothing has asked to stop. A caller whose
-// teardown is cancellation-independent can pass the same function to both:
-// Run(ctx, srv, ln, WithTeardown(teardown), WithServeExit(teardown)).
+// WithServeExit registers the teardown Run invokes in place of the graceful
+// sequence when srv.Serve returns before ctx is cancelled: a fatal serve error,
+// or a Shutdown or Close the caller drove. Run drains with srv.Shutdown first,
+// so fn waits, within the grace it shares, for every in-flight handler but those
+// on hijacked connections or on ones the caller's own Close already shut. ctx is
+// still live, so a teardown waiting on a goroutine ctx stops must cancel it
+// itself; one that does not can go to both: Run(ctx, srv, ln,
+// WithTeardown(td), WithServeExit(td)). A nil fn is ignored.
 func WithServeExit(fn func(ctx context.Context)) RunOption {
 	return func(c *runConfig) {
 		if fn != nil {
@@ -222,21 +206,14 @@ func WithServeExit(fn func(ctx context.Context)) RunOption {
 	}
 }
 
-// Run serves srv on ln until ctx is cancelled, then shuts down within one
-// grace period (WithShutdownGrace): the WithPreDrain hook, srv.Shutdown, then
-// the WithTeardown hook, all bounded by the same deadline. When Serve returns
-// before ctx is cancelled, only the WithServeExit hook runs. Run returns a
-// serve error first, else the shutdown error (see ErrShutdownGraceExpired), and
-// treats http.ErrServerClosed as a clean stop. It sets srv.ConnState, calling
-// any hook already set first, and closes connections that have sent no request
-// once srv.Shutdown starts. Bind ln first so a port-in-use error precedes Run.
-// srv and ln must be non-nil; Run panics on either before serving. net/http
-// calls ln's own Accept while it serves and its Close during the shutdown, from
-// goroutines this call starts, so a panic in either ends the process and is the
-// caller's to contain. A RunOption and the WithPreDrain, WithTeardown and
-// WithServeExit hooks run in this call's own goroutine, so a panic in one is
-// recoverable at the Run call; RunWithOps calls Run in a goroutine of its own,
-// where the same panic ends the process. docs/server.md states both boundaries.
+// Run serves srv on ln until ctx is cancelled, then runs the WithPreDrain hook,
+// srv.Shutdown and the WithTeardown hook within one grace (WithShutdownGrace).
+// When Serve returns first, srv.Shutdown and the WithServeExit hook run instead.
+// Run returns a serve error joined with any shutdown error, else the shutdown
+// error (see ErrShutdownGraceExpired); http.ErrServerClosed is a clean stop. It
+// wraps srv.ConnState and closes connections that sent no request once Shutdown
+// starts. srv and ln must be non-nil, or Run panics. Options and hooks run on the
+// caller's goroutine; a panic in ln's methods ends the process (docs/server.md).
 func Run(ctx context.Context, srv *http.Server, ln net.Listener, opts ...RunOption) error {
 	if srv == nil || ln == nil {
 		// Checked here so the panic is the caller's to recover: a nil ln would
@@ -273,45 +250,52 @@ func Run(ctx context.Context, srv *http.Server, ln net.Listener, opts ...RunOpti
 		serveErr <- err
 	}()
 
+	var err error
+	serveReturned := false
 	select {
-	case err := <-serveErr:
-		// Serve returned before shutdown was requested (a fatal serve error;
-		// ErrServerClosed was already normalized to nil). The graceful sequence
-		// does not run here: ctx is still live and the listener is already
-		// gone, so neither the pre-drain phase nor a drain has any meaning.
-		// Only the opt-in serve-exit hook gets a turn, on its own full grace
-		// budget (see WithServeExit).
-		if c.serveExit != nil {
-			exitCtx, exitCancel := context.WithTimeout(context.Background(), c.shutdownGrace)
-			c.serveExit(exitCtx)
-			exitCancel()
-		}
-		return err
+	case err = <-serveErr:
+		serveReturned = true
 	case <-ctx.Done():
 	}
 
 	deadline := time.Now().Add(c.shutdownGrace)
-	if c.preDrain != nil {
-		preCtx, preCancel := context.WithDeadline(context.Background(), deadline)
-		c.preDrain(preCtx)
-		preCancel()
+	bounded := func(fn func(context.Context)) {
+		if fn != nil {
+			fnCtx, fnCancel := context.WithDeadline(context.Background(), deadline)
+			defer fnCancel()
+			fn(fnCtx)
+		}
+	}
+	// A returned Serve has dropped only its listener: the connections it
+	// accepted keep running their handlers, so the drain precedes either hook.
+	after := c.serveExit
+	if !serveReturned {
+		bounded(c.preDrain)
+		after = c.teardown
 	}
 	shutdownCtx, cancel := context.WithDeadline(context.Background(), deadline)
 	defer cancel()
 	shutdownErr := srv.Shutdown(shutdownCtx)
+	bounded(after)
 
-	if c.teardown != nil {
-		teardownCtx, teardownCancel := context.WithDeadline(context.Background(), deadline)
-		defer teardownCancel()
-		c.teardown(teardownCtx)
+	if !serveReturned {
+		// Serve returns ErrServerClosed (normalized to nil) once Shutdown runs.
+		err = <-serveErr
 	}
+	return runError(err, shutdownErr)
+}
 
-	// Serve returns ErrServerClosed (normalized to nil) once Shutdown runs. A
-	// real serve error takes precedence over the shutdown error.
-	if err := <-serveErr; err != nil {
-		return err
+// runError reports both of Run's errors. The grace-expiry mark goes only on a
+// shutdown error that stands alone, so errors.Is(err, ErrShutdownGraceExpired)
+// never reads a serve failure as a slow stop.
+func runError(serveErr, shutdownErr error) error {
+	switch {
+	case serveErr == nil:
+		return graceExpiryError(shutdownErr)
+	case shutdownErr == nil:
+		return serveErr
 	}
-	return graceExpiryError(shutdownErr)
+	return errors.Join(serveErr, shutdownErr)
 }
 
 // silentConns holds the connections still in http.StateNew, which

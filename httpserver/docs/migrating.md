@@ -2,6 +2,14 @@
 
 This page lists, newest first, what each breaking release of httpserver asks you to change. Do the edits of every release between your version and the new one, oldest first. The move from v1 is the README's [Moving from v1](../README.md#moving-from-v1) list.
 
+## Upgrading to v3.0.0-dev.8
+
+When `Serve` returns before `ctx` is cancelled, because the accept loop failed or you stopped the server yourself, `Run` now calls `srv.Shutdown` before it runs your `WithServeExit` hook or returns. The handlers on connections `Serve` had already accepted were still running when the hook ran, so a teardown that closed a store could close it under them. Nothing in your code has to change for that, but three things behave differently:
+
+1. That exit now waits for in-flight handlers, up to the shutdown grace. The `WithServeExit` hook shares that grace with the drain, where it used to get all of it, and it still runs when the drain times out. If you stopped the server yourself and a handler outlasts the grace, `Run` now returns an error wrapping `ErrShutdownGraceExpired` where it returned nil.
+2. A serve error that comes with a failed drain now comes back joined with the drain's error, on this exit and on the graceful one. `errors.Is` and `errors.As` still find the serve error, and `errors.Is(err, httpserver.ErrShutdownGraceExpired)` stays false, because the mark goes only on a grace expiry that is the whole result.
+3. If you call `srv.Shutdown` yourself after `Run` returns from a serve error, so that handlers finish before you tear down, you can drop that call: `Run` has already drained. A function you registered with `srv.RegisterOnShutdown` runs once more for each `Shutdown` call, so make it safe to call twice if you also stop the server outside `Run`.
+
 ## Upgrading to v3.0.0-dev.4
 
 `OpsConfig` has a third required handler, `Readyz`, which answers `GET` and `HEAD` on `/readyz` beside `/healthz` and `/metrics` and logs at Debug as they do. `ListenOps` refuses a nil `Readyz` as it refuses a nil `Metrics` or `Healthz`, even with the listener off, so an alert rule or an orchestrator probe reading `/readyz` never meets a 404. One edit:

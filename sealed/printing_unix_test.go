@@ -42,8 +42,8 @@ func TestPrinting(t *testing.T) {
 		f := createKeyFile(t, path)
 		installed := readKeyLines(t, path)
 		notDurable(t)
-		if err := f.Rotate(t.Context()); !errors.Is(err, ErrNotDurable) {
-			t.Fatalf("Rotate = %v, want ErrNotDurable", err)
+		if err := f.rotate(t.Context()); !errors.Is(err, ErrNotDurable) {
+			t.Fatalf("rotate = %v, want ErrNotDurable", err)
 		}
 		if !f.st.pending.set() {
 			t.Fatal("the KeyFile holds no uninstalled write")

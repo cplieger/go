@@ -45,7 +45,7 @@ Each step gets what the earlier steps left of the one budget, not a fresh window
 
 Once `srv.Shutdown` starts, `Run` closes every connection that has not sent a request yet. `net/http` would otherwise count each one as active for up to 5 seconds ([golang/go#22682](https://go.dev/issue/22682)), so one silent client would hold the drain open. `Run` tracks this through `srv.ConnState`, and a hook you set there before calling `Run` still sees every state change.
 
-`Run` treats `http.ErrServerClosed` as a clean stop. It returns the first other error it sees, a serve error before a shutdown error, or nil after a clean stop.
+`Run` treats `http.ErrServerClosed` as a clean stop. It returns a serve error joined with any shutdown error, the shutdown error alone, or nil after a clean stop.
 
 ### The listener you give Run
 
@@ -61,15 +61,15 @@ Your `RunOption`s and your `WithPreDrain`, `WithTeardown` and `WithServeExit` ho
 
 ### When Serve stops on its own
 
-`Run` has two exits, and only one is the graceful sequence. When `Serve` returns before `ctx` is cancelled, because the accept loop died or you called `Shutdown` or `Close` yourself, the listener is already gone. Neither `WithPreDrain` nor `WithTeardown` runs, and `Run` returns the serve error.
+`Run` has two exits, and only one is the graceful sequence. When `Serve` returns before `ctx` is cancelled, because the accept loop died or you called `Shutdown` or `Close` yourself, only the listener is gone: the connections `Serve` already accepted keep running their handlers. `Run` still calls `srv.Shutdown` to wait for them, within the same grace. Neither `WithPreDrain` nor `WithTeardown` runs, and `Run` returns the serve error joined with any shutdown error, or the shutdown error alone after a stop you drove.
 
-`WithServeExit(fn)` registers the teardown for that path. `fn` gets the whole grace, because no drain spent any of it, and `Run` does not call `srv.Shutdown` behind it. Exactly one of the two paths runs per call. Without the option, nothing runs on that path.
+`WithServeExit(fn)` registers the teardown for that path. It runs after the drain, so `fn` waits, up to the grace, for every handler `Shutdown` waits for, and gets what the drain left of the grace. `Shutdown` does not wait for a hijacked connection, such as a WebSocket, and after your own `Close` it has nothing left to wait for, because `Close` lets go of every connection while its handler may still be running. A drain that times out still runs `fn`. Exactly one of the two paths runs per call. Without the option, `Run` drains and returns.
 
 `ctx` is still live there. So a teardown that waits on a goroutine stopped by the same signal context must cancel that context inside `fn`, or it waits out the whole grace. A teardown that does not depend on cancellation can go in both places: `Run(ctx, srv, ln, WithTeardown(teardown), WithServeExit(teardown))`.
 
 ### Telling errors apart
 
-`Run`'s error can carry a deadline from two places. One is your own deadline inside a serve error, and the other is the shutdown grace running out. Both satisfy `errors.Is(err, context.DeadlineExceeded)`. A grace expiry is also wrapped in `ErrShutdownGraceExpired`, so `errors.Is(err, httpserver.ErrShutdownGraceExpired)` identifies it. A real serve error takes precedence and is never marked.
+`Run`'s error can carry a deadline from two places. One is your own deadline inside a serve error, and the other is the shutdown grace running out. Both satisfy `errors.Is(err, context.DeadlineExceeded)`. A grace expiry is also wrapped in `ErrShutdownGraceExpired`, so `errors.Is(err, httpserver.ErrShutdownGraceExpired)` identifies it. A real serve error comes first and is never marked. A shutdown error that comes with it is joined after it, unmarked, so the mark means the grace expiry was the only failure.
 
 `Run` reads both of the standard library's own sentinels by identity, never through your value's `Is` or `Unwrap`. A clean stop is `http.ErrServerClosed` itself, which is what `Serve` returns; a serve error of your listener's own that wraps that sentinel is returned to you instead of being read as a clean stop. The grace expiry is the deadline this package set, which `Shutdown` answers as a bare `context.DeadlineExceeded`; a listener's own `Close` error returned by `Shutdown` is passed through unmarked, even one that wraps `context.DeadlineExceeded`.
 
