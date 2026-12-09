@@ -127,14 +127,14 @@ Every derived key is the HKDF-SHA256 of RFC 5869 §2, with IKM one 32-byte ring 
 | Key id | `sealed/key-id` | 16, written as 32 lowercase hex | No, since an id never changes |
 | Expiring value key | `sealed/v1/expiring` NUL purpose | 32, an AES-256 key | Yes |
 | At-rest value key | `sealed/v1/at-rest` NUL purpose | 32, an AES-256 key | Yes |
-| `Subkey` | `sealed/subkey` NUL label | 32 | No |
+| `Derive` | `sealed/subkey` NUL label | 32 | No |
 | `MAC` key | `sealed/mac` NUL label | 32, an HMAC-SHA256 key | No |
 
 NUL is the byte `0x00`. The map from a use and its purpose or label to `info` is injective, which RFC 5869 §3.2 needs for its separation. The key-id `info` has no NUL. Every other `info` is a fixed word, a NUL, then the caller's bytes, and none of the four words contains a NUL or equals another.
 
 So reading up to the first NUL recovers the use, and the rest is exactly the caller's purpose or label. A purpose may itself hold NUL bytes, and only the first NUL separates. RFC 5116 §3.3 asks the same injectivity of additional data. Here it is asked of `info`, where the binding happens.
 
-The value key `info` strings carry `v1`, so a future value format gets keys of its own. The key id, `Subkey` and `MAC` derivations carry no version. What they make is recorded outside the module, as an app's recorded key id, a library's key or an archive's MAC, so it must stay the same across releases while the key does.
+The value key `info` strings carry `v1`, so a future value format gets keys of its own. The key id, `Derive` and `MAC` derivations carry no version. What they make is recorded outside the module, as an app's recorded key id, a library's key or an archive's MAC, so it must stay the same across releases while the key does.
 
 A `MAC` tag is the 32-byte HMAC-SHA256 of RFC 2104 §2, over the message under the MAC key. `VerifyMAC` refuses a tag of any other length.
 
@@ -142,7 +142,7 @@ A `MAC` tag is the 32-byte HMAC-SHA256 of RFC 2104 §2, over the message under t
 
 - The key file's first line names its version. A release reads every version it ever wrote and writes the newest it needs. This release reads and writes `v1` only.
 - A value's first byte names its version. A release opens every version it ever sealed. This release seals and opens `0x01` only, and a future format takes `0x02`, with derivation words of its own.
-- The key id, `Subkey` and `MAC` derivations never change. A change to any of them would be a new derivation with a new word, beside the old one.
+- The key id, `Derive` and `MAC` derivations never change. A change to any of them would be a new derivation with a new word, beside the old one.
 
 ## Test vectors
 
@@ -161,6 +161,6 @@ These vectors are in `testdata/vectors.json`, computed with Python 3.15.2's `cry
 - Under K1, with purpose `example`, nonce `a0a1a2a3a4a5a6a7a8a9aaab` and payload `hello`:
   - the expiring value key is `b28c9a34b25fc3e55a413239acef74ef998cb35e9d49acccbbbe3998e800097c`, and with expiry 4102444800, 2100-01-01T00:00:00Z, the value is `AaChoqOkpaanqKmqq89Rc9CQ2lWXBo36gugw72WLmhj7BOGqgdRSRzsp`, 42 bytes in 56 characters.
   - the at-rest value key is `a3664333faa15ab2e4bb3a2acad133bf1b54feb5bf7948d9f1ad1c725b8fa194`, and the value is `AaChoqOkpaanqKmqq_nCUFgeYVjJApnL6jlNSQwfJWtLNw`, 34 bytes in 46 characters.
-- Under K1, `Subkey("example/cursor")` is `06a613c5bc49e3e6efd70c3b5f8bf403c9fb981197d71bfaca44446225db35f8`, and `MAC("example/manifest", "example manifest")` is `90c989e51170bc63130b9888d84f37a7e962ede9ba867393c5b177351f10fa09` with key id `70603bd36c8291d779397aa614e66b28`.
+- Under K1, the key `Derive("example/cursor")` holds is `06a613c5bc49e3e6efd70c3b5f8bf403c9fb981197d71bfaca44446225db35f8`, and `MAC("example/manifest", "example manifest")` is `90c989e51170bc63130b9888d84f37a7e962ede9ba867393c5b177351f10fa09` with key id `70603bd36c8291d779397aa614e66b28`.
 - RFC 5869 Appendix A.3, SHA-256 with a zero-length salt and info, gives OKM `8da4e775a563c18f715f802a063c5a31b8a11f5c5ee1879ec3454e5f3c738d2d9d201395faa4b61a96c8` through the same `hkdf.Key` call with a nil salt, which pins that a nil salt is the RFC's empty salt.
 - Lengths: `ExpiringLen(0)` is 50, `ExpiringLen(1024)` 1,415, `ExpiringLen(1025)` 1,416, `ExpiringLen(3035)` 4,096 and `ExpiringLen(3036)` 0. `AtRestLen(0)` is 39, `AtRestLen(3035)` 4,086, `AtRestLen(65536)` 87,420 and `AtRestLen(65537)` 0.

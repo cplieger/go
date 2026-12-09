@@ -16,8 +16,8 @@ import (
 // nothing, and counts neither expiring values nor values that open under
 // no key. It judges each value as ResealPending's doc does, with in:
 // in.Sealer is the running app's key file's Sealer and in.Before the
-// before copy's, so a holder on a Subkey counts the values that open only
-// under in.Before's subkey.
+// before copy's, so a holder on a derived Sealer counts the values that
+// open only under in.Before's Derive.
 type PendingCount func(ctx context.Context, in ResealInput) (int, error)
 
 // RetireInput is what RetireKey checks and retires.
@@ -129,10 +129,11 @@ func (e *RetireRefusalError) Code() string {
 // from the running app's admin verb. It refuses, writing nothing, until
 // docs/rotation.md's "Retiring the previous key" holds, its wait the larger
 // of the recorded bound and the KeyFile's WithLongestTTL, then retires the
-// key in place, rebuilding no Subkey holder, and copies the key file. A
-// call after a stop finishes a retire write the KeyFile could not install,
-// checking no condition again, and ends once the copy is checked to hold
-// the current key alone. Calls on one KeyFile run one at a time.
+// key in place, and copies the key file. A Sealer Derive made needs no
+// rebuild, since it holds only the current key. A call after a stop
+// finishes a retire write the KeyFile could not install, checking no
+// condition again, and ends once the copy is checked to hold the current
+// key alone. Calls on one KeyFile run one at a time.
 func RetireKey(ctx context.Context, in RetireInput) (RetireReport, error) {
 	names, err := retireNames(in)
 	if err != nil {

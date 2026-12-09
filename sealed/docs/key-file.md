@@ -40,7 +40,7 @@ Keys change only through two verbs: `rotate-key` (`RunRotateKey`), run with the 
 
 Run key changes one at a time. `rotate-key` starts no rotation until the last retire's copy is taken and checked, and `RetireKey` refuses until a rotation is complete and its copy holds both key ids.
 
-Keep the one `Sealer` the `KeyFile` gave you for the life of the process, since it reads the keys at each call. Keep values a store holds on that `Sealer`, never on a `Subkey`.
+Keep the one `Sealer` the `KeyFile` gave you for the life of the process, since it reads the keys at each call. Keep values a store holds on that `Sealer`, never on one from `Derive`.
 
 The key changes of `rotate-key` and `RetireKey` answer `ErrKeyFileChanged` when the file is missing, is not a file this `KeyFile` installed or wrote, such as a copy of it, or its lock file was replaced. They tell a copy from the file by its inode number. A file system such as ext4 can give a freed number to the next file it makes, so a copy made after the file it copies was replaced or removed can get that file's number, and is then taken for it. They also answer it when the path names no directory, or another private directory than the one the `KeyFile` opened, because a symlink higher up now points elsewhere, a file took the place of a directory above it, or the key directory was moved or made again. They check this first, so a changed file answers `ErrKeyFileChanged` even where the change would otherwise have had nothing to do.
 
@@ -55,7 +55,7 @@ The errors `rotate-key` and `RetireKey` add are in [What it prints](rotation.md#
 | Error | When | What to do |
 | --- | --- | --- |
 | `ErrNoKey` | An otherwise valid call needs a key, and no key file exists yet or the `KeyFile` is closed | Call `Create` at a first start, or show the missing-key state |
-| `ErrLongTTL` | A `Seal` on the key file's `Sealer` with a ttl over the bound `WithLongestTTL` declared, or any `Seal` when none was | Raise the bound in the app's configuration to cover that ttl, or seal the value on a `Sealer` built from a `Subkey` |
+| `ErrLongTTL` | A `Seal` on the key file's `Sealer` with a ttl over the bound `WithLongestTTL` declared, or any `Seal` when none was | Raise the bound in the app's configuration to cover that ttl, or seal the value on a `Sealer` from `Derive` |
 | `ErrUnsafeKeyFile` | Another user could read or replace the key file, its directory or its lock file. One the app's user cannot open also matches `fs.ErrPermission` | Fix the owner and mode, or remove the symlink. After a change of the app's user id, give the files to the new user |
 | `ErrKeyFileFormat` | Not a key file this release reads, or over 512 bytes | Restore the key file from a backup, or run the release that wrote it |
 | `ErrKeyFileInUse` | Another `KeyFile` held the lease until the context ended | Stop the other holder, or wait longer |

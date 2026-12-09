@@ -14,7 +14,7 @@ import (
 // "sealed/key-id"; the expiring and at-rest keys of the vector purpose, and
 // its values, AES-256-GCM (RFC 5116 §5.2: K_LEN 32, the 16-octet tag
 // appended) under the additional data 0x01, which open to the payload, the
-// expiring one until its expiry second; the Subkey; and the MAC tag,
+// expiring one until its expiry second; the derived key; and the MAC tag,
 // HMAC-SHA256 (RFC 2104 §2), with its key id.
 func TestVectors(t *testing.T) {
 	v := loadVectors(t)
@@ -69,9 +69,9 @@ func TestVectors(t *testing.T) {
 		}
 	})
 	t.Run("subkey", func(t *testing.T) {
-		got, err := ringSealer(t, v.key(t, v.Subkey.Key)).Subkey(Label(v.Subkey.Label))
+		got, err := derivedBytes(ringSealer(t, v.key(t, v.Subkey.Key)), Label(v.Subkey.Label))
 		if err != nil || !bytes.Equal(got[:], v.Subkey.OKM) {
-			t.Errorf("Subkey = %x, %v; want %x", got, err, v.Subkey.OKM)
+			t.Errorf("derived key = %x, %v; want %x", got, err, v.Subkey.OKM)
 		}
 	})
 	t.Run("mac", func(t *testing.T) {

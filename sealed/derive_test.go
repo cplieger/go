@@ -86,11 +86,11 @@ func TestKeyID(t *testing.T) {
 	})
 }
 
-// TestSubkey checks Subkey against the RFC 5869 §2 transcription under
+// TestDerive checks Derive's key against the RFC 5869 §2 transcription under
 // docs/format.md's info "sealed/subkey" NUL label: one key per label,
 // derived from the current key, the same at every call. TestVectors holds
 // it to an independent implementation.
-func TestSubkey(t *testing.T) {
+func TestDerive(t *testing.T) {
 	r := ringSealer(t, k2, k1)
 	seen := map[[32]byte]Label{}
 	for _, tc := range []struct {
@@ -105,18 +105,18 @@ func TestSubkey(t *testing.T) {
 	} {
 		label := tc.label
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := r.Subkey(label)
+			got, err := derivedBytes(r, label)
 			if err != nil {
-				t.Fatalf("Subkey: %v", err)
+				t.Fatalf("derived key: %v", err)
 			}
 			if want := refHKDF(k2[:], nil, "sealed/subkey\x00"+string(label), keyLen); !bytes.Equal(got[:], want) {
-				t.Errorf("Subkey = %x, want the current key's %x", got, want)
+				t.Errorf("derived key = %x, want the current key's %x", got, want)
 			}
-			if again, err := r.Subkey(label); err != nil || again != got {
-				t.Errorf("second Subkey = %x, %v; want %x", again, err, got)
+			if again, err := derivedBytes(r, label); err != nil || again != got {
+				t.Errorf("second derived key = %x, %v; want %x", again, err, got)
 			}
 			if other, ok := seen[got]; ok {
-				t.Errorf("same Subkey as label %q", other)
+				t.Errorf("same derived key as label %q", other)
 			}
 			seen[got] = label
 		})
@@ -226,17 +226,17 @@ func TestDerivationSeparation(t *testing.T) {
 		{"at-rest empty", useAtRest, "", "sealed/v1/at-rest\x00"},
 		{"expiring x", useExpiring, "x", "sealed/v1/expiring\x00x"},
 		{"at-rest x", useAtRest, "x", "sealed/v1/at-rest\x00x"},
-		{"subkey x", useSubkey, "x", "sealed/subkey\x00x"},
+		{"subkey x", useDerived, "x", "sealed/subkey\x00x"},
 		{"MAC x", useMAC, "x", "sealed/mac\x00x"},
-		{"subkey empty", useSubkey, "", "sealed/subkey\x00"},
+		{"subkey empty", useDerived, "", "sealed/subkey\x00"},
 		{"MAC empty", useMAC, "", "sealed/mac\x00"},
 		// Labels that spell another use's info, whole or after its prefix.
-		{"subkey spelling expiring", useSubkey, "v1/expiring\x00p", "sealed/subkey\x00v1/expiring\x00p"},
-		{"subkey spelling whole expiring", useSubkey, "sealed/v1/expiring\x00p", "sealed/subkey\x00sealed/v1/expiring\x00p"},
+		{"subkey spelling expiring", useDerived, "v1/expiring\x00p", "sealed/subkey\x00v1/expiring\x00p"},
+		{"subkey spelling whole expiring", useDerived, "sealed/v1/expiring\x00p", "sealed/subkey\x00sealed/v1/expiring\x00p"},
 		{"MAC spelling at-rest", useMAC, "v1/at-rest\x00p", "sealed/mac\x00v1/at-rest\x00p"},
-		{"subkey spelling key id", useSubkey, "key-id", "sealed/subkey\x00key-id"},
+		{"subkey spelling key id", useDerived, "key-id", "sealed/subkey\x00key-id"},
 		{"MAC spelling whole key id", useMAC, "sealed/key-id", "sealed/mac\x00sealed/key-id"},
-		{"subkey spelling MAC", useSubkey, "mac\x00x", "sealed/subkey\x00mac\x00x"},
+		{"subkey spelling MAC", useDerived, "mac\x00x", "sealed/subkey\x00mac\x00x"},
 		{"MAC spelling subkey", useMAC, "subkey\x00x", "sealed/mac\x00subkey\x00x"},
 	}
 	type derived struct {

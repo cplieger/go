@@ -75,7 +75,7 @@ The package examples on pkg.go.dev show a first start, a rotation and its retire
 - Key changes: `RunRotateKey` with `RotateInput`, and `RetireKey` with `RetireInput`, `RetireReport`, `RetireRefusalError` and `HolderCount`.
 - Re-seal hooks: `ResealHook`, `ResealInput`, `ResealPending` and `PendingCount`.
 - Sealers: `New` and `NewEphemeral`, and on `Sealer`, `Seal`, `Open`, `SealAtRest`, `OpenAtRest` and `KeyIDs`, with the `Purpose` and `KeyIDs` types.
-- Derived keys: `Subkey`, `MAC` and `VerifyMAC` on `Sealer`, by `Label`.
+- Derived keys: `Derive`, `MAC` and `VerifyMAC` on `Sealer`, by `Label`.
 - Sizes: `MaxPayload`, `MaxAtRestPayload`, `ExpiringLen` and `AtRestLen`.
 - Errors for `errors.Is`: `ErrNoKey`, `ErrInvalid`, `ErrExpired`, `ErrTooLarge`, `ErrShortTTL`, `ErrLongTTL`, `ErrKeyExists`, `ErrKeyFileChanged`, `ErrNotDurable`, `ErrKeyFileInUse`, `ErrKeyFileFormat` and `ErrUnsafeKeyFile`. For the key changes: `ErrMisuse`, `ErrUnopenable`, `ErrRotationUnknown`, `ErrRetireUnfinished`, `ErrCopyMismatch`, `ErrResealIncomplete`, `ErrNoRotation`, `ErrRotationIncomplete`, `ErrRetireWait` and `ErrValuesPending`.
 
@@ -98,9 +98,9 @@ Each value is sealed for a `Purpose`, bytes you declare once as a constant, and 
 - `Seal` makes an expiring value for a cookie, URL or cursor, from at most `MaxPayload`, 3,035 bytes. Its value is 4,096 characters, the most a browser keeps for a cookie's name and value together by [section 5.6 of the cookie draft](https://datatracker.ietf.org/doc/html/draft-ietf-httpbis-rfc6265bis-22#section-5.6), so leave room for the name.
 - `SealAtRest` makes a value with no expiry for a store, from at most `MaxAtRestPayload`, 64 KiB.
 - `Seal` and `Open` read the clock. A value opens until its ttl, rounded down to the second, so a clock set back lengthens every live value's life.
-- The key file's `Sealer` refuses a `Seal` whose ttl is over the bound `WithLongestTTL` declared, with `ErrLongTTL`, and every `Seal` when none was declared. After a rotation, the retire waits the larger of the bound recorded at the rotation and the running app's, so declare a bound that covers every expiring value sealed on that `Sealer`, by your code and by every library you hand it to. A value a client holds for long, such as a trusted-device cookie, goes on a `Sealer` built with `New` from a `Subkey`, which takes no bound.
+- The key file's `Sealer` refuses a `Seal` whose ttl is over the bound `WithLongestTTL` declared, with `ErrLongTTL`, and every `Seal` when none was declared. After a rotation, the retire waits the larger of the bound recorded at the rotation and the running app's, so declare a bound that covers every expiring value sealed on that `Sealer`, by your code and by every library you hand it to. A value a client holds for long, such as a trusted-device cookie, goes on a `Sealer` from `Derive`, which takes no bound.
 
-`Subkey` derives a 32-byte key by a `Label` for a library that takes one key, and `MAC` and `VerifyMAC` sign and check bytes under the current or previous key. A `Subkey` is a copy that keeps the key it came from, so take each one at the app's start. Keep stored values on the key file's `Sealer`.
+`Derive` returns a `Sealer` over a key derived by a `Label`, for a library you hand the key file's `Sealer` to. It follows that `Sealer`: it holds no key until the key file has one, takes the new key after `rotate-key`, and holds none once the key file closes, so a library can call it once, before the key exists. It holds no previous key, so a rotation invalidates what it sealed. Keep stored values on the key file's `Sealer`. `MAC` and `VerifyMAC` sign and check bytes under the current or previous key.
 
 Seal at most 2^32 values of one purpose under one key. Past that, a repeated nonce can reveal two payloads and let anyone forge that purpose's values. A purpose that could reach the count carries a variable part or moves to a new key first.
 
@@ -109,7 +109,7 @@ Seal at most 2^32 values of one purpose under one key. Past that, a repeated non
 These are deliberate non-goals.
 
 - More than two keys. `rotate-key` makes no new key until the previous one is retired.
-- Key changes in the running app's own code. Only `rotate-key`, with the app stopped, and `RetireKey` change keys, so a retire never leaves the running app holding a `Subkey` of the key it removes.
+- Key changes in the running app's own code. Only `rotate-key`, with the app stopped, and `RetireKey` change keys, so a retire never leaves the running app holding a key derived from the key it removes.
 - Automatic retirement. `RetireKey` checks that nothing needs the previous key, and you decide when to run it.
 - Several processes or hosts on one key file. The lease admits one holder, so a new key has nothing to roll out to.
 - An open that creates the key file. A missing file is a state your app must see.
