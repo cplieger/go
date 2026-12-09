@@ -3,7 +3,7 @@ package httpwire
 import (
 	"time"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/httpserver/v3"
 )
 
 // Owner is the error-code table of a package whose sentinels a handler may

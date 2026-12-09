@@ -4,8 +4,8 @@ import (
 	"log/slog"
 	"net/http"
 
-	"github.com/cplieger/go/httpserver/v2"
-	"github.com/cplieger/go/sealed"
+	"github.com/cplieger/go/httpserver/v3"
+	"github.com/cplieger/go/sealed/v2"
 )
 
 // Option configures New. When an option is given twice, the last one wins.

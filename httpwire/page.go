@@ -15,7 +15,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/cplieger/go/sealed"
+	"github.com/cplieger/go/sealed/v2"
 )
 
 // Cursor is a page cursor as the query carries it: opaque, at most 1,416
