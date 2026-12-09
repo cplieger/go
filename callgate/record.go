@@ -158,17 +158,19 @@ var errUnchecked = errors.New("callgate: the credential's disable records could 
 
 // checkRecord compares b's credential with the stored records, at Bind and
 // then on each call until one check succeeds. A nil error is a checked
-// credential or the zero one; errUnchecked is a store failure, and any other
-// error is ctx's, ended before the records lock was taken.
+// credential, the zero one, a released binding or a gate out of its Set,
+// the last two left for admitOnce to refuse; errUnchecked is a store
+// failure, and any other error is ctx's, ended before the records lock was
+// taken.
 func (b *Binding) checkRecord(ctx context.Context) error {
 	g := b.g
 	if b.credential.IsZero() {
 		return nil
 	}
 	g.mu.Lock()
-	checked := g.credential(b.key).checked
+	done := g.credential(b.key).checked || b.released.Load() || g.left() != nil
 	g.mu.Unlock()
-	if checked {
+	if done {
 		return nil
 	}
 	if err := g.lockRecords(ctx); err != nil {
@@ -176,9 +178,9 @@ func (b *Binding) checkRecord(ctx context.Context) error {
 	}
 	defer g.unlockRecords()
 	g.mu.Lock()
-	checked, st, logger := g.credential(b.key).checked, g.cfg.Disables, g.logger
+	done, st, logger := g.credential(b.key).checked || b.released.Load() || g.left() != nil, g.cfg.Disables, g.logger
 	g.mu.Unlock()
-	if checked {
+	if done {
 		return nil
 	}
 	recs, err := st.Disables(ctx, g.storeName)

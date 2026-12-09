@@ -233,13 +233,17 @@ func (g *Gate) Bind(ctx context.Context, credential masked.Secret) *Binding {
 	g.mu.Lock()
 	g.credential(key)
 	g.latest = key
-	g.publish(time.Now())
 	logger := g.logger
-	g.unlock()
+	g.mu.Unlock()
 	b := &Binding{g: g, credential: credential, key: key}
 	if err := b.checkRecord(ctx); err != nil && !errors.Is(err, errUnchecked) {
 		logger.ErrorContext(ctx, msgRecordsUnread, "gate", g.name, "err_class", storeErrClass(err))
 	}
+	// Publishing only after the check keeps a stored-disabled replacement
+	// from reading ok to the observer between two disabled states.
+	g.mu.Lock()
+	g.publish(time.Now())
+	g.unlock()
 	return b
 }
 

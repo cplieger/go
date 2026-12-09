@@ -225,8 +225,10 @@ type WriteWindow struct {
 // for a gate of a Set, so gates of any Service can share one store. Each gate
 // calls it one call at a time and never under its state lock; a store shared
 // by several gates is called by each of them at once, so it must be safe for
-// concurrent use. It must not call the gate. It serves one process, as
-// bbolt's file lock already enforces.
+// concurrent use. It must not call the gate. Each method, its Hasher's
+// included, must return once its ctx ends: Gate.Bind's wait is bounded by
+// ctx only through them. It serves one process, as bbolt's file lock
+// already enforces.
 type DisableStore interface {
 	// Disables returns gate's records, none when it has none.
 	Disables(ctx context.Context, gate string) ([]Record, error)

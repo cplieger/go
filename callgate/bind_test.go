@@ -180,3 +180,68 @@ func TestBindStartsNoGoroutine(t *testing.T) {
 		t.Errorf("goroutines after 200 Binds = %d, want at most %d", after, before)
 	}
 }
+
+// TestBindStoredDisabledReplacement: binding a stored-disabled replacement
+// while the current credential is disabled never hands the observer an ok
+// state between the two disables.
+func TestBindStoredDisabledReplacement(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		st := newStore()
+		st.recs[service] = []callgate.Record{
+			{At: time.Now(), Fingerprint: "fp:key-x", Reason: "refused"},
+			{At: time.Now(), Fingerprint: "fp:key-y", Reason: "refused"},
+		}
+		var obs observed
+		g := newGate(t, st, obs.observe)
+		g.Bind(t.Context(), secret("key-x"))
+		g.Bind(t.Context(), secret("key-y"))
+		for _, c := range obs.got() {
+			if c != callgate.StateCredentialDisabled {
+				t.Errorf("Observer.State codes = %q, want credential_disabled alone", obs.got())
+				break
+			}
+		}
+		if s := g.State(); s.Code != callgate.StateCredentialDisabled {
+			t.Errorf("State after binding key-y = %+v, want credential_disabled", s)
+		}
+	})
+}
+
+// TestBindRemovedGate: Bind on a gate out of its Set reads no records and
+// logs nothing, and the binding's calls answer gate_removed.
+func TestBindRemovedGate(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var s callgate.Set
+		st := newStore()
+		logs, buf := logTo()
+		g, _ := add(t, &s, st, "user:1", []func(*callgate.Config){logs})
+		st.fault(&st.readErr, errBusy)
+		s.Remove("user:1")
+		b := g.Bind(t.Context(), secret("key-z"))
+		if got := buf.String(); strings.Contains(got, "level=ERROR") {
+			t.Errorf("logs after Bind on a removed gate = %q, want no ERROR line", got)
+		}
+		called, err := ran(t, b, callgate.Person)
+		if called {
+			t.Error("a call ran on a removed gate")
+		}
+		refusal(t, err, callgate.CodeGateRemoved)
+	})
+}
+
+// TestReleasedUncheckedBinding: a released binding whose records could not
+// be read answers binding_released, not the store's wait.
+func TestReleasedUncheckedBinding(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		st := newStore()
+		st.fault(&st.readErr, errBusy)
+		logs, _ := logTo()
+		b := newGate(t, st, logs).Bind(t.Context(), secret("key-x"))
+		b.Release()
+		called, err := ran(t, b, callgate.Person)
+		if called {
+			t.Error("a call ran on a released binding")
+		}
+		refusal(t, err, callgate.CodeBindingReleased)
+	})
+}
