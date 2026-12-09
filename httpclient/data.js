@@ -1,6 +1,6 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796166806485,
-  "repoUrl": "https://github.com/cplieger/go",
+  "lastUpdate": 1796780075261,
+  "repoUrl": "https://github.com/cplieger/ci",
   "entries": {
     "Benchmark": [
       {
@@ -883,6 +883,301 @@ window.BENCHMARK_DATA = {
             "name": "BenchmarkSafeDouble",
             "value": 0.7278,
             "range": "± 0.0277",
+            "unit": "ns/op",
+            "extra": "10 samples, median"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "name": "Christopher Plieger",
+            "username": "cplieger",
+            "email": "917744+cplieger@users.noreply.github.com"
+          },
+          "committer": {
+            "name": "GitHub",
+            "username": "web-flow",
+            "email": "noreply@github.com"
+          },
+          "id": "5bdacb51031b9d94c1f4e6294356df468b73a698",
+          "message": "fix(promote): carry each module path refusal's code into the plan (#1344)\n\nfix(promote): carry each module path refusal's code into the plan\n\n## What changed\n\n`ModuleUnnumberableError` now carries the `unnumberable_code` that compute.sh writes beside `unnumberable`. Every lane `release_plan` returns gains a `refused_code` field: `''` for a lane that is not refused, `declared_refusal_code` for a declared-major refusal, and the error's code for a lane or root nobody can number. `refused` is unchanged, so no existing reader breaks.\n\n## Why\n\nThe module path refusals already have stable codes (`docs/workflows.md`, \"Module path refusal codes\"), but the release plan only passed on the sentence. A reader of the plan that wants to act on the refusal kind had to parse the prose, which is what the codes exist to replace.\n\n## A refusal without its code\n\nA refusal that arrives without its code, or with an empty one, fails the plan with a `GhError` naming the field. That is the same error `release_plan` already raises for a tool output that lacks a field. No code is invented and no empty code is passed on.\n\nReason: compute.sh writes each code in the same write as its sentence (`unnumberable` with `unnumberable_code`, `declared_refusal` with `declared_refusal_code`), and `docs/workflows.md` gives every refusal a code. A sentence without its code therefore means a compute.sh that breaks that contract (a version skew or a parser defect), not a lane condition. The missing-code error is a plain `GhError`, not `ModuleUnnumberableError`, so it fails the whole plan instead of being read as one lane's result. A declared code beside an empty refusal is refused too, since `refused_code` is `''` exactly when `refused` is.\n\nThe code's value is not checked against the documented list: that list lives in `docs/workflows.md` and `scripts/go-module-path.sh`, and a copy in `promote.py` would be a second owner of it.\n\n## Tests\n\nNew cases in `scripts/test_promote.py`:\n\n- `test_a_root_nobody_can_number_plans_its_unnumberable_code`\n- `test_a_root_outside_its_declared_major_plans_its_refusal_code`\n- `test_a_lane_nobody_can_number_plans_its_unnumberable_code`\n- `test_a_lane_outside_its_declared_major_plans_its_refusal_code`\n- `test_a_lane_that_is_not_refused_plans_no_refusal_code`\n- `test_an_unnumberable_lane_carries_its_code_and_one_without_a_code_fails` (subtests: the full pair, no `unnumberable_code`, an empty `unnumberable_code`)\n- `test_a_declared_refusal_and_its_code_must_come_together` (subtests: missing code, empty code, code without a refusal)\n\nEach new case fails against ccb4bd9's `promote.py`: the five plan cases with `KeyError: 'refused_code'`, the unnumberable case in all three subtests (`AttributeError` for the pair, `ModuleUnnumberableError` instead of the missing-code `GhError` for the other two), and the declared-refusal case in all three subtests with `GhError not raised`. The empty-code subtest also fails against an `is None` form of the check, so it pins the empty case and not only the missing one.\n\n`python3 -m unittest test_promote` on this branch: 134 tests, OK.\n\n## Downstream\n\nA downstream consumer of `release_plan` runs its own tests against a checkout of this repository. They pass on this branch and on ccb4bd9 with the same counts: 179 tests each, no failures, no errors.",
+          "timestamp": "2026-12-08T23:28:25Z",
+          "url": "https://github.com/cplieger/ci/commit/5bdacb51031b9d94c1f4e6294356df468b73a698"
+        },
+        "date": 1796780074917,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BenchmarkDo_Success - B/op",
+            "value": 96,
+            "range": "± 0",
+            "unit": "B/op",
+            "extra": "10 samples, median"
+          },
+          {
+            "name": "BenchmarkDo_Success - allocs/op",
+            "value": 1,
+            "range": "± 0",
+            "unit": "allocs/op",
+            "extra": "10 samples, median"
+          },
+          {
+            "name": "BenchmarkDo_Success",
+            "value": 103.95,
+            "range": "± 1.8",
+            "unit": "ns/op",
+            "extra": "10 samples, median"
+          },
+          {
+            "name": "BenchmarkDo_SuccessObserved - B/op",
+            "value": 96,
+            "range": "± 0",
+            "unit": "B/op",
+            "extra": "10 samples, median"
+          },
+          {
+            "name": "BenchmarkDo_SuccessObserved - allocs/op",
+            "value": 1,
+            "range": "± 0",
+            "unit": "allocs/op",
+            "extra": "10 samples, median"
+          },
+          {
+            "name": "BenchmarkDo_SuccessObserved",
+            "value": 250.4,
+            "range": "± 7.8",
+            "unit": "ns/op",
+            "extra": "10 samples, median"
+          },
+          {
+            "name": "BenchmarkIsTransient_Nil - B/op",
+            "value": 0,
+            "range": "± 0",
+            "unit": "B/op",
+            "extra": "10 samples, median"
+          },
+          {
+            "name": "BenchmarkIsTransient_Nil - allocs/op",
+            "value": 0,
+            "range": "± 0",
+            "unit": "allocs/op",
+            "extra": "10 samples, median"
+          },
+          {
+            "name": "BenchmarkIsTransient_Nil",
+            "value": 0.9773,
+            "range": "± 0.0297",
+            "unit": "ns/op",
+            "extra": "10 samples, median"
+          },
+          {
+            "name": "BenchmarkIsTransient_Permanent - B/op",
+            "value": 0,
+            "range": "± 0",
+            "unit": "B/op",
+            "extra": "10 samples, median"
+          },
+          {
+            "name": "BenchmarkIsTransient_Permanent - allocs/op",
+            "value": 0,
+            "range": "± 0",
+            "unit": "allocs/op",
+            "extra": "10 samples, median"
+          },
+          {
+            "name": "BenchmarkIsTransient_Permanent",
+            "value": 3.1695,
+            "range": "± 0.2135",
+            "unit": "ns/op",
+            "extra": "10 samples, median"
+          },
+          {
+            "name": "BenchmarkIsTransient_UnexpectedEOF - B/op",
+            "value": 0,
+            "range": "± 0",
+            "unit": "B/op",
+            "extra": "10 samples, median"
+          },
+          {
+            "name": "BenchmarkIsTransient_UnexpectedEOF - allocs/op",
+            "value": 0,
+            "range": "± 0",
+            "unit": "allocs/op",
+            "extra": "10 samples, median"
+          },
+          {
+            "name": "BenchmarkIsTransient_UnexpectedEOF",
+            "value": 213.9,
+            "range": "± 18.2",
+            "unit": "ns/op",
+            "extra": "10 samples, median"
+          },
+          {
+            "name": "BenchmarkJitteredBackoff - B/op",
+            "value": 0,
+            "range": "± 0",
+            "unit": "B/op",
+            "extra": "10 samples, median"
+          },
+          {
+            "name": "BenchmarkJitteredBackoff - allocs/op",
+            "value": 0,
+            "range": "± 0",
+            "unit": "allocs/op",
+            "extra": "10 samples, median"
+          },
+          {
+            "name": "BenchmarkJitteredBackoff",
+            "value": 6.402,
+            "range": "± 0.296",
+            "unit": "ns/op",
+            "extra": "10 samples, median"
+          },
+          {
+            "name": "BenchmarkParseRetryAfter_Empty - B/op",
+            "value": 0,
+            "range": "± 0",
+            "unit": "B/op",
+            "extra": "10 samples, median"
+          },
+          {
+            "name": "BenchmarkParseRetryAfter_Empty - allocs/op",
+            "value": 0,
+            "range": "± 0",
+            "unit": "allocs/op",
+            "extra": "10 samples, median"
+          },
+          {
+            "name": "BenchmarkParseRetryAfter_Empty",
+            "value": 1.8595,
+            "range": "± 0.1155",
+            "unit": "ns/op",
+            "extra": "10 samples, median"
+          },
+          {
+            "name": "BenchmarkParseRetryAfter_HTTPDate - B/op",
+            "value": 0,
+            "range": "± 0",
+            "unit": "B/op",
+            "extra": "10 samples, median"
+          },
+          {
+            "name": "BenchmarkParseRetryAfter_HTTPDate - allocs/op",
+            "value": 0,
+            "range": "± 0",
+            "unit": "allocs/op",
+            "extra": "10 samples, median"
+          },
+          {
+            "name": "BenchmarkParseRetryAfter_HTTPDate",
+            "value": 179.35,
+            "range": "± 8.1",
+            "unit": "ns/op",
+            "extra": "10 samples, median"
+          },
+          {
+            "name": "BenchmarkParseRetryAfter_Seconds - B/op",
+            "value": 0,
+            "range": "± 0",
+            "unit": "B/op",
+            "extra": "10 samples, median"
+          },
+          {
+            "name": "BenchmarkParseRetryAfter_Seconds - allocs/op",
+            "value": 0,
+            "range": "± 0",
+            "unit": "allocs/op",
+            "extra": "10 samples, median"
+          },
+          {
+            "name": "BenchmarkParseRetryAfter_Seconds",
+            "value": 14.525,
+            "range": "± 0.555",
+            "unit": "ns/op",
+            "extra": "10 samples, median"
+          },
+          {
+            "name": "BenchmarkRetryRoundTripper_RetryThenSuccess - B/op",
+            "value": 1292,
+            "range": "± 0.5",
+            "unit": "B/op",
+            "extra": "10 samples, median"
+          },
+          {
+            "name": "BenchmarkRetryRoundTripper_RetryThenSuccess - allocs/op",
+            "value": 11,
+            "range": "± 0",
+            "unit": "allocs/op",
+            "extra": "10 samples, median"
+          },
+          {
+            "name": "BenchmarkRetryRoundTripper_RetryThenSuccess",
+            "value": 710.15,
+            "range": "± 11.4",
+            "unit": "ns/op",
+            "extra": "10 samples, median"
+          },
+          {
+            "name": "BenchmarkRetryRoundTripper_SingleTry - B/op",
+            "value": 0,
+            "range": "± 0",
+            "unit": "B/op",
+            "extra": "10 samples, median"
+          },
+          {
+            "name": "BenchmarkRetryRoundTripper_SingleTry - allocs/op",
+            "value": 0,
+            "range": "± 0",
+            "unit": "allocs/op",
+            "extra": "10 samples, median"
+          },
+          {
+            "name": "BenchmarkRetryRoundTripper_SingleTry",
+            "value": 35.005,
+            "range": "± 1.815",
+            "unit": "ns/op",
+            "extra": "10 samples, median"
+          },
+          {
+            "name": "BenchmarkRetryRoundTripper_Success - B/op",
+            "value": 512,
+            "range": "± 0",
+            "unit": "B/op",
+            "extra": "10 samples, median"
+          },
+          {
+            "name": "BenchmarkRetryRoundTripper_Success - allocs/op",
+            "value": 3,
+            "range": "± 0",
+            "unit": "allocs/op",
+            "extra": "10 samples, median"
+          },
+          {
+            "name": "BenchmarkRetryRoundTripper_Success",
+            "value": 264,
+            "range": "± 13.3",
+            "unit": "ns/op",
+            "extra": "10 samples, median"
+          },
+          {
+            "name": "BenchmarkSafeDouble - B/op",
+            "value": 0,
+            "range": "± 0",
+            "unit": "B/op",
+            "extra": "10 samples, median"
+          },
+          {
+            "name": "BenchmarkSafeDouble - allocs/op",
+            "value": 0,
+            "range": "± 0",
+            "unit": "allocs/op",
+            "extra": "10 samples, median"
+          },
+          {
+            "name": "BenchmarkSafeDouble",
+            "value": 0.6612,
+            "range": "± 0.0189",
             "unit": "ns/op",
             "extra": "10 samples, median"
           }
