@@ -47,7 +47,7 @@ func TestDriveRelativeBypassIsClosedOnWindows(t *testing.T) {
 }
 
 // TestHygieneRuleAdmitsAFullyQualifiedWindowsPath is the Windows half of the
-// guarantee go/envx depends on at envx/require.go: the hygiene rule takes no
+// guarantee go/envx's Source.SecretFilePath depends on: the hygiene rule takes no
 // root and no admission rule, so a fully qualified credential path reaches the
 // open. The Linux table cannot exercise one, because fs("/run/secrets/token")
 // is `\run\secrets\token`, rooted on the current drive and not absolute.
