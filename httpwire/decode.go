@@ -527,7 +527,7 @@ func (w *boundWalk) value(t reflect.Type, v any, path string) {
 // union case's json.RawMessage member lets through; else "".
 func jsonKindProblem(t reflect.Type, v any) string {
 	var ok bool
-	want := ""
+	var want string
 	switch t.Kind() {
 	case reflect.String:
 		_, ok = v.(string)

@@ -142,7 +142,6 @@ const (
 	sessionB = "session acct1 b"
 	otherAcc = "session acct2 c"
 	keyOne   = "key acct1 k1"
-	keyTwo   = "key acct1 k2"
 	socket   = "socket"
 )
 

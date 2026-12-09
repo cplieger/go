@@ -1,7 +1,6 @@
 package httpwire_test
 
 import (
-	"encoding/json"
 	"net/http"
 	"reflect"
 	"slices"
@@ -117,23 +116,6 @@ func farPast() []string {
 	}
 	slices.Sort(want)
 	return want
-}
-
-// holdersParam edits the holders row's path parameter in the decode
-// document.
-func holdersParam(t *testing.T, edit func(p map[string]any)) []byte {
-	t.Helper()
-	var doc map[string]any
-	if err := json.Unmarshal(decodeDoc(t), &doc); err != nil {
-		t.Fatal(err)
-	}
-	op := doc["paths"].(map[string]any)["/api/holders"].(map[string]any)["get"].(map[string]any)
-	edit(op["parameters"].([]any)[0].(map[string]any))
-	b, err := json.Marshal(doc)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return b
 }
 
 func TestDeriveRefusesQueryLists(t *testing.T) {

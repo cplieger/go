@@ -206,7 +206,7 @@ func (c *checker) check(ep *httpwire.Endpoint, r *http.Request, a answer) {
 	resp, declared := statuses[st]
 	switch {
 	case declared && r.Method != http.MethodHead:
-		c.success(ep, st, resp, a)
+		success(ep, st, resp, a)
 		if ep.List && st == wirelink.Primary(ep) {
 			if p := wirelink.PageProblem(r, a.rec.Body.Bytes()); p != "" {
 				a.fail("the page breaks a page rule: %s", p)
@@ -339,7 +339,7 @@ func sortedKeys(m map[int]reflect.Type) []int {
 	return keys
 }
 
-func (c *checker) success(ep *httpwire.Endpoint, status int, resp reflect.Type, a answer) {
+func success(ep *httpwire.Endpoint, status int, resp reflect.Type, a answer) {
 	body := a.rec.Body.Bytes()
 	switch {
 	case ep.Kind == httpwire.Redirect:

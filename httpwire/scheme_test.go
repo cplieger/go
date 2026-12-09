@@ -176,22 +176,6 @@ func TestDeriveRefusesSchemes(t *testing.T) {
 	}
 }
 
-// typedSchemes are one scheme of each kind OpenAPI has a type for, as the
-// table declares them and as OpenAPI 3.1 section 4.8.27 writes them.
-func typedSchemes() ([]httpwire.Scheme, map[string]any) {
-	return []httpwire.Scheme{
-		{Name: "session", Kind: httpwire.SchemeAPIKeyCookie, Param: "sid"},
-		{Name: "key", Kind: httpwire.SchemeAPIKeyHeader, Param: "Api-Key"},
-		{Name: "bearer", Kind: httpwire.SchemeBearer},
-		{Name: "host_cert", Kind: httpwire.SchemeMutualTLS},
-	}, map[string]any{
-		"session":   map[string]any{"type": "apiKey", "in": "cookie", "name": "sid"},
-		"key":       map[string]any{"type": "apiKey", "in": "header", "name": "api-key"},
-		"bearer":    map[string]any{"type": "http", "scheme": "Bearer", "description": "An API key."},
-		"host_cert": map[string]any{"type": "mutualTLS"},
-	}
-}
-
 // Derive refuses a table scheme no row accepts, typed or SchemeNone, so
 // the document declares exactly the schemes rows use.
 func TestDeriveRefusesASchemeNoRowAccepts(t *testing.T) {

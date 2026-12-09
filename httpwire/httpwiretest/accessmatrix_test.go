@@ -225,7 +225,7 @@ func (matrixGuard) Shapes() []httpwire.Shape {
 }
 func (matrixGuard) Admits(httpwire.Shape, httpwire.Access) bool { return true }
 
-func newMatrixGuard(tb *httpwire.Table) matrixGuard {
+func newMatrixGuard() matrixGuard {
 	want := map[string][]errcode.Code{}
 	for name, cells := range matrixWant {
 		want[name] = slices.Clone(cells)
@@ -235,7 +235,7 @@ func newMatrixGuard(tb *httpwire.Table) matrixGuard {
 
 func TestAccessMatrixPassesAGuardThatFollowsAccess(t *testing.T) {
 	tb := matrixTable(t)
-	g := newMatrixGuard(tb)
+	g := newMatrixGuard()
 	creds := matrixCredentials()
 	r := record(t, func(rt testing.TB) { httpwiretest.AccessMatrix(rt, tb, g, creds, matrixOptions(t)...) })
 	for _, s := range r.failures {
@@ -269,7 +269,7 @@ func cellOf(t *testing.T, name string) int {
 
 func TestAccessMatrixFailsKeyOnPersonOnly(t *testing.T) {
 	tb := matrixTable(t)
-	g := newMatrixGuard(tb)
+	g := newMatrixGuard()
 	g.want["security.read"][cellOf(t, "an admin key")] = ""
 	r := record(t, func(rt testing.TB) { httpwiretest.AccessMatrix(rt, tb, g, matrixCredentials(), matrixOptions(t)...) })
 	if !r.failed(`"security.read"`, "an admin key", string(codePersonRequired)) {
@@ -338,7 +338,7 @@ func TestAccessMatrixFailsAGuardOffItsAccess(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			tb := matrixTable(t)
-			g := newMatrixGuard(tb)
+			g := newMatrixGuard()
 			if tc.cell != "" {
 				row, cred, _ := strings.Cut(tc.cell, "/")
 				g.want[row][cellOf(t, cred)] = tc.code
@@ -358,7 +358,7 @@ func TestAccessMatrixFailsATableItCannotServe(t *testing.T) {
 	tb := matrixTable(t)
 	tb.Endpoints[1].Access.Class = 0
 	r := record(t, func(rt testing.TB) {
-		httpwiretest.AccessMatrix(rt, tb, newMatrixGuard(tb), matrixCredentials(), matrixOptions(t)...)
+		httpwiretest.AccessMatrix(rt, tb, newMatrixGuard(), matrixCredentials(), matrixOptions(t)...)
 	})
 	if !r.fatal || !r.failed("New") {
 		t.Errorf("AccessMatrix over a table New refuses: %q, fatal %v", r.failures, r.fatal)
@@ -369,7 +369,7 @@ func TestAccessMatrixFailsATableItCannotServe(t *testing.T) {
 // passes no cell: the binder refuses it as it would in production.
 func TestAccessMatrixFailsAWrongScheme(t *testing.T) {
 	tb := matrixTable(t)
-	g := newMatrixGuard(tb)
+	g := newMatrixGuard()
 	g.keyScheme = true
 	r := record(t, func(rt testing.TB) { httpwiretest.AccessMatrix(rt, tb, g, matrixCredentials(), matrixOptions(t)...) })
 	if !r.failed(`"me.read"`, "internal_not_run", "scheme") {
@@ -381,7 +381,7 @@ func TestAccessMatrixFailsAWrongScheme(t *testing.T) {
 // refuses after the guard, here for another account, fails.
 func TestAccessMatrixFailsARowRefusedAfterTheGuard(t *testing.T) {
 	tb := matrixTable(t)
-	g := newMatrixGuard(tb)
+	g := newMatrixGuard()
 	creds := matrixCredentials()
 	session := creds[cellOf(t, "the session")]
 	apply := session.Apply
@@ -435,7 +435,7 @@ func TestAccessMatrixPassesRowsTheBinderRefusesAfterAdmission(t *testing.T) {
 	}
 	opts := append(matrixOptions(t), httpwire.WithSchema(raw))
 	r := record(t, func(rt testing.TB) {
-		httpwiretest.AccessMatrix(rt, tb, newMatrixGuard(tb), matrixCredentials(), opts...)
+		httpwiretest.AccessMatrix(rt, tb, newMatrixGuard(), matrixCredentials(), opts...)
 	})
 	for _, s := range r.failures {
 		t.Errorf("AccessMatrix failed a guard that follows Access: %s", s)

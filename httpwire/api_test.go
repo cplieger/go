@@ -257,16 +257,6 @@ func TestNewLastOptionWins(t *testing.T) {
 	}
 }
 
-func deleteOp(path, method string) func(map[string]any) {
-	return func(paths map[string]any) {
-		item := paths[path].(map[string]any)
-		delete(item, method)
-		if len(item) == 0 {
-			delete(paths, path)
-		}
-	}
-}
-
 func TestNewRefusesTheDocument(t *testing.T) {
 	runNewRefusals(t, map[string]newRefusal{
 		"no schema": {func(_ *testing.T, c *apiCase) { delete(c.opts, "schema") }, []string{
@@ -278,20 +268,6 @@ func TestNewRefusesTheDocument(t *testing.T) {
 // opOf answers the fixture document's operation at path and method.
 func opOf(paths map[string]any, path, method string) map[string]any {
 	return paths[path].(map[string]any)[method].(map[string]any)
-}
-
-func setParams(path, method string, params ...map[string]any) func(map[string]any) {
-	return func(paths map[string]any) {
-		list := make([]any, len(params))
-		for i, p := range params {
-			list[i] = p
-		}
-		opOf(paths, path, method)["parameters"] = list
-	}
-}
-
-func param(in, name string, required bool) map[string]any {
-	return map[string]any{"in": in, "name": name, "required": required, "schema": map[string]any{"type": "string"}}
 }
 
 func TestNewIncludesDeriveRefusals(t *testing.T) {

@@ -1,7 +1,6 @@
 package httpwire_test
 
 import (
-	"encoding/json"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -31,22 +30,6 @@ func conditionalTable() *httpwire.Table {
 func conditionalDoc(t *testing.T) []byte {
 	t.Helper()
 	b, err := os.ReadFile("testdata/openapi/conditional.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	return b
-}
-
-// editConditionalDoc answers the document after f edits the operation of
-// one method at path.
-func editConditionalDoc(t *testing.T, path string, f func(op map[string]any)) []byte {
-	t.Helper()
-	var doc map[string]any
-	if err := json.Unmarshal(conditionalDoc(t), &doc); err != nil {
-		t.Fatal(err)
-	}
-	f(doc["paths"].(map[string]any)[path].(map[string]any)["get"].(map[string]any))
-	b, err := json.Marshal(doc)
 	if err != nil {
 		t.Fatal(err)
 	}

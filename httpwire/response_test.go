@@ -621,7 +621,7 @@ func (u unwrappingWriter) Unwrap() http.ResponseWriter { return u.ResponseWriter
 func TestOnlyTheBinderAnswersItsCodes(t *testing.T) {
 	type via int
 	const (
-		direct via = iota
+		_ via = iota
 		unwrapping
 		opaque
 	)

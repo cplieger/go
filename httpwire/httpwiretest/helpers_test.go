@@ -432,16 +432,16 @@ func (f *fixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // principalOf reads the fixture's Principal header, "session <account>" or
-// "key <account> <scope>", into the credential and the cursor owner.
-func principalOf(r *http.Request) (credential, owner string) {
+// "key <account> <scope>", into its credential.
+func principalOf(r *http.Request) string {
 	p := strings.Fields(r.Header.Get("Principal"))
 	switch {
 	case len(p) == 2 && p[0] == "session":
-		return "s:" + p[1], "u:" + p[1]
+		return "s:" + p[1]
 	case len(p) == 3 && p[0] == "key":
-		return "k:" + p[1] + "-" + p[2], "k:" + p[1] + "-" + p[2]
+		return "k:" + p[1] + "-" + p[2]
 	}
-	return "", ""
+	return ""
 }
 
 // fixtureGuard admits the Principal header's session or key on a row that
@@ -454,7 +454,7 @@ func (fixtureGuard) Admit(r *http.Request, _ string, a httpwire.Access, _ bool) 
 		return httpwire.Admitted(r.Context(), httpwire.Anonymous(), "")
 	}
 	p := strings.Fields(r.Header.Get("Principal"))
-	cred, _ := principalOf(r)
+	cred := principalOf(r)
 	switch {
 	case len(p) == 2 && p[0] == "session":
 		return httpwire.Admitted(r.Context(), httpwire.SessionPrincipal(cred, hintOf(p[1]), "u:"+p[1]), "session")

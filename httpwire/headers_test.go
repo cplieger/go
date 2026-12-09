@@ -115,28 +115,6 @@ func headerDoc(t *testing.T) []byte {
 	return b
 }
 
-// editHeaderDoc answers the header document after f edits one operation's
-// parameter of that name.
-func editHeaderDoc(t *testing.T, path, method, name string, f func(params []any, i int) []any) []byte {
-	t.Helper()
-	var doc map[string]any
-	if err := json.Unmarshal(headerDoc(t), &doc); err != nil {
-		t.Fatal(err)
-	}
-	op := doc["paths"].(map[string]any)[path].(map[string]any)[method].(map[string]any)
-	params := op["parameters"].([]any)
-	i := slices.IndexFunc(params, func(p any) bool { return p.(map[string]any)["name"] == name })
-	if i < 0 {
-		t.Fatalf("the document's %s %s has no parameter %q", method, path, name)
-	}
-	op["parameters"] = f(params, i)
-	b, err := json.Marshal(doc)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return b
-}
-
 // headerAPI serves headerTable, recording what each handler was given.
 type headerAPI struct {
 	api      *httpwire.API
