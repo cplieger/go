@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -479,16 +480,33 @@ func (e *acceptError) Temporary() bool { return e.temporary }
 // port can itself be that credential, and an operator who needs the address
 // reads it in their own configuration.
 func (o *Ops) stopped(err error) error {
-	switch {
-	case err == nil:
+	if err == nil {
 		return nil
-	case graceExpired(err):
+	}
+	_, drainErr := runErrorParts(err)
+	if graceExpired(err) || drainErr == context.DeadlineExceeded {
 		_ = o.srv.Close()
 		orDefault(o.logger).Warn("httpserver: ops requests still in flight at the end of the ops listener's grace were cut off",
 			"setting", o.setting, "grace", opsShutdownGrace.String())
-		return nil
+		if drainErr == nil {
+			return nil
+		}
 	}
 	return stopError(o.setting, err)
+}
+
+// joinType is errors.Join's dynamic type, the one runError joins with.
+var joinType = reflect.TypeOf(errors.Join(errNoAddr))
+
+// runErrorParts splits the serve and shutdown errors runError joined, and
+// answers any other result as the first alone.
+func runErrorParts(err error) (serveErr, shutdownErr error) {
+	if reflect.TypeOf(err) == joinType {
+		if parts := stdChildren(err); len(parts) == 2 {
+			return parts[0], parts[1]
+		}
+	}
+	return err, nil
 }
 
 // graceExpired reports the ops Run's result as the grace expiry Run reports. It
@@ -503,14 +521,15 @@ func graceExpired(err error) bool {
 }
 
 // stopError reports an ops serve loop that ended in a failure as the setting's
-// name and the fixed reason cause classifies to. The cause stays reachable
-// through Unwrap but out of every rendering, exactly as Listen's error is: net
+// name and the fixed reason its serve error classifies to. The cause stays
+// reachable through Unwrap but out of every rendering, as Listen's error is: net
 // wraps an accept failure in a *net.OpError whose text quotes the address the
 // listener is bound to, and that address is Setting's value, whose port can
 // itself be the credential a miswiring put there (CWE-532).
 func stopError(setting string, cause error) error {
+	serveErr, _ := runErrorParts(cause)
 	return &bindError{
-		msg:   fmt.Sprintf("httpserver: %s stopped: %s", clean(setting), clean(socketPhrase(cause, "the serve loop failed"))),
+		msg:   fmt.Sprintf("httpserver: %s stopped: %s", clean(setting), clean(socketPhrase(serveErr, "the serve loop failed"))),
 		cause: func() error { return cause },
 	}
 }
