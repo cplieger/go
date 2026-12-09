@@ -183,7 +183,8 @@ func (e *Executor[P]) readEnds(ctx context.Context, start time.Time) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.mergeEndsLocked(ends)
-	e.endsRead, e.countFrom = true, start
+	e.endsRead, e.countFrom, e.stale = true, start, false
+	e.restoreMovedLocked()
 	for key, t := range e.scheduled {
 		e.baseLocked(key, t)
 		e.armLocked(key, t)
@@ -246,12 +247,14 @@ func (e *Executor[P]) storedRank(k Kind) int {
 	return 1
 }
 
-// countFromStart counts each scheduled scope as if it had no end
-// (noEndBaseLocked), from start on, while no LastEnds read has answered, and
-// checks each deadline.
+// countFromStart marks Run's read failed (stale), counts each scheduled
+// scope as if it had no end (noEndBaseLocked), from start on, while no
+// LastEnds read has answered, and checks each deadline.
 func (e *Executor[P]) countFromStart(start time.Time) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	e.stale = true
+	e.restoreMovedLocked()
 	e.countFrom = start
 	for key, t := range e.scheduled {
 		t.watch.from(t.cadence.anchor(e.noEndBaseLocked(t)))

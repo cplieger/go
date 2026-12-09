@@ -8,13 +8,13 @@ import (
 )
 
 // Start admits j, writing its record (a batch's: one queued line per item)
-// before queueing it. The first that exists answers j instead (Joined): the
-// stored job of its Key (Replayed), its owner's held proposal of its scope, a
-// queued job of its scope or covering it, a running or, for a proposing kind,
-// yielded one of its scope. A Hold(all) or shutdown during the write ends it
-// interrupted. Errors: ErrKeyMismatch (its Key stored for another
-// Fingerprint), *RecentError, ErrQueueFull (a bound, a Hold(all), shutdown),
-// ErrStoreUnavailable, ctx's error, ErrBatchSize, ErrUnknownKind, ErrScope.
+// before queueing it; a kind with Fresh or Kept first waits, within ctx, for
+// the LastEnds read of Run or the last resume. The first that exists answers
+// j instead (Joined): its Key's stored job (Replayed), its owner's held
+// proposal, a queued job of its scope or covering it, a running or yielded
+// one. A Hold(all) or shutdown during the write ends it interrupted. Errors:
+// ErrKeyMismatch, *RecentError, ErrQueueFull, ErrStoreUnavailable (a failed
+// write, or that read failing), ctx's error, ErrBatchSize, ErrUnknownKind, ErrScope.
 func (e *Executor[P]) Start(ctx context.Context, j Job[P]) (Started, error) {
 	spec, ok := e.kinds[j.Kind]
 	switch {
@@ -22,6 +22,9 @@ func (e *Executor[P]) Start(ctx context.Context, j Job[P]) (Started, error) {
 		return Started{}, ErrUnknownKind
 	case !validScope(j.Scope):
 		return Started{}, ErrScope
+	}
+	if err := e.restored(ctx, spec); err != nil {
+		return Started{}, err
 	}
 	if s, ok, err := e.replay(ctx, spec, j.Key); ok || err != nil {
 		return s, err
@@ -52,6 +55,33 @@ func (e *Executor[P]) Start(ctx context.Context, j Job[P]) (Started, error) {
 		}
 	}
 	return s, err
+}
+
+// restored waits, within ctx, until the executor has read the last ends when
+// spec's answer depends on them (a Fresh window or records), and answers
+// ErrStoreUnavailable while that read fails. It answers nil in a Hold(all)
+// or after shutdown, which place then refuses.
+func (e *Executor[P]) restored(ctx context.Context, spec *KindSpec[P]) error {
+	if spec.Fresh == nil && spec.Kept == 0 {
+		return nil
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for e.holds == 0 && !e.closed && !e.restoredLocked() {
+		if e.stale {
+			return &Error{Class: ErrStoreUnavailable, Op: "read last ends"}
+		}
+		restore := e.restore
+		e.mu.Unlock()
+		select {
+		case <-restore:
+		case <-ctx.Done():
+			e.mu.Lock()
+			return ctx.Err()
+		}
+		e.mu.Lock()
+	}
+	return nil
 }
 
 // replayOf answers rec, the stored job of req's key, replayed, or

@@ -26,6 +26,7 @@ type injected string
 type faults struct {
 	calls       []string       // each counted call's site, in call order
 	runPanicked []scheduler.ID // the jobs whose Run the injected panic left
+	paused      chan struct{}  // while set, a call off a caller's stack waits for it to close
 	n           int            // the call to panic in; 0 never
 	mu          sync.Mutex
 	done        bool // the scenario is over: count nothing more
@@ -35,11 +36,17 @@ type faults struct {
 // nth.
 func (f *faults) call(name string) {
 	where, ok := recovering()
+	f.mu.Lock()
+	if paused := f.paused; paused != nil && where != "a call" {
+		f.mu.Unlock()
+		<-paused
+		f.mu.Lock()
+	}
 	if !ok {
+		f.mu.Unlock()
 		return
 	}
 	site := name + " in " + where
-	f.mu.Lock()
 	if f.done {
 		f.mu.Unlock()
 		return
@@ -50,6 +57,23 @@ func (f *faults) call(name string) {
 	if fire {
 		panic(injected(site))
 	}
+}
+
+// pauseRuns makes each call off a caller's stack, a beginning job's record
+// write and a kind's Run included, wait until resumeRuns, so a job that
+// begins at once neither counts a call nor takes its Start's Transition
+// before that Start has answered.
+func (f *faults) pauseRuns() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.paused = make(chan struct{})
+}
+
+func (f *faults) resumeRuns() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	close(f.paused)
+	f.paused = nil
 }
 
 // recovering answers where the calling goroutine's app frame is, "Run" or
@@ -242,15 +266,19 @@ func faultRun(t *testing.T, n int) []string {
 	}
 	passes, maint := make(chan struct{}), make(chan struct{})
 
-	// Started before Run, so no job begins while its Start is still
-	// delivering: the counted calls keep one order.
-	start(api("hold", "h", "carol", payload{Gate: passes}))
-	start(api("grab", "", "alice", payload{N: 2}))
-	start(api("park", "k", "gina", payload{Gate: maint}))
+	// A start of a kind with records waits for Run's LastEnds read, and these
+	// jobs begin at once, so they wait until the three answered: the counted
+	// calls keep one order.
 	go func() {
 		defer close(ran)
 		_ = ex.Run(ctx)
 	}()
+	synctest.Wait()
+	f.pauseRuns()
+	start(api("hold", "h", "carol", payload{Gate: passes}))
+	start(api("grab", "", "alice", payload{N: 2}))
+	start(api("park", "k", "gina", payload{Gate: maint}))
+	f.resumeRuns()
 	synctest.Wait()
 
 	queued := start(api("hold", "h2", "dave", payload{}))
