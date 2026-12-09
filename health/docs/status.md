@@ -107,7 +107,7 @@ for {
 | `msg` | Level | Attributes |
 | --- | --- | --- |
 | `health.loop.stalled` | Warn | `loop_id`, the id `Add` took, and `code=loop_stalled` |
-| `health.loop.resumed` | Info | `loop_id`, and `duration`, how long the loop was stale |
+| `health.loop.resumed` | Info | `loop_id`, and `duration`, from the tick that first read the loop stale to the tick that read its beat |
 
 `loop_id` is the service's constant loop name, never a setting's value. The Status logs its own changes of verdict as well, as [Logging](#logging) says.
 

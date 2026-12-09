@@ -6,7 +6,7 @@ This page lists what health leaves out on purpose and why, for a developer decid
 | --- | --- |
 | Running dependency checks on each request | The Status is a verdict the service records, not a registry of checks. `CheckHandler` reads the signals it is given and never calls a database or an upstream; a registry that does so per request is a different abstraction |
 | Separate liveness and readiness signals | Docker has one `HEALTHCHECK`. On Kubernetes, serve two `CheckHandler`s over two Status values |
-| A shutdown hook, or a `context.Context` outside `Loops.Run` | The library starts no goroutine, so nothing needs cancelling. `BeginDrain` is the shutdown action. `Loops.Run` takes one because it blocks in the caller's goroutine until the service stops |
+| A shutdown hook, or a `context.Context` outside `Loops.Run` | The library starts no goroutine of its own. `BeginDrain` is the shutdown action. `Loops.Run` blocks in the caller's goroutine and returns only when its context ends, so the caller cancels that context to stop it |
 | Status-change callbacks | Each change of verdict is logged through `slog`. Wrap `Set` to add your own callback |
 | A staleness check by default | A lease is opt-in for each service, through `Fresh` and `WithMaxAge`, because only a service with its own work cycle can name one |
 | Prometheus metrics | A consumer adds one with `prometheus.NewGaugeFunc` over `Healthy` |

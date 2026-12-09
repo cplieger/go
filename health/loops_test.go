@@ -193,7 +193,9 @@ func TestLoopsVerdict(t *testing.T) {
 		if len(resumed) != 1 {
 			t.Fatalf("resumed lines = %d, want 1", len(resumed))
 		}
-		if resumed[0]["level"] != "INFO" || resumed[0]["loop_id"] != "events" || resumed[0]["duration"] == nil {
+		// Last beat 60 s, first stale read at the 91 s tick, Beat at 95 s,
+		// read at the 96 s tick.
+		if resumed[0]["level"] != "INFO" || resumed[0]["loop_id"] != "events" || resumed[0]["duration"] != float64(5*time.Second) {
 			t.Errorf("resumed line = %v", resumed[0])
 		}
 
@@ -243,10 +245,13 @@ func TestLoopsOneStoppedLoopFailsTheVerdict(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		go func() { _ = l.Run(ctx) }()
+		stopLive := make(chan struct{})
 		go func() {
 			for {
 				select {
 				case <-live.C():
+				case <-stopLive:
+					return
 				case <-ctx.Done():
 					return
 				}
@@ -262,7 +267,99 @@ func TestLoopsOneStoppedLoopFailsTheVerdict(t *testing.T) {
 		if len(stalled) != 1 || stalled[0]["loop_id"] != "stopped" {
 			t.Errorf("stalled lines = %v, want one for the stopped loop", stalled)
 		}
+
+		close(stopLive) // last beat at 30 s, stale past 60 s
+		time.Sleep(31 * time.Second)
+		synctest.Wait()
+		stalled = buf.msgs(t, eventLoopStalled)
+		if len(stalled) != 2 || stalled[1]["loop_id"] != "live" {
+			t.Errorf("stalled lines = %v, want a second one for the live loop that stopped", stalled)
+		}
 	})
+}
+
+func TestLoopsTickLongerThanLease(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		st := NewStatus(WithLogger(discard))
+		l, err := NewLoops(st, LoopsOptions{Logger: discard, Tick: time.Second})
+		if err != nil {
+			t.Fatal(err)
+		}
+		lease := Lease{Interval: 50 * time.Millisecond, Floor: 200 * time.Millisecond}
+		beating, err := l.Add("beating", lease)
+		if err != nil {
+			t.Fatalf("Add with a lease shorter than the Tick = %v", err)
+		}
+		idle, err := l.Add("idle", lease)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		go func() { _ = l.Run(ctx) }()
+		go func() {
+			for {
+				select {
+				case <-beating.C():
+				case <-ctx.Done():
+					return
+				}
+				beating.Beat()
+			}
+		}()
+		time.Sleep(500 * time.Millisecond)
+		synctest.Wait()
+		if idle.Healthy() || !beating.Healthy() || !st.Healthy() {
+			t.Errorf("between ticks: idle %v, beating %v, Status %v; want false, true, true until the next tick",
+				idle.Healthy(), beating.Healthy(), st.Healthy())
+		}
+		time.Sleep(time.Second)
+		synctest.Wait()
+		if st.Healthy() || !beating.Healthy() {
+			t.Errorf("after the tick: Status %v, beating %v; want false, true", st.Healthy(), beating.Healthy())
+		}
+	})
+}
+
+func TestLoopsRunKeepsABeatFromItsStart(t *testing.T) {
+	c := useClock(t)
+	log, buf := newLockedLog()
+	st := NewStatus(WithLogger(discard))
+	l, err := NewLoops(st, LoopsOptions{Logger: log, Tick: time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lp, err := l.Add("watch", Lease{Interval: 10 * time.Second, Cycles: 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The first now() after this is Run's start: the loop beats a minute
+	// later, before Run arms it.
+	var hook func()
+	hook = func() {
+		c.advance(time.Minute)
+		lp.Beat()
+	}
+	now = func() time.Time {
+		t0 := c.now()
+		if h := hook; h != nil {
+			hook = nil
+			h()
+		}
+		return t0
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go func() { _ = l.Run(ctx) }()
+	for deadline := time.Now().Add(5 * time.Second); !st.Healthy() && time.Now().Before(deadline); {
+		time.Sleep(time.Millisecond)
+	}
+	if !st.Healthy() || !lp.Healthy() {
+		t.Errorf("Status %v, loop %v; want both healthy from the beat Run's start must keep", st.Healthy(), lp.Healthy())
+	}
+	if n := len(buf.msgs(t, eventLoopStalled)); n != 0 {
+		t.Errorf("stalled lines = %d, want 0", n)
+	}
 }
 
 func TestLoopsLeaseCountsFromRun(t *testing.T) {

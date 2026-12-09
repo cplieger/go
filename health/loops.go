@@ -155,7 +155,7 @@ func (l *Loops) Run(ctx context.Context) error {
 	}()
 	start := now()
 	for _, lp := range loops {
-		lp.last.Store(&start)
+		lp.arm(start)
 	}
 	stalled := make([]time.Time, len(loops))
 	l.set(loops, stalled)
@@ -237,9 +237,23 @@ func (lp *Loop) Beat() {
 	lp.last.Store(&t)
 }
 
-// Healthy reports whether the loop's last Beat, or Run's start when it has
-// not beaten since, is within its lease. A loop that has not beaten before
-// Run starts is unhealthy, and so is a nil or zero Loop.
+// arm counts the lease from Run's start unless the loop beat at or after it,
+// so a Beat that lands while Run starts is never overwritten.
+func (lp *Loop) arm(start time.Time) {
+	for {
+		prev := lp.last.Load()
+		if prev != nil && !prev.Before(start) {
+			return
+		}
+		if lp.last.CompareAndSwap(prev, &start) {
+			return
+		}
+	}
+}
+
+// Healthy reports whether the loop's last Beat, or Run's start when that is
+// later, is within its lease. Before Run starts, a loop that has not beaten
+// is unhealthy, and so is a nil or zero Loop at any time.
 func (lp *Loop) Healthy() bool {
 	if lp == nil {
 		return false
