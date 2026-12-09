@@ -1,8 +1,10 @@
 package measure
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
-	"strconv"
+	"log/slog"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -24,7 +26,7 @@ func TestNewCounter_InvalidNameErrorsAtRegister(t *testing.T) {
 	for _, name := range invalid {
 		t.Run(name, func(t *testing.T) {
 			c := NewCounter(name, "test", UnitCount) // must not panic
-			mustRegisterError(t, NewRegistry(""), c, fmt.Sprintf("invalid metric name %q", name))
+			mustRegisterDeclarationError(t, NewRegistry(""), c, "invalid metric name", name, name)
 		})
 	}
 }
@@ -59,7 +61,7 @@ func TestNewLabeledCounter_InvalidLabelNameErrorsAtRegister(t *testing.T) {
 	for _, name := range invalid {
 		t.Run(name, func(t *testing.T) {
 			lc := NewLabeledCounter("valid_metric", "test", UnitCount, []string{name}) // must not panic
-			mustRegisterError(t, NewRegistry(""), lc, fmt.Sprintf(`invalid label name %q for metric "valid_metric"`, name))
+			mustRegisterDeclarationError(t, NewRegistry(""), lc, "invalid label name", "valid_metric", name)
 		})
 	}
 }
@@ -124,57 +126,59 @@ func TestErroredMetric_RecordPathsAreInert(t *testing.T) {
 
 // TestConstruction_FirstErrorWins pins the capture order when a constructor
 // sees several violations: the metric-name error is captured, and it is what
-// registration reports (naming the offending metric).
+// registration reports (carrying the offending metric).
 func TestConstruction_FirstErrorWins(t *testing.T) {
 	lc := NewLabeledCounter("bad name", "x", UnitCount, []string{"also-bad"})
-	mustRegisterError(t, NewRegistry(""), lc, `invalid metric name "bad name"`)
+	mustRegisterDeclarationError(t, NewRegistry(""), lc, "invalid metric name", "bad name", "bad name")
 }
 
 // TestErroredMetric_FirstDropWarnsOnce pins the inert-record diagnostic for
 // every metric type: the first record dropped on a metric carrying a
-// construction error emits exactly one slog warning naming the metric and the
-// error (mirroring the one-time cardinality warning), and later records stay
+// construction error emits exactly one slog warning carrying the refusal's
+// fixed problem and neither the metric's name nor the refusal's own
+// rendering (mirroring the one-time cardinality warning), and later records stay
 // silent no-ops. Registration is the reporting door, but a metric constructed
 // and never registered would otherwise die with no diagnostic at all. Serial:
 // it captures slog.Default.
 func TestErroredMetric_FirstDropWarnsOnce(t *testing.T) {
 	const warnMsg = "record dropped, metric carries a construction error"
 	cases := []struct {
-		kind   string
-		metric string
-		record func()
+		kind    string
+		metric  string
+		problem string
+		record  func()
 	}{
-		{"Counter", "bad name", func() {
+		{"Counter", "bad name", "invalid metric name", func() {
 			c := NewCounter("bad name", "x", UnitCount)
 			c.Inc()
 			c.Add(3)
 		}},
-		{"Gauge Set then Add", "bad gauge", func() {
+		{"Gauge Set then Add", "bad gauge", "invalid metric name", func() {
 			g := NewGauge("bad gauge", "x", UnitNone)
 			g.Set(1)
 			g.Add(2)
 		}},
-		{"LabeledCounter", "inert_total", func() {
+		{"LabeledCounter", "inert_total", "invalid label name", func() {
 			lc := NewLabeledCounter("inert_total", "x", UnitCount, []string{"bad-label"})
 			lc.Inc("v")
 			lc.Add(2, "v")
 		}},
-		{"LabeledGauge", "inert_gauge", func() {
+		{"LabeledGauge", "inert_gauge", `label name uses the reserved "__" prefix`, func() {
 			lg := NewLabeledGauge("inert_gauge", "x", UnitNone, []string{"__rsv"})
 			lg.Set(1, "v")
 			lg.Set(2, "v")
 		}},
-		{"Histogram", "inert_hist", func() {
+		{"Histogram", "inert_hist", "histogram bucket bounds must be strictly increasing", func() {
 			h := NewHistogram("inert_hist", "x", UnitNone, WithBuckets([]float64{2, 1}))
 			h.Observe(0.5)
 			h.Observe(0.7)
 		}},
-		{"LabeledHistogram Seed then Observe", "inert_seconds", func() {
+		{"LabeledHistogram Seed then Observe", "inert_seconds", `label name "le" is reserved for the histogram bucket bound`, func() {
 			lh := NewLabeledHistogram("inert_seconds", "x", UnitSeconds, []string{"le"})
 			lh.Seed("v")
 			lh.Observe(0.5, "v")
 		}},
-		{"LabeledHistogram via Timer", "inert_seconds", func() {
+		{"LabeledHistogram via Timer", "inert_seconds", `label name "le" is reserved for the histogram bucket bound`, func() {
 			lh := NewLabeledHistogram("inert_seconds", "x", UnitSeconds, []string{"le"})
 			lh.NewTimer("v").ObserveDuration()
 			lh.Observe(0.5, "v")
@@ -188,11 +192,14 @@ func TestErroredMetric_FirstDropWarnsOnce(t *testing.T) {
 			if got := strings.Count(logs, warnMsg); got != 1 {
 				t.Fatalf("inert-record warnings after two records = %d, want exactly 1\nlogs: %s", got, logs)
 			}
-			if !strings.Contains(logs, "metric="+strconv.Quote(tc.metric)) && !strings.Contains(logs, "metric="+tc.metric) {
-				t.Errorf("logs = %q, want warning naming metric %q", logs, tc.metric)
+			if strings.Contains(logs, "metric=") || strings.Contains(logs, tc.metric) {
+				t.Errorf("logs = %q, want no metric name in the warning", logs)
 			}
-			if !strings.Contains(logs, "error=") {
-				t.Errorf("logs = %q, want warning carrying the construction error", logs)
+			if got := loggedAttr(t, loggedLine(t, logs, warnMsg), "problem"); got != tc.problem {
+				t.Errorf("problem attribute = %q, want %q", got, tc.problem)
+			}
+			if strings.Contains(logs, "error=") {
+				t.Errorf("logs = %q, want no rendering of the construction error", logs)
 			}
 		})
 	}
@@ -249,8 +256,8 @@ func TestIsValidLabelName_digitAfterFirstChar(t *testing.T) {
 
 // TestNewLabeled_DuplicateLabelErrorsAtRegister pins the set-level uniqueness
 // invariant: constructing any labeled metric with a repeated label name
-// captures an error naming both the label and the metric, which surfaces at
-// registration, since duplicate names would otherwise emit invalid series
+// captures a DeclarationError carrying both the label and the metric, which
+// surfaces at registration, since duplicate names would otherwise emit invalid series
 // like {a="x",a="y"}.
 func TestNewLabeled_DuplicateLabelErrorsAtRegister(t *testing.T) {
 	dup := []string{"method", "method"}
@@ -265,8 +272,7 @@ func TestNewLabeled_DuplicateLabelErrorsAtRegister(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			mustRegisterError(t, NewRegistry(""), tc.make(),
-				fmt.Sprintf(`duplicate label name "method" for metric %q`, tc.metric))
+			mustRegisterDeclarationError(t, NewRegistry(""), tc.make(), "duplicate label name", tc.metric, "method")
 		})
 	}
 }
@@ -316,7 +322,7 @@ func TestNewLabeledHistogram_MutationCannotBypassLeGuard(t *testing.T) {
 // TestNewLabeled_ReservedPrefixErrorsAtRegister pins the Prometheus data-model
 // guard: a label name beginning with the reserved "__" prefix (used for
 // internal names like __name__) is captured at construction of any labeled
-// metric and surfaces at registration naming both the label and the metric,
+// metric and surfaces at registration carrying both the label and the metric,
 // matching client_golang's checkLabelName rule.
 func TestNewLabeled_ReservedPrefixErrorsAtRegister(t *testing.T) {
 	reserved := []string{"__foo", "__name__", "__"}
@@ -333,8 +339,8 @@ func TestNewLabeled_ReservedPrefixErrorsAtRegister(t *testing.T) {
 			}
 			for _, tc := range cases {
 				t.Run(tc.kind, func(t *testing.T) {
-					mustRegisterError(t, NewRegistry(""), tc.make(),
-						fmt.Sprintf(`label name %q for metric %q uses the reserved "__" prefix`, name, tc.metric))
+					mustRegisterDeclarationError(t, NewRegistry(""), tc.make(),
+						`label name uses the reserved "__" prefix`, tc.metric, name)
 				})
 			}
 		})
@@ -422,71 +428,41 @@ func TestSanitizeLabelValues_NoPanicAllTypes(t *testing.T) {
 	}
 }
 
-// TestSanitizeLabelValues_LongInvalidUTF8LogTruncated pins the maxLogValueLen
-// truncation: a hostile multi-hundred-byte invalid label value sanitizes
-// without panicking, and the warning's value attribute retains a bounded
-// prefix with the shared "..." truncation marker (the textsafe convention)
-// while dropping the attacker-controlled tail. Serial: it captures slog.Default.
-func TestSanitizeLabelValues_LongInvalidUTF8LogTruncated(t *testing.T) {
-	buf := captureDebugLogs(t)
-	longInvalid := strings.Repeat("a", maxLogValueLen) + "\xff" + strings.Repeat("b", 64)
-
-	NewLabeledCounter("long_sanval_total", "test", UnitCount, []string{"m"}).Inc(longInvalid) // must not panic
-
-	logs := buf.String()
-	if !strings.Contains(logs, "label value contained invalid UTF-8") {
-		t.Fatalf("logs = %q, want sanitize warning", logs)
+// TestSanitizeLabelValues_WarningNamesPositionNotValue pins what a label value
+// forwarded from a record may put in a log: nothing. The warning carries the
+// sanitized value's label POSITION and neither the value nor the label's own
+// name, which is a declaration operand, so a credential the caller placed
+// before the invalid byte, however short, never reaches a log sink, and a
+// long hostile value cannot size the record. Serial: it captures slog.Default.
+func TestSanitizeLabelValues_WarningNamesPositionNotValue(t *testing.T) {
+	const credential = "test-token-0123456789abcdef" // gitleaks:allow
+	cases := []struct {
+		name  string
+		value string
+	}{
+		{"short credential before the invalid byte", credential + "\xff"},
+		{"long hostile value", "\u0085\u202e\u2028" + credential + "\xff" + strings.Repeat("b", 300)},
 	}
-	if !strings.Contains(logs, "a...") {
-		t.Errorf("logs = %q, want the \"...\" marker at the cut joint", logs)
-	}
-	if !strings.Contains(logs, strings.Repeat("a", 32)) {
-		t.Errorf("logs = %q, want retained prefix", logs)
-	}
-	if strings.Contains(logs, strings.Repeat("b", 16)) {
-		t.Errorf("logs = %q, want attacker-controlled tail truncated", logs)
-	}
-
-	// Multi-byte rune straddling byte 256: after sanitization the value is
-	// 255 'a's, then U+00E9 occupying bytes 255-256, so a naive byte-256 cut
-	// would split the rune. The logged value attribute must stay valid UTF-8
-	// (truncateForLog backs the cut off to the previous rune boundary).
-	buf.Reset()
-	straddle := strings.Repeat("a", maxLogValueLen-1) + "\u00e9\xff" + strings.Repeat("b", 64)
-	NewLabeledCounter("long_sanval_straddle_total", "test", UnitCount, []string{"m"}).Inc(straddle) // must not panic
-
-	attr := loggedValueAttr(t, buf.String(), "long_sanval_straddle_total")
-	if !utf8.ValidString(attr) {
-		t.Errorf("logged value attribute %q is not valid UTF-8; truncation split a rune", attr)
-	}
-	// The straddling rune is DROPPED, not carried: the cut moves back to the
-	// boundary below the cap, so the marker follows the last whole 'a' and the
-	// U+00E9 spanning the cap never reaches the log.
-	want := strings.Repeat("a", maxLogValueLen-1) + "..."
-	if attr != want {
-		t.Errorf("logged value attribute = %q, want %q (cut backs off to the rune boundary below the cap)", attr, want)
-	}
-}
-
-// TestSanitizeLabelValues_ValueExactlyAtLogCapLoggedWhole pins the log-cap
-// boundary itself: a sanitized value of exactly maxLogValueLen bytes is within
-// the cap, so the warning carries it whole with no truncation marker. The input
-// is maxLogValueLen-3 ASCII bytes plus one invalid byte, which sanitizes to
-// maxLogValueLen-3 bytes plus the 3-byte U+FFFD — exactly the cap. Serial: it
-// captures slog.Default.
-func TestSanitizeLabelValues_ValueExactlyAtLogCapLoggedWhole(t *testing.T) {
-	buf := captureDebugLogs(t)
-	atCap := strings.Repeat("a", maxLogValueLen-3) + "\xff"
-
-	NewLabeledCounter("logcap_exact_total", "test", UnitCount, []string{"m"}).Inc(atCap) // must not panic
-
-	attr := loggedValueAttr(t, buf.String(), "logcap_exact_total")
-	want := strings.Repeat("a", maxLogValueLen-3) + "\uFFFD"
-	if attr != want {
-		t.Errorf("logged value attribute = %q, want the whole %d-byte value %q", attr, len(want), want)
-	}
-	if strings.Contains(attr, "...") {
-		t.Errorf("logged value attribute = %q, want no truncation marker for a value exactly at the cap", attr)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			buf := captureDebugLogs(t)
+			NewLabeledCounter("cred_sanval_total", "test", UnitCount, []string{"region", "token"}).Inc("eu", tc.value)
+			line := loggedLine(t, buf.String(), "label value contained invalid UTF-8")
+			if got := loggedAttr(t, line, "label_index"); got != "1" {
+				t.Errorf("label_index attribute = %q, want the sanitized value's position %q", got, "1")
+			}
+			if strings.Contains(line, "label=") || strings.Contains(line, "token") {
+				t.Errorf("warning %q names the label, which the declaration supplied", line)
+			}
+			for i := 0; i+6 <= len(credential); i++ {
+				if part := credential[i : i+6]; strings.Contains(line, part) {
+					t.Fatalf("warning %q holds %q, part of the label value's credential", line, part)
+				}
+			}
+			if strings.Contains(line, "value=") || strings.Contains(line, "bbbb") {
+				t.Errorf("warning %q carries the label value, want its position alone", line)
+			}
+		})
 	}
 }
 
@@ -516,8 +492,8 @@ func TestSanitizeHelp_InvalidUTF8NoPanic(t *testing.T) {
 			if !strings.Contains(logs, "help text contained invalid UTF-8") {
 				t.Fatalf("logs = %q, want help sanitize warning", logs)
 			}
-			if !strings.Contains(logs, "metric="+tc.metric) {
-				t.Errorf("logs = %q, want warning naming metric %s", logs, tc.metric)
+			if strings.Contains(logs, "metric=") || strings.Contains(logs, tc.metric) {
+				t.Errorf("logs = %q, want no metric name in the warning", logs)
 			}
 		})
 	}
@@ -566,26 +542,103 @@ func TestValidateLabelValues_ValidSucceeds(t *testing.T) {
 	}
 }
 
-// TestSanitizeHelp_LongInvalidUTF8LogTruncated pins the maxLogValueLen
-// truncation on the help-text warning path: constructing a metric with
-// hostile multi-hundred-byte invalid help sanitizes without panicking, and
-// the warning's help attribute retains a bounded prefix with the shared
-// "..." truncation marker while dropping the tail -- the same bound the
-// label-value warning already enforces. Serial: it captures slog.Default.
-func TestSanitizeHelp_LongInvalidUTF8LogTruncated(t *testing.T) {
+// TestSanitizeHelp_WarningOmitsHelp pins the help-text warning's content: it
+// reports the repair and names neither the help nor the metric, so a short
+// secret pasted into either stays out of the log. Serial: it captures
+// slog.Default.
+func TestSanitizeHelp_WarningOmitsHelp(t *testing.T) {
 	buf := captureDebugLogs(t)
-	longInvalid := strings.Repeat("a", maxLogValueLen) + "\xff" + strings.Repeat("b", 64)
+	const secret = "help-s3cr3t"                              // gitleaks:allow
+	NewCounter("help_secret_total", secret+"\xff", UnitCount) // must not panic
 
-	NewCounter("long_sanhelp_total", longInvalid, UnitCount) // must not panic
+	line := loggedLine(t, buf.String(), "help text contained invalid UTF-8")
+	if strings.Contains(line, "s3cr3t") || strings.Contains(line, "help=") {
+		t.Errorf("warning %q carries the help text", line)
+	}
+	if strings.Contains(line, "metric=") || strings.Contains(line, "help_secret_total") {
+		t.Errorf("warning %q names the metric", line)
+	}
+}
 
-	logs := buf.String()
-	if !strings.Contains(logs, "help text contained invalid UTF-8") {
-		t.Fatalf("logs = %q, want help sanitize warning", logs)
+// TestWarnings_NameNoDeclaredName pins what the two warnings a declaration
+// reaches before validation carry: a metric name is caller text, valid or
+// not, so neither names it and neither renders the refusal's operands. The
+// fixture's name is 300 bytes of invalid, bidi-reordering text, which is what
+// reached a record in full before. Serial: it captures slog.Default.
+func TestWarnings_NameNoDeclaredName(t *testing.T) {
+	buf := captureDebugLogs(t)
+	name := strings.Repeat("n", 100) + "\xff\u202e" + strings.Repeat("m", 40) + strings.Repeat("z", 300-144)
+	if len(name) != 300 {
+		t.Fatalf("fixture name is %d bytes, want 300", len(name))
 	}
-	if !strings.Contains(logs, "a...") {
-		t.Errorf("logs = %q, want the \"...\" marker at the help attribute's cut joint", logs)
+	NewCounter(name, "bad\xffhelp", UnitCount).Inc()
+
+	for _, msg := range []string{"help text contained invalid UTF-8", "record dropped, metric carries a construction error"} {
+		t.Run(msg, func(t *testing.T) {
+			line := loggedLine(t, buf.String(), msg)
+			if strings.Contains(line, "metric=") || strings.Contains(line, "nnn") || strings.Contains(line, "zzz") {
+				t.Errorf("warning %q carries the declared name", line)
+			}
+			if !utf8.ValidString(line) || strings.Contains(line, "\u202e") {
+				t.Errorf("warning %q carries the name's invalid bytes", line)
+			}
+		})
 	}
-	if strings.Contains(logs, strings.Repeat("b", 16)) {
-		t.Errorf("logs = %q, want hostile help tail truncated", logs)
-	}
+	t.Run("the inert-record warning reports the refusal's problem", func(t *testing.T) {
+		line := loggedLine(t, buf.String(), "record dropped, metric carries a construction error")
+		if got := loggedAttr(t, line, "problem"); got != "invalid metric name" {
+			t.Errorf("problem attribute = %q, want %q", got, "invalid metric name")
+		}
+	})
+}
+
+// TestDeclarationErrorRenderingCarriesNoOperand pins where the refused metric
+// name and the refused value live. Both are caller text, so they reach a
+// caller through the accessors alone and no default rendering of the error
+// prints them. The goSyntax and valueCopy subtests are what a plain unexported
+// string fails: fmt reads an unexported field by reflection, so the operand is
+// boxed behind a pointer that fmt can only print as an address.
+func TestDeclarationErrorRenderingCarriesNoOperand(t *testing.T) {
+	const secret = "api-key-s3cr3t" // gitleaks:allow
+	err := declarationError(secret, secret, "invalid metric name", nil)
+
+	t.Run("accessors", func(t *testing.T) {
+		if err.Metric() != secret || err.Value() != secret {
+			t.Errorf("Metric(), Value() = %q, %q, want %q twice", err.Metric(), err.Value(), secret)
+		}
+	})
+	t.Run("message", func(t *testing.T) {
+		if msg := err.Error(); msg != "measure: invalid metric name" || strings.Contains(msg, "s3cr3t") {
+			t.Errorf("Error() = %q, want exactly %q", msg, "measure: invalid metric name")
+		}
+	})
+	t.Run("marshalJSON", func(t *testing.T) {
+		b, marshalErr := json.Marshal(err)
+		if marshalErr != nil {
+			t.Fatalf("json.Marshal: %v", marshalErr)
+		}
+		if strings.Contains(string(b), "s3cr3t") {
+			t.Errorf("json.Marshal = %s, want no part of the operand", b)
+		}
+	})
+	t.Run("nestedSlogRecord", func(t *testing.T) {
+		var buf bytes.Buffer
+		slog.New(slog.NewJSONHandler(&buf, nil)).Error("refused", "errs", []error{err})
+		if strings.Contains(buf.String(), "s3cr3t") {
+			t.Errorf("JSONHandler nested record = %s, want no part of the operand", buf.String())
+		}
+	})
+	t.Run("goSyntax", func(t *testing.T) {
+		if rendered := fmt.Sprintf("%#v", err); strings.Contains(rendered, "s3cr3t") {
+			t.Errorf("%%#v = %s, want no part of the operand", rendered)
+		}
+	})
+	t.Run("valueCopy", func(t *testing.T) {
+		copied := *err
+		for _, rendered := range []string{fmt.Sprintf("%v", copied), fmt.Sprintf("%+v", copied)} {
+			if strings.Contains(rendered, "s3cr3t") {
+				t.Errorf("a value copy rendered %s, want no part of the operand", rendered)
+			}
+		}
+	})
 }

@@ -2,6 +2,7 @@ package measure
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync"
 	"testing"
@@ -221,18 +222,25 @@ func TestCollectorEmitsStateSetsAndInfo(t *testing.T) {
 		emit func(e *Emitter)
 		want string
 	}{
-		{"unknownState", func(e *Emitter) { e.EmitState(health, "degraded", "db") }, `"health": 1 sample(s) dropped for values that do not fit`},
-		{"repeatedSet", func(e *Emitter) { e.EmitState(health, "ok", "db"); e.EmitState(health, "down", "db") }, `"health": 1 sample(s) dropped for a label set already emitted`},
-		{"emitOnAStateSet", func(e *Emitter) { e.Emit(health, 1, "db", "ok") }, `"health": 1 sample(s) dropped for values that do not fit`},
-		{"emitStateOnInfo", func(e *Emitter) { e.EmitState(store, "ok") }, `"store_info": 1 sample(s) dropped for values that do not fit`},
-		{"infoNotOne", func(e *Emitter) { e.Emit(store, 0, "bolt") }, `"store_info": 1 sample(s) dropped for values that do not fit`},
-		{"stateArity", func(e *Emitter) { e.EmitState(health, "ok") }, `"health": 1 sample(s) dropped for the wrong number of label values`},
+		{"unknownState", func(e *Emitter) { e.EmitState(health, "degraded", "db") }, "collector family 0: 1 sample(s) dropped for values that do not fit"},
+		{"repeatedSet", func(e *Emitter) { e.EmitState(health, "ok", "db"); e.EmitState(health, "down", "db") }, "collector family 0: 1 sample(s) dropped for a label set already emitted"},
+		{"emitOnAStateSet", func(e *Emitter) { e.Emit(health, 1, "db", "ok") }, "collector family 0: 1 sample(s) dropped for values that do not fit"},
+		{"emitStateOnInfo", func(e *Emitter) { e.EmitState(store, "ok") }, "collector family 1: 1 sample(s) dropped for values that do not fit"},
+		{"infoNotOne", func(e *Emitter) { e.Emit(store, 0, "bolt") }, "collector family 1: 1 sample(s) dropped for values that do not fit"},
+		{"stateArity", func(e *Emitter) { e.EmitState(health, "ok") }, "collector family 0: 1 sample(s) dropped for the wrong number of label values"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			emit = tc.emit
 			_, err := r.Gather(t.Context())
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("Gather error = %v, want it to contain %q", err, tc.want)
+			}
+			// The position identifies the family; the registered name is the
+			// caller's series and stays out of the error.
+			for _, name := range []string{"health", "store_info"} {
+				if err != nil && strings.Contains(err.Error(), name) {
+					t.Errorf("Gather error = %v, renders the family name %q", err, name)
+				}
 			}
 		})
 	}
@@ -242,4 +250,42 @@ func TestCollectorEmitsStateSetsAndInfo(t *testing.T) {
 			t.Errorf("an unknown state put samples on the page:\n%s", page)
 		}
 	})
+}
+
+// TestStateSetRefusedStateStaysOutOfTheMessage pins the state-set refusal's
+// typed surface: a state declared twice, or one that is not valid UTF-8,
+// reaches neither Register's error text nor MustRegister's panic, plain or
+// quoted, while errors.As plus Value() hands the state back.
+func TestStateSetRefusedStateStaysOutOfTheMessage(t *testing.T) {
+	const state = "api-key-s3cr3t" // gitleaks:allow
+	for _, tc := range []struct {
+		name, problem, value string
+		states               []string
+	}{
+		{"twice", "state set declares a state twice", state, []string{state, "ok", state}},
+		{"invalidUTF8", "state set declares a state that is not valid UTF-8", state + "\xff", []string{state + "\xff"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			newSet := func() *StateSet { return NewStateSet("mode", "h", []string{"mode"}, tc.states) }
+			err := NewRegistry("").Register(newSet())
+			var recovered any
+			func() {
+				defer func() { recovered = recover() }()
+				NewRegistry("").MustRegister(newSet())
+			}()
+			panicErr, isErr := recovered.(error)
+			if !isErr {
+				t.Fatalf("MustRegister panicked with %v, want an error", recovered)
+			}
+			for door, got := range map[string]error{"Register": err, "MustRegister": panicErr} {
+				if msg := got.Error(); msg != "measure: "+tc.problem || strings.Contains(msg, "s3cr3t") {
+					t.Errorf("%s error = %q, want exactly %q with no part of the state", door, msg, "measure: "+tc.problem)
+				}
+				de, ok := errors.AsType[*DeclarationError](got)
+				if !ok || de.Value() != tc.value || de.Metric() != "mode" {
+					t.Errorf("%s DeclarationError = %+v (found %v), want Value %q and Metric mode", door, de, ok, tc.value)
+				}
+			}
+		})
+	}
 }

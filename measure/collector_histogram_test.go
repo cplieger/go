@@ -58,7 +58,7 @@ func TestHistogramDescConstructionErrorsSurfaceAtRegister(t *testing.T) {
 		"le label":            {NewHistogramDesc("h", "h", UnitNone, []string{"le"}, nil), `"le"`},
 		"unsorted bounds":     {NewHistogramDesc("h", "h", UnitNone, nil, []float64{2, 1}), "strictly increasing"},
 		"infinite bound":      {NewHistogramDesc("h", "h", UnitNone, nil, []float64{1, math.Inf(1)}), "finite"},
-		"invalid metric name": {NewHistogramDesc("1h", "h", UnitNone, nil, nil), "1h"},
+		"invalid metric name": {NewHistogramDesc("1h", "h", UnitNone, nil, nil), "invalid metric name"},
 		"reserved label":      {NewHistogramDesc("h", "h", UnitNone, []string{"__x"}, nil), "reserved"},
 	} {
 		t.Run(name, func(t *testing.T) {

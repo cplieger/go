@@ -2,7 +2,6 @@ package measure
 
 import (
 	"cmp"
-	"fmt"
 	"log/slog"
 	"slices"
 	"sync/atomic"
@@ -37,9 +36,9 @@ type StateSet struct {
 // is not valid UTF-8 is a construction error, as is any error
 // [NewLabeledGauge] captures.
 func NewStateSet(name, help string, labels, states []string, opts ...Option) *StateSet {
-	help = sanitizeHelp(name, help)
+	help = sanitizeHelp(help)
 	o := applyOptions(opts)
-	owned, err := checkNameAndLabels("StateSet", name, labels)
+	owned, err := checkNameAndLabels(name, labels)
 	s := &StateSet{
 		help:   help,
 		labels: owned,
@@ -71,20 +70,20 @@ func NewStateSet(name, help string, labels, states []string, opts ...Option) *St
 func checkStates(name string, labels, states []string) error {
 	switch {
 	case len(labels) == 0:
-		return fmt.Errorf("measure: state set %q has no state label", name)
+		return declarationError(name, "", "state set has no state label", nil)
 	case len(states) == 0:
-		return fmt.Errorf("measure: state set %q declares no states", name)
+		return declarationError(name, "", "state set declares no states", nil)
 	}
 	for i, st := range states {
 		if st == "" {
 			// Prometheus stores an empty label value as no label, so this state's series would carry no state label.
-			return fmt.Errorf("measure: state set %q declares an empty state", name)
+			return declarationError(name, "", "state set declares an empty state", nil)
 		}
 		if !utf8.ValidString(st) {
-			return fmt.Errorf("measure: state set %q declares state %q, which is not valid UTF-8", name, st)
+			return declarationError(name, st, "state set declares a state that is not valid UTF-8", nil)
 		}
 		if slices.Contains(states[:i], st) {
-			return fmt.Errorf("measure: state set %q declares state %q twice", name, st)
+			return declarationError(name, st, "state set declares a state twice", nil)
 		}
 	}
 	return nil
@@ -116,7 +115,7 @@ func (s *StateSet) declared() *declMeta {
 // records nothing (one warning on the first drop).
 func (s *StateSet) Set(state string, labelVals ...string) {
 	if s.err != nil {
-		warnInertOnce(s.err, &s.warned, &s.name)
+		warnInertOnce(s.err, &s.warned)
 		return
 	}
 	idx := int64(slices.Index(s.states, state))
@@ -200,9 +199,9 @@ type Info struct {
 // [UnitNone]. It captures the errors [NewLabeledGauge] captures, and
 // [WithSeed] is a construction error, since an info series has no 0.
 func NewInfo(name, help string, labels []string, opts ...Option) *Info {
-	help = sanitizeHelp(name, help)
+	help = sanitizeHelp(help)
 	o := applyOptions(opts)
-	owned, err := checkNameAndLabels("Info", name, labels)
+	owned, err := checkNameAndLabels(name, labels)
 	i := &Info{help: help, labels: owned}
 	i.name = name
 	i.meta.fill(name, help, KindInfo, UnitNone, owned, &o)
@@ -228,18 +227,17 @@ func (i *Info) declared() *declMeta {
 // nothing (one warning on the first drop).
 func (i *Info) Set(labelVals ...string) {
 	if i.err != nil {
-		warnInertOnce(i.err, &i.warned, &i.name)
+		warnInertOnce(i.err, &i.warned)
 		return
 	}
 	key := labelKeyFor(i.labels, labelVals)
-	rep, sanitized := sanitizeLabelKey(&key)
+	at, sanitized := sanitizeLabelKey(&key)
 	i.mu.Lock()
 	changed := i.cur == nil || *i.cur != key
 	i.cur = &key
-	name := i.name
 	i.mu.Unlock()
 	if changed && sanitized {
-		slog.Warn("measure: label value contained invalid UTF-8; sanitized with U+FFFD", "metric", name, "value", rep)
+		slog.Warn("measure: label value contained invalid UTF-8; sanitized with U+FFFD", "label_index", at)
 	}
 }
 

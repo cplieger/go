@@ -109,7 +109,7 @@ func checkSeals(t *testing.T, s *Sealer, want KeyIDs) {
 
 // TestKeyFileWrites checks what each write leaves at the path, read with
 // this test's own reading of docs/format.md's grammar: Create one current
-// line; Rotate a new current key, then the old one as previous; Retire the
+// line; rotate a new current key, then the old one as previous; retire the
 // current key alone. Each file is at 0600 by the open descriptor's fstat
 // (filesafe's WithMode: the published file holds the mode), each id is the
 // RFC 5869 §2.3 transcription's, and the Sealer's KeyIDs name them.
@@ -149,21 +149,21 @@ func TestKeyFileWrites(t *testing.T) {
 		t.Fatalf("Create: %v", err)
 	}
 	created := written(t, "current")
-	if err := f.Rotate(t.Context()); err != nil {
-		t.Fatalf("Rotate: %v", err)
+	if err := f.rotate(t.Context()); err != nil {
+		t.Fatalf("rotate: %v", err)
 	}
 	rotated := written(t, "current", "previous")
 	if rotated[1].key != created[0].key {
-		t.Error("Rotate did not keep the old current key as previous")
+		t.Error("rotate did not keep the old current key as previous")
 	}
 	if rotated[0].key == created[0].key {
-		t.Error("Rotate kept the old key current")
+		t.Error("rotate kept the old key current")
 	}
-	if err := f.Retire(t.Context()); err != nil {
-		t.Fatalf("Retire: %v", err)
+	if err := f.retire(t.Context()); err != nil {
+		t.Fatalf("retire: %v", err)
 	}
 	if retired := written(t, "current"); retired[0].key != rotated[0].key {
-		t.Error("Retire did not keep the current key")
+		t.Error("retire did not keep the current key")
 	}
 }
 
@@ -349,16 +349,16 @@ func TestCreateConcurrent(t *testing.T) {
 	})
 }
 
-// TestRotateRetire checks the rotation rules of the Rotate and Retire godoc,
+// TestRotateRetire checks the rotation rules of the rotate and retire godoc,
 // which Tink's keyset.Manager shares (the primary key is never removed): a
-// second Rotate before Retire is ErrRotationPending and writes nothing;
-// Retire with no previous key answers nil and leaves the file as it was,
-// the same file included; both answer ErrNoKey on a keyless KeyFile.
+// second rotate before retire is errRotationPending and writes nothing;
+// retire leaves the current key alone; both answer ErrNoKey on a keyless
+// KeyFile.
 func TestRotateRetire(t *testing.T) {
 	path := filepath.Join(privateDir(t), "sealing.key")
 	t.Run("keyless", func(t *testing.T) {
 		f := openKeyless(t, path)
-		for name, write := range map[string]func(context.Context) error{"Rotate": f.Rotate, "Retire": f.Retire} {
+		for name, write := range map[string]func(context.Context) error{"rotate": f.rotate, "retire": f.retire} {
 			if err := write(t.Context()); !errors.Is(err, ErrNoKey) {
 				t.Errorf("%s = %v, want ErrNoKey", name, err)
 			}
@@ -368,73 +368,68 @@ func TestRotateRetire(t *testing.T) {
 		}
 	})
 	f := createKeyFile(t, path)
-	if err := f.Rotate(t.Context()); err != nil {
-		t.Fatalf("Rotate: %v", err)
+	if err := f.rotate(t.Context()); err != nil {
+		t.Fatalf("rotate: %v", err)
 	}
 	ids := f.Sealer().KeyIDs()
 	before := statePath(t, path)
-	if err := f.Rotate(t.Context()); !errors.Is(err, ErrRotationPending) {
-		t.Errorf("second Rotate = %v, want ErrRotationPending", err)
+	if err := f.rotate(t.Context()); !errors.Is(err, errRotationPending) {
+		t.Errorf("second rotate = %v, want errRotationPending", err)
 	}
 	checkUnchanged(t, path, before)
 	if got := f.Sealer().KeyIDs(); got != ids {
-		t.Errorf("KeyIDs after the refused Rotate = %+v, want %+v", got, ids)
+		t.Errorf("KeyIDs after the refused rotate = %+v, want %+v", got, ids)
 	}
-	if err := f.Retire(t.Context()); err != nil {
-		t.Fatalf("Retire: %v", err)
+	if err := f.retire(t.Context()); err != nil {
+		t.Fatalf("retire: %v", err)
 	}
-	retired := statePath(t, path)
-	if err := f.Retire(t.Context()); err != nil {
-		t.Errorf("second Retire = %v, want nil", err)
-	}
-	checkUnchanged(t, path, retired)
 	checkSeals(t, f.Sealer(), KeyIDs{Current: ids.Current})
 }
 
 // TestRingAcrossRotation checks a key file's ring the way Tink's keysets
 // define one ("Keysets": the primary key encrypts, and decryption tries
-// every key): after Rotate a value of the old key opens with current false
-// and, sealed again, with current true; after Retire the old key's values
+// every key): after rotate a value of the old key opens with current false
+// and, sealed again, with current true; after retire the old key's values
 // are ErrInvalid and the re-sealed one still opens.
 func TestRingAcrossRotation(t *testing.T) {
 	const purpose Purpose = "example/rotation"
-	f := createKeyFile(t, filepath.Join(privateDir(t), "sealing.key"))
+	f := createKeyFile(t, filepath.Join(privateDir(t), "sealing.key"), WithLongestTTL(time.Hour))
 	s := f.Sealer()
 	vals := map[string]string{}
 	for _, k := range kinds {
 		vals[k.name] = mustSeal(t, k, s, purpose, []byte(k.name))
 	}
-	if err := f.Rotate(t.Context()); err != nil {
-		t.Fatalf("Rotate: %v", err)
+	if err := f.rotate(t.Context()); err != nil {
+		t.Fatalf("rotate: %v", err)
 	}
 	resealed := map[string]string{}
 	for _, k := range kinds {
 		p, cur, err := k.open(s)(purpose, vals[k.name])
 		if err != nil || cur || string(p) != k.name {
-			t.Errorf("%s: the old key's value after Rotate = %q, %v, %v; want %s, false, nil", k.name, p, cur, err, k.name)
+			t.Errorf("%s: the old key's value after rotate = %q, %v, %v; want %s, false, nil", k.name, p, cur, err, k.name)
 		}
 		resealed[k.name] = mustSeal(t, k, s, purpose, p)
 		if _, cur, err := k.open(s)(purpose, resealed[k.name]); err != nil || !cur {
 			t.Errorf("%s: the value sealed again = %v, %v; want current", k.name, cur, err)
 		}
 	}
-	if err := f.Retire(t.Context()); err != nil {
-		t.Fatalf("Retire: %v", err)
+	if err := f.retire(t.Context()); err != nil {
+		t.Fatalf("retire: %v", err)
 	}
 	for _, k := range kinds {
 		if p, cur, err := k.open(s)(purpose, vals[k.name]); !errors.Is(err, ErrInvalid) {
-			t.Errorf("%s: the old key's value after Retire = %q, %v, %v; want ErrInvalid", k.name, p, cur, err)
+			t.Errorf("%s: the old key's value after retire = %q, %v, %v; want ErrInvalid", k.name, p, cur, err)
 		}
 		if p, cur, err := k.open(s)(purpose, resealed[k.name]); err != nil || !cur || string(p) != k.name {
-			t.Errorf("%s: the value sealed again, after Retire = %q, %v, %v", k.name, p, cur, err)
+			t.Errorf("%s: the value sealed again, after retire = %q, %v, %v", k.name, p, cur, err)
 		}
 	}
 }
 
 // TestMACAcrossRotation checks VerifyMAC on a key file across a rotation
 // (the VerifyMAC godoc; RFC 2104 §2 tags compared as crypto/hmac.Equal's
-// docs say): after Rotate the old key's (id, tag) verifies with current
-// false and MAC answers the new key's id; after Retire it is ErrInvalid.
+// docs say): after rotate the old key's (id, tag) verifies with current
+// false and MAC answers the new key's id; after retire it is ErrInvalid.
 func TestMACAcrossRotation(t *testing.T) {
 	const label Label = "example/manifest"
 	msg := []byte("a manifest")
@@ -444,28 +439,28 @@ func TestMACAcrossRotation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("MAC: %v", err)
 	}
-	if err := f.Rotate(t.Context()); err != nil {
-		t.Fatalf("Rotate: %v", err)
+	if err := f.rotate(t.Context()); err != nil {
+		t.Fatalf("rotate: %v", err)
 	}
 	if cur, err := s.VerifyMAC(label, msg, id, tag); err != nil || cur {
-		t.Errorf("VerifyMAC(the old key's tag) after Rotate = %v, %v; want false, nil", cur, err)
+		t.Errorf("VerifyMAC(the old key's tag) after rotate = %v, %v; want false, nil", cur, err)
 	}
 	if newID, _, err := s.MAC(label, msg); err != nil || newID != s.KeyIDs().Current || newID == id {
-		t.Errorf("MAC after Rotate = id %s, %v; want the new current key's %s", newID, err, s.KeyIDs().Current)
+		t.Errorf("MAC after rotate = id %s, %v; want the new current key's %s", newID, err, s.KeyIDs().Current)
 	}
-	if err := f.Retire(t.Context()); err != nil {
-		t.Fatalf("Retire: %v", err)
+	if err := f.retire(t.Context()); err != nil {
+		t.Fatalf("retire: %v", err)
 	}
 	if cur, err := s.VerifyMAC(label, msg, id, tag); !errors.Is(err, ErrInvalid) || cur {
-		t.Errorf("VerifyMAC(the old key's tag) after Retire = %v, %v; want false, ErrInvalid", cur, err)
+		t.Errorf("VerifyMAC(the old key's tag) after retire = %v, %v; want false, ErrInvalid", cur, err)
 	}
 }
 
 // TestSubkeyAcrossRotation checks the Subkey godoc on a key file: the same
 // key after a restart (the KeyFile closed, the path opened again), equal
 // to the RFC 5869 §2 transcription under the file's current key, and a new
-// one after Rotate. The copy taken before keeps its key through Rotate and
-// Retire: a New Sealer over it opens what it sealed, never with current
+// one after rotate. The copy taken before keeps its key through rotate and
+// retire: a New Sealer over it opens what it sealed, never with current
 // false, and one over the new Subkey refuses it (RFC 5116 §2.2: FAIL
 // unless the key matches).
 func TestSubkeyAcrossRotation(t *testing.T) {
@@ -490,35 +485,35 @@ func TestSubkeyAcrossRotation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SealAtRest: %v", err)
 	}
-	if err := b.Rotate(t.Context()); err != nil {
-		t.Fatalf("Rotate: %v", err)
+	if err := b.rotate(t.Context()); err != nil {
+		t.Fatalf("rotate: %v", err)
 	}
 	after, err := b.Sealer().Subkey(label)
 	if err != nil || after == before {
-		t.Fatalf("Subkey after Rotate = %x, %v; want a new key", after, err)
+		t.Fatalf("Subkey after rotate = %x, %v; want a new key", after, err)
 	}
 	if want := refHKDF(readKeyLines(t, path)[0].key[:], nil, "sealed/subkey\x00"+string(label), keyLen); !bytes.Equal(after[:], want) {
-		t.Errorf("Subkey after Rotate = %x, want the new current key's %x", after, want)
+		t.Errorf("Subkey after rotate = %x, want the new current key's %x", after, want)
 	}
-	if err := b.Retire(t.Context()); err != nil {
-		t.Fatalf("Retire: %v", err)
+	if err := b.retire(t.Context()); err != nil {
+		t.Fatalf("retire: %v", err)
 	}
 	if p, cur, err := New(before).OpenAtRest("example/cursor", value); err != nil || !cur || string(p) != "c" {
-		t.Errorf("New(the old Subkey).OpenAtRest after Retire = %q, %v, %v; want c, true, nil", p, cur, err)
+		t.Errorf("New(the old Subkey).OpenAtRest after retire = %q, %v, %v; want c, true, nil", p, cur, err)
 	}
 	if _, _, err := New(after).OpenAtRest("example/cursor", value); !errors.Is(err, ErrInvalid) {
 		t.Errorf("New(the new Subkey).OpenAtRest(the old value) = %v, want ErrInvalid", err)
 	}
 }
 
-// TestKeyFileChanged checks that Rotate and Retire never write over a file
+// TestKeyFileChanged checks that rotate and retire never write over a file
 // they did not leave (the ErrKeyFileChanged godoc): with another key file
 // at the path, no file, or a lock file other than the one A's lease locked
 // (flock(2) locks an open file, so a new one takes a second lease), both
-// answer ErrKeyFileChanged, before ErrRotationPending or Retire's nil, the
+// answer ErrKeyFileChanged, before errRotationPending or retire's nil, the
 // path stays as it was, and A keeps sealing under its keys. A lease check
 // whose lookup fails (EIO) answers that error and writes nothing; a later
-// Rotate writes.
+// rotate writes.
 func TestKeyFileChanged(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -549,14 +544,14 @@ func TestKeyFileChanged(t *testing.T) {
 				path := filepath.Join(privateDir(t), "sealing.key")
 				a := createKeyFile(t, path)
 				if start.rotate {
-					if err := a.Rotate(t.Context()); err != nil {
-						t.Fatalf("Rotate before the change: %v", err)
+					if err := a.rotate(t.Context()); err != nil {
+						t.Fatalf("rotate before the change: %v", err)
 					}
 				}
 				ids := a.Sealer().KeyIDs()
 				tc.change(t, path)
 				before := statePath(t, path)
-				for name, write := range map[string]func(context.Context) error{"Rotate": a.Rotate, "Retire": a.Retire} {
+				for name, write := range map[string]func(context.Context) error{"rotate": a.rotate, "retire": a.retire} {
 					if err := write(t.Context()); !errors.Is(err, ErrKeyFileChanged) {
 						t.Errorf("%s = %v, want ErrKeyFileChanged", name, err)
 					}
@@ -577,28 +572,28 @@ func TestKeyFileChanged(t *testing.T) {
 			return l.Covers()
 		})
 		before := statePath(t, path)
-		checkErr(t, a.Rotate(t.Context()), path+lockSuffix, []error{syscall.EIO}, []error{ErrKeyFileChanged})
+		checkErr(t, a.rotate(t.Context()), path+lockSuffix, []error{syscall.EIO}, []error{ErrKeyFileChanged})
 		checkUnchanged(t, path, before)
 		failing = false
-		if err := a.Rotate(t.Context()); err != nil {
-			t.Fatalf("Rotate with the lookup healthy: %v", err)
+		if err := a.rotate(t.Context()); err != nil {
+			t.Fatalf("rotate with the lookup healthy: %v", err)
 		}
 		if got := len(readKeyLines(t, path)); got != 2 {
-			t.Errorf("the key file holds %d keys after Rotate, want 2", got)
+			t.Errorf("the key file holds %d keys after rotate, want 2", got)
 		}
 	})
 	// While another lock file is at the path, another KeyFile can lease it
-	// and serve the file a non-durable Rotate left (flock(2) locks an open
+	// and serve the file a non-durable rotate left (flock(2) locks an open
 	// file), so that file stops being this KeyFile's own: with its lock
-	// file back, Retire answers ErrKeyFileChanged over it, never
+	// file back, retire answers ErrKeyFileChanged over it, never
 	// ErrNotDurable, and writes nothing.
-	t.Run("Retire after Rotate, with the lock file replaced and put back", func(t *testing.T) {
+	t.Run("retire after rotate, with the lock file replaced and put back", func(t *testing.T) {
 		path := filepath.Join(privateDir(t), "sealing.key")
 		a := createKeyFile(t, path)
 		ids := a.Sealer().KeyIDs()
 		on := notDurable(t)
-		if err := a.Rotate(t.Context()); !errors.Is(err, ErrNotDurable) {
-			t.Fatalf("Rotate = %v, want ErrNotDurable", err)
+		if err := a.rotate(t.Context()); !errors.Is(err, ErrNotDurable) {
+			t.Fatalf("rotate = %v, want ErrNotDurable", err)
 		}
 		*on = false
 		lock := path + lockSuffix
@@ -609,17 +604,17 @@ func TestKeyFileChanged(t *testing.T) {
 			t.Fatal(err)
 		}
 		before := statePath(t, path)
-		checkErr(t, a.Retire(t.Context()), lock, []error{ErrKeyFileChanged}, []error{ErrNotDurable})
+		checkErr(t, a.retire(t.Context()), lock, []error{ErrKeyFileChanged}, []error{ErrNotDurable})
 		if err := os.Rename(lock+".away", lock); err != nil {
 			t.Fatal(err)
 		}
-		checkErr(t, a.Retire(t.Context()), path, []error{ErrKeyFileChanged}, []error{ErrNotDurable})
+		checkErr(t, a.retire(t.Context()), path, []error{ErrKeyFileChanged}, []error{ErrNotDurable})
 		checkUnchanged(t, path, before)
 		checkSeals(t, a.Sealer(), ids)
 	})
 	// A key directory removed after the lease check is a missing key file
 	// (open(2): ENOENT), not a directory refusal.
-	for _, name := range []string{"Rotate", "Retire"} {
+	for _, name := range []string{"rotate", "retire"} {
 		t.Run(name+" with the directory removed after the lease check", func(t *testing.T) {
 			dir := filepath.Join(privateDir(t), "keys")
 			path := filepath.Join(dir, "sealing.key")
@@ -631,7 +626,7 @@ func TestKeyFileChanged(t *testing.T) {
 				}
 				return filesafe.CheckPrivateDir(d)
 			})
-			write := map[string]func(context.Context) error{"Rotate": a.Rotate, "Retire": a.Retire}[name]
+			write := map[string]func(context.Context) error{"rotate": a.rotate, "retire": a.retire}[name]
 			checkErr(t, write(t.Context()), path+": missing", []error{ErrKeyFileChanged}, []error{ErrUnsafeKeyFile})
 			if _, err := os.Lstat(dir); !errors.Is(err, fs.ErrNotExist) {
 				t.Errorf("Lstat(the key directory) = %v, want fs.ErrNotExist", err)
@@ -641,11 +636,11 @@ func TestKeyFileChanged(t *testing.T) {
 	}
 }
 
-// TestKeyDirWidened checks that Rotate, Retire and a Create retried over
+// TestKeyDirWidened checks that rotate, retire and a Create retried over
 // its own write refuse a key directory that stopped being private (the
 // ErrUnsafeKeyFile godoc; filesafe's CheckPrivateDir: group or other access
 // is ErrModeTooOpen, a symlink ErrSymlinkTarget, another owner ErrNotOwned)
-// with ErrUnsafeKeyFile naming it, before ErrRotationPending or Retire's
+// with ErrUnsafeKeyFile naming it, before errRotationPending or retire's
 // nil, writing nothing; once it is private again, each writes.
 func TestKeyDirWidened(t *testing.T) {
 	for _, tc := range []struct {
@@ -699,19 +694,19 @@ func TestKeyDirWidened(t *testing.T) {
 				dir := filepath.Join(privateDir(t), "keys")
 				path := filepath.Join(dir, "sealing.key")
 				a := createKeyFile(t, path)
-				heal := a.Rotate
+				heal := a.rotate
 				if start.rotate {
-					if err := a.Rotate(t.Context()); err != nil {
-						t.Fatalf("Rotate before the change: %v", err)
+					if err := a.rotate(t.Context()); err != nil {
+						t.Fatalf("rotate before the change: %v", err)
 					}
-					heal = a.Retire
+					heal = a.retire
 				}
 				ids := a.Sealer().KeyIDs()
 				before := statePath(t, path)
 				restore := tc.widen(t, dir)
-				for name, write := range map[string]func(context.Context) error{"Rotate": a.Rotate, "Retire": a.Retire} {
+				for name, write := range map[string]func(context.Context) error{"rotate": a.rotate, "retire": a.retire} {
 					t.Run(name, func(t *testing.T) {
-						checkErr(t, write(t.Context()), dir, []error{ErrUnsafeKeyFile, tc.is}, []error{ErrRotationPending, ErrKeyFileChanged})
+						checkErr(t, write(t.Context()), dir, []error{ErrUnsafeKeyFile, tc.is}, []error{errRotationPending, ErrKeyFileChanged})
 					})
 				}
 				checkUnchanged(t, path, before)
@@ -783,7 +778,7 @@ func TestKeyDirWidened(t *testing.T) {
 	})
 	// A directory widened between the path's check and CheckPrivateDirInRoot
 	// of the pinned one is still refused before any write.
-	for _, name := range []string{"Rotate", "Retire"} {
+	for _, name := range []string{"rotate", "retire"} {
 		t.Run(name+" with the directory widened after its path check", func(t *testing.T) {
 			dir := filepath.Join(privateDir(t), "keys")
 			path := filepath.Join(dir, "sealing.key")
@@ -800,22 +795,22 @@ func TestKeyDirWidened(t *testing.T) {
 				return err
 			})
 			before := statePath(t, path)
-			write := map[string]func(context.Context) error{"Rotate": a.Rotate, "Retire": a.Retire}[name]
-			checkErr(t, write(t.Context()), dir, []error{ErrUnsafeKeyFile, filesafe.ErrModeTooOpen}, []error{ErrRotationPending, ErrKeyFileChanged})
+			write := map[string]func(context.Context) error{"rotate": a.rotate, "retire": a.retire}[name]
+			checkErr(t, write(t.Context()), dir, []error{ErrUnsafeKeyFile, filesafe.ErrModeTooOpen}, []error{errRotationPending, ErrKeyFileChanged})
 			checkUnchanged(t, path, before)
 			checkSeals(t, a.Sealer(), ids)
 			widen = false
 			if err := os.Chmod(dir, 0o700); err != nil {
 				t.Fatal(err)
 			}
-			if err := a.Rotate(t.Context()); err != nil {
-				t.Errorf("Rotate with the directory private again = %v, want nil", err)
+			if err := a.rotate(t.Context()); err != nil {
+				t.Errorf("rotate with the directory private again = %v, want nil", err)
 			}
 		})
 	}
 }
 
-// TestKeyDirSwitched checks that Rotate, Retire and a Create retried over
+// TestKeyDirSwitched checks that rotate, retire and a Create retried over
 // its own write publish only into the key directory the KeyFile opened,
 // though each call resolves the path again (path_resolution(7)): an
 // ancestor symlink pointed elsewhere after the read, or the key directory
@@ -828,10 +823,10 @@ func TestKeyDirSwitched(t *testing.T) {
 		write func(*KeyFile, context.Context) error
 		ready func(t *testing.T, f *KeyFile)
 	}{
-		{"Rotate", (*KeyFile).Rotate, func(*testing.T, *KeyFile) {}},
-		{"Retire", (*KeyFile).Retire, func(t *testing.T, f *KeyFile) {
-			if err := f.Rotate(t.Context()); err != nil {
-				t.Fatalf("Rotate: %v", err)
+		{"rotate", (*KeyFile).rotate, func(*testing.T, *KeyFile) {}},
+		{"retire", (*KeyFile).retire, func(t *testing.T, f *KeyFile) {
+			if err := f.rotate(t.Context()); err != nil {
+				t.Fatalf("rotate: %v", err)
 			}
 		}},
 	} {
@@ -1127,7 +1122,7 @@ func TestKeyDirWidenedInLeaseWait(t *testing.T) {
 // own while the key path names no directory (path_resolution(7): ENOENT, or
 // ENOTDIR for a file in an ancestor's place), another one, empty or holding
 // a lock file (rename(2) and flock(2): the lock moves with the directory),
-// or a file: Create, Rotate and Retire answer ErrKeyFileChanged, matching
+// or a file: Create, rotate and retire answer ErrKeyFileChanged, matching
 // the lookup's error, or ErrUnsafeKeyFile for a file or a directory that is
 // not private, make or write nothing at the path, and the retry installs
 // that write once the directory is back.
@@ -1293,7 +1288,7 @@ func TestKeyDirMoved(t *testing.T) {
 		{"a regular file in its parent's place", fileAt, fileAtBack, namesPath, filepath.Dir, notDir},
 	}
 	for _, away := range aways {
-		t.Run("Retire and Rotate after Rotate, with the path naming "+away.name, func(t *testing.T) {
+		t.Run("retire and rotate after rotate, with the path naming "+away.name, func(t *testing.T) {
 			dir := keyDir(t)
 			path := filepath.Join(dir, "sealing.key")
 			top := away.top(dir)
@@ -1301,8 +1296,8 @@ func TestKeyDirMoved(t *testing.T) {
 			f := createKeyFile(t, path)
 			ids := f.Sealer().KeyIDs()
 			on := notDurable(t)
-			if err := f.Rotate(t.Context()); !errors.Is(err, ErrNotDurable) {
-				t.Fatalf("Rotate = %v, want ErrNotDurable", err)
+			if err := f.rotate(t.Context()); !errors.Is(err, ErrNotDurable) {
+				t.Fatalf("rotate = %v, want ErrNotDurable", err)
 			}
 			*on = false
 			away.move(t, top)
@@ -1311,7 +1306,7 @@ func TestKeyDirMoved(t *testing.T) {
 			for _, w := range []struct {
 				name  string
 				write func(context.Context) error
-			}{{"Retire", f.Retire}, {"Rotate", f.Rotate}} {
+			}{{"retire", f.retire}, {"rotate", f.rotate}} {
 				t.Run(w.name, func(t *testing.T) {
 					checkErr(t, w.write(t.Context()), away.named(dir, path), is, isNot)
 				})
@@ -1326,22 +1321,22 @@ func TestKeyDirMoved(t *testing.T) {
 	}
 	// A read of the moved file that refuses its mode cannot show it gone,
 	// so the KeyFile keeps its write through it.
-	t.Run("Retire after Rotate, with the path naming no directory and its file's mode widened", func(t *testing.T) {
+	t.Run("retire after rotate, with the path naming no directory and its file's mode widened", func(t *testing.T) {
 		dir := filepath.Join(privateDir(t), "keys")
 		path := filepath.Join(dir, "sealing.key")
 		moved := filepath.Join(dir+".away", "sealing.key")
 		f := createKeyFile(t, path)
 		ids := f.Sealer().KeyIDs()
 		on := notDurable(t)
-		if err := f.Rotate(t.Context()); !errors.Is(err, ErrNotDurable) {
-			t.Fatalf("Rotate = %v, want ErrNotDurable", err)
+		if err := f.rotate(t.Context()); !errors.Is(err, ErrNotDurable) {
+			t.Fatalf("rotate = %v, want ErrNotDurable", err)
 		}
 		*on = false
 		moveAway(t, dir)
 		if err := os.Chmod(moved, 0o640); err != nil {
 			t.Fatal(err)
 		}
-		checkErr(t, f.Retire(t.Context()), path, []error{ErrKeyFileChanged}, []error{ErrNotDurable})
+		checkErr(t, f.retire(t.Context()), path, []error{ErrKeyFileChanged}, []error{ErrNotDurable})
 		checkLeaseHeld(t, moved)
 		if err := os.Chmod(moved, 0o600); err != nil {
 			t.Fatal(err)
@@ -1429,8 +1424,8 @@ func TestKeyDirMoved(t *testing.T) {
 	}
 	// A copy of the installed file put back is another file than either
 	// one the KeyFile knows (stat(2) st_ino), so once the directory is
-	// back Retire answers ErrKeyFileChanged over it and writes nothing.
-	t.Run("Retire after Rotate, with a copy of the installed file put back and the path naming no directory", func(t *testing.T) {
+	// back retire answers ErrKeyFileChanged over it and writes nothing.
+	t.Run("retire after rotate, with a copy of the installed file put back and the path naming no directory", func(t *testing.T) {
 		dir := filepath.Join(privateDir(t), "keys")
 		path := filepath.Join(dir, "sealing.key")
 		f := createKeyFile(t, path)
@@ -1438,21 +1433,21 @@ func TestKeyDirMoved(t *testing.T) {
 		installed := statePath(t, path).data
 		holdOpen(t, path)
 		on := notDurable(t)
-		if err := f.Rotate(t.Context()); !errors.Is(err, ErrNotDurable) {
-			t.Fatalf("Rotate = %v, want ErrNotDurable", err)
+		if err := f.rotate(t.Context()); !errors.Is(err, ErrNotDurable) {
+			t.Fatalf("rotate = %v, want ErrNotDurable", err)
 		}
 		*on = false
 		if _, err := filesafe.WriteFile(t.Context(), path, []byte(installed), filesafe.WithMode(0o600)); err != nil {
 			t.Fatalf("put the installed file back: %v", err)
 		}
 		moveAway(t, dir)
-		checkErr(t, f.Retire(t.Context()), path, []error{ErrKeyFileChanged}, []error{ErrNotDurable})
+		checkErr(t, f.retire(t.Context()), path, []error{ErrKeyFileChanged}, []error{ErrNotDurable})
 		moveBack(t, dir)
 		before := statePath(t, path)
 		w := logWrites(t)
-		checkErr(t, f.Retire(t.Context()), path, []error{ErrKeyFileChanged}, []error{ErrNotDurable})
+		checkErr(t, f.retire(t.Context()), path, []error{ErrKeyFileChanged}, []error{ErrNotDurable})
 		if n := len(w.writes("sealing.key")); n != 0 {
-			t.Errorf("Retire wrote the key file %d times, want none", n)
+			t.Errorf("retire wrote the key file %d times, want none", n)
 		}
 		checkUnchanged(t, path, before)
 		checkSeals(t, f.Sealer(), ids)
@@ -1464,7 +1459,7 @@ func TestKeyDirMoved(t *testing.T) {
 	// is the absence before it, so the retry creates a key, and another key
 	// file is ErrKeyFileChanged and ErrKeyExists, the lease given up. A copy
 	// of the written file put back is another file than the one written
-	// (stat(2) st_ino), so Retire answers ErrKeyFileChanged over it.
+	// (stat(2) st_ino), so retire answers ErrKeyFileChanged over it.
 	for _, gone := range []struct {
 		name   string
 		change func(t *testing.T, moved string)
@@ -1513,7 +1508,7 @@ func TestKeyDirMoved(t *testing.T) {
 			gone.retried(t, f, path, f.Create(t.Context()))
 		})
 		for _, away := range aways {
-			t.Run("Retire after Rotate, with the path naming "+away.name+" and "+gone.name, func(t *testing.T) {
+			t.Run("retire after rotate, with the path naming "+away.name+" and "+gone.name, func(t *testing.T) {
 				dir := keyDir(t)
 				path := filepath.Join(dir, "sealing.key")
 				top := away.top(dir)
@@ -1521,8 +1516,8 @@ func TestKeyDirMoved(t *testing.T) {
 				f := createKeyFile(t, path)
 				ids := f.Sealer().KeyIDs()
 				on := notDurable(t)
-				if err := f.Rotate(t.Context()); !errors.Is(err, ErrNotDurable) {
-					t.Fatalf("Rotate = %v, want ErrNotDurable", err)
+				if err := f.rotate(t.Context()); !errors.Is(err, ErrNotDurable) {
+					t.Fatalf("rotate = %v, want ErrNotDurable", err)
 				}
 				*on = false
 				written := statePath(t, path).data
@@ -1530,12 +1525,12 @@ func TestKeyDirMoved(t *testing.T) {
 				away.move(t, top)
 				gone.change(t, moved)
 				is, isNot := answers(away.is)
-				checkErr(t, f.Retire(t.Context()), away.named(dir, path), is, isNot)
+				checkErr(t, f.retire(t.Context()), away.named(dir, path), is, isNot)
 				if _, err := filesafe.WriteFile(t.Context(), moved, []byte(written), filesafe.WithMode(0o600)); err != nil {
 					t.Fatalf("put a copy of the written file back: %v", err)
 				}
 				away.back(t, top)
-				checkErr(t, f.Retire(t.Context()), path, []error{ErrKeyFileChanged}, []error{ErrNotDurable})
+				checkErr(t, f.retire(t.Context()), path, []error{ErrKeyFileChanged}, []error{ErrNotDurable})
 				checkSeals(t, f.Sealer(), ids)
 			})
 		}
@@ -1568,10 +1563,10 @@ func TestKeyFileCopy(t *testing.T) {
 	checkSeals(t, g.Sealer(), want)
 }
 
-// TestSealExpiryAcrossRotate checks docs/key-file.md's wait before Retire:
-// a value Seal makes under a key expires no later than the moment Rotate
+// TestSealExpiryAcrossRotate checks docs/key-file.md's wait before retire:
+// a value Seal makes under a key expires no later than the moment rotate
 // replaced that key plus its ttl, also when Seal loaded the key before
-// Rotate and finished after it, since Seal reads the clock before the keys.
+// rotate and finished after it, since Seal reads the clock before the keys.
 // The clock is testing/synctest's, advanced 10 s inside Seal's load.
 func TestSealExpiryAcrossRotate(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -1579,15 +1574,15 @@ func TestSealExpiryAcrossRotate(t *testing.T) {
 			purpose Purpose = "example/expiry"
 			ttl             = time.Minute
 		)
-		f := createKeyFile(t, filepath.Join(privateDir(t), "sealing.key"))
+		f := createKeyFile(t, filepath.Join(privateDir(t), "sealing.key"), WithLongestTTL(ttl))
 		s := f.Sealer()
 		var rotated time.Time
 		old := loadSealRing
 		loadSealRing = func(s *Sealer) *ring {
 			r := old(s)
 			if rotated.IsZero() {
-				if err := f.Rotate(t.Context()); err != nil {
-					t.Errorf("Rotate: %v", err)
+				if err := f.rotate(t.Context()); err != nil {
+					t.Errorf("rotate: %v", err)
 				}
 				rotated = time.Now()
 				time.Sleep(10 * time.Second)
@@ -1600,7 +1595,7 @@ func TestSealExpiryAcrossRotate(t *testing.T) {
 			t.Fatalf("Seal: %v", err)
 		}
 		if _, cur, err := s.Open(purpose, v); err != nil || cur {
-			t.Errorf("Open after Rotate = %v, %v; want the value open under the previous key", cur, err)
+			t.Errorf("Open after rotate = %v, %v; want the value open under the previous key", cur, err)
 		}
 		time.Sleep(time.Until(rotated.Add(ttl)))
 		if _, _, err := s.Open(purpose, v); !errors.Is(err, ErrExpired) {
@@ -1638,7 +1633,7 @@ func TestNotDurable(t *testing.T) {
 		}
 		checkSeals(t, f.Sealer(), lineIDs(readKeyLines(t, path)))
 	})
-	t.Run("Rotate", func(t *testing.T) {
+	t.Run("rotate", func(t *testing.T) {
 		path := filepath.Join(privateDir(t), "sealing.key")
 		f := createKeyFile(t, path)
 		ids := f.Sealer().KeyIDs()
@@ -1646,8 +1641,8 @@ func TestNotDurable(t *testing.T) {
 		on := notDurable(t)
 		var uninstalled KeyIDs
 		for _, try := range []string{"first", "retry"} {
-			if err := f.Rotate(t.Context()); !errors.Is(err, ErrNotDurable) {
-				t.Fatalf("%s Rotate = %v, want ErrNotDurable", try, err)
+			if err := f.rotate(t.Context()); !errors.Is(err, ErrNotDurable) {
+				t.Fatalf("%s rotate = %v, want ErrNotDurable", try, err)
 			}
 			uninstalled = lineIDs(readKeyLines(t, path))
 			if uninstalled.Previous != ids.Current || uninstalled.Current == ids.Current {
@@ -1664,24 +1659,24 @@ func TestNotDurable(t *testing.T) {
 		}
 		checkUnchanged(t, path, before)
 		*on = false
-		if err := f.Rotate(t.Context()); err != nil {
-			t.Fatalf("Rotate once durable: %v", err)
+		if err := f.rotate(t.Context()); err != nil {
+			t.Fatalf("rotate once durable: %v", err)
 		}
 		if got := f.Sealer().KeyIDs(); got != uninstalled || got != lineIDs(readKeyLines(t, path)) {
 			t.Errorf("KeyIDs after the retry = %+v; want the uninstalled %+v, written again and installed", got, uninstalled)
 		}
 	})
-	t.Run("Retire", func(t *testing.T) {
+	t.Run("retire", func(t *testing.T) {
 		path := filepath.Join(privateDir(t), "sealing.key")
 		f := createKeyFile(t, path)
 		old := mustSeal(t, kinds[1], f.Sealer(), "example/durable", []byte("x"))
-		if err := f.Rotate(t.Context()); err != nil {
-			t.Fatalf("Rotate: %v", err)
+		if err := f.rotate(t.Context()); err != nil {
+			t.Fatalf("rotate: %v", err)
 		}
 		ids := f.Sealer().KeyIDs()
 		on := notDurable(t)
-		if err := f.Retire(t.Context()); !errors.Is(err, ErrNotDurable) {
-			t.Fatalf("Retire = %v, want ErrNotDurable", err)
+		if err := f.retire(t.Context()); !errors.Is(err, ErrNotDurable) {
+			t.Fatalf("retire = %v, want ErrNotDurable", err)
 		}
 		if got := lineIDs(readKeyLines(t, path)); got != (KeyIDs{Current: ids.Current}) {
 			t.Errorf("the path holds %+v, want the current key alone", got)
@@ -1693,13 +1688,13 @@ func TestNotDurable(t *testing.T) {
 			t.Errorf("the previous key's value = %v, %v; want it open, not current", cur, err)
 		}
 		*on = false
-		// Retire's write is unproven at the path, so another call answers
-		// ErrNotDurable and writes nothing: the retry is Retire's.
+		// retire's write is unproven at the path, so another call answers
+		// ErrNotDurable and writes nothing: the retry is retire's.
 		before := statePath(t, path)
-		checkErr(t, f.Rotate(t.Context()), path, []error{ErrNotDurable}, []error{ErrRotationPending})
+		checkErr(t, f.rotate(t.Context()), path, []error{ErrNotDurable}, []error{errRotationPending})
 		checkUnchanged(t, path, before)
-		if err := f.Retire(t.Context()); err != nil {
-			t.Fatalf("Retire once durable: %v", err)
+		if err := f.retire(t.Context()); err != nil {
+			t.Fatalf("retire once durable: %v", err)
 		}
 		checkSeals(t, f.Sealer(), KeyIDs{Current: ids.Current})
 	})
@@ -2012,24 +2007,24 @@ func TestNotDurable(t *testing.T) {
 		}
 		checkSeals(t, f.Sealer(), written)
 	})
-	// Retire with one key installed and a Rotate's uninstalled file at the
+	// retire with one key installed and a rotate's uninstalled file at the
 	// path, whose previous key a reopen adopts, cannot answer that no
 	// previous key is held: Tink's keyset.Manager answers an error, never
 	// success, for a change it did not make.
-	t.Run("Retire after Rotate", func(t *testing.T) {
+	t.Run("retire after rotate", func(t *testing.T) {
 		path := filepath.Join(privateDir(t), "sealing.key")
 		f := createKeyFile(t, path)
 		ids := f.Sealer().KeyIDs()
 		on := notDurable(t)
-		if err := f.Rotate(t.Context()); !errors.Is(err, ErrNotDurable) {
-			t.Fatalf("Rotate = %v, want ErrNotDurable", err)
+		if err := f.rotate(t.Context()); !errors.Is(err, ErrNotDurable) {
+			t.Fatalf("rotate = %v, want ErrNotDurable", err)
 		}
 		*on = false
 		uninstalled := lineIDs(readKeyLines(t, path))
 		before := statePath(t, path)
 		for _, try := range []string{"first", "second"} {
-			if err := f.Retire(t.Context()); !errors.Is(err, ErrNotDurable) || !strings.Contains(fmt.Sprint(err), path) {
-				t.Errorf("%s Retire = %v, want ErrNotDurable naming %s", try, err, path)
+			if err := f.retire(t.Context()); !errors.Is(err, ErrNotDurable) || !strings.Contains(fmt.Sprint(err), path) {
+				t.Errorf("%s retire = %v, want ErrNotDurable naming %s", try, err, path)
 			}
 		}
 		checkUnchanged(t, path, before)
@@ -2042,43 +2037,43 @@ func TestNotDurable(t *testing.T) {
 		}
 	})
 	// A copy of the installed file put back by a person is another file than
-	// the installed one (stat(2) st_ino), so Retire answers
+	// the installed one (stat(2) st_ino), so retire answers
 	// ErrKeyFileChanged over it and writes nothing.
-	t.Run("Retire with a copy of the installed file put back", func(t *testing.T) {
+	t.Run("retire with a copy of the installed file put back", func(t *testing.T) {
 		path := filepath.Join(privateDir(t), "sealing.key")
 		f := createKeyFile(t, path)
 		ids := f.Sealer().KeyIDs()
 		installed := statePath(t, path).data
 		holdOpen(t, path)
 		on := notDurable(t)
-		if err := f.Rotate(t.Context()); !errors.Is(err, ErrNotDurable) {
-			t.Fatalf("Rotate = %v, want ErrNotDurable", err)
+		if err := f.rotate(t.Context()); !errors.Is(err, ErrNotDurable) {
+			t.Fatalf("rotate = %v, want ErrNotDurable", err)
 		}
 		*on = false
 		if _, err := filesafe.WriteFile(t.Context(), path, []byte(installed), filesafe.WithMode(0o600)); err != nil {
 			t.Fatalf("put the installed file back: %v", err)
 		}
 		before := statePath(t, path)
-		checkErr(t, f.Retire(t.Context()), path, []error{ErrKeyFileChanged}, []error{ErrNotDurable})
+		checkErr(t, f.retire(t.Context()), path, []error{ErrKeyFileChanged}, []error{ErrNotDurable})
 		checkUnchanged(t, path, before)
 		checkSeals(t, f.Sealer(), ids)
 	})
-	t.Run("Rotate retried after Retire refused", func(t *testing.T) {
+	t.Run("rotate retried after retire refused", func(t *testing.T) {
 		path := filepath.Join(privateDir(t), "sealing.key")
 		f := createKeyFile(t, path)
 		ids := f.Sealer().KeyIDs()
 		on := notDurable(t)
-		if err := f.Rotate(t.Context()); !errors.Is(err, ErrNotDurable) {
-			t.Fatalf("Rotate = %v, want ErrNotDurable", err)
+		if err := f.rotate(t.Context()); !errors.Is(err, ErrNotDurable) {
+			t.Fatalf("rotate = %v, want ErrNotDurable", err)
 		}
 		*on = false
 		checkRotateRetry(t, f, path, ids)
 	})
-	// After a non-durable Rotate, a Retire or Rotate whose lease, directory
+	// After a non-durable rotate, a retire or rotate whose lease, directory
 	// or file check is refused or cannot tell writes nothing and answers that
-	// error, never ErrKeyFileChanged (the Rotate and Retire godocs). The lease
-	// and the write are kept, so once the check passes Retire answers
-	// ErrNotDurable and Rotate writes.
+	// error, never ErrKeyFileChanged (the rotate and retire godocs). The lease
+	// and the write are kept, so once the check passes retire answers
+	// ErrNotDurable and rotate writes.
 	for _, tc := range []struct {
 		name string
 		fail func(t *testing.T, path string) (ctx context.Context, named string, restore func())
@@ -2153,13 +2148,13 @@ func TestNotDurable(t *testing.T) {
 			return ctx, path, func() {}
 		}, []error{context.Canceled}},
 	} {
-		t.Run("Retire and Rotate after Rotate, with "+tc.name, func(t *testing.T) {
+		t.Run("retire and rotate after rotate, with "+tc.name, func(t *testing.T) {
 			path := filepath.Join(privateDir(t), "keys", "sealing.key")
 			f := createKeyFile(t, path)
 			ids := f.Sealer().KeyIDs()
 			on := notDurable(t)
-			if err := f.Rotate(t.Context()); !errors.Is(err, ErrNotDurable) {
-				t.Fatalf("Rotate = %v, want ErrNotDurable", err)
+			if err := f.rotate(t.Context()); !errors.Is(err, ErrNotDurable) {
+				t.Fatalf("rotate = %v, want ErrNotDurable", err)
 			}
 			*on = false
 			before := statePath(t, path)
@@ -2167,7 +2162,7 @@ func TestNotDurable(t *testing.T) {
 			for _, w := range []struct {
 				name  string
 				write func(context.Context) error
-			}{{"Retire", f.Retire}, {"Rotate", f.Rotate}} {
+			}{{"retire", f.retire}, {"rotate", f.rotate}} {
 				t.Run(w.name, func(t *testing.T) {
 					checkErr(t, w.write(ctx), named, tc.is, []error{ErrKeyFileChanged})
 				})
@@ -2190,22 +2185,22 @@ func TestNotDurable(t *testing.T) {
 		write func(*KeyFile, context.Context) error
 		after func(t *testing.T, f *KeyFile, path string, ids KeyIDs)
 	}{
-		{"Create", openKeyless, (*KeyFile).Create, func(t *testing.T, f *KeyFile, path string, _ KeyIDs) {
+		{"Create", func(t *testing.T, path string) *KeyFile { return openKeyless(t, path) }, (*KeyFile).Create, func(t *testing.T, f *KeyFile, path string, _ KeyIDs) {
 			if err := f.Create(t.Context()); err != nil {
 				t.Fatalf("Create over its own write = %v, want nil", err)
 			}
 			checkSeals(t, f.Sealer(), lineIDs(readKeyLines(t, path)))
 		}},
-		{"Rotate", createKeyFile, (*KeyFile).Rotate, checkRotateRetry},
-		{"Retire", func(t *testing.T, path string) *KeyFile {
+		{"rotate", func(t *testing.T, path string) *KeyFile { return createKeyFile(t, path) }, (*KeyFile).rotate, checkRotateRetry},
+		{"retire", func(t *testing.T, path string) *KeyFile {
 			f := createKeyFile(t, path)
-			if err := f.Rotate(t.Context()); err != nil {
-				t.Fatalf("Rotate: %v", err)
+			if err := f.rotate(t.Context()); err != nil {
+				t.Fatalf("rotate: %v", err)
 			}
 			return f
-		}, (*KeyFile).Retire, func(t *testing.T, f *KeyFile, _ string, ids KeyIDs) {
-			if err := f.Retire(t.Context()); err != nil {
-				t.Fatalf("Retire over its own write = %v, want nil", err)
+		}, (*KeyFile).retire, func(t *testing.T, f *KeyFile, _ string, ids KeyIDs) {
+			if err := f.retire(t.Context()); err != nil {
+				t.Fatalf("retire over its own write = %v, want nil", err)
 			}
 			checkSeals(t, f.Sealer(), KeyIDs{Current: ids.Current})
 		}},
@@ -2240,23 +2235,23 @@ func TestNotDurable(t *testing.T) {
 }
 
 // checkRotateRetry checks a KeyFile holding the one key ids names, with its
-// uninstalled Rotate at path: Retire answers ErrNotDurable, a Rotate installs
-// that write's new key over ids.Current, and Retire then installs that key
+// uninstalled rotate at path: retire answers ErrNotDurable, a rotate installs
+// that write's new key over ids.Current, and retire then installs that key
 // alone.
 func checkRotateRetry(t *testing.T, f *KeyFile, path string, ids KeyIDs) {
 	t.Helper()
-	if err := f.Retire(t.Context()); !errors.Is(err, ErrNotDurable) {
-		t.Errorf("Retire over the uninstalled Rotate = %v, want ErrNotDurable", err)
+	if err := f.retire(t.Context()); !errors.Is(err, ErrNotDurable) {
+		t.Errorf("retire over the uninstalled rotate = %v, want ErrNotDurable", err)
 	}
-	if err := f.Rotate(t.Context()); err != nil {
-		t.Fatalf("Rotate over its own write = %v, want nil", err)
+	if err := f.rotate(t.Context()); err != nil {
+		t.Fatalf("rotate over its own write = %v, want nil", err)
 	}
 	rotated := f.Sealer().KeyIDs()
 	if rotated.Previous != ids.Current || rotated != lineIDs(readKeyLines(t, path)) {
-		t.Errorf("KeyIDs after Rotate = %+v, want the file's new key over %s", rotated, ids.Current)
+		t.Errorf("KeyIDs after rotate = %+v, want the file's new key over %s", rotated, ids.Current)
 	}
-	if err := f.Retire(t.Context()); err != nil {
-		t.Fatalf("Retire after the durable Rotate: %v", err)
+	if err := f.retire(t.Context()); err != nil {
+		t.Fatalf("retire after the durable rotate: %v", err)
 	}
 	checkSeals(t, f.Sealer(), KeyIDs{Current: rotated.Current})
 }
@@ -2282,7 +2277,7 @@ func TestCloseDuringWrite(t *testing.T) {
 			return filesafe.WriteFileInRoot(ctx, root, name, data, opts...)
 		})
 		rotated := make(chan error, 1)
-		go func() { rotated <- f.Rotate(t.Context()) }()
+		go func() { rotated <- f.rotate(t.Context()) }()
 		<-entered
 		closed := make(chan error, 1)
 		go func() { closed <- f.Close() }()
@@ -2293,7 +2288,7 @@ func TestCloseDuringWrite(t *testing.T) {
 		}
 		close(release)
 		if err := <-rotated; err != nil {
-			t.Errorf("Rotate = %v, want nil", err)
+			t.Errorf("rotate = %v, want nil", err)
 		}
 		if err := <-closed; err != nil {
 			t.Errorf("Close = %v, want nil", err)
@@ -2385,7 +2380,7 @@ func TestCloseDuringWrite(t *testing.T) {
 		checkNoWrite(t, f, path)
 		checkNoLease(t, path)
 	})
-	t.Run("Rotate after the lease check", func(t *testing.T) {
+	t.Run("rotate after the lease check", func(t *testing.T) {
 		path := filepath.Join(privateDir(t), "sealing.key")
 		f := createKeyFile(t, path)
 		entered, release := make(chan struct{}), make(chan struct{})
@@ -2396,7 +2391,7 @@ func TestCloseDuringWrite(t *testing.T) {
 		})
 		before := statePath(t, path)
 		rotated := make(chan error, 1)
-		go func() { rotated <- f.Rotate(t.Context()) }()
+		go func() { rotated <- f.rotate(t.Context()) }()
 		<-entered
 		closed := make(chan error, 1)
 		go func() { closed <- f.Close() }()
@@ -2417,19 +2412,18 @@ func TestCloseDuringWrite(t *testing.T) {
 		write func(f *KeyFile) func(context.Context) error
 		isNot []error
 	}{
-		{"Rotate with a previous key", func(t *testing.T, path string) *KeyFile {
+		{"rotate with a previous key", func(t *testing.T, path string) *KeyFile {
 			f := createKeyFile(t, path)
-			if err := f.Rotate(t.Context()); err != nil {
-				t.Fatalf("Rotate: %v", err)
+			if err := f.rotate(t.Context()); err != nil {
+				t.Fatalf("rotate: %v", err)
 			}
 			return f
-		}, func(f *KeyFile) func(context.Context) error { return f.Rotate }, []error{ErrRotationPending}},
-		{"Retire with no previous key", createKeyFile, func(f *KeyFile) func(context.Context) error { return f.Retire }, nil},
-		{"Rotate over a changed file", func(t *testing.T, path string) *KeyFile {
+		}, func(f *KeyFile) func(context.Context) error { return f.rotate }, []error{errRotationPending}},
+		{"rotate over a changed file", func(t *testing.T, path string) *KeyFile {
 			f := createKeyFile(t, path)
 			writeKeyFile(t, filepath.Dir(path), keyFileText(t, "two keys"), 0o600)
 			return f
-		}, func(f *KeyFile) func(context.Context) error { return f.Rotate }, []error{ErrKeyFileChanged}},
+		}, func(f *KeyFile) func(context.Context) error { return f.rotate }, []error{ErrKeyFileChanged}},
 		{"Create over another file", func(t *testing.T, path string) *KeyFile {
 			f := openKeyless(t, path)
 			writeKeyFile(t, filepath.Dir(path), keyFileText(t, "one key"), 0o600)
@@ -2676,8 +2670,8 @@ func TestCreateDirNotDurable(t *testing.T) {
 		}
 	})
 	// The lock file lookup refused (lstat(2) EACCES) in a key directory
-	// another user owns at 0700 is that directory's refusal, as for Rotate
-	// and Retire (TestNotDurable) and as TestForeignKeyDirTaken shows for a
+	// another user owns at 0700 is that directory's refusal, as for rotate
+	// and retire (TestNotDurable) and as TestForeignKeyDirTaken shows for a
 	// real one.
 	t.Run("from keyless, written, lease check refused in another user's directory", func(t *testing.T) {
 		dir, path := keyDir(t)
@@ -2738,7 +2732,7 @@ func TestLeaseAcrossProcesses(t *testing.T) {
 	}
 	got := openKeyFile(t, path).Sealer().KeyIDs()
 	if got.Previous != ids.Current || got.Current == ids.Current || !strings.Contains(out, "rotated "+got.Current) {
-		t.Errorf("KeyIDs after the child's Rotate = %+v; want the child's new key over %s\n%s", got, ids.Current, out)
+		t.Errorf("KeyIDs after the child's rotate = %+v; want the child's new key over %s\n%s", got, ids.Current, out)
 	}
 }
 
@@ -2773,8 +2767,8 @@ func leaseChild(t *testing.T, mode string) {
 		}
 	case "rotate":
 		f := openKeyFile(t, path)
-		if err := f.Rotate(t.Context()); err != nil {
-			t.Fatalf("Rotate in a second process: %v", err)
+		if err := f.rotate(t.Context()); err != nil {
+			t.Fatalf("rotate in a second process: %v", err)
 		}
 		fmt.Println("rotated", f.Sealer().KeyIDs().Current)
 	default:

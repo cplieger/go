@@ -1,13 +1,13 @@
 package health_test
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"sync/atomic"
 	"time"
 
 	"github.com/cplieger/go/health/v2"
@@ -83,31 +83,53 @@ func ExampleStatus_Fresh() {
 	// Output: 503 {"status":"unhealthy","reasons":["the work loop has stopped"]}
 }
 
-// A service with several work loops gives each loop its own deadline. One
-// owner sets the Status on every tick, healthy only while every loop holds
-// its deadline, and /healthz names the loop that stopped.
-func Example_severalWorkLoops() {
-	const lease = time.Minute
-	var syncBeat, importBeat atomic.Int64 // each loop stores the time of its last pass
-	syncBeat.Store(time.Now().UnixNano())
-	importBeat.Store(time.Now().Add(-time.Hour).UnixNano())
-	within := func(beat *atomic.Int64) health.Signal {
-		return health.SignalFunc(func() bool { return time.Since(time.Unix(0, beat.Load())) <= lease })
-	}
-	syncOK, importOK := within(&syncBeat), within(&importBeat)
-
+// A service with several event-driven loops registers each with Loops, which
+// owns the Status: it sets it healthy only while every loop beats within its
+// lease, and /healthz names the loop that stopped. Here the import loop never
+// beats.
+func ExampleLoops() {
 	st := health.NewStatus()
+	loops, _ := health.NewLoops(st, health.LoopsOptions{Tick: time.Millisecond})
+	syncLoop, _ := loops.Add("sync", health.Lease{Interval: time.Millisecond, Floor: time.Second})
+	importLoop, _ := loops.Add("import", health.Lease{Interval: time.Millisecond, Floor: 200 * time.Millisecond})
 	h := health.CheckHandler(
 		health.Check{Signal: st, Reason: "the service is not running all its work loops"},
-		health.Check{Signal: syncOK, Reason: "the sync loop has stopped"},
-		health.Check{Signal: importOK, Reason: "the import loop has stopped"},
+		health.Check{Signal: st.Fresh(loops.Lease().Duration()), Reason: "the loop owner has stopped"},
+		health.Check{Signal: syncLoop, Reason: "the sync loop has stopped"},
+		health.Check{Signal: importLoop, Reason: "the import loop has stopped"},
 	)
-	st.Set(syncOK.Healthy() && importOK.Healthy()) // the owner's tick
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	events := make(chan string)
+	go func() {
+		for {
+			select {
+			case <-events: // handle the event
+			case <-syncLoop.C():
+			case <-ctx.Done():
+				return
+			}
+			syncLoop.Beat()
+		}
+	}()
+	go func() { _ = loops.Run(ctx) }()
+	// Wait for Run to set the Status healthy, then for the import loop's
+	// lease to run out.
+	wait := func(want bool) bool {
+		for deadline := time.Now().Add(5 * time.Second); st.Healthy() != want && time.Now().Before(deadline); {
+			time.Sleep(time.Millisecond)
+		}
+		return st.Healthy() == want
+	}
+	fmt.Println(wait(true), wait(false))
 
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
 	fmt.Print(rec.Code, " ", rec.Body.String())
-	// Output: 503 {"status":"unhealthy","reasons":["the service is not running all its work loops","the import loop has stopped"]}
+	// Output:
+	// true true
+	// 503 {"status":"unhealthy","reasons":["the service is not running all its work loops","the import loop has stopped"]}
 }
 
 // SignalFunc turns any condition the service already tracks into a Check.

@@ -190,7 +190,7 @@ func TestLabeledHistogramSeedOnAHistogramOverTheLabelCapRecordsNothing(t *testin
 	if got := len(wait.vals); got != 0 {
 		t.Errorf("a histogram over the label cap holds %d series after Seed, want 0", got)
 	}
-	mustRegisterError(t, NewRegistry(""), wait, "supports at most 8 labels")
+	mustRegisterError(t, NewRegistry(""), wait, "more than 8 labels")
 }
 
 // Serial: it captures slog.Default().

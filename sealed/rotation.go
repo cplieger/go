@@ -1,0 +1,439 @@
+package sealed
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/cplieger/go/filesafe"
+)
+
+// rotationSuffix names the rotation directory: the key file's path with it
+// added, inside the key directory, so the running app's retire finds the
+// record and the copies with no setting of its own.
+const rotationSuffix = ".rotation"
+
+// recordName names the rotation record inside the rotation directory.
+const recordName = "record"
+
+// The prefixes of the copies' names, each followed by a key ID.
+const (
+	beforePrefix  = "before-"
+	afterPrefix   = "after-"
+	retiredPrefix = "retired-"
+)
+
+// recordVersion is the record's first line.
+const recordVersion = "sealed rotation 1"
+
+// maxHolderName is the longest holder name: a bolttable qualified table
+// name, a namespace ID, ".", and a table ID, each ID at most 128 bytes.
+const maxHolderName = 257
+
+// maxRecordTTL is the largest ttl a record holds: whole seconds a
+// time.Duration holds, so RetireKey's wait cannot overflow.
+const maxRecordTTL = math.MaxInt64 / int64(time.Second)
+
+// maxHooks bounds a rotation's hooks, so every record fits maxRecordLen.
+const maxHooks = 4096
+
+// maxRecordLen bounds a record read: its fixed lines take under 256 bytes,
+// and each hook line "hook <name>\n".
+const maxRecordLen = 256 + maxHooks*(len("hook \n")+maxHolderName)
+
+// errRecordFormat is the answer for a record this release does not read.
+var errRecordFormat = errors.New("sealed: rotation record not readable")
+
+// recordState is where a rotation stands, in the order its steps reach.
+type recordState uint8
+
+const (
+	stateRotating recordState = iota + 1
+	stateResealed
+	stateRetired
+	stateDone
+)
+
+// stateWords are the record's spellings of each state.
+var stateWords = [...]string{
+	stateRotating: "rotating",
+	stateResealed: "resealed",
+	stateRetired:  "retired",
+	stateDone:     "done",
+}
+
+// record is the rotation record: the old key's ID; once rotate returned,
+// the new key's ID, the rotation time and the offline key file's bound in
+// whole seconds; the state; and the hooks the last re-seal ran.
+type record struct {
+	oldID   string
+	newID   string
+	hooks   []string
+	rotated int64
+	ttl     int64
+	state   recordState
+}
+
+// encodeRecord returns r's record text, its hooks in name order.
+func encodeRecord(r *record) []byte {
+	b := append([]byte(recordVersion), '\n')
+	b = fmt.Appendf(b, "old %s\n", r.oldID)
+	if r.newID != "" {
+		b = fmt.Appendf(b, "new %s\nrotated %d\nttl %d\n", r.newID, r.rotated, r.ttl)
+	}
+	b = fmt.Appendf(b, "state %s\n", stateWords[r.state])
+	for _, h := range slices.Sorted(slices.Values(r.hooks)) {
+		b = fmt.Appendf(b, "hook %s\n", h)
+	}
+	return b
+}
+
+// parseRecord returns the record data holds, or errRecordFormat naming the
+// line it refused. A record has one spelling: encodeRecord's.
+func parseRecord(data []byte) (record, error) {
+	l := &recordLines{lines: bytes.Split(data, lf)}
+	r, ok := l.head()
+	if ok {
+		ok = l.hookLines(&r)
+	}
+	if !ok || !r.consistent() || !bytes.Equal(encodeRecord(&r), data) {
+		return record{}, fmt.Errorf("%w: line %d", errRecordFormat, l.n+1)
+	}
+	return r, nil
+}
+
+// recordLines reads a record's lines in order; n is the next line's index.
+type recordLines struct {
+	lines [][]byte
+	n     int
+}
+
+// next returns the value of the next line when it is "<word> <value>".
+// The last element, after the final line feed, is never a line.
+func (l *recordLines) next(word string) (string, bool) {
+	if l.n >= len(l.lines)-1 {
+		return "", false
+	}
+	v, ok := bytes.CutPrefix(l.lines[l.n], []byte(word+" "))
+	if !ok {
+		return "", false
+	}
+	l.n++
+	return string(v), true
+}
+
+// head reads the lines before the hook lines.
+func (l *recordLines) head() (r record, ok bool) {
+	if string(l.lines[0]) != recordVersion {
+		return r, false
+	}
+	l.n = 1
+	if r.oldID, ok = l.next("old"); !ok || !validKeyID(r.oldID) {
+		return r, false
+	}
+	if r.newID, ok = l.next("new"); ok {
+		if !validKeyID(r.newID) || r.newID == r.oldID {
+			return r, false
+		}
+		v, _ := l.next("rotated")
+		var err error
+		if r.rotated, err = strconv.ParseInt(v, 10, 64); err != nil || r.rotated < 0 {
+			return r, false
+		}
+		v, _ = l.next("ttl")
+		if r.ttl, err = strconv.ParseInt(v, 10, 64); err != nil || r.ttl < 0 || r.ttl > maxRecordTTL {
+			return r, false
+		}
+	}
+	state, _ := l.next("state")
+	i := slices.Index(stateWords[:], state)
+	if state == "" || i < 0 {
+		return r, false
+	}
+	r.state = recordState(i) //nolint:gosec // G115: i indexes stateWords, four entries
+	return r, true
+}
+
+// hookLines reads the hook lines to the end: valid names, in name order,
+// at most maxHooks.
+func (l *recordLines) hookLines(r *record) bool {
+	for l.n < len(l.lines)-1 {
+		h, ok := l.next("hook")
+		if !ok || !validHolderName(h) || len(r.hooks) == maxHooks || (len(r.hooks) > 0 && h <= r.hooks[len(r.hooks)-1]) {
+			return false
+		}
+		r.hooks = append(r.hooks, h)
+	}
+	return true
+}
+
+// consistent reports whether r's fields fit its state: a rotating record
+// holds no hook, and every later state follows a rotate and a re-seal of at
+// least one hook.
+func (r *record) consistent() bool {
+	if r.state == stateRotating {
+		return len(r.hooks) == 0
+	}
+	return r.newID != "" && len(r.hooks) > 0
+}
+
+// recordTTL returns the record's ttl for a bound d: its whole seconds
+// rounded up, so the retire's wait never ends early, capped at
+// maxRecordTTL, which no Seal's expiry, floored to the second, passes.
+func recordTTL(d time.Duration) int64 {
+	s := int64(d / time.Second)
+	if d%time.Second != 0 {
+		s++
+	}
+	return min(s, maxRecordTTL)
+}
+
+// validKeyID reports whether s is a key ID: 32 lowercase hex characters.
+func validKeyID(s string) bool {
+	return len(s) == 2*idLen && !strings.ContainsFunc(s, func(c rune) bool { return (c < '0' || c > '9') && (c < 'a' || c > 'f') })
+}
+
+// validHolderName reports whether s is a holder name: 1 to maxHolderName
+// bytes of a-z, 0-9 and "._/-".
+func validHolderName(s string) bool {
+	return s != "" && len(s) <= maxHolderName && !strings.ContainsFunc(s, func(c rune) bool {
+		return (c < 'a' || c > 'z') && (c < '0' || c > '9') && !strings.ContainsRune("._/-", c)
+	})
+}
+
+// rotationDir is a KeyFile's rotation directory, opened through its key
+// directory under its lease, which keeps every other KeyFile off the
+// directory's names.
+type rotationDir struct {
+	root *os.Root
+	path string
+}
+
+// openRotationDir opens f's rotation directory, making it where it is
+// absent and create is set, through EnsurePrivateDir, which sets 0700 on a
+// directory the filesystem stored wider; absent and create not set, it
+// answers nil and nil. It refuses a symlink, a file, another user's
+// directory or one open to group or other (ErrUnsafeKeyFile), and needs f's
+// key and lease (ErrNoKey). The caller closes what it returns.
+func (f *KeyFile) openRotationDir(create bool) (*rotationDir, error) {
+	if f.path == "" {
+		return nil, errNoPath
+	}
+	st := f.st
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if f.closingBegun() {
+		return nil, f.closedErr()
+	}
+	if st.src.load() == nil || st.root == nil {
+		return nil, ErrNoKey
+	}
+	if err := checkPinned(st.root, filepath.Dir(f.path)); err != nil {
+		if merr := movedErr(f.path, err); merr != nil {
+			return nil, merr
+		}
+		return nil, err
+	}
+	path := f.path + rotationSuffix
+	name := filepath.Base(path)
+	err := checkPrivateDirInRoot(st.root, name)
+	if noDir(err) {
+		if !create {
+			return nil, nil
+		}
+		if _, merr := ensurePrivateDir(path, quietFS); merr != nil {
+			return nil, dirErr(path, merr)
+		}
+		err = checkPrivateDirInRoot(st.root, name)
+	}
+	if err != nil {
+		return nil, pathErr(path, err)
+	}
+	root, err := st.root.OpenRoot(name)
+	if err != nil {
+		return nil, pathErr(path, err)
+	}
+	if err := checkOpened(st.root, root, name); err != nil {
+		_ = root.Close() // a directory opened read-only: its close loses nothing
+		return nil, pathErr(path, err)
+	}
+	return &rotationDir{root: root, path: path}, nil
+}
+
+// checkOpened answers nil when opened, the directory os.Root.OpenRoot
+// opened at name in keyDir, is what is at that name now: OpenRoot follows a
+// symlink that stays inside keyDir, which the check before it refused.
+func checkOpened(keyDir, opened *os.Root, name string) error {
+	at, err := keyDir.Lstat(name)
+	if err != nil {
+		return err
+	}
+	got, err := opened.Stat(".")
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(at, got) {
+		return fmt.Errorf("%w: %s", filesafe.ErrRaced, name)
+	}
+	return nil
+}
+
+func (d *rotationDir) Close() { _ = d.root.Close() } // opened read-only: its close loses nothing
+
+// readRecord returns d's record; found is false where none is. A record
+// this release does not read answers errRecordFormat.
+func (d *rotationDir) readRecord(ctx context.Context) (r record, found bool, err error) {
+	b := readBytes(ctx, d.root, d.join(recordName), int64(maxRecordLen))
+	switch {
+	case b.absent():
+		return record{}, false, nil
+	case b.refused != nil:
+		return record{}, true, b.refused
+	case errors.Is(b.err, filesafe.ErrFileTooLarge):
+		return record{}, true, fmt.Errorf("%w: over %d bytes", errRecordFormat, maxRecordLen)
+	case b.err != nil:
+		return record{}, true, b.err
+	}
+	r, err = parseRecord(b.data)
+	return r, true, err
+}
+
+// writeRecord replaces d's record with r.
+func (d *rotationDir) writeRecord(ctx context.Context, r *record) error {
+	return d.write(ctx, recordName, encodeRecord(r))
+}
+
+// write writes data at name in d, at 0600, and answers nil once filesafe
+// reports it durable.
+func (d *rotationDir) write(ctx context.Context, name string, data []byte) error {
+	res, err := writeFileInRoot(ctx, d.root, name, data, filesafe.WithMode(0o600), quietFS)
+	switch {
+	case err != nil:
+		return pathErr(d.join(name), err)
+	case !res.Durable:
+		return fmt.Errorf("%w: %s", ErrNotDurable, d.join(name))
+	}
+	return nil
+}
+
+// takeCopy writes data, the key file's bytes holding want's key IDs, as
+// the copy at name, which must be absent: a copy present is never
+// replaced (ErrCopyMismatch). It reads the copy back and answers nil once
+// it holds data and want.
+func (d *rotationDir) takeCopy(ctx context.Context, name string, data []byte, want KeyIDs) error {
+	_, lerr := d.root.Lstat(name)
+	switch {
+	case lerr == nil:
+		return fmt.Errorf("%w: %s: already present", ErrCopyMismatch, name)
+	case !noDir(lerr):
+		return pathErr(d.join(name), lerr)
+	}
+	if err := d.write(ctx, name, data); err != nil {
+		return err
+	}
+	found, err := d.checkCopy(ctx, name, want, data)
+	if err == nil && !found {
+		err = fmt.Errorf("%w: %s: missing after its write", ErrCopyMismatch, name)
+	}
+	return err
+}
+
+// checkCopy answers nil when the copy at name holds want's key IDs and,
+// where data is not nil, data's bytes; found is false, with a nil error,
+// where nothing is at name.
+func (d *rotationDir) checkCopy(ctx context.Context, name string, want KeyIDs, data []byte) (found bool, err error) {
+	c, found, err := d.readCopy(ctx, name)
+	if err != nil || !found {
+		return found, err
+	}
+	if got := c.ring.ids(); got != want {
+		return true, fmt.Errorf("%w: %s: holds %+v, want %+v", ErrCopyMismatch, name, got, want)
+	}
+	if data != nil && !bytes.Equal(c.data, data) {
+		return true, fmt.Errorf("%w: %s: differs from the key file", ErrCopyMismatch, name)
+	}
+	return true, nil
+}
+
+// openCopy opens the copy at name read-only, with no lease and no write,
+// and returns its Sealer once it holds want's key IDs; a missing copy is
+// ErrCopyMismatch.
+func (d *rotationDir) openCopy(ctx context.Context, name string, want KeyIDs) (*Sealer, error) {
+	c, found, err := d.readCopy(ctx, name)
+	switch {
+	case err != nil:
+		return nil, err
+	case !found:
+		return nil, fmt.Errorf("%w: %s: missing", ErrCopyMismatch, name)
+	case c.ring.ids() != want:
+		return nil, fmt.Errorf("%w: %s: holds %+v, want %+v", ErrCopyMismatch, name, c.ring.ids(), want)
+	}
+	src := new(keySource)
+	src.ring.Store(c.ring)
+	return &Sealer{src: src}, nil
+}
+
+// keyCopy is a copy read from the rotation directory: its bytes and ring.
+type keyCopy struct {
+	ring *ring
+	data []byte
+}
+
+// readCopy reads the copy at name; found is false where nothing is there.
+// A copy another user could read or replace is refused as a key file is
+// (ErrUnsafeKeyFile), and one that is not a key file this release reads is
+// ErrCopyMismatch.
+func (d *rotationDir) readCopy(ctx context.Context, name string) (c keyCopy, found bool, err error) {
+	b := readKeyBytes(ctx, d.root, d.join(name))
+	if b.absent() {
+		return keyCopy{}, false, nil
+	}
+	r, err := b.ring()
+	switch {
+	case errors.Is(err, ErrKeyFileFormat):
+		return keyCopy{}, true, fmt.Errorf("%w: %w", ErrCopyMismatch, err)
+	case err != nil:
+		return keyCopy{}, true, err
+	}
+	return keyCopy{ring: r, data: b.data}, true, nil
+}
+
+// join returns the path of name in d, for errors.
+func (d *rotationDir) join(name string) string { return filepath.Join(d.path, name) }
+
+// keyFileBytes returns the bytes of the file f installed and its key IDs,
+// read under f's lease and checked as a write checks them.
+func (f *KeyFile) keyFileBytes(ctx context.Context) ([]byte, KeyIDs, error) {
+	if f.path == "" {
+		return nil, KeyIDs{}, errNoPath
+	}
+	st := f.st
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if f.closingBegun() {
+		return nil, KeyIDs{}, f.closedErr()
+	}
+	installed := st.src.load()
+	switch {
+	case installed == nil:
+		return nil, KeyIDs{}, ErrNoKey
+	case st.pending.set():
+		return nil, KeyIDs{}, fmt.Errorf("%w: %s: holds a write this KeyFile did not install", ErrNotDurable, f.path)
+	}
+	b, lost, err := f.look(ctx)
+	if err == nil {
+		err = f.checkInstalled(&b, lost, installed)
+	}
+	if err != nil {
+		return nil, KeyIDs{}, f.unlessClosing(err)
+	}
+	return b.data, installed.ids(), nil
+}

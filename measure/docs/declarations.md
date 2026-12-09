@@ -69,7 +69,7 @@ Every label is bounded unless you declare it unbounded. A bounded label's values
 
 `WithUnbounded(labels...)` declares labels whose values no part of the program bounds, such as an agent's or a thread's name. Only an `ExportChartdata` declaration may carry one: Prometheus keeps every label set as its own series, so an unbounded label on `/metrics` grows its storage without end.
 
-On every labeled family, reaching 1,000 series logs one warning naming it, whatever its labels.
+On every labeled family, reaching 1,000 series logs one warning carrying the series count, whatever its labels.
 
 ## Seeding
 
@@ -97,20 +97,20 @@ Never `Reset` a family and then set its survivors again: a scrape between the tw
 
 ## What registration refuses
 
-A constructor never panics on a bad declaration. It captures the error, and `Register` returns it. Registration refuses only a declaration that contradicts itself or that cannot be served safely:
+A constructor never panics on a bad declaration. It captures the error, and `Register` returns it. Every refusal of a declaration, which is every row of the table below, is a `*measure.DeclarationError` whose message joins `measure:` and its fixed `Problem` with a space, naming neither the metric nor the operand: read those with `errors.As` and the `Metric()` and `Value()` accessors. Two refusals are about how a collector was built or registered rather than about a declaration, and those are ordinary errors carrying no operand: `NewCollector` called with a nil collect function, no descs or a nil desc, and a collector or metric registered a second time. Registration refuses only a declaration that contradicts itself or that cannot be served safely:
 
-| Declaration | Error |
+| Declaration | `Problem` |
 | --- | --- |
-| No unit, or a unit off the list | `declares no unit`, `which is not seconds, bytes, ratio, count or none` |
-| A name ending in `_seconds`, `_bytes` or `_ratio`, before any `_total`, with another unit | `ends in "_seconds" but declares unit "count"` |
-| A name ending in `_timestamp_seconds` with a unit other than seconds | `a timestamp is in seconds` |
-| `_total` on anything but a counter | `ends in "_total" but declares kind "gauge"` |
-| An unbounded label on a series served on `/metrics` | `only an ExportChartdata series may carry an unbounded label` |
-| An unbounded label the declaration does not have | `which is not one of its labels` |
-| An export off the list | `which is not metric, chartdata or both` |
-| `WithBuckets` on anything but a histogram instrument | `not a histogram instrument` |
-| `WithSeed` on an unlabeled instrument, an info series or a collector family, or with the wrong number of values | `which takes no seed`, `gives 1 label values, want 2` |
-| A state set with no labels, no states, an empty state, a repeated state or a state that is not valid UTF-8 | `has no state label`, `declares no states`, `declares an empty state`, `twice`, `not valid UTF-8` |
+| No unit, or a unit off the list | `metric declares no unit`, `metric declares a unit that is not seconds, bytes, ratio, count or none` |
+| A name ending in `_seconds`, `_bytes` or `_ratio`, before any `_total`, with another unit | `metric name ends in a base-unit suffix that contradicts its declared unit` |
+| A name ending in `_timestamp_seconds` with a unit other than seconds | `metric name ends in "_timestamp_seconds" but declares a unit other than seconds; a timestamp is in seconds` |
+| `_total` on anything but a counter | `metric name ends in "_total" but declares a kind other than counter` |
+| An unbounded label on a series served on `/metrics` | `metric declares an unbounded label and is served on /metrics; only an ExportChartdata series may carry an unbounded label` |
+| An unbounded label the declaration does not have | `metric declares an unbounded label that is not one of its labels` |
+| An export off the list | `metric declares an export that is not metric, chartdata or both` |
+| `WithBuckets` on anything but a histogram instrument | `WithBuckets on a metric that is not a histogram instrument` |
+| `WithSeed` on an unlabeled instrument, an info series or a collector family, or with the wrong number of values | `WithSeed on a metric that takes no seed`, `WithSeed gives 1 label values, want 2` |
+| A state set with no labels, no states, an empty state, a repeated state or a state that is not valid UTF-8 | `has no state label`, `declares no states`, `declares an empty state`, `declares a state twice`, `not valid UTF-8` |
 
 A name with no suffix contradicts nothing: `jobs_queued` may be `UnitCount`, and a counter may leave out `_total`. A gauge whose name ends in `_count` or `_info` is a valid Prometheus name and is accepted. Every series the cplieger apps export under measure v1 passes these rules, which a test checks on every release.
 

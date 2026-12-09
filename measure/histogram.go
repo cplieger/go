@@ -31,11 +31,10 @@ func APIBuckets() []float64 {
 func checkBuckets(metric string, bounds []float64) error {
 	for i, b := range bounds {
 		if math.IsNaN(b) || math.IsInf(b, 0) {
-			return fmt.Errorf("measure: histogram bucket bound for metric %q must be finite, got %v", metric, b)
+			return declarationError(metric, fmt.Sprintf("%v", b), "histogram bucket bound must be finite", nil)
 		}
 		if i > 0 && b <= bounds[i-1] {
-			return fmt.Errorf("measure: histogram bucket bounds for metric %q must be strictly increasing, got %v after %v",
-				metric, b, bounds[i-1])
+			return declarationError(metric, fmt.Sprintf("%v after %v", b, bounds[i-1]), "histogram bucket bounds must be strictly increasing", nil)
 		}
 	}
 	return nil
@@ -83,7 +82,7 @@ type Histogram struct {
 // bounds) is captured into the histogram rather than panicking: the
 // histogram records nothing and the error surfaces at registration.
 func NewHistogram(name, help string, unit Unit, opts ...Option) *Histogram {
-	help = sanitizeHelp(name, help)
+	help = sanitizeHelp(help)
 	o := applyOptions(opts)
 	bounds, berr := resolveBuckets(name, &o)
 	h := &Histogram{
@@ -113,7 +112,7 @@ func (h *Histogram) declared() *declMeta {
 // construction error records nothing (one warning on the first drop).
 func (h *Histogram) Observe(v float64) {
 	if h.err != nil {
-		warnInertOnce(h.err, &h.warned, &h.name)
+		warnInertOnce(h.err, &h.warned)
 		return
 	}
 	h.mu.RLock()
@@ -165,11 +164,11 @@ type LabeledHistogram struct {
 // the first record. An invalid declaration, including the reserved "le"
 // label and bad buckets, is captured and surfaces at registration.
 func NewLabeledHistogram(name, help string, unit Unit, labels []string, opts ...Option) *LabeledHistogram {
-	help = sanitizeHelp(name, help)
+	help = sanitizeHelp(help)
 	o := applyOptions(opts)
-	owned, err := checkNameAndLabels("LabeledHistogram", name, labels)
+	owned, err := checkNameAndLabels(name, labels)
 	if err == nil && slices.Contains(owned, "le") {
-		err = fmt.Errorf(`measure: label name "le" for metric %q is reserved for the histogram bucket bound`, name)
+		err = declarationError(name, "le", `label name "le" is reserved for the histogram bucket bound`, nil)
 	}
 	bounds, berr := resolveBuckets(name, &o)
 	lh := &LabeledHistogram{
@@ -210,7 +209,7 @@ func (lh *LabeledHistogram) newSeries() *Histogram {
 // construction error records nothing (one warning on the first drop).
 func (lh *LabeledHistogram) Observe(v float64, labelVals ...string) {
 	if lh.err != nil {
-		warnInertOnce(lh.err, &lh.warned, &lh.name)
+		warnInertOnce(lh.err, &lh.warned)
 		return
 	}
 	key := labelKeyFor(lh.labels, labelVals)
@@ -226,7 +225,7 @@ func (lh *LabeledHistogram) Observe(v float64, labelVals ...string) {
 // records nothing (one warning on the first drop).
 func (lh *LabeledHistogram) Seed(labelVals ...string) {
 	if lh.err != nil {
-		warnInertOnce(lh.err, &lh.warned, &lh.name)
+		warnInertOnce(lh.err, &lh.warned)
 		return
 	}
 	key := labelKeyFor(lh.labels, labelVals)

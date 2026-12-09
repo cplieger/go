@@ -105,7 +105,7 @@ func refSeal(tb testing.TB, gcmKey, nonce, plain []byte) string {
 }
 
 // testRing returns a ring of keys, the first current and the second, if
-// any, previous: the ring a KeyFile installs after Rotate.
+// any, previous: the ring a KeyFile installs after rotate.
 func testRing(tb testing.TB, keys ...[keyLen]byte) *ring {
 	tb.Helper()
 	r := &ring{n: len(keys)}
@@ -129,7 +129,9 @@ func ringSealer(tb testing.TB, keys ...[keyLen]byte) *Sealer {
 
 // checkNoKey checks that s answers ErrNoKey, with zero values, from every
 // call that needs a key, holds no key id and panics on none, as the
-// Sealer godoc says of a Sealer holding no key.
+// Sealer godoc says of a Sealer holding no key. A KeyFile's Sealer whose
+// bound is under Seal's ttl here answers ErrLongTTL instead, as Seal's doc
+// says it does with or without a key.
 func checkNoKey(t *testing.T, s *Sealer) {
 	t.Helper()
 	const purpose Purpose = "example/nokey"
@@ -147,8 +149,12 @@ func checkNoKey(t *testing.T, s *Sealer) {
 	if err != nil {
 		t.Fatalf("MAC: %v", err)
 	}
-	if v, err := s.Seal(purpose, []byte("x"), time.Hour); v != "" || !errors.Is(err, ErrNoKey) {
-		t.Errorf("Seal = %q, %v", v, err)
+	sealErr := ErrNoKey
+	if s != nil && s.src != nil && s.src.bounded && s.src.bound < time.Hour {
+		sealErr = ErrLongTTL
+	}
+	if v, err := s.Seal(purpose, []byte("x"), time.Hour); v != "" || !errors.Is(err, sealErr) {
+		t.Errorf("Seal = %q, %v; want %v", v, err, sealErr)
 	}
 	if v, err := s.SealAtRest(purpose, []byte("x")); v != "" || !errors.Is(err, ErrNoKey) {
 		t.Errorf("SealAtRest = %q, %v", v, err)

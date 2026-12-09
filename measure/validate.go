@@ -1,6 +1,7 @@
 package measure
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -12,33 +13,69 @@ import (
 // for label values: backslash, double-quote, and newline.
 var labelEscaper = strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`)
 
-// maxLogValueLen caps how much of a caller-forwarded (potentially
-// attacker-influenced) value is embedded in a sanitization warning's log
-// attributes: the prefix identifies the offending value while bounding the
-// size of the log record a hostile multi-megabyte value would otherwise
-// produce.
-const maxLogValueLen = 256
+// DeclarationError is the error a refused declaration carries: an invalid
+// metric or label name, a reserved or repeated label name, or an empty,
+// invalid or repeated state. Its message is "measure: " and Problem only.
+// The refused metric name and the offending value are diagnostics no
+// rendering of this error carries, because either may hold caller text: they
+// live in unexported fields, so [json.Marshal], a nested slog record, %#v and
+// a copy of the struct print neither. Reach them with [DeclarationError.Metric]
+// and [DeclarationError.Value] after [errors.As].
+type DeclarationError struct {
+	cause  error
+	metric *string
+	value  *string
+	// Problem is measure's fixed description of the refusal.
+	Problem string
+}
 
-// truncateForLog bounds an attacker-influenceable value for embedding in a log
-// attribute, appending the shared "..." truncation marker OUTSIDE the cap
-// (output is at most maxLogValueLen+3 bytes) when the value was cut; a
-// within-cap value is returned untouched. The rune-boundary backoff matches
-// textsafe.CapBytes byte for byte; compare against it when changing this. Kept
-// local and NARROWER than textsafe's SanitizeSingleLineBounded: measure has no
-// dependencies, every value logged here already passed sanitizeUTF8, and slog's
-// handlers escape control bytes in quoted text output.
-func truncateForLog(s string) string {
-	if len(s) <= maxLogValueLen {
-		return s
+func (e *DeclarationError) Error() string { return "measure: " + e.Problem }
+
+// Metric returns the declaring metric's name as passed, or the prefix for a
+// refused registry prefix, and "" when the refusal names neither. It is
+// caller-supplied text and must not be logged.
+func (e *DeclarationError) Metric() string {
+	if e.metric == nil {
+		return ""
 	}
-	// Back off to the previous rune boundary so the truncated prefix of a
-	// just-sanitized (valid UTF-8) value cannot itself carry a split rune
-	// (textsafe.CapBytes semantics).
-	cut := maxLogValueLen
-	for cut > 0 && !utf8.RuneStart(s[cut]) {
-		cut--
+	return *e.metric
+}
+
+// Value returns the offending name or state as passed, and "" when the
+// refusal names none. It is caller-supplied text and must not be logged.
+func (e *DeclarationError) Value() string {
+	if e.value == nil {
+		return ""
 	}
-	return s[:cut] + "..."
+	return *e.value
+}
+
+// Unwrap returns the refusal underneath this one, such as the invalid metric
+// name behind a refused registry prefix, or nil.
+func (e *DeclarationError) Unwrap() error { return e.cause }
+
+// declarationError builds a [DeclarationError]. It is the single producer of
+// the boxed operand fields, so no call site repeats the boxing: an empty
+// metric or value is left nil, which the accessors read back as "".
+func declarationError(metric, value, problem string, cause error) *DeclarationError {
+	e := &DeclarationError{Problem: problem, cause: cause}
+	if metric != "" {
+		e.metric = &metric
+	}
+	if value != "" {
+		e.value = &value
+	}
+	return e
+}
+
+// declarationProblem is the fixed problem a refused declaration carries, for
+// a warning that reports one. A refusal measure did not build, which no
+// constructor produces, reports no problem rather than its text.
+func declarationProblem(err error) string {
+	if de, ok := errors.AsType[*DeclarationError](err); ok {
+		return de.Problem
+	}
+	return "unknown"
 }
 
 // sanitizeUTF8 returns s, or s with each run of invalid bytes replaced by
@@ -53,13 +90,13 @@ func sanitizeUTF8(s string) (string, bool) {
 
 // sanitizeHelp returns help sanitized to valid UTF-8 via sanitizeUTF8. Invalid
 // help would make a strict parser reject the entire scrape, so it is repaired
-// with U+FFFD and a warning names the metric. Constructors hold no locks, so
-// warning directly here is safe.
-func sanitizeHelp(name, help string) string {
+// with U+FFFD and a warning reports the repair, naming neither the help nor
+// the metric it belongs to: both are declaration text. Constructors hold no
+// locks, so warning directly here is safe.
+func sanitizeHelp(help string) string {
 	san, changed := sanitizeUTF8(help)
 	if changed {
-		slog.Warn("measure: help text contained invalid UTF-8; sanitized with U+FFFD",
-			"metric", name, "help", truncateForLog(san))
+		slog.Warn("measure: help text contained invalid UTF-8; sanitized with U+FFFD")
 	}
 	return san
 }
@@ -106,16 +143,16 @@ func isDigit(b rune) bool  { return b >= '0' && b <= '9' }
 // than panicking; registration is where it surfaces.
 func checkMetricName(name string) error {
 	if !isValidMetricName(name) {
-		return fmt.Errorf("measure: invalid metric name %q", name)
+		return declarationError(name, name, "invalid metric name", nil)
 	}
 	return nil
 }
 
 // checkLabelNames returns an owned copy of labels and the first violation as
 // an error: an invalid label name, a reserved "__"-prefixed name, or a
-// duplicate. metric names the owning metric in each error, so a registration
-// failure out of a multi-metric MustRegister block identifies which
-// declaration carried the bad label. The clone is returned even on error, so
+// duplicate. Each is a [DeclarationError] whose Metric names the owning
+// metric, so a registration failure out of a multi-metric MustRegister block
+// identifies which declaration carried the bad label. The clone is returned even on error, so
 // later mutation of the caller's original slice cannot alter the metric or
 // bypass set-level invariants (uniqueness, the reserved-name and arity
 // guards).
@@ -124,13 +161,13 @@ func checkLabelNames(metric string, labels []string) ([]string, error) {
 	seen := make(map[string]struct{}, len(owned))
 	for _, l := range owned {
 		if !isValidLabelName(l) {
-			return owned, fmt.Errorf("measure: invalid label name %q for metric %q", l, metric)
+			return owned, declarationError(metric, l, "invalid label name", nil)
 		}
 		if strings.HasPrefix(l, "__") {
-			return owned, fmt.Errorf(`measure: label name %q for metric %q uses the reserved "__" prefix`, l, metric)
+			return owned, declarationError(metric, l, `label name uses the reserved "__" prefix`, nil)
 		}
 		if _, ok := seen[l]; ok {
-			return owned, fmt.Errorf("measure: duplicate label name %q for metric %q", l, metric)
+			return owned, declarationError(metric, l, "duplicate label name", nil)
 		}
 		seen[l] = struct{}{}
 	}
@@ -139,9 +176,9 @@ func checkLabelNames(metric string, labels []string) ([]string, error) {
 
 // checkNameAndLabels runs the construction-time validation shared by the
 // three labeled metric types: metric name, label names, and the maxLabels
-// cap. kind names the concrete type in the label-cap error. The first
-// violation wins; the owned label clone is returned either way.
-func checkNameAndLabels(kind, name string, labels []string) ([]string, error) {
+// cap. The first violation wins; the owned label clone is returned either
+// way.
+func checkNameAndLabels(name string, labels []string) ([]string, error) {
 	err := checkMetricName(name)
 	owned, lerr := checkLabelNames(name, labels)
 	if err == nil {
@@ -151,7 +188,7 @@ func checkNameAndLabels(kind, name string, labels []string) ([]string, error) {
 		// The cap comes from the constant, not a literal: labelKey is a
 		// [maxLabels]string array, so raising the cap edits one const and this
 		// message follows it.
-		err = fmt.Errorf("measure: %s %q supports at most %d labels", kind, name, maxLabels)
+		err = declarationError(name, "", fmt.Sprintf("metric declares more than %d labels, the most measure supports", maxLabels), nil)
 	}
 	return owned, err
 }
