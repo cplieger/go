@@ -264,19 +264,14 @@ func WithAddressPolicy(p AddressPolicy) TransportOption {
 	}
 }
 
-// WithDialer sets a custom [net.Dialer] used for outbound connections.
-// The dialer's DialContext is wrapped with SSRF-safe DNS resolution;
-// callers can customize Timeout, KeepAlive, and other dialer fields.
-// A nil dialer is ignored (the default dialer is retained).
+// WithDialer sets the [net.Dialer] for outbound connections, wrapped with
+// SSRF-safe DNS resolution; its Timeout, KeepAlive and other fields apply. A
+// nil dialer keeps the default.
 //
-// The dialer's Control hook is always overwritten with the SSRF socket-time
-// IP re-validation hook and cannot be supplied by the caller; this is the
-// defense-in-depth layer against DNS rebinding and must not be bypassed. Its
-// ControlContext is cleared on the transport's copy for the same reason,
-// since a set ControlContext would run in place of Control.
-//
-// SafeTransport copies d when it builds the transport, so a later change to
-// d reaches no dial, direct or through a proxy.
+// Its Control hook is always replaced with the socket-time IP check, the
+// layer against DNS rebinding, and its ControlContext is cleared, since a set
+// one would run in place of Control. SafeTransport copies d, so a later
+// change to d reaches no dial, direct or through a proxy.
 func WithDialer(d *net.Dialer) TransportOption {
 	return func(c *transportConfig) {
 		if d != nil {
@@ -1304,10 +1299,8 @@ func (e *dialError) Timeout() bool {
 }
 
 // SafeTransport returns an *http.Transport hardened against SSRF and DNS
-// rebinding, its Proxy field nil, customized by the With options of this
-// package. [WithProxy] also sets DialTLSContext, whose dials read this
-// transport: a Clone of it dials with the original's TLS settings, so call
-// SafeTransport again with the same options instead.
+// rebinding, Proxy nil, set by this package's With options. [WithProxy] sets
+// DialTLSContext to read this transport: call SafeTransport again, not Clone.
 //
 // Its HTTP2 PING window closes a silent connection 13 s after its last frame:
 // only a request whose deadline is above 13 s fails with client connection
