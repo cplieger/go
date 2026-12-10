@@ -1,4 +1,8 @@
-github.com/cplieger/go/httpclient/v2 v2.0.0-dev.2 h1:qiwhVcoFBGllHQ6TdHu08m8ibrIm0DAvPedE3QSuVXM=
-github.com/cplieger/go/httpclient/v2 v2.0.0-dev.2/go.mod h1:mKUdAIspebymYGRQf8GE3KQVMS0nVwCe5T5PH9VrL5w=
+github.com/cplieger/go/httpclient/v2 v2.0.0-dev.3 h1:TM9XDsV4Z1FKc43zOeF4Rs0rS0jXrTX80grKHRPwbBs=
+github.com/cplieger/go/httpclient/v2 v2.0.0-dev.3/go.mod h1:u5OU6VgaHyrd1x5oxPoZLglqZ4HzGpg845Vz+Xbaxac=
+golang.org/x/net v0.65.0 h1:NiZK95UyWpPSIeZVsl5H2z+a8qIkbdgqW0FklA2Bpmw=
+golang.org/x/net v0.65.0/go.mod h1:ZX1VKpGHFtZWlJzoohc4zR6CQMLvEsAdDFWxAOLWRwQ=
+golang.org/x/text v0.45.0 h1:cld7bVBlRl50y3P0xk8sJHwwJGrV9w1Nl2dBJV9SHvs=
+golang.org/x/text v0.45.0/go.mod h1:HyjXI45nxFL2/k49Jgo8aVuS9htpab6JRFtRaNntmaU=
 pgregory.net/rapid v1.3.0 h1:vBvO0VSqti75J1jjYqpgPNBLKMd1+gxa9fYo7vk/Exc=
 pgregory.net/rapid v1.3.0/go.mod h1:dPlE4OBBxgXPqkP79flB6sJL1dx5azpI7HQ9MY9Z7uk=

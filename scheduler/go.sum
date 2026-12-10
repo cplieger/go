@@ -1,4 +1,4 @@
-github.com/cplieger/go/health/v2 v2.1.0-dev.2 h1:YSQcvQQQHXxlqHpAgkRM1QI/9CL0AkZLhOm3mIyzxH4=
-github.com/cplieger/go/health/v2 v2.1.0-dev.2/go.mod h1:X9I5HLjT+ENlg61hNPZWNDldiW3wXPG3anNmcBRNPPM=
+github.com/cplieger/go/health/v2 v2.1.0-dev.4 h1:lT0kIblFns9X1tf0N7lw9cqIl10tyVCrDt5f9s10j3E=
+github.com/cplieger/go/health/v2 v2.1.0-dev.4/go.mod h1:X9I5HLjT+ENlg61hNPZWNDldiW3wXPG3anNmcBRNPPM=
 pgregory.net/rapid v1.3.0 h1:vBvO0VSqti75J1jjYqpgPNBLKMd1+gxa9fYo7vk/Exc=
 pgregory.net/rapid v1.3.0/go.mod h1:dPlE4OBBxgXPqkP79flB6sJL1dx5azpI7HQ9MY9Z7uk=

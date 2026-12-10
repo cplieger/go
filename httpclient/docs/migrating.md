@@ -2,6 +2,14 @@
 
 This page lists, newest first, what each release of httpclient asks you to change. A release not listed here needs no change on your side.
 
+## Upgrading to v2.0.0-dev.3
+
+These changes ship in `httpclient/v2.0.0-dev.3`.
+
+1. A client that relied on `HTTP_PROXY` or `HTTPS_PROXY` now dials direct: `New`, `CloneDefaultTransport`, `CATransport`, and `NewRetry` or `NewRetryRoundTripper` given a `nil` base no longer read the environment. Read the three values once in your app, build the proxy function with `httpclient.ProxyFunc(httpProxy, httpsProxy, noProxy)`, and pass it with `httpclient.WithProxy(proxy)` to the first three, or to a `CloneDefaultTransport` you pass as the retry base. `ProxyFunc` refuses a bare `host:port`, so write `http://host:port`.
+2. `New` sets its own `Transport`, a clone of `http.DefaultTransport` taken when httpclient was initialized, instead of leaving it nil, and a retry round tripper with a `nil` base sends through one shared clone of the same snapshot instead of `http.DefaultTransport`. A later change to `http.DefaultTransport` no longer reaches either. Both panic if another package had replaced `http.DefaultTransport` with a type other than `*http.Transport` before httpclient was initialized: `New` and `NewRetryRoundTripper` when called, a zero `RetryRoundTripper` on its first request.
+3. httpclient now requires `golang.org/x/net`.
+
 ## Upgrading to v2.0.0-dev.1
 
 These changes ship first in `httpclient/v2.0.0-dev.1`, the first dev tag of the new major above the highest stable tag, `httpclient/v1.2.0`. The major is what removing an exported field costs: a number a peer or a caller chose renders itself in a `%#v`, a JSON log record or a value copy of the error that holds it, so every one of them is behind a method now. Work through the list in order.

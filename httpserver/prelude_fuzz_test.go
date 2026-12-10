@@ -10,16 +10,14 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/cplieger/go/httpserver/v3"
+	"github.com/cplieger/go/jsonx"
 )
 
-// decodeSeeds is the shared adversarial corpus for the two prelude fuzz
-// targets: the untrusted-body shapes that DecodeBody
-// receive off the network. It covers empty, whitespace-only, valid
-// scalar/object/array values, a value with accepted trailing whitespace,
-// truncated JSON, two back-to-back values, trailing junk, deep nesting,
-// invalid UTF-8 inside a string, and a large-but-under-cap value.
+// decodeSeeds is FuzzDecodeBody's corpus: the untrusted-body shapes DecodeBody
+// receives off the network, one per accepting and refusing path.
 var decodeSeeds = [][]byte{
 	[]byte(""),
 	[]byte("   "),
@@ -38,6 +36,16 @@ var decodeSeeds = [][]byte{
 	[]byte(`{"a":1} junk`),   // trailing junk after a complete value
 	[]byte("[[[[[[[[[[]]]]]]]]]]"),
 	{0x7b, 0x22, 0x6b, 0x22, 0x3a, 0x22, 0xff, 0xfe, 0x22, 0x7d}, // {"k":"\xff\xfe"}
+	[]byte(`{"k":"\ud800"}`),
+	[]byte(`{"k":"\ud83d\ude00"}`),
+	[]byte(`{"k":"\ufdd0"}`),
+	[]byte("{\"k\":\"\uFFFF\"}"),
+	[]byte(`{"k":1,"k":2}`),
+	[]byte(`{"k":1,"K":2}`),
+	[]byte("1e1000"),
+	[]byte(`{"n":[1e1000,9007199254740993]}`),
+	[]byte(`{"name":}`),
+	[]byte(strings.Repeat("[", 65) + strings.Repeat("]", 65)),
 	append(append([]byte(`{"a":"`), bytes.Repeat([]byte("x"), 4096)...), []byte(`"}`)...),
 }
 
@@ -60,24 +68,12 @@ func (c *countingBody) Read(p []byte) (int, error) {
 
 func (*countingBody) Close() error { return nil }
 
-// FuzzDecodeBody drives the REAL DecodeBody over arbitrary request-body bytes
-// and asserts, for every input:
-//
-//  1. It never panics (fuzz-harness invariant).
-//  2. Reads stay bounded by the MaxJSONBody cap: the underlying body is never
-//     read past MaxJSONBody+1 bytes, so a huge/streaming body cannot cause an
-//     unbounded read (the security half of "cap enforced"). The concrete
-//     oversized-body -> 400 rejection is pinned by TestDecodeBody_tooLarge;
-//     this target proves the read bound holds for arbitrary content.
-//  3. Accept/reject matches the standard-library whole-input decode: DecodeBody
-//     returns true iff json.Unmarshal accepts the same bytes as exactly one
-//     JSON value plus optional trailing whitespace (gated to inputs within the
-//     cap, where DecodeBody's MaxBytesReader never fires and its
-//     Decode-then-trailing-EOF sequence is exactly json.Unmarshal's contract).
-//     json.Unmarshal is a DIFFERENT encoding/json entry point, so this is an
-//     oracle cross-check, not a reimplementation of DecodeBody's own logic.
-//  4. Success writes no response body; failure writes a 400 "bad_request"
-//     ErrorResponse carrying the exact errMsg the caller passed.
+// FuzzDecodeBody asserts, for any body, that DecodeBody never reads past
+// MaxJSONBody+1 bytes; that within the cap it accepts exactly what
+// jsonx.Unmarshal accepts under the same limits, only valid UTF-8, and binds no
+// number as a float64; that DecodeJSONInto's error is one of its documented
+// classes; and that DecodeBody writes nothing on success and a 400 bad_request
+// carrying errMsg on failure.
 func FuzzDecodeBody(f *testing.F) {
 	for _, s := range decodeSeeds {
 		f.Add(s)
@@ -95,16 +91,28 @@ func FuzzDecodeBody(f *testing.F) {
 			t.Fatalf("DecodeBody read %d bytes, exceeds MaxJSONBody+1 (%d)", cb.n, httpserver.MaxJSONBody+1)
 		}
 
-		// Oracle: within the cap, DecodeBody's accept decision must equal the
-		// stdlib whole-input decode (one value + optional trailing whitespace).
 		if int64(len(body)) <= httpserver.MaxJSONBody {
-			oracleOK := json.Unmarshal(body, new(any)) == nil
-			if ok != oracleOK {
-				t.Fatalf("DecodeBody=%v but json.Unmarshal(one-value)=%v (body=%q)", ok, oracleOK, body)
+			lim := jsonx.Limits{MaxBytes: int(httpserver.MaxJSONBody), RefuseNoncharacters: true}
+			if oracleOK := jsonx.Unmarshal(body, new(any), lim) == nil; ok != oracleOK {
+				t.Fatalf("DecodeBody=%v but jsonx.Unmarshal=%v (body=%q)", ok, oracleOK, body)
 			}
+		}
+		err := httpserver.DecodeJSONInto(httptest.NewRecorder(),
+			httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(body)), new(any), httpserver.MaxJSONBody)
+		if (err == nil) != ok {
+			t.Fatalf("DecodeJSONInto err = %v but DecodeBody ok = %v (body=%q)", err, ok, body)
+		}
+		if err != nil && !isDocumentedDecodeError(err) {
+			t.Fatalf("DecodeJSONInto err = %v (%T), not a documented class (body=%q)", err, err, body)
 		}
 
 		if ok {
+			if !utf8.Valid(body) {
+				t.Fatalf("DecodeBody accepted invalid UTF-8 (body=%q)", body)
+			}
+			if holdsFloat64(into) {
+				t.Fatalf("DecodeBody bound a number as float64, want json.Number: %#v (body=%q)", into, body)
+			}
 			if rr.Body.Len() != 0 {
 				t.Fatalf("DecodeBody succeeded but wrote a response body: %q (body=%q)", rr.Body.String(), body)
 			}
@@ -122,6 +130,41 @@ func FuzzDecodeBody(f *testing.F) {
 			t.Fatalf("DecodeBody failure envelope = %+v, want code=bad_request error=%q (body=%q)", er, wantMsg, body)
 		}
 	})
+}
+
+// isDocumentedDecodeError reports whether err is one of the classes
+// DecodeJSONInto's godoc and docs/requests-and-responses.md name.
+func isDocumentedDecodeError(err error) bool {
+	sentinels := []error{
+		io.EOF, httpserver.ErrTrailingData, jsonx.ErrInvalidUTF8,
+		jsonx.ErrDuplicateKey, jsonx.ErrLimit, jsonx.ErrMalformed,
+	}
+	for _, sentinel := range sentinels {
+		if errors.Is(err, sentinel) {
+			return true
+		}
+	}
+	_, tooLarge := errors.AsType[*http.MaxBytesError](err)
+	_, wrongType := errors.AsType[*json.UnmarshalTypeError](err)
+	return tooLarge || wrongType
+}
+
+// holdsFloat64 reports whether any number in a value decoded into an any is a
+// float64 rather than a json.Number.
+func holdsFloat64(v any) bool {
+	switch v := v.(type) {
+	case float64:
+		return true
+	case []any:
+		return slices.ContainsFunc(v, holdsFloat64)
+	case map[string]any:
+		for _, e := range v {
+			if holdsFloat64(e) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // FuzzSetAllow drives the REAL SetAllow over arbitrary method sets (the input

@@ -1,0 +1,11 @@
+# Upgrading
+
+This page lists, newest first, what each release of httpcache asks you to change. A release not listed here needs no change on your side.
+
+## Upgrading to v1.2.0-dev.3
+
+These changes ship in `httpcache/v1.2.0-dev.3`.
+
+1. A `nil` next given to `NewRoundTripper` or `Guard` no longer follows `HTTP_PROXY` or `HTTPS_PROXY`. It sends through one shared clone of `http.DefaultTransport`, taken when httpcache initialized, which dials every host direct, so a later change to `http.DefaultTransport` no longer reaches it. To keep a proxy, pass a transport built with httpclient's `WithProxy`. Read the proxy settings once in your app, build the proxy function with `httpclient.ProxyFunc(httpProxy, httpsProxy, noProxy)`, and pass the transport that `httpclient.CloneDefaultTransport(httpclient.WithProxy(proxy))` returns as next.
+2. A `nil` next panics when the constructor is called if another package had replaced `http.DefaultTransport` with a type other than `*http.Transport` before httpcache initialized. Pass a transport of your own there.
+3. httpcache now requires `github.com/cplieger/go/httpclient/v2` `v2.0.0-dev.3`, and through it `golang.org/x/net`.

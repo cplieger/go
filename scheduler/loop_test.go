@@ -3,7 +3,6 @@ package scheduler
 import (
 	"context"
 	"math"
-	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -11,76 +10,251 @@ import (
 	"pgregory.net/rapid"
 )
 
-func TestRunLoopFiresOnStart(t *testing.T) {
-	t.Parallel()
+// loopRuns runs RunLoop on the test goroutine until the job has run runs
+// times, each run taking took, and answers when each run started and each
+// instant Scheduled reported. Call it inside a synctest bubble.
+func loopRuns(t *testing.T, opts LoopOptions, runs int, took time.Duration) (ran, armed []time.Time) {
+	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-
-	var fires atomic.Int32
-	// A large interval means only the startup fire can happen; the job cancels
-	// the context so the loop returns after that single run.
+	opts.Scheduled = func(next time.Time) { armed = append(armed, next) }
 	RunLoop(ctx, func(context.Context) {
-		fires.Add(1)
-		cancel()
-	}, LoopOptions{Interval: time.Hour, FireOnStart: true})
+		ran = append(ran, time.Now())
+		time.Sleep(took)
+		if len(ran) == runs {
+			cancel()
+		}
+	}, opts)
+	return ran, armed
+}
 
-	if got := fires.Load(); got != 1 {
-		t.Errorf("fires = %d, want 1 (startup fire only)", got)
+func wantRuns(t *testing.T, ran []time.Time, want ...time.Time) {
+	t.Helper()
+	if len(ran) != len(want) {
+		t.Fatalf("runs at %v, want %v", ran, want)
+	}
+	for i := range want {
+		if !ran[i].Equal(want[i]) {
+			t.Errorf("run %d at %s, want %s", i, ran[i].UTC(), want[i].UTC())
+		}
 	}
 }
 
-func TestRunLoopTicksRepeatedly(t *testing.T) {
+func utc2000(mo time.Month, d, h, m int) time.Time {
+	return time.Date(2000, mo, d, h, m, 0, 0, time.UTC)
+}
+
+// The expected instants below come from LoopOptions' rules and the EU
+// daylight-saving rule: Europe/Paris moves from CET (+1) to CEST (+2) on
+// 2000-03-26 at 01:00 UTC and back on 2000-10-29 at 01:00 UTC. A synctest
+// bubble's clock starts at 2000-01-01T00:00:00Z.
+func TestRunLoopFromLast(t *testing.T) {
 	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		ctx, cancel := context.WithCancel(t.Context())
-		defer cancel()
+	paris, err := time.LoadLocation("Europe/Paris")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hourly := Scheduled(time.Hour)
 
-		var fires atomic.Int32
-		done := make(chan struct{})
-		go func() {
-			RunLoop(ctx, func(context.Context) { fires.Add(1) },
-				LoopOptions{Interval: 10 * time.Millisecond})
-			close(done)
-		}()
+	t.Run("a zero Last runs at once", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			start := time.Now()
+			ran, _ := loopRuns(t, LoopOptions{Cadence: hourly}, 2, 0)
+			wantRuns(t, ran, start, start.Add(time.Hour))
+		})
+		synctest.Test(t, func(t *testing.T) {
+			start := time.Now()
+			ran, _ := loopRuns(t, LoopOptions{Cadence: Daily(2, 30, paris)}, 2, 0)
+			wantRuns(t, ran, start, utc2000(1, 1, 1, 30))
+		})
+	})
 
-		synctest.Sleep(75 * time.Millisecond)
-		cancel()
-		<-done
-
-		// Synthetic time makes the cadence exact instead of a floor.
-		// FireOnStart is false, so the first run is one interval in: ticks land
-		// at 10ms through 70ms and the eighth would land at 80ms, past the 75ms
-		// observation point. On a real clock this could only assert ">= 2",
-		// which a loop that fired twice and stalled would also satisfy.
-		if got := fires.Load(); got != 7 {
-			t.Errorf("fires = %d, want exactly 7 (ticks at 10ms..70ms within 75ms)", got)
+	t.Run("a Last a whole cadence ago or more runs at once", func(t *testing.T) {
+		t.Parallel()
+		for _, ago := range []time.Duration{time.Hour, 3 * time.Hour} {
+			synctest.Test(t, func(t *testing.T) {
+				start := time.Now()
+				ran, _ := loopRuns(t, LoopOptions{Cadence: hourly, Last: start.Add(-ago)}, 1, 0)
+				wantRuns(t, ran, start)
+			})
 		}
 	})
-}
 
-func TestRunLoopReturnsOnNonPositiveInterval(t *testing.T) {
-	t.Parallel()
-	var fires atomic.Int32
-	RunLoop(t.Context(), func(context.Context) { fires.Add(1) },
-		LoopOptions{Interval: 0, FireOnStart: true})
-	if got := fires.Load(); got != 0 {
-		t.Errorf("fires = %d, want 0 (a non-positive interval must not loop)", got)
-	}
-}
+	t.Run("a Last inside the cadence waits for the rest", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			start := time.Now()
+			ran, _ := loopRuns(t, LoopOptions{Cadence: hourly, Last: start.Add(-20 * time.Minute)}, 1, 0)
+			wantRuns(t, ran, start.Add(40*time.Minute))
+		})
+	})
 
-func TestRunLoopDoesNotFireWhenAlreadyCancelled(t *testing.T) {
-	t.Parallel()
-	// Deliberately pre-cancelled, not t.Context(): the cancelled context IS
-	// the fixture for this test.
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
+	t.Run("Last now waits a whole cadence", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			start := time.Now()
+			ran, _ := loopRuns(t, LoopOptions{Cadence: hourly, Last: start}, 1, 0)
+			wantRuns(t, ran, start.Add(time.Hour))
+		})
+	})
 
-	var fires atomic.Int32
-	RunLoop(ctx, func(context.Context) { fires.Add(1) },
-		LoopOptions{Interval: time.Hour, FireOnStart: true})
-	if got := fires.Load(); got != 0 {
-		t.Errorf("fires = %d, want 0 (an already-cancelled context must not run the job)", got)
-	}
+	t.Run("a future Last waits a cadence after it", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			start := time.Now()
+			ran, _ := loopRuns(t, LoopOptions{Cadence: hourly, Last: start.Add(30 * time.Minute)}, 1, 0)
+			wantRuns(t, ran, start.Add(90*time.Minute))
+		})
+	})
+
+	t.Run("each later wait counts from the run's end", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			start := time.Now()
+			ran, _ := loopRuns(t, LoopOptions{Cadence: hourly}, 2, 10*time.Minute)
+			wantRuns(t, ran, start, start.Add(70*time.Minute))
+		})
+	})
+
+	t.Run("a Daily cadence runs at its wall-clock time and never jitters", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			opts := LoopOptions{Cadence: Daily(2, 30, paris), Jitter: 0.5, Last: time.Now()}
+			ran, _ := loopRuns(t, opts, 3, 0)
+			// 02:30 CET is 01:30 UTC.
+			wantRuns(t, ran, utc2000(1, 1, 1, 30), utc2000(1, 2, 1, 30), utc2000(1, 3, 1, 30))
+		})
+	})
+
+	t.Run("a Daily Last before the most recent due instant runs once at once", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			start := time.Now()
+			// Three due instants (29, 30 and 31 December) passed since Last.
+			last := time.Date(1999, 12, 28, 12, 0, 0, 0, time.UTC)
+			ran, _ := loopRuns(t, LoopOptions{Cadence: Daily(2, 30, paris), Last: last}, 2, 0)
+			wantRuns(t, ran, start, utc2000(1, 1, 1, 30))
+		})
+	})
+
+	t.Run("a Daily run that ran long does not move the next", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			opts := LoopOptions{Cadence: Daily(2, 30, paris), Last: time.Now()}
+			ran, _ := loopRuns(t, opts, 2, 2*time.Hour)
+			wantRuns(t, ran, utc2000(1, 1, 1, 30), utc2000(1, 2, 1, 30))
+		})
+	})
+
+	t.Run("a Daily cadence runs at the first instant after the spring gap", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			time.Sleep(time.Until(utc2000(3, 25, 12, 0)))
+			opts := LoopOptions{Cadence: Daily(2, 30, paris), Last: utc2000(3, 25, 1, 30)}
+			ran, _ := loopRuns(t, opts, 2, 0)
+			// 26 March has no 02:30: the clock jumps from 02:00 CET to 03:00
+			// CEST at 01:00 UTC. 02:30 CEST on the 27th is 00:30 UTC.
+			wantRuns(t, ran, utc2000(3, 26, 1, 0), utc2000(3, 27, 0, 30))
+		})
+	})
+
+	t.Run("a Daily cadence runs once in the autumn repeat, at the first", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			time.Sleep(time.Until(utc2000(10, 28, 12, 0)))
+			opts := LoopOptions{Cadence: Daily(2, 30, paris), Last: utc2000(10, 28, 0, 30)}
+			ran, _ := loopRuns(t, opts, 2, 0)
+			// 29 October reads 02:30 at 00:30 UTC (CEST) and again at 01:30
+			// UTC (CET); 02:30 CET on the 30th is 01:30 UTC.
+			wantRuns(t, ran, utc2000(10, 29, 0, 30), utc2000(10, 30, 1, 30))
+		})
+	})
+
+	t.Run("an interval cadence jitters each wait, the first included", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			const every, jitter = 10 * time.Second, 0.10
+			start := time.Now()
+			ran, _ := loopRuns(t, LoopOptions{Cadence: Scheduled(every), Jitter: jitter, Last: start}, 20, 0)
+			lo, hi := every-time.Second, every+time.Second
+			prev, spread := start, false
+			for i, at := range ran {
+				gap := at.Sub(prev)
+				if gap < lo || gap >= hi {
+					t.Errorf("run %d came %s after the previous end, want within [%s, %s)", i, gap, lo, hi)
+				}
+				spread = spread || gap != every
+				prev = at
+			}
+			if !spread {
+				t.Errorf("every wait was exactly %s over %d runs, want a jittered spread", every, len(ran))
+			}
+			firstSpread := false
+			for range 20 {
+				from := time.Now()
+				first, _ := loopRuns(t, LoopOptions{Cadence: Scheduled(every), Jitter: jitter, Last: from}, 1, 0)
+				if wait := first[0].Sub(from); wait < lo || wait >= hi {
+					t.Errorf("first run came %s after Last, want within [%s, %s)", wait, lo, hi)
+				}
+				firstSpread = firstSpread || first[0].Sub(from) != every
+			}
+			if !firstSpread {
+				t.Errorf("the first wait was exactly %s in 20 loops, want it jittered too", every)
+			}
+		})
+	})
+
+	t.Run("TriggerOnly returns at once", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			for _, c := range []Cadence{TriggerOnly(), {}} {
+				ran, armed := loopRuns(t, LoopOptions{Cadence: c}, 1, 0)
+				if len(ran) != 0 || len(armed) != 0 {
+					t.Errorf("RunLoop(%+v) ran %v and armed %v, want neither", c, ran, armed)
+				}
+			}
+		})
+	})
+
+	t.Run("Scheduled reports each armed instant", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			start := time.Now()
+			const runs = 3
+			ran, armed := loopRuns(t, LoopOptions{Cadence: hourly, Last: start.Add(-20 * time.Minute)}, runs, 0)
+			// The job cancels on its last run, so RunLoop arms one more timer,
+			// reports it and returns before it fires.
+			want := []time.Time{start.Add(40 * time.Minute), start.Add(100 * time.Minute), start.Add(160 * time.Minute), start.Add(220 * time.Minute)}
+			if len(armed) != runs+1 {
+				t.Fatalf("armed %v, want %v", armed, want)
+			}
+			for i := range want {
+				if !armed[i].Equal(want[i]) {
+					t.Errorf("armed %d = %s, want %s", i, armed[i].UTC(), want[i].UTC())
+				}
+			}
+			wantRuns(t, ran, want[:runs]...)
+		})
+	})
+
+	t.Run("a cancelled context runs nothing", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			// A zero Last arms a timer that fires at once, so select can pick
+			// either ready case; 20 loops make a missed re-check near certain
+			// to run the job.
+			var runs int
+			for range 20 {
+				RunLoop(ctx, func(context.Context) { runs++ }, LoopOptions{Cadence: hourly})
+			}
+			if runs != 0 {
+				t.Errorf("runs = %d, want 0 on a cancelled context", runs)
+			}
+		})
+	})
 }
 
 func TestJitteredDelayNoJitterReturnsInterval(t *testing.T) {
@@ -101,10 +275,6 @@ func TestJitteredDelayNoJitterReturnsInterval(t *testing.T) {
 	}
 }
 
-// TestJitteredDelaySpansBothSidesOfTheInterval pins that the ±band actually
-// spreads. The band assertion alone cannot see this: a delay pinned to the
-// interval every single time sits inside [interval−spread, interval+spread]
-// and would spread no restart herd at all.
 func TestJitteredDelaySpansBothSidesOfTheInterval(t *testing.T) {
 	t.Parallel()
 	const (
@@ -143,35 +313,6 @@ func TestJitteredDelayWithinBand(t *testing.T) {
 	})
 }
 
-func TestRunLoopWithJitterTicks(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		ctx, cancel := context.WithCancel(t.Context())
-		defer cancel()
-
-		var fires atomic.Int32
-		done := make(chan struct{})
-		go func() {
-			RunLoop(ctx, func(context.Context) { fires.Add(1) },
-				LoopOptions{Interval: 10 * time.Millisecond, Jitter: 0.10})
-			close(done)
-		}()
-		synctest.Sleep(75 * time.Millisecond)
-		cancel()
-		<-done
-
-		// Jitter draws each delay from [9ms, 11ms), so the count over a 75ms
-		// window is bounded but not fixed: all-minimum draws tick at 9ms..72ms
-		// (8 fires) and all-maximum draws at 11ms..66ms (6). Synthetic time
-		// removes scheduler noise, so the band is the jitter arithmetic alone
-		// rather than a floor chosen to survive a loaded runner. JitteredDelay's
-		// own band is property-tested separately.
-		if got := fires.Load(); got < 6 || got > 8 {
-			t.Errorf("fires = %d, want 6..8 over 75ms at a jittered 10ms interval", got)
-		}
-	})
-}
-
 func TestJitteredDelayClampsFractionAboveOne(t *testing.T) {
 	t.Parallel()
 	rapid.Check(t, func(t *rapid.T) {
@@ -185,142 +326,4 @@ func TestJitteredDelayClampsFractionAboveOne(t *testing.T) {
 				interval, fraction, got, 2*interval)
 		}
 	})
-}
-
-func TestRunLoopFirstDelayShiftsTheFirstTick(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		ctx, cancel := context.WithCancel(t.Context())
-		defer cancel()
-
-		var fires atomic.Int32
-		done := make(chan struct{})
-		go func() {
-			RunLoop(ctx, func(context.Context) { fires.Add(1) },
-				LoopOptions{Interval: 10 * time.Millisecond, FirstDelay: 3 * time.Millisecond})
-			close(done)
-		}()
-		synctest.Sleep(75 * time.Millisecond)
-		cancel()
-		<-done
-
-		// FirstDelay phases the schedule: ticks land at 3ms, then every 10ms
-		// (13ms..73ms), so exactly 8 fire within the 75ms window where the
-		// default phase (10ms..70ms) would fire 7.
-		if got := fires.Load(); got != 8 {
-			t.Errorf("fires = %d, want exactly 8 (ticks at 3ms then 13ms..73ms within 75ms)", got)
-		}
-	})
-}
-
-func TestRunLoopFirstDelayNonPositiveMeansInterval(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		ctx, cancel := context.WithCancel(t.Context())
-		defer cancel()
-
-		var fires atomic.Int32
-		done := make(chan struct{})
-		go func() {
-			RunLoop(ctx, func(context.Context) { fires.Add(1) },
-				LoopOptions{Interval: 10 * time.Millisecond, FirstDelay: -time.Millisecond})
-			close(done)
-		}()
-		synctest.Sleep(75 * time.Millisecond)
-		cancel()
-		<-done
-
-		// The default phase: ticks at 10ms..70ms, exactly as with no FirstDelay.
-		if got := fires.Load(); got != 7 {
-			t.Errorf("fires = %d, want exactly 7 (non-positive FirstDelay keeps the interval phase)", got)
-		}
-	})
-}
-
-func TestRunLoopFireOnStartOverridesFirstDelay(t *testing.T) {
-	t.Parallel()
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-
-	var fires atomic.Int32
-	// FireOnStart wins: the first run is immediate despite a long FirstDelay;
-	// the job cancels so the loop returns after that single run.
-	RunLoop(ctx, func(context.Context) {
-		fires.Add(1)
-		cancel()
-	}, LoopOptions{Interval: time.Hour, FirstDelay: 30 * time.Minute, FireOnStart: true})
-
-	if got := fires.Load(); got != 1 {
-		t.Errorf("fires = %d, want 1 (FireOnStart overrides FirstDelay)", got)
-	}
-}
-
-func TestRunLoopReportsEachArmedFire(t *testing.T) {
-	t.Parallel()
-	const interval = 10 * time.Millisecond
-	cases := []struct {
-		name     string
-		opts     LoopOptions
-		firstMin time.Duration
-		firstMax time.Duration // exclusive; firstMin+1 for an exact first delay
-		gapMin   time.Duration
-		gapMax   time.Duration // exclusive
-	}{
-		{
-			name:     "fire on start reports the start",
-			opts:     LoopOptions{Interval: interval, FireOnStart: true, FirstDelay: 3 * time.Millisecond},
-			firstMin: 0, firstMax: 1,
-			gapMin: interval, gapMax: interval + 1,
-		},
-		{
-			name:     "first delay reports the start plus the delay",
-			opts:     LoopOptions{Interval: interval, FirstDelay: 3 * time.Millisecond},
-			firstMin: 3 * time.Millisecond, firstMax: 3*time.Millisecond + 1,
-			gapMin: interval, gapMax: interval + 1,
-		},
-		{
-			name:     "a jittered interval reports each drawn fire",
-			opts:     LoopOptions{Interval: interval, Jitter: 0.5},
-			firstMin: interval / 2, firstMax: interval * 3 / 2,
-			gapMin: interval / 2, gapMax: interval * 3 / 2,
-		},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			synctest.Test(t, func(t *testing.T) {
-				ctx, cancel := context.WithCancel(t.Context())
-				defer cancel()
-
-				const runs = 5
-				var armed, ran []time.Time
-				opts := tc.opts
-				opts.Scheduled = func(next time.Time) { armed = append(armed, next) }
-				start := time.Now()
-				RunLoop(ctx, func(context.Context) {
-					ran = append(ran, time.Now())
-					if len(ran) == runs {
-						cancel()
-					}
-				}, opts)
-
-				// The job cancels on its last run, so RunLoop arms one more
-				// timer, reports it and returns before it fires.
-				if len(ran) != runs || len(armed) != runs+1 {
-					t.Fatalf("runs = %d, armed = %d, want %d and %d", len(ran), len(armed), runs, runs+1)
-				}
-				if first := armed[0].Sub(start); first < tc.firstMin || first >= tc.firstMax {
-					t.Errorf("first armed fire = start + %s, want within [%s, %s)", first, tc.firstMin, tc.firstMax)
-				}
-				for i, at := range ran {
-					if !at.Equal(armed[i]) {
-						t.Errorf("run %d at start + %s, want the reported start + %s", i, at.Sub(start), armed[i].Sub(start))
-					}
-					if gap := armed[i+1].Sub(at); gap < tc.gapMin || gap >= tc.gapMax {
-						t.Errorf("armed fire %d = run %d + %s, want within [%s, %s)", i+1, i, gap, tc.gapMin, tc.gapMax)
-					}
-				}
-			})
-		})
-	}
 }

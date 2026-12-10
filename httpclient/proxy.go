@@ -1,0 +1,193 @@
+package httpclient
+
+import (
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+
+	"golang.org/x/net/http/httpproxy"
+)
+
+// TransportOption configures the transport [New], [CloneDefaultTransport]
+// and [CATransport] build. It is sealed like [DoOption]: only [WithProxy]
+// implements it.
+type TransportOption interface{ applyTransport(*http.Transport) }
+
+type proxyOption func(*http.Request) (*url.URL, error)
+
+func (o proxyOption) applyTransport(t *http.Transport) { t.Proxy = o }
+
+// WithProxy sets the transport's [http.Transport.Proxy] to proxy, which
+// net/http asks before each request: a nil URL dials direct. Without it, or
+// with a nil proxy, the transport dials every host direct. [ProxyFunc]
+// builds proxy from an app's proxy settings.
+func WithProxy(proxy func(*http.Request) (*url.URL, error)) TransportOption {
+	return proxyOption(proxy)
+}
+
+// configureTransport clears t's Proxy, which a clone of http.DefaultTransport
+// carries as ProxyFromEnvironment, then applies opts, skipping nil ones.
+func configureTransport(t *http.Transport, opts []TransportOption) *http.Transport {
+	t.Proxy = nil
+	for _, o := range opts {
+		if o != nil {
+			o.applyTransport(t)
+		}
+	}
+	return t
+}
+
+// ProxyFunc builds [WithProxy]'s function from the app's HTTP_PROXY,
+// HTTPS_PROXY and NO_PROXY values with golang.org/x/net/http/httpproxy's
+// matching, so localhost and loopback are never proxied. An empty value is
+// unset. A proxy must be an http or https URL with a host, an optional port
+// and no path, query or fragment; userinfo is kept for Proxy-Authorization.
+// A refusal is a *[ProxyError] and success returns a nil error. noProxy is
+// not checked: httpproxy skips an entry it cannot use and exposes no check.
+func ProxyFunc(httpProxy, httpsProxy, noProxy string) (func(*http.Request) (*url.URL, error), error) {
+	if r := checkProxyURL(httpProxy); r != 0 {
+		return nil, &ProxyError{Input: ProxyHTTP, Reason: r}
+	}
+	if r := checkProxyURL(httpsProxy); r != 0 {
+		return nil, &ProxyError{Input: ProxyHTTPS, Reason: r}
+	}
+	cfg := httpproxy.Config{HTTPProxy: httpProxy, HTTPSProxy: httpsProxy, NoProxy: noProxy}
+	forURL := cfg.ProxyFunc()
+	return func(req *http.Request) (*url.URL, error) { return forURL(req.URL) }, nil
+}
+
+// checkProxyURL returns the first rule a non-empty proxy value v breaks, or
+// zero when it has none. url.Parse's error is dropped because it quotes v.
+func checkProxyURL(v string) ProxyReason {
+	if v == "" {
+		return 0
+	}
+	if !strings.Contains(v, "://") {
+		return ProxyNoScheme
+	}
+	u, err := url.Parse(v)
+	switch {
+	case err != nil:
+		return ProxyUnparsable
+	case u.Scheme != "http" && u.Scheme != "https":
+		return ProxyBadScheme
+	case u.Hostname() == "":
+		return ProxyNoHost
+	case !validPort(u.Port()):
+		return ProxyBadPort
+	case u.Path != "" && u.Path != "/":
+		return ProxyHasPath
+	case u.RawQuery != "" || u.ForceQuery:
+		return ProxyHasQuery
+	case strings.Contains(v, "#"):
+		return ProxyHasFragment
+	}
+	return 0
+}
+
+// validPort reports whether p is empty or a port in 1-65535; url.Parse has
+// already refused a port that is not all digits.
+func validPort(p string) bool {
+	if p == "" {
+		return true
+	}
+	n, err := strconv.ParseUint(p, 10, 16)
+	return err == nil && n != 0
+}
+
+// ProxyInput names the [ProxyFunc] setting a [ProxyError] refuses.
+type ProxyInput int
+
+const (
+	// ProxyHTTP is ProxyFunc's httpProxy, the HTTP_PROXY value.
+	ProxyHTTP ProxyInput = iota + 1
+	// ProxyHTTPS is ProxyFunc's httpsProxy, the HTTPS_PROXY value.
+	ProxyHTTPS
+)
+
+var proxyInputNames = [...]string{
+	ProxyHTTP:  "HTTP_PROXY",
+	ProxyHTTPS: "HTTPS_PROXY",
+}
+
+// String returns the name of the environment variable the input holds, or
+// ProxyInput(n) for a value outside the constants.
+func (i ProxyInput) String() string {
+	if i >= ProxyHTTP && int(i) < len(proxyInputNames) {
+		return proxyInputNames[i]
+	}
+	return "ProxyInput(" + strconv.Itoa(int(i)) + ")"
+}
+
+// ProxyReason names the rule a refused [ProxyFunc] value breaks.
+type ProxyReason int
+
+const (
+	// ProxyNoScheme means the value has no scheme:// prefix, such as a bare
+	// host:port.
+	ProxyNoScheme ProxyReason = iota + 1
+	// ProxyUnparsable means url.Parse refuses the value.
+	ProxyUnparsable
+	// ProxyBadScheme means the scheme is neither http nor https.
+	ProxyBadScheme
+	// ProxyNoHost means the URL has no host.
+	ProxyNoHost
+	// ProxyBadPort means the port is outside 1-65535.
+	ProxyBadPort
+	// ProxyHasPath means the URL has a path other than "/".
+	ProxyHasPath
+	// ProxyHasQuery means the URL has a query, an empty one included.
+	ProxyHasQuery
+	// ProxyHasFragment means the URL has a fragment, an empty one included.
+	ProxyHasFragment
+)
+
+var proxyReasonNames = [...]string{
+	ProxyNoScheme:    "no_scheme",
+	ProxyUnparsable:  "unparsable",
+	ProxyBadScheme:   "bad_scheme",
+	ProxyNoHost:      "no_host",
+	ProxyBadPort:     "bad_port",
+	ProxyHasPath:     "has_path",
+	ProxyHasQuery:    "has_query",
+	ProxyHasFragment: "has_fragment",
+}
+
+// String returns the reason's snake_case name, or ProxyReason(n) for a value
+// outside the constants.
+func (r ProxyReason) String() string {
+	if r >= ProxyNoScheme && int(r) < len(proxyReasonNames) {
+		return proxyReasonNames[r]
+	}
+	return "ProxyReason(" + strconv.Itoa(int(r)) + ")"
+}
+
+// ProxyError is [ProxyFunc]'s refusal of one setting. It holds the setting
+// and the rule, never the value or a cause, and unwraps to nothing: a proxy
+// URL can carry a password, url.Parse's own error quotes the whole value, and
+// a caller logs this error at start.
+type ProxyError struct {
+	Input  ProxyInput
+	Reason ProxyReason
+}
+
+// Error renders Input and Reason alone; a nil *ProxyError renders
+// "httpclient: invalid proxy setting".
+func (e *ProxyError) Error() string {
+	if e == nil {
+		return "httpclient: invalid proxy setting"
+	}
+	return "invalid " + e.Input.String() + ": " + e.Reason.String()
+}
+
+// ProxyReason returns the refusal's reason as a fixed text from a closed
+// set, Reason's String without Input, for a caller that names the setting
+// itself. It never holds any part of the refused value. A nil *ProxyError
+// answers "not a valid proxy setting".
+func (e *ProxyError) ProxyReason() string {
+	if e == nil {
+		return "not a valid proxy setting"
+	}
+	return e.Reason.String()
+}

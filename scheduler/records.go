@@ -15,9 +15,10 @@ type Records interface {
 	// Insert writes a new record holding key, stamping QueuedAt and the key's
 	// Until (QueuedAt plus its Window), and answers it. With a key it first
 	// looks the key up and, when a record holds it, answers that record and
-	// true without writing (a keyed resend). A key whose Until has passed is
-	// absent; a zero Window never passes. It answers ErrCapacity when no
-	// record may make room.
+	// true without writing (a keyed resend), whatever its Fingerprint: the
+	// executor compares it. A key whose Until has passed is absent; a zero
+	// Window never passes. It answers ErrCapacity when no record may make
+	// room.
 	Insert(ctx context.Context, r Record, key *Key) (Record, bool, error)
 	// Put writes r over the stored record at the stored Rev plus one, whatever
 	// r.Rev says, unless the stored record has ended; then it writes nothing
@@ -32,7 +33,8 @@ type Records interface {
 	// Get answers the record of id, false when there is none.
 	Get(ctx context.Context, id ID) (Record, bool, error)
 	// ByKey answers the record holding the idempotency key of credential on
-	// row, false once that key's Until has passed; a zero Window never passes.
+	// row, whatever its Fingerprint, false once that key's Until has passed;
+	// a zero Window never passes.
 	ByKey(ctx context.Context, credential, row, key string) (Record, bool, error)
 	// Dismiss moves line of id from review to skipped, keeping its reason and
 	// facts, and moves Rev. A line in range that is not in review writes
@@ -165,7 +167,8 @@ type ScheduledScope struct {
 
 // Key is a start's idempotency slot: the credential, the row's name, the key
 // the client sent, its request's fingerprint and the row's window. Until is
-// stamped by Records.Insert; the value a caller sets is ignored.
+// stamped by Records.Insert; the value a caller sets is ignored. Start answers
+// ErrKeyMismatch to a start whose key is held under another Fingerprint.
 type Key struct {
 	Until                time.Time
 	Credential, Row, Key string

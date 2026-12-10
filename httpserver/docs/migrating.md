@@ -2,6 +2,24 @@
 
 This page lists, newest first, what each breaking release of httpserver asks you to change. Do the edits of every release between your version and the new one, oldest first. The move from v1 is the README's [Moving from v1](../README.md#moving-from-v1) list.
 
+## Upgrading to v3.0.0-dev.13
+
+`DecodeJSONInto` and `DecodeBody` now decode with [`jsonx`](https://pkg.go.dev/github.com/cplieger/go/jsonx) instead of `encoding/json`, which replaced invalid UTF-8 and lone surrogates with U+FFFD and so handed your handler text the client never sent. Bodies that decoded before are now refused. `DecodeBody` answers each with its usual 400 `bad_request`, and `DecodeJSONInto` returns an error you match with `errors.Is`:
+
+- invalid UTF-8 in a string, or an escaped lone surrogate such as `"\ud800"`: `jsonx.ErrInvalidUTF8`
+- a Unicode noncharacter, raw or escaped (U+FDD0 to U+FDEF, or any code point ending in FFFE or FFFF): `jsonx.ErrInvalidUTF8`
+- a repeated object key: `jsonx.ErrDuplicateKey`. Into a struct, two keys that differ only in case are a repeat. Into a `map[string]T` or an `any`, only an exact repeat counts. A map with numeric keys also refuses two spellings of one number, such as `1` and `01`.
+- more than 100,000 array elements and object members across the whole body: `jsonx.ErrLimit`
+- objects and arrays nested more than 64 deep: `jsonx.ErrLimit`
+
+An oversized body is still a `*http.MaxBytesError`, an empty body is still `io.EOF`, and a value of the wrong type is still a `*json.UnmarshalTypeError`. Five edits:
+
+1. Set defaults after the call, not before. A body that passes replaces the value you pass a pointer to, so a field you set before the call and the body leaves out is now zero. A refused body leaves the value untouched instead of partly filled.
+2. Rewrite any test or log alert that matches an `encoding/json` syntax error. A malformed body now returns an error wrapping `jsonx.ErrMalformed`, and its text starts `jsonx: malformed JSON`.
+3. Expect `ErrTrailingData` for anything but whitespace after the value. It meant only a second JSON value, and other trailing bytes, such as `{"a":1} junk`, came back as a syntax error.
+4. Decode a body larger than these bounds allow yourself: call `LimitBody`, read the body, and call `jsonx.Unmarshal` with raised `jsonx.Limits`. A caller that sends 413 for `*http.MaxBytesError` and 400 for any other error needs no change for the new refusals.
+5. Convert numbers decoded into an `any`. A number decoded into an `any`, such as a `map[string]any` value or an `any` field, is now a `json.Number`, not a `float64`. An integer above 2^53 stays exact, and a number too large for a `float64`, such as `1e1000`, now decodes instead of returning `*json.UnmarshalTypeError`. Convert it with `Float64()` or `Int64()`, or decode into a typed field. Typed number fields are unchanged.
+
 ## Upgrading to v3.0.0-dev.8
 
 When `Serve` returns before `ctx` is cancelled, because the accept loop failed or you stopped the server yourself, `Run` now calls `srv.Shutdown` before it runs your `WithServeExit` hook or returns. The handlers on connections `Serve` had already accepted were still running when the hook ran, so a teardown that closed a store could close it under them. Nothing in your code has to change for that, but three things behave differently:

@@ -11,6 +11,8 @@ import (
 	"slices"
 	"sync"
 	"sync/atomic"
+
+	"github.com/cplieger/go/httpclient/v2"
 )
 
 // wireCheckKey carries a stored read's [wireCheck] to [Guard].
@@ -108,12 +110,25 @@ func (b *wireBody) Read(p []byte) (int, error) {
 // did not get from next as next gave it, or that reports another request, is
 // neither served nor kept. A read that reaches no guard is never served or kept.
 // A [RoundTripper] guards its own next; do not put another guard inside it.
-// Nil next means [http.DefaultTransport].
+// A nil next dials direct, never through HTTP_PROXY or HTTPS_PROXY, as the
+// package doc describes.
 func Guard(next http.RoundTripper) http.RoundTripper {
 	if next == nil {
-		next = http.DefaultTransport
+		next = directTransport()
 	}
 	return cacheGuard{next: next}
+}
+
+// direct is the one transport every nil next shares, so they share its pool.
+var direct, directErr = httpclient.CloneDefaultTransport()
+
+// directTransport returns direct, checked here so a missing clone panics at
+// construction instead of as a typed nil in RoundTrip.
+func directTransport() http.RoundTripper {
+	if directErr != nil {
+		panic("httpcache: no transport for a nil next: " + directErr.Error())
+	}
+	return direct
 }
 
 type cacheGuard struct {

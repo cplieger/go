@@ -3,6 +3,8 @@ package scheduler
 import (
 	"testing"
 	"time"
+	// Europe/Paris must load on a host with no zoneinfo.
+	_ "time/tzdata"
 )
 
 func TestCadenceBounds(t *testing.T) {
@@ -89,6 +91,127 @@ func TestCadenceBounds(t *testing.T) {
 		}
 		if got := c.wait(false); got != 0 {
 			t.Errorf("TriggerOnly().Retry(15m).wait(false) = %v, want 0", got)
+		}
+	})
+}
+
+func TestDaily(t *testing.T) {
+	paris, err := time.LoadLocation("Europe/Paris")
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := func(mo time.Month, d, h, m int) time.Time {
+		return time.Date(2000, mo, d, h, m, 0, 0, time.UTC)
+	}
+	c := Daily(2, 30, paris)
+
+	// The EU rule moves the clock on the last Sunday of March and of October at
+	// 01:00 UTC: 2000-03-26 (CET +1 to CEST +2) and 2000-10-29 (back).
+	t.Run("due instants follow the wall clock", func(t *testing.T) {
+		if got, want := c.dueAfter(at(time.March, 24, 12, 0)), at(time.March, 25, 1, 30); !got.Equal(want) {
+			t.Errorf("dueAfter(24 Mar 12:00Z) = %v, want %v (02:30 CET)", got, want)
+		}
+		if got, want := c.dueAfter(at(time.March, 26, 12, 0)), at(time.March, 27, 0, 30); !got.Equal(want) {
+			t.Errorf("dueAfter(26 Mar 12:00Z) = %v, want %v (02:30 CEST)", got, want)
+		}
+	})
+
+	t.Run("the spring gap runs at the first instant after it", func(t *testing.T) {
+		if got, want := c.dueAfter(at(time.March, 25, 12, 0)), at(time.March, 26, 1, 0); !got.Equal(want) {
+			t.Errorf("dueAfter(25 Mar 12:00Z) = %v, want %v (03:00 CEST)", got, want)
+		}
+	})
+
+	t.Run("the autumn repeat runs once, at the first", func(t *testing.T) {
+		if got, want := c.dueAfter(at(time.October, 28, 12, 0)), at(time.October, 29, 0, 30); !got.Equal(want) {
+			t.Errorf("dueAfter(28 Oct 12:00Z) = %v, want %v (the first 02:30, CEST)", got, want)
+		}
+		if got, want := c.dueAfter(at(time.October, 29, 0, 30)), at(time.October, 30, 1, 30); !got.Equal(want) {
+			t.Errorf("dueAfter(29 Oct 00:30Z) = %v, want %v (not the second 02:30)", got, want)
+		}
+	})
+
+	t.Run("an out-of-range hour or minute normalises as time.Date does", func(t *testing.T) {
+		if Daily(26, 30, paris) != c {
+			t.Errorf("Daily(26, 30) = %+v, want Daily(2, 30) %+v", Daily(26, 30, paris), c)
+		}
+		if Daily(3, -30, paris) != c {
+			t.Errorf("Daily(3, -30) = %+v, want Daily(2, 30) %+v", Daily(3, -30, paris), c)
+		}
+		if Daily(-1, 0, paris) != Daily(23, 0, paris) {
+			t.Errorf("Daily(-1, 0) = %+v, want Daily(23, 0) %+v", Daily(-1, 0, paris), Daily(23, 0, paris))
+		}
+		if Daily(0, 150, paris) != c {
+			t.Errorf("Daily(0, 150) = %+v, want Daily(2, 30) %+v", Daily(0, 150, paris), c)
+		}
+	})
+
+	t.Run("a nil location is UTC", func(t *testing.T) {
+		if Daily(2, 30, nil) != Daily(2, 30, time.UTC) {
+			t.Errorf("Daily(2, 30, nil) = %+v, want Daily(2, 30, time.UTC)", Daily(2, 30, nil))
+		}
+		if got, want := Daily(2, 30, nil).dueAfter(at(time.March, 10, 12, 0)), at(time.March, 11, 2, 30); !got.Equal(want) {
+			t.Errorf("Daily(2, 30, nil).dueAfter(10 Mar 12:00Z) = %v, want %v", got, want)
+		}
+	})
+
+	t.Run("Every answers 24 hours, true", func(t *testing.T) {
+		if every, ok := c.Every(); !ok || every != 24*time.Hour {
+			t.Errorf("Daily(2, 30).Every() = %v, %v; want 24h, true", every, ok)
+		}
+	})
+
+	t.Run("equal cadences compare the location pointer", func(t *testing.T) {
+		if Daily(2, 30, paris) != c {
+			t.Error("Daily(2, 30, paris) != Daily(2, 30, paris) on one location pointer")
+		}
+		other, err := time.LoadLocation("Europe/Paris")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if Daily(2, 30, other) == c {
+			t.Error("Daily on a separately loaded Europe/Paris == Daily on the first copy, want unequal")
+		}
+		if c == Scheduled(24*time.Hour) {
+			t.Error("Daily(2, 30) == Scheduled(24h), want unequal")
+		}
+	})
+
+	t.Run("no jitter", func(t *testing.T) {
+		for range 20 {
+			if got, want := c.next(at(time.March, 10, 12, 0), true, 0.5), at(time.March, 11, 1, 30); !got.Equal(want) {
+				t.Fatalf("next(10 Mar 12:00Z, done, jitter 0.5) = %v, want exactly %v", got, want)
+			}
+		}
+	})
+
+	t.Run("Retry never moves the anchor", func(t *testing.T) {
+		end := at(time.March, 10, 1, 40)
+		if got, want := c.Retry(15*time.Minute).next(end, false, 0), at(time.March, 10, 1, 55); !got.Equal(want) {
+			t.Errorf("Retry(15m).next(failed end 01:40Z) = %v, want %v", got, want)
+		}
+		if got, want := c.Retry(24*time.Hour).next(end, false, 0), at(time.March, 11, 1, 30); !got.Equal(want) {
+			t.Errorf("Retry(24h).next(failed end 01:40Z) = %v, want the next due instant %v", got, want)
+		}
+		if got, want := c.Retry(15*time.Minute).next(end, true, 0), at(time.March, 11, 1, 30); !got.Equal(want) {
+			t.Errorf("Retry(15m).next(done end 01:40Z) = %v, want %v", got, want)
+		}
+	})
+
+	t.Run("the anchor is the most recent due instant at or before", func(t *testing.T) {
+		for name, tc := range map[string]struct{ at, want time.Time }{
+			"after the day's instant":  {at(time.March, 10, 1, 40), at(time.March, 10, 1, 30)},
+			"at the day's instant":     {at(time.March, 10, 1, 30), at(time.March, 10, 1, 30)},
+			"before the day's instant": {at(time.March, 10, 1, 0), at(time.March, 9, 1, 30)},
+			"after the spring gap":     {at(time.March, 26, 1, 10), at(time.March, 26, 1, 0)},
+		} {
+			if got := c.anchor(tc.at); !got.Equal(tc.want) {
+				t.Errorf("%s: anchor(%v) = %v, want %v", name, tc.at, got, tc.want)
+			}
+		}
+		x := at(time.March, 10, 1, 40)
+		if got := Scheduled(time.Hour).anchor(x); !got.Equal(x) {
+			t.Errorf("Scheduled(1h).anchor(%v) = %v, want it unchanged", x, got)
 		}
 	})
 }

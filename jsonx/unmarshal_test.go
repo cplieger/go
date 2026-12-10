@@ -1,11 +1,11 @@
 package jsonx_test
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"maps"
 	"math"
+	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
@@ -249,30 +249,29 @@ func TestUnmarshalRefusesTrailingData(t *testing.T) {
 	}
 }
 
-// TestUnmarshalRefusesARepeatedKey pins the fold-matched duplicate rule and
-// its boundary: a repeat is per object, so two sibling objects may each carry
-// the same key.
+// TestUnmarshalRefusesARepeatedKey pins the duplicate rule's boundary: a
+// repeat is per object, so two sibling objects may each carry the same key.
 func TestUnmarshalRefusesARepeatedKey(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		body    string
+		dst     any
 		refused bool
 	}{
-		{"an exact repeat", `{"a":1,"a":2}`, true},
-		{"a case-only repeat", `{"id":1,"ID":2}`, true},
-		{"a repeat in a nested object", `{"o":{"a":1,"a":2}}`, true},
-		{"a repeat deeper than the first object", `{"o":{"p":{"a":1,"A":2}}}`, true},
-		{"a repeat inside an array element", `[{"a":1,"A":2}]`, true},
-		{"sibling objects in an array reusing a key", `[{"a":1},{"a":2}]`, false},
-		{"sibling objects in an object reusing a key", `{"x":{"a":1},"y":{"a":2}}`, false},
-		{"a key reused one level down", `{"a":{"a":1}}`, false},
-		{"three siblings reusing a key", `[{"a":1},{"a":2},{"a":3}]`, false},
+		{"an exact repeat", `{"a":1,"a":2}`, new(any), true},
+		{"a case-only repeat into a struct", `{"id":1,"ID":2}`, new(struct{ ID int }), true},
+		{"a repeat in a nested object", `{"o":{"a":1,"a":2}}`, new(any), true},
+		{"a repeat deeper than the first object", `{"o":{"p":{"a":1,"A":2}}}`, new(struct{ O struct{ P struct{ A int } } }), true},
+		{"a repeat inside an array element", `[{"a":1,"A":2}]`, new([]struct{ A int }), true},
+		{"sibling objects in an array reusing a key", `[{"a":1},{"a":2}]`, new(any), false},
+		{"sibling objects in an object reusing a key", `{"x":{"a":1},"y":{"a":2}}`, new(any), false},
+		{"a key reused one level down", `{"a":{"a":1}}`, new(any), false},
+		{"three siblings reusing a key", `[{"a":1},{"a":2},{"a":3}]`, new(any), false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			var got any
-			err := jsonx.Unmarshal([]byte(tc.body), &got, generous())
+			err := jsonx.Unmarshal([]byte(tc.body), tc.dst, generous())
 			if refused := errors.Is(err, jsonx.ErrDuplicateKey); refused != tc.refused {
 				t.Fatalf("Unmarshal(%s) duplicate-key refusal = %v (%v), want %v", tc.body, refused, err, tc.refused)
 			}
@@ -286,6 +285,131 @@ func TestUnmarshalRefusesARepeatedKey(t *testing.T) {
 	}
 }
 
+// embeddedBase is promoted into withEmbedded, so a folded name there
+// resolves to no field.
+type embeddedBase struct{ ID int }
+
+type withEmbedded struct {
+	embeddedBase
+	Env map[string]string
+}
+
+// envHolder's Env is promoted into promotedEnv and, under a tag, nested in
+// taggedEmbed.
+type envHolder struct{ Env map[string]string }
+
+type promotedEnv struct{ envHolder }
+
+type taggedEmbed struct {
+	envHolder `json:"inner"`
+}
+
+// deepEnv's Env is hidden by shallowEnv's own, which json.Unmarshal fills.
+type deepEnv struct{ Env struct{ X int } }
+
+type shallowEnv struct {
+	deepEnv
+	Env map[string]string
+}
+
+// twinEnv embeds two structs that both give Env at one depth, so
+// json.Unmarshal fills neither.
+type twinEnv struct {
+	envHolder
+	deepEnv
+}
+
+// selfEmbedded embeds a pointer to itself, whose names its own hide.
+type selfEmbedded struct {
+	*selfEmbedded
+	Env map[string]string
+}
+
+// oddTagBeside has a tag name the pass does not read as plain beside a
+// plain map field.
+type oddTagBeside struct {
+	Odd int `json:"a·b"`
+	Env map[string]string
+}
+
+// TestUnmarshalFollowsTheDestinationForRepeatedKeys pins which repeat each
+// destination refuses: names equal under strings.EqualFold where a struct
+// takes them, since json.Unmarshal matches its fields case-insensitively;
+// exact repeats only where a map or an interface keeps each name; and the
+// folded rule wherever the walk cannot resolve the destination.
+func TestUnmarshalFollowsTheDestinationForRepeatedKeys(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		body    string
+		dst     any
+		refused bool
+	}{
+		{"case-different keys of a map field", `{"env":{"http_proxy":"a","HTTP_PROXY":"b"}}`, new(struct{ Env map[string]string }), false},
+		{"case-different names of struct fields", `{"Name":1,"name":2}`, new(struct{ Name int }), true},
+		{"an exact repeat in a map field", `{"env":{"a":"1","a":"2"}}`, new(struct{ Env map[string]string }), true},
+		{"case-different keys of a top-level map", `{"a":1,"A":2}`, new(map[string]int), false},
+		{"case-different keys of a map behind a pointer", `{"env":{"a":"1","A":"2"}}`, new(struct{ Env *map[string]string }), false},
+		{"case-different keys of an interface field", `{"extra":{"a":1,"A":2}}`, new(struct{ Extra any }), false},
+		{"case-different keys in a slice of maps", `[{"a":1,"A":2}]`, new([]map[string]int), false},
+		{"case-different names of a struct in a map", `{"x":{"Name":1,"name":2}}`, new(map[string]struct{ Name int }), true},
+		{"case-different keys of a type that decodes itself", `{"raw":{"a":1,"A":2}}`, new(struct{ Raw json.RawMessage }), true},
+		{"case-different keys of a map whose key type decodes itself", `{"::a":1,"::A":2}`, new(map[netip.Addr]int), true},
+		{"case-different keys of a member with no field", `{"drop":{"a":1,"A":2}}`, new(struct{ Keep int }), true},
+		{"integer keys equal by value", `{"1":"a","01":"b"}`, new(map[int]string), true},
+		{"float keys equal by value", `{"1":"a","1e0":"b"}`, new(map[float64]string), true},
+		{"float keys of zero and negative zero", `{"0":"a","-0":"b"}`, new(map[float64]string), true},
+		{"float32 keys equal at float32 width", `{"1":"a","1.00000001":"b"}`, new(map[float32]string), true},
+		{"float32 keys above 2^24 equal at float32 width", `{"16777216":"a","16777217":"b"}`, new(map[float32]string), true},
+		{"float64 keys of different values", `{"16777216":"a","16777217":"b"}`, new(map[float64]string), false},
+		{"two NaN spellings of float keys", `{"NaN":"a","nan":"b"}`, new(map[float64]string), false},
+		{"integer keys of different values", `{"1":"a","2":"b"}`, new(map[uint8]string), false},
+		{"case-different keys of a map with a named string key", `{"a":1,"A":2}`, new(map[jsonx.Reason]int), false},
+		{"a map field named exactly beside an embedded struct", `{"Env":{"a":"1","A":"2"}}`, new(withEmbedded), false},
+		{"a map field reached by folding beside an embedded struct", `{"env":{"a":"1","A":"2"}}`, new(withEmbedded), false},
+		{"case-different keys of a promoted map field", `{"env":{"http_proxy":"a","HTTP_PROXY":"b"}}`, new(promotedEnv), false},
+		{"case-different keys of a map in a tagged embedded struct", `{"inner":{"env":{"a":"1","A":"2"}}}`, new(taggedEmbed), false},
+		{"case-different names of a tagged embedded struct", `{"inner":{"Env":{},"env":{}}}`, new(taggedEmbed), true},
+		{"a direct map field hiding a promoted struct field", `{"env":{"x":"1","X":"2"}}`, new(shallowEnv), false},
+		{"a name two embedded structs give at one depth", `{"Env":{"a":"1","A":"2"}}`, new(twinEnv), true},
+		{"case-different keys of a map beside a self-embedding pointer", `{"env":{"a":"1","A":"2"}}`, new(selfEmbedded), false},
+		{"case-different keys of a map beside an odd tag name", `{"env":{"http_proxy":"a","HTTP_PROXY":"b"}}`, new(oddTagBeside), false},
+		{"case-different names of a field with an odd tag name", `{"Odd":1,"odd":2}`, new(oddTagBeside), true},
+		{"the exact field name before a folded one", `{"a":{"x":1,"X":2}}`, new(struct {
+			M map[string]int  `json:"a"`
+			S struct{ X int } `json:"A"`
+		}), false},
+		{"the exact field name of a struct before a folded map", `{"A":{"x":1,"X":2}}`, new(struct {
+			M map[string]int  `json:"a"`
+			S struct{ X int } `json:"A"`
+		}), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			err := jsonx.Unmarshal([]byte(tc.body), tc.dst, generous())
+			if refused := errors.Is(err, jsonx.ErrDuplicateKey); refused != tc.refused {
+				t.Fatalf("Unmarshal(%s) duplicate-key refusal = %v (%v), want %v", tc.body, refused, err, tc.refused)
+			}
+			if !tc.refused && err != nil {
+				t.Errorf("Unmarshal(%s) = %v, want nil", tc.body, err)
+			}
+		})
+	}
+}
+
+// TestUnmarshalKeepsCaseDifferentMapKeys pins the decoded value behind the
+// map rule: both keys reach the destination, as json.Unmarshal builds them.
+func TestUnmarshalKeepsCaseDifferentMapKeys(t *testing.T) {
+	t.Parallel()
+	var got struct{ Env map[string]string }
+	if err := jsonx.Unmarshal([]byte(`{"env":{"http_proxy":"a","HTTP_PROXY":"b"}}`), &got, generous()); err != nil {
+		t.Fatalf("Unmarshal = %v, want nil", err)
+	}
+	if want := map[string]string{"http_proxy": "a", "HTTP_PROXY": "b"}; !maps.Equal(got.Env, want) {
+		t.Errorf("Env = %v, want %v", got.Env, want)
+	}
+}
+
 // TestUnmarshalRefusesARepeatedKeyInAnIgnoredSubtree pins that the rule is on
 // the document: a destination that never looks at the subtree is refused too.
 func TestUnmarshalRefusesARepeatedKeyInAnIgnoredSubtree(t *testing.T) {
@@ -294,28 +418,6 @@ func TestUnmarshalRefusesARepeatedKeyInAnIgnoredSubtree(t *testing.T) {
 	err := jsonx.Unmarshal([]byte(`{"keep":1,"drop":{"a":1,"A":2}}`), &got, generous())
 	if !errors.Is(err, jsonx.ErrDuplicateKey) {
 		t.Errorf("error = %v, want ErrDuplicateKey", err)
-	}
-}
-
-// TestUnmarshalFoldsNamesAsTheDestinationSeesThem pins the fold against
-// encoding/json's own handling of invalid UTF-8: it replaces each bad byte
-// with U+FFFD, so two names differing only in such bytes are one name at the
-// destination. The oracle is asserted here rather than assumed.
-func TestUnmarshalFoldsNamesAsTheDestinationSeesThem(t *testing.T) {
-	t.Parallel()
-	body := []byte("{\"a\xff\":1,\"a\xfe\":2}")
-
-	var oracle map[string]int
-	if err := json.Unmarshal(body, &oracle); err != nil {
-		t.Fatalf("oracle: json.Unmarshal = %v, want nil", err)
-	}
-	if len(oracle) != 1 {
-		t.Fatalf("oracle: json.Unmarshal built %d entries from %q, want 1 folded entry", len(oracle), body)
-	}
-
-	var got map[string]int
-	if err := jsonx.Unmarshal(body, &got, generous()); !errors.Is(err, jsonx.ErrDuplicateKey) {
-		t.Errorf("Unmarshal = %v, want ErrDuplicateKey", err)
 	}
 }
 
@@ -381,7 +483,7 @@ func TestUnmarshalLeavesTheDestinationUnchangedOnEveryError(t *testing.T) {
 func TestUnmarshalLeavesANilReferenceDestinationUnchanged(t *testing.T) {
 	t.Parallel()
 	var m map[string]int
-	if err := jsonx.Unmarshal([]byte(`{"a":1,"A":2}`), &m, jsonx.Limits{}); err == nil {
+	if err := jsonx.Unmarshal([]byte(`{"a":1,"a":2}`), &m, jsonx.Limits{}); err == nil {
 		t.Fatal("Unmarshal = nil, want ErrDuplicateKey")
 	}
 	if m != nil {
@@ -557,7 +659,7 @@ func TestADuplicateKeyErrorIsBounded(t *testing.T) {
 	t.Parallel()
 	key := strings.Repeat("k", 4096)
 	body := `{"` + key + `":1,"` + strings.ToUpper(key) + `":2}`
-	err := jsonx.Unmarshal([]byte(body), new(any), generous())
+	err := jsonx.Unmarshal([]byte(body), new(struct{}), generous())
 	if !errors.Is(err, jsonx.ErrDuplicateKey) {
 		t.Fatalf("Unmarshal = %v, want ErrDuplicateKey", err)
 	}
@@ -736,53 +838,135 @@ func TestAMalformedErrorNamesTheEndOfTheLastCompleteToken(t *testing.T) {
 	}
 }
 
-// TestUnmarshalReplacesInvalidUTF8AsJSONUnmarshalDoes pins U+FFFD for a bad
-// byte in a value and in a lone name, and the encoded byte kept in a raw
-// destination, with json.Unmarshal as the oracle.
-func TestUnmarshalReplacesInvalidUTF8AsJSONUnmarshalDoes(t *testing.T) {
+// TestUnmarshalRefusesTextThatIsNotUTF8 pins the text rule of RFC 8259 §8.1
+// in names and values, where json.Unmarshal substitutes U+FFFD.
+func TestUnmarshalRefusesTextThatIsNotUTF8(t *testing.T) {
 	t.Parallel()
-	t.Run("a string value", func(t *testing.T) {
+	type held struct {
+		Data json.RawMessage `json:"data"`
+	}
+	for _, tc := range []struct {
+		name string
+		body string
+		dst  any
+	}{
+		{"an invalid byte in a value", "{\"a\":\"x\xffy\"}", nil},
+		{"an invalid byte in a name", "{\"a\xff\":1}", nil},
+		{"a truncated sequence in a value", "[\"x\xe2\x82y\"]", nil},
+		{"an invalid byte in a raw member", "{\"data\":\"x\xff\"}", new(held)},
+		{"a lone high surrogate", `["\ud800"]`, nil},
+		{"a lone low surrogate", `["\udc00"]`, nil},
+		{"a high surrogate before a non-surrogate escape", `["\ud800\u0041"]`, nil},
+		{"a lone surrogate in a name", `{"\ud800":1}`, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if tc.dst == nil {
+				tc.dst = new(any)
+			}
+			err := jsonx.Unmarshal([]byte(tc.body), tc.dst, generous())
+			if !errors.Is(err, jsonx.ErrInvalidUTF8) {
+				t.Fatalf("Unmarshal(%q) = %v, want ErrInvalidUTF8", tc.body, err)
+			}
+			if errors.Is(err, jsonx.ErrMalformed) {
+				t.Errorf("Unmarshal(%q) = %v, want no ErrMalformed", tc.body, err)
+			}
+		})
+	}
+}
+
+// TestUnmarshalRefusesNoncharactersWhenAsked pins RefuseNoncharacters, I-JSON's
+// string rule (RFC 7493 §2.1): off, a noncharacter decodes as the valid
+// Unicode it is; on, it is refused raw or escaped, in a name or a value.
+func TestUnmarshalRefusesNoncharactersWhenAsked(t *testing.T) {
+	t.Parallel()
+	strict := generous()
+	strict.RefuseNoncharacters = true
+	for _, tc := range []struct {
+		name string
+		body string
+		want string
+	}{
+		{"raw U+FFFE and U+FDD0", "\"a\uFFFEb\uFDD0c\"", "a\uFFFEb\uFDD0c"},
+		{"escaped U+FFFE and U+FDD0", `"a\ufffeb\ufdd0c"`, "a\uFFFEb\uFDD0c"},
+		{"a raw U+1FFFF", "\"\U0001FFFF\"", "\U0001FFFF"},
+		{"an escaped U+1FFFF", `"\ud83f\udfff"`, "\U0001FFFF"},
+		{"a raw U+10FFFE", "\"\U0010FFFE\"", "\U0010FFFE"},
+		{"an escaped U+FDEF", `"\ufdef"`, "\uFDEF"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var got string
+			if err := jsonx.Unmarshal([]byte(tc.body), &got, jsonx.Limits{}); err != nil || got != tc.want {
+				t.Errorf("Unmarshal(%q) at the zero Limits = %q, %v, want %q, nil", tc.body, got, err, tc.want)
+			}
+			if err := jsonx.Unmarshal([]byte(tc.body), new(string), strict); !errors.Is(err, jsonx.ErrInvalidUTF8) {
+				t.Errorf("Unmarshal(%q) with RefuseNoncharacters = %v, want ErrInvalidUTF8", tc.body, err)
+			}
+			name := `{` + tc.body + `:1}`
+			if err := jsonx.Unmarshal([]byte(name), new(any), strict); !errors.Is(err, jsonx.ErrInvalidUTF8) {
+				t.Errorf("Unmarshal(%q) with RefuseNoncharacters = %v, want ErrInvalidUTF8", name, err)
+			}
+		})
+	}
+	t.Run("the neighbours of a noncharacter", func(t *testing.T) {
 		t.Parallel()
-		body := []byte("\"a\xff\"")
-		var oracle string
-		if err := json.Unmarshal(body, &oracle); err != nil || oracle != "a\uFFFD" {
-			t.Fatalf("oracle: json.Unmarshal = %q, %v, want \"a\\uFFFD\"", oracle, err)
-		}
-		var got string
-		if err := jsonx.Unmarshal(body, &got, generous()); err != nil || got != "a\uFFFD" {
-			t.Errorf("Unmarshal = %q, %v, want \"a\\uFFFD\", nil", got, err)
+		const body = "[\"\uFDCF\uFDF0\uFFFD\U0001FFFD\U00020000\", \"\\ufdcf\\ufdf0\\ufffd\"]"
+		if err := jsonx.Unmarshal([]byte(body), new(any), strict); err != nil {
+			t.Errorf("Unmarshal(%q) with RefuseNoncharacters = %v, want nil", body, err)
 		}
 	})
-	t.Run("a single name", func(t *testing.T) {
-		t.Parallel()
-		body := []byte("{\"a\xff\":1}")
-		var oracle map[string]int
-		if err := json.Unmarshal(body, &oracle); err != nil || !maps.Equal(oracle, map[string]int{"a\uFFFD": 1}) {
-			t.Fatalf("oracle: json.Unmarshal = %v, %v, want map[a\\uFFFD:1]", oracle, err)
+}
+
+// TestUnmarshalAcceptsASupplementaryPlanePair pins the other side of the
+// surrogate rule: a high surrogate followed by its low half is one code point.
+func TestUnmarshalAcceptsASupplementaryPlanePair(t *testing.T) {
+	t.Parallel()
+	for _, refuse := range []bool{false, true} {
+		lim := generous()
+		lim.RefuseNoncharacters = refuse
+		var got map[string]string
+		if err := jsonx.Unmarshal([]byte(`{"\ud83d\ude00":"\ud83d\ude00"}`), &got, lim); err != nil {
+			t.Errorf("Unmarshal with RefuseNoncharacters %v = %v, want nil", refuse, err)
+			continue
 		}
-		var got map[string]int
-		if err := jsonx.Unmarshal(body, &got, generous()); err != nil || !maps.Equal(got, map[string]int{"a\uFFFD": 1}) {
-			t.Errorf("Unmarshal = %v, %v, want map[a\\uFFFD:1], nil", got, err)
+		if got["\U0001F600"] != "\U0001F600" {
+			t.Errorf("Unmarshal with RefuseNoncharacters %v = %q, want map[U+1F600:U+1F600]", refuse, got)
 		}
-	})
-	// A destination that keeps the encoded bytes is not a decoded string, so
-	// the replacement has not happened yet: the invalid byte stays until
-	// something decodes the raw member into a Go string.
-	t.Run("a raw member", func(t *testing.T) {
-		t.Parallel()
-		body := []byte("{\"data\":\"a\xff\"}")
-		type held struct {
-			Data json.RawMessage `json:"data"`
-		}
-		var oracle held
-		if err := json.Unmarshal(body, &oracle); err != nil || !bytes.Contains(oracle.Data, []byte{0xff}) {
-			t.Fatalf("oracle: json.Unmarshal = %q, %v, want the 0xff byte kept", oracle.Data, err)
-		}
-		var got held
-		if err := jsonx.Unmarshal(body, &got, generous()); err != nil || !bytes.Equal(got.Data, oracle.Data) {
-			t.Errorf("Unmarshal = %q, %v, want %q, nil", got.Data, err, oracle.Data)
-		}
-	})
+	}
+}
+
+// TestAnInvalidTextErrorCarriesNoDocumentBytes pins the diagnostic policy for
+// the text refusal: neither the offending sequence nor the string around it
+// reaches the message.
+func TestAnInvalidTextErrorCarriesNoDocumentBytes(t *testing.T) {
+	t.Parallel()
+	const marker = "MARKERabcdefghij"
+	lim := generous()
+	lim.RefuseNoncharacters = true
+	for _, tc := range []struct {
+		name    string
+		body    string
+		offense string
+	}{
+		{"an invalid byte", "{\"" + marker + "\xff\":1}", "\xff"},
+		{"a lone surrogate", `{"a":"` + marker + `\ud800"}`, `\ud800`},
+		{"an escaped noncharacter", `{"a":"` + marker + `\ufffe"}`, `\ufffe`},
+		{"a raw noncharacter", "{\"a\":\"" + marker + "\uFFFE\"}", "\uFFFE"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			err := jsonx.Unmarshal([]byte(tc.body), new(any), lim)
+			if !errors.Is(err, jsonx.ErrInvalidUTF8) {
+				t.Fatalf("Unmarshal(%q) = %v, want ErrInvalidUTF8", tc.body, err)
+			}
+			for _, part := range []string{marker, tc.offense} {
+				if strings.Contains(err.Error(), part) {
+					t.Errorf("error %q carries the document bytes %q", err, part)
+				}
+			}
+		})
+	}
 }
 
 // TestALimitErrorUnwrapsToErrLimit pins the wrap the ErrLimit doc promises,

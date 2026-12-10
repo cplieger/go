@@ -167,7 +167,7 @@ type Executor[P any] struct {
 	// countFrom is when Run started or the last hold resumed: a scheduled
 	// scope with no last end counts from it.
 	countFrom time.Time
-	ready     chan struct{} // closed by Run
+	restore   chan struct{} // closed and replaced by restoreMovedLocked
 	stop      chan struct{} // closed once Run's context ended
 	kick      chan struct{} // a Live count changed; relayMoves drains it
 	freed     chan struct{} // closed and replaced by freeLocked
@@ -186,7 +186,7 @@ type Executor[P any] struct {
 	readGen                uint64 // moved by each hold, so a superseded resume read stops
 	started, closed        bool
 	endsRead               bool // Run has read Records.LastEnds, so timers may be armed
-	stale                  bool // the last resume's LastEnds read has not answered yet
+	stale                  bool // the last LastEnds read, Run's or a resume's, failed and no retry has answered
 }
 
 // NewExecutor checks cfg and answers an executor that does nothing until Run.
@@ -217,7 +217,7 @@ func NewExecutor[P any](cfg Config[P]) (*Executor[P], error) {
 		scheduled:   map[ScheduledScope]*timed{},
 		seen:        map[ScheduledScope]struct{}{},
 		ends:        map[ScheduledScope]LastEnd{},
-		ready:       make(chan struct{}),
+		restore:     make(chan struct{}),
 		stop:        make(chan struct{}),
 		kick:        make(chan struct{}, 1),
 		freed:       make(chan struct{}),
@@ -282,12 +282,12 @@ func checkPhases(phases []Phase) error {
 
 // Run drives the timers, slots and dispatch until ctx ends, then cancels each
 // running job and returns once every one has returned and each record write
-// in flight has landed. A job it cut short ends interrupted, unless its end
-// committed with its work or it was in its commit step; a queued job, or one
-// whose record was being written, ends interrupted without running. It reads
-// Records.LastEnds first, retrying a failed read after 1, 2, 4, 8 minutes and
-// then every 15; no scheduled scope wakes before a read answers, and each
-// deadline counts from Run's start meanwhile. A second call errors at once.
+// in flight has landed. A job it cut short ends interrupted unless its end
+// committed or it was committing; a queued job, or one being written, ends
+// interrupted without running. It reads Records.LastEnds first, retrying a
+// failed read after 1, 2, 4, 8 minutes and then every 15; no job runs and no
+// scope wakes before a read answers, and each deadline counts from Run's
+// start meanwhile. A second call errors at once.
 func (e *Executor[P]) Run(ctx context.Context) error {
 	e.mu.Lock()
 	if e.started {
@@ -295,7 +295,6 @@ func (e *Executor[P]) Run(ctx context.Context) error {
 		return errors.New("scheduler: Run called twice")
 	}
 	e.started = true
-	close(e.ready)
 	e.mu.Unlock()
 	stopMoves := make(chan struct{})
 	var relay sync.WaitGroup
@@ -307,6 +306,7 @@ func (e *Executor[P]) Run(ctx context.Context) error {
 	<-ctx.Done()
 	e.mu.Lock()
 	e.closed = true
+	e.restoreMovedLocked()
 	close(e.stop)
 	e.stopTimersLocked()
 	var dequeued []*job[P]
@@ -441,15 +441,23 @@ func classOf(t Trigger) Class {
 	return Interactive
 }
 
-// await waits for Run and the job's slot, then runs it; a job that leaves
-// the queue first runs nothing.
+// await waits until the executor has read the last ends (restoredLocked)
+// and for the job's slot, then runs it; a job that leaves the queue first
+// runs nothing.
 func (e *Executor[P]) await(en *job[P]) {
 	defer e.wg.Done()
-	select {
-	case <-e.ready:
-	case <-en.gone:
-		return
+	e.mu.Lock()
+	for !e.restoredLocked() {
+		restore := e.restore
+		e.mu.Unlock()
+		select {
+		case <-restore:
+		case <-en.gone:
+			return
+		}
+		e.mu.Lock()
 	}
+	e.mu.Unlock()
 	if en.w != nil {
 		select {
 		case <-en.w.ready:
@@ -458,6 +466,18 @@ func (e *Executor[P]) await(en *job[P]) {
 		}
 	}
 	e.begin(en)
+}
+
+// restoredLocked reports whether the last LastEnds read, Run's or the last
+// resume's, answered and none is in flight.
+func (e *Executor[P]) restoredLocked() bool { return e.endsRead && !e.stale && e.noted == nil }
+
+// restoreMovedLocked wakes each Start and job waiting on restoredLocked; it
+// is called wherever endsRead, stale, noted, holds or closed changes what a
+// waiter answers.
+func (e *Executor[P]) restoreMovedLocked() {
+	close(e.restore)
+	e.restore = make(chan struct{})
 }
 
 // begin runs a job that holds its slot once no running job serves its scope,

@@ -16,14 +16,14 @@ The cost of the capped walk does not grow with the element count the body claims
 
 ## The bounded whole-value decode
 
-`Unmarshal` works in two passes over the same bytes. The first is a counting pass that decodes nothing and applies all four bounds plus the duplicate-key rule. The second is a decode of the same bytes with `UseNumber` into fresh storage, assigned to your destination only when the whole document passed.
+`Unmarshal` works in two passes over the same bytes. The first is a counting pass that decodes nothing and applies all four bounds, the text rule and the duplicate-key rule. The second is a decode of the same bytes with `UseNumber` into fresh storage, assigned to your destination only when the whole document passed.
 
 The checks run in this order, so a mistake in your code is never reported as a problem with the document:
 
 1. The destination is a non-nil pointer, or `ErrNoDestination`.
 2. `Limits` resolves with no negative field, or a `*ConfigError`.
 3. `len(data)` against `MaxBytes`, before anything is parsed.
-4. The counting pass: elements, depth, duplicate keys, then trailing data.
+4. The counting pass: elements, depth, text, duplicate keys, then trailing data.
 5. The decode, into fresh storage.
 6. The assignment to your destination.
 
@@ -48,13 +48,19 @@ A container that is itself an array element is charged, which is the detail that
 
 Trailing data has its own check. When the first top-level value completes, the pass reads the bytes after it without tokenizing them and refuses any byte that is not one of the four JSON whitespace characters. So `{"a":1} {"b":2}`, `{"a":1}[]`, `{}x` and `{} "unterminated` all carry `ErrTrailingData`. The decode cannot make this check, because one `json.Decoder.Decode` accepts the first value and leaves the rest unread. In the counting pass, the refusal lands before anything is built.
 
-Duplicate keys use one fold set per open container. A set of at most 64 names is cleared and reused by the next sibling container at the same depth, so a body of many small sibling objects costs one set per depth level, not one per object. A wider set is dropped instead. Clearing a map walks its table directory, which a wide set keeps after it is emptied, so a kept wide set would charge every later small sibling a walk sized by the wide one. Keys are canonicalized by the same folding `Preflight` uses, which gives exactly `strings.EqualFold` equality at a cost linear in the number of keys.
+Duplicate keys use one name set per open container. A set of at most 64 names is cleared and reused by the next sibling container at the same depth, so a body of many small sibling objects costs one set per depth level, not one per object. A wider set is dropped instead. Clearing a map walks its table directory, which a wide set keeps after it is emptied, so a kept wide set would charge every later small sibling a walk sized by the wide one. [Duplicate keys](#duplicate-keys-in-unmarshal) has the rule that decides which names are equal.
+
+### Text
+
+Every string token, names included, is checked as the pass reads it. `jsontext` itself refuses invalid UTF-8 and an escaped surrogate with no partner, because the pass reads with `AllowInvalidUTF8` off. `jsontext` accepts noncharacters, so under `RefuseNoncharacters` the pass decodes each string's escapes and checks the code points itself, against `unicode.Noncharacter_Code_Point`: U+FDD0 to U+FDEF and every code point whose low 16 bits are FFFE or FFFF, raw or escaped. A string with no escape is checked in place, and one with an escape is unescaped into one buffer the pass reuses, so the check allocates nothing per string. With the field off, a string value is not unescaped at all; only a member name is, for the duplicate-key rule.
+
+The refusal is `ErrInvalidUTF8`, never `ErrMalformed`, though `jsontext` reports both through one error type. Only an unexported error value inside `jsontext` says which fault it was, so on a refusal the pass replays the tokens it read with `AllowInvalidUTF8` on. If the refused token then reads, its text was the only fault. The replay runs only on a refusal, so an accepted document never pays for it.
 
 ### Why the counting pass runs on jsontext
 
-The counting pass reads `encoding/json/jsontext`, with duplicate names and invalid UTF-8 both allowed, because jsonx answers those two questions itself. `jsontext.Decoder.ReadToken` returns a struct, while `json.Decoder.Token` returns an `any` and so allocates a Go value for every token, including every string value the counting pass never reads.
+The counting pass reads `encoding/json/jsontext`, with duplicate names allowed, because jsonx answers that question itself. `jsontext.Decoder.ReadToken` returns a struct, while `json.Decoder.Token` returns an `any` and so allocates a Go value for every token, including every string value the counting pass never reads. The pass reads each string with `ReadValue`, whose bytes borrow the decoder's buffer, because `Token.String` copies every string it returns.
 
-No `jsontext` error type is read. Any error from the pass that is not one of jsonx's own becomes `ErrMalformed` with the byte offset where the last complete token ends. That offset is at or before the fault, not at it: the top-level string `"abc\q"` reports byte 0. The fault's own position lives only in `jsontext.SyntacticError`. The contents of `jsontext.SyntacticError` are documented as subject to change, and its text quotes document bytes, which are untrusted input on their way to a log line.
+No `jsontext` error type is read. Any error from the pass that is not one of jsonx's own, and not a text fault, becomes `ErrMalformed` with the byte offset where the last complete token ends. That offset is at or before the fault, not at it: the top-level string `"abc\q"` reports byte 0. The fault's own position lives only in `jsontext.SyntacticError`. The contents of `jsontext.SyntacticError` are documented as subject to change, and its text quotes document bytes, which are untrusted input on their way to a log line.
 
 This is why jsonx does not build under `GOEXPERIMENT=nojsonv2`.
 
@@ -112,7 +118,7 @@ The underlying `json.Decoder` always runs with `UseNumber`. Skipping an unknown 
 
 ### Invalid UTF-8
 
-`json.Unmarshal` replaces invalid bytes inside strings with U+FFFD instead of failing, and jsonx does the same.
+`json.Unmarshal` replaces invalid bytes inside strings with U+FFFD instead of failing, and a `Decoder` walk does the same. `Unmarshal` refuses them instead, as [Text](#text) explains.
 
 ## Duplicate keys
 
@@ -127,11 +133,23 @@ The underlying `json.Decoder` always runs with `UseNumber`. Skipping an unknown 
 
 The fuzz target `FuzzPreflight` checks three things. Every body `Preflight` accepts is valid JSON for `json.Valid`. Its answer is the same on every run. A body it accepts stays accepted inside a one-element array.
 
+### Duplicate keys in Unmarshal
+
+`Unmarshal` knows the destination type, so its counting pass decides what a repeat is for each object from the Go type that object decodes into. The pass walks the destination's `reflect.Type` beside the token stream. Each container's frame holds a plan for its type, which says how names compare and which type each member or element decodes into. Plans are built once per type and cached.
+
+- A struct compares names folded, as `Preflight` does. A member's type is the field whose JSON name matches exactly, as `json.Unmarshal` tries first, else the one field whose name matches folded. Fields promoted from an untagged embedded struct count, one embedding depth at a time: a name a shallower field takes hides every deeper one, following `json.Unmarshal`'s dominance rule. An embedded struct with a tag name is an ordinary named field.
+- A map or an `any` compares names exactly. A map with an integer or floating-point key type compares them by value at the key type's width, `"1"` and `"01"` being one `int` key, `"0"` and `"-0"` one `float64` key and `"16777216"` and `"16777217"` one `float32` key, because that is how `json.Unmarshal` stores them. A NaN key equals no other key, so two NaN spellings are two names.
+- A pointer is followed to its element.
+
+Where the pass cannot resolve the destination, it keeps the folded rule, which refuses every pair of names that differ only in case. It can still miss two spellings a `TextUnmarshaler` key type stores as one key, such as `"2020-01-02T03:04:05Z"` and `"2020-01-02T03:04:05.0Z"` into a `map[time.Time]T`, which the decode keeps as one key holding the second value. The folded rule covers a type implementing `json.Unmarshaler`, `json.UnmarshalerFrom` or `encoding.TextUnmarshaler`, through a pointer or not, since its own method decides what it does with names; a map whose key type is such a type; a member no single field takes, which includes a name two fields at one embedding depth can take, a field of an embedded struct `json.Unmarshal` cannot fill (an unexported pointer embed) and a field with a tag name the pass does not read as plain; a pointer type that points at itself; and everything below such a member.
+
+`Preflight` takes no destination, so it folds every object.
+
 ## Errors
 
 Cap and budget errors carry the bound and never document bytes. `ErrArrayCap` and `ErrMapCap` errors also name the container through the `what` argument you pass, and never a map key, because at this boundary the keys are text an attacker shaped.
 
-An `ErrDuplicateKey` error quotes the repeated key, cut to at most 64 bytes on a rune boundary and rendered with `%q`, which escapes control characters and newlines so the message stays on one line. The key is still document text. If a member name can carry a secret, log the bare sentinel instead of the error, as [Capped decoding](capped-decoding.md#errors) says.
+An `ErrInvalidUTF8` error carries a byte offset at or before the string and never the string or any part of it. An `ErrDuplicateKey` error quotes the repeated key, cut to at most 64 bytes on a rune boundary and rendered with `%q`, which escapes control characters and newlines so the message stays on one line. The key is still document text. If a member name can carry a secret, log the bare sentinel instead of the error, as [Capped decoding](capped-decoding.md#errors) says.
 
 When `Open` or `Key` meets a token of the wrong kind, its error names the token's kind, such as `a string` or `'['`, and never its text. Errors from `encoding/json` itself, such as a syntax error, are returned as they are, or wrapped by `End` when they follow the top-level value.
 

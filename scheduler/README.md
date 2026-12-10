@@ -11,7 +11,7 @@ It replaces the interval parsing, ticker loop, lock-file handling and graceful c
 scheduler is built for a long-running container with one job, such as a backup, sync or polling daemon, and for an app that runs many kinds of job and shows each one to a person.
 
 - `ParseInterval` reads a setting such as `JOB_INTERVAL` as a cadence, external-trigger mode or run-once mode.
-- `RunLoop` runs one job at a time on every tick, plus once at start with `FireOnStart`, and waits for it on shutdown.
+- `RunLoop` runs one job at a time on an interval or each day at a wall-clock time, at once when a run has come due since the last one, and waits for it on shutdown.
 - `Stamp` records the last run on a volume, so a recreated container keeps its schedule and runs at start only when due.
 - `TryLock` lets a `docker exec` trigger skip its run during a timer run, and `Exclusive` queues it instead.
 - `NewCommandRunner` stops a child process with SIGTERM, then SIGKILL after a default 5-second grace.
@@ -54,11 +54,10 @@ func main() {
 
 	switch sched.Mode {
 	case scheduler.ModeBuiltin:
-		// Fire once now, then every interval with ±10% jitter, draining on SIGTERM.
+		// Run now, then every interval with ±10% jitter, draining on SIGTERM.
 		scheduler.RunLoop(ctx, runPass, scheduler.LoopOptions{
-			Interval:    sched.Interval,
-			FireOnStart: true,
-			Jitter:      0.10,
+			Cadence: scheduler.Scheduled(sched.Interval),
+			Jitter:  0.10,
 		})
 	case scheduler.ModeExternal:
 		// Idle: runs arrive from outside, for example a docker exec of a
@@ -145,14 +144,14 @@ check := health.Check{Signal: ex.Fresh("refresh", ""), Reason: "the refresh has 
 
 - Interval parsing: `ParseInterval`, `Schedule`, `Mode` and the `With*` interval options.
 - Run loop: `RunLoop`, `LoopOptions` and `JitteredDelay`.
-- Restart record: `Stamp`, `RunRecord` and `FailurePolicy`.
+- Restart record: `Stamp` with `LastRun`, `RunRecord` and `FailurePolicy`.
 - Overlap guard: `TryLock`, `Lock` and `ReadHolder`, and `Error`, the lock, slot and stamp file failure.
 - Run coalescing: `Exclusive` with `WithLogger`, `WithQueueCapacity` and `WithGate`, `Outcome`, and `SlotFile`.
 - Subprocesses: `CommandRunner`, `NewCommandRunner` and `DefaultGrace`.
 - Package `trigger`: `Queue`, `Job` with its `Result`, `Execute`, `Server` and its blocking `Serve`, `Submit`, `Event` with its `EventKind`, `Error`, `PanicError` and their error values.
 - Executor: `NewExecutor`, `Config`, `KindSpec`, `Executor` with `Run`, `Start`, `Cancel`, `CredentialEnded`, `Schedule`, `Unschedule`, `Fresh`, `Deadline`, `Wake`, `Proposal`, `Hold` and `Live` with its `LiveJob`, the job handle `Run`, and `Observer` with its `Transition`.
 - Jobs and their records: `Job`, `Kind`, `Phase`, `Trigger`, `Class`, `End`, `Result`, `Reason`, `Line`, `LineState`, `ID`, `ProposalID`, `DigestScope`, the `Records` interface with `Record`, `PhaseAt`, `LastEnd`, `ScheduledScope` and `Key`, `CloseEnd` with its `Cut`, and the error values.
-- Cadence and deadlines: `Cadence` with `Scheduled`, `TriggerOnly` and `Retry`, and `Watch` with `NewWatch`.
+- Cadence and deadlines: `Cadence` with `Scheduled`, `Daily`, `TriggerOnly` and `Retry`, and `Watch` with `NewWatch`.
 - Package `schedulertest`: `Records`, the contract test a `Records` implementation runs, and `EndIn`, the contract of its own-commit end.
 
 The full reference is on pkg.go.dev for [scheduler](https://pkg.go.dev/github.com/cplieger/go/scheduler/v3), [trigger](https://pkg.go.dev/github.com/cplieger/go/scheduler/v3/trigger) and [schedulertest](https://pkg.go.dev/github.com/cplieger/go/scheduler/v3/schedulertest).
@@ -167,10 +166,10 @@ These are deliberate non-goals, which keep the library small.
 | Health signaling | Set health inside your job, with the companion [health](https://github.com/cplieger/go/tree/main/health) library. The executor answers a `health.Signal` per scheduled scope, which you wire into your own check. |
 | Metrics | The package imports no metrics library. Your collector reads `Executor.Deadline` at scrape time and the `Observer` for transitions. |
 | What a job does and its result type | `RunLoop` takes a `func(context.Context)`. Exit codes, health and log lines are your policy. |
-| Cron expressions and calendar schedules | Run an external scheduler such as Ofelia or cron in `ModeExternal`. |
+| Cron expressions and calendar schedules | `Daily` runs a job at one wall-clock time each day. For anything richer, run an external scheduler such as Ofelia or cron in `ModeExternal`. |
 | Coordination across hosts | The `flock` guard works on one host. Leader election across nodes needs a lease store. |
 | Concurrent runs in one process | `RunLoop` runs one job at a time by design. The executor runs one job per named slot, and jobs of slot `""` side by side. |
-| Backoff of a failed run | Retrying outbound calls belongs to [httpclient](https://github.com/cplieger/go/tree/main/httpclient). `RunLoop` retries a failed pass on the next tick or trigger, and `Cadence.Retry` brings a scheduled scope back after one fixed delay, never a growing one. |
+| Backoff of a failed run | Retrying outbound calls belongs to [httpclient](https://github.com/cplieger/go/tree/main/httpclient). `RunLoop` retries a failed pass at its next due instant or trigger, and `Cadence.Retry` brings a scheduled scope back after one fixed delay, never a growing one. |
 | Preempting a running job | A job holds its slot until it returns or yields. A person's job waits behind at most the job or batch item in progress. |
 
 ## Documentation

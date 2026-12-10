@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httptrace"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/httpserver/v3"
+	"github.com/cplieger/go/jsonx"
 )
 
 type payload struct {
@@ -350,14 +352,7 @@ func TestDecodeJSONInto_trailingDataIsErrTrailingData(t *testing.T) {
 
 // The oversize case surfaces as a *http.MaxBytesError so a caller can map it to
 // 413 (as marotte does) while a malformed body maps to 400.
-//
-// Green on go1.27rc2 as well as 1.26. If it ever fails under a
-// GOEXPERIMENT=jsonv2 build on a Go 1.26 toolchain, that is golang/go#77789
-// (fixed in 1.27, not backported), not a real regression — see LimitBody's doc.
 func TestDecodeJSONInto_oversizeIsMaxBytesError(t *testing.T) {
-	// A VALID JSON body that exceeds the cap: the decoder reads past maxBytes
-	// while parsing, so the MaxBytesReader trips. (A non-JSON body would fail
-	// with a syntax error at byte 0, before the cap ever matters.)
 	body := `{"name":"` + strings.Repeat("x", 64) + `"}`
 	rr := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
@@ -380,6 +375,245 @@ func TestDecodeJSONInto_customCap(t *testing.T) {
 	}
 	if len(p.Name) != 200 {
 		t.Errorf("Name len = %d, want 200", len(p.Name))
+	}
+}
+
+// decodeOverWire POSTs body to a real server whose handler runs
+// DecodeJSONInto into a fresh *T under maxBytes, and returns the error the
+// handler saw and the value it decoded.
+func decodeOverWire[T any](t *testing.T, body string, maxBytes int64) (T, error) {
+	t.Helper()
+	var (
+		got T
+		err error
+	)
+	synctest.Test(t, func(t *testing.T) {
+		srv := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			err = httpserver.DecodeJSONInto(w, r, &got, maxBytes)
+			w.WriteHeader(http.StatusNoContent)
+		}))
+		postOverWire(t, srv, body)
+	})
+	return got, err
+}
+
+// decodeBodyOverWire POSTs body to a real server whose handler runs
+// DecodeBody into a fresh *T, and returns the response's status and envelope.
+func decodeBodyOverWire[T any](t *testing.T, body string) (int, httpserver.ErrorResponse) {
+	t.Helper()
+	var (
+		status int
+		er     httpserver.ErrorResponse
+	)
+	synctest.Test(t, func(t *testing.T) {
+		srv := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var v T
+			if httpserver.DecodeBody(w, r, &v, "bad body") {
+				w.WriteHeader(http.StatusNoContent)
+			}
+		}))
+		resp := postOverWire(t, srv, body)
+		status = resp.status
+		if status != http.StatusNoContent {
+			if err := json.Unmarshal(resp.body, &er); err != nil {
+				t.Fatalf("error envelope is not JSON: %v (raw=%q)", err, resp.body)
+			}
+		}
+	})
+	return status, er
+}
+
+type wireResponse struct {
+	status int
+	body   []byte
+}
+
+func postOverWire(t *testing.T, srv *httptest.Server, body string) wireResponse {
+	t.Helper()
+	client := srv.Client() // starts the server, which sets srv.URL
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL, strings.NewReader(body))
+	if err != nil {
+		t.Fatalf("build request: %v", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("POST: %v", err)
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read response: %v", err)
+	}
+	return wireResponse{status: resp.StatusCode, body: raw}
+}
+
+func nestedArrays(depth int) string {
+	return strings.Repeat("[", depth) + strings.Repeat("]", depth)
+}
+
+func zeroArray(n int) string {
+	return "[" + strings.TrimSuffix(strings.Repeat("0,", n), ",") + "]"
+}
+
+// wireOutcome is what DecodeJSONInto returned for one body and what
+// DecodeBody answered for the same body, both into a fresh *T.
+type wireOutcome struct {
+	err      error
+	envelope httpserver.ErrorResponse
+	status   int
+}
+
+func decodeBoth[T any](t *testing.T, body string) wireOutcome {
+	t.Helper()
+	_, err := decodeOverWire[T](t, body, httpserver.MaxJSONBody)
+	status, envelope := decodeBodyOverWire[T](t, body)
+	return wireOutcome{err: err, envelope: envelope, status: status}
+}
+
+// Every refusal jsonx adds over encoding/json reaches a handler as the jsonx
+// sentinel, and DecodeBody answers each with its 400.
+func TestDecodeJSONInto_refusesWhatEncodingJSONRepairs(t *testing.T) {
+	cases := []struct {
+		want   error
+		decode func(t *testing.T, body string) wireOutcome
+		name   string
+		body   string
+	}{
+		{jsonx.ErrInvalidUTF8, decodeBoth[payload], "invalid UTF-8", "{\"name\":\"a\xffb\"}"},
+		{jsonx.ErrInvalidUTF8, decodeBoth[payload], "lone surrogate", `{"name":"a\ud800b"}`},
+		{jsonx.ErrInvalidUTF8, decodeBoth[payload], "raw noncharacter", "{\"name\":\"a\uFFFEb\"}"},
+		{jsonx.ErrInvalidUTF8, decodeBoth[payload], "escaped noncharacter", `{"name":"a\ufdd0b"}`},
+		{jsonx.ErrDuplicateKey, decodeBoth[payload], "struct field named twice in different case", `{"name":"a","Name":"b"}`},
+		{jsonx.ErrDuplicateKey, decodeBoth[map[string]string], "map key repeated", `{"a":"1","a":"2"}`},
+		{jsonx.ErrLimit, decodeBoth[[]int], "more than 100,000 elements", zeroArray(100_001)},
+		{jsonx.ErrLimit, decodeBoth[any], "nesting deeper than 64", nestedArrays(65)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := tc.decode(t, tc.body)
+			if !errors.Is(got.err, tc.want) {
+				t.Errorf("DecodeJSONInto err = %v, want errors.Is %v", got.err, tc.want)
+			}
+			if got.status != http.StatusBadRequest || got.envelope.Code != "bad_request" || got.envelope.Message != "bad body" {
+				t.Errorf("DecodeBody answered %d %+v, want 400 bad_request %q", got.status, got.envelope, "bad body")
+			}
+		})
+	}
+}
+
+// A malformed body and a value of the wrong type reach the caller as jsonx and
+// encoding/json report them.
+func TestDecodeJSONInto_malformedAndWrongTypeReachTheCaller(t *testing.T) {
+	if _, err := decodeOverWire[payload](t, `{"name":}`, httpserver.MaxJSONBody); !errors.Is(err, jsonx.ErrMalformed) {
+		t.Errorf("malformed body: err = %v, want errors.Is jsonx.ErrMalformed", err)
+	}
+	if _, err := decodeOverWire[payload](t, `{"name":1}`, httpserver.MaxJSONBody); err == nil {
+		t.Errorf("number into a string field: err = nil, want a *json.UnmarshalTypeError")
+	} else if _, ok := errors.AsType[*json.UnmarshalTypeError](err); !ok {
+		t.Errorf("number into a string field: err = %v (%T), want a *json.UnmarshalTypeError", err, err)
+	}
+}
+
+// A number decoded into an any is a json.Number, exact past 2^53 and past
+// float64's range.
+func TestDecodeJSONInto_numberIntoAnyIsJSONNumber(t *testing.T) {
+	got, err := decodeOverWire[map[string]any](t, `{"n":1,"exact":9007199254740993,"big":1e1000}`, httpserver.MaxJSONBody)
+	if err != nil {
+		t.Fatalf("err = %v, want nil", err)
+	}
+	want := map[string]any{"n": json.Number("1"), "exact": json.Number("9007199254740993"), "big": json.Number("1e1000")}
+	if !maps.Equal(got, want) {
+		t.Errorf("decoded %#v, want %#v", got, want)
+	}
+}
+
+// The bounds refuse one past the limit, not at it.
+func TestDecodeJSONInto_acceptsTheBoundsThemselves(t *testing.T) {
+	if _, err := decodeOverWire[[]int](t, zeroArray(100_000), httpserver.MaxJSONBody); err != nil {
+		t.Errorf("100,000 elements: err = %v, want nil", err)
+	}
+	if _, err := decodeOverWire[any](t, nestedArrays(64), httpserver.MaxJSONBody); err != nil {
+		t.Errorf("depth 64: err = %v, want nil", err)
+	}
+}
+
+// The cap's refusal stays the *http.MaxBytesError a caller maps to 413, not a
+// jsonx bound error.
+func TestDecodeJSONInto_overCapOverTheWireIsMaxBytesError(t *testing.T) {
+	body := `{"name":"` + strings.Repeat("x", 64) + `"}`
+	_, err := decodeOverWire[payload](t, body, 16)
+	var tooLarge *http.MaxBytesError
+	if !errors.As(err, &tooLarge) {
+		t.Fatalf("err = %v (%T), want a *http.MaxBytesError", err, err)
+	}
+	if tooLarge.Limit != 16 {
+		t.Errorf("MaxBytesError.Limit = %d, want 16", tooLarge.Limit)
+	}
+	if status, _ := decodeBodyOverWire[payload](t, `{"name":"`+strings.Repeat("x", int(httpserver.MaxJSONBody))+`"}`); status != http.StatusBadRequest {
+		t.Errorf("DecodeBody over MaxJSONBody answered %d, want 400", status)
+	}
+}
+
+// A cap above jsonx's default document size is the only byte bound.
+func TestDecodeJSONInto_capAboveJSONXDefaultDecodes(t *testing.T) {
+	const capBytes = 9 << 20
+	body := `{"name":"` + strings.Repeat("x", 8<<20) + `"}`
+	got, err := decodeOverWire[payload](t, body, capBytes)
+	if err != nil {
+		t.Fatalf("err = %v, want nil under a %d-byte cap", err, capBytes)
+	}
+	if len(got.Name) != 8<<20 {
+		t.Errorf("Name len = %d, want %d", len(got.Name), 8<<20)
+	}
+}
+
+// Environment variable names are case-sensitive, so a map keeps keys that
+// differ only in case.
+func TestDecodeJSONInto_mapKeepsKeysDifferingInCase(t *testing.T) {
+	got, err := decodeOverWire[map[string]string](t, `{"http_proxy":"http://a","HTTP_PROXY":"http://b"}`, httpserver.MaxJSONBody)
+	if err != nil {
+		t.Fatalf("err = %v, want nil", err)
+	}
+	want := map[string]string{"http_proxy": "http://a", "HTTP_PROXY": "http://b"}
+	if !maps.Equal(got, want) {
+		t.Errorf("decoded %v, want %v", got, want)
+	}
+}
+
+func TestDecodeJSONInto_trailingDataOverTheWireIsErrTrailingData(t *testing.T) {
+	for _, body := range []string{`{"name":"a"}{"name":"b"}`, `{"name":"a"} junk`, `{"name":"a"}]`} {
+		if _, err := decodeOverWire[payload](t, body, httpserver.MaxJSONBody); !errors.Is(err, httpserver.ErrTrailingData) {
+			t.Errorf("body %q: err = %v, want ErrTrailingData", body, err)
+		}
+	}
+}
+
+func TestDecodeJSONInto_replacesOnSuccessLeavesUntouchedOnRefusal(t *testing.T) {
+	type form struct {
+		Name string `json:"name"`
+		Mode string `json:"mode"`
+	}
+	decode := func(body string) (form, error) {
+		v := form{Name: "before", Mode: "before"}
+		req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
+		err := httpserver.DecodeJSONInto(httptest.NewRecorder(), req, &v, httpserver.MaxJSONBody)
+		return v, err
+	}
+	if got, err := decode(`{"name":"after"}`); err != nil || got != (form{Name: "after"}) {
+		t.Errorf("accepted body: got %+v, %v; want {Name:after Mode:} and nil", got, err)
+	}
+	if got, err := decode(`{"name":"after","name":"again"}`); err == nil || got != (form{Name: "before", Mode: "before"}) {
+		t.Errorf("refused body: got %+v, %v; want the value untouched and an error", got, err)
+	}
+}
+
+// An absent body stays distinguishable from a malformed one.
+func TestDecodeJSONInto_absentBodyIsEOF(t *testing.T) {
+	for _, body := range []string{"", " \n\t\r"} {
+		if _, err := decodeOverWire[payload](t, body, httpserver.MaxJSONBody); !errors.Is(err, io.EOF) {
+			t.Errorf("body %q: err = %v, want io.EOF", body, err)
+		}
 	}
 }
 

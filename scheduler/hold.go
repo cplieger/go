@@ -14,11 +14,11 @@ const holdWait = 10 * time.Second
 // Hold quiets the executor for maintenance. With all, it stops the timers,
 // ends queued jobs interrupted, drops the held proposals and cancels each
 // running or yielded job (interrupted unless committing), answering once they
-// and each record write or key read in flight ended, or 10 seconds passed. Until resume,
-// Start answers ErrQueueFull with no record; resume, safe to call twice,
-// re-reads Records.LastEnds (retried as at Run's start) and counts each Fresh
-// window and scheduled scope from it or a later cadence change. Without all
-// nothing changes; a ctx ending first or mid-wait answers its error, holding nothing.
+// and each record write or key read in flight ended, or 10 seconds passed.
+// Until resume, Start answers ErrQueueFull with no record; resume, safe to
+// call twice, re-reads Records.LastEnds as Run does at its start and counts
+// each Fresh window and scheduled scope from it or a later cadence change.
+// Without all nothing changes; a ctx ending first or mid-wait answers its error and holds nothing.
 func (e *Executor[P]) Hold(ctx context.Context, all bool) (resume func(), err error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -67,6 +67,7 @@ func (e *Executor[P]) quietLocked(end End) (dequeued []*job[P], waits []<-chan s
 	e.holds++
 	e.readGen++ // ends an earlier resume's read and its retryResume
 	e.noted = nil
+	e.restoreMovedLocked()
 	e.stopTimersLocked()
 	clear(e.proposals)
 	for _, en := range e.live {
@@ -148,6 +149,7 @@ func (e *Executor[P]) recountLocked(now time.Time) {
 	e.countFrom = now
 	for _, t := range e.scheduled {
 		t.watch = NewWatch(t.lease)
+		t.watch.from(t.cadence.anchor(now))
 	}
 }
 
@@ -175,6 +177,7 @@ func (e *Executor[P]) untaken(ctx context.Context, gen uint64) {
 // checks each deadline meanwhile.
 func (e *Executor[P]) readFailedLocked(ctx context.Context, err error) {
 	e.stale = true
+	e.restoreMovedLocked()
 	e.log.Error("last job ends not read at resume; scheduled scopes wait for a read", "reason", logReason(err), "retry_in", readBackoff(1))
 	for key, t := range e.scheduled {
 		e.watchLocked(key, t)
@@ -225,6 +228,7 @@ func (e *Executor[P]) resumeCurrent(gen uint64) bool {
 func (e *Executor[P]) resumeEndsLocked(ends map[ScheduledScope]LastEnd) {
 	e.mergeEndsLocked(ends)
 	e.stale = false
+	e.restoreMovedLocked()
 	for key, t := range e.scheduled {
 		e.baseLocked(key, t)
 		e.armLocked(key, t)

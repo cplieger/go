@@ -32,45 +32,40 @@ No `ParseInterval` warning renders the value it was given. The interval field ca
 
 `RunLoop` covers `ModeBuiltin`. For `ModeOnce`, call the job directly. For `ModeExternal`, wait on `ctx.Done()` while runs come from outside.
 
-`RunLoop` runs one job at a time, so two runs never overlap in one process. It returns once the context is cancelled and the running job has returned, so its return means the drain is complete. It returns at once when `Interval` is not positive. A panic in a job is not recovered and ends the process. The job is a `func(context.Context)` and returns nothing, so it reports its own result, for example by setting its health verdict or writing a log line.
+`RunLoop` runs one job at a time, so two runs never overlap in one process. It returns once the context is cancelled and the running job has returned, so its return means the drain is complete. A panic in a job is not recovered and ends the process. The job is a `func(context.Context)` and returns nothing, so it reports its own result, for example by setting its health verdict or writing a log line.
 
-`LoopOptions` has five fields:
+`LoopOptions` has four fields:
 
-- `Interval` is the gap between ticks.
-- `Jitter` spreads each tick across plus or minus that fraction of the interval, so instances that restart together do not all reach a shared upstream at once. `0.10` spreads ticks by 10 percent, and `0` turns jitter off.
-- `FireOnStart` runs the job at once, before the first interval passes. The startup run is never jittered.
-- `FirstDelay` replaces the first tick's delay. It is never jittered, and `FireOnStart` overrides it.
+- `Cadence` times the runs: `scheduler.Scheduled(every)` on an interval, or `scheduler.Daily(hour, minute, loc)` each day at that wall-clock time in `loc`, the same values `Executor.Schedule` takes. `RunLoop` returns at once on `TriggerOnly()`, the zero value. A cadence's `Retry` has no effect here, because the job reports no result.
+- `Last` is when the last run that counts ended. `RunLoop` runs the job at once when the cadence's next instant after `Last` has passed, and a zero `Last` has always passed, so a loop with no `Last` runs at start. Otherwise it waits for that instant: `Last: time.Now()` waits a whole cadence before the first run. Each later run comes at the cadence's next instant after the previous run ended, so a long run pushes an interval loop back, never a `Daily` one.
+- `Jitter` spreads each wait of an interval cadence, the first included, across plus or minus that fraction of the interval, so instances that restart together do not all reach a shared upstream at once. `0.10` spreads waits by 10 percent, and `0` turns jitter off. A `Daily` cadence is never jittered.
 - `Scheduled`, when set, is called each time the loop arms its timer, with the time the job will run, for example to export a "next run" gauge. It runs on the loop's goroutine after the timer is armed, so a `Scheduled` still running at the fire time delays that run but not the next fire time.
 
 `JitteredDelay(interval, fraction)` is the jitter calculation on its own, for code and tests that need the same spread.
 
 ## Restart-aware startup runs
 
-`FireOnStart: true` runs the job as soon as the container starts. A container that is recreated often, such as one that tracks a fast-moving upstream image, then repeats work the previous container finished minutes earlier. `Stamp` records when a scheduled run last completed, in a file on a persisted volume, so the startup run happens only when it is due:
+A loop with no `Last` runs the job as soon as the container starts. A container that is recreated often, such as one that tracks a fast-moving upstream image, then repeats work the previous container finished minutes earlier. `Stamp` records when a scheduled run last completed, in a file on a persisted volume, and `LastRun` answers that time for `LoopOptions.Last`, so the startup run happens only when it is due and later runs keep the previous container's schedule:
 
 ```go
 stamp := scheduler.NewStamp("/data/.myjob-last-run")
 
-due := stamp.Due(sched.Interval, time.Now(), scheduler.RetryFailed)
 scheduler.RunLoop(ctx, runPass, scheduler.LoopOptions{
-	Interval:    sched.Interval,
-	FireOnStart: due, // fire at boot only when no recent run survived the restart
-	// Phase the first tick from the previous run, not from boot: a run 30
-	// minutes old on a 1h interval means the next tick lands in 30 minutes.
-	FirstDelay: stamp.Remaining(sched.Interval, time.Now(), scheduler.RetryFailed),
+	Cadence: scheduler.Scheduled(sched.Interval),
+	// A run 30 minutes old on a 1h interval means the next run comes in 30
+	// minutes; no qualifying run means a run at once.
+	Last: stamp.LastRun(scheduler.RetryFailed),
 })
 ```
 
 Your job records each completed scheduled pass and its result with `stamp.Record(ok)`. You decide which runs count, and a manually triggered, scoped run usually does not. `Record` has a single writer by contract and takes no lock. The `FailurePolicy` argument says what a failed last run means:
 
-- `RetryFailed` means only a fresh successful run skips the startup run. A restart after a failure runs again at once, so an operator who fixes a bad setting and recreates the container gets immediate feedback.
-- `CountFailed` means any completed run holds its slot, and the interval ticker retries. Use it for jobs whose failed passes are expensive enough that a restart must not repeat them early.
+- `RetryFailed` means only a successful run counts. A restart after a failure runs again at once, so an operator who fixes a bad setting and recreates the container gets immediate feedback.
+- `CountFailed` means any completed run counts, and the next due instant retries. Use it for jobs whose failed passes are expensive enough that a restart must not repeat them early.
 
-A missing, torn or unreadable record reads as due, so a damaged file costs one extra startup run and never a skipped schedule. Without a persisted volume, the file is lost on every recreate, and every recreated container runs the job at start.
+`LastRun` answers the zero time when no run qualifies, and a missing, torn or unreadable record qualifies under neither policy, so a damaged file costs one extra startup run and never a skipped schedule. Without a persisted volume, the file is lost on every recreate, and every recreated container runs the job at start. A record dated after now, from a restored volume or a stepped clock, answers now, so it delays the schedule by at most one cadence.
 
-`Remaining` is the time left in the current period. It is zero exactly when `Due` is true, and at most one interval. Passed as `LoopOptions.FirstDelay`, it schedules the next run one interval after the previous run instead of one interval after boot. Restarts then neither add runs nor delay the schedule.
-
-`Due` and `Remaining` panic on a `FailurePolicy` other than these two. Keep the stamp file where untrusted local users cannot write, because it is created following symlinks.
+`LastRun` panics on a `FailurePolicy` other than these two. Keep the stamp file where untrusted local users cannot write, because it is created following symlinks.
 
 ## Subprocesses
 

@@ -56,6 +56,7 @@ func TestErrorsMatch(t *testing.T) {
 			scheduler.ErrCovered, scheduler.ErrYieldTooLong, scheduler.ErrBatchSize, scheduler.ErrProposed,
 			scheduler.ErrQueueFull, scheduler.ErrCapacity, scheduler.ErrRecent, scheduler.ErrUnknownJob,
 			scheduler.ErrNotCancellable, scheduler.ErrCommitting, scheduler.ErrUnknownLine, scheduler.ErrStoreUnavailable,
+			scheduler.ErrKeyMismatch,
 		}
 		for i, a := range all {
 			for j, b := range all {

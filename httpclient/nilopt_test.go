@@ -49,6 +49,12 @@ func TestDo_nil_option_is_skipped(t *testing.T) {
 	}
 }
 
+func TestNew_nil_option_is_skipped(t *testing.T) {
+	if c := httpclient.New(time.Second, nil); c.Transport == nil {
+		t.Fatal("New(timeout, nil) built a client with no transport")
+	}
+}
+
 func TestRedirectPolicy_nil_option_still_refuses(t *testing.T) {
 	var nilOpt httpclient.RedirectOption
 	policy := httpclient.RedirectPolicy(nilOpt)
