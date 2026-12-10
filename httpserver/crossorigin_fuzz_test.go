@@ -12,8 +12,9 @@ import (
 
 // FuzzCrossOriginChecksEveryParsedCookie asserts that a write with neither
 // fetch header is refused whenever net/http's own parser finds the credential
-// cookie on its Cookie lines, so no line the app's cookie reader accepts skips
-// the check.
+// cookie on its Cookie lines, or on any comma-separated piece of one (an
+// intermediary may fold lines with ", "), so no line a cookie reader accepts
+// skips the check.
 func FuzzCrossOriginChecksEveryParsedCookie(f *testing.F) {
 	for _, seed := range [][2]string{
 		{"session=abc", ""},
@@ -35,11 +36,9 @@ func FuzzCrossOriginChecksEveryParsedCookie(f *testing.F) {
 		r := httptest.NewRequest(http.MethodPost, "https://example.com/api/thing", http.NoBody)
 		r.Header.Add("Cookie", line1)
 		r.Header.Add("Cookie", line2)
-		parsed := false
-		for _, c := range r.Cookies() {
-			if strings.EqualFold(c.Name, "session") {
-				parsed = true
-			}
+		parsed := netHTTPFindsSession(line1, line2)
+		for piece := range strings.SplitSeq(line1+","+line2, ",") {
+			parsed = parsed || netHTTPFindsSession(piece)
 		}
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, r)
@@ -47,6 +46,19 @@ func FuzzCrossOriginChecksEveryParsedCookie(f *testing.F) {
 			t.Fatalf("Cookie %q, %q: net/http finds the credential cookie, status = %d, want 403", line1, line2, rec.Code)
 		}
 	})
+}
+
+func netHTTPFindsSession(lines ...string) bool {
+	r := httptest.NewRequest(http.MethodPost, "https://example.com/", http.NoBody)
+	for _, l := range lines {
+		r.Header.Add("Cookie", l)
+	}
+	for _, c := range r.Cookies() {
+		if strings.EqualFold(c.Name, "session") {
+			return true
+		}
+	}
+	return false
 }
 
 // FuzzCrossOriginAdmitsOnlyConfiguredOrigin asserts that a cookie write with

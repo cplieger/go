@@ -76,6 +76,7 @@ func TestCrossOriginRefusesUnprovenCookieWrite(t *testing.T) {
 		{"cross-site", http.MethodPost, []string{"Sec-Fetch-Site", "cross-site", "Origin", "https://example.com"}},
 		{"none", http.MethodPost, []string{"Sec-Fetch-Site", "none"}},
 		{"empty Sec-Fetch-Site beside an exact Origin", http.MethodPost, []string{"Sec-Fetch-Site", "", "Origin", "https://example.com"}},
+		{"two Sec-Fetch-Site lines, the first same-origin", http.MethodPost, []string{"Sec-Fetch-Site", "same-origin", "Sec-Fetch-Site", "cross-site"}},
 		{"PUT cross-site", http.MethodPut, []string{"Sec-Fetch-Site", "cross-site"}},
 		{"PATCH cross-site", http.MethodPatch, []string{"Sec-Fetch-Site", "cross-site"}},
 		{"DELETE cross-site", http.MethodDelete, []string{"Sec-Fetch-Site", "cross-site"}},
@@ -145,6 +146,7 @@ func TestCrossOriginFindsEveryCredentialCookieSpelling(t *testing.T) {
 	}{
 		{"mixed case on a second Cookie line", []string{"theme=dark", "SeSsIoN=abc"}},
 		{"later pair of a line", []string{"theme=dark; session=abc"}},
+		{"comma-joined pairs", []string{"theme=dark, session=abc"}},
 		{"padded pair", []string{"theme=dark;  session =abc"}},
 		{"pair with no value", []string{"session"}},
 		{"malformed value", []string{`session=a"b\c`}},

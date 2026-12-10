@@ -125,7 +125,7 @@ api := httpserver.CrossOrigin(apiMux, nil, httpserver.CrossOriginConfig{
 It checks a request only when both of these hold:
 
 - its method is anything but `GET`, `HEAD`, `OPTIONS` or `TRACE`
-- it carries a cookie that `CredentialCookies` names. The name matches in any case on every `Cookie` line as sent, so a line that the net/http cookie parser drops still counts.
+- it carries a cookie that `CredentialCookies` names. The name matches in any case on every `Cookie` line as sent, split at `;` and at `,`, so a line that the net/http cookie parser drops still counts, as does a line an intermediary folded with a comma.
 
 A checked request passes in two cases:
 
@@ -134,7 +134,7 @@ A checked request passes in two cases:
 
 Every other checked request is refused. That covers `same-site`, `cross-site` and `none`, an `Origin` on another scheme such as `http://app.example.com`, and a request with neither header. An `Origin` with a path, a query, a fragment, user information or a percent-escape is refused too, since a browser never sends one.
 
-`CrossOrigin` calls `Origins` on each request it checks by `Origin`, so a changed setting applies from the next request. Each entry is `scheme://host[:port]`, and an entry in another form matches nothing. A nil `Origins` admits a checked request by `Sec-Fetch-Site: same-origin` alone.
+`CrossOrigin` calls `Origins` on each request it checks by `Origin`, from concurrent requests, so a changed setting applies from the next request. Make the function safe for concurrent use, for example by reading the setting under a lock or from an atomic value. Each entry is `scheme://host[:port]`, and an entry in another form matches nothing. A nil `Origins` admits a checked request by `Sec-Fetch-Site: same-origin` alone.
 
 A request with no credential cookie passes, whatever its fetch headers say. That covers a key in a header, `Authorization`, a client certificate, and another app's cookie on a shared host name. A browser also sends a client certificate on its own, so an app that accepts one for writes needs a check of its own.
 

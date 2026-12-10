@@ -11,14 +11,15 @@ import (
 // origins a write may name, for CrossOrigin.
 type CrossOriginConfig struct {
 	// Origins answers the origins, each scheme://host[:port], that a request
-	// with no Sec-Fetch-Site may name in Origin. CrossOrigin calls it on each
-	// request it checks, so a changed answer applies at once. Nil admits by
-	// Sec-Fetch-Site alone.
+	// with no Sec-Fetch-Site may name in Origin. CrossOrigin calls it, from
+	// concurrent requests, on each checked request that has no Sec-Fetch-Site
+	// and one parseable Origin, so a changed answer applies at once. Nil admits
+	// by Sec-Fetch-Site alone.
 	Origins func() []string
 	// CredentialCookies names the cookies that authenticate a request, each an
 	// RFC 6265 cookie-name, matched case-insensitively on every raw Cookie
-	// line, a line net/http's cookie parser drops included. It must not be
-	// empty.
+	// line split at ';' and ',', a line net/http's cookie parser drops
+	// included. It must not be empty.
 	CredentialCookies []string
 }
 
@@ -63,11 +64,12 @@ func safeMethod(method string) bool {
 
 // carriesCookie reports whether a pair on any of lines is named one of names.
 // It splits the raw lines itself because net/http's parser drops a malformed
-// pair, which another reader of the header may still accept. Unicode folding
-// matches more names than ASCII folding would, which only adds checks.
+// pair, which another reader of the header may still accept. It splits at ','
+// too because an intermediary may fold Cookie lines with ", ". Each extra
+// split, like Unicode folding, only adds checks.
 func carriesCookie(lines, names []string) bool {
 	for _, line := range lines {
-		for pair := range strings.SplitSeq(line, ";") {
+		for pair := range strings.FieldsFuncSeq(line, isCookieSeparator) {
 			name, _, _ := strings.Cut(pair, "=")
 			name = strings.TrimSpace(name)
 			for _, want := range names {
@@ -80,9 +82,8 @@ func carriesCookie(lines, names []string) bool {
 	return false
 }
 
-// provesOrigin reports whether h proves the request came from the app's own
-// origin: Sec-Fetch-Site: same-origin, or with no Sec-Fetch-Site one Origin
-// equal to an entry of origins.
+func isCookieSeparator(r rune) bool { return r == ';' || r == ',' }
+
 func provesOrigin(h http.Header, origins func() []string) bool {
 	if site := h.Values("Sec-Fetch-Site"); len(site) > 0 {
 		return len(site) == 1 && site[0] == "same-origin"
@@ -103,8 +104,8 @@ func provesOrigin(h http.Header, origins func() []string) bool {
 	return false
 }
 
-// origin is a serialized origin with its scheme and host in lower case and the
-// scheme's default port filled in.
+// origin is a serialized origin, its scheme and host in lower case (ASCII only
+// on the host) and a missing http or https port filled in as 80 or 443.
 type origin struct{ scheme, host, port string }
 
 // parseOrigin reads s as scheme://host[:port] and nothing more: a userinfo,
@@ -112,7 +113,7 @@ type origin struct{ scheme, host, port string }
 // carries, makes it no origin.
 func parseOrigin(s string) (origin, bool) {
 	_, authority, ok := strings.Cut(s, "://")
-	if !ok || authority == "" || strings.ContainsAny(authority, "/?#@%\\") {
+	if !ok || strings.ContainsAny(authority, "/?#@%") {
 		return origin{}, false
 	}
 	u, err := url.Parse(s)
