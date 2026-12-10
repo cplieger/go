@@ -747,7 +747,7 @@ func (w *boundWalk) quoted(f jsonMember, v any, at string) (any, bool) {
 			return nil, false
 		}
 		return inner, true
-	case isIntegerKind(deref(f.t)):
+	case isIntegerKind(deref(f.t)) || isUnsignedKind(deref(f.t)):
 		if !ok || !isDecimalInteger(s) {
 			w.add(at, FieldCodeMalformed, "a decimal integer inside a JSON string")
 			return nil, false
@@ -939,6 +939,14 @@ func emptiable(t reflect.Type) bool {
 func isIntegerKind(t reflect.Type) bool {
 	switch t.Kind() {
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		return true
+	}
+	return false
+}
+
+func isUnsignedKind(t reflect.Type) bool {
+	switch t.Kind() {
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
 		return true
 	}
 	return false
