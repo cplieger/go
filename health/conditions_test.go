@@ -3,9 +3,14 @@ package health_test
 import (
 	"bytes"
 	"encoding/json"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -493,4 +498,50 @@ func TestConditionsGolden(t *testing.T) {
 			t.Errorf("seen = %s, want \"2026-12-10T08:50:00Z\"", got)
 		}
 	})
+}
+
+// TestEnumValuesListEveryConstant reads the Level and FactKind constants from
+// conditions.go's source, so a constant declared later and left out of Values
+// fails here.
+func TestEnumValuesListEveryConstant(t *testing.T) {
+	t.Parallel()
+	file, err := parser.ParseFile(token.NewFileSet(), "conditions.go", nil, 0)
+	if err != nil {
+		t.Fatalf("parse conditions.go: %v", err)
+	}
+	declared := map[string][]string{}
+	for _, decl := range file.Decls {
+		gen, ok := decl.(*ast.GenDecl)
+		if !ok || gen.Tok != token.CONST {
+			continue
+		}
+		for _, spec := range gen.Specs {
+			vs := spec.(*ast.ValueSpec)
+			id, ok := vs.Type.(*ast.Ident)
+			if !ok {
+				continue
+			}
+			for _, v := range vs.Values {
+				lit, ok := v.(*ast.BasicLit)
+				if !ok {
+					t.Fatalf("a %s constant's value is not a literal: %T", id.Name, v)
+				}
+				s, err := strconv.Unquote(lit.Value)
+				if err != nil {
+					t.Fatalf("unquote %s: %v", lit.Value, err)
+				}
+				declared[id.Name] = append(declared[id.Name], s)
+			}
+		}
+	}
+	for name, got := range map[string][]string{"Level": health.Level("").Values(), "FactKind": health.FactKind("").Values()} {
+		if want := declared[name]; len(want) == 0 || !slices.Equal(got, want) {
+			t.Errorf("%s.Values() = %v, want the declared constants %v", name, got, want)
+		}
+	}
+	levels := health.Level("").Values()
+	levels[0] = "changed"
+	if health.Level("").Values()[0] != string(health.LevelProblem) {
+		t.Error("Level.Values() shares its slice between calls")
+	}
 }

@@ -31,7 +31,7 @@ c.Facts.SetNumber("max_bytes", float64(st.Max))
 ```
 
 - `SetNumber` writes a JSON number. For NaN or an infinity, which JSON cannot carry, it deletes the fact instead, so no earlier value survives.
-- `SetText` writes a JSON string.
+- `SetText` writes a `Text` as a JSON string.
 - `SetInstant` writes RFC 3339 in UTC, truncated to whole seconds.
 
 `Number`, `Text` and `Instant` read a fact back, and answer `false` when it is absent or of another kind. A number is a `float64`, exact up to 2^53.
@@ -145,6 +145,6 @@ A desc belongs to the one collector that adopts it, so call this once per regist
 
 Serve your `Codes` value as it is, as the JSON answer of the row `status.codes.get` at `GET <prefix>/status/codes`, beside the status read `status.get`, with the same access and no caching. A client built before a code existed then still learns, at run time, its level, urgency and facts.
 
-Register your code type with `wiregen.StringEnum[status.ConditionCode]()`. Its `Values` method returns `Codes.Names()`, so the generated client's union and `ENUM_VALUES.ConditionCode` hold exactly the list's names, in its order.
+Register your code type with `wiregen.StringEnum[status.ConditionCode]()`. Its `Values` method returns `Codes.Names()`, so the generated client's union and `ENUM_VALUES.ConditionCode` hold exactly the list's names, in its order. Register the library's two wire enums the same way, `wiregen.StringEnum[health.Level]()` and `wiregen.StringEnum[health.FactKind]()`: their `Values` methods list their constants, so the client types `level` and a fact's `kind` as unions instead of plain strings.
 
 The wire fields `Condition.Code` and `Code.Name` stay plain strings. A field of the enum type would make an older client refuse a newer code when it decodes. The client decodes `code` as a string, narrows it against `ENUM_VALUES.ConditionCode`, words a known code in an exhaustive switch, and shows an unknown one as a visible problem, ranked by the code row's `level` and `urgent`.

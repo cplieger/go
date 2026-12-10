@@ -20,6 +20,12 @@ const (
 	LevelWarning Level = "warning"
 )
 
+// Values returns the two levels in declaration order, the members a wire
+// document lists for a Level. Each call returns a fresh slice.
+func (Level) Values() []string {
+	return []string{string(LevelProblem), string(LevelWarning)}
+}
+
 // Condition is one problem or warning an app serves in its status, in the
 // shared wire shape. The app derives its conditions at read time from one
 // function and stores none; Codes.Check holds each one to its code in the
@@ -54,6 +60,15 @@ const (
 	FactInstant FactKind = "instant"
 )
 
+// Values returns the three fact kinds in declaration order, the members a
+// wire document lists for a FactKind. Each call returns a fresh slice.
+func (FactKind) Values() []string {
+	return []string{string(FactNumber), string(FactText), string(FactInstant)}
+}
+
+// Text is the value of a text fact.
+type Text string
+
 // Facts maps a fact's name to its raw JSON value. Write it only through the
 // setters, which allocate the map on first use, and read it through the
 // getters, which answer false for an absent fact or a value of another kind.
@@ -72,8 +87,8 @@ func (f *Facts) SetNumber(name string, v float64) {
 }
 
 // SetText sets the text fact name to v.
-func (f *Facts) SetText(name, v string) {
-	f.set(name, quote(v))
+func (f *Facts) SetText(name string, v Text) {
+	f.set(name, quote(string(v)))
 }
 
 // SetInstant sets the instant fact name to t, written as RFC 3339 in UTC with

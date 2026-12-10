@@ -70,7 +70,7 @@ func conditionFor(rt *rapid.T, code *health.Code) health.Condition {
 			if len(s.Values) > 0 {
 				v = rapid.SampledFrom(s.Values).Draw(rt, s.Name)
 			}
-			c.Facts.SetText(s.Name, v)
+			c.Facts.SetText(s.Name, health.Text(v))
 		}
 	}
 	return c

@@ -36,7 +36,7 @@ func FuzzFacts_getterKinds(f *testing.F) {
 			}
 		}
 		if isText {
-			again.SetText("s", s)
+			again.SetText("s", health.Text(s))
 			if got, ok := again.Text("s"); !ok || got != s {
 				t.Fatalf("SetText(%q) reads back %q, %v", s, got, ok)
 			}
