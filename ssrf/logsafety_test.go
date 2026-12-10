@@ -321,34 +321,42 @@ func TestRedirectBlockedLogOmitsTheURL(t *testing.T) {
 // port the set does not hold: neither record carries the address or the port,
 // and both stay on the returned refusal.
 func TestDialBlockedLogCarriesNoAddressOrPort(t *testing.T) {
-	t.Run("deniedAddress", func(t *testing.T) {
-		buf := captureJSON(t)
-		zoned := netip.MustParseAddr("fe80::1").WithZone(strings.Repeat("z", 90))
-		dial := safeDialContext(&net.Dialer{}, isPublicAddr, &mockResolver{ips: []netip.Addr{zoned}}, controlPorts, nil)
-		_, err := dial(t.Context(), "tcp", "h.example.com:443")
-		if err == nil {
-			t.Fatal("dial(zoned link-local) = nil error, want a refusal")
-		}
-		got := buf.String()
-		if !strings.Contains(got, `"msg":"ssrf dial blocked"`) || !strings.Contains(got, `"reason":"non_public_ip"`) {
-			t.Fatalf("log = %q, want a dial-blocked line naming the reason", got)
-		}
-		for _, leak := range []string{`"resolved_ip"`, "fe80", "%", "zz"} {
-			if strings.Contains(got, leak) {
-				t.Errorf("log = %q, want no %q", got, leak)
+	denied := map[string]struct {
+		ip     netip.Addr
+		reason string
+	}{
+		"deniedAddress": {netip.MustParseAddr("fe80::1"), "non_public_ip"},
+		"zonedAddress":  {netip.MustParseAddr("fe80::1").WithZone(strings.Repeat("z", 90)), "zoned_or_invalid_ip"},
+	}
+	for name, tc := range denied {
+		t.Run(name, func(t *testing.T) {
+			buf := captureJSON(t)
+			dial := safeDialContext(&net.Dialer{}, isPublicAddr, &mockResolver{ips: []netip.Addr{tc.ip}}, controlPorts, nil)
+			_, err := dial(t.Context(), "tcp", "h.example.com:443")
+			if err == nil {
+				t.Fatal("dial(link-local) = nil error, want a refusal")
 			}
-		}
-		if len(got) > maxLogLine {
-			t.Errorf("log is %d bytes, want at most %d: it must not track the address", len(got), maxLogLine)
-		}
-		serr, ok := errors.AsType[*Error](err)
-		if !ok {
-			t.Fatalf("refusal = %T, want *ssrf.Error", err)
-		}
-		if !strings.Contains(serr.Value(), "fe80::1") {
-			t.Errorf("Value() = %q, want the refused address the record leaves out", serr.Value())
-		}
-	})
+			got := buf.String()
+			if !strings.Contains(got, `"msg":"ssrf dial blocked"`) || !strings.Contains(got, `"reason":"`+tc.reason+`"`) {
+				t.Fatalf("log = %q, want a dial-blocked line naming reason %s", got, tc.reason)
+			}
+			for _, leak := range []string{`"resolved_ip"`, "fe80", "%", "zz"} {
+				if strings.Contains(got, leak) {
+					t.Errorf("log = %q, want no %q", got, leak)
+				}
+			}
+			if len(got) > maxLogLine {
+				t.Errorf("log is %d bytes, want at most %d: it must not track the address", len(got), maxLogLine)
+			}
+			serr, ok := errors.AsType[*Error](err)
+			if !ok {
+				t.Fatalf("refusal = %T, want *ssrf.Error", err)
+			}
+			if !strings.Contains(serr.Value(), "fe80::1") {
+				t.Errorf("Value() = %q, want the refused address the record leaves out", serr.Value())
+			}
+		})
+	}
 	t.Run("refusedPort", func(t *testing.T) {
 		buf := captureJSON(t)
 		dial := safeDialContext(&net.Dialer{}, isPublicAddr, &mockResolver{ips: []netip.Addr{netip.MustParseAddr("93.184.216.34")}}, controlPorts, nil)
