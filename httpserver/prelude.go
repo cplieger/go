@@ -3,6 +3,7 @@ package httpserver
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"reflect"
@@ -18,11 +19,11 @@ import (
 // malformed-body error (400).
 var ErrTrailingData = errors.New("httpserver: unexpected data after JSON value")
 
-// ErrUnknownField is returned by DecodeJSONInto for an object member that
-// names no field of the struct it decodes into, at any depth, as
-// encoding/json's DisallowUnknownFields judges it. A map or interface
-// destination has no unknown members. The error names no member, so it is
-// safe to log.
+// ErrUnknownField is matched by DecodeJSONInto's error, as is
+// jsonx.ErrUnknownField, for an object member that names no field of the
+// struct it decodes into, at any depth, as encoding/json's
+// DisallowUnknownFields judges it. A map or interface destination has no
+// unknown members. The error names no member, so it is safe to log.
 var ErrUnknownField = errors.New("httpserver: JSON object member names no field")
 
 // MaxJSONBody is the default maximum JSON request-body size (1 MiB) applied by
@@ -224,7 +225,7 @@ func DecodeJSONInto(w http.ResponseWriter, r *http.Request, v any, maxBytes int6
 		case errors.Is(err, jsonx.ErrTrailingData):
 			return ErrTrailingData
 		case errors.Is(err, jsonx.ErrUnknownField):
-			return ErrUnknownField
+			return fmt.Errorf("%w: %w", ErrUnknownField, jsonx.ErrUnknownField)
 		}
 		return err
 	}

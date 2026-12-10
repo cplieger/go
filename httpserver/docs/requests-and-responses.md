@@ -110,7 +110,7 @@ Each decodes a single JSON value with [`jsonx.Unmarshal`](https://pkg.go.dev/git
 | Invalid UTF-8 in a string, or an escaped lone surrogate such as `"\ud800"` (RFC 8259 §8.1, §8.2) | `jsonx.ErrInvalidUTF8` |
 | A Unicode noncharacter, raw or escaped: U+FDD0 to U+FDEF, or any code point ending in FFFE or FFFF (RFC 7493 §2.1) | `jsonx.ErrInvalidUTF8` |
 | A repeated object key | `jsonx.ErrDuplicateKey` |
-| An object member that names no field of the struct it decodes into, at any depth | `ErrUnknownField` |
+| An object member that names no field of the struct it decodes into, at any depth | `ErrUnknownField`, also `jsonx.ErrUnknownField` |
 | More than 100,000 array elements and object members, counted across the whole body | `jsonx.ErrLimit` |
 | Objects and arrays nested more than 64 deep | `jsonx.ErrLimit` |
 | Anything but whitespace after the value | `ErrTrailingData` |

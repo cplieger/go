@@ -45,6 +45,10 @@ var decodeSeeds = [][]byte{
 	[]byte("1e1000"),
 	[]byte(`{"n":[1e1000,9007199254740993]}`),
 	[]byte(`{"name":}`),
+	[]byte(`{"name":"neo","intall":true}`),
+	[]byte(`{"inner":{"name":"neo","nickname":"n"}}`),
+	[]byte(`{"inner":null}`),
+	[]byte(" null\n"),
 	[]byte(strings.Repeat("[", 65) + strings.Repeat("]", 65)),
 	append(append([]byte(`{"a":"`), bytes.Repeat([]byte("x"), 4096)...), []byte(`"}`)...),
 }
@@ -68,12 +72,23 @@ func (c *countingBody) Read(p []byte) (int, error) {
 
 func (*countingBody) Close() error { return nil }
 
+// fuzzForm is FuzzDecodeBody's struct destination, with a member at two
+// depths, so a member can be unknown at either.
+type fuzzForm struct {
+	Name  string `json:"name"`
+	Inner *struct {
+		Name string `json:"name"`
+	} `json:"inner"`
+}
+
 // FuzzDecodeBody asserts, for any body, that DecodeBody never reads past
 // MaxJSONBody+1 bytes; that within the cap it accepts exactly what
 // jsonx.Unmarshal accepts under the same limits, only valid UTF-8, and binds no
-// number as a float64; that DecodeJSONInto's error is one of its documented
-// classes; and that DecodeBody writes nothing on success and a 400 bad_request
-// carrying errMsg on failure.
+// number as a float64; that into a struct a top-level null is io.EOF and an
+// unknown member is ErrUnknownField, the rest as jsonx.Unmarshal judges it;
+// that DecodeJSONInto's error is one of its documented classes; and that
+// DecodeBody writes nothing on success and a 400 bad_request carrying errMsg on
+// failure.
 func FuzzDecodeBody(f *testing.F) {
 	for _, s := range decodeSeeds {
 		f.Add(s)
@@ -105,6 +120,7 @@ func FuzzDecodeBody(f *testing.F) {
 		if err != nil && !isDocumentedDecodeError(err) {
 			t.Fatalf("DecodeJSONInto err = %v (%T), not a documented class (body=%q)", err, err, body)
 		}
+		checkStructDecode(t, body)
 
 		if ok {
 			if !utf8.Valid(body) {
@@ -132,11 +148,39 @@ func FuzzDecodeBody(f *testing.F) {
 	})
 }
 
+// checkStructDecode asserts DecodeJSONInto's struct rules for body against
+// jsonx.Unmarshal under RefuseUnknownFields.
+func checkStructDecode(t *testing.T, body []byte) {
+	t.Helper()
+	err := httpserver.DecodeJSONInto(httptest.NewRecorder(),
+		httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(body)), new(fuzzForm), httpserver.MaxJSONBody)
+	if err != nil && !isDocumentedDecodeError(err) {
+		t.Fatalf("DecodeJSONInto into a struct err = %v (%T), not a documented class (body=%q)", err, err, body)
+	}
+	if int64(len(body)) > httpserver.MaxJSONBody {
+		return
+	}
+	lim := jsonx.Limits{MaxBytes: int(httpserver.MaxJSONBody), RefuseNoncharacters: true, RefuseUnknownFields: true}
+	oracle := jsonx.Unmarshal(body, new(fuzzForm), lim)
+	switch {
+	case string(bytes.Trim(body, " \t\r\n")) == "null":
+		if !errors.Is(err, io.EOF) {
+			t.Fatalf("DecodeJSONInto of a top-level null into a struct err = %v, want io.EOF (body=%q)", err, body)
+		}
+	case errors.Is(oracle, jsonx.ErrUnknownField):
+		if !errors.Is(err, httpserver.ErrUnknownField) {
+			t.Fatalf("DecodeJSONInto err = %v, want errors.Is httpserver.ErrUnknownField (body=%q)", err, body)
+		}
+	case (err == nil) != (oracle == nil):
+		t.Fatalf("DecodeJSONInto into a struct err = %v but jsonx.Unmarshal = %v (body=%q)", err, oracle, body)
+	}
+}
+
 // isDocumentedDecodeError reports whether err is one of the classes
 // DecodeJSONInto's godoc and docs/requests-and-responses.md name.
 func isDocumentedDecodeError(err error) bool {
 	sentinels := []error{
-		io.EOF, httpserver.ErrTrailingData, jsonx.ErrInvalidUTF8,
+		io.EOF, httpserver.ErrTrailingData, httpserver.ErrUnknownField, jsonx.ErrInvalidUTF8,
 		jsonx.ErrDuplicateKey, jsonx.ErrLimit, jsonx.ErrMalformed,
 	}
 	for _, sentinel := range sentinels {

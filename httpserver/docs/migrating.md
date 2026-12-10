@@ -12,7 +12,7 @@ This page lists, newest first, what each breaking release of httpserver asks you
 There is no option that keeps the old behaviour. Three edits:
 
 1. Declare every member your clients send on purpose in the destination struct, or decode that part into a `map[string]any`, an `any` or a `json.RawMessage` field. A member you do not want can be declared as a field and ignored.
-2. If you treat `io.EOF` from `DecodeJSONInto` as an absent body, a `null` body now takes that path too. If `null` must mean something other than no body, decode into a `json.RawMessage`, check it for `null`, then decode it into your struct.
+2. If you treat `io.EOF` from `DecodeJSONInto` as an absent body, a `null` body now takes that path too. If `null` must mean something other than no body, decode into a `json.RawMessage`, check it for `null`, then decode it into your struct with `jsonx.Unmarshal` and `RefuseNoncharacters` and `RefuseUnknownFields` set, so it keeps the refusals `DecodeJSONInto` makes.
 3. Ship a server that knows a new member before the clients that send it, because an older server now refuses it.
 
 ## Upgrading to v3.0.0-dev.13

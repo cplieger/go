@@ -636,8 +636,8 @@ func TestDecodeJSONInto_refusesAnUnknownMember(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			got := tc.decode(t, tc.body)
-			if !errors.Is(got.err, httpserver.ErrUnknownField) {
-				t.Errorf("DecodeJSONInto err = %v, want errors.Is httpserver.ErrUnknownField", got.err)
+			if !errors.Is(got.err, httpserver.ErrUnknownField) || !errors.Is(got.err, jsonx.ErrUnknownField) {
+				t.Errorf("DecodeJSONInto err = %v, want errors.Is httpserver.ErrUnknownField and jsonx.ErrUnknownField", got.err)
 			}
 			if got.status != http.StatusBadRequest || got.envelope.Code != "bad_request" || got.envelope.Message != "bad body" {
 				t.Errorf("DecodeBody answered %d %+v, want 400 bad_request %q", got.status, got.envelope, "bad body")
@@ -693,12 +693,19 @@ func TestDecodeJSONInto_topLevelNullIntoAStructIsEOF(t *testing.T) {
 	}
 }
 
+// selfPointer is a pointer type that points at itself, so no pointer chain
+// from it ends.
+type selfPointer *selfPointer
+
 func TestDecodeJSONInto_nullIntoAMapOrAnyOrNestedDecodes(t *testing.T) {
 	if _, err := decodeOverWire[map[string]any](t, "null", httpserver.MaxJSONBody); err != nil {
 		t.Errorf("top-level null into a map: err = %v, want nil", err)
 	}
 	if _, err := decodeOverWire[any](t, "null", httpserver.MaxJSONBody); err != nil {
 		t.Errorf("top-level null into an any: err = %v, want nil", err)
+	}
+	if _, err := decodeOverWire[selfPointer](t, "null", httpserver.MaxJSONBody); err != nil {
+		t.Errorf("top-level null into a pointer type that points at itself: err = %v, want nil", err)
 	}
 	if got, err := decodeOverWire[nested](t, `{"inner":null}`, httpserver.MaxJSONBody); err != nil || got != (nested{}) {
 		t.Errorf("nested null: got %+v, %v; want the zero value and nil", got, err)
