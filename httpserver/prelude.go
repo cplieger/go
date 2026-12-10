@@ -1,17 +1,20 @@
 package httpserver
 
 import (
-	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"net/http"
 	"slices"
 	"strings"
+
+	"github.com/cplieger/go/jsonx"
 )
 
-// ErrTrailingData is returned by DecodeJSONInto when the body holds more than a
-// single JSON value (data follows the first decoded value). Callers that map
-// decode errors to a status treat it like any other malformed-body error (400).
+// ErrTrailingData is returned by DecodeJSONInto when anything but JSON
+// whitespace follows the first value, a second value and garbage alike.
+// Callers that map decode errors to a status treat it like any other
+// malformed-body error (400).
 var ErrTrailingData = errors.New("httpserver: unexpected data after JSON value")
 
 // MaxJSONBody is the default maximum JSON request-body size (1 MiB) applied by
@@ -200,25 +203,28 @@ func RequireMethod(w http.ResponseWriter, r *http.Request, method string) bool {
 }
 
 // DecodeJSONInto caps the body at maxBytes (LimitBody) and decodes exactly one
-// JSON value into v, writing nothing to w. Its error is a *http.MaxBytesError
-// past the cap (the caller picks 413 or 400), ErrTrailingData when a second
-// value follows, or the decoder's own error for a malformed or empty body.
-// DecodeBody is this at MaxJSONBody plus a 400 bad_request.
+// JSON value into v through jsonx.Unmarshal, writing nothing to w. Past the cap
+// the error is the *http.MaxBytesError; anything but whitespace after the value
+// is ErrTrailingData; every other refusal is jsonx's own, matched with
+// errors.Is: ErrInvalidUTF8 (invalid UTF-8, a lone surrogate, a noncharacter),
+// ErrDuplicateKey, ErrLimit (jsonx's default element and depth bounds) and
+// ErrMalformed, an empty body included. On success *v is replaced, not merged
+// into; on any error it is untouched.
 func DecodeJSONInto(w http.ResponseWriter, r *http.Request, v any, maxBytes int64) error {
 	LimitBody(w, r, maxBytes)
-	dec := json.NewDecoder(r.Body)
-	if err := dec.Decode(v); err != nil {
+	data, err := io.ReadAll(r.Body)
+	if err != nil {
 		return err
 	}
-	var extra json.RawMessage
-	switch err := dec.Decode(&extra); {
-	case errors.Is(err, io.EOF):
-		return nil // exactly one value: the body held no trailing data
-	case err != nil:
-		return err // a malformed second value
-	default:
-		return ErrTrailingData // any well-formed second JSON value followed the first
+	// maxBytes as jsonx's byte bound keeps the transport cap the only one.
+	lim := jsonx.Limits{MaxBytes: int(min(max(maxBytes, 0), math.MaxInt)), RefuseNoncharacters: true}
+	if err := jsonx.Unmarshal(data, v, lim); err != nil {
+		if errors.Is(err, jsonx.ErrTrailingData) {
+			return ErrTrailingData
+		}
+		return err
 	}
+	return nil
 }
 
 // DecodeBody limits the body to MaxJSONBody and decodes exactly one JSON value

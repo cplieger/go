@@ -12,14 +12,11 @@ import (
 	"testing"
 
 	"github.com/cplieger/go/httpserver/v3"
+	"github.com/cplieger/go/jsonx"
 )
 
-// decodeSeeds is the shared adversarial corpus for the two prelude fuzz
-// targets: the untrusted-body shapes that DecodeBody
-// receive off the network. It covers empty, whitespace-only, valid
-// scalar/object/array values, a value with accepted trailing whitespace,
-// truncated JSON, two back-to-back values, trailing junk, deep nesting,
-// invalid UTF-8 inside a string, and a large-but-under-cap value.
+// decodeSeeds is FuzzDecodeBody's corpus: the untrusted-body shapes DecodeBody
+// receives off the network, one per accepting and refusing path.
 var decodeSeeds = [][]byte{
 	[]byte(""),
 	[]byte("   "),
@@ -38,6 +35,13 @@ var decodeSeeds = [][]byte{
 	[]byte(`{"a":1} junk`),   // trailing junk after a complete value
 	[]byte("[[[[[[[[[[]]]]]]]]]]"),
 	{0x7b, 0x22, 0x6b, 0x22, 0x3a, 0x22, 0xff, 0xfe, 0x22, 0x7d}, // {"k":"\xff\xfe"}
+	[]byte(`{"k":"\ud800"}`),
+	[]byte(`{"k":"\ud83d\ude00"}`),
+	[]byte(`{"k":"\ufdd0"}`),
+	[]byte("{\"k\":\"\uFFFF\"}"),
+	[]byte(`{"k":1,"k":2}`),
+	[]byte(`{"k":1,"K":2}`),
+	[]byte(strings.Repeat("[", 65) + strings.Repeat("]", 65)),
 	append(append([]byte(`{"a":"`), bytes.Repeat([]byte("x"), 4096)...), []byte(`"}`)...),
 }
 
@@ -69,13 +73,10 @@ func (*countingBody) Close() error { return nil }
 //     unbounded read (the security half of "cap enforced"). The concrete
 //     oversized-body -> 400 rejection is pinned by TestDecodeBody_tooLarge;
 //     this target proves the read bound holds for arbitrary content.
-//  3. Accept/reject matches the standard-library whole-input decode: DecodeBody
-//     returns true iff json.Unmarshal accepts the same bytes as exactly one
-//     JSON value plus optional trailing whitespace (gated to inputs within the
-//     cap, where DecodeBody's MaxBytesReader never fires and its
-//     Decode-then-trailing-EOF sequence is exactly json.Unmarshal's contract).
-//     json.Unmarshal is a DIFFERENT encoding/json entry point, so this is an
-//     oracle cross-check, not a reimplementation of DecodeBody's own logic.
+//  3. Within the cap, where the MaxBytesReader never fires, reading the body
+//     off the request changes no verdict: DecodeBody returns true iff
+//     jsonx.Unmarshal accepts the same bytes whole under the same limits, and
+//     every body it accepts is one json.Unmarshal accepts too.
 //  4. Success writes no response body; failure writes a 400 "bad_request"
 //     ErrorResponse carrying the exact errMsg the caller passed.
 func FuzzDecodeBody(f *testing.F) {
@@ -95,12 +96,13 @@ func FuzzDecodeBody(f *testing.F) {
 			t.Fatalf("DecodeBody read %d bytes, exceeds MaxJSONBody+1 (%d)", cb.n, httpserver.MaxJSONBody+1)
 		}
 
-		// Oracle: within the cap, DecodeBody's accept decision must equal the
-		// stdlib whole-input decode (one value + optional trailing whitespace).
 		if int64(len(body)) <= httpserver.MaxJSONBody {
-			oracleOK := json.Unmarshal(body, new(any)) == nil
-			if ok != oracleOK {
-				t.Fatalf("DecodeBody=%v but json.Unmarshal(one-value)=%v (body=%q)", ok, oracleOK, body)
+			lim := jsonx.Limits{MaxBytes: int(httpserver.MaxJSONBody), RefuseNoncharacters: true}
+			if oracleOK := jsonx.Unmarshal(body, new(any), lim) == nil; ok != oracleOK {
+				t.Fatalf("DecodeBody=%v but jsonx.Unmarshal=%v (body=%q)", ok, oracleOK, body)
+			}
+			if ok && json.Unmarshal(body, new(any)) != nil {
+				t.Fatalf("DecodeBody accepted a body json.Unmarshal refuses (body=%q)", body)
 			}
 		}
 
