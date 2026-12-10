@@ -28,6 +28,7 @@ var (
 	ErrCommitting       = errors.New("scheduler: job is committing")        // job_committing
 	ErrUnknownLine      = errors.New("scheduler: unknown line")             // line_unknown; Records.Dismiss
 	ErrStoreUnavailable = errors.New("scheduler: record store unavailable") // wraps a failed Records call: an admission write, or Cancel's read of a job no longer live; store_unavailable
+	ErrKeyMismatch      = errors.New("scheduler: idempotency key reused")   // idempotency_key_reused: a Key held for another Fingerprint; Start
 )
 
 // cause holds a failed operation's cause behind a pointer. fmt renders an

@@ -35,11 +35,11 @@ type timed struct {
 	check   *time.Timer    // fires just after the watch's deadline
 	lead    ScheduledScope // the scope whose end base is; zero when base is no end
 	standIn ID             // the job whose wake armed the timer, until a re-arm
-	lease   health.Lease   // the kind's Watch(every), or {every, Cycles: 3}
 	cadence Cadence
-	gen     uint64 // bumped at each arm, so a superseded timer's func does nothing
-	done    bool   // base is an end whose work was done, or no end, so the wait is the interval
-	passed  bool   // the deadline passed and its ERROR line was logged
+	lease   health.Lease // the kind's Watch(every), or {every, Cycles: 3}
+	gen     uint64       // bumped at each arm, so a superseded timer's func does nothing
+	done    bool         // base is an end whose work was done, or no end, so Retry does not apply
+	passed  bool         // the deadline passed and its ERROR line was logged
 }
 
 // Schedule sets a scheduled scope's live cadence c, which the app committed
@@ -100,7 +100,7 @@ func (e *Executor[P]) Schedule(kind Kind, scope string, c Cadence, changed time.
 		e.baseLocked(key, t)
 	} else {
 		t.base, t.done = e.noEndBaseLocked(t), true
-		t.watch.from(t.base)
+		t.watch.from(t.cadence.anchor(t.base))
 	}
 	e.armLocked(key, t)
 	e.watchLocked(key, t)
@@ -183,7 +183,8 @@ func (e *Executor[P]) readEnds(ctx context.Context, start time.Time) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.mergeEndsLocked(ends)
-	e.endsRead, e.countFrom = true, start
+	e.endsRead, e.countFrom, e.stale = true, start, false
+	e.restoreMovedLocked()
 	for key, t := range e.scheduled {
 		e.baseLocked(key, t)
 		e.armLocked(key, t)
@@ -246,15 +247,17 @@ func (e *Executor[P]) storedRank(k Kind) int {
 	return 1
 }
 
-// countFromStart counts each scheduled scope as if it had no end
-// (noEndBaseLocked), from start on, while no LastEnds read has answered, and
-// checks each deadline.
+// countFromStart marks Run's read failed (stale), counts each scheduled
+// scope as if it had no end (noEndBaseLocked), from start on, while no
+// LastEnds read has answered, and checks each deadline.
 func (e *Executor[P]) countFromStart(start time.Time) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	e.stale = true
+	e.restoreMovedLocked()
 	e.countFrom = start
 	for key, t := range e.scheduled {
-		t.watch.from(e.noEndBaseLocked(t))
+		t.watch.from(t.cadence.anchor(e.noEndBaseLocked(t)))
 		e.watchLocked(key, t)
 	}
 }
@@ -305,9 +308,9 @@ func (e *Executor[P]) baseLocked(key ScheduledScope, t *timed) (moved bool) {
 	moved = !base.Equal(t.base) || done != t.done
 	t.base, t.done, t.lead = base, done, lead
 	if lead != (ScheduledScope{}) {
-		t.watch.Beat(base)
+		t.watch.Beat(t.cadence.anchor(base))
 	} else {
-		t.watch.from(base)
+		t.watch.from(t.cadence.anchor(base))
 	}
 	return moved
 }
@@ -325,10 +328,10 @@ func (e *Executor[P]) noEndBaseLocked(t *timed) time.Time {
 	return from
 }
 
-// armLocked sets t's timer to its base plus the cadence's wait, jittered.
+// armLocked sets t's timer to the cadence's next wake after its base.
 // Nothing is armed while armableLocked answers false.
 func (e *Executor[P]) armLocked(key ScheduledScope, t *timed) {
-	e.armAtLocked(key, t, t.base.Add(JitteredDelay(t.cadence.wait(t.done), jitter)))
+	e.armAtLocked(key, t, t.cadence.next(t.base, t.done, jitter))
 }
 
 func (e *Executor[P]) armAtLocked(key ScheduledScope, t *timed, at time.Time) {
@@ -410,9 +413,9 @@ func (e *Executor[P]) keepEndLocked(key ScheduledScope, end LastEnd) {
 }
 
 // wake submits a scheduled scope's timer request, then arms the next wake
-// unless an end or a change armed it while Start ran. A refusal waits
-// Retry's d, or the interval, from the refusal: a refusal code's Retry-After
-// is for an API caller and never sets this timer.
+// unless an end or a change armed it while Start ran. A refusal wakes as a
+// not-done end would at the refusal (Cadence.next): a refusal code's
+// Retry-After is for an API caller and never sets this timer.
 func (e *Executor[P]) wake(key ScheduledScope, t *timed, gen uint64) {
 	j := Job[P]{Kind: key.Kind, Scope: key.Scope, Trigger: TriggerSchedule}
 	e.mu.Lock()
@@ -437,24 +440,24 @@ func (e *Executor[P]) wake(key ScheduledScope, t *timed, gen uint64) {
 	case err == nil && s.Job == served:
 		// A held proposal whose job had ended answered it: a served request,
 		// not a refusal, so the wait is the one the last counted end set.
-		e.armAtLocked(key, t, now.Add(JitteredDelay(t.cadence.wait(t.done), jitter)))
+		e.armAtLocked(key, t, t.cadence.next(now, t.done, jitter))
 	case err == nil && e.findLocked(s.Job) == nil:
 		// It ended after served was read, with an end that moved no base
 		// (gen), so that end counts for nothing here, as in releaseStandInLocked.
-		e.armAtLocked(key, t, now.Add(JitteredDelay(t.cadence.wait(false), jitter)))
+		e.armAtLocked(key, t, t.cadence.next(now, false, jitter))
 	case err == nil:
 		// While the job runs this wake stands in for the next, so a request
 		// longer than the interval coalesces; its end replaces it
 		// (noteEndLocked, or releaseStandInLocked for an end that moved no base).
-		e.armAtLocked(key, t, now.Add(JitteredDelay(t.cadence.wait(true), jitter)))
+		e.armAtLocked(key, t, t.cadence.next(now, true, jitter))
 		t.standIn = s.Job
 	case errors.As(err, &recent):
 		e.armAtLocked(key, t, recent.Until)
 	case errors.Is(err, ErrQueueFull), errors.Is(err, ErrStoreUnavailable), errors.Is(err, ErrCapacity):
-		e.armAtLocked(key, t, now.Add(JitteredDelay(t.cadence.wait(false), jitter)))
+		e.armAtLocked(key, t, t.cadence.next(now, false, jitter))
 	default:
 		e.log.Error("scheduled job not started", "reason", logReason(err))
-		e.armAtLocked(key, t, now.Add(JitteredDelay(t.cadence.wait(false), jitter)))
+		e.armAtLocked(key, t, t.cadence.next(now, false, jitter))
 	}
 }
 
@@ -462,13 +465,13 @@ func (e *Executor[P]) wake(key ScheduledScope, t *timed, gen uint64) {
 // on job id, which ended at at. A caller notes a moving end first
 // (noteEndLocked), which re-arms a scope whose base it moved and so clears its
 // standIn, so the end moved no base of a scope left; it is held in memory
-// only, like a refusal. The next wake is at plus Retry's d, or the interval,
-// so a cancel or a covering end that counts for nothing never re-runs the job
-// at once.
+// only, like a refusal. The next wake is a not-done end's at at
+// (Cadence.next), so a cancel or a covering end that counts for nothing never
+// re-runs the job at once.
 func (e *Executor[P]) releaseStandInLocked(id ID, at time.Time) {
 	for key, t := range e.scheduled {
 		if t.standIn == id {
-			e.armAtLocked(key, t, at.Add(JitteredDelay(t.cadence.wait(false), jitter)))
+			e.armAtLocked(key, t, t.cadence.next(at, false, jitter))
 		}
 	}
 }

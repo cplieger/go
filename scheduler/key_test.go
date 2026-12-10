@@ -13,7 +13,12 @@ import (
 
 // keyed is j carrying its owner's idempotency key with a day's window.
 func keyed(j scheduler.Job[payload], key string) scheduler.Job[payload] {
-	j.Key = &scheduler.Key{Credential: j.Owner, Row: "scan.start", Key: key, Fingerprint: [32]byte{1}, Window: 24 * time.Hour}
+	return keyedFor(j, key, [32]byte{1})
+}
+
+// keyedFor is keyed for the request whose fingerprint is fp.
+func keyedFor(j scheduler.Job[payload], key string, fp [32]byte) scheduler.Job[payload] {
+	j.Key = &scheduler.Key{Credential: j.Owner, Row: "scan.start", Key: key, Fingerprint: fp, Window: 24 * time.Hour}
 	return j
 }
 
@@ -191,6 +196,118 @@ func TestKeyedStartAnswersTheStoredJob(t *testing.T) {
 			}
 			if ids := r.log.ids(); len(ids) != 2 {
 				t.Errorf("Run called for %v, want both jobs", ids)
+			}
+		})
+	})
+}
+
+func TestKeyReplayRefusesAnotherRequest(t *testing.T) {
+	other := [32]byte{2}
+	// mismatch wants Start of j refused ErrKeyMismatch with no record written.
+	mismatch := func(t *testing.T, r *rig, j scheduler.Job[payload]) {
+		t.Helper()
+		records, inserts := len(r.store.All()), r.store.Count(memstore.OpInsert)
+		s, err := r.ex.Start(t.Context(), j)
+		if !errors.Is(err, scheduler.ErrKeyMismatch) || s.Job != "" || s.Joined || s.Replayed {
+			t.Errorf("a start under a held key for another request = (%+v, %v), want ErrKeyMismatch and no job", answerOf(s), err)
+		}
+		if n := len(r.store.All()); n != records {
+			t.Errorf("%d records after the refused start, want %d", n, records)
+		}
+		if n := r.store.Count(memstore.OpInsert) - inserts; n > 1 {
+			t.Errorf("%d inserts by the refused start, want at most the one the store answered from its key", n)
+		}
+	}
+	// staleRig is a rig whose store's ByKey misses every key, so Insert's
+	// own lookup answers the held record.
+	staleRig := func(t *testing.T, maxQueued int) *rig {
+		t.Helper()
+		store := memstore.New()
+		return (&rig{store: store, log: &runLog{}}).open(t, scheduler.Config[payload]{
+			Kinds: []scheduler.KindSpec[payload]{spec("scan", "heavy")}, Records: staleKeys{store}, MaxQueued: maxQueued,
+		})
+	}
+
+	t.Run("a stored key answers ErrKeyMismatch before a job of its scope", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			r := newRig(t, scheduler.Config[payload]{Kinds: []scheduler.KindSpec[payload]{spec("scan", "heavy")}})
+			first := r.start(t, keyed(api("scan", "source:a", "alice", payload{}), "k1"))
+			synctest.Wait()
+			r.wantEnd(t, first.Job, scheduler.ResultOK)
+			gate := make(chan struct{})
+			r.start(t, timer("scan", "source:a", payload{Gate: gate}))
+			synctest.Wait()
+			mismatch(t, r, keyedFor(api("scan", "source:a", "alice", payload{}), "k1", other))
+			close(gate)
+			synctest.Wait()
+			if ids := r.log.ids(); len(ids) != 2 {
+				t.Errorf("Run called for %v, want the first job and the timer job alone", ids)
+			}
+		})
+	})
+
+	t.Run("a key Insert answers for another request answers ErrKeyMismatch", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			r := staleRig(t, 0)
+			first := r.start(t, keyed(api("scan", "source:a", "alice", payload{}), "k1"))
+			synctest.Wait()
+			r.wantEnd(t, first.Job, scheduler.ResultOK)
+			mismatch(t, r, keyedFor(api("scan", "source:a", "alice", payload{}), "k1", other))
+			synctest.Wait()
+			if live := r.ex.Live(); len(live) != 0 {
+				t.Errorf("%d live jobs after the refused start, want none", len(live))
+			}
+			if ids := r.log.ids(); len(ids) != 1 {
+				t.Errorf("Run called for %v, want the first job alone", ids)
+			}
+		})
+	})
+
+	t.Run("a key Insert answers past a full queue for another request answers ErrKeyMismatch", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			r := staleRig(t, 1)
+			first := r.start(t, keyed(api("scan", "source:a", "alice", payload{}), "k1"))
+			synctest.Wait()
+			r.wantEnd(t, first.Job, scheduler.ResultOK)
+			gate := make(chan struct{})
+			r.start(t, api("scan", "source:b", "bob", payload{Gate: gate}))
+			synctest.Wait()
+			r.start(t, api("scan", "source:c", "bob", payload{}))
+			mismatch(t, r, keyedFor(api("scan", "source:a", "alice", payload{}), "k1", other))
+			close(gate)
+		})
+	})
+
+	t.Run("a resend joining its running job for another request answers ErrKeyMismatch", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			r := staleRig(t, 0)
+			gate := make(chan struct{})
+			first := r.start(t, keyed(api("scan", "source:a", "alice", payload{Gate: gate}), "k1"))
+			synctest.Wait()
+			mismatch(t, r, keyedFor(api("scan", "source:a", "alice", payload{}), "k1", other))
+			if _, ok := r.ex.Live()[first.Job]; !ok || len(r.ex.Live()) != 1 {
+				t.Errorf("live jobs %v after the refused start, want the first job alone", r.ex.Live())
+			}
+			close(gate)
+			synctest.Wait()
+			if ids := r.log.ids(); len(ids) != 1 {
+				t.Errorf("Run called for %v, want the first job alone", ids)
+			}
+		})
+	})
+
+	t.Run("a Hold(all) answers ErrQueueFull before the key", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			r := newRig(t, scheduler.Config[payload]{Kinds: []scheduler.KindSpec[payload]{spec("scan", "heavy")}})
+			r.start(t, keyed(api("scan", "source:a", "alice", payload{}), "k1"))
+			synctest.Wait()
+			resume, err := r.ex.Hold(t.Context(), true)
+			if err != nil {
+				t.Fatalf("Hold(all) = %v, want nil", err)
+			}
+			defer resume()
+			if _, err := r.ex.Start(t.Context(), keyedFor(api("scan", "source:a", "alice", payload{}), "k1", other)); !errors.Is(err, scheduler.ErrQueueFull) {
+				t.Errorf("a start under a held key for another request in a Hold(all) = %v, want ErrQueueFull", err)
 			}
 		})
 	})

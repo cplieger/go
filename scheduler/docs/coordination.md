@@ -27,7 +27,7 @@ ex := scheduler.NewExclusive("/config", scheduler.WithLogger(logger))
 // running, and the next tick provides freshness, so never queue a tick.
 scheduler.RunLoop(ctx, func(ctx context.Context) {
 	_, _ = ex.RunOrSkip(func() error { return runCycle(ctx) })
-}, scheduler.LoopOptions{Interval: sched.Interval, FireOnStart: true})
+}, scheduler.LoopOptions{Cadence: scheduler.Scheduled(sched.Interval)})
 
 // Poll subcommand, run by an operator or an external scheduler, uses queue
 // mode: the request must be met by a run that starts after it arrived.

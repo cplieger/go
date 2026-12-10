@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -163,69 +164,6 @@ func TestStampRecordError(t *testing.T) {
 	wantPathError(t, err, path, fs.ErrNotExist)
 }
 
-func TestStampDue(t *testing.T) {
-	t.Parallel()
-	now := time.Date(2026, 9, 2, 12, 0, 0, 0, time.UTC)
-	const interval = time.Hour
-
-	tests := []struct {
-		name    string
-		age     time.Duration // ignored when absent or raw is set
-		outcome string
-		raw     string // raw file content overriding age/outcome
-		policy  FailurePolicy
-		absent  bool
-		want    bool
-	}{
-		{name: "absent_retry", absent: true, policy: RetryFailed, want: true},
-		{name: "absent_count", absent: true, policy: CountFailed, want: true},
-		{name: "fresh_ok_retry", age: 30 * time.Minute, outcome: "ok", policy: RetryFailed, want: false},
-		{name: "fresh_ok_count", age: 30 * time.Minute, outcome: "ok", policy: CountFailed, want: false},
-		{name: "stale_ok_retry", age: 2 * time.Hour, outcome: "ok", policy: RetryFailed, want: true},
-		{name: "stale_ok_count", age: 2 * time.Hour, outcome: "ok", policy: CountFailed, want: true},
-		{name: "boundary_age_equals_interval", age: interval, outcome: "ok", policy: RetryFailed, want: true},
-		{name: "fresh_failed_retry", age: 30 * time.Minute, outcome: "failed", policy: RetryFailed, want: true},
-		{name: "fresh_failed_count", age: 30 * time.Minute, outcome: "failed", policy: CountFailed, want: false},
-		{name: "stale_failed_count", age: 2 * time.Hour, outcome: "failed", policy: CountFailed, want: true},
-		{name: "future_ok_retry", age: -30 * time.Minute, outcome: "ok", policy: RetryFailed, want: false},
-		{name: "future_failed_retry", age: -30 * time.Minute, outcome: "failed", policy: RetryFailed, want: true},
-		{name: "garbage_retry", raw: "junk\n", policy: RetryFailed, want: true},
-		{name: "garbage_count", raw: "junk\n", policy: CountFailed, want: true},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			path := filepath.Join(t.TempDir(), "last-run")
-			switch {
-			case tc.absent:
-				// No file.
-			case tc.raw != "":
-				if err := os.WriteFile(path, []byte(tc.raw), 0o600); err != nil {
-					t.Fatalf("seeding stamp file: %v", err)
-				}
-			default:
-				seedStamp(t, path, now.Add(-tc.age), tc.outcome)
-			}
-
-			if got := NewStamp(path).Due(interval, now, tc.policy); got != tc.want {
-				t.Errorf("Due(%s, now, %d) with age=%s outcome=%q absent=%v = %v, want %v",
-					interval, tc.policy, tc.age, tc.outcome, tc.absent, got, tc.want)
-			}
-		})
-	}
-}
-
-func TestStampDueNonPositiveInterval(t *testing.T) {
-	t.Parallel()
-	path := stampPath(t)
-	now := time.Now()
-	seedStamp(t, path, now, "ok")
-	// A non-positive interval is always due, even with a brand-new success.
-	if !NewStamp(path).Due(0, now, RetryFailed) {
-		t.Error("Due(0, now, RetryFailed) with a fresh success = false, want true")
-	}
-}
-
 // wantPolicyPanic fails the test unless v is the fixed FailurePolicy panic,
 // which names no policy value.
 func wantPolicyPanic(t *testing.T, v any, call string) {
@@ -243,68 +181,81 @@ func wantPolicyPanic(t *testing.T, v any, call string) {
 	}
 }
 
-func TestStampDueUnknownPolicyPanics(t *testing.T) {
+func TestStampLastRun(t *testing.T) {
 	t.Parallel()
-	defer func() { wantPolicyPanic(t, recover(), "Due") }()
-	// Panics regardless of stamp state: the policy is validated first, so the
-	// programmer error surfaces at first boot, not after the first Record.
-	NewStamp(stampPath(t)).Due(time.Hour, time.Now(), FailurePolicy(42))
-}
-
-func TestStampRemaining(t *testing.T) {
-	t.Parallel()
-	now := time.Date(2026, 9, 2, 12, 0, 0, 0, time.UTC)
-	const interval = time.Hour
+	// A synctest bubble's clock reads 2000-01-01T00:00:00Z until it sleeps.
+	now := time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
+	past, future := now.Add(-30*time.Minute), now.Add(30*time.Minute)
 
 	tests := []struct {
-		name    string
-		age     time.Duration
-		outcome string
-		policy  FailurePolicy
-		want    time.Duration
-		absent  bool
+		name   string
+		raw    string // file content; empty for no file
+		policy FailurePolicy
+		want   time.Time
 	}{
-		{name: "absent", absent: true, policy: RetryFailed, want: 0},
-		{name: "fresh_ok_half_period", age: 30 * time.Minute, outcome: "ok", policy: RetryFailed, want: 30 * time.Minute},
-		{name: "stale_ok", age: 2 * time.Hour, outcome: "ok", policy: RetryFailed, want: 0},
-		{name: "boundary_age_equals_interval", age: interval, outcome: "ok", policy: RetryFailed, want: 0},
-		{name: "fresh_failed_retry_discounted", age: 30 * time.Minute, outcome: "failed", policy: RetryFailed, want: 0},
-		{name: "fresh_failed_count_holds_slot", age: 30 * time.Minute, outcome: "failed", policy: CountFailed, want: 30 * time.Minute},
-		{name: "future_ok_capped_at_interval", age: -30 * time.Minute, outcome: "ok", policy: RetryFailed, want: interval},
+		{name: "no record answers zero", policy: RetryFailed},
+		{name: "no record answers zero under CountFailed", policy: CountFailed},
+		{name: "a malformed record answers zero", raw: "junk\n", policy: CountFailed},
+		{name: "an ok run answers its time", raw: line(past, "ok"), policy: RetryFailed, want: past},
+		{name: "an ok run answers its time under CountFailed", raw: line(past, "ok"), policy: CountFailed, want: past},
+		{name: "RetryFailed discounts a failed run", raw: line(past, "failed"), policy: RetryFailed},
+		{name: "CountFailed counts a failed run", raw: line(past, "failed"), policy: CountFailed, want: past},
+		{name: "a record at now answers now", raw: line(now, "ok"), policy: RetryFailed, want: now},
+		{name: "a future-dated record answers now", raw: line(future, "ok"), policy: RetryFailed, want: now},
+		{name: "a future-dated failed record answers now under CountFailed", raw: line(future, "failed"), policy: CountFailed, want: now},
+		{name: "RetryFailed discounts a future-dated failed run", raw: line(future, "failed"), policy: RetryFailed},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			path := filepath.Join(t.TempDir(), "last-run")
-			if !tc.absent {
-				seedStamp(t, path, now.Add(-tc.age), tc.outcome)
+			path := stampPath(t)
+			if tc.raw != "" {
+				if err := os.WriteFile(path, []byte(tc.raw), 0o600); err != nil {
+					t.Fatalf("seeding stamp file: %v", err)
+				}
 			}
-			if got := NewStamp(path).Remaining(interval, now, tc.policy); got != tc.want {
-				t.Errorf("Remaining(%s, now, %d) with age=%s outcome=%q absent=%v = %s, want %s",
-					interval, tc.policy, tc.age, tc.outcome, tc.absent, got, tc.want)
-			}
+			synctest.Test(t, func(t *testing.T) {
+				if got := NewStamp(path).LastRun(tc.policy); !got.Equal(tc.want) {
+					t.Errorf("LastRun(%d) over %q = %s, want %s", tc.policy, tc.raw, got, tc.want)
+				}
+			})
 		})
 	}
 }
 
-func TestStampRemainingNonPositiveInterval(t *testing.T) {
-	t.Parallel()
-	path := stampPath(t)
-	now := time.Now()
-	seedStamp(t, path, now, "ok")
-	if got := NewStamp(path).Remaining(0, now, RetryFailed); got != 0 {
-		t.Errorf("Remaining(0, now, RetryFailed) with a fresh success = %s, want 0", got)
-	}
-	// The Due half of the invariant: a non-positive interval is always due,
-	// even for a future-dated record.
-	seedStamp(t, path, now.Add(30*time.Minute), "ok")
-	if !NewStamp(path).Due(0, now, RetryFailed) {
-		t.Error("Due(0, now, RetryFailed) with a future record = false, want true")
-	}
+// line is one stamp record in the file format Record writes.
+func line(at time.Time, outcome string) string {
+	return at.UTC().Format(time.RFC3339Nano) + " " + outcome + "\n"
 }
 
-func TestStampRemainingUnknownPolicyPanics(t *testing.T) {
+// TestStampLastRunCostsAtMostOneCadence pins what the future cap is for: a
+// record dated a day ahead delays RunLoop's first run by one cadence, not by
+// that day plus a cadence.
+func TestStampLastRunCostsAtMostOneCadence(t *testing.T) {
 	t.Parallel()
-	defer func() { wantPolicyPanic(t, recover(), "Remaining") }()
-	NewStamp(stampPath(t)).Remaining(time.Hour, time.Now(), FailurePolicy(42))
+	path := stampPath(t)
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		seedStamp(t, path, start.Add(24*time.Hour), "ok")
+		last := NewStamp(path).LastRun(RetryFailed)
+		ran, _ := loopRuns(t, LoopOptions{Cadence: Scheduled(time.Hour), Last: last}, 1, 0)
+		wantRuns(t, ran, start.Add(time.Hour))
+	})
+}
+
+func TestStampLastRunUnknownPolicyPanics(t *testing.T) {
+	t.Parallel()
+	for _, recorded := range []bool{false, true} {
+		t.Run(fmt.Sprintf("recorded=%v", recorded), func(t *testing.T) {
+			t.Parallel()
+			path := stampPath(t)
+			if recorded {
+				seedStamp(t, path, time.Now(), "ok")
+			}
+			defer func() { wantPolicyPanic(t, recover(), "LastRun") }()
+			// The policy is checked before the file, so the programmer error
+			// surfaces at first boot, not after the first Record.
+			NewStamp(path).LastRun(FailurePolicy(42))
+		})
+	}
 }
