@@ -30,6 +30,8 @@ cache := httpcache.NewRoundTripper(nil, httpcache.Config{})
 client := &http.Client{Transport: cache, Timeout: 30 * time.Second}
 ```
 
+A `nil` next sends through one shared transport that dials every host direct: it never reads `HTTP_PROXY` or `HTTPS_PROXY`. To use a proxy, pass a transport built with httpclient's `WithProxy`, such as `httpclient.CloneDefaultTransport(httpclient.WithProxy(proxy))`.
+
 To retry as well, put httpclient's `RetryRoundTripper` beneath the cache, as its `next`. `ExampleNewRoundTripper` on pkg.go.dev is runnable, and `go test` keeps it true.
 
 ## API
@@ -42,6 +44,7 @@ The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/
 ## Documentation
 
 - [Revalidation cache](docs/caching.md) covers what is kept, when a 304 serves it, the key, the bound and the owner-read API.
+- [Upgrading](docs/migrating.md) lists what each release asks you to change.
 
 ## Contributing
 

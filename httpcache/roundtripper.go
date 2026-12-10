@@ -31,11 +31,11 @@ type RoundTripper struct {
 // answer from next is served from or kept only where its Request reports the
 // request next was given, as [http.Transport] does, with its method, URL, host
 // and every header unchanged, so a round tripper that sets a credential or any
-// other header wraps the RoundTripper instead. Nil next means
-// [http.DefaultTransport].
+// other header wraps the RoundTripper instead. A nil next dials direct, never
+// through HTTP_PROXY or HTTPS_PROXY, as the package doc describes.
 func NewRoundTripper(next http.RoundTripper, cfg Config) *RoundTripper {
 	if next == nil {
-		next = http.DefaultTransport
+		next = directTransport()
 	}
 	return &RoundTripper{next: next, cache: New(cfg)}
 }

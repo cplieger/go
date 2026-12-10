@@ -9,6 +9,9 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
 	"slices"
 	"strings"
 	"sync"
@@ -1333,14 +1336,53 @@ func TestTheAttemptObserverSeesEveryWireAttemptAsItWasAnswered(t *testing.T) {
 	}
 }
 
-func TestANilNextSendsThroughTheDefaultTransport(t *testing.T) {
+// nilNextOriginEnv hands the origin's URL to the re-executed test process.
+const nilNextOriginEnv = "HTTPCACHE_TEST_NIL_NEXT_ORIGIN"
+
+// net/http reads the proxy environment once per process and never proxies
+// localhost or a loopback IP, so the reads run in a fresh process, set up by
+// t.Setenv, against the origin named localhost. with its trailing dot.
+func TestANilNextDialsTheOriginDirectDespiteAProxyEnvironment(t *testing.T) {
+	if url := os.Getenv(nilNextOriginEnv); url != "" {
+		readThroughNilNexts(t, url)
+		return
+	}
+	var mu sync.Mutex
+	var proxied []string
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		proxied = append(proxied, r.Method+" "+r.RequestURI)
+		mu.Unlock()
+		w.WriteHeader(http.StatusProxyAuthRequired)
+	}))
+	t.Cleanup(proxy.Close)
+	for _, k := range []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"} {
+		t.Setenv(k, proxy.URL)
+	}
+	t.Setenv("NO_PROXY", "")
+	t.Setenv("no_proxy", "")
 	o := newOrigin(`{"login":"octo"}`, `"v1"`)
-	url := serveOrigin(t, o)
+	t.Setenv(nilNextOriginEnv, strings.Replace(serveOrigin(t, o), "127.0.0.1", "localhost.", 1))
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^"+t.Name()+"$", "-test.count=1") // #nosec G204 -- re-executes this test binary
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Errorf("the reads through a nil next = %v:\n%s", err, out)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(proxied) != 0 {
+		t.Errorf("the proxy from HTTPS_PROXY and HTTP_PROXY received %q, want nothing", proxied)
+	}
+	if got := len(o.requests()); got != 3 {
+		t.Errorf("the origin received %d request(s), want the three reads", got)
+	}
+}
+
+func readThroughNilNexts(t *testing.T, url string) {
 	t.Run("a_cache_round_tripper", func(t *testing.T) {
 		tr := httpcache.NewRoundTripper(nil, httpcache.Config{})
 		for range 2 {
 			if status, _, body := cacheGet(t, tr, http.MethodGet, url, nil); status != http.StatusOK || body != `{"login":"octo"}` {
-				t.Errorf("a read through a nil next = %d %q, want the server's answer", status, body)
+				t.Errorf("a read through a nil next = %d %q, want the origin's answer", status, body)
 			}
 		}
 		if got := tr.State().Hits; got != 1 {
@@ -1350,7 +1392,7 @@ func TestANilNextSendsThroughTheDefaultTransport(t *testing.T) {
 	t.Run("a_guard", func(t *testing.T) {
 		resp, err := (&http.Client{Transport: httpcache.Guard(nil)}).Get(url)
 		if err != nil {
-			t.Fatalf("a request through a guard over nil = %v, want the server's answer", err)
+			t.Fatalf("a request through a guard over nil = %v, want the origin's answer", err)
 		}
 		resp.Body.Close()
 		if resp.StatusCode != http.StatusOK {
