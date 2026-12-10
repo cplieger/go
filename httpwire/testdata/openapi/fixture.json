@@ -128,7 +128,8 @@
             "name": "state",
             "required": false,
             "schema": {
-              "type": "string"
+              "type": "string",
+              "x-max-bytes": 16
             }
           }
         ],
@@ -222,7 +223,8 @@
             "name": "id",
             "required": true,
             "schema": {
-              "type": "string"
+              "type": "string",
+              "x-max-bytes": 64
             }
           }
         ],

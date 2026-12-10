@@ -24,9 +24,9 @@ import (
 // owner answers cursor_invalid.
 type Cursor string
 
-// MaxBytes is the length go/sealed gives a direction byte and the longest
-// position, sealed.ExpiringLen(1 + 1,024).
-func (Cursor) MaxBytes() int { return maxSealed }
+// Bytes is at most the length go/sealed gives a direction byte and the
+// longest position, sealed.ExpiringLen(1 + 1,024).
+func (Cursor) Bytes() (lo, hi int) { return 0, maxSealed }
 
 // Limit is a page size, 1 to 200; absent is 50.
 type Limit int
@@ -155,12 +155,12 @@ func openCursor(s *sealed.Sealer, p sealed.Purpose, value string) (direction, []
 }
 
 // scope is what the binder knows of a request's principal, carried in its
-// context for CredentialOf, CursorOwnerOf, Seal, Open and RequirePerson.
+// context for PrincipalOf, Seal, Open and RequirePerson.
 type scope struct {
-	api               *API
-	ep                *Endpoint
-	credential, owner string
-	public            bool
+	api    *API
+	ep     *Endpoint
+	p      Principal
+	public bool
 }
 
 type scopeKey struct{}
@@ -170,29 +170,13 @@ func scopeOf(ctx context.Context) *scope {
 	return s
 }
 
-// CredentialOf answers WithCredential's answer for the request ctx belongs
-// to; "" on a Public row and outside a request the binder serves.
-func CredentialOf(ctx context.Context) string {
-	if s := scopeOf(ctx); s != nil {
-		return s.credential
-	}
-	return ""
-}
-
-// CursorOwnerOf answers WithCursorOwner's answer for the request ctx
-// belongs to; "" on a Public row and outside a request the binder serves.
-func CursorOwnerOf(ctx context.Context) string {
-	if s := scopeOf(ctx); s != nil {
-		return s.owner
-	}
-	return ""
-}
-
 // Seal seals payload, at most 1,024 bytes, under WithSealer's sealer until
-// ttl from now, bound to purpose and CredentialOf(ctx), so only that
-// credential opens it. It refuses a Public row, where a handle would come
-// back from anyone, and wraps sealed's refusals (sealed.ErrShortTTL,
-// sealed.ErrNoKey, which the row answers internal_error).
+// ttl from now, under a purpose naming purpose and the principal's
+// credential. Open rebuilds the purpose from its own caller's credential,
+// so another credential's Open fails sealed's purpose check. It refuses a
+// Public row, where a handle would come back from anyone, and wraps
+// sealed's refusals (sealed.ErrShortTTL, sealed.ErrNoKey, which the row
+// answers internal_error).
 func Seal(ctx context.Context, purpose string, payload []byte, ttl time.Duration) (string, error) {
 	s := scopeOf(ctx)
 	switch {
@@ -203,7 +187,7 @@ func Seal(ctx context.Context, purpose string, payload []byte, ttl time.Duration
 	case len(payload) > maxPosition:
 		return "", ErrPositionTooLong
 	}
-	v, err := s.api.sealer.Seal(handlePurpose(purpose, s.credential), payload, ttl)
+	v, err := s.api.sealer.Seal(handlePurpose(purpose, s.p.credential), payload, ttl)
 	if err != nil {
 		return "", fmt.Errorf("httpwire: Seal: %w", err)
 	}
@@ -221,7 +205,7 @@ func Open(ctx context.Context, purpose, value string) ([]byte, error) {
 	if s == nil || s.public {
 		return nil, ErrSealed
 	}
-	payload, _, err := s.api.sealer.Open(handlePurpose(purpose, s.credential), value)
+	payload, _, err := s.api.sealer.Open(handlePurpose(purpose, s.p.credential), value)
 	switch {
 	case errors.Is(err, sealed.ErrNoKey):
 		return nil, fmt.Errorf("httpwire: Open: %w", err)
@@ -411,7 +395,7 @@ func (a *API) openPage(r *http.Request, ep *Endpoint, d *decoded) *Error {
 	for _, name := range pageNames {
 		delete(query, name)
 	}
-	d.list = &listCursor{sealer: a.sealer, purpose: cursorPurpose(ep.Name, formHash(query), formHash(d.sent.headers), CursorOwnerOf(r.Context()), d.sent.path)}
+	d.list = &listCursor{sealer: a.sealer, purpose: cursorPurpose(ep.Name, formHash(query), formHash(d.sent.headers), PrincipalOf(r.Context()).owner, d.sent.path)}
 	d.limit = cmp.Or(int(p.Limit), defaultLimit)
 	// Every page but the last seals its next cursor, so a keyless sealer is
 	// refused before the handler runs rather than after it read the page.
@@ -436,7 +420,7 @@ func (a *API) openPage(r *http.Request, ep *Endpoint, d *decoded) *Error {
 // keyless answers a row that needs the sealer's key while it holds none,
 // such as a key file not yet created or already closed.
 func keyless() *Error {
-	return &Error{Code: codeKeyless, Message: "the server's sealing key is not loaded", RetryAfter: 5 * time.Second}
+	return &Error{Code: codeKeyless, Message: "the server's sealing key is not loaded"}
 }
 
 // listProblems names how ep misuses Page or List; every list read is a

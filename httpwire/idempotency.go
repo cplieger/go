@@ -10,12 +10,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
 )
 
 // IdempotencyKey is the slot a kept answer is held under: the key one
-// credential sent on one row. Credential is a non-secret identifier
-// namespaced by its kind (session:, key:), never token or key material.
+// credential sent on one row. Credential is the admitted principal's, as
+// the guard gave it; the store keeps it as written, so the guard owes a
+// non-secret id namespaced by its kind (session:, key:), never token or
+// key material.
 type IdempotencyKey struct {
 	Credential string
 	Row        string
@@ -59,7 +61,7 @@ type KeptAnswer struct {
 	ETag        string
 	Location    string
 	// Code is a refusal's envelope code; empty on a success.
-	Code httpserver.ErrorCode
+	Code errcode.Code
 	// Scope names what the answer discloses, for a row's ReplayCheck.
 	Scope string
 	// RunID is the request id of the run that produced the answer.
@@ -322,6 +324,6 @@ func fingerprint(row string, d *decoded) ([32]byte, error) {
 			return [32]byte{}, err
 		}
 	}
-	parts := append([]string{row, form(d.sent.query), form(d.sent.headers), string(body), d.ifMatch.String()}, d.sent.path...)
+	parts := append([]string{row, form(d.sent.query), form(d.sent.headers), string(body), d.ifMatch}, d.sent.path...)
 	return sha256.Sum256([]byte(lengthPrefixed(parts...))), nil
 }

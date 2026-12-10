@@ -11,7 +11,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
 )
 
@@ -233,10 +233,28 @@ func TestAnArrivalWhoseContextEndedRunsNothing(t *testing.T) {
 	}
 }
 
-func TestOutcomeUnknownJoinsTheKeyedUnion(t *testing.T) {
-	ep := httpwire.Endpoint{Name: "jobs.go", Method: http.MethodPost, Path: "/jobs", Keyed: true, Access: session}
-	if u := httpwire.Union(&httpwire.Table{Catalog: httpwire.NewCatalog()}, &ep, nil); !slices.Contains(u, "outcome_unknown") {
-		t.Errorf("the union %q lacks outcome_unknown", u)
+// outcome_unknown is in a row's union exactly when the row can answer it:
+// the binder on a Keyed row, or an owner the row lists mapping an error to
+// it.
+func TestOutcomeUnknownUnion(t *testing.T) {
+	errLost := errors.New("the queue did not answer")
+	lost := &httpwire.Owner{Name: "queue", Sentinels: map[string]error{"ErrLost": errLost}, Codes: []httpwire.OwnerCode{{Err: errLost, Code: "outcome_unknown"}}}
+	for _, tc := range []struct {
+		name   string
+		keyed  bool
+		owners []*httpwire.Owner
+		want   bool
+	}{
+		{"a Keyed row", true, nil, true},
+		{"an unkeyed write whose owner maps an error to it", false, []*httpwire.Owner{lost}, true},
+		{"an unkeyed write with no such owner", false, nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ep := httpwire.Endpoint{Name: "jobs.go", Method: http.MethodPost, Path: "/jobs", Keyed: tc.keyed, Owners: tc.owners, Access: session}
+			if u := httpwire.Union(&httpwire.Table{Catalog: newCatalog(t)}, &ep, nil); slices.Contains(u, "outcome_unknown") != tc.want {
+				t.Errorf("outcome_unknown in the union %q is %v, want %v", u, !tc.want, tc.want)
+			}
+		})
 	}
 }
 
@@ -304,9 +322,9 @@ func TestAnAnswerPastMaxAnswerCommitsNothing(t *testing.T) {
 // partialJobs adds job_partial, a code whose refusal follows an effect, to
 // jobs.quick's union.
 func partialJobs(tb *httpwire.Table) {
-	if err := tb.Catalog.Add("job_partial", httpserver.CodeSpec{Status: http.StatusConflict, Remediation: "Read the job first."}); err != nil {
-		panic(err)
-	}
+	tb.Catalog = mustCatalog(fixtureSpecs(), keyedSpecs, map[errcode.Code]httpwire.Spec{
+		"job_partial": {Status: http.StatusConflict, Remediation: "Read the job first."},
+	})
 	q := row(tb, "jobs.quick")
 	q.Codes = append(q.Codes, "job_partial")
 }

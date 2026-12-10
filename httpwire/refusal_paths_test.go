@@ -1,6 +1,7 @@
 package httpwire_test
 
 import (
+	"cmp"
 	"context"
 	"log/slog"
 	"maps"
@@ -8,21 +9,21 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/httpwire"
 )
 
 // The refusal drive scripts every collaborator through request headers:
-// Guard-Answer is the code the guard's Wrap answers, Person-Answer the one
-// Guard.Person answers, Hold-Answer the hold's, Handler-Answer what a
-// handler returns (a code, a sentinel's name, "stray" or "block"),
-// Credential the request's credential ("-" for none) and Key-Id the
-// admitted key, if any.
+// Guard-Answer is the code the guard's Admit refuses with, Person-Answer
+// the one its Person answers, Hold-Answer the hold's, Handler-Answer what
+// a handler returns (a code, a sentinel's name, "stray" or "block"),
+// Credential the admitted principal's credential, Key-Id set when it is a
+// key, and Hint-Answer "anon" for an anonymous principal.
 const (
 	hGuard   = "Guard-Answer"
 	hPerson  = "Person-Answer"
@@ -34,22 +35,24 @@ const (
 	hNoExp   = "No-Expect"
 )
 
-// driveHint is the drive guard's session hint; Hint-Answer "anon" answers
-// a principal that is not a session, "empty" a session with no hint.
+// driveHint is the drive guard's session hint.
 const driveHint = "aGludGhpbnRoaW50aGludA"
 
-func driveHintOf(r *http.Request) (string, bool) {
-	switch r.Header.Get(hHint) {
-	case "anon":
-		return "", false
-	case "empty":
-		return "", true
+// drivePrincipal is the principal the drive guard admits r as on a row
+// that is not Public.
+func drivePrincipal(r *http.Request) httpwire.Principal {
+	cred := cmp.Or(r.Header.Get(hCred), "s:fixture")
+	switch {
+	case r.Header.Get(hHint) == "anon":
+		return httpwire.Anonymous()
+	case r.Header.Get(hKey) != "":
+		return httpwire.KeyPrincipal(cred, nil)
 	}
-	return driveHint, true
+	return httpwire.SessionPrincipal(cred, driveHint, nil)
 }
 
 // reasonOf is the reason a scripted refusal carries, from its row's set.
-var reasonOf = map[httpserver.ErrorCode]string{"job_busy": "running", "auth_bad_request": "name"}
+var reasonOf = map[errcode.Code]string{"job_busy": "running", "auth_bad_request": "name"}
 
 // driveFixture serves fixtureTable with every collaborator scripted.
 type driveFixture struct {
@@ -59,15 +62,13 @@ type driveFixture struct {
 	log     *logSink
 	release chan struct{}
 	version string // the document's Wire-Version
-	outage  string
-	mu      sync.Mutex
 }
 
-func (f *driveFixture) refuse(w http.ResponseWriter, r *http.Request, code httpserver.ErrorCode) {
+func (f *driveFixture) refuse(w http.ResponseWriter, r *http.Request, code errcode.Code) {
 	f.catalog.WriteError(w, r, &httpwire.Error{Code: code, Reason: reasonOf[code], RetryAfter: retryOf(code)})
 }
 
-func retryOf(code httpserver.ErrorCode) time.Duration {
+func retryOf(code errcode.Code) time.Duration {
 	if code == "held_limit" || code == "rate_limited" {
 		return 5 * time.Second
 	}
@@ -76,35 +77,22 @@ func retryOf(code httpserver.ErrorCode) time.Duration {
 
 type driveGuard struct{ f *driveFixture }
 
-func (g driveGuard) Wrap(_ *httpwire.Endpoint, next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if code := r.Header.Get(hGuard); code != "" {
-			g.f.refuse(w, r, httpserver.ErrorCode(code))
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
-}
-
-func (driveGuard) Codes(a httpwire.Access) []httpserver.ErrorCode { return guardCodes(a) }
-func (driveGuard) Shape(r *http.Request) httpwire.Shape {
-	if _, session := driveHintOf(r); !session {
-		return httpwire.Shape{Principal: httpwire.ShapeAnonymous}
+func (driveGuard) Admit(r *http.Request, _ string, a httpwire.Access, _ bool) httpwire.Admission {
+	if code := r.Header.Get(hGuard); code != "" {
+		e := &httpwire.Error{Code: errcode.Code(code), Reason: reasonOf[errcode.Code(code)], RetryAfter: retryOf(errcode.Code(code))}
+		return httpwire.Refuse(httpwire.Anonymous(), e, `Cookie realm="fixture"`)
 	}
-	return httpwire.Shape{Principal: httpwire.ShapeSession}
+	if a.Class == httpwire.Public {
+		return httpwire.Admitted(r.Context(), httpwire.Anonymous(), "")
+	}
+	return httpwire.Admitted(r.Context(), drivePrincipal(r), "session")
 }
 
-func (driveGuard) Shapes() []httpwire.Shape {
-	return []httpwire.Shape{{Principal: httpwire.ShapeSession}}
-}
-func (driveGuard) Admits(httpwire.Shape, httpwire.Access) bool { return true }
+func (driveGuard) Codes(a httpwire.Access) []errcode.Code { return guardCodes(a) }
 
-func (driveGuard) AccountHint(r *http.Request) (string, bool) { return driveHintOf(r) }
-func (driveGuard) Scheme(*http.Request) string                { return "session" }
-
-func (driveGuard) Person(ctx context.Context) error {
+func (driveGuard) Person(ctx context.Context, _ string) error {
 	if code, _ := ctx.Value(personAnswer{}).(string); code != "" {
-		return &httpwire.Error{Code: httpserver.ErrorCode(code)}
+		return &httpwire.Error{Code: errcode.Code(code)}
 	}
 	return nil
 }
@@ -126,7 +114,7 @@ func (f *driveFixture) handlerError(r string) error {
 	case "ErrRunMissing":
 		return errRunMissing
 	}
-	return &httpwire.Error{Code: httpserver.ErrorCode(r), Reason: reasonOf[httpserver.ErrorCode(r)]}
+	return &httpwire.Error{Code: errcode.Code(r), Reason: reasonOf[errcode.Code(r)]}
 }
 
 type handlerAnswer struct{}
@@ -144,6 +132,7 @@ func newDriveWith(t *testing.T, edit func(tb *httpwire.Table)) *driveFixture {
 		edit(c.tb)
 	}
 	f.catalog = c.tb.Catalog
+	archivePublic := row(c.tb, "archive.export").Access.Class == httpwire.Public
 	big := strings.Repeat("x", 2<<10)
 	c.binds["jobs.list"] = httpwire.Bind("jobs.list", func(ctx context.Context, _ httpwire.Call[noP, jobQuery, noB, noH]) ([]job, error) {
 		return []job{}, f.handlerError(answerOf(ctx))
@@ -165,10 +154,12 @@ func newDriveWith(t *testing.T, edit func(tb *httpwire.Table)) *driveFixture {
 		if answerOf(r.Context()) == "panic" {
 			panic("archive failed")
 		}
-		if err := httpwire.RequirePerson(r.Context(), httpwire.PersonAccountsArchive); err != nil {
-			e, _ := err.(*httpwire.Error)
-			f.catalog.WriteError(w, r, e)
-			return
+		if !archivePublic {
+			if err := httpwire.RequirePerson(r.Context(), "accounts_archive"); err != nil {
+				e, _ := err.(*httpwire.Error)
+				f.catalog.WriteError(w, r, e)
+				return
+			}
 		}
 		if scripted(w, r, answerOf(r.Context())) {
 			return
@@ -183,7 +174,7 @@ func newDriveWith(t *testing.T, edit func(tb *httpwire.Table)) *driveFixture {
 			panic("stream failed")
 		default:
 			if !scripted(w, r, code) {
-				f.refuse(w, r, httpserver.ErrorCode(code))
+				f.refuse(w, r, errcode.Code(code))
 			}
 			return
 		}
@@ -203,41 +194,16 @@ func newDriveWith(t *testing.T, edit func(tb *httpwire.Table)) *driveFixture {
 		t.Fatal(err)
 	}
 	c.opts["guard"] = httpwire.WithGuard(driveGuard{f})
-	c.opts["credential"] = httpwire.WithCredential(func(r *http.Request) string {
-		switch v := r.Header.Get(hCred); v {
-		case "-":
-			return ""
-		case "":
-			return "s:fixture"
-		default:
-			return v
+	c.opts["keyRate"] = httpwire.WithKeyRate(limiter)
+	c.opts["hold"] = httpwire.WithHold(func(r *http.Request) (func(), *httpwire.Error) {
+		if code := errcode.Code(r.Header.Get(hHold)); code != "" {
+			return nil, &httpwire.Error{Code: code, Reason: reasonOf[code], RetryAfter: retryOf(code)}
 		}
-	})
-	c.opts["keyRate"] = httpwire.WithKeyRate(limiter, func(r *http.Request) (string, bool) {
-		id := r.Header.Get(hKey)
-		return id, id != ""
-	})
-	c.opts["hold"] = httpwire.WithHold(func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			switch code := r.Header.Get(hHold); code {
-			case "":
-			case "strip":
-				w = strippingWriter{w}
-			default:
-				f.refuse(w, r, httpserver.ErrorCode(code))
-				return
-			}
-			next.ServeHTTP(w, r)
-		})
+		return nil, nil
 	})
 	c.opts["floor"] = httpwire.WithClientFloor(httpwire.ClientFloor{
 		Below:   func(v string) bool { return v == "0" },
 		Message: func(v string) string { return "install a client newer than " + v },
-	})
-	c.opts["outage"] = httpwire.WithOutage(func() string {
-		f.mu.Lock()
-		defer f.mu.Unlock()
-		return f.outage
 	})
 	f.store = newMemStore()
 	c.opts["idempotency"] = httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: f.store, MaxPerCredential: 1, MaxAnswer: 1 << 10})
@@ -248,26 +214,18 @@ func newDriveWith(t *testing.T, edit func(tb *httpwire.Table)) *driveFixture {
 	return f
 }
 
-func (f *driveFixture) setOutage(file string) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.outage = file
-}
-
 // ServeHTTP hands the scripted Person-Answer and Handler-Answer to the
 // guard and the handlers through the request's context. A request naming
 // no Wire-Version names the document's, so a Keyed write reaches its row,
-// and one naming no Account-Expect expects the guard's hint unless it sends
-// No-Expect.
+// and a session's write naming no Account-Expect names the guard's hint
+// unless it sends No-Expect.
 func (f *driveFixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Header.Values("Wire-Version") == nil {
 		r.Header.Set("Wire-Version", f.version)
 	}
-	if hint, _ := driveHintOf(r); r.Header.Values("Account-Expect") == nil && r.Header.Get(hNoExp) == "" {
-		r.Header.Set("Account-Expect", `"`+hint+`"`)
-	}
 	ctx := context.WithValue(r.Context(), personAnswer{}, r.Header.Get(hPerson))
 	ctx = context.WithValue(ctx, handlerAnswer{}, r.Header.Get(hHandler))
+	expectSession(r)
 	f.api.ServeHTTP(w, r.WithContext(ctx))
 }
 
@@ -291,14 +249,13 @@ var driveTargets = map[string]rowTarget{
 
 // notDriven are the codes of a row's union no request to the binder can
 // draw, each with why the union still holds it.
-var notDriven = map[string]map[httpserver.ErrorCode]string{
+var notDriven = map[string]map[errcode.Code]string{
 	"*": {"host_not_allowed": "httpserver's host check answers it in front of the API"},
 	"jobs.start": {
 		"internal_error": "a Keyed row settles every fault after its handler ran as outcome_unknown; the code is every row's",
 	},
 	"auth.sso": {
-		"accounts_unavailable": "a DuringOutage Public row passes the outage and asks for no account; the code is every row's",
-		"internal_error":       "a Public Redirect row's handler writes its own answer and no credential is read; the code is every row's",
+		"internal_error": "a Public Redirect row's handler writes its own answer and no credential is read; the code is every row's",
 	},
 }
 
@@ -306,14 +263,14 @@ var notDriven = map[string]map[httpserver.ErrorCode]string{
 type drove struct {
 	t     *testing.T
 	f     *driveFixture
-	union map[string][]httpserver.ErrorCode
-	seen  map[string]map[httpserver.ErrorCode]bool
+	union map[string][]errcode.Code
+	seen  map[string]map[errcode.Code]bool
 }
 
 // send answers one request to row and checks the refusal is want, that
 // want is in the row's union and that the envelope carries the catalog's
 // status for it.
-func (d *drove) send(row string, want httpserver.ErrorCode, edit func(*rowTarget)) {
+func (d *drove) send(row string, want errcode.Code, edit func(*rowTarget)) {
 	d.t.Helper()
 	tg := driveTargets[row]
 	tg.header = slices.Clone(tg.header)
@@ -324,7 +281,7 @@ func (d *drove) send(row string, want httpserver.ErrorCode, edit func(*rowTarget
 	d.check(row, want, rec)
 }
 
-func (d *drove) check(row string, want httpserver.ErrorCode, rec *httptest.ResponseRecorder) {
+func (d *drove) check(row string, want errcode.Code, rec *httptest.ResponseRecorder) {
 	d.t.Helper()
 	env, err := httpwire.DecodeEnvelope(rec.Body.Bytes())
 	if err != nil {
@@ -339,7 +296,7 @@ func (d *drove) check(row string, want httpserver.ErrorCode, rec *httptest.Respo
 		d.t.Errorf("%s answered %s, which is not in its union %v", row, env.Code, d.union[row])
 	}
 	if d.seen[row] == nil {
-		d.seen[row] = map[httpserver.ErrorCode]bool{}
+		d.seen[row] = map[errcode.Code]bool{}
 	}
 	d.seen[row][env.Code] = true
 }
@@ -378,7 +335,7 @@ func driveAll(t *testing.T) (*drove, []httpwire.Endpoint) {
 	t.Helper()
 	f := newDrive(t)
 	tb := f.api.Table()
-	d := &drove{t: t, f: f, union: map[string][]httpserver.ErrorCode{}, seen: map[string]map[httpserver.ErrorCode]bool{}}
+	d := &drove{t: t, f: f, union: map[string][]errcode.Code{}, seen: map[string]map[errcode.Code]bool{}}
 	rows := tb.Endpoints
 	for _, ep := range rows {
 		d.union[ep.Name] = ep.Errors
@@ -394,9 +351,9 @@ func driveAll(t *testing.T) (*drove, []httpwire.Endpoint) {
 }
 
 // drawAll is every code the drive draws from any row.
-func drawAll(t *testing.T) map[httpserver.ErrorCode]bool {
+func drawAll(t *testing.T) map[errcode.Code]bool {
 	t.Helper()
-	drawn := map[httpserver.ErrorCode]bool{}
+	drawn := map[errcode.Code]bool{}
 	synctest.Test(t, func(t *testing.T) {
 		d, _ := driveAll(t)
 		for _, codes := range d.seen {
@@ -407,7 +364,7 @@ func drawAll(t *testing.T) map[httpserver.ErrorCode]bool {
 }
 
 // driveEveryRow draws the codes every row may answer, from the router, the
-// floor, maintenance, the outage, the guard and the binder's write checks;
+// floor, the guard and the binder's write checks;
 // a fault before the handler answers internal_not_run, one after it
 // internal_error.
 func driveEveryRow(d *drove, ep httpwire.Endpoint) {
@@ -416,46 +373,25 @@ func driveEveryRow(d *drove, ep httpwire.Endpoint) {
 	d.send(ep.Name, "method_not_allowed", func(tg *rowTarget) { tg.method = http.MethodDelete })
 	d.send(ep.Name, "not_found", func(tg *rowTarget) { tg.path += "/x/y" })
 	d.send(ep.Name, "upgrade_required", header("Fixture-Version", "0"))
-	driveQuiet(d, ep.Name, write, tg.method == http.MethodGet && ep.Kind == httpwire.Stream)
-	if !ep.DuringOutage {
-		for file, code := range map[string]httpserver.ErrorCode{"accounts": "accounts_unavailable", "store": "store_unavailable", "bogus": "internal_not_run"} {
-			d.f.setOutage(file)
-			d.send(ep.Name, code, nil)
-		}
-		d.f.setOutage("")
-	}
 	if write {
 		d.send(ep.Name, "wire_mismatch", header("Wire-Version", "other"))
 	}
 	if write {
-		d.send(ep.Name, "cross_origin_refused", header("Sec-Fetch-Site", "cross-site"))
+		d.send(ep.Name, "cross_origin_refused", header("Cookie", "sid=s1", "Sec-Fetch-Site", "cross-site"))
 	}
 	for _, code := range guardCodes(ep.Access) {
 		d.send(ep.Name, code, header(hGuard, string(code)))
 	}
-	d.send(ep.Name, "internal_not_run", header(hGuard, "maintenance"))
-	d.send(ep.Name, "account_mismatch", header("Account-Expect", `"b3RoZXJvdGhlcm90aGVyb3"`))
+	d.send(ep.Name, "internal_not_run", header(hGuard, "wire_mismatch"))
+	if ep.Access.Class != httpwire.Public {
+		d.send(ep.Name, "account_mismatch", header("Account-Expect", `"b3RoZXJvdGhlcm90aGVyb3"`))
+	}
 	if !ep.Keyed {
 		d.send(ep.Name, "idempotency_key_unsupported", header("Idempotency-Key", testKey("k")))
 	}
 	if ep.Access.Class != httpwire.Public {
-		d.send(ep.Name, "internal_not_run", header(hCred, "-"))
+		d.send(ep.Name, "internal_not_run", header(hHint, "anon"))
 	}
-}
-
-// driveQuiet draws maintenance: a write under QuietWrites, the stream under
-// QuietWrites, and a read held past 5 s under QuietAll.
-func driveQuiet(d *drove, row string, write, stream bool) {
-	q := httpwire.QuietAll
-	if write || stream {
-		q = httpwire.QuietWrites
-	}
-	resume, err := d.f.api.Quiesce(d.t.Context(), q)
-	if err != nil {
-		d.t.Fatal(err)
-	}
-	defer resume()
-	d.send(row, "maintenance", nil)
 }
 
 // driveRowFeatures draws the codes each row's own features bring.
@@ -477,7 +413,7 @@ func driveRowFeatures(d *drove) {
 	d.send("settings.save", "invalid_body", func(tg *rowTarget) { tg.body = `{"name":1}` })
 	d.send("settings.save", "body_too_large", func(tg *rowTarget) { tg.body = `{"name":"` + strings.Repeat("n", 64<<10) + `"}` })
 	d.send("settings.save", "if_match_required", func(tg *rowTarget) { tg.header = nil })
-	d.send("settings.save", "if_match_invalid", func(tg *rowTarget) { tg.header = []string{"If-Match", `"7"`} })
+	d.send("settings.save", "if_match_invalid", func(tg *rowTarget) { tg.header = []string{"If-Match", `W/"7"`} })
 	d.send("settings.save", "stale_version", header(hHandler, "stale_version"))
 	d.send("settings.save", "person_required", header(hGuard, "person_required"))
 
@@ -485,7 +421,11 @@ func driveRowFeatures(d *drove) {
 	d.send("archive.export", "auth_recent_auth_required", header(hPerson, "auth_recent_auth_required"))
 
 	d.send("events.wait", "held_limit", header(hHold, "held_limit"))
-	d.send("live.stream", "held_limit", header(hHandler, "held_limit"))
+
+	tg := driveTargets["archive.export"]
+	r10 := request(tg.method, tg.path, tg.body, tg.header...)
+	r10.Proto, r10.ProtoMinor = "HTTP/1.0", 0
+	d.check("archive.export", "http11_required", answer(d.f, r10))
 
 	driveKeyed(d)
 }
@@ -522,6 +462,17 @@ func driveKeyed(d *drove) {
 		tg.header = []string{"Idempotency-Key", testKey("other"), hCred, "s:another"}
 	})
 
+	down := strings.Trim(testKey("down"), `"`)
+	d.f.store.setHooks(func(ctx context.Context, key string) {
+		if key == down {
+			<-ctx.Done()
+		}
+	}, nil)
+	d.send(row, "store_unavailable", func(tg *rowTarget) {
+		tg.header = []string{"Idempotency-Key", testKey("down"), hCred, "s:down"}
+	})
+	d.f.store.setHooks(nil, nil)
+
 	big := func(tg *rowTarget) {
 		tg.body, tg.header = `{"kind":"big"}`, []string{"Idempotency-Key", testKey("b"), hCred, "s:big"}
 	}
@@ -542,7 +493,6 @@ func driveKeyed(d *drove) {
 			tg.header = append([]string{"Idempotency-Key", testKey("w"), hCred, "s:wait", hHandler, "block"}, extra...)
 		}
 	}
-	d.send(row, "held_limit", wait(hHold, "held_limit"))
 	d.send(row, "idempotency_in_flight", wait())
 	d.send(row, "idempotency_store_full", func(tg *rowTarget) { tg.header = []string{"Idempotency-Key", testKey("2"), hCred, "s:wait"} })
 	close(d.f.release)
@@ -553,16 +503,15 @@ func driveKeyed(d *drove) {
 
 func TestListRowRefusalsAreInItsUnion(t *testing.T) {
 	s := newPageStore(t, 3)
-	var union []httpserver.ErrorCode
+	var union []errcode.Code
 	for _, ep := range s.api.Table().Endpoints {
 		if ep.Name == "items.list" {
 			union = ep.Errors
 		}
 	}
-	for target, want := range map[string]httpserver.ErrorCode{
+	for target, want := range map[string]errcode.Code{
 		withCursor("/api/items", "AAAA"):             "cursor_invalid",
 		"/api/items?kind=" + strings.Repeat("k", 17): "bad_query",
-		"/api/items?limit=0":                         "bad_query",
 	} {
 		rec := s.get(target, "session a 1")
 		env := envelopeOf(t, rec)

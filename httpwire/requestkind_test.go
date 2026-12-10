@@ -15,7 +15,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
 )
 
@@ -135,9 +135,8 @@ func newRequestKinds(t *testing.T) *requestKindFixture {
 	}
 	api, err := httpwire.New(requestKindTable(t), bindings,
 		httpwire.WithSchema(doc),
-		httpwire.WithGuard(fixtureGuard{}),
-		httpwire.WithCredential(func(*http.Request) string { return "s:a" }),
-		httpwire.WithCursorOwner(func(*http.Request) string { return "u:a" }),
+		httpwire.WithGuard(fixtureGuard{credential: "s:a"}),
+		httpwire.WithCursorOwner(func(httpwire.Principal) string { return "u:a" }),
 		httpwire.WithLogger(slog.New(f.log)),
 	)
 	if err != nil {
@@ -150,6 +149,7 @@ func newRequestKinds(t *testing.T) *requestKindFixture {
 // upload sends body as media, with no Content-Length when unannounced.
 func (f *requestKindFixture) upload(target, body, media string, unannounced bool) *httptest.ResponseRecorder {
 	r := httptest.NewRequest(http.MethodPost, target, strings.NewReader(body))
+	expectSession(r)
 	if unannounced {
 		r.Body, r.ContentLength = io.NopCloser(io.MultiReader(strings.NewReader(body))), -1
 	}
@@ -181,27 +181,27 @@ func hexSum(s string) string {
 func TestRequestKinds(t *testing.T) {
 	t.Run("a bodiless DELETE answers a tar", func(t *testing.T) {
 		f := newRequestKinds(t)
-		rec := serve(f.api, http.MethodDelete, "/api/runners/r1", "")
+		rec := serveSession(f.api, http.MethodDelete, "/api/runners/r1", "")
 		if rec.Code != http.StatusOK || rec.Body.String() != "tar of r1" || rec.Header().Get("Content-Type") != "application/x-tar" {
 			t.Errorf("answer %d %q %q, want 200 and the tar", rec.Code, rec.Header().Get("Content-Type"), rec.Body)
 		}
 	})
 	t.Run("a bodiless DELETE answers 204", func(t *testing.T) {
 		f := newRequestKinds(t)
-		if rec := serve(f.api, http.MethodDelete, "/api/runners/empty", ""); rec.Code != http.StatusNoContent || rec.Body.Len() != 0 {
+		if rec := serveSession(f.api, http.MethodDelete, "/api/runners/empty", ""); rec.Code != http.StatusNoContent || rec.Body.Len() != 0 {
 			t.Errorf("answer %d %q, want 204 with no body", rec.Code, rec.Body)
 		}
 	})
 	t.Run("a row taking no body hands its handler none", func(t *testing.T) {
 		f := newRequestKinds(t)
-		serve(f.api, http.MethodDelete, "/api/runners/r1", "sent anyway")
+		serveSession(f.api, http.MethodDelete, "/api/runners/r1", "sent anyway")
 		if len(f.deleted) != 1 || f.deleted[0] != "" {
 			t.Errorf("the handler read %q, want an empty body", f.deleted)
 		}
 	})
 	t.Run("a JSON request answers WebVTT", func(t *testing.T) {
 		f := newRequestKinds(t)
-		rec := serve(f.api, http.MethodPost, "/api/files/render", `{"name":"intro"}`)
+		rec := serveSession(f.api, http.MethodPost, "/api/files/render", `{"name":"intro"}`)
 		if rec.Code != http.StatusOK || rec.Body.String() != "WEBVTT intro" || rec.Header().Get("Content-Type") != "text/vtt" {
 			t.Errorf("answer %d %q %q, want 200 and the WebVTT", rec.Code, rec.Header().Get("Content-Type"), rec.Body)
 		}
@@ -234,7 +234,7 @@ func TestRequestKinds(t *testing.T) {
 				f := newRequestKinds(t)
 				rec := f.upload(row.target, strings.Repeat("x", importMax+1), "application/octet-stream", unannounced)
 				want := map[bool]string{false: "body_too_large", true: "upload_over_cap"}[unannounced]
-				if rec.Code != http.StatusRequestEntityTooLarge || codeOf(t, rec) != httpserver.ErrorCode(want) {
+				if rec.Code != http.StatusRequestEntityTooLarge || codeOf(t, rec) != errcode.Code(want) {
 					t.Errorf("answer %d %s, want 413 %s", rec.Code, rec.Body, want)
 				}
 				if lines := f.log.all(); len(lines) != 0 {
@@ -261,76 +261,4 @@ func TestRequestKinds(t *testing.T) {
 			t.Errorf("answer %d %s, want 200", rec.Code, rec.Body)
 		}
 	})
-}
-
-func TestNewChecksRequestTypes(t *testing.T) {
-	committed, err := os.ReadFile("testdata/openapi/requestkind.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	newWith := func(t *testing.T, doc []byte, edit func(*httpwire.Table)) error {
-		t.Helper()
-		tb := requestKindTable(t)
-		if edit != nil {
-			edit(tb)
-		}
-		noneCall := func(context.Context, httpwire.Call[httpwire.None, httpwire.None, httpwire.None, httpwire.None]) (importResult, error) {
-			return importResult{}, nil
-		}
-		_, err := httpwire.New(tb, []httpwire.Binding{
-			bindHandler("runners.delete", http.NotFoundHandler()),
-			bindHandler("files.render", http.NotFoundHandler()),
-			httpwire.Bind("snapshot.import", noneCall),
-			httpwire.Bind("snapshot.check", noneCall),
-		}, httpwire.WithSchema(doc), httpwire.WithGuard(fixtureGuard{}),
-			httpwire.WithCredential(func(*http.Request) string { return "s:a" }),
-			httpwire.WithCursorOwner(func(*http.Request) string { return "u:a" }),
-		)
-		return err
-	}
-	edit := func(t *testing.T, path, method string, f func(op map[string]any)) []byte {
-		t.Helper()
-		var d map[string]any
-		if err := json.Unmarshal(committed, &d); err != nil {
-			t.Fatal(err)
-		}
-		f(d["paths"].(map[string]any)[path].(map[string]any)[method].(map[string]any))
-		b, err := json.Marshal(d)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return b
-	}
-	bytesBody := func(media ...string) map[string]any {
-		content := map[string]any{}
-		for _, m := range media {
-			content[m] = map[string]any{"schema": map[string]any{}}
-		}
-		return map[string]any{"required": true, "content": content}
-	}
-	if err := newWith(t, committed, nil); err != nil {
-		t.Fatalf("New refused the committed document: %v", err)
-	}
-	for name, doc := range map[string][]byte{
-		"a bytes row's document missing a media type": edit(t, "/api/snapshot", "post", func(op map[string]any) { op["requestBody"] = bytesBody("application/zip") }),
-		"a bytes row's document with another media type": edit(t, "/api/snapshot", "post", func(op map[string]any) {
-			op["requestBody"] = bytesBody("application/octet-stream", "application/zip", "text/plain")
-		}),
-		"a bytes row's document with no request body": edit(t, "/api/snapshot", "post", func(op map[string]any) { delete(op, "requestBody") }),
-		"a bytes row's request body not required": edit(t, "/api/snapshot/check", "post", func(op map[string]any) {
-			op["requestBody"].(map[string]any)["required"] = false
-		}),
-		"a bodiless row's document with a bytes body": edit(t, "/api/runners/{id}", "delete", func(op map[string]any) {
-			op["requestBody"] = bytesBody("application/octet-stream")
-		}),
-		"a JSON row's document with a bytes media type": edit(t, "/api/files/render", "post", func(op map[string]any) {
-			op["requestBody"].(map[string]any)["content"].(map[string]any)["text/plain"] = map[string]any{"schema": map[string]any{}}
-		}),
-	} {
-		t.Run(name, func(t *testing.T) {
-			if err := newWith(t, doc, nil); err == nil {
-				t.Error("New accepted the document")
-			}
-		})
-	}
 }

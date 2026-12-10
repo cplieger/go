@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
 )
 
 const (
@@ -28,26 +28,21 @@ const (
 
 // The codes the union adds for a row's features.
 var (
-	keyedUnion = []httpserver.ErrorCode{
+	keyedUnion = []errcode.Code{
 		codeKeyInvalid, codeKeyRequired, codeKeyReused, codeInFlight,
 		codeStoreFull, codeRecordExpired, codeRecordStale,
-		codeOtherSlot, codeStoreDown, codeOutcome, codeHeld,
+		codeOtherSlot, codeStoreDown, codeOutcome,
 	}
-	ifMatchUnion  = []httpserver.ErrorCode{codeIfMatchReq, codeIfMatchBad, codeStale}
-	writeUnion    = []httpserver.ErrorCode{codeWire, "cross_origin_refused"}
-	everyRowUnion = []httpserver.ErrorCode{codeAccounts, codeMaintenance, "host_not_allowed", codeInternal, codeNotRun, codeNotFound, codeMethod, codeAccountMismatch}
-)
-
-var (
-	wholeRowActions = []string{PersonSignInMethods, PersonTrustedProxies, PersonKeyRotate}
-	inRowActions    = []string{PersonAdminAccount, PersonSecretRetarget, PersonAccountsArchive}
+	ifMatchUnion  = []errcode.Code{codeIfMatchReq, codeIfMatchBad, codeStale}
+	writeUnion    = []errcode.Code{codeWire, "cross_origin_refused"}
+	everyRowUnion = []errcode.Code{"host_not_allowed", codeInternal, codeNotRun, codeNotFound, codeMethod}
 )
 
 // Derive runs every table check that needs no binding and returns a copy of
 // t with each row's Errors filled and MaxBody defaulted. Its error lists
 // every refusal at once, each naming its row, owner, source or kind.
 // guardCodes answers the guard's codes for an Access; nil is no guard.
-func Derive(t *Table, guardCodes func(Access) []httpserver.ErrorCode) (*Table, error) {
+func Derive(t *Table, guardCodes func(Access) []errcode.Code) (*Table, error) {
 	if t == nil {
 		return nil, errors.New("httpwire: Derive of a nil table")
 	}
@@ -55,12 +50,13 @@ func Derive(t *Table, guardCodes func(Access) []httpserver.ErrorCode) (*Table, e
 	if len(errs) > 0 {
 		return nil, errors.Join(errs...)
 	}
+	d.derivedAs = d
 	return d, nil
 }
 
 // derive answers the derived copy beside every refusal, so New can go on
 // checking the bindings and the document against it.
-func derive(t *Table, guardCodes func(Access) []httpserver.ErrorCode) (*Table, []error) {
+func derive(t *Table, guardCodes func(Access) []errcode.Code) (*Table, []error) {
 	d := cloneTable(t)
 	if d.MaxBody == 0 {
 		d.MaxBody = defaultMaxBody
@@ -90,16 +86,16 @@ func derive(t *Table, guardCodes func(Access) []httpserver.ErrorCode) (*Table, [
 // codes and its owners', the codes its features bring, the guard's codes for
 // its Access, and the codes every row may answer. Derive fills Errors with
 // it, so the binder and the client generator read one derivation.
-func Union(t *Table, ep *Endpoint, guardCodes func(Access) []httpserver.ErrorCode) []httpserver.ErrorCode {
+func Union(t *Table, ep *Endpoint, guardCodes func(Access) []errcode.Code) []errcode.Code {
 	return unionOf(t, ep, guardCodes)
 }
 
 type codeSet struct {
-	seen map[httpserver.ErrorCode]bool
-	list []httpserver.ErrorCode
+	seen map[errcode.Code]bool
+	list []errcode.Code
 }
 
-func (s *codeSet) add(codes ...httpserver.ErrorCode) {
+func (s *codeSet) add(codes ...errcode.Code) {
 	for _, c := range codes {
 		if c != "" && !s.seen[c] {
 			s.seen[c] = true
@@ -108,7 +104,7 @@ func (s *codeSet) add(codes ...httpserver.ErrorCode) {
 	}
 }
 
-func (s *codeSet) addIf(cond bool, codes ...httpserver.ErrorCode) {
+func (s *codeSet) addIf(cond bool, codes ...errcode.Code) {
 	if cond {
 		s.add(codes...)
 	}
@@ -118,21 +114,29 @@ func isWrite(method string) bool { return method != http.MethodGet && method != 
 
 func admitsKey(c Class) bool { return c == Key || c == Scoped }
 
-func unionOf(t *Table, ep *Endpoint, guardCodes func(Access) []httpserver.ErrorCode) []httpserver.ErrorCode {
-	u := &codeSet{seen: map[httpserver.ErrorCode]bool{}}
-	u.add(ep.Codes...)
-	write := isWrite(ep.Method)
+// ownCodes are the codes ep's handler answers itself and through its
+// owners.
+func ownCodes(ep *Endpoint) []errcode.Code {
+	own := slices.Clone(ep.Codes)
 	for _, o := range ep.Owners {
 		if o != nil {
 			for _, oc := range o.Codes {
-				u.add(oc.Code)
+				own = append(own, oc.Code)
 			}
 		}
 	}
+	return own
+}
+
+func unionOf(t *Table, ep *Endpoint, guardCodes func(Access) []errcode.Code) []errcode.Code {
+	u := &codeSet{seen: map[errcode.Code]bool{}}
+	u.add(ownCodes(ep)...)
+	write := isWrite(ep.Method)
 	u.addIf(ep.Request != nil, codeMediaType, codeBadBody, codeBodyTooLarge, codeInvalidBody)
 	u.addIf(ep.Params != nil, codeInvalidPath)
 	u.addIf(len(ep.RequestTypes) > 0, codeMediaType, codeBadBody, codeBodyTooLarge, codeUploadOverCap)
-	u.addIf(ep.Query != nil, "bad_query")
+	u.addIf(ep.Kind == Raw, codeHTTP11)
+	u.addIf(ep.Query != nil, codeBadQuery)
 	u.addIf(ep.Headers != nil, codeBadHeader)
 	u.addIf(ep.IfMatch, ifMatchUnion...)
 	u.addIf(ep.List, codeCursor, codeKeyless)
@@ -141,22 +145,21 @@ func unionOf(t *Table, ep *Endpoint, guardCodes func(Access) []httpserver.ErrorC
 	u.addIf(write, writeUnion...)
 	if len(ep.PersonActions) > 0 {
 		u.add(codePerson)
-		if guardCodes != nil && slices.ContainsFunc(ep.PersonActions, isInRowAction) {
+		if guardCodes != nil {
 			u.add(guardCodes(Access{Class: Session, RecentAuth: true})...)
 		}
 	}
 	u.addIf(admitsKey(ep.Access.Class), "rate_limited")
-	u.addIf(ep.Kind == Stream || ep.Held, codeHeld)
+	u.addIf(ep.Held, codeHeld)
 	u.addIf(t.ClientHeader != "", codeUpgrade)
-	u.addIf(!ep.DuringOutage, codeStoreDown)
 	if guardCodes != nil {
 		u.add(guardCodes(cloneAccess(ep.Access))...)
 	}
 	u.add(everyRowUnion...)
+	// A Public row reads no account, so it never answers account_mismatch.
+	u.addIf(ep.Access.Class != Public, codeAccountMismatch)
 	return u.list
 }
-
-func isInRowAction(a string) bool { return slices.Contains(inRowActions, a) }
 
 func cloneTable(t *Table) *Table {
 	d := *t
@@ -188,7 +191,7 @@ func cloneRows(rows []Endpoint) []Endpoint {
 		ep.PersonActions = slices.Clone(ep.PersonActions)
 		ep.Errors = slices.Clone(ep.Errors)
 		if ep.Reasons != nil {
-			r := make(map[httpserver.ErrorCode]ReasonSet, len(ep.Reasons))
+			r := make(map[errcode.Code]ReasonSet, len(ep.Reasons))
 			for code, set := range ep.Reasons {
 				r[code] = ReasonSet{Listed: slices.Clone(set.Listed), Open: set.Open}
 			}
@@ -220,7 +223,7 @@ func cloneOwners(in []*Owner, done map[*Owner]*Owner) []*Owner {
 
 type tableChecker struct {
 	t      *Table
-	guard  func(Access) []httpserver.ErrorCode
+	guard  func(Access) []errcode.Code
 	owners map[*Owner]bool
 	kinds  map[string]bool
 	// offered are the table's scheme names.
@@ -394,6 +397,7 @@ func (c *tableChecker) textParts(ep *Endpoint, at string) {
 	seen := map[reflect.Type]bool{}
 	if ep.Headers != nil && ep.Headers != noneType {
 		c.failEach(at+": ", headerProblems(ep.Headers, c.t.ClientHeader, seen))
+		c.schemeFields(ep, at)
 	}
 	if ep.Query != nil && ep.Query != noneType {
 		_, problems := textFields(ep.Query)
@@ -612,11 +616,20 @@ func statusProblem(ep *Endpoint, st int) string {
 		}
 	case !isSuccess2xx(st):
 		return "is not a 2xx other than 205"
-	case (ep.Kind == JSON && ep.Response == nil) != (st == http.StatusNoContent):
-		return "breaks the rule that 204 is exactly the status of a JSON row with no Response"
+	case ep.Kind == JSON && ep.Response == nil && !isBodiless(st):
+		return "has no Response, but only a 204 or a 202 has no body"
+	case ep.Kind == JSON && ep.Response != nil && st == http.StatusNoContent:
+		return "sets a Response, but a 204 has no body"
+	case ep.Kind != JSON && st == http.StatusNoContent:
+		return "is 204, but a Raw row's primary success carries one of its ContentTypes"
 	}
 	return ""
 }
+
+// isBodiless reports whether a JSON row may answer st with no body: a 204,
+// or a 202 that starts work and answers before it ends, where a 204 would
+// read as done (RFC 9110 section 15.3.3).
+func isBodiless(st int) bool { return st == http.StatusNoContent || st == http.StatusAccepted }
 
 func successProblem(ep *Endpoint, s Success) string {
 	switch {
@@ -632,8 +645,8 @@ func successProblem(ep *Endpoint, s Success) string {
 		return "is not a 2xx other than 205"
 	case s.Status == http.StatusNoContent && s.Response != nil:
 		return "sets a Response, but a 204 has no body"
-	case ep.Kind == JSON && s.Status != http.StatusNoContent && s.Response == nil:
-		return "has no Response, but only a 204 has no body"
+	case ep.Kind == JSON && !isBodiless(s.Status) && s.Response == nil:
+		return "has no Response, but only a 204 or a 202 has no body"
 	case ep.Kind != JSON && s.Status != http.StatusNoContent:
 		return "is not 204, the one extra success a Raw or Stream row answers"
 	}
@@ -664,7 +677,7 @@ func accessProblems(a Access) []string {
 		p = append(p, s)
 	}
 	if a.Class == Public {
-		for flag, set := range map[string]bool{"Passive": a.Passive, "HTTPS": a.HTTPS, "RecentAuth": a.RecentAuth} {
+		for flag, set := range map[string]bool{"Passive": a.Passive, "RecentAuth": a.RecentAuth} {
 			if set {
 				p = append(p, flag+" is refused on a Public row")
 			}
@@ -816,12 +829,8 @@ func (c *tableChecker) personActions(ep *Endpoint, at string) {
 		switch {
 		case seen[a]:
 			c.fail("%s: PersonActions lists %q twice", at, a)
-		case slices.Contains(wholeRowActions, a):
-			if !ep.Access.PersonOnly {
-				c.fail("%s: action %s is the whole row's purpose, so the row is PersonOnly", at, a)
-			}
-		case !isInRowAction(a):
-			c.fail("%s: PersonActions lists %q, which is not a person-only action", at, a)
+		case !isCode(a) || len(a) > maxReason:
+			c.fail("%s: person action %q is not in the code grammar of at most %d bytes", at, a, maxReason)
 		}
 		seen[a] = true
 	}
@@ -896,7 +905,7 @@ func (c *tableChecker) owner(o *Owner) {
 	}
 }
 
-func (c *tableChecker) ownerCode(at, sentinel string, code httpserver.ErrorCode) {
+func (c *tableChecker) ownerCode(at, sentinel string, code errcode.Code) {
 	if code == "" {
 		c.fail("%s: sentinel %s maps to an empty code", at, sentinel)
 		return
@@ -920,17 +929,12 @@ func (c *tableChecker) codes(ep *Endpoint, at string) {
 			c.fail("%s: code %q is not in the catalog", at, code)
 		}
 	}
-	own := slices.Clone(ep.Codes)
-	for _, o := range ep.Owners {
-		if o != nil {
-			for _, oc := range o.Codes {
-				own = append(own, oc.Code)
-			}
-		}
-	}
-	for _, code := range own {
-		if c.t.Catalog.PreLookup(code) {
+	for _, code := range ownCodes(ep) {
+		switch {
+		case c.t.Catalog.PreLookup(code):
 			c.fail("%s: the row's own code %q is PreLookup, which a handler's answer never is", at, code)
+		case code == codeInvalidBody || code == codeInvalidPath:
+			c.fail("%s: the row's own code %q is the binder's typed-stage refusal, which a handler never answers", at, code)
 		}
 	}
 }

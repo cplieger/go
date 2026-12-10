@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
 )
 
@@ -49,7 +49,7 @@ func TestBinderLogsNoErrorText(t *testing.T) {
 			return sink.all()
 		}, []string{"ERROR", "row=jobs.get", "code=internal_error", "error_type=*errors.errorString"}},
 		"a handler code outside the catalog": {func(t *testing.T) []string {
-			api, sink := errorAPI(t, &httpwire.Error{Code: httpserver.ErrorCode(secretText)})
+			api, sink := errorAPI(t, &httpwire.Error{Code: errcode.Code(secretText)})
 			rec := serve(api, http.MethodGet, "/api/jobs/abc", "")
 			return append(sink.all(), "response "+rec.Body.String())
 		}, []string{"ERROR", "row=jobs.get", "outside its row's union", "code_bytes=34"}},
@@ -76,16 +76,16 @@ func TestBinderLogsNoErrorText(t *testing.T) {
 			return catalogLines(t, detailCatalog(t), &httpwire.Error{Code: "arr_raw", Message: "x", Detail: rawDetail{raw: `{"hunter2\n":1,"hunter2\r":2}`}})
 		}, []string{"ERROR", "code=arr_raw", "problem="}},
 		"a code with no catalog row": {func(t *testing.T) []string {
-			return catalogLines(t, httpwire.NewCatalog(), &httpwire.Error{Code: httpserver.ErrorCode(secretText)})
+			return catalogLines(t, newCatalog(t), &httpwire.Error{Code: errcode.Code(secretText)})
 		}, []string{"ERROR", "no catalog row", "code_bytes=34"}},
 		"a reason outside the code grammar": {func(t *testing.T) []string {
-			return catalogLines(t, httpwire.NewCatalog(), &httpwire.Error{Code: "bad_query", Reason: secretText})
+			return catalogLines(t, newCatalog(t), &httpwire.Error{Code: "bad_query", Reason: secretText})
 		}, []string{"ERROR", "code=bad_query", "reason_bytes=34"}},
 		"an upstream service outside the code grammar": {func(t *testing.T) []string {
-			return catalogLines(t, httpwire.NewCatalog(), &httpwire.Error{Code: "bad_query", Upstream: &httpwire.Upstream{Service: secretText}})
+			return catalogLines(t, newCatalog(t), &httpwire.Error{Code: "bad_query", Upstream: &httpwire.Upstream{Service: secretText}})
 		}, []string{"ERROR", "code=bad_query", "service_bytes=34"}},
 		"a field range breaking the wire rules": {func(t *testing.T) []string {
-			lines := catalogLines(t, httpwire.NewCatalog(), &httpwire.Error{Code: "bad_query", Fields: []httpwire.FieldError{
+			lines := catalogLines(t, newCatalog(t), &httpwire.Error{Code: "bad_query", Fields: []httpwire.FieldError{
 				{Path: secretText, Code: secretText, Message: "x", Range: &httpwire.FieldRange{Of: httpwire.RangeValue}},
 				{Path: secretText, Code: httpwire.FieldCodeRange, Message: "x", Range: &httpwire.FieldRange{Of: secretText}},
 			}})
@@ -107,13 +107,13 @@ func TestBinderLogsNoErrorText(t *testing.T) {
 			sink := &logSink{}
 			c.opts["logger"] = httpwire.WithLogger(slog.New(sink))
 			c.binds["archive.export"] = httpwire.BindProducer("archive.export", func(http.ResponseWriter, *http.Request) error { return secret })
-			serve(c.mustBuild(t), http.MethodPost, "/api/archive", "")
+			serveSession(c.mustBuild(t), http.MethodPost, "/api/archive", "")
 			return sink.all()
 		}, []string{"ERROR", "row=archive.export", "error_type=*errors.errorString"}},
 		"a guard's Person error": {func(t *testing.T) []string {
 			sink := &logSink{}
 			pc := newPersonCase(t, httpwire.WithLogger(slog.New(sink)))
-			pc.action = httpwire.PersonSecretRetarget
+			pc.action = "secret_retarget"
 			answer(pc.api, request(http.MethodPost, "/api/settings", "", "Principal", "nobody"))
 			return sink.all()
 		}, []string{"ERROR", "row=settings.save", "error_type=*errors.errorString"}},
@@ -140,13 +140,9 @@ func TestBinderLogsNoErrorText(t *testing.T) {
 			return kf.log.all()
 		}, []string{"ERROR", "could not sweep", "error_type=*errors.errorString"}},
 		"a detail that does not encode": {func(t *testing.T) []string {
-			c := detailCatalog(t)
-			if err := c.Add("arr_leaky", httpserver.CodeSpec{Status: http.StatusConflict, Remediation: "Retry."}); err != nil {
-				t.Fatal(err)
-			}
-			if err := httpwire.SetDetail[leakyDetail](c, "arr_leaky"); err != nil {
-				t.Fatal(err)
-			}
+			c := newCatalog(t, map[errcode.Code]httpwire.Spec{
+				"arr_leaky": {Status: http.StatusConflict, Remediation: "Retry.", Detail: reflect.TypeFor[leakyDetail]()},
+			})
 			sink := &logSink{}
 			prev := slog.Default()
 			slog.SetDefault(slog.New(sink))

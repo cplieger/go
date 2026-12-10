@@ -8,18 +8,13 @@ export const IDEMPOTENCY_HEADER = "Idempotency-Key";
  */
 export const REQUEST_ID_HEADER = "X-Request-Id";
 
-const TAG = /^[0-9a-f]{16}\.(0|[1-9][0-9]*)$/;
-const MAX_REV = 2n ** 64n - 1n;
+// RFC 9110 section 8.8.3's etagc with obs-text left out (section 5.5): %x21 / %x23-7E.
+const TAG = /^[\x21\x23-\x7e]*$/;
 
 /**
  * The `If-Match` value for a tag a read answered: the tag inside double quotes, one strong entity
- * tag. Undefined unless `tag` is 16 lowercase hex characters, a dot and a decimal with no leading
- * zero of at most 2^64 - 1.
+ * tag. Undefined unless every character of `tag` is visible ASCII other than `"`.
  */
 export function ifMatchHeader(tag: string): string | undefined {
-  const m = TAG.exec(tag);
-  if (m === null || BigInt(m[1] ?? "") > MAX_REV) {
-    return undefined;
-  }
-  return `"${tag}"`;
+  return TAG.test(tag) ? `"${tag}"` : undefined;
 }

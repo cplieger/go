@@ -14,7 +14,8 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/httpwire"
 )
 
@@ -293,7 +294,7 @@ func TestStoreRecordsTheKeptAnswer(t *testing.T) {
 		for name, c := range map[string][2]any{
 			"Status":      {ans.Status, http.StatusCreated},
 			"ContentType": {ans.ContentType, "application/json"},
-			"Code":        {ans.Code, httpserver.ErrorCode("")},
+			"Code":        {ans.Code, errcode.Code("")},
 			"RunID":       {ans.RunID, runID},
 			"Body":        {string(ans.Body), first.Body.String()},
 		} {
