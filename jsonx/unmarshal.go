@@ -143,7 +143,7 @@ func (b *bounder) str(raw jsontext.Value) error {
 		}
 	}
 	if b.lim.RefuseNoncharacters && hasNoncharacter(text) {
-		return b.invalidText(b.dec.InputOffset() - int64(len(raw)))
+		return invalidText(b.dec.InputOffset() - int64(len(raw)))
 	}
 	if b.isName() {
 		return b.name(string(text))
@@ -322,12 +322,12 @@ func (b *bounder) readFault() error {
 			return b.malformed()
 		}
 	}
-	return b.invalidText(b.dec.InputOffset())
+	return invalidText(b.dec.InputOffset())
 }
 
 // invalidText builds an ErrInvalidUTF8 refusal for the string at or after
 // offset, quoting none of it.
-func (b *bounder) invalidText(offset int64) error {
+func invalidText(offset int64) error {
 	return fmt.Errorf("%w: in the string after byte %d", ErrInvalidUTF8, offset)
 }
 
