@@ -28,7 +28,7 @@ import (
 // is found by a substring search.
 const (
 	proxyUser     = "agent-Kq4w"
-	proxyPassword = "pw-Zq7rLx3vT9"
+	proxyPassword = "pw-Zq7rLx3vT9" // gitleaks:allow
 )
 
 var (
