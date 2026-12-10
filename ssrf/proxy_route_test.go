@@ -180,6 +180,24 @@ func TestWithProxy_originALPNFollowsTheTransport(t *testing.T) {
 	}
 }
 
+// A TLSClientConfig and Protocols set on the transport after SafeTransport
+// returns are the ones the proxied origin dial uses: the roots trust the
+// origin, and HTTP/1 only keeps an h2-capable origin on HTTP/1.1.
+func TestWithProxy_usesFieldsSetAfterConstruction(t *testing.T) {
+	t.Parallel()
+	origin, pool := h2Origin(t)
+	p := newConnectProxy(t, false, func(p *connectProxy) { p.origin = origin.Listener.Addr().String() })
+	tr := SafeTransport(WithResolver(nameResolver{"example.com": {publicV4}}), WithProxy(proxyAt(p.url("http"))))
+	t.Cleanup(tr.CloseIdleConnections)
+	tr.TLSClientConfig = &tls.Config{RootCAs: pool, NextProtos: []string{"h2", "http/1.1"}, MinVersion: tls.VersionTLS12}
+	tr.Protocols = new(http.Protocols)
+	tr.Protocols.SetHTTP1(true)
+	body, err := getBody(t, &http.Client{Transport: tr}, "https://example.com/")
+	if err != nil || body != "HTTP/1.1" {
+		t.Errorf("GET = %q, %v; want HTTP/1.1", body, err)
+	}
+}
+
 // The origin's certificate is verified through the tunnel against the
 // transport's roots and the requested host name.
 func TestWithProxy_originTLSIsVerified(t *testing.T) {

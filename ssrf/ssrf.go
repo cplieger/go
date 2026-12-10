@@ -1239,7 +1239,9 @@ func (e *dialError) Unwrap() error { return e.err }
 
 // SafeTransport returns an *http.Transport hardened against SSRF and DNS
 // rebinding, its Proxy field nil, customized by the With options of this
-// package. [WithProxy] also sets DialTLSContext.
+// package. [WithProxy] also sets DialTLSContext, whose dials read this
+// transport: a Clone of it dials with the original's TLS settings, so call
+// SafeTransport again with the same options instead.
 //
 // Its HTTP2 PING window closes a silent connection 13 s after its last frame:
 // only a request whose deadline is above 13 s fails with client connection
