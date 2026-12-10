@@ -7,8 +7,8 @@ import (
 	"strings"
 )
 
-// CrossOriginConfig names the cookies that authenticate a request and the
-// origins a write may name, for CrossOrigin.
+// CrossOriginConfig names the writes CrossOrigin checks and the origins a
+// write may name.
 type CrossOriginConfig struct {
 	// Origins answers the origins, each scheme://host[:port], that a request
 	// with no Sec-Fetch-Site may name in Origin. CrossOrigin calls it, from
@@ -19,21 +19,26 @@ type CrossOriginConfig struct {
 	// CredentialCookies names the cookies that authenticate a request, each an
 	// RFC 6265 cookie-name, matched case-insensitively on every raw Cookie
 	// line split at ';' and ',', a line net/http's cookie parser drops
-	// included. It must not be empty.
+	// included. It must not be empty unless EveryWrite is set.
 	CredentialCookies []string
+	// EveryWrite checks every write, whatever cookies it carries, for an app
+	// whose browser sends a credential other than a cookie (HTTP Basic, a TLS
+	// client certificate, network position).
+	EveryWrite bool
 }
 
-// CrossOrigin serves next, refusing a cookie-authenticated write that does not
-// prove it came from the app's own origin. A request whose method is not GET,
-// HEAD, OPTIONS or TRACE and that carries one of cfg.CredentialCookies passes
-// only with Sec-Fetch-Site: same-origin, or with no Sec-Fetch-Site and one
-// Origin equal by scheme, host and port to an entry of cfg.Origins(); any other
-// answers cross_origin_refused (403) through errs (nil: WriteError). Every
-// other request passes. It panics when cfg.CredentialCookies is empty or holds
-// a name that is not an HTTP token.
+// CrossOrigin serves next, refusing a credentialed write that does not prove it
+// came from the app's own origin. A request whose method is not GET, HEAD,
+// OPTIONS or TRACE and that carries one of cfg.CredentialCookies, or any such
+// request when cfg.EveryWrite is set, passes only with Sec-Fetch-Site:
+// same-origin, or with no Sec-Fetch-Site and one Origin equal by scheme, host
+// and port to an entry of cfg.Origins(); any other answers
+// cross_origin_refused (403) through errs (nil: WriteError). Every other
+// request passes. It panics when cfg.CredentialCookies is empty and
+// cfg.EveryWrite is not set, or holds a name that is not an HTTP token.
 func CrossOrigin(next http.Handler, errs ErrorResponder, cfg CrossOriginConfig) http.Handler {
-	if len(cfg.CredentialCookies) == 0 {
-		panic("httpserver: CrossOrigin needs at least one credential cookie name")
+	if len(cfg.CredentialCookies) == 0 && !cfg.EveryWrite {
+		panic("httpserver: CrossOrigin needs a credential cookie name or EveryWrite")
 	}
 	for _, name := range cfg.CredentialCookies {
 		if !isToken(name) {
@@ -44,9 +49,9 @@ func CrossOrigin(next http.Handler, errs ErrorResponder, cfg CrossOriginConfig) 
 		errs = WriteError
 	}
 	names := slices.Clone(cfg.CredentialCookies)
-	origins := cfg.Origins
+	origins, everyWrite := cfg.Origins, cfg.EveryWrite
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if safeMethod(r.Method) || !carriesCookie(r.Header.Values("Cookie"), names) || provesOrigin(r.Header, origins) {
+		if safeMethod(r.Method) || !everyWrite && !carriesCookie(r.Header.Values("Cookie"), names) || provesOrigin(r.Header, origins) {
 			next.ServeHTTP(w, r)
 			return
 		}

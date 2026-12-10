@@ -14,7 +14,7 @@ writes := httpserver.CrossOrigin(apiMux, nil, httpserver.CrossOriginConfig{
 h := httpserver.Chain(writes, httpserver.Logging(), httpserver.Recoverer(), hostPolicy.Middleware(), httpserver.SecurityHeaders())
 ```
 
-`CrossOrigin` runs inside the chain, so its refusal uses the httpserver error envelope with its request id. [Cross-origin writes](trust-checks.md#cross-origin-writes) gives the requests it checks and admits. Keep the Host allowlist outside it, for the reason [Client IP, hosts and credentials](trust-checks.md#host-allowlist) gives.
+`CrossOrigin` runs inside the chain, so its refusal uses the httpserver error envelope with its request id. [Cross-origin writes](trust-checks.md#cross-origin-writes) gives the requests it checks and admits, and when to set `EveryWrite` so it checks every write. Keep the Host allowlist outside it, for the reason [Client IP, hosts and credentials](trust-checks.md#host-allowlist) gives.
 
 `Chain(h, mw...)` wraps `h`, and the first middleware listed is the outermost wrapper. So `Chain(h, A, B, C)` is `A(B(C(h)))`. A nil entry is skipped.
 

@@ -178,11 +178,87 @@ func TestCrossOriginChecksCookieNetHTTPDrops(t *testing.T) {
 }
 
 func TestCrossOriginSafeMethodsPassUnchecked(t *testing.T) {
-	for _, method := range []string{http.MethodGet, http.MethodHead, http.MethodOptions, http.MethodTrace} {
-		t.Run(method, func(t *testing.T) {
-			r := guardedRequest(method, "Cookie", "session=abc", "Sec-Fetch-Site", "cross-site", "Origin", "https://evil.example")
-			if !serveGuarded(t, sessionConfig("https://example.com"), r) {
-				t.Error("refused a safe method")
+	configs := map[string]httpserver.CrossOriginConfig{
+		"cookie":      sessionConfig("https://example.com"),
+		"every write": everyWriteConfig("https://example.com"),
+	}
+	for cfgName, cfg := range configs {
+		for _, method := range []string{http.MethodGet, http.MethodHead, http.MethodOptions, http.MethodTrace} {
+			t.Run(cfgName+" "+method, func(t *testing.T) {
+				r := guardedRequest(method, "Cookie", "session=abc", "Sec-Fetch-Site", "cross-site", "Origin", "https://evil.example")
+				if !serveGuarded(t, cfg, r) {
+					t.Error("refused a safe method")
+				}
+			})
+		}
+	}
+}
+
+// everyWriteConfig checks every write, names no credential cookie and
+// answers origins.
+func everyWriteConfig(origins ...string) httpserver.CrossOriginConfig {
+	return httpserver.CrossOriginConfig{
+		Origins:    func() []string { return origins },
+		EveryWrite: true,
+	}
+}
+
+func TestCrossOriginEveryWriteRefusesUnprovenWrite(t *testing.T) {
+	cases := []struct {
+		name, method string
+		header       []string
+	}{
+		{"neither header and no cookie", http.MethodPost, nil},
+		{"Basic credentials with neither header", http.MethodPost, []string{"Authorization", "Basic dTpw"}},
+		{"Origin with the http scheme", http.MethodPost, []string{"Origin", "http://example.com"}},
+		{"Origin of another host", http.MethodPost, []string{"Origin", "https://evil.example"}},
+		{"cross-site", http.MethodPost, []string{"Sec-Fetch-Site", "cross-site", "Origin", "https://example.com"}},
+		{"DELETE cross-site", http.MethodDelete, []string{"Sec-Fetch-Site", "cross-site"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if serveGuarded(t, everyWriteConfig("https://example.com"), guardedRequest(tc.method, tc.header...)) {
+				t.Error("the wrapped handler ran for a write that did not prove its origin")
+			}
+		})
+	}
+}
+
+func TestCrossOriginEveryWriteAdmitsProvenWrite(t *testing.T) {
+	cases := []struct {
+		name   string
+		header []string
+	}{
+		{"same-origin", []string{"Sec-Fetch-Site", "same-origin"}},
+		{"exact Origin", []string{"Origin", "https://example.com"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if !serveGuarded(t, everyWriteConfig("https://example.com"), guardedRequest(http.MethodPost, tc.header...)) {
+				t.Error("refused a write that proved its origin")
+			}
+		})
+	}
+}
+
+func TestCrossOriginEveryWriteWithCookiesChecksCookielessWrite(t *testing.T) {
+	cfg := sessionConfig("https://example.com")
+	cfg.EveryWrite = true
+	cases := []struct {
+		name   string
+		header []string
+	}{
+		{"no cookie", nil},
+		{"another cookie", []string{"Cookie", "other_session=x"}},
+		{"the credential cookie", []string{"Cookie", "session=abc"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if serveGuarded(t, cfg, guardedRequest(http.MethodPost, append(tc.header, "Sec-Fetch-Site", "cross-site")...)) {
+				t.Error("admitted a cross-site write")
+			}
+			if !serveGuarded(t, cfg, guardedRequest(http.MethodPost, append(tc.header, "Sec-Fetch-Site", "same-origin")...)) {
+				t.Error("refused a same-origin write")
 			}
 		})
 	}
@@ -244,6 +320,27 @@ func TestCrossOriginPanicsOnUnusableCredentialCookies(t *testing.T) {
 			httpserver.CrossOrigin(http.NotFoundHandler(), nil, httpserver.CrossOriginConfig{CredentialCookies: cookies})
 		})
 	}
+}
+
+func TestCrossOriginEveryWritePanicsOnlyOnBadCookieName(t *testing.T) {
+	for name, cookies := range map[string][]string{"nil": nil, "empty": {}} {
+		t.Run(name, func(t *testing.T) {
+			defer func() {
+				if v := recover(); v != nil {
+					t.Errorf("CrossOrigin(EveryWrite, CredentialCookies: %q) panicked: %v", cookies, v)
+				}
+			}()
+			httpserver.CrossOrigin(http.NotFoundHandler(), nil, httpserver.CrossOriginConfig{CredentialCookies: cookies, EveryWrite: true})
+		})
+	}
+	t.Run("name with =", func(t *testing.T) {
+		defer func() {
+			if recover() == nil {
+				t.Error("CrossOrigin(EveryWrite, CredentialCookies: a=b) did not panic")
+			}
+		}()
+		httpserver.CrossOrigin(http.NotFoundHandler(), nil, httpserver.CrossOriginConfig{CredentialCookies: []string{"a=b"}, EveryWrite: true})
+	})
 }
 
 func TestCrossOriginCopiesCredentialCookies(t *testing.T) {

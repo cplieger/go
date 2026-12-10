@@ -113,7 +113,7 @@ Brackets around an IPv4 address, a zone outside brackets, a bad port and an IPv4
 
 ## Cross-origin writes
 
-`CrossOrigin(next, errs, cfg)` serves `next` and refuses a cookie-authenticated write that does not prove it came from your app's own origin. A refused request gets 403 with the code `cross_origin_refused` through `errs`, nil being `WriteError`.
+`CrossOrigin(next, errs, cfg)` serves `next` and refuses a cookie-authenticated write, or with `EveryWrite` any write, that does not prove it came from your app's own origin. A refused request gets 403 with the code `cross_origin_refused` through `errs`, nil being `WriteError`.
 
 ```go
 api := httpserver.CrossOrigin(apiMux, nil, httpserver.CrossOriginConfig{
@@ -125,7 +125,7 @@ api := httpserver.CrossOrigin(apiMux, nil, httpserver.CrossOriginConfig{
 It checks a request only when both of these hold:
 
 - its method is anything but `GET`, `HEAD`, `OPTIONS` or `TRACE`
-- it carries a cookie that `CredentialCookies` names. The name matches in any case on every `Cookie` line as sent, split at `;` and at `,`, so a line that the net/http cookie parser drops still counts, as does a line an intermediary folded with a comma.
+- `EveryWrite` is true, or it carries a cookie that `CredentialCookies` names. The name matches in any case on every `Cookie` line as sent, split at `;` and at `,`, so a line that the net/http cookie parser drops still counts, as does a line an intermediary folded with a comma.
 
 A checked request passes in two cases:
 
@@ -136,11 +136,20 @@ Every other checked request is refused. That covers `same-site`, `cross-site` an
 
 `CrossOrigin` calls `Origins` on each request it checks by `Origin`, from concurrent requests, so a changed setting applies from the next request. Make the function safe for concurrent use, for example by reading the setting under a lock or from an atomic value. Each entry is `scheme://host[:port]`, and an entry in another form matches nothing. A nil `Origins` admits a checked request by `Sec-Fetch-Site: same-origin` alone.
 
-A request with no credential cookie passes, whatever its fetch headers say. That covers a key in a header, `Authorization`, a client certificate, and another app's cookie on a shared host name. A browser also sends a client certificate on its own, so an app that accepts one for writes needs a check of its own.
+With `EveryWrite` false, a request with no credential cookie passes, whatever its fetch headers say. That covers a key in a header, `Authorization`, a client certificate, and another app's cookie on a shared host name.
 
-`CrossOrigin` panics when `CredentialCookies` is empty or holds a name that is not an HTTP token. It copies the list, so a later change to your slice does not reach it.
+Set `EveryWrite` when a browser can prove who it is without a cookie. A browser sends HTTP Basic credentials it has cached, and a TLS client certificate, on a request that another site's page starts. A server that trusts its network, such as one bound only to the LAN, is reached from any page the browser on that network loads. With `EveryWrite` true, every write must prove its origin as above, cookie or not, so a script or command-line client that writes to the app needs to send `Origin` with an entry of `Origins()`. `CredentialCookies` may then be empty.
 
-Wrap every route that changes state in it. An `SPA` handler answers only `GET` and `HEAD`, and refuses any other method itself, so it needs no guard. Wrapping a whole app root that includes `SPA` would answer a cross-site `POST` there that carries a credential cookie with no Content-Security-Policy. The cross-site `POST` that `httpservertest.CheckSPA` sends carries no cookie, so the check does not catch that wrapping. Put the Host allowlist outside it.
+```go
+api := httpserver.CrossOrigin(apiMux, nil, httpserver.CrossOriginConfig{
+	Origins:    func() []string { return []string{"https://app.example.com"} },
+	EveryWrite: true,
+})
+```
+
+`CrossOrigin` panics when `CredentialCookies` is empty and `EveryWrite` is false, or when the list holds a name that is not an HTTP token. It copies the list, so a later change to your slice does not reach it.
+
+Wrap every route that changes state in it. An `SPA` handler answers only `GET` and `HEAD`, and refuses any other method itself, so it needs no guard. Wrapping a whole app root that includes `SPA` would answer a checked cross-site `POST` there with no Content-Security-Policy. The cross-site `POST` that `httpservertest.CheckSPA` sends carries no cookie, so with `EveryWrite` false the check does not catch that wrapping. Put the Host allowlist outside it.
 
 ## Loopback-only endpoints
 

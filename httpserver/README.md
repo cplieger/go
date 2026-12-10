@@ -11,7 +11,7 @@ Every piece is a plain `http.Handler` around `http.ServeMux`, so your app keeps 
 httpserver is built for a Go service on `http.ServeMux` that faces a browser or sits behind a proxy.
 
 - `ResolveClient` reads `X-Forwarded-For` only from a proxy you trust, so a client cannot fake its address. `ForwarderCheck` spots a container runtime's forwarder posing as a local client.
-- A Host allowlist stops DNS rebinding, and `CrossOrigin` refuses a cookie-authenticated write from any origin but your own.
+- A Host allowlist stops DNS rebinding, and `CrossOrigin` refuses a cookie-authenticated write, or with `EveryWrite` any write, from any origin but your own.
 - Every refusal is one JSON envelope with a code, a message, a remediation and the request id.
 - `DecodeBody` refuses a JSON body that is not valid Unicode text, repeats a key or nests past a fixed bound, so a handler never gets text the client did not send.
 - `SPA` serves only the files your bundle's manifest lists, with the policy on every answer and year-long caching for hashed assets. A stable entry, such as a service worker, keeps one URL at the root and revalidates on every load. `httpservertest.CheckSPA` checks every path in a test.

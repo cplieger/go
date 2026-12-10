@@ -64,7 +64,8 @@ func netHTTPFindsSession(lines ...string) bool {
 // FuzzCrossOriginAdmitsOnlyConfiguredOrigin asserts that a cookie write with
 // no Sec-Fetch-Site is admitted only when its Origin is the configured
 // https://bank.example origin, read by net/url: the https scheme, the host in
-// ASCII case only, port 443 or none, and nothing after the authority.
+// ASCII case only, port 443 or none, and nothing after the authority. An
+// EveryWrite check must give a cookieless write the same answer.
 func FuzzCrossOriginAdmitsOnlyConfiguredOrigin(f *testing.F) {
 	for _, seed := range []string{
 		"https://bank.example",
@@ -87,12 +88,22 @@ func FuzzCrossOriginAdmitsOnlyConfiguredOrigin(f *testing.F) {
 		Origins:           func() []string { return []string{"https://bank.example"} },
 		CredentialCookies: []string{"session"},
 	})
+	every := httpserver.CrossOrigin(http.NotFoundHandler(), nil, httpserver.CrossOriginConfig{
+		Origins:    func() []string { return []string{"https://bank.example"} },
+		EveryWrite: true,
+	})
 	f.Fuzz(func(t *testing.T, origin string) {
 		r := httptest.NewRequest(http.MethodPost, "https://bank.example/api/thing", http.NoBody)
 		r.Header.Set("Cookie", "session=abc")
 		r.Header.Set("Origin", origin)
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, r)
+		r.Header.Del("Cookie")
+		everyRec := httptest.NewRecorder()
+		every.ServeHTTP(everyRec, r)
+		if everyRec.Code != rec.Code {
+			t.Fatalf("Origin %q: EveryWrite with no cookie answered %d, the cookie check %d", origin, everyRec.Code, rec.Code)
+		}
 		if rec.Code == http.StatusForbidden {
 			return
 		}
