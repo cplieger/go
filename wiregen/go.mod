@@ -17,10 +17,10 @@ require (
 	github.com/cplieger/go/ssrf v1.1.0 // indirect
 	github.com/cplieger/go/textsafe v1.2.0-dev.1 // indirect
 	github.com/cplieger/go/urlform v1.3.0-dev.1 // indirect
-	golang.org/x/mod v0.43.0 // indirect
-	golang.org/x/net v0.64.0 // indirect
+	golang.org/x/mod v0.44.0 // indirect
+	golang.org/x/net v0.65.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
-	golang.org/x/text v0.44.0 // indirect
+	golang.org/x/text v0.45.0 // indirect
 )
 
 retract v3.0.0-dev.12 // requires httpwire v1.0.0-dev.15, which lacks the API it uses, so it does not build outside the workspace
