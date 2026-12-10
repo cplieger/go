@@ -12,8 +12,8 @@ require (
 	github.com/cplieger/go/filesafe v1.3.0-dev.2 // indirect
 	github.com/cplieger/go/httpserver/v2 v2.0.0-dev.16 // indirect
 	github.com/cplieger/go/httpwire v1.0.0-dev.20 // indirect
-	github.com/cplieger/go/masked v1.1.0-dev.1 // indirect
-	github.com/cplieger/go/measure/v2 v2.2.0-dev.2 // indirect
+	github.com/cplieger/go/masked v1.1.0-dev.2 // indirect
+	github.com/cplieger/go/measure/v2 v2.2.0-dev.3 // indirect
 	github.com/cplieger/go/sealed v1.1.0-dev.3 // indirect
 	github.com/cplieger/go/sse/v2 v2.3.0-dev.28 // indirect
 	github.com/cplieger/go/ssrf v1.1.0 // indirect
@@ -21,7 +21,7 @@ require (
 	github.com/cplieger/go/urlform v1.3.0-dev.1 // indirect
 	golang.org/x/net v0.65.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
-	golang.org/x/tools v0.53.0 // indirect
+	golang.org/x/tools v0.54.0 // indirect
 )
 
 replace github.com/cplieger/go/chartdata/v2 => ../..
