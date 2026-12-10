@@ -353,7 +353,7 @@ func TestNewReadDescsNamesBothSeriesFromTheStem(t *testing.T) {
 		t.Errorf("Complete = %+v, want signal_complete_timestamp_seconds, a gauge in seconds over connection and signal", at)
 	}
 	r := NewRegistry("app")
-	if err := r.Register(NewCollector(func(context.Context, *Emitter) {}, d.State, d.Complete)); err != nil {
+	if err := r.Register(NewCollector(func(context.Context, *Emitter) error { return nil }, d.State, d.Complete)); err != nil {
 		t.Errorf("Register = %v, want nil", err)
 	}
 }
@@ -383,30 +383,30 @@ func TestEmitReadServesTheStateAndTheLastWholeTime(t *testing.T) {
 	}
 }
 
-// keepCollector emits value on each run whose err is nil and calls Keep with
-// err otherwise.
-type keepCollector struct {
+// failingCollector emits value on each run whose err is nil; otherwise it
+// emits -1 and returns err.
+type failingCollector struct {
 	err   error
 	g     *Desc
 	mu    sync.Mutex
 	value float64
 }
 
-func (k *keepCollector) set(value float64, err error) {
+func (k *failingCollector) set(value float64, err error) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	k.value, k.err = value, err
 }
 
-func (k *keepCollector) collect(_ context.Context, e *Emitter) {
+func (k *failingCollector) collect(_ context.Context, e *Emitter) error {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	if k.err != nil {
 		e.Emit(k.g, -1, "a")
-		e.Keep(k.err)
-		return
+		return k.err
 	}
 	e.Emit(k.g, k.value, "a")
+	return nil
 }
 
 func gaugeValue(t *testing.T, r *Registry, name string) (float64, bool) {
@@ -420,9 +420,9 @@ func gaugeValue(t *testing.T, r *Registry, name string) (float64, bool) {
 	return s.Value, ok
 }
 
-func TestKeepServesLastSamples(t *testing.T) {
+func TestFailedRunServesLastSamples(t *testing.T) {
 	logs := captureDebugLogs(t)
-	k := &keepCollector{g: NewGaugeDesc("g", "h", UnitNone, []string{"k"})}
+	k := &failingCollector{g: NewGaugeDesc("g", "h", UnitNone, []string{"k"})}
 	r := NewRegistry("")
 	r.MustRegister(NewCollector(k.collect, k.g))
 
@@ -454,9 +454,9 @@ func TestKeepServesLastSamples(t *testing.T) {
 	}
 }
 
-func TestKeepBeforeFirstSuccessServesNothing(t *testing.T) {
+func TestFailedRunBeforeFirstSuccessServesNothing(t *testing.T) {
 	captureDebugLogs(t)
-	k := &keepCollector{g: NewGaugeDesc("g", "h", UnitNone, []string{"k"})}
+	k := &failingCollector{g: NewGaugeDesc("g", "h", UnitNone, []string{"k"})}
 	r := NewRegistry("")
 	r.MustRegister(NewCollector(k.collect, k.g))
 	k.set(0, errors.New("store read failed"))
@@ -470,7 +470,7 @@ func TestKeepBeforeFirstSuccessServesNothing(t *testing.T) {
 
 func TestKeptSamplesSurviveAReaderEditingThem(t *testing.T) {
 	captureDebugLogs(t)
-	k := &keepCollector{g: NewGaugeDesc("g", "h", UnitNone, []string{"k"})}
+	k := &failingCollector{g: NewGaugeDesc("g", "h", UnitNone, []string{"k"})}
 	r := NewRegistry("")
 	r.MustRegister(NewCollector(k.collect, k.g))
 	edit := func() {
@@ -493,9 +493,9 @@ func TestKeptSamplesSurviveAReaderEditingThem(t *testing.T) {
 	}
 }
 
-func TestKeepUnderConcurrentScrapesNeverServesAFailedRun(t *testing.T) {
+func TestConcurrentScrapesNeverServeAFailedRun(t *testing.T) {
 	captureDebugLogs(t)
-	k := &keepCollector{g: NewGaugeDesc("g", "h", UnitNone, []string{"k"})}
+	k := &failingCollector{g: NewGaugeDesc("g", "h", UnitNone, []string{"k"})}
 	r := NewRegistry("")
 	r.MustRegister(NewCollector(k.collect, k.g))
 	k.set(0, nil)
@@ -527,14 +527,14 @@ func TestKeepUnderConcurrentScrapesNeverServesAFailedRun(t *testing.T) {
 	}
 }
 
-func TestKeepServesTheLatestStartedSuccess(t *testing.T) {
+func TestFailedRunServesTheLatestStartedSuccess(t *testing.T) {
 	captureDebugLogs(t)
 	g := NewGaugeDesc("g", "h", UnitNone, []string{"k"})
 	started, release := make(chan struct{}), make(chan struct{})
 	var mu sync.Mutex
 	step := 0
 	r := NewRegistry("")
-	r.MustRegister(NewCollector(func(_ context.Context, e *Emitter) {
+	r.MustRegister(NewCollector(func(_ context.Context, e *Emitter) error {
 		mu.Lock()
 		step++
 		n := step
@@ -547,8 +547,9 @@ func TestKeepServesTheLatestStartedSuccess(t *testing.T) {
 		case 2:
 			e.Emit(g, 2, "a")
 		default:
-			e.Keep(errors.New("store read failed"))
+			return errors.New("store read failed")
 		}
+		return nil
 	}, g))
 	slow := make(chan struct{})
 	go func() {
