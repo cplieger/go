@@ -27,7 +27,7 @@ type (
 	enumerated interface{ Values() []string }
 	// unioned names a struct's tag member and, per tag value, the struct
 	// whose JSON members that case takes besides the tag; a member the
-	// union type holds as json.RawMessage may take its own type there.
+	// union type holds as json.RawMessage, or a pointer to one, may take its own type there.
 	unioned interface {
 		Cases() (tag string, cases map[string]reflect.Type)
 	}
@@ -378,7 +378,7 @@ func unionProblem(t reflect.Type) string {
 				return fmt.Sprintf("type %s has case %q with member %q, its tag", t, v, name)
 			case !ok:
 				return fmt.Sprintf("type %s has case %q with member %q, which it does not decode", t, v, name)
-			case deref(own.t) != deref(cm[name].t) && own.t != rawMessageType:
+			case deref(own.t) != deref(cm[name].t) && deref(own.t) != rawMessageType:
 				return fmt.Sprintf("type %s has case %q with member %q of type %s, but it decodes %s", t, v, name, cm[name].t, own.t)
 			}
 		}

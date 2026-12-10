@@ -2,6 +2,22 @@
 
 ## Upgrading to the next dev tag
 
+This dev tag checks a cookie-carrying write's origin exactly.
+
+### Source
+
+1. Pass `WithOrigins` to `New` with a function that returns the origins your app is reached at, each `scheme://host[:port]`, such as `https://app.example.com`, if any client writes with a cookie scheme's cookie and sends `Origin` without `Sec-Fetch-Site`. It runs from concurrent requests, so read the live setting under a lock or from an atomic value. Without it, only `Sec-Fetch-Site: same-origin` admits such a write. Move to the httpserver/v3 release whose `CrossOrigin` takes a `CrossOriginConfig` with this tag.
+
+### Wire
+
+1. A write that carries a `SchemeAPIKeyCookie` scheme's cookie, matched by name case-insensitively on every `Cookie` line, now needs `Sec-Fetch-Site: same-origin` or an `Origin` equal by scheme, host and port to a `WithOrigins` entry, and answers `cross_origin_refused` otherwise, a write with neither header included. A write with none of those cookies passes whatever its fetch headers say, and a table with no cookie scheme runs no cross-origin check, so a key or bearer client writes with no fetch header.
+
+### Stored state
+
+None.
+
+## Upgrading to v1.0.0-dev.29
+
 This dev tag lets each row name its own person-only actions, with httpwire's six action constants removed, lets any write answer `outcome_unknown`, builds the catalog in one `NewCatalog` call from each library's code set and the app's, with each retryable code's delay in its entry, holds a row's declared headers to what a browser can send, removes the outage gate, the per-row `HTTPS` flag, `Quiesce` and the `maintenance` code, answers `internal_error` for any handler that ran and answered a code saying nothing ran, makes every bound method state both ends, hashes the document's bytes as they are into `Wire-Version`, takes a row's tag as the store's opaque text, refuses a path, query or header integer a JavaScript number cannot hold exactly, adds `Table.Derived`, which tells a generator a table came from `Derive`, replaces the eight-method guard with a two-method one that returns its decision, the binder writing every answer, gives the hold the same shape: a value it returns, never a wrapper, and answers every row through one writer that holds a producer's answer until it succeeds and refuses HTTP/1.0 on a `Raw` row, hands every handler a request with no credential, a `SetsCredential` producer's hint report counting only during its run, lets a JSON row answer a bodiless 202, declares its own types for `Catalog.Responder` and `WithKeyRate`, so no exported name takes or answers an httpserver responder or limiter, and keys every wire code by `errcode.Code` on httpserver/v3.
 
 ### Source
