@@ -1,9 +1,7 @@
 package httpwire_test
 
 import (
-	"encoding/json"
 	"net/http"
-	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -11,30 +9,14 @@ import (
 	"github.com/cplieger/go/httpwire"
 )
 
-// tightKeyed builds the Keyed fixture over a document whose JobBody caps
-// size at 5, as a later release tightening a range would.
+// tightKeyed builds the Keyed fixture with jobSize capped at 5, as a later
+// release tightening the type would.
 func tightKeyed(t *testing.T, store httpwire.IdempotencyStore) *keyedFixture {
 	t.Helper()
-	raw, err := os.ReadFile("testdata/openapi/keyed.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var d map[string]any
-	if err := json.Unmarshal(raw, &d); err != nil {
-		t.Fatal(err)
-	}
-	size := d["components"].(map[string]any)["schemas"].(map[string]any)["JobBody"].(map[string]any)["properties"].(map[string]any)["size"].(map[string]any)
-	size["maximum"] = 5
-	doc, err := json.Marshal(d)
-	if err != nil {
-		t.Fatal(err)
-	}
-	api, kf, err := buildKeyedDoc(t, httpwire.IdempotencyOptions{Store: store}, nil, doc)
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	kf.api = api
-	return kf
+	prev := jobSizeMax
+	jobSizeMax = 5
+	t.Cleanup(func() { jobSizeMax = prev })
+	return newKeyed(t, httpwire.IdempotencyOptions{Store: store}, nil)
 }
 
 // A live record replays on a matching fingerprint even when this release's

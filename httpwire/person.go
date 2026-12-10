@@ -7,14 +7,13 @@ import (
 	"slices"
 )
 
-// RequirePerson answers nil when the request ctx belongs to is a person's,
-// as the API's Guard.Person decides: a session that authenticated recently
-// or the admin-socket principal. Else it answers an *Error to return, or to
-// write through the catalog on a Raw row: person_required with the action
-// as its Reason for a key, or the guard's step-up refusal. action is one of
-// the in-row actions its row lists in PersonActions; any other, a guard
+// RequirePerson answers nil when the request ctx belongs to may take
+// action, one its row lists in PersonActions: a session the Guard's
+// PersonGuard passes for it. Else it answers the *Error to return:
+// person_required, the action its Reason, for any principal but a
+// session, or the guard's step-up refusal. An unlisted action, a guard
 // answer off the row's union, or a ctx outside a request the binder serves
-// is internal_error, logged at ERROR.
+// is internal_error, logged. A PersonOnly row's actions need no call.
 func RequirePerson(ctx context.Context, action string) error {
 	s := scopeOf(ctx)
 	if s == nil {
@@ -22,11 +21,26 @@ func RequirePerson(ctx context.Context, action string) error {
 		return &Error{Code: codeInternal}
 	}
 	a, ep := s.api, s.ep
-	if !isInRowAction(action) || !slices.Contains(ep.PersonActions, action) {
-		a.log().ErrorContext(ctx, "httpwire: RequirePerson called with an action that is not one of its row's in-row PersonActions", "row", ep.Name, "action", action)
+	if !slices.Contains(ep.PersonActions, action) {
+		a.log().ErrorContext(ctx, "httpwire: RequirePerson called with an action its row does not list in PersonActions", "row", ep.Name, "action", action)
 		return &Error{Code: codeInternal}
 	}
-	err := a.o.guard.Person(ctx)
+	if e := s.person(ctx, action); e != nil {
+		return e
+	}
+	return nil
+}
+
+// person decides action for s's principal: nil when it may act, else the
+// refusal, internal_error for a guard answer off the row's union.
+func (s *scope) person(ctx context.Context, action string) *Error {
+	a, ep := s.api, s.ep
+	var err error
+	if s.p.kind != ShapeSession {
+		err = &Error{Code: codePerson, Message: "this action needs a signed-in session"}
+	} else if pg, ok := a.o.guard.(PersonGuard); ok {
+		err = pg.Person(ctx, action)
+	}
 	if err == nil {
 		return nil
 	}

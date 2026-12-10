@@ -4,16 +4,16 @@
 
 httpwire declares your Go app's JSON API once, as a table of rows, and binds typed handlers to it, with a matching TypeScript package that decodes the same wire in the browser.
 
-The Go module depends on this repository's [httpserver](https://github.com/cplieger/go/tree/main/httpserver), [sealed](https://github.com/cplieger/go/tree/main/sealed) and [textsafe](https://github.com/cplieger/go/tree/main/textsafe) modules, and on their own dependencies as `go.mod` lists them. Both halves are licensed under Apache-2.0.
+The Go module depends on this repository's [httpserver](https://github.com/cplieger/go/tree/main/httpserver), [sealed](https://github.com/cplieger/go/tree/main/sealed), [slogx](https://github.com/cplieger/go/tree/main/slogx) and [textsafe](https://github.com/cplieger/go/tree/main/textsafe) modules, and on their own dependencies as `go.mod` lists them. Both halves are licensed under Apache-2.0.
 
 ## Why use it
 
 httpwire is built for a Go server whose browser client is generated from the same table, where any disagreement between the two must fail in a test.
 
-- `New` checks the table against its handlers and the committed OpenAPI document at start, listing every refusal at once.
+- `New` checks the table against its handlers and options at start, listing every refusal at once.
 - Every refusal is one error envelope whose code is in the row's declared union, at the catalog's status.
 - A request is guarded before it is decoded, and decoded strictly: unknown fields, a body not sent as `application/json` and a value outside its schema are refused before the handler runs.
-- `If-Match` tags, sealed list cursors that page both ways, and quiescing for a file replace are built in. `Idempotency-Key` replay on `Keyed` rows is not available in this v1.0.0 dev tag: `New` refuses a `Keyed` row, and a later dev tag ships it.
+- `If-Match` tags and sealed list cursors that page both ways are built in. `Idempotency-Key` replay on `Keyed` rows is not available in this v1.0.0 dev tag: `New` refuses a `Keyed` row, and a later dev tag ships it.
 - `httpwiretest.Contract` holds every answer to the document, and `httpwiretest.AccessMatrix` holds the guard to every row's `Access`.
 
 Consider [huma](https://github.com/danielgtaylor/huma) if you want the OpenAPI document generated from your handlers at run time across several routers.
@@ -28,9 +28,13 @@ npx jsr add @cplieger/httpwire  # or: npm i @cplieger/httpwire
 ## Usage
 
 ```go
+catalog, err := httpwire.NewCatalog()
+if err != nil {
+	return err
+}
 table := &httpwire.Table{
 	Prefix:  "/api",
-	Catalog: httpwire.NewCatalog(),
+	Catalog: catalog,
 	Endpoints: []httpwire.Endpoint{{
 		Name: "items.get", Method: http.MethodGet, Path: "/items/{id}",
 		Summary: "Read an item", Description: "Reads one item.",
@@ -45,17 +49,17 @@ api, err := httpwire.New(table, []httpwire.Binding{httpwire.Bind("items.get", ge
 	httpwire.WithSchema(openapiJSON))
 ```
 
-`ExampleNew` in `example_test.go` runs this with its document, and `go test` keeps it true. The document is the one [wiregen](https://github.com/cplieger/go/tree/main/wiregen) writes from the same table, committed beside it. A row that is not `Public` also needs `WithGuard`, `WithCredential` and `WithCursorOwner`, and `New` names each missing option. Pass `WithSealer(keyFile.Sealer())`, a [go/sealed](https://github.com/cplieger/go/tree/main/sealed) key file's sealer, so list cursors outlive a restart; until its key loads, a list read answers `sealing_key_unavailable` (503) and the client retries.
+`ExampleNew` in `example_test.go` runs this with its document, and `go test` keeps it true. The document is the one [wiregen](https://github.com/cplieger/go/tree/main/wiregen) writes from the same table, committed beside it. A row that is not `Public` also needs `WithGuard`, a two-method `Guard` (`Admit` and `Codes`) whose `Admit` returns an `Admission` the binder writes, and `WithCursorOwner`, and `New` names each missing option. Pass `WithSealer(keyFile.Sealer())`, a [go/sealed](https://github.com/cplieger/go/tree/main/sealed) key file's sealer, so list cursors outlive a restart; until its key loads, a list read answers `sealing_key_unavailable` (503) and the client retries.
 
 ## API
 
-- `Table`, `Endpoint`, `Access`, `Kind`, `Owner`, `Scheme` and `Derive` declare the API; a table's `Schemes` and each row's `Access.Schemes` say how a request is authenticated. `Bind`, `BindProducer` (a `Raw` or `Redirect` row, whose producer returns the error it failed with), `BindStream`, `Call`, `None`, `Status` and `Answer` bind handlers, and `DocumentEndpoint` with `DocumentBinding` serve the API's own document; a `Call` carries the row's path, query, body and request headers. A `Raw` row names the media types it may answer in `ContentTypes`; a row taking a bytes body names its media types in `RequestTypes` and reads it from `Call.Upload` or `r.Body`, and a `Conditional` Raw GET row answers 304 to a matching `If-None-Match`.
+- `Table`, `Endpoint`, `Access`, `Kind`, `Owner`, `Scheme` and `Derive` declare the API, and `Table.Derived` tells a generator the table passed `Derive`; a table's `Schemes` and each row's `Access.Schemes` say how a request is authenticated. `Bind`, `BindProducer` (a `Raw` or `Redirect` row, whose producer returns the error it failed with and whose answer is held until it returns nil; a `Raw` row serves HTTP/1.1 and HTTP/2 only), `BindStream`, `Call`, `None`, `Status` and `Answer` bind handlers, and `DocumentEndpoint` with `DocumentBinding` serve the API's own document; a `Call` carries the row's path, query, body and request headers. A `Raw` row names the media types it may answer in `ContentTypes`; a row taking a bytes body names its media types in `RequestTypes` and reads it from `Call.Upload` or `r.Body`, and a `Conditional` Raw GET row answers 304 to a matching `If-None-Match`.
 - `CheckHeaders` checks a `Headers` struct as `Derive` does, and `HeaderFields` describes its fields as header parameters.
 - `Bounds`, `IntBound`, `IdempotencyKeyMin`, `IdempotencyKeyMax` and `PersonOnlyDescription` give a generator the library's own wire bounds and texts.
-- `New` and its `With*` options build an `API`, which serves the table and quiesces through `Quiesce`.
-- `Catalog`, `Error`, `FieldError`, `Upstream`, `Envelope`, `DecodeEnvelope` and `Union` describe refusals. Each wire code is an `httpserver.ErrorCode`, so `httpservertest.CheckCodeSpecs` finds every code an app answers.
-- `Page`, `Cursor`, `Limit`, `List`, `Seal`, `Open`, `Tag`, `OpenToken`, `Idempotency`, `IdempotencyStore`, `HolderSum`, `CredentialSum`, `IdempotencyPolicy` and `PolicyOf` serve pages, handles, tags and replays.
-- `ParseSchema`, `WireVersion` and the `Pattern*` constants read the document.
+- `New` and its `With*` options build an `API`, which serves the table. `Guard` admits each request with an `Admission` (`Admitted`, `Refuse`, `Unknown`) naming a `Principal` (`Anonymous`, `SessionPrincipal`, `KeyPrincipal`), which a handler reads with `PrincipalOf`; `ShapeGuard` and `PersonGuard` are a guard's optional parts.
+- `Catalog`, built whole by `NewCatalog` from one `Spec` set per library plus the app's own, `PlainSpecs` lifting a library's plain `errcode.Spec` set into one, `Error`, `FieldError`, `Upstream`, `Envelope`, `DecodeEnvelope` and `Union` describe refusals. Each wire code is an `errcode.Code`, so `httpservertest.CheckCodeSpecs` finds every code an app answers.
+- `Page`, `Cursor`, `Limit`, `List`, `Seal`, `Open`, `Idempotency`, `IdempotencyStore`, `HolderSum`, `CredentialSum`, `IdempotencyPolicy` and `PolicyOf` serve pages, handles and replays.
+- `WireVersion` and the `Pattern*` constants describe the document.
 - `httpwiretest` holds `Contract`, `WithSameShape`, `AccessMatrix` with its `Credential` kinds, and `Sentinels`.
 - The TypeScript package decodes envelopes and instants and writes a tag's `If-Match` header, and its `./testing` entry holds the fakes and fixtures; [web/README.md](web/README.md) documents it.
 
@@ -63,13 +67,13 @@ The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/
 
 ## Every row runs in one order
 
-Every request first meets the client version floor, before routing, so an old client calling a path that is gone reads the install line. A write then meets `httpserver.CrossOrigin`. Then every row meets maintenance, the store outage, the guard, the key rate and the held-request cap, in that order, and only then is the request read, in two stages. The wire stage reads what an idempotency fingerprint covers: the body's media type, the body as one JSON value, `If-Match` and `Idempotency-Key`. The typed stage reads the path, query, headers, body and cursor into the row's types; on a `Keyed` row it runs after the idempotency lookup, so a kept answer replays even when a later release's types would refuse its request. A write naming another `Wire-Version` answers `wire_mismatch` before either stage. So a refused principal is never decoded, and an idempotency key is never looked up for a caller the guard has not admitted. A path value outside its type answers `invalid_path` (404), since it names no resource, a body its type refuses `invalid_body`, and a refused request header `bad_header`.
+Every request first meets the client version floor, before routing, so an old client calling a path that is gone reads the install line. A write then meets `httpserver.CrossOrigin`. Then every row meets the guard, the key rate and, on a `Held` row, the app's hold, in that order, and only then is the request read, in two stages. The wire stage reads what an idempotency fingerprint covers: the body's media type, the body as one JSON value, `If-Match` and `Idempotency-Key`. The typed stage reads the path, query, headers, body and cursor into the row's types; on a `Keyed` row it runs after the idempotency lookup, so a kept answer replays even when a later release's types would refuse its request. A write naming another `Wire-Version` answers `wire_mismatch` before either stage. So a refused principal is never decoded, and an idempotency key is never looked up for a caller the guard has not admitted. A path value outside its type answers `invalid_path` (404), since it names no resource, a body its type refuses `invalid_body`, and a refused request header `bad_header`.
 
-A handler's error answers through the row's union: an `*Error` whose code the union holds, else the first owner sentinel it wraps, else `internal_error`, logged. [The binder](docs/binder.md) covers the order, request headers, idempotency, person-only actions and maintenance.
+A handler's error answers through the row's union: an `*Error` whose code the union holds, else the first owner sentinel it wraps, else `internal_error`, logged. [The binder](docs/binder.md) covers the order, request headers, idempotency and person-only actions.
 
 ## The wire both halves agree on
 
-Every answer carries `Wire-Version`, the first 16 hex characters of the SHA-256 of the document's normal form, and the request's `X-Request-Id`. Refusals are one envelope (`code`, `message`, `remediation`, `request_id`, optional `reason`, `fields`, `retry_after_ms`, `upstream` and `detail`), decoded by the same rules in Go and TypeScript. A List row's page carries `offset`, `total` and cursors sealed by [go/sealed](https://github.com/cplieger/go/tree/main/sealed) under `WithSealer`'s sealer, bound to the row, its path values, its query and the request headers it declares, as sent, and the owner, that open for 24 hours. [The wire](docs/wire.md) lists the headers, the envelope bounds, the page rules, the tag form and the schema keywords `ParseSchema` accepts.
+Every answer carries `Wire-Version`, the first 16 hex characters of the SHA-256 of the committed document's bytes, and the request's `X-Request-Id`. Refusals are one envelope (`code`, `message`, `remediation`, `request_id`, optional `reason`, `fields`, `retry_after_ms`, `upstream` and `detail`), decoded by the same rules in Go and TypeScript. A List row's page carries `offset`, `total` and cursors sealed by [go/sealed](https://github.com/cplieger/go/tree/main/sealed) under `WithSealer`'s sealer, bound to the row, its path values, its query and the request headers it declares, as sent, and the owner, that open for 24 hours. [The wire](docs/wire.md) lists the headers, the envelope bounds, the page rules and the tag form.
 
 ## Documentation
 
@@ -78,6 +82,7 @@ Every answer carries `Wire-Version`, the first 16 hex characters of the SHA-256 
 - [Testing an API](docs/testing.md) covers `httpwiretest` and the TypeScript fixtures, for anyone writing handler tests.
 - [The app API layer](docs/app-api-layer.md) is the guide for an app built on httpwire: the one route table, errors and codes, keys and replay, the two ports, surfaces outside the table, and tests.
 - [Coverage of an app's API](docs/testing-coverage.md) covers how an app proves every feature its API serves is tested from outside, on both ports.
+- [Migrating](docs/migrating.md) lists the upgrade steps for each dev tag, for anyone moving an app to a newer httpwire.
 - [web/README.md](web/README.md) documents the TypeScript package.
 
 ## Contributing

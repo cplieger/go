@@ -27,6 +27,12 @@
       "ItemBody": {
         "additionalProperties": false,
         "properties": {
+          "code": {
+            "maxLength": 4,
+            "type": "string",
+            "x-max-bytes": 4,
+            "x-min-bytes": 2
+          },
           "copies": {
             "pattern": "^-?(?:0|[1-9][0-9]*)$",
             "type": "string"
@@ -149,11 +155,28 @@
             "required": true,
             "schema": {
               "items": {
-                "minLength": 2,
+                "type": "string",
+                "x-max-bytes": 8,
+                "x-min-bytes": 2
+              },
+              "maxItems": 3,
+              "minItems": 1,
+              "type": "array"
+            },
+            "style": "form"
+          },
+          {
+            "explode": true,
+            "in": "query",
+            "name": "tag",
+            "required": false,
+            "schema": {
+              "items": {
                 "type": "string",
                 "x-max-bytes": 8
               },
               "maxItems": 3,
+              "minItems": 2,
               "type": "array"
             },
             "style": "form"
@@ -205,15 +228,6 @@
             "schema": {
               "maximum": 100,
               "minimum": 1,
-              "type": "integer"
-            }
-          },
-          {
-            "in": "query",
-            "name": "big",
-            "required": false,
-            "schema": {
-              "minimum": 0,
               "type": "integer"
             }
           },

@@ -69,7 +69,7 @@ func TestOwnAnswerRowLogsAnUndeclaredSuccessStatus(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			api, sink := ownAnswerAPI(t, tc.edit, writesStatus(tc.status))
-			rec := serve(api, tc.method, tc.path, "")
+			rec := serveSession(api, tc.method, tc.path, "")
 			if rec.Code != tc.status {
 				t.Errorf("answer %d, want the handler's %d written as it is", rec.Code, tc.status)
 			}
@@ -81,16 +81,16 @@ func TestOwnAnswerRowLogsAnUndeclaredSuccessStatus(t *testing.T) {
 	}
 	t.Run("a body written with no status is a 200", func(t *testing.T) {
 		api, sink := ownAnswerAPI(t, nil, func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "x") })
-		if rec := serve(api, http.MethodGet, "/api/sso", ""); rec.Code != http.StatusOK || !sink.has("ERROR", "row=auth.sso", "status=200") {
+		if rec := serveSession(api, http.MethodGet, "/api/sso", ""); rec.Code != http.StatusOK || !sink.has("ERROR", "row=auth.sso", "status=200") {
 			t.Errorf("answer %d, log %v", rec.Code, sink.all())
 		}
 	})
 	t.Run("a handler that writes nothing is a 200", func(t *testing.T) {
 		api, sink := ownAnswerAPI(t, nil, func(http.ResponseWriter, *http.Request) {})
-		if rec := serve(api, http.MethodGet, "/api/sso", ""); rec.Code != http.StatusOK || !sink.has("ERROR", "row=auth.sso", "status=200") {
+		if rec := serveSession(api, http.MethodGet, "/api/sso", ""); rec.Code != http.StatusOK || !sink.has("ERROR", "row=auth.sso", "status=200") {
 			t.Errorf("answer %d, log %v", rec.Code, sink.all())
 		}
-		if rec := serve(api, http.MethodPost, "/api/archive", ""); rec.Code != http.StatusOK || sink.has("ERROR", "row=archive.export") {
+		if rec := serveSession(api, http.MethodPost, "/api/archive", ""); rec.Code != http.StatusOK || sink.has("ERROR", "row=archive.export") {
 			t.Errorf("answer %d, log %v", rec.Code, sink.all())
 		}
 	})
@@ -99,7 +99,7 @@ func TestOwnAnswerRowLogsAnUndeclaredSuccessStatus(t *testing.T) {
 			w.WriteHeader(http.StatusOK)
 			w.WriteHeader(http.StatusCreated)
 		})
-		if rec := serve(api, http.MethodPost, "/api/archive", ""); rec.Code != http.StatusOK || len(sink.all()) != 0 {
+		if rec := serveSession(api, http.MethodPost, "/api/archive", ""); rec.Code != http.StatusOK || len(sink.all()) != 0 {
 			t.Errorf("answer %d, log %v", rec.Code, sink.all())
 		}
 	})
@@ -113,7 +113,13 @@ func TestInformationalStatusPassesThrough(t *testing.T) {
 	})
 	srv := httptest.NewServer(api)
 	defer srv.Close()
-	res, err := srv.Client().Post(srv.URL+"/api/archive", "text/plain", nil)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+"/api/archive", http.NoBody)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "text/plain")
+	expectSession(req)
+	res, err := srv.Client().Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +138,7 @@ func TestStreamRowStillFlushes(t *testing.T) {
 		flushErr = http.NewResponseController(w).Flush()
 		controlled = true
 	})
-	rec := serve(api, http.MethodGet, "/api/stream", "")
+	rec := serveSession(api, http.MethodGet, "/api/stream", "")
 	if !direct || !controlled || flushErr != nil || !rec.Flushed {
 		t.Errorf("http.Flusher %v, Flush error %v, recorder flushed %v", direct, flushErr, rec.Flushed)
 	}
@@ -171,6 +177,7 @@ func rawWriteAPI(t *testing.T, h http.HandlerFunc) (*httpwire.API, *int) {
 // exportUpload is a bytes request to the Raw write row.
 func exportUpload(body string) *http.Request {
 	r := httptest.NewRequest(http.MethodPost, "/api/archive", strings.NewReader(body))
+	expectSession(r)
 	r.Header.Set("Content-Type", "application/octet-stream")
 	return r
 }
@@ -261,7 +268,7 @@ func TestStreamWithoutFeed(t *testing.T) {
 	const doc = `{"openapi": "3.1.0", "info": {"title": "stream fixture", "version": "1"}, "paths": {
   "/api/watch": {"get": {"operationId": "agents.watch", "summary": "Watch the agent", "description": "Streams the agent's events.",
     "responses": {"200": {"description": "OK", "content": {"text/event-stream": {"schema": {}}}}}}}}}`
-	tb := &httpwire.Table{Prefix: "/api", Catalog: httpwire.NewCatalog(), Endpoints: []httpwire.Endpoint{{
+	tb := &httpwire.Table{Prefix: "/api", Catalog: newCatalog(t), Endpoints: []httpwire.Endpoint{{
 		Name: "agents.watch", Method: http.MethodGet, Path: "/watch", Summary: "Watch the agent", Description: "Streams the agent's events.",
 		Kind: httpwire.Stream, Access: public, Events: []httpwire.Event{{Name: "seen", Data: reflect.TypeFor[seenEvent]()}},
 	}}}
@@ -273,7 +280,7 @@ func TestStreamWithoutFeed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New of a Stream row with events and no Sources: %v", err)
 	}
-	if rec := serve(api, http.MethodGet, "/api/watch", ""); rec.Code != http.StatusOK || rec.Body.String() != stream {
+	if rec := serveSession(api, http.MethodGet, "/api/watch", ""); rec.Code != http.StatusOK || rec.Body.String() != stream {
 		t.Errorf("GET /api/watch = %d %q, want 200 and the handler's stream", rec.Code, rec.Body)
 	}
 }

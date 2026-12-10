@@ -4,12 +4,12 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"io"
 	"maps"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"reflect"
 	"runtime"
 	"slices"
@@ -18,7 +18,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/httpwire/internal/wirelink"
 )
@@ -91,7 +92,7 @@ type jobsAnswer struct {
 
 type jobID string
 
-func (jobID) MaxBytes() int { return 16 }
+func (jobID) Bytes() (lo, hi int) { return 0, 16 }
 
 type jobParams struct {
 	ID jobID `json:"id"`
@@ -107,17 +108,38 @@ type shape struct {
 	Kind   string `json:"kind"`
 }
 
+func (shape) Cases() (string, map[string]reflect.Type) {
+	return "kind", map[string]reflect.Type{
+		"circle": reflect.TypeFor[struct {
+			Radius int `json:"radius"`
+		}](),
+		"square": reflect.TypeFor[struct {
+			Side int `json:"side"`
+		}](),
+	}
+}
+
+type (
+	probeLabel string
+	probeState string
+	probeTags  []string
+)
+
+func (probeLabel) Bytes() (lo, hi int) { return 0, 8 }
+func (probeState) Values() []string    { return []string{"on", "off"} }
+func (probeTags) Count() (lo, hi int)  { return 1, 8 }
+
 type probe struct {
 	At    *time.Time `json:"at,omitempty"`
-	Name  string     `json:"name"`
-	State string     `json:"state"`
-	Tags  []string   `json:"tags"`
+	Name  probeLabel `json:"name"`
+	State probeState `json:"state"`
+	Tags  probeTags  `json:"tags"`
 	Shape shape      `json:"shape"`
 }
 
 type probeName string
 
-func (probeName) MaxBytes() int { return 32 }
+func (probeName) Bytes() (lo, hi int) { return 0, 32 }
 
 type probeParams struct {
 	Name probeName `json:"name"`
@@ -139,11 +161,11 @@ type (
 type script struct {
 	header  map[string]string // set last, over the binder's headers
 	body    string
-	drop    []string             // headers removed
-	refuse  httpserver.ErrorCode // a code the catalog writes as the answer
-	want    string               // the request body the script answers; another is a 418
-	status  int                  // the status written; zero keeps the refusal's
-	noJSONC bool                 // write no application/json Content-Type
+	drop    []string     // headers removed
+	refuse  errcode.Code // a code the catalog writes as the answer
+	want    string       // the request body the script answers; another is a 418
+	status  int          // the status written; zero keeps the refusal's
+	noJSONC bool         // write no application/json Content-Type
 }
 
 // fixture is an API over a store of jobs owned by four accounts, and probe
@@ -171,6 +193,7 @@ func fixtureScripts() map[string]script {
 		"POST /api/probe":             {status: http.StatusCreated, body: goodProbe, want: `{"any":"body"}`},
 		"POST /api/probe?again":       {status: http.StatusOK, body: goodProbe},
 		"DELETE /api/probe":           {status: http.StatusNoContent, noJSONC: true},
+		"POST /api/probe/queue":       {status: http.StatusAccepted, noJSONC: true},
 		"GET /api/probe/file":         {header: map[string]string{"Content-Type": "text/csv"}, body: "a,b\n", noJSONC: true},
 		"GET /api/probe/away":         {status: http.StatusFound, header: map[string]string{"Location": "/elsewhere"}, noJSONC: true},
 		"HEAD /api/probe":             {},
@@ -186,31 +209,21 @@ func newFixture(t testing.TB, personal bool) *fixture {
 		scripts: fixtureScripts(), seen: map[principal]int{},
 		jobs: []job{{"a1", "alice"}, {"a2", "alice"}, {"b1", "bob"}, {"b2", "bob"}, {"c1", "carol"}, {"d1", "dave"}},
 	}
-	f.catalog, f.store = httpwire.NewCatalog(), newMemStore()
-	for code, status := range map[httpserver.ErrorCode]int{
+	specs := map[errcode.Code]httpwire.Spec{}
+	for code, status := range map[errcode.Code]int{
 		"probe_missing": http.StatusNotFound, "job_missing": http.StatusNotFound,
 		"auth_required": http.StatusUnauthorized, "auth_forbidden": http.StatusForbidden,
 	} {
 		guard := strings.HasPrefix(string(code), "auth_")
-		if err := f.catalog.Add(code, httpserver.CodeSpec{Status: status, Remediation: "Fix it.", NoEffect: guard}); err != nil {
-			t.Fatal(err)
-		}
-		if guard {
-			if err := f.catalog.SetPreLookup(code); err != nil {
-				t.Fatal(err)
-			}
-		}
+		specs[code] = httpwire.Spec{Status: status, Remediation: "Fix it.", NoEffect: guard, PreLookup: guard}
 	}
-	doc, err := os.ReadFile("testdata/contract.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	f.catalog, f.store = newCatalog(t, specs), newMemStore()
+	var err error
 	f.api, err = httpwire.New(f.table(personal), f.bindings(),
-		httpwire.WithSchema(doc),
+		httpwire.WithSchema(contractDoc(t)),
 		httpwire.WithGuard(fixtureGuard{f.catalog}),
-		httpwire.WithCredential(func(r *http.Request) string { c, _ := principalOf(r); return c }),
-		httpwire.WithCursorOwner(func(r *http.Request) string { _, o := principalOf(r); return o }),
-		httpwire.WithHold(func(next http.Handler) http.Handler { return next }),
+		httpwire.WithCursorOwner(fixtureOwner),
+		httpwire.WithHold(func(*http.Request) (func(), *httpwire.Error) { return nil, nil }),
 		httpwire.WithFeed(fixtureFeed{}),
 		httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: f.store}), allowKeyed(),
 	)
@@ -220,6 +233,28 @@ func newFixture(t testing.TB, personal bool) *fixture {
 	wirelink.Script(f.api, f, probeRows...)
 	return f
 }
+
+// tableDoc is a document naming tb's rows by path, method and operationId.
+// New only serves and hashes its document, so it needs no shapes.
+func tableDoc(t testing.TB, tb *httpwire.Table) []byte {
+	t.Helper()
+	paths := map[string]map[string]any{}
+	for _, ep := range tb.Endpoints {
+		p := tb.Prefix + ep.Path
+		if paths[p] == nil {
+			paths[p] = map[string]any{}
+		}
+		paths[p][strings.ToLower(ep.Method)] = map[string]string{"operationId": ep.Name}
+	}
+	b, err := json.Marshal(map[string]any{"openapi": "3.1.0", "info": map[string]string{"title": "fixture", "version": "1"}, "paths": paths})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// contractDoc is the fixture table's document.
+func contractDoc(t testing.TB) []byte { return tableDoc(t, (&fixture{}).table(false)) }
 
 func (f *fixture) table(personal bool) *httpwire.Table {
 	session := httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}}
@@ -234,20 +269,22 @@ func (f *fixture) table(personal bool) *httpwire.Table {
 	all := row("jobs.all", http.MethodGet, "/jobs", "List jobs", session)
 	all.Query, all.Response, all.List, all.Changes = reflect.TypeFor[jobQuery](), reflect.TypeFor[httpwire.List[job]](), true, []string{"jobs"}
 	get := row("jobs.get", http.MethodGet, "/jobs/{id}", "Read a job", session)
-	get.Params, get.Response, get.Codes, get.Changes = reflect.TypeFor[jobParams](), reflect.TypeFor[job](), []httpserver.ErrorCode{"job_missing"}, []string{"jobs"}
+	get.Params, get.Response, get.Codes, get.Changes = reflect.TypeFor[jobParams](), reflect.TypeFor[job](), []errcode.Code{"job_missing"}, []string{"jobs"}
 	csv := row("jobs.csv", http.MethodGet, "/jobs.csv", "Export jobs", session)
 	csv.Kind, csv.ContentTypes, csv.Changes, csv.Personal = httpwire.Raw, []string{"text/csv"}, []string{"jobs"}, personal
 	csv.Successes = []httpwire.Success{{Status: http.StatusNoContent}}
 	stream := row("live.stream", http.MethodGet, "/stream", "Stream", session)
 	stream.Kind, stream.Events = httpwire.Stream, []httpwire.Event{{Name: "changed", Data: reflect.TypeFor[job]()}}
 	run := row("jobs.run", http.MethodPost, "/jobs/run", "Run a job", session)
-	run.Request, run.Response, run.Codes, run.Keyed = reflect.TypeFor[runBody](), reflect.TypeFor[job](), []httpserver.ErrorCode{"job_missing"}, true
+	run.Request, run.Response, run.Codes, run.Keyed = reflect.TypeFor[runBody](), reflect.TypeFor[job](), []errcode.Code{"job_missing"}, true
 	pget := row("probe.get", http.MethodGet, "/probe", "Read the probe", public)
-	pget.Response, pget.Codes = reflect.TypeFor[probe](), []httpserver.ErrorCode{"probe_missing"}
+	pget.Response, pget.Codes = reflect.TypeFor[probe](), []errcode.Code{"probe_missing"}
 	pmake := row("probe.make", http.MethodPost, "/probe", "Make a probe", public)
 	pmake.Status, pmake.Response = http.StatusCreated, reflect.TypeFor[probe]()
 	pmake.Successes = []httpwire.Success{{Status: http.StatusOK, Response: reflect.TypeFor[probe]()}}
 	pdrop := row("probe.drop", http.MethodDelete, "/probe", "Drop the probe", public)
+	pqueue := row("probe.queue", http.MethodPost, "/probe/queue", "Queue the probe", public)
+	pqueue.Status = http.StatusAccepted
 	pfile := row("probe.file", http.MethodGet, "/probe/file", "Read the probe file", public)
 	pfile.Kind, pfile.ContentTypes = httpwire.Raw, []string{"text/csv"}
 	paway := row("probe.away", http.MethodGet, "/probe/away", "Leave the probe", public)
@@ -259,14 +296,14 @@ func (f *fixture) table(personal bool) *httpwire.Table {
 	return &httpwire.Table{
 		Catalog: f.catalog, Prefix: "/api", OnePerson: personal,
 		Schemes:   []httpwire.Scheme{{Name: "session", Kind: httpwire.SchemeAPIKeyCookie, Param: "sid"}},
-		Endpoints: []httpwire.Endpoint{mine, own, all, get, csv, stream, run, pget, pmake, pdrop, pfile, paway, pitem, plist},
+		Endpoints: []httpwire.Endpoint{mine, own, all, get, csv, stream, run, pget, pmake, pdrop, pqueue, pfile, paway, pitem, plist},
 		Sources:   []httpwire.FeedSource{{Name: "store", Log: true}},
 		Kinds:     []httpwire.FeedKind{{Name: "jobs", Source: "store"}},
 	}
 }
 
 // probeRows are the fixture's rows each test scripts, answered by f itself.
-var probeRows = []string{"probe.get", "probe.make", "probe.drop", "probe.file", "probe.away", "probe.item", "probe.list"}
+var probeRows = []string{"probe.get", "probe.make", "probe.drop", "probe.queue", "probe.file", "probe.away", "probe.item", "probe.list"}
 
 // scripted binds each of rows of tb to a stub and makes h answer them.
 func scripted(tb *httpwire.Table, rows ...string) []httpwire.Binding {
@@ -310,7 +347,7 @@ func (f *fixture) bindings() []httpwire.Binding {
 
 // account is the account behind a request's credential.
 func account(ctx context.Context) string {
-	_, a, _ := strings.Cut(httpwire.CredentialOf(ctx), ":")
+	_, a, _ := strings.Cut(httpwire.PrincipalOf(ctx).Credential(), ":")
 	return a
 }
 
@@ -327,7 +364,7 @@ func (f *fixture) mine(ctx context.Context, _ jobsCall) (jobsAnswer, error) {
 // all pages every job forward, the same for every caller.
 func (f *fixture) all(ctx context.Context, c pageCall) (httpwire.List[job], error) {
 	f.mu.Lock()
-	f.seen[httpwire.CredentialOf(ctx)]++
+	f.seen[httpwire.PrincipalOf(ctx).Credential()]++
 	f.mu.Unlock()
 	start := 0
 	if c.Position != nil {
@@ -395,50 +432,53 @@ func (f *fixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // principalOf reads the fixture's Principal header, "session <account>" or
-// "key <account> <scope>", into the credential and the cursor owner.
-func principalOf(r *http.Request) (credential, owner string) {
+// "key <account> <scope>", into its credential.
+func principalOf(r *http.Request) string {
 	p := strings.Fields(r.Header.Get("Principal"))
 	switch {
 	case len(p) == 2 && p[0] == "session":
-		return "s:" + p[1], "u:" + p[1]
+		return "s:" + p[1]
 	case len(p) == 3 && p[0] == "key":
-		return "k:" + p[1] + "-" + p[2], "k:" + p[1] + "-" + p[2]
+		return "k:" + p[1] + "-" + p[2]
 	}
-	return "", ""
+	return ""
 }
 
-// fixtureGuard admits a session on Session rows and anyone on Public ones.
+// fixtureGuard admits the Principal header's session or key on a row that
+// is not Public, refusing anyone else with auth_required, and Anonymous on
+// a Public row.
 type fixtureGuard struct{ catalog *httpwire.Catalog }
 
-func (g fixtureGuard) Wrap(ep *httpwire.Endpoint, next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if ep.Access.Class != httpwire.Public && g.Shape(r).Principal != httpwire.ShapeSession {
-			g.catalog.WriteError(w, r, &httpwire.Error{Code: "auth_required", Message: "sign in"})
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
+func (fixtureGuard) Admit(r *http.Request, _ string, a httpwire.Access, _ bool) httpwire.Admission {
+	if a.Class == httpwire.Public {
+		return httpwire.Admitted(r.Context(), httpwire.Anonymous(), "")
+	}
+	p := strings.Fields(r.Header.Get("Principal"))
+	cred := principalOf(r)
+	switch {
+	case len(p) == 2 && p[0] == "session":
+		return httpwire.Admitted(r.Context(), httpwire.SessionPrincipal(cred, hintOf(p[1]), "u:"+p[1]), "session")
+	case len(p) == 3 && p[0] == "key":
+		return httpwire.Admitted(r.Context(), httpwire.KeyPrincipal(cred, p[2]), "key")
+	}
+	return httpwire.Refuse(httpwire.Anonymous(), &httpwire.Error{Code: "auth_required", Message: "sign in"}, `Cookie realm="fixture"`)
 }
 
-func (fixtureGuard) Codes(a httpwire.Access) []httpserver.ErrorCode {
+func (fixtureGuard) Codes(a httpwire.Access) []errcode.Code {
 	switch a.Class {
 	case httpwire.Public:
 		return nil
 	case httpwire.Key, httpwire.Scoped:
-		return []httpserver.ErrorCode{"auth_required", "auth_forbidden"}
+		return []errcode.Code{"auth_required", "auth_forbidden"}
 	}
-	return []httpserver.ErrorCode{"auth_required"}
+	return []errcode.Code{"auth_required"}
 }
 
-func (fixtureGuard) Shape(r *http.Request) httpwire.Shape {
-	p := strings.Fields(r.Header.Get("Principal"))
-	switch {
-	case len(p) == 2 && p[0] == "session":
-		return httpwire.Shape{Principal: httpwire.ShapeSession}
-	case len(p) == 3 && p[0] == "key":
-		return httpwire.Shape{Principal: httpwire.ShapeKey, Scopes: []string{p[2]}}
+func (fixtureGuard) Shape(p httpwire.Principal) httpwire.Shape {
+	if scope, ok := p.Ext().(string); ok && p.Kind() == httpwire.ShapeKey {
+		return httpwire.Shape{Principal: httpwire.ShapeKey, Scopes: []string{scope}}
 	}
-	return httpwire.Shape{Principal: httpwire.ShapeAnonymous}
+	return httpwire.Shape{Principal: p.Kind()}
 }
 
 func (fixtureGuard) Shapes() []httpwire.Shape {
@@ -446,11 +486,13 @@ func (fixtureGuard) Shapes() []httpwire.Shape {
 }
 func (fixtureGuard) Admits(httpwire.Shape, httpwire.Access) bool { return true }
 
-func (fixtureGuard) AccountHint(r *http.Request) (string, bool) {
-	if p := strings.Fields(r.Header.Get("Principal")); len(p) == 2 && p[0] == "session" {
-		return hintOf(p[1]), true
+// fixtureOwner is the cursor owner the fixture's principal names: a
+// session's account, a key's credential.
+func fixtureOwner(p httpwire.Principal) string {
+	if owner, ok := p.Ext().(string); ok && p.Kind() == httpwire.ShapeSession {
+		return owner
 	}
-	return "", false
+	return p.Credential()
 }
 
 // hintOf is account's session hint: 128 bits of base64url, as access mints
@@ -458,14 +500,6 @@ func (fixtureGuard) AccountHint(r *http.Request) (string, bool) {
 func hintOf(account string) string {
 	sum := sha256.Sum256([]byte(account))
 	return base64.RawURLEncoding.EncodeToString(sum[:16])
-}
-func (fixtureGuard) Person(context.Context) error { return nil }
-
-func (fixtureGuard) Scheme(r *http.Request) string {
-	if strings.HasPrefix(r.Header.Get("Principal"), "key") {
-		return "key"
-	}
-	return "session"
 }
 
 type fixtureFeed struct{}
@@ -508,4 +542,14 @@ func bindHandler(name string, h http.Handler) httpwire.Binding {
 		h.ServeHTTP(w, r)
 		return nil
 	})
+}
+
+// newCatalog is httpwire.NewCatalog(sets...), failing t on a refusal.
+func newCatalog(t testing.TB, sets ...map[errcode.Code]httpwire.Spec) *httpwire.Catalog {
+	t.Helper()
+	c, err := httpwire.NewCatalog(sets...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
 }

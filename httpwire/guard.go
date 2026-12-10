@@ -4,34 +4,43 @@ import (
 	"context"
 	"net/http"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
 )
 
-// Guard decides who reaches each row, from the row's Access.
+// Guard decides who reaches each row, from the row's Access. It answers a
+// value; the binder writes every answer.
 type Guard interface {
-	// Wrap guards one row's handler; it runs before any decoding.
-	Wrap(ep *Endpoint, next http.Handler) http.Handler
-	// Codes are the codes Wrap may answer for a row with this Access.
-	Codes(a Access) []httpserver.ErrorCode
-	// Shape is the request's principal shape, answered without refusing:
-	// the admitted principal, else a passive authentication, else anonymous.
-	Shape(r *http.Request) Shape
-	// AccountHint is the request's account hint, answered as Shape is,
-	// with session true when the principal is a session, whose hint is
-	// never "". Another principal's hint is ignored and compares as "".
-	AccountHint(r *http.Request) (hint string, session bool)
-	// Scheme names the table Scheme that authenticated the request Wrap
-	// admitted, "" for none; a row runs only on a scheme its Access names.
-	Scheme(r *http.Request) string
+	// Admit decides one request on one row, before any decoding. r is a
+	// bodiless copy and a a copy of the row's Access; holds is true on a
+	// Held or Stream row, whose admission context should end with the
+	// credential.
+	Admit(r *http.Request, row string, a Access, holds bool) Admission
+	// Codes are the refusal codes Admit may answer for a row with this
+	// Access; each must be PreLookup in the catalog.
+	Codes(a Access) []errcode.Code
+}
+
+// ShapeGuard is the optional part of a Guard that projects a principal to
+// its shape, for httpwiretest's same-shape check and a feed's views.
+type ShapeGuard interface {
+	// Shape is the shape of a principal Admit admitted.
+	Shape(p Principal) Shape
 	// Shapes are every shape the guard can admit.
 	Shapes() []Shape
 	// Admits reports whether a principal of shape s passes a row with this
 	// Access with no step-up: false on every RecentAuth row, and false for
 	// a key shape on a PersonOnly row.
 	Admits(s Shape, a Access) bool
-	// Person answers nil for a session that authenticated recently or the
-	// admin-socket principal, else the *Error to return.
-	Person(ctx context.Context) error
+}
+
+// PersonGuard is the optional part of a Guard that decides an action a row
+// lists in PersonActions for a session. New requires it when any row
+// lists an action; the binder asks it before a PersonOnly row's handler.
+type PersonGuard interface {
+	// Person answers nil when the session in ctx may take action now, else
+	// an *Error whose code is in the row's union, such as a step-up refusal
+	// from Codes; RequirePerson answers internal_error for any other error.
+	Person(ctx context.Context, action string) error
 }
 
 // Shape is a principal's kind and the scopes it holds: the unit every
@@ -51,3 +60,100 @@ const (
 	ShapeSession
 	ShapeKey
 )
+
+// Principal is who a request runs as: anonymous, a session or a key, built
+// only by Anonymous, SessionPrincipal and KeyPrincipal. The zero Principal is none of them,
+// and no row admits it.
+type Principal struct {
+	ext                     any
+	credential, hint, owner string
+	kind                    ShapeKind
+}
+
+// Anonymous is the principal of a request carrying no credential, the only
+// one a Public row admits.
+func Anonymous() Principal { return Principal{kind: ShapeAnonymous} }
+
+// SessionPrincipal is a session's principal: credential is its stable namespaced
+// id, hint its 128-bit base64url account hint, and ext the guard's own
+// facts, which httpwire never reads. It panics on an empty credential or a
+// malformed hint.
+func SessionPrincipal(credential, hint string, ext any) Principal {
+	if credential == "" || !isAccountHint(hint) {
+		panic("httpwire: SessionPrincipal needs a credential and a 128-bit base64url hint")
+	}
+	return Principal{kind: ShapeSession, credential: credential, hint: hint, ext: ext}
+}
+
+// KeyPrincipal is an API key's principal; it panics on an empty credential.
+func KeyPrincipal(credential string, ext any) Principal {
+	if credential == "" {
+		panic("httpwire: KeyPrincipal needs a credential")
+	}
+	return Principal{kind: ShapeKey, credential: credential, ext: ext}
+}
+
+// Kind is the principal's kind, 0 for the zero Principal.
+func (p Principal) Kind() ShapeKind { return p.kind }
+
+// Credential is a session's or a key's credential, "" for anonymous.
+func (p Principal) Credential() string { return p.credential }
+
+// Hint is a session's account hint, "" for any other principal.
+func (p Principal) Hint() string { return p.hint }
+
+// Owner is the cursor owner WithCursorOwner named for the admitted
+// principal on a row that is not Public, else "".
+func (p Principal) Owner() string { return p.owner }
+
+// Ext is the guard's own value given to SessionPrincipal or KeyPrincipal.
+func (p Principal) Ext() any { return p.ext }
+
+// Admission is Admit's answer, built only by Admitted, Refuse and Unknown.
+// The zero Admission admits no principal, so its row answers
+// internal_not_run.
+type Admission struct {
+	ctx       context.Context
+	refusal   *Error
+	scheme    string
+	challenge string
+	p         Principal
+	unknown   bool
+}
+
+// Admitted admits p by the table Scheme named scheme ("" on a Public row);
+// the row runs under ctx, nil keeping the request's. A non-nil ctx must
+// derive from the request's context, which carries the row's request id
+// and answer state. A row runs only on a principal of its class, by a
+// scheme its Access names.
+func Admitted(ctx context.Context, p Principal, scheme string) Admission {
+	return Admission{ctx: ctx, p: p, scheme: scheme}
+}
+
+// Refuse answers e for p, with challenge as WWW-Authenticate; e's code must
+// be in the guard's Codes for the row, and a 401 needs a challenge. It
+// panics on a nil e or accounts_unavailable, which only Unknown answers.
+func Refuse(p Principal, e *Error, challenge string) Admission {
+	if e == nil || e.Code == codeAccounts {
+		panic("httpwire: Refuse needs an *Error other than accounts_unavailable")
+	}
+	refusal := *e
+	return Admission{p: p, refusal: &refusal, challenge: challenge}
+}
+
+// Unknown answers accounts_unavailable, with the catalog's Retry-After and
+// no Account-Hint: the principal could not be looked up.
+func Unknown() Admission {
+	return Admission{refusal: &Error{Code: codeAccounts, Message: "the account store is unavailable"}, unknown: true}
+}
+
+// PrincipalOf answers the principal the request ctx belongs to runs as:
+// the admitted one, its Owner set on a row that is not Public, and
+// Anonymous on a Public row of a table with no guard. Outside a request
+// the binder serves it is the zero Principal.
+func PrincipalOf(ctx context.Context) Principal {
+	if s := scopeOf(ctx); s != nil {
+		return s.p
+	}
+	return Principal{}
+}

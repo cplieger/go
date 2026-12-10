@@ -5,30 +5,38 @@ import (
 	"encoding"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
 	"reflect"
+	"slices"
 	"strings"
 )
 
-// The bound methods wiregen reads from source, each on the value receiver;
-// the decode calls the same ones, so one method is both the schema keyword
-// and the runtime check.
+// The bound methods wiregen reads from source, each on the value receiver
+// and each stating both ends; the decode calls the same ones, so one method
+// is both the schema keyword and the runtime check.
 type (
-	ranged   interface{ Range() (lo, hi int64) }
-	maxBytes interface{ MaxBytes() int }
-	counted  interface{ Count() (lo, hi int) }
-	listed   interface{ MaxItems() int }
+	ranged    interface{ Range() (lo, hi int64) }
+	byteBound interface{ Bytes() (lo, hi int) }
+	counted   interface{ Count() (lo, hi int) }
 	// refuser names the field code a refused value of the type answers, in
 	// place of the field-code map's.
 	refuser interface{ Refusal() string }
+	// enumerated lists every value a string or TextUnmarshaler type takes, in
+	// the order a document lists them.
+	enumerated interface{ Values() []string }
+	// unioned names a struct's tag member and, per tag value, the struct
+	// whose JSON members that case takes besides the tag; a member the
+	// union type holds as json.RawMessage may take its own type there.
+	unioned interface {
+		Cases() (tag string, cases map[string]reflect.Type)
+	}
 )
 
 // The parameter places the binder decodes, and the Endpoint fields they fill.
 const (
-	inPath      = "path"
 	inQuery     = "query"
 	inHeader    = "header"
-	inCookie    = "cookie"
 	partParams  = "Params"
 	partQuery   = "Query"
 	partHeaders = "Headers"
@@ -37,6 +45,7 @@ const (
 var (
 	textUnmarshalerType = reflect.TypeFor[encoding.TextUnmarshaler]()
 	jsonUnmarshalerType = reflect.TypeFor[json.Unmarshaler]()
+	rawMessageType      = reflect.TypeFor[json.RawMessage]()
 )
 
 // methodOf answers t's methods of interface I, every one taking no
@@ -81,23 +90,38 @@ func answers(v reflect.Value, i reflect.Type) (ok bool) {
 func isTextType(t reflect.Type) bool { return reflect.PointerTo(t).Implements(textUnmarshalerType) }
 
 // inBinderSet reports whether a path or query value of type t parses from
-// text: a TextUnmarshaler, a string type with MaxBytes, a signed integer
-// type with Range, a uint64 or a bool.
+// text: a TextUnmarshaler, a string type with Bytes, a signed integer type
+// with Range or a bool.
 func inBinderSet(t reflect.Type) bool {
 	if isTextType(t) {
 		return true
 	}
 	switch t.Kind() {
 	case reflect.String:
-		_, ok := methodOf[maxBytes](t)
+		_, ok := methodOf[byteBound](t)
 		return ok
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
 		_, ok := methodOf[ranged](t)
 		return ok
-	case reflect.Uint64, reflect.Bool:
+	case reflect.Bool:
 		return true
 	}
 	return false
+}
+
+// unsafeRangeProblem says why integer type t cannot be a URL or header
+// value: its Range passes the ±(2^53 - 1) a JavaScript number holds exactly
+// (ECMA-262 Number.MAX_SAFE_INTEGER), so a TS caller could not send every
+// value the binder takes.
+func unsafeRangeProblem(field string, t reflect.Type) string {
+	r, ok := methodOf[ranged](t)
+	if !ok {
+		return ""
+	}
+	if lo, hi := r.Range(); lo < -maxSafeInteger || hi > maxSafeInteger {
+		return fmt.Sprintf("%s is %s, whose Range %d to %d passes the ±(2^53 - 1) a JavaScript number holds exactly; declare a string type", field, t, lo, hi)
+	}
+	return ""
 }
 
 // textField is one path or query field: its wire name (the JSON name, as
@@ -150,10 +174,10 @@ func textFields(t reflect.Type) (fields []textField, problems []string) {
 	return fields, problems
 }
 
-// isList reports whether t is a slice type with MaxItems, which a query
-// sends as one occurrence per element.
+// isList reports whether t is a slice type with Count, which a query sends
+// as one occurrence per element.
 func isList(t reflect.Type) bool {
-	_, ok := methodOf[listed](t)
+	_, ok := methodOf[counted](t)
 	return ok && t.Kind() == reflect.Slice && !isTextType(t)
 }
 
@@ -161,22 +185,19 @@ func isList(t reflect.Type) bool {
 func fieldTypeProblem(tf *textField, t reflect.Type) string {
 	if !tf.list {
 		if inBinderSet(tf.typ) {
-			return ""
+			return unsafeRangeProblem(fmt.Sprintf("field %q", tf.name), tf.typ)
 		}
 		return fmt.Sprintf("field %q is %s, outside the types a path or query value parses into: "+
-			"a TextUnmarshaler, a string type with MaxBytes, an integer type with Range, a uint64 or a bool, "+
-			"or in a query a slice of one of them with MaxItems", tf.name, t)
+			"a TextUnmarshaler, a string type with Bytes, an integer type with Range or a bool, "+
+			"or in a query a slice of one of them with Count", tf.name, t)
 	}
-	m, _ := methodOf[listed](tf.typ)
 	switch elem := tf.typ.Elem(); {
 	case tf.pointer:
 		return fmt.Sprintf("field %q is a query list behind a pointer; omitempty makes it optional", tf.name)
 	case !inBinderSet(elem) || elem == cursorType:
 		return fmt.Sprintf("field %q is a list of %s, outside the types a query value parses into", tf.name, elem)
-	case m.MaxItems() < 1:
-		return fmt.Sprintf("field %q's MaxItems is %d; a query list takes at least 1", tf.name, m.MaxItems())
 	}
-	return ""
+	return unsafeRangeProblem(fmt.Sprintf("field %q", tf.name), tf.typ.Elem())
 }
 
 // textFieldOf reads one struct field as encoding/json names it: nil for a
@@ -250,10 +271,134 @@ func typeRangeProblem(t reflect.Type) string {
 	return ""
 }
 
+// typeSizeProblem says why t's Bytes or Count cannot bound it: on a kind
+// the decode does not hold to it, or with ends a value can never meet.
+func typeSizeProblem(t reflect.Type) string {
+	check := func(method string, fits bool, takes string, lo, hi int) string {
+		switch {
+		case !fits:
+			return fmt.Sprintf("type %s has %s, which only a %s type takes", t, method, takes)
+		case lo < 0 || lo > hi || hi < 1:
+			return fmt.Sprintf("type %s has %s %d to %d; a bound takes 0 <= lo <= hi and hi >= 1", t, method, lo, hi)
+		}
+		return ""
+	}
+	if b, ok := methodOf[byteBound](t); ok {
+		lo, hi := b.Bytes()
+		if p := check("Bytes", t.Kind() == reflect.String || isTextType(t), "string or TextUnmarshaler", lo, hi); p != "" {
+			return p
+		}
+	}
+	if c, ok := methodOf[counted](t); ok {
+		lo, hi := c.Count()
+		return check("Count", t.Kind() == reflect.Slice, "slice", lo, hi)
+	}
+	return ""
+}
+
+// valuesProblem says why t's Values cannot be the values it takes: on a
+// type the decode does not read as text, none, one twice, or one the type
+// itself refuses.
+func valuesProblem(t reflect.Type) string {
+	e, ok := methodOf[enumerated](t)
+	if !ok {
+		return ""
+	}
+	if t.Kind() != reflect.String && !isTextType(t) {
+		return fmt.Sprintf("type %s has Values, which only a string or TextUnmarshaler type takes", t)
+	}
+	vals := e.Values()
+	if len(vals) == 0 {
+		return fmt.Sprintf("type %s has Values listing no value", t)
+	}
+	seen := map[string]bool{}
+	for _, v := range vals {
+		if seen[v] {
+			return fmt.Sprintf("type %s has Values listing %q twice", t, v)
+		}
+		seen[v] = true
+		if parseText(reflect.New(t).Elem(), v) != nil {
+			return fmt.Sprintf("type %s has Values listing %q, which its type refuses", t, v)
+		}
+	}
+	return ""
+}
+
+// ownJSONProblem refuses a type that decodes its own JSON and also declares
+// a rule the binder's walk would check: the walk hands such a type to its
+// UnmarshalJSON and checks nothing more.
+func ownJSONProblem(t reflect.Type) string {
+	if !reflect.PointerTo(t).Implements(jsonUnmarshalerType) {
+		return ""
+	}
+	for _, m := range []struct {
+		name string
+		has  bool
+	}{
+		{"Values", hasMethod[enumerated](t)}, {"Range", hasMethod[ranged](t)}, {"Bytes", hasMethod[byteBound](t)}, {"Count", hasMethod[counted](t)},
+	} {
+		if m.has {
+			return fmt.Sprintf("type %s decodes its own JSON, so its %s is never checked; check it in UnmarshalJSON and drop the method", t, m.name)
+		}
+	}
+	return ""
+}
+
+func hasMethod[I any](t reflect.Type) bool {
+	_, ok := methodOf[I](t)
+	return ok
+}
+
+// unionProblem says why t's Cases cannot be checked: a tag that is no
+// string member of t, no case, or a case member t does not decode as that
+// type.
+func unionProblem(t reflect.Type) string {
+	u, ok := methodOf[unioned](t)
+	if !ok || t.Kind() != reflect.Struct {
+		return ""
+	}
+	tag, cases := u.Cases()
+	members := jsonMembers(t)
+	if m, ok := members[tag]; !ok || deref(m.t).Kind() != reflect.String {
+		return fmt.Sprintf("type %s has Cases tagged %q, which is no string member of it", t, tag)
+	}
+	if len(cases) == 0 {
+		return fmt.Sprintf("type %s has Cases listing no case", t)
+	}
+	for _, v := range slices.Sorted(maps.Keys(cases)) {
+		ct := cases[v]
+		if ct == nil || ct.Kind() != reflect.Struct {
+			return fmt.Sprintf("type %s has case %q of type %v, which is no struct", t, v, ct)
+		}
+		cm := jsonMembers(ct)
+		for _, name := range slices.Sorted(maps.Keys(cm)) {
+			own, ok := members[name]
+			switch {
+			case name == tag:
+				return fmt.Sprintf("type %s has case %q with member %q, its tag", t, v, name)
+			case !ok:
+				return fmt.Sprintf("type %s has case %q with member %q, which it does not decode", t, v, name)
+			case deref(own.t) != deref(cm[name].t) && own.t != rawMessageType:
+				return fmt.Sprintf("type %s has case %q with member %q of type %s, but it decodes %s", t, v, name, cm[name].t, own.t)
+			}
+		}
+	}
+	return ""
+}
+
+func deref(t reflect.Type) reflect.Type {
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	return t
+}
+
 func refusalProblems(t reflect.Type, seen map[reflect.Type]bool) []string {
 	return typeProblems(t, seen, func(t reflect.Type) []string {
 		var out []string
-		for _, p := range []string{refusalProblem(t), typeRangeProblem(t), ambiguousProblem(t)} {
+		for _, p := range []string{
+			refusalProblem(t), typeRangeProblem(t), typeSizeProblem(t), ambiguousProblem(t), valuesProblem(t), unionProblem(t), ownJSONProblem(t),
+		} {
 			if p != "" {
 				out = append(out, p)
 			}
@@ -262,14 +407,17 @@ func refusalProblems(t reflect.Type, seen map[reflect.Type]bool) []string {
 	})
 }
 
-// answerRangeProblems is every Range an answer type t reaches that its
-// integer type cannot hold, which a generator would publish.
+// answerRangeProblems is every bound an answer type t reaches that its type
+// cannot hold, which a generator would publish.
 func answerRangeProblems(t reflect.Type, seen map[reflect.Type]bool) []string {
 	return typeProblems(t, seen, func(t reflect.Type) []string {
-		if p := typeRangeProblem(t); p != "" {
-			return []string{p}
+		var out []string
+		for _, p := range []string{typeRangeProblem(t), typeSizeProblem(t), valuesProblem(t), unionProblem(t)} {
+			if p != "" {
+				out = append(out, p)
+			}
 		}
-		return nil
+		return out
 	})
 }
 
@@ -284,15 +432,35 @@ func typeProblems(t reflect.Type, seen map[reflect.Type]bool, check func(reflect
 	}
 	seen[t] = true
 	out := check(t)
+	for _, next := range reached(t) {
+		out = append(out, typeProblems(next, seen, check)...)
+	}
+	return out
+}
+
+// reached is the types t's values hold: its exported and embedded fields'
+// types, its element type, and its union cases' structs.
+func reached(t reflect.Type) []reflect.Type {
+	var out []reflect.Type
 	switch t.Kind() {
 	case reflect.Struct:
 		for f := range t.Fields() {
 			if f.IsExported() || f.Anonymous {
-				out = append(out, typeProblems(f.Type, seen, check)...)
+				out = append(out, f.Type)
 			}
 		}
-	case reflect.Slice, reflect.Array, reflect.Map:
-		out = append(out, typeProblems(t.Elem(), seen, check)...)
+	case reflect.Map:
+		out = append(out, t.Key(), t.Elem())
+	case reflect.Slice, reflect.Array:
+		out = append(out, t.Elem())
+	}
+	if u, ok := methodOf[unioned](t); ok {
+		_, cases := u.Cases()
+		for _, v := range slices.Sorted(maps.Keys(cases)) {
+			if ct := cases[v]; ct != nil {
+				out = append(out, ct)
+			}
+		}
 	}
 	return out
 }

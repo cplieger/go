@@ -1,7 +1,6 @@
 package httpwiretest_test
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"os"
@@ -11,21 +10,22 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/httpwire/httpwiretest"
 )
 
 // The refusal codes of the matrix's guard, named as access names them.
 const (
-	codeAuthRequired    httpserver.ErrorCode = "auth_required"
-	codeKeyInvalid      httpserver.ErrorCode = "auth_key_invalid"
-	codeSessionRequired httpserver.ErrorCode = "auth_session_required"
-	codeKeyRequired     httpserver.ErrorCode = "auth_key_required"
-	codeScopeRequired   httpserver.ErrorCode = "auth_scope_required"
-	codeRecentRequired  httpserver.ErrorCode = "auth_recent_auth_required"
-	codePersonRequired  httpserver.ErrorCode = "person_required"
-	codeForbidden       httpserver.ErrorCode = "auth_forbidden"
+	codeAuthRequired    errcode.Code = "auth_required"
+	codeKeyInvalid      errcode.Code = "auth_key_invalid"
+	codeSessionRequired errcode.Code = "auth_session_required"
+	codeKeyRequired     errcode.Code = "auth_key_required"
+	codeScopeRequired   errcode.Code = "auth_scope_required"
+	codeRecentRequired  errcode.Code = "auth_recent_auth_required"
+	codePersonRequired  errcode.Code = "person_required"
+	codeForbidden       errcode.Code = "auth_forbidden"
 )
 
 // everyScope is every scope the fixture's rows name.
@@ -61,11 +61,11 @@ func matrixCredentials() []httpwiretest.Credential {
 
 // matrixWant is each row's answer to each credential of matrixCredentials,
 // in their order, written from the Access rules: "" runs the row.
-var matrixWant = func() map[string][]httpserver.ErrorCode {
+var matrixWant = func() map[string][]errcode.Code {
 	const ar, ki, sr, kr, sc, ra, pr, fb = codeAuthRequired, codeKeyInvalid, codeSessionRequired, codeKeyRequired, codeScopeRequired, codeRecentRequired, codePersonRequired, codeForbidden
-	session := []httpserver.ErrorCode{ar, "", "", sr, sr, sr, sr, ki, ""}
-	scopedRead := []httpserver.ErrorCode{ar, "", "", "", "", "", sc, ki, fb}
-	return map[string][]httpserver.ErrorCode{
+	session := []errcode.Code{ar, "", "", sr, sr, sr, sr, ki, ""}
+	scopedRead := []errcode.Code{ar, "", "", "", "", "", sc, ki, fb}
+	return map[string][]errcode.Code{
 		"open.read":     {"", "", "", "", "", "", "", "", ""},
 		"me.read":       session,
 		"me.save":       {ar, ra, "", sr, sr, sr, sr, ki, ra},
@@ -78,14 +78,13 @@ var matrixWant = func() map[string][]httpserver.ErrorCode {
 		"items.get":     scopedRead,
 		"items.drop":    {ar, "", "", sc, sc, "", sc, ki, fb},
 		"keys.permit":   {ar, ra, "", sc, sc, "", sc, ki, fb},
-		"secure.read":   session,
 		"live.stream":   session,
 	}
 }()
 
 type itemID string
 
-func (itemID) MaxBytes() int { return 16 }
+func (itemID) Bytes() (lo, hi int) { return 0, 16 }
 
 type itemParams struct {
 	ID itemID `json:"id"`
@@ -98,19 +97,15 @@ type tick struct {
 // matrixTable has a row of every Access shape, on JSON, Raw and Stream rows.
 func matrixTable(t testing.TB) *httpwire.Table {
 	t.Helper()
-	c := httpwire.NewCatalog()
-	for code, status := range map[httpserver.ErrorCode]int{
+	specs := map[errcode.Code]httpwire.Spec{}
+	for code, status := range map[errcode.Code]int{
 		codeAuthRequired: http.StatusUnauthorized, codeKeyInvalid: http.StatusUnauthorized,
 		codeSessionRequired: http.StatusForbidden, codeKeyRequired: http.StatusForbidden,
 		codeScopeRequired: http.StatusForbidden, codeRecentRequired: http.StatusForbidden, codeForbidden: http.StatusForbidden,
 	} {
-		if err := c.Add(code, httpserver.CodeSpec{Status: status, Remediation: "Sign in.", NoEffect: true}); err != nil {
-			t.Fatal(err)
-		}
-		if err := c.SetPreLookup(code); err != nil {
-			t.Fatal(err)
-		}
+		specs[code] = httpwire.Spec{Status: status, Remediation: "Sign in.", NoEffect: true, PreLookup: true}
 	}
+	c := newCatalog(t, specs)
 	row := func(name, method, path, summary string, a httpwire.Access) httpwire.Endpoint {
 		return httpwire.Endpoint{Name: name, Method: method, Path: path, Summary: summary, Description: summary + ".", Access: a}
 	}
@@ -134,7 +129,6 @@ func matrixTable(t testing.TB) *httpwire.Table {
 		get,
 		row("items.drop", http.MethodDelete, "/items", "Drop the items", httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session", "key"}, Scope: "admin"}),
 		row("keys.permit", http.MethodPost, "/keys/permit", "Permit a key", httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session", "key"}, Scope: "admin", RecentAuth: true}),
-		row("secure.read", http.MethodGet, "/secure", "Read over HTTPS", httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}, HTTPS: true}),
 		live,
 	}}
 }
@@ -145,23 +139,13 @@ func matrixOptions(t testing.TB) []httpwire.Option {
 	if err != nil {
 		t.Fatal(err)
 	}
-	principal := func(r *http.Request) string {
-		if p := r.Header.Get("Principal"); p != "" {
-			return "p:" + p
-		}
-		return ""
-	}
 	l, err := httpserver.NewKeyedRateLimiter(httpserver.KeyedRate{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	keyOf := func(r *http.Request) (string, bool) {
-		p := r.Header.Get("Principal")
-		return p, strings.HasPrefix(p, "key ")
-	}
 	return []httpwire.Option{
-		httpwire.WithSchema(doc), httpwire.WithCredential(principal), httpwire.WithCursorOwner(principal),
-		httpwire.WithKeyRate(l, keyOf),
+		httpwire.WithSchema(doc), httpwire.WithCursorOwner(func(p httpwire.Principal) string { return p.Credential() }),
+		httpwire.WithKeyRate(l),
 	}
 }
 
@@ -169,58 +153,59 @@ func matrixOptions(t testing.TB) []httpwire.Option {
 // only when the answers it derives from Access are the ones written there.
 // Each other field breaks it one way.
 type matrixGuard struct {
-	want         map[string][]httpserver.ErrorCode
+	want         map[string][]errcode.Code
 	served       *atomic.Int64
-	swallow      string // a row it answers itself, never running the row
-	catalog      *httpwire.Catalog
 	noChallenge  bool // no WWW-Authenticate on a 401
 	noScopeError bool // no RFC 6750 error="insufficient_scope" on a scope refusal
-	anonymous    bool // Shape answers anonymous for every request
+	anonymous    bool // Shape answers anonymous for every principal
 	fullRole     bool // Shape answers every scope for every session
-	keyScheme    bool // Scheme names the key scheme for a session too
+	keyScheme    bool // admits a session by the key scheme too
 }
 
 var principalNames = []string{"", "session", "recent", "key read", "key read,operate", "key read,operate,admin", "key library:read", "invalid", "member"}
 
-func (g matrixGuard) Wrap(ep *httpwire.Endpoint, next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		g.served.Add(1)
-		code := g.want[ep.Name][slices.Index(principalNames, r.Header.Get("Principal"))]
-		switch {
-		case code == "" && ep.Name == g.swallow:
-			w.WriteHeader(http.StatusNoContent)
-			return
-		case code == "":
-			next.ServeHTTP(w, r)
-			return
-		}
+func (g matrixGuard) Admit(r *http.Request, row string, a httpwire.Access, _ bool) httpwire.Admission {
+	g.served.Add(1)
+	p := r.Header.Get("Principal")
+	code := g.want[row][slices.Index(principalNames, p)]
+	if code != "" {
 		challenge := `Bearer realm="fixture"`
 		switch code {
 		case codeKeyInvalid:
 			challenge += `, error="invalid_token"`
 		case codeScopeRequired:
 			if !g.noScopeError {
-				challenge += `, error="insufficient_scope", scope="` + ep.Access.Scope + `"`
+				challenge += `, error="insufficient_scope", scope="` + a.Scope + `"`
 			}
 		}
-		if code == codeScopeRequired || code == codeAuthRequired || code == codeKeyInvalid {
-			if !g.noChallenge || code == codeScopeRequired {
-				w.Header().Set("WWW-Authenticate", challenge)
-			}
+		if code != codeScopeRequired && code != codeAuthRequired && code != codeKeyInvalid || g.noChallenge && code != codeScopeRequired {
+			challenge = ""
 		}
-		g.catalog.WriteError(w, r, &httpwire.Error{Code: code, Message: "refused"})
-	})
+		return httpwire.Refuse(httpwire.Anonymous(), &httpwire.Error{Code: code, Message: "refused"}, challenge)
+	}
+	switch {
+	case a.Class == httpwire.Public:
+		return httpwire.Admitted(r.Context(), httpwire.Anonymous(), "")
+	case strings.HasPrefix(p, "key "):
+		return httpwire.Admitted(r.Context(), httpwire.KeyPrincipal("p:"+p, p), "key")
+	case g.keyScheme:
+		return httpwire.Admitted(r.Context(), httpwire.SessionPrincipal("p:"+p, matrixHint, p), "key")
+	}
+	return httpwire.Admitted(r.Context(), httpwire.SessionPrincipal("p:"+p, matrixHint, p), "session")
 }
 
-func (matrixGuard) Codes(a httpwire.Access) []httpserver.ErrorCode {
+// matrixHint is every matrix session's account hint.
+const matrixHint = "T6xLiwe85DhxZKjS3SKxYA"
+
+func (matrixGuard) Codes(a httpwire.Access) []errcode.Code {
 	if a.Class == httpwire.Public {
 		return nil
 	}
-	return []httpserver.ErrorCode{codeAuthRequired, codeKeyInvalid, codeSessionRequired, codeKeyRequired, codeScopeRequired, codeRecentRequired, codePersonRequired, codeForbidden}
+	return []errcode.Code{codeAuthRequired, codeKeyInvalid, codeSessionRequired, codeKeyRequired, codeScopeRequired, codeRecentRequired, codePersonRequired, codeForbidden}
 }
 
-func (g matrixGuard) Shape(r *http.Request) httpwire.Shape {
-	p := r.Header.Get("Principal")
+func (g matrixGuard) Shape(pr httpwire.Principal) httpwire.Shape {
+	p, _ := pr.Ext().(string)
 	switch {
 	case g.anonymous:
 	case p == "session" || p == "recent" || p == "member" && g.fullRole:
@@ -240,43 +225,34 @@ func (matrixGuard) Shapes() []httpwire.Shape {
 }
 func (matrixGuard) Admits(httpwire.Shape, httpwire.Access) bool { return true }
 
-func (g matrixGuard) AccountHint(r *http.Request) (string, bool) {
-	if g.Shape(r).Principal == httpwire.ShapeSession {
-		return "T6xLiwe85DhxZKjS3SKxYA", true
-	}
-	return "", false
-}
-func (matrixGuard) Person(context.Context) error { return nil }
-
-func (g matrixGuard) Scheme(r *http.Request) string {
-	switch p := r.Header.Get("Principal"); {
-	case g.keyScheme:
-		return "key"
-	case strings.HasPrefix(p, "key "):
-		return "key"
-	case p == "session" || p == "recent" || p == "member":
-		return "session"
-	}
-	return ""
-}
-
-func newMatrixGuard(tb *httpwire.Table) matrixGuard {
-	want := map[string][]httpserver.ErrorCode{}
+func newMatrixGuard() matrixGuard {
+	want := map[string][]errcode.Code{}
 	for name, cells := range matrixWant {
 		want[name] = slices.Clone(cells)
 	}
-	return matrixGuard{want: want, served: &atomic.Int64{}, catalog: tb.Catalog}
+	return matrixGuard{want: want, served: &atomic.Int64{}}
 }
 
 func TestAccessMatrixPassesAGuardThatFollowsAccess(t *testing.T) {
 	tb := matrixTable(t)
-	g := newMatrixGuard(tb)
+	g := newMatrixGuard()
 	creds := matrixCredentials()
 	r := record(t, func(rt testing.TB) { httpwiretest.AccessMatrix(rt, tb, g, creds, matrixOptions(t)...) })
 	for _, s := range r.failures {
 		t.Errorf("AccessMatrix failed a guard that follows Access: %s", s)
 	}
-	if got, want := g.served.Load(), int64(len(tb.Endpoints)*len(creds)); got != want {
+	// AccessMatrix asks the guard once more for a session's hint on a write.
+	probes := 0
+	for _, ep := range tb.Endpoints {
+		if ep.Method != http.MethodGet && ep.Method != http.MethodHead {
+			for _, c := range creds {
+				if c.Kind == httpwiretest.Session || c.Kind == httpwiretest.SessionRecent {
+					probes++
+				}
+			}
+		}
+	}
+	if got, want := g.served.Load(), int64(len(tb.Endpoints)*len(creds)+probes); got != want {
 		t.Errorf("the guard served %d requests, want every row by every credential, %d", got, want)
 	}
 }
@@ -293,7 +269,7 @@ func cellOf(t *testing.T, name string) int {
 
 func TestAccessMatrixFailsKeyOnPersonOnly(t *testing.T) {
 	tb := matrixTable(t)
-	g := newMatrixGuard(tb)
+	g := newMatrixGuard()
 	g.want["security.read"][cellOf(t, "an admin key")] = ""
 	r := record(t, func(rt testing.TB) { httpwiretest.AccessMatrix(rt, tb, g, matrixCredentials(), matrixOptions(t)...) })
 	if !r.failed(`"security.read"`, "an admin key", string(codePersonRequired)) {
@@ -304,28 +280,13 @@ func TestAccessMatrixFailsKeyOnPersonOnly(t *testing.T) {
 	}
 }
 
-func TestAccessMatrixFailsUnservedRow(t *testing.T) {
-	tb := matrixTable(t)
-	g := newMatrixGuard(tb)
-	g.swallow = "items.get"
-	r := record(t, func(rt testing.TB) { httpwiretest.AccessMatrix(rt, tb, g, matrixCredentials(), matrixOptions(t)...) })
-	if !r.failed(`"items.get"`, "the session", "want the row to run") {
-		t.Errorf("AccessMatrix passed a row its guard answers without running it: %q", r.failures)
-	}
-	for _, s := range r.failures {
-		if !strings.Contains(s, `"items.get"`) {
-			t.Errorf("a failure outside the unserved row: %s", s)
-		}
-	}
-}
-
 // TestAccessMatrixFailsAGuardOffItsAccess breaks the guard one cell or one
 // header at a time; each must fail naming the row, the credential and the
 // answer Access gives.
 func TestAccessMatrixFailsAGuardOffItsAccess(t *testing.T) {
 	for name, tc := range map[string]struct {
-		cell string               // "row/credential"
-		code httpserver.ErrorCode // the guard's answer there
+		cell string       // "row/credential"
+		code errcode.Code // the guard's answer there
 		edit func(*matrixGuard)
 		want []string
 	}{
@@ -366,7 +327,7 @@ func TestAccessMatrixFailsAGuardOffItsAccess(t *testing.T) {
 		},
 		"a public row refusing": {cell: "open.read/a revoked key", code: codeKeyInvalid, want: []string{`"open.read"`, "a revoked key", "the row to run"}},
 		"no WWW-Authenticate on a 401": {
-			edit: func(g *matrixGuard) { g.noChallenge = true }, want: []string{`"me.read"`, "no credential", "WWW-Authenticate"},
+			edit: func(g *matrixGuard) { g.noChallenge = true }, want: []string{`"me.read"`, "no credential", "internal_not_run"},
 		},
 		"no insufficient_scope on a scope refusal": {
 			edit: func(g *matrixGuard) { g.noScopeError = true }, want: []string{`"items.drop"`, "a read key", "insufficient_scope"},
@@ -377,7 +338,7 @@ func TestAccessMatrixFailsAGuardOffItsAccess(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			tb := matrixTable(t)
-			g := newMatrixGuard(tb)
+			g := newMatrixGuard()
 			if tc.cell != "" {
 				row, cred, _ := strings.Cut(tc.cell, "/")
 				g.want[row][cellOf(t, cred)] = tc.code
@@ -397,7 +358,7 @@ func TestAccessMatrixFailsATableItCannotServe(t *testing.T) {
 	tb := matrixTable(t)
 	tb.Endpoints[1].Access.Class = 0
 	r := record(t, func(rt testing.TB) {
-		httpwiretest.AccessMatrix(rt, tb, newMatrixGuard(tb), matrixCredentials(), matrixOptions(t)...)
+		httpwiretest.AccessMatrix(rt, tb, newMatrixGuard(), matrixCredentials(), matrixOptions(t)...)
 	})
 	if !r.fatal || !r.failed("New") {
 		t.Errorf("AccessMatrix over a table New refuses: %q, fatal %v", r.failures, r.fatal)
@@ -408,7 +369,7 @@ func TestAccessMatrixFailsATableItCannotServe(t *testing.T) {
 // passes no cell: the binder refuses it as it would in production.
 func TestAccessMatrixFailsAWrongScheme(t *testing.T) {
 	tb := matrixTable(t)
-	g := newMatrixGuard(tb)
+	g := newMatrixGuard()
 	g.keyScheme = true
 	r := record(t, func(rt testing.TB) { httpwiretest.AccessMatrix(rt, tb, g, matrixCredentials(), matrixOptions(t)...) })
 	if !r.failed(`"me.read"`, "internal_not_run", "scheme") {
@@ -420,7 +381,7 @@ func TestAccessMatrixFailsAWrongScheme(t *testing.T) {
 // refuses after the guard, here for another account, fails.
 func TestAccessMatrixFailsARowRefusedAfterTheGuard(t *testing.T) {
 	tb := matrixTable(t)
-	g := newMatrixGuard(tb)
+	g := newMatrixGuard()
 	creds := matrixCredentials()
 	session := creds[cellOf(t, "the session")]
 	apply := session.Apply
@@ -474,7 +435,7 @@ func TestAccessMatrixPassesRowsTheBinderRefusesAfterAdmission(t *testing.T) {
 	}
 	opts := append(matrixOptions(t), httpwire.WithSchema(raw))
 	r := record(t, func(rt testing.TB) {
-		httpwiretest.AccessMatrix(rt, tb, newMatrixGuard(tb), matrixCredentials(), opts...)
+		httpwiretest.AccessMatrix(rt, tb, newMatrixGuard(), matrixCredentials(), opts...)
 	})
 	for _, s := range r.failures {
 		t.Errorf("AccessMatrix failed a guard that follows Access: %s", s)

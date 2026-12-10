@@ -5,8 +5,8 @@ import (
 	"slices"
 )
 
-// The field codes the binder and the schema check answer in a FieldError,
-// the TS half's SCHEMA_FIELD_CODES in the same order. An app's own codes,
+// The field codes the binder answers in a FieldError, the TS half's
+// SCHEMA_FIELD_CODES in the same order. An app's own codes,
 // from a Refusal method, sit beside them.
 const (
 	FieldCodeMalformed = "malformed"
