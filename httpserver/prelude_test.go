@@ -352,14 +352,7 @@ func TestDecodeJSONInto_trailingDataIsErrTrailingData(t *testing.T) {
 
 // The oversize case surfaces as a *http.MaxBytesError so a caller can map it to
 // 413 (as marotte does) while a malformed body maps to 400.
-//
-// Green on go1.27rc2 as well as 1.26. If it ever fails under a
-// GOEXPERIMENT=jsonv2 build on a Go 1.26 toolchain, that is golang/go#77789
-// (fixed in 1.27, not backported), not a real regression — see LimitBody's doc.
 func TestDecodeJSONInto_oversizeIsMaxBytesError(t *testing.T) {
-	// A VALID JSON body that exceeds the cap: the decoder reads past maxBytes
-	// while parsing, so the MaxBytesReader trips. (A non-JSON body would fail
-	// with a syntax error at byte 0, before the cap ever matters.)
 	body := `{"name":"` + strings.Repeat("x", 64) + `"}`
 	rr := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
@@ -589,10 +582,11 @@ func TestDecodeJSONInto_replacesOnSuccessLeavesUntouchedOnRefusal(t *testing.T) 
 	}
 }
 
-func TestDecodeJSONInto_emptyBodyErrors(t *testing.T) {
-	for _, body := range []string{"", " \n\t"} {
-		if _, err := decodeOverWire[payload](t, body, httpserver.MaxJSONBody); err == nil {
-			t.Errorf("body %q: err = nil, want an error", body)
+// An absent body stays distinguishable from a malformed one.
+func TestDecodeJSONInto_absentBodyIsEOF(t *testing.T) {
+	for _, body := range []string{"", " \n\t\r"} {
+		if _, err := decodeOverWire[payload](t, body, httpserver.MaxJSONBody); !errors.Is(err, io.EOF) {
+			t.Errorf("body %q: err = %v, want io.EOF", body, err)
 		}
 	}
 }
