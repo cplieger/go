@@ -1,17 +1,20 @@
 package httpserver
 
 import (
-	"encoding/json"
+	"bytes"
 	"errors"
 	"io"
 	"net/http"
 	"slices"
 	"strings"
+
+	"github.com/cplieger/go/jsonx"
 )
 
-// ErrTrailingData is returned by DecodeJSONInto when the body holds more than a
-// single JSON value (data follows the first decoded value). Callers that map
-// decode errors to a status treat it like any other malformed-body error (400).
+// ErrTrailingData is returned by DecodeJSONInto when anything but JSON
+// whitespace follows the first value, a second value and garbage alike.
+// Callers that map decode errors to a status treat it like any other
+// malformed-body error (400).
 var ErrTrailingData = errors.New("httpserver: unexpected data after JSON value")
 
 // MaxJSONBody is the default maximum JSON request-body size (1 MiB) applied by
@@ -35,19 +38,6 @@ const MaxJSONBody int64 = 1 << 20
 // Every read path in the package keeps that contract: DecodeJSONInto returns
 // the *http.MaxBytesError untouched, and DecodeBody maps it — like any other
 // decode failure — to a 400.
-//
-// That contract SURVIVES Go 1.27's re-implementation of encoding/json on top of
-// encoding/json/v2, measured on the released go1.27.0 rather than on rc2:
-// Decode over an http.MaxBytesReader still yields *http.MaxBytesError and
-// errors.AsType still matches it. Recorded because the intermediate state looks
-// alarming and invites a fix that is not needed — building with
-// GOEXPERIMENT=jsonv2 on a Go 1.26 toolchain DOES break it (the read error
-// arrives wrapped in a *json.SyntaxError whose Unwrap chain ends there), which
-// is golang/go#77789, fixed by CL 748860 on 2026-03-06, well before the 1.27
-// freeze and therefore present in 1.27 but absent from the 1.26 patch line. So
-// a jsonv2-experiment build on Go 1.26 is NOT a valid preview of 1.27 for this
-// path; test against the real toolchain before concluding this contract needs
-// decoupling from the decoder.
 //
 // # The connection-close signal, and when it is absent
 //
@@ -200,33 +190,37 @@ func RequireMethod(w http.ResponseWriter, r *http.Request, method string) bool {
 }
 
 // DecodeJSONInto caps the body at maxBytes (LimitBody) and decodes exactly one
-// JSON value into v, writing nothing to w. Its error is a *http.MaxBytesError
-// past the cap (the caller picks 413 or 400), ErrTrailingData when a second
-// value follows, or the decoder's own error for a malformed or empty body.
-// DecodeBody is this at MaxJSONBody plus a 400 bad_request.
+// JSON value into v with [jsonx.Unmarshal], writing nothing to w. Its error is
+// the *http.MaxBytesError past the cap, io.EOF for an empty or blank body,
+// ErrTrailingData for anything after the value, or jsonx.Unmarshal's own, among
+// them [jsonx.ErrInvalidUTF8] (invalid UTF-8, a lone surrogate, a noncharacter),
+// [jsonx.ErrDuplicateKey], [jsonx.ErrLimit] and [jsonx.ErrMalformed]. A success
+// replaces *v rather than merging into it, and a number decoded into an
+// interface is a json.Number; an error leaves *v untouched.
 func DecodeJSONInto(w http.ResponseWriter, r *http.Request, v any, maxBytes int64) error {
 	LimitBody(w, r, maxBytes)
-	dec := json.NewDecoder(r.Body)
-	if err := dec.Decode(v); err != nil {
+	data, err := io.ReadAll(r.Body)
+	if err != nil {
 		return err
 	}
-	var extra json.RawMessage
-	switch err := dec.Decode(&extra); {
-	case errors.Is(err, io.EOF):
-		return nil // exactly one value: the body held no trailing data
-	case err != nil:
-		return err // a malformed second value
-	default:
-		return ErrTrailingData // any well-formed second JSON value followed the first
+	if len(bytes.Trim(data, " \t\r\n")) == 0 {
+		return io.EOF
 	}
+	// len(data) as jsonx's byte bound leaves the transport cap the only one.
+	lim := jsonx.Limits{MaxBytes: len(data), RefuseNoncharacters: true}
+	if err := jsonx.Unmarshal(data, v, lim); err != nil {
+		if errors.Is(err, jsonx.ErrTrailingData) {
+			return ErrTrailingData
+		}
+		return err
+	}
+	return nil
 }
 
-// DecodeBody limits the body to MaxJSONBody and decodes exactly one JSON value
-// into v. The decoded value must be the entire body: trailing data or a second
-// JSON value is rejected. On any decode failure it writes a 400 error response
-// (code "bad_request") carrying errMsg and returns false; on success it returns
-// true. It is DecodeJSONInto at the default cap with a coded-400 response — see
-// DecodeJSONInto for the mechanism and the app-taxonomy escape hatch.
+// DecodeBody is DecodeJSONInto at MaxJSONBody with a coded 400: on any
+// failure, an oversized body and an empty one included, it writes a 400 error
+// response (code "bad_request") carrying errMsg and returns false; on success
+// it returns true.
 func DecodeBody(w http.ResponseWriter, r *http.Request, v any, errMsg string) bool {
 	if err := DecodeJSONInto(w, r, v, MaxJSONBody); err != nil {
 		WriteError(w, r, http.StatusBadRequest, "bad_request", errMsg)
