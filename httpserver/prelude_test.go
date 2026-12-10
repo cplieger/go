@@ -3,6 +3,7 @@ package httpserver_test
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"maps"
@@ -614,6 +615,96 @@ func TestDecodeJSONInto_absentBodyIsEOF(t *testing.T) {
 		if _, err := decodeOverWire[payload](t, body, httpserver.MaxJSONBody); !errors.Is(err, io.EOF) {
 			t.Errorf("body %q: err = %v, want io.EOF", body, err)
 		}
+	}
+}
+
+// nested is a destination with a struct member, so a nested member can be
+// unknown.
+type nested struct {
+	Inner payload `json:"inner"`
+}
+
+func TestDecodeJSONInto_refusesAnUnknownMember(t *testing.T) {
+	cases := []struct {
+		decode func(t *testing.T, body string) wireOutcome
+		name   string
+		body   string
+	}{
+		{decodeBoth[payload], "at the top level", `{"name":"a","intall":true}`},
+		{decodeBoth[nested], "in a nested object", `{"inner":{"name":"a","nickname":"b"}}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := tc.decode(t, tc.body)
+			if !errors.Is(got.err, httpserver.ErrUnknownField) {
+				t.Errorf("DecodeJSONInto err = %v, want errors.Is httpserver.ErrUnknownField", got.err)
+			}
+			if got.status != http.StatusBadRequest || got.envelope.Code != "bad_request" || got.envelope.Message != "bad body" {
+				t.Errorf("DecodeBody answered %d %+v, want 400 bad_request %q", got.status, got.envelope, "bad body")
+			}
+		})
+	}
+}
+
+// A struct field is matched case-insensitively, as encoding/json matches it.
+func TestDecodeJSONInto_matchesAMemberInAnotherCase(t *testing.T) {
+	got, err := decodeOverWire[payload](t, `{"NAME":"a"}`, httpserver.MaxJSONBody)
+	if err != nil || got.Name != "a" {
+		t.Errorf("DecodeJSONInto = %+v, %v; want {Name:a} and nil", got, err)
+	}
+}
+
+func TestDecodeJSONInto_mapAndAnyAcceptEveryMember(t *testing.T) {
+	const body = `{"anything":{"deeper":1}}`
+	if _, err := decodeOverWire[map[string]any](t, body, httpserver.MaxJSONBody); err != nil {
+		t.Errorf("into a map: err = %v, want nil", err)
+	}
+	if _, err := decodeOverWire[any](t, body, httpserver.MaxJSONBody); err != nil {
+		t.Errorf("into an any: err = %v, want nil", err)
+	}
+}
+
+func TestDecodeJSONInto_unknownMemberErrorCarriesNoRequestBytes(t *testing.T) {
+	const marker = "MARKERabcdefghij"
+	_, err := decodeOverWire[payload](t, `{"name":"a","`+marker+`":"`+marker+`"}`, httpserver.MaxJSONBody)
+	if !errors.Is(err, httpserver.ErrUnknownField) {
+		t.Fatalf("DecodeJSONInto err = %v, want errors.Is httpserver.ErrUnknownField", err)
+	}
+	for _, format := range []string{"%s", "%v", "%+v", "%#v"} {
+		if text := fmt.Sprintf(format, err); strings.Contains(text, "MARKER") {
+			t.Errorf("Sprintf(%q, err) = %q, carries the member name", format, text)
+		}
+	}
+}
+
+// A top-level null into a struct is no body, so a handler never runs on a
+// zero value it did not ask for.
+func TestDecodeJSONInto_topLevelNullIntoAStructIsEOF(t *testing.T) {
+	if _, err := decodeOverWire[payload](t, " null\n", httpserver.MaxJSONBody); !errors.Is(err, io.EOF) {
+		t.Errorf("into a struct: err = %v, want io.EOF", err)
+	}
+	if _, err := decodeOverWire[*payload](t, "null", httpserver.MaxJSONBody); !errors.Is(err, io.EOF) {
+		t.Errorf("into a pointer to a struct: err = %v, want io.EOF", err)
+	}
+	nullStatus, nullEnvelope := decodeBodyOverWire[payload](t, "null")
+	emptyStatus, emptyEnvelope := decodeBodyOverWire[payload](t, "")
+	if nullStatus != emptyStatus || nullEnvelope.Code != emptyEnvelope.Code || nullEnvelope.Message != emptyEnvelope.Message {
+		t.Errorf("DecodeBody answered null with %d %+v, want the empty body's %d %+v", nullStatus, nullEnvelope, emptyStatus, emptyEnvelope)
+	}
+}
+
+func TestDecodeJSONInto_nullIntoAMapOrAnyOrNestedDecodes(t *testing.T) {
+	if _, err := decodeOverWire[map[string]any](t, "null", httpserver.MaxJSONBody); err != nil {
+		t.Errorf("top-level null into a map: err = %v, want nil", err)
+	}
+	if _, err := decodeOverWire[any](t, "null", httpserver.MaxJSONBody); err != nil {
+		t.Errorf("top-level null into an any: err = %v, want nil", err)
+	}
+	if got, err := decodeOverWire[nested](t, `{"inner":null}`, httpserver.MaxJSONBody); err != nil || got != (nested{}) {
+		t.Errorf("nested null: got %+v, %v; want the zero value and nil", got, err)
+	}
+	if status, _ := decodeBodyOverWire[nested](t, `{"inner":{"name":null}}`); status != http.StatusNoContent {
+		t.Errorf("DecodeBody answered a nested null with %d, want the handler's 204", status)
 	}
 }
 
