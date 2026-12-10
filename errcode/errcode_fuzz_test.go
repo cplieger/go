@@ -54,7 +54,7 @@ func FuzzField_Valid_matchesPathGrammar(f *testing.F) {
 		"", "[0]", "m[]", "m[a/b]", "m[a\nb]", "m[a\u0085b]", "m[a\xffb]", "a..b", "a.", "a[0]b",
 		"m[" + strings.Repeat("k", 129) + "]", "Name", "2fa",
 		"item2.a1_b2", "m[" + strings.Repeat("\u00e9", 64) + "]", "m[" + strings.Repeat("\u00e9", 65) + "]",
-		"m[a b]", "m[a\x1fb]", "m[a\x7fb]", "m[a\u009fb]", "m[a\u00a0b]", "m[a[b]",
+		"m[a b]", "m[a\x1fb]", "m[a\x7fb]", "m[a\u009fb]", "m[a\u00a0b]", "m[a[b]", "zz0.a9", "m[a~b]", "m[\ufffd]",
 	} {
 		f.Add(seed)
 	}
