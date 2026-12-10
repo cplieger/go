@@ -13,7 +13,7 @@ Both checks also enforce the allowed ports. The DNS lookup has a 5-second timeou
 
 Every connection, TLS and HTTP/2 included, goes through this dial path. The transport's `Proxy` field stays nil, so it ignores `HTTP_PROXY` and `HTTPS_PROXY`. It connects to the destination itself, or through the proxy you name with `WithProxy`, as [Through a proxy](#through-a-proxy) describes.
 
-Each dial first reads the transport's `Protocols`. While they enable unencrypted HTTP/2 (`SetUnencryptedHTTP2`) and not HTTP/1, every dial, direct or through a proxy, is refused with `KindProtocolsRefused` before the port check and before a `WithProxy` function is asked. Under that set, Go 1.27.5's HTTP/2 pool keys connections by host and port alone, whatever the scheme, so an `https://` request would reuse a prior-knowledge `h2c` connection dialed for `http://`, without a TLS dial, and travel unencrypted. Turn HTTP/1 on or unencrypted HTTP/2 off.
+Each dial first reads the transport's `Protocols`. While they enable unencrypted HTTP/2 (`SetUnencryptedHTTP2`) and not HTTP/1, every dial, direct or through a proxy, is refused with `KindProtocolsRefused` before the port check and before a `WithProxy` function is asked. Under that set, Go 1.27.5's HTTP/2 pool keys connections by host and port alone, whatever the scheme. An `https://` request would reuse a prior-knowledge `h2c` connection dialed for `http://` and travel unencrypted, without a TLS dial. Turn HTTP/1 on or unencrypted HTTP/2 off.
 
 ## Options
 

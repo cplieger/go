@@ -288,6 +288,40 @@ func TestWithProxy_refusesUnencryptedHTTP2WithoutHTTP1(t *testing.T) {
 			}
 		})
 	}
+	t.Run("Protocols changed between dials", func(t *testing.T) {
+		t.Parallel()
+		tr := SafeTransport(WithResolver(nameResolver{"example.com": {publicV4}}), WithProxy(func(*http.Request) (*url.URL, error) {
+			return &url.URL{Scheme: "ftp", Host: "127.0.0.1:1"}, nil
+		}))
+		steps := []struct {
+			set     func(*http.Protocols)
+			refused bool
+		}{
+			{},
+			{set: func(p *http.Protocols) { p.SetUnencryptedHTTP2(true) }, refused: true},
+			{set: func(p *http.Protocols) { p.SetHTTP1(true) }},
+		}
+		for i, step := range steps {
+			if step.set != nil {
+				if tr.Protocols == nil {
+					tr.Protocols = new(http.Protocols)
+				}
+				step.set(tr.Protocols)
+			}
+			conn, err := tr.DialContext(t.Context(), "tcp", "example.com:443")
+			if err == nil {
+				_ = conn.Close()
+			}
+			e, isErr := errors.AsType[*Error](err)
+			pe, isProxyErr := errors.AsType[*ProxyError](err)
+			switch {
+			case step.refused && (!isErr || e.Kind != KindProtocolsRefused):
+				t.Errorf("dial %d error = %v, want an *Error of kind %s", i, err, KindProtocolsRefused)
+			case !step.refused && (!isProxyErr || pe.Reason != ProxySchemeRefused):
+				t.Errorf("dial %d error = %v, want a *ProxyError with reason %s", i, err, ProxySchemeRefused)
+			}
+		}
+	})
 }
 
 // The origin's certificate is verified through the tunnel against the

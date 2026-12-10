@@ -462,4 +462,31 @@ func TestSafeTransport_refusesUnencryptedHTTP2WithoutHTTP1(t *testing.T) {
 			}
 		})
 	}
+	t.Run("Protocols changed between dials", func(t *testing.T) {
+		t.Parallel()
+		tr := SafeTransport(WithResolver(&mockResolver{ips: []netip.Addr{publicV4}}))
+		steps := []struct {
+			set  func(*http.Protocols)
+			want ErrorKind
+		}{
+			{want: KindBadPort},
+			{set: func(p *http.Protocols) { p.SetUnencryptedHTTP2(true) }, want: KindProtocolsRefused},
+			{set: func(p *http.Protocols) { p.SetHTTP1(true) }, want: KindBadPort},
+		}
+		for i, step := range steps {
+			if step.set != nil {
+				if tr.Protocols == nil {
+					tr.Protocols = new(http.Protocols)
+				}
+				step.set(tr.Protocols)
+			}
+			conn, err := tr.DialContext(t.Context(), "tcp", "example.com:80")
+			if err == nil {
+				_ = conn.Close()
+			}
+			if e, ok := errors.AsType[*Error](err); !ok || e.Kind != step.want {
+				t.Errorf("dial %d error = %v, want an *Error of kind %s", i, err, step.want)
+			}
+		}
+	})
 }
