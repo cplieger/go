@@ -59,7 +59,7 @@ func parsedBefore(r *http.Request) *http.Request {
 // share a host, and RFC 6265 cookies do not isolate by port, so another
 // app's session cookie arrives on every request.
 func TestAHandlerSeesNoCredential(t *testing.T) {
-	session := []string{"Cookie", "sid=s1; theme=dark", "X-Api-Key", "k2", "Proxy-Authorization", "Basic cDpw", "Scheme", "session"}
+	session := []string{"Cookie", "sid=s1; theme=dark", "X-Api-Key", "k2", "Proxy-Authorization", "Basic cDpw", "Scheme", "session", "Sec-Fetch-Site", "same-origin"}
 	bearer := []string{"Authorization", "Bearer k1", "Cookie", "other_sid=o1", "X-Api-Key", "k2", "Scheme", "key"}
 	for name, tc := range map[string]struct {
 		access httpwire.Access

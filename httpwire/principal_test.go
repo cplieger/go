@@ -359,6 +359,7 @@ func TestAdmitIsCalledOncePerRequestReachingIt(t *testing.T) {
 		"a cross-origin write": {func() *http.Request {
 			r := httptest.NewRequest(http.MethodPatch, "/api/settings", strings.NewReader(`{}`))
 			r.Header.Set("Content-Type", "application/json")
+			r.Header.Set("Cookie", "sid=s1")
 			r.Header.Set("Sec-Fetch-Site", "cross-site")
 			return r
 		}, 0},
