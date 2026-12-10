@@ -107,7 +107,8 @@ type endpoint struct {
 	// first the primary, which the client's decode tries first. No Successes,
 	// or a zero first Status, is the kind's default: 200, 204 for
 	// endpointJSON with no Response, 302 for endpointRedirect. Only
-	// endpointJSON sets Response or Array, a 204 exactly when it has none.
+	// endpointJSON sets Response or Array; a 204 never has one, and a 202
+	// may go without one for work not done when it answers.
 	// An endpointRaw or endpointEventStream endpoint's later ones are a
 	// bodiless 204, an endpointEventStream's first is 200, and an
 	// endpointRedirect's are redirects.
@@ -481,7 +482,9 @@ func validateSuccess(e *endpoint, s *success, primary bool) error {
 }
 
 // validateSuccessBody checks a non-redirect success's body against its
-// status: a 204 exactly when it has no body. A raw endpoint's transport
+// status: a 204 never has a body, and a JSON success goes without one only
+// at 204, or at 202 for work not done when it answers (RFC 9110 section
+// 15.3.3); the client reads either as a none answer. A raw endpoint's transport
 // reads every 2xx as a Blob, so only its first success answers a body, and
 // an event stream's later successes are bodiless like a raw one's.
 func validateSuccessBody(e *endpoint, s *success, primary bool) error {
@@ -489,8 +492,8 @@ func validateSuccessBody(e *endpoint, s *success, primary bool) error {
 	switch {
 	case hasBody && s.Status == http.StatusNoContent:
 		return fmt.Errorf("wiregen: endpoint %s success 204 sets a Response, but a 204 has no body; drop Response or use another 2xx", e.Name)
-	case e.Kind == endpointJSON && !hasBody && s.Status != http.StatusNoContent:
-		return fmt.Errorf("wiregen: endpoint %s success %d has no Response, but only a 204 has no body; set Response or use 204", e.Name, s.Status)
+	case e.Kind == endpointJSON && !hasBody && s.Status != http.StatusNoContent && s.Status != http.StatusAccepted:
+		return fmt.Errorf("wiregen: endpoint %s success %d has no Response, but only a 204 or a 202 has no body; set Response or use 204 or 202", e.Name, s.Status)
 	case e.Kind == endpointRaw && primary && s.Status == http.StatusNoContent:
 		return fmt.Errorf("wiregen: endpoint %s is kind raw and answers 204 first, but its first success answers a %s body; use another 2xx", e.Name, strings.Join(e.ContentTypes, " or "))
 	case e.Kind != endpointJSON && !primary && s.Status != http.StatusNoContent:
