@@ -1,16 +1,19 @@
 # Migrating
 
-## Upgrading to the next dev tag
+## Upgrading to v1.0.0-dev.34
 
-This dev tag checks a cookie-carrying write's origin exactly.
+v1.0.0-dev.32 and v1.0.0-dev.33 require an httpserver that cannot build them; take v1.0.0-dev.34 or later. This dev tag checks a cookie-carrying write's origin exactly.
 
 ### Source
 
 1. Pass `WithOrigins` to `New` with a function that returns the origins your app is reached at, each `scheme://host[:port]`, such as `https://app.example.com`, if any client writes with a cookie scheme's cookie and sends `Origin` without `Sec-Fetch-Site`. It runs from concurrent requests, so read the live setting under a lock or from an atomic value. Without it, only `Sec-Fetch-Site: same-origin` admits such a write. Move to the httpserver/v3 release whose `CrossOrigin` takes a `CrossOriginConfig` with this tag.
+2. Read `RangeUnit`'s units from `RangeUnit.Values()`, a wire enum's usual list (v1.0.0-dev.31).
+3. `Derive` accepts a union member held as `*json.RawMessage` that takes its case's type, as it accepted `json.RawMessage` (v1.0.0-dev.33).
 
 ### Wire
 
 1. A write that carries a `SchemeAPIKeyCookie` scheme's cookie, matched by name case-insensitively on every `Cookie` line, now needs `Sec-Fetch-Site: same-origin` or an `Origin` equal by scheme, host and port to a `WithOrigins` entry, and answers `cross_origin_refused` otherwise, a write with neither header included. A write with none of those cookies passes whatever its fetch headers say, and a table with no cookie scheme runs no cross-origin check, so a key or bearer client writes with no fetch header.
+2. A JSON body's `,string` unsigned member reads as its number again, and a value past its kind or below zero answers field code `range` (v1.0.0-dev.30).
 
 ### Stored state
 
