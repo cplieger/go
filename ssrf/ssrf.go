@@ -1210,12 +1210,15 @@ func dialValidatedIPs(ctx context.Context, dialer *net.Dialer, logger *slog.Logg
 	// succeed. The cap bounds dial *attempts* among the already-validated set;
 	// it must never gate which IPs get validated.
 	dialList := capDialList(logger, safe)
+	deadline := dialDeadline(ctx, dialer)
 	var lastErr error
-	for _, ip := range dialList {
+	for i, ip := range dialList {
 		if ctx.Err() != nil {
 			return nil, dialAborted(ctx, logger)
 		}
-		conn, dialErr := dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+		addrCtx, cancel := addrContext(ctx, deadline, len(dialList)-i)
+		conn, dialErr := dialer.DialContext(addrCtx, network, net.JoinHostPort(ip.String(), port))
+		cancel()
 		if dialErr == nil {
 			return conn, nil
 		}
@@ -1232,6 +1235,46 @@ func capDialList(logger *slog.Logger, ips []netip.Addr) []netip.Addr {
 		return ips[:maxDialIPs]
 	}
 	return ips
+}
+
+// minAddrBudget is the least time one of several addresses gets, net.Dialer's
+// own floor (net/dial.go partialDeadline).
+const minAddrBudget = 2 * time.Second
+
+// dialDeadline is when a dial with d under ctx ends, as net.Dialer computes
+// it: the earliest of d.Timeout from now, ctx's deadline and d.Deadline.
+func dialDeadline(ctx context.Context, d *net.Dialer) time.Time {
+	var deadline time.Time
+	if d.Timeout != 0 {
+		deadline = time.Now().Add(d.Timeout)
+	}
+	for _, t := range []time.Time{d.Deadline, contextDeadline(ctx)} {
+		if !t.IsZero() && (deadline.IsZero() || t.Before(deadline)) {
+			deadline = t
+		}
+	}
+	return deadline
+}
+
+func contextDeadline(ctx context.Context) time.Time {
+	d, _ := ctx.Deadline()
+	return d
+}
+
+// addrContext bounds the attempt at the first of left remaining addresses as
+// net.Dialer does: the time to deadline divided by left, at least
+// minAddrBudget, so a blackholed first address leaves time for the next. A
+// zero deadline leaves ctx as it is.
+func addrContext(ctx context.Context, deadline time.Time, left int) (context.Context, context.CancelFunc) {
+	if deadline.IsZero() {
+		return ctx, func() {}
+	}
+	remaining := time.Until(deadline)
+	budget := remaining / time.Duration(left)
+	if budget < minAddrBudget {
+		budget = min(minAddrBudget, remaining)
+	}
+	return context.WithTimeout(ctx, budget)
 }
 
 // dialAborted is the error for a dial whose context ended before a

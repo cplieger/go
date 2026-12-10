@@ -51,15 +51,16 @@ func (r connectRequest) String() string {
 var basicCredential = base64.StdEncoding.EncodeToString([]byte(proxyUser + ":" + proxyPassword))
 
 // connectProxy is an HTTP CONNECT proxy on loopback. It records every request
-// and answers with status when set or 403 to the refuse authority, else hands
-// the hijacked connection to answer when set, else answers established (an
-// HTTP/1.1 200 by default) and splices the tunnel to origin, whatever address
-// the request named.
+// and answers with status when set or 403 to the refuse authority, never
+// answers the hang authority, else hands the hijacked connection to answer
+// when set, else answers established (an HTTP/1.1 200 by default) and splices
+// the tunnel to origin, whatever address the request named.
 type connectProxy struct {
 	srv         *httptest.Server
 	answer      func(net.Conn)
 	origin      string
 	refuse      string
+	hang        string
 	established string
 	seen        []connectRequest
 	mu          sync.Mutex
@@ -109,6 +110,10 @@ func (p *connectProxy) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer conn.Close()
+	if r.RequestURI == p.hang {
+		_, _ = io.Copy(io.Discard, conn)
+		return
+	}
 	if p.answer != nil {
 		p.answer(conn)
 		return

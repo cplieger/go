@@ -479,7 +479,8 @@ func routeRequest(ctx context.Context, scheme, authority string) *http.Request {
 	return req.WithContext(ctx)
 }
 
-// tunnel resolves the proxy once and opens a tunnel to each target in turn.
+// tunnel resolves the proxy once and opens a tunnel to each target in turn,
+// sharing ctx's deadline between them as a direct dial shares its addresses'.
 // Only a refusal, close or timeout after the proxy has the whole tunnel
 // request moves on to the next target; any other failure is the proxy's own
 // and would repeat.
@@ -491,12 +492,15 @@ func (p *proxyDialer) tunnel(ctx context.Context, pt *proxyTarget, targets []tun
 		}
 		return nil, p.fail(ctx, ProxyLookupFailed, pt.addr, err)
 	}
+	deadline := contextDeadline(ctx)
 	var lastErr error
-	for _, target := range targets {
+	for i, target := range targets {
 		if ctx.Err() != nil {
 			return nil, dialAborted(ctx, p.logger)
 		}
-		conn, reason, sent, cause := p.open(ctx, pt, proxyIPs, target, port)
+		attemptCtx, cancel := addrContext(ctx, deadline, len(targets)-i)
+		conn, reason, sent, cause := p.open(attemptCtx, pt, proxyIPs, target, port)
+		cancel()
 		if reason == 0 {
 			return conn, nil
 		}
@@ -545,9 +549,13 @@ func (p *proxyDialer) open(ctx context.Context, pt *proxyTarget, proxyIPs []neti
 func (p *proxyDialer) dialProxy(ctx context.Context, pt *proxyTarget, ips []netip.Addr) (net.Conn, ProxyReason, error) {
 	d := p.dialer
 	d.Control, d.ControlContext = nil, nil
+	dialList := capDialList(p.logger, ips)
+	deadline := dialDeadline(ctx, &d)
 	var lastErr error
-	for _, ip := range capDialList(p.logger, ips) {
-		conn, dialErr := d.DialContext(ctx, networkTCP, netip.AddrPortFrom(ip, pt.port).String())
+	for i, ip := range dialList {
+		addrCtx, cancel := addrContext(ctx, deadline, len(dialList)-i)
+		conn, dialErr := d.DialContext(addrCtx, networkTCP, netip.AddrPortFrom(ip, pt.port).String())
+		cancel()
 		if dialErr == nil {
 			return conn, 0, nil
 		}
