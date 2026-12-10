@@ -35,6 +35,9 @@ type API struct {
 	// binder writes.
 	scripts map[string]http.Handler
 	version string
+	// cookies are the table's cookie schemes' cookie names, which
+	// CrossOrigin checks a write for.
+	cookies []string
 	o       options
 }
 
@@ -71,7 +74,7 @@ func New(t *Table, bs []Binding, opts ...Option) (*API, error) {
 	}
 	a := &API{
 		table: d, logger: o.logger, sealer: s, version: WireVersion(o.schema), o: o, mux: http.NewServeMux(),
-		idem: newKeyedRuns(o.idem, lim, mark),
+		idem: newKeyedRuns(o.idem, lim, mark), cookies: credentialCookies(d.Schemes),
 	}
 	for i := range d.Endpoints {
 		ep := &d.Endpoints[i]
@@ -170,11 +173,23 @@ func (a *API) allowed(r *http.Request) string {
 	return strings.Join(allow, ", ")
 }
 
+// credentialCookies answers the Param of every SchemeAPIKeyCookie scheme,
+// in table order.
+func credentialCookies(schemes []Scheme) []string {
+	var names []string
+	for _, s := range schemes {
+		if s.Kind == SchemeAPIKeyCookie {
+			names = append(names, s.Param)
+		}
+	}
+	return names
+}
+
 // rowHandler is ep's handler under the binder's order: the cross-origin
-// check on a write, admission, the expected account, the key rate, the
-// hold on a Held row, then the wire version on a write, decoding and the
-// handler. So a refused principal is never decoded and a key over its
-// rate costs no decode.
+// check on a write when the table has a cookie scheme, admission, the
+// expected account, the key rate, the hold on a Held row, then the wire
+// version on a write, decoding and the handler. So a refused principal is
+// never decoded and a key over its rate costs no decode.
 func (a *API) rowHandler(ep *Endpoint, b *Binding) http.Handler {
 	h := a.decoded(ep, b)
 	if isWrite(ep.Method) {
@@ -187,8 +202,10 @@ func (a *API) rowHandler(ep *Endpoint, b *Binding) http.Handler {
 		h = a.keyRate(h)
 	}
 	h = a.admit(ep, a.expected(ep, h))
-	if isWrite(ep.Method) {
-		h = httpserver.CrossOrigin(h, httpserver.ErrorResponder(a.table.Catalog.Responder()))
+	if isWrite(ep.Method) && len(a.cookies) > 0 {
+		h = httpserver.CrossOrigin(h, httpserver.ErrorResponder(a.table.Catalog.Responder()), httpserver.CrossOriginConfig{
+			Origins: a.o.origins, CredentialCookies: a.cookies,
+		})
 	}
 	if ep.Kind == Raw {
 		h = a.http11(h)
