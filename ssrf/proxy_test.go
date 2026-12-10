@@ -844,6 +844,14 @@ func TestCheckProxyURL_matchesTheDial(t *testing.T) {
 	}
 }
 
+func TestCheckProxyURL_nil(t *testing.T) {
+	t.Parallel()
+	pe, ok := CheckProxyURL(nil).(*ProxyError)
+	if !ok || pe.Reason != ProxyInvalidURL || pe.Error() != "ssrf proxy: invalid_url" {
+		t.Errorf("CheckProxyURL(nil) = %v, want ssrf proxy: invalid_url", pe)
+	}
+}
+
 // tallyResolver is a nameResolver counting its lookups.
 type tallyResolver struct {
 	names nameResolver
@@ -1084,14 +1092,14 @@ func TestProxyError_renders(t *testing.T) {
 		t.Errorf("ProxyReason(0).String() = %q", got)
 	}
 	seen := map[string]bool{}
-	for r := ProxyFuncFailed; r <= ProxyFixedHostInvalid; r++ {
+	for r := ProxyFuncFailed; r <= ProxyUnavailable; r++ {
 		s := r.String()
 		if s == "" || strings.HasPrefix(s, "ProxyReason(") || seen[s] {
 			t.Errorf("ProxyReason(%d).String() = %q, want a distinct label", int(r), s)
 		}
 		seen[s] = true
 	}
-	if got := (ProxyFixedHostInvalid + 1).String(); !strings.HasPrefix(got, "ProxyReason(") {
+	if got := (ProxyUnavailable + 1).String(); !strings.HasPrefix(got, "ProxyReason(") {
 		t.Errorf("past the last reason String() = %q, want ProxyReason(n)", got)
 	}
 }

@@ -113,7 +113,8 @@ const (
 	// ProxyAuthRequired means the proxy asked for credentials or refused the
 	// ones sent.
 	ProxyAuthRequired
-	// ProxyRefused means the proxy refused the tunnel.
+	// ProxyRefused means the proxy refused the tunnel: a CONNECT answer
+	// other than 2xx, 407 or 5xx, or any other SOCKS5 failure reply.
 	ProxyRefused
 	// ProxyClosed means the proxy closed the connection before the tunnel
 	// opened.
@@ -124,6 +125,10 @@ const (
 	// ProxyFixedHostInvalid means a WithFixedHosts entry is not a host name
 	// the address check accepts.
 	ProxyFixedHostInvalid
+	// ProxyUnavailable means the proxy could not reach the target: a CONNECT
+	// answer with a 5xx status, or a SOCKS5 general failure, network or host
+	// unreachable, connection refused or TTL expired reply.
+	ProxyUnavailable
 )
 
 var proxyReasonNames = [...]string{
@@ -139,6 +144,7 @@ var proxyReasonNames = [...]string{
 	ProxyClosed:           "closed",
 	ProxyBadResponse:      "bad_response",
 	ProxyFixedHostInvalid: "fixed_host_invalid",
+	ProxyUnavailable:      "unavailable",
 }
 
 // String returns the reason's snake_case label, or ProxyReason(n) for a value
@@ -197,6 +203,20 @@ var proxySchemes = []struct {
 	port    uint16
 	refused bool
 }{{"http", 80, false}, {"https", 443, false}, {schemeSOCKS5, 1080, false}, {"socks5h", 1080, true}}
+
+// CheckProxyURL reports whether u is a proxy URL [WithProxy] can use, with
+// no network call: it returns the *[ProxyError] a dial through u would fail
+// with before connecting, or nil. A URL without userinfo passes. A nil u is
+// [ProxyInvalidURL].
+func CheckProxyURL(u *url.URL) error {
+	if u == nil {
+		return &ProxyError{Reason: ProxyInvalidURL}
+	}
+	if pt, reason := parseProxyURL(u); reason != 0 {
+		return &ProxyError{Reason: reason, addr: pt.addr}
+	}
+	return nil
+}
 
 // parseProxyURL validates u, returning its target and 0, or the target and
 // the reason u is unusable. The target's addr is set whenever u names a valid
@@ -474,7 +494,7 @@ func routeRequest(ctx context.Context, scheme, authority string) *http.Request {
 // sharing the dial's deadline between them as a direct dial shares its
 // addresses', so a dialer Timeout bounds the tunnels under net/http's
 // deadline-free dial context.
-// Only a refusal, close or timeout after the proxy has the whole tunnel
+// Only a refusal, unavailable answer, close or timeout after the proxy has the whole tunnel
 // request moves on to the next target; any other failure is the proxy's own
 // and would repeat.
 func (p *proxyDialer) tunnel(ctx context.Context, pt *proxyTarget, targets []tunnelTarget, port uint16) (net.Conn, error) {
@@ -501,7 +521,7 @@ func (p *proxyDialer) tunnel(ctx context.Context, pt *proxyTarget, targets []tun
 			return nil, dialAborted(ctx, p.logger)
 		}
 		lastErr = p.fail(ctx, reason, pt.addr, cause)
-		if !sent || (reason != ProxyRefused && reason != ProxyClosed && reason != ProxyTimeout) {
+		if !sent || (reason != ProxyRefused && reason != ProxyUnavailable && reason != ProxyClosed && reason != ProxyTimeout) {
 			break
 		}
 	}
@@ -639,7 +659,8 @@ func httpConnectRequest(pt *proxyTarget, target tunnelTarget, port uint16) []byt
 }
 
 // httpConnectReply reads the proxy's answer to a CONNECT through a bounded
-// reader. Any status but 2xx is a refusal (RFC 9110 section 9.3.6).
+// reader. Any status but 2xx is a failure (RFC 9110 section 9.3.6), and a 5xx
+// is the proxy failing to reach the target.
 func httpConnectReply(conn net.Conn) (ProxyReason, error) {
 	lr := &io.LimitedReader{R: conn, N: maxConnectResponse}
 	br := bufio.NewReader(lr)
@@ -659,6 +680,8 @@ func httpConnectReply(conn net.Conn) (ProxyReason, error) {
 		return ProxyBadResponse, nil
 	case status == http.StatusProxyAuthRequired:
 		return ProxyAuthRequired, nil
+	case status/100 == 5:
+		return ProxyUnavailable, nil
 	case status/100 != 2:
 		return ProxyRefused, nil
 	case br.Buffered() > 0:
@@ -696,7 +719,7 @@ func ioReason(err error) ProxyReason {
 func (p *proxyDialer) fail(ctx context.Context, r ProxyReason, addr string, cause error) *ProxyError {
 	level := slog.LevelWarn
 	switch r {
-	case ProxyLookupFailed, ProxyDialFailed, ProxyTimeout, ProxyClosed:
+	case ProxyLookupFailed, ProxyDialFailed, ProxyTimeout, ProxyClosed, ProxyUnavailable:
 		level = slog.LevelDebug
 	}
 	orDefault(p.logger).Log(ctx, level, "ssrf proxy failed", "reason", r.String())
