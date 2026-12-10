@@ -40,6 +40,16 @@ var (
 // connectRequest is what a test proxy saw of one CONNECT request.
 type connectRequest struct{ line, host, auth string }
 
+// String renders the Proxy-Authorization by its length, so a failed
+// comparison never prints the test credentials.
+func (r connectRequest) String() string {
+	return fmt.Sprintf("{line:%s host:%s auth:%d bytes}", r.line, r.host, len(r.auth))
+}
+
+// basicCredential is the test credentials as a Basic Proxy-Authorization
+// carries them.
+var basicCredential = base64.StdEncoding.EncodeToString([]byte(proxyUser + ":" + proxyPassword))
+
 // connectProxy is an HTTP CONNECT proxy on loopback. It records every request
 // and answers with status when set or 403 to the refuse authority, else hands
 // the hijacked connection to answer when set, else answers established (an
@@ -207,7 +217,7 @@ func (m nameResolver) LookupNetIP(_ context.Context, _, host string) ([]netip.Ad
 // the checked IP does not match.
 func TestWithProxy_tunnelsToTheCheckedAddress(t *testing.T) {
 	t.Parallel()
-	wantAuth := "Basic " + base64.StdEncoding.EncodeToString([]byte(proxyUser+":"+proxyPassword))
+	wantAuth := "Basic " + basicCredential
 	cases := map[string]struct {
 		ip        netip.Addr
 		proxyName bool
@@ -337,7 +347,7 @@ func TestWithProxy_rebindingNeverReachesThePrivateAddress(t *testing.T) {
 	}
 	want := connectRequest{
 		line: "CONNECT 8.8.8.8:443 HTTP/1.1", host: "8.8.8.8:443",
-		auth: "Basic " + base64.StdEncoding.EncodeToString([]byte(proxyUser+":"+proxyPassword)),
+		auth: "Basic " + basicCredential,
 	}
 	if got := p.requests(); len(got) != 1 || got[0] != want {
 		t.Errorf("proxy saw %+v, want only %+v", got, want)
@@ -387,25 +397,30 @@ func TestWithProxy_httpsProxyVerifiesItsCertificate(t *testing.T) {
 }
 
 // proxyFailure is one way a proxied request fails. setup returns the options
-// beyond the resolver; reason 0 means a refusal of the target, an *Error.
+// beyond the resolver, its test proxy splicing a tunnel to origin; reason 0
+// means a refusal of the target, an *Error.
 type proxyFailure struct {
-	setup  func(t *testing.T) []TransportOption
+	setup  func(t *testing.T, origin string) []TransportOption
 	reason ProxyReason
 }
 
 // answering is a proxyFailure through a plain-http test proxy set up by
 // configure.
 func answering(reason ProxyReason, configure func(*connectProxy)) proxyFailure {
-	return proxyFailure{reason: reason, setup: func(t *testing.T) []TransportOption {
+	return proxyFailure{reason: reason, setup: func(t *testing.T, origin string) []TransportOption {
 		t.Helper()
-		return []TransportOption{WithProxy(proxyAt(newConnectProxy(t, false, configure).url("http")))}
+		p := newConnectProxy(t, false, func(p *connectProxy) {
+			p.origin = origin
+			configure(p)
+		})
+		return []TransportOption{WithProxy(proxyAt(p.url("http")))}
 	}}
 }
 
 // withProxyURL is a proxyFailure through the proxy URL edit makes of a live
 // test proxy's URL.
 func withProxyURL(reason ProxyReason, edit func(*url.URL)) proxyFailure {
-	return proxyFailure{reason: reason, setup: func(t *testing.T) []TransportOption {
+	return proxyFailure{reason: reason, setup: func(t *testing.T, _ string) []TransportOption {
 		t.Helper()
 		u := newConnectProxy(t, false, nil).url("http")
 		edit(u)
@@ -442,33 +457,39 @@ func proxyFailures() map[string]proxyFailure {
 		"silent": answering(ProxyTimeout, func(p *connectProxy) {
 			p.answer = func(c net.Conn) { _, _ = io.Copy(io.Discard, c) }
 		}),
-		"untrusted https proxy": {reason: ProxyTLSFailed, setup: func(t *testing.T) []TransportOption {
+		"echoes the login":         answering(ProxyBadResponse, func(p *connectProxy) { p.answer = rawAnswer(proxyUser + ":" + proxyPassword + "\r\n\r\n") }),
+		"echoes the encoded login": answering(ProxyBadResponse, func(p *connectProxy) { p.answer = rawAnswer("Basic " + basicCredential + "\r\n\r\n") }),
+		"407 echoes the encoded login": answering(ProxyAuthRequired, func(p *connectProxy) {
+			p.answer = rawAnswer("HTTP/1.1 407 Basic " + basicCredential + "\r\n\r\n")
+		}),
+		"untrusted https proxy": {reason: ProxyTLSFailed, setup: func(t *testing.T, _ string) []TransportOption {
 			t.Helper()
 			return []TransportOption{WithProxy(proxyAt(newConnectProxy(t, true, nil).url("https")))}
 		}},
-		"nothing listening": {reason: ProxyDialFailed, setup: func(t *testing.T) []TransportOption {
+		"nothing listening": {reason: ProxyDialFailed, setup: func(t *testing.T, _ string) []TransportOption {
 			t.Helper()
 			u := &url.URL{Scheme: "http", User: url.UserPassword(proxyUser, proxyPassword), Host: closedPort(t)}
 			return []TransportOption{WithProxy(proxyAt(u))}
 		}},
-		"proxy name unknown": {reason: ProxyLookupFailed, setup: func(t *testing.T) []TransportOption {
+		"proxy name unknown": {reason: ProxyLookupFailed, setup: func(t *testing.T, _ string) []TransportOption {
 			t.Helper()
 			u := &url.URL{Scheme: "http", User: url.UserPassword(proxyUser, proxyPassword), Host: "proxy.invalid:3128"}
 			return []TransportOption{WithProxy(proxyAt(u)), WithResolver(nameResolver{"example.com": {publicV4}})}
 		}},
 		"proxy URL has a path": withProxyURL(ProxyInvalidURL, func(u *url.URL) { u.Path = "/" + proxyPassword }),
 		"scheme refused":       withProxyURL(ProxySchemeRefused, func(u *url.URL) { u.Scheme = "socks5h" }),
-		"function fails": {reason: ProxyFuncFailed, setup: func(t *testing.T) []TransportOption {
+		"function fails": {reason: ProxyFuncFailed, setup: func(t *testing.T, _ string) []TransportOption {
 			t.Helper()
 			u := newConnectProxy(t, false, nil).url("http")
 			return []TransportOption{WithProxy(func(*http.Request) (*url.URL, error) {
 				return nil, fmt.Errorf("invalid proxy address %q", u.String())
 			})}
 		}},
-		"private target": {setup: func(t *testing.T) []TransportOption {
+		"private target": {setup: func(t *testing.T, origin string) []TransportOption {
 			t.Helper()
+			p := newConnectProxy(t, false, func(p *connectProxy) { p.origin = origin })
 			return []TransportOption{
-				WithProxy(proxyAt(newConnectProxy(t, false, nil).url("http"))),
+				WithProxy(proxyAt(p.url("http"))),
 				WithResolver(&mockResolver{ips: []netip.Addr{netip.MustParseAddr("10.0.0.1")}}),
 			}
 		}},
@@ -478,18 +499,19 @@ func proxyFailures() map[string]proxyFailure {
 }
 
 // Every proxy failure fails the request closed, with its fixed reason, and
-// the origin is never reached. The silent proxy waits out the 10-second
-// handshake bound.
+// the origin each test proxy would splice a tunnel to is never reached. The
+// silent proxy waits out the 10-second handshake bound.
 func TestWithProxy_failuresFailClosed(t *testing.T) {
 	t.Parallel()
 	for name, tc := range proxyFailures() {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			_, pool, hits := tlsOrigin(t)
-			opts := append([]TransportOption{WithResolver(&mockResolver{ips: []netip.Addr{publicV4}})}, tc.setup(t)...)
+			origin, pool, hits := tlsOrigin(t)
+			opts := append([]TransportOption{WithResolver(&mockResolver{ips: []netip.Addr{publicV4}})},
+				tc.setup(t, origin.Listener.Addr().String())...)
 			body, err := getBody(t, proxiedClient(t, pool, opts...), "https://example.com/")
 			if err == nil {
-				t.Fatalf("GET = %q, want a failure", body)
+				t.Errorf("GET = %q, want a failure", body)
 			}
 			if tc.reason == 0 {
 				if _, ok := errors.AsType[*Error](err); !ok {
@@ -505,29 +527,35 @@ func TestWithProxy_failuresFailClosed(t *testing.T) {
 	}
 }
 
-// No failure renders the proxy's username or password in any error of the
-// chain, under %v or %+v, or in any log record.
+// No failure, a proxy echoing the login included, renders the proxy's
+// username, password or Basic credential in any error of the chain, under %v
+// or %+v, or in any log record. A failure names the text, never prints it.
 func TestWithProxy_failuresNeverRenderTheCredentials(t *testing.T) {
 	t.Parallel()
+	secrets := map[string]string{"username": proxyUser, "password": proxyPassword, "Basic credential": basicCredential}
 	for name, tc := range proxyFailures() {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			var logs bytes.Buffer
 			logger := slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 			opts := append([]TransportOption{WithLogger(logger), WithResolver(&mockResolver{ips: []netip.Addr{publicV4}})},
-				tc.setup(t)...)
+				tc.setup(t, "")...)
 			_, err := getBody(t, proxiedClient(t, nil, opts...), "https://example.com/")
 			if err == nil {
 				t.Fatal("GET succeeded, want a failure")
 			}
-			var texts []string
+			texts := map[string]string{"the log": logs.String()}
+			depth := 0
 			for e := err; e != nil; e = errors.Unwrap(e) {
-				texts = append(texts, e.Error(), fmt.Sprintf("%+v", e))
+				texts[fmt.Sprintf("error %d of the chain under %%v", depth)] = e.Error()
+				texts[fmt.Sprintf("error %d of the chain under %%+v", depth)] = fmt.Sprintf("%+v", e)
+				depth++
 			}
-			texts = append(texts, logs.String())
-			for _, s := range texts {
-				if strings.Contains(s, proxyPassword) || strings.Contains(s, proxyUser) {
-					t.Errorf("%q carries the proxy credentials", s)
+			for where, text := range texts {
+				for what, secret := range secrets {
+					if strings.Contains(text, secret) {
+						t.Errorf("%s carries the proxy %s", where, what)
+					}
 				}
 			}
 			if logs.Len() == 0 {
@@ -713,15 +741,27 @@ func TestWithProxy_triesEachCheckedAddress(t *testing.T) {
 	})
 	t.Run("the proxy is resolved once", func(t *testing.T) {
 		t.Parallel()
-		resolver := &tallyResolver{names: nameResolver{"example.com": {publicV4, netip.MustParseAddr("8.8.4.4")}}}
-		u := &url.URL{Scheme: "http", Host: "proxy.invalid:3128"}
+		origin, _, _ := tlsOrigin(t)
+		p := newConnectProxy(t, false, func(p *connectProxy) {
+			p.origin, p.refuse = origin.Listener.Addr().String(), "8.8.8.8:443"
+		})
+		resolver := &tallyResolver{names: nameResolver{
+			"example.com": {publicV4, netip.MustParseAddr("8.8.4.4")},
+			"proxy.lan":   {netip.MustParseAddr("127.0.0.1")},
+		}}
+		u := p.url("http")
+		u.Host = net.JoinHostPort("proxy.lan", strconv.Itoa(int(p.port())))
 		tr := SafeTransport(WithResolver(resolver), WithProxy(proxyAt(u)))
-		_, err := tr.DialContext(t.Context(), "tcp", "example.com:443")
-		if pe, ok := errors.AsType[*ProxyError](err); !ok || pe.Reason != ProxyLookupFailed {
-			t.Errorf("error = %v, want a *ProxyError with reason lookup_failed", err)
+		conn, err := tr.DialContext(t.Context(), "tcp", "example.com:443")
+		if err != nil {
+			t.Fatalf("dial: %v", err)
+		}
+		_ = conn.Close()
+		if got := p.requests(); len(got) != 2 {
+			t.Errorf("proxy saw %+v, want two CONNECTs", got)
 		}
 		if n := resolver.calls.Load(); n != 2 {
-			t.Errorf("resolver asked %d times, want 2: the target and the proxy once", n)
+			t.Errorf("resolver asked %d times over two CONNECTs, want 2: the target and the proxy once", n)
 		}
 	})
 }

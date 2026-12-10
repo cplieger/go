@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/netip"
@@ -21,6 +22,13 @@ type socksRequest struct {
 	methods, user, pass, host string
 	port                      uint16
 	atyp                      byte
+}
+
+// String renders the username and password by their lengths, so a failed
+// comparison never prints the test credentials.
+func (r socksRequest) String() string {
+	return fmt.Sprintf("{methods:%s user:%d bytes pass:%d bytes atyp:%d host:%s port:%d}",
+		r.methods, len(r.user), len(r.pass), r.atyp, r.host, r.port)
 }
 
 // socksProxy is a SOCKS5 server on loopback. With user set it requires those
@@ -349,9 +357,13 @@ func TestWithProxy_socks5hIsRefused(t *testing.T) {
 // socksAnswering is a proxyFailure through a test SOCKS5 server set up by
 // configure, its URL carrying the test credentials.
 func socksAnswering(reason ProxyReason, configure func(*socksProxy)) proxyFailure {
-	return proxyFailure{reason: reason, setup: func(t *testing.T) []TransportOption {
+	return proxyFailure{reason: reason, setup: func(t *testing.T, origin string) []TransportOption {
 		t.Helper()
-		return []TransportOption{WithProxy(proxyAt(newSOCKSProxy(t, configure).url(true)))}
+		s := newSOCKSProxy(t, func(s *socksProxy) {
+			s.origin = origin
+			configure(s)
+		})
+		return []TransportOption{WithProxy(proxyAt(s.url(true)))}
 	}}
 }
 
@@ -363,6 +375,9 @@ func socksFailures() map[string]proxyFailure {
 		"socks5 not SOCKS":     socksAnswering(ProxyBadResponse, func(s *socksProxy) { s.answer = rawAnswer("HTTP/1.1 400 Bad Request\r\n\r\n") }),
 		"socks5 bad reply":     socksAnswering(ProxyBadResponse, func(s *socksProxy) { s.bind = []byte{0x09, 0, 0, 0, 0, 0, 0} }),
 		"socks5 method unsent": socksAnswering(ProxyBadResponse, func(s *socksProxy) { s.answer = rawAnswer("\x05\x01") }),
+		"socks5 echoes the login": socksAnswering(ProxyBadResponse, func(s *socksProxy) {
+			s.answer = rawAnswer("\x01" + string(rune(len(proxyUser))) + proxyUser + string(rune(len(proxyPassword))) + proxyPassword)
+		}),
 		"socks5 reply RSV set": socksAnswering(ProxyBadResponse, func(s *socksProxy) {
 			s.answer = rawAnswer("\x05\x00\x05\x00\x01\x01\x00\x00\x00\x00\x00\x00")
 		}),
