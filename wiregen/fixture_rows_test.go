@@ -67,7 +67,7 @@ func extraRows() []httpwire.Endpoint {
 		},
 		{
 			Name: "keys.rotate", Method: http.MethodPost, Path: "/keys/rotate", Summary: "Rotate the key", Description: "Rotates the API key and answers it once.",
-			Response: reflect.TypeFor[table.KeySecret](), ShownOnce: true, PersonActions: []string{httpwire.PersonKeyRotate},
+			Response: reflect.TypeFor[table.KeySecret](), ShownOnce: true, PersonActions: []string{"key_rotate"},
 			Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{table.SchemeSession}, PersonOnly: true, RecentAuth: true},
 		},
 		{

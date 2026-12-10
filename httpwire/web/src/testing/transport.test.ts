@@ -597,7 +597,7 @@ describe("TRANSPORT_FIXTURE", () => {
       "a sign-out names the empty hint",
       "a sign-in whose body fails to decode still names its hint",
       "a read after its session was revoked is account_mismatch naming the empty hint",
-      "a signed-in read of a Public row is delivered",
+      "a signed-in read of a Public row is delivered naming no hint, so the client keeps its last",
       "a refusal written before the principal is resolved names no hint",
       "a malformed Account-Hint names no hint",
     ];

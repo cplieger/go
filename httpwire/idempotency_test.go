@@ -11,30 +11,37 @@ import (
 	"net/http/httptest"
 	"os"
 	"reflect"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/httpwire"
 )
 
+func (userName) Bytes() (lo, hi int) { return 0, 32 }
+
 type (
-	regBody struct {
-		Name string `json:"name"`
+	// userName is the register body's name, as keyed.json bounds it.
+	userName string
+	regBody  struct {
+		Name userName `json:"name"`
 	}
 	account struct {
 		Name    string `json:"name"`
 		Created bool   `json:"created"`
 	}
 	jobBody struct {
-		Kind string `json:"kind"`
-		Note string `json:"note,omitempty"`
-		Size int    `json:"size"`
+		Kind string  `json:"kind"`
+		Note string  `json:"note,omitempty"`
+		Size jobSize `json:"size"`
 	}
+	// jobSize's Range ends at jobSizeMax, which a test lowers to stand for a
+	// later release tightening the type.
+	jobSize   int64
 	jobAnswer struct {
 		ID  string `json:"id"`
 		Pad string `json:"pad"`
@@ -50,19 +57,24 @@ type (
 	}
 )
 
+// keyedSpecs is keyedTable's codes beside the fixture's.
+var keyedSpecs = map[errcode.Code]httpwire.Spec{
+	"queue_full":      {Status: http.StatusServiceUnavailable, Remediation: "Retry later.", NoEffect: true},
+	"outcome_unknown": {Status: http.StatusBadGateway, Remediation: "Read the jobs first."},
+}
+
 // keyedTable holds Keyed rows of each shape: one with two success
 // statuses, one with a Result read and one without, an IfMatch one, and
 // rows that are not Keyed.
+
+var jobSizeMax int64 = 1 << 53
+
+func (jobSize) Range() (lo, hi int64) { return 0, jobSizeMax }
+
 func keyedTable(t testing.TB) *httpwire.Table {
 	t.Helper()
-	c := fixtureCatalog(t)
-	if err := c.Add("queue_full", httpserver.CodeSpec{Status: http.StatusServiceUnavailable, Remediation: "Retry later.", NoEffect: true}); err != nil {
-		t.Fatal(err)
-	}
-	if err := c.SetRemediation("outcome_unknown", "Read the jobs first."); err != nil {
-		t.Fatal(err)
-	}
-	jobCodes := []httpserver.ErrorCode{"queue_full", "outcome_unknown"}
+	c := fixtureCatalog(t, keyedSpecs)
+	jobCodes := []errcode.Code{"queue_full", "outcome_unknown"}
 	return &httpwire.Table{
 		Schemes: fixtureSchemes(),
 		Prefix:  "/api", Catalog: c,
@@ -111,8 +123,8 @@ func keyedTable(t testing.TB) *httpwire.Table {
 	}
 }
 
-// keyedFixture serves keyedTable, counting each row's runs and each
-// request the hold took. quick answers jobs.quick and jobs.start.
+// keyedFixture serves keyedTable, counting each row's runs. quick answers
+// jobs.quick and jobs.start.
 type keyedFixture struct {
 	api     *httpwire.API
 	catalog *httpwire.Catalog
@@ -127,10 +139,6 @@ type keyedFixture struct {
 	users   map[string]bool
 	keys    []httpwire.IdempotencyKey
 	events  []httpwire.IdempotencyEvent
-	holds   int
-	held    int  // requests inside the hold now
-	holdCap int  // past it the hold answers held_limit; 0 is no cap
-	refuse  bool // the hold answers held_limit
 	// noCommit stops the jobs rows committing their successes, so a run
 	// settles with no record of its own.
 	noCommit bool
@@ -155,33 +163,9 @@ func (kf *keyedFixture) outcomes() []httpwire.IdempotencyEvent {
 	return append([]httpwire.IdempotencyEvent(nil), kf.events...)
 }
 
-func (kf *keyedFixture) holdCount() int {
-	kf.mu.Lock()
-	defer kf.mu.Unlock()
-	return kf.holds
-}
-
-func (kf *keyedFixture) hold(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		kf.mu.Lock()
-		kf.holds++
-		refuse := kf.refuse || kf.holdCap > 0 && kf.held >= kf.holdCap
-		if !refuse {
-			kf.held++
-		}
-		kf.mu.Unlock()
-		if refuse {
-			kf.catalog.WriteError(w, r, &httpwire.Error{Code: "held_limit", Message: "too many held requests", RetryAfter: 5 * time.Second})
-			return
-		}
-		defer func() {
-			kf.mu.Lock()
-			kf.held--
-			kf.mu.Unlock()
-		}()
-		next.ServeHTTP(w, r)
-	})
-}
+// noHold is the hold New requires of a table with a Keyed row; no keyed
+// fixture row is Held.
+func noHold(*http.Request) (func(), *httpwire.Error) { return nil, nil }
 
 func (kf *keyedFixture) jobs(row string) httpwire.Binding {
 	return httpwire.Bind(row, func(ctx context.Context, c httpwire.Call[noP, noQ, jobBody, noH]) (jobAnswer, error) {
@@ -215,13 +199,14 @@ func (kf *keyedFixture) bindings() []httpwire.Binding {
 		httpwire.Bind("users.read", func(context.Context, httpwire.Call[noP, noQ, noB, noH]) ([]account, error) { return nil, nil }),
 		httpwire.Bind("users.register", func(ctx context.Context, c httpwire.Call[noP, noQ, regBody, noH]) (httpwire.Status[account], error) {
 			kf.ran("users.register")
+			name := string(c.Body.Name)
 			kf.mu.Lock()
 			defer kf.mu.Unlock()
-			if kf.users[c.Body.Name] {
-				return keepJSON(ctx, kf.commit, httpwire.Answer(http.StatusOK, account{Name: c.Body.Name}), nil)
+			if kf.users[name] {
+				return keepJSON(ctx, kf.commit, httpwire.Answer(http.StatusOK, account{Name: name}), nil)
 			}
-			kf.users[c.Body.Name] = true
-			return keepJSON(ctx, kf.commit, httpwire.Answer(http.StatusCreated, account{Name: c.Body.Name, Created: true}), nil)
+			kf.users[name] = true
+			return keepJSON(ctx, kf.commit, httpwire.Answer(http.StatusCreated, account{Name: name, Created: true}), nil)
 		}),
 		httpwire.Bind("jobs.read", func(context.Context, httpwire.Call[noP, noQ, noB, noH]) ([]jobAnswer, error) { return nil, nil }),
 		kf.jobs("jobs.start"),
@@ -298,15 +283,9 @@ func buildKeyedDoc(t testing.TB, io httpwire.IdempotencyOptions, edit func(*http
 	}
 	api, err := httpwire.New(tb, kf.bindings(),
 		httpwire.WithSchema(doc),
-		httpwire.WithGuard(fixtureGuard{}),
-		httpwire.WithCredential(func(r *http.Request) string {
-			if c := r.Header.Get("Credential"); c != "" {
-				return c
-			}
-			return "s:a"
-		}),
-		httpwire.WithCursorOwner(func(*http.Request) string { return "u:a" }),
-		httpwire.WithHold(kf.hold),
+		httpwire.WithGuard(fixtureGuard{credential: "s:a"}),
+		httpwire.WithCursorOwner(func(httpwire.Principal) string { return "u:a" }),
+		httpwire.WithHold(noHold),
 		httpwire.WithIdempotency(io),
 		httpwire.WithLogger(slog.New(kf.log)),
 	)
@@ -349,59 +328,6 @@ func publishPolicies(t testing.TB, doc []byte, tb *httpwire.Table) []byte {
 	return b
 }
 
-// The published policy is the one the binder enforces, so a client never
-// resends past a window the server has shortened.
-func TestNewHoldsThePublishedIdempotencyPolicy(t *testing.T) {
-	committed := func(t *testing.T) []byte {
-		b, err := os.ReadFile("testdata/openapi/keyed.json")
-		if err != nil {
-			t.Fatal(err)
-		}
-		return b
-	}
-	quick := func(t *testing.T, doc []byte, edit func(op map[string]any)) []byte {
-		var d map[string]any
-		if err := json.Unmarshal(doc, &d); err != nil {
-			t.Fatal(err)
-		}
-		edit(d["paths"].(map[string]any)["/api/jobs/quick"].(map[string]any)["post"].(map[string]any))
-		b, _ := json.Marshal(d)
-		return b
-	}
-	member := func(key string, v any) func(op map[string]any) {
-		return func(op map[string]any) { op["x-idempotency"].(map[string]any)[key] = v }
-	}
-	for name, tc := range map[string]struct {
-		table func(*httpwire.Table)
-		doc   func(op map[string]any)
-		want  string
-	}{
-		"another window":     {nil, member("window_s", 60), `row "jobs.quick": the document's x-idempotency`},
-		"the table's window": {func(tb *httpwire.Table) { tb.Window = time.Hour }, func(map[string]any) {}, `policy is {"concurrent":"join","kept":"success_and_refusals","scope":"credential,operation","window_s":3600}`},
-		"a missing result":   {func(tb *httpwire.Table) { row(tb, "jobs.quick").Result = "jobs.read" }, func(map[string]any) {}, `policy is {"concurrent":"join","kept":"success_and_refusals","result":"jobs.read","scope"`},
-		"another scope":      {nil, member("scope", "credential"), `row "jobs.quick"`},
-		"an extra member":    {nil, member("ttl", 5), `row "jobs.quick"`},
-		"no policy":          {nil, func(op map[string]any) { delete(op, "x-idempotency") }, `row "jobs.quick": the document's x-idempotency is null`},
-		"a policy not Keyed": {func(tb *httpwire.Table) { row(tb, "jobs.quick").Keyed = false }, func(map[string]any) {}, `row "jobs.quick" is not Keyed`},
-	} {
-		t.Run(name, func(t *testing.T) {
-			tb := keyedTable(t)
-			if tc.table != nil {
-				tc.table(tb)
-			}
-			kf := &keyedFixture{catalog: tb.Catalog, log: &logSink{}, runs: map[string]int{}, users: map[string]bool{}}
-			_, err := httpwire.New(tb, kf.bindings(), httpwire.WithSchema(quick(t, committed(t), tc.doc)),
-				httpwire.WithGuard(fixtureGuard{}), httpwire.WithCredential(func(*http.Request) string { return "s:a" }),
-				httpwire.WithCursorOwner(func(*http.Request) string { return "u:a" }), httpwire.WithHold(kf.hold))
-			if err == nil || !slices.ContainsFunc(strings.Split(err.Error(), "\n"), func(line string) bool {
-				return strings.Contains(line, `row "jobs.quick"`) && strings.Contains(line, tc.want)
-			}) {
-				t.Errorf("New answered %v, want a refusal of jobs.quick holding %s", err, tc.want)
-			}
-		})
-	}
-}
-
 // keyedRequest is one request; key is the raw Idempotency-Key value, ""
 // sending none.
 func keyedRequest(method, target, body, key string, header ...string) *http.Request {
@@ -437,7 +363,7 @@ func testKey(name string) string {
 	return `"` + strings.Repeat("_", max(0, httpwire.IdempotencyKeyMin-len(name))) + name + `"`
 }
 
-func codeOf(t *testing.T, rec *httptest.ResponseRecorder) httpserver.ErrorCode {
+func codeOf(t *testing.T, rec *httptest.ResponseRecorder) errcode.Code {
 	t.Helper()
 	if rec.Code < 400 {
 		return ""
@@ -676,7 +602,7 @@ func TestWhatIsKept(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		kind string
-		code httpserver.ErrorCode
+		code errcode.Code
 		runs int
 	}{
 		{"full", "queue_full", 1},
@@ -708,7 +634,7 @@ func TestAnAnswerPastMaxAnswerIsNeverKept(t *testing.T) {
 	}
 	for name, tc := range map[string]struct {
 		answer func() (jobAnswer, error)
-		first  httpserver.ErrorCode
+		first  errcode.Code
 	}{
 		"a refusal": {func() (jobAnswer, error) {
 			return jobAnswer{}, &httpwire.Error{Code: "queue_full", Message: "the queue refused the items", Fields: fields}
@@ -821,8 +747,8 @@ func retryWith[Q any](t *testing.T) *keyedFixture {
 	})
 	kf.retry = &retry
 	kf.api, err = httpwire.New(tb, kf.bindings(), httpwire.WithSchema(doc),
-		httpwire.WithGuard(fixtureGuard{}), httpwire.WithCredential(func(*http.Request) string { return "s:a" }),
-		httpwire.WithCursorOwner(func(*http.Request) string { return "u:a" }), httpwire.WithHold(kf.hold),
+		httpwire.WithGuard(fixtureGuard{credential: "s:a"}),
+		httpwire.WithCursorOwner(func(httpwire.Principal) string { return "u:a" }), httpwire.WithHold(noHold),
 		httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: kf.store}))
 	if err != nil {
 		t.Fatalf("New: %v", err)

@@ -32,7 +32,7 @@ export const ENVELOPE_FIXTURES: readonly {
   },
   {
     name: "catalog-internal-error",
-    body: '{"code":"internal_error","message":"internal error","remediation":"Retry the request; if it fails again, report its request id.","request_id":"req-1"}\n',
+    body: '{"code":"internal_error","message":"internal error","remediation":"The request may have run: check its result before sending it again; if it fails again, report its request id.","request_id":"req-1"}\n',
     valid: true,
   },
   {
@@ -52,7 +52,7 @@ export const ENVELOPE_FIXTURES: readonly {
   },
   {
     name: "catalog-unlisted-code",
-    body: '{"code":"internal_error","message":"internal error","remediation":"Retry the request; if it fails again, report its request id.","request_id":"req-1"}\n',
+    body: '{"code":"internal_error","message":"internal error","remediation":"The request may have run: check its result before sending it again; if it fails again, report its request id.","request_id":"req-1"}\n',
     valid: true,
   },
   {

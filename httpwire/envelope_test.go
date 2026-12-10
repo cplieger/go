@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -18,7 +19,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/httpwire"
 )
 
@@ -46,27 +48,19 @@ type writerCase struct {
 
 func catalogWrites(t *testing.T, e *httpwire.Error) func(http.ResponseWriter, *http.Request) {
 	t.Helper()
-	c := httpwire.NewCatalog()
-	if err := c.Add("arr_refused", httpserver.CodeSpec{Status: http.StatusBadGateway, Remediation: "Check the Sonarr connection in Settings."}); err != nil {
-		t.Fatal(err)
-	}
-	if err := c.SetRemediation("not_found", "Check the row id in the list."); err != nil {
-		t.Fatal(err)
-	}
-	if err := c.Add("arr_queued", httpserver.CodeSpec{Status: http.StatusConflict, Remediation: "Wait for the queued search to finish, then retry."}); err != nil {
-		t.Fatal(err)
-	}
-	if err := httpwire.SetDetail[queueDetail](c, "arr_queued"); err != nil {
-		t.Fatal(err)
-	}
+	c := newCatalog(t, map[errcode.Code]httpwire.Spec{
+		"arr_refused": {Status: http.StatusBadGateway, Remediation: "Check the Sonarr connection in Settings."},
+		"not_found":   builtinSpec("not_found", "Check the row id in the list.", nil),
+		"arr_queued":  {Status: http.StatusConflict, Remediation: "Wait for the queued search to finish, then retry.", Detail: reflect.TypeFor[queueDetail]()},
+	})
 	return func(w http.ResponseWriter, r *http.Request) { c.WriteError(w, r, e) }
 }
 
 func writerCases(t *testing.T) []writerCase {
 	t.Helper()
 	server := httpserver.CodeSpecs()
-	library := httpwire.NewCatalog()
-	words := func(code httpserver.ErrorCode) string {
+	library := newCatalog(t)
+	words := func(code errcode.Code) string {
 		s, _ := library.Lookup(code)
 		return s.Remediation
 	}
@@ -146,12 +140,12 @@ func writerCases(t *testing.T) []writerCase {
 		{
 			name: "catalog-internal-error", status: 500,
 			write: catalogWrites(t, &httpwire.Error{Code: "internal_error", Message: "open /var/lib/app/store.db: permission denied"}),
-			want:  httpwire.Envelope{Code: "internal_error", Message: "internal error", Remediation: server["internal_error"].Remediation, RequestID: "req-1"},
+			want:  httpwire.Envelope{Code: "internal_error", Message: "internal error", Remediation: internalWords, RequestID: "req-1"},
 		},
 		{
 			name: "catalog-unlisted-code", status: 500,
 			write: catalogWrites(t, &httpwire.Error{Code: "no_such_code", Message: "This never crosses."}),
-			want:  httpwire.Envelope{Code: "internal_error", Message: "internal error", Remediation: server["internal_error"].Remediation, RequestID: "req-1"},
+			want:  httpwire.Envelope{Code: "internal_error", Message: "internal error", Remediation: internalWords, RequestID: "req-1"},
 		},
 		{
 			name: "catalog-remediation-replaced", status: 404,
@@ -514,9 +508,13 @@ func TestWriteErrorFitsTheEnvelopeBudget(t *testing.T) {
 		fields[i] = httpwire.FieldError{Path: "p", Code: "required", Message: strings.Repeat("<", 4096)}
 	}
 	rec := httptest.NewRecorder()
-	httpwire.NewCatalog().WriteError(rec, requestWithID(t, "req-1"), &httpwire.Error{Code: "bad_body", Message: "x", Fields: fields})
+	newCatalog(t).WriteError(rec, requestWithID(t, "req-1"), &httpwire.Error{Code: "bad_body", Message: "x", Fields: fields})
 	env, err := httpwire.DecodeEnvelope(rec.Body.Bytes())
 	if rec.Body.Len() > httpwire.MaxEnvelopeBytes || err != nil || env.Code != "bad_body" || len(env.Fields) == 0 || len(env.Fields) == 100 {
 		t.Errorf("%d bytes, %v, code %q, %d fields; want bad_body within the budget, its fields cut", rec.Body.Len(), err, env.Code, len(env.Fields))
 	}
 }
+
+// internalWords are internal_error's words inside an API, which never ask
+// for a plain retry.
+const internalWords = "The request may have run: check its result before sending it again; if it fails again, report its request id."

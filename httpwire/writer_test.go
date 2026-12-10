@@ -49,20 +49,6 @@ func stripHeaders(h http.Header) {
 	h.Set("X-Request-Id", "stripped")
 }
 
-// strippingWriter is a wrapper inside the API stripping the writer's
-// headers as the answer starts.
-type strippingWriter struct{ http.ResponseWriter }
-
-func (s strippingWriter) WriteHeader(code int) {
-	stripHeaders(s.Header())
-	s.ResponseWriter.WriteHeader(code)
-}
-
-func (s strippingWriter) Write(p []byte) (int, error) {
-	stripHeaders(s.Header())
-	return s.ResponseWriter.Write(p)
-}
-
 // wantWriterHeaders checks the writer's three headers on an answer: this
 // binary's Wire-Version, hint as Account-Hint ("-" for none) and no-store.
 func wantWriterHeaders(t *testing.T, f *driveFixture, h http.Header, hint string) {
@@ -94,9 +80,8 @@ func TestTheWriterOwnsItsHeaders(t *testing.T) {
 		row    string
 		header []string
 	}{
-		"a JSON row behind a stripping wrapper": {"events.wait", []string{hHold, "strip"}},
-		"a Raw row":                             {"archive.export", []string{hHandler, "strip"}},
-		"a Stream row":                          {"live.stream", []string{hHandler, "strip"}},
+		"a Raw row":    {"archive.export", []string{hHandler, "strip"}},
+		"a Stream row": {"live.stream", []string{hHandler, "strip"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newDrive(t)
@@ -122,12 +107,11 @@ func TestTheHintFollowsThePrincipal(t *testing.T) {
 		hint               string
 	}{
 		"a read":                 {http.MethodGet, "/api/jobs", "", nil, driveHint},
-		"a sessionless read":     {http.MethodGet, "/api/jobs", "", []string{hHint, "anon"}, ""},
 		"a refusal after it":     {http.MethodGet, "/api/jobs", "", []string{"Idempotency-Key", testKey("k")}, driveHint},
 		"a handler's refusal":    {http.MethodGet, "/api/jobs", "", []string{hHandler, "ErrJobMissing"}, driveHint},
 		"a replay":               {start.method, start.path, start.body, start.header, driveHint},
-		"a public redirect":      {http.MethodGet, "/api/sso", "", nil, driveHint},
-		"the guard's refusal":    {http.MethodGet, "/api/jobs", "", []string{hGuard, "auth_required"}, "-"},
+		"a public redirect":      {http.MethodGet, "/api/sso", "", nil, "-"},
+		"the guard's refusal":    {http.MethodGet, "/api/jobs", "", []string{hGuard, "auth_required"}, ""},
 		"the floor's refusal":    {http.MethodGet, "/api/jobs", "", []string{"Fixture-Version", "0"}, "-"},
 		"the router's not_found": {http.MethodGet, "/api/nope", "", nil, "-"},
 		"the router's 405":       {http.MethodDelete, "/api/jobs", "", nil, "-"},
@@ -150,9 +134,9 @@ func TestTheHintFollowsThePrincipal(t *testing.T) {
 }
 
 // A SetsCredential handler names the account it leaves signed in through
-// SetAccountHint; one that only sets Account-Hint itself names none, so its
-// success answers internal_error and sends no cookie, and a hint named on
-// a row that sets no credential is ignored and logged.
+// SetAccountHint; an Account-Hint it sets itself is replaced by the
+// admitted one, and a hint named on a row that sets no credential is
+// ignored and logged.
 func TestSetAccountHint(t *testing.T) {
 	sets := func(tb *httpwire.Table) { row(tb, "archive.export").SetsCredential = true }
 	for name, c := range map[string]struct {
@@ -163,7 +147,7 @@ func TestSetAccountHint(t *testing.T) {
 		logged bool
 	}{
 		"a sign-in":                      {sets, "sign-in", newHint, http.StatusOK, false},
-		"a hint the handler sets itself": {sets, "self-hint", driveHint, http.StatusInternalServerError, false},
+		"a hint the handler sets itself": {sets, "self-hint", driveHint, http.StatusOK, false},
 		"on a row setting no credential": {nil, "sign-in", driveHint, http.StatusOK, true},
 		"a sign-in failing to commit":    {sets, "sign-in-panic", driveHint, http.StatusInternalServerError, false},
 	} {
@@ -178,27 +162,33 @@ func TestSetAccountHint(t *testing.T) {
 			if cookie := rec.Header().Get("Set-Cookie"); (c.status == http.StatusOK) != (cookie != "") {
 				t.Errorf("Set-Cookie = %q on a %d", cookie, rec.Code)
 			}
-			if got := f.log.has("ERROR", "SetAccountHint on a row that sets no credential"); got != c.logged {
+			if got := f.log.has("ERROR", "SetAccountHint outside a SetsCredential row's producer run"); got != c.logged {
 				t.Errorf("logged SetAccountHint at ERROR: %v, want %v; log %v", got, c.logged, f.log.all())
 			}
 		})
 	}
 }
 
-// A SetsCredential row's write must name the account expected even when
-// signed out ("" then), so a lost sign-in cannot be replayed into another
-// account's screen.
+// A session's write to a SetsCredential row that is not Public must name
+// the account expected, so a lost credential change cannot be replayed into
+// another account's screen; a Public SetsCredential row reads no account,
+// so it checks none.
 func TestASetsCredentialWriteNamesItsAccount(t *testing.T) {
 	sets := func(tb *httpwire.Table) { row(tb, "archive.export").SetsCredential = true }
+	public := func(tb *httpwire.Table) {
+		ep := row(tb, "archive.export")
+		ep.Access, ep.PersonActions, ep.SetsCredential = httpwire.Access{Class: httpwire.Public}, nil, true
+	}
 	tg := driveTargets["archive.export"]
 	for name, c := range map[string]struct {
 		edit     func(*httpwire.Table)
 		header   []string
 		mismatch bool
 	}{
-		"signed out, naming none":         {sets, []string{hHint, "anon", hNoExp, "1"}, true},
-		"signed out, naming signed out":   {sets, []string{hHint, "anon", "Account-Expect", `""`}, false},
-		"a row setting none, naming none": {nil, []string{hHint, "anon", hNoExp, "1"}, false},
+		"a session's, naming none":        {sets, []string{hNoExp, "1"}, true},
+		"a session's, naming its account": {sets, nil, false},
+		"a Public row's, naming none":     {public, []string{hNoExp, "1"}, false},
+		"a Public row's, naming any":      {public, []string{"Account-Expect", `"b3RoZXJvdGhlcm90aGVyb3"`}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newDriveWith(t, c.edit)
@@ -207,7 +197,7 @@ func TestASetsCredentialWriteNamesItsAccount(t *testing.T) {
 				t.Fatalf("answered %d %s, want account_mismatch %v", rec.Code, rec.Body, c.mismatch)
 			}
 			if c.mismatch {
-				wantWriterHeaders(t, f, rec.Header(), "")
+				wantWriterHeaders(t, f, rec.Header(), driveHint)
 			}
 		})
 	}
@@ -228,8 +218,8 @@ func TestAHeadNeverSetsACredential(t *testing.T) {
 	if rec := answer(f, request(http.MethodGet, "/api/sso", "", hHandler, "sign-out")); rec.Code != http.StatusFound {
 		t.Errorf("GET answered %d, want the row's 302", rec.Code)
 	}
-	if rec := answer(f, request(http.MethodGet, "/api/sso", "")); codeOf(t, rec) != "internal_error" {
-		t.Errorf("a GET naming no account answered %d %s, want internal_error: its credential change names no hint", rec.Code, rec.Body)
+	if rec := answer(f, request(http.MethodGet, "/api/sso", "")); rec.Code != http.StatusFound || rec.Header().Values("Account-Hint") != nil {
+		t.Errorf("a GET naming no account answered %d Account-Hint %q, want the 302 with the Public row's none", rec.Code, rec.Header().Values("Account-Hint"))
 	}
 	plain := newDrive(t)
 	if rec := answer(plain, request(http.MethodHead, "/api/sso", "")); rec.Code != http.StatusFound {

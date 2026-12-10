@@ -4,7 +4,7 @@ import (
 	"reflect"
 	"time"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
 )
 
 // Endpoint is one route of an app's JSON API. The binder, the guard, the
@@ -17,7 +17,7 @@ type Endpoint struct {
 	Headers reflect.Type
 
 	// Reasons maps a code of the row's union to the reasons it may carry.
-	Reasons map[httpserver.ErrorCode]ReasonSet
+	Reasons map[errcode.Code]ReasonSet
 
 	// Name is "<area>.<verb>", unique in the table: the operation id and the
 	// generated client function's name.
@@ -41,23 +41,25 @@ type Endpoint struct {
 	Result string
 
 	// Successes are the success statuses the row answers besides Status. A
-	// JSON row's are a 2xx other than 205 with a Response or a 204 with none;
+	// JSON row's are a 2xx other than 205 with a Response, or a 204 or 202 with none;
 	// a Raw or Stream row's only a 204 with none; a Redirect row's other
 	// redirect statuses with none.
 	Successes []Success
 	// Codes are the codes the handler answers itself.
-	Codes []httpserver.ErrorCode
+	Codes []errcode.Code
 	// Owners are the owner code sets mapError tries, in order.
 	Owners []*Owner
 	// Changes names the feed kinds this read serves; empty on a write.
 	Changes []string
 	// Events are a Stream row's events.
 	Events []Event
-	// PersonActions are the person-only actions decided inside the row.
+	// PersonActions names the row's person-only actions, each in the code
+	// grammar and at most 64 bytes: the whole row's on a PersonOnly row, else
+	// each decided inside the row through RequirePerson.
 	PersonActions []string
 	// Errors is the row's error union, filled by Derive; a value set by hand
 	// is replaced.
-	Errors []httpserver.ErrorCode
+	Errors []errcode.Code
 
 	Access Access
 	// Status is the primary success status. Zero is 200, 204 for a JSON row
@@ -74,7 +76,7 @@ type Endpoint struct {
 	// Keyed takes an Idempotency-Key, on a JSON write with no RequestTypes
 	// naming one cookie or header scheme in Access.Schemes.
 	Keyed   bool
-	IfMatch bool // takes If-Match naming the Tag it was read at
+	IfMatch bool // takes If-Match naming the tag it was read at
 	// Conditional marks a Raw GET row whose 200 carries an ETag and whose
 	// handler answers 304 with no body to a matching If-None-Match.
 	Conditional bool
@@ -90,14 +92,12 @@ type Endpoint struct {
 	// Personal marks a read whose rows differ per principal within one shape;
 	// it names a kind only in a OnePerson table.
 	Personal bool
-	// Held marks a JSON row that holds the request open, counted by the
-	// held-request cap.
+	// Held marks a JSON row that holds the request open, run under the
+	// app's WithHold.
 	Held bool
 	// ShownOnce marks an answer carrying a secret shown once; such a row is
 	// never Keyed.
 	ShownOnce bool
-	// DuringOutage keeps the row served while a store file cannot open.
-	DuringOutage bool
 }
 
 // ReasonSet is the reasons one code may carry on a row. Open marks a set the
@@ -110,7 +110,7 @@ type ReasonSet struct {
 
 // Success is one success status a row answers besides its primary one.
 type Success struct {
-	Response reflect.Type // nil is none (a 204)
+	Response reflect.Type // nil is none (a 204, or a JSON row's 202)
 	Status   int
 }
 
@@ -138,7 +138,6 @@ type Access struct {
 	// PersonOnly refuses every API key whatever its scopes; valid only on a
 	// Session row.
 	PersonOnly bool
-	HTTPS      bool // admit only a secure request
 	Passive    bool // not session activity
 }
 
@@ -161,7 +160,8 @@ const (
 	// JSON answers Response as JSON, or nothing with no Response.
 	JSON Kind = iota
 	// Raw answers a body of one of the row's ContentTypes the handler writes
-	// itself.
+	// itself, over HTTP/1.1 or HTTP/2: an HTTP/1.0 request answers
+	// http11_required.
 	Raw
 	// Stream answers text/event-stream.
 	Stream
@@ -173,6 +173,9 @@ const (
 // Table is an app's API: its rows, owners and feed kinds.
 type Table struct {
 	Catalog *Catalog
+	// derivedAs is the table Derive returned, so a copy of it reads as
+	// underived.
+	derivedAs *Table
 	// Prefix starts every row's full path, Prefix then Path: "/api", "/v1",
 	// or "" for rows at the root.
 	Prefix string
@@ -241,20 +244,12 @@ type FeedKind struct {
 	Source string
 }
 
-// The person-only actions: reachable by no API key, only by a person's
-// session or the admin-socket principal. The first three are a whole row's
-// purpose, so their row is PersonOnly; the last three are decided inside a
-// row through RequirePerson.
-const (
-	PersonSignInMethods   = "sign_in_methods"
-	PersonTrustedProxies  = "trusted_proxies"
-	PersonKeyRotate       = "key_rotate"
-	PersonAdminAccount    = "admin_account"
-	PersonSecretRetarget  = "secret_retarget"
-	PersonAccountsArchive = "accounts_archive"
-)
-
 // PersonOnlyDescription is the reach of every person-only action, one
 // sentence a generated document writes beside each.
 const PersonOnlyDescription = "Reachable only by a person's own session, stepped up where the row requires recent authentication, " +
 	"or by the owner's admin principal; never by an API key."
+
+// Derived reports whether t is a table Derive returned, so a generator that
+// requires one need not repeat Derive's checks. A copy of that table is not,
+// and an edit made to it after Derive is never checked.
+func (t *Table) Derived() bool { return t != nil && t.derivedAs == t }

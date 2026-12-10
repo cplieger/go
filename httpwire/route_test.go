@@ -73,7 +73,7 @@ func TestRoutingReachesEachKindOfRow(t *testing.T) {
 		}
 	})
 	t.Run("a Raw row", func(t *testing.T) {
-		rec := serve(api, http.MethodPost, "/api/archive", "")
+		rec := serveSession(api, http.MethodPost, "/api/archive", "")
 		if rec.Code != http.StatusOK || rec.Body.String() != "PK" || rec.Header().Get("Content-Type") != "application/zip" {
 			t.Errorf("POST archive.export = %d %q %q", rec.Code, rec.Header().Get("Content-Type"), rec.Body.String())
 		}

@@ -3,8 +3,8 @@ package httpwire
 import (
 	"log/slog"
 	"net/http"
+	"time"
 
-	"github.com/cplieger/go/httpserver/v2"
 	"github.com/cplieger/go/sealed"
 )
 
@@ -14,12 +14,9 @@ type Option func(*options)
 type options struct {
 	guard       Guard
 	feed        feedPosition
-	keyRate     *httpserver.KeyedRateLimiter
-	keyOf       func(*http.Request) (string, bool)
-	credential  func(*http.Request) string
-	cursorOwner func(*http.Request) string
-	outage      func() string
-	hold        func(http.Handler) http.Handler
+	keyRate     KeyLimiter
+	cursorOwner func(Principal) string
+	hold        func(*http.Request) (release func(), refusal *Error)
 	floor       *ClientFloor
 	sealer      *sealed.Sealer
 	logger      *slog.Logger
@@ -45,9 +42,9 @@ func withKeyed() Option {
 	return func(o *options) { o.keyed = true }
 }
 
-// WithSchema hands New the table's committed OpenAPI document, which every
-// request is checked against, httpwiretest.Contract checks answers against,
-// and which gives the wire version. New requires it.
+// WithSchema hands New the table's committed OpenAPI document, which the
+// API serves and hashes into its wire version and never reads. New
+// requires it.
 func WithSchema(doc []byte) Option {
 	return func(o *options) { o.schema, o.schemaSet = doc, true }
 }
@@ -58,31 +55,35 @@ func WithGuard(g Guard) Option {
 	return func(o *options) { o.guard = g }
 }
 
-// WithCredential names the session or key a request came with, which
-// idempotency keys, sealed handles and the held-request cap are scoped to.
-// New requires it when a row's class is not Public.
-func WithCredential(fn func(*http.Request) string) Option {
-	return func(o *options) { o.credential = fn }
-}
-
-// WithCursorOwner names the owner a list cursor is bound to: one answer for
-// every session of one person. New requires it when a row's class is not
-// Public.
-func WithCursorOwner(fn func(*http.Request) string) Option {
+// WithCursorOwner names the owner a list cursor is bound to from the
+// admitted principal: one answer for every session of one person. New
+// requires it when a row's class is not Public; "" answers
+// internal_not_run.
+func WithCursorOwner(fn func(Principal) string) Option {
 	return func(o *options) { o.cursorOwner = fn }
 }
 
-// WithKeyRate takes one token from l per admitted request whose principal
-// key answers as an API key. New requires it when a row's class admits a
-// key, and refuses it with a nil l or key.
-func WithKeyRate(l *httpserver.KeyedRateLimiter, key func(*http.Request) (string, bool)) Option {
-	return func(o *options) { o.keyRate, o.keyOf, o.keyRateSet = l, key, true }
+// KeyLimiter spends one token of a key's bucket, or answers how long until
+// one is back. httpserver's KeyedRateLimiter is one.
+type KeyLimiter interface {
+	Take(key string) (wait time.Duration, ok bool)
 }
 
-// WithHold wraps every Held row's handler and every Keyed row's join waiter,
-// counting each against the held-request cap. New requires it for a Held
-// or Keyed row.
-func WithHold(fn func(next http.Handler) http.Handler) Option {
+// WithKeyRate takes one token from l per admitted key principal, under its
+// credential. New requires it when a row's class admits a key, and refuses
+// a nil l.
+func WithKeyRate(l KeyLimiter) Option {
+	return func(o *options) { o.keyRate, o.keyRateSet = l, true }
+}
+
+// WithHold sets the hold a Held row runs under, called once per request
+// after admission, Account-Expect and the key rate, with a bodiless copy
+// of it. A refusal is written as returned when the row's union holds its
+// code, the catalog flags it PreLookup and it is held_limit or not one of
+// httpwire's own codes, else as internal_not_run, logged. Otherwise the
+// binder calls a non-nil release once, when it finishes the request.
+// httpwire counts no held requests. New requires it for a Held or Keyed row.
+func WithHold(fn func(r *http.Request) (release func(), refusal *Error)) Option {
 	return func(o *options) { o.hold = fn }
 }
 
@@ -121,13 +122,4 @@ func WithFeed(f interface {
 // slog.Default() as it is when the line is written.
 func WithLogger(l *slog.Logger) Option {
 	return func(o *options) { o.logger = l }
-}
-
-// WithOutage reports, per request, which file cannot open: "accounts",
-// "store" or "" when both are open. While it names one, every row not
-// marked DuringOutage answers accounts_unavailable or store_unavailable
-// before its guard runs. Any other answer is a wiring bug, answered
-// internal_error. nil is no outage.
-func WithOutage(fn func() string) Option {
-	return func(o *options) { o.outage = fn }
 }

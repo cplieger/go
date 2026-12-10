@@ -14,8 +14,8 @@ import (
 )
 
 func ExampleRefusal() {
-	catalog := httpwire.NewCatalog()
-	if err := catalog.AddOwned(callwire.CodeSpecs()); err != nil {
+	catalog, err := httpwire.NewCatalog(callwire.CodeSpecs())
+	if err != nil {
 		fmt.Println(err)
 		return
 	}

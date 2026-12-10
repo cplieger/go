@@ -20,6 +20,14 @@ export interface GeneratedEndpoint<T> {
 /** A generated client's `ENDPOINTS`, keyed by row name. */
 export type GeneratedEndpoints = Readonly<Record<string, GeneratedEndpoint<unknown>>>;
 
+// The fixed waits of httpwire's own retryable 503s, catalog.go's libraryDelays.
+const FIXED_WAIT_MS: Readonly<Record<string, number>> = {
+  store_unavailable: 5000,
+  accounts_unavailable: 5000,
+  sealing_key_unavailable: 5000,
+  idempotency_store_full: 60000,
+};
+
 /** A catalog row as the document's `x-error-codes` publishes it. */
 export interface ErrorCodeSpec {
   /** The status the catalog answers the code with. */
@@ -44,6 +52,11 @@ export interface FakeServerOptions {
   readonly account?: string;
   /** The rows that set or clear the session, as a `SetsCredential` row does. */
   readonly setsCredential?: readonly string[];
+  /**
+   * The `Public` rows, which read no account: the fake checks no `Account-Expect` there and names
+   * no `Account-Hint` but the one a `setsCredential` answer names.
+   */
+  readonly publicRows?: readonly string[];
 }
 
 /** One request the fake routed to a row. */
@@ -78,7 +91,10 @@ export interface AnswerOptions {
   readonly headers?: Readonly<Record<string, string>>;
   /** Answer only a request whose path parameters hold these values. */
   readonly params?: Readonly<Record<string, string>>;
-  /** On a `setsCredential` row, the account the answer leaves signed in, `""` signed out. */
+  /**
+   * On a `setsCredential` row, the account the answer leaves signed in, `""` signed out; absent,
+   * the session stays as it is.
+   */
   readonly accountHint?: string;
 }
 
@@ -110,7 +126,11 @@ export interface RefuseOptions {
 export interface FakeServer {
   /** The `fetch` to hand the generated client. */
   readonly fetch: typeof fetch;
-  /** Registers `data` as `ep`'s answer, throwing when the row declares no such status or its decoder refuses the data. */
+  /**
+   * Registers `data` as `ep`'s answer, throwing when the row declares no such status or its decoder
+   * refuses the data. A `Blob` is answered as its bytes and media type (`application/octet-stream`
+   * when it has none), and the decoder gets the `Blob` itself.
+   */
   answer<T>(ep: GeneratedEndpoint<T>, data: T, o?: AnswerOptions): void;
   /** Registers a refusal of `ep` with `code`, throwing when the code is outside the row's union or its status is off the catalog. */
   refuse(ep: GeneratedEndpoint<unknown>, code: string, o?: RefuseOptions): void;
@@ -148,7 +168,7 @@ interface Route {
 
 interface Registered {
   readonly params: Params | undefined;
-  readonly respond: (requestId: string, hint: string) => Response;
+  readonly respond: (requestId: string, hint: string | undefined) => Response;
 }
 
 function segment(s: string): string | undefined {
@@ -460,6 +480,12 @@ export function createFakeServer(o: FakeServerOptions): FakeServer {
       throw new Error(`fake server: setsCredential names no row ${name}`);
     }
   }
+  const publicRows = new Set(o.publicRows);
+  for (const name of publicRows) {
+    if (!Object.hasOwn(o.endpoints, name)) {
+      throw new Error(`fake server: publicRows names no row ${name}`);
+    }
+  }
 
   const own = (ep: GeneratedEndpoint<unknown>): void => {
     if (o.endpoints[ep.name] !== ep) {
@@ -469,7 +495,7 @@ export function createFakeServer(o: FakeServerOptions): FakeServer {
   const register = (name: string, r: Registered): void => {
     registered.set(name, [r, ...(registered.get(name) ?? [])]);
   };
-  // httpwire's commitWriter: the hint once the principal is resolved, and no-store on every answer.
+  // httpwire's wireWriter: the hint once the principal is resolved, and no-store on every answer.
   const headers = (
     requestId: string,
     hint: string | undefined,
@@ -515,8 +541,11 @@ export function createFakeServer(o: FakeServerOptions): FakeServer {
       ),
     ).join(", ");
   // httpwire's API.expected: a malformed or unequal Account-Expect, or none on a write by a
-  // session or to a credential-setting row, is account_mismatch.
+  // session or to a credential-setting row, is account_mismatch; a Public row checks none.
   const expected = (req: Request, name: string): boolean => {
+    if (publicRows.has(name)) {
+      return true;
+    }
     const v = req.headers.get(ACCOUNT_EXPECT);
     if (v === null) {
       const write = req.method !== "GET" && req.method !== "HEAD";
@@ -568,12 +597,13 @@ export function createFakeServer(o: FakeServerOptions): FakeServer {
       return envelope("account_mismatch", 409, requestId, session);
     }
     const got = params;
+    const hint = publicRows.has(name) ? undefined : session;
     const hit = registered.get(name)?.find((r) => holds(r.params, got));
     if (hit !== undefined) {
-      return hit.respond(requestId, session);
+      return hit.respond(requestId, hint);
     }
     if (name === STREAM_ROW && stream !== undefined) {
-      return stream.serve(req, headers(requestId, session));
+      return stream.serve(req, headers(requestId, hint));
     }
     return fail(`${name} has no answer for ${req.method} ${url.pathname}`);
   };
@@ -593,11 +623,6 @@ export function createFakeServer(o: FakeServerOptions): FakeServer {
       if (named !== undefined && !credentialRows.has(ep.name)) {
         throw new Error(`fake server: ${ep.name} sets no credential, so names no account hint`);
       }
-      if (named === undefined && credentialRows.has(ep.name)) {
-        throw new Error(
-          `fake server: ${ep.name} sets a credential, so its answer names accountHint`,
-        );
-      }
       const status = a.status ?? ep.statuses[0];
       if (status === undefined || !ep.statuses.includes(status)) {
         throw new Error(`fake server: ${ep.name} declares no status ${String(status)}`);
@@ -606,9 +631,11 @@ export function createFakeServer(o: FakeServerOptions): FakeServer {
       if (bodiless && data !== undefined) {
         throw new Error(`fake server: ${ep.name} answers ${String(status)} with no body`);
       }
-      const text = bodiless ? undefined : (JSON.stringify(data) as string | undefined);
+      const blob = data instanceof Blob ? data : undefined;
+      const text =
+        bodiless || blob !== undefined ? undefined : (JSON.stringify(data) as string | undefined);
       try {
-        ep.decode(text === undefined ? undefined : JSON.parse(text), status);
+        ep.decode(blob ?? (text === undefined ? undefined : JSON.parse(text)), status);
       } catch (err) {
         throw new Error(`fake server: ${ep.name} cannot answer this data at ${String(status)}`, {
           cause: err,
@@ -621,6 +648,12 @@ export function createFakeServer(o: FakeServerOptions): FakeServer {
             session = named;
           }
           const h = headers(id, named ?? hint, a.headers);
+          if (blob !== undefined) {
+            if (!h.has("Content-Type")) {
+              h.set("Content-Type", blob.type === "" ? "application/octet-stream" : blob.type);
+            }
+            return new Response(blob, { status, headers: h });
+          }
           if (text === undefined) {
             return new Response(null, { status, headers: h });
           }
@@ -651,8 +684,8 @@ export function createFakeServer(o: FakeServerOptions): FakeServer {
         message: internal ? "internal error" : code,
         remediation: spec?.remediation ?? "",
       };
-      // httpwire's Catalog.WriteError writes a zero wait as none.
-      const wait = r.retryAfterMs === 0 ? undefined : r.retryAfterMs;
+      // httpwire's Catalog.WriteError writes a code's fixed wait over the caller's, and a zero wait as none.
+      const wait = FIXED_WAIT_MS[code] ?? (r.retryAfterMs === 0 ? undefined : r.retryAfterMs);
       const upstream =
         r.upstream === undefined
           ? undefined
@@ -677,7 +710,8 @@ export function createFakeServer(o: FakeServerOptions): FakeServer {
         throw new Error(`fake server: ${ep.name}'s ${code} refusal is not a valid envelope`);
       }
       // RFC 9110 section 10.2.3: delay-seconds, rounded up as the Go writer rounds.
-      const retry = wait === undefined ? {} : { "Retry-After": String(Math.ceil(wait / 1000)) };
+      const retry: Record<string, string> =
+        wait === undefined ? {} : { "Retry-After": String(Math.ceil(wait / 1000)) };
       register(ep.name, {
         params: r.params,
         respond: (id, hint) => {

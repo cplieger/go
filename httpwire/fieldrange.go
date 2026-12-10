@@ -5,8 +5,8 @@ import (
 	"slices"
 )
 
-// The field codes the binder and the schema check answer in a FieldError,
-// the TS half's SCHEMA_FIELD_CODES in the same order. An app's own codes,
+// The field codes the binder answers in a FieldError, the TS half's
+// SCHEMA_FIELD_CODES in the same order. An app's own codes,
 // from a Refusal method, sit beside them.
 const (
 	FieldCodeMalformed = "malformed"
@@ -29,7 +29,10 @@ const (
 	RangeItems      RangeUnit = "items"
 )
 
-var rangeUnits = []RangeUnit{RangeValue, RangeCharacters, RangeBytes, RangeItems}
+// Values lists every unit, in the order a document lists them.
+func (RangeUnit) Values() []string {
+	return []string{string(RangeValue), string(RangeCharacters), string(RangeBytes), string(RangeItems)}
+}
 
 // FieldRange is the bounds a FieldCodeRange refusal broke; a nil bound is
 // none. The writer leaves out a range on any other code, one with Min above
@@ -76,8 +79,8 @@ func rangeProblem(code string, r *FieldRange) string {
 	switch {
 	case code != FieldCodeRange:
 		return "a range on a code other than " + FieldCodeRange
-	case !slices.Contains(rangeUnits, r.Of):
-		return fmt.Sprintf("a unit outside %q", rangeUnits)
+	case !slices.Contains(r.Of.Values(), string(r.Of)):
+		return fmt.Sprintf("a unit outside %q", r.Of.Values())
 	case !safe(r.Min) || !safe(r.Max):
 		return "a bound past ±(2^53 - 1)"
 	case r.Min != nil && r.Max != nil && *r.Min > *r.Max:
