@@ -64,21 +64,11 @@ func (c *countingBody) Read(p []byte) (int, error) {
 
 func (*countingBody) Close() error { return nil }
 
-// FuzzDecodeBody drives the REAL DecodeBody over arbitrary request-body bytes
-// and asserts, for every input:
-//
-//  1. It never panics (fuzz-harness invariant).
-//  2. Reads stay bounded by the MaxJSONBody cap: the underlying body is never
-//     read past MaxJSONBody+1 bytes, so a huge/streaming body cannot cause an
-//     unbounded read (the security half of "cap enforced"). The concrete
-//     oversized-body -> 400 rejection is pinned by TestDecodeBody_tooLarge;
-//     this target proves the read bound holds for arbitrary content.
-//  3. Within the cap, where the MaxBytesReader never fires, reading the body
-//     off the request changes no verdict: DecodeBody returns true iff
-//     jsonx.Unmarshal accepts the same bytes whole under the same limits, and
-//     every body it accepts is one json.Unmarshal accepts too.
-//  4. Success writes no response body; failure writes a 400 "bad_request"
-//     ErrorResponse carrying the exact errMsg the caller passed.
+// FuzzDecodeBody asserts, for any body, that DecodeBody never reads past
+// MaxJSONBody+1 bytes; that within the cap it accepts exactly what
+// jsonx.Unmarshal accepts under the same limits, and nothing json.Unmarshal
+// refuses; and that it writes nothing on success and a 400 bad_request
+// carrying errMsg on failure.
 func FuzzDecodeBody(f *testing.F) {
 	for _, s := range decodeSeeds {
 		f.Add(s)
