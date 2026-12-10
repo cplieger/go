@@ -23,6 +23,21 @@ func TestReadStatesListsTheSixInOrder(t *testing.T) {
 	}
 }
 
+// Values lists every declared state once, in declaration order, so a state
+// added later cannot be left out of the list a wire document reads.
+func TestReadStateValuesListsEveryState(t *testing.T) {
+	want := make([]string, len(allReadStates))
+	for i, s := range allReadStates {
+		want[i] = string(s)
+	}
+	if got := ReadState("").Values(); !slices.Equal(got, want) {
+		t.Errorf("Values() = %v, want %v", got, want)
+	}
+	if got := ReadStates(); !slices.Equal(got, ReadState("").Values()) {
+		t.Errorf("ReadStates() = %v, want Values()", got)
+	}
+}
+
 func TestZeroReadIsUnread(t *testing.T) {
 	if got := FoldParts(Read{}); got.State != ReadUnread {
 		t.Errorf("FoldParts(Read{}).State = %q, want unread", got.State)
