@@ -125,6 +125,10 @@ const (
 	// ProxyFixedHostInvalid means a WithFixedHosts entry is not a host name
 	// the address check accepts.
 	ProxyFixedHostInvalid
+	// ProxyProtocolsRefused means the transport's Protocols enable
+	// unencrypted HTTP/2 without HTTP/1, under which net/http pools http and
+	// https connections by host and port alone.
+	ProxyProtocolsRefused
 )
 
 var proxyReasonNames = [...]string{
@@ -140,6 +144,7 @@ var proxyReasonNames = [...]string{
 	ProxyClosed:           "closed",
 	ProxyBadResponse:      "bad_response",
 	ProxyFixedHostInvalid: "fixed_host_invalid",
+	ProxyProtocolsRefused: "protocols_refused",
 }
 
 // String returns the reason's snake_case label, or ProxyReason(n) for a value
@@ -365,6 +370,12 @@ func (p *proxyDialer) originTLSConfig(addr string) *tls.Config {
 // dial routes one connection for scheme: direct with the guard when fn
 // answers nil, else through the proxy to what targets returns.
 func (p *proxyDialer) dial(ctx context.Context, scheme, network, addr string) (net.Conn, error) {
+	// net/http's h2 pool keys by host and port alone under these Protocols
+	// (net/http/internal/http2 authorityAddr), so an https request can reuse
+	// a plaintext connection dialed for http and routed by its answer.
+	if pr := p.tr.Protocols; pr != nil && pr.UnencryptedHTTP2() && !pr.HTTP1() {
+		return nil, p.fail(ctx, ProxyProtocolsRefused, "", nil)
+	}
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
 		return p.direct(ctx, network, addr)

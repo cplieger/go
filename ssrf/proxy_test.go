@@ -869,14 +869,14 @@ func TestProxyError_renders(t *testing.T) {
 		t.Errorf("ProxyReason(0).String() = %q", got)
 	}
 	seen := map[string]bool{}
-	for r := ProxyFuncFailed; r <= ProxyFixedHostInvalid; r++ {
+	for r := ProxyFuncFailed; r <= ProxyProtocolsRefused; r++ {
 		s := r.String()
 		if s == "" || strings.HasPrefix(s, "ProxyReason(") || seen[s] {
 			t.Errorf("ProxyReason(%d).String() = %q, want a distinct label", int(r), s)
 		}
 		seen[s] = true
 	}
-	if got := (ProxyFixedHostInvalid + 1).String(); !strings.HasPrefix(got, "ProxyReason(") {
+	if got := (ProxyProtocolsRefused + 1).String(); !strings.HasPrefix(got, "ProxyReason(") {
 		t.Errorf("past the last reason String() = %q, want ProxyReason(n)", got)
 	}
 }

@@ -54,6 +54,7 @@ Its message is `ssrf proxy <host>:<port>: <reason>` with the proxy's host and po
 | `ProxyClosed` | `closed` | The proxy closed the connection before the tunnel opened |
 | `ProxyBadResponse` | `bad_response` | The proxy's answer was malformed, over 16 KiB, or followed by data before the client spoke |
 | `ProxyFixedHostInvalid` | `fixed_host_invalid` | A `WithFixedHosts` entry is not a host name the host check accepts |
+| `ProxyProtocolsRefused` | `protocols_refused` | The transport's `Protocols` enable unencrypted HTTP/2 without HTTP/1, under which `net/http` pools `http://` and `https://` connections together. Turn HTTP/1 on or unencrypted HTTP/2 off |
 
 ## Invalid host or non-public address
 

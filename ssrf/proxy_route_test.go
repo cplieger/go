@@ -22,6 +22,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -232,6 +233,55 @@ func TestWithProxy_usesFieldsSetAfterConstruction(t *testing.T) {
 	body, alpn, err := getWithALPN(t, &http.Client{Transport: tr}, "https://example.com/")
 	if err != nil || body != "HTTP/1.1" || alpn != "http/1.1" {
 		t.Errorf("GET = %q over ALPN %q, %v; want HTTP/1.1 over http/1.1", body, alpn, err)
+	}
+}
+
+// Unencrypted HTTP/2 without HTTP/1 makes net/http pool http and https
+// connections by host and port alone (net/http/internal/http2 authorityAddr),
+// so an https request could ride a plaintext connection routed for http.
+// Every dial on such a transport is refused before fn is asked; with HTTP/1
+// also on, the dial goes on to fn's answer.
+func TestWithProxy_refusesUnencryptedHTTP2WithoutHTTP1(t *testing.T) {
+	t.Parallel()
+	cases := map[string]struct {
+		set     func(*http.Protocols)
+		refused bool
+	}{
+		"h2 and h2c":     {set: func(p *http.Protocols) { p.SetHTTP2(true); p.SetUnencryptedHTTP2(true) }, refused: true},
+		"h2c only":       {set: func(p *http.Protocols) { p.SetUnencryptedHTTP2(true) }, refused: true},
+		"h1, h2 and h2c": {set: func(p *http.Protocols) { p.SetHTTP1(true); p.SetHTTP2(true); p.SetUnencryptedHTTP2(true) }},
+		"h1 and h2c":     {set: func(p *http.Protocols) { p.SetHTTP1(true); p.SetUnencryptedHTTP2(true) }},
+		"h2 without h1":  {set: func(p *http.Protocols) { p.SetHTTP2(true) }},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var asked atomic.Int32
+			tr := SafeTransport(WithResolver(nameResolver{"example.com": {publicV4}}), WithProxy(func(*http.Request) (*url.URL, error) {
+				asked.Add(1)
+				return &url.URL{Scheme: "ftp", Host: "127.0.0.1:1"}, nil
+			}))
+			tr.Protocols = new(http.Protocols)
+			tc.set(tr.Protocols)
+			want, wantAsked := ProxySchemeRefused, int32(2)
+			if tc.refused {
+				want, wantAsked = ProxyProtocolsRefused, 0
+			}
+			for scheme, dial := range map[string]func(context.Context, string, string) (net.Conn, error){
+				"http": tr.DialContext, "https": tr.DialTLSContext,
+			} {
+				conn, err := dial(t.Context(), "tcp", "example.com:443")
+				if err == nil {
+					_ = conn.Close()
+				}
+				if pe, ok := errors.AsType[*ProxyError](err); !ok || pe.Reason != want {
+					t.Errorf("%s dial error = %v, want a *ProxyError with reason %s", scheme, err, want)
+				}
+			}
+			if n := asked.Load(); n != wantAsked {
+				t.Errorf("proxy function asked %d times, want %d", n, wantAsked)
+			}
+		})
 	}
 }
 
