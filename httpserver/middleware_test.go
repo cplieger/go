@@ -1357,39 +1357,30 @@ func TestNoStore_composesInChainOnEveryResponse(t *testing.T) {
 	}
 }
 
-// TestCrossOriginProtectionComposesWithChain pins the package doc's claim that
-// net/http.CrossOriginProtection needs no wrapper here: its Handler method
-// satisfies Middleware directly, and SetDenyHandler makes the refusal speak this
-// package's error envelope with the request-id correlation.
-//
-// It exists because the alternative — a httpserver.CrossOriginProtection option or
-// middleware — is a recurring proposal, and the answer is a compile-time fact
-// plus a wire assertion rather than an opinion. If either ever stops holding,
-// the doc recipe is wrong and this says so.
-func TestCrossOriginProtectionComposesWithChain(t *testing.T) {
-	cop := http.NewCrossOriginProtection()
-	cop.SetDenyHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		httpserver.WriteError(w, r, http.StatusForbidden, "cross_origin_denied", "cross-origin request denied")
-	}))
-
-	// The load-bearing line: cop.Handler is passed straight into Chain's
-	// ...Middleware parameter, so this compiling IS the proof that no adapter
-	// and no wrapper option is needed.
-	h := httpserver.Chain(okHandler(),
+// TestCrossOriginRefusalInsideChain checks that CrossOrigin wrapped inside
+// Chain answers its refusal in this package's error envelope, carrying the
+// request id Logging set and the headers SecurityHeaders adds.
+func TestCrossOriginRefusalInsideChain(t *testing.T) {
+	writes := httpserver.CrossOrigin(okHandler(), nil, httpserver.CrossOriginConfig{
+		Origins:           func() []string { return []string{"https://app.example"} },
+		CredentialCookies: []string{"session"},
+	})
+	h := httpserver.Chain(writes,
 		httpserver.Logging(httpserver.WithLogger(discardLogger())),
-		cop.Handler,
 		httpserver.SecurityHeaders(),
 	)
 
 	cases := []struct {
-		name, method, secFetch, origin string
-		wantStatus                     int
+		name, method, cookie, secFetch, origin string
+		wantStatus                             int
 	}{
-		{"safe GET is allowed even cross-site", http.MethodGet, "cross-site", "", http.StatusOK},
-		{"same-origin POST is allowed", http.MethodPost, "same-origin", "", http.StatusOK},
-		{"cross-site POST is denied", http.MethodPost, "cross-site", "", http.StatusForbidden},
-		{"foreign Origin POST is denied", http.MethodPost, "", "https://evil.example", http.StatusForbidden},
-		{"headerless POST is treated as non-browser", http.MethodPost, "", "", http.StatusOK},
+		{"safe GET is allowed even cross-site", http.MethodGet, "session=abc", "cross-site", "", http.StatusOK},
+		{"same-origin POST is allowed", http.MethodPost, "session=abc", "same-origin", "", http.StatusOK},
+		{"configured Origin POST is allowed", http.MethodPost, "session=abc", "", "https://app.example", http.StatusOK},
+		{"cross-site POST is denied", http.MethodPost, "session=abc", "cross-site", "", http.StatusForbidden},
+		{"foreign Origin POST is denied", http.MethodPost, "session=abc", "", "https://evil.example", http.StatusForbidden},
+		{"headerless POST with the cookie is denied", http.MethodPost, "session=abc", "", "", http.StatusForbidden},
+		{"headerless POST without the cookie is allowed", http.MethodPost, "", "", "", http.StatusOK},
 	}
 	for _, tc := range cases {
 		// The bubble goes INSIDE the subtest: t.Run panics with
@@ -1402,6 +1393,9 @@ func TestCrossOriginProtectionComposesWithChain(t *testing.T) {
 				req, err := http.NewRequestWithContext(t.Context(), tc.method, srv.URL+"/x", nil)
 				if err != nil {
 					t.Fatalf("build request: %v", err)
+				}
+				if tc.cookie != "" {
+					req.Header.Set("Cookie", tc.cookie)
 				}
 				if tc.secFetch != "" {
 					req.Header.Set("Sec-Fetch-Site", tc.secFetch)
@@ -1418,8 +1412,8 @@ func TestCrossOriginProtectionComposesWithChain(t *testing.T) {
 				if resp.StatusCode != tc.wantStatus {
 					t.Errorf("status = %d, want %d", resp.StatusCode, tc.wantStatus)
 				}
-				// SecurityHeaders sits inside the deny handler's chain, unlike a
-				// refusal net/http answers below the handler (see
+				// SecurityHeaders wraps the refusal, unlike one net/http answers
+				// below the handler (see
 				// TestMaxHeaderValueCountRefusalIsInvisibleToTheChain).
 				if got := resp.Header.Get("X-Content-Type-Options"); got != "nosniff" {
 					t.Errorf("X-Content-Type-Options = %q, want nosniff", got)
@@ -1431,8 +1425,8 @@ func TestCrossOriginProtectionComposesWithChain(t *testing.T) {
 				if err := json.NewDecoder(resp.Body).Decode(&env); err != nil {
 					t.Fatalf("decode refusal envelope: %v", err)
 				}
-				if env.Code != "cross_origin_denied" {
-					t.Errorf("code = %q, want cross_origin_denied", env.Code)
+				if env.Code != "cross_origin_refused" {
+					t.Errorf("code = %q, want cross_origin_refused", env.Code)
 				}
 				if env.RequestID == "" {
 					t.Error("request_id is empty: the refusal lost its correlation id")
