@@ -288,7 +288,7 @@ type proxyDialer struct {
 	fn           func(*http.Request) (*url.URL, error)
 	direct       func(ctx context.Context, network, addr string) (net.Conn, error)
 	tls          *tls.Config
-	dialer       *net.Dialer
+	dialer       net.Dialer
 	resolver     Resolver
 	policy       AddressPolicy
 	allowedPorts map[uint16]struct{}
@@ -530,7 +530,7 @@ func (p *proxyDialer) open(ctx context.Context, pt *proxyTarget, proxyIPs []neti
 // dialer runs no socket hook, the target's or the caller's: the proxy is the
 // one address the target policy does not judge.
 func (p *proxyDialer) dialProxy(ctx context.Context, pt *proxyTarget, ips []netip.Addr) (net.Conn, ProxyReason, error) {
-	d := *p.dialer
+	d := p.dialer
 	d.Control, d.ControlContext = nil, nil
 	var lastErr error
 	for _, ip := range capDialList(p.logger, ips) {
@@ -629,7 +629,7 @@ func httpConnect(conn net.Conn, pt *proxyTarget, target string) (ProxyReason, er
 	code, _, _ := strings.Cut(rest, " ")
 	status, convErr := strconv.Atoi(code)
 	switch {
-	case !strings.HasPrefix(proto, "HTTP/1.") || len(code) != 3 || convErr != nil:
+	case (proto != "HTTP/1.1" && proto != "HTTP/1.0") || len(code) != 3 || convErr != nil:
 		return ProxyBadResponse, nil
 	case status == http.StatusProxyAuthRequired:
 		return ProxyAuthRequired, nil

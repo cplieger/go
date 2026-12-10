@@ -274,6 +274,9 @@ func WithAddressPolicy(p AddressPolicy) TransportOption {
 // defense-in-depth layer against DNS rebinding and must not be bypassed. Its
 // ControlContext is cleared on the transport's copy for the same reason,
 // since a set ControlContext would run in place of Control.
+//
+// SafeTransport copies d when it builds the transport, so a later change to
+// d reaches no dial, direct or through a proxy.
 func WithDialer(d *net.Dialer) TransportOption {
 	return func(c *transportConfig) {
 		if d != nil {
@@ -1306,7 +1309,7 @@ func SafeTransport(opts ...TransportOption) *http.Transport {
 	}
 	if cfg.proxy != nil {
 		pd := &proxyDialer{
-			fn: cfg.proxy, direct: dial, tls: cfg.proxyTLS, dialer: cfg.dialer, resolver: cfg.resolver,
+			fn: cfg.proxy, direct: dial, tls: cfg.proxyTLS, dialer: *cfg.dialer, resolver: cfg.resolver,
 			policy: cfg.policy, allowedPorts: cfg.allowedPorts, logger: cfg.logger, tr: tr,
 			fixedHosts: cfg.fixedHosts, fixedInvalid: cfg.fixedHostsInvalid, denyKind: denyKind,
 		}

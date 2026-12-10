@@ -637,6 +637,42 @@ func TestWithProxy_nilDialsDirectWithTheGuard(t *testing.T) {
 	})
 }
 
+// SafeTransport copies the dialer it was given: a change to that dialer
+// afterwards reaches neither the direct dial nor the proxy dial.
+func TestWithDialer_changedAfterConstructionReachesNoDial(t *testing.T) {
+	t.Parallel()
+	origin := plainOrigin(t)
+	originPort := origin.Listener.Addr().(*net.TCPAddr).AddrPort().Port()
+	p := newConnectProxy(t, false, func(p *connectProxy) { p.origin = origin.Listener.Addr().String() })
+	lan := netip.MustParsePrefix("127.0.0.0/8")
+	allowLAN := func(a netip.Addr) bool { return lan.Contains(a) || IsPublicAddr(a) }
+	noProxy := func(r *http.Request) (*url.URL, error) {
+		if r.URL.Hostname() == "nas.lan" {
+			return nil, nil
+		}
+		return p.url("http"), nil
+	}
+	d := &net.Dialer{Timeout: 5 * time.Second}
+	tr := SafeTransport(WithDialer(d), WithAddressPolicy(allowLAN), WithProxy(noProxy), WithAllowedPorts(originPort, 443),
+		WithResolver(nameResolver{"nas.lan": {netip.MustParseAddr("127.0.0.1")}, "example.com": {publicV4}}))
+	d.LocalAddr = &net.UnixAddr{Name: "changed", Net: "unix"}
+	for name, addr := range map[string]string{
+		"direct":            net.JoinHostPort("nas.lan", strconv.Itoa(int(originPort))),
+		"through the proxy": "example.com:443",
+	} {
+		t.Run(name, func(t *testing.T) {
+			conn, err := tr.DialContext(t.Context(), "tcp", addr)
+			if err != nil {
+				t.Fatalf("dial %s after the dialer changed: %v", addr, err)
+			}
+			_ = conn.Close()
+		})
+	}
+	if got := p.requests(); len(got) != 1 || got[0].line != "CONNECT 8.8.8.8:443 HTTP/1.1" {
+		t.Errorf("proxy saw %+v, want one CONNECT 8.8.8.8:443", got)
+	}
+}
+
 // A listed host is named in the tunnel and never resolved client-side, over
 // HTTP CONNECT and over SOCKS5 with ATYP domain; the entry matches ignoring
 // case and a trailing dot.

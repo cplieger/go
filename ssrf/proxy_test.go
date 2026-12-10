@@ -41,17 +41,19 @@ type connectRequest struct{ line, host, auth string }
 
 // connectProxy is an HTTP CONNECT proxy on loopback. It records every request
 // and answers with status when set or 403 to the refuse authority, else hands
-// the hijacked connection to answer when set, else answers 200 and splices the
-// tunnel to origin, whatever address the request named.
+// the hijacked connection to answer when set, else answers established (an
+// HTTP/1.1 200 by default) and splices the tunnel to origin, whatever address
+// the request named.
 type connectProxy struct {
-	srv    *httptest.Server
-	answer func(net.Conn)
-	origin string
-	refuse string
-	seen   []connectRequest
-	mu     sync.Mutex
-	conns  atomic.Int32
-	status int
+	srv         *httptest.Server
+	answer      func(net.Conn)
+	origin      string
+	refuse      string
+	established string
+	seen        []connectRequest
+	mu          sync.Mutex
+	conns       atomic.Int32
+	status      int
 }
 
 func newConnectProxy(t *testing.T, useTLS bool, configure func(*connectProxy)) *connectProxy {
@@ -105,7 +107,11 @@ func (p *connectProxy) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer up.Close()
-	_, _ = io.WriteString(conn, "HTTP/1.1 200 Connection established\r\n\r\n")
+	established := p.established
+	if established == "" {
+		established = "HTTP/1.1 200 Connection established"
+	}
+	_, _ = io.WriteString(conn, established+"\r\n\r\n")
 	go func() {
 		_, _ = io.Copy(up, buf.Reader)
 		_ = up.Close()
@@ -233,6 +239,27 @@ func TestWithProxy_tunnelsToTheCheckedAddress(t *testing.T) {
 			want := connectRequest{line: "CONNECT " + authority + " HTTP/1.1", host: authority, auth: wantAuth}
 			if got := p.requests(); len(got) != 1 || got[0] != want {
 				t.Errorf("proxy saw %+v, want exactly %+v", got, want)
+			}
+		})
+	}
+}
+
+// A 2xx answer over HTTP/1.0 or HTTP/1.1 opens the tunnel.
+func TestWithProxy_acceptsAnHTTP1Answer(t *testing.T) {
+	t.Parallel()
+	for name, established := range map[string]string{
+		"version 1.0": "HTTP/1.0 200 Connection established",
+		"version 1.1": "HTTP/1.1 204 No Content",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			origin, pool, _ := tlsOrigin(t)
+			p := newConnectProxy(t, false, func(p *connectProxy) {
+				p.origin, p.established = origin.Listener.Addr().String(), established
+			})
+			client := proxiedClient(t, pool, WithResolver(nameResolver{"example.com": {publicV4}}), WithProxy(proxyAt(p.url("http"))))
+			if body, err := getBody(t, client, "https://example.com/"); err != nil || body != "origin:example.com" {
+				t.Errorf("GET = %q, %v; want origin:example.com", body, err)
 			}
 		})
 	}
@@ -399,10 +426,12 @@ func closedPort(t *testing.T) string {
 
 func proxyFailures() map[string]proxyFailure {
 	m := map[string]proxyFailure{
-		"407":      answering(ProxyAuthRequired, func(p *connectProxy) { p.status = http.StatusProxyAuthRequired }),
-		"403":      answering(ProxyRefused, func(p *connectProxy) { p.status = http.StatusForbidden }),
-		"closes":   answering(ProxyClosed, func(p *connectProxy) { p.answer = func(net.Conn) {} }),
-		"not HTTP": answering(ProxyBadResponse, func(p *connectProxy) { p.answer = rawAnswer("SSH-2.0-OpenSSH_9.9\r\n\r\n") }),
+		"407":                  answering(ProxyAuthRequired, func(p *connectProxy) { p.status = http.StatusProxyAuthRequired }),
+		"403":                  answering(ProxyRefused, func(p *connectProxy) { p.status = http.StatusForbidden }),
+		"closes":               answering(ProxyClosed, func(p *connectProxy) { p.answer = func(net.Conn) {} }),
+		"not HTTP":             answering(ProxyBadResponse, func(p *connectProxy) { p.answer = rawAnswer("SSH-2.0-OpenSSH_9.9\r\n\r\n") }),
+		"version 1.2":          answering(ProxyBadResponse, func(p *connectProxy) { p.answer = rawAnswer("HTTP/1.2 200 OK\r\n\r\n") }),
+		"version not a number": answering(ProxyBadResponse, func(p *connectProxy) { p.answer = rawAnswer("HTTP/1.x 200 OK\r\n\r\n") }),
 		"data after 200": answering(ProxyBadResponse, func(p *connectProxy) {
 			p.answer = rawAnswer("HTTP/1.1 200 OK\r\n\r\nHTTP/1.1 200 OK\r\n\r\n")
 		}),
