@@ -377,13 +377,16 @@ func TestSafeControl_unparseable_port_with_allowlist(t *testing.T) {
 	}
 }
 
-// Control hook blocks an IPv6 link-local literal carrying a zone ID.
+// Control hook blocks an IPv6 literal carrying a zone ID, link-local or
+// global, whatever the policy allows.
 func TestRegression_control_hook_zone_id(t *testing.T) {
 	t.Parallel()
-	ctrl := safeControl(isPublicAddr, map[uint16]struct{}{443: {}}, nil)
-	err := ctrl("tcp6", "[fe80::1%eth0]:443", nil)
-	if err == nil {
-		t.Error("Control hook did not block link-local with zone ID")
+	allowAll := func(netip.Addr) bool { return true }
+	for _, addr := range []string{"[fe80::1%eth0]:443", "[2606:4700::1111%eth0]:443"} {
+		ctrl := safeControl(allowAll, map[uint16]struct{}{443: {}}, nil)
+		if serr, ok := errors.AsType[*Error](ctrl("tcp6", addr, nil)); !ok || serr.Kind != KindNonPublicIP {
+			t.Errorf("Control(%s) = %v, want a KindNonPublicIP refusal", addr, serr)
+		}
 	}
 }
 
@@ -624,5 +627,32 @@ func TestRegression_caps_dial_attempts_at_maxDialIPs(t *testing.T) {
 	dialAttempts := total - resolved
 	if dialAttempts != 8 {
 		t.Errorf("dial attempts = %d, want 8 (maxDialIPs cap); total policy calls=%d resolved=%d", dialAttempts, total, resolved)
+	}
+}
+
+// A resolver's zoned or invalid address is refused as non-public before any
+// policy sees it, a custom one allowing everything included: a zone drops out
+// of every prefix match, and a zero Addr names nothing to dial.
+func TestSafeDialContext_refusesAZonedOrInvalidResolvedAddress(t *testing.T) {
+	t.Parallel()
+	allowAll := func(netip.Addr) bool { return true }
+	cases := map[string]netip.Addr{
+		"zoned link-local": netip.MustParseAddr("fe80::1%eth0"),
+		"zoned global":     netip.MustParseAddr("2606:4700::1111%eth0"),
+		"zero":             {},
+	}
+	for name, ip := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := &mockResolver{ips: []netip.Addr{ip}}
+			dial := safeDialContext(&net.Dialer{Timeout: time.Second}, allowAll, r, map[uint16]struct{}{443: {}}, nil, KindPolicyDenied)
+			conn, err := dial(t.Context(), "tcp", "zoned.example:443")
+			if conn != nil {
+				_ = conn.Close()
+			}
+			if serr, ok := errors.AsType[*Error](err); !ok || serr.Kind != KindNonPublicIP {
+				t.Errorf("dial(%s) = %v, want a KindNonPublicIP refusal", name, err)
+			}
+		})
 	}
 }

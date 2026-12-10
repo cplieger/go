@@ -386,11 +386,11 @@ func (p *proxyDialer) dial(ctx context.Context, scheme, network, addr string) (n
 // targets returns what the tunnel names for host: its WithFixedHosts entry,
 // or the first maxDialIPs checked addresses, kept to network's family as a
 // direct dial is. A name has no family, so tcp4 and tcp6 refuse it.
-func (p *proxyDialer) targets(ctx context.Context, network, host string) ([]string, error) {
-	var out []string
+func (p *proxyDialer) targets(ctx context.Context, network, host string) ([]tunnelTarget, error) {
+	var out []tunnelTarget
 	if name := p.fixedName(host); name != "" {
 		if network == networkTCP {
-			out = append(out, name)
+			out = append(out, tunnelTarget{name: name})
 		}
 	} else {
 		safe, err := resolveAndValidate(ctx, p.resolver, p.policy, p.logger, host, p.denyKind)
@@ -399,7 +399,7 @@ func (p *proxyDialer) targets(ctx context.Context, network, host string) ([]stri
 		}
 		for _, ip := range capDialList(p.logger, safe) {
 			if network == networkTCP || (network == networkTCP4) == ip.Is4() {
-				out = append(out, ip.String())
+				out = append(out, tunnelTarget{ip: ip})
 			}
 		}
 	}
@@ -408,6 +408,20 @@ func (p *proxyDialer) targets(ctx context.Context, network, host string) ([]stri
 		return nil, &dialError{msg: "dial: no address of the network's family"}
 	}
 	return out, nil
+}
+
+// tunnelTarget is what a tunnel names: a WithFixedHosts entry, sent as a
+// name, or else a checked address, sent as a number.
+type tunnelTarget struct {
+	ip   netip.Addr
+	name string
+}
+
+func (t tunnelTarget) String() string {
+	if t.name != "" {
+		return t.name
+	}
+	return t.ip.String()
 }
 
 // fixedName returns the WithFixedHosts entry host names, or "" when it names
@@ -442,7 +456,7 @@ func routeRequest(ctx context.Context, scheme, authority string) *http.Request {
 // tunnel resolves the proxy once and opens a tunnel to each target in turn.
 // Only a refusal, close or timeout after the tunnel request was sent moves on
 // to the next target; any other failure is the proxy's own and would repeat.
-func (p *proxyDialer) tunnel(ctx context.Context, pt *proxyTarget, targets []string, port uint16) (net.Conn, error) {
+func (p *proxyDialer) tunnel(ctx context.Context, pt *proxyTarget, targets []tunnelTarget, port uint16) (net.Conn, error) {
 	proxyIPs, err := p.proxyIPs(ctx, pt.host)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -470,11 +484,11 @@ func (p *proxyDialer) tunnel(ctx context.Context, pt *proxyTarget, targets []str
 	return nil, lastErr
 }
 
-// open dials the proxy and opens a tunnel to host and port, closing the
+// open dials the proxy and opens a tunnel to target and port, closing the
 // connection on failure and reporting whether the tunnel request was sent.
 // The dial is bounded by the dialer's timeout and ctx, the handshake by ctx's
 // deadline or proxyHandshakeTimeout, if earlier.
-func (p *proxyDialer) open(ctx context.Context, pt *proxyTarget, proxyIPs []netip.Addr, host string, port uint16) (net.Conn, ProxyReason, bool, error) {
+func (p *proxyDialer) open(ctx context.Context, pt *proxyTarget, proxyIPs []netip.Addr, target tunnelTarget, port uint16) (net.Conn, ProxyReason, bool, error) {
 	raw, reason, cause := p.dialProxy(ctx, pt, proxyIPs)
 	if reason != 0 {
 		return nil, reason, false, cause
@@ -485,7 +499,7 @@ func (p *proxyDialer) open(ctx context.Context, pt *proxyTarget, proxyIPs []neti
 	}
 	_ = raw.SetDeadline(deadline)
 	stop := context.AfterFunc(ctx, func() { _ = raw.SetDeadline(time.Unix(1, 0)) })
-	conn, reason, sent, cause := p.handshake(ctx, raw, pt, host, port)
+	conn, reason, sent, cause := p.handshake(ctx, raw, pt, target, port)
 	if !stop() && reason == 0 {
 		reason = ProxyTimeout
 	}
@@ -536,16 +550,16 @@ func (p *proxyDialer) proxyIPs(ctx context.Context, host string) ([]netip.Addr, 
 	return out, nil
 }
 
-// handshake opens the tunnel to host and port on conn, returning the
+// handshake opens the tunnel to target and port on conn, returning the
 // connection the transport speaks to the origin over and whether the tunnel
 // request was sent: a failure in the https proxy's TLS or the SOCKS5 login is
 // false.
-func (p *proxyDialer) handshake(ctx context.Context, conn net.Conn, pt *proxyTarget, host string, port uint16) (net.Conn, ProxyReason, bool, error) {
+func (p *proxyDialer) handshake(ctx context.Context, conn net.Conn, pt *proxyTarget, target tunnelTarget, port uint16) (net.Conn, ProxyReason, bool, error) {
 	if pt.scheme == schemeSOCKS5 {
 		if reason, cause := socks5Auth(conn, pt); reason != 0 {
 			return nil, reason, false, cause
 		}
-		reason, cause := socks5Connect(conn, host, port)
+		reason, cause := socks5Connect(conn, target, port)
 		return conn, reason, true, cause
 	}
 	if pt.scheme == "https" {
@@ -558,7 +572,7 @@ func (p *proxyDialer) handshake(ctx context.Context, conn net.Conn, pt *proxyTar
 		}
 		conn = tc
 	}
-	reason, cause := httpConnect(conn, pt, net.JoinHostPort(host, strconv.Itoa(int(port))))
+	reason, cause := httpConnect(conn, pt, net.JoinHostPort(target.String(), strconv.Itoa(int(port))))
 	return conn, reason, true, cause
 }
 

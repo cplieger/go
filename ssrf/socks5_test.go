@@ -2,6 +2,7 @@ package ssrf
 
 import (
 	"bytes"
+	"crypto/x509"
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
@@ -368,21 +369,50 @@ func socksFailures() map[string]proxyFailure {
 	}
 }
 
-// The SOCKS5 CONNECT request carries an IP literal with its family's ATYP
-// and a name with ATYP domain and its length.
+// The SOCKS5 CONNECT request carries an address with its family's ATYP,
+// whatever it renders as, and a name with ATYP domain and its length.
 func TestSocks5Request(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
-		host string
-		want []byte
+		target tunnelTarget
+		want   []byte
 	}{
-		{"8.8.8.8", []byte{5, 1, 0, 1, 8, 8, 8, 8, 0x01, 0xbb}},
-		{"2001:4860:4860::8888", append(append([]byte{5, 1, 0, 4}, publicV6.AsSlice()...), 0x01, 0xbb)},
-		{"example.com", append(append([]byte{5, 1, 0, 3, 11}, "example.com"...), 0x01, 0xbb)},
+		{tunnelTarget{ip: netip.MustParseAddr("8.8.8.8")}, []byte{5, 1, 0, 1, 8, 8, 8, 8, 0x01, 0xbb}},
+		{tunnelTarget{ip: publicV6}, append(append([]byte{5, 1, 0, 4}, publicV6.AsSlice()...), 0x01, 0xbb)},
+		{tunnelTarget{ip: netip.MustParseAddr("::ffff:8.8.8.8")}, append(append([]byte{5, 1, 0, 4}, netip.MustParseAddr("::ffff:8.8.8.8").AsSlice()...), 0x01, 0xbb)},
+		{tunnelTarget{name: "example.com"}, append(append([]byte{5, 1, 0, 3, 11}, "example.com"...), 0x01, 0xbb)},
 	}
 	for _, tc := range cases {
-		if got := socks5Request(tc.host, 443); !bytes.Equal(got, tc.want) {
-			t.Errorf("socks5Request(%q) = %x, want %x", tc.host, got, tc.want)
+		if got := socks5Request(tc.target, 443); !bytes.Equal(got, tc.want) {
+			t.Errorf("socks5Request(%v) = %x, want %x", tc.target, got, tc.want)
 		}
+	}
+}
+
+// A zoned or invalid resolver address never reaches a SOCKS5 proxy, whatever
+// the address policy allows, so no target is sent without its zone or as a
+// name.
+func TestWithProxy_socks5NeverSeesAZonedOrInvalidAddress(t *testing.T) {
+	t.Parallel()
+	allowAll := func(netip.Addr) bool { return true }
+	cases := map[string]netip.Addr{
+		"zoned link-local": netip.MustParseAddr("fe80::1%eth0"),
+		"zoned global":     netip.MustParseAddr("2606:4700::1111%eth0"),
+		"zero":             {},
+	}
+	for name, ip := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := newSOCKSProxy(t, nil)
+			client := proxiedClient(t, x509.NewCertPool(), WithAddressPolicy(allowAll),
+				WithResolver(nameResolver{"example.com": {ip}}), WithProxy(proxyAt(s.url(false))))
+			_, err := getBody(t, client, "https://example.com/")
+			if serr, ok := errors.AsType[*Error](err); !ok || serr.Kind != KindNonPublicIP {
+				t.Errorf("GET with a %s answer = %v, want a KindNonPublicIP refusal", name, err)
+			}
+			if n := s.conns.Load(); n != 0 {
+				t.Errorf("socks5 proxy got %d connections, want 0", n)
+			}
+		})
 	}
 }

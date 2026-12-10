@@ -26,7 +26,7 @@ Every connection, TLS and HTTP/2 included, goes through this dial path. The tran
 | `WithProxyTLS(*tls.Config)` | Replaces the TLS configuration for an `https://` proxy, copied when the option is applied |
 | `WithFixedHosts(...string)` | Lists the hosts a proxy tunnel names instead of a checked address. A later call replaces an earlier one |
 
-A nil policy, resolver, dialer, logger, proxy function or proxy TLS configuration is ignored, and the default stays. A refusal by your own address policy reports `KindPolicyDenied`, and a refusal by the default policy reports `KindNonPublicIP`.
+A nil policy, resolver, dialer, logger, proxy function or proxy TLS configuration is ignored, and the default stays. A refusal by your own address policy reports `KindPolicyDenied`, and a refusal by the default policy reports `KindNonPublicIP`. A resolver answer that is a zero `netip.Addr` or carries an IPv6 zone such as `%eth0` is refused with `KindNonPublicIP` before any policy sees it, because a zone drops out of every range check and out of the address a SOCKS5 proxy is sent.
 
 `WithDialer` copies your dialer, so ssrf never changes the one you passed. On the copy it always installs its own `Control` hook and clears `ControlContext`, because a `ControlContext` set by the caller would otherwise take precedence and skip the socket-time check.
 

@@ -251,7 +251,8 @@ type transportConfig struct {
 }
 
 // WithAddressPolicy sets a custom allow/deny policy for resolved IP addresses.
-// The policy is called after unmapping IPv4-mapped IPv6 addresses.
+// The policy is called after unmapping IPv4-mapped IPv6 addresses, and never
+// with a zoned or invalid address, which is refused as [KindNonPublicIP].
 // A nil policy is ignored (the default [IsPublicAddr] policy is retained).
 func WithAddressPolicy(p AddressPolicy) TransportOption {
 	return func(c *transportConfig) {
@@ -1096,6 +1097,10 @@ func safeControl(policy AddressPolicy, allowedPorts map[uint16]struct{}, logger 
 			orDefault(logger).Warn("ssrf control blocked", "reason", "unparseable_ip")
 			return ssrfErr(KindNonPublicIP, host, "SSRF control: cannot parse IP", parseErr)
 		}
+		if addr.Zone() != "" {
+			orDefault(logger).Warn("ssrf control blocked", "reason", "zoned_or_invalid_ip")
+			return ssrfErr(KindNonPublicIP, host, "SSRF control: IP is zoned", nil).withValue(addr.String())
+		}
 		addr = addr.Unmap()
 		if !policy(addr) {
 			orDefault(logger).Warn("ssrf control blocked", "reason", reasonLabel(policyDenyKind))
@@ -1173,6 +1178,12 @@ func resolveAndValidate(ctx context.Context, resolver Resolver, policy AddressPo
 	// Copy the slice so we never mutate the resolver's cached return value.
 	safe := make([]netip.Addr, len(ips))
 	for i := range ips {
+		// A zone drops out of every Prefix.Contains match, so it is refused
+		// before the policy, which would judge the address without it.
+		if !ips[i].IsValid() || ips[i].Zone() != "" {
+			orDefault(logger).Warn("ssrf dial blocked", "reason", "zoned_or_invalid_ip")
+			return nil, ssrfErr(KindNonPublicIP, host, "SSRF dial: resolved IP is zoned or invalid", nil).withValue(ips[i].String())
+		}
 		safe[i] = ips[i].Unmap()
 		if !policy(safe[i]) {
 			orDefault(logger).Warn("ssrf dial blocked", "reason", reasonLabel(policyDenyKind))
