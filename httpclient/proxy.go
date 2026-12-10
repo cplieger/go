@@ -42,9 +42,10 @@ func configureTransport(t *http.Transport, opts []TransportOption) *http.Transpo
 // HTTPS_PROXY and NO_PROXY values with golang.org/x/net/http/httpproxy's
 // matching, so localhost and loopback are never proxied. An empty value is
 // unset. A proxy must be an http, https, socks5 or socks5h URL with a host,
-// an optional port and no path, query or fragment; its userinfo is the
-// proxy's login. A refusal is a *[ProxyError], success a nil error. noProxy
-// is not checked: httpproxy skips an entry it cannot use and exposes no check.
+// an optional port, no path other than /, no query and no fragment; its
+// userinfo is the proxy's login. A refusal is a *[ProxyError], success a nil
+// error. noProxy is not checked: httpproxy skips an entry it cannot use and
+// exposes no check.
 func ProxyFunc(httpProxy, httpsProxy, noProxy string) (func(*http.Request) (*url.URL, error), error) {
 	if r := checkProxyURL(httpProxy); r != 0 {
 		return nil, &ProxyError{Input: ProxyHTTP, Reason: r}

@@ -101,8 +101,6 @@ func (s *socks5Server) serve(c net.Conn, wg *sync.WaitGroup) {
 	_, _ = io.Copy(c, up)
 }
 
-// negotiate picks no-auth, or username and password when s.user is set, and
-// checks the login.
 func (s *socks5Server) negotiate(c net.Conn) bool {
 	hdr := make([]byte, 2)
 	if _, err := io.ReadFull(c, hdr); err != nil || hdr[0] != 5 {
@@ -154,7 +152,6 @@ func readLogin(c net.Conn) (user, pass string, ok bool) {
 	return user, pass, ok
 }
 
-// readConnect reads a CONNECT request and returns its target as host:port.
 func readConnect(c net.Conn) (string, bool) {
 	hdr := make([]byte, 4)
 	if _, err := io.ReadFull(c, hdr); err != nil || hdr[0] != 5 || hdr[1] != 1 {
@@ -252,8 +249,10 @@ func TestProxyFunc_SOCKS5_failure_renders_no_login_or_target(t *testing.T) {
 				}
 				for _, e := range []error{err, httpclient.LogSafeError(err)} {
 					for _, rendered := range []string{e.Error(), fmt.Sprintf("%+v", e), fmt.Sprintf("%#v", e)} {
-						if strings.Contains(rendered, pass) {
-							t.Errorf("error rendering %q carries the proxy password", rendered)
+						for _, secret := range []string{user, pass} {
+							if strings.Contains(rendered, secret) {
+								t.Errorf("error rendering %q carries the proxy login", rendered)
+							}
 						}
 					}
 				}
