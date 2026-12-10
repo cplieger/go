@@ -25,6 +25,7 @@ package ssrf
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -111,6 +112,10 @@ const (
 	// identifier. Distinct from KindNonPublicIP, which means a well-formed host
 	// that points somewhere private.
 	KindInvalidHost
+	// KindProtocolsRefused indicates the transport's Protocols enable
+	// unencrypted HTTP/2 without HTTP/1, under which net/http pools http and
+	// https connections by host and port alone.
+	KindProtocolsRefused
 
 	// Append new Kinds here, before kindEnd, so the values above keep their
 	// numbers.
@@ -251,7 +256,8 @@ type transportConfig struct {
 }
 
 // WithAddressPolicy sets a custom allow/deny policy for resolved IP addresses.
-// The policy is called after unmapping IPv4-mapped IPv6 addresses.
+// The policy is called after unmapping IPv4-mapped IPv6 addresses, and never
+// with a zoned or invalid address, which is refused as [KindNonPublicIP].
 // A nil policy is ignored (the default [IsPublicAddr] policy is retained).
 func WithAddressPolicy(p AddressPolicy) TransportOption {
 	return func(c *transportConfig) {
@@ -262,16 +268,14 @@ func WithAddressPolicy(p AddressPolicy) TransportOption {
 	}
 }
 
-// WithDialer sets a custom [net.Dialer] used for outbound connections.
-// The dialer's DialContext is wrapped with SSRF-safe DNS resolution;
-// callers can customize Timeout, KeepAlive, and other dialer fields.
-// A nil dialer is ignored (the default dialer is retained).
+// WithDialer sets the [net.Dialer] for outbound connections, wrapped with
+// SSRF-safe DNS resolution; its Timeout, KeepAlive and other fields apply. A
+// nil dialer keeps the default.
 //
-// The dialer's Control hook is always overwritten with the SSRF socket-time
-// IP re-validation hook and cannot be supplied by the caller; this is the
-// defense-in-depth layer against DNS rebinding and must not be bypassed. Its
-// ControlContext is cleared on the transport's copy for the same reason,
-// since a set ControlContext would run in place of Control.
+// Its Control hook is always replaced with the socket-time IP check, the
+// layer against DNS rebinding, and its ControlContext is cleared, since a set
+// one would run in place of Control. SafeTransport copies d, so a later
+// change to d reaches no dial, direct or through a proxy.
 func WithDialer(d *net.Dialer) TransportOption {
 	return func(c *transportConfig) {
 		if d != nil {
@@ -756,33 +760,26 @@ var reasonLabels = map[ErrorKind]string{
 	KindBadPort:          "bad_port",
 	KindTooManyRedirects: "too_many_redirects",
 	KindInvalidHost:      "invalid_host",
+	KindProtocolsRefused: "protocols_refused",
 }
 
 // String returns the Kind's snake_case reason label, or "blocked" for a value
-// outside the constants. It is the "reason" the redirect policy and the
-// address-policy refusals log for this Kind. The transport's structural
-// refusals and its disallowed-port refusal log finer labels of their own
-// ("port_not_allowed" for KindBadPort, and "disallowed_network" and
-// "unparseable_ip" for KindNonPublicIP, among others), so a transport line's
-// reason can be finer than String for the Kind the call returns.
+// outside the constants. It is the "reason" the redirect policy, the
+// address-policy refusals and the Protocols refusal log for this Kind. The
+// transport's structural refusals and its disallowed-port refusal log finer
+// labels of their own ("port_not_allowed" for KindBadPort, and
+// "disallowed_network" and "unparseable_ip" for KindNonPublicIP, among
+// others), so a transport line's reason can be finer than String for the Kind
+// the call returns.
 func (k ErrorKind) String() string { return reasonLabel(k) }
 
-// reasonLabel maps an ErrorKind to the bounded, low-cardinality "reason" label
-// emitted by the redirect policy and by the policy-denial branch of the
-// socket-level paths ([safeControl], [safeDialContext]) -- which pass
-// KindNonPublicIP by default or KindPolicyDenied under a custom
-// [WithAddressPolicy]. The validation entry points do not log
-// ([validateURLWithSchemes] carries the reasoning), but every Kind they produce
-// still reaches this table through the redirect policy, which re-validates each
-// hop with [classifyURL] and labels the inner Kind. So the table stays
-// exhaustive; TestReasonLabel_exhaustive fails on a missing entry.
-// The socket-level paths' structural rejections and port checks
-// (checkAllowedPort) intentionally emit their own finer-grained inline labels
-// (e.g. "no_ips_resolved", "disallowed_network", "unparseable_ip",
-// "invalid_address", "dns_failed", "port_not_allowed") that do NOT flow through
-// this helper. A Kind with no entry in the [reasonLabels] table degrades to
-// "blocked"; add an entry there when a routed path emits a new Kind. Never
-// embed hosts/IPs in any reason label.
+// reasonLabel maps an ErrorKind to the bounded "reason" label logged by the
+// redirect policy (which re-validates each hop with [classifyURL], so every
+// validation Kind reaches it), the address-policy refusals ([safeControl],
+// [safeDialContext]) and [refuseProtocols]. TestReasonLabel_exhaustive keeps
+// [reasonLabels] complete; a missing Kind logs "blocked". The structural
+// refusals and checkAllowedPort log finer inline labels of their own. A label
+// never carries a host or address.
 func reasonLabel(kind ErrorKind) string {
 	if label, ok := reasonLabels[kind]; ok {
 		return label
@@ -1096,6 +1093,10 @@ func safeControl(policy AddressPolicy, allowedPorts map[uint16]struct{}, logger 
 			orDefault(logger).Warn("ssrf control blocked", "reason", "unparseable_ip")
 			return ssrfErr(KindNonPublicIP, host, "SSRF control: cannot parse IP", parseErr)
 		}
+		if addr.Zone() != "" {
+			orDefault(logger).Warn("ssrf control blocked", "reason", "zoned_or_invalid_ip")
+			return ssrfErr(KindNonPublicIP, host, "SSRF control: IP is zoned", nil).withValue(addr.String())
+		}
 		addr = addr.Unmap()
 		if !policy(addr) {
 			orDefault(logger).Warn("ssrf control blocked", "reason", reasonLabel(policyDenyKind))
@@ -1173,6 +1174,12 @@ func resolveAndValidate(ctx context.Context, resolver Resolver, policy AddressPo
 	// Copy the slice so we never mutate the resolver's cached return value.
 	safe := make([]netip.Addr, len(ips))
 	for i := range ips {
+		// A zone drops out of every Prefix.Contains match, so it is refused
+		// before the policy, which would judge the address without it.
+		if !ips[i].IsValid() || ips[i].Zone() != "" {
+			orDefault(logger).Warn("ssrf dial blocked", "reason", "zoned_or_invalid_ip")
+			return nil, ssrfErr(KindNonPublicIP, host, "SSRF dial: resolved IP is zoned or invalid", nil).withValue(ips[i].String())
+		}
 		safe[i] = ips[i].Unmap()
 		if !policy(safe[i]) {
 			orDefault(logger).Warn("ssrf dial blocked", "reason", reasonLabel(policyDenyKind))
@@ -1195,19 +1202,22 @@ func dialValidatedIPs(ctx context.Context, dialer *net.Dialer, logger *slog.Logg
 	// succeed. The cap bounds dial *attempts* among the already-validated set;
 	// it must never gate which IPs get validated.
 	dialList := capDialList(logger, safe)
+	deadline := dialDeadline(ctx, dialer)
 	var lastErr error
-	for _, ip := range dialList {
+	for i, ip := range dialList {
 		if ctx.Err() != nil {
 			return nil, dialAborted(ctx, logger)
 		}
-		conn, dialErr := dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+		addrCtx, cancel := addrContext(ctx, deadline, len(dialList)-i)
+		conn, dialErr := dialer.DialContext(addrCtx, network, net.JoinHostPort(ip.String(), port))
+		cancel()
 		if dialErr == nil {
 			return conn, nil
 		}
 		lastErr = dialErr
 	}
 	orDefault(logger).Debug("ssrf dial failed", "reason", "all_addresses_failed", "ips_tried", len(dialList))
-	return nil, &dialError{msg: fmt.Sprintf("dial: all %d addresses failed", len(dialList)), err: lastErr}
+	return nil, &dialError{msg: fmt.Sprintf("dial: all %d addresses failed", len(dialList)), cause: holdCause(lastErr)}
 }
 
 // capDialList returns the first maxDialIPs addresses of ips, logging the cut.
@@ -1219,27 +1229,87 @@ func capDialList(logger *slog.Logger, ips []netip.Addr) []netip.Addr {
 	return ips
 }
 
+// minAddrBudget is the least time one of several addresses gets, net.Dialer's
+// own floor (net/dial.go partialDeadline).
+const minAddrBudget = 2 * time.Second
+
+// dialDeadline is when a dial with d under ctx ends, as net.Dialer computes
+// it: the earliest of d.Timeout from now, ctx's deadline and d.Deadline.
+func dialDeadline(ctx context.Context, d *net.Dialer) time.Time {
+	var deadline time.Time
+	if d.Timeout != 0 {
+		deadline = time.Now().Add(d.Timeout)
+	}
+	for _, t := range []time.Time{d.Deadline, contextDeadline(ctx)} {
+		if !t.IsZero() && (deadline.IsZero() || t.Before(deadline)) {
+			deadline = t
+		}
+	}
+	return deadline
+}
+
+func contextDeadline(ctx context.Context) time.Time {
+	d, _ := ctx.Deadline()
+	return d
+}
+
+// addrContext bounds the attempt at the first of left remaining addresses as
+// net.Dialer does: the time to deadline divided by left, at least
+// minAddrBudget, so a blackholed first address leaves time for the next. A
+// zero deadline leaves ctx as it is.
+func addrContext(ctx context.Context, deadline time.Time, left int) (context.Context, context.CancelFunc) {
+	if deadline.IsZero() {
+		return ctx, func() {}
+	}
+	remaining := time.Until(deadline)
+	budget := remaining / time.Duration(left)
+	if budget < minAddrBudget {
+		budget = min(minAddrBudget, remaining)
+	}
+	return context.WithTimeout(ctx, budget)
+}
+
 // dialAborted is the error for a dial whose context ended before a
 // connection.
 func dialAborted(ctx context.Context, logger *slog.Logger) error {
 	orDefault(logger).Debug("ssrf dial aborted", "reason", "context_cancelled")
-	return &dialError{msg: "dial: context done before a connection", err: ctx.Err()}
+	return &dialError{msg: "dial: context done before a connection", cause: holdCause(ctx.Err())}
 }
 
 // dialError is a connection failure after every check passed, so it is not an
 // *Error: nothing was refused. Its message is fixed text, since the cause names
-// the resolved address, and the cause stays reachable through Unwrap.
+// the resolved address or the peer's certificate, and the cause stays
+// reachable through Unwrap, boxed as an *Error's is.
 type dialError struct {
-	err error
-	msg string
+	cause *causeHolder
+	msg   string
 }
 
 func (e *dialError) Error() string { return e.msg }
-func (e *dialError) Unwrap() error { return e.err }
+func (e *dialError) Unwrap() error { return e.cause.unwrap() }
+
+// Timeout reports whether the cause is a timeout. url.Error.Timeout asserts
+// its direct cause, so without it a timed-out dial reads as no timeout.
+func (e *dialError) Timeout() bool {
+	ne, ok := errors.AsType[net.Error](e.cause.unwrap())
+	return ok && ne.Timeout()
+}
+
+// refuseProtocols refuses a dial while tr's Protocols enable unencrypted
+// HTTP/2 without HTTP/1: net/http's h2 pool then keys connections by host and
+// port alone (net/http/internal/http2 authorityAddr), so an https request
+// could reuse a plaintext connection dialed for http.
+func refuseProtocols(tr *http.Transport, logger *slog.Logger) error {
+	if pr := tr.Protocols; pr != nil && pr.UnencryptedHTTP2() && !pr.HTTP1() {
+		orDefault(logger).Warn("ssrf dial blocked", "reason", reasonLabel(KindProtocolsRefused))
+		return ssrfErr(KindProtocolsRefused, "", "SSRF dial: unencrypted HTTP/2 without HTTP/1 is refused", nil)
+	}
+	return nil
+}
 
 // SafeTransport returns an *http.Transport hardened against SSRF and DNS
-// rebinding, its Proxy field nil, customized by the With options of this
-// package. [WithProxy] also sets DialTLSContext.
+// rebinding, Proxy nil, set by the With options. Its dials read its Protocols
+// and, under [WithProxy], its TLS fields: call SafeTransport again, not Clone.
 //
 // Its HTTP2 PING window closes a silent connection 13 s after its last frame:
 // only a request whose deadline is above 13 s fails with client connection
@@ -1269,7 +1339,6 @@ func SafeTransport(opts ...TransportOption) *http.Transport {
 	}
 	dial := safeDialContext(cfg.dialer, cfg.policy, cfg.resolver, cfg.allowedPorts, cfg.logger, denyKind)
 	tr := &http.Transport{
-		DialContext:           dial,
 		TLSHandshakeTimeout:   10 * time.Second,
 		ResponseHeaderTimeout: responseHeaderTimeout,
 		ExpectContinueTimeout: 1 * time.Second,
@@ -1282,9 +1351,16 @@ func SafeTransport(opts ...TransportOption) *http.Transport {
 			PingTimeout:     h2PingTimeout,
 		},
 	}
+	logger := cfg.logger
+	tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if err := refuseProtocols(tr, logger); err != nil {
+			return nil, err
+		}
+		return dial(ctx, network, addr)
+	}
 	if cfg.proxy != nil {
 		pd := &proxyDialer{
-			fn: cfg.proxy, direct: dial, tls: cfg.proxyTLS, dialer: cfg.dialer, resolver: cfg.resolver,
+			fn: cfg.proxy, direct: dial, tls: cfg.proxyTLS, dialer: *cfg.dialer, resolver: cfg.resolver,
 			policy: cfg.policy, allowedPorts: cfg.allowedPorts, logger: cfg.logger, tr: tr,
 			fixedHosts: cfg.fixedHosts, fixedInvalid: cfg.fixedHostsInvalid, denyKind: denyKind,
 		}

@@ -233,7 +233,7 @@ func TestErrorKind_constants_distinct_and_nonzero(t *testing.T) {
 	kinds := []ErrorKind{
 		KindInvalidURL, KindBadScheme, KindEmptyHost, KindLocalhost,
 		KindBareHostname, KindNonPublicIP, KindDNSFailed, KindPolicyDenied,
-		KindBadPort, KindTooManyRedirects, KindInvalidHost,
+		KindBadPort, KindTooManyRedirects, KindInvalidHost, KindProtocolsRefused,
 	}
 	if want := int(kindEnd - KindInvalidURL); len(kinds) != want {
 		t.Errorf("kinds lists %d constants, want %d (KindInvalidURL..kindEnd): add the new Kind here", len(kinds), want)
@@ -268,6 +268,7 @@ func TestReasonLabel(t *testing.T) {
 		{"bad port", "bad_port", KindBadPort},
 		{"too many redirects", "too_many_redirects", KindTooManyRedirects},
 		{"invalid host", "invalid_host", KindInvalidHost},
+		{"protocols refused", "protocols_refused", KindProtocolsRefused},
 		{"unknown zero value", "blocked", ErrorKind(0)},
 		{"unknown high value", "blocked", ErrorKind(999)},
 	}

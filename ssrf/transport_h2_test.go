@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/binary"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -425,4 +426,67 @@ func TestSafeTransport_HTTP2GoAwayOnIdlePing(t *testing.T) {
 	if got := l.accepted.Load(); got != 2 {
 		t.Errorf("connections opened = %d, want 2 (the one sent GOAWAY and its replacement)", got)
 	}
+}
+
+// Unencrypted HTTP/2 without HTTP/1 makes net/http pool http and https
+// connections by host and port alone (net/http/internal/http2 authorityAddr),
+// so a transport without WithProxy refuses every dial under it, before the
+// port check; any other set goes on to that check.
+func TestSafeTransport_refusesUnencryptedHTTP2WithoutHTTP1(t *testing.T) {
+	t.Parallel()
+	cases := map[string]struct {
+		set  func(*http.Protocols)
+		want ErrorKind
+	}{
+		"h2 and h2c":     {set: func(p *http.Protocols) { p.SetHTTP2(true); p.SetUnencryptedHTTP2(true) }, want: KindProtocolsRefused},
+		"h2c only":       {set: func(p *http.Protocols) { p.SetUnencryptedHTTP2(true) }, want: KindProtocolsRefused},
+		"h1, h2 and h2c": {set: func(p *http.Protocols) { p.SetHTTP1(true); p.SetHTTP2(true); p.SetUnencryptedHTTP2(true) }, want: KindBadPort},
+		"h1 and h2c":     {set: func(p *http.Protocols) { p.SetHTTP1(true); p.SetUnencryptedHTTP2(true) }, want: KindBadPort},
+		"h2 without h1":  {set: func(p *http.Protocols) { p.SetHTTP2(true) }, want: KindBadPort},
+		"unset":          {want: KindBadPort},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			tr := SafeTransport(WithResolver(&mockResolver{ips: []netip.Addr{publicV4}}))
+			if tc.set != nil {
+				tr.Protocols = new(http.Protocols)
+				tc.set(tr.Protocols)
+			}
+			conn, err := tr.DialContext(t.Context(), "tcp", "example.com:80")
+			if err == nil {
+				_ = conn.Close()
+			}
+			if e, ok := errors.AsType[*Error](err); !ok || e.Kind != tc.want {
+				t.Errorf("dial error = %v, want an *Error of kind %s", err, tc.want)
+			}
+		})
+	}
+	t.Run("Protocols changed between dials", func(t *testing.T) {
+		t.Parallel()
+		tr := SafeTransport(WithResolver(&mockResolver{ips: []netip.Addr{publicV4}}))
+		steps := []struct {
+			set  func(*http.Protocols)
+			want ErrorKind
+		}{
+			{want: KindBadPort},
+			{set: func(p *http.Protocols) { p.SetUnencryptedHTTP2(true) }, want: KindProtocolsRefused},
+			{set: func(p *http.Protocols) { p.SetHTTP1(true) }, want: KindBadPort},
+		}
+		for i, step := range steps {
+			if step.set != nil {
+				if tr.Protocols == nil {
+					tr.Protocols = new(http.Protocols)
+				}
+				step.set(tr.Protocols)
+			}
+			conn, err := tr.DialContext(t.Context(), "tcp", "example.com:80")
+			if err == nil {
+				_ = conn.Close()
+			}
+			if e, ok := errors.AsType[*Error](err); !ok || e.Kind != step.want {
+				t.Errorf("dial %d error = %v, want an *Error of kind %s", i, err, step.want)
+			}
+		}
+	})
 }
