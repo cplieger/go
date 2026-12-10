@@ -6,16 +6,19 @@ import (
 	"encoding/json/jsontext"
 	"fmt"
 	"reflect"
+	"unicode"
+	"unicode/utf8"
 )
 
 // Unmarshal decodes one whole JSON value from data into v under lim, bounding the
 // bytes, the elements at every depth, the nesting depth and anything after the
-// value; docs/capped-decoding.md has every rule and the error vocabulary. v must
-// be a non-nil pointer ([ErrNoDestination]), nothing is built into it unless the
-// whole document passes, and on success *v is REPLACED by a copy, so a type whose
-// UnmarshalJSON keeps its own address decodes through a pointer: var p *T;
-// Unmarshal(data, &p, lim). An object repeating a key folded case-insensitively is
-// [ErrDuplicateKey], a map included, since a struct field takes either spelling.
+// value. v must be a non-nil pointer ([ErrNoDestination]); nothing is built into it
+// unless the whole document passes, and on success *v is REPLACED by a copy, so a
+// type whose UnmarshalJSON keeps its own address decodes through a pointer. A key
+// repeated case-insensitively into a struct, exactly into a string map, or by
+// numeric value into an integer or floating-point map, is [ErrDuplicateKey];
+// invalid UTF-8 or a lone surrogate, and a noncharacter under
+// lim.RefuseNoncharacters, is [ErrInvalidUTF8]. docs/capped-decoding.md has all.
 func Unmarshal(data []byte, v any, lim Limits) error {
 	dst := reflect.ValueOf(v)
 	if dst.Kind() != reflect.Pointer || dst.IsNil() {
@@ -28,7 +31,7 @@ func Unmarshal(data []byte, v any, lim Limits) error {
 	if len(data) > lim.MaxBytes {
 		return &LimitError{Kind: KindBytes, Limit: lim.MaxBytes}
 	}
-	if err := applyBounds(data, lim); err != nil {
+	if err := applyBounds(data, lim, dst.Type().Elem()); err != nil {
 		return err
 	}
 	// The decode runs into fresh storage and is assigned afterwards, which is
@@ -44,44 +47,53 @@ func Unmarshal(data []byte, v any, lim Limits) error {
 	return nil
 }
 
-// applyBounds walks data as a token stream, applying every bound and the
-// duplicate-key rule before any value is built, so a refusal costs the walk
+// applyBounds walks data as a token stream, applying every bound, the text
+// rule and the duplicate-key rule before any value is built, so a refusal costs the walk
 // alone. It runs on jsontext rather than encoding/json's own tokenizer because
 // ReadToken returns a struct: a v1 Token is an any, which allocates a Go value
 // for every string value this walk never reads.
-func applyBounds(data []byte, lim Limits) error {
-	return newBounder(data, lim).run()
+func applyBounds(data []byte, lim Limits, dst reflect.Type) error {
+	return newBounder(data, lim, dst).run()
 }
 
-func newBounder(data []byte, lim Limits) *bounder {
-	// Both allowances hand the question to a stricter owner: duplicate names
-	// are the fold check below, which refuses more than RFC uniqueness does,
-	// and invalid UTF-8 is what the decode half will replace with U+FFFD.
-	return &bounder{
-		dec: jsontext.NewDecoder(bytes.NewReader(data),
-			jsontext.AllowDuplicateNames(true), jsontext.AllowInvalidUTF8(true)),
-		data: data,
-		lim:  lim,
-	}
+func newBounder(data []byte, lim Limits, dst reflect.Type) *bounder {
+	return &bounder{dec: newTokenizer(data, false), data: data, lim: lim, root: dst}
+}
+
+// newTokenizer allows duplicate names because the bounder's own key rule
+// refuses at least what RFC uniqueness does.
+func newTokenizer(data []byte, allowInvalidUTF8 bool) *jsontext.Decoder {
+	return jsontext.NewDecoder(bytes.NewReader(data),
+		jsontext.AllowDuplicateNames(true), jsontext.AllowInvalidUTF8(allowInvalidUTF8))
 }
 
 // bounder is one counting walk over one document.
 type bounder struct {
 	dec *jsontext.Decoder
 	// stack holds one frame per open container and is retained past a pop, so
-	// a run of small sibling containers reuses one fold set per depth level
+	// a run of small sibling containers reuses one name set per depth level
 	// rather than allocating one per container.
-	stack    []boundFrame
-	data     []byte
+	stack []boundFrame
+	// root is the destination type of the top-level value.
+	root reflect.Type
+	data []byte
+	// text holds the last unescaped string, reused across strings.
+	text     []byte
 	lim      Limits
 	elements int
 	depth    int
+	// reads counts the tokens read so far, which readFault replays.
+	reads int
 }
 
 // boundFrame is one open container's state.
 type boundFrame struct {
-	// seen holds the fold-canonicalized names of this container's members.
-	seen       map[string]struct{}
+	// seen holds this object's member names as its plan compares them.
+	seen map[string]struct{}
+	plan *plan
+	// next is the destination type of the member or element being read, nil
+	// where the walk cannot resolve one.
+	next       reflect.Type
 	object     bool
 	expectName bool
 }
@@ -90,11 +102,7 @@ type boundFrame struct {
 // the input to end.
 func (b *bounder) run() error {
 	for {
-		tok, err := b.dec.ReadToken()
-		if err != nil {
-			return b.malformed()
-		}
-		if err := b.token(tok); err != nil {
+		if err := b.step(); err != nil {
 			return err
 		}
 		if b.depth == 0 {
@@ -103,10 +111,74 @@ func (b *bounder) run() error {
 	}
 }
 
-// token applies the bounds for one token. A container opener is itself a value
-// in its parent, so it is charged before its frame is pushed: charging only
-// non-delimiter tokens would count an array of empty objects as one element
-// however long it is.
+// step reads one token. A string is read as its raw value, which borrows the
+// decoder's buffer, because Token.String copies every string it returns.
+func (b *bounder) step() error {
+	if b.dec.PeekKind() == '"' {
+		raw, err := b.dec.ReadValue()
+		if err != nil {
+			return b.readFault()
+		}
+		b.reads++
+		return b.str(raw)
+	}
+	tok, err := b.dec.ReadToken()
+	if err != nil {
+		return b.readFault()
+	}
+	b.reads++
+	return b.token(tok)
+}
+
+// str applies the text rule and the bounds for one string, a name or a value.
+// A value is unescaped only for the noncharacter check, which is all it is
+// read for.
+func (b *bounder) str(raw jsontext.Value) error {
+	text := raw[1 : len(raw)-1]
+	if b.lim.RefuseNoncharacters || b.isName() {
+		if bytes.IndexByte(text, '\\') >= 0 {
+			// ReadValue has validated raw, so the unquote cannot fail.
+			b.text, _ = jsontext.AppendUnquote(b.text[:0], raw)
+			text = b.text
+		}
+	}
+	if b.lim.RefuseNoncharacters && hasNoncharacter(text) {
+		return invalidText(b.dec.InputOffset() - int64(len(raw)))
+	}
+	if b.isName() {
+		return b.name(string(text))
+	}
+	if err := b.element(); err != nil {
+		return err
+	}
+	b.valueDone()
+	return nil
+}
+
+// isName reports whether the next string is an object member's name.
+func (b *bounder) isName() bool {
+	f := b.open()
+	return f != nil && f.object && f.expectName
+}
+
+// hasNoncharacter reports a Unicode noncharacter in valid UTF-8 text, which
+// jsontext accepts raw and escaped. Every noncharacter is at or above U+FDD0,
+// which keeps the table lookup off the common path.
+func hasNoncharacter(text []byte) bool {
+	for len(text) > 0 {
+		r, n := utf8.DecodeRune(text)
+		if r >= 0xFDD0 && unicode.Is(unicode.Noncharacter_Code_Point, r) {
+			return true
+		}
+		text = text[n:]
+	}
+	return false
+}
+
+// token applies the bounds for one token other than a string. A container
+// opener is itself a value in its parent, so it is charged before its frame is
+// pushed: charging only non-delimiter tokens would count an array of empty
+// objects as one element however long it is.
 func (b *bounder) token(tok jsontext.Token) error {
 	switch k := tok.Kind(); k {
 	case '{', '[':
@@ -118,9 +190,6 @@ func (b *bounder) token(tok jsontext.Token) error {
 		b.depth--
 		b.valueDone()
 		return nil
-	}
-	if f := b.open(); f != nil && f.object && f.expectName {
-		return b.name(tok)
 	}
 	if err := b.element(); err != nil {
 		return err
@@ -149,25 +218,26 @@ func (b *bounder) element() error {
 	return b.charge()
 }
 
-// name charges one object member and refuses the first repeat of a key.
-// Matching is folded, not exact, because json.Unmarshal matches struct fields
-// case-insensitively: two names that fold together are one field at the
-// destination, and nothing downstream can tell which occurrence won.
-func (b *bounder) name(tok jsontext.Token) error {
+// name charges one object member, refuses the first repeat of a key under
+// the object's plan, and resolves the member's destination type.
+func (b *bounder) name(key string) error {
 	if err := b.charge(); err != nil {
 		return err
 	}
 	f := b.open()
 	f.expectName = false
-	key := tok.String()
-	folded := foldKey(key)
-	if _, dup := f.seen[folded]; dup {
+	seen := key
+	if f.plan.canon != nil {
+		seen = f.plan.canon(key)
+	}
+	if _, dup := f.seen[seen]; dup {
 		return fmt.Errorf("%w: %q", ErrDuplicateKey, keySnippet(key))
 	}
 	if f.seen == nil {
 		f.seen = make(map[string]struct{})
 	}
-	f.seen[folded] = struct{}{}
+	f.seen[seen] = struct{}{}
+	f.next = f.plan.member(key, seen)
 	return nil
 }
 
@@ -181,7 +251,7 @@ func (b *bounder) charge() error {
 	return nil
 }
 
-// maxReusedSeen is the widest fold set a frame keeps for its next container.
+// maxReusedSeen is the widest name set a frame keeps for its next container.
 // clear walks a map's table directory, which a wide set keeps after it is
 // emptied, so a kept wide set would charge every later small sibling at that
 // depth a walk sized by the wide one, not by its own few names.
@@ -193,10 +263,16 @@ func (b *bounder) push(object bool) error {
 	if b.depth >= b.lim.MaxDepth {
 		return b.limit(KindDepth, b.lim.MaxDepth)
 	}
+	dst := b.root
+	if p := b.open(); p != nil {
+		dst = p.next
+	}
 	if b.depth == len(b.stack) {
 		b.stack = append(b.stack, boundFrame{})
 	}
 	f := &b.stack[b.depth]
+	f.plan = planFor(dst)
+	f.next = f.plan.elem
 	f.object = object
 	f.expectName = object
 	if len(f.seen) > maxReusedSeen {
@@ -217,7 +293,7 @@ func (b *bounder) open() *boundFrame {
 }
 
 // valueDone re-arms the enclosing object for its next name, so a string in
-// name position is never charged as a value or folded as one.
+// name position is never charged as a value or compared as one.
 func (b *bounder) valueDone() {
 	if f := b.open(); f != nil && f.object {
 		f.expectName = true
@@ -229,7 +305,33 @@ func (b *bounder) limit(kind Kind, n int) error {
 	return &LimitError{Kind: kind, Limit: n, Offset: int(b.dec.InputOffset())}
 }
 
-// malformed translates any tokenizer error. Its offset is where the last
+// readFault classifies a tokenizer refusal. Whether invalid UTF-8 or a lone
+// surrogate escape caused it shows only in an unexported error value, so the
+// reads are replayed with invalid text allowed: if the refused token then
+// reads, its text was the only fault. The replay runs on refusal alone.
+func (b *bounder) readFault() error {
+	lenient := newTokenizer(b.data, true)
+	for range b.reads + 1 {
+		var err error
+		if lenient.PeekKind() == '"' {
+			_, err = lenient.ReadValue()
+		} else {
+			_, err = lenient.ReadToken()
+		}
+		if err != nil {
+			return b.malformed()
+		}
+	}
+	return invalidText(b.dec.InputOffset())
+}
+
+// invalidText builds an ErrInvalidUTF8 refusal for the string at or after
+// offset, quoting none of it.
+func invalidText(offset int64) error {
+	return fmt.Errorf("%w: in the string after byte %d", ErrInvalidUTF8, offset)
+}
+
+// malformed translates any other tokenizer error. Its offset is where the last
 // complete token ends, at or before the fault: the fault's own position lives
 // only in jsontext.SyntacticError, whose contents are documented as subject to
 // change and whose text quotes document bytes on their way to a log line.
