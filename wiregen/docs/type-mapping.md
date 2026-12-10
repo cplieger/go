@@ -51,16 +51,25 @@ The rules apply at any depth of slices and maps.
 
 ## Enums
 
-An enum is registered by its type, and its members are the constants of exactly that type declared in the type's own package, in source order: by file name, then position in the file, both the file's own, so a `//line` directive moves no member. The package is loaded whether or not a registered struct lives there.
+An enum is registered by its type, and its members are what the type's `Values() []string` lists, in that order. httpwire's binder reads the same method, so the document, the client and the server's check share one list. `Generate` calls `Values` on the value receiver through the `Type` that `StringEnum`, `TextEnum`, `TypeRef` or `TypeOf` gives, and refuses an enum whose type has no such method, whose `Values` lists nothing or lists a member twice, or whose `Type` is spelled by hand and so carries no Go type to call it on.
 
-- `StringEnum[T]()` registers a string type, whose members are the constants' values.
-- `TextEnum[T]()` registers a `uint8` type with a `MarshalText` method, whose members are the names `MarshalText` gives the constants. A constant `MarshalText` refuses, such as an unnamed zero, is no member.
+```go
+type Status string
 
-A string enum with a marshaler, or an integer enum with `MarshalJSON`, is refused, since `encoding/json` would write something other than its members.
+const (
+    StatusActive Status = "active"
+    StatusBanned Status = "banned"
+)
 
-Repeated values count once, two values with one wire name are refused, and an enum with no members is refused. Enum and struct names share one namespace. A field of an enum type that is not registered is a plain `string`. The TypeScript is a string union, the decoder checks membership with `reqOneOf`, and the OpenAPI component is `{"type": "string", "enum": [...]}`.
+func (Status) Values() []string { return []string{string(StatusActive), string(StatusBanned)} }
+```
 
-The types file also exports `ENUM_VALUES`, a read-only object keyed by each enum's TypeScript name whose value is its members in source order, so an app's test can walk every member, for example to check each has a label:
+- `StringEnum[T]()` registers a string type.
+- `TextEnum[T]()` registers a `uint8` type with a `MarshalText` method, whose `Values` are the names `MarshalText` gives its constants.
+
+A string enum with a marshaler, or an integer enum with `MarshalJSON`, is refused, since `encoding/json` would write something other than its members. Two constants with one wire name are refused, since no decoder could tell them apart. Enum and struct names share one namespace. A field of an enum type that is not registered is a plain `string`. The TypeScript is a string union, the decoder checks membership with `reqOneOf`, and the OpenAPI component is `{"type": "string", "enum": [...]}`.
+
+The types file also exports `ENUM_VALUES`, a read-only object keyed by each enum's TypeScript name whose value is its members in `Values` order, so an app's test can walk every member, for example to check each has a label:
 
 ```ts
 export const ENUM_VALUES = {
@@ -122,6 +131,27 @@ wiregen.Union{
         "shift":    {"ms"},
         "linear":   {"scale", "offset_ms"},
     },
+}
+```
+
+The union's type also names its cases in `Cases() (tag string, cases map[string]reflect.Type)` on the value receiver, the method httpwire's binder reads: its tag member and, for each tag value, the struct whose JSON members that case takes besides the tag. `Generate` holds the `Union` to it and refuses a mismatch: another tag, other case values, a case whose listed fields are not its struct's members (the payload aside), a payload type other than the type its struct gives the payload member, or a `Union` on a type with no `Cases`.
+
+```go
+type timingShift struct {
+    Ms *int32 `json:"ms,omitempty"`
+}
+
+type timingLinear struct {
+    Scale    *float64 `json:"scale,omitempty"`
+    OffsetMs *int32   `json:"offset_ms,omitempty"`
+}
+
+func (Timing) Cases() (string, map[string]reflect.Type) {
+    return "kind", map[string]reflect.Type{
+        "identity": reflect.TypeFor[struct{}](),
+        "shift":    reflect.TypeFor[timingShift](),
+        "linear":   reflect.TypeFor[timingLinear](),
+    }
 }
 ```
 

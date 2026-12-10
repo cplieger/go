@@ -120,7 +120,7 @@ func TestTypeOf_nil(t *testing.T) {
 // and the code must fall back to reflect.TypeFor[T]() to resolve the name.
 func TestTypeRef_interfaceFallback(t *testing.T) {
 	// error is a builtin interface: PkgPath "" and Name "error".
-	if got := TypeRef[error](); got != (Type{PkgPath: "", Name: "error"}) {
+	if got := TypeRef[error]().named(); got != (Type{PkgPath: "", Name: "error"}) {
 		t.Errorf("TypeRef[error]() = %+v, want {PkgPath:\"\" Name:\"error\"}", got)
 	}
 	// A named interface in this package resolves its name via the fallback.

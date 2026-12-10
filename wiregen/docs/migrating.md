@@ -2,6 +2,29 @@
 
 Each breaking release of wiregen v3 lists here what to change before upgrading to it, newest first, in three parts: your source, the wire, and stored state.
 
+## Upgrading to v3.0.0-dev.27
+
+This release builds on httpwire's response-ownership tag (Go `v1.0.0-dev.33`, npm `1.0.0-dev.29` or later), httpserver/v3 `v3.0.0-dev.15` and errcode `v1.0.0-dev.4`. Follow httpwire's own migrating guide for the server half; these steps cover the generator.
+
+### Source
+
+- Replace `MaxBytes() int` on a string type with `Bytes() (lo, hi int)`, and `MaxItems() int` on a query list with `Count() (lo, hi int)`. Both state both ends, `0 <= lo <= hi` with `hi` at least 1. One `Count` now bounds a JSON array and a query list alike, so a list type no longer needs two methods.
+- Give every registered enum type `Values() []string` on the value receiver, listing its members in the order the document lists them. Its members now come from that method, not from its constants. An enum with no `Values`, an empty one or one listing a member twice is refused ([Enums](type-mapping.md#enums)).
+- Give every union's type `Cases() (tag string, cases map[string]reflect.Type)` on the value receiver. It names the tag and, per tag value, the struct whose JSON members that case takes besides the tag, with the payload member typed as its `PayloadTypes` entry. A `Union` that disagrees with it, or names a type without it, is refused ([Unions](type-mapping.md#unions)).
+- Name an enum's and a union's `Type` with `TypeRef` or `TypeOf`. A `Type{PkgPath, Name}` spelled by hand carries no Go type to call `Values` or `Cases` on, and is refused in those two roles.
+- Catalogs in tests and fixtures are built with httpwire's `NewCatalog` in one call, and the server-side `Guard` is httpwire's two-method value Guard. Follow httpwire's guide for both.
+
+### Wire
+
+- A string's schema states `x-min-bytes` when `Bytes`' lower end is above 0, and every list's schema states both `minItems` and `maxItems`. The generated `checkBytes` takes both ends.
+- A JSON row may answer a 202 with no body. The document's 202 has no content, and the client reads it as it reads a 204.
+- The error-code unions follow httpwire's table: `maintenance`, `accounts_unavailable` and `store_unavailable` leave the rows that cannot answer them, and `http11_required` joins the rows that refuse an HTTP/1.0 request. Regenerate `ERROR_CODES` and the per-row unions.
+- `WIRE_VERSION` is httpwire's hash of the document's bytes, so any change to the document, a summary or a description included, moves it.
+
+### Stored state
+
+None. Regenerate every output and commit it, and deploy the regenerated document and client together: the wire version moves.
+
 ## Upgrading to v3.0.0-dev.23
 
 v3.0.0-dev.19 to v3.0.0-dev.22 carry v3.0.0-dev.18's API with newer dependencies, so these steps apply from any of them. This release builds on httpwire v1.0.0-dev.20.

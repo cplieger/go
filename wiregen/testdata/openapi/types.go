@@ -4,6 +4,7 @@ package openapi
 import (
 	"encoding/json"
 	"errors"
+	"reflect"
 	"time"
 )
 
@@ -226,4 +227,21 @@ type Wrapper struct {
 // other inside a schema's properties.
 type RefNamed struct {
 	Ref string `json:"$ref"`
+}
+
+// Values lists ShiftKind's members.
+func (ShiftKind) Values() []string {
+	return []string{string(KindNone), string(KindShift)}
+}
+
+// Values lists Level's members.
+func (Level) Values() []string { return []string{"low", "high"} }
+
+type shiftBy struct {
+	Ms *int32 `json:"ms,omitempty"`
+}
+
+// Cases names Shift's cases.
+func (Shift) Cases() (string, map[string]reflect.Type) {
+	return "kind", map[string]reflect.Type{"none": reflect.TypeFor[struct{}](), "shift": reflect.TypeFor[shiftBy]()}
 }

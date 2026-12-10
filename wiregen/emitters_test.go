@@ -3,6 +3,8 @@ package wiregen
 import (
 	"strings"
 	"testing"
+
+	"github.com/cplieger/go/wiregen/v3/testdata/basic"
 )
 
 // White-box (package wiregen) unit tests for the unexported emitters in
@@ -14,8 +16,8 @@ import (
 func TestGenerateTypes_enumSortOrder(t *testing.T) {
 	r := &Registry{}
 	r.Enums = []EnumRef{
-		{Type: Type{PkgPath: basicPkg, Name: "Status"}},
-		{Type: Type{PkgPath: basicPkg, Name: "Priority"}},
+		StringEnum[basic.Status](),
+		StringEnum[basic.Priority](),
 	}
 	out := mustGen(t, r.typesFile)
 

@@ -62,3 +62,13 @@ type Wrapped struct {
 	dep.Base
 	ID string `json:"id"`
 }
+
+// Values lists Color's members.
+func (Color) Values() []string {
+	return []string{string(ColorRed), string(ColorGreen), string(ColorBlue)}
+}
+
+// Values lists Status's members.
+func (Status) Values() []string {
+	return []string{string(StatusOn), string(StatusOff)}
+}

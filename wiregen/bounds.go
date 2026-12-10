@@ -39,10 +39,17 @@ type boundMethod struct {
 	results []types.BasicKind
 }
 
+// The bound method names, as httpwire's binder reads them.
+const (
+	methodRange = "Range"
+	methodBytes = "Bytes"
+	methodCount = "Count"
+)
+
 var boundMethods = []boundMethod{
-	{"Range", []types.BasicKind{types.Int64, types.Int64}},
-	{"Bytes", []types.BasicKind{types.Int, types.Int}},
-	{"Count", []types.BasicKind{types.Int, types.Int}},
+	{methodRange, []types.BasicKind{types.Int64, types.Int64}},
+	{methodBytes, []types.BasicKind{types.Int, types.Int}},
+	{methodCount, []types.BasicKind{types.Int, types.Int}},
 }
 
 // namedBounds reads t's bound methods. Each must have a value receiver, its
@@ -167,18 +174,18 @@ func (b *bounds) set(name string, vals []constant.Value) string {
 		ints = append(ints, n)
 	}
 	switch name {
-	case "Range":
+	case methodRange:
 		b.hasRange, b.min, b.max = true, ints[0], ints[1]
 		if b.min > b.max {
 			return fmt.Sprintf("Range %d to %d is empty", b.min, b.max)
 		}
-	case "Bytes", "Count":
+	case methodBytes, methodCount:
 		lo, hi := ints[0], ints[1]
 		// httpwire's Derive refuses the same ends (docs/binder.md).
 		if lo < 0 || lo > hi || hi < 1 || hi > math.MaxInt32 {
 			return fmt.Sprintf("%s %d to %d is not 0 <= lo <= hi with hi >= 1", name, lo, hi)
 		}
-		if name == "Bytes" {
+		if name == methodBytes {
 			b.minBytes, b.maxBytes = int(lo), int(hi)
 		} else {
 			b.hasCount, b.minItems, b.maxItems = true, int(lo), int(hi)

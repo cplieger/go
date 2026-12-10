@@ -133,9 +133,9 @@ type NotRaw struct {
 	Payload string `json:"payload,omitempty"`
 }
 
-// Batch is a payload type that reaches its own union back.
+// Batch is a payload type that reaches its own union, BatchCommand, back.
 type Batch struct {
-	Commands []Command `json:"commands"`
+	Commands []BatchCommand `json:"commands"`
 }
 
 // Checked is a union whose cases share an optional field some of them
@@ -188,3 +188,51 @@ type Parcel struct {
 
 // Labels is a named map a Parcel carries.
 type Labels map[string]string
+
+// Values lists Kind's members.
+func (Kind) Values() []string { return []string{"identity", "shift", "linear"} }
+
+// OmitEmptyPayload has a payload omitempty drops only when it is no bytes.
+type OmitEmptyPayload struct {
+	Type    string          `json:"type"`
+	Payload json.RawMessage `json:"payload,omitempty"`
+}
+
+// NestedCommand is Command with its rename payload a Nested.
+type NestedCommand struct {
+	Type    string          `json:"type"`
+	ChatID  string          `json:"chat_id,omitempty"`
+	Payload json.RawMessage `json:"payload,omitempty"`
+}
+
+// BatchCommand is Command with its create payload a Batch, which reaches
+// Command back.
+type BatchCommand struct {
+	Type    string          `json:"type"`
+	ChatID  string          `json:"chat_id,omitempty"`
+	Payload json.RawMessage `json:"payload,omitempty"`
+}
+
+// CustomCommand is Command with its create payload a Custom.
+type CustomCommand struct {
+	Type    string          `json:"type"`
+	ChatID  string          `json:"chat_id,omitempty"`
+	Payload json.RawMessage `json:"payload,omitempty"`
+}
+
+// NoCases is a struct a Union names whose type has no Cases.
+type NoCases struct {
+	Kind string `json:"kind"`
+	N    int32  `json:"n,omitempty"`
+}
+
+// Retagged is a union whose Cases names another tag than its Union.
+type Retagged struct {
+	A string `json:"a"`
+	B string `json:"b,omitempty"`
+}
+
+// BadCase is a union whose Cases names a case that is no struct.
+type BadCase struct {
+	Kind string `json:"kind"`
+}

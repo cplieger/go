@@ -90,3 +90,8 @@ type Pinned struct {
 type ViaPtr struct {
 	*Pinned
 }
+
+// Values lists Kind's members.
+func (Kind) Values() []string {
+	return []string{string(KindA), string(KindB)}
+}

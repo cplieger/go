@@ -1,9 +1,11 @@
 package wiregen
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 )
@@ -11,7 +13,10 @@ import (
 // Union declares Type, a registered struct, a union tagged by its Tag field,
 // named by wire name. The TS type is a discriminated union, the decoder
 // refuses a field another case owns, and OpenAPI gets a oneOf with a
-// discriminator whose cases admit no other property.
+// discriminator whose cases admit no other property. Type answers Cases()
+// (tag string, cases map[string]reflect.Type) on the value receiver, as
+// httpwire's binder reads it, and Generate refuses a Union that disagrees
+// with it.
 type Union struct {
 	// Cases maps each tag value to the wire names of the other fields that
 	// case allows, each keeping its own presence rule unless Required lists it.
@@ -72,6 +77,9 @@ func (e *astEngine) resolveUnions() error {
 			continue
 		}
 		ui, err := e.resolveUnion(&u, ti)
+		if err == nil {
+			err = checkCases(&u)
+		}
 		if err != nil {
 			errs = append(errs, fmt.Errorf("wiregen: union %s: %w", e.gen.goName(u.Type), err))
 			continue
@@ -540,4 +548,146 @@ func (g *generator) arbForUnion(ti *typeInfo, recursive func(*fieldInfo) bool) s
 	leaves = append(append([]string{leaves[end]}, leaves[:end]...), leaves[end+1:]...)
 	full := render("    ", nil)
 	return "fc.oneof(\n    " + arbRecursionCap + ",\n    " + strings.Join(append(leaves, full...), ",\n    ") + ",\n  )"
+}
+
+// checkCases holds u to its type's Cases() (tag string, cases
+// map[string]reflect.Type), the one source httpwire's binder reads: the
+// same tag, the same case values, each case's fields its struct's JSON
+// members besides the payload, and each payload type the type of that
+// struct's payload member.
+func checkCases(u *Union) error {
+	if u.Type.rt == nil {
+		return errors.New("its Type names no Go type to call Cases on; name it with TypeRef or TypeOf")
+	}
+	m, ok := reflect.TypeAssert[interface {
+		Cases() (string, map[string]reflect.Type)
+	}](reflect.Zero(u.Type.rt))
+	if !ok {
+		return errors.New("has no Cases() (tag string, cases map[string]reflect.Type) on the value receiver, which httpwire's binder reads")
+	}
+	tag, cases := m.Cases()
+	if tag != u.Tag {
+		return fmt.Errorf("its Tag is %q, but its Cases names the tag %q", u.Tag, tag)
+	}
+	want, got := slices.Sorted(maps.Keys(u.Cases)), slices.Sorted(maps.Keys(cases))
+	if !slices.Equal(want, got) {
+		return fmt.Errorf("its Union lists the cases %v, but its Cases method lists %v", want, got)
+	}
+	for _, v := range want {
+		if err := checkCase(u, v, cases[v]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkCase holds case v of u to ct, the struct its type's Cases names.
+func checkCase(u *Union, v string, ct reflect.Type) error {
+	if ct == nil || ct.Kind() != reflect.Struct {
+		return fmt.Errorf("case %q is %v in its Cases method, which is no struct", v, ct)
+	}
+	members := jsonMembers(ct)
+	payload, carries := members[u.Payload]
+	if u.Payload != "" {
+		delete(members, u.Payload)
+	}
+	names := slices.Sorted(maps.Keys(members))
+	if listed := slices.Sorted(slices.Values(u.Cases[v])); !slices.Equal(listed, names) {
+		return fmt.Errorf("case %q lists %v, but %v has the members %v besides the tag and payload", v, listed, ct, names)
+	}
+	pt := u.PayloadTypes[v].named()
+	switch {
+	case u.Payload == "":
+	case pt == (Type{}) && carries:
+		return fmt.Errorf("case %q has no PayloadTypes entry, but %v carries the payload %q", v, ct, u.Payload)
+	case pt != (Type{}) && !carries:
+		return fmt.Errorf("case %q has the payload type %s, but %v carries no %q", v, pt.Name, ct, u.Payload)
+	case pt != (Type{}) && !samePayload(TypeOf(payload), u.PayloadTypes[v]):
+		return fmt.Errorf("case %q has the payload type %s, but %v carries %q as %v", v, pt.Name, ct, u.Payload, payload)
+	}
+	return nil
+}
+
+// samePayload reports whether a case struct's payload member type got is
+// want: by Go type when want carries one, else by name, since Generate
+// renames an instantiation to its wire name.
+func samePayload(got, want Type) bool {
+	if want.rt != nil {
+		return got.rt == want.rt
+	}
+	return got.named() == want.named()
+}
+
+// jsonMembers maps each JSON member encoding/json reads from struct t to
+// its field's type: a shallower field hides a deeper one, and of two at one
+// depth only a sole tagged one stays.
+func jsonMembers(t reflect.Type) map[string]reflect.Type {
+	out := map[string]reflect.Type{}
+	decided := map[string]bool{}
+	for level := []reflect.Type{t}; len(level) > 0; {
+		found, next := levelMembers(level)
+		for name, cs := range found {
+			if decided[name] {
+				continue
+			}
+			decided[name] = true
+			if ft, ok := dominantMember(cs); ok {
+				out[name] = ft
+			}
+		}
+		level = next
+	}
+	return out
+}
+
+// memberCandidate is a field naming a JSON member at one embedding depth.
+type memberCandidate struct {
+	t      reflect.Type
+	tagged bool
+}
+
+// levelMembers is the members one depth's structs name, and the structs
+// they embed untagged, the next depth.
+func levelMembers(level []reflect.Type) (map[string][]memberCandidate, []reflect.Type) {
+	found := map[string][]memberCandidate{}
+	var next []reflect.Type
+	for _, lt := range level {
+		for f := range lt.Fields() {
+			tag := f.Tag.Get("json")
+			if tag == "-" {
+				continue
+			}
+			name, _, _ := strings.Cut(tag, ",")
+			ft := f.Type
+			if ft.Kind() == reflect.Pointer {
+				ft = ft.Elem()
+			}
+			switch {
+			case f.Anonymous && name == "" && ft.Kind() == reflect.Struct:
+				next = append(next, ft)
+			case f.IsExported():
+				key := cmp.Or(name, f.Name)
+				found[key] = append(found[key], memberCandidate{f.Type, name != ""})
+			}
+		}
+	}
+	return found, next
+}
+
+// dominantMember is the field encoding/json keeps of one depth's
+// candidates for a name: the only one, or the only tagged one.
+func dominantMember(cs []memberCandidate) (reflect.Type, bool) {
+	if len(cs) == 1 {
+		return cs[0].t, true
+	}
+	var tagged []memberCandidate
+	for _, c := range cs {
+		if c.tagged {
+			tagged = append(tagged, c)
+		}
+	}
+	if len(tagged) == 1 {
+		return tagged[0].t, true
+	}
+	return nil, false
 }

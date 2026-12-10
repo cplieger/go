@@ -8,3 +8,8 @@ const (
 	RoleAdmin Role = "admin"
 	RoleUser  Role = "user"
 )
+
+// Values lists Role's members.
+func (Role) Values() []string {
+	return []string{string(RoleAdmin), string(RoleUser)}
+}

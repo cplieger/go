@@ -168,3 +168,8 @@ func (Limit) Count() (lo, hi int) { return 1, 3 }
 type LimitQuery struct {
 	Limit Limit `json:"limit,omitempty"`
 }
+
+// Values lists Genre's members.
+func (Genre) Values() []string {
+	return []string{string(KindMovie), string(KindSeries)}
+}

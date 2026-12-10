@@ -240,9 +240,11 @@ func TestMapType_Refusals(t *testing.T) {
 func TestMapType_BodyRoles(t *testing.T) {
 	r := mapReg(t)
 	addStream(r, "events", httpwire.Event{Name: "labels", Data: typ[maps.Labels]()})
-	u := commandUnion()
-	u.PayloadTypes["create"] = wiregen.TypeRef[maps.Labels]()
-	r.Unions = []wiregen.Union{u}
+	r.Unions = []wiregen.Union{{
+		Type: wiregen.TypeRef[maps.Command](), Tag: "type", Payload: "payload",
+		Cases:        map[string][]string{"create": {}},
+		PayloadTypes: map[string]wiregen.Type{"create": wiregen.TypeRef[maps.Labels]()},
+	}}
 	if events := mustGen(t, r.eventsFile); !strings.Contains(events, "labels: decodeLabels,") {
 		t.Errorf("events module does not decode the map's data:\n%s", events)
 	}

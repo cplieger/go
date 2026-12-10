@@ -1,0 +1,64 @@
+package wiregen_test
+
+import (
+	"testing"
+
+	"github.com/cplieger/go/wiregen/v3"
+	"github.com/cplieger/go/wiregen/v3/testdata/unions"
+)
+
+// TestUnionCasesRefusals: a Union is held to its type's Cases, the one
+// source httpwire's binder reads, so a union the document states and the
+// binder decodes differently is refused at generation.
+func TestUnionCasesRefusals(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		u    func() wiregen.Union
+		want string
+	}{
+		{"a type with no Cases", func() wiregen.Union {
+			return wiregen.Union{Type: wiregen.TypeRef[unions.NoCases](), Tag: "kind", Cases: map[string][]string{"a": {"n"}}}
+		}, "unions.NoCases: has no Cases() (tag string, cases map[string]reflect.Type)"},
+		{"a hand-written Type", func() wiregen.Union {
+			return wiregen.Union{Type: wiregen.Type{PkgPath: "github.com/cplieger/go/wiregen/v3/testdata/unions", Name: "Shape"}, Tag: "type", Cases: shapeUnion().Cases}
+		}, "unions.Shape: its Type names no Go type to call Cases on"},
+		{"another tag", func() wiregen.Union {
+			return wiregen.Union{Type: wiregen.TypeRef[unions.Retagged](), Tag: "a", Cases: map[string][]string{"x": {"b"}}}
+		}, `unions.Retagged: its Tag is "a", but its Cases names the tag "b"`},
+		{"a case the type lacks", func() wiregen.Union {
+			u := shapeUnion()
+			u.Cases["triangle"] = []string{"side", "tags"}
+			return u
+		}, "its Union lists the cases [circle square triangle], but its Cases method lists [circle square]"},
+		{"a case's other fields", func() wiregen.Union {
+			u := shapeUnion()
+			u.Cases["circle"] = []string{"radius", "side", "tags"}
+			return u
+		}, `case "circle" lists [radius side tags], but unions.shapeCircle has the members [radius tags]`},
+		{"a case that is no struct", func() wiregen.Union {
+			return wiregen.Union{Type: wiregen.TypeRef[unions.BadCase](), Tag: "kind", Cases: map[string][]string{"x": {}}}
+		}, `case "x" is string in its Cases method, which is no struct`},
+		{"another payload type", func() wiregen.Union {
+			u := commandUnion()
+			u.PayloadTypes["rename"] = wiregen.TypeRef[unions.CreateChat]()
+			return u
+		}, `case "rename" has the payload type CreateChat, but unions.commandRename carries "payload" as *unions.Rename`},
+		{"no payload type where the case carries one", func() wiregen.Union {
+			u := commandUnion()
+			u.PayloadTypes["rename"] = wiregen.Type{}
+			return u
+		}, `case "rename" has no PayloadTypes entry, but unions.commandRename carries the payload "payload"`},
+		{"a payload type where the case carries none", func() wiregen.Union {
+			u := commandUnion()
+			u.PayloadTypes["close"] = wiregen.TypeRef[unions.Rename]()
+			return u
+		}, `case "close" has the payload type Rename, but unions.commandClose carries no "payload"`},
+	} {
+		t.Run(tc.name+" is refused", func(t *testing.T) {
+			r := newTestRegistry()
+			r.Types = []wiregen.Type{wiregen.TypeRef[unions.CreateChat](), wiregen.TypeRef[unions.Rename]()}
+			r.Unions = []wiregen.Union{tc.u()}
+			requireGenerateError(t, r, tc.want)
+		})
+	}
+}

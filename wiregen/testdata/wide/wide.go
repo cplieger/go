@@ -185,3 +185,16 @@ func emptyCatalog() *httpwire.Catalog {
 	}
 	return c
 }
+
+type cmdSend struct {
+	ChatID int64 `json:"chat_id,string,omitempty"`
+}
+
+type cmdPost struct {
+	Payload *Wide64 `json:"payload,omitempty"`
+}
+
+// Cases names Cmd's cases: send carries a chat, post a Wide64 payload.
+func (Cmd) Cases() (string, map[string]reflect.Type) {
+	return "type", map[string]reflect.Type{"send": reflect.TypeFor[cmdSend](), "post": reflect.TypeFor[cmdPost](), "ping": reflect.TypeFor[struct{}]()}
+}

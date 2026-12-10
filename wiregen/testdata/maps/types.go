@@ -4,6 +4,7 @@ package maps
 import (
 	"encoding/json"
 	"errors"
+	"reflect"
 	"strconv"
 	"strings"
 )
@@ -267,4 +268,20 @@ func (c *Coin) UnmarshalText(b []byte) error {
 // HasTextMap carries a registered TextMap.
 type HasTextMap struct {
 	M TextMap `json:"m"`
+}
+
+// Command is a union whose create payload is a Labels.
+type Command struct {
+	Type string `json:"type"`
+	// Payload is the command's argument, typed by its case.
+	Payload json.RawMessage `json:"payload,omitempty"`
+}
+
+type commandCreate struct {
+	Payload Labels `json:"payload,omitempty"`
+}
+
+// Cases names Command's one case.
+func (Command) Cases() (string, map[string]reflect.Type) {
+	return "type", map[string]reflect.Type{"create": reflect.TypeFor[commandCreate]()}
 }
