@@ -13,6 +13,7 @@ health is built for container images with no shell, whether the main process is 
 - Your code decides what healthy means. `Set(true)` records a healthy verdict and `Set(false)` an unhealthy one.
 - `/healthz` reports the verdict your code recorded, because it reads memory and never a file.
 - Shutdown cannot be hidden by late work. After `BeginDrain`, a healthy `Set` is dropped.
+- Conditions share one shape. `Condition` is the problem or warning your API serves, `Codes` is your closed code list, `Check` holds each derived condition to its code in your tests, and `Series` gives the seeded `<prefix>_condition{code, id}` series.
 - A work loop that stops is caught. One lease, passed to `Fresh` and `WithMaxAge`, fails both `/healthz` and the healthcheck once the loop stops refreshing its verdict. With several event-driven loops, `Loops` gives each its own lease and names the one that stopped.
 - A read-only root filesystem needs no extra mount. A service with no port keeps its marker file in `/dev/shm`, which stays writable.
 - `CheckHandler` serves `GET /healthz`: 200 with `{"status":"ok"}`, or 503 listing one plain reason for each failing check.
@@ -130,6 +131,7 @@ Keep the probe's `-timeout` below Docker's `--timeout`, so the probe can write i
 - The endpoint: `CheckHandler` with `Check`.
 - The marker side: `MarkerPath`, `RunProbe` and its `WithMaxAge` option (`ProbeOption`), with `Lease` to build the deadline.
 - Several loops: `Loops` from `NewLoops` with `LoopsOptions`, its `Add`, `Run` and `Lease` methods, and `Loop` with `C`, `Beat` and `Healthy`.
+- Conditions: `Condition` with `Level` and `Facts` (`SetNumber`, `SetText`, `SetInstant`, `Number`, `Text`, `Instant`), the code list `Codes` of `Code` and `FactSpec` with `FactKind`, its `Names`, `Validate`, `Check` and `Series` methods, and `Series`, one sample of the `<prefix>_condition{code, id}` family.
 - The HTTP probe package: `probe.CheckSetting` for one named setting, `probe.Check` and `probe.Run` for a list of URLs, with `probe.DefaultTimeout`, `probe.LocalURL` and the `probe/cmd/probe` binary. A failure line names the setting, or the URL's position for `probe.Check`, and one reason, which never holds the address, the route or the text the answering server wrote. The one value the server picks is a validated status code from 300 to 599. By design, a native build of the probe refuses any informational (`1xx`) response and any redirect to another scheme, host or port. It speaks HTTP/1.1 only and makes one attempt per URL, leaving retries to the orchestrator. The [HTTP probe](docs/http-probe.md) page lists the reasons and the rule for your own setting label.
 
 The full reference is on pkg.go.dev for [health](https://pkg.go.dev/github.com/cplieger/go/health/v2) and [health/probe](https://pkg.go.dev/github.com/cplieger/go/health/v2/probe). Its `Example` functions are runnable, and `go test` keeps them true.
@@ -149,7 +151,7 @@ health leaves these out on purpose. The [non-goals](docs/non-goals.md) page give
 - A shutdown hook, or a `context.Context` outside `Loops.Run`. `BeginDrain` is the shutdown action.
 - Status-change callbacks. Wrap `Set` to add your own.
 - A staleness check by default. `Fresh` and `WithMaxAge` are opt-in for each service.
-- Prometheus metrics. A gauge over `Healthy` adds one.
+- Prometheus metrics. `Codes.Series` hands the condition series to your own metrics collector.
 - Health written by a second process. Only the long-running process writes its verdict.
 
 ## Documentation
@@ -157,6 +159,7 @@ health leaves these out on purpose. The [non-goals](docs/non-goals.md) page give
 - [The health verdict](docs/status.md) covers recording the verdict, serving it, shutdown, a work loop that stops, several work loops with `Loops`, and the log lines.
 - [The marker file](docs/file-marker.md) covers a service with no port: where the marker lives, a shared `/dev/shm`, one writer, degraded mode and write failures.
 - [Freshness deadline](docs/freshness.md) covers arming one lease for `Fresh` and `WithMaxAge`, building it with `Lease`, and when to leave it off.
+- [Conditions](docs/conditions.md) covers the condition wire shape, the code list and its tests, the `<prefix>_condition` metric family and the API row that publishes the codes.
 - [HTTP probe](docs/http-probe.md) covers your own service's `health` subcommand and the `probe` binary for a server you did not write.
 - [Non-goals](docs/non-goals.md) lists what the library leaves out and why.
 - [Upgrading](docs/migrating.md) lists what each release asks you to change.
