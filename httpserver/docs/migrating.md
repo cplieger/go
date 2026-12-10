@@ -2,6 +2,23 @@
 
 This page lists, newest first, what each breaking release of httpserver asks you to change. Do the edits of every release between your version and the new one, oldest first. The move from v1 is the README's [Moving from v1](../README.md#moving-from-v1) list.
 
+## Upgrading to httpserver/v3.0.0-dev.N
+
+`CrossOrigin` takes a third argument, a `CrossOriginConfig`, and checks only a write that carries one of your credential cookies. It no longer runs the standard library's `http.CrossOriginProtection`. That guard passed a write with neither `Sec-Fetch-Site` nor `Origin`, and it compared `Origin` by host alone, so `http://` passed for `https://`. Four edits:
+
+1. Pass a `CrossOriginConfig` in every `CrossOrigin` call, as in `httpserver.CrossOrigin(next, errs, httpserver.CrossOriginConfig{Origins: origins, CredentialCookies: []string{"session"}})`.
+2. Set `CredentialCookies` to the name of every cookie that authenticates a request to your app, such as the session cookie. An empty list panics when you build the handler, as does a name that is not an HTTP token.
+3. Set `Origins` to a function that returns the origins your app is reached at, each `scheme://host[:port]`, such as `https://app.example.com`. `CrossOrigin` calls it on each request it checks by `Origin`, so have it read the live setting. A nil `Origins` admits a checked write by `Sec-Fetch-Site: same-origin` alone.
+4. Give any script or command-line client that writes with the session cookie another credential, such as a key in a header. Its write sends neither fetch header, so `CrossOrigin` now refuses it.
+
+Three other changes ask for no edit, but a test of yours may assert the old answer:
+
+1. A write that carries a credential cookie is now refused with `Sec-Fetch-Site: none`, with no fetch header at all, and with an `Origin` that equals no configured origin by scheme, host and port, even one naming the request's own host.
+2. A write with no credential cookie now passes, whatever its fetch headers say, a cross-site one included. A test that expects `cross_origin_refused` for it needs the credential cookie added.
+3. `TRACE` now passes unchecked, as `GET`, `HEAD` and `OPTIONS` do.
+
+[Cross-origin writes](trust-checks.md#cross-origin-writes) gives the full contract.
+
 ## Upgrading to v3.0.0-dev.8
 
 When `Serve` returns before `ctx` is cancelled, because the accept loop failed or you stopped the server yourself, `Run` now calls `srv.Shutdown` before it runs your `WithServeExit` hook or returns. The handlers on connections `Serve` had already accepted were still running when the hook ran, so a teardown that closed a store could close it under them. Nothing in your code has to change for that, but three things behave differently:
