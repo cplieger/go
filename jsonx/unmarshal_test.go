@@ -327,7 +327,7 @@ type selfEmbedded struct {
 	Env map[string]string
 }
 
-// oddTagBeside has a tag name the pass does not read as plain beside a
+// oddTagBeside has a tag name outside v1 encoding/json's tag check beside a
 // plain map field.
 type oddTagBeside struct {
 	Odd int `json:"a·b"`
@@ -376,7 +376,7 @@ func TestUnmarshalFollowsTheDestinationForRepeatedKeys(t *testing.T) {
 		{"a name two embedded structs give at one depth", `{"Env":{"a":"1","A":"2"}}`, new(twinEnv), true},
 		{"case-different keys of a map beside a self-embedding pointer", `{"env":{"a":"1","A":"2"}}`, new(selfEmbedded), false},
 		{"case-different keys of a map beside an odd tag name", `{"env":{"http_proxy":"a","HTTP_PROXY":"b"}}`, new(oddTagBeside), false},
-		{"case-different names of a field with an odd tag name", `{"Odd":1,"odd":2}`, new(oddTagBeside), true},
+		{"case-different spellings of an odd tag name", `{"a·b":1,"A·B":2}`, new(oddTagBeside), true},
 		{"the exact field name before a folded one", `{"a":{"x":1,"X":2}}`, new(struct {
 			M map[string]int  `json:"a"`
 			S struct{ X int } `json:"A"`
@@ -1089,16 +1089,40 @@ func TestUnmarshalRefusesUnknownFieldsAsEncodingJSONDoes(t *testing.T) {
 	}
 }
 
-// An odd tag name is a field under either spelling, because which one an
-// encoding/json version gives the field is its own; a member under the
-// spelling it does not give is accepted and dropped.
-func TestUnmarshalAcceptsEitherSpellingOfAnOddTagName(t *testing.T) {
+// tagNames has tag names v1 encoding/json's tag check refuses, so only the
+// linked encoding/json's own rule says which name each field takes.
+//
+//nolint:staticcheck // SA5008 reports these tags as malformed; how encoding/json names a field anyway is the test.
+type tagNames struct {
+	Dot         int `json:"a·b"`
+	Escaped     int `json:"o\\k"`
+	Quoted      int `json:"'q"`
+	Digit       int `json:"1'x"`
+	Cut         int `json:"c-d'e"`
+	quotedEmbed `json:"'z"`
+}
+
+type quotedEmbed struct{ X int }
+
+func TestUnmarshalNamesFieldsAsEncodingJSONReadsTheirTags(t *testing.T) {
 	t.Parallel()
 	lim := generous()
 	lim.RefuseUnknownFields = true
-	for _, body := range []string{`{"a·b":1}`, `{"Odd":1}`} {
-		if err := jsonx.Unmarshal([]byte(body), new(oddTagBeside), lim); err != nil {
-			t.Errorf("Unmarshal(%s) = %v, want nil", body, err)
+	for _, body := range []string{
+		`{"a·b":1}`, `{"Dot":1}`, `{"o":1}`, `{"Escaped":1}`, `{"Quoted":1}`, `{"'q":1}`,
+		`{"Digit":1}`, `{"1'x":1}`, `{"c":1}`, `{"Cut":1}`, `{"X":1}`, `{"quotedEmbed":{}}`,
+	} {
+		var want tagNames
+		dec := json.NewDecoder(strings.NewReader(body))
+		dec.DisallowUnknownFields()
+		wantErr := dec.Decode(&want)
+		var got tagNames
+		err := jsonx.Unmarshal([]byte(body), &got, lim)
+		if (err != nil) != (wantErr != nil) || got != want {
+			t.Errorf("Unmarshal(%s) = %+v, %v; encoding/json DisallowUnknownFields = %+v, %v", body, got, err, want, wantErr)
+		}
+		if err != nil && !errors.Is(err, jsonx.ErrUnknownField) {
+			t.Errorf("Unmarshal(%s) = %v, want ErrUnknownField", body, err)
 		}
 	}
 }

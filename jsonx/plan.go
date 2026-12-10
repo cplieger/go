@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"unicode"
+	"unicode/utf8"
 )
 
 // plan is how the counting pass treats a container decoded into one type:
@@ -183,12 +184,10 @@ func structPlan(t reflect.Type) *plan {
 
 // fieldName is every field one embedding depth gives a name: the type of the
 // first and of the last tagged one, how many there are and how many of them a
-// tag names. unsure marks a field whose name an encoding/json version decides,
-// so the depth's fields are never called ambiguous.
+// tag names.
 type fieldName struct {
 	t, taggedT     reflect.Type
 	fields, tagged int
-	unsure         bool
 }
 
 // take records the fields one depth gives name. Of two or more, json.Unmarshal
@@ -198,17 +197,15 @@ func (p *plan) take(name string, fn fieldName) {
 	case fn.fields == 1:
 		p.exact[name] = fn.t
 		return
-	case fn.tagged == 1 && !fn.unsure:
+	case fn.tagged == 1:
 		p.exact[name] = fn.taggedT
 		return
 	}
 	p.exact[name] = nil
-	if !fn.unsure {
-		if p.dropped == nil {
-			p.dropped = map[string]bool{}
-		}
-		p.dropped[name] = true
+	if p.dropped == nil {
+		p.dropped = map[string]bool{}
 	}
+	p.dropped[name] = true
 }
 
 // embed is one struct whose fields a struct plan takes at one depth. An
@@ -228,7 +225,10 @@ func (e embed) addFields(names map[string]fieldName, next []embed, visited map[r
 		if tag == "-" {
 			continue
 		}
-		name, _, _ := strings.Cut(tag, ",")
+		name, named := tagName(tag)
+		if !named {
+			name = sf.Name
+		}
 		ft := sf.Type
 		if ft.Kind() == reflect.Pointer {
 			ft = ft.Elem()
@@ -236,35 +236,29 @@ func (e embed) addFields(names map[string]fieldName, next []embed, visited map[r
 		// json.Unmarshal fills an embedded struct of an unexported type,
 		// under its tag name or through its promoted fields.
 		embedsStruct := sf.Anonymous && ft.Kind() == reflect.Struct
-		if embedsStruct && name == "" {
+		if embedsStruct && !named {
 			// json.Unmarshal cannot fill an unexported embedded pointer.
 			unfillable := !sf.IsExported() && sf.Type.Kind() == reflect.Pointer
 			next = e.descend(ft, unfillable, next, visited)
 			continue
 		}
 		if sf.IsExported() || embedsStruct {
-			e.addField(names, name, sf.Name, sf.Type)
+			e.addField(names, name, named, sf.Type)
 		}
 	}
 	return next
 }
 
-// addField adds one field's name to names: its tag name, else its Go name.
-func (e embed) addField(names map[string]fieldName, tagName, goName string, ft reflect.Type) {
+// addField adds one field to names under name, tagged when its tag gave it.
+func (e embed) addField(names map[string]fieldName, name string, tagged bool, ft reflect.Type) {
 	if e.opaque {
 		ft = nil
 	}
-	switch {
-	case tagName == "":
-		addField(names, goName, fieldName{t: ft})
-	case plainTagName(tagName):
-		addField(names, tagName, fieldName{t: ft, tagged: 1})
-	default:
-		// Which name an encoding/json version gives this field is its own,
-		// so neither resolves.
-		addField(names, tagName, fieldName{unsure: true})
-		addField(names, goName, fieldName{unsure: true})
+	f := fieldName{t: ft}
+	if tagged {
+		f.tagged = 1
 	}
+	addField(names, name, f)
 }
 
 func addField(names map[string]fieldName, name string, f fieldName) {
@@ -277,7 +271,6 @@ func addField(names map[string]fieldName, name string, f fieldName) {
 		have.taggedT = f.t
 	}
 	have.tagged += f.tagged
-	have.unsure = have.unsure || f.unsure
 	names[name] = have
 }
 
@@ -302,15 +295,30 @@ func addName(m map[string]reflect.Type, name string, t reflect.Type) {
 	m[name] = t
 }
 
-// plainTagName reports a tag name every encoding/json version takes as
-// written: letters, digits and the punctuation its tag check allows.
-func plainTagName(name string) bool {
-	for _, r := range name {
-		if !unicode.IsLetter(r) && !unicode.IsDigit(r) && !strings.ContainsRune("!#$%&()*+-./:;<=>?@[]^_{|}~ ", r) {
-			return false
+// tagName returns the JSON name a json tag gives its field, and false when
+// it gives none, by the rule of the linked encoding/json (v2's
+// parseFieldOptions, which json.Unmarshal uses): the tag up to a comma, else
+// up to a backslash or quote when the tag opens with an identifier, which it
+// then names; invalid UTF-8 becomes U+FFFD.
+func tagName(tag string) (string, bool) {
+	n := strings.IndexAny(tag, ",\\'\"`")
+	switch {
+	case n < 0:
+		n = len(tag)
+	case tag[n] != ',':
+		if r, _ := utf8.DecodeRuneInString(tag); r != '_' && !unicode.IsLetter(r) {
+			return "", false
 		}
+		n = len(tag) - len(strings.TrimLeftFunc(tag, isLetterOrDigit))
 	}
-	return true
+	if n == 0 {
+		return "", false
+	}
+	return string([]rune(tag[:n])), true
+}
+
+func isLetterOrDigit(r rune) bool {
+	return r == '_' || unicode.IsLetter(r) || unicode.IsNumber(r)
 }
 
 // member returns the destination type of the member named key, seen being

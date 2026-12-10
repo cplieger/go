@@ -114,6 +114,7 @@ type fuzzForm struct {
 	Any   any                     `json:"any"`
 	Raw   json.RawMessage         `json:"raw"`
 	Deep  struct{ Pairs []*pair } `json:"deep"`
+	Dot   int                     `json:"a·b"`
 }
 
 // FuzzRefuseUnknownFieldsAsEncodingJSON pins RefuseUnknownFields to
@@ -127,6 +128,7 @@ func FuzzRefuseUnknownFieldsAsEncodingJSON(f *testing.F) {
 		`{"two":[{},{},{"zz":1}]}`, `{"two":[{},{"zz":1}]}`, `{"by_key":{"k":{"zz":1}}}`,
 		`{"free":{"zz":{"yy":1}}}`, `{"any":{"zz":1}}`, `{"raw":{"zz":1}}`,
 		`{"deep":{"Pairs":[null,{"zz":1}]}}`, `{"zz":null}`, `{"name":"a","inner":{"c":1}}`,
+		`{"a·b":1}`, `{"A·B":1}`, `{"Dot":1}`,
 	} {
 		f.Add([]byte(seed))
 	}
