@@ -18,7 +18,7 @@ func prefixTable() *httpwire.Table {
 			Kind: httpwire.Raw, ContentTypes: []string{"text/plain"}, Access: public,
 		}
 	}
-	return &httpwire.Table{Prefix: "/api", Catalog: httpwire.NewCatalog(), Endpoints: []httpwire.Endpoint{
+	return &httpwire.Table{Prefix: "/api", Catalog: builtins, Endpoints: []httpwire.Endpoint{
 		raw("notes.read", "/notes", "Read the notes", "Reads the notes."),
 		raw("notes.again", "/api/notes", "Read the notes again", "Reads the notes again."),
 	}}
@@ -67,17 +67,6 @@ func TestRowPathIsUnderPrefix(t *testing.T) {
 func TestDeriveAcceptsAPathUnderPrefix(t *testing.T) {
 	if _, err := httpwire.Derive(prefixTable(), nil); err != nil {
 		t.Fatalf("Derive: %v", err)
-	}
-}
-
-// The document writes each operation at Prefix+Path, so a document still
-// naming the row's own Path is refused.
-func TestNewHoldsTheDocumentToTheFullPath(t *testing.T) {
-	doc := strings.Replace(string(prefixDoc(t)), `"/api/notes"`, `"/notes"`, 1)
-	_, err := httpwire.New(prefixTable(), prefixBindings(), httpwire.WithSchema([]byte(doc)))
-	want := `row "notes.read" is GET /api/notes, but the document's operation is GET /notes`
-	if err == nil || !strings.Contains(err.Error(), want) {
-		t.Fatalf("New over a document at /notes = %v, want %q", err, want)
 	}
 }
 

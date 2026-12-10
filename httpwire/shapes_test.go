@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
 )
 
@@ -76,14 +76,10 @@ type numberDetail struct {
 // A detail holding a number no float64 holds is refused at the writer, so
 // the TypeScript reader, which would read Infinity, never sees one.
 func TestADetailNumberPastFloat64IsRefused(t *testing.T) {
-	c := httpwire.NewCatalog()
-	if err := c.Add("slot_full", httpserver.CodeSpec{Status: http.StatusConflict, Remediation: "Pick another."}); err != nil {
-		t.Fatal(err)
-	}
-	if err := httpwire.SetDetail[numberDetail](c, "slot_full"); err != nil {
-		t.Fatal(err)
-	}
-	for n, want := range map[string]httpserver.ErrorCode{"3": "slot_full", "1e400": "internal_error", "-1e400": "internal_error"} {
+	c := newCatalog(t, map[errcode.Code]httpwire.Spec{
+		"slot_full": {Status: http.StatusConflict, Remediation: "Pick another.", Detail: reflect.TypeFor[numberDetail]()},
+	})
+	for n, want := range map[string]errcode.Code{"3": "slot_full", "1e400": "internal_error", "-1e400": "internal_error"} {
 		rec := httptest.NewRecorder()
 		c.WriteError(rec, nil, &httpwire.Error{Code: "slot_full", Detail: numberDetail{N: json.Number(n)}})
 		if env := envelopeOf(t, rec); env.Code != want {

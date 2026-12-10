@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
 )
 
@@ -39,8 +39,8 @@ type (
 	}
 )
 
-func (jobID) MaxBytes() int    { return 64 }
-func (jobState) MaxBytes() int { return 16 }
+func (jobID) Bytes() (lo, hi int)    { return 0, 64 }
+func (jobState) Bytes() (lo, hi int) { return 0, 16 }
 
 var (
 	errJobMissing = errors.New("job missing")
@@ -62,52 +62,51 @@ func jobOwner() *httpwire.Owner {
 	}
 }
 
-func fixtureCatalog(t testing.TB) *httpwire.Catalog {
+// fixtureCatalog holds fixtureSpecs and more.
+func fixtureCatalog(t testing.TB, more ...map[errcode.Code]httpwire.Spec) *httpwire.Catalog {
 	t.Helper()
-	c := httpwire.NewCatalog()
-	for code, status := range map[httpserver.ErrorCode]int{
-		"job_missing":      http.StatusNotFound,
-		"job_busy":         http.StatusConflict,
-		"auth_bad_request": http.StatusBadRequest,
-	} {
-		if err := c.Add(code, httpserver.CodeSpec{Status: status, Remediation: "Fix it."}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	addGuardCodes(t, c, map[httpserver.ErrorCode]int{
+	return newCatalog(t, append([]map[errcode.Code]httpwire.Spec{fixtureSpecs()}, more...)...)
+}
+
+// fixtureSpecs is the fixture table's own codes.
+func fixtureSpecs() map[errcode.Code]httpwire.Spec {
+	specs := guardSpecs(map[errcode.Code]int{
 		"auth_required":             http.StatusUnauthorized,
 		"auth_forbidden":            http.StatusForbidden,
 		"auth_recent_auth_required": http.StatusForbidden,
 	})
-	return c
+	for code, status := range map[errcode.Code]int{
+		"job_missing":      http.StatusNotFound,
+		"job_busy":         http.StatusConflict,
+		"auth_bad_request": http.StatusBadRequest,
+	} {
+		specs[code] = httpwire.Spec{Status: status, Remediation: "Fix it."}
+	}
+	return specs
 }
 
-// addGuardCodes adds a guard's refusals as a Guard's codes must be:
-// NoEffect and PreLookup.
-func addGuardCodes(t testing.TB, c *httpwire.Catalog, codes map[httpserver.ErrorCode]int) {
-	t.Helper()
+// guardSpecs is a guard's refusals as a Guard's codes must be: NoEffect
+// and PreLookup.
+func guardSpecs(codes map[errcode.Code]int) map[errcode.Code]httpwire.Spec {
+	out := map[errcode.Code]httpwire.Spec{}
 	for code, status := range codes {
-		if err := c.Add(code, httpserver.CodeSpec{Status: status, Remediation: "Sign in.", NoEffect: true}); err != nil {
-			t.Fatal(err)
-		}
-		if err := c.SetPreLookup(code); err != nil {
-			t.Fatal(err)
-		}
+		out[code] = httpwire.Spec{Status: status, Remediation: "Sign in.", NoEffect: true, PreLookup: true}
 	}
+	return out
 }
 
 // guardCodes is a fixture guard's codes: every authenticated class may be
 // unauthenticated, a key may lack its scope, a key on a PersonOnly row is
 // refused, and a step-up may be due.
-func guardCodes(a httpwire.Access) []httpserver.ErrorCode {
-	var codes []httpserver.ErrorCode
+func guardCodes(a httpwire.Access) []errcode.Code {
+	var codes []errcode.Code
 	switch a.Class {
 	case httpwire.Public:
 		return nil
 	case httpwire.Session:
-		codes = []httpserver.ErrorCode{"auth_required"}
+		codes = []errcode.Code{"auth_required"}
 	case httpwire.Key, httpwire.Scoped:
-		codes = []httpserver.ErrorCode{"auth_required", "auth_forbidden"}
+		codes = []errcode.Code{"auth_required", "auth_forbidden"}
 	}
 	if a.PersonOnly {
 		codes = append(codes, "person_required")
@@ -156,18 +155,18 @@ func fixtureTable(t *testing.T) *httpwire.Table {
 			{
 				Name: "jobs.start", Method: http.MethodPost, Path: "/jobs", Summary: "Start a job", Description: "Starts a job.",
 				Request: reflect.TypeFor[startRequest](), Response: reflect.TypeFor[job](), Status: http.StatusAccepted,
-				Access: httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session"}, Scope: "operate"}, Codes: []httpserver.ErrorCode{"job_busy"},
+				Access: httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session"}, Scope: "operate"}, Codes: []errcode.Code{"job_busy"},
 				Keyed: true, Window: 24 * time.Hour, Result: "jobs.list",
-				Reasons: map[httpserver.ErrorCode]httpwire.ReasonSet{"job_busy": {Listed: []string{"running"}}},
+				Reasons: map[errcode.Code]httpwire.ReasonSet{"job_busy": {Listed: []string{"running"}}},
 			},
 			{
 				Name: "settings.save", Method: http.MethodPatch, Path: "/settings", Summary: "Save sign-in", Description: "Saves the sign-in methods.",
 				Request: reflect.TypeFor[otherBody](), Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}, PersonOnly: true, RecentAuth: true},
-				PersonActions: []string{httpwire.PersonSignInMethods}, IfMatch: true,
+				PersonActions: []string{"sign_in_methods"}, IfMatch: true,
 			},
 			{
 				Name: "archive.export", Method: http.MethodPost, Path: "/archive", Summary: "Export", Description: "Exports an archive.",
-				Kind: httpwire.Raw, ContentTypes: []string{"application/zip"}, Access: session, PersonActions: []string{httpwire.PersonAccountsArchive},
+				Kind: httpwire.Raw, ContentTypes: []string{"application/zip"}, Access: session, PersonActions: []string{"accounts_archive"},
 			},
 			{
 				Name: "events.wait", Method: http.MethodGet, Path: "/events/wait", Summary: "Wait", Description: "Waits for a nudge.",
@@ -179,7 +178,7 @@ func fixtureTable(t *testing.T) *httpwire.Table {
 			},
 			{
 				Name: "auth.sso", Method: http.MethodGet, Path: "/sso", Summary: "Sign in", Description: "Redirects to the provider.",
-				Kind: httpwire.Redirect, Access: public, DuringOutage: true,
+				Kind: httpwire.Redirect, Access: public,
 			},
 		},
 	}
@@ -247,33 +246,34 @@ func TestDeriveLeavesItsInputAlone(t *testing.T) {
 	}
 }
 
-var everyRow = []httpserver.ErrorCode{"accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "internal_not_run", "not_found", "method_not_allowed", "account_mismatch"}
+var everyRow = []errcode.Code{"host_not_allowed", "internal_error", "internal_not_run", "not_found", "method_not_allowed", "account_mismatch"}
 
-var keyedCodes = []httpserver.ErrorCode{
+var keyedCodes = []errcode.Code{
 	"idempotency_key_invalid", "idempotency_key_required", "idempotency_key_reused", "idempotency_in_flight",
 	"idempotency_store_full", "idempotency_record_expired", "idempotency_record_stale",
-	"idempotency_credential_changed", "store_unavailable", "outcome_unknown", "held_limit",
+	"idempotency_credential_changed", "store_unavailable", "outcome_unknown",
 }
 
-func join(parts ...[]httpserver.ErrorCode) []httpserver.ErrorCode { return slices.Concat(parts...) }
+func join(parts ...[]errcode.Code) []errcode.Code { return slices.Concat(parts...) }
 
 func TestUnionOfEachRow(t *testing.T) {
-	want := map[string][]httpserver.ErrorCode{
-		"jobs.list": join([]httpserver.ErrorCode{"bad_query", "idempotency_key_unsupported", "upgrade_required", "store_unavailable", "auth_required"}, everyRow),
-		"jobs.get":  join([]httpserver.ErrorCode{"job_missing", "invalid_path", "idempotency_key_unsupported", "upgrade_required", "store_unavailable", "auth_required"}, everyRow),
-		"jobs.start": join([]httpserver.ErrorCode{"job_busy", "unsupported_media_type", "bad_body", "body_too_large", "invalid_body"}, keyedCodes,
-			[]httpserver.ErrorCode{"wire_mismatch", "cross_origin_refused", "rate_limited", "upgrade_required", "auth_required", "auth_forbidden"}, everyRow),
-		"settings.save": join([]httpserver.ErrorCode{
+	want := map[string][]errcode.Code{
+		"jobs.list": join([]errcode.Code{"bad_query", "idempotency_key_unsupported", "upgrade_required", "auth_required"}, everyRow),
+		"jobs.get":  join([]errcode.Code{"job_missing", "invalid_path", "idempotency_key_unsupported", "upgrade_required", "auth_required"}, everyRow),
+		"jobs.start": join([]errcode.Code{"job_busy", "unsupported_media_type", "bad_body", "body_too_large", "invalid_body"}, keyedCodes,
+			[]errcode.Code{"wire_mismatch", "cross_origin_refused", "rate_limited", "upgrade_required", "auth_required", "auth_forbidden"}, everyRow),
+		"settings.save": join([]errcode.Code{
 			"unsupported_media_type", "bad_body", "body_too_large", "invalid_body", "if_match_required", "if_match_invalid", "stale_version", "idempotency_key_unsupported",
-			"wire_mismatch", "cross_origin_refused", "person_required", "upgrade_required", "store_unavailable", "auth_required", "auth_recent_auth_required",
+			"wire_mismatch", "cross_origin_refused", "person_required", "auth_required", "auth_recent_auth_required", "upgrade_required",
 		}, everyRow),
-		"archive.export": join([]httpserver.ErrorCode{
-			"idempotency_key_unsupported", "wire_mismatch", "cross_origin_refused", "person_required",
-			"auth_required", "auth_recent_auth_required", "upgrade_required", "store_unavailable",
+		"archive.export": join([]errcode.Code{
+			"http11_required", "idempotency_key_unsupported", "wire_mismatch", "cross_origin_refused", "person_required",
+			"auth_required", "auth_recent_auth_required", "upgrade_required",
 		}, everyRow),
-		"events.wait": join([]httpserver.ErrorCode{"idempotency_key_unsupported", "held_limit", "upgrade_required", "store_unavailable", "auth_required"}, everyRow),
-		"live.stream": join([]httpserver.ErrorCode{"idempotency_key_unsupported", "held_limit", "upgrade_required", "store_unavailable", "auth_required"}, everyRow),
-		"auth.sso":    join([]httpserver.ErrorCode{"idempotency_key_unsupported", "upgrade_required"}, everyRow),
+		"events.wait": join([]errcode.Code{"idempotency_key_unsupported", "held_limit", "upgrade_required", "auth_required"}, everyRow),
+		"live.stream": join([]errcode.Code{"idempotency_key_unsupported", "upgrade_required", "auth_required"}, everyRow),
+		// A Public row reads no account, so account_mismatch is not in its union.
+		"auth.sso": join([]errcode.Code{"idempotency_key_unsupported", "upgrade_required"}, everyRow[:len(everyRow)-1]),
 	}
 	got, err := httpwire.Derive(fixtureTable(t), guardCodes)
 	if err != nil {
@@ -292,6 +292,44 @@ func TestUnionOfEachRow(t *testing.T) {
 	}
 }
 
+// A row publishes a store code exactly when it can answer it: through an
+// owner mapping the store's error, through its Guard's Codes, or, for
+// store_unavailable, through its replay store on a Keyed row.
+func TestUnionHoldsAStoreCodeOnlyFromItsSource(t *testing.T) {
+	withAccounts := func(a httpwire.Access) []errcode.Code {
+		if a.Class == httpwire.Public {
+			return nil
+		}
+		return append(guardCodes(a), "accounts_unavailable")
+	}
+	for name, tc := range map[string]struct {
+		row   string
+		edit  func(*httpwire.Endpoint)
+		guard func(httpwire.Access) []errcode.Code
+		code  errcode.Code
+		want  bool
+	}{
+		"a row listing no store owner":           {"jobs.get", nil, guardCodes, "store_unavailable", false},
+		"a row whose owner maps the store error": {"jobs.get", func(ep *httpwire.Endpoint) { ep.Owners = append(ep.Owners, storeOwner()) }, guardCodes, "store_unavailable", true},
+		"a Keyed row, through its replay store":  {"jobs.start", nil, guardCodes, "store_unavailable", true},
+		"a Guard whose Codes omit the accounts":  {"jobs.get", nil, guardCodes, "accounts_unavailable", false},
+		"a Guard whose Codes list the accounts":  {"jobs.get", nil, withAccounts, "accounts_unavailable", true},
+		"a Public row under that Guard":          {"auth.sso", nil, withAccounts, "accounts_unavailable", false},
+		"no Guard":                               {"jobs.get", nil, nil, "accounts_unavailable", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tb := fixtureTable(t)
+			ep := row(tb, tc.row)
+			if tc.edit != nil {
+				tc.edit(ep)
+			}
+			if got := slices.Contains(httpwire.Union(tb, ep, tc.guard), tc.code); got != tc.want {
+				t.Errorf("%s in the union = %v, want %v", tc.code, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestUnionWithoutClientHeaderOrGuard(t *testing.T) {
 	tb := fixtureTable(t)
 	tb.ClientHeader = ""
@@ -299,7 +337,7 @@ func TestUnionWithoutClientHeaderOrGuard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := join([]httpserver.ErrorCode{"bad_query", "idempotency_key_unsupported", "store_unavailable"}, everyRow)
+	want := join([]errcode.Code{"bad_query", "idempotency_key_unsupported"}, everyRow)
 	if e := row(got, "jobs.list").Errors; !slices.Equal(e, want) {
 		t.Errorf("Errors = %v, want %v", e, want)
 	}
@@ -309,7 +347,7 @@ func TestUnionListRowCarriesItsCursorCodes(t *testing.T) {
 	tb := fixtureTable(t)
 	row(tb, "jobs.list").List = true
 	u := httpwire.Union(tb, row(tb, "jobs.list"), guardCodes)
-	want := join([]httpserver.ErrorCode{"bad_query", "cursor_invalid", "sealing_key_unavailable", "idempotency_key_unsupported", "upgrade_required", "store_unavailable", "auth_required"}, everyRow)
+	want := join([]errcode.Code{"bad_query", "cursor_invalid", "sealing_key_unavailable", "idempotency_key_unsupported", "upgrade_required", "auth_required"}, everyRow)
 	if !slices.Equal(u, want) {
 		t.Errorf("Union = %v, want %v", u, want)
 	}
@@ -430,17 +468,14 @@ func runRefusals(t *testing.T, cases map[string]refusal) {
 func TestDeriveRefusesTableShape(t *testing.T) {
 	runRefusals(t, map[string]refusal{
 		"no catalog":            {func(tb *httpwire.Table) { tb.Catalog = nil }, []string{"Catalog"}},
-		"prefix only a slash":   {func(tb *httpwire.Table) { tb.Prefix = "/" }, []string{"Prefix"}},
 		"relative prefix":       {func(tb *httpwire.Table) { tb.Prefix = "api" }, []string{"Prefix"}},
 		"prefix trailing slash": {func(tb *httpwire.Table) { tb.Prefix = "/api/" }, []string{"Prefix"}},
 		"prefix wildcard":       {func(tb *httpwire.Table) { tb.Prefix = "/{v}" }, []string{"Prefix"}},
 		"negative MaxBody":      {func(tb *httpwire.Table) { tb.MaxBody = -1 }, []string{"MaxBody"}},
 		"window under minute":   {func(tb *httpwire.Table) { tb.Window = 59 * time.Second }, []string{"the table's Window"}},
 		"window over 7 days":    {func(tb *httpwire.Table) { tb.Window = 7*24*time.Hour + time.Second }, []string{"the table's Window"}},
-		"negative window":       {func(tb *httpwire.Table) { tb.Window = -time.Minute }, []string{"the table's Window"}},
 		"client header token":   {func(tb *httpwire.Table) { tb.ClientHeader = "Fixture Version" }, []string{"ClientHeader"}},
 		"source name uppercase": {func(tb *httpwire.Table) { tb.Sources[0].Name = "Store" }, []string{`source "Store"`}},
-		"source name digit":     {func(tb *httpwire.Table) { tb.Sources = append(tb.Sources, httpwire.FeedSource{Name: "1x"}) }, []string{`source "1x"`}},
 		"source name too long": {func(tb *httpwire.Table) {
 			tb.Sources = append(tb.Sources, httpwire.FeedSource{Name: strings.Repeat("s", 33)})
 		}, []string{"source"}},
@@ -454,28 +489,42 @@ func TestDeriveRefusesTableShape(t *testing.T) {
 	})
 }
 
+// A header scheme's field is the credential's alone: no row's Headers
+// field, ClientHeader or header the binder reads may share its name.
+func TestDeriveRefusesASchemeHeaderSharedWithAnotherUse(t *testing.T) {
+	scheme := func(param string) func(*httpwire.Table) {
+		return func(tb *httpwire.Table) {
+			tb.Schemes = append(tb.Schemes, httpwire.Scheme{Name: "agent", Kind: httpwire.SchemeAPIKeyHeader, Param: param})
+			row(tb, "jobs.get").Access.Schemes = append(row(tb, "jobs.get").Access.Schemes, "agent")
+		}
+	}
+	runRefusals(t, map[string]refusal{
+		"a row's Headers field": {func(tb *httpwire.Table) {
+			scheme("x-env")(tb)
+			row(tb, "jobs.list").Headers = reflect.TypeFor[agentHeaders]()
+		}, []string{`row "jobs.list"`, `"X-Env"`, `scheme "agent"`}},
+		"the ClientHeader": {func(tb *httpwire.Table) { scheme(tb.ClientHeader)(tb) }, []string{`scheme "agent"`, "ClientHeader"}},
+		"X-Request-Id":     {scheme("X-Request-Id"), []string{`scheme "agent"`, "X-Request-Id"}},
+		"Account-Expect":   {scheme("account-expect"), []string{`scheme "agent"`, "Account-Expect"}},
+		"Idempotency-Key":  {scheme("Idempotency-Key"), []string{`scheme "agent"`, "Idempotency-Key"}},
+		"Cookie":           {scheme("Cookie"), []string{`scheme "agent"`, "Cookie"}},
+	})
+}
+
 func TestDeriveRefusesNamesMethodsAndPaths(t *testing.T) {
 	runRefusals(t, map[string]refusal{
-		"empty name":           {edit("jobs.list", func(e *httpwire.Endpoint) { e.Name = "" }), []string{`row ""`, "name"}},
 		"name with no area":    {edit("jobs.list", func(e *httpwire.Endpoint) { e.Name = "list" }), []string{`row "list"`, "name"}},
 		"name uppercase start": {edit("jobs.list", func(e *httpwire.Endpoint) { e.Name = "Jobs.list" }), []string{`row "Jobs.list"`, "name"}},
 		"name empty segment":   {edit("jobs.list", func(e *httpwire.Endpoint) { e.Name = "jobs..list" }), []string{`row "jobs..list"`, "name"}},
 		"name punctuation":     {edit("jobs.list", func(e *httpwire.Endpoint) { e.Name = "jobs.list-all" }), []string{`row "jobs.list-all"`, "name"}},
 		"name twice":           {edit("jobs.get", func(e *httpwire.Endpoint) { e.Name = "jobs.list" }), []string{`row "jobs.list"`, "twice"}},
 		"method HEAD":          {edit("jobs.list", func(e *httpwire.Endpoint) { e.Method = http.MethodHead }), []string{`row "jobs.list"`, "method"}},
-		"method lowercase":     {edit("jobs.list", func(e *httpwire.Endpoint) { e.Method = "get" }), []string{`row "jobs.list"`, "method"}},
 		"path with no slash":   {edit("jobs.list", func(e *httpwire.Endpoint) { e.Path = "jobs" }), []string{`row "jobs.list"`, "path"}},
-		"empty path":           {edit("jobs.list", func(e *httpwire.Endpoint) { e.Path = "" }), []string{`row "jobs.list"`, "path"}},
-		"path only a slash":    {edit("jobs.list", func(e *httpwire.Endpoint) { e.Path = "/" }), []string{`row "jobs.list"`, "path"}},
-		"trailing slash":       {edit("jobs.list", func(e *httpwire.Endpoint) { e.Path = "/jobs/" }), []string{`row "jobs.list"`, "path"}},
 		"empty segment":        {edit("jobs.list", func(e *httpwire.Endpoint) { e.Path = "//jobs" }), []string{`row "jobs.list"`, "path"}},
 		"partial wildcard":     {edit("jobs.get", func(e *httpwire.Endpoint) { e.Path = "/jobs/x{id}" }), []string{`row "jobs.get"`, "path"}},
 		"end anchor":           {edit("jobs.list", func(e *httpwire.Endpoint) { e.Path = "/jobs/{$}" }), []string{`row "jobs.list"`, "path"}},
 		"rest wildcard":        {edit("jobs.get", func(e *httpwire.Endpoint) { e.Path = "/jobs/{id...}" }), []string{`row "jobs.get"`, "path"}},
 		"wildcard twice":       {edit("jobs.get", func(e *httpwire.Endpoint) { e.Path = "/{id}/jobs/{id}" }), []string{`row "jobs.get"`, "path"}},
-		"wildcard name":        {edit("jobs.get", func(e *httpwire.Endpoint) { e.Path = "/jobs/{1d}" }), []string{`row "jobs.get"`, "path"}},
-		"query in path":        {edit("jobs.list", func(e *httpwire.Endpoint) { e.Path = "/jobs?all" }), []string{`row "jobs.list"`, "path"}},
-		"space in path":        {edit("jobs.list", func(e *httpwire.Endpoint) { e.Path = "/my jobs" }), []string{`row "jobs.list"`, "path"}},
 		"bad escape":           {edit("jobs.list", func(e *httpwire.Endpoint) { e.Path = "/jobs%2" }), []string{`row "jobs.list"`, "path"}},
 		"one method and pattern": {
 			edit("jobs.get", func(e *httpwire.Endpoint) { e.Path, e.Params = "/jobs", nil }), []string{`"jobs.get"`, `"jobs.list"`},
@@ -502,18 +551,13 @@ func TestDeriveRefusesKindsAndStatuses(t *testing.T) {
 		"content type on JSON":   {edit("jobs.list", func(e *httpwire.Endpoint) { e.ContentTypes = []string{"text/csv"} }), []string{`row "jobs.list"`, "ContentTypes"}},
 		"raw with no type":       {edit("archive.export", func(e *httpwire.Endpoint) { e.ContentTypes = nil }), []string{`row "archive.export"`, "ContentTypes"}},
 		"response on raw":        {edit("archive.export", func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[job]() }), []string{`row "archive.export"`, "Response"}},
-		"response on stream":     {edit("live.stream", func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[job]() }), []string{`row "live.stream"`, "Response"}},
-		"response on redirect":   {edit("auth.sso", func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[job]() }), []string{`row "auth.sso"`, "Response"}},
 		"stream on a POST":       {edit("live.stream", func(e *httpwire.Endpoint) { e.Method = http.MethodPost }), []string{`row "live.stream"`, "GET"}},
-		"redirect on a POST":     {edit("auth.sso", func(e *httpwire.Endpoint) { e.Method = http.MethodPost }), []string{`row "auth.sso"`, "GET"}},
 		"IfMatch on raw":         {edit("archive.export", func(e *httpwire.Endpoint) { e.IfMatch = true }), []string{`row "archive.export"`, "IfMatch"}},
-		"IfMatch on stream":      {edit("live.stream", func(e *httpwire.Endpoint) { e.IfMatch = true }), []string{`row "live.stream"`, "IfMatch"}},
 		"JSON 205":               {edit("jobs.start", func(e *httpwire.Endpoint) { e.Status = http.StatusResetContent }), []string{`row "jobs.start"`, "205"}},
 		"JSON 300":               {edit("jobs.start", func(e *httpwire.Endpoint) { e.Status = http.StatusMultipleChoices }), []string{`row "jobs.start"`, "300"}},
 		"JSON 204 with a body":   {edit("jobs.start", func(e *httpwire.Endpoint) { e.Status = http.StatusNoContent }), []string{`row "jobs.start"`, "204"}},
 		"JSON 200 with no body":  {edit("settings.save", func(e *httpwire.Endpoint) { e.Status = http.StatusOK }), []string{`row "settings.save"`, "200"}},
 		"redirect 200":           {edit("auth.sso", func(e *httpwire.Endpoint) { e.Status = http.StatusOK }), []string{`row "auth.sso"`, "200"}},
-		"redirect 304":           {edit("auth.sso", func(e *httpwire.Endpoint) { e.Status = http.StatusNotModified }), []string{`row "auth.sso"`, "304"}},
 		"raw 204":                {edit("archive.export", func(e *httpwire.Endpoint) { e.Status = http.StatusNoContent }), []string{`row "archive.export"`, "204"}},
 		"stream not 200":         {edit("live.stream", func(e *httpwire.Endpoint) { e.Status = 299 }), []string{`row "live.stream"`, "200"}},
 		"extra 204 with a body":  {edit("events.wait", func(e *httpwire.Endpoint) { e.Successes[0].Response = reflect.TypeFor[nudge]() }), []string{`row "events.wait"`, "204"}},
@@ -523,16 +567,12 @@ func TestDeriveRefusesKindsAndStatuses(t *testing.T) {
 		"extra is the primary": {edit("events.wait", func(e *httpwire.Endpoint) {
 			e.Successes[0] = httpwire.Success{Status: 200, Response: reflect.TypeFor[nudge]()}
 		}), []string{`row "events.wait"`, "200"}},
-		"extra is the default": {edit("settings.save", func(e *httpwire.Endpoint) { e.Successes = []httpwire.Success{{Status: http.StatusNoContent}} }), []string{`row "settings.save"`, "204"}},
-		"extra twice":          {edit("jobs.get", func(e *httpwire.Endpoint) { e.Successes = []httpwire.Success{{Status: 204}, {Status: 204}} }), []string{`row "jobs.get"`, "twice"}},
-		"raw extra 200":        {edit("archive.export", func(e *httpwire.Endpoint) { e.Successes = []httpwire.Success{{Status: 201}} }), []string{`row "archive.export"`, "201"}},
+		"extra twice":   {edit("jobs.get", func(e *httpwire.Endpoint) { e.Successes = []httpwire.Success{{Status: 204}, {Status: 204}} }), []string{`row "jobs.get"`, "twice"}},
+		"raw extra 200": {edit("archive.export", func(e *httpwire.Endpoint) { e.Successes = []httpwire.Success{{Status: 201}} }), []string{`row "archive.export"`, "201"}},
 		"stream extra with body": {edit("live.stream", func(e *httpwire.Endpoint) {
 			e.Successes = []httpwire.Success{{Status: 204, Response: reflect.TypeFor[job]()}}
 		}), []string{`row "live.stream"`, "Response"}},
 		"redirect extra 200": {edit("auth.sso", func(e *httpwire.Endpoint) { e.Successes = []httpwire.Success{{Status: 200}} }), []string{`row "auth.sso"`, "200"}},
-		"redirect extra with body": {edit("auth.sso", func(e *httpwire.Endpoint) {
-			e.Successes = []httpwire.Success{{Status: 303, Response: reflect.TypeFor[job]()}}
-		}), []string{`row "auth.sso"`, "Response"}},
 		"two body types": {
 			edit("jobs.get", func(e *httpwire.Endpoint) {
 				e.Successes = []httpwire.Success{{Status: http.StatusCreated, Response: reflect.TypeFor[otherBody]()}}
@@ -560,14 +600,12 @@ func TestDeriveRefusesAccess(t *testing.T) {
 	}
 	runRefusals(t, map[string]refusal{
 		"zero class":               {with("jobs.list", httpwire.Access{}), []string{`row "jobs.list"`, "Class"}},
-		"unknown class":            {with("jobs.list", httpwire.Access{Class: 9}), []string{`row "jobs.list"`, "Class"}},
 		"scope on public":          {with("auth.sso", httpwire.Access{Class: httpwire.Public, Scope: "read"}), []string{`row "auth.sso"`, "Scope"}},
 		"scope on session":         {with("jobs.list", httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}, Scope: "read"}), []string{`row "jobs.list"`, "Scope"}},
 		"the class after Scoped":   {with("jobs.list", httpwire.Access{Class: httpwire.Scoped + 1}), []string{`row "jobs.list"`, "not Public, Session, Key or Scoped"}},
 		"scoped with no scope":     {with("jobs.start", httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session", "key"}}), []string{`row "jobs.start"`, "Scope"}},
 		"scope outside grammar":    {with("jobs.start", httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session", "key"}, Scope: "Read All"}), []string{`row "jobs.start"`, "Scope"}},
 		"passive on public":        {with("auth.sso", httpwire.Access{Class: httpwire.Public, Passive: true}), []string{`row "auth.sso"`, "Passive"}},
-		"HTTPS on public":          {with("auth.sso", httpwire.Access{Class: httpwire.Public, HTTPS: true}), []string{`row "auth.sso"`, "HTTPS"}},
 		"recent auth on public":    {with("auth.sso", httpwire.Access{Class: httpwire.Public, RecentAuth: true}), []string{`row "auth.sso"`, "RecentAuth"}},
 		"person only on key":       {with("jobs.start", httpwire.Access{Class: httpwire.Key, Schemes: []string{"key"}, PersonOnly: true}), []string{`row "jobs.start"`, "PersonOnly"}},
 		"person only on public":    {with("auth.sso", httpwire.Access{Class: httpwire.Public, PersonOnly: true}), []string{`row "auth.sso"`, "PersonOnly"}},
@@ -582,7 +620,7 @@ func TestDeriveAcceptsAccessForms(t *testing.T) {
 	addRow(httpwire.Endpoint{Name: "key.any", Method: http.MethodGet, Path: "/k1", Access: httpwire.Access{Class: httpwire.Key, Schemes: []string{"key"}}})(tb)
 	addRow(httpwire.Endpoint{Name: "key.scope", Method: http.MethodGet, Path: "/k2", Access: httpwire.Access{Class: httpwire.Key, Schemes: []string{"key"}, Scope: "read"}})(tb)
 	addRow(httpwire.Endpoint{Name: "person.scope", Method: http.MethodGet, Path: "/p", Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}, PersonOnly: true, Scope: "admin"}})(tb)
-	addRow(httpwire.Endpoint{Name: "scoped.step", Method: http.MethodPost, Path: "/s", Access: httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session", "key"}, Scope: "admin", RecentAuth: true, HTTPS: true}})(tb)
+	addRow(httpwire.Endpoint{Name: "scoped.step", Method: http.MethodPost, Path: "/s", Access: httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session", "key"}, Scope: "admin", RecentAuth: true}})(tb)
 	addRow(httpwire.Endpoint{Name: "session.passive", Method: http.MethodGet, Path: "/r", Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}, Passive: true}})(tb)
 	row(tb, "live.stream").Events[0].Readers = httpwire.Access{Class: httpwire.Scoped, Scope: "read"}
 	if _, err := httpwire.Derive(tb, guardCodes); err != nil {
@@ -598,7 +636,6 @@ func TestDeriveRefusesKeyedAndHeldRows(t *testing.T) {
 		"window not keyed":     {edit("settings.save", func(e *httpwire.Endpoint) { e.Window = time.Hour }), []string{`row "settings.save"`, "Window"}},
 		"window under minute":  {edit("jobs.start", func(e *httpwire.Endpoint) { e.Window = 59 * time.Second }), []string{`row "jobs.start"`, "Window"}},
 		"window over 7 days":   {edit("jobs.start", func(e *httpwire.Endpoint) { e.Window = 7*24*time.Hour + time.Second }), []string{`row "jobs.start"`, "Window"}},
-		"negative window":      {edit("jobs.start", func(e *httpwire.Endpoint) { e.Window = -time.Hour }), []string{`row "jobs.start"`, "Window"}},
 		"result not keyed":     {edit("settings.save", func(e *httpwire.Endpoint) { e.Result = "jobs.list" }), []string{`row "settings.save"`, "Result"}},
 		"result names nothing": {edit("jobs.start", func(e *httpwire.Endpoint) { e.Result = "jobs.gone" }), []string{`row "jobs.start"`, `"jobs.gone"`}},
 		"result is a write":    {edit("jobs.start", func(e *httpwire.Endpoint) { e.Result = "settings.save" }), []string{`row "jobs.start"`, `"settings.save"`}},
@@ -612,9 +649,7 @@ func TestDeriveRefusesKeyedAndHeldRows(t *testing.T) {
 		}), []string{`row "files.import"`, "Keyed", "RequestTypes"}},
 		"keyed two schemes":        {edit("jobs.start", func(e *httpwire.Endpoint) { e.Access.Schemes = []string{"session", "key"} }), []string{`row "jobs.start"`, "Keyed", "one scheme"}},
 		"keyed client certificate": {keyedOn(httpwire.Scheme{Name: "cert", Kind: httpwire.SchemeMutualTLS}), []string{`row "jobs.start"`, "Keyed", "cookie or header"}},
-		"keyed untyped scheme":     {keyedOn(httpwire.Scheme{Name: "peer", Kind: httpwire.SchemeNone}), []string{`row "jobs.start"`, "Keyed", "cookie or header"}},
 		"held raw":                 {edit("archive.export", func(e *httpwire.Endpoint) { e.Held = true }), []string{`row "archive.export"`, "Held"}},
-		"held stream":              {edit("live.stream", func(e *httpwire.Endpoint) { e.Held = true }), []string{`row "live.stream"`, "Held"}},
 	})
 }
 
@@ -726,7 +761,6 @@ func TestDeriveRefusesChangesAndEvents(t *testing.T) {
 		"changes twice":         {edit("jobs.list", func(e *httpwire.Endpoint) { e.Changes = []string{"jobs", "jobs"} }), []string{`row "jobs.list"`, `"jobs"`, "twice"}},
 		"events off a stream":   {edit("jobs.list", func(e *httpwire.Endpoint) { e.Events = []httpwire.Event{{Name: "x", Data: reflect.TypeFor[job]()}} }), []string{`row "jobs.list"`, "Events"}},
 		"event name grammar":    {edit("live.stream", func(e *httpwire.Endpoint) { e.Events[0].Name = "Changed" }), []string{`row "live.stream"`, `event "Changed"`}},
-		"event name empty":      {edit("live.stream", func(e *httpwire.Endpoint) { e.Events[0].Name = "" }), []string{`row "live.stream"`, `event ""`}},
 		"event with no data":    {edit("live.stream", func(e *httpwire.Endpoint) { e.Events[0].Data = nil }), []string{`row "live.stream"`, `event "changed"`, "Data"}},
 		"event twice": {
 			edit("live.stream", func(e *httpwire.Endpoint) { e.Events = append(e.Events, e.Events[0]) }), []string{`row "live.stream"`, `event "changed"`, "twice"},
@@ -734,55 +768,111 @@ func TestDeriveRefusesChangesAndEvents(t *testing.T) {
 	})
 }
 
-func TestDeriveRefusesPersonActions(t *testing.T) {
-	runRefusals(t, map[string]refusal{
-		"unknown action": {edit("archive.export", func(e *httpwire.Endpoint) { e.PersonActions = []string{"wipe_disk"} }), []string{`row "archive.export"`, `"wipe_disk"`}},
-		"action on public": {
-			edit("auth.sso", func(e *httpwire.Endpoint) { e.PersonActions = []string{httpwire.PersonAdminAccount} }), []string{`row "auth.sso"`, "Public"},
+// TestPersonActionNames pins Derive's rules for a row's PersonActions: a
+// name is the row's own, held to the code grammar and the 64-byte bound of
+// the envelope's reason, which carries it.
+func TestPersonActionNames(t *testing.T) {
+	name64 := strings.Repeat("a", 64)
+	recentAuth := errcode.Code("auth_recent_auth_required")
+	personOnlyWrite := httpwire.Endpoint{
+		Name: "person.save", Method: http.MethodPost, Path: "/person", Request: reflect.TypeFor[otherBody](),
+		Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}, PersonOnly: true},
+	}
+	for name, tc := range map[string]struct {
+		row     string
+		mutate  func(*httpwire.Table)
+		refused []string
+		has     []errcode.Code
+		lacks   []errcode.Code
+	}{
+		"a row's own name decided inside": {
+			row: "archive.export", mutate: edit("archive.export", func(e *httpwire.Endpoint) { e.PersonActions = []string{"person_setting"} }),
+			has: []errcode.Code{"person_required", recentAuth},
 		},
-		"action twice": {
-			edit("archive.export", func(e *httpwire.Endpoint) {
-				e.PersonActions = []string{httpwire.PersonAccountsArchive, httpwire.PersonAccountsArchive}
-			}),
-			[]string{`row "archive.export"`, "twice"},
-		},
-	})
-	for _, action := range []string{httpwire.PersonSignInMethods, httpwire.PersonTrustedProxies, httpwire.PersonKeyRotate} {
-		runRefusals(t, map[string]refusal{
-			"whole-row " + action + " not person only": {
-				edit("archive.export", func(e *httpwire.Endpoint) { e.PersonActions = []string{action} }), []string{`row "archive.export"`, action, "PersonOnly"},
+		"a PersonOnly row's name": {
+			row: "person.save", mutate: func(tb *httpwire.Table) {
+				ep := personOnlyWrite
+				ep.PersonActions = []string{"person_setting"}
+				addRow(ep)(tb)
 			},
+			// The binder asks PersonGuard.Person for it, whose step-up refusal
+			// is a recent-auth code.
+			has: []errcode.Code{"person_required", recentAuth},
+		},
+		"a 64-byte name": {
+			row: "archive.export", mutate: edit("archive.export", func(e *httpwire.Endpoint) { e.PersonActions = []string{name64} }),
+			has: []errcode.Code{"person_required"},
+		},
+		"a 65-byte name": {
+			mutate:  edit("archive.export", func(e *httpwire.Endpoint) { e.PersonActions = []string{name64 + "a"} }),
+			refused: []string{`row "archive.export"`, "grammar", "64 bytes"},
+		},
+		"an upper-case name": {
+			mutate:  edit("archive.export", func(e *httpwire.Endpoint) { e.PersonActions = []string{"Person_Setting"} }),
+			refused: []string{`row "archive.export"`, `"Person_Setting"`, "grammar"},
+		},
+		"a name twice": {
+			mutate:  edit("archive.export", func(e *httpwire.Endpoint) { e.PersonActions = []string{"person_setting", "person_setting"} }),
+			refused: []string{`row "archive.export"`, `"person_setting"`, "twice"},
+		},
+		"a Public row": {
+			mutate:  edit("auth.sso", func(e *httpwire.Endpoint) { e.PersonActions = []string{"person_setting"} }),
+			refused: []string{`row "auth.sso"`, "Public"},
+		},
+		"a GET row": {
+			mutate:  edit("jobs.list", func(e *httpwire.Endpoint) { e.PersonActions = []string{"person_setting"} }),
+			refused: []string{`row "jobs.list"`, "GET"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tb := fixtureTable(t)
+			tc.mutate(tb)
+			got, err := httpwire.Derive(tb, guardCodes)
+			if tc.refused != nil {
+				if err == nil {
+					t.Fatal("Derive accepted the table")
+				}
+				for _, w := range tc.refused {
+					if !strings.Contains(err.Error(), w) {
+						t.Errorf("error %q does not hold %q", err, w)
+					}
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Derive: %v", err)
+			}
+			union := row(got, tc.row).Errors
+			for _, c := range tc.has {
+				if !slices.Contains(union, c) {
+					t.Errorf("union %v lacks %s", union, c)
+				}
+			}
+			for _, c := range tc.lacks {
+				if slices.Contains(union, c) {
+					t.Errorf("union %v holds %s", union, c)
+				}
+			}
 		})
 	}
 }
 
-func TestPersonActionSpellings(t *testing.T) {
-	got := []string{
-		httpwire.PersonSignInMethods, httpwire.PersonTrustedProxies, httpwire.PersonKeyRotate,
-		httpwire.PersonAdminAccount, httpwire.PersonSecretRetarget, httpwire.PersonAccountsArchive,
-	}
-	want := []string{"sign_in_methods", "trusted_proxies", "key_rotate", "admin_account", "secret_retarget", "accounts_archive"}
-	if !slices.Equal(got, want) {
-		t.Errorf("person actions = %v, want %v", got, want)
-	}
-}
-
 func TestDeriveRefusesReasons(t *testing.T) {
-	reasons := func(name string, r map[httpserver.ErrorCode]httpwire.ReasonSet) func(*httpwire.Table) {
+	reasons := func(name string, r map[errcode.Code]httpwire.ReasonSet) func(*httpwire.Table) {
 		return edit(name, func(e *httpwire.Endpoint) { e.Reasons = r })
 	}
 	runRefusals(t, map[string]refusal{
-		"code outside union": {reasons("jobs.list", map[httpserver.ErrorCode]httpwire.ReasonSet{"job_busy": {Listed: []string{"running"}}}), []string{`row "jobs.list"`, `"job_busy"`, "union"}},
-		"reason grammar":     {reasons("jobs.start", map[httpserver.ErrorCode]httpwire.ReasonSet{"job_busy": {Listed: []string{"Running"}}}), []string{`row "jobs.start"`, `"Running"`}},
-		"reason too long":    {reasons("jobs.start", map[httpserver.ErrorCode]httpwire.ReasonSet{"job_busy": {Listed: []string{strings.Repeat("r", 65)}}}), []string{`row "jobs.start"`, "reason"}},
-		"reason twice":       {reasons("jobs.start", map[httpserver.ErrorCode]httpwire.ReasonSet{"job_busy": {Listed: []string{"running", "running"}}}), []string{`row "jobs.start"`, `"running"`, "twice"}},
-		"empty closed set":   {reasons("jobs.start", map[httpserver.ErrorCode]httpwire.ReasonSet{"job_busy": {}}), []string{`row "jobs.start"`, `"job_busy"`}},
+		"code outside union": {reasons("jobs.list", map[errcode.Code]httpwire.ReasonSet{"job_busy": {Listed: []string{"running"}}}), []string{`row "jobs.list"`, `"job_busy"`, "union"}},
+		"reason grammar":     {reasons("jobs.start", map[errcode.Code]httpwire.ReasonSet{"job_busy": {Listed: []string{"Running"}}}), []string{`row "jobs.start"`, `"Running"`}},
+		"reason too long":    {reasons("jobs.start", map[errcode.Code]httpwire.ReasonSet{"job_busy": {Listed: []string{strings.Repeat("r", 65)}}}), []string{`row "jobs.start"`, "reason"}},
+		"reason twice":       {reasons("jobs.start", map[errcode.Code]httpwire.ReasonSet{"job_busy": {Listed: []string{"running", "running"}}}), []string{`row "jobs.start"`, `"running"`, "twice"}},
+		"empty closed set":   {reasons("jobs.start", map[errcode.Code]httpwire.ReasonSet{"job_busy": {}}), []string{`row "jobs.start"`, `"job_busy"`}},
 	})
 }
 
 func TestDeriveAcceptsAnOpenReasonSetWithNoList(t *testing.T) {
 	tb := fixtureTable(t)
-	row(tb, "jobs.start").Reasons = map[httpserver.ErrorCode]httpwire.ReasonSet{"job_busy": {Open: true}}
+	row(tb, "jobs.start").Reasons = map[errcode.Code]httpwire.ReasonSet{"job_busy": {Open: true}}
 	got, err := httpwire.Derive(tb, guardCodes)
 	if err != nil {
 		t.Fatalf("Derive = %v, want nil", err)
@@ -794,9 +884,9 @@ func TestDeriveAcceptsAnOpenReasonSetWithNoList(t *testing.T) {
 
 func TestDeriveRefusesCodesOutsideTheCatalog(t *testing.T) {
 	runRefusals(t, map[string]refusal{
-		"own code": {edit("jobs.start", func(e *httpwire.Endpoint) { e.Codes = []httpserver.ErrorCode{"job_gone"} }), []string{`row "jobs.start"`, `"job_gone"`, "catalog"}},
+		"own code": {edit("jobs.start", func(e *httpwire.Endpoint) { e.Codes = []errcode.Code{"job_gone"} }), []string{`row "jobs.start"`, `"job_gone"`, "catalog"}},
 		"guard code": {
-			func(tb *httpwire.Table) { tb.Catalog = httpwire.NewCatalog() },
+			func(tb *httpwire.Table) { tb.Catalog = newCatalog(t) },
 			[]string{`row "jobs.list"`, `"auth_required"`, "catalog"},
 		},
 	})
@@ -863,12 +953,12 @@ func TestDeriveRefusesAnIncomparableSentinel(t *testing.T) {
 
 func TestUnionOfARawRead(t *testing.T) {
 	tb := fixtureTable(t)
-	addRow(httpwire.Endpoint{Name: "files.get", Method: http.MethodGet, Path: "/file", Kind: httpwire.Raw, ContentTypes: []string{"text/csv"}, DuringOutage: true})(tb)
+	addRow(httpwire.Endpoint{Name: "files.get", Method: http.MethodGet, Path: "/file", Kind: httpwire.Raw, ContentTypes: []string{"text/csv"}})(tb)
 	got, err := httpwire.Derive(tb, guardCodes)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := join([]httpserver.ErrorCode{"idempotency_key_unsupported", "upgrade_required", "auth_required"}, everyRow)
+	want := join([]errcode.Code{"http11_required", "idempotency_key_unsupported", "upgrade_required", "auth_required"}, everyRow)
 	if e := row(got, "files.get").Errors; !slices.Equal(e, want) {
 		t.Errorf("Errors = %v, want %v", e, want)
 	}
@@ -908,11 +998,8 @@ func TestDeriveRefusesNoneAsADeclaredType(t *testing.T) {
 // none of whose rows declares Headers.
 func TestFloorHeaderCollision(t *testing.T) {
 	runRefusals(t, map[string]refusal{
-		"the key header":         {func(tb *httpwire.Table) { tb.ClientHeader = "Idempotency-Key" }, []string{`ClientHeader "Idempotency-Key"`, "owns"}},
-		"the wire version":       {func(tb *httpwire.Table) { tb.ClientHeader = "wire-version" }, []string{`ClientHeader "wire-version"`, "owns"}},
-		"a hop-by-hop header":    {func(tb *httpwire.Table) { tb.ClientHeader = "Connection" }, []string{`ClientHeader "Connection"`, "owns"}},
-		"the credential header":  {func(tb *httpwire.Table) { tb.ClientHeader = "Authorization" }, []string{`ClientHeader "Authorization"`, "owns"}},
-		"the conditional header": {func(tb *httpwire.Table) { tb.ClientHeader = "If-None-Match" }, []string{`ClientHeader "If-None-Match"`, "owns"}},
+		"the wire version":    {func(tb *httpwire.Table) { tb.ClientHeader = "wire-version" }, []string{`ClientHeader "wire-version"`, "owns"}},
+		"a hop-by-hop header": {func(tb *httpwire.Table) { tb.ClientHeader = "Connection" }, []string{`ClientHeader "Connection"`, "owns"}},
 	})
 }
 

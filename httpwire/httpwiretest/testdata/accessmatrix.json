@@ -247,23 +247,6 @@
         "summary": "Read the roles"
       }
     },
-    "/api/secure": {
-      "get": {
-        "description": "Read over HTTPS.",
-        "operationId": "secure.read",
-        "responses": {
-          "204": {
-            "description": "No Content"
-          }
-        },
-        "security": [
-          {
-            "session": []
-          }
-        ],
-        "summary": "Read over HTTPS"
-      }
-    },
     "/api/security": {
       "get": {
         "description": "Read the security settings.",

@@ -2,7 +2,6 @@ package httpwire_test
 
 import (
 	"context"
-	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -24,15 +23,15 @@ type (
 		Text label `json:"text"`
 	}
 	mergeBody struct {
-		Base httpwire.Tag `json:"base"`
+		Base label `json:"base"`
 	}
 	note struct {
-		Text string       `json:"text"`
-		Tag  httpwire.Tag `json:"tag"`
+		Text string `json:"text"`
+		Tag  string `json:"tag"`
 	}
 )
 
-func (noteID) MaxBytes() int { return 16 }
+func (noteID) Bytes() (lo, hi int) { return 0, 16 }
 
 func ifMatchDoc(t *testing.T) []byte {
 	t.Helper()
@@ -44,10 +43,10 @@ func ifMatchDoc(t *testing.T) []byte {
 }
 
 // ifMatchTable is a read answering a tag, the write that takes it back in
-// If-Match, and a write carrying a tag in its body.
+// If-Match, and a write without IfMatch.
 func ifMatchTable() *httpwire.Table {
 	return &httpwire.Table{
-		Prefix: "/api", Catalog: httpwire.NewCatalog(),
+		Prefix: "/api", Catalog: builtins,
 		Endpoints: []httpwire.Endpoint{
 			{
 				Name: "notes.read", Method: http.MethodGet, Path: "/notes/{id}", Summary: "Read a note",
@@ -68,41 +67,39 @@ func ifMatchTable() *httpwire.Table {
 	}
 }
 
-var (
-	thisOpen  = httpwire.OpenToken([16]byte{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16})
-	otherOpen = httpwire.OpenToken([16]byte{16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1})
-)
-
-// noteStore is one note whose handlers compare tags whole, as an IfMatch
+// noteStore is one note whose store makes an opaque tag per save; its save
+// handler compares If-Match's bytes with the current tag, as an IfMatch
 // row's handler does inside its write.
 type noteStore struct {
-	api     *httpwire.API
-	got     []httpwire.Tag
-	saved   []string
-	current httpwire.Tag
+	api   *httpwire.API
+	got   []string
+	saved []string
+	rev   int
 }
 
-func newNoteStore(t *testing.T, doc []byte) *noteStore {
+func (s *noteStore) tag() string { return "rev-" + string(rune('a'+s.rev)) }
+
+func newNoteStore(t *testing.T) *noteStore {
 	t.Helper()
-	s := &noteStore{current: httpwire.Tag{Open: thisOpen, Rev: 7}}
+	s := &noteStore{}
 	api, err := httpwire.New(ifMatchTable(), []httpwire.Binding{
 		httpwire.Bind("notes.read", func(context.Context, httpwire.Call[noteParams, noQ, noB, noH]) (note, error) {
-			return note{Text: "hello", Tag: s.current}, nil
+			return note{Text: "hello", Tag: s.tag()}, nil
 		}),
 		httpwire.Bind("notes.save", func(_ context.Context, c httpwire.Call[noteParams, noQ, noteBody, noH]) (httpwire.None, error) {
 			s.got = append(s.got, c.IfMatch)
-			if c.IfMatch != s.current {
+			if c.IfMatch != s.tag() {
 				return httpwire.None{}, &httpwire.Error{Code: "stale_version", Message: "the note changed since it was read"}
 			}
 			s.saved = append(s.saved, string(c.Body.Text))
-			s.current.Rev++
+			s.rev++
 			return httpwire.None{}, nil
 		}),
 		httpwire.Bind("notes.merge", func(_ context.Context, c httpwire.Call[noteParams, noQ, mergeBody, noH]) (httpwire.None, error) {
-			s.got = append(s.got, c.IfMatch, c.Body.Base)
+			s.got = append(s.got, c.IfMatch)
 			return httpwire.None{}, nil
 		}),
-	}, httpwire.WithSchema(doc))
+	}, httpwire.WithSchema(ifMatchDoc(t)))
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -123,201 +120,96 @@ func serveIfMatch(api http.Handler, method, target, body string, ifMatch ...stri
 	return rec
 }
 
-func quotedTag(t httpwire.Tag) string { return `"` + t.String() + `"` }
-
-func TestIfMatchOtherOpenIsStale(t *testing.T) {
-	s := newNoteStore(t, ifMatchDoc(t))
-	read := serve(s.api, http.MethodGet, "/api/notes/a", "")
-	var n note
-	if err := json.Unmarshal(read.Body.Bytes(), &n); read.Code != http.StatusOK || err != nil {
-		t.Fatalf("read answered %d %q (%v)", read.Code, read.Body.String(), err)
-	}
-	if !strings.Contains(read.Body.String(), `"tag":"`+n.Tag.String()+`"`) {
-		t.Errorf("read body %q does not carry the tag as its string", read.Body.String())
-	}
-	stale := httpwire.Tag{Open: otherOpen, Rev: n.Tag.Rev}
-	rec := serveIfMatch(s.api, http.MethodPut, "/api/notes/a", `{"text":"x"}`, quotedTag(stale))
-	if env := envelopeOf(t, rec); rec.Code != http.StatusPreconditionFailed || env.Code != "stale_version" {
-		t.Errorf("another open at the same revision answered %d %q, want 412 stale_version", rec.Code, env.Code)
-	}
-	if len(s.saved) != 0 || len(s.got) != 1 || s.got[0] != stale {
-		t.Errorf("handler saw %v and saved %v, want the stale tag and no save", s.got, s.saved)
-	}
-	rec = serveIfMatch(s.api, http.MethodPut, "/api/notes/a", `{"text":"y"}`, quotedTag(n.Tag))
-	if rec.Code != http.StatusNoContent || !slices.Equal(s.saved, []string{"y"}) {
-		t.Errorf("the read's own tag answered %d %q, saved %v; want 204 and one save", rec.Code, rec.Body.String(), s.saved)
-	}
-	rec = serveIfMatch(s.api, http.MethodPut, "/api/notes/a", `{"text":"z"}`, quotedTag(n.Tag))
-	if env := envelopeOf(t, rec); rec.Code != http.StatusPreconditionFailed || env.Code != "stale_version" {
-		t.Errorf("the read's tag after a save answered %d %q, want 412 stale_version", rec.Code, env.Code)
-	}
-}
-
-func TestIfMatchBareIntegerInvalid(t *testing.T) {
-	good := quotedTag(httpwire.Tag{Open: thisOpen, Rev: 7})
-	for name, values := range map[string][]string{
-		"a bare revision":       {`"7"`},
-		"unquoted":              {strings.Trim(good, `"`)},
-		"an uppercase token":    {`"` + strings.ToUpper(thisOpenHex()) + `.7"`},
-		"a 15-character token":  {`"` + thisOpenHex()[1:] + `.7"`},
-		"a leading zero":        {`"` + thisOpenHex() + `.07"`},
-		"2^64":                  {`"` + thisOpenHex() + `.18446744073709551616"`},
-		"a star":                {"*"},
-		"a weak tag":            {"W/" + good},
-		"a list on one line":    {good + ", " + good},
-		"two lines":             {good, good},
-		"an empty tag":          {`""`},
-		"an empty value":        {""},
-		"one quote":             {`"`},
-		"an open quote":         {strings.TrimSuffix(good, `"`)},
-		"an apostrophe opening": {"'" + strings.TrimPrefix(good, `"`)},
-		"an apostrophe closing": {strings.TrimSuffix(good, `"`) + "'"},
-		"a quote inside":        {`"` + thisOpenHex() + `."7"`},
-		"a space inside quotes": {`" ` + strings.Trim(good, `"`) + `"`},
+// A tag is the store's opaque bytes: the handler receives the text inside
+// one strong entity-tag (RFC 9110 sections 8.8.3 and 13.1.1) and answers
+// stale_version unless it equals the store's current tag byte for byte.
+func TestIfMatchComparesTheStoresBytes(t *testing.T) {
+	for name, tc := range map[string]struct {
+		ifMatch  []string
+		status   int
+		code     string
+		handler  []string // the IfMatch values the handler saw
+		wantSave bool
+	}{
+		"the read's tag":            {[]string{`"rev-a"`}, http.StatusNoContent, "", []string{"rev-a"}, true},
+		"another store's tag":       {[]string{`"rev-b"`}, http.StatusPreconditionFailed, "stale_version", []string{"rev-b"}, false},
+		"the tag in another case":   {[]string{`"REV-A"`}, http.StatusPreconditionFailed, "stale_version", []string{"REV-A"}, false},
+		"an empty tag":              {[]string{`""`}, http.StatusPreconditionFailed, "stale_version", []string{""}, false},
+		"no If-Match":               {nil, http.StatusPreconditionRequired, "if_match_required", nil, false},
+		"a star":                    {[]string{"*"}, http.StatusBadRequest, "if_match_invalid", nil, false},
+		"a weak tag":                {[]string{`W/"rev-a"`}, http.StatusBadRequest, "if_match_invalid", nil, false},
+		"unquoted":                  {[]string{"rev-a"}, http.StatusBadRequest, "if_match_invalid", nil, false},
+		"a list on one line":        {[]string{`"rev-a", "rev-a"`}, http.StatusBadRequest, "if_match_invalid", nil, false},
+		"two lines":                 {[]string{`"rev-a"`, `"rev-a"`}, http.StatusBadRequest, "if_match_invalid", nil, false},
+		"an empty value":            {[]string{""}, http.StatusBadRequest, "if_match_invalid", nil, false},
+		"one quote":                 {[]string{`"`}, http.StatusBadRequest, "if_match_invalid", nil, false},
+		"a quote inside":            {[]string{`"rev"a"`}, http.StatusBadRequest, "if_match_invalid", nil, false},
+		"a space inside":            {[]string{`"rev a"`}, http.StatusBadRequest, "if_match_invalid", nil, false},
+		"a byte past visible ASCII": {[]string{"\"rev-\u00e9\""}, http.StatusBadRequest, "if_match_invalid", nil, false},
+		"a control byte":            {[]string{"\"rev-\x01\""}, http.StatusBadRequest, "if_match_invalid", nil, false},
 	} {
 		t.Run(name, func(t *testing.T) {
-			s := newNoteStore(t, ifMatchDoc(t))
-			rec := serveIfMatch(s.api, http.MethodPut, "/api/notes/a", `{"text":"x"}`, values...)
-			if env := envelopeOf(t, rec); rec.Code != http.StatusBadRequest || env.Code != "if_match_invalid" {
-				t.Errorf("If-Match %q answered %d %q, want 400 if_match_invalid", values, rec.Code, env.Code)
+			s := newNoteStore(t)
+			rec := serveIfMatch(s.api, http.MethodPut, "/api/notes/a", `{"text":"x"}`, tc.ifMatch...)
+			code := ""
+			if rec.Code >= 400 {
+				code = string(envelopeOf(t, rec).Code)
 			}
-			if len(s.got) != 0 {
-				t.Errorf("handler ran with %v", s.got)
+			if rec.Code != tc.status || code != tc.code {
+				t.Errorf("If-Match %q answered %d %q, want %d %q", tc.ifMatch, rec.Code, code, tc.status, tc.code)
+			}
+			if !slices.Equal(s.got, tc.handler) || (len(s.saved) == 1) != tc.wantSave {
+				t.Errorf("handler saw %q and saved %q, want %q and save %v", s.got, s.saved, tc.handler, tc.wantSave)
 			}
 		})
 	}
 }
 
-func thisOpenHex() string { return hex.EncodeToString(thisOpen[:]) }
-
-func TestIfMatchMissingIsRequired(t *testing.T) {
-	s := newNoteStore(t, ifMatchDoc(t))
-	rec := serveIfMatch(s.api, http.MethodPut, "/api/notes/a", `{"text":"x"}`)
-	if env := envelopeOf(t, rec); rec.Code != http.StatusPreconditionRequired || env.Code != "if_match_required" {
-		t.Errorf("no If-Match answered %d %q, want 428 if_match_required", rec.Code, env.Code)
+// The read answers the store's tag as its own string, and a save moves it,
+// so the earlier tag is stale.
+func TestIfMatchReadsBackTheTag(t *testing.T) {
+	s := newNoteStore(t)
+	read := serve(s.api, http.MethodGet, "/api/notes/a", "")
+	var n note
+	if err := json.Unmarshal(read.Body.Bytes(), &n); read.Code != http.StatusOK || err != nil || n.Tag != "rev-a" {
+		t.Fatalf("read answered %d %q (%v), want tag rev-a", read.Code, read.Body.String(), err)
 	}
-	if len(s.got) != 0 {
-		t.Errorf("handler ran with %v", s.got)
+	if rec := serveIfMatch(s.api, http.MethodPut, "/api/notes/a", `{"text":"y"}`, `"`+n.Tag+`"`); rec.Code != http.StatusNoContent {
+		t.Errorf("the read's tag answered %d %q, want 204", rec.Code, rec.Body.String())
+	}
+	rec := serveIfMatch(s.api, http.MethodPut, "/api/notes/a", `{"text":"z"}`, `"`+n.Tag+`"`)
+	if env := envelopeOf(t, rec); rec.Code != http.StatusPreconditionFailed || env.Code != "stale_version" {
+		t.Errorf("the read's tag after a save answered %d %q, want 412 stale_version", rec.Code, env.Code)
 	}
 }
 
 // If-Match is read by the wire stage, after a body that is not JSON and
 // before the typed stage's path and body refusals.
 func TestIfMatchIsReadAfterTheWireBody(t *testing.T) {
-	s := newNoteStore(t, ifMatchDoc(t))
-	rec := serveIfMatch(s.api, http.MethodPut, "/api/notes/a", `{`)
-	if env := envelopeOf(t, rec); env.Code != "bad_body" {
-		t.Errorf("a body that is not JSON, with no If-Match, answered %d %q, want bad_body", rec.Code, env.Code)
-	}
-	rec = serveIfMatch(s.api, http.MethodPut, "/api/notes/a", `{"text":7}`)
-	if env := envelopeOf(t, rec); env.Code != "if_match_required" {
-		t.Errorf("a typed body fault with no If-Match answered %d %q, want if_match_required", rec.Code, env.Code)
-	}
-	rec = serveIfMatch(s.api, http.MethodPut, "/api/notes/"+strings.Repeat("a", 17), `{"text":"x"}`)
-	if env := envelopeOf(t, rec); env.Code != "if_match_required" {
-		t.Errorf("a bad path with no If-Match answered %d %q, want if_match_required", rec.Code, env.Code)
+	for name, tc := range map[string]struct {
+		target, body, code string
+	}{
+		"a body that is not JSON": {"/api/notes/a", `{`, "bad_body"},
+		"a typed body fault":      {"/api/notes/a", `{"text":7}`, "if_match_required"},
+		"a bad path":              {"/api/notes/" + strings.Repeat("a", 17), `{"text":"x"}`, "if_match_required"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newNoteStore(t)
+			rec := serveIfMatch(s.api, http.MethodPut, tc.target, tc.body)
+			if env := envelopeOf(t, rec); string(env.Code) != tc.code {
+				t.Errorf("answered %d %q, want %s", rec.Code, env.Code, tc.code)
+			}
+		})
 	}
 }
 
 func TestIfMatchIgnoredOnOtherRows(t *testing.T) {
-	s := newNoteStore(t, ifMatchDoc(t))
-	base := httpwire.Tag{Open: otherOpen, Rev: 3}
-	rec := serveIfMatch(s.api, http.MethodPost, "/api/notes/a/merge", `{"base":"`+base.String()+`"}`, "*")
+	s := newNoteStore(t)
+	rec := serveIfMatch(s.api, http.MethodPost, "/api/notes/a/merge", `{"base":"rev-a"}`, "*")
 	if rec.Code != http.StatusNoContent {
 		t.Fatalf("a row without IfMatch answered %d %q", rec.Code, rec.Body.String())
 	}
-	if len(s.got) != 2 || s.got[0] != (httpwire.Tag{}) || s.got[1] != base {
-		t.Errorf("handler saw IfMatch and Base %v, want the zero tag and %v", s.got, base)
+	if !slices.Equal(s.got, []string{""}) {
+		t.Errorf("handler saw IfMatch %q, want the empty string", s.got)
 	}
-}
-
-func TestTagInABodyRefusedOffItsGrammar(t *testing.T) {
-	for name, body := range map[string]string{
-		"a bare revision": `{"base":"7"}`,
-		"uppercase":       `{"base":"` + strings.ToUpper(thisOpenHex()) + `.7"}`,
-		"a number":        `{"base":7}`,
-	} {
-		t.Run(name, func(t *testing.T) {
-			s := newNoteStore(t, ifMatchDoc(t))
-			rec := serve(s.api, http.MethodPost, "/api/notes/a/merge", body)
-			env := envelopeOf(t, rec)
-			if rec.Code != http.StatusBadRequest || env.Code != "invalid_body" || !slices.Equal(fieldCodes(env), []string{"base=malformed"}) {
-				t.Errorf("answered %d %q %v, want invalid_body with base=malformed", rec.Code, env.Code, fieldCodes(env))
-			}
-			if len(s.got) != 0 {
-				t.Errorf("handler ran with %v", s.got)
-			}
-		})
-	}
-}
-
-func TestNewMatchesTheIfMatchHeader(t *testing.T) {
-	edit := func(t *testing.T, f func(paths map[string]any)) []byte {
-		t.Helper()
-		var doc map[string]any
-		if err := json.Unmarshal(ifMatchDoc(t), &doc); err != nil {
-			t.Fatal(err)
-		}
-		f(doc["paths"].(map[string]any))
-		b, err := json.Marshal(doc)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return b
-	}
-	op := func(paths map[string]any, path, method string) map[string]any {
-		return paths[path].(map[string]any)[method].(map[string]any)
-	}
-	params := func(o map[string]any) []any { return o["parameters"].([]any) }
-	ifMatchParam := func(name string, required bool) map[string]any {
-		return map[string]any{"in": "header", "name": name, "required": required, "schema": map[string]any{"type": "string"}}
-	}
-	for name, tc := range map[string]struct {
-		edit func(paths map[string]any)
-		want []string
-	}{
-		"no If-Match parameter": {func(paths map[string]any) {
-			o := op(paths, "/api/notes/{id}", "put")
-			o["parameters"] = params(o)[:1]
-		}, []string{`row "notes.save"`, "If-Match", "header"}},
-		"an optional If-Match": {func(paths map[string]any) {
-			o := op(paths, "/api/notes/{id}", "put")
-			o["parameters"] = []any{params(o)[0], ifMatchParam("If-Match", false)}
-		}, []string{`row "notes.save"`, "If-Match", "required"}},
-		"If-Match on a row without IfMatch": {func(paths map[string]any) {
-			o := op(paths, "/api/notes/{id}/merge", "post")
-			o["parameters"] = append(params(o), ifMatchParam("If-Match", true))
-		}, []string{`row "notes.merge"`, "If-Match"}},
-		"another spelling on a row without IfMatch": {func(paths map[string]any) {
-			o := op(paths, "/api/notes/{id}/merge", "post")
-			o["parameters"] = append(params(o), ifMatchParam("if-match", true))
-		}, []string{`row "notes.merge"`, "If-Match"}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			_, err := httpwire.New(ifMatchTable(), []httpwire.Binding{
-				httpwire.Bind("notes.read", func(context.Context, httpwire.Call[noteParams, noQ, noB, noH]) (note, error) { return note{}, nil }),
-				httpwire.Bind("notes.save", func(context.Context, httpwire.Call[noteParams, noQ, noteBody, noH]) (httpwire.None, error) {
-					return httpwire.None{}, nil
-				}),
-				httpwire.Bind("notes.merge", func(context.Context, httpwire.Call[noteParams, noQ, mergeBody, noH]) (httpwire.None, error) {
-					return httpwire.None{}, nil
-				}),
-			}, httpwire.WithSchema(edit(t, tc.edit)))
-			if err == nil {
-				t.Fatal("New accepted the document")
-			}
-			for _, w := range tc.want {
-				if !strings.Contains(err.Error(), w) {
-					t.Errorf("error %q does not name %q", err, w)
-				}
-			}
-		})
-	}
-	t.Run("another spelling of the header is the header", func(t *testing.T) {
-		doc := edit(t, func(paths map[string]any) {
-			o := op(paths, "/api/notes/{id}", "put")
-			o["parameters"] = []any{params(o)[0], ifMatchParam("if-match", true)}
-		})
-		newNoteStore(t, doc)
-	})
 }

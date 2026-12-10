@@ -6,6 +6,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
 )
 
@@ -52,4 +53,35 @@ func fieldEqual(a, b httpwire.FieldError) bool {
 func rangeEqual(a, b httpwire.FieldRange) bool {
 	same := func(x, y *int64) bool { return x == nil && y == nil || x != nil && y != nil && *x == *y }
 	return a.Of == b.Of && same(a.Min, b.Min) && same(a.Max, b.Max)
+}
+
+// newCatalog is NewCatalog(sets...), failing t on a refusal.
+func newCatalog(t testing.TB, sets ...map[errcode.Code]httpwire.Spec) *httpwire.Catalog {
+	t.Helper()
+	c, err := httpwire.NewCatalog(sets...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+// builtins is the catalog of only httpwire's and httpserver's codes, for a
+// table built outside a test; a catalog never changes, so one is shared.
+var builtins = mustCatalog()
+
+// mustCatalog is NewCatalog(sets...), panicking on a refusal, for a table
+// built where no test is in scope.
+func mustCatalog(sets ...map[errcode.Code]httpwire.Spec) *httpwire.Catalog {
+	c, err := httpwire.NewCatalog(sets...)
+	if err != nil {
+		panic(err)
+	}
+	return c
+}
+
+// builtinSpec is a built-in code's entry with remediation words and detail
+// type, for an app giving that code its own.
+func builtinSpec(code errcode.Code, words string, detail reflect.Type) httpwire.Spec {
+	s, _ := builtins.Lookup(code)
+	return httpwire.Spec{Status: s.Status, Remediation: words, NoEffect: s.NoEffect, PreLookup: builtins.PreLookup(code), Detail: detail}
 }

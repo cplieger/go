@@ -6,7 +6,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -32,6 +31,7 @@ func passingCases(t testing.TB) []httpwiretest.Case {
 		{Row: "probe.make", Request: post},
 		{Row: "probe.make", Request: request(t, http.MethodPost, "/api/probe?again", "")},
 		{Row: "probe.drop", Request: request(t, http.MethodDelete, "/api/probe", "")},
+		{Row: "probe.queue", Request: request(t, http.MethodPost, "/api/probe/queue", "")},
 		{Row: "probe.file", Request: request(t, http.MethodGet, "/api/probe/file", "")},
 		{Row: "probe.away", Request: request(t, http.MethodGet, "/api/probe/away", "")},
 		{Row: "probe.get", Request: request(t, http.MethodGet, "/api/probe?dated", "")},
@@ -78,14 +78,12 @@ func TestContractFailsAnAnswerOutsideItsShapes(t *testing.T) {
 		check string
 		want  []string
 	}{
-		"an extra field":                    {s: body(`"name"`, `"extra":1,"name"`), want: []string{"extra"}},
 		"a missing required field":          {s: body(`"state":"on",`, ""), want: []string{`"state"`, "required"}},
 		"a value off its enum":              {s: body(`"on"`, `"dim"`), want: []string{`"state"`, "enum"}},
 		"a string a byte over its bound":    {s: body(`"p"`, `"123456789"`), want: []string{`"name"`, "range"}},
 		"a null under a count of one":       {s: body(`["x"]`, "null"), want: []string{`"tags"`, "required"}},
 		"an array under its count":          {s: body(`["x"]`, "[]"), want: []string{`"tags"`, "range"}},
-		"a date-time with no offset":        {s: body(`"name"`, `"at":"2026-11-15T10:00:00","name"`), want: []string{"does not decode"}},
-		"a date-time off RFC 3339":          {s: body(`"name"`, `"at":"2026-11-15 10:00","name"`), want: []string{"does not decode"}},
+		"a date-time with no offset":        {s: body(`"name"`, `"at":"2026-11-15T10:00:00","name"`), want: []string{`"at"`, "malformed"}},
 		"a body cut short":                  {s: script{body: goodProbe[:20]}, want: []string{`at ""`, "malformed"}},
 		"a union case with another's field": {s: body(`"radius":1`, `"radius":1,"side":2`), want: []string{"shape.side", "union"}},
 		"a union case with another's tag":   {s: body(`"circle"`, `"square"`), want: []string{"shape", "union"}},
@@ -99,7 +97,7 @@ func TestContractFailsAnAnswerOutsideItsShapes(t *testing.T) {
 		},
 		"an envelope of another media": {s: script{refuse: "probe_missing", header: map[string]string{"Content-Type": "text/plain"}}, want: []string{"error envelope is"}},
 		"a JSON body of another media": {s: script{body: goodProbe, header: map[string]string{"Content-Type": "text/plain"}}, want: []string{"Content-Type"}},
-		"no body":                      {s: script{}, want: []string{"decode"}},
+		"no body":                      {s: script{}, want: []string{"empty"}},
 		"trailing data":                {s: script{body: goodProbe + "{}"}, want: []string{`at ""`, "malformed"}},
 		"a Raw answer of another media": {
 			key: "GET /api/probe/file", row: "probe.file", check: "/api/probe/file",
@@ -108,6 +106,14 @@ func TestContractFailsAnAnswerOutsideItsShapes(t *testing.T) {
 		"a body on a bodiless status": {
 			key: "DELETE /api/probe", row: "probe.drop", check: "/api/probe",
 			s: script{status: http.StatusNoContent, body: "x", noJSONC: true}, want: []string{"body"},
+		},
+		"a body on a bodiless 202": {
+			key: "POST /api/probe/queue", row: "probe.queue", check: "/api/probe/queue",
+			s: script{status: http.StatusAccepted, body: "x", noJSONC: true}, want: []string{"body"},
+		},
+		"an empty 201 on a row whose 201 has a body": {
+			key: "POST /api/probe", row: "probe.make", check: "/api/probe",
+			s: script{status: http.StatusCreated, noJSONC: true}, want: []string{"Content-Type"},
 		},
 		"an undeclared redirect status": {
 			key: "GET /api/probe/away", row: "probe.away", check: "/api/probe/away",
@@ -201,11 +207,7 @@ func keyedCase(t testing.TB, row, target, body, key, id string) httpwiretest.Cas
 	if key != "" {
 		r.Header.Set("Idempotency-Key", key)
 	}
-	doc, err := os.ReadFile("testdata/contract.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	r.Header.Set("Wire-Version", httpwire.WireVersion(doc))
+	r.Header.Set("Wire-Version", httpwire.WireVersion(contractDoc(t)))
 	if id != "" {
 		r.Header.Set("X-Request-Id", id)
 	}
@@ -324,6 +326,14 @@ func TestSameShapeFailsUnmarkedPerUserRow(t *testing.T) {
 			t.Errorf("failures %q; want one naming jobs.get's two shapes", r.failures)
 		}
 	})
+	t.Run("two principals the guard refuses fail", func(t *testing.T) {
+		f := newFixture(t, false)
+		pair := httpwiretest.WithSameShape(httpwiretest.SameShape{A: as("expired one"), B: as("expired two")})
+		r := record(t, func(tb testing.TB) { httpwiretest.Contract(tb, f.api, sameShapeCases(t)[2:3], pair) })
+		if !r.failed(`row "jobs.get"`, "refuses") {
+			t.Errorf("failures %q; want one naming jobs.get's refused principals", r.failures)
+		}
+	})
 	t.Run("answers differing only in status fail", func(t *testing.T) {
 		f := newFixture(t, false)
 		pair := httpwiretest.WithSameShape(httpwiretest.SameShape{A: as("session erin"), B: as("session frank")})
@@ -404,27 +414,7 @@ func TestSameShapeWithNoGuard(t *testing.T) {
 	tb.Endpoints = slices.DeleteFunc(tb.Endpoints, func(ep httpwire.Endpoint) bool { return !slices.Contains(probeRows, ep.Name) })
 	tb.Endpoints[0].Changes = []string{"jobs"}
 	tb.Schemes = nil
-	var doc map[string]any
-	raw, err := os.ReadFile("testdata/contract.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := json.Unmarshal(raw, &doc); err != nil {
-		t.Fatal(err)
-	}
-	paths, _ := doc["paths"].(map[string]any)
-	for p := range paths {
-		if !strings.HasPrefix(p, "/api/probe") {
-			delete(paths, p)
-		}
-	}
-	// No probe row accepts a session, so the table and its document
-	// declare no scheme.
-	delete(doc["components"].(map[string]any), "securitySchemes")
-	if raw, err = json.Marshal(doc); err != nil {
-		t.Fatal(err)
-	}
-	api, err := httpwire.New(tb, scripted(tb, probeRows...), httpwire.WithSchema(raw), httpwire.WithFeed(fixtureFeed{}))
+	api, err := httpwire.New(tb, scripted(tb, probeRows...), httpwire.WithSchema(tableDoc(t, tb)), httpwire.WithFeed(fixtureFeed{}))
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}

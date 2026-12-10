@@ -11,7 +11,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/httpwire/httpwiretest"
 )
@@ -96,6 +97,102 @@ func TestUndeclaredSuccessStatusIsInternalError(t *testing.T) {
 	}
 }
 
+// A row declaring one status may answer Status[T] to send Location and
+// ETag (RFC 9110 section 15.3.2): neither header is tied to Successes.
+func TestASingleStatusRowSendsLocation(t *testing.T) {
+	for name, tc := range map[string]struct {
+		status int
+		answer httpwire.Status[job]
+	}{
+		"a 201 with its body":   {http.StatusCreated, httpwire.Status[job]{Body: job{ID: "new"}, Location: "/api/jobs/new", ETag: `"r1"`}},
+		"a 201 naming its code": {http.StatusCreated, httpwire.Status[job]{Code: http.StatusCreated, Body: job{ID: "new"}, Location: "/api/jobs/new"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := newCase(t)
+			ep := row(c.tb, "jobs.start")
+			ep.Keyed, ep.Window, ep.Result = false, 0, ""
+			ep.Status = tc.status
+			c.binds["jobs.start"] = httpwire.Bind("jobs.start", func(context.Context, httpwire.Call[noP, noQ, startRequest, noH]) (httpwire.Status[job], error) {
+				return tc.answer, nil
+			})
+			rec := answer(c.mustBuild(t), request(http.MethodPost, "/api/jobs", `{"kind":"x"}`, "Wire-Version", httpwire.WireVersion(apiDoc(t))))
+			if rec.Code != tc.status || rec.Header().Get("Location") != tc.answer.Location || rec.Header().Get("ETag") != tc.answer.ETag {
+				t.Errorf("answered %d Location %q ETag %q, want %d with the answer's", rec.Code, rec.Header().Get("Location"), rec.Header().Get("ETag"), tc.status)
+			}
+		})
+	}
+}
+
+func TestASingleBodilessStatusRowSendsLocation(t *testing.T) {
+	c := newCase(t)
+	ep := row(c.tb, "jobs.start")
+	ep.Keyed, ep.Window, ep.Result, ep.Response = false, 0, "", nil
+	c.binds["jobs.start"] = httpwire.Bind("jobs.start", func(context.Context, httpwire.Call[noP, noQ, startRequest, noH]) (httpwire.Status[httpwire.None], error) {
+		return httpwire.Status[httpwire.None]{Location: "/api/jobs/new", ETag: `"r1"`}, nil
+	})
+	rec := answer(c.mustBuild(t), request(http.MethodPost, "/api/jobs", `{"kind":"x"}`, "Wire-Version", httpwire.WireVersion(apiDoc(t))))
+	if rec.Code != http.StatusAccepted || rec.Header().Get("Location") != "/api/jobs/new" || rec.Header().Get("ETag") != `"r1"` {
+		t.Errorf("answered %d Location %q ETag %q, want 202 with both", rec.Code, rec.Header().Get("Location"), rec.Header().Get("ETag"))
+	}
+}
+
+// On an unkeyed row a JSON answer's
+// Location (RFC 9110 section 10.2.2, a path on this origin) and ETag
+// (section 8.8.3) go out on any declared status, and a value breaking
+// either rule answers internal_error with neither header.
+func TestStatusCarriesLocationAndETag(t *testing.T) {
+	const loc, tag = "/api/jobs/new", `"r7"`
+	for name, tc := range map[string]struct {
+		answer         httpwire.Status[job]
+		status         int
+		location, etag string
+		refused        bool
+	}{
+		"a 201 sends both (section 15.3.2)":            {answer: httpwire.Status[job]{Code: http.StatusCreated, Body: job{ID: "new"}, Location: loc, ETag: tag}, status: http.StatusCreated, location: loc, etag: tag},
+		"a 200 sends its Location":                     {answer: httpwire.Status[job]{Code: http.StatusOK, Body: job{ID: "new"}, Location: loc}, status: http.StatusOK, location: loc},
+		"a bodiless status sends them too":             {answer: httpwire.Status[job]{Code: http.StatusNoContent, Location: loc, ETag: tag}, status: http.StatusNoContent, location: loc, etag: tag},
+		"a weak ETag is an entity-tag":                 {answer: httpwire.Status[job]{Code: http.StatusCreated, ETag: `W/"r7"`}, status: http.StatusCreated, etag: `W/"r7"`},
+		"a network-path reference is another origin":   {answer: httpwire.Status[job]{Code: http.StatusCreated, Location: "//evil.example"}, refused: true},
+		"a tab is removed before the check":            {answer: httpwire.Status[job]{Code: http.StatusCreated, Location: "/\t/evil.example"}, refused: true},
+		"a backslash reads as a slash":                 {answer: httpwire.Status[job]{Code: http.StatusCreated, Location: `/\evil.example`}, refused: true},
+		"an absolute URL is not a path":                {answer: httpwire.Status[job]{Code: http.StatusCreated, Location: "https://evil.example/jobs"}, refused: true},
+		"a relative path is not path-absolute":         {answer: httpwire.Status[job]{Code: http.StatusCreated, Location: "jobs/new"}, refused: true},
+		"a line break is no field value (section 5.5)": {answer: httpwire.Status[job]{Code: http.StatusCreated, Location: "/jobs\r\nSet-Cookie: a=b"}, refused: true},
+		"an unquoted ETag":                             {answer: httpwire.Status[job]{Code: http.StatusCreated, ETag: "r7"}, refused: true},
+		"an ETag byte outside etagc":                   {answer: httpwire.Status[job]{Code: http.StatusCreated, ETag: `"r 7"`}, refused: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := newCase(t)
+			ep := row(c.tb, "jobs.start")
+			ep.Keyed, ep.Window, ep.Result = false, 0, ""
+			ep.Status = http.StatusCreated
+			ep.Successes = []httpwire.Success{{Status: http.StatusOK, Response: reflect.TypeFor[job]()}, {Status: http.StatusNoContent}}
+			sink := &logSink{}
+			c.opts["logger"] = httpwire.WithLogger(slog.New(sink))
+			c.binds["jobs.start"] = httpwire.Bind("jobs.start", func(context.Context, httpwire.Call[noP, noQ, startRequest, noH]) (httpwire.Status[job], error) {
+				return tc.answer, nil
+			})
+			rec := answer(c.mustBuild(t), request(http.MethodPost, "/api/jobs", `{"kind":"x"}`, "Wire-Version", httpwire.WireVersion(apiDoc(t))))
+			if tc.refused {
+				if rec.Code != http.StatusInternalServerError || codeOf(t, rec) != "internal_error" {
+					t.Errorf("answer %d %q, want internal_error", rec.Code, rec.Body.String())
+				}
+				if !sink.has("ERROR", "row=jobs.start") {
+					t.Errorf("no ERROR line naming the row: %v", sink.all())
+				}
+			} else if rec.Code != tc.status {
+				t.Errorf("answer %d %q, want %d", rec.Code, rec.Body.String(), tc.status)
+			}
+			if got := rec.Header().Get("Location"); got != tc.location {
+				t.Errorf("Location = %q, want %q", got, tc.location)
+			}
+			if got := rec.Header().Get("ETag"); got != tc.etag {
+				t.Errorf("ETag = %q, want %q", got, tc.etag)
+			}
+		})
+	}
+}
+
 var (
 	errJobsDown = errors.New("jobs down")
 	errUnmapped = errors.New("disk read /var/lib/app/secret.db failed")
@@ -106,9 +203,7 @@ var (
 func errorAPI(t *testing.T, err error) (*httpwire.API, *logSink) {
 	t.Helper()
 	c := newCase(t)
-	if e := c.tb.Catalog.Add("jobs_down", httpserver.CodeSpec{Status: http.StatusServiceUnavailable, Remediation: "Retry later."}); e != nil {
-		t.Fatal(e)
-	}
+	c.tb.Catalog = fixtureCatalog(t, map[errcode.Code]httpwire.Spec{"jobs_down": {Status: http.StatusServiceUnavailable, Remediation: "Retry later."}})
 	down := &httpwire.Owner{
 		Name:      "runner",
 		Codes:     []httpwire.OwnerCode{{Err: errJobsDown, Code: "jobs_down"}},
@@ -128,7 +223,7 @@ func TestMapErrorAnswersHandlerErrors(t *testing.T) {
 	for name, tc := range map[string]struct {
 		err     error
 		status  int
-		code    httpserver.ErrorCode
+		code    errcode.Code
 		message string
 	}{
 		"an Error in the union":         {&httpwire.Error{Code: "job_missing", Message: "no job abc"}, http.StatusNotFound, "job_missing", "no job abc"},
@@ -231,14 +326,11 @@ type wrappedStatus struct {
 func TestATypeEmbeddingStatusIsAPlainBody(t *testing.T) {
 	c := newCase(t)
 	row(c.tb, "jobs.get").Response = reflect.TypeFor[wrappedStatus]()
-	c.opts["schema"] = httpwire.WithSchema(editComponent(t, "Job", func(s map[string]any) {
-		s["additionalProperties"], s["properties"], s["required"] = true, map[string]any{}, []any{}
-	}))
 	c.binds["jobs.get"] = httpwire.Bind("jobs.get", func(context.Context, httpwire.Call[jobParams, noQ, noB, noH]) (wrappedStatus, error) {
 		return wrappedStatus{httpwire.Answer(http.StatusCreated, nudge{At: 3})}, nil
 	})
 	rec := serve(c.mustBuild(t), http.MethodGet, "/api/jobs/abc", "")
-	if rec.Code != http.StatusOK || rec.Body.String() != "{\"Body\":{\"at\":3},\"Code\":201}\n" {
+	if rec.Code != http.StatusOK || rec.Body.String() != "{\"Body\":{\"at\":3},\"Location\":\"\",\"ETag\":\"\",\"Code\":201}\n" {
 		t.Errorf("answer = %d %q, want the primary 200 with the whole value", rec.Code, rec.Body.String())
 	}
 }
@@ -256,11 +348,9 @@ func TestHeldRowAnswers200And204(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			c := newCase(t)
 			held := 0
-			c.opts["hold"] = httpwire.WithHold(func(next http.Handler) http.Handler {
-				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					held++
-					next.ServeHTTP(w, r)
-				})
+			c.opts["hold"] = httpwire.WithHold(func(*http.Request) (func(), *httpwire.Error) {
+				held++
+				return nil, nil
 			})
 			c.binds["events.wait"] = httpwire.Bind("events.wait", func(context.Context, httpwire.Call[noP, noQ, noB, noH]) (httpwire.Status[nudge], error) {
 				return tc.answer, nil

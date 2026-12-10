@@ -50,7 +50,7 @@ func TestPanicAnswersInternalError(t *testing.T) {
 						t.Errorf("the handler's panic reached the caller as %v", v)
 					}
 				}()
-				rec = serve(outerHeaders(api), tc.method, tc.target, "")
+				rec = serveSession(outerHeaders(api), tc.method, tc.target, "")
 			}()
 			if rec == nil {
 				return
@@ -67,6 +67,11 @@ func TestPanicAnswersInternalError(t *testing.T) {
 			}
 			if !sink.has("ERROR", "panicked", "row="+tc.row, "code=internal_error", "panic_type=string") || strings.Contains(strings.Join(sink.all(), "\n"), "the handler failed") {
 				t.Errorf("log = %q, want the panic logged at ERROR with its row, code and type, never its value", sink.all())
+			}
+			// The stack reaches the panicking handler and carries no
+			// argument words, which debug.Stack prints as 0x values.
+			if !sink.has("ERROR", "panicked", "stack=", "httpwire_test.panicking") || strings.Contains(strings.Join(sink.all(), "\n"), "0x") {
+				t.Errorf("log = %q, want a stack naming the handler's frame and no argument words", sink.all())
 			}
 		})
 	}
@@ -110,6 +115,7 @@ func TestPanicErrAbortHandlerPassesThrough(t *testing.T) {
 	func() {
 		defer func() { got = recover() }()
 		r := httptest.NewRequest(http.MethodPost, "/api/archive", nil)
+		expectSession(r)
 		api.ServeHTTP(rec, r)
 	}()
 	if got != http.ErrAbortHandler {
@@ -126,8 +132,7 @@ func TestPanicErrAbortHandlerPassesThrough(t *testing.T) {
 // A producer's own refusal saying nothing ran, written once a write's
 // producer ran, answers internal_error, whatever request it hands the
 // catalog; once a row's answer started, the refusal aborts it, so nothing
-// is appended to the stream (response-ownership.md, "Codes only the binder
-// answers").
+// is appended to the stream.
 func TestARefusalAfterEntryCannotSayNothingRan(t *testing.T) {
 	for name, tc := range map[string]struct {
 		row, method, target string
@@ -162,7 +167,9 @@ func TestARefusalAfterEntryCannotSayNothingRan(t *testing.T) {
 			var got any
 			func() {
 				defer func() { got = recover() }()
-				api.ServeHTTP(rec, httptest.NewRequest(tc.method, tc.target, nil))
+				r := httptest.NewRequest(tc.method, tc.target, nil)
+				expectSession(r)
+				api.ServeHTTP(rec, r)
 			}()
 			if tc.started {
 				if got != http.ErrAbortHandler || rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "accounts_unavailable") || strings.Contains(rec.Body.String(), "internal_error") {

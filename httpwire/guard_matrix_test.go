@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
 )
 
@@ -26,116 +26,85 @@ var matrixPrincipals = []string{"", "session", "recent", "key:read", "key:operat
 var scopeRank = map[string]int{"read": 1, "operate": 2, "admin": 3}
 
 // verdict is what a guard answers a principal on a row of Access a: a
-// refusal code with its headers, or "" to admit.
+// refusal code with its challenge, or "" to admit.
 type verdict struct {
-	header map[string]string
-	code   httpserver.ErrorCode
-	retry  time.Duration
+	challenge string
+	code      errcode.Code
+	retry     time.Duration
 }
 
 func verdictOf(a httpwire.Access, p string) verdict {
-	challenge := func(v string) map[string]string {
-		return map[string]string{"WWW-Authenticate": v, "Link": `</api/openapi.json>; rel="service-desc"`}
-	}
 	key, isKey := "", len(p) > 4 && p[:4] == "key:"
 	if isKey {
 		key = p[4:]
 	}
 	switch {
-	case a.Class == httpwire.Public:
-		return verdict{}
 	case p == "store-down":
 		return verdict{code: "accounts_unavailable", retry: 5 * time.Second}
+	case a.Class == httpwire.Public:
+		return verdict{}
 	case p == "":
-		return verdict{code: "auth_required", header: challenge(`Bearer realm="fixture"`)}
+		return verdict{code: "auth_required", challenge: `Bearer realm="fixture"`}
 	case p == "revoked":
-		return verdict{code: "auth_required", header: challenge(`Bearer realm="fixture", error="invalid_token"`)}
+		return verdict{code: "auth_required", challenge: `Bearer realm="fixture", error="invalid_token"`}
 	case isKey && (a.Class == httpwire.Session || !slices.Contains(a.Schemes, "key")):
-		return verdict{code: "auth_required", header: challenge(`Bearer realm="fixture"`)}
+		return verdict{code: "auth_required", challenge: `Bearer realm="fixture"`}
 	case isKey && scopeRank[key] < scopeRank[a.Scope]:
-		return verdict{code: "auth_forbidden", header: challenge(`Bearer realm="fixture", error="insufficient_scope", scope="` + a.Scope + `"`)}
+		return verdict{code: "auth_forbidden", challenge: `Bearer realm="fixture", error="insufficient_scope", scope="` + a.Scope + `"`}
 	case a.RecentAuth && p != "recent":
 		return verdict{code: "auth_recent_auth_required"}
 	}
 	return verdict{}
 }
 
-type admittedAs struct{}
-
-// matrixGuard decides each request from the Access of the row Wrap was
-// given, so a row guarded under another row's Access answers otherwise.
+// matrixGuard decides each request from the Access Admit is handed, so a
+// row admitted under another row's Access answers otherwise, and records
+// the Access each row was admitted under.
 type matrixGuard struct {
 	fixtureGuard
-	catalog *httpwire.Catalog
-	mu      *sync.Mutex
-	wrapped map[string]httpwire.Access
+	mu   *sync.Mutex
+	seen map[string]httpwire.Access
 }
 
-// Codes adds the accounts outage the guard answers for a store-down
-// principal.
-func (matrixGuard) Codes(a httpwire.Access) []httpserver.ErrorCode {
-	if a.Class == httpwire.Public {
-		return nil
-	}
+// Codes adds accounts_unavailable, which the guard answers on every row
+// while its account store is down.
+func (matrixGuard) Codes(a httpwire.Access) []errcode.Code {
 	return append(guardCodes(a), "accounts_unavailable")
 }
 
-// Scheme is a key's for a key principal, else the session's.
-func (matrixGuard) Scheme(r *http.Request) string {
-	if strings.HasPrefix(r.Header.Get(hPrincipal), "key:") {
-		return "key"
-	}
-	return "session"
-}
-
-func (g matrixGuard) Wrap(ep *httpwire.Endpoint, next http.Handler) http.Handler {
-	a := ep.Access
+func (g matrixGuard) Admit(r *http.Request, row string, a httpwire.Access, _ bool) httpwire.Admission {
 	g.mu.Lock()
-	g.wrapped[ep.Name] = a
+	g.seen[row] = a
 	g.mu.Unlock()
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		p := r.Header.Get(hPrincipal)
-		v := verdictOf(a, p)
-		if v.code != "" {
-			for k, val := range v.header {
-				w.Header().Set(k, val)
-			}
-			g.catalog.WriteError(w, r, &httpwire.Error{Code: v.code, RetryAfter: v.retry})
-			return
-		}
-		w.Header().Set("Admitted-As", p)
-		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), admittedAs{}, p)))
-	})
+	p := r.Header.Get(hPrincipal)
+	v := verdictOf(a, p)
+	switch {
+	case v.code == "accounts_unavailable":
+		return httpwire.Unknown()
+	case v.code != "":
+		return httpwire.Refuse(httpwire.Anonymous(), &httpwire.Error{Code: v.code}, v.challenge)
+	case a.Class == httpwire.Public:
+		return httpwire.Admitted(r.Context(), httpwire.Anonymous(), "")
+	case strings.HasPrefix(p, "key:"):
+		return httpwire.Admitted(r.Context(), httpwire.KeyPrincipal(p, nil), "key")
+	}
+	return httpwire.Admitted(r.Context(), httpwire.SessionPrincipal(p, hintA, nil), "session")
 }
 
 // TestGuardMatrix serves every own row of the fixture table to each
-// principal: the guard is handed each row's own Access once, a refusal
-// keeps the guard's status and headers with the code in the row's union at
-// the catalog's status, and an admitted request reaches its handler with
-// the principal the guard admitted.
+// principal: Admit is handed each row's own Access, a refusal keeps the
+// guard's challenge with the code in the row's union at the catalog's
+// status, and an admitted request reaches its handler as the principal the
+// guard admitted.
 func TestGuardMatrix(t *testing.T) {
 	c := newCase(t)
-	g := matrixGuard{catalog: c.tb.Catalog, mu: &sync.Mutex{}, wrapped: map[string]httpwire.Access{}}
+	g := matrixGuard{mu: &sync.Mutex{}, seen: map[string]httpwire.Access{}}
 	c.opts["guard"] = httpwire.WithGuard(g)
 	c.binds["jobs.get"] = httpwire.Bind("jobs.get", func(ctx context.Context, _ httpwire.Call[jobParams, noQ, noB, noH]) (job, error) {
-		p, _ := ctx.Value(admittedAs{}).(string)
-		return job{ID: "as " + p}, nil
+		return job{ID: "as " + httpwire.PrincipalOf(ctx).Credential()}, nil
 	})
 	api := c.mustBuild(t)
 	derived := api.Table()
-
-	own := map[string]httpwire.Access{}
-	for _, ep := range derived.Endpoints {
-		own[ep.Name] = ep.Access
-	}
-	if len(g.wrapped) != len(own) {
-		t.Errorf("the guard wrapped %d rows, want the table's %d own rows", len(g.wrapped), len(own))
-	}
-	for name, a := range own {
-		if got, ok := g.wrapped[name]; !ok || !reflect.DeepEqual(got, a) {
-			t.Errorf("row %s wrapped with %+v (wrapped %v), want its own %+v", name, got, ok, a)
-		}
-	}
 
 	for _, ep := range derived.Endpoints {
 		for i, p := range matrixPrincipals {
@@ -146,9 +115,17 @@ func TestGuardMatrix(t *testing.T) {
 					header = []string{"Idempotency-Key", testKey("matrix-" + strconv.Itoa(i)), "Wire-Version", httpwire.WireVersion(apiDoc(t))}
 				}
 				header = append(header, hPrincipal, p)
+				if p != "" && !strings.HasPrefix(p, "key:") && p != "revoked" && p != "store-down" && ep.Access.Class != httpwire.Public {
+					header = append(header, "Account-Expect", fixtureExpect)
+				} else {
+					header = append(header, hNoExp, "1")
+				}
 				rec := answer(api, request(tg.method, tg.path, tg.body, header...))
 				if rec.Header().Get("Wire-Version") == "" || rec.Header().Get("X-Request-Id") == "" {
 					t.Errorf("answer %d lacks Wire-Version or X-Request-Id", rec.Code)
+				}
+				if got, ok := g.seen[ep.Name]; !ok || !reflect.DeepEqual(got, ep.Access) {
+					t.Errorf("Admit was handed %+v (called %v), want the row's own %+v", got, ok, ep.Access)
 				}
 				want := verdictOf(ep.Access, p)
 				if want.code == "" {
@@ -160,16 +137,11 @@ func TestGuardMatrix(t *testing.T) {
 				if env.Code != want.code || rec.Code != spec.Status || !slices.Contains(ep.Errors, want.code) {
 					t.Errorf("answer %d %s, want %d %s inside the row's union %v", rec.Code, env.Code, spec.Status, want.code, ep.Errors)
 				}
-				for k, v := range want.header {
-					if got := rec.Header().Get(k); got != v {
-						t.Errorf("%s = %q, want the guard's %q", k, got, v)
-					}
+				if got := rec.Header().Get("WWW-Authenticate"); got != want.challenge {
+					t.Errorf("WWW-Authenticate = %q, want the guard's %q", got, want.challenge)
 				}
 				if want.retry > 0 && (rec.Header().Get("Retry-After") != "5" || env.RetryAfterMS != 5000) {
 					t.Errorf("Retry-After %q, retry_after_ms %d; want 5 and 5000", rec.Header().Get("Retry-After"), env.RetryAfterMS)
-				}
-				if rec.Header().Get("Admitted-As") != "" {
-					t.Error("a refused request reached past the guard")
 				}
 			})
 		}
@@ -193,10 +165,7 @@ func checkMatrixAdmitted(t *testing.T, ep *httpwire.Endpoint, p string, rec *htt
 		primary = http.StatusOK
 	}
 	if res.StatusCode != primary {
-		t.Errorf("answer %d, want the row's %d", res.StatusCode, primary)
-	}
-	if got := res.Header.Get("Admitted-As"); got != p {
-		t.Errorf("Admitted-As = %q, want %q", got, p)
+		t.Errorf("answer %d %s, want the row's %d", res.StatusCode, rec.Body, primary)
 	}
 	if ep.Name != "jobs.get" {
 		return
