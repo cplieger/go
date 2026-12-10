@@ -69,6 +69,7 @@ if ssrf.IsPublicAddr(netip.MustParseAddr("8.8.8.8")) {
 
 - Validation: `ValidateURL`, `IsPublicHost`, `IsPublicAddr`, and `URLPolicy` with `NewURLPolicy` and its `Validate` and `WithLogger` methods.
 - Transport: `SafeTransport` with the options `WithAllowedPorts`, `WithAddressPolicy`, `WithResolver`, `WithDialer` and `WithLogger`, and the `TransportOption`, `AddressPolicy` and `Resolver` types.
+- Proxy: the transport options `WithProxy`, `WithProxyTLS` and `WithFixedHosts`, and the `ProxyError` type with its `ProxyReason` constants.
 - Redirects: `SafeRedirectPolicy` and `URLPolicy.RedirectPolicy`, which check every hop and stop after 10.
 - Errors: `Error`, with its `Kind` and `Msg` fields, its `Host()`, `Value()` and `Unwrap()` accessors and the `NewError` constructor for a caller's own typed refusal, the three operands behind the accessors so no default rendering of the error carries them, and the `ErrorKind` constants, whose `String` is the `reason` label the redirect and address-policy log lines carry. The transport's structural refusals and its disallowed-port refusal log finer labels of their own.
 
@@ -88,9 +89,32 @@ ssrf refuses a non-ASCII host instead of converting it, so convert an internatio
 
 `SafeTransport` connects to port 443 only, unless you list other ports with `WithAllowedPorts`. The list replaces the default, and a call with no ports keeps 443. No option allows every port. If you learn the port only at run time, validate the destination first, then build a transport that allows that one port.
 
-The redirect policies refuse a hop with the hop's own `Kind`, such as `KindBadScheme`. The transport sets no proxy, so it ignores `HTTP_PROXY` and `HTTPS_PROXY` and connects to the destination itself.
+The redirect policies refuse a hop with the hop's own `Kind`, such as `KindBadScheme`. The transport reads no proxy settings: without `WithProxy` it ignores `HTTP_PROXY` and `HTTPS_PROXY` and connects to the destination itself.
 
 The validation functions log nothing. Each transport or redirect refusal logs one `Warn` line carrying a bounded `reason` attribute and counts, and no text the caller or the peer supplied. Transport lines go to the logger you pass with `WithLogger`, and redirect lines to the one you pass with `URLPolicy.WithLogger`, or each to `slog`'s default logger. [The transport](docs/transport.md) covers the options, defaults and log lines.
+
+## Outbound proxy
+
+`WithProxy` sends the transport's connections through an HTTP, HTTPS or SOCKS5 proxy and keeps the address check on the destination. Build the proxy function from the app's `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` settings with [envx](https://github.com/cplieger/go/tree/main/envx) and [httpclient](https://github.com/cplieger/go/tree/main/httpclient):
+
+```go
+proxy, err := envx.Proxy(httpclient.ProxyFunc)
+if err != nil {
+    return err
+}
+transport := ssrf.SafeTransport(ssrf.WithProxy(proxy))
+```
+
+The transport resolves the destination with its own resolver and checks every address, exactly as on a direct connection. It then connects to the proxy and asks it for a tunnel to a checked IP address, `CONNECT <address>:<port>` for an HTTP or HTTPS proxy and a SOCKS5 request carrying the IPv4 or IPv6 address for a SOCKS5 proxy. The proxy resolves nothing. TLS to the destination still runs inside the tunnel and still verifies the destination's host name. A destination the check refuses fails before any byte reaches the proxy.
+
+- The proxy URL may be `http://`, `https://` or `socks5://`, with a host, an optional port and no path, query or fragment. Its username and password go to the proxy as `Proxy-Authorization: Basic` or as a SOCKS5 username and password. Every other scheme fails with `ProxySchemeRefused`. That includes `socks5h://`, which asks the proxy to resolve the name and so skips the check: use `socks5://`.
+- An `https://` proxy's certificate is verified against the system roots, or against the configuration you pass with `WithProxyTLS`, for example a pool holding your private CA.
+- The proxy's own address is the one address the transport's address policy does not judge, so a proxy on a private address works. The destination's port must still be in `WithAllowedPorts`.
+- A host that the function sends direct, such as a `NO_PROXY` host, is dialed directly with the usual check. Allow a LAN destination with `WithAddressPolicy`.
+- A connection never learns its request's scheme, so the function is asked about both `http://host:port/` and `https://host:port/` for each new connection. When the two answers differ, port 80 takes the `http` answer and port 443 the `https` one, and any other port fails with `ProxySchemeAmbiguous`. Set `HTTP_PROXY` and `HTTPS_PROXY` to the same proxy, or reach that port without a proxy. The function must depend on the URL alone, and a changed answer applies to new connections only.
+- A proxy failure is a `*ssrf.ProxyError` whose `Reason` you can switch on. Its message names the proxy's host and port and a fixed reason, and no error or log line carries the proxy URL, its username or its password.
+
+A proxy that allows destinations by name sees only addresses in these tunnels. `WithFixedHosts` lists host names your own code reaches, such as a library's API host, and the tunnel to a listed host names the host instead of an address, so that proxy can allow it. A listed host is neither resolved nor checked by the transport, so the list must be fixed in code, never filled from a setting, a request or an upstream answer. Every other host, a redirect off the list included, still takes a checked address. A name-allowing proxy in front of destinations your users supply must allow by the TLS server name (SNI) or by address range instead.
 
 ## Unsupported by design
 
@@ -103,8 +127,8 @@ The socket-time check uses a `net.Dialer` `Control` hook the way [safedialer](ht
 ## Documentation
 
 - [Host validation](docs/host-validation.md) defines which hosts pass and why.
-- [The transport and redirect policies](docs/transport.md) covers both checks, the options, the defaults and the log lines.
-- [Error kinds](docs/errors.md) lists every `Kind` and the remedy each one asks for.
+- [The transport and redirect policies](docs/transport.md) covers both checks, the options, the proxy path, the defaults and the log lines.
+- [Error kinds](docs/errors.md) lists every `Kind` and proxy `Reason` and the remedy each one asks for.
 - [Blocked address ranges](docs/blocked-ranges.md) lists every refused IPv4 and IPv6 range.
 - [Unsupported by design](docs/non-goals.md) lists the features left out on purpose, with the reasons.
 - [Upgrading](docs/migrating.md) lists what each release asks you to change.
