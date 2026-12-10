@@ -35,6 +35,9 @@ type (
 		Kind  itemKind `json:"kind,string"`
 		Count *int     `json:"count,string,omitempty"`
 	}
+	unsignedBody struct {
+		Big uint64 `json:"big,string"`
+	}
 	arrayBody struct {
 		Digest [2]byte `json:"digest"`
 	}
@@ -79,6 +82,9 @@ func TestTheWalkRefusesWhatTheDecoderLetsThrough(t *testing.T) {
 		"a quoted enum as Go sends it": {reflect.TypeFor[quotedBody](), `{"kind":"\"book\""}`, nil},
 		"a quoted enum off its Values": {reflect.TypeFor[quotedBody](), `{"kind":"\"tape\""}`, []string{"kind=enum"}},
 		"a quoted null pointer":        {reflect.TypeFor[quotedBody](), `{"kind":"\"book\"","count":null}`, nil},
+		"a quoted uint64 at its top":   {reflect.TypeFor[unsignedBody](), `{"big":"18446744073709551615"}`, nil},
+		"a quoted uint64 past its top": {reflect.TypeFor[unsignedBody](), `{"big":"18446744073709551616"}`, []string{"big=range"}},
+		"a quoted negative uint64":     {reflect.TypeFor[unsignedBody](), `{"big":"-1"}`, []string{"big=range"}},
 		"a byte array as numbers":      {reflect.TypeFor[arrayBody](), `{"digest":[1,2]}`, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
