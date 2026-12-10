@@ -123,13 +123,16 @@ func TestProxyRefusal(t *testing.T) {
 		env := map[string]string{"HTTP_PROXY": "http://a:1", "https_proxy": "http://b:1"}
 		build := func(h, hs, _ string) (int, error) {
 			if h != "" && hs != "" {
-				return 0, &reasoned{reason: "conflict", text: h + hs}
+				return 7, &reasoned{reason: "conflict", text: h + hs}
 			}
 			return 1, nil
 		}
-		_, err := Source{Lookup: mapLookup(env)}.Proxy(build)
+		v, err := Source{Lookup: mapLookup(env)}.Proxy(build)
 		if want := "environment variable HTTP_PROXY, https_proxy: conflict"; err == nil || err.Error() != want {
 			t.Errorf("Proxy error = %q, want %q", err, want)
+		}
+		if v != 0 {
+			t.Errorf("Proxy value = %d on a refusal, want the zero value", v)
 		}
 	})
 	t.Run("no key set", func(t *testing.T) {
@@ -138,5 +141,13 @@ func TestProxyRefusal(t *testing.T) {
 		if err == nil || err.Error() != "outbound proxy settings: not a valid proxy setting" || strings.Contains(err.Error(), "bad") {
 			t.Errorf("Proxy error = %q", err)
 		}
+	})
+	t.Run("no key set, a declared reason", func(t *testing.T) {
+		var got proxyArgs
+		_, err := Source{Lookup: mapLookup(map[string]string{})}.Proxy(recordProxy(&got, &reasoned{reason: "no_scheme", text: "bad"}))
+		if want := "outbound proxy settings: no_scheme"; err == nil || err.Error() != want {
+			t.Errorf("Proxy error = %q, want %q", err, want)
+		}
+		assertErrorOmits(t, err, "bad")
 	})
 }
