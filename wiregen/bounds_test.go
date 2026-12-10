@@ -125,6 +125,17 @@ func TestBoundsByMethod(t *testing.T) {
 	})
 }
 
+// A Bytes or Count end past 32 bits and within 2^53 - 1 is stated exactly.
+func TestWideBoundsStatedExactly(t *testing.T) {
+	r := newTestRegistry()
+	r.Types = []wiregen.Type{wiregen.TypeRef[openapi.Wide]()}
+	r.OpenAPI = wiregen.OpenAPIInfo{Title: "t", Version: "0"}
+	doc := mustGen(t, r.openapiFile)
+	if got := prop(t, component(t, doc, "Wide"), "w"); !strings.Contains(got, `"x-max-bytes":1099511627776`) || !strings.Contains(got, `"x-min-bytes":1`) {
+		t.Errorf("Wide.w = %s, want x-min-bytes 1 and x-max-bytes 2^40", got)
+	}
+}
+
 func TestBoundRefusals(t *testing.T) {
 	r := newTestRegistry()
 	r.Types = []wiregen.Type{wiregen.TypeRef[openapi.Misbound]()}
@@ -140,6 +151,7 @@ func TestBoundRefusals(t *testing.T) {
 		openapiPkg + ".Misbound.E: " + openapiPkg + ".TextRange declares Range, which bounds an integer type",
 		openapiPkg + ".Misbound.E: " + openapiPkg + ".TextRange Range 5 to 1 is empty",
 		openapiPkg + ".Misbound.F: " + openapiPkg + ".CrossedBytes Bytes 5 to 1 is not 0 <= lo <= hi with hi >= 1",
+		openapiPkg + ".Misbound.G: " + openapiPkg + ".HugeBytes Bytes ends at 1152921504606846976, past 2^53 - 1, the largest integer a TypeScript number holds exactly",
 	} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error does not contain %q:\n%v", want, err)

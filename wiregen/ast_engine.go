@@ -599,7 +599,7 @@ func enumValues(wt Type) ([]string, error) {
 	if wt.rt == nil {
 		return nil, errors.New("its Type names no Go type to call Values on; name it with TypeRef or TypeOf")
 	}
-	e, ok := reflect.TypeAssert[interface{ Values() []string }](reflect.Zero(wt.rt))
+	e, ok := valueMethod[interface{ Values() []string }](wt.rt)
 	if !ok {
 		return nil, errors.New("has no Values() []string on the value receiver listing its members, which the document, the client and httpwire's binder read")
 	}

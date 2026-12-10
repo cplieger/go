@@ -4,6 +4,7 @@ package unions
 import (
 	"encoding/json"
 	"errors"
+	"reflect"
 )
 
 // Kind names a Timing's shape.
@@ -235,4 +236,59 @@ type Retagged struct {
 // BadCase is a union whose Cases names a case that is no struct.
 type BadCase struct {
 	Kind string `json:"kind"`
+}
+
+// Presence is a union whose case structs state a member's presence other
+// than it does.
+type Presence struct {
+	Kind string  `json:"kind"`
+	Name string  `json:"name,omitempty"`
+	Note *string `json:"note,omitempty"`
+}
+
+// PresencePointer is Presence with a case whose note is no pointer.
+type PresencePointer struct {
+	Kind string  `json:"kind"`
+	Name string  `json:"name,omitempty"`
+	Note *string `json:"note,omitempty"`
+}
+
+// Promoted is a union whose Cases is promoted through an embedded pointer.
+type Promoted struct {
+	*CasesOnly
+	Kind string `json:"kind"`
+}
+
+// CasesOnly has a Cases and no JSON members.
+type CasesOnly struct{}
+
+// Cases names one empty case.
+func (CasesOnly) Cases() (string, map[string]reflect.Type) {
+	return "kind", map[string]reflect.Type{"a": reflect.TypeFor[struct{}]()}
+}
+
+// LoopBoth is a union whose every case requires a field leading back to
+// it, through LinkBoth.
+type LoopBoth struct {
+	Type string    `json:"type"`
+	Link *LinkBoth `json:"link,omitempty"`
+}
+
+// LinkBoth is a plain struct that requires a LoopBoth.
+type LinkBoth struct {
+	Loop LoopBoth `json:"loop"`
+}
+
+// Selfish is a union whose case embeds itself.
+type Selfish struct {
+	Kind string `json:"kind"`
+	N    int32  `json:"n,omitempty"`
+}
+
+// RequiredCommand is Command whose create case always sends its payload.
+type RequiredCommand struct {
+	Type   string `json:"type"`
+	ChatID string `json:"chat_id,omitempty"`
+	// Payload is the command's argument, typed by its case.
+	Payload json.RawMessage `json:"payload,omitempty"`
 }

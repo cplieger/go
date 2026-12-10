@@ -131,6 +131,25 @@ console.log(needPathsEndpoint.request({ path: ["only"] }).path);
 	}
 }
 
+// TestQueryListCountCheckedBeforeSend: request() holds a present query
+// list to its type's Count and sends nothing outside it, as the binder
+// would refuse it; an optional list left empty sends nothing and is not
+// counted, as the binder counts no absent list.
+func TestQueryListCountCheckedBeforeSend(t *testing.T) {
+	r := listRegistry(t)
+	main := `import { listHoldersEndpoint, needPathsEndpoint } from "./client.gen.ts";
+console.log(listHoldersEndpoint.request({ path: ["1", "2", "3", "4", "5", "6", "7", "8", "9"] }) === undefined);
+console.log(listHoldersEndpoint.request({ kind: ["movie", "series", "movie"] }) === undefined);
+console.log(listHoldersEndpoint.request({ path: [] }) === undefined);
+console.log(needPathsEndpoint.request({ path: [] }) === undefined);
+console.log(needPathsEndpoint.request({ path: ["1", "2", "3", "4", "5", "6", "7", "8"] }) === undefined);
+`
+	got := runClient(t, r, main)
+	if want := []string{"true", "true", "false", "true", "false"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("refused = %q, want %q (too long, too long, empty optional sent, empty required refused, at the top sent)", got, want)
+	}
+}
+
 // TestRepeatedQueryRefusals: a list crosses a URL only as a Query field of a
 // slice type with a Count, not behind a pointer, of one URL scalar per
 // element; Count bounds nothing but a slice.

@@ -53,6 +53,23 @@ func TestUnionCasesRefusals(t *testing.T) {
 			u.PayloadTypes["close"] = wiregen.TypeRef[unions.Rename]()
 			return u
 		}, `case "close" has the payload type Rename, but unions.commandClose carries no "payload"`},
+		{"a case member required where the union's is optional", func() wiregen.Union {
+			return presenceUnion()
+		}, `case "a" member "name" is optional in unions.Presence but required in unions.presenceRequired`},
+		{"a case member at another pointer depth", func() wiregen.Union {
+			return wiregen.Union{
+				Type: wiregen.TypeRef[unions.PresencePointer](), Tag: "kind",
+				Cases: map[string][]string{"b": {"name", "note"}, "c": {"name", "note"}},
+			}
+		}, `case "b" member "note" is *string in unions.PresencePointer but string in unions.presencePointer`},
+		{"a Required member optional in its case struct", func() wiregen.Union {
+			u := checkedUnion()
+			u.Required["unchanged"] = []string{"stored"}
+			return u
+		}, `case "unchanged" requires "stored", but unions.checkedStored leaves it optional`},
+		{"a Cases promoted through an embedded pointer", func() wiregen.Union {
+			return wiregen.Union{Type: wiregen.TypeRef[unions.Promoted](), Tag: "kind", Cases: map[string][]string{"a": {}}}
+		}, "unions.Promoted: has no Cases() (tag string, cases map[string]reflect.Type)"},
 	} {
 		t.Run(tc.name+" is refused", func(t *testing.T) {
 			r := newTestRegistry()
@@ -61,4 +78,20 @@ func TestUnionCasesRefusals(t *testing.T) {
 			requireGenerateError(t, r, tc.want)
 		})
 	}
+}
+
+// presenceUnion is the Presence fixture's Union, whose case structs state
+// presence other than Presence does.
+func presenceUnion() wiregen.Union {
+	return wiregen.Union{
+		Type: wiregen.TypeRef[unions.Presence](), Tag: "kind",
+		Cases: map[string][]string{"a": {"name", "note"}, "c": {"name", "note"}},
+	}
+}
+
+// A case struct that embeds itself is read once, as encoding/json reads it.
+func TestUnionCaseEmbeddingItselfEnds(t *testing.T) {
+	r := newTestRegistry()
+	r.Unions = []wiregen.Union{{Type: wiregen.TypeRef[unions.Selfish](), Tag: "kind", Cases: map[string][]string{"a": {"n"}}}}
+	mustGen(t, r.typesFile)
 }

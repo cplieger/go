@@ -559,9 +559,9 @@ func checkCases(u *Union) error {
 	if u.Type.rt == nil {
 		return errors.New("its Type names no Go type to call Cases on; name it with TypeRef or TypeOf")
 	}
-	m, ok := reflect.TypeAssert[interface {
+	m, ok := valueMethod[interface {
 		Cases() (string, map[string]reflect.Type)
-	}](reflect.Zero(u.Type.rt))
+	}](u.Type.rt)
 	if !ok {
 		return errors.New("has no Cases() (tag string, cases map[string]reflect.Type) on the value receiver, which httpwire's binder reads")
 	}
@@ -581,7 +581,11 @@ func checkCases(u *Union) error {
 	return nil
 }
 
-// checkCase holds case v of u to ct, the struct its type's Cases names.
+// checkCase holds case v of u to ct, the struct its type's Cases names:
+// the same member names besides the payload, each member present as the
+// union type's is (its omit option and pointer depth) unless u.Required
+// lists it for v, which ct must then require, and the payload member typed
+// as u.PayloadTypes gives it.
 func checkCase(u *Union, v string, ct reflect.Type) error {
 	if ct == nil || ct.Kind() != reflect.Struct {
 		return fmt.Errorf("case %q is %v in its Cases method, which is no struct", v, ct)
@@ -595,6 +599,9 @@ func checkCase(u *Union, v string, ct reflect.Type) error {
 	if listed := slices.Sorted(slices.Values(u.Cases[v])); !slices.Equal(listed, names) {
 		return fmt.Errorf("case %q lists %v, but %v has the members %v besides the tag and payload", v, listed, ct, names)
 	}
+	if err := checkPresence(u, v, ct, members, payload, carries); err != nil {
+		return err
+	}
 	pt := u.PayloadTypes[v].named()
 	switch {
 	case u.Payload == "":
@@ -602,10 +609,62 @@ func checkCase(u *Union, v string, ct reflect.Type) error {
 		return fmt.Errorf("case %q has no PayloadTypes entry, but %v carries the payload %q", v, ct, u.Payload)
 	case pt != (Type{}) && !carries:
 		return fmt.Errorf("case %q has the payload type %s, but %v carries no %q", v, pt.Name, ct, u.Payload)
-	case pt != (Type{}) && !samePayload(TypeOf(payload), u.PayloadTypes[v]):
-		return fmt.Errorf("case %q has the payload type %s, but %v carries %q as %v", v, pt.Name, ct, u.Payload, payload)
+	case pt != (Type{}) && !samePayload(TypeOf(payload.t), u.PayloadTypes[v]):
+		return fmt.Errorf("case %q has the payload type %s, but %v carries %q as %v", v, pt.Name, ct, u.Payload, payload.t)
 	}
 	return nil
+}
+
+// checkPresence holds each of case v's members to the presence httpwire's
+// binder reads from ct: a member u.Required lists for v is required there,
+// with no omit option and no pointer, and any other is present as the
+// union type's member of that name is.
+func checkPresence(u *Union, v string, ct reflect.Type, members map[string]caseMember, payload caseMember, carries bool) error {
+	own := jsonMembers(u.Type.rt)
+	required := u.Required[v]
+	if carries && slices.Contains(required, u.Payload) && !payload.required() {
+		return fmt.Errorf("case %q requires %q, but %v leaves it optional", v, u.Payload, ct)
+	}
+	for _, name := range slices.Sorted(maps.Keys(members)) {
+		m, o := members[name], own[name]
+		switch {
+		case slices.Contains(required, name):
+			if !m.required() {
+				return fmt.Errorf("case %q requires %q, but %v leaves it optional", v, name, ct)
+			}
+		case m.omit != o.omit:
+			return fmt.Errorf("case %q member %q is %s in %v but %s in %v", v, name, o.presence(), u.Type.rt, m.presence(), ct)
+		case pointerDepth(m.t) != pointerDepth(o.t):
+			return fmt.Errorf("case %q member %q is %v in %v but %v in %v", v, name, o.t, u.Type.rt, m.t, ct)
+		}
+	}
+	return nil
+}
+
+// caseMember is a JSON member encoding/json reads from a struct: its
+// field's type and whether an omit option lets it be left out.
+type caseMember struct {
+	t    reflect.Type
+	omit bool
+}
+
+// required reports whether httpwire's binder refuses m absent: no omit
+// option and no pointer.
+func (m caseMember) required() bool { return !m.omit && m.t.Kind() != reflect.Pointer }
+
+func (m caseMember) presence() string {
+	if m.omit {
+		return "optional"
+	}
+	return "required"
+}
+
+func pointerDepth(t reflect.Type) int {
+	n := 0
+	for ; t.Kind() == reflect.Pointer; t = t.Elem() {
+		n++
+	}
+	return n
 }
 
 // samePayload reports whether a case struct's payload member type got is
@@ -621,18 +680,18 @@ func samePayload(got, want Type) bool {
 // jsonMembers maps each JSON member encoding/json reads from struct t to
 // its field's type: a shallower field hides a deeper one, and of two at one
 // depth only a sole tagged one stays.
-func jsonMembers(t reflect.Type) map[string]reflect.Type {
-	out := map[string]reflect.Type{}
-	decided := map[string]bool{}
+func jsonMembers(t reflect.Type) map[string]caseMember {
+	out := map[string]caseMember{}
+	decided, visited := map[string]bool{}, map[reflect.Type]bool{}
 	for level := []reflect.Type{t}; len(level) > 0; {
-		found, next := levelMembers(level)
+		found, next := levelMembers(level, visited)
 		for name, cs := range found {
 			if decided[name] {
 				continue
 			}
 			decided[name] = true
-			if ft, ok := dominantMember(cs); ok {
-				out[name] = ft
+			if m, ok := dominantMember(cs); ok {
+				out[name] = m
 			}
 		}
 		level = next
@@ -642,43 +701,59 @@ func jsonMembers(t reflect.Type) map[string]reflect.Type {
 
 // memberCandidate is a field naming a JSON member at one embedding depth.
 type memberCandidate struct {
-	t      reflect.Type
+	m      caseMember
 	tagged bool
 }
 
 // levelMembers is the members one depth's structs name, and the structs
-// they embed untagged, the next depth.
-func levelMembers(level []reflect.Type) (map[string][]memberCandidate, []reflect.Type) {
+// they embed untagged, the next depth; a struct an earlier depth read is
+// read again at none, as encoding/json reads it.
+func levelMembers(level []reflect.Type, visited map[reflect.Type]bool) (map[string][]memberCandidate, []reflect.Type) {
 	found := map[string][]memberCandidate{}
 	var next []reflect.Type
 	for _, lt := range level {
+		if visited[lt] {
+			continue
+		}
+		visited[lt] = true
 		for f := range lt.Fields() {
 			tag := f.Tag.Get("json")
 			if tag == "-" {
 				continue
 			}
-			name, _, _ := strings.Cut(tag, ",")
-			ft := f.Type
-			if ft.Kind() == reflect.Pointer {
-				ft = ft.Elem()
-			}
-			switch {
-			case f.Anonymous && name == "" && ft.Kind() == reflect.Struct:
-				next = append(next, ft)
-			case f.IsExported():
+			name, opts, _ := strings.Cut(tag, ",")
+			if embed, ok := promotedStruct(&f, name); ok {
+				next = append(next, embed)
+			} else if f.IsExported() {
 				key := cmp.Or(name, f.Name)
-				found[key] = append(found[key], memberCandidate{f.Type, name != ""})
+				found[key] = append(found[key], memberCandidate{caseMember{f.Type, omits(opts)}, name != ""})
 			}
 		}
 	}
 	return found, next
 }
 
+// promotedStruct is the struct an untagged embedded field f promotes its
+// members from, through one pointer at most.
+func promotedStruct(f *reflect.StructField, name string) (reflect.Type, bool) {
+	ft := f.Type
+	if ft.Kind() == reflect.Pointer {
+		ft = ft.Elem()
+	}
+	return ft, f.Anonymous && name == "" && ft.Kind() == reflect.Struct
+}
+
+// omits reports whether a json tag's options let encoding/json leave the
+// member out.
+func omits(opts string) bool {
+	return slices.ContainsFunc(strings.Split(opts, ","), func(o string) bool { return o == "omitempty" || o == "omitzero" })
+}
+
 // dominantMember is the field encoding/json keeps of one depth's
 // candidates for a name: the only one, or the only tagged one.
-func dominantMember(cs []memberCandidate) (reflect.Type, bool) {
+func dominantMember(cs []memberCandidate) (caseMember, bool) {
 	if len(cs) == 1 {
-		return cs[0].t, true
+		return cs[0].m, true
 	}
 	var tagged []memberCandidate
 	for _, c := range cs {
@@ -687,7 +762,45 @@ func dominantMember(cs []memberCandidate) (reflect.Type, bool) {
 		}
 	}
 	if len(tagged) == 1 {
-		return tagged[0].t, true
+		return tagged[0].m, true
 	}
-	return nil, false
+	return caseMember{}, false
+}
+
+// valueMethod answers t's method set I on the value receiver, as httpwire's
+// binder calls it: on a zero value, and none when a method promoted
+// through an embedded pointer would dereference nil.
+func valueMethod[I any](t reflect.Type) (I, bool) {
+	var zero I
+	if t.Kind() == reflect.Pointer {
+		return zero, false
+	}
+	v := reflect.Zero(t)
+	m, ok := reflect.TypeAssert[I](v)
+	if ok && embedsPointer(t) && !answers(v, reflect.TypeFor[I]()) {
+		return zero, false
+	}
+	return m, ok
+}
+
+func embedsPointer(t reflect.Type) bool {
+	if t.Kind() != reflect.Struct {
+		return false
+	}
+	for f := range t.Fields() {
+		if f.Anonymous && (f.Type.Kind() == reflect.Pointer || embedsPointer(f.Type)) {
+			return true
+		}
+	}
+	return false
+}
+
+// answers reports whether v answers every method of i; a panic leaves it
+// false.
+func answers(v reflect.Value, i reflect.Type) (ok bool) {
+	defer func() { _ = recover() }()
+	for m := range i.Methods() {
+		v.MethodByName(m.Name).Call(nil)
+	}
+	return true
 }

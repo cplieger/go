@@ -188,6 +188,19 @@ type CrossedBytes string
 // Bytes is empty.
 func (CrossedBytes) Bytes() (lo, hi int) { return 5, 1 }
 
+// HugeBytes declares an upper end past JavaScript's safe integers.
+type HugeBytes string
+
+// Bytes ends past 2^53 - 1.
+func (HugeBytes) Bytes() (lo, hi int) { return 0, 1 << 60 }
+
+// WideBytes declares an upper end past 32 bits and within JavaScript's
+// safe integers.
+type WideBytes string
+
+// Bytes ends at 2^40.
+func (WideBytes) Bytes() (lo, hi int) { return 1, 1 << 40 }
+
 // EmptyRange declares an empty range.
 type EmptyRange int
 
@@ -208,6 +221,12 @@ type Misbound struct {
 	D EmptyRange   `json:"d"`
 	E TextRange    `json:"e"`
 	F CrossedBytes `json:"f"`
+	G HugeBytes    `json:"g"`
+}
+
+// Wide holds a string bounded past 32 bits.
+type Wide struct {
+	W WideBytes `json:"w"`
 }
 
 // Inner's request and response schemas differ: P is optional only in a

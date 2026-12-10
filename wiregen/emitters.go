@@ -1153,7 +1153,7 @@ export function checkKeys<T extends object>(o: T, pattern: string, lo: string, h
 }
 
 /** Checks a holds lo to hi items. */
-export function checkCount<T>(a: T[], lo: number, hi: number, path = "$"): T[] {
+export function checkCount<A extends readonly unknown[]>(a: A, lo: number, hi: number, path = "$"): A {
   if (a.length < lo || a.length > hi) {
     fail(path, ` + "`expected ${globalThis.String(lo)} to ${globalThis.String(hi)} items, got ${globalThis.String(a.length)}`" + `);
   }

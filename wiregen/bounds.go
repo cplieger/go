@@ -6,7 +6,6 @@ import (
 	"go/ast"
 	"go/constant"
 	"go/types"
-	"math"
 	"reflect"
 	"strconv"
 	"strings"
@@ -181,9 +180,14 @@ func (b *bounds) set(name string, vals []constant.Value) string {
 		}
 	case methodBytes, methodCount:
 		lo, hi := ints[0], ints[1]
-		// httpwire's Derive refuses the same ends (docs/binder.md).
-		if lo < 0 || lo > hi || hi < 1 || hi > math.MaxInt32 {
+		// httpwire's Derive refuses the same ends (docs/binder.md). An end
+		// is also written as a TypeScript number literal, exact only up
+		// to 2^53 - 1.
+		if lo < 0 || lo > hi || hi < 1 {
 			return fmt.Sprintf("%s %d to %d is not 0 <= lo <= hi with hi >= 1", name, lo, hi)
+		}
+		if hi > maxSafeInteger {
+			return fmt.Sprintf("%s ends at %d, past 2^53 - 1, the largest integer a TypeScript number holds exactly", name, hi)
 		}
 		if name == methodBytes {
 			b.minBytes, b.maxBytes = int(lo), int(hi)

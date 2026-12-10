@@ -88,22 +88,27 @@ func (Command) Cases() (string, map[string]reflect.Type) {
 }
 
 type checkedError struct {
-	Failure string          `json:"failure,omitempty"`
-	Detail  json.RawMessage `json:"detail,omitempty"`
+	Failure string          `json:"failure"`
+	Detail  json.RawMessage `json:"detail"`
 }
 
 type checkedStored struct {
 	Stored *Stored `json:"stored,omitempty"`
 }
 
-// Cases names Checked's cases.
+type checkedStoredRequired struct {
+	Stored Stored `json:"stored"`
+}
+
+// Cases names Checked's cases: error, gone and updated require their
+// members, and unchanged leaves stored optional.
 func (Checked) Cases() (string, map[string]reflect.Type) {
-	stored := reflect.TypeFor[checkedStored]()
-	return "state", map[string]reflect.Type{"error": reflect.TypeFor[checkedError](), "gone": stored, "unchanged": stored, "updated": stored}
+	required := reflect.TypeFor[checkedStoredRequired]()
+	return "state", map[string]reflect.Type{"error": reflect.TypeFor[checkedError](), "gone": required, "unchanged": reflect.TypeFor[checkedStored](), "updated": required}
 }
 
 type chainBranch struct {
-	Next *Chain `json:"next,omitempty"`
+	Next Chain `json:"next"`
 }
 
 type chainLeaf struct {
@@ -119,9 +124,13 @@ type loopCase struct {
 	Link *Link `json:"link,omitempty"`
 }
 
-// Cases names Loop's cases, each leading back to it through Link.
+type loopRequired struct {
+	Link Link `json:"link"`
+}
+
+// Cases names Loop's cases: a requires its way back through Link.
 func (Loop) Cases() (string, map[string]reflect.Type) {
-	return "type", map[string]reflect.Type{"a": reflect.TypeFor[loopCase](), "b": reflect.TypeFor[loopCase]()}
+	return "type", map[string]reflect.Type{"a": reflect.TypeFor[loopRequired](), "b": reflect.TypeFor[loopCase]()}
 }
 
 type labeledCase struct {
@@ -139,9 +148,15 @@ type parcelCase struct {
 	Labels Labels   `json:"labels,omitempty"`
 }
 
-// Cases names Parcel's cases, which take the same members.
+type parcelFull struct {
+	Data   []byte   `json:"data"`
+	Tags   []string `json:"tags"`
+	Labels Labels   `json:"labels"`
+}
+
+// Cases names Parcel's cases: full requires every member.
 func (Parcel) Cases() (string, map[string]reflect.Type) {
-	return "kind", map[string]reflect.Type{"empty": reflect.TypeFor[parcelCase](), "full": reflect.TypeFor[parcelCase]()}
+	return "kind", map[string]reflect.Type{"empty": reflect.TypeFor[parcelCase](), "full": reflect.TypeFor[parcelFull]()}
 }
 
 type createPayload struct {
@@ -220,4 +235,62 @@ func (Retagged) Cases() (string, map[string]reflect.Type) {
 // Cases names a string as BadCase's case.
 func (BadCase) Cases() (string, map[string]reflect.Type) {
 	return "kind", map[string]reflect.Type{"x": reflect.TypeFor[string]()}
+}
+
+type presenceRequired struct {
+	Name string  `json:"name"`
+	Note *string `json:"note,omitempty"`
+}
+
+type presencePointer struct {
+	Name string `json:"name,omitempty"`
+	Note string `json:"note,omitempty"`
+}
+
+type presenceSame struct {
+	Name string  `json:"name,omitempty"`
+	Note *string `json:"note,omitempty"`
+}
+
+// Cases names Presence's cases: a's name is required where Presence's is
+// optional.
+func (Presence) Cases() (string, map[string]reflect.Type) {
+	return "kind", map[string]reflect.Type{"a": reflect.TypeFor[presenceRequired](), "c": reflect.TypeFor[presenceSame]()}
+}
+
+// Cases names PresencePointer's cases: b's note is no pointer.
+func (PresencePointer) Cases() (string, map[string]reflect.Type) {
+	return "kind", map[string]reflect.Type{"b": reflect.TypeFor[presencePointer](), "c": reflect.TypeFor[presenceSame]()}
+}
+
+type selfCase struct {
+	*selfCase
+	N int32 `json:"n,omitempty"`
+}
+
+// Cases names Selfish's one case, whose struct embeds itself.
+func (Selfish) Cases() (string, map[string]reflect.Type) {
+	return "kind", map[string]reflect.Type{"a": reflect.TypeFor[selfCase]()}
+}
+
+type requiredCreate struct {
+	Payload CreateChat `json:"payload"`
+}
+
+// Cases names RequiredCommand's cases: create requires its payload.
+func (RequiredCommand) Cases() (string, map[string]reflect.Type) {
+	return "type", map[string]reflect.Type{
+		"create": reflect.TypeFor[requiredCreate](),
+		"rename": reflect.TypeFor[commandRename](),
+		"close":  reflect.TypeFor[commandClose](),
+	}
+}
+
+type loopBothCase struct {
+	Link LinkBoth `json:"link"`
+}
+
+// Cases names LoopBoth's cases, each requiring its way back.
+func (LoopBoth) Cases() (string, map[string]reflect.Type) {
+	return "type", map[string]reflect.Type{"a": reflect.TypeFor[loopBothCase](), "b": reflect.TypeFor[loopBothCase]()}
 }

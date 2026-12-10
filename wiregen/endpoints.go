@@ -849,7 +849,7 @@ func scalarFields(e *endpoint, role string, wt Type, engine *astEngine) ([]argFi
 			if why := listRefusal(f, role); why != "" {
 				return nil, errors.New(at + " " + why)
 			}
-			arg.tsType, arg.list = f.Elem.TSType, true
+			arg.tsType, arg.list, arg.check = f.Elem.TSType, true, f.Bounds
 		case f.Kind == kindQuoted && f.Bounds.decimal != nil:
 			arg.check = f.Bounds
 		case !urlScalar(f):
@@ -1297,11 +1297,7 @@ func emitRequestBody(w *strings.Builder, e *endpoint, codes string, args *endpoi
 		emitSendCheck(w, "", p.check.validatorCheck(local, "\"$\"", st.used), p.check != nil, st)
 	}
 	for i := range args.query {
-		if q := &args.query[i]; q.check != nil {
-			local := queryLocal(i)
-			w.WriteString("    const " + local + " = " + queryRead(q) + ";\n")
-			emitSendCheck(w, local+" !== undefined && ", q.check.validatorCheck(local, "\"$\"", st.used), true, st)
-		}
+		emitQueryCheck(w, &args.query[i], queryLocal(i), st)
 	}
 	emitBodyCheck(w, args, st)
 	sendsHeaders := emitSpecHeaders(w, args, st)
@@ -1500,6 +1496,22 @@ func emitSendCheck(w *strings.Builder, guard, check string, on bool, st *clientS
 	}
 	st.unsendable = true
 	w.WriteString("    if (" + guard + "unsendable(() => " + strings.TrimSuffix(check, ";") + ")) {\n      return undefined;\n    }\n")
+}
+
+// emitQueryCheck writes request()'s read of query argument q into local and
+// its check, for an argument with one.
+func emitQueryCheck(w *strings.Builder, q *argField, local string, st *clientState) {
+	if q.check == nil {
+		return
+	}
+	w.WriteString("    const " + local + " = " + queryRead(q) + ";\n")
+	guard := local + " !== undefined && "
+	if q.list && q.optional {
+		// An empty list sends no value, which the binder reads as absent
+		// and counts against no bound.
+		guard += local + ".length > 0 && "
+	}
+	emitSendCheck(w, guard, q.check.validatorCheck(local, "\"$\"", st.used), true, st)
 }
 
 // segmentLocal names request()'s local holding the i-th path argument;

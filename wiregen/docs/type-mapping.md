@@ -93,7 +93,7 @@ A string's shape is never an app's pattern: it is a named format added to wirege
 
 `maxLength` counts code points, so a generic JSON Schema validator checks only a coarse form of `Bytes`. The generated decoder checks the exact byte count. A slice whose `Count` lower bound is 1 or more refuses `null`, in the decoder and in the schema, because `encoding/json` decodes `null` to an empty slice below the bound. Under a pointer, `null` is the nil pointer and stays allowed.
 
-`Bytes` and `Count` state both ends, as httpwire's binder reads them: `0 <= lo <= hi` with `hi` at least 1, else the field is refused. One `Count` bounds a JSON array and a query list, one parameter repeated per value, alike.
+`Bytes` and `Count` state both ends, as httpwire's binder reads them: `0 <= lo <= hi` with `hi` at least 1, else the field is refused. An end past 2^53 - 1 is refused too, since the generated checks write it as a TypeScript number. One `Count` bounds a JSON array and a query list, one parameter repeated per value, alike.
 
 A pointer-receiver bound method, one whose body is not a single return of constants, an empty range, or a method on the wrong kind of type, such as `Range` on a string, is refused with the field's path.
 
@@ -134,7 +134,7 @@ wiregen.Union{
 }
 ```
 
-The union's type also names its cases in `Cases() (tag string, cases map[string]reflect.Type)` on the value receiver, the method httpwire's binder reads: its tag member and, for each tag value, the struct whose JSON members that case takes besides the tag. `Generate` holds the `Union` to it and refuses a mismatch: another tag, other case values, a case whose listed fields are not its struct's members (the payload aside), a payload type other than the type its struct gives the payload member, or a `Union` on a type with no `Cases`.
+The union's type also names its cases in `Cases() (tag string, cases map[string]reflect.Type)` on the value receiver, the method httpwire's binder reads: its tag member and, for each tag value, the struct whose JSON members that case takes besides the tag. `Generate` holds the `Union` to it and refuses a mismatch: another tag, other case values, a case whose listed fields are not its struct's members (the payload aside), a payload type other than the type its struct gives the payload member, or a `Union` on a type with no `Cases`. Each case struct's member must be present as the union type's member of that name is, with the same omit option and pointer depth, unless `Required` lists it for that case: then the case struct requires it, with no omit option and no pointer, since that is the presence the binder checks.
 
 ```go
 type timingShift struct {
