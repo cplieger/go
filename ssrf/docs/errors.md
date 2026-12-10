@@ -31,6 +31,7 @@ Both accessors hand back text your own caller supplied, the URL or host it asked
 | `KindBadPort` | The port is not in the allowed set |
 | `KindTooManyRedirects` | The redirect chain passed the 10-hop limit |
 | `KindInvalidHost` | The string is not a canonical host at all |
+| `KindProtocolsRefused` | The transport's `Protocols` enable unencrypted HTTP/2 without HTTP/1, under which `net/http` pools `http://` and `https://` connections together. Turn HTTP/1 on or unencrypted HTTP/2 off |
 
 When a redirect is refused because its target failed a check, the policy returns the target's own `Kind`, such as `KindBadScheme`, rather than one value for every refused redirect.
 
@@ -54,7 +55,6 @@ Its message is `ssrf proxy <host>:<port>: <reason>` with the proxy's host and po
 | `ProxyClosed` | `closed` | The proxy closed the connection before the tunnel opened |
 | `ProxyBadResponse` | `bad_response` | The proxy's answer was malformed, over 16 KiB, or followed by data before the client spoke |
 | `ProxyFixedHostInvalid` | `fixed_host_invalid` | A `WithFixedHosts` entry is not a host name the host check accepts |
-| `ProxyProtocolsRefused` | `protocols_refused` | The transport's `Protocols` enable unencrypted HTTP/2 without HTTP/1, under which `net/http` pools `http://` and `https://` connections together. Turn HTTP/1 on or unencrypted HTTP/2 off |
 
 ## Invalid host or non-public address
 

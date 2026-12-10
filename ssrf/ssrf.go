@@ -112,6 +112,10 @@ const (
 	// identifier. Distinct from KindNonPublicIP, which means a well-formed host
 	// that points somewhere private.
 	KindInvalidHost
+	// KindProtocolsRefused indicates the transport's Protocols enable
+	// unencrypted HTTP/2 without HTTP/1, under which net/http pools http and
+	// https connections by host and port alone.
+	KindProtocolsRefused
 
 	// Append new Kinds here, before kindEnd, so the values above keep their
 	// numbers.
@@ -756,6 +760,7 @@ var reasonLabels = map[ErrorKind]string{
 	KindBadPort:          "bad_port",
 	KindTooManyRedirects: "too_many_redirects",
 	KindInvalidHost:      "invalid_host",
+	KindProtocolsRefused: "protocols_refused",
 }
 
 // String returns the Kind's snake_case reason label, or "blocked" for a value
@@ -1298,9 +1303,21 @@ func (e *dialError) Timeout() bool {
 	return ok && ne.Timeout()
 }
 
+// refuseProtocols refuses a dial while tr's Protocols enable unencrypted
+// HTTP/2 without HTTP/1: net/http's h2 pool then keys connections by host and
+// port alone (net/http/internal/http2 authorityAddr), so an https request
+// could reuse a plaintext connection dialed for http.
+func refuseProtocols(tr *http.Transport, logger *slog.Logger) error {
+	if pr := tr.Protocols; pr != nil && pr.UnencryptedHTTP2() && !pr.HTTP1() {
+		orDefault(logger).Warn("ssrf dial blocked", "reason", reasonLabel(KindProtocolsRefused))
+		return ssrfErr(KindProtocolsRefused, "", "SSRF dial: unencrypted HTTP/2 without HTTP/1 is refused", nil)
+	}
+	return nil
+}
+
 // SafeTransport returns an *http.Transport hardened against SSRF and DNS
-// rebinding, Proxy nil, set by this package's With options. [WithProxy] sets
-// DialTLSContext to read this transport: call SafeTransport again, not Clone.
+// rebinding, Proxy nil, set by the With options. Its dials read its Protocols
+// and, under [WithProxy], its TLS fields: call SafeTransport again, not Clone.
 //
 // Its HTTP2 PING window closes a silent connection 13 s after its last frame:
 // only a request whose deadline is above 13 s fails with client connection
@@ -1330,7 +1347,6 @@ func SafeTransport(opts ...TransportOption) *http.Transport {
 	}
 	dial := safeDialContext(cfg.dialer, cfg.policy, cfg.resolver, cfg.allowedPorts, cfg.logger, denyKind)
 	tr := &http.Transport{
-		DialContext:           dial,
 		TLSHandshakeTimeout:   10 * time.Second,
 		ResponseHeaderTimeout: responseHeaderTimeout,
 		ExpectContinueTimeout: 1 * time.Second,
@@ -1342,6 +1358,13 @@ func SafeTransport(opts ...TransportOption) *http.Transport {
 			SendPingTimeout: h2SendPingTimeout,
 			PingTimeout:     h2PingTimeout,
 		},
+	}
+	logger := cfg.logger
+	tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if err := refuseProtocols(tr, logger); err != nil {
+			return nil, err
+		}
+		return dial(ctx, network, addr)
 	}
 	if cfg.proxy != nil {
 		pd := &proxyDialer{

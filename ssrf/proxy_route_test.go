@@ -263,9 +263,9 @@ func TestWithProxy_refusesUnencryptedHTTP2WithoutHTTP1(t *testing.T) {
 			}))
 			tr.Protocols = new(http.Protocols)
 			tc.set(tr.Protocols)
-			want, wantAsked := ProxySchemeRefused, int32(2)
+			wantAsked := int32(2)
 			if tc.refused {
-				want, wantAsked = ProxyProtocolsRefused, 0
+				wantAsked = 0
 			}
 			for scheme, dial := range map[string]func(context.Context, string, string) (net.Conn, error){
 				"http": tr.DialContext, "https": tr.DialTLSContext,
@@ -274,8 +274,13 @@ func TestWithProxy_refusesUnencryptedHTTP2WithoutHTTP1(t *testing.T) {
 				if err == nil {
 					_ = conn.Close()
 				}
-				if pe, ok := errors.AsType[*ProxyError](err); !ok || pe.Reason != want {
-					t.Errorf("%s dial error = %v, want a *ProxyError with reason %s", scheme, err, want)
+				e, isErr := errors.AsType[*Error](err)
+				pe, isProxyErr := errors.AsType[*ProxyError](err)
+				switch {
+				case tc.refused && (!isErr || e.Kind != KindProtocolsRefused):
+					t.Errorf("%s dial error = %v, want an *Error of kind %s", scheme, err, KindProtocolsRefused)
+				case !tc.refused && (!isProxyErr || pe.Reason != ProxySchemeRefused):
+					t.Errorf("%s dial error = %v, want a *ProxyError with reason %s", scheme, err, ProxySchemeRefused)
 				}
 			}
 			if n := asked.Load(); n != wantAsked {
