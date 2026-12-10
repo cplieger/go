@@ -294,6 +294,44 @@ type withEmbedded struct {
 	Env map[string]string
 }
 
+// envHolder's Env is promoted into promotedEnv and, under a tag, nested in
+// taggedEmbed.
+type envHolder struct{ Env map[string]string }
+
+type promotedEnv struct{ envHolder }
+
+type taggedEmbed struct {
+	envHolder `json:"inner"`
+}
+
+// deepEnv's Env is hidden by shallowEnv's own, which json.Unmarshal fills.
+type deepEnv struct{ Env struct{ X int } }
+
+type shallowEnv struct {
+	deepEnv
+	Env map[string]string
+}
+
+// twinEnv embeds two structs that both give Env at one depth, so
+// json.Unmarshal fills neither.
+type twinEnv struct {
+	envHolder
+	deepEnv
+}
+
+// selfEmbedded embeds a pointer to itself, whose names its own hide.
+type selfEmbedded struct {
+	*selfEmbedded
+	Env map[string]string
+}
+
+// oddTagBeside has a tag name the pass does not read as plain beside a
+// plain map field.
+type oddTagBeside struct {
+	Odd int `json:"a·b"`
+	Env map[string]string
+}
+
 // TestUnmarshalFollowsTheDestinationForRepeatedKeys pins which repeat each
 // destination refuses: names equal under strings.EqualFold where a struct
 // takes them, since json.Unmarshal matches its fields case-insensitively;
@@ -321,10 +359,22 @@ func TestUnmarshalFollowsTheDestinationForRepeatedKeys(t *testing.T) {
 		{"integer keys equal by value", `{"1":"a","01":"b"}`, new(map[int]string), true},
 		{"float keys equal by value", `{"1":"a","1e0":"b"}`, new(map[float64]string), true},
 		{"float keys of zero and negative zero", `{"0":"a","-0":"b"}`, new(map[float64]string), true},
+		{"float32 keys equal at float32 width", `{"1":"a","1.00000001":"b"}`, new(map[float32]string), true},
+		{"float32 keys above 2^24 equal at float32 width", `{"16777216":"a","16777217":"b"}`, new(map[float32]string), true},
+		{"float64 keys of different values", `{"16777216":"a","16777217":"b"}`, new(map[float64]string), false},
+		{"two NaN spellings of float keys", `{"NaN":"a","nan":"b"}`, new(map[float64]string), false},
 		{"integer keys of different values", `{"1":"a","2":"b"}`, new(map[uint8]string), false},
 		{"case-different keys of a map with a named string key", `{"a":1,"A":2}`, new(map[jsonx.Reason]int), false},
 		{"a map field named exactly beside an embedded struct", `{"Env":{"a":"1","A":"2"}}`, new(withEmbedded), false},
-		{"a map field reached by folding beside an embedded struct", `{"env":{"a":"1","A":"2"}}`, new(withEmbedded), true},
+		{"a map field reached by folding beside an embedded struct", `{"env":{"a":"1","A":"2"}}`, new(withEmbedded), false},
+		{"case-different keys of a promoted map field", `{"env":{"http_proxy":"a","HTTP_PROXY":"b"}}`, new(promotedEnv), false},
+		{"case-different keys of a map in a tagged embedded struct", `{"inner":{"env":{"a":"1","A":"2"}}}`, new(taggedEmbed), false},
+		{"case-different names of a tagged embedded struct", `{"inner":{"Env":{},"env":{}}}`, new(taggedEmbed), true},
+		{"a direct map field hiding a promoted struct field", `{"env":{"x":"1","X":"2"}}`, new(shallowEnv), false},
+		{"a name two embedded structs give at one depth", `{"Env":{"a":"1","A":"2"}}`, new(twinEnv), true},
+		{"case-different keys of a map beside a self-embedding pointer", `{"env":{"a":"1","A":"2"}}`, new(selfEmbedded), false},
+		{"case-different keys of a map beside an odd tag name", `{"env":{"http_proxy":"a","HTTP_PROXY":"b"}}`, new(oddTagBeside), false},
+		{"case-different names of a field with an odd tag name", `{"Odd":1,"odd":2}`, new(oddTagBeside), true},
 		{"the exact field name before a folded one", `{"a":{"x":1,"X":2}}`, new(struct {
 			M map[string]int  `json:"a"`
 			S struct{ X int } `json:"A"`

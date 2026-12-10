@@ -1,6 +1,7 @@
 package jsonx
 
 import (
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -47,5 +48,20 @@ func TestASmallObjectsNameSetIsReusedBySiblings(t *testing.T) {
 	}
 	if b.stack[1].seen == nil {
 		t.Error("the depth-2 frame dropped a name set at the reuse threshold, want it kept")
+	}
+}
+
+// selfPointer points at itself, which no value decodes into.
+type selfPointer *selfPointer
+
+// TestAPlanOfASelfPointingTypeIsUnresolved pins that the plan walk stops on
+// a pointer type that points at itself rather than following it forever.
+func TestAPlanOfASelfPointingTypeIsUnresolved(t *testing.T) {
+	t.Parallel()
+	if p := planFor(reflect.TypeFor[selfPointer]()); p != unresolved {
+		t.Fatalf("planFor(selfPointer) = %+v, want unresolved", p)
+	}
+	if err := applyBounds([]byte(`{}`), DefaultLimits(), reflect.TypeFor[selfPointer]()); err != nil {
+		t.Fatalf("applyBounds({}, selfPointer) = %v, want nil", err)
 	}
 }

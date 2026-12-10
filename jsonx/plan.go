@@ -16,15 +16,15 @@ import (
 // equal), and where each member or element decodes. A struct folds, since
 // json.Unmarshal matches its fields case-insensitively; a map or an interface
 // keeps each distinct name, a numeric map key compared by value; anything the
-// walk cannot resolve folds, which never refuses less than the destination.
+// walk cannot resolve folds, which refuses every case pair and can still miss
+// two spellings a TextUnmarshaler key stores as one key.
 type plan struct {
 	canon func(string) string
 	// exact and folded map a struct's member names, as written and folded,
 	// to field types; a nil value is a name with no single field.
 	exact, folded map[string]reflect.Type
 	// elem is the destination of every member or element of a non-struct.
-	elem   reflect.Type
-	fields bool
+	elem reflect.Type
 }
 
 // unresolved is the plan of a destination the walk cannot see into.
@@ -57,7 +57,14 @@ func planFor(t reflect.Type) *plan {
 }
 
 func buildPlan(t reflect.Type) *plan {
+	// seen stops a pointer type that points at itself, which no value
+	// decodes into.
+	seen := map[reflect.Type]bool{}
 	for t.Kind() == reflect.Pointer && !decodesItself(t) {
+		if seen[t] {
+			return unresolved
+		}
+		seen[t] = true
 		t = t.Elem()
 	}
 	if decodesItself(t) {
@@ -102,9 +109,13 @@ func mapKey(k reflect.Type) func(string) string {
 			return key
 		}
 	case reflect.Float32, reflect.Float64:
+		// A key is parsed at its type's width, so two spellings of one
+		// float32 are one key; NaN is never equal to a key, so each NaN
+		// spelling stays its own name.
+		bits := k.Bits()
 		return func(key string) string {
-			if f, err := strconv.ParseFloat(key, 64); err == nil {
-				return strconv.FormatFloat(f+0, 'g', -1, 64) // +0 makes -0 the key 0 is
+			if f, err := strconv.ParseFloat(key, bits); err == nil && f == f {
+				return strconv.FormatFloat(f+0, 'g', -1, bits) // +0 makes -0 the key 0 is
 			}
 			return key
 		}
@@ -130,33 +141,101 @@ func decodesItself(t reflect.Type) bool {
 	return false
 }
 
-// structPlan maps a struct's direct fields by their JSON names. A promoted
-// field's name is not mapped: a name only it could take resolves to nothing,
-// and once any field is embedded no folded match resolves, since the field
-// json.Unmarshal picks then depends on its dominance rules.
+// structPlan maps a struct's field names, promoted ones included, to their
+// types. Names are taken one embedding depth at a time: a name a shallower
+// field takes hides every deeper one, as json.Unmarshal's dominance rule
+// does, and a name two fields at one depth can take resolves to no field,
+// as does one a field of an embedded type the walk cannot see into takes.
 func structPlan(t reflect.Type) *plan {
-	p := &plan{canon: foldKey, exact: map[string]reflect.Type{}, folded: map[string]reflect.Type{}, fields: true}
-	for sf := range t.Fields() {
-		if sf.Anonymous {
-			p.folded = nil
-			continue
+	p := &plan{canon: foldKey, exact: map[string]reflect.Type{}, folded: map[string]reflect.Type{}}
+	level := []embed{{t: t}}
+	visited := map[reflect.Type]bool{t: true}
+	for len(level) > 0 {
+		names := map[string]reflect.Type{}
+		var next []embed
+		for _, e := range level {
+			next = e.addFields(names, next, visited)
 		}
+		for name, ft := range names {
+			if _, hidden := p.exact[name]; !hidden {
+				p.exact[name] = ft
+			}
+		}
+		level = next
+	}
+	for name, ft := range p.exact {
+		addName(p.folded, foldKey(name), ft)
+	}
+	return p
+}
+
+// embed is one struct whose fields a struct plan takes at one depth. An
+// opaque one json.Unmarshal cannot fill, or one below it: its names resolve
+// to no field. A repeat is a type already walked, so only its own names are
+// taken, as no field, and nothing below it is walked again.
+type embed struct {
+	t              reflect.Type
+	opaque, repeat bool
+}
+
+// addFields adds e's field names at this depth to names and returns next
+// with the structs e embeds appended.
+func (e embed) addFields(names map[string]reflect.Type, next []embed, visited map[reflect.Type]bool) []embed {
+	for sf := range e.t.Fields() {
 		tag := sf.Tag.Get("json")
-		if !sf.IsExported() || tag == "-" {
+		if tag == "-" {
 			continue
 		}
 		name, _, _ := strings.Cut(tag, ",")
-		if name == "" {
-			name = sf.Name
-		} else if !plainTagName(name) {
-			return &plan{canon: foldKey, fields: true}
+		ft := sf.Type
+		if ft.Kind() == reflect.Pointer {
+			ft = ft.Elem()
 		}
-		addName(p.exact, name, sf.Type)
-		if p.folded != nil {
-			addName(p.folded, foldKey(name), sf.Type)
+		// json.Unmarshal fills an embedded struct of an unexported type,
+		// under its tag name or through its promoted fields.
+		embedsStruct := sf.Anonymous && ft.Kind() == reflect.Struct
+		if embedsStruct && name == "" {
+			// json.Unmarshal cannot fill an unexported embedded pointer.
+			unfillable := !sf.IsExported() && sf.Type.Kind() == reflect.Pointer
+			next = e.descend(ft, unfillable, next, visited)
+			continue
+		}
+		if sf.IsExported() || embedsStruct {
+			e.addField(names, name, sf.Name, sf.Type)
 		}
 	}
-	return p
+	return next
+}
+
+// addField adds one field's name to names: its tag name, else its Go name.
+func (e embed) addField(names map[string]reflect.Type, tagName, goName string, ft reflect.Type) {
+	if e.opaque {
+		ft = nil
+	}
+	switch {
+	case tagName == "":
+		addName(names, goName, ft)
+	case plainTagName(tagName):
+		addName(names, tagName, ft)
+	default:
+		// Which name an encoding/json version gives this field is its own,
+		// so neither resolves.
+		addName(names, tagName, nil)
+		addName(names, goName, nil)
+	}
+}
+
+// descend appends the struct ft that a field of e embeds, untagged, to next.
+func (e embed) descend(ft reflect.Type, unfillable bool, next []embed, visited map[reflect.Type]bool) []embed {
+	switch {
+	case e.repeat:
+		return next
+	case visited[ft]:
+		return append(next, embed{t: ft, opaque: true, repeat: true})
+	}
+	visited[ft] = true
+	opaque := e.opaque || unfillable || decodesItself(ft)
+	return append(next, embed{t: ft, opaque: opaque})
 }
 
 func addName(m map[string]reflect.Type, name string, t reflect.Type) {
@@ -182,7 +261,7 @@ func plainTagName(name string) bool {
 // key as this plan compares it. json.Unmarshal tries a struct field's exact
 // name before a case-insensitive one.
 func (p *plan) member(key, seen string) reflect.Type {
-	if !p.fields {
+	if p.exact == nil {
 		return p.elem
 	}
 	if t, ok := p.exact[key]; ok {

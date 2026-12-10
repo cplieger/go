@@ -15,8 +15,9 @@ import (
 // value. v must be a non-nil pointer ([ErrNoDestination]); nothing is built into it
 // unless the whole document passes, and on success *v is REPLACED by a copy, so a
 // type whose UnmarshalJSON keeps its own address decodes through a pointer. A key
-// repeated case-insensitively into a struct, or exactly into a map, is
-// [ErrDuplicateKey]; invalid UTF-8 or a lone surrogate, and a noncharacter under
+// repeated case-insensitively into a struct, exactly into a string map, or by
+// numeric value into an integer or floating-point map, is [ErrDuplicateKey];
+// invalid UTF-8 or a lone surrogate, and a noncharacter under
 // lim.RefuseNoncharacters, is [ErrInvalidUTF8]. docs/capped-decoding.md has all.
 func Unmarshal(data []byte, v any, lim Limits) error {
 	dst := reflect.ValueOf(v)
@@ -60,7 +61,7 @@ func newBounder(data []byte, lim Limits, dst reflect.Type) *bounder {
 }
 
 // newTokenizer allows duplicate names because the bounder's own key rule
-// refuses more than RFC uniqueness does.
+// refuses at least what RFC uniqueness does.
 func newTokenizer(data []byte, allowInvalidUTF8 bool) *jsontext.Decoder {
 	return jsontext.NewDecoder(bytes.NewReader(data),
 		jsontext.AllowDuplicateNames(true), jsontext.AllowInvalidUTF8(allowInvalidUTF8))
