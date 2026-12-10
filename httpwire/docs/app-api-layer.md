@@ -296,6 +296,15 @@ A `Public` row cannot check the session that started the flow, so the step that 
 
 - API: [`httpwire.Access`][Access] with `Class: httpwire.Public` on the `GET` row and `Class: httpwire.Session` on the `POST` row.
 
+### 5.4 Give `WithOrigins` the origins access admits
+
+A table with a `SchemeAPIKeyCookie` scheme MUST be built with `WithOrigins`, and its function MUST return what access's `Service.Origins` answers at that call, each origin in its `String` form. Before the guard runs, httpwire checks every write that carries one of those schemes' cookies under [security standard rule 11.3][std]: it passes with `Sec-Fetch-Site: same-origin`, or with no `Sec-Fetch-Site` and an `Origin` equal by scheme, host and port to an entry of that list. A table with no cookie scheme mounts no check and takes no option.
+
+A browser that predates Fetch Metadata sends no `Sec-Fetch-Site`, and no browser sends it to a URL that is not potentially trustworthy, so such a write is judged by `Origin` alone. Without the option httpwire refuses it with `cross_origin_refused` while access's gate, which reads the same list through `gate.Config.Origins`, would admit it. One list gives both checks one answer, and calling `Service.Origins` on each request makes a saved change to the app's addresses apply to the next one.
+
+- Rests on: [Fetch Metadata Request Headers section 3][fetch-metadata], which appends `Sec-Fetch-Site` only to a request for a potentially trustworthy URL, and the [OWASP CSRF prevention cheat sheet][owasp-csrf], which makes a fallback to `Origin` verification mandatory for a check built on Fetch Metadata, because legacy browsers send no `Sec-Fetch-*` header.
+- API: [`httpwire.WithOrigins`][WithOrigins] from `httpwire/v1.0.0-dev.34`, the first tag whose httpserver requirement builds it, which hands the function to go/httpserver's [`CrossOrigin`][CrossOrigin] with the table's cookie names; the function runs from concurrent requests. The refusal is `cross_origin_refused` (403). The list is access's [`account.Service.Origins`][ServiceOrigins], its `HTTPSOrigin` followed by its `Origins`.
+
 ## 6. Host-only acts
 
 ### 6.1 Serve host-only acts as a second table on the admin socket
@@ -513,6 +522,7 @@ An unkeyed write whose store commit is unknown answers `outcome_unknown` through
 - Each row declares its route kind; a whole-row person action sets `PersonOnly` and `RecentAuth`, a mixed row lists `PersonActions` and calls `RequirePerson`, and a person-only row says why (5.1).
 - The app serves the HTTPS port and the HTTP port. Each trusted-proxy entry is one address only the proxy sends from, never a range or a gateway, and never loopback in an app that runs jobs or commands for a person; an entry equal to the app's default gateway, compared unmapped, is refused at each save, and at start or after an interface change makes the whole setting broken, so no proxy is trusted. On the HTTP port a credential counts only from a trusted peer with one `X-Forwarded-Proto: https` field, save a protocol surface's own credential from a direct private or loopback peer (8.2), any other credential is refused, a `GET` or `HEAD` from a direct peer with no body, no `Authorization`, none of the app's cookies and no credential query parameter is redirected with 308 to the matched authority-list entry at the HTTPS port, a request from a trusted peer that counts as plain gets 400 naming the `X-Forwarded-Proto` fix, no answer to a plain request carries HSTS, a plain write gets 403 `auth_https_required`, every other request is refused, and the app's documentation describes both proxy setups and the break-glass fingerprint check (5.2).
 - A third party's return, other than access's sign-on callback, is a `Public` `GET` landing plus a same-origin `POST` (5.3).
+- A table with a cookie scheme is built with `WithOrigins`, whose function returns access's `Service.Origins` on each call (5.4).
 - Host-only acts are rows of a socket table, account verbs run as `account.OutOfBand`, the socket API is built before `Listen`, served through `httpserver.Run` with `ownersock.ConnContext` and finite timeouts, kept private, and refuses a request with no verified peer (6.1, 6.2).
 - No row writes a reconciler's object, and secret responses follow the standard (7).
 - Everything the UI does is a row with its real principal, the only surfaces outside the tables are those 8.1 lists, and each offline command says why it is offline (8.1).
@@ -625,6 +635,11 @@ An unkeyed write whose store commit is unknown answers `outcome_unknown` through
 [httpserverNew]: https://pkg.go.dev/github.com/cplieger/go/httpserver/v3#New
 [ResolveClient]: https://pkg.go.dev/github.com/cplieger/go/httpserver/v3#ResolveClient
 [ClientResolution]: https://pkg.go.dev/github.com/cplieger/go/httpserver/v3#ClientResolution
+[CrossOrigin]: https://pkg.go.dev/github.com/cplieger/go/httpserver/v3#CrossOrigin
+[WithOrigins]: https://pkg.go.dev/github.com/cplieger/go/httpwire#WithOrigins
+[ServiceOrigins]: https://pkg.go.dev/github.com/cplieger/access/account#Service.Origins
+[fetch-metadata]: https://www.w3.org/TR/fetch-metadata/#fetch-integration
+[owasp-csrf]: https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html
 [SecurityHeaders]: https://pkg.go.dev/github.com/cplieger/go/httpserver/v3#SecurityHeaders
 [WithHSTS]: https://pkg.go.dev/github.com/cplieger/go/httpserver/v3#WithHSTS
 [httpserverRun]: https://pkg.go.dev/github.com/cplieger/go/httpserver/v3#Run
