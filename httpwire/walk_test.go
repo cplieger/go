@@ -28,6 +28,13 @@ type (
 		Type    string          `json:"type"`
 		Payload json.RawMessage `json:"payload"`
 	}
+	ptrRawUnion struct {
+		Type    string           `json:"type"`
+		Payload *json.RawMessage `json:"payload,omitempty"`
+	}
+	ptrRawCase struct {
+		Payload *rawPayload `json:"payload,omitempty"`
+	}
 	rawPayload struct {
 		Size itemNum `json:"size"`
 	}
@@ -48,6 +55,10 @@ type (
 
 func (rawUnion) Cases() (string, map[string]reflect.Type) {
 	return "type", map[string]reflect.Type{"sized": reflect.TypeFor[rawCase]()}
+}
+
+func (ptrRawUnion) Cases() (string, map[string]reflect.Type) {
+	return "type", map[string]reflect.Type{"sized": reflect.TypeFor[ptrRawCase]()}
 }
 
 func (o *ownJSONKind) UnmarshalJSON(b []byte) error { return json.Unmarshal(b, (*string)(o)) }
@@ -75,7 +86,10 @@ func TestTheWalkRefusesWhatTheDecoderLetsThrough(t *testing.T) {
 		"a union payload past its range": {
 			reflect.TypeFor[rawUnion](), `{"type":"sized","payload":{"size":101}}`, []string{"payload.size=range"},
 		},
-		"a union payload of its case":  {reflect.TypeFor[rawUnion](), `{"type":"sized","payload":{"size":7}}`, nil},
+		"a union payload of its case": {reflect.TypeFor[rawUnion](), `{"type":"sized","payload":{"size":7}}`, nil},
+		"a pointer union payload past its range": {
+			reflect.TypeFor[ptrRawUnion](), `{"type":"sized","payload":{"size":101}}`, []string{"payload.size=range"},
+		},
 		"a map key past its Range":     {reflect.TypeFor[rankedKeys](), `{"101":"x"}`, []string{"101=range"}},
 		"a map key in its Range":       {reflect.TypeFor[rankedKeys](), `{"100":"x"}`, nil},
 		"a map key off its Values":     {reflect.TypeFor[kindKeys](), `{"tape":1}`, []string{"tape=enum"}},
@@ -105,5 +119,13 @@ func TestCheckTypeRefusesARuleBesideOwnJSON(t *testing.T) {
 	problems := httpwire.RequestTypeProblems(reflect.TypeFor[map[string]ownJSONKind]())
 	if !slices.ContainsFunc(problems, func(p string) bool { return strings.Contains(p, "decodes its own JSON") }) {
 		t.Errorf("problems %v, want one naming its own JSON", problems)
+	}
+}
+
+// A union member held as a pointer to json.RawMessage takes its case's type,
+// as a json.RawMessage one does: the pointer only lets the member be left out.
+func TestAPointerRawMemberTakesItsCaseType(t *testing.T) {
+	if problems := httpwire.RequestTypeProblems(reflect.TypeFor[ptrRawUnion]()); len(problems) != 0 {
+		t.Errorf("problems %v, want none", problems)
 	}
 }
