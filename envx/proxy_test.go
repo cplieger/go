@@ -106,7 +106,10 @@ func TestProxyRefusal(t *testing.T) {
 	t.Run("the refused key among valid ones", func(t *testing.T) {
 		env := map[string]string{"HTTP_PROXY": "http://ok:1", "https_proxy": "bad:3128", "no_proxy": "internal"}
 		build := func(h, hs, _ string) (int, error) {
-			if hs == "bad:3128" {
+			switch {
+			case hs == "bad:3128" && h != "": // the joint call's reason differs from the alone call's
+				return 0, &reasoned{reason: "joint", text: hs}
+			case hs == "bad:3128":
 				return 0, &reasoned{reason: "no_scheme", text: hs}
 			}
 			return 1, nil

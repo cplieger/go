@@ -28,16 +28,14 @@ type proxyReasoner interface {
 // none, since its free text may hold a value.
 const noProxyReason = "not a valid proxy setting"
 
-// Proxy reads the outbound proxy settings, http_proxy, https_proxy and
-// no_proxy, each falling back to its uppercase form when the lowercase one
-// is empty or unset, and passes them to build, an unset one as "".
-// Pass httpclient.ProxyFunc as build, which must have no side effects: after
-// a refusal Proxy calls it again with one value at a time and names the first
-// key whose value alone is refused, or every key that supplied a value when
-// none is. The refusal carries the reason build's error declares through a
-// ProxyReason method copied unchanged, or "not a valid proxy setting" when it
-// declares none or an empty one. It never shows build's error text, wraps
-// nothing, and returns the zero T.
+// Proxy reads http_proxy, https_proxy and no_proxy, each falling back to its
+// uppercase form when empty or unset, and passes them to build, an unset one
+// as ""; pass httpclient.ProxyFunc. On a refusal Proxy calls build again with
+// one value at a time, so build must have no side effects, and names the first
+// key refused alone, or every set key when none is, with the reason build's
+// error declares through a ProxyReason method, copied unchanged, else "not a
+// valid proxy setting". It never shows build's error text, wraps nothing, and
+// returns the zero T.
 func Proxy[T any](build func(httpProxy, httpsProxy, noProxy string) (T, error)) (T, error) {
 	return Source{}.Proxy(build)
 }
