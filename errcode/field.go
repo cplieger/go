@@ -73,8 +73,8 @@ type Field struct {
 	Code  Code
 }
 
-// Valid reports whether f's code is a Code, its path is in Path's grammar, and
-// its Range is valid and set only on a FieldRange code.
+// Valid reports whether f's code is in Code's grammar, its path is in Path's
+// grammar, and its Range is valid and set only on a FieldRange code.
 func (f Field) Valid() bool {
 	if !f.Code.Valid() || !validPath(f.Path) {
 		return false
@@ -139,9 +139,10 @@ func element(p string, i *int) bool {
 	return false
 }
 
-// FieldErrors is a refusal of one or more fields, for a domain to return
-// without naming any wire type. Its text is a count: a path can hold a map key
-// the client chose, and the text reaches logs.
+// FieldErrors is a refusal of fields, for a domain to return without naming
+// any wire type. Return it only when it holds a field: an empty FieldErrors is
+// still a non-nil error. Its text is a count, since a path can hold a map key
+// the client chose and the text reaches logs.
 type FieldErrors []Field
 
 func (fs FieldErrors) Error() string {

@@ -52,6 +52,15 @@ func TestFieldValid(t *testing.T) {
 		{name: "a row's own code", in: errcode.Field{Path: "username", Code: "auth_username_taken"}, want: true},
 		{name: "range with bounds", in: errcode.Field{Path: "port", Code: errcode.FieldRange, Range: good}, want: true},
 		{name: "range without bounds", in: errcode.Field{Path: "port", Code: errcode.FieldRange}, want: true},
+		{name: "digits inside members", in: errcode.Field{Path: "item2.a1_b2", Code: errcode.FieldRequired}, want: true},
+		{name: "128 bytes of two-byte runes", in: errcode.Field{Path: "m[" + strings.Repeat("\u00e9", 64) + "]", Code: errcode.FieldUnknown}, want: true},
+		{name: "130 bytes of two-byte runes", in: errcode.Field{Path: "m[" + strings.Repeat("\u00e9", 65) + "]", Code: errcode.FieldUnknown}, want: false},
+		{name: "space in element", in: errcode.Field{Path: "m[a b]", Code: errcode.FieldUnknown}, want: true},
+		{name: "last C0 control in element", in: errcode.Field{Path: "m[a\x1fb]", Code: errcode.FieldUnknown}, want: false},
+		{name: "DEL in element", in: errcode.Field{Path: "m[a\x7fb]", Code: errcode.FieldUnknown}, want: false},
+		{name: "last C1 control in element", in: errcode.Field{Path: "m[a\u009fb]", Code: errcode.FieldUnknown}, want: false},
+		{name: "first rune past C1 in element", in: errcode.Field{Path: "m[a\u00a0b]", Code: errcode.FieldUnknown}, want: true},
+		{name: "open bracket inside element", in: errcode.Field{Path: "m[a[b]", Code: errcode.FieldUnknown}, want: false},
 		{name: "128-byte element", in: errcode.Field{Path: "m[" + strings.Repeat("k", 128) + "]", Code: errcode.FieldUnknown}, want: true},
 		{name: "129-byte element", in: errcode.Field{Path: "m[" + strings.Repeat("k", 129) + "]", Code: errcode.FieldUnknown}, want: false},
 		{name: "empty element", in: errcode.Field{Path: "m[]", Code: errcode.FieldUnknown}, want: false},
@@ -105,7 +114,6 @@ func TestFieldErrorsTextIsACount(t *testing.T) {
 	}{
 		{name: "one", in: errcode.FieldErrors{{Path: "m[" + key + "]", Code: errcode.FieldUnknown}}, want: "errcode: 1 field refused"},
 		{name: "two", in: errcode.FieldErrors{{Path: "a", Code: errcode.FieldRequired}, {Path: "m[" + key + "]", Code: errcode.FieldUnknown}}, want: "errcode: 2 fields refused"},
-		{name: "none", in: errcode.FieldErrors{}, want: "errcode: 0 fields refused"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
