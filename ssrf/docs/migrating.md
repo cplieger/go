@@ -2,6 +2,16 @@
 
 This page lists, newest first, what each release of ssrf asks you to change. A release not listed here needs no change on your side.
 
+## Upgrading to `v2.0.0-dev.8`
+
+A proxy that cannot reach the destination now fails with the new reason `ProxyUnavailable` in place of `ProxyRefused`. Add a `ProxyUnavailable` case wherever you switch on a `ProxyError`'s `Reason`.
+
+1. A `CONNECT` answer with any 5xx status, such as 502 or 503, is `ProxyUnavailable`.
+2. A SOCKS5 reply of general failure (1), network unreachable (3), host unreachable (4), connection refused (5) or TTL expired (6) is `ProxyUnavailable`.
+3. These failures log `ssrf proxy failed` with the `reason` label `unavailable` at `Debug`, where they logged `refused` at `Warn`. Update any alert or dashboard that counts `refused` lines to catch an unreachable destination.
+
+Every other answer outside 2xx, such as 403 or 404, and every other SOCKS5 failure reply stay `ProxyRefused`. A 407 stays `ProxyAuthRequired`.
+
 ## Upgrading to `ssrf/v2`
 
 These changes remove the exported fields `Error.Host` and `Error.Err`, so Go's import-compatibility rule puts them on a new module path. Change every import of `github.com/cplieger/go/ssrf` to `github.com/cplieger/go/ssrf/v2`. The previous line stays available at `ssrf/v1.1.0` and receives no further releases.
