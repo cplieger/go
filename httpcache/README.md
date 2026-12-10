@@ -30,7 +30,7 @@ cache := httpcache.NewRoundTripper(nil, httpcache.Config{})
 client := &http.Client{Transport: cache, Timeout: 30 * time.Second}
 ```
 
-A `nil` next sends through one shared transport that dials every host direct: it never reads `HTTP_PROXY` or `HTTPS_PROXY`. To use a proxy, pass a transport built with httpclient's `WithProxy`, such as `httpclient.CloneDefaultTransport(httpclient.WithProxy(proxy))`.
+A `nil` next sends through one shared transport that dials every host direct: it never reads `HTTP_PROXY` or `HTTPS_PROXY`. To use a proxy, pass a transport built with httpclient's `WithProxy`, such as the transport `httpclient.CloneDefaultTransport(httpclient.WithProxy(proxy))` returns.
 
 To retry as well, put httpclient's `RetryRoundTripper` beneath the cache, as its `next`. `ExampleNewRoundTripper` on pkg.go.dev is runnable, and `go test` keeps it true.
 
