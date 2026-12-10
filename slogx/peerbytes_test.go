@@ -122,9 +122,9 @@ func TestWithholdPeerBytes(t *testing.T) {
 			ok:   true,
 		},
 		{
-			name: "an unparsable quote keeps only the prefix",
-			msg:  unsolicitedPrefix + `"open-ended secret`,
-			want: unsolicitedPrefix + "[bytes withheld]",
+			name: "an unparsable quote keeps only what precedes it",
+			msg:  "app: " + unsolicitedPrefix + `"open-ended secret`,
+			want: "app: " + unsolicitedPrefix + "[bytes withheld]",
 			ok:   true,
 		},
 		{

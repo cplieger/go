@@ -14,8 +14,8 @@ import (
 // makes net/http write the line, so a reworded one fails there.
 const unsolicitedPrefix = "Unsolicited response received on idle HTTP channel starting with "
 
-// replaceAttr is the ReplaceAttr NewHandler installs: UTCTime, then
-// withholdPeerBytes on the record's message.
+// replaceAttr checks len(groups) because slog passes the built-in message with
+// nil groups, and an app's own "msg" attribute inside a group is not a log line.
 func replaceAttr(groups []string, a slog.Attr) slog.Attr {
 	a = UTCTime(groups, a)
 	if len(groups) == 0 && a.Key == slog.MessageKey && a.Value.Kind() == slog.KindString {

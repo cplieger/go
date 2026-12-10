@@ -71,7 +71,7 @@ The examples for `ParseLevel`, `ParseFormat` and `capture.New` on pkg.go.dev run
 
 ## API
 
-- `Setup(Options) *slog.LevelVar` builds a handler, installs it as slog's default and returns its `LevelVar`. Each call replaces the default logger. It also routes the `log` package's output through the new handler. The handler replaces the bytes a server sent in net/http's `Unsolicited response received on idle HTTP channel` line with their count, because net/http writes that line on the `log` package and no option of net/http reaches it. `NewHandler(Options) (slog.Handler, *slog.LevelVar)` does the same without installing it.
+- `Setup(Options) *slog.LevelVar` builds a handler, installs it as slog's default and returns its `LevelVar`. Each call replaces the default logger. It also routes the `log` package's output through the new handler. The handler replaces the bytes a server sent in net/http's `Unsolicited response received on idle HTTP channel` line with their count, because net/http writes that line on the `log` package and no option of net/http reaches it. A handler you build with only `UTCTime` does not. `NewHandler(Options) (slog.Handler, *slog.LevelVar)` does the same without installing it.
 - `Options{Output, Format, Level, AddSource}` has a usable zero value, text at Info. One `Output` takes every level, and a nil `Output` means stderr for both formats.
 - `Format` is `Text`, the logfmt default, or `JSON`. Any other value makes `NewHandler` and `Setup` panic, and `ParseFormat` returns only those two.
 - `ParseLevel(raw, def)` and `ParseFormat(raw, def)` trim the input and ignore case. An empty string returns `(def, true)` and an unrecognized value `(def, false)`. `ParseLevel` maps `warning` to `warn`, so `warning+1` parses like `warn+1`.
