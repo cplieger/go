@@ -469,8 +469,9 @@ func routeRequest(ctx context.Context, scheme, authority string) *http.Request {
 }
 
 // tunnel resolves the proxy once and opens a tunnel to each target in turn.
-// Only a refusal, close or timeout after the tunnel request was sent moves on
-// to the next target; any other failure is the proxy's own and would repeat.
+// Only a refusal, close or timeout after the proxy has the whole tunnel
+// request moves on to the next target; any other failure is the proxy's own
+// and would repeat.
 func (p *proxyDialer) tunnel(ctx context.Context, pt *proxyTarget, targets []tunnelTarget, port uint16) (net.Conn, error) {
 	proxyIPs, err := p.proxyIPs(ctx, pt.host)
 	if err != nil {
@@ -500,7 +501,8 @@ func (p *proxyDialer) tunnel(ctx context.Context, pt *proxyTarget, targets []tun
 }
 
 // open dials the proxy and opens a tunnel to target and port, closing the
-// connection on failure and reporting whether the tunnel request was sent.
+// connection on failure and reporting whether the tunnel request was written
+// in full.
 // The dial is bounded by the dialer's timeout and ctx, the handshake by ctx's
 // deadline or proxyHandshakeTimeout, if earlier.
 func (p *proxyDialer) open(ctx context.Context, pt *proxyTarget, proxyIPs []netip.Addr, target tunnelTarget, port uint16) (net.Conn, ProxyReason, bool, error) {
@@ -567,17 +569,19 @@ func (p *proxyDialer) proxyIPs(ctx context.Context, host string) ([]netip.Addr, 
 
 // handshake opens the tunnel to target and port on conn, returning the
 // connection the transport speaks to the origin over and whether the tunnel
-// request was sent: a failure in the https proxy's TLS or the SOCKS5 login is
-// false.
+// request was written in full. A failed write, empty or partial, is the proxy
+// connection's fault, so it reports false like a failure in the https proxy's
+// TLS or the SOCKS5 login.
 func (p *proxyDialer) handshake(ctx context.Context, conn net.Conn, pt *proxyTarget, target tunnelTarget, port uint16) (net.Conn, ProxyReason, bool, error) {
-	if pt.scheme == schemeSOCKS5 {
+	var req []byte
+	reply := httpConnectReply
+	switch pt.scheme {
+	case schemeSOCKS5:
 		if reason, cause := socks5Auth(conn, pt); reason != 0 {
 			return nil, reason, false, cause
 		}
-		reason, cause := socks5Connect(conn, target, port)
-		return conn, reason, true, cause
-	}
-	if pt.scheme == "https" {
+		req, reply = socks5Request(target, port), socks5Reply
+	case "https":
 		tc := tls.Client(conn, p.proxyTLSConfig(pt.host))
 		if err := tc.HandshakeContext(ctx); err != nil {
 			if ioReason(err) == ProxyTimeout {
@@ -586,8 +590,14 @@ func (p *proxyDialer) handshake(ctx context.Context, conn net.Conn, pt *proxyTar
 			return nil, ProxyTLSFailed, false, err
 		}
 		conn = tc
+		fallthrough
+	default:
+		req = httpConnectRequest(pt, target, port)
 	}
-	reason, cause := httpConnect(conn, pt, net.JoinHostPort(target.String(), strconv.Itoa(int(port))))
+	if _, err := conn.Write(req); err != nil {
+		return nil, ioReason(err), false, err
+	}
+	reason, cause := reply(conn)
 	return conn, reason, true, cause
 }
 
@@ -605,16 +615,20 @@ func (p *proxyDialer) proxyTLSConfig(host string) *tls.Config {
 	return cfg
 }
 
-// httpConnect sends CONNECT target and reads the answer through a bounded
-// reader. Any status but 2xx is a refusal (RFC 9110 section 9.3.6).
-func httpConnect(conn net.Conn, pt *proxyTarget, target string) (ProxyReason, error) {
-	req := "CONNECT " + target + " HTTP/1.1\r\nHost: " + target + "\r\n"
+// httpConnectRequest is the CONNECT request for target and port, with the
+// proxy's Basic credentials when it has them.
+func httpConnectRequest(pt *proxyTarget, target tunnelTarget, port uint16) []byte {
+	authority := net.JoinHostPort(target.String(), strconv.Itoa(int(port)))
+	req := "CONNECT " + authority + " HTTP/1.1\r\nHost: " + authority + "\r\n"
 	if pt.auth {
 		req += "Proxy-Authorization: Basic " + base64.StdEncoding.EncodeToString([]byte(pt.user+":"+pt.pass)) + "\r\n"
 	}
-	if _, err := io.WriteString(conn, req+"\r\n"); err != nil {
-		return ioReason(err), err
-	}
+	return []byte(req + "\r\n")
+}
+
+// httpConnectReply reads the proxy's answer to a CONNECT through a bounded
+// reader. Any status but 2xx is a refusal (RFC 9110 section 9.3.6).
+func httpConnectReply(conn net.Conn) (ProxyReason, error) {
 	lr := &io.LimitedReader{R: conn, N: maxConnectResponse}
 	br := bufio.NewReader(lr)
 	tp := textproto.NewReader(br)

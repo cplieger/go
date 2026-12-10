@@ -19,13 +19,9 @@ const (
 	socksATypIPv6    = 0x04
 )
 
-// socks5Connect asks conn, past socks5Auth, for a tunnel to target and port.
-// It reads exactly the reply's bytes, so the connection holds nothing of the
-// proxy's after it.
-func socks5Connect(conn net.Conn, target tunnelTarget, port uint16) (ProxyReason, error) {
-	if _, err := conn.Write(socks5Request(target, port)); err != nil {
-		return ioReason(err), err
-	}
+// socks5Reply reads the proxy's answer to a socks5Request. It reads exactly
+// the reply's bytes, so the connection holds nothing of the proxy's after it.
+func socks5Reply(conn net.Conn) (ProxyReason, error) {
 	var head [5]byte
 	if _, err := io.ReadFull(conn, head[:]); err != nil {
 		return ioReason(err), err

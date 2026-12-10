@@ -1,6 +1,7 @@
 package ssrf
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/tls"
@@ -723,6 +724,98 @@ func TestWithProxy_triesEachCheckedAddress(t *testing.T) {
 			t.Errorf("resolver asked %d times, want 2: the target and the proxy once", n)
 		}
 	})
+}
+
+// failingWriteConn fails its write number failOn after passing the first n
+// bytes of it through.
+type failingWriteConn struct {
+	net.Conn
+	writes, failOn, n int
+}
+
+var errWriteFailed = errors.New("write failed")
+
+func (c *failingWriteConn) Write(b []byte) (int, error) {
+	c.writes++
+	if c.writes != c.failOn {
+		return c.Conn.Write(b)
+	}
+	if c.n == 0 {
+		return 0, errWriteFailed
+	}
+	n, _ := c.Conn.Write(b[:c.n])
+	return n, errWriteFailed
+}
+
+// The tunnel request counts as sent only once the proxy has all of it, so
+// tunnel stops after a failed write, empty or partial, and moves on after the
+// proxy refuses a request it received whole.
+func TestProxyDialer_handshakeSentOnlyAfterTheWholeRequest(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name       string
+		scheme     string
+		failOn, n  int
+		refuse     bool
+		wantReason ProxyReason
+		wantSent   bool
+	}{
+		{name: "connect write fails empty", scheme: "http", failOn: 1, wantReason: ProxyClosed},
+		{name: "connect write fails part way", scheme: "http", failOn: 1, n: 8, wantReason: ProxyClosed},
+		{name: "connect refused after a whole write", scheme: "http", refuse: true, wantReason: ProxyRefused, wantSent: true},
+		{name: "socks5 request write fails empty", scheme: schemeSOCKS5, failOn: 2, wantReason: ProxyClosed},
+		{name: "socks5 request write fails part way", scheme: schemeSOCKS5, failOn: 2, n: 4, wantReason: ProxyClosed},
+		{name: "socks5 refused after a whole write", scheme: schemeSOCKS5, refuse: true, wantReason: ProxyRefused, wantSent: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			client, server := net.Pipe()
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				answerOnce(server, tc.scheme, tc.refuse)
+				_, _ = io.Copy(io.Discard, server)
+			}()
+			t.Cleanup(func() {
+				_ = client.Close()
+				_ = server.Close()
+				<-done
+			})
+			pt := &proxyTarget{scheme: tc.scheme, host: "127.0.0.1", addr: "127.0.0.1:3128", port: 3128}
+			conn := &failingWriteConn{Conn: client, failOn: tc.failOn, n: tc.n}
+			_, reason, sent, _ := (&proxyDialer{}).handshake(t.Context(), conn, pt, tunnelTarget{ip: publicV4}, 443)
+			if reason != tc.wantReason || sent != tc.wantSent {
+				t.Errorf("handshake = %v, sent %t; want %v, sent %t", reason, sent, tc.wantReason, tc.wantSent)
+			}
+		})
+	}
+}
+
+// answerOnce plays a proxy on conn: a SOCKS5 proxy takes the greeting with no
+// authentication, and when refuse is set either proxy reads the whole tunnel
+// request and refuses it.
+func answerOnce(conn net.Conn, scheme string, refuse bool) {
+	if scheme == schemeSOCKS5 {
+		if _, err := io.ReadFull(conn, make([]byte, 3)); err != nil {
+			return
+		}
+		if _, err := conn.Write([]byte{socksVersion, socksNoAuth}); err != nil || !refuse {
+			return
+		}
+		if _, err := io.ReadFull(conn, make([]byte, 10)); err != nil {
+			return
+		}
+		_, _ = conn.Write([]byte{socksVersion, 5, 0, socksATypIPv4, 0, 0, 0, 0, 0, 0})
+		return
+	}
+	if !refuse {
+		return
+	}
+	if _, err := http.ReadRequest(bufio.NewReader(conn)); err != nil {
+		return
+	}
+	_, _ = io.WriteString(conn, "HTTP/1.1 403 Forbidden\r\n\r\n")
 }
 
 // A proxy error names the proxy's address and its reason only.
