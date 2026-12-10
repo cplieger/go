@@ -20,13 +20,10 @@ const (
 	socksATypIPv6    = 0x04
 )
 
-// socks5Connect runs the SOCKS5 handshake on conn and asks for a tunnel to
-// host, an IP literal or a fixed host name, and port. It reads exactly the
-// reply's bytes, so the connection holds nothing of the proxy's after it.
-func socks5Connect(conn net.Conn, pt *proxyTarget, host string, port uint16) (ProxyReason, error) {
-	if reason, err := socks5Auth(conn, pt); reason != 0 {
-		return reason, err
-	}
+// socks5Connect asks conn, past socks5Auth, for a tunnel to host, an IP
+// literal or a fixed host name, and port. It reads exactly the reply's bytes,
+// so the connection holds nothing of the proxy's after it.
+func socks5Connect(conn net.Conn, host string, port uint16) (ProxyReason, error) {
 	if _, err := conn.Write(socks5Request(host, port)); err != nil {
 		return ioReason(err), err
 	}
@@ -99,8 +96,7 @@ func socks5Auth(conn net.Conn, pt *proxyTarget) (ProxyReason, error) {
 }
 
 // socks5Request is the CONNECT request for host and port, with ATYP IPv4 or
-// IPv6 for an IP literal and ATYP domain for a name, which WithFixedHosts
-// holds to 253 bytes.
+// IPv6 for an IP literal and ATYP domain for a name.
 func socks5Request(host string, port uint16) []byte {
 	req := []byte{socksVersion, socksConnect, 0}
 	if ip, err := netip.ParseAddr(host); err == nil {
@@ -111,10 +107,7 @@ func socks5Request(host string, port uint16) []byte {
 		}
 		req = append(req, ip.AsSlice()...)
 	} else {
-		// A name is a WithFixedHosts entry, held to maxDNSName bytes by
-		// canonicalFixedHosts (TestWithFixedHosts_refusesAnInvalidEntry).
-		req = append(req, socksATypDomain, byte(len(host))) //nolint:gosec // bounded above
-
+		req = append(req, socksATypDomain, byte(len(host))) //nolint:gosec // canonicalFixedHosts holds names to maxDNSName bytes
 		req = append(req, host...)
 	}
 	return binary.BigEndian.AppendUint16(req, port)

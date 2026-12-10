@@ -314,17 +314,17 @@ func (p *proxyDialer) dialTLS(ctx context.Context, network, addr string) (net.Co
 	if err != nil {
 		return nil, err
 	}
-	hsCtx := ctx
+	// A conn deadline, not a derived ctx: its expiry is an i/o timeout, while
+	// context.DeadlineExceeded reads as the caller's own deadline.
 	if d := p.tr.TLSHandshakeTimeout; d > 0 {
-		var cancel context.CancelFunc
-		hsCtx, cancel = context.WithTimeout(ctx, d)
-		defer cancel()
+		_ = conn.SetDeadline(time.Now().Add(d))
 	}
 	tc := tls.Client(conn, p.originTLSConfig(addr))
-	if err := tc.HandshakeContext(hsCtx); err != nil {
+	if err := tc.HandshakeContext(ctx); err != nil {
 		_ = conn.Close()
 		return nil, err
 	}
+	_ = conn.SetDeadline(time.Time{})
 	return tc, nil
 }
 
@@ -440,8 +440,8 @@ func routeRequest(ctx context.Context, scheme, authority string) *http.Request {
 }
 
 // tunnel resolves the proxy once and opens a tunnel to each target in turn.
-// Only a failure the target can cause (refused, closed, timeout) moves on to
-// the next one; any other is the proxy's own and would repeat.
+// Only a refusal, close or timeout after the tunnel request was sent moves on
+// to the next target; any other failure is the proxy's own and would repeat.
 func (p *proxyDialer) tunnel(ctx context.Context, pt *proxyTarget, targets []string, port uint16) (net.Conn, error) {
 	proxyIPs, err := p.proxyIPs(ctx, pt.host)
 	if err != nil {
@@ -455,7 +455,7 @@ func (p *proxyDialer) tunnel(ctx context.Context, pt *proxyTarget, targets []str
 		if ctx.Err() != nil {
 			return nil, dialAborted(ctx, p.logger)
 		}
-		conn, reason, cause := p.open(ctx, pt, proxyIPs, target, port)
+		conn, reason, sent, cause := p.open(ctx, pt, proxyIPs, target, port)
 		if reason == 0 {
 			return conn, nil
 		}
@@ -463,7 +463,7 @@ func (p *proxyDialer) tunnel(ctx context.Context, pt *proxyTarget, targets []str
 			return nil, dialAborted(ctx, p.logger)
 		}
 		lastErr = p.fail(ctx, reason, pt.addr, cause)
-		if reason != ProxyRefused && reason != ProxyClosed && reason != ProxyTimeout {
+		if !sent || (reason != ProxyRefused && reason != ProxyClosed && reason != ProxyTimeout) {
 			break
 		}
 	}
@@ -471,12 +471,13 @@ func (p *proxyDialer) tunnel(ctx context.Context, pt *proxyTarget, targets []str
 }
 
 // open dials the proxy and opens a tunnel to host and port, closing the
-// connection on failure. The dial is bounded by the dialer's timeout and ctx,
-// the handshake by ctx's deadline or proxyHandshakeTimeout, if earlier.
-func (p *proxyDialer) open(ctx context.Context, pt *proxyTarget, proxyIPs []netip.Addr, host string, port uint16) (net.Conn, ProxyReason, error) {
+// connection on failure and reporting whether the tunnel request was sent.
+// The dial is bounded by the dialer's timeout and ctx, the handshake by ctx's
+// deadline or proxyHandshakeTimeout, if earlier.
+func (p *proxyDialer) open(ctx context.Context, pt *proxyTarget, proxyIPs []netip.Addr, host string, port uint16) (net.Conn, ProxyReason, bool, error) {
 	raw, reason, cause := p.dialProxy(ctx, pt, proxyIPs)
 	if reason != 0 {
-		return nil, reason, cause
+		return nil, reason, false, cause
 	}
 	deadline := time.Now().Add(proxyHandshakeTimeout)
 	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
@@ -484,16 +485,16 @@ func (p *proxyDialer) open(ctx context.Context, pt *proxyTarget, proxyIPs []neti
 	}
 	_ = raw.SetDeadline(deadline)
 	stop := context.AfterFunc(ctx, func() { _ = raw.SetDeadline(time.Unix(1, 0)) })
-	conn, reason, cause := p.handshake(ctx, raw, pt, host, port)
+	conn, reason, sent, cause := p.handshake(ctx, raw, pt, host, port)
 	if !stop() && reason == 0 {
 		reason = ProxyTimeout
 	}
 	if reason != 0 {
 		_ = raw.Close()
-		return nil, reason, cause
+		return nil, reason, sent, cause
 	}
 	_ = raw.SetDeadline(time.Time{})
-	return conn, 0, nil
+	return conn, 0, true, nil
 }
 
 // dialProxy connects to one of the proxy's addresses, each an IP literal. The
@@ -536,24 +537,29 @@ func (p *proxyDialer) proxyIPs(ctx context.Context, host string) ([]netip.Addr, 
 }
 
 // handshake opens the tunnel to host and port on conn, returning the
-// connection the transport speaks to the origin over.
-func (p *proxyDialer) handshake(ctx context.Context, conn net.Conn, pt *proxyTarget, host string, port uint16) (net.Conn, ProxyReason, error) {
+// connection the transport speaks to the origin over and whether the tunnel
+// request was sent: a failure in the https proxy's TLS or the SOCKS5 login is
+// false.
+func (p *proxyDialer) handshake(ctx context.Context, conn net.Conn, pt *proxyTarget, host string, port uint16) (net.Conn, ProxyReason, bool, error) {
 	if pt.scheme == schemeSOCKS5 {
-		reason, cause := socks5Connect(conn, pt, host, port)
-		return conn, reason, cause
+		if reason, cause := socks5Auth(conn, pt); reason != 0 {
+			return nil, reason, false, cause
+		}
+		reason, cause := socks5Connect(conn, host, port)
+		return conn, reason, true, cause
 	}
 	if pt.scheme == "https" {
 		tc := tls.Client(conn, p.proxyTLSConfig(pt.host))
 		if err := tc.HandshakeContext(ctx); err != nil {
 			if ioReason(err) == ProxyTimeout {
-				return nil, ProxyTimeout, err
+				return nil, ProxyTimeout, false, err
 			}
-			return nil, ProxyTLSFailed, err
+			return nil, ProxyTLSFailed, false, err
 		}
 		conn = tc
 	}
 	reason, cause := httpConnect(conn, pt, net.JoinHostPort(host, strconv.Itoa(int(port))))
-	return conn, reason, cause
+	return conn, reason, true, cause
 }
 
 // proxyTLSConfig is the https proxy's TLS configuration for host. NextProtos

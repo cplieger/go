@@ -654,6 +654,33 @@ func TestWithProxy_triesEachCheckedAddress(t *testing.T) {
 			t.Errorf("proxy saw %+v, want one CONNECT 8.8.8.8:443", got)
 		}
 	})
+	t.Run("a socks5 login closed unanswered is not resent", func(t *testing.T) {
+		t.Parallel()
+		var logins atomic.Int32
+		s := newSOCKSProxy(t, func(s *socksProxy) {
+			s.answer = func(c net.Conn) {
+				greeting := make([]byte, 4)
+				if _, err := io.ReadFull(c, greeting); err != nil {
+					return
+				}
+				if _, err := c.Write([]byte{socksVersion, socksUserPass}); err != nil {
+					return
+				}
+				if _, ok := s.authenticate(c, &socksRequest{}); ok {
+					logins.Add(1)
+				}
+			}
+		})
+		ips := []netip.Addr{publicV4, netip.MustParseAddr("8.8.4.4")}
+		tr := SafeTransport(WithResolver(&mockResolver{ips: ips}), WithProxy(proxyAt(s.url(true))))
+		_, err := tr.DialContext(t.Context(), "tcp", "example.com:443")
+		if pe, ok := errors.AsType[*ProxyError](err); !ok || pe.Reason != ProxyClosed {
+			t.Errorf("error = %v, want a *ProxyError with reason closed", err)
+		}
+		if n := logins.Load(); n != 1 {
+			t.Errorf("socks5 proxy received %d logins, want 1", n)
+		}
+	})
 	t.Run("the proxy is resolved once", func(t *testing.T) {
 		t.Parallel()
 		resolver := &tallyResolver{names: nameResolver{"example.com": {publicV4, netip.MustParseAddr("8.8.4.4")}}}

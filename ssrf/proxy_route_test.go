@@ -16,8 +16,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // perScheme is a WithProxy function answering a fresh copy of viaHTTP or
@@ -219,6 +219,72 @@ func TestWithProxy_originTLSIsVerified(t *testing.T) {
 	}
 }
 
+// silentOrigin is a TCP listener that accepts and never answers.
+func silentOrigin(t *testing.T) net.Listener {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("Setup: listen: %v", err)
+	}
+	var wg sync.WaitGroup
+	t.Cleanup(func() {
+		_ = ln.Close()
+		wg.Wait()
+	})
+	wg.Go(func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			wg.Go(func() {
+				defer c.Close()
+				_, _ = io.Copy(io.Discard, c)
+			})
+		}
+	})
+	return ln
+}
+
+// An origin TLS handshake over TLSHandshakeTimeout fails as an i/o timeout,
+// direct or tunnelled, never as the context.DeadlineExceeded sentinel a
+// caller reads as its own deadline.
+func TestWithProxy_originHandshakeTimeoutIsNotTheCallersDeadline(t *testing.T) {
+	t.Parallel()
+	silent := silentOrigin(t)
+	silentPort := silent.Addr().(*net.TCPAddr).AddrPort().Port()
+	cases := map[string]func(t *testing.T) []TransportOption{
+		"direct": func(*testing.T) []TransportOption {
+			return []TransportOption{
+				WithResolver(nameResolver{"example.com": {netip.MustParseAddr("127.0.0.1")}}),
+				WithAddressPolicy(func(netip.Addr) bool { return true }),
+				WithAllowedPorts(silentPort),
+				WithProxy(func(*http.Request) (*url.URL, error) { return nil, nil }),
+			}
+		},
+		"tunnelled": func(t *testing.T) []TransportOption {
+			p := newConnectProxy(t, false, func(p *connectProxy) { p.origin = silent.Addr().String() })
+			return []TransportOption{
+				WithResolver(nameResolver{"example.com": {publicV4}}),
+				WithAllowedPorts(silentPort),
+				WithProxy(proxyAt(p.url("http"))),
+			}
+		},
+	}
+	for name, opts := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			client := proxiedClient(t, nil, opts(t)...)
+			client.Transport.(*http.Transport).TLSHandshakeTimeout = 200 * time.Millisecond
+			body, err := getBody(t, client, "https://example.com:"+strconv.Itoa(int(silentPort))+"/")
+			ne, isNetErr := errors.AsType[net.Error](err)
+			if err == nil || errors.Is(err, context.DeadlineExceeded) || !isNetErr || !ne.Timeout() {
+				t.Errorf("GET = %q, %v; want an i/o timeout that is not context.DeadlineExceeded", body, err)
+			}
+		})
+	}
+}
+
 // A proxied dial takes the networks a direct dial takes: udp is refused with
 // the same kind, and tcp4 or tcp6 keep the checked addresses of that family.
 func TestWithProxy_networkMatchesTheDirectDial(t *testing.T) {
@@ -343,14 +409,6 @@ func TestWithProxy_nilDialsDirectWithTheGuard(t *testing.T) {
 	})
 }
 
-// countingResolver answers not-found and counts its lookups.
-type countingResolver struct{ calls atomic.Int32 }
-
-func (r *countingResolver) LookupNetIP(_ context.Context, _, host string) ([]netip.Addr, error) {
-	r.calls.Add(1)
-	return nil, &net.DNSError{Err: "no such host", Name: host, IsNotFound: true}
-}
-
 // A listed host is named in the tunnel and never resolved client-side, over
 // HTTP CONNECT and over SOCKS5 with ATYP domain; the entry matches ignoring
 // case and a trailing dot.
@@ -360,7 +418,7 @@ func TestWithFixedHosts_tunnelsByName(t *testing.T) {
 		t.Parallel()
 		origin, pool, _ := tlsOrigin(t)
 		p := newConnectProxy(t, false, func(p *connectProxy) { p.origin = origin.Listener.Addr().String() })
-		resolver := &countingResolver{}
+		resolver := &tallyResolver{}
 		client := proxiedClient(t, pool, WithResolver(resolver), WithProxy(proxyAt(p.url("http"))),
 			WithFixedHosts("api.example.org", "Example.COM."))
 		body, err := getBody(t, client, "https://example.com/")
@@ -378,7 +436,7 @@ func TestWithFixedHosts_tunnelsByName(t *testing.T) {
 		t.Parallel()
 		origin, pool, _ := tlsOrigin(t)
 		s := newSOCKSProxy(t, func(s *socksProxy) { s.origin = origin.Listener.Addr().String() })
-		resolver := &countingResolver{}
+		resolver := &tallyResolver{}
 		client := proxiedClient(t, pool, WithResolver(resolver), WithProxy(proxyAt(s.url(false))), WithFixedHosts("example.com"))
 		body, err := getBody(t, client, "https://example.com/")
 		if err != nil || body != "origin:example.com" {
