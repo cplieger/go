@@ -116,6 +116,12 @@ func TestWithholdPeerBytes(t *testing.T) {
 			ok:   true,
 		},
 		{
+			name: "a log prefix and flags before the line are kept",
+			msg:  "app: 2026/12/10 10:36:50 " + fmt.Sprintf(unsolicitedFormat, []byte("secret"), nil),
+			want: "app: 2026/12/10 10:36:50 " + unsolicitedPrefix + "[6 bytes]; err=<nil>",
+			ok:   true,
+		},
+		{
 			name: "an unparsable quote keeps only the prefix",
 			msg:  unsolicitedPrefix + `"open-ended secret`,
 			want: unsolicitedPrefix + "[bytes withheld]",

@@ -26,18 +26,21 @@ func replaceAttr(groups []string, a slog.Attr) slog.Attr {
 	return a
 }
 
-// withholdPeerBytes reports whether msg is net/http's unsolicited-response
+// withholdPeerBytes reports whether msg holds net/http's unsolicited-response
 // line and, if so, returns it with the quoted bytes replaced by their count and
-// the err text kept. A line whose quote does not parse keeps only the prefix.
+// the err text kept. The prefix is searched for, not anchored, because
+// log.SetPrefix and log flags put text before it. A line whose quote does not
+// parse keeps only what precedes the quote.
 func withholdPeerBytes(msg string) (string, bool) {
-	rest, ok := strings.CutPrefix(msg, unsolicitedPrefix)
-	if !ok {
+	i := strings.Index(msg, unsolicitedPrefix)
+	if i < 0 {
 		return "", false
 	}
+	head, rest := msg[:i+len(unsolicitedPrefix)], msg[i+len(unsolicitedPrefix):]
 	quoted, err := strconv.QuotedPrefix(rest)
 	if err != nil {
-		return unsolicitedPrefix + "[bytes withheld]", true
+		return head + "[bytes withheld]", true
 	}
 	raw, _ := strconv.Unquote(quoted) // QuotedPrefix returned a valid literal.
-	return unsolicitedPrefix + "[" + strconv.Itoa(len(raw)) + " bytes]" + rest[len(quoted):], true
+	return head + "[" + strconv.Itoa(len(raw)) + " bytes]" + rest[len(quoted):], true
 }
