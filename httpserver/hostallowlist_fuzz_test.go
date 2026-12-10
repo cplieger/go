@@ -115,6 +115,7 @@ func FuzzHostPolicyAllows(f *testing.F) {
 	f.Add("[192.0.2.7]", "203.0.113.9:5000", false, true)
 	f.Add("192.0.2.7.attacker.evil", "203.0.113.9:5000", false, true)
 	f.Add("[fe80::1%eth0]x", "203.0.113.9:5000", false, true)
+	f.Add("[::%.]", "0", true, true)
 
 	// A fixed, active allowlist: one browser-facing host, plus one whose name
 	// carries the two letters a Unicode case fold can synthesize.
@@ -366,17 +367,26 @@ func bracketedLoopback(host string) bool {
 }
 
 // oracleIPLiteral reports whether a wire Host is an IP address once one
-// optional port, the brackets and one trailing dot are cut, read with
-// net.SplitHostPort and netip.ParseAddr alone.
+// optional digit port and the brackets are cut, read with net.SplitHostPort
+// and netip.ParseAddr alone. Brackets hold only IPv6 (RFC 3986 IP-literal);
+// one trailing dot is cut only from a bare host, since inside brackets it can
+// end an IPv6 zone ("[::%.]").
 func oracleIPLiteral(host string) bool {
 	name := host
-	if h, _, err := net.SplitHostPort(host); err == nil {
+	if h, port, err := net.SplitHostPort(host); err == nil {
+		if !digitPort(port) {
+			return false
+		}
 		name = h
 	} else {
 		name = strings.TrimSuffix(strings.TrimPrefix(name, "["), "]")
 	}
-	_, err := netip.ParseAddr(strings.TrimSuffix(name, "."))
-	return err == nil
+	bracketed := strings.HasPrefix(host, "[")
+	if !bracketed {
+		name = strings.TrimSuffix(name, ".")
+	}
+	a, err := netip.ParseAddr(name)
+	return err == nil && (!bracketed || a.Is6())
 }
 
 // loopbackAddr reports whether a RemoteAddr is a loopback peer, using the
