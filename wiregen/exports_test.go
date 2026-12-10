@@ -7,7 +7,7 @@ import (
 	"regexp"
 	"testing"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/sse/v2/feedwire"
 	"github.com/cplieger/go/wiregen/v3/testdata/table"
@@ -26,13 +26,13 @@ import (
 // remediation.
 func docTable(t *testing.T, resp reflect.Type, remediation string, edit func(*httpwire.Endpoint)) *httpwire.Table {
 	t.Helper()
-	c := httpwire.NewCatalog()
-	if err := c.Add("doc_missing", httpserver.CodeSpec{Status: http.StatusNotFound, Remediation: remediation}); err != nil {
+	c, err := httpwire.NewCatalog(map[errcode.Code]httpwire.Spec{"doc_missing": {Status: http.StatusNotFound, Remediation: remediation}})
+	if err != nil {
 		t.Fatal(err)
 	}
 	row := httpwire.Endpoint{
 		Name: "docs.read", Method: http.MethodGet, Path: "/docs", Summary: "Read the doc", Description: "Reads the doc.",
-		Response: resp, Access: httpwire.Access{Class: httpwire.Public}, Codes: []httpserver.ErrorCode{"doc_missing"},
+		Response: resp, Access: httpwire.Access{Class: httpwire.Public}, Codes: []errcode.Code{"doc_missing"},
 	}
 	if edit != nil {
 		edit(&row)
@@ -56,28 +56,27 @@ func clientWireVersion(t *testing.T, r *testRegistry) string {
 	return m[1]
 }
 
-// TestWireVersionNormalForm: the version moves with what a client reads off
-// the wire, a field's type, bound or presence, and stays when only text a
-// person reads changes, even in a type whose fields are named after the
-// keywords the normal form drops.
-func TestWireVersionNormalForm(t *testing.T) {
+// TestWireVersionMovesWithTheDocument: the version is a hash of the
+// document's bytes, so every edit to them moves it, the text a person reads
+// included; a Go doc comment, which the document does not carry, does not.
+func TestWireVersionMovesWithTheDocument(t *testing.T) {
 	const remediation = "Create the doc first."
 	baseVersion := clientWireVersion(t, tableRegistry(t, docTable(t, reflect.TypeFor[base.Doc](), remediation, nil)))
 	for _, c := range []struct {
 		reg   func(t *testing.T) *testRegistry
 		name  string
-		moves bool
+		stays bool
 	}{
-		{name: "a field changes type", moves: true, reg: func(t *testing.T) *testRegistry {
+		{name: "a field changes type", reg: func(t *testing.T) *testRegistry {
 			return tableRegistry(t, docTable(t, reflect.TypeFor[retyped.Doc](), remediation, nil))
 		}},
-		{name: "a field gains a bound", moves: true, reg: func(t *testing.T) *testRegistry {
+		{name: "a field gains a bound", reg: func(t *testing.T) *testRegistry {
 			return tableRegistry(t, docTable(t, reflect.TypeFor[bounded.Doc](), remediation, nil))
 		}},
-		{name: "a field becomes optional", moves: true, reg: func(t *testing.T) *testRegistry {
+		{name: "a field becomes optional", reg: func(t *testing.T) *testRegistry {
 			return tableRegistry(t, docTable(t, reflect.TypeFor[optional.Doc](), remediation, nil))
 		}},
-		{name: "only doc comments change", reg: func(t *testing.T) *testRegistry {
+		{name: "only doc comments change", stays: true, reg: func(t *testing.T) *testRegistry {
 			return tableRegistry(t, docTable(t, reflect.TypeFor[commented.Doc](), remediation, nil))
 		}},
 		{name: "the row's Summary changes", reg: func(t *testing.T) *testRegistry {
@@ -97,8 +96,8 @@ func TestWireVersionNormalForm(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			v := clientWireVersion(t, c.reg(t))
-			if moved := v != baseVersion; moved != c.moves {
-				t.Errorf("version %s against %s: moved = %v, want %v", v, baseVersion, moved, c.moves)
+			if stayed := v == baseVersion; stayed != c.stays {
+				t.Errorf("version %s against %s: stayed = %v, want %v", v, baseVersion, stayed, c.stays)
 			}
 		})
 	}

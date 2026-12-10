@@ -71,14 +71,26 @@ type Day int64
 // Range bounds a Day.
 func (Day) Range() (lo, hi int64) { return -1 << 60, 1 << 60 }
 
-// CounterKey names a counter by a full-width id in the path and the query.
+// CounterID is a full-width counter id as decimal text: a path or query
+// integer past 2^53 - 1 is a string type.
+type CounterID string
+
+// Bytes bounds a CounterID to the 20 digits a uint64 takes.
+func (CounterID) Bytes() (lo, hi int) { return 1, 20 }
+
+// CounterKey names a counter by a full-width id in the path.
 type CounterKey struct {
-	ID uint64 `json:"id,string"`
+	ID CounterID `json:"id"`
 }
 
 // CounterSince filters a counter read by a full-width id.
 type CounterSince struct {
-	After uint64 `json:"after,string"`
+	After CounterID `json:"after"`
+}
+
+// WideKey names a counter by a uint64 path value, which Derive refuses.
+type WideKey struct {
+	ID uint64 `json:"id,string"`
 }
 
 // Wide declares a range past ±(2^53 - 1).
@@ -106,7 +118,7 @@ var public = httpwire.Access{Class: httpwire.Public}
 // Table answers a fresh, underived table of the six rows.
 func Table() *httpwire.Table {
 	return &httpwire.Table{
-		Catalog: httpwire.NewCatalog(),
+		Catalog: emptyCatalog(),
 		Prefix:  "/api",
 		Endpoints: []httpwire.Endpoint{
 			{
@@ -155,7 +167,7 @@ type Cmd struct {
 // CmdTable answers a fresh, underived table of one row taking a Cmd.
 func CmdTable() *httpwire.Table {
 	return &httpwire.Table{
-		Catalog: httpwire.NewCatalog(),
+		Catalog: emptyCatalog(),
 		Prefix:  "/api",
 		Endpoints: []httpwire.Endpoint{{
 			Name: "cmds.send", Method: http.MethodPost, Path: "/cmds", Access: public,
@@ -163,4 +175,13 @@ func CmdTable() *httpwire.Table {
 			Request: reflect.TypeFor[Cmd](), Response: reflect.TypeFor[Counter](),
 		}},
 	}
+}
+
+// emptyCatalog is httpwire's built-in catalog, which never fails to build.
+func emptyCatalog() *httpwire.Catalog {
+	c, err := httpwire.NewCatalog()
+	if err != nil {
+		panic(err)
+	}
+	return c
 }

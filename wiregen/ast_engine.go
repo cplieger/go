@@ -206,7 +206,6 @@ func newASTEngine(ctx context.Context, g *generator) (*astEngine, error) {
 		return nil, err
 	}
 	e.refuseUndecodable()
-	e.refuseBodyLists()
 	if len(e.refusals) > 0 {
 		slices.Sort(e.refusals)
 		return nil, fmt.Errorf("wiregen: %d field(s) cannot cross the wire with a checked shape:\n  %s",
@@ -284,43 +283,6 @@ func (e *astEngine) usedDirections() map[string]map[direction]bool {
 		}
 	}
 	return used
-}
-
-// refuseBodyLists refuses a MaxItems list in any type a JSON body, an event
-// or a registered type reaches: httpwire reads MaxItems only on a query
-// list, and a JSON array's bound is Count. A Params or Query type nothing
-// else reaches is left to scalarFields, which checks its lists.
-func (e *astEngine) refuseBodyLists() {
-	used := e.usedDirections()
-	urlTypes := map[string]bool{}
-	for i := range e.gen.endpoints {
-		urlTypes[e.gen.endpoints[i].Params.Name], urlTypes[e.gen.endpoints[i].Query.Name] = true, true
-	}
-	for _, ti := range e.types {
-		if urlTypes[ti.Name] && len(used[ti.Name]) == 0 {
-			continue
-		}
-		name := e.gen.goName(Type{PkgPath: e.gen.typeNames[ti.Name], Name: ti.Name})
-		for i := range ti.Fields {
-			if carriesList(&ti.Fields[i]) {
-				e.refusals = append(e.refusals, name+"."+ti.Fields[i].GoName+": is a query list, but a JSON body carries it; a JSON array takes Count")
-			}
-		}
-		if ti.Map != nil && carriesList(ti.Map) {
-			e.refusals = append(e.refusals, name+": holds a query list, but a JSON body carries it; a JSON array takes Count")
-		}
-	}
-}
-
-// carriesList reports whether f, or a slice element or map value under it,
-// is bounded by MaxItems.
-func carriesList(f *fieldInfo) bool {
-	for ; f != nil; f = f.Elem {
-		if f.Bounds != nil && f.Bounds.list {
-			return true
-		}
-	}
-	return false
 }
 
 // inRefusals lists why encoding/json cannot decode ti, each prefixed with

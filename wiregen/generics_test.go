@@ -489,7 +489,7 @@ func TestGenerics_RoleRefusalsNameTheGoType(t *testing.T) {
 	t.Run("an endpoint's query", func(t *testing.T) {
 		listInt := typ[generics.List[int16]]()
 		r := withRows(t, newTestRegistry(), httpwire.Endpoint{Name: "listInts", Method: "GET", Path: "/api/ints", Query: listInt, Response: listInt})
-		requireGenerateError(t, r, "Query field "+genericsPkg+".List[int16].Items is a list with no MaxItems")
+		requireGenerateError(t, r, "Query field "+genericsPkg+".List[int16].Items is a list with no Count")
 	})
 }
 

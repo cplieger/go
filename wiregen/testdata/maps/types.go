@@ -132,8 +132,8 @@ type HasSL struct {
 // Slug is a short word.
 type Slug string
 
-// MaxBytes bounds a slug.
-func (Slug) MaxBytes() int { return 64 }
+// Bytes bounds a slug.
+func (Slug) Bytes() (lo, hi int) { return 0, 64 }
 
 // Slugs maps a name to a slug.
 type Slugs map[string]Slug

@@ -171,11 +171,11 @@ export function checkRange(v: number, lo: number, hi: number, path = "$"): numbe
 
 const utf8 = new globalThis.TextEncoder();
 
-/** Checks s is at most max bytes in UTF-8. */
-export function checkBytes<T extends string>(s: T, max: number, path = "$"): T {
+/** Checks s is lo to hi bytes in UTF-8. */
+export function checkBytes<T extends string>(s: T, lo: number, hi: number, path = "$"): T {
   const n = utf8.encode(s).length;
-  if (n > max) {
-    fail(path, `expected at most ${globalThis.String(max)} UTF-8 bytes, got ${globalThis.String(n)}`);
+  if (n < lo || n > hi) {
+    fail(path, `expected ${globalThis.String(lo)} to ${globalThis.String(hi)} UTF-8 bytes, got ${globalThis.String(n)}`);
   }
   return s;
 }

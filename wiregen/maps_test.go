@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/wiregen/v3"
 	"github.com/cplieger/go/wiregen/v3/testdata/maps"
@@ -27,7 +27,7 @@ func mapReg(t testing.TB) *testRegistry {
 func addStream(r *testRegistry, name string, events ...httpwire.Event) {
 	r.Table.Endpoints = append(r.Table.Endpoints, httpwire.Endpoint{
 		Name: name, Method: "GET", Path: "/api/" + name, Kind: httpwire.Stream, Events: events,
-		Access: httpwire.Access{Class: httpwire.Public}, Errors: []httpserver.ErrorCode{"internal_error"},
+		Access: httpwire.Access{Class: httpwire.Public}, Errors: []errcode.Code{"internal_error"},
 	})
 }
 
@@ -347,7 +347,7 @@ func TestMapType_BoundedValuePath(t *testing.T) {
 func TestMapType_NullByUse(t *testing.T) {
 	r := mapReg(t)
 	public := httpwire.Access{Class: httpwire.Public}
-	internal := []httpserver.ErrorCode{"internal_error"}
+	internal := []errcode.Code{"internal_error"}
 	r.Table.Endpoints = append(r.Table.Endpoints, httpwire.Endpoint{
 		Name: "listLabels", Method: "GET", Path: "/api/labels", Response: typ[[]maps.Labels](), Access: public, Errors: internal,
 	}, httpwire.Endpoint{

@@ -24,14 +24,12 @@ type bounds struct {
 	decimal  *[2]string
 	pattern  string
 	min, max int64
+	minBytes int
 	maxBytes int
 	minItems int
 	maxItems int
 	hasRange bool
 	hasCount bool
-	// list: the count is MaxItems, a query list's bound, which has no
-	// lower end (httpwire refuses a minItems on a list parameter).
-	list bool
 }
 
 // boundMethod is one method wiregen reads a bound from: its name and the
@@ -43,9 +41,8 @@ type boundMethod struct {
 
 var boundMethods = []boundMethod{
 	{"Range", []types.BasicKind{types.Int64, types.Int64}},
-	{"MaxBytes", []types.BasicKind{types.Int}},
+	{"Bytes", []types.BasicKind{types.Int, types.Int}},
 	{"Count", []types.BasicKind{types.Int, types.Int}},
-	{"MaxItems", []types.BasicKind{types.Int}}, // after Count, which set refuses beside it
 }
 
 // namedBounds reads t's bound methods. Each must have a value receiver, its
@@ -70,10 +67,10 @@ func (e *astEngine) namedBounds(t *types.Named) (b *bounds, refusals []string) {
 	return b, refusals
 }
 
-// patternRefusal is why a wire type may not declare Pattern() string: the
-// binder's ParseSchema admits only httpwire's fixed patterns
-// (httpwire.IsWirePattern), so no app pattern reaches a document.
-const patternRefusal = "declares Pattern, which no check reads: a document carries only httpwire's fixed patterns, so make a fixed set of values an enum and any other shape an encoding.TextUnmarshaler with MaxBytes"
+// patternRefusal is why a wire type may not declare Pattern() string: a
+// document carries only httpwire's fixed patterns (httpwire.IsWirePattern),
+// which both halves check alike, so no app pattern reaches a document.
+const patternRefusal = "declares Pattern, which no check reads: a document carries only httpwire's fixed patterns, so make a fixed set of values an enum and any other shape an encoding.TextUnmarshaler with Bytes"
 
 // declaresPattern reports whether t has a Pattern() string method, under
 // either receiver.
@@ -175,37 +172,18 @@ func (b *bounds) set(name string, vals []constant.Value) string {
 		if b.min > b.max {
 			return fmt.Sprintf("Range %d to %d is empty", b.min, b.max)
 		}
-	case "MaxBytes":
-		if ints[0] < 1 || ints[0] > math.MaxInt32 {
-			return fmt.Sprintf("MaxBytes %d is not a positive byte count", ints[0])
+	case "Bytes", "Count":
+		lo, hi := ints[0], ints[1]
+		// httpwire's Derive refuses the same ends (docs/binder.md).
+		if lo < 0 || lo > hi || hi < 1 || hi > math.MaxInt32 {
+			return fmt.Sprintf("%s %d to %d is not 0 <= lo <= hi with hi >= 1", name, lo, hi)
 		}
-		b.maxBytes = int(ints[0])
-	case "Count":
-		return b.setCount(ints[0], ints[1])
-	case "MaxItems":
-		return b.setMaxItems(ints[0])
+		if name == "Bytes" {
+			b.minBytes, b.maxBytes = int(lo), int(hi)
+		} else {
+			b.hasCount, b.minItems, b.maxItems = true, int(lo), int(hi)
+		}
 	}
-	return ""
-}
-
-// setCount records a Count bound, returning why it is not one.
-func (b *bounds) setCount(lo, hi int64) string {
-	if lo < 0 || lo > hi || hi > math.MaxInt32 {
-		return fmt.Sprintf("Count %d to %d is not 0 <= lo <= hi", lo, hi)
-	}
-	b.hasCount, b.minItems, b.maxItems = true, int(lo), int(hi)
-	return ""
-}
-
-// setMaxItems records a query list's MaxItems, returning why it is not one.
-func (b *bounds) setMaxItems(n int64) string {
-	switch {
-	case b.hasCount:
-		return "declares both Count and MaxItems; a JSON array takes Count, a query list MaxItems"
-	case n < 1 || n > math.MaxInt32:
-		return fmt.Sprintf("MaxItems %d is below 1 or past int32; a query list takes at least one value", n)
-	}
-	b.hasCount, b.list, b.maxItems = true, true, int(n)
 	return ""
 }
 
@@ -219,31 +197,29 @@ func (b *bounds) addKeywords(s map[string]any) {
 	}
 	if b.maxBytes > 0 {
 		s["maxLength"], s[maxBytesKeyword] = b.maxBytes, b.maxBytes
+		if b.minBytes > 0 {
+			s[minBytesKeyword] = b.minBytes
+		}
 	}
 	if b.pattern != "" {
 		s[kwPattern] = b.pattern
 	}
 	if b.hasCount {
-		if !b.list {
-			s["minItems"] = b.minItems
-		}
-		s["maxItems"] = b.maxItems
+		s["minItems"], s["maxItems"] = b.minItems, b.maxItems
 	}
 }
 
 // misfit returns why b cannot bound a field of fi's shape, or "": Range bounds
-// an integer, MaxBytes a string, Count and MaxItems a slice.
+// an integer, Bytes a string, Count a slice.
 func (b *bounds) misfit(fi *fieldInfo) string {
 	switch {
-	case b.list && fi.Kind != kindSlice:
-		return "declares MaxItems, which bounds a query list, a slice type"
 	case b.hasRange && fi.Kind == kindUint:
 		// httpwire refuses it on every table type (typeRangeProblem).
 		return "declares Range, which only a signed integer type takes"
 	case b.hasRange && fi.Kind != kindInt:
 		return "declares Range, which bounds an integer type"
 	case b.maxBytes > 0 && fi.Kind != kindString:
-		return "declares MaxBytes, which bounds a string type"
+		return "declares Bytes, which bounds a string type"
 	case b.hasCount && fi.Kind != kindSlice:
 		return "declares Count, which bounds a slice type"
 	}
@@ -343,7 +319,7 @@ func (b *bounds) validatorCheck(expr, path string, used *usedIdents) string {
 	}
 	if b.maxBytes > 0 {
 		used.helper("checkBytes")
-		expr = "checkBytes(" + expr + ", " + strconv.Itoa(b.maxBytes) + ", " + path + ")"
+		expr = "checkBytes(" + expr + ", " + strconv.Itoa(b.minBytes) + ", " + strconv.Itoa(b.maxBytes) + ", " + path + ")"
 	}
 	if b.pattern != "" {
 		used.helper("checkPattern")

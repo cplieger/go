@@ -850,7 +850,7 @@ func scalarFields(e *endpoint, role string, wt Type, engine *astEngine) ([]argFi
 		case f.Kind == kindQuoted && f.Bounds.decimal != nil:
 			arg.check = f.Bounds
 		case !urlScalar(f):
-			return nil, fmt.Errorf("%s is %s; a URL argument is a string, number, boolean, enum or time, and a Query field may also be a list of one whose type declares MaxItems", at, f.TSType)
+			return nil, fmt.Errorf("%s is %s; a URL argument is a string, number, boolean, enum or time, and a Query field may also be a list of one whose type declares Count", at, f.TSType)
 		}
 		if engine.gen.o.tsDir != "" && !isValidTSIdent(f.WireName) {
 			return nil, fmt.Errorf("%s has wire name %q, which is not a valid TS identifier", at, f.WireName)
@@ -862,7 +862,7 @@ func scalarFields(e *endpoint, role string, wt Type, engine *astEngine) ([]argFi
 
 // listRefusal returns why slice field f of a role type is no query list, or
 // "": the binder decodes a list only in a query, from a slice type declaring
-// MaxItems, not behind a pointer, one URL scalar per occurrence
+// Count, not behind a pointer, one URL scalar per occurrence
 // (httpwire docs/binder.md "Building the API").
 func listRefusal(f *fieldInfo, role string) string {
 	switch {
@@ -870,8 +870,8 @@ func listRefusal(f *fieldInfo, role string) string {
 		return "is a list; a path segment holds one value, so only a Query field may be a list"
 	case f.Ptrs > 0:
 		return "is a list behind a pointer; omitempty makes a query list optional"
-	case f.Bounds == nil || !f.Bounds.list:
-		return "is a list with no MaxItems; a query list's type declares MaxItems() int, the most values it takes"
+	case f.Bounds == nil || !f.Bounds.hasCount:
+		return "is a list with no Count; a query list's type declares Count() (lo, hi int), the fewest and most values it takes"
 	case f.Elem.Ptrs > 0:
 		return "is a list of pointers; a query list's element is one value"
 	case !urlScalar(f.Elem):

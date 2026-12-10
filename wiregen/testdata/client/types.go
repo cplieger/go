@@ -90,17 +90,17 @@ type ProtoQuery struct {
 // Path is one path a list query names.
 type Path string
 
-func (Path) MaxBytes() int { return 512 }
+func (Path) Bytes() (lo, hi int) { return 0, 512 }
 
 // Paths is a query list of at most eight paths.
 type Paths []Path
 
-func (Paths) MaxItems() int { return 8 }
+func (Paths) Count() (lo, hi int) { return 1, 8 }
 
 // Genres is a query list of at most two genres.
 type Genres []Genre
 
-func (Genres) MaxItems() int { return 2 }
+func (Genres) Count() (lo, hi int) { return 1, 2 }
 
 // PathsQuery filters by any of up to eight paths.
 type PathsQuery struct {
@@ -114,7 +114,7 @@ type RequiredPathsQuery struct {
 	Path Paths `json:"path"`
 }
 
-// UnboundListQuery is a list with no MaxItems.
+// UnboundListQuery is a list with no Count.
 type UnboundListQuery struct {
 	Tags []string `json:"tags,omitempty"`
 }
@@ -124,10 +124,10 @@ type PointerListQuery struct {
 	Path *Paths `json:"path"`
 }
 
-// NoItems declares a MaxItems of zero.
+// NoItems declares a Count that ends at zero.
 type NoItems []string
 
-func (NoItems) MaxItems() int { return 0 }
+func (NoItems) Count() (lo, hi int) { return 0, 0 }
 
 // NoItemsQuery holds a list that takes no value.
 type NoItemsQuery struct {
@@ -139,22 +139,10 @@ type ListParams struct {
 	IDs Paths `json:"ids"`
 }
 
-// CountedPaths declares both list bounds.
-type CountedPaths []Path
-
-func (CountedPaths) MaxItems() int { return 4 }
-
-func (CountedPaths) Count() (lo, hi int) { return 1, 4 }
-
-// CountedQuery holds a list with a Count.
-type CountedQuery struct {
-	Path CountedPaths `json:"path,omitempty"`
-}
-
 // PathLists is a list whose element is a list.
 type PathLists []Paths
 
-func (PathLists) MaxItems() int { return 2 }
+func (PathLists) Count() (lo, hi int) { return 1, 2 }
 
 // NestedListQuery holds a list of lists.
 type NestedListQuery struct {
@@ -164,24 +152,19 @@ type NestedListQuery struct {
 // PathPtrs is a list of pointers.
 type PathPtrs []*Path
 
-func (PathPtrs) MaxItems() int { return 2 }
+func (PathPtrs) Count() (lo, hi int) { return 1, 2 }
 
 // PointerElemQuery holds a list of pointers.
 type PointerElemQuery struct {
 	Path PathPtrs `json:"path,omitempty"`
 }
 
-// Limit is a MaxItems on a type that is not a slice.
+// Limit is a Count on a type that is not a slice.
 type Limit int
 
-func (Limit) MaxItems() int { return 3 }
+func (Limit) Count() (lo, hi int) { return 1, 3 }
 
-// LimitQuery holds a scalar declaring MaxItems.
+// LimitQuery holds a scalar declaring Count.
 type LimitQuery struct {
 	Limit Limit `json:"limit,omitempty"`
-}
-
-// PathsBody carries a query list type in a JSON body.
-type PathsBody struct {
-	Path Paths `json:"path"`
 }

@@ -3,9 +3,10 @@ module github.com/cplieger/go/wiregen/v3
 go 1.27.5
 
 require (
+	github.com/cplieger/go/errcode v1.0.0-dev.2
 	github.com/cplieger/go/filesafe v1.3.0-dev.3
-	github.com/cplieger/go/httpserver/v2 v2.0.0-dev.16
-	github.com/cplieger/go/httpwire v1.0.0-dev.20
+	github.com/cplieger/go/httpserver/v3 v3.0.0-dev.2
+	github.com/cplieger/go/httpwire v1.0.0-dev.30
 	github.com/cplieger/go/sealed v1.1.0-dev.3
 	github.com/cplieger/go/sse/v2 v2.3.0-dev.28
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
@@ -14,6 +15,7 @@ require (
 
 require (
 	github.com/cplieger/go/masked v1.1.0-dev.2 // indirect
+	github.com/cplieger/go/slogx v1.2.0-dev.1 // indirect
 	github.com/cplieger/go/ssrf v1.1.0 // indirect
 	github.com/cplieger/go/textsafe v1.2.0-dev.2 // indirect
 	github.com/cplieger/go/urlform v1.3.0-dev.2 // indirect

@@ -15,7 +15,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/sealed"
 	"github.com/cplieger/go/wiregen/v3"
@@ -150,12 +150,12 @@ func clientRegistry(t testing.TB) *testRegistry {
 	r := newEndpointRegistry(t,
 		httpwire.Endpoint{
 			Name: "getItem", Method: "GET", Path: "/api/items/{id}", Params: params, Response: typ[client.Item](),
-			Errors: []httpserver.ErrorCode{"item_unknown", "internal_error"},
+			Errors: []errcode.Code{"item_unknown", "internal_error"},
 		},
 		httpwire.Endpoint{Name: "listItems", Method: "GET", Path: "/api/items", Query: typ[client.ListQuery](), Response: typ[[]client.Item]()},
 		httpwire.Endpoint{
 			Name: "startJob", Method: "POST", Path: "/api/jobs", Request: typ[client.StartRequest](), Status: 202, Response: typ[client.Job](),
-			Errors: []httpserver.ErrorCode{"job_capacity", "internal_error"},
+			Errors: []errcode.Code{"job_capacity", "internal_error"},
 		},
 		httpwire.Endpoint{Name: "deleteItem", Method: "DELETE", Path: "/api/items/{id}", Params: params},
 		httpwire.Endpoint{Name: "adminUsers", Method: "GET", Path: "/api/users", Query: typ[client.RequiredQuery](), Response: typ[[]client.Item]()},
@@ -988,8 +988,8 @@ const r = await`, 1)
 // its reasons read by that key.
 func TestDigitLedCodeReasons(t *testing.T) {
 	e := get("login", "/api/login")
-	e.Errors = []httpserver.ErrorCode{"2fa_required"}
-	e.Reasons = map[httpserver.ErrorCode]httpwire.ReasonSet{"2fa_required": {Listed: []string{"otp", "webauthn"}}}
+	e.Errors = []errcode.Code{"2fa_required"}
+	e.Reasons = map[errcode.Code]httpwire.ReasonSet{"2fa_required": {Listed: []string{"otp", "webauthn"}}}
 	main := `import type { LoginError, LoginReasons } from "./client.gen.js";
 const code: LoginError = "2fa_required";
 const reason: LoginReasons["2fa_required"] = "webauthn";

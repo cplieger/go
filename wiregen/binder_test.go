@@ -8,7 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/wiregen/v3/testdata/hosttable"
 	"github.com/cplieger/go/wiregen/v3/testdata/table"
@@ -28,28 +29,22 @@ func stub[P, Q, B, R any](name string) httpwire.Binding {
 	})
 }
 
-// binderGuard admits everyone and carries the fixture guard's codes.
+// binderGuard admits every request as the row's class requires, by the
+// row's first scheme, and carries the fixture guard's codes.
 type binderGuard struct{}
 
-func (binderGuard) Wrap(_ *httpwire.Endpoint, next http.Handler) http.Handler { return next }
-func (binderGuard) Codes(a httpwire.Access) []httpserver.ErrorCode            { return table.GuardCodes(a) }
-
-func (binderGuard) Shape(*http.Request) httpwire.Shape {
-	return httpwire.Shape{Principal: httpwire.ShapeAnonymous}
+func (binderGuard) Admit(r *http.Request, _ string, a httpwire.Access, _ bool) httpwire.Admission {
+	switch a.Class {
+	case httpwire.Public:
+		return httpwire.Admitted(r.Context(), httpwire.Anonymous(), "")
+	case httpwire.Session:
+		return httpwire.Admitted(r.Context(), httpwire.SessionPrincipal("s:fixture", "AAAAAAAAAAAAAAAAAAAAAA", nil), a.Schemes[0])
+	}
+	return httpwire.Admitted(r.Context(), httpwire.KeyPrincipal("k:fixture", nil), a.Schemes[0])
 }
 
-func (binderGuard) AccountHint(*http.Request) (string, bool) { return "", false }
-
-// Scheme answers the session scheme servedTable's session rows name.
-// httpwire answers internal_not_run for a scheme a row does not accept, so
-// a files.get request, whose row takes the key scheme, would fail there.
-func (binderGuard) Scheme(*http.Request) string { return table.SchemeSession }
-
-func (binderGuard) Shapes() []httpwire.Shape {
-	return []httpwire.Shape{{Principal: httpwire.ShapeAnonymous}}
-}
-func (binderGuard) Admits(httpwire.Shape, httpwire.Access) bool { return true }
-func (binderGuard) Person(context.Context) error                { return nil }
+func (binderGuard) Codes(a httpwire.Access) []errcode.Code { return table.GuardCodes(a) }
+func (binderGuard) Person(context.Context, string) error   { return nil }
 
 type binderFeed struct{}
 
@@ -108,14 +103,12 @@ func productOptions(t *testing.T) []httpwire.Option {
 	if err != nil {
 		t.Fatal(err)
 	}
-	who := func(*http.Request) string { return "fixture" }
 	return []httpwire.Option{
 		httpwire.WithGuard(binderGuard{}),
-		httpwire.WithCredential(who),
-		httpwire.WithCursorOwner(who),
-		httpwire.WithKeyRate(l, func(*http.Request) (string, bool) { return "", false }),
+		httpwire.WithCursorOwner(func(httpwire.Principal) string { return "fixture" }),
+		httpwire.WithKeyRate(l),
 		httpwire.WithFeed(binderFeed{}),
-		httpwire.WithHold(func(next http.Handler) http.Handler { return next }),
+		httpwire.WithHold(func(*http.Request) (func(), *httpwire.Error) { return nil, nil }),
 		httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: newMemStore()}),
 		httpwire.WithClientFloor(httpwire.ClientFloor{
 			Below:   func(string) bool { return false },
@@ -126,7 +119,7 @@ func productOptions(t *testing.T) []httpwire.Option {
 
 // generatedDoc renders tbl's document as Generate writes it, from the
 // table Derive answers under guardCodes.
-func generatedDoc(t *testing.T, tbl *httpwire.Table, guardCodes func(httpwire.Access) []httpserver.ErrorCode) []byte {
+func generatedDoc(t *testing.T, tbl *httpwire.Table, guardCodes func(httpwire.Access) []errcode.Code) []byte {
 	t.Helper()
 	d, err := httpwire.Derive(tbl, guardCodes)
 	if err != nil {
@@ -180,7 +173,7 @@ func TestDocumentStartsBinder(t *testing.T) {
 				for _, resp := range obj(obj(op)["responses"]) {
 					for code, entry := range obj(obj(resp)["x-error-codes"]) {
 						got, _ := obj(entry)["pre_lookup"].(bool)
-						if want := c.PreLookup(httpserver.ErrorCode(code)); got != want {
+						if want := c.PreLookup(errcode.Code(code)); got != want {
 							t.Errorf("%s: %s pre_lookup = %v, want %v", obj(op)["operationId"], code, got, want)
 						}
 						if got && code == "auth_required" {
@@ -198,82 +191,6 @@ func TestDocumentStartsBinder(t *testing.T) {
 			t.Fatalf("New refused the generated document:\n%v", err)
 		}
 	})
-	for _, c := range []struct {
-		edit         func(op map[string]any)
-		name, method string
-		path, want   string
-	}{
-		{
-			name: "an optional query parameter made required", method: http.MethodGet, path: "/api/notes",
-			edit: func(op map[string]any) { paramOf(t, op, "query", "limit")["required"] = true },
-			want: `Query field "limit" is optional`,
-		},
-		{
-			name: "the If-Match header made optional", method: http.MethodPut, path: "/api/notes/{id}",
-			edit: func(op map[string]any) { paramOf(t, op, "header", "If-Match")["required"] = false },
-			want: "If-Match header parameter is not required",
-		},
-		{
-			name: "a query list's maxItems moved", method: http.MethodGet, path: "/api/notes",
-			edit: func(op map[string]any) { obj(paramOf(t, op, "query", "label")["schema"])["maxItems"] = 9 },
-			want: `Query field "label" takes maxItems 8`,
-		},
-		{
-			name: "a query list sent as one value", method: http.MethodGet, path: "/api/notes",
-			edit: func(op map[string]any) { paramOf(t, op, "query", "label")["explode"] = false },
-			want: "style form and explode true",
-		},
-		{
-			name: "a required row header made optional", method: http.MethodGet, path: "/api/notes/{id}/audit",
-			edit: func(op map[string]any) { paramOf(t, op, "header", "Fixture-As")["required"] = false },
-			want: `Headers field "Fixture-As" is required, but the document's parameter is optional`,
-		},
-		{
-			name: "an optional row header made required", method: http.MethodGet, path: "/api/notes/{id}/audit",
-			edit: func(op map[string]any) { paramOf(t, op, "header", "Fixture-Trace")["required"] = true },
-			want: `Headers field "Fixture-Trace" is optional, but the document's parameter is required`,
-		},
-		{
-			name: "a row header dropped", method: http.MethodGet, path: "/api/notes/{id}/audit",
-			edit: func(op map[string]any) {
-				params, _ := op["parameters"].([]any)
-				op["parameters"] = slices.DeleteFunc(slices.Clone(params), func(p any) bool { return obj(p)["name"] == "Fixture-As" })
-			},
-			want: `Headers field "Fixture-As" has no header parameter in the document`,
-		},
-		{
-			name: "a bytes body dropped", method: http.MethodPost, path: "/api/notes/{id}/attachment",
-			edit: func(op map[string]any) { delete(op, "requestBody") },
-			want: "takes a image/png or image/jpeg request body, but the document's operation has none",
-		},
-		{
-			name: "a bytes body's media type dropped", method: http.MethodPost, path: "/api/notes/{id}/attachment",
-			edit: func(op map[string]any) { delete(obj(obj(op["requestBody"])["content"]), "image/jpeg") },
-			want: "the document's request body declares image/png, but the row takes image/png, image/jpeg",
-		},
-		{
-			name: "a conditional row's 304 dropped", method: http.MethodGet, path: "/api/covers/{id}",
-			edit: func(op map[string]any) { delete(obj(op["responses"]), "304") },
-			want: `row "covers.get" is Conditional, but the document's operation declares no 304`,
-		},
-		{
-			name: "a conditional row's If-None-Match dropped", method: http.MethodGet, path: "/api/covers/{id}",
-			edit: func(op map[string]any) {
-				params, _ := op["parameters"].([]any)
-				op["parameters"] = slices.DeleteFunc(params, func(p any) bool { return obj(p)["name"] == "If-None-Match" })
-			},
-			want: `row "covers.get" is Conditional, but the document's operation takes no If-None-Match header`,
-		},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			bad := editOperation(t, doc, c.method, c.path, c.edit)
-			opts := append(productOptions(t), httpwire.WithSchema(bad))
-			_, err := httpwire.New(queryTable(), queryBindings(), opts...)
-			if err == nil || !strings.Contains(err.Error(), c.want) {
-				t.Errorf("New(edited document) = %v, want an error containing %q", err, c.want)
-			}
-		})
-	}
 }
 
 // operationIDs lists a document's operationIds, sorted.
@@ -322,25 +239,14 @@ func TestTablesGenerateApart(t *testing.T) {
 			t.Errorf("the product document's operations = %v, want %v", got, rows)
 		}
 	})
-	t.Run("each document parses as httpwire reads it", func(t *testing.T) {
-		for name, doc := range map[string][]byte{"product": product, "host": host} {
-			if _, err := httpwire.ParseSchema(doc); err != nil {
-				t.Errorf("ParseSchema(%s document): %v", name, err)
-			}
-		}
-	})
 	t.Run("two wire versions", func(t *testing.T) {
 		if httpwire.WireVersion(product) == httpwire.WireVersion(host) {
 			t.Errorf("both documents hash to %s", httpwire.WireVersion(host))
 		}
 	})
-	t.Run("each document starts its own table and refuses the other", func(t *testing.T) {
+	t.Run("the host document starts its table", func(t *testing.T) {
 		if _, err := httpwire.New(hosttable.Table(), hostBindings(), httpwire.WithSchema(host)); err != nil {
 			t.Errorf("New(host table, host document): %v", err)
-		}
-		_, err := httpwire.New(hosttable.Table(), hostBindings(), httpwire.WithSchema(product))
-		if err == nil || !strings.Contains(err.Error(), `row "status.get" has no operation`) {
-			t.Errorf("New(host table, product document) = %v, want the host rows refused", err)
 		}
 	})
 }
