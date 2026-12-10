@@ -2,6 +2,7 @@ package httpcache
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -129,5 +130,26 @@ func TestZeroCacheHoldsNothing(t *testing.T) {
 	}
 	if st := c.State(); st.Bytes != 0 || st.Hits != 0 {
 		t.Errorf("zero Cache State after a read = %+v, want nothing held or hit", st)
+	}
+}
+
+// With no proxy-free clone, a nil next panics where it is built rather than
+// send through http.DefaultTransport and its proxy environment.
+func TestANilNextPanicsWithoutTheSharedTransport(t *testing.T) {
+	saved, savedErr := direct, directErr
+	t.Cleanup(func() { direct, directErr = saved, savedErr })
+	direct, directErr = nil, errors.New("http.DefaultTransport is not *http.Transport")
+	for name, build := range map[string]func(){
+		"a_cache_round_tripper": func() { NewRoundTripper(nil, Config{}) },
+		"a_guard":               func() { Guard(nil) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			defer func() {
+				if recover() == nil {
+					t.Error("a nil next built a round tripper, want a panic")
+				}
+			}()
+			build()
+		})
 	}
 }

@@ -3,12 +3,26 @@ package httpcache_test
 import (
 	"bufio"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
+	"math/big"
 	"net"
 	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -1333,14 +1347,112 @@ func TestTheAttemptObserverSeesEveryWireAttemptAsItWasAnswered(t *testing.T) {
 	}
 }
 
-func TestANilNextSendsThroughTheDefaultTransport(t *testing.T) {
-	o := newOrigin(`{"login":"octo"}`, `"v1"`)
-	url := serveOrigin(t, o)
+// nilNextOriginsEnv hands the origins' URLs, space-separated, to the re-executed
+// test process.
+const nilNextOriginsEnv = "HTTPCACHE_TEST_NIL_NEXT_ORIGINS"
+
+// net/http reads the proxy environment once per process and never proxies
+// localhost or a loopback IP, so the reads run in a fresh process, set up by
+// t.Setenv, against origins named localhost. with its trailing dot. A control
+// request through http.ProxyFromEnvironment proves each origin would be proxied.
+func TestANilNextDialsTheOriginDirectDespiteAProxyEnvironment(t *testing.T) {
+	if urls := os.Getenv(nilNextOriginsEnv); urls != "" {
+		for url := range strings.FieldsSeq(urls) {
+			scheme, _, _ := strings.Cut(url, ":")
+			t.Run(scheme, func(t *testing.T) { readThroughNilNexts(t, url) })
+		}
+		return
+	}
+	var mu sync.Mutex
+	var proxied []string
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		proxied = append(proxied, r.Method+" "+r.RequestURI)
+		mu.Unlock()
+		w.WriteHeader(http.StatusProxyAuthRequired)
+	}))
+	t.Cleanup(proxy.Close)
+	for _, k := range []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"} {
+		t.Setenv(k, proxy.URL)
+	}
+	t.Setenv("NO_PROXY", "")
+	t.Setenv("no_proxy", "")
+	plain := newOrigin(`{"login":"octo"}`, `"v1"`)
+	plainURL := strings.Replace(serveOrigin(t, plain), "127.0.0.1", "localhost.", 1)
+	origins := map[string]*origin{plainURL: plain}
+	controls := []string{"GET " + plainURL + "/control"}
+	// crypto/x509 reads SSL_CERT_FILE only on the platforms whose roots it loads
+	// from files.
+	switch runtime.GOOS {
+	case "darwin", "ios", "windows", "plan9":
+	default:
+		secure := newOrigin(`{"login":"octo"}`, `"v1"`)
+		secureURL := serveLocalhostTLSOrigin(t, secure)
+		origins[secureURL] = secure
+		controls = append(controls, "CONNECT "+strings.TrimPrefix(secureURL, "https://"))
+	}
+	t.Setenv(nilNextOriginsEnv, strings.Join(slices.Sorted(maps.Keys(origins)), " "))
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^"+t.Name()+"$", "-test.count=1") // #nosec G204 -- re-executes this test binary
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Errorf("the reads through a nil next = %v:\n%s", err, out)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if !slices.Equal(proxied, controls) {
+		t.Errorf("the proxy from HTTP_PROXY and HTTPS_PROXY received %q, want only the controls %q", proxied, controls)
+	}
+	for url, o := range origins {
+		if got := len(o.requests()); got != 3 {
+			t.Errorf("the origin at %s received %d request(s), want the three reads", url, got)
+		}
+	}
+}
+
+// serveLocalhostTLSOrigin serves h over TLS as https://localhost.:port, with a
+// certificate the re-executed process trusts through SSL_CERT_FILE.
+func serveLocalhostTLSOrigin(t *testing.T, h http.Handler) string {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("Setup: GenerateKey = %v", err)
+	}
+	der, err := x509.CreateCertificate(rand.Reader, &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		Subject:      pkix.Name{CommonName: "localhost"},
+		DNSNames:     []string{"localhost"},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}, &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "localhost"}}, key.Public(), key)
+	if err != nil {
+		t.Fatalf("Setup: CreateCertificate = %v", err)
+	}
+	certFile := filepath.Join(t.TempDir(), "localhost.pem")
+	if err := os.WriteFile(certFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600); err != nil {
+		t.Fatalf("Setup: writing the certificate = %v", err)
+	}
+	t.Setenv("SSL_CERT_FILE", certFile)
+	srv := httptest.NewUnstartedServer(h)
+	srv.TLS = &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}, MinVersion: tls.VersionTLS12}
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	return strings.Replace(srv.URL, "127.0.0.1", "localhost.", 1)
+}
+
+func readThroughNilNexts(t *testing.T, url string) {
+	t.Run("a_proxy_environment_control", func(t *testing.T) {
+		tr := &http.Transport{Proxy: http.ProxyFromEnvironment}
+		defer tr.CloseIdleConnections()
+		if resp, err := (&http.Client{Transport: tr}).Get(url + "/control"); err == nil {
+			resp.Body.Close()
+		}
+	})
 	t.Run("a_cache_round_tripper", func(t *testing.T) {
 		tr := httpcache.NewRoundTripper(nil, httpcache.Config{})
 		for range 2 {
 			if status, _, body := cacheGet(t, tr, http.MethodGet, url, nil); status != http.StatusOK || body != `{"login":"octo"}` {
-				t.Errorf("a read through a nil next = %d %q, want the server's answer", status, body)
+				t.Errorf("a read through a nil next = %d %q, want the origin's answer", status, body)
 			}
 		}
 		if got := tr.State().Hits; got != 1 {
@@ -1350,7 +1462,7 @@ func TestANilNextSendsThroughTheDefaultTransport(t *testing.T) {
 	t.Run("a_guard", func(t *testing.T) {
 		resp, err := (&http.Client{Transport: httpcache.Guard(nil)}).Get(url)
 		if err != nil {
-			t.Fatalf("a request through a guard over nil = %v, want the server's answer", err)
+			t.Fatalf("a request through a guard over nil = %v, want the origin's answer", err)
 		}
 		resp.Body.Close()
 		if resp.StatusCode != http.StatusOK {
