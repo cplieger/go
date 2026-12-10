@@ -60,7 +60,7 @@ Its message is `ssrf proxy <host>:<port>: <reason>` with the proxy's host and po
 
 `KindInvalidHost` and `KindNonPublicIP` answer different questions, and the difference decides your remedy.
 
-- `KindNonPublicIP` means a well-formed host that points somewhere private, so the URL itself is the problem. Look for a different destination.
+- `KindNonPublicIP` means a well-formed host that points somewhere private, or a resolver that answered with a zoned or invalid address, so the destination itself is the problem. Look for a different destination or resolver.
 - `KindInvalidHost` means the string is not a host. It holds a non-ASCII or other illegal byte, bracketed authority syntax, an oversized name or label, or an IP literal with a zone identifier. Normalize your input instead, with an `xn--` A-label or `url.Hostname()`.
 
 ## Handling an error
