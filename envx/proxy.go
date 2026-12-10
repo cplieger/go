@@ -30,12 +30,14 @@ const noProxyReason = "not a valid proxy setting"
 
 // Proxy reads the outbound proxy settings, http_proxy, https_proxy and
 // no_proxy, each falling back to its uppercase form when the lowercase one
-// is empty or unset, and passes them to build once, an unset one as "".
-// Pass httpclient.ProxyFunc as build. A refusal from build comes back
-// naming the keys that supplied a value, with the reason build's error
-// declares through a ProxyReason method copied unchanged, or "not a valid
-// proxy setting" when it declares none or an empty one. It never shows
-// build's error text, wraps nothing, and returns the zero T.
+// is empty or unset, and passes them to build, an unset one as "".
+// Pass httpclient.ProxyFunc as build, which must have no side effects: after
+// a refusal Proxy calls it again with one value at a time and names the first
+// key whose value alone is refused, or every key that supplied a value when
+// none is. The refusal carries the reason build's error declares through a
+// ProxyReason method copied unchanged, or "not a valid proxy setting" when it
+// declares none or an empty one. It never shows build's error text, wraps
+// nothing, and returns the zero T.
 func Proxy[T any](build func(httpProxy, httpsProxy, noProxy string) (T, error)) (T, error) {
 	return Source{}.Proxy(build)
 }
@@ -43,12 +45,11 @@ func Proxy[T any](build func(httpProxy, httpsProxy, noProxy string) (T, error)) 
 // Proxy is the package-level [Proxy] over s.
 func (s Source) Proxy[T any](build func(httpProxy, httpsProxy, noProxy string) (T, error)) (T, error) {
 	var values [3]string
-	var from []string
-	for i, keys := range proxyKeys {
-		for _, k := range keys {
+	var keys [3]Key
+	for i, pair := range proxyKeys {
+		for _, k := range pair {
 			if v := s.getenv(k); v != "" {
-				values[i] = v
-				from = append(from, string(k))
+				values[i], keys[i] = v, k
 				break
 			}
 		}
@@ -57,12 +58,32 @@ func (s Source) Proxy[T any](build func(httpProxy, httpsProxy, noProxy string) (
 	if err == nil {
 		return got, nil
 	}
-	reason := noProxyReason
-	if r, ok := errors.AsType[proxyReasoner](err); ok && r.ProxyReason() != "" {
-		reason = r.ProxyReason()
-	}
 	var zero T
-	return zero, &proxyError{keys: from, reason: reason}
+	for i, v := range values {
+		if v == "" {
+			continue
+		}
+		var alone [3]string
+		alone[i] = v
+		if _, aloneErr := build(alone[0], alone[1], alone[2]); aloneErr != nil {
+			return zero, &proxyError{keys: []string{string(keys[i])}, reason: proxyReason(aloneErr)}
+		}
+	}
+	var from []string
+	for _, k := range keys {
+		if k != "" {
+			from = append(from, string(k))
+		}
+	}
+	return zero, &proxyError{keys: from, reason: proxyReason(err)}
+}
+
+// proxyReason is the reason err declares, or noProxyReason.
+func proxyReason(err error) string {
+	if r, ok := errors.AsType[proxyReasoner](err); ok && r.ProxyReason() != "" {
+		return r.ProxyReason()
+	}
+	return noProxyReason
 }
 
 // proxyError is Proxy's refusal: the keys and the fixed reason.
