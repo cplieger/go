@@ -3,9 +3,11 @@ package jsonx_test
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"math"
 	"net/netip"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -463,6 +465,7 @@ func TestUnmarshalLeavesTheDestinationUnchangedOnEveryError(t *testing.T) {
 		{"an empty document", ``, jsonx.Limits{}},
 		{"a negative bound", `{"a":1}`, jsonx.Limits{MaxDepth: -1}},
 		{"the decode's own type error", `{"a":"x"}`, jsonx.Limits{}},
+		{"an unknown member", `{"a":1,"zz":2}`, jsonx.Limits{RefuseUnknownFields: true}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -975,5 +978,154 @@ func TestALimitErrorUnwrapsToErrLimit(t *testing.T) {
 	t.Parallel()
 	if got := errors.Unwrap(&jsonx.LimitError{Kind: jsonx.KindDepth, Limit: 1}); got != jsonx.ErrLimit {
 		t.Errorf("errors.Unwrap(*LimitError) = %v, want ErrLimit", got)
+	}
+}
+
+// taggedX and plainX both give X at one depth of tagWins; the tagged one
+// takes it, as Go's embedding rule does.
+type taggedX struct {
+	X int `json:"X"`
+}
+
+type plainX struct{ X int }
+
+type tagWins struct {
+	taggedX
+	plainX
+}
+
+// taggedV and plainV both give V at one depth of tagWinsStruct, the tagged
+// one a struct.
+type taggedV struct {
+	V struct{ B int } `json:"V"`
+}
+
+type plainV struct{ V int }
+
+type tagWinsStruct struct {
+	taggedV
+	plainV
+}
+
+// dashed's S is skipped by its tag.
+type dashed struct {
+	S int `json:"-"`
+}
+
+// selfDecoding decodes itself, so no member of it is judged.
+type selfDecoding struct{ X int }
+
+func (*selfDecoding) UnmarshalJSON([]byte) error { return nil }
+
+// stdlibRefusesUnknown reports whether encoding/json's DisallowUnknownFields
+// refuses body into a fresh value of dst's element type. That refusal is an
+// untyped error, so only its text tells it from a type error.
+func stdlibRefusesUnknown(body string, dst any) bool {
+	dec := json.NewDecoder(strings.NewReader(body))
+	dec.DisallowUnknownFields()
+	err := dec.Decode(reflect.New(reflect.TypeOf(dst).Elem()).Interface())
+	return err != nil && strings.HasPrefix(err.Error(), "json: unknown field ")
+}
+
+func TestUnmarshalRefusesUnknownFieldsAsEncodingJSONDoes(t *testing.T) {
+	t.Parallel()
+	type x struct{ X int }
+	for _, tc := range []struct {
+		name    string
+		body    string
+		dst     any
+		refused bool
+	}{
+		{"an unknown top-level member", `{"name":"a","intall":1}`, new(struct {
+			Name string `json:"name"`
+		}), true},
+		{"an unknown nested member", `{"o":{"b":1,"zz":2}}`, new(struct {
+			O struct{ B int } `json:"o"`
+		}), true},
+		{"an unknown member with a null value", `{"zz":null}`, new(x), true},
+		{"any member of an empty struct", `{"a":1}`, new(struct{}), true},
+		{"a known member in another case", `{"x":1}`, new(x), false},
+		{"a known member folded by Unicode", "{\"\u212a\":1}", new(struct{ K int }), false},
+		{"any member of a map", `{"anything":{"deeper":1}}`, new(map[string]any), false},
+		{"any member of an any", `{"anything":{"deeper":1}}`, new(any), false},
+		{"any member of an interface field", `{"v":{"zz":1}}`, new(struct {
+			V any `json:"v"`
+		}), false},
+		{"an unknown member of a struct in a map", `{"k":{"zz":1}}`, new(map[string]x), true},
+		{"an unknown member of a struct in a slice", `[{"X":1},{"zz":1}]`, new([]x), true},
+		{"an unknown member of a struct behind a pointer", `{"p":{"zz":1}}`, new(struct {
+			P *x `json:"p"`
+		}), true},
+		{"an unknown member of a struct in a fixed array", `[{"zz":1}]`, new([1]x), true},
+		{"an unknown member past a fixed array's length", `[{"X":1},{"zz":1}]`, new([1]x), false},
+		{"an unknown member below an element past a fixed array's length", `[{},{"O":{"zz":1}}]`, new([1]struct{ O x }), false},
+		{"a field skipped by its tag, by its Go name", `{"S":1}`, new(dashed), true},
+		{"a promoted field", `{"ID":1}`, new(withEmbedded), false},
+		{"a field hidden by a shallower one", `{"Env":{"x":"1"}}`, new(shallowEnv), false},
+		{"a name two embedded structs give at one depth", `{"Env":{}}`, new(twinEnv), true},
+		{"a name the tagged one of two embedded structs takes", `{"X":1}`, new(tagWins), false},
+		{"an unknown member below the tagged one of two embedded fields", `{"V":{"zz":1}}`, new(tagWinsStruct), true},
+		{"an unknown member beside a self-embedding pointer", `{"zz":1}`, new(selfEmbedded), true},
+		{"any member of a RawMessage", `{"raw":{"zz":1}}`, new(struct{ Raw json.RawMessage }), false},
+		{"any member of a type that decodes itself", `{"c":{"zz":1}}`, new(struct {
+			C selfDecoding `json:"c"`
+		}), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := stdlibRefusesUnknown(tc.body, tc.dst); got != tc.refused {
+				t.Fatalf("encoding/json DisallowUnknownFields refusal of %s = %v, want %v; the table no longer matches encoding/json", tc.body, got, tc.refused)
+			}
+			lim := generous()
+			lim.RefuseUnknownFields = true
+			err := jsonx.Unmarshal([]byte(tc.body), tc.dst, lim)
+			if refused := errors.Is(err, jsonx.ErrUnknownField); refused != tc.refused {
+				t.Fatalf("Unmarshal(%s) unknown-field refusal = %v (%v), want %v", tc.body, refused, err, tc.refused)
+			}
+			if !tc.refused && err != nil {
+				t.Errorf("Unmarshal(%s) = %v, want nil", tc.body, err)
+			}
+		})
+	}
+}
+
+// An odd tag name is a field under either spelling, because which one an
+// encoding/json version gives the field is its own; a member under the
+// spelling it does not give is accepted and dropped.
+func TestUnmarshalAcceptsEitherSpellingOfAnOddTagName(t *testing.T) {
+	t.Parallel()
+	lim := generous()
+	lim.RefuseUnknownFields = true
+	for _, body := range []string{`{"a·b":1}`, `{"Odd":1}`} {
+		if err := jsonx.Unmarshal([]byte(body), new(oddTagBeside), lim); err != nil {
+			t.Errorf("Unmarshal(%s) = %v, want nil", body, err)
+		}
+	}
+}
+
+func TestUnmarshalAcceptsUnknownFieldsByDefault(t *testing.T) {
+	t.Parallel()
+	got := pair{A: 9}
+	if err := jsonx.Unmarshal([]byte(`{"b":2,"zz":3}`), &got, generous()); err != nil {
+		t.Fatalf("Unmarshal = %v, want nil with RefuseUnknownFields unset", err)
+	}
+	if got != (pair{B: 2}) {
+		t.Errorf("destination = %+v, want {A:0 B:2}", got)
+	}
+}
+
+func TestAnUnknownFieldErrorCarriesNoDocumentBytes(t *testing.T) {
+	t.Parallel()
+	const marker = "MARKERabcdefghij"
+	lim := generous()
+	lim.RefuseUnknownFields = true
+	err := jsonx.Unmarshal([]byte(`{"a":1,"`+marker+`":"`+marker+`"}`), new(pair), lim)
+	if !errors.Is(err, jsonx.ErrUnknownField) {
+		t.Fatalf("Unmarshal = %v, want ErrUnknownField", err)
+	}
+	for _, format := range []string{"%s", "%v", "%+v", "%#v"} {
+		if text := fmt.Sprintf(format, err); strings.Contains(text, "MARKER") {
+			t.Errorf("Sprintf(%q, err) = %q, carries the member name", format, text)
+		}
 	}
 }

@@ -98,3 +98,54 @@ func noncharacterIn(v any) (string, bool) {
 	}
 	return "", false
 }
+
+// fuzzForm is the destination FuzzRefuseUnknownFieldsAsEncodingJSON decodes
+// into: struct members at several depths, through every container a struct
+// can sit in, beside a map and an any whose members are never unknown.
+type fuzzForm struct {
+	embeddedBase
+	Name  string                  `json:"name"`
+	Inner struct{ B, C int }      `json:"inner"`
+	Ptr   *pair                   `json:"ptr"`
+	List  []pair                  `json:"list"`
+	Two   [2]pair                 `json:"two"`
+	ByKey map[string]pair         `json:"by_key"`
+	Free  map[string]any          `json:"free"`
+	Any   any                     `json:"any"`
+	Raw   json.RawMessage         `json:"raw"`
+	Deep  struct{ Pairs []*pair } `json:"deep"`
+}
+
+// FuzzRefuseUnknownFieldsAsEncodingJSON pins RefuseUnknownFields to
+// encoding/json's DisallowUnknownFields on one destination: a body Unmarshal
+// accepts without the field, it accepts with the field exactly when the
+// stdlib decoder accepts it, and a refusal is ErrUnknownField.
+func FuzzRefuseUnknownFieldsAsEncodingJSON(f *testing.F) {
+	for _, seed := range []string{
+		`{}`, `{"name":"a"}`, `{"intall":"a"}`, `{"NAME":"a"}`, `{"ID":1}`, `{"id":1}`,
+		`{"inner":{"B":1,"zz":2}}`, `{"ptr":{"a":1,"zz":2}}`, `{"list":[{"a":1},{"zz":1}]}`,
+		`{"two":[{},{},{"zz":1}]}`, `{"two":[{},{"zz":1}]}`, `{"by_key":{"k":{"zz":1}}}`,
+		`{"free":{"zz":{"yy":1}}}`, `{"any":{"zz":1}}`, `{"raw":{"zz":1}}`,
+		`{"deep":{"Pairs":[null,{"zz":1}]}}`, `{"zz":null}`, `{"name":"a","inner":{"c":1}}`,
+	} {
+		f.Add([]byte(seed))
+	}
+	f.Fuzz(func(t *testing.T, data []byte) {
+		lim := jsonx.Limits{MaxBytes: 1 << 20, MaxElements: 1 << 16, MaxDepth: 256}
+		if jsonx.Unmarshal(data, new(fuzzForm), lim) != nil {
+			return
+		}
+		dec := json.NewDecoder(bytes.NewReader(data))
+		dec.UseNumber()
+		dec.DisallowUnknownFields()
+		stdErr := dec.Decode(new(fuzzForm))
+		lim.RefuseUnknownFields = true
+		err := jsonx.Unmarshal(data, new(fuzzForm), lim)
+		if (err == nil) != (stdErr == nil) {
+			t.Fatalf("Unmarshal(%q) under RefuseUnknownFields = %v, encoding/json DisallowUnknownFields = %v", data, err, stdErr)
+		}
+		if err != nil && !errors.Is(err, jsonx.ErrUnknownField) {
+			t.Fatalf("Unmarshal(%q) under RefuseUnknownFields = %v, want ErrUnknownField", data, err)
+		}
+	})
+}

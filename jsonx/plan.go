@@ -23,8 +23,16 @@ type plan struct {
 	// exact and folded map a struct's member names, as written and folded,
 	// to field types; a nil value is a name with no single field.
 	exact, folded map[string]reflect.Type
+	// dropped holds the exact names json.Unmarshal fills no field for, two
+	// fields at one depth with no single tagged one among them. They stay in
+	// exact to hide deeper fields and are left out of folded.
+	dropped map[string]bool
 	// elem is the destination of every member or element of a non-struct.
 	elem reflect.Type
+	// arrayLen is how many elements a Go array destination fills; json.Unmarshal
+	// skips the rest unread.
+	arrayLen int
+	array    bool
 }
 
 // unresolved is the plan of a destination the walk cannot see into.
@@ -80,7 +88,9 @@ func buildPlan(t reflect.Type) *plan {
 			return &plan{elem: t}
 		}
 		return unresolved
-	case reflect.Slice, reflect.Array:
+	case reflect.Array:
+		return &plan{elem: t.Elem(), canon: foldKey, array: true, arrayLen: t.Len()}
+	case reflect.Slice:
 		return &plan{elem: t.Elem(), canon: foldKey}
 	default:
 		return unresolved
@@ -151,22 +161,54 @@ func structPlan(t reflect.Type) *plan {
 	level := []embed{{t: t}}
 	visited := map[reflect.Type]bool{t: true}
 	for len(level) > 0 {
-		names := map[string]reflect.Type{}
+		names := map[string]fieldName{}
 		var next []embed
 		for _, e := range level {
 			next = e.addFields(names, next, visited)
 		}
-		for name, ft := range names {
+		for name, fn := range names {
 			if _, hidden := p.exact[name]; !hidden {
-				p.exact[name] = ft
+				p.take(name, fn)
 			}
 		}
 		level = next
 	}
 	for name, ft := range p.exact {
-		addName(p.folded, foldKey(name), ft)
+		if !p.dropped[name] {
+			addName(p.folded, foldKey(name), ft)
+		}
 	}
 	return p
+}
+
+// fieldName is every field one embedding depth gives a name: the type of the
+// first and of the last tagged one, how many there are and how many of them a
+// tag names. unsure marks a field whose name an encoding/json version decides,
+// so the depth's fields are never called ambiguous.
+type fieldName struct {
+	t, taggedT     reflect.Type
+	fields, tagged int
+	unsure         bool
+}
+
+// take records the fields one depth gives name. Of two or more, json.Unmarshal
+// fills the one tagged field, or none when the tags do not single one out.
+func (p *plan) take(name string, fn fieldName) {
+	switch {
+	case fn.fields == 1:
+		p.exact[name] = fn.t
+		return
+	case fn.tagged == 1 && !fn.unsure:
+		p.exact[name] = fn.taggedT
+		return
+	}
+	p.exact[name] = nil
+	if !fn.unsure {
+		if p.dropped == nil {
+			p.dropped = map[string]bool{}
+		}
+		p.dropped[name] = true
+	}
 }
 
 // embed is one struct whose fields a struct plan takes at one depth. An
@@ -180,7 +222,7 @@ type embed struct {
 
 // addFields adds e's field names at this depth to names and returns next
 // with the structs e embeds appended.
-func (e embed) addFields(names map[string]reflect.Type, next []embed, visited map[reflect.Type]bool) []embed {
+func (e embed) addFields(names map[string]fieldName, next []embed, visited map[reflect.Type]bool) []embed {
 	for sf := range e.t.Fields() {
 		tag := sf.Tag.Get("json")
 		if tag == "-" {
@@ -208,21 +250,35 @@ func (e embed) addFields(names map[string]reflect.Type, next []embed, visited ma
 }
 
 // addField adds one field's name to names: its tag name, else its Go name.
-func (e embed) addField(names map[string]reflect.Type, tagName, goName string, ft reflect.Type) {
+func (e embed) addField(names map[string]fieldName, tagName, goName string, ft reflect.Type) {
 	if e.opaque {
 		ft = nil
 	}
 	switch {
 	case tagName == "":
-		addName(names, goName, ft)
+		addField(names, goName, fieldName{t: ft})
 	case plainTagName(tagName):
-		addName(names, tagName, ft)
+		addField(names, tagName, fieldName{t: ft, tagged: 1})
 	default:
 		// Which name an encoding/json version gives this field is its own,
 		// so neither resolves.
-		addName(names, tagName, nil)
-		addName(names, goName, nil)
+		addField(names, tagName, fieldName{unsure: true})
+		addField(names, goName, fieldName{unsure: true})
 	}
+}
+
+func addField(names map[string]fieldName, name string, f fieldName) {
+	have := names[name]
+	if have.fields == 0 {
+		have.t = f.t
+	}
+	have.fields++
+	if f.tagged > 0 {
+		have.taggedT = f.t
+	}
+	have.tagged += f.tagged
+	have.unsure = have.unsure || f.unsure
+	names[name] = have
 }
 
 // descend appends the struct ft that a field of e embeds, untagged, to next.
@@ -268,4 +324,17 @@ func (p *plan) member(key, seen string) reflect.Type {
 		return t
 	}
 	return p.folded[seen]
+}
+
+// unknown reports that a struct plan fills no field for the member named
+// key, seen being key as this plan compares it.
+func (p *plan) unknown(key, seen string) bool {
+	if p.exact == nil {
+		return false
+	}
+	if _, ok := p.exact[key]; ok && !p.dropped[key] {
+		return false
+	}
+	_, ok := p.folded[seen]
+	return !ok
 }
