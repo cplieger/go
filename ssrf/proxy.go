@@ -23,8 +23,7 @@ import (
 )
 
 // proxyHandshakeTimeout bounds the proxy's TLS and tunnel handshake when the
-// dial's context has no earlier deadline, as TLSHandshakeTimeout bounds the
-// origin's.
+// dial has no earlier deadline, as TLSHandshakeTimeout bounds the origin's.
 const proxyHandshakeTimeout = 10 * time.Second
 
 // maxConnectResponse caps the bytes read for a CONNECT answer, which is a
@@ -480,7 +479,9 @@ func routeRequest(ctx context.Context, scheme, authority string) *http.Request {
 }
 
 // tunnel resolves the proxy once and opens a tunnel to each target in turn,
-// sharing ctx's deadline between them as a direct dial shares its addresses'.
+// sharing the dial's deadline between them as a direct dial shares its
+// addresses', so a dialer Timeout bounds the tunnels under net/http's
+// deadline-free dial context.
 // Only a refusal, close or timeout after the proxy has the whole tunnel
 // request moves on to the next target; any other failure is the proxy's own
 // and would repeat.
@@ -492,7 +493,7 @@ func (p *proxyDialer) tunnel(ctx context.Context, pt *proxyTarget, targets []tun
 		}
 		return nil, p.fail(ctx, ProxyLookupFailed, pt.addr, err)
 	}
-	deadline := contextDeadline(ctx)
+	deadline := dialDeadline(ctx, &p.dialer)
 	var lastErr error
 	for i, target := range targets {
 		if ctx.Err() != nil {

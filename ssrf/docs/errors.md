@@ -48,7 +48,7 @@ Its message is `ssrf proxy <host>:<port>: <reason>` with the proxy's host and po
 | `ProxyLookupFailed` | `lookup_failed` | The proxy's host name did not resolve |
 | `ProxyDialFailed` | `dial_failed` | No address of the proxy accepted the connection |
 | `ProxyTLSFailed` | `tls_failed` | The TLS handshake with an `https://` proxy failed, an untrusted certificate included. Pass its CA with `WithProxyTLS` |
-| `ProxyTimeout` | `timeout` | The proxy handshake outlived the dial's context deadline or 10 seconds |
+| `ProxyTimeout` | `timeout` | The proxy handshake outlived its share of the dial's deadline or 10 seconds |
 | `ProxyAuthRequired` | `auth_required` | The proxy asked for credentials or refused the ones sent |
 | `ProxyRefused` | `refused` | The proxy refused the tunnel, for example with a 403 |
 | `ProxyClosed` | `closed` | The proxy closed the connection before the tunnel opened |
