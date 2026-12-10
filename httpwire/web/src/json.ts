@@ -37,8 +37,11 @@ const ESCAPES = new Map([
 
 class Reader {
   private i = 0;
+  private readonly text: string;
 
-  constructor(private readonly text: string) {}
+  constructor(text: string) {
+    this.text = text;
+  }
 
   document(inexact: (holder: object, key: string) => void): unknown {
     const stack: Open[] = [];

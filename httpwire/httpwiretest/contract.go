@@ -1,6 +1,6 @@
 // Package httpwiretest checks an app's httpwire API from its handler tests:
-// every answer against the row's declared shapes in the document the API
-// runs with, and each owner package's sentinels against its code table.
+// every answer against its row's declared statuses, Go types and bounds,
+// and each owner package's sentinels against its code table.
 package httpwiretest
 
 import (
@@ -16,12 +16,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/httpwire/internal/wirelink"
 )
-
-const codeOutcomeUnknown = "outcome_unknown"
 
 // Case is one request Contract serves. A case naming no row, a Stream row,
 // or a request the API routes to another row fails.
@@ -47,8 +45,9 @@ type options struct {
 }
 
 // WithSameShape serves every case of a read row with Changes and no Personal
-// as both principals, and fails the row when the guard gives them two shapes
-// or their answers differ as JSON values (a List answer's cursors left out).
+// as both principals, and fails the row when the guard, which must be a
+// ShapeGuard, gives the principals it admits or refuses two shapes, or
+// their answers differ as JSON values (a List answer's cursors left out).
 // Every such row then needs a case. It may be passed more than once; each
 // pair runs over every such case.
 func WithSameShape(s SameShape) Option {
@@ -56,12 +55,10 @@ func WithSameShape(s SameShape) Option {
 }
 
 // Contract serves each case through api and fails t, naming the row, on any
-// answer outside the row's shapes in the document api was built with (a
-// status, body, media type or envelope; a refusal's request_id may name an
-// earlier request, as a replay's does, and a HEAD answer's body is not
-// read), and fails every
-// write row whose union holds outcome_unknown and that
-// is not Keyed. docs/testing.md lists each check.
+// answer outside the row's declared shapes (a status, body, media type or
+// envelope; a refusal's request_id may name an earlier request, as a
+// replay's does, and a HEAD answer's body is not read). docs/testing.md
+// lists each check.
 func Contract(t testing.TB, api *httpwire.API, cases []Case, opts ...Option) {
 	t.Helper()
 	if api == nil {
@@ -75,7 +72,6 @@ func Contract(t testing.TB, api *httpwire.API, cases []Case, opts ...Option) {
 		}
 	}
 	c := newChecker(t, api)
-	c.unkeyedOutcomes()
 	covered := map[string]bool{}
 	for _, cs := range cases {
 		ep, body, ok := c.admit(cs)
@@ -104,7 +100,6 @@ func sameShapeRow(ep *httpwire.Endpoint) bool {
 type checker struct {
 	t       testing.TB
 	api     *httpwire.API
-	schema  *httpwire.Schema
 	guard   httpwire.Guard
 	catalog *httpwire.Catalog
 	rows    map[string]*httpwire.Endpoint
@@ -117,7 +112,6 @@ func newChecker(t testing.TB, api *httpwire.API) *checker {
 	b := wirelink.Inspect(api)
 	tb := api.Table()
 	c := &checker{t: t, api: api, catalog: tb.Catalog, rows: map[string]*httpwire.Endpoint{}, mux: http.NewServeMux(), prefix: tb.Prefix}
-	c.schema, _ = b.Schema.(*httpwire.Schema)
 	c.guard, _ = b.Guard.(httpwire.Guard)
 	add := func(ep *httpwire.Endpoint) {
 		c.rows[ep.Name] = ep
@@ -128,16 +122,6 @@ func newChecker(t testing.TB, api *httpwire.API) *checker {
 		add(&tb.Endpoints[i])
 	}
 	return c
-}
-
-// unkeyedOutcomes fails every write row that can answer outcome_unknown
-// and is not Keyed.
-func (c *checker) unkeyedOutcomes() {
-	for _, ep := range c.order {
-		if ep.Method != http.MethodGet && ep.Method != http.MethodHead && !ep.Keyed && slices.Contains(ep.Errors, codeOutcomeUnknown) {
-			c.t.Errorf("httpwiretest: row %q is a write whose union holds %s, so a resend may run it twice; make the row Keyed", ep.Name, codeOutcomeUnknown)
-		}
-	}
 }
 
 // uncovered fails every row WithSameShape covers that no case served.
@@ -222,7 +206,7 @@ func (c *checker) check(ep *httpwire.Endpoint, r *http.Request, a answer) {
 	resp, declared := statuses[st]
 	switch {
 	case declared && r.Method != http.MethodHead:
-		c.success(ep, st, resp, a)
+		success(ep, st, resp, a)
 		if ep.List && st == wirelink.Primary(ep) {
 			if p := wirelink.PageProblem(r, a.rec.Body.Bytes()); p != "" {
 				a.fail("the page breaks a page rule: %s", p)
@@ -355,7 +339,7 @@ func sortedKeys(m map[int]reflect.Type) []int {
 	return keys
 }
 
-func (c *checker) success(ep *httpwire.Endpoint, status int, resp reflect.Type, a answer) {
+func success(ep *httpwire.Endpoint, status int, resp reflect.Type, a answer) {
 	body := a.rec.Body.Bytes()
 	switch {
 	case ep.Kind == httpwire.Redirect:
@@ -370,9 +354,8 @@ func (c *checker) success(ep *httpwire.Endpoint, status int, resp reflect.Type, 
 		}
 	default:
 		if mediaIs(a, mediaJSON, "the row declares") {
-			decodes(a, body, resp)
-			for _, fe := range c.schema.CheckBody(ep.Name, status, body) {
-				a.fail("the body breaks the document at %q: %s (%s)", fe.Path, fe.Message, fe.Code)
+			for _, p := range wirelink.Answer(resp, body, "") {
+				a.fail("the body breaks %s %s", resp, p)
 			}
 		}
 	}
@@ -405,17 +388,6 @@ func mediaIs(a answer, want, whose string) bool {
 	return true
 }
 
-// decodes fails a body that does not decode into a new value of rt. A
-// member rt lacks is the document's to judge, since an answer is open; the
-// schema check refuses data after the value.
-func decodes(a answer, body []byte, rt reflect.Type) {
-	dec := json.NewDecoder(bytes.NewReader(body))
-	if err := dec.Decode(reflect.New(rt).Interface()); err != nil {
-		a.fail("the body does not decode into %s: %v", rt, err)
-		return
-	}
-}
-
 func (c *checker) refusal(ep *httpwire.Endpoint, a answer) {
 	if !mediaIs(a, mediaJSON, "an error envelope is") {
 		return
@@ -434,13 +406,20 @@ func (c *checker) refusal(ep *httpwire.Endpoint, a answer) {
 	if !httpserver.ValidRequestID(env.RequestID) {
 		a.fail("request_id %q is not a valid request id", env.RequestID)
 	}
-	for _, fe := range c.schema.CheckBody(ep.Name, a.rec.Code, a.rec.Body.Bytes()) {
-		a.fail("the envelope breaks the document at %q: %s (%s)", fe.Path, fe.Message, fe.Code)
+	dt, typed := c.catalog.Detail(env.Code)
+	switch {
+	case len(env.Detail) > 0 && !typed:
+		a.fail("code %q carries a detail, which its catalog entry types none of", env.Code)
+	case len(env.Detail) > 0:
+		for _, p := range wirelink.Answer(dt, env.Detail, "detail") {
+			a.fail("the detail breaks %s %s", dt, p)
+		}
 	}
 }
 
 // sameShape serves r as both principals of p with one request id and fails
-// the row when the guard tells their shapes apart or their answers differ.
+// the row when the guard refuses either, tells their shapes apart, or their
+// answers differ.
 func (c *checker) sameShape(ep *httpwire.Endpoint, r *http.Request, body []byte, p SameShape) {
 	id := httpserver.NewRequestID()
 	as := func(f func(*http.Request) *http.Request) *http.Request {
@@ -458,17 +437,45 @@ func (c *checker) sameShape(ep *httpwire.Endpoint, r *http.Request, body []byte,
 		c.t.Errorf("httpwiretest: row %q: a SameShape principal function is nil or answered a nil request", ep.Name)
 		return
 	}
-	if c.guard != nil {
-		if sa, sb := c.guard.Shape(ra), c.guard.Shape(rb); sa.Principal != sb.Principal || !slices.Equal(sa.Scopes, sb.Scopes) {
-			c.t.Errorf("httpwiretest: row %q: the guard gives the two SameShape principals different shapes, %+v and %+v", ep.Name, sa, sb)
-			return
-		}
+	if c.guard != nil && !c.sameAdmission(ep, ra, rb) {
+		return
 	}
 	a, b := c.serve(ep, ra), c.serve(ep, rb)
 	if a.Code != b.Code || !sameBody(ep.List, a.Body.Bytes(), b.Body.Bytes()) {
 		c.t.Errorf("httpwiretest: row %q: the two SameShape principals' answers differ, so the row's reads differ per principal and it must be Personal: %d %s and %d %s",
 			ep.Name, a.Code, clip(a.Body.Bytes()), b.Code, clip(b.Body.Bytes()))
 	}
+}
+
+// sameAdmission reports whether the guard admits both of a SameShape pair's
+// requests at one shape, failing the row when it does not.
+func (c *checker) sameAdmission(ep *httpwire.Endpoint, ra, rb *http.Request) bool {
+	sg, ok := c.guard.(httpwire.ShapeGuard)
+	if !ok {
+		c.t.Errorf("httpwiretest: row %q: WithSameShape needs a Guard implementing httpwire.ShapeGuard", ep.Name)
+		return false
+	}
+	pa, okA := admitted(c.guard, ep, ra)
+	pb, okB := admitted(c.guard, ep, rb)
+	if sa, sb := sg.Shape(pa), sg.Shape(pb); sa.Principal != sb.Principal || !slices.Equal(sa.Scopes, sb.Scopes) {
+		c.t.Errorf("httpwiretest: row %q: the guard gives the two SameShape principals different shapes, %+v and %+v", ep.Name, sa, sb)
+		return false
+	}
+	if !okA || !okB {
+		c.t.Errorf("httpwiretest: row %q: the guard refuses a SameShape principal, so the two answers compare no read", ep.Name)
+		return false
+	}
+	return true
+}
+
+// admitted runs g's admission of a bodiless copy of r on ep, answering the
+// principal it admits or refuses, and ok false for a refusal.
+func admitted(g httpwire.Guard, ep *httpwire.Endpoint, r *http.Request) (httpwire.Principal, bool) {
+	c := r.Clone(r.Context())
+	c.Body, c.GetBody, c.ContentLength = http.NoBody, nil, 0
+	v, ok := wirelink.Admitted(g.Admit(c, ep.Name, ep.Access, ep.Held || ep.Kind == httpwire.Stream))
+	p, _ := v.(httpwire.Principal)
+	return p, ok
 }
 
 // sameBody compares two bodies as JSON values, a List answer's sealed

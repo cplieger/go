@@ -34,6 +34,27 @@ Both accessors hand back text your own caller supplied, the URL or host it asked
 
 When a redirect is refused because its target failed a check, the policy returns the target's own `Kind`, such as `KindBadScheme`, rather than one value for every refused redirect.
 
+## Proxy failures
+
+A connection through a [`WithProxy`](transport.md#through-a-proxy) proxy that fails at the proxy returns a `*ssrf.ProxyError`, and `errors.As` finds it inside the error an `http.Client` returns. A refusal of the destination itself is still an `*ssrf.Error`. Switch on the error's `Reason` field, a `ProxyReason` whose `String` is the snake_case label the `ssrf proxy failed` log line carries.
+
+Its message is `ssrf proxy <host>:<port>: <reason>` with the proxy's host and port, or `ssrf proxy: <reason>` when the proxy URL holds no valid host and port, or no proxy URL was given. No message, `%+v` rendering or log line holds the proxy URL, its username or its password. `Unwrap` returns the network, TLS or DNS error behind a failure, and nil where that error's text could quote the proxy function's error or the proxy's answer.
+
+| Reason | Label | Meaning |
+| --- | --- | --- |
+| `ProxyFuncFailed` | `func_failed` | The `WithProxy` function returned an error, which is dropped because its text can quote the proxy URL |
+| `ProxyInvalidURL` | `invalid_url` | The proxy URL has an unusable host or port, a path, query or fragment, or a username and password its protocol cannot carry |
+| `ProxySchemeRefused` | `scheme_refused` | The scheme is not `http`, `https` or `socks5`. Use `socks5://` in place of `socks5h://` |
+| `ProxyLookupFailed` | `lookup_failed` | The proxy's host name did not resolve |
+| `ProxyDialFailed` | `dial_failed` | No address of the proxy accepted the connection |
+| `ProxyTLSFailed` | `tls_failed` | The TLS handshake with an `https://` proxy failed, an untrusted certificate included. Pass its CA with `WithProxyTLS` |
+| `ProxyTimeout` | `timeout` | The proxy handshake outlived the dial's context deadline or 10 seconds |
+| `ProxyAuthRequired` | `auth_required` | The proxy asked for credentials or refused the ones sent |
+| `ProxyRefused` | `refused` | The proxy refused the tunnel, for example with a 403 |
+| `ProxyClosed` | `closed` | The proxy closed the connection before the tunnel opened |
+| `ProxyBadResponse` | `bad_response` | The proxy's answer was malformed, over 16 KiB, or followed by data before the client spoke |
+| `ProxyFixedHostInvalid` | `fixed_host_invalid` | A `WithFixedHosts` entry is not a host name the host check accepts |
+
 ## Invalid host or non-public address
 
 `KindInvalidHost` and `KindNonPublicIP` answer different questions, and the difference decides your remedy.

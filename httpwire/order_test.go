@@ -5,32 +5,33 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/httpwire"
 )
 
-// orderGuard records each row it guards a request of, and refuses one
-// carrying the header Refuse with auth_required.
+// orderGuard records each row it admits a request of, refuses one
+// carrying the header Refuse with auth_required, and admits one carrying
+// X-Key as that key.
 type orderGuard struct {
 	fixtureGuard
-	catalog *httpwire.Catalog
-	ran     *[]string
+	ran *[]string
 }
 
-func (g orderGuard) Wrap(ep *httpwire.Endpoint, next http.Handler) http.Handler {
-	name := ep.Name
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		*g.ran = append(*g.ran, name)
-		if r.Header.Get("Refuse") != "" {
-			g.catalog.WriteError(w, r, &httpwire.Error{Code: "auth_required", Message: "sign in"})
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
+func (g orderGuard) Admit(r *http.Request, row string, a httpwire.Access, holds bool) httpwire.Admission {
+	*g.ran = append(*g.ran, row)
+	switch k := r.Header.Get("X-Key"); {
+	case r.Header.Get("Refuse") != "":
+		return httpwire.Refuse(httpwire.Anonymous(), &httpwire.Error{Code: "auth_required", Message: "sign in"}, `Cookie realm="fixture"`)
+	case k != "" && a.Class != httpwire.Public:
+		return httpwire.Admitted(r.Context(), httpwire.KeyPrincipal(k, nil), "key")
+	}
+	return g.fixtureGuard.Admit(r, row, a, holds)
 }
 
 // orderCase is the fixture table under orderGuard, each handler recording
@@ -44,7 +45,7 @@ type orderCase struct {
 func newOrderCase(t *testing.T) *orderCase {
 	t.Helper()
 	o := &orderCase{apiCase: newCase(t)}
-	o.opts["guard"] = httpwire.WithGuard(orderGuard{catalog: o.tb.Catalog, ran: &o.guarded})
+	o.opts["guard"] = httpwire.WithGuard(orderGuard{ran: &o.guarded})
 	o.binds["jobs.list"] = httpwire.Bind("jobs.list", func(context.Context, httpwire.Call[noP, jobQuery, noB, noH]) ([]job, error) {
 		o.handled = append(o.handled, "jobs.list")
 		return nil, nil
@@ -77,6 +78,7 @@ func request(method, target, body string, header ...string) *http.Request {
 	if r.Header.Get("Content-Type") == "" && method != http.MethodGet && method != http.MethodHead {
 		r.Header.Set("Content-Type", "application/json")
 	}
+	expectSession(r)
 	return r
 }
 
@@ -175,7 +177,7 @@ func TestClientFloorUnmatched(t *testing.T) {
 		method string
 		target string
 		header []string
-		want   httpserver.ErrorCode
+		want   errcode.Code
 	}{
 		"a path no row has, below the floor":     {floorOption(), http.MethodGet, "/api/gone", []string{"Fixture-Version", "1"}, "upgrade_required"},
 		"a path no row has, at the floor":        {floorOption(), http.MethodGet, "/api/gone", []string{"Fixture-Version", "2"}, "not_found"},
@@ -282,13 +284,12 @@ func TestGuardRunsBeforeDecoding(t *testing.T) {
 	}
 }
 
-func TestEmptyCredentialIsInternalNotRun(t *testing.T) {
+// An empty cursor owner on a protected row is the wiring fault it is:
+// internal_not_run, logged, before any decode.
+func TestEmptyOwnerIsInternalNotRun(t *testing.T) {
 	for name, opt := range map[string]func(c *orderCase){
-		"the credential": func(c *orderCase) {
-			c.opts["credential"] = httpwire.WithCredential(func(*http.Request) string { return "" })
-		},
 		"the cursor owner": func(c *orderCase) {
-			c.opts["cursorOwner"] = httpwire.WithCursorOwner(func(*http.Request) string { return "" })
+			c.opts["cursorOwner"] = httpwire.WithCursorOwner(func(httpwire.Principal) string { return "" })
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -315,8 +316,8 @@ func TestEmptyCredentialIsInternalNotRun(t *testing.T) {
 	}
 }
 
-// keyRateCase makes jobs.get admit a key and passes a limiter whose key
-// function reads the X-Key header.
+// keyRateCase makes jobs.get admit a key, which orderGuard admits from the
+// X-Key header, under a limiter of one token per interval.
 func keyRateCase(t *testing.T, interval time.Duration) *orderCase {
 	t.Helper()
 	o := newOrderCase(t)
@@ -325,10 +326,7 @@ func keyRateCase(t *testing.T, interval time.Duration) *orderCase {
 	if err != nil {
 		t.Fatal(err)
 	}
-	o.opts["keyRate"] = httpwire.WithKeyRate(l, func(r *http.Request) (string, bool) {
-		k := r.Header.Get("X-Key")
-		return k, k != ""
-	})
+	o.opts["keyRate"] = httpwire.WithKeyRate(l)
 	return o
 }
 
@@ -377,6 +375,20 @@ func TestKeyRate(t *testing.T) {
 			t.Errorf("the admitted request answered %d", rec.Code)
 		}
 	})
+	t.Run("any limiter with Take", func(t *testing.T) {
+		o := keyRateCase(t, time.Hour)
+		l := &takeOnce{}
+		o.opts["keyRate"] = httpwire.WithKeyRate(l)
+		api := o.mustBuild(t)
+		answer(api, request(http.MethodGet, "/api/jobs/one", "", "X-Key", "k1"))
+		rec := answer(api, request(http.MethodGet, "/api/jobs/one", "", "X-Key", "k1"))
+		if env := envelopeOf(t, rec); rec.Code != http.StatusTooManyRequests || env.Code != "rate_limited" || rec.Header().Get("Retry-After") != "2" {
+			t.Errorf("answer %d %s Retry-After %q, want 429 rate_limited 2", rec.Code, env.Code, rec.Header().Get("Retry-After"))
+		}
+		if !slices.Equal(l.keys, []string{"k1", "k1"}) {
+			t.Errorf("Take saw %q, want the admitted key twice", l.keys)
+		}
+	})
 	t.Run("the rate comes before decoding", func(t *testing.T) {
 		o := keyRateCase(t, time.Hour)
 		api := o.mustBuild(t)
@@ -391,15 +403,12 @@ func TestKeyRate(t *testing.T) {
 func TestHeldRowRunsThroughHold(t *testing.T) {
 	newHold := func(o *orderCase, refuse bool) *int {
 		held := 0
-		o.opts["hold"] = httpwire.WithHold(func(next http.Handler) http.Handler {
-			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				held++
-				if refuse {
-					o.tb.Catalog.WriteError(w, r, &httpwire.Error{Code: "held_limit", Message: "too many waits", RetryAfter: 5 * time.Second})
-					return
-				}
-				next.ServeHTTP(w, r)
-			})
+		o.opts["hold"] = httpwire.WithHold(func(*http.Request) (func(), *httpwire.Error) {
+			held++
+			if refuse {
+				return nil, &httpwire.Error{Code: "held_limit", Message: "too many waits", RetryAfter: 5 * time.Second}
+			}
+			return nil, nil
 		})
 		return &held
 	}
@@ -434,4 +443,14 @@ func TestHeldRowRunsThroughHold(t *testing.T) {
 			t.Errorf("held %d times", *held)
 		}
 	})
+}
+
+// takeOnce admits each key's first request and refuses the rest for two
+// seconds.
+type takeOnce struct{ keys []string }
+
+func (l *takeOnce) Take(key string) (time.Duration, bool) {
+	seen := slices.Contains(l.keys, key)
+	l.keys = append(l.keys, key)
+	return 2 * time.Second, !seen
 }

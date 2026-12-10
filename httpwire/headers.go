@@ -3,14 +3,13 @@ package httpwire
 import (
 	"errors"
 	"fmt"
-	"math"
 	"net/http"
 	"net/textproto"
 	"reflect"
 	"slices"
 	"strings"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/httpserver/v3"
 )
 
 // ownedHeaders are the request headers no Headers field may name, in
@@ -19,8 +18,36 @@ import (
 // the credentials, and the ones the binder reads itself.
 var ownedHeaders = []string{
 	"Connection", "Proxy-Connection", "Keep-Alive", "Proxy-Authenticate", "Proxy-Authorization", "Te", "Trailer",
-	"Transfer-Encoding", "Upgrade", "Content-Type", "Content-Length", "Host", "Authorization", "Cookie",
+	"Transfer-Encoding", "Upgrade", "Content-Type", "Content-Length", "Host", headerAuthorization, "Cookie",
 	"Idempotency-Key", "If-Match", "If-None-Match", headerWireVersion, headerAccountExpect, textproto.CanonicalMIMEHeaderKey(httpserver.HeaderRequestID),
+}
+
+// fetchForbidden are the Fetch standard's forbidden request-header names
+// (https://fetch.spec.whatwg.org/#forbidden-request-header) not already in
+// ownedHeaders, in canonical form: a browser sets each itself or drops it,
+// so a browser caller cannot send the value the row reads.
+var fetchForbidden = []string{
+	"Accept-Charset", "Accept-Encoding", "Access-Control-Request-Headers", "Access-Control-Request-Method",
+	"Cookie2", "Date", "Dnt", "Expect", "Origin", "Referer", "Set-Cookie", "Via",
+}
+
+// fetchForbids reports whether canonical is a header a browser's fetch
+// cannot set: one of fetchForbidden, or a Proxy- or Sec- name.
+func fetchForbids(canonical string) bool {
+	lower := strings.ToLower(canonical)
+	return slices.Contains(fetchForbidden, canonical) || strings.HasPrefix(lower, "proxy-") || strings.HasPrefix(lower, "sec-")
+}
+
+// isHeaderText reports whether a header value matches PatternHeader:
+// visible ASCII and spaces (RFC 9110 section 5.5), the bytes a browser's
+// Headers sends as they are.
+func isHeaderText(v string) bool {
+	for i := range len(v) {
+		if v[i] < 0x20 || v[i] > 0x7e {
+			return false
+		}
+	}
+	return true
 }
 
 // CheckHeaders answers every reason Derive refuses t as a table row's
@@ -86,6 +113,8 @@ func headerFieldOf(f *reflect.StructField, clientHeader string) (tf *textField, 
 		return nil, fmt.Sprintf("Headers field %q names a header httpwire or the platform owns", canonical)
 	case clientHeader != "" && canonical == textproto.CanonicalMIMEHeaderKey(clientHeader):
 		return nil, fmt.Sprintf("Headers field %q names the table's ClientHeader", canonical)
+	case fetchForbids(canonical):
+		return nil, fmt.Sprintf("Headers field %q names a header a browser's Fetch forbids a script to set", canonical)
 	}
 	tf = &textField{name: canonical, index: f.Index, typ: f.Type}
 	if tf.typ.Kind() == reflect.Pointer {
@@ -105,9 +134,9 @@ func headerTypeProblem(tf *textField, t reflect.Type) string {
 		return fmt.Sprintf("Headers field %q is a list; a header takes one value", tf.name)
 	case !inBinderSet(tf.typ):
 		return fmt.Sprintf("Headers field %q is %s, outside the types a header value parses into: "+
-			"a TextUnmarshaler, a string type with MaxBytes, an integer type with Range, a uint64 or a bool", tf.name, t)
+			"a TextUnmarshaler, a string type with Bytes, an integer type with Range or a bool", tf.name, t)
 	}
-	return ""
+	return unsafeRangeProblem(fmt.Sprintf("Headers field %q", tf.name), tf.typ)
 }
 
 // sentHeaders answers the values r carries for each header ep's Headers
@@ -125,13 +154,13 @@ func (a *API) sentHeaders(r *http.Request, ep *Endpoint) map[string][]string {
 
 // decodeHeaders parses ep's Headers from r's header, or answers one entry
 // per refused header: missing when required, given twice, or whose value
-// does not parse or fails its schema. A header no field names is ignored.
+// does not parse. A header no field names is ignored.
 func (a *API) decodeHeaders(r *http.Request, ep *Endpoint) (value any, refused []FieldError) {
 	hv := reflect.New(ep.Headers).Elem()
 	fields, _ := headerFields(ep.Headers, a.table.ClientHeader)
 	var c checker
 	for _, f := range fields {
-		if refused := a.textValue(hv, ep, inHeader, &f, r.Header.Values(f.name)); refused != nil {
+		if refused := textValue(hv, inHeader, &f, r.Header.Values(f.name)); refused != nil {
 			c.addField(refusalAt(f.typ, f.name, refused))
 		}
 	}
@@ -160,23 +189,28 @@ func HeaderFields(t reflect.Type, clientHeader string) ([]HeaderField, error) {
 	return out, nil
 }
 
-// textSchema is the JSON Schema of a value of t, one of inBinderSet's
-// types, holding the bounds parseText checks.
+// textSchema is the JSON Schema of a header value of t, one of
+// inBinderSet's types, holding the bounds the decoder checks.
 func textSchema(t reflect.Type) map[string]any {
 	s := map[string]any{}
 	switch {
 	case isTextType(t) || t.Kind() == reflect.String:
-		s["type"] = typeNameString
+		s["type"], s["pattern"] = "string", PatternHeader
 	case t.Kind() == reflect.Bool:
-		s["type"] = typeNameBoolean
-	case t.Kind() == reflect.Uint64:
-		s["type"], s["minimum"], s["maximum"] = typeNameInteger, int64(0), uint64(math.MaxUint64)
+		s["type"] = "boolean"
 	default:
 		lo, hi := rangeOf(t)
-		s["type"], s["minimum"], s["maximum"] = typeNameInteger, lo, hi
+		s["type"], s["minimum"], s["maximum"] = "integer", lo, hi
 	}
-	if m, ok := methodOf[maxBytes](t); ok {
-		s["x-max-bytes"] = m.MaxBytes()
+	if e, ok := methodOf[enumerated](t); ok {
+		s["enum"] = slices.Clone(e.Values())
+	}
+	if b, ok := methodOf[byteBound](t); ok {
+		lo, hi := b.Bytes()
+		s["x-max-bytes"] = hi
+		if lo > 0 {
+			s["x-min-bytes"] = lo
+		}
 	}
 	return s
 }

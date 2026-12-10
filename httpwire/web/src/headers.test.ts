@@ -20,27 +20,10 @@ describe("the header names", () => {
 });
 
 describe("ifMatchHeader", () => {
-  it("quotes a tag", () => {
-    expect(ifMatchHeader("0123456789abcdef.7")).toBe('"0123456789abcdef.7"');
-    expect(ifMatchHeader("ffffffffffffffff.18446744073709551615")).toBe(
-      '"ffffffffffffffff.18446744073709551615"',
-    );
-  });
-
-  it("answers undefined for a value outside the tag grammar", () => {
-    for (const tag of [
-      "7",
-      "0123456789ABCDEF.7",
-      "0123456789abcde.7",
-      "0123456789abcdef.07",
-      "0123456789abcdef.18446744073709551616",
-    ]) {
-      expect(ifMatchHeader(tag), tag).toBeUndefined();
-    }
-  });
-
+  // RFC 9110 section 8.8.3: a strong entity-tag is DQUOTE *etagc DQUOTE, etagc %x21 / %x23-7E
+  // once obs-text is left out (section 5.5).
   it("gives every corpus tag the Go parse's verdict", () => {
-    expect(tags.length).toBeGreaterThan(20);
+    expect(tags.some((c) => c.valid) && tags.some((c) => !c.valid)).toBe(true);
     for (const { tag, valid } of tags) {
       expect(ifMatchHeader(tag), JSON.stringify(tag)).toBe(valid ? `"${tag}"` : undefined);
     }

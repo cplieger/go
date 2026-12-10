@@ -12,7 +12,7 @@ import (
 
 	"github.com/cplieger/go/callgate"
 	"github.com/cplieger/go/callwire"
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/masked"
 )
@@ -42,33 +42,19 @@ const account = "AAAAAAAAAAAAAAAAAAAAAA"
 // sessionGuard admits every request as account's session.
 type sessionGuard struct{}
 
-func (sessionGuard) Wrap(_ *httpwire.Endpoint, next http.Handler) http.Handler { return next }
-func (sessionGuard) Codes(httpwire.Access) []httpserver.ErrorCode              { return nil }
-func (sessionGuard) Shape(*http.Request) httpwire.Shape {
-	return httpwire.Shape{Principal: httpwire.ShapeSession}
+func (sessionGuard) Admit(r *http.Request, _ string, _ httpwire.Access, _ bool) httpwire.Admission {
+	return httpwire.Admitted(r.Context(), httpwire.SessionPrincipal("s:a", account, nil), "session")
 }
-
-func (sessionGuard) Shapes() []httpwire.Shape {
-	return []httpwire.Shape{{Principal: httpwire.ShapeSession}}
-}
-func (sessionGuard) AccountHint(*http.Request) (string, bool)    { return account, true }
-func (sessionGuard) Scheme(*http.Request) string                 { return "session" }
-func (sessionGuard) Admits(httpwire.Shape, httpwire.Access) bool { return true }
-func (sessionGuard) Person(context.Context) error                { return nil }
+func (sessionGuard) Codes(httpwire.Access) []errcode.Code { return nil }
 
 // itemsAPI serves POST /api/items from a catalog holding CodeSpecs and own,
 // a session write row declaring codes, whose handler runs act and answers
-// its error. httpwiretest.Contract is not run on it: until httpwire's tag
-// that lets an unkeyed write answer outcome_unknown, Contract fails a write
-// row that is not Keyed and whose union holds outcome_unknown.
-func itemsAPI(t *testing.T, own map[httpserver.ErrorCode]httpserver.CodeSpec, codes []httpserver.ErrorCode, act func(context.Context) error) *httpwire.API {
+// its error.
+func itemsAPI(t *testing.T, own map[errcode.Code]httpwire.Spec, codes []errcode.Code, act func(context.Context) error) *httpwire.API {
 	t.Helper()
-	catalog := httpwire.NewCatalog()
-	if err := catalog.AddOwned(callwire.CodeSpecs()); err != nil {
-		t.Fatalf("AddOwned: %v", err)
-	}
-	if err := catalog.AddOwned(own); err != nil {
-		t.Fatalf("AddOwned(%v): %v", own, err)
+	catalog, err := httpwire.NewCatalog(callwire.CodeSpecs(), own)
+	if err != nil {
+		t.Fatalf("NewCatalog(CodeSpecs(), %v): %v", own, err)
 	}
 	table := &httpwire.Table{
 		Prefix: "/api", Catalog: catalog,
@@ -82,11 +68,9 @@ func itemsAPI(t *testing.T, own map[httpserver.ErrorCode]httpserver.CodeSpec, co
 	write := func(ctx context.Context, _ httpwire.Call[httpwire.None, httpwire.None, httpwire.None, httpwire.None]) (httpwire.None, error) {
 		return httpwire.None{}, act(ctx)
 	}
-	principal := func(*http.Request) string { return "s:a" }
 	api, err := httpwire.New(table, []httpwire.Binding{httpwire.Bind("items.write", write)},
 		httpwire.WithSchema([]byte(itemsDoc)), httpwire.WithGuard(sessionGuard{}),
-		httpwire.WithCredential(principal), httpwire.WithCursorOwner(principal),
-		httpwire.WithHold(func(next http.Handler) http.Handler { return next }))
+		httpwire.WithCursorOwner(func(p httpwire.Principal) string { return p.Credential() }))
 	if err != nil {
 		t.Fatalf("httpwire.New: %v", err)
 	}
@@ -134,7 +118,7 @@ func TestWriteThenRefusedRead(t *testing.T) {
 		}
 		return resp.Body.Close()
 	}
-	api := itemsAPI(t, nil, []httpserver.ErrorCode{"upstream_held", "outcome_unknown"}, func(ctx context.Context) error {
+	api := itemsAPI(t, nil, []errcode.Code{"upstream_held", "outcome_unknown"}, func(ctx context.Context) error {
 		res := b.Act(ctx, callgate.Person, func(ctx context.Context) error {
 			if err := send(ctx, http.MethodPost, "graphql"); err != nil {
 				return err

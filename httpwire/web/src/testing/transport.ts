@@ -221,8 +221,13 @@ export interface TransportSource {
   readonly wireVersion: string;
   /** Each code's catalog status, remediation and flags. */
   readonly errorCodes: Readonly<Record<string, ErrorCodeSpec>>;
-  /** The rows without their decoders, which `TRANSPORT_FIXTURE.endpoints` adds. */
-  readonly rows: readonly Omit<GeneratedEndpoint<unknown>, "decode">[];
+  /**
+   * The rows without their decoders, which `TRANSPORT_FIXTURE.endpoints` adds; `public` marks a
+   * `Public` row, which reads no account.
+   */
+  readonly rows: readonly (Omit<GeneratedEndpoint<unknown>, "decode"> & {
+    readonly public?: boolean;
+  })[];
   /** The cases, each named once. */
   readonly cases: readonly TransportCase[];
 }

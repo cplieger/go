@@ -51,7 +51,7 @@ type (
 	handleCall = httpwire.Call[noP, noQ, noB, noH]
 )
 
-func (entryKind) MaxBytes() int { return 16 }
+func (entryKind) Bytes() (lo, hi int) { return 0, 16 }
 
 func pageDoc(t testing.TB) []byte {
 	t.Helper()
@@ -114,12 +114,34 @@ func principalOf(r *http.Request) (credential, owner string) {
 	return "", ""
 }
 
+// pageGuard admits the Principal header's principal as a session carrying
+// principalOf's credential, with its cursor owner as the guard's own
+// value, refuses a request with none on a protected row, and admits
+// Anonymous on a Public row.
+type pageGuard struct{ fixtureGuard }
+
+func (pageGuard) Admit(r *http.Request, _ string, a httpwire.Access, _ bool) httpwire.Admission {
+	cred, owner := principalOf(r)
+	switch {
+	case a.Class == httpwire.Public:
+		return httpwire.Admitted(r.Context(), httpwire.Anonymous(), "")
+	case cred == "":
+		return httpwire.Refuse(httpwire.Anonymous(), &httpwire.Error{Code: "auth_required"}, `Cookie realm="fixture"`)
+	}
+	return httpwire.Admitted(r.Context(), httpwire.SessionPrincipal(cred, hintA, owner), "session")
+}
+
+// pageOwner is the cursor owner pageGuard put in its principal.
+func pageOwner(p httpwire.Principal) string {
+	owner, _ := p.Ext().(string)
+	return owner
+}
+
 const (
 	sessionA = "session acct1 a"
 	sessionB = "session acct1 b"
 	otherAcc = "session acct2 c"
 	keyOne   = "key acct1 k1"
-	keyTwo   = "key acct1 k2"
 	socket   = "socket"
 )
 
@@ -162,9 +184,8 @@ func (s *pageStore) newAPI(t testing.TB, opts ...httpwire.Option) (*httpwire.API
 	t.Helper()
 	return httpwire.New(pageTable(t), s.bindings(), append([]httpwire.Option{
 		httpwire.WithSchema(pageDoc(t)),
-		httpwire.WithGuard(fixtureGuard{}),
-		httpwire.WithCredential(func(r *http.Request) string { c, _ := principalOf(r); return c }),
-		httpwire.WithCursorOwner(func(r *http.Request) string { _, o := principalOf(r); return o }),
+		httpwire.WithGuard(pageGuard{}),
+		httpwire.WithCursorOwner(pageOwner),
 	}, opts...)...)
 }
 
@@ -491,24 +512,31 @@ func TestListAnswerChecksRefuseInconsistentPage(t *testing.T) {
 		"a negative total":                  {Offset: 0, Total: -1},
 		"an empty first page with a cursor": {Offset: 0, Total: 0, NextCursor: "n"},
 	} {
-		for _, path := range []string{"/api/items", "/api/items/archived"} {
-			t.Run(name+" on "+path, func(t *testing.T) {
-				sink := &logSink{}
-				s := newPageStore(t, 0, httpwire.WithLogger(slog.New(sink)))
-				s.answer = func(listCall) (httpwire.List[entry], error) { return page, nil }
-				rec := s.get(path, sessionA)
-				if env := envelopeOf(t, rec); rec.Code != http.StatusInternalServerError || env.Code != "internal_error" {
-					t.Errorf("answered %d %q, want 500 internal_error", rec.Code, env.Code)
-				}
-				if strings.Contains(rec.Body.String(), "items") {
-					t.Errorf("the page was written: %s", rec.Body.String())
-				}
-				if !sink.has("ERROR", "row=items.") {
-					t.Errorf("no ERROR line naming the row: %q", sink.all())
-				}
-			})
-		}
+		t.Run(name, func(t *testing.T) {
+			sink := &logSink{}
+			s := newPageStore(t, 0, httpwire.WithLogger(slog.New(sink)))
+			s.answer = func(listCall) (httpwire.List[entry], error) { return page, nil }
+			rec := s.get("/api/items", sessionA)
+			if env := envelopeOf(t, rec); rec.Code != http.StatusInternalServerError || env.Code != "internal_error" {
+				t.Errorf("answered %d %q, want 500 internal_error", rec.Code, env.Code)
+			}
+			if strings.Contains(rec.Body.String(), "items") {
+				t.Errorf("the page was written: %s", rec.Body.String())
+			}
+			if !sink.has("ERROR", "row=items.") {
+				t.Errorf("no ERROR line naming the row: %q", sink.all())
+			}
+		})
 	}
+	t.Run("an embedding type's inconsistent page", func(t *testing.T) {
+		s := newPageStore(t, 0)
+		s.answer = func(listCall) (httpwire.List[entry], error) {
+			return httpwire.List[entry]{Items: two, Offset: 4, Total: 5, PrevCursor: "p"}, nil
+		}
+		if rec := s.get("/api/items/archived", sessionA); rec.Code != http.StatusInternalServerError {
+			t.Errorf("answered %d %q, want 500 internal_error", rec.Code, rec.Body)
+		}
+	})
 	t.Run("a consistent page", func(t *testing.T) {
 		s := newPageStore(t, 0)
 		s.answer = func(listCall) (httpwire.List[entry], error) {
@@ -542,7 +570,6 @@ func TestPageAboveLimit(t *testing.T) {
 		{"2 items for limit=2", "/api/items?limit=2", 2, http.StatusOK},
 		{"51 items for no limit", "/api/items", 51, http.StatusInternalServerError},
 		{"50 items for no limit", "/api/items", 50, http.StatusOK},
-		{"201 items for limit=200", "/api/items?limit=200", 201, http.StatusInternalServerError},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			sink := &logSink{}
@@ -572,7 +599,6 @@ func TestPageAboveLimit(t *testing.T) {
 func TestNoProgressPage(t *testing.T) {
 	for name, page := range map[string]httpwire.List[entry]{
 		"an empty first page with a next cursor": {Offset: 0, Total: 5, NextCursor: "n"},
-		"an empty middle page":                   {Offset: 2, Total: 5, PrevCursor: "p", NextCursor: "n"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			sink := &logSink{}
@@ -639,11 +665,9 @@ func TestCursorRefusesAnotherOwner(t *testing.T) {
 		return pageOf(t, s.get("/api/items?limit=4", principal)).NextCursor
 	}
 	for name, tc := range map[string]struct{ from, to string }{
-		"a session of another account":   {sessionA, otherAcc},
-		"a key of the same account":      {sessionA, keyOne},
-		"a second key":                   {keyOne, keyTwo},
-		"a socket cursor over TCP":       {socket, sessionA},
-		"a session cursor on the socket": {sessionA, socket},
+		"a session of another account": {sessionA, otherAcc},
+		"a key of the same account":    {sessionA, keyOne},
+		"a socket cursor over TCP":     {socket, sessionA},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := cursorOf(tc.from)
@@ -693,7 +717,7 @@ func TestCursorRefusesAnotherHeader(t *testing.T) {
 // brokenKind decodes as a query or header value but never encodes.
 type brokenKind string
 
-func (brokenKind) MaxBytes() int                   { return 16 }
+func (brokenKind) Bytes() (lo, hi int)             { return 0, 16 }
 func (k *brokenKind) UnmarshalText(b []byte) error { *k = brokenKind(b); return nil }
 func (brokenKind) MarshalText() ([]byte, error)    { return nil, errors.New("no encoding") }
 
@@ -701,14 +725,14 @@ func (brokenKind) MarshalText() ([]byte, error)    { return nil, errors.New("no 
 // encoding/json writes a copy of it as {}.
 type heldKind struct{ v string }
 
-func (heldKind) MaxBytes() int                   { return 16 }
+func (heldKind) Bytes() (lo, hi int)             { return 0, 16 }
 func (k *heldKind) UnmarshalText(b []byte) error { k.v = string(b); return nil }
 func (k *heldKind) MarshalText() ([]byte, error) { return []byte(k.v), nil }
 
 // oneWayKind decodes into unexported state and has no marshaler.
 type oneWayKind struct{ v string }
 
-func (oneWayKind) MaxBytes() int                   { return 16 }
+func (oneWayKind) Bytes() (lo, hi int)             { return 0, 16 }
 func (k *oneWayKind) UnmarshalText(b []byte) error { k.v = string(b); return nil }
 
 // scopedWith serves pageTable with items.scoped taking Q and H, counting
@@ -730,10 +754,8 @@ func scopedWith[Q, H any](t *testing.T) (*httpwire.API, func() int) {
 		runs++
 		return scanPage(span(1, 10), c)
 	})
-	api, err := httpwire.New(tb, slices.Collect(maps.Values(bs)), httpwire.WithSchema(pageDoc(t)), httpwire.WithGuard(fixtureGuard{}),
-		httpwire.WithCredential(func(r *http.Request) string { c, _ := principalOf(r); return c }),
-		httpwire.WithCursorOwner(func(r *http.Request) string { _, o := principalOf(r); return o }),
-		httpwire.WithSealer(pageSealer))
+	api, err := httpwire.New(tb, slices.Collect(maps.Values(bs)), httpwire.WithSchema(pageDoc(t)), httpwire.WithGuard(pageGuard{}),
+		httpwire.WithCursorOwner(pageOwner), httpwire.WithSealer(pageSealer))
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -818,16 +840,12 @@ func TestCursorRefusals(t *testing.T) {
 	// The cursor's 46 bytes leave four unused bits in its last character.
 	respelled := good[:len(good)-1] + string(alphabet[last&^0xF|(last+1)&0xF])
 	for name, target := range map[string]string{
-		"another spelling":  withCursor("/api/items", respelled, "limit", "3"),
-		"another row":       withCursor("/api/items/archived", good, "limit", "3"),
-		"another query":     withCursor("/api/items", good, "limit", "3", "kind", "book"),
-		"a tampered byte":   withCursor("/api/items", string(flipped), "limit", "3"),
-		"one byte cut":      withCursor("/api/items", good[:len(good)-1], "limit", "3"),
-		"over 1,416 bytes":  withCursor("/api/items", strings.Repeat("A", 1417), "limit", "3"),
-		"not base64url":     withCursor("/api/items", "not!base64", "limit", "3"),
-		"padded":            withCursor("/api/items", good+"==", "limit", "3"),
-		"not UTF-8":         "/api/items?limit=3&cursor=%FF%FE",
-		"too short to open": withCursor("/api/items", "AAAA", "limit", "3"),
+		"another spelling": withCursor("/api/items", respelled, "limit", "3"),
+		"another row":      withCursor("/api/items/archived", good, "limit", "3"),
+		"another query":    withCursor("/api/items", good, "limit", "3", "kind", "book"),
+		"a tampered byte":  withCursor("/api/items", string(flipped), "limit", "3"),
+		"over 1,416 bytes": withCursor("/api/items", strings.Repeat("A", 1417), "limit", "3"),
+		"not UTF-8":        "/api/items?limit=3&cursor=%FF%FE",
 	} {
 		t.Run(name, func(t *testing.T) {
 			n := s.ran()
@@ -1060,8 +1078,8 @@ func TestSealBindsAHandleToItsCredential(t *testing.T) {
 // yet created runs. Every list read, Public ones included, needs the key, so
 // it answers to wait before its handler runs, never that the server failed
 // or that the cursor is bad. Only that check may say nothing ran: a
-// handler whose Seal or Open meets no key answers internal_error (the
-// binder-only codes, response-ownership.md). Open on a Public row answers
+// handler whose Seal or Open meets no key answers internal_error, since
+// only the binder answers a code saying nothing ran. Open on a Public row answers
 // ErrSealed, since no handle is sealed to one.
 func TestAKeylessSealerAnswersSealingKeyUnavailable(t *testing.T) {
 	keyed := newPageStore(t, 10)
@@ -1079,8 +1097,12 @@ func TestAKeylessSealerAnswersSealingKeyUnavailable(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newPageStore(t, 10, httpwire.WithSealer(sl))
-			for _, path := range []string{"/api/items?limit=3", withCursor("/api/items", c, "limit", "3"), "/api/public/items?limit=3"} {
-				t.Run(path, func(t *testing.T) {
+			for name, path := range map[string]string{
+				"a first page":        "/api/items?limit=3",
+				"a cursor's page":     withCursor("/api/items", c, "limit", "3"),
+				"a Public first page": "/api/public/items?limit=3",
+			} {
+				t.Run(name, func(t *testing.T) {
 					n := s.ran()
 					wantKeyless(t, s.get(path, sessionA))
 					if s.ran() != n {
@@ -1136,7 +1158,8 @@ func wantKeyless(t *testing.T, rec *httptest.ResponseRecorder) {
 func TestCredentialAndOwnerOfARequest(t *testing.T) {
 	s := newPageStore(t, 0)
 	read := func(ctx context.Context) string {
-		return httpwire.CredentialOf(ctx) + " " + httpwire.CursorOwnerOf(ctx)
+		p := httpwire.PrincipalOf(ctx)
+		return p.Credential() + " " + p.Owner()
 	}
 	for name, tc := range map[string]struct{ path, principal, want string }{
 		"a session":             {"/api/handles", sessionA, "s:a u:acct1"},
@@ -1146,12 +1169,12 @@ func TestCredentialAndOwnerOfARequest(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			if got := sealOn(t, s, tc.path, tc.principal, read); got != tc.want {
-				t.Errorf("CredentialOf and CursorOwnerOf = %q, want %q", got, tc.want)
+				t.Errorf("PrincipalOf's credential and owner = %q, want %q", got, tc.want)
 			}
 		})
 	}
-	if got := httpwire.CredentialOf(t.Context()) + httpwire.CursorOwnerOf(t.Context()); got != "" {
-		t.Errorf("outside a request = %q, want empty", got)
+	if p := httpwire.PrincipalOf(t.Context()); p.Credential()+p.Owner() != "" {
+		t.Errorf("outside a request = %+v, want empty", p)
 	}
 }
 

@@ -11,7 +11,7 @@ This page describes how `SafeTransport` and the redirect policies check outbound
 
 Both checks also enforce the allowed ports. The DNS lookup has a 5-second timeout. When a name resolves to more than eight addresses, all of them are checked and only the first eight are dialed, which bounds the time a hostile resolver can cost you.
 
-Every connection, TLS and HTTP/2 included, goes through this dial path. The transport sets no proxy, so it ignores `HTTP_PROXY` and `HTTPS_PROXY` and connects to the destination itself.
+Every connection, TLS and HTTP/2 included, goes through this dial path. The transport's `Proxy` field stays nil, so it ignores `HTTP_PROXY` and `HTTPS_PROXY`. It connects to the destination itself, or through the proxy you name with `WithProxy`, as [Through a proxy](#through-a-proxy) describes.
 
 ## Options
 
@@ -22,10 +22,30 @@ Every connection, TLS and HTTP/2 included, goes through this dial path. The tran
 | `WithResolver(Resolver)` | Replaces `net.DefaultResolver`, for example with a test resolver or a DNS-over-HTTPS client |
 | `WithDialer(*net.Dialer)` | Replaces the dialer, so you can set its timeout and keep-alive |
 | `WithLogger(*slog.Logger)` | Sends the transport's refusal lines to this logger instead of `log/slog`'s default |
+| `WithProxy(func(*http.Request) (*url.URL, error))` | Sends each new connection through the proxy the function names, or directly when it answers nil, and sets `DialTLSContext` |
+| `WithProxyTLS(*tls.Config)` | Replaces the TLS configuration for an `https://` proxy, copied when the option is applied |
+| `WithFixedHosts(...string)` | Lists the hosts a proxy tunnel names instead of a checked address. A later call replaces an earlier one |
 
-A nil policy, resolver, dialer or logger is ignored, and the default stays. A refusal by your own address policy reports `KindPolicyDenied`, and a refusal by the default policy reports `KindNonPublicIP`.
+A nil policy, resolver, dialer, logger, proxy function or proxy TLS configuration is ignored, and the default stays. A refusal by your own address policy reports `KindPolicyDenied`, and a refusal by the default policy reports `KindNonPublicIP`.
 
 `WithDialer` copies your dialer, so ssrf never changes the one you passed. On the copy it always installs its own `Control` hook and clears `ControlContext`, because a `ControlContext` set by the caller would otherwise take precedence and skip the socket-time check.
+
+## Through a proxy
+
+With `WithProxy`, each new connection asks the function where to go. A nil answer dials directly with both checks, as above. A proxy URL takes this path:
+
+1. The destination's port must be in the allowed set, and the proxy URL must be `http://`, `https://` or `socks5://` with a host, an optional port (80, 443 and 1080 by default) and no path, query or fragment. `socks5h://` and every other scheme fail with `ProxySchemeRefused` and are never dialed, because a proxy that resolves the name would skip the check.
+2. The destination is resolved with the transport's resolver and every address is checked under the address policy, exactly as on a direct dial. A refusal is the same `*ssrf.Error`, returned before the proxy is dialed.
+3. The transport connects to the proxy. Its address is resolved once per connection with the same resolver and is not judged by the address policy, so a proxy on a private address works. The transport dials that address as an IP literal and runs no `Control` hook on it, neither its own nor yours.
+4. An `https://` proxy gets a TLS handshake first, verified against the system roots or the configuration from `WithProxyTLS`. An empty `ServerName` takes the proxy URL's host, and no client certificate is sent unless the configuration sets one.
+5. The transport opens a tunnel to a checked address. An HTTP or HTTPS proxy receives `CONNECT <address>:<port> HTTP/1.1`, with IPv6 addresses in brackets, the same authority as `Host`, and `Proxy-Authorization: Basic` from the URL's username and password. Its answer is read up to 16 KiB, and any status but 2xx fails. A SOCKS5 proxy gets the RFC 1928 handshake, with the RFC 1929 username and password when the URL has them, and a CONNECT naming the IPv4 or IPv6 address.
+6. Like a direct dial, the first eight checked addresses are tried in order, each through its own tunnel, and a `tcp4` or `tcp6` dial keeps the addresses of its family. A refusal, a close or a timeout after the tunnel request was sent moves on to the next address. Any other failure is the proxy's own and ends the attempt, a close or a timeout during the https proxy's TLS handshake or the SOCKS5 login included. The proxy dial is bounded by the dialer's timeout and the handshake by the dial's context deadline or 10 seconds, whichever comes first. A dial on a network other than `tcp`, `tcp4` or `tcp6` is refused as on a direct dial.
+
+An `http://` request is then sent over the tunnel as over a plain connection. For an `https://` request the transport runs the TLS handshake itself, in its `DialTLSContext`, with its `TLSClientConfig` as it stands at that dial, `ServerName` defaulting to the destination's host, and `TLSHandshakeTimeout`, whose expiry fails the dial with an i/o timeout error, never `context.DeadlineExceeded`. ALPN follows the transport's `Protocols`: `h2` is offered only when the transport runs HTTP/2, which it does by default, so HTTP/2 works as on a direct dial and an HTTP/1-only transport stays on HTTP/1.1. `net/http` cannot tell this dial that a request needs HTTP/1.1, so a request with an `Upgrade` header can fail against an HTTP/2 server. `Clone` copies dials bound to the original transport and its TLS settings, so build a new transport instead.
+
+`net/http` calls `DialTLSContext` for `https://` requests and `DialContext` for `http://` ones, so each new connection asks the function once, about a `GET scheme://host:port/` request of its own scheme. Setting only `HTTPS_PROXY` therefore proxies HTTPS on every port and leaves HTTP direct. The function must depend on the URL alone. `net/http` pools idle connections by scheme, host and port, so a pooled connection matches the answer each of its requests would get, and a changed answer reaches new connections only. Call `CloseIdleConnections` after changing it.
+
+`WithFixedHosts` lists host names fixed in your own code. A tunnel to a listed host names it, `CONNECT api.example.com:443` or a SOCKS5 domain-name request, and the transport neither resolves nor checks it, so a proxy that allows destinations by name can admit it. Entries match ignoring ASCII case and one trailing dot. An entry that is not a host name the host check accepts fails every proxied connection with `ProxyFixedHostInvalid`. Never fill the list from a setting, a request or an upstream answer. A redirect to an unlisted host takes a checked address, and a direct connection ignores the list.
 
 ## Ports
 
@@ -46,7 +66,7 @@ No option allows every port. An empty set refuses every port. When your peer sit
 | HTTP/2 PING (`HTTP2.SendPingTimeout`) | sent after 10 seconds with no frame read |
 | HTTP/2 PING timeout (`HTTP2.PingTimeout`) | 3 seconds, then the connection closes |
 
-`SafeTransport` returns a plain `*http.Transport`, so you can change any of these fields on the value it returns. Leave `DialContext` as it is, because it carries both checks.
+`SafeTransport` returns a plain `*http.Transport`, so you can change any of these fields on the value it returns. Leave `DialContext`, and `DialTLSContext` under `WithProxy`, as they are, because they carry both checks.
 
 The PING closes an HTTP/2 connection whose peer went silent at most 13 seconds after the last frame it read. That is below the 15-second response header timeout, so a request waiting on a silent connection fails with `http2: client connection lost` before its header timeout. A retry then dials a new connection. Only a request whose deadline is above 13 seconds gets that fast close. A request with a shorter `http.Client.Timeout` or context deadline times out on its own, and a request sent before the close can reuse the dead connection.
 
@@ -70,7 +90,7 @@ Schemes are a `URLPolicy` setting and never a transport option. Use one `URLPoli
 
 The validation functions do not log. `ValidateURL`, `URLPolicy.Validate` and `IsPublicHost` return their verdict and nothing else. The returned `*Error` carries `Kind` and `Msg`, with the refused host, the refused value and the cause behind `Host()`, `Value()` and `Unwrap()`, so you already hold everything a log line could say, and you decide whether to record it, at your level, through your logger.
 
-The transport logs, because you cannot see its refusals otherwise. The dial path, the `Control` hook and the redirect policies run inside `net/http`, where a refusal can be retried or wrapped before it reaches you. Each refusal emits one `Warn` line, `ssrf dial blocked`, `ssrf control blocked` or `ssrf redirect blocked`. A dial that fails without a refusal, such as a failed DNS lookup or every address being unreachable, is not a block. It logs a `Debug` line, `ssrf dial failed`, and its error carries no `SSRF` prefix, since you receive it unchanged.
+The transport logs, because you cannot see its refusals otherwise. The dial path, the `Control` hook and the redirect policies run inside `net/http`, where a refusal can be retried or wrapped before it reaches you. Each refusal emits one `Warn` line, `ssrf dial blocked`, `ssrf control blocked` or `ssrf redirect blocked`. A proxy failure emits one `ssrf proxy failed` line carrying only its `reason`: `Debug` for `lookup_failed`, `dial_failed`, `timeout` and `closed`, which are network faults, and `Warn` for the rest. The line never carries the proxy URL, its username or its password. A dial that fails without a refusal, such as a failed DNS lookup or every address being unreachable, is not a block. It logs a `Debug` line, `ssrf dial failed`, and its error carries no `SSRF` prefix, since you receive it unchanged.
 
 Each line has a bounded snake_case `reason` attribute such as `non_public_ip`, `bad_port` or `too_many_redirects`, which you can count on a dashboard.
 

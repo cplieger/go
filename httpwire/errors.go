@@ -3,7 +3,7 @@ package httpwire
 import (
 	"time"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
 )
 
 // Owner is the error-code table of a package whose sentinels a handler may
@@ -23,7 +23,7 @@ type Owner struct {
 // OwnerCode maps one sentinel to the code it answers.
 type OwnerCode struct {
 	Err  error
-	Code httpserver.ErrorCode
+	Code errcode.Code
 }
 
 // Error is a handler's own refusal. Its Code must be in the row's error
@@ -31,10 +31,10 @@ type OwnerCode struct {
 type Error struct {
 	// Upstream is what another service said; the writer cleans and caps it.
 	Upstream *Upstream
-	Code     httpserver.ErrorCode
+	Code     errcode.Code
 	Message  string
 	// Detail is nil or Code's typed detail, a value of exactly the type
-	// SetDetail declared for Code. It is written with every string, member
+	// Code's Spec.Detail names. It is written with every string, member
 	// names included, cleaned to one line of at most 512 bytes; one over 100
 	// members per object or items per array, depth 8 (the detail is 1) or
 	// 4 KiB as RFC 8785 encodes it answers internal_error.
@@ -45,7 +45,9 @@ type Error struct {
 	// it for one row.
 	remediation string
 	// Fields names the refused parts of the request; at most 100 are written.
-	Fields     []FieldError
+	Fields []FieldError
+	// RetryAfter is the wait before a retry, written as Retry-After; a code
+	// whose Spec has a RetryAfter is written with that one instead.
 	RetryAfter time.Duration
 }
 

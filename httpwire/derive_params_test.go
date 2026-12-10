@@ -17,7 +17,12 @@ type (
 	// its zero value holds nil.
 	promotedRefusal struct{ *codeRefusal }
 	deepRefusal     struct{ promotedRefusal }
-	ptrMaxBytes     string
+	ptrBytes        string
+	maxOnlyText     string
+	emptyBytes      string
+	negativeBytes   string
+	bytesInt        int64
+	countText       string
 	pageLike        struct {
 		Limit itemNum `json:"limit"`
 	}
@@ -35,12 +40,19 @@ type (
 	}
 )
 
-func (badRefusal) MaxBytes() int    { return 8 }
-func (badRefusal) Refusal() string  { return "Not-A-Code" }
-func (ptrRefusal) MaxBytes() int    { return 8 }
-func (*ptrRefusal) Refusal() string { return "ptr_code" }
-func (*ptrMaxBytes) MaxBytes() int  { return 8 }
-func (codeRefusal) Refusal() string { return "some_code" }
+func (badRefusal) Bytes() (lo, hi int)    { return 0, 8 }
+func (badRefusal) Refusal() string        { return "Not-A-Code" }
+func (ptrRefusal) Bytes() (lo, hi int)    { return 0, 8 }
+func (*ptrRefusal) Refusal() string       { return "ptr_code" }
+func (*ptrBytes) Bytes() (lo, hi int)     { return 0, 8 }
+func (maxOnlyText) MaxBytes() int         { return 8 }
+func (emptyBytes) Bytes() (lo, hi int)    { return 5, 4 }
+func (negativeBytes) Bytes() (lo, hi int) { return -1, 4 }
+func (bytesInt) Range() (lo, hi int64)    { return 0, 9 }
+func (bytesInt) Bytes() (lo, hi int)      { return 0, 4 }
+func (countText) Bytes() (lo, hi int)     { return 0, 4 }
+func (countText) Count() (lo, hi int)     { return 0, 4 }
+func (codeRefusal) Refusal() string       { return "some_code" }
 
 func params(t reflect.Type) func(*httpwire.Table) {
 	return edit("jobs.get", func(ep *httpwire.Endpoint) { ep.Params = t })
@@ -62,12 +74,33 @@ func TestDeriveRefusesParamsAndQueryFields(t *testing.T) {
 		"an integer with no Range": {params(reflect.TypeFor[struct {
 			ID plainInt `json:"id"`
 		}]()), []string{`Params field "id" is httpwire_test.plainInt`}},
-		"a string type with no MaxBytes": {params(reflect.TypeFor[struct {
+		"a string type with no Bytes": {params(reflect.TypeFor[struct {
 			ID plainText `json:"id"`
 		}]()), []string{`Params field "id" is httpwire_test.plainText`}},
-		"MaxBytes on a pointer receiver": {params(reflect.TypeFor[struct {
-			ID ptrMaxBytes `json:"id"`
-		}]()), []string{`Params field "id" is httpwire_test.ptrMaxBytes`}},
+		"a string type with only a maximum": {params(reflect.TypeFor[struct {
+			ID maxOnlyText `json:"id"`
+		}]()), []string{`Params field "id" is httpwire_test.maxOnlyText`}},
+		"Bytes on a pointer receiver": {params(reflect.TypeFor[struct {
+			ID ptrBytes `json:"id"`
+		}]()), []string{`Params field "id" is httpwire_test.ptrBytes`}},
+		"Bytes whose ends cross": {params(reflect.TypeFor[struct {
+			ID emptyBytes `json:"id"`
+		}]()), []string{`row "jobs.get": type httpwire_test.emptyBytes has Bytes 5 to 4`}},
+		"Bytes below zero": {edit("jobs.start", func(ep *httpwire.Endpoint) {
+			ep.Request = reflect.TypeFor[struct {
+				Name negativeBytes `json:"name"`
+			}]()
+		}), []string{`row "jobs.start": type httpwire_test.negativeBytes has Bytes -1 to 4`}},
+		"Bytes on an integer type": {edit("jobs.start", func(ep *httpwire.Endpoint) {
+			ep.Request = reflect.TypeFor[struct {
+				N bytesInt `json:"n"`
+			}]()
+		}), []string{`row "jobs.start": type httpwire_test.bytesInt has Bytes, which only a string or TextUnmarshaler type takes`}},
+		"Count on a string type": {edit("jobs.start", func(ep *httpwire.Endpoint) {
+			ep.Request = reflect.TypeFor[struct {
+				S countText `json:"s"`
+			}]()
+		}), []string{`row "jobs.start": type httpwire_test.countText has Count, which only a slice type takes`}},
 		"a pointer Params field": {params(reflect.TypeFor[struct {
 			ID *jobID `json:"id"`
 		}]()), []string{`Params field "id" is optional; a path value is always present`}},
@@ -114,7 +147,6 @@ func TestDeriveAcceptsEveryBinderFieldType(t *testing.T) {
 	row(tb, "jobs.list").Query = reflect.TypeFor[struct {
 		Text  jobState  `json:"text"`
 		Num   itemNum   `json:"num"`
-		Big   uint64    `json:"big"`
 		Flag  bool      `json:"flag"`
 		Keys  keyList   `json:"keys"`
 		Maybe *itemNum  `json:"maybe"`

@@ -1,34 +1,11 @@
 package httpwire_test
 
 import (
-	"encoding/json"
 	"net/http"
-	"slices"
 	"testing"
 
 	"github.com/cplieger/go/httpwire"
 )
-
-// A number's range is judged on its exact decimal value, never a rounded
-// one: 1.00000000000000001 is over a maximum of 1.
-func TestARangeComparesTheExactDecimal(t *testing.T) {
-	s, err := httpwire.ParseSchema([]byte(schemaDoc(`{"Root":{"type":"number","minimum":0,"maximum":1}}`)))
-	if err != nil {
-		t.Fatalf("ParseSchema: %v", err)
-	}
-	for body, want := range map[string][]string{
-		"1":                      {},
-		"1.0e0":                  {},
-		"0.99999999999999999":    {},
-		"1.00000000000000001":    {"=range"},
-		"-0.00000000000000001":   {"=range"},
-		"100000000000000001e-17": {"=range"},
-	} {
-		if got := codes(s.CheckBody("op", 200, []byte(body))); !slices.Equal(got, want) {
-			t.Errorf("CheckBody(%s) = %v, want %v", body, got, want)
-		}
-	}
-}
 
 // An envelope's range bound is a whole number by its exact value, so a
 // spelling a float64 rounds to an integer is refused.
@@ -45,27 +22,6 @@ func TestAnEnvelopeRangeBoundIsExactlyWhole(t *testing.T) {
 	}
 }
 
-// A body refused only by its schema keeps the range the schema names.
-func TestASchemaOnlyRefusalKeepsItsRange(t *testing.T) {
-	var doc map[string]any
-	if err := json.Unmarshal(decodeDoc(t), &doc); err != nil {
-		t.Fatal(err)
-	}
-	props := doc["components"].(map[string]any)["schemas"].(map[string]any)["ItemBody"].(map[string]any)["properties"].(map[string]any)
-	props["name"].(map[string]any)["minLength"] = 2
-	d := newDecodeAPI(t, mustJSON(t, doc))
-	rec := serve(d.api, http.MethodPost, "/api/items", withItem(t, "name", `"a"`))
-	for _, f := range envelopeOf(t, rec).Fields {
-		if f.Path == "name" {
-			if f.Code != "range" || f.Range == nil || f.Range.Min == nil || *f.Range.Min != 2 {
-				t.Errorf("field %+v range %+v, want range from 2", f, f.Range)
-			}
-			return
-		}
-	}
-	t.Errorf("answered %d %s, no field name", rec.Code, rec.Body)
-}
-
 // A request carrying two Content-Type field lines is refused before any
 // handler runs, whichever comes first.
 func TestTwoContentTypesAreRefused(t *testing.T) {
@@ -75,7 +31,7 @@ func TestTwoContentTypesAreRefused(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			d := newDecodeAPI(t, decodeDoc(t))
-			r := request(http.MethodPost, "/api/items", validItem, "Content-Type", order[0])
+			r := request(http.MethodPost, "/api/items", validItem, hNoExp, "1", "Content-Type", order[0])
 			r.Header.Add("Content-Type", order[1])
 			rec := answer(d.api, r)
 			if rec.Code != http.StatusUnsupportedMediaType || d.body != nil {

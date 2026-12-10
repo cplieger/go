@@ -1,13 +1,16 @@
 package httpwire_test
 
 import (
+	"bytes"
 	"errors"
 	"io"
 	"log/slog"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httptrace"
 	"net/textproto"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -49,6 +52,7 @@ func post(t *testing.T, cl *http.Client, url string) (int, []byte, error) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	expectSession(req)
 	resp, err := cl.Do(req)
 	if err != nil {
 		return 0, nil, err
@@ -107,13 +111,13 @@ func TestASetsCredentialAnswerWaitsForTheProducer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	req.Header.Set("Account-Expect", `""`)
+	expectSession(req)
 	resp, err := cl.Do(req)
 	if err != nil {
 		t.Fatalf("the client read no answer: %v", err)
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusInternalServerError || resp.Header.Get("Set-Cookie") != "" || resp.Header.Get("Account-Hint") != `""` {
+	if resp.StatusCode != http.StatusInternalServerError || resp.Header.Get("Set-Cookie") != "" || resp.Header.Get("Account-Hint") != fixtureExpect {
 		t.Errorf("answered %d Set-Cookie %q Account-Hint %q, want 500 with no cookie and the old hint", resp.StatusCode, resp.Header.Get("Set-Cookie"), resp.Header.Get("Account-Hint"))
 	}
 }
@@ -199,6 +203,7 @@ func TestInformationalAnswersAreNotSent(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			expectSession(req)
 			resp, err := cl.Do(req)
 			if err != nil {
 				t.Fatalf("the client read no answer: %v", err)
@@ -215,23 +220,24 @@ func TestInformationalAnswersAreNotSent(t *testing.T) {
 }
 
 // A declared length is held to exactly its bytes: a write past it is
-// refused with http.ErrContentLength and never replaces the held last
-// byte, so the client reads the producer's bytes or no whole answer.
+// refused with http.ErrContentLength and fails the answer even when the
+// producer returns, so the client never reads a cut answer as whole.
 func TestAWritePastTheDeclaredLengthIsRefused(t *testing.T) {
-	var excess error
+	excess := make(chan error, 1)
 	api, _ := producerAPI(t, nil, func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/zip")
 		w.Header().Set("Content-Length", "4")
 		_, _ = w.Write([]byte("ABCD"))
-		_, excess = w.Write([]byte("X"))
+		_, err := w.Write([]byte("X"))
+		excess <- err
 	})
 	srv, cl := serveOver(t, api)
 	status, body, err := post(t, cl, srv.URL+"/api/archive")
-	if err != nil || status != http.StatusOK || string(body) != "ABCD" {
-		t.Errorf("the client read %d %q %v, want 200 ABCD", status, body, err)
+	if err == nil {
+		t.Errorf("the client read %d %q whole, want the started answer aborted", status, body)
 	}
-	if !errors.Is(excess, http.ErrContentLength) {
-		t.Errorf("the write past the length answered %v, want http.ErrContentLength", excess)
+	if got := <-excess; !errors.Is(got, http.ErrContentLength) {
+		t.Errorf("the write past the length answered %v, want http.ErrContentLength", got)
 	}
 }
 
@@ -253,6 +259,7 @@ func TestAHeadWaitsForTheProducer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	expectSession(req)
 	resp, err := srv.Client().Do(req)
 	if err == nil {
 		defer resp.Body.Close()
@@ -336,5 +343,38 @@ func TestABodilessStatusCarriesNoBody(t *testing.T) {
 				t.Errorf("answered %d %q, the write %v; want %d with no body and http.ErrBodyNotAllowed", rec.Code, rec.Body, err, code)
 			}
 		})
+	}
+}
+
+// A form a Raw producer parses from its upload is removed when the request
+// ends, its temporary files included: net/http cleans only the form of the
+// request it served, not the producer's copy.
+func TestAProducersParsedFormIsRemoved(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	part, err := mw.CreateFormFile("file", "big.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = part.Write(bytes.Repeat([]byte("x"), 4096))
+	_ = mw.Close()
+	parsed := false
+	api, _ := producerAPI(t, func(tb *httpwire.Table) {
+		ep := rowOf(tb, "archive.export")
+		ep.RequestTypes, ep.MaxBody = []string{"multipart/form-data"}, 1<<20
+	}, func(w http.ResponseWriter, r *http.Request) {
+		parsed = r.ParseMultipartForm(1) == nil
+		w.Header().Set("Content-Type", "application/zip")
+		_, _ = w.Write([]byte("PK"))
+	})
+	rec := answer(api, request(http.MethodPost, "/api/archive", body.String(), "Content-Type", mw.FormDataContentType()))
+	left, err := os.ReadDir(tmp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.Code != http.StatusOK || !parsed || len(left) != 0 {
+		t.Errorf("answered %d, parsed %v, left %d temporary files; want 200, parsed and none", rec.Code, parsed, len(left))
 	}
 }

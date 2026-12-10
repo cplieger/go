@@ -24,6 +24,7 @@ package ssrf
 
 import (
 	"context"
+	"crypto/tls"
 	"fmt"
 	"log/slog"
 	"net"
@@ -63,6 +64,10 @@ const maxRedirects = 10
 // still validated before dialing (fail-closed); this only limits dial attempts
 // among the validated set. Defense-in-depth, matching smokescreen/safeurl.
 const maxDialIPs = 8
+
+// dnsLookupTimeout bounds each lookup a dial makes, the target's and a
+// proxy's.
+const dnsLookupTimeout = 5 * time.Second
 
 // The HTTP/2 health check closes a connection that read no frame for
 // h2SendPingTimeout and then left its PING unanswered for h2PingTimeout.
@@ -233,12 +238,16 @@ type Resolver interface {
 type TransportOption func(*transportConfig)
 
 type transportConfig struct {
-	policy         AddressPolicy
-	dialer         *net.Dialer
-	resolver       Resolver
-	logger         *slog.Logger
-	allowedPorts   map[uint16]struct{}
-	policyIsCustom bool
+	policy            AddressPolicy
+	dialer            *net.Dialer
+	resolver          Resolver
+	logger            *slog.Logger
+	allowedPorts      map[uint16]struct{}
+	proxy             func(*http.Request) (*url.URL, error)
+	proxyTLS          *tls.Config
+	fixedHosts        []string
+	fixedHostsInvalid bool
+	policyIsCustom    bool
 }
 
 // WithAddressPolicy sets a custom allow/deny policy for resolved IP addresses.
@@ -1146,7 +1155,7 @@ func safeDialContext(dialer *net.Dialer, policy AddressPolicy, resolver Resolver
 // which IPs are validated. A failed lookup is not a refusal: it carries no
 // "SSRF" prefix and logs at Debug, since the caller receives it unchanged.
 func resolveAndValidate(ctx context.Context, resolver Resolver, policy AddressPolicy, logger *slog.Logger, host string, policyDenyKind ErrorKind) ([]netip.Addr, error) {
-	dnsCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	dnsCtx, cancel := context.WithTimeout(ctx, dnsLookupTimeout)
 	ips, err := resolver.LookupNetIP(dnsCtx, "ip", host)
 	cancel()
 	if err != nil {
@@ -1185,16 +1194,11 @@ func dialValidatedIPs(ctx context.Context, dialer *net.Dialer, logger *slog.Logg
 	// resolver returning a few public IPs followed by internal ones would then
 	// succeed. The cap bounds dial *attempts* among the already-validated set;
 	// it must never gate which IPs get validated.
-	dialList := safe
-	if len(dialList) > maxDialIPs {
-		orDefault(logger).Warn("ssrf dial capped", "resolved", len(safe), "dialing", maxDialIPs)
-		dialList = dialList[:maxDialIPs]
-	}
+	dialList := capDialList(logger, safe)
 	var lastErr error
 	for _, ip := range dialList {
 		if ctx.Err() != nil {
-			orDefault(logger).Debug("ssrf dial aborted", "reason", "context_cancelled")
-			return nil, &dialError{msg: "dial: context done before a connection", err: ctx.Err()}
+			return nil, dialAborted(ctx, logger)
 		}
 		conn, dialErr := dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
 		if dialErr == nil {
@@ -1204,6 +1208,22 @@ func dialValidatedIPs(ctx context.Context, dialer *net.Dialer, logger *slog.Logg
 	}
 	orDefault(logger).Debug("ssrf dial failed", "reason", "all_addresses_failed", "ips_tried", len(dialList))
 	return nil, &dialError{msg: fmt.Sprintf("dial: all %d addresses failed", len(dialList)), err: lastErr}
+}
+
+// capDialList returns the first maxDialIPs addresses of ips, logging the cut.
+func capDialList(logger *slog.Logger, ips []netip.Addr) []netip.Addr {
+	if len(ips) > maxDialIPs {
+		orDefault(logger).Warn("ssrf dial capped", "resolved", len(ips), "dialing", maxDialIPs)
+		return ips[:maxDialIPs]
+	}
+	return ips
+}
+
+// dialAborted is the error for a dial whose context ended before a
+// connection.
+func dialAborted(ctx context.Context, logger *slog.Logger) error {
+	orDefault(logger).Debug("ssrf dial aborted", "reason", "context_cancelled")
+	return &dialError{msg: "dial: context done before a connection", err: ctx.Err()}
 }
 
 // dialError is a connection failure after every check passed, so it is not an
@@ -1217,14 +1237,14 @@ type dialError struct {
 func (e *dialError) Error() string { return e.msg }
 func (e *dialError) Unwrap() error { return e.err }
 
-// SafeTransport returns an *http.Transport hardened against SSRF and
-// DNS rebinding. Use [WithAddressPolicy], [WithDialer], [WithResolver],
-// [WithAllowedPorts] and [WithLogger] to customize.
+// SafeTransport returns an *http.Transport hardened against SSRF and DNS
+// rebinding, its Proxy field nil, customized by the With options of this
+// package. [WithProxy] also sets DialTLSContext.
 //
 // Its HTTP2 PING window closes a silent connection 13 s after its last frame:
-// only a request whose deadline is above 13 s fails with client connection lost
-// before its header timeout, so a retry by the caller dials a new connection.
-// Lowering ResponseHeaderTimeout means lowering HTTP2's timeouts.
+// only a request whose deadline is above 13 s fails with client connection
+// lost before its header timeout, so a retry dials a new connection. Lowering
+// ResponseHeaderTimeout means lowering HTTP2's timeouts.
 func SafeTransport(opts ...TransportOption) *http.Transport {
 	cfg := transportConfig{
 		policy: isPublicAddr,
@@ -1247,8 +1267,9 @@ func SafeTransport(opts ...TransportOption) *http.Transport {
 	if cfg.policyIsCustom {
 		denyKind = KindPolicyDenied
 	}
-	return &http.Transport{
-		DialContext:           safeDialContext(cfg.dialer, cfg.policy, cfg.resolver, cfg.allowedPorts, cfg.logger, denyKind),
+	dial := safeDialContext(cfg.dialer, cfg.policy, cfg.resolver, cfg.allowedPorts, cfg.logger, denyKind)
+	tr := &http.Transport{
+		DialContext:           dial,
 		TLSHandshakeTimeout:   10 * time.Second,
 		ResponseHeaderTimeout: responseHeaderTimeout,
 		ExpectContinueTimeout: 1 * time.Second,
@@ -1261,4 +1282,13 @@ func SafeTransport(opts ...TransportOption) *http.Transport {
 			PingTimeout:     h2PingTimeout,
 		},
 	}
+	if cfg.proxy != nil {
+		pd := &proxyDialer{
+			fn: cfg.proxy, direct: dial, tls: cfg.proxyTLS, dialer: cfg.dialer, resolver: cfg.resolver,
+			policy: cfg.policy, allowedPorts: cfg.allowedPorts, logger: cfg.logger, tr: tr,
+			fixedHosts: cfg.fixedHosts, fixedInvalid: cfg.fixedHostsInvalid, denyKind: denyKind,
+		}
+		tr.DialContext, tr.DialTLSContext = pd.dialHTTP, pd.dialTLS
+	}
+	return tr
 }

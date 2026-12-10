@@ -24,6 +24,8 @@
             "type": "string"
           },
           "size": {
+            "maximum": 9007199254740992,
+            "minimum": 0,
             "type": "integer"
           }
         },

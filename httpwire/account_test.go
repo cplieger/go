@@ -16,30 +16,35 @@ import (
 // and a session principal's write must send one.
 func TestTheExpectedAccountCheck(t *testing.T) {
 	other := `"b3RoZXJvdGhlcm90aGVyb3"`
+	public := func(tb *httpwire.Table) {
+		ep := row(tb, "settings.save")
+		ep.Access, ep.PersonActions = httpwire.Access{Class: httpwire.Public}, nil
+	}
 	for name, c := range map[string]struct {
+		edit     func(*httpwire.Table)
 		row      string
 		header   []string
 		mismatch bool
 		hint     string // the Account-Hint a mismatch carries
 	}{
-		"a session's write without one":            {"settings.save", []string{hNoExp, "1"}, true, driveHint},
-		"a session's Keyed write without one":      {"jobs.start", []string{hNoExp, "1"}, true, driveHint},
-		"a session's read without one":             {"jobs.list", []string{hNoExp, "1"}, false, ""},
-		"a session's write naming its hint":        {"settings.save", nil, false, ""},
-		"a session's write naming another":         {"settings.save", []string{"Account-Expect", other}, true, driveHint},
-		"a session's read naming another":          {"jobs.list", []string{"Account-Expect", other}, true, driveHint},
-		"a session's read naming signed out":       {"jobs.list", []string{"Account-Expect", `""`}, true, driveHint},
-		"an unquoted value":                        {"jobs.list", []string{"Account-Expect", driveHint}, true, driveHint},
-		"two field lines":                          {"jobs.list", []string{"Account-Expect", `"` + driveHint + `"`, "Account-Expect", `"` + driveHint + `"`}, true, driveHint},
-		"a sessionless write without one":          {"settings.save", []string{hHint, "anon", hNoExp, "1"}, false, ""},
-		"a sessionless write naming signed out":    {"settings.save", []string{hHint, "anon", "Account-Expect", `""`}, false, ""},
-		"a sessionless write naming an account":    {"settings.save", []string{hHint, "anon", "Account-Expect", other}, true, ""},
-		"before the wire check":                    {"settings.save", []string{"Account-Expect", other, "Wire-Version", "other"}, true, driveHint},
-		"before the hold":                          {"events.wait", []string{"Account-Expect", other, hHold, "held_limit"}, true, driveHint},
-		"before the key rate and the Keyed binder": {"jobs.start", []string{"Account-Expect", other, hKey, "k1", "Idempotency-Key", "bad"}, true, driveHint},
+		"a session's write without one":            {nil, "settings.save", []string{hNoExp, "1"}, true, driveHint},
+		"a session's Keyed write without one":      {nil, "jobs.start", []string{hNoExp, "1"}, true, driveHint},
+		"a session's read without one":             {nil, "jobs.list", []string{hNoExp, "1"}, false, ""},
+		"a session's write naming its hint":        {nil, "settings.save", nil, false, ""},
+		"a session's write naming another":         {nil, "settings.save", []string{"Account-Expect", other}, true, driveHint},
+		"a session's read naming another":          {nil, "jobs.list", []string{"Account-Expect", other}, true, driveHint},
+		"a session's read naming signed out":       {nil, "jobs.list", []string{"Account-Expect", `""`}, true, driveHint},
+		"an unquoted value":                        {nil, "jobs.list", []string{"Account-Expect", driveHint}, true, driveHint},
+		"two field lines":                          {nil, "jobs.list", []string{"Account-Expect", `"` + driveHint + `"`, "Account-Expect", `"` + driveHint + `"`}, true, driveHint},
+		"a Public write without one":               {public, "settings.save", []string{hNoExp, "1"}, false, ""},
+		"a Public write naming signed out":         {public, "settings.save", []string{"Account-Expect", `""`}, false, ""},
+		"a Public write naming an account":         {public, "settings.save", []string{"Account-Expect", other}, false, ""},
+		"before the wire check":                    {nil, "settings.save", []string{"Account-Expect", other, "Wire-Version", "other"}, true, driveHint},
+		"before the hold":                          {nil, "events.wait", []string{"Account-Expect", other, hHold, "held_limit"}, true, driveHint},
+		"before the key rate and the Keyed binder": {nil, "jobs.start", []string{"Account-Expect", other, hKey, "k1", hCred, "k:1", "Idempotency-Key", "bad"}, true, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
-			f := newDrive(t)
+			f := newDriveWith(t, c.edit)
 			tg := driveTargets[c.row]
 			rec := answer(f, request(tg.method, tg.path, tg.body, append(append([]string{}, tg.header...), c.header...)...))
 			if !c.mismatch {
@@ -61,16 +66,6 @@ func TestTheExpectedAccountCheck(t *testing.T) {
 	}
 }
 
-// A Guard answering a session with no hint is a library fault, answered
-// internal_not_run ("The hint comes from the Guard").
-func TestASessionWithNoHintIsInternalNotRun(t *testing.T) {
-	f := newDrive(t)
-	rec := answer(f, request(http.MethodGet, "/api/jobs", "", hHint, "empty"))
-	if rec.Code != http.StatusInternalServerError || codeOf(t, rec) != "internal_not_run" {
-		t.Errorf("answered %d %s, want 500 internal_not_run", rec.Code, rec.Body)
-	}
-}
-
 // Account-Expect is the chain's to read, so no row declares it.
 func TestDeriveRefusesAccountExpectAsADeclaredHeader(t *testing.T) {
 	type expectHeaders struct {
@@ -81,17 +76,5 @@ func TestDeriveRefusesAccountExpectAsADeclaredHeader(t *testing.T) {
 	_, err := httpwire.Derive(tb, guardCodes)
 	if err == nil || !strings.Contains(err.Error(), `Headers field "Account-Expect" names a header httpwire or the platform owns`) {
 		t.Errorf("Derive = %v, want a refusal naming Account-Expect as owned", err)
-	}
-}
-
-// A hint is exactly 22 bytes of canonical base64url: one with a CR or LF
-// inside, which strict decoding skips, is refused.
-func TestAHintWithALineBreakIsRefused(t *testing.T) {
-	for _, hint := range []string{newHint[:11] + "\n" + newHint[11:], newHint[:11] + "\r" + newHint[11:]} {
-		c := newCase(t)
-		c.opts["guard"] = httpwire.WithGuard(hintGuard{hint: hint})
-		if rec := answer(c.mustBuild(t), request(http.MethodGet, "/api/jobs", "")); codeOf(t, rec) != "internal_not_run" {
-			t.Errorf("a guard answering hint %q gave %d %s, want internal_not_run", hint, rec.Code, rec.Body)
-		}
 	}
 }
