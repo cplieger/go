@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -322,10 +323,24 @@ func (p *proxyDialer) dialTLS(ctx context.Context, network, addr string) (net.Co
 	tc := tls.Client(conn, p.originTLSConfig(addr))
 	if err := tc.HandshakeContext(ctx); err != nil {
 		_ = conn.Close()
-		return nil, err
+		return nil, originHandshakeError(err)
 	}
 	_ = conn.SetDeadline(time.Time{})
 	return tc, nil
+}
+
+// originHandshakeError renders a failed origin handshake as fixed text, since
+// crypto/tls's own text names the certificate's hosts. A plain-HTTP answer
+// also wraps http.ErrSchemeMismatch, which net/http's client derives only
+// from a bare tls.RecordHeaderError (net/http/client.go, golang.org/issue/11111).
+func originHandshakeError(err error) error {
+	if _, ok := errors.AsType[*tls.CertificateVerificationError](err); ok {
+		return &dialError{msg: "dial: origin TLS certificate verification failed", cause: holdCause(err)}
+	}
+	if rh, ok := errors.AsType[tls.RecordHeaderError](err); ok && string(rh.RecordHeader[:]) == "HTTP/" {
+		err = fmt.Errorf("%w: %w", http.ErrSchemeMismatch, err)
+	}
+	return &dialError{msg: "dial: origin TLS handshake failed", cause: holdCause(err)}
 }
 
 // originTLSConfig is the transport's TLSClientConfig as it stands at this

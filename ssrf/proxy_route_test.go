@@ -2,14 +2,20 @@ package ssrf
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"fmt"
 	"io"
 	"log"
+	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
 	"net/netip"
 	"net/url"
 	"slices"
@@ -232,6 +238,210 @@ func TestWithProxy_originTLSIsVerified(t *testing.T) {
 			}
 			if hits.Load() != 0 {
 				t.Errorf("origin handler reached %d times, want 0", hits.Load())
+			}
+		})
+	}
+}
+
+// certMarker is the only name markerCertOrigin's certificate holds.
+const certMarker = "cert-marker.test"
+
+// markerCertOrigin is an HTTPS origin whose self-signed certificate names
+// only certMarker, and a pool trusting it.
+func markerCertOrigin(t *testing.T) (*httptest.Server, *x509.CertPool) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("Setup: key: %v", err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1), DNSNames: []string{certMarker},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
+		KeyUsage: x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		BasicConstraintsValid: true, IsCA: true,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatalf("Setup: certificate: %v", err)
+	}
+	cert, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatalf("Setup: parse certificate: %v", err)
+	}
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "origin")
+	}))
+	srv.Config.ErrorLog = log.New(io.Discard, "", 0)
+	srv.TLS = &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}, MinVersion: tls.VersionTLS12}
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	pool := x509.NewCertPool()
+	pool.AddCert(cert)
+	return srv, pool
+}
+
+// garbageOrigin is a TCP listener that answers a client's first bytes with
+// five that are neither TLS nor HTTP.
+func garbageOrigin(t *testing.T) (net.Addr, *x509.CertPool) {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("Setup: listen: %v", err)
+	}
+	var wg sync.WaitGroup
+	t.Cleanup(func() {
+		_ = ln.Close()
+		wg.Wait()
+	})
+	wg.Go(func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			wg.Go(func() {
+				defer c.Close()
+				if _, err := c.Read(make([]byte, 1)); err == nil {
+					_, _ = c.Write([]byte("ABCDE"))
+				}
+			})
+		}
+	})
+	return ln.Addr(), x509.NewCertPool()
+}
+
+// serverAddr adapts an httptest origin to the address and pool the handshake
+// error cases dial.
+func serverAddr(origin func(*testing.T) (*httptest.Server, *x509.CertPool)) func(*testing.T) (net.Addr, *x509.CertPool) {
+	return func(t *testing.T) (net.Addr, *x509.CertPool) {
+		srv, pool := origin(t)
+		return srv.Listener.Addr(), pool
+	}
+}
+
+// A failed origin handshake, direct or tunnelled, renders fixed text in every
+// format: no certificate name and no field holding the peer's bytes, while
+// errors.As still reaches the TLS and x509 errors.
+func TestWithProxy_originHandshakeErrorsAreFixedText(t *testing.T) {
+	t.Parallel()
+	cases := map[string]struct {
+		origin    func(t *testing.T) (net.Addr, *x509.CertPool)
+		wantMsg   string
+		forbidden string
+		reaches   func(error) bool
+	}{
+		"certificate names another host": {
+			origin: serverAddr(markerCertOrigin), wantMsg: "dial: origin TLS certificate verification failed", forbidden: certMarker,
+			reaches: func(err error) bool {
+				_, isVerify := errors.AsType[*tls.CertificateVerificationError](err)
+				_, isHost := errors.AsType[x509.HostnameError](err)
+				return isVerify && isHost
+			},
+		},
+		"origin answers not TLS": {
+			origin:  garbageOrigin,
+			wantMsg: "dial: origin TLS handshake failed", forbidden: "RecordHeader",
+			reaches: func(err error) bool {
+				_, ok := errors.AsType[tls.RecordHeaderError](err)
+				return ok
+			},
+		},
+		"origin answers HTTP": {
+			origin:  serverAddr(func(t *testing.T) (*httptest.Server, *x509.CertPool) { return plainOrigin(t), x509.NewCertPool() }),
+			wantMsg: "dial: origin TLS handshake failed", forbidden: "RecordHeader",
+			reaches: func(err error) bool {
+				_, ok := errors.AsType[tls.RecordHeaderError](err)
+				return ok && errors.Is(err, http.ErrSchemeMismatch)
+			},
+		},
+	}
+	for name, tc := range cases {
+		for _, path := range []string{"direct", "tunnelled"} {
+			t.Run(name+" "+path, func(t *testing.T) {
+				t.Parallel()
+				origin, pool := tc.origin(t)
+				originPort := origin.(*net.TCPAddr).AddrPort().Port()
+				opts := []TransportOption{
+					WithResolver(nameResolver{"example.com": {netip.MustParseAddr("127.0.0.1")}}),
+					WithAddressPolicy(func(netip.Addr) bool { return true }),
+					WithAllowedPorts(originPort),
+					WithProxy(func(*http.Request) (*url.URL, error) { return nil, nil }),
+				}
+				if path == "tunnelled" {
+					p := newConnectProxy(t, false, func(p *connectProxy) { p.origin = origin.String() })
+					opts[len(opts)-1] = WithProxy(proxyAt(p.url("http")))
+				}
+				_, err := getBody(t, proxiedClient(t, pool, opts...), "https://example.com:"+strconv.Itoa(int(originPort))+"/")
+				ue, ok := errors.AsType[*url.Error](err)
+				if !ok {
+					t.Fatalf("GET error = %v, want a *url.Error", err)
+				}
+				if ue.Err.Error() != tc.wantMsg {
+					t.Errorf("dial error = %q, want %q", ue.Err.Error(), tc.wantMsg)
+				}
+				for _, format := range []string{"%s", "%v", "%+v", "%#v"} {
+					if strings.Contains(fmt.Sprintf(format, err), tc.forbidden) || strings.Contains(fmt.Sprintf(format, ue.Err), tc.forbidden) {
+						t.Errorf("%s of the error holds %q", format, tc.forbidden)
+					}
+				}
+				if !tc.reaches(err) {
+					t.Errorf("errors.As does not reach the handshake's own error")
+				}
+			})
+		}
+	}
+}
+
+// Under WithProxy the origin handshake runs inside DialTLSContext, so a trace
+// sees TLSHandshakeStart and TLSHandshakeDone only after it succeeded, and
+// neither when it failed.
+func TestWithProxy_traceSeesNoOriginHandshake(t *testing.T) {
+	t.Parallel()
+	cases := map[string]struct {
+		want    []string
+		trusted bool
+	}{
+		"verified": {trusted: true, want: []string{"ConnectStart", "ConnectDone", "TLSHandshakeStart", "TLSHandshakeDone", "GotConn"}},
+		"refused":  {want: []string{"ConnectStart", "ConnectDone"}},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			origin, pool, _ := tlsOrigin(t)
+			if !tc.trusted {
+				pool = x509.NewCertPool()
+			}
+			p := newConnectProxy(t, false, func(p *connectProxy) { p.origin = origin.Listener.Addr().String() })
+			client := proxiedClient(t, pool, WithResolver(nameResolver{"example.com": {publicV4}}), WithProxy(proxyAt(p.url("http"))))
+			var mu sync.Mutex
+			var events []string
+			record := func(e string) {
+				mu.Lock()
+				events = append(events, e)
+				mu.Unlock()
+			}
+			trace := &httptrace.ClientTrace{
+				ConnectStart:      func(string, string) { record("ConnectStart") },
+				ConnectDone:       func(string, string, error) { record("ConnectDone") },
+				TLSHandshakeStart: func() { record("TLSHandshakeStart") },
+				TLSHandshakeDone:  func(tls.ConnectionState, error) { record("TLSHandshakeDone") },
+				GotConn:           func(httptrace.GotConnInfo) { record("GotConn") },
+			}
+			req, err := http.NewRequestWithContext(httptrace.WithClientTrace(t.Context(), trace), http.MethodGet, "https://example.com/", http.NoBody)
+			if err != nil {
+				t.Fatalf("Setup: NewRequest: %v", err)
+			}
+			resp, err := client.Do(req)
+			if err == nil {
+				_ = resp.Body.Close()
+			}
+			if (err == nil) != tc.trusted {
+				t.Errorf("GET error = %v, want an error %t", err, !tc.trusted)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if !slices.Equal(events, tc.want) {
+				t.Errorf("trace events = %q, want %q", events, tc.want)
 			}
 		})
 	}

@@ -25,6 +25,7 @@ package ssrf
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -1218,7 +1219,7 @@ func dialValidatedIPs(ctx context.Context, dialer *net.Dialer, logger *slog.Logg
 		lastErr = dialErr
 	}
 	orDefault(logger).Debug("ssrf dial failed", "reason", "all_addresses_failed", "ips_tried", len(dialList))
-	return nil, &dialError{msg: fmt.Sprintf("dial: all %d addresses failed", len(dialList)), err: lastErr}
+	return nil, &dialError{msg: fmt.Sprintf("dial: all %d addresses failed", len(dialList)), cause: holdCause(lastErr)}
 }
 
 // capDialList returns the first maxDialIPs addresses of ips, logging the cut.
@@ -1234,19 +1235,27 @@ func capDialList(logger *slog.Logger, ips []netip.Addr) []netip.Addr {
 // connection.
 func dialAborted(ctx context.Context, logger *slog.Logger) error {
 	orDefault(logger).Debug("ssrf dial aborted", "reason", "context_cancelled")
-	return &dialError{msg: "dial: context done before a connection", err: ctx.Err()}
+	return &dialError{msg: "dial: context done before a connection", cause: holdCause(ctx.Err())}
 }
 
 // dialError is a connection failure after every check passed, so it is not an
 // *Error: nothing was refused. Its message is fixed text, since the cause names
-// the resolved address, and the cause stays reachable through Unwrap.
+// the resolved address or the peer's certificate, and the cause stays
+// reachable through Unwrap, boxed as an *Error's is.
 type dialError struct {
-	err error
-	msg string
+	cause *causeHolder
+	msg   string
 }
 
 func (e *dialError) Error() string { return e.msg }
-func (e *dialError) Unwrap() error { return e.err }
+func (e *dialError) Unwrap() error { return e.cause.unwrap() }
+
+// Timeout reports whether the cause is a timeout. url.Error.Timeout asserts
+// its direct cause, so without it a timed-out dial reads as no timeout.
+func (e *dialError) Timeout() bool {
+	ne, ok := errors.AsType[net.Error](e.cause.unwrap())
+	return ok && ne.Timeout()
+}
 
 // SafeTransport returns an *http.Transport hardened against SSRF and DNS
 // rebinding, its Proxy field nil, customized by the With options of this
