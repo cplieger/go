@@ -764,30 +764,22 @@ var reasonLabels = map[ErrorKind]string{
 }
 
 // String returns the Kind's snake_case reason label, or "blocked" for a value
-// outside the constants. It is the "reason" the redirect policy and the
-// address-policy refusals log for this Kind. The transport's structural
-// refusals and its disallowed-port refusal log finer labels of their own
-// ("port_not_allowed" for KindBadPort, and "disallowed_network" and
-// "unparseable_ip" for KindNonPublicIP, among others), so a transport line's
-// reason can be finer than String for the Kind the call returns.
+// outside the constants. It is the "reason" the redirect policy, the
+// address-policy refusals and the Protocols refusal log for this Kind. The
+// transport's structural refusals and its disallowed-port refusal log finer
+// labels of their own ("port_not_allowed" for KindBadPort, and
+// "disallowed_network" and "unparseable_ip" for KindNonPublicIP, among
+// others), so a transport line's reason can be finer than String for the Kind
+// the call returns.
 func (k ErrorKind) String() string { return reasonLabel(k) }
 
-// reasonLabel maps an ErrorKind to the bounded, low-cardinality "reason" label
-// emitted by the redirect policy and by the policy-denial branch of the
-// socket-level paths ([safeControl], [safeDialContext]) -- which pass
-// KindNonPublicIP by default or KindPolicyDenied under a custom
-// [WithAddressPolicy]. The validation entry points do not log
-// ([validateURLWithSchemes] carries the reasoning), but every Kind they produce
-// still reaches this table through the redirect policy, which re-validates each
-// hop with [classifyURL] and labels the inner Kind. So the table stays
-// exhaustive; TestReasonLabel_exhaustive fails on a missing entry.
-// The socket-level paths' structural rejections and port checks
-// (checkAllowedPort) intentionally emit their own finer-grained inline labels
-// (e.g. "no_ips_resolved", "disallowed_network", "unparseable_ip",
-// "invalid_address", "dns_failed", "port_not_allowed") that do NOT flow through
-// this helper. A Kind with no entry in the [reasonLabels] table degrades to
-// "blocked"; add an entry there when a routed path emits a new Kind. Never
-// embed hosts/IPs in any reason label.
+// reasonLabel maps an ErrorKind to the bounded "reason" label logged by the
+// redirect policy (which re-validates each hop with [classifyURL], so every
+// validation Kind reaches it), the address-policy refusals ([safeControl],
+// [safeDialContext]) and [refuseProtocols]. TestReasonLabel_exhaustive keeps
+// [reasonLabels] complete; a missing Kind logs "blocked". The structural
+// refusals and checkAllowedPort log finer inline labels of their own. A label
+// never carries a host or address.
 func reasonLabel(kind ErrorKind) string {
 	if label, ok := reasonLabels[kind]; ok {
 		return label
