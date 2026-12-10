@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"errors"
 	"io"
-	"math"
 	"net/http"
 	"slices"
 	"strings"
@@ -195,9 +194,9 @@ func RequireMethod(w http.ResponseWriter, r *http.Request, method string) bool {
 // the *http.MaxBytesError past the cap, io.EOF for an empty or blank body,
 // ErrTrailingData for anything after the value, or jsonx.Unmarshal's own, among
 // them [jsonx.ErrInvalidUTF8] (invalid UTF-8, a lone surrogate, a noncharacter),
-// [jsonx.ErrDuplicateKey], [jsonx.ErrLimit] (its default element and depth
-// bounds) and [jsonx.ErrMalformed]. A success replaces the value v points to
-// rather than merging into it; an error leaves it untouched.
+// [jsonx.ErrDuplicateKey], [jsonx.ErrLimit] and [jsonx.ErrMalformed]. A success
+// replaces *v rather than merging into it, and a number decoded into an
+// interface is a json.Number; an error leaves *v untouched.
 func DecodeJSONInto(w http.ResponseWriter, r *http.Request, v any, maxBytes int64) error {
 	LimitBody(w, r, maxBytes)
 	data, err := io.ReadAll(r.Body)
@@ -207,8 +206,8 @@ func DecodeJSONInto(w http.ResponseWriter, r *http.Request, v any, maxBytes int6
 	if len(bytes.Trim(data, " \t\r\n")) == 0 {
 		return io.EOF
 	}
-	// maxBytes as jsonx's byte bound keeps the transport cap the only one.
-	lim := jsonx.Limits{MaxBytes: int(min(max(maxBytes, 0), math.MaxInt)), RefuseNoncharacters: true}
+	// len(data) as jsonx's byte bound leaves the transport cap the only one.
+	lim := jsonx.Limits{MaxBytes: len(data), RefuseNoncharacters: true}
 	if err := jsonx.Unmarshal(data, v, lim); err != nil {
 		if errors.Is(err, jsonx.ErrTrailingData) {
 			return ErrTrailingData

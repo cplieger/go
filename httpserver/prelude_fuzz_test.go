@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/jsonx"
@@ -41,6 +42,9 @@ var decodeSeeds = [][]byte{
 	[]byte("{\"k\":\"\uFFFF\"}"),
 	[]byte(`{"k":1,"k":2}`),
 	[]byte(`{"k":1,"K":2}`),
+	[]byte("1e1000"),
+	[]byte(`{"n":[1e1000,9007199254740993]}`),
+	[]byte(`{"name":}`),
 	[]byte(strings.Repeat("[", 65) + strings.Repeat("]", 65)),
 	append(append([]byte(`{"a":"`), bytes.Repeat([]byte("x"), 4096)...), []byte(`"}`)...),
 }
@@ -66,8 +70,9 @@ func (*countingBody) Close() error { return nil }
 
 // FuzzDecodeBody asserts, for any body, that DecodeBody never reads past
 // MaxJSONBody+1 bytes; that within the cap it accepts exactly what
-// jsonx.Unmarshal accepts under the same limits, and nothing json.Unmarshal
-// refuses; and that it writes nothing on success and a 400 bad_request
+// jsonx.Unmarshal accepts under the same limits, only valid UTF-8, and binds no
+// number as a float64; that DecodeJSONInto's error is one of its documented
+// classes; and that DecodeBody writes nothing on success and a 400 bad_request
 // carrying errMsg on failure.
 func FuzzDecodeBody(f *testing.F) {
 	for _, s := range decodeSeeds {
@@ -91,12 +96,23 @@ func FuzzDecodeBody(f *testing.F) {
 			if oracleOK := jsonx.Unmarshal(body, new(any), lim) == nil; ok != oracleOK {
 				t.Fatalf("DecodeBody=%v but jsonx.Unmarshal=%v (body=%q)", ok, oracleOK, body)
 			}
-			if ok && json.Unmarshal(body, new(any)) != nil {
-				t.Fatalf("DecodeBody accepted a body json.Unmarshal refuses (body=%q)", body)
-			}
+		}
+		err := httpserver.DecodeJSONInto(httptest.NewRecorder(),
+			httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(body)), new(any), httpserver.MaxJSONBody)
+		if (err == nil) != ok {
+			t.Fatalf("DecodeJSONInto err = %v but DecodeBody ok = %v (body=%q)", err, ok, body)
+		}
+		if err != nil && !isDocumentedDecodeError(err) {
+			t.Fatalf("DecodeJSONInto err = %v (%T), not a documented class (body=%q)", err, err, body)
 		}
 
 		if ok {
+			if !utf8.Valid(body) {
+				t.Fatalf("DecodeBody accepted invalid UTF-8 (body=%q)", body)
+			}
+			if holdsFloat64(into) {
+				t.Fatalf("DecodeBody bound a number as float64, want json.Number: %#v (body=%q)", into, body)
+			}
 			if rr.Body.Len() != 0 {
 				t.Fatalf("DecodeBody succeeded but wrote a response body: %q (body=%q)", rr.Body.String(), body)
 			}
@@ -114,6 +130,41 @@ func FuzzDecodeBody(f *testing.F) {
 			t.Fatalf("DecodeBody failure envelope = %+v, want code=bad_request error=%q (body=%q)", er, wantMsg, body)
 		}
 	})
+}
+
+// isDocumentedDecodeError reports whether err is one of the classes
+// DecodeJSONInto's godoc and docs/requests-and-responses.md name.
+func isDocumentedDecodeError(err error) bool {
+	sentinels := []error{
+		io.EOF, httpserver.ErrTrailingData, jsonx.ErrInvalidUTF8,
+		jsonx.ErrDuplicateKey, jsonx.ErrLimit, jsonx.ErrMalformed,
+	}
+	for _, sentinel := range sentinels {
+		if errors.Is(err, sentinel) {
+			return true
+		}
+	}
+	_, tooLarge := errors.AsType[*http.MaxBytesError](err)
+	_, wrongType := errors.AsType[*json.UnmarshalTypeError](err)
+	return tooLarge || wrongType
+}
+
+// holdsFloat64 reports whether any number in a value decoded into an any is a
+// float64 rather than a json.Number.
+func holdsFloat64(v any) bool {
+	switch v := v.(type) {
+	case float64:
+		return true
+	case []any:
+		return slices.ContainsFunc(v, holdsFloat64)
+	case map[string]any:
+		for _, e := range v {
+			if holdsFloat64(e) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // FuzzSetAllow drives the REAL SetAllow over arbitrary method sets (the input

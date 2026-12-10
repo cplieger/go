@@ -101,7 +101,7 @@ httpserver's own test runs it over the package with `CodeSpecs()`, and a library
 | `DecodeBody(w, r, v, errMsg)` | `MaxJSONBody` | writes 400 with `errMsg` and returns false |
 | `DecodeJSONInto(w, r, v, maxBytes)` | `maxBytes` | writes nothing and returns the error |
 
-Each decodes a single JSON value with [`jsonx.Unmarshal`](https://pkg.go.dev/github.com/cplieger/go/jsonx#Unmarshal) and accepts unknown fields. A body that passes replaces the value you pass a pointer to, so set defaults after the call, not before. A refused body leaves that value untouched. For a body that may be absent, use `DecodeJSONInto` and treat `errors.Is(err, io.EOF)` as the absent case, which an empty or whitespace-only body returns.
+Each decodes a single JSON value with [`jsonx.Unmarshal`](https://pkg.go.dev/github.com/cplieger/go/jsonx#Unmarshal) and accepts unknown fields. A number decoded into an `any` is a `json.Number`. A body that passes replaces the value you pass a pointer to, so set defaults after the call, not before. A refused body leaves that value untouched. For a body that may be absent, use `DecodeJSONInto` and treat `errors.Is(err, io.EOF)` as the absent case, which an empty or whitespace-only body returns.
 
 `encoding/json` would replace invalid UTF-8 and lone surrogates with U+FFFD and hand the handler text the client never sent, so these helpers refuse such a body, along with the others in this table:
 

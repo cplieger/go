@@ -502,6 +502,32 @@ func TestDecodeJSONInto_refusesWhatEncodingJSONRepairs(t *testing.T) {
 	}
 }
 
+// A malformed body and a value of the wrong type reach the caller as jsonx and
+// encoding/json report them.
+func TestDecodeJSONInto_malformedAndWrongTypeReachTheCaller(t *testing.T) {
+	if _, err := decodeOverWire[payload](t, `{"name":}`, httpserver.MaxJSONBody); !errors.Is(err, jsonx.ErrMalformed) {
+		t.Errorf("malformed body: err = %v, want errors.Is jsonx.ErrMalformed", err)
+	}
+	if _, err := decodeOverWire[payload](t, `{"name":1}`, httpserver.MaxJSONBody); err == nil {
+		t.Errorf("number into a string field: err = nil, want a *json.UnmarshalTypeError")
+	} else if _, ok := errors.AsType[*json.UnmarshalTypeError](err); !ok {
+		t.Errorf("number into a string field: err = %v (%T), want a *json.UnmarshalTypeError", err, err)
+	}
+}
+
+// A number decoded into an any is a json.Number, exact past 2^53 and past
+// float64's range.
+func TestDecodeJSONInto_numberIntoAnyIsJSONNumber(t *testing.T) {
+	got, err := decodeOverWire[map[string]any](t, `{"n":1,"exact":9007199254740993,"big":1e1000}`, httpserver.MaxJSONBody)
+	if err != nil {
+		t.Fatalf("err = %v, want nil", err)
+	}
+	want := map[string]any{"n": json.Number("1"), "exact": json.Number("9007199254740993"), "big": json.Number("1e1000")}
+	if !maps.Equal(got, want) {
+		t.Errorf("decoded %#v, want %#v", got, want)
+	}
+}
+
 // The bounds refuse one past the limit, not at it.
 func TestDecodeJSONInto_acceptsTheBoundsThemselves(t *testing.T) {
 	if _, err := decodeOverWire[[]int](t, zeroArray(100_000), httpserver.MaxJSONBody); err != nil {
