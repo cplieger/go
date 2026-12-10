@@ -13,7 +13,8 @@ type Series struct {
 }
 
 // Series turns the derived conditions into the family's series, every code
-// seeded. A code with no Subject yields the one series id "". A code with a
+// seeded. A code with no Subject yields the one series id "", which an
+// active condition of that code sets whatever its ID. A code with a
 // Subject yields one series for each id in configured[Subject], so a
 // configured instance sits at 0 and its series goes when the instance does.
 // An active condition is emitted active even when its id is not configured;
@@ -21,9 +22,9 @@ type Series struct {
 // then id, one entry per pair, active if any condition for it is.
 func (cs Codes) Series(active []Condition, configured map[string][]string) []Series {
 	state := make(map[Series]bool)
-	known := make(map[string]bool, len(cs))
+	subject := make(map[string]string, len(cs))
 	for _, c := range cs {
-		known[c.Name] = true
+		subject[c.Name] = c.Subject
 		if c.Subject == "" {
 			state[Series{Code: c.Name}] = false
 			continue
@@ -33,9 +34,15 @@ func (cs Codes) Series(active []Condition, configured map[string][]string) []Ser
 		}
 	}
 	for _, c := range active {
-		if known[c.Code] {
-			state[Series{Code: c.Code, ID: c.ID}] = true
+		sub, ok := subject[c.Code]
+		if !ok {
+			continue
 		}
+		id := c.ID
+		if sub == "" {
+			id = ""
+		}
+		state[Series{Code: c.Code, ID: id}] = true
 	}
 	out := make([]Series, 0, len(state))
 	for s, on := range state {

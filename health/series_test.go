@@ -61,6 +61,11 @@ func TestSeries(t *testing.T) {
 			want:   []health.Series{{Code: "store_full", Active: true}},
 		},
 		{
+			name:   "an id on a code with no subject sets its one series",
+			active: []health.Condition{cond("store_full", "store")},
+			want:   []health.Series{{Code: "store_full", Active: true}},
+		},
+		{
 			name:       "a configured id repeated yields one series",
 			configured: map[string][]string{"connection": {"github", "github"}},
 			want: []health.Series{

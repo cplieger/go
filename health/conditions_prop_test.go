@@ -13,7 +13,7 @@ import (
 var unitsByKind = map[health.FactKind][]string{
 	health.FactNumber:  {"_bytes", "_ms", "_count", "_ratio"},
 	health.FactInstant: {"_at"},
-	health.FactText:    {"_name", "_reason", ""},
+	health.FactText:    {"_name", "_reason"},
 }
 
 func genFactSpec(rt *rapid.T) health.FactSpec {

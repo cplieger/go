@@ -261,6 +261,11 @@ func TestCheckNeverQuotesAFactValue(t *testing.T) {
 	if err == nil {
 		t.Fatal("Check() = nil, want two refusals")
 	}
+	for _, want := range []string{`fact "reason" is not a valid text`, `fact "last_ok_at" is not a valid instant`} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("Check() = %v, want it to report %s", err, want)
+		}
+	}
 	if strings.Contains(err.Error(), "planted") {
 		t.Errorf("Check() = %v, which quotes a fact value", err)
 	}
@@ -423,11 +428,11 @@ func TestConditionsGolden(t *testing.T) {
 	}
 	golden, err := os.ReadFile(path)
 	if err != nil {
-		t.Fatalf("read %s: %v; regenerate with UPDATE_GOLDEN=1 go test ./health/ -run TestConditionsGolden", path, err)
+		t.Fatalf("read %s: %v; regenerate with UPDATE_GOLDEN=1 go test . -run TestConditionsGolden in health", path, err)
 	}
 	t.Run("matches the encoder", func(t *testing.T) {
 		if got := encodeFixture(t, goldenFixture()); !bytes.Equal(got, golden) {
-			t.Errorf("the encoded fixture differs from %s; regenerate with UPDATE_GOLDEN=1 go test ./health/ -run TestConditionsGolden and review the diff:\n%s", path, got)
+			t.Errorf("the encoded fixture differs from %s; regenerate with UPDATE_GOLDEN=1 go test . -run TestConditionsGolden in health and review the diff:\n%s", path, got)
 		}
 	})
 

@@ -100,7 +100,7 @@ func TestCodes(t *testing.T) {
 }
 ```
 
-Run every condition your derive tests produce through `Check`. It refuses an unknown code, an `id` set on a code with no subject or missing on one with a subject, a level other than the code's, a zero `since`, a `seen` on a code that keeps none, an instant not in UTC with whole seconds, a required fact missing, an undeclared fact, a fact of the wrong kind and a text outside its `Values`. Its errors name the code and the fact, never a fact's value. A production derive function does not call `Check`: a mismatch is a programming fault your tests catch.
+Run every condition your derive tests produce through `Check`. It refuses an unknown code, an `id` set on a code with no subject or missing on one with a subject, a level other than the code's, a zero `since`, a `seen` on a code that keeps none, a `since` or `seen` not in UTC with whole seconds, a required fact missing, an undeclared fact, a fact of the wrong kind, an instant fact that is not an RFC 3339 string in UTC and a text outside its `Values`. Its errors name the code and the fact, never a fact's value. A production derive function does not call `Check`: a mismatch is a programming fault your tests catch.
 
 `health/testdata/conditions.golden.json` holds a list of codes and the conditions built from them, including one whose code the list does not hold. A client test can read the same bytes from the directory `go list -m -f '{{.Dir}}' github.com/cplieger/go/health/v2` prints, to show that a client meeting a code it does not know still shows a visible problem.
 
