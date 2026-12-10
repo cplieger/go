@@ -3,6 +3,7 @@ package ssrf
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -51,21 +52,23 @@ func (r connectRequest) String() string {
 var basicCredential = base64.StdEncoding.EncodeToString([]byte(proxyUser + ":" + proxyPassword))
 
 // connectProxy is an HTTP CONNECT proxy on loopback. It records every request
-// and answers with status when set or 403 to the refuse authority, never
+// and answers with status when set, or refuseStatus (403 when unset) to the
+// refuse authority, never
 // answers the hang authority, else hands the hijacked connection to answer
 // when set, else answers established (an HTTP/1.1 200 by default) and splices
 // the tunnel to origin, whatever address the request named.
 type connectProxy struct {
-	srv         *httptest.Server
-	answer      func(net.Conn)
-	origin      string
-	refuse      string
-	hang        string
-	established string
-	seen        []connectRequest
-	mu          sync.Mutex
-	conns       atomic.Int32
-	status      int
+	srv          *httptest.Server
+	answer       func(net.Conn)
+	origin       string
+	refuse       string
+	hang         string
+	established  string
+	seen         []connectRequest
+	mu           sync.Mutex
+	conns        atomic.Int32
+	status       int
+	refuseStatus int
 }
 
 func newConnectProxy(t *testing.T, useTLS bool, configure func(*connectProxy)) *connectProxy {
@@ -102,7 +105,7 @@ func (p *connectProxy) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.RequestURI == p.refuse {
-		w.WriteHeader(http.StatusForbidden)
+		w.WriteHeader(cmp.Or(p.refuseStatus, http.StatusForbidden))
 		return
 	}
 	conn, buf, err := http.NewResponseController(w).Hijack()
@@ -449,6 +452,7 @@ func proxyFailures() map[string]proxyFailure {
 	m := map[string]proxyFailure{
 		"407":                  answering(ProxyAuthRequired, func(p *connectProxy) { p.status = http.StatusProxyAuthRequired }),
 		"403":                  answering(ProxyRefused, func(p *connectProxy) { p.status = http.StatusForbidden }),
+		"502":                  answering(ProxyUnavailable, func(p *connectProxy) { p.status = http.StatusBadGateway }),
 		"closes":               answering(ProxyClosed, func(p *connectProxy) { p.answer = func(net.Conn) {} }),
 		"not HTTP":             answering(ProxyBadResponse, func(p *connectProxy) { p.answer = rawAnswer("SSH-2.0-OpenSSH_9.9\r\n\r\n") }),
 		"version 1.2":          answering(ProxyBadResponse, func(p *connectProxy) { p.answer = rawAnswer("HTTP/1.2 200 OK\r\n\r\n") }),
@@ -654,6 +658,192 @@ func TestWithProxy_refusesAnUnusableProxyURL(t *testing.T) {
 	})
 }
 
+// A CONNECT answer of any 5xx is the proxy failing to reach the target, and
+// any other status but 2xx and 407 a refusal (RFC 9110 sections 15.5 and
+// 15.6). A SOCKS5 REP of 0x01 or 0x03 to 0x06 is a network failure, and 0x02,
+// 0x07, 0x08 or any other a refusal (RFC 1928 section 6). The error holds the
+// reason and the proxy's address only, so no rendering carries the status or
+// the REP.
+func TestWithProxy_answerReasons(t *testing.T) {
+	t.Parallel()
+	type answer struct {
+		want   ProxyReason
+		status int
+		rep    byte
+	}
+	cases := map[string]answer{
+		"connect 500": {status: 500, want: ProxyUnavailable},
+		"connect 501": {status: 501, want: ProxyUnavailable},
+		"connect 502": {status: 502, want: ProxyUnavailable},
+		"connect 503": {status: 503, want: ProxyUnavailable},
+		"connect 504": {status: 504, want: ProxyUnavailable},
+		"connect 599": {status: 599, want: ProxyUnavailable},
+		"connect 302": {status: 302, want: ProxyRefused},
+		"connect 400": {status: 400, want: ProxyRefused},
+		"connect 403": {status: 403, want: ProxyRefused},
+		"connect 404": {status: 404, want: ProxyRefused},
+		"connect 451": {status: 451, want: ProxyRefused},
+		"connect 407": {status: 407, want: ProxyAuthRequired},
+		"socks5 0x01": {rep: 0x01, want: ProxyUnavailable},
+		"socks5 0x02": {rep: 0x02, want: ProxyRefused},
+		"socks5 0x03": {rep: 0x03, want: ProxyUnavailable},
+		"socks5 0x04": {rep: 0x04, want: ProxyUnavailable},
+		"socks5 0x05": {rep: 0x05, want: ProxyUnavailable},
+		"socks5 0x06": {rep: 0x06, want: ProxyUnavailable},
+		"socks5 0x07": {rep: 0x07, want: ProxyRefused},
+		"socks5 0x08": {rep: 0x08, want: ProxyRefused},
+		"socks5 0x09": {rep: 0x09, want: ProxyRefused},
+		"socks5 0xff": {rep: 0xff, want: ProxyRefused},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var u *url.URL
+			if tc.status != 0 {
+				u = newConnectProxy(t, false, func(p *connectProxy) { p.status = tc.status }).url("http")
+			} else {
+				u = newSOCKSProxy(t, func(s *socksProxy) { s.rep = tc.rep }).url(false)
+			}
+			tr := SafeTransport(WithResolver(nameResolver{"example.com": {publicV4}}), WithProxy(proxyAt(u)))
+			conn, err := tr.DialContext(t.Context(), "tcp", "example.com:443")
+			if err == nil {
+				_ = conn.Close()
+				t.Fatal("dial succeeded, want a failure")
+			}
+			if pe, ok := errors.AsType[*ProxyError](err); !ok || pe.Reason != tc.want {
+				t.Errorf("error = %v, want a *ProxyError with reason %s", err, tc.want)
+			}
+			text := "ssrf proxy " + u.Host + ": " + tc.want.String()
+			renderings := map[string][2]string{
+				"Error": {err.Error(), text},
+				"%v":    {fmt.Sprintf("%v", err), text},
+				"%+v":   {fmt.Sprintf("%+v", err), text},
+				"%#v":   {fmt.Sprintf("%#v", err), fmt.Sprintf("%#v", &ProxyError{Reason: tc.want, addr: u.Host})},
+			}
+			for verb, r := range renderings {
+				if r[0] != r[1] {
+					t.Errorf("%s renders %q, want %q", verb, r[0], r[1])
+				}
+			}
+			if cause := errors.Unwrap(err); cause != nil {
+				t.Errorf("Unwrap = %v, want nil: the answer is not a cause", cause)
+			}
+		})
+	}
+}
+
+// CheckProxyURL refuses exactly the proxy URLs a WithProxy dial refuses
+// before connecting, with the same reason and text, and accepts every URL
+// the dial would use, with or without userinfo. Its error carries no part of
+// the URL beyond the proxy's host and port.
+func TestCheckProxyURL_matchesTheDial(t *testing.T) {
+	t.Parallel()
+	login := url.UserPassword(proxyUser, proxyPassword)
+	cases := map[string]struct {
+		user   *url.Userinfo
+		edit   func(*url.URL)
+		scheme string
+		want   ProxyReason
+	}{
+		"http":                       {scheme: "http"},
+		"http with userinfo":         {scheme: "http", user: login},
+		"https":                      {scheme: "https"},
+		"https with userinfo":        {scheme: "https", user: login},
+		"socks5":                     {scheme: schemeSOCKS5},
+		"socks5 with userinfo":       {scheme: schemeSOCKS5, user: login},
+		"socks5 colon in username":   {scheme: schemeSOCKS5, user: url.UserPassword("a:"+proxyUser, proxyPassword)},
+		"scheme case and bare slash": {scheme: "http", user: login, edit: func(u *url.URL) { u.Scheme, u.Path = "HTTP", "/" }},
+		"socks5h": {
+			scheme: schemeSOCKS5, user: login, want: ProxySchemeRefused, edit: func(u *url.URL) { u.Scheme = "socks5h" },
+		},
+		"ftp":      {scheme: "http", user: login, want: ProxySchemeRefused, edit: func(u *url.URL) { u.Scheme = "ftp" }},
+		"path":     {scheme: "http", user: login, want: ProxyInvalidURL, edit: func(u *url.URL) { u.Path = "/" + proxyPassword }},
+		"query":    {scheme: "http", user: login, want: ProxyInvalidURL, edit: func(u *url.URL) { u.RawQuery = "k=" + proxyPassword }},
+		"fragment": {scheme: "http", user: login, want: ProxyInvalidURL, edit: func(u *url.URL) { u.Fragment = proxyPassword }},
+		"opaque": {
+			scheme: "http", user: login, want: ProxyInvalidURL, edit: func(u *url.URL) { u.Opaque, u.Host = proxyPassword, "" },
+		},
+		"numeric last label": {
+			scheme: "http", user: login, want: ProxyInvalidURL, edit: func(u *url.URL) { u.Host = "proxy.123:3128" },
+		},
+		"zoned address": {
+			scheme: "http", user: login, want: ProxyInvalidURL, edit: func(u *url.URL) { u.Host = "[fe80::1%25lo]:3128" },
+		},
+		"port 0": {scheme: "http", user: login, want: ProxyInvalidURL, edit: func(u *url.URL) { u.Host = "127.0.0.1:0" }},
+		"colon in the Basic user name": {
+			scheme: "https", user: url.UserPassword("a:"+proxyUser, proxyPassword), want: ProxyInvalidURL,
+		},
+		"socks5 username over 255 bytes": {
+			scheme: schemeSOCKS5, user: url.UserPassword(strings.Repeat("u", 256), proxyPassword), want: ProxyInvalidURL,
+		},
+		"socks5 password over 255 bytes": {
+			scheme: schemeSOCKS5, user: url.UserPassword(proxyUser, strings.Repeat(proxyPassword, 30)), want: ProxyInvalidURL,
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			origin, _, _ := tlsOrigin(t)
+			opts := []TransportOption{WithResolver(nameResolver{"example.com": {publicV4}})}
+			var u *url.URL
+			var conns *atomic.Int32
+			if tc.scheme == schemeSOCKS5 {
+				s := newSOCKSProxy(t, func(s *socksProxy) {
+					s.origin = origin.Listener.Addr().String()
+					if tc.user != nil {
+						s.user = tc.user.Username()
+						s.pass, _ = tc.user.Password()
+					}
+				})
+				u, conns = s.url(false), &s.conns
+			} else {
+				p := newConnectProxy(t, tc.scheme == "https", func(p *connectProxy) { p.origin = origin.Listener.Addr().String() })
+				u, conns = p.url(tc.scheme), &p.conns
+				if tc.scheme == "https" {
+					roots := x509.NewCertPool()
+					roots.AddCert(p.srv.Certificate())
+					opts = append(opts, WithProxyTLS(&tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}))
+				}
+			}
+			u.User = tc.user
+			if tc.edit != nil {
+				tc.edit(u)
+			}
+			checkErr := CheckProxyURL(u)
+			tr := SafeTransport(append(opts, WithProxy(proxyAt(u)))...)
+			conn, dialErr := tr.DialContext(t.Context(), "tcp", "example.com:443")
+			if dialErr == nil {
+				_ = conn.Close()
+			}
+			if tc.want == 0 {
+				if checkErr != nil || dialErr != nil {
+					t.Errorf("CheckProxyURL = %v and the dial = %v, want both nil", checkErr, dialErr)
+				}
+				return
+			}
+			checkPE, ok := checkErr.(*ProxyError)
+			if !ok || checkPE.Reason != tc.want {
+				t.Fatalf("CheckProxyURL = %v, want a *ProxyError with reason %s", checkErr, tc.want)
+			}
+			if dialPE, ok := errors.AsType[*ProxyError](dialErr); !ok || dialPE.Reason != tc.want || dialPE.Error() != checkPE.Error() {
+				t.Errorf("dial error = %v, want %q as CheckProxyURL gave", dialErr, checkPE.Error())
+			}
+			if n := conns.Load(); n != 0 {
+				t.Errorf("proxy accepted %d connections, want 0", n)
+			}
+			renderings := map[string]string{
+				"Error": checkPE.Error(), "%v": fmt.Sprintf("%v", checkErr),
+				"%+v": fmt.Sprintf("%+v", checkErr), "%#v": fmt.Sprintf("%#v", checkErr),
+			}
+			for verb, text := range renderings {
+				if strings.Contains(text, proxyUser) || strings.Contains(text, proxyPassword) {
+					t.Errorf("%s of the CheckProxyURL error carries the proxy username or password", verb)
+				}
+			}
+		})
+	}
+}
+
 // tallyResolver is a nameResolver counting its lookups.
 type tallyResolver struct {
 	names nameResolver
@@ -685,6 +875,23 @@ func TestWithProxy_triesEachCheckedAddress(t *testing.T) {
 		_ = conn.Close()
 		got := p.requests()
 		if len(got) != 2 || got[0].line != "CONNECT 8.8.8.8:443 HTTP/1.1" || got[1].line != "CONNECT 8.8.4.4:443 HTTP/1.1" {
+			t.Errorf("proxy saw %+v, want CONNECT 8.8.8.8:443 then 8.8.4.4:443", got)
+		}
+	})
+	t.Run("the second address after an unavailable answer", func(t *testing.T) {
+		t.Parallel()
+		origin, _, _ := tlsOrigin(t)
+		p := newConnectProxy(t, false, func(p *connectProxy) {
+			p.origin, p.refuse, p.refuseStatus = origin.Listener.Addr().String(), "8.8.8.8:443", http.StatusBadGateway
+		})
+		ips := []netip.Addr{publicV4, netip.MustParseAddr("8.8.4.4")}
+		tr := SafeTransport(WithResolver(&mockResolver{ips: ips}), WithProxy(proxyAt(p.url("http"))))
+		conn, err := tr.DialContext(t.Context(), "tcp", "example.com:443")
+		if err != nil {
+			t.Fatalf("dial: %v", err)
+		}
+		_ = conn.Close()
+		if got := p.requests(); len(got) != 2 || got[1].line != "CONNECT 8.8.4.4:443 HTTP/1.1" {
 			t.Errorf("proxy saw %+v, want CONNECT 8.8.8.8:443 then 8.8.4.4:443", got)
 		}
 	})
@@ -851,7 +1058,7 @@ func answerOnce(conn net.Conn, scheme string, refuse bool) {
 		if _, err := io.ReadFull(conn, make([]byte, 10)); err != nil {
 			return
 		}
-		_, _ = conn.Write([]byte{socksVersion, 5, 0, socksATypIPv4, 0, 0, 0, 0, 0, 0})
+		_, _ = conn.Write([]byte{socksVersion, 0x02, 0, socksATypIPv4, 0, 0, 0, 0, 0, 0})
 		return
 	}
 	if !refuse {
@@ -869,6 +1076,9 @@ func TestProxyError_renders(t *testing.T) {
 	e := &ProxyError{Reason: ProxyRefused, addr: "127.0.0.1:3128"}
 	if got := e.Error(); got != "ssrf proxy 127.0.0.1:3128: refused" {
 		t.Errorf("Error() = %q", got)
+	}
+	if got := ProxyUnavailable.String(); got != "unavailable" {
+		t.Errorf("ProxyUnavailable.String() = %q, want unavailable", got)
 	}
 	if got := ProxyReason(0).String(); got != "ProxyReason(0)" {
 		t.Errorf("ProxyReason(0).String() = %q", got)
