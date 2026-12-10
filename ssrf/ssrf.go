@@ -65,6 +65,10 @@ const maxRedirects = 10
 // among the validated set. Defense-in-depth, matching smokescreen/safeurl.
 const maxDialIPs = 8
 
+// dnsLookupTimeout bounds each lookup a dial makes, the target's and a
+// proxy's.
+const dnsLookupTimeout = 5 * time.Second
+
 // The HTTP/2 health check closes a connection that read no frame for
 // h2SendPingTimeout and then left its PING unanswered for h2PingTimeout.
 // Invariant: their sum stays below responseHeaderTimeout, so a request on a
@@ -1151,7 +1155,7 @@ func safeDialContext(dialer *net.Dialer, policy AddressPolicy, resolver Resolver
 // which IPs are validated. A failed lookup is not a refusal: it carries no
 // "SSRF" prefix and logs at Debug, since the caller receives it unchanged.
 func resolveAndValidate(ctx context.Context, resolver Resolver, policy AddressPolicy, logger *slog.Logger, host string, policyDenyKind ErrorKind) ([]netip.Addr, error) {
-	dnsCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	dnsCtx, cancel := context.WithTimeout(ctx, dnsLookupTimeout)
 	ips, err := resolver.LookupNetIP(dnsCtx, "ip", host)
 	cancel()
 	if err != nil {
@@ -1233,15 +1237,14 @@ type dialError struct {
 func (e *dialError) Error() string { return e.msg }
 func (e *dialError) Unwrap() error { return e.err }
 
-// SafeTransport returns an *http.Transport hardened against SSRF and
-// DNS rebinding. Use [WithAddressPolicy], [WithDialer], [WithResolver],
-// [WithAllowedPorts], [WithLogger], [WithProxy], [WithProxyTLS] and
-// [WithFixedHosts] to customize. Its Proxy field stays nil.
+// SafeTransport returns an *http.Transport hardened against SSRF and DNS
+// rebinding, its Proxy field nil, customized by the With options of this
+// package. [WithProxy] also sets DialTLSContext.
 //
 // Its HTTP2 PING window closes a silent connection 13 s after its last frame:
-// only a request whose deadline is above 13 s fails with client connection lost
-// before its header timeout, so a retry by the caller dials a new connection.
-// Lowering ResponseHeaderTimeout means lowering HTTP2's timeouts.
+// only a request whose deadline is above 13 s fails with client connection
+// lost before its header timeout, so a retry dials a new connection. Lowering
+// ResponseHeaderTimeout means lowering HTTP2's timeouts.
 func SafeTransport(opts ...TransportOption) *http.Transport {
 	cfg := transportConfig{
 		policy: isPublicAddr,
@@ -1265,15 +1268,7 @@ func SafeTransport(opts ...TransportOption) *http.Transport {
 		denyKind = KindPolicyDenied
 	}
 	dial := safeDialContext(cfg.dialer, cfg.policy, cfg.resolver, cfg.allowedPorts, cfg.logger, denyKind)
-	if cfg.proxy != nil {
-		pd := &proxyDialer{
-			fn: cfg.proxy, direct: dial, tls: cfg.proxyTLS, dialer: cfg.dialer, resolver: cfg.resolver,
-			policy: cfg.policy, allowedPorts: cfg.allowedPorts, logger: cfg.logger,
-			fixedHosts: cfg.fixedHosts, fixedInvalid: cfg.fixedHostsInvalid, denyKind: denyKind,
-		}
-		dial = pd.dialContext
-	}
-	return &http.Transport{
+	tr := &http.Transport{
 		DialContext:           dial,
 		TLSHandshakeTimeout:   10 * time.Second,
 		ResponseHeaderTimeout: responseHeaderTimeout,
@@ -1287,4 +1282,13 @@ func SafeTransport(opts ...TransportOption) *http.Transport {
 			PingTimeout:     h2PingTimeout,
 		},
 	}
+	if cfg.proxy != nil {
+		pd := &proxyDialer{
+			fn: cfg.proxy, direct: dial, tls: cfg.proxyTLS, dialer: cfg.dialer, resolver: cfg.resolver,
+			policy: cfg.policy, allowedPorts: cfg.allowedPorts, logger: cfg.logger, tr: tr,
+			fixedHosts: cfg.fixedHosts, fixedInvalid: cfg.fixedHostsInvalid, denyKind: denyKind,
+		}
+		tr.DialContext, tr.DialTLSContext = pd.dialHTTP, pd.dialTLS
+	}
+	return tr
 }

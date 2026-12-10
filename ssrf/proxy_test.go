@@ -508,33 +508,45 @@ func TestWithProxy_failuresNeverRenderTheCredentials(t *testing.T) {
 }
 
 // A proxy URL that is not a bare scheme, host and port, or carries userinfo
-// Basic or RFC 1929 cannot send, is refused without a connection to the proxy.
+// Basic or RFC 1929 cannot send, is refused without a connection to the
+// proxy. The error names the proxy whenever the URL holds a valid host and
+// port, the scheme's default port included.
 func TestWithProxy_refusesAnUnusableProxyURL(t *testing.T) {
 	t.Parallel()
 	cases := map[string]struct {
-		edit func(*url.URL)
-		want ProxyReason
+		edit  func(*url.URL)
+		addr  string
+		want  ProxyReason
+		named bool
 	}{
-		"path":                  {func(u *url.URL) { u.Path = "/proxy" }, ProxyInvalidURL},
-		"query":                 {func(u *url.URL) { u.RawQuery = "a=1" }, ProxyInvalidURL},
-		"empty query":           {func(u *url.URL) { u.ForceQuery = true }, ProxyInvalidURL},
-		"fragment":              {func(u *url.URL) { u.Fragment = "f" }, ProxyInvalidURL},
-		"opaque":                {func(u *url.URL) { u.Opaque = "x"; u.Host = "" }, ProxyInvalidURL},
-		"no host":               {func(u *url.URL) { u.Host = ":3128" }, ProxyInvalidURL},
-		"port 0":                {func(u *url.URL) { u.Host = "127.0.0.1:0" }, ProxyInvalidURL},
-		"port over 65535":       {func(u *url.URL) { u.Host = "127.0.0.1:65536" }, ProxyInvalidURL},
-		"zone":                  {func(u *url.URL) { u.Host = "[fe80::1%25lo]:3128" }, ProxyInvalidURL},
-		"numeric last label":    {func(u *url.URL) { u.Host = "proxy.123:3128" }, ProxyInvalidURL},
-		"colon in username":     {func(u *url.URL) { u.User = url.UserPassword("a:b", "pw") }, ProxyInvalidURL},
-		"socks5 empty username": {func(u *url.URL) { u.Scheme, u.User = "socks5", url.UserPassword("", "pw") }, ProxyInvalidURL},
+		"path":                  {edit: func(u *url.URL) { u.Path = "/proxy" }, want: ProxyInvalidURL, named: true},
+		"query":                 {edit: func(u *url.URL) { u.RawQuery = "a=1" }, want: ProxyInvalidURL, named: true},
+		"empty query":           {edit: func(u *url.URL) { u.ForceQuery = true }, want: ProxyInvalidURL, named: true},
+		"fragment":              {edit: func(u *url.URL) { u.Fragment = "f" }, want: ProxyInvalidURL, named: true},
+		"opaque":                {edit: func(u *url.URL) { u.Opaque = "x"; u.Host = "" }, want: ProxyInvalidURL},
+		"no host":               {edit: func(u *url.URL) { u.Host = ":3128" }, want: ProxyInvalidURL},
+		"port 0":                {edit: func(u *url.URL) { u.Host = "127.0.0.1:0" }, want: ProxyInvalidURL},
+		"port over 65535":       {edit: func(u *url.URL) { u.Host = "127.0.0.1:65536" }, want: ProxyInvalidURL},
+		"zone":                  {edit: func(u *url.URL) { u.Host = "[fe80::1%25lo]:3128" }, want: ProxyInvalidURL},
+		"numeric last label":    {edit: func(u *url.URL) { u.Host = "proxy.123:3128" }, want: ProxyInvalidURL},
+		"colon in username":     {edit: func(u *url.URL) { u.User = url.UserPassword("a:b", "pw") }, want: ProxyInvalidURL, named: true},
+		"socks5 empty username": {edit: func(u *url.URL) { u.Scheme, u.User = "socks5", url.UserPassword("", "pw") }, want: ProxyInvalidURL, named: true},
 		"socks5 username over 255 bytes": {
-			func(u *url.URL) { u.Scheme, u.User = "socks5", url.UserPassword(strings.Repeat("u", 256), "pw") }, ProxyInvalidURL,
+			edit: func(u *url.URL) { u.Scheme, u.User = "socks5", url.UserPassword(strings.Repeat("u", 256), "pw") },
+			want: ProxyInvalidURL, named: true,
 		},
 		"socks5 password over 255 bytes": {
-			func(u *url.URL) { u.Scheme, u.User = "socks5", url.UserPassword("u", strings.Repeat("p", 256)) }, ProxyInvalidURL,
+			edit: func(u *url.URL) { u.Scheme, u.User = "socks5", url.UserPassword("u", strings.Repeat("p", 256)) },
+			want: ProxyInvalidURL, named: true,
 		},
-		"ftp":       {func(u *url.URL) { u.Scheme = "ftp" }, ProxySchemeRefused},
-		"no scheme": {func(u *url.URL) { u.Scheme = "" }, ProxySchemeRefused},
+		"path on the default port": {
+			edit: func(u *url.URL) { u.Host, u.Path = "proxy.lan", "/x" }, addr: "proxy.lan:80", want: ProxyInvalidURL,
+		},
+		"ftp":                     {edit: func(u *url.URL) { u.Scheme = "ftp" }, want: ProxySchemeRefused, named: true},
+		"no scheme":               {edit: func(u *url.URL) { u.Scheme = "" }, want: ProxySchemeRefused, named: true},
+		"socks5h on its default":  {edit: func(u *url.URL) { u.Scheme, u.Host = "socks5h", "proxy.lan" }, addr: "proxy.lan:1080", want: ProxySchemeRefused},
+		"unknown scheme, no port": {edit: func(u *url.URL) { u.Scheme, u.Host = "ftp", "proxy.lan" }, want: ProxySchemeRefused},
+		"socks5h with a path":     {edit: func(u *url.URL) { u.Scheme, u.Path = "socks5h", "/x" }, want: ProxySchemeRefused, named: true},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -548,12 +560,16 @@ func TestWithProxy_refusesAnUnusableProxyURL(t *testing.T) {
 				_ = conn.Close()
 				t.Fatal("dial succeeded, want a refusal")
 			}
-			pe, ok := errors.AsType[*ProxyError](err)
-			if !ok || pe.Reason != tc.want {
-				t.Errorf("error = %v, want a *ProxyError with reason %s", err, tc.want)
+			want := "ssrf proxy: " + tc.want.String()
+			if tc.named {
+				tc.addr = p.srv.Listener.Addr().String()
 			}
-			if ok && pe.Error() != "ssrf proxy: "+tc.want.String() {
-				t.Errorf("Error() = %q, want no address for an unusable URL", pe.Error())
+			if tc.addr != "" {
+				want = "ssrf proxy " + tc.addr + ": " + tc.want.String()
+			}
+			pe, ok := errors.AsType[*ProxyError](err)
+			if !ok || pe.Reason != tc.want || pe.Error() != want {
+				t.Errorf("error = %v, want %s", err, want)
 			}
 			if n := p.conns.Load(); n != 0 {
 				t.Errorf("proxy accepted %d connections, want 0", n)
@@ -575,8 +591,20 @@ func TestWithProxy_refusesAnUnusableProxyURL(t *testing.T) {
 	})
 }
 
+// tallyResolver is a nameResolver counting its lookups.
+type tallyResolver struct {
+	names nameResolver
+	calls atomic.Int32
+}
+
+func (r *tallyResolver) LookupNetIP(ctx context.Context, network, host string) ([]netip.Addr, error) {
+	r.calls.Add(1)
+	return r.names.LookupNetIP(ctx, network, host)
+}
+
 // Each checked address gets its own tunnel attempt, in the resolver's order
-// and up to maxDialIPs of them, as on a direct dial.
+// and up to maxDialIPs of them, as on a direct dial. A failure of the proxy
+// itself ends the dial: the proxy is resolved once and a 407 is not resent.
 func TestWithProxy_triesEachCheckedAddress(t *testing.T) {
 	t.Parallel()
 	t.Run("the second address after a refusal", func(t *testing.T) {
@@ -613,30 +641,32 @@ func TestWithProxy_triesEachCheckedAddress(t *testing.T) {
 			t.Errorf("proxy saw %d CONNECTs, want %d", len(got), maxDialIPs)
 		}
 	})
-}
-
-// The proxy dial's socket hook admits the proxy's own TCP address alone.
-func TestOnlyProxyAddr(t *testing.T) {
-	t.Parallel()
-	hook := onlyProxyAddr(netip.MustParseAddrPort("127.0.0.1:3128"))
-	cases := []struct {
-		network, address string
-		ok               bool
-	}{
-		{"tcp4", "127.0.0.1:3128", true},
-		{"tcp6", "[::ffff:127.0.0.1]:3128", true},
-		{"tcp4", "127.0.0.1:3129", false},
-		{"tcp4", "127.0.0.2:3128", false},
-		{"tcp4", "10.0.0.1:3128", false},
-		{"udp4", "127.0.0.1:3128", false},
-		{"tcp", "127.0.0.1:3128", false},
-		{"tcp4", "not an address", false},
-	}
-	for _, tc := range cases {
-		if err := hook(tc.network, tc.address, nil); (err == nil) != tc.ok {
-			t.Errorf("hook(%q, %q) = %v, want admitted %t", tc.network, tc.address, err, tc.ok)
+	t.Run("a 407 is not resent", func(t *testing.T) {
+		t.Parallel()
+		p := newConnectProxy(t, false, func(p *connectProxy) { p.status = http.StatusProxyAuthRequired })
+		ips := []netip.Addr{publicV4, netip.MustParseAddr("8.8.4.4")}
+		tr := SafeTransport(WithResolver(&mockResolver{ips: ips}), WithProxy(proxyAt(p.url("http"))))
+		_, err := tr.DialContext(t.Context(), "tcp", "example.com:443")
+		if pe, ok := errors.AsType[*ProxyError](err); !ok || pe.Reason != ProxyAuthRequired {
+			t.Errorf("error = %v, want a *ProxyError with reason auth_required", err)
 		}
-	}
+		if got := p.requests(); len(got) != 1 || got[0].line != "CONNECT 8.8.8.8:443 HTTP/1.1" {
+			t.Errorf("proxy saw %+v, want one CONNECT 8.8.8.8:443", got)
+		}
+	})
+	t.Run("the proxy is resolved once", func(t *testing.T) {
+		t.Parallel()
+		resolver := &tallyResolver{names: nameResolver{"example.com": {publicV4, netip.MustParseAddr("8.8.4.4")}}}
+		u := &url.URL{Scheme: "http", Host: "proxy.invalid:3128"}
+		tr := SafeTransport(WithResolver(resolver), WithProxy(proxyAt(u)))
+		_, err := tr.DialContext(t.Context(), "tcp", "example.com:443")
+		if pe, ok := errors.AsType[*ProxyError](err); !ok || pe.Reason != ProxyLookupFailed {
+			t.Errorf("error = %v, want a *ProxyError with reason lookup_failed", err)
+		}
+		if n := resolver.calls.Load(); n != 2 {
+			t.Errorf("resolver asked %d times, want 2: the target and the proxy once", n)
+		}
+	})
 }
 
 // A proxy error names the proxy's address and its reason only.

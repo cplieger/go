@@ -38,18 +38,17 @@ When a redirect is refused because its target failed a check, the policy returns
 
 A connection through a [`WithProxy`](transport.md#through-a-proxy) proxy that fails at the proxy returns a `*ssrf.ProxyError`, and `errors.As` finds it inside the error an `http.Client` returns. A refusal of the destination itself is still an `*ssrf.Error`. Switch on the error's `Reason` field, a `ProxyReason` whose `String` is the snake_case label the `ssrf proxy failed` log line carries.
 
-Its message is `ssrf proxy <host>:<port>: <reason>` with the proxy's host and port, or `ssrf proxy: <reason>` when the failure came before the proxy URL was validated. No message, `%+v` rendering or log line holds the proxy URL, its username or its password. `Unwrap` returns the network, TLS or DNS error behind a failure, and nil where that error's text could quote the proxy function's error or the proxy's answer.
+Its message is `ssrf proxy <host>:<port>: <reason>` with the proxy's host and port, or `ssrf proxy: <reason>` when the proxy URL holds no valid host and port, or no proxy URL was given. No message, `%+v` rendering or log line holds the proxy URL, its username or its password. `Unwrap` returns the network, TLS or DNS error behind a failure, and nil where that error's text could quote the proxy function's error or the proxy's answer.
 
 | Reason | Label | Meaning |
 | --- | --- | --- |
 | `ProxyFuncFailed` | `func_failed` | The `WithProxy` function returned an error, which is dropped because its text can quote the proxy URL |
-| `ProxySchemeAmbiguous` | `proxy_scheme_ambiguous` | The function named different proxies for `http` and `https` on a port other than 80 and 443. Set both to the same proxy, or send that port direct |
 | `ProxyInvalidURL` | `invalid_url` | The proxy URL has an unusable host or port, a path, query or fragment, or a username and password its protocol cannot carry |
 | `ProxySchemeRefused` | `scheme_refused` | The scheme is not `http`, `https` or `socks5`. Use `socks5://` in place of `socks5h://` |
 | `ProxyLookupFailed` | `lookup_failed` | The proxy's host name did not resolve |
 | `ProxyDialFailed` | `dial_failed` | No address of the proxy accepted the connection |
 | `ProxyTLSFailed` | `tls_failed` | The TLS handshake with an `https://` proxy failed, an untrusted certificate included. Pass its CA with `WithProxyTLS` |
-| `ProxyTimeout` | `timeout` | The proxy handshake outlived the dial's deadline or 10 seconds |
+| `ProxyTimeout` | `timeout` | The proxy handshake outlived the dial's context deadline or 10 seconds |
 | `ProxyAuthRequired` | `auth_required` | The proxy asked for credentials or refused the ones sent |
 | `ProxyRefused` | `refused` | The proxy refused the tunnel, for example with a 403 |
 | `ProxyClosed` | `closed` | The proxy closed the connection before the tunnel opened |

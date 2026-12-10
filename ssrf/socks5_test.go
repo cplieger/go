@@ -9,7 +9,6 @@ import (
 	"net"
 	"net/netip"
 	"net/url"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -335,8 +334,9 @@ func TestWithProxy_socks5hIsRefused(t *testing.T) {
 				_ = conn.Close()
 				t.Fatal("dial succeeded, want a refusal")
 			}
-			if pe, ok := errors.AsType[*ProxyError](err); !ok || pe.Reason != ProxySchemeRefused || pe.Error() != "ssrf proxy: scheme_refused" {
-				t.Errorf("error = %v, want ssrf proxy: scheme_refused", err)
+			want := "ssrf proxy " + s.ln.Addr().String() + ": scheme_refused"
+			if pe, ok := errors.AsType[*ProxyError](err); !ok || pe.Reason != ProxySchemeRefused || pe.Error() != want {
+				t.Errorf("error = %v, want %s", err, want)
 			}
 			if n := s.conns.Load(); n != 0 {
 				t.Errorf("socks5 proxy accepted %d connections, want 0", n)
@@ -362,31 +362,27 @@ func socksFailures() map[string]proxyFailure {
 		"socks5 not SOCKS":     socksAnswering(ProxyBadResponse, func(s *socksProxy) { s.answer = rawAnswer("HTTP/1.1 400 Bad Request\r\n\r\n") }),
 		"socks5 bad reply":     socksAnswering(ProxyBadResponse, func(s *socksProxy) { s.bind = []byte{0x09, 0, 0, 0, 0, 0, 0} }),
 		"socks5 method unsent": socksAnswering(ProxyBadResponse, func(s *socksProxy) { s.answer = rawAnswer("\x05\x01") }),
+		"socks5 reply RSV set": socksAnswering(ProxyBadResponse, func(s *socksProxy) {
+			s.answer = rawAnswer("\x05\x00\x05\x00\x01\x01\x00\x00\x00\x00\x00\x00")
+		}),
 	}
 }
 
 // The SOCKS5 CONNECT request carries an IP literal with its family's ATYP
-// and a name with ATYP domain, and refuses a name the length byte cannot
-// carry.
+// and a name with ATYP domain and its length.
 func TestSocks5Request(t *testing.T) {
 	t.Parallel()
-	long := strings.Repeat("a", 255)
 	cases := []struct {
 		host string
 		want []byte
-		ok   bool
 	}{
-		{"8.8.8.8", []byte{5, 1, 0, 1, 8, 8, 8, 8, 0x01, 0xbb}, true},
-		{"2001:4860:4860::8888", append(append([]byte{5, 1, 0, 4}, publicV6.AsSlice()...), 0x01, 0xbb), true},
-		{"example.com", append(append([]byte{5, 1, 0, 3, 11}, "example.com"...), 0x01, 0xbb), true},
-		{long, append(append([]byte{5, 1, 0, 3, 255}, long...), 0x01, 0xbb), true},
-		{long + "a", nil, false},
-		{"", nil, false},
+		{"8.8.8.8", []byte{5, 1, 0, 1, 8, 8, 8, 8, 0x01, 0xbb}},
+		{"2001:4860:4860::8888", append(append([]byte{5, 1, 0, 4}, publicV6.AsSlice()...), 0x01, 0xbb)},
+		{"example.com", append(append([]byte{5, 1, 0, 3, 11}, "example.com"...), 0x01, 0xbb)},
 	}
 	for _, tc := range cases {
-		got, ok := socks5Request(tc.host, 443)
-		if ok != tc.ok || !bytes.Equal(got, tc.want) {
-			t.Errorf("socks5Request(%.20q) = %x, %t; want %x, %t", tc.host, got, ok, tc.want, tc.ok)
+		if got := socks5Request(tc.host, 443); !bytes.Equal(got, tc.want) {
+			t.Errorf("socks5Request(%q) = %x, want %x", tc.host, got, tc.want)
 		}
 	}
 }

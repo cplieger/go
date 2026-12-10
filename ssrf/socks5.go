@@ -24,21 +24,17 @@ const (
 // host, an IP literal or a fixed host name, and port. It reads exactly the
 // reply's bytes, so the connection holds nothing of the proxy's after it.
 func socks5Connect(conn net.Conn, pt *proxyTarget, host string, port uint16) (ProxyReason, error) {
-	req, ok := socks5Request(host, port)
-	if !ok {
-		return ProxyFixedHostInvalid, nil
-	}
 	if reason, err := socks5Auth(conn, pt); reason != 0 {
 		return reason, err
 	}
-	if _, err := conn.Write(req); err != nil {
+	if _, err := conn.Write(socks5Request(host, port)); err != nil {
 		return ioReason(err), err
 	}
 	var head [5]byte
 	if _, err := io.ReadFull(conn, head[:]); err != nil {
 		return ioReason(err), err
 	}
-	if head[0] != socksVersion {
+	if head[0] != socksVersion || head[2] != 0 {
 		return ProxyBadResponse, nil
 	}
 	if head[1] != 0 {
@@ -94,8 +90,8 @@ func socks5Auth(conn net.Conn, pt *proxyTarget) (ProxyReason, error) {
 	if _, err := io.ReadFull(conn, status[:]); err != nil {
 		return ioReason(err), err
 	}
-	// Only STATUS is checked: servers differ on the VER byte they echo, and
-	// RFC 1929 section 2 makes any non-zero STATUS a failure.
+	// Only STATUS is checked (RFC 1929 section 2): VER is ignored as curl's
+	// lib/socks.c does, since some servers echo 5 there.
 	if status[1] != 0 {
 		return ProxyAuthRequired, nil
 	}
@@ -103,9 +99,9 @@ func socks5Auth(conn net.Conn, pt *proxyTarget) (ProxyReason, error) {
 }
 
 // socks5Request is the CONNECT request for host and port, with ATYP IPv4 or
-// IPv6 for an IP literal and ATYP domain for a name, or false for a name
-// longer than ATYP domain carries.
-func socks5Request(host string, port uint16) ([]byte, bool) {
+// IPv6 for an IP literal and ATYP domain for a name, which WithFixedHosts
+// holds to 253 bytes.
+func socks5Request(host string, port uint16) []byte {
 	req := []byte{socksVersion, socksConnect, 0}
 	if ip, err := netip.ParseAddr(host); err == nil {
 		if ip.Is4() {
@@ -115,14 +111,13 @@ func socks5Request(host string, port uint16) ([]byte, bool) {
 		}
 		req = append(req, ip.AsSlice()...)
 	} else {
-		n := len(host)
-		if n < 1 || n > 255 {
-			return nil, false
-		}
-		req = append(req, socksATypDomain, byte(n))
+		// A name is a WithFixedHosts entry, held to maxDNSName bytes by
+		// canonicalFixedHosts (TestWithFixedHosts_refusesAnInvalidEntry).
+		req = append(req, socksATypDomain, byte(len(host))) //nolint:gosec // bounded above
+
 		req = append(req, host...)
 	}
-	return binary.BigEndian.AppendUint16(req, port), true
+	return binary.BigEndian.AppendUint16(req, port)
 }
 
 // socks5AuthMessage is the RFC 1929 username/password request, or false when
