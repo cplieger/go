@@ -12,7 +12,13 @@ import (
 // guardedRequest builds a request to https://example.com carrying header, a
 // list of name and value pairs, each added as its own header line.
 func guardedRequest(method string, header ...string) *http.Request {
-	r := httptest.NewRequest(method, "https://example.com/api/thing", http.NoBody)
+	return requestTo(method, "https://example.com/api/thing", header...)
+}
+
+// requestTo builds a request to target, which sets its Host and, for https,
+// its TLS state, carrying header as guardedRequest does.
+func requestTo(method, target string, header ...string) *http.Request {
+	r := httptest.NewRequest(method, target, http.NoBody)
 	for i := 0; i+1 < len(header); i += 2 {
 		r.Header.Add(header[i], header[i+1])
 	}
@@ -261,6 +267,106 @@ func TestCrossOriginEveryWriteWithCookiesChecksCookielessWrite(t *testing.T) {
 				t.Error("refused a same-origin write")
 			}
 		})
+	}
+}
+
+// hostsConfig checks every write and takes hosts, parsed with opts, as its
+// host allowlist.
+func hostsConfig(t *testing.T, hosts []string, opts ...httpserver.HostAllowlistOption) httpserver.CrossOriginConfig {
+	t.Helper()
+	policy, invalid := httpserver.ParseHostList(hosts, opts...)
+	if len(invalid) != 0 {
+		t.Fatalf("ParseHostList(%q) refused entries %v", hosts, invalid)
+	}
+	return httpserver.CrossOriginConfig{Hosts: policy, EveryWrite: true}
+}
+
+func TestCrossOriginHostsAdmitsSelfOrigin(t *testing.T) {
+	cases := []struct {
+		name, target string
+		hosts        []string
+		opts         []httpserver.HostAllowlistOption
+		origins      []string
+		header       []string
+	}{
+		{"listed address", "http://192.168.1.10:8080/api", []string{"192.168.1.10:8080"}, nil, nil, []string{"Origin", "http://192.168.1.10:8080"}},
+		{"listed name in another case", "http://terminal.lan:8080/api", []string{"Terminal.LAN"}, nil, nil, []string{"Origin", "http://TERMINAL.lan:8080"}},
+		{"default port", "http://terminal.lan/api", []string{"terminal.lan"}, nil, nil, []string{"Origin", "http://terminal.lan:80"}},
+		{"https request", "https://192.168.1.10:8443/api", []string{"192.168.1.10"}, nil, nil, []string{"Origin", "https://192.168.1.10:8443"}},
+		{"IPv6 address", "http://[2001:db8::10]:8080/api", []string{"[2001:db8::10]"}, nil, nil, []string{"Origin", "http://[2001:db8::10]:8080"}},
+		{"IP literal the policy admits", "http://192.168.1.20:8080/api", []string{"terminal.lan"}, []httpserver.HostAllowlistOption{httpserver.WithIPLiteralHosts(true)}, nil, []string{"Origin", "http://192.168.1.20:8080"}},
+		{"exact Origins entry", "http://192.168.1.10:8080/api", []string{"192.168.1.10"}, nil, []string{"https://terminal.example"}, []string{"Origin", "https://terminal.example"}},
+		{"same-origin", "http://192.168.1.10:8080/api", []string{"192.168.1.10"}, nil, nil, []string{"Sec-Fetch-Site", "same-origin"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := hostsConfig(t, tc.hosts, tc.opts...)
+			if tc.origins != nil {
+				cfg.Origins = func() []string { return tc.origins }
+			}
+			if !serveGuarded(t, cfg, requestTo(http.MethodPost, tc.target, tc.header...)) {
+				t.Error("refused a write that proved its origin")
+			}
+		})
+	}
+}
+
+func TestCrossOriginHostsRefusesOtherOrigin(t *testing.T) {
+	const self = "http://192.168.1.10:8080"
+	cases := []struct {
+		name, target string
+		header       []string
+	}{
+		{"rebound name", "http://evil.example:8080/api", []string{"Origin", "http://evil.example:8080"}},
+		{"unlisted address", "http://192.168.1.20:8080/api", []string{"Origin", "http://192.168.1.20:8080"}},
+		{"https Origin to a plain request", self + "/api", []string{"Origin", "https://192.168.1.10:8080"}},
+		{"http Origin to a TLS request", "https://192.168.1.10:8080/api", []string{"Origin", self}},
+		{"another port", self + "/api", []string{"Origin", "http://192.168.1.10:9090"}},
+		{"another listed host", self + "/api", []string{"Origin", "http://terminal.lan:8080"}},
+		{"cross-site beside the own Origin", self + "/api", []string{"Sec-Fetch-Site", "cross-site", "Origin", self}},
+		{"two Origin lines", self + "/api", []string{"Origin", self, "Origin", self}},
+		{"Origin with a path", self + "/api", []string{"Origin", self + "/"}},
+		{"no Origin", self + "/api", nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := hostsConfig(t, []string{"192.168.1.10:8080", "terminal.lan"})
+			if serveGuarded(t, cfg, requestTo(http.MethodPost, tc.target, tc.header...)) {
+				t.Error("the wrapped handler ran for a write that did not prove its origin")
+			}
+		})
+	}
+}
+
+func TestCrossOriginNoSelfMatchWithoutActiveHosts(t *testing.T) {
+	inactive, _ := httpserver.ParseHostList([]string{"", " "}, httpserver.WithIPLiteralHosts(true))
+	configs := map[string]httpserver.CrossOriginConfig{
+		"nil":          {EveryWrite: true},
+		"inactive":     {Hosts: inactive, EveryWrite: true},
+		"cookie check": {CredentialCookies: []string{"session"}},
+	}
+	for name, cfg := range configs {
+		t.Run(name, func(t *testing.T) {
+			r := requestTo(http.MethodPost, "http://192.168.1.10:8080/api", "Cookie", "session=abc", "Origin", "http://192.168.1.10:8080")
+			if serveGuarded(t, cfg, r) {
+				t.Error("admitted the request's own origin with no active host allowlist")
+			}
+		})
+	}
+}
+
+// TestCrossOriginSelfMatchIgnoresLoopbackExemption pins that the self-match
+// reads only the policy's names: a loopback peer naming localhost passes
+// WithLoopbackExempt's Allows but is not on the list.
+func TestCrossOriginSelfMatchIgnoresLoopbackExemption(t *testing.T) {
+	cfg := hostsConfig(t, []string{"192.168.1.10:8080"}, httpserver.WithLoopbackExempt(true))
+	r := requestTo(http.MethodPost, "http://localhost:8080/api", "Origin", "http://localhost:8080")
+	r.RemoteAddr = "127.0.0.1:41000"
+	if !cfg.Hosts.Allows(r) {
+		t.Fatal("the policy refuses the fixture, so the case proves nothing")
+	}
+	if serveGuarded(t, cfg, r) {
+		t.Error("the self-match took the loopback exemption for a Host off the list")
 	}
 }
 

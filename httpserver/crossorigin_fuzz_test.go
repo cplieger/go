@@ -124,3 +124,64 @@ func FuzzCrossOriginAdmitsOnlyConfiguredOrigin(f *testing.F) {
 		}
 	})
 }
+
+// FuzzCrossOriginAdmitsSelfOriginOnlyOnListedHost asserts that a plain-HTTP
+// write with no Sec-Fetch-Site and no configured origins is admitted only when
+// Host is app.example, the one listed host, and Origin, read by net/url, is
+// http with Host's host in ASCII case only, Host's port (80 when none) and
+// nothing after the authority.
+func FuzzCrossOriginAdmitsSelfOriginOnlyOnListedHost(f *testing.F) {
+	for _, seed := range [][2]string{
+		{"app.example:8080", "http://app.example:8080"},
+		{"APP.example", "http://app.example:80"},
+		{"app.example.", "http://app.example."},
+		{"evil.example:8080", "http://evil.example:8080"},
+		{"app.example:8080", "https://app.example:8080"},
+		{"app.example:8080", "http://app.example:9090"},
+		{"app.example", "http://app.example/"},
+		{"app.example", "http://user@app.example"},
+		{"user@app.example", "http://user@app.example"},
+		{"", "http://"},
+		{"[::1]:8080", "http://[::1]:8080"},
+	} {
+		f.Add(seed[0], seed[1])
+	}
+	policy, _ := httpserver.ParseHostList([]string{"app.example"})
+	h := httpserver.CrossOrigin(http.NotFoundHandler(), nil, httpserver.CrossOriginConfig{Hosts: policy, EveryWrite: true})
+	f.Fuzz(func(t *testing.T, host, origin string) {
+		r := httptest.NewRequest(http.MethodPost, "http://app.example/api/thing", http.NoBody)
+		r.Host = host
+		r.Header.Set("Origin", origin)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		if rec.Code == http.StatusForbidden {
+			return
+		}
+		if httpserver.CanonicalHost(host) != "app.example" {
+			t.Fatalf("Host %q, Origin %q admitted, but Host is not the listed app.example", host, origin)
+		}
+		sent, err := url.Parse(origin)
+		own, ownErr := url.Parse("http://" + host)
+		if err != nil || ownErr != nil {
+			t.Fatalf("Host %q, Origin %q admitted, but net/url refuses one: %v, %v", host, origin, err, ownErr)
+		}
+		if sent.Scheme != "http" || !strings.EqualFold(sent.Hostname(), own.Hostname()) || defaultPort(sent.Port()) != defaultPort(own.Port()) {
+			t.Fatalf("Origin %q admitted for Host %q, want http on Host's host and port", origin, host)
+		}
+		if _, authority, _ := strings.Cut(origin, "://"); strings.ContainsAny(authority, "/?#@%") {
+			t.Fatalf("Origin %q admitted with more than an authority", origin)
+		}
+		for i := range len(sent.Hostname()) {
+			if sent.Hostname()[i] >= 0x80 {
+				t.Fatalf("Origin %q admitted with a non-ASCII host", origin)
+			}
+		}
+	})
+}
+
+func defaultPort(port string) string {
+	if port == "" {
+		return "80"
+	}
+	return port
+}
