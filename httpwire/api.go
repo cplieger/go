@@ -186,10 +186,10 @@ func credentialCookies(schemes []Scheme) []string {
 }
 
 // rowHandler is ep's handler under the binder's order: the cross-origin
-// check on a write when the table has a cookie scheme, admission, the expected account, the key rate, the
-// hold on a Held row, then the wire version on a write, decoding and the
-// handler. So a refused principal is never decoded and a key over its
-// rate costs no decode.
+// check on a write when the table has a cookie scheme, admission, the
+// expected account, the key rate, the hold on a Held row, then the wire
+// version on a write, decoding and the handler. So a refused principal is
+// never decoded and a key over its rate costs no decode.
 func (a *API) rowHandler(ep *Endpoint, b *Binding) http.Handler {
 	h := a.decoded(ep, b)
 	if isWrite(ep.Method) {

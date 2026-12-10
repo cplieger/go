@@ -2,6 +2,22 @@
 
 ## Upgrading to the next dev tag
 
+This dev tag checks a cookie-carrying write's origin exactly.
+
+### Source
+
+1. Pass `WithOrigins` to `New` with a function that returns the origins your app is reached at, each `scheme://host[:port]`, such as `https://app.example.com`, if any client writes with a cookie scheme's cookie and sends `Origin` without `Sec-Fetch-Site`. It runs from concurrent requests, so read the live setting under a lock or from an atomic value. Without it, only `Sec-Fetch-Site: same-origin` admits such a write. Move to the httpserver/v3 release whose `CrossOrigin` takes a `CrossOriginConfig` with this tag.
+
+### Wire
+
+1. A write that carries a `SchemeAPIKeyCookie` scheme's cookie, matched by name case-insensitively on every `Cookie` line, now needs `Sec-Fetch-Site: same-origin` or an `Origin` equal by scheme, host and port to a `WithOrigins` entry, and answers `cross_origin_refused` otherwise, a write with neither header included. A write with none of those cookies passes whatever its fetch headers say, and a table with no cookie scheme runs no cross-origin check, so a key or bearer client writes with no fetch header.
+
+### Stored state
+
+None.
+
+## Upgrading to v1.0.0-dev.29
+
 This dev tag lets each row name its own person-only actions, with httpwire's six action constants removed, lets any write answer `outcome_unknown`, builds the catalog in one `NewCatalog` call from each library's code set and the app's, with each retryable code's delay in its entry, holds a row's declared headers to what a browser can send, removes the outage gate, the per-row `HTTPS` flag, `Quiesce` and the `maintenance` code, answers `internal_error` for any handler that ran and answered a code saying nothing ran, makes every bound method state both ends, hashes the document's bytes as they are into `Wire-Version`, takes a row's tag as the store's opaque text, refuses a path, query or header integer a JavaScript number cannot hold exactly, adds `Table.Derived`, which tells a generator a table came from `Derive`, replaces the eight-method guard with a two-method one that returns its decision, the binder writing every answer, gives the hold the same shape: a value it returns, never a wrapper, and answers every row through one writer that holds a producer's answer until it succeeds and refuses HTTP/1.0 on a `Raw` row, hands every handler a request with no credential, a `SetsCredential` producer's hint report counting only during its run, lets a JSON row answer a bodiless 202, declares its own types for `Catalog.Responder` and `WithKeyRate`, so no exported name takes or answers an httpserver responder or limiter, and keys every wire code by `errcode.Code` on httpserver/v3.
 
 ### Source
@@ -37,7 +53,6 @@ This dev tag lets each row name its own person-only actions, with httpwire's six
 28. Check a type's own rules in its `UnmarshalJSON` and drop its `Values`, `Range`, `Bytes` or `Count`: `Derive` now refuses a request type that decodes its own JSON and declares one, since the binder hands such a type to its decoder and checks nothing more. A header enum's `Values` now reach `HeaderFields`' schema as `enum`.
 29. Pass `createFakeServer`'s `publicRows` naming every `Public` row of your table (each row whose generated `security` is empty): the fake then checks no `Account-Expect` there and names no `Account-Hint`, as the binder serves them, where a fake with none answers a signed-in client's stale `Account-Expect` on such a row with 409. The fake's `refuse` now writes httpwire's fixed waits for `store_unavailable`, `accounts_unavailable`, `sealing_key_unavailable` (5 seconds) and `idempotency_store_full` (one minute), over a `retryAfterMs` you pass.
 30. Move to `github.com/cplieger/go/httpserver/v3` v3.0.0-dev.2 and `github.com/cplieger/go/errcode` v1.0.0-dev.2 with this tag, since httpwire now requires both. Write `errcode.Code` where you wrote `httpserver.ErrorCode` in a slot httpwire reads, such as `Error.Code`, `Endpoint.Codes`, a `Guard`'s `Codes` and the keys of each set you pass to `NewCatalog`, and `errcode.Spec` where you read the `httpserver.CodeSpec` that `Catalog.Lookup` answered.
-31. Pass `WithOrigins` to `New` with a function that returns the origins your app is reached at, each `scheme://host[:port]`, such as `https://app.example.com`, if any client writes with a cookie scheme's cookie and sends `Origin` without `Sec-Fetch-Site`. It runs from concurrent requests, so read the live setting under a lock or from an atomic value. Without it, only `Sec-Fetch-Site: same-origin` admits such a write. Move to the httpserver/v3 release whose `CrossOrigin` takes a `CrossOriginConfig` with this tag.
 
 ### Wire
 
@@ -60,7 +75,6 @@ This dev tag lets each row name its own person-only actions, with httpwire's six
 17. A JSON row may answer a declared 202 with no body and no `Content-Type`, which its document states as a 202 with no content.
 18. `internal_error`'s remediation is "The request may have run: check its result before sending it again; if it fails again, report its request id.", in place of httpserver's "Retry the request" words, since inside an API it can follow a handler that acted. Show it as written.
 19. A JSON body's `null` where Go keeps a zero value (an object, a number, a string or a boolean, at the root, as a member, an item or a map value) answers `invalid_body` with `required`, and a value of another JSON kind than its type reads, such as a string where a union case's member takes an object, answers `malformed`. A map key of an integer type with a `Range` outside it answers `range`, and of a string type with `Values` outside them `enum`. A `,string` string member takes the JSON string `encoding/json` writes for it, and a `,string` pointer member takes `null`.
-20. A write that carries a `SchemeAPIKeyCookie` scheme's cookie, matched by name case-insensitively on every `Cookie` line, now needs `Sec-Fetch-Site: same-origin` or an `Origin` equal by scheme, host and port to a `WithOrigins` entry, and answers `cross_origin_refused` otherwise, a write with neither header included. A write with none of those cookies passes whatever its fetch headers say, and a table with no cookie scheme runs no cross-origin check, so a key or bearer client writes with no fetch header.
 
 ### Stored state
 
