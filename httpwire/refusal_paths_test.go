@@ -377,7 +377,7 @@ func driveEveryRow(d *drove, ep httpwire.Endpoint) {
 		d.send(ep.Name, "wire_mismatch", header("Wire-Version", "other"))
 	}
 	if write {
-		d.send(ep.Name, "cross_origin_refused", header("Sec-Fetch-Site", "cross-site"))
+		d.send(ep.Name, "cross_origin_refused", header("Cookie", "sid=s1", "Sec-Fetch-Site", "cross-site"))
 	}
 	for _, code := range guardCodes(ep.Access) {
 		d.send(ep.Name, code, header(hGuard, string(code)))

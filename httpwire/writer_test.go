@@ -116,7 +116,7 @@ func TestTheHintFollowsThePrincipal(t *testing.T) {
 		"the router's not_found": {http.MethodGet, "/api/nope", "", nil, "-"},
 		"the router's 405":       {http.MethodDelete, "/api/jobs", "", nil, "-"},
 		"the hold's refusal":     {http.MethodGet, "/api/events/wait", "", []string{hHold, "held_limit"}, driveHint},
-		"a cross-origin write":   {http.MethodPatch, "/api/settings", `{"name":"x"}`, []string{"If-Match", fixtureIfMatch, "Sec-Fetch-Site", "cross-site"}, "-"},
+		"a cross-origin write":   {http.MethodPatch, "/api/settings", `{"name":"x"}`, []string{"If-Match", fixtureIfMatch, "Cookie", "sid=s1", "Sec-Fetch-Site", "cross-site"}, "-"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newDrive(t)

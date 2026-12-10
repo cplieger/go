@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -180,5 +181,14 @@ func TestRangeOnlyOnRangeCode(t *testing.T) {
 				t.Errorf("range %+v, want %+v", env.Fields[0].Range, tc.field.Range)
 			}
 		})
+	}
+}
+
+// TestRangeUnitValues: RangeUnit lists its units in Values, the enum a
+// document and a generated client read for a range's "of".
+func TestRangeUnitValues(t *testing.T) {
+	want := []string{"value", "characters", "bytes", "items"}
+	if got := httpwire.RangeValue.Values(); !slices.Equal(got, want) {
+		t.Errorf("Values() = %q, want %q", got, want)
 	}
 }

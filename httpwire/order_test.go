@@ -91,7 +91,7 @@ func answer(h http.Handler, r *http.Request) *httptest.ResponseRecorder {
 func TestCrossSiteWriteIsRefusedBeforeTheGuard(t *testing.T) {
 	t.Run("a table write row", func(t *testing.T) {
 		o := newOrderCase(t)
-		rec := answer(o.mustBuild(t), request(http.MethodPatch, "/api/settings", `{"name":"x"}`, "Sec-Fetch-Site", "cross-site"))
+		rec := answer(o.mustBuild(t), request(http.MethodPatch, "/api/settings", `{"name":"x"}`, "Cookie", "sid=s1", "Sec-Fetch-Site", "cross-site"))
 		if env := envelopeOf(t, rec); rec.Code != http.StatusForbidden || env.Code != "cross_origin_refused" {
 			t.Errorf("answer %d %s, want 403 cross_origin_refused", rec.Code, env.Code)
 		}
@@ -257,7 +257,7 @@ func TestClientFloorRefusesBeforeTheGuard(t *testing.T) {
 	t.Run("the floor comes before the cross-origin check", func(t *testing.T) {
 		o := newOrderCase(t)
 		o.opts["floor"] = floorOption()
-		rec := answer(o.mustBuild(t), request(http.MethodPatch, "/api/settings", `{"name":"x"}`, "Sec-Fetch-Site", "cross-site", "Fixture-Version", "1"))
+		rec := answer(o.mustBuild(t), request(http.MethodPatch, "/api/settings", `{"name":"x"}`, "Cookie", "sid=s1", "Sec-Fetch-Site", "cross-site", "Fixture-Version", "1"))
 		if env := envelopeOf(t, rec); env.Code != "upgrade_required" {
 			t.Errorf("answer %d %s, want upgrade_required", rec.Code, env.Code)
 		}

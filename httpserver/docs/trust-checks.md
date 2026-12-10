@@ -113,11 +113,34 @@ Brackets around an IPv4 address, a zone outside brackets, a bad port and an IPv4
 
 ## Cross-origin writes
 
-`CrossOrigin(next, errs)` serves `next` behind the standard library's `http.CrossOriginProtection`, and answers a refused request 403 with the code `cross_origin_refused` through `errs`, nil being `WriteError`. The standard library's own refusal is a plain-text 403, so a client would get no envelope.
+`CrossOrigin(next, errs, cfg)` serves `next` and refuses a cookie-authenticated write that does not prove it came from your app's own origin. A refused request gets 403 with the code `cross_origin_refused` through `errs`, nil being `WriteError`.
 
-It refuses a request with an unsafe method, such as `POST`, `PUT`, `PATCH` or `DELETE`, when its `Sec-Fetch-Site` is anything but `same-origin` or `none`, so `same-site` is refused as well as `cross-site`. A request with no `Sec-Fetch-Site` is refused when its `Origin` names another host than the request's. `GET`, `HEAD` and `OPTIONS` pass, and so does a request with neither header, such as one from a script or a command-line client.
+```go
+api := httpserver.CrossOrigin(apiMux, nil, httpserver.CrossOriginConfig{
+	Origins:           func() []string { return []string{"https://app.example.com"} },
+	CredentialCookies: []string{"session"},
+})
+```
 
-Wrap every route that changes state in it. An `SPA` handler answers only `GET` and `HEAD`, and refuses any other method itself, so it needs no guard. Wrapping a whole app root that includes `SPA` would answer a cross-site `POST` there with no Content-Security-Policy, which `httpservertest.CheckSPA` fails. Put the Host allowlist outside it.
+It checks a request only when both of these hold:
+
+- its method is anything but `GET`, `HEAD`, `OPTIONS` or `TRACE`
+- it carries a cookie that `CredentialCookies` names. The name matches in any case on every `Cookie` line as sent, split at `;` and at `,`, so a line that the net/http cookie parser drops still counts, as does a line an intermediary folded with a comma.
+
+A checked request passes in two cases:
+
+- it has one `Sec-Fetch-Site`, and its value is `same-origin`
+- it has no `Sec-Fetch-Site` and one `Origin`, equal to an entry of `Origins()` by scheme, host and port. Hosts compare ignoring ASCII case, and a missing port is the scheme's default, so `https://APP.example.com:443` equals `https://app.example.com`.
+
+Every other checked request is refused. That covers `same-site`, `cross-site` and `none`, an `Origin` on another scheme such as `http://app.example.com`, and a request with neither header. An `Origin` with a path, a query, a fragment, user information or a percent-escape is refused too, since a browser never sends one.
+
+`CrossOrigin` calls `Origins` on each request it checks by `Origin`, from concurrent requests, so a changed setting applies from the next request. Make the function safe for concurrent use, for example by reading the setting under a lock or from an atomic value. Each entry is `scheme://host[:port]`, and an entry in another form matches nothing. A nil `Origins` admits a checked request by `Sec-Fetch-Site: same-origin` alone.
+
+A request with no credential cookie passes, whatever its fetch headers say. That covers a key in a header, `Authorization`, a client certificate, and another app's cookie on a shared host name. A browser also sends a client certificate on its own, so an app that accepts one for writes needs a check of its own.
+
+`CrossOrigin` panics when `CredentialCookies` is empty or holds a name that is not an HTTP token. It copies the list, so a later change to your slice does not reach it.
+
+Wrap every route that changes state in it. An `SPA` handler answers only `GET` and `HEAD`, and refuses any other method itself, so it needs no guard. Wrapping a whole app root that includes `SPA` would answer a cross-site `POST` there that carries a credential cookie with no Content-Security-Policy. The cross-site `POST` that `httpservertest.CheckSPA` sends carries no cookie, so the check does not catch that wrapping. Put the Host allowlist outside it.
 
 ## Loopback-only endpoints
 
