@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/httpwire"
-	"github.com/cplieger/go/sse/v2/feedwire"
+	"github.com/cplieger/go/sse/v3/feedwire"
 )
 
 // tableKinds maps an httpwire row kind to the endpoint kind it generates as.

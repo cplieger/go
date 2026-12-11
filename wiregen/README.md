@@ -4,7 +4,7 @@
 
 wiregen generates TypeScript types, validating JSON decoders, a typed HTTP client and an OpenAPI 3.1 document from your Go structs and your [httpwire](https://github.com/cplieger/go/tree/main/httpwire) table, so your TypeScript front end checks every payload your Go server sends.
 
-It replaces hand-written TypeScript interfaces, type guards and API descriptions. It runs at build time from a short Go program and depends on `golang.org/x/tools`, `github.com/cplieger/go/filesafe`, `github.com/cplieger/go/httpwire` and `github.com/cplieger/go/sse/v2`. The generated client calls `@cplieger/reactive/fetch`, and imports `@cplieger/httpwire`'s `If-Match` formatter when a row takes an `If-Match`. The generated types and decoders need no npm package, and the optional property-test module needs fast-check. It is licensed under Apache-2.0.
+It replaces hand-written TypeScript interfaces, type guards and API descriptions. It runs at build time from a short Go program and depends on `golang.org/x/tools`, `github.com/cplieger/go/filesafe`, `github.com/cplieger/go/httpwire` and `github.com/cplieger/go/sse/v3`. The generated client calls `@cplieger/reactive/fetch`, and imports `@cplieger/httpwire`'s `If-Match` formatter when a row takes an `If-Match`. The generated types and decoders need no npm package, and the optional property-test module needs fast-check. It is licensed under Apache-2.0.
 
 ## Why use it
 

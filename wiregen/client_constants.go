@@ -5,7 +5,7 @@ import (
 	"strings"
 
 	"github.com/cplieger/go/errcode"
-	"github.com/cplieger/go/sse/v2/feedwire"
+	"github.com/cplieger/go/sse/v3/feedwire"
 )
 
 // clientConstants are the constants the client exports after ENDPOINTS, in
