@@ -1,6 +1,7 @@
 package errcode_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -62,6 +63,9 @@ func TestFieldValid(t *testing.T) {
 		{name: "first rune past C1 in element", in: errcode.Field{Path: "m[a\u00a0b]", Code: errcode.FieldUnknown}, want: true},
 		{name: "open bracket inside element", in: errcode.Field{Path: "m[a[b]", Code: errcode.FieldUnknown}, want: false},
 		{name: "z and the digit edges in members", in: errcode.Field{Path: "zz0.a9", Code: errcode.FieldRequired}, want: true},
+		{name: "A and Z edges in members", in: errcode.Field{Path: "AZ.Za", Code: errcode.FieldRequired}, want: true},
+		{name: "member led by the byte before A", in: errcode.Field{Path: "@a", Code: errcode.FieldRequired}, want: false},
+		{name: "member holding the byte after Z", in: errcode.Field{Path: "a\\b", Code: errcode.FieldRequired}, want: false},
 		{name: "tilde in element", in: errcode.Field{Path: "m[a~b]", Code: errcode.FieldUnknown}, want: true},
 		{name: "replacement character in element", in: errcode.Field{Path: "m[\ufffd]", Code: errcode.FieldUnknown}, want: true},
 		{name: "128-byte element", in: errcode.Field{Path: "m[" + strings.Repeat("k", 128) + "]", Code: errcode.FieldUnknown}, want: true},
@@ -75,7 +79,10 @@ func TestFieldValid(t *testing.T) {
 		{name: "C1 control in element", in: errcode.Field{Path: "m[a\u0085b]", Code: errcode.FieldUnknown}, want: false},
 		{name: "invalid UTF-8 in element", in: errcode.Field{Path: "m[a\xffb]", Code: errcode.FieldUnknown}, want: false},
 		{name: "empty path", in: errcode.Field{Code: errcode.FieldRequired}, want: false},
-		{name: "uppercase member", in: errcode.Field{Path: "Name", Code: errcode.FieldRequired}, want: false},
+		{name: "camel-case member", in: errcode.Field{Path: "subscription.expirationTime", Code: errcode.FieldMalformed}, want: true},
+		{name: "upper-case members", in: errcode.Field{Path: "Name.ZZ9[0]", Code: errcode.FieldRequired}, want: true},
+		{name: "member led by a non-ASCII letter", in: errcode.Field{Path: "\u00e9t\u00e9", Code: errcode.FieldRequired}, want: false},
+		{name: "member holding a hyphen", in: errcode.Field{Path: "q-key", Code: errcode.FieldRequired}, want: false},
 		{name: "member led by a digit", in: errcode.Field{Path: "2fa", Code: errcode.FieldRequired}, want: false},
 		{name: "member led by an underscore", in: errcode.Field{Path: "_id", Code: errcode.FieldRequired}, want: false},
 		{name: "empty segment", in: errcode.Field{Path: "a..b", Code: errcode.FieldRequired}, want: false},
@@ -92,6 +99,24 @@ func TestFieldValid(t *testing.T) {
 				t.Errorf("Field{Path: %q, Code: %q}.Valid() = %t, want %t", tc.in.Path, string(tc.in.Code), got, tc.want)
 			}
 		})
+	}
+}
+
+func TestRangeUnitValuesListsTheUnits(t *testing.T) {
+	t.Parallel()
+	want := []string{"value", "characters", "bytes", "items"}
+	got := errcode.RangeUnit("").Values()
+	if !slices.Equal(got, want) {
+		t.Errorf("RangeUnit.Values() = %q, want %q", got, want)
+	}
+	for _, u := range got {
+		if !(errcode.Range{Of: errcode.RangeUnit(u)}).Valid() {
+			t.Errorf("unit %q from Values is refused by Range.Valid", u)
+		}
+	}
+	got[0] = "changed"
+	if errcode.RangeUnit("").Values()[0] != "value" {
+		t.Error("RangeUnit.Values returned a shared slice")
 	}
 }
 

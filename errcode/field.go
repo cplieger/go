@@ -21,6 +21,12 @@ const (
 // RangeUnit is what a Range's bounds count.
 type RangeUnit string
 
+// Values returns the four units in declaration order, the members a wire
+// document lists for a RangeUnit. Each call returns a fresh slice.
+func (RangeUnit) Values() []string {
+	return []string{string(RangeValue), string(RangeCharacters), string(RangeBytes), string(RangeItems)}
+}
+
 // The units a Range counts in.
 const (
 	RangeValue      RangeUnit = "value"
@@ -62,8 +68,9 @@ func (r Range) Valid() bool {
 // Field is one refused part of a request: its path, the code saying why, and
 // the bounds broken when that code is FieldRange. It holds facts and no words.
 //
-// Path is one or more member segments joined by ".", each a lowercase letter
-// then lowercase letters, digits and "_", and each optionally followed by one
+// Path is one or more member segments joined by ".", each the wire name a row
+// declares: an ASCII letter then ASCII letters, digits and "_", case kept
+// ("expirationTime"). Each segment is optionally followed by one
 // or more elements "[...]" of 1 to 128 bytes of valid UTF-8 with no "[", "]",
 // "/" or control character: a list index, a list item's id or a map key, as in
 // "items[2].key" or "custom[host.reenrol_required]".
@@ -107,17 +114,22 @@ func validPath(p string) bool {
 // member advances *i past one member segment of p and reports whether one
 // was there.
 func member(p string, i *int) bool {
-	if *i >= len(p) || p[*i] < 'a' || p[*i] > 'z' {
+	if *i >= len(p) || !letter(p[*i]) {
 		return false
 	}
 	for *i++; *i < len(p); *i++ {
 		switch b := p[*i]; {
-		case b >= 'a' && b <= 'z', b >= '0' && b <= '9', b == '_':
+		case letter(b), b >= '0' && b <= '9', b == '_':
 		default:
 			return true
 		}
 	}
 	return true
+}
+
+// letter reports whether b is an ASCII letter.
+func letter(b byte) bool {
+	return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z'
 }
 
 // element advances *i past one bracketed element of p, starting at its "[",

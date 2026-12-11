@@ -32,7 +32,7 @@ func FuzzCode_Valid_matchesGrammar(f *testing.F) {
 // pathShape is the oracle's structure half: member segments, each with
 // optional bracketed elements of any bytes but the three the grammar forbids.
 // The byte length, UTF-8 and control checks run on each element in the test.
-var pathShape = regexp.MustCompile(`^[a-z][a-z0-9_]*(\[[^\[\]/]+\])*(\.[a-z][a-z0-9_]*(\[[^\[\]/]+\])*)*$`)
+var pathShape = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*(\[[^\[\]/]+\])*(\.[A-Za-z][A-Za-z0-9_]*(\[[^\[\]/]+\])*)*$`)
 
 var pathElement = regexp.MustCompile(`\[([^\[\]/]+)\]`)
 
@@ -52,7 +52,7 @@ func FuzzField_Valid_matchesPathGrammar(f *testing.F) {
 	for _, seed := range []string{
 		"name", "items[2].key", "custom[host.reenrol_required]", "grid[1][2]", "labels[café]",
 		"", "[0]", "m[]", "m[a/b]", "m[a\nb]", "m[a\u0085b]", "m[a\xffb]", "a..b", "a.", "a[0]b",
-		"m[" + strings.Repeat("k", 129) + "]", "Name", "2fa",
+		"m[" + strings.Repeat("k", 129) + "]", "Name", "2fa", "subscription.expirationTime", "AZ.Za", "@a", "a\\b", "\u00e9t\u00e9", "q-key",
 		"item2.a1_b2", "m[" + strings.Repeat("\u00e9", 64) + "]", "m[" + strings.Repeat("\u00e9", 65) + "]",
 		"m[a b]", "m[a\x1fb]", "m[a\x7fb]", "m[a\u009fb]", "m[a\u00a0b]", "m[a[b]", "zz0.a9", "m[a~b]", "m[\ufffd]",
 	} {
