@@ -41,10 +41,11 @@ func configureTransport(t *http.Transport, opts []TransportOption) *http.Transpo
 // ProxyFunc builds [WithProxy]'s function from the app's HTTP_PROXY,
 // HTTPS_PROXY and NO_PROXY values with golang.org/x/net/http/httpproxy's
 // matching, so localhost and loopback are never proxied. An empty value is
-// unset. A proxy must be an http or https URL with a host, an optional port
-// and no path, query or fragment; userinfo is kept for Proxy-Authorization.
-// A refusal is a *[ProxyError] and success returns a nil error. noProxy is
-// not checked: httpproxy skips an entry it cannot use and exposes no check.
+// unset. A proxy must be an http, https, socks5 or socks5h URL with a host,
+// an optional port, no path other than /, no query and no fragment; its
+// userinfo is the proxy's login. A refusal is a *[ProxyError], success a nil
+// error. noProxy is not checked: httpproxy skips an entry it cannot use and
+// exposes no check.
 func ProxyFunc(httpProxy, httpsProxy, noProxy string) (func(*http.Request) (*url.URL, error), error) {
 	if r := checkProxyURL(httpProxy); r != 0 {
 		return nil, &ProxyError{Input: ProxyHTTP, Reason: r}
@@ -70,8 +71,8 @@ func checkProxyURL(v string) ProxyReason {
 	switch {
 	case err != nil:
 		return ProxyUnparsable
-	case u.Scheme != "http" && u.Scheme != "https":
-		return ProxyBadScheme
+	case !dialableScheme(u.Scheme):
+		return ProxyUnsupportedScheme
 	case u.Hostname() == "":
 		return ProxyNoHost
 	case !validPort(u.Port()):
@@ -84,6 +85,17 @@ func checkProxyURL(v string) ProxyReason {
 		return ProxyHasFragment
 	}
 	return 0
+}
+
+// dialableScheme reports whether s is a proxy scheme net/http's Transport
+// dials (https://pkg.go.dev/net/http#Transport.Proxy, and dialConn in
+// go1.27.5's src/net/http/transport.go).
+func dialableScheme(s string) bool {
+	switch s {
+	case "http", "https", "socks5", "socks5h":
+		return true
+	}
+	return false
 }
 
 // validPort reports whether p is empty or a port in 1-65535; url.Parse has
@@ -129,8 +141,9 @@ const (
 	ProxyNoScheme ProxyReason = iota + 1
 	// ProxyUnparsable means url.Parse refuses the value.
 	ProxyUnparsable
-	// ProxyBadScheme means the scheme is neither http nor https.
-	ProxyBadScheme
+	// ProxyUnsupportedScheme means the scheme is not http, https, socks5 or
+	// socks5h.
+	ProxyUnsupportedScheme
 	// ProxyNoHost means the URL has no host.
 	ProxyNoHost
 	// ProxyBadPort means the port is outside 1-65535.
@@ -144,14 +157,14 @@ const (
 )
 
 var proxyReasonNames = [...]string{
-	ProxyNoScheme:    "no_scheme",
-	ProxyUnparsable:  "unparsable",
-	ProxyBadScheme:   "bad_scheme",
-	ProxyNoHost:      "no_host",
-	ProxyBadPort:     "bad_port",
-	ProxyHasPath:     "has_path",
-	ProxyHasQuery:    "has_query",
-	ProxyHasFragment: "has_fragment",
+	ProxyNoScheme:          "no_scheme",
+	ProxyUnparsable:        "unparsable",
+	ProxyUnsupportedScheme: "unsupported_scheme",
+	ProxyNoHost:            "no_host",
+	ProxyBadPort:           "bad_port",
+	ProxyHasPath:           "has_path",
+	ProxyHasQuery:          "has_query",
+	ProxyHasFragment:       "has_fragment",
 }
 
 // String returns the reason's snake_case name, or ProxyReason(n) for a value

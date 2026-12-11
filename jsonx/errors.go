@@ -33,6 +33,11 @@ var (
 	// §2.1) when Limits.RefuseNoncharacters is set. The wrapping error
 	// carries a byte offset at or before the string and no document bytes.
 	ErrInvalidUTF8 = errors.New("jsonx: invalid Unicode text in a string")
+	// ErrUnknownField reports, under Limits.RefuseUnknownFields, an object
+	// member that names no field of the struct it decodes into. The wrapping
+	// error carries the byte offset where the member's name ends and no
+	// document bytes, the name included.
+	ErrUnknownField = errors.New("jsonx: object member names no struct field")
 )
 
 // Kind names which bound a *LimitError reports, so a consumer can branch or

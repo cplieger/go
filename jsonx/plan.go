@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"unicode"
+	"unicode/utf8"
 )
 
 // plan is how the counting pass treats a container decoded into one type:
@@ -23,8 +24,16 @@ type plan struct {
 	// exact and folded map a struct's member names, as written and folded,
 	// to field types; a nil value is a name with no single field.
 	exact, folded map[string]reflect.Type
+	// dropped holds the exact names json.Unmarshal fills no field for, two
+	// fields at one depth with no single tagged one among them. They stay in
+	// exact to hide deeper fields and are left out of folded.
+	dropped map[string]bool
 	// elem is the destination of every member or element of a non-struct.
 	elem reflect.Type
+	// arrayLen is how many elements a Go array destination fills; json.Unmarshal
+	// skips the rest unread.
+	arrayLen int
+	array    bool
 }
 
 // unresolved is the plan of a destination the walk cannot see into.
@@ -80,7 +89,9 @@ func buildPlan(t reflect.Type) *plan {
 			return &plan{elem: t}
 		}
 		return unresolved
-	case reflect.Slice, reflect.Array:
+	case reflect.Array:
+		return &plan{elem: t.Elem(), canon: foldKey, array: true, arrayLen: t.Len()}
+	case reflect.Slice:
 		return &plan{elem: t.Elem(), canon: foldKey}
 	default:
 		return unresolved
@@ -151,22 +162,50 @@ func structPlan(t reflect.Type) *plan {
 	level := []embed{{t: t}}
 	visited := map[reflect.Type]bool{t: true}
 	for len(level) > 0 {
-		names := map[string]reflect.Type{}
+		names := map[string]fieldName{}
 		var next []embed
 		for _, e := range level {
 			next = e.addFields(names, next, visited)
 		}
-		for name, ft := range names {
+		for name, fn := range names {
 			if _, hidden := p.exact[name]; !hidden {
-				p.exact[name] = ft
+				p.take(name, fn)
 			}
 		}
 		level = next
 	}
 	for name, ft := range p.exact {
-		addName(p.folded, foldKey(name), ft)
+		if !p.dropped[name] {
+			addName(p.folded, foldKey(name), ft)
+		}
 	}
 	return p
+}
+
+// fieldName is every field one embedding depth gives a name: the type of the
+// first and of the last tagged one, how many there are and how many of them a
+// tag names.
+type fieldName struct {
+	t, taggedT     reflect.Type
+	fields, tagged int
+}
+
+// take records the fields one depth gives name. Of two or more, json.Unmarshal
+// fills the one tagged field, or none when the tags do not single one out.
+func (p *plan) take(name string, fn fieldName) {
+	switch {
+	case fn.fields == 1:
+		p.exact[name] = fn.t
+		return
+	case fn.tagged == 1:
+		p.exact[name] = fn.taggedT
+		return
+	}
+	p.exact[name] = nil
+	if p.dropped == nil {
+		p.dropped = map[string]bool{}
+	}
+	p.dropped[name] = true
 }
 
 // embed is one struct whose fields a struct plan takes at one depth. An
@@ -180,13 +219,16 @@ type embed struct {
 
 // addFields adds e's field names at this depth to names and returns next
 // with the structs e embeds appended.
-func (e embed) addFields(names map[string]reflect.Type, next []embed, visited map[reflect.Type]bool) []embed {
+func (e embed) addFields(names map[string]fieldName, next []embed, visited map[reflect.Type]bool) []embed {
 	for sf := range e.t.Fields() {
 		tag := sf.Tag.Get("json")
 		if tag == "-" {
 			continue
 		}
-		name, _, _ := strings.Cut(tag, ",")
+		name, named := tagName(tag)
+		if !named {
+			name = sf.Name
+		}
 		ft := sf.Type
 		if ft.Kind() == reflect.Pointer {
 			ft = ft.Elem()
@@ -194,35 +236,42 @@ func (e embed) addFields(names map[string]reflect.Type, next []embed, visited ma
 		// json.Unmarshal fills an embedded struct of an unexported type,
 		// under its tag name or through its promoted fields.
 		embedsStruct := sf.Anonymous && ft.Kind() == reflect.Struct
-		if embedsStruct && name == "" {
+		if embedsStruct && !named {
 			// json.Unmarshal cannot fill an unexported embedded pointer.
 			unfillable := !sf.IsExported() && sf.Type.Kind() == reflect.Pointer
 			next = e.descend(ft, unfillable, next, visited)
 			continue
 		}
 		if sf.IsExported() || embedsStruct {
-			e.addField(names, name, sf.Name, sf.Type)
+			e.addField(names, name, named, sf.Type)
 		}
 	}
 	return next
 }
 
-// addField adds one field's name to names: its tag name, else its Go name.
-func (e embed) addField(names map[string]reflect.Type, tagName, goName string, ft reflect.Type) {
+// addField adds one field to names under name, tagged when its tag gave it.
+func (e embed) addField(names map[string]fieldName, name string, tagged bool, ft reflect.Type) {
 	if e.opaque {
 		ft = nil
 	}
-	switch {
-	case tagName == "":
-		addName(names, goName, ft)
-	case plainTagName(tagName):
-		addName(names, tagName, ft)
-	default:
-		// Which name an encoding/json version gives this field is its own,
-		// so neither resolves.
-		addName(names, tagName, nil)
-		addName(names, goName, nil)
+	f := fieldName{t: ft}
+	if tagged {
+		f.tagged = 1
 	}
+	addField(names, name, f)
+}
+
+func addField(names map[string]fieldName, name string, f fieldName) {
+	have := names[name]
+	if have.fields == 0 {
+		have.t = f.t
+	}
+	have.fields++
+	if f.tagged > 0 {
+		have.taggedT = f.t
+	}
+	have.tagged += f.tagged
+	names[name] = have
 }
 
 // descend appends the struct ft that a field of e embeds, untagged, to next.
@@ -246,15 +295,30 @@ func addName(m map[string]reflect.Type, name string, t reflect.Type) {
 	m[name] = t
 }
 
-// plainTagName reports a tag name every encoding/json version takes as
-// written: letters, digits and the punctuation its tag check allows.
-func plainTagName(name string) bool {
-	for _, r := range name {
-		if !unicode.IsLetter(r) && !unicode.IsDigit(r) && !strings.ContainsRune("!#$%&()*+-./:;<=>?@[]^_{|}~ ", r) {
-			return false
+// tagName returns the JSON name a json tag gives its field, and false when
+// it gives none, by the rule of the linked encoding/json (v2's
+// parseFieldOptions, which json.Unmarshal uses): the tag up to a comma, else
+// up to a backslash or quote when the tag opens with an identifier, which it
+// then names; invalid UTF-8 becomes U+FFFD.
+func tagName(tag string) (string, bool) {
+	n := strings.IndexAny(tag, ",\\'\"`")
+	switch {
+	case n < 0:
+		n = len(tag)
+	case tag[n] != ',':
+		if r, _ := utf8.DecodeRuneInString(tag); r != '_' && !unicode.IsLetter(r) {
+			return "", false
 		}
+		n = len(tag) - len(strings.TrimLeftFunc(tag, isLetterOrDigit))
 	}
-	return true
+	if n == 0 {
+		return "", false
+	}
+	return string([]rune(tag[:n])), true
+}
+
+func isLetterOrDigit(r rune) bool {
+	return r == '_' || unicode.IsLetter(r) || unicode.IsNumber(r)
 }
 
 // member returns the destination type of the member named key, seen being
@@ -268,4 +332,17 @@ func (p *plan) member(key, seen string) reflect.Type {
 		return t
 	}
 	return p.folded[seen]
+}
+
+// unknown reports that a struct plan fills no field for the member named
+// key, seen being key as this plan compares it.
+func (p *plan) unknown(key, seen string) bool {
+	if p.exact == nil {
+		return false
+	}
+	if _, ok := p.exact[key]; ok && !p.dropped[key] {
+		return false
+	}
+	_, ok := p.folded[seen]
+	return !ok
 }

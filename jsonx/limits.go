@@ -39,6 +39,13 @@ type Limits struct {
 	// third party's answers: a noncharacter is valid Unicode, and a service
 	// can store and send one.
 	RefuseNoncharacters bool
+	// RefuseUnknownFields refuses, as [ErrUnknownField], an object member
+	// that names no field of the struct it decodes into, at any depth,
+	// judged as encoding/json's Decoder.DisallowUnknownFields judges it. A
+	// map or interface destination has no unknown members, and a type that
+	// decodes itself is not looked into. Set it in a server decoding request
+	// bodies, where a misspelt member would otherwise be dropped silently.
+	RefuseUnknownFields bool
 }
 
 // DefaultLimits returns bounds sized for a structured JSON API response, where

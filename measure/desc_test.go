@@ -57,7 +57,7 @@ func TestADescRegisteredOnItsOwnReservesAHistogramsSeriesNames(t *testing.T) {
 
 func TestRegisterRefusesADescOnItsOwnThatCannotStandAlone(t *testing.T) {
 	adopted := NewGaugeDesc("adopted", "h", UnitNone, nil, WithExport(ExportChartdata))
-	_ = NewCollector(func(context.Context, *Emitter) {}, adopted)
+	_ = NewCollector(func(context.Context, *Emitter) error { return nil }, adopted)
 	twice := NewGaugeDesc("twice", "h", UnitNone, nil, WithExport(ExportChartdata))
 	NewRegistry("").MustRegister(twice)
 	for _, tc := range []struct {
@@ -88,7 +88,7 @@ func TestARefusedDescStaysFreeForACollector(t *testing.T) {
 	if err := r.Register(d); err == nil {
 		t.Fatal("Register of a desc whose name is taken succeeded")
 	}
-	if err := NewRegistry("").Register(NewCollector(func(context.Context, *Emitter) {}, d)); err != nil {
+	if err := NewRegistry("").Register(NewCollector(func(context.Context, *Emitter) error { return nil }, d)); err != nil {
 		t.Errorf("a collector adopting the refused desc = %v, want it registered", err)
 	}
 }
@@ -96,7 +96,7 @@ func TestARefusedDescStaysFreeForACollector(t *testing.T) {
 func TestNewCollectorRefusesADescRegisteredOnItsOwn(t *testing.T) {
 	d := NewGaugeDesc("standalone", "h", UnitNone, nil, WithExport(ExportChartdata))
 	NewRegistry("").MustRegister(d)
-	err := NewRegistry("").Register(NewCollector(func(context.Context, *Emitter) {}, d))
+	err := NewRegistry("").Register(NewCollector(func(context.Context, *Emitter) error { return nil }, d))
 	if err == nil || !strings.Contains(err.Error(), "registered on its own") {
 		t.Errorf("Register of a collector over the desc = %v, want it refused as registered on its own", err)
 	}

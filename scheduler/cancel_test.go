@@ -46,11 +46,13 @@ func TestCancel(t *testing.T) {
 	t.Run("a running job ends cancelled at its phase and commits nothing", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			var committed atomic.Bool
+			release := make(chan struct{})
 			full := spec("full", "passes")
 			full.Phases = []scheduler.Phase{"fetched", "published"}
 			full.Run = func(ctx context.Context, run *scheduler.Run[payload]) scheduler.End {
 				run.Reached("fetched")
 				<-ctx.Done()
+				<-release // held until both cancels have asked, so the job is still running for the second
 				committed.Store(run.Commit())
 				return scheduler.End{Result: scheduler.ResultOK}
 			}
@@ -63,6 +65,7 @@ func TestCancel(t *testing.T) {
 					t.Errorf("cancel %d of a running job = (%t, %v), want (true, nil)", i+1, stopping, err)
 				}
 			}
+			close(release)
 			synctest.Wait()
 			r.wantEnd(t, running.Job, scheduler.ResultCancelled)
 			if rec := r.rec(t, running.Job); rec.Phase != "fetched" || rec.Step.N != 1 || rec.EndedAt.IsZero() {

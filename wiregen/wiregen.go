@@ -93,7 +93,7 @@ type Registry struct {
 // Values() []string on the value receiver, in the order the document lists
 // them, as httpwire's binder reads them. Type comes from [TypeRef] or
 // [TypeOf], through which Generate calls Values. Wire names an integer
-// enum's constants, which pair with their members in the deadset edges; a
+// enum's constants, which the manifest pairs with the enum's TS exports; a
 // constant Wire fails on (an invalid zero, say) pairs with none.
 type EnumRef struct {
 	// Wire names an integer enum's value on the wire; nil for a string enum.
@@ -124,18 +124,18 @@ func TextEnum[T interface {
 type Option func(*options)
 
 type options struct {
-	tsDir            string
-	deadsetRoot      string
-	deadsetEdgesFile string
-	openAPIFiles     []string
-	requireJSONTags  bool
-	arbitraries      bool
+	tsDir           string
+	openAPIFiles    []string
+	requireJSONTags bool
+	arbitraries     bool
 }
 
-// WithTSDir makes Generate write the TS files under dir; without it Generate
-// writes none. It writes through an [os.Root] there, so no symlink can
-// redirect a file out. The files' names, imports and header are fixed
-// (docs/generated-files.md).
+// WithTSDir makes Generate write the TS files under dir, with
+// wiregen-manifest.json pairing each export with its Go symbol; without it
+// Generate writes none. It writes through an [os.Root] there, so no symlink
+// can redirect a file out. The files' names, imports and header are fixed
+// (docs/generated-files.md), so dir belongs to one Generate call, and one
+// holding a .gen.ts file this call does not write is refused.
 func WithTSDir(dir string) Option { return func(o *options) { o.tsDir = dir } }
 
 // WithArbitraries makes Generate write the property-test arbitraries module,
@@ -159,29 +159,6 @@ func WithRequireJSONTags(require bool) Option {
 // Registry.OpenAPI must name a title and a version.
 func WithOpenAPIFiles(paths ...string) Option {
 	return func(o *options) { o.openAPIFiles = slices.Clone(paths) }
-}
-
-// WithDeadsetEdges makes Generate write deadset-edges.json at targetRoot, the
-// directory deadset analyses, relative to the working directory
-// (https://github.com/cplieger/deadset-spec/blob/dev/docs/edges.md). It pairs
-// each generated Go symbol with its TS symbol under "wiregen/" identifiers,
-// keeps every other edge and refuses a hand-written one under that prefix.
-// Only Go packages below targetRoot get edges, and a root yielding none while a
-// type or enum is registered is an error. The TS directory must lie below the
-// edges file's directory ([WithDeadsetEdgesFile]). Empty writes no file.
-func WithDeadsetEdges(targetRoot string) Option {
-	return func(o *options) { o.deadsetRoot = targetRoot }
-}
-
-// WithDeadsetEdgesFile makes Generate write the [WithDeadsetEdges] file at
-// path, relative to the working directory, instead of
-// targetRoot/deadset-edges.json, merging into the file there. The TS
-// directory must lie below that file's directory, which roots the TS scopes;
-// the Go packages still resolve against targetRoot, so another tree with the
-// same package.json files, file description and hand-written edges generates
-// as in place. Empty, the default, keeps targetRoot/deadset-edges.json.
-func WithDeadsetEdgesFile(path string) Option {
-	return func(o *options) { o.deadsetEdgesFile = path }
 }
 
 // generator is one Generate call's state: the registry, cloned so nothing the
@@ -411,8 +388,6 @@ func (g *generator) checkOutputs() error {
 		return errors.New("wiregen: Registry.Constants are written to constants.gen.ts and need WithTSDir")
 	case g.o.arbitraries:
 		return errors.New("wiregen: WithArbitraries writes a TS file and needs WithTSDir")
-	case g.o.deadsetRoot != "" || g.o.deadsetEdgesFile != "":
-		return errors.New("wiregen: WithDeadsetEdges pairs Go symbols with TS files and needs WithTSDir")
 	}
 	return nil
 }
@@ -520,12 +495,12 @@ func (g *generator) buildGenFiles(engine *astEngine, args map[string]*endpointAr
 		"arbitraries": func(b *strings.Builder) { g.generateArbitraries(b, engine) },
 		roleOpenAPI:   func(b *strings.Builder) { b.WriteString(doc) },
 	}
-	if g.o.deadsetRoot != "" {
-		edges, err := g.renderDeadsetEdges(engine, files)
+	if g.o.tsDir != "" {
+		manifest, err := g.renderManifest(engine)
 		if err != nil {
 			return nil, err
 		}
-		render[roleDeadsetEdges] = func(b *strings.Builder) { b.WriteString(edges) }
+		render[roleManifest] = func(b *strings.Builder) { b.WriteString(manifest) }
 	}
 	for i := range files {
 		var b strings.Builder

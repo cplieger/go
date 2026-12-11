@@ -12,11 +12,11 @@ require (
 
 require (
 	github.com/cplieger/go/filesafe v1.3.0-dev.3 // indirect
-	github.com/cplieger/go/health/v2 v2.1.0-dev.4 // indirect
+	github.com/cplieger/go/health/v2 v2.1.0-dev.5 // indirect
 	github.com/cplieger/go/jsonx v1.2.0-dev.3 // indirect
 	github.com/cplieger/go/masked v1.1.0-dev.2 // indirect
 	github.com/cplieger/go/sealed v1.1.0-dev.3 // indirect
-	github.com/cplieger/go/slogx v1.2.0-dev.1 // indirect
+	github.com/cplieger/go/slogx v1.2.0-dev.4 // indirect
 	github.com/cplieger/go/sse/v2 v2.3.0-dev.28 // indirect
 	github.com/cplieger/go/ssrf/v2 v2.0.0-dev.7 // indirect
 	github.com/cplieger/go/textsafe v1.2.0-dev.2 // indirect
