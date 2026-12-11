@@ -15,14 +15,19 @@ import (
 
 const testContact = "https://github.com/cplieger/go"
 
-// testSender returns a Sender whose clock reads *clock.
-func testSender(t *testing.T, clock *time.Time) *Sender {
+func testKey(t *testing.T) *ecdsa.PrivateKey {
 	t.Helper()
 	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := New(Config{Key: k, Contact: testContact})
+	return k
+}
+
+// testSender returns a Sender whose clock reads *clock.
+func testSender(t *testing.T, clock *time.Time) *Sender {
+	t.Helper()
+	s, err := New(Config{Key: testKey(t), Contact: testContact})
 	if err != nil {
 		t.Fatal(err)
 	}

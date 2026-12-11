@@ -1,7 +1,6 @@
 package webpush
 
 import (
-	"context"
 	"crypto/ecdh"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -33,14 +32,16 @@ type Config struct {
 
 // Sender is safe for concurrent use. Its JWT cache is per audience.
 type Sender struct {
-	now     func() time.Time
-	key     *ecdsa.PrivateKey
-	jwts    map[string]cachedJWT // by audience, under mu
-	newKey  func() (*ecdh.PrivateKey, error)
-	newSalt func([]byte) error
-	contact string
-	public  string
-	mu      sync.Mutex
+	now         func() time.Time
+	transport   *http.Transport
+	key         *ecdsa.PrivateKey
+	jwts        map[string]cachedJWT // by audience, under mu
+	newKey      func() (*ecdh.PrivateKey, error)
+	newSalt     func([]byte) error
+	contact     string
+	public      string
+	sendTimeout time.Duration
+	mu          sync.Mutex
 }
 
 var (
@@ -48,7 +49,6 @@ var (
 	errKeyCurve   = errors.New("webpush: Config.Key is not a P-256 key")
 	errKeyInvalid = errors.New("webpush: Config.Key is not a valid P-256 key")
 	errContact    = errors.New("webpush: Config.Contact is not an absolute https: or mailto: URL")
-	errNotBuilt   = errors.New("webpush: not built yet")
 )
 
 // New checks cfg and builds a Sender. It refuses a key not on P-256,
@@ -68,13 +68,15 @@ func New(cfg Config) (*Sender, error) {
 		return nil, errContact
 	}
 	return &Sender{
-		now:     time.Now,
-		key:     cfg.Key,
-		jwts:    make(map[string]cachedJWT),
-		newKey:  generateKey,
-		newSalt: readSalt,
-		contact: cfg.Contact,
-		public:  base64.RawURLEncoding.EncodeToString(k.PublicKey().Bytes()),
+		now:         time.Now,
+		transport:   buildTransport(cfg.Proxy),
+		sendTimeout: sendTimeout,
+		key:         cfg.Key,
+		jwts:        make(map[string]cachedJWT),
+		newKey:      generateKey,
+		newSalt:     readSalt,
+		contact:     cfg.Contact,
+		public:      base64.RawURLEncoding.EncodeToString(k.PublicKey().Bytes()),
 	}, nil
 }
 
@@ -95,13 +97,6 @@ func validContact(s string) bool {
 // PublicKey is the VAPID public key as the browser's
 // applicationServerKey: base64url, no padding, uncompressed point.
 func (s *Sender) PublicKey() string { return s.public }
-
-// Send posts one message. An error means no answer arrived or the
-// message was refused before sending; any HTTP answer is a Result.
-func (s *Sender) Send(ctx context.Context, sub Subscription, m Message) (Result, error) {
-	_, _, _ = ctx, sub, m
-	return Result{}, errNotBuilt
-}
 
 // Subscription is PushSubscription.toJSON()'s three strings.
 type Subscription struct {
