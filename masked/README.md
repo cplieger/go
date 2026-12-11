@@ -39,6 +39,8 @@ slog.Info("config loaded", "config", cfg) // config={APIToken:[redacted]}
 req.Header.Set("Authorization", "Bearer "+cfg.APIToken.Reveal())
 ```
 
+fmt calls no method on an unexported field, so a struct that holds a `Secret` in an unexported field prints that field as masked bytes and an address, never as `[redacted]`. Because `Secret` is a `fmt.Stringer`, `go vet` refuses `%s`, `%q`, `%x` and `%X` on such a struct. Export the field, or give the holder its own `Format` and `LogValue`.
+
 Key an in-memory map by `Key()`. The key is the per-process tag: equal texts give equal keys within one process, and it changes at every start, so it is an in-process map key only and is never stored or sent. Derive a durable identifier where the value is hashed or sealed, never by storing `Reveal()`.
 
 ```go
