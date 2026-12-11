@@ -186,7 +186,7 @@
         ],
         "type": "object"
       },
-      "FieldError": {
+      "EnvelopeField": {
         "additionalProperties": true,
         "properties": {
           "code": {
@@ -199,7 +199,7 @@
             "type": "string"
           },
           "range": {
-            "$ref": "#/components/schemas/FieldRange"
+            "$ref": "#/components/schemas/EnvelopeRange"
           }
         },
         "required": [
@@ -209,7 +209,7 @@
         ],
         "type": "object"
       },
-      "FieldRange": {
+      "EnvelopeRange": {
         "additionalProperties": true,
         "properties": {
           "max": {
@@ -665,20 +665,7 @@
                 }
               }
             },
-            "description": "Accepted",
-            "headers": {
-              "ETag": {
-                "schema": {
-                  "type": "string"
-                }
-              },
-              "Location": {
-                "schema": {
-                  "format": "uri-reference",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "Accepted"
           },
           "400": {
             "content": {
@@ -700,7 +687,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -751,7 +738,7 @@
               },
               "invalid_body": {
                 "no_effect": true,
-                "remediation": "Fix the request body as the fields describe, then resend it under a new key.",
+                "remediation": "Fix the fields the error names, then send the request again.",
                 "status": 400
               },
               "job_invalid": {
@@ -778,7 +765,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -842,7 +829,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -915,7 +902,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -976,7 +963,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -1039,7 +1026,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -1112,7 +1099,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -1174,7 +1161,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -1237,7 +1224,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -1305,7 +1292,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -1374,7 +1361,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -1445,19 +1432,26 @@
     },
     "/api/jobs": {
       "get": {
-        "description": "Answers the queued and running jobs and the recently ended ones, oldest queued first, one page at a time, with each live job's queue position and progress. With no kind named it answers every kind the caller may read; a named kind the caller may not read answers not_found. A page read after the jobs moved can repeat or skip a job; the change feed's jobs kind says when to read again.",
+        "description": "Answers the queued and running jobs and the recently ended ones, oldest queued first, one page at a time, with each live job's queue position and progress. With no kind named it answers every kind the caller may read; kind, repeated, names a set of kinds, whose order and repeats change nothing, and a set naming a kind the caller may not read is refused whole with auth_forbidden. A page read after the jobs moved can repeat or skip a job; the change feed's jobs kind says when to read again.",
         "operationId": "jobs.list",
         "parameters": [
           {
+            "explode": true,
             "in": "query",
             "name": "kind",
             "required": false,
             "schema": {
-              "maxLength": 64,
-              "type": "string",
-              "x-max-bytes": 64,
-              "x-min-bytes": 1
-            }
+              "items": {
+                "maxLength": 64,
+                "type": "string",
+                "x-max-bytes": 64,
+                "x-min-bytes": 1
+              },
+              "maxItems": 32,
+              "minItems": 1,
+              "type": "array"
+            },
+            "style": "form"
           },
           {
             "in": "query",
@@ -1489,20 +1483,7 @@
                 }
               }
             },
-            "description": "OK",
-            "headers": {
-              "ETag": {
-                "schema": {
-                  "type": "string"
-                }
-              },
-              "Location": {
-                "schema": {
-                  "format": "uri-reference",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "OK"
           },
           "400": {
             "content": {
@@ -1523,7 +1504,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -1596,7 +1577,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -1649,6 +1630,7 @@
                   "properties": {
                     "code": {
                       "enum": [
+                        "auth_forbidden",
                         "host_not_allowed"
                       ],
                       "type": "string"
@@ -1658,7 +1640,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -1693,8 +1675,14 @@
                 }
               }
             },
-            "description": "Forbidden: host_not_allowed",
+            "description": "Forbidden: auth_forbidden, host_not_allowed",
             "x-error-codes": {
+              "auth_forbidden": {
+                "no_effect": true,
+                "pre_lookup": true,
+                "remediation": "Ask for a role that may change jobs.",
+                "status": 403
+              },
               "host_not_allowed": {
                 "no_effect": false,
                 "remediation": "Use one of the server's configured host names.",
@@ -1719,7 +1707,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -1780,7 +1768,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -1841,7 +1829,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -1904,7 +1892,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -1972,7 +1960,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -2036,19 +2024,26 @@
     },
     "/api/jobs/ended/history": {
       "get": {
-        "description": "Answers the ended jobs newest first, one page at a time, with their phase times and facts. A caller who may read only some kinds' jobs names a kind, else is refused with bad_query; a named kind the caller may not read answers not_found.",
+        "description": "Answers the ended jobs newest first, one page at a time, with their phase times and facts. A caller who may read only some kinds' jobs names kinds, else is refused with bad_query; kind, repeated, names a set of kinds, whose order and repeats change nothing, with one cursor and an exact total over the set, and a set naming a kind the caller may not read is refused whole with auth_forbidden.",
         "operationId": "jobs.history",
         "parameters": [
           {
+            "explode": true,
             "in": "query",
             "name": "kind",
             "required": false,
             "schema": {
-              "maxLength": 64,
-              "type": "string",
-              "x-max-bytes": 64,
-              "x-min-bytes": 1
-            }
+              "items": {
+                "maxLength": 64,
+                "type": "string",
+                "x-max-bytes": 64,
+                "x-min-bytes": 1
+              },
+              "maxItems": 32,
+              "minItems": 1,
+              "type": "array"
+            },
+            "style": "form"
           },
           {
             "in": "query",
@@ -2080,20 +2075,7 @@
                 }
               }
             },
-            "description": "OK",
-            "headers": {
-              "ETag": {
-                "schema": {
-                  "type": "string"
-                }
-              },
-              "Location": {
-                "schema": {
-                  "format": "uri-reference",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "OK"
           },
           "400": {
             "content": {
@@ -2115,7 +2097,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -2193,7 +2175,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -2246,6 +2228,7 @@
                   "properties": {
                     "code": {
                       "enum": [
+                        "auth_forbidden",
                         "host_not_allowed"
                       ],
                       "type": "string"
@@ -2255,7 +2238,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -2290,8 +2273,14 @@
                 }
               }
             },
-            "description": "Forbidden: host_not_allowed",
+            "description": "Forbidden: auth_forbidden, host_not_allowed",
             "x-error-codes": {
+              "auth_forbidden": {
+                "no_effect": true,
+                "pre_lookup": true,
+                "remediation": "Ask for a role that may change jobs.",
+                "status": 403
+              },
               "host_not_allowed": {
                 "no_effect": false,
                 "remediation": "Use one of the server's configured host names.",
@@ -2316,7 +2305,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -2377,7 +2366,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -2438,7 +2427,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -2501,7 +2490,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -2569,7 +2558,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -2657,20 +2646,7 @@
                 }
               }
             },
-            "description": "OK",
-            "headers": {
-              "ETag": {
-                "schema": {
-                  "type": "string"
-                }
-              },
-              "Location": {
-                "schema": {
-                  "format": "uri-reference",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "OK"
           },
           "400": {
             "content": {
@@ -2689,7 +2665,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -2751,7 +2727,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -2813,7 +2789,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -2876,7 +2852,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -2947,7 +2923,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -3008,7 +2984,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -3071,7 +3047,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -3138,7 +3114,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -3242,20 +3218,7 @@
                 }
               }
             },
-            "description": "OK",
-            "headers": {
-              "ETag": {
-                "schema": {
-                  "type": "string"
-                }
-              },
-              "Location": {
-                "schema": {
-                  "format": "uri-reference",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "OK"
           },
           "400": {
             "content": {
@@ -3274,7 +3237,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -3336,7 +3299,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -3401,7 +3364,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -3481,7 +3444,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -3552,7 +3515,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -3616,7 +3579,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -3694,7 +3657,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -3757,7 +3720,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -3824,7 +3787,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -3934,20 +3897,7 @@
         ],
         "responses": {
           "204": {
-            "description": "No Content",
-            "headers": {
-              "ETag": {
-                "schema": {
-                  "type": "string"
-                }
-              },
-              "Location": {
-                "schema": {
-                  "format": "uri-reference",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "No Content"
           },
           "400": {
             "content": {
@@ -3966,7 +3916,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -4028,7 +3978,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -4093,7 +4043,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -4174,7 +4124,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -4250,7 +4200,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -4312,7 +4262,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -4380,7 +4330,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -4443,7 +4393,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -4510,7 +4460,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -4617,20 +4567,7 @@
                 }
               }
             },
-            "description": "OK",
-            "headers": {
-              "ETag": {
-                "schema": {
-                  "type": "string"
-                }
-              },
-              "Location": {
-                "schema": {
-                  "format": "uri-reference",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "OK"
           },
           "400": {
             "content": {
@@ -4649,7 +4586,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -4711,7 +4648,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -4776,7 +4713,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -4856,7 +4793,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -4927,7 +4864,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -4990,7 +4927,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -5063,7 +5000,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -5126,7 +5063,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -5193,7 +5130,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -5299,20 +5236,7 @@
                 }
               }
             },
-            "description": "Accepted",
-            "headers": {
-              "ETag": {
-                "schema": {
-                  "type": "string"
-                }
-              },
-              "Location": {
-                "schema": {
-                  "format": "uri-reference",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "Accepted"
           },
           "400": {
             "content": {
@@ -5334,7 +5258,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -5385,7 +5309,7 @@
               },
               "invalid_body": {
                 "no_effect": true,
-                "remediation": "Fix the request body as the fields describe, then resend it under a new key.",
+                "remediation": "Fix the fields the error names, then send the request again.",
                 "status": 400
               },
               "job_invalid": {
@@ -5412,7 +5336,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -5476,7 +5400,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -5549,7 +5473,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -5610,7 +5534,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -5673,7 +5597,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -5746,7 +5670,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -5808,7 +5732,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -5871,7 +5795,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -5939,7 +5863,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -6008,7 +5932,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },

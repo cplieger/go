@@ -49,17 +49,20 @@ func TestCodeSpecs(t *testing.T) {
 	if _, ok := specs["store_unavailable"]; ok {
 		t.Error("CodeSpecs declares store_unavailable, httpwire's")
 	}
-	catalog, err := httpwire.NewCatalog(specs)
+	// auth_forbidden, for a named kind the caller may not read, is the
+	// app's guard's code, so the app's catalog holds it.
+	guard := map[errcode.Code]httpwire.Spec{"auth_forbidden": {Status: http.StatusForbidden, Remediation: "Ask for a role that may read this.", NoEffect: true, PreLookup: true}}
+	catalog, err := httpwire.NewCatalog(specs, guard)
 	if err != nil {
-		t.Fatalf("NewCatalog(CodeSpecs()) = %v", err)
+		t.Fatalf("NewCatalog(CodeSpecs(), guard) = %v", err)
 	}
 
-	// The package also writes codes httpwire's catalog declares.
+	// The package also writes codes httpwire's catalog and the guard declare.
 	written := map[errcode.Code]errcode.Spec{}
 	for c := range specs {
 		written[c], _ = catalog.Lookup(c)
 	}
-	for _, c := range []errcode.Code{"store_unavailable", "bad_query", "not_found"} {
+	for _, c := range []errcode.Code{"store_unavailable", "bad_query", "auth_forbidden"} {
 		s, ok := catalog.Lookup(c)
 		if !ok {
 			t.Fatalf("httpwire's catalog has no %s", c)

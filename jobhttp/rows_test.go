@@ -829,17 +829,75 @@ func TestJobsListAsksReadOncePerKind(t *testing.T) {
 		t.Errorf("jobs.list?kind=scan as the scan reader = %+v, want only the scan %s", l.Items, scan.ID)
 	}
 	mu.Lock()
-	defer mu.Unlock()
 	if want := map[string]int{string(scanKind): 1}; !reflect.DeepEqual(asked, want) {
 		t.Errorf("jobs.list?kind=scan asked read %v, want once for scan %v", asked, want)
+	}
+	mu.Unlock()
+	for _, c := range []struct {
+		path string
+		want map[string]int
+	}{
+		{"/api/jobs?kind=scan&kind=scan", map[string]int{string(scanKind): 1}},
+		{"/api/jobs/ended/history?kind=scan&kind=scan", map[string]int{string(scanKind): 1}},
+		{"/api/jobs?kind=batch&kind=batch", map[string]int{string(batchKind): 1}},
+		{"/api/jobs/ended/history?kind=batch&kind=batch", map[string]int{string(batchKind): 1}},
+	} {
+		mu.Lock()
+		clear(asked)
+		mu.Unlock()
+		r.do(http.MethodGet, c.path, "", scanReader)
+		mu.Lock()
+		if !reflect.DeepEqual(asked, c.want) {
+			t.Errorf("%s asked read %v, want %v", c.path, asked, c.want)
+		}
+		mu.Unlock()
+	}
+}
+
+// TestHistoryPagesAKindSet pages jobs.history over a set of two kinds: the
+// total counts the set exactly, the next cursor resumes under the same set,
+// and it does not open under another set.
+func TestHistoryPagesAKindSet(t *testing.T) {
+	r := newRig(t, newFaultStore())
+	scan := r.start(t, `{"target":"a"}`)
+	eventually(t, "the scan ends", func() bool { return r.state(t, scan.ID) == scheduler.StateEnded })
+	batch := r.startBatch(t, `{"target":"b","mode":"review","items":2}`)
+	eventually(t, "the batch ends", func() bool { return r.state(t, batch.ID) == scheduler.StateEnded })
+	const set = "/api/jobs/ended/history?kind=scan&kind=batch&limit=1"
+	first := decode[httpwire.List[jobhttp.Ended]](t, r.do(http.MethodGet, set, "", ""))
+	if len(first.Items) != 1 || first.Items[0].ID != batch.ID || first.Total != 2 || first.NextCursor == "" {
+		t.Fatalf("%s = %+v, want the batch of 2 with a next cursor", set, first)
+	}
+	next := decode[httpwire.List[jobhttp.Ended]](t, r.do(http.MethodGet, set+"&cursor="+first.NextCursor, "", ""))
+	if len(next.Items) != 1 || next.Items[0].ID != scan.ID || next.Total != 2 || next.Offset != 1 || next.NextCursor != "" {
+		t.Errorf("the set's page 2 = %+v, want the scan at offset 1 of 2", next)
+	}
+	if rec := r.do(http.MethodGet, "/api/jobs/ended/history?kind=scan&limit=1&cursor="+first.NextCursor, "", ""); rec.Code != http.StatusBadRequest || code(t, rec) != "cursor_invalid" {
+		t.Errorf("the set's cursor under one kind = %d %s, want cursor_invalid", rec.Code, rec.Body)
+	}
+}
+
+// TestUnreadableKindRefusedBeforeTheStore checks a set naming a kind the
+// caller may not read is refused before either row reads the store: with
+// every store read failing, the answer is still auth_forbidden.
+func TestUnreadableKindRefusedBeforeTheStore(t *testing.T) {
+	store := newFaultStore()
+	r := newRig(t, store)
+	store.Fail(opLive, errDisk)
+	store.Fail(opHistory, errDisk)
+	for _, path := range []string{"/api/jobs?kind=scan&kind=batch", "/api/jobs/ended/history?kind=batch"} {
+		if rec := r.do(http.MethodGet, path, "", scanReader); rec.Code != http.StatusForbidden || code(t, rec) != "auth_forbidden" {
+			t.Errorf("%s with the store down = %d %s, want 403 auth_forbidden", path, rec.Code, rec.Body)
+		}
 	}
 }
 
 // TestReadsByKind checks jobs.list and jobs.history against the read check,
 // each for the full reader alice and the scan reader: no kind named pages
 // every kind the caller may read, except a partial reader's history, which
-// is refused with bad_query naming kind; a named kind the caller may read
-// pages that kind; one it may not read answers 404 not_found.
+// is refused with bad_query naming kind; a named set of kinds the caller may
+// read pages those kinds, whatever their order and repeats; a set naming a
+// kind it may not read is refused whole with 403 auth_forbidden.
 func TestReadsByKind(t *testing.T) {
 	r := newRig(t, newFaultStore())
 	scan := r.start(t, `{"target":"a"}`)
@@ -855,11 +913,23 @@ func TestReadsByKind(t *testing.T) {
 		{"list every kind as alice", "/api/jobs", "", http.StatusOK, "", []string{scan.ID, batch.ID}},
 		{"list every kind as the scan reader", "/api/jobs", scanReader, http.StatusOK, "", []string{scan.ID}},
 		{"list a readable kind", "/api/jobs?kind=scan", scanReader, http.StatusOK, "", []string{scan.ID}},
-		{"list an unreadable kind", "/api/jobs?kind=batch", scanReader, http.StatusNotFound, "not_found", nil},
+		{"list a readable kind named twice", "/api/jobs?kind=scan&kind=scan", scanReader, http.StatusOK, "", []string{scan.ID}},
+		{"list two kinds as alice", "/api/jobs?kind=batch&kind=scan", "", http.StatusOK, "", []string{scan.ID, batch.ID}},
+		{"list two kinds in the other order as alice", "/api/jobs?kind=scan&kind=batch", "", http.StatusOK, "", []string{scan.ID, batch.ID}},
+		{"list one of two kinds as alice", "/api/jobs?kind=batch&kind=other", "", http.StatusOK, "", []string{batch.ID}},
+		{"list an unreadable kind", "/api/jobs?kind=batch", scanReader, http.StatusForbidden, "auth_forbidden", nil},
+		{"list only unreadable kinds", "/api/jobs?kind=batch&kind=other", scanReader, http.StatusForbidden, "auth_forbidden", nil},
+		{"list a readable and an unreadable kind", "/api/jobs?kind=scan&kind=batch", scanReader, http.StatusForbidden, "auth_forbidden", nil},
 		{"history of every kind as alice", "/api/jobs/ended/history", "", http.StatusOK, "", []string{batch.ID, scan.ID}},
 		{"history of every kind as the scan reader", "/api/jobs/ended/history", scanReader, http.StatusBadRequest, "bad_query", nil},
 		{"history of a readable kind", "/api/jobs/ended/history?kind=scan", scanReader, http.StatusOK, "", []string{scan.ID}},
-		{"history of an unreadable kind", "/api/jobs/ended/history?kind=batch", scanReader, http.StatusNotFound, "not_found", nil},
+		{"history of a readable kind named twice", "/api/jobs/ended/history?kind=scan&kind=scan", scanReader, http.StatusOK, "", []string{scan.ID}},
+		{"history of two kinds as alice", "/api/jobs/ended/history?kind=batch&kind=scan", "", http.StatusOK, "", []string{batch.ID, scan.ID}},
+		{"history of two kinds in the other order as alice", "/api/jobs/ended/history?kind=scan&kind=batch&kind=scan", "", http.StatusOK, "", []string{batch.ID, scan.ID}},
+		{"history of one of two kinds as alice", "/api/jobs/ended/history?kind=other&kind=scan", "", http.StatusOK, "", []string{scan.ID}},
+		{"history of an unreadable kind", "/api/jobs/ended/history?kind=batch", scanReader, http.StatusForbidden, "auth_forbidden", nil},
+		{"history of only unreadable kinds", "/api/jobs/ended/history?kind=batch&kind=other", scanReader, http.StatusForbidden, "auth_forbidden", nil},
+		{"history of a readable and an unreadable kind", "/api/jobs/ended/history?kind=scan&kind=batch", scanReader, http.StatusForbidden, "auth_forbidden", nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			rec := r.do(http.MethodGet, c.path, "", c.cred)
