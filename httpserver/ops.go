@@ -304,8 +304,10 @@ func RunWithOps(ctx context.Context, ops *Ops, served ...Served) error {
 	opsDone := make(chan error, 1)
 	if on {
 		go func() {
+			// Close ends a probe's connection and request context once the ops
+			// grace has passed, before the product teardown closes what it reads.
 			opsDone <- Run(opsCtx, ops.srv, safeAccept(ops.ln, ops.setting), WithShutdownGrace(opsShutdownGrace),
-				WithServeExit(func(context.Context) { stopProducts() }))
+				WithServeExit(func(context.Context) { _ = ops.srv.Close(); stopProducts() }))
 		}()
 	}
 	errs := make([]error, len(served), len(served)+1)

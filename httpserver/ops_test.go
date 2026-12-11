@@ -773,6 +773,51 @@ func TestRunWithOpsOpsFailureWithExpiredDrainKeepsItsReason(t *testing.T) {
 	}
 }
 
+// A probe still running when an ops failure's drain expires holds whatever the
+// product's teardown is about to close, so its connection must be cut first.
+func TestRunWithOpsOpsFailureCutsAStuckProbeBeforeProductTeardown(t *testing.T) {
+	c := opsConfig("127.0.0.1:0")
+	started, cut, unblock := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	t.Cleanup(func() { close(unblock) })
+	c.Healthz = http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		close(started)
+		select {
+		case <-r.Context().Done():
+			close(cut)
+		case <-unblock:
+		}
+	})
+	o := listenOps(t, c)
+	s, _ := product(t, opsText("product"))
+	var cutFirst atomic.Bool
+	s.Options = []httpserver.RunOption{httpserver.WithTeardown(func(ctx context.Context) {
+		select {
+		case <-cut:
+			cutFirst.Store(true)
+		case <-ctx.Done():
+		case <-time.After(2 * time.Second):
+		}
+	})}
+	done := make(chan error, 1)
+	go func() { done <- httpserver.RunWithOps(context.WithoutCancel(t.Context()), o, s) }()
+	go func() {
+		req, _ := http.NewRequestWithContext(context.WithoutCancel(t.Context()), http.MethodGet, "http://"+o.Addr().String()+"/healthz", nil)
+		if resp, err := http.DefaultClient.Do(req); err == nil {
+			_ = resp.Body.Close()
+		}
+	}()
+	<-started
+	_ = httpserver.OpsListener(o).Close()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("RunWithOps did not return after the ops listener failed")
+	}
+	if !cutFirst.Load() {
+		t.Error("the product's WithTeardown ran while a probe past the ops grace still held its connection")
+	}
+}
+
 // countCloseListener counts the closes performed on it and releases the real
 // socket on the first.
 type countCloseListener struct {
