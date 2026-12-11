@@ -65,7 +65,11 @@ func TestFieldValid(t *testing.T) {
 		{name: "z and the digit edges in members", in: errcode.Field{Path: "zz0.a9", Code: errcode.FieldRequired}, want: true},
 		{name: "A and Z edges in members", in: errcode.Field{Path: "AZ.Za", Code: errcode.FieldRequired}, want: true},
 		{name: "member led by the byte before A", in: errcode.Field{Path: "@a", Code: errcode.FieldRequired}, want: false},
-		{name: "member holding the byte after Z", in: errcode.Field{Path: "a\\b", Code: errcode.FieldRequired}, want: false},
+		{name: "member holding a backslash", in: errcode.Field{Path: "a\\b", Code: errcode.FieldRequired}, want: false},
+		{name: "member led by the byte after z", in: errcode.Field{Path: "{a", Code: errcode.FieldRequired}, want: false},
+		{name: "member holding the byte before a", in: errcode.Field{Path: "a`b", Code: errcode.FieldRequired}, want: false},
+		{name: "member holding a caret", in: errcode.Field{Path: "a^b", Code: errcode.FieldRequired}, want: false},
+		{name: "member holding a closing bracket", in: errcode.Field{Path: "a]b", Code: errcode.FieldRequired}, want: false},
 		{name: "tilde in element", in: errcode.Field{Path: "m[a~b]", Code: errcode.FieldUnknown}, want: true},
 		{name: "replacement character in element", in: errcode.Field{Path: "m[\ufffd]", Code: errcode.FieldUnknown}, want: true},
 		{name: "128-byte element", in: errcode.Field{Path: "m[" + strings.Repeat("k", 128) + "]", Code: errcode.FieldUnknown}, want: true},
@@ -105,6 +109,9 @@ func TestFieldValid(t *testing.T) {
 func TestRangeUnitValuesListsTheUnits(t *testing.T) {
 	t.Parallel()
 	want := []string{"value", "characters", "bytes", "items"}
+	if got := errcode.RangeValue.Values(); !slices.Equal(got, want) {
+		t.Errorf("RangeValue.Values() = %q, want %q", got, want)
+	}
 	got := errcode.RangeUnit("").Values()
 	if !slices.Equal(got, want) {
 		t.Errorf("RangeUnit.Values() = %q, want %q", got, want)

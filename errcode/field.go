@@ -1,6 +1,7 @@
 package errcode
 
 import (
+	"slices"
 	"strconv"
 	"unicode/utf8"
 )
@@ -52,9 +53,7 @@ type Range struct {
 // Valid reports whether r counts in one of the four units, each bound is
 // within ±(2^53 - 1), and Min is not above Max.
 func (r Range) Valid() bool {
-	switch r.Of {
-	case RangeValue, RangeCharacters, RangeBytes, RangeItems:
-	default:
+	if !slices.Contains(r.Of.Values(), string(r.Of)) {
 		return false
 	}
 	for _, b := range [2]*int64{r.Min, r.Max} {
@@ -68,12 +67,11 @@ func (r Range) Valid() bool {
 // Field is one refused part of a request: its path, the code saying why, and
 // the bounds broken when that code is FieldRange. It holds facts and no words.
 //
-// Path is one or more member segments joined by ".", each the wire name a row
-// declares: an ASCII letter then ASCII letters, digits and "_", case kept
-// ("expirationTime"). Each segment is optionally followed by one
-// or more elements "[...]" of 1 to 128 bytes of valid UTF-8 with no "[", "]",
-// "/" or control character: a list index, a list item's id or a map key, as in
-// "items[2].key" or "custom[host.reenrol_required]".
+// Path is one or more member segments joined by ".", each an ASCII letter then
+// ASCII letters, digits and "_", case kept ("expirationTime"), and each
+// optionally followed by one or more elements "[...]" of 1 to 128 bytes of
+// valid UTF-8 with no "[", "]", "/" or control character: a list index, a list
+// item's id or a map key, as in "items[2].key" or "custom[host.reenrol_required]".
 type Field struct {
 	Range *Range
 	Path  string
