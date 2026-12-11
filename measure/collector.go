@@ -318,6 +318,62 @@ func (e *Emitter) Emit(d *Desc, value float64, labelValues ...string) {
 	e.record(d, Sample{Value: value}, labelValues)
 }
 
+// EmitLast emits d's series with labelValues at the value this collector
+// served for it in its latest-started successful run, and reports whether that
+// run held it; a series it did not hold, or a collector with no successful run,
+// emits nothing. It keeps one failed source's series while the run serves fresh
+// values for the rest and returns nil. A state set's labelValues stop before the
+// state label and the whole set is kept. The value is kept, so a kept timestamp
+// still ages. A desc this collector did not declare, the wrong number of label
+// values and a series already emitted in this run drop the call.
+func (e *Emitter) EmitLast(d *Desc, labelValues ...string) bool {
+	e.c.mu.Lock()
+	last := e.c.last
+	e.c.mu.Unlock()
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	n := len(labelValues)
+	if d != nil && d.meta.kind == KindStateSet {
+		n++
+	}
+	if !e.accepts(d, n) || last == nil {
+		return false
+	}
+	want := sanitizedKey(labelValues)
+	var kept []Sample
+	for _, s := range last.fams[e.index(d)].Samples {
+		if strings.Join(valuesOf(s)[:len(labelValues)], keySep) == want {
+			kept = append(kept, s)
+		}
+	}
+	if len(kept) == 0 {
+		return false
+	}
+	if _, dup := e.samples[d][strings.Join(valuesOf(kept[0]), keySep)]; dup {
+		e.problems[problemKey{e.index(d), problemDuplicate}]++
+		return false
+	}
+	for _, s := range kept {
+		// A run that is not stored can share last with a later run that is.
+		if s.Histogram != nil {
+			h := *s.Histogram
+			h.Buckets = slices.Clone(h.Buckets)
+			s.Histogram = &h
+		}
+		e.record(d, s, append(slices.Clone(labelValues), valuesOf(s)[len(labelValues):]...))
+	}
+	return true
+}
+
+// valuesOf answers s's label values in order.
+func valuesOf(s Sample) []string {
+	vals := make([]string, len(s.Labels))
+	for i, l := range s.Labels {
+		vals[i] = l.Value
+	}
+	return vals
+}
+
 // EmitState records the current state of one state set of d, a state set
 // family: a sample of 1 for state and of 0 for each other state, with
 // labelValues, one per label before the state label, in order. A state d
