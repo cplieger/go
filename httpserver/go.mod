@@ -6,7 +6,7 @@ require (
 	github.com/cplieger/go/errcode v1.0.0-dev.4
 	github.com/cplieger/go/filesafe v1.3.0-dev.3
 	github.com/cplieger/go/jsonx v1.2.0-dev.3
-	github.com/cplieger/go/ssrf/v2 v2.0.0-dev.4
+	github.com/cplieger/go/ssrf/v2 v2.0.0-dev.7
 	github.com/cplieger/go/textsafe v1.2.0-dev.2
 	golang.org/x/net v0.65.0
 	golang.org/x/sync v0.25.0

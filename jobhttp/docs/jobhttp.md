@@ -1,0 +1,99 @@
+# jobhttp
+
+jobhttp declares a `scheduler.Executor`'s jobs as `httpwire` rows. This page covers each row, the start rows, the codes and the feed kinds.
+
+## Two halves
+
+The rows come in httpwire's two halves:
+
+- `Endpoints(read, write, yields)` answers the rows for a table. It needs no executor, so wiregen reads the table at `go generate`. `yields` says whether a kind the app binds calls `Run.Yield`: only then is `jobs.wake` among the rows, since with no yielding kind it could only answer `job_not_yielded`.
+- `Bindings(e, admin, read, yields)` answers their handlers for `httpwire.New`, matched by name, with `jobs.wake`'s only for the same `yields`: `httpwire.New` refuses a binding with no row and a row with no binding. They read the `scheduler.Records` the executor was configured with, through `e.Records()`. `admin` reports whether the request's caller may act on any job (see the ownership rule below), and `read` whether it may read a kind's jobs (see the read rule below); `Bindings` refuses a nil one of either.
+
+Append both on each table that serves them, the product table and the admin table alike.
+
+A job's `trigger`, `state` and `result` and a batch line's `state` are closed sets, typed `Trigger`, `JobState`, `Result` and `LineState`. Register the four in the wiregen registry, so the schema and the generated client enumerate their members:
+
+```go
+Enums: []wiregen.EnumRef{
+    wiregen.StringEnum[jobhttp.Trigger](), wiregen.StringEnum[jobhttp.JobState](),
+    wiregen.StringEnum[jobhttp.Result](), wiregen.StringEnum[jobhttp.LineState](),
+},
+```
+
+A kind, a phase and a reason code are the app's own, so they stay strings.
+
+## The job rows
+
+| Row | Route | Access | Answers |
+| --- | --- | --- | --- |
+| `jobs.list` | `GET /jobs` | read | an `httpwire.List` of the queued, running and recently ended jobs, oldest queued first |
+| `jobs.get` | `GET /jobs/{id}` | read | one job with its batch lines, phase times and facts |
+| `jobs.history` | `GET /jobs/ended/history` | read | an `httpwire.List` of ended jobs, newest first |
+| `jobs.cancel` | `POST /jobs/{id}/cancel` | write | `{stopping}` |
+| `jobs.dismiss` | `POST /jobs/{id}/lines/{n}/dismiss` | write | nothing; a line in review becomes skipped |
+| `jobs.wake` | `POST /jobs/{id}/wake` | write | the woken job; only with `yields` |
+
+- `jobs.list` takes a `kind` filter. It is a List row, as the API layer guide's reserved `list` verb requires: it pages the live view with `next_cursor` and `prev_cursor`, `offset` and the exact `total` at that read, each cursor sealing an offset into the view. A page read after a job queued or ended can repeat or skip one, so a screen reads again from the first page on the feed's `jobs` change.
+- Every row asks the app's read check, `func(ctx context.Context, kind string) bool`, before it counts or answers a job, so a table whose callers may read only some kinds serves the rows to all of them. It is required, so no default lets every caller read every kind. A job of a kind the check refuses is absent: `jobs.list` and `jobs.history` leave it out of their items and their `total`, and `jobs.get`, `jobs.cancel`, `jobs.wake` and `jobs.dismiss` answer `404 job_unknown`, the same status and body as an id no record holds, so the answer never tells the job exists. `jobs.list` with no `kind` answers every kind the caller may read, asking the check once per kind in the request. A `jobs.history` page of every kind asks it of `""`: the store counts every kind's jobs at once, so a caller the check does not let read every kind is answered `400 bad_query` naming `kind`, and pages one kind at a time. A `kind` the check refuses, named to either row, answers `404 not_found`, never an empty page.
+- A batch job carries `lines`, the count of its lines in each state: `queued`, `running`, `done`, `skipped` and `review`.
+- `jobs.list` and `jobs.get` merge `Executor.Live()` over the records by id. `position` (queued jobs only), `done`, `total` and `until` (running jobs only) come from the live job of that id, so a job that is not live carries none of them. The record's state decides which are taken: a job the executor moved between the two reads answers its record's state with that state's fields only, so an ended job never carries progress and a queued one never carries `until`.
+- `jobs.history` pages forward and backward with `next_cursor` and `prev_cursor`, and answers `offset` and the exact `total` of jobs matching the query at that read. The store's cursor is sealed by httpwire, which binds it to the row, the query and the owner, and a cursor that does not open answers httpwire's `cursor_invalid`. One that opens on a position the store no longer holds, such as a pruned record's, answers `job_cursor_stale`, and the client reads the history again from its first page.
+- `jobs.cancel` ends a queued job without running it, or stops a running one at the phase it reached. `stopping` is `Executor.Cancel`'s answer, passed through as it is: true while the job has still to return.
+- `jobs.cancel`, `jobs.wake` and `jobs.dismiss` act on a job only for its starter, the caller whose `httpwire.PrincipalOf` credential is the job's `Owner`, or an admin; any other caller is answered `403 job_not_owned` and the job and its lines stay as they were. A job with no person owner, such as a scheduled one, is an admin's alone, and `jobs.cancel` of a proposing kind's job, which holds its starter's proposal, is an admin's alone too. The admin test is the predicate the app passes to `Bindings`, `func(ctx context.Context) bool`; it is required, so no default lets every caller act on every job. The three rows call it only for a caller the job's `Owner` does not let act (one who did not start the job, or the starter cancelling a proposing kind's job), once per request, and its `false` is the `job_not_owned` refusal, so the predicate is where the app records each refused authorization in its security log. An id no record holds answers `job_unknown`.
+- `jobs.wake` brings a yielded job's return to its slot forward to now with `Executor.Wake`, and answers the job. A job that is not yielded answers `job_not_yielded`, so a resend after a lost answer is safe: it wakes nothing twice.
+- Instants are RFC 3339 strings that keep the record's fraction of a second.
+
+## Start rows
+
+A start row is the app's own: it decides the path, the access and the request body.
+
+- `Start(name, path, access, body)` declares an unkeyed POST answering `202` with the started `Job`.
+- `BindStart(e, name, kind, trigger, f)` binds it to one kind, which the executor must run, and refuses a kind the executor was not configured with. `f` builds the job from the body; the binding sets its `Kind`, `Trigger` and `Owner` (the request's credential) and clears its `Key`.
+- A job `f` builds with a scope outside the scheduler's grammar, or with more items than the kind's `MaxItems`, answers `400 job_invalid` with fixed text, since the body asked for it. An error of `f` carrying a scheduler sentinel answers that sentinel's code where the row declares it; any other error of `f` answers `internal_error`, its text neither logged nor answered.
+- A start whose scope already has a queued or running job, or, for a proposing kind, its owner's proposal held by a job still queued or running, is refused with `409 job_running` and no job: the screen that started it already shows the live jobs from `jobs.list` and the feed, and `jobs.list?kind=` answers that job. A start of a scope whose job ended inside the kind's `Fresh` window, or of a proposing kind's scope whose ended job still holds the owner's proposal, is refused with `429 job_recent` and a `Retry-After` at the instant that join stops, the scheduler's `Started.JoinUntil`.
+- A start whose answer was lost reads the kind's `jobs.list` and `jobs.history`: a scope runs one job at a time, so a running job of that scope, or one that just ended, is the answer.
+- A start of a kind with a `Fresh` window or records waits for the executor's first read of the last ends, so the app calls `Executor.Run` before or beside its first start. While that read fails the start answers `503 store_unavailable` at once and writes no job, as a start whose record write fails does.
+
+## Codes
+
+`CodeSpecs()` declares the codes as one set for `httpwire.NewCatalog`, passed beside the app's own. Each is `NoEffect`: the request changed nothing.
+
+| Code | Status | Retry-After | When |
+| --- | --- | --- | --- |
+| `queue_full` | 503 | 5 s, its catalog entry's fixed delay | the job queue is full |
+| `job_capacity` | 503 | 60 s, its catalog entry's fixed delay | the record store has no room for another job |
+| `job_recent` | 429 | the join's end | the kind ran this scope too recently |
+| `job_running` | 409 | | a job of this scope is already queued or running |
+| `job_unknown` | 404 | | no job has this id |
+| `job_not_owned` | 403 | | the caller is not an admin and did not start the job, or is cancelling a proposing kind's job |
+| `job_not_cancellable` | 409 | | the job has ended |
+| `job_committing` | 409 | 5 s | the job is writing its result |
+| `job_not_yielded` | 409 | | the job is queued, running or ended, not waiting to return |
+| `line_unknown` | 404 | | the job has no line of this number |
+| `proposal_unknown` | 404 | | no proposal of this id is held for this credential |
+| `job_invalid` | 400 | | the start's body asks for a job its kind refuses |
+| `job_cursor_stale` | 400 | | the history cursor's position is no longer in the store |
+
+`store_unavailable` (503, a 5 s `Retry-After`) is answered for a failed record store; it is httpwire's, so `CodeSpecs` does not declare it. `cursor_invalid`, `bad_query` and `not_found` are httpwire's too.
+
+`Proposal(e, owner, id)` answers a held proposal for an app's row that applies one, or `proposal_unknown`.
+
+## The feed kinds
+
+`jobs.list` and `jobs.get` name two feed kinds in their `Changes`:
+
+- `jobs` (`ChangeJobs`) is the record store's kind: a write to the records bumps it.
+- `job_counts` (`ChangeJobCounts`) is an unlogged live kind for the counts. The executor's `Observer.Moved` is its one source, whatever store backs the executor: no store bumps it. Moved is called at most once a second while counts move.
+
+```go
+ex, err := scheduler.NewExecutor(scheduler.Config[Payload]{
+    Records: records,
+    Kinds:   kinds,
+    Observer: scheduler.Observer{
+        // feed is the app's change feed, with job_counts in its "live" source.
+        Moved: func() { feed.Bump("live", jobhttp.ChangeJobCounts) },
+    },
+})
+```
+
+The two kinds carry different facts under different names, because the client keeps one watermark per kind and a feed refuses one kind name in two sources.

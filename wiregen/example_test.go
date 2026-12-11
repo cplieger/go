@@ -75,4 +75,5 @@ func Example_table() {
 	// events.gen.ts
 	// types.gen.ts
 	// validators.gen.ts
+	// wiregen-manifest.json
 }

@@ -35,6 +35,7 @@ Nothing here imports a cplieger repository outside this one.
 | [`httpcache`](httpcache) | Makes your Go client's repeated GET requests cost less: when the server answers `304 Not Modified`, the answer comes from memory. |
 | [`httpserver`](httpserver) | Hardens your Go `net/http` server with access logging, security headers, a client IP that cannot be spoofed and graceful shutdown, and serves a single-page app under a strict Content-Security-Policy. |
 | [`httpwire`](httpwire) | Declares your Go app's JSON API once, as a table of rows that binds typed handlers, answers one error envelope and replays idempotent writes, with a matching TypeScript decoder for the browser. |
+| [`jobhttp`](jobhttp) | Serves your Go app's background jobs over HTTP as `httpwire` rows: start rows that refuse a second start of a running scope, a live job list with progress, paged history, cancel and wake, over a `scheduler` executor. |
 | [`ownersock`](ownersock) | Gives your Go app an admin socket that only processes running as the app's own user can reach, serving HTTP over a unix socket with a client whose errors tell the command-line user what to do. |
 | [`sse`](sse) | Keeps browser tabs in step with your Go server's Server-Sent Events through sleep, reconnects and restarts, with a Go hub and a matching TypeScript browser client. |
 
@@ -61,6 +62,12 @@ Nothing here imports a cplieger repository outside this one.
 | --- | --- |
 | [`wiregen`](wiregen) | Generates TypeScript types, validating JSON decoders, a typed HTTP client and an OpenAPI 3.1 document from your Go structs and endpoint table, so your TypeScript front end checks every payload your Go server sends. |
 | [`webbundle`](webbundle) | Builds your single-page app's web bundle at build time with esbuild: content-hashed scripts and stylesheets, shells that name them, licence notices, icons and the manifest `httpserver` serves. |
+
+### Testing
+
+| Module | What it does |
+| --- | --- |
+| [`apptest`](apptest) | Checks from your Go app's own tests that its packages import only what your import rules allow, and that its shipped Prometheus and Loki alert rules still read the metrics, condition codes and log lines the app writes. |
 
 ## Disclaimer
 

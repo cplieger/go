@@ -113,7 +113,8 @@ const (
 	// ProxyAuthRequired means the proxy asked for credentials or refused the
 	// ones sent.
 	ProxyAuthRequired
-	// ProxyRefused means the proxy refused the tunnel.
+	// ProxyRefused means the proxy refused the tunnel: a CONNECT answer
+	// other than 2xx, 407 or 5xx, or any other SOCKS5 failure reply.
 	ProxyRefused
 	// ProxyClosed means the proxy closed the connection before the tunnel
 	// opened.
@@ -124,6 +125,11 @@ const (
 	// ProxyFixedHostInvalid means a WithFixedHosts entry is not a host name
 	// the address check accepts.
 	ProxyFixedHostInvalid
+	// ProxyUnavailable means the proxy failed on its side, usually because it
+	// could not reach the target: a CONNECT answer with a 5xx status, or a
+	// SOCKS5 general failure, network or host unreachable, connection refused
+	// or TTL expired reply.
+	ProxyUnavailable
 )
 
 var proxyReasonNames = [...]string{
@@ -139,6 +145,7 @@ var proxyReasonNames = [...]string{
 	ProxyClosed:           "closed",
 	ProxyBadResponse:      "bad_response",
 	ProxyFixedHostInvalid: "fixed_host_invalid",
+	ProxyUnavailable:      "unavailable",
 }
 
 // String returns the reason's snake_case label, or ProxyReason(n) for a value
@@ -197,6 +204,20 @@ var proxySchemes = []struct {
 	port    uint16
 	refused bool
 }{{"http", 80, false}, {"https", 443, false}, {schemeSOCKS5, 1080, false}, {"socks5h", 1080, true}}
+
+// CheckProxyURL reports whether u is a proxy URL [WithProxy] can use, with
+// no network call: it returns the *[ProxyError] a dial through u would fail
+// with before connecting, or nil. Userinfo is optional. A nil u is
+// [ProxyInvalidURL].
+func CheckProxyURL(u *url.URL) error {
+	if u == nil {
+		return &ProxyError{Reason: ProxyInvalidURL}
+	}
+	if pt, reason := parseProxyURL(u); reason != 0 {
+		return &ProxyError{Reason: reason, addr: pt.addr}
+	}
+	return nil
+}
 
 // parseProxyURL validates u, returning its target and 0, or the target and
 // the reason u is unusable. The target's addr is set whenever u names a valid
@@ -364,14 +385,14 @@ func (p *proxyDialer) originTLSConfig(addr string) *tls.Config {
 // dial routes one connection for scheme: direct with the guard when fn
 // answers nil, else through the proxy to what targets returns.
 func (p *proxyDialer) dial(ctx context.Context, scheme, network, addr string) (net.Conn, error) {
-	if err := refuseProtocols(p.tr, p.logger); err != nil {
+	if err := refuseProtocols(ctx, p.tr, p.logger); err != nil {
 		return nil, err
 	}
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
 		return p.direct(ctx, network, addr)
 	}
-	if portErr := checkAllowedPort(p.allowedPorts, p.logger, host, port, "dial"); portErr != nil {
+	if portErr := checkAllowedPort(ctx, p.allowedPorts, p.logger, host, port, "dial"); portErr != nil {
 		return nil, portErr
 	}
 	u, fnErr := p.fn(routeRequest(ctx, scheme, net.JoinHostPort(host, port)))
@@ -381,7 +402,7 @@ func (p *proxyDialer) dial(ctx context.Context, scheme, network, addr string) (n
 	case u == nil:
 		return p.direct(ctx, network, addr)
 	case network != networkTCP && network != networkTCP4 && network != networkTCP6:
-		orDefault(p.logger).Warn("ssrf dial blocked", "reason", "disallowed_network")
+		orDefault(p.logger).Log(ctx, slog.LevelWarn, "ssrf dial blocked", "reason", "disallowed_network")
 		return nil, ssrfErr(KindNonPublicIP, "", "SSRF dial: disallowed network", nil).withValue(network)
 	}
 	pt, reason := parseProxyURL(u)
@@ -414,14 +435,14 @@ func (p *proxyDialer) targets(ctx context.Context, network, host string) ([]tunn
 		if err != nil {
 			return nil, err
 		}
-		for _, ip := range capDialList(p.logger, safe) {
+		for _, ip := range capDialList(ctx, p.logger, safe) {
 			if network == networkTCP || (network == networkTCP4) == ip.Is4() {
 				out = append(out, tunnelTarget{ip: ip})
 			}
 		}
 	}
 	if len(out) == 0 {
-		orDefault(p.logger).Debug("ssrf dial failed", "reason", "no_suitable_address")
+		orDefault(p.logger).Log(ctx, slog.LevelDebug, "ssrf dial failed", "reason", "no_suitable_address")
 		return nil, &dialError{msg: "dial: no address of the network's family"}
 	}
 	return out, nil
@@ -474,9 +495,9 @@ func routeRequest(ctx context.Context, scheme, authority string) *http.Request {
 // sharing the dial's deadline between them as a direct dial shares its
 // addresses', so a dialer Timeout bounds the tunnels under net/http's
 // deadline-free dial context.
-// Only a refusal, close or timeout after the proxy has the whole tunnel
-// request moves on to the next target; any other failure is the proxy's own
-// and would repeat.
+// Only a refusal, unavailable answer, close or timeout after the proxy has
+// the whole tunnel request moves on to the next target; any other failure is
+// the proxy's own and would repeat.
 func (p *proxyDialer) tunnel(ctx context.Context, pt *proxyTarget, targets []tunnelTarget, port uint16) (net.Conn, error) {
 	proxyIPs, err := p.proxyIPs(ctx, pt.host)
 	if err != nil {
@@ -501,7 +522,7 @@ func (p *proxyDialer) tunnel(ctx context.Context, pt *proxyTarget, targets []tun
 			return nil, dialAborted(ctx, p.logger)
 		}
 		lastErr = p.fail(ctx, reason, pt.addr, cause)
-		if !sent || (reason != ProxyRefused && reason != ProxyClosed && reason != ProxyTimeout) {
+		if !sent || (reason != ProxyRefused && reason != ProxyUnavailable && reason != ProxyClosed && reason != ProxyTimeout) {
 			break
 		}
 	}
@@ -542,7 +563,7 @@ func (p *proxyDialer) open(ctx context.Context, pt *proxyTarget, proxyIPs []neti
 func (p *proxyDialer) dialProxy(ctx context.Context, pt *proxyTarget, ips []netip.Addr) (net.Conn, ProxyReason, error) {
 	d := p.dialer
 	d.Control, d.ControlContext = nil, nil
-	dialList := capDialList(p.logger, ips)
+	dialList := capDialList(ctx, p.logger, ips)
 	deadline := dialDeadline(ctx, &d)
 	var lastErr error
 	for i, ip := range dialList {
@@ -639,7 +660,8 @@ func httpConnectRequest(pt *proxyTarget, target tunnelTarget, port uint16) []byt
 }
 
 // httpConnectReply reads the proxy's answer to a CONNECT through a bounded
-// reader. Any status but 2xx is a refusal (RFC 9110 section 9.3.6).
+// reader. Any status but 2xx is a failure (RFC 9110 section 9.3.6), and a 5xx
+// is the proxy's own failure.
 func httpConnectReply(conn net.Conn) (ProxyReason, error) {
 	lr := &io.LimitedReader{R: conn, N: maxConnectResponse}
 	br := bufio.NewReader(lr)
@@ -659,6 +681,8 @@ func httpConnectReply(conn net.Conn) (ProxyReason, error) {
 		return ProxyBadResponse, nil
 	case status == http.StatusProxyAuthRequired:
 		return ProxyAuthRequired, nil
+	case status/100 == 5:
+		return ProxyUnavailable, nil
 	case status/100 != 2:
 		return ProxyRefused, nil
 	case br.Buffered() > 0:
@@ -691,12 +715,13 @@ func ioReason(err error) ProxyReason {
 	return ProxyClosed
 }
 
-// fail logs the failure's reason and returns its error. A network fault logs
-// at Debug, as a direct dial failure does; the rest are refusals at Warn.
+// fail logs the failure's reason and returns its error. A network fault or a
+// proxy that failed on its side logs at Debug, as a direct dial failure does;
+// the rest are refusals at Warn.
 func (p *proxyDialer) fail(ctx context.Context, r ProxyReason, addr string, cause error) *ProxyError {
 	level := slog.LevelWarn
 	switch r {
-	case ProxyLookupFailed, ProxyDialFailed, ProxyTimeout, ProxyClosed:
+	case ProxyLookupFailed, ProxyDialFailed, ProxyTimeout, ProxyClosed, ProxyUnavailable:
 		level = slog.LevelDebug
 	}
 	orDefault(p.logger).Log(ctx, level, "ssrf proxy failed", "reason", r.String())

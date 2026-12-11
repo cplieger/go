@@ -1,0 +1,566 @@
+{
+  "wiregen_manifest": 1,
+  "generator": "github.com/cplieger/go/wiregen/v3",
+  "pairs": [
+    {
+      "go": {
+        "package": "github.com/cplieger/go/chartdata/v2",
+        "name": "AxisTime"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "FrameAxis"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/go/chartdata/v2",
+        "name": "AxisValue"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "FrameAxis"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/go/chartdata/v2",
+        "name": "BinsFrame"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "BinsFrame"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/go/chartdata/v2",
+        "name": "BoxesFrame"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "BoxesFrame"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/go/chartdata/v2",
+        "name": "CalendarFrame"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "CalendarFrame"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/go/chartdata/v2",
+        "name": "CategoriesFrame"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "CategoriesFrame"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/go/chartdata/v2",
+        "name": "Count"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "Count"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/go/chartdata/v2",
+        "name": "EventsFrame"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "EventsFrame"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/go/chartdata/v2",
+        "name": "FlowFrame"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "FlowFrame"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/go/chartdata/v2",
+        "name": "FrameAxis"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "FrameAxis"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/go/chartdata/v2",
+        "name": "FrameBoxes"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "FrameBoxes"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/go/chartdata/v2",
+        "name": "FrameEvent"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "FrameEvent"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/go/chartdata/v2",
+        "name": "FrameEventKind"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "FrameEventKind"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/go/chartdata/v2",
+        "name": "FrameFlowLink"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "FrameFlowLink"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/go/chartdata/v2",
+        "name": "FrameFlowNode"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "FrameFlowNode"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/go/chartdata/v2",
+        "name": "FrameGridAxis"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "FrameGridAxis"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/go/chartdata/v2",
+        "name": "FrameMeter"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "FrameMeter"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/go/chartdata/v2",
+        "name": "FrameNote"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "FrameNote"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/go/chartdata/v2",
+        "name": "FramePoints"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "FramePoints"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/go/chartdata/v2",
+        "name": "FrameRef"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "FrameRef"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/go/chartdata/v2",
+        "name": "FrameSeries"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "FrameSeries"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/go/chartdata/v2",
+        "name": "FrameTimes"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "FrameTimes"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/go/chartdata/v2",
+        "name": "FrameTreeGroup"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "FrameTreeGroup"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/go/chartdata/v2",
+        "name": "FrameTreePart"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "FrameTreePart"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/go/chartdata/v2",
+        "name": "FrameType"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "FrameType"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/go/chartdata/v2",
+        "name": "FrameUnits"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "FrameUnits"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/go/chartdata/v2",
+        "name": "GridFrame"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "GridFrame"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/go/chartdata/v2",
+        "name": "KindAppend"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "FrameEventKind"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/go/chartdata/v2",
+        "name": "KindReplace"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "FrameEventKind"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/go/chartdata/v2",
+        "name": "KindReset"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "FrameEventKind"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/go/chartdata/v2",
+        "name": "KindSet"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "FrameEventKind"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/go/chartdata/v2",
+        "name": "PointsFrame"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "PointsFrame"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/go/chartdata/v2",
+        "name": "Read"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "Read"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/go/chartdata/v2",
+        "name": "SeriesFrame"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "SeriesFrame"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/go/chartdata/v2",
+        "name": "StatesFrame"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "StatesFrame"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/go/chartdata/v2",
+        "name": "TreeFrame"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "TreeFrame"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/go/chartdata/v2",
+        "name": "TypeBins"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "FrameType"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/go/chartdata/v2",
+        "name": "TypeBoxes"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "FrameType"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/go/chartdata/v2",
+        "name": "TypeCalendar"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "FrameType"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/go/chartdata/v2",
+        "name": "TypeCategories"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "FrameType"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/go/chartdata/v2",
+        "name": "TypeEvents"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "FrameType"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/go/chartdata/v2",
+        "name": "TypeFlow"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "FrameType"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/go/chartdata/v2",
+        "name": "TypeGrid"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "FrameType"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/go/chartdata/v2",
+        "name": "TypePoints"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "FrameType"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/go/chartdata/v2",
+        "name": "TypeSeries"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "FrameType"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/go/chartdata/v2",
+        "name": "TypeStates"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "FrameType"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/go/chartdata/v2",
+        "name": "TypeTree"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "FrameType"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/go/chartdata/v2",
+        "name": "TypeValue"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "FrameType"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/go/chartdata/v2",
+        "name": "ValueFrame"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "ValueFrame"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/go/measure/v2",
+        "name": "ReadBlind"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "ReadState"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/go/measure/v2",
+        "name": "ReadComplete"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "ReadState"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/go/measure/v2",
+        "name": "ReadExcluded"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "ReadState"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/go/measure/v2",
+        "name": "ReadPartial"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "ReadState"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/go/measure/v2",
+        "name": "ReadState"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "ReadState"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/go/measure/v2",
+        "name": "ReadUnread"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "ReadState"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/go/measure/v2",
+        "name": "ReadUnsupported"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "ReadState"
+      }
+    }
+  ]
+}

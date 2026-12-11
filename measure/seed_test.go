@@ -75,12 +75,13 @@ func TestAReadSeriesServesOnlyWhatItsFunctionReads(t *testing.T) {
 	r := NewRegistry("")
 	reachable := NewGaugeDesc("host_reachable", "h", UnitNone, []string{"host"})
 	hosts := map[string]bool{"a": true}
-	r.MustRegister(NewCollector(func(_ context.Context, e *Emitter) {
+	r.MustRegister(NewCollector(func(_ context.Context, e *Emitter) error {
 		for h, up := range hosts {
 			if up {
 				e.Emit(reachable, 1, h)
 			}
 		}
+		return nil
 	}, reachable))
 
 	if page := body(t, r); !strings.Contains(page, `host_reachable{host="a"} 1`+"\n") {

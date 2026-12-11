@@ -177,7 +177,7 @@ func TestFixedOutputs(t *testing.T) {
 	for _, e := range entries {
 		names = append(names, e.Name())
 	}
-	if want := slices.Sorted(maps.Keys(outputs)); !slices.Equal(names, want) {
+	if want := slices.Sorted(maps.Keys(outputs)); !slices.Equal(names, append(want, "wiregen-manifest.json")) {
 		t.Errorf("the TS directory holds %v, want %v", names, want)
 	}
 	from := regexp.MustCompile(`(?m)^(?:import|export)\b[^;]*\bfrom "([^"]+)";$`)

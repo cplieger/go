@@ -1,15 +1,14 @@
 // Command gen regenerates chartdata's committed contract,
-// contract/types.gen.ts and deadset-edges.json. Run it from the internal/gen
-// module's directory (go run ./cmd/gen); the package's tests fail while the
-// committed contract differs from what it writes.
+// contract/types.gen.ts and contract/wiregen-manifest.json. Run it from the
+// internal/gen module's directory (go run ./cmd/gen); the package's tests
+// fail while the committed contract differs from what it writes.
 package main
 
 import (
+	"bytes"
 	"context"
-	"errors"
+	"encoding/json"
 	"fmt"
-	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 
@@ -24,25 +23,24 @@ import (
 const root = "../.."
 
 // typesFile is the committed contract: the types file wiregen writes, under
-// contract.
-var typesFile = filepath.Join("contract", "types.gen.ts")
-
-// edgesCap is deadset-spec contract/config.schema.json x-max-bytes, the
-// largest edges file Generate reads.
-const edgesCap = 16 << 20
+// contract, and manifestFile the manifest wiregen writes beside it.
+var (
+	typesFile    = filepath.Join("contract", "types.gen.ts")
+	manifestFile = filepath.Join("contract", "wiregen-manifest.json")
+)
 
 func main() {
-	if err := run(context.Background(), root, root); err != nil {
+	if err := run(context.Background(), root); err != nil {
 		fmt.Fprintln(os.Stderr, "gen:", err)
 		os.Exit(1)
 	}
 }
 
-// run writes contract/types.gen.ts and deadset-edges.json under dir from a
-// Generate over the chartdata module at module into a temporary tree. The contract is types only, so the
-// decoders and validators the run also writes stay there. The run starts
-// from dir's edges file, so its description and hand-written edges are kept.
-func run(ctx context.Context, module, dir string) error {
+// run writes contract/types.gen.ts and its manifest under dir from a
+// Generate into a temporary tree. The contract is types only, so the
+// decoders and validators the run also writes stay there, and the manifest
+// keeps only the pairs of the types file.
+func run(ctx context.Context, dir string) error {
 	if err := isChartdata(dir); err != nil {
 		return err
 	}
@@ -51,13 +49,22 @@ func run(ctx context.Context, module, dir string) error {
 		return err
 	}
 	defer os.RemoveAll(tmp)
-	if err := seedEdges(dir, tmp); err != nil {
+	err = gen.Generate(ctx, filepath.Join(tmp, "contract"))
+	if err != nil {
 		return err
 	}
-	if err := gen.Generate(ctx, module, filepath.Join(tmp, "contract"), filepath.Join(tmp, "deadset-edges.json")); err != nil {
+	types, err := os.ReadFile(filepath.Join(tmp, typesFile))
+	if err != nil {
 		return err
 	}
-	return copyOut(tmp, dir)
+	manifest, err := os.ReadFile(filepath.Join(tmp, manifestFile))
+	if err == nil {
+		manifest, err = typesOnly(manifest)
+	}
+	if err != nil {
+		return err
+	}
+	return writeOut(dir, map[string][]byte{typesFile: types, manifestFile: manifest})
 }
 
 // isChartdata refuses dir unless its go.mod declares the chartdata module.
@@ -72,8 +79,50 @@ func isChartdata(dir string) error {
 // chartdataModule is the module the contract belongs to.
 const chartdataModule = "github.com/cplieger/go/chartdata/v2"
 
-// copyOut copies the committed files from tmp into dir.
-func copyOut(tmp, dir string) error {
+// typesOnly keeps the manifest's pairs whose export is in the types file,
+// laid out as wiregen writes the manifest. It refuses a schema version
+// other than 1, whose layout it keeps.
+func typesOnly(manifest []byte) ([]byte, error) {
+	var m struct {
+		Generator string            `json:"generator"`
+		Pairs     []json.RawMessage `json:"pairs"`
+		Version   int               `json:"wiregen_manifest"`
+	}
+	if err := json.Unmarshal(manifest, &m); err != nil {
+		return nil, fmt.Errorf("the wiregen manifest: %w", err)
+	}
+	if m.Version != 1 {
+		return nil, fmt.Errorf("the wiregen manifest is schema version %d, not 1", m.Version)
+	}
+	kept := []json.RawMessage{}
+	for _, raw := range m.Pairs {
+		var p struct {
+			TS struct {
+				File string `json:"file"`
+			} `json:"ts"`
+		}
+		if err := json.Unmarshal(raw, &p); err != nil {
+			return nil, fmt.Errorf("the wiregen manifest: %w", err)
+		}
+		if p.TS.File == filepath.Base(typesFile) {
+			kept = append(kept, raw)
+		}
+	}
+	pairs, err := json.MarshalIndent(kept, "  ", "  ")
+	if err != nil {
+		return nil, err
+	}
+	generator, err := json.Marshal(m.Generator)
+	if err != nil {
+		return nil, err
+	}
+	var b bytes.Buffer
+	fmt.Fprintf(&b, "{\n  \"wiregen_manifest\": %d,\n  \"generator\": %s,\n  \"pairs\": %s\n}\n", m.Version, generator, pairs)
+	return b.Bytes(), nil
+}
+
+// writeOut writes each file, by its path below dir.
+func writeOut(dir string, files map[string][]byte) error {
 	out, err := os.OpenRoot(dir)
 	if err != nil {
 		return err
@@ -82,36 +131,10 @@ func copyOut(tmp, dir string) error {
 	if err := out.MkdirAll(filepath.Dir(typesFile), 0o755); err != nil {
 		return err
 	}
-	for _, file := range []string{typesFile, "deadset-edges.json"} {
-		data, err := os.ReadFile(filepath.Join(tmp, file))
-		if err == nil {
-			err = out.WriteFile(file, data, 0o600)
-		}
-		if err != nil {
+	for name, data := range files {
+		if err := out.WriteFile(name, data, 0o600); err != nil {
 			return err
 		}
 	}
 	return nil
-}
-
-// seedEdges copies dir's edges file into tmp, if there is one. It reads at
-// most one byte past the cap, so a file over it, or one growing past it
-// during the copy, is refused without being read whole.
-func seedEdges(dir, tmp string) error {
-	src, err := os.Open(filepath.Join(dir, "deadset-edges.json"))
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	defer src.Close()
-	data, err := io.ReadAll(io.LimitReader(src, edgesCap+1))
-	if err != nil {
-		return err
-	}
-	if len(data) > edgesCap {
-		return fmt.Errorf("%s is over the %d-byte edges cap", src.Name(), edgesCap)
-	}
-	return os.WriteFile(filepath.Join(tmp, "deadset-edges.json"), data, 0o600)
 }

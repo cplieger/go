@@ -108,7 +108,7 @@ The reduction also covers the text inside the error a round trip returns, whoeve
 | `proxyconnect: the proxy refused the tunnel` | a proxy's typed refusal of `CONNECT` |
 | `http2: stream error`, `http2: malformed response header`, `http2: server sent GOAWAY and closed the connection` | a header field the peer sent, and a GOAWAY's debug data |
 | `file operation failed` | the path an `*fs.PathError` reports, from a body reader or a retried callback |
-| `transport failure` | any other text a round trip built: a proxy's reason phrase for a refused `CONNECT`, a TLS parser's quote of a malformed name in a certificate, a `CheckRedirect` refusal you wrote with the request's path in it, and the error of any type a `RoundTripper`, `CheckRedirect`, `GetBody` or `PrepareRetry` of yours returned |
+| `transport failure` | any other text a round trip built: a proxy's reason phrase for a refused `CONNECT`, a SOCKS5 proxy's refusal, which names the target, a TLS parser's quote of a malformed name in a certificate, a `CheckRedirect` refusal you wrote with the request's path in it, and the error of any type a `RoundTripper`, `CheckRedirect`, `GetBody` or `PrepareRetry` of yours returned |
 
 The last row is the rule the others are exceptions to: text this package did not write is text it cannot vouch for, so what it recognises is named and everything else is opaque. An error's type does not exempt it. A third party's own error type, such as `golang.org/x/oauth2`'s `*RetrieveError` that renders the token endpoint's response body, reads `transport failure` like any other unrecognised text. Read its fields with `errors.As`.
 
