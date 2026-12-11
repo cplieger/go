@@ -94,12 +94,12 @@ func checkProxyURL(v string) ProxyReason {
 	return 0
 }
 
-// validProxyHost reports whether h is an IP literal without a zone or a name
-// in ProxyFunc's DNS host grammar. WHATWG URL's host parser omits zones
-// ("Support for <zone_id> is intentionally omitted").
+// validProxyHost reports whether h is an IP literal or a name in ProxyFunc's
+// DNS host grammar. A zone is accepted: net/http dials a zoned link-local
+// proxy, and only a check that judges addresses has a reason to refuse it.
 func validProxyHost(h string) bool {
-	if a, err := netip.ParseAddr(h); err == nil {
-		return a.Zone() == ""
+	if _, err := netip.ParseAddr(h); err == nil {
+		return true
 	}
 	name := strings.TrimSuffix(h, ".")
 	if name == "" || len(name) > 253 {
@@ -215,10 +215,11 @@ const (
 	ProxyHasQuery
 	// ProxyHasFragment means the URL has a non-empty fragment.
 	ProxyHasFragment
-	// ProxyBadHost means the host is an IPv6 literal with a zone, or a name
-	// that is not 1 to 63 byte labels of letters, digits, hyphens and
-	// underscores, none hyphen-bounded, at most 253 bytes after one trailing
-	// dot, whose last label is not a number (WHATWG URL's "ends in a number").
+	// ProxyBadHost means the host is neither an IP literal, a zoned one
+	// included, nor a name of 1 to 63 byte labels of letters, digits, hyphens
+	// and underscores, none hyphen-bounded, at most 253 bytes after one
+	// trailing dot, whose last label is not a number (WHATWG URL's "ends in a
+	// number").
 	ProxyBadHost
 	// ProxyBadUserinfo means the scheme's login cannot carry the userinfo: an
 	// http or https username holds a colon (RFC 7617 section 2), or a socks5
