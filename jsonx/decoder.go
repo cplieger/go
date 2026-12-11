@@ -392,16 +392,14 @@ func (d *Decoder) Map[V any](prior map[string]V, maxEntries int, what string, de
 	return m, d.Close()
 }
 
-// Preflight bounds no size or count; a Decoder does that. It walks one
-// complete JSON value from r, decoding nothing, and rejects the first
-// repeated object key, matched case-insensitively as encoding/json matches
-// fields, with ErrDuplicateKey, and trailing data after the value. It checks
-// structure only, so an accepted body can still fail the decode, and it judges
-// neither content nor UTF-8 validity. It accepts exactly the nesting depth
-// json.Unmarshal accepts. Its cost is linear in the body, so the caller's body
-// cap bounds it. It takes an io.Reader because it runs on encoding/json's
-// tokenizer. Its ErrDuplicateKey and ErrTrailingData refusals are an
-// [*OffsetError].
+// Preflight walks one complete JSON value from r, decoding nothing and bounding
+// no size or count (a Decoder does that). It refuses the first object key repeated
+// case-insensitively, as encoding/json matches fields, with ErrDuplicateKey, and
+// trailing data with ErrTrailingData, each an [*OffsetError]. It checks structure
+// only, not content or UTF-8, so an accepted body can still fail the decode. It
+// accepts exactly json.Unmarshal's nesting depth, and its cost is linear in the
+// body, so the caller's body cap bounds it. It takes an io.Reader because it runs
+// on encoding/json's tokenizer.
 func Preflight(r io.Reader) error {
 	d := NewDecoder(r, 0)
 	if err := d.preflightValue(); err != nil {
