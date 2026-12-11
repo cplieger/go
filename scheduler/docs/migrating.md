@@ -2,7 +2,7 @@
 
 This page lists, newest first, what each release of scheduler asks you to change. A release not listed here needs no change on your side.
 
-## Upgrading to v3.0.0-dev.6
+## Upgrading to v3.0.0-dev.7
 
 `Records.History` now reads a set of kinds, so one page and one exact total can span several kinds. Make these edits in order:
 
