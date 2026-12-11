@@ -1,7 +1,7 @@
 github.com/cplieger/go/errcode v1.0.0-dev.4 h1:jVnRQNBCfokIFNt8tQpWKdJ60vzw3+r6bR49mTEd3ZE=
 github.com/cplieger/go/errcode v1.0.0-dev.4/go.mod h1:kyOTv+X5E9WRY3yS184oHZSnwU0g2m83IScx8a1mqMw=
-github.com/cplieger/go/httpserver/v3 v3.0.0-dev.13 h1:zOzBbY53ugsJaJ8RFHSbkvvl2aS3G9jDIRMuRFpaoJk=
-github.com/cplieger/go/httpserver/v3 v3.0.0-dev.13/go.mod h1:tBg0sUIB9K0NyszVQrIQY1fASllAGMFA6lkGSrUbpUs=
+github.com/cplieger/go/httpserver/v3 v3.0.0-dev.15 h1:vz8s4NdbgljsxxxmmvtCs4GwGCrIwdwrReVlay/qJNA=
+github.com/cplieger/go/httpserver/v3 v3.0.0-dev.15/go.mod h1:IpxEO/3gzVw8hcCei/DZ1IcLrEJqim2xl4DXBilCKag=
 github.com/cplieger/go/jsonx v1.2.0-dev.3 h1:qSJFRkcIzopIBTIZNPCsTJS1EKC7fojfCRbLLd4bZGs=
 github.com/cplieger/go/jsonx v1.2.0-dev.3/go.mod h1:5+WTZAvX44GBtyJNydDCw28Jh7D8DzBBlVMgIeuYty4=
 github.com/cplieger/go/ssrf/v2 v2.0.0-dev.4 h1:mVNPmvd+MU73qXCrszQqoHCnH/GRFhwnRWb2ttZoAnY=
