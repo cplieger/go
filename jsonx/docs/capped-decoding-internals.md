@@ -16,14 +16,14 @@ The cost of the capped walk does not grow with the element count the body claims
 
 ## The bounded whole-value decode
 
-`Unmarshal` works in two passes over the same bytes. The first is a counting pass that decodes nothing and applies all four bounds, the text rule and the duplicate-key rule. The second is a decode of the same bytes with `UseNumber` into fresh storage, assigned to your destination only when the whole document passed.
+`Unmarshal` works in two passes over the same bytes. The first is a counting pass that decodes nothing and applies all four bounds, the text rule, the duplicate-key rule and, under `RefuseUnknownFields`, the unknown-member rule. The second is a decode of the same bytes with `UseNumber` into fresh storage, assigned to your destination only when the whole document passed.
 
 The checks run in this order, so a mistake in your code is never reported as a problem with the document:
 
 1. The destination is a non-nil pointer, or `ErrNoDestination`.
 2. `Limits` resolves with no negative field, or a `*ConfigError`.
 3. `len(data)` against `MaxBytes`, before anything is parsed.
-4. The counting pass: elements, depth, text, duplicate keys, then trailing data.
+4. The counting pass: elements, depth, text, duplicate keys, unknown members, then trailing data.
 5. The decode, into fresh storage.
 6. The assignment to your destination.
 
@@ -137,13 +137,19 @@ The fuzz target `FuzzPreflight` checks three things. Every body `Preflight` acce
 
 `Unmarshal` knows the destination type, so its counting pass decides what a repeat is for each object from the Go type that object decodes into. The pass walks the destination's `reflect.Type` beside the token stream. Each container's frame holds a plan for its type, which says how names compare and which type each member or element decodes into. Plans are built once per type and cached.
 
-- A struct compares names folded, as `Preflight` does. A member's type is the field whose JSON name matches exactly, as `json.Unmarshal` tries first, else the one field whose name matches folded. Fields promoted from an untagged embedded struct count, one embedding depth at a time: a name a shallower field takes hides every deeper one, following `json.Unmarshal`'s dominance rule. An embedded struct with a tag name is an ordinary named field.
+- A struct compares names folded, as `Preflight` does. A member's type is the field whose JSON name matches exactly, as `json.Unmarshal` tries first, else the one field whose name matches folded. Fields promoted from an untagged embedded struct count, one embedding depth at a time: a name a shallower field takes hides every deeper one, and of two fields at one depth the one a tag names takes it, following `json.Unmarshal`'s dominance rule. An embedded struct with a tag name is an ordinary named field. A tag's name is read by the rule of the linked `encoding/json`: the tag up to its first comma, or, when a backslash or quote comes first, the identifier the tag opens with, and no name when it opens with neither.
 - A map or an `any` compares names exactly. A map with an integer or floating-point key type compares them by value at the key type's width, `"1"` and `"01"` being one `int` key, `"0"` and `"-0"` one `float64` key and `"16777216"` and `"16777217"` one `float32` key, because that is how `json.Unmarshal` stores them. A NaN key equals no other key, so two NaN spellings are two names.
 - A pointer is followed to its element.
 
-Where the pass cannot resolve the destination, it keeps the folded rule, which refuses every pair of names that differ only in case. It can still miss two spellings a `TextUnmarshaler` key type stores as one key, such as `"2020-01-02T03:04:05Z"` and `"2020-01-02T03:04:05.0Z"` into a `map[time.Time]T`, which the decode keeps as one key holding the second value. The folded rule covers a type implementing `json.Unmarshaler`, `json.UnmarshalerFrom` or `encoding.TextUnmarshaler`, through a pointer or not, since its own method decides what it does with names; a map whose key type is such a type; a member no single field takes, which includes a name two fields at one embedding depth can take, a field of an embedded struct `json.Unmarshal` cannot fill (an unexported pointer embed) and a field with a tag name the pass does not read as plain; a pointer type that points at itself; and everything below such a member.
+Where the pass cannot resolve the destination, it keeps the folded rule, which refuses every pair of names that differ only in case. It can still miss two spellings a `TextUnmarshaler` key type stores as one key, such as `"2020-01-02T03:04:05Z"` and `"2020-01-02T03:04:05.0Z"` into a `map[time.Time]T`, which the decode keeps as one key holding the second value. The folded rule covers a type implementing `json.Unmarshaler`, `json.UnmarshalerFrom` or `encoding.TextUnmarshaler`, through a pointer or not, since its own method decides what it does with names; a map whose key type is such a type; a member no single field takes, which includes a name two fields at one embedding depth can take with no single tagged one among them and a field of an embedded struct `json.Unmarshal` cannot fill (an unexported pointer embed); a pointer type that points at itself; and everything below such a member.
 
 `Preflight` takes no destination, so it folds every object.
+
+### Unknown members in Unmarshal
+
+Under `RefuseUnknownFields`, the same struct plan decides whether a member is known, at the member's name and before its value is read. A name is known when the plan holds it exactly or folded, which is the match `json.Unmarshal` makes. A name two fields at one embedding depth give, with no single tagged field among them, stays in the plan so it still hides deeper fields, but is marked as filling nothing, so it is unknown and is left out of the folded names. A name the plan holds as no single field for any other reason, such as a field of an unexported pointer embed, is known, because the rule refuses only what `DisallowUnknownFields` refuses. A map, an `any` and a type that decodes itself have no struct plan, so none of their members is judged. A Go array plan records its length, and the objects inside an element past it are not judged, because `json.Unmarshal` skips such an element unread.
+
+`FuzzRefuseUnknownFieldsAsEncodingJSON` checks the rule against `Decoder.DisallowUnknownFields` on one destination that holds a struct in every container a struct can sit in.
 
 ## Errors
 

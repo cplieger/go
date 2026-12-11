@@ -49,6 +49,7 @@ Keep `MaxDepth` far below the nesting ceiling `encoding/json` carries of its own
 - Numbers decode with `UseNumber`, as every `Decoder` walk does, so an integer above 2^53 stays exact in an untyped `any`. A `float64` would round it, and an upstream object id is the one value that cannot be rounded silently.
 - Every string, each object name included, is UTF-8 text, or you get `ErrInvalidUTF8` and nothing is decoded. RFC 8259 §8.1 requires JSON exchanged between systems to be UTF-8, and §8.2 notes that an escaped surrogate with no partner is not text software can rely on, so `Unmarshal` refuses invalid UTF-8 and a lone surrogate such as `"\ud800"`. `json.Unmarshal` replaces both with U+FFFD, so your code would receive text the sender never sent. A valid surrogate pair such as `"\ud83d\ude00"` is one code point and is accepted. The rule covers a destination that keeps the encoded bytes, such as a `json.RawMessage` field, as well.
 - A noncharacter, such as U+FFFE, U+FDD0 or U+1FFFF, is valid Unicode and is accepted unless you set `Limits.RefuseNoncharacters`. With it set, a noncharacter, raw or escaped, is `ErrInvalidUTF8` too. That is the string rule of I-JSON (RFC 7493 §2.1), a profile a receiver applies to senders it can hold to it: set it in a server decoding request bodies. Leave it off when you decode a third party's answers, because a service can store and send a noncharacter and refusing it would refuse a legitimate response.
+- An object member that names no field of the struct it decodes into is accepted and dropped, as `json.Unmarshal` does, unless you set `Limits.RefuseUnknownFields`. With it set, such a member is `ErrUnknownField`, at any depth and in a struct reached through a pointer, slice, array or map, and nothing is decoded. A member is known when `json.Unmarshal` would fill a field from it: by its exact JSON name, else case-insensitively, promoted fields of embedded structs included. A field tagged `json:"-"` is unknown under its Go name, a name two embedded fields give at one depth with no single tagged one is unknown, and a field's tag is read as `encoding/json` reads it, so a field whose tag gives no name is known under its Go name only. A map or `any` destination has no unknown members, and a type that decodes itself, such as `json.RawMessage`, is not looked into. Set it in a server decoding request bodies, where a misspelt member would otherwise leave a field at its default without a word. Leave it off when you decode a third party's answers, which gain members over time.
 
 ### Why a repeated key is refused
 
@@ -69,6 +70,7 @@ The rule applies at every depth, in subtrees your destination ignores as well. F
 | `*LimitError`, matching `ErrLimit` | A bound fired. `Kind` names which one and `Offset` says where. |
 | `ErrDuplicateKey` | An object repeated a key. |
 | `ErrInvalidUTF8` | A string or an object name is not UTF-8, or holds a noncharacter under `RefuseNoncharacters`. The error gives a byte offset at or before the string. |
+| `ErrUnknownField` | Under `RefuseUnknownFields`, an object member named no field of its struct. The error gives the byte offset where the member's name ends and never the name. |
 | `ErrTrailingData` | A second value, or other data, after the top-level value. |
 | `ErrMalformed` | The document is not valid JSON. The error gives the byte offset where the last complete token ends, which is at or before the fault. |
 
@@ -184,8 +186,8 @@ if err := jsonx.Preflight(bytes.NewReader(body)); err != nil {
 ## API
 
 - `Unmarshal(data, v, lim)` decodes one whole value under `Limits`. `DefaultLimits()` returns the starting bounds, and a zero field takes its default.
-- `Limits` carries `MaxBytes`, `MaxElements`, `MaxDepth` and `RefuseNoncharacters`. `LimitError` reports which bound fired, as a `Kind` of `KindBytes`, `KindElements` or `KindDepth`, with the configured `Limit` and the byte `Offset`. `ConfigError` names a negative bound.
-- `ErrLimit`, `ErrInvalidLimits`, `ErrNoDestination`, `ErrTrailingData`, `ErrMalformed`, `ErrDuplicateKey` and `ErrInvalidUTF8` match with `errors.Is`.
+- `Limits` carries `MaxBytes`, `MaxElements`, `MaxDepth`, `RefuseNoncharacters` and `RefuseUnknownFields`. `LimitError` reports which bound fired, as a `Kind` of `KindBytes`, `KindElements` or `KindDepth`, with the configured `Limit` and the byte `Offset`. `ConfigError` names a negative bound.
+- `ErrLimit`, `ErrInvalidLimits`, `ErrNoDestination`, `ErrTrailingData`, `ErrMalformed`, `ErrDuplicateKey`, `ErrInvalidUTF8` and `ErrUnknownField` match with `errors.Is`.
 - `NewDecoder(r, elementBudget)` starts a walk over one JSON value. A budget of zero or less turns the aggregate bound off, so pass a real one. `Next(r)` continues the same budget over the next body of a paginated response. A `Decoder` is not safe for concurrent use.
 - `Array`, `Map` and `Object` decode a slice, a Go map and a struct-shaped object with `json.Unmarshal`'s null, empty and repeated-key handling.
 - `Decode` reads one value through `json.Decoder.Decode`, outside the caps and the budget. Decode a nested array or map through `Array` or `Map` to bound it. `Skip` discards an unknown field without building it.

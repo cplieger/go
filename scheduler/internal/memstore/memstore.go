@@ -15,6 +15,7 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -379,13 +380,13 @@ func (s *Store) Live(_ context.Context, now time.Time) ([]scheduler.Record, erro
 	return append(live, ended...), nil
 }
 
-// History answers the page of kind's ended records ("" for every kind),
-// newest first. A cursor is opaque and bound to the store that answered it,
-// to kind and to the direction it was answered for;
-// scheduler.ErrCursorInvalid answers one bound otherwise, one naming no
-// ended record of kind, one naming kind's oldest, since no page resumes
-// after it, and one of the wrong shape; ErrLimit a Limit below 1.
-func (s *Store) History(_ context.Context, kind scheduler.Kind, page scheduler.Page) (scheduler.List[scheduler.Record], error) {
+// History answers the page of the ended records of kinds (none for every
+// kind), newest first. A cursor is opaque and bound to the store that
+// answered it, to the set of kinds and to the direction it was answered for;
+// scheduler.ErrCursorInvalid answers one bound otherwise, one naming no ended
+// record of the set, one naming the set's oldest, since no page resumes after
+// it, and one of the wrong shape; ErrLimit a Limit below 1.
+func (s *Store) History(_ context.Context, kinds []scheduler.Kind, page scheduler.Page) (scheduler.List[scheduler.Record], error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.call(OpHistory); err != nil {
@@ -394,15 +395,16 @@ func (s *Store) History(_ context.Context, kind scheduler.Kind, page scheduler.P
 	if page.Limit < 1 {
 		return scheduler.List[scheduler.Record]{}, ErrLimit
 	}
+	query := querySet(kinds)
 	var ended []scheduler.Record
 	for _, id := range s.order {
 		r := s.recs[id]
-		if r.State == scheduler.StateEnded && (kind == "" || r.Kind == kind) {
+		if r.State == scheduler.StateEnded && (len(query) == 0 || slices.Contains(query, r.Kind)) {
 			ended = append(ended, r)
 		}
 	}
 	sortNewest(ended)
-	start, err := s.pageStart(ended, kind, page)
+	start, err := s.pageStart(ended, query, page)
 	if err != nil {
 		return scheduler.List[scheduler.Record]{}, err
 	}
@@ -416,25 +418,25 @@ func (s *Store) History(_ context.Context, kind scheduler.Kind, page scheduler.P
 		l.Items = append(l.Items, clone(&ended[i]))
 	}
 	if end < len(ended) {
-		l.NextCursor = s.cursor("n", kind, ended[end-1].ID)
+		l.NextCursor = s.cursor("n", query, ended[end-1].ID)
 	}
 	if start > 0 {
-		l.PrevCursor = s.cursor("p", kind, ended[start].ID)
+		l.PrevCursor = s.cursor("p", query, ended[start].ID)
 	}
 	return l, nil
 }
 
-// cursor answers the position token for dir, the query kind and the anchor
+// cursor answers the position token for dir, the query set and the anchor
 // record id. s.mu is held.
-func (s *Store) cursor(dir string, kind scheduler.Kind, anchor scheduler.ID) string {
-	return dir + s.key + queryDigest(kind) + string(anchor)
+func (s *Store) cursor(dir string, query []scheduler.Kind, anchor scheduler.ID) string {
+	return dir + s.key + queryDigest(query) + string(anchor)
 }
 
 // pageStart answers the index of page's first record in ended. A cursor must
-// be this store's, for this kind and this direction, and must name a record
+// be this store's, for this query set and this direction, and must name a record
 // a page resumes from; nothing else is a position this read can use. s.mu is
 // held.
-func (s *Store) pageStart(ended []scheduler.Record, kind scheduler.Kind, page scheduler.Page) (int, error) {
+func (s *Store) pageStart(ended []scheduler.Record, query []scheduler.Kind, page scheduler.Page) (int, error) {
 	if page.Cursor == "" {
 		return 0, nil
 	}
@@ -448,7 +450,7 @@ func (s *Store) pageStart(ended []scheduler.Record, kind scheduler.Kind, page sc
 	if page.Cursor[1:1+keyLen] != s.key {
 		return 0, scheduler.ErrCursorInvalid
 	}
-	if page.Cursor[1+keyLen:1+keyLen+digestLen] != queryDigest(kind) {
+	if page.Cursor[1+keyLen:1+keyLen+digestLen] != queryDigest(query) {
 		return 0, scheduler.ErrCursorInvalid
 	}
 	if (dir == "p") != page.Backward {
@@ -470,11 +472,20 @@ func (s *Store) pageStart(ended []scheduler.Record, kind scheduler.Kind, page sc
 	}
 }
 
-// queryDigest answers the fixed-width digest of the exact query kind, "" its
-// own value, so no cursor resolves against another query.
-func queryDigest(kind scheduler.Kind) string {
-	sum := sha256.Sum256([]byte(kind))
-	return hex.EncodeToString(sum[:])[:digestLen]
+// queryDigest answers the fixed-width digest of query, a querySet answer;
+// each kind is length-prefixed, so no two sets share an encoding.
+func queryDigest(query []scheduler.Kind) string {
+	h := sha256.New()
+	for _, k := range query {
+		h.Write([]byte(strconv.Itoa(len(k)) + ":" + string(k)))
+	}
+	return hex.EncodeToString(h.Sum(nil))[:digestLen]
+}
+
+// querySet answers kinds sorted with repeats dropped, so the set, not its
+// spelling, is the query.
+func querySet(kinds []scheduler.Kind) []scheduler.Kind {
+	return slices.Compact(slices.Sorted(slices.Values(kinds)))
 }
 
 // hexRun answers whether s is lowercase hex throughout.

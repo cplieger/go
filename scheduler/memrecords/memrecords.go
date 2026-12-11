@@ -95,14 +95,14 @@ func (s *Store) Live(ctx context.Context, now time.Time) ([]scheduler.Record, er
 	return s.s.Live(ctx, now)
 }
 
-// History answers the page of kind's ended records ("" for every kind),
-// newest first. A cursor is opaque and bound to the store that answered it,
-// to kind and to the direction it was answered for;
-// scheduler.ErrCursorInvalid answers one bound otherwise, one naming no
-// ended record of kind, one naming kind's oldest, since no page resumes
-// after it, and one of the wrong shape; ErrLimit a Limit below 1.
-func (s *Store) History(ctx context.Context, kind scheduler.Kind, page scheduler.Page) (scheduler.List[scheduler.Record], error) {
-	return s.s.History(ctx, kind, page)
+// History answers the page of the ended records of kinds (none for every
+// kind), newest first. A cursor is opaque and bound to the store that
+// answered it, to the set of kinds and to the direction it was answered for;
+// scheduler.ErrCursorInvalid answers one bound otherwise, one naming no ended
+// record of the set, one naming the set's oldest, since no page resumes after
+// it, and one of the wrong shape; ErrLimit a Limit below 1.
+func (s *Store) History(ctx context.Context, kinds []scheduler.Kind, page scheduler.Page) (scheduler.List[scheduler.Record], error) {
+	return s.s.History(ctx, kinds, page)
 }
 
 // LastEnds answers each kind and scope's last moving end: of the ends of

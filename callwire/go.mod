@@ -4,7 +4,7 @@ go 1.27.5
 
 require (
 	github.com/cplieger/go/callgate v1.0.0-dev.11
-	github.com/cplieger/go/errcode v1.0.0-dev.4
+	github.com/cplieger/go/errcode v1.0.0-dev.5
 	github.com/cplieger/go/httpwire v1.0.0-dev.34
 	github.com/cplieger/go/masked v1.1.0-dev.2
 )
