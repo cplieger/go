@@ -79,11 +79,6 @@ func (LineState) Values() []string {
 	return []string{string(LineQueued), string(LineRunning), string(LineDone), string(LineSkipped), string(LineReview)}
 }
 
-// JobList is jobs.list's answer.
-type JobList struct {
-	Jobs []Job `json:"jobs"`
-}
-
 // Stopping is jobs.cancel's answer: true while the job has still to return.
 type Stopping struct {
 	Stopping bool `json:"stopping"`
@@ -214,6 +209,7 @@ func (LineNumber) Range() (lo, hi int64) { return 0, 499 }
 // ListQuery is jobs.list's query.
 type ListQuery struct {
 	Kind KindName `json:"kind,omitempty"`
+	httpwire.Page
 }
 
 // HistoryQuery is jobs.history's query.

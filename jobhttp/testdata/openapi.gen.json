@@ -315,24 +315,6 @@
         ],
         "type": "object"
       },
-      "JobList": {
-        "additionalProperties": true,
-        "properties": {
-          "jobs": {
-            "items": {
-              "$ref": "#/components/schemas/Job"
-            },
-            "type": [
-              "array",
-              "null"
-            ]
-          }
-        },
-        "required": [
-          "jobs"
-        ],
-        "type": "object"
-      },
       "JobState": {
         "enum": [
           "queued",
@@ -417,6 +399,42 @@
           "items": {
             "items": {
               "$ref": "#/components/schemas/Ended"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "next_cursor": {
+            "type": "string"
+          },
+          "offset": {
+            "maximum": 999999999999999,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "prev_cursor": {
+            "type": "string"
+          },
+          "total": {
+            "maximum": 999999999999999,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "offset",
+          "total"
+        ],
+        "type": "object"
+      },
+      "List_Job": {
+        "additionalProperties": true,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Job"
             },
             "type": [
               "array",
@@ -1414,7 +1432,7 @@
     },
     "/api/jobs": {
       "get": {
-        "description": "Answers the queued and running jobs and the recently ended ones, with each live job's queue position and progress.",
+        "description": "Answers the queued and running jobs and the recently ended ones, oldest queued first, one page at a time, with each live job's queue position and progress. A page read after the jobs moved can repeat or skip a job; the change feed's jobs kind says when to read again.",
         "operationId": "jobs.list",
         "parameters": [
           {
@@ -1427,6 +1445,26 @@
               "x-max-bytes": 64,
               "x-min-bytes": 1
             }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "maxLength": 1416,
+              "type": "string",
+              "x-max-bytes": 1416
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
           }
         ],
         "responses": {
@@ -1434,7 +1472,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/JobList"
+                  "$ref": "#/components/schemas/List_Job"
                 }
               }
             },
@@ -1449,6 +1487,7 @@
                     "code": {
                       "enum": [
                         "bad_query",
+                        "cursor_invalid",
                         "idempotency_key_unsupported"
                       ],
                       "type": "string"
@@ -1493,11 +1532,17 @@
                 }
               }
             },
-            "description": "Bad Request: bad_query, idempotency_key_unsupported",
+            "description": "Bad Request: bad_query, cursor_invalid, idempotency_key_unsupported",
             "x-error-codes": {
               "bad_query": {
                 "no_effect": true,
                 "remediation": "Fix the query parameters as the fields describe, then resend the request.",
+                "status": 400
+              },
+              "cursor_invalid": {
+                "no_effect": true,
+                "pre_lookup": true,
+                "remediation": "Read the list again from its first page, without a cursor.",
                 "status": 400
               },
               "idempotency_key_unsupported": {
@@ -1891,7 +1936,8 @@
                   "properties": {
                     "code": {
                       "enum": [
-                        "store_unavailable"
+                        "store_unavailable",
+                        "sealing_key_unavailable"
                       ],
                       "type": "string"
                     },
@@ -1935,8 +1981,14 @@
                 }
               }
             },
-            "description": "Service Unavailable: store_unavailable",
+            "description": "Service Unavailable: store_unavailable, sealing_key_unavailable",
             "x-error-codes": {
+              "sealing_key_unavailable": {
+                "no_effect": true,
+                "pre_lookup": true,
+                "remediation": "Wait for the server's sealing key to load, then retry.",
+                "status": 503
+              },
               "store_unavailable": {
                 "no_effect": true,
                 "remediation": "Wait for the server's data store to open, then retry.",

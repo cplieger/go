@@ -1,10 +1,13 @@
 package jobhttp
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"net/http"
 	"reflect"
+	"slices"
+	"strconv"
 	"time"
 
 	"github.com/cplieger/go/errcode"
@@ -37,10 +40,10 @@ const (
 func Endpoints(read, write httpwire.Access, yields bool) []httpwire.Endpoint {
 	eps := []httpwire.Endpoint{
 		{
-			Name: RowList, Method: http.MethodGet, Path: "/jobs", Access: read,
+			Name: RowList, Method: http.MethodGet, Path: "/jobs", Access: read, List: true,
 			Summary:     "List the live jobs",
-			Description: "Answers the queued and running jobs and the recently ended ones, with each live job's queue position and progress.",
-			Query:       reflect.TypeFor[ListQuery](), Response: reflect.TypeFor[JobList](),
+			Description: "Answers the queued and running jobs and the recently ended ones, oldest queued first, one page at a time, with each live job's queue position and progress. A page read after the jobs moved can repeat or skip a job; the change feed's jobs kind says when to read again.",
+			Query:       reflect.TypeFor[ListQuery](), Response: reflect.TypeFor[httpwire.List[Job]](),
 			Codes:   []errcode.Code{codeStoreDown},
 			Changes: []string{ChangeJobs, ChangeJobCounts},
 		},
@@ -102,22 +105,19 @@ func Bindings[P any](e *scheduler.Executor[P], admin func(ctx context.Context) b
 	}
 	r := e.Records()
 	rows := []httpwire.Binding{
-		httpwire.Bind(RowList, func(ctx context.Context, c httpwire.Call[httpwire.None, ListQuery, httpwire.None, httpwire.None]) (JobList, error) {
+		httpwire.Bind(RowList, func(ctx context.Context, c httpwire.Call[httpwire.None, ListQuery, httpwire.None, httpwire.None]) (httpwire.List[Job], error) {
 			recs, err := r.Live(ctx, time.Now())
 			if err != nil {
-				return JobList{}, storeRefusal(err)
+				return httpwire.List[Job]{}, storeRefusal(err)
 			}
-			live := e.Live()
 			readable := readableKinds(ctx, read)
-			out := JobList{Jobs: []Job{}}
+			kept := recs[:0]
 			for i := range recs {
-				rec := &recs[i]
-				if c.Query.Kind != "" && string(rec.Kind) != string(c.Query.Kind) || !readable(rec.Kind) {
-					continue
+				if (c.Query.Kind == "" || string(recs[i].Kind) == string(c.Query.Kind)) && readable(recs[i].Kind) {
+					kept = append(kept, recs[i])
 				}
-				out.Jobs = append(out.Jobs, jobOf(rec, live))
 			}
-			return out, nil
+			return livePage(&c, kept, e.Live())
 		}),
 		httpwire.Bind(RowGet, func(ctx context.Context, c httpwire.Call[JobParams, httpwire.None, httpwire.None, httpwire.None]) (Detail, error) {
 			rec, err := find(ctx, r, read, scheduler.ID(c.Params.ID))
@@ -142,6 +142,44 @@ func Bindings[P any](e *scheduler.Executor[P], admin func(ctx context.Context) b
 		}))
 	}
 	return rows, nil
+}
+
+// livePage answers the page of recs c asks for. Records.Live answers the
+// whole live view, bounded by the store's newest ends and the queue, so
+// the page is cut from it in memory and its cursors seal an offset into it,
+// in QueuedAt then id order so two reads agree while no job moves.
+func livePage(c *httpwire.Call[httpwire.None, ListQuery, httpwire.None, httpwire.None], recs []scheduler.Record, live map[scheduler.ID]scheduler.LiveJob) (httpwire.List[Job], error) {
+	slices.SortFunc(recs, func(a, b scheduler.Record) int {
+		return cmp.Or(a.QueuedAt.Compare(b.QueuedAt), cmp.Compare(a.ID, b.ID))
+	})
+	at := 0
+	if c.Position != nil {
+		n, err := strconv.Atoi(string(c.Position))
+		if err != nil || n < 0 {
+			return httpwire.List[Job]{}, errUnnamed
+		}
+		at = min(n, len(recs))
+	}
+	start, end := at, min(at+c.Limit, len(recs))
+	if c.Backward {
+		start, end = max(at-c.Limit, 0), at
+	}
+	out := httpwire.List[Job]{Items: make([]Job, 0, end-start), Offset: int64(start), Total: int64(len(recs))}
+	for i := start; i < end; i++ {
+		out.Items = append(out.Items, jobOf(&recs[i], live))
+	}
+	var err error
+	if end < len(recs) {
+		if out.NextCursor, err = c.SealNext([]byte(strconv.Itoa(end))); err != nil {
+			return httpwire.List[Job]{}, err
+		}
+	}
+	if start > 0 {
+		if out.PrevCursor, err = c.SealPrev([]byte(strconv.Itoa(start))); err != nil {
+			return httpwire.List[Job]{}, err
+		}
+	}
+	return out, nil
 }
 
 // find answers id's record when the request's caller may read its kind,

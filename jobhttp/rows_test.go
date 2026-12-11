@@ -30,7 +30,7 @@ func TestEndpoints(t *testing.T) {
 	for _, yields := range []bool{true, false} {
 		eps := jobhttp.Endpoints(wirefixture.Read, wirefixture.Write, yields)
 		want := []row{
-			{"jobs.list", http.MethodGet, "/jobs", wirefixture.Read, false, false, []string{"jobs", "job_counts"}},
+			{"jobs.list", http.MethodGet, "/jobs", wirefixture.Read, true, false, []string{"jobs", "job_counts"}},
 			{"jobs.get", http.MethodGet, "/jobs/{id}", wirefixture.Read, false, false, []string{"jobs", "job_counts"}},
 			{"jobs.history", http.MethodGet, "/jobs/ended/history", wirefixture.Read, true, false, []string{"jobs"}},
 			{"jobs.cancel", http.MethodPost, "/jobs/{id}/cancel", wirefixture.Write, false, false, nil},
@@ -165,13 +165,13 @@ func TestJobsListLiveView(t *testing.T) {
 		t.Errorf("queued starts answered positions %v and %v, want 0 and 1", second.Position, third.Position)
 	}
 
-	list := decode[jobhttp.JobList](t, r.do(http.MethodGet, "/api/jobs", "", ""))
+	list := decode[httpwire.List[jobhttp.Job]](t, r.do(http.MethodGet, "/api/jobs", "", ""))
 	byID := map[string]jobhttp.Job{}
-	for _, j := range list.Jobs {
+	for _, j := range list.Items {
 		byID[j.ID] = j
 	}
 	if len(byID) != 3 {
-		t.Fatalf("jobs.list answered %d jobs, want 3: %+v", len(byID), list.Jobs)
+		t.Fatalf("jobs.list answered %d jobs, want 3: %+v", len(byID), list.Items)
 	}
 	run := byID[running.ID]
 	if run.State != scheduler.StateRunning || run.Position != nil || run.Done == nil || *run.Done != 3 || run.Total == nil || *run.Total != 10 {
@@ -191,7 +191,7 @@ func TestJobsListLiveView(t *testing.T) {
 	r.do(http.MethodPost, "/api/jobs/"+batch.ID+"/cancel", "", "")
 	lines := r.startBatch(t, `{"target":"l","mode":"line","items":2}`)
 	eventually(t, "the batch's first line runs", func() bool {
-		for _, j := range decode[jobhttp.JobList](t, r.do(http.MethodGet, "/api/jobs", "", "")).Jobs {
+		for _, j := range decode[httpwire.List[jobhttp.Job]](t, r.do(http.MethodGet, "/api/jobs", "", "")).Items {
 			if j.ID == lines.ID {
 				return j.Lines != nil && *j.Lines == (jobhttp.LineCounts{Queued: 1, Running: 1})
 			}
@@ -202,8 +202,8 @@ func TestJobsListLiveView(t *testing.T) {
 		t.Errorf("jobs.list carries phases or facts: %s", body)
 	}
 
-	if scans := decode[jobhttp.JobList](t, r.do(http.MethodGet, "/api/jobs?kind=other", "", "")); len(scans.Jobs) != 0 {
-		t.Errorf("jobs.list?kind=other answered %d jobs, want 0", len(scans.Jobs))
+	if scans := decode[httpwire.List[jobhttp.Job]](t, r.do(http.MethodGet, "/api/jobs?kind=other", "", "")); len(scans.Items) != 0 {
+		t.Errorf("jobs.list?kind=other answered %d jobs, want 0", len(scans.Items))
 	}
 	if rec := r.do(http.MethodGet, "/api/jobs?idempotency_key=k2", "", ""); code(t, rec) != "bad_query" {
 		t.Errorf("jobs.list?idempotency_key=k2 answered %d %s, want bad_query: the row takes no such parameter", rec.Code, rec.Body)
@@ -211,14 +211,14 @@ func TestJobsListLiveView(t *testing.T) {
 
 	r.unblock()
 	eventually(t, "every scan ends", func() bool { return r.state(t, third.ID) == scheduler.StateEnded })
-	list = decode[jobhttp.JobList](t, r.do(http.MethodGet, "/api/jobs", "", ""))
-	for _, j := range list.Jobs {
+	list = decode[httpwire.List[jobhttp.Job]](t, r.do(http.MethodGet, "/api/jobs", "", ""))
+	for _, j := range list.Items {
 		if j.State != scheduler.StateEnded || j.Position != nil || j.Done != nil || j.Total != nil || j.Until != nil || j.EndedAt == nil || j.Result == "" {
 			t.Errorf("an ended job in the live view = %+v, want its end and no live counts", j)
 		}
 	}
-	if len(list.Jobs) != 5 {
-		t.Errorf("the live view holds %d ended jobs, want the 3 scans and the 2 batches", len(list.Jobs))
+	if len(list.Items) != 5 {
+		t.Errorf("the live view holds %d ended jobs, want the 3 scans and the 2 batches", len(list.Items))
 	}
 }
 
@@ -516,7 +516,7 @@ func TestLiveFieldsFollowTheRecordState(t *testing.T) {
 			get := r.do(http.MethodGet, "/api/jobs/"+id, "", "")
 			list := r.do(http.MethodGet, "/api/jobs", "", "")
 			jobs := []jobhttp.JobCore{decode[jobhttp.Detail](t, get).JobCore}
-			for _, j := range decode[jobhttp.JobList](t, list).Jobs {
+			for _, j := range decode[httpwire.List[jobhttp.Job]](t, list).Items {
 				jobs = append(jobs, j.JobCore)
 			}
 			for _, j := range jobs {
@@ -729,14 +729,14 @@ func TestHiddenKindsJobsAreAbsent(t *testing.T) {
 	eventually(t, "both jobs end", func() bool {
 		return r.state(t, scan.ID) == scheduler.StateEnded && r.state(t, batch.ID) == scheduler.StateEnded
 	})
-	if l := decode[jobhttp.JobList](t, r.do(http.MethodGet, "/api/jobs", "", scanReader)); !slices.Equal(ids(l.Jobs), []string{scan.ID}) {
-		t.Errorf("jobs.list as the scan reader = %v, want only the scan %s", ids(l.Jobs), scan.ID)
+	if l := decode[httpwire.List[jobhttp.Job]](t, r.do(http.MethodGet, "/api/jobs", "", scanReader)); !slices.Equal(ids(l.Items), []string{scan.ID}) {
+		t.Errorf("jobs.list as the scan reader = %v, want only the scan %s", ids(l.Items), scan.ID)
 	}
-	if l := decode[jobhttp.JobList](t, r.do(http.MethodGet, "/api/jobs?kind=batch", "", scanReader)); len(l.Jobs) != 0 {
-		t.Errorf("jobs.list?kind=batch as the scan reader = %v, want none", ids(l.Jobs))
+	if l := decode[httpwire.List[jobhttp.Job]](t, r.do(http.MethodGet, "/api/jobs?kind=batch", "", scanReader)); len(l.Items) != 0 {
+		t.Errorf("jobs.list?kind=batch as the scan reader = %v, want none", ids(l.Items))
 	}
-	if l := decode[jobhttp.JobList](t, r.do(http.MethodGet, "/api/jobs", "", "")); len(l.Jobs) != 2 {
-		t.Errorf("jobs.list as alice = %v, want both jobs", ids(l.Jobs))
+	if l := decode[httpwire.List[jobhttp.Job]](t, r.do(http.MethodGet, "/api/jobs", "", "")); len(l.Items) != 2 {
+		t.Errorf("jobs.list as alice = %v, want both jobs", ids(l.Items))
 	}
 	for _, q := range []struct {
 		query string
@@ -803,8 +803,8 @@ func TestJobsListAsksReadOncePerKind(t *testing.T) {
 	scan := r.start(t, `{"target":"a"}`)
 	r.startBatch(t, `{"target":"b","mode":"review","items":2}`)
 	r.startBatch(t, `{"target":"c","mode":"review","items":2}`)
-	if l := decode[jobhttp.JobList](t, r.do(http.MethodGet, "/api/jobs", "", scanReader)); len(l.Jobs) != 1 || l.Jobs[0].ID != scan.ID {
-		t.Errorf("jobs.list as the scan reader = %+v, want only the scan %s", l.Jobs, scan.ID)
+	if l := decode[httpwire.List[jobhttp.Job]](t, r.do(http.MethodGet, "/api/jobs", "", scanReader)); len(l.Items) != 1 || l.Items[0].ID != scan.ID {
+		t.Errorf("jobs.list as the scan reader = %+v, want only the scan %s", l.Items, scan.ID)
 	}
 	mu.Lock()
 	defer mu.Unlock()

@@ -275,9 +275,9 @@ func TestLostStartAnswerIsTheKindsListedJob(t *testing.T) {
 	if rec := r.do(http.MethodPost, "/api/scans", `{"target":"a","mode":"block"}`, ""); code(t, rec) != "job_running" {
 		t.Fatalf("a resend of the start = %d %s, want job_running", rec.Code, rec.Body)
 	}
-	live := decode[jobhttp.JobList](t, r.do(http.MethodGet, "/api/jobs?kind=scan", "", ""))
-	if len(live.Jobs) != 1 || live.Jobs[0].ID != started.ID {
-		t.Errorf("jobs.list?kind=scan = %v, want the started job %s", ids(live.Jobs), started.ID)
+	live := decode[httpwire.List[jobhttp.Job]](t, r.do(http.MethodGet, "/api/jobs?kind=scan", "", ""))
+	if len(live.Items) != 1 || live.Items[0].ID != started.ID {
+		t.Errorf("jobs.list?kind=scan = %v, want the started job %s", ids(live.Items), started.ID)
 	}
 	r.unblock()
 	eventually(t, "both jobs end", func() bool {

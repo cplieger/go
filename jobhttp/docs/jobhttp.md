@@ -26,14 +26,14 @@ A kind, a phase and a reason code are the app's own, so they stay strings.
 
 | Row | Route | Access | Answers |
 | --- | --- | --- | --- |
-| `jobs.list` | `GET /jobs` | read | `{jobs}`: the queued, running and recently ended jobs |
+| `jobs.list` | `GET /jobs` | read | an `httpwire.List` of the queued, running and recently ended jobs, oldest queued first |
 | `jobs.get` | `GET /jobs/{id}` | read | one job with its batch lines, phase times and facts |
 | `jobs.history` | `GET /jobs/ended/history` | read | an `httpwire.List` of ended jobs, newest first |
 | `jobs.cancel` | `POST /jobs/{id}/cancel` | write | `{stopping}` |
 | `jobs.dismiss` | `POST /jobs/{id}/lines/{n}/dismiss` | write | nothing; a line in review becomes skipped |
 | `jobs.wake` | `POST /jobs/{id}/wake` | write | the woken job; only with `yields` |
 
-- `jobs.list` takes a `kind` filter.
+- `jobs.list` takes a `kind` filter. It is a List row, as the API layer guide's reserved `list` verb requires: it pages the live view with `next_cursor` and `prev_cursor`, `offset` and the exact `total` at that read, each cursor sealing an offset into the view. A page read after a job queued or ended can repeat or skip one, so a screen reads again from the first page on the feed's `jobs` change.
 - Every row asks the app's read check, `func(ctx context.Context, kind string) bool`, before it counts or answers a job, so a table whose callers may read only some kinds serves the rows to all of them. It is required, so no default lets every caller read every kind. A job of a kind the check refuses is absent: `jobs.list` and `jobs.history` leave it out of their items and their `total`, and `jobs.get`, `jobs.cancel`, `jobs.wake` and `jobs.dismiss` answer `404 job_unknown`, the same status and body as an id no record holds, so the answer never tells the job exists. `jobs.list` asks the check once per kind in the request. A `jobs.history` page of every kind asks it of `""`: the store counts every kind's jobs at once, so a caller the check does not let read every kind is answered `400 bad_query` naming `kind`, and pages one kind at a time.
 - A batch job carries `lines`, the count of its lines in each state: `queued`, `running`, `done`, `skipped` and `review`.
 - `jobs.list` and `jobs.get` merge `Executor.Live()` over the records by id. `position` (queued jobs only), `done`, `total` and `until` (running jobs only) come from the live job of that id, so a job that is not live carries none of them. The record's state decides which are taken: a job the executor moved between the two reads answers its record's state with that state's fields only, so an ended job never carries progress and a queued one never carries `until`.
