@@ -4,9 +4,12 @@ import (
 	"context"
 	"crypto/ecdh"
 	"crypto/ecdsa"
+	"crypto/elliptic"
+	"encoding/base64"
 	"errors"
 	"net/http"
 	"net/url"
+	"sync"
 	"time"
 )
 
@@ -30,25 +33,68 @@ type Config struct {
 
 // Sender is safe for concurrent use. Its JWT cache is per audience.
 type Sender struct {
-	// newKey and newSalt are seams New sets to the crypto/rand defaults.
-	// Since Go 1.26 GenerateKey ignores its reader, so a test fixes the
-	// ephemeral key by replacing newKey, not by passing a reader (G2).
+	now     func() time.Time
+	key     *ecdsa.PrivateKey
+	jwts    map[string]cachedJWT // by audience, under mu
 	newKey  func() (*ecdh.PrivateKey, error)
 	newSalt func([]byte) error
+	contact string
+	public  string
+	mu      sync.Mutex
 }
 
-var errNotBuilt = errors.New("webpush: not built yet")
+var (
+	errKeyNil     = errors.New("webpush: Config.Key is nil")
+	errKeyCurve   = errors.New("webpush: Config.Key is not a P-256 key")
+	errKeyInvalid = errors.New("webpush: Config.Key is not a valid P-256 key")
+	errContact    = errors.New("webpush: Config.Contact is not an absolute https: or mailto: URL")
+	errNotBuilt   = errors.New("webpush: not built yet")
+)
 
 // New checks cfg and builds a Sender. It refuses a key not on P-256,
 // a Contact that is not an absolute https: or mailto: URL, and a nil key.
 func New(cfg Config) (*Sender, error) {
-	_ = cfg
-	return nil, errNotBuilt
+	if cfg.Key == nil {
+		return nil, errKeyNil
+	}
+	if cfg.Key.Curve != elliptic.P256() {
+		return nil, errKeyCurve
+	}
+	k, err := cfg.Key.ECDH()
+	if err != nil {
+		return nil, errKeyInvalid
+	}
+	if !validContact(cfg.Contact) {
+		return nil, errContact
+	}
+	return &Sender{
+		now:     time.Now,
+		key:     cfg.Key,
+		jwts:    make(map[string]cachedJWT),
+		newKey:  generateKey,
+		newSalt: readSalt,
+		contact: cfg.Contact,
+		public:  base64.RawURLEncoding.EncodeToString(k.PublicKey().Bytes()),
+	}, nil
+}
+
+func validContact(s string) bool {
+	u, err := url.Parse(s)
+	if err != nil {
+		return false
+	}
+	switch u.Scheme {
+	case "https":
+		return u.Host != ""
+	case "mailto":
+		return u.Opaque != ""
+	}
+	return false
 }
 
 // PublicKey is the VAPID public key as the browser's
 // applicationServerKey: base64url, no padding, uncompressed point.
-func (s *Sender) PublicKey() string { return "" }
+func (s *Sender) PublicKey() string { return s.public }
 
 // Send posts one message. An error means no answer arrived or the
 // message was refused before sending; any HTTP answer is a Result.
