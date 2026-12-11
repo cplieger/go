@@ -168,7 +168,7 @@ func (p *logParser) str() string {
 	return t.text
 }
 
-// parseLogQL parses the subset of LogQL the fleet's rule files use. An
+// parseLogQL parses the subset of LogQL shipped rule files use. An
 // expression outside it is an error, so nothing passes unread.
 func parseLogQL(s string) (e logExpr, err error) {
 	toks, err := lex(s)
