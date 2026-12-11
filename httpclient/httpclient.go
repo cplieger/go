@@ -204,6 +204,7 @@ type permanentError struct{ Err error }
 
 func (e *permanentError) Error() string { return e.Err.Error() }
 func (e *permanentError) Unwrap() error { return e.Err }
+func (e *permanentError) Timeout() bool { return isTimeout(e.Err) }
 
 // Permanent wraps err so that no retry door repeats it, whatever else it
 // carries: [IsTransient] reports false for it, and the rate-limit options do
@@ -236,6 +237,7 @@ var _ Transient = (*transientError)(nil)
 
 func (e *transientError) Error() string { return e.Err.Error() }
 func (e *transientError) Unwrap() error { return e.Err }
+func (e *transientError) Timeout() bool { return isTimeout(e.Err) }
 
 // IsTransient implements Transient: the caller marked this error retryable.
 func (*transientError) IsTransient() bool { return true }
@@ -267,6 +269,7 @@ type attemptTimeoutError struct{ Err error }
 
 func (e *attemptTimeoutError) Error() string { return "attempt timeout: " + e.Err.Error() }
 func (e *attemptTimeoutError) Unwrap() error { return e.Err }
+func (e *attemptTimeoutError) Timeout() bool { return isTimeout(e.Err) }
 
 // IsTransient implements Transient: a bound that governed a single attempt
 // expired, which is a retryable failure by construction.
@@ -1651,6 +1654,11 @@ func (e *diagError) Is(target error) bool { return errors.Is(unbox(e.cause), tar
 // As forwards to the cause, so a caller inspecting a typed error's fields
 // deliberately still reaches it.
 func (e *diagError) As(target any) bool { return errors.As(unbox(e.cause), target) }
+
+// Timeout reports whether the cause timed out. [url.Error.Timeout] asks the
+// error it holds and walks no chain, so every type RoundTrip can return over
+// a cause answers it for that cause.
+func (e *diagError) Timeout() bool { return isTimeout(unbox(e.cause)) }
 
 // transportCause classifies an error that entered this package from outside
 // it: a round trip's answer, a response body's reader, a caller's retry

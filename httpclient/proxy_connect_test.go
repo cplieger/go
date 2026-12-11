@@ -430,10 +430,9 @@ func checkProxyFailure(t *testing.T, err error, pc proxyCase, typed bool) {
 			t.Errorf("IsTransient(%s) = %v, want %v", label, got, pc.transient)
 		}
 	}
-	if pc.cause == "timeout" {
-		if ne, ok := errors.AsType[net.Error](err); !ok || !ne.Timeout() {
-			t.Errorf("errors.AsType[net.Error](error) = %v; want one whose Timeout() is true", ok)
-		}
+	ne, ok := errors.AsType[net.Error](err)
+	if got, want := ok && ne.Timeout(), pc.cause == "timeout"; got != want {
+		t.Errorf("net.Error Timeout() on the error = %v, want %v", got, want)
 	}
 	reasoned := map[string]error{"LogSafeError": safe}
 	if typed {

@@ -479,14 +479,14 @@ func (c *loopConfig) exhaustedLevel() slog.Level {
 
 // --- Door 1: Do ---
 
-// Do calls fn up to WithMaxAttempts times (total) with jittered exponential
-// backoff and returns the first success; a non-retryable error returns at
-// once. By default only IsTransient errors retry (a 429 is not transient) and
-// a positive RetryAfterHint replaces the backoff wait. After a failed attempt a
+// Do calls fn up to WithMaxAttempts times in total with jittered exponential
+// backoff and returns the first success; a non-retryable error returns at once.
+// By default only IsTransient errors retry (a 429 is not transient) and a
+// positive RetryAfterHint replaces the backoff wait. After a failed attempt a
 // canceled context returns ctx.Err(), but the final attempt's error under
-// WithRateLimitOnly. fn's proxyconnect failure, bare or under a *url.Error, is
-// returned as a *ProxyConnectError; ProxyConnectErrorOf reads a wrapped one.
-// Retries log to WithLogger; WithObserver reports each attempt and the outcome.
+// WithRateLimitOnly. fn's proxyconnect failure comes back as a
+// *ProxyConnectError, or as a *url.Error whose Err is one; ProxyConnectErrorOf
+// reads a deeper wrap. WithLogger logs retries; WithObserver reports attempts.
 func Do[T any](ctx context.Context, fn func(ctx context.Context) (T, error), opts ...DoOption) (T, error) {
 	var zero T
 	cfg := newLoopConfig(opts)

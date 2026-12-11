@@ -45,10 +45,7 @@ func (e *ProxyConnectError) ProxyConnectReason() string { return e.reason }
 
 // Timeout reports whether the failure to reach the proxy timed out, which
 // [url.Error.Timeout] asks of the error it holds; a CONNECT answer is false.
-func (e *ProxyConnectError) Timeout() bool {
-	t, ok := unbox(e.cause).(interface{ Timeout() bool })
-	return ok && t.Timeout()
-}
+func (e *ProxyConnectError) Timeout() bool { return isTimeout(unbox(e.cause)) }
 
 // Is forwards to the failure behind a dial-side reason.
 func (e *ProxyConnectError) Is(target error) bool { return errors.Is(unbox(e.cause), target) }
