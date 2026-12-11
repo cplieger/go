@@ -4,7 +4,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/cplieger/go/measure/v2"
+	"github.com/cplieger/go/measure/v3"
 )
 
 func TestDeclarationOf(t *testing.T) {

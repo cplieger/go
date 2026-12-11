@@ -3,7 +3,7 @@ package chartdata
 import (
 	"math"
 
-	"github.com/cplieger/go/measure/v2"
+	"github.com/cplieger/go/measure/v3"
 )
 
 // Boxes is one series given to NewBoxesFrame: each category's five numbers,

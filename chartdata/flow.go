@@ -4,7 +4,7 @@ import (
 	"math"
 	"slices"
 
-	"github.com/cplieger/go/measure/v2"
+	"github.com/cplieger/go/measure/v3"
 )
 
 // Flow is what NewFlowFrame draws: its links, and optionally its nodes'
