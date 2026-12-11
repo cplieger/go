@@ -404,18 +404,18 @@ func (c *checker) stale() []string {
 	var out []string
 	for i := range c.rules {
 		r := &c.rules[i]
-		pools := []map[string]bool{c.moduleAll}
+		pools := [2]map[string]bool{c.moduleAll}
 		patterns := r.patterns
 		switch {
 		case r.kind == kindOnlyImports:
 			patterns = []string{r.target}
 		case r.kind == kindNeverReach:
-			pools = []map[string]bool{c.moduleListed}
+			pools[0] = c.moduleListed
 		case r.deps:
-			pools = append(pools, c.nonStd)
+			pools[1] = c.nonStd
 		}
 		for j, p := range patterns {
-			if !slices.ContainsFunc(pools, func(pool map[string]bool) bool { return matchAnyKey(pool, p) }) {
+			if !matchAnyKey(pools[0], p) && !matchAnyKey(pools[1], p) {
 				shown := c.given[i].target
 				if r.kind != kindOnlyImports {
 					shown = c.given[i].patterns[j]
