@@ -100,12 +100,12 @@ func TestStaleAnchorIsRefused(t *testing.T) {
 			t.Fatalf("EndIn(%d) = %v", n, err)
 		}
 	}
-	l, err := s.History(t.Context(), "", scheduler.Page{Limit: 1})
+	l, err := s.History(t.Context(), nil, scheduler.Page{Limit: 1})
 	if err != nil || l.NextCursor == "" {
 		t.Fatalf("History(Limit 1) = next cursor %q, %v; want one", l.NextCursor, err)
 	}
 	stale := l.NextCursor[:len(l.NextCursor)-32] + string(id(999))
-	if _, err := s.History(t.Context(), "", scheduler.Page{Cursor: stale, Limit: 1}); !errors.Is(err, scheduler.ErrCursorInvalid) {
+	if _, err := s.History(t.Context(), nil, scheduler.Page{Cursor: stale, Limit: 1}); !errors.Is(err, scheduler.ErrCursorInvalid) {
 		t.Errorf("History(a cursor anchored at an id the store never held) = %v, want an error matching ErrCursorInvalid", err)
 	}
 }
@@ -115,7 +115,7 @@ func TestPutUnknownAndCursor(t *testing.T) {
 	if err := s.Put(t.Context(), scheduler.Record{ID: id(1)}); !errors.Is(err, scheduler.ErrUnknownJob) {
 		t.Errorf("Put(an unknown id) = %v, want ErrUnknownJob", err)
 	}
-	if _, err := s.History(t.Context(), "", scheduler.Page{Cursor: "nope", Limit: 1}); !errors.Is(err, scheduler.ErrCursorInvalid) {
+	if _, err := s.History(t.Context(), nil, scheduler.Page{Cursor: "nope", Limit: 1}); !errors.Is(err, scheduler.ErrCursorInvalid) {
 		t.Errorf("History(an unknown cursor) = %v, want ErrCursorInvalid", err)
 	}
 	first := start(t, s, insert(t, s, 2))
@@ -126,15 +126,15 @@ func TestPutUnknownAndCursor(t *testing.T) {
 	if err := s.EndIn(second.ID, scheduler.End{Result: scheduler.ResultOK}); err != nil {
 		t.Fatalf("EndIn = %v", err)
 	}
-	l, err := s.History(t.Context(), "", scheduler.Page{Limit: 1})
+	l, err := s.History(t.Context(), nil, scheduler.Page{Limit: 1})
 	if err != nil || l.NextCursor == "" {
 		t.Fatalf("History(Limit 1) = next cursor %q, %v; want one", l.NextCursor, err)
 	}
 	oldest := l.NextCursor[:len(l.NextCursor)-32] + string(first.ID)
-	if _, err := s.History(t.Context(), "", scheduler.Page{Cursor: oldest, Limit: 1}); !errors.Is(err, scheduler.ErrCursorInvalid) {
+	if _, err := s.History(t.Context(), nil, scheduler.Page{Cursor: oldest, Limit: 1}); !errors.Is(err, scheduler.ErrCursorInvalid) {
 		t.Errorf("History(a next cursor naming the oldest ended record) = %v, want ErrCursorInvalid", err)
 	}
-	if _, err := s.History(t.Context(), "", scheduler.Page{}); !errors.Is(err, memrecords.ErrLimit) {
+	if _, err := s.History(t.Context(), nil, scheduler.Page{}); !errors.Is(err, memrecords.ErrLimit) {
 		t.Errorf("History(Limit 0) = %v, want ErrLimit", err)
 	}
 }
