@@ -19,6 +19,16 @@ const (
 	socksATypIPv6    = 0x04
 )
 
+// The SOCKS5 REP values that mean the proxy failed on its side (RFC 1928
+// section 6).
+const (
+	socksGeneralFailure  = 0x01
+	socksNetUnreachable  = 0x03
+	socksHostUnreachable = 0x04
+	socksConnRefused     = 0x05
+	socksTTLExpired      = 0x06
+)
+
 // socks5Reply reads the proxy's answer to a socks5Request. It reads exactly
 // the reply's bytes, so the connection holds nothing of the proxy's after it.
 func socks5Reply(conn net.Conn) (ProxyReason, error) {
@@ -29,7 +39,11 @@ func socks5Reply(conn net.Conn) (ProxyReason, error) {
 	if head[0] != socksVersion || head[2] != 0 {
 		return ProxyBadResponse, nil
 	}
-	if head[1] != 0 {
+	switch head[1] {
+	case 0:
+	case socksGeneralFailure, socksNetUnreachable, socksHostUnreachable, socksConnRefused, socksTTLExpired:
+		return ProxyUnavailable, nil
+	default:
 		return ProxyRefused, nil
 	}
 	// head[4] is BND.ADDR's first byte: the domain's length, or the
