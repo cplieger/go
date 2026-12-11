@@ -18,7 +18,7 @@ The Go wire types are the one source of the frames' shape. [wiregen](../../wireg
 | `contract/fixtures/refusal-read-<case>.json` | One case of rule `read` each: on a frame `{"frame": ..., "rule": "read", "field": ...}`, on a count `{"count": ..., "rule": "read", "field": ...}`, on a read alone `{"read": ..., "rule": "read", "field": ...}`. `refusal-read-complete` and the two `-as-of-year` cases carry what no constructor writes (a frame `read` naming `complete`, a year past 9999), so their `field` is the field a reader refuses |
 | `contract/fixtures/limits.json` | The limits table: `maxValues`, `maxRows`, `maxSubRows`, `maxMagnitude`, `maxCalendarDays`, `minEveryMs`, `maxPoints`, `maxLabelSets` and `maxBaselines` |
 | `contract/fixtures/duration-edges.json` | `DurationEdges`, in seconds |
-| `deadset-edges.json` | The edges pairing each generated field with its Go field, so a dead-code analysis of this module reads the wire fields as used |
+| `contract/wiregen-manifest.json` | wiregen's manifest of `types.gen.ts`, pairing each generated type with its Go wire type, so a dead-code analysis of this module reads the wire types as used |
 
 A chart library vendors `contract/` at a pinned chartdata tag. Its tests can decode every frame and event fixture and draw it, refuse every refusal fixture by the same rule, and read its ceilings and duration ladder from `limits.json` and `duration-edges.json` instead of keeping copies.
 
@@ -26,7 +26,7 @@ The refusal fixtures cover the rules from `length` to `read`. `declaration` and 
 
 ## Keeping it current
 
-`TestTheFixturesAreCurrent`, in this module, is the fixtures' drift check: it rebuilds every fixture through the constructors and fails when a committed file differs, is missing or is not one the constructors produce. The contract's drift check is CI's: it runs the generator, `go run ./cmd/gen` in the nested `internal/gen` module, which runs wiregen over `WireTypes`, `WireEnums` and `WireUnions` and rewrites `contract/types.gen.ts` and `deadset-edges.json`, and fails when the tree then differs from the commit. The generator keeps the edges file's `description` and hand-written edges.
+`TestTheFixturesAreCurrent`, in this module, is the fixtures' drift check: it rebuilds every fixture through the constructors and fails when a committed file differs, is missing or is not one the constructors produce. The contract's drift check is CI's: it runs the generator, `go run ./cmd/gen` in the nested `internal/gen` module, which runs wiregen over `WireTypes`, `WireEnums` and `WireUnions` and rewrites `contract/types.gen.ts` and `contract/wiregen-manifest.json`, and fails when the tree then differs from the commit. The manifest keeps only the pairs of `types.gen.ts`, as the contract holds no decoder.
 
 `TestDecodersReadEveryFixture`, in `internal/gen` too, runs every frame, count and read fixture through the decoders an app's wiregen run writes, under node, and checks that a read's `as_of` decodes as a string, or `null` before the first whole read, and that a state outside the six is refused.
 

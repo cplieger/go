@@ -7,7 +7,10 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
+
+	"github.com/cplieger/go/chartdata/v2"
 )
 
 // module is the chartdata module directory, from this package's.
@@ -28,7 +31,7 @@ func writeFile(t *testing.T, p string, data []byte) {
 func committedCopy(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
-	for _, file := range []string{"go.mod", typesFile, "deadset-edges.json"} {
+	for _, file := range []string{"go.mod", typesFile, manifestFile} {
 		data, err := os.ReadFile(filepath.Join(module, file))
 		if err != nil {
 			t.Fatal(err)
@@ -38,102 +41,69 @@ func committedCopy(t *testing.T) string {
 	return dir
 }
 
-func TestSeedEdgesIsCapped(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name    string
-		size    int64
-		refused bool
-	}{
-		{"a seed at the cap is copied", edgesCap, false},
-		{"a seed one byte over the cap is refused", edgesCap + 1, true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			dir, tmp := t.TempDir(), t.TempDir()
-			if err := os.WriteFile(filepath.Join(dir, "deadset-edges.json"), nil, 0o644); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.Truncate(filepath.Join(dir, "deadset-edges.json"), tc.size); err != nil {
-				t.Fatal(err)
-			}
-			err := seedEdges(dir, tmp)
-			if (err != nil) != tc.refused {
-				t.Fatalf("seedEdges = %v, want refused %v", err, tc.refused)
-			}
-			fi, statErr := os.Stat(filepath.Join(tmp, "deadset-edges.json"))
-			switch {
-			case tc.refused && !errors.Is(statErr, fs.ErrNotExist):
-				t.Errorf("the refused seed was copied: %v", statErr)
-			case !tc.refused && (statErr != nil || fi.Size() != tc.size):
-				t.Errorf("the copied seed = %v, %v; want %d bytes", fi, statErr, tc.size)
-			}
-		})
-	}
-}
-
-func TestRunKeepsHandEdits(t *testing.T) {
-	dir := committedCopy(t)
-	p := filepath.Join(dir, "deadset-edges.json")
-	data, err := os.ReadFile(p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var doc map[string]any
-	if err := json.Unmarshal(data, &doc); err != nil {
-		t.Fatal(err)
-	}
-	const description = "chartdata's edges, kept by hand"
-	hand := map[string]any{"because": "kept by hand", "provides": "go://github.com/cplieger/go/chartdata/v2#BinsFrame", "used_by": "ts://./contract/types.gen.ts#BinsFrame"}
-	doc["description"] = description
-	doc["edges"].(map[string]any)["hand/BinsFrame"] = hand
-	data, err = json.Marshal(doc)
-	if err != nil {
-		t.Fatal(err)
-	}
-	writeFile(t, p, data)
-
-	if err := run(t.Context(), module, dir); err != nil {
-		t.Fatalf("run: %v", err)
-	}
-
-	data, err = os.ReadFile(p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var after struct {
-		Description string                    `json:"description"`
-		Edges       map[string]map[string]any `json:"edges"`
-	}
-	if err := json.Unmarshal(data, &after); err != nil {
-		t.Fatal(err)
-	}
-	if after.Description != description {
-		t.Errorf("description = %q, want %q", after.Description, description)
-	}
-	if got := after.Edges["hand/BinsFrame"]; got == nil || got["because"] != hand["because"] || got["provides"] != hand["provides"] || got["used_by"] != hand["used_by"] {
-		t.Errorf("the hand edge after the run = %v, want %v", got, hand)
-	}
-}
-
 // The contract is types only: CI's drift step stages every *.gen.* file the
 // generator leaves in the tree, so a decoder written beside the types file
-// would fail it.
+// would fail it, and the manifest pairs only the types file's exports.
 func TestRunWritesTypesOnly(t *testing.T) {
 	dir := committedCopy(t)
-	if err := run(t.Context(), module, dir); err != nil {
+	if err := run(t.Context(), dir); err != nil {
 		t.Fatalf("run: %v", err)
 	}
 	entries, err := os.ReadDir(filepath.Join(dir, "contract"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(entries) != 1 || entries[0].Name() != filepath.Base(typesFile) {
-		var names []string
-		for _, e := range entries {
-			names = append(names, e.Name())
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	if want := []string{filepath.Base(typesFile), filepath.Base(manifestFile)}; !slices.Equal(names, want) {
+		t.Errorf("contract holds %v, want %v", names, want)
+	}
+}
+
+// The committed manifest is schema version 1 and pairs every wire type with
+// its interface in the types file, and nothing with another file.
+func TestTheManifestPairsTheContract(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join(module, manifestFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m struct {
+		Generator string `json:"generator"`
+		Pairs     []struct {
+			Go struct {
+				Package string `json:"package"`
+				Name    string `json:"name"`
+			} `json:"go"`
+			TS struct {
+				File   string `json:"file"`
+				Export string `json:"export"`
+			} `json:"ts"`
+		} `json:"pairs"`
+		Version int `json:"wiregen_manifest"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&m); err != nil {
+		t.Fatal(err)
+	}
+	if m.Version != 1 || m.Generator != "github.com/cplieger/go/wiregen/v3" {
+		t.Errorf("manifest version %d by %q, want 1 by github.com/cplieger/go/wiregen/v3", m.Version, m.Generator)
+	}
+	paired := map[string]bool{}
+	for _, p := range m.Pairs {
+		if p.TS.File != filepath.Base(typesFile) {
+			t.Errorf("%s.%s pairs with %s#%s, outside the contract", p.Go.Package, p.Go.Name, p.TS.File, p.TS.Export)
 		}
-		t.Errorf("contract holds %v, want only %s", names, filepath.Base(typesFile))
+		if p.Go.Package == chartdataModule && p.Go.Name == p.TS.Export {
+			paired[p.Go.Name] = true
+		}
+	}
+	for _, typ := range chartdata.WireTypes() {
+		if !paired[typ.Name()] {
+			t.Errorf("no pair of %s with its interface", typ.Name())
+		}
 	}
 }
 
@@ -142,10 +112,10 @@ func TestRunWritesTypesOnly(t *testing.T) {
 // decoder or validator, which a run never writes there.
 func TestTheCommittedContractIsCurrent(t *testing.T) {
 	dir := committedCopy(t)
-	if err := run(t.Context(), module, dir); err != nil {
+	if err := run(t.Context(), dir); err != nil {
 		t.Fatalf("run: %v", err)
 	}
-	for _, file := range []string{typesFile, "deadset-edges.json"} {
+	for _, file := range []string{typesFile, manifestFile} {
 		want, err := os.ReadFile(filepath.Join(dir, file))
 		if err != nil {
 			t.Fatal(err)
@@ -171,10 +141,10 @@ func TestRunFindsTheModuleByItsGoMod(t *testing.T) {
 	t.Run("no contract yet", func(t *testing.T) {
 		dir := t.TempDir()
 		writeFile(t, filepath.Join(dir, "go.mod"), []byte("module github.com/cplieger/go/chartdata/v2\n\ngo 1.27.4\n"))
-		if err := run(t.Context(), module, dir); err != nil {
+		if err := run(t.Context(), dir); err != nil {
 			t.Fatalf("run = %v, want the contract written", err)
 		}
-		for _, file := range []string{typesFile, "deadset-edges.json"} {
+		for _, file := range []string{typesFile, manifestFile} {
 			if _, err := os.Stat(filepath.Join(dir, file)); err != nil {
 				t.Errorf("run wrote no %s: %v", file, err)
 			}
@@ -191,7 +161,7 @@ func TestRunFindsTheModuleByItsGoMod(t *testing.T) {
 			if gomod != "" {
 				writeFile(t, filepath.Join(dir, "go.mod"), []byte(gomod))
 			}
-			if err := run(t.Context(), module, dir); err == nil {
+			if err := run(t.Context(), dir); err == nil {
 				t.Error("run = nil, want the directory refused")
 			}
 		})

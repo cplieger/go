@@ -66,15 +66,11 @@ func (g *generator) outputs() ([]genFile, error) {
 			out = append(out, genFile{role: opt.role, name: opt.name, ts: true})
 		}
 	}
+	if g.o.tsDir != "" {
+		out = append(out, genFile{role: roleManifest, name: manifestFile, ts: true})
+	}
 	for _, p := range g.o.openAPIFiles {
 		out = append(out, genFile{role: roleOpenAPI, name: p})
-	}
-	edges, on, err := g.o.edgesOutput()
-	if err != nil {
-		return nil, err
-	}
-	if on {
-		out = append(out, edges)
 	}
 	if g.o.tsDir == "" {
 		return out, claimOnce(out, func(f *genFile) (target, error) { return f.locate(nil, target{}) })
@@ -89,8 +85,40 @@ func (g *generator) outputs() ([]genFile, error) {
 			return nil, fmt.Errorf("wiregen: open %s: %w", g.o.tsDir, err)
 		}
 		defer root.Close()
+		if err := refuseForeignTS(root, g.o.tsDir); err != nil {
+			return nil, err
+		}
 	}
 	return out, claimOnce(out, func(f *genFile) (target, error) { return f.locate(root, tsDir) })
+}
+
+// tsFiles are the names wiregen writes in a TS directory.
+var tsFiles = []string{typesFile, decodersFile, validatorsFile, eventsFile, constantsFile, clientFile, arbitrariesFile}
+
+// refuseForeignTS refuses a .gen.ts file in the TS directory that wiregen
+// never writes: the manifest could not describe it, and another generator's
+// or a hand edit's file would sit beside wiregen's undescribed.
+func refuseForeignTS(root *os.Root, tsDir string) error {
+	d, err := root.Open(".")
+	if err != nil {
+		return fmt.Errorf("wiregen: read %s: %w", tsDir, err)
+	}
+	defer d.Close()
+	names, err := d.Readdirnames(-1)
+	if err != nil {
+		return fmt.Errorf("wiregen: read %s: %w", tsDir, err)
+	}
+	var foreign []string
+	for _, n := range names {
+		if strings.HasSuffix(strings.ToLower(n), ".gen.ts") && !slices.Contains(tsFiles, n) {
+			foreign = append(foreign, n)
+		}
+	}
+	if len(foreign) == 0 {
+		return nil
+	}
+	slices.Sort(foreign)
+	return fmt.Errorf("wiregen: the TS directory %s holds %s, which wiregen does not write; move it out, as a TS directory holds one Generate call's files", tsDir, strings.Join(foreign, ", "))
 }
 
 // claimOnce locates each output, resolving its name, and refuses two that are

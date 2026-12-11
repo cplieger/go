@@ -340,8 +340,8 @@ func TestCommentToJSDoc_dropsToolDirectives(t *testing.T) {
 	}
 }
 
-// TestSplitFileEnumOrder pins an enum's constants, which its deadset edges
-// list, split over two files to physical file name, then offset, whatever order the files were parsed in: go list sorts
+// TestSplitFileEnumOrder pins the order of an enum's constants,
+// split over two files to physical file name, then offset, whatever order the files were parsed in: go list sorts
 // a package's files by name, but go/packages parses them concurrently, so
 // raw token.Pos order follows whichever file the file set took first. A
 // //line directive renames a position, so ordering by it would move a

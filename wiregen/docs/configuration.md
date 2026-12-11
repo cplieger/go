@@ -8,14 +8,12 @@ Options apply in the order you pass them, and a later option for the same settin
 
 | Option | Default | Description |
 | --- | --- | --- |
-| `WithTSDir(dir string)` | _(unset)_ | Writes the TypeScript files under `dir`, each by its fixed name (see [Generated files](generated-files.md#what-generate-writes)); without it no TypeScript is written. The files are written through an `os.Root` there, so a symlink cannot redirect one outside. A run sets it, `WithOpenAPIFiles`, or both. |
+| `WithTSDir(dir string)` | _(unset)_ | Writes the TypeScript files under `dir`, each by its fixed name, and `wiregen-manifest.json` pairing their exports with the Go symbols (see [Generated files](generated-files.md#what-generate-writes)); without it no TypeScript is written. `dir` holds one run's files, so a `.gen.ts` file wiregen does not write there is refused. The files are written through an `os.Root` there, so a symlink cannot redirect one outside. A run sets it, `WithOpenAPIFiles`, or both. |
 | `WithArbitraries(write bool)` | off | With `true`, writes the fast-check arbitraries module, `arbitraries.gen.ts`. See [Property-test arbitraries](arbitraries.md). |
 | `WithOpenAPIFiles(paths ...string)` | _(unset)_ | Writes the OpenAPI 3.1 document at each path, relative to the working directory and outside the TS directory's confinement, in the same pass as any TypeScript files. `Registry.OpenAPI` must name a title and a version. Required with a `Table`. |
-| `WithDeadsetEdges(targetRoot string)` | _(unset)_ | Writes the [deadset](https://github.com/cplieger/deadset) edges file in `targetRoot`, relative to the working directory, which must contain the TS directory unless `WithDeadsetEdgesFile` moves the file, and, when a type or an enum is registered, a Go package that gets an edge: one of theirs, or one declaring a struct they embed, directly or through another embed. See [Deadset edges file](generated-files.md#deadset-edges-file). |
-| `WithDeadsetEdgesFile(path string)` | `targetRoot/deadset-edges.json` | Writes the `WithDeadsetEdges` file at `path`, relative to the working directory, instead. The TS directory must then lie below the file's directory, and the Go packages are still found in `targetRoot`. Refused without `WithDeadsetEdges`. See [Writing into another tree](generated-files.md#writing-into-another-tree). |
 | `WithRequireJSONTags(require bool)` | off | With `true`, makes an exported field without a `json` tag a generation error naming its path. Otherwise such a field takes its Go name, as `encoding/json` gives it. |
 
-The generated files import each other as `./<name>.js`, the name TypeScript resolves to the `.ts` file, and the client imports its transport as `@cplieger/reactive/fetch`. An OpenAPI document or edges file at the path of another output, however spelled, through a symlink or differing only in case, is refused before anything is written.
+The generated files import each other as `./<name>.js`, the name TypeScript resolves to the `.ts` file, and the client imports its transport as `@cplieger/reactive/fetch`. An OpenAPI document at the path of another output, however spelled, through a symlink or differing only in case, is refused before anything is written.
 
 ## Registry fields
 

@@ -1,6 +1,6 @@
-// Package wire is the Go package of the deadset edges tests' target root,
-// which they copy into it: a package written there is not compiled into the
-// test, so its types' Values and Cases are read from this one.
+// Package wire is the manifest tests' fixture: two enums, one with a
+// constant repeating a value, a struct flattening embeds and aliases, and a
+// union.
 package wire
 
 import "reflect"
