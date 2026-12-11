@@ -234,3 +234,57 @@ func TestStartJoiningAnEndedProposalWithoutFreshAnswersJobRecent(t *testing.T) {
 		t.Errorf("the store holds %d records, want 1", n)
 	}
 }
+
+// The start rows are unkeyed, so a Key the StartFunc sets would let the
+// scheduler answer one request with another request's job.
+func TestStartDropsTheStartFuncsKey(t *testing.T) {
+	r := newRig(t, newFaultStore())
+	keyed, err := jobhttp.BindStart(r.ex, wirefixture.StartRow, scanKind, scheduler.TriggerAPI, func(ctx context.Context, b wirefixture.ScanBody) (scheduler.Job[payload], error) {
+		j, err := startScan(ctx, b)
+		j.Key = &scheduler.Key{Credential: "s:alice", Row: wirefixture.StartRow, Key: "one-key-for-every-start"}
+		return j, err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	table, err := wirefixture.Table()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.api, err = httpwire.New(table, append(bindings(t, r.ex), keyed, r.starts(t)[1]), fixtureOptions(t)...); err != nil {
+		t.Fatal(err)
+	}
+	a := r.start(t, `{"target":"a"}`)
+	b := r.start(t, `{"target":"b"}`)
+	if a.ID == b.ID || a.Scope != "target:a" || b.Scope != "target:b" {
+		t.Errorf("two starts of scopes a and b answered %s %s and %s %s, want two jobs", a.ID, a.Scope, b.ID, b.Scope)
+	}
+	for _, rec := range r.store.All() {
+		if rec.Key != nil {
+			t.Errorf("record %s holds key %+v, want none", rec.ID, rec.Key)
+		}
+	}
+}
+
+// A start's lost answer needs no key: a scope runs one job at a time, so
+// the kind's jobs.list, then its jobs.history once it ends, holds the job.
+func TestLostStartAnswerIsTheKindsListedJob(t *testing.T) {
+	r := newRig(t, newFaultStore())
+	batch := r.startBatch(t, `{"target":"a","mode":"block"}`)
+	started := r.start(t, `{"target":"a","mode":"block"}`)
+	if rec := r.do(http.MethodPost, "/api/scans", `{"target":"a","mode":"block"}`, ""); code(t, rec) != "job_running" {
+		t.Fatalf("a resend of the start = %d %s, want job_running", rec.Code, rec.Body)
+	}
+	live := decode[jobhttp.JobList](t, r.do(http.MethodGet, "/api/jobs?kind=scan", "", ""))
+	if len(live.Jobs) != 1 || live.Jobs[0].ID != started.ID {
+		t.Errorf("jobs.list?kind=scan = %v, want the started job %s", ids(live.Jobs), started.ID)
+	}
+	r.unblock()
+	eventually(t, "both jobs end", func() bool {
+		return r.state(t, started.ID) == scheduler.StateEnded && r.state(t, batch.ID) == scheduler.StateEnded
+	})
+	ended := decode[httpwire.List[jobhttp.Ended]](t, r.do(http.MethodGet, "/api/jobs/ended/history?kind=scan", "", ""))
+	if len(ended.Items) != 1 || ended.Items[0].ID != started.ID {
+		t.Errorf("jobs.history?kind=scan = %+v, want the started job %s", ended.Items, started.ID)
+	}
+}

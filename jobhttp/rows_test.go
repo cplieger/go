@@ -681,14 +681,6 @@ func TestHiddenKindsJobsAreAbsent(t *testing.T) {
 	eventually(t, "both jobs end", func() bool {
 		return r.state(t, scan.ID) == scheduler.StateEnded && r.state(t, batch.ID) == scheduler.StateEnded
 	})
-	ids := func(jobs []jobhttp.Job) []string {
-		var out []string
-		for i := range jobs {
-			out = append(out, jobs[i].ID)
-		}
-		return out
-	}
-
 	if l := decode[jobhttp.JobList](t, r.do(http.MethodGet, "/api/jobs", "", scanReader)); !slices.Equal(ids(l.Jobs), []string{scan.ID}) {
 		t.Errorf("jobs.list as the scan reader = %v, want only the scan %s", ids(l.Jobs), scan.ID)
 	}

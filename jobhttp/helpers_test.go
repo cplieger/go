@@ -421,3 +421,12 @@ func apiWith(t *testing.T, r *rig, admin func(context.Context) bool, read func(c
 	}
 	return api
 }
+
+// ids answers the jobs' ids in their order.
+func ids(jobs []jobhttp.Job) []string {
+	var out []string
+	for i := range jobs {
+		out = append(out, jobs[i].ID)
+	}
+	return out
+}
