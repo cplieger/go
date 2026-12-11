@@ -2,7 +2,7 @@
 
 [![Go Reference](https://pkg.go.dev/badge/github.com/cplieger/go/jobhttp.svg)](https://pkg.go.dev/github.com/cplieger/go/jobhttp) [![Go version](https://img.shields.io/github/go-mod/go-version/cplieger/go?filename=jobhttp%2Fgo.mod)](https://github.com/cplieger/go/blob/main/jobhttp/go.mod)
 
-jobhttp serves your Go app's background jobs over HTTP: the rows that start a job, list the live ones, read one, page through the ended ones, cancel one and wake a yielded one, declared as [`httpwire`](../httpwire) rows over a [`scheduler`](../scheduler) executor.
+jobhttp serves your Go app's background jobs over HTTP: the rows that start a job, list the live ones, read one, page through the ended ones, cancel one and, for an app whose kinds yield, wake a yielded one, declared as [`httpwire`](../httpwire) rows over a [`scheduler`](../scheduler) executor.
 
 It is licensed under Apache-2.0.
 
@@ -28,7 +28,10 @@ go get github.com/cplieger/go/jobhttp@latest
 Append the job rows and your start rows to the table wiregen reads, and their bindings to `httpwire.New`:
 
 ```go
-table.Endpoints = append(table.Endpoints, jobhttp.Endpoints(read, write)...)
+// yields: whether any of your kinds calls Run.Yield; only then is
+// jobs.wake among the rows.
+const yields = false
+table.Endpoints = append(table.Endpoints, jobhttp.Endpoints(read, write, yields)...)
 table.Endpoints = append(table.Endpoints,
     jobhttp.Start("scans.start", "/scans", write, reflect.TypeFor[ScanBody]()))
 catalog, err := httpwire.NewCatalog(jobhttp.CodeSpecs(), appCodes)
@@ -46,7 +49,7 @@ if err != nil {
 // refused authorization: record it there. canRead reports whether the
 // caller may read a kind's jobs, and every kind's for ""; a job of a kind it
 // refuses is absent from every row.
-rows, err := jobhttp.Bindings(ex, isAdmin, canRead)
+rows, err := jobhttp.Bindings(ex, isAdmin, canRead, yields)
 if err != nil {
     return err
 }

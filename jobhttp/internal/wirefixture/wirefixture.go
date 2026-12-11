@@ -75,7 +75,7 @@ func Table() (*httpwire.Table, error) {
 		Catalog: c,
 		Prefix:  "/api",
 		Schemes: []httpwire.Scheme{{Name: SessionScheme, Kind: httpwire.SchemeAPIKeyCookie, Param: "session"}},
-		Endpoints: append(jobhttp.Endpoints(Read, Write),
+		Endpoints: append(jobhttp.Endpoints(Read, Write, true),
 			jobhttp.Start(StartRow, "/scans", Write, reflect.TypeFor[ScanBody]()),
 			jobhttp.Start(BatchRow, "/batches", Write, reflect.TypeFor[ScanBody]())),
 		Sources: []httpwire.FeedSource{{Name: "store", Log: true}, {Name: "live"}},

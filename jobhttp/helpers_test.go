@@ -396,7 +396,7 @@ func canRead(ctx context.Context, kind string) bool {
 // and read check.
 func bindings(t *testing.T, ex *scheduler.Executor[payload]) []httpwire.Binding {
 	t.Helper()
-	b, err := jobhttp.Bindings(ex, isAdmin, canRead)
+	b, err := jobhttp.Bindings(ex, isAdmin, canRead, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -407,7 +407,7 @@ func bindings(t *testing.T, ex *scheduler.Executor[payload]) []httpwire.Binding 
 // place of the fixture's.
 func apiWith(t *testing.T, r *rig, admin func(context.Context) bool, read func(context.Context, string) bool) *httpwire.API {
 	t.Helper()
-	rows, err := jobhttp.Bindings(r.ex, admin, read)
+	rows, err := jobhttp.Bindings(r.ex, admin, read, true)
 	if err != nil {
 		t.Fatal(err)
 	}

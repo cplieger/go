@@ -30,10 +30,12 @@ const (
 )
 
 // Endpoints answers the job rows for a table: jobs.list, jobs.get and
-// jobs.history take read, jobs.cancel, jobs.wake and jobs.dismiss take
-// write.
-func Endpoints(read, write httpwire.Access) []httpwire.Endpoint {
-	return []httpwire.Endpoint{
+// jobs.history take read, jobs.cancel, jobs.dismiss and jobs.wake take
+// write. yields reports whether a kind the app binds calls Run.Yield: only
+// then is jobs.wake among the rows, since with no yielding kind it could
+// only answer job_not_yielded. Bindings must be given the same yields.
+func Endpoints(read, write httpwire.Access, yields bool) []httpwire.Endpoint {
+	eps := []httpwire.Endpoint{
 		{
 			Name: RowList, Method: http.MethodGet, Path: "/jobs", Access: read,
 			Summary:     "List the live jobs",
@@ -66,13 +68,6 @@ func Endpoints(read, write httpwire.Access) []httpwire.Endpoint {
 			Codes: []errcode.Code{codeUnknownJob, codeNotOwned, codeNotCancellable, codeCommitting, codeStoreDown},
 		},
 		{
-			Name: RowWake, Method: http.MethodPost, Path: "/jobs/{id}/wake", Access: write,
-			Summary:     "Wake a yielded job",
-			Description: "Brings a yielded job's return to its slot forward to now and answers the job; a job that is not yielded is left as it is. Only the job's starter or an admin may wake it, and a scheduled job only an admin; any other caller is refused with job_not_owned.",
-			Params:      reflect.TypeFor[JobParams](), Response: reflect.TypeFor[Job](),
-			Codes: []errcode.Code{codeUnknownJob, codeNotOwned, codeNotYielded, codeStoreDown},
-		},
-		{
 			Name: RowDismiss, Method: http.MethodPost, Path: "/jobs/{id}/lines/{n}/dismiss", Access: write,
 			Summary:     "Dismiss a batch line",
 			Description: "Moves a batch line from review to skipped, keeping its reason; a line not in review is left as it is. Only the job's starter or an admin may dismiss its lines, and a scheduled job's only an admin; any other caller is refused with job_not_owned.",
@@ -80,6 +75,16 @@ func Endpoints(read, write httpwire.Access) []httpwire.Endpoint {
 			Codes:       []errcode.Code{codeUnknownJob, codeNotOwned, codeUnknownLine, codeStoreDown},
 		},
 	}
+	if yields {
+		eps = append(eps, httpwire.Endpoint{
+			Name: RowWake, Method: http.MethodPost, Path: "/jobs/{id}/wake", Access: write,
+			Summary:     "Wake a yielded job",
+			Description: "Brings a yielded job's return to its slot forward to now and answers the job; a job that is not yielded is left as it is. Only the job's starter or an admin may wake it, and a scheduled job only an admin; any other caller is refused with job_not_owned.",
+			Params:      reflect.TypeFor[JobParams](), Response: reflect.TypeFor[Job](),
+			Codes: []errcode.Code{codeUnknownJob, codeNotOwned, codeNotYielded, codeStoreDown},
+		})
+	}
+	return eps
 }
 
 // Bindings answers the handlers of the rows Endpoints declares over e and
@@ -88,14 +93,15 @@ func Endpoints(read, write httpwire.Access) []httpwire.Endpoint {
 // refuses is absent from every row and its id answers job_unknown. admin,
 // whether the caller may act on any job, is asked only of a caller the
 // job's Owner does not let act, once per row call; its false is
-// job_not_owned, so the app records it there.
+// job_not_owned, so the app records it there. yields is Endpoints': only
+// with it is jobs.wake bound.
 // It refuses a nil admin or read.
-func Bindings[P any](e *scheduler.Executor[P], admin func(ctx context.Context) bool, read func(ctx context.Context, kind string) bool) ([]httpwire.Binding, error) {
+func Bindings[P any](e *scheduler.Executor[P], admin func(ctx context.Context) bool, read func(ctx context.Context, kind string) bool, yields bool) ([]httpwire.Binding, error) {
 	if e == nil || admin == nil || read == nil {
 		return nil, errors.New("jobhttp: Bindings needs an executor, an admin predicate and a read check")
 	}
 	r := e.Records()
-	return []httpwire.Binding{
+	rows := []httpwire.Binding{
 		httpwire.Bind(RowList, func(ctx context.Context, c httpwire.Call[httpwire.None, ListQuery, httpwire.None, httpwire.None]) (JobList, error) {
 			recs, err := r.Live(ctx, time.Now())
 			if err != nil {
@@ -126,13 +132,16 @@ func Bindings[P any](e *scheduler.Executor[P], admin func(ctx context.Context) b
 		httpwire.Bind(RowCancel, func(ctx context.Context, c httpwire.Call[JobParams, httpwire.None, httpwire.None, httpwire.None]) (Stopping, error) {
 			return cancel(ctx, e, &guard{r: r, admin: admin, read: read}, scheduler.ID(c.Params.ID))
 		}),
-		httpwire.Bind(RowWake, func(ctx context.Context, c httpwire.Call[JobParams, httpwire.None, httpwire.None, httpwire.None]) (Job, error) {
-			return wake(ctx, e, &guard{r: r, admin: admin, read: read}, scheduler.ID(c.Params.ID))
-		}),
 		httpwire.Bind(RowDismiss, func(ctx context.Context, c httpwire.Call[LineParams, httpwire.None, httpwire.None, httpwire.None]) (httpwire.None, error) {
 			return httpwire.None{}, dismiss(ctx, &guard{r: r, admin: admin, read: read}, scheduler.ID(c.Params.ID), int(c.Params.N))
 		}),
-	}, nil
+	}
+	if yields {
+		rows = append(rows, httpwire.Bind(RowWake, func(ctx context.Context, c httpwire.Call[JobParams, httpwire.None, httpwire.None, httpwire.None]) (Job, error) {
+			return wake(ctx, e, &guard{r: r, admin: admin, read: read}, scheduler.ID(c.Params.ID))
+		}))
+	}
+	return rows, nil
 }
 
 // find answers id's record when the request's caller may read its kind,

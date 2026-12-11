@@ -6,8 +6,8 @@ jobhttp declares a `scheduler.Executor`'s jobs as `httpwire` rows. This page cov
 
 The rows come in httpwire's two halves:
 
-- `Endpoints(read, write)` answers the rows for a table. It needs no executor, so wiregen reads the table at `go generate`.
-- `Bindings(e, admin, read)` answers their handlers for `httpwire.New`, matched by name. They read the `scheduler.Records` the executor was configured with, through `e.Records()`. `admin` reports whether the request's caller may act on any job (see the ownership rule below), and `read` whether it may read a kind's jobs (see the read rule below); `Bindings` refuses a nil one of either.
+- `Endpoints(read, write, yields)` answers the rows for a table. It needs no executor, so wiregen reads the table at `go generate`. `yields` says whether a kind the app binds calls `Run.Yield`: only then is `jobs.wake` among the rows, since with no yielding kind it could only answer `job_not_yielded`.
+- `Bindings(e, admin, read, yields)` answers their handlers for `httpwire.New`, matched by name, with `jobs.wake`'s only for the same `yields`: `httpwire.New` refuses a binding with no row and a row with no binding. They read the `scheduler.Records` the executor was configured with, through `e.Records()`. `admin` reports whether the request's caller may act on any job (see the ownership rule below), and `read` whether it may read a kind's jobs (see the read rule below); `Bindings` refuses a nil one of either.
 
 Append both on each table that serves them, the product table and the admin table alike.
 
@@ -30,8 +30,8 @@ A kind, a phase and a reason code are the app's own, so they stay strings.
 | `jobs.get` | `GET /jobs/{id}` | read | one job with its batch lines, phase times and facts |
 | `jobs.history` | `GET /jobs/ended/history` | read | an `httpwire.List` of ended jobs, newest first |
 | `jobs.cancel` | `POST /jobs/{id}/cancel` | write | `{stopping}` |
-| `jobs.wake` | `POST /jobs/{id}/wake` | write | the woken job |
 | `jobs.dismiss` | `POST /jobs/{id}/lines/{n}/dismiss` | write | nothing; a line in review becomes skipped |
+| `jobs.wake` | `POST /jobs/{id}/wake` | write | the woken job; only with `yields` |
 
 - `jobs.list` takes a `kind` filter.
 - Every row asks the app's read check, `func(ctx context.Context, kind string) bool`, before it counts or answers a job, so a table whose callers may read only some kinds serves the rows to all of them. It is required, so no default lets every caller read every kind. A job of a kind the check refuses is absent: `jobs.list` and `jobs.history` leave it out of their items and their `total`, and `jobs.get`, `jobs.cancel`, `jobs.wake` and `jobs.dismiss` answer `404 job_unknown`, the same status and body as an id no record holds, so the answer never tells the job exists. `jobs.list` asks the check once per kind in the request. A `jobs.history` page of every kind asks it of `""`: the store counts every kind's jobs at once, so a caller the check does not let read every kind is answered `400 bad_query` naming `kind`, and pages one kind at a time.
