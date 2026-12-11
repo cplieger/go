@@ -160,7 +160,7 @@ The [package reference](https://pkg.go.dev/github.com/cplieger/go/measure/v3) ha
 - Publish build information as `build_info`, an `Info` series with a `version` label. The registry prefix makes it `<prefix>_build_info{version="..."} 1`, which a query joins onto any other series of the app.
 - Declare a 1-of-n state, such as a mode or a health, as a `StateSet`, so a scrape never sees two states at 1 or none.
 - Export a count read elsewhere at its last whole read's value, beside its scope's `NewReadDescs` pair, and key alert rules on the state and the time, never on the count alone. Before the first whole read, emit no count: its state reads `unread` and its time 0.
-- Return the error from a collector whose own read failed: the scrape serves the last successful run's samples, so a firing alert never resolves on a read that told it nothing. A collector that reports its own failure as a series, such as an `up` gauge at 0, emits it and returns nil.
+- Return the error from a collector whose own read failed: the scrape serves the last successful run's samples, so a firing alert never resolves on a read that told it nothing. A collector that reports its own failure as a series, such as an `up` gauge at 0, emits it and returns nil. A collector that reads several sources in one run, such as one folder per database, emits the sources it read, calls `EmitLast` for each source that failed, and returns nil. One failed source then keeps its last good value without freezing the rest.
 - Take a value that is unknown for a while off the page with `Delete` on its label set. For a series with no labels, declare a `LabeledGauge` with no labels, whose `Delete()` removes it until the next `Set`.
 
 ## API
@@ -172,7 +172,7 @@ The [package reference](https://pkg.go.dev/github.com/cplieger/go/measure/v3) ha
 - Timing and HTTP: `NewTimer`, `(*LabeledHistogram).NewTimer` and `RecordHTTP`.
 - Errors: `DeclarationError`, whose `Metric()` and `Value()` accessors hand back the declaration a refusal names. Neither its message nor any rendering of the error prints them: the two operands sit in unexported fields, so `json.Marshal`, a nested slog record, `%#v` and a copy of the struct are safe by default.
 - Registry: `NewRegistry` with its `WithLogger` option (`RegistryOption`), `Register`, `MustRegister`, `Handler` and the `Metric` interface, which only this package can implement. An `ExportChartdata` `Desc` registers on its own too, reserving its name for a series only charts draw.
-- Collectors: `NewGaugeDesc`, `NewCounterDesc`, `NewHistogramDesc`, `NewStateSetDesc`, `NewInfoDesc`, `NewCollector`, `(*Emitter).Emit`, `(*Emitter).EmitHistogram` and `(*Emitter).EmitState`.
+- Collectors: `NewGaugeDesc`, `NewCounterDesc`, `NewHistogramDesc`, `NewStateSetDesc`, `NewInfoDesc`, `NewCollector`, `(*Emitter).Emit`, `(*Emitter).EmitHistogram`, `(*Emitter).EmitState` and `(*Emitter).EmitLast`.
 - Read state: `ReadState` with `ReadComplete`, `ReadPartial`, `ReadBlind`, `ReadUnread`, `ReadUnsupported` and `ReadExcluded`, `(ReadState).Values`, `ReadStates`, `Read`, `Whole`, `(Read).Cut`, `(Read).Under`, `FoldParts`, `FoldNeeds`, `ReadDescs`, `NewReadDescs` and `(*Emitter).EmitRead`.
 - Reading: `Declarations`, which lists every registered `Declaration`; `Gather` and `GatherOf`, which return `Family` values with their `Type`, `Sample`, `Label`, `HistogramValue`, `Bucket`, `SummaryValue` and `Quantile`; `Find` and `(*Family).Sample` pick a family and a series.
 
