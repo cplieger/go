@@ -250,7 +250,7 @@ func TestMemStoreReportClear(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.table, func(t *testing.T) {
 			m, _ := newMem(t, 0)
-			if err := m.reportClear(t.Context(), tc.table, "format"); err != nil {
+			if err := m.reportClear(t.Context(), tc.table); err != nil {
 				t.Fatalf("reportClear: %v", err)
 			}
 			var clears []toast.Clear

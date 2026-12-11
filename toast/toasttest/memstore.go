@@ -195,25 +195,33 @@ var (
 	}
 )
 
+// The reasons a Clear carries. A MemStore clears only as a format change
+// does, since toast.Store has no clear call.
+const (
+	reasonFormat  = "format"
+	reasonGroup   = "group"
+	reasonCascade = "cascade"
+)
+
 // reportClear empties table with everything its ClearGroup and cascades
 // reach, as a format change does in toaststore, and reports one Clear per
-// table emptied: table itself with reason, a table its group reached with
-// reason group and cause table, and a cascade child with reason cascade and
-// its parent as cause.
-func (m *MemStore) reportClear(ctx context.Context, table, reason string) error {
+// table emptied: table itself with reason format, a table its group reached
+// with reason group and cause table, and a cascade child with reason
+// cascade and its parent as cause.
+func (m *MemStore) reportClear(ctx context.Context, table string) error {
 	if !slices.Contains(tables, table) {
 		return errUnknownTable
 	}
 	return m.write(ctx, func(s *state) error {
-		reached := []toast.Clear{{Table: table, Reason: reason}}
+		reached := []toast.Clear{{Table: table, Reason: reasonFormat}}
 		for i := 0; i < len(reached); i++ {
 			t := reached[i].Table
 			for _, g := range clearGroups {
 				if slices.Contains(g, t) {
-					reached = appendNew(reached, g, "group", table)
+					reached = appendNew(reached, g, reasonGroup, table)
 				}
 			}
-			reached = appendNew(reached, cascadeChildren[t], "cascade", t)
+			reached = appendNew(reached, cascadeChildren[t], reasonCascade, t)
 		}
 		for i := range reached {
 			s.empty(reached[i].Table)
