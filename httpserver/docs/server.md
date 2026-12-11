@@ -21,13 +21,22 @@ With no read or write timeout, SSE, WebSocket and other long-lived responses wor
 
 Only header reading is bounded by time, so a slow request body is not. A handler that does not stream sets `ReadTimeout`. A streaming handler sets per-request deadlines with `http.ResponseController.SetReadDeadline` and `SetWriteDeadline` instead. `LimitBody` bounds the size of a body, not the time it takes to send.
 
-`srv.MaxHeaderValueCount = 64` caps how many header values a request may carry. A request refused by that cap, or by `MaxHeaderBytes`, gets its 431 below the handler. It therefore produces no access line and no security headers.
+`srv.MaxHeaderValueCount = 64` caps how many header values a request may carry, 500 (`http.DefaultMaxHeaderValueCount`) when left alone. A request refused by that cap, or by `MaxHeaderBytes`, gets its 431 below the handler. It therefore produces no access line and no security headers. Cap the header count at a proxy, or watch the server's own error log, if that refusal matters to you.
+
+`New` leaves `Protocols` nil, `net/http`'s default set, which does not include unencrypted HTTP/2. Go 1.27 clears the header deadline once it accepts an unencrypted HTTP/2 connection, so adding `UnencryptedHTTP2` to `Protocols` takes away the `ReadHeaderTimeout` guard on those connections. `New` also leaves `DisableClientPriority` alone. Set it to true to schedule HTTP/2 streams round-robin in place of Go 1.27's RFC 9218 client priorities.
 
 ### net/http's own errors
 
 `WithSlogErrorLog(level)` sends `net/http`'s connection-level lines into `slog` at `level`. The main one is `http: Accept error: ...; retrying`, the sign that the process has run out of file descriptors, which no request log reports.
 
 The level is your choice. An accept failure is fatal for a service whose only job is answering probes, and a recoverable problem for one that retries.
+
+Two of those lines quote bytes the peer sent, and the option logs the length of the quoted part in their place, keeping the remote address:
+
+- `http2: server: error reading preface from client <addr>: bogus greeting "..."`, when an HTTP/2 client opens with something other than the connection preface, becomes `... bogus greeting of <n> bytes (redacted)`.
+- `http: TLS handshake error from <addr>: <reason>` becomes `... reason of <n> bytes (redacted)`, because `crypto/tls` can quote the client's offer in the reason, such as the application protocols it asked for. `net/http`'s own reason for a plaintext request on a TLS port, `client sent an HTTP request to an HTTPS server`, is kept as it is.
+
+Every other line passes through unchanged.
 
 The option reads `slog.Default()` as each line is logged, so a server built before you install your process logger still logs through it. Any other `*log.Logger` is an assignment to `srv.ErrorLog`. With neither, `net/http`'s standard logger is used.
 
@@ -57,13 +66,15 @@ Your `RunOption`s and your `WithPreDrain`, `WithTeardown` and `WithServeExit` ho
 
 ### The pre-drain hook
 
-`WithPreDrain(fn)` runs after `ctx` is cancelled and strictly before the drain starts. Use it to mark the instance unready so a load balancer stops sending traffic, and to end long-lived connections. The signal a load balancer reads is `/readyz` on [the ops listener](#the-ops-listener), so the hook clears what its `Readyz` handler reads; `/healthz` answers its draining 503 beside it, from the [health](https://github.com/cplieger/go/tree/main/health) library's `CheckHandler`. Ending long-lived connections can mean cancelling the server's `BaseContext` or closing an SSE hub. Otherwise `Shutdown` waits the whole grace for those connections. A nil `fn` is ignored, here and in `WithTeardown` and `WithServeExit`, so a nil never clears a hook set earlier.
+`WithPreDrain(fn)` runs after `ctx` is cancelled and strictly before the drain starts. Use it to mark the instance unready so a load balancer stops sending traffic, and to end long-lived connections. The signal a load balancer reads is `/readyz` on [the ops listener](#the-ops-listener), so the hook clears what its `Readyz` handler reads. `/healthz` keeps answering 200 through the drain: a [health](https://github.com/cplieger/go/tree/main/health) `CheckHandler` answers 503 only once a check it reads turns unhealthy, so call `BeginDrain` on the `health.Status` that check reads, in this hook, if `/healthz` should report the drain too. Ending long-lived connections can mean cancelling the server's `BaseContext` or closing an SSE hub. Cancelling `BaseContext` ends every request's context, short ones included. To let those finish, cancel a context only your long-lived handlers watch. Otherwise `Shutdown` waits the whole grace for those connections. A nil `fn` is ignored, here and in `WithTeardown` and `WithServeExit`, so a nil never clears a hook set earlier.
 
 ### When Serve stops on its own
 
 `Run` has two exits, and only one is the graceful sequence. When `Serve` returns before `ctx` is cancelled, because the accept loop died or you called `Shutdown` or `Close` yourself, only the listener is gone: the connections `Serve` already accepted keep running their handlers. `Run` still calls `srv.Shutdown` to wait for them, within the same grace. Neither `WithPreDrain` nor `WithTeardown` runs, and `Run` returns the serve error joined with any shutdown error, or the shutdown error alone after a stop you drove.
 
 `WithServeExit(fn)` registers the teardown for that path. It runs after the drain, so `fn` waits, up to the grace, for every handler `Shutdown` waits for, and gets what the drain left of the grace. `Shutdown` does not wait for a hijacked connection, such as a WebSocket, and after your own `Close` it has nothing left to wait for, because `Close` lets go of every connection while its handler may still be running. A drain that times out still runs `fn`. Exactly one of the two paths runs per call. Without the option, `Run` drains and returns.
+
+Because `fn` runs after the drain, it cannot end a handler the drain waits on. `net/http`'s `Shutdown` never cancels a request's context, so a handler that waits on a context only `fn` would cancel, such as a long-lived stream, holds the drain for the whole grace. Cancel that work from a function you register with `srv.RegisterOnShutdown`, which `Shutdown` starts as the drain begins, for example by cancelling the context your `srv.BaseContext` returns. Cancelling `BaseContext` ends every request's context, short ones included. To let those finish, cancel a context only your long-lived handlers watch. That function runs on the graceful path too, when its drain starts after the `WithPreDrain` hook.
 
 `ctx` is still live there. So a teardown that waits on a goroutine stopped by the same signal context must cancel that context inside `fn`, or it waits out the whole grace. A teardown that does not depend on cancellation can go in both places: `Run(ctx, srv, ln, WithTeardown(teardown), WithServeExit(teardown))`.
 
@@ -166,8 +177,8 @@ return httpserver.RunWithOps(ctx, ops, httpserver.Served{
 - It answers `GET` and `HEAD` on `/healthz`, `/readyz` and `/metrics` only. Another path answers `not_found` and another method `method_not_allowed` with `Allow: GET, HEAD`, both as the error envelope through `Errors` (nil is `WriteError`).
 - The listener checks `Host` in one of three forms, described below.
 - All three routes log at Debug (`WithProbeLogLevel`) to `Logger`, and `Recoverer` answers a panic with `internal_error`. `ReadTimeout` is 10 s and `WriteTimeout` 30 s, since each route answers in one short response.
-- `RunWithOps` serves each `Served` with `Run` and its `Options`, and the ops listener beside them, until `ctx` ends or one fails. A product listener's return, or an ops failure, stops the rest, and every error is returned, joined. The ops listener stops only after every product `Run` has returned, so `/healthz` answers through the drain (its draining 503 included). With no `Served`, it serves the ops listener alone.
-  - Its own grace is then 1 s, and a request still running at its end is cut and logged at Warn, never returned.
+- `RunWithOps` serves each `Served` with `Run` and its `Options`, and the ops listener beside them, until `ctx` ends or one fails. A product listener's return, or an ops failure, stops the rest, and every error is returned, joined. The ops listener stops only after every product `Run` has returned, so `/healthz` answers through the drain. With no `Served`, it serves the ops listener alone.
+  - Its own grace is then 1 s, and a request still running at its end is cut and logged at Warn, never returned. An ops failure drains within the same 1 s and closes the connections left before it stops the product listeners, which also starts cancelling each probe's request context. `Close` does not wait for a handler, so a probe that ignores its request context can still be running when a product `WithTeardown` runs. Keep such a probe off what the teardown closes.
   - One `Ops` serves once. The second call closes the listeners it was given and returns an error, so passing the same `Served` twice closes what the first call is serving.
   - A listener it owns that will not close is reported as `httpserver: OPS_LISTEN_ADDR could not be closed: too many open files` for the ops listener and `httpserver: the listener of Served 0 could not be closed: too many open files` for a product one. A join over several listeners identifies each listener whose `Close` reported an error, with no address. It does not say that any socket stayed open, because a listener can release its socket and still return an error.
   - The reasons are the socket-error phrases above, `the close failed` for anything else, `closing it panicked` when `Close` itself panicked, `closing it did not finish` when the call ended without returning a result, and `closing it did not finish in time` when it was still running one second in. The close's own cause stays wrapped, except a panic, whose value is dropped.
@@ -182,7 +193,7 @@ return httpserver.RunWithOps(ctx, ops, httpserver.Served{
   - A requested stop is a clean stop: every listener given closes and `RunWithOps` returns nil, or the close failure above when one of them would not close. A Warn line names the setting and one fixed reason for what the listen context observed, so the stop is not lost. The reasons are `its context was cancelled`, `its context's deadline passed` and `its context ended`.
   - That line says the run context has ended and claims no shared cause, because two contexts can end from unrelated events and the call observes only that both ended. No caller needs an `errors.Is` arm for it.
   - With `ctx` still live there, `ListenOps`'s context alone ended, and the error is `httpserver: OPS_LISTEN_ADDR closed before serving: its context was cancelled`, built from that same set of reasons.
-  - The return is a join, so `errors.Unwrap` on it answers nil. The cancellation cause stays reachable with `errors.Is` and `errors.As` on the returned error, dropped on the same typed-nil rule as `Listen`'s. The listen context's own sentinel is not joined there, so `errors.Is(err, context.Canceled)` can be false on it where it holds on an interrupted bind. Read the stop with `CausedByCancellation`, which reads the recorded interruption, not with `errors.Is` against `context.Canceled`.
+  - The return is a join, so `errors.Unwrap` on it answers nil. The cancellation cause stays reachable with `errors.Is` and `errors.As` on the returned error, dropped on the same typed-nil rule as `Listen`'s. The listen context's own sentinel is not joined there, so `errors.Is(err, context.Canceled)` can be false on it where it holds on an interrupted bind. Read this error with `CausedByCancellation` given the context you passed `ListenOps`, which reads the recorded interruption and answers true. Given the `RunWithOps` context, which is still live, it answers false, as it does for the nil return above whatever context it is given.
 
 ### The ops listener's host check
 

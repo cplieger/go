@@ -22,49 +22,12 @@ var ErrTrailingData = errors.New("httpserver: unexpected data after JSON value")
 const MaxJSONBody int64 = 1 << 20
 
 // LimitBody caps the request body at maxBytes by replacing r.Body with an
-// http.MaxBytesReader. Call it before reading the body.
-//
-// It writes NOTHING to w, so detecting and answering an over-limit body is the
-// CALLER's job, on the read error — that error is the ONLY signal the condition
-// reliably delivers:
-//
-//	httpserver.LimitBody(w, r, maxBytes)
-//	body, err := io.ReadAll(r.Body)
-//	if tooLarge, ok := errors.AsType[*http.MaxBytesError](err); ok {
-//		// tooLarge.Limit == maxBytes. The status is yours: 413, 400, or none
-//		// at all (log it and drop the request).
-//	}
-//
-// Every read path in the package keeps that contract: DecodeJSONInto returns
-// the *http.MaxBytesError untouched, and DecodeBody maps it — like any other
-// decode failure — to a 400.
-//
-// # The connection-close signal, and when it is absent
-//
-// http.MaxBytesReader also tells net/http that the request was too large, which
-// makes the server add Connection: close and close the connection after the
-// reply rather than draining the sender's remaining bytes. It delivers that by
-// type-asserting an UNEXPORTED net/http interface on the ResponseWriter it was
-// handed, so it reaches net/http ONLY when the writer is net/http's own — no
-// third-party wrapper can satisfy an unexported method, and MaxBytesReader does
-// not walk Unwrap itself. LimitBody therefore walks w's Unwrap chain (the
-// http.ResponseController convention) and hands MaxBytesReader the writer at
-// the end of it. The middlewares here that wrap the writer to record a status
-// (Logging and Recoverer, via StatusRecorder) implement Unwrap, so a normal
-// Chain keeps the signal.
-//
-// It is still absent, with no way for this package to recover it, when:
-//
-//   - some wrapper in the chain does not implement Unwrap() http.ResponseWriter
-//     (a third-party middleware): the walk stops at that wrapper;
-//   - the handler runs under RouteTimeout / http.TimeoutHandler, whose
-//     buffering writer is not unwrappable;
-//   - w is not a net/http writer at all (an httptest.ResponseRecorder).
-//
-// In every one of those cases the read still fails with a *http.MaxBytesError —
-// which is why the caller-side check above is the contract and the close is
-// not. Independently of this signal, net/http closes the connection anyway when
-// more than 256 KiB of the body is left unread.
+// http.MaxBytesReader; call it before reading the body. It writes nothing:
+// detect an over-limit body by the *http.MaxBytesError a read returns, the one
+// signal that always arrives, and answer it yourself. It hands MaxBytesReader
+// the writer at the end of w's Unwrap chain so net/http can also close the
+// connection, which a wrapper without Unwrap, RouteTimeout or a writer
+// net/http did not make prevents. docs/requests-and-responses.md has the rest.
 func LimitBody(w http.ResponseWriter, r *http.Request, maxBytes int64) {
 	r.Body = http.MaxBytesReader(baseResponseWriter(w), r.Body, maxBytes)
 }
@@ -77,19 +40,11 @@ func LimitBody(w http.ResponseWriter, r *http.Request, maxBytes int64) {
 // writer is free to be such a type.
 const unwrapWalkLimit = 16
 
-// baseResponseWriter returns the writer at the end of w's Unwrap chain: the
-// http.ResponseWriter net/http itself passed to the handler, when every wrapper
-// in between implements Unwrap() http.ResponseWriter. It is what LimitBody
-// hands to http.MaxBytesReader so the too-large signal reaches net/http's own
-// writer (see LimitBody for why that signal cannot travel through a wrapper).
-//
-// The returned writer is used ONLY as that signal's target — never written
-// through — so unwrapping cannot bypass a wrapper's own behavior: a
-// StatusRecorder still sees, and records, everything the handler writes.
-//
-// A chain that stops early (a wrapper without Unwrap, an Unwrap returning nil)
-// yields the last writer reached, which is exactly the writer today's callers
-// pass by hand: no worse than not walking at all.
+// baseResponseWriter returns the writer at the end of w's Unwrap chain, or the
+// last one reached when a wrapper has no Unwrap or returns nil. MaxBytesReader
+// signals net/http through an unexported interface only net/http's own writer
+// has. The result is only that signal's target, never written through, so no
+// wrapper's recording is bypassed.
 func baseResponseWriter(w http.ResponseWriter) http.ResponseWriter {
 	for range unwrapWalkLimit {
 		u, ok := w.(interface{ Unwrap() http.ResponseWriter })
@@ -105,29 +60,11 @@ func baseResponseWriter(w http.ResponseWriter) http.ResponseWriter {
 	return w
 }
 
-// SetAllow sets the RFC 9110 Allow header to the set of methods a route
-// advertises as supported: the entries joined with ", " (RFC 9110 Section
-// 10.2.1, "Allow = #method"). A 405 response MUST carry the header, which is
-// why MethodNotAllowed and RequireMethod both render it here; the spec permits
-// it on any other response too, so an OPTIONS handler can advertise its route
-// with the same call.
-//
-// Entries are method tokens (http.MethodGet and friends) emitted verbatim,
-// because a method token is case-sensitive (Section 9.1): the header must name
-// what the route actually compares a request method against, not a
-// canonicalized spelling of it. An empty entry is dropped, so a set assembled
-// from configuration cannot emit the empty list element a sender must not
-// generate (Section 5.6.1.1), and an exact duplicate is collapsed because the
-// field names a set. Passing no methods sets the header to the empty value,
-// which is the spec's own encoding for "this resource allows no methods" — a
-// route disabled by configuration — and keeps the 405's MUST satisfied.
-//
-// HEAD is deliberately NOT implied by GET. The field reports what THIS route
-// advertises, and a route may refuse HEAD on purpose: net/http's ServeMux
-// serves a HEAD request from a GET pattern, so a route whose GET carries a
-// side effect (recording a heartbeat, say) registers HEAD separately to reject
-// it and must not then advertise it. Pass http.MethodHead explicitly when the
-// route serves it.
+// SetAllow sets the Allow header (RFC 9110 section 10.2.1) to allowed joined
+// with ", ", each method token as written, since a method is case-sensitive.
+// An empty entry is dropped and an exact duplicate collapsed; no methods sets
+// the empty value, "allows no methods". HEAD is not implied by GET: pass
+// http.MethodHead when the route serves it.
 func SetAllow(w http.ResponseWriter, allowed ...string) {
 	w.Header().Set("Allow", allowValue(allowed))
 }
@@ -149,38 +86,20 @@ func allowValue(allowed []string) string {
 	return strings.Join(uniq, ", ")
 }
 
-// MethodNotAllowed writes the 405 refusal for a request whose method the route
-// does not support: it sets the Allow header to the allowed set (see SetAllow)
-// and writes the standard error response (code "method_not_allowed"). It is
-// the rejection half of RequireMethod, exported because a route may permit
-// SEVERAL methods and so cannot express its refusal as a single-method guard:
-//
-//	// POST /things and GET /things are registered; HEAD is not served.
-//	mux.HandleFunc("HEAD /things", func(w http.ResponseWriter, r *http.Request) {
-//		httpserver.MethodNotAllowed(w, r, http.MethodGet, http.MethodPost)
-//	})
-//
-// A handler that dispatches on the method itself (a switch over r.Method)
-// calls it from the default branch with the same list. Either way the 405
-// carries the full Allow list RFC 9110 requires, instead of the one method a
-// guard could name.
+// MethodNotAllowed writes the 405 for a request whose method the route does
+// not support: the Allow header set to allowed (see SetAllow) and the standard
+// method_not_allowed error response. It serves a route that permits several
+// methods, from a route registered to refuse one or a method switch's default
+// branch.
 func MethodNotAllowed(w http.ResponseWriter, r *http.Request, allowed ...string) {
 	SetAllow(w, allowed...)
 	WriteError(w, r, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
 }
 
-// RequireMethod reports whether the request method equals method. On a mismatch
-// it writes the standard 405 via MethodNotAllowed, naming method as the only
-// allowed one, and returns false, so a handler can guard with:
-//
-//	if !httpserver.RequireMethod(w, r, http.MethodPost) {
-//		return
-//	}
-//
-// A route that permits more than one method has no single method to require:
-// route each method with the mux (net/http's method-prefixed patterns) or
-// dispatch on r.Method, and refuse the rest with MethodNotAllowed so the 405
-// advertises the whole set.
+// RequireMethod reports whether the request method equals method. On a
+// mismatch it writes the 405 via MethodNotAllowed, naming method alone, and
+// returns false. A route that permits several methods refuses the rest with
+// MethodNotAllowed instead, so its Allow header names the whole set.
 func RequireMethod(w http.ResponseWriter, r *http.Request, method string) bool {
 	if r.Method != method {
 		MethodNotAllowed(w, r, method)

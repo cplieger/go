@@ -7,38 +7,13 @@ import (
 	"github.com/cplieger/go/httpserver/v3"
 )
 
-// FuzzClassifyBind asserts the classifier never panics and holds four
-// invariants:
-//
-//  1. Split agreement — ClassifyBind returns BindInvalid exactly when
-//     net.SplitHostPort rejects the input: the STRUCTURAL host:port split is
-//     exactly stdlib's, with no private dialect on top. (Service-name lookup
-//     and port validation stay net.Listen's; a splittable addr can still fail
-//     to listen. This pin is deliberately implementation-adjacent — its job
-//     is to fail if the parser is ever swapped for one with a different
-//     grammar, not to re-derive the split.)
-//  2. Door agreement — for any splittable input, ClassifyBind(addr) equals
-//     ClassifyBindHost(host-part): the two public doors share one
-//     classification, so an app using the classify-the-unsplit-input
-//     fallback recipe cannot diverge from an app splitting up front.
-//  3. Totality of the host door — ClassifyBindHost never returns
-//     BindInvalid, and every result of either door is one of the three
-//     declared classes (String() never renders a number).
-//  4. Case-insensitivity over ASCII case — classification never depends on
-//     letter case ("LOCALHOST", "Localhost", IPv6 hex digits), the drift axis
-//     that produced web-terminal-server's spurious exposure warning.
-//  5. No fold laundering — a BindLoopback verdict implies the host is pure
-//     ASCII, so no non-ASCII byte sequence can ever be read as loopback.
-//
-// Invariant 4 is stated over an ASCII-only case change, not strings.ToUpper /
-// strings.ToLower. Those apply full Unicode case mapping, which maps a
-// non-ASCII rune ONTO an ASCII letter (U+017F -> "S", U+212A -> "k"), so they
-// do not produce another spelling of the same host — they produce a DIFFERENT
-// host. "LOCALHOſT" uppercases to the literal "LOCALHOST", which is loopback
-// and correctly so, while "LOCALHOſT" itself is exposed and equally correctly
-// so: the classifier folds ASCII only, deliberately, and bindclass.go says why.
-// The weekly fuzz found that with the U+017F seed below, and invariant 5 is
-// what now carries the property those three seeds were added for.
+// FuzzClassifyBind holds, for every input: ClassifyBind returns BindInvalid
+// exactly when net.SplitHostPort rejects it, so a parser with another grammar
+// fails here; a splittable input classifies as ClassifyBindHost of its host;
+// ClassifyBindHost never returns BindInvalid and no result renders a number;
+// ASCII letter case never changes the class; and a BindLoopback host is pure
+// ASCII. The case change is ASCII-only because strings.ToUpper maps U+017F
+// onto "S" and so spells a different host.
 func FuzzClassifyBind(f *testing.F) {
 	seeds := []string{
 		":9848", "0.0.0.0:9848", "[::]:9848",

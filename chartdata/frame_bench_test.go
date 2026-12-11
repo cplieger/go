@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/go/chartdata/v2"
-	"github.com/cplieger/go/measure/v2"
+	"github.com/cplieger/go/measure/v3"
 )
 
 // ceilingSeries is a SeriesFrame's input at MaxValues: 1,000 series of

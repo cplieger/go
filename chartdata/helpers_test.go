@@ -11,7 +11,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/go/chartdata/v2"
-	"github.com/cplieger/go/measure/v2"
+	"github.com/cplieger/go/measure/v3"
 )
 
 var nan = math.NaN()

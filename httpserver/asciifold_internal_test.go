@@ -54,16 +54,10 @@ func TestEqualASCIIFold(t *testing.T) {
 	}
 }
 
-// TestEqualASCIIFoldDivergesFromStringsEqualFold is the red-check for the
-// reason this function exists: it asserts that the laundering inputs above are
-// exactly the cases where the stdlib would have said yes. If a future Go
-// release stopped folding them, this test says so rather than letting the local
-// helper look gratuitous.
-//
-// It also pins the second, separate laundering channel: U+0130 passes
-// strings.EqualFold (Unicode SIMPLE folding cannot reach it) but strings.ToLower
-// maps it to 'i'. The two mechanisms admit different inputs, so a gate is only
-// closed when it folds ASCII rather than picking either stdlib helper.
+// TestEqualASCIIFoldDivergesFromStringsEqualFold asserts the laundering inputs
+// above are exactly where strings.EqualFold says yes, and that U+0130, which
+// EqualFold does not fold, still lowercases to 'i' under strings.ToLower: the
+// two helpers admit different inputs, and only an ASCII fold closes both.
 func TestEqualASCIIFoldDivergesFromStringsEqualFold(t *testing.T) {
 	t.Parallel()
 	foldLaunderings := []struct{ nonASCII, ascii string }{
@@ -130,19 +124,10 @@ func TestLowerASCIIString(t *testing.T) {
 	}
 }
 
-// TestLowerASCIIStringLaunderingSetIsExactlyTwoRunes is the tripwire behind
-// CanonicalHost's byte-exact claim, and it is an exhaustive statement rather
-// than a sample: over all 1,114,112 code points, exactly two runes lowercase
-// under strings.ToLower into a string made only of bytes CanonicalHost's
-// validHostname accepts — U+0130 to "i" and U+212A to "k". Measured identical
-// on go1.26.7 (Unicode 15) and go1.27.0 (Unicode 17), so the set is a property
-// of Unicode case mapping and not of one toolchain.
-//
-// Two things this catches that a fixed table cannot. A future Unicode bump
-// adding a third such rune fails here, naming it, instead of silently widening
-// every gate built on a Unicode fold. And it red-checks the local fold: if
-// lowerASCIIString ever started agreeing with strings.ToLower on these runes,
-// the second half fails.
+// TestLowerASCIIStringLaunderingSetIsExactlyTwoRunes checks all 1,114,112 code
+// points: exactly U+0130 ("i") and U+212A ("k") lowercase under strings.ToLower
+// into bytes CanonicalHost's validHostname accepts. A Unicode bump that adds a
+// third fails here naming it, and lowerASCIIString must refuse all of them.
 func TestLowerASCIIStringLaunderingSetIsExactlyTwoRunes(t *testing.T) {
 	t.Parallel()
 
