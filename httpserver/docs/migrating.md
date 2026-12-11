@@ -2,7 +2,7 @@
 
 This page lists, newest first, what each breaking release of httpserver asks you to change. Do the edits of every release between your version and the new one, oldest first. The move from v1 is the README's [Moving from v1](../README.md#moving-from-v1) list.
 
-## Upgrading to v3.0.0-dev.19
+## Upgrading to v3.0.0-dev.20
 
 `DecodeJSONInto` and `DecodeBody` now refuse a JSON object member that names no field of the struct it decodes into, at any depth, where they dropped it. A client that misspells a member, such as `"intall"`, now gets an error instead of a saved default. They also treat a body of only `null` decoded into a struct, or a pointer to one, as no body. `DecodeBody` answers both with its usual 400 `bad_request`, and `DecodeJSONInto` returns an error you match with `errors.Is`:
 
