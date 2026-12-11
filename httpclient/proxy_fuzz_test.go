@@ -17,6 +17,7 @@ func FuzzProxyFunc_fixed_refusal_or_kept_url(f *testing.F) {
 		"", "http://u:p@proxy.example:3128", "https://proxy.example/", "proxy.example:3128",
 		"socks5://proxy.example", "http://:3128", "http://proxy.example:0", "http://proxy.example/p",
 		"http://proxy.example?q", "http://proxy.example#", "http://[::1]:3128", "HTTP://Proxy.Example",
+		"socks5h://u:p@proxy.example:1080", "socks4://proxy.example",
 	} {
 		f.Add(seed)
 	}

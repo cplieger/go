@@ -2,6 +2,17 @@
 
 This page lists, newest first, what each release of measure asks you to change. A release not listed here needs no change on your side.
 
+## Upgrading to v3.0.0-dev.1
+
+These changes ship first in `measure/v3.0.0-dev.1`. A collect function now returns an error, and a failed read is said only by returning it, so a collector can no longer forget to keep its last good series. The registry also lists its declarations.
+
+1. Change every import of `github.com/cplieger/go/measure/v2` to `github.com/cplieger/go/measure/v3`, and the `require` line in your `go.mod` to `github.com/cplieger/go/measure/v3 v3.0.0-dev.1`.
+2. Give every function you pass to `NewCollector` the signature `func(ctx context.Context, e *measure.Emitter) error`, and end it with `return nil`. A run that returns nil serves what it emitted, as a run that did not call `Keep` did before.
+3. Replace each `e.Keep(err)` with `return err`. A run that returns an error serves the collector's last successful run again, or nothing before its first, exactly as `Keep` did, and `Emitter.Keep` is gone.
+4. Where a collect function's read can fail and it emitted nothing or a partial run on that error, decide which you mean. Return the error to keep serving the last good run, which keeps a firing alert from resolving on a read that told it nothing. Return nil after emitting a series that reports the failure itself, such as an `up` gauge at 0, when that series is what your alerts read.
+5. The failed-read warning's `cause` attribute is `deadline`, `canceled` or `other`. The `none` class is gone, since a nil error is a successful run.
+6. New: `Registry.Declarations()` returns every registered declaration in registration order, each with its registered name and label names, whether or not it has a series yet. It needs no change on your side.
+
 ## Upgrading to v2.2.0-dev.1
 
 These changes ship first in `measure/v2.2.0-dev.1`, the next dev tag above the highest stable tag, `measure/v2.1.0`.

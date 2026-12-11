@@ -3,7 +3,7 @@ module github.com/cplieger/go/webbundle
 go 1.27.5
 
 require (
-	github.com/cplieger/go/httpserver/v3 v3.0.0-dev.13
+	github.com/cplieger/go/httpserver/v3 v3.0.0-dev.15
 	github.com/evanw/esbuild v0.28.2
 	golang.org/x/net v0.65.0
 )
@@ -11,7 +11,7 @@ require (
 require (
 	github.com/cplieger/go/errcode v1.0.0-dev.4 // indirect
 	github.com/cplieger/go/jsonx v1.2.0-dev.3 // indirect
-	github.com/cplieger/go/ssrf/v2 v2.0.0-dev.4 // indirect
+	github.com/cplieger/go/ssrf/v2 v2.0.0-dev.7 // indirect
 	github.com/cplieger/go/textsafe v1.2.0-dev.2 // indirect
 	github.com/cplieger/go/urlform v1.3.0-dev.2 // indirect
 	golang.org/x/sys v0.51.0 // indirect

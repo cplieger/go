@@ -93,6 +93,14 @@ func TestRemoved(t *testing.T) {
 		"tsExpect", "tsKeyedResult", "tsActionState", "tsPrepared",
 		"isErrorCode",
 		"feedRow", "personOnlyText", "ownHeaders", "maxIdempotencyKey",
+		"WithDeadsetEdges", "WithDeadsetEdgesFile", "options.edgesPath", "options.edgesOutput", "overEdgesCap",
+		"roleDeadsetEdges", "deadsetEdgesFile", "edgePrefix", "edgeBecause", "defaultEdgesDescription", "edgesMaxBytes",
+		"edge", "edgesDocument", "edgesDocument.encode", "readEdgesDocument", "generator.renderDeadsetEdges",
+		"edgeScope", "generator.newEdgeScope", "generator.registeredPackages", "resolvedPath", "below",
+		"edgeScope.hasPackage", "edgeScope.module", "packageScope", "goScope", "pathScope", "refUnsafe", "percentEncode", "manifestName",
+		"edgeSet", "edgeSet.add", "generator.generatedEdges", "generator.typeEdges", "edgeSet.unionFields", "edgeSet.field", "edgeSet.member",
+		"generator.enumEdges", "edgeSegment", "tsComponent", "isTSIdent",
+		"embedInfo", "structDeclaration", "ownFields", "ownEmbeds",
 	} {
 		t.Run(name, func(t *testing.T) {
 			if names[name] {
@@ -100,7 +108,10 @@ func TestRemoved(t *testing.T) {
 			}
 		})
 	}
-	for _, file := range []string{"check.go", "check_test.go", "check_internal_test.go", "wireversion.go", "documentonly_internal_test.go", "servers_test.go", "golden_evidence_test.go"} {
+	for _, file := range []string{
+		"check.go", "check_test.go", "check_internal_test.go", "wireversion.go", "documentonly_internal_test.go", "servers_test.go", "golden_evidence_test.go",
+		"deadset.go", "deadset_test.go", "deadset_refform_test.go", "deadset_fifo_test.go", "testdata/deadsetwire",
+	} {
 		t.Run(file, func(t *testing.T) {
 			if _, err := os.Lstat(file); err == nil {
 				t.Errorf("%s still exists", file)

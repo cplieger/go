@@ -528,7 +528,7 @@ func TestGenerateWritesUnderTSDir(t *testing.T) {
 	}
 	want := []string{
 		"web/wire/arbitraries.gen.ts", "web/wire/client.gen.ts", "web/wire/constants.gen.ts", "web/wire/decoders.gen.ts",
-		"web/wire/events.gen.ts", "web/wire/types.gen.ts", "web/wire/validators.gen.ts",
+		"web/wire/events.gen.ts", "web/wire/types.gen.ts", "web/wire/validators.gen.ts", "web/wire/wiregen-manifest.json",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("Generate wrote:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))

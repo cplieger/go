@@ -63,6 +63,12 @@ Nothing here imports a cplieger repository outside this one.
 | [`wiregen`](wiregen) | Generates TypeScript types, validating JSON decoders, a typed HTTP client and an OpenAPI 3.1 document from your Go structs and endpoint table, so your TypeScript front end checks every payload your Go server sends. |
 | [`webbundle`](webbundle) | Builds your single-page app's web bundle at build time with esbuild: content-hashed scripts and stylesheets, shells that name them, licence notices, icons and the manifest `httpserver` serves. |
 
+### Testing
+
+| Module | What it does |
+| --- | --- |
+| [`apptest`](apptest) | Checks from your Go app's own tests that its packages import only what your import rules allow, and that its shipped Prometheus and Loki alert rules still read the metrics, condition codes and log lines the app writes. |
+
 ## Disclaimer
 
 This project is built with care and follows security best practices, but it is intended for personal / self-hosted use. No guarantees of fitness for production environments. Use at your own risk.

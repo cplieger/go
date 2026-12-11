@@ -62,7 +62,7 @@ func TestHistogramDescConstructionErrorsSurfaceAtRegister(t *testing.T) {
 		"reserved label":      {NewHistogramDesc("h", "h", UnitNone, []string{"__x"}, nil), "reserved"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			err := NewRegistry("").Register(NewCollector(func(context.Context, *Emitter) {}, tc.d))
+			err := NewRegistry("").Register(NewCollector(func(context.Context, *Emitter) error { return nil }, tc.d))
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("Register = %v, want an error naming %s", err, tc.want)
 			}

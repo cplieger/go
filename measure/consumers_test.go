@@ -131,7 +131,7 @@ func TestEveryConsumerSeriesRegistersUnchanged(t *testing.T) {
 				}
 			}
 			if len(descs) > 0 {
-				if err := r.Register(NewCollector(func(context.Context, *Emitter) {}, descs...)); err != nil {
+				if err := r.Register(NewCollector(func(context.Context, *Emitter) error { return nil }, descs...)); err != nil {
 					t.Errorf("the collector's families: Register = %v", err)
 				}
 			}

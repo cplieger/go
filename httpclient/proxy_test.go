@@ -231,7 +231,8 @@ func TestProxyFunc_refuses_without_echoing_the_value(t *testing.T) {
 		{"bare_host_port", cred + "Yj4Rt8.Lk2:3128", httpclient.ProxyNoScheme},
 		{"bare_host", "Yj4Rt8.Lk2", httpclient.ProxyNoScheme},
 		{"unparsable_port", "hTTp://" + cred + "Yj4Rt8.Lk2:31x8", httpclient.ProxyUnparsable},
-		{"socks_scheme", "sOcKs5://" + cred + "Yj4Rt8.Lk2:1080", httpclient.ProxyBadScheme},
+		{"ftp_scheme", "fTp://" + cred + "Yj4Rt8.Lk2:2121", httpclient.ProxyUnsupportedScheme},
+		{"socks4_scheme", "sOcKs4://" + cred + "Yj4Rt8.Lk2:1080", httpclient.ProxyUnsupportedScheme},
 		{"no_host", "hTTp://" + cred + ":3128", httpclient.ProxyNoHost},
 		{"port_out_of_range", "hTTpS://" + cred + "Yj4Rt8.Lk2:99999", httpclient.ProxyBadPort},
 		{"port_zero", "hTTp://" + cred + "Yj4Rt8.Lk2:0", httpclient.ProxyBadPort},
@@ -240,6 +241,9 @@ func TestProxyFunc_refuses_without_echoing_the_value(t *testing.T) {
 		{"empty_query", "hTTp://" + cred + "Yj4Rt8.Lk2:3128?", httpclient.ProxyHasQuery},
 		{"fragment", "hTTp://" + cred + "Yj4Rt8.Lk2:3128#Fr4gZ", httpclient.ProxyHasFragment},
 		{"empty_fragment", "hTTp://" + cred + "Yj4Rt8.Lk2:3128#", httpclient.ProxyHasFragment},
+		{"socks5_path", "sOcKs5://" + cred + "Yj4Rt8.Lk2:1080/Pq7Zt", httpclient.ProxyHasPath},
+		{"socks5h_query", "sOcKs5h://" + cred + "Yj4Rt8.Lk2:1080?Qz7k=Vb3n", httpclient.ProxyHasQuery},
+		{"socks5h_fragment", "sOcKs5h://" + cred + "Yj4Rt8.Lk2:1080#Fr4gZ", httpclient.ProxyHasFragment},
 	}
 	for _, tc := range cases {
 		for _, input := range []httpclient.ProxyInput{httpclient.ProxyHTTP, httpclient.ProxyHTTPS} {
@@ -259,9 +263,52 @@ func TestProxyFunc_refuses_without_echoing_the_value(t *testing.T) {
 				if pe.Input != input || pe.Reason != tc.reason {
 					t.Errorf("ProxyError = {%v %v}, want {%v %v}", pe.Input, pe.Reason, input, tc.reason)
 				}
-				for _, rendered := range []string{err.Error(), fmt.Sprintf("%+v", err), fmt.Sprintf("%#v", err)} {
+				for _, rendered := range []string{err.Error(), fmt.Sprintf("%+v", err), fmt.Sprintf("%#v", err), pe.ProxyReason()} {
 					if run := sharedRun(rendered, tc.value, 4); run != "" {
 						t.Errorf("rendering %q contains %q from the value", rendered, run)
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestProxyFunc_accepts_and_routes_every_dialable_scheme(t *testing.T) {
+	authorities := map[string]struct{ userinfo, port string }{
+		"host":          {"", ""},
+		"port":          {"", ":1080"},
+		"userinfo":      {"Zx9Q:Wq7Kp3Vm@", ""},
+		"userinfo_port": {"Zx9Q:Wq7Kp3Vm@", ":1080"},
+	}
+	routes := []struct{ request, via string }{
+		{"http://api.example/x", "http"},
+		{"https://api.example/x", "https"},
+		{"http://api.internal.example/x", ""},
+		{"https://api.internal.example/x", ""},
+		{"https://127.0.0.1/x", ""},
+	}
+	for _, scheme := range []string{"http", "https", "socks5", "socks5h"} {
+		for name, a := range authorities {
+			t.Run(scheme+"_"+name, func(t *testing.T) {
+				proxies := map[string]string{
+					"http":  scheme + "://" + a.userinfo + "plain.proxy.example" + a.port,
+					"https": scheme + "://" + a.userinfo + "tls.proxy.example" + a.port,
+				}
+				fn, err := httpclient.ProxyFunc(proxies["http"], proxies["https"], "internal.example")
+				if err != nil {
+					t.Fatalf("ProxyFunc: %v", err)
+				}
+				for _, r := range routes {
+					req, err := http.NewRequest(http.MethodGet, r.request, http.NoBody)
+					if err != nil {
+						t.Fatal(err)
+					}
+					got, err := fn(req)
+					if err != nil {
+						t.Fatalf("proxy func: %v", err)
+					}
+					if gotS := urlString(got); gotS != proxies[r.via] {
+						t.Errorf("proxy for %s = %q, want %q", r.request, gotS, proxies[r.via])
 					}
 				}
 			})
@@ -319,16 +366,16 @@ func TestProxyFunc_unparsable_value_wraps_nothing(t *testing.T) {
 
 func TestProxyError_ProxyReason_is_the_fixed_reason_text(t *testing.T) {
 	want := map[httpclient.ProxyReason]string{
-		httpclient.ProxyNoScheme:    "no_scheme",
-		httpclient.ProxyUnparsable:  "unparsable",
-		httpclient.ProxyBadScheme:   "bad_scheme",
-		httpclient.ProxyNoHost:      "no_host",
-		httpclient.ProxyBadPort:     "bad_port",
-		httpclient.ProxyHasPath:     "has_path",
-		httpclient.ProxyHasQuery:    "has_query",
-		httpclient.ProxyHasFragment: "has_fragment",
-		httpclient.ProxyReason(0):   "ProxyReason(0)",
-		httpclient.ProxyReason(99):  "ProxyReason(99)",
+		httpclient.ProxyNoScheme:          "no_scheme",
+		httpclient.ProxyUnparsable:        "unparsable",
+		httpclient.ProxyUnsupportedScheme: "unsupported_scheme",
+		httpclient.ProxyNoHost:            "no_host",
+		httpclient.ProxyBadPort:           "bad_port",
+		httpclient.ProxyHasPath:           "has_path",
+		httpclient.ProxyHasQuery:          "has_query",
+		httpclient.ProxyHasFragment:       "has_fragment",
+		httpclient.ProxyReason(0):         "ProxyReason(0)",
+		httpclient.ProxyReason(99):        "ProxyReason(99)",
 	}
 	for reason, text := range want {
 		t.Run(text, func(t *testing.T) {
