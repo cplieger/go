@@ -30,16 +30,11 @@ func WithRateLimitError(code errcode.Code, msg string) RateLimitOption {
 	}
 }
 
-// WithRateLimitResponder sets the ErrorResponder that writes the 429 body when a
-// request is denied. It defaults to WriteError - the JSON envelope; supply one
-// to render the 429 on a different content type, for example an XML endpoint
-// returning its own error document. The responder owns writing the status and
-// headers (the Retry-After hint is already set on w when it runs). A nil
-// responder is ignored, keeping the default.
-//
-// It composes with WithRateLimitError rather than replacing it: the code and
-// message that option sets are the ones handed to the responder, so an app keeps
-// one error taxonomy across both renderings.
+// WithRateLimitResponder sets the ErrorResponder that writes the 429 when a
+// request is denied, WriteError by default, for example to answer on another
+// content type. It runs with Retry-After already set on w, owns the status and
+// headers, and receives the code and message WithRateLimitError sets. A nil
+// responder is ignored.
 func WithRateLimitResponder(fn ErrorResponder) RateLimitOption {
 	return func(c *rateLimitConfig) {
 		if fn != nil {
@@ -61,39 +56,13 @@ func WithRateLimitWhen(pred func(*http.Request) bool) RateLimitOption {
 	}
 }
 
-// RateLimiter returns middleware that throttles requests through a single
-// shared token bucket (standard library only, no external dependency). burst is
-// the maximum number of tokens and the initial fill; interval is the time to
-// accrue one token (the refill cadence). Each admitted request consumes one
-// token; a request that arrives with the bucket empty is answered with a 429
-// via WriteError(w, r, http.StatusTooManyRequests, "rate_limited", "rate limit
-// exceeded") (code and message overridable with WithRateLimitError, the
-// rendering with WithRateLimitResponder) and does not reach the next handler.
-// The 429 carries a conservative Retry-After hint: the whole seconds for the
-// CURRENT token deficit to refill at the configured
-// rate — at most ceil(interval) when the bucket was just emptied, less when it
-// is already partially refilled — clamped to at least 1s.
-//
-// The bucket is process-wide for the middleware instance — shared across all
-// requests and all clients — so it bounds the AGGREGATE rate of the wrapped
-// route. That is the right tool for capping an expensive shared resource (for
-// example, spawning a heavy child process per request), not for per-client
-// fairness. Per-client and per-key limits are KeyedRateLimiter.
-//
-// A non-positive burst or a non-positive interval disables limiting: the
-// middleware returns the next handler unwrapped (mirroring RouteTimeout's
-// non-positive "off" contract), so a config-driven zero cleanly means "no
-// limit".
-//
-// Apply it to the specific handler you want to throttle, and pair it with
-// WithRateLimitWhen to gate only the expensive method+path when the handler
-// serves several:
-//
-//	sessions := httpserver.RateLimiter(6, time.Second,
-//		httpserver.WithRateLimitWhen(func(r *http.Request) bool {
-//			return r.Method == http.MethodPost
-//		}),
-//	)(sessionsHandler)
+// RateLimiter returns middleware that throttles requests through one token
+// bucket shared by every request and client: burst tokens, initially full, one
+// more every interval, one per admitted request. An empty bucket answers 429
+// rate_limited (WithRateLimitError, WithRateLimitResponder) with a Retry-After
+// of the seconds until the missing fraction of a token refills, at least 1,
+// and does not call next. A non-positive burst or interval returns next
+// unwrapped. Per-client limits are KeyedRateLimiter's.
 func RateLimiter(burst int, interval time.Duration, opts ...RateLimitOption) Middleware {
 	if burst <= 0 || interval <= 0 {
 		// "Off": return the handler untouched, so a zero from config means
@@ -156,19 +125,11 @@ func (b *tokenBucket) allow() (ok bool, retryAfterSecs int) {
 	return false, b.retryAfterSecondsLocked()
 }
 
-// allowLocked is the clock-injectable core of allow: it refills the bucket for
-// the time elapsed since the last call, caps the pool at burst, consumes one
-// token, and reports whether a token was available. The caller must hold b.mu.
-// Taking now as a parameter keeps the refill/consume math deterministically
-// testable without sleeping.
-//
-// A now earlier than the last observed time counts as zero elapsed and
-// re-anchors the timeline at now (exactly x/time/rate's advance semantics): the
-// pool can never go negative through a backwards reading, and refill resumes
-// immediately on the new timeline instead of stalling until the clock
-// re-passes the old anchor. The production call site reads the clock under the
-// lock, so successive monotonic readings cannot go backwards; the guard makes
-// the math total over its input domain anyway.
+// allowLocked refills the bucket for the time since the last call, capped at
+// burst, then takes a token if one is there; the caller holds b.mu. A now
+// before the last reading counts as zero elapsed and re-anchors at now, as
+// x/time/rate's advance does, so the pool never goes negative and refill never
+// stalls.
 func (b *tokenBucket) allowLocked(now time.Time) bool {
 	if b.last.IsZero() {
 		b.tokens = b.burst
@@ -189,15 +150,10 @@ func (b *tokenBucket) allowLocked(now time.Time) bool {
 	return false
 }
 
-// retryAfterSecondsLocked returns the whole-second Retry-After hint for a
-// denied request: the time for the CURRENT deficit (the fraction of a token
-// still missing) to accrue at the refill rate, rounded up and clamped to at
-// least 1s. Scaling to the actual deficit rather than a full token is the
-// x/time/rate durationFromTokens approach: a bucket denied at 0.9 tokens hints
-// the seconds to accrue 0.1, not a full interval. The hint stays conservative
-// for the requesting client (rounded up, never below 1s); under contention on
-// the shared bucket it is best-effort either way. The caller must hold b.mu
-// so the deficit is read from the same state that produced the deny.
+// retryAfterSecondsLocked returns the whole seconds for the missing fraction
+// of a token to accrue, rounded up and at least 1 (x/time/rate's
+// durationFromTokens approach). The caller holds b.mu, so the deficit is the
+// one that produced the deny.
 func (b *tokenBucket) retryAfterSecondsLocked() int {
 	deficit := 1 - b.tokens
 	if deficit <= 0 {
@@ -234,15 +190,11 @@ const (
 
 // FailedAuthRateLimit throttles requests for which when reports a failed
 // credential through one aggregate bucket (burst 10, one token per 6s),
-// answering 429 "too_many_auth_failures" with msg (empty: "too many failed
-// authentication attempts"). A valid credential never draws a token; a nil
-// when limits every request, for a caller that filters failed attempts first.
-// when runs on every request, and the access-line flood is bounded only with
-// the limiter outside Logging. Use RateLimiter directly for other numbers.
-//
-// opts apply after the preset's own, so WithRateLimitResponder renders the
-// 429 on another content type; a non-nil WithRateLimitWhen or a
-// WithRateLimitError in opts replaces the preset's predicate or envelope.
+// answering 429 too_many_auth_failures with msg, empty meaning "too many
+// failed authentication attempts". A nil when limits every request. opts apply
+// after the preset's own, so a non-nil WithRateLimitWhen or a
+// WithRateLimitError replaces its predicate or envelope. docs/middleware.md
+// has the rest.
 func FailedAuthRateLimit(when func(*http.Request) bool, msg string, opts ...RateLimitOption) Middleware {
 	if msg == "" {
 		msg = failedAuthDefaultMsg

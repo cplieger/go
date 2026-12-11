@@ -7,26 +7,11 @@ import (
 	"github.com/cplieger/go/httpserver/v3"
 )
 
-// FuzzCanonicalRequestPath_idempotentAndExactVerdict fuzzes the parser over
-// arbitrary bytes (a request path is untrusted input) and holds five invariants:
-//
-//  1. Idempotence — CanonicalRequestPath(clean) returns (clean, true). The
-//     value handed back must itself BE canonical, or a caller that refuses a
-//     request and redirects to clean would refuse the redirect too, and a
-//     caller comparing against a stored clean path could never match.
-//  2. Verdict exactness — canonical is exactly p == clean, never a looser or
-//     stricter reading of "the mux routes this". A verdict that drifts from the
-//     returned value is the one way this surface can lie to both of its
-//     callers at once.
-//  3. Rooted output — clean is never empty and always begins with "/", so a
-//     caller can treat it as a path without re-checking (net/http's own
-//     cleanPath roots its input the same way).
-//  4. Structurally canonical output — clean contains no "//" and no "." or
-//     ".." element. This is what "canonical" MEANS spelled out
-//     structurally, independent of the equality in invariant 1, so a cleaner
-//     that became idempotent by simply returning its input would still fail.
-//  5. Bounded output — len(clean) <= len(p)+1. Rooting adds at most one byte
-//     and cleaning only removes them, so no input can make the result grow.
+// FuzzCanonicalRequestPath_idempotentAndExactVerdict fuzzes arbitrary bytes and
+// holds five invariants: CanonicalRequestPath(clean) is (clean, true), so a
+// redirect to clean is never refused itself; canonical is exactly p == clean;
+// clean is rooted; clean has no "//", "." or ".." element, which an
+// input-returning cleaner would fail; and len(clean) <= len(p)+1.
 func FuzzCanonicalRequestPath_idempotentAndExactVerdict(f *testing.F) {
 	seeds := []string{
 		"", "/", "//", "///", "/beat", "/beat/", "/beat/api", "/beat/api/",

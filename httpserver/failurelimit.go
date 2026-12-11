@@ -36,21 +36,12 @@ type FailureLimits struct {
 }
 
 // FailureLimiter throttles clients that keep failing to authenticate, by
-// client key and across every key, without ever being moved by a request it
-// throttles. It is for a handler that must check a credential before it can
-// tell the client anything: the handler asks Decide once per request and
-// answers a throttled request the same way whatever it presented.
-//
-// A key is a client address, an IPv4 address whole and an IPv6 address
-// masked to FailureLimits.IPv6Prefix bits; an invalid address is one shared
-// key. A key the application marks good, under a group it names, is exempt
-// from the global window while the mark lasts and the key's own window holds
-// no failure, so a spray across many addresses cannot throttle a client that
-// has recently succeeded.
-//
-// All state is in memory and resets at a restart. It logs nothing and
-// returns no error after construction, so a group name never leaves it. It
-// is safe for concurrent use; every method runs under one lock.
+// client key and across every key, and a request it throttles never moves its
+// counts. A handler asks Decide once per request and answers a throttled
+// request the same way whatever it presented. A key is the client address, an
+// IPv6 one masked to FailureLimits.IPv6Prefix bits. State is in memory,
+// nothing is logged, and it is safe for concurrent use. docs/trust-checks.md
+// has the rest.
 type FailureLimiter struct {
 	now      func() time.Time
 	keys     map[netip.Prefix]*keyFailures
@@ -144,15 +135,12 @@ func (l FailureLimits) validate() error {
 	return nil
 }
 
-// Decide is the limiter's one question per request. It reports whether
-// client is throttled, and for how long, from the state before this request:
-// when its key's window is full, or when the global window is full and the
-// key is not exempt. wait is the longer of the waits that apply. A throttled
-// answer changes nothing, so a throttled request can neither charge a window
-// nor move a key in or out of the held set. When the answer is not throttled
-// and failure is true, the failure is charged to the key's window and the
-// global window. Asking once per request, before anything is written, is
-// what keeps concurrent requests from passing a full window together.
+// Decide reports whether client is throttled, and for how long, from the state
+// before this request: its key's window is full, or the global window is full
+// and the key is not exempt; wait is the longer wait that applies. A throttled
+// answer changes nothing. Otherwise a true failure is charged to the key's and
+// the global window. Call it once per request, before writing anything, so
+// concurrent requests cannot pass a full window together.
 func (f *FailureLimiter) Decide(client netip.Addr, failure bool) (throttled bool, wait time.Duration) {
 	key := f.keyOf(client)
 	f.mu.Lock()

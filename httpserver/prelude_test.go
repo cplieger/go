@@ -617,20 +617,10 @@ func TestDecodeJSONInto_absentBodyIsEOF(t *testing.T) {
 	}
 }
 
-// --- LimitBody: the over-the-wire contract -----------------------------------
-//
-// LimitBody's two effects have very different reliability, and both are pinned
-// here because a consumer's error handling depends on knowing which is which:
-//
-//   - the read fails with a *http.MaxBytesError: ALWAYS, in every composition.
-//   - net/http closes the connection: only when the MaxBytesReader was handed
-//     net/http's OWN writer. The signal is an unexported net/http interface, so
-//     no wrapper can carry it; LimitBody walks the Unwrap chain to reach past
-//     httpserver's own recorders, and cannot reach past a wrapper that does not
-//     unwrap (see the opaque-wrapper and RouteTimeout cases below).
-//
-// The tests use a real server because the close is a transport-level effect an
-// httptest.ResponseRecorder cannot show.
+// LimitBody over the wire: the read fails with *http.MaxBytesError in every
+// composition, while net/http closes the connection only when MaxBytesReader
+// reached its own writer. A real server shows the close, which a recorder
+// cannot.
 
 // limitProbeResult is what one over-limit request looked like from both ends.
 type limitProbeResult struct {
@@ -641,22 +631,11 @@ type limitProbeResult struct {
 }
 
 // runLimitBodyProbe serves one POST of bodyLen bytes through wrap under a
-// maxBytes cap and reports what both ends observed. wrap composes the
-// middleware (or writer wrapper) under test around the reading handler.
-//
-// It runs inside a synctest bubble over httptest.NewTestServer's in-memory
-// network (Go 1.27), and both halves are load-bearing. The in-memory network is
-// what makes the bubble possible at all — a loopback listener parks a goroutine
-// on a socket poll, which never counts as durably blocked, so the synthetic
-// clock could not advance. And the bubble is what makes it fast: measured on
-// go1.27.0, one probe takes under 1 ms either way, but httptest.Server.Close
-// costs ~500 ms of REAL time on both the loopback and the in-memory listener,
-// and only inside a bubble is that a synthetic wait. Six probes ran in 3.55 s
-// of the package's 5.85 s before the conversion.
-//
-// What the in-memory network does NOT cost, verified rather than assumed:
-// resp.Close and httptrace's GotConnInfo.Reused both still report the real
-// transport outcome, which is the whole point of this probe.
+// maxBytes cap and reports what both ends observed. It runs in a synctest
+// bubble over httptest.NewTestServer's in-memory network: a loopback socket
+// never blocks durably, so the bubble's clock could not advance, and outside a
+// bubble each httptest.Server.Close costs about 500 ms of real time. resp.Close
+// and GotConnInfo.Reused still report the real transport outcome.
 func runLimitBodyProbe(t *testing.T, wrap func(http.Handler) http.Handler, maxBytes int64, bodyLen int) limitProbeResult {
 	t.Helper()
 

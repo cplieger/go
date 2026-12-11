@@ -123,81 +123,13 @@ func WithSkipFunc(fn func(*http.Request) bool) LogOption {
 	return func(c *logConfig) { c.skipFunc = fn }
 }
 
-// WithSkipUpgrades selects whether the access record is suppressed for a request
-// whose response SWITCHED PROTOCOLS — and for nothing else. Enabled (true) it is
-// what a WebSocket route should use instead of a WithSkipFunc predicate that
-// PREDICTS which requests will upgrade.
-//
-// The decision comes from the response, not from the request. The record is
-// suppressed when the recorded status is 101 (the handshake went through the
-// ResponseWriter, as coder/websocket's WriteHeader(101)-then-hijack does) or
-// when the handler hijacked the connection before recording anything at all
-// (the handler wrote the handshake onto the connection itself, as
-// gorilla/websocket does). Those are the two shapes a completed upgrade takes,
-// and in both the exchange has ENDED rather than completed, so the one line
-// that would be emitted when the socket finally closes — hours later, carrying
-// a session-length duration and a status net/http never sent — describes
-// something that never happened. Every OTHER outcome on the same route keeps
-// its record with its real status, duration, request id, and client ip: the 400
-// for a malformed Sec-WebSocket-Key, the 403 for a disallowed origin, the 405
-// for a non-GET, the 426 for missing upgrade headers. Those refusals are what
-// an operator greps for when a browser cannot attach or a reverse proxy mangles
-// a handshake.
-//
-// Why the decision belongs here: a skip predicate has to answer before the
-// handler runs, so it must model the handshake policy of whichever library will
-// answer the request, and it drifts when that library changes. A consumer's
-// predicate checked that Sec-WebSocket-Key was present exactly once;
-// coder/websocket base64-decodes that header and requires exactly 16 bytes,
-// answering 400 otherwise, so every malformed-key 400 was suppressed as if it
-// had upgraded — as was the cross-origin 403 the same predicate could not model
-// — losing status, duration, request id, and client ip for exactly the refused
-// requests worth seeing. The fact the predicate was guessing at is known HERE,
-// once the response exists.
-//
-// The interaction with the skip options is one-way. WithSkipPaths and
-// WithSkipFunc are evaluated before the handler and bypass the recorder
-// entirely, so a request either of them matches is skipped whatever status it
-// ends up with, and this option cannot bring its record back. This option only
-// ever REMOVES a record that would otherwise have been emitted.
-//
-// Suppression removes the whole record, the same pairing WithSkipPaths has and
-// for the same reason: no access line and no metric hook, and neither the
-// WithLogLevel policy nor a WithPathFunc / WithTemplatePathsUnder transform is
-// consulted. The request id is still minted, echoed, and threaded, as on every
-// path through this middleware. A handler that PANICS after the switch is not
-// hidden by that: Recoverer logs the panic and its stack from its own line,
-// which is where a crash mid-session belongs — the access line it would
-// otherwise pair with says 101, not 500, because the status was decided at the
-// handshake.
-//
-// Two boundaries, because both KEEP their record:
-//
-//   - A handler that never calls WriteHeader records the implicit 200 net/http
-//     sends. That is not 101, so an ordinary request that writes only a body is
-//     logged exactly as it is without this option.
-//   - A handler that writes an explicit status and THEN hijacks (an HTTP CONNECT
-//     tunnel answering 200) keeps its record with that status: it told us what
-//     it answered, and only 101 says "this is no longer an HTTP exchange". A
-//     consumer that wants such a tunnel silent still has WithSkipFunc, whose
-//     prediction problem does not apply to a test on the method.
-//
-// It takes no status argument on purpose. 101 is the one status that means the
-// exchange ended rather than completed, so a general skip-these-statuses option
-// would add exactly one capability: silencing refusals. A 404 flood is a broken
-// route and a 401 flood is an attack, and deleting their records is CWE-778
-// rather than noise control — which WithLogLevel (or the WithProbeLogLevel preset)
-// already does properly, by lowering a line's level instead of removing it.
-//
-// HTTP/2's extended-CONNECT upgrade (RFC 8441) answers 2xx rather than 101 and
-// is deliberately out of scope; it cannot arise for this option's audience
-// anyway, since a server that hijacks to speak WebSocket needs HTTP/1.1.
-//
-// The default (false) matches leaving the option out: every request keeps its
-// record whatever status it ends on. Passing false explicitly is how a caller
-// threads its own computed flag without branching around the option, and options
-// are last-wins, so a later WithSkipUpgrades(false) restores the records an
-// earlier true suppressed.
+// WithSkipUpgrades selects whether to drop the access record, line and metric
+// hook, of a request whose response switched protocols: a recorded 101, or a
+// hijack before any status was recorded. Every other outcome on the route,
+// refusals included, keeps its record, so a WebSocket route uses it instead of
+// a skip predicate. It never restores a record WithSkipPaths or WithSkipFunc
+// dropped. false, the default, keeps every record, and the last option applied
+// wins. docs/access-logging.md has the rest.
 func WithSkipUpgrades(skip bool) LogOption {
 	return func(c *logConfig) { c.skipUpgrades = skip }
 }
@@ -209,37 +141,13 @@ func WithSkipUpgrades(skip bool) LogOption {
 // reopen the leak it was installed to close.
 const redactedPathFallback = "(path-redaction-failed)"
 
-// WithPathFunc sets the PATH POLICY for the access-log line: fn is called once
-// per logged request, at emit time, and its return value replaces r.URL.Path
-// as the recorded path. Use it when a route embeds a credential or other
-// sensitive segment (e.g. "/api/sessions/{token}") that should be logged as a
-// token-free template or truncated form — the middle ground between logging
-// the raw path and losing the whole access record to WithSkipPaths or
-// WithSkipFunc.
-//
-// The returned value is "the path as recorded": it feeds the access line's
-// "path" attribute and the "path" attribute of the package's hook-failure
-// diagnostics. It does not feed WithRecordRouteMetric, whose path label is the
-// matched route, a bound of its own and not a redaction policy.
-// fn's return is still length-bounded before it is recorded (512 bytes by
-// default, WithMaxLoggedPath to change it): a transform is a REDACTION policy,
-// and nothing about redacting a token also bounds the path it was in.
-//
-// fn runs inside the deferred emit, after routing, so http.ServeMux has
-// already populated r.Pattern (empty when nothing matched) and a transform
-// may return the matched template with its own fail-closed fallback for
-// unmatched requests. Middleware between Logging and the mux that replaces the
-// request (r.WithContext and friends return a clone) hides the populated
-// fields.
-//
-// Skip predicates (WithSkipPaths, WithSkipFunc) always test the raw
-// r.URL.Path, and a skipped request never calls fn.
-//
-// Fail-closed: if fn panics or returns the empty string, the line records the
-// "(path-redaction-failed)" placeholder — never the raw path — and a panic is
-// additionally logged through the package's hook-isolation guard, whose own
-// diagnostic also omits the raw path. A nil fn is ignored (the skip-nil
-// option convention).
+// WithPathFunc sets the path the access line records: fn runs once per logged
+// request when the line is written, after routing, and its return replaces
+// r.URL.Path in the line and in hook-failure diagnostics, still capped by
+// WithMaxLoggedPath. It never reaches WithRecordRouteMetric's labels. Skip
+// rules test the raw path, and a skipped request never calls fn. A panicking
+// or empty-returning fn records "(path-redaction-failed)", never the raw path.
+// A nil fn is ignored. docs/access-logging.md has the rest.
 func WithPathFunc(fn func(*http.Request) string) LogOption {
 	return func(c *logConfig) {
 		if fn != nil {
@@ -305,36 +213,13 @@ func templatePath(r *http.Request, prefixes []string) string {
 	return under + unmatchedTemplateMarker
 }
 
-// defaultMaxLoggedPath is the byte cap the access line applies to the recorded
-// path when no WithMaxLoggedPath tightens or widens it. Every path resolution
-// ends in it — the raw r.URL.Path default, WithTemplatePathsUnder's template,
-// and a caller's own WithPathFunc return — so it is a FLOOR no consumer can
-// accidentally miss rather than a policy each one opts into.
-//
-// Why the bound exists at all: r.URL.Path is attacker-controlled, and net/http
-// bounds the request line and headers TOGETHER at MaxHeaderBytes plus 4 KiB,
-// which is 1 MiB plus 4 KiB at this package's own New default. One
-// request therefore buys a megabyte access-log line, and the line lands in the
-// same aggregated store (Loki here) as the warnings an operator greps for, so a
-// flood evicts the records that matter — the retention half of CWE-779. Audited
-// across this package's ten consumers, nine emit the access line and exactly
-// ONE bounded the path, by hand; the other eight, two of them publicly exposed,
-// logged whatever arrived.
-//
-// Why 512: the cap must not silently truncate a path any consumer legitimately
-// serves, because a version bump applies it to all of them without a line of
-// their code changing, and a truncated path is one an operator cannot act on.
-// Measured over the same consumers, the longest registered route pattern is 34
-// bytes of path template ("/api/auth/webauthn/register/finish") and the longest
-// embedded static asset path is 23 ("/icons/chevron-bold.svg"); the query
-// string is never logged, so those are the real figures rather than whole-URL
-// lengths. 512 leaves better than an order of magnitude of headroom over both
-// while cutting the hostile case by roughly 2000x.
-//
-// It bounds the LOG, nothing else. The request is read, routed, and served
-// exactly as before: request SIZE stays http.Server.MaxHeaderBytes' job, so RFC 9112
-// §3's recommendation that a recipient support request-lines of at least 8000
-// octets is untouched.
+// defaultMaxLoggedPath caps the recorded path when no WithMaxLoggedPath is
+// given, whatever produced it. r.URL.Path is attacker-controlled and net/http
+// allows MaxHeaderBytes plus 4 KiB of request line, a megabyte under New, so
+// an uncapped line lets a flood evict the records that matter (CWE-779). 512
+// is over ten times the longest route (34 bytes) and asset path (23) measured
+// in this package's consumers, so no served path is cut. It bounds the log
+// only.
 const defaultMaxLoggedPath = 512
 
 // truncatedPathMarker is appended to a recorded path the cap cut. Visible on
@@ -346,25 +231,11 @@ const defaultMaxLoggedPath = 512
 // path — but only a cut value ends in it, and the length tells them apart.
 const truncatedPathMarker = "...(truncated)"
 
-// WithMaxLoggedPath sets the byte cap the access line applies to the recorded
-// path, replacing the 512-byte default. Reach for it when the app's whole route
-// table is short and a tighter log-line budget is worth more than the tail of a
-// long path: knell serves /healthz, /metrics, and /beat/{id} with an id its
-// config caps at 64 characters, so 128 covers every path it can legitimately
-// answer.
-//
-// n counts PATH bytes. An over-cap value keeps at most n of them, cut on a
-// UTF-8 rune boundary, followed by the 14-byte truncation marker, so the
-// attribute is at most n+14 bytes; a value within the cap is recorded
-// byte-identical. The cap applies to whatever the path policy produced,
-// including this package's own fail-closed placeholders, so the guarantee has
-// no branch-shaped hole.
-//
-// A non-positive n is ignored and the default stands (the skip-nil option
-// convention). There is deliberately no way to switch the bound OFF: it exists
-// because eight of the nine access-log consumers had no path bound of their
-// own, so an option that could zero it would reopen precisely the hole it
-// closes — and a config-driven 0 would do it silently.
+// WithMaxLoggedPath replaces the 512-byte cap on the recorded path, whatever
+// the path policy produced, placeholders included. An over-cap value keeps at
+// most n bytes, cut on a UTF-8 rune boundary, plus the 14-byte truncation
+// marker; a value within the cap is recorded unchanged. A non-positive n is
+// ignored and keeps the default, so a configured zero cannot remove the bound.
 func WithMaxLoggedPath(n int) LogOption {
 	return func(c *logConfig) {
 		if n > 0 {
@@ -391,23 +262,11 @@ func boundLoggedPath(p string, maxLen int) string {
 	return p[:cut] + truncatedPathMarker
 }
 
-// maxLoggedMethod bounds the method the access line records. r.Method is
-// caller-chosen text: http.ServeMux hands ANY method to a method-agnostic
-// pattern — that is how such a pattern answers 405 — and measured over a real
-// socket, a request line naming "M!#$%&'*+-.^_`|~" reaches a handler, as does
-// one naming 300 bytes of "M". net/http validates the token's CHARSET before any
-// handler runs (a method carrying a delimiter or a control byte is answered 400
-// at parse time), which leaves LENGTH as the one axis still bounded only by the
-// request line — a megabyte, as for the path.
-//
-// 24 is the registry ceiling plus headroom. The longest entry in IANA's HTTP
-// Method Registry is UPDATEREDIRECTREF at 17 characters (RFC 4437 §7), with
-// BASELINE-CONTROL at 16 second; the spare bytes cover an unregistered vendor
-// method (PURGE, BAN, and the like are all shorter) so a real token still logs
-// as itself. Nothing longer is a method any HTTP implementation issues, which is
-// why this bound needs no option: it is a fact about HTTP, not a per-app policy,
-// and a knob here would only let a consumer shorten it until DELETE stopped
-// logging as DELETE.
+// maxLoggedMethod caps the method the access line records. net/http checks a
+// method's charset before routing but not its length, and ServeMux hands any
+// method to a method-agnostic pattern. 24 covers IANA's longest registered
+// method, UPDATEREDIRECTREF at 17 (RFC 4437 §7), plus vendor headroom; it is a
+// fact about HTTP, so it has no option.
 const maxLoggedMethod = 24
 
 // overlongMethodMarker replaces a method too long to be one. A fixed
@@ -432,17 +291,9 @@ func boundLoggedMethod(m string) string {
 	return overlongMethodMarker
 }
 
-// RequestMetric is one completed request as a metric hook observes it: the
-// labels and the latency, already bounded by whichever hook produced it.
-//
-// It is a struct rather than four parameters because two of them are adjacent
-// strings: a hook implemented as func(path, method string, ...) compiles, runs
-// forever, and silently labels every series with the wrong dimension — and
-// nothing in a metric can look wrong afterwards, since both values are
-// plausible strings. Named fields make the implementor read Method and Path
-// instead of counting positions. The stdlib passes multi-value hook data the
-// same way: net/http/httptrace's GotConn and DNSDone take GotConnInfo and
-// DNSDoneInfo rather than positional arguments.
+// RequestMetric is one completed request as a metric hook observes it, its
+// labels already bounded. Named fields keep a hook from reading the adjacent
+// Method and Path strings in the wrong order.
 type RequestMetric struct {
 	// Method is one of the nine standard methods, or "other" for any other.
 	Method string
@@ -455,53 +306,13 @@ type RequestMetric struct {
 	Latency time.Duration
 }
 
-// WithRecordRouteMetric registers the per-request metric hook: fn is invoked
-// once per logged request with a RequestMetric whose method and path labels
-// THIS PACKAGE derives, plus the final status and the latency. The app never
-// receives the raw request through this option, so it has no derivation to get
-// wrong; safety is a property of the wiring, not of every consumer remembering
-// to bound its labels.
-//
-// The labels are bounded BY CONSTRUCTION, so cardinality is a function of the
-// route table, not of the traffic. That matters because the hook fires from
-// the access-log defer, outside every app auth gate, and a series once minted
-// is permanent for the process lifetime here AND in every observer scraping
-// it.
-//
-//   - Method is r.Method when it is one of the nine standard methods (GET,
-//     HEAD, POST, PUT, DELETE, CONNECT, OPTIONS, TRACE from RFC 9110 §9.3, and
-//     PATCH from RFC 5789) and the fixed "other" bucket for everything else:
-//     ten values whatever arrives on the request line. Methods are
-//     case-sensitive, so "get" is "other".
-//   - Path is the route http.ServeMux matched: r.Pattern with its method
-//     prefix stripped ("GET /beat/{id}" records "/beat/{id}", so every id
-//     records as one series), the pattern itself when it names no method, and
-//     the fixed "unmatched" marker when nothing matched (r.Pattern == "", as
-//     for net/http's own 404 and 405). A host-qualified pattern keeps its host.
-//
-// Every value is therefore a pattern the SERVER registered or one of the ten
-// method labels or the "unmatched" path marker, so the series ceiling is ten
-// times one more than the route table. The method comes from the request,
-// bounded by the closed set, rather than from the matched pattern, so a HEAD
-// probe against a GET-only pattern records HEAD as its access line does. The
-// one deliberate divergence from the access line: a non-standard method is
-// recorded verbatim there (bounded to 24 bytes) and as "other" here; the
-// access line for the same request_id says what it was.
-//
-// It fires from a deferred call (a panicking handler is still recorded), is
-// excluded on paths skipped via WithSkipPaths or WithSkipFunc, and is isolated
-// by a recover guard (a panicking hook skips this request's metric rather than
-// killing the connection). A nil fn is ignored (the package's skip-nil option
-// convention), so a trailing WithRecordRouteMetric(nil) neither enables the
-// hook nor clears a prior one.
-//
-// The path policy options (WithPathFunc, WithTemplatePathsUnder,
-// WithMaxLoggedPath) do NOT reach these labels: they govern the recorded path
-// of the LOG LINE, while this hook's path is the matched route. Middleware
-// between Logging and the mux that replaces the request (r.WithContext and
-// friends return a clone) leaves r.Pattern empty here, because the mux
-// populated the clone, so every request reads as "unmatched": check that
-// before believing a flat metric.
+// WithRecordRouteMetric registers fn, called once per logged request with a
+// RequestMetric whose labels this package derives: Method is one of the nine
+// standard methods or "other", and Path is the matched route pattern without
+// its method, or "unmatched". The series count is therefore bounded by the
+// route table, whatever the traffic. It fires from the deferred access-log
+// call, never on a skipped path, and a panicking fn skips that metric only. A
+// nil fn is ignored. docs/access-logging.md has the rest.
 func WithRecordRouteMetric(fn func(RequestMetric)) LogOption {
 	return func(c *logConfig) {
 		if fn == nil {
@@ -529,17 +340,10 @@ const metricLabelUnmatched = "unmatched"
 // a non-standard method arrived; the access line still carries which.
 const metricLabelOther = "other"
 
-// routeMetricMethod maps a request method onto the closed set of method labels:
-// the method itself when it is one of the nine standard methods, otherwise
-// metricLabelOther. Ten values for any input, which is the bound — no property
-// of the route table, the app's patterns, or the caller can widen it.
-//
-// The set is RFC 9110 §9.3's eight methods plus PATCH (RFC 5789). Everything
-// else buckets, including a method that is registered but not standard
-// (PROPFIND, RFC 4918), an unregistered vendor method (PURGE), and a lowercase
-// spelling of a standard one: methods are case-sensitive (RFC 9110 §9.1), "get"
-// is not GET, and folding it in would hand a caller a second spelling of an
-// existing series.
+// routeMetricMethod returns m when it is one of RFC 9110 §9.3's eight methods
+// or PATCH (RFC 5789), else metricLabelOther, so no input widens the ten
+// labels. Methods are case-sensitive (§9.1): folding "get" into GET would give
+// one series two spellings.
 func routeMetricMethod(m string) string {
 	switch m {
 	case http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut,
@@ -617,16 +421,10 @@ func WithClientIP(trusted ...netip.Prefix) LogOption {
 }
 
 // WithClientIPFunc is like WithClientIP but resolves the "client_ip" attribute
-// with a caller-supplied function instead of a fixed trusted-proxy set. Use it
-// when the trusted set is not known at construction — e.g. it is reloaded from
-// config at runtime behind a hot-reloadable resolver — or when client-IP
-// resolution is otherwise app-specific: fn is called once per logged request
-// (never on a skipped path), and its result is logged verbatim as "client_ip".
-// It composes with WithRecordRouteMetric. WithClientIP and WithClientIPFunc both
-// enable the attribute and are mutually exclusive; whichever is applied last
-// wins. A nil fn is ignored (matching the package's skip-nil option
-// convention), so a trailing WithClientIPFunc(nil) neither enables the
-// attribute nor clears a prior WithClientIP.
+// with fn, for a trusted set that changes at run time or an app's own
+// resolution. fn runs once per logged request, never on a skipped path, and
+// its result is logged as it is. With WithClientIP, the last applied wins. A
+// nil fn is ignored and clears nothing.
 func WithClientIPFunc(fn func(*http.Request) string) LogOption {
 	return func(c *logConfig) {
 		if fn == nil {
@@ -648,20 +446,11 @@ func (c *logConfig) resolveClientIP(r *http.Request) string {
 	return ClientIP(r, c.clientIPTrusted...)
 }
 
-// emitAccessLog writes the single access-log line and fires the optional metric
-// hook. Logging defers it, so a panicking handler is still logged with its
-// recorded status (rec is read when the deferred call runs).
-//
-// Each caller-supplied observability callback — the WithPathFunc transform,
-// the WithClientIPFunc resolver, the WithLogLevel policy, and the
-// WithRecordRouteMetric hook — runs through a recover guard. This defer sits in
-// the outer Logging layer, OUTSIDE Recoverer (Logging is outermost so it can log
-// the recovered 500), so a panic raised here happens after Recoverer has already
-// returned and would escape to net/http and close the connection. Isolating each
-// callback keeps a buggy resolver or metric hook from turning an otherwise
-// completed request into a connection reset; it degrades gracefully instead —
-// the client_ip attribute is omitted, or the metric is skipped — mirroring
-// Recoverer's isolation of its WithPanicHook.
+// emitAccessLog writes the access line and fires the metric hook; Logging
+// defers it, so a panicking handler is still logged with its recorded status.
+// It runs outside Recoverer, so each caller callback (path func, client-ip
+// func, level policy, metric hook) runs under a recover guard: a panic here
+// would reach net/http and reset a completed request's connection.
 func (c *logConfig) emitAccessLog(rec *StatusRecorder, r *http.Request, path, id string, start time.Time, added *logAttrs) {
 	// The suppression test comes first, so a suppressed record costs no
 	// path transform, no client-ip resolution, no level policy, and no metric
@@ -703,17 +492,10 @@ func (c *logConfig) emitAccessLog(rec *StatusRecorder, r *http.Request, path, id
 	}
 }
 
-// safeLoggedPath resolves the recorded path via the caller-supplied
-// WithPathFunc transform in isolation, fail-closed on every failure shape: a
-// panicking fn is logged as a hook failure and an empty return is coerced —
-// both degrade to the redactedPathFallback placeholder rather than the raw
-// r.URL.Path, because a broken transform must not reopen the credential leak
-// it exists to close. The failure diagnostic carries the panic's type, a stack
-// without argument words and the request id, never the panic value: a transform
-// that panics can carry the raw path in it, which is the credential-bearing
-// value this hook exists to keep out of the log. The raw path is withheld by
-// design, and the method is redundant with the paired access line (same
-// request_id), which always still emits.
+// safeLoggedPath resolves the recorded path through the WithPathFunc
+// transform, falling back to redactedPathFallback, never the raw path, when fn
+// panics or returns "". The panic diagnostic omits the panic value, which can
+// carry the credential-bearing path this hook keeps out of the log.
 func (c *logConfig) safeLoggedPath(r *http.Request, id string) (path string) {
 	defer func() {
 		if v := recover(); v != nil {
