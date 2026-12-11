@@ -33,7 +33,8 @@ const (
 )
 
 // Adapter answers the job rows as one httpwire adapter, with CodeSpecs as
-// its codes and no stream topic: jobs.list, jobs.get and jobs.history take
+// its codes, scheduler's sentinels and error types mapped to them as its
+// owner, and no stream topic: jobs.list, jobs.get and jobs.history take
 // read, and jobs.cancel, jobs.dismiss and jobs.wake write (a table whose
 // kinds never yield skips jobs.wake). canRead reports whether the caller may
 // read a kind's jobs, and every kind's for "": a job it may not read is
@@ -49,6 +50,7 @@ func Adapter[P any](e *scheduler.Executor[P], read, write httpwire.Access, admin
 		Endpoints: endpoints(read, write),
 		Bindings:  bindings(e, admin, canRead),
 		Specs:     CodeSpecs(),
+		Owners:    []*httpwire.Owner{owner()},
 	}, nil
 }
 
@@ -204,7 +206,7 @@ func find(ctx context.Context, r scheduler.Records, read func(context.Context, s
 	case err != nil:
 		return scheduler.Record{}, storeRefusal(err)
 	case !ok || !read(ctx, string(rec.Kind)):
-		return scheduler.Record{}, refusal(scheduler.ErrUnknownJob)
+		return scheduler.Record{}, scheduler.ErrUnknownJob
 	}
 	return rec, nil
 }
@@ -280,7 +282,7 @@ func cancel[P any](ctx context.Context, e *scheduler.Executor[P], g *guard, id s
 	}
 	stopping, err := e.Cancel(ctx, id)
 	if err != nil {
-		return Stopping{}, refusal(err)
+		return Stopping{}, err
 	}
 	return Stopping{Stopping: stopping}, nil
 }

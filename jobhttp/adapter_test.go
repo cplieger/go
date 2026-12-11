@@ -2,11 +2,14 @@ package jobhttp_test
 
 import (
 	"net/http"
+	"os/exec"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/cplieger/go/httpwire"
+	"github.com/cplieger/go/httpwire/httpwiretest"
 	"github.com/cplieger/go/jobhttp"
 	"github.com/cplieger/go/jobhttp/internal/wirefixture"
 )
@@ -89,4 +92,25 @@ func TestNoYieldingKindSkipsTheWakeRow(t *testing.T) {
 	if rec := r.do(http.MethodPost, "/api/jobs/"+j.ID+"/wake", "", ""); rec.Code != http.StatusNotFound || code(t, rec) == "job_unknown" || code(t, rec) == "job_not_yielded" {
 		t.Errorf("POST wake with jobs.wake skipped = %d %s, want the table's 404 for no row", rec.Code, rec.Body)
 	}
+}
+
+// TestAdapterOwner checks the adapter carries one owner, scheduler's,
+// which httpwiretest.Sentinels holds to scheduler's source: a sentinel or an
+// error type a scheduler release adds fails here until jobhttp maps it or
+// says why it answers none.
+func TestAdapterOwner(t *testing.T) {
+	r := newRig(t, newFaultStore())
+	a, err := jobhttp.Adapter(r.ex, wirefixture.Read, wirefixture.Write, isAdmin, canRead)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(a.Owners) != 1 || a.Owners[0] == nil || a.Owners[0].Name != "scheduler" {
+		t.Fatalf("Adapter's Owners = %v, want scheduler's owner alone", a.Owners)
+	}
+	out, err := exec.Command("go", "list", "-m", "-f", "{{.Dir}}", "github.com/cplieger/go/scheduler/v3").Output()
+	if err != nil {
+		t.Fatalf("go list scheduler's module directory: %v", err)
+	}
+	t.Chdir(strings.TrimSpace(string(out)))
+	httpwiretest.Sentinels(t, a.Owners[0])
 }

@@ -26,9 +26,10 @@ func Start(name, path string, access httpwire.Access, body reflect.Type) httpwir
 
 // StartFunc builds the job a start request asks for from its body; the
 // binding sets its Kind, Trigger and Owner and clears its Key, since the row
-// is unkeyed. An error carrying a scheduler sentinel answers that sentinel's
-// code where the row declares it; any other error answers internal_error,
-// its text neither logged nor answered. A job whose scope is outside the
+// is unkeyed. An error carrying a scheduler sentinel or error type answers
+// its code where the row declares it, through the owner of the Adapter the
+// row's table lists; any other error answers internal_error, its text
+// neither logged nor answered. A job whose scope is outside the
 // scheduler's grammar, or whose items are more than the kind's MaxItems,
 // answers job_invalid: its body asked for it.
 type StartFunc[P, B any] func(ctx context.Context, body B) (scheduler.Job[P], error)
@@ -46,7 +47,7 @@ func BindStart[P, B any](e *scheduler.Executor[P], name string, kind scheduler.K
 	return httpwire.Bind(name, func(ctx context.Context, c httpwire.Call[httpwire.None, httpwire.None, B, httpwire.None]) (Job, error) {
 		j, err := f(ctx, c.Body)
 		if err != nil {
-			return Job{}, refusal(err)
+			return Job{}, startFuncError{err}
 		}
 		// The row is unkeyed, so a Key f set would make the scheduler
 		// replay another request's job.
@@ -54,7 +55,7 @@ func BindStart[P, B any](e *scheduler.Executor[P], name string, kind scheduler.K
 		s, err := e.Start(ctx, j)
 		switch {
 		case err != nil:
-			return Job{}, startRefusal(err)
+			return Job{}, err
 		case s.Joined:
 			return Job{}, joinRefusal(&s)
 		}
@@ -69,5 +70,5 @@ func joinRefusal(s *scheduler.Started) error {
 	if s.Record.State != scheduler.StateEnded {
 		return running()
 	}
-	return refusal(&scheduler.RecentError{Until: s.JoinUntil})
+	return &scheduler.RecentError{Until: s.JoinUntil}
 }
