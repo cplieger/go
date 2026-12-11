@@ -47,7 +47,7 @@ Three other changes ask for no edit, but behave differently:
 
 1. That exit now waits for in-flight handlers, up to the shutdown grace. The `WithServeExit` hook shares that grace with the drain, where it used to get all of it, and it still runs when the drain times out. If you stopped the server yourself and a handler outlasts the grace, `Run` now returns an error wrapping `ErrShutdownGraceExpired` where it returned nil.
 2. A serve error that comes with a failed drain now comes back joined with the drain's error, on this exit and on the graceful one. `errors.Is` and `errors.As` still find the serve error, and `errors.Is(err, httpserver.ErrShutdownGraceExpired)` stays false, because the mark goes only on a grace expiry that is the whole result.
-3. If you call `srv.Shutdown` yourself after `Run` returns from a serve error, so that handlers finish before you tear down, you can drop that call: `Run` has already drained. A function you registered with `srv.RegisterOnShutdown` runs once more for each `Shutdown` call, so make it safe to call twice if you also stop the server outside `Run`.
+3. If you call `srv.Shutdown` yourself after `Run` returns from a serve error, so that handlers finish before you tear down, you can drop that call when the error does not satisfy `errors.Is(err, context.DeadlineExceeded)`: `Run` has already drained. When it does, the drain timed out with handlers still running, and a `Shutdown` of yours with a fresh context still waits for them, so keep the call for that case. A function you registered with `srv.RegisterOnShutdown` runs once more for each `Shutdown` call, so make it safe to call twice if you also stop the server outside `Run`.
 
 ## Upgrading to v3.0.0-dev.4
 
