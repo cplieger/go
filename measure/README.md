@@ -1,6 +1,6 @@
 # measure
 
-[![Go Reference](https://pkg.go.dev/badge/github.com/cplieger/go/measure/v2.svg)](https://pkg.go.dev/github.com/cplieger/go/measure/v2) [![Go version](https://img.shields.io/github/go-mod/go-version/cplieger/go?filename=measure%2Fgo.mod)](https://github.com/cplieger/go/blob/main/measure/go.mod)
+[![Go Reference](https://pkg.go.dev/badge/github.com/cplieger/go/measure/v3.svg)](https://pkg.go.dev/github.com/cplieger/go/measure/v3) [![Go version](https://img.shields.io/github/go-mod/go-version/cplieger/go?filename=measure%2Fgo.mod)](https://github.com/cplieger/go/blob/main/measure/go.mod)
 
 measure gives your Go service a Prometheus `/metrics` endpoint with counters, gauges, histograms, state sets and process metrics, and declares each series once, with its unit and where it is served, so the same declaration feeds the page and your charts.
 
@@ -27,7 +27,7 @@ Consider [prometheus/client_golang](https://github.com/prometheus/client_golang)
 ## Install
 
 ```sh
-go get github.com/cplieger/go/measure/v2@latest
+go get github.com/cplieger/go/measure/v3@latest
 ```
 
 ## Usage
@@ -39,7 +39,7 @@ import (
 	"log"
 	"net/http"
 
-	"github.com/cplieger/go/measure/v2"
+	"github.com/cplieger/go/measure/v3"
 )
 
 var (
@@ -117,10 +117,15 @@ To serve values read when Prometheus scrapes, declare their families and registe
 var depth = measure.NewGaugeDesc("queue_depth", "Items waiting in each queue", measure.UnitCount, []string{"queue"})
 
 func init() {
-	reg.MustRegister(measure.NewCollector(func(ctx context.Context, e *measure.Emitter) {
-		for name, n := range store.QueueDepths(ctx) {
+	reg.MustRegister(measure.NewCollector(func(ctx context.Context, e *measure.Emitter) error {
+		depths, err := store.QueueDepths(ctx)
+		if err != nil {
+			return err
+		}
+		for name, n := range depths {
 			e.Emit(depth, float64(n), name)
 		}
+		return nil
 	}, depth))
 }
 ```
@@ -146,7 +151,7 @@ var turns = measure.NewLabeledCounter("turns_total", "Turns taken, by agent", me
 
 ## Patterns
 
-The [package reference](https://pkg.go.dev/github.com/cplieger/go/measure/v2) has a runnable example of each pattern except serving `Handler` alone and taking a series with no labels off the page, which tests check, so `go test` keeps them true.
+The [package reference](https://pkg.go.dev/github.com/cplieger/go/measure/v3) has a runnable example of each pattern except serving `Handler` alone and taking a series with no labels off the page, which tests check, so `go test` keeps them true.
 
 - Seed a labeled counter at 0. A labeled counter has no series until its first record, so an alert on `increase()` cannot tell no failures from no series. Pass the label sets known at startup, from your configuration or an enum, with `WithSeed`, and record a value added later with `Add(0, labels...)` where your code adds it. A labeled histogram's label set added later, such as a profile created in the UI, takes `Seed(labels...)`, which serves every bucket, `_sum` and `_count` at 0 until its first observation. The HTTP request counter is the exception. Its status codes are not known at startup, so it stays unseeded. `increase()` misses the request that creates each of its series, so a rule that must see a single request adds the series that appeared within the window, as in `increase(c[15m]) > 0 or (c unless c offset 15m) > 0`. A rule on sustained volume can ignore the miss.
 - Remove a series with `Delete`. Never `Reset` and then set the survivors again: a scrape between the two sees an empty family, and every alert on it resolves.
@@ -155,7 +160,7 @@ The [package reference](https://pkg.go.dev/github.com/cplieger/go/measure/v2) ha
 - Publish build information as `build_info`, an `Info` series with a `version` label. The registry prefix makes it `<prefix>_build_info{version="..."} 1`, which a query joins onto any other series of the app.
 - Declare a 1-of-n state, such as a mode or a health, as a `StateSet`, so a scrape never sees two states at 1 or none.
 - Export a count read elsewhere at its last whole read's value, beside its scope's `NewReadDescs` pair, and key alert rules on the state and the time, never on the count alone. Before the first whole read, emit no count: its state reads `unread` and its time 0.
-- Call `Keep(err)` in a collector whose own read failed, instead of emitting nothing: the scrape serves the last successful run's samples, so a firing alert never resolves on a read that told it nothing.
+- Return the error from a collector whose own read failed: the scrape serves the last successful run's samples, so a firing alert never resolves on a read that told it nothing. A collector that reports its own failure as a series, such as an `up` gauge at 0, emits it and returns nil.
 - Take a value that is unknown for a while off the page with `Delete` on its label set. For a series with no labels, declare a `LabeledGauge` with no labels, whose `Delete()` removes it until the next `Set`.
 
 ## API
@@ -167,11 +172,11 @@ The [package reference](https://pkg.go.dev/github.com/cplieger/go/measure/v2) ha
 - Timing and HTTP: `NewTimer`, `(*LabeledHistogram).NewTimer` and `RecordHTTP`.
 - Errors: `DeclarationError`, whose `Metric()` and `Value()` accessors hand back the declaration a refusal names. Neither its message nor any rendering of the error prints them: the two operands sit in unexported fields, so `json.Marshal`, a nested slog record, `%#v` and a copy of the struct are safe by default.
 - Registry: `NewRegistry` with its `WithLogger` option (`RegistryOption`), `Register`, `MustRegister`, `Handler` and the `Metric` interface, which only this package can implement. An `ExportChartdata` `Desc` registers on its own too, reserving its name for a series only charts draw.
-- Collectors: `NewGaugeDesc`, `NewCounterDesc`, `NewHistogramDesc`, `NewStateSetDesc`, `NewInfoDesc`, `NewCollector`, `(*Emitter).Emit`, `(*Emitter).EmitHistogram`, `(*Emitter).EmitState` and `(*Emitter).Keep`.
+- Collectors: `NewGaugeDesc`, `NewCounterDesc`, `NewHistogramDesc`, `NewStateSetDesc`, `NewInfoDesc`, `NewCollector`, `(*Emitter).Emit`, `(*Emitter).EmitHistogram` and `(*Emitter).EmitState`.
 - Read state: `ReadState` with `ReadComplete`, `ReadPartial`, `ReadBlind`, `ReadUnread`, `ReadUnsupported` and `ReadExcluded`, `(ReadState).Values`, `ReadStates`, `Read`, `Whole`, `(Read).Cut`, `(Read).Under`, `FoldParts`, `FoldNeeds`, `ReadDescs`, `NewReadDescs` and `(*Emitter).EmitRead`.
-- Reading: `Gather` and `GatherOf`, which return `Family` values with their `Type`, `Sample`, `Label`, `HistogramValue`, `Bucket`, `SummaryValue` and `Quantile`; `Find` and `(*Family).Sample` pick a family and a series.
+- Reading: `Declarations`, which lists every registered `Declaration`; `Gather` and `GatherOf`, which return `Family` values with their `Type`, `Sample`, `Label`, `HistogramValue`, `Bucket`, `SummaryValue` and `Quantile`; `Find` and `(*Family).Sample` pick a family and a series.
 
-The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/measure/v2). Its examples are runnable, and `go test` keeps them true. [How measure works](docs/how-it-works.md) gives the bucket values, the record and delete methods and the limits of each type.
+The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/measure/v3). Its examples are runnable, and `go test` keeps them true. [How measure works](docs/how-it-works.md) gives the bucket values, the record and delete methods and the limits of each type.
 
 ## Errors surface at registration
 
@@ -208,11 +213,19 @@ measure leaves these out on purpose. The [non-goals](docs/non-goals.md) page giv
 - Third-party collectors. A collector is a function you give `NewCollector`, and only this package's types can be registered; reading a registry opens no way into it.
 - Float counter instruments, gzip compression of the response and `Gauge.SetToCurrentTime`.
 
+## Moving from v2
+
+- Change every import of `github.com/cplieger/go/measure/v2` to `github.com/cplieger/go/measure/v3`.
+- Give every collect function an `error` result and end it with `return nil`.
+- Replace each `e.Keep(err)` with `return err`.
+
+[Upgrading](docs/migrating.md#upgrading-to-v300-dev1) gives the details.
+
 ## Moving from v1
 
-The page an unchanged declaration serves is byte for byte v1's, which a test checks against v1's own page on every release.
+The page an unchanged declaration serves is byte for byte v1's, which a test checks against v1's own page on every release. Make these changes, then the ones in "Moving from v2".
 
-- Change every import of `github.com/cplieger/go/measure` to `github.com/cplieger/go/measure/v2`.
+- Change every import of `github.com/cplieger/go/measure` to `github.com/cplieger/go/measure/v3`.
 - Pass a unit after the HELP text of every constructor, including the collector's `NewXDesc` ones: the one the name's suffix states, `measure.UnitCount` for a count, `measure.UnitNone` otherwise.
 - Replace `measure.HistogramOption` with `measure.Option`.
 - A gauge whose name ends in `_total` is refused, since Prometheus naming keeps `_total` for counters: declare it a counter if it only rises, or give it a name without the suffix.

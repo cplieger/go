@@ -1,5 +1,5 @@
 # Every series name the cplieger apps export through measure v1, read from
-# each app's default branch at the commit below. measure/v2 must register
+# each app's default branch at the commit below. measure must register
 # every one with no rename and no refusal (consumers_test.go). The unit is
 # the one the name states, count for a counter with no unit suffix, none
 # otherwise. seadex-scout imports no measure, so it has no rows.
