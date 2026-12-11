@@ -98,7 +98,7 @@ type glue func(health.Codes, alertrules.ConditionRead) *measure.Collector
 
 // build returns a Build over the app's registry: build info, a labelled
 // histogram with no series, two seeded with a series, a counter seeded on a
-// fixed list, a gauge kept for charts and, with glue set, the condition
+// fixed list, a gauge seeded with a two-line value, a gauge kept for charts and, with glue set, the condition
 // collector.
 func build(g glue) func(testing.TB, alertrules.ConditionRead) *measure.Registry {
 	return func(t testing.TB, read alertrules.ConditionRead) *measure.Registry {
@@ -114,6 +114,8 @@ func build(g glue) func(testing.TB, alertrules.ConditionRead) *measure.Registry 
 				measure.WithBuckets([]float64{1e6}), measure.WithSeed([]string{"/"})),
 			measure.NewLabeledCounter("errors_total", "Errors by kind.", measure.UnitCount, []string{"kind"},
 				measure.WithSeed([]string{"fetch"}, []string{"parse"})),
+			measure.NewLabeledGauge("notice", "A notice.", measure.UnitNone, []string{"text"},
+				measure.WithSeed([]string{"line one\nline two"})),
 			measure.NewGauge("chart_points", "Points for charts.", measure.UnitCount, measure.WithExport(measure.ExportChartdata)),
 		)
 		if g != nil {
@@ -211,7 +213,7 @@ func TestCheckPromQLRuleFindings(t *testing.T) {
 			"le off a bucket", `app_request_seconds_sum{le="1"} > 0`,
 			[]string{`alertrules: AppX: app_request_seconds_sum{le="1"} matches label le, which app_request_seconds_sum does not declare`},
 		},
-		{"quantile on the Go summary", `go_gc_duration_seconds{quantile="1"} > 1`, nil},
+		{"quantile on the Go summary", `go_gc_duration_seconds{quantile="1.0"} > 1`, nil},
 		{
 			"a name matched by pattern", `{__name__=~"app_.*"} > 0`,
 			[]string{`alertrules: AppX: selector {__name__=~"app_.*"} names no metric by =, so its family cannot be known`},
@@ -235,6 +237,20 @@ func TestCheckPromQLRuleFindings(t *testing.T) {
 			"a pattern is anchored", `app_errors_total{kind=~"fet"} > 0`,
 			[]string{`alertrules: AppX: app_errors_total{kind=~"fet"} matches no series the page served`},
 		},
+		{
+			"an alternation is anchored as a whole", `app_errors_total{kind=~"f|etch"} > 0`,
+			[]string{`alertrules: AppX: app_errors_total{kind=~"f|etch"} matches no series the page served`},
+		},
+		{"an or-group with one served side", `app_errors_total{kind="nope" or kind="fetch"} > 0`, nil},
+		{
+			"an or-group with no served side", `app_errors_total{kind="nope" or kind="also"} > 0`,
+			[]string{`alertrules: AppX: app_errors_total{kind="nope" or kind="also"} matches no series the page served`},
+		},
+		{
+			"an undeclared label on a served family is one finding", `app_errors_total{kind="fetch",zone="a"} > 0`,
+			[]string{`alertrules: AppX: app_errors_total{kind="fetch",zone="a"} matches label zone, which app_errors_total does not declare`},
+		},
+		{"a dot matches a newline", `app_notice{text=~"line one.line two"} > 0`, nil},
 		{"a negative matcher another value passes", `app_errors_total{kind!="fetch"} > 0`, nil},
 		{
 			"a negative pattern that excludes every value", `app_errors_total{kind!~"fetch|parse"} > 0`,
@@ -251,7 +267,12 @@ func TestCheckPromQLRuleFindings(t *testing.T) {
 			"a bucket bound the histogram does not have", `app_task_seconds_bucket{le="1"} > 0`,
 			[]string{`alertrules: AppX: app_task_seconds_bucket{le="1"} matches no series the page served`},
 		},
-		{"a large bound as the page writes it", `app_payload_bytes_bucket{le="1000000"} > 0`, nil},
+		{"a large bound as Prometheus 3 stores it", `app_payload_bytes_bucket{le="1e+06"} > 0`, nil},
+		{
+			"a whole bound as the exposition writes it", `app_task_seconds_bucket{le="2"} > 0`,
+			[]string{`alertrules: AppX: app_task_seconds_bucket{le="2"} matches no series the page served`},
+		},
+		{"a whole bound as Prometheus 3 stores it", `app_task_seconds_bucket{le="2.0"} > 0`, nil},
 		{"a served label on a histogram's count", `app_task_seconds_count{task="scan"} > 0`, nil},
 		{
 			"a value a histogram's count does not serve", `app_task_seconds_count{task="sync"} > 0`,
@@ -269,6 +290,7 @@ func TestCheckPromQLRuleFindings(t *testing.T) {
 			"a rule that reads no series", `vector(1) > 0`,
 			[]string{"alertrules: AppX: reads no series"},
 		},
+		{"a series read only by an @ modifier", `vector(1) @ timestamp(app_build_info) > 0`, nil},
 		{
 			"an expression that does not parse", `app_build_info >`,
 			[]string{"alertrules: AppX: expr does not parse: "},

@@ -372,20 +372,18 @@ func (c *promChecker) values(alert, shown, name string, s selector) []string {
 		return nil
 	}
 	for _, group := range s.m.LabelFilterss {
-		match, err := seriesMatcher(group[1:])
-		if err != nil {
-			return []string{fmt.Sprintf("%s: %s %v", alert, shown, err)}
-		}
-		if slices.ContainsFunc(served, match) {
+		if slices.ContainsFunc(served, seriesMatcher(group[1:])) {
 			return nil
 		}
 	}
 	return []string{fmt.Sprintf("%s: %s matches no series the page served", alert, shown)}
 }
 
-// seriesMatcher returns a test of one label set against filters, with Prometheus
-// semantics: a pattern is anchored at both ends and an absent label is "".
-func seriesMatcher(filters []metricsql.LabelFilter) (func(map[string]string) bool, error) {
+// seriesMatcher returns a test of one label set against filters, with
+// Prometheus semantics: a pattern is anchored at both ends with "." matching
+// a newline, and an absent label is "". metricsql.Parse has already refused
+// a pattern that does not compile.
+func seriesMatcher(filters []metricsql.LabelFilter) func(map[string]string) bool {
 	var tests []func(map[string]string) bool
 	for _, lf := range filters {
 		if slices.Contains(scrapeLabels, lf.Label) {
@@ -393,11 +391,7 @@ func seriesMatcher(filters []metricsql.LabelFilter) (func(map[string]string) boo
 		}
 		equal := func(v string) bool { return v == lf.Value }
 		if lf.IsRegexp {
-			re, err := regexp.Compile("^(?:" + lf.Value + ")$")
-			if err != nil {
-				return nil, fmt.Errorf("matches %s by a pattern that does not compile: %w", lf.Label, err)
-			}
-			equal = re.MatchString
+			equal = regexp.MustCompile("^(?s:" + lf.Value + ")$").MatchString
 		}
 		tests = append(tests, func(labels map[string]string) bool { return equal(labels[lf.Label]) != lf.IsNegative })
 	}
@@ -408,7 +402,7 @@ func seriesMatcher(filters []metricsql.LabelFilter) (func(map[string]string) boo
 			}
 		}
 		return true
-	}, nil
+	}
 }
 
 // seriesOf is every series the Gather served, by the name a selector reads
@@ -456,13 +450,19 @@ func with(labels map[string]string, name, value string) map[string]string {
 	return out
 }
 
-// promFloat renders a bound or quantile as the exposition writes it: an
-// integer bare, any other value in Go's shortest form.
+// promFloat renders a bound or quantile as Prometheus 3 stores it, which
+// rewrites the exposition's value on ingestion: a whole number gains ".0"
+// (labels.FormatOpenMetricsFloat;
+// https://prometheus.io/docs/prometheus/latest/migration/).
 func promFloat(v float64) string {
-	if v == math.Trunc(v) && math.Abs(v) < 1e15 {
-		return strconv.FormatInt(int64(v), 10)
+	if v == 0 {
+		return "0.0"
 	}
-	return strconv.FormatFloat(v, 'g', -1, 64)
+	s := strconv.FormatFloat(v, 'g', -1, 64)
+	if math.IsInf(v, 0) || math.IsNaN(v) || strings.ContainsAny(s, "e.") {
+		return s
+	}
+	return s + ".0"
 }
 
 // condition checks a selector on the condition family: a code matcher of

@@ -32,6 +32,9 @@ func selectorsOf(e metricsql.Expr) []selector {
 			out = append(out, selector{m: x, path: path})
 		case *metricsql.RollupExpr:
 			down(x.Expr, 0)
+			if x.At != nil {
+				down(x.At, 1)
+			}
 		case *metricsql.FuncExpr:
 			for i, a := range x.Args {
 				down(a, i)
