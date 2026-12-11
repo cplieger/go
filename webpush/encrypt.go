@@ -101,6 +101,17 @@ func (s *Sender) seal(t target, payload []byte) ([]byte, error) {
 	return encrypt(t.ua, t.auth, eph, salt, pad(payload))
 }
 
+// gcmAvailable probes AES-GCM with a caller nonce, which RFC 8188 derives
+// and FIPS 140-only mode refuses (crypto/cipher NewGCM).
+func gcmAvailable() bool {
+	block, err := aes.NewCipher(make([]byte, 16))
+	if err != nil {
+		return false
+	}
+	_, err = cipher.NewGCM(block)
+	return err == nil
+}
+
 // generateKey and readSalt are the Sender's default newKey and newSalt.
 // Since Go 1.26 GenerateKey ignores its reader, so a test fixes the key by
 // replacing newKey, never by passing a reader.

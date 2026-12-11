@@ -49,10 +49,13 @@ var (
 	errKeyCurve   = errors.New("webpush: Config.Key is not a P-256 key")
 	errKeyInvalid = errors.New("webpush: Config.Key is not a valid P-256 key")
 	errContact    = errors.New("webpush: Config.Contact is not an absolute https: or mailto: URL")
+	errNoGCM      = errors.New("webpush: AES-GCM with a derived nonce is unavailable under GODEBUG fips140=only")
 )
 
 // New checks cfg and builds a Sender. It refuses a key not on P-256,
 // a Contact that is not an absolute https: or mailto: URL, and a nil key.
+// It also refuses when the process cannot run AES-GCM with RFC 8188's
+// derived nonce, as under GODEBUG=fips140=only.
 func New(cfg Config) (*Sender, error) {
 	if cfg.Key == nil {
 		return nil, errKeyNil
@@ -66,6 +69,9 @@ func New(cfg Config) (*Sender, error) {
 	}
 	if !validContact(cfg.Contact) {
 		return nil, errContact
+	}
+	if !gcmAvailable() {
+		return nil, errNoGCM
 	}
 	return &Sender{
 		now:         time.Now,

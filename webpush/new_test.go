@@ -6,7 +6,11 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"encoding/base64"
+	"fmt"
 	"math/big"
+	"os"
+	"os/exec"
+	"strings"
 	"testing"
 
 	"github.com/cplieger/go/webpush"
@@ -87,4 +91,40 @@ func TestPublicKey(t *testing.T) {
 	if len(got) != 65 || got[0] != 0x04 || !bytes.Equal(got, want) {
 		t.Errorf("PublicKey() decodes to %x, want the uncompressed point %x", got, want)
 	}
+}
+
+// TestNewRefusesFIPSOnly re-runs itself with GODEBUG=fips140=only, which
+// the process reads only at start.
+func TestNewRefusesFIPSOnly(t *testing.T) {
+	if os.Getenv("WEBPUSH_FIPS_CHILD") == "1" {
+		_, err := webpush.New(webpush.Config{Key: p256Key(t), Contact: "https://github.com/cplieger/go"})
+		fmt.Printf("NEW_ERR=%v\n", err)
+		return
+	}
+	const want = "webpush: AES-GCM with a derived nonce is unavailable under GODEBUG fips140=only"
+	run := func(t *testing.T, godebug string) string {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestNewRefusesFIPSOnly$", "-test.count=1")
+		cmd.Env = append(os.Environ(), "WEBPUSH_FIPS_CHILD=1", "GODEBUG="+godebug)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("child: %v\n%s", err, out)
+		}
+		_, line, ok := strings.Cut(string(out), "NEW_ERR=")
+		if !ok {
+			t.Fatalf("child printed no NEW_ERR line:\n%s", out)
+		}
+		got, _, _ := strings.Cut(line, "\n")
+		return got
+	}
+	t.Run("fips140 only", func(t *testing.T) {
+		if got := run(t, "fips140=only"); got != want {
+			t.Errorf("New error = %q, want %q", got, want)
+		}
+	})
+	t.Run("default", func(t *testing.T) {
+		if got := run(t, ""); got != "<nil>" {
+			t.Errorf("New error = %q, want nil", got)
+		}
+	})
 }

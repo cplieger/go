@@ -36,6 +36,8 @@ func (s *Sender) Send(ctx context.Context, sub Subscription, m Message) (Result,
 	defer cancel()
 	req, err := s.request(ctx, sub.Endpoint, t, m)
 	if err != nil {
+		// Unreachable once New's GCM probe passed; a crypto fault names
+		// unknown.
 		return Result{}, failure(t.host, err)
 	}
 	// One RoundTrip, never an http.Client: a 3xx is an answer, with its
