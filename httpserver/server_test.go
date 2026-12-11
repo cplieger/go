@@ -1059,8 +1059,9 @@ func TestWithSlogErrorLog_dropsALevelTheDefaultDisables(t *testing.T) {
 
 // serveTLSErrorLog runs a real TLS server behind WithSlogErrorLog, lets client
 // talk to it over a raw connection, and returns the client's address and the
-// lines the server logged. The client reads until the server closes, and
-// net/http logs before it closes, so the lines are complete on return.
+// lines the server logged. net/http closes a plaintext client's connection
+// before it logs, so the lines are read only after ts.Close, which waits for
+// every connection's serve goroutine to end.
 func serveTLSErrorLog(t *testing.T, client func(raw net.Conn)) (string, []string) {
 	capture := &captureHandler{}
 	swapDefaultLogger(t, slog.New(capture))
@@ -1082,6 +1083,7 @@ func serveTLSErrorLog(t *testing.T, client func(raw net.Conn)) (string, []string
 	if _, err := io.Copy(io.Discard, raw); err != nil {
 		t.Fatalf("waiting for the server to close: %v", err)
 	}
+	ts.Close()
 	var lines []string
 	for _, r := range capture.snapshot() {
 		lines = append(lines, r.Message)
