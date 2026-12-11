@@ -85,20 +85,18 @@ func (g *generator) outputs() ([]genFile, error) {
 			return nil, fmt.Errorf("wiregen: open %s: %w", g.o.tsDir, err)
 		}
 		defer root.Close()
-		if err := refuseForeignTS(root, g.o.tsDir); err != nil {
+		if err := refuseUnwrittenTS(root, g.o.tsDir, out); err != nil {
 			return nil, err
 		}
 	}
 	return out, claimOnce(out, func(f *genFile) (target, error) { return f.locate(root, tsDir) })
 }
 
-// tsFiles are the names wiregen writes in a TS directory.
-var tsFiles = []string{typesFile, decodersFile, validatorsFile, eventsFile, constantsFile, clientFile, arbitrariesFile}
-
-// refuseForeignTS refuses a .gen.ts file in the TS directory that wiregen
-// never writes: the manifest could not describe it, and another generator's
-// or a hand edit's file would sit beside wiregen's undescribed.
-func refuseForeignTS(root *os.Root, tsDir string) error {
+// refuseUnwrittenTS refuses a .gen.ts file in the TS directory that this run
+// does not write, another generator's, a hand edit or an earlier run's this
+// registry no longer has: the manifest could not describe it, and its
+// exports would keep compiling against what wiregen no longer generates.
+func refuseUnwrittenTS(root *os.Root, tsDir string, out []genFile) error {
 	d, err := root.Open(".")
 	if err != nil {
 		return fmt.Errorf("wiregen: read %s: %w", tsDir, err)
@@ -108,17 +106,17 @@ func refuseForeignTS(root *os.Root, tsDir string) error {
 	if err != nil {
 		return fmt.Errorf("wiregen: read %s: %w", tsDir, err)
 	}
-	var foreign []string
+	var stale []string
 	for _, n := range names {
-		if strings.HasSuffix(strings.ToLower(n), ".gen.ts") && !slices.Contains(tsFiles, n) {
-			foreign = append(foreign, n)
+		if strings.HasSuffix(strings.ToLower(n), ".gen.ts") && !slices.ContainsFunc(out, func(f genFile) bool { return f.ts && f.name == n }) {
+			stale = append(stale, n)
 		}
 	}
-	if len(foreign) == 0 {
+	if len(stale) == 0 {
 		return nil
 	}
-	slices.Sort(foreign)
-	return fmt.Errorf("wiregen: the TS directory %s holds %s, which wiregen does not write; move it out, as a TS directory holds one Generate call's files", tsDir, strings.Join(foreign, ", "))
+	slices.Sort(stale)
+	return fmt.Errorf("wiregen: the TS directory %s holds %s, which this run does not write; delete or move it, as a TS directory holds one Generate call's files", tsDir, strings.Join(stale, ", "))
 }
 
 // claimOnce locates each output, resolving its name, and refuses two that are

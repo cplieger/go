@@ -200,6 +200,23 @@ func TestManifest_Table(t *testing.T) {
 	}
 }
 
+// A type whose request form is written under its own name pairs that
+// <Type>Input export as well as its own.
+func TestManifest_PairsARequestForm(t *testing.T) {
+	dir := t.TempDir()
+	if err := wideRegistry(t).generate(t.Context(), dir); err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+	got := pairStrings(readManifest(t, dir))
+	for _, name := range []string{"Item", "Tally"} {
+		for _, export := range []string{name, name + "Input"} {
+			if want := widePkg + "." + name + " types.gen.ts#" + export; !slices.Contains(got, want) {
+				t.Errorf("no pair %s in:\n%s", want, strings.Join(got, "\n"))
+			}
+		}
+	}
+}
+
 // Each run rewrites the manifest whole, so nothing a stale one held
 // survives.
 func TestManifest_RewritesAStaleFile(t *testing.T) {
@@ -218,34 +235,37 @@ func TestManifest_RewritesAStaleFile(t *testing.T) {
 	}
 }
 
-// A .gen.ts file in the TS directory that is none of wiregen's is another
-// generator's or a hand edit, which the manifest cannot describe, so
-// Generate refuses before writing anything; wiregen's own files from an
-// earlier run are replaced.
-func TestManifest_RefusesAForeignGeneratedFile(t *testing.T) {
+// A .gen.ts file in the TS directory that this run does not write, another
+// generator's, a hand edit or an earlier run's output this registry no
+// longer has, is one the manifest cannot describe, so Generate refuses
+// before writing anything; a file this run writes is replaced.
+func TestManifest_RefusesAGeneratedFileItDoesNotWrite(t *testing.T) {
 	r := &wiregen.Registry{Types: []wiregen.Type{wiregen.TypeRef[wire.Other]()}}
-	t.Run("foreign", func(t *testing.T) {
-		for _, name := range []string{"api.gen.ts", "Schema.GEN.TS"} {
-			t.Run(name, func(t *testing.T) {
-				dir := t.TempDir()
-				writeFile(t, filepath.Join(dir, name), "export const x = 1;\n")
-				err := r.Generate(t.Context(), wiregen.WithTSDir(dir))
-				if err == nil || !strings.Contains(err.Error(), name) {
-					t.Fatalf("Generate = %v, want an error naming %s", err, name)
+	for _, name := range []string{"api.gen.ts", "Schema.GEN.TS", "client.gen.ts", "arbitraries.gen.ts"} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeFile(t, filepath.Join(dir, name), "export const x = 1;\n")
+			err := r.Generate(t.Context(), wiregen.WithTSDir(dir))
+			if err == nil || !strings.Contains(err.Error(), name) {
+				t.Fatalf("Generate = %v, want an error naming %s", err, name)
+			}
+			for _, written := range []string{"types.gen.ts", "wiregen-manifest.json"} {
+				if _, err := os.Lstat(filepath.Join(dir, written)); err == nil {
+					t.Errorf("%s was written beside the refused file", written)
 				}
-				if _, err := os.Lstat(filepath.Join(dir, "types.gen.ts")); err == nil {
-					t.Error("types.gen.ts was written beside the refused file")
-				}
-			})
-		}
-	})
-	t.Run("wiregen's own", func(t *testing.T) {
+			}
+		})
+	}
+	t.Run("this run's own", func(t *testing.T) {
 		dir := t.TempDir()
-		for _, name := range []string{"types.gen.ts", "events.gen.ts", "client.gen.ts", "helper.ts"} {
+		for _, name := range []string{"types.gen.ts", "helper.ts"} {
 			writeFile(t, filepath.Join(dir, name), "// stale\n")
 		}
 		if err := r.Generate(t.Context(), wiregen.WithTSDir(dir)); err != nil {
-			t.Fatalf("Generate = %v, want wiregen's own files replaced", err)
+			t.Fatalf("Generate = %v, want this run's files replaced", err)
+		}
+		if b, err := os.ReadFile(filepath.Join(dir, "types.gen.ts")); err != nil || string(b) == "// stale\n" {
+			t.Errorf("types.gen.ts = %q, %v; want it rewritten", b, err)
 		}
 	})
 }

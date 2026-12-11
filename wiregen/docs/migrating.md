@@ -2,12 +2,12 @@
 
 Each breaking release of wiregen v3 lists here what to change before upgrading to it, newest first, in three parts: your source, the wire, and stored state.
 
-## Upgrading to v3.0.0-dev.28
+## Upgrading to v3.0.0-dev.29
 
 ### Source
 
 - Drop `WithDeadsetEdges` and `WithDeadsetEdgesFile`, and delete the `deadset-edges.json` they wrote, or its `wiregen/` edges when it also holds edges of your own. Every run with `WithTSDir` now writes `wiregen-manifest.json` beside the TypeScript, pairing each generated export with its Go symbol, and deadset reads it from there ([The manifest](generated-files.md#the-manifest)). Commit it with the other generated files.
-- Move any `.gen.ts` file that wiregen does not write out of the TS directory: Generate now refuses a TS directory holding one. Two `Generate` calls sharing a TS directory get one directory each.
+- Move any `.gen.ts` file that the run does not write out of the TS directory, and delete an output your registry no longer produces, such as `client.gen.ts` once its table is gone: Generate now refuses a TS directory holding one. Two `Generate` calls sharing a TS directory get one directory each.
 - In chartdata, `contract/wiregen-manifest.json` replaces `deadset-edges.json`; update vendor scripts that copy `contract/`.
 
 ### Wire

@@ -18,10 +18,11 @@ const (
 	// spelled; a reader refuses a version it does not know.
 	manifestVersion   = 1
 	manifestGenerator = "github.com/cplieger/go/wiregen/v3"
-	// manifestMaxBytes is the schema's cap, which a reader may enforce
-	// before reading.
-	manifestMaxBytes = 16 << 20
 )
+
+// manifestMaxBytes is the schema's cap, which a reader may enforce before
+// reading; a var only so a test can reach it.
+var manifestMaxBytes = 16 << 20
 
 type manifestPair struct {
 	Go goSymbol `json:"go"`
@@ -43,7 +44,6 @@ func compareManifestPairs(a, b manifestPair) int {
 		cmp.Compare(a.TS.File, b.TS.File), cmp.Compare(a.TS.Export, b.TS.Export))
 }
 
-// renderManifest writes the manifest of the TS files this call writes.
 func (g *generator) renderManifest(engine *astEngine) (string, error) {
 	pairs := g.manifestPairs(engine)
 	slices.SortFunc(pairs, compareManifestPairs)
@@ -61,12 +61,7 @@ func (g *generator) renderManifest(engine *astEngine) (string, error) {
 	return out, nil
 }
 
-// manifestPairs lists a pair per export a Go top-level declaration is behind:
-// a type's declaration, request form, decoder and arbitrary; an enum's alias,
-// ENUM_VALUES entry and arbitrary, and each of its constants with the alias
-// and ENUM_VALUES; an endpoint descriptor with each type its row names; and
-// ERROR_CODES with each detail type it decodes. An instance pairs with its
-// generic's declaration, as Go declares no symbol per instance.
+// manifestPairs lists the pairs docs/generated-files.md "The manifest" names.
 func (g *generator) manifestPairs(engine *astEngine) []manifestPair {
 	l := pairList{g: g, pairs: make([]manifestPair, 0, 3*(len(engine.types)+len(g.enums)))}
 	l.types(engine)

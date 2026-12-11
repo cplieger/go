@@ -135,7 +135,7 @@ type options struct {
 // Generate writes none. It writes through an [os.Root] there, so no symlink
 // can redirect a file out. The files' names, imports and header are fixed
 // (docs/generated-files.md), so dir belongs to one Generate call, and one
-// holding a .gen.ts file wiregen does not write is refused.
+// holding a .gen.ts file this call does not write is refused.
 func WithTSDir(dir string) Option { return func(o *options) { o.tsDir = dir } }
 
 // WithArbitraries makes Generate write the property-test arbitraries module,
