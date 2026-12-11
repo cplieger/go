@@ -37,7 +37,7 @@ const maxConnectResponse = 16 << 10
 // about scheme://host:port/, must depend on the URL alone, and a changed
 // answer reaches new connections only. The origin's TLS runs in the dial, ALPN
 // following Protocols, so an HTTP/2 server can fail an Upgrade request. A nil
-// fn is ignored; the README's "Outbound proxy" section has the rules.
+// fn is ignored; docs/transport.md "Through a proxy" has the rules.
 func WithProxy(fn func(*http.Request) (*url.URL, error)) TransportOption {
 	return func(c *transportConfig) {
 		if fn != nil {

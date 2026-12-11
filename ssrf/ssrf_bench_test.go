@@ -253,7 +253,7 @@ var (
 
 // publicAddrClasses is every address class isPublicAddr distinguishes, keyed by
 // class rather than by literal so a failure names the RULE that regressed. It
-// covers each blocked range the README lists, both verdicts for every embedded-
+// covers each blocked range docs/blocked-ranges.md lists, both verdicts for every embedded-
 // IPv4 wrapper (a wrapper whose embedded address is public must be as cheap as
 // one whose embedded address is not, or the cost itself leaks the verdict), a
 // zone-bearing literal, and the zero Addr — which reaches the IsValid guard and

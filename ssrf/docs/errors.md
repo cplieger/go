@@ -4,7 +4,7 @@ This page lists the errors ssrf returns and what each one asks you to do, for a 
 
 ## The error type
 
-Every refusal is an `*ssrf.Error` with the `Kind` and `Msg` fields and the `Host()`, `Value()` and `Unwrap()` accessors. Its message is `Msg` alone, the package's own fixed text. It never holds the refused host, the refused value or the cause's text, so you can show or log `err.Error()` as it is. The refused host, the refused value and the cause sit in unexported fields, so no default rendering of the error carries them either: `json.Marshal`, a nested slog record, `%#v` and a copy of the struct all print the kind and the fixed message alone. The cause stays behind `Unwrap()`, and `errors.Is` and `errors.As` reach it. `ValidateURL`, `URLPolicy.Validate`, the redirect policies and the transport's checks all return it, and `errors.As` finds it inside the error an `http.Client` returns. A redirect hop that the [`next` function](transport.md#redirect-policies) you pass refuses returns that function's own error instead.
+Every refusal is an `*ssrf.Error` with the `Kind` and `Msg` fields and the `Host()`, `Value()` and `Unwrap()` accessors. Its message is `Msg` alone, the package's own fixed text. It never holds the refused host, the refused value or the cause's text, so you can show or log `err.Error()` as it is. The refused host, the refused value and the cause sit in unexported fields, so no default rendering of the error carries them either: `json.Marshal`, a nested slog record, `%#v` and a copy of the struct all print the kind and the fixed message alone. The cause stays behind `Unwrap()`, and `errors.Is` and `errors.As` reach it. `ValidateURL`, `URLPolicy.Validate`, the redirect policies and the transport's checks all return it, and `errors.As` finds it inside the error an `http.Client` returns. A redirect hop that the [`next` function](transport.md#redirect-policies) you pass refuses returns that function's own error instead. `NewError(kind, msg, cause)` builds one for a typed refusal of your own, such as a test fixture.
 
 An ordinary connection failure after the checks pass, a failed TLS handshake with the destination under `WithProxy`, or a cancelled context, is returned as a plain wrapped error instead. Its message is fixed text too, such as `dial: all 2 addresses failed` or `dial: origin TLS certificate verification failed`, and `errors.Is` and `errors.As` reach the dial, TLS or certificate error or the context's error. A message starts with `SSRF` only when a check refused the request, so a failed DNS lookup, which is a `KindDNSFailed` error, does not.
 
@@ -32,6 +32,8 @@ Both accessors hand back text your own caller supplied, the URL or host it asked
 | `KindTooManyRedirects` | The redirect chain passed the 10-hop limit |
 | `KindInvalidHost` | The string is not a canonical host at all |
 | `KindProtocolsRefused` | The transport's `Protocols` enable unencrypted HTTP/2 without HTTP/1, under which `net/http` pools `http://` and `https://` connections together. Turn HTTP/1 on or unencrypted HTTP/2 off |
+
+A `Kind`'s `String` is the `reason` label the redirect, address-policy and `Protocols` refusal log lines carry. The transport's structural refusals and its disallowed-port refusal log finer labels of their own, such as `port_not_allowed` for `KindBadPort`.
 
 When a redirect is refused because its target failed a check, the policy returns the target's own `Kind`, such as `KindBadScheme`, rather than one value for every refused redirect.
 
