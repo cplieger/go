@@ -72,6 +72,12 @@ const (
 	kindRefresh = scheduler.Kind("refresh")
 )
 
+// onlyScan and onlyRefresh are the one-kind History queries.
+var (
+	onlyScan    = []scheduler.Kind{kindScan}
+	onlyRefresh = []scheduler.Kind{kindRefresh}
+)
+
 // fixture builds records with distinct IDs.
 type fixture struct {
 	t *testing.T
@@ -572,7 +578,7 @@ func history(t *testing.T, open func() scheduler.Records) {
 	var first, last scheduler.List[scheduler.Record]
 	page := scheduler.Page{Limit: 2}
 	for range 4 {
-		l := historyPage(t, r, kindScan, page, 5)
+		l := historyPage(t, r, onlyScan, page, 5)
 		pages = append(pages, idsOf(l.Items))
 		offsets = append(offsets, l.Offset)
 		if len(pages) == 1 {
@@ -594,20 +600,45 @@ func history(t *testing.T, open func() scheduler.Records) {
 		next:       first.NextCursor,
 		prev:       last.PrevCursor,
 		oldest:     endsAtRefresh(t, r),
-		everyKind:  historyPage(t, r, "", scheduler.Page{Limit: 1}, 6).NextCursor,
+		everyKind:  historyPage(t, r, nil, scheduler.Page{Limit: 1}, 6).NextCursor,
 		otherStore: otherStoreCursor(t, open, scans),
 	})
 
-	all := historyPage(t, r, "", scheduler.Page{Limit: 10}, 6)
+	all := historyPage(t, r, nil, scheduler.Page{Limit: 10}, 6)
 	if len(all.Items) != 6 || all.NextCursor != "" || all.PrevCursor != "" {
 		t.Errorf("History(every kind) = %d records, cursors %q and %q; want the 6 ended on one page", len(all.Items), all.NextCursor, all.PrevCursor)
 	}
 
-	if _, err := r.History(t.Context(), "", scheduler.Page{}); err == nil {
+	if _, err := r.History(t.Context(), nil, scheduler.Page{}); err == nil {
 		t.Error("History(Limit 0) answered no error")
 	}
 
+	historySets(t, r, all)
+
 	historyMaxLimit(t, f)
+}
+
+// historySets checks a query of several kinds against all, the every-kind
+// page of the same six records: the set counts exactly over its kinds, an
+// unknown kind adds nothing, the set's order and a repeat change nothing,
+// and a cursor is bound to its set, not to the records it reaches.
+func historySets(t *testing.T, r scheduler.Records, all scheduler.List[scheduler.Record]) {
+	t.Helper()
+	both := []scheduler.Kind{kindScan, kindRefresh}
+	if got := historyPage(t, r, both, scheduler.Page{Limit: 10}, 6); !slices.Equal(idsOf(got.Items), idsOf(all.Items)) {
+		t.Errorf("History(%q) = %v, want the every-kind page %v", both, idsOf(got.Items), idsOf(all.Items))
+	}
+	historyPage(t, r, []scheduler.Kind{kindScan, "never_ran"}, scheduler.Page{Limit: 10}, 5)
+	first := historyPage(t, r, both, scheduler.Page{Limit: 2}, 6)
+	respelled := []scheduler.Kind{kindRefresh, kindScan, kindRefresh}
+	if next := historyPage(t, r, respelled, scheduler.Page{Cursor: first.NextCursor, Limit: 2}, 6); next.Offset != 2 || !slices.Equal(idsOf(next.Items), idsOf(all.Items[2:4])) {
+		t.Errorf("History(%q, the next cursor of %q) = %v at offset %d, want %v at 2", respelled, both, idsOf(next.Items), next.Offset, idsOf(all.Items[2:4]))
+	}
+	for _, other := range [][]scheduler.Kind{nil, onlyScan, {kindScan, kindRefresh, "never_ran"}} {
+		if _, err := r.History(t.Context(), other, scheduler.Page{Cursor: first.NextCursor, Limit: 2}); !errors.Is(err, scheduler.ErrCursorInvalid) {
+			t.Errorf("History(%q, a cursor answered for %q) = %v, want an error matching ErrCursorInvalid", other, both, err)
+		}
+	}
 }
 
 // historyMaxLimit reads the first of two ended records of its own kind with
@@ -619,11 +650,11 @@ func historyMaxLimit(t *testing.T, f *fixture) {
 	f.ran(kind, "", scheduler.ResultOK)
 	time.Sleep(time.Second)
 	newest := f.ran(kind, "", scheduler.ResultOK)
-	first := historyPage(t, f.r, kind, scheduler.Page{Limit: 1}, 2)
+	first := historyPage(t, f.r, []scheduler.Kind{kind}, scheduler.Page{Limit: 1}, 2)
 	if !slices.Equal(idsOf(first.Items), []scheduler.ID{newest.ID}) {
 		t.Errorf("History(%q, Limit 1) = %v, want the newest record %s alone", kind, idsOf(first.Items), newest.ID)
 	}
-	rest, err := f.r.History(t.Context(), kind, scheduler.Page{Cursor: first.NextCursor, Limit: math.MaxInt})
+	rest, err := f.r.History(t.Context(), []scheduler.Kind{kind}, scheduler.Page{Cursor: first.NextCursor, Limit: math.MaxInt})
 	if err != nil {
 		t.Fatalf("History(that page's next cursor, Limit math.MaxInt) = %v", err)
 	}
@@ -647,25 +678,25 @@ func otherStoreCursor(t *testing.T, open func() scheduler.Records, scans []sched
 		f.end(started.ID, scheduler.End{Result: scheduler.ResultOK})
 		time.Sleep(time.Second)
 	}
-	return historyPage(t, other, kindScan, scheduler.Page{Limit: 2}, int64(len(scans))).NextCursor
+	return historyPage(t, other, onlyScan, scheduler.Page{Limit: 2}, int64(len(scans))).NextCursor
 }
 
 // historyBack pages back from last, the last of the 5 scans' pages of 2,
 // scans newest first.
 func historyBack(t *testing.T, r scheduler.Records, scans []scheduler.ID, last scheduler.List[scheduler.Record]) {
 	t.Helper()
-	back := historyPage(t, r, kindScan, scheduler.Page{Cursor: last.PrevCursor, Limit: 2, Backward: true}, 5)
+	back := historyPage(t, r, onlyScan, scheduler.Page{Cursor: last.PrevCursor, Limit: 2, Backward: true}, 5)
 	if !slices.Equal(idsOf(back.Items), scans[2:4]) || back.Offset != 2 {
 		t.Errorf("History(the last page's prev cursor) = %v at offset %d, want %v at 2", idsOf(back.Items), back.Offset, scans[2:4])
 	}
-	back = historyPage(t, r, kindScan, scheduler.Page{Cursor: back.PrevCursor, Limit: 2, Backward: true}, 5)
+	back = historyPage(t, r, onlyScan, scheduler.Page{Cursor: back.PrevCursor, Limit: 2, Backward: true}, 5)
 	if !slices.Equal(idsOf(back.Items), scans[:2]) || back.Offset != 0 {
 		t.Errorf("History(the middle page's prev cursor) = %v at offset %d, want the first page %v", idsOf(back.Items), back.Offset, scans[:2])
 	}
 
-	one := historyPage(t, r, kindScan, scheduler.Page{Limit: 1}, 5)
-	two := historyPage(t, r, kindScan, scheduler.Page{Cursor: one.NextCursor, Limit: 1}, 5)
-	first := historyPage(t, r, kindScan, scheduler.Page{Cursor: two.PrevCursor, Limit: 3, Backward: true}, 5)
+	one := historyPage(t, r, onlyScan, scheduler.Page{Limit: 1}, 5)
+	two := historyPage(t, r, onlyScan, scheduler.Page{Cursor: one.NextCursor, Limit: 1}, 5)
+	first := historyPage(t, r, onlyScan, scheduler.Page{Cursor: two.PrevCursor, Limit: 3, Backward: true}, 5)
 	if !slices.Equal(idsOf(first.Items), scans[:3]) || first.Offset != 0 {
 		t.Errorf("History(back 3 from offset 1) = %v at offset %d, want the first page %v", idsOf(first.Items), first.Offset, scans[:3])
 	}
@@ -678,7 +709,7 @@ func endsAtRefresh(t *testing.T, r scheduler.Records) string {
 	t.Helper()
 	page := scheduler.Page{Limit: 1}
 	for range 6 {
-		l := historyPage(t, r, "", page, 6)
+		l := historyPage(t, r, nil, page, 6)
 		if len(l.Items) == 1 && l.Items[0].Kind == kindRefresh {
 			return l.NextCursor
 		}
@@ -708,45 +739,45 @@ type cursors struct {
 func historyCursors(t *testing.T, r scheduler.Records, c *cursors) {
 	t.Helper()
 	for _, row := range []struct {
-		name string
-		kind scheduler.Kind
-		page scheduler.Page
+		name  string
+		kinds []scheduler.Kind
+		page  scheduler.Page
 	}{
-		{"a malformed cursor", kindScan, scheduler.Page{Cursor: "not a cursor", Limit: 2}},
-		{"a scan cursor for refresh", kindRefresh, scheduler.Page{Cursor: c.next, Limit: 2}},
-		{"a next cursor sent backward", kindScan, scheduler.Page{Cursor: c.next, Limit: 2, Backward: true}},
-		{"a prev cursor sent forward", kindScan, scheduler.Page{Cursor: c.prev, Limit: 2}},
-		{"a next cursor naming refresh's oldest record", kindRefresh, scheduler.Page{Cursor: c.oldest, Limit: 2}},
-		{"an every-kind cursor sent for scan at a non-boundary anchor", kindScan, scheduler.Page{Cursor: c.everyKind, Limit: 2}},
-		{"a scan cursor sent for every kind at a non-boundary anchor", "", scheduler.Page{Cursor: c.next, Limit: 2}},
-		{"another store's cursor", kindScan, scheduler.Page{Cursor: c.otherStore, Limit: 2}},
+		{"a malformed cursor", onlyScan, scheduler.Page{Cursor: "not a cursor", Limit: 2}},
+		{"a scan cursor for refresh", onlyRefresh, scheduler.Page{Cursor: c.next, Limit: 2}},
+		{"a next cursor sent backward", onlyScan, scheduler.Page{Cursor: c.next, Limit: 2, Backward: true}},
+		{"a prev cursor sent forward", onlyScan, scheduler.Page{Cursor: c.prev, Limit: 2}},
+		{"a next cursor naming refresh's oldest record", onlyRefresh, scheduler.Page{Cursor: c.oldest, Limit: 2}},
+		{"an every-kind cursor sent for scan at a non-boundary anchor", onlyScan, scheduler.Page{Cursor: c.everyKind, Limit: 2}},
+		{"a scan cursor sent for every kind at a non-boundary anchor", nil, scheduler.Page{Cursor: c.next, Limit: 2}},
+		{"another store's cursor", onlyScan, scheduler.Page{Cursor: c.otherStore, Limit: 2}},
 	} {
-		if _, err := r.History(t.Context(), row.kind, row.page); !errors.Is(err, scheduler.ErrCursorInvalid) {
+		if _, err := r.History(t.Context(), row.kinds, row.page); !errors.Is(err, scheduler.ErrCursorInvalid) {
 			t.Errorf("History(%s) = %v, want an error matching ErrCursorInvalid", row.name, err)
 		}
 	}
 }
 
 // historyPage answers History's page and checks its counts and cursors
-// against total, the records kind matches.
-func historyPage(t *testing.T, r scheduler.Records, kind scheduler.Kind, page scheduler.Page, total int64) scheduler.List[scheduler.Record] {
+// against total, the records kinds match.
+func historyPage(t *testing.T, r scheduler.Records, kinds []scheduler.Kind, page scheduler.Page, total int64) scheduler.List[scheduler.Record] {
 	t.Helper()
-	l, err := r.History(t.Context(), kind, page)
+	l, err := r.History(t.Context(), kinds, page)
 	if err != nil {
-		t.Fatalf("History(%q, %+v) = %v", kind, page, err)
+		t.Fatalf("History(%q, %+v) = %v", kinds, page, err)
 	}
 	end := l.Offset + int64(len(l.Items))
 	switch {
 	case l.Total != total:
-		t.Errorf("History(%q, %+v) total = %d, want %d", kind, page, l.Total, total)
+		t.Errorf("History(%q, %+v) total = %d, want %d", kinds, page, l.Total, total)
 	case len(l.Items) > page.Limit:
-		t.Errorf("History(%q, %+v) answered %d items, over the limit", kind, page, len(l.Items))
+		t.Errorf("History(%q, %+v) answered %d items, over the limit", kinds, page, len(l.Items))
 	case (l.NextCursor == "") != (end == l.Total):
-		t.Errorf("History(%q, %+v) next cursor %q for a page ending at %d of %d", kind, page, l.NextCursor, end, l.Total)
+		t.Errorf("History(%q, %+v) next cursor %q for a page ending at %d of %d", kinds, page, l.NextCursor, end, l.Total)
 	case (l.PrevCursor == "") != (l.Offset == 0):
-		t.Errorf("History(%q, %+v) prev cursor %q at offset %d", kind, page, l.PrevCursor, l.Offset)
+		t.Errorf("History(%q, %+v) prev cursor %q at offset %d", kinds, page, l.PrevCursor, l.Offset)
 	case len(l.NextCursor) > 1024 || len(l.PrevCursor) > 1024:
-		t.Errorf("History(%q, %+v) cursor over 1,024 bytes", kind, page)
+		t.Errorf("History(%q, %+v) cursor over 1,024 bytes", kinds, page)
 	}
 	return l
 }

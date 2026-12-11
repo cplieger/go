@@ -44,12 +44,12 @@ type Records interface {
 	// Live answers the queued and running records and the live view's ended
 	// ones at now.
 	Live(ctx context.Context, now time.Time) ([]Record, error)
-	// History answers the page of kind's ended records ("" for every kind),
-	// newest first, that page asks for. Total is the exact count of records
-	// matching the query at that read; a store that cannot count exactly
-	// does not satisfy Records. It answers an error for a Limit below 1, and
-	// one matching ErrCursorInvalid for a cursor it cannot use.
-	History(ctx context.Context, kind Kind, page Page) (List[Record], error)
+	// History answers the page of the ended records of kinds (none for every
+	// kind; order and repeats change nothing), newest first. Total is the
+	// exact count over the set at that read; a store that cannot count
+	// exactly does not satisfy Records. It answers an error for a Limit below
+	// 1, and one matching ErrCursorInvalid for a cursor it cannot use.
+	History(ctx context.Context, kinds []Kind, page Page) (List[Record], error)
 	// LastEnds answers each kind and scope's last moving end, scheduled or
 	// not: the end of a job that started and did not end cancelled or
 	// interrupted, the one LastEnd.Supersedes puts last among its ends. A
@@ -60,7 +60,7 @@ type Records interface {
 }
 
 // Page asks History for one page. Cursor is "" for the first page, else a
-// NextCursor or PrevCursor History answered for the same kind: a NextCursor
+// NextCursor or PrevCursor History answered for the same kinds: a NextCursor
 // asks for the Limit records after its page, and a PrevCursor, with
 // Backward, the Limit records before its page, or the first page when fewer
 // precede it.
@@ -82,7 +82,7 @@ type List[T any] struct {
 }
 
 // ErrCursorInvalid is matched (errors.Is) by History's error for a cursor it
-// cannot use: stale, handed out for another kind or direction, or malformed.
+// cannot use: stale, handed out for other kinds or direction, or malformed.
 // A store wraps its own position error in it, so a caller maps one sentinel
 // whatever store answers. The three causes are one error on purpose: a store
 // adds no sentinel to tell them apart, since a caller holding a bad cursor
