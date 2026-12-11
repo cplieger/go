@@ -2,6 +2,7 @@ package httpclient
 
 import (
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -44,10 +45,15 @@ func configureTransport(t *http.Transport, opts []TransportOption) *http.Transpo
 // HTTPS_PROXY and NO_PROXY values with golang.org/x/net/http/httpproxy's
 // matching, so localhost and loopback are never proxied. An empty value is
 // unset. A proxy must be an http, https, socks5 or socks5h URL with a host,
-// an optional port, no path other than /, no query and no fragment; its
-// userinfo is the proxy's login. A refusal is a *[ProxyError], success a nil
-// error. noProxy is not checked: httpproxy skips an entry it cannot use and
-// exposes no check.
+// an optional port, no path other than /, no query and no fragment. The host
+// is an IP literal without a zone, or a DNS name whose labels are 1 to 63
+// letters, digits, hyphens or underscores, not hyphen-bounded, in at most
+// 253 bytes, whose last label is not a number (WHATWG URL's "ends in a
+// number"). Its userinfo is the proxy's login: an http or https username
+// has no colon (RFC 7617 section 2), and a socks5 or socks5h username is 1
+// to 255 bytes and its password at most 255 (RFC 1929). A refusal is a
+// *[ProxyError], success a nil error. noProxy is not checked: httpproxy
+// skips an entry it cannot use and exposes no check.
 func ProxyFunc(httpProxy, httpsProxy, noProxy string) (func(*http.Request) (*url.URL, error), error) {
 	if r := checkProxyURL(httpProxy); r != 0 {
 		return nil, &ProxyError{Input: ProxyHTTP, Reason: r}
@@ -77,16 +83,74 @@ func checkProxyURL(v string) ProxyReason {
 		return ProxyUnsupportedScheme
 	case u.Hostname() == "":
 		return ProxyNoHost
+	case !validProxyHost(u.Hostname()):
+		return ProxyBadHost
 	case !validPort(u.Port()):
 		return ProxyBadPort
 	case u.Path != "" && u.Path != "/":
 		return ProxyHasPath
 	case u.RawQuery != "" || u.ForceQuery:
 		return ProxyHasQuery
-	case strings.Contains(v, "#"):
+	case u.Fragment != "":
 		return ProxyHasFragment
+	case !carriesLogin(u):
+		return ProxyBadUserinfo
 	}
 	return 0
+}
+
+// validProxyHost reports whether h is an IP literal without a zone or a name
+// in ProxyFunc's DNS host grammar. WHATWG URL's host parser omits zones
+// ("Support for <zone_id> is intentionally omitted").
+func validProxyHost(h string) bool {
+	if a, err := netip.ParseAddr(h); err == nil {
+		return a.Zone() == ""
+	}
+	name := strings.TrimSuffix(h, ".")
+	if name == "" || len(name) > 253 {
+		return false
+	}
+	labels := strings.Split(name, ".")
+	for _, l := range labels {
+		if !validLabel(l) {
+			return false
+		}
+	}
+	return !endsInNumber(labels[len(labels)-1])
+}
+
+func validLabel(l string) bool {
+	if l == "" || len(l) > 63 || l[0] == '-' || l[len(l)-1] == '-' {
+		return false
+	}
+	return strings.Trim(l, labelBytes) == ""
+}
+
+const labelBytes = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_"
+
+// endsInNumber is WHATWG URL's ends-in-a-number checker: a last label of
+// decimal digits, or 0x followed by zero or more hex digits, makes the host
+// an IPv4 address (https://url.spec.whatwg.org/#ends-in-a-number-checker).
+func endsInNumber(l string) bool {
+	digits, ok := strings.CutPrefix(strings.ToLower(l), "0x")
+	if !ok {
+		return l != "" && strings.Trim(l, "0123456789") == ""
+	}
+	return strings.Trim(digits, "0123456789abcdef") == ""
+}
+
+// carriesLogin reports whether u's scheme can send its userinfo: net/http's
+// SOCKS5 client refuses at dial what RFC 1929 cannot encode.
+func carriesLogin(u *url.URL) bool {
+	if u.User == nil {
+		return true
+	}
+	user := u.User.Username()
+	if u.Scheme == "socks5" || u.Scheme == "socks5h" {
+		pass, _ := u.User.Password()
+		return user != "" && len(user) <= 255 && len(pass) <= 255
+	}
+	return !strings.Contains(user, ":")
 }
 
 // dialableScheme reports whether s is a proxy scheme net/http's Transport
@@ -154,8 +218,14 @@ const (
 	ProxyHasPath
 	// ProxyHasQuery means the URL has a query, an empty one included.
 	ProxyHasQuery
-	// ProxyHasFragment means the URL has a fragment, an empty one included.
+	// ProxyHasFragment means the URL has a non-empty fragment.
 	ProxyHasFragment
+	// ProxyBadHost means the host is an IPv6 literal with a zone, or a name
+	// outside the DNS host grammar (see [ProxyFunc]).
+	ProxyBadHost
+	// ProxyBadUserinfo means the userinfo is one the scheme's proxy login
+	// cannot carry (see [ProxyFunc]).
+	ProxyBadUserinfo
 )
 
 var proxyReasonNames = [...]string{
@@ -167,6 +237,8 @@ var proxyReasonNames = [...]string{
 	ProxyHasPath:           "has_path",
 	ProxyHasQuery:          "has_query",
 	ProxyHasFragment:       "has_fragment",
+	ProxyBadHost:           "bad_host",
+	ProxyBadUserinfo:       "bad_userinfo",
 }
 
 // String returns the reason's snake_case name, or ProxyReason(n) for a value

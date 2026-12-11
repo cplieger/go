@@ -218,7 +218,7 @@ func connectCase(t *testing.T, r connectAnswerRow) proxyCase {
 	return proxyCase{
 		proxy:  &url.URL{Scheme: "http", User: url.UserPassword(connectUser, connectPass), Host: addr},
 		reason: r.HTTPClient, cause: r.Cause, transient: r.Transient,
-		markers: markersFor(addr, connectPhrase, strconv.Itoa(r.Status)),
+		markers: markersFor(addr, connectPhrase, strconv.Itoa(r.Status)+" "+connectPhrase),
 	}
 }
 
