@@ -209,6 +209,9 @@ func wireAuthority(hostport string) string {
 	return CanonicalHost(hostport)
 }
 
+// localhostName is the name every host on its own loopback answers to.
+const localhostName = "localhost"
+
 // withLocalhost admits the name localhost by itself, beside the allowlist.
 func withLocalhost() HostAllowlistOption {
 	return func(c *hostPolicyConfig) { c.localhost = true }
@@ -308,7 +311,7 @@ func (p *HostPolicy) admits(r *http.Request) bool {
 // peer rather than a name.
 func (p *HostPolicy) listsHost(hostport, canon string) bool {
 	_, ok := p.allowed[canon]
-	return ok || p.ipLiteralHosts && ipLiteralHost(hostport, canon) || p.localhost && canon == "localhost"
+	return ok || p.ipLiteralHosts && ipLiteralHost(hostport, canon) || p.localhost && canon == localhostName
 }
 
 // Middleware returns the allowlist as httpserver middleware. A nil policy
@@ -371,7 +374,7 @@ func localRequest(r *http.Request, canon string) bool {
 // isLoopbackHost reports whether a CanonicalHost-normalized value names the
 // local host: the literal "localhost" or any loopback IP (127.0.0.0/8, ::1).
 func isLoopbackHost(canon string) bool {
-	if canon == "localhost" {
+	if canon == localhostName {
 		return true
 	}
 	ip := net.ParseIP(canon)
