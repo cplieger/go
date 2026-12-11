@@ -18,6 +18,8 @@ This dev tag accepts snake-case row names, answers errcode's field facts nativel
 
 1. A document records each adapter's provenance: `x-adapter` on an operation an adapter brought, `adapter` on each `x-error-codes` entry an adapter gave, and a root `x-topics` list of every declared topic family with its adapter (`toasts:{receiver}` for a per-receiver one).
 2. A field's `message` is now one fixed sentence per field code, or the remediation of a row code; a map key travels as an element (`custom[key]`) where it was a member (`custom.key`), and on the map member when it cannot be one; a refusal of the whole body or query, and every header refusal, carries no field; a field whose path is not in errcode's grammar (a member such as `user-name`, a query key such as `q-key`; a member keeps its case, so `expirationTime` is a path) or is over 4096 bytes is left out; a handler's invalid field, or a field code neither fixed nor in the row's union, answers `internal_error`. `SCHEMA_FIELD_CODES` gains `duplicate`.
+3. A write row of a table with no `SchemeAPIKeyCookie` scheme no longer lists `cross_origin_refused`, since the binder mounts no cross-origin check there and never answered it; a client generated from such a table drops the code.
+4. Every refusal httpwire writes or replays now puts its code on the request's `httpserver.Logging` access line as `code`, never its message, fields or detail; no code changes.
 
 ### Stored state
 

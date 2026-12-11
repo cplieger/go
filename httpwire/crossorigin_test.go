@@ -2,6 +2,7 @@ package httpwire_test
 
 import (
 	"net/http"
+	"slices"
 	"sync"
 	"testing"
 
@@ -95,4 +96,36 @@ func TestChangedOriginsApplyToTheNextRequest(t *testing.T) {
 	mu.Unlock()
 	wantAnswer(t, api, exportWrite("Cookie", "sid=s1", "Origin", "https://a.example"), http.StatusForbidden)
 	wantAnswer(t, api, exportWrite("Cookie", "sid=s1", "Origin", "https://b.example"), http.StatusOK)
+}
+
+// A write row lists cross_origin_refused only on a table whose binder mounts
+// the cross-origin check, one with a SchemeAPIKeyCookie scheme, and the
+// binder answers it on exactly the rows that list it.
+func TestCrossOriginCodeOnlyWhereTheCheckIsMounted(t *testing.T) {
+	for name, cookie := range map[string]bool{"a cookie table": true, "a cookieless table": false} {
+		t.Run(name, func(t *testing.T) {
+			tc := newCase(t)
+			if !cookie {
+				tc.tb.Schemes = []httpwire.Scheme{{Name: "session", Kind: httpwire.SchemeBearer}}
+			}
+			d, err := httpwire.Derive(tc.tb, guardCodes)
+			if err != nil {
+				t.Fatal(err)
+			}
+			listed := slices.Contains(row(d, "archive.export").Errors, "cross_origin_refused")
+			if listed != cookie {
+				t.Errorf("archive.export lists cross_origin_refused: %v, want %v", listed, cookie)
+			}
+			for _, ep := range d.Endpoints {
+				if ep.Method != http.MethodGet && ep.Method != http.MethodHead && slices.Contains(ep.Errors, "cross_origin_refused") != cookie {
+					t.Errorf("write row %s lists cross_origin_refused: %v, want %v", ep.Name, !cookie, cookie)
+				}
+			}
+			want := http.StatusOK
+			if listed {
+				want = http.StatusForbidden
+			}
+			wantAnswer(t, tc.mustBuild(t), exportWrite("Cookie", "sid=s1", "Sec-Fetch-Site", "cross-site"), want)
+		})
+	}
 }

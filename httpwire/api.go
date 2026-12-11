@@ -173,6 +173,11 @@ func (a *API) allowed(r *http.Request) string {
 	return strings.Join(allow, ", ")
 }
 
+// mountsCrossOrigin reports whether the binder mounts httpserver.CrossOrigin
+// on t's writes, and so whether a write row's union holds
+// cross_origin_refused: exactly when t has a SchemeAPIKeyCookie scheme.
+func mountsCrossOrigin(t *Table) bool { return len(credentialCookies(t.Schemes)) > 0 }
+
 // credentialCookies answers the Param of every SchemeAPIKeyCookie scheme,
 // in table order.
 func credentialCookies(schemes []Scheme) []string {
@@ -202,7 +207,7 @@ func (a *API) rowHandler(ep *Endpoint, b *Binding) http.Handler {
 		h = a.keyRate(h)
 	}
 	h = a.admit(ep, a.expected(ep, h))
-	if isWrite(ep.Method) && len(a.cookies) > 0 {
+	if isWrite(ep.Method) && mountsCrossOrigin(a.table) {
 		h = httpserver.CrossOrigin(h, httpserver.ErrorResponder(a.table.Catalog.Responder()), httpserver.CrossOriginConfig{
 			Origins: a.o.origins, CredentialCookies: a.cookies,
 		})

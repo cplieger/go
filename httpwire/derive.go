@@ -34,7 +34,6 @@ var (
 		codeOtherSlot, codeStoreDown, codeOutcome,
 	}
 	ifMatchUnion  = []errcode.Code{codeIfMatchReq, codeIfMatchBad, codeStale}
-	writeUnion    = []errcode.Code{codeWire, "cross_origin_refused"}
 	everyRowUnion = []errcode.Code{"host_not_allowed", codeInternal, codeNotRun, codeNotFound, codeMethod}
 )
 
@@ -153,7 +152,8 @@ func unionOf(t *Table, ep *Endpoint, guardCodes func(Access) []errcode.Code) []e
 	u.addIf(ep.List, codeCursor, codeKeyless)
 	u.addIf(ep.Keyed, keyedUnion...)
 	u.addIf(!ep.Keyed, codeKeyUnsupported)
-	u.addIf(write, writeUnion...)
+	u.addIf(write, codeWire)
+	u.addIf(write && mountsCrossOrigin(t), codeCrossOrigin)
 	if len(ep.PersonActions) > 0 {
 		u.add(codePerson)
 		if guardCodes != nil {

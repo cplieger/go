@@ -27,6 +27,7 @@ const (
 	codeBadBody         = "bad_body"
 	codeMediaType       = "unsupported_media_type"
 	codeWire            = "wire_mismatch"
+	codeCrossOrigin     = "cross_origin_refused"
 	codeAccounts        = "accounts_unavailable"
 	codeIfMatchReq      = "if_match_required"
 	codeIfMatchBad      = "if_match_invalid"
@@ -125,7 +126,7 @@ var libraryDelays = map[errcode.Code]time.Duration{
 // NoEffect (not_found, method_not_allowed, host_not_allowed,
 // loopback_only), since PreLookup says nothing ran.
 var serverPreLookup = map[errcode.Code]bool{
-	"cross_origin_refused": true, "host_not_allowed": false, "loopback_only": false, codeMethod: false,
+	codeCrossOrigin: true, "host_not_allowed": false, "loopback_only": false, codeMethod: false,
 	"not_found": false, "rate_limited": true, "too_many_auth_failures": true,
 	"bad_request": false, "internal_error": false, "precondition_failed": false, "timeout": false, "ui_unbuilt": false,
 }
@@ -340,6 +341,7 @@ func (c *Catalog) WriteError(w http.ResponseWriter, r *http.Request, e *Error) {
 	}
 	env.RequestID = requestID(row, h)
 	status = c.fit(r, &env, status)
+	logCode(row, env.Code)
 	noteCode(w, env.Code)
 	if h.Get(httpserver.HeaderRequestID) != env.RequestID {
 		h.Set(httpserver.HeaderRequestID, env.RequestID)
@@ -349,6 +351,14 @@ func (c *Catalog) WriteError(w http.ResponseWriter, r *http.Request, e *Error) {
 	}
 	h.Set("Cache-Control", "no-store")
 	httpserver.WriteJSONStatus(w, status, env)
+}
+
+// logCode puts a refusal's code on the access line httpserver's Logging
+// writes for r: the code alone, never its message, fields or detail.
+func logCode(r *http.Request, code errcode.Code) {
+	if r != nil {
+		httpserver.AddLogAttrs(r.Context(), slog.String(attrCode, string(code)))
+	}
 }
 
 // codeAttr names code in a log line when the catalog holds it, else only
