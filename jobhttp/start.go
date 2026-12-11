@@ -20,7 +20,7 @@ func Start(name, path string, access httpwire.Access, body reflect.Type) httpwir
 		Description: "Queues the job the request asks for and answers it. A start whose scope already has a queued or running job is refused with job_running; jobs.list?kind= answers that job. A start inside the kind's window after its scope's job ended, or of a proposing kind's scope whose ended job still holds the owner's proposal, is refused with job_recent and a Retry-After at the end of that wait. A start whose answer was lost reads the kind's jobs.list and jobs.history, since a scope runs one job at a time.",
 		Request:     body, Response: reflect.TypeFor[Job](),
 		Status: http.StatusAccepted,
-		Codes:  []errcode.Code{codeQueueFull, codeCapacity, codeRecent, codeRunning, codeInvalid},
+		Codes:  []errcode.Code{codeQueueFull, codeCapacity, codeRecent, codeRunning, codeInvalid, codeStoreDown},
 	}
 }
 
@@ -28,7 +28,7 @@ func Start(name, path string, access httpwire.Access, body reflect.Type) httpwir
 // binding sets its Kind, Trigger, Owner and Key. An error answers
 // internal_error, and its text is neither logged nor answered. A job whose
 // scope is outside the scheduler's grammar, or whose items are more than
-// the kind's MaxItems, answers bad_body: its body asked for it.
+// the kind's MaxItems, answers job_invalid: its body asked for it.
 type StartFunc[P, B any] func(ctx context.Context, body B) (scheduler.Job[P], error)
 
 // BindStart binds the start row name to e for kind, which e must be

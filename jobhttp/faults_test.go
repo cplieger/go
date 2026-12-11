@@ -14,11 +14,12 @@ import (
 type op string
 
 const (
-	opInsert  op = "insert"
-	opGet     op = "get"
-	opDismiss op = "dismiss"
-	opLive    op = "live"
-	opHistory op = "history"
+	opInsert   op = "insert"
+	opGet      op = "get"
+	opDismiss  op = "dismiss"
+	opLive     op = "live"
+	opHistory  op = "history"
+	opLastEnds op = "last_ends"
 )
 
 // faultStore is a memrecords.Store whose calls fail on demand and which
@@ -97,6 +98,13 @@ func (s *faultStore) Live(ctx context.Context, now time.Time) ([]scheduler.Recor
 		return nil, err
 	}
 	return s.Store.Live(ctx, now)
+}
+
+func (s *faultStore) LastEnds(ctx context.Context) (map[scheduler.ScheduledScope]scheduler.LastEnd, error) {
+	if err := s.fault(opLastEnds); err != nil {
+		return nil, err
+	}
+	return s.Store.LastEnds(ctx)
 }
 
 func (s *faultStore) History(ctx context.Context, kind scheduler.Kind, page scheduler.Page) (scheduler.List[scheduler.Record], error) {

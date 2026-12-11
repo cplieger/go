@@ -95,6 +95,10 @@ func TestCodesMapErrors(t *testing.T) {
 			eventually(t, "the fresh scan ends", func() bool { return r.state(t, j.ID) == scheduler.StateEnded })
 			return http.MethodPost, "/api/scans", `{"target":"fresh"}`
 		}, "job_recent", 429, -1},
+		{"store_unavailable on start", func(_ *testing.T, r *rig) (string, string, string) {
+			r.store.Fail(opInsert, errDisk)
+			return http.MethodPost, "/api/scans", `{"target":"s"}`
+		}, "store_unavailable", 503, 5 * time.Second},
 		{"job_unknown on get", func(*testing.T, *rig) (string, string, string) {
 			return http.MethodGet, "/api/jobs/nope", ""
 		}, "job_unknown", 404, 0},
@@ -197,5 +201,22 @@ func TestCodesMapErrors(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestStartBeforeTheLastEndsRead checks a start of a kind with records,
+// while the executor's restart read of the last ends fails, answers
+// store_unavailable at once and writes no job, as a failed record write
+// does.
+func TestStartBeforeTheLastEndsRead(t *testing.T) {
+	store := newFaultStore()
+	store.Fail(opLastEnds, errDisk)
+	r := newRig(t, store)
+	rec := r.do(http.MethodPost, "/api/scans", `{"target":"restart"}`, "")
+	if rec.Code != http.StatusServiceUnavailable || code(t, rec) != "store_unavailable" || rec.Header().Get("Retry-After") != "5" {
+		t.Fatalf("a start while the last ends read fails = %d %s Retry-After %q, want 503 store_unavailable, 5", rec.Code, rec.Body, rec.Header().Get("Retry-After"))
+	}
+	if got := store.All(); len(got) != 0 {
+		t.Errorf("the refused start wrote %d records, want none", len(got))
 	}
 }

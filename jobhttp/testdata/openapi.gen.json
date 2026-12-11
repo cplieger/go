@@ -1333,7 +1333,8 @@
                     "code": {
                       "enum": [
                         "queue_full",
-                        "job_capacity"
+                        "job_capacity",
+                        "store_unavailable"
                       ],
                       "type": "string"
                     },
@@ -1377,7 +1378,7 @@
                 }
               }
             },
-            "description": "Service Unavailable: queue_full, job_capacity",
+            "description": "Service Unavailable: queue_full, job_capacity, store_unavailable",
             "x-error-codes": {
               "job_capacity": {
                 "no_effect": true,
@@ -1387,6 +1388,11 @@
               "queue_full": {
                 "no_effect": true,
                 "remediation": "Wait for the Retry-After delay, then start the job again.",
+                "status": 503
+              },
+              "store_unavailable": {
+                "no_effect": true,
+                "remediation": "Wait for the server's data store to open, then retry.",
                 "status": 503
               }
             }
@@ -5836,7 +5842,8 @@
                     "code": {
                       "enum": [
                         "queue_full",
-                        "job_capacity"
+                        "job_capacity",
+                        "store_unavailable"
                       ],
                       "type": "string"
                     },
@@ -5880,7 +5887,7 @@
                 }
               }
             },
-            "description": "Service Unavailable: queue_full, job_capacity",
+            "description": "Service Unavailable: queue_full, job_capacity, store_unavailable",
             "x-error-codes": {
               "job_capacity": {
                 "no_effect": true,
@@ -5890,6 +5897,11 @@
               "queue_full": {
                 "no_effect": true,
                 "remediation": "Wait for the Retry-After delay, then start the job again.",
+                "status": 503
+              },
+              "store_unavailable": {
+                "no_effect": true,
+                "remediation": "Wait for the server's data store to open, then retry.",
                 "status": 503
               }
             }

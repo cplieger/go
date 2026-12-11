@@ -52,7 +52,7 @@ A start row is the app's own: it decides the path, the access and the request bo
 - A job `f` builds with a scope outside the scheduler's grammar, or with more items than the kind's `MaxItems`, answers `400 job_invalid` with fixed text, since the body asked for it. Any other error of `f` answers `internal_error`.
 - A start whose scope already has a queued or running job, or, for a proposing kind, its owner's proposal held by a job still queued or running, is refused with `409 job_running` and no job: the screen that started it already shows the live jobs from `jobs.list` and the feed, and `jobs.list?kind=` answers that job. A start of a scope whose job ended inside the kind's `Fresh` window, or of a proposing kind's scope whose ended job still holds the owner's proposal, is refused with `429 job_recent` and a `Retry-After` at the instant that join stops, the scheduler's `Started.JoinUntil`.
 - A start whose answer was lost reads the kind's `jobs.list` and `jobs.history`: a scope runs one job at a time, so a running job of that scope, or one that just ended, is the answer.
-- A start of a kind with a `Fresh` window or records waits for the executor's first read of the last ends, so the app calls `Executor.Run` before or beside its first start. While that read fails the start answers `store_unavailable`.
+- A start of a kind with a `Fresh` window or records waits for the executor's first read of the last ends, so the app calls `Executor.Run` before or beside its first start. While that read fails the start answers `503 store_unavailable` at once and writes no job, as a start whose record write fails does.
 
 ## Codes
 
