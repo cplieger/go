@@ -13,8 +13,9 @@ type CrossOriginConfig struct {
 	// Origins answers the origins, each scheme://host[:port], that a request
 	// with no Sec-Fetch-Site may name in Origin. CrossOrigin calls it,
 	// concurrently, on each such checked request with one parseable Origin. A
-	// browser sends Sec-Fetch-Site only to an https or localhost URL (W3C Fetch
-	// Metadata, section 3), so a plain-HTTP app needs Origins or Hosts.
+	// browser sends Sec-Fetch-Site only to an https or loopback URL, such as
+	// localhost or 127.0.0.1 (W3C Fetch Metadata, section 3), so an app
+	// reached over plain HTTP at any other address needs Origins or Hosts.
 	Origins func() []string
 	// Hosts, when active, also admits an Origin equal to the request's own
 	// origin (https over TLS, else http, with Host's host and port) when Hosts
@@ -117,8 +118,8 @@ func provesOrigin(r *http.Request, origins func() []string, hosts *HostPolicy) b
 }
 
 // requestOrigin is the origin r was sent to, its scheme read from r.TLS. A
-// TLS-terminating proxy makes it http, which needs no match: a browser sends
-// Sec-Fetch-Site to an https URL.
+// TLS-terminating proxy makes it http, which needs no match: a browser with
+// Fetch Metadata sends Sec-Fetch-Site to an https URL.
 func requestOrigin(r *http.Request) (origin, bool) {
 	scheme := "http"
 	if r.TLS != nil {
