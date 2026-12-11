@@ -37,9 +37,9 @@ When a redirect is refused because its target failed a check, the policy returns
 
 ## Proxy failures
 
-A connection through a [`WithProxy`](transport.md#through-a-proxy) proxy that fails at the proxy returns a `*ssrf.ProxyError`, and `errors.As` finds it inside the error an `http.Client` returns. A refusal of the destination itself is still an `*ssrf.Error`. Switch on the error's `Reason` field, a `ProxyReason` whose `String` is the snake_case label the `ssrf proxy failed` log line carries.
+A connection through a [`WithProxy`](transport.md#through-a-proxy) proxy that fails at the proxy returns a `*ssrf.ProxyError`, and `errors.As` finds it inside the error an `http.Client` returns. A refusal of the destination itself is still an `*ssrf.Error`. `CheckProxyURL` returns the same error for a proxy URL that `WithProxy` would refuse, with the same reason, and `ProxyInvalidURL` for a nil URL. Switch on the error's `Reason` field, a `ProxyReason` whose `String` is the snake_case label the `ssrf proxy failed` log line carries.
 
-Its message is `ssrf proxy <host>:<port>: <reason>` with the proxy's host and port, or `ssrf proxy: <reason>` when the proxy URL holds no valid host and port, or no proxy URL was given. No message, `%+v` rendering or log line holds the proxy URL, its username or its password. `Unwrap` returns the network, TLS or DNS error behind a failure, and nil where that error's text could quote the proxy function's error or the proxy's answer.
+Its message is `ssrf proxy <host>:<port>: <reason>` with the proxy's host and port, or `ssrf proxy: <reason>` when the proxy URL holds no valid host and port, or no proxy URL was given. No message, `%+v` rendering or log line holds the proxy URL, its username, its password, or the status code or reply the proxy sent. `Unwrap` returns the network, TLS or DNS error behind a failure, and nil where that error's text could quote the proxy function's error or the proxy's answer.
 
 | Reason | Label | Meaning |
 | --- | --- | --- |
@@ -51,10 +51,11 @@ Its message is `ssrf proxy <host>:<port>: <reason>` with the proxy's host and po
 | `ProxyTLSFailed` | `tls_failed` | The TLS handshake with an `https://` proxy failed, an untrusted certificate included. Pass its CA with `WithProxyTLS` |
 | `ProxyTimeout` | `timeout` | The proxy handshake outlived its share of the dial's deadline or 10 seconds |
 | `ProxyAuthRequired` | `auth_required` | The proxy asked for credentials or refused the ones sent |
-| `ProxyRefused` | `refused` | The proxy refused the tunnel, for example with a 403 |
+| `ProxyRefused` | `refused` | The proxy refused the tunnel, with a 403 or another status outside 2xx, 407 and 5xx, or with a SOCKS5 failure reply that `ProxyUnavailable` does not list |
 | `ProxyClosed` | `closed` | The proxy closed the connection before the tunnel opened |
 | `ProxyBadResponse` | `bad_response` | The proxy's answer was malformed, over 16 KiB, or followed by data before the client spoke |
 | `ProxyFixedHostInvalid` | `fixed_host_invalid` | A `WithFixedHosts` entry is not a host name the host check accepts |
+| `ProxyUnavailable` | `unavailable` | The proxy failed on its side, usually because it could not reach the destination: a 5xx status, or a SOCKS5 general failure, network or host unreachable, connection refused or TTL expired reply |
 
 ## Invalid host or non-public address
 

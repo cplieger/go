@@ -7,7 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 
-	"github.com/cplieger/go/measure/v2"
+	"github.com/cplieger/go/measure/v3"
 )
 
 // A collector reads its values when Prometheus scrapes. Here the queue depths
@@ -17,10 +17,11 @@ func ExampleNewCollector() {
 	queues := map[string]int{"mail": 3, "push": 0}
 
 	r := measure.NewRegistry("app")
-	r.MustRegister(measure.NewCollector(func(_ context.Context, e *measure.Emitter) {
+	r.MustRegister(measure.NewCollector(func(_ context.Context, e *measure.Emitter) error {
 		for name, n := range queues {
 			e.Emit(depth, float64(n), name)
 		}
+		return nil
 	}, depth))
 
 	w := httptest.NewRecorder()
@@ -43,9 +44,10 @@ func ExampleEmitter_EmitHistogram() {
 	start := measure.NewHistogramDesc("start_seconds", "Container start latency.", measure.UnitSeconds, []string{"host"}, []float64{1, 10})
 
 	r := measure.NewRegistry("app")
-	r.MustRegister(measure.NewCollector(func(_ context.Context, e *measure.Emitter) {
+	r.MustRegister(measure.NewCollector(func(_ context.Context, e *measure.Emitter) error {
 		// 2 starts took 1 s or less, 5 took 10 s or less, 6 in all, 31.5 s total.
 		e.EmitHistogram(start, []uint64{2, 5}, 6, 31.5, "nas")
+		return nil
 	}, start))
 
 	w := httptest.NewRecorder()

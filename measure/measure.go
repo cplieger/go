@@ -110,6 +110,7 @@ type Registry struct {
 	err               error
 	logger            *slog.Logger
 	members           map[*declMeta]struct{}
+	declared          []*declMeta // the members in registration order
 	prefix            string
 	groups            [groupCount][]instrument
 	collectors        []*Collector
@@ -275,6 +276,12 @@ func (r *Registry) MustRegister(ms ...Metric) {
 	}
 }
 
+// admit records meta as a member of r. Callers hold r.mu.
+func (r *Registry) admit(meta *declMeta) {
+	r.members[meta] = struct{}{}
+	r.declared = append(r.declared, meta)
+}
+
 // register runs the shared registration flow and appends the metric to its
 // page group. The CAS on registered is the only order between two registries
 // registering one value at once (their locks are independent), so only its
@@ -300,7 +307,7 @@ func (r *Registry) register(m instrument, group int, mErr error, registered *ato
 	}
 	rename(name)
 	meta.final.Store(&name)
-	r.members[meta] = struct{}{}
+	r.admit(meta)
 	r.groups[group] = append(r.groups[group], m)
 	return nil
 }

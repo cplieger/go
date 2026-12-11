@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cplieger/go/measure/v2"
+	"github.com/cplieger/go/measure/v3"
 )
 
 // A connection's read folds its repositories' reads. A read cut short after
@@ -48,9 +48,10 @@ func ExampleEmitter_EmitRead() {
 	read := measure.Whole(time.Unix(1_763_474_700, 0)).Cut(measure.ReadPartial, "rate_limited")
 
 	r := measure.NewRegistry("app")
-	r.MustRegister(measure.NewCollector(func(_ context.Context, e *measure.Emitter) {
+	r.MustRegister(measure.NewCollector(func(_ context.Context, e *measure.Emitter) error {
 		e.Emit(open, last)
 		e.EmitRead(signal, read, "pulls")
+		return nil
 	}, open, signal.State, signal.Complete))
 
 	w := httptest.NewRecorder()
@@ -66,21 +67,21 @@ func ExampleEmitter_EmitRead() {
 	// app_signal_complete_timestamp_seconds{signal="pulls"} 1763474700
 }
 
-// A collector whose own read failed calls Keep, so the scrape serves the
-// last successful run's samples instead of none, and no alert reads a
+// A collector whose own read failed returns the error, so the scrape serves
+// the last successful run's samples instead of none, and no alert reads a
 // missing series as resolved.
-func ExampleEmitter_Keep() {
+func ExampleNewCollector_failedRead() {
 	depth := measure.NewGaugeDesc("queue_depth", "Items waiting", measure.UnitCount, nil)
 	var readErr error
 	n := 3
 
 	r := measure.NewRegistry("app", measure.WithLogger(slog.New(slog.DiscardHandler)))
-	r.MustRegister(measure.NewCollector(func(_ context.Context, e *measure.Emitter) {
+	r.MustRegister(measure.NewCollector(func(_ context.Context, e *measure.Emitter) error {
 		if readErr != nil {
-			e.Keep(readErr)
-			return
+			return readErr
 		}
 		e.Emit(depth, float64(n))
+		return nil
 	}, depth))
 
 	show := func() {

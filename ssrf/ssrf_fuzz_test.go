@@ -416,7 +416,7 @@ func FuzzSafeControl(f *testing.F) {
 
 	f.Fuzz(func(t *testing.T, network, address string) {
 		ctrl := safeControl(isPublicAddr, nil, nil)
-		err := ctrl(network, address, nil)
+		err := ctrl(t.Context(), network, address, nil)
 
 		// Must never panic (implicit by reaching here)
 

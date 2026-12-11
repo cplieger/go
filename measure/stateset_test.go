@@ -200,7 +200,10 @@ func TestCollectorEmitsStateSetsAndInfo(t *testing.T) {
 	store := NewInfoDesc("store_info", "h", []string{"engine"})
 	var emit func(e *Emitter)
 	r := NewRegistry("")
-	r.MustRegister(NewCollector(func(_ context.Context, e *Emitter) { emit(e) }, health, store))
+	r.MustRegister(NewCollector(func(_ context.Context, e *Emitter) error {
+		emit(e)
+		return nil
+	}, health, store))
 
 	t.Run("served", func(t *testing.T) {
 		emit = func(e *Emitter) {
