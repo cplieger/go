@@ -1,0 +1,134 @@
+package ssrf
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"net"
+	"net/url"
+	"os"
+	"strconv"
+	"testing"
+)
+
+// sharedProxyTable is httpclient's testdata/ssrf_proxy_table.json, which
+// keeps httpclient's proxy reasons on ssrf's labels and splits. Only the
+// columns ssrf answers for are read.
+type sharedProxyTable struct {
+	Reasons []struct {
+		HTTPClient string `json:"httpclient"`
+		SSRF       string `json:"ssrf"`
+	} `json:"reasons"`
+	ConnectAnswers []struct {
+		SSRF   string `json:"ssrf"`
+		Status int    `json:"status"`
+	} `json:"connect_answers"`
+	DialFailures []struct {
+		Fixture string `json:"fixture"`
+		Scheme  string `json:"scheme"`
+		SSRF    string `json:"ssrf"`
+	} `json:"dial_failures"`
+}
+
+// loadSharedProxyTable skips only outside the repository checkout, where the
+// sibling module is absent (a consumer's go test all from the module cache).
+func loadSharedProxyTable(t *testing.T) sharedProxyTable {
+	t.Helper()
+	b, err := os.ReadFile("../httpclient/testdata/ssrf_proxy_table.json")
+	if errors.Is(err, fs.ErrNotExist) {
+		if _, gitErr := os.Stat("../.git"); gitErr != nil {
+			t.Skip("not in the cplieger/go checkout: httpclient's proxy table is not beside this module")
+		}
+	}
+	if err != nil {
+		t.Fatalf("Setup: %v", err)
+	}
+	var tbl sharedProxyTable
+	if err := json.NewDecoder(bytes.NewReader(b)).Decode(&tbl); err != nil {
+		t.Fatalf("Setup: ../httpclient/testdata/ssrf_proxy_table.json: %v", err)
+	}
+	return tbl
+}
+
+func proxyReasonByLabel(label string) (ProxyReason, bool) {
+	for r := ProxyFuncFailed; int(r) < len(proxyReasonNames); r++ {
+		if r.String() == label {
+			return r, true
+		}
+	}
+	return 0, false
+}
+
+// Every httpclient proxy reason is an ssrf label behind "proxy_".
+func TestSharedProxyTable_reasonsAreSSRFLabels(t *testing.T) {
+	t.Parallel()
+	for _, r := range loadSharedProxyTable(t).Reasons {
+		if _, ok := proxyReasonByLabel(r.SSRF); !ok {
+			t.Errorf("ssrf label %q (httpclient %q) is no ProxyReason", r.SSRF, r.HTTPClient)
+		}
+		if r.HTTPClient != "proxy_"+r.SSRF {
+			t.Errorf("httpclient %q pairs with ssrf %q, want proxy_<label>", r.HTTPClient, r.SSRF)
+		}
+	}
+}
+
+// Each CONNECT status splits as the table says; an empty label means the
+// tunnel opens.
+func TestSharedProxyTable_connectAnswers(t *testing.T) {
+	t.Parallel()
+	for _, row := range loadSharedProxyTable(t).ConnectAnswers {
+		t.Run(strconv.Itoa(row.Status), func(t *testing.T) {
+			t.Parallel()
+			client, server := net.Pipe()
+			defer client.Close()
+			go func() {
+				defer server.Close()
+				_, _ = fmt.Fprintf(server, "HTTP/1.1 %d Answer\r\n\r\n", row.Status)
+			}()
+			got, _ := httpConnectReply(client)
+			want := ProxyReason(0)
+			if row.SSRF != "" {
+				var ok bool
+				if want, ok = proxyReasonByLabel(row.SSRF); !ok {
+					t.Fatalf("ssrf label %q is no ProxyReason", row.SSRF)
+				}
+			}
+			if got != want {
+				t.Errorf("CONNECT %d = %v, want %v", row.Status, got, want)
+			}
+		})
+	}
+}
+
+// Each failure to reach the proxy fails a dial through WithProxy with the
+// table's label.
+func TestSharedProxyTable_dialFailures(t *testing.T) {
+	t.Parallel()
+	for _, row := range loadSharedProxyTable(t).DialFailures {
+		t.Run(row.Fixture+"_"+row.Scheme, func(t *testing.T) {
+			t.Parallel()
+			want, ok := proxyReasonByLabel(row.SSRF)
+			if !ok {
+				t.Fatalf("ssrf label %q is no ProxyReason", row.SSRF)
+			}
+			u := &url.URL{Scheme: row.Scheme, User: url.UserPassword(proxyUser, proxyPassword)}
+			switch row.Fixture {
+			case "closed_port":
+				u.Host = closedPort(t)
+			case "unresolvable_name":
+				u.Host = "proxy.invalid:3128"
+			case "untrusted_certificate":
+				u.Host = newConnectProxy(t, true, nil).srv.Listener.Addr().String()
+			default:
+				t.Fatalf("unknown fixture %q", row.Fixture)
+			}
+			client := proxiedClient(t, nil, WithProxy(proxyAt(u)), WithResolver(nameResolver{"example.com": {publicV4}}))
+			body, err := getBody(t, client, "https://example.com/")
+			if pe, ok := errors.AsType[*ProxyError](err); !ok || pe.Reason != want {
+				t.Errorf("GET = %q, %v; want a *ProxyError with reason %s", body, err, want)
+			}
+		})
+	}
+}

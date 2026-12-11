@@ -1,0 +1,27 @@
+{
+  "reasons": [
+    {"httpclient": "proxy_auth_required", "ssrf": "auth_required"},
+    {"httpclient": "proxy_refused", "ssrf": "refused"},
+    {"httpclient": "proxy_unavailable", "ssrf": "unavailable"},
+    {"httpclient": "proxy_dial_failed", "ssrf": "dial_failed"},
+    {"httpclient": "proxy_lookup_failed", "ssrf": "lookup_failed"},
+    {"httpclient": "proxy_tls_failed", "ssrf": "tls_failed"}
+  ],
+  "connect_answers": [
+    {"status": 407, "httpclient": "proxy_auth_required", "ssrf": "auth_required", "cause": "unknown", "transient": false},
+    {"status": 403, "httpclient": "proxy_refused", "ssrf": "refused", "cause": "unknown", "transient": false},
+    {"status": 404, "httpclient": "proxy_refused", "ssrf": "refused", "cause": "unknown", "transient": false},
+    {"status": 100, "httpclient": "proxy_refused", "ssrf": "refused", "cause": "unknown", "transient": false},
+    {"status": 302, "httpclient": "proxy_refused", "ssrf": "refused", "cause": "unknown", "transient": false},
+    {"status": 204, "httpclient": "proxy_refused", "ssrf": "", "cause": "unknown", "transient": false, "note": "net/http opens a tunnel on 200 alone, ssrf on any 2xx"},
+    {"status": 500, "httpclient": "proxy_unavailable", "ssrf": "unavailable", "cause": "unknown", "transient": true},
+    {"status": 502, "httpclient": "proxy_unavailable", "ssrf": "unavailable", "cause": "unknown", "transient": true},
+    {"status": 503, "httpclient": "proxy_unavailable", "ssrf": "unavailable", "cause": "unknown", "transient": true}
+  ],
+  "dial_failures": [
+    {"fixture": "closed_port", "scheme": "http", "httpclient": "proxy_dial_failed", "ssrf": "dial_failed", "cause": "refused", "transient": true},
+    {"fixture": "closed_port", "scheme": "socks5", "httpclient": "proxy_dial_failed", "ssrf": "dial_failed", "cause": "refused", "transient": true},
+    {"fixture": "unresolvable_name", "scheme": "http", "httpclient": "proxy_lookup_failed", "ssrf": "lookup_failed", "cause": "dns", "transient": true},
+    {"fixture": "untrusted_certificate", "scheme": "https", "httpclient": "proxy_tls_failed", "ssrf": "tls_failed", "cause": "tls", "transient": false}
+  ]
+}
