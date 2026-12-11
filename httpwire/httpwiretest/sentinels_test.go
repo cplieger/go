@@ -6,6 +6,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	"github.com/cplieger/go/httpwire"
@@ -93,13 +94,13 @@ func TestSentinels(t *testing.T) {
 		"a sentinel coded and outside":         {owner: owner(codes, all, map[string]string{"ErrA": "x", "ErrC": "x"}), want: []string{"ErrA", "both"}},
 		"one sentinel under two codes":         {owner: owner(append(codes, httpwire.OwnerCode{Err: errA, Code: "other"}), all, out), want: []string{"ErrA", "twice"}},
 		"a code for no sentinel":               {owner: owner(append(codes, httpwire.OwnerCode{Err: errors.New("z"), Code: "z"}), all, out), want: []string{"not one of its Sentinels"}},
-		"a code with a nil Err":                {owner: owner(append(codes, httpwire.OwnerCode{Code: "z"}), all, out), want: []string{"nil Err"}},
+		"a code with a nil Err":                {owner: owner(append(codes, httpwire.OwnerCode{Code: "z"}), all, out), want: []string{"sets neither Err nor Type"}},
 		"a code that is empty":                 {owner: owner([]httpwire.OwnerCode{{Err: errA}, {Err: errB, Code: "b"}}, all, out), want: []string{"ErrA", "empty code"}},
 		"an Outside name of no sentinel":       {owner: owner(codes, all, map[string]string{"ErrC": "x", "ErrZ": "x"}), want: []string{"ErrZ"}},
 		"an Outside with no reason":            {owner: owner(codes, all, map[string]string{"ErrC": " "}), want: []string{"ErrC", "reason"}},
 		"a nil sentinel":                       {owner: owner(codes, map[string]error{"ErrA": errA, "ErrB": errB, "ErrC": nil}, out), want: []string{"ErrC", "nil"}},
 		"a nil owner":                          {fatal: true, want: []string{"nil"}},
-		"no sentinel declared":                 {owner: owner(nil, nil, nil), files: map[string]string{"pkg.go": "package pkg\n\nvar errHidden = 1\n"}, fatal: true, want: []string{"no exported Err"}},
+		"no sentinel declared":                 {owner: owner(nil, nil, nil), files: map[string]string{"pkg.go": "package pkg\n\nvar errHidden = 1\n"}, fatal: true, want: []string{"no exported Err* var and no exported error type"}},
 		"a file that does not parse":           {owner: owner(codes, all, out), files: map[string]string{"pkg.go": threeSentinels["pkg.go"], "bad.go": "package pkg\n\nvar (\n"}, fatal: true, want: []string{"bad.go"}},
 		"a cgo file of this build":             {owner: cgoOwner(codes, all), files: cgoFiles()},
 		"no Go file":                           {owner: owner(codes, all, out), files: map[string]string{"README.md": "x"}, fatal: true},
@@ -121,6 +122,104 @@ func TestSentinels(t *testing.T) {
 				t.Errorf("failures %q; want one with %q", r.failures, tc.want)
 			case tc.fatal && len(r.failures) == 0:
 				t.Error("no failure; want a fatal one")
+			}
+		})
+	}
+}
+
+// The test package's own copies of the error types typedSentinels declares,
+// so Types can name them.
+type (
+	BadError   struct{}
+	ValueError struct{}
+	OtherError struct{}
+)
+
+func (*BadError) Error() string  { return "bad" }
+func (ValueError) Error() string { return "value" }
+func (OtherError) Error() string { return "other" }
+
+var errX = errors.New("x")
+
+// typedSentinels declares ErrX and two exported error types, one with a
+// pointer and one with a value receiver, beside types that are none: an
+// Error method of another signature, an unexported type, a type with no
+// Error method and one declared only in a test file.
+var typedSentinels = map[string]string{
+	"pkg.go": `package pkg
+
+import "errors"
+
+var ErrX = errors.New("x")
+
+type BadError struct{}
+
+func (*BadError) Error() string { return "bad" }
+
+type ValueError struct{}
+
+func (ValueError) Error() string { return "value" }
+
+type NotError struct{}
+
+func (NotError) Error(int) string { return "" }
+
+type hiddenError struct{}
+
+func (hiddenError) Error() string { return "" }
+
+type Plain struct{}
+`,
+	"pkg_test.go": "package pkg\n\ntype TestError struct{}\n\nfunc (TestError) Error() string { return \"\" }\n",
+}
+
+// The exported error types the package declares are exactly the keys of
+// Types, and each is mapped by a Type entry or listed in Through (PLAN
+// K10b-1; design note "httpwiretest").
+func TestSentinelsTypes(t *testing.T) {
+	bad, value := reflect.TypeFor[*BadError](), reflect.TypeFor[ValueError]()
+	typed := func(types map[string]reflect.Type, through map[string]string, codes ...httpwire.OwnerCode) *httpwire.Owner {
+		return &httpwire.Owner{
+			Name: "pkg", Sentinels: map[string]error{"ErrX": errX}, Types: types, Through: through,
+			Codes: append([]httpwire.OwnerCode{{Err: errX, Code: "x"}}, codes...),
+		}
+	}
+	both := map[string]reflect.Type{"BadError": bad, "ValueError": value}
+	for name, tc := range map[string]struct {
+		owner *httpwire.Owner
+		files map[string]string
+		want  []string
+	}{
+		"every type mapped":         {owner: typed(both, nil, httpwire.OwnerCode{Type: bad, Code: "b"}, httpwire.OwnerCode{Type: value, Code: "v"})},
+		"a type through a sentinel": {owner: typed(both, map[string]string{"BadError": "wraps ErrX"}, httpwire.OwnerCode{Type: value, Code: "v"})},
+		"a declared type its Types lack": {
+			owner: typed(map[string]reflect.Type{"ValueError": value}, nil, httpwire.OwnerCode{Type: value, Code: "v"}),
+			want:  []string{"the package declares type BadError, which its Types lack"},
+		},
+		"a type the package lacks": {
+			owner: typed(map[string]reflect.Type{"BadError": bad, "ValueError": value, "OtherError": reflect.TypeFor[OtherError]()},
+				map[string]string{"OtherError": "x"}, httpwire.OwnerCode{Type: bad, Code: "b"}, httpwire.OwnerCode{Type: value, Code: "v"}),
+			want: []string{"its Types name OtherError, which the package does not declare"},
+		},
+		"a type neither coded nor through": {owner: typed(both, nil, httpwire.OwnerCode{Type: value, Code: "v"}), want: []string{"type BadError is in neither Codes nor Through"}},
+		"only an error type declared": {
+			owner: &httpwire.Owner{Name: "pkg", Types: map[string]reflect.Type{"BadError": bad}, Codes: []httpwire.OwnerCode{{Type: bad, Code: "b"}}},
+			files: map[string]string{"pkg.go": "package pkg\n\ntype BadError struct{}\n\nfunc (*BadError) Error() string { return \"\" }\n"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			files := tc.files
+			if files == nil {
+				files = typedSentinels
+			}
+			r := sentinelsIn(t, files, tc.owner)
+			switch {
+			case r.fatal:
+				t.Errorf("fatal (failures %q); want none", r.failures)
+			case tc.want == nil && len(r.failures) != 0:
+				t.Errorf("failures %q; want none", r.failures)
+			case tc.want != nil && !r.failed(tc.want...):
+				t.Errorf("failures %q; want one with %q", r.failures, tc.want)
 			}
 		})
 	}

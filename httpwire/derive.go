@@ -63,6 +63,9 @@ func derive(t *Table, guardCodes func(Access) []errcode.Code) (*Table, []error) 
 	}
 	c := &tableChecker{t: d, guard: guardCodes, owners: map[*Owner]bool{}}
 	c.table()
+	for _, o := range d.Owners {
+		c.checkOwner(o, "Table.Owners")
+	}
 	c.offered = c.schemes()
 	c.feed()
 	refs := c.rows()
@@ -117,15 +120,20 @@ func admitsKey(c Class) bool { return c == Key || c == Scoped }
 // ownCodes are the codes ep's handler answers itself and through its
 // owners.
 func ownCodes(ep *Endpoint) []errcode.Code {
-	own := slices.Clone(ep.Codes)
+	return slices.Concat(ep.Codes, ownerCodes(ep))
+}
+
+// ownerCodes are the codes ep's own owners map.
+func ownerCodes(ep *Endpoint) []errcode.Code {
+	var codes []errcode.Code
 	for _, o := range ep.Owners {
 		if o != nil {
 			for _, oc := range o.Codes {
-				own = append(own, oc.Code)
+				codes = append(codes, oc.Code)
 			}
 		}
 	}
-	return own
+	return codes
 }
 
 func unionOf(t *Table, ep *Endpoint, guardCodes func(Access) []errcode.Code) []errcode.Code {
@@ -163,7 +171,9 @@ func unionOf(t *Table, ep *Endpoint, guardCodes func(Access) []errcode.Code) []e
 
 func cloneTable(t *Table) *Table {
 	d := *t
-	d.Endpoints = cloneRows(t.Endpoints)
+	owners := map[*Owner]*Owner{}
+	d.Endpoints = cloneRows(t.Endpoints, owners)
+	d.Owners = cloneOwners(t.Owners, owners)
 	d.Sources = slices.Clone(t.Sources)
 	d.Kinds = slices.Clone(t.Kinds)
 	d.Schemes = slices.Clone(t.Schemes)
@@ -175,9 +185,8 @@ func cloneAccess(a Access) Access {
 	return a
 }
 
-func cloneRows(rows []Endpoint) []Endpoint {
+func cloneRows(rows []Endpoint, owners map[*Owner]*Owner) []Endpoint {
 	out := slices.Clone(rows)
-	owners := map[*Owner]*Owner{}
 	for i := range out {
 		ep := &out[i]
 		ep.Successes = slices.Clone(ep.Successes)
@@ -213,6 +222,7 @@ func cloneOwners(in []*Owner, done map[*Owner]*Owner) []*Owner {
 		if !ok {
 			cp := *o
 			cp.Sentinels, cp.Outside, cp.Codes = maps.Clone(o.Sentinels), maps.Clone(o.Outside), slices.Clone(o.Codes)
+			cp.Types, cp.Through = maps.Clone(o.Types), maps.Clone(o.Through)
 			c = &cp
 			done[o] = c
 		}
@@ -838,14 +848,18 @@ func (c *tableChecker) personActions(ep *Endpoint, at string) {
 
 func (c *tableChecker) rowOwners(ep *Endpoint, at string) {
 	for _, o := range ep.Owners {
-		if o == nil {
-			c.fail("%s: Owners holds a nil owner", at)
-			continue
-		}
-		if !c.owners[o] {
-			c.owners[o] = true
-			c.owner(o)
-		}
+		c.checkOwner(o, at+": Owners")
+	}
+}
+
+// checkOwner checks o once however many rows and the table list it.
+func (c *tableChecker) checkOwner(o *Owner, at string) {
+	switch {
+	case o == nil:
+		c.fail("%s holds a nil owner", at)
+	case !c.owners[o]:
+		c.owners[o] = true
+		c.owner(o)
 	}
 }
 
@@ -868,23 +882,56 @@ func (c *tableChecker) owner(o *Owner) {
 	if o.Name == "" {
 		c.fail("%s: no Name", at)
 	}
-	coded := map[string]bool{}
+	coded, typed := map[string]bool{}, map[reflect.Type]bool{}
 	for i, oc := range o.Codes {
-		if oc.Err == nil {
-			c.fail("%s: Codes[%d] has a nil Err", at, i)
-			continue
-		}
-		name, ok := sentinelName(o, oc.Err)
 		switch {
-		case !ok:
-			c.fail("%s: Codes[%d] maps %q, which is not one of its Sentinels", at, i, oc.Err.Error())
-			continue
-		case coded[name]:
-			c.fail("%s: sentinel %s is listed twice in Codes, so the second entry never answers", at, name)
+		case oc.Err == nil && oc.Type == nil:
+			c.fail("%s: Codes[%d] sets neither Err nor Type", at, i)
+		case oc.Err != nil && oc.Type != nil:
+			c.fail("%s: Codes[%d] sets both Err and Type", at, i)
+		case oc.Type != nil:
+			c.typeCode(at, i, oc, typed)
+		default:
+			c.sentinelCode(o, at, i, oc, coded)
 		}
-		coded[name] = true
-		c.ownerCode(at, name, oc.Code)
 	}
+	c.sentinels(o, at, coded)
+	c.types(o, at, typed)
+}
+
+func (c *tableChecker) sentinelCode(o *Owner, at string, i int, oc OwnerCode, coded map[string]bool) {
+	name, ok := sentinelName(o, oc.Err)
+	switch {
+	case !ok:
+		c.fail("%s: Codes[%d] maps %q, which is not one of its Sentinels", at, i, oc.Err.Error())
+		return
+	case coded[name]:
+		c.fail("%s: sentinel %s is listed twice in Codes, so the second entry never answers", at, name)
+	}
+	coded[name] = true
+	c.ownerCode(at, "sentinel "+name, oc.Code)
+}
+
+var errorType = reflect.TypeFor[error]()
+
+// typeCode refuses an interface Type, since errors.As into one such as
+// error matches every error.
+func (c *tableChecker) typeCode(at string, i int, oc OwnerCode, typed map[reflect.Type]bool) {
+	switch {
+	case oc.Type.Kind() == reflect.Interface:
+		c.fail("%s: Codes[%d]'s Type %s is an interface, not a concrete error type", at, i, oc.Type)
+		return
+	case !oc.Type.Implements(errorType):
+		c.fail("%s: Codes[%d]'s Type %s does not implement error", at, i, oc.Type)
+		return
+	case typed[oc.Type]:
+		c.fail("%s: type %s is listed twice in Codes, so the second entry never answers", at, oc.Type)
+	}
+	typed[oc.Type] = true
+	c.ownerCode(at, "type "+oc.Type.String(), oc.Code)
+}
+
+func (c *tableChecker) sentinels(o *Owner, at string, coded map[string]bool) {
 	for _, name := range slices.Sorted(maps.Keys(o.Sentinels)) {
 		_, outside := o.Outside[name]
 		switch {
@@ -896,23 +943,57 @@ func (c *tableChecker) owner(o *Owner) {
 			c.fail("%s: sentinel %s is in neither Codes nor Outside", at, name)
 		}
 	}
-	for _, name := range slices.Sorted(maps.Keys(o.Outside)) {
-		if _, ok := o.Sentinels[name]; !ok {
-			c.fail("%s: Outside names %s, which is not one of its Sentinels", at, name)
-		} else if strings.TrimSpace(o.Outside[name]) == "" {
-			c.fail("%s: Outside gives %s no reason", at, name)
+	c.reasonsFor(at, "Outside", o.Outside, func(name string) bool { _, ok := o.Sentinels[name]; return ok }, "Sentinels")
+}
+
+func (c *tableChecker) types(o *Owner, at string, typed map[reflect.Type]bool) {
+	for _, name := range slices.Sorted(maps.Keys(o.Types)) {
+		t := o.Types[name]
+		_, through := o.Through[name]
+		switch {
+		case t == nil:
+			c.fail("%s: Types[%q] is nil", at, name)
+		case !t.Implements(errorType):
+			c.fail("%s: Types[%q] is %s, which does not implement error", at, name, t)
+		case errorTypeName(t) != name:
+			c.fail("%s: Types[%q] is %s, whose name is not %q", at, name, t, name)
+		case typed[t] && through:
+			c.fail("%s: type %s is in both Codes and Through", at, name)
+		case !typed[t] && !through:
+			c.fail("%s: type %s is in neither Codes nor Through", at, name)
+		}
+	}
+	c.reasonsFor(at, "Through", o.Through, func(name string) bool { _, ok := o.Types[name]; return ok }, "Types")
+}
+
+// reasonsFor refuses a name of reasons that known rejects, and a blank
+// reason.
+func (c *tableChecker) reasonsFor(at, field string, reasons map[string]string, known func(string) bool, what string) {
+	for _, name := range slices.Sorted(maps.Keys(reasons)) {
+		if !known(name) {
+			c.fail("%s: %s names %s, which is not one of its %s", at, field, name, what)
+		} else if strings.TrimSpace(reasons[name]) == "" {
+			c.fail("%s: %s gives %s no reason", at, field, name)
 		}
 	}
 }
 
-func (c *tableChecker) ownerCode(at, sentinel string, code errcode.Code) {
+// errorTypeName is t's name, through one pointer.
+func errorTypeName(t reflect.Type) string {
+	if t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	return t.Name()
+}
+
+func (c *tableChecker) ownerCode(at, what string, code errcode.Code) {
 	if code == "" {
-		c.fail("%s: sentinel %s maps to an empty code", at, sentinel)
+		c.fail("%s: %s maps to an empty code", at, what)
 		return
 	}
 	if c.t.Catalog != nil {
 		if _, ok := c.t.Catalog.Lookup(code); !ok {
-			c.fail("%s: code %q of sentinel %s is not in the catalog", at, code, sentinel)
+			c.fail("%s: code %q of %s is not in the catalog", at, code, what)
 		}
 	}
 }
@@ -929,13 +1010,36 @@ func (c *tableChecker) codes(ep *Endpoint, at string) {
 			c.fail("%s: code %q is not in the catalog", at, code)
 		}
 	}
-	for _, code := range ownCodes(ep) {
-		switch {
-		case c.t.Catalog.PreLookup(code):
+	for _, code := range ep.Codes {
+		if c.t.Catalog.PreLookup(code) {
+			c.readCode(ep, at, code)
+		}
+	}
+	for _, code := range ownerCodes(ep) {
+		if c.t.Catalog.PreLookup(code) {
 			c.fail("%s: the row's own code %q is PreLookup, which a handler's answer never is", at, code)
-		case code == codeInvalidBody || code == codeInvalidPath:
+		}
+	}
+	for _, code := range ownCodes(ep) {
+		if code == codeInvalidBody || code == codeInvalidPath {
 			c.fail("%s: the row's own code %q is the binder's typed-stage refusal, which a handler never answers", at, code)
 		}
+	}
+}
+
+// readCode refuses a PreLookup code ep lists unless ep is a GET row that is
+// not Keyed, since a write's handler may have acted; the listing is the
+// declaration, whatever the guard gives ep's Access.
+func (c *tableChecker) readCode(ep *Endpoint, at string, code errcode.Code) {
+	spec, _ := c.t.Catalog.Lookup(code)
+	switch {
+	case isWrite(ep.Method) || ep.Keyed:
+		c.fail("%s: the row's own code %q is PreLookup: only the handler of a GET row that is not Keyed may answer a guard's code", at, code)
+	case slices.Contains(preLookupCodes, code):
+		c.fail("%s: the row's own code %q is httpwire's, which only the binder answers", at, code)
+	case spec.Status == http.StatusUnauthorized:
+		// RFC 9110 section 15.5.2: a 401 carries the guard's challenge.
+		c.fail("%s: the row's own code %q is a 401, which needs the guard's challenge", at, code)
 	}
 }
 

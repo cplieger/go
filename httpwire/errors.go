@@ -1,29 +1,45 @@
 package httpwire
 
 import (
+	"reflect"
 	"time"
 
 	"github.com/cplieger/go/errcode"
 )
 
-// Owner is the error-code table of a package whose sentinels a handler may
-// return: each sentinel answers its code, or is named in Outside with the
-// reason it never reaches the wire.
+// Owner is the error-code table of a package whose sentinels and error
+// types a handler may return: each answers its code, or is named in Outside
+// or Through with the reason it answers no code of its own.
 type Owner struct {
 	// Sentinels holds every exported Err* variable the owner package
 	// declares, by name; httpwiretest.Sentinels holds it to the source.
 	Sentinels map[string]error
+	// Types holds every exported error type the owner package declares, by
+	// type name, each the type errors.As finds (a pointer type when its
+	// Error method has a pointer receiver); httpwiretest.Sentinels holds it
+	// to the source.
+	Types map[string]reflect.Type
 	// Outside names a sentinel that is handled inside the package, with why.
 	Outside map[string]string
+	// Through names a type of Types whose code depends on the sentinel it
+	// wraps, with why: it is answered through those sentinels' entries.
+	Through map[string]string
 	Name    string
-	// Codes is matched in order, with errors.Is: the first match answers.
+	// Codes is matched in order: the first match answers.
 	Codes []OwnerCode
 }
 
-// OwnerCode maps one sentinel to the code it answers.
+// OwnerCode maps one sentinel, matched with errors.Is, or one error type,
+// matched with errors.As, to the code it answers. Exactly one of Err and
+// Type is set.
 type OwnerCode struct {
 	Err  error
-	Code errcode.Code
+	Type reflect.Type
+	// Answer, when set, builds the answer from the matched error and the
+	// time of the answer; its Code must be the entry's. Nil answers the bare
+	// code.
+	Answer func(err error, now time.Time) *Error
+	Code   errcode.Code
 }
 
 // Error is a handler's own refusal. Its Code must be in the row's error

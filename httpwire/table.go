@@ -46,7 +46,12 @@ type Endpoint struct {
 	// a Raw or Stream row's only a 204 with none; a Redirect row's other
 	// redirect statuses with none.
 	Successes []Success
-	// Codes are the codes the handler answers itself.
+	// Codes are the codes the handler answers itself. A GET row that is not
+	// Keyed may list a catalog code flagged PreLookup, such as auth_forbidden
+	// for an object the principal can't read, unless it is one of httpwire's
+	// own codes or a 401: the listing is the declaration, whatever the
+	// guard's Codes give for the row's Access. No other row lists a
+	// PreLookup code.
 	Codes []errcode.Code
 	// Owners are the owner code sets mapError tries, in order.
 	Owners []*Owner
@@ -184,6 +189,10 @@ type Table struct {
 	// httpwire or the platform owns (docs/binder.md); "" is no floor.
 	ClientHeader string
 	Endpoints    []Endpoint
+	// Owners are tried on every row after the row's own Owners; a match
+	// answers only when its code is in that row's union, and adds no code to
+	// any union.
+	Owners []*Owner
 	// Sources are the change feed's sources.
 	Sources []FeedSource
 	// Kinds are every change kind with its source; empty with no feed.

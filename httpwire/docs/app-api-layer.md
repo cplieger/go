@@ -122,18 +122,20 @@ A code MUST be `<area>_<condition>` in lowercase snake case, where the area is t
 
 A code then lives beside the error that causes it, and the domain stays free of routes and handlers. A code named for its owner and state reads the same in every app that answers it.
 
-- API: [`httpwire.Owner`][Owner] with `Name`, `Sentinels`, `Outside` and `Codes`, [`httpwire.OwnerCode`][OwnerCode]. The catalog refuses a code that is not one or more of `a` to `z`, `0` to `9` and `_`; the area and the condition are the app's to choose. [`httpwiretest.Sentinels`][Sentinels] fails the owner's test when a sentinel has no code.
+A domain module that imports no httpwire names its sentinels and error types, and its adapter module supplies the `Owner`, listing the error types in `Types`: an `OwnerCode` matches one by type and builds its detail, fields or retry delay in `Answer`.
+
+- API: [`httpwire.Owner`][Owner] with `Name`, `Sentinels`, `Types`, `Outside`, `Through` and `Codes`, [`httpwire.OwnerCode`][OwnerCode] with `Err` or `Type`, `Code` and `Answer`. The catalog refuses a code that is not one or more of `a` to `z`, `0` to `9` and `_`; the area and the condition are the app's to choose. [`httpwiretest.Sentinels`][Sentinels] fails the owner's test when a sentinel or an exported error type has no code.
 
 ### 3.2 List the owners each row reaches, and give every retryable 503 its delay
 
-Each row MUST list the owners it reaches. Its error union then holds the listed owners' complete code sets and the binder's and the guard's codes that apply to it, and no other code. A store's own error reaches the wire the same way, through an owner on the row; a store outage follows 3.2's outage rule.
+Each row MUST list the owners it reaches. Its error union then holds the listed owners' complete code sets and the binder's and the guard's codes that apply to it, and no other code. An owner every row shares, such as a store's, MAY be listed once in the table's `Owners` instead: it answers on a row only a code that row's union already holds. The handler of a `GET` row that is not `Keyed` answers a guard's code, such as `auth_forbidden` for an object the principal can't read, by listing it in the row's `Codes`. A store's own error reaches the wire the same way, through an owner on the row; a store outage follows 3.2's outage rule.
 
 Every 503 whose catalog entry is retryable MUST carry that entry's fixed, positive delay as `Retry-After`, whoever writes it. Outages follow [security standard rules 12.2 and 12.3][std]. A store's outage reaches the wire through the row's `Owners`, which map the store's could-not-begin error (bolttable's `ErrClosed`) to `store_unavailable`, and the handler returns that error. Each retryable code carries its delay in its catalog entry, and httpwire writes `Retry-After` for it whoever answers: 5 seconds for httpwire's `store_unavailable`, `accounts_unavailable` and `sealing_key_unavailable`, 60 for `idempotency_store_full`, and the entry's `RetryAfter` for the app's own. The app's tests check `Retry-After` on every retryable 503 its rows can answer.
 
 A client then handles only codes the row can really answer, and the document lists them per row. A 503 with no delay leaves a client to guess when to try again.
 
 - Rests on: [Zalando rule 151][z151], every row specifies its success and error answers. [RFC 9110 section 10.2.3][rfc9110-ra] for `Retry-After`.
-- API: [`Endpoint.Owners`][Endpoint.Owners], [`Endpoint.Codes`][Endpoint.Codes], [`httpwire.Union`][Union], [`Spec`][Spec] `RetryAfter`, and [`Error.RetryAfter`][Error] for a 503 whose entry gives no delay.
+- API: [`Endpoint.Owners`][Endpoint.Owners], [`Table`][Table] `Owners`, [`Endpoint.Codes`][Endpoint.Codes], [`httpwire.Union`][Union], [`Spec`][Spec] `RetryAfter`, and [`Error.RetryAfter`][Error] for a 503 whose entry gives no delay.
 
 ### 3.3 Keep one catalog for the whole app
 

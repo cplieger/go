@@ -104,8 +104,9 @@ var typedStageCodes = []errcode.Code{codeInvalidBody, codeInvalidPath, codeBadQu
 
 // mayHaveRun reports whether code, answered for an unkeyed row whose
 // handler ran, is one only the binder answers: internal_not_run or a code
-// c flags PreLookup, but the one RequirePerson refused with, and a
-// typed-stage code the row does not declare.
+// c flags PreLookup, but the one RequirePerson refused with or one the row
+// lists (Derive allows that only on a GET row), and a typed-stage code the
+// row does not declare.
 func (m *handlerMark) mayHaveRun(c *Catalog, code errcode.Code) bool {
 	if m == nil {
 		return false
@@ -116,7 +117,7 @@ func (m *handlerMark) mayHaveRun(c *Catalog, code errcode.Code) bool {
 	case !m.unkeyed || m.stage != stageRan:
 		return false
 	case code == codeNotRun || c.PreLookup(code):
-		return code != m.person
+		return code != m.person && !slices.Contains(m.own, code)
 	}
 	return slices.Contains(typedStageCodes, code) && !slices.Contains(m.own, code)
 }

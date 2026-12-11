@@ -2,11 +2,13 @@
 
 ## Upgrading to v1.0.0-dev.35
 
-This dev tag accepts snake-case row names.
+This dev tag accepts snake-case row names, maps error types and table-level owners to codes, and lets a read row's handler answer a guard code its row lists.
 
 ### Source
 
 1. A row name may now hold `_` in each segment, such as `toasts.mark_seen`; a segment may not end in `_` or hold `__`, and a capital letter anywhere is refused where a capital after a segment's first letter was accepted: rename such a row in lowercase.
+2. `OwnerCode` gains `Type` and `Answer(err, now)`: map an error type with `Type: reflect.TypeFor[*YourError]()`, build its detail, fields or retry delay in `Answer`, and list every exported error type of the owner package in `Owner.Types`, or in `Owner.Through` with a reason when it is answered through the sentinel it wraps; `httpwiretest.Sentinels` now fails a package whose error types `Types` lacks. An entry setting neither `Err` nor `Type` is refused. Register an owner every row shares once in `Table.Owners`; it answers on a row only a code that row's union holds.
+3. A `GET` row that is not `Keyed` may list in `Codes` a catalog code flagged `PreLookup`, such as `auth_forbidden`; its handler then answers that code as returned, where it answered `internal_error`. A write row or a `Keyed` row listing a `PreLookup` code is still refused, and so is a listed code that is one of httpwire's own codes or a 401.
 
 ### Wire
 
