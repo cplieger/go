@@ -68,7 +68,7 @@ const (
 var libraryCodes = map[errcode.Code]errcode.Spec{
 	codeBadBody:         {Status: http.StatusBadRequest, Remediation: "Fix the request body as the fields describe, then resend it.", NoEffect: true},
 	codeBadQuery:        {Status: http.StatusBadRequest, Remediation: "Fix the query parameters as the fields describe, then resend the request.", NoEffect: true},
-	codeBadHeader:       {Status: http.StatusBadRequest, Remediation: "Fix the request headers as the fields describe, then resend the request.", NoEffect: true},
+	codeBadHeader:       {Status: http.StatusBadRequest, Remediation: "Fix the request headers, then send the request again.", NoEffect: true},
 	codeBodyTooLarge:    {Status: http.StatusRequestEntityTooLarge, Remediation: "Send a smaller request body.", NoEffect: true},
 	codeUploadOverCap:   {Status: http.StatusRequestEntityTooLarge, Remediation: "The body went over its cap while the request ran, so part of it may have taken effect. Read the result, then send a smaller body."},
 	codeMediaType:       {Status: http.StatusUnsupportedMediaType, Remediation: "Send the body as JSON, with Content-Type: application/json.", NoEffect: true},
@@ -96,7 +96,7 @@ var libraryCodes = map[errcode.Code]errcode.Spec{
 	codeOtherSlot:       {Status: http.StatusConflict, Remediation: "This key belongs to another sign-in; read the outcome before acting again.", NoEffect: true},
 	codeNotRun:          {Status: http.StatusInternalServerError, Remediation: "The server failed before running the request, and nothing ran. Retry it; if it fails again, report its request id.", NoEffect: true},
 	codeAccountMismatch: {Status: http.StatusConflict, Remediation: "Another account is signed in on this server now; reload, then act again as that account or sign in again.", NoEffect: true},
-	codeInvalidBody:     {Status: http.StatusBadRequest, Remediation: "Fix the request body as the fields describe, then resend it under a new key.", NoEffect: true},
+	codeInvalidBody:     {Status: http.StatusBadRequest, Remediation: "Fix the fields the error names, then send the request again.", NoEffect: true},
 	codeInvalidPath:     {Status: http.StatusNotFound, Remediation: "Check the path's values; nothing is served at them.", NoEffect: true},
 }
 

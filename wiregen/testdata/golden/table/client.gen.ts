@@ -461,7 +461,7 @@ export const ERROR_CODES = {
   "unsupported_media_type": { status: 415, remediation: "Send the body as JSON, with Content-Type: application/json.", noEffect: true, preLookup: true },
   "bad_body": { status: 400, remediation: "Fix the request body as the fields describe, then resend it.", noEffect: true, preLookup: true },
   "body_too_large": { status: 413, remediation: "Send a smaller request body.", noEffect: true, preLookup: true },
-  "invalid_body": { status: 400, remediation: "Fix the request body as the fields describe, then resend it under a new key.", noEffect: true, preLookup: false },
+  "invalid_body": { status: 400, remediation: "Fix the fields the error names, then send the request again.", noEffect: true, preLookup: false },
   "idempotency_key_invalid": { status: 400, remediation: "Send the key as a quoted string: Idempotency-Key: \"<key>\".", noEffect: true, preLookup: true },
   "idempotency_key_required": { status: 400, remediation: "Resend with an Idempotency-Key header: Idempotency-Key: \"<key>\".", noEffect: true, preLookup: true },
   "idempotency_key_reused": { status: 422, remediation: "This key was used for a different request. Correct the request and resend it under its own key, or use a new key only for a different action.", noEffect: true, preLookup: false },
@@ -491,7 +491,7 @@ export const CHANGES = {
 } as const;
 
 /** The wire version of this client's document, which the transport compares with each answer's Wire-Version. */
-export const WIRE_VERSION = "082c3eca3433ec0c";
+export const WIRE_VERSION = "a0ddfaed3a5450f3";
 
 /** The change feed's frame format, the feed row's x-feed version, which createFeed checks against its parser's. */
 export const FEED_VERSION = 1;

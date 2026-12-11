@@ -2,7 +2,7 @@
 
 ## Upgrading to v1.0.0-dev.35
 
-This dev tag accepts snake-case row names, answers errcode's field facts natively, maps error types and table-level owners to codes, lets a read row's handler answer a guard code its row lists, and folds an HTTP adapter library's one `Adapter` into each table that lists it. It requires `github.com/cplieger/go/errcode` v1.0.0-dev.6. httpwire now requires `github.com/cplieger/go/sse/v3` (for `sse.ValidTopic`), so an app's module graph gains it.
+This dev tag accepts snake-case row names, answers errcode's field facts natively, maps error types and table-level owners to codes, lets a read row's handler answer a guard code its row lists and any row's handler answer `invalid_body` with field errors, and folds an HTTP adapter library's one `Adapter` into each table that lists it. It requires `github.com/cplieger/go/errcode` v1.0.0-dev.6. httpwire now requires `github.com/cplieger/go/sse/v3` (for `sse.ValidTopic`), so an app's module graph gains it.
 
 ### Source
 
@@ -13,6 +13,7 @@ This dev tag accepts snake-case row names, answers errcode's field facts nativel
 5. `Derive` now refuses a row whose class is not `Public` when it is given no guard's codes: pass the guard's `Codes`, as `New` does with `WithGuard`. `New` without `WithGuard` prints that refusal in place of its own.
 6. `Derive` refuses a `ClientHeader` that a browser's fetch cannot set (the Fetch standard's forbidden request-header names, `Sec-` and `Proxy-` names among them), since a generated client never sends it.
 7. `FieldError`, `FieldRange`, `RangeUnit`, `OutOfRange` and the `FieldCode*` constants are removed: put `errcode.Field{Path, Code, Range}` values in `Error.Fields`, with errcode's field codes (`errcode.FieldRequired` and the others, `errcode.FieldDuplicate` new) or a code of the row's union, a path in errcode's grammar (`items[2].key`, `custom[host.x]`) and no message, which the writer now writes; replace `OutOfRange(p, lo, hi, of)` by `errcode.Field{Path: p, Code: errcode.FieldRange, Range: &errcode.Range{Min: &lo, Max: &hi, Of: of}}` with errcode's unit; read a decoded envelope's `Fields` as `[]httpwire.EnvelopeField` (`EnvelopeRange` for its range); `httpwire.FieldCodes()` lists the eight field codes. A domain may return `errcode.FieldErrors` and map it with an `OwnerCode` whose `Type` is that type, or one wrapping it, and no `Answer`. A wire type's `Refusal` code must now be a field code or a code of each row whose `Params`, `Query` or `Request` reaches it, which `Derive` checks. In TypeScript, rename `FieldError` and `FieldRange` imports to `EnvelopeField` and `EnvelopeRange`.
+8. A row may list `invalid_body` in its `Codes`, which `Derive` refused, and its handler answers it with `Fields` for a body rule its types cannot state: replace an app code such as `body_fields_conflict` with `invalid_body` and the same fields.
 
 ### Wire
 
@@ -20,6 +21,7 @@ This dev tag accepts snake-case row names, answers errcode's field facts nativel
 2. A field's `message` is now one fixed sentence per field code, or the remediation of a row code; a map key travels as an element (`custom[key]`) where it was a member (`custom.key`), and on the map member when it cannot be one; a refusal of the whole body or query, and every header refusal, carries no field; a field whose path is not in errcode's grammar (a member such as `user-name`, a query key such as `q-key`; a member keeps its case, so `expirationTime` is a path) or is over 4096 bytes is left out; a handler's invalid field, or a field code neither fixed nor in the row's union, answers `internal_error`. `SCHEMA_FIELD_CODES` gains `duplicate`.
 3. A write row of a table with no `SchemeAPIKeyCookie` scheme no longer lists `cross_origin_refused`, since the binder mounts no cross-origin check there and never answered it; a client generated from such a table drops the code.
 4. Every refusal httpwire writes or replays now puts its code on the request's `httpserver.Logging` access line as `code`, never its message, fields or detail; no code changes.
+5. `invalid_body`'s remediation is now "Fix the fields the error names, then send the request again.", since unkeyed rows answer it too, and `bad_header`'s is "Fix the request headers, then send the request again.", since a header refusal carries no field; a client reading the remediation from the document regenerates.
 
 ### Stored state
 

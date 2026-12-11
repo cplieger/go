@@ -55,7 +55,9 @@ type Endpoint struct {
 	// for an object the principal can't read, unless it is one of httpwire's
 	// own codes or a 401: the listing is the declaration, whatever the
 	// guard's Codes give for the row's Access. No other row lists a
-	// PreLookup code.
+	// PreLookup code. A row may list invalid_body for a body rule its types
+	// cannot state, answered with field errors; it is flagged NoEffect, so
+	// the handler answers it only before it acts.
 	Codes []errcode.Code
 	// Owners are the owner code sets mapError tries, in order.
 	Owners []*Owner

@@ -287,7 +287,7 @@ func TestNewListsEveryRefusalInOneError(t *testing.T) {
 	delete(c.binds, "jobs.get")
 	delete(c.opts, "guard")
 	row(c.tb, "jobs.list").Summary = ""
-	row(c.tb, "jobs.start").Codes = append(row(c.tb, "jobs.start").Codes, "invalid_body")
+	row(c.tb, "jobs.start").Codes = append(row(c.tb, "jobs.start").Codes, "invalid_path")
 	_, err := c.build()
 	if err == nil {
 		t.Fatal("New accepted the table")
@@ -298,7 +298,7 @@ func TestNewListsEveryRefusalInOneError(t *testing.T) {
 	}
 	for _, w := range []string{
 		`row "jobs.get" has no binding`, "needs a guard: pass WithGuard", `row "jobs.list": Summary is empty`,
-		`row "jobs.start": the row's own code "invalid_body"`,
+		`row "jobs.start": the row's own code "invalid_path"`,
 	} {
 		if !strings.Contains(err.Error(), w) {
 			t.Errorf("error does not hold %q:\n%v", w, err)

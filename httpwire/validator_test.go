@@ -157,9 +157,9 @@ func TestDeriveRefusesValuesAndCases(t *testing.T) {
 		"a case member retyped":     {body(member(reflect.TypeFor[retypedCase]())), []string{`type httpwire_test.retypedCase has case "a" with member "n" of type string, but it decodes int64`}},
 		"a case naming the tag":     {body(member(reflect.TypeFor[tagInCase]())), []string{`type httpwire_test.tagInCase has case "a" with member "kind", its tag`}},
 		"no case":                   {body(member(reflect.TypeFor[emptyCases]())), []string{`type httpwire_test.emptyCases has Cases listing no case`}},
-		"invalid_body among Codes": {edit("jobs.start", func(ep *httpwire.Endpoint) {
-			ep.Codes = append(ep.Codes, "invalid_body")
-		}), []string{`row "jobs.start": the row's own code "invalid_body" is the binder's typed-stage refusal`}},
+		"invalid_path among Codes": {edit("jobs.start", func(ep *httpwire.Endpoint) {
+			ep.Codes = append(ep.Codes, "invalid_path")
+		}), []string{`row "jobs.start": the row's own code "invalid_path" is the binder's typed-stage refusal`}},
 		"invalid_path from an owner": {edit("jobs.get", func(ep *httpwire.Endpoint) {
 			o := jobOwner()
 			o.Codes = append(o.Codes, httpwire.OwnerCode{Err: errStray, Code: "invalid_path"})

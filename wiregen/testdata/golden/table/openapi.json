@@ -2363,7 +2363,7 @@
               },
               "invalid_body": {
                 "no_effect": true,
-                "remediation": "Fix the request body as the fields describe, then resend it under a new key.",
+                "remediation": "Fix the fields the error names, then send the request again.",
                 "status": 400
               },
               "upgrade_required": {
@@ -3815,7 +3815,7 @@
               },
               "invalid_body": {
                 "no_effect": true,
-                "remediation": "Fix the request body as the fields describe, then resend it under a new key.",
+                "remediation": "Fix the fields the error names, then send the request again.",
                 "status": 400
               },
               "upgrade_required": {

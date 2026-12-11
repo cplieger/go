@@ -1098,7 +1098,7 @@ func (c *tableChecker) codes(ep *Endpoint, at string) {
 		}
 	}
 	for _, code := range ownCodes(ep) {
-		if code == codeInvalidBody || code == codeInvalidPath {
+		if code == codeInvalidPath {
 			c.fail("%s: the row's own code %q is the binder's typed-stage refusal, which a handler never answers", at, code)
 		}
 	}
