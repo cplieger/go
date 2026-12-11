@@ -137,14 +137,14 @@ func Bindings[P any](e *scheduler.Executor[P], admin func(ctx context.Context) b
 // list answers one jobs.list page of the live jobs read lets the caller
 // see, errKindHidden for a named kind read refuses.
 func list[P any](ctx context.Context, e *scheduler.Executor[P], read func(context.Context, string) bool, c *httpwire.Call[httpwire.None, ListQuery, httpwire.None, httpwire.None]) (httpwire.List[Job], error) {
-	if c.Query.Kind != "" && !read(ctx, string(c.Query.Kind)) {
+	readable := readableKinds(ctx, read)
+	if c.Query.Kind != "" && !readable(scheduler.Kind(c.Query.Kind)) {
 		return httpwire.List[Job]{}, errKindHidden
 	}
 	recs, err := e.Records().Live(ctx, time.Now())
 	if err != nil {
 		return httpwire.List[Job]{}, storeRefusal(err)
 	}
-	readable := readableKinds(ctx, read)
 	kept := recs[:0]
 	for i := range recs {
 		if (c.Query.Kind == "" || string(recs[i].Kind) == string(c.Query.Kind)) && readable(recs[i].Kind) {

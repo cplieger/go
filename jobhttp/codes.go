@@ -31,11 +31,11 @@ const (
 
 // CodeSpecs answers the codes the job rows and the start rows answer, as
 // its own set for httpwire.NewCatalog. store_unavailable, which the rows
-// also answer, is httpwire's. Only job_capacity has a fixed delay; job_recent,
-// queue_full and job_committing carry a Retry-After on each answer.
+// also answer, is httpwire's. job_capacity and queue_full have fixed catalog
+// delays; job_recent and job_committing carry a Retry-After on each answer.
 func CodeSpecs() map[errcode.Code]httpwire.Spec {
 	return map[errcode.Code]httpwire.Spec{
-		codeQueueFull:       {Status: http.StatusServiceUnavailable, Remediation: "Wait for the Retry-After delay, then start the job again.", NoEffect: true},
+		codeQueueFull:       {Status: http.StatusServiceUnavailable, Remediation: "Wait for the Retry-After delay, then start the job again.", NoEffect: true, RetryAfter: 5 * time.Second},
 		codeCapacity:        {Status: http.StatusServiceUnavailable, Remediation: "Wait for older jobs to age out of the record store, then start the job again.", NoEffect: true, RetryAfter: time.Minute},
 		codeRecent:          {Status: http.StatusTooManyRequests, Remediation: "The job ran recently; wait for the Retry-After delay to run it again.", NoEffect: true},
 		codeRunning:         {Status: http.StatusConflict, Remediation: "List the jobs of this kind for the job already queued or running in this scope; start again once it has ended.", NoEffect: true},
@@ -51,11 +51,8 @@ func CodeSpecs() map[errcode.Code]httpwire.Spec {
 	}
 }
 
-// The Retry-After queue_full and job_committing answers carry.
-const (
-	queueRetry     = 5 * time.Second
-	committedRetry = 5 * time.Second
-)
+// The Retry-After job_committing answers carry.
+const committedRetry = 5 * time.Second
 
 // refusal answers the code a scheduler error is answered with, else
 // errUnnamed.
@@ -73,7 +70,7 @@ func refusalOr(err, fallback error) error {
 	case errors.Is(err, context.DeadlineExceeded):
 		return context.DeadlineExceeded
 	case errors.Is(err, scheduler.ErrQueueFull):
-		return &httpwire.Error{Code: codeQueueFull, Message: "the job queue is full", RetryAfter: queueRetry}
+		return &httpwire.Error{Code: codeQueueFull, Message: "the job queue is full"}
 	case errors.Is(err, scheduler.ErrCapacity):
 		return &httpwire.Error{Code: codeCapacity, Message: "the record store has no room for another job"}
 	case errors.Is(err, scheduler.ErrUnknownJob):

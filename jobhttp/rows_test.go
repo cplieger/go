@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -687,6 +688,48 @@ func TestAdminIsAskedOnlyOfANonStarter(t *testing.T) {
 	}
 }
 
+// TestBypassPrincipalOwnsItsJobs pins access's bypass credential, the fixed
+// string "bypass:admin": a job it starts is owned by that string, it acts on
+// its own job, and on another credential's job only when the app's admin
+// check says so.
+func TestBypassPrincipalOwnsItsJobs(t *testing.T) {
+	const bypass = "bypass:admin"
+	r := newRig(t, newFaultStore())
+	var adminOn atomic.Bool
+	r.api = apiWith(t, r, func(ctx context.Context) bool {
+		return httpwire.PrincipalOf(ctx).Credential() == bypass && adminOn.Load()
+	}, canRead)
+	cancel := func(id string) *httptest.ResponseRecorder {
+		return r.do(http.MethodPost, "/api/jobs/"+id+"/cancel", "", bypass)
+	}
+
+	rec := r.do(http.MethodPost, "/api/scans", `{"target":"a","mode":"block"}`, bypass)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("the bypass credential starting a scan = %d %s, want 202", rec.Code, rec.Body)
+	}
+	own := decode[jobhttp.Job](t, rec)
+	if got := r.record(t, own.ID).Owner; got != bypass {
+		t.Errorf("the bypass credential's job has Owner %q, want %q", got, bypass)
+	}
+	if rec := cancel(own.ID); rec.Code != http.StatusOK {
+		t.Errorf("the bypass credential cancelling its own job = %d %s, want 200", rec.Code, rec.Body)
+	}
+	eventually(t, "the bypass credential's scan ends", func() bool { return r.state(t, own.ID) == scheduler.StateEnded })
+
+	alices := r.start(t, `{"target":"b","mode":"block"}`)
+	if rec := cancel(alices.ID); rec.Code != http.StatusForbidden || code(t, rec) != "job_not_owned" {
+		t.Errorf("the bypass credential cancelling alice's job, admin check false = %d %s, want 403 job_not_owned", rec.Code, rec.Body)
+	}
+	if got := r.state(t, alices.ID); got == scheduler.StateEnded {
+		t.Error("a refused cancel ended alice's job")
+	}
+	adminOn.Store(true)
+	if rec := cancel(alices.ID); rec.Code != http.StatusOK {
+		t.Errorf("the bypass credential cancelling alice's job, admin check true = %d %s, want 200", rec.Code, rec.Body)
+	}
+	eventually(t, "the admin cancel ends alice's scan", func() bool { return r.state(t, alices.ID) == scheduler.StateEnded })
+}
+
 // TestProposingJobIsCancelledByAnAdminOnly checks a proposing kind's job,
 // which holds its starter's proposal, is cancelled by an admin only, while
 // the starter of any other kind's job still cancels it.
@@ -755,8 +798,9 @@ func TestHiddenKindsJobsAreAbsent(t *testing.T) {
 }
 
 // TestJobsListAsksReadOncePerKind lists a scan and two batch jobs as the
-// scan reader: the read check is asked once for each kind, so an app that
-// records each refused read records one line for the request.
+// scan reader, of every kind and of the scan kind: the read check is asked
+// once for each kind, so an app that records each refused read records one
+// line for the request.
 func TestJobsListAsksReadOncePerKind(t *testing.T) {
 	r := newRig(t, newFaultStore())
 	var mu sync.Mutex
@@ -776,9 +820,18 @@ func TestJobsListAsksReadOncePerKind(t *testing.T) {
 		t.Errorf("jobs.list as the scan reader = %+v, want only the scan %s", l.Items, scan.ID)
 	}
 	mu.Lock()
-	defer mu.Unlock()
 	if want := map[string]int{string(scanKind): 1, string(batchKind): 1}; !reflect.DeepEqual(asked, want) {
 		t.Errorf("jobs.list asked read %v, want once per kind %v", asked, want)
+	}
+	clear(asked)
+	mu.Unlock()
+	if l := decode[httpwire.List[jobhttp.Job]](t, r.do(http.MethodGet, "/api/jobs?kind=scan", "", scanReader)); len(l.Items) != 1 || l.Items[0].ID != scan.ID {
+		t.Errorf("jobs.list?kind=scan as the scan reader = %+v, want only the scan %s", l.Items, scan.ID)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if want := map[string]int{string(scanKind): 1}; !reflect.DeepEqual(asked, want) {
+		t.Errorf("jobs.list?kind=scan asked read %v, want once for scan %v", asked, want)
 	}
 }
 

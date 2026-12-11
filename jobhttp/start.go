@@ -25,10 +25,12 @@ func Start(name, path string, access httpwire.Access, body reflect.Type) httpwir
 }
 
 // StartFunc builds the job a start request asks for from its body; the
-// binding sets its Kind, Trigger, Owner and Key. An error answers
-// internal_error, and its text is neither logged nor answered. A job whose
-// scope is outside the scheduler's grammar, or whose items are more than
-// the kind's MaxItems, answers job_invalid: its body asked for it.
+// binding sets its Kind, Trigger and Owner and clears its Key, since the row
+// is unkeyed. An error carrying a scheduler sentinel answers that sentinel's
+// code where the row declares it; any other error answers internal_error,
+// its text neither logged nor answered. A job whose scope is outside the
+// scheduler's grammar, or whose items are more than the kind's MaxItems,
+// answers job_invalid: its body asked for it.
 type StartFunc[P, B any] func(ctx context.Context, body B) (scheduler.Job[P], error)
 
 // BindStart binds the start row name to e for kind, which e must be

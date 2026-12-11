@@ -75,8 +75,6 @@ ex, err := scheduler.NewExecutor(scheduler.Config[Payload]{
 
 Register `Trigger`, `JobState`, `Result` and `LineState` with `wiregen.StringEnum`, so your schema enumerates them.
 
-[`docs/jobhttp.md`](docs/jobhttp.md) covers the rows, the start rows, the codes and the feed kinds.
-
 ## API
 
 - `Endpoints` declares the job rows and `Bindings` binds them.
@@ -85,6 +83,20 @@ Register `Trigger`, `JobState`, `Result` and `LineState` with `wiregen.StringEnu
 - `Proposal` answers a held proposal, or the `proposal_unknown` refusal, for an app's apply row.
 
 The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/jobhttp).
+
+## Documentation
+
+- [The rows](docs/jobhttp.md) covers the job rows, the start rows, the codes and the feed kinds, for anyone wiring jobhttp into an app or writing its client.
+
+## Contributing
+
+Issues and pull requests are welcome. The [shared contributing rules](https://github.com/cplieger/.github/blob/main/CONTRIBUTING.md) apply.
+
+## Disclaimer
+
+This project is built with care and follows security best practices, but it is intended for personal / self-hosted use. No guarantees of fitness for production environments. Use at your own risk.
+
+This project was built with AI assistance. The human maintainer defines architecture, supervises implementation, and makes all final decisions.
 
 ## License
 
