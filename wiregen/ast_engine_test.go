@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cplieger/go/wiregen/v3/testdata/crossref"
 	"golang.org/x/tools/go/packages"
 )
 
@@ -21,7 +22,7 @@ import (
 // registered with no type loads its own package and discovers its members.
 func TestNewASTEngine_discoversEnumsWithoutRegisteredTypes(t *testing.T) {
 	r := &Registry{}
-	r.Enums = []EnumRef{{Type: Type{PkgPath: crossrefPkg, Name: "Color"}}}
+	r.Enums = []EnumRef{StringEnum[crossref.Color]()}
 
 	out := mustGen(t, r.typesFile)
 	checkContains(t, "enum-discovery", out, `export type Color = "red" | "green" | "blue";`)
@@ -339,8 +340,8 @@ func TestCommentToJSDoc_dropsToolDirectives(t *testing.T) {
 	}
 }
 
-// TestSplitFileEnumOrder pins an enum split over two files to physical file
-// name, then offset, whatever order the files were parsed in: go list sorts
+// TestSplitFileEnumOrder pins an enum's constants, which its deadset edges
+// list, split over two files to physical file name, then offset, whatever order the files were parsed in: go list sorts
 // a package's files by name, but go/packages parses them concurrently, so
 // raw token.Pos order follows whichever file the file set took first. A
 // //line directive renames a position, so ordering by it would move a
@@ -371,12 +372,13 @@ func TestSplitFileEnumOrder(t *testing.T) {
 				t.Fatal(err)
 			}
 			pkg := &packages.Package{PkgPath: "p", Fset: fset, Types: tp, CompiledGoFiles: []string{c.dir + "/a.go", c.dir + "/b.go"}}
-			names, _, err := enumMembers(EnumRef{Type: Type{PkgPath: "p", Name: "Kind"}}, pkg)
+			kind := tp.Scope().Lookup("Kind").Type()
+			consts, err := memberNames(EnumRef{Type: Type{PkgPath: "p", Name: "Kind"}}, typedConsts(pkg, kind), []string{"b2", "b1", "a"})
 			if err != nil {
 				t.Fatal(err)
 			}
-			if want := []string{"a", "b1", "b2"}; !slices.Equal(names, want) {
-				t.Errorf("members = %v, want %v", names, want)
+			if want := []string{"A", "B1", "B2"}; !slices.Equal(consts, want) {
+				t.Errorf("constants = %v, want %v", consts, want)
 			}
 		})
 	}

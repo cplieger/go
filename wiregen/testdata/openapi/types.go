@@ -4,6 +4,7 @@ package openapi
 import (
 	"encoding/json"
 	"errors"
+	"reflect"
 	"time"
 )
 
@@ -46,8 +47,19 @@ var _ = levelNone
 // Name is a bounded string.
 type Name string
 
-// MaxBytes bounds a Name in UTF-8 bytes.
-func (Name) MaxBytes() int { return 510 }
+// Bytes bounds a Name in UTF-8 bytes.
+func (Name) Bytes() (lo, hi int) { return 0, 510 }
+
+// Code is a string with both byte ends.
+type Code string
+
+// Bytes bounds a Code from two to eight UTF-8 bytes.
+func (Code) Bytes() (lo, hi int) { return 2, 8 }
+
+// Coded carries a Code.
+type Coded struct {
+	Code Code `json:"code"`
+}
 
 // Limit is a bounded integer.
 type Limit int
@@ -161,14 +173,33 @@ func (BadRange) Range() (lo, hi int64) { return 1, 2 }
 // PtrBound has a pointer-receiver bound method.
 type PtrBound string
 
-// MaxBytes has a pointer receiver.
-func (*PtrBound) MaxBytes() int { return 3 }
+// Bytes has a pointer receiver.
+func (*PtrBound) Bytes() (lo, hi int) { return 0, 3 }
 
 // Computed returns a value computed at run time.
 type Computed string
 
-// MaxBytes is not one return of constants.
-func (Computed) MaxBytes() int { n := 3; return n }
+// Bytes is not one return of constants.
+func (Computed) Bytes() (lo, hi int) { n := 3; return 0, n }
+
+// CrossedBytes declares byte ends that cross.
+type CrossedBytes string
+
+// Bytes is empty.
+func (CrossedBytes) Bytes() (lo, hi int) { return 5, 1 }
+
+// HugeBytes declares an upper end past JavaScript's safe integers.
+type HugeBytes string
+
+// Bytes ends past 2^53 - 1.
+func (HugeBytes) Bytes() (lo, hi int) { return 0, 1 << 60 }
+
+// WideBytes declares an upper end past 32 bits and within JavaScript's
+// safe integers.
+type WideBytes string
+
+// Bytes ends at 2^40.
+func (WideBytes) Bytes() (lo, hi int) { return 1, 1 << 40 }
 
 // EmptyRange declares an empty range.
 type EmptyRange int
@@ -184,11 +215,18 @@ func (TextRange) Range() (lo, hi int64) { return 5, 1 }
 
 // Misbound gathers the refused bounds.
 type Misbound struct {
-	A BadRange   `json:"a"`
-	B PtrBound   `json:"b"`
-	C Computed   `json:"c"`
-	D EmptyRange `json:"d"`
-	E TextRange  `json:"e"`
+	A BadRange     `json:"a"`
+	B PtrBound     `json:"b"`
+	C Computed     `json:"c"`
+	D EmptyRange   `json:"d"`
+	E TextRange    `json:"e"`
+	F CrossedBytes `json:"f"`
+	G HugeBytes    `json:"g"`
+}
+
+// Wide holds a string bounded past 32 bits.
+type Wide struct {
+	W WideBytes `json:"w"`
 }
 
 // Inner's request and response schemas differ: P is optional only in a
@@ -208,4 +246,21 @@ type Wrapper struct {
 // other inside a schema's properties.
 type RefNamed struct {
 	Ref string `json:"$ref"`
+}
+
+// Values lists ShiftKind's members.
+func (ShiftKind) Values() []string {
+	return []string{string(KindNone), string(KindShift)}
+}
+
+// Values lists Level's members.
+func (Level) Values() []string { return []string{"low", "high"} }
+
+type shiftBy struct {
+	Ms *int32 `json:"ms,omitempty"`
+}
+
+// Cases names Shift's cases.
+func (Shift) Cases() (string, map[string]reflect.Type) {
+	return "kind", map[string]reflect.Type{"none": reflect.TypeFor[struct{}](), "shift": reflect.TypeFor[shiftBy]()}
 }

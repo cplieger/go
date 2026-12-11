@@ -24,8 +24,11 @@ import (
 // Type names a registered Go type by package path and name. An
 // instantiation of a generic type is named as reflect names it
 // (List[example.com/wire.Peer]) and generates under its derived name
-// (docs/type-mapping.md "Generic types").
+// (docs/type-mapping.md "Generic types"). A Type from [TypeRef] or [TypeOf]
+// also carries the type itself, through which Generate calls an enum's
+// Values and a union's Cases; a Type spelled by hand names it alone.
 type Type struct {
+	rt      reflect.Type
 	PkgPath string
 	Name    string
 }
@@ -49,8 +52,11 @@ func TypeOf(t reflect.Type) Type {
 	if t.Name() == "" {
 		return Type{Name: t.String()}
 	}
-	return Type{PkgPath: t.PkgPath(), Name: t.Name()}
+	return Type{PkgPath: t.PkgPath(), Name: t.Name(), rt: t}
 }
+
+// named is t without the type it carries, the key Generate compares by.
+func (t Type) named() Type { return Type{PkgPath: t.PkgPath, Name: t.Name} }
 
 // Const is a named integer constant emitted into the constants file.
 type Const struct {
@@ -83,11 +89,12 @@ type Registry struct {
 	Events []Event
 }
 
-// EnumRef registers an enum by its type. Generate lists as members the
-// constants of exactly that type declared in its own package, which it loads
-// whether or not a registered type lives there. A string enum's members are
-// its constants' values; an integer enum's are the names Wire gives them, and
-// a constant Wire fails on (an invalid zero, say) is no member.
+// EnumRef registers an enum by its type, which lists its members in
+// Values() []string on the value receiver, in the order the document lists
+// them, as httpwire's binder reads them. Type comes from [TypeRef] or
+// [TypeOf], through which Generate calls Values. Wire names an integer
+// enum's constants, which pair with their members in the deadset edges; a
+// constant Wire fails on (an invalid zero, say) pairs with none.
 type EnumRef struct {
 	// Wire names an integer enum's value on the wire; nil for a string enum.
 	Wire func(value uint64) (string, error)

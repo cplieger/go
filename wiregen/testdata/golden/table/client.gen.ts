@@ -72,7 +72,7 @@ async function noDetail<R>(answer: globalThis.Promise<R>): globalThis.Promise<R>
     : r;
 }
 
-const authSsoCodes = ["idempotency_key_unsupported", "upgrade_required", "store_unavailable", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "internal_not_run", "not_found", "method_not_allowed", "account_mismatch"] as const;
+const authSsoCodes = ["idempotency_key_unsupported", "upgrade_required", "host_not_allowed", "internal_error", "internal_not_run", "not_found", "method_not_allowed"] as const;
 
 export type AuthSsoError = (typeof authSsoCodes)[number];
 
@@ -96,8 +96,8 @@ export const authSsoEndpoint = {
       wire: WIRE_VERSION,
       answers: {},
       codes: authSsoCodes,
-      noEffect: ["idempotency_key_unsupported", "upgrade_required", "store_unavailable", "accounts_unavailable", "maintenance", "internal_not_run", "account_mismatch"],
-      preLookup: ["idempotency_key_unsupported", "upgrade_required", "store_unavailable", "accounts_unavailable", "maintenance", "internal_not_run", "account_mismatch"],
+      noEffect: ["idempotency_key_unsupported", "upgrade_required", "internal_not_run"],
+      preLookup: ["idempotency_key_unsupported", "upgrade_required", "internal_not_run"],
     };
   },
   decode: (_v: unknown, status: number): undefined => {
@@ -112,7 +112,7 @@ export interface CoversGetArgs {
   readonly id: string;
 }
 
-const coversGetCodes = ["invalid_path", "idempotency_key_unsupported", "upgrade_required", "store_unavailable", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "internal_not_run", "not_found", "method_not_allowed", "account_mismatch"] as const;
+const coversGetCodes = ["invalid_path", "http11_required", "idempotency_key_unsupported", "upgrade_required", "host_not_allowed", "internal_error", "internal_not_run", "not_found", "method_not_allowed"] as const;
 
 export type CoversGetError = (typeof coversGetCodes)[number];
 
@@ -133,8 +133,8 @@ function coversGetRequest(args: CoversGetArgs, ifNoneMatch?: string): Conditiona
     answers: { 200: { body: "bytes", types: ["image/jpeg", "image/png"] } },
     ...(ifNoneMatch === undefined ? {} : { ifNoneMatch }),
     codes: coversGetCodes,
-    noEffect: ["invalid_path", "idempotency_key_unsupported", "upgrade_required", "store_unavailable", "accounts_unavailable", "maintenance", "internal_not_run", "account_mismatch"],
-    preLookup: ["idempotency_key_unsupported", "upgrade_required", "store_unavailable", "accounts_unavailable", "maintenance", "internal_not_run", "account_mismatch"],
+    noEffect: ["invalid_path", "http11_required", "idempotency_key_unsupported", "upgrade_required", "internal_not_run"],
+    preLookup: ["http11_required", "idempotency_key_unsupported", "upgrade_required", "internal_not_run"],
   };
 }
 
@@ -169,7 +169,7 @@ export function coversGet(args: CoversGetArgs, ifNoneMatch?: string, opts?: Clie
   return noDetail(clientRequest<globalThis.Blob, CoversGetError, 200>(buildSpec(() => coversGetEndpoint.request(args, ifNoneMatch)), coversGetEndpoint.decode, opts));
 }
 
-const eventsStreamCodes = ["idempotency_key_unsupported", "held_limit", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "internal_not_run", "not_found", "method_not_allowed", "account_mismatch"] as const;
+const eventsStreamCodes = ["idempotency_key_unsupported", "upgrade_required", "auth_required", "host_not_allowed", "internal_error", "internal_not_run", "not_found", "method_not_allowed", "account_mismatch"] as const;
 
 export type EventsStreamError = (typeof eventsStreamCodes)[number];
 
@@ -193,8 +193,8 @@ export const eventsStreamEndpoint = {
       wire: WIRE_VERSION,
       answers: { 200: { body: "bytes", types: ["text/event-stream"] } },
       codes: eventsStreamCodes,
-      noEffect: ["idempotency_key_unsupported", "held_limit", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "internal_not_run", "account_mismatch"],
-      preLookup: ["idempotency_key_unsupported", "held_limit", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "internal_not_run", "account_mismatch"],
+      noEffect: ["idempotency_key_unsupported", "upgrade_required", "auth_required", "internal_not_run", "account_mismatch"],
+      preLookup: ["idempotency_key_unsupported", "upgrade_required", "auth_required", "internal_not_run", "account_mismatch"],
     };
   },
   decode: (_v: unknown, status: number): undefined => {
@@ -209,7 +209,7 @@ export interface FilesGetArgs {
   readonly name: string;
 }
 
-const filesGetCodes = ["invalid_path", "idempotency_key_unsupported", "rate_limited", "upgrade_required", "store_unavailable", "auth_required", "auth_forbidden", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "internal_not_run", "not_found", "method_not_allowed", "account_mismatch"] as const;
+const filesGetCodes = ["invalid_path", "http11_required", "idempotency_key_unsupported", "rate_limited", "upgrade_required", "auth_required", "auth_forbidden", "host_not_allowed", "internal_error", "internal_not_run", "not_found", "method_not_allowed", "account_mismatch"] as const;
 
 export type FilesGetError = (typeof filesGetCodes)[number];
 
@@ -237,8 +237,8 @@ export const filesGetEndpoint = {
       wire: WIRE_VERSION,
       answers: { 200: { body: "bytes", types: ["application/octet-stream"] } },
       codes: filesGetCodes,
-      noEffect: ["invalid_path", "idempotency_key_unsupported", "rate_limited", "upgrade_required", "store_unavailable", "auth_required", "auth_forbidden", "accounts_unavailable", "maintenance", "internal_not_run", "account_mismatch"],
-      preLookup: ["idempotency_key_unsupported", "rate_limited", "upgrade_required", "store_unavailable", "auth_required", "auth_forbidden", "accounts_unavailable", "maintenance", "internal_not_run", "account_mismatch"],
+      noEffect: ["invalid_path", "http11_required", "idempotency_key_unsupported", "rate_limited", "upgrade_required", "auth_required", "auth_forbidden", "internal_not_run", "account_mismatch"],
+      preLookup: ["http11_required", "idempotency_key_unsupported", "rate_limited", "upgrade_required", "auth_required", "auth_forbidden", "internal_not_run", "account_mismatch"],
     };
   },
   decode: (v: unknown, status: number): globalThis.Blob => {
@@ -262,7 +262,7 @@ export interface JobsStartArgs {
   readonly body: JobStart;
 }
 
-const jobsStartCodes = ["job_busy", "arr_failure", "unsupported_media_type", "bad_body", "body_too_large", "invalid_body", "idempotency_key_invalid", "idempotency_key_required", "idempotency_key_reused", "idempotency_in_flight", "idempotency_store_full", "idempotency_record_expired", "idempotency_record_stale", "idempotency_credential_changed", "store_unavailable", "outcome_unknown", "held_limit", "wire_mismatch", "cross_origin_refused", "rate_limited", "upgrade_required", "auth_required", "auth_forbidden", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "internal_not_run", "not_found", "method_not_allowed", "account_mismatch"] as const;
+const jobsStartCodes = ["job_busy", "arr_failure", "unsupported_media_type", "bad_body", "body_too_large", "invalid_body", "idempotency_key_invalid", "idempotency_key_required", "idempotency_key_reused", "idempotency_in_flight", "idempotency_store_full", "idempotency_record_expired", "idempotency_record_stale", "idempotency_credential_changed", "store_unavailable", "outcome_unknown", "wire_mismatch", "cross_origin_refused", "rate_limited", "upgrade_required", "auth_required", "auth_forbidden", "host_not_allowed", "internal_error", "internal_not_run", "not_found", "method_not_allowed", "account_mismatch"] as const;
 
 export type JobsStartError = (typeof jobsStartCodes)[number];
 
@@ -287,8 +287,8 @@ export const jobsStartEndpoint = {
       body: { kind: "json", value: args.body },
       answers: { 202: { body: "json" } },
       codes: jobsStartCodes,
-      noEffect: ["job_busy", "arr_failure", "unsupported_media_type", "bad_body", "body_too_large", "invalid_body", "idempotency_key_invalid", "idempotency_key_required", "idempotency_key_reused", "idempotency_in_flight", "idempotency_store_full", "idempotency_record_expired", "idempotency_record_stale", "idempotency_credential_changed", "store_unavailable", "held_limit", "wire_mismatch", "cross_origin_refused", "rate_limited", "upgrade_required", "auth_required", "auth_forbidden", "accounts_unavailable", "maintenance", "internal_not_run", "account_mismatch"],
-      preLookup: ["unsupported_media_type", "bad_body", "body_too_large", "idempotency_key_invalid", "idempotency_key_required", "idempotency_store_full", "store_unavailable", "held_limit", "wire_mismatch", "cross_origin_refused", "rate_limited", "upgrade_required", "auth_required", "auth_forbidden", "accounts_unavailable", "maintenance", "internal_not_run", "account_mismatch"],
+      noEffect: ["job_busy", "arr_failure", "unsupported_media_type", "bad_body", "body_too_large", "invalid_body", "idempotency_key_invalid", "idempotency_key_required", "idempotency_key_reused", "idempotency_in_flight", "idempotency_store_full", "idempotency_record_expired", "idempotency_record_stale", "idempotency_credential_changed", "store_unavailable", "wire_mismatch", "cross_origin_refused", "rate_limited", "upgrade_required", "auth_required", "auth_forbidden", "internal_not_run", "account_mismatch"],
+      preLookup: ["unsupported_media_type", "bad_body", "body_too_large", "idempotency_key_invalid", "idempotency_key_required", "idempotency_store_full", "wire_mismatch", "cross_origin_refused", "rate_limited", "upgrade_required", "auth_required", "auth_forbidden", "internal_not_run", "account_mismatch"],
       replay: { windowMs: 600000 },
     };
   },
@@ -313,7 +313,7 @@ export interface NotesReadArgs {
   readonly id: string;
 }
 
-const notesReadCodes = ["note_missing", "invalid_path", "idempotency_key_unsupported", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "internal_not_run", "not_found", "method_not_allowed", "account_mismatch"] as const;
+const notesReadCodes = ["note_missing", "invalid_path", "idempotency_key_unsupported", "upgrade_required", "auth_required", "host_not_allowed", "internal_error", "internal_not_run", "not_found", "method_not_allowed", "account_mismatch"] as const;
 
 export type NotesReadError = (typeof notesReadCodes)[number];
 
@@ -341,8 +341,8 @@ export const notesReadEndpoint = {
       wire: WIRE_VERSION,
       answers: { 200: { body: "json" } },
       codes: notesReadCodes,
-      noEffect: ["invalid_path", "idempotency_key_unsupported", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "internal_not_run", "account_mismatch"],
-      preLookup: ["idempotency_key_unsupported", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "internal_not_run", "account_mismatch"],
+      noEffect: ["invalid_path", "idempotency_key_unsupported", "upgrade_required", "auth_required", "internal_not_run", "account_mismatch"],
+      preLookup: ["idempotency_key_unsupported", "upgrade_required", "auth_required", "internal_not_run", "account_mismatch"],
     };
   },
   decode: (v: unknown, status: number): Note => {
@@ -366,7 +366,7 @@ export interface UsersRegisterArgs {
   readonly body: Registration;
 }
 
-const usersRegisterCodes = ["unsupported_media_type", "bad_body", "body_too_large", "invalid_body", "idempotency_key_unsupported", "wire_mismatch", "cross_origin_refused", "upgrade_required", "store_unavailable", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "internal_not_run", "not_found", "method_not_allowed", "account_mismatch"] as const;
+const usersRegisterCodes = ["unsupported_media_type", "bad_body", "body_too_large", "invalid_body", "idempotency_key_unsupported", "wire_mismatch", "cross_origin_refused", "upgrade_required", "host_not_allowed", "internal_error", "internal_not_run", "not_found", "method_not_allowed"] as const;
 
 export type UsersRegisterError = (typeof usersRegisterCodes)[number];
 
@@ -391,8 +391,8 @@ export const usersRegisterEndpoint = {
       body: { kind: "json", value: args.body },
       answers: { 201: { body: "json" }, 200: { body: "json" } },
       codes: usersRegisterCodes,
-      noEffect: ["unsupported_media_type", "bad_body", "body_too_large", "invalid_body", "idempotency_key_unsupported", "wire_mismatch", "cross_origin_refused", "upgrade_required", "store_unavailable", "accounts_unavailable", "maintenance", "internal_not_run", "account_mismatch"],
-      preLookup: ["unsupported_media_type", "bad_body", "body_too_large", "idempotency_key_unsupported", "wire_mismatch", "cross_origin_refused", "upgrade_required", "store_unavailable", "accounts_unavailable", "maintenance", "internal_not_run", "account_mismatch"],
+      noEffect: ["unsupported_media_type", "bad_body", "body_too_large", "invalid_body", "idempotency_key_unsupported", "wire_mismatch", "cross_origin_refused", "upgrade_required", "internal_not_run"],
+      preLookup: ["unsupported_media_type", "bad_body", "body_too_large", "idempotency_key_unsupported", "wire_mismatch", "cross_origin_refused", "upgrade_required", "internal_not_run"],
     };
   },
   decode: (v: unknown, status: number): User => {
@@ -431,18 +431,15 @@ export const ENDPOINTS = {
 export const ERROR_CODES = {
   "idempotency_key_unsupported": { status: 400, remediation: "Resend without the Idempotency-Key header; this endpoint does not take one.", noEffect: true, preLookup: true },
   "upgrade_required": { status: 400, remediation: "Install the client release the message names.", noEffect: true, preLookup: true },
-  "store_unavailable": { status: 503, remediation: "Wait for the server's data store to open, then retry.", noEffect: true, preLookup: true },
-  "accounts_unavailable": { status: 503, remediation: "Wait for the server's account store to open, then retry.", noEffect: true, preLookup: true },
-  "maintenance": { status: 503, remediation: "Wait for the Retry-After delay, then retry.", noEffect: true, preLookup: true },
   "host_not_allowed": { status: 403, remediation: "Use one of the server's configured host names.", noEffect: false, preLookup: false },
-  "internal_error": { status: 500, remediation: "Retry the request; if it fails again, report its request id.", noEffect: false, preLookup: false },
+  "internal_error": { status: 500, remediation: "The request may have run: check its result before sending it again; if it fails again, report its request id.", noEffect: false, preLookup: false },
   "internal_not_run": { status: 500, remediation: "The server failed before running the request, and nothing ran. Retry it; if it fails again, report its request id.", noEffect: true, preLookup: true },
   "not_found": { status: 404, remediation: "Check the path; nothing is served at it.", noEffect: false, preLookup: false },
   "method_not_allowed": { status: 405, remediation: "Resend with a method the Allow header lists.", noEffect: false, preLookup: false },
-  "account_mismatch": { status: 409, remediation: "Another account is signed in on this server now; reload, then act again as that account or sign in again.", noEffect: true, preLookup: true },
   "invalid_path": { status: 404, remediation: "Check the path's values; nothing is served at them.", noEffect: true, preLookup: false },
-  "held_limit": { status: 429, remediation: "Wait for an open request or stream to end, then retry.", noEffect: true, preLookup: true },
+  "http11_required": { status: 426, remediation: "Retry over HTTP/1.1 or HTTP/2.", noEffect: true, preLookup: true },
   "auth_required": { status: 401, remediation: "Sign in, then retry.", noEffect: true, preLookup: true },
+  "account_mismatch": { status: 409, remediation: "Another account is signed in on this server now; reload, then act again as that account or sign in again.", noEffect: true, preLookup: true },
   "rate_limited": { status: 429, remediation: "Wait for the Retry-After delay, then retry.", noEffect: true, preLookup: true },
   "auth_forbidden": { status: 403, remediation: "Use a key with the scope this needs.", noEffect: true, preLookup: true },
   "job_busy": { status: 409, remediation: "Wait for the running job to end, then start again.", noEffect: true, preLookup: false },
@@ -459,7 +456,8 @@ export const ERROR_CODES = {
   "idempotency_record_expired": { status: 422, remediation: "This request's answer is no longer kept, and it may have completed. Read the outcome first; use a new key only for a new action.", noEffect: true, preLookup: false },
   "idempotency_record_stale": { status: 422, remediation: "The first request may have completed. Read the outcome first; never resend it under a new key.", noEffect: true, preLookup: false },
   "idempotency_credential_changed": { status: 409, remediation: "This key belongs to another sign-in; read the outcome before acting again.", noEffect: true, preLookup: false },
-  "outcome_unknown": { status: 502, remediation: "The request may have run. Resend it with the same Idempotency-Key, or read its result first.", noEffect: false, preLookup: false },
+  "store_unavailable": { status: 503, remediation: "Wait for the server's data store to open, then retry.", noEffect: true, preLookup: false },
+  "outcome_unknown": { status: 502, remediation: "The request may have run. Read its result before you send it again.", noEffect: false, preLookup: false },
   "wire_mismatch": { status: 409, remediation: "Reload the client: the server's API changed since it loaded.", noEffect: true, preLookup: true },
   "cross_origin_refused": { status: 403, remediation: "Send the request from a page served by this server's own origin.", noEffect: true, preLookup: true },
   "note_missing": { status: 404, remediation: "Read the note list again; this note is gone.", noEffect: false, preLookup: false },
@@ -479,7 +477,7 @@ export const CHANGES = {
 } as const;
 
 /** The wire version of this client's document, which the transport compares with each answer's Wire-Version. */
-export const WIRE_VERSION = "1f3ef5d3a0ee0f0f";
+export const WIRE_VERSION = "90c6c6f9d3895520";
 
 /** The change feed's frame format, the feed row's x-feed version, which createFeed checks against its parser's. */
 export const FEED_VERSION = 1;

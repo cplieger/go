@@ -102,7 +102,11 @@ func TestEnumRefusals(t *testing.T) {
 		ref  wiregen.EnumRef
 		want string
 	}{
-		{"no constants", wiregen.StringEnum[enums.Empty](), "enums.Empty: declares no constant with a wire name"},
+		{"Values listing nothing", wiregen.StringEnum[enums.Empty](), "enums.Empty: has Values listing no member"},
+		{"no Values", wiregen.StringEnum[enums.Unlisted](), "enums.Unlisted: has no Values() []string on the value receiver"},
+		{"Values on the pointer receiver", wiregen.StringEnum[enums.OnPointer](), "enums.OnPointer: has no Values() []string on the value receiver"},
+		{"Values listing a member twice", wiregen.StringEnum[enums.Twice](), `enums.Twice: has Values listing "a" twice`},
+		{"a hand-written Type", wiregen.EnumRef{Type: wiregen.Type{PkgPath: enumsPkg, Name: "Twice"}}, "enums.Twice: its Type names no Go type to call Values on"},
 		{"two constants encoding alike", wiregen.TextEnum[enums.Clash](), `constants ClashOne and ClashTwo both encode as "same"`},
 		{"an integer enum without Wire", wiregen.EnumRef{Type: wiregen.TypeRef[enums.Level]()}, "needs Wire"},
 		{"a string enum with Wire", wiregen.EnumRef{Type: wiregen.TypeRef[owner.Role](), Wire: func(uint64) (string, error) { return "x", nil }}, "Wire is for an integer enum"},
@@ -122,6 +126,15 @@ func TestEnumRefusals(t *testing.T) {
 			t.Errorf("err = %v, want both enums named", err)
 		}
 	})
+}
+
+// An enum's members are its Values, in their order, the one source the
+// binder also reads: a member no constant names is still a member.
+func TestEnumMembersFromValues(t *testing.T) {
+	r := enumsReg([]wiregen.EnumRef{wiregen.StringEnum[enums.Spare]()})
+	if out := mustGen(t, r.typesFile); !strings.Contains(out, `export type Spare = "b" | "a";`) {
+		t.Errorf("Spare is not its Values in order:\n%s", out)
+	}
 }
 
 func TestTextEnumWire(t *testing.T) {

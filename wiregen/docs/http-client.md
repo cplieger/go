@@ -20,10 +20,10 @@ A table that serves its own document carries `httpwire.DocumentEndpoint`, bound 
 
 ## What a row may hold
 
-- `Params` holds the path placeholders: its fields' wire names are exactly the `Path`'s `{name}` segments, each required. `Params` and `Query` hold string, number, boolean, enum and `time.Time` fields. A `Query` field may also be a list: a slice type of one of those with a `MaxItems() int` method of at least 1 (see [Bounds](type-mapping.md#bounds)), optional through `omitempty` and never behind a pointer. The client takes it as a readonly array and sends one `name=value` per element, in order; the document's parameter is an array with `maxItems` and `style: form`, `explode: true`, which the binder decodes occurrence by occurrence.
+- `Params` holds the path placeholders: its fields' wire names are exactly the `Path`'s `{name}` segments, each required. `Params` and `Query` hold string, number, boolean, enum and `time.Time` fields. A `Query` field may also be a list: a slice type of one of those with a `Count() (lo, hi int)` method (see [Bounds](type-mapping.md#bounds)), optional through `omitempty` and never behind a pointer. The client takes it as a readonly array and sends one `name=value` per element, in order. A present list outside its `Count` answers `invalid` with nothing sent, and an optional list left empty sends nothing and is not counted; the document's parameter is an array with `minItems`, `maxItems` and `style: form`, `explode: true`, which the binder decodes occurrence by occurrence.
 - A `Raw` row's `ContentTypes` are `type/subtype` media types, each listed once, which the client reads as a `Blob`.
 - With no `Status`, the primary answers its kind's default: 200, 204 for a `JSON` row with no `Response`, and 302 for a redirect. Every later success states its `Status`, and no status is listed twice. What each kind allows:
-  - `JSON`: a 2xx other than 205 with a `Response`, or a 204 with none.
+  - `JSON`: a 2xx other than 205 with a `Response`, or a 204 or a 202 with none. A 202 with no body is work accepted and not yet done ([RFC 9110](https://www.rfc-editor.org/rfc/rfc9110#section-15.3.3)), and the client reads it as it reads a 204, returning `undefined`.
   - `Raw`: a first success answering a `ContentTypes` body at a 2xx other than 204 and 205, then only a 204 with no body, because the transport reads every 2xx of a raw row as a `Blob`.
   - `Stream`: a first success of 200, the only status an `EventSource` reads a stream from, then only a 204 with no body, which it reads as "stop reconnecting" ([HTML](https://html.spec.whatwg.org/multipage/server-sent-events.html)).
   - `Redirect`: 301, 302, 303, 307 or 308, with no body.
@@ -140,7 +140,7 @@ The table is validated before any file is written, and each failure is a named e
 - an unknown method, a kind httpwire does not define, or two rows with one method and path, placeholder names aside.
 - two paths that differ only in placeholder names, such as `/a/{id}` and `/a/{name}`, which [OpenAPI forbids](https://spec.openapis.org/oas/v3.1.0#paths-object).
 - a path that does not start with `/`, holds a character outside RFC 3986's path characters or a `%` not followed by two hex digits, or has a malformed, nested or repeated placeholder.
-- `Params` set without placeholders or the reverse, a `Params` field that is optional or names no placeholder, or a URL argument that is not a scalar; a list in `Params`, a query list behind a pointer, of pointers or of a non-scalar, or one whose type has no `MaxItems`.
+- `Params` set without placeholders or the reverse, a `Params` field that is optional or names no placeholder, or a URL argument that is not a scalar; a list in `Params`, a query list behind a pointer, of pointers or of a non-scalar, or one whose type has no `Count`.
 - on a run writing TypeScript, a `Query` or `Params` field whose wire name is not a valid TypeScript identifier, such as `sort-by`; a run writing only the document makes no TypeScript names, so it checks no name for TypeScript.
 - two arguments of one name, such as a query field named `body` beside a body, or a `Headers` field whose argument name, such as `id` from an `Id` header, is also a placeholder's.
 - a `HEAD` row, which httpwire's `Derive` does not take either: a GET row answers HEAD with no body, so the GET row is the one to declare.

@@ -10,13 +10,14 @@ import (
 
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/wiregen/v3"
+	"github.com/cplieger/go/wiregen/v3/testdata/clash/protoenum"
 	"github.com/cplieger/go/wiregen/v3/testdata/client"
 	"github.com/cplieger/go/wiregen/v3/testdata/enums"
 	"github.com/cplieger/go/wiregen/v3/testdata/unions"
 )
 
 // protoEnum is a string enum whose Go name, and so TS name, is __proto__.
-var protoEnum = wiregen.EnumRef{Type: wiregen.Type{PkgPath: "github.com/cplieger/go/wiregen/v3/testdata/clash/protoenum", Name: "__proto__"}}
+var protoEnum = wiregen.EnumRef{Type: wiregen.TypeOf(protoenum.Type)}
 
 // An object literal's "__proto__" key, bare or quoted, sets the prototype
 // instead of an own property (ECMA-262 PropertyDefinitionEvaluation), so
