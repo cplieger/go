@@ -742,3 +742,52 @@ func TestHeaderFields(t *testing.T) {
 		t.Error("HeaderFields of a nil type answered no error")
 	}
 }
+
+type (
+	// installationProof is toasthttp's bearer proof: a string of at most
+	// 76 bytes (toasthttp design, owner 10 Dec).
+	installationProof string
+	proofHeaders      struct {
+		Proof installationProof `header:"Installation-Proof"`
+	}
+)
+
+func (installationProof) Bytes() (lo, hi int) { return 1, 76 }
+
+// A declared header the binder refuses answers 400 bad_header with no
+// field, never a field whose path is the header name, and so never 500
+// (owner 11 Dec 16:55, Q-WIRE-5).
+func TestDeclaredHeaderRefusalNamesNoField(t *testing.T) {
+	tb := headerTable(t)
+	tb.Endpoints[0].Headers = reflect.TypeFor[proofHeaders]()
+	runs := 0
+	h, err := buildHeaderAPI(tb, headerDoc(t), map[string]httpwire.Binding{
+		"agents.get": httpwire.Bind("agents.get", func(context.Context, httpwire.Call[noP, noQ, noB, proofHeaders]) (httpwire.None, error) {
+			runs++
+			return httpwire.None{}, nil
+		}),
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if rec := h.get("/api/agents", "Installation-Proof", strings.Repeat("p", 76)); rec.Code != http.StatusNoContent || runs != 1 {
+		t.Fatalf("a proof at its bound: answer %d %q after %d runs, want 204", rec.Code, rec.Body.String(), runs)
+	}
+	for name, header := range map[string][]string{
+		"over its bound":     {"Installation-Proof", strings.Repeat("p", 77)},
+		"given twice":        {"Installation-Proof", "p", "Installation-Proof", "q"},
+		"past visible ASCII": {"Installation-Proof", "pr\u00e9"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			runs = 0
+			rec := h.get("/api/agents", header...)
+			env := envelopeOf(t, rec)
+			if rec.Code != http.StatusBadRequest || env.Code != "bad_header" || strings.Contains(rec.Body.String(), `"fields"`) {
+				t.Errorf("answer %d %q, want 400 bad_header with no fields", rec.Code, rec.Body.String())
+			}
+			if runs != 0 {
+				t.Error("the handler ran")
+			}
+		})
+	}
+}
