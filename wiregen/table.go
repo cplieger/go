@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/httpwire"
-	"github.com/cplieger/go/sse/v2/feedwire"
+	"github.com/cplieger/go/sse/v3/feedwire"
 )
 
 // tableKinds maps an httpwire row kind to the endpoint kind it generates as.
@@ -244,7 +244,7 @@ func tableEndpoint(t *httpwire.Table, schemes map[string]httpwire.Scheme, row *h
 		Successes:   []success{tableSuccess(row.Status, row.Response)},
 		Security:    security,
 		Extensions:  rowExtensions(row),
-		reasons:     rowReasons(row),
+		reasons:     row.Reasons,
 		wireHeaders: rowHeaders(t, row, headers),
 		headers:     headers,
 		windowMs:    windowMs(row),
@@ -269,7 +269,7 @@ func tableEndpoint(t *httpwire.Table, schemes map[string]httpwire.Scheme, row *h
 		if t.Catalog.PreLookup(code) {
 			entry["pre_lookup"] = true
 		}
-		ref := errorRef{Code: string(code), Status: spec.Status, entry: entry}
+		ref := errorRef{Code: code, Status: spec.Status, entry: entry}
 		if dt, ok := t.Catalog.Detail(code); ok {
 			ref.detail = TypeOf(dt)
 		}
@@ -283,19 +283,6 @@ func tableEndpoint(t *httpwire.Table, schemes map[string]httpwire.Scheme, row *h
 func windowMs(row *httpwire.Endpoint) int64 {
 	p, _ := httpwire.PolicyOf(row)
 	return p.WindowS * int64(time.Second/time.Millisecond)
-}
-
-// rowReasons is row's Reasons keyed by the code's string, as an endpoint's
-// Errors name it.
-func rowReasons(row *httpwire.Endpoint) map[string]httpwire.ReasonSet {
-	if len(row.Reasons) == 0 {
-		return nil
-	}
-	out := make(map[string]httpwire.ReasonSet, len(row.Reasons))
-	for code, set := range row.Reasons {
-		out[string(code)] = set
-	}
-	return out
 }
 
 // hasFeed reports whether g's table serves a change feed its client reads,

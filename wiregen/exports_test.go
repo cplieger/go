@@ -9,7 +9,7 @@ import (
 
 	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
-	"github.com/cplieger/go/sse/v2/feedwire"
+	"github.com/cplieger/go/sse/v3/feedwire"
 	"github.com/cplieger/go/wiregen/v3/testdata/table"
 	"github.com/cplieger/go/wiregen/v3/testdata/wireversion/base"
 	"github.com/cplieger/go/wiregen/v3/testdata/wireversion/bounded"
