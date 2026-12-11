@@ -384,10 +384,11 @@ func TestEmitReadServesTheStateAndTheLastWholeTime(t *testing.T) {
 }
 
 // failingCollector emits value on each run whose err is nil; otherwise it
-// emits -1 and returns err.
+// emits -1, a value the counter c (when set) drops, and returns err.
 type failingCollector struct {
 	err   error
 	g     *Desc
+	c     *Desc
 	mu    sync.Mutex
 	value float64
 }
@@ -403,9 +404,15 @@ func (k *failingCollector) collect(_ context.Context, e *Emitter) error {
 	defer k.mu.Unlock()
 	if k.err != nil {
 		e.Emit(k.g, -1, "a")
+		if k.c != nil {
+			e.Emit(k.c, -1, "a")
+		}
 		return k.err
 	}
 	e.Emit(k.g, k.value, "a")
+	if k.c != nil {
+		e.Emit(k.c, k.value, "a")
+	}
 	return nil
 }
 
@@ -422,9 +429,12 @@ func gaugeValue(t *testing.T, r *Registry, name string) (float64, bool) {
 
 func TestFailedRunServesLastSamples(t *testing.T) {
 	logs := captureDebugLogs(t)
-	k := &failingCollector{g: NewGaugeDesc("g", "h", UnitNone, []string{"k"})}
+	k := &failingCollector{
+		g: NewGaugeDesc("g", "h", UnitNone, []string{"k"}),
+		c: NewCounterDesc("c_total", "h", UnitCount, []string{"k"}),
+	}
 	r := NewRegistry("")
-	r.MustRegister(NewCollector(k.collect, k.g))
+	r.MustRegister(NewCollector(k.collect, k.g, k.c))
 
 	k.set(7, nil)
 	if v, ok := gaugeValue(t, r, "g"); !ok || v != 7 {
@@ -434,6 +444,9 @@ func TestFailedRunServesLastSamples(t *testing.T) {
 	for range 3 {
 		if v, ok := gaugeValue(t, r, "g"); !ok || v != 7 {
 			t.Errorf("a kept run serves %v (present %v), want the last success's 7", v, ok)
+		}
+		if v, ok := gaugeValue(t, r, "c_total"); !ok || v != 7 {
+			t.Errorf("a kept run serves counter %v (present %v), want the last success's 7 and no error for the failed run's dropped -1", v, ok)
 		}
 		if out := body(t, r); !strings.Contains(out, "g{k=\"a\"} 7\n") {
 			t.Errorf("a kept scrape's page lacks the last sample:\n%s", out)

@@ -138,12 +138,12 @@ type keptRun struct {
 	seq      uint64
 }
 
-// NewCollector returns a collector that runs collect, concurrently and each
-// run with its own [Emitter], with the request's context on every scrape,
+// NewCollector returns a collector that runs collect, concurrently and each run
+// with its own [Emitter], with the request's context on every scrape,
 // [Registry.Gather] and [Registry.GatherOf] naming one of its descs, and serves
-// what it emits for descs. A run whose collect returns an error serves the
-// latest-started successful run again, nothing before the first, with no Gather
-// error, and logs only the error's class. [Registry.Register] reports a
+// what it emits for descs. A failed collect serves the latest-started
+// successful run again with its drops, nothing before the first, adds no Gather
+// error and logs only the error's class. [Registry.Register] reports a
 // construction error: no descs, a nil desc or collect, a name declared twice, a
 // desc held elsewhere or not built by a NewXDesc, or a desc's own error.
 func NewCollector(collect func(ctx context.Context, e *Emitter) error, descs ...*Desc) *Collector {
@@ -639,7 +639,7 @@ func (e logEntry) log(l *slog.Logger) {
 }
 
 // logTransitions logs a problem once when a scrape first sees it and once
-// when a later scrape no longer does, never on every scrape; a kept run's
+// when a later scrape no longer does, never on every scrape; a failed run's
 // entry carries cause. Transitions queue under c.mu in the order they happen,
 // and one run at a time drains the queue with c.mu released: concurrent
 // scrapes log in state order, and a log handler that scrapes the registry
