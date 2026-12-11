@@ -25,6 +25,7 @@ import (
 // payload is the fixture job's: what its Run does and its item count.
 type payload struct {
 	Mode  string `json:"mode,omitempty"`
+	Note  string `json:"note,omitempty"` // only the leak test sets it
 	Items int    `json:"items"`
 }
 

@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/jobhttp"
@@ -23,6 +25,8 @@ const (
 	markCred   = "s:credmarker"
 	markCursor = "cursormarker"
 	markKind   = "kindmarker"
+	markNote   = "notemarker"
+	markKey    = "keymarker"
 )
 
 type lockedBuffer struct {
@@ -122,5 +126,73 @@ func TestConfigErrorsCarryNoOperand(t *testing.T) {
 	ex := executorOf(t, spec)
 	if _, err := jobhttp.BindStart(ex, wirefixture.StartRow, markKind+"x", scheduler.TriggerAPI, startScan); err == nil || strings.Contains(err.Error(), markKind) {
 		t.Errorf("BindStart(an unknown kind) = %v, want a refusal that does not name the kind", err)
+	}
+}
+
+// TestJobAnswersCarryNoPayloadOrKey checks that jobs.list, jobs.get,
+// jobs.history, a start, its resend and jobs.wake answer none of a
+// record's payload, owner credential or idempotency key. One record is
+// written to the store with a key, as a keyed start leaves it, so the
+// answers are read from a record holding every one of them.
+func TestJobAnswersCarryNoPayloadOrKey(t *testing.T) {
+	r := newRig(t, newFaultStore())
+	key := scheduler.Key{Credential: markCred, Row: wirefixture.StartRow, Key: markKey, Window: time.Hour}
+	noted := func(ctx context.Context, b wirefixture.ScanBody) (scheduler.Job[payload], error) {
+		j, err := startScan(ctx, b)
+		j.Payload.Note, j.Key = markNote, &key
+		return j, err
+	}
+	leakRig(t, r, noted)
+	keyed, _, err := r.store.Insert(t.Context(), scheduler.Record{
+		ID: "0123456789abcdef0123456789abcdef", Kind: scanKind, Scope: "target:k", Trigger: scheduler.TriggerAPI,
+		Owner: markCred, State: scheduler.StateQueued, Payload: []byte(`{"note":"` + markNote + `"}`),
+	}, &key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.store.End(t.Context(), keyed.ID, scheduler.End{Result: scheduler.ResultOK}); err != nil {
+		t.Fatal(err)
+	}
+
+	var answers []string
+	send := func(method, target, body string, want int) *httptest.ResponseRecorder {
+		t.Helper()
+		rec := r.do(method, target, body, markCred)
+		if rec.Code != want {
+			t.Fatalf("%s %s = %d %s, want %d", method, target, rec.Code, rec.Body, want)
+		}
+		answers = append(answers, method+" "+target+" answered "+rec.Body.String())
+		return rec
+	}
+	// The yielding scan goes first: the blocking one would hold the scan
+	// slot it needs to run.
+	y := decode[jobhttp.Job](t, send(http.MethodPost, "/api/scans", `{"target":"y","mode":"yield"}`, http.StatusAccepted))
+	eventually(t, "the scan yields", func() bool { return !r.ex.Live()[scheduler.ID(y.ID)].Until.IsZero() })
+	running := decode[jobhttp.Job](t, send(http.MethodPost, "/api/scans", `{"target":"a","mode":"block"}`, http.StatusAccepted))
+	send(http.MethodPost, "/api/scans", `{"target":"a","mode":"block"}`, http.StatusConflict)
+	send(http.MethodPost, "/api/jobs/"+y.ID+"/wake", "", http.StatusOK)
+	send(http.MethodGet, "/api/jobs", "", http.StatusOK)
+	send(http.MethodGet, "/api/jobs/ended/history", "", http.StatusOK)
+	ids := []string{running.ID, y.ID, string(keyed.ID)}
+	for _, id := range ids {
+		send(http.MethodGet, "/api/jobs/"+id, "", http.StatusOK)
+	}
+
+	// The records hold what the answers must not, so no answer passes for
+	// lack of anything to carry.
+	for _, id := range ids {
+		if rec := r.record(t, id); !strings.Contains(string(rec.Payload), markNote) || rec.Owner != markCred {
+			t.Fatalf("record %s holds payload %s and owner %q, want the note and %q", id, rec.Payload, rec.Owner, markCred)
+		}
+	}
+	if k := r.record(t, string(keyed.ID)).Key; k == nil || k.Key != markKey {
+		t.Fatalf("the keyed record holds key %+v, want %q", k, markKey)
+	}
+	for _, a := range answers {
+		for _, m := range []string{markNote, markKey, markCred} {
+			if strings.Contains(a, m) {
+				t.Errorf("%s, which carries %q", a, m)
+			}
+		}
 	}
 }
