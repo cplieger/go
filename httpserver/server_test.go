@@ -3,6 +3,7 @@ package httpserver_test
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -12,6 +13,7 @@ import (
 	"net/http/httptest"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1052,6 +1054,88 @@ func TestWithSlogErrorLog_dropsALevelTheDefaultDisables(t *testing.T) {
 	srv.ErrorLog.Print("http: Accept error: too many open files; retrying")
 	if out.Len() != 0 {
 		t.Errorf("an Error-level default wrote a Warn line: %q", out.String())
+	}
+}
+
+// serveTLSErrorLog runs a real TLS server behind WithSlogErrorLog, lets client
+// talk to it over a raw connection, and returns the client's address and the
+// lines the server logged. The client reads until the server closes, and
+// net/http logs before it closes, so the lines are complete on return.
+func serveTLSErrorLog(t *testing.T, client func(raw net.Conn)) (string, []string) {
+	capture := &captureHandler{}
+	swapDefaultLogger(t, slog.New(capture))
+	ts := httptest.NewUnstartedServer(http.NotFoundHandler())
+	ts.Config = httpserver.New(http.NotFoundHandler(), httpserver.WithSlogErrorLog(slog.LevelWarn))
+	ts.EnableHTTP2 = true
+	ts.StartTLS()
+	t.Cleanup(ts.Close)
+
+	raw, err := net.Dial("tcp", ts.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+	if err := raw.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	client(raw)
+	if _, err := io.Copy(io.Discard, raw); err != nil {
+		t.Fatalf("waiting for the server to close: %v", err)
+	}
+	var lines []string
+	for _, r := range capture.snapshot() {
+		lines = append(lines, r.Message)
+	}
+	return raw.LocalAddr().String(), lines
+}
+
+func TestWithSlogErrorLog_redactsTheHTTP2GreetingAPeerSent(t *testing.T) {
+	const greeting = "PEER-SECRET-0123456789ab"
+	addr, lines := serveTLSErrorLog(t, func(raw net.Conn) {
+		conn := tls.Client(raw, &tls.Config{InsecureSkipVerify: true, NextProtos: []string{"h2"}})
+		if err := conn.Handshake(); err != nil {
+			t.Fatal(err)
+		}
+		if p := conn.ConnectionState().NegotiatedProtocol; p != "h2" {
+			t.Fatalf("negotiated %q, want h2", p)
+		}
+		if _, err := io.WriteString(conn, greeting); err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.Copy(io.Discard, conn)
+	})
+	want := fmt.Sprintf("http2: server: error reading preface from client %s: bogus greeting of %d bytes (redacted)", addr, len(strconv.Quote(greeting)))
+	if !slices.Equal(lines, []string{want}) {
+		t.Errorf("logged %q, want [%q]", lines, want)
+	}
+}
+
+func TestWithSlogErrorLog_redactsATLSHandshakeReason(t *testing.T) {
+	const proto = "PEER-SECRET-alpn"
+	addr, lines := serveTLSErrorLog(t, func(raw net.Conn) {
+		conn := tls.Client(raw, &tls.Config{InsecureSkipVerify: true, NextProtos: []string{proto}})
+		if err := conn.Handshake(); err == nil {
+			t.Fatal("the handshake offering only an unknown protocol succeeded")
+		}
+	})
+	// crypto/tls's negotiateALPN quotes the protocols the client offered.
+	reason := fmt.Sprintf("tls: client requested unsupported application protocols (%q)", []string{proto})
+	want := fmt.Sprintf("http: TLS handshake error from %s: reason of %d bytes (redacted)", addr, len(reason))
+	if !slices.Equal(lines, []string{want}) {
+		t.Errorf("logged %q, want [%q]", lines, want)
+	}
+}
+
+// net/http's own reason for a plaintext request carries no peer bytes.
+func TestWithSlogErrorLog_keepsTheFixedPlaintextReason(t *testing.T) {
+	addr, lines := serveTLSErrorLog(t, func(raw net.Conn) {
+		if _, err := io.WriteString(raw, "GET /PEER-SECRET HTTP/1.1\r\nHost: x\r\n\r\n"); err != nil {
+			t.Fatal(err)
+		}
+	})
+	want := "http: TLS handshake error from " + addr + ": client sent an HTTP request to an HTTPS server"
+	if !slices.Equal(lines, []string{want}) {
+		t.Errorf("logged %q, want [%q]", lines, want)
 	}
 }
 

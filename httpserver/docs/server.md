@@ -29,6 +29,13 @@ Only header reading is bounded by time, so a slow request body is not. A handler
 
 The level is your choice. An accept failure is fatal for a service whose only job is answering probes, and a recoverable problem for one that retries.
 
+Two of those lines quote bytes the peer sent, and the option logs the length of the quoted part in their place, keeping the remote address:
+
+- `http2: server: error reading preface from client <addr>: bogus greeting "..."`, when an HTTP/2 client opens with something other than the connection preface, becomes `... bogus greeting of <n> bytes (redacted)`.
+- `http: TLS handshake error from <addr>: <reason>` becomes `... reason of <n> bytes (redacted)`, because `crypto/tls` can quote the client's offer in the reason, such as the application protocols it asked for. `net/http`'s own reason for a plaintext request on a TLS port, `client sent an HTTP request to an HTTPS server`, is kept as it is.
+
+Every other line passes through unchanged.
+
 The option reads `slog.Default()` as each line is logged, so a server built before you install your process logger still logs through it. Any other `*log.Logger` is an assignment to `srv.ErrorLog`. With neither, `net/http`'s standard logger is used.
 
 ## Run

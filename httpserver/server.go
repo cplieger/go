@@ -58,9 +58,9 @@ type ServerOption func(*http.Server)
 // WithSlogErrorLog sets http.Server.ErrorLog to forward net/http's own
 // connection-level lines, above all "http: Accept error: ...; retrying" (an
 // exhausted fd budget), into slog.Default() at level, resolved as each line is
-// logged. The level is the caller's: an accept failure is fatal to a probe-only
-// service and a degradation to one that retries. Without it, ErrorLog stays
-// net/http's standard logger.
+// logged. A line quoting bytes a peer sent (a bad HTTP/2 preface, a failed TLS
+// handshake's reason) keeps the remote address and logs the quoted part's
+// length instead. Without it, ErrorLog stays net/http's standard logger.
 func WithSlogErrorLog(level slog.Level) ServerOption {
 	return func(s *http.Server) {
 		s.ErrorLog = log.New(defaultLogWriter(level), "", 0)
@@ -81,7 +81,36 @@ func (l defaultLogWriter) Write(p []byte) (int, error) {
 	// or Println that called it.
 	var pcs [1]uintptr
 	runtime.Callers(4, pcs[:])
-	return len(p), h.Handle(ctx, slog.NewRecord(time.Now(), lvl, strings.TrimSuffix(string(p), "\n"), pcs[0]))
+	return len(p), h.Handle(ctx, slog.NewRecord(time.Now(), lvl, redactPeerBytes(strings.TrimSuffix(string(p), "\n")), pcs[0]))
+}
+
+// The two ErrorLog lines that quote peer bytes: readPreface's bogus greeting
+// (net/http/internal/http2/server.go) and conn.serve's handshake failure
+// (net/http/server.go), whose crypto/tls reason can quote the client's offer.
+// plaintextReason is net/http's own constant for that line, carrying no peer
+// bytes.
+const (
+	prefaceLine     = "http2: server: error reading preface from client "
+	bogusGreeting   = ": bogus greeting "
+	handshakeLine   = "http: TLS handshake error from "
+	plaintextReason = "client sent an HTTP request to an HTTPS server"
+)
+
+// redactPeerBytes replaces the peer-quoted part of a preface or handshake line
+// with its byte length, keeping the remote address, and returns any other line
+// unchanged.
+func redactPeerBytes(line string) string {
+	if rest, ok := strings.CutPrefix(line, prefaceLine); ok {
+		if addr, quoted, ok := strings.Cut(rest, bogusGreeting); ok {
+			return fmt.Sprintf("%s%s: bogus greeting of %d bytes (redacted)", prefaceLine, addr, len(quoted))
+		}
+	}
+	if rest, ok := strings.CutPrefix(line, handshakeLine); ok {
+		if addr, reason, ok := strings.Cut(rest, ": "); ok && reason != plaintextReason {
+			return fmt.Sprintf("%s%s: reason of %d bytes (redacted)", handshakeLine, addr, len(reason))
+		}
+	}
+	return line
 }
 
 // New builds an *http.Server for handler with streaming-safe defaults:
