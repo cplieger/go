@@ -32,6 +32,9 @@ const (
 	rootFinalWindow = 90 * 24 * time.Hour
 )
 
+// pemCertificate is the PEM block type of a certificate.
+const pemCertificate = "CERTIFICATE"
+
 // maxFixedName is RFC 5280 Appendix A.1's ub-common-name and
 // ub-organization-name, the two attributes the fixed name fills.
 const maxFixedName = 64
@@ -104,9 +107,7 @@ func newLeaf(rand io.Reader, now time.Time, root *certPair, fixedName string, a 
 	if err != nil {
 		return nil, err
 	}
-	names, ips := a.sanInputs()
-	names = dedupe(slices.Concat([]string{lowerASCIIString(fixedName), "localhost"}, names))
-	addrs := dedupe(slices.Concat([]netip.Addr{netip.MustParseAddr("127.0.0.1"), netip.IPv6Loopback()}, ips))
+	names, addrs := leafSANs(fixedName, a)
 	now = now.Truncate(time.Second)
 	tmpl := &x509.Certificate{
 		SerialNumber:          serial,
@@ -122,6 +123,15 @@ func newLeaf(rand io.Reader, now time.Time, root *certPair, fixedName string, a 
 		tmpl.IPAddresses = append(tmpl.IPAddresses, net.IP(ip.AsSlice()))
 	}
 	return signPair(rand, tmpl, root.cert, key, root.key)
+}
+
+// leafSANs are the names and addresses a leaf issued for a carries: the
+// fixed name, localhost, the loopback addresses, then every entry a names.
+func leafSANs(fixedName string, a *Authorities) ([]string, []netip.Addr) {
+	names, ips := a.sanInputs()
+	names = dedupe(slices.Concat([]string{lowerASCIIString(fixedName), "localhost"}, names))
+	addrs := dedupe(slices.Concat([]netip.Addr{netip.MustParseAddr("127.0.0.1"), netip.IPv6Loopback()}, ips))
+	return names, addrs
 }
 
 // signPair signs tmpl for key under parent with signer and parses the result,
@@ -173,7 +183,7 @@ func (p *certPair) encode() ([]byte, error) {
 		return nil, fmt.Errorf("httpserver: encode the key: %w", err)
 	}
 	out := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: key})
-	return append(out, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: p.cert.Raw})...), nil
+	return append(out, pem.EncodeToMemory(&pem.Block{Type: pemCertificate, Bytes: p.cert.Raw})...), nil
 }
 
 // errNotECDSA is a key file whose key is not ECDSA, which no file this

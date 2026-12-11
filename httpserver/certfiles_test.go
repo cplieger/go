@@ -157,7 +157,7 @@ func TestKeyFileRefusesAnotherOwner(t *testing.T) {
 func TestKeyFileWriteIsOwnerOnly(t *testing.T) {
 	d, dir, _ := testKeyDir(t)
 	p, _ := encodedRoot(t)
-	if err := d.write(t.Context(), leafFileName, p); err != nil {
+	if err := d.writeLeaf(t.Context(), p); err != nil {
 		t.Fatal(err)
 	}
 	fi, err := os.Stat(filepath.Join(dir, leafFileName))

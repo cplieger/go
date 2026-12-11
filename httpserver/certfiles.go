@@ -110,12 +110,12 @@ func (d *keyDir) load(ctx context.Context, name string) (*certPair, error) {
 	return decodePair(b)
 }
 
-// write replaces name with p whole, a projection whose error needs no
-// read-back.
-func (d *keyDir) write(ctx context.Context, name string, p *certPair) error {
+// writeLeaf replaces the leaf file with p whole, a projection whose error
+// needs no read-back.
+func (d *keyDir) writeLeaf(ctx context.Context, p *certPair) error {
 	b, err := p.encode()
 	if err != nil {
 		return err
 	}
-	return writeKeyFile(ctx, d.root, name, b)
+	return writeKeyFile(ctx, d.root, leafFileName, b)
 }
