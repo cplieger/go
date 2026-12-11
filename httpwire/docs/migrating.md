@@ -2,7 +2,7 @@
 
 ## Upgrading to v1.0.0-dev.35
 
-This dev tag accepts snake-case row names, answers errcode's field facts natively, maps error types and table-level owners to codes, lets a read row's handler answer a guard code its row lists and any row's handler answer `invalid_body` with field errors, and folds an HTTP adapter library's one `Adapter` into each table that lists it. It requires `github.com/cplieger/go/errcode` v1.0.0-dev.6. httpwire now requires `github.com/cplieger/go/sse/v3` (for `sse.ValidTopic`), so an app's module graph gains it.
+This dev tag accepts snake-case row names, answers errcode's field facts natively, maps error types and table-level owners to codes, lets a read row's handler answer a guard code its row lists and any row's handler answer `invalid_body` with field errors, refuses `null` on a request's pointer member, and folds an HTTP adapter library's one `Adapter` into each table that lists it. It requires `github.com/cplieger/go/errcode` v1.0.0-dev.6. httpwire now requires `github.com/cplieger/go/sse/v3` (for `sse.ValidTopic`), so an app's module graph gains it.
 
 ### Source
 
@@ -22,6 +22,7 @@ This dev tag accepts snake-case row names, answers errcode's field facts nativel
 3. A write row of a table with no `SchemeAPIKeyCookie` scheme no longer lists `cross_origin_refused`, since the binder mounts no cross-origin check there and never answered it; a client generated from such a table drops the code.
 4. Every refusal httpwire writes or replays now puts its code on the request's `httpserver.Logging` access line as `code`, never its message, fields or detail; no code changes.
 5. `invalid_body`'s remediation is now "Fix the fields the error names, then send the request again.", since unkeyed rows answer it too, and `bad_header`'s is "Fix the request headers, then send the request again.", since a header refusal carries no field; a client reading the remediation from the document regenerates.
+6. A request's pointer member is omit-only: a `null` on one answers 400 `invalid_body` with a `malformed` field on the member, where the binder read it as absent. Leave the member out instead; clear a value through the row's own rule (a `clear` list). A member whose type decodes itself (`json.RawMessage`, a `json.Unmarshaler`) is still handed its `null`, a non-pointer one included, which answered `required`. Answers do not change.
 
 ### Stored state
 

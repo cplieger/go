@@ -94,6 +94,7 @@ type (
 		Side int64 `json:"side"`
 	}
 	itemBody struct {
+		Alias  *label           `json:"alias,omitempty"`
 		Slots  map[int64]label  `json:"slots,omitempty"`
 		Notes  map[string]label `json:"notes,omitempty"`
 		Shape  shape            `json:"shape"`

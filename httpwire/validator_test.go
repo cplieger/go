@@ -14,6 +14,37 @@ import (
 // can come from it.
 var opaqueDoc = []byte(`{"openapi":"3.1.0"}`)
 
+// A pointer request member is omit-only (ballot 11181, A): the binder
+// refuses null on one with invalid_body and malformed on the member, while
+// a member whose type decodes itself is handed its null.
+func TestNullOnARequestMember(t *testing.T) {
+	for name, tc := range map[string]struct {
+		body string
+		code errcode.Code // "" for an answer the handler gives
+		want []string
+	}{
+		"a pointer member left out":     {withItem(t, "alias", ""), "", nil},
+		"a pointer member with a value": {withItem(t, "alias", `"b"`), "", nil},
+		"a pointer member null":         {withItem(t, "alias", "null"), "invalid_body", []string{"alias=malformed"}},
+		"a self-decoding member null":   {withItem(t, "even", "null"), "", nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := newDecodeAPI(t, opaqueDoc)
+			rec := serve(d.api, http.MethodPost, "/api/items", tc.body)
+			if tc.code == "" {
+				if rec.Code != http.StatusNoContent || !d.ran() {
+					t.Errorf("answer %d %s, ran %v; want 204 from the handler", rec.Code, rec.Body, d.ran())
+				}
+				return
+			}
+			env := envelopeOf(t, rec)
+			if rec.Code != http.StatusBadRequest || env.Code != tc.code || !slices.Equal(fieldCodes(env), tc.want) || d.ran() {
+				t.Errorf("answer %d %s %v, ran %v; want 400 %s %v", rec.Code, env.Code, fieldCodes(env), d.ran(), tc.code, tc.want)
+			}
+		})
+	}
+}
+
 // The Go type and its methods are the only request check: every rule the
 // document states is refused from the type, with the code the schema check
 // gave, except a ,string integer's or an integer map key's spelling, which

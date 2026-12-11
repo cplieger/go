@@ -10,15 +10,15 @@ import (
 	"github.com/cplieger/go/wiregen/v3/testdata/wide"
 )
 
-// TestRequestForms: a request may send null for a nil slice, pointer or
-// map and leave out a pointer with no omit option, which encoding/json
-// decodes to nil, so the TS argument types admit what the binder does, and
-// the answer types keep what encoding/json writes.
+// TestRequestForms: a request may send null for a nil slice or map, which
+// encoding/json decodes to nil, and leave out a pointer with no omit option,
+// but not send it null, which httpwire's binder refuses (ballot 11181, A),
+// so the TS argument types admit what the binder does, and the answer types
+// keep what encoding/json writes.
 func TestRequestForms(t *testing.T) {
 	bodies := []struct{ row, method, path, ts, json string }{
 		{"itemsPutEndpoint", http.MethodPost, "/api/items", `{ name: "a", tags: null }`, `{"name":"a","tags":null}`},
 		{"ordersPlaceEndpoint", http.MethodPost, "/api/orders", `{ note: "n", tag: { label: "x" } }`, `{"note":"n","tag":{"label":"x"}}`},
-		{"ordersPlaceEndpoint", http.MethodPost, "/api/orders", `{ ref: null, note: "n", tag: { label: "x" } }`, `{"ref":null,"note":"n","tag":{"label":"x"}}`},
 		{"slotsPutEndpoint", http.MethodPut, "/api/slots", `null`, `null`},
 	}
 	r := wideRegistry(t)
@@ -44,6 +44,13 @@ func TestRequestForms(t *testing.T) {
 			}
 		})
 	}
+	t.Run("a pointer member is never null", func(t *testing.T) {
+		if w := send(t, api, http.MethodPost, "/api/orders", `{"ref":null,"note":"n","tag":{"label":"x"}}`); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `"invalid_body"`) {
+			t.Errorf("the binder answered %d %s, want 400 invalid_body", w.Code, w.Body)
+		}
+		main := "import { ordersPlaceEndpoint } from \"./client.gen.js\";\nordersPlaceEndpoint.request({ body: { ref: null, note: \"n\", tag: { label: \"x\" } } });\n"
+		tscRefuses(t, httpwireProject(t, r, map[string]string{"fetch-client.ts": fetchTS(t), "main.ts": main}), "TS2322")
+	})
 	t.Run("an answer's types keep what encoding/json writes", func(t *testing.T) {
 		main := "import type { Item } from \"./types.gen.js\";\nconst a: Item = { name: \"a\", tags: null };\nvoid a;\n"
 		tscRefuses(t, httpwireProject(t, r, map[string]string{"fetch-client.ts": fetchTS(t), "main.ts": main}), "TS2322")

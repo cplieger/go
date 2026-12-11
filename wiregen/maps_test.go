@@ -13,11 +13,13 @@ import (
 	"github.com/cplieger/go/wiregen/v3/testdata/maps"
 )
 
-// mapReg registers the named map fixtures as an endpoint's request and
-// response bodies.
+// mapReg registers the named map fixtures as endpoints' request and
+// response bodies, Settings in both directions.
 func mapReg(t testing.TB) *testRegistry {
 	r := withRows(t, newTestRegistry(), httpwire.Endpoint{
 		Name: "patchSettings", Method: "PATCH", Path: "/api/settings", Request: typ[maps.Settings](), Response: typ[maps.Labels](),
+	}, httpwire.Endpoint{
+		Name: "readSettings", Method: "GET", Path: "/api/settings", Response: typ[maps.Settings](),
 	})
 	r.Types = []wiregen.Type{wiregen.TypeRef[maps.Ranked](), wiregen.TypeRef[maps.Holder](), wiregen.TypeRef[maps.Item]()}
 	return r

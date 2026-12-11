@@ -4,16 +4,17 @@ Each breaking release of wiregen v3 lists here what to change before upgrading t
 
 ## Upgrading to v3.0.0-dev.28
 
-This release builds on httpwire's next dev tag, which accepts snake-case row names and answers errcode's field facts natively, and on errcode `v1.0.0-dev.6`.
+This release builds on httpwire's next dev tag, which accepts snake-case row names, answers errcode's field facts natively and refuses `null` on a request's pointer member, and on errcode `v1.0.0-dev.6`.
 
 ### Source
 
 - A row name's TypeScript name now splits on `_` as well as `.`, so `toasts.mark_seen` gives `toastsMarkSeen`, `ToastsMarkSeenArgs` and `toastsMarkSeenEndpoint` where it gave `toastsMark_seen`. Rename your imports of a row whose name holds `_`. A name with an empty `_`-separated part, such as `a.b__c` or `__proto__`, is refused, and so are two rows that give one TypeScript name, such as `toasts.mark_seen` and `toasts.mark.seen`.
 - The generated `FieldError` and `FieldRange` types and components are now `EnvelopeField` and `EnvelopeRange`, and `RangeUnit` is errcode's: rename imports of them, and rename an app type colliding with the new names. Each row's client also exports `<Row>FieldCode`, the codes its refusal's fields may carry.
+- A type only a request carries, a row's `Request`, `Params` or `Query` and the types only they reach, has no decoder: `decode<Name>` is gone for it, since decoders read answers and the client never decodes a body it sends. Drop imports of such a decoder; check a request value with the type itself.
 
 ### Wire
 
-None.
+- A request's pointer member is now optional and never `null`, as httpwire's binder refuses `null` on it: its TypeScript type drops `| null` (`ref?: Tag`), its request schema drops the `null` alternative, and a type whose request form now equals its response form loses its `<Name>Input` form. Send no member where you sent `null`.
 
 ### Stored state
 

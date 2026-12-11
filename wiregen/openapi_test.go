@@ -255,6 +255,15 @@ func TestNullabilityByDirection(t *testing.T) {
 			t.Errorf("a Create without item fails: %v", err)
 		}
 	})
+	// httpwire's binder refuses null on a pointer request member (ballot
+	// 11181, A), so the request form leaves it out instead.
+	t.Run("a request pointer is not nullable", func(t *testing.T) {
+		for k, v := range map[string]any{"item": nil, "shared": map[string]any{"hint": nil}} {
+			if err := validates(t, create, with(k, v)); err == nil {
+				t.Errorf("%s validates", with(k, v))
+			}
+		}
+	})
 	t.Run("a response slice is null or empty", func(t *testing.T) {
 		empty := full
 		empty.Items = []openapi.Item{}

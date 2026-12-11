@@ -180,7 +180,8 @@ func TestUnionRequired_OpenAPI(t *testing.T) {
 }
 
 // In a request body the required field is required and not null too, while
-// the case that does not list it admits null, which decodes to nil.
+// the case that does not list it leaves the pointer optional, never null,
+// which httpwire's binder refuses on a pointer member.
 func TestUnionRequired_OpenAPIRequest(t *testing.T) {
 	r := withRows(t, checkedReg(), httpwire.Endpoint{Name: "check", Method: "POST", Path: "/api/check", Request: typ[unions.Checked]()})
 	doc := mustGen(t, r.openapiFile)
@@ -190,8 +191,8 @@ func TestUnionRequired_OpenAPIRequest(t *testing.T) {
 	if got := prop(t, component(t, doc, "Checked.gone"), "stored"); got != `{"$ref":"#/components/schemas/Stored"}` {
 		t.Errorf("the request gone's stored = %s, want a Stored $ref with no null", got)
 	}
-	if got := prop(t, component(t, doc, "Checked.unchanged"), "stored"); got != `{"anyOf":[{"$ref":"#/components/schemas/Stored"},{"type":"null"}]}` {
-		t.Errorf("the request unchanged's stored = %s, want a nullable Stored $ref", got)
+	if got := prop(t, component(t, doc, "Checked.unchanged"), "stored"); got != `{"$ref":"#/components/schemas/Stored"}` {
+		t.Errorf("the request unchanged's stored = %s, want a Stored $ref with no null", got)
 	}
 }
 

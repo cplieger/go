@@ -35,6 +35,7 @@ type (
 		Created bool   `json:"created"`
 	}
 	jobBody struct {
+		Tag  *string `json:"tag,omitempty"`
 		Kind string  `json:"kind"`
 		Note string  `json:"note,omitempty"`
 		Size jobSize `json:"size"`

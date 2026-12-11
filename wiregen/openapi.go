@@ -402,12 +402,13 @@ func (b *docBuilder) objectSchema(fields []*fieldInfo, d direction, override map
 	return s
 }
 
-// fieldSchema is f's value schema in direction d. A pointer, slice, map or
-// []byte is nullable: in a request always, since null decodes to nil, and in
-// a response unless omitempty or omitzero, since nil encodes as null. A typed
-// union payload is nullable in a response even with an omit option, since its
-// bytes can be JSON null. A Count lower bound of 1 or more, or a union
-// case's Required, makes it never nullable.
+// fieldSchema is f's value schema in direction d. A slice, map or []byte is
+// nullable in a request, since null decodes to nil, while a pointer is not,
+// as httpwire's binder refuses null on one; a pointer, slice, map or []byte
+// is nullable in a response unless omitempty or omitzero, since nil encodes
+// as null. A typed union payload is nullable in a response even with an omit
+// option, since its bytes can be JSON null. A Count lower bound of 1 or more,
+// or a union case's Required, makes it never nullable.
 func (b *docBuilder) fieldSchema(f *fieldInfo, d direction) any {
 	s := b.valueSchema(f, d)
 	null := f.nullIn()
@@ -424,7 +425,7 @@ func (b *docBuilder) fieldSchema(f *fieldInfo, d direction) any {
 // nullable in both directions, as the decoders accept null for it.
 func (b *docBuilder) elemSchema(f *fieldInfo, d direction) any {
 	s := b.valueSchema(f, d)
-	if f.nullIn() && !f.refusesNull() {
+	if f.nullElem() && !f.refusesNull() {
 		return nullable(s)
 	}
 	return s

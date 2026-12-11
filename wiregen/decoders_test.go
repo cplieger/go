@@ -430,3 +430,17 @@ func TestEnvelopeRangeDecoder(t *testing.T) {
 		t.Errorf("decodeEnvelope of the unit furlongs = %q, want the of refusal", got[1])
 	}
 }
+
+// Decoders read answers, so a type only a request carries has none, while
+// a type an answer carries, the error envelope among them, has one (owner
+// ruling 11 Dec 16:55).
+func TestDecoders_onlyForAnswers(t *testing.T) {
+	out := mustGen(t, fullReg(t).decodersFile)
+	for name, want := range map[string]bool{
+		"decodeCreate": false, "decodeRetime": false, "decodeDetail": true, "decodeShared": true, "decodeEnvelope": true,
+	} {
+		if got := strings.Contains(out, "export const "+name+":"); got != want {
+			t.Errorf("%s emitted %v, want %v", name, got, want)
+		}
+	}
+}

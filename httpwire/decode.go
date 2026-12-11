@@ -562,7 +562,8 @@ func memberType(t reflect.Type, name string) reflect.Type {
 
 // boundWalk holds a body's JSON value, decoded with UseNumber, to the Go
 // types it decodes into: each member a struct declares, by its exact name,
-// present unless optional and null only where Go holds nil, each union's
+// present unless optional and null only where Go holds nil off a request's
+// pointer member, each union's
 // case, each own decoder's verdict, and the bound and Values methods. It
 // notes the Refusal code each path's type names. It reads the JSON text, so
 // a TextUnmarshaler's bound is held on the text it parses.
@@ -820,7 +821,9 @@ func (w *boundWalk) members(members map[string]jsonMember, m map[string]any, pat
 }
 
 // member answers m's value for f, a ",string" integer read as its number,
-// or false after refusing it absent or null where f takes neither.
+// or false after refusing it absent or null where f takes neither. A
+// request's pointer member is omit-only, since encoding/json reads its null
+// as absent; a member whose type decodes itself is handed its null.
 func (w *boundWalk) member(f jsonMember, m map[string]any, name, at string) (any, bool) {
 	v, present := m[name]
 	switch {
@@ -829,7 +832,10 @@ func (w *boundWalk) member(f jsonMember, m map[string]any, name, at string) (any
 			w.add(at, errcode.FieldRequired)
 		}
 		return nil, false
-	case v == nil && !nilable(f.t):
+	case v == nil && f.pointer && !w.open:
+		w.add(at, errcode.FieldMalformed)
+		return nil, false
+	case v == nil && !nilable(f.t) && !reflect.PointerTo(f.t).Implements(jsonUnmarshalerType):
 		w.add(at, errcode.FieldRequired)
 		return nil, false
 	case v == nil || !f.quoted:

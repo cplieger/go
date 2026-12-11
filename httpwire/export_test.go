@@ -56,6 +56,13 @@ func CheckBodyAs(t reflect.Type, body []byte) []errcode.Field {
 	return refused
 }
 
+// CheckAnswerAs answers the refusals the open walk an answer is read with
+// finds in body for type t.
+func CheckAnswerAs(t reflect.Type, body []byte) []errcode.Field {
+	_, refused, _ := decodeAs(t, body, true)
+	return refused
+}
+
 // RequestTypeProblems answers every reason Derive refuses t as a request
 // part's type.
 func RequestTypeProblems(t reflect.Type) []string { return refusalProblems(t, map[reflect.Type]bool{}) }

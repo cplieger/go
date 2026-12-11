@@ -282,7 +282,10 @@ func (g *generator) claimTypeIdents(engine *astEngine, taken map[string]string) 
 	arbs := g.o.arbitraries
 	for _, ti := range slices.SortedFunc(slices.Values(engine.types), func(a, b *typeInfo) int { return strings.Compare(a.Name, b.Name) }) {
 		label := g.typeLabel(ti.Name)
-		c.claim(label, ti.Name, decoderName(ti.Name))
+		c.claim(label, ti.Name)
+		if engine.decoded(ti.Name) {
+			c.claim(label, decoderName(ti.Name))
+		}
 		if engine.requestForms().renamed(ti.Name) {
 			c.claim("the request form of "+label, inputName(ti.Name))
 		}

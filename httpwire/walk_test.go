@@ -48,6 +48,11 @@ type (
 	arrayBody struct {
 		Digest [2]byte `json:"digest"`
 	}
+	// selfBody's members decode themselves, so each is handed its null.
+	selfBody struct {
+		Even parity          `json:"even"`
+		Raw  json.RawMessage `json:"raw"`
+	}
 	rankedKeys  map[itemNum]string
 	kindKeys    map[itemKind]int
 	ownJSONKind string
@@ -65,8 +70,8 @@ func (o *ownJSONKind) UnmarshalJSON(b []byte) error { return json.Unmarshal(b, (
 func (ownJSONKind) Values() []string                { return []string{"a"} }
 
 // The walk refuses what encoding/json lets through with no rule run: a
-// null where Go keeps a zero value (RFC 8259 null is no object or number),
-// a union payload of another JSON kind than its case's member, a map key
+// null where Go keeps a zero value (RFC 8259 null is no object or number)
+// or on a pointer member, which is omit-only (ballot 11181, A), a union payload of another JSON kind than its case's member, a map key
 // past its type's Range or off its Values, and it reads a ",string"
 // member as encoding/json does.
 func TestTheWalkRefusesWhatTheDecoderLetsThrough(t *testing.T) {
@@ -75,11 +80,15 @@ func TestTheWalkRefusesWhatTheDecoderLetsThrough(t *testing.T) {
 		body string
 		want []string // path=code, nil for none
 	}{
-		"a null object member":         {reflect.TypeFor[nullBody](), `{"settings":null}`, []string{"settings=required"}},
-		"a null root":                  {reflect.TypeFor[nullBody](), `null`, []string{"=required"}},
-		"a null list item":             {reflect.TypeFor[nullBody](), `{"settings":{"name":"a"},"counts":[1,null]}`, []string{"counts[1]=required"}},
-		"a null map value":             {reflect.TypeFor[nullBody](), `{"settings":{"name":"a"},"by_name":{"a":null}}`, []string{"by_name[a]=required"}},
-		"a null pointer member is nil": {reflect.TypeFor[nullBody](), `{"settings":{"name":"a"},"maybe":null}`, nil},
+		"a null object member":          {reflect.TypeFor[nullBody](), `{"settings":null}`, []string{"settings=required"}},
+		"a null root":                   {reflect.TypeFor[nullBody](), `null`, []string{"=required"}},
+		"a null list item":              {reflect.TypeFor[nullBody](), `{"settings":{"name":"a"},"counts":[1,null]}`, []string{"counts[1]=required"}},
+		"a null map value":              {reflect.TypeFor[nullBody](), `{"settings":{"name":"a"},"by_name":{"a":null}}`, []string{"by_name[a]=required"}},
+		"a null pointer member":         {reflect.TypeFor[nullBody](), `{"settings":{"name":"a"},"maybe":null}`, []string{"maybe=malformed"}},
+		"a self-decoding member's null": {reflect.TypeFor[selfBody](), `{"even":null,"raw":null}`, nil},
+		"a null pointer union payload": {
+			reflect.TypeFor[ptrRawUnion](), `{"type":"sized","payload":null}`, []string{"payload=malformed"},
+		},
 		"a union payload of another kind": {
 			reflect.TypeFor[rawUnion](), `{"type":"sized","payload":"big"}`, []string{"payload=malformed"},
 		},
@@ -95,7 +104,7 @@ func TestTheWalkRefusesWhatTheDecoderLetsThrough(t *testing.T) {
 		"a map key off its Values":     {reflect.TypeFor[kindKeys](), `{"tape":1}`, []string{"[tape]=enum"}},
 		"a quoted enum as Go sends it": {reflect.TypeFor[quotedBody](), `{"kind":"\"book\""}`, nil},
 		"a quoted enum off its Values": {reflect.TypeFor[quotedBody](), `{"kind":"\"tape\""}`, []string{"kind=enum"}},
-		"a quoted null pointer":        {reflect.TypeFor[quotedBody](), `{"kind":"\"book\"","count":null}`, nil},
+		"a quoted null pointer":        {reflect.TypeFor[quotedBody](), `{"kind":"\"book\"","count":null}`, []string{"count=malformed"}},
 		"a quoted uint64 at its top":   {reflect.TypeFor[unsignedBody](), `{"big":"18446744073709551615"}`, nil},
 		"a quoted uint64 past its top": {reflect.TypeFor[unsignedBody](), `{"big":"18446744073709551616"}`, []string{"big=range"}},
 		"a quoted negative uint64":     {reflect.TypeFor[unsignedBody](), `{"big":"-1"}`, []string{"big=range"}},
@@ -110,6 +119,14 @@ func TestTheWalkRefusesWhatTheDecoderLetsThrough(t *testing.T) {
 				t.Errorf("refused %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+// An answer's null pointer member is nil, as encoding/json writes a nil
+// one with no omit option; only a request's is omit-only (ballot 11181, A).
+func TestAnAnswersNullPointerMemberIsNil(t *testing.T) {
+	if refused := httpwire.CheckAnswerAs(reflect.TypeFor[nullBody](), []byte(`{"settings":{"name":"a"},"maybe":null}`)); len(refused) != 0 {
+		t.Errorf("refused %v, want none", refused)
 	}
 }
 

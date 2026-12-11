@@ -32,10 +32,17 @@ func (f *fieldInfo) nullOut() bool {
 	return f.nilValue() && !f.Omittable
 }
 
-// nullIn reports whether a request may send null, which encoding/json decodes
-// to a nil pointer or collection.
+// nullIn reports whether a request member may be null, which encoding/json
+// decodes to a nil collection. httpwire's binder refuses null on a pointer
+// member, which is omit-only.
 func (f *fieldInfo) nullIn() bool {
-	return !f.CaseRequired && f.Kind != kindRaw && (f.Ptrs > 0 || f.nilValue())
+	return !f.CaseRequired && f.Kind != kindRaw && f.Ptrs == 0 && f.nilValue()
+}
+
+// nullElem reports whether a collection element may be null, which
+// encoding/json decodes to a nil pointer or collection.
+func (f *fieldInfo) nullElem() bool {
+	return f.Kind != kindRaw && (f.Ptrs > 0 || f.nilValue())
 }
 
 // nilValue reports whether the value under the pointers can be nil.
