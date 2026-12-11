@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	pathpkg "path"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -97,6 +98,9 @@ type checker struct {
 	// shortest path found.
 	reach  map[reachKey][]string
 	module string
+	// ignore holds go.mod's ignore directives, as `go mod edit -json`
+	// reports them.
+	ignore []string
 	// rules are resolved; given are as the caller wrote them, for labels.
 	rules, given []Rule
 }
@@ -125,8 +129,13 @@ func check(ctx context.Context, dir string, rules []Rule, builds []build) ([]str
 	if err != nil {
 		return nil, err
 	}
+	ignore, err := ignoreDirectives(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
 	c := &checker{
 		module:       module,
+		ignore:       ignore,
 		rules:        make([]Rule, len(rules)),
 		given:        rules,
 		std:          map[string]bool{},
@@ -462,7 +471,7 @@ func (c *checker) walk(root string) error {
 		}
 		rel = filepath.ToSlash(rel)
 		if d.IsDir() {
-			return skipDir(path, rel, d.Name())
+			return c.skipDir(path, rel, d.Name())
 		}
 		if !strings.HasSuffix(d.Name(), ".go") || ignoredName(d.Name()) {
 			return nil
@@ -498,12 +507,14 @@ func fileImports(path string) ([]string, error) {
 }
 
 // skipDir returns fs.SkipDir for a directory `./...` leaves out: testdata,
-// vendor, one named with a leading "." or "_", and another module's root.
-func skipDir(path, rel, name string) error {
+// one named with a leading "." or "_", one inside a vendor directory (a
+// directory named vendor is itself a package), one a go.mod ignore
+// directive names, and another module's root.
+func (c *checker) skipDir(path, rel, name string) error {
 	if rel == "." {
 		return nil
 	}
-	if name == "testdata" || name == "vendor" || ignoredName(name) {
+	if name == "testdata" || ignoredName(name) || pathpkg.Base(pathpkg.Dir(rel)) == "vendor" || c.ignored(rel) {
 		return fs.SkipDir
 	}
 	if _, err := os.Stat(filepath.Join(path, "go.mod")); err == nil {
@@ -512,6 +523,38 @@ func skipDir(path, rel, name string) error {
 		return err
 	}
 	return nil
+}
+
+// ignored reports whether an ignore directive covers the directory rel, as
+// cmd/go's search.IgnorePatterns.ShouldIgnore matches it: "./p" names p at
+// the module root, "p" a directory path p at any depth, each with its tree.
+func (c *checker) ignored(rel string) bool {
+	dir := "/" + rel + "/"
+	for _, d := range c.ignore {
+		p, rooted := strings.CutPrefix(d, "./")
+		p = "/" + strings.Trim(p, "/") + "/"
+		if rooted && strings.HasPrefix(dir, p) || !rooted && strings.Contains(dir, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// ignoreDirectives returns the paths of the ignore directives in dir's go.mod.
+func ignoreDirectives(ctx context.Context, dir string) ([]string, error) {
+	out, err := runGo(ctx, dir, nil, "mod", "edit", "-json")
+	if err != nil {
+		return nil, err
+	}
+	var mod struct{ Ignore []struct{ Path string } }
+	if err := json.Unmarshal(out, &mod); err != nil {
+		return nil, fmt.Errorf("go mod edit -json: %w", err)
+	}
+	paths := make([]string, len(mod.Ignore))
+	for i, d := range mod.Ignore {
+		paths[i] = d.Path
+	}
+	return paths, nil
 }
 
 // ignoredName reports a name the go command ignores (`go help packages`).

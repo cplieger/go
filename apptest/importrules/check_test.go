@@ -255,25 +255,45 @@ func TestCheckFatal(t *testing.T) {
 	})
 }
 
-// TestCheckWalkSkips plants the same import in each directory `./...`
-// leaves out, which only the source walk could reach, and once at the
-// module root, which it must still report.
+// TestCheckWalkSkips plants an import of a missing package in each
+// directory and file `./...` leaves out, which only the walk could reach,
+// and behind a build tag in what it keeps, which only the walk reports.
 func TestCheckWalkSkips(t *testing.T) {
 	root := plant(t)
-	const imp = "import _ \"example.com/planted/walktarget\"\n"
-	for _, dir := range []string{".hidden", "_skip", "testdata", "deep/vendor/v", "nested"} {
-		write(t, filepath.Join(root, dir, "s.go"), "package s\n\n"+imp)
+	const imp = "import _ \"example.com/planted/skiptarget\"\n"
+	const tagged = "//go:build planted\n\npackage s\n\n" + imp
+	for _, f := range []string{
+		".hidden/s.go", "_skip/s.go", "testdata/s.go", "nested/s.go",
+		"files/_s.go", "files/.s.go", "deep/vendor/v/s.go",
+		"thirdparty/s.go", "any/leaf/s.go",
+	} {
+		write(t, filepath.Join(root, f), "package s\n\n"+imp)
 	}
 	write(t, filepath.Join(root, "nested", "go.mod"), "module example.com/nested\n\ngo 1.27\n")
-	write(t, filepath.Join(root, "control.go"), "package planted\n\n"+imp)
-	got, err := check(t.Context(), root, []Rule{OnlyFrom("./walktarget")}, linux)
+	write(t, filepath.Join(root, "deep", "vendor", "w.go"), tagged)
+	write(t, filepath.Join(root, "control.go"), strings.Replace(tagged, "package s", "package planted", 1))
+	for _, f := range []string{"sub/thirdparty/s.go", "leafy/s.go"} {
+		write(t, filepath.Join(root, f), tagged)
+	}
+	f, err := os.OpenFile(filepath.Join(root, "go.mod"), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString("\nignore (\n\t./thirdparty\n\tleaf\n)\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	got, err := check(t.Context(), root, []Rule{OnlyFrom("./skiptarget")}, linux)
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := []string{
-		". imports walktarget (OnlyFrom)",
-		"goos imports walktarget (OnlyFrom)",
-		"tagged imports walktarget (OnlyFrom)",
+		". imports skiptarget (OnlyFrom)",
+		"deep/vendor imports skiptarget (OnlyFrom)",
+		"leafy imports skiptarget (OnlyFrom)",
+		"sub/thirdparty imports skiptarget (OnlyFrom)",
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("findings:\n got %q\nwant %q", got, want)
