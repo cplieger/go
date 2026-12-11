@@ -1,0 +1,353 @@
+package alertrules
+
+import (
+	"fmt"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/cplieger/go/health/v2"
+)
+
+// LogQL is the app under test.
+type LogQL struct {
+	// Released maps every alert name the file has shipped, as PromQL.Released.
+	Released map[string]string
+	// Unpaired maps an alert on one side only to the alert that covers it
+	// on the other, when Alternative is set.
+	Unpaired map[string]string
+	// Lines are log lines as the app's own handler renders them: slogx's
+	// handler at the app's format, written to a buffer, or a subprocess's
+	// output, from the test runs that write every line a rule reads.
+	Lines []string
+	// Codes is the app's condition code list; nil for an app with no conditions.
+	Codes health.Codes
+	// Alternative is set when logql.yaml carries the same conditions as
+	// promql.yaml.
+	Alternative bool
+}
+
+// CheckLogQL reads dir/logql.yaml and checks each pipeline of each rule:
+// its parser stage fits the rule's shape, its level filters are upper case,
+// its code filters name listed codes, it selects one of app.Lines, and
+// every label it groups by, formats from or unwraps comes from the stream
+// selector, a label_format stage or a key the selected lines carry. It
+// also checks Released and, with Alternative, the alert names against
+// dir/promql.yaml. Each finding is one t.Errorf, naming the alert and the
+// pipeline's position, never a line's text.
+func CheckLogQL(t testing.TB, dir string, app LogQL) {
+	t.Helper()
+	path := filepath.Join(dir, "logql.yaml")
+	rules, err := load(path)
+	if err != nil {
+		t.Fatalf("alertrules: %v", err)
+	}
+	if len(app.Lines) == 0 {
+		t.Fatalf("alertrules: LogQL.Lines is empty; every rule must select a line")
+	}
+	var findings []string
+	alerts := make([]string, 0, len(rules))
+	for i := range rules {
+		alerts = append(alerts, rules[i].Alert)
+		findings = append(findings, checkLogRule(&rules[i], &app)...)
+	}
+	findings = append(findings, checkReleased(path, alerts, app.Released)...)
+	if !app.Alternative && len(app.Unpaired) > 0 {
+		findings = append(findings, "LogQL.Unpaired is set while LogQL.Alternative is not")
+	}
+	if app.Alternative {
+		other, err := load(filepath.Join(dir, "promql.yaml"))
+		if err != nil {
+			t.Fatalf("alertrules: %v", err)
+		}
+		findings = append(findings, checkPaired(alerts, other, app.Unpaired)...)
+	}
+	for _, f := range findings {
+		t.Errorf("alertrules: %s", f)
+	}
+}
+
+// Matches reports whether a pipeline of the named alert of the LogQL rule
+// file at path selects line, by the selection CheckLogQL applies.
+func Matches(t testing.TB, path, alert, line string) bool {
+	t.Helper()
+	rules, err := load(path)
+	if err != nil {
+		t.Fatalf("alertrules: %v", err)
+	}
+	i := slices.IndexFunc(rules, func(r Rule) bool { return r.Alert == alert })
+	if i < 0 {
+		t.Fatalf("alertrules: %s holds no alert %s", path, alert)
+	}
+	e, err := parseLogQL(rules[i].Expr)
+	if err != nil {
+		t.Fatalf("alertrules: %s: %v", alert, err)
+	}
+	pipes := pipelinesOf(e)
+	if len(pipes) == 0 {
+		t.Fatalf("alertrules: %s has no log pipeline", alert)
+	}
+	return slices.ContainsFunc(pipes, func(p placed) bool {
+		_, ok := p.pipe.selects(line)
+		return ok
+	})
+}
+
+// placed is one pipeline in its expression: its range aggregation and
+// every grouping label that applies to it.
+type placed struct {
+	pipe     *pipeline
+	rangeOp  string
+	grouping []string
+}
+
+func pipelinesOf(e logExpr) []placed {
+	var out []placed
+	var walk func(e logExpr, grouping []string)
+	walk = func(e logExpr, grouping []string) {
+		switch x := e.(type) {
+		case *binaryNode:
+			walk(x.left, grouping)
+			walk(x.right, grouping)
+		case *aggNode:
+			walk(x.inner, append(slices.Clip(grouping), x.grouping...))
+		case *rangeNode:
+			out = append(out, placed{pipe: x.pipe, rangeOp: x.op, grouping: append(slices.Clip(grouping), x.grouping...)})
+		}
+	}
+	walk(e, nil)
+	return out
+}
+
+func checkLogRule(r *Rule, app *LogQL) []string {
+	e, err := parseLogQL(r.Expr)
+	if err != nil {
+		return []string{fmt.Sprintf("%s: expr is outside the LogQL the kit reads: %v", r.Alert, err)}
+	}
+	var out []string
+	for i, p := range pipelinesOf(e) {
+		at := fmt.Sprintf("%s: pipeline %d", r.Alert, i+1)
+		out = append(out, p.stages(at, app.Codes)...)
+		var selected []map[string]string
+		for _, line := range app.Lines {
+			if labels, ok := p.pipe.selects(line); ok {
+				selected = append(selected, labels)
+			}
+		}
+		if len(selected) == 0 {
+			out = append(out, at+" selects none of LogQL.Lines: the code no longer writes its line, or the test did not run the path that does")
+			continue
+		}
+		out = append(out, p.fields(at, selected)...)
+	}
+	return out
+}
+
+// stages checks the pipeline's stages: one parser stage at most, named
+// keys in a state rule, no label filter after named keys, upper-case
+// level filters and code filters naming listed codes.
+func (p *placed) stages(at string, codes health.Codes) []string {
+	var out []string
+	var parser *parserStage
+	for _, st := range p.pipe.stages {
+		switch s := st.(type) {
+		case *parserStage:
+			if parser != nil {
+				out = append(out, at+" has more than one parser stage")
+			}
+			parser = s
+		case *labelFilter:
+			if parser != nil && len(parser.keys) > 0 {
+				out = append(out, fmt.Sprintf("%s filters labels after | %s with named keys, which Loki misreads once the query aggregates (grafana/loki#11334); filter the line before the parser instead", at, parser.kind))
+			}
+			out = append(out, labelValueFindings(at, s.expr, codes)...)
+		}
+	}
+	if p.state() && (parser == nil || len(parser.keys) == 0) {
+		out = append(out, at+" is a state rule, a last_over_time over unwrap, whose parser stage names no keys, so each line is its own series")
+	}
+	return out
+}
+
+func (p *placed) state() bool {
+	return p.rangeOp == opLastOverTime && slices.ContainsFunc(p.pipe.stages, func(s stage) bool {
+		_, ok := s.(*unwrapStage)
+		return ok
+	})
+}
+
+func labelValueFindings(at string, e labelExpr, codes health.Codes) []string {
+	switch x := e.(type) {
+	case *labelBinary:
+		return append(labelValueFindings(at, x.left, codes), labelValueFindings(at, x.right, codes)...)
+	case *labelCompare:
+		if x.numeric {
+			return nil
+		}
+		switch x.name {
+		case "level":
+			if x.value != strings.ToUpper(x.value) {
+				return []string{fmt.Sprintf("%s filters level on %q; slog renders levels upper case", at, x.value)}
+			}
+		case codeLabel:
+			return codeFilterFindings(at, x, codes)
+		}
+	}
+	return nil
+}
+
+func codeFilterFindings(at string, c *labelCompare, codes health.Codes) []string {
+	values := []string{c.value}
+	if c.re != nil {
+		values = strings.Split(c.value, "|")
+	}
+	var out []string
+	for _, v := range values {
+		switch {
+		case !literal(v):
+			out = append(out, fmt.Sprintf("%s filters code by a pattern, %q, not a literal or an alternation of literals", at, c.value))
+		case !slices.Contains(codes.Names(), v):
+			out = append(out, fmt.Sprintf("%s filters code %s, which is not in LogQL.Codes", at, v))
+		}
+	}
+	return out
+}
+
+// fields checks that every label the pipeline groups by, formats from or
+// unwraps comes from the stream selector, an earlier label_format stage or
+// the parser stage, and is a key of the selected lines.
+func (p *placed) fields(at string, selected []map[string]string) []string {
+	src := &sources{at: at, selected: selected}
+	for _, m := range p.pipe.selector {
+		src.stream = append(src.stream, m.name)
+	}
+	var out []string
+	unwrapped := ""
+	for _, st := range p.pipe.stages {
+		switch s := st.(type) {
+		case *parserStage:
+			src.parser = s
+		case *labelFormat:
+			for _, d := range s.defs {
+				for _, in := range d.inputs {
+					out = append(out, src.someLine(in)...)
+				}
+				src.defined = append(src.defined, d.name)
+			}
+		case *unwrapStage:
+			unwrapped = s.field
+		}
+	}
+	for _, label := range p.grouping {
+		out = append(out, src.someLine(label)...)
+	}
+	if unwrapped != "" {
+		out = append(out, src.unwrap(unwrapped)...)
+	}
+	return out
+}
+
+// sources are the places a pipeline's label can come from, as far as the
+// stages read so far.
+type sources struct {
+	parser          *parserStage
+	at              string
+	selected        []map[string]string
+	stream, defined []string
+}
+
+// given reports a label no source can give, or whether the stream or a
+// label_format stage gives it; a label it neither refuses nor accepts comes
+// from the parser stage.
+func (s *sources) given(label string) (problem string, fixed bool) {
+	switch {
+	case slices.Contains(s.stream, label), slices.Contains(s.defined, label):
+		return "", true
+	case s.parser == nil:
+		return fmt.Sprintf("%s reads label %s, which no stream matcher, label_format stage or parser stage gives", s.at, label), false
+	case len(s.parser.keys) > 0 && !slices.ContainsFunc(s.parser.keys, func(k parserKey) bool { return k.label == label }):
+		return fmt.Sprintf("%s reads label %s, which | %s does not name", s.at, label, s.parser.kind), false
+	}
+	return "", false
+}
+
+func (s *sources) carried(label string) bool {
+	return slices.ContainsFunc(s.selected, func(l map[string]string) bool { _, has := l[label]; return has })
+}
+
+// someLine checks a grouping label or a template input: given, and a key
+// of at least one selected line when the parser gives it.
+func (s *sources) someLine(label string) []string {
+	problem, fixed := s.given(label)
+	switch {
+	case problem != "":
+		return []string{problem}
+	case !fixed && !s.carried(label):
+		return []string{fmt.Sprintf("%s reads label %s, which no selected line carries", s.at, label)}
+	}
+	return nil
+}
+
+// unwrap checks the unwrapped field: given, and a number in every
+// selected line, since Loki unwraps the value as a float.
+func (s *sources) unwrap(field string) []string {
+	problem, fixed := s.given(field)
+	if problem != "" {
+		return []string{problem}
+	}
+	if fixed && !s.carried(field) {
+		return nil
+	}
+	for _, l := range s.selected {
+		v, has := l[field]
+		if _, err := strconv.ParseFloat(v, 64); !has || err != nil {
+			return []string{fmt.Sprintf("%s unwraps %s, which a selected line lacks or does not hold as a number", s.at, field)}
+		}
+	}
+	return nil
+}
+
+// checkPaired holds the LogQL file's alert names to promql.yaml's: each
+// alert on one side only is an Unpaired key whose value is an alert on the
+// other side.
+func checkPaired(logAlerts []string, promRules []Rule, unpaired map[string]string) []string {
+	promAlerts := make([]string, 0, len(promRules))
+	for _, r := range promRules {
+		promAlerts = append(promAlerts, r.Alert)
+	}
+	var out []string
+	for _, a := range logAlerts {
+		if _, ok := unpaired[a]; ok && slices.Contains(promAlerts, a) {
+			out = append(out, fmt.Sprintf("Unpaired lists %s, which both files hold", a))
+		}
+	}
+	out = append(out, oneSided(logAlerts, promAlerts, "logql.yaml", "promql.yaml", unpaired)...)
+	out = append(out, oneSided(promAlerts, logAlerts, "promql.yaml", "logql.yaml", unpaired)...)
+	for _, a := range sortedKeys(unpaired) {
+		if !slices.Contains(logAlerts, a) && !slices.Contains(promAlerts, a) {
+			out = append(out, fmt.Sprintf("Unpaired lists %s, which neither file holds", a))
+		}
+	}
+	return out
+}
+
+// oneSided checks each alert of file that other lacks: an Unpaired key
+// whose value is an alert of other.
+func oneSided(alerts, other []string, file, otherFile string, unpaired map[string]string) []string {
+	var out []string
+	for _, a := range alerts {
+		if slices.Contains(other, a) {
+			continue
+		}
+		cover, ok := unpaired[a]
+		switch {
+		case !ok:
+			out = append(out, fmt.Sprintf("%s holds %s and %s does not; name it in Unpaired with the alert that covers it", file, a, otherFile))
+		case !slices.Contains(other, cover):
+			out = append(out, fmt.Sprintf("Unpaired maps %s to %s, which is not an alert in %s", a, cover, otherFile))
+		}
+	}
+	return out
+}

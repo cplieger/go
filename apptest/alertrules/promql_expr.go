@@ -125,7 +125,7 @@ func filtered(path []step) (string, bool) {
 			return x.Name, false
 		case *metricsql.FuncExpr:
 			switch strings.ToLower(x.Name) {
-			case "max_over_time", "min_over_time", "last_over_time":
+			case "max_over_time", "min_over_time", opLastOverTime:
 				continue
 			}
 			return x.Name, false
@@ -189,7 +189,7 @@ func keepsLabel(path []step, label string) bool {
 
 func aggrKeeps(x *metricsql.AggrFuncExpr, label string) bool {
 	switch strings.ToLower(x.Name) {
-	case "topk", "bottomk", "limitk":
+	case opTopk, opBottomk, "limitk":
 		return true
 	}
 	switch strings.ToLower(x.Modifier.Op) {
