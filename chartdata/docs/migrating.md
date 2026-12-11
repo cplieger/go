@@ -2,12 +2,12 @@
 
 This page lists, newest first, what each breaking release of chartdata asks you to change. Do the edits of every release between your version and the new one, oldest first.
 
-## Upgrading to v2.0.0-dev.6
+## Upgrading to v2.0.0-dev.7
 
 chartdata now builds on `measure/v3`. Its constructors, its `Sampler` and its reading functions take `measure/v3` declarations and a `measure/v3` registry, so your service moves both modules in one change. Frames, events and the wire do not change.
 
 1. Make `measure`'s own edits first: its `docs/migrating.md` "Upgrading to v3.0.0-dev.1" moves every import to `github.com/cplieger/go/measure/v3` and gives each collect function its `error` return.
-2. Run `go get github.com/cplieger/go/chartdata/v2@v2.0.0-dev.6` and `go mod tidy`. Your chartdata imports keep their path.
+2. Run `go get github.com/cplieger/go/chartdata/v2@v2.0.0-dev.7` and `go mod tidy`. Your chartdata imports keep their path.
 
 The compiler reports every place your code still passes a `measure/v2` declaration or registry to chartdata.
 

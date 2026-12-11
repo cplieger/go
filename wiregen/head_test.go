@@ -10,19 +10,12 @@ import (
 
 // httpwire takes no HEAD row: its Derive lists the row methods without HEAD
 // (derive.go isRowMethod), and a GET row answers HEAD with no body, so a
-// HEAD descriptor keeps its GET route. wiregen refuses the row the same way
-// and names the GET.
+// HEAD descriptor keeps its GET route and Generate, which takes only a
+// derived table, never sees a HEAD row.
 func TestHeadRowRefused(t *testing.T) {
-	head := httpwire.Endpoint{Name: "covers.probe", Method: http.MethodHead, Path: "/covers/{id}/probe", Kind: httpwire.Raw, ContentTypes: []string{"image/png"}}
-	t.Run("Derive refuses it", func(t *testing.T) {
-		tbl := table.Table()
-		tbl.Endpoints = append(tbl.Endpoints, head)
-		if _, err := httpwire.Derive(tbl, table.GuardCodes); err == nil {
-			t.Fatal("Derive accepted a HEAD row")
-		}
-	})
-	t.Run("wiregen refuses it", func(t *testing.T) {
-		r := newEndpointRegistry(t, httpwire.Endpoint{Name: "probe", Method: http.MethodHead, Path: "/api/probe", Kind: httpwire.Raw, ContentTypes: []string{"image/png"}})
-		requireGenerateError(t, r, "endpoint probe", "HEAD", "GET row")
-	})
+	tbl := table.Table()
+	tbl.Endpoints = append(tbl.Endpoints, httpwire.Endpoint{Name: "covers.probe", Method: http.MethodHead, Path: "/covers/{id}/probe", Kind: httpwire.Raw, ContentTypes: []string{"image/png"}})
+	if _, err := httpwire.Derive(tbl, table.GuardCodes); err == nil {
+		t.Fatal("Derive accepted a HEAD row")
+	}
 }

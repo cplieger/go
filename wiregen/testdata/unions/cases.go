@@ -294,3 +294,16 @@ type loopBothCase struct {
 func (LoopBoth) Cases() (string, map[string]reflect.Type) {
 	return "type", map[string]reflect.Type{"a": reflect.TypeFor[loopBothCase](), "b": reflect.TypeFor[loopBothCase]()}
 }
+
+type lookupID struct {
+	ID LookupKey `json:"id,omitempty"`
+}
+
+type lookupName struct {
+	Name LookupKey `json:"name,omitempty"`
+}
+
+// Cases names Lookup's cases.
+func (Lookup) Cases() (string, map[string]reflect.Type) {
+	return "by", map[string]reflect.Type{"id": reflect.TypeFor[lookupID](), "name": reflect.TypeFor[lookupName]()}
+}

@@ -182,7 +182,7 @@ func TestUnionRequired_OpenAPI(t *testing.T) {
 // In a request body the required field is required and not null too, while
 // the case that does not list it admits null, which decodes to nil.
 func TestUnionRequired_OpenAPIRequest(t *testing.T) {
-	r := withRows(t, checkedReg(), httpwire.Endpoint{Name: "check", Method: "POST", Path: "/api/check", Request: typ[unions.Checked]()})
+	r := withRows(t, checkedReg(), httpwire.Endpoint{Name: "checks.send", Method: "POST", Path: "/api/check", Request: typ[unions.Checked]()})
 	doc := mustGen(t, r.openapiFile)
 	if got := requiredOf(t, component(t, doc, "Checked.gone")); !slices.Equal(got, []string{"state", "stored"}) {
 		t.Errorf("Checked.gone required = %v, want [state stored]", got)
@@ -392,7 +392,7 @@ func TestUnionRequired_NullableFieldsDecoder(t *testing.T) {
 func TestUnionRequired_NullableFieldsOpenAPI(t *testing.T) {
 	r := parcelReg()
 	r.opts = nil
-	withRows(t, r, httpwire.Endpoint{Name: "putParcel", Method: "POST", Path: "/api/parcel", Request: typ[unions.Parcel](), Response: typ[unions.Parcel]()})
+	withRows(t, r, httpwire.Endpoint{Name: "put.parcel", Method: "POST", Path: "/api/parcel", Request: typ[unions.Parcel](), Response: typ[unions.Parcel]()})
 	doc := mustGen(t, r.openapiFile)
 	for _, name := range []string{"Parcel.full", "ParcelInput.full"} {
 		if got := requiredOf(t, component(t, doc, name)); !slices.Equal(got, []string{"data", "kind", "labels", "tags"}) {

@@ -80,11 +80,6 @@ type Machine struct {
 	P uintptr `json:"p"`
 }
 
-// MachineQuery is a query string whose key's width is the target's.
-type MachineQuery struct {
-	Key int `json:"key"`
-}
-
 // Floats holds float collection elements.
 type Floats struct {
 	List   []float64          `json:"list"`
