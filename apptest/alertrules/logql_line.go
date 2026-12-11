@@ -3,6 +3,7 @@ package alertrules
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
 	"reflect"
 	"strconv"
 	"strings"
@@ -197,16 +198,19 @@ func sanitize(key string) string {
 	return s
 }
 
-// selects runs line through the pipeline and returns the labels it ends
-// with, or false when a filter drops the line.
-func (pl *pipeline) selects(line string) (map[string]string, bool) {
+// selects runs line through the pipeline and returns its trace: the labels
+// as each stage began and, last, as the pipeline ends. It returns false
+// when a filter drops the line.
+func (pl *pipeline) selects(line string) ([]map[string]string, bool) {
 	labels := map[string]string{}
 	for _, m := range pl.selector {
 		if m.op == "=" {
 			labels[m.name] = m.value
 		}
 	}
+	trace := make([]map[string]string, 0, len(pl.stages)+1)
 	for _, st := range pl.stages {
+		trace = append(trace, maps.Clone(labels))
 		switch s := st.(type) {
 		case *lineFilter:
 			if !s.passes(line) {
@@ -222,7 +226,7 @@ func (pl *pipeline) selects(line string) (map[string]string, bool) {
 			s.apply(labels)
 		}
 	}
-	return labels, true
+	return append(trace, labels), true
 }
 
 // passes applies a line filter. Its or alternatives widen a positive filter
@@ -278,15 +282,24 @@ func (s *parserStage) extract(line string, labels map[string]string, selector []
 	}
 }
 
+// apply runs the stage as Loki's LabelsFormatter.Process does: a rename
+// skips an absent source, and every template reads one copy of the labels
+// taken when the stage's first template runs.
 func (f *labelFormat) apply(labels map[string]string) {
+	var data map[string]string
 	for _, d := range f.defs {
 		if d.rename {
-			labels[d.name] = labels[d.source]
-			delete(labels, d.source)
+			if v, ok := labels[d.source]; ok {
+				delete(labels, d.source)
+				labels[d.name] = v
+			}
 			continue
 		}
+		if data == nil {
+			data = maps.Clone(labels)
+		}
 		var b bytes.Buffer
-		if d.tmpl.Execute(&b, labels) != nil {
+		if d.tmpl.Execute(&b, data) != nil {
 			labels["__error__"] = "TemplateFormatErr"
 			continue
 		}
@@ -294,8 +307,10 @@ func (f *labelFormat) apply(labels map[string]string) {
 	}
 }
 
-// evalLabels applies a label filter. An absent label reads as "", and a
-// numeric comparison drops a value that is not a number.
+// evalLabels applies a label filter as Loki v3.7.0 does. A string
+// comparison reads an absent label as ""; a numeric one drops a line that
+// lacks the label, and keeps a line whose value is not a number, setting
+// __error__ unless one is set.
 func evalLabels(e labelExpr, labels map[string]string) bool {
 	switch x := e.(type) {
 	case *labelBinary:
@@ -304,27 +319,38 @@ func evalLabels(e labelExpr, labels map[string]string) bool {
 		}
 		return evalLabels(x.left, labels) && evalLabels(x.right, labels)
 	case *labelCompare:
-		return x.matches(labels[x.name])
+		v, has := labels[x.name]
+		if !x.numeric {
+			return x.matches(v)
+		}
+		if !has {
+			return false
+		}
+		n, err := strconv.ParseFloat(v, 64)
+		if err != nil {
+			if _, failed := labels["__error__"]; !failed {
+				labels["__error__"] = "LabelFilterErr"
+			}
+			return true
+		}
+		return x.matchesNumber(n)
 	}
 	return false
 }
 
 func (c *labelCompare) matches(v string) bool {
-	if !c.numeric {
-		switch c.op {
-		case "=":
-			return v == c.value
-		case "!=":
-			return v != c.value
-		case "=~":
-			return c.re.MatchString(v)
-		}
-		return !c.re.MatchString(v)
+	switch c.op {
+	case "=":
+		return v == c.value
+	case "!=":
+		return v != c.value
+	case "=~":
+		return c.re.MatchString(v)
 	}
-	n, err := strconv.ParseFloat(v, 64)
-	if err != nil {
-		return false
-	}
+	return !c.re.MatchString(v)
+}
+
+func (c *labelCompare) matchesNumber(n float64) bool {
 	switch c.op {
 	case "=", "==":
 		return n == c.number

@@ -41,8 +41,9 @@ const (
 		" or absent_over_time({container=\"manade\"} |= `msg=\"pass record\"` or `msg=\"manade is starting\"` or `msg=\"manade is still starting\"` or `msg=\"manade finished starting\"` [24h])"
 	manadeStarts = "sum by (pool) (sum_over_time({container=\"manade\"} |= `msg=\"pass record\"` | logfmt | unwrap start_errors [15m])) > 0" +
 		" unless sum by (pool) (sum_over_time({container=\"manade\"} |= `msg=\"pass record\"` | logfmt | unwrap starts [15m])) > 0"
-	manadeBoot = "last_over_time({container=\"manade\"} |= `msg=\"manade is starting\"` or `msg=\"manade finished starting\"` | logfmt msg, pool" +
+	manadeBoot = "last_over_time({container=\"manade\"} |= `msg=\"manade is starting\"` or `msg=\"manade is still starting\"` or `msg=\"manade finished starting\"` | logfmt" +
 		" | label_format booting=`{{ if eq .msg \"manade finished starting\" }}0{{ else }}1{{ end }}` | unwrap booting [10m]) by (pool) == 1"
+	manadePollAge   = "last_over_time({container=\"manade\"} |= `msg=\"pass record\"` | logfmt | unwrap poll_age_seconds [10m]) by (pool) > 300"
 	certFailed      = "last_over_time({container=\"cert-converter\"} |= `scan complete` | logfmt failed | unwrap failed [13h]) by (container) > 0"
 	certUnreachable = "(last_over_time({container=\"cert-converter\"} |= `scan complete` | logfmt unreadable | unwrap unreadable [13h]) by (container)" +
 		" + last_over_time({container=\"cert-converter\"} |= `scan complete` | logfmt unresolved | unwrap unresolved [13h]) by (container)) > 0"
@@ -66,7 +67,7 @@ func manadeLines(t *testing.T) []string {
 		l.Info("manade is starting")
 		l.Info("manade is still starting")
 		l.Info("manade finished starting")
-		l.Info("pass record", "start_errors", 0, "starts", 2)
+		l.Info("pass record", "start_errors", 0, "starts", 2, "poll_age_seconds", 12)
 	})
 }
 
@@ -105,11 +106,25 @@ func TestCheckLogQLShippedShapes(t *testing.T) {
 			[]alertRule{{"ManadeDown", manadeDown}, {"ManadeRunnerStartsFailing", manadeStarts}},
 			nil,
 		},
-		{"manade's label_format state rule with named keys", manadeLines, []alertRule{{"ManadeBootStalled", manadeBoot}}, nil},
 		{
-			"a label_format state rule over a bare logfmt", manadeLines,
-			[]alertRule{{"ManadeBootStalled", strings.Replace(manadeBoot, "logfmt msg, pool", "logfmt", 1)}},
-			[]string{"alertrules: ManadeBootStalled: pipeline 1 is a state rule, a last_over_time over unwrap, whose parser stage names no keys, so each line is its own series"},
+			"manade's state rules over a bare logfmt, grouped by inside the range", manadeLines,
+			[]alertRule{{"ManadeBootStalled", manadeBoot}, {"ManadePollStalled", manadePollAge}},
+			nil,
+		},
+		{
+			"a label_format state rule with named keys", manadeLines,
+			[]alertRule{{"ManadeBootStalled", strings.Replace(manadeBoot, "| logfmt |", "| logfmt msg, pool |", 1)}},
+			nil,
+		},
+		{
+			"a state rule over a bare logfmt grouped only outside the range", manadeLines,
+			[]alertRule{{"ManadePollStalled", "max by (pool) (last_over_time({container=\"manade\"} |= `msg=\"pass record\"` | logfmt | unwrap poll_age_seconds [10m])) > 300"}},
+			[]string{"alertrules: ManadePollStalled: pipeline 1 is a state rule, a last_over_time over unwrap, whose parser stage names no keys and whose range aggregation has no by grouping, so each line is its own series"},
+		},
+		{
+			"a state rule over a bare logfmt grouped without on the range", manadeLines,
+			[]alertRule{{"ManadePollStalled", "last_over_time({container=\"manade\"} |= `msg=\"pass record\"` | logfmt | unwrap poll_age_seconds [10m]) without (starts) > 300"}},
+			[]string{"alertrules: ManadePollStalled: pipeline 1 is a state rule, a last_over_time over unwrap, whose parser stage names no keys and whose range aggregation has no by grouping, so each line is its own series"},
 		},
 		{
 			"cert-converter's named state rules", certLines,
@@ -132,7 +147,7 @@ func TestCheckLogQLShippedShapes(t *testing.T) {
 				return render(t, slogx.Text, func(l *slog.Logger) { l.Warn("UPS event", "event", "ONBATT") })
 			},
 			[]alertRule{{"NutUpsdOnBattery", nutStateBare}},
-			[]string{"alertrules: NutUpsdOnBattery: pipeline 1 is a state rule, a last_over_time over unwrap, whose parser stage names no keys, so each line is its own series"},
+			nil,
 		},
 	}
 	for _, tt := range tests {
@@ -155,6 +170,13 @@ func TestCheckLogQLSelection(t *testing.T) {
 		lines := render(t, slogx.Text, func(l *slog.Logger) { l.Info("scan finished", "failed", 0) })
 		report(t, checkLogQL(t, []alertRule{{"CertConverterConversionFailed", certFailed}}, alertrules.LogQL{Lines: lines}), []string{
 			"alertrules: CertConverterConversionFailed: pipeline 1 selects none of LogQL.Lines: the code no longer writes its line, or the test did not run the path that does",
+		})
+	})
+	t.Run("a numeric filter over text keeps the line with __error__", func(t *testing.T) {
+		lines := render(t, slogx.Text, func(l *slog.Logger) { l.Info("pass", "took", 12*time.Millisecond) })
+		kept := "sum by (container) (count_over_time({container=\"c\"} |= `pass` | logfmt | took > 5 [1h])) > 0"
+		report(t, checkLogQL(t, []alertRule{{"X", kept}, {"Y", strings.Replace(kept, "took > 5", "took > 5 | __error__=``", 1)}}, alertrules.LogQL{Lines: lines}), []string{
+			"alertrules: Y: pipeline 1 selects none of LogQL.Lines: the code no longer writes its line, or the test did not run the path that does",
 		})
 	})
 	t.Run("a negative line filter and a regexp line filter", func(t *testing.T) {
@@ -222,6 +244,26 @@ func TestCheckLogQLFields(t *testing.T) {
 			[]string{"alertrules: X: pipeline 1 reads label missing, which no selected line carries"},
 		},
 		{"a label filter's own field need not be a key", seadexNoCond, seadexLines, nil},
+		{
+			"a rename of a parser label", "sum by (p) (count_over_time({container=\"c\"} |= `pass` | logfmt | label_format p=pool [1h])) > 0",
+			func(t *testing.T) []string {
+				return render(t, slogx.Text, func(l *slog.Logger) { l.Info("pass", "pool", "p1") })
+			},
+			nil,
+		},
+		{
+			"a rename of a label no line carries", "sum by (p) (count_over_time({container=\"c\"} |= `pass` | logfmt | label_format p=pool [1h])) > 0",
+			func(t *testing.T) []string { return render(t, slogx.Text, func(l *slog.Logger) { l.Info("pass") }) },
+			[]string{
+				"alertrules: X: pipeline 1 reads label pool, which no selected line carries",
+				"alertrules: X: pipeline 1 reads label p, which no selected line carries",
+			},
+		},
+		{
+			"an unwrapped template that fails on the lines", "last_over_time({container=\"c\"} |= `pass` | logfmt | label_format x=`{{.msg.nope}}` | unwrap x [1h]) by (container) > 0",
+			func(t *testing.T) []string { return render(t, slogx.Text, func(l *slog.Logger) { l.Info("pass") }) },
+			[]string{"alertrules: X: pipeline 1 unwraps x, which a selected line lacks or does not hold as a number"},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

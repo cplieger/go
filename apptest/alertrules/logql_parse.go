@@ -13,12 +13,9 @@ import (
 // *aggNode or *rangeNode.
 type logExpr any
 
-type binaryNode struct {
-	left, right logExpr
-	op          string
-}
+type binaryNode struct{ left, right logExpr }
 
-type numberNode struct{ v float64 }
+type numberNode struct{}
 
 // aggNode is an outer aggregation: sum, max and the others over a metric
 // query.
@@ -28,11 +25,13 @@ type aggNode struct {
 	grouping []string
 }
 
-// rangeNode is a range aggregation over one log pipeline.
+// rangeNode is a range aggregation over one log pipeline; by is set when
+// its grouping is by, not without.
 type rangeNode struct {
 	pipe     *pipeline
 	op       string
 	grouping []string
+	by       bool
 }
 
 type pipeline struct {
@@ -40,10 +39,7 @@ type pipeline struct {
 	stages   []stage
 }
 
-type matcher struct {
-	re              *regexp.Regexp
-	name, op, value string
-}
+type matcher struct{ name, op, value string }
 
 // stage is one pipeline stage: *lineFilter, *parserStage, *labelFilter,
 // *labelFormat or *unwrapStage.
@@ -219,15 +215,15 @@ func (p *logParser) binary(minPrec int) logExpr {
 		if op == "^" {
 			next = prec
 		}
-		left = &binaryNode{op: op, left: left, right: p.binary(next)}
+		left = &binaryNode{left: left, right: p.binary(next)}
 	}
 }
 
 func (p *logParser) unary() logExpr {
 	if p.is(tokOp, "-") {
 		p.next()
-		n := p.number()
-		return &numberNode{v: -n}
+		p.number()
+		return &numberNode{}
 	}
 	return p.primary()
 }
@@ -245,7 +241,8 @@ func (p *logParser) primary() logExpr {
 	t := p.peek()
 	switch {
 	case t.kind == tokNumber:
-		return &numberNode{v: p.number()}
+		p.number()
+		return &numberNode{}
 	case p.is(tokOp, "("):
 		p.next()
 		e := p.binary(1)
@@ -260,13 +257,14 @@ func (p *logParser) primary() logExpr {
 	return nil
 }
 
-func (p *logParser) grouping() []string {
+// grouping reads an optional by or without clause; by reports which.
+func (p *logParser) grouping() (labels []string, by bool) {
 	if !p.is(tokIdent, "by") && !p.is(tokIdent, "without") {
-		return nil
+		return nil, false
 	}
-	p.next()
+	by = p.next().text == "by"
 	p.expect("(")
-	labels := []string{}
+	labels = []string{}
 	for !p.is(tokOp, ")") {
 		labels = append(labels, p.ident())
 		if !p.is(tokOp, ",") {
@@ -275,12 +273,12 @@ func (p *logParser) grouping() []string {
 		p.next()
 	}
 	p.expect(")")
-	return labels
+	return labels, by
 }
 
 func (p *logParser) agg() logExpr {
 	n := &aggNode{op: p.ident()}
-	n.grouping = p.grouping()
+	n.grouping, _ = p.grouping()
 	p.expect("(")
 	if n.op == opTopk || n.op == opBottomk {
 		p.number()
@@ -288,7 +286,8 @@ func (p *logParser) agg() logExpr {
 	}
 	n.inner = p.binary(1)
 	p.expect(")")
-	n.grouping = append(n.grouping, p.grouping()...)
+	after, _ := p.grouping()
+	n.grouping = append(n.grouping, after...)
 	return n
 }
 
@@ -308,7 +307,7 @@ func (p *logParser) rangeAgg() logExpr {
 		p.next()
 	}
 	p.expect(")")
-	n.grouping = p.grouping()
+	n.grouping, n.by = p.grouping()
 	return n
 }
 
@@ -338,7 +337,7 @@ func (p *logParser) selector() []matcher {
 		}
 		m.value = p.str()
 		if m.op == "=~" || m.op == "!~" {
-			m.re = p.anchored(m.value)
+			p.anchored(m.value)
 		}
 		out = append(out, m)
 		if !p.is(tokOp, ",") {

@@ -33,7 +33,7 @@ type LogQL struct {
 // its parser stage fits the rule's shape, its level filters are upper case,
 // its code filters name listed codes, it selects one of app.Lines, and
 // every label it groups by, formats from or unwraps comes from the stream
-// selector, a label_format stage or a key the selected lines carry. It
+// selector or is a key the selected lines carry. It
 // also checks Released and, with Alternative, the alert names against
 // dir/promql.yaml. Each finding is one t.Errorf, naming the alert and the
 // pipeline's position, never a line's text.
@@ -95,12 +95,13 @@ func Matches(t testing.TB, path, alert, line string) bool {
 	})
 }
 
-// placed is one pipeline in its expression: its range aggregation and
-// every grouping label that applies to it.
+// placed is one pipeline in its expression: its range aggregation, whether
+// that groups by, and every grouping label that applies to it.
 type placed struct {
 	pipe     *pipeline
 	rangeOp  string
 	grouping []string
+	rangeBy  bool
 }
 
 func pipelinesOf(e logExpr) []placed {
@@ -114,7 +115,7 @@ func pipelinesOf(e logExpr) []placed {
 		case *aggNode:
 			walk(x.inner, append(slices.Clip(grouping), x.grouping...))
 		case *rangeNode:
-			out = append(out, placed{pipe: x.pipe, rangeOp: x.op, grouping: append(slices.Clip(grouping), x.grouping...)})
+			out = append(out, placed{pipe: x.pipe, rangeOp: x.op, rangeBy: x.by, grouping: append(slices.Clip(grouping), x.grouping...)})
 		}
 	}
 	walk(e, nil)
@@ -130,10 +131,10 @@ func checkLogRule(r *Rule, app *LogQL) []string {
 	for i, p := range pipelinesOf(e) {
 		at := fmt.Sprintf("%s: pipeline %d", r.Alert, i+1)
 		out = append(out, p.stages(at, app.Codes)...)
-		var selected []map[string]string
+		var selected [][]map[string]string
 		for _, line := range app.Lines {
-			if labels, ok := p.pipe.selects(line); ok {
-				selected = append(selected, labels)
+			if trace, ok := p.pipe.selects(line); ok {
+				selected = append(selected, trace)
 			}
 		}
 		if len(selected) == 0 {
@@ -146,8 +147,8 @@ func checkLogRule(r *Rule, app *LogQL) []string {
 }
 
 // stages checks the pipeline's stages: one parser stage at most, named
-// keys in a state rule, no label filter after named keys, upper-case
-// level filters and code filters naming listed codes.
+// keys or a by grouping on the range in a state rule, no label filter after
+// named keys, upper-case level filters and code filters naming listed codes.
 func (p *placed) stages(at string, codes health.Codes) []string {
 	var out []string
 	var parser *parserStage
@@ -165,8 +166,8 @@ func (p *placed) stages(at string, codes health.Codes) []string {
 			out = append(out, labelValueFindings(at, s.expr, codes)...)
 		}
 	}
-	if p.state() && (parser == nil || len(parser.keys) == 0) {
-		out = append(out, at+" is a state rule, a last_over_time over unwrap, whose parser stage names no keys, so each line is its own series")
+	if p.state() && !p.rangeBy && (parser == nil || len(parser.keys) == 0) {
+		out = append(out, at+" is a state rule, a last_over_time over unwrap, whose parser stage names no keys and whose range aggregation has no by grouping, so each line is its own series")
 	}
 	return out
 }
@@ -217,34 +218,32 @@ func codeFilterFindings(at string, c *labelCompare, codes health.Codes) []string
 
 // fields checks that every label the pipeline groups by, formats from or
 // unwraps comes from the stream selector, an earlier label_format stage or
-// the parser stage, and is a key of the selected lines.
-func (p *placed) fields(at string, selected []map[string]string) []string {
-	src := &sources{at: at, selected: selected}
+// the parser stage, and is a key of the selected lines: a label_format
+// input as its stage began, the others as the pipeline ends. selected holds
+// each selected line's trace from pipeline.selects.
+func (p *placed) fields(at string, selected [][]map[string]string) []string {
+	src := &sources{at: at}
 	for _, m := range p.pipe.selector {
 		src.stream = append(src.stream, m.name)
 	}
 	var out []string
 	unwrapped := ""
-	for _, st := range p.pipe.stages {
+	for i, st := range p.pipe.stages {
 		switch s := st.(type) {
 		case *parserStage:
 			src.parser = s
 		case *labelFormat:
-			for _, d := range s.defs {
-				for _, in := range d.inputs {
-					out = append(out, src.someLine(in)...)
-				}
-				src.defined = append(src.defined, d.name)
-			}
+			out = append(out, src.format(s, column(selected, i))...)
 		case *unwrapStage:
 			unwrapped = s.field
 		}
 	}
+	ended := column(selected, len(p.pipe.stages))
 	for _, label := range p.grouping {
-		out = append(out, src.someLine(label)...)
+		out = append(out, src.someLine(label, ended)...)
 	}
 	if unwrapped != "" {
-		out = append(out, src.unwrap(unwrapped)...)
+		out = append(out, src.unwrap(unwrapped, ended)...)
 	}
 	return out
 }
@@ -254,17 +253,42 @@ func (p *placed) fields(at string, selected []map[string]string) []string {
 type sources struct {
 	parser          *parserStage
 	at              string
-	selected        []map[string]string
 	stream, defined []string
 }
 
-// given reports a label no source can give, or whether the stream or a
-// label_format stage gives it; a label it neither refuses nor accepts comes
-// from the parser stage.
+// column is each trace's labels as stage i began.
+func column(traces [][]map[string]string, i int) []map[string]string {
+	out := make([]map[string]string, len(traces))
+	for j, trace := range traces {
+		out[j] = trace[i]
+	}
+	return out
+}
+
+// format checks a label_format stage's inputs against began, the labels as
+// the stage began, then records the names it defines.
+func (s *sources) format(f *labelFormat, began []map[string]string) []string {
+	var out []string
+	for _, d := range f.defs {
+		for _, in := range d.inputs {
+			out = append(out, s.someLine(in, began)...)
+		}
+	}
+	for _, d := range f.defs {
+		s.defined = append(s.defined, d.name)
+	}
+	return out
+}
+
+// given reports a label no source can give, or whether the stream gives
+// it; a label it neither refuses nor accepts comes from a label_format
+// stage or the parser stage, and so from the selected lines.
 func (s *sources) given(label string) (problem string, fixed bool) {
 	switch {
-	case slices.Contains(s.stream, label), slices.Contains(s.defined, label):
+	case slices.Contains(s.stream, label):
 		return "", true
+	case slices.Contains(s.defined, label):
+		return "", false
 	case s.parser == nil:
 		return fmt.Sprintf("%s reads label %s, which no stream matcher, label_format stage or parser stage gives", s.at, label), false
 	case len(s.parser.keys) > 0 && !slices.ContainsFunc(s.parser.keys, func(k parserKey) bool { return k.label == label }):
@@ -273,34 +297,34 @@ func (s *sources) given(label string) (problem string, fixed bool) {
 	return "", false
 }
 
-func (s *sources) carried(label string) bool {
-	return slices.ContainsFunc(s.selected, func(l map[string]string) bool { _, has := l[label]; return has })
+func carried(labels []map[string]string, label string) bool {
+	return slices.ContainsFunc(labels, func(l map[string]string) bool { _, has := l[label]; return has })
 }
 
 // someLine checks a grouping label or a template input: given, and a key
-// of at least one selected line when the parser gives it.
-func (s *sources) someLine(label string) []string {
+// of at least one of labels unless the stream gives it.
+func (s *sources) someLine(label string, labels []map[string]string) []string {
 	problem, fixed := s.given(label)
 	switch {
 	case problem != "":
 		return []string{problem}
-	case !fixed && !s.carried(label):
+	case !fixed && !carried(labels, label):
 		return []string{fmt.Sprintf("%s reads label %s, which no selected line carries", s.at, label)}
 	}
 	return nil
 }
 
-// unwrap checks the unwrapped field: given, and a number in every
-// selected line, since Loki unwraps the value as a float.
-func (s *sources) unwrap(field string) []string {
+// unwrap checks the unwrapped field: given, and a number in every one of
+// labels, since Loki unwraps the value as a float.
+func (s *sources) unwrap(field string, labels []map[string]string) []string {
 	problem, fixed := s.given(field)
 	if problem != "" {
 		return []string{problem}
 	}
-	if fixed && !s.carried(field) {
+	if fixed && !carried(labels, field) {
 		return nil
 	}
-	for _, l := range s.selected {
+	for _, l := range labels {
 		v, has := l[field]
 		if _, err := strconv.ParseFloat(v, 64); !has || err != nil {
 			return []string{fmt.Sprintf("%s unwraps %s, which a selected line lacks or does not hold as a number", s.at, field)}
