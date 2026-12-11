@@ -1942,9 +1942,11 @@ var sanctionedCalls = map[string][]string{
 	// net/http's own retry contract: the listener's accept failure and the
 	// two answers net/http asks of it (net/http/server.go:3583-3594).
 	"ops.go:Accept": {"Accept", "Timeout", "Temporary"},
-	// net/http's own server, whose methods belong to the standard library, and
-	// this package's own grace constant, whose String is time.Duration's.
-	"ops.go:stopped": {"Close", "String"},
+	// net/http's own server, which ListenOps built, so its Close is the
+	// standard library's.
+	"ops.go:cutProbes": {"Close"},
+	// This package's own grace constant, whose String is time.Duration's.
+	"ops.go:stopped": {"String"},
 	// The descent over the standard library's own wrapper types.
 	"server.go:stdChildren": {"Unwrap"},
 }
