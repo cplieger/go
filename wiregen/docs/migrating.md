@@ -2,7 +2,7 @@
 
 Each breaking release of wiregen v3 lists here what to change before upgrading to it, newest first, in three parts: your source, the wire, and stored state.
 
-## Upgrading to the next dev tag
+## Upgrading to v3.0.0-dev.33
 
 ### Source
 
@@ -16,7 +16,7 @@ Each breaking release of wiregen v3 lists here what to change before upgrading t
 
 None. Regenerate every output and commit it, and deploy the regenerated document and client together.
 
-## Upgrading to v3.0.0-dev.29
+## Upgrading to v3.0.0-dev.30
 
 ### Source
 

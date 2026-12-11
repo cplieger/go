@@ -6,7 +6,7 @@ require (
 	github.com/cplieger/go/errcode v1.0.0-dev.5
 	github.com/cplieger/go/httpserver/v3 v3.0.0-dev.15
 	github.com/cplieger/go/httpwire v1.0.0-dev.34
-	github.com/cplieger/go/scheduler/v3 v3.0.0-dev.5
+	github.com/cplieger/go/scheduler/v3 v3.0.0-dev.7
 	github.com/cplieger/go/wiregen/v3 v3.0.0-dev.27
 )
 

@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/cplieger/go/errcode"
 )
 
 // OpenAPIInfo is the OpenAPI document's info object.
@@ -216,7 +218,7 @@ func (b *docBuilder) componentSchemas() (map[string]any, error) {
 func (b *docBuilder) addVariants(c *components) error {
 	variants := b.g.detailVariants()
 	for _, code := range slices.Sorted(maps.Keys(variants)) {
-		if err := c.add(b.variantName(code), "error code "+code, b.envelopeSchema(map[string]any{kwType: schemaString, kwConst: code}, variants[code])); err != nil {
+		if err := c.add(b.variantName(code), "error code "+string(code), b.envelopeSchema(map[string]any{kwType: schemaString, kwConst: string(code)}, variants[code])); err != nil {
 			return err
 		}
 	}
@@ -226,8 +228,8 @@ func (b *docBuilder) addVariants(c *components) error {
 // detailVariants is every code an error answer is discriminated by, with its
 // Catalog.Detail type or zero: each code at a row's status where any code
 // declares a detail type.
-func (g *generator) detailVariants() map[string]Type {
-	out := map[string]Type{}
+func (g *generator) detailVariants() map[errcode.Code]Type {
+	out := map[errcode.Code]Type{}
 	for i := range g.endpoints {
 		for _, refs := range g.endpoints[i].errorsByStatus() {
 			if detailed(refs) {
@@ -255,8 +257,8 @@ func detailed(refs []errorRef) bool {
 }
 
 // variantName is code's envelope component: the envelope with code fixed.
-func (b *docBuilder) variantName(code string) string {
-	return b.g.errorEnvelope.Name + "." + code
+func (b *docBuilder) variantName(code errcode.Code) string {
+	return b.g.errorEnvelope.Name + "." + string(code)
 }
 
 // envelopeSchema is the envelope's schema with code's schema codeSchema and
@@ -658,8 +660,8 @@ func (b *docBuilder) errorResponses(e *endpoint) map[string]any {
 		for _, er := range refs {
 			ext := map[string]any{}
 			maps.Copy(ext, er.entry)
-			codes[er.Code] = ext
-			names = append(names, er.Code)
+			codes[string(er.Code)] = ext
+			names = append(names, string(er.Code))
 		}
 		resp := map[string]any{
 			kwDescription:   http.StatusText(status) + ": " + strings.Join(names, ", "),
@@ -681,7 +683,7 @@ func (b *docBuilder) errorSchema(refs []errorRef) map[string]any {
 	if !detailed(refs) {
 		codes := make([]any, 0, len(refs))
 		for _, er := range refs {
-			codes = append(codes, er.Code)
+			codes = append(codes, string(er.Code))
 		}
 		return b.envelopeSchema(map[string]any{kwType: schemaString, kwEnum: codes}, Type{})
 	}
@@ -690,7 +692,7 @@ func (b *docBuilder) errorSchema(refs []errorRef) map[string]any {
 	for _, er := range refs {
 		ref := componentsRef + b.variantName(er.Code)
 		cases = append(cases, map[string]any{kwRef: ref})
-		mapping[er.Code] = ref
+		mapping[string(er.Code)] = ref
 	}
 	return map[string]any{"oneOf": cases, "discriminator": map[string]any{"propertyName": "code", "mapping": mapping}}
 }

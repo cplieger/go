@@ -5,7 +5,7 @@ import (
 	"strings"
 
 	"github.com/cplieger/go/errcode"
-	"github.com/cplieger/go/sse/v2/feedwire"
+	"github.com/cplieger/go/sse/v3/feedwire"
 )
 
 // clientConstants are the constants the client exports after ENDPOINTS, in
@@ -44,7 +44,7 @@ func (g *generator) emitClientConstants(w *strings.Builder) {
 func (g *generator) emitTableMaps(w *strings.Builder) {
 	t := g.Table
 	var codes, entries []string
-	seen := map[string]bool{}
+	seen := map[errcode.Code]bool{}
 	for i := range g.endpoints {
 		e := &g.endpoints[i]
 		for _, er := range e.Errors {
@@ -53,11 +53,11 @@ func (g *generator) emitTableMaps(w *strings.Builder) {
 			}
 			seen[er.Code] = true
 			// Derive, which Generate requires, refuses a code the catalog lacks.
-			spec, _ := t.Catalog.Lookup(errcode.Code(er.Code))
+			spec, _ := t.Catalog.Lookup(er.Code)
 			// The flags are the code's x-error-codes entry, as the spec's lists are.
 			noEffect, _ := er.entry["no_effect"].(bool)
 			preLookup, _ := er.entry["pre_lookup"].(bool)
-			codes = append(codes, er.Code)
+			codes = append(codes, string(er.Code))
 			entry := "{ status: " + strconv.Itoa(spec.Status) + ", remediation: " + tsQuote(spec.Remediation) +
 				", noEffect: " + strconv.FormatBool(noEffect) + ", preLookup: " + strconv.FormatBool(preLookup)
 			if er.detail != (Type{}) {

@@ -646,7 +646,7 @@ func TestWithSkipUpgrades_falseMatchesAbsentAndLastWins(t *testing.T) {
 	}
 }
 
-// TestWithSkipUpgrades_panicAfterTheSwitchIsStillLogged pins the godoc claim
+// TestWithSkipUpgrades_panicAfterTheSwitchIsStillLogged pins docs/access-logging.md's claim
 // that suppressing the record does not hide a crash mid-session: Recoverer logs
 // the panic and its stack from its own line, which is where a failure after the
 // handshake belongs — the access line it would have paired with says 101, since

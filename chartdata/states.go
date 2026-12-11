@@ -4,7 +4,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/cplieger/go/measure/v2"
+	"github.com/cplieger/go/measure/v3"
 )
 
 // Times is one row given to NewEventsFrame: its key and the instants of its

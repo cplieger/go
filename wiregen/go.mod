@@ -3,12 +3,12 @@ module github.com/cplieger/go/wiregen/v3
 go 1.27.5
 
 require (
-	github.com/cplieger/go/errcode v1.0.0-dev.4
+	github.com/cplieger/go/errcode v1.0.0-dev.5
 	github.com/cplieger/go/filesafe v1.3.0-dev.3
 	github.com/cplieger/go/httpserver/v3 v3.0.0-dev.15
 	github.com/cplieger/go/httpwire v1.0.0-dev.34
 	github.com/cplieger/go/sealed v1.1.0-dev.3
-	github.com/cplieger/go/sse/v2 v2.3.0-dev.28
+	github.com/cplieger/go/sse/v3 v3.0.0-dev.9
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
 	golang.org/x/tools v0.54.0
 )

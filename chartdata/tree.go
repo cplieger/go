@@ -3,7 +3,7 @@ package chartdata
 import (
 	"math"
 
-	"github.com/cplieger/go/measure/v2"
+	"github.com/cplieger/go/measure/v3"
 )
 
 // TreePart is a part given to a tree constructor: its key and its value, 0

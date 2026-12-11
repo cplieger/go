@@ -93,7 +93,12 @@ type boundFrame struct {
 	plan *plan
 	// next is the destination type of the member or element being read, nil
 	// where the walk cannot resolve one.
-	next       reflect.Type
+	next reflect.Type
+	// index counts an array's elements so far.
+	index int
+	// judged is false below an element a Go array destination has no room
+	// for, which json.Unmarshal skips unread.
+	judged     bool
 	object     bool
 	expectName bool
 }
@@ -212,14 +217,17 @@ func (b *bounder) end() error {
 // element charges one array element. An object member is charged at its name
 // instead, and a top-level value is an element of nothing.
 func (b *bounder) element() error {
-	if f := b.open(); f == nil || f.object {
+	f := b.open()
+	if f == nil || f.object {
 		return nil
 	}
+	f.index++
 	return b.charge()
 }
 
 // name charges one object member, refuses the first repeat of a key under
-// the object's plan, and resolves the member's destination type.
+// the object's plan, and an unknown member under RefuseUnknownFields, and
+// resolves the member's destination type.
 func (b *bounder) name(key string) error {
 	if err := b.charge(); err != nil {
 		return err
@@ -237,6 +245,9 @@ func (b *bounder) name(key string) error {
 		f.seen = make(map[string]struct{})
 	}
 	f.seen[seen] = struct{}{}
+	if b.lim.RefuseUnknownFields && f.judged && f.plan.unknown(key, seen) {
+		return fmt.Errorf("%w: the member name ending at byte %d", ErrUnknownField, b.dec.InputOffset())
+	}
 	f.next = f.plan.member(key, seen)
 	return nil
 }
@@ -263,9 +274,10 @@ func (b *bounder) push(object bool) error {
 	if b.depth >= b.lim.MaxDepth {
 		return b.limit(KindDepth, b.lim.MaxDepth)
 	}
-	dst := b.root
+	dst, judged := b.root, true
 	if p := b.open(); p != nil {
 		dst = p.next
+		judged = p.judged && (!p.plan.array || p.index <= p.plan.arrayLen)
 	}
 	if b.depth == len(b.stack) {
 		b.stack = append(b.stack, boundFrame{})
@@ -273,6 +285,8 @@ func (b *bounder) push(object bool) error {
 	f := &b.stack[b.depth]
 	f.plan = planFor(dst)
 	f.next = f.plan.elem
+	f.index = 0
+	f.judged = judged
 	f.object = object
 	f.expectName = object
 	if len(f.seen) > maxReusedSeen {
