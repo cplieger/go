@@ -837,49 +837,130 @@ func TestWithFixedHosts_tunnelsByName(t *testing.T) {
 }
 
 // A redirect from a listed host to an unlisted one takes the checked-IP
-// tunnel, so an unlisted host that resolves to a private address is refused
-// before the proxy sees it.
+// tunnel, for an exact entry and for a suffix entry, so an unlisted host that
+// resolves to a private address is refused before the proxy sees it.
 func TestWithFixedHosts_redirectOffTheListIsChecked(t *testing.T) {
 	t.Parallel()
-	cases := map[string]struct {
-		ip        netip.Addr
-		wantCalls []string
-	}{
-		"public":  {ip: publicV4, wantCalls: []string{"CONNECT example.com:80 HTTP/1.1", "CONNECT 8.8.8.8:80 HTTP/1.1"}},
-		"private": {ip: netip.MustParseAddr("10.0.0.1"), wantCalls: []string{"CONNECT example.com:80 HTTP/1.1"}},
+	for list, entry := range map[string]struct{ fixed, from string }{
+		"exact":  {fixed: "example.com", from: "example.com"},
+		"suffix": {fixed: ".example.com", from: "api.example.com"},
+	} {
+		cases := map[string]struct {
+			ip        netip.Addr
+			wantCalls []string
+		}{
+			"public":  {ip: publicV4, wantCalls: []string{"CONNECT " + entry.from + ":80 HTTP/1.1", "CONNECT 8.8.8.8:80 HTTP/1.1"}},
+			"private": {ip: netip.MustParseAddr("10.0.0.1"), wantCalls: []string{"CONNECT " + entry.from + ":80 HTTP/1.1"}},
+		}
+		for name, tc := range cases {
+			t.Run(list+"/"+name, func(t *testing.T) {
+				t.Parallel()
+				origin := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if r.Host == entry.from {
+						http.Redirect(w, r, "http://other.example.org/", http.StatusFound)
+						return
+					}
+					_, _ = io.WriteString(w, "origin:"+r.Host)
+				}))
+				origin.Config.ErrorLog = log.New(io.Discard, "", 0)
+				origin.Start()
+				t.Cleanup(origin.Close)
+				p := newConnectProxy(t, false, func(p *connectProxy) { p.origin = origin.Listener.Addr().String() })
+				client := proxiedClient(t, nil, WithResolver(nameResolver{"other.example.org": {tc.ip}}),
+					WithProxy(proxyAt(p.url("http"))), WithFixedHosts(entry.fixed), WithAllowedPorts(80))
+
+				body, err := getBody(t, client, "http://"+entry.from+"/")
+				if tc.ip == publicV4 && (err != nil || body != "origin:other.example.org") {
+					t.Errorf("GET = %q, %v; want origin:other.example.org after the redirect", body, err)
+				}
+				if tc.ip != publicV4 {
+					if e, ok := errors.AsType[*Error](err); !ok || e.Kind != KindNonPublicIP {
+						t.Errorf("GET error = %v, want an *Error of KindNonPublicIP for the redirect", err)
+					}
+				}
+				var lines []string
+				for _, r := range p.requests() {
+					lines = append(lines, r.line)
+				}
+				if !slices.Equal(lines, tc.wantCalls) {
+					t.Errorf("proxy saw %q, want %q", lines, tc.wantCalls)
+				}
+			})
+		}
 	}
-	for name, tc := range cases {
+}
+
+// A leading-dot entry admits a host with at least one label before the
+// suffix, named in the tunnel as requested and never resolved client-side;
+// case and one trailing dot are ignored on both sides.
+func TestWithFixedHosts_suffixEntryTunnelsASubdomainByName(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct{ entry, host, want string }{
+		"one label":           {entry: ".notify.windows.com", host: "wns2-db5p.notify.windows.com", want: "wns2-db5p.notify.windows.com"},
+		"two labels":          {entry: ".notify.windows.com", host: "a.wns2.notify.windows.com", want: "a.wns2.notify.windows.com"},
+		"case and root label": {entry: ".Notify.Windows.COM.", host: "WNS2-db5p.notify.windows.com.", want: "wns2-db5p.notify.windows.com"},
+	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			origin := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.Host == "example.com" {
-					http.Redirect(w, r, "http://other.example.com/", http.StatusFound)
-					return
-				}
-				_, _ = io.WriteString(w, "origin:"+r.Host)
-			}))
-			origin.Config.ErrorLog = log.New(io.Discard, "", 0)
-			origin.Start()
-			t.Cleanup(origin.Close)
+			origin := plainOrigin(t)
 			p := newConnectProxy(t, false, func(p *connectProxy) { p.origin = origin.Listener.Addr().String() })
-			client := proxiedClient(t, nil, WithResolver(nameResolver{"other.example.com": {tc.ip}}),
-				WithProxy(proxyAt(p.url("http"))), WithFixedHosts("example.com"), WithAllowedPorts(80))
+			resolver := &tallyResolver{}
+			client := proxiedClient(t, nil, WithResolver(resolver), WithProxy(proxyAt(p.url("http"))),
+				WithFixedHosts("example.com", tc.entry), WithAllowedPorts(80))
+			body, err := getBody(t, client, "http://"+tc.host+"/")
+			if err != nil || body != "origin:"+tc.host {
+				t.Fatalf("GET = %q, %v; want origin:%s", body, err, tc.host)
+			}
+			if got := p.requests(); len(got) != 1 || got[0].line != "CONNECT "+tc.want+":80 HTTP/1.1" {
+				t.Errorf("proxy saw %+v, want one CONNECT %s:80", got, tc.want)
+			}
+			if n := resolver.calls.Load(); n != 0 {
+				t.Errorf("resolver asked %d times, want 0 for a host under a listed suffix", n)
+			}
+		})
+	}
+}
 
-			body, err := getBody(t, client, "http://example.com/")
-			if tc.ip == publicV4 && (err != nil || body != "origin:other.example.com") {
-				t.Errorf("GET = %q, %v; want origin:other.example.com after the redirect", body, err)
+// A suffix entry never admits the bare name, a look-alike sharing its tail,
+// or a host under it that is not a valid name: each takes the checked-IP
+// tunnel, or is refused before the proxy.
+func TestWithFixedHosts_suffixEntryLeavesOtherHostsChecked(t *testing.T) {
+	t.Parallel()
+	resolver := nameResolver{"notify.windows.com": {publicV4}, "evilnotify.windows.com": {publicV4}}
+	for name, host := range map[string]string{
+		"bare name":  "notify.windows.com",
+		"look-alike": "evilnotify.windows.com",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p := newConnectProxy(t, false, nil)
+			tr := SafeTransport(WithResolver(resolver), WithProxy(proxyAt(p.url("http"))), WithFixedHosts(".notify.windows.com"))
+			conn, err := tr.DialContext(t.Context(), "tcp", host+":443")
+			if err != nil {
+				t.Fatalf("dial %s: %v", host, err)
 			}
-			if tc.ip != publicV4 {
-				if e, ok := errors.AsType[*Error](err); !ok || e.Kind != KindNonPublicIP {
-					t.Errorf("GET error = %v, want an *Error of KindNonPublicIP for the redirect", err)
-				}
+			_ = conn.Close()
+			if got := p.requests(); len(got) != 1 || got[0].line != "CONNECT 8.8.8.8:443 HTTP/1.1" {
+				t.Errorf("proxy saw %+v, want one CONNECT 8.8.8.8:443", got)
 			}
-			var lines []string
-			for _, r := range p.requests() {
-				lines = append(lines, r.line)
+		})
+	}
+	for name, host := range map[string]string{
+		"interior space": "a b.notify.windows.com",
+		"empty label":    ".notify.windows.com",
+		"non-ASCII":      "bücher.notify.windows.com",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p := newConnectProxy(t, false, nil)
+			tr := SafeTransport(WithResolver(resolver), WithProxy(proxyAt(p.url("http"))), WithFixedHosts(".notify.windows.com"))
+			conn, err := tr.DialContext(t.Context(), "tcp", host+":443")
+			if err == nil {
+				_ = conn.Close()
+				t.Fatalf("dial %q succeeded, want a refusal", host)
 			}
-			if !slices.Equal(lines, tc.wantCalls) {
-				t.Errorf("proxy saw %q, want %q", lines, tc.wantCalls)
+			if n := p.conns.Load(); n != 0 {
+				t.Errorf("proxy accepted %d connections, want 0", n)
 			}
 		})
 	}
@@ -895,6 +976,13 @@ func TestWithFixedHosts_refusesAnInvalidEntry(t *testing.T) {
 		"IP literal":     "10.0.0.1",
 		"empty":          "",
 		"over 253 bytes": strings.Repeat("a.", 126) + "ab",
+		"dot alone":      ".",
+		"two dots":       "..",
+		"double dot":     "..notify.windows.com",
+		"inner empty":    ".notify..windows.com",
+		"suffix a TLD":   ".com",
+		"suffix an IP":   ".10.0.0.1",
+		"dotted space":   ".notify windows.com",
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
