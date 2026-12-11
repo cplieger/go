@@ -11,8 +11,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-
-	"github.com/cplieger/go/httpwire"
 )
 
 // OpenAPIInfo is the OpenAPI document's info object.
@@ -48,9 +46,13 @@ const (
 	componentsRef = "#/components/schemas/"
 )
 
-// maxBytesKeyword is the schema extension carrying a MaxBytes bound in UTF-8
-// bytes; maxLength beside it counts code points, so it is only a coarse form.
-const maxBytesKeyword = "x-max-bytes"
+// maxBytesKeyword and minBytesKeyword are the schema extensions carrying a
+// Bytes bound's ends in UTF-8 bytes; maxLength beside them counts code
+// points, so it is only a coarse form.
+const (
+	maxBytesKeyword = "x-max-bytes"
+	minBytesKeyword = "x-min-bytes"
+)
 
 // direction is which way a schema's value crosses: encoding/json writes a
 // response and decodes a request, and the two differ in presence and null.
@@ -120,11 +122,6 @@ func (g *generator) renderOpenAPI(engine *astEngine) (string, error) {
 	enc.SetIndent("", "  ")
 	if err := enc.Encode(doc); err != nil {
 		return "", fmt.Errorf("wiregen: encode the OpenAPI document (an extension value JSON cannot encode?): %w", err)
-	}
-	// The binder starts from this document, so one it cannot read fails here
-	// rather than at the app's start.
-	if _, err := httpwire.ParseSchema([]byte(out.String())); err != nil {
-		return "", fmt.Errorf("wiregen: the OpenAPI document is not one httpwire reads: %w", err)
 	}
 	return out.String(), nil
 }

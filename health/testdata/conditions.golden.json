@@ -1,0 +1,127 @@
+{
+  "codes": [
+    {
+      "name": "store_full",
+      "level": "problem",
+      "urgent": true,
+      "seen": false,
+      "facts": [
+        {
+          "name": "in_use_bytes",
+          "kind": "number",
+          "meaning": "Bytes the store holds."
+        },
+        {
+          "name": "max_bytes",
+          "kind": "number",
+          "meaning": "The store's ceiling."
+        }
+      ],
+      "meaning": "The store refuses to grow."
+    },
+    {
+      "name": "connection_failing",
+      "subject": "connection",
+      "level": "warning",
+      "urgent": false,
+      "seen": true,
+      "facts": [
+        {
+          "name": "reason",
+          "kind": "text",
+          "values": [
+            "timeout",
+            "refused"
+          ],
+          "meaning": "Why the call failed."
+        },
+        {
+          "name": "last_ok_at",
+          "kind": "instant",
+          "optional": true,
+          "meaning": "The last call that passed."
+        }
+      ],
+      "meaning": "Calls to the connection fail."
+    },
+    {
+      "name": "export_failed",
+      "level": "warning",
+      "urgent": false,
+      "seen": false,
+      "facts": null,
+      "meaning": "The newest export failed."
+    },
+    {
+      "name": "export_late",
+      "level": "warning",
+      "urgent": false,
+      "seen": false,
+      "facts": [
+        {
+          "name": "last_export_at",
+          "kind": "instant",
+          "meaning": "The newest export that passed."
+        }
+      ],
+      "meaning": "No export passed within its window."
+    }
+  ],
+  "conditions": [
+    {
+      "code": "store_full",
+      "id": "",
+      "level": "problem",
+      "since": "2026-12-10T09:00:00Z",
+      "facts": {
+        "in_use_bytes": 943718400,
+        "max_bytes": 1073741824
+      }
+    },
+    {
+      "code": "connection_failing",
+      "id": "github",
+      "level": "warning",
+      "since": "2026-12-10T09:00:00Z",
+      "facts": {
+        "reason": "timeout"
+      }
+    },
+    {
+      "code": "connection_failing",
+      "id": "gitlab",
+      "level": "warning",
+      "since": "2026-12-10T09:00:00Z",
+      "seen": "2026-12-10T08:50:00Z",
+      "facts": {
+        "last_ok_at": "2026-12-10T08:00:00Z",
+        "reason": "refused"
+      }
+    },
+    {
+      "code": "export_late",
+      "id": "",
+      "level": "warning",
+      "since": "2026-12-10T09:00:00Z",
+      "facts": {
+        "last_export_at": "2026-12-08T09:00:00Z"
+      }
+    },
+    {
+      "code": "export_failed",
+      "id": "",
+      "level": "warning",
+      "since": "2026-12-10T09:00:00Z"
+    },
+    {
+      "code": "disk_slow",
+      "id": "data",
+      "level": "problem",
+      "since": "2026-12-10T09:00:00Z",
+      "facts": {
+        "device": "sda",
+        "latency_ms": 412.5
+      }
+    }
+  ]
+}

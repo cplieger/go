@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/wiregen/v3"
 	"github.com/cplieger/go/wiregen/v3/testdata/clash"
@@ -91,7 +91,7 @@ func TestEndpoints_Validation(t *testing.T) {
 // TestEndpointErrorsValidated: a code is listed once per row; the union
 // lists the row's codes in order.
 func TestEndpointErrorsValidated(t *testing.T) {
-	withErrors := func(codes ...httpserver.ErrorCode) httpwire.Endpoint {
+	withErrors := func(codes ...errcode.Code) httpwire.Endpoint {
 		e := get("a", "/api/a")
 		e.Errors = codes
 		return e
@@ -121,19 +121,19 @@ func TestEndpointErrorsValidated(t *testing.T) {
 func TestErrorCodeGrammar(t *testing.T) {
 	t.Run("a code led by a digit generates", func(t *testing.T) {
 		e := get("login", "/api/login")
-		e.Errors = []httpserver.ErrorCode{"2fa_required"}
+		e.Errors = []errcode.Code{"2fa_required"}
 		out := mustGen(t, newEndpointRegistry(t, e).clientFile)
 		if want := `const loginCodes = ["2fa_required"] as const;`; !strings.Contains(out, want) {
 			t.Errorf("client missing %q:\n%s", want, out)
 		}
 	})
-	for _, code := range []httpserver.ErrorCode{"Bad_code", "bad-code"} {
+	for _, code := range []errcode.Code{"Bad_code", "bad-code"} {
 		t.Run(string(code), func(t *testing.T) {
-			if err := httpwire.NewCatalog().Add(code, httpserver.CodeSpec{Status: http.StatusBadRequest, Remediation: "Fix it."}); err == nil {
+			if _, err := httpwire.NewCatalog(map[errcode.Code]httpwire.Spec{code: {Status: http.StatusBadRequest, Remediation: "Fix it."}}); err == nil {
 				t.Fatalf("httpwire's catalog took %q", code)
 			}
 			e := get("login", "/api/login")
-			e.Errors = []httpserver.ErrorCode{code}
+			e.Errors = []errcode.Code{code}
 			requireGenerateError(t, newEndpointRegistry(t, e), "login", `"`+string(code)+`"`)
 		})
 	}

@@ -145,8 +145,8 @@ for (const body of bodies) {
 func TestUnionRequired_PayloadDecoderRuns(t *testing.T) {
 	r := newTestRegistry()
 	r.Unions = []wiregen.Union{requiredPayloadCommand()}
-	out := runTS(t, r, map[string]string{"main.ts": `import { decodeCommand } from "./decoders.gen.js";
-import type { Command } from "./types.gen.js";
+	out := runTS(t, r, map[string]string{"main.ts": `import { decodeRequiredCommand } from "./decoders.gen.js";
+import type { RequiredCommand } from "./types.gen.js";
 const bodies = [
   '{"type":"create","payload":{"title":"a"}}',
   '{"type":"create"}',
@@ -155,7 +155,7 @@ const bodies = [
 ];
 for (const body of bodies) {
   try {
-    const c: Command = decodeCommand(JSON.parse(body));
+    const c: RequiredCommand = decodeRequiredCommand(JSON.parse(body));
     if (c.type === "create") {
       const title: string = c.payload.title;
       void title;
@@ -168,7 +168,7 @@ for (const body of bodies) {
 `})
 	want := strings.Join([]string{
 		`ok {"type":"create","payload":{"title":"a"}}`,
-		`refused $.command.payload: expected a JSON value, got undefined`,
+		`refused $.required_command.payload: expected a JSON value, got undefined`,
 		`refused $.create_chat: expected object, got null`,
 		`ok {"type":"rename"}`,
 		"",

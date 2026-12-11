@@ -293,7 +293,7 @@
             "x-error-codes": {
               "internal_error": {
                 "no_effect": false,
-                "remediation": "Retry the request; if it fails again, report its request id.",
+                "remediation": "The request may have run: check its result before sending it again; if it fails again, report its request id.",
                 "status": 500
               }
             }

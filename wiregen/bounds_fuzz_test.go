@@ -6,10 +6,10 @@ import (
 	"unicode/utf8"
 )
 
-// FuzzMaxBytes_validatorMatchesUTF8Length holds the generated checkBytes to
-// Go's own count: a string passes MaxBytes exactly when its UTF-8 encoding is
+// FuzzBytes_validatorMatchesUTF8Length holds the generated checkBytes to
+// Go's own count: a string passes Bytes exactly when its UTF-8 encoding is
 // no longer than the bound.
-func FuzzMaxBytes_validatorMatchesUTF8Length(f *testing.F) {
+func FuzzBytes_validatorMatchesUTF8Length(f *testing.F) {
 	for _, seed := range []struct {
 		s   string
 		max uint16
@@ -27,7 +27,7 @@ func FuzzMaxBytes_validatorMatchesUTF8Length(f *testing.F) {
 		f.Add(seed.s, seed.max)
 	}
 	repl := startREPL(f, boundsReg(), `import { checkBytes } from "./validators.gen.ts";`,
-		`try { checkBytes(req.s, req.max); return "pass"; } catch { return "refuse"; }`)
+		`try { checkBytes(req.s, 0, req.max); return "pass"; } catch { return "refuse"; }`)
 	f.Fuzz(func(t *testing.T, s string, maxBytes uint16) {
 		if !utf8.ValidString(s) || maxBytes == 0 {
 			return // JSON cannot carry invalid UTF-8; a bound is at least 1
@@ -37,7 +37,7 @@ func FuzzMaxBytes_validatorMatchesUTF8Length(f *testing.F) {
 			want = "pass"
 		}
 		if got := repl.ask(t, map[string]any{"s": s, "max": maxBytes}); got != want {
-			t.Errorf("checkBytes(%q [%d bytes], %d) = %s, want %s", s, len(s), maxBytes, got, want)
+			t.Errorf("checkBytes(%q [%d bytes], 0, %d) = %s, want %s", s, len(s), maxBytes, got, want)
 		}
 	})
 }
