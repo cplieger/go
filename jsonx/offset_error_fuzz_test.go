@@ -9,7 +9,8 @@ import (
 )
 
 // FuzzRefusalOffsetWithinInput pins that every positioned refusal, from
-// Unmarshal under each option and from Preflight, points into the input.
+// Unmarshal under each option and from Preflight, is an *OffsetError pointing
+// into the input.
 func FuzzRefusalOffsetWithinInput(f *testing.F) {
 	for _, seed := range []string{
 		`[x]`, `x`, `[1,x]`, "[\"\xff\"]", `["\ufffe"]`, `{"a":1,"a":2}`, `{"Name":1,"name":2}`,
@@ -18,9 +19,21 @@ func FuzzRefusalOffsetWithinInput(f *testing.F) {
 	} {
 		f.Add([]byte(seed))
 	}
+	positioned := []error{
+		jsonx.ErrMalformed, jsonx.ErrInvalidUTF8, jsonx.ErrDuplicateKey, jsonx.ErrTrailingData, jsonx.ErrUnknownField,
+	}
 	f.Fuzz(func(t *testing.T, data []byte) {
 		check := func(where string, err error) {
-			if oe, ok := errors.AsType[*jsonx.OffsetError](err); ok && (oe.Offset < 0 || oe.Offset > len(data)) {
+			oe, ok := errors.AsType[*jsonx.OffsetError](err)
+			if !ok {
+				for _, s := range positioned {
+					if errors.Is(err, s) {
+						t.Fatalf("%s(%q) = %v (%T), matches %v but is no *OffsetError", where, data, err, err, s)
+					}
+				}
+				return
+			}
+			if oe.Offset < 0 || oe.Offset > len(data) {
 				t.Fatalf("%s(%q) Offset = %d, want within [0, %d]", where, data, oe.Offset, len(data))
 			}
 		}

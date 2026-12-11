@@ -81,7 +81,7 @@ The runnable examples on pkg.go.dev show each case, and `go test` keeps them tru
 - Field types: `TolerantZeroInt`, `StrictInt` and `StrictAbsentZeroInt`, each a `json.Unmarshaler` for one ready-made policy.
 - Facts: `Facts` with its `Shape` and the `Shape*` constants, and `WasString` for a value that arrived quoted.
 - Errors: `*ParseError`, with one `Reason` constant per rule.
-- Bounded whole-value decode: `Unmarshal(data, v, lim)` with `Limits`, `DefaultLimits()`, `LimitError` with its `Kind` constants, and `ConfigError`.
+- Bounded whole-value decode: `Unmarshal(data, v, lim)` with `Limits`, `DefaultLimits()`, `LimitError` with its `Kind` constants, `OffsetError` and `ConfigError`.
 - Capped decoding: `Decoder` from `NewDecoder` with `Next` for a paginated budget, its helpers `Array`, `Map`, `Object` and `Skip`, the token walk `Open`, `More`, `Key`, `Decode`, `Close`, `End` and `Elements`, and `Preflight`.
 
 Every result is an `int64`. For an `int32` or a non-negative id, set the policy's `MinValue` and `MaxValue`, then convert. The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/jsonx).
@@ -141,6 +141,7 @@ err := jsonx.Unmarshal(body, &rep, jsonx.Limits{MaxBytes: 8 << 20, MaxElements: 
 - A string holding invalid UTF-8 or a lone surrogate escape is refused rather than replaced with U+FFFD. A server decoding request bodies sets `RefuseNoncharacters` to refuse noncharacters as well, as I-JSON asks.
 - With `RefuseUnknownFields` set, an object member that names no field of the struct it decodes into is refused at any depth, as `Decoder.DisallowUnknownFields` judges it, so a misspelt member in a request body is an error rather than a silently dropped value. A map or `any` destination has no unknown members.
 - `LimitError` names the bound that fired. `ErrLimit`, `ErrNoDestination`, `ErrTrailingData`, `ErrMalformed`, `ErrDuplicateKey`, `ErrInvalidUTF8`, `ErrUnknownField` and `ErrInvalidLimits` match with `errors.Is`.
+- A refusal at a position in the document, `ErrMalformed`, `ErrInvalidUTF8`, `ErrDuplicateKey`, `ErrTrailingData` or `ErrUnknownField`, from `Unmarshal` or `Preflight`, is an `*OffsetError`. Read its byte `Offset` with `errors.AsType[*jsonx.OffsetError](err)` instead of parsing the error text.
 
 For a shape you walk yourself, a `Decoder` reads the token stream and refuses the element that would cross your cap before it is allocated, while matching `json.Unmarshal` on well-formed input.
 

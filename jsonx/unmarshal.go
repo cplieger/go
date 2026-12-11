@@ -18,7 +18,8 @@ import (
 // repeated case-insensitively into a struct, exactly into a string map, or by
 // numeric value into an integer or floating-point map, is [ErrDuplicateKey];
 // invalid UTF-8 or a lone surrogate, and a noncharacter under
-// lim.RefuseNoncharacters, is [ErrInvalidUTF8]. docs/capped-decoding.md has all.
+// lim.RefuseNoncharacters, is [ErrInvalidUTF8]. A refusal at a position in data is
+// an [*OffsetError]. docs/capped-decoding.md has all.
 func Unmarshal(data []byte, v any, lim Limits) error {
 	dst := reflect.ValueOf(v)
 	if dst.Kind() != reflect.Pointer || dst.IsNil() {

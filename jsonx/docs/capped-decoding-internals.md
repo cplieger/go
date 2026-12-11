@@ -157,7 +157,7 @@ Cap and budget errors carry the bound and never document bytes. `ErrArrayCap` an
 
 An `ErrInvalidUTF8` error carries a byte offset at or before the string and never the string or any part of it. An `ErrDuplicateKey` error quotes the repeated key, cut to at most 64 bytes on a rune boundary and rendered with `%q`, which escapes control characters and newlines so the message stays on one line. The key is still document text. If a member name can carry a secret, log the bare sentinel instead of the error, as [Capped decoding](capped-decoding.md#errors) says.
 
-When `Open` or `Key` meets a token of the wrong kind, its error names the token's kind, such as `a string` or `'['`, and never its text. Errors from `encoding/json` itself, such as a syntax error, are returned as they are, or wrapped by `End` when they follow the top-level value.
+When `Open` or `Key` meets a token of the wrong kind, its error names the token's kind, such as `a string` or `'['`, and never its text. Errors from `encoding/json` itself, such as a syntax error, are returned as they are, or, when they follow the top-level value, wrapped by `End` in its `ErrTrailingData` refusal.
 
 Match each class with `errors.Is` through the wrapping error.
 

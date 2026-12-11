@@ -400,7 +400,8 @@ func (d *Decoder) Map[V any](prior map[string]V, maxEntries int, what string, de
 // neither content nor UTF-8 validity. It accepts exactly the nesting depth
 // json.Unmarshal accepts. Its cost is linear in the body, so the caller's body
 // cap bounds it. It takes an io.Reader because it runs on encoding/json's
-// tokenizer.
+// tokenizer. Its ErrDuplicateKey and ErrTrailingData refusals are an
+// [*OffsetError].
 func Preflight(r io.Reader) error {
 	d := NewDecoder(r, 0)
 	if err := d.preflightValue(); err != nil {
