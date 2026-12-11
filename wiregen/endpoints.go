@@ -291,7 +291,8 @@ func claimPath(e *endpoint, paths map[string]string) error {
 // so a parameter would never be checked.
 func checkContentTypes(e *endpoint) error {
 	for _, ct := range e.ContentTypes {
-		if m, _, err := mime.ParseMediaType(ct); err == nil && strings.Contains(ct, ";") {
+		if strings.Contains(ct, ";") {
+			m, _, _ := mime.ParseMediaType(ct)
 			return fmt.Errorf("wiregen: endpoint %s content type %q carries parameters; list it as %s", e.Name, ct, m)
 		}
 	}

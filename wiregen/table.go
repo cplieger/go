@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -61,14 +62,15 @@ func (g *generator) fromTable() error {
 func (g *generator) declareSchemes(schemes map[string]httpwire.Scheme, reqs []securityRequirement) {
 	for _, req := range reqs {
 		for name := range req {
-			g.schemeDocs[name], _ = schemeDocument(schemes[name])
+			g.schemeDocs[name] = schemeDocument(schemes[name])
 		}
 	}
 }
 
 // checkTableRegistry refuses a Table Derive did not return, whose rows
 // nothing has checked, events beside the Table, whose stream rows give their
-// own, and a run writing no document; it answers the Table's schemes by name.
+// own, a run writing no document and a ClientHeader the client cannot send;
+// it answers the Table's schemes by name.
 func (g *generator) checkTableRegistry() (map[string]httpwire.Scheme, error) {
 	switch {
 	case !g.Table.Derived():
@@ -77,10 +79,29 @@ func (g *generator) checkTableRegistry() (map[string]httpwire.Scheme, error) {
 		return nil, errors.New("wiregen: a Registry with a Table takes its events from the Table's stream rows, but it sets Events")
 	case len(g.o.openAPIFiles) == 0:
 		return nil, errors.New("wiregen: a Table needs WithOpenAPIFiles: the binder starts from the table's document")
-	case transportSets(g.Table.ClientHeader):
-		return nil, fmt.Errorf("wiregen: the Table's ClientHeader %q is a header the transport sets", g.Table.ClientHeader)
+	}
+	if err := checkClientHeader(g.Table.ClientHeader); err != nil {
+		return nil, err
 	}
 	return schemesByName(g.Table.Schemes), nil
+}
+
+// checkClientHeader refuses a ClientHeader the transport sets or a browser's
+// fetch forbids a script to set: Derive holds a ClientHeader to httpwire's
+// owned headers only, and CheckHeaders reads the Fetch list only through a
+// struct field naming the header.
+func checkClientHeader(name string) error {
+	if name == "" {
+		return nil
+	}
+	probe := reflect.StructOf([]reflect.StructField{{Name: "V", Type: reflect.TypeFor[bool](), Tag: reflect.StructTag("header:" + strconv.Quote(name))}})
+	if err := httpwire.CheckHeaders(probe, ""); err != nil {
+		return fmt.Errorf("wiregen: the Table's ClientHeader %q: %w", name, err)
+	}
+	if transportSets(name) {
+		return fmt.Errorf("wiregen: the Table's ClientHeader %q is a header the transport sets", name)
+	}
+	return nil
 }
 
 // transportHeaders are the request headers the transport sets itself and
@@ -124,20 +145,19 @@ func schemesByName(schemes []httpwire.Scheme) map[string]httpwire.Scheme {
 }
 
 // schemeDocument is s as its components.securitySchemes entry (OAS 3.1.0
-// section 4.8.27); false on SchemeNone, which OpenAPI has no type for, and
-// on an unknown kind.
-func schemeDocument(s httpwire.Scheme) (map[string]any, bool) {
+// section 4.8.27), nil for a kind OpenAPI has no type for.
+func schemeDocument(s httpwire.Scheme) map[string]any {
 	switch s.Kind {
 	case httpwire.SchemeAPIKeyCookie:
-		return map[string]any{kwType: "apiKey", "in": "cookie", kwName: s.Param}, true
+		return map[string]any{kwType: "apiKey", "in": "cookie", kwName: s.Param}
 	case httpwire.SchemeAPIKeyHeader:
-		return map[string]any{kwType: "apiKey", "in": inHeader, kwName: s.Param}, true
+		return map[string]any{kwType: "apiKey", "in": inHeader, kwName: s.Param}
 	case httpwire.SchemeBearer:
-		return map[string]any{kwType: "http", "scheme": "bearer"}, true
+		return map[string]any{kwType: "http", "scheme": "bearer"}
 	case httpwire.SchemeMutualTLS:
-		return map[string]any{kwType: "mutualTLS"}, true
+		return map[string]any{kwType: "mutualTLS"}
 	}
-	return nil, false
+	return nil
 }
 
 // tableRows is every row of t.
@@ -164,7 +184,7 @@ func (g *generator) addRowEvents(row *httpwire.Endpoint, eventRows map[string]*h
 			continue
 		}
 		if pd := eventData(prev, ev.Name); pd != ev.Data {
-			return fmt.Errorf("wiregen: event %q is %s's %s and %s's %s; an event name has one data type", ev.Name, prev.Name, typeName(pd), row.Name, typeName(ev.Data))
+			return fmt.Errorf("wiregen: event %q is %s's %s and %s's %s; an event name has one data type", ev.Name, prev.Name, pd, row.Name, ev.Data)
 		}
 	}
 	return nil
@@ -177,13 +197,6 @@ func eventData(row *httpwire.Endpoint, name string) reflect.Type {
 		}
 	}
 	return nil
-}
-
-func typeName(t reflect.Type) string {
-	if t == nil {
-		return "nil"
-	}
-	return t.Name()
 }
 
 // tableEndpoint converts one derived row. Its errors are the row's union in

@@ -627,7 +627,7 @@ func TestTableRefusals(t *testing.T) {
 		{name: "an underived table", want: "pass the table through httpwire.Derive", edit: func(r *wiregen.Registry) {
 			r.Table = table.Table()
 		}},
-		{name: "an event of two data types", want: `event "note_changed" is events.stream's NoteChanged and jobs.stream's Job`, edit: func(r *wiregen.Registry) {
+		{name: "an event of two data types", want: `event "note_changed" is events.stream's table.NoteChanged and jobs.stream's table.Job`, edit: func(r *wiregen.Registry) {
 			r.Table = derivedTable(t, func(tbl *httpwire.Table) {
 				tbl.Endpoints = append(tbl.Endpoints, httpwire.Endpoint{
 					Name: "jobs.stream", Method: http.MethodGet, Path: "/jobs/events", Summary: "Job events", Description: "Streams job events.",

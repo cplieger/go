@@ -363,6 +363,18 @@ func TestClientFloorHeader(t *testing.T) {
 			}
 		})
 	}
+	// Derive takes a ClientHeader on the Fetch standard's forbidden list
+	// (https://fetch.spec.whatwg.org/#forbidden-request-header), which a
+	// browser never sends, so Generate refuses it.
+	for _, h := range []string{"Origin", "Sec-Fetch-Site", "Accept-Encoding", "Proxy-Foo"} {
+		t.Run("a forbidden ClientHeader of "+h, func(t *testing.T) {
+			d := derivedTable(t, func(tbl *httpwire.Table) { tbl.ClientHeader = h })
+			err := generateErr(t, tableRegistry(t, d))
+			if want := `the Table's ClientHeader "` + h + `": Headers field "` + h + `" names a header a browser's Fetch forbids a script to set`; err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("Generate = %v, want a refusal %q", err, want)
+			}
+		})
+	}
 }
 
 func TestWireVersionHeaderOnWrites(t *testing.T) {
