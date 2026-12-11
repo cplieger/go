@@ -146,9 +146,9 @@ func TestSharedProxyTable_dialFailures(t *testing.T) {
 
 // CheckProxyURL gives each proxy URL the table's verdict, and the row's
 // relation to httpclient's ProxyFunc column holds: agree is the same accept
-// or refuse, socks5h is the scheme refused here, and address is an IP literal
+// or refuse, socks5h is the scheme refused here, address is an IP literal
 // accepted by both, since the proxy's own address is judged at no start-time
-// check.
+// check, and zone is a zoned IPv6 literal refused here alone.
 func TestSharedProxyTable_proxyURLs(t *testing.T) {
 	t.Parallel()
 	for i, row := range loadSharedProxyTable(t).ProxyURLs {
@@ -182,6 +182,12 @@ func TestSharedProxyTable_proxyURLs(t *testing.T) {
 					t.Errorf("%q: an address row needs both to accept, has %s and %s", row.URL, row.ProxyFunc, row.CheckProxyURL)
 				} else if _, err := netip.ParseAddr(u.Hostname()); err != nil {
 					t.Errorf("%q: an address row needs an IP literal host", row.URL)
+				}
+			case "zone":
+				if u == nil || row.ProxyFunc != "accept" || row.CheckProxyURL != ProxyInvalidURL.String() {
+					t.Errorf("%q: a zone row needs ProxyFunc to accept and invalid_url here, has %s and %s", row.URL, row.ProxyFunc, row.CheckProxyURL)
+				} else if a, err := netip.ParseAddr(u.Hostname()); err != nil || a.Zone() == "" {
+					t.Errorf("%q: a zone row needs a zoned IPv6 literal host", row.URL)
 				}
 			default:
 				t.Errorf("%q: unknown relation %q", row.URL, row.Relation)

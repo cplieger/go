@@ -192,6 +192,9 @@ func TestProxyFunc_routes_requests(t *testing.T) {
 		{"loopback_v4_never_proxied", httpProxy, httpsProxy, "", "http://127.0.0.1:8080/", ""},
 		{"loopback_v6_never_proxied", httpProxy, httpsProxy, "", "https://[::1]/", ""},
 		{"localhost_never_proxied", httpProxy, httpsProxy, "", "https://localhost:8443/", ""},
+		{"zoned_link_local_http_proxy", "http://[fe80::1%25eth0]:3128", "", "", "http://api.example/x", "http://[fe80::1%25eth0]:3128"},
+		{"zoned_link_local_https_proxy", "", "https://u:p@[fe80::1%25en0]:8443", "", "https://api.example/x", "https://u:p@[fe80::1%25en0]:8443"},
+		{"zoned_link_local_socks5_proxy", "", "socks5://[fe80::1%25eth0]:1080", "", "https://api.example/x", "socks5://[fe80::1%25eth0]:1080"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -525,8 +528,9 @@ func proxyFuncVerdict(t *testing.T, v string) string {
 // ProxyFunc accepts and refuses each proxy URL as the shared table says, and
 // the table's relation to ssrf's CheckProxyURL holds: agree is the same
 // accept or refuse, socks5h is ssrf refusing the scheme while ProxyFunc
-// judges the URL as socks5, and address is an IP literal both accept, since
-// neither judges the proxy's own address at start.
+// judges the URL as socks5, address is an IP literal both accept, since
+// neither judges the proxy's own address at start, and zone is a zoned IPv6
+// literal only ssrf, which judges addresses, refuses.
 func TestProxyTable_ProxyFunc_verdict_per_url(t *testing.T) {
 	rows := loadProxyTable(t).ProxyURLs
 	seen := map[string]bool{}
@@ -556,6 +560,13 @@ func TestProxyTable_ProxyFunc_verdict_per_url(t *testing.T) {
 					t.Errorf("%q: an address row needs both to accept, has %s and %s", r.URL, r.ProxyFunc, r.CheckProxyURL)
 				} else if _, err := netip.ParseAddr(u.Hostname()); err != nil {
 					t.Errorf("%q: an address row needs an IP literal host", r.URL)
+				}
+			case "zone":
+				u, err := url.Parse(r.URL)
+				if err != nil || r.ProxyFunc != "accept" || r.CheckProxyURL != "invalid_url" {
+					t.Errorf("%q: a zone row needs ProxyFunc to accept and CheckProxyURL to refuse as invalid_url, has %s and %s", r.URL, r.ProxyFunc, r.CheckProxyURL)
+				} else if a, err := netip.ParseAddr(u.Hostname()); err != nil || a.Zone() == "" {
+					t.Errorf("%q: a zone row needs a zoned IPv6 literal host", r.URL)
 				}
 			default:
 				t.Errorf("%q: unknown relation %q", r.URL, r.Relation)
