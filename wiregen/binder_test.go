@@ -2,7 +2,6 @@ package wiregen_test
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"slices"
 	"strings"
@@ -126,38 +125,6 @@ func generatedDoc(t *testing.T, tbl *httpwire.Table, guardCodes func(httpwire.Ac
 		t.Fatalf("Derive: %v", err)
 	}
 	return []byte(mustGen(t, tableRegistry(t, d).openapiFile))
-}
-
-// editOperation answers doc after f edits the operation of method and path.
-func editOperation(t *testing.T, doc []byte, method, path string, f func(op map[string]any)) []byte {
-	t.Helper()
-	var m map[string]any
-	if err := json.Unmarshal(doc, &m); err != nil {
-		t.Fatal(err)
-	}
-	op := obj(obj(obj(m["paths"])[path])[strings.ToLower(method)])
-	if op == nil {
-		t.Fatalf("the document has no %s %s", method, path)
-	}
-	f(op)
-	out, err := json.Marshal(m)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return out
-}
-
-// paramOf is op's parameter of that place and name.
-func paramOf(t *testing.T, op map[string]any, in, name string) map[string]any {
-	t.Helper()
-	params, _ := op["parameters"].([]any)
-	for _, p := range params {
-		if n, _ := obj(p)["name"].(string); obj(p)["in"] == in && strings.EqualFold(n, name) {
-			return obj(p)
-		}
-	}
-	t.Fatalf("the operation has no %s parameter %s", in, name)
-	return nil
 }
 
 func TestDocumentStartsBinder(t *testing.T) {

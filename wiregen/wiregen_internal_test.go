@@ -12,7 +12,6 @@ import (
 // --- shared internal test helpers ---
 
 const (
-	basicPkg    = "github.com/cplieger/go/wiregen/v3/testdata/basic"
 	edgesPkg    = "github.com/cplieger/go/wiregen/v3/testdata/edges"
 	crossrefPkg = "github.com/cplieger/go/wiregen/v3/testdata/crossref"
 )
