@@ -81,6 +81,10 @@ A panic diagnostic no longer carries the panic value, and its stack no longer ca
 1. Rewrite any log alert, dashboard or test that reads the `panic` field. Read `panic_type` for the type and correlate on `request_id`.
 2. Take the panic value from a `WithPanicHook` callback, which still receives it and the raw `debug.Stack()` unchanged. What a hook writes is the hook's own to redact.
 
+`RunWithOps` returns nil, not an error wrapping the cancellation, when the context you pass it ends after `ListenOps` returned and before serving started. It logs a Warn line naming the setting and the reason instead. One edit:
+
+1. Drop any `CausedByCancellation` or `errors.Is` arm on that result, since a nil error answers false to both. Only while the `RunWithOps` context is still live and the `ListenOps` context alone ended does it return an error, `httpserver: OPS_LISTEN_ADDR closed before serving: its context was cancelled` or another reason, and `CausedByCancellation` reads that one when given the `ListenOps` context.
+
 `SecurityHeaders` sends `Strict-Transport-Security` only on an answer to a request this server received over TLS. An app that terminates TLS in front of this server and reaches it over plain HTTP no longer gets the header from here, and the proxy that serves the browser's connection sends it instead. An app serving HTTPS itself needs no change, and neither does an HTTP port that only redirects, which now states no transport policy of its own.
 
 ## Upgrading to v2.0.0-dev.16

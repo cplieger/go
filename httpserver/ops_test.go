@@ -582,6 +582,49 @@ func TestRunWithOpsOneSignalContextStopsCleanly(t *testing.T) {
 	}
 }
 
+// TestRunWithOpsPreServeStopReadsWithTheListenContext pins which context
+// CausedByCancellation must be given for a stop between ListenOps and serving:
+// only the ListenOps context, and only while the run context is live.
+func TestRunWithOpsPreServeStopReadsWithTheListenContext(t *testing.T) {
+	cause := errors.New("operator stop")
+	for _, tc := range []struct {
+		name                          string
+		sharedCtx                     bool
+		wantErr                       bool
+		wantByRunCtx, wantByListenCtx bool
+	}{
+		{name: "one context for both calls", sharedCtx: true},
+		{name: "only the ListenOps context ended", wantErr: true, wantByListenCtx: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			listenCtx, cancel := context.WithCancelCause(context.WithoutCancel(t.Context()))
+			t.Cleanup(func() { cancel(nil) })
+			runCtx := context.WithoutCancel(t.Context())
+			if tc.sharedCtx {
+				runCtx = listenCtx
+			}
+			o, err := httpserver.ListenOps(listenCtx, opsConfig("127.0.0.1:0"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			cancel(cause)
+			err = httpserver.RunWithOps(runCtx, o)
+			if (err != nil) != tc.wantErr {
+				t.Errorf("RunWithOps = %v, want an error: %v", err, tc.wantErr)
+			}
+			if got := httpserver.CausedByCancellation(runCtx, err); got != tc.wantByRunCtx {
+				t.Errorf("CausedByCancellation(the RunWithOps context, %v) = %v, want %v", err, got, tc.wantByRunCtx)
+			}
+			if got := httpserver.CausedByCancellation(listenCtx, err); got != tc.wantByListenCtx {
+				t.Errorf("CausedByCancellation(the ListenOps context, %v) = %v, want %v", err, got, tc.wantByListenCtx)
+			}
+			if errors.Is(err, context.Canceled) {
+				t.Errorf("errors.Is(%v, context.Canceled) = true, want false under a cause of the caller's own", err)
+			}
+		})
+	}
+}
+
 func TestRunWithOpsServesHealthzThroughDrain(t *testing.T) {
 	o := listenOps(t, opsConfig("127.0.0.1:0"))
 	opsAddr := o.Addr().String()
