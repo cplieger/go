@@ -74,22 +74,10 @@ func FuzzLogging_echoedIDIsAlwaysValid(f *testing.F) {
 	})
 }
 
-// FuzzWithTemplatePathsUnder_neverLogsAPathUnderADeclaredPrefix fuzzes the one
-// untrusted-input boundary in this option whose OUTPUT lands in an aggregated
-// log stream: the request path is entirely client-controlled, and the prefixes it
-// is checked against are declared precisely because paths beneath them embed a
-// credential.
-//
-// The invariant is a strong enumeration rather than a reimplementation of the
-// branch logic: for ANY path under the declared prefix, the recorded value may
-// only be a template registered on the mux or the prefix's "(unmatched)" marker.
-// Anything else means client bytes — and therefore a live capability token —
-// reached the log (CWE-532). Paths outside the prefix must come through
-// untouched, since that is the property that keeps a static 404 diagnosable.
-//
-// Ported from web-terminal-kiro, which fuzzed its own hand-rolled version of this
-// policy before the policy moved here. The app deleted its copy; the invariant
-// belongs with the code.
+// FuzzWithTemplatePathsUnder_neverLogsAPathUnderADeclaredPrefix holds that a
+// path under the declared prefix records only a registered template or the
+// prefix's "(unmatched)" marker, so no client bytes, and with them a token,
+// reach the log (CWE-532). A path outside the prefix records unchanged.
 func FuzzWithTemplatePathsUnder_neverLogsAPathUnderADeclaredPrefix(f *testing.F) {
 	const prefix = "/api/sessions/"
 	for _, seed := range []string{
@@ -102,18 +90,9 @@ func FuzzWithTemplatePathsUnder_neverLogsAPathUnderADeclaredPrefix(f *testing.F)
 		f.Add(seed)
 	}
 
-	// Every pattern registered on the mux, plus the unmatched marker. This is
-	// the complete set of values the policy can produce for a path under the
-	// prefix, and none of them contains client bytes: a pattern is a string the
-	// server registered, and the marker is a constant appended to the declared
-	// prefix.
-	//
-	// The set includes patterns OUTSIDE the prefix on purpose. ServeMux cleans
-	// request paths, so a path that arrives under the subtree can be redirected
-	// onto a different route -- "/api/sessions//title" collapses onto the subtree
-	// pattern itself, and "/api/sessions/.." onto the catch-all "/" -- and the
-	// recorded value is whatever actually matched. Both were found by this target
-	// rather than reasoned about up front.
+	// Every pattern on the mux plus the marker: no value here holds client bytes.
+	// Patterns outside the prefix are allowed because ServeMux cleans
+	// "/api/sessions//title" onto the subtree and "/api/sessions/.." onto "/".
 	allowed := map[string]bool{
 		"/":                    true,
 		prefix:                 true,
@@ -165,23 +144,11 @@ func FuzzWithTemplatePathsUnder_neverLogsAPathUnderADeclaredPrefix(f *testing.F)
 	})
 }
 
-// FuzzLogging_loggedPathIsBounded pins the access log's path bound at the
-// boundary that actually matters: r.URL.Path is entirely client-controlled, it
-// lands in an aggregated log store, and net/http will carry a megabyte of it.
-//
-// Three invariants, asserted for BOTH path resolutions that can produce a
-// recorded value from client bytes — the raw default and a caller's own
-// WithPathFunc return:
-//
-//   - the recorded value never exceeds the cap plus the truncation marker, so a
-//     flood of hostile URLs cannot evict an operator's warnings from the
-//     retention window;
-//   - a valid-UTF-8 input yields a valid-UTF-8 output, i.e. the cut never splits
-//     a rune into bytes the log store rewrites as U+FFFD (an INVALID input
-//     cannot become valid, so the invariant is conditional on the input — the
-//     honest form of "never emit a split rune");
-//   - a within-cap input is returned byte-identical, so the bound is invisible
-//     to every real path.
+// FuzzLogging_loggedPathIsBounded pins the access log's path bound for both
+// resolutions that record client bytes, the raw default and a WithPathFunc
+// return: the value never exceeds the cap plus the marker, a valid-UTF-8 input
+// stays valid UTF-8 (the cut never splits a rune), and a within-cap input is
+// recorded byte for byte.
 func FuzzLogging_loggedPathIsBounded(f *testing.F) {
 	const (
 		pathCap = 512
@@ -247,22 +214,11 @@ func FuzzLogging_loggedPathIsBounded(f *testing.F) {
 	})
 }
 
-// FuzzRouteMetricLabels_methodIsAlwaysAPermittedLabel pins the metric's method
-// label to its closed set for ANY request method. r.Method is untrusted input
-// that reaches a handler with only its CHARSET validated by net/http — a token
-// of pure punctuation arrives intact, as does a megabyte of one letter — and a
-// metric label is the one place that must not carry it: a series once minted is
-// permanent for the process lifetime here and in every observer scraping it, so
-// an unbounded label domain is a remote memory-exhaustion vector against the
-// whole monitoring chain (CWE-770), reachable without authenticating because the
-// hook fires from the access-log defer, outside every app auth gate.
-//
-// The invariant is an enumeration, not a reimplementation of the derivation: the
-// returned method must be one of exactly ten values — the nine standard methods
-// (RFC 9110 §9.3 plus PATCH) or the "other" bucket. Asserted for every pattern
-// shape, because the whole point of the rework is that the bound owes nothing to
-// the route table: an app with a "/" catch-all (never an empty r.Pattern) must
-// be as bounded as one without.
+// FuzzRouteMetricLabels_methodIsAlwaysAPermittedLabel pins the method label to
+// its ten values for any request method, whatever the pattern: net/http checks
+// only a method's charset, and an unbounded label domain exhausts memory in
+// every scraper (CWE-770), reachable unauthenticated because the hook fires
+// outside every auth gate. A "/" catch-all must be as bounded as no pattern.
 func FuzzRouteMetricLabels_methodIsAlwaysAPermittedLabel(f *testing.F) {
 	for _, m := range []string{
 		"", "GET", "HEAD", "POST", "PUT", "DELETE", "CONNECT", "OPTIONS",

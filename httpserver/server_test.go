@@ -509,17 +509,11 @@ func TestRun_slowTeardownStillRunsWithinGrace(t *testing.T) {
 	})
 }
 
-// TestRun_holdsRequestOpenAcrossShutdown pins the ONE shared grace budget: an
-// in-flight request is drained first, and the teardown deadline still sits
-// exactly grace from when shutdown began rather than grace after the drain
-// finished.
-//
-// It runs inside a synctest bubble over an in-memory listener, which is what
-// makes "exactly" the right word. On a real clock the assertion could only be
-// `span <= grace + 250ms` — a tolerance wide enough that a per-phase timeout
-// pushing the deadline out by 100ms would have passed. In synthetic time the
-// span is an equality, and the two sleeps the test needed (400ms of in-flight
-// handler, 50ms of settling) cost nothing: the test went from 0.53s to 0.00s.
+// TestRun_holdsRequestOpenAcrossShutdown pins the one shared grace budget: an
+// in-flight request is drained, and the teardown deadline still sits exactly
+// grace after shutdown began. A synctest bubble over an in-memory listener
+// makes that an equality, where a real clock would need a tolerance a
+// per-phase timeout could hide in.
 func TestRun_holdsRequestOpenAcrossShutdown(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ln := newPipeListener()
