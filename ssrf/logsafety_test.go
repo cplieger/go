@@ -654,9 +654,9 @@ type ctxRecorder struct {
 	recs []string
 }
 
-func (h *ctxRecorder) Enabled(context.Context, slog.Level) bool { return true }
-func (h *ctxRecorder) WithAttrs([]slog.Attr) slog.Handler       { return h }
-func (h *ctxRecorder) WithGroup(string) slog.Handler            { return h }
+func (*ctxRecorder) Enabled(context.Context, slog.Level) bool { return true }
+func (h *ctxRecorder) WithAttrs([]slog.Attr) slog.Handler     { return h }
+func (h *ctxRecorder) WithGroup(string) slog.Handler          { return h }
 
 func (h *ctxRecorder) Handle(ctx context.Context, r slog.Record) error {
 	h.mu.Lock()
