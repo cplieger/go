@@ -107,9 +107,9 @@ func (s *faultStore) LastEnds(ctx context.Context) (map[scheduler.ScheduledScope
 	return s.Store.LastEnds(ctx)
 }
 
-func (s *faultStore) History(ctx context.Context, kind scheduler.Kind, page scheduler.Page) (scheduler.List[scheduler.Record], error) {
+func (s *faultStore) History(ctx context.Context, kinds []scheduler.Kind, page scheduler.Page) (scheduler.List[scheduler.Record], error) {
 	if err := s.fault(opHistory); err != nil {
 		return scheduler.List[scheduler.Record]{}, err
 	}
-	return s.Store.History(ctx, kind, page)
+	return s.Store.History(ctx, kinds, page)
 }
