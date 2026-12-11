@@ -3,6 +3,7 @@ package words
 import (
 	"strconv"
 	"time"
+	"unicode/utf8"
 )
 
 // DateForms render a time in one language: names in time.Weekday and
@@ -49,4 +50,21 @@ func twoDigits(n int) string {
 		return "0" + strconv.Itoa(n)
 	}
 	return strconv.Itoa(n)
+}
+
+// Widest answers the widest of t's four renderings in runes, in UTC: the
+// width a budget must allow for a time whatever the reader's now.
+func Widest(t time.Time, f *DateForms) string {
+	t = t.UTC()
+	sameYear := time.Date(t.Year(), time.December, 31, 12, 0, 0, 0, time.UTC)
+	if t.Month() > time.June {
+		sameYear = time.Date(t.Year(), time.January, 1, 12, 0, 0, 0, time.UTC)
+	}
+	var widest string
+	for _, now := range []time.Time{t, t.AddDate(0, 0, 3), sameYear, t.AddDate(2, 0, 0)} {
+		if s := Date(t, now, time.UTC, f); utf8.RuneCountInString(s) > utf8.RuneCountInString(widest) {
+			widest = s
+		}
+	}
+	return widest
 }

@@ -179,3 +179,27 @@ func FuzzRender(f *testing.F) {
 		}
 	})
 }
+
+func TestWidest(t *testing.T) {
+	cases := []struct {
+		at   time.Time
+		name string
+		want string
+	}{
+		{name: "the year form is widest", at: time.Date(2026, time.December, 28, 21, 14, 0, 0, time.UTC), want: "28 Dec 2026"},
+		{name: "a week form wider than the year form", at: time.Date(2026, time.January, 2, 21, 14, 0, 0, time.UTC), want: "a long weekday Fri 21:14"},
+	}
+	wide := english
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := &english
+			if c.at.Month() == time.January {
+				wide.Week = "a long weekday {weekday} {time}"
+				f = &wide
+			}
+			if got := Widest(c.at, f); got != c.want {
+				t.Errorf("Widest = %q, want %q", got, c.want)
+			}
+		})
+	}
+}
