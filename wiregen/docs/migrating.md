@@ -2,6 +2,20 @@
 
 Each breaking release of wiregen v3 lists here what to change before upgrading to it, newest first, in three parts: your source, the wire, and stored state.
 
+## Upgrading to the next dev tag
+
+### Source
+
+None.
+
+### Wire
+
+- Each success of a JSON row declares optional `Location` and `ETag` response headers, which httpwire's `Status[T]` sets when its handler gives them. Regenerate the document; `WIRE_VERSION` moves with it.
+
+### Stored state
+
+None. Regenerate every output and commit it, and deploy the regenerated document and client together.
+
 ## Upgrading to v3.0.0-dev.27
 
 This release builds on httpwire's response-ownership tag (Go `v1.0.0-dev.34`, npm `1.0.0-dev.29` or later), httpserver/v3 `v3.0.0-dev.15` and errcode `v1.0.0-dev.4`. Follow httpwire's own migrating guide for the server half; these steps cover the generator.

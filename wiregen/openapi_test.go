@@ -200,7 +200,7 @@ func TestOpenAPIComponents(t *testing.T) {
 		if !slices.Contains(componentNames(t, doc), "ItemParams") {
 			t.Errorf("components = %v, want ItemParams among them", componentNames(t, doc))
 		}
-		want := `{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ItemParams"}}},"description":"Accepted"}`
+		want := `{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ItemParams"}}},"description":"Accepted",` + statusHeadersJSON + `}`
 		if got := mustJSON(t, operation(t, doc, "post", "/api/items/{id}/touch")["responses"].(map[string]any)["202"]); got != want {
 			t.Errorf("202 = %s\nwant %s", got, want)
 		}
@@ -380,6 +380,10 @@ func successesOf(v any) map[string]any {
 	return out
 }
 
+// statusHeadersJSON is a JSON success's headers: Location and ETag, each
+// optional, as httpwire's Status[T] may set them.
+const statusHeadersJSON = `"headers":{"ETag":{"schema":{"type":"string"}},"Location":{"schema":{"format":"uri-reference","type":"string"}}}`
+
 func TestOpenAPIOperations(t *testing.T) {
 	doc := mustGen(t, fullReg(t).openapiFile)
 	for _, tc := range []struct {
@@ -389,19 +393,19 @@ func TestOpenAPIOperations(t *testing.T) {
 		{"query parameters", "get", "/api/items", "parameters", `[{"in":"query","name":"limit","required":false,"schema":{"maximum":500,"minimum":1,"type":"integer"}},{"in":"query","name":"cursor","required":true,"schema":{"type":"string"}}]`},
 		{"path parameter", "get", "/api/items/{id}", "parameters", `[{"in":"path","name":"id","required":true,"schema":{"maximum":9007199254740991,"minimum":-9007199254740991,"type":"integer"}}]`},
 		{"request body", "post", "/api/items", "requestBody", `{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/Create"}}},"required":true}`},
-		{"declared success status", "post", "/api/items", "responses", `{"202":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/Item"}}},"description":"Accepted"}}`},
-		{"array response", "get", "/api/items", "responses", `{"200":{"content":{"application/json":{"schema":{"items":{"$ref":"#/components/schemas/Item"},"type":["array","null"]}}},"description":"OK"}}`},
-		{"no body is 204", "delete", "/api/items/{id}", "responses", `{"204":{"description":"No Content"}}`},
+		{"declared success status", "post", "/api/items", "responses", `{"202":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/Item"}}},"description":"Accepted",` + statusHeadersJSON + `}}`},
+		{"array response", "get", "/api/items", "responses", `{"200":{"content":{"application/json":{"schema":{"items":{"$ref":"#/components/schemas/Item"},"type":["array","null"]}}},"description":"OK",` + statusHeadersJSON + `}}`},
+		{"no body is 204", "delete", "/api/items/{id}", "responses", `{"204":{"description":"No Content",` + statusHeadersJSON + `}}`},
 		{"raw", "get", "/api/items/{id}/poster", "responses", `{"200":{"content":{"image/jpeg":{}},"description":"OK"}}`},
 		{"event stream", "get", "/api/events", "responses", `{"200":{"content":{"text/event-stream":{"schema":{"type":"string"},"x-events":{"tick":{"$ref":"#/components/schemas/Tick"}}}},"description":"OK"}}`},
 		{"redirect", "get", "/api/sign-in", "responses", `{"303":{"description":"See Other","headers":{"Location":{"required":true,"schema":{"format":"uri-reference","type":"string"}}}}}`},
-		{"a later success with the primary's body", "post", "/api/register", "responses", `{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/Item"}}},"description":"OK"},"201":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/Item"}}},"description":"Created"}}`},
-		{"a later success with no body", "post", "/api/tick/wait", "responses", `{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/Tick"}}},"description":"OK"},"204":{"description":"No Content"}}`},
-		{"a later success with an array body", "post", "/api/batch", "responses", `{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/Detail"}}},"description":"OK"},"202":{"content":{"application/json":{"schema":{"items":{"$ref":"#/components/schemas/Item"},"type":["array","null"]}}},"description":"Accepted"}}`},
+		{"a later success with the primary's body", "post", "/api/register", "responses", `{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/Item"}}},"description":"OK",` + statusHeadersJSON + `},"201":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/Item"}}},"description":"Created",` + statusHeadersJSON + `}}`},
+		{"a later success with no body", "post", "/api/tick/wait", "responses", `{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/Tick"}}},"description":"OK",` + statusHeadersJSON + `},"204":{"description":"No Content",` + statusHeadersJSON + `}}`},
+		{"a later success with an array body", "post", "/api/batch", "responses", `{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/Detail"}}},"description":"OK",` + statusHeadersJSON + `},"202":{"content":{"application/json":{"schema":{"items":{"$ref":"#/components/schemas/Item"},"type":["array","null"]}}},"description":"Accepted",` + statusHeadersJSON + `}}`},
 		{"a raw later success", "get", "/api/items/{id}/thumb", "responses", `{"200":{"content":{"image/png":{}},"description":"OK"},"204":{"description":"No Content"}}`},
 		{"an event-stream later success", "get", "/api/feed", "responses", `{"200":{"content":{"text/event-stream":{"schema":{"type":"string"},"x-events":{"tick":{"$ref":"#/components/schemas/Tick"}}}},"description":"OK"},"204":{"description":"No Content"}}`},
 		{"a redirect later success", "get", "/api/sign-out", "responses", `{"303":{"description":"See Other","headers":{"Location":{"required":true,"schema":{"format":"uri-reference","type":"string"}}}},"307":{"description":"Temporary Redirect","headers":{"Location":{"required":true,"schema":{"format":"uri-reference","type":"string"}}}}}`},
-		{"a bodiless primary with a later body", "post", "/api/ping", "responses", `{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/Item"}}},"description":"OK"},"204":{"description":"No Content"}}`},
+		{"a bodiless primary with a later body", "post", "/api/ping", "responses", `{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/Item"}}},"description":"OK",` + statusHeadersJSON + `},"204":{"description":"No Content",` + statusHeadersJSON + `}}`},
 		{"summary", "get", "/api/items/{id}", "summary", `"Read an item."`},
 		{"operation id", "get", "/api/items/{id}", "operationId", `"getItem"`},
 	} {

@@ -578,6 +578,7 @@ func (b *docBuilder) successResponse(e *endpoint, s success, primary bool) map[s
 	switch {
 	case e.Kind == endpointJSON:
 		b.addJSONBody(resp, s)
+		resp["headers"] = statusHeaders()
 	case e.Kind == endpointRaw && primary:
 		content := map[string]any{}
 		for _, ct := range e.ContentTypes {
@@ -623,7 +624,20 @@ func (b *docBuilder) addJSONBody(resp map[string]any, s success) {
 
 // locationHeader renders a redirect response's required Location header.
 func locationHeader() map[string]any {
-	return map[string]any{"Location": map[string]any{kwRequired: true, kwSchema: map[string]any{kwType: schemaString, "format": "uri-reference"}}}
+	return map[string]any{"Location": map[string]any{kwRequired: true, kwSchema: locationSchema()}}
+}
+
+// statusHeaders are a JSON success's optional headers, which httpwire's
+// Status[T] sets on any status the row declares.
+func statusHeaders() map[string]any {
+	return map[string]any{
+		"Location": map[string]any{kwSchema: locationSchema()},
+		"ETag":     map[string]any{kwSchema: map[string]any{kwType: schemaString}},
+	}
+}
+
+func locationSchema() map[string]any {
+	return map[string]any{kwType: schemaString, "format": "uri-reference"}
 }
 
 // etagHeader is a Conditional row's 200 header: httpwire logs a 200 without

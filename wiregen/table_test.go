@@ -783,7 +783,8 @@ func TestConditionalRow(t *testing.T) {
 
 // A Conditional row's handler must set an ETag on each 200 (httpwire's
 // conditionalProblem, RFC 9110 section 13.1.2), so the document declares it
-// required there and on no other row's response.
+// required there and on no other Raw, Stream or Redirect row's response;
+// TestStatusHeaders holds a JSON row's optional one.
 func TestConditionalETag(t *testing.T) {
 	t.Run("fixture", func(t *testing.T) { checkConditionalETag(t, derivedTable(t), 1) })
 	// A range download's primary 206 carries no required ETag.
@@ -811,13 +812,53 @@ func checkConditionalETag(t *testing.T, d *httpwire.Table, want200s int) {
 				if !reflect.DeepEqual(etag, want) {
 					t.Errorf("%s 200 ETag = %v, want %v", ep.Name, etag, want)
 				}
-			case has:
+			case has && ep.Kind != httpwire.JSON:
 				t.Errorf("%s %s declares ETag %v, but only a Conditional row's 200 carries one", ep.Name, status, etag)
 			}
 		}
 	}
 	if conditional != want200s {
 		t.Fatalf("the table has %d Conditional rows with a 200, want %d", conditional, want200s)
+	}
+}
+
+// httpwire's Status[T] may set Location and ETag on any of a JSON row's
+// successes and on no Raw row's, so the document declares both, optional,
+// on exactly the JSON rows' successes.
+func TestStatusHeaders(t *testing.T) {
+	want := map[string]any{
+		"Location": map[string]any{"schema": map[string]any{"type": "string", "format": "uri-reference"}},
+		"ETag":     map[string]any{"schema": map[string]any{"type": "string"}},
+	}
+	d := derivedTable(t)
+	doc := tableDoc(t, d)
+	kinds := map[httpwire.Kind]int{}
+	for _, ep := range tableRows(d) {
+		if ep.Kind != httpwire.JSON && ep.Kind != httpwire.Raw {
+			continue
+		}
+		for status, resp := range obj(operationOf(doc, &ep)["responses"]) {
+			if !strings.HasPrefix(status, "2") {
+				continue
+			}
+			kinds[ep.Kind]++
+			headers := obj(obj(resp)["headers"])
+			if ep.Kind == httpwire.JSON {
+				if !reflect.DeepEqual(headers, want) {
+					t.Errorf("%s %s headers = %v, want %v", ep.Name, status, headers, want)
+				}
+				continue
+			}
+			if _, has := headers["Location"]; has {
+				t.Errorf("%s %s declares Location, but a Raw row's answer carries none of Status[T]'s", ep.Name, status)
+			}
+			if _, has := headers["ETag"]; has && (!ep.Conditional || status != "200") {
+				t.Errorf("%s %s declares ETag, but only a Conditional Raw row's 200 carries one", ep.Name, status)
+			}
+		}
+	}
+	if kinds[httpwire.JSON] == 0 || kinds[httpwire.Raw] == 0 {
+		t.Fatalf("successes seen per kind = %v, want JSON and Raw rows", kinds)
 	}
 }
 

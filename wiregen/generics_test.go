@@ -129,7 +129,7 @@ func TestGenerics_LaterSuccessInstance(t *testing.T) {
 		t.Errorf("client missing the 206 case decoding List_Peer:\n%s", out)
 	}
 	op := operation(t, mustGen(t, r.openapiFile), "get", "/api/peers")
-	want := `{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/List_Peer"}}},"description":"Partial Content"}`
+	want := `{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/List_Peer"}}},"description":"Partial Content",` + statusHeadersJSON + `}`
 	if got := mustJSON(t, op["responses"].(map[string]any)["206"]); got != want {
 		t.Errorf("206 = %s\nwant %s", got, want)
 	}
