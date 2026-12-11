@@ -95,6 +95,44 @@ func TestWrittenCodesIgnoresAnotherPackagesCode(t *testing.T) {
 	}
 }
 
+const fieldsDir = "testdata/codespecs/fields"
+
+// TestWrittenCodesSkipsFieldCodes holds that an errcode.Field's Code, which
+// travels inside an envelope's fields, is never a code written, while every
+// other struct's errcode.Code field still is, an elided &T{} included.
+func TestWrittenCodesSkipsFieldCodes(t *testing.T) {
+	scan, err := scanCodes(t.Context(), fieldsDir)
+	if err != nil {
+		t.Fatalf("scanCodes: %v", err)
+	}
+	tests := []struct {
+		name    string
+		code    errcode.Code
+		written bool
+	}{
+		{name: "a keyed errcode.Field", code: errcode.FieldRequired},
+		{name: "a positional errcode.Field", code: errcode.FieldUnknown},
+		{name: "an errcode.Field through an alias", code: errcode.FieldRange},
+		{name: "an errcode.Field elided in a slice", code: errcode.FieldEnum},
+		{name: "an errcode.Field elided in a pointer slice", code: errcode.FieldPattern},
+		{name: "an errcode.Field carrying an own-row code", code: "own_row_code"},
+		{name: "an envelope beside them", code: "envelope_code", written: true},
+		{name: "an own struct holding a code", code: "held_code", written: true},
+		{name: "an own struct embedding a code", code: "embedded_code", written: true},
+		{name: "an own struct elided in a pointer slice", code: "elided_ptr_code", written: true},
+		{name: "an own struct elided in a pointer array", code: "elided_array_ptr_code", written: true},
+		{name: "an own struct elided in a pointer map", code: "elided_map_ptr_code", written: true},
+		{name: "an own struct elided through a named pointer", code: "named_ptr_code", written: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if at, ok := scan.written[tt.code]; ok != tt.written {
+				t.Errorf("%q written = %t (at %q), want %t", tt.code, ok, at, tt.written)
+			}
+		})
+	}
+}
+
 // fixtureStatuses are the constant statuses the app fixture writes its
 // status-checked codes with; every other code is given 400.
 var fixtureStatuses = map[errcode.Code]int{
