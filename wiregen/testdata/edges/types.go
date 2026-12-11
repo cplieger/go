@@ -256,3 +256,8 @@ type ShadowsBase struct {
 	ShadowedBase
 	Detail string `json:"detail"`
 }
+
+// Values lists MyEnum's members.
+func (MyEnum) Values() []string {
+	return []string{string(MyEnumA), string(MyEnumB), string(MyEnumC)}
+}

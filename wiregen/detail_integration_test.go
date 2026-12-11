@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/wiregen/v3/testdata/table"
 )
@@ -153,7 +153,7 @@ func TestErrorDetailRoundTrip(t *testing.T) {
 	}
 	t.Setenv("IDS", string(b))
 	d := derive(t, served())
-	decoder := func(code httpserver.ErrorCode) string {
+	decoder := func(code errcode.Code) string {
 		typ, ok := d.Catalog.Detail(code)
 		if !ok {
 			t.Fatalf("the catalog declares no detail for %s", code)
@@ -192,7 +192,7 @@ func TestDetailOnlyOffFunctions(t *testing.T) {
 			ep := &tbl.Endpoints[i]
 			switch ep.Name {
 			case "jobs.start":
-				ep.Codes = []httpserver.ErrorCode{"job_busy"}
+				ep.Codes = []errcode.Code{"job_busy"}
 			case "auth.sso", "events.stream":
 				ep.Codes = append(ep.Codes, "arr_failure")
 			}

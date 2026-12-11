@@ -17,3 +17,8 @@ type Status string
 
 // StatusOn is a Status value.
 const StatusOn Status = "on"
+
+// Values lists Status's members.
+func (Status) Values() []string {
+	return []string{string(StatusOn)}
+}

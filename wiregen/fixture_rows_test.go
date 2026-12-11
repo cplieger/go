@@ -6,7 +6,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/wiregen/v3/testdata/table"
 )
@@ -30,8 +30,8 @@ func extraRows() []httpwire.Endpoint {
 		{
 			Name: "notes.save", Method: http.MethodPut, Path: "/notes/{id}", Summary: "Save a note", Description: "Saves a note read at its tag.",
 			Params: reflect.TypeFor[table.NoteParams](), Request: reflect.TypeFor[table.NoteBody](), Response: reflect.TypeFor[table.Note](),
-			Access: fixtureSession, Codes: []httpserver.ErrorCode{"note_missing"}, IfMatch: true,
-			Reasons: map[httpserver.ErrorCode]httpwire.ReasonSet{
+			Access: fixtureSession, Codes: []errcode.Code{"note_missing"}, IfMatch: true,
+			Reasons: map[errcode.Code]httpwire.ReasonSet{
 				"note_missing": {Listed: []string{"deleted", "archived"}},
 				"bad_body":     {Listed: []string{"text"}, Open: true},
 			},

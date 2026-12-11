@@ -99,7 +99,7 @@ The package examples on pkg.go.dev show more cases, and `go test` keeps them tru
 - Quantiles: `Quantile`, the estimate an `AsQuantile` track takes, from a histogram's edges and per-bucket counts.
 - Sampling: `NewSampler` with `Sampling`, `(*Sampler).Run`, `Series` and `Bins`, and `Sampled` with its options `Where`, `By`, `Key`, `AsQuantile` and `AsBins`.
 - Events: `FrameEvent` and `FrameEventKind` with its constants, `AppendColumn`, `AppendBin`, `ReplaceColumn`, `ReplaceBin`, `ResetAt` and `SetFrame`.
-- Code generation: `WireTypes`, every wire type, `WireEnums`, every string enum on the wire, and `WireUnions` with `WireUnion`, the tagged wire structs, for an app's own wiregen run.
+- Code generation: `WireTypes`, every wire type, `WireEnums`, every string enum on the wire, and `WireUnions` with `WireUnion`, the tagged wire structs, for an app's own wiregen run. `FrameType`, `FrameAxis` and `FrameEventKind` list their members in `Values()`, and `FrameEvent` names its cases in `Cases()`, the methods a request binder and a code generator read.
 
 The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/chartdata/v2).
 

@@ -11,3 +11,8 @@ const OutcomeDone Outcome = "done-a"
 type Thing struct {
 	X int32 `json:"x"`
 }
+
+// Values lists Outcome's members.
+func (Outcome) Values() []string {
+	return []string{string(OutcomeDone)}
+}

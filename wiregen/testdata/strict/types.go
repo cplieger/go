@@ -215,3 +215,11 @@ type Builtins struct {
 	At  time.Time       `json:"at"`
 	Raw json.RawMessage `json:"raw"`
 }
+
+// Values lists Loud's members.
+func (Loud) Values() []string {
+	return []string{string(LoudOne)}
+}
+
+// Values lists Coded's members.
+func (Coded) Values() []string { return []string{"one"} }

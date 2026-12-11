@@ -271,7 +271,7 @@ func TestGenerics_EveryRoleNamesAnInstance(t *testing.T) {
 	r.Events = []wiregen.Event{{Name: "page", Data: listPeer}}
 	r.Unions = []wiregen.Union{
 		{
-			Type: wiregen.TypeRef[generics.Pair[string, generics.Peer]](), Tag: "key",
+			Type: wiregen.TypeRef[generics.Keyed[string, generics.Peer]](), Tag: "key",
 			Cases: map[string][]string{"peer": {"val"}},
 		},
 		{
@@ -283,7 +283,7 @@ func TestGenerics_EveryRoleNamesAnInstance(t *testing.T) {
 	types := mustGen(t, r.typesFile)
 	for _, want := range []string{
 		"export interface List_Peer {",
-		"export type Pair_string_Peer =",
+		"export type Keyed_string_Peer =",
 		"payload?: List_Peer;",
 	} {
 		if !strings.Contains(types, want) {
@@ -481,15 +481,15 @@ func TestGenerics_RoleRefusalsNameTheGoType(t *testing.T) {
 		r := newTestRegistry()
 		r.Types = []wiregen.Type{wiregen.TypeRef[generics.Peer]()}
 		r.Unions = []wiregen.Union{{
-			Type: wiregen.TypeRef[generics.Pair[string, generics.Peer]](), Tag: "nosuch",
+			Type: wiregen.TypeRef[generics.Keyed[string, generics.Peer]](), Tag: "nosuch",
 			Cases: map[string][]string{"peer": {"val"}},
 		}}
-		requireGenerateError(t, r, "union "+genericsPkg+".Pair[string,"+genericsPkg+`.Peer]: has no field "nosuch"`)
+		requireGenerateError(t, r, "union "+genericsPkg+".Keyed[string,"+genericsPkg+`.Peer]: has no field "nosuch"`)
 	})
 	t.Run("an endpoint's query", func(t *testing.T) {
 		listInt := typ[generics.List[int16]]()
 		r := withRows(t, newTestRegistry(), httpwire.Endpoint{Name: "listInts", Method: "GET", Path: "/api/ints", Query: listInt, Response: listInt})
-		requireGenerateError(t, r, "Query field "+genericsPkg+".List[int16].Items is a list with no MaxItems")
+		requireGenerateError(t, r, "Query field "+genericsPkg+".List[int16].Items is a list with no Count")
 	})
 }
 

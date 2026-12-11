@@ -40,8 +40,39 @@ type Member struct {
 	Role owner.Role `json:"role"`
 }
 
-// Empty is a string enum with no constants.
+// Empty is a string enum whose Values lists nothing.
 type Empty string
+
+// Values lists no member.
+func (Empty) Values() []string { return nil }
+
+// Unlisted is a string enum with constants but no Values.
+type Unlisted string
+
+// UnlistedA is an Unlisted.
+const UnlistedA Unlisted = "a"
+
+// Twice is a string enum whose Values lists one member twice.
+type Twice string
+
+// Values lists "a" twice.
+func (Twice) Values() []string { return []string{"a", "a"} }
+
+// OnPointer is a string enum whose Values has a pointer receiver, which
+// httpwire's binder does not call.
+type OnPointer string
+
+// Values lists OnPointer's member, on the pointer receiver.
+func (*OnPointer) Values() []string { return []string{"a"} }
+
+// Spare is a string enum with a member no constant names.
+type Spare string
+
+// SpareA is a Spare; "b" has no constant.
+const SpareA Spare = "a"
+
+// Values lists both members.
+func (Spare) Values() []string { return []string{"b", "a"} }
 
 // Clash has two constants that encode alike.
 type Clash uint8
@@ -53,3 +84,9 @@ const (
 
 // MarshalText implements encoding.TextMarshaler, naming both values "same".
 func (Clash) MarshalText() ([]byte, error) { return []byte("same"), nil }
+
+// Values lists Level's members.
+func (Level) Values() []string { return []string{"low", "high"} }
+
+// Values lists Clash's one wire name, which both constants encode as.
+func (Clash) Values() []string { return []string{"same"} }
