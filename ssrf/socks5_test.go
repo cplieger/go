@@ -370,6 +370,7 @@ func socksAnswering(reason ProxyReason, configure func(*socksProxy)) proxyFailur
 func socksFailures() map[string]proxyFailure {
 	return map[string]proxyFailure{
 		"socks5 refuses":       socksAnswering(ProxyRefused, func(s *socksProxy) { s.rep = 0x02 }),
+		"socks5 unreachable":   socksAnswering(ProxyUnavailable, func(s *socksProxy) { s.rep = 0x04 }),
 		"socks5 wrong login":   socksAnswering(ProxyAuthRequired, func(s *socksProxy) { s.user, s.pass = proxyUser, "other" }),
 		"socks5 closes":        socksAnswering(ProxyClosed, func(s *socksProxy) { s.answer = func(net.Conn) {} }),
 		"socks5 not SOCKS":     socksAnswering(ProxyBadResponse, func(s *socksProxy) { s.answer = rawAnswer("HTTP/1.1 400 Bad Request\r\n\r\n") }),

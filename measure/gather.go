@@ -135,6 +135,19 @@ func (r *Registry) GatherOf(ctx context.Context, decls ...Declared) ([]Family, e
 	return fams, errors.Join(errs...)
 }
 
+// Declarations returns every declaration registered in r, in registration
+// order, each with its registered name. The Go and process families, which
+// have no declaration, are not included.
+func (r *Registry) Declarations() []Declaration {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	out := make([]Declaration, len(r.declared))
+	for i, m := range r.declared {
+		out[i] = m.declaration()
+	}
+	return out
+}
+
 // gatherInstruments reads the instruments among decls into their places and
 // returns the collectors the rest need, each once, after checking that r
 // holds every declaration.

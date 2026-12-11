@@ -2,7 +2,6 @@ package wiregen_test
 
 import (
 	"encoding/json"
-	"fmt"
 	"maps"
 	"net/http"
 	"net/textproto"
@@ -911,38 +910,6 @@ func TestHTTPWireTypesTakeBareNames(t *testing.T) {
 				t.Errorf("Generate = %v, want an error naming %q", err, c.want)
 			}
 		})
-	}
-}
-
-func TestTableDeadsetEdges(t *testing.T) {
-	root, err := filepath.Abs(filepath.Join("testdata", "table"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	mirror := t.TempDir()
-	if err := os.Mkdir(filepath.Join(mirror, "web"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	writeFile(t, filepath.Join(mirror, "web", "package.json"), `{"name": "app"}`)
-	r := &wiregen.Registry{Table: derivedTable(t), OpenAPI: fixtureInfo()}
-	err = r.Generate(t.Context(), wiregen.WithTSDir(filepath.Join(mirror, "web", "src", "wire")),
-		wiregen.WithOpenAPIFiles(filepath.Join(mirror, "openapi.json")),
-		wiregen.WithDeadsetEdges(root), wiregen.WithDeadsetEdgesFile(filepath.Join(mirror, "deadset-edges.json")))
-	if err != nil {
-		t.Fatalf("Generate: %v", err)
-	}
-	b, err := os.ReadFile(filepath.Join(mirror, "deadset-edges.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, edges := readEdges(t, string(b))
-	const pkg = "github.com/cplieger/go/wiregen/v3/testdata/table"
-	for _, name := range []string{"Note", "Job", "JobStart", "User", "Registration", "NoteChanged", "NoteParams", "FileParams"} {
-		id := "wiregen/" + name
-		want := edgeSides{Provides: fmt.Sprintf("go://%s#%s", pkg, name), UsedBy: "ts://app/src/wire/types.gen.ts#" + name}
-		if got := edges[id]; got.Provides != want.Provides || got.UsedBy != want.UsedBy {
-			t.Errorf("%s = %+v, want %+v", id, got, want)
-		}
 	}
 }
 

@@ -118,7 +118,7 @@ func (d *Desc) declared() *declMeta {
 // any other [Metric].
 type Collector struct {
 	err        error
-	collect    func(ctx context.Context, e *Emitter)
+	collect    func(ctx context.Context, e *Emitter) error
 	active     map[problemKey]bool // problems the last scrape saw; guarded by mu
 	logger     *slog.Logger        // the registry's WithLogger; set once at registration
 	last       *keptRun            // the latest-started successful run; guarded by mu
@@ -131,22 +131,22 @@ type Collector struct {
 }
 
 // keptRun is what a successful run served, private to the collector, which
-// a run that calls [Emitter.Keep] serves again.
+// a failed run serves again.
 type keptRun struct {
 	problems map[problemKey]int
 	fams     []Family
 	seq      uint64
 }
 
-// NewCollector returns a collector that runs collect, with the request's
-// context, on every scrape of [Registry.Handler], every [Registry.Gather] and
-// every [Registry.GatherOf] that names one of its descs, and serves what it
-// emits for descs. Concurrent reads run collect concurrently, each with its
-// own [Emitter]. Construction errors surface at
-// [Registry.Register]: no descs, a nil desc or collect, two descs with one
-// name, a desc another collector holds or not built by a NewXDesc
-// constructor, and any desc's own error.
-func NewCollector(collect func(ctx context.Context, e *Emitter), descs ...*Desc) *Collector {
+// NewCollector returns a collector that runs collect, concurrently and each run
+// with its own [Emitter], with the request's context on every scrape,
+// [Registry.Gather] and [Registry.GatherOf] naming one of its descs, and serves
+// what it emits for descs. A failed collect serves the latest-started
+// successful run again with its drops, nothing before the first, adds no Gather
+// error and logs only the error's class. [Registry.Register] reports a
+// construction error: no descs, a nil desc or collect, a name declared twice, a
+// desc held elsewhere or not built by a NewXDesc, or a desc's own error.
+func NewCollector(collect func(ctx context.Context, e *Emitter) error, descs ...*Desc) *Collector {
 	c := &Collector{collect: collect, active: make(map[problemKey]bool)}
 	c.err = c.adopt(descs)
 	return c
@@ -227,7 +227,7 @@ func (d *Desc) registerInto(r *Registry) error {
 	}
 	d.name = name
 	d.meta.final.Store(&name)
-	r.members[&d.meta] = struct{}{}
+	r.admit(&d.meta)
 	r.descs = append(r.descs, d)
 	return nil
 }
@@ -274,7 +274,7 @@ func (c *Collector) registerInto(r *Registry) error {
 	for i, d := range c.descs {
 		d.name = names[i]
 		d.meta.final.Store(&names[i])
-		r.members[&d.meta] = struct{}{}
+		r.admit(&d.meta)
 	}
 	r.collectors = append(r.collectors, c)
 	r.collectorFamilies += len(c.descs)
@@ -284,12 +284,10 @@ func (c *Collector) registerInto(r *Registry) error {
 // Emitter records the samples of one run of a collector's collect function.
 type Emitter struct {
 	c        *Collector
-	keptErr  error                       // the first Keep's cause
 	samples  map[*Desc]map[string]Sample // keyed by the label values joined with keySep
 	problems map[problemKey]int          // dropped or warned samples per family and kind
 	mu       sync.Mutex
 	done     bool
-	kept     bool
 }
 
 // keySep joins label values into one map key; it cannot occur in valid UTF-8.
@@ -320,23 +318,60 @@ func (e *Emitter) Emit(d *Desc, value float64, labelValues ...string) {
 	e.record(d, Sample{Value: value}, labelValues)
 }
 
-// Keep is what a collect function whose own read failed (its store read, its
-// snapshot) calls instead of emitting, so that a scrape never withholds a
-// series an alert reads. The run serves the samples of the collector's
-// latest-started successful run again, and nothing before its first,
-// discarding what it emitted and anything emitted after; [Registry.Gather]
-// reports no error for it, and the failure is logged once when it starts and
-// once when a run succeeds again. The warning carries err's class, one of
-// deadline, canceled, other and none, never its text, because an error a
-// caller wrote may hold anything it read. A Keep after collect returned does
-// nothing.
-func (e *Emitter) Keep(err error) {
+// EmitLast emits d's series with labelValues at the value this collector
+// served for it in its latest-started successful run, and reports whether that
+// run held it; a series it did not hold, or a collector with no successful run,
+// emits nothing. It keeps one failed source's series while the run serves fresh
+// values for the rest and returns nil. A state set's labelValues stop before the
+// state label and the whole set is kept. The value is kept, so a kept timestamp
+// still ages. A desc this collector did not declare, the wrong number of label
+// values and a series already emitted in this run drop the call.
+func (e *Emitter) EmitLast(d *Desc, labelValues ...string) bool {
+	e.c.mu.Lock()
+	last := e.c.last
+	e.c.mu.Unlock()
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if e.done || e.kept {
-		return
+	n := len(labelValues)
+	if d != nil && d.meta.kind == KindStateSet {
+		n++
 	}
-	e.kept, e.keptErr = true, err
+	if !e.accepts(d, n) || last == nil {
+		return false
+	}
+	want := sanitizedKey(labelValues)
+	var kept []Sample
+	for _, s := range last.fams[e.index(d)].Samples {
+		if strings.Join(valuesOf(s)[:len(labelValues)], keySep) == want {
+			kept = append(kept, s)
+		}
+	}
+	if len(kept) == 0 {
+		return false
+	}
+	if _, dup := e.samples[d][strings.Join(valuesOf(kept[0]), keySep)]; dup {
+		e.problems[problemKey{e.index(d), problemDuplicate}]++
+		return false
+	}
+	for _, s := range kept {
+		// A run that is not stored can share last with a later run that is.
+		if s.Histogram != nil {
+			h := *s.Histogram
+			h.Buckets = slices.Clone(h.Buckets)
+			s.Histogram = &h
+		}
+		e.record(d, s, append(slices.Clone(labelValues), valuesOf(s)[len(labelValues):]...))
+	}
+	return true
+}
+
+// valuesOf answers s's label values in order.
+func valuesOf(s Sample) []string {
+	vals := make([]string, len(s.Labels))
+	for i, l := range s.Labels {
+		vals[i] = l.Value
+	}
+	return vals
 }
 
 // EmitState records the current state of one state set of d, a state set
@@ -470,7 +505,7 @@ const (
 	problemShape       // a sample that does not fit its family's type or buckets
 	problemCardinality // a warning only: nothing is dropped
 	problemSanitized   // a warning only: the value was kept with U+FFFD
-	problemKept        // a warning only: a run called Keep, keyed on the first desc
+	problemKept        // a warning only: a run's collect returned an error, keyed on the first desc
 )
 
 // dropped reports whether the problem drops samples, which Gather returns as
@@ -523,12 +558,11 @@ func (e *Emitter) index(d *Desc) int {
 func (c *Collector) run(ctx context.Context) ([]Family, error) {
 	seq := c.runs.Add(1)
 	e := &Emitter{c: c, samples: make(map[*Desc]map[string]Sample), problems: make(map[problemKey]int)}
-	c.collect(ctx, e)
+	cause := c.collect(ctx, e)
 	e.mu.Lock()
 	e.done = true
-	kept, cause := e.kept, e.keptErr
 	e.mu.Unlock()
-	if kept {
+	if cause != nil {
 		return c.serveKept(cause)
 	}
 
@@ -554,7 +588,7 @@ func (c *Collector) run(ctx context.Context) ([]Family, error) {
 	return fams, droppedErr(e.problems)
 }
 
-// serveKept answers a run that called Keep: a copy of the latest-started
+// serveKept answers a run whose collect returned cause: a copy of the latest-started
 // successful run's families and its drops, or every family empty before the
 // first.
 func (c *Collector) serveKept(cause error) ([]Family, error) {
@@ -624,20 +658,18 @@ func cloneFamilies(fams []Family) []Family {
 
 // logEntry is one transition logTransitions owes the log.
 type logEntry struct {
-	cause   error // a kept run's Keep error
+	cause   error // a failed run's collect error
 	key     problemKey
 	count   int
 	cleared bool
 }
 
-// keptCauseClass classifies a kept run's cause for its warning. The cause is
-// an error the caller wrote, so neither its text nor the object itself is
+// keptCauseClass classifies a failed run's cause for its warning. The cause
+// is an error the caller wrote, so neither its text nor the object itself is
 // logged: rendering the text would also bypass the redaction an application's
 // own [slog.LogValuer] error applies.
 func keptCauseClass(err error) string {
 	switch {
-	case err == nil:
-		return "none"
 	case errors.Is(err, context.DeadlineExceeded):
 		return "deadline"
 	case errors.Is(err, context.Canceled):
@@ -663,7 +695,7 @@ func (e logEntry) log(l *slog.Logger) {
 }
 
 // logTransitions logs a problem once when a scrape first sees it and once
-// when a later scrape no longer does, never on every scrape; a kept run's
+// when a later scrape no longer does, never on every scrape; a failed run's
 // entry carries cause. Transitions queue under c.mu in the order they happen,
 // and one run at a time drains the queue with c.mu released: concurrent
 // scrapes log in state order, and a log handler that scrapes the registry
