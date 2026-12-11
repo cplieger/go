@@ -141,19 +141,10 @@ type nilUnwrappingWriter struct {
 func (*nilUnwrappingWriter) Unwrap() http.ResponseWriter { return nil }
 
 // pipeListener is an in-memory net.Listener over net.Pipe, plus the client that
-// dials it. It exists so a Run test can live inside a testing/synctest bubble.
-//
-// The bubble is the point, and a real listener forecloses it: measured on
-// go1.27.0, Run over a loopback listener inside a bubble HANGS to the go-test
-// timeout, its Serve goroutine parked in internal/poll.runtime_pollWait at
-// net.(*TCPListener).Accept and reported as "[IO wait, synctest bubble 1]".
-// Accept on a socket is not a DURABLY blocking operation, so the synthetic clock
-// can never advance. A channel receive is, which is the whole difference here.
-//
-// Go 1.27's httptest.NewTestServer solves the same problem for a handler test,
-// but its in-memory listener lives in net/http/internal/nettest and is not
-// exported, and Run takes a net.Listener rather than building its own. So this
-// is the reachable equivalent, deliberately the same shape.
+// dials it, so a Run test can live inside a testing/synctest bubble: Accept on a
+// socket never blocks durably, so Run over a loopback listener hangs a bubble
+// (measured on go1.27.0). httptest.NewTestServer's own in-memory listener is
+// not exported, and Run takes a net.Listener.
 type pipeListener struct {
 	conns  chan net.Conn
 	closed chan struct{}

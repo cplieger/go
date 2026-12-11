@@ -52,11 +52,15 @@ An oversized body is still a `*http.MaxBytesError`, an empty body is still `io.E
 
 ## Upgrading to v3.0.0-dev.8
 
-When `Serve` returns before `ctx` is cancelled, because the accept loop failed or you stopped the server yourself, `Run` now calls `srv.Shutdown` before it runs your `WithServeExit` hook or returns. The handlers on connections `Serve` had already accepted were still running when the hook ran, so a teardown that closed a store could close it under them. Nothing in your code has to change for that, but three things behave differently:
+When `Serve` returns before `ctx` is cancelled, because the accept loop failed or you stopped the server yourself, `Run` now calls `srv.Shutdown` before it runs your `WithServeExit` hook or returns. The handlers on connections `Serve` had already accepted were still running when the hook ran, so a teardown that closed a store could close it under them. One edit:
+
+1. Move any cancellation that ends a long-lived handler, such as cancelling the context your `srv.BaseContext` returns, out of the `WithServeExit` hook and into a function you register with `srv.RegisterOnShutdown`. The hook now runs after the drain, and `Shutdown` never cancels a request's context, so a handler waiting on that cancellation holds the drain for the whole grace. `Shutdown` starts a registered function as the drain begins. Cancelling `BaseContext` ends every request's context, short ones included. To let those finish, cancel a context only your long-lived handlers watch.
+
+Three other changes ask for no edit, but behave differently:
 
 1. That exit now waits for in-flight handlers, up to the shutdown grace. The `WithServeExit` hook shares that grace with the drain, where it used to get all of it, and it still runs when the drain times out. If you stopped the server yourself and a handler outlasts the grace, `Run` now returns an error wrapping `ErrShutdownGraceExpired` where it returned nil.
 2. A serve error that comes with a failed drain now comes back joined with the drain's error, on this exit and on the graceful one. `errors.Is` and `errors.As` still find the serve error, and `errors.Is(err, httpserver.ErrShutdownGraceExpired)` stays false, because the mark goes only on a grace expiry that is the whole result.
-3. If you call `srv.Shutdown` yourself after `Run` returns from a serve error, so that handlers finish before you tear down, you can drop that call: `Run` has already drained. A function you registered with `srv.RegisterOnShutdown` runs once more for each `Shutdown` call, so make it safe to call twice if you also stop the server outside `Run`.
+3. If you call `srv.Shutdown` yourself after `Run` returns from a serve error, so that handlers finish before you tear down, you can drop that call when the error does not satisfy `errors.Is(err, context.DeadlineExceeded)`: `Run` has already drained. When it does, the drain timed out with handlers still running, and a `Shutdown` of yours with a fresh context still waits for them, so keep the call for that case. A function you registered with `srv.RegisterOnShutdown` runs once more for each `Shutdown` call, so make it safe to call twice if you also stop the server outside `Run`.
 
 ## Upgrading to v3.0.0-dev.4
 
@@ -89,6 +93,10 @@ A panic diagnostic no longer carries the panic value, and its stack no longer ca
 
 1. Rewrite any log alert, dashboard or test that reads the `panic` field. Read `panic_type` for the type and correlate on `request_id`.
 2. Take the panic value from a `WithPanicHook` callback, which still receives it and the raw `debug.Stack()` unchanged. What a hook writes is the hook's own to redact.
+
+`RunWithOps` returns nil, not an error wrapping the cancellation, when the context you pass it ends after `ListenOps` returned and before serving started. It logs a Warn line naming the setting and the reason instead. One edit:
+
+1. Drop any `CausedByCancellation` or `errors.Is` arm on that result, since a nil error answers false to both. Only while the `RunWithOps` context is still live and the `ListenOps` context alone ended does it return an error, `httpserver: OPS_LISTEN_ADDR closed before serving: its context was cancelled` or another reason, and `CausedByCancellation` reads that one when given the `ListenOps` context.
 
 `SecurityHeaders` sends `Strict-Transport-Security` only on an answer to a request this server received over TLS. An app that terminates TLS in front of this server and reaches it over plain HTTP no longer gets the header from here, and the proxy that serves the browser's connection sends it instead. An app serving HTTPS itself needs no change, and neither does an HTTP port that only redirects, which now states no transport policy of its own.
 

@@ -8,14 +8,10 @@ import (
 	"net/http"
 )
 
-// StatusRecorder wraps an http.ResponseWriter to record the response status
-// for middleware such as access logging and metrics.
-//
-// It implements http.Flusher, FlushError, http.Hijacker and io.ReaderFrom
-// itself, each returning the underlying writer's result (a passed write
-// deadline, http.ErrNotSupported on an HTTP/2 hijack), so type assertions,
-// http.NewResponseController and the sendfile fast path work through it.
-// Unwrap reaches the rest of the underlying writer, such as its deadlines.
+// StatusRecorder wraps an http.ResponseWriter to record the response status.
+// It implements http.Flusher, FlushError, http.Hijacker and io.ReaderFrom,
+// each returning the underlying writer's result, and Unwrap reaches the rest,
+// so http.NewResponseController and the sendfile fast path work through it.
 // The zero StatusRecorder is not usable; build one with NewStatusRecorder.
 type StatusRecorder struct {
 	http.ResponseWriter

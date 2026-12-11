@@ -1,7 +1,7 @@
 package chartdata
 
 import (
-	"github.com/cplieger/go/measure/v2"
+	"github.com/cplieger/go/measure/v3"
 )
 
 // Series is one series given to a constructor: its key, a label value or the

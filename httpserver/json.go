@@ -163,18 +163,10 @@ func (o *warnOnce) warn(msg string, args ...any) {
 var malformedCodeWarn warnOnce
 
 // checkedCode returns code when it is in errcode.Code's grammar and
-// InvalidErrorCode when it is not, logging the offender once per process.
-//
-// It REFUSES rather than repairs (the same stance CanonicalHost takes): there is
-// no rewriting of a sentence into a token, because any such rewrite would put a
-// value on the wire that no client contract contains. And it does not PANIC,
-// which is the other tempting shape and is wrong here for a reason worth
-// stating: this runs per request, on the path a request takes when something has
-// already gone wrong, so a panic would convert a handled 400 into either a
-// dropped connection or, under Recoverer, a 500 that misreports the client's
-// error as a server fault. A validating panic belongs at construction time,
-// where it fires once before serving starts and cannot be reached by traffic;
-// an error code arrives per call and has no construction step to guard.
+// InvalidErrorCode when it is not, logging the offender once per process. It
+// never repairs a code, which would send a token no client knows, and never
+// panics: it runs per request on an error path, where a panic would turn a
+// handled 4xx into a dropped connection or a misreported 500.
 func checkedCode(code errcode.Code) errcode.Code {
 	if code.Valid() {
 		return code

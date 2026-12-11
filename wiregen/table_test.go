@@ -185,15 +185,6 @@ func errorCodesOf(op map[string]any) map[string]int {
 	return codes
 }
 
-// codeStrings is codes as the strings a client's union holds.
-func codeStrings(codes []errcode.Code) []string {
-	out := make([]string, len(codes))
-	for i, c := range codes {
-		out[i] = string(c)
-	}
-	return out
-}
-
 // camel is a row name's TS name: the camel join of its dot-separated parts.
 func camel(name string) string {
 	parts := strings.Split(name, ".")
@@ -326,11 +317,11 @@ func TestTableUnionIsDerives(t *testing.T) {
 			if m == nil {
 				t.Fatalf("the client has no %sCodes", camel(ep.Name))
 			}
-			var codes []string
+			var codes []errcode.Code
 			if err := json.Unmarshal([]byte("["+m[1]+"]"), &codes); err != nil {
 				t.Fatal(err)
 			}
-			if !slices.Equal(codes, codeStrings(ep.Errors)) {
+			if !slices.Equal(codes, ep.Errors) {
 				t.Errorf("%sCodes = %v, want Derive's %v", camel(ep.Name), codes, ep.Errors)
 			}
 		})

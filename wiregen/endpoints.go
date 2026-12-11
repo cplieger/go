@@ -11,6 +11,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
 )
 
@@ -59,7 +60,7 @@ type errorRef struct {
 	entry map[string]any
 	// detail is the code's Catalog.Detail type; zero for a code with none.
 	detail Type
-	Code   string
+	Code   errcode.Code
 	Status int
 }
 
@@ -115,7 +116,7 @@ type endpoint struct {
 	Successes []success
 	// The reasons each code carries, the header parameters its fields give
 	// it, and whether it takes an If-Match tag or an If-None-Match validator.
-	reasons     map[string]httpwire.ReasonSet
+	reasons     map[errcode.Code]httpwire.ReasonSet
 	wireHeaders []wireHeader
 	// headers are the row's Headers fields, each one client argument.
 	headers []httpwire.HeaderField
@@ -506,7 +507,7 @@ func validateSuccessBody(e *endpoint, s *success, primary bool) error {
 // is httpwire's catalog's to check: a row's code must be in the catalog,
 // which refuses one outside errcode's grammar.
 func validateEndpointErrors(e *endpoint) error {
-	seen := map[string]bool{}
+	seen := map[errcode.Code]bool{}
 	for _, er := range e.Errors {
 		if seen[er.Code] {
 			return fmt.Errorf("wiregen: endpoint %s lists error %s twice", e.Name, er.Code)
@@ -1021,7 +1022,7 @@ func emitEndpoint(w *strings.Builder, e *endpoint, args *endpointArgs, st *clien
 		if i > 0 {
 			w.WriteString(", ")
 		}
-		w.WriteString("\"" + er.Code + "\"")
+		w.WriteString("\"" + string(er.Code) + "\"")
 	}
 	w.WriteString("] as const;\n\n")
 	w.WriteString("export type " + errType + " = (typeof " + codes + ")[number];\n\n")
@@ -1217,7 +1218,7 @@ func emitReasons(w *strings.Builder, e *endpoint, name string) {
 			// which a bare string would absorb.
 			alts = append(alts, "(string & {})")
 		}
-		w.WriteString("  readonly " + tsPropName(er.Code) + ": " + strings.Join(alts, " | ") + ";\n")
+		w.WriteString("  readonly " + tsPropName(string(er.Code)) + ": " + strings.Join(alts, " | ") + ";\n")
 	}
 	w.WriteString("}\n\n")
 }
@@ -1362,7 +1363,7 @@ func flaggedList(e *endpoint, flag string) string {
 	var codes []string
 	for _, er := range e.Errors {
 		if on, _ := er.entry[flag].(bool); on {
-			codes = append(codes, "\""+tsStringLiteral(er.Code)+"\"")
+			codes = append(codes, "\""+tsStringLiteral(string(er.Code))+"\"")
 		}
 	}
 	return "[" + strings.Join(codes, ", ") + "]"
@@ -1688,7 +1689,7 @@ func (g *generator) emitClientImports(w *strings.Builder, st *clientState) {
 // type, once, in first-seen order: ERROR_CODES' order.
 func (g *generator) errorDetails() []errorRef {
 	var out []errorRef
-	seen := map[string]bool{}
+	seen := map[errcode.Code]bool{}
 	for i := range g.endpoints {
 		for _, er := range g.endpoints[i].Errors {
 			if er.detail != (Type{}) && !seen[er.Code] {
@@ -1713,7 +1714,7 @@ func emitDetailNarrowing(w *strings.Builder, details []errorRef, withDetail bool
 	w.WriteString("/** Each error code's typed detail, for the codes that declare one. */\n")
 	w.WriteString("export interface ErrorDetails {\n")
 	for _, d := range details {
-		w.WriteString("  readonly " + tsQuotedKey(d.Code) + ": " + d.detail.Name + ";\n")
+		w.WriteString("  readonly " + tsQuotedKey(string(d.Code)) + ": " + d.detail.Name + ";\n")
 	}
 	w.WriteString("}\n\n")
 	w.WriteString("type DetailArm<R, C> = C extends keyof ErrorDetails\n")

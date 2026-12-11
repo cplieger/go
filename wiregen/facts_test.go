@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/go/httpwire"
-	"github.com/cplieger/go/sse/v2/feedwire"
+	"github.com/cplieger/go/sse/v3/feedwire"
 )
 
 // The expected values here come from httpwire's Feed mark and its owned
