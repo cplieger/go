@@ -125,9 +125,10 @@ const (
 	// ProxyFixedHostInvalid means a WithFixedHosts entry is not a host name
 	// the address check accepts.
 	ProxyFixedHostInvalid
-	// ProxyUnavailable means the proxy could not reach the target: a CONNECT
-	// answer with a 5xx status, or a SOCKS5 general failure, network or host
-	// unreachable, connection refused or TTL expired reply.
+	// ProxyUnavailable means the proxy failed on its side, usually because it
+	// could not reach the target: a CONNECT answer with a 5xx status, or a
+	// SOCKS5 general failure, network or host unreachable, connection refused
+	// or TTL expired reply.
 	ProxyUnavailable
 )
 
@@ -206,7 +207,7 @@ var proxySchemes = []struct {
 
 // CheckProxyURL reports whether u is a proxy URL [WithProxy] can use, with
 // no network call: it returns the *[ProxyError] a dial through u would fail
-// with before connecting, or nil. A URL without userinfo passes. A nil u is
+// with before connecting, or nil. Userinfo is optional. A nil u is
 // [ProxyInvalidURL].
 func CheckProxyURL(u *url.URL) error {
 	if u == nil {
@@ -660,7 +661,7 @@ func httpConnectRequest(pt *proxyTarget, target tunnelTarget, port uint16) []byt
 
 // httpConnectReply reads the proxy's answer to a CONNECT through a bounded
 // reader. Any status but 2xx is a failure (RFC 9110 section 9.3.6), and a 5xx
-// is the proxy failing to reach the target.
+// is the proxy's own failure.
 func httpConnectReply(conn net.Conn) (ProxyReason, error) {
 	lr := &io.LimitedReader{R: conn, N: maxConnectResponse}
 	br := bufio.NewReader(lr)

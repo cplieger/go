@@ -51,11 +51,11 @@ Its message is `ssrf proxy <host>:<port>: <reason>` with the proxy's host and po
 | `ProxyTLSFailed` | `tls_failed` | The TLS handshake with an `https://` proxy failed, an untrusted certificate included. Pass its CA with `WithProxyTLS` |
 | `ProxyTimeout` | `timeout` | The proxy handshake outlived its share of the dial's deadline or 10 seconds |
 | `ProxyAuthRequired` | `auth_required` | The proxy asked for credentials or refused the ones sent |
-| `ProxyRefused` | `refused` | The proxy refused the tunnel, with a 403 or another status outside 2xx, 407 and 5xx, or with another SOCKS5 failure reply |
+| `ProxyRefused` | `refused` | The proxy refused the tunnel, with a 403 or another status outside 2xx, 407 and 5xx, or with a SOCKS5 failure reply that `ProxyUnavailable` does not list |
 | `ProxyClosed` | `closed` | The proxy closed the connection before the tunnel opened |
 | `ProxyBadResponse` | `bad_response` | The proxy's answer was malformed, over 16 KiB, or followed by data before the client spoke |
 | `ProxyFixedHostInvalid` | `fixed_host_invalid` | A `WithFixedHosts` entry is not a host name the host check accepts |
-| `ProxyUnavailable` | `unavailable` | The proxy could not reach the destination: a 5xx status, or a SOCKS5 general failure, network or host unreachable, connection refused or TTL expired reply |
+| `ProxyUnavailable` | `unavailable` | The proxy failed on its side, usually because it could not reach the destination: a 5xx status, or a SOCKS5 general failure, network or host unreachable, connection refused or TTL expired reply |
 
 ## Invalid host or non-public address
 

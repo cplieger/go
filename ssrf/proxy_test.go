@@ -8,6 +8,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -53,10 +54,9 @@ var basicCredential = base64.StdEncoding.EncodeToString([]byte(proxyUser + ":" +
 
 // connectProxy is an HTTP CONNECT proxy on loopback. It records every request
 // and answers with status when set, or refuseStatus (403 when unset) to the
-// refuse authority, never
-// answers the hang authority, else hands the hijacked connection to answer
-// when set, else answers established (an HTTP/1.1 200 by default) and splices
-// the tunnel to origin, whatever address the request named.
+// refuse authority, never answers the hang authority, else hands the hijacked
+// connection to answer when set, else answers established (an HTTP/1.1 200 by
+// default) and splices the tunnel to origin, whatever address it named.
 type connectProxy struct {
 	srv          *httptest.Server
 	answer       func(net.Conn)
@@ -658,12 +658,12 @@ func TestWithProxy_refusesAnUnusableProxyURL(t *testing.T) {
 	})
 }
 
-// A CONNECT answer of any 5xx is the proxy failing to reach the target, and
-// any other status but 2xx and 407 a refusal (RFC 9110 sections 15.5 and
-// 15.6). A SOCKS5 REP of 0x01 or 0x03 to 0x06 is a network failure, and 0x02,
-// 0x07, 0x08 or any other a refusal (RFC 1928 section 6). The error holds the
-// reason and the proxy's address only, so no rendering carries the status or
-// the REP.
+// A CONNECT answer of any 5xx is the proxy's own failure, and any other
+// status but 2xx and 407 a refusal. A SOCKS5 REP of 0x01 or 0x03 to 0x06 is
+// the proxy failing on its side, and 0x02, 0x07, 0x08 or any other a refusal
+// (RFC 1928 section 6). Unavailable logs at Debug and refused at Warn. The
+// error holds the reason and the proxy's address only, so no rendering carries
+// the status or the REP.
 func TestWithProxy_answerReasons(t *testing.T) {
 	t.Parallel()
 	type answer struct {
@@ -704,7 +704,9 @@ func TestWithProxy_answerReasons(t *testing.T) {
 			} else {
 				u = newSOCKSProxy(t, func(s *socksProxy) { s.rep = tc.rep }).url(false)
 			}
-			tr := SafeTransport(WithResolver(nameResolver{"example.com": {publicV4}}), WithProxy(proxyAt(u)))
+			var logs bytes.Buffer
+			logger := slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+			tr := SafeTransport(WithLogger(logger), WithResolver(nameResolver{"example.com": {publicV4}}), WithProxy(proxyAt(u)))
 			conn, err := tr.DialContext(t.Context(), "tcp", "example.com:443")
 			if err == nil {
 				_ = conn.Close()
@@ -712,6 +714,23 @@ func TestWithProxy_answerReasons(t *testing.T) {
 			}
 			if pe, ok := errors.AsType[*ProxyError](err); !ok || pe.Reason != tc.want {
 				t.Errorf("error = %v, want a *ProxyError with reason %s", err, tc.want)
+			}
+			wantLevel := slog.LevelWarn
+			if tc.want == ProxyUnavailable {
+				wantLevel = slog.LevelDebug
+			}
+			var failed []string
+			for line := range strings.Lines(logs.String()) {
+				var rec struct{ Level, Msg, Reason string }
+				if jsonErr := json.Unmarshal([]byte(line), &rec); jsonErr != nil {
+					t.Fatalf("log line %q: %v", line, jsonErr)
+				}
+				if rec.Msg == "ssrf proxy failed" {
+					failed = append(failed, rec.Level+" "+rec.Reason)
+				}
+			}
+			if want := wantLevel.String() + " " + tc.want.String(); len(failed) != 1 || failed[0] != want {
+				t.Errorf("ssrf proxy failed records = %q, want one %q", failed, want)
 			}
 			text := "ssrf proxy " + u.Host + ": " + tc.want.String()
 			renderings := map[string][2]string{

@@ -19,8 +19,8 @@ const (
 	socksATypIPv6    = 0x04
 )
 
-// The SOCKS5 REP values that mean the proxy could not reach the target (RFC
-// 1928 section 6).
+// The SOCKS5 REP values that mean the proxy failed on its side (RFC 1928
+// section 6).
 const (
 	socksGeneralFailure  = 0x01
 	socksNetUnreachable  = 0x03

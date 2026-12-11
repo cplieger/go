@@ -4,11 +4,11 @@ This page lists, newest first, what each release of ssrf asks you to change. A r
 
 ## Upgrading to `v2.0.0-dev.8`
 
-A proxy that cannot reach the destination now fails with the new reason `ProxyUnavailable` in place of `ProxyRefused`. Add a `ProxyUnavailable` case wherever you switch on a `ProxyError`'s `Reason`.
+A proxy that failed on its side, usually because it could not reach the destination, now fails with the new reason `ProxyUnavailable` in place of `ProxyRefused`. Add a `ProxyUnavailable` case wherever you switch on a `ProxyError`'s `Reason`.
 
 1. A `CONNECT` answer with any 5xx status, such as 502 or 503, is `ProxyUnavailable`.
 2. A SOCKS5 reply of general failure (1), network unreachable (3), host unreachable (4), connection refused (5) or TTL expired (6) is `ProxyUnavailable`.
-3. These failures log `ssrf proxy failed` with the `reason` label `unavailable` at `Debug`, where they logged `refused` at `Warn`. Update any alert or dashboard that counts `refused` lines to catch an unreachable destination.
+3. These failures log `ssrf proxy failed` with the `reason` label `unavailable` at `Debug`, where they logged `refused` at `Warn`. An alert or dashboard that counts `refused` lines no longer sees these failures. They appear only with the logger at `Debug`, so watch the errors your client returns for `ProxyUnavailable` instead.
 
 Every other answer outside 2xx, such as 403 or 404, and every other SOCKS5 failure reply stay `ProxyRefused`. A 407 stays `ProxyAuthRequired`.
 
