@@ -22,7 +22,7 @@ const genericsPkg = "github.com/cplieger/go/wiregen/v3/testdata/generics"
 // instance itself, used again as a field and as an endpoint's answer.
 func genericsReg(t testing.TB, opts ...wiregen.Option) *testRegistry {
 	r := withRows(t, newTestRegistry(opts...), httpwire.Endpoint{
-		Name: "listPeers", Method: "GET", Path: "/api/peers", Response: typ[generics.List[generics.Peer]](),
+		Name: "list.peers", Method: "GET", Path: "/api/peers", Response: typ[generics.List[generics.Peer]](),
 	})
 	r.Types = []wiregen.Type{
 		wiregen.TypeRef[generics.Peer](),
@@ -459,7 +459,7 @@ func TestGenerics_LateCollisionsNameTheGoType(t *testing.T) {
 	})
 	t.Run("a request form", func(t *testing.T) {
 		r := withRows(t, newTestRegistry(), httpwire.Endpoint{
-			Name: "putDir", Method: "POST", Path: "/api/dir", Request: typ[generics.Dir[generics.Peer]](), Response: typ[generics.Dir[generics.Peer]](),
+			Name: "put.dir", Method: "POST", Path: "/api/dir", Request: typ[generics.Dir[generics.Peer]](), Response: typ[generics.Dir[generics.Peer]](),
 		})
 		r.Types = []wiregen.Type{wiregen.TypeRef[generics.Peer](), wiregen.TypeRef[generics.Dir_PeerInput]()}
 		_, err := r.openapiFile(t.Context())
@@ -475,7 +475,7 @@ func TestGenerics_LateCollisionsNameTheGoType(t *testing.T) {
 	})
 }
 
-// A union or URL-argument refusal names an instantiation by its Go spelling.
+// A union refusal names an instantiation by its Go spelling.
 func TestGenerics_RoleRefusalsNameTheGoType(t *testing.T) {
 	t.Run("a union", func(t *testing.T) {
 		r := newTestRegistry()
@@ -485,11 +485,6 @@ func TestGenerics_RoleRefusalsNameTheGoType(t *testing.T) {
 			Cases: map[string][]string{"peer": {"val"}},
 		}}
 		requireGenerateError(t, r, "union "+genericsPkg+".Keyed[string,"+genericsPkg+`.Peer]: has no field "nosuch"`)
-	})
-	t.Run("an endpoint's query", func(t *testing.T) {
-		listInt := typ[generics.List[int16]]()
-		r := withRows(t, newTestRegistry(), httpwire.Endpoint{Name: "listInts", Method: "GET", Path: "/api/ints", Query: listInt, Response: listInt})
-		requireGenerateError(t, r, "Query field "+genericsPkg+".List[int16].Items is a list with no Count")
 	})
 }
 

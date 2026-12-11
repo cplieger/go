@@ -25,45 +25,44 @@ const docURL = "file:///openapi.json"
 
 // fullReg is a registry using every part of the document: each kind, params,
 // query, header parameters, errors, security, events, a union, enums, bounds
-// and a mapping.
-func fullReg(t testing.TB) *testRegistry {
+// and a mapping, with extra rows beside its own.
+func fullReg(t testing.TB, extra ...httpwire.Endpoint) *testRegistry {
 	params := typ[openapi.ItemParams]()
 	tick := []httpwire.Event{{Name: "tick", Data: typ[openapi.Tick]()}}
 	rows := []httpwire.Endpoint{
 		{
-			Name: "getItem", Method: "GET", Path: "/api/items/{id}", Params: params, Response: typ[openapi.Detail](),
+			Name: "get.item", Method: "GET", Path: "/api/items/{id}", Params: params, Response: typ[openapi.Detail](),
 			Summary: "Read an item.", Description: "The whole row.",
-			Access: httpwire.Access{Class: httpwire.Scoped, Scope: "items:read", Schemes: []string{table.SchemeSession, table.SchemeKey}},
-			Errors: []errcode.Code{"not_found", "removed", "internal_error"},
+			Access: httpwire.Access{Class: httpwire.Scoped, Scope: "items_read", Schemes: []string{table.SchemeSession, table.SchemeKey}},
+			Codes:  []errcode.Code{"item_unknown", "removed"},
 		},
-		{Name: "listItems", Method: "GET", Path: "/api/items", Query: typ[openapi.ListQuery](), Response: typ[[]openapi.Item]()},
+		{Name: "list.items", Method: "GET", Path: "/api/items", Query: typ[openapi.ListQuery](), Response: typ[[]openapi.Item]()},
 		{
-			Name: "createItem", Method: "POST", Path: "/api/items", Request: typ[openapi.Create](), Status: 202, Response: typ[openapi.Item](),
-			Errors: []errcode.Code{"bad_request", "internal_error"},
+			Name: "create.item", Method: "POST", Path: "/api/items", Request: typ[openapi.Create](), Status: 202, Response: typ[openapi.Item](),
 		},
-		{Name: "deleteItem", Method: "DELETE", Path: "/api/items/{id}", Params: params},
-		{Name: "retime", Method: "PUT", Path: "/api/items/{id}/timing", Params: params, Request: typ[openapi.Retime](), Response: typ[openapi.Stamped]()},
-		{Name: "poster", Method: "GET", Path: "/api/items/{id}/poster", Kind: httpwire.Raw, Params: params, ContentTypes: []string{"image/jpeg"}},
-		{Name: "events", Method: "GET", Path: "/api/events", Kind: httpwire.Stream, Events: tick},
-		{Name: "signIn", Method: "GET", Path: "/api/sign-in", Kind: httpwire.Redirect, Status: 303},
+		{Name: "delete.item", Method: "DELETE", Path: "/api/items/{id}", Params: params},
+		{Name: "items.retime", Method: "PUT", Path: "/api/items/{id}/timing", Params: params, Request: typ[openapi.Retime](), Response: typ[openapi.Stamped]()},
+		{Name: "items.poster", Method: "GET", Path: "/api/items/{id}/poster", Kind: httpwire.Raw, Params: params, ContentTypes: []string{"image/jpeg"}},
+		{Name: "events.stream", Method: "GET", Path: "/api/events", Kind: httpwire.Stream, Events: tick},
+		{Name: "sign.in", Method: "GET", Path: "/api/sign-in", Kind: httpwire.Redirect, Status: 303},
 		{
-			Name: "register", Method: "POST", Path: "/api/register", Status: 201, Response: typ[openapi.Item](),
+			Name: "users.register", Method: "POST", Path: "/api/register", Status: 201, Response: typ[openapi.Item](),
 			Successes: []httpwire.Success{{Status: 200, Response: typ[openapi.Item]()}},
 		},
-		{Name: "waitTick", Method: "POST", Path: "/api/tick/wait", Response: typ[openapi.Tick](), Successes: []httpwire.Success{{Status: 204}}},
+		{Name: "wait.tick", Method: "POST", Path: "/api/tick/wait", Response: typ[openapi.Tick](), Successes: []httpwire.Success{{Status: 204}}},
 		{
-			Name: "batch", Method: "POST", Path: "/api/batch", Response: typ[openapi.Detail](),
+			Name: "items.batch", Method: "POST", Path: "/api/batch", Response: typ[[]openapi.Item](),
 			Successes: []httpwire.Success{{Status: 202, Response: typ[[]openapi.Item]()}},
 		},
 		{
-			Name: "thumb", Method: "GET", Path: "/api/items/{id}/thumb", Kind: httpwire.Raw, Params: params, ContentTypes: []string{"image/png"},
+			Name: "items.thumb", Method: "GET", Path: "/api/items/{id}/thumb", Kind: httpwire.Raw, Params: params, ContentTypes: []string{"image/png"},
 			Successes: []httpwire.Success{{Status: 204}},
 		},
-		{Name: "feed", Method: "GET", Path: "/api/feed", Kind: httpwire.Stream, Events: tick, Successes: []httpwire.Success{{Status: 204}}},
-		{Name: "signOut", Method: "GET", Path: "/api/sign-out", Kind: httpwire.Redirect, Status: 303, Successes: []httpwire.Success{{Status: 307}}},
-		{Name: "ping", Method: "POST", Path: "/api/ping", Successes: []httpwire.Success{{Status: 200, Response: typ[openapi.Item]()}}},
+		{Name: "events.feed", Method: "GET", Path: "/api/feed", Kind: httpwire.Stream, Events: tick, Successes: []httpwire.Success{{Status: 204}}},
+		{Name: "sign.out", Method: "GET", Path: "/api/sign-out", Kind: httpwire.Redirect, Status: 303, Successes: []httpwire.Success{{Status: 307}}},
+		{Name: "ping.send", Method: "POST", Path: "/api/ping", Successes: []httpwire.Success{{Status: 200, Response: typ[openapi.Item]()}}},
 	}
-	r := newEndpointRegistry(t, rows...)
+	r := newEndpointRegistry(t, append(rows, extra...)...)
 	r.Types = []wiregen.Type{
 		wiregen.TypeRef[openapi.Item](), wiregen.TypeRef[openapi.Shared](),
 		wiregen.TypeRef[openapi.Detail](), wiregen.TypeRef[openapi.Create](),
@@ -75,18 +74,6 @@ func fullReg(t testing.TB) *testRegistry {
 	}}
 	r.OpenAPI.Title, r.OpenAPI.Version, r.OpenAPI.Description = "Fixture API", "0", "The fixture."
 	return r
-}
-
-// row is the row of r's table named name.
-func row(t testing.TB, r *testRegistry, name string) *httpwire.Endpoint {
-	t.Helper()
-	for i := range r.Table.Endpoints {
-		if r.Table.Endpoints[i].Name == name {
-			return &r.Table.Endpoints[i]
-		}
-	}
-	t.Fatalf("no row %s", name)
-	return nil
 }
 
 // compiled compiles the schema at ref in doc, the emitted document.
@@ -190,11 +177,8 @@ func TestOpenAPIComponents(t *testing.T) {
 		}
 	})
 	t.Run("a later success's body is documented when its type is also a parameters type", func(t *testing.T) {
-		r := fullReg(t)
-		r.Table.Endpoints = append(r.Table.Endpoints, httpwire.Endpoint{
-			Name: "touch", Method: "POST", Path: "/api/items/{id}/touch", Params: typ[openapi.ItemParams](), Response: typ[openapi.Item](),
-			Successes: []httpwire.Success{{Status: 202, Response: typ[openapi.ItemParams]()}},
-			Access:    httpwire.Access{Class: httpwire.Public}, Errors: []errcode.Code{"internal_error"},
+		r := fullReg(t, httpwire.Endpoint{
+			Name: "items.touch", Method: "POST", Path: "/api/items/{id}/touch", Params: typ[openapi.ItemParams](), Status: http.StatusAccepted, Response: typ[openapi.ItemParams](),
 		})
 		doc := mustGen(t, r.openapiFile)
 		if !slices.Contains(componentNames(t, doc), "ItemParams") {
@@ -347,10 +331,10 @@ func operation(t *testing.T, doc, method, path string) map[string]any {
 func TestSecurityFromAccess(t *testing.T) {
 	doc := mustGen(t, fullReg(t).openapiFile)
 	get := operation(t, doc, "get", "/api/items/{id}")
-	if got := mustJSON(t, get["security"]); got != `[{"session":["items:read"]},{"key":["items:read"]}]` {
+	if got := mustJSON(t, get["security"]); got != `[{"session":["items_read"]},{"key":["items_read"]}]` {
 		t.Errorf("a Scoped row's security = %s", got)
 	}
-	if got := mustJSON(t, get["x-access"]); got != `{"class":"scoped","scope":"items:read"}` {
+	if got := mustJSON(t, get["x-access"]); got != `{"class":"scoped","scope":"items_read"}` {
 		t.Errorf("a Scoped row's x-access = %s", got)
 	}
 	if got := mustJSON(t, operation(t, doc, "get", "/api/items")["security"]); got != `[]` {
@@ -390,7 +374,7 @@ func TestOpenAPIOperations(t *testing.T) {
 		name, method, path, key, want string
 	}{
 		{"path and header parameters", "put", "/api/items/{id}/timing", "parameters", `[{"in":"path","name":"id","required":true,"schema":{"maximum":9007199254740991,"minimum":-9007199254740991,"type":"integer"}},{"in":"header","name":"Wire-Version","required":false,"schema":{"maxLength":16,"minLength":16,"pattern":"^[\\x20-\\x7E]*$","type":"string"}},{"description":"The account the request was built for, as an RFC 9651 String: the Account-Hint of the answer the screen was built from, \"\" signed out. Required on a write by a signed-in session; a write with no principal may omit it. A request authenticated by anything but a session must omit it. A malformed value, or one naming another account, is refused account_mismatch.","in":"header","name":"Account-Expect","required":false,"schema":{"minLength":2,"pattern":"^[\\x20-\\x7E]*$","type":"string"}}]`},
-		{"query parameters", "get", "/api/items", "parameters", `[{"in":"query","name":"limit","required":false,"schema":{"maximum":500,"minimum":1,"type":"integer"}},{"in":"query","name":"cursor","required":true,"schema":{"type":"string"}}]`},
+		{"query parameters", "get", "/api/items", "parameters", `[{"in":"query","name":"limit","required":false,"schema":{"maximum":500,"minimum":1,"type":"integer"}},{"in":"query","name":"cursor","required":true,"schema":{"maxLength":64,"type":"string","x-max-bytes":64}}]`},
 		{"path parameter", "get", "/api/items/{id}", "parameters", `[{"in":"path","name":"id","required":true,"schema":{"maximum":9007199254740991,"minimum":-9007199254740991,"type":"integer"}}]`},
 		{"request body", "post", "/api/items", "requestBody", `{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/Create"}}},"required":true}`},
 		{"declared success status", "post", "/api/items", "responses", `{"202":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/Item"}}},"description":"Accepted",` + statusHeadersJSON + `}}`},
@@ -401,13 +385,13 @@ func TestOpenAPIOperations(t *testing.T) {
 		{"redirect", "get", "/api/sign-in", "responses", `{"303":{"description":"See Other","headers":{"Location":{"required":true,"schema":{"format":"uri-reference","type":"string"}}}}}`},
 		{"a later success with the primary's body", "post", "/api/register", "responses", `{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/Item"}}},"description":"OK",` + statusHeadersJSON + `},"201":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/Item"}}},"description":"Created",` + statusHeadersJSON + `}}`},
 		{"a later success with no body", "post", "/api/tick/wait", "responses", `{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/Tick"}}},"description":"OK",` + statusHeadersJSON + `},"204":{"description":"No Content",` + statusHeadersJSON + `}}`},
-		{"a later success with an array body", "post", "/api/batch", "responses", `{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/Detail"}}},"description":"OK",` + statusHeadersJSON + `},"202":{"content":{"application/json":{"schema":{"items":{"$ref":"#/components/schemas/Item"},"type":["array","null"]}}},"description":"Accepted",` + statusHeadersJSON + `}}`},
+		{"a later success with an array body", "post", "/api/batch", "responses", `{"200":{"content":{"application/json":{"schema":{"items":{"$ref":"#/components/schemas/Item"},"type":["array","null"]}}},"description":"OK",` + statusHeadersJSON + `},"202":{"content":{"application/json":{"schema":{"items":{"$ref":"#/components/schemas/Item"},"type":["array","null"]}}},"description":"Accepted",` + statusHeadersJSON + `}}`},
 		{"a raw later success", "get", "/api/items/{id}/thumb", "responses", `{"200":{"content":{"image/png":{}},"description":"OK"},"204":{"description":"No Content"}}`},
 		{"an event-stream later success", "get", "/api/feed", "responses", `{"200":{"content":{"text/event-stream":{"schema":{"type":"string"},"x-events":{"tick":{"$ref":"#/components/schemas/Tick"}}}},"description":"OK"},"204":{"description":"No Content"}}`},
 		{"a redirect later success", "get", "/api/sign-out", "responses", `{"303":{"description":"See Other","headers":{"Location":{"required":true,"schema":{"format":"uri-reference","type":"string"}}}},"307":{"description":"Temporary Redirect","headers":{"Location":{"required":true,"schema":{"format":"uri-reference","type":"string"}}}}}`},
 		{"a bodiless primary with a later body", "post", "/api/ping", "responses", `{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/Item"}}},"description":"OK",` + statusHeadersJSON + `},"204":{"description":"No Content",` + statusHeadersJSON + `}}`},
 		{"summary", "get", "/api/items/{id}", "summary", `"Read an item."`},
-		{"operation id", "get", "/api/items/{id}", "operationId", `"getItem"`},
+		{"operation id", "get", "/api/items/{id}", "operationId", `"get.item"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			v := operation(t, doc, tc.method, tc.path)[tc.key]
@@ -446,22 +430,15 @@ func TestOpenAPIOperations(t *testing.T) {
 			s["properties"] = props
 			return map[string]any{"application/json": map[string]any{"schema": s}}
 		}
+		// The row's own codes, then the path's and the router's, in the
+		// row's union order (httpwire's Union).
 		want := map[string]any{
-			"404": map[string]any{
-				"content": envelope("not_found", "removed"), "description": "Not Found: not_found, removed",
-				"x-error-codes": map[string]any{"not_found": entry("not_found"), "removed": entry("removed")},
-			},
-			"500": map[string]any{
-				"content": envelope("internal_error"), "description": "Internal Server Error: internal_error",
-				"x-error-codes": map[string]any{"internal_error": entry("internal_error")},
+			"content": envelope("item_unknown", "removed", "invalid_path", "not_found"), "description": "Not Found: item_unknown, removed, invalid_path, not_found",
+			"x-error-codes": map[string]any{
+				"item_unknown": entry("item_unknown"), "removed": entry("removed"), "invalid_path": entry("invalid_path"), "not_found": entry("not_found"),
 			},
 		}
-		got := map[string]any{}
-		for st, r := range operation(t, doc, "get", "/api/items/{id}")["responses"].(map[string]any) {
-			if st >= "400" {
-				got[st] = r
-			}
-		}
+		got := operation(t, doc, "get", "/api/items/{id}")["responses"].(map[string]any)["404"]
 		if mustJSON(t, got) != mustJSON(t, want) {
 			t.Errorf("error responses = %s\nwant %s", mustJSON(t, got), mustJSON(t, want))
 		}
@@ -475,7 +452,6 @@ func TestOpenAPIRefusals(t *testing.T) {
 		want string
 	}{
 		{"no title", func(r *testRegistry) { r.OpenAPI.Title = "" }, "needs Registry.OpenAPI's Title and Version"},
-		{"one route twice", func(r *testRegistry) { row(t, r, "listItems").Path = "/api/events" }, "endpoints events and listItems are both GET /api/events"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := fullReg(t)
@@ -543,12 +519,10 @@ func TestGenerateAtomicPass(t *testing.T) {
 // type reached from no endpoint that names a request-only or a
 // parameters-only type.
 func TestOpenAPIRefsResolve(t *testing.T) {
-	probe := fullReg(t)
-	probe.Types = append(probe.Types, wiregen.TypeRef[openapi.Wrapper]())
-	probe.Table.Endpoints = append(probe.Table.Endpoints, httpwire.Endpoint{
-		Name: "putInner", Method: "PUT", Path: "/api/inner/{id}", Params: typ[openapi.ItemParams](), Request: typ[openapi.Inner](),
-		Response: typ[openapi.Item](), Access: httpwire.Access{Class: httpwire.Public}, Errors: []errcode.Code{"internal_error"},
+	probe := fullReg(t, httpwire.Endpoint{
+		Name: "put.inner", Method: "PUT", Path: "/api/inner/{id}", Params: typ[openapi.ItemParams](), Request: typ[openapi.Inner](), Response: typ[openapi.Item](),
 	})
+	probe.Types = append(probe.Types, wiregen.TypeRef[openapi.Wrapper]())
 	for name, r := range map[string]*testRegistry{"full": fullReg(t), "unreached": probe} {
 		t.Run(name, func(t *testing.T) {
 			var doc map[string]any

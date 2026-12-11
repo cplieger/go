@@ -6,7 +6,7 @@ Each breaking release of wiregen v3 lists here what to change before upgrading t
 
 ### Source
 
-None.
+- Hand `Registry.Table` the table `httpwire.Derive` returned, not a copy of it and not one edited after `Derive`: `Generate` refuses any other with `pass the table through httpwire.Derive`. It no longer repeats Derive's checks of names, methods, paths, kinds, successes, content types, schemes, codes, `Params` and URL arguments, so derive the table again after changing it.
 
 ### Wire
 

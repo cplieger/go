@@ -1,7 +1,6 @@
 package wiregen_test
 
 import (
-	"net/textproto"
 	"slices"
 	"strings"
 	"testing"
@@ -41,19 +40,6 @@ func TestReadsHTTPWireFacts(t *testing.T) {
 			t.Error("a table with no Feed row writes x-feed")
 		}
 	})
-	// Derive refuses each of these; a table edited after Derive reaches
-	// Generate with it.
-	for _, header := range []string{"Account-Expect", "Authorization", "Cookie", "Content-Type", "idempotency-key", "Wire-Version"} {
-		t.Run("a ClientHeader httpwire owns: "+header, func(t *testing.T) {
-			r := tableRegistry(t, derivedTable(t))
-			r.Table.ClientHeader = header
-			_, err := r.openapiFile(t.Context())
-			want := `the Table's ClientHeader "` + header + `"`
-			if err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), textproto.CanonicalMIMEHeaderKey(header)) {
-				t.Errorf("Generate = %v, want a refusal naming %s", err, want)
-			}
-		})
-	}
 	t.Run("a ClientHeader httpwire does not own", func(t *testing.T) {
 		r := tableRegistry(t, derivedTable(t))
 		r.Table.ClientHeader = "Fixture-Floor"

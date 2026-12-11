@@ -93,6 +93,9 @@ func TestRemoved(t *testing.T) {
 		"tsExpect", "tsKeyedResult", "tsActionState", "tsPrepared",
 		"isErrorCode",
 		"feedRow", "personOnlyText", "ownHeaders", "maxIdempotencyKey",
+		"generator.validateEndpoints", "validateEndpoint", "validateKind", "validateSuccesses", "validateSuccess", "validateSuccessBody",
+		"isSuccess2xx", "endpointMethods", "claimRoute", "validateEndpointErrors", "validatePath", "placeholderAt", "badPathLiteral", "isHexDigit",
+		"paramsFields", "listRefusal", "indexSchemes", "checkClientHeader",
 	} {
 		t.Run(name, func(t *testing.T) {
 			if names[name] {

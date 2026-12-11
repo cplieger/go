@@ -70,12 +70,12 @@ type Const struct {
 // fields, at any depth, is generated as if listed in Types. A registry with
 // no Table writes types only, and no client.
 type Registry struct {
-	// Table is an app's derived httpwire table (the result of
-	// httpwire.Derive): each row generates one
-	// endpoint, its union in Derive's order with each code's catalog entry,
-	// and every error body is httpwire.Envelope. A Registry with a Table sets
-	// no Events, and Generate needs
-	// [WithOpenAPIFiles], since the binder starts from the document.
+	// Table is the table httpwire.Derive returned, which Generate refuses
+	// otherwise and does not check again: each row generates one endpoint,
+	// its union in Derive's order with each code's catalog entry, and every
+	// error body is httpwire.Envelope. A Registry with a Table sets no
+	// Events, and Generate needs [WithOpenAPIFiles], since the binder starts
+	// from the document.
 	Table *httpwire.Table
 	// OpenAPI is the document's info and security schemes, read when
 	// [WithOpenAPIFiles] names an output.
@@ -289,7 +289,7 @@ func (g *generator) validate() error {
 			return err
 		}
 	}
-	if err := g.validateEndpoints(taken); err != nil {
+	if err := g.checkEndpoints(taken); err != nil {
 		return err
 	}
 	g.taken = taken

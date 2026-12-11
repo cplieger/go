@@ -627,21 +627,6 @@ func TestTableRefusals(t *testing.T) {
 		{name: "an underived table", want: "pass the table through httpwire.Derive", edit: func(r *wiregen.Registry) {
 			r.Table = table.Table()
 		}},
-		{name: "a code the catalog lacks", want: `row notes.read: code "note_missing" is not in the table's Catalog`, edit: func(r *wiregen.Registry) {
-			tbl := *r.Table
-			full := table.Catalog()
-			set := map[errcode.Code]httpwire.Spec{}
-			for _, code := range []errcode.Code{"job_busy", "arr_failure", "auth_required", "auth_forbidden"} {
-				s, _ := full.Lookup(code)
-				set[code] = httpwire.Spec{Status: s.Status, Remediation: s.Remediation, NoEffect: s.NoEffect, PreLookup: full.PreLookup(code)}
-			}
-			c, err := httpwire.NewCatalog(set)
-			if err != nil {
-				t.Fatal(err)
-			}
-			tbl.Catalog = c
-			r.Table = &tbl
-		}},
 		{name: "an event of two data types", want: `event "note_changed" is events.stream's NoteChanged and jobs.stream's Job`, edit: func(r *wiregen.Registry) {
 			r.Table = derivedTable(t, func(tbl *httpwire.Table) {
 				tbl.Endpoints = append(tbl.Endpoints, httpwire.Endpoint{
@@ -650,12 +635,6 @@ func TestTableRefusals(t *testing.T) {
 					Events: []httpwire.Event{{Name: "note_changed", Data: reflect.TypeFor[table.Job]()}},
 				})
 			})
-		}},
-		{name: "a scheme name outside the component grammar", want: `the Table's scheme "bad/name": the name holds a character outside ASCII letters, digits, '.', '-' and '_'`, edit: func(r *wiregen.Registry) {
-			r.Table.Schemes[0].Name = "bad/name"
-		}},
-		{name: "a scheme of no kind httpwire defines", want: `the Table's scheme "key" has Kind 99, which httpwire does not define`, edit: func(r *wiregen.Registry) {
-			r.Table.Schemes[1].Kind = 99
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {

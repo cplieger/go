@@ -10,28 +10,49 @@ const (
 	KindSeries Genre = "series"
 )
 
+// Bytes bounds a genre carried in a URL.
+func (Genre) Bytes() (lo, hi int) { return 0, 16 }
+
+// ItemID is an item's path value.
+type ItemID string
+
+// Bytes bounds an item id.
+func (ItemID) Bytes() (lo, hi int) { return 0, 64 }
+
+// Cursor names the item a list resumes after.
+type Cursor string
+
+// Bytes bounds a cursor.
+func (Cursor) Bytes() (lo, hi int) { return 0, 128 }
+
+// Count is a small count a query carries.
+type Count int32
+
+// Range bounds a count.
+func (Count) Range() (lo, hi int64) { return 0, 1000 }
+
 // ItemParams names GET /api/items/{id}'s placeholder.
 type ItemParams struct {
-	ID string `json:"id"`
+	ID ItemID `json:"id"`
 }
 
 // OtherParams names its one placeholder other.
 type OtherParams struct {
-	Other string `json:"other"`
+	Other ItemID `json:"other"`
 }
 
 // ListQuery is a query of an optional cursor, limit and kind.
 type ListQuery struct {
 	// Cursor resumes the list after the item it names.
-	Cursor string `json:"cursor,omitempty"`
+	Cursor Cursor `json:"cursor,omitempty"`
 	Kind   Genre  `json:"kind,omitempty"`
-	Limit  int32  `json:"limit,omitempty"`
+	Limit  Count  `json:"limit,omitempty"`
 	Fresh  bool   `json:"fresh,omitempty"`
 }
 
 // RequiredQuery is a query whose one field is required.
 type RequiredQuery struct {
-	Key int32 `json:"key"`
+	Key Count `json:"key"`
 }
 
 // Item is a response row.
@@ -66,25 +87,15 @@ type Tick struct {
 	At int32 `json:"at"`
 }
 
-// NestedQuery has a struct field no URL argument can carry.
-type NestedQuery struct {
-	Item Item `json:"item"`
-}
-
-// OptionalParams has an optional placeholder field.
-type OptionalParams struct {
-	ID string `json:"id,omitempty"`
-}
-
 // BodyQuery has a field named body, which a request body's argument takes.
 type BodyQuery struct {
-	Body string `json:"body"`
+	Body Cursor `json:"body"`
 }
 
 // ProtoQuery has optional fields named as members every object inherits.
 type ProtoQuery struct {
-	Proto string `json:"__proto__,omitempty"`
-	Ctor  string `json:"constructor,omitempty"`
+	Proto Cursor `json:"__proto__,omitempty"`
+	Ctor  Cursor `json:"constructor,omitempty"`
 }
 
 // Path is one path a list query names.
@@ -112,61 +123,6 @@ type PathsQuery struct {
 // RequiredPathsQuery takes at least one path.
 type RequiredPathsQuery struct {
 	Path Paths `json:"path"`
-}
-
-// UnboundListQuery is a list with no Count.
-type UnboundListQuery struct {
-	Tags []string `json:"tags,omitempty"`
-}
-
-// PointerListQuery holds a list behind a pointer.
-type PointerListQuery struct {
-	Path *Paths `json:"path"`
-}
-
-// NoItems declares a Count that ends at zero.
-type NoItems []string
-
-func (NoItems) Count() (lo, hi int) { return 0, 0 }
-
-// NoItemsQuery holds a list that takes no value.
-type NoItemsQuery struct {
-	Tags NoItems `json:"tags,omitempty"`
-}
-
-// ListParams holds a list in a path.
-type ListParams struct {
-	IDs Paths `json:"ids"`
-}
-
-// PathLists is a list whose element is a list.
-type PathLists []Paths
-
-func (PathLists) Count() (lo, hi int) { return 1, 2 }
-
-// NestedListQuery holds a list of lists.
-type NestedListQuery struct {
-	Groups PathLists `json:"groups,omitempty"`
-}
-
-// PathPtrs is a list of pointers.
-type PathPtrs []*Path
-
-func (PathPtrs) Count() (lo, hi int) { return 1, 2 }
-
-// PointerElemQuery holds a list of pointers.
-type PointerElemQuery struct {
-	Path PathPtrs `json:"path,omitempty"`
-}
-
-// Limit is a Count on a type that is not a slice.
-type Limit int
-
-func (Limit) Count() (lo, hi int) { return 1, 3 }
-
-// LimitQuery holds a scalar declaring Count.
-type LimitQuery struct {
-	Limit Limit `json:"limit,omitempty"`
 }
 
 // Values lists Genre's members.

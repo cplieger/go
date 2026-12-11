@@ -155,8 +155,8 @@ func libGlobals(t *testing.T, dir string) []string {
 // Map and TypeError.
 func TestGenerated_typeNamedAfterAGlobal(t *testing.T) {
 	r := newEndpointRegistry(t,
-		httpwire.Endpoint{Name: "getItem", Method: "GET", Path: "/api/items/{id}", Params: typ[client.ItemParams](), Response: typ[globals.AbortSignal]()},
-		httpwire.Endpoint{Name: "startJob", Method: "POST", Path: "/api/jobs", Request: typ[globals.Promise](), Status: 202, Response: typ[globals.Map]()},
+		httpwire.Endpoint{Name: "get.item", Method: "GET", Path: "/api/items/{id}", Params: typ[client.ItemParams](), Response: typ[globals.AbortSignal]()},
+		httpwire.Endpoint{Name: "start.job", Method: "POST", Path: "/api/jobs", Request: typ[globals.Promise](), Status: 202, Response: typ[globals.Map]()},
 		httpwire.Endpoint{
 			Name: "events.stream", Method: "GET", Path: "/api/events", Kind: httpwire.Stream,
 			Events: []httpwire.Event{{Name: "tick", Data: typ[globals.TypeError]()}},
