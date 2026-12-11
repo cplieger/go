@@ -612,9 +612,10 @@ func ContextWithDefaultTimeout(ctx context.Context, def time.Duration) (context.
 // that says so, an [AttemptTimeout] mark, a proxy's 5xx CONNECT answer, or an
 // error whose [CauseOf] is DNS, refused, reset or timeout. A [Permanent] mark,
 // a *[StatusError] for 401, 403 or 429, any other CONNECT answer and the
-// caller's own expired or canceled context are never transient. The caller's deadline is the sentinel itself in the chain, so an
-// [http.Client.Timeout] or a ResponseHeaderTimeout, which only match it, are
-// per-attempt bounds and retried (see isCallerContextError).
+// caller's own expired or canceled context are never transient. The caller's
+// deadline is the sentinel itself in the chain, so an [http.Client.Timeout] or
+// a ResponseHeaderTimeout, which only match it, are per-attempt bounds and
+// retried (see isCallerContextError).
 func IsTransient(err error) bool {
 	if err == nil {
 		return false
@@ -1518,11 +1519,11 @@ func RedactSecretString(s string, secret Secret) string {
 // with errors.Join), and drops any other wrapper above a *url.Error: reduce
 // before you wrap. An error whose text quotes the remote end, such as a
 // redirect's Location, renders as a fixed class like "bad redirect location"
-// and still unwraps to it. Any other error
-// with no *url.Error is returned unchanged, nil stays nil, a non-nil error
-// never becomes nil, and a chain over eight *url.Error deep becomes "request
-// failed". It is RedactTransportError(err, "", ""), which httpclient applies
-// before it logs.
+// and still unwraps to it, and a failed proxy tunnel becomes its
+// *[ProxyConnectError]. Any other error with no *url.Error is returned
+// unchanged, nil stays nil, a non-nil error never becomes nil, and a chain
+// over eight *url.Error deep becomes "request failed". It is
+// RedactTransportError(err, "", ""), which httpclient applies before it logs.
 func LogSafeError(err error) error {
 	if err == nil {
 		return nil
@@ -1773,11 +1774,11 @@ var wrapErrorType = reflect.TypeOf(fmt.Errorf("%w", errRequestFailed))
 // classify rebuilds err with every rendering that carries an operand
 // replaced by its class, descending this package's marks, the call's steps
 // and every join branch, so each is judged by what it renders. A failed proxy
-// tunnel becomes its *ProxyConnectError. leaf names
-// the class of an error that is none of those wrappers, or "" to keep that
-// error and its identity. It reports whether anything changed rather than
-// leaving the caller to compare two errors, because == on two values of one
-// uncomparable type (go/scanner.ErrorList is a slice) panics.
+// tunnel becomes its *ProxyConnectError. leaf names the class of an error
+// that is none of those wrappers, or "" to keep that error and its identity.
+// It reports whether anything changed rather than leaving the caller to
+// compare two errors, because == on two values of one uncomparable type
+// (go/scanner.ErrorList is a slice) panics.
 func classify(err error, leaf func(error) string) (changed bool, classified error) {
 	if err == nil {
 		return false, nil

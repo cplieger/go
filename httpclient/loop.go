@@ -486,10 +486,9 @@ func (c *loopConfig) exhaustedLevel() slog.Level {
 // failed attempt a canceled context returns ctx.Err(), except under
 // WithRateLimitOnly, where the final attempt's error wins. A failure to reach
 // a proxy that fn returns as net/http's error, or under its *url.Error, comes
-// back as a *ProxyConnectError there. Retries log at
-// Debug to WithLogger; exhaustion logs at Warn, or Debug for a single-attempt
-// budget (see exhaustedLevel). WithObserver reports each attempt and the
-// outcome.
+// back as a *ProxyConnectError there. Retries log at Debug to WithLogger;
+// exhaustion logs at Warn, or Debug for a single-attempt budget (see
+// exhaustedLevel). WithObserver reports each attempt and the outcome.
 func Do[T any](ctx context.Context, fn func(ctx context.Context) (T, error), opts ...DoOption) (T, error) {
 	var zero T
 	cfg := newLoopConfig(opts)
