@@ -734,7 +734,7 @@ func TestParseForwardingQuotedTokenMatchesUnquoted(t *testing.T) {
 // combination of these peers, headers and trust sets, mapped spellings included.
 func TestClientIPMatchesResolveClient(t *testing.T) {
 	t.Parallel()
-	mappedSet, _ := httpserver.ParseCIDRs([]string{"::ffff:10.0.0.0/104", "2001:db8:a::/48"})
+	mappedSet, _ := httpserver.ParseCIDRs([]string{"::ffff:10.0.0.1", "2001:db8:a::1"})
 	trustSets := [][]netip.Prefix{
 		nil,
 		{netip.MustParsePrefix("10.0.0.0/8")},
