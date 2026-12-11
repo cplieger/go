@@ -655,11 +655,30 @@ func historySets(t *testing.T, r scheduler.Records, all scheduler.List[scheduler
 	if !slices.Equal(asked, []scheduler.Kind{kindRefresh, kindScan, kindRefresh}) {
 		t.Errorf("History modified its kinds argument to %q", asked)
 	}
-	for _, other := range [][]scheduler.Kind{nil, onlyScan, onlyRefresh, {kindScan, kindNeverRan}, {kindScan, kindRefresh, kindNeverRan}} {
-		for _, page := range []scheduler.Page{{Cursor: first.NextCursor, Limit: 2}, {Cursor: next.PrevCursor, Limit: 2, Backward: true}} {
+	historySetCursors(t, r, both, setCursors{next: first.NextCursor, prev: next.PrevCursor})
+}
+
+// setCursors are a next and a prev cursor answered for one set.
+type setCursors struct{ next, prev string }
+
+// historySetCursors checks that c, answered for both, is refused by every
+// other set, and that a cursor does not cross between a set and the same set
+// plus "".
+func historySetCursors(t *testing.T, r scheduler.Records, both []scheduler.Kind, c setCursors) {
+	t.Helper()
+	for _, other := range [][]scheduler.Kind{nil, onlyScan, onlyRefresh, {kindRefresh, "sync"}, {kindScan, kindNeverRan}, {kindScan, kindRefresh, kindNeverRan}} {
+		for _, page := range []scheduler.Page{{Cursor: c.next, Limit: 2}, {Cursor: c.prev, Limit: 2, Backward: true}} {
 			if _, err := r.History(t.Context(), other, page); !errors.Is(err, scheduler.ErrCursorInvalid) {
 				t.Errorf("History(%q, a cursor answered for %q, backward %t) = %v, want an error matching ErrCursorInvalid", other, both, page.Backward, err)
 			}
+		}
+	}
+
+	withEmpty := []scheduler.Kind{kindScan, ""}
+	for _, pair := range [][2][]scheduler.Kind{{onlyScan, withEmpty}, {withEmpty, onlyScan}} {
+		l := historyPage(t, r, pair[0], scheduler.Page{Limit: 2}, 5)
+		if _, err := r.History(t.Context(), pair[1], scheduler.Page{Cursor: l.NextCursor, Limit: 2}); !errors.Is(err, scheduler.ErrCursorInvalid) {
+			t.Errorf("History(%q, a cursor answered for %q) = %v, want an error matching ErrCursorInvalid", pair[1], pair[0], err)
 		}
 	}
 }
