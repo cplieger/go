@@ -18,6 +18,7 @@ func peopleCases() []storeCase {
 		{name: "a subscription keeps every field and is found by its endpoint", run: subscriptionRoundTrip},
 		{name: "one endpoint holds one subscription", run: endpointUnique},
 		{name: "SubscriptionsOf lists an account's subscriptions in id order", run: subscriptionsOf},
+		{name: "Subscriptions pages every account's subscriptions in id order", run: subscriptionsAll},
 		{name: "DeleteInstallation takes its subscriptions and SubscriptionCount follows", run: installationCascade},
 		{name: "the server key, the cursor and the checkpoint", run: grantsGroupRows},
 		{name: "the expiry step deletes each row at its deadline", run: expiry},
@@ -173,6 +174,39 @@ func subscriptionsOf(e *env) {
 	}
 	if want := []string{sub1, sub3}; !slices.Equal(got, want) {
 		e.t.Errorf("SubscriptionsOf = %v, want %v", got, want)
+	}
+}
+
+func subscriptionsAll(e *env) {
+	e.update(func(tx toast.Tx) error {
+		return errors.Join(
+			tx.PutInstallation(e.installation(inst1)),
+			tx.PutSubscription(e.subscription(sub3, receiver1, inst1)),
+			tx.PutSubscription(e.subscription(sub1, receiver2, inst1)),
+			tx.PutSubscription(e.subscription(sub2, receiver1, inst1)),
+		)
+	})
+	var got []string
+	from := ""
+	for range 4 {
+		var rows []toast.SubscriptionRow
+		e.view(func(tx toast.Tx) error {
+			var err error
+			rows, from, err = tx.Subscriptions(from, 2)
+			return err
+		})
+		for i := range rows {
+			got = append(got, rows[i].ID)
+		}
+		if from == "" {
+			break
+		}
+	}
+	if want := []string{sub1, sub2, sub3}; !slices.Equal(got, want) {
+		e.t.Errorf("Subscriptions in pages of 2 = %v, want %v", got, want)
+	}
+	if from != "" {
+		e.t.Errorf("Subscriptions' last page answered the position %q, want \"\"", from)
 	}
 }
 

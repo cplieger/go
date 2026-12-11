@@ -201,6 +201,23 @@ func (tx *memTx) SubscriptionsOf(account string) ([]toast.SubscriptionRow, error
 	return copies(rows, copyFlat), nil
 }
 
+func (tx *memTx) Subscriptions(from string, limit int) ([]toast.SubscriptionRow, string, error) {
+	if err := tx.check(false); err != nil {
+		return nil, "", err
+	}
+	if limit < 1 {
+		return nil, "", errLimit
+	}
+	var after func(*toast.SubscriptionRow) bool
+	if from != "" {
+		after = func(r *toast.SubscriptionRow) bool { return r.ID > from }
+	}
+	rows := filter(tx.s.subscriptions, func(*toast.SubscriptionRow) bool { return true })
+	slices.SortFunc(rows, func(a, b *toast.SubscriptionRow) int { return cmp.Compare(a.ID, b.ID) })
+	out, next := page(rows, after, limit, func(r *toast.SubscriptionRow) string { return r.ID }, copyFlat)
+	return out, next, nil
+}
+
 func (tx *memTx) SubscriptionCount() (int64, error) {
 	if err := tx.check(false); err != nil {
 		return 0, err

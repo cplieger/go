@@ -105,8 +105,12 @@ type Tx interface {
 	Subscription(id string) (SubscriptionRow, bool, error)
 	SubscriptionByEndpoint(endpoint string) (SubscriptionRow, bool, error)
 	SubscriptionsOf(account string) ([]SubscriptionRow, error) // in id order
-	SubscriptionCount() (int64, error)                         // every stored subscription, kept as a count and never scanned
-	PutSubscription(SubscriptionRow) error                     // the store seals Endpoint, P256dh and Auth; one row per endpoint
+	// Subscriptions answers every account's subscriptions in id order after
+	// the position from ("" for the first), and the next position, "" after
+	// the last, for the key loss and the resets that end every grant.
+	Subscriptions(from string, limit int) ([]SubscriptionRow, string, error)
+	SubscriptionCount() (int64, error)     // every stored subscription, kept as a count and never scanned
+	PutSubscription(SubscriptionRow) error // the store seals Endpoint, P256dh and Auth; one row per endpoint
 	DeleteSubscription(id string) error
 
 	// the grants' group

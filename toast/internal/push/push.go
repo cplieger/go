@@ -7,6 +7,7 @@ package push
 
 import (
 	"context"
+	"crypto/ecdsa"
 	"errors"
 	"fmt"
 	"net/http"
@@ -20,7 +21,7 @@ const MaxPayload = 2559
 // Config is what a Sender is built from.
 type Config struct {
 	Proxy   func(*http.Request) (*url.URL, error)
-	Key     any // *ecdsa.PrivateKey on P-256
+	Key     *ecdsa.PrivateKey // the VAPID signing key, on P-256
 	Contact string
 }
 
