@@ -301,7 +301,7 @@ func history(ctx context.Context, r scheduler.Records, read func(context.Context
 	case c.Query.Kind == "" && !read(ctx, ""):
 		return httpwire.List[Ended]{}, &httpwire.Error{
 			Code: "bad_query", Message: "the caller may read only some kinds' jobs",
-			Fields: []httpwire.FieldError{{Path: "kind", Code: "required", Message: "name a kind the caller may read"}},
+			Fields: []errcode.Field{{Path: "kind", Code: errcode.FieldRequired}},
 		}
 	case c.Query.Kind != "" && !read(ctx, string(c.Query.Kind)):
 		return httpwire.List[Ended]{}, errKindHidden

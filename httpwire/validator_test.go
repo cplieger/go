@@ -35,7 +35,7 @@ func TestTheGoTypeIsTheOnlyRequestCheck(t *testing.T) {
 		"a required member missing":          {http.MethodPost, "/api/items", withItem(t, "name", ""), 400, "invalid_body", []string{"name=required"}},
 		"a required member null":             {http.MethodPost, "/api/items", withItem(t, "name", "null"), 400, "invalid_body", []string{"name=required"}},
 		"a ,string integer off its grammar":  {http.MethodPost, "/api/items", withItem(t, "copies", `"5x"`), 400, "invalid_body", []string{"copies=malformed"}},
-		"an integer map key that is not one": {http.MethodPost, "/api/items", withItem(t, "slots", `{"x":"s"}`), 400, "invalid_body", []string{"slots.x=malformed"}},
+		"an integer map key that is not one": {http.MethodPost, "/api/items", withItem(t, "slots", `{"x":"s"}`), 400, "invalid_body", []string{"slots[x]=malformed"}},
 		"an integer past its kind":           {http.MethodPost, "/api/items", withItem(t, "small", "128"), 400, "invalid_body", []string{"small=range"}},
 	} {
 		t.Run(name, func(t *testing.T) {

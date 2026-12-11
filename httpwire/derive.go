@@ -412,6 +412,7 @@ func (c *tableChecker) row(ep *Endpoint, names map[string]*Endpoint) {
 	}
 	c.rowOwners(ep, at)
 	ep.Errors = unionOf(c.t, ep, c.guard)
+	c.refusalCodes(ep, at)
 	c.codes(ep, at)
 	c.reasons(ep, at)
 }
@@ -475,6 +476,30 @@ func (c *tableChecker) textParts(ep *Endpoint, at string) {
 		if t != nil {
 			c.failEach(at+": ", answerRangeProblems(t, answers))
 		}
+	}
+}
+
+// refusalCodes refuses a type ep's Params, Query or Request reaches whose
+// Refusal code the writer would not write on ep: neither one of FieldCodes
+// nor in ep's union. A Headers refusal carries no field.
+func (c *tableChecker) refusalCodes(ep *Endpoint, at string) {
+	seen := map[reflect.Type]bool{}
+	for _, t := range []reflect.Type{ep.Params, ep.Query, ep.Request} {
+		if t == nil {
+			continue
+		}
+		c.failEach(at+": ", typeProblems(t, seen, func(t reflect.Type) []string {
+			r, ok := methodOf[refuser](t)
+			if !ok {
+				return nil
+			}
+			code := errcode.Code(r.Refusal())
+			// refusalProblem refuses a code outside the grammar.
+			if _, fixed := fixedMessage(code); fixed || !isCode(string(code)) || slices.Contains(ep.Errors, code) {
+				return nil
+			}
+			return []string{fmt.Sprintf("type %s answers Refusal %q, which is neither a field code nor in the row's union", t, code)}
+		}))
 	}
 }
 

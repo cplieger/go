@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -367,6 +368,44 @@ func TestHeldRowAnswers200And204(t *testing.T) {
 			}
 			if rec.Header().Get("Wire-Version") != httpwire.WireVersion(apiDoc(t)) || rec.Header().Get(httpserver.HeaderRequestID) == "" {
 				t.Errorf("headers %v, want Wire-Version and X-Request-Id", rec.Header())
+			}
+		})
+	}
+}
+
+// settingsError is settingstore's refusal shape: a domain error wrapping
+// errcode's field list, so the domain names no wire type.
+type settingsError struct{ fields errcode.FieldErrors }
+
+func (*settingsError) Error() string   { return "settings refused" }
+func (e *settingsError) Unwrap() error { return e.fields }
+
+// An OwnerCode whose Type is errcode.FieldErrors, or whose matched value
+// wraps one, answers its code with those fields when its Answer is nil
+// (vote 10464 A; design note K10b-3 "OwnerCode with errcode.FieldErrors"),
+// each worded by the writer.
+func TestOwnerFieldErrors(t *testing.T) {
+	theme := errcode.FieldErrors{{Path: "theme", Code: errcode.FieldEnum}}
+	specs := map[errcode.Code]httpwire.Spec{"settings_invalid": {Status: http.StatusBadRequest, Remediation: "Fix the settings."}}
+	for name, typ := range map[string]reflect.Type{
+		"errcode.FieldErrors itself": reflect.TypeFor[errcode.FieldErrors](),
+		"a type wrapping it":         reflect.TypeFor[*settingsError](),
+	} {
+		t.Run(name, func(t *testing.T) {
+			o := &httpwire.Owner{Name: "settings", Codes: []httpwire.OwnerCode{{Type: typ, Code: "settings_invalid"}}}
+			c := newCase(t)
+			c.tb.Catalog = fixtureCatalog(t, specs)
+			ep := row(c.tb, "jobs.get")
+			ep.Codes = append(ep.Codes, "settings_invalid")
+			ep.Owners = append(ep.Owners, o)
+			c.binds["jobs.get"] = httpwire.Bind("jobs.get", func(context.Context, httpwire.Call[jobParams, noQ, noB, noH]) (job, error) {
+				return job{}, fmt.Errorf("save: %w", &settingsError{fields: theme})
+			})
+			rec := serve(c.mustBuild(t), http.MethodGet, "/api/jobs/abc", "")
+			env := envelopeOf(t, rec)
+			want := []httpwire.EnvelopeField{{Path: "theme", Code: "enum", Message: "The value is not one of the field's allowed values."}}
+			if rec.Code != http.StatusBadRequest || env.Code != "settings_invalid" || !slices.EqualFunc(env.Fields, want, fieldEqual) {
+				t.Errorf("answer %d %s %+v, want 400 settings_invalid %+v", rec.Code, env.Code, env.Fields, want)
 			}
 		})
 	}

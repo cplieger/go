@@ -1,10 +1,13 @@
 package httpwire
 
 import (
+	"cmp"
 	"fmt"
 	"net/http"
 	"reflect"
+	"strings"
 
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire/internal/wirelink"
 )
 
@@ -29,8 +32,11 @@ func init() {
 	}
 	wirelink.PageProblem = pageProblem
 	wirelink.Answer = func(t reflect.Type, body []byte, at string) []string {
-		refused := []FieldError{}
-		if f := wireJSON(body); f != nil {
+		if len(body) == 0 {
+			return []string{fmt.Sprintf("at %q: the body is empty", at)}
+		}
+		refused := []errcode.Field{}
+		if f := wireJSON(body, t); f != nil {
 			refused = append(refused, *f)
 		} else {
 			_, refused, _ = decodeAs(t, body, true)
@@ -38,10 +44,14 @@ func init() {
 		out := make([]string, len(refused))
 		for i, f := range refused {
 			path := at
-			if f.Path != "" {
+			switch {
+			case strings.HasPrefix(f.Path, "["):
+				path = at + f.Path
+			case f.Path != "":
 				path = memberPath(at, f.Path)
 			}
-			out[i] = fmt.Sprintf("at %q: %s (%s)", path, f.Message, f.Code)
+			message, _ := fixedMessage(f.Code)
+			out[i] = fmt.Sprintf("at %q: %s (%s)", path, cmp.Or(message, "The value's type refuses it."), f.Code)
 		}
 		return out
 	}

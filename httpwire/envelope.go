@@ -31,17 +31,73 @@ const MaxEnvelopeBytes = 64 << 10
 //
 //nolint:govet // fieldalignment: the declaration order is the wire's member order.
 type Envelope struct {
-	Code        errcode.Code `json:"code"`
-	Message     string       `json:"message"`
-	Remediation string       `json:"remediation"`
-	Reason      string       `json:"reason,omitempty"`
-	Fields      []FieldError `json:"fields,omitempty"`
+	Code        errcode.Code    `json:"code"`
+	Message     string          `json:"message"`
+	Remediation string          `json:"remediation"`
+	Reason      string          `json:"reason,omitempty"`
+	Fields      []EnvelopeField `json:"fields,omitempty"`
 	// RetryAfterMS is the wait before a retry, in milliseconds; 0 is none.
 	RetryAfterMS int64     `json:"retry_after_ms,omitempty"`
 	Upstream     *Upstream `json:"upstream,omitempty"`
 	// Detail is the code's typed detail, a JSON object, kept undecoded.
 	Detail    json.RawMessage `json:"detail,omitempty"`
 	RequestID string          `json:"request_id"`
+}
+
+// EnvelopeField is one entry of an error envelope's fields as it travels:
+// a refused field's path, its field code, the sentence the writer wrote for
+// that code, and the bound broken on a range code.
+//
+//nolint:govet // fieldalignment: the declaration order is the wire's member order.
+type EnvelopeField struct {
+	Path    string         `json:"path"`
+	Code    errcode.Code   `json:"code"`
+	Message string         `json:"message"`
+	Range   *EnvelopeRange `json:"range,omitempty"`
+}
+
+// EnvelopeRange is an envelope field's broken bound as it travels: a nil
+// bound is none.
+type EnvelopeRange struct {
+	Min *int64            `json:"min,omitempty"`
+	Max *int64            `json:"max,omitempty"`
+	Of  errcode.RangeUnit `json:"of"`
+}
+
+// fixedFields is errcode's eight field codes, each with the one sentence the
+// writer writes for it, in the TS half's SCHEMA_FIELD_CODES order.
+var fixedFields = [...]struct {
+	code    errcode.Code
+	message string
+}{
+	{errcode.FieldMalformed, "The value is not in a form this field takes."},
+	{errcode.FieldRequired, "The field is required."},
+	{errcode.FieldUnknown, "The request takes no field at this path."},
+	{errcode.FieldEnum, "The value is not one of the field's allowed values."},
+	{errcode.FieldUnion, "The value names no case of the union, or a member of another case."},
+	{errcode.FieldRange, "The value is outside the field's range."},
+	{errcode.FieldPattern, "The value does not match the field's pattern."},
+	{errcode.FieldDuplicate, "The list names this item twice."},
+}
+
+// FieldCodes answers errcode's eight field codes in the order the TS half's
+// SCHEMA_FIELD_CODES lists them, each written with a fixed message.
+func FieldCodes() []errcode.Code {
+	out := make([]errcode.Code, len(fixedFields))
+	for i, f := range fixedFields {
+		out[i] = f.code
+	}
+	return out
+}
+
+// fixedMessage is the sentence written for one of FieldCodes.
+func fixedMessage(code errcode.Code) (string, bool) {
+	for _, f := range fixedFields {
+		if f.code == code {
+			return f.message, true
+		}
+	}
+	return "", false
 }
 
 // DecodeEnvelope decodes an error body by the TypeScript decodeEnvelope's
@@ -53,8 +109,8 @@ func DecodeEnvelope(body []byte) (Envelope, error) {
 	if len(body) > MaxEnvelopeBytes {
 		return Envelope{}, fmt.Errorf("httpwire: error envelope: %d bytes, over %d", len(body), MaxEnvelopeBytes)
 	}
-	if f := strictJSON(body); f != nil {
-		return Envelope{}, fmt.Errorf("httpwire: error envelope: %s at %q", f.Message, f.Path)
+	if f := strictJSON(body, nil); f != nil {
+		return Envelope{}, fmt.Errorf("httpwire: error envelope: a repeated member name or text that is not UTF-8 at %q", f.Path)
 	}
 	var top map[string]json.RawMessage
 	if err := json.Unmarshal(body, &top); err != nil {
@@ -107,7 +163,7 @@ func DecodeEnvelope(body []byte) (Envelope, error) {
 	return env, nil
 }
 
-func decodeFields(raw json.RawMessage) ([]FieldError, error) {
+func decodeFields(raw json.RawMessage) ([]EnvelopeField, error) {
 	raw = bytes.TrimSpace(raw)
 	if len(raw) == 0 || raw[0] != '[' {
 		return nil, errors.New("not an array")
@@ -119,7 +175,7 @@ func decodeFields(raw json.RawMessage) ([]FieldError, error) {
 	if len(items) > maxFields {
 		return nil, fmt.Errorf("%d entries, over %d", len(items), maxFields)
 	}
-	out := make([]FieldError, len(items))
+	out := make([]EnvelopeField, len(items))
 	for i, item := range items {
 		var err error
 		if out[i], err = decodeField(item, i); err != nil {
@@ -130,21 +186,23 @@ func decodeFields(raw json.RawMessage) ([]FieldError, error) {
 }
 
 // decodeField reads fields entry i.
-func decodeField(item json.RawMessage, i int) (FieldError, error) {
+func decodeField(item json.RawMessage, i int) (EnvelopeField, error) {
 	obj, err := decodeObject(item)
 	if err != nil {
-		return FieldError{}, fmt.Errorf("[%d]: %w", i, err)
+		return EnvelopeField{}, fmt.Errorf("[%d]: %w", i, err)
 	}
-	var f FieldError
+	var f EnvelopeField
+	var code string
 	var errs []error
 	for _, m := range []struct {
 		dst  *string
 		name string
-	}{{&f.Path, "path"}, {&f.Code, "code"}, {&f.Message, "message"}} {
+	}{{&f.Path, "path"}, {&code, "code"}, {&f.Message, "message"}} {
 		if *m.dst, err = stringMember(obj, m.name, maxEnvelopeString); err != nil {
 			errs = append(errs, fmt.Errorf("[%d].%s: %w", i, m.name, err))
 		}
 	}
+	f.Code = errcode.Code(code)
 	if raw, ok := obj["range"]; ok {
 		if f.Range, err = decodeRange(raw, f.Code); err != nil {
 			errs = append(errs, fmt.Errorf("[%d].range: %w", i, err))
@@ -153,8 +211,9 @@ func decodeField(item json.RawMessage, i int) (FieldError, error) {
 	return f, errors.Join(errs...)
 }
 
-// decodeRange reads a field error's range by rangeProblem's rules.
-func decodeRange(raw json.RawMessage, code string) (*FieldRange, error) {
+// decodeRange reads a field's range, which only a range code carries and
+// errcode's Range.Valid must accept.
+func decodeRange(raw json.RawMessage, code errcode.Code) (*EnvelopeRange, error) {
 	obj, err := decodeObject(raw)
 	if err != nil {
 		return nil, err
@@ -163,7 +222,7 @@ func decodeRange(raw json.RawMessage, code string) (*FieldRange, error) {
 	if err != nil {
 		return nil, fmt.Errorf("of: %w", err)
 	}
-	r := &FieldRange{Of: RangeUnit(of)}
+	r := &EnvelopeRange{Of: errcode.RangeUnit(of)}
 	for _, b := range []struct {
 		dst  **int64
 		name string
@@ -178,8 +237,11 @@ func decodeRange(raw json.RawMessage, code string) (*FieldRange, error) {
 		}
 		*b.dst = &n
 	}
-	if problem := rangeProblem(code, r); problem != "" {
-		return nil, errors.New(problem)
+	switch {
+	case code != errcode.FieldRange:
+		return nil, errors.New("a range on a code other than range")
+	case !(errcode.Range{Min: r.Min, Max: r.Max, Of: r.Of}).Valid():
+		return nil, errors.New("a unit outside errcode's four, a bound past ±(2^53 - 1), or min above max")
 	}
 	return r, nil
 }

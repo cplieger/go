@@ -325,14 +325,18 @@ func (c *Catalog) WriteError(w http.ResponseWriter, r *http.Request, e *Error) {
 	}
 	h := w.Header()
 	deleteFold(h, "Content-Length")
-	env, status := c.envelope(r, e)
+	var ep *Endpoint
+	if aw != nil {
+		ep = aw.ep
+	}
+	env, status := c.envelope(r, ep, e)
 	m := markOf(row)
 	switch {
 	case m.mayHaveRun(c, env.Code):
 		logError(r, "httpwire: a row whose handler ran answered a code saying nothing ran, answered internal_error", "code", env.Code)
-		env, status = c.envelope(r, &Error{Code: codeInternal})
+		env, status = c.envelope(r, nil, &Error{Code: codeInternal})
 	case m.notRun(r, c, env.Code):
-		env, status = c.envelope(r, &Error{Code: codeNotRun, Message: notRunMessage})
+		env, status = c.envelope(r, nil, &Error{Code: codeNotRun, Message: notRunMessage})
 	}
 	env.RequestID = requestID(row, h)
 	status = c.fit(r, &env, status)
@@ -375,14 +379,16 @@ func (c *Catalog) fit(r *http.Request, env *Envelope, status int) int {
 		default:
 			logError(r, "httpwire: an error envelope is over MaxEnvelopeBytes without fields, answered internal_error", "code", env.Code, "fields", had)
 			id := env.RequestID
-			*env, status = c.envelope(r, &Error{Code: codeInternal})
+			*env, status = c.envelope(r, nil, &Error{Code: codeInternal})
 			env.RequestID = id
 			return status
 		}
 	}
 }
 
-func (c *Catalog) envelope(r *http.Request, e *Error) (env Envelope, status int) {
+// envelope is e as written for row ep, nil outside an API, whose union a
+// field's code may come from.
+func (c *Catalog) envelope(r *http.Request, ep *Endpoint, e *Error) (env Envelope, status int) {
 	if e == nil {
 		logError(r, "httpwire: a nil *Error was answered")
 		e = &Error{Code: codeInternal}
@@ -399,6 +405,11 @@ func (c *Catalog) envelope(r *http.Request, e *Error) (env Envelope, status int)
 		spec, _ = c.Lookup(codeInternal)
 		e = &Error{Code: codeInternal}
 	}
+	fields, ok := c.fieldsOf(r, ep, e)
+	if !ok {
+		spec, _ = c.Lookup(codeInternal)
+		e = &Error{Code: codeInternal}
+	}
 	env = Envelope{Code: e.Code, Remediation: cmp.Or(e.remediation, spec.Remediation)}
 	if e.Code == codeInternal {
 		env.Message = internalMessage
@@ -406,7 +417,7 @@ func (c *Catalog) envelope(r *http.Request, e *Error) (env Envelope, status int)
 	}
 	env.Message = boundText(e.Message)
 	env.Reason = reasonOf(r, e)
-	env.Fields = boundFields(r, e.Fields)
+	env.Fields = fields
 	if wait := cmp.Or(c.specs[e.Code].RetryAfter, e.RetryAfter); wait > 0 {
 		env.RetryAfterMS = ceilDiv(wait, time.Millisecond)
 	}
@@ -444,25 +455,49 @@ func reasonOf(r *http.Request, e *Error) string {
 	return ""
 }
 
-func boundFields(r *http.Request, fields []FieldError) []FieldError {
-	if len(fields) == 0 {
+// fieldsOf words e's first maxFields fields, or answers false after logging
+// the first field errcode refuses, whose path is over the envelope's string
+// bound, or whose code is neither one of FieldCodes nor in ep's union. A log
+// line never holds the path, which can carry a key the client chose.
+func (c *Catalog) fieldsOf(r *http.Request, ep *Endpoint, e *Error) ([]EnvelopeField, bool) {
+	var out []EnvelopeField
+	for i, f := range e.Fields {
+		args := append(c.codeAttr(e.Code), "field", i)
+		if ep != nil {
+			args = append(args, attrRow, ep.Name)
+		}
+		switch {
+		case !f.Valid():
+			logError(r, "httpwire: an error's field breaks errcode's rules, answered internal_error", append(args, "problem", "invalid")...)
+			return nil, false
+		case len(f.Path) > maxEnvelopeString:
+			logError(r, "httpwire: an error's field breaks errcode's rules, answered internal_error", append(args, "problem", "path over 4096 bytes")...)
+			return nil, false
+		}
+		message, ok := fixedMessage(f.Code)
+		if spec, listed := c.Lookup(f.Code); !ok && listed && ep != nil && slices.Contains(ep.Errors, f.Code) {
+			message, ok = spec.Remediation, true
+		}
+		if !ok {
+			fieldCode := []any{"field_code_bytes", len(f.Code)}
+			if _, listed := c.Lookup(f.Code); listed {
+				fieldCode = []any{"field_code", f.Code}
+			}
+			logError(r, "httpwire: an error's field code is neither a field code nor in the row's union, answered internal_error", append(args, fieldCode...)...)
+			return nil, false
+		}
+		if len(out) < maxFields {
+			out = append(out, EnvelopeField{Path: f.Path, Code: f.Code, Message: message, Range: envelopeRange(f.Range)})
+		}
+	}
+	return out, true
+}
+
+func envelopeRange(r *errcode.Range) *EnvelopeRange {
+	if r == nil {
 		return nil
 	}
-	out := make([]FieldError, min(len(fields), maxFields))
-	for i := range out {
-		f := fields[i]
-		out[i] = FieldError{Path: boundText(f.Path), Code: boundText(f.Code), Message: boundText(f.Message)}
-		if f.Range == nil {
-			continue
-		}
-		if problem := rangeProblem(f.Code, f.Range); problem != "" {
-			logError(r, "httpwire: a field range breaks the wire rules, left out", "field", i, "problem", problem)
-			continue
-		}
-		rng := *f.Range
-		out[i].Range = &rng
-	}
-	return out
+	return &EnvelopeRange{Min: r.Min, Max: r.Max, Of: r.Of}
 }
 
 func upstreamOf(r *http.Request, e *Error) *Upstream {

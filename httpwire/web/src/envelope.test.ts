@@ -229,7 +229,7 @@ describe("decodeEnvelope's field range", () => {
       {
         path: "tags",
         code: "range",
-        message: "1 to 8 items",
+        message: "The value is outside the field's range.",
         range: { min: 1, max: 8, of: "items" },
       },
     ]);
@@ -346,12 +346,18 @@ describe("decodeEnvelope's detail", () => {
 });
 
 describe("SCHEMA_FIELD_CODES", () => {
-  it("lists the Go field-code map's codes in its order", () => {
+  it("lists Go's FieldCodes in its order", () => {
     expect(SCHEMA_FIELD_CODES).toEqual(JSON.parse(fieldCodesFile));
   });
 
   it("cannot be changed at run time", () => {
     expect(Object.isFrozen(SCHEMA_FIELD_CODES)).toBe(true);
+  });
+
+  // errcode's eight field codes, duplicate last (vote 10464 A′).
+  it("holds errcode's eight codes", () => {
+    expect(SCHEMA_FIELD_CODES).toHaveLength(8);
+    expect(SCHEMA_FIELD_CODES.at(-1)).toBe("duplicate");
   });
 });
 

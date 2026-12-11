@@ -363,3 +363,18 @@ func TestOneCredentialStripIsLeft(t *testing.T) {
 		}
 	}
 }
+
+// errcode's Field is the one field-error fact (vote 10464 A′): httpwire's own
+// field type, its range, units, constructor and field-code constants are
+// left to call.
+func TestHttpwireFieldErrorIsGone(t *testing.T) {
+	declared := packageDecls(t)
+	for _, name := range []string{
+		"FieldError", "FieldRange", "RangeUnit", "RangeUnit.Values", "RangeValue", "RangeCharacters", "RangeBytes", "RangeItems", "OutOfRange",
+		"FieldCodeMalformed", "FieldCodeRequired", "FieldCodeUnknown", "FieldCodeEnum", "FieldCodeUnion", "FieldCodeRange", "FieldCodePattern",
+	} {
+		if path, ok := declared[name]; ok {
+			t.Errorf("%s: %s is still declared", path, name)
+		}
+	}
+}

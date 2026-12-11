@@ -1,15 +1,15 @@
 import { parseJSON } from "./json.js";
 
-/** One refused field: its path in the request, its code and a sentence for the user. */
-export interface FieldError {
-  /** The field's path: a body's dotted members and `[i]` items (empty for the whole body), or a query key or header name. */
+/** One refused field: its path in the request, its code and the server's sentence for that code. */
+export interface EnvelopeField {
+  /** The field's path: dotted lowercase members, each with optional `[...]` elements (a list index, an item's id or a map key), or a query key. */
   path: string;
-  /** Why the field was refused: a `SCHEMA_FIELD_CODES` code or one the app's validators write. */
+  /** A `SCHEMA_FIELD_CODES` code, or a code of the row's error union whose remediation is the message. */
   code: string;
-  /** A sentence for the user, in the server's words. */
+  /** One fixed sentence per field code, or the remediation of a row code. */
   message: string;
   /** The bound the value broke, on a `range` code only. */
-  range?: FieldRange;
+  range?: EnvelopeRange;
 }
 
 /** What a field range's bounds count. */
@@ -17,7 +17,7 @@ export const RANGE_UNITS = ["value", "characters", "bytes", "items"] as const;
 Object.freeze(RANGE_UNITS);
 
 /** The bound a `range` field broke; a missing min or max is unbounded on that side. */
-export interface FieldRange {
+export interface EnvelopeRange {
   /** The least allowed, a safe integer at most max. */
   min?: number;
   /** The most allowed, a safe integer. */
@@ -27,8 +27,8 @@ export interface FieldRange {
 }
 
 /**
- * The codes the Go server's decode and schema check write into `FieldError.code`. A field's own
- * refusal code and an app's validators write other codes into the same list, so `code` stays `string`.
+ * errcode's eight field codes, each written with a fixed message; a field may also carry a code of
+ * its row's error union.
  */
 export const SCHEMA_FIELD_CODES = [
   "malformed",
@@ -38,6 +38,7 @@ export const SCHEMA_FIELD_CODES = [
   "union",
   "range",
   "pattern",
+  "duplicate",
 ] as const;
 Object.freeze(SCHEMA_FIELD_CODES);
 
@@ -54,7 +55,7 @@ export interface ErrorEnvelope {
   /** A finer machine reason under `code`, in the code grammar. */
   reason?: string;
   /** Each refused field, when the refusal names fields. */
-  fields?: readonly FieldError[];
+  fields?: readonly EnvelopeField[];
   /** How long to wait before a retry, in milliseconds. */
   retry_after_ms?: number;
   /** What another service said. Untrusted: show it only as quoted text under the app's own sentence. */
@@ -122,11 +123,11 @@ function integer(
   return v === 0 ? 0 : v;
 }
 
-function decodeFields(v: unknown, rounded: Rounded): FieldError[] | undefined {
+function decodeFields(v: unknown, rounded: Rounded): EnvelopeField[] | undefined {
   if (!Array.isArray(v) || v.length > MAX_FIELDS) {
     return undefined;
   }
-  const out: FieldError[] = [];
+  const out: EnvelopeField[] = [];
   for (const item of v as readonly unknown[]) {
     if (!isObject(item)) {
       return undefined;
@@ -137,7 +138,7 @@ function decodeFields(v: unknown, rounded: Rounded): FieldError[] | undefined {
     if (path === undefined || c === undefined || message === undefined) {
       return undefined;
     }
-    const f: FieldError = { path, code: c, message };
+    const f: EnvelopeField = { path, code: c, message };
     if (Object.hasOwn(item, "range")) {
       const r = decodeRange(item["range"], c, rounded);
       if (r === undefined) {
@@ -150,7 +151,7 @@ function decodeFields(v: unknown, rounded: Rounded): FieldError[] | undefined {
   return out;
 }
 
-function decodeRange(v: unknown, fieldCode: string, rounded: Rounded): FieldRange | undefined {
+function decodeRange(v: unknown, fieldCode: string, rounded: Rounded): EnvelopeRange | undefined {
   if (fieldCode !== "range" || !isObject(v)) {
     return undefined;
   }
@@ -158,7 +159,7 @@ function decodeRange(v: unknown, fieldCode: string, rounded: Rounded): FieldRang
   if (!Object.hasOwn(v, "of") || !RANGE_UNITS.some((u) => u === of)) {
     return undefined;
   }
-  const r: FieldRange = { of: of as FieldRange["of"] };
+  const r: EnvelopeRange = { of: of as EnvelopeRange["of"] };
   for (const name of ["min", "max"] as const) {
     if (Object.hasOwn(v, name)) {
       const n = integer(v, name, -Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER, rounded);

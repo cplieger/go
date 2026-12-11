@@ -269,7 +269,7 @@ func (a *API) decoded(ep *Endpoint, b *Binding) http.Handler {
 // one with no body, announced (Content-Length: 0) or found empty on its
 // first read, since a bytes row's body is required.
 func uploadPresent(r *http.Request, limit int) *Error {
-	empty := &Error{Code: codeBadBody, Message: msgEmptyBody, Fields: []FieldError{{Path: "", Code: FieldCodeRequired, Message: msgEmptyBody}}}
+	empty := &Error{Code: codeBadBody, Message: msgEmptyBody}
 	switch {
 	case r.ContentLength > int64(limit):
 		return tooLarge(limit)
@@ -524,8 +524,8 @@ func (a *API) wireBody(r *http.Request, ep *Endpoint, d *decoded) ([]byte, *Erro
 	if e != nil {
 		return nil, e
 	}
-	if f := wireJSON(b); f != nil {
-		return nil, &Error{Code: codeBadBody, Message: "the body does not match this request", Fields: []FieldError{*f}}
+	if f := wireJSON(b, ep.Request); f != nil {
+		return nil, &Error{Code: codeBadBody, Message: "the body does not match this request", Fields: writable([]errcode.Field{*f})}
 	}
 	d.jsonBody = b
 	return b, nil
@@ -546,14 +546,14 @@ func (a *API) typed(r *http.Request, ep *Endpoint, d *decoded) *Error {
 	if ep.Query != nil {
 		v, fields := decodeQuery(r, ep)
 		if len(fields) > 0 {
-			return &Error{Code: codeBadQuery, Message: "the query does not match this request", Fields: fields}
+			return &Error{Code: codeBadQuery, Message: "the query does not match this request", Fields: writable(fields)}
 		}
 		d.query = v
 	}
 	if ep.Headers != nil {
-		v, fields := a.decodeHeaders(r, ep)
-		if len(fields) > 0 {
-			return &Error{Code: codeBadHeader, Message: "the request headers do not match this request", Fields: fields}
+		v, ok := a.decodeHeaders(r, ep)
+		if !ok {
+			return &Error{Code: codeBadHeader, Message: "the request headers do not match this request"}
 		}
 		d.headers = v
 	}

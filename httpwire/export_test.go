@@ -10,10 +10,6 @@ import (
 	"github.com/cplieger/go/errcode"
 )
 
-// FieldCodes is the field-code map's codes in the order the TS half's
-// SCHEMA_FIELD_CODES lists them.
-var FieldCodes = []string{FieldCodeMalformed, FieldCodeRequired, FieldCodeUnknown, FieldCodeEnum, FieldCodeUnion, FieldCodeRange, FieldCodePattern}
-
 // CatalogCodes answers every code c holds, sorted.
 func CatalogCodes(c *Catalog) []errcode.Code {
 	return slices.Sorted(maps.Keys(c.specs))
@@ -55,7 +51,7 @@ func RefuseKeyed() Option { return func(o *options) { o.keyed = false } }
 
 // CheckBodyAs answers the refusals the binder's typed stage finds in body
 // for a request of type t.
-func CheckBodyAs(t reflect.Type, body []byte) []FieldError {
+func CheckBodyAs(t reflect.Type, body []byte) []errcode.Field {
 	_, refused, _ := decodeAs(t, body, false)
 	return refused
 }

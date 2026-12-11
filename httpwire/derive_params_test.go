@@ -1,9 +1,12 @@
 package httpwire_test
 
 import (
+	"net/http"
 	"reflect"
+	"strings"
 	"testing"
 
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
 )
 
@@ -144,6 +147,9 @@ func TestDeriveRefusesParamsAndQueryFields(t *testing.T) {
 
 func TestDeriveAcceptsEveryBinderFieldType(t *testing.T) {
 	tb := fixtureTable(t)
+	tb.Catalog = fixtureCatalog(t, map[errcode.Code]httpwire.Spec{"key_list": {Status: http.StatusBadRequest, Remediation: "Fix the keys."}})
+	row(tb, "jobs.list").Codes = []errcode.Code{"key_list"}
+	row(tb, "jobs.get").Codes = append(row(tb, "jobs.get").Codes, "key_list")
 	row(tb, "jobs.list").Query = reflect.TypeFor[struct {
 		Text  jobState  `json:"text"`
 		Num   itemNum   `json:"num"`
@@ -165,4 +171,55 @@ func TestDeriveAcceptsEveryBinderFieldType(t *testing.T) {
 	if _, err := httpwire.Derive(tb, guardCodes); err != nil {
 		t.Errorf("Derive refused a Query embedding a struct: %v", err)
 	}
+}
+
+// A type's Refusal code replaces a refused value's field code, and the
+// writer writes only a fixed field code or one of the row's union (vote
+// 10464 A′; design note K10b-3 "Binder rules"): Derive refuses a Params,
+// Query or Request type answering any other, which would answer
+// internal_error at run time.
+func TestRefusalCodeInUnion(t *testing.T) {
+	someCode := map[errcode.Code]httpwire.Spec{
+		"some_code": {Status: http.StatusBadRequest, Remediation: "Fix the code."},
+		"key_list":  {Status: http.StatusBadRequest, Remediation: "Fix the keys."},
+	}
+	body := func(codes ...errcode.Code) func(*httpwire.Table) {
+		return edit("jobs.start", func(ep *httpwire.Endpoint) {
+			ep.Request = reflect.TypeFor[struct {
+				Code codeRefusal `json:"code"`
+			}]()
+			ep.Codes = append(ep.Codes, codes...)
+		})
+	}
+	for name, tc := range map[string]struct {
+		mutate func(*httpwire.Table)
+		want   string // "" derives
+	}{
+		"a Request type's code outside the union": {body(), `row "jobs.start": type httpwire_test.codeRefusal answers Refusal "some_code", which is neither a field code nor in the row's union`},
+		"a Query type's code outside the union": {query(reflect.TypeFor[struct {
+			Keys keyList `json:"keys"`
+		}]()), `row "jobs.list": type httpwire_test.keyList answers Refusal "key_list"`},
+		"a Params type's code outside the union": {params(reflect.TypeFor[struct {
+			ID keyList `json:"id"`
+		}]()), `row "jobs.get": type httpwire_test.keyList answers Refusal "key_list"`},
+		"the code in the row's Codes": {body("some_code"), ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tb := fixtureTable(t)
+			tb.Catalog = fixtureCatalog(t, someCode)
+			tc.mutate(tb)
+			_, err := httpwire.Derive(tb, guardCodes)
+			switch {
+			case tc.want == "" && err != nil:
+				t.Errorf("Derive: %v", err)
+			case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
+				t.Errorf("Derive error %v, want it to hold %q", err, tc.want)
+			}
+		})
+	}
+	t.Run("a Headers type's code, which carries no field", func(t *testing.T) {
+		if _, err := httpwire.Derive(headerTable(t), guardCodes); err != nil {
+			t.Fatalf("Derive refused agentHeaders' env_tag, outside every union: %v", err)
+		}
+	})
 }

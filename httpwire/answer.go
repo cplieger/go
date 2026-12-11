@@ -192,7 +192,8 @@ func (oc OwnerCode) match(err error) error {
 
 // ownerAnswer is oc's answer to matched. With no Answer, an Err entry
 // answers with the sentinel's own text, since the wrapped text may name
-// paths, and a Type entry with none, since its text may too.
+// paths, and a Type entry with none, since its text may too, but with the
+// fields of an errcode.FieldErrors matched holds.
 func (a *API) ownerAnswer(ctx context.Context, ep *Endpoint, o *Owner, oc OwnerCode, matched error) *Error {
 	var e *Error
 	switch {
@@ -200,6 +201,9 @@ func (a *API) ownerAnswer(ctx context.Context, ep *Endpoint, o *Owner, oc OwnerC
 		e = oc.Answer(matched, time.Now())
 	case oc.Type != nil:
 		e = &Error{Code: oc.Code}
+		if fields, ok := errors.AsType[errcode.FieldErrors](matched); ok {
+			e.Fields = fields
+		}
 	default:
 		e = &Error{Code: oc.Code, Message: oc.Err.Error()}
 	}

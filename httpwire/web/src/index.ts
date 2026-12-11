@@ -7,7 +7,7 @@ export {
   RANGE_UNITS,
   SCHEMA_FIELD_CODES,
 } from "./envelope.js";
-export type { ErrorEnvelope, FieldError, FieldRange } from "./envelope.js";
+export type { EnvelopeField, EnvelopeRange, ErrorEnvelope } from "./envelope.js";
 export {
   IDEMPOTENCY_HEADER,
   ifMatchHeader,

@@ -78,7 +78,7 @@ func TestTheWalkRefusesWhatTheDecoderLetsThrough(t *testing.T) {
 		"a null object member":         {reflect.TypeFor[nullBody](), `{"settings":null}`, []string{"settings=required"}},
 		"a null root":                  {reflect.TypeFor[nullBody](), `null`, []string{"=required"}},
 		"a null list item":             {reflect.TypeFor[nullBody](), `{"settings":{"name":"a"},"counts":[1,null]}`, []string{"counts[1]=required"}},
-		"a null map value":             {reflect.TypeFor[nullBody](), `{"settings":{"name":"a"},"by_name":{"a":null}}`, []string{"by_name.a=required"}},
+		"a null map value":             {reflect.TypeFor[nullBody](), `{"settings":{"name":"a"},"by_name":{"a":null}}`, []string{"by_name[a]=required"}},
 		"a null pointer member is nil": {reflect.TypeFor[nullBody](), `{"settings":{"name":"a"},"maybe":null}`, nil},
 		"a union payload of another kind": {
 			reflect.TypeFor[rawUnion](), `{"type":"sized","payload":"big"}`, []string{"payload=malformed"},
@@ -90,9 +90,9 @@ func TestTheWalkRefusesWhatTheDecoderLetsThrough(t *testing.T) {
 		"a pointer union payload past its range": {
 			reflect.TypeFor[ptrRawUnion](), `{"type":"sized","payload":{"size":101}}`, []string{"payload.size=range"},
 		},
-		"a map key past its Range":     {reflect.TypeFor[rankedKeys](), `{"101":"x"}`, []string{"101=range"}},
+		"a map key past its Range":     {reflect.TypeFor[rankedKeys](), `{"101":"x"}`, []string{"[101]=range"}},
 		"a map key in its Range":       {reflect.TypeFor[rankedKeys](), `{"100":"x"}`, nil},
-		"a map key off its Values":     {reflect.TypeFor[kindKeys](), `{"tape":1}`, []string{"tape=enum"}},
+		"a map key off its Values":     {reflect.TypeFor[kindKeys](), `{"tape":1}`, []string{"[tape]=enum"}},
 		"a quoted enum as Go sends it": {reflect.TypeFor[quotedBody](), `{"kind":"\"book\""}`, nil},
 		"a quoted enum off its Values": {reflect.TypeFor[quotedBody](), `{"kind":"\"tape\""}`, []string{"kind=enum"}},
 		"a quoted null pointer":        {reflect.TypeFor[quotedBody](), `{"kind":"\"book\"","count":null}`, nil},
@@ -104,7 +104,7 @@ func TestTheWalkRefusesWhatTheDecoderLetsThrough(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			var got []string
 			for _, f := range httpwire.CheckBodyAs(tc.t, []byte(tc.body)) {
-				got = append(got, f.Path+"="+f.Code)
+				got = append(got, f.Path+"="+string(f.Code))
 			}
 			if !slices.Equal(got, tc.want) {
 				t.Errorf("refused %v, want %v", got, tc.want)

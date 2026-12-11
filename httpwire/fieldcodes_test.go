@@ -6,6 +6,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
 )
 
@@ -18,11 +19,28 @@ func TestFieldCodesFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var got []string
+	var got []errcode.Code
 	if err := json.Unmarshal(b, &got); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(got, httpwire.FieldCodes) {
-		t.Fatalf("%s lists %q, want the field-code map's %q", fieldCodesFile, got, httpwire.FieldCodes)
+	if !slices.Equal(got, httpwire.FieldCodes()) {
+		t.Fatalf("%s lists %q, want FieldCodes' %q", fieldCodesFile, got, httpwire.FieldCodes())
+	}
+}
+
+// FieldCodes is errcode's eight field codes in SCHEMA_FIELD_CODES' order
+// (design note K10b-3 "Added"), and a fresh slice each call.
+func TestFieldCodesAreErrcodes(t *testing.T) {
+	want := []errcode.Code{
+		errcode.FieldMalformed, errcode.FieldRequired, errcode.FieldUnknown, errcode.FieldEnum,
+		errcode.FieldUnion, errcode.FieldRange, errcode.FieldPattern, errcode.FieldDuplicate,
+	}
+	got := httpwire.FieldCodes()
+	if !slices.Equal(got, want) {
+		t.Fatalf("FieldCodes() = %q, want %q", got, want)
+	}
+	got[0] = "changed"
+	if httpwire.FieldCodes()[0] != errcode.FieldMalformed {
+		t.Error("FieldCodes answers a slice its caller can change")
 	}
 }

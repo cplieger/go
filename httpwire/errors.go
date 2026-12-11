@@ -37,7 +37,8 @@ type OwnerCode struct {
 	Type reflect.Type
 	// Answer, when set, builds the answer from the matched error and the
 	// time of the answer; its Code must be the entry's. Nil answers the bare
-	// code.
+	// code, with the fields of an errcode.FieldErrors a Type entry's matched
+	// value is or wraps.
 	Answer func(err error, now time.Time) *Error
 	Code   errcode.Code
 }
@@ -60,8 +61,11 @@ type Error struct {
 	// remediation replaces the catalog's line where the binder completes
 	// it for one row.
 	remediation string
-	// Fields names the refused parts of the request; at most 100 are written.
-	Fields []FieldError
+	// Fields names the refused parts of the request, each a fact the writer
+	// holds to errcode's rules and words itself: a field errcode.Field.Valid
+	// refuses, or whose code is neither one of FieldCodes nor a code of the
+	// row's union, answers internal_error. At most 100 are written.
+	Fields []errcode.Field
 	// RetryAfter is the wait before a retry, written as Retry-After; a code
 	// whose Spec has a RetryAfter is written with that one instead.
 	RetryAfter time.Duration
@@ -87,16 +91,4 @@ type Upstream struct {
 	// Message is the service's own text, written as one line of at most 512
 	// bytes.
 	Message string `json:"message"`
-}
-
-// FieldError names one refused part of a request: Path is the JSON path
-// ("items[1].key") or the query key, Code the field code.
-//
-//nolint:govet // fieldalignment: the declaration order is the wire's member order.
-type FieldError struct {
-	Path    string `json:"path"`
-	Code    string `json:"code"`
-	Message string `json:"message"`
-	// Range is set only on a FieldCodeRange refusal.
-	Range *FieldRange `json:"range,omitempty"`
 }

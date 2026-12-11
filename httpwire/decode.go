@@ -21,18 +21,20 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/cplieger/go/errcode"
 )
 
 // parseText sets v, of a type inBinderSet admits, from text in its one
 // canonical spelling, answering a refusal with no path, or nil.
-func parseText(v reflect.Value, text string) *FieldError {
+func parseText(v reflect.Value, text string) *errcode.Field {
 	t := v.Type()
 	if f := textProblem(t, text); f != nil {
 		return f
 	}
 	if u, ok := reflect.TypeAssert[encoding.TextUnmarshaler](v.Addr()); ok {
 		if u.UnmarshalText([]byte(text)) != nil {
-			return &FieldError{Code: FieldCodeMalformed, Message: "not a value this field takes"}
+			return &errcode.Field{Code: errcode.FieldMalformed}
 		}
 		return nil
 	}
@@ -41,7 +43,7 @@ func parseText(v reflect.Value, text string) *FieldError {
 		v.SetString(text)
 	case reflect.Bool:
 		if text != "true" && text != "false" {
-			return &FieldError{Code: FieldCodeMalformed, Message: "true or false"}
+			return &errcode.Field{Code: errcode.FieldMalformed}
 		}
 		v.SetBool(text == "true")
 	default:
@@ -51,29 +53,29 @@ func parseText(v reflect.Value, text string) *FieldError {
 }
 
 // textProblem refuses text outside t's Bytes or Values, or not UTF-8.
-func textProblem(t reflect.Type, text string) *FieldError {
+func textProblem(t reflect.Type, text string) *errcode.Field {
 	if b, ok := methodOf[byteBound](t); ok {
 		if lo, hi := b.Bytes(); len(text) < lo || len(text) > hi {
-			return rangeError(fmt.Sprintf("%d to %d bytes", lo, hi), span(int64(lo), int64(hi), RangeBytes))
+			return rangeField(span(int64(lo), int64(hi), errcode.RangeBytes))
 		}
 	}
 	if !utf8.ValidString(text) {
-		return &FieldError{Code: FieldCodeMalformed, Message: "not UTF-8 text"}
+		return &errcode.Field{Code: errcode.FieldMalformed}
 	}
 	if e, ok := methodOf[enumerated](t); ok && !slices.Contains(e.Values(), text) {
-		return &FieldError{Code: FieldCodeEnum, Message: "not one of the allowed values"}
+		return &errcode.Field{Code: errcode.FieldEnum}
 	}
 	return nil
 }
 
-func setInt(v reflect.Value, text string) *FieldError {
+func setInt(v reflect.Value, text string) *errcode.Field {
 	lo, hi := rangeOf(v.Type())
 	n, err := strconv.ParseInt(text, 10, 64)
-	if f := numberProblem(err, text, strconv.FormatInt(n, 10), span(lo, hi, RangeValue)); f != nil {
+	if f := numberProblem(err, text, strconv.FormatInt(n, 10), span(lo, hi, errcode.RangeValue)); f != nil {
 		return f
 	}
 	if v.OverflowInt(n) || n < lo || n > hi {
-		return rangeError(fmt.Sprintf("an integer from %d to %d", lo, hi), span(lo, hi, RangeValue))
+		return rangeField(span(lo, hi, errcode.RangeValue))
 	}
 	v.SetInt(n)
 	return nil
@@ -81,14 +83,48 @@ func setInt(v reflect.Value, text string) *FieldError {
 
 // numberProblem judges a decimal parse: past its type is range, with the
 // type's bounds r, any other spelling than the canonical one malformed.
-func numberProblem(err error, text, canonical string, r *FieldRange) *FieldError {
+func numberProblem(err error, text, canonical string, r *errcode.Range) *errcode.Field {
 	switch {
 	case errors.Is(err, strconv.ErrRange):
-		return rangeError("past the integer type's range", r)
+		return rangeField(r)
 	case err != nil || text != canonical:
-		return &FieldError{Code: FieldCodeMalformed, Message: "a decimal integer in its one spelling: no plus sign, leading zero or -0"}
+		return &errcode.Field{Code: errcode.FieldMalformed}
 	}
 	return nil
+}
+
+func rangeField(r *errcode.Range) *errcode.Field {
+	return &errcode.Field{Code: errcode.FieldRange, Range: r}
+}
+
+// span is lo to hi as a range, a bound past a safe integer left out, since
+// a JS reader cannot hold it exactly; nil when both are.
+func span(lo, hi int64, of errcode.RangeUnit) *errcode.Range {
+	r := &errcode.Range{Of: of}
+	if lo >= -maxSafeInteger && lo <= maxSafeInteger {
+		r.Min = &lo
+	}
+	if hi >= -maxSafeInteger && hi <= maxSafeInteger {
+		r.Max = &hi
+	}
+	if r.Min == nil && r.Max == nil {
+		return nil
+	}
+	return r
+}
+
+// writable is fields without each one whose path the envelope cannot carry:
+// out of errcode's grammar, such as a member name the client spelt
+// "userName" or a whole-body refusal's empty path, or over the envelope's
+// string bound. The refusal's own code answers whatever is left.
+func writable(fields []errcode.Field) []errcode.Field {
+	var out []errcode.Field
+	for _, f := range fields {
+		if f.Valid() && len(f.Path) <= maxEnvelopeString {
+			out = append(out, f)
+		}
+	}
+	return out
 }
 
 // rangeOf is the Range a signed integer type declares, else its own.
@@ -101,11 +137,11 @@ func rangeOf(t reflect.Type) (lo, hi int64) {
 
 // refusalAt is f at path, under the field code t names for its refused
 // values, which carries no range.
-func refusalAt(t reflect.Type, path string, f *FieldError) FieldError {
+func refusalAt(t reflect.Type, path string, f *errcode.Field) errcode.Field {
 	out := *f
 	out.Path = path
 	if r, ok := methodOf[refuser](t); ok {
-		out.Code, out.Range = r.Refusal(), nil
+		out.Code, out.Range = errcode.Code(r.Refusal()), nil
 	}
 	return out
 }
@@ -133,10 +169,10 @@ func sentQuery(r *http.Request) map[string][]string {
 // decodeQuery parses ep's Query from r's query string, or answers one
 // entry per refused key: a key missing when required, given twice,
 // unknown, or whose value does not parse.
-func decodeQuery(r *http.Request, ep *Endpoint) (value any, refused []FieldError) {
+func decodeQuery(r *http.Request, ep *Endpoint) (value any, refused []errcode.Field) {
 	vals, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil {
-		return nil, []FieldError{{Path: "", Code: FieldCodeMalformed, Message: "the query string does not parse"}}
+		return nil, []errcode.Field{{Code: errcode.FieldMalformed}}
 	}
 	qv := reflect.New(ep.Query).Elem()
 	fields, _ := textFields(ep.Query)
@@ -152,7 +188,7 @@ func decodeQuery(r *http.Request, ep *Endpoint) (value any, refused []FieldError
 	}
 	for _, k := range slices.Sorted(maps.Keys(vals)) {
 		if !slices.ContainsFunc(fields, func(f textField) bool { return f.name == k }) {
-			c.add(k, FieldCodeUnknown, "not a parameter of this request")
+			c.add(k, errcode.FieldUnknown)
 		}
 	}
 	return qv.Interface(), c.out
@@ -160,16 +196,16 @@ func decodeQuery(r *http.Request, ep *Endpoint) (value any, refused []FieldError
 
 // textValue sets f in v from the values given for it in a query or the
 // header, answering a refusal with no path, or nil.
-func textValue(v reflect.Value, in string, f *textField, given []string) *FieldError {
+func textValue(v reflect.Value, in string, f *textField, given []string) *errcode.Field {
 	switch {
 	case len(given) == 0 && f.optional:
 		return nil
 	case len(given) == 0:
-		return &FieldError{Code: FieldCodeRequired, Message: "required"}
+		return &errcode.Field{Code: errcode.FieldRequired}
 	case len(given) > 1:
-		return &FieldError{Code: FieldCodeMalformed, Message: "given more than once"}
+		return &errcode.Field{Code: errcode.FieldMalformed}
 	case in == inHeader && !isHeaderText(given[0]):
-		return &FieldError{Code: FieldCodePattern, Message: "not visible ASCII text and spaces"}
+		return &errcode.Field{Code: errcode.FieldPattern}
 	}
 	fv := v.FieldByIndex(f.index)
 	if f.cursor {
@@ -185,7 +221,7 @@ func textValue(v reflect.Value, in string, f *textField, given []string) *FieldE
 
 // queryList parses every occurrence of a list field, in order, naming each
 // refused element by its index.
-func queryList(qv reflect.Value, f *textField, given []string) []FieldError {
+func queryList(qv reflect.Value, f *textField, given []string) []errcode.Field {
 	var c checker
 	m, _ := methodOf[counted](f.typ)
 	lo, hi := m.Count()
@@ -193,15 +229,15 @@ func queryList(qv reflect.Value, f *textField, given []string) []FieldError {
 	case len(given) == 0 && f.optional:
 		return nil
 	case len(given) == 0:
-		c.add(f.name, FieldCodeRequired, "required")
+		c.add(f.name, errcode.FieldRequired)
 		return c.out
 	case len(given) < lo:
-		c.addRange(f.name, "at least "+strconv.Itoa(lo)+" values", span(int64(lo), int64(hi), RangeItems))
+		c.addRange(f.name, span(int64(lo), int64(hi), errcode.RangeItems))
 		return c.out
 	case len(given) > hi:
 		// The envelope keeps the first maxFields entries.
 		for i := hi; i < len(given) && len(c.out) < maxFields; i++ {
-			c.addRange(f.name+"["+strconv.Itoa(i)+"]", "at most "+strconv.Itoa(hi)+" values", span(int64(lo), int64(hi), RangeItems))
+			c.addRange(f.name+"["+strconv.Itoa(i)+"]", span(int64(lo), int64(hi), errcode.RangeItems))
 		}
 		return c.out
 	}
@@ -266,16 +302,16 @@ func readBody(r *http.Request, limit int) ([]byte, *Error) {
 // form the fingerprint canonicalizes, or answers nil.
 const msgEmptyBody = "the body is empty"
 
-func wireJSON(b []byte) *FieldError {
+func wireJSON(b []byte, t reflect.Type) *errcode.Field {
 	if len(b) == 0 {
-		return &FieldError{Path: "", Code: FieldCodeRequired, Message: msgEmptyBody}
+		return &errcode.Field{Code: errcode.FieldRequired}
 	}
-	f := strictJSON(b)
+	f := strictJSON(b, t)
 	if f == nil {
-		f = nonCharacter(b)
+		f = nonCharacter(b, t)
 	}
 	if f == nil && !jsontext.Value(b).IsValid() {
-		f = &FieldError{Path: "", Code: FieldCodeMalformed, Message: "not one JSON value"}
+		f = &errcode.Field{Code: errcode.FieldMalformed}
 	}
 	return f
 }
@@ -290,7 +326,7 @@ func (a *API) decodeBody(ctx context.Context, b []byte, ep *Endpoint) (any, *Err
 		if err != nil {
 			a.log().DebugContext(ctx, "httpwire: a request body did not decode", "row", ep.Name, "error_type", errType(err))
 		}
-		return nil, &Error{Code: codeInvalidBody, Message: "the body does not match this request", Fields: refused}
+		return nil, &Error{Code: codeInvalidBody, Message: "the body does not match this request", Fields: writable(refused)}
 	}
 	return v, nil
 }
@@ -299,15 +335,15 @@ func (a *API) decodeBody(ctx context.Context, b []byte, ep *Endpoint) (any, *Err
 // types, answering the value or every refusal, with encoding/json's own
 // error. An open walk admits members t lacks and leaves a pointer member
 // optional only under an omit option, as an answer is read.
-func decodeAs(t reflect.Type, b []byte, open bool) (v any, refused []FieldError, err error) {
+func decodeAs(t reflect.Type, b []byte, open bool) (v any, refused []errcode.Field, err error) {
 	ptr := reflect.New(t)
 	err = json.Unmarshal(b, ptr.Interface())
-	w := boundWalk{refusals: map[string]string{}, open: open}
+	w := boundWalk{refusals: map[string]errcode.Code{}, open: open}
 	if raw, ok := decodeJSON(b); ok {
 		w.value(t, raw, "")
 	}
 	if err != nil && len(w.out) == 0 {
-		w.add(jsonErrorPath(err), FieldCodeMalformed, "does not decode as this body's type")
+		w.add(jsonErrorPath(err, t), errcode.FieldMalformed)
 	}
 	if len(w.out) > 0 {
 		w.applyRefusals()
@@ -337,21 +373,22 @@ func isIntegerText(num json.Number) bool {
 	return !strings.ContainsAny(string(num), ".eE")
 }
 
-// checker collects one FieldError per failing path, the first rule met.
+// checker collects one field per failing path, the first rule met, whether
+// or not the envelope can carry its path.
 type checker struct {
 	seen map[string]bool
-	out  []FieldError
+	out  []errcode.Field
 }
 
-func (c *checker) add(path, code, message string) {
-	c.addField(FieldError{Path: path, Code: code, Message: message})
+func (c *checker) add(path string, code errcode.Code) {
+	c.addField(errcode.Field{Path: path, Code: code})
 }
 
-func (c *checker) addRange(path, message string, r *FieldRange) {
-	c.addField(FieldError{Path: path, Code: FieldCodeRange, Message: message, Range: r})
+func (c *checker) addRange(path string, r *errcode.Range) {
+	c.addField(errcode.Field{Path: path, Code: errcode.FieldRange, Range: r})
 }
 
-func (c *checker) addField(f FieldError) {
+func (c *checker) addField(f errcode.Field) {
 	if c.seen[f.Path] {
 		return
 	}
@@ -369,11 +406,20 @@ func memberPath(parent, name string) string {
 	return parent + "." + name
 }
 
+// elementPath is key as an element of the map at parent, or parent itself
+// when key cannot be an element in errcode's grammar.
+func elementPath(parent, key string) string {
+	if !(errcode.Field{Path: "a[" + key + "]", Code: errcode.FieldMalformed}).Valid() {
+		return parent
+	}
+	return parent + "[" + key + "]"
+}
+
 // strictJSON refuses what encoding/json reads leniently: a repeated member
 // name (RFC 8259 section 4), which it settles by the last value, and invalid
 // UTF-8 or an unpaired surrogate escape (sections 8.1, 8.2), which it reads as
 // U+FFFD. It answers nil for any other syntax fault, the decoders' to refuse.
-func strictJSON(b []byte) *FieldError {
+func strictJSON(b []byte, t reflect.Type) *errcode.Field {
 	dec := jsontext.NewDecoder(bytes.NewReader(b))
 	err := readTokens(dec)
 	se, ok := errors.AsType[*jsontext.SyntacticError](err)
@@ -381,17 +427,13 @@ func strictJSON(b []byte) *FieldError {
 		jsontext.AllowDuplicateNames(true), jsontext.AllowInvalidUTF8(true))) != io.EOF {
 		return nil
 	}
-	message := "not UTF-8 text"
-	if errors.Is(err, jsontext.ErrDuplicateName) {
-		message = "a member named twice"
-	}
-	return &FieldError{Path: pointerPath(dec, se.JSONPointer), Code: FieldCodeMalformed, Message: message}
+	return &errcode.Field{Path: pointerPath(dec, se.JSONPointer, t), Code: errcode.FieldMalformed}
 }
 
 // nonCharacter refuses a noncharacter in a member name or a string, literal
 // or escaped, which an I-JSON message must not hold (RFC 7493 section 2.1).
 // b has passed strictJSON.
-func nonCharacter(b []byte) *FieldError {
+func nonCharacter(b []byte, t reflect.Type) *errcode.Field {
 	dec := jsontext.NewDecoder(bytes.NewReader(b))
 	for {
 		tok, err := dec.ReadToken()
@@ -399,7 +441,7 @@ func nonCharacter(b []byte) *FieldError {
 			return nil
 		}
 		if tok.Kind() == '"' && strings.ContainsFunc(tok.String(), isNonCharacter) {
-			return &FieldError{Path: pointerPath(dec, dec.StackPointer()), Code: FieldCodeMalformed, Message: "holds a noncharacter"}
+			return &errcode.Field{Path: pointerPath(dec, dec.StackPointer(), t), Code: errcode.FieldMalformed}
 		}
 	}
 }
@@ -419,41 +461,103 @@ func readTokens(dec *jsontext.Decoder) error {
 	}
 }
 
-// pointerPath converts p, a JSON Pointer into dec's open values, to the
-// field-path form: /items/1/key is items[1].key.
-func pointerPath(dec *jsontext.Decoder, p jsontext.Pointer) string {
-	path, level := "", 1
-	for tok := range p.Tokens() {
-		if kind, _ := dec.StackIndex(level); kind == '[' {
-			path += "[" + tok + "]"
-		} else {
-			path = memberPath(path, tok)
-		}
-		level++
-	}
-	return path
+// pointerPath converts p, a JSON Pointer into dec's open values of a t, to
+// a field path (typedPath).
+func pointerPath(dec *jsontext.Decoder, p jsontext.Pointer, t reflect.Type) string {
+	return typedPath(t, slices.Collect(p.Tokens()), func(level int) bool {
+		kind, _ := dec.StackIndex(level + 1)
+		return kind == '['
+	})
 }
 
-// jsonErrorPath is where encoding/json's refusal points, in the field-path
-// form: items.1.key is items[1].key.
-func jsonErrorPath(err error) string {
+// jsonErrorPath is where encoding/json's refusal of a t points, as a field
+// path (typedPath); its Field joins the tokens with ".", a digit token past
+// the first an index where t does not say.
+func jsonErrorPath(err error, t reflect.Type) string {
 	te, ok := errors.AsType[*json.UnmarshalTypeError](err)
 	if !ok || te.Field == "" {
 		return ""
 	}
-	var out strings.Builder
-	for i, seg := range strings.Split(te.Field, ".") {
-		_, isIndex := strconv.Atoi(seg)
-		switch {
-		case isIndex == nil && i > 0:
-			out.WriteString("[" + seg + "]")
-		case i > 0:
-			out.WriteString("." + seg)
+	tokens := strings.Split(te.Field, ".")
+	return typedPath(t, tokens, func(level int) bool {
+		_, notIndex := strconv.Atoi(tokens[level])
+		return notIndex == nil && level > 0
+	})
+}
+
+// typedPath joins tokens, a path into a value of type t, as a field path: a
+// token under a struct is a member, under a slice or array an index, and
+// under a map an element (elementPath, which ends the path when the key
+// cannot be one); under a map of values with no members, the rest is one key.
+// Where t does not reach, a token is an index when isList says so, else a
+// member. A nil t reaches nowhere.
+func typedPath(t reflect.Type, tokens []string, isList func(level int) bool) string {
+	path := ""
+	for i := 0; i < len(tokens); i++ {
+		t = reachable(t)
+		switch kind := kindOf(t); {
+		case kind == reflect.Map:
+			key := tokens[i]
+			if !hasMembers(t.Elem()) {
+				key, i = strings.Join(tokens[i:], "."), len(tokens)
+			}
+			next := elementPath(path, key)
+			if next == path {
+				return path
+			}
+			path, t = next, t.Elem()
+		case kind == reflect.Slice || kind == reflect.Array || t == nil && isList(i):
+			path = path + "[" + tokens[i] + "]"
+			if t != nil {
+				t = t.Elem()
+			}
 		default:
-			out.WriteString(seg)
+			path, t = memberPath(path, tokens[i]), memberType(t, tokens[i])
 		}
 	}
-	return out.String()
+	return path
+}
+
+// reachable is t with its pointers removed, or nil where a path cannot
+// follow it: nil, an interface or a type decoding its own JSON.
+func reachable(t reflect.Type) reflect.Type {
+	if t == nil {
+		return nil
+	}
+	t = deref(t)
+	if t.Kind() == reflect.Interface || reflect.PointerTo(t).Implements(jsonUnmarshalerType) {
+		return nil
+	}
+	return t
+}
+
+func kindOf(t reflect.Type) reflect.Kind {
+	if t == nil {
+		return reflect.Invalid
+	}
+	return t.Kind()
+}
+
+// hasMembers reports whether a value of t holds members or items a path can
+// name below it.
+func hasMembers(t reflect.Type) bool {
+	switch deref(t).Kind() {
+	case reflect.Struct, reflect.Map, reflect.Slice, reflect.Array, reflect.Interface:
+		return true
+	}
+	return false
+}
+
+// memberType is struct t's member name's type, nil where t names none.
+func memberType(t reflect.Type, name string) reflect.Type {
+	if t == nil || t.Kind() != reflect.Struct {
+		return nil
+	}
+	m, ok := jsonMembers(t)[name]
+	if !ok {
+		return nil
+	}
+	return m.t
 }
 
 // boundWalk holds a body's JSON value, decoded with UseNumber, to the Go
@@ -463,7 +567,7 @@ func jsonErrorPath(err error) string {
 // notes the Refusal code each path's type names. It reads the JSON text, so
 // a TextUnmarshaler's bound is held on the text it parses.
 type boundWalk struct {
-	refusals map[string]string
+	refusals map[string]errcode.Code
 	checker
 	open bool
 }
@@ -474,7 +578,7 @@ func (w *boundWalk) applyRefusals() {
 	for i := range w.out {
 		if code, ok := w.refusals[w.out[i].Path]; ok {
 			w.out[i].Code = code
-			if code != FieldCodeRange {
+			if code != errcode.FieldRange {
 				w.out[i].Range = nil
 			}
 		}
@@ -485,14 +589,14 @@ func (w *boundWalk) value(t reflect.Type, v any, path string) {
 	if v == nil && !nilable(t) && !reflect.PointerTo(t).Implements(jsonUnmarshalerType) {
 		// encoding/json leaves a zero value for null, skipping every
 		// required member below it.
-		w.add(path, FieldCodeRequired, "null is not allowed here")
+		w.add(path, errcode.FieldRequired)
 		return
 	}
 	for t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
 	if r, ok := methodOf[refuser](t); ok {
-		w.refusals[path] = r.Refusal()
+		w.refusals[path] = errcode.Code(r.Refusal())
 	}
 	switch {
 	case reflect.PointerTo(t).Implements(jsonUnmarshalerType):
@@ -506,7 +610,7 @@ func (w *boundWalk) value(t reflect.Type, v any, path string) {
 		return
 	}
 	if want := jsonKindProblem(t, v); want != "" {
-		w.add(path, FieldCodeMalformed, "not "+want)
+		w.add(path, errcode.FieldMalformed)
 		return
 	}
 	switch t.Kind() {
@@ -565,7 +669,7 @@ func (w *boundWalk) ownJSON(t reflect.Type, v any, path string) {
 	b, err := json.Marshal(v)
 	u, _ := reflect.TypeAssert[json.Unmarshaler](reflect.New(t))
 	if err == nil && u.UnmarshalJSON(b) != nil {
-		w.add(path, FieldCodeMalformed, "not a value this field takes")
+		w.add(path, errcode.FieldMalformed)
 	}
 }
 
@@ -573,7 +677,7 @@ func (w *boundWalk) ownJSON(t reflect.Type, v any, path string) {
 func (w *boundWalk) null(t reflect.Type, path string) {
 	if c, ok := methodOf[counted](t); ok && t.Kind() == reflect.Slice {
 		if lo, _ := c.Count(); lo >= 1 {
-			w.add(path, FieldCodeRequired, "at least "+strconv.Itoa(lo)+" items, never null")
+			w.add(path, errcode.FieldRequired)
 		}
 	}
 }
@@ -585,16 +689,16 @@ func (w *boundWalk) text(t reflect.Type, v any, path string) {
 	}
 	if b, ok := methodOf[byteBound](t); ok {
 		if lo, hi := b.Bytes(); len(s) < lo || len(s) > hi {
-			w.addRange(path, fmt.Sprintf("%d to %d bytes of UTF-8", lo, hi), span(int64(lo), int64(hi), RangeBytes))
+			w.addRange(path, span(int64(lo), int64(hi), errcode.RangeBytes))
 			return
 		}
 	}
 	if e, ok := methodOf[enumerated](t); ok && !slices.Contains(e.Values(), s) {
-		w.add(path, FieldCodeEnum, "not one of the allowed values")
+		w.add(path, errcode.FieldEnum)
 		return
 	}
 	if u, ok := reflect.TypeAssert[encoding.TextUnmarshaler](reflect.New(t)); ok && u.UnmarshalText([]byte(s)) != nil {
-		w.add(path, FieldCodeMalformed, "not a value this field takes")
+		w.add(path, errcode.FieldMalformed)
 	}
 }
 
@@ -613,11 +717,11 @@ func (w *boundWalk) integer(t reflect.Type, v any, path string) {
 	if ok && n.Cmp(lo) >= 0 && n.Cmp(hi) <= 0 {
 		return
 	}
-	var r *FieldRange
+	var r *errcode.Range
 	if lo.IsInt64() && hi.IsInt64() {
-		r = span(lo.Int64(), hi.Int64(), RangeValue)
+		r = span(lo.Int64(), hi.Int64(), errcode.RangeValue)
 	}
-	w.addRange(path, fmt.Sprintf("an integer from %s to %s", lo, hi), r)
+	w.addRange(path, r)
 }
 
 // kindBounds is the least and greatest value integer kind t holds.
@@ -635,7 +739,7 @@ func (w *boundWalk) list(t reflect.Type, v any, path string) {
 	}
 	if c, ok := methodOf[counted](t); ok && t.Kind() == reflect.Slice {
 		if lo, hi := c.Count(); len(items) < lo || len(items) > hi {
-			w.addRange(path, fmt.Sprintf("%d to %d items", lo, hi), span(int64(lo), int64(hi), RangeItems))
+			w.addRange(path, span(int64(lo), int64(hi), errcode.RangeItems))
 		}
 	}
 	if t.Kind() == reflect.Slice && t.Elem().Kind() == reflect.Uint8 {
@@ -653,7 +757,7 @@ func (w *boundWalk) object(t reflect.Type, m map[string]any, path string) {
 	if t.Kind() == reflect.Map {
 		w.mapKeys(t, m, path)
 		for _, k := range sortedKeys(m) {
-			w.value(t.Elem(), m[k], memberPath(path, k))
+			w.value(t.Elem(), m[k], elementPath(path, k))
 		}
 		return
 	}
@@ -664,7 +768,7 @@ func (w *boundWalk) object(t reflect.Type, m map[string]any, path string) {
 	}
 	for _, k := range sortedKeys(m) {
 		if _, known := members[k]; !known && !w.open {
-			w.add(memberPath(path, k), FieldCodeUnknown, "unknown field")
+			w.add(memberPath(path, k), errcode.FieldUnknown)
 		}
 	}
 	w.members(members, m, path)
@@ -677,12 +781,12 @@ func (w *boundWalk) union(u unioned, members map[string]jsonMember, m map[string
 	at := memberPath(path, tag)
 	v, isString := m[tag].(string)
 	if !isString {
-		w.add(at, FieldCodeUnion, "needs the union tag as a string")
+		w.add(at, errcode.FieldUnion)
 		return
 	}
 	ct, ok := cases[v]
 	if !ok {
-		w.add(at, FieldCodeUnion, "names no case of the union")
+		w.add(at, errcode.FieldUnion)
 		return
 	}
 	own := jsonMembers(ct)
@@ -692,9 +796,9 @@ func (w *boundWalk) union(u unioned, members map[string]jsonMember, m map[string
 		switch {
 		case k == tag || inCase:
 		case known:
-			w.add(memberPath(path, k), FieldCodeUnion, "belongs to another case of the union")
+			w.add(memberPath(path, k), errcode.FieldUnion)
 		case !w.open:
-			w.add(memberPath(path, k), FieldCodeUnknown, "unknown field")
+			w.add(memberPath(path, k), errcode.FieldUnknown)
 		}
 	}
 	w.members(own, m, path)
@@ -707,7 +811,7 @@ func (w *boundWalk) members(members map[string]jsonMember, m map[string]any, pat
 		f, at := members[name], memberPath(path, name)
 		ft := deref(f.t)
 		if r, ok := methodOf[refuser](ft); ok {
-			w.refusals[at] = r.Refusal()
+			w.refusals[at] = errcode.Code(r.Refusal())
 		}
 		if v, ok := w.member(f, m, name, at); ok {
 			w.value(f.t, v, at)
@@ -722,11 +826,11 @@ func (w *boundWalk) member(f jsonMember, m map[string]any, name, at string) (any
 	switch {
 	case !present:
 		if !f.omittable && (w.open || !f.pointer) {
-			w.add(at, FieldCodeRequired, "required")
+			w.add(at, errcode.FieldRequired)
 		}
 		return nil, false
 	case v == nil && !nilable(f.t):
-		w.add(at, FieldCodeRequired, "null is not allowed here")
+		w.add(at, errcode.FieldRequired)
 		return nil, false
 	case v == nil || !f.quoted:
 		return v, true
@@ -743,13 +847,13 @@ func (w *boundWalk) quoted(f jsonMember, v any, at string) (any, bool) {
 	case kind == reflect.String:
 		var inner string
 		if !ok || json.Unmarshal([]byte(s), &inner) != nil {
-			w.add(at, FieldCodeMalformed, "a JSON string inside a JSON string")
+			w.add(at, errcode.FieldMalformed)
 			return nil, false
 		}
 		return inner, true
 	case isIntegerKind(deref(f.t)) || isUnsignedKind(deref(f.t)):
 		if !ok || !isDecimalInteger(s) {
-			w.add(at, FieldCodeMalformed, "a decimal integer inside a JSON string")
+			w.add(at, errcode.FieldMalformed)
 			return nil, false
 		}
 		return json.Number(s), true
@@ -796,12 +900,12 @@ func (w *boundWalk) mapKeys(t reflect.Type, m map[string]any, path string) {
 	for _, k := range sortedKeys(m) {
 		r, ok := new(big.Int).SetString(k, 10)
 		if !ok || !isDecimalInteger(k) || r.Cmp(lo) < 0 || r.Cmp(hi) > 0 {
-			w.add(memberPath(path, k), FieldCodeMalformed, "the key is not an integer of the map's key type")
+			w.add(elementPath(path, k), errcode.FieldMalformed)
 			continue
 		}
-		w.integer(t.Key(), json.Number(k), memberPath(path, k))
+		w.integer(t.Key(), json.Number(k), elementPath(path, k))
 		if seen[r.String()] {
-			w.add(memberPath(path, k), FieldCodeMalformed, "names the same integer key as another member")
+			w.add(elementPath(path, k), errcode.FieldMalformed)
 			continue
 		}
 		seen[r.String()] = true
@@ -816,7 +920,7 @@ func (w *boundWalk) enumKeys(t reflect.Type, m map[string]any, path string) {
 	}
 	for _, k := range sortedKeys(m) {
 		if !slices.Contains(e.Values(), k) {
-			w.add(memberPath(path, k), FieldCodeEnum, "the key is not one of the allowed values")
+			w.add(elementPath(path, k), errcode.FieldEnum)
 		}
 	}
 }

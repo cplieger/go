@@ -152,19 +152,19 @@ func (a *API) sentHeaders(r *http.Request, ep *Endpoint) map[string][]string {
 	return given
 }
 
-// decodeHeaders parses ep's Headers from r's header, or answers one entry
-// per refused header: missing when required, given twice, or whose value
-// does not parse. A header no field names is ignored.
-func (a *API) decodeHeaders(r *http.Request, ep *Endpoint) (value any, refused []FieldError) {
+// decodeHeaders parses ep's Headers from r's header, or answers false for a
+// header missing when required, given twice, or whose value does not parse.
+// A header no field names is ignored. A refusal names no field, since a
+// header name is never in errcode's path grammar.
+func (a *API) decodeHeaders(r *http.Request, ep *Endpoint) (value any, ok bool) {
 	hv := reflect.New(ep.Headers).Elem()
 	fields, _ := headerFields(ep.Headers, a.table.ClientHeader)
-	var c checker
 	for _, f := range fields {
-		if refused := textValue(hv, inHeader, &f, r.Header.Values(f.name)); refused != nil {
-			c.addField(refusalAt(f.typ, f.name, refused))
+		if textValue(hv, inHeader, &f, r.Header.Values(f.name)) != nil {
+			return nil, false
 		}
 	}
-	return hv.Interface(), c.out
+	return hv.Interface(), true
 }
 
 // HeaderField describes one field of a Headers type as a header parameter.
