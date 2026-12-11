@@ -472,8 +472,8 @@ func (s *Store) pageStart(ended []scheduler.Record, query []scheduler.Kind, page
 	}
 }
 
-// queryDigest answers the fixed-width digest of the exact query kind, "" its
-// own value, so no cursor resolves against another query.
+// queryDigest answers the fixed-width digest of query, a querySet answer;
+// each kind is length-prefixed, so no two sets share an encoding.
 func queryDigest(query []scheduler.Kind) string {
 	h := sha256.New()
 	for _, k := range query {

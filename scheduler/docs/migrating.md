@@ -6,8 +6,8 @@ This page lists, newest first, what each release of scheduler asks you to change
 
 `Records.History` now reads a set of kinds, so one page and one exact total can span several kinds. Make these edits in order:
 
-1. Change each `History(ctx, kind, page)` call to `History(ctx, []scheduler.Kind{kind}, page)`, and each `History(ctx, "", page)` to `History(ctx, nil, page)`. An empty or nil list means every kind.
-2. In a `Records` implementation, take `kinds []scheduler.Kind`. Count `Total` exactly over the set, and bind a cursor to the set, not to its spelling: the order of `kinds` and a repeated kind must not change the answer, and a cursor sent with another set must answer an error matching `ErrCursorInvalid`. `schedulertest.Records` now checks all of this.
+1. Change each `History(ctx, kind, page)` call to `History(ctx, []scheduler.Kind{kind}, page)`, and each `History(ctx, "", page)` to `History(ctx, nil, page)`. Where `kind` is a variable that may be `""`, pass `nil` when it is: an empty or nil list means every kind, and `""` inside a list is not a kind, so it matches no record.
+2. In a `Records` implementation, take `kinds []scheduler.Kind`. Count `Total` exactly over the set, leave the caller's `kinds` slice unmodified, and bind a cursor to the set, not to its spelling: the order of `kinds` and a repeated kind must not change the answer, and a cursor sent with another set must answer an error matching `ErrCursorInvalid`. `schedulertest.Records` now checks all of this.
 
 ## Upgrading to v3.0.0-dev.4
 

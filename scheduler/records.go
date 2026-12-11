@@ -45,7 +45,7 @@ type Records interface {
 	// ones at now.
 	Live(ctx context.Context, now time.Time) ([]Record, error)
 	// History answers the page of the ended records of kinds (none for every
-	// kind; order and repeats change nothing), newest first. Total is the
+	// kind; order and repeats change nothing; kinds is not modified), newest first. Total is the
 	// exact count over the set at that read; a store that cannot count
 	// exactly does not satisfy Records. It answers an error for a Limit below
 	// 1, and one matching ErrCursorInvalid for a cursor it cannot use.

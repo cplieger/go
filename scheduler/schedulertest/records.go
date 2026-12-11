@@ -70,6 +70,8 @@ const (
 	// The two kinds the cases use.
 	kindScan    = scheduler.Kind("scan")
 	kindRefresh = scheduler.Kind("refresh")
+	// kindNeverRan names no record in any case.
+	kindNeverRan = scheduler.Kind("never_ran")
 )
 
 // onlyScan and onlyRefresh are the one-kind History queries.
@@ -619,24 +621,45 @@ func history(t *testing.T, open func() scheduler.Records) {
 }
 
 // historySets checks a query of several kinds against all, the every-kind
-// page of the same six records: the set counts exactly over its kinds, an
-// unknown kind adds nothing, the set's order and a repeat change nothing,
-// and a cursor is bound to its set, not to the records it reaches.
+// page of the same six records: nil and an empty set are every kind, "" and
+// an unknown kind match nothing, order and repeats change nothing, the
+// argument is not modified, and both cursors are bound to their set.
 func historySets(t *testing.T, r scheduler.Records, all scheduler.List[scheduler.Record]) {
 	t.Helper()
 	both := []scheduler.Kind{kindScan, kindRefresh}
 	if got := historyPage(t, r, both, scheduler.Page{Limit: 10}, 6); !slices.Equal(idsOf(got.Items), idsOf(all.Items)) {
 		t.Errorf("History(%q) = %v, want the every-kind page %v", both, idsOf(got.Items), idsOf(all.Items))
 	}
-	historyPage(t, r, []scheduler.Kind{kindScan, "never_ran"}, scheduler.Page{Limit: 10}, 5)
-	first := historyPage(t, r, both, scheduler.Page{Limit: 2}, 6)
-	respelled := []scheduler.Kind{kindRefresh, kindScan, kindRefresh}
-	if next := historyPage(t, r, respelled, scheduler.Page{Cursor: first.NextCursor, Limit: 2}, 6); next.Offset != 2 || !slices.Equal(idsOf(next.Items), idsOf(all.Items[2:4])) {
-		t.Errorf("History(%q, the next cursor of %q) = %v at offset %d, want %v at 2", respelled, both, idsOf(next.Items), next.Offset, idsOf(all.Items[2:4]))
+	if got := historyPage(t, r, []scheduler.Kind{}, scheduler.Page{Limit: 10}, 6); !slices.Equal(idsOf(got.Items), idsOf(all.Items)) {
+		t.Errorf("History(an empty set) = %v, want the every-kind page %v", idsOf(got.Items), idsOf(all.Items))
 	}
-	for _, other := range [][]scheduler.Kind{nil, onlyScan, {kindScan, kindRefresh, "never_ran"}} {
-		if _, err := r.History(t.Context(), other, scheduler.Page{Cursor: first.NextCursor, Limit: 2}); !errors.Is(err, scheduler.ErrCursorInvalid) {
-			t.Errorf("History(%q, a cursor answered for %q) = %v, want an error matching ErrCursorInvalid", other, both, err)
+	scans := idsOf(slices.DeleteFunc(slices.Clone(all.Items), func(rec scheduler.Record) bool { return rec.Kind != kindScan }))
+	for _, set := range [][]scheduler.Kind{{kindScan, kindNeverRan}, {kindScan, ""}} {
+		if got := historyPage(t, r, set, scheduler.Page{Limit: 10}, 5); !slices.Equal(idsOf(got.Items), scans) {
+			t.Errorf("History(%q) = %v, want the scan records %v", set, idsOf(got.Items), scans)
+		}
+	}
+	historyPage(t, r, []scheduler.Kind{""}, scheduler.Page{Limit: 10}, 0)
+
+	every := historyPage(t, r, nil, scheduler.Page{Limit: 2}, 6)
+	if next := historyPage(t, r, []scheduler.Kind{}, scheduler.Page{Cursor: every.NextCursor, Limit: 2}, 6); next.Offset != 2 {
+		t.Errorf("History(an empty set, nil's next cursor) at offset %d, want 2", next.Offset)
+	}
+
+	asked := []scheduler.Kind{kindRefresh, kindScan, kindRefresh}
+	first := historyPage(t, r, both, scheduler.Page{Limit: 2}, 6)
+	next := historyPage(t, r, asked, scheduler.Page{Cursor: first.NextCursor, Limit: 2}, 6)
+	if next.Offset != 2 || !slices.Equal(idsOf(next.Items), idsOf(all.Items[2:4])) {
+		t.Errorf("History(%q, the next cursor of %q) = %v at offset %d, want %v at 2", asked, both, idsOf(next.Items), next.Offset, idsOf(all.Items[2:4]))
+	}
+	if !slices.Equal(asked, []scheduler.Kind{kindRefresh, kindScan, kindRefresh}) {
+		t.Errorf("History modified its kinds argument to %q", asked)
+	}
+	for _, other := range [][]scheduler.Kind{nil, onlyScan, onlyRefresh, {kindScan, kindNeverRan}, {kindScan, kindRefresh, kindNeverRan}} {
+		for _, page := range []scheduler.Page{{Cursor: first.NextCursor, Limit: 2}, {Cursor: next.PrevCursor, Limit: 2, Backward: true}} {
+			if _, err := r.History(t.Context(), other, page); !errors.Is(err, scheduler.ErrCursorInvalid) {
+				t.Errorf("History(%q, a cursor answered for %q, backward %t) = %v, want an error matching ErrCursorInvalid", other, both, page.Backward, err)
+			}
 		}
 	}
 }
