@@ -2,6 +2,7 @@ package ssrf
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,7 +14,9 @@ import (
 	"net/netip"
 	"net/url"
 	"reflect"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -246,11 +249,11 @@ func TestTransportRefusalLogsAreSafe(t *testing.T) {
 		},
 		"control unparseable ip": func(t *testing.T) {
 			ctrl := safeControl(isPublicAddr, controlPorts, nil)
-			_ = ctrl("tcp4", net.JoinHostPort(hostile, "443"), nil)
+			_ = ctrl(t.Context(), "tcp4", net.JoinHostPort(hostile, "443"), nil)
 		},
 		"control invalid address": func(t *testing.T) {
 			ctrl := safeControl(isPublicAddr, controlPorts, nil)
-			_ = ctrl("tcp4", hostile, nil)
+			_ = ctrl(t.Context(), "tcp4", hostile, nil)
 		},
 	}
 
@@ -321,34 +324,42 @@ func TestRedirectBlockedLogOmitsTheURL(t *testing.T) {
 // port the set does not hold: neither record carries the address or the port,
 // and both stay on the returned refusal.
 func TestDialBlockedLogCarriesNoAddressOrPort(t *testing.T) {
-	t.Run("deniedAddress", func(t *testing.T) {
-		buf := captureJSON(t)
-		zoned := netip.MustParseAddr("fe80::1").WithZone(strings.Repeat("z", 90))
-		dial := safeDialContext(&net.Dialer{}, isPublicAddr, &mockResolver{ips: []netip.Addr{zoned}}, controlPorts, nil)
-		_, err := dial(t.Context(), "tcp", "h.example.com:443")
-		if err == nil {
-			t.Fatal("dial(zoned link-local) = nil error, want a refusal")
-		}
-		got := buf.String()
-		if !strings.Contains(got, `"msg":"ssrf dial blocked"`) || !strings.Contains(got, `"reason":"non_public_ip"`) {
-			t.Fatalf("log = %q, want a dial-blocked line naming the reason", got)
-		}
-		for _, leak := range []string{`"resolved_ip"`, "fe80", "%", "zz"} {
-			if strings.Contains(got, leak) {
-				t.Errorf("log = %q, want no %q", got, leak)
+	denied := map[string]struct {
+		ip     netip.Addr
+		reason string
+	}{
+		"deniedAddress": {netip.MustParseAddr("fe80::1"), "non_public_ip"},
+		"zonedAddress":  {netip.MustParseAddr("fe80::1").WithZone(strings.Repeat("z", 90)), "zoned_or_invalid_ip"},
+	}
+	for name, tc := range denied {
+		t.Run(name, func(t *testing.T) {
+			buf := captureJSON(t)
+			dial := safeDialContext(&net.Dialer{}, isPublicAddr, &mockResolver{ips: []netip.Addr{tc.ip}}, controlPorts, nil)
+			_, err := dial(t.Context(), "tcp", "h.example.com:443")
+			if err == nil {
+				t.Fatal("dial(link-local) = nil error, want a refusal")
 			}
-		}
-		if len(got) > maxLogLine {
-			t.Errorf("log is %d bytes, want at most %d: it must not track the address", len(got), maxLogLine)
-		}
-		serr, ok := errors.AsType[*Error](err)
-		if !ok {
-			t.Fatalf("refusal = %T, want *ssrf.Error", err)
-		}
-		if !strings.Contains(serr.Value(), "fe80::1") {
-			t.Errorf("Value() = %q, want the refused address the record leaves out", serr.Value())
-		}
-	})
+			got := buf.String()
+			if !strings.Contains(got, `"msg":"ssrf dial blocked"`) || !strings.Contains(got, `"reason":"`+tc.reason+`"`) {
+				t.Fatalf("log = %q, want a dial-blocked line naming reason %s", got, tc.reason)
+			}
+			for _, leak := range []string{`"resolved_ip"`, "fe80", "%", "zz"} {
+				if strings.Contains(got, leak) {
+					t.Errorf("log = %q, want no %q", got, leak)
+				}
+			}
+			if len(got) > maxLogLine {
+				t.Errorf("log is %d bytes, want at most %d: it must not track the address", len(got), maxLogLine)
+			}
+			serr, ok := errors.AsType[*Error](err)
+			if !ok {
+				t.Fatalf("refusal = %T, want *ssrf.Error", err)
+			}
+			if !strings.Contains(serr.Value(), "fe80::1") {
+				t.Errorf("Value() = %q, want the refused address the record leaves out", serr.Value())
+			}
+		})
+	}
 	t.Run("refusedPort", func(t *testing.T) {
 		buf := captureJSON(t)
 		dial := safeDialContext(&net.Dialer{}, isPublicAddr, &mockResolver{ips: []netip.Addr{netip.MustParseAddr("93.184.216.34")}}, controlPorts, nil)
@@ -376,7 +387,7 @@ func TestDialBlockedLogCarriesNoAddressOrPort(t *testing.T) {
 	t.Run("disallowedNetwork", func(t *testing.T) {
 		buf := captureJSON(t)
 		control := safeControl(isPublicAddr, controlPorts, nil)
-		if err := control("udp4", "93.184.216.34:443", nil); err == nil {
+		if err := control(t.Context(), "udp4", "93.184.216.34:443", nil); err == nil {
 			t.Fatal("control(udp4) = nil error, want a refusal")
 		}
 		got := buf.String()
@@ -631,4 +642,131 @@ func TestErrorRenderingCarriesNoOperand(t *testing.T) {
 			}
 		}
 	})
+}
+
+// logCtxKey marks the context a test dials or redirects with.
+type logCtxKey struct{}
+
+// ctxRecorder is a slog.Handler that records each message with the value
+// logCtxKey holds in the context the line was logged with.
+type ctxRecorder struct {
+	mu   sync.Mutex
+	recs []string
+}
+
+func (*ctxRecorder) Enabled(context.Context, slog.Level) bool { return true }
+func (h *ctxRecorder) WithAttrs([]slog.Attr) slog.Handler     { return h }
+func (h *ctxRecorder) WithGroup(string) slog.Handler          { return h }
+
+func (h *ctxRecorder) Handle(ctx context.Context, r slog.Record) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.recs = append(h.recs, fmt.Sprintf("%s: %v", r.Message, ctx.Value(logCtxKey{})))
+	return nil
+}
+
+func (h *ctxRecorder) records() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.recs)
+}
+
+// Every dial, control and redirect line is logged with the dial's or the
+// request's context, direct and through a proxy, so a handler can read a
+// request-scoped value such as a trace id.
+func TestTransportLogsWithTheDialContext(t *testing.T) {
+	t.Parallel()
+	private := &mockResolver{ips: []netip.Addr{netip.MustParseAddr("10.0.0.1")}}
+	public := &mockResolver{ips: []netip.Addr{netip.MustParseAddr("192.0.2.1")}}
+	// A policy admitting the address at resolve time and refusing it at the
+	// socket reaches the Control hook.
+	rebinding := func() TransportOption {
+		var calls atomic.Int32
+		return WithAddressPolicy(func(netip.Addr) bool { return calls.Add(1) == 1 })
+	}
+	viaProxy := func(t *testing.T) TransportOption {
+		return WithProxy(proxyAt(newConnectProxy(t, false, nil).url("http")))
+	}
+	goDirect := WithProxy(func(*http.Request) (*url.URL, error) { return nil, nil })
+	dials := map[string]struct {
+		opts    func(t *testing.T) []TransportOption
+		network string
+		addr    string
+		wantMsg string
+	}{
+		"direct refused address": {
+			opts:    func(*testing.T) []TransportOption { return []TransportOption{WithResolver(private)} },
+			network: "tcp", addr: "h.example.com:443", wantMsg: "ssrf dial blocked",
+		},
+		"direct refused port": {
+			opts:    func(*testing.T) []TransportOption { return []TransportOption{WithResolver(private)} },
+			network: "tcp", addr: "h.example.com:8443", wantMsg: "ssrf dial blocked",
+		},
+		"direct control refusal": {
+			opts:    func(*testing.T) []TransportOption { return []TransportOption{WithResolver(public), rebinding()} },
+			network: "tcp", addr: "h.example.com:443", wantMsg: "ssrf control blocked",
+		},
+		"proxied refused address": {
+			opts:    func(t *testing.T) []TransportOption { return []TransportOption{WithResolver(private), viaProxy(t)} },
+			network: "tcp", addr: "h.example.com:443", wantMsg: "ssrf dial blocked",
+		},
+		"proxied refused port": {
+			opts:    func(t *testing.T) []TransportOption { return []TransportOption{WithResolver(private), viaProxy(t)} },
+			network: "tcp", addr: "h.example.com:8443", wantMsg: "ssrf dial blocked",
+		},
+		"proxied refused network": {
+			opts:    func(t *testing.T) []TransportOption { return []TransportOption{WithResolver(private), viaProxy(t)} },
+			network: "udp", addr: "h.example.com:443", wantMsg: "ssrf dial blocked",
+		},
+		"proxied transport control refusal": {
+			opts: func(*testing.T) []TransportOption {
+				return []TransportOption{WithResolver(public), rebinding(), goDirect}
+			},
+			network: "tcp", addr: "h.example.com:443", wantMsg: "ssrf control blocked",
+		},
+	}
+	const marker = "req-7"
+	for name, tc := range dials {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := &ctxRecorder{}
+			tr := SafeTransport(append(tc.opts(t), WithLogger(slog.New(h)))...)
+			ctx := context.WithValue(t.Context(), logCtxKey{}, marker)
+			if conn, err := tr.DialContext(ctx, tc.network, tc.addr); err == nil {
+				_ = conn.Close()
+				t.Fatal("dial succeeded, want a refusal")
+			}
+			got := h.records()
+			if want := tc.wantMsg + ": " + marker; !slices.Contains(got, want) {
+				t.Errorf("records = %q, want %q", got, want)
+			}
+			for _, rec := range got {
+				if !strings.HasSuffix(rec, ": "+marker) {
+					t.Errorf("record %q, want it logged with the dial's context", rec)
+				}
+			}
+		})
+	}
+	redirects := map[string]struct {
+		target string
+		via    int
+	}{
+		"refused redirect":   {target: "https://10.0.0.1/"},
+		"too many redirects": {target: "https://example.com/", via: maxRedirects},
+	}
+	for name, tc := range redirects {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := &ctxRecorder{}
+			policy := URLPolicy{}.WithLogger(slog.New(h)).RedirectPolicy(nil)
+			req := newTestReq(t, tc.target)
+			req = req.WithContext(context.WithValue(req.Context(), logCtxKey{}, marker))
+			if err := policy(req, make([]*http.Request, tc.via)); err == nil {
+				t.Fatal("redirect allowed, want a refusal")
+			}
+			if got, want := h.records(), "ssrf redirect blocked: "+marker; !slices.Equal(got, []string{want}) {
+				t.Errorf("records = %q, want [%q]", got, want)
+			}
+		})
+	}
 }

@@ -15,7 +15,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/wiregen/v3"
 	"github.com/cplieger/go/wiregen/v3/testdata/generics"
@@ -187,7 +187,7 @@ func errorCodesOf(op map[string]any) map[string]int {
 }
 
 // codeStrings is codes as the strings a client's union holds.
-func codeStrings(codes []httpserver.ErrorCode) []string {
+func codeStrings(codes []errcode.Code) []string {
 	out := make([]string, len(codes))
 	for i, c := range codes {
 		out[i] = string(c)
@@ -344,9 +344,9 @@ func TestTableErrorCodesEntries(t *testing.T) {
 	for _, ep := range tableRows(d) {
 		for key, resp := range obj(operationOf(doc, &ep)["responses"]) {
 			for code, entry := range obj(obj(resp)["x-error-codes"]) {
-				s, ok := d.Catalog.Lookup(httpserver.ErrorCode(code))
+				s, ok := d.Catalog.Lookup(errcode.Code(code))
 				want := map[string]any{"status": float64(s.Status), "no_effect": s.NoEffect, "remediation": s.Remediation}
-				if d.Catalog.PreLookup(httpserver.ErrorCode(code)) {
+				if d.Catalog.PreLookup(errcode.Code(code)) {
 					want["pre_lookup"] = true
 				}
 				if !ok || !reflect.DeepEqual(entry, want) {
@@ -406,7 +406,7 @@ func TestTableStreamEvents(t *testing.T) {
 		}
 	})
 	// A generic event's x-events entry names the component its instance is
-	// registered under, which httpwire.ParseSchema requires to exist.
+	// registered under, which the document must hold.
 	t.Run("a generic event", func(t *testing.T) {
 		d := derivedTable(t, func(tbl *httpwire.Table) {
 			tbl.Endpoints = append(tbl.Endpoints, httpwire.Endpoint{
@@ -629,13 +629,17 @@ func TestTableRefusals(t *testing.T) {
 		}},
 		{name: "a code the catalog lacks", want: `row notes.read: code "note_missing" is not in the table's Catalog`, edit: func(r *wiregen.Registry) {
 			tbl := *r.Table
-			tbl.Catalog = httpwire.NewCatalog()
-			for _, code := range []httpserver.ErrorCode{"job_busy", "arr_failure", "auth_required", "auth_forbidden"} {
-				s, _ := table.Catalog().Lookup(code)
-				if err := tbl.Catalog.Add(code, s); err != nil {
-					t.Fatal(err)
-				}
+			full := table.Catalog()
+			set := map[errcode.Code]httpwire.Spec{}
+			for _, code := range []errcode.Code{"job_busy", "arr_failure", "auth_required", "auth_forbidden"} {
+				s, _ := full.Lookup(code)
+				set[code] = httpwire.Spec{Status: s.Status, Remediation: s.Remediation, NoEffect: s.NoEffect, PreLookup: full.PreLookup(code)}
 			}
+			c, err := httpwire.NewCatalog(set)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tbl.Catalog = c
 			r.Table = &tbl
 		}},
 		{name: "an event of two data types", want: `event "note_changed" is events.stream's NoteChanged and jobs.stream's Job`, edit: func(r *wiregen.Registry) {
@@ -685,7 +689,7 @@ func TestRowHeaders(t *testing.T) {
 		d := derivedTable(t, audit)
 		op := operationOf(tableDoc(t, d), &httpwire.Endpoint{Name: "notes.audit", Method: http.MethodGet})
 		for name, want := range map[string]string{
-			"Fixture-As":    `{"in":"header","name":"Fixture-As","required":true,"schema":{"type":"string","x-max-bytes":64}}`,
+			"Fixture-As":    `{"in":"header","name":"Fixture-As","required":true,"schema":{"pattern":"^[\\x20-\\x7E]*$","type":"string","x-max-bytes":64}}`,
 			"Fixture-Trace": `{"in":"header","name":"Fixture-Trace","required":false,"schema":{"type":"boolean"}}`,
 		} {
 			got, err := json.Marshal(headerParam(op, name))
@@ -720,14 +724,14 @@ func TestRowHeaders(t *testing.T) {
 		refusal{name: "no header tag", want: "Headers field V names no header", edit: headers(`json:"v"`)},
 		refusal{name: "no TS argument", want: `Headers field "2fa" spells no TS argument`, edit: headers(`header:"2fa"`)},
 		refusal{name: "an argument twice", want: "argument id from both Params and Headers", edit: headers(`header:"Id"`)},
-		refusal{name: "a uint64 header", want: `row notes.audit Headers field "X-Count" can pass 2^53 - 1`, edit: typedHeader(reflect.TypeFor[uint64](), `header:"X-Count"`)},
-		refusal{name: "a wide integer header", want: `row notes.audit Headers field "X-Wide" can pass 2^53 - 1`, edit: typedHeader(reflect.TypeFor[integers.Wide](), `header:"X-Wide"`)},
+		refusal{name: "a uint64 header", want: `Headers field "X-Count" is uint64, outside the types a header value parses into`, edit: typedHeader(reflect.TypeFor[uint64](), `header:"X-Count"`)},
+		refusal{name: "a wide integer header", want: `Headers field "X-Wide" is integers.Wide, whose Range 0 to 9223372036854775807 passes the ±(2^53 - 1)`, edit: typedHeader(reflect.TypeFor[integers.Wide](), `header:"X-Wide"`)},
 	)
 	// The Fetch standard's forbidden request-header names and prefixes
 	// (https://fetch.spec.whatwg.org/#forbidden-request-header): a browser
 	// sends its own value or none, so no argument can set one.
 	for _, name := range []string{"Accept-Encoding", "accept-charset", "Date", "DNT", "Expect", "Origin", "Referer", "Set-Cookie", "Via", "Sec-Fetch-Site", "Proxy-Trace"} {
-		cases = append(cases, refusal{name: "forbidden " + name, want: "row notes.audit Headers field \"" + textproto.CanonicalMIMEHeaderKey(name) + "\" names a header a browser's Fetch forbids a script to set", edit: headers(`header:"` + name + `"`)})
+		cases = append(cases, refusal{name: "forbidden " + name, want: "row notes.audit Headers: Headers field \"" + textproto.CanonicalMIMEHeaderKey(name) + "\" names a header a browser's Fetch forbids a script to set", edit: headers(`header:"` + name + `"`)})
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

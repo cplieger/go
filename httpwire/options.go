@@ -17,6 +17,7 @@ type options struct {
 	keyRate     KeyLimiter
 	cursorOwner func(Principal) string
 	hold        func(*http.Request) (release func(), refusal *Error)
+	origins     func() []string
 	floor       *ClientFloor
 	sealer      *sealed.Sealer
 	logger      *slog.Logger
@@ -47,6 +48,15 @@ func withKeyed() Option {
 // requires it.
 func WithSchema(doc []byte) Option {
 	return func(o *options) { o.schema, o.schemaSet = doc, true }
+}
+
+// WithOrigins names the origins, each scheme://host[:port], that a write
+// carrying a table cookie scheme's cookie may name in Origin when it has no
+// Sec-Fetch-Site. httpserver.CrossOrigin calls fn from concurrent requests,
+// so a changed answer applies to the next request. Without it, only
+// Sec-Fetch-Site: same-origin admits such a write.
+func WithOrigins(fn func() []string) Option {
+	return func(o *options) { o.origins = fn }
 }
 
 // WithGuard sets the guard that admits each row's principal; nil is none,

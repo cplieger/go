@@ -290,16 +290,15 @@ func (p *HostPolicy) Allows(r *http.Request) bool {
 // admits applies p's rule to r whether or not p is active.
 func (p *HostPolicy) admits(r *http.Request) bool {
 	host := CanonicalHost(r.Host)
-	if _, ok := p.allowed[host]; ok {
-		return true
-	}
-	if p.ipLiteralHosts && ipLiteralHost(r.Host, host) {
-		return true
-	}
-	if p.loopbackExempt && localRequest(r, host) {
-		return true
-	}
-	return false
+	return p.listsHost(r.Host, host) || p.loopbackExempt && localRequest(r, host)
+}
+
+// listsHost reports whether p names hostport, canonicalized as canon, by its
+// allowlist or, with WithIPLiteralHosts, as an IP address. It leaves out
+// WithLoopbackExempt, which admits by the socket peer rather than a name.
+func (p *HostPolicy) listsHost(hostport, canon string) bool {
+	_, ok := p.allowed[canon]
+	return ok || p.ipLiteralHosts && ipLiteralHost(hostport, canon)
 }
 
 // Middleware returns the allowlist as httpserver middleware. An inactive or nil

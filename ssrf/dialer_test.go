@@ -249,7 +249,7 @@ func TestSafeDialContext_caps_dial_attempts_only_above_maxDialIPs(t *testing.T) 
 func TestSafeControl_blocks_non_tcp(t *testing.T) {
 	t.Parallel()
 	ctrl := safeControl(isPublicAddr, map[uint16]struct{}{443: {}}, nil)
-	err := ctrl("udp4", "8.8.8.8:443", nil)
+	err := ctrl(t.Context(), "udp4", "8.8.8.8:443", nil)
 	if err == nil {
 		t.Error("safeControl() = nil, want error for non-TCP network")
 	}
@@ -267,13 +267,13 @@ func TestSafeControl_blocks_private_ips_table(t *testing.T) {
 		"169.254.1.1", "100.64.0.1", "0.1.2.3", "240.0.0.1",
 	}
 	for _, ip := range v4 {
-		if err := ctrl("tcp4", ip+":443", nil); err == nil {
+		if err := ctrl(t.Context(), "tcp4", ip+":443", nil); err == nil {
 			t.Errorf("safeControl(tcp4, %s) = nil, want error", ip)
 		}
 	}
 	v6 := []string{"::1", "fc00::1", "fe80::1"}
 	for _, ip := range v6 {
-		if err := ctrl("tcp6", "["+ip+"]:443", nil); err == nil {
+		if err := ctrl(t.Context(), "tcp6", "["+ip+"]:443", nil); err == nil {
 			t.Errorf("safeControl(tcp6, %s) = nil, want error", ip)
 		}
 	}
@@ -282,11 +282,11 @@ func TestSafeControl_blocks_private_ips_table(t *testing.T) {
 func TestSafeControl_allows_public_ip(t *testing.T) {
 	t.Parallel()
 	ctrl := safeControl(isPublicAddr, map[uint16]struct{}{443: {}}, nil)
-	err := ctrl("tcp4", "8.8.8.8:443", nil)
+	err := ctrl(t.Context(), "tcp4", "8.8.8.8:443", nil)
 	if err != nil {
 		t.Errorf("safeControl() = %v, want nil for public IP", err)
 	}
-	err = ctrl("tcp6", "[2606:4700::1]:443", nil)
+	err = ctrl(t.Context(), "tcp6", "[2606:4700::1]:443", nil)
 	if err != nil {
 		t.Errorf("safeControl() = %v, want nil for public IPv6", err)
 	}
@@ -296,7 +296,7 @@ func TestSafeControl_blocks_disallowed_port(t *testing.T) {
 	t.Parallel()
 	ports := map[uint16]struct{}{443: {}}
 	ctrl := safeControl(isPublicAddr, ports, nil)
-	err := ctrl("tcp4", "8.8.8.8:80", nil)
+	err := ctrl(t.Context(), "tcp4", "8.8.8.8:80", nil)
 	if err == nil {
 		t.Error("safeControl() = nil, want error for port 80 when only 443 allowed")
 	}
@@ -309,11 +309,11 @@ func TestSafeControl_allows_permitted_port(t *testing.T) {
 	t.Parallel()
 	ports := map[uint16]struct{}{443: {}, 8443: {}}
 	ctrl := safeControl(isPublicAddr, ports, nil)
-	err := ctrl("tcp4", "8.8.8.8:443", nil)
+	err := ctrl(t.Context(), "tcp4", "8.8.8.8:443", nil)
 	if err != nil {
 		t.Errorf("safeControl() = %v, want nil for allowed port 443", err)
 	}
-	err = ctrl("tcp4", "8.8.8.8:8443", nil)
+	err = ctrl(t.Context(), "tcp4", "8.8.8.8:8443", nil)
 	if err != nil {
 		t.Errorf("safeControl() = %v, want nil for allowed port 8443", err)
 	}
@@ -326,11 +326,11 @@ func TestSafeControl_allows_permitted_port(t *testing.T) {
 func TestSafeControl_nil_ports_refuses_all(t *testing.T) {
 	t.Parallel()
 	ctrl := safeControl(isPublicAddr, nil, nil)
-	if err := ctrl("tcp4", "8.8.8.8:12345", nil); err == nil {
+	if err := ctrl(t.Context(), "tcp4", "8.8.8.8:12345", nil); err == nil {
 		t.Error("safeControl() with a nil port set = nil, want every port refused (fail closed)")
 	}
 	// Even the default HTTPS port, so this cannot be read as "443 is special".
-	if err := ctrl("tcp4", "8.8.8.8:443", nil); err == nil {
+	if err := ctrl(t.Context(), "tcp4", "8.8.8.8:443", nil); err == nil {
 		t.Error("safeControl() with a nil port set allowed 443, want every port refused")
 	}
 }
@@ -351,7 +351,7 @@ func TestSafeControl_rejects_malformed_inputs(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			ctrl := safeControl(isPublicAddr, tc.ports, nil)
-			err := ctrl(tc.network, tc.address, nil)
+			err := ctrl(t.Context(), tc.network, tc.address, nil)
 			if err == nil {
 				t.Errorf("safeControl(%q, %q) = nil, want error", tc.network, tc.address)
 			}
@@ -367,7 +367,7 @@ func TestSafeControl_unparseable_port_with_allowlist(t *testing.T) {
 	ports := map[uint16]struct{}{443: {}}
 	ctrl := safeControl(isPublicAddr, ports, nil)
 
-	err := ctrl("tcp4", "8.8.8.8:notaport", nil)
+	err := ctrl(t.Context(), "tcp4", "8.8.8.8:notaport", nil)
 
 	if err == nil {
 		t.Fatal("safeControl(tcp4, 8.8.8.8:notaport) = nil, want error for unparseable port")
@@ -377,13 +377,16 @@ func TestSafeControl_unparseable_port_with_allowlist(t *testing.T) {
 	}
 }
 
-// Control hook blocks an IPv6 link-local literal carrying a zone ID.
+// Control hook blocks an IPv6 literal carrying a zone ID, link-local or
+// global, whatever the policy allows.
 func TestRegression_control_hook_zone_id(t *testing.T) {
 	t.Parallel()
-	ctrl := safeControl(isPublicAddr, map[uint16]struct{}{443: {}}, nil)
-	err := ctrl("tcp6", "[fe80::1%eth0]:443", nil)
-	if err == nil {
-		t.Error("Control hook did not block link-local with zone ID")
+	allowAll := func(netip.Addr) bool { return true }
+	for _, addr := range []string{"[fe80::1%eth0]:443", "[2606:4700::1111%eth0]:443"} {
+		ctrl := safeControl(allowAll, map[uint16]struct{}{443: {}}, nil)
+		if serr, ok := errors.AsType[*Error](ctrl(t.Context(), "tcp6", addr, nil)); !ok || serr.Kind != KindNonPublicIP {
+			t.Errorf("Control(%s) = %v, want a KindNonPublicIP refusal", addr, serr)
+		}
 	}
 }
 
@@ -415,7 +418,7 @@ func TestRegression_mapped_all_ranges_control_hook(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			err := ctrl("tcp6", net.JoinHostPort(tc.ip, "443"), nil)
+			err := ctrl(t.Context(), "tcp6", net.JoinHostPort(tc.ip, "443"), nil)
 			if err == nil {
 				t.Errorf("safeControl did not block %s", tc.ip)
 			}
@@ -537,11 +540,10 @@ func TestRegression_concurrent_dial_no_race(t *testing.T) {
 }
 
 // A caller-supplied net.Dialer.ControlContext must NOT bypass the SSRF
-// socket-time re-validation hook. net.Dialer semantics give a non-nil
-// ControlContext precedence over Control, so safeDialContext clears
-// ControlContext before installing safeControl as Control. This proves the
-// caller hook never runs and that safeControl fires (the connect is
-// re-validated) -- the DNS-rebinding/TOCTOU defense-in-depth layer.
+// socket-time re-validation hook: safeDialContext installs safeControl as
+// ControlContext in its place. This proves the caller hook never runs and
+// that safeControl fires (the connect is re-validated) -- the
+// DNS-rebinding/TOCTOU defense-in-depth layer.
 func TestRegression_dialer_controlcontext_cleared(t *testing.T) {
 	t.Parallel()
 	var mu sync.Mutex
@@ -574,7 +576,7 @@ func TestRegression_dialer_controlcontext_cleared(t *testing.T) {
 	mu.Lock()
 	defer mu.Unlock()
 	if callerHookRan {
-		t.Error("caller-supplied ControlContext ran; safeControl was bypassed (ControlContext not cleared)")
+		t.Error("caller-supplied ControlContext ran; safeControl was bypassed (ControlContext not replaced)")
 	}
 	if policyCalls != 2 {
 		t.Errorf("policy calls = %d, want 2 (1 resolve-loop validation + 1 safeControl re-validation); safeControl hook did not fire", policyCalls)
@@ -624,5 +626,32 @@ func TestRegression_caps_dial_attempts_at_maxDialIPs(t *testing.T) {
 	dialAttempts := total - resolved
 	if dialAttempts != 8 {
 		t.Errorf("dial attempts = %d, want 8 (maxDialIPs cap); total policy calls=%d resolved=%d", dialAttempts, total, resolved)
+	}
+}
+
+// A resolver's zoned or invalid address is refused as non-public before any
+// policy sees it, a custom one allowing everything included: a zone drops out
+// of every prefix match, and a zero Addr names nothing to dial.
+func TestSafeDialContext_refusesAZonedOrInvalidResolvedAddress(t *testing.T) {
+	t.Parallel()
+	allowAll := func(netip.Addr) bool { return true }
+	cases := map[string]netip.Addr{
+		"zoned link-local": netip.MustParseAddr("fe80::1%eth0"),
+		"zoned global":     netip.MustParseAddr("2606:4700::1111%eth0"),
+		"zero":             {},
+	}
+	for name, ip := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := &mockResolver{ips: []netip.Addr{ip}}
+			dial := safeDialContext(&net.Dialer{Timeout: time.Second}, allowAll, r, map[uint16]struct{}{443: {}}, nil, KindPolicyDenied)
+			conn, err := dial(t.Context(), "tcp", "zoned.example:443")
+			if conn != nil {
+				_ = conn.Close()
+			}
+			if serr, ok := errors.AsType[*Error](err); !ok || serr.Kind != KindNonPublicIP {
+				t.Errorf("dial(%s) = %v, want a KindNonPublicIP refusal", name, err)
+			}
+		})
 	}
 }

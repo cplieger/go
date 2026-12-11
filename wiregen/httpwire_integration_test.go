@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/wiregen/v3/testdata/transport"
 )
@@ -372,7 +372,7 @@ func TestTransportFixtureCases(t *testing.T) {
 	// Every code a row can answer carries the catalog's flags, which a case
 	// whose own spec states them is held to as well.
 	for code, flags := range run.ErrorCodes {
-		c := httpserver.ErrorCode(code)
+		c := errcode.Code(code)
 		spec, ok := d.Catalog.Lookup(c)
 		if !ok || flags.NoEffect != spec.NoEffect || flags.PreLookup != d.Catalog.PreLookup(c) {
 			t.Errorf("ERROR_CODES %s = %+v, want the catalog's noEffect %v, preLookup %v", code, flags, spec.NoEffect, d.Catalog.PreLookup(c))
@@ -434,7 +434,7 @@ func TestTransportFixtureCases(t *testing.T) {
 			// answers decode for one on a code that declares no detail type,
 			// which httpwire's binder never writes.
 			if code, _ := want["code"].(string); c.ViaGenerated && want["failure"] == "http" && want["detail"] != nil {
-				if _, typed := d.Catalog.Detail(httpserver.ErrorCode(code)); !typed {
+				if _, typed := d.Catalog.Detail(errcode.Code(code)); !typed {
 					want = map[string]any{"ok": false, "failure": "decode", "status": want["status"]}
 				}
 			}

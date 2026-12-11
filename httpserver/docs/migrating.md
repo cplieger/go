@@ -2,7 +2,7 @@
 
 This page lists, newest first, what each breaking release of httpserver asks you to change. Do the edits of every release between your version and the new one, oldest first. The move from v1 is the README's [Moving from v1](../README.md#moving-from-v1) list.
 
-## Upgrading to v3.0.0-dev.15
+## Upgrading to v3.0.0-dev.17
 
 `DecodeJSONInto` and `DecodeBody` now refuse a JSON object member that names no field of the struct it decodes into, at any depth, where they dropped it. A client that misspells a member, such as `"intall"`, now gets an error instead of a saved default. They also treat a body of only `null` decoded into a struct, or a pointer to one, as no body. `DecodeBody` answers both with its usual 400 `bad_request`, and `DecodeJSONInto` returns an error you match with `errors.Is`:
 
@@ -14,6 +14,23 @@ There is no option that keeps the old behaviour. Three edits:
 1. Declare every member your clients send on purpose in the destination struct, or decode that part into a `map[string]any`, an `any` or a `json.RawMessage` field. A member you do not want can be declared as a field and ignored.
 2. If you treat `io.EOF` from `DecodeJSONInto` as an absent body, a `null` body now takes that path too. If `null` must mean something other than no body, decode into a `json.RawMessage`, check it for `null`, then decode it into your struct with `jsonx.Unmarshal` and `RefuseNoncharacters` and `RefuseUnknownFields` set, so it keeps the refusals `DecodeJSONInto` makes.
 3. Ship a server that knows a new member before the clients that send it, because an older server now refuses it.
+
+## Upgrading to httpserver/v3.0.0-dev.15
+
+`CrossOrigin` takes a third argument, a `CrossOriginConfig`, and checks only a write that carries one of your credential cookies. It no longer runs the standard library's `http.CrossOriginProtection`. That guard passed a write with neither `Sec-Fetch-Site` nor `Origin`, and it compared `Origin` by host alone, so `http://` passed for `https://`. Four edits:
+
+1. Pass a `CrossOriginConfig` in every `CrossOrigin` call, as in `httpserver.CrossOrigin(next, errs, httpserver.CrossOriginConfig{Origins: origins, CredentialCookies: []string{"session"}})`.
+2. Set `CredentialCookies` to the name of every cookie that authenticates a request to your app, such as the session cookie. An empty list panics when you build the handler, as does a name that is not an HTTP token.
+3. Set `Origins` to a function that returns the origins your app is reached at, each `scheme://host[:port]`, such as `https://app.example.com`. `CrossOrigin` calls it on each request it checks by `Origin`, from concurrent requests, so have it read the live setting in a way that is safe for concurrent use, such as under a lock or from an atomic value. A nil `Origins` admits a checked write by `Sec-Fetch-Site: same-origin` alone, which a browser sends only to an `https` address or to a loopback address such as localhost or 127.0.0.1. An app reached over plain HTTP at any other address lists in `Origins` every address the browser uses for it, or sets `Hosts` to its host allowlist once on a release that has it, as [Cross-origin writes](trust-checks.md#cross-origin-writes) describes.
+4. Give any script or command-line client that writes with the session cookie another credential, such as a key in a header. Its write sends neither fetch header, so `CrossOrigin` now refuses it.
+
+Three other changes ask for no edit, but a test of yours may assert the old answer:
+
+1. A write that carries a credential cookie is now refused with `Sec-Fetch-Site: none`, with no fetch header at all, and with an `Origin` that equals no configured origin by scheme, host and port, even one naming the request's own host.
+2. A write with no credential cookie now passes, whatever its fetch headers say, a cross-site one included. A test that expects `cross_origin_refused` for it needs the credential cookie added.
+3. `TRACE` now passes unchecked, as `GET`, `HEAD` and `OPTIONS` do.
+
+[Cross-origin writes](trust-checks.md#cross-origin-writes) gives the full contract.
 
 ## Upgrading to v3.0.0-dev.13
 

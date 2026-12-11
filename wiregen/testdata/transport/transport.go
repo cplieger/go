@@ -4,6 +4,7 @@
 package transport
 
 import (
+	"errors"
 	"net/http"
 	"reflect"
 	"time"
@@ -14,8 +15,8 @@ import (
 // NoteID is a note's path value.
 type NoteID string
 
-// MaxBytes bounds a note id.
-func (NoteID) MaxBytes() int { return 64 }
+// Bytes bounds a note id.
+func (NoteID) Bytes() (lo, hi int) { return 0, 64 }
 
 // NoteParams names a note's path wildcard.
 type NoteParams struct {
@@ -25,8 +26,8 @@ type NoteParams struct {
 // FileID is a file's path value.
 type FileID string
 
-// MaxBytes bounds a file id.
-func (FileID) MaxBytes() int { return 64 }
+// Bytes bounds a file id.
+func (FileID) Bytes() (lo, hi int) { return 0, 64 }
 
 // FileParams names a file's path wildcard.
 type FileParams struct {
@@ -41,9 +42,9 @@ type Hint struct {
 
 // Note is a note as a read answers it, with the tag a save sends back.
 type Note struct {
-	ID   string       `json:"id"`
-	Text string       `json:"text"`
-	Tag  httpwire.Tag `json:"tag"`
+	ID   string `json:"id"`
+	Text string `json:"text"`
+	Tag  string `json:"tag"`
 }
 
 // NoteBody is a note save's body.
@@ -67,11 +68,35 @@ type Nudge struct {
 	Kind string `json:"kind"`
 }
 
+// ErrClosed is the note store's could-not-begin error, which its owner maps
+// to store_unavailable.
+var ErrClosed = errors.New("store closed")
+
+// ErrCommitUnknown is the note store's error when a commit's outcome is
+// unknown, which an unkeyed write answers as outcome_unknown.
+var ErrCommitUnknown = errors.New("commit outcome unknown")
+
+// store and commits are the note store's owners, as httpwire's twin of
+// this table declares them.
+var (
+	store = &httpwire.Owner{
+		Name: "notes", Sentinels: map[string]error{"ErrClosed": ErrClosed},
+		Codes: []httpwire.OwnerCode{{Err: ErrClosed, Code: "store_unavailable"}},
+	}
+	commits = &httpwire.Owner{
+		Name: "notes", Sentinels: map[string]error{"ErrCommitUnknown": ErrCommitUnknown},
+		Codes: []httpwire.OwnerCode{{Err: ErrCommitUnknown, Code: "outcome_unknown"}},
+	}
+)
+
 // Table answers a fresh, underived table of the fixture's rows.
 func Table() *httpwire.Table {
 	public := httpwire.Access{Class: httpwire.Public}
+	scoped := func(scope string) httpwire.Access {
+		return httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session", "key"}, Scope: scope}
+	}
 	return &httpwire.Table{
-		Catalog: httpwire.NewCatalog(),
+		Catalog: emptyCatalog(),
 		Prefix:  "/api",
 		Schemes: []httpwire.Scheme{
 			{Name: "session", Kind: httpwire.SchemeAPIKeyCookie, Param: "transport_session"},
@@ -80,18 +105,19 @@ func Table() *httpwire.Table {
 		Endpoints: []httpwire.Endpoint{
 			{
 				Name: "notes.read", Method: http.MethodGet, Path: "/notes/{id}", Summary: "Read a note", Description: "Reads one note.",
-				Params: reflect.TypeFor[NoteParams](), Response: reflect.TypeFor[Note](), Access: httpwire.Access{Class: httpwire.Key, Schemes: []string{"key"}},
+				Params: reflect.TypeFor[NoteParams](), Response: reflect.TypeFor[Note](), Access: scoped("read"),
+				Owners: []*httpwire.Owner{store},
 			},
 			{
 				Name: "notes.save", Method: http.MethodPut, Path: "/notes/{id}", Summary: "Save a note", Description: "Saves a note read at its tag.",
 				Params: reflect.TypeFor[NoteParams](), Request: reflect.TypeFor[NoteBody](), Response: reflect.TypeFor[Note](),
-				Access: public, IfMatch: true,
+				Access: scoped("write"), IfMatch: true, Owners: []*httpwire.Owner{commits, store},
 			},
 			{
 				Name: "users.register", Method: http.MethodPost, Path: "/users", Summary: "Register", Description: "Registers a user, or answers the one a resend registered.",
 				Request: reflect.TypeFor[Registration](), Response: reflect.TypeFor[User](), Status: http.StatusCreated,
 				Successes: []httpwire.Success{{Status: http.StatusOK, Response: reflect.TypeFor[User]()}},
-				Access:    httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}}, Keyed: true, Window: 90 * time.Second,
+				Access:    httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"key"}, Scope: "write"}, Keyed: true, Window: 90 * time.Second,
 			},
 			{
 				Name: "events.wait", Method: http.MethodGet, Path: "/events/wait", Summary: "Wait", Description: "Waits for a change, or answers none.",
@@ -107,4 +133,13 @@ func Table() *httpwire.Table {
 			},
 		},
 	}
+}
+
+// emptyCatalog is httpwire's built-in catalog, which never fails to build.
+func emptyCatalog() *httpwire.Catalog {
+	c, err := httpwire.NewCatalog()
+	if err != nil {
+		panic(err)
+	}
+	return c
 }

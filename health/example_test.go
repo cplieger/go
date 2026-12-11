@@ -171,3 +171,24 @@ func ExampleLease_Duration() {
 	// true false
 	// 0s
 }
+
+// An app's derive tests hold every condition to its code with Check, and its
+// metrics collector reads the seeded series from Series.
+func ExampleCodes_Series() {
+	codes := health.Codes{
+		{Name: "store_full", Level: health.LevelProblem, Urgent: true, Meaning: "The store refuses writes."},
+		{Name: "connection_failing", Subject: "connection", Level: health.LevelWarning, Meaning: "Calls to the connection fail."},
+	}
+	since := time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
+	active := []health.Condition{{Code: "connection_failing", ID: "github", Level: health.LevelWarning, Since: since}}
+
+	fmt.Println(codes.Validate(), codes.Check(active[0]))
+	for _, s := range codes.Series(active, map[string][]string{"connection": {"github", "gitlab"}}) {
+		fmt.Printf("%s{id=%q} %t\n", s.Code, s.ID, s.Active)
+	}
+	// Output:
+	// <nil> <nil>
+	// connection_failing{id="github"} true
+	// connection_failing{id="gitlab"} false
+	// store_full{id=""} false
+}

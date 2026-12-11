@@ -21,3 +21,8 @@ type Card struct {
 	// Mood is the card's mood. */ export const INJECTED_FIXTURE_3 = 1; /*
 	Mood Mood `json:"mood"`
 }
+
+// Values lists Mood's members.
+func (Mood) Values() []string {
+	return []string{string(MoodQuote), string(MoodBackslash), string(MoodNewline), string(MoodClose), string(MoodScript), string(MoodSeparator)}
+}

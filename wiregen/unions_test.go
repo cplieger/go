@@ -309,15 +309,16 @@ func TestUnion_PayloadOpenAPI(t *testing.T) {
 func TestUnion_PayloadTypeReachedOnlyThroughPayload(t *testing.T) {
 	r := newTestRegistry()
 	u := commandUnion()
+	u.Type = wiregen.TypeRef[unions.NestedCommand]()
 	u.PayloadTypes["rename"] = wiregen.TypeRef[unions.Nested]()
 	r.Types = []wiregen.Type{wiregen.TypeRef[unions.Rename]()}
 	r.Unions = []wiregen.Union{u}
-	withRows(t, r, httpwire.Endpoint{Name: "send", Method: "POST", Path: "/api/command", Request: typ[unions.Command]()})
+	withRows(t, r, httpwire.Endpoint{Name: "send", Method: "POST", Path: "/api/command", Request: typ[unions.NestedCommand]()})
 	doc := mustGen(t, r.openapiFile)
 	// Nested is reached only through the rename payload of a request body, so
 	// its request form exists and the request case references it.
 	component(t, doc, "Nested")
-	if got := prop(t, component(t, doc, "Command.rename"), "payload"); got != `{"anyOf":[{"$ref":"#/components/schemas/Nested"},{"type":"null"}]}` {
+	if got := prop(t, component(t, doc, "NestedCommand.rename"), "payload"); got != `{"anyOf":[{"$ref":"#/components/schemas/Nested"},{"type":"null"}]}` {
 		t.Errorf("the request rename payload = %s, want a nullable Nested $ref", got)
 	}
 	if _, err := r.arbitrariesFile(t.Context()); err != nil {
@@ -400,6 +401,7 @@ func TestUnion_PayloadTypeNotAStruct(t *testing.T) {
 func TestUnion_PayloadTypeWithAMarshaler(t *testing.T) {
 	r := newTestRegistry()
 	u := commandUnion()
+	u.Type = wiregen.TypeRef[unions.CustomCommand]()
 	u.PayloadTypes["create"] = wiregen.TypeRef[unions.Custom]()
 	r.Unions = []wiregen.Union{u}
 	err := r.generate(t.Context(), t.TempDir())
@@ -414,12 +416,13 @@ func TestUnion_PayloadTypeWithAMarshaler(t *testing.T) {
 func TestUnion_PayloadRecursionCapped(t *testing.T) {
 	r := newTestRegistry()
 	u := commandUnion()
+	u.Type = wiregen.TypeRef[unions.BatchCommand]()
 	u.PayloadTypes["create"] = wiregen.TypeRef[unions.Batch]()
 	r.Types = []wiregen.Type{wiregen.TypeRef[unions.CreateChat]()}
 	r.Unions = []wiregen.Union{u}
 	out := mustGen(t, r.arbitrariesFile)
-	if entry := letrecEntry(t, out, "Command"); !strings.HasPrefix(entry, "fc.oneof(\n    { maxDepth: 5") {
-		t.Fatalf("Command arbitrary is not depth-capped:\n%s", entry)
+	if entry := letrecEntry(t, out, "BatchCommand"); !strings.HasPrefix(entry, "fc.oneof(\n    { maxDepth: 5") {
+		t.Fatalf("BatchCommand arbitrary is not depth-capped:\n%s", entry)
 	}
 }
 
@@ -439,7 +442,7 @@ func TestUnion_PayloadNilWritesNull(t *testing.T) {
 		member string
 	}{
 		{"a nil payload with no omit option", wiregen.TypeRef[unions.RequiredPayload](), nil, unions.RequiredPayload{Type: "create"}, "payload: CreateChat | null;"},
-		{"omitempty over the bytes null", wiregen.TypeRef[unions.Command](), []string{"chat_id"}, unions.Command{Type: "create", Payload: null}, "payload?: CreateChat;"},
+		{"omitempty over the bytes null", wiregen.TypeRef[unions.OmitEmptyPayload](), nil, unions.OmitEmptyPayload{Type: "create", Payload: null}, "payload?: CreateChat;"},
 		{"omitzero over the bytes null", wiregen.TypeRef[unions.OmitZeroPayload](), nil, unions.OmitZeroPayload{Type: "create", Payload: null}, "payload?: CreateChat;"},
 		{"a pointer to a nil payload", wiregen.TypeRef[unions.PtrPayload](), nil, unions.PtrPayload{Type: "create", Payload: &nilRaw}, "payload?: CreateChat;"},
 	} {

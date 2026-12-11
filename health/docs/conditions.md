@@ -1,0 +1,150 @@
+# Conditions
+
+This page is for a Go developer whose app serves conditions: the problems and warnings its API returns and its UI shows in the header status. It covers the wire shape, the code list, the tests that hold derived conditions to it, the `<prefix>_condition{code, id}` metric family and the API row that publishes the list.
+
+health gives the shared part only. Your app writes the one function that derives its conditions at read time from its own state, and stores none. `/healthz` stays independent of conditions: it must answer while a store will not open, so `CheckHandler` never reads them.
+
+## The wire shape
+
+A `health.Condition` is the JSON every app serves:
+
+```json
+{"code":"store_full","id":"","level":"problem","since":"2026-12-10T09:00:00Z","facts":{"in_use_bytes":943718400,"max_bytes":1073741824}}
+```
+
+- `code` is the kind, a name from your `Codes`.
+- `id` is the instance, such as a connection's id. It is `""` for a code with no subject. It becomes a metric label value, so it holds an opaque id or a reason code, never text a user wrote.
+- `level` is `problem` or `warning`, always the code's own level.
+- `since` is when the condition began. `seen`, the last earlier observation, is left out when zero. Both are RFC 3339 in UTC with whole seconds.
+- `facts` holds typed values, and is left out when the condition carries none.
+
+A condition carries no words, no link and no urgency. The client words each code, and urgency belongs to the code.
+
+### Facts
+
+A fact is a number, a text or an instant. Set facts only through the setters, which allocate the map on first use, so a zero `Condition` is ready:
+
+```go
+c := health.Condition{Code: "store_full", Level: health.LevelProblem, Since: since}
+c.Facts.SetNumber("in_use_bytes", float64(st.InUse))
+c.Facts.SetNumber("max_bytes", float64(st.Max))
+```
+
+- `SetNumber` writes a JSON number. For NaN or an infinity, which JSON cannot carry, it deletes the fact instead, so no earlier value survives.
+- `SetText` writes a `Text` as a JSON string.
+- `SetInstant` writes RFC 3339 in UTC, truncated to whole seconds.
+
+`Number`, `Text` and `Instant` read a fact back, and answer `false` when it is absent or of another kind. A number is a `float64`, exact up to 2^53.
+
+A fact's name carries its unit: `_bytes`, `_ms`, `_count` or `_ratio` for a number, `_at` for an instant, and none of these for a text. The set is closed and grows only in a health release.
+
+## The code list
+
+`health.Codes` is your app's closed list of codes. Every reader takes it from the same value: your derive tests, the metric family's seeding, the API's code row and the generated client's enum.
+
+With a generated client, write each name once as a constant of your own type, and build the list from those constants:
+
+```go
+// internal/status
+type ConditionCode string
+
+const (
+	CodeStoreFull    ConditionCode = "store_full"
+	CodeExportFailed ConditionCode = "export_failed"
+)
+
+var Codes = health.Codes{
+	{
+		Name: string(CodeStoreFull), Level: health.LevelProblem, Urgent: true,
+		Facts: []health.FactSpec{
+			{Name: "in_use_bytes", Kind: health.FactNumber, Meaning: "Bytes the store holds."},
+			{Name: "max_bytes", Kind: health.FactNumber, Meaning: "The size the store may not pass."},
+		},
+		Meaning: "The store is full and refuses writes.",
+	},
+	{
+		Name: string(CodeExportFailed), Level: health.LevelWarning,
+		Facts: []health.FactSpec{
+			{Name: "last_passed_at", Kind: health.FactInstant, Optional: true, Meaning: "The newest export that passed."},
+		},
+		Meaning: "The newest scheduled export failed or could not run.",
+	},
+}
+
+func (ConditionCode) Values() []string { return Codes.Names() }
+```
+
+An app with no generated client declares no code type: its names are plain string constants.
+
+A `Code` declares:
+
+- `Name`: snake case, stable. A new name is a release-note line.
+- `Subject`: what an instance is (`"connection"`, `"owner"`), or `""` for a code with no instance.
+- `Level`: the one level every instance stands at. A state an alert must tell apart by level is two codes, because the metric family carries no level label.
+- `Urgent`: the code reaches every screen.
+- `Seen`: instances may carry `seen`.
+- `Facts`: one `FactSpec` per fact, with its `Kind`, an optional closed `Values` set for a text fact, `Optional` for a fact that can have no value yet, and its `Meaning`.
+- `Meaning`: one sentence for the API reference, not for the UI.
+
+A library that owns codes exports them as a `health.Codes` of its own, and your app appends it to its list with `slices.Concat`.
+
+## Testing derived conditions
+
+Call `Validate` once in a test. It checks the list itself and returns every problem joined: names unique and matching `^[a-z][a-z0-9]*(_[a-z0-9]+)*$` (so `http_5xx` passes and `5xx_http`, `store__full` and `store-full` fail), a level of `problem` or `warning`, a `Meaning` on every code and fact, a known fact kind with the unit suffix of that kind, and `Values` only on a text fact.
+
+```go
+func TestCodes(t *testing.T) {
+	if err := status.Codes.Validate(); err != nil {
+		t.Fatal(err)
+	}
+}
+```
+
+Run every condition your derive tests produce through `Check`. It refuses an unknown code, an `id` set on a code with no subject or missing on one with a subject, a level other than the code's, a zero `since`, a `seen` on a code that keeps none, a `since` or `seen` not in UTC with whole seconds, a required fact missing, an undeclared fact, a fact of the wrong kind, an instant fact that is not an RFC 3339 string in UTC and a text outside its `Values`. Its errors name the code and the fact, never a fact's value. A production derive function does not call `Check`: a mismatch is a programming fault your tests catch.
+
+`health/testdata/conditions.golden.json` holds a list of codes and the conditions built from them, including one whose code the list does not hold. A client test can read the same bytes from the directory `go list -m -f '{{.Dir}}' github.com/cplieger/go/health/v2` prints, to show that a client meeting a code it does not know still shows a visible problem.
+
+## The metric family
+
+`Series` turns the derived conditions into the series of `<prefix>_condition{code, id}`, every code seeded at 0:
+
+- A code with no subject yields one series with `id=""`.
+- A code with a subject yields one series per id your read lists as configured for that subject, so a configured item's series sits at 0, and disappears when the item goes.
+- An active condition is emitted at 1, even when its id is not configured.
+- A condition whose code is not in the list is dropped.
+
+The result is sorted by code, then id, with one entry per pair. Prometheus drops a label whose value is empty, so a code with no subject shows no `id` label on the page.
+
+The collector is your app's, in `internal/obs`, written against `github.com/cplieger/go/measure/v3`. Your read returns the conditions, the configured ids by subject, and an error when the read itself failed, which makes measure serve the last good run again:
+
+```go
+func ConditionCollector(codes health.Codes, read func(context.Context) ([]health.Condition, map[string][]string, error)) *measure.Collector {
+	conditionDesc := measure.NewGaugeDesc("condition",
+		"1 while the condition with this code and instance id is active, 0 otherwise.",
+		measure.UnitNone, []string{"code", "id"})
+	return measure.NewCollector(func(ctx context.Context, e *measure.Emitter) error {
+		active, configured, err := read(ctx)
+		if err != nil {
+			return err
+		}
+		for _, s := range codes.Series(active, configured) {
+			v := 0.0
+			if s.Active {
+				v = 1
+			}
+			e.Emit(conditionDesc, v, s.Code, s.ID)
+		}
+		return nil
+	}, conditionDesc)
+}
+```
+
+A desc belongs to the one collector that adopts it, so call this once per registry you build. Read from the same derive function the status endpoint reads, so the header and the alert rules never disagree. A store that will not open is not a read failure: the derive function returns that store's own condition, so it reads 1 while the store recovers.
+
+## Publishing the code list
+
+Serve your `Codes` value as it is, as the JSON answer of the row `status.codes.get` at `GET <prefix>/status/codes`, beside the status read `status.get`, with the same access and no caching. A client built before a code existed then still learns, at run time, its level, urgency and facts.
+
+Register your code type with `wiregen.StringEnum[status.ConditionCode]()`. Its `Values` method returns `Codes.Names()`, so the generated client's union and `ENUM_VALUES.ConditionCode` hold exactly the list's names, in its order. Register the library's two wire enums the same way, `wiregen.StringEnum[health.Level]()` and `wiregen.StringEnum[health.FactKind]()`: their `Values` methods list their constants, so the client types `level` and a fact's `kind` as unions instead of plain strings.
+
+The wire fields `Condition.Code` and `Code.Name` stay plain strings. A field of the enum type would make an older client refuse a newer code when it decodes. The client decodes `code` as a string, narrows it against `ENUM_VALUES.ConditionCode`, words a known code in an exhaustive switch, and shows an unknown one as a visible problem, ranked by the code row's `level` and `urgent`.

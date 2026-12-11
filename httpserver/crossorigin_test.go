@@ -9,78 +9,454 @@ import (
 	"github.com/cplieger/go/httpserver/v3"
 )
 
-// crossOriginRequest builds a request to example.com carrying the named
-// Sec-Fetch-Site and Origin values; an empty value leaves the header off.
-func crossOriginRequest(method, site, origin string) *http.Request {
-	r := httptest.NewRequest(method, "http://example.com/api/thing", http.NoBody)
-	if site != "" {
-		r.Header.Set("Sec-Fetch-Site", site)
-	}
-	if origin != "" {
-		r.Header.Set("Origin", origin)
+// guardedRequest builds a request to https://example.com carrying header, a
+// list of name and value pairs, each added as its own header line.
+func guardedRequest(method string, header ...string) *http.Request {
+	return requestTo(method, "https://example.com/api/thing", header...)
+}
+
+// requestTo builds a request to target, which sets its Host and, for https,
+// its TLS state, carrying header as guardedRequest does.
+func requestTo(method, target string, header ...string) *http.Request {
+	r := httptest.NewRequest(method, target, http.NoBody)
+	for i := 0; i+1 < len(header); i += 2 {
+		r.Header.Add(header[i], header[i+1])
 	}
 	return r
 }
 
-func TestCrossOriginRefusesUnsafeCrossSite(t *testing.T) {
+// sessionConfig names the credential cookie "session" and answers origins.
+func sessionConfig(origins ...string) httpserver.CrossOriginConfig {
+	return httpserver.CrossOriginConfig{
+		Origins:           func() []string { return origins },
+		CredentialCookies: []string{"session"},
+	}
+}
+
+// serveGuarded serves r through CrossOrigin with cfg and reports whether the
+// wrapped handler ran. A refusal must be the cross_origin_refused envelope.
+func serveGuarded(t *testing.T, cfg httpserver.CrossOriginConfig, r *http.Request) bool {
+	t.Helper()
+	ran := false
+	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		ran = true
+		w.WriteHeader(http.StatusNoContent)
+	})
+	rec := httptest.NewRecorder()
+	httpserver.CrossOrigin(next, nil, cfg).ServeHTTP(rec, r)
+	if ran {
+		if rec.Code != http.StatusNoContent {
+			t.Errorf("status = %d, want the wrapped handler's 204", rec.Code)
+		}
+		return true
+	}
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403", rec.Code)
+	}
+	env := strictEnvelope(t, rec)
+	if env.Code != "cross_origin_refused" {
+		t.Errorf("code = %q, want cross_origin_refused", env.Code)
+	}
+	if want := httpserver.CodeSpecs()["cross_origin_refused"].Remediation; env.Remediation != want {
+		t.Errorf("remediation = %q, want %q", env.Remediation, want)
+	}
+	return false
+}
+
+func TestCrossOriginRefusesUnprovenCookieWrite(t *testing.T) {
 	cases := []struct {
-		name, method, site, origin string
+		name, method string
+		header       []string
 	}{
-		{"POST cross-site", http.MethodPost, "cross-site", "https://evil.example"},
-		{"PUT cross-site", http.MethodPut, "cross-site", "https://evil.example"},
-		{"PATCH cross-site", http.MethodPatch, "cross-site", "https://evil.example"},
-		{"DELETE cross-site", http.MethodDelete, "cross-site", "https://evil.example"},
-		{"POST same-site", http.MethodPost, "same-site", "https://sub.example.com"},
-		{"POST foreign Origin without Sec-Fetch-Site", http.MethodPost, "", "https://evil.example"},
+		{"neither header", http.MethodPost, nil},
+		{"Origin with the http scheme", http.MethodPost, []string{"Origin", "http://example.com"}},
+		{"Origin on another port", http.MethodPost, []string{"Origin", "https://example.com:8443"}},
+		{"Origin of another host", http.MethodPost, []string{"Origin", "https://evil.example"}},
+		{"Origin with a path", http.MethodPost, []string{"Origin", "https://example.com/"}},
+		{"Origin with userinfo", http.MethodPost, []string{"Origin", "https://user@example.com"}},
+		{"Origin with a percent-escape", http.MethodPost, []string{"Origin", "https://exa%6dple.com"}},
+		{"Origin with a non-ASCII rune lowercasing to ASCII", http.MethodPost, []string{"Origin", "https://ban\u212A.example"}},
+		{"Origin null", http.MethodPost, []string{"Origin", "null"}},
+		{"two Origin lines", http.MethodPost, []string{"Origin", "https://example.com", "Origin", "https://example.com"}},
+		{"same-site", http.MethodPost, []string{"Sec-Fetch-Site", "same-site", "Origin", "https://example.com"}},
+		{"cross-site", http.MethodPost, []string{"Sec-Fetch-Site", "cross-site", "Origin", "https://example.com"}},
+		{"none", http.MethodPost, []string{"Sec-Fetch-Site", "none"}},
+		{"empty Sec-Fetch-Site beside an exact Origin", http.MethodPost, []string{"Sec-Fetch-Site", "", "Origin", "https://example.com"}},
+		{"two Sec-Fetch-Site lines, the first same-origin", http.MethodPost, []string{"Sec-Fetch-Site", "same-origin", "Sec-Fetch-Site", "cross-site"}},
+		{"PUT cross-site", http.MethodPut, []string{"Sec-Fetch-Site", "cross-site"}},
+		{"PATCH cross-site", http.MethodPatch, []string{"Sec-Fetch-Site", "cross-site"}},
+		{"DELETE cross-site", http.MethodDelete, []string{"Sec-Fetch-Site", "cross-site"}},
+		{"lowercase get is not GET", "get", []string{"Sec-Fetch-Site", "cross-site"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			ran := false
-			next := http.HandlerFunc(func(http.ResponseWriter, *http.Request) { ran = true })
-			rec := httptest.NewRecorder()
-			httpserver.CrossOrigin(next, nil).ServeHTTP(rec, crossOriginRequest(tc.method, tc.site, tc.origin))
-			if ran {
-				t.Fatal("the wrapped handler ran for a refused request")
-			}
-			if rec.Code != http.StatusForbidden {
-				t.Fatalf("status = %d, want 403", rec.Code)
-			}
-			env := strictEnvelope(t, rec)
-			if env.Code != "cross_origin_refused" {
-				t.Errorf("code = %q, want cross_origin_refused", env.Code)
-			}
-			if want := httpserver.CodeSpecs()["cross_origin_refused"].Remediation; env.Remediation != want {
-				t.Errorf("remediation = %q, want %q", env.Remediation, want)
+			r := guardedRequest(tc.method, append([]string{"Cookie", "session=abc"}, tc.header...)...)
+			if serveGuarded(t, sessionConfig("https://example.com", "https://bank.example"), r) {
+				t.Error("the wrapped handler ran for a write that did not prove its origin")
 			}
 		})
 	}
 }
 
-func TestCrossOriginPassesSameOriginAndSafeMethods(t *testing.T) {
+func TestCrossOriginAdmitsProvenCookieWrite(t *testing.T) {
 	cases := []struct {
-		name, method, site, origin string
+		name    string
+		origins []string
+		header  []string
 	}{
-		{"POST same-origin", http.MethodPost, "same-origin", "http://example.com"},
-		{"POST typed by the user", http.MethodPost, "none", ""},
-		{"POST Origin equal to Host", http.MethodPost, "", "http://example.com"},
-		{"POST with neither header", http.MethodPost, "", ""},
-		{"GET cross-site", http.MethodGet, "cross-site", "https://evil.example"},
-		{"HEAD cross-site", http.MethodHead, "cross-site", "https://evil.example"},
-		{"OPTIONS cross-site", http.MethodOptions, "cross-site", "https://evil.example"},
+		{"same-origin", nil, []string{"Sec-Fetch-Site", "same-origin"}},
+		{"same-origin beside a foreign Origin", nil, []string{"Sec-Fetch-Site", "same-origin", "Origin", "https://evil.example"}},
+		{"exact Origin", []string{"https://example.com"}, []string{"Origin", "https://example.com"}},
+		{"Origin with the default port", []string{"https://example.com"}, []string{"Origin", "https://example.com:443"}},
+		{"configured default port", []string{"https://example.com:443"}, []string{"Origin", "https://example.com"}},
+		{"http default port", []string{"http://example.com:80"}, []string{"Origin", "http://example.com"}},
+		{"host in another case", []string{"https://example.com"}, []string{"Origin", "HTTPS://Example.COM"}},
+		{"second configured origin", []string{"https://example.com", "https://app.example.net:8443"}, []string{"Origin", "https://app.example.net:8443"}},
+		{"IPv6 origin", []string{"https://[2001:db8::1]:8443"}, []string{"Origin", "https://[2001:db8::1]:8443"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			ran := false
-			next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				ran = true
-				w.WriteHeader(http.StatusNoContent)
-			})
-			rec := httptest.NewRecorder()
-			httpserver.CrossOrigin(next, nil).ServeHTTP(rec, crossOriginRequest(tc.method, tc.site, tc.origin))
-			if !ran || rec.Code != http.StatusNoContent {
-				t.Errorf("ran = %v, status = %d; want the wrapped handler's 204", ran, rec.Code)
+			r := guardedRequest(http.MethodPost, append([]string{"Cookie", "session=abc"}, tc.header...)...)
+			if !serveGuarded(t, sessionConfig(tc.origins...), r) {
+				t.Error("refused a write that proved its origin")
 			}
 		})
+	}
+}
+
+func TestCrossOriginAdmitsWriteWithoutCredentialCookie(t *testing.T) {
+	cases := []struct {
+		name   string
+		header []string
+	}{
+		{"key header with neither fetch header", []string{"X-API-Key", "k"}},
+		{"neither header and no cookie", nil},
+		{"Authorization key cross-site", []string{"Authorization", "Bearer k", "Sec-Fetch-Site", "cross-site"}},
+		{"another app's cookie cross-site", []string{"Cookie", "other_session=x", "Sec-Fetch-Site", "cross-site"}},
+		{"cookie named with the name as a prefix", []string{"Cookie", "session_old=x"}},
+		{"cookie whose value is the name", []string{"Cookie", "theme=session"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if !serveGuarded(t, sessionConfig("https://example.com"), guardedRequest(http.MethodPost, tc.header...)) {
+				t.Error("refused a write that carries no credential cookie")
+			}
+		})
+	}
+}
+
+func TestCrossOriginFindsEveryCredentialCookieSpelling(t *testing.T) {
+	cases := []struct {
+		name  string
+		lines []string
+	}{
+		{"mixed case on a second Cookie line", []string{"theme=dark", "SeSsIoN=abc"}},
+		{"later pair of a line", []string{"theme=dark; session=abc"}},
+		{"comma-joined pairs", []string{"theme=dark, session=abc"}},
+		{"padded pair", []string{"theme=dark;  session =abc"}},
+		{"pair with no value", []string{"session"}},
+		{"malformed value", []string{`session=a"b\c`}},
+		{"malformed line", []string{`theme=dark; session=abc; bad name="x`}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var header []string
+			for _, l := range tc.lines {
+				header = append(header, "Cookie", l)
+			}
+			if serveGuarded(t, sessionConfig("https://example.com"), guardedRequest(http.MethodPost, header...)) {
+				t.Error("a write carrying the credential cookie with neither fetch header was admitted")
+			}
+		})
+	}
+}
+
+// TestCrossOriginChecksCookieNetHTTPDrops pins the fixture the malformed-value
+// case above rests on: net/http's own parser finds no session cookie in it.
+func TestCrossOriginChecksCookieNetHTTPDrops(t *testing.T) {
+	r := guardedRequest(http.MethodPost, "Cookie", `session=a"b\c`)
+	if c, err := r.Cookie("session"); err == nil {
+		t.Fatalf("net/http parsed %v from the malformed line, so the case proves nothing", c)
+	}
+	if serveGuarded(t, sessionConfig(), r) {
+		t.Error("the malformed line's credential cookie skipped the check")
+	}
+}
+
+func TestCrossOriginSafeMethodsPassUnchecked(t *testing.T) {
+	configs := map[string]httpserver.CrossOriginConfig{
+		"cookie":      sessionConfig("https://example.com"),
+		"every write": everyWriteConfig("https://example.com"),
+	}
+	for cfgName, cfg := range configs {
+		for _, method := range []string{http.MethodGet, http.MethodHead, http.MethodOptions, http.MethodTrace} {
+			t.Run(cfgName+" "+method, func(t *testing.T) {
+				r := guardedRequest(method, "Cookie", "session=abc", "Sec-Fetch-Site", "cross-site", "Origin", "https://evil.example")
+				if !serveGuarded(t, cfg, r) {
+					t.Error("refused a safe method")
+				}
+			})
+		}
+	}
+}
+
+// everyWriteConfig checks every write, names no credential cookie and
+// answers origins.
+func everyWriteConfig(origins ...string) httpserver.CrossOriginConfig {
+	return httpserver.CrossOriginConfig{
+		Origins:    func() []string { return origins },
+		EveryWrite: true,
+	}
+}
+
+func TestCrossOriginEveryWriteRefusesUnprovenWrite(t *testing.T) {
+	cases := []struct {
+		name, method string
+		header       []string
+	}{
+		{"neither header and no cookie", http.MethodPost, nil},
+		{"Basic credentials with neither header", http.MethodPost, []string{"Authorization", "Basic dTpw"}},
+		{"Origin with the http scheme", http.MethodPost, []string{"Origin", "http://example.com"}},
+		{"Origin of another host", http.MethodPost, []string{"Origin", "https://evil.example"}},
+		{"cross-site", http.MethodPost, []string{"Sec-Fetch-Site", "cross-site", "Origin", "https://example.com"}},
+		{"DELETE cross-site", http.MethodDelete, []string{"Sec-Fetch-Site", "cross-site"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if serveGuarded(t, everyWriteConfig("https://example.com"), guardedRequest(tc.method, tc.header...)) {
+				t.Error("the wrapped handler ran for a write that did not prove its origin")
+			}
+		})
+	}
+}
+
+func TestCrossOriginEveryWriteAdmitsProvenWrite(t *testing.T) {
+	cases := []struct {
+		name   string
+		header []string
+	}{
+		{"same-origin", []string{"Sec-Fetch-Site", "same-origin"}},
+		{"exact Origin", []string{"Origin", "https://example.com"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if !serveGuarded(t, everyWriteConfig("https://example.com"), guardedRequest(http.MethodPost, tc.header...)) {
+				t.Error("refused a write that proved its origin")
+			}
+		})
+	}
+}
+
+func TestCrossOriginEveryWriteWithCookiesChecksCookielessWrite(t *testing.T) {
+	cfg := sessionConfig("https://example.com")
+	cfg.EveryWrite = true
+	cases := []struct {
+		name   string
+		header []string
+	}{
+		{"no cookie", nil},
+		{"another cookie", []string{"Cookie", "other_session=x"}},
+		{"the credential cookie", []string{"Cookie", "session=abc"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if serveGuarded(t, cfg, guardedRequest(http.MethodPost, append(tc.header, "Sec-Fetch-Site", "cross-site")...)) {
+				t.Error("admitted a cross-site write")
+			}
+			if !serveGuarded(t, cfg, guardedRequest(http.MethodPost, append(tc.header, "Sec-Fetch-Site", "same-origin")...)) {
+				t.Error("refused a same-origin write")
+			}
+		})
+	}
+}
+
+// hostsConfig checks every write and takes hosts, parsed with opts, as its
+// host allowlist.
+func hostsConfig(t *testing.T, hosts []string, opts ...httpserver.HostAllowlistOption) httpserver.CrossOriginConfig {
+	t.Helper()
+	policy, invalid := httpserver.ParseHostList(hosts, opts...)
+	if len(invalid) != 0 {
+		t.Fatalf("ParseHostList(%q) refused entries %v", hosts, invalid)
+	}
+	return httpserver.CrossOriginConfig{Hosts: policy, EveryWrite: true}
+}
+
+func TestCrossOriginHostsAdmitsSelfOrigin(t *testing.T) {
+	cases := []struct {
+		name, target string
+		hosts        []string
+		opts         []httpserver.HostAllowlistOption
+		origins      []string
+		header       []string
+	}{
+		{"listed address", "http://192.168.1.10:8080/api", []string{"192.168.1.10:8080"}, nil, nil, []string{"Origin", "http://192.168.1.10:8080"}},
+		{"listed name in another case", "http://terminal.lan:8080/api", []string{"Terminal.LAN"}, nil, nil, []string{"Origin", "http://TERMINAL.lan:8080"}},
+		{"default port", "http://terminal.lan/api", []string{"terminal.lan"}, nil, nil, []string{"Origin", "http://terminal.lan:80"}},
+		{"https request", "https://192.168.1.10:8443/api", []string{"192.168.1.10"}, nil, nil, []string{"Origin", "https://192.168.1.10:8443"}},
+		{"IPv6 address", "http://[2001:db8::10]:8080/api", []string{"[2001:db8::10]"}, nil, nil, []string{"Origin", "http://[2001:db8::10]:8080"}},
+		{"IP literal the policy admits", "http://192.168.1.20:8080/api", []string{"terminal.lan"}, []httpserver.HostAllowlistOption{httpserver.WithIPLiteralHosts(true)}, nil, []string{"Origin", "http://192.168.1.20:8080"}},
+		{"exact Origins entry", "http://192.168.1.10:8080/api", []string{"192.168.1.10"}, nil, []string{"https://terminal.example"}, []string{"Origin", "https://terminal.example"}},
+		{"same-origin", "http://192.168.1.10:8080/api", []string{"192.168.1.10"}, nil, nil, []string{"Sec-Fetch-Site", "same-origin"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := hostsConfig(t, tc.hosts, tc.opts...)
+			if tc.origins != nil {
+				cfg.Origins = func() []string { return tc.origins }
+			}
+			if !serveGuarded(t, cfg, requestTo(http.MethodPost, tc.target, tc.header...)) {
+				t.Error("refused a write that proved its origin")
+			}
+		})
+	}
+}
+
+func TestCrossOriginHostsRefusesOtherOrigin(t *testing.T) {
+	const self = "http://192.168.1.10:8080"
+	cases := []struct {
+		name, target string
+		header       []string
+	}{
+		{"rebound name", "http://evil.example:8080/api", []string{"Origin", "http://evil.example:8080"}},
+		{"unlisted address", "http://192.168.1.20:8080/api", []string{"Origin", "http://192.168.1.20:8080"}},
+		{"https Origin to a plain request", self + "/api", []string{"Origin", "https://192.168.1.10:8080"}},
+		{"http Origin to a TLS request", "https://192.168.1.10:8080/api", []string{"Origin", self}},
+		{"another port", self + "/api", []string{"Origin", "http://192.168.1.10:9090"}},
+		{"another listed host", self + "/api", []string{"Origin", "http://terminal.lan:8080"}},
+		{"cross-site beside the own Origin", self + "/api", []string{"Sec-Fetch-Site", "cross-site", "Origin", self}},
+		{"two Origin lines", self + "/api", []string{"Origin", self, "Origin", self}},
+		{"Origin with a path", self + "/api", []string{"Origin", self + "/"}},
+		{"no Origin", self + "/api", nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := hostsConfig(t, []string{"192.168.1.10:8080", "terminal.lan"})
+			if serveGuarded(t, cfg, requestTo(http.MethodPost, tc.target, tc.header...)) {
+				t.Error("the wrapped handler ran for a write that did not prove its origin")
+			}
+		})
+	}
+}
+
+func TestCrossOriginNoSelfMatchWithoutActiveHosts(t *testing.T) {
+	inactive, _ := httpserver.ParseHostList([]string{"", " "}, httpserver.WithIPLiteralHosts(true))
+	configs := map[string]httpserver.CrossOriginConfig{
+		"nil":          {EveryWrite: true},
+		"inactive":     {Hosts: inactive, EveryWrite: true},
+		"cookie check": {CredentialCookies: []string{"session"}},
+	}
+	for name, cfg := range configs {
+		t.Run(name, func(t *testing.T) {
+			r := requestTo(http.MethodPost, "http://192.168.1.10:8080/api", "Cookie", "session=abc", "Origin", "http://192.168.1.10:8080")
+			if serveGuarded(t, cfg, r) {
+				t.Error("admitted the request's own origin with no active host allowlist")
+			}
+		})
+	}
+}
+
+// TestCrossOriginSelfMatchIgnoresLoopbackExemption pins that the self-match
+// reads only the policy's names: a loopback peer naming localhost passes
+// WithLoopbackExempt's Allows but is not on the list.
+func TestCrossOriginSelfMatchIgnoresLoopbackExemption(t *testing.T) {
+	cfg := hostsConfig(t, []string{"192.168.1.10:8080"}, httpserver.WithLoopbackExempt(true))
+	r := requestTo(http.MethodPost, "http://localhost:8080/api", "Origin", "http://localhost:8080")
+	r.RemoteAddr = "127.0.0.1:41000"
+	if !cfg.Hosts.Allows(r) {
+		t.Fatal("the policy refuses the fixture, so the case proves nothing")
+	}
+	if serveGuarded(t, cfg, r) {
+		t.Error("the self-match took the loopback exemption for a Host off the list")
+	}
+}
+
+func TestCrossOriginReadsOriginsPerRequest(t *testing.T) {
+	configured := []string{"https://old.example"}
+	cfg := httpserver.CrossOriginConfig{
+		Origins:           func() []string { return configured },
+		CredentialCookies: []string{"session"},
+	}
+	ran := 0
+	h := httpserver.CrossOrigin(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { ran++ }), nil, cfg)
+	send := func() int {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, guardedRequest(http.MethodPost, "Cookie", "session=abc", "Origin", "https://new.example"))
+		return rec.Code
+	}
+	if code := send(); code != http.StatusForbidden || ran != 0 {
+		t.Fatalf("before the change: status = %d, ran = %d; want 403 and 0", code, ran)
+	}
+	configured = []string{"https://new.example"}
+	if code := send(); code != http.StatusOK || ran != 1 {
+		t.Errorf("after the change: status = %d, ran = %d; want 200 and 1", code, ran)
+	}
+}
+
+func TestCrossOriginNilOriginsAdmitsSecFetchSiteAlone(t *testing.T) {
+	cfg := httpserver.CrossOriginConfig{CredentialCookies: []string{"session"}}
+	t.Run("same-origin", func(t *testing.T) {
+		if !serveGuarded(t, cfg, guardedRequest(http.MethodPost, "Cookie", "session=abc", "Sec-Fetch-Site", "same-origin")) {
+			t.Error("refused a same-origin write")
+		}
+	})
+	t.Run("Origin alone", func(t *testing.T) {
+		if serveGuarded(t, cfg, guardedRequest(http.MethodPost, "Cookie", "session=abc", "Origin", "https://example.com")) {
+			t.Error("admitted an Origin with no configured origins")
+		}
+	})
+}
+
+func TestCrossOriginPanicsOnUnusableCredentialCookies(t *testing.T) {
+	cases := map[string][]string{
+		"nil":              nil,
+		"empty":            {},
+		"empty name":       {"session", ""},
+		"padded name":      {" session"},
+		"name with =":      {"a=b"},
+		"name with ;":      {"a;b"},
+		"name with a rune": {"s\u00e9ssion"},
+	}
+	for name, cookies := range cases {
+		t.Run(name, func(t *testing.T) {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("CrossOrigin(CredentialCookies: %q) did not panic", cookies)
+				}
+			}()
+			httpserver.CrossOrigin(http.NotFoundHandler(), nil, httpserver.CrossOriginConfig{CredentialCookies: cookies})
+		})
+	}
+}
+
+func TestCrossOriginEveryWritePanicsOnlyOnBadCookieName(t *testing.T) {
+	for name, cookies := range map[string][]string{"nil": nil, "empty": {}} {
+		t.Run(name, func(t *testing.T) {
+			defer func() {
+				if v := recover(); v != nil {
+					t.Errorf("CrossOrigin(EveryWrite, CredentialCookies: %q) panicked: %v", cookies, v)
+				}
+			}()
+			httpserver.CrossOrigin(http.NotFoundHandler(), nil, httpserver.CrossOriginConfig{CredentialCookies: cookies, EveryWrite: true})
+		})
+	}
+	t.Run("name with =", func(t *testing.T) {
+		defer func() {
+			if recover() == nil {
+				t.Error("CrossOrigin(EveryWrite, CredentialCookies: a=b) did not panic")
+			}
+		}()
+		httpserver.CrossOrigin(http.NotFoundHandler(), nil, httpserver.CrossOriginConfig{CredentialCookies: []string{"a=b"}, EveryWrite: true})
+	})
+}
+
+func TestCrossOriginCopiesCredentialCookies(t *testing.T) {
+	names := []string{"session"}
+	h := httpserver.CrossOrigin(http.NotFoundHandler(), nil, httpserver.CrossOriginConfig{CredentialCookies: names})
+	names[0] = "other"
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, guardedRequest(http.MethodPost, "Cookie", "session=abc"))
+	if rec.Code != http.StatusForbidden {
+		t.Errorf("status = %d, want 403: changing the caller's slice changed the check", rec.Code)
 	}
 }
 
@@ -94,13 +470,13 @@ func TestCrossOriginCallsResponderOnRefusal(t *testing.T) {
 		calls = append(calls, call{status, code})
 		httpserver.WriteError(w, r, status, code, msg)
 	}
-	h := httpserver.CrossOrigin(http.NotFoundHandler(), errs)
+	h := httpserver.CrossOrigin(http.NotFoundHandler(), errs, sessionConfig())
 
-	h.ServeHTTP(httptest.NewRecorder(), crossOriginRequest(http.MethodGet, "cross-site", "https://evil.example"))
+	h.ServeHTTP(httptest.NewRecorder(), guardedRequest(http.MethodGet, "Cookie", "session=abc", "Sec-Fetch-Site", "cross-site"))
 	if len(calls) != 0 {
 		t.Fatalf("responder ran for an admitted GET: %v", calls)
 	}
-	h.ServeHTTP(httptest.NewRecorder(), crossOriginRequest(http.MethodPost, "cross-site", "https://evil.example"))
+	h.ServeHTTP(httptest.NewRecorder(), guardedRequest(http.MethodPost, "Cookie", "session=abc", "Sec-Fetch-Site", "cross-site"))
 	if len(calls) != 1 || calls[0] != (call{http.StatusForbidden, "cross_origin_refused"}) {
 		t.Fatalf("responder calls = %v, want one 403 cross_origin_refused", calls)
 	}

@@ -2,6 +2,7 @@ package chartdata
 
 import (
 	"reflect"
+	"strings"
 
 	"github.com/cplieger/go/measure/v2"
 )
@@ -72,19 +73,17 @@ type WireUnion struct {
 
 // WireUnions returns the tagged wire structs, FrameEvent by its kind, for an
 // app's code generator to register beside WireTypes, such as with
-// wiregen.Union, so each kind of event is typed by its own fields. Each call
-// returns fresh values.
+// wiregen.Union, so each kind of event is typed by its own fields. Each
+// case lists the wire names of the members FrameEvent.Cases gives that
+// kind, in field order. Each call returns fresh values.
 func WireUnions() []WireUnion {
-	keyed := func(fields ...string) []string { return append([]string{"key"}, fields...) }
-	return []WireUnion{{
-		Type: reflect.TypeFor[FrameEvent](),
-		Tag:  "kind",
-		Cases: map[string][]string{
-			string(KindAppend):  keyed("x", "x1", "x2", "values"),
-			string(KindReplace): keyed("x1", "x2", "open", "values"),
-			string(KindReset):   keyed("at"),
-			string(KindSet): keyed("series", "bins", "categories", "boxes", "points", "grid",
-				"calendar", "tree", "flow", "events", "states", "value"),
-		},
-	}}
+	tag, cases := FrameEvent{}.Cases()
+	lists := make(map[string][]string, len(cases))
+	for kind, ct := range cases {
+		for f := range ct.Fields() {
+			name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+			lists[kind] = append(lists[kind], name)
+		}
+	}
+	return []WireUnion{{Type: reflect.TypeFor[FrameEvent](), Tag: tag, Cases: lists}}
 }

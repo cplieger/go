@@ -113,3 +113,13 @@ type WithEmbedding struct {
 type HasOptionalPassthrough struct {
 	Raw json.RawMessage `json:"raw,omitempty"`
 }
+
+// Values lists Status's members.
+func (Status) Values() []string {
+	return []string{string(StatusActive), string(StatusInactive), string(StatusBanned)}
+}
+
+// Values lists Priority's members.
+func (Priority) Values() []string {
+	return []string{string(PriorityLow), string(PriorityMedium), string(PriorityHigh), string(PriorityCritical)}
+}

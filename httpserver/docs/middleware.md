@@ -4,14 +4,17 @@ This page is for a developer assembling a httpserver middleware stack. It covers
 
 ## Chain and ordering
 
-Every middleware has the standard `func(http.Handler) http.Handler` shape, which the `Middleware` type alias names. A standard-library middleware therefore drops into the same chain with no adapter. `CrossOrigin` takes the handler it guards and an `ErrorResponder`, so it wraps the routes it guards before the chain:
+Every middleware has the standard `func(http.Handler) http.Handler` shape, which the `Middleware` type alias names. A standard-library middleware therefore drops into the same chain with no adapter. `CrossOrigin` takes the handler it guards, an `ErrorResponder` and a `CrossOriginConfig`, so it wraps the routes it guards before the chain:
 
 ```go
-writes := httpserver.CrossOrigin(apiMux, nil)
+writes := httpserver.CrossOrigin(apiMux, nil, httpserver.CrossOriginConfig{
+	Origins:           func() []string { return []string{"https://app.example.com"} },
+	CredentialCookies: []string{"session"},
+})
 h := httpserver.Chain(writes, httpserver.Logging(), httpserver.Recoverer(), hostPolicy.Middleware(), httpserver.SecurityHeaders())
 ```
 
-`CrossOrigin` runs inside the chain, so its refusal uses the httpserver error envelope with its request id. Keep the Host allowlist outside it, for the reason [Client IP, hosts and credentials](trust-checks.md#host-allowlist) gives.
+`CrossOrigin` runs inside the chain, so its refusal uses the httpserver error envelope with its request id. [Cross-origin writes](trust-checks.md#cross-origin-writes) gives the requests it checks and admits, when to set `EveryWrite` so it checks every write, and how `Hosts` admits a plain-HTTP app's own origin. Keep the Host allowlist outside it, for the reason [Client IP, hosts and credentials](trust-checks.md#host-allowlist) gives.
 
 `Chain(h, mw...)` wraps `h`, and the first middleware listed is the outermost wrapper. So `Chain(h, A, B, C)` is `A(B(C(h)))`. A nil entry is skipped.
 
