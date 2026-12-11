@@ -201,11 +201,7 @@ func (r *rig) runCount() int {
 
 func (r *rig) build(t *testing.T) *httpwire.API {
 	t.Helper()
-	table, err := wirefixture.Table()
-	if err != nil {
-		t.Fatal(err)
-	}
-	api, err := httpwire.New(table, append(bindings(t, r.ex), r.starts(t)...), fixtureOptions(t)...)
+	api, err := httpwire.New(fixtureTable(t, r.ex), r.starts(t), fixtureOptions(t)...)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -393,30 +389,32 @@ func canRead(ctx context.Context, kind string) bool {
 	return httpwire.PrincipalOf(ctx).Credential() != scanReader || kind == string(scanKind)
 }
 
-// bindings answers the job rows' bindings over ex with the fixture's admin
+// fixtureTable answers the fixture table over ex with the fixture's admin
 // and read check.
-func bindings(t *testing.T, ex *scheduler.Executor[payload]) []httpwire.Binding {
+func fixtureTable(t *testing.T, ex *scheduler.Executor[payload]) *httpwire.Table {
 	t.Helper()
-	b, err := jobhttp.Bindings(ex, isAdmin, canRead, true)
+	return tableWith(t, ex, isAdmin, canRead)
+}
+
+// tableWith answers the fixture table over ex with admin and read.
+func tableWith(t *testing.T, ex *scheduler.Executor[payload], admin func(context.Context) bool, read func(context.Context, string) bool) *httpwire.Table {
+	t.Helper()
+	a, err := jobhttp.Adapter(ex, wirefixture.Read, wirefixture.Write, admin, read)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return b
+	table, err := wirefixture.Table(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return table
 }
 
 // apiWith builds the fixture API on r's executor with admin and read in
 // place of the fixture's.
 func apiWith(t *testing.T, r *rig, admin func(context.Context) bool, read func(context.Context, string) bool) *httpwire.API {
 	t.Helper()
-	rows, err := jobhttp.Bindings(r.ex, admin, read, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	table, err := wirefixture.Table()
-	if err != nil {
-		t.Fatal(err)
-	}
-	api, err := httpwire.New(table, append(rows, r.starts(t)...), fixtureOptions(t)...)
+	api, err := httpwire.New(tableWith(t, r.ex, admin, read), r.starts(t), fixtureOptions(t)...)
 	if err != nil {
 		t.Fatal(err)
 	}

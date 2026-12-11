@@ -25,7 +25,7 @@ var segment = regexp.MustCompile(`^[a-z][a-z0-9]*(_[a-z0-9]+)*$`)
 // reserved verb on its shape, and any other verb a GET or POST custom
 // method whose path ends in the verb.
 func TestRowsFollowTheGuidesVerbs(t *testing.T) {
-	table, err := wirefixture.Table()
+	table, err := httpwire.Derive(fixtureTable(t, executorOf(t, scanSpec(nil), batchSpec(nil))), wirefixture.GuardCodes)
 	if err != nil {
 		t.Fatal(err)
 	}

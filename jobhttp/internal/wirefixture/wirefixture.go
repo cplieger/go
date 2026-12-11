@@ -1,5 +1,6 @@
-// Package wirefixture is the table jobhttp's tests serve: the job rows and
-// two start rows, from which wiregen writes testdata/openapi.gen.json.
+// Package wirefixture is the table jobhttp's tests serve: the job rows'
+// adapter and two start rows, from which wiregen writes
+// testdata/openapi.gen.json.
 package wirefixture
 
 import (
@@ -62,9 +63,10 @@ const (
 	codeAuthForbidden errcode.Code = "auth_forbidden"
 )
 
-// Table answers the fixture table.
-func Table() (*httpwire.Table, error) {
-	c, err := httpwire.NewCatalog(jobhttp.CodeSpecs(), map[errcode.Code]httpwire.Spec{
+// Table answers the fixture table, mounting every row of a, jobhttp's
+// adapter.
+func Table(a *httpwire.Adapter) (*httpwire.Table, error) {
+	c, err := httpwire.NewCatalog(map[errcode.Code]httpwire.Spec{
 		codeAuthRequired:  {Status: http.StatusUnauthorized, Remediation: "Sign in, then resend the request.", NoEffect: true, PreLookup: true},
 		codeAuthForbidden: {Status: http.StatusForbidden, Remediation: "Ask for a role that may change jobs.", NoEffect: true, PreLookup: true},
 	})
@@ -75,9 +77,14 @@ func Table() (*httpwire.Table, error) {
 		Catalog: c,
 		Prefix:  "/api",
 		Schemes: []httpwire.Scheme{{Name: SessionScheme, Kind: httpwire.SchemeAPIKeyCookie, Param: "session"}},
-		Endpoints: append(jobhttp.Endpoints(Read, Write, true),
+		Endpoints: []httpwire.Endpoint{
 			jobhttp.Start(StartRow, "/scans", Write, reflect.TypeFor[ScanBody]()),
-			jobhttp.Start(BatchRow, "/batches", Write, reflect.TypeFor[ScanBody]())),
+			jobhttp.Start(BatchRow, "/batches", Write, reflect.TypeFor[ScanBody]()),
+		},
+		Adapters: []httpwire.AdapterUse{{
+			Adapter: a,
+			Mount:   []string{jobhttp.RowList, jobhttp.RowGet, jobhttp.RowHistory, jobhttp.RowCancel, jobhttp.RowDismiss, jobhttp.RowWake},
+		}},
 		Sources: []httpwire.FeedSource{{Name: "store", Log: true}, {Name: "live"}},
 		Kinds:   []httpwire.FeedKind{{Name: "jobs", Source: "store"}, {Name: "job_counts", Source: "live"}},
 	}, nil

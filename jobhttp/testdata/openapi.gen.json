@@ -742,6 +742,7 @@
                 "status": 400
               },
               "job_invalid": {
+                "adapter": "jobhttp",
                 "no_effect": true,
                 "remediation": "Change the request so it asks for a job its kind accepts, then send it again.",
                 "status": 400
@@ -1070,6 +1071,7 @@
                 "status": 409
               },
               "job_running": {
+                "adapter": "jobhttp",
                 "no_effect": true,
                 "remediation": "List the jobs of this kind for the job already queued or running in this scope; start again once it has ended.",
                 "status": 409
@@ -1262,6 +1264,7 @@
             "description": "Too Many Requests: job_recent, rate_limited",
             "x-error-codes": {
               "job_recent": {
+                "adapter": "jobhttp",
                 "no_effect": true,
                 "remediation": "The job ran recently; wait for the Retry-After delay to run it again.",
                 "status": 429
@@ -1399,11 +1402,13 @@
             "description": "Service Unavailable: queue_full, job_capacity, store_unavailable",
             "x-error-codes": {
               "job_capacity": {
+                "adapter": "jobhttp",
                 "no_effect": true,
                 "remediation": "Wait for older jobs to age out of the record store, then start the job again.",
                 "status": 503
               },
               "queue_full": {
+                "adapter": "jobhttp",
                 "no_effect": true,
                 "remediation": "Wait for the Retry-After delay, then start the job again.",
                 "status": 503
@@ -2019,7 +2024,8 @@
         "summary": "List the live jobs",
         "x-access": {
           "class": "session"
-        }
+        },
+        "x-adapter": "jobhttp"
       }
     },
     "/api/jobs/ended/history": {
@@ -2152,6 +2158,7 @@
                 "status": 400
               },
               "job_cursor_stale": {
+                "adapter": "jobhttp",
                 "no_effect": true,
                 "remediation": "Read the history again from its first page, without a cursor.",
                 "status": 400
@@ -2617,7 +2624,8 @@
         "summary": "Page through the ended jobs",
         "x-access": {
           "class": "session"
-        }
+        },
+        "x-adapter": "jobhttp"
       }
     },
     "/api/jobs/{id}": {
@@ -2895,6 +2903,7 @@
                 "status": 404
               },
               "job_unknown": {
+                "adapter": "jobhttp",
                 "no_effect": true,
                 "remediation": "List the jobs again; no job has this id.",
                 "status": 404
@@ -3167,7 +3176,8 @@
         "summary": "Read one job",
         "x-access": {
           "class": "session"
-        }
+        },
+        "x-adapter": "jobhttp"
       }
     },
     "/api/jobs/{id}/cancel": {
@@ -3419,6 +3429,7 @@
                 "status": 403
               },
               "job_not_owned": {
+                "adapter": "jobhttp",
                 "no_effect": true,
                 "remediation": "Ask an admin, or the job's starter where its kind allows, to act on it.",
                 "status": 403
@@ -3487,6 +3498,7 @@
                 "status": 404
               },
               "job_unknown": {
+                "adapter": "jobhttp",
                 "no_effect": true,
                 "remediation": "List the jobs again; no job has this id.",
                 "status": 404
@@ -3623,11 +3635,13 @@
                 "status": 409
               },
               "job_committing": {
+                "adapter": "jobhttp",
                 "no_effect": true,
                 "remediation": "The job is writing its result and will end shortly; read it after the Retry-After delay.",
                 "status": 409
               },
               "job_not_cancellable": {
+                "adapter": "jobhttp",
                 "no_effect": true,
                 "remediation": "Read the job again; it has ended.",
                 "status": 409
@@ -3843,7 +3857,8 @@
         "x-access": {
           "class": "scoped",
           "scope": "write"
-        }
+        },
+        "x-adapter": "jobhttp"
       }
     },
     "/api/jobs/{id}/lines/{n}/dismiss": {
@@ -4098,6 +4113,7 @@
                 "status": 403
               },
               "job_not_owned": {
+                "adapter": "jobhttp",
                 "no_effect": true,
                 "remediation": "Ask an admin, or the job's starter where its kind allows, to act on it.",
                 "status": 403
@@ -4167,11 +4183,13 @@
                 "status": 404
               },
               "job_unknown": {
+                "adapter": "jobhttp",
                 "no_effect": true,
                 "remediation": "List the jobs again; no job has this id.",
                 "status": 404
               },
               "line_unknown": {
+                "adapter": "jobhttp",
                 "no_effect": true,
                 "remediation": "Read the job again; it has no line of this number.",
                 "status": 404
@@ -4516,7 +4534,8 @@
         "x-access": {
           "class": "scoped",
           "scope": "write"
-        }
+        },
+        "x-adapter": "jobhttp"
       }
     },
     "/api/jobs/{id}/wake": {
@@ -4768,6 +4787,7 @@
                 "status": 403
               },
               "job_not_owned": {
+                "adapter": "jobhttp",
                 "no_effect": true,
                 "remediation": "Ask an admin, or the job's starter where its kind allows, to act on it.",
                 "status": 403
@@ -4836,6 +4856,7 @@
                 "status": 404
               },
               "job_unknown": {
+                "adapter": "jobhttp",
                 "no_effect": true,
                 "remediation": "List the jobs again; no job has this id.",
                 "status": 404
@@ -4971,6 +4992,7 @@
                 "status": 409
               },
               "job_not_yielded": {
+                "adapter": "jobhttp",
                 "no_effect": true,
                 "remediation": "Read the job again; it is queued, running or ended, not waiting to return.",
                 "status": 409
@@ -5186,7 +5208,8 @@
         "x-access": {
           "class": "scoped",
           "scope": "write"
-        }
+        },
+        "x-adapter": "jobhttp"
       }
     },
     "/api/scans": {
@@ -5313,6 +5336,7 @@
                 "status": 400
               },
               "job_invalid": {
+                "adapter": "jobhttp",
                 "no_effect": true,
                 "remediation": "Change the request so it asks for a job its kind accepts, then send it again.",
                 "status": 400
@@ -5641,6 +5665,7 @@
                 "status": 409
               },
               "job_running": {
+                "adapter": "jobhttp",
                 "no_effect": true,
                 "remediation": "List the jobs of this kind for the job already queued or running in this scope; start again once it has ended.",
                 "status": 409
@@ -5833,6 +5858,7 @@
             "description": "Too Many Requests: job_recent, rate_limited",
             "x-error-codes": {
               "job_recent": {
+                "adapter": "jobhttp",
                 "no_effect": true,
                 "remediation": "The job ran recently; wait for the Retry-After delay to run it again.",
                 "status": 429
@@ -5970,11 +5996,13 @@
             "description": "Service Unavailable: queue_full, job_capacity, store_unavailable",
             "x-error-codes": {
               "job_capacity": {
+                "adapter": "jobhttp",
                 "no_effect": true,
                 "remediation": "Wait for older jobs to age out of the record store, then start the job again.",
                 "status": 503
               },
               "queue_full": {
+                "adapter": "jobhttp",
                 "no_effect": true,
                 "remediation": "Wait for the Retry-After delay, then start the job again.",
                 "status": 503

@@ -50,10 +50,6 @@ func (l *lockedBuffer) String() string {
 // StartFunc and its log written to the answered buffer.
 func leakRig(t *testing.T, r *rig, scan jobhttp.StartFunc[payload, wirefixture.ScanBody]) *lockedBuffer {
 	t.Helper()
-	table, err := wirefixture.Table()
-	if err != nil {
-		t.Fatal(err)
-	}
 	s, err := jobhttp.BindStart(r.ex, wirefixture.StartRow, scanKind, scheduler.TriggerAPI, scan)
 	if err != nil {
 		t.Fatal(err)
@@ -64,7 +60,7 @@ func leakRig(t *testing.T, r *rig, scan jobhttp.StartFunc[payload, wirefixture.S
 	}
 	log := &lockedBuffer{}
 	opts := append(fixtureOptions(t), httpwire.WithLogger(slog.New(slog.NewTextHandler(log, &slog.HandlerOptions{Level: slog.LevelDebug}))))
-	api, err := httpwire.New(table, append(bindings(t, r.ex), s, b), opts...)
+	api, err := httpwire.New(fixtureTable(t, r.ex), []httpwire.Binding{s, b}, opts...)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}

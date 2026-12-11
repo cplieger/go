@@ -107,11 +107,7 @@ func TestStartAnswersTheAdmittedJobWithoutARead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	table, err := wirefixture.Table()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if r.api, err = httpwire.New(table, append(bindings(t, ex), scan, batch), fixtureOptions(t)...); err != nil {
+	if r.api, err = httpwire.New(fixtureTable(t, ex), []httpwire.Binding{scan, batch}, fixtureOptions(t)...); err != nil {
 		t.Fatal(err)
 	}
 	rec := r.do(http.MethodPost, "/api/scans", `{"target":"a","mode":"block"}`, "")
@@ -189,11 +185,7 @@ func newPlanRig(t *testing.T, fresh func(string) time.Duration) *rig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	table, err := wirefixture.Table()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if r.api, err = httpwire.New(table, append(bindings(t, ex), start, batch), fixtureOptions(t)...); err != nil {
+	if r.api, err = httpwire.New(fixtureTable(t, ex), []httpwire.Binding{start, batch}, fixtureOptions(t)...); err != nil {
 		t.Fatal(err)
 	}
 	return r
@@ -247,11 +239,7 @@ func TestStartDropsTheStartFuncsKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	table, err := wirefixture.Table()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if r.api, err = httpwire.New(table, append(bindings(t, r.ex), keyed, r.starts(t)[1]), fixtureOptions(t)...); err != nil {
+	if r.api, err = httpwire.New(fixtureTable(t, r.ex), []httpwire.Binding{keyed, r.starts(t)[1]}, fixtureOptions(t)...); err != nil {
 		t.Fatal(err)
 	}
 	a := r.start(t, `{"target":"a"}`)

@@ -2,8 +2,7 @@
 // rows jobs.list, jobs.get, jobs.history, jobs.cancel, jobs.wake and
 // jobs.dismiss, the app's start rows, and the codes the rows answer.
 //
-// The rows come in httpwire's two halves: Endpoints for the table, which
-// needs no executor so wiregen reads it at go generate, and Bindings for
-// New, matched by name. An app appends both on each table it serves them
-// on, the product table and the admin table alike.
+// The job rows come as one httpwire.Adapter, which an app lists on each
+// table it serves them on, the product table and the admin table alike.
+// The start rows are the app's own: Start declares one and BindStart binds it.
 package jobhttp

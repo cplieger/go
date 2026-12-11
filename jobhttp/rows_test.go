@@ -27,94 +27,43 @@ func TestEndpoints(t *testing.T) {
 		list, keyed        bool
 		changes            []string
 	}
-	wake := row{"jobs.wake", http.MethodPost, "/jobs/{id}/wake", wirefixture.Write, false, false, nil}
-	for _, yields := range []bool{true, false} {
-		eps := jobhttp.Endpoints(wirefixture.Read, wirefixture.Write, yields)
-		want := []row{
-			{"jobs.list", http.MethodGet, "/jobs", wirefixture.Read, true, false, []string{"jobs", "job_counts"}},
-			{"jobs.get", http.MethodGet, "/jobs/{id}", wirefixture.Read, false, false, []string{"jobs", "job_counts"}},
-			{"jobs.history", http.MethodGet, "/jobs/ended/history", wirefixture.Read, true, false, []string{"jobs"}},
-			{"jobs.cancel", http.MethodPost, "/jobs/{id}/cancel", wirefixture.Write, false, false, nil},
-			{"jobs.dismiss", http.MethodPost, "/jobs/{id}/lines/{n}/dismiss", wirefixture.Write, false, false, nil},
-		}
-		if yields {
-			want = append(want, wake)
-		}
-		if len(eps) != len(want) {
-			t.Fatalf("Endpoints(yields %t) answered %d rows, want %d", yields, len(eps), len(want))
-		}
-		byName := map[string]httpwire.Endpoint{}
-		for _, ep := range eps {
-			byName[ep.Name] = ep
-		}
-		for _, w := range want {
-			ep, ok := byName[w.name]
-			switch {
-			case !ok:
-				t.Errorf("Endpoints(yields %t) has no %s row", yields, w.name)
-				continue
-			case ep.Method != w.method || ep.Path != w.path || !reflect.DeepEqual(ep.Access, w.access) || ep.List != w.list || !slices.Equal(ep.Changes, w.changes) || ep.Keyed != w.keyed:
-				t.Errorf("%s = %s %s %+v list %v changes %v keyed %v, want %+v", ep.Name, ep.Method, ep.Path, ep.Access, ep.List, ep.Changes, ep.Keyed, w)
-			}
-			if ep.Summary == "" || ep.Description == "" {
-				t.Errorf("%s has no summary or description", ep.Name)
-			}
-		}
-		if dismiss := byName["jobs.dismiss"]; dismiss.Response != nil {
-			t.Errorf("jobs.dismiss answers %v, want 204 with none", dismiss.Response)
-		}
-		if wake, ok := byName["jobs.wake"]; ok && (wake.Response != reflect.TypeFor[jobhttp.Job]() || wake.Result != "") {
-			t.Errorf("jobs.wake answers %v with result %q, want the Job and no result read", wake.Response, wake.Result)
-		}
-	}
-}
-
-// TestNoYieldingKindMountsNoWakeRow checks a table whose kinds never yield
-// serves the job rows without jobs.wake, and that Bindings' rows and
-// Endpoints' agree on it, since New refuses a binding with no row.
-func TestNoYieldingKindMountsNoWakeRow(t *testing.T) {
-	r := newRig(t, newFaultStore())
-	table, err := wirefixture.Table()
+	a, err := jobhttp.Adapter(executorOf(t, scanSpec(nil)), wirefixture.Read, wirefixture.Write, isAdmin, canRead)
 	if err != nil {
 		t.Fatal(err)
 	}
-	starts := table.Endpoints[len(jobhttp.Endpoints(wirefixture.Read, wirefixture.Write, true)):]
-	table.Endpoints = append(jobhttp.Endpoints(wirefixture.Read, wirefixture.Write, false), starts...)
-	rows, err := jobhttp.Bindings(r.ex, isAdmin, canRead, false)
-	if err != nil {
-		t.Fatal(err)
+	want := []row{
+		{"jobs.list", http.MethodGet, "/jobs", wirefixture.Read, true, false, []string{"jobs", "job_counts"}},
+		{"jobs.get", http.MethodGet, "/jobs/{id}", wirefixture.Read, false, false, []string{"jobs", "job_counts"}},
+		{"jobs.history", http.MethodGet, "/jobs/ended/history", wirefixture.Read, true, false, []string{"jobs"}},
+		{"jobs.cancel", http.MethodPost, "/jobs/{id}/cancel", wirefixture.Write, false, false, nil},
+		{"jobs.dismiss", http.MethodPost, "/jobs/{id}/lines/{n}/dismiss", wirefixture.Write, false, false, nil},
+		{"jobs.wake", http.MethodPost, "/jobs/{id}/wake", wirefixture.Write, false, false, nil},
 	}
-	if r.api, err = httpwire.New(table, append(rows, r.starts(t)...), fixtureOptions(t)...); err != nil {
-		t.Fatalf("New(the rows with no wake) = %v", err)
+	if len(a.Endpoints) != len(want) {
+		t.Fatalf("the adapter has %d rows, want %d", len(a.Endpoints), len(want))
 	}
-	j := r.start(t, `{"target":"a","mode":"block"}`)
-	if rec := r.do(http.MethodGet, "/api/jobs/"+j.ID, "", ""); rec.Code != http.StatusOK {
-		t.Errorf("jobs.get without a wake row = %d %s, want 200", rec.Code, rec.Body)
+	byName := map[string]httpwire.Endpoint{}
+	for _, ep := range a.Endpoints {
+		byName[ep.Name] = ep
 	}
-	if rec := r.do(http.MethodPost, "/api/jobs/"+j.ID+"/wake", "", ""); rec.Code != http.StatusNotFound || code(t, rec) == "job_unknown" || code(t, rec) == "job_not_yielded" {
-		t.Errorf("POST wake without a wake row = %d %s, want the table's 404 for no row", rec.Code, rec.Body)
+	for _, w := range want {
+		ep, ok := byName[w.name]
+		switch {
+		case !ok:
+			t.Errorf("the adapter has no %s row", w.name)
+			continue
+		case ep.Method != w.method || ep.Path != w.path || !reflect.DeepEqual(ep.Access, w.access) || ep.List != w.list || !slices.Equal(ep.Changes, w.changes) || ep.Keyed != w.keyed:
+			t.Errorf("%s = %s %s %+v list %v changes %v keyed %v, want %+v", ep.Name, ep.Method, ep.Path, ep.Access, ep.List, ep.Changes, ep.Keyed, w)
+		}
+		if ep.Summary == "" || ep.Description == "" {
+			t.Errorf("%s has no summary or description", ep.Name)
+		}
 	}
-	withWake, err := jobhttp.Bindings(r.ex, isAdmin, canRead, true)
-	if err != nil {
-		t.Fatal(err)
+	if dismiss := byName["jobs.dismiss"]; dismiss.Response != nil {
+		t.Errorf("jobs.dismiss answers %v, want 204 with none", dismiss.Response)
 	}
-	if _, err := httpwire.New(table, append(withWake, r.starts(t)...), fixtureOptions(t)...); err == nil {
-		t.Error("New(a wake binding with no wake row) answered no error")
-	}
-}
-
-func TestNewRefusesHalfTheRows(t *testing.T) {
-	r := newRig(t, newFaultStore())
-	table, err := wirefixture.Table()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := httpwire.New(table, r.starts(t), fixtureOptions(t)...); err == nil {
-		t.Error("New(the job rows with no Bindings) answered no error")
-	}
-	table.Endpoints = table.Endpoints[len(jobhttp.Endpoints(wirefixture.Read, wirefixture.Write, true)):]
-	if _, err := httpwire.New(table, append(bindings(t, r.ex), r.starts(t)...), fixtureOptions(t)...); err == nil {
-		t.Error("New(Bindings with no job rows) answered no error")
+	if wake := byName["jobs.wake"]; wake.Response != reflect.TypeFor[jobhttp.Job]() || wake.Result != "" {
+		t.Errorf("jobs.wake answers %v with result %q, want the Job and no result read", wake.Response, wake.Result)
 	}
 }
 
@@ -624,13 +573,6 @@ func TestJobWritesAreTheOwnersOrAnAdmins(t *testing.T) {
 	if rec := r.record(t, batch.ID); rec.Lines[1].State != scheduler.LineSkipped {
 		t.Errorf("line 1 after the admin's dismiss = %+v, want skipped", rec.Lines[1])
 	}
-
-	if _, err := jobhttp.Bindings(r.ex, nil, canRead, true); err == nil {
-		t.Error("Bindings with no admin predicate = nil error, want a refusal")
-	}
-	if _, err := jobhttp.Bindings(r.ex, isAdmin, nil, true); err == nil {
-		t.Error("Bindings with no read check = nil error, want a refusal")
-	}
 }
 
 // TestAdminIsAskedOnlyOfANonStarter checks the admin predicate runs only for
@@ -646,17 +588,7 @@ func TestAdminIsAskedOnlyOfANonStarter(t *testing.T) {
 		asked = append(asked, httpwire.PrincipalOf(ctx).Credential())
 		return isAdmin(ctx)
 	}
-	rows, err := jobhttp.Bindings(r.ex, counting, canRead, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	table, err := wirefixture.Table()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if r.api, err = httpwire.New(table, append(rows, r.starts(t)...), fixtureOptions(t)...); err != nil {
-		t.Fatal(err)
-	}
+	r.api = apiWith(t, r, counting, canRead)
 	askedOf := func() []string {
 		mu.Lock()
 		defer mu.Unlock()
