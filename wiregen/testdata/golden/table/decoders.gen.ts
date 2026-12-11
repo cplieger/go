@@ -82,7 +82,7 @@ export const decodeFieldRange: Decoder<FieldRange> = (v) => {
 export const decodeFileParams: Decoder<FileParams> = (v) => {
   const o = asObject(v, "$.file_params");
   const out: FileParams = {
-    name: checkBytes(reqStr(o, "name", "$.file_params"), 255, "$.file_params.name"),
+    name: checkBytes(reqStr(o, "name", "$.file_params"), 0, 255, "$.file_params.name"),
   };
   return out;
 };
@@ -124,7 +124,7 @@ export const decodeNoteChanged: Decoder<NoteChanged> = (v) => {
 export const decodeNoteParams: Decoder<NoteParams> = (v) => {
   const o = asObject(v, "$.note_params");
   const out: NoteParams = {
-    id: checkBytes(reqStr(o, "id", "$.note_params"), 64, "$.note_params.id"),
+    id: checkBytes(reqStr(o, "id", "$.note_params"), 0, 64, "$.note_params.id"),
   };
   return out;
 };

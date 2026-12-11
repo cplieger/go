@@ -171,3 +171,11 @@ func (l OutLevel) MarshalText() ([]byte, error) { return []byte("l" + string(run
 type SeedTextNoUnmarshal struct {
 	L OutLevel `json:"l"`
 }
+
+// Values lists Color's members.
+func (Color) Values() []string {
+	return []string{string(Red), string(Blue)}
+}
+
+// Values lists Level's members.
+func (Level) Values() []string { return []string{"low", "high"} }

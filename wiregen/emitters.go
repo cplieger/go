@@ -817,10 +817,15 @@ func arbBoundedPrim(tsType string, b *bounds) string {
 		return "fc.bigInt({ min: globalThis.BigInt(\"" + b.decimal[0] + "\"), max: globalThis.BigInt(\"" + b.decimal[1] + "\") }).map(globalThis.String)"
 	case b.pattern != "":
 		expr = "fc.stringMatching(new globalThis.RegExp(" + jsString(b.pattern) + ", \"u\"))"
+	case b.minBytes > 0:
+		expr = fmt.Sprintf("fc.string({ minLength: %d, maxLength: %d })", b.minBytes, b.maxBytes)
 	case b.maxBytes > 0:
 		expr = fmt.Sprintf("fc.string({ maxLength: %d })", b.maxBytes)
 	}
-	if b.maxBytes > 0 {
+	switch {
+	case b.minBytes > 0:
+		expr = fmt.Sprintf("%s.filter((s) => { const n = new globalThis.TextEncoder().encode(s).length; return n >= %d && n <= %d; })", expr, b.minBytes, b.maxBytes)
+	case b.maxBytes > 0:
 		expr = fmt.Sprintf("%s.filter((s) => new globalThis.TextEncoder().encode(s).length <= %d)", expr, b.maxBytes)
 	}
 	return expr
@@ -1095,11 +1100,11 @@ export function checkRange(v: number, lo: number, hi: number, path = "$"): numbe
 
 const utf8 = new globalThis.TextEncoder();
 
-/** Checks s is at most max bytes in UTF-8. */
-export function checkBytes<T extends string>(s: T, max: number, path = "$"): T {
+/** Checks s is lo to hi bytes in UTF-8. */
+export function checkBytes<T extends string>(s: T, lo: number, hi: number, path = "$"): T {
   const n = utf8.encode(s).length;
-  if (n > max) {
-    fail(path, ` + "`expected at most ${globalThis.String(max)} UTF-8 bytes, got ${globalThis.String(n)}`" + `);
+  if (n < lo || n > hi) {
+    fail(path, ` + "`expected ${globalThis.String(lo)} to ${globalThis.String(hi)} UTF-8 bytes, got ${globalThis.String(n)}`" + `);
   }
   return s;
 }
@@ -1148,7 +1153,7 @@ export function checkKeys<T extends object>(o: T, pattern: string, lo: string, h
 }
 
 /** Checks a holds lo to hi items. */
-export function checkCount<T>(a: T[], lo: number, hi: number, path = "$"): T[] {
+export function checkCount<A extends readonly unknown[]>(a: A, lo: number, hi: number, path = "$"): A {
   if (a.length < lo || a.length > hi) {
     fail(path, ` + "`expected ${globalThis.String(lo)} to ${globalThis.String(hi)} items, got ${globalThis.String(a.length)}`" + `);
   }

@@ -4,7 +4,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/sse/v2/feedwire"
 )
 
@@ -53,7 +53,7 @@ func (g *generator) emitTableMaps(w *strings.Builder) {
 			}
 			seen[er.Code] = true
 			// tableEndpoint refused a code the catalog lacks.
-			spec, _ := t.Catalog.Lookup(httpserver.ErrorCode(er.Code))
+			spec, _ := t.Catalog.Lookup(errcode.Code(er.Code))
 			// The flags are the code's x-error-codes entry, as the spec's lists are.
 			noEffect, _ := er.entry["no_effect"].(bool)
 			preLookup, _ := er.entry["pre_lookup"].(bool)
