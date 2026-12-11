@@ -25,9 +25,10 @@ var (
 	// The wrapping error names the map via Map's what argument, never a key:
 	// at this boundary the keys are attacker-shaped text.
 	ErrMapCap = errors.New("jsonx: map cardinality cap exceeded")
-	// ErrDuplicateKey reports that Preflight found an object repeating a key
-	// (matched case-insensitively). The wrapping error carries a bounded,
-	// quoted snippet of the offending key.
+	// ErrDuplicateKey reports an object repeating a key, under Preflight's
+	// case-insensitive rule or Unmarshal's per-destination one. Its
+	// *OffsetError's Offset is the opening quote of the repeated member's
+	// name, and the text carries a bounded, quoted snippet of the key.
 	ErrDuplicateKey = errors.New("jsonx: duplicate object key")
 )
 
@@ -219,15 +220,23 @@ func (d *Decoder) Object(field func(key string) error) error {
 // End verifies the input is exhausted after the top-level value: anything
 // but io.EOF — trailing data or a syntax error — is rejected, matching
 // json.Unmarshal's whole-input strictness (json.Decoder alone would leave
-// trailing garbage unread and unreported).
+// trailing garbage unread and unreported). The refusal is an *OffsetError
+// for ErrTrailingData, wrapping the tokenizer's error alongside when there
+// is one.
 func (d *Decoder) End() error {
-	if _, err := d.dec.Token(); !errors.Is(err, io.EOF) {
-		if err != nil {
-			return fmt.Errorf("jsonx: trailing data after top-level value: %w", err)
-		}
-		return errors.New("jsonx: trailing data after top-level value")
+	// After More, InputOffset is where the next token starts. At the top
+	// level More's peek fails exactly where Token would, with the same error.
+	d.dec.More()
+	trailing := &OffsetError{Err: ErrTrailingData, Offset: int(d.dec.InputOffset())}
+	_, err := d.dec.Token()
+	switch {
+	case errors.Is(err, io.EOF):
+		return nil
+	case err != nil:
+		return fmt.Errorf("%w: %w", trailing, err)
+	default:
+		return trailing
 	}
-	return nil
 }
 
 // Array decodes one JSON array under the shared bounded lifecycle: per-array
@@ -447,13 +456,14 @@ func (d *Decoder) preflightContainer(delim json.Delim) error {
 func (d *Decoder) preflightObject() error {
 	seen := make(map[string]struct{})
 	for d.dec.More() {
+		start := d.nameStart()
 		key, err := d.Key()
 		if err != nil {
 			return err
 		}
 		folded := foldKey(key)
 		if _, dup := seen[folded]; dup {
-			return fmt.Errorf("%w: %q", ErrDuplicateKey, keySnippet(key))
+			return &OffsetError{Err: ErrDuplicateKey, Offset: start, detail: fmt.Sprintf(": %q", keySnippet(key))}
 		}
 		seen[folded] = struct{}{}
 		if err := d.preflightValue(); err != nil {
@@ -461,6 +471,33 @@ func (d *Decoder) preflightObject() error {
 		}
 	}
 	return nil
+}
+
+// nameStart returns the offset of the opening quote of the member name More
+// has just peeked, which the unread buffer holds after whitespace and at most
+// one comma. After More, InputOffset counts the whitespace but stops at a
+// comma, so the comma and the whitespace after it are added here.
+func (d *Decoder) nameStart() int {
+	at := int(d.dec.InputOffset())
+	r := d.dec.Buffered()
+	var chunk [16]byte
+	lead := true
+	for {
+		n, err := r.Read(chunk[:])
+		for _, c := range chunk[:n] {
+			switch {
+			case c == '"':
+				return at
+			case lead && strings.IndexByte(jsonWhitespace, c) >= 0:
+			default:
+				lead = false
+				at++
+			}
+		}
+		if err != nil {
+			return at
+		}
+	}
 }
 
 // foldKey canonicalizes each rune to the smallest member of its simple

@@ -139,6 +139,7 @@ func (b *bounder) step() error {
 // A value is unescaped only for the noncharacter check, which is all it is
 // read for.
 func (b *bounder) str(raw jsontext.Value) error {
+	start := int(b.dec.InputOffset()) - len(raw)
 	text := raw[1 : len(raw)-1]
 	if b.lim.RefuseNoncharacters || b.isName() {
 		if bytes.IndexByte(text, '\\') >= 0 {
@@ -148,10 +149,10 @@ func (b *bounder) str(raw jsontext.Value) error {
 		}
 	}
 	if b.lim.RefuseNoncharacters && hasNoncharacter(text) {
-		return invalidText(b.dec.InputOffset() - int64(len(raw)))
+		return invalidText(start)
 	}
 	if b.isName() {
-		return b.name(string(text))
+		return b.name(string(text), start)
 	}
 	if err := b.element(); err != nil {
 		return err
@@ -208,8 +209,8 @@ func (b *bounder) token(tok jsontext.Token) error {
 // second value and garbage are the same refusal and no suffix is parsed; the
 // check lives in this pass so the refusal lands before anything is built.
 func (b *bounder) end() error {
-	if len(bytes.TrimLeft(b.data[b.dec.InputOffset():], jsonWhitespace)) > 0 {
-		return ErrTrailingData
+	if rest := bytes.TrimLeft(b.data[b.dec.InputOffset():], jsonWhitespace); len(rest) > 0 {
+		return &OffsetError{Err: ErrTrailingData, Offset: len(b.data) - len(rest)}
 	}
 	return nil
 }
@@ -227,8 +228,9 @@ func (b *bounder) element() error {
 
 // name charges one object member, refuses the first repeat of a key under
 // the object's plan, and an unknown member under RefuseUnknownFields, and
-// resolves the member's destination type.
-func (b *bounder) name(key string) error {
+// resolves the member's destination type. start is the offset of the name's
+// opening quote.
+func (b *bounder) name(key string, start int) error {
 	if err := b.charge(); err != nil {
 		return err
 	}
@@ -239,14 +241,15 @@ func (b *bounder) name(key string) error {
 		seen = f.plan.canon(key)
 	}
 	if _, dup := f.seen[seen]; dup {
-		return fmt.Errorf("%w: %q", ErrDuplicateKey, keySnippet(key))
+		return &OffsetError{Err: ErrDuplicateKey, Offset: start, detail: fmt.Sprintf(": %q", keySnippet(key))}
 	}
 	if f.seen == nil {
 		f.seen = make(map[string]struct{})
 	}
 	f.seen[seen] = struct{}{}
 	if b.lim.RefuseUnknownFields && f.judged && f.plan.unknown(key, seen) {
-		return fmt.Errorf("%w: the member name ending at byte %d", ErrUnknownField, b.dec.InputOffset())
+		end := fmt.Sprintf(": the member name ending at byte %d", b.dec.InputOffset())
+		return &OffsetError{Err: ErrUnknownField, Offset: start, detail: end}
 	}
 	f.next = f.plan.member(key, seen)
 	return nil
@@ -336,13 +339,13 @@ func (b *bounder) readFault() error {
 			return b.malformed()
 		}
 	}
-	return invalidText(b.dec.InputOffset())
+	return invalidText(int(b.dec.InputOffset()))
 }
 
 // invalidText builds an ErrInvalidUTF8 refusal for the string at or after
 // offset, quoting none of it.
-func invalidText(offset int64) error {
-	return fmt.Errorf("%w: in the string after byte %d", ErrInvalidUTF8, offset)
+func invalidText(offset int) error {
+	return &OffsetError{Err: ErrInvalidUTF8, Offset: offset, detail: fmt.Sprintf(": in the string after byte %d", offset)}
 }
 
 // malformed translates any other tokenizer error. Its offset is where the last
@@ -350,5 +353,6 @@ func invalidText(offset int64) error {
 // only in jsontext.SyntacticError, whose contents are documented as subject to
 // change and whose text quotes document bytes on their way to a log line.
 func (b *bounder) malformed() error {
-	return fmt.Errorf("%w: last complete token ends at byte %d", ErrMalformed, b.dec.InputOffset())
+	offset := int(b.dec.InputOffset())
+	return &OffsetError{Err: ErrMalformed, Offset: offset, detail: fmt.Sprintf(": last complete token ends at byte %d", offset)}
 }
