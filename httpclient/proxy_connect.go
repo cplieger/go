@@ -24,10 +24,10 @@ const (
 // CONNECT answer was not 200, or the proxy could not be reached. Its text is a
 // fixed reason, never the proxy's address, login or answer. A failure to reach
 // it keeps net/http's *net.OpError, and any *net.DNSError under it, for
-// [errors.As] and [errors.Is]; [errors.Unwrap] returns nil, so no chain walk
-// renders them. Transports this package builds type a CONNECT answer, and [Do],
-// [GetBytes] and the [RetryRoundTripper] type both; [New]'s client is plain
-// net/http, whose Do returns the raw OpError that [ProxyConnectErrorOf] reads.
+// [errors.As], [errors.Is] and Timeout; [errors.Unwrap] returns nil, so no
+// chain walk renders them. Built transports type a CONNECT answer; [Do],
+// [GetBytes] and the [RetryRoundTripper] type both. [New]'s client is plain
+// net/http: [ProxyConnectErrorOf] reads the raw OpError its Do returns.
 type ProxyConnectError struct {
 	cause  *valueBox[error]
 	reason string
@@ -38,9 +38,17 @@ func (e *ProxyConnectError) Error() string { return "httpclient: proxy connect f
 
 // ProxyConnectReason returns one of proxy_auth_required (a 407 answer),
 // proxy_refused (any other answer but a 5xx or 200), proxy_unavailable (a
-// 5xx answer), proxy_dial_failed, proxy_lookup_failed (the proxy's name did
-// not resolve) and proxy_tls_failed (the https proxy's TLS handshake).
+// 5xx answer), proxy_dial_failed (a stalled TLS handshake included),
+// proxy_lookup_failed (the proxy's name did not resolve) and proxy_tls_failed
+// (the https proxy refused the TLS handshake: a certificate or an alert).
 func (e *ProxyConnectError) ProxyConnectReason() string { return e.reason }
+
+// Timeout reports whether the failure to reach the proxy timed out, which
+// [url.Error.Timeout] asks of the error it holds; a CONNECT answer is false.
+func (e *ProxyConnectError) Timeout() bool {
+	t, ok := unbox(e.cause).(interface{ Timeout() bool })
+	return ok && t.Timeout()
+}
 
 // Is forwards to the failure behind a dial-side reason.
 func (e *ProxyConnectError) Is(target error) bool { return errors.Is(unbox(e.cause), target) }

@@ -735,8 +735,6 @@ func unwrapsTo(err, target error) bool {
 			// A class of this package's own keeps its cause out of the
 			// printable chain, so the identity walk reads the box.
 			err = unbox(x.cause)
-		case *ProxyConnectError:
-			err = unbox(x.cause)
 		case interface{ Unwrap() error }:
 			err = x.Unwrap()
 		case interface{ Unwrap() []error }:

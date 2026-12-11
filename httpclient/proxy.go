@@ -135,7 +135,8 @@ func endsInNumber(l string) bool {
 }
 
 // carriesLogin reports whether u's scheme can send its userinfo: net/http's
-// SOCKS5 client refuses at dial what RFC 1929 cannot encode.
+// SOCKS5 client refuses what RFC 1929 cannot encode whenever the proxy asks
+// for a login.
 func carriesLogin(u *url.URL) bool {
 	if u.User == nil {
 		return true
