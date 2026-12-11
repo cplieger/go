@@ -255,6 +255,31 @@ func TestCheckFatal(t *testing.T) {
 	})
 }
 
+// TestCheckWalkSkips plants the same import in each directory `./...`
+// leaves out, which only the source walk could reach, and once at the
+// module root, which it must still report.
+func TestCheckWalkSkips(t *testing.T) {
+	root := plant(t)
+	const imp = "import _ \"example.com/planted/walktarget\"\n"
+	for _, dir := range []string{".hidden", "_skip", "testdata", "deep/vendor/v", "nested"} {
+		write(t, filepath.Join(root, dir, "s.go"), "package s\n\n"+imp)
+	}
+	write(t, filepath.Join(root, "nested", "go.mod"), "module example.com/nested\n\ngo 1.27\n")
+	write(t, filepath.Join(root, "control.go"), "package planted\n\n"+imp)
+	got, err := check(t.Context(), root, []Rule{OnlyFrom("./walktarget")}, linux)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		". imports walktarget (OnlyFrom)",
+		"goos imports walktarget (OnlyFrom)",
+		"tagged imports walktarget (OnlyFrom)",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("findings:\n got %q\nwant %q", got, want)
+	}
+}
+
 func write(t *testing.T, path, body string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
