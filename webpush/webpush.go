@@ -2,6 +2,7 @@ package webpush
 
 import (
 	"context"
+	"crypto/ecdh"
 	"crypto/ecdsa"
 	"errors"
 	"net/http"
@@ -28,7 +29,13 @@ type Config struct {
 }
 
 // Sender is safe for concurrent use. Its JWT cache is per audience.
-type Sender struct{}
+type Sender struct {
+	// newKey and newSalt are seams New sets to the crypto/rand defaults.
+	// Since Go 1.26 GenerateKey ignores its reader, so a test fixes the
+	// ephemeral key by replacing newKey, not by passing a reader (G2).
+	newKey  func() (*ecdh.PrivateKey, error)
+	newSalt func([]byte) error
+}
 
 var errNotBuilt = errors.New("webpush: not built yet")
 
