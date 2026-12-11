@@ -853,7 +853,7 @@ func TestWithFixedHosts_redirectOffTheListIsChecked(t *testing.T) {
 			"private": {ip: netip.MustParseAddr("10.0.0.1"), wantCalls: []string{"CONNECT " + entry.from + ":80 HTTP/1.1"}},
 		}
 		for name, tc := range cases {
-			t.Run(list+"/"+name, func(t *testing.T) {
+			t.Run(list+" "+name, func(t *testing.T) {
 				t.Parallel()
 				origin := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					if r.Host == entry.from {

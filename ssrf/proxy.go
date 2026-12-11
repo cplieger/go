@@ -59,13 +59,13 @@ func WithProxyTLS(cfg *tls.Config) TransportOption {
 }
 
 // WithFixedHosts names the hosts a proxy reaches by name: the tunnel names the
-// requested host, unresolved and unchecked client-side, so a proxy allowing by
-// name admits it. An entry with a leading dot admits each host under it, never
-// the bare name. Any other host, a redirect off the list included, takes the
-// checked-IP tunnel. The set must be fixed in code, never taken from a setting,
-// a request or an upstream answer. Case and one trailing dot are ignored; an
-// entry that is not a host name the address check accepts, its dot aside, fails
-// every proxied dial with [ProxyFixedHostInvalid]. Later calls replace the set.
+// requested host, unresolved, so a proxy allowing by name admits it. An entry
+// with a leading dot admits each host under it that the address check accepts,
+// never the bare name. Any other host, a redirect off the list included, takes
+// the checked-IP tunnel. The set must be fixed in code, never from a setting, a
+// request or an upstream answer; later calls replace it. Case and one trailing
+// dot are ignored. An entry that, its dot aside, is not a host name the address
+// check accepts fails every proxied dial with [ProxyFixedHostInvalid].
 func WithFixedHosts(hosts ...string) TransportOption {
 	return func(c *transportConfig) {
 		c.fixedHosts, c.fixedHostsInvalid = canonicalFixedHosts(hosts)
@@ -668,7 +668,7 @@ func httpConnectRequest(pt *proxyTarget, target tunnelTarget, port uint16) []byt
 
 // httpConnectReply reads the proxy's answer to a CONNECT through a bounded
 // reader. Any status but 2xx is a failure (RFC 9110 section 9.3.6), and a 5xx
-// is the proxy's own failure.
+// is a failure on the proxy's side.
 func httpConnectReply(conn net.Conn) (ProxyReason, error) {
 	lr := &io.LimitedReader{R: conn, N: maxConnectResponse}
 	br := bufio.NewReader(lr)
