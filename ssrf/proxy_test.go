@@ -55,8 +55,9 @@ var basicCredential = base64.StdEncoding.EncodeToString([]byte(proxyUser + ":" +
 // connectProxy is an HTTP CONNECT proxy on loopback. It records every request
 // and answers with status when set, or refuseStatus (403 when unset) to the
 // refuse authority, never answers the hang authority, else hands the hijacked
-// connection to answer when set, else answers established (an HTTP/1.1 200 by
-// default) and splices the tunnel to origin, whatever address it named.
+// connection to answer when set, else answers established (an HTTP/1.1 200
+// by default) and splices the tunnel to origin, whatever address the request
+// named.
 type connectProxy struct {
 	srv          *httptest.Server
 	answer       func(net.Conn)

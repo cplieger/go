@@ -715,8 +715,9 @@ func ioReason(err error) ProxyReason {
 	return ProxyClosed
 }
 
-// fail logs the failure's reason and returns its error. A network fault logs
-// at Debug, as a direct dial failure does; the rest are refusals at Warn.
+// fail logs the failure's reason and returns its error. A network fault or a
+// proxy that failed on its side logs at Debug, as a direct dial failure does;
+// the rest are refusals at Warn.
 func (p *proxyDialer) fail(ctx context.Context, r ProxyReason, addr string, cause error) *ProxyError {
 	level := slog.LevelWarn
 	switch r {
