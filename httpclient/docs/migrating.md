@@ -15,7 +15,7 @@ These changes ship in `httpclient/v2.0.0-dev.6`.
     - It now accepts an empty fragment, `http://proxy:3128#`, which it refused as `has_fragment`.
 
     A `switch` over `ProxyReason` should add the two new reasons.
-5. A `*url.Error` from a `client.Do` on a `NewRetry` client, or on any client whose transport is a `RetryRoundTripper`, now reports `Timeout()` for a timed-out attempt, a TLS handshake that stalled past `TLSHandshakeTimeout` included, so `CauseOf` reads `CauseTimeout` and `IsTransient` accepts it where it read `CauseUnknown` and refused it. The same holds after a `MaxElapsedTime` stop, a failed `CheckRetry`, `PrepareRetry` or body rewind, and under `Permanent`, `MarkTransient` or `AttemptTimeout`. Code that retried such an error on its own `net.Error` check now sees it as a timeout.
+5. A `*url.Error` from a `client.Do` on a `NewRetry` client, or on any client whose transport is a `RetryRoundTripper`, now reports `Timeout()` for a timed-out attempt, a TLS handshake that stalled past `TLSHandshakeTimeout` included, so `CauseOf` reads `CauseTimeout` and `IsTransient` accepts it where it read `CauseUnknown` and refused it. `Timeout()` and `CauseOf` read the same after a `MaxElapsedTime` stop, a failed `CheckRetry`, `PrepareRetry` or body rewind, and under `Permanent`, `MarkTransient` or `AttemptTimeout`. `IsTransient` accepts the timeout in each of these except under `Permanent`, which it still refuses. Code that retries on its own `net.Error` `Timeout()` check now retries such an error, one marked `Permanent` included; check `IsTransient` to honour the mark.
 
 ## Upgrading to v2.0.0-dev.5
 

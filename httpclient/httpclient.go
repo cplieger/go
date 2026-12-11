@@ -1655,9 +1655,8 @@ func (e *diagError) Is(target error) bool { return errors.Is(unbox(e.cause), tar
 // deliberately still reaches it.
 func (e *diagError) As(target any) bool { return errors.As(unbox(e.cause), target) }
 
-// Timeout reports whether the cause timed out. [url.Error.Timeout] asks the
-// error it holds and walks no chain, so every type RoundTrip can return over
-// a cause answers it for that cause.
+// Timeout reports whether the cause timed out, which [url.Error.Timeout]
+// asks of the error it holds without walking the chain.
 func (e *diagError) Timeout() bool { return isTimeout(unbox(e.cause)) }
 
 // transportCause classifies an error that entered this package from outside

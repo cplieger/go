@@ -125,8 +125,8 @@ func urlTimeoutCases() map[string]urlTimeoutCase {
 }
 
 // A raw client.Do on a retry client reports a timed-out attempt through
-// (*url.Error).Timeout, which asks the error it holds and walks no chain, so
-// each httpclient error RoundTrip can return answers it for its cause.
+// (*url.Error).Timeout, which asks the error it holds without walking the
+// chain.
 func TestRetryRoundTripper_url_error_Timeout_reads_the_cause(t *testing.T) {
 	for name, tc := range urlTimeoutCases() {
 		t.Run(name, func(t *testing.T) {
