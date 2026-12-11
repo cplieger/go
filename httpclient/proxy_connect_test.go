@@ -163,6 +163,34 @@ func untrustedTLSProxy(t *testing.T) string {
 	return srv.Listener.Addr().String()
 }
 
+// alertingTLSProxy answers every TLS ClientHello with a fatal
+// handshake_failure alert record (RFC 5246 section 7.2), before any
+// certificate is sent.
+func alertingTLSProxy(t *testing.T) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer c.Close()
+				_ = c.SetDeadline(time.Now().Add(10 * time.Second))
+				_, _ = c.Read(make([]byte, 1024))
+				_, _ = c.Write([]byte{0x15, 0x03, 0x03, 0x00, 0x02, 0x02, 0x28})
+				_, _ = io.Copy(io.Discard, c)
+			}()
+		}
+	}()
+	return ln.Addr().String()
+}
+
 // proxyCase is one proxy failure and what every door must report for it.
 type proxyCase struct {
 	proxy     *url.URL
@@ -193,6 +221,8 @@ func dialCase(t *testing.T, r dialFailureRow) proxyCase {
 		addr = unknownProxy + ":3128"
 	case "untrusted_certificate":
 		addr = untrustedTLSProxy(t)
+	case "tls_alert":
+		addr = alertingTLSProxy(t)
 	default:
 		t.Fatalf("unknown fixture %q", r.Fixture)
 	}

@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net"
 	"net/url"
 	"os"
 	"strconv"
 	"testing"
+	"time"
 )
 
 // sharedProxyTable is httpclient's testdata/ssrf_proxy_table.json, which
@@ -121,6 +123,8 @@ func TestSharedProxyTable_dialFailures(t *testing.T) {
 				u.Host = "proxy.invalid:3128"
 			case "untrusted_certificate":
 				u.Host = newConnectProxy(t, true, nil).srv.Listener.Addr().String()
+			case "tls_alert":
+				u.Host = alertingTLSProxy(t)
 			default:
 				t.Fatalf("unknown fixture %q", row.Fixture)
 			}
@@ -131,4 +135,31 @@ func TestSharedProxyTable_dialFailures(t *testing.T) {
 			}
 		})
 	}
+}
+
+// alertingTLSProxy answers every TLS ClientHello with a fatal
+// handshake_failure alert record (RFC 5246 section 7.2).
+func alertingTLSProxy(t *testing.T) string {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("Setup: listen: %v", err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer c.Close()
+				_ = c.SetDeadline(time.Now().Add(10 * time.Second))
+				_, _ = c.Read(make([]byte, 1024))
+				_, _ = c.Write([]byte{0x15, 0x03, 0x03, 0x00, 0x02, 0x02, 0x28})
+				_, _ = io.Copy(io.Discard, c)
+			}()
+		}
+	}()
+	return l.Addr().String()
 }

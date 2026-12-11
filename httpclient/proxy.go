@@ -27,9 +27,11 @@ func WithProxy(proxy func(*http.Request) (*url.URL, error)) TransportOption {
 }
 
 // configureTransport clears t's Proxy, which a clone of http.DefaultTransport
-// carries as ProxyFromEnvironment, then applies opts, skipping nil ones.
+// carries as ProxyFromEnvironment, types its CONNECT answers, then applies
+// opts, skipping nil ones.
 func configureTransport(t *http.Transport, opts []TransportOption) *http.Transport {
 	t.Proxy = nil
+	t.OnProxyConnectResponse = proxyConnectResponse
 	for _, o := range opts {
 		if o != nil {
 			o.applyTransport(t)

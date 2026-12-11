@@ -22,6 +22,7 @@
     {"fixture": "closed_port", "scheme": "http", "httpclient": "proxy_dial_failed", "ssrf": "dial_failed", "cause": "refused", "transient": true},
     {"fixture": "closed_port", "scheme": "socks5", "httpclient": "proxy_dial_failed", "ssrf": "dial_failed", "cause": "refused", "transient": true},
     {"fixture": "unresolvable_name", "scheme": "http", "httpclient": "proxy_lookup_failed", "ssrf": "lookup_failed", "cause": "dns", "transient": true},
-    {"fixture": "untrusted_certificate", "scheme": "https", "httpclient": "proxy_tls_failed", "ssrf": "tls_failed", "cause": "tls", "transient": false}
+    {"fixture": "untrusted_certificate", "scheme": "https", "httpclient": "proxy_tls_failed", "ssrf": "tls_failed", "cause": "tls", "transient": false},
+    {"fixture": "tls_alert", "scheme": "https", "httpclient": "proxy_tls_failed", "ssrf": "tls_failed", "cause": "tls", "transient": false}
   ]
 }

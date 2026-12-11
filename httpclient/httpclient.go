@@ -609,10 +609,10 @@ func ContextWithDefaultTimeout(ctx context.Context, def time.Duration) (context.
 // --- Transient classification ---
 
 // IsTransient reports whether err is worth another attempt: a [Transient]
-// that says so, an [AttemptTimeout] mark, or an error whose [CauseOf] is DNS,
-// refused, reset or timeout. A [Permanent] mark, a *[StatusError] for 401, 403
-// or 429 and the caller's own expired or canceled context are never
-// transient. The caller's deadline is the sentinel itself in the chain, so an
+// that says so, an [AttemptTimeout] mark, a proxy's 5xx CONNECT answer, or an
+// error whose [CauseOf] is DNS, refused, reset or timeout. A [Permanent] mark,
+// a *[StatusError] for 401, 403 or 429, any other CONNECT answer and the
+// caller's own expired or canceled context are never transient. The caller's deadline is the sentinel itself in the chain, so an
 // [http.Client.Timeout] or a ResponseHeaderTimeout, which only match it, are
 // per-attempt bounds and retried (see isCallerContextError).
 func IsTransient(err error) bool {
@@ -644,6 +644,16 @@ func IsTransient(err error) bool {
 	// is how the code that installed the bound says so.
 	if isCallerContextError(err) {
 		return false
+	}
+	// A proxy's CONNECT answer has no cause to judge, and like a status it
+	// outranks a MarkTransient wrapper.
+	if pce, ok := ProxyConnectErrorOf(err); ok {
+		switch pce.reason {
+		case proxyUnavailable:
+			return true
+		case proxyAuthRequired, proxyRefused:
+			return false
+		}
 	}
 	if t, ok := errors.AsType[Transient](err); ok {
 		return t.IsTransient()
@@ -723,6 +733,8 @@ func unwrapsTo(err, target error) bool {
 		case *diagError:
 			// A class of this package's own keeps its cause out of the
 			// printable chain, so the identity walk reads the box.
+			err = unbox(x.cause)
+		case *ProxyConnectError:
 			err = unbox(x.cause)
 		case interface{ Unwrap() error }:
 			err = x.Unwrap()
@@ -1760,7 +1772,8 @@ var wrapErrorType = reflect.TypeOf(fmt.Errorf("%w", errRequestFailed))
 
 // classify rebuilds err with every rendering that carries an operand
 // replaced by its class, descending this package's marks, the call's steps
-// and every join branch, so each is judged by what it renders. leaf names
+// and every join branch, so each is judged by what it renders. A failed proxy
+// tunnel becomes its *ProxyConnectError. leaf names
 // the class of an error that is none of those wrappers, or "" to keep that
 // error and its identity. It reports whether anything changed rather than
 // leaving the caller to compare two errors, because == on two values of one
@@ -1783,10 +1796,24 @@ func classify(err error, leaf func(error) string) (changed bool, classified erro
 	case interface{ Unwrap() []error }:
 		return classifyBranches(err, e.Unwrap(), leaf)
 	}
+	if pce, ok := proxyConnectLeaf(err); ok {
+		_, typed := err.(*ProxyConnectError)
+		return !typed, pce
+	}
 	if class := leaf(err); class != "" {
 		return true, newDiag(class, err)
 	}
 	return false, err
+}
+
+// proxyConnectLeaf is [ProxyConnectErrorOf] for an err holding no
+// *url.Error, which reduceURL descends first: a *url.Error can be its own
+// cause, and errors.As never returns on that chain.
+func proxyConnectLeaf(err error) (*ProxyConnectError, bool) {
+	if _, nested := errors.AsType[*url.Error](err); nested {
+		return nil, false
+	}
+	return ProxyConnectErrorOf(err)
 }
 
 // remark rebuilds err's wrapper over a classified inner error, and returns
@@ -1906,7 +1933,7 @@ func operandClass(err error) string {
 // stdlibOperandClass names the class of an exported standard-library error
 // type whose rendering carries an operand, and is empty otherwise.
 func stdlibOperandClass(err error) string {
-	switch e := err.(type) {
+	switch err.(type) {
 	case textproto.ProtocolError:
 		return "malformed response header"
 	case url.EscapeError, url.InvalidHostError:
@@ -1923,12 +1950,6 @@ func stdlibOperandClass(err error) string {
 		// A body reader or a retried callback reports the path it was
 		// reading (io/fs, PathError).
 		return "file operation failed"
-	case *net.OpError:
-		// A proxy's refused CONNECT is its reason phrase as plain text
-		// (transport.go, Transport.dialConn).
-		if e.Op == "proxyconnect" && reflect.TypeOf(e.Err) == errorStringType {
-			return "proxyconnect: the proxy refused the tunnel"
-		}
 	}
 	return ""
 }

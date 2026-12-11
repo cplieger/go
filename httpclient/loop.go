@@ -484,7 +484,9 @@ func (c *loopConfig) exhaustedLevel() slog.Level {
 // once. By default only IsTransient errors retry (a 429 is not transient)
 // and a positive RetryAfterHint replaces the backoff wait. After a
 // failed attempt a canceled context returns ctx.Err(), except under
-// WithRateLimitOnly, where the final attempt's error wins. Retries log at
+// WithRateLimitOnly, where the final attempt's error wins. A failure to reach
+// a proxy that fn returns as net/http's error, or under its *url.Error, comes
+// back as a *ProxyConnectError there. Retries log at
 // Debug to WithLogger; exhaustion logs at Warn, or Debug for a single-attempt
 // budget (see exhaustedLevel). WithObserver reports each attempt and the
 // outcome.
@@ -497,6 +499,7 @@ func Do[T any](ctx context.Context, fn func(ctx context.Context) (T, error), opt
 	exhausted, stopErr := cfg.schedule().run(ctx, func(n int) (bool, time.Duration) {
 		obs.begin(n)
 		result, err = cfg.runAttempt(ctx, fn)
+		_, err = withProxyConnectError(err)
 		obs.endErr(err)
 		if err == nil {
 			cfg.logRetrySuccess(n)
