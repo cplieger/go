@@ -1019,7 +1019,7 @@ func withSpelledQuery(tbl *httpwire.Table) {
 // principal (api.go), so the document declares it on each write, required
 // on a SetsCredential write, stating when httpwire reads it, and on no read.
 func TestAccountExpectParam(t *testing.T) {
-	d := derivedTable(t, withRowsNamed("notes.remove", "session.signIn", "session.ticket"))
+	d := derivedTable(t, withRowsNamed("notes.remove", "session.sign_in", "session.ticket"))
 	doc := tableDoc(t, d)
 	for _, ep := range tableRows(d) {
 		p := headerParam(operationOf(doc, &ep), "Account-Expect")

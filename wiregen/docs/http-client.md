@@ -27,7 +27,7 @@ A table that serves its own document carries `httpwire.DocumentEndpoint`, bound 
   - `Raw`: a first success answering a `ContentTypes` body at a 2xx other than 204 and 205, then only a 204 with no body, because the transport reads every 2xx of a raw row as a `Blob`.
   - `Stream`: a first success of 200, the only status an `EventSource` reads a stream from, then only a 204 with no body, which it reads as "stop reconnecting" ([HTML](https://html.spec.whatwg.org/multipage/server-sent-events.html)).
   - `Redirect`: 301, 302, 303, 307 or 308, with no body.
-- The row's name is the operation's `operationId` and its `ENDPOINTS` key. Its TypeScript name joins its dot-separated parts, each part after the first starting with a capital: `notes.read` is `notesRead`. That name must be a valid TypeScript identifier and no reserved word, and no two rows may share it. On a run writing TypeScript, its `Query` wire names must be TypeScript identifiers too, since the client function takes them as its arguments object's members.
+- The row's name is the operation's `operationId` and its `ENDPOINTS` key. Its TypeScript name joins its parts split on `.` and `_`, each part after the first starting with a capital: `notes.read` is `notesRead` and `toasts.mark_seen` is `toastsMarkSeen`. That name must be a valid TypeScript identifier and no reserved word, and no two rows may share it. On a run writing TypeScript, its `Query` wire names must be TypeScript identifiers too, since the client function takes them as its arguments object's members.
 
 ## The generated client
 
@@ -136,7 +136,7 @@ Every client exports `WIRE_VERSION`, the document's `httpwire.WireVersion` (the 
 
 The table is validated before any file is written, and each failure is a named error from `Generate`. It rejects:
 
-- an empty name or one with an empty dot-separated part, a name whose TypeScript name is not a valid, unreserved identifier, two rows with one TypeScript name, or an emitted identifier that collides with another generated name (see [Identifiers](type-mapping.md#identifiers)).
+- an empty name or one with an empty dot-separated or underscore-separated part, a name whose TypeScript name is not a valid, unreserved identifier, two rows with one TypeScript name, or an emitted identifier that collides with another generated name (see [Identifiers](type-mapping.md#identifiers)).
 - an unknown method, a kind httpwire does not define, or two rows with one method and path, placeholder names aside.
 - two paths that differ only in placeholder names, such as `/a/{id}` and `/a/{name}`, which [OpenAPI forbids](https://spec.openapis.org/oas/v3.1.0#paths-object).
 - a path that does not start with `/`, holds a character outside RFC 3986's path characters or a `%` not followed by two hex digits, or has a malformed, nested or repeated placeholder.

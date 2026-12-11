@@ -218,11 +218,11 @@ func pascal(name string) string {
 	return strings.ToUpper(name[:1]) + name[1:]
 }
 
-// tsName is e's TS name: its Name's dot-separated parts joined, each after
-// the first with its first letter upper-cased. validateEndpoint refuses an
-// empty part first.
+// tsName is e's TS name: its Name split on "." and "_", the parts joined,
+// each after the first with its first letter upper-cased. validateEndpoint
+// refuses an empty part first.
 func (e *endpoint) tsName() string {
-	parts := strings.Split(e.Name, ".")
+	parts := strings.FieldsFunc(e.Name, func(r rune) bool { return r == '.' || r == '_' })
 	for i := 1; i < len(parts); i++ {
 		parts[i] = pascal(parts[i])
 	}
@@ -354,6 +354,11 @@ func validateEndpoint(e *endpoint) error {
 	}
 	if slices.Contains(strings.Split(e.Name, "."), "") {
 		return fmt.Errorf("wiregen: endpoint name %q has an empty dot-separated part", e.Name)
+	}
+	for seg := range strings.SplitSeq(e.Name, ".") {
+		if slices.Contains(strings.Split(seg, "_"), "") {
+			return fmt.Errorf("wiregen: endpoint name %q has an empty underscore-separated part", e.Name)
+		}
 	}
 	if e.Method == http.MethodHead {
 		return fmt.Errorf("wiregen: endpoint %s is a HEAD row, which httpwire does not take: its GET row answers HEAD with no body, so declare the GET row", e.Name)

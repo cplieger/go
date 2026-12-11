@@ -19,8 +19,9 @@ type Endpoint struct {
 	// Reasons maps a code of the row's union to the reasons it may carry.
 	Reasons map[errcode.Code]ReasonSet
 
-	// Name is "<area>.<verb>", unique in the table: the operation id and the
-	// generated client function's name.
+	// Name is "<area>.<verb>", two or more dot-separated segments of lowercase
+	// snake case, unique in the table: the operation id and the generated
+	// client function's name.
 	Name string
 	// Method is GET, POST, PUT, PATCH or DELETE; a GET row also answers HEAD.
 	Method string

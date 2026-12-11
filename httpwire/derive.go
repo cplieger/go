@@ -318,7 +318,7 @@ func (c *tableChecker) names(refs []*Endpoint) map[string]*Endpoint {
 		name := ep.Name
 		switch {
 		case !isRowName(name):
-			c.fail(`row %q: the name is not "<area>.<verb>", dot-separated segments of a lowercase letter then letters and digits`, name)
+			c.fail(`row %q: the name is not "<area>.<verb>", two or more dot-separated segments of lowercase snake case`, name)
 		case byName[name] != nil:
 			c.fail("row %q: the name is used twice", name)
 		default:
@@ -1049,18 +1049,19 @@ func isRowMethod(m string) bool {
 }
 
 // isRowName reports whether s is "<area>.<verb>": two or more segments, each
-// a lowercase ASCII letter then letters and digits.
+// a lowercase ASCII letter, then lowercase letters, digits and single
+// underscores, not ending in an underscore.
 func isRowName(s string) bool {
 	segs := strings.Split(s, ".")
 	if len(segs) < 2 {
 		return false
 	}
 	for _, seg := range segs {
-		if seg == "" || seg[0] < 'a' || seg[0] > 'z' {
+		if seg == "" || seg[0] < 'a' || seg[0] > 'z' || seg[len(seg)-1] == '_' || strings.Contains(seg, "__") {
 			return false
 		}
 		for i := range len(seg) {
-			if !isAlnum(seg[i]) {
+			if b := seg[i]; b != '_' && (b < 'a' || b > 'z') && (b < '0' || b > '9') {
 				return false
 			}
 		}

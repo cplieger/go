@@ -1,5 +1,21 @@
 # Migrating
 
+## Upgrading to v1.0.0-dev.35
+
+This dev tag accepts snake-case row names.
+
+### Source
+
+1. A row name may now hold `_` in each segment, such as `toasts.mark_seen`; a segment may not end in `_` or hold `__`, and a capital letter anywhere is refused where a capital after a segment's first letter was accepted: rename such a row in lowercase.
+
+### Wire
+
+None.
+
+### Stored state
+
+None.
+
 ## Upgrading to v1.0.0-dev.34
 
 v1.0.0-dev.32 and v1.0.0-dev.33 require an httpserver that cannot build them; take v1.0.0-dev.34 or later. This dev tag checks a cookie-carrying write's origin exactly.

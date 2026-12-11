@@ -65,13 +65,10 @@ for (const body of ['{"__proto__":"a","n":1}', '{"__proto__":"b"}']) {
 		}
 	})
 	t.Run("ENDPOINTS", func(t *testing.T) {
-		r := newEndpointRegistry(t, httpwire.Endpoint{Name: "__proto__", Method: "GET", Path: "/p", Response: typ[client.Item]()})
-		_, out := recordedClient(t, r, `import { ENDPOINTS } from "./client.gen.ts";
-console.log(JSON.stringify([Object.hasOwn(ENDPOINTS, "__proto__"), Object.keys(ENDPOINTS), ENDPOINTS["__proto__"].name]));
-`)
-		if want := `[true,["__proto__"],"__proto__"]` + "\n"; out != want {
-			t.Errorf("node output = %q, want %q", out, want)
-		}
+		// ENDPOINTS is keyed by row name, and a row name holds no empty
+		// underscore-separated part, so no row can key it "__proto__".
+		requireGenerateError(t, newEndpointRegistry(t, httpwire.Endpoint{Name: "__proto__", Method: "GET", Path: "/p", Response: typ[client.Item]()}),
+			`endpoint name "__proto__" has an empty underscore-separated part`)
 	})
 	t.Run("optional query", func(t *testing.T) {
 		// A member access on args reads an inherited __proto__ or

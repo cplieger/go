@@ -2,6 +2,7 @@ package httpwire_test
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"reflect"
 	"slices"
@@ -543,6 +544,51 @@ func TestDeriveRefusesNamesMethodsAndPaths(t *testing.T) {
 		"empty description":       {edit("jobs.list", func(e *httpwire.Endpoint) { e.Description = " " }), []string{`row "jobs.list"`, "Description"}},
 		"negative row MaxBody":    {edit("jobs.start", func(e *httpwire.Endpoint) { e.MaxBody = -1 }), []string{`row "jobs.start"`, "MaxBody"}},
 	})
+}
+
+// TestRowNameGrammar holds Derive to the row-name grammar of PLAN K10b-0:
+// two or more dot-separated segments of lowercase snake case, each a letter,
+// then letters, digits and single underscores, not ending in one.
+func TestRowNameGrammar(t *testing.T) {
+	cases := []struct {
+		name string
+		ok   bool
+	}{
+		{"a.b", true},
+		{"a.b_c", true},
+		{"a.b2_c3", true},
+		{"toasts.mark_seen", true},
+		{"a.b.c_d", true},
+		{"a.b__c", false},
+		{"a.b_", false},
+		{"a._b", false},
+		{"a.B", false},
+		{"a.bC", false},
+		{"a.1b", false},
+		{"a", false},
+		{"a.", false},
+		{".a", false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			tb := &httpwire.Table{Catalog: fixtureCatalog(t), Endpoints: []httpwire.Endpoint{{
+				Name: c.name, Method: http.MethodGet, Path: "/x", Summary: "Go", Description: "Redirects.",
+				Kind: httpwire.Redirect, Access: public,
+			}}}
+			_, err := httpwire.Derive(tb, guardCodes)
+			switch {
+			case c.ok && err != nil:
+				t.Fatalf("Derive refused %q: %v", c.name, err)
+			case !c.ok && err == nil:
+				t.Fatalf("Derive accepted %q", c.name)
+			case !c.ok:
+				want := fmt.Sprintf(`row %q: the name is not "<area>.<verb>", two or more dot-separated segments of lowercase snake case`, c.name)
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error %q does not hold %q", err, want)
+				}
+			}
+		})
+	}
 }
 
 func TestDeriveRefusesKindsAndStatuses(t *testing.T) {

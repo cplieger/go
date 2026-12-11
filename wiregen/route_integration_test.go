@@ -20,7 +20,7 @@ const args: Record<string, unknown> = {
   "notes.read": { id: "n1" }, "notes.save": { id: "n1", body: { text: "t" }, ifMatch: "0123456789abcdef.1" }, "notes.remove": { id: "n1" },
   "notes.list": { limit: 2 }, "covers.get": { id: "c1" }, "files.get": { name: "a.txt" },
   "jobs.start": { body: { kind: "x" } }, "jobs.import": { body: { kind: "x" } }, "notes.import": { body: { text: "t" } },
-  "users.register": { body: { name: "n" } }, "session.signIn": { body: { name: "n" } },
+  "users.register": { body: { name: "n" } }, "session.sign_in": { body: { name: "n" } },
 };
 type Requester = { request(a: unknown): { readonly route: string } | undefined };
 const endpoints = ENDPOINTS as unknown as Record<string, Requester>;
@@ -84,7 +84,7 @@ const sends = (): number => sent;
 // for the dot segments).
 func TestSpecRoute(t *testing.T) {
 	d := derivedTable(t, withRowsNamed("notes.list", "notes.save", "notes.remove", "notes.recent", "jobs.import", "notes.import",
-		"archive.export", "keys.rotate", "session.signIn", "session.callback", "session.ticket"))
+		"archive.export", "keys.rotate", "session.sign_in", "session.callback", "session.ticket"))
 	doc := tableDoc(t, d)
 	want := map[string]any{}
 	for _, ep := range tableRows(d) {

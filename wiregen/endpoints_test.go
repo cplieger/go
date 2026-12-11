@@ -226,6 +226,24 @@ func TestEndpointWithoutArguments(t *testing.T) {
 	}
 }
 
+// TestTSNameSnake: a row name's TS name splits on "." and "_" and upper-cases
+// each part after the first (httpwire's snake-case row names), so two rows
+// whose names give one TS name are refused.
+func TestTSNameSnake(t *testing.T) {
+	e := get("toasts.mark_seen", "/api/toasts/{key}")
+	e.Params = typ[client.RequiredQuery]()
+	out := mustGen(t, newEndpointRegistry(t, e).clientFile)
+	for _, want := range []string{"export function toastsMarkSeen(", "ToastsMarkSeenArgs", "export const toastsMarkSeenEndpoint ="} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the client of row toasts.mark_seen lacks %q:\n%s", want, out)
+		}
+	}
+	requireGenerateError(t, newEndpointRegistry(t, get("toasts.mark_seen", "/api/a"), get("toasts.mark.seen", "/api/b")),
+		"wiregen: endpoints toasts.mark.seen and toasts.mark_seen both take the TS name toastsMarkSeen; rename one")
+	requireGenerateError(t, newEndpointRegistry(t, get("a.b__c", "/api/a")),
+		`wiregen: endpoint name "a.b__c" has an empty underscore-separated part`)
+}
+
 // TestNumberPathArgumentUnchecked: a number's string form is never "", "."
 // or ".." (ECMA-262 Number::toString), so a number placeholder adds no
 // refusal and request() always answers a spec.

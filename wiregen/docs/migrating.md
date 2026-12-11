@@ -2,6 +2,22 @@
 
 Each breaking release of wiregen v3 lists here what to change before upgrading to it, newest first, in three parts: your source, the wire, and stored state.
 
+## Upgrading to v3.0.0-dev.28
+
+This release builds on httpwire's next dev tag, which accepts snake-case row names.
+
+### Source
+
+- A row name's TypeScript name now splits on `_` as well as `.`, so `toasts.mark_seen` gives `toastsMarkSeen`, `ToastsMarkSeenArgs` and `toastsMarkSeenEndpoint` where it gave `toastsMark_seen`. Rename your imports of a row whose name holds `_`. A name with an empty `_`-separated part, such as `a.b__c` or `__proto__`, is refused, and so are two rows that give one TypeScript name, such as `toasts.mark_seen` and `toasts.mark.seen`.
+
+### Wire
+
+None.
+
+### Stored state
+
+None. Regenerate the client.
+
 ## Upgrading to v3.0.0-dev.27
 
 This release builds on httpwire's response-ownership tag (Go `v1.0.0-dev.34`, npm `1.0.0-dev.29` or later), httpserver/v3 `v3.0.0-dev.15` and errcode `v1.0.0-dev.4`. Follow httpwire's own migrating guide for the server half; these steps cover the generator.
