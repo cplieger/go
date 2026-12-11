@@ -5,8 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -38,7 +41,8 @@ type PromQL struct {
 
 // CheckPromQL reads dir/promql.yaml and dir/promql_test.yaml and checks
 // them against the registry app.Build returns: every series and label a
-// rule reads is on the page, every condition selector names listed codes
+// rule reads is on the page, every selector on a family the page served
+// matches one of its series, every condition selector names listed codes
 // and is filtered before use, every code is decided, the condition family
 // serves app.Read at scrape time, every alert has a firing promtool case,
 // and Released names every alert. Each finding is one t.Errorf; a file or
@@ -65,6 +69,7 @@ func CheckPromQL(t testing.TB, dir string, app PromQL) {
 	}
 	c := &promChecker{
 		page:   pageOf(decls, fams),
+		series: seriesOf(fams),
 		cond:   prefix + "_condition",
 		codes:  app.Codes,
 		named:  map[string]bool{},
@@ -256,9 +261,15 @@ func addHistogram(page map[string]family, name string, labels []string) {
 	page[name+"_count"] = family{labels: labels}
 }
 
+// scrapeLabels are the labels the scrape adds to every series.
+var scrapeLabels = []string{"job", "instance"}
+
 // promChecker holds what the rules are checked against and what they named.
 type promChecker struct {
 	page map[string]family
+	// series holds, per series name, the label sets the Gather served,
+	// le and quantile included; a family with no series has no entry.
+	series map[string][]map[string]string
 	// named records each code a rule selects, firing each positive code by
 	// alert.
 	named  map[string]bool
@@ -292,7 +303,10 @@ func (c *promChecker) rule(r *Rule) []string {
 	}
 	var out []string
 	sels := selectorsOf(e)
-	carried := []string{"job", "instance"}
+	if len(sels) == 0 {
+		return []string{r.Alert + ": reads no series"}
+	}
+	carried := slices.Clone(scrapeLabels)
 	for _, s := range sels {
 		f, problems := c.selector(r.Alert, s)
 		out = append(out, problems...)
@@ -326,7 +340,7 @@ func (c *promChecker) selector(alert string, s selector) (f family, out []string
 	if !ok {
 		return family{}, []string{fmt.Sprintf("%s: reads %s, which the page does not serve", alert, name)}
 	}
-	allowed := append([]string{"job", "instance"}, f.labels...)
+	allowed := append(slices.Clone(scrapeLabels), f.labels...)
 	if f.bucket {
 		allowed = append(allowed, "le")
 	}
@@ -341,9 +355,114 @@ func (c *promChecker) selector(alert string, s selector) (f family, out []string
 		}
 	}
 	if name == c.cond && c.codes != nil {
-		out = append(out, c.condition(alert, shown, s)...)
+		return f, append(out, c.condition(alert, shown, s)...)
+	}
+	if len(out) == 0 {
+		out = append(out, c.values(alert, shown, name, s)...)
 	}
 	return f, out
+}
+
+// values reports a selector no series the Gather served satisfies, every
+// matcher of one of its or-groups at once, job and instance aside. A
+// family with no series is not checked.
+func (c *promChecker) values(alert, shown, name string, s selector) []string {
+	served, ok := c.series[name]
+	if !ok {
+		return nil
+	}
+	for _, group := range s.m.LabelFilterss {
+		match, err := seriesMatcher(group[1:])
+		if err != nil {
+			return []string{fmt.Sprintf("%s: %s %v", alert, shown, err)}
+		}
+		if slices.ContainsFunc(served, match) {
+			return nil
+		}
+	}
+	return []string{fmt.Sprintf("%s: %s matches no series the page served", alert, shown)}
+}
+
+// seriesMatcher returns a test of one label set against filters, with Prometheus
+// semantics: a pattern is anchored at both ends and an absent label is "".
+func seriesMatcher(filters []metricsql.LabelFilter) (func(map[string]string) bool, error) {
+	var tests []func(map[string]string) bool
+	for _, lf := range filters {
+		if slices.Contains(scrapeLabels, lf.Label) {
+			continue
+		}
+		equal := func(v string) bool { return v == lf.Value }
+		if lf.IsRegexp {
+			re, err := regexp.Compile("^(?:" + lf.Value + ")$")
+			if err != nil {
+				return nil, fmt.Errorf("matches %s by a pattern that does not compile: %w", lf.Label, err)
+			}
+			equal = re.MatchString
+		}
+		tests = append(tests, func(labels map[string]string) bool { return equal(labels[lf.Label]) != lf.IsNegative })
+	}
+	return func(labels map[string]string) bool {
+		for _, test := range tests {
+			if !test(labels) {
+				return false
+			}
+		}
+		return true
+	}, nil
+}
+
+// seriesOf is every series the Gather served, by the name a selector reads
+// it under.
+func seriesOf(fams []measure.Family) map[string][]map[string]string {
+	out := map[string][]map[string]string{}
+	for i := range fams {
+		for j := range fams[i].Samples {
+			addSeries(out, fams[i].Name, &fams[i].Samples[j])
+		}
+	}
+	return out
+}
+
+// addSeries adds one sample's series: a histogram's under _bucket with le,
+// _sum and _count, a summary's under its name with quantile, _sum and
+// _count.
+func addSeries(out map[string][]map[string]string, name string, smp *measure.Sample) {
+	add := func(n string, labels map[string]string) { out[n] = append(out[n], labels) }
+	labels := map[string]string{}
+	for _, l := range smp.Labels {
+		labels[l.Name] = l.Value
+	}
+	switch {
+	case smp.Histogram != nil:
+		for _, b := range smp.Histogram.Buckets {
+			add(name+"_bucket", with(labels, "le", promFloat(b.UpperBound)))
+		}
+		add(name+"_bucket", with(labels, "le", "+Inf"))
+	case smp.Summary != nil:
+		for _, q := range smp.Summary.Quantiles {
+			add(name, with(labels, "quantile", promFloat(q.Quantile)))
+		}
+	default:
+		add(name, labels)
+		return
+	}
+	add(name+"_sum", labels)
+	add(name+"_count", labels)
+}
+
+func with(labels map[string]string, name, value string) map[string]string {
+	out := maps.Clone(labels)
+	out[name] = value
+	return out
+}
+
+// promFloat renders a bound or quantile as the exposition writes it: an
+// integer bare, any other value in Go's shortest form.
+func promFloat(v float64) string {
+	if v == math.Trunc(v) && math.Abs(v) < 1e15 {
+		return strconv.FormatInt(int64(v), 10)
+	}
+	return strconv.FormatFloat(v, 'g', -1, 64)
 }
 
 // condition checks a selector on the condition family: a code matcher of

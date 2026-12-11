@@ -11,7 +11,7 @@ Only test code imports it, so none of its dependencies reach your binary. It is 
 apptest is built for Go apps that ship Prometheus and Loki alert rules, keep package boundaries that the compiler does not hold, or both.
 
 - `importrules` reads `go list -deps` for each build you name and parses the imports of every source file whatever its build tags, so a file for another OS or behind a tag cannot hide an import. A rule whose package was renamed fails instead of passing forever.
-- `alertrules.CheckPromQL` builds your registry as your app does and checks every series, label and grouping label a rule reads against what the page serves. It holds condition rules to your `health.Codes` list and checks that the condition family serves your condition read at scrape time.
+- `alertrules.CheckPromQL` builds your registry as your app does and checks every series, label, label value and grouping label a rule reads against what the page serves. It holds condition rules to your `health.Codes` list and checks that the condition family serves your condition read at scrape time.
 - `alertrules.CheckLogQL` runs each LogQL pipeline over the log lines your own handler renders, so a renamed message, field or level fails the test that wrote the line.
 - Each finding is one test error naming the rule, and every finding is reported, not only the first.
 
