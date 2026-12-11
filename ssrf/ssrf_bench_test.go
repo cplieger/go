@@ -218,7 +218,7 @@ func BenchmarkSafeControl_AcceptedIP(b *testing.B) {
 	control := safeControl(isPublicAddr, map[uint16]struct{}{443: {}}, nil)
 	b.ReportAllocs()
 	for b.Loop() {
-		if err := control("tcp4", "8.8.8.8:443", nil); err != nil {
+		if err := control(b.Context(), "tcp4", "8.8.8.8:443", nil); err != nil {
 			b.Fatal(err)
 		}
 	}
@@ -504,12 +504,12 @@ func TestControlHookAcceptPathIsAllocationFree(t *testing.T) {
 
 	for class, tc := range controlAcceptClasses {
 		t.Run(class, func(t *testing.T) {
-			if err := control(tc.network, tc.address, nil); err != nil {
+			if err := control(t.Context(), tc.network, tc.address, nil); err != nil {
 				t.Fatalf("safeControl(%q, %q) = %v, want nil: the fixture must "+
 					"witness the ACCEPT path to be measuring it", tc.network, tc.address, err)
 			}
 			if got := testing.AllocsPerRun(200, func() {
-				errSink = control(tc.network, tc.address, nil)
+				errSink = control(t.Context(), tc.network, tc.address, nil)
 			}); got != 0 {
 				t.Errorf("safeControl(%q, %q) allocated %v times per run, want 0: "+
 					"the Control hook re-validates the connected IP on every socket "+
@@ -534,12 +534,12 @@ func TestControlHookAcceptPathIsAllocationFreeUnderACustomPolicy(t *testing.T) {
 	control := safeControl(allowAll, controlPorts, nil)
 	const network, address = "tcp4", "10.0.0.1:443"
 
-	if err := control(network, address, nil); err != nil {
+	if err := control(t.Context(), network, address, nil); err != nil {
 		t.Fatalf("safeControl(%q, %q) with an allow-all policy = %v, want nil",
 			network, address, err)
 	}
 	if got := testing.AllocsPerRun(200, func() {
-		errSink = control(network, address, nil)
+		errSink = control(t.Context(), network, address, nil)
 	}); got != 0 {
 		t.Errorf("safeControl(%q, %q) under a custom AddressPolicy allocated %v "+
 			"times per run, want 0: injecting a policy must not add a per-socket "+

@@ -385,14 +385,14 @@ func (p *proxyDialer) originTLSConfig(addr string) *tls.Config {
 // dial routes one connection for scheme: direct with the guard when fn
 // answers nil, else through the proxy to what targets returns.
 func (p *proxyDialer) dial(ctx context.Context, scheme, network, addr string) (net.Conn, error) {
-	if err := refuseProtocols(p.tr, p.logger); err != nil {
+	if err := refuseProtocols(ctx, p.tr, p.logger); err != nil {
 		return nil, err
 	}
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
 		return p.direct(ctx, network, addr)
 	}
-	if portErr := checkAllowedPort(p.allowedPorts, p.logger, host, port, "dial"); portErr != nil {
+	if portErr := checkAllowedPort(ctx, p.allowedPorts, p.logger, host, port, "dial"); portErr != nil {
 		return nil, portErr
 	}
 	u, fnErr := p.fn(routeRequest(ctx, scheme, net.JoinHostPort(host, port)))
@@ -402,7 +402,7 @@ func (p *proxyDialer) dial(ctx context.Context, scheme, network, addr string) (n
 	case u == nil:
 		return p.direct(ctx, network, addr)
 	case network != networkTCP && network != networkTCP4 && network != networkTCP6:
-		orDefault(p.logger).Warn("ssrf dial blocked", "reason", "disallowed_network")
+		orDefault(p.logger).Log(ctx, slog.LevelWarn, "ssrf dial blocked", "reason", "disallowed_network")
 		return nil, ssrfErr(KindNonPublicIP, "", "SSRF dial: disallowed network", nil).withValue(network)
 	}
 	pt, reason := parseProxyURL(u)
@@ -435,14 +435,14 @@ func (p *proxyDialer) targets(ctx context.Context, network, host string) ([]tunn
 		if err != nil {
 			return nil, err
 		}
-		for _, ip := range capDialList(p.logger, safe) {
+		for _, ip := range capDialList(ctx, p.logger, safe) {
 			if network == networkTCP || (network == networkTCP4) == ip.Is4() {
 				out = append(out, tunnelTarget{ip: ip})
 			}
 		}
 	}
 	if len(out) == 0 {
-		orDefault(p.logger).Debug("ssrf dial failed", "reason", "no_suitable_address")
+		orDefault(p.logger).Log(ctx, slog.LevelDebug, "ssrf dial failed", "reason", "no_suitable_address")
 		return nil, &dialError{msg: "dial: no address of the network's family"}
 	}
 	return out, nil
@@ -563,7 +563,7 @@ func (p *proxyDialer) open(ctx context.Context, pt *proxyTarget, proxyIPs []neti
 func (p *proxyDialer) dialProxy(ctx context.Context, pt *proxyTarget, ips []netip.Addr) (net.Conn, ProxyReason, error) {
 	d := p.dialer
 	d.Control, d.ControlContext = nil, nil
-	dialList := capDialList(p.logger, ips)
+	dialList := capDialList(ctx, p.logger, ips)
 	deadline := dialDeadline(ctx, &d)
 	var lastErr error
 	for i, ip := range dialList {

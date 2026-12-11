@@ -130,7 +130,7 @@ ssrf has no IP allow or deny lists beyond `WithAddressPolicy`, no hostname allow
 
 ## Credits
 
-The socket-time check uses a `net.Dialer` `Control` hook the way [safedialer](https://github.com/mccutchen/safedialer) and [safeurl](https://github.com/doyensec/safeurl) do. safedialer adapts Andrew Ayer's 2019 post on preventing SSRF in Go. The typed error kinds and the port allowlist with no allow-all setting also follow safeurl.
+The socket-time check uses a `net.Dialer` `ControlContext` hook the way [safedialer](https://github.com/mccutchen/safedialer) and [safeurl](https://github.com/doyensec/safeurl) do. safedialer adapts Andrew Ayer's 2019 post on preventing SSRF in Go. The typed error kinds and the port allowlist with no allow-all setting also follow safeurl.
 
 ## Documentation
 
