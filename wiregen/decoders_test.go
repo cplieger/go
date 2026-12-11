@@ -3,7 +3,6 @@ package wiregen_test
 import (
 	"encoding/json"
 	"math"
-	"net/http"
 	"reflect"
 	"strings"
 	"testing"
@@ -11,7 +10,6 @@ import (
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/wiregen/v3"
 	"github.com/cplieger/go/wiregen/v3/testdata/basic"
-	"github.com/cplieger/go/wiregen/v3/testdata/client"
 	"github.com/cplieger/go/wiregen/v3/testdata/edges"
 	"github.com/cplieger/go/wiregen/v3/testdata/integers"
 )
@@ -352,9 +350,6 @@ func TestMachineIntegerWidth(t *testing.T) {
 		r.OpenAPI = wiregen.OpenAPIInfo{Title: "t", Version: "0"}
 		return r
 	}
-	query := func(t *testing.T) *testRegistry {
-		return newEndpointRegistry(t, httpwire.Endpoint{Name: "admin.users", Method: http.MethodGet, Path: "/api/admin/users", Query: typ[integers.MachineQuery](), Response: typ[client.Item]()})
-	}
 	t.Run("386", func(t *testing.T) {
 		t.Setenv("GOARCH", "386")
 		const i, u = `{"maximum":2147483647,"minimum":-2147483648,"type":"integer"}`, `{"maximum":4294967295,"minimum":0,"type":"integer"}`
@@ -372,10 +367,6 @@ func TestMachineIntegerWidth(t *testing.T) {
 		if got[0] != "ok" || !strings.Contains(got[1], "expected an integer from -2147483648 to 2147483647") || !strings.Contains(got[2], "$.machine.p: expected an integer from 0 to 4294967295") {
 			t.Errorf("verdicts = %q, want ok, then the int32 and uint32 range refusals", got)
 		}
-		params, _ := json.Marshal(operation(t, mustGen(t, query(t).openapiFile), "get", "/api/admin/users")["parameters"])
-		if want := `"schema":` + i; !strings.Contains(string(params), want) {
-			t.Errorf("query parameters = %s, want the key's schema %s", params, i)
-		}
 	})
 	t.Run("amd64", func(t *testing.T) {
 		t.Setenv("GOARCH", "amd64")
@@ -384,10 +375,6 @@ func TestMachineIntegerWidth(t *testing.T) {
 			if want := integersPkg + ".Machine." + f + ": can pass ±(2^53 - 1)"; err == nil || !strings.Contains(err.Error(), want) {
 				t.Errorf("Generate = %v, want it to name %q", err, want)
 			}
-		}
-		_, err = query(t).typesFile(t.Context())
-		if want := integersPkg + ".MachineQuery.Key: can pass ±(2^53 - 1)"; err == nil || !strings.Contains(err.Error(), want) {
-			t.Errorf("Generate of the query = %v, want it to name %q", err, want)
 		}
 	})
 }

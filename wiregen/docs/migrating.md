@@ -2,6 +2,20 @@
 
 Each breaking release of wiregen v3 lists here what to change before upgrading to it, newest first, in three parts: your source, the wire, and stored state.
 
+## Upgrading to v3.0.0-dev.33
+
+### Source
+
+- Hand `Registry.Table` the table `httpwire.Derive` returned: `Generate` refuses a copy of it, or a table Derive never saw, with `pass the table through httpwire.Derive`. An edit made to the table after `Derive` is never checked, so derive the table again after changing it. `Generate` no longer repeats Derive's checks of names, methods, paths, kinds, successes, content types, schemes, codes, `Params` and URL arguments.
+
+### Wire
+
+- Each success of a JSON row declares optional `Location` and `ETag` response headers, which httpwire's `Status[T]` sets when its handler gives them. Regenerate the document; `WIRE_VERSION` moves with it.
+
+### Stored state
+
+None. Regenerate every output and commit it, and deploy the regenerated document and client together.
+
 ## Upgrading to v3.0.0-dev.30
 
 ### Source

@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/chartdata/v2"
-	"github.com/cplieger/go/measure/v2"
+	"github.com/cplieger/go/measure/v3"
 )
 
 // The bubble's clock starts at midnight UTC 2000-01-01, a multiple of every
@@ -455,10 +455,11 @@ func TestSamplerKeepsAtMostMaxLabelSets(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		reg := measure.NewRegistry("")
 		agents := measure.NewGaugeDesc("turns", "h", measure.UnitCount, []string{"agent"}, measure.WithExport(measure.ExportChartdata))
-		reg.MustRegister(measure.NewCollector(func(_ context.Context, e *measure.Emitter) {
+		reg.MustRegister(measure.NewCollector(func(_ context.Context, e *measure.Emitter) error {
 			for i := range chartdata.MaxLabelSets + 5 {
 				e.Emit(agents, 1, strconv.Itoa(1_000_000+i))
 			}
+			return nil
 		}, agents))
 		var logs logCapture
 		track := chartdata.Sampled(agents, chartdata.By("agent"))
@@ -493,10 +494,11 @@ const dropLog = "more label sets or series than the sampler holds"
 func churn(reg *measure.Registry, agents func() []string) *measure.Desc {
 	turns := measure.NewGaugeDesc("turns", "h", measure.UnitCount, []string{"agent"},
 		measure.WithExport(measure.ExportChartdata), measure.WithUnbounded("agent"))
-	reg.MustRegister(measure.NewCollector(func(_ context.Context, e *measure.Emitter) {
+	reg.MustRegister(measure.NewCollector(func(_ context.Context, e *measure.Emitter) error {
 		for _, a := range agents() {
 			e.Emit(turns, 1, a)
 		}
+		return nil
 	}, turns))
 	return turns
 }
@@ -623,7 +625,7 @@ func TestSamplerKeepsTheHeldLabelSetsOverANewOneThatSortsFirst(t *testing.T) {
 					measure.WithExport(measure.ExportChartdata), measure.WithUnbounded("agent"))
 				var mu sync.Mutex
 				newcomer := false
-				reg.MustRegister(measure.NewCollector(func(_ context.Context, e *measure.Emitter) {
+				reg.MustRegister(measure.NewCollector(func(_ context.Context, e *measure.Emitter) error {
 					mu.Lock()
 					defer mu.Unlock()
 					if newcomer {
@@ -632,6 +634,7 @@ func TestSamplerKeepsTheHeldLabelSetsOverANewOneThatSortsFirst(t *testing.T) {
 					for i := range chartdata.MaxLabelSets {
 						e.Emit(turns, 1, "m"+strconv.Itoa(10_000+i))
 					}
+					return nil
 				}, turns))
 				var opts []chartdata.TrackOption
 				if tc.by {
@@ -674,7 +677,7 @@ func TestSamplerFreesThePlaceOfAnIdleLabelSetInALiveSeries(t *testing.T) {
 			measure.WithExport(measure.ExportChartdata), measure.WithUnbounded("dc", "host"))
 		var mu sync.Mutex
 		idle := false
-		reg.MustRegister(measure.NewCollector(func(_ context.Context, e *measure.Emitter) {
+		reg.MustRegister(measure.NewCollector(func(_ context.Context, e *measure.Emitter) error {
 			mu.Lock()
 			defer mu.Unlock()
 			e.Emit(load, 1, "one", "live")
@@ -688,6 +691,7 @@ func TestSamplerFreesThePlaceOfAnIdleLabelSetInALiveSeries(t *testing.T) {
 			if idle {
 				e.Emit(load, 1, "two", "x")
 			}
+			return nil
 		}, load))
 		var logs logCapture
 		track := chartdata.Sampled(load, chartdata.By("dc"))
@@ -728,7 +732,7 @@ func TestSamplerGivesNoPlaceToALabelSetOfASeriesPastTheMost(t *testing.T) {
 					measure.WithExport(measure.ExportChartdata), measure.WithUnbounded("dc", "host"))
 				var mu sync.Mutex
 				second := false
-				reg.MustRegister(measure.NewCollector(func(_ context.Context, e *measure.Emitter) {
+				reg.MustRegister(measure.NewCollector(func(_ context.Context, e *measure.Emitter) error {
 					mu.Lock()
 					defer mu.Unlock()
 					for dc := range 100 { // 5 hosts each, 500 label sets
@@ -742,6 +746,7 @@ func TestSamplerGivesNoPlaceToALabelSetOfASeriesPastTheMost(t *testing.T) {
 					if second {
 						e.Emit(load, 1, tc.grown, "h5")
 					}
+					return nil
 				}, load))
 				var logs logCapture
 				track := chartdata.Sampled(load, chartdata.By("dc"))
@@ -860,10 +865,11 @@ func TestSamplerTakesAnUnusableCounterReadingAsNoReading(t *testing.T) {
 				jobs := measure.NewCounterDesc("jobs_total", "h", measure.UnitCount, nil)
 				var mu sync.Mutex
 				total := 10.0
-				reg.MustRegister(measure.NewCollector(func(_ context.Context, e *measure.Emitter) {
+				reg.MustRegister(measure.NewCollector(func(_ context.Context, e *measure.Emitter) error {
 					mu.Lock()
 					defer mu.Unlock()
 					e.Emit(jobs, total)
+					return nil
 				}, jobs))
 				set := func(v float64) {
 					mu.Lock()
@@ -980,7 +986,7 @@ func usableKinds() []usableKind {
 	value := func(d func() *measure.Desc, usable, unusable func(f *readings, set string) float64, opts ...chartdata.TrackOption) func(*measure.Registry, *readings) *chartdata.Track {
 		return func(reg *measure.Registry, f *readings) *chartdata.Track {
 			desc := d()
-			reg.MustRegister(measure.NewCollector(func(_ context.Context, e *measure.Emitter) {
+			reg.MustRegister(measure.NewCollector(func(_ context.Context, e *measure.Emitter) error {
 				f.emitEach(len(desc.Declaration().Labels), func(key, host string, ok bool) {
 					labels := []string{key}
 					if len(desc.Declaration().Labels) == 2 {
@@ -992,6 +998,7 @@ func usableKinds() []usableKind {
 					}
 					e.Emit(desc, v, labels...)
 				})
+				return nil
 			}, desc))
 			return chartdata.Sampled(desc, opts...)
 		}
@@ -1009,7 +1016,7 @@ func usableKinds() []usableKind {
 		return func(reg *measure.Registry, f *readings) *chartdata.Track {
 			desc := measure.NewHistogramDesc("wait_seconds", "h", measure.UnitSeconds, []string{"agent"}, []float64{1, 2, 4},
 				measure.WithExport(measure.ExportChartdata), measure.WithUnbounded("agent"))
-			reg.MustRegister(measure.NewCollector(func(_ context.Context, e *measure.Emitter) {
+			reg.MustRegister(measure.NewCollector(func(_ context.Context, e *measure.Emitter) error {
 				f.emitEach(1, func(key, _ string, usable bool) {
 					if usable {
 						f.totals[key]++ // an observation of 0.5
@@ -1017,6 +1024,7 @@ func usableKinds() []usableKind {
 					n := uint64(f.totals[key])
 					e.EmitHistogram(desc, []uint64{n, n, n}, n, f.totals[key]/2, key)
 				})
+				return nil
 			}, desc))
 			return chartdata.Sampled(desc, opt, chartdata.By("agent"))
 		}
@@ -1235,7 +1243,7 @@ func TestSamplerForgetsTheLeastRecentlyChangedBaselinePastTheCap(t *testing.T) {
 				}
 				var mu sync.Mutex
 				at := 0
-				reg.MustRegister(measure.NewCollector(func(_ context.Context, e *measure.Emitter) {
+				reg.MustRegister(measure.NewCollector(func(_ context.Context, e *measure.Emitter) error {
 					mu.Lock()
 					defer mu.Unlock()
 					tc.emit(e, d, "a", tc.a[at])
@@ -1244,6 +1252,7 @@ func TestSamplerForgetsTheLeastRecentlyChangedBaselinePastTheCap(t *testing.T) {
 							tc.emit(e, d, o, 1)
 						}
 					}
+					return nil
 				}, d))
 				opts := []chartdata.TrackOption{chartdata.By("agent")}
 				if tc.opt != nil {

@@ -7,20 +7,11 @@ import (
 	"github.com/cplieger/go/httpserver/v3"
 )
 
-// FuzzStaticTokenVerifier drives NewStaticTokenVerifier(...).Verify over
-// arbitrary configured/presented pairs and asserts, for every input:
-//
-//  1. It never panics (fuzz-harness invariant).
-//  2. Fail-closed: an empty configured secret NEVER verifies, whatever is
-//     presented — including the empty string, the sha256("")==sha256("")
-//     trap the constructor guard exists for — and the zero-value verifier
-//     behaves identically.
-//  3. String-equality oracle: for a non-empty configured secret the decision
-//     equals plain string equality. The hash-then-compare pipeline changes
-//     the timing profile, never the accept set — no false accepts from a
-//     hashing bug (truncated digest, wrong input hashed), no false rejects.
-//  4. Identity: every non-empty configured secret verifies against itself,
-//     and the verifier is reusable (a second Verify sees the same digest).
+// FuzzStaticTokenVerifier asserts, for every configured and presented pair,
+// that Verify never panics; an empty configured secret and the zero verifier
+// accept nothing, the empty string included; a non-empty secret accepts
+// exactly what string equality would; and a secret verifies against itself
+// on every call.
 func FuzzStaticTokenVerifier(f *testing.F) {
 	seeds := [][2]string{
 		{"", ""},

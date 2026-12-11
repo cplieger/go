@@ -122,13 +122,10 @@ func compressesStatus(status int) bool {
 
 // Gzip returns middleware that gzips a response when the request offers gzip
 // and the response has no Content-Encoding, a WithGzipTypes Content-Type, a
-// status other than 1xx, 204, 206 or 304, and WithGzipMinBytes of body. Every
-// response of a listed type with no Content-Encoding and a final status other
-// than 204 carries Vary: Accept-Encoding, whatever the outcome; a compressed
-// one drops Content-Length and Accept-Ranges and weakens its ETag. Until the
-// size is reached the status and body are held back, and a Flush or the
-// handler's return sends them as written. Place it inside Recoverer, so a
-// panic before that point still answers 500.
+// status other than 1xx, 204, 206 or 304, and WithGzipMinBytes of body. Until
+// that size the status and body are held back, and a Flush or the handler's
+// return sends them as written. Place it inside Recoverer. docs/middleware.md
+// gives the Vary, ETag and Content-Length rules.
 func Gzip(opts ...GzipOption) Middleware {
 	c := &gzipConfig{minBytes: defaultGzipMinBytes, types: []string{"application/json", "+json"}}
 	for _, o := range opts {

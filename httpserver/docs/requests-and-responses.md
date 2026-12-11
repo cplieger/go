@@ -94,7 +94,7 @@ httpserver's own test runs it over the package with `CodeSpecs()`, and a library
 
 `LimitBody(w, r, maxBytes)` wraps the body in `http.MaxBytesReader`. A read past the cap fails with a `*http.MaxBytesError`, which you test with `errors.AsType`, and nothing is written, so the status is yours. Detect an over-limit body on the read error, never on the close.
 
-`LimitBody` also asks `net/http` to close the connection instead of reading the rest of an oversized body. It reaches the server's own writer through the `Unwrap` chain, so this is best effort. A middleware that does not unwrap blocks it, and so does `RouteTimeout`, whose buffering writer cannot be unwrapped.
+`LimitBody` also asks `net/http` to close the connection instead of reading the rest of an oversized body. It reaches the server's own writer through the `Unwrap` chain, so this is best effort. A middleware that does not unwrap blocks it, and so does `RouteTimeout`, whose buffering writer cannot be unwrapped, or a writer `net/http` did not make, such as an `httptest.ResponseRecorder`. The read still fails in each case, which is why the read error is the signal to act on. Apart from this, `net/http` closes the connection anyway when more than 256 KiB of the body is left unread.
 
 | Function | Cap | On failure |
 | --- | --- | --- |

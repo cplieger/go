@@ -53,18 +53,11 @@ func TestCanonicalRequestPath(t *testing.T) {
 	}
 }
 
-// TestCanonicalRequestPathAgreesWithServeMuxRedirect is the oracle for the whole
-// surface: it drives a REAL http.ServeMux and asserts the function's verdict
-// matches what the mux actually does with the same path. A non-canonical
-// spelling must draw the 307 (with the cleaned path as its Location) that no
-// registered pattern can intercept, and a canonical one must reach the handler.
-//
-// The mux carries a single "/" catch-all, which is what makes this an oracle for
-// the CLEANING step alone: with only that pattern registered the trailing-slash
-// redirect can never fire (it needs an exact match on path+"/"), so a 307 here
-// can only be the canonicalization. Inputs are unreserved ASCII, so
-// r.URL.EscapedPath() — the value the mux actually cleans — is the input
-// verbatim.
+// TestCanonicalRequestPathAgreesWithServeMuxRedirect drives a real ServeMux: a
+// non-canonical spelling must draw the 307 to the cleaned path, and a canonical
+// one must reach the handler. Only a "/" catch-all is registered, so the
+// trailing-slash redirect cannot fire, and the inputs are unreserved ASCII, so
+// r.URL.EscapedPath() is the input verbatim.
 func TestCanonicalRequestPathAgreesWithServeMuxRedirect(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {

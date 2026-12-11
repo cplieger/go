@@ -129,7 +129,7 @@ Behind a proxy, `ClientIP` is safe only when the trusted set holds every proxy h
 
 When `ctx` is cancelled, `Run` runs the `WithPreDrain` hook, then `srv.Shutdown` drains in-flight requests, then the `WithTeardown` hook runs. All three share one grace budget, 5 seconds unless you set `WithShutdownGrace`. Use the pre-drain hook to mark the instance unready or close long-lived streams, so they do not hold the drain open.
 
-When `Serve` returns before `ctx` is cancelled, for example because the listener failed, `Run` still waits for in-flight requests, but neither hook runs. Pass `WithServeExit` to run your teardown after that wait too. A `Run` error caused by the grace running out wraps `ErrShutdownGraceExpired`. [Server and shutdown](docs/server.md) has the full sequence.
+When `Serve` returns before `ctx` is cancelled, for example because the listener failed, `Run` still waits for in-flight requests, but neither hook runs. Pass `WithServeExit` to run your teardown after that wait too. When the grace running out is the whole result, the `Run` error wraps `ErrShutdownGraceExpired`. A serve error joined with an expired drain is not marked, and carries `context.DeadlineExceeded` instead. [Server and shutdown](docs/server.md) has the full sequence.
 
 ## Moving from v1
 

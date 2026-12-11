@@ -3,6 +3,7 @@ package httpserver_test
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -12,6 +13,7 @@ import (
 	"net/http/httptest"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -507,17 +509,11 @@ func TestRun_slowTeardownStillRunsWithinGrace(t *testing.T) {
 	})
 }
 
-// TestRun_holdsRequestOpenAcrossShutdown pins the ONE shared grace budget: an
-// in-flight request is drained first, and the teardown deadline still sits
-// exactly grace from when shutdown began rather than grace after the drain
-// finished.
-//
-// It runs inside a synctest bubble over an in-memory listener, which is what
-// makes "exactly" the right word. On a real clock the assertion could only be
-// `span <= grace + 250ms` — a tolerance wide enough that a per-phase timeout
-// pushing the deadline out by 100ms would have passed. In synthetic time the
-// span is an equality, and the two sleeps the test needed (400ms of in-flight
-// handler, 50ms of settling) cost nothing: the test went from 0.53s to 0.00s.
+// TestRun_holdsRequestOpenAcrossShutdown pins the one shared grace budget: an
+// in-flight request is drained, and the teardown deadline still sits exactly
+// grace after shutdown began. A synctest bubble over an in-memory listener
+// makes that an equality, where a real clock would need a tolerance a
+// per-phase timeout could hide in.
 func TestRun_holdsRequestOpenAcrossShutdown(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ln := newPipeListener()
@@ -1055,6 +1051,90 @@ func TestWithSlogErrorLog_dropsALevelTheDefaultDisables(t *testing.T) {
 	}
 }
 
+// serveTLSErrorLog runs a real TLS server behind WithSlogErrorLog, lets client
+// talk to it over a raw connection, and returns the client's address and the
+// lines the server logged. net/http closes a plaintext client's connection
+// before it logs, so the lines are read only after ts.Close, which waits for
+// every connection's serve goroutine to end.
+func serveTLSErrorLog(t *testing.T, client func(raw net.Conn)) (string, []string) {
+	capture := &captureHandler{}
+	swapDefaultLogger(t, slog.New(capture))
+	ts := httptest.NewUnstartedServer(http.NotFoundHandler())
+	ts.Config = httpserver.New(http.NotFoundHandler(), httpserver.WithSlogErrorLog(slog.LevelWarn))
+	ts.EnableHTTP2 = true
+	ts.StartTLS()
+	t.Cleanup(ts.Close)
+
+	raw, err := net.Dial("tcp", ts.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+	if err := raw.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	client(raw)
+	if _, err := io.Copy(io.Discard, raw); err != nil {
+		t.Fatalf("waiting for the server to close: %v", err)
+	}
+	ts.Close()
+	var lines []string
+	for _, r := range capture.snapshot() {
+		lines = append(lines, r.Message)
+	}
+	return raw.LocalAddr().String(), lines
+}
+
+func TestWithSlogErrorLog_redactsTheHTTP2GreetingAPeerSent(t *testing.T) {
+	const greeting = "PEER-SECRET-0123456789ab"
+	addr, lines := serveTLSErrorLog(t, func(raw net.Conn) {
+		conn := tls.Client(raw, &tls.Config{InsecureSkipVerify: true, NextProtos: []string{"h2"}})
+		if err := conn.Handshake(); err != nil {
+			t.Fatal(err)
+		}
+		if p := conn.ConnectionState().NegotiatedProtocol; p != "h2" {
+			t.Fatalf("negotiated %q, want h2", p)
+		}
+		if _, err := io.WriteString(conn, greeting); err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.Copy(io.Discard, conn)
+	})
+	want := fmt.Sprintf("http2: server: error reading preface from client %s: bogus greeting of %d bytes (redacted)", addr, len(strconv.Quote(greeting)))
+	if !slices.Equal(lines, []string{want}) {
+		t.Errorf("logged %q, want [%q]", lines, want)
+	}
+}
+
+func TestWithSlogErrorLog_redactsATLSHandshakeReason(t *testing.T) {
+	const proto = "PEER-SECRET-alpn"
+	addr, lines := serveTLSErrorLog(t, func(raw net.Conn) {
+		conn := tls.Client(raw, &tls.Config{InsecureSkipVerify: true, NextProtos: []string{proto}})
+		if err := conn.Handshake(); err == nil {
+			t.Fatal("the handshake offering only an unknown protocol succeeded")
+		}
+	})
+	// crypto/tls's negotiateALPN quotes the protocols the client offered.
+	reason := fmt.Sprintf("tls: client requested unsupported application protocols (%q)", []string{proto})
+	want := fmt.Sprintf("http: TLS handshake error from %s: reason of %d bytes (redacted)", addr, len(reason))
+	if !slices.Equal(lines, []string{want}) {
+		t.Errorf("logged %q, want [%q]", lines, want)
+	}
+}
+
+// net/http's own reason for a plaintext request carries no peer bytes.
+func TestWithSlogErrorLog_keepsTheFixedPlaintextReason(t *testing.T) {
+	addr, lines := serveTLSErrorLog(t, func(raw net.Conn) {
+		if _, err := io.WriteString(raw, "GET /PEER-SECRET HTTP/1.1\r\nHost: x\r\n\r\n"); err != nil {
+			t.Fatal(err)
+		}
+	})
+	want := "http: TLS handshake error from " + addr + ": client sent an HTTP request to an HTTPS server"
+	if !slices.Equal(lines, []string{want}) {
+		t.Errorf("logged %q, want [%q]", lines, want)
+	}
+}
+
 func TestNew_errorLogDefaultUnchanged(t *testing.T) {
 	// Neither option passed: the default stays net/http's standard logger (nil),
 	// so the additions change no existing default.
@@ -1300,15 +1380,10 @@ func TestRun_cleanShutdownIsNotMarkedAsGraceExpiry(t *testing.T) {
 	}
 }
 
-// TestMaxHeaderValueCountRefusalIsInvisibleToTheChain pins the claim New's
-// doc makes about Go 1.27's Server.MaxHeaderValueCount: the 431 it answers is
-// produced BELOW the handler, so neither Logging's access line nor
-// SecurityHeaders' headers appear on it.
-//
-// It is a tripwire on a stdlib behavior the library documents rather than owns.
-// If net/http ever moves that refusal above the handler, the doc note becomes
-// wrong and this test says so — which is the only way a "your access log cannot
-// see this" claim stays true.
+// TestMaxHeaderValueCountRefusalIsInvisibleToTheChain pins docs/server.md's
+// claim about Go 1.27's Server.MaxHeaderValueCount: its 431 is produced below
+// the handler, so neither Logging's access line nor SecurityHeaders' headers
+// appear on it. If net/http moves that refusal above the handler, this fails.
 func TestMaxHeaderValueCountRefusalIsInvisibleToTheChain(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		logs := &captureHandler{}
@@ -1337,15 +1412,13 @@ func TestMaxHeaderValueCountRefusalIsInvisibleToTheChain(t *testing.T) {
 			t.Fatalf("status = %d, want 431", resp.StatusCode)
 		}
 		if got := resp.Header.Get("X-Content-Type-Options"); got != "" {
-			t.Errorf("X-Content-Type-Options = %q on the 431; SecurityHeaders now reaches it, so New's doc note is stale", got)
+			t.Errorf("X-Content-Type-Options = %q on the 431; SecurityHeaders now reaches it, so docs/server.md's note is stale", got)
 		}
 		if n := len(logs.snapshot()); n != 0 {
-			t.Errorf("Logging emitted %d access lines for a 431; the refusal now reaches the chain, so New's doc note is stale", n)
+			t.Errorf("Logging emitted %d access lines for a 431; the refusal now reaches the chain, so docs/server.md's note is stale", n)
 		}
-		// The default is what a caller gets when the field is left alone, and the
-		// doc names the number.
 		if http.DefaultMaxHeaderValueCount != 500 {
-			t.Errorf("http.DefaultMaxHeaderValueCount = %d, want 500 (New's doc names it)", http.DefaultMaxHeaderValueCount)
+			t.Errorf("http.DefaultMaxHeaderValueCount = %d, want 500 (docs/server.md names it)", http.DefaultMaxHeaderValueCount)
 		}
 	})
 }

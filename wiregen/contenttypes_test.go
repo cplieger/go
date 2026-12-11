@@ -33,25 +33,10 @@ func TestRawContentTypes(t *testing.T) {
 	})
 }
 
-func TestRawContentTypesRefused(t *testing.T) {
-	for _, c := range []struct {
-		name  string
-		types []string
-		want  string
-	}{
-		{name: "an empty type", types: []string{"image/png", ""}, want: `endpoint files.read content type "" is not a media type`},
-		{name: "no subtype", types: []string{"image"}, want: `endpoint files.read content type "image" is not a media type`},
-		{name: "a type listed twice", types: []string{"image/png", "IMAGE/PNG"}, want: "endpoint files.read lists content type IMAGE/PNG twice"},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			requireGenerateError(t, newEndpointRegistry(t, rawEndpoint(c.types...)), c.want)
-		})
-	}
-}
-
 // The transport compares a media type by type and subtype alone, so a
-// declared type carrying parameters is refused (docs/http-client.md
-// "Transport module": a types entry carries no parameters).
+// declared type carrying parameters, which Derive takes, is refused
+// (docs/http-client.md "Transport module": a types entry carries no
+// parameters).
 func TestContentTypeParametersRefused(t *testing.T) {
 	for _, ct := range []string{"text/plain; charset=utf-8", "text/plain;"} {
 		t.Run(ct, func(t *testing.T) {
