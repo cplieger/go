@@ -117,7 +117,7 @@ if err != nil {
 client := httpclient.New(30*time.Second, httpclient.WithProxy(proxy))
 ```
 
-A refusal is a `*ProxyError`. Its `ProxyReason()` method returns the rule alone, a fixed text such as `has_path`, for a config layer that names the setting itself. envx's `Proxy`, in envx's next dev tag, reads the three variables and calls `ProxyFunc` in one line.
+A refusal is a `*ProxyError`. Its `ProxyReason()` method returns the rule alone, a fixed text such as `has_path`, for a config layer that names the setting itself. envx's `Proxy` reads the three variables and calls `ProxyFunc` in one line.
 
 `ProxyFunc` matches hosts as net/http does for the same three variables: an `https` request takes the HTTPS proxy, an `http` request takes the HTTP proxy, a host `NO_PROXY` names dials direct, and `localhost` and loopback addresses are never proxied. Each proxy must be a full `http://`, `https://`, `socks5://` or `socks5h://` URL with a host, an optional port, no path other than `/`, no query and no fragment, an empty `#` aside: the four schemes net/http's transport dials. A bare `host:port` is refused rather than read as `http`, and any other scheme is refused as `unsupported_scheme`. The host is an IP address, a zoned IPv6 link-local one such as `[fe80::1%25eth0]` included, or an ASCII DNS name, an internationalized one in its `xn--` form. Its labels are 1 to 63 letters, digits, hyphens or underscores and neither start nor end with a hyphen, the name is at most 253 bytes, and its last label is not a number, which would make `127.1` or `proxy.123` an IPv4 address to a browser. Any other host is refused as `bad_host`.
 
