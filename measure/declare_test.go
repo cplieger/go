@@ -35,8 +35,8 @@ func TestRegisterRefusesAContradictoryDeclaration(t *testing.T) {
 		{"totalOnHistogram", NewHistogram("sizes_total", "h", UnitNone), `ends in "_total" but declares a kind other than counter`},
 		{"totalOnStateSet", NewStateSet("mode_total", "h", []string{"mode"}, []string{"a"}), `ends in "_total" but declares a kind other than counter`},
 		{"totalOnInfo", NewInfo("build_total", "h", []string{"version"}), `ends in "_total" but declares a kind other than counter`},
-		{"totalOnGaugeDesc", NewCollector(func(context.Context, *Emitter) {}, NewGaugeDesc("rows_total", "h", UnitCount, nil)), `ends in "_total" but declares a kind other than counter`},
-		{"secondsOnHistogramDesc", NewCollector(func(context.Context, *Emitter) {},
+		{"totalOnGaugeDesc", NewCollector(func(context.Context, *Emitter) error { return nil }, NewGaugeDesc("rows_total", "h", UnitCount, nil)), `ends in "_total" but declares a kind other than counter`},
+		{"secondsOnHistogramDesc", NewCollector(func(context.Context, *Emitter) error { return nil },
 			NewHistogramDesc("wait_seconds", "h", UnitCount, nil, nil)), `base-unit suffix that contradicts its declared unit`},
 		{
 			"unboundedOnMetric", NewLabeledCounter("turns_total", "h", UnitCount, []string{"agent"}, WithUnbounded("agent")),
@@ -46,7 +46,7 @@ func TestRegisterRefusesAContradictoryDeclaration(t *testing.T) {
 			"unboundedOnBoth", NewLabeledGauge("depth", "h", UnitCount, []string{"path"}, WithUnbounded("path"), WithExport(ExportBoth)),
 			"unbounded label and is served on /metrics",
 		},
-		{"unboundedOnMetricDesc", NewCollector(func(context.Context, *Emitter) {},
+		{"unboundedOnMetricDesc", NewCollector(func(context.Context, *Emitter) error { return nil },
 			NewGaugeDesc("depth", "h", UnitCount, []string{"path"}, WithUnbounded("path"))), "is served on /metrics"},
 		{
 			"unboundedNotALabel", NewLabeledGauge("depth", "h", UnitCount, []string{"queue"}, WithUnbounded("path"), chart),
@@ -56,13 +56,13 @@ func TestRegisterRefusesAContradictoryDeclaration(t *testing.T) {
 		{"exportOffTheList", NewGauge("depth", "h", UnitCount, WithExport(Export(7))), "export that is not metric, chartdata or both"},
 		{"bucketsOnCounter", NewCounter("events_total", "h", UnitCount, WithBuckets([]float64{1})), "WithBuckets on a metric that is not a histogram instrument"},
 		{"bucketsOnGauge", NewLabeledGauge("depth", "h", UnitCount, []string{"q"}, WithBuckets(nil)), "not a histogram instrument"},
-		{"bucketsOnHistogramDesc", NewCollector(func(context.Context, *Emitter) {},
+		{"bucketsOnHistogramDesc", NewCollector(func(context.Context, *Emitter) error { return nil },
 			NewHistogramDesc("wait_seconds", "h", UnitSeconds, nil, nil, WithBuckets([]float64{1}))), "not a histogram instrument"},
 		{"seedOnCounter", NewCounter("events_total", "h", UnitCount, WithSeed([]string{})), "WithSeed on a metric that takes no seed"},
 		{"seedOnGauge", NewGauge("depth", "h", UnitCount, WithSeed()), "takes no seed"},
 		{"seedOnHistogram", NewHistogram("wait_seconds", "h", UnitSeconds, WithSeed()), "takes no seed"},
 		{"seedOnInfo", NewInfo("build_info", "h", []string{"version"}, WithSeed([]string{"1"})), "takes no seed"},
-		{"seedOnReadSeries", NewCollector(func(context.Context, *Emitter) {},
+		{"seedOnReadSeries", NewCollector(func(context.Context, *Emitter) error { return nil },
 			NewGaugeDesc("problem_active", "h", UnitNone, []string{"component"}, WithSeed([]string{"db"}))), "takes no seed"},
 		{
 			"seedArity", NewLabeledCounter("errors_total", "h", UnitCount, []string{"op", "code"}, WithSeed([]string{"get"})),
@@ -77,9 +77,9 @@ func TestRegisterRefusesAContradictoryDeclaration(t *testing.T) {
 		{"stateSetRepeatedState", NewStateSet("mode", "h", []string{"mode"}, []string{"a", "b", "a"}), "state set declares a state twice"},
 		{"stateSetInvalidState", NewStateSet("mode", "h", []string{"mode"}, []string{"a\xff"}), "not valid UTF-8"},
 		{"stateSetEmptyState", NewStateSet("mode", "h", []string{"mode"}, []string{"a", ""}), "declares an empty state"},
-		{"stateSetDescNoStates", NewCollector(func(context.Context, *Emitter) {},
+		{"stateSetDescNoStates", NewCollector(func(context.Context, *Emitter) error { return nil },
 			NewStateSetDesc("mode", "h", []string{"mode"}, nil)), "declares no states"},
-		{"stateSetDescEmptyState", NewCollector(func(context.Context, *Emitter) {},
+		{"stateSetDescEmptyState", NewCollector(func(context.Context, *Emitter) error { return nil },
 			NewStateSetDesc("mode", "h", []string{"mode"}, []string{""})), "declares an empty state"},
 	}
 	for _, tc := range cases {
@@ -91,7 +91,7 @@ func TestRegisterRefusesAContradictoryDeclaration(t *testing.T) {
 
 func TestRegisterAcceptsADeclarationItsNameDoesNotContradict(t *testing.T) {
 	chart := WithExport(ExportChartdata)
-	collect := func(context.Context, *Emitter) {}
+	collect := func(context.Context, *Emitter) error { return nil }
 	cases := []struct {
 		name string
 		m    Metric
@@ -173,7 +173,7 @@ func TestDeclarationCarriesWhatWasDeclared(t *testing.T) {
 	})
 	t.Run("aReadSeries", func(t *testing.T) {
 		d := NewStateSetDesc("health", "Health", []string{"component", "health"}, []string{"ok", "down"})
-		NewRegistry("").MustRegister(NewCollector(func(context.Context, *Emitter) {}, d))
+		NewRegistry("").MustRegister(NewCollector(func(context.Context, *Emitter) error { return nil }, d))
 		checkDeclaration(t, d.Declaration(), Declaration{
 			Name: "health", Help: "Health", Kind: KindStateSet, Unit: UnitNone,
 			Labels: []string{"component", "health"}, States: []string{"ok", "down"}, Source: SourceRead,
@@ -212,9 +212,10 @@ func TestExportDecidesWhatThePageServes(t *testing.T) {
 	both := NewGauge("both", "h", UnitCount, WithExport(ExportBoth))
 	read := NewGaugeDesc("read_chart_only", "h", UnitCount, nil, WithExport(ExportChartdata))
 	readBoth := NewGaugeDesc("read_both", "h", UnitCount, nil, WithExport(ExportBoth))
-	r.MustRegister(metric, chart, both, NewCollector(func(_ context.Context, e *Emitter) {
+	r.MustRegister(metric, chart, both, NewCollector(func(_ context.Context, e *Emitter) error {
 		e.Emit(read, 1)
 		e.Emit(readBoth, 2)
+		return nil
 	}, read, readBoth))
 	chart.Inc("someone")
 
@@ -254,14 +255,16 @@ func TestGatherOfReadsOnlyTheNamedDeclarations(t *testing.T) {
 	other := NewGaugeDesc("other", "h", UnitCount, nil)
 	var storeReads, otherReads int
 	r.MustRegister(reqs, depth,
-		NewCollector(func(_ context.Context, e *Emitter) {
+		NewCollector(func(_ context.Context, e *Emitter) error {
 			storeReads++
 			e.Emit(rows, 3, "posts")
 			e.Emit(size, 4096)
+			return nil
 		}, rows, size),
-		NewCollector(func(_ context.Context, e *Emitter) {
+		NewCollector(func(_ context.Context, e *Emitter) error {
 			otherReads++
 			e.Emit(other, 1)
+			return nil
 		}, other))
 	reqs.Add(2, "200")
 	depth.Set(5)
@@ -318,7 +321,7 @@ func TestGatherOfRefusesWhatTheRegistryDoesNotHold(t *testing.T) {
 	elsewhere := NewGauge("elsewhere_marker", "h", UnitCount)
 	NewRegistry("").MustRegister(elsewhere)
 	desc := NewGaugeDesc("unregistered_marker", "h", UnitCount, nil)
-	_ = NewCollector(func(context.Context, *Emitter) {}, desc)
+	_ = NewCollector(func(context.Context, *Emitter) error { return nil }, desc)
 	loose := NewCounter("loose_marker_total", "h", UnitCount)
 
 	const notRegistered = "GatherOf: a declaration is not registered in this registry"
@@ -380,7 +383,10 @@ func TestGatherOfReportsTheDropsOfTheCollectorsItRan(t *testing.T) {
 	_ = captureDebugLogs(t)
 	r := NewRegistry("")
 	d := NewCounterDesc("reads_total", "h", UnitCount, nil)
-	r.MustRegister(NewCollector(func(_ context.Context, e *Emitter) { e.Emit(d, -1) }, d))
+	r.MustRegister(NewCollector(func(_ context.Context, e *Emitter) error {
+		e.Emit(d, -1)
+		return nil
+	}, d))
 	fams, err := r.GatherOf(t.Context(), d)
 	if err == nil || !strings.Contains(err.Error(), "collector family 0: 1 sample(s) dropped") {
 		t.Errorf("GatherOf error = %v, want the dropped counter sample by family position", err)
@@ -391,6 +397,62 @@ func TestGatherOfReportsTheDropsOfTheCollectorsItRan(t *testing.T) {
 	if len(fams) != 1 || len(fams[0].Samples) != 0 {
 		t.Errorf("GatherOf families = %+v, want reads_total with no samples", fams)
 	}
+}
+
+func TestDeclarationsListWhatTheRegistryHolds(t *testing.T) {
+	noop := func(context.Context, *Emitter) error { return nil }
+	r := NewRegistry("app")
+	reqs := NewLabeledCounter("requests_total", "h", UnitCount, []string{"code"})
+	rows := NewGaugeDesc("rows", "h", UnitCount, []string{"table"})
+	scan := NewHistogramDesc("scan_seconds", "h", UnitSeconds, nil, []float64{1, 5})
+	turns := NewGaugeDesc("turns", "h", UnitCount, []string{"agent"}, WithExport(ExportChartdata), WithUnbounded("agent"))
+	mode := NewStateSet("mode", "h", []string{"mode"}, []string{"on", "off"})
+	depth := NewGauge("depth", "h", UnitCount)
+	r.MustRegister(reqs, NewCollector(noop, rows, scan), turns, mode, depth)
+	if err := r.Register(NewCollector(noop, NewGaugeDesc("fresh", "h", UnitCount, nil), NewGaugeDesc("depth", "h", UnitCount, nil))); err == nil {
+		t.Fatal("Register of a collector whose second family takes a held name = nil, want the collision")
+	}
+
+	got := r.Declarations()
+	names := make([]string, len(got))
+	for i, d := range got {
+		names[i] = d.Name
+	}
+	want := []string{"app_requests_total", "app_rows", "app_scan_seconds", "app_turns", "app_mode", "app_depth"}
+	if !slices.Equal(names, want) {
+		t.Fatalf("Declarations names = %v, want %v: registration order, prefixed, no refused collector, no Go or process family", names, want)
+	}
+	t.Run("eachCarriesItsDeclaration", func(t *testing.T) {
+		if !slices.Equal(got[0].Labels, []string{"code"}) || got[0].Kind != KindCounter {
+			t.Errorf("requests_total = %+v, want a counter labelled code", got[0])
+		}
+		if got[1].Source != SourceRead || !slices.Equal(got[1].Labels, []string{"table"}) {
+			t.Errorf("rows = %+v, want a read gauge labelled table", got[1])
+		}
+		if got[2].Kind != KindHistogram || !slices.Equal(got[2].Buckets, []float64{1, 5}) {
+			t.Errorf("scan_seconds = %+v, want a histogram with bounds 1 and 5", got[2])
+		}
+		if got[3].Export != ExportChartdata || !slices.Equal(got[3].Unbounded, []string{"agent"}) {
+			t.Errorf("turns = %+v, want a chartdata-only gauge with agent unbounded", got[3])
+		}
+		if got[4].Kind != KindStateSet || !slices.Equal(got[4].States, []string{"on", "off"}) {
+			t.Errorf("mode = %+v, want a state set over on and off", got[4])
+		}
+	})
+	t.Run("aCallerEditCannotReachTheRegistry", func(t *testing.T) {
+		edited := r.Declarations()
+		edited[0].Labels[0] = "edited"
+		edited[2].Buckets[0] = 99
+		again := r.Declarations()
+		if again[0].Labels[0] != "code" || again[2].Buckets[0] != 1 {
+			t.Errorf("after a caller edited a returned declaration, Declarations = %+v and %+v, want the registered values", again[0], again[2])
+		}
+	})
+	t.Run("anEmptyRegistryHoldsNone", func(t *testing.T) {
+		if got := NewRegistry("app").Declarations(); len(got) != 0 {
+			t.Errorf("a fresh registry's Declarations = %+v, want none: the Go and process families have no declaration", got)
+		}
+	})
 }
 
 func TestFindAndSampleReadAFamilyByName(t *testing.T) {

@@ -20,7 +20,10 @@ import (
 
 // staticCollector returns a collector that emits the same samples on every run.
 func staticCollector(emit func(e *Emitter), descs ...*Desc) *Collector {
-	return NewCollector(func(_ context.Context, e *Emitter) { emit(e) }, descs...)
+	return NewCollector(func(_ context.Context, e *Emitter) error {
+		emit(e)
+		return nil
+	}, descs...)
 }
 
 func findFamily(t *testing.T, fams []Family, name string) Family {
@@ -88,22 +91,22 @@ func TestCollectorTakesAnyNumberOfLabels(t *testing.T) {
 func TestCollectorConstructionErrorsSurfaceAtRegister(t *testing.T) {
 	ok := func() *Desc { return NewGaugeDesc("ok", "h", UnitNone, nil) }
 	shared := ok()
-	NewCollector(func(context.Context, *Emitter) {}, shared)
+	NewCollector(func(context.Context, *Emitter) error { return nil }, shared)
 	twice := ok()
 	for name, tc := range map[string]struct {
 		c    *Collector
 		want string
 	}{
-		"bad name":       {NewCollector(func(context.Context, *Emitter) {}, NewGaugeDesc("1bad", "h", UnitNone, nil)), "invalid metric name"},
-		"bad label":      {NewCollector(func(context.Context, *Emitter) {}, NewGaugeDesc("g", "h", UnitNone, []string{"__x"})), "reserved"},
-		"dup label":      {NewCollector(func(context.Context, *Emitter) {}, NewCounterDesc("c", "h", UnitCount, []string{"a", "a"})), "duplicate label"},
-		"no descs":       {NewCollector(func(context.Context, *Emitter) {}), "no descs"},
-		"nil desc":       {NewCollector(func(context.Context, *Emitter) {}, nil), "nil desc"},
+		"bad name":       {NewCollector(func(context.Context, *Emitter) error { return nil }, NewGaugeDesc("1bad", "h", UnitNone, nil)), "invalid metric name"},
+		"bad label":      {NewCollector(func(context.Context, *Emitter) error { return nil }, NewGaugeDesc("g", "h", UnitNone, []string{"__x"})), "reserved"},
+		"dup label":      {NewCollector(func(context.Context, *Emitter) error { return nil }, NewCounterDesc("c", "h", UnitCount, []string{"a", "a"})), "duplicate label"},
+		"no descs":       {NewCollector(func(context.Context, *Emitter) error { return nil }), "no descs"},
+		"nil desc":       {NewCollector(func(context.Context, *Emitter) error { return nil }, nil), "nil desc"},
 		"nil collect":    {NewCollector(nil, ok()), "nil collect"},
-		"same name":      {NewCollector(func(context.Context, *Emitter) {}, ok(), ok()), "collector declares one family twice"},
-		"shared desc":    {NewCollector(func(context.Context, *Emitter) {}, shared), "another collector"},
-		"desc repeated":  {NewCollector(func(context.Context, *Emitter) {}, twice, twice), "twice"},
-		"zero desc":      {NewCollector(func(context.Context, *Emitter) {}, &Desc{}), "not built by a NewXDesc constructor"},
+		"same name":      {NewCollector(func(context.Context, *Emitter) error { return nil }, ok(), ok()), "collector declares one family twice"},
+		"shared desc":    {NewCollector(func(context.Context, *Emitter) error { return nil }, shared), "another collector"},
+		"desc repeated":  {NewCollector(func(context.Context, *Emitter) error { return nil }, twice, twice), "twice"},
+		"zero desc":      {NewCollector(func(context.Context, *Emitter) error { return nil }, &Desc{}), "not built by a NewXDesc constructor"},
 		"zero collector": {&Collector{}, "not built with NewCollector"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -114,12 +117,12 @@ func TestCollectorConstructionErrorsSurfaceAtRegister(t *testing.T) {
 			}
 		})
 	}
-	mustRegisterError(t, NewRegistry("bad-prefix"), NewCollector(func(context.Context, *Emitter) {}, ok()), "invalid registry prefix")
+	mustRegisterError(t, NewRegistry("bad-prefix"), NewCollector(func(context.Context, *Emitter) error { return nil }, ok()), "invalid registry prefix")
 }
 
 func TestCollectorNamesCollideWithEveryOtherFamily(t *testing.T) {
 	newC := func(name string) *Collector {
-		return NewCollector(func(context.Context, *Emitter) {}, NewGaugeDesc("other", "h", UnitNone, nil), NewGaugeDesc(name, "h", UnitNone, nil))
+		return NewCollector(func(context.Context, *Emitter) error { return nil }, NewGaugeDesc("other", "h", UnitNone, nil), NewGaugeDesc(name, "h", UnitNone, nil))
 	}
 	t.Run("an instrument holds the name", func(t *testing.T) {
 		r := NewRegistry("p")
@@ -131,7 +134,7 @@ func TestCollectorNamesCollideWithEveryOtherFamily(t *testing.T) {
 	})
 	t.Run("a collector holds the name", func(t *testing.T) {
 		r := NewRegistry("")
-		r.MustRegister(NewCollector(func(context.Context, *Emitter) {}, NewGaugeDesc("taken", "h", UnitNone, nil)))
+		r.MustRegister(NewCollector(func(context.Context, *Emitter) error { return nil }, NewGaugeDesc("taken", "h", UnitNone, nil)))
 		mustRegisterError(t, r, NewCounter("taken", "h", UnitCount), "collides")
 		mustRegisterError(t, r, newC("taken"), "collides")
 	})
@@ -157,7 +160,7 @@ func TestCollectorNamesCollideWithEveryOtherFamily(t *testing.T) {
 }
 
 func TestCollectorHistogramClaimsItsSeriesNames(t *testing.T) {
-	noop := func(context.Context, *Emitter) {}
+	noop := func(context.Context, *Emitter) error { return nil }
 	hist := func() *Collector {
 		return NewCollector(noop, NewHistogramDesc("wait_seconds", "h", UnitSeconds, nil, []float64{1}))
 	}
@@ -197,7 +200,7 @@ func TestCollectorHistogramClaimsItsSeriesNames(t *testing.T) {
 
 func TestCollectorDropsBadSamplesAndReportsThem(t *testing.T) {
 	other := NewGaugeDesc("other", "h", UnitNone, nil)
-	NewCollector(func(context.Context, *Emitter) {}, other)
+	NewCollector(func(context.Context, *Emitter) error { return nil }, other)
 	for name, tc := range map[string]struct {
 		emit func(e *Emitter, g, c *Desc)
 		want string
@@ -362,12 +365,13 @@ func TestCollectorReceivesTheRequestContext(t *testing.T) {
 	var seen []error
 	var tagged []any
 	r := NewRegistry("")
-	r.MustRegister(NewCollector(func(ctx context.Context, e *Emitter) {
+	r.MustRegister(NewCollector(func(ctx context.Context, e *Emitter) error {
 		mu.Lock()
 		defer mu.Unlock()
 		seen = append(seen, ctx.Err())
 		tagged = append(tagged, ctx.Value(key{}))
 		e.Emit(g, 1)
+		return nil
 	}, g))
 
 	ctx, cancel := context.WithCancel(context.WithValue(t.Context(), key{}, "scrape"))
@@ -385,7 +389,10 @@ func TestEmitAfterCollectReturnedRecordsNothing(t *testing.T) {
 	g := NewGaugeDesc("g", "h", UnitNone, nil)
 	var kept *Emitter
 	r := NewRegistry("")
-	r.MustRegister(NewCollector(func(_ context.Context, e *Emitter) { kept = e }, g))
+	r.MustRegister(NewCollector(func(_ context.Context, e *Emitter) error {
+		kept = e
+		return nil
+	}, g))
 	if _, err := r.Gather(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -399,7 +406,7 @@ func TestGatherListsDeclaredFamiliesWithNoSamples(t *testing.T) {
 	r := NewRegistry("")
 	d := NewGaugeDesc("alerts_active", "h", UnitNone, []string{"kind", "id"})
 	r.MustRegister(
-		NewCollector(func(context.Context, *Emitter) {}, d),
+		NewCollector(func(context.Context, *Emitter) error { return nil }, d),
 		NewLabeledCounter("errors_total", "h", UnitCount, []string{"kind"}),
 		NewLabeledGauge("lg", "h", UnitNone, []string{"k"}),
 		NewLabeledHistogram("lh", "h", UnitNone, []string{"k"}),
@@ -526,7 +533,7 @@ func TestCollectorRaceWithScrapesAndRecording(t *testing.T) {
 	lc := NewLabeledCounter("lc_total", "h", UnitCount, []string{"k"})
 	r := NewRegistry("")
 	var runs atomic.Int32
-	r.MustRegister(lc, NewCollector(func(_ context.Context, e *Emitter) {
+	r.MustRegister(lc, NewCollector(func(_ context.Context, e *Emitter) error {
 		var wg sync.WaitGroup
 		for i := range 4 {
 			wg.Go(func() { e.Emit(g, float64(i), fmt.Sprint(i)) })
@@ -535,6 +542,7 @@ func TestCollectorRaceWithScrapesAndRecording(t *testing.T) {
 		if runs.Add(1)%2 == 0 {
 			e.Emit(g, 0, "0") // every other run has a problem, so problem state flips under concurrent scrapes
 		}
+		return nil
 	}, g))
 	var wg sync.WaitGroup
 	for i := range 8 {
@@ -615,7 +623,7 @@ func TestCollectorLogsOutsideItsLock(t *testing.T) {
 
 func TestEmitOfAnotherCollectorsDescRacesNothing(t *testing.T) {
 	foreign := NewGaugeDesc("foreign", "h", UnitNone, nil)
-	owner := NewCollector(func(context.Context, *Emitter) {}, foreign)
+	owner := NewCollector(func(context.Context, *Emitter) error { return nil }, foreign)
 	g := NewGaugeDesc("g", "h", UnitNone, nil)
 	r := NewRegistry("")
 	r.MustRegister(staticCollector(func(e *Emitter) { e.Emit(foreign, 1) }, g))
@@ -662,11 +670,12 @@ func TestCollectorLogsTransitionsInStateOrder(t *testing.T) {
 	captureDebugLogs(t) // restores the default logger after the test
 	g := NewGaugeDesc("g", "h", UnitNone, []string{"k"})
 	r := NewRegistry("")
-	r.MustRegister(NewCollector(func(ctx context.Context, e *Emitter) {
+	r.MustRegister(NewCollector(func(ctx context.Context, e *Emitter) error {
 		e.Emit(g, 1, "a")
 		if ctx.Value(badScrape{}) != nil {
 			e.Emit(g, 2, "a")
 		}
+		return nil
 	}, g))
 	h := &orderHandler{parked: make(chan struct{}), release: make(chan struct{})}
 	slog.SetDefault(slog.New(h))
@@ -770,12 +779,12 @@ func TestCollect_capacityCollectors(t *testing.T) {
 
 func TestNewCollectorClaimsADescOnce(t *testing.T) {
 	d := NewGaugeDesc("d", "h", UnitNone, nil)
-	owner := NewCollector(func(context.Context, *Emitter) {}, d)
+	owner := NewCollector(func(context.Context, *Emitter) error { return nil }, d)
 	var wg sync.WaitGroup
 	wins := atomic.Int32{}
 	for range 8 {
 		wg.Go(func() {
-			if NewCollector(func(context.Context, *Emitter) {}, NewGaugeDesc("other", "h", UnitNone, nil), d).err == nil {
+			if NewCollector(func(context.Context, *Emitter) error { return nil }, NewGaugeDesc("other", "h", UnitNone, nil), d).err == nil {
 				wins.Add(1)
 			}
 		})
@@ -786,16 +795,16 @@ func TestNewCollectorClaimsADescOnce(t *testing.T) {
 		t.Errorf("%d collectors claimed a desc another collector holds", wins.Load())
 	}
 	a := NewGaugeDesc("a", "h", UnitNone, nil)
-	if NewCollector(func(context.Context, *Emitter) {}, a, d).err == nil {
+	if NewCollector(func(context.Context, *Emitter) error { return nil }, a, d).err == nil {
 		t.Fatal("a collector claimed a desc another collector holds")
 	}
-	if err := NewCollector(func(context.Context, *Emitter) {}, a).err; err != nil {
+	if err := NewCollector(func(context.Context, *Emitter) error { return nil }, a).err; err != nil {
 		t.Errorf("the refused collector did not release %q: %v", "a", err)
 	}
 	free := NewGaugeDesc("free", "h", UnitNone, nil)
 	for range 8 {
 		wg.Go(func() {
-			if NewCollector(func(context.Context, *Emitter) {}, free).err == nil {
+			if NewCollector(func(context.Context, *Emitter) error { return nil }, free).err == nil {
 				wins.Add(1)
 			}
 		})
@@ -812,8 +821,9 @@ func TestRegistryWithLogger_routesCollectorProblems(t *testing.T) {
 	var buf bytes.Buffer
 	l := slog.New(slog.NewTextHandler(&buf, nil)).With("reg", "r1")
 	d := NewGaugeDesc("widgets", "Widgets.", UnitNone, []string{"kind"})
-	c := NewCollector(func(_ context.Context, e *Emitter) {
+	c := NewCollector(func(_ context.Context, e *Emitter) error {
 		e.Emit(d, 1) // wrong arity: one label declared, none given
+		return nil
 	}, d)
 	r := NewRegistry("", WithLogger(l))
 	r.MustRegister(c)
@@ -834,12 +844,12 @@ func (e redactingError) Error() string { return e.secret }
 
 func (redactingError) LogValue() slog.Value { return slog.StringValue("REDACTED") }
 
-// TestKeepCauseNeverLogged pins that an Emitter.Keep cause reaches no attribute
-// of the kept warning under either standard handler: the record carries the
-// family, the kind's fixed problem and the cause's fixed class. A cause that
-// redacts itself is the case rendering Error() broke, since that bypasses the
-// application's own slog.LogValuer.
-func TestKeepCauseNeverLogged(t *testing.T) {
+// TestFailedRunCauseNeverLogged pins that a collect function's error reaches
+// no attribute of the kept warning under either standard handler: the record
+// carries the family, the kind's fixed problem and the cause's fixed class. A
+// cause that redacts itself is the case rendering Error() broke, since that
+// bypasses the application's own slog.LogValuer.
+func TestFailedRunCauseNeverLogged(t *testing.T) {
 	const secret = "s3cr3t-store-dsn"
 	causes := []struct {
 		name  string
@@ -850,7 +860,6 @@ func TestKeepCauseNeverLogged(t *testing.T) {
 		{"plain", errors.New(secret), "other"},
 		{"deadline", fmt.Errorf("read %s: %w", secret, context.DeadlineExceeded), "deadline"},
 		{"canceled", fmt.Errorf("read %s: %w", secret, context.Canceled), "canceled"},
-		{"none", nil, "none"},
 	}
 	handlers := []struct {
 		name string
@@ -866,13 +875,13 @@ func TestKeepCauseNeverLogged(t *testing.T) {
 				var buf bytes.Buffer
 				g := NewGaugeDesc("g", "h", UnitNone, nil)
 				r := NewRegistry("", WithLogger(slog.New(h.new(&buf))))
-				r.MustRegister(NewCollector(func(_ context.Context, e *Emitter) { e.Keep(c.cause) }, g))
+				r.MustRegister(NewCollector(func(context.Context, *Emitter) error { return c.cause }, g))
 				if _, err := r.Gather(t.Context()); err != nil {
 					t.Fatalf("Gather = %v, want nil", err)
 				}
 				line := loggedLine(t, buf.String(), "measure: collector problem")
 				if strings.Contains(line, secret) || strings.Contains(line, "REDACTED") {
-					t.Errorf("kept warning %q renders the Keep cause, want no text from it", line)
+					t.Errorf("kept warning %q renders the collect error, want no text from it", line)
 				}
 				if got := h.attr(t, line, "cause"); got != c.class {
 					t.Errorf("cause attribute is %q, want the fixed class %q", got, c.class)
