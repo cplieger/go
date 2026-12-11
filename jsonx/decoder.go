@@ -59,16 +59,12 @@ type Decoder struct {
 	elements int
 }
 
-// NewDecoder returns a Decoder reading from r with the given aggregate
-// element budget. Construction through NewDecoder is mandatory: the zero
-// Decoder has no underlying json.Decoder, so every decoding method
-// nil-dereferences. Every array element decoded through Array and every map
-// entry decoded through Map is charged against the budget, whichever
-// container it belongs to, so deeply nested or repeated containers cannot
-// multiply a per-container cap. elementBudget <= 0 means no aggregate budget
-// (per-container caps still apply). A caller carrying one budget across
-// several bodies uses Next rather than passing a remainder here, since a
-// remainder of 0 would read as no budget at all.
+// NewDecoder returns a Decoder reading from r that charges every element
+// Array and every entry Map decodes against elementBudget, whichever
+// container holds it; elementBudget <= 0 means no aggregate budget, and the
+// per-container caps still apply. The zero Decoder nil-dereferences, so build
+// one only here. A caller carrying one budget across several bodies uses
+// Next, because a remainder of 0 here would read as no budget.
 func NewDecoder(r io.Reader, elementBudget int) *Decoder {
 	dec := json.NewDecoder(r)
 	dec.UseNumber()
@@ -260,31 +256,14 @@ func (d *Decoder) pending() bool {
 	}
 }
 
-// Array decodes one JSON array under the shared bounded lifecycle: per-array
-// cap check BEFORE the element is counted (ErrArrayCap, named by what),
-// aggregate budget charge BEFORE the element is allocated (ErrElementBudget),
-// decode INTO the regrown element, then truncation at the decoded length.
-//
-// prior is the already-decoded value of a previous occurrence of the same
-// key, giving json.Unmarshal's duplicate-key slice semantics: a
-// within-capacity regrow re-exposes the retained backing element (so
-// field-wise merge matches stdlib), the result truncates to the new array's
-// length, and an empty re-occurrence replaces the slice with a fresh one so no
-// later occurrence can re-expose its backing. A JSON null yields nil without
-// error (Unmarshal's null-into-slice); `[]` yields an empty non-nil slice.
-// Pass maxElems <= 0 for no per-array cap (the aggregate budget still
-// applies).
-//
-// On error the returned slice holds the elements decoded so far, as Map's
-// map does: prior unchanged when the value is not an array at all, otherwise
-// the first elements up to the one that failed. Elements decode in place into
-// prior's backing array while it has capacity, as json.Unmarshal regrows a
-// slice, so prior's own elements show what was decoded into them. When
-// decodeElem fails at an index within prior's length, that element holds
-// whatever decodeElem wrote before failing: the previous value if it wrote
-// nothing, a partial one if it wrote some. Array's own cap and budget checks
-// run before decodeElem, so they leave that element as it was. The error,
-// not the slice, is the result.
+// Array decodes one JSON array into a slice: the per-array cap (ErrArrayCap,
+// named by what) is checked before the element is counted, the budget charge
+// (ErrElementBudget) lands before it is allocated, then decodeElem decodes
+// into the regrown element. maxElems <= 0 means no per-array cap. prior is a
+// previous occurrence's value, regrown and truncated as json.Unmarshal does;
+// null gives nil and `[]` an empty non-nil slice. On error the slice holds the
+// elements decoded so far, prior when the value is no array.
+// docs/capped-decoding-internals.md "Arrays" has the rules in full.
 func (d *Decoder) Array[T any](prior []T, maxElems int, what string, decodeElem func(*T) error) ([]T, error) {
 	ok, err := d.Open('[')
 	if err != nil {
@@ -341,41 +320,14 @@ func truncateArray[T any](s []T, n int) []T {
 	return s[:n]
 }
 
-// Map decodes one JSON object into a Go map under the same bounded lifecycle
-// Array gives a slice: per-map cap check BEFORE the entry costs anything
-// (ErrMapCap, named by what), aggregate budget charge BEFORE the entry is
-// read (ErrElementBudget), then key, value, store. decodeValue is invoked
-// once per entry with that entry's key and a pointer to the zero value it
-// must decode into; the key is passed so a caller with a per-key policy can
-// apply it without a second walk. Pass maxEntries <= 0 for no per-map cap
-// (the aggregate budget still applies). The charge lands before the key is
-// read because the key is itself an unbounded allocation from the wire.
-//
-// Map is a twin of Array rather than an exported entry-charge primitive so
-// every caller gets the check order and the Unmarshal semantics applied
-// consistently by the walk. A caller whose map policy does not fit this
-// shape keeps the token primitives (Open, Key, Decode, Skip, More, Close)
-// and its own accounting instead.
-//
-// The map semantics reproduce json.Unmarshal's, which differ from Object and
-// Array in three ways:
-//
-//   - A JSON null yields nil, wiping an already-decoded earlier occurrence
-//     of the same key (Unmarshal's null-into-slice handling, not its
-//     null-into-struct no-op).
-//   - Each entry decodes into a fresh zero value, so a duplicate key
-//     REPLACES rather than merges field-wise, and a null value stores the
-//     zero value.
-//   - An empty object `{}` allocates an empty non-nil map when prior is
-//     nil, but does not replace a non-nil prior (unlike Array's empty
-//     re-occurrence).
-//
-// Keys compare by the map's own exact equality, so "a" and "A" are two
-// entries here even though Unmarshal matches struct fields case-insensitively.
-//
-// On error the returned map holds the entries decoded so far, exactly as a
-// failed json.Unmarshal leaves them in the caller's map; the error, not the
-// map, is the result.
+// Map decodes one JSON object into a Go map in Array's order: the per-map cap
+// (ErrMapCap, named by what, never a key) and the budget charge land before
+// the entry's key is read, then decodeValue decodes into a fresh zero value,
+// given the key. maxEntries <= 0 means no per-map cap. As in json.Unmarshal,
+// null gives nil, a repeated key replaces its entry, `{}` allocates a map only
+// when prior is nil, and keys compare exactly. On error the map holds the
+// entries decoded so far. docs/capped-decoding-internals.md "Maps" has the
+// rules in full.
 func (d *Decoder) Map[V any](prior map[string]V, maxEntries int, what string, decodeValue func(key string, v *V) error) (map[string]V, error) {
 	ok, err := d.Open('{')
 	if err != nil {

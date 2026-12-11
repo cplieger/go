@@ -106,6 +106,7 @@ The fuzz target `FuzzParityWithUnmarshal` decodes arbitrary bytes through a sche
 - An empty object `{}` gives an empty map that is not nil when `prior` is nil, and leaves a non-nil `prior` in place.
 - Keys compare exactly, so `"a"` and `"A"` are two entries.
 - The value function receives the key as well, so a per-key rule needs no second walk.
+- `Map` is a twin of `Array` rather than an exported charge for one entry, so every caller gets the check order and the `json.Unmarshal` semantics from one walk. A map rule this shape does not fit uses the token walk (`Open`, `Key`, `Decode`, `Skip`, `More`, `Close`) and counts its own entries.
 - On an error, the returned map holds the entries decoded so far, as a failed `json.Unmarshal` leaves them in your map. The error is the result.
 
 ### Trailing data

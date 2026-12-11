@@ -88,7 +88,7 @@ Every result is an `int64`. For an `int32` or a non-negative id, set the policy'
 
 ## The three policies
 
-`TolerantZero()` keeps a record from failing on one bad field. Every odd shape or out-of-range value becomes 0. The one error is a string that is not valid JSON, such as `"unterminated`. It accepts integral float forms and padded strings. It limits values to 0 through `math.MaxInt32`, so `-3` also becomes 0.
+`TolerantZero()` keeps a record from failing on one bad field. Every odd shape or out-of-range value becomes 0, so an upstream placeholder neither fails the record nor passes as a valid id. The one error is a string that is not valid JSON, such as `"unterminated`, because that is a corrupt document rather than an odd value. It accepts integral float forms and padded strings. A fractional value becomes 0 rather than being truncated, because `9.9` cut to `9` would point at a different record. It limits values to 0 through `math.MaxInt32`, the range real ids fall in, so `-3` also becomes 0. To widen it, copy the policy and raise `MaxValue`.
 
 `Strict()` accepts an integer written as a number or as a quoted string, anywhere in the `int64` range. It reads `null` and `""` as 0, and every other value is an error.
 
