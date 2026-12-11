@@ -1,6 +1,6 @@
-// Package wire is the Go package of the deadset edges tests' target root,
-// which they copy into it: a package written there is not compiled into the
-// test, so its types' Values and Cases are read from this one.
+// Package wire is the manifest tests' fixture: two enums, one with a
+// constant repeating a value and one with an unexported constant, a struct flattening embeds and aliases, and a
+// union.
 package wire
 
 import "reflect"
@@ -17,9 +17,12 @@ func (Status) Values() []string { return []string{"active", "banned"} }
 
 type Priority string
 
-const PriorityLow Priority = "low"
+const (
+	PriorityLow  Priority = "low"
+	priorityHigh Priority = "high"
+)
 
-func (Priority) Values() []string { return []string{"low"} }
+func (Priority) Values() []string { return []string{"low", "high"} }
 
 type Meta struct {
 	Rev int32 `json:"rev"`

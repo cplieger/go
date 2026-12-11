@@ -42,7 +42,7 @@ func TestOutputsByOption(t *testing.T) {
 		return &wiregen.Registry{Types: []wiregen.Type{wiregen.TypeRef[client.Item]()}}
 	}
 	// The fixture table has a stream row, so its events module is written.
-	tsFiles := []string{"wire/client.gen.ts", "wire/decoders.gen.ts", "wire/events.gen.ts", "wire/types.gen.ts", "wire/validators.gen.ts"}
+	tsFiles := []string{"wire/client.gen.ts", "wire/decoders.gen.ts", "wire/events.gen.ts", "wire/types.gen.ts", "wire/validators.gen.ts", "wire/wiregen-manifest.json"}
 
 	t.Run("document only", func(t *testing.T) {
 		root := t.TempDir()
@@ -82,7 +82,7 @@ func TestOutputsByOption(t *testing.T) {
 		if err := typesOnly().Generate(t.Context(), wiregen.WithTSDir(filepath.Join(root, "wire"))); err != nil {
 			t.Fatalf("Generate: %v", err)
 		}
-		want := []string{"wire/decoders.gen.ts", "wire/types.gen.ts", "wire/validators.gen.ts"}
+		want := []string{"wire/decoders.gen.ts", "wire/types.gen.ts", "wire/validators.gen.ts", "wire/wiregen-manifest.json"}
 		if got := written(t, root); !slices.Equal(got, want) {
 			t.Errorf("Generate wrote %q, want %q", got, want)
 		}
@@ -116,9 +116,6 @@ func TestOutputsByOption(t *testing.T) {
 		{"arbitraries without a TS directory", table, func(t *testing.T) []wiregen.Option {
 			return []wiregen.Option{doc(t), wiregen.WithArbitraries(true)}
 		}, "WithArbitraries writes a TS file and needs WithTSDir"},
-		{"deadset edges without a TS directory", table, func(t *testing.T) []wiregen.Option {
-			return []wiregen.Option{doc(t), wiregen.WithDeadsetEdges(t.TempDir())}
-		}, "WithDeadsetEdges pairs Go symbols with TS files and needs WithTSDir"},
 		{
 			"constants without a TS directory", func(t *testing.T) *wiregen.Registry {
 				r := table(t)
