@@ -58,27 +58,27 @@ func WithProxyTLS(cfg *tls.Config) TransportOption {
 	}
 }
 
-// WithFixedHosts names the hosts a proxy reaches by name: the tunnel names
-// the host, which is not resolved or checked client-side, so a proxy allowing
-// by name admits it. Any other host, a redirect off the list included, takes
-// the checked-IP tunnel. The set must be fixed in code, never filled from a
-// setting, a request or an upstream answer. Entries match ignoring ASCII case
-// and one trailing dot; one that is not a host name the address check accepts
-// fails every proxied dial with [ProxyFixedHostInvalid]. Later calls replace
-// the set.
+// WithFixedHosts names the hosts a proxy reaches by name: the tunnel names the
+// requested host, unresolved and unchecked client-side, so a proxy allowing by
+// name admits it. An entry with a leading dot admits each host under it, never
+// the bare name. Any other host, a redirect off the list included, takes the
+// checked-IP tunnel. The set must be fixed in code, never taken from a setting,
+// a request or an upstream answer. Case and one trailing dot are ignored; an
+// entry that is not a host name the address check accepts, its dot aside, fails
+// every proxied dial with [ProxyFixedHostInvalid]. Later calls replace the set.
 func WithFixedHosts(hosts ...string) TransportOption {
 	return func(c *transportConfig) {
 		c.fixedHosts, c.fixedHostsInvalid = canonicalFixedHosts(hosts)
 	}
 }
 
-// canonicalFixedHosts returns hosts in the form the target check accepts,
-// lowercase without the trailing dot, and whether any entry is refused.
+// canonicalFixedHosts returns hosts lowercase without the trailing dot, a
+// suffix entry keeping its leading dot, and whether any entry is refused.
 func canonicalFixedHosts(hosts []string) ([]string, bool) {
 	out := make([]string, 0, len(hosts))
 	for _, h := range hosts {
 		name, err := normalizeHostForValidation(h)
-		if err != nil || canonicalHostError(name) != nil {
+		if err != nil || canonicalHostError(strings.TrimPrefix(name, ".")) != nil {
 			return nil, true
 		}
 		out = append(out, strings.ToLower(name))
@@ -122,8 +122,8 @@ const (
 	// ProxyBadResponse means the proxy's answer was malformed, over the size
 	// limit, or followed by data before the client spoke.
 	ProxyBadResponse
-	// ProxyFixedHostInvalid means a WithFixedHosts entry is not a host name
-	// the address check accepts.
+	// ProxyFixedHostInvalid means a WithFixedHosts entry, less any leading
+	// dot, is not a host name the address check accepts.
 	ProxyFixedHostInvalid
 	// ProxyUnavailable means the proxy failed on its side, usually because it
 	// could not reach the target: a CONNECT answer with a 5xx status, or a
@@ -421,9 +421,10 @@ func (p *proxyDialer) dial(ctx context.Context, scheme, network, addr string) (n
 	return p.tunnel(ctx, pt, targets, uint16(portNum))
 }
 
-// targets returns what the tunnel names for host: its WithFixedHosts entry,
-// or the first maxDialIPs checked addresses, kept to network's family as a
-// direct dial is. A name has no family, so tcp4 and tcp6 refuse it.
+// targets returns what the tunnel names for host: its name when a
+// WithFixedHosts entry admits it, or the first maxDialIPs checked addresses,
+// kept to network's family as a direct dial is. A name has no family, so tcp4
+// and tcp6 refuse it.
 func (p *proxyDialer) targets(ctx context.Context, network, host string) ([]tunnelTarget, error) {
 	var out []tunnelTarget
 	if name := p.fixedName(host); name != "" {
@@ -448,8 +449,8 @@ func (p *proxyDialer) targets(ctx context.Context, network, host string) ([]tunn
 	return out, nil
 }
 
-// tunnelTarget is what a tunnel names: a WithFixedHosts entry, sent as a
-// name, or else a checked address, sent as a number.
+// tunnelTarget is what a tunnel names: a host a WithFixedHosts entry admits,
+// sent as a name, or else a checked address, sent as a number.
 type tunnelTarget struct {
 	ip   netip.Addr
 	name string
@@ -462,16 +463,22 @@ func (t tunnelTarget) String() string {
 	return t.ip.String()
 }
 
-// fixedName returns the WithFixedHosts entry host names, or "" when it names
-// none.
+// fixedName returns host's canonical name when a WithFixedHosts entry admits
+// it, or "" when none does. A suffix match also requires host to pass the
+// address check, because the tunnel request carries host's own name.
 func (p *proxyDialer) fixedName(host string) string {
 	name, err := normalizeHostForValidation(host)
 	if err != nil {
 		return ""
 	}
 	for _, f := range p.fixedHosts {
-		if urlform.EqualASCIIFold(name, f) {
-			return f
+		if !strings.HasPrefix(f, ".") {
+			if urlform.EqualASCIIFold(name, f) {
+				return f
+			}
+		} else if len(name) > len(f) && urlform.EqualASCIIFold(name[len(name)-len(f):], f) &&
+			canonicalHostError(name) == nil {
+			return strings.ToLower(name)
 		}
 	}
 	return ""

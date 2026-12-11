@@ -933,7 +933,8 @@ func TestWithFixedHosts_suffixEntryLeavesOtherHostsChecked(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			p := newConnectProxy(t, false, nil)
+			origin := plainOrigin(t)
+			p := newConnectProxy(t, false, func(p *connectProxy) { p.origin = origin.Listener.Addr().String() })
 			tr := SafeTransport(WithResolver(resolver), WithProxy(proxyAt(p.url("http"))), WithFixedHosts(".notify.windows.com"))
 			conn, err := tr.DialContext(t.Context(), "tcp", host+":443")
 			if err != nil {
