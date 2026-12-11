@@ -2,17 +2,20 @@
 
 ## Upgrading to v1.0.0-dev.35
 
-This dev tag accepts snake-case row names, maps error types and table-level owners to codes, and lets a read row's handler answer a guard code its row lists.
+This dev tag accepts snake-case row names, maps error types and table-level owners to codes, lets a read row's handler answer a guard code its row lists, and folds an HTTP adapter library's one `Adapter` into each table that lists it. httpwire now requires `github.com/cplieger/go/sse/v3` (for `sse.ValidTopic`), so an app's module graph gains it.
 
 ### Source
 
 1. A row name may now hold `_` in each segment, such as `toasts.mark_seen`; a segment may not end in `_` or hold `__`, and a capital letter anywhere is refused where a capital after a segment's first letter was accepted: rename such a row in lowercase.
 2. `OwnerCode` gains `Type` and `Answer(err, now)`: map an error type with `Type: reflect.TypeFor[*YourError]()`, build its detail, fields or retry delay in `Answer`, and list every exported error type of the owner package in `Owner.Types`, or in `Owner.Through` with a reason when it is answered through the sentinel it wraps; `httpwiretest.Sentinels` now fails a package whose error types `Types` lacks. An entry setting neither `Err` nor `Type` is refused. Register an owner every row shares once in `Table.Owners`; it answers on a row only a code that row's union holds.
 3. A `GET` row that is not `Keyed` may list in `Codes` a catalog code flagged `PreLookup`, such as `auth_forbidden`; its handler then answers that code as returned, where it answered `internal_error`. A write row or a `Keyed` row listing a `PreLookup` code is still refused, and so is a listed code that is one of httpwire's own codes or a 401.
+4. An HTTP adapter library now answers one `*httpwire.Adapter`; list it in each table that serves its rows as `httpwire.AdapterUse{Adapter: x.Adapter(...), Mount: [...], Skip: [...]}`, naming every row it serves, and stop wiring its rows, bindings, code set, owners, events, sources and kinds by hand: drop its rows from `Endpoints`, its bindings from `New`, its set from `NewCatalog` and its owners from your rows. Write an adapter's code from outside an API through `api.Table().Catalog`, which holds it, never the base catalog. Grant a session's stream topics from `api.SessionTopics(p)`. An adapter library declares every topic family it grants in `Adapter.Topics` (`httpwire.Topic{Name: "toasts", PerReceiver: true}` for `toasts:<account id>`) and filters each grant it makes with `Topic.Grants`; `SessionTopics` drops, and logs at Error, an answer no declared family grants. `Derive` refuses an adapter `Topics` name that `sse.ValidTopic` refuses or that holds `:`, a name an adapter declares twice, a name two adapters of one table declare, an adapter whose `SessionTopics` is set with no `Topics`, an adapter declaring `Events` on a table with several `Stream` rows and no Feed row, and a table that already carries a fold (pass `Derive` the table it was given, never its result).
+5. `Derive` now refuses a row whose class is not `Public` when it is given no guard's codes: pass the guard's `Codes`, as `New` does with `WithGuard`. `New` without `WithGuard` prints that refusal in place of its own.
+6. `Derive` refuses a `ClientHeader` that a browser's fetch cannot set (the Fetch standard's forbidden request-header names, `Sec-` and `Proxy-` names among them), since a generated client never sends it.
 
 ### Wire
 
-None.
+1. A document records each adapter's provenance: `x-adapter` on an operation an adapter brought, `adapter` on each `x-error-codes` entry an adapter gave, and a root `x-topics` list of every declared topic family with its adapter (`toasts:{receiver}` for a per-receiver one).
 
 ### Stored state
 

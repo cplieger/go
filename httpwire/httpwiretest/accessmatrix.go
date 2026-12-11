@@ -54,7 +54,8 @@ const (
 )
 
 // AccessMatrix builds an API of table with guard, which must be a
-// ShapeGuard, and opts, each row bound to a stub, and serves each row once
+// ShapeGuard, and opts, each row bound to a stub (an adapter's rows
+// included, on copies of its adapters), and serves each row once
 // per credential over HTTPS. It fails t, naming the row and the credential,
 // wherever the answer is not the code the row's Access gives
 // (docs/testing.md lists them), or the guard does not admit the
@@ -91,18 +92,40 @@ func AccessMatrix(t testing.TB, table *httpwire.Table, guard httpwire.Guard, cre
 	if pg, ok := guard.(httpwire.PersonGuard); ok {
 		marked = personMarkGuard{PersonGuard: pg, markGuard: mg}
 	}
-	api, err := httpwire.New(table, bs, append(slices.Clone(opts), httpwire.WithGuard(marked))...)
+	api, err := httpwire.New(stubAdapters(table), bs, append(slices.Clone(opts), httpwire.WithGuard(marked))...)
 	if err != nil {
 		t.Fatalf("httpwiretest: AccessMatrix: New: %v", err)
 		return
 	}
-	m.api, m.catalog, m.prefix, m.guard = api, table.Catalog, table.Prefix, guard
 	tb := api.Table()
+	m.api, m.catalog, m.prefix, m.guard = api, tb.Catalog, table.Prefix, guard
 	for i := range tb.Endpoints {
 		for _, c := range creds {
 			m.cell(&tb.Endpoints[i], c)
 		}
 	}
+}
+
+// stubAdapters is a shallow copy of table whose adapters are copies binding
+// each of their rows to a stub, so the caller's table and adapters are
+// never written.
+func stubAdapters(table *httpwire.Table) *httpwire.Table {
+	cp := *table
+	cp.Adapters = slices.Clone(table.Adapters)
+	for i := range cp.Adapters {
+		u := &cp.Adapters[i]
+		if u.Adapter == nil {
+			continue
+		}
+		a := *u.Adapter
+		a.Bindings = make([]httpwire.Binding, 0, len(a.Endpoints))
+		for j := range a.Endpoints {
+			b, _ := wirelink.Stub(&a.Endpoints[j]).(httpwire.Binding)
+			a.Bindings = append(a.Bindings, b)
+		}
+		u.Adapter = &a
+	}
+	return &cp
 }
 
 type matrix struct {

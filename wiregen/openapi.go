@@ -116,6 +116,9 @@ func (g *generator) renderOpenAPI(engine *astEngine) (string, error) {
 	if g.Table != nil && g.Table.ClientHeader != "" {
 		doc["x-client-floor"] = g.Table.ClientHeader
 	}
+	if topics := tableTopics(g.Table); len(topics) > 0 {
+		doc["x-topics"] = topics
+	}
 	var out strings.Builder
 	enc := json.NewEncoder(&out)
 	enc.SetEscapeHTML(false)

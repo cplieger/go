@@ -39,9 +39,10 @@ var (
 )
 
 // Derive runs every table check that needs no binding and returns a copy of
-// t with each row's Errors filled and MaxBody defaulted. Its error lists
-// every refusal at once, each naming its row, owner, source or kind.
-// guardCodes answers the guard's codes for an Access; nil is no guard.
+// t with each listed adapter folded in, each row's Errors filled and
+// MaxBody defaulted. Its error lists every refusal at once, each naming its
+// row, owner, adapter, source or kind. guardCodes answers the guard's codes
+// for an Access; nil is no guard, which only a table of Public rows takes.
 func Derive(t *Table, guardCodes func(Access) []errcode.Code) (*Table, error) {
 	if t == nil {
 		return nil, errors.New("httpwire: Derive of a nil table")
@@ -63,6 +64,8 @@ func derive(t *Table, guardCodes func(Access) []errcode.Code) (*Table, []error) 
 	}
 	c := &tableChecker{t: d, guard: guardCodes, owners: map[*Owner]bool{}}
 	c.table()
+	c.adapters()
+	c.needsGuard()
 	for _, o := range d.Owners {
 		c.checkOwner(o, "Table.Owners")
 	}
@@ -174,10 +177,32 @@ func cloneTable(t *Table) *Table {
 	owners := map[*Owner]*Owner{}
 	d.Endpoints = cloneRows(t.Endpoints, owners)
 	d.Owners = cloneOwners(t.Owners, owners)
+	d.Adapters = cloneUses(t.Adapters, owners)
 	d.Sources = slices.Clone(t.Sources)
 	d.Kinds = slices.Clone(t.Kinds)
 	d.Schemes = slices.Clone(t.Schemes)
 	return &d
+}
+
+// cloneUses copies each listing and its adapter, rows and owners through
+// owners, so an owner the table and an adapter share stays one copy.
+func cloneUses(in []AdapterUse, owners map[*Owner]*Owner) []AdapterUse {
+	out := slices.Clone(in)
+	for i := range out {
+		u := &out[i]
+		u.Mount, u.Skip = slices.Clone(u.Mount), slices.Clone(u.Skip)
+		if u.Adapter == nil {
+			continue
+		}
+		a := *u.Adapter
+		a.Specs = maps.Clone(a.Specs)
+		a.Endpoints = cloneRows(a.Endpoints, owners)
+		a.Owners = cloneOwners(a.Owners, owners)
+		a.Bindings, a.Topics, a.Events = slices.Clone(a.Bindings), slices.Clone(a.Topics), slices.Clone(a.Events)
+		a.Sources, a.Kinds = slices.Clone(a.Sources), slices.Clone(a.Kinds)
+		u.Adapter = &a
+	}
+	return out
 }
 
 func cloneAccess(a Access) Access {
@@ -264,7 +289,34 @@ func (c *tableChecker) table() {
 		c.fail("ClientHeader %q is not a header name", t.ClientHeader)
 	case slices.Contains(ownedHeaders, textproto.CanonicalMIMEHeaderKey(t.ClientHeader)):
 		c.fail("ClientHeader %q names a header httpwire or the platform owns", t.ClientHeader)
+	case t.ClientHeader != "" && fetchForbids(textproto.CanonicalMIMEHeaderKey(t.ClientHeader)):
+		c.fail("ClientHeader %q is a header a browser's fetch cannot set, so a generated client never sends it", t.ClientHeader)
 	}
+}
+
+var classNames = map[Class]string{Public: "Public", Session: "Session", Key: "Key", Scoped: "Scoped"}
+
+// needsGuard refuses the first row that is not Public on a table derived
+// with no guard's codes, since that row's union holds them.
+func (c *tableChecker) needsGuard() {
+	if c.guard != nil {
+		return
+	}
+	for i := range c.t.Endpoints {
+		// accessProblems refuses a class outside the four.
+		if ep := &c.t.Endpoints[i]; ep.Access.Class != Public && classNames[ep.Access.Class] != "" {
+			c.fail("%s admits a %s class, which needs a guard: pass WithGuard to New, or the guard's Codes to Derive", rowAt(ep), classNames[ep.Access.Class])
+			return
+		}
+	}
+}
+
+// rowAt names ep in a refusal, with the adapter that brought it.
+func rowAt(ep *Endpoint) string {
+	if ep.Adapter != "" {
+		return fmt.Sprintf("row %q (adapter %q)", ep.Name, ep.Adapter)
+	}
+	return fmt.Sprintf("row %q", ep.Name)
 }
 
 func (c *tableChecker) feed() {
@@ -328,9 +380,9 @@ func (c *tableChecker) names(refs []*Endpoint) map[string]*Endpoint {
 		name := ep.Name
 		switch {
 		case !isRowName(name):
-			c.fail(`row %q: the name is not "<area>.<verb>", two or more dot-separated segments of lowercase snake case`, name)
+			c.fail(`%s: the name is not "<area>.<verb>", two or more dot-separated segments of lowercase snake case`, rowAt(ep))
 		case byName[name] != nil:
-			c.fail("row %q: the name is used twice", name)
+			c.fail("%s: the name is used twice", rowAt(ep))
 		default:
 			byName[name] = ep
 		}
@@ -339,7 +391,7 @@ func (c *tableChecker) names(refs []*Endpoint) map[string]*Endpoint {
 }
 
 func (c *tableChecker) row(ep *Endpoint, names map[string]*Endpoint) {
-	at := fmt.Sprintf("row %q", ep.Name)
+	at := rowAt(ep)
 	c.shape(ep, at)
 	c.textParts(ep, at)
 	c.kindAndStatus(ep, at)

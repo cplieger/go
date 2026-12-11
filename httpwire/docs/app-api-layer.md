@@ -144,7 +144,7 @@ An app MUST build one catalog, in one package every table imports, and use it fo
 Two catalogs could give one code two statuses, and a client branching on the code would then be wrong on one of them.
 
 - Rests on: [AIP-193][aip193], one reason for one error across a service.
-- API: [`httpwire.Catalog`][Catalog] and [`httpwire.NewCatalog`][NewCatalog], set as [`Table.Catalog`][Table] on each table. `NewCatalog` takes every code's [`Spec`][Spec] in one call, its status, remediation, flags, retry delay and detail type included, with each library's code set and the app's passed as separate arguments. A library below httpwire that answers plain `errcode.Spec` values, such as toolbelt's `httpapi.CodeSpecs()`, joins through [`httpwire.PlainSpecs`][PlainSpecs]: `httpwire.NewCatalog(httpwire.PlainSpecs(httpapi.CodeSpecs()), appCodes)`. It refuses a code two sets both give, and a catalog never changes after it.
+- API: [`httpwire.Catalog`][Catalog] and [`httpwire.NewCatalog`][NewCatalog], set as [`Table.Catalog`][Table] on each table. `NewCatalog` takes every code's [`Spec`][Spec] in one call, its status, remediation, flags, retry delay and detail type included, with each library's code set and the app's passed as separate arguments. A library below httpwire that answers plain `errcode.Spec` values, such as toolbelt's `httpapi.CodeSpecs()`, joins through [`httpwire.PlainSpecs`][PlainSpecs]: `httpwire.NewCatalog(httpwire.PlainSpecs(httpapi.CodeSpecs()), appCodes)`. It refuses a code two sets both give, and a catalog never changes after it. An HTTP adapter library's codes come in through its [`httpwire.AdapterUse`][AdapterUse], never through `NewCatalog`: `Derive` folds them into each derived table's catalog that lists the adapter, so the base catalog holds the app's and the libraries' plain sets only.
 
 ### 3.4 Answer every error in httpwire's envelope
 
@@ -611,6 +611,7 @@ An unkeyed write whose store commit is unknown answers `outcome_unknown` through
 [Union]: https://pkg.go.dev/github.com/cplieger/go/httpwire#Union
 [Error]: https://pkg.go.dev/github.com/cplieger/go/httpwire#Error
 [Catalog]: https://pkg.go.dev/github.com/cplieger/go/httpwire#Catalog
+[AdapterUse]: https://pkg.go.dev/github.com/cplieger/go/httpwire#AdapterUse
 [NewCatalog]: https://pkg.go.dev/github.com/cplieger/go/httpwire#NewCatalog
 [PlainSpecs]: https://pkg.go.dev/github.com/cplieger/go/httpwire#PlainSpecs
 [Spec]: https://pkg.go.dev/github.com/cplieger/go/httpwire#Spec

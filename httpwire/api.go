@@ -704,12 +704,14 @@ func (c *newChecker) fail(format string, args ...any) {
 	c.errs = append(c.errs, fmt.Errorf("httpwire: "+format, args...))
 }
 
-// bindings pairs each table row with its binding, refusing every miss.
-func (c *newChecker) bindings(bs []Binding) map[string]*Binding {
+// bindings pairs each table row with its binding, the app's from bs and a
+// mounted adapter row's from its adapter, refusing every miss.
+func (c *newChecker) bindings(app []Binding) map[string]*Binding {
 	rows := map[string]*Endpoint{}
 	for i := range c.t.Endpoints {
 		rows[c.t.Endpoints[i].Name] = &c.t.Endpoints[i]
 	}
+	bs := c.adapterBindings(app, rows)
 	bound := map[string]*Binding{}
 	for i := range bs {
 		b := &bs[i]
@@ -728,20 +730,52 @@ func (c *newChecker) bindings(bs []Binding) map[string]*Binding {
 			bound[b.name] = &own
 		}
 	}
+	c.checkBound(bs, bound)
+	return bound
+}
+
+// checkBound refuses a row of the app's with no binding, and each bound
+// row's binding problems; Derive refuses an adapter row with no binding.
+func (c *newChecker) checkBound(bs []Binding, bound map[string]*Binding) {
 	for i := range c.t.Endpoints {
 		ep := &c.t.Endpoints[i]
 		b := bound[ep.Name]
-		if b == nil {
-			if !slices.ContainsFunc(bs, func(b Binding) bool { return b.name == ep.Name }) {
-				c.fail("row %q has no binding", ep.Name)
+		switch {
+		case b != nil:
+			for _, p := range bindingProblems(ep, b) {
+				c.fail("%s", p)
 			}
-			continue
-		}
-		for _, p := range bindingProblems(ep, b) {
-			c.fail("%s", p)
+		case ep.Adapter == "" && !slices.ContainsFunc(bs, func(b Binding) bool { return b.name == ep.Name }):
+			c.fail("row %q has no binding", ep.Name)
 		}
 	}
-	return bound
+}
+
+// adapterBindings answers app's bindings, refusing one that names a
+// mounted adapter row, followed by each mounted row's first adapter
+// binding.
+func (c *newChecker) adapterBindings(app []Binding, rows map[string]*Endpoint) []Binding {
+	var bs []Binding
+	for _, b := range app {
+		if ep := rows[b.name]; ep != nil && ep.Adapter != "" {
+			c.fail("binding %q names row %q, which adapter %q binds", b.name, ep.Name, ep.Adapter)
+			continue
+		}
+		bs = append(bs, b)
+	}
+	for _, u := range c.t.Adapters {
+		if u.Adapter == nil {
+			continue
+		}
+		taken := map[string]bool{}
+		for _, b := range u.Adapter.Bindings {
+			if ep := rows[b.name]; ep != nil && ep.Adapter == u.Adapter.Name && !taken[b.name] {
+				taken[b.name] = true
+				bs = append(bs, b)
+			}
+		}
+	}
+	return bs
 }
 
 func (c *newChecker) firstRow(pred func(*Endpoint) bool) *Endpoint {
@@ -791,19 +825,12 @@ func bindKeyedStore(keyed bool, o *options) (time.Time, error) {
 	return bindStore(o.idem.Store, time.Now(), cmp.Or(o.logger, slog.Default()))
 }
 
-// principal names the first row that needs a principal option missing.
+// principal names the first row that needs WithCursorOwner missing;
+// Derive refuses the same row with no guard.
 func (c *newChecker) principal() {
 	ep := c.firstRow(func(ep *Endpoint) bool { return ep.Access.Class != Public })
-	if ep == nil {
-		return
-	}
-	for _, need := range []struct {
-		name    string
-		missing bool
-	}{{"WithGuard", c.o.guard == nil}, {"WithCursorOwner", c.o.cursorOwner == nil}} {
-		if need.missing {
-			c.fail("row %q: a row whose class is not Public needs %s", ep.Name, need.name)
-		}
+	if ep != nil && c.o.cursorOwner == nil {
+		c.fail("row %q: a row whose class is not Public needs WithCursorOwner", ep.Name)
 	}
 }
 

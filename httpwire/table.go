@@ -40,6 +40,10 @@ type Endpoint struct {
 	// Result names the read row that returns a Keyed row's result, which a
 	// client reads when it cannot tell whether its write ran.
 	Result string
+	// Adapter names the adapter that brought the row, filled by Derive; "" is
+	// the app's own row. Derive and New refuse a table whose rows already
+	// carry one: pass the table Derive was given, never its result.
+	Adapter string
 
 	// Successes are the success statuses the row answers besides Status. A
 	// JSON row's are a 2xx other than 205 with a Response, or a 204 or 202 with none;
@@ -193,6 +197,9 @@ type Table struct {
 	// answers only when its code is in that row's union, and adds no code to
 	// any union.
 	Owners []*Owner
+	// Adapters are the adapters whose rows, owners, codes and feed parts
+	// Derive folds into the table; the Guard stays the table's.
+	Adapters []AdapterUse
 	// Sources are the change feed's sources.
 	Sources []FeedSource
 	// Kinds are every change kind with its source; empty with no feed.

@@ -150,6 +150,10 @@ type Spec struct {
 // it is safe for concurrent use.
 type Catalog struct {
 	specs map[errcode.Code]Spec
+	// given are the codes NewCatalog's sets gave, which no adapter may give.
+	given map[errcode.Code]bool
+	// adapters names the adapter each folded code came from.
+	adapters map[errcode.Code]string
 }
 
 // NewCatalog returns the catalog of httpwire's and httpserver's codes plus
@@ -161,7 +165,7 @@ type Catalog struct {
 // internal_error, a RetryAfter under a second or off a NoEffect 503, and a
 // built-in code given other flags, status or delay, all in one error.
 func NewCatalog(sets ...map[errcode.Code]Spec) (*Catalog, error) {
-	c := &Catalog{specs: builtinSpecs()}
+	c := &Catalog{specs: builtinSpecs(), given: map[errcode.Code]bool{}}
 	var errs []error
 	given := map[errcode.Code]int{}
 	for i, set := range sets {
@@ -171,6 +175,7 @@ func NewCatalog(sets ...map[errcode.Code]Spec) (*Catalog, error) {
 				continue
 			}
 			given[code] = i
+			c.given[code] = true
 			if err := c.add(code, set[code]); err != nil {
 				errs = append(errs, err)
 			}

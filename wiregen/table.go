@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/sse/v2/feedwire"
 )
@@ -260,22 +261,35 @@ func tableEndpoint(t *httpwire.Table, schemes map[string]httpwire.Scheme, row *h
 		e.Successes = append(e.Successes, tableSuccess(s.Status, s.Response))
 	}
 	for _, code := range row.Errors {
-		spec, ok := t.Catalog.Lookup(code)
+		ref, ok := tableErrorRef(t.Catalog, code)
 		if !ok {
 			return endpoint{}, fmt.Errorf("wiregen: row %s: code %q is not in the table's Catalog", row.Name, code)
-		}
-		entry := map[string]any{"status": spec.Status, "no_effect": spec.NoEffect, "remediation": spec.Remediation}
-		// The member appears only when true, as httpwire publishes the flag.
-		if t.Catalog.PreLookup(code) {
-			entry["pre_lookup"] = true
-		}
-		ref := errorRef{Code: string(code), Status: spec.Status, entry: entry}
-		if dt, ok := t.Catalog.Detail(code); ok {
-			ref.detail = TypeOf(dt)
 		}
 		e.Errors = append(e.Errors, ref)
 	}
 	return e, nil
+}
+
+// tableErrorRef is code's catalog entry as its x-error-codes members, false
+// when the catalog lacks it.
+func tableErrorRef(c *httpwire.Catalog, code errcode.Code) (errorRef, bool) {
+	spec, ok := c.Lookup(code)
+	if !ok {
+		return errorRef{}, false
+	}
+	entry := map[string]any{"status": spec.Status, "no_effect": spec.NoEffect, "remediation": spec.Remediation}
+	// The member appears only when true, as httpwire publishes the flag.
+	if c.PreLookup(code) {
+		entry["pre_lookup"] = true
+	}
+	if by := c.Adapter(code); by != "" {
+		entry["adapter"] = by
+	}
+	ref := errorRef{Code: string(code), Status: spec.Status, entry: entry}
+	if dt, ok := c.Detail(code); ok {
+		ref.detail = TypeOf(dt)
+	}
+	return ref, true
 }
 
 // windowMs is a Keyed row's published window in milliseconds, its
@@ -373,6 +387,9 @@ func accessValue(a httpwire.Access) map[string]any {
 // rowExtensions are the operation's x- members a row's fields give it.
 func rowExtensions(row *httpwire.Endpoint) map[string]any {
 	ext := map[string]any{"x-access": accessValue(row.Access)}
+	if row.Adapter != "" {
+		ext["x-adapter"] = row.Adapter
+	}
 	if row.Access.PersonOnly || len(row.PersonActions) > 0 {
 		ext["x-person-only"] = map[string]any{"actions": append([]string{}, row.PersonActions...), kwDescription: httpwire.PersonOnlyDescription}
 	}
@@ -475,4 +492,27 @@ func rowHeaders(t *httpwire.Table, row *httpwire.Endpoint, fields []httpwire.Hea
 		hs = append(hs, wireHeader{name: t.ClientHeader, schema: map[string]any{kwType: schemaString, kwPattern: httpwire.PatternHeader}})
 	}
 	return hs
+}
+
+// tableTopics is every stream topic family t's adapters declare, in
+// Adapters then declaration order, each with its adapter: a per-receiver
+// family's name ends in ":{receiver}".
+func tableTopics(t *httpwire.Table) []any {
+	if t == nil {
+		return nil
+	}
+	var out []any
+	for _, u := range t.Adapters {
+		if u.Adapter == nil {
+			continue
+		}
+		for _, topic := range u.Adapter.Topics {
+			name := topic.Name
+			if topic.PerReceiver {
+				name += ":{receiver}"
+			}
+			out = append(out, map[string]any{"name": name, "adapter": u.Adapter.Name})
+		}
+	}
+	return out
 }

@@ -334,12 +334,8 @@ func TestUnionHoldsAStoreCodeOnlyFromItsSource(t *testing.T) {
 func TestUnionWithoutClientHeaderOrGuard(t *testing.T) {
 	tb := fixtureTable(t)
 	tb.ClientHeader = ""
-	got, err := httpwire.Derive(tb, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
 	want := join([]errcode.Code{"bad_query", "idempotency_key_unsupported"}, everyRow)
-	if e := row(got, "jobs.list").Errors; !slices.Equal(e, want) {
+	if e := httpwire.Union(tb, row(tb, "jobs.list"), nil); !slices.Equal(e, want) {
 		t.Errorf("Errors = %v, want %v", e, want)
 	}
 }
@@ -476,6 +472,17 @@ func TestDeriveRefusesTableShape(t *testing.T) {
 		"window under minute":   {func(tb *httpwire.Table) { tb.Window = 59 * time.Second }, []string{"the table's Window"}},
 		"window over 7 days":    {func(tb *httpwire.Table) { tb.Window = 7*24*time.Hour + time.Second }, []string{"the table's Window"}},
 		"client header token":   {func(tb *httpwire.Table) { tb.ClientHeader = "Fixture Version" }, []string{"ClientHeader"}},
+		// A generated client can never send a header a browser's fetch
+		// forbids (https://fetch.spec.whatwg.org/#forbidden-request-header).
+		"client header Origin": {func(tb *httpwire.Table) { tb.ClientHeader = "origin" }, []string{
+			`ClientHeader "origin" is a header a browser's fetch cannot set`,
+		}},
+		"client header Sec-": {func(tb *httpwire.Table) { tb.ClientHeader = "Sec-Client-Version" }, []string{
+			`ClientHeader "Sec-Client-Version" is a header a browser's fetch cannot set`,
+		}},
+		"client header Referer": {func(tb *httpwire.Table) { tb.ClientHeader = "Referer" }, []string{
+			`ClientHeader "Referer" is a header a browser's fetch cannot set`,
+		}},
 		"source name uppercase": {func(tb *httpwire.Table) { tb.Sources[0].Name = "Store" }, []string{`source "Store"`}},
 		"source name too long": {func(tb *httpwire.Table) {
 			tb.Sources = append(tb.Sources, httpwire.FeedSource{Name: strings.Repeat("s", 33)})
@@ -1189,5 +1196,25 @@ func TestFeedMarker(t *testing.T) {
 				t.Fatalf("Derive = %v, want an error naming %q", err, tc.want)
 			}
 		})
+	}
+}
+
+// Derive refuses a row that is not Public when it is given no guard's
+// codes, since its union would lack them (design note K10b-2 "Guard", N6;
+// vote 10442: the Guard stays the table's).
+func TestDeriveNeedsGuard(t *testing.T) {
+	_, err := httpwire.Derive(fixtureTable(t), nil)
+	want := `row "jobs.list" admits a Session class, which needs a guard: pass WithGuard to New, or the guard's Codes to Derive`
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("Derive with no guard = %v, want a refusal holding %q", err, want)
+	}
+	if err != nil && strings.Count(err.Error(), "needs a guard") != 1 {
+		t.Errorf("Derive with no guard printed the refusal more than once: %v", err)
+	}
+	tb := fixtureTable(t)
+	tb.Endpoints = []httpwire.Endpoint{*row(tb, "auth.sso")}
+	tb.Sources, tb.Kinds, tb.Schemes = nil, nil, nil
+	if _, err := httpwire.Derive(tb, nil); err != nil {
+		t.Errorf("Derive of a Public-only table with no guard = %v, want the table", err)
 	}
 }

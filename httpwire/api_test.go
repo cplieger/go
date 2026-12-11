@@ -203,7 +203,7 @@ func TestTwoBodyTypesRefused(t *testing.T) {
 func TestNewRefusesMissingOptions(t *testing.T) {
 	runNewRefusals(t, map[string]newRefusal{
 		"no guard": {func(_ *testing.T, c *apiCase) { delete(c.opts, "guard") }, []string{
-			`row "jobs.list": a row whose class is not Public needs WithGuard`,
+			`row "jobs.list" admits a Session class, which needs a guard: pass WithGuard to New, or the guard's Codes to Derive`,
 		}},
 		"no cursor owner": {func(_ *testing.T, c *apiCase) { delete(c.opts, "cursorOwner") }, []string{
 			`row "jobs.list": a row whose class is not Public needs WithCursorOwner`,
@@ -252,7 +252,7 @@ func TestNewLastOptionWins(t *testing.T) {
 	c := newCase(t)
 	c.opts["zz-no-guard"] = httpwire.WithGuard(nil)
 	_, err := c.build()
-	if err == nil || !strings.Contains(err.Error(), "needs WithGuard") {
+	if err == nil || !strings.Contains(err.Error(), "needs a guard: pass WithGuard") {
 		t.Errorf("a later WithGuard(nil) did not clear the guard: %v", err)
 	}
 }
@@ -297,7 +297,7 @@ func TestNewListsEveryRefusalInOneError(t *testing.T) {
 		t.Errorf("want one joined error of at least 4 refusals, got %v", err)
 	}
 	for _, w := range []string{
-		`row "jobs.get" has no binding`, "needs WithGuard", `row "jobs.list": Summary is empty`,
+		`row "jobs.get" has no binding`, "needs a guard: pass WithGuard", `row "jobs.list": Summary is empty`,
 		`row "jobs.start": the row's own code "invalid_body"`,
 	} {
 		if !strings.Contains(err.Error(), w) {

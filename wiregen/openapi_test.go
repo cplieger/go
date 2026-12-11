@@ -647,3 +647,70 @@ func TestClosedObjects(t *testing.T) {
 		}
 	}
 }
+
+// adapterTable is the fixture table listing two adapters: toasthttp with a
+// mounted row, a code and a per-receiver family, and jobhttp with a fixed
+// family and no row.
+func adapterTable(t *testing.T) *httpwire.Table {
+	t.Helper()
+	return derivedTable(t, func(tbl *httpwire.Table) {
+		toasts := &httpwire.Adapter{
+			Name:  "toasthttp",
+			Specs: map[errcode.Code]httpwire.Spec{"toast_gone": {Status: http.StatusNotFound, Remediation: "Read the toasts again."}},
+			Endpoints: []httpwire.Endpoint{{
+				Name: "toasts.mark_seen", Method: http.MethodPost, Path: "/toasts/seen", Summary: "Mark seen", Description: "Marks the toasts seen.",
+				Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{table.SchemeSession}}, Codes: []errcode.Code{"toast_gone"},
+			}},
+			Bindings: []httpwire.Binding{httpwire.BindProducer("toasts.mark_seen", func(http.ResponseWriter, *http.Request) error { return nil })},
+			Topics:   []httpwire.Topic{{Name: "toasts", PerReceiver: true}},
+		}
+		jobs := &httpwire.Adapter{Name: "jobhttp", Topics: []httpwire.Topic{{Name: "jobs"}}}
+		tbl.Adapters = []httpwire.AdapterUse{{Adapter: toasts, Mount: []string{"toasts.mark_seen"}}, {Adapter: jobs}}
+	})
+}
+
+// The document records each adapter's provenance: x-adapter on the
+// operations it brought, adapter on each x-error-codes entry it gave, and
+// a root x-topics of every declared family, name:{receiver} for a
+// per-receiver one (design note K10b-2 "EXPORTS.md (wiregen)"; vote 10442:
+// per row, code and topic).
+func TestDocumentTopics(t *testing.T) {
+	d := adapterTable(t)
+	doc := tableDoc(t, d)
+	want := []any{
+		map[string]any{"name": "toasts:{receiver}", "adapter": "toasthttp"},
+		map[string]any{"name": "jobs", "adapter": "jobhttp"},
+	}
+	if got := doc["x-topics"]; !reflectEqualJSON(got, want) {
+		t.Errorf("x-topics = %v, want %v", got, want)
+	}
+	for i := range d.Endpoints {
+		ep := &d.Endpoints[i]
+		op := operationOf(doc, ep)
+		got, has := op["x-adapter"]
+		switch {
+		case ep.Name == "toasts.mark_seen" && got != "toasthttp":
+			t.Errorf("%s: x-adapter = %v, want toasthttp", ep.Name, got)
+		case ep.Name != "toasts.mark_seen" && has:
+			t.Errorf("%s: x-adapter = %v, want none on the app's row", ep.Name, got)
+		}
+	}
+	seen := &httpwire.Endpoint{Name: "toasts.mark_seen", Method: http.MethodPost}
+	codes := obj(obj(obj(operationOf(doc, seen)["responses"])["404"])["x-error-codes"])
+	if got := obj(codes["toast_gone"])["adapter"]; got != "toasthttp" {
+		t.Errorf("toast_gone's x-error-codes adapter = %v, want toasthttp", got)
+	}
+	if got, has := obj(codes["not_found"])["adapter"]; has {
+		t.Errorf("not_found's x-error-codes adapter = %v, want none", got)
+	}
+	if plain := tableDoc(t, derivedTable(t)); plain["x-topics"] != nil {
+		t.Errorf("a table without adapters writes x-topics %v", plain["x-topics"])
+	}
+}
+
+// reflectEqualJSON compares a decoded JSON value to want by their encodings.
+func reflectEqualJSON(got, want any) bool {
+	a, errA := json.Marshal(got)
+	b, errB := json.Marshal(want)
+	return errA == nil && errB == nil && bytes.Equal(a, b)
+}
