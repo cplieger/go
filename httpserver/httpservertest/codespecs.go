@@ -33,6 +33,7 @@ var (
 	// major-version change cannot leave a match silently false.
 	codePkgPath = reflect.TypeFor[errcode.Code]().PkgPath()
 	codeName    = reflect.TypeFor[errcode.Code]().Name()
+	fieldName   = reflect.TypeFor[errcode.Field]().Name()
 
 	// httpserver's own path, for the root-writer check.
 	httpserverPath = reflect.TypeFor[httpserver.ErrorResponse]().PkgPath()
@@ -44,11 +45,12 @@ var rootWriters = map[string]bool{"WriteError": true, "NewErrorResponse": true}
 
 // CheckCodeSpecs fails t unless specs holds exactly the codes the package in
 // dir writes: a string constant passed as an errcode.Code argument, set in an
-// errcode.Code struct field or listed in a slice or array a field holds. It
-// also fails t for each call writing a constant code with a constant status
-// other than its Spec Status. dir's non-test files must compile, and a code
-// written through another major of errcode or httpserver is not seen. The
-// module's docs/requests-and-responses.md states both rules in full.
+// errcode.Code field of a struct other than errcode.Field, or listed in a slice
+// or array a field holds. It also fails t for each call writing a constant
+// code with a constant status other than its Spec Status. dir's non-test files
+// must compile, and a code written through another major of errcode or
+// httpserver is not seen. The module's docs/requests-and-responses.md states
+// both rules in full.
 func CheckCodeSpecs(t testing.TB, dir string, specs map[errcode.Code]errcode.Spec) {
 	t.Helper()
 	scan, err := scanCodes(t.Context(), dir)
@@ -301,10 +303,16 @@ func (s *codeScan) writer(fun ast.Expr) bool {
 // collectFields records the constants lit gives its errcode.Code fields, and
 // the elements of an errcode.Code slice or array literal given to a field, in a
 // struct of any package: a struct carries a code to the writer that answers
-// it. A map literal's keys and a slice outside a struct are never codes
-// written, since an app's spec map or code list would then hold itself.
+// it. An errcode.Field records nothing, since its Code is a field code that
+// travels inside an envelope's fields. A map literal's keys and a slice outside
+// a struct are never codes written, since an app's spec map or code list would
+// then hold itself.
 func (s *codeScan) collectFields(lit *ast.CompositeLit) {
-	st, ok := types.Unalias(s.info.TypeOf(lit)).Underlying().(*types.Struct)
+	t := s.info.TypeOf(lit)
+	if isErrcode(t, fieldName) {
+		return
+	}
+	st, ok := types.Unalias(t).Underlying().(*types.Struct)
 	if !ok {
 		return
 	}
@@ -366,6 +374,11 @@ func fieldNamed(st *types.Struct, name string) *types.Var {
 
 // isCode reports whether t is errcode.Code.
 func isCode(t types.Type) bool {
+	return isErrcode(t, codeName)
+}
+
+// isErrcode reports whether t is the errcode type called name.
+func isErrcode(t types.Type, name string) bool {
 	if t == nil {
 		return false
 	}
@@ -374,7 +387,7 @@ func isCode(t types.Type) bool {
 		return false
 	}
 	obj := named.Obj()
-	return obj.Name() == codeName && obj.Pkg() != nil && obj.Pkg().Path() == codePkgPath
+	return obj.Name() == name && obj.Pkg() != nil && obj.Pkg().Path() == codePkgPath
 }
 
 // record adds the code e names when e is a constant of string value.

@@ -95,6 +95,38 @@ func TestWrittenCodesIgnoresAnotherPackagesCode(t *testing.T) {
 	}
 }
 
+const fieldsDir = "testdata/codespecs/fields"
+
+// TestWrittenCodesSkipsFieldCodes holds that an errcode.Field's Code is a field
+// code an envelope carries, never a code written, while every other struct's
+// errcode.Code field still is.
+func TestWrittenCodesSkipsFieldCodes(t *testing.T) {
+	scan, err := scanCodes(t.Context(), fieldsDir)
+	if err != nil {
+		t.Fatalf("scanCodes: %v", err)
+	}
+	tests := []struct {
+		name    string
+		code    errcode.Code
+		written bool
+	}{
+		{name: "a keyed errcode.Field", code: errcode.FieldRequired},
+		{name: "a positional errcode.Field", code: errcode.FieldUnknown},
+		{name: "an errcode.Field through an alias", code: errcode.FieldRange},
+		{name: "an errcode.Field elided in a slice", code: errcode.FieldEnum},
+		{name: "an envelope beside them", code: "envelope_code", written: true},
+		{name: "an own struct holding a code", code: "held_code", written: true},
+		{name: "an own struct embedding a code", code: "embedded_code", written: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if at, ok := scan.written[tt.code]; ok != tt.written {
+				t.Errorf("%q written = %t (at %q), want %t", tt.code, ok, at, tt.written)
+			}
+		})
+	}
+}
+
 // fixtureStatuses are the constant statuses the app fixture writes its
 // status-checked codes with; every other code is given 400.
 var fixtureStatuses = map[errcode.Code]int{
