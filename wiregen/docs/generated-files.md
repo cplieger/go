@@ -114,19 +114,20 @@ Your event-stream code reads each `EventSource` message's `event` and parsed `da
 
 - `wiregen_manifest` is the schema version, 1. It changes only when a reader must know about the change, and a reader that does not know the version treats the file as unreadable, never as empty.
 - `generator` is the module path of the wiregen that wrote the file, for diagnostics.
-- Each pair says that the export `ts.export` of the file `ts.file`, relative to the manifest's directory, is generated from the top-level Go declaration `go.name` in the package `go.package`. A reader keeps each side live while the other is.
+- Each pair says that the export `ts.export` of the file `ts.file`, relative to the manifest's directory, is generated from the top-level Go declaration `go.name`, its Go identifier, exported or not, in the package `go.package`. A reader keeps each side live while the other is.
 
 The pairs are sorted by package, name, file and export, byte order, with one pair per export the table below lists:
 
 | Go symbol | Its exports |
 | --- | --- |
 | a registered or reached struct, named map or union | its type in `types.gen.ts`, its `<Type>Input` request form when one is written, its decoder `decode<Type>` and, with `WithArbitraries(true)`, `arb<Type>` |
-| an enum type | its type and `ENUM_VALUES` in `types.gen.ts`, and `arb<Enum>` with arbitraries |
-| an enum constant on the wire, one repeating another's value included | the enum's type and `ENUM_VALUES` |
-| a type an endpoint row names: its params, query, request, response and error detail types | the row's `<name>Endpoint` descriptor in `client.gen.ts` |
-| an error code's detail type | `ERROR_CODES` in `client.gen.ts` |
+| an enum type | its type in `types.gen.ts`, and `arb<Enum>` with arbitraries |
+| an enum constant on the wire, one repeating another's value or unexported included | the enum's type |
+| the one declaration behind an aggregate | `ENUM_VALUES` in `types.gen.ts` when one enum with no constant is registered, an endpoint row's `<name>Endpoint` descriptor in `client.gen.ts` when the row names one type, and `ERROR_CODES` in `client.gen.ts` when one detail type is behind it |
 
-A registered instantiation of a generic type pairs its exports with the generic's declaration, as Go declares no symbol per instance: `List_Peer` and `decodeList_Peer` both pair with `List`. A field, method or embedded struct is never listed, nor is an export no Go symbol is behind, such as a validator, `ClientOpts` or a `Const`, nor one that reaches paired exports only through TypeScript references, such as `EVENT_DECODERS`, `EventFrame` or `ARBITRARY_BY_TYPE`. A registry with no type or enum writes `"pairs": []`.
+An aggregate gathers what several declarations generate: an enum's constants, a row's params, query, request, response and error detail types, or every error code's detail. It pairs only when exactly one Go declaration is behind it; otherwise it pairs with none, and each declaration it gathers keeps its own pairs.
+
+A registered instantiation of a generic type pairs its exports with the generic's declaration, as Go declares no symbol per instance: `List_Peer` and `decodeList_Peer` both pair with `List`. A field, method or embedded struct is never listed, nor is an export no Go symbol is behind, such as a validator, `ClientOpts` or a `Const`, nor an aggregate that only references paired exports, such as `EVENT_DECODERS`, `EventFrame` or `ARBITRARY_BY_TYPE`. A registry with no type or enum writes `"pairs": []`.
 
 The file is UTF-8 JSON with two-space indents, LF line ends and a final newline, at most 16 MiB, which Generate refuses to pass.
 

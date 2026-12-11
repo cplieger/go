@@ -69,27 +69,7 @@
       },
       "ts": {
         "file": "types.gen.ts",
-        "export": "ENUM_VALUES"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/go/httpwire",
-        "name": "RangeBytes"
-      },
-      "ts": {
-        "file": "types.gen.ts",
         "export": "RangeUnit"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/go/httpwire",
-        "name": "RangeCharacters"
-      },
-      "ts": {
-        "file": "types.gen.ts",
-        "export": "ENUM_VALUES"
       }
     },
     {
@@ -109,16 +89,6 @@
       },
       "ts": {
         "file": "types.gen.ts",
-        "export": "ENUM_VALUES"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/go/httpwire",
-        "name": "RangeItems"
-      },
-      "ts": {
-        "file": "types.gen.ts",
         "export": "RangeUnit"
       }
     },
@@ -129,27 +99,7 @@
       },
       "ts": {
         "file": "types.gen.ts",
-        "export": "ENUM_VALUES"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/go/httpwire",
-        "name": "RangeUnit"
-      },
-      "ts": {
-        "file": "types.gen.ts",
         "export": "RangeUnit"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/go/httpwire",
-        "name": "RangeValue"
-      },
-      "ts": {
-        "file": "types.gen.ts",
-        "export": "ENUM_VALUES"
       }
     },
     {
@@ -190,16 +140,6 @@
       "ts": {
         "file": "client.gen.ts",
         "export": "ERROR_CODES"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/go/wiregen/v3/testdata/table",
-        "name": "ArrFailure"
-      },
-      "ts": {
-        "file": "client.gen.ts",
-        "export": "jobsStartEndpoint"
       }
     },
     {
@@ -258,16 +198,6 @@
         "name": "Job"
       },
       "ts": {
-        "file": "client.gen.ts",
-        "export": "jobsStartEndpoint"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/go/wiregen/v3/testdata/table",
-        "name": "Job"
-      },
-      "ts": {
         "file": "decoders.gen.ts",
         "export": "decodeJob"
       }
@@ -288,16 +218,6 @@
         "name": "JobStart"
       },
       "ts": {
-        "file": "client.gen.ts",
-        "export": "jobsStartEndpoint"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/go/wiregen/v3/testdata/table",
-        "name": "JobStart"
-      },
-      "ts": {
         "file": "decoders.gen.ts",
         "export": "decodeJobStart"
       }
@@ -310,16 +230,6 @@
       "ts": {
         "file": "types.gen.ts",
         "export": "JobStart"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/go/wiregen/v3/testdata/table",
-        "name": "Note"
-      },
-      "ts": {
-        "file": "client.gen.ts",
-        "export": "notesReadEndpoint"
       }
     },
     {
@@ -378,16 +288,6 @@
         "name": "NoteParams"
       },
       "ts": {
-        "file": "client.gen.ts",
-        "export": "notesReadEndpoint"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/go/wiregen/v3/testdata/table",
-        "name": "NoteParams"
-      },
-      "ts": {
         "file": "decoders.gen.ts",
         "export": "decodeNoteParams"
       }
@@ -408,16 +308,6 @@
         "name": "Registration"
       },
       "ts": {
-        "file": "client.gen.ts",
-        "export": "usersRegisterEndpoint"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/go/wiregen/v3/testdata/table",
-        "name": "Registration"
-      },
-      "ts": {
         "file": "decoders.gen.ts",
         "export": "decodeRegistration"
       }
@@ -430,16 +320,6 @@
       "ts": {
         "file": "types.gen.ts",
         "export": "Registration"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/go/wiregen/v3/testdata/table",
-        "name": "User"
-      },
-      "ts": {
-        "file": "client.gen.ts",
-        "export": "usersRegisterEndpoint"
       }
     },
     {

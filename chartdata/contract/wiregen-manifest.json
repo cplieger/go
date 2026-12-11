@@ -9,27 +9,7 @@
       },
       "ts": {
         "file": "types.gen.ts",
-        "export": "ENUM_VALUES"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/go/chartdata/v2",
-        "name": "AxisTime"
-      },
-      "ts": {
-        "file": "types.gen.ts",
         "export": "FrameAxis"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/go/chartdata/v2",
-        "name": "AxisValue"
-      },
-      "ts": {
-        "file": "types.gen.ts",
-        "export": "ENUM_VALUES"
       }
     },
     {
@@ -119,16 +99,6 @@
       },
       "ts": {
         "file": "types.gen.ts",
-        "export": "ENUM_VALUES"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/go/chartdata/v2",
-        "name": "FrameAxis"
-      },
-      "ts": {
-        "file": "types.gen.ts",
         "export": "FrameAxis"
       }
     },
@@ -150,16 +120,6 @@
       "ts": {
         "file": "types.gen.ts",
         "export": "FrameEvent"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/go/chartdata/v2",
-        "name": "FrameEventKind"
-      },
-      "ts": {
-        "file": "types.gen.ts",
-        "export": "ENUM_VALUES"
       }
     },
     {
@@ -289,16 +249,6 @@
       },
       "ts": {
         "file": "types.gen.ts",
-        "export": "ENUM_VALUES"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/go/chartdata/v2",
-        "name": "FrameType"
-      },
-      "ts": {
-        "file": "types.gen.ts",
         "export": "FrameType"
       }
     },
@@ -329,27 +279,7 @@
       },
       "ts": {
         "file": "types.gen.ts",
-        "export": "ENUM_VALUES"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/go/chartdata/v2",
-        "name": "KindAppend"
-      },
-      "ts": {
-        "file": "types.gen.ts",
         "export": "FrameEventKind"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/go/chartdata/v2",
-        "name": "KindReplace"
-      },
-      "ts": {
-        "file": "types.gen.ts",
-        "export": "ENUM_VALUES"
       }
     },
     {
@@ -369,27 +299,7 @@
       },
       "ts": {
         "file": "types.gen.ts",
-        "export": "ENUM_VALUES"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/go/chartdata/v2",
-        "name": "KindReset"
-      },
-      "ts": {
-        "file": "types.gen.ts",
         "export": "FrameEventKind"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/go/chartdata/v2",
-        "name": "KindSet"
-      },
-      "ts": {
-        "file": "types.gen.ts",
-        "export": "ENUM_VALUES"
       }
     },
     {
@@ -459,27 +369,7 @@
       },
       "ts": {
         "file": "types.gen.ts",
-        "export": "ENUM_VALUES"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/go/chartdata/v2",
-        "name": "TypeBins"
-      },
-      "ts": {
-        "file": "types.gen.ts",
         "export": "FrameType"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/go/chartdata/v2",
-        "name": "TypeBoxes"
-      },
-      "ts": {
-        "file": "types.gen.ts",
-        "export": "ENUM_VALUES"
       }
     },
     {
@@ -499,27 +389,7 @@
       },
       "ts": {
         "file": "types.gen.ts",
-        "export": "ENUM_VALUES"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/go/chartdata/v2",
-        "name": "TypeCalendar"
-      },
-      "ts": {
-        "file": "types.gen.ts",
         "export": "FrameType"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/go/chartdata/v2",
-        "name": "TypeCategories"
-      },
-      "ts": {
-        "file": "types.gen.ts",
-        "export": "ENUM_VALUES"
       }
     },
     {
@@ -539,27 +409,7 @@
       },
       "ts": {
         "file": "types.gen.ts",
-        "export": "ENUM_VALUES"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/go/chartdata/v2",
-        "name": "TypeEvents"
-      },
-      "ts": {
-        "file": "types.gen.ts",
         "export": "FrameType"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/go/chartdata/v2",
-        "name": "TypeFlow"
-      },
-      "ts": {
-        "file": "types.gen.ts",
-        "export": "ENUM_VALUES"
       }
     },
     {
@@ -579,27 +429,7 @@
       },
       "ts": {
         "file": "types.gen.ts",
-        "export": "ENUM_VALUES"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/go/chartdata/v2",
-        "name": "TypeGrid"
-      },
-      "ts": {
-        "file": "types.gen.ts",
         "export": "FrameType"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/go/chartdata/v2",
-        "name": "TypePoints"
-      },
-      "ts": {
-        "file": "types.gen.ts",
-        "export": "ENUM_VALUES"
       }
     },
     {
@@ -619,27 +449,7 @@
       },
       "ts": {
         "file": "types.gen.ts",
-        "export": "ENUM_VALUES"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/go/chartdata/v2",
-        "name": "TypeSeries"
-      },
-      "ts": {
-        "file": "types.gen.ts",
         "export": "FrameType"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/go/chartdata/v2",
-        "name": "TypeStates"
-      },
-      "ts": {
-        "file": "types.gen.ts",
-        "export": "ENUM_VALUES"
       }
     },
     {
@@ -659,27 +469,7 @@
       },
       "ts": {
         "file": "types.gen.ts",
-        "export": "ENUM_VALUES"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/go/chartdata/v2",
-        "name": "TypeTree"
-      },
-      "ts": {
-        "file": "types.gen.ts",
         "export": "FrameType"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/go/chartdata/v2",
-        "name": "TypeValue"
-      },
-      "ts": {
-        "file": "types.gen.ts",
-        "export": "ENUM_VALUES"
       }
     },
     {
@@ -709,27 +499,7 @@
       },
       "ts": {
         "file": "types.gen.ts",
-        "export": "ENUM_VALUES"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/go/measure/v2",
-        "name": "ReadBlind"
-      },
-      "ts": {
-        "file": "types.gen.ts",
         "export": "ReadState"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/go/measure/v2",
-        "name": "ReadComplete"
-      },
-      "ts": {
-        "file": "types.gen.ts",
-        "export": "ENUM_VALUES"
       }
     },
     {
@@ -749,27 +519,7 @@
       },
       "ts": {
         "file": "types.gen.ts",
-        "export": "ENUM_VALUES"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/go/measure/v2",
-        "name": "ReadExcluded"
-      },
-      "ts": {
-        "file": "types.gen.ts",
         "export": "ReadState"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/go/measure/v2",
-        "name": "ReadPartial"
-      },
-      "ts": {
-        "file": "types.gen.ts",
-        "export": "ENUM_VALUES"
       }
     },
     {
@@ -789,16 +539,6 @@
       },
       "ts": {
         "file": "types.gen.ts",
-        "export": "ENUM_VALUES"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/go/measure/v2",
-        "name": "ReadState"
-      },
-      "ts": {
-        "file": "types.gen.ts",
         "export": "ReadState"
       }
     },
@@ -809,27 +549,7 @@
       },
       "ts": {
         "file": "types.gen.ts",
-        "export": "ENUM_VALUES"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/go/measure/v2",
-        "name": "ReadUnread"
-      },
-      "ts": {
-        "file": "types.gen.ts",
         "export": "ReadState"
-      }
-    },
-    {
-      "go": {
-        "package": "github.com/cplieger/go/measure/v2",
-        "name": "ReadUnsupported"
-      },
-      "ts": {
-        "file": "types.gen.ts",
-        "export": "ENUM_VALUES"
       }
     },
     {

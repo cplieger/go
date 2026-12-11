@@ -63,9 +63,10 @@ func pairStrings(pairs []manifestPair) []string {
 
 // The expected pairs follow the schema: one per generated export behind a
 // Go top-level declaration, a type with its interface, decoder and
-// arbitrary, an enum with its alias, ENUM_VALUES and arbitrary, and each
-// enum constant, a repeated value's included, with the alias and
-// ENUM_VALUES that hold its value. Embeds, aliases of struct literals,
+// arbitrary, an enum with its alias and arbitrary, and each enum constant,
+// a repeated value's and an unexported one's included, with the alias that
+// holds its value. ENUM_VALUES gathers both enums, so no single declaration
+// is behind it and it pairs with none. Embeds, aliases of struct literals,
 // fields and union case payloads are no top-level export.
 func TestManifest(t *testing.T) {
 	const pkg = "github.com/cplieger/go/wiregen/v3/testdata/manifestwire"
@@ -86,22 +87,17 @@ func TestManifest(t *testing.T) {
 		{"Other", "decoders.gen.ts", "decodeOther"},
 		{"Other", "types.gen.ts", "Other"},
 		{"Priority", "arbitraries.gen.ts", "arbPriority"},
-		{"Priority", "types.gen.ts", "ENUM_VALUES"},
 		{"Priority", "types.gen.ts", "Priority"},
-		{"PriorityLow", "types.gen.ts", "ENUM_VALUES"},
 		{"PriorityLow", "types.gen.ts", "Priority"},
 		{"Status", "arbitraries.gen.ts", "arbStatus"},
-		{"Status", "types.gen.ts", "ENUM_VALUES"},
 		{"Status", "types.gen.ts", "Status"},
-		{"StatusActive", "types.gen.ts", "ENUM_VALUES"},
 		{"StatusActive", "types.gen.ts", "Status"},
-		{"StatusBanned", "types.gen.ts", "ENUM_VALUES"},
 		{"StatusBanned", "types.gen.ts", "Status"},
-		{"StatusDefault", "types.gen.ts", "ENUM_VALUES"},
 		{"StatusDefault", "types.gen.ts", "Status"},
 		{"User", "arbitraries.gen.ts", "arbUser"},
 		{"User", "decoders.gen.ts", "decodeUser"},
 		{"User", "types.gen.ts", "User"},
+		{"priorityHigh", "types.gen.ts", "Priority"},
 	} {
 		want = append(want, pkg+"."+p.name+" "+p.file+"#"+p.export)
 	}
@@ -156,9 +152,9 @@ func TestManifest_PairsAnInstanceWithItsOrigin(t *testing.T) {
 	}
 }
 
-// The table fixture's endpoint descriptors pair with the types their rows
-// name, ERROR_CODES with the detail types it decodes, and every pair names
-// an export its file declares.
+// An endpoint descriptor or ERROR_CODES pairs with the one type behind it,
+// and with none when it gathers several, as each of those keeps its own
+// pairs; every pair names an export its file declares.
 func TestManifest_Table(t *testing.T) {
 	const pkg = "github.com/cplieger/go/wiregen/v3/testdata/table"
 	dir := t.TempDir()
@@ -168,15 +164,18 @@ func TestManifest_Table(t *testing.T) {
 	pairs := readManifest(t, dir)
 	got := pairStrings(pairs)
 	for _, want := range []string{
-		pkg + ".NoteParams client.gen.ts#notesReadEndpoint",
-		pkg + ".Note client.gen.ts#notesReadEndpoint",
+		pkg + ".FileParams client.gen.ts#filesGetEndpoint",
 		pkg + ".ArrFailure client.gen.ts#ERROR_CODES",
-		pkg + ".ArrFailure client.gen.ts#jobsStartEndpoint",
 		pkg + ".Note types.gen.ts#Note",
 		pkg + ".Note decoders.gen.ts#decodeNote",
 	} {
 		if !slices.Contains(got, want) {
 			t.Errorf("no pair %s in:\n%s", want, strings.Join(got, "\n"))
+		}
+	}
+	for _, p := range pairs {
+		if p.TS.Export == "notesReadEndpoint" || p.TS.Export == "jobsStartEndpoint" || p.TS.Export == "ENUM_VALUES" {
+			t.Errorf("%s pairs an aggregate of several declarations", p)
 		}
 	}
 	if !slices.IsSortedFunc(pairs, func(a, b manifestPair) int {

@@ -63,21 +63,39 @@ func (g *generator) renderManifest(engine *astEngine) (string, error) {
 
 // manifestPairs lists the pairs docs/generated-files.md "The manifest" names.
 func (g *generator) manifestPairs(engine *astEngine) []manifestPair {
-	l := pairList{g: g, pairs: make([]manifestPair, 0, 3*(len(engine.types)+len(g.enums)))}
+	l := pairList{g: g, pairs: make([]manifestPair, 0, 3*(len(engine.types)+len(g.enums))), aggregates: map[tsExport][]goSymbol{}}
 	l.types(engine)
 	l.enums()
 	l.endpoints()
+	for ts, syms := range l.aggregates {
+		slices.SortFunc(syms, func(a, b goSymbol) int { return cmp.Or(cmp.Compare(a.Package, b.Package), cmp.Compare(a.Name, b.Name)) })
+		if syms = slices.Compact(syms); len(syms) == 1 {
+			l.pairs = append(l.pairs, manifestPair{Go: syms[0], TS: ts})
+		}
+	}
 	return l.pairs
 }
 
+// pairList collects the pairs; an aggregate, an export gathering what
+// several declarations generate, pairs only when one Go symbol is behind it.
 type pairList struct {
-	g     *generator
-	pairs []manifestPair
+	g          *generator
+	aggregates map[tsExport][]goSymbol
+	pairs      []manifestPair
+}
+
+func (l *pairList) symbol(wt Type) goSymbol {
+	decl := l.g.declaration(wt)
+	return goSymbol{Package: decl.PkgPath, Name: decl.Name}
 }
 
 func (l *pairList) add(wt Type, file, export string) {
-	decl := l.g.declaration(wt)
-	l.pairs = append(l.pairs, manifestPair{Go: goSymbol{Package: decl.PkgPath, Name: decl.Name}, TS: tsExport{File: file, Export: export}})
+	l.pairs = append(l.pairs, manifestPair{Go: l.symbol(wt), TS: tsExport{File: file, Export: export}})
+}
+
+func (l *pairList) addToAggregate(wt Type, file, export string) {
+	ts := tsExport{File: file, Export: export}
+	l.aggregates[ts] = append(l.aggregates[ts], l.symbol(wt))
 }
 
 func (l *pairList) types(engine *astEngine) {
@@ -100,7 +118,7 @@ func (l *pairList) enums() {
 		for _, goName := range append([]string{name}, def.consts...) {
 			wt := Type{PkgPath: def.pkgPath, Name: goName}
 			l.add(wt, typesFile, name)
-			l.add(wt, typesFile, enumValuesIdent)
+			l.addToAggregate(wt, typesFile, enumValuesIdent)
 		}
 		if l.g.o.arbitraries {
 			l.add(Type{PkgPath: def.pkgPath, Name: name}, arbitrariesFile, arbName(name))
@@ -120,11 +138,11 @@ func (l *pairList) endpoints() {
 		}
 		for _, wt := range named {
 			if wt != (Type{}) {
-				l.add(wt, clientFile, descriptorName(e.tsName()))
+				l.addToAggregate(wt, clientFile, descriptorName(e.tsName()))
 			}
 		}
 	}
 	for _, d := range l.g.errorDetails() {
-		l.add(d.detail, clientFile, "ERROR_CODES")
+		l.addToAggregate(d.detail, clientFile, "ERROR_CODES")
 	}
 }
