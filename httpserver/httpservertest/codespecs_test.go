@@ -97,9 +97,9 @@ func TestWrittenCodesIgnoresAnotherPackagesCode(t *testing.T) {
 
 const fieldsDir = "testdata/codespecs/fields"
 
-// TestWrittenCodesSkipsFieldCodes holds that an errcode.Field's Code is a field
-// code an envelope carries, never a code written, while every other struct's
-// errcode.Code field still is.
+// TestWrittenCodesSkipsFieldCodes holds that an errcode.Field's Code, which
+// travels inside an envelope's fields, is never a code written, while every
+// other struct's errcode.Code field still is, an elided &T{} included.
 func TestWrittenCodesSkipsFieldCodes(t *testing.T) {
 	scan, err := scanCodes(t.Context(), fieldsDir)
 	if err != nil {
@@ -114,9 +114,15 @@ func TestWrittenCodesSkipsFieldCodes(t *testing.T) {
 		{name: "a positional errcode.Field", code: errcode.FieldUnknown},
 		{name: "an errcode.Field through an alias", code: errcode.FieldRange},
 		{name: "an errcode.Field elided in a slice", code: errcode.FieldEnum},
+		{name: "an errcode.Field elided in a pointer slice", code: errcode.FieldPattern},
+		{name: "an errcode.Field carrying an own-row code", code: "own_row_code"},
 		{name: "an envelope beside them", code: "envelope_code", written: true},
 		{name: "an own struct holding a code", code: "held_code", written: true},
 		{name: "an own struct embedding a code", code: "embedded_code", written: true},
+		{name: "an own struct elided in a pointer slice", code: "elided_ptr_code", written: true},
+		{name: "an own struct elided in a pointer array", code: "elided_array_ptr_code", written: true},
+		{name: "an own struct elided in a pointer map", code: "elided_map_ptr_code", written: true},
+		{name: "an own struct elided through a named pointer", code: "named_ptr_code", written: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

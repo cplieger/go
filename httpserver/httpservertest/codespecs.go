@@ -303,12 +303,16 @@ func (s *codeScan) writer(fun ast.Expr) bool {
 // collectFields records the constants lit gives its errcode.Code fields, and
 // the elements of an errcode.Code slice or array literal given to a field, in a
 // struct of any package: a struct carries a code to the writer that answers
-// it. An errcode.Field records nothing, since its Code is a field code that
-// travels inside an envelope's fields. A map literal's keys and a slice outside
-// a struct are never codes written, since an app's spec map or code list would
-// then hold itself.
+// it. An errcode.Field records nothing: its Code, a shared field code or a
+// code of the app's own error row, travels inside an envelope's fields. A map
+// literal's keys and a slice outside a struct are never codes written, since an
+// app's spec map or code list would then hold itself.
 func (s *codeScan) collectFields(lit *ast.CompositeLit) {
 	t := s.info.TypeOf(lit)
+	// An elided &T{} in a []*T, [N]*T or map[K]*T literal is typed *T.
+	if p, ok := types.Unalias(t).Underlying().(*types.Pointer); ok {
+		t = p.Elem()
+	}
 	if isErrcode(t, fieldName) {
 		return
 	}
