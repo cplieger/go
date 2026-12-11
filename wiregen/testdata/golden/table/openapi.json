@@ -570,68 +570,6 @@
               }
             }
           },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "properties": {
-                    "code": {
-                      "enum": [
-                        "account_mismatch"
-                      ],
-                      "type": "string"
-                    },
-                    "detail": {
-                      "enum": []
-                    },
-                    "fields": {
-                      "items": {
-                        "$ref": "#/components/schemas/FieldError"
-                      },
-                      "type": "array"
-                    },
-                    "message": {
-                      "type": "string"
-                    },
-                    "reason": {
-                      "type": "string"
-                    },
-                    "remediation": {
-                      "type": "string"
-                    },
-                    "request_id": {
-                      "type": "string"
-                    },
-                    "retry_after_ms": {
-                      "maximum": 9007199254740991,
-                      "minimum": 0,
-                      "type": "integer"
-                    },
-                    "upstream": {
-                      "$ref": "#/components/schemas/Upstream"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message",
-                    "remediation",
-                    "request_id"
-                  ],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Conflict: account_mismatch",
-            "x-error-codes": {
-              "account_mismatch": {
-                "no_effect": true,
-                "pre_lookup": true,
-                "remediation": "Another account is signed in on this server now; reload, then act again as that account or sign in again.",
-                "status": 409
-              }
-            }
-          },
           "500": {
             "content": {
               "application/json": {
@@ -689,7 +627,7 @@
             "x-error-codes": {
               "internal_error": {
                 "no_effect": false,
-                "remediation": "Retry the request; if it fails again, report its request id.",
+                "remediation": "The request may have run: check its result before sending it again; if it fails again, report its request id.",
                 "status": 500
               },
               "internal_not_run": {
@@ -697,82 +635,6 @@
                 "pre_lookup": true,
                 "remediation": "The server failed before running the request, and nothing ran. Retry it; if it fails again, report its request id.",
                 "status": 500
-              }
-            }
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "properties": {
-                    "code": {
-                      "enum": [
-                        "store_unavailable",
-                        "accounts_unavailable",
-                        "maintenance"
-                      ],
-                      "type": "string"
-                    },
-                    "detail": {
-                      "enum": []
-                    },
-                    "fields": {
-                      "items": {
-                        "$ref": "#/components/schemas/FieldError"
-                      },
-                      "type": "array"
-                    },
-                    "message": {
-                      "type": "string"
-                    },
-                    "reason": {
-                      "type": "string"
-                    },
-                    "remediation": {
-                      "type": "string"
-                    },
-                    "request_id": {
-                      "type": "string"
-                    },
-                    "retry_after_ms": {
-                      "maximum": 9007199254740991,
-                      "minimum": 0,
-                      "type": "integer"
-                    },
-                    "upstream": {
-                      "$ref": "#/components/schemas/Upstream"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message",
-                    "remediation",
-                    "request_id"
-                  ],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Service Unavailable: store_unavailable, accounts_unavailable, maintenance",
-            "x-error-codes": {
-              "accounts_unavailable": {
-                "no_effect": true,
-                "pre_lookup": true,
-                "remediation": "Wait for the server's account store to open, then retry.",
-                "status": 503
-              },
-              "maintenance": {
-                "no_effect": true,
-                "pre_lookup": true,
-                "remediation": "Wait for the Retry-After delay, then retry.",
-                "status": 503
-              },
-              "store_unavailable": {
-                "no_effect": true,
-                "pre_lookup": true,
-                "remediation": "Wait for the server's data store to open, then retry.",
-                "status": 503
               }
             }
           }
@@ -1095,7 +957,7 @@
               }
             }
           },
-          "409": {
+          "426": {
             "content": {
               "application/json": {
                 "schema": {
@@ -1103,7 +965,7 @@
                   "properties": {
                     "code": {
                       "enum": [
-                        "account_mismatch"
+                        "http11_required"
                       ],
                       "type": "string"
                     },
@@ -1147,13 +1009,13 @@
                 }
               }
             },
-            "description": "Conflict: account_mismatch",
+            "description": "Upgrade Required: http11_required",
             "x-error-codes": {
-              "account_mismatch": {
+              "http11_required": {
                 "no_effect": true,
                 "pre_lookup": true,
-                "remediation": "Another account is signed in on this server now; reload, then act again as that account or sign in again.",
-                "status": 409
+                "remediation": "Retry over HTTP/1.1 or HTTP/2.",
+                "status": 426
               }
             }
           },
@@ -1214,7 +1076,7 @@
             "x-error-codes": {
               "internal_error": {
                 "no_effect": false,
-                "remediation": "Retry the request; if it fails again, report its request id.",
+                "remediation": "The request may have run: check its result before sending it again; if it fails again, report its request id.",
                 "status": 500
               },
               "internal_not_run": {
@@ -1222,82 +1084,6 @@
                 "pre_lookup": true,
                 "remediation": "The server failed before running the request, and nothing ran. Retry it; if it fails again, report its request id.",
                 "status": 500
-              }
-            }
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "properties": {
-                    "code": {
-                      "enum": [
-                        "store_unavailable",
-                        "accounts_unavailable",
-                        "maintenance"
-                      ],
-                      "type": "string"
-                    },
-                    "detail": {
-                      "enum": []
-                    },
-                    "fields": {
-                      "items": {
-                        "$ref": "#/components/schemas/FieldError"
-                      },
-                      "type": "array"
-                    },
-                    "message": {
-                      "type": "string"
-                    },
-                    "reason": {
-                      "type": "string"
-                    },
-                    "remediation": {
-                      "type": "string"
-                    },
-                    "request_id": {
-                      "type": "string"
-                    },
-                    "retry_after_ms": {
-                      "maximum": 9007199254740991,
-                      "minimum": 0,
-                      "type": "integer"
-                    },
-                    "upstream": {
-                      "$ref": "#/components/schemas/Upstream"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message",
-                    "remediation",
-                    "request_id"
-                  ],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Service Unavailable: store_unavailable, accounts_unavailable, maintenance",
-            "x-error-codes": {
-              "accounts_unavailable": {
-                "no_effect": true,
-                "pre_lookup": true,
-                "remediation": "Wait for the server's account store to open, then retry.",
-                "status": 503
-              },
-              "maintenance": {
-                "no_effect": true,
-                "pre_lookup": true,
-                "remediation": "Wait for the Retry-After delay, then retry.",
-                "status": 503
-              },
-              "store_unavailable": {
-                "no_effect": true,
-                "pre_lookup": true,
-                "remediation": "Wait for the server's data store to open, then retry.",
-                "status": 503
               }
             }
           }
@@ -1722,68 +1508,6 @@
               }
             }
           },
-          "429": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "properties": {
-                    "code": {
-                      "enum": [
-                        "held_limit"
-                      ],
-                      "type": "string"
-                    },
-                    "detail": {
-                      "enum": []
-                    },
-                    "fields": {
-                      "items": {
-                        "$ref": "#/components/schemas/FieldError"
-                      },
-                      "type": "array"
-                    },
-                    "message": {
-                      "type": "string"
-                    },
-                    "reason": {
-                      "type": "string"
-                    },
-                    "remediation": {
-                      "type": "string"
-                    },
-                    "request_id": {
-                      "type": "string"
-                    },
-                    "retry_after_ms": {
-                      "maximum": 9007199254740991,
-                      "minimum": 0,
-                      "type": "integer"
-                    },
-                    "upstream": {
-                      "$ref": "#/components/schemas/Upstream"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message",
-                    "remediation",
-                    "request_id"
-                  ],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Too Many Requests: held_limit",
-            "x-error-codes": {
-              "held_limit": {
-                "no_effect": true,
-                "pre_lookup": true,
-                "remediation": "Wait for an open request or stream to end, then retry.",
-                "status": 429
-              }
-            }
-          },
           "500": {
             "content": {
               "application/json": {
@@ -1841,7 +1565,7 @@
             "x-error-codes": {
               "internal_error": {
                 "no_effect": false,
-                "remediation": "Retry the request; if it fails again, report its request id.",
+                "remediation": "The request may have run: check its result before sending it again; if it fails again, report its request id.",
                 "status": 500
               },
               "internal_not_run": {
@@ -1849,82 +1573,6 @@
                 "pre_lookup": true,
                 "remediation": "The server failed before running the request, and nothing ran. Retry it; if it fails again, report its request id.",
                 "status": 500
-              }
-            }
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "properties": {
-                    "code": {
-                      "enum": [
-                        "store_unavailable",
-                        "accounts_unavailable",
-                        "maintenance"
-                      ],
-                      "type": "string"
-                    },
-                    "detail": {
-                      "enum": []
-                    },
-                    "fields": {
-                      "items": {
-                        "$ref": "#/components/schemas/FieldError"
-                      },
-                      "type": "array"
-                    },
-                    "message": {
-                      "type": "string"
-                    },
-                    "reason": {
-                      "type": "string"
-                    },
-                    "remediation": {
-                      "type": "string"
-                    },
-                    "request_id": {
-                      "type": "string"
-                    },
-                    "retry_after_ms": {
-                      "maximum": 9007199254740991,
-                      "minimum": 0,
-                      "type": "integer"
-                    },
-                    "upstream": {
-                      "$ref": "#/components/schemas/Upstream"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message",
-                    "remediation",
-                    "request_id"
-                  ],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Service Unavailable: store_unavailable, accounts_unavailable, maintenance",
-            "x-error-codes": {
-              "accounts_unavailable": {
-                "no_effect": true,
-                "pre_lookup": true,
-                "remediation": "Wait for the server's account store to open, then retry.",
-                "status": 503
-              },
-              "maintenance": {
-                "no_effect": true,
-                "pre_lookup": true,
-                "remediation": "Wait for the Retry-After delay, then retry.",
-                "status": 503
-              },
-              "store_unavailable": {
-                "no_effect": true,
-                "pre_lookup": true,
-                "remediation": "Wait for the server's data store to open, then retry.",
-                "status": 503
               }
             }
           }
@@ -2364,6 +2012,68 @@
               }
             }
           },
+          "426": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        "http11_required"
+                      ],
+                      "type": "string"
+                    },
+                    "detail": {
+                      "enum": []
+                    },
+                    "fields": {
+                      "items": {
+                        "$ref": "#/components/schemas/FieldError"
+                      },
+                      "type": "array"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "reason": {
+                      "type": "string"
+                    },
+                    "remediation": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "retry_after_ms": {
+                      "maximum": 9007199254740991,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "upstream": {
+                      "$ref": "#/components/schemas/Upstream"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "remediation",
+                    "request_id"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Upgrade Required: http11_required",
+            "x-error-codes": {
+              "http11_required": {
+                "no_effect": true,
+                "pre_lookup": true,
+                "remediation": "Retry over HTTP/1.1 or HTTP/2.",
+                "status": 426
+              }
+            }
+          },
           "429": {
             "content": {
               "application/json": {
@@ -2483,7 +2193,7 @@
             "x-error-codes": {
               "internal_error": {
                 "no_effect": false,
-                "remediation": "Retry the request; if it fails again, report its request id.",
+                "remediation": "The request may have run: check its result before sending it again; if it fails again, report its request id.",
                 "status": 500
               },
               "internal_not_run": {
@@ -2491,82 +2201,6 @@
                 "pre_lookup": true,
                 "remediation": "The server failed before running the request, and nothing ran. Retry it; if it fails again, report its request id.",
                 "status": 500
-              }
-            }
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "properties": {
-                    "code": {
-                      "enum": [
-                        "store_unavailable",
-                        "accounts_unavailable",
-                        "maintenance"
-                      ],
-                      "type": "string"
-                    },
-                    "detail": {
-                      "enum": []
-                    },
-                    "fields": {
-                      "items": {
-                        "$ref": "#/components/schemas/FieldError"
-                      },
-                      "type": "array"
-                    },
-                    "message": {
-                      "type": "string"
-                    },
-                    "reason": {
-                      "type": "string"
-                    },
-                    "remediation": {
-                      "type": "string"
-                    },
-                    "request_id": {
-                      "type": "string"
-                    },
-                    "retry_after_ms": {
-                      "maximum": 9007199254740991,
-                      "minimum": 0,
-                      "type": "integer"
-                    },
-                    "upstream": {
-                      "$ref": "#/components/schemas/Upstream"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message",
-                    "remediation",
-                    "request_id"
-                  ],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Service Unavailable: store_unavailable, accounts_unavailable, maintenance",
-            "x-error-codes": {
-              "accounts_unavailable": {
-                "no_effect": true,
-                "pre_lookup": true,
-                "remediation": "Wait for the server's account store to open, then retry.",
-                "status": 503
-              },
-              "maintenance": {
-                "no_effect": true,
-                "pre_lookup": true,
-                "remediation": "Wait for the Retry-After delay, then retry.",
-                "status": 503
-              },
-              "store_unavailable": {
-                "no_effect": true,
-                "pre_lookup": true,
-                "remediation": "Wait for the server's data store to open, then retry.",
-                "status": 503
               }
             }
           }
@@ -3291,7 +2925,6 @@
                   "properties": {
                     "code": {
                       "enum": [
-                        "held_limit",
                         "rate_limited"
                       ],
                       "type": "string"
@@ -3336,14 +2969,8 @@
                 }
               }
             },
-            "description": "Too Many Requests: held_limit, rate_limited",
+            "description": "Too Many Requests: rate_limited",
             "x-error-codes": {
-              "held_limit": {
-                "no_effect": true,
-                "pre_lookup": true,
-                "remediation": "Wait for an open request or stream to end, then retry.",
-                "status": 429
-              },
               "rate_limited": {
                 "no_effect": true,
                 "pre_lookup": true,
@@ -3409,7 +3036,7 @@
             "x-error-codes": {
               "internal_error": {
                 "no_effect": false,
-                "remediation": "Retry the request; if it fails again, report its request id.",
+                "remediation": "The request may have run: check its result before sending it again; if it fails again, report its request id.",
                 "status": 500
               },
               "internal_not_run": {
@@ -3451,7 +3078,7 @@
               },
               "outcome_unknown": {
                 "no_effect": false,
-                "remediation": "The request may have run. Resend it with the same Idempotency-Key, or read its result first.",
+                "remediation": "The request may have run. Read its result before you send it again.",
                 "status": 502
               }
             }
@@ -3465,9 +3092,7 @@
                     "code": {
                       "enum": [
                         "idempotency_store_full",
-                        "store_unavailable",
-                        "accounts_unavailable",
-                        "maintenance"
+                        "store_unavailable"
                       ],
                       "type": "string"
                     },
@@ -3511,29 +3136,16 @@
                 }
               }
             },
-            "description": "Service Unavailable: idempotency_store_full, store_unavailable, accounts_unavailable, maintenance",
+            "description": "Service Unavailable: idempotency_store_full, store_unavailable",
             "x-error-codes": {
-              "accounts_unavailable": {
-                "no_effect": true,
-                "pre_lookup": true,
-                "remediation": "Wait for the server's account store to open, then retry.",
-                "status": 503
-              },
               "idempotency_store_full": {
                 "no_effect": true,
                 "pre_lookup": true,
                 "remediation": "Wait for earlier keyed requests to expire, then retry.",
                 "status": 503
               },
-              "maintenance": {
-                "no_effect": true,
-                "pre_lookup": true,
-                "remediation": "Wait for the Retry-After delay, then retry.",
-                "status": 503
-              },
               "store_unavailable": {
                 "no_effect": true,
-                "pre_lookup": true,
                 "remediation": "Wait for the server's data store to open, then retry.",
                 "status": 503
               }
@@ -4041,7 +3653,7 @@
             "x-error-codes": {
               "internal_error": {
                 "no_effect": false,
-                "remediation": "Retry the request; if it fails again, report its request id.",
+                "remediation": "The request may have run: check its result before sending it again; if it fails again, report its request id.",
                 "status": 500
               },
               "internal_not_run": {
@@ -4049,82 +3661,6 @@
                 "pre_lookup": true,
                 "remediation": "The server failed before running the request, and nothing ran. Retry it; if it fails again, report its request id.",
                 "status": 500
-              }
-            }
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "properties": {
-                    "code": {
-                      "enum": [
-                        "store_unavailable",
-                        "accounts_unavailable",
-                        "maintenance"
-                      ],
-                      "type": "string"
-                    },
-                    "detail": {
-                      "enum": []
-                    },
-                    "fields": {
-                      "items": {
-                        "$ref": "#/components/schemas/FieldError"
-                      },
-                      "type": "array"
-                    },
-                    "message": {
-                      "type": "string"
-                    },
-                    "reason": {
-                      "type": "string"
-                    },
-                    "remediation": {
-                      "type": "string"
-                    },
-                    "request_id": {
-                      "type": "string"
-                    },
-                    "retry_after_ms": {
-                      "maximum": 9007199254740991,
-                      "minimum": 0,
-                      "type": "integer"
-                    },
-                    "upstream": {
-                      "$ref": "#/components/schemas/Upstream"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message",
-                    "remediation",
-                    "request_id"
-                  ],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Service Unavailable: store_unavailable, accounts_unavailable, maintenance",
-            "x-error-codes": {
-              "accounts_unavailable": {
-                "no_effect": true,
-                "pre_lookup": true,
-                "remediation": "Wait for the server's account store to open, then retry.",
-                "status": 503
-              },
-              "maintenance": {
-                "no_effect": true,
-                "pre_lookup": true,
-                "remediation": "Wait for the Retry-After delay, then retry.",
-                "status": 503
-              },
-              "store_unavailable": {
-                "no_effect": true,
-                "pre_lookup": true,
-                "remediation": "Wait for the server's data store to open, then retry.",
-                "status": 503
               }
             }
           }
@@ -4488,8 +4024,7 @@
                   "properties": {
                     "code": {
                       "enum": [
-                        "wire_mismatch",
-                        "account_mismatch"
+                        "wire_mismatch"
                       ],
                       "type": "string"
                     },
@@ -4533,14 +4068,8 @@
                 }
               }
             },
-            "description": "Conflict: wire_mismatch, account_mismatch",
+            "description": "Conflict: wire_mismatch",
             "x-error-codes": {
-              "account_mismatch": {
-                "no_effect": true,
-                "pre_lookup": true,
-                "remediation": "Another account is signed in on this server now; reload, then act again as that account or sign in again.",
-                "status": 409
-              },
               "wire_mismatch": {
                 "no_effect": true,
                 "pre_lookup": true,
@@ -4730,7 +4259,7 @@
             "x-error-codes": {
               "internal_error": {
                 "no_effect": false,
-                "remediation": "Retry the request; if it fails again, report its request id.",
+                "remediation": "The request may have run: check its result before sending it again; if it fails again, report its request id.",
                 "status": 500
               },
               "internal_not_run": {
@@ -4738,82 +4267,6 @@
                 "pre_lookup": true,
                 "remediation": "The server failed before running the request, and nothing ran. Retry it; if it fails again, report its request id.",
                 "status": 500
-              }
-            }
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "properties": {
-                    "code": {
-                      "enum": [
-                        "store_unavailable",
-                        "accounts_unavailable",
-                        "maintenance"
-                      ],
-                      "type": "string"
-                    },
-                    "detail": {
-                      "enum": []
-                    },
-                    "fields": {
-                      "items": {
-                        "$ref": "#/components/schemas/FieldError"
-                      },
-                      "type": "array"
-                    },
-                    "message": {
-                      "type": "string"
-                    },
-                    "reason": {
-                      "type": "string"
-                    },
-                    "remediation": {
-                      "type": "string"
-                    },
-                    "request_id": {
-                      "type": "string"
-                    },
-                    "retry_after_ms": {
-                      "maximum": 9007199254740991,
-                      "minimum": 0,
-                      "type": "integer"
-                    },
-                    "upstream": {
-                      "$ref": "#/components/schemas/Upstream"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message",
-                    "remediation",
-                    "request_id"
-                  ],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Service Unavailable: store_unavailable, accounts_unavailable, maintenance",
-            "x-error-codes": {
-              "accounts_unavailable": {
-                "no_effect": true,
-                "pre_lookup": true,
-                "remediation": "Wait for the server's account store to open, then retry.",
-                "status": 503
-              },
-              "maintenance": {
-                "no_effect": true,
-                "pre_lookup": true,
-                "remediation": "Wait for the Retry-After delay, then retry.",
-                "status": 503
-              },
-              "store_unavailable": {
-                "no_effect": true,
-                "pre_lookup": true,
-                "remediation": "Wait for the server's data store to open, then retry.",
-                "status": 503
               }
             }
           }

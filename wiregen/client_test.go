@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/wiregen/v3"
 	"github.com/cplieger/go/wiregen/v3/testdata/clash"
@@ -128,16 +128,16 @@ func TestEndpointsExport(t *testing.T) {
 	r := newEndpointRegistry(t,
 		httpwire.Endpoint{
 			Name: "notes.read", Method: "GET", Path: "/api/notes/{id}", Params: typ[client.ItemParams](), Response: typ[client.Item](),
-			Errors: []httpserver.ErrorCode{"not_found", "rate_limited"},
+			Errors: []errcode.Code{"not_found", "rate_limited"},
 		},
 		httpwire.Endpoint{
 			Name: "users.register", Method: "POST", Path: "/api/users", Request: typ[client.StartRequest](),
 			Status: 201, Response: job, Successes: []httpwire.Success{{Status: 200, Response: job}},
-			Errors: []httpserver.ErrorCode{"bad_request"},
+			Errors: []errcode.Code{"bad_request"},
 		},
 		httpwire.Endpoint{
 			Name: "events.wait", Method: "GET", Path: "/api/events/wait", Response: typ[client.Position](),
-			Successes: []httpwire.Success{{Status: 204}}, Errors: []httpserver.ErrorCode{"held_limit"},
+			Successes: []httpwire.Success{{Status: 204}}, Errors: []errcode.Code{"held_limit"},
 		},
 		httpwire.Endpoint{Name: "events.stream", Method: "GET", Path: "/api/events", Kind: httpwire.Stream},
 	)

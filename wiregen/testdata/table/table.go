@@ -7,21 +7,21 @@ import (
 	"reflect"
 	"slices"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
 )
 
 // NoteID is a note's path value.
 type NoteID string
 
-// MaxBytes bounds a note id.
-func (NoteID) MaxBytes() int { return 64 }
+// Bytes bounds a note id.
+func (NoteID) Bytes() (lo, hi int) { return 0, 64 }
 
 // FileName is a mounted file's path value.
 type FileName string
 
-// MaxBytes bounds a file name.
-func (FileName) MaxBytes() int { return 255 }
+// Bytes bounds a file name.
+func (FileName) Bytes() (lo, hi int) { return 0, 255 }
 
 // NoteParams names a note's path wildcard.
 type NoteParams struct {
@@ -36,14 +36,14 @@ type FileParams struct {
 // Label is one label a note list filters by.
 type Label string
 
-// MaxBytes bounds a label.
-func (Label) MaxBytes() int { return 32 }
+// Bytes bounds a label.
+func (Label) Bytes() (lo, hi int) { return 0, 32 }
 
 // Labels is a note list's label filter, sent once per label.
 type Labels []Label
 
-// MaxItems bounds the labels one list names.
-func (Labels) MaxItems() int { return 8 }
+// Count bounds the labels one list names.
+func (Labels) Count() (lo, hi int) { return 1, 8 }
 
 // NotesQuery is the note list's query: a page and a label filter.
 type NotesQuery struct {
@@ -54,8 +54,8 @@ type NotesQuery struct {
 // Actor names the person a request acts for.
 type Actor string
 
-// MaxBytes bounds an actor's name.
-func (Actor) MaxBytes() int { return 64 }
+// Bytes bounds an actor's name.
+func (Actor) Bytes() (lo, hi int) { return 0, 64 }
 
 // AuditHeaders are the request headers a note's audit reads: a required one
 // and an optional one.
@@ -77,9 +77,9 @@ type SpelledQuery struct {
 
 // Note is a note as a read answers it, with the tag a save names.
 type Note struct {
-	ID   string       `json:"id"`
-	Text string       `json:"text"`
-	Tag  httpwire.Tag `json:"tag"`
+	ID   string `json:"id"`
+	Text string `json:"text"`
+	Tag  string `json:"tag"`
 }
 
 // NoteBody is a note save's body.
@@ -141,40 +141,31 @@ const (
 
 var session = httpwire.Access{Class: httpwire.Session, Schemes: []string{SchemeSession}}
 
-// Catalog is httpwire's catalog with the fixture's codes and its guard's.
-func Catalog() *httpwire.Catalog {
-	c := httpwire.NewCatalog()
-	for code, s := range map[httpserver.ErrorCode]httpserver.CodeSpec{
-		"note_missing":   {Status: http.StatusNotFound, Remediation: NoteMissingRemediation},
-		"job_busy":       {Status: http.StatusConflict, Remediation: JobBusyRemediation, NoEffect: true},
-		"auth_required":  {Status: http.StatusUnauthorized, Remediation: "Sign in, then retry.", NoEffect: true},
-		"auth_forbidden": {Status: http.StatusForbidden, Remediation: "Use a key with the scope this needs.", NoEffect: true},
-		"arr_failure":    {Status: http.StatusBadGateway, Remediation: ArrFailureRemediation, NoEffect: true},
-	} {
-		if err := c.Add(code, s); err != nil {
-			panic(err)
-		}
-	}
-	if err := httpwire.SetDetail[ArrFailure](c, "arr_failure"); err != nil {
-		panic(err)
-	}
+// Catalog is httpwire's catalog with the fixture's codes, its guard's and
+// each of extra's.
+func Catalog(extra ...map[errcode.Code]httpwire.Spec) *httpwire.Catalog {
 	// New refuses a guard code the catalog does not flag PreLookup: the
 	// guard answers it before a Keyed row's slot is read.
-	for _, code := range []httpserver.ErrorCode{"auth_required", "auth_forbidden"} {
-		if err := c.SetPreLookup(code); err != nil {
-			panic(err)
-		}
+	c, err := httpwire.NewCatalog(append([]map[errcode.Code]httpwire.Spec{{
+		"note_missing":   {Status: http.StatusNotFound, Remediation: NoteMissingRemediation},
+		"job_busy":       {Status: http.StatusConflict, Remediation: JobBusyRemediation, NoEffect: true},
+		"auth_required":  {Status: http.StatusUnauthorized, Remediation: "Sign in, then retry.", NoEffect: true, PreLookup: true},
+		"auth_forbidden": {Status: http.StatusForbidden, Remediation: "Use a key with the scope this needs.", NoEffect: true, PreLookup: true},
+		"arr_failure":    {Status: http.StatusBadGateway, Remediation: ArrFailureRemediation, NoEffect: true, Detail: reflect.TypeFor[ArrFailure]()},
+	}}, extra...)...)
+	if err != nil {
+		panic(err)
 	}
 	return c
 }
 
 // GuardCodes is the fixture guard's codes for an Access.
-func GuardCodes(a httpwire.Access) []httpserver.ErrorCode {
+func GuardCodes(a httpwire.Access) []errcode.Code {
 	switch a.Class {
 	case httpwire.Session:
-		return []httpserver.ErrorCode{"auth_required"}
+		return []errcode.Code{"auth_required"}
 	case httpwire.Key, httpwire.Scoped:
-		return []httpserver.ErrorCode{"auth_required", "auth_forbidden"}
+		return []errcode.Code{"auth_required", "auth_forbidden"}
 	}
 	return nil
 }
@@ -195,12 +186,12 @@ func Table() *httpwire.Table {
 		Endpoints: []httpwire.Endpoint{
 			{
 				Name: "notes.read", Method: http.MethodGet, Path: "/notes/{id}", Summary: "Read a note", Description: "Reads one note.",
-				Params: reflect.TypeFor[NoteParams](), Response: reflect.TypeFor[Note](), Access: session, Codes: []httpserver.ErrorCode{"note_missing"}, Changes: []string{"notes"},
+				Params: reflect.TypeFor[NoteParams](), Response: reflect.TypeFor[Note](), Access: session, Codes: []errcode.Code{"note_missing"}, Changes: []string{"notes"},
 			},
 			{
 				Name: "jobs.start", Method: http.MethodPost, Path: "/jobs", Summary: "Start a job", Description: "Starts a job.",
 				Request: reflect.TypeFor[JobStart](), Response: reflect.TypeFor[Job](), Status: http.StatusAccepted,
-				Access: httpwire.Access{Class: httpwire.Scoped, Scope: "operate", Schemes: []string{SchemeKey}}, Codes: []httpserver.ErrorCode{"job_busy", "arr_failure"}, Keyed: true,
+				Access: httpwire.Access{Class: httpwire.Scoped, Scope: "operate", Schemes: []string{SchemeKey}}, Codes: []errcode.Code{"job_busy", "arr_failure"}, Keyed: true,
 			},
 			{
 				Name: "users.register", Method: http.MethodPost, Path: "/users", Summary: "Register", Description: "Registers a user, or answers the one already registered.",

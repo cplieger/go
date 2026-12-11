@@ -51,16 +51,25 @@ The rules apply at any depth of slices and maps.
 
 ## Enums
 
-An enum is registered by its type, and its members are the constants of exactly that type declared in the type's own package, in source order: by file name, then position in the file, both the file's own, so a `//line` directive moves no member. The package is loaded whether or not a registered struct lives there.
+An enum is registered by its type, and its members are what the type's `Values() []string` lists, in that order. httpwire's binder reads the same method, so the document, the client and the server's check share one list. `Generate` calls `Values` on the value receiver through the `Type` that `StringEnum`, `TextEnum`, `TypeRef` or `TypeOf` gives, and refuses an enum whose type has no such method, whose `Values` lists nothing or lists a member twice, or whose `Type` is spelled by hand and so carries no Go type to call it on.
 
-- `StringEnum[T]()` registers a string type, whose members are the constants' values.
-- `TextEnum[T]()` registers a `uint8` type with a `MarshalText` method, whose members are the names `MarshalText` gives the constants. A constant `MarshalText` refuses, such as an unnamed zero, is no member.
+```go
+type Status string
 
-A string enum with a marshaler, or an integer enum with `MarshalJSON`, is refused, since `encoding/json` would write something other than its members.
+const (
+    StatusActive Status = "active"
+    StatusBanned Status = "banned"
+)
 
-Repeated values count once, two values with one wire name are refused, and an enum with no members is refused. Enum and struct names share one namespace. A field of an enum type that is not registered is a plain `string`. The TypeScript is a string union, the decoder checks membership with `reqOneOf`, and the OpenAPI component is `{"type": "string", "enum": [...]}`.
+func (Status) Values() []string { return []string{string(StatusActive), string(StatusBanned)} }
+```
 
-The types file also exports `ENUM_VALUES`, a read-only object keyed by each enum's TypeScript name whose value is its members in source order, so an app's test can walk every member, for example to check each has a label:
+- `StringEnum[T]()` registers a string type.
+- `TextEnum[T]()` registers a `uint8` type with a `MarshalText` method, whose `Values` are the names `MarshalText` gives its constants.
+
+A string enum with a marshaler, or an integer enum with `MarshalJSON`, is refused, since `encoding/json` would write something other than its members. Two constants with one wire name are refused, since no decoder could tell them apart. Enum and struct names share one namespace. A field of an enum type that is not registered is a plain `string`. The TypeScript is a string union, the decoder checks membership with `reqOneOf`, and the OpenAPI component is `{"type": "string", "enum": [...]}`.
+
+The types file also exports `ENUM_VALUES`, a read-only object keyed by each enum's TypeScript name whose value is its members in `Values` order, so an app's test can walk every member, for example to check each has a label:
 
 ```ts
 export const ENUM_VALUES = {
@@ -77,15 +86,14 @@ A field type can declare its own limits through methods with a value receiver wh
 | Method | On | Schema | Generated check |
 | --- | --- | --- | --- |
 | `Range() (lo, hi int64)` | a signed integer type, as httpwire's `Derive` requires | `minimum`, `maximum` | `checkRange`: a safe integer from lo to hi, each end clipped to the kind's range |
-| `MaxBytes() int` | a string type | `x-max-bytes`, plus `maxLength` at the same number | `checkBytes`: at most that many UTF-8 bytes |
-| `Count() (lo, hi int)` | a slice type | `minItems`, `maxItems` | `checkCount`: lo to hi items |
-| `MaxItems() int` | a slice type an endpoint's `Query` field holds | `maxItems`, no `minItems` | `checkCount`: at most that many items |
+| `Bytes() (lo, hi int)` | a string type | `x-max-bytes` and `maxLength` at hi, plus `x-min-bytes` at lo when lo is above 0 | `checkBytes`: lo to hi UTF-8 bytes |
+| `Count() (lo, hi int)` | a slice type: a JSON array or an endpoint's `Query` list | `minItems`, `maxItems` | `checkCount`: lo to hi items |
 
-A string's shape is never an app's pattern: it is a named format added to wiregen with a Go check, a TS check and one shared corpus. `Generate` refuses a wire type that declares `Pattern() string`, naming the field, because the only `pattern` keywords a document carries are httpwire's fixed ones (`httpwire.IsWirePattern`), which the binder's `ParseSchema` holds it to. A fixed set of values is an enum; another shape is an `encoding.TextUnmarshaler` with `MaxBytes`, checked on the server.
+A string's shape is never an app's pattern: it is a named format added to wiregen with a Go check, a TS check and one shared corpus. `Generate` refuses a wire type that declares `Pattern() string`, naming the field, because the only `pattern` keywords a document carries are httpwire's fixed ones (`httpwire.IsWirePattern`), which both halves check alike. A fixed set of values is an enum; another shape is an `encoding.TextUnmarshaler` with `Bytes`, checked on the server.
 
-`maxLength` counts code points, so a generic JSON Schema validator checks only a coarse form of `MaxBytes`. The generated decoder checks the exact byte count. A slice whose `Count` lower bound is 1 or more refuses `null`, in the decoder and in the schema, because `encoding/json` decodes `null` to an empty slice below the bound. Under a pointer, `null` is the nil pointer and stays allowed.
+`maxLength` counts code points, so a generic JSON Schema validator checks only a coarse form of `Bytes`. The generated decoder checks the exact byte count. A slice whose `Count` lower bound is 1 or more refuses `null`, in the decoder and in the schema, because `encoding/json` decodes `null` to an empty slice below the bound. Under a pointer, `null` is the nil pointer and stays allowed.
 
-`MaxItems` bounds a query list, one parameter repeated per value, which is what httpwire's binder reads it on; at least 1. A JSON array's bound is `Count`, so a type declaring both, or a `MaxItems` type that a body, a response, an event or a registered type reaches, is refused naming the field.
+`Bytes` and `Count` state both ends, as httpwire's binder reads them: `0 <= lo <= hi` with `hi` at least 1, else the field is refused. An end past 2^53 - 1 is refused too, since the generated checks write it as a TypeScript number. One `Count` bounds a JSON array and a query list, one parameter repeated per value, alike.
 
 A pointer-receiver bound method, one whose body is not a single return of constants, an empty range, or a method on the wrong kind of type, such as `Range` on a string, is refused with the field's path.
 
@@ -123,6 +131,27 @@ wiregen.Union{
         "shift":    {"ms"},
         "linear":   {"scale", "offset_ms"},
     },
+}
+```
+
+The union's type also names its cases in `Cases() (tag string, cases map[string]reflect.Type)` on the value receiver, the method httpwire's binder reads: its tag member and, for each tag value, the struct whose JSON members that case takes besides the tag. `Generate` holds the `Union` to it and refuses a mismatch: another tag, other case values, a case whose listed fields are not its struct's members (the payload aside), a payload type other than the type its struct gives the payload member, or a `Union` on a type with no `Cases`. Each case struct's member must be present as the union type's member of that name is, with the same omit option and pointer depth, unless `Required` lists it for that case: then the case struct requires it, with no omit option and no pointer, since that is the presence the binder checks.
+
+```go
+type timingShift struct {
+    Ms *int32 `json:"ms,omitempty"`
+}
+
+type timingLinear struct {
+    Scale    *float64 `json:"scale,omitempty"`
+    OffsetMs *int32   `json:"offset_ms,omitempty"`
+}
+
+func (Timing) Cases() (string, map[string]reflect.Type) {
+    return "kind", map[string]reflect.Type{
+        "identity": reflect.TypeFor[struct{}](),
+        "shift":    reflect.TypeFor[timingShift](),
+        "linear":   reflect.TypeFor[timingLinear](),
+    }
 }
 ```
 

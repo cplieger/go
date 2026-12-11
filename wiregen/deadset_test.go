@@ -11,81 +11,22 @@ import (
 
 	"github.com/cplieger/go/wiregen/v3"
 	"github.com/cplieger/go/wiregen/v3/testdata/basic"
+	wire "github.com/cplieger/go/wiregen/v3/testdata/deadsetwire"
 )
 
-// wireSource is the Go package of edgesProject's target root. Status is read
-// by a decoder, so the decoders module declares its value array; Priority is
-// read by none, so only its type alias names it. User flattens Base, which
+// wireSource is the Go package of edgesProject's target root, the source of
+// testdata/deadsetwire, whose compiled types give Generate their Values and
+// Cases. Status is read by a decoder, so the decoders module declares its
+// value array; Priority is read by none, so only its type alias names it. User flattens Base, which
 // flattens Meta, the pointer embed *Extra, Stamp and *Note, aliases of
 // struct literals, and Mark, an alias of the named struct Badge.
-const wireSource = `package wire
-
-type Status string
-
-const (
-	StatusActive  Status = "active"
-	StatusDefault Status = "active"
-	StatusBanned  Status = "banned"
-)
-
-type Priority string
-
-const PriorityLow Priority = "low"
-
-type Meta struct {
-	Rev int32 ` + "`json:\"rev\"`" + `
-}
-
-type Base struct {
-	Meta
-	Created string ` + "`json:\"created\"`" + `
-}
-
-type Extra struct {
-	Flag bool ` + "`json:\"flag\"`" + `
-}
-
-type Stamp = struct {
-	At string ` + "`json:\"at\"`" + `
-}
-
-type Note = struct {
-	Text string ` + "`json:\"text\"`" + `
-}
-
-type Badge struct {
-	Color string ` + "`json:\"color\"`" + `
-}
-
-type Mark = Badge
-
-type User struct {
-	Base
-	*Extra
-	Stamp
-	*Note
-	Mark
-	ID     int32    ` + "`json:\"id\"`" + `
-	Name   string ` + "`json:\"display-name\"`" + `
-	Größe  int32    ` + "`json:\"größe\"`" + `
-	Status Status ` + "`json:\"status\"`" + `
-	Tag    string ` + "`json:\"#tag\"`" + `
-	One    int32    ` + "`json:\"١\"`" + `
-	Third  int32    ` + "`json:\"٣d\"`" + `
-	Label  string ` + "`json:\"display name\"`" + `
-}
-
-type Event struct {
-	Kind  string ` + "`json:\"kind\"`" + `
-	Only  int32    ` + "`json:\"only,omitempty\"`" + `
-	Both  string ` + "`json:\"both,omitempty\"`" + `
-	Other int32    ` + "`json:\"other,omitempty\"`" + `
-}
-
-type Other struct {
-	Note string ` + "`json:\"note\"`" + `
-}
-`
+var wireSource = func() string {
+	b, err := os.ReadFile(filepath.Join("testdata", "deadsetwire", "wire.go"))
+	if err != nil {
+		panic(err)
+	}
+	return string(b)
+}()
 
 // edgesProject lays out a deadset target root inside the module, so the go
 // command loads its package: the Go package wire, and a web package named
@@ -108,8 +49,8 @@ func edgesProject(t *testing.T, manifest string) (root, pkg string) {
 
 func wireRegistry(pkg string, types ...string) *wiregen.Registry {
 	r := &wiregen.Registry{Enums: []wiregen.EnumRef{
-		{Type: wiregen.Type{PkgPath: pkg, Name: "Status"}},
-		{Type: wiregen.Type{PkgPath: pkg, Name: "Priority"}},
+		{Type: wiregen.TypeAt(wiregen.TypeRef[wire.Status](), pkg)},
+		{Type: wiregen.TypeAt(wiregen.TypeRef[wire.Priority](), pkg)},
 	}}
 	for _, name := range types {
 		r.Types = append(r.Types, wiregen.Type{PkgPath: pkg, Name: name})
@@ -333,7 +274,7 @@ func TestDeadsetEdges_PairsUnionFields(t *testing.T) {
 	root, pkg := edgesProject(t, `{"name": "app"}`)
 	r := wireRegistry(pkg, "Event")
 	r.Unions = []wiregen.Union{{
-		Type:  wiregen.Type{PkgPath: pkg, Name: "Event"},
+		Type:  wiregen.TypeAt(wiregen.TypeRef[wire.Event](), pkg),
 		Tag:   "kind",
 		Cases: map[string][]string{"a": {"only", "both"}, "b": {"both", "other"}},
 	}}

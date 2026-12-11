@@ -78,3 +78,13 @@ type Unreached string
 
 // Pattern is never read.
 func (Unreached) Pattern() string { return "(a" }
+
+// Values lists Tone's members.
+func (Tone) Values() []string {
+	return []string{string(ToneWarm), string(ToneCool)}
+}
+
+// Values lists Shade's members.
+func (Shade) Values() []string {
+	return []string{string(ShadeLight), string(ShadeDark)}
+}
