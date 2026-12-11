@@ -16,7 +16,6 @@ type Hooks struct {
 	// It returns a *tls.Conn, so net/http reads the negotiated protocol.
 	DialTLS     func(ctx context.Context, network, addr string) (net.Conn, error)
 	RootCAs     *x509.CertPool
-	Now         func() time.Time
 	SendTimeout time.Duration
 }
 

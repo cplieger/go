@@ -26,9 +26,6 @@ func newHookedSender(cfg any, h testhook.Hooks) (any, error) {
 		tr.DialTLSContext = h.DialTLS
 	}
 	s.transport = withConnectBudget(tr)
-	if h.Now != nil {
-		s.now = h.Now
-	}
 	if h.SendTimeout > 0 {
 		s.sendTimeout = h.SendTimeout
 	}
