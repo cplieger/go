@@ -72,6 +72,8 @@ Your `RunOption`s and your `WithPreDrain`, `WithTeardown` and `WithServeExit` ho
 
 `WithServeExit(fn)` registers the teardown for that path. It runs after the drain, so `fn` waits, up to the grace, for every handler `Shutdown` waits for, and gets what the drain left of the grace. `Shutdown` does not wait for a hijacked connection, such as a WebSocket, and after your own `Close` it has nothing left to wait for, because `Close` lets go of every connection while its handler may still be running. A drain that times out still runs `fn`. Exactly one of the two paths runs per call. Without the option, `Run` drains and returns.
 
+Because `fn` runs after the drain, it cannot end a handler the drain waits on. `net/http`'s `Shutdown` never cancels a request's context, so a handler that waits on a context only `fn` would cancel, such as a long-lived stream, holds the drain for the whole grace. Cancel that work from a function you register with `srv.RegisterOnShutdown`, which `Shutdown` starts as the drain begins, for example by cancelling the context your `srv.BaseContext` returns. That function runs on the graceful path too, when its drain starts after the `WithPreDrain` hook.
+
 `ctx` is still live there. So a teardown that waits on a goroutine stopped by the same signal context must cancel that context inside `fn`, or it waits out the whole grace. A teardown that does not depend on cancellation can go in both places: `Run(ctx, srv, ln, WithTeardown(teardown), WithServeExit(teardown))`.
 
 ### Telling errors apart

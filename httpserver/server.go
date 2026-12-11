@@ -221,12 +221,11 @@ func WithTeardown(fn func(ctx context.Context)) RunOption {
 
 // WithServeExit registers the teardown Run invokes in place of the graceful
 // sequence when srv.Serve returns before ctx is cancelled: a fatal serve error,
-// or a Shutdown or Close the caller drove. Run drains with srv.Shutdown first,
-// so fn waits, within the grace it shares, for every in-flight handler but those
-// on hijacked connections or on ones the caller's own Close already shut. ctx is
-// still live, so a teardown waiting on a goroutine ctx stops must cancel it
-// itself; one that does not can go to both: Run(ctx, srv, ln,
-// WithTeardown(td), WithServeExit(td)). A nil fn is ignored.
+// or a Shutdown or Close the caller drove. fn runs after Run's srv.Shutdown
+// drain, in what the drain left of the grace, so it cannot end a handler that
+// drain waits on: cancel such work from srv.RegisterOnShutdown. ctx is still
+// live, so a teardown waiting on a goroutine ctx stops must cancel it itself.
+// A nil fn is ignored. docs/server.md, "When Serve stops on its own", has more.
 func WithServeExit(fn func(ctx context.Context)) RunOption {
 	return func(c *runConfig) {
 		if fn != nil {
