@@ -718,10 +718,9 @@ func TestProposingJobIsCancelledByAnAdminOnly(t *testing.T) {
 	eventually(t, "alice's cancel ends her batch", func() bool { return r.state(t, batch.ID) == scheduler.StateEnded })
 }
 
-// TestHiddenKindsJobsAreAbsent checks a job of a kind the read check hides
-// from the caller is absent from every row: the reads leave it out of their
-// items and totals, and jobs.get and the write rows answer it exactly as an
-// id no record holds.
+// TestHiddenKindsJobsAreAbsent checks jobs.get and the write rows answer a
+// job of a kind the read check hides from the caller exactly as an id no
+// record holds.
 func TestHiddenKindsJobsAreAbsent(t *testing.T) {
 	r := newRig(t, newFaultStore())
 	scan := r.start(t, `{"target":"a"}`)
@@ -729,36 +728,6 @@ func TestHiddenKindsJobsAreAbsent(t *testing.T) {
 	eventually(t, "both jobs end", func() bool {
 		return r.state(t, scan.ID) == scheduler.StateEnded && r.state(t, batch.ID) == scheduler.StateEnded
 	})
-	if l := decode[httpwire.List[jobhttp.Job]](t, r.do(http.MethodGet, "/api/jobs", "", scanReader)); !slices.Equal(ids(l.Items), []string{scan.ID}) {
-		t.Errorf("jobs.list as the scan reader = %v, want only the scan %s", ids(l.Items), scan.ID)
-	}
-	if l := decode[httpwire.List[jobhttp.Job]](t, r.do(http.MethodGet, "/api/jobs?kind=batch", "", scanReader)); len(l.Items) != 0 {
-		t.Errorf("jobs.list?kind=batch as the scan reader = %v, want none", ids(l.Items))
-	}
-	if l := decode[httpwire.List[jobhttp.Job]](t, r.do(http.MethodGet, "/api/jobs", "", "")); len(l.Items) != 2 {
-		t.Errorf("jobs.list as alice = %v, want both jobs", ids(l.Items))
-	}
-	for _, q := range []struct {
-		query string
-		want  []string
-	}{{"?kind=batch", nil}, {"?kind=scan", []string{scan.ID}}} {
-		page := decode[httpwire.List[jobhttp.Ended]](t, r.do(http.MethodGet, "/api/jobs/ended/history"+q.query, "", scanReader))
-		var got []string
-		for i := range page.Items {
-			got = append(got, page.Items[i].ID)
-		}
-		if !slices.Equal(got, q.want) || page.Total != int64(len(q.want)) {
-			t.Errorf("jobs.history%s as the scan reader = %v total %d, want %v", q.query, got, page.Total, q.want)
-		}
-	}
-
-	if rec := r.do(http.MethodGet, "/api/jobs/ended/history", "", scanReader); rec.Code != http.StatusBadRequest || code(t, rec) != "bad_query" || !strings.Contains(rec.Body.String(), `"path":"kind"`) {
-		t.Errorf("jobs.history of every kind as the scan reader = %d %s, want 400 bad_query naming kind", rec.Code, rec.Body)
-	}
-	if page := decode[httpwire.List[jobhttp.Ended]](t, r.do(http.MethodGet, "/api/jobs/ended/history", "", "")); page.Total != 2 {
-		t.Errorf("jobs.history of every kind as alice = total %d, want 2", page.Total)
-	}
-
 	unknown := func(rec *httptest.ResponseRecorder) (int, httpwire.Envelope) {
 		t.Helper()
 		env, err := httpwire.DecodeEnvelope(rec.Body.Bytes())
@@ -810,5 +779,50 @@ func TestJobsListAsksReadOncePerKind(t *testing.T) {
 	defer mu.Unlock()
 	if want := map[string]int{string(scanKind): 1, string(batchKind): 1}; !reflect.DeepEqual(asked, want) {
 		t.Errorf("jobs.list asked read %v, want once per kind %v", asked, want)
+	}
+}
+
+// TestReadsByKind checks jobs.list and jobs.history against the read check,
+// each for the full reader alice and the scan reader: no kind named pages
+// every kind the caller may read, except a partial reader's history, which
+// is refused with bad_query naming kind; a named kind the caller may read
+// pages that kind; one it may not read answers 404 not_found.
+func TestReadsByKind(t *testing.T) {
+	r := newRig(t, newFaultStore())
+	scan := r.start(t, `{"target":"a"}`)
+	eventually(t, "the scan ends", func() bool { return r.state(t, scan.ID) == scheduler.StateEnded })
+	batch := r.startBatch(t, `{"target":"b","mode":"review","items":2}`)
+	eventually(t, "the batch ends", func() bool { return r.state(t, batch.ID) == scheduler.StateEnded })
+	for _, c := range []struct {
+		name, path, cred string
+		status           int
+		code             string
+		want             []string
+	}{
+		{"list every kind as alice", "/api/jobs", "", http.StatusOK, "", []string{scan.ID, batch.ID}},
+		{"list every kind as the scan reader", "/api/jobs", scanReader, http.StatusOK, "", []string{scan.ID}},
+		{"list a readable kind", "/api/jobs?kind=scan", scanReader, http.StatusOK, "", []string{scan.ID}},
+		{"list an unreadable kind", "/api/jobs?kind=batch", scanReader, http.StatusNotFound, "not_found", nil},
+		{"history of every kind as alice", "/api/jobs/ended/history", "", http.StatusOK, "", []string{batch.ID, scan.ID}},
+		{"history of every kind as the scan reader", "/api/jobs/ended/history", scanReader, http.StatusBadRequest, "bad_query", nil},
+		{"history of a readable kind", "/api/jobs/ended/history?kind=scan", scanReader, http.StatusOK, "", []string{scan.ID}},
+		{"history of an unreadable kind", "/api/jobs/ended/history?kind=batch", scanReader, http.StatusNotFound, "not_found", nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			rec := r.do(http.MethodGet, c.path, "", c.cred)
+			if c.code != "" {
+				if rec.Code != c.status || code(t, rec) != c.code {
+					t.Errorf("%s = %d %s, want %d %s", c.path, rec.Code, rec.Body, c.status, c.code)
+				}
+				if c.code == "bad_query" && !strings.Contains(rec.Body.String(), `"path":"kind"`) {
+					t.Errorf("%s = %s, want its field naming kind", c.path, rec.Body)
+				}
+				return
+			}
+			page := decode[httpwire.List[jobhttp.Job]](t, rec)
+			if got := ids(page.Items); !slices.Equal(got, c.want) || page.Total != int64(len(c.want)) {
+				t.Errorf("%s = %v total %d, want %v", c.path, got, page.Total, c.want)
+			}
+		})
 	}
 }

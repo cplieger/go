@@ -42,9 +42,9 @@ func Endpoints(read, write httpwire.Access, yields bool) []httpwire.Endpoint {
 		{
 			Name: RowList, Method: http.MethodGet, Path: "/jobs", Access: read, List: true,
 			Summary:     "List the live jobs",
-			Description: "Answers the queued and running jobs and the recently ended ones, oldest queued first, one page at a time, with each live job's queue position and progress. A page read after the jobs moved can repeat or skip a job; the change feed's jobs kind says when to read again.",
+			Description: "Answers the queued and running jobs and the recently ended ones, oldest queued first, one page at a time, with each live job's queue position and progress. With no kind named it answers every kind the caller may read; a named kind the caller may not read answers not_found. A page read after the jobs moved can repeat or skip a job; the change feed's jobs kind says when to read again.",
 			Query:       reflect.TypeFor[ListQuery](), Response: reflect.TypeFor[httpwire.List[Job]](),
-			Codes:   []errcode.Code{codeStoreDown},
+			Codes:   []errcode.Code{codeNotFound, codeStoreDown},
 			Changes: []string{ChangeJobs, ChangeJobCounts},
 		},
 		{
@@ -58,9 +58,9 @@ func Endpoints(read, write httpwire.Access, yields bool) []httpwire.Endpoint {
 		{
 			Name: RowHistory, Method: http.MethodGet, Path: "/jobs/ended/history", Access: read, List: true,
 			Summary:     "Page through the ended jobs",
-			Description: "Answers the ended jobs newest first, one page at a time, with their phase times and facts. A caller who may read only some kinds' jobs names a kind, else is refused with bad_query.",
+			Description: "Answers the ended jobs newest first, one page at a time, with their phase times and facts. A caller who may read only some kinds' jobs names a kind, else is refused with bad_query; a named kind the caller may not read answers not_found.",
 			Query:       reflect.TypeFor[HistoryQuery](), Response: reflect.TypeFor[httpwire.List[Ended]](),
-			Codes:   []errcode.Code{"bad_query", codeCursorStale, codeStoreDown},
+			Codes:   []errcode.Code{"bad_query", codeNotFound, codeCursorStale, codeStoreDown},
 			Changes: []string{ChangeJobs},
 		},
 		{
@@ -93,7 +93,8 @@ func Endpoints(read, write httpwire.Access, yields bool) []httpwire.Endpoint {
 // Bindings answers the handlers of the rows Endpoints declares over e and
 // its Records, which e must be configured with. read reports whether the
 // caller may read jobs of kind, and of every kind for ""; a job of a kind it
-// refuses is absent from every row and its id answers job_unknown. admin,
+// refuses is absent from every row, its id answers job_unknown and a read
+// naming the kind answers not_found. admin,
 // whether the caller may act on any job, is asked only of a caller the
 // job's Owner does not let act, once per row call; its false is
 // job_not_owned, so the app records it there. yields is Endpoints': only
@@ -106,18 +107,7 @@ func Bindings[P any](e *scheduler.Executor[P], admin func(ctx context.Context) b
 	r := e.Records()
 	rows := []httpwire.Binding{
 		httpwire.Bind(RowList, func(ctx context.Context, c httpwire.Call[httpwire.None, ListQuery, httpwire.None, httpwire.None]) (httpwire.List[Job], error) {
-			recs, err := r.Live(ctx, time.Now())
-			if err != nil {
-				return httpwire.List[Job]{}, storeRefusal(err)
-			}
-			readable := readableKinds(ctx, read)
-			kept := recs[:0]
-			for i := range recs {
-				if (c.Query.Kind == "" || string(recs[i].Kind) == string(c.Query.Kind)) && readable(recs[i].Kind) {
-					kept = append(kept, recs[i])
-				}
-			}
-			return livePage(&c, kept, e.Live())
+			return list(ctx, e, read, &c)
 		}),
 		httpwire.Bind(RowGet, func(ctx context.Context, c httpwire.Call[JobParams, httpwire.None, httpwire.None, httpwire.None]) (Detail, error) {
 			rec, err := find(ctx, r, read, scheduler.ID(c.Params.ID))
@@ -142,6 +132,26 @@ func Bindings[P any](e *scheduler.Executor[P], admin func(ctx context.Context) b
 		}))
 	}
 	return rows, nil
+}
+
+// list answers one jobs.list page of the live jobs read lets the caller
+// see, errKindHidden for a named kind read refuses.
+func list[P any](ctx context.Context, e *scheduler.Executor[P], read func(context.Context, string) bool, c *httpwire.Call[httpwire.None, ListQuery, httpwire.None, httpwire.None]) (httpwire.List[Job], error) {
+	if c.Query.Kind != "" && !read(ctx, string(c.Query.Kind)) {
+		return httpwire.List[Job]{}, errKindHidden
+	}
+	recs, err := e.Records().Live(ctx, time.Now())
+	if err != nil {
+		return httpwire.List[Job]{}, storeRefusal(err)
+	}
+	readable := readableKinds(ctx, read)
+	kept := recs[:0]
+	for i := range recs {
+		if (c.Query.Kind == "" || string(recs[i].Kind) == string(c.Query.Kind)) && readable(recs[i].Kind) {
+			kept = append(kept, recs[i])
+		}
+	}
+	return livePage(c, kept, e.Live())
 }
 
 // livePage answers the page of recs c asks for. Records.Live answers the
@@ -276,7 +286,11 @@ func dismiss(ctx context.Context, g *guard, id scheduler.ID, n int) error {
 	return nil
 }
 
-// history answers one jobs.history page, an empty one for a kind read
+// errKindHidden answers a jobs.list or jobs.history query naming a kind
+// the caller may not read.
+var errKindHidden = &httpwire.Error{Code: codeNotFound, Message: "the caller may not read this kind's jobs"}
+
+// history answers one jobs.history page, errKindHidden for a kind read
 // refuses. A page of every kind asks read of "": the store counts every
 // kind's records, so a caller who may not read them all is answered
 // bad_query and names a kind. The store's cursor is the sealed position, so
@@ -290,7 +304,7 @@ func history(ctx context.Context, r scheduler.Records, read func(context.Context
 			Fields: []httpwire.FieldError{{Path: "kind", Code: "required", Message: "name a kind the caller may read"}},
 		}
 	case c.Query.Kind != "" && !read(ctx, string(c.Query.Kind)):
-		return httpwire.List[Ended]{Items: []Ended{}}, nil
+		return httpwire.List[Ended]{}, errKindHidden
 	}
 	l, err := r.History(ctx, scheduler.Kind(c.Query.Kind), scheduler.Page{Cursor: string(c.Position), Limit: c.Limit, Backward: c.Backward})
 	if err != nil {

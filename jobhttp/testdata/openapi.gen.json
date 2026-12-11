@@ -1432,7 +1432,7 @@
     },
     "/api/jobs": {
       "get": {
-        "description": "Answers the queued and running jobs and the recently ended ones, oldest queued first, one page at a time, with each live job's queue position and progress. A page read after the jobs moved can repeat or skip a job; the change feed's jobs kind says when to read again.",
+        "description": "Answers the queued and running jobs and the recently ended ones, oldest queued first, one page at a time, with each live job's queue position and progress. With no kind named it answers every kind the caller may read; a named kind the caller may not read answers not_found. A page read after the jobs moved can repeat or skip a job; the change feed's jobs kind says when to read again.",
         "operationId": "jobs.list",
         "parameters": [
           {
@@ -2010,7 +2010,7 @@
     },
     "/api/jobs/ended/history": {
       "get": {
-        "description": "Answers the ended jobs newest first, one page at a time, with their phase times and facts. A caller who may read only some kinds' jobs names a kind, else is refused with bad_query.",
+        "description": "Answers the ended jobs newest first, one page at a time, with their phase times and facts. A caller who may read only some kinds' jobs names a kind, else is refused with bad_query; a named kind the caller may not read answers not_found.",
         "operationId": "jobs.history",
         "parameters": [
           {

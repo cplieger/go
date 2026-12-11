@@ -26,6 +26,7 @@ const (
 	codeInvalid         errcode.Code = "job_invalid"
 	codeCursorStale     errcode.Code = "job_cursor_stale"
 	codeStoreDown       errcode.Code = "store_unavailable"
+	codeNotFound        errcode.Code = "not_found"
 )
 
 // CodeSpecs answers the codes the job rows and the start rows answer, as
