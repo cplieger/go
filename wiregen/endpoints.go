@@ -107,7 +107,8 @@ type endpoint struct {
 	// first the primary, which the client's decode tries first. No Successes,
 	// or a zero first Status, is the kind's default: 200, 204 for
 	// endpointJSON with no Response, 302 for endpointRedirect. Only
-	// endpointJSON sets Response or Array, a 204 exactly when it has none.
+	// endpointJSON sets Response or Array; a 204 never has one, and a 202
+	// may go without one for work not done when it answers.
 	// An endpointRaw or endpointEventStream endpoint's later ones are a
 	// bodiless 204, an endpointEventStream's first is 200, and an
 	// endpointRedirect's are redirects.
@@ -481,7 +482,9 @@ func validateSuccess(e *endpoint, s *success, primary bool) error {
 }
 
 // validateSuccessBody checks a non-redirect success's body against its
-// status: a 204 exactly when it has no body. A raw endpoint's transport
+// status: a 204 never has a body, and a JSON success goes without one only
+// at 204, or at 202 for work not done when it answers (RFC 9110 section
+// 15.3.3); the client reads either as a none answer. A raw endpoint's transport
 // reads every 2xx as a Blob, so only its first success answers a body, and
 // an event stream's later successes are bodiless like a raw one's.
 func validateSuccessBody(e *endpoint, s *success, primary bool) error {
@@ -489,8 +492,8 @@ func validateSuccessBody(e *endpoint, s *success, primary bool) error {
 	switch {
 	case hasBody && s.Status == http.StatusNoContent:
 		return fmt.Errorf("wiregen: endpoint %s success 204 sets a Response, but a 204 has no body; drop Response or use another 2xx", e.Name)
-	case e.Kind == endpointJSON && !hasBody && s.Status != http.StatusNoContent:
-		return fmt.Errorf("wiregen: endpoint %s success %d has no Response, but only a 204 has no body; set Response or use 204", e.Name, s.Status)
+	case e.Kind == endpointJSON && !hasBody && s.Status != http.StatusNoContent && s.Status != http.StatusAccepted:
+		return fmt.Errorf("wiregen: endpoint %s success %d has no Response, but only a 204 or a 202 has no body; set Response or use 204 or 202", e.Name, s.Status)
 	case e.Kind == endpointRaw && primary && s.Status == http.StatusNoContent:
 		return fmt.Errorf("wiregen: endpoint %s is kind raw and answers 204 first, but its first success answers a %s body; use another 2xx", e.Name, strings.Join(e.ContentTypes, " or "))
 	case e.Kind != endpointJSON && !primary && s.Status != http.StatusNoContent:
@@ -846,11 +849,11 @@ func scalarFields(e *endpoint, role string, wt Type, engine *astEngine) ([]argFi
 			if why := listRefusal(f, role); why != "" {
 				return nil, errors.New(at + " " + why)
 			}
-			arg.tsType, arg.list = f.Elem.TSType, true
+			arg.tsType, arg.list, arg.check = f.Elem.TSType, true, f.Bounds
 		case f.Kind == kindQuoted && f.Bounds.decimal != nil:
 			arg.check = f.Bounds
 		case !urlScalar(f):
-			return nil, fmt.Errorf("%s is %s; a URL argument is a string, number, boolean, enum or time, and a Query field may also be a list of one whose type declares MaxItems", at, f.TSType)
+			return nil, fmt.Errorf("%s is %s; a URL argument is a string, number, boolean, enum or time, and a Query field may also be a list of one whose type declares Count", at, f.TSType)
 		}
 		if engine.gen.o.tsDir != "" && !isValidTSIdent(f.WireName) {
 			return nil, fmt.Errorf("%s has wire name %q, which is not a valid TS identifier", at, f.WireName)
@@ -862,7 +865,7 @@ func scalarFields(e *endpoint, role string, wt Type, engine *astEngine) ([]argFi
 
 // listRefusal returns why slice field f of a role type is no query list, or
 // "": the binder decodes a list only in a query, from a slice type declaring
-// MaxItems, not behind a pointer, one URL scalar per occurrence
+// Count, not behind a pointer, one URL scalar per occurrence
 // (httpwire docs/binder.md "Building the API").
 func listRefusal(f *fieldInfo, role string) string {
 	switch {
@@ -870,8 +873,8 @@ func listRefusal(f *fieldInfo, role string) string {
 		return "is a list; a path segment holds one value, so only a Query field may be a list"
 	case f.Ptrs > 0:
 		return "is a list behind a pointer; omitempty makes a query list optional"
-	case f.Bounds == nil || !f.Bounds.list:
-		return "is a list with no MaxItems; a query list's type declares MaxItems() int, the most values it takes"
+	case f.Bounds == nil || !f.Bounds.hasCount:
+		return "is a list with no Count; a query list's type declares Count() (lo, hi int), the fewest and most values it takes"
 	case f.Elem.Ptrs > 0:
 		return "is a list of pointers; a query list's element is one value"
 	case !urlScalar(f.Elem):
@@ -1294,11 +1297,7 @@ func emitRequestBody(w *strings.Builder, e *endpoint, codes string, args *endpoi
 		emitSendCheck(w, "", p.check.validatorCheck(local, "\"$\"", st.used), p.check != nil, st)
 	}
 	for i := range args.query {
-		if q := &args.query[i]; q.check != nil {
-			local := queryLocal(i)
-			w.WriteString("    const " + local + " = " + queryRead(q) + ";\n")
-			emitSendCheck(w, local+" !== undefined && ", q.check.validatorCheck(local, "\"$\"", st.used), true, st)
-		}
+		emitQueryCheck(w, &args.query[i], queryLocal(i), st)
 	}
 	emitBodyCheck(w, args, st)
 	sendsHeaders := emitSpecHeaders(w, args, st)
@@ -1497,6 +1496,22 @@ func emitSendCheck(w *strings.Builder, guard, check string, on bool, st *clientS
 	}
 	st.unsendable = true
 	w.WriteString("    if (" + guard + "unsendable(() => " + strings.TrimSuffix(check, ";") + ")) {\n      return undefined;\n    }\n")
+}
+
+// emitQueryCheck writes request()'s read of query argument q into local and
+// its check, for an argument with one.
+func emitQueryCheck(w *strings.Builder, q *argField, local string, st *clientState) {
+	if q.check == nil {
+		return
+	}
+	w.WriteString("    const " + local + " = " + queryRead(q) + ";\n")
+	guard := local + " !== undefined && "
+	if q.list && q.optional {
+		// An empty list sends no value, which the binder reads as absent
+		// and counts against no bound.
+		guard += local + ".length > 0 && "
+	}
+	emitSendCheck(w, guard, q.check.validatorCheck(local, "\"$\"", st.used), true, st)
 }
 
 // segmentLocal names request()'s local holding the i-th path argument;

@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/wiregen/v3/testdata/table"
 )
@@ -50,7 +50,7 @@ func TestErrorDetailDocument(t *testing.T) {
 	for status, codes := range byStatus {
 		schema := obj(obj(obj(obj(responses[strconv.Itoa(status)])["content"])["application/json"])["schema"])
 		detailed := slices.ContainsFunc(codes, func(c string) bool {
-			_, ok := d.Catalog.Detail(httpserver.ErrorCode(c))
+			_, ok := d.Catalog.Detail(errcode.Code(c))
 			return ok
 		})
 		if !detailed {
@@ -88,7 +88,7 @@ func TestErrorDetailDocument(t *testing.T) {
 					t.Errorf("Envelope.%s.%s = %v, want the envelope's %v", c, name, props[name], s)
 				}
 			}
-			switch typ, has := d.Catalog.Detail(httpserver.ErrorCode(c)); {
+			switch typ, has := d.Catalog.Detail(errcode.Code(c)); {
 			case has && obj(props["detail"])["$ref"] != "#/components/schemas/"+typ.Name():
 				t.Errorf("Envelope.%s.detail = %v, want %s", c, props["detail"], typ.Name())
 			case !has && mustJSON(t, props["detail"]) != `{"enum":[]}`:
@@ -106,24 +106,18 @@ func TestErrorDetailDocument(t *testing.T) {
 // arr_down, and puts arr_failure and those three on row.
 func detailCodes(t testing.TB, tbl *httpwire.Table, row string) {
 	t.Helper()
-	added := []httpserver.ErrorCode{"arr_timeout", "job_lost", "arr_down"}
-	for _, code := range added {
-		if err := tbl.Catalog.Add(code, httpserver.CodeSpec{Status: http.StatusBadGateway, Remediation: "Retry later."}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := httpwire.SetDetail[table.ArrFailure](tbl.Catalog, "arr_timeout"); err != nil {
-		t.Fatal(err)
-	}
-	if err := httpwire.SetDetail[table.Job](tbl.Catalog, "job_lost"); err != nil {
-		t.Fatal(err)
-	}
+	added := []errcode.Code{"arr_timeout", "job_lost", "arr_down"}
+	tbl.Catalog = table.Catalog(map[errcode.Code]httpwire.Spec{
+		"arr_timeout": {Status: http.StatusBadGateway, Remediation: "Retry later.", Detail: reflect.TypeFor[table.ArrFailure]()},
+		"job_lost":    {Status: http.StatusBadGateway, Remediation: "Retry later.", Detail: reflect.TypeFor[table.Job]()},
+		"arr_down":    {Status: http.StatusBadGateway, Remediation: "Retry later."},
+	})
 	for i := range tbl.Endpoints {
 		ep := &tbl.Endpoints[i]
 		if ep.Name != row {
 			continue
 		}
-		for _, code := range append([]httpserver.ErrorCode{"arr_failure"}, added...) {
+		for _, code := range append([]errcode.Code{"arr_failure"}, added...) {
 			if !slices.Contains(ep.Codes, code) {
 				ep.Codes = append(ep.Codes, code)
 			}
@@ -134,7 +128,7 @@ func detailCodes(t testing.TB, tbl *httpwire.Table, row string) {
 // detailedStatus reports whether a code of ep's union at status declares a
 // detail type in d's catalog.
 func detailedStatus(d *httpwire.Table, ep *httpwire.Endpoint, status int) bool {
-	return slices.ContainsFunc(ep.Errors, func(c httpserver.ErrorCode) bool {
+	return slices.ContainsFunc(ep.Errors, func(c errcode.Code) bool {
 		spec, _ := d.Catalog.Lookup(c)
 		_, ok := d.Catalog.Detail(c)
 		return ok && spec.Status == status

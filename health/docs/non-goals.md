@@ -9,7 +9,7 @@ This page lists what health leaves out on purpose and why, for a developer decid
 | A shutdown hook, or a `context.Context` outside `Loops.Run` | The library starts no goroutine of its own. `BeginDrain` is the shutdown action. `Loops.Run` blocks in the caller's goroutine and returns only when its context ends, so the caller cancels that context to stop it |
 | Status-change callbacks | Each change of verdict is logged through `slog`. Wrap `Set` to add your own callback |
 | A staleness check by default | A lease is opt-in for each service, through `Fresh` and `WithMaxAge`, because only a service with its own work cycle can name one |
-| Prometheus metrics | A consumer adds one with `prometheus.NewGaugeFunc` over `Healthy` |
+| Prometheus metrics | health serves none. `Codes.Series` hands the condition series to the app's measure collector |
 | Content inside the marker file | The probe's check is one stat, with no format to parse or version |
 | An exported degraded-mode flag | `/healthz` reads memory, so no reader needs to know whether the marker can be written. The warning `NewStatus` logs names the cause and the fix |
 | Health written by a second process | Only the long-running process writes its verdict. A second writer would race the verdict `/healthz` reports, and a one-shot command reports through its exit code |

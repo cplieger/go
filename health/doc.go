@@ -18,6 +18,10 @@
 // A service with several event-driven loops hands the Status to Loops, which
 // sets it from every loop's lease.
 //
+// Separately from the verdict, Condition is the problem or warning an app's
+// API serves, Codes is the app's closed list of condition codes, and
+// Codes.Series gives the seeded series of its <prefix>_condition metric family.
+//
 // The package starts no goroutine. Loops.Run is the one call that takes a
 // context: it blocks in the caller's goroutine until the context ends.
 package health

@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/big"
+	"strconv"
+	"strings"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
 )
 
 // The envelope's bounds, shared by the writer and both decoders: string
@@ -28,11 +31,11 @@ const MaxEnvelopeBytes = 64 << 10
 //
 //nolint:govet // fieldalignment: the declaration order is the wire's member order.
 type Envelope struct {
-	Code        httpserver.ErrorCode `json:"code"`
-	Message     string               `json:"message"`
-	Remediation string               `json:"remediation"`
-	Reason      string               `json:"reason,omitempty"`
-	Fields      []FieldError         `json:"fields,omitempty"`
+	Code        errcode.Code `json:"code"`
+	Message     string       `json:"message"`
+	Remediation string       `json:"remediation"`
+	Reason      string       `json:"reason,omitempty"`
+	Fields      []FieldError `json:"fields,omitempty"`
 	// RetryAfterMS is the wait before a retry, in milliseconds; 0 is none.
 	RetryAfterMS int64     `json:"retry_after_ms,omitempty"`
 	Upstream     *Upstream `json:"upstream,omitempty"`
@@ -68,7 +71,7 @@ func DecodeEnvelope(body []byte) (Envelope, error) {
 		}
 	}
 	code, err := codeMember(top, "code", maxEnvelopeString)
-	env.Code = httpserver.ErrorCode(code)
+	env.Code = errcode.Code(code)
 	note("code", err)
 	env.Message, err = stringMember(top, "message", maxEnvelopeString)
 	note("message", err)
@@ -279,4 +282,45 @@ func isCode(s string) bool {
 		}
 	}
 	return true
+}
+
+// maxExponent bounds a decimal's exponent, once its mantissa's zeros are
+// cancelled, before big.Rat expands it.
+const maxExponent = 10000
+
+// exactDecimal is a JSON number token's exact value. Zero is zero at any
+// exponent, and a mantissa's trailing zeros and fraction digits fold into
+// its exponent first. Past maxExponent a value is beyond float64 (false),
+// or, below it, nonzero and smaller than any bound a document states, so
+// it stands as sign times 10^-(maxExponent+1).
+func exactDecimal(text string) (*big.Rat, bool) {
+	mant, exp := text, 0
+	if i := strings.IndexAny(text, "eE"); i >= 0 {
+		e, err := strconv.Atoi(strings.TrimPrefix(text[i+1:], "+"))
+		if err != nil {
+			return nil, false
+		}
+		mant, exp = text[:i], e
+	}
+	neg := strings.HasPrefix(mant, "-")
+	mant = strings.TrimPrefix(mant, "-")
+	whole, frac, _ := strings.Cut(mant, ".")
+	digits := strings.TrimLeft(whole+frac, "0")
+	if digits == "" {
+		return new(big.Rat), true
+	}
+	exp -= len(frac)
+	trimmed := strings.TrimRight(digits, "0")
+	exp += len(digits) - len(trimmed)
+	switch {
+	case exp > maxExponent:
+		return nil, false
+	case exp < -maxExponent:
+		trimmed, exp = "1", -(maxExponent + 1)
+	}
+	r, ok := new(big.Rat).SetString(trimmed + "e" + strconv.Itoa(exp))
+	if ok && neg {
+		r.Neg(r)
+	}
+	return r, ok
 }

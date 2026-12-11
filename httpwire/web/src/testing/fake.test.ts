@@ -31,11 +31,19 @@ function decodeJob(v: unknown): Job {
   return { id: v["id"], name: v["name"] };
 }
 
+function decodeBlob(v: unknown): Blob {
+  if (!(v instanceof Blob)) {
+    throw new TypeError("not a Blob");
+  }
+  return v;
+}
+
 const jobsGet = row("jobs.get", "GET", "/api/jobs/{id}", decodeJob, [200], ["job_missing"]);
 const jobsNew = row("jobs.new", "GET", "/api/jobs/new", decodeJob, [200]);
 const jobsSave = row("jobs.save", "POST", "/api/jobs", decodeJob, [200], ["stale_version"]);
 const jobsEdit = row("jobs.edit", "PUT", "/api/jobs/{id}", decodeJob, [200], ["bad_body"]);
 const filesGet = row("files.get", "GET", "/api/files/{rest...}", (v) => v, [200]);
+const coversGet = row("covers.get", "GET", "/api/covers/{id}", decodeBlob, [200]);
 const home = row("home.read", "GET", "/api/{$}", (v) => v, [200]);
 const wait = row(
   "events.wait",
@@ -64,6 +72,7 @@ const endpoints = {
   "jobs.save": jobsSave,
   "jobs.edit": jobsEdit,
   "files.get": filesGet,
+  "covers.get": coversGet,
   "home.read": home,
   "events.wait": wait,
   "users.register": register,
@@ -166,6 +175,28 @@ describe("answer", () => {
     expect(none.headers.get("Wire-Version")).toBe(WIRE);
   });
 
+  it.each([
+    {
+      name: "a typed Blob",
+      blob: new Blob([new Uint8Array([0xff, 0xd8, 0x00])], { type: "image/jpeg" }),
+      type: "image/jpeg",
+    },
+    {
+      name: "an untyped Blob",
+      blob: new Blob([new Uint8Array([1, 2])]),
+      type: "application/octet-stream",
+    },
+  ])("answers a bytes row with $name's bytes and media type", async ({ blob, type }) => {
+    const f = fake();
+    f.answer(coversGet, blob);
+    const res = await f.fetch("https://x.invalid/api/covers/a");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Content-Type")).toBe(type);
+    expect(new Uint8Array(await res.arrayBuffer())).toEqual(
+      new Uint8Array(await blob.arrayBuffer()),
+    );
+  });
+
   it("refuses a body on a bodiless status", () => {
     const f = fake();
     expect(() => {
@@ -250,6 +281,33 @@ describe("refuse", () => {
       upstream: { service: "tracker", status: 404, message: "no such job" },
       detail: { job: "a", attempts: [1, 2] },
     });
+  });
+
+  // httpwire's catalog fixes the wait of its own retryable 503s (catalog.go libraryDelays), over any
+  // wait the caller gives, as Catalog.WriteError writes it.
+  it.each([
+    { name: "store_unavailable with no wait", code: "store_unavailable", o: {}, ms: 5000 },
+    {
+      name: "store_unavailable with another wait",
+      code: "store_unavailable",
+      o: { retryAfterMs: 1000 },
+      ms: 5000,
+    },
+    { name: "accounts_unavailable", code: "accounts_unavailable", o: {}, ms: 5000 },
+    { name: "sealing_key_unavailable", code: "sealing_key_unavailable", o: {}, ms: 5000 },
+    {
+      name: "idempotency_store_full",
+      code: "idempotency_store_full",
+      o: { retryAfterMs: 0 },
+      ms: 60000,
+    },
+  ])("$name carries its fixed wait", async ({ code, o, ms }) => {
+    const outage = row("store.read", "GET", "/api/store", (v) => v, [200], [code]);
+    const f = createFakeServer({ endpoints: { "store.read": outage }, wireVersion: WIRE });
+    f.refuse(outage, code, { status: 503, ...o });
+    const r = await f.fetch("https://x.invalid/api/store");
+    expect(r.headers.get("Retry-After")).toBe(String(ms / 1000));
+    expect(decodeEnvelope(await r.arrayBuffer())?.retry_after_ms).toBe(ms);
   });
 
   // httpwire's Catalog.WriteError: Retry-After is retry_after_ms in whole seconds rounded up
@@ -734,7 +792,7 @@ describe("stream", () => {
 const HINT_A = "AAAAAAAAAAAAAAAAAAAAAA";
 const HINT_B = "BBBBBBBBBBBBBBBBBBBBBw";
 
-// httpwire's API.expected (api.go) and commitWriter (writer.go) are the server these hold the fake to.
+// httpwire's API.expected (api.go) and wireWriter (writer.go) are the server these hold the fake to.
 describe("the expected account", () => {
   const signedIn = (account: string, setsCredential?: readonly string[]) =>
     createFakeServer({
@@ -897,14 +955,23 @@ describe("the expected account", () => {
     expect(f.account).toBe(HINT_A);
   });
 
+  it("keeps the session on a credential-setting answer that names no account", async () => {
+    const f = signedIn(HINT_A, ["users.register"]);
+    f.answer(register, { id: "u", name: "Una" });
+    const r = await f.fetch("https://x.invalid/api/users", {
+      method: "POST",
+      headers: expectHeader(sf(HINT_A)),
+    });
+    expect(r.status).toBe(201);
+    expect(r.headers.get("Account-Hint")).toBe(sf(HINT_A));
+    expect(f.account).toBe(HINT_A);
+  });
+
   it("takes only the hints the binder writes, and only where it writes them", () => {
     const f = signedIn(HINT_A, ["users.register"]);
     expect(() => {
       f.answer(jobsGet, { id: "a", name: "Alpha" }, { accountHint: HINT_B });
     }).toThrow(/jobs\.get sets no credential/);
-    expect(() => {
-      f.answer(register, { id: "u", name: "Una" });
-    }).toThrow(/users\.register sets a credential, so its answer names accountHint/);
     for (const bad of ["hintA", "AAAAAAAAAAAAAAAAAAAAAB", "AAAAAAAAAAAAAAAAAAAAA", `${HINT_A}A`]) {
       expect(() => {
         f.answer(register, { id: "u", name: "Una" }, { accountHint: bad });
@@ -928,5 +995,54 @@ describe("the expected account", () => {
     expect((await r.arrayBuffer()).byteLength).toBe(0);
     expect(f.calls).toEqual([]);
     expect((await f.fetch("https://x.invalid/api/jobs/a")).status).toBe(200);
+  });
+
+  // A Public row reads no account (the binder's accountExpected and admit).
+  describe("on a Public row", () => {
+    const publicFake = () =>
+      createFakeServer({
+        endpoints,
+        wireVersion: WIRE,
+        errorCodes,
+        account: HINT_A,
+        setsCredential: ["users.register"],
+        publicRows: ["home.read", "users.register"],
+      });
+    it.each([
+      ["a read naming the client's account", sf(HINT_A)],
+      ["a read naming another account", sf(HINT_B)],
+      ["a read naming none", undefined],
+    ])("delivers %s with no Account-Hint", async (_, sent) => {
+      const f = publicFake();
+      f.answer(home, { title: "Home" });
+      const r = await f.fetch("https://x.invalid/api/", {
+        headers: sent === undefined ? new Headers() : expectHeader(sent),
+      });
+      expect(r.status).toBe(200);
+      expect(r.headers.has("Account-Hint")).toBe(false);
+    });
+    it("lets a client expecting A sign out, naming the empty hint", async () => {
+      const f = publicFake();
+      f.answer(register, { id: "u", name: "Una" }, { accountHint: "" });
+      const r = await f.fetch("https://x.invalid/api/users", {
+        method: "POST",
+        headers: expectHeader(sf(HINT_A)),
+      });
+      expect(r.status).toBe(201);
+      expect(r.headers.get("Account-Hint")).toBe('""');
+      expect(f.account).toBe("");
+    });
+    it("names no hint on a refusal", async () => {
+      const f = publicFake();
+      f.refuse(register, "taken", { status: 409 });
+      const r = await f.fetch("https://x.invalid/api/users", { method: "POST" });
+      expect(r.status).toBe(409);
+      expect(r.headers.has("Account-Hint")).toBe(false);
+    });
+    it("refuses a publicRows name with no row", () => {
+      expect(() =>
+        createFakeServer({ endpoints, wireVersion: WIRE, publicRows: ["nothing.here"] }),
+      ).toThrow(/publicRows names no row nothing\.here/);
+    });
   });
 });

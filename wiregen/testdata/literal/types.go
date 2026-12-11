@@ -73,8 +73,8 @@ type B struct {
 // Short is a string bounded to 8 bytes.
 type Short string
 
-// MaxBytes bounds Short.
-func (Short) MaxBytes() int { return 8 }
+// Bytes bounds Short.
+func (Short) Bytes() (lo, hi int) { return 0, 8 }
 
 // Bounded pins a bounded field.
 type Bounded struct {
@@ -89,4 +89,9 @@ type Pinned struct {
 // ViaPtr promotes Pinned's field through a pointer, which a nil one drops.
 type ViaPtr struct {
 	*Pinned
+}
+
+// Values lists Kind's members.
+func (Kind) Values() []string {
+	return []string{string(KindA), string(KindB)}
 }

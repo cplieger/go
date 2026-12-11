@@ -12,7 +12,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/httpserver/v3"
+	"github.com/cplieger/go/slogx"
 )
 
 // defaultRowBudget is a Keyed run's budget when the server sets no
@@ -392,7 +394,7 @@ func (a *API) keyed(w http.ResponseWriter, r *http.Request, ep *Endpoint, d *dec
 		a.table.Catalog.WriteError(w, r, &Error{Code: codeNotRun, Message: "the request ended before it was run"})
 		return
 	}
-	k := IdempotencyKey{Credential: CredentialOf(r.Context()), Row: ep.Name, Key: d.key}
+	k := IdempotencyKey{Credential: PrincipalOf(r.Context()).credential, Row: ep.Name, Key: d.key}
 	for done := false; !done; {
 		done = a.arrive(w, r, ep, k, fp, d, run)
 	}
@@ -448,7 +450,7 @@ func (a *API) arrive(w http.ResponseWriter, r *http.Request, ep *Endpoint, k Ide
 func (a *API) lookup(r *http.Request, ep *Endpoint, k IdempotencyKey, c *claim) (out lookupResult) {
 	defer func() {
 		if v := recover(); v != nil {
-			a.log().ErrorContext(r.Context(), "httpwire: the idempotency store panicked during a lookup", "row", ep.Name, "panic_type", errType(v), "stack", panicStack())
+			a.log().ErrorContext(r.Context(), "httpwire: the idempotency store panicked during a lookup", logArgs(slogx.PanicAttrs(v), "row", ep.Name)...)
 			out = lookupResult{broke: true}
 		}
 	}()
@@ -513,6 +515,8 @@ func (a *API) fromLookup(w http.ResponseWriter, r *http.Request, ep *Endpoint, k
 	case ev.broke:
 		a.table.Catalog.WriteError(w, r, &Error{Code: codeNotRun, Message: notRunMessage})
 	case ev.failed:
+		// store_unavailable is not PreLookup: it answers in the slot stage.
+		markSlot(r)
 		a.table.Catalog.WriteError(w, r, &Error{
 			Code: codeStoreDown, Message: "the server could not read its data store, and nothing ran",
 			remediation: "Resend with the same Idempotency-Key.",
@@ -546,29 +550,27 @@ func (a *API) otherSlot(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) storeFull(w http.ResponseWriter, r *http.Request) {
-	a.table.Catalog.WriteError(w, r, &Error{Code: codeStoreFull, Message: "the server runs no more keyed requests for this credential now", RetryAfter: time.Minute})
+	a.table.Catalog.WriteError(w, r, &Error{Code: codeStoreFull, Message: "the server runs no more keyed requests for this credential now"})
 }
 
-// join waits, through the hold, for the run in flight on c and answers
-// its published outcome, never claiming again.
+// join waits for the run in flight on c and answers its published
+// outcome, never claiming again.
 func (a *API) join(w http.ResponseWriter, r *http.Request, ep *Endpoint, fp [32]byte, c *claim) {
 	markSlot(r)
-	a.o.hold(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ctx, cancel := rowDeadline(r)
-		defer cancel()
-		select {
-		case <-c.done:
-			if c.out.rec != nil {
-				a.replay(w, r, ep, fp, c.out.rec, true)
-				return
-			}
-			a.table.Catalog.WriteError(w, r, c.out.err)
-		case <-ctx.Done():
-			if r.Context().Err() == nil {
-				a.table.Catalog.WriteError(w, r, &Error{Code: codeInFlight, Message: "the first request with this key is still running", RetryAfter: a.idem.untilEnd(c)})
-			}
+	ctx, cancel := rowDeadline(r)
+	defer cancel()
+	select {
+	case <-c.done:
+		if c.out.rec != nil {
+			a.replay(w, r, ep, fp, c.out.rec, true)
+			return
 		}
-	})).ServeHTTP(w, r)
+		a.table.Catalog.WriteError(w, r, c.out.err)
+	case <-ctx.Done():
+		if r.Context().Err() == nil {
+			a.table.Catalog.WriteError(w, r, &Error{Code: codeInFlight, Message: "the first request with this key is still running", RetryAfter: a.idem.untilEnd(c)})
+		}
+	}
 }
 
 // held answers request k on c's hold from k's slot: the record c's run
@@ -595,7 +597,7 @@ func (a *API) held(w http.ResponseWriter, r *http.Request, ep *Endpoint, k Idemp
 func (a *API) heldRecord(r *http.Request, ep *Endpoint, k IdempotencyKey, c *claim) (rec KeptAnswer, ok bool) {
 	defer func() {
 		if v := recover(); v != nil {
-			a.log().ErrorContext(r.Context(), "httpwire: the idempotency store panicked loading a held key's record", "row", ep.Name, "panic_type", errType(v), "stack", panicStack())
+			a.log().ErrorContext(r.Context(), "httpwire: the idempotency store panicked loading a held key's record", logArgs(slogx.PanicAttrs(v), "row", ep.Name)...)
 			rec, ok = KeptAnswer{}, false
 		}
 	}()
@@ -681,7 +683,7 @@ func (a *API) runBuffered(buf *answerBuffer, r *http.Request, run http.HandlerFu
 	defer func() {
 		if v := recover(); v != nil {
 			if v != http.ErrAbortHandler {
-				a.log().ErrorContext(r.Context(), "httpwire: a row's handler panicked", "row", buf.run.ep.Name, "panic_type", errType(v), "stack", panicStack())
+				a.log().ErrorContext(r.Context(), "httpwire: a row's handler panicked", logArgs(slogx.PanicAttrs(v), "row", buf.run.ep.Name)...)
 			}
 			buf.failed = true
 		}
@@ -796,7 +798,7 @@ func cmpStatus(s int) int {
 
 // replay answers a record: idempotency_record_expired past its Expires,
 // idempotency_key_reused under another fingerprint, else its status, kept
-// headers and body; commitWriter sets Wire-Version and X-Request-Id.
+// headers and body; the API's writer sets Wire-Version and X-Request-Id.
 func (a *API) replay(w http.ResponseWriter, r *http.Request, ep *Endpoint, fp [32]byte, ans *KeptAnswer, joined bool) {
 	switch {
 	case !a.idem.now().Before(ans.Expires):
@@ -829,7 +831,7 @@ func (a *API) staleRefusal(r *http.Request, ep *Endpoint, ans *KeptAnswer) bool 
 }
 
 // noEffect reports whether the catalog flags code NoEffect.
-func (a *API) noEffect(code httpserver.ErrorCode) bool {
+func (a *API) noEffect(code errcode.Code) bool {
 	spec, ok := a.table.Catalog.Lookup(code)
 	return ok && spec.NoEffect
 }

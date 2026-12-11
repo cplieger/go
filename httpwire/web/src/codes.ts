@@ -1,5 +1,5 @@
 /**
- * Every code httpwire's Go catalog holds at its start, at the httpserver/v2 version this release
+ * Every code httpwire's Go catalog holds at its start, at the httpserver/v3 version this release
  * requires: httpwire's own and httpserver's.
  */
 export const WIRE_CODES = [
@@ -30,7 +30,6 @@ export const WIRE_CODES = [
   "invalid_body",
   "invalid_path",
   "loopback_only",
-  "maintenance",
   "method_not_allowed",
   "not_found",
   "outcome_unknown",
@@ -38,6 +37,7 @@ export const WIRE_CODES = [
   "precondition_failed",
   "rate_limited",
   "sealing_key_unavailable",
+  "http11_required",
   "stale_version",
   "store_unavailable",
   "timeout",

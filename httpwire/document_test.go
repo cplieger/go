@@ -29,7 +29,7 @@ func documentDoc(prefix string) []byte {
 
 // documentTable holds a health row and the document row under prefix.
 func documentTable(prefix string) *httpwire.Table {
-	return &httpwire.Table{Prefix: prefix, Catalog: httpwire.NewCatalog(), Endpoints: []httpwire.Endpoint{
+	return &httpwire.Table{Prefix: prefix, Catalog: builtins, Endpoints: []httpwire.Endpoint{
 		{
 			Name: "health.get", Method: http.MethodGet, Path: "/healthz", Summary: "Read the health",
 			Description: "Answers ok while the server runs.", Kind: httpwire.Raw, ContentTypes: []string{"text/plain"}, Access: public,

@@ -29,14 +29,19 @@ const (
 	ReadExcluded ReadState = "excluded"
 )
 
-// ReadStates returns the six states in declaration order, the values of the
-// state label [NewReadDescs] declares.
-func ReadStates() []string {
+// Values returns the six states in declaration order, the members a wire
+// document and a request binder list for a ReadState. Each call returns a
+// fresh slice.
+func (ReadState) Values() []string {
 	return []string{
 		string(ReadComplete), string(ReadPartial), string(ReadBlind),
 		string(ReadUnread), string(ReadUnsupported), string(ReadExcluded),
 	}
 }
+
+// ReadStates returns the six states in declaration order, the values of the
+// state label [NewReadDescs] declares: [ReadState.Values].
+func ReadStates() []string { return ReadState("").Values() }
 
 // norm returns s as the reads compare it: the zero value as unread, a value
 // outside the six as blind.

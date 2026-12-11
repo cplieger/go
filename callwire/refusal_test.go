@@ -18,7 +18,7 @@ import (
 
 	"github.com/cplieger/go/callgate"
 	"github.com/cplieger/go/callwire"
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/masked"
 )
@@ -52,7 +52,7 @@ func TestRefusal(t *testing.T) {
 			if !ok {
 				t.Fatal("Refusal answered no refusal")
 			}
-			if w.Code != httpserver.ErrorCode(tc.err.Code) || w.RetryAfter != tc.retry {
+			if w.Code != tc.err.Code || w.RetryAfter != tc.retry {
 				t.Errorf("Refusal = code %q retry %v, want %q retry %v", w.Code, w.RetryAfter, tc.err.Code, tc.retry)
 			}
 			rec, env := written(t, nil, w)
@@ -112,7 +112,7 @@ func TestRefusalOutcome(t *testing.T) {
 	cases := []struct {
 		name string
 		r    callgate.Result
-		want httpserver.ErrorCode
+		want errcode.Code
 	}{
 		{name: "unknown_after_a_refused_read", r: callgate.Result{Outcome: callgate.OutcomeUnknown, Err: held}, want: "outcome_unknown"},
 		{name: "unknown_upstream_error", r: callgate.Result{Outcome: callgate.OutcomeUnknown, Err: cut}, want: "outcome_unknown"},
@@ -158,14 +158,11 @@ func TestGateRefusal(t *testing.T) {
 
 // written is w as httpwire's writer answers it from a catalog holding
 // CodeSpecs and own.
-func written(t *testing.T, own map[httpserver.ErrorCode]httpserver.CodeSpec, w *httpwire.Error) (*httptest.ResponseRecorder, httpwire.Envelope) {
+func written(t *testing.T, own map[errcode.Code]httpwire.Spec, w *httpwire.Error) (*httptest.ResponseRecorder, httpwire.Envelope) {
 	t.Helper()
-	catalog := httpwire.NewCatalog()
-	if err := catalog.AddOwned(callwire.CodeSpecs()); err != nil {
-		t.Fatalf("AddOwned(CodeSpecs()): %v", err)
-	}
-	if err := catalog.AddOwned(own); err != nil {
-		t.Fatalf("AddOwned(%v): %v", own, err)
+	catalog, err := httpwire.NewCatalog(callwire.CodeSpecs(), own)
+	if err != nil {
+		t.Fatalf("NewCatalog(CodeSpecs(), %v): %v", own, err)
 	}
 	rec := httptest.NewRecorder()
 	catalog.WriteError(rec, httptest.NewRequest(http.MethodGet, "/", http.NoBody), w)
@@ -242,7 +239,7 @@ func TestRefusalInternal(t *testing.T) {
 	}
 	removed := g.Bind(t.Context(), masked.Secret{})
 	set.Remove("items")
-	own := map[httpserver.ErrorCode]httpserver.CodeSpec{"gate_removed": {Status: http.StatusConflict, NoEffect: true, Remediation: "The app's own gate_removed."}}
+	own := map[errcode.Code]httpwire.Spec{"gate_removed": {Status: http.StatusConflict, NoEffect: true, Remediation: "The app's own gate_removed."}}
 	codes := append(slices.Sorted(maps.Keys(callwire.CodeSpecs())), "outcome_unknown", "gate_removed")
 	api := itemsAPI(t, own, codes, func(ctx context.Context) error {
 		res := removed.Act(ctx, callgate.Person, returns(cause))

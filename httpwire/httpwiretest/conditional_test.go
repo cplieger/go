@@ -5,7 +5,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/httpwire/httpwiretest"
 )
@@ -57,7 +57,7 @@ func conditionalAPI(t *testing.T, p poster) *httpwire.API {
 	}
 	get := raw("poster.get", "/poster", "Read the poster", "image/jpeg", "image/webp")
 	get.Conditional = true
-	tb := &httpwire.Table{Catalog: httpwire.NewCatalog(), Prefix: "/api", Endpoints: []httpwire.Endpoint{
+	tb := &httpwire.Table{Catalog: newCatalog(t), Prefix: "/api", Endpoints: []httpwire.Endpoint{
 		get, raw("poster.plain", "/plain", "Read the plain poster", "image/png"),
 	}}
 	api, err := httpwire.New(tb, []httpwire.Binding{bindHandler("poster.get", p), bindHandler("poster.plain", p)}, httpwire.WithSchema(doc))

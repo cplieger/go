@@ -42,6 +42,7 @@ func checkedReg(opts ...wiregen.Option) *testRegistry {
 // requiredPayloadCommand is commandUnion with create's payload required.
 func requiredPayloadCommand() wiregen.Union {
 	u := commandUnion()
+	u.Type = wiregen.TypeRef[unions.RequiredCommand]()
 	u.Required = map[string][]string{"create": {"payload"}}
 	return u
 }
@@ -131,7 +132,7 @@ func TestUnionRequired_PayloadDecoder(t *testing.T) {
 	r := newTestRegistry()
 	r.Unions = []wiregen.Union{requiredPayloadCommand()}
 	out := mustGen(t, r.decodersFile)
-	if body := caseBlock(t, out, "create"); !strings.Contains(body, `payload: decodeCreateChat(reqRaw(o, "payload", "$.command")),`) {
+	if body := caseBlock(t, out, "create"); !strings.Contains(body, `payload: decodeCreateChat(reqRaw(o, "payload", "$.required_command")),`) {
 		t.Errorf("create does not require its payload:\n%s", body)
 	}
 	if body := caseBlock(t, out, "rename"); !strings.Contains(body, `const $v = own(o, "payload");`) {
@@ -199,13 +200,13 @@ func TestUnionRequired_PayloadOpenAPI(t *testing.T) {
 	r.Unions = []wiregen.Union{requiredPayloadCommand()}
 	r.OpenAPI = wiregen.OpenAPIInfo{Title: "t", Version: "1"}
 	doc := mustGen(t, r.openapiFile)
-	if got := requiredOf(t, component(t, doc, "Command.create")); !slices.Equal(got, []string{"payload", "type"}) {
-		t.Errorf("Command.create required = %v, want [payload type]", got)
+	if got := requiredOf(t, component(t, doc, "RequiredCommand.create")); !slices.Equal(got, []string{"payload", "type"}) {
+		t.Errorf("RequiredRequiredCommand.create required = %v, want [payload type]", got)
 	}
-	if got := prop(t, component(t, doc, "Command.create"), "payload"); got != `{"$ref":"#/components/schemas/CreateChat"}` {
+	if got := prop(t, component(t, doc, "RequiredCommand.create"), "payload"); got != `{"$ref":"#/components/schemas/CreateChat"}` {
 		t.Errorf("create's payload = %s, want a CreateChat $ref with no null", got)
 	}
-	if got := prop(t, component(t, doc, "Command.rename"), "payload"); got != `{"anyOf":[{"$ref":"#/components/schemas/Rename"},{"type":"null"}]}` {
+	if got := prop(t, component(t, doc, "RequiredCommand.rename"), "payload"); got != `{"anyOf":[{"$ref":"#/components/schemas/Rename"},{"type":"null"}]}` {
 		t.Errorf("rename's payload = %s, want a nullable Rename $ref", got)
 	}
 }
@@ -267,7 +268,7 @@ func TestUnionRequired_Refusals(t *testing.T) {
 		{"a field twice", checkedUnion, func(u *wiregen.Union) { u.Required["gone"] = []string{"stored", "stored"} }, `case "gone" requires "stored" twice`},
 		{"a payload in a case with none", commandUnion, func(u *wiregen.Union) { u.Required = map[string][]string{"close": {"payload"}} }, `case "close" requires "payload", which the case does not carry`},
 		{"every case requiring its way back", func() wiregen.Union {
-			return wiregen.Union{Type: wiregen.TypeRef[unions.Loop](), Tag: "type"}
+			return wiregen.Union{Type: wiregen.TypeRef[unions.LoopBoth](), Tag: "type"}
 		}, func(u *wiregen.Union) {
 			u.Cases = map[string][]string{"a": {"link"}, "b": {"link"}}
 			u.Required = map[string][]string{"a": {"link"}, "b": {"link"}}

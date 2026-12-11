@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"maps"
 	"math"
 	"mime"
@@ -19,7 +20,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
 )
 
@@ -39,6 +40,7 @@ type transportFixture struct {
 		Name   string   `json:"name"`
 		Method string   `json:"method"`
 		Codes  []string `json:"codes"`
+		Public bool     `json:"public"`
 	} `json:"rows"`
 	Cases []transportCase `json:"cases"`
 }
@@ -157,18 +159,25 @@ func (c *transportCase) expect() *string {
 // it is the handler's.
 func (c *transportCase) expectsOwn() bool {
 	x := c.Exchanges[len(c.Exchanges)-1]
-	return x.Request.Headers["Account-Expect"] == c.wantHint()
+	return x.Request.Headers["Account-Expect"] == c.wantHint(false)
 }
 
 // wantHint is the Account-Hint, as an sf-string, the server answers the
-// last exchange with: the hint a sign-in names, else its own session's.
-func (c *transportCase) wantHint() string {
+// last exchange with: the hint a sign-in names, else its own session's,
+// and on a Public row, which reads no account, none ("").
+func (c *transportCase) wantHint(public bool) string {
 	x := c.Exchanges[len(c.Exchanges)-1]
 	hint := x.Account
+	if public {
+		hint = nil
+	}
 	if a := c.last(); a.AccountHint != nil {
 		hint = a.AccountHint
 	}
-	if hint == nil {
+	switch {
+	case public && hint == nil:
+		return ""
+	case hint == nil:
 		return `""`
 	}
 	return `"` + *hint + `"`
@@ -257,13 +266,13 @@ func TestTransportFixtureHeadersParse(t *testing.T) {
 
 func TestTransportFixtureCodesAreTheCatalogs(t *testing.T) {
 	f, _ := readTransport(t)
-	cat := httpwire.NewCatalog()
+	cat := newCatalog(t)
 	for code, spec := range f.ErrorCodes {
-		got, ok := cat.Lookup(httpserver.ErrorCode(code))
+		got, ok := cat.Lookup(errcode.Code(code))
 		if !ok || got.Status != spec.Status || got.Remediation != spec.Remediation {
 			t.Errorf("errorCodes[%q] = %d %q, the catalog's is %d %q (%v)", code, spec.Status, spec.Remediation, got.Status, got.Remediation, ok)
 		}
-		pre := got.NoEffect && cat.PreLookup(httpserver.ErrorCode(code))
+		pre := got.NoEffect && cat.PreLookup(errcode.Code(code))
 		if spec.NoEffect != got.NoEffect || spec.PreLookup != pre {
 			t.Errorf("errorCodes[%q] flags noEffect %v preLookup %v, the catalog's are %v %v", code, spec.NoEffect, spec.PreLookup, got.NoEffect, pre)
 		}
@@ -278,13 +287,28 @@ func TestTransportFixtureCodesAreTheCatalogs(t *testing.T) {
 			t.Errorf("row %s: codes %q are not sorted", r.Name, r.Codes)
 		}
 	}
+	twin, err := httpwire.Derive(transportTable(t), guardCodes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range f.Rows {
+		ep := row(twin, r.Name)
+		if public := ep.Access.Class == httpwire.Public; r.Public != public {
+			t.Errorf("row %s: public %v, the Go twin's row is Public %v", r.Name, r.Public, public)
+		}
+		for _, code := range r.Codes {
+			if !slices.Contains(ep.Errors, errcode.Code(code)) {
+				t.Errorf("row %s: code %q is outside the Go twin's union %q", r.Name, code, ep.Errors)
+			}
+		}
+	}
 	for _, c := range f.Cases {
 		var noEffect, preLookup []string
 		for _, code := range c.Spec.Codes {
-			spec, _ := cat.Lookup(httpserver.ErrorCode(code))
+			spec, _ := cat.Lookup(errcode.Code(code))
 			if spec.NoEffect {
 				noEffect = append(noEffect, code)
-				if cat.PreLookup(httpserver.ErrorCode(code)) {
+				if cat.PreLookup(errcode.Code(code)) {
 					preLookup = append(preLookup, code)
 				}
 			}
@@ -295,8 +319,8 @@ func TestTransportFixtureCodesAreTheCatalogs(t *testing.T) {
 		if a := c.last(); a != nil && a.Kind == "refuse" {
 			spec, ok := f.ErrorCodes[a.Code]
 			w := c.Want
-			flags, _ := cat.Lookup(httpserver.ErrorCode(a.Code))
-			pre := flags.NoEffect && cat.PreLookup(httpserver.ErrorCode(a.Code))
+			flags, _ := cat.Lookup(errcode.Code(a.Code))
+			pre := flags.NoEffect && cat.PreLookup(errcode.Code(a.Code))
 			switch {
 			case w.Failure == "cancelled" || w.Failure == "timeout":
 				// The read stopped in the body, so the code is never read.
@@ -350,7 +374,7 @@ func TestTransportFixtureUnexpectedEnvelopesAreRefused(t *testing.T) {
 // a code every row may answer would leave the case untested.
 func TestTransportFixtureOffUnionCodesAreOffTheDerivedUnion(t *testing.T) {
 	f, _ := readTransport(t)
-	table := &httpwire.Table{Prefix: "/api", Catalog: httpwire.NewCatalog()}
+	table := &httpwire.Table{Prefix: "/api", Catalog: newCatalog(t)}
 	derived := map[string]*httpwire.Endpoint{
 		"users.register": {
 			Name: "users.register", Method: http.MethodPost, Path: "/users", Summary: "Register a user", Description: "Register a user.",
@@ -423,11 +447,27 @@ type (
 	}
 )
 
-func (transportIDValue) MaxBytes() int { return 64 }
+func (transportIDValue) Bytes() (lo, hi int) { return 0, 64 }
+
+// errCommitUnknown is a store's error when a commit's outcome is unknown,
+// which an unkeyed write answers as outcome_unknown.
+var errCommitUnknown = errors.New("commit outcome unknown")
+
+var transportStore = &httpwire.Owner{
+	Name: "notes", Sentinels: map[string]error{"ErrCommitUnknown": errCommitUnknown},
+	Codes: []httpwire.OwnerCode{{Err: errCommitUnknown, Code: "outcome_unknown"}},
+}
 
 // transportTable is the Go table of the fixture's rows, as wiregen's
 // testdata/transport declares them, with files.read and session.change
-// beside them; its catalog adds the guard's codes to NewCatalog's.
+// beside them and the notes rows reaching store_unavailable through their
+// store's owner; its catalog adds the guard's codes to NewCatalog's.
+// transportAccess admits a session or a key holding scope, so a case's
+// request runs as its exchange's account or, naming none, as a key.
+func transportAccess(scope string) httpwire.Access {
+	return httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session", "key"}, Scope: scope}
+}
+
 func transportTable(t *testing.T) *httpwire.Table {
 	t.Helper()
 	return &httpwire.Table{
@@ -435,18 +475,19 @@ func transportTable(t *testing.T) *httpwire.Table {
 		Endpoints: []httpwire.Endpoint{
 			{
 				Name: "notes.read", Method: http.MethodGet, Path: "/notes/{id}", Summary: "Read a note", Description: "Reads one note.",
-				Params: reflect.TypeFor[transportID](), Response: reflect.TypeFor[transportNote](), Access: httpwire.Access{Class: httpwire.Key, Schemes: []string{"key"}},
+				Params: reflect.TypeFor[transportID](), Response: reflect.TypeFor[transportNote](), Access: transportAccess("read"),
+				Owners: []*httpwire.Owner{storeOwner()},
 			},
 			{
 				Name: "notes.save", Method: http.MethodPut, Path: "/notes/{id}", Summary: "Save a note", Description: "Saves a note read at its tag.",
 				Params: reflect.TypeFor[transportID](), Request: reflect.TypeFor[transportNoteBody](), Response: reflect.TypeFor[transportNote](),
-				Access: public, IfMatch: true,
+				Access: transportAccess("write"), IfMatch: true, Owners: []*httpwire.Owner{transportStore, storeOwner()},
 			},
 			{
 				Name: "users.register", Method: http.MethodPost, Path: "/users", Summary: "Register", Description: "Registers a user, or answers the one a resend registered.",
 				Request: reflect.TypeFor[transportRegistration](), Response: reflect.TypeFor[transportUser](), Status: http.StatusCreated,
 				Successes: []httpwire.Success{{Status: http.StatusOK, Response: reflect.TypeFor[transportUser]()}},
-				Access:    session, Keyed: true,
+				Access:    httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"key"}, Scope: "write"}, Keyed: true,
 			},
 			{
 				Name: "events.wait", Method: http.MethodGet, Path: "/events/wait", Summary: "Wait", Description: "Waits for a change, or answers none.",
@@ -464,37 +505,23 @@ func transportTable(t *testing.T) *httpwire.Table {
 	}
 }
 
-// transportGuard signs the request in as the exchange's account, none
-// when it names no account.
+// transportGuard signs the request in as the exchange's account.
 type transportGuard struct {
 	fixtureGuard
 	account *string
 }
 
-type transportSchemeKey struct{}
-
-// Wrap admits every request by the row's first scheme, which Scheme
-// answers: a non-public row runs only on a scheme its Access names.
-func (transportGuard) Wrap(ep *httpwire.Endpoint, next http.Handler) http.Handler {
-	if len(ep.Access.Schemes) == 0 {
-		return next
+// Admit admits a request on a row that is not Public by the row's first
+// scheme, as the exchange's account's session, or as a key when the
+// exchange names no account.
+func (g transportGuard) Admit(r *http.Request, _ string, a httpwire.Access, _ bool) httpwire.Admission {
+	switch {
+	case a.Class == httpwire.Public:
+		return httpwire.Admitted(r.Context(), httpwire.Anonymous(), "")
+	case g.account == nil || *g.account == "":
+		return httpwire.Admitted(r.Context(), httpwire.KeyPrincipal("k:transport", nil), a.Schemes[0])
 	}
-	s := ep.Access.Schemes[0]
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), transportSchemeKey{}, s)))
-	})
-}
-
-func (transportGuard) Scheme(r *http.Request) string {
-	s, _ := r.Context().Value(transportSchemeKey{}).(string)
-	return s
-}
-
-func (g transportGuard) AccountHint(*http.Request) (string, bool) {
-	if g.account == nil {
-		return "", false
-	}
-	return *g.account, true
+	return httpwire.Admitted(r.Context(), httpwire.SessionPrincipal("s:transport", *g.account, nil), a.Schemes[0])
 }
 
 // transportFileTag is the ETag the Conditional files.read row answers.
@@ -519,7 +546,7 @@ func (s *transportServer) refusal() *httpwire.Error {
 	if s.a.Kind != "refuse" {
 		return nil
 	}
-	e := &httpwire.Error{Code: httpserver.ErrorCode(s.a.Code), Upstream: s.a.Upstream}
+	e := &httpwire.Error{Code: errcode.Code(s.a.Code), Upstream: s.a.Upstream}
 	if s.a.RetryAfterMS != nil {
 		e.RetryAfter = time.Duration(*s.a.RetryAfterMS) * time.Millisecond
 	}
@@ -611,16 +638,14 @@ func transportAPI(t *testing.T, s *transportServer) (*httpwire.API, string) {
 	}
 	s.store = newMemStore()
 	table := transportTable(t)
+	nf, _ := builtins.Lookup("not_found")
+	table.Catalog = fixtureCatalog(t, map[errcode.Code]httpwire.Spec{"not_found": builtinSpec("not_found", nf.Remediation, reflect.TypeFor[transportMissing]())})
 	s.cat = table.Catalog
-	if err := httpwire.SetDetail[transportMissing](s.cat, "not_found"); err != nil {
-		t.Fatal(err)
-	}
 	api, err := httpwire.New(table, s.bindings(),
 		httpwire.WithSchema(doc), httpwire.WithGuard(transportGuard{account: s.account}),
-		httpwire.WithCredential(func(*http.Request) string { return "s:transport" }),
-		httpwire.WithCursorOwner(func(*http.Request) string { return "u:transport" }),
-		httpwire.WithKeyRate(fixtureLimiter(t), func(*http.Request) (string, bool) { return "", false }),
-		httpwire.WithHold(func(next http.Handler) http.Handler { return next }),
+		httpwire.WithCursorOwner(func(httpwire.Principal) string { return "u:transport" }),
+		httpwire.WithKeyRate(fixtureLimiter(t)),
+		httpwire.WithHold(func(*http.Request) (func(), *httpwire.Error) { return nil, nil }),
 		httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: s.store}))
 	if err != nil {
 		t.Fatalf("New: %v", err)
@@ -697,6 +722,18 @@ func serveTransport(t *testing.T, c *transportCase) (*httptest.ResponseRecorder,
 
 var wireVersionGrammar = regexp.MustCompile(`^[0-9a-f]{16}$`)
 
+// notServed are the fixture's refusals no Go server writes, each with why
+// the client still meets it: a handler that ran never answers a PreLookup
+// code, so only the binder's own check could, and it never writes these.
+var notServed = map[string]string{
+	"Retry-After in seconds":                                           "the binder's rate_limited always carries retry_after_ms",
+	"Retry-After as a past HTTP-date is 0":                             "the binder's rate_limited always carries retry_after_ms",
+	"an unreadable Retry-After is absent":                              "the binder's rate_limited always carries retry_after_ms",
+	"retry_after_ms wins over Retry-After":                             "the binder's rate_limited waits whole seconds",
+	"account_mismatch naming the request's own account is http":        "the binder answers an Account-Expect naming the request's own account",
+	"a refusal written before the principal is resolved names no hint": "the binder's rate_limited always carries retry_after_ms",
+}
+
 // Every answer a server writes in the fixture is one the Go binder writes
 // for the same request: its status, one Wire-Version, its media type, its
 // body or envelope, and its code's flags. A case's header overrides are the
@@ -706,12 +743,19 @@ func TestTransportFixtureAnswersAreTheBinders(t *testing.T) {
 	if !wireVersionGrammar.MatchString(f.WireVersion) {
 		t.Fatalf("the fixture's wireVersion %q is not a Wire-Version", f.WireVersion)
 	}
-	cat := httpwire.NewCatalog()
-	served := 0
+	cat := newCatalog(t)
+	served, skipped := 0, map[string]bool{}
 	for i := range f.Cases {
 		c := &f.Cases[i]
 		a := c.last()
 		if a == nil || (a.Kind != "answer" && a.Kind != "refuse") {
+			continue
+		}
+		if _, ok := notServed[c.Name]; ok {
+			if a.Kind != "refuse" {
+				t.Errorf("%s is listed as not served, but its answer is no refusal", c.Name)
+			}
+			skipped[c.Name] = true
 			continue
 		}
 		served++
@@ -728,7 +772,12 @@ func TestTransportFixtureAnswersAreTheBinders(t *testing.T) {
 				t.Errorf("Wire-Version %q, want the document's %q once", vs, version)
 			}
 			if _, overlaid := a.Headers["Account-Hint"]; !overlaid {
-				if got, want := rec.Header().Values("Account-Hint"), c.wantHint(); len(got) != 1 || got[0] != want {
+				public := row(transportTable(t), c.Spec.Operation).Access.Class == httpwire.Public
+				got, want := rec.Header().Values("Account-Hint"), c.wantHint(public)
+				switch {
+				case want == "" && got != nil:
+					t.Errorf("Account-Hint %q on a Public row, want none", got)
+				case want != "" && (len(got) != 1 || got[0] != want):
 					t.Errorf("Account-Hint %q, want %s once", got, want)
 				}
 				if got := rec.Header().Get("Account-Hint"); c.Hint != nil && got != `"`+*c.Hint+`"` {
@@ -804,6 +853,11 @@ func TestTransportFixtureAnswersAreTheBinders(t *testing.T) {
 	}
 	if served == 0 {
 		t.Fatalf("%s holds no answer a server writes", transportFile)
+	}
+	for name := range notServed {
+		if !skipped[name] {
+			t.Errorf("notServed names %q, which is no case of %s", name, transportFile)
+		}
 	}
 }
 

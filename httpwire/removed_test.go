@@ -31,7 +31,7 @@ func TestKeyedRawAndOversizeAreGone(t *testing.T) {
 			t.Errorf("KeptAnswer still has %s", field)
 		}
 	}
-	if slices.Contains(httpwire.CatalogCodes(httpwire.NewCatalog()), "idempotency_answer_too_large") {
+	if slices.Contains(httpwire.CatalogCodes(newCatalog(t)), "idempotency_answer_too_large") {
 		t.Error("the catalog still holds idempotency_answer_too_large")
 	}
 }
@@ -40,7 +40,13 @@ func TestKeyedRawAndOversizeAreGone(t *testing.T) {
 // declare, with the file declaring it.
 func packageDecls(t *testing.T) map[string]string {
 	t.Helper()
-	files, err := filepath.Glob("*.go")
+	return dirDecls(t, ".")
+}
+
+// dirDecls is packageDecls for the package in dir.
+func dirDecls(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join(dir, "*.go"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,6 +74,8 @@ func declaredNames(d ast.Decl) []string {
 	case *ast.FuncDecl:
 		if d.Recv == nil {
 			names = append(names, d.Name.Name)
+		} else {
+			names = append(names, recvName(d.Recv.List[0].Type)+"."+d.Name.Name)
 		}
 	case *ast.GenDecl:
 		for _, s := range d.Specs {
@@ -82,6 +90,22 @@ func declaredNames(d ast.Decl) []string {
 		}
 	}
 	return names
+}
+
+// recvName is a method receiver's type name, without its pointer or type
+// parameters.
+func recvName(e ast.Expr) string {
+	switch e := e.(type) {
+	case *ast.StarExpr:
+		return recvName(e.X)
+	case *ast.IndexExpr:
+		return recvName(e.X)
+	case *ast.IndexListExpr:
+		return recvName(e.X)
+	case *ast.Ident:
+		return e.Name
+	}
+	return ""
 }
 
 // A Raw or Redirect row binds only through BindProducer, whose error
@@ -121,6 +145,221 @@ func TestOpenCheckIsGone(t *testing.T) {
 	for _, path := range []string{"web/testdata/checked.json", "testdata/openapi/checked.json"} {
 		if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
 			t.Errorf("%s is still present (stat: %v)", path, err)
+		}
+	}
+}
+
+// A person action is named by the row that lists it, so httpwire holds no
+// set of names.
+func TestPersonActionConstantsAreGone(t *testing.T) {
+	declared := packageDecls(t)
+	for _, name := range []string{
+		"PersonSignInMethods", "PersonTrustedProxies", "PersonKeyRotate",
+		"PersonAdminAccount", "PersonSecretRetarget", "PersonAccountsArchive",
+		"wholeRowActions", "inRowActions", "isInRowAction",
+	} {
+		if path, ok := declared[name]; ok {
+			t.Errorf("%s: %s is still declared", path, name)
+		}
+	}
+}
+
+// Any write may answer outcome_unknown, so httpwiretest no longer fails an
+// unkeyed one that can.
+func TestUnkeyedOutcomesCheckIsGone(t *testing.T) {
+	declared := dirDecls(t, "httpwiretest")
+	for _, name := range []string{"checker.unkeyedOutcomes", "codeOutcomeUnknown"} {
+		if path, ok := declared[name]; ok {
+			t.Errorf("%s: %s is still declared", path, name)
+		}
+	}
+}
+
+// A catalog is built whole in one NewCatalog call, so nothing changes it
+// after.
+func TestCatalogSettersAreGone(t *testing.T) {
+	declared := packageDecls(t)
+	for _, name := range []string{
+		"Catalog.SetPreLookup", "Catalog.Add", "Catalog.AddOwned", "Catalog.SetRemediation",
+		"SetDetail", "Catalog.freeze", "errFrozen",
+	} {
+		if path, ok := declared[name]; ok {
+			t.Errorf("%s: %s is still declared", path, name)
+		}
+	}
+	if _, ok := reflect.TypeFor[httpwire.Catalog]().FieldByName("frozen"); ok {
+		t.Error("Catalog still has frozen")
+	}
+}
+
+// A store outage reaches the wire through the row's owner or its Guard, so
+// no gate answers one for every row.
+func TestOutageGateIsGone(t *testing.T) {
+	declared := packageDecls(t)
+	for _, name := range []string{"WithOutage", "API.outage"} {
+		if path, ok := declared[name]; ok {
+			t.Errorf("%s: %s is still declared", path, name)
+		}
+	}
+	if _, ok := reflect.TypeFor[httpwire.Endpoint]().FieldByName("DuringOutage"); ok {
+		t.Error("Endpoint still has DuringOutage")
+	}
+}
+
+// Every bound states both ends: Bytes for a string, Count for every list.
+func TestOneEndedBoundsAreGone(t *testing.T) {
+	declared := packageDecls(t)
+	for _, name := range []string{"maxBytes", "listed", "Cursor.MaxBytes"} {
+		if path, ok := declared[name]; ok {
+			t.Errorf("%s: %s is still declared", path, name)
+		}
+	}
+}
+
+// A recovery logs slogx.PanicAttrs, the one panic renderer.
+func TestPanicRendererIsGone(t *testing.T) {
+	if path, ok := packageDecls(t)["panicStack"]; ok {
+		t.Errorf("%s: panicStack is still declared", path)
+	}
+}
+
+func TestHTTPSFlagIsGone(t *testing.T) {
+	if _, ok := reflect.TypeFor[httpwire.Access]().FieldByName("HTTPS"); ok {
+		t.Error("Access still has HTTPS")
+	}
+}
+
+// Restore is an offline step with the app stopped, so nothing quiets a
+// running API and no writer answers maintenance.
+func TestQuiesceIsGone(t *testing.T) {
+	declared := packageDecls(t)
+	for _, name := range []string{
+		"API.Quiesce", "Quiet", "QuietWrites", "QuietAll", "Quiescer", "errQuiesced",
+		"quietState", "API.quieted", "maintenance", "codeMaintenance",
+	} {
+		if path, ok := declared[name]; ok {
+			t.Errorf("%s: %s is still declared", path, name)
+		}
+	}
+	if _, ok := reflect.TypeFor[httpwire.API]().FieldByName("quiet"); ok {
+		t.Error("API still has quiet")
+	}
+	cat, err := httpwire.NewCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := cat.Lookup("maintenance"); ok {
+		t.Error("the catalog still holds maintenance")
+	}
+}
+
+// The Go type is the only request check and New only serves and hashes
+// the document, so nothing parses or walks one.
+func TestSchemaInterpreterIsGone(t *testing.T) {
+	declared := packageDecls(t)
+	for _, name := range []string{
+		"ParseSchema", "Schema", "Schema.CheckBody", "Schema.CheckParam", "Schema.checkParamItem", "node", "parser",
+		"newChecker.errorCodes", "newChecker.codeFlags", "newChecker.shapes",
+		"newChecker.schemes", "newChecker.security", "newChecker.decodedParts", "shapeWalk", "paramValue",
+	} {
+		if path, ok := declared[name]; ok {
+			t.Errorf("%s: %s is still declared", path, name)
+		}
+	}
+	if _, ok := reflect.TypeFor[httpwire.API]().FieldByName("schema"); ok {
+		t.Error("API still has schema")
+	}
+	for _, file := range []string{"schema.go", "schemanode.go", "docshape.go"} {
+		if _, err := os.Stat(file); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("%s still exists", file)
+		}
+	}
+}
+
+// Wire-Version hashes the committed bytes, so nothing normalizes a document
+// first.
+func TestWireVersionNormalFormIsGone(t *testing.T) {
+	declared := packageDecls(t)
+	for _, name := range []string{
+		"normalizer", "dropDocs", "member", "eachMember", "eachItem", "normDocument", "normComponents",
+		"normServer", "normPathItem", "normOperation", "normCallback", "normParameter", "normRequestBody",
+		"normResponse", "normHeader", "normMedia", "normEncoding", "normSchema",
+		"subschemaKeywords", "subschemaListKeywords", "subschemaMapKeywords",
+	} {
+		if path, ok := declared[name]; ok {
+			t.Errorf("%s: %s is still declared", path, name)
+		}
+	}
+	for _, file := range []string{"wireversion_fuzz_test.go", "testdata/openapi/wireversion.json"} {
+		if _, err := os.Stat(file); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("%s still exists", file)
+		}
+	}
+}
+
+// A tag is the store's opaque bytes, so httpwire holds no tag type and no
+// epoch token, and Call.IfMatch is the text If-Match quoted.
+func TestTagTypeIsGone(t *testing.T) {
+	declared := packageDecls(t)
+	for _, name := range []string{"Tag", "OpenToken", "Tag.String", "Tag.MarshalText", "Tag.UnmarshalText", "errTag"} {
+		if path, ok := declared[name]; ok {
+			t.Errorf("%s: %s is still declared", path, name)
+		}
+	}
+	if f, ok := reflect.TypeFor[httpwire.Call[struct{}, struct{}, struct{}, struct{}]]().FieldByName("IfMatch"); !ok || f.Type.Kind() != reflect.String {
+		t.Errorf("Call.IfMatch is %v, want a string", f.Type)
+	}
+	for _, file := range []string{"tag_test.go", "tag_fuzz_test.go"} {
+		if _, err := os.Stat(file); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("%s still exists", file)
+		}
+	}
+}
+
+// The Guard returns a value the binder writes: it holds no writer and no
+// next handler, the principal it admits carries the credential, hint and
+// owner, and the Shape and Person parts are optional interfaces.
+func TestTheWrappingGuardIsGone(t *testing.T) {
+	declared := packageDecls(t)
+	for _, name := range []string{
+		"guarded", "guardWriter", "handlerMark.enter", "handlerMark.latch", "stageGuard",
+		"WithCredential", "CredentialOf", "CursorOwnerOf", "API.resolveHint", "principalKind",
+	} {
+		if path, ok := declared[name]; ok {
+			t.Errorf("%s: %s is still declared", path, name)
+		}
+	}
+	guard := reflect.TypeFor[httpwire.Guard]()
+	for _, method := range []string{"Wrap", "Shape", "Shapes", "Admits", "AccountHint", "Scheme", "Person"} {
+		if _, ok := guard.MethodByName(method); ok {
+			t.Errorf("Guard still has %s", method)
+		}
+	}
+	for _, file := range []string{"guard_latch_test.go", "guard_copies_test.go"} {
+		if _, err := os.Stat(file); err == nil {
+			t.Errorf("%s is still present", file)
+		}
+	}
+}
+
+// Every answer goes through one binder-owned writer: the commit, row and
+// held writers are one type.
+func TestOneWriterIsLeft(t *testing.T) {
+	declared := packageDecls(t)
+	for _, name := range []string{"commitWriter", "answerWriter", "heldWriter"} {
+		if path, ok := declared[name]; ok {
+			t.Errorf("%s: %s is still declared", path, name)
+		}
+	}
+}
+
+// One strip removes every table scheme's credential before the handler,
+// so the per-scheme filter and its cookie rewriter are left to call.
+func TestOneCredentialStripIsLeft(t *testing.T) {
+	declared := packageDecls(t)
+	for _, name := range []string{"onlyScheme", "dropCookies"} {
+		if path, ok := declared[name]; ok {
+			t.Errorf("%s: %s is still declared", path, name)
 		}
 	}
 }

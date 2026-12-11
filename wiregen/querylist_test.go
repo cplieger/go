@@ -39,8 +39,8 @@ func queryParams(t *testing.T, doc, method, path string) map[string]any {
 }
 
 // TestRepeatedQueryParameter: a query list field is one array parameter
-// whose maxItems is its type's MaxItems, sent once per value (style form,
-// explode true), with no minItems, which is the parameter httpwire.New
+// whose minItems and maxItems are its type's Count, sent once per value
+// (style form, explode true), which is the parameter httpwire.New
 // matches a list field with (httpwire docs/binder.md "Building the API").
 func TestRepeatedQueryParameter(t *testing.T) {
 	doc := mustGen(t, listRegistry(t).openapiFile)
@@ -57,17 +57,17 @@ func TestRepeatedQueryParameter(t *testing.T) {
 		{
 			"an optional string list", "get", "/api/holders", "path",
 			`{"name":"path","in":"query","required":false,"style":"form","explode":true,
-			  "schema":{"type":"array","items":{"type":"string","maxLength":512,"x-max-bytes":512},"maxItems":8}}`,
+			  "schema":{"type":"array","items":{"type":"string","maxLength":512,"x-max-bytes":512},"maxItems":8,"minItems":1}}`,
 		},
 		{
 			"an optional enum list", "get", "/api/holders", "kind",
 			`{"name":"kind","in":"query","required":false,"style":"form","explode":true,
-			  "schema":{"type":"array","items":{"$ref":"#/components/schemas/Genre"},"maxItems":2}}`,
+			  "schema":{"type":"array","items":{"$ref":"#/components/schemas/Genre"},"maxItems":2,"minItems":1}}`,
 		},
 		{
 			"a required list", "get", "/api/needs", "path",
 			`{"name":"path","in":"query","required":true,"style":"form","explode":true,
-			  "schema":{"type":"array","items":{"type":"string","maxLength":512,"x-max-bytes":512},"maxItems":8}}`,
+			  "schema":{"type":"array","items":{"type":"string","maxLength":512,"x-max-bytes":512},"maxItems":8,"minItems":1}}`,
 		},
 	}
 	for _, tc := range cases {
@@ -131,9 +131,42 @@ console.log(needPathsEndpoint.request({ path: ["only"] }).path);
 	}
 }
 
+// TestQueryListCountCheckedBeforeSend: request() holds a present query
+// list to its type's Count and sends nothing outside it, as the binder
+// would refuse it; an optional list left empty sends nothing and is not
+// counted, as the binder counts no absent list.
+func TestQueryListCountCheckedBeforeSend(t *testing.T) {
+	r := listRegistry(t)
+	main := `import { listHoldersEndpoint, needPathsEndpoint } from "./client.gen.ts";
+console.log(listHoldersEndpoint.request({ path: ["1", "2", "3", "4", "5", "6", "7", "8", "9"] }) === undefined);
+console.log(listHoldersEndpoint.request({ kind: ["movie", "series", "movie"] }) === undefined);
+console.log(listHoldersEndpoint.request({ path: [] }) === undefined);
+console.log(needPathsEndpoint.request({ path: [] }) === undefined);
+console.log(needPathsEndpoint.request({ path: ["1", "2", "3", "4", "5", "6", "7", "8"] }) === undefined);
+`
+	got := runClient(t, r, main)
+	if want := []string{"true", "true", "false", "true", "false"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("refused = %q, want %q (too long, too long, empty optional sent, empty required refused, at the top sent)", got, want)
+	}
+}
+
 // TestRepeatedQueryRefusals: a list crosses a URL only as a Query field of a
-// slice type with MaxItems of at least 1, not behind a pointer, of one
-// URL scalar per element; MaxItems bounds nothing else.
+// slice type with a Count, not behind a pointer, of one URL scalar per
+// element; Count bounds nothing but a slice.
+// TestCountedListInABody: one Count bounds a list in a query and in a JSON
+// body alike, so a Query type a response also carries generates.
+func TestCountedListInABody(t *testing.T) {
+	e := get("x", "/api/x")
+	e.Query = typ[client.PathsQuery]()
+	e.Response = typ[client.PathsQuery]()
+	r := newEndpointRegistry(t, e)
+	r.Enums = []wiregen.EnumRef{wiregen.StringEnum[client.Genre]()}
+	doc := mustGen(t, r.openapiFile)
+	if got, want := prop(t, component(t, doc, "PathsQuery"), "path"), `{"items":{"maxLength":512,"type":"string","x-max-bytes":512},"maxItems":8,"minItems":1,"type":"array"}`; got != want {
+		t.Errorf("path schema = %s, want %s", got, want)
+	}
+}
+
 func TestRepeatedQueryRefusals(t *testing.T) {
 	query := func(wt reflect.Type) httpwire.Endpoint {
 		e := get("x", "/api/x")
@@ -147,8 +180,8 @@ func TestRepeatedQueryRefusals(t *testing.T) {
 		wantErr string
 	}{
 		{
-			"a list with no MaxItems", query(typ[client.UnboundListQuery]()), nil,
-			"endpoint x Query field UnboundListQuery.Tags is a list with no MaxItems",
+			"a list with no Count", query(typ[client.UnboundListQuery]()), nil,
+			"endpoint x Query field UnboundListQuery.Tags is a list with no Count",
 		},
 		{"a list in Params", func() httpwire.Endpoint {
 			e := get("x", "/api/{ids}")
@@ -159,11 +192,7 @@ func TestRepeatedQueryRefusals(t *testing.T) {
 			"a list behind a pointer", query(typ[client.PointerListQuery]()), nil,
 			"endpoint x Query field PointerListQuery.Path is a list behind a pointer; omitempty makes a query list optional",
 		},
-		{"MaxItems 0", query(typ[client.NoItemsQuery]()), nil, "MaxItems 0 is below 1"},
-		{
-			"Count beside MaxItems", query(typ[client.CountedQuery]()), nil,
-			"declares both Count and MaxItems",
-		},
+		{"Count ending at 0", query(typ[client.NoItemsQuery]()), nil, "Count 0 to 0 is not 0 <= lo <= hi with hi >= 1"},
 		{
 			"a list of lists", query(typ[client.NestedListQuery]()), nil,
 			"endpoint x Query field NestedListQuery.Groups is a list of string[]; a query list's element is a string, number, boolean, enum or time",
@@ -173,22 +202,9 @@ func TestRepeatedQueryRefusals(t *testing.T) {
 			"endpoint x Query field PointerElemQuery.Path is a list of pointers; a query list's element is one value",
 		},
 		{
-			"MaxItems on a scalar", query(typ[client.LimitQuery]()), nil,
-			"declares MaxItems, which bounds a query list",
+			"Count on a scalar", query(typ[client.LimitQuery]()), nil,
+			"declares Count, which bounds a slice type",
 		},
-		{"a query list type in a request body", httpwire.Endpoint{
-			Name: "x", Method: "POST", Path: "/api/x", Request: typ[client.PathsBody](),
-		}, nil, "PathsBody.Path: is a query list, but a JSON body carries it; a JSON array takes Count"},
-		{
-			"a query list type in a registered type", get("x", "/api/x"),
-			[]wiregen.Type{wiregen.TypeRef[client.PathsBody]()},
-			"PathsBody.Path: is a query list, but a JSON body carries it",
-		},
-		{"a Query type a response also carries", func() httpwire.Endpoint {
-			e := query(typ[client.PathsQuery]())
-			e.Response = typ[client.PathsQuery]()
-			return e
-		}(), nil, "PathsQuery.Path: is a query list, but a JSON body carries it"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

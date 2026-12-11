@@ -4,7 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -20,6 +24,46 @@ func TestReadStatesListsTheSixInOrder(t *testing.T) {
 	want := []string{"complete", "partial", "blind", "unread", "unsupported", "excluded"}
 	if got := ReadStates(); !slices.Equal(got, want) {
 		t.Errorf("ReadStates() = %v, want %v", got, want)
+	}
+}
+
+// TestReadStateValuesListsEveryState reads the ReadState constants from
+// readstate.go's source, so a state declared later and left out of Values
+// fails here.
+func TestReadStateValuesListsEveryState(t *testing.T) {
+	file, err := parser.ParseFile(token.NewFileSet(), "readstate.go", nil, 0)
+	if err != nil {
+		t.Fatalf("parse readstate.go: %v", err)
+	}
+	var want []string
+	for _, decl := range file.Decls {
+		gen, ok := decl.(*ast.GenDecl)
+		if !ok || gen.Tok != token.CONST {
+			continue
+		}
+		for _, spec := range gen.Specs {
+			vs := spec.(*ast.ValueSpec)
+			if id, ok := vs.Type.(*ast.Ident); !ok || id.Name != "ReadState" {
+				continue
+			}
+			for _, v := range vs.Values {
+				lit, ok := v.(*ast.BasicLit)
+				if !ok {
+					t.Fatalf("a ReadState constant's value is not a literal: %T", v)
+				}
+				s, err := strconv.Unquote(lit.Value)
+				if err != nil {
+					t.Fatalf("unquote %s: %v", lit.Value, err)
+				}
+				want = append(want, s)
+			}
+		}
+	}
+	if got := ReadState("").Values(); !slices.Equal(got, want) {
+		t.Errorf("Values() = %v, want the declared constants %v", got, want)
+	}
+	if got := ReadStates(); !slices.Equal(got, ReadState("").Values()) {
+		t.Errorf("ReadStates() = %v, want Values()", got)
 	}
 }
 

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { WIRE_CODES } from "./codes.js";
 import headers from "./headers.ts?raw";
 import mainIndex from "./index.ts?raw";
 import testingIndex from "./testing/index.ts?raw";
@@ -102,5 +103,12 @@ describe("the open check", () => {
     expect(Object.keys(import.meta.glob("../testdata/*.json"))).not.toContain(
       "../testdata/checked.json",
     );
+  });
+});
+
+// Restore runs with the app stopped, so no server answers maintenance.
+describe("maintenance", () => {
+  it("is not a wire code", () => {
+    expect(WIRE_CODES).not.toContain("maintenance");
   });
 });

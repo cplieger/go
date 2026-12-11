@@ -15,7 +15,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/go/callwire"
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
 )
 
@@ -30,7 +30,7 @@ func TestCodeSpecs(t *testing.T) {
 		status   int
 		noEffect bool
 	}
-	want := map[httpserver.ErrorCode]spec{
+	want := map[errcode.Code]spec{
 		"upstream_held":                {http.StatusServiceUnavailable, true},
 		"upstream_cooling":             {http.StatusServiceUnavailable, true},
 		"upstream_credential_wait":     {http.StatusServiceUnavailable, true},
@@ -51,28 +51,30 @@ func TestCodeSpecs(t *testing.T) {
 			t.Errorf("CodeSpecs lacks %s", code)
 			continue
 		}
-		if s.Status != w.status || s.NoEffect != w.noEffect || s.Remediation == "" {
-			t.Errorf("%s = %+v, want status %d, NoEffect %t and a remediation", code, s, w.status, w.noEffect)
+		if s.Status != w.status || s.NoEffect != w.noEffect || s.PreLookup || s.Remediation == "" {
+			t.Errorf("%s = %+v, want status %d, NoEffect %t, not PreLookup, and a remediation", code, s, w.status, w.noEffect)
 		}
 	}
-	specs["upstream_held"] = httpserver.CodeSpec{Status: 1}
+	specs["upstream_held"] = httpwire.Spec{Status: 1}
 	if again := callwire.CodeSpecs(); again["upstream_held"].Status != http.StatusServiceUnavailable {
 		t.Error("CodeSpecs returned its own map, not a copy")
 	}
 }
 
-func TestCodeSpecsAddOwned(t *testing.T) {
-	c := httpwire.NewCatalog()
-	if err := c.AddOwned(callwire.CodeSpecs()); err != nil {
-		t.Errorf("AddOwned(CodeSpecs()) onto a new catalog: %v", err)
+func TestCodeSpecsBuildACatalog(t *testing.T) {
+	c, err := httpwire.NewCatalog(callwire.CodeSpecs())
+	if err != nil {
+		t.Fatalf("NewCatalog(CodeSpecs()): %v", err)
 	}
-	if err := c.AddOwned(callwire.CodeSpecs()); err != nil {
-		t.Errorf("a second AddOwned(CodeSpecs()): %v", err)
+	for code, want := range callwire.CodeSpecs() {
+		if got, ok := c.Lookup(code); !ok || got.Status != want.Status || got.NoEffect != want.NoEffect || got.Remediation != want.Remediation {
+			t.Errorf("Lookup(%s) = %+v, %t, want %+v", code, got, ok, want)
+		}
 	}
 }
 
 // TestCodeSpecsMatchGateWriters reads callgate's own source, which cannot
-// name an httpserver.ErrorCode for httpservertest.CheckCodeSpecs to find:
+// name an errcode.Code in an httpwire slot for httpservertest.CheckCodeSpecs to find:
 // every refusal is built from a declared errcode.Code constant, every
 // constant is written somewhere, and CodeSpecs holds each one but notOnWire.
 func TestCodeSpecsMatchGateWriters(t *testing.T) {
