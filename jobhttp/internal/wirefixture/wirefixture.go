@@ -47,14 +47,14 @@ type ScanBody struct {
 // principal holding the write scope changes a job.
 var (
 	Read  = httpwire.Access{Class: httpwire.Session, Schemes: []string{SessionScheme}}
-	Write = httpwire.Access{Class: httpwire.Scoped, Schemes: []string{SessionScheme}, Scope: WriteScope}
+	Write = httpwire.Access{Class: httpwire.Scoped, Schemes: []string{SessionScheme}, Scope: writeScope}
 )
 
 // SessionScheme is the fixture's one scheme, a session cookie.
 const SessionScheme = "session"
 
-// WriteScope is the scope Write asks for.
-const WriteScope = "write"
+// writeScope is the scope Write asks for.
+const writeScope = "write"
 
 // The fixture guard's refusals.
 const (
