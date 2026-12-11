@@ -13,7 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/jobhttp"
 	"github.com/cplieger/go/jobhttp/internal/wirefixture"
@@ -49,7 +50,7 @@ const (
 // fixture API serving it.
 type rig struct {
 	t       *testing.T
-	store   *memrecords.Store
+	store   *faultStore
 	ex      *scheduler.Executor[payload]
 	api     *httpwire.API
 	release chan struct{}
@@ -62,7 +63,7 @@ func scanSpec(r *rig) scheduler.KindSpec[payload] {
 	return scheduler.KindSpec[payload]{
 		Kind:   scanKind,
 		Slot:   "scan",
-		Kept:   jobhttp.StartWindow,
+		Kept:   24 * time.Hour,
 		Phases: []scheduler.Phase{"reading", "writing"},
 		Fresh: func(scope string) time.Duration {
 			if strings.HasPrefix(scope, "target:fresh") {
@@ -83,7 +84,7 @@ func batchSpec(r *rig) scheduler.KindSpec[payload] {
 	return scheduler.KindSpec[payload]{
 		Kind:     batchKind,
 		Slot:     "batch",
-		Kept:     jobhttp.StartWindow,
+		Kept:     24 * time.Hour,
 		MaxItems: 10,
 		Items:    func(p payload) int { return p.Items },
 		Phases:   []scheduler.Phase{"reading", "writing"},
@@ -156,14 +157,14 @@ func startScan(_ context.Context, b wirefixture.ScanBody) (scheduler.Job[payload
 }
 
 // newRig runs an executor over store and builds the fixture API on it.
-func newRig(t *testing.T, store *memrecords.Store) *rig {
+func newRig(t *testing.T, store *faultStore) *rig {
 	t.Helper()
 	return newRigOver(t, store, store)
 }
 
 // newRigOver is newRig with the executor configured with recs, a Records
 // over store.
-func newRigOver(t *testing.T, store *memrecords.Store, recs scheduler.Records) *rig {
+func newRigOver(t *testing.T, store *faultStore, recs scheduler.Records) *rig {
 	t.Helper()
 	r := &rig{t: t, store: store, release: make(chan struct{})}
 	ex, err := scheduler.NewExecutor(scheduler.Config[payload]{Records: recs, Kinds: []scheduler.KindSpec[payload]{scanSpec(r), batchSpec(r)}})
@@ -203,7 +204,7 @@ func (r *rig) build(t *testing.T) *httpwire.API {
 	if err != nil {
 		t.Fatal(err)
 	}
-	api, err := httpwire.New(table, append(bindings(t, r.ex), r.starts(t)...), fixtureOptions(t, fixtureKeys(t, r.ex))...)
+	api, err := httpwire.New(table, append(bindings(t, r.ex), r.starts(t)...), fixtureOptions(t)...)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -234,56 +235,19 @@ func executorOf(t *testing.T, specs ...scheduler.KindSpec[payload]) *scheduler.E
 	return ex
 }
 
-// executorOver answers an executor running the scan kind over store, not
-// run: Keys reads its Records.
-func executorOver(t *testing.T, store scheduler.Records) *scheduler.Executor[payload] {
+func fixtureOptions(t *testing.T) []httpwire.Option {
 	t.Helper()
-	ex, err := scheduler.NewExecutor(scheduler.Config[payload]{Kinds: []scheduler.KindSpec[payload]{scanSpec(&rig{release: make(chan struct{})})}, Records: store})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return ex
-}
-
-// fixtureKeys is the fixture API's idempotency store over ex's Records,
-// with the fixture's admin and read check.
-func fixtureKeys(t *testing.T, ex *scheduler.Executor[payload]) httpwire.IdempotencyStore {
-	t.Helper()
-	return keysWith(t, ex, isAdmin, canRead, newKeptStore())
-}
-
-// keysWith answers Keys over ex with admin, read and others, for the
-// fixture's two start rows.
-func keysWith(t *testing.T, ex *scheduler.Executor[payload], admin func(context.Context) bool, read func(context.Context, string) bool, others httpwire.IdempotencyStore) httpwire.IdempotencyStore {
-	t.Helper()
-	k, err := jobhttp.Keys(ex, admin, read, others, wirefixture.StartRow, wirefixture.BatchRow)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return k
-}
-
-func fixtureOptions(t *testing.T, keys httpwire.IdempotencyStore) []httpwire.Option {
-	t.Helper()
-	credential := func(req *http.Request) string { return cmp.Or(req.Header.Get("X-Credential"), "s:alice") }
-	table, err := wirefixture.Table()
-	if err != nil {
-		t.Fatal(err)
-	}
 	limiter, err := httpserver.NewKeyedRateLimiter(httpserver.KeyedRate{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	noKey := func(*http.Request) (string, bool) { return "", false }
 	return []httpwire.Option{
 		httpwire.WithSchema(fixtureDoc(t)),
-		httpwire.WithGuard(fixtureGuard{catalog: table.Catalog}),
-		httpwire.WithKeyRate(limiter, noKey),
-		httpwire.WithCredential(credential),
-		httpwire.WithCursorOwner(credential),
-		httpwire.WithHold(func(next http.Handler) http.Handler { return next }),
+		httpwire.WithGuard(fixtureGuard{}),
+		httpwire.WithKeyRate(limiter),
+		httpwire.WithCursorOwner(func(p httpwire.Principal) string { return p.Credential() }),
+		httpwire.WithHold(func(*http.Request) (func(), *httpwire.Error) { return nil, nil }),
 		httpwire.WithFeed(fixedFeed{}),
-		httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: keys}),
 	}
 }
 
@@ -297,34 +261,23 @@ func fixtureDoc(t *testing.T) []byte {
 	return b
 }
 
-// fixtureGuard admits every request, except a readOnly one on a row asking
-// for a scope.
-type fixtureGuard struct{ catalog *httpwire.Catalog }
+// fixtureGuard admits every request as the session X-Credential names,
+// alice when it names none, except a readOnly one on a row asking for a
+// scope.
+type fixtureGuard struct{}
 
-func (g fixtureGuard) Wrap(ep *httpwire.Endpoint, next http.Handler) http.Handler {
-	if ep.Access.Scope == "" {
-		return next
+func (fixtureGuard) Admit(r *http.Request, _ string, a httpwire.Access, _ bool) httpwire.Admission {
+	p := httpwire.SessionPrincipal(cmp.Or(r.Header.Get("X-Credential"), "s:alice"), fixtureHint, nil)
+	if a.Scope != "" && p.Credential() == readOnly {
+		return httpwire.Refuse(p, &httpwire.Error{Code: "auth_forbidden", Message: "the role may not change jobs"}, "")
 	}
-	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		if req.Header.Get("X-Credential") == readOnly {
-			g.catalog.WriteError(w, req, &httpwire.Error{Code: "auth_forbidden", Message: "the role may not change jobs"})
-			return
-		}
-		next.ServeHTTP(w, req)
-	})
+	return httpwire.Admitted(r.Context(), p, wirefixture.SessionScheme)
 }
 
-func (fixtureGuard) Codes(a httpwire.Access) []httpserver.ErrorCode { return wirefixture.GuardCodes(a) }
+// fixtureHint is every fixture session's account hint.
+const fixtureHint = "AAAAAAAAAAAAAAAAAAAAAA"
 
-func (fixtureGuard) Shape(*http.Request) httpwire.Shape {
-	return httpwire.Shape{Principal: httpwire.ShapeAnonymous}
-}
-
-func (fixtureGuard) Shapes() []httpwire.Shape {
-	return []httpwire.Shape{{Principal: httpwire.ShapeAnonymous}}
-}
-func (fixtureGuard) Admits(httpwire.Shape, httpwire.Access) bool { return true }
-func (fixtureGuard) Person(context.Context) error                { return nil }
+func (fixtureGuard) Codes(a httpwire.Access) []errcode.Code { return wirefixture.GuardCodes(a) }
 
 type fixedFeed struct{}
 
@@ -334,7 +287,7 @@ func (fixedFeed) Position(*http.Request, []string) string { return `store=1;epoc
 const readOnly = "r:carol"
 
 // request builds a request as the fixture's principal cred ("" is alice).
-func request(method, target, body, cred, key string) *http.Request {
+func request(method, target, body, cred string) *http.Request {
 	var req *http.Request
 	if body != "" {
 		req = httptest.NewRequest(method, target, strings.NewReader(body))
@@ -345,33 +298,31 @@ func request(method, target, body, cred, key string) *http.Request {
 	if cred != "" {
 		req.Header.Set("X-Credential", cred)
 	}
-	if key != "" {
-		req.Header.Set("Idempotency-Key", `"`+key+`"`)
-	}
+	req.Header.Set("Account-Expect", `"`+fixtureHint+`"`)
 	return req
 }
 
-func (r *rig) do(method, target, body, cred, key string) *httptest.ResponseRecorder {
+func (r *rig) do(method, target, body, cred string) *httptest.ResponseRecorder {
 	rec := httptest.NewRecorder()
-	r.api.ServeHTTP(rec, request(method, target, body, cred, key))
+	r.api.ServeHTTP(rec, request(method, target, body, cred))
 	return rec
 }
 
 // start sends the scan start row and answers the started job.
-func (r *rig) start(t *testing.T, body, key string) jobhttp.Job {
+func (r *rig) start(t *testing.T, body string) jobhttp.Job {
 	t.Helper()
-	return r.startAt(t, "/api/scans", body, key)
+	return r.startAt(t, "/api/scans", body)
 }
 
 // startBatch sends the batch start row and answers the started job.
-func (r *rig) startBatch(t *testing.T, body, key string) jobhttp.Job {
+func (r *rig) startBatch(t *testing.T, body string) jobhttp.Job {
 	t.Helper()
-	return r.startAt(t, "/api/batches", body, key)
+	return r.startAt(t, "/api/batches", body)
 }
 
-func (r *rig) startAt(t *testing.T, path, body, key string) jobhttp.Job {
+func (r *rig) startAt(t *testing.T, path, body string) jobhttp.Job {
 	t.Helper()
-	rec := r.do(http.MethodPost, path, body, "", key)
+	rec := r.do(http.MethodPost, path, body, "")
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("POST %s %s = %d %s, want 202", path, body, rec.Code, rec.Body)
 	}
@@ -431,14 +382,14 @@ func (e sliceError) Error() string { return strings.Join(e, " ") }
 // admin is the fixture's admin credential: it may act on any job.
 const admin = "s:root"
 
-func isAdmin(ctx context.Context) bool { return httpwire.CredentialOf(ctx) == admin }
+func isAdmin(ctx context.Context) bool { return httpwire.PrincipalOf(ctx).Credential() == admin }
 
 // scanReader is a credential the fixture's read check lets read the scan
 // kind's jobs only, so not every kind ("").
 const scanReader = "s:dave"
 
 func canRead(ctx context.Context, kind string) bool {
-	return httpwire.CredentialOf(ctx) != scanReader || kind == string(scanKind)
+	return httpwire.PrincipalOf(ctx).Credential() != scanReader || kind == string(scanKind)
 }
 
 // bindings answers the job rows' bindings over ex with the fixture's admin
@@ -464,7 +415,7 @@ func apiWith(t *testing.T, r *rig, admin func(context.Context) bool, read func(c
 	if err != nil {
 		t.Fatal(err)
 	}
-	api, err := httpwire.New(table, append(rows, r.starts(t)...), fixtureOptions(t, keysWith(t, r.ex, admin, read, newKeptStore()))...)
+	api, err := httpwire.New(table, append(rows, r.starts(t)...), fixtureOptions(t)...)
 	if err != nil {
 		t.Fatal(err)
 	}

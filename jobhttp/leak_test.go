@@ -14,7 +14,6 @@ import (
 	"github.com/cplieger/go/jobhttp"
 	"github.com/cplieger/go/jobhttp/internal/wirefixture"
 	"github.com/cplieger/go/scheduler/v3"
-	"github.com/cplieger/go/scheduler/v3/memrecords"
 )
 
 // Markers a caller or a store can put in an error's text; none may reach
@@ -22,7 +21,6 @@ import (
 const (
 	markBody   = "bodymarker"
 	markCred   = "s:credmarker"
-	markKey    = "keymarker"
 	markCursor = "cursormarker"
 	markKind   = "kindmarker"
 )
@@ -44,10 +42,9 @@ func (l *lockedBuffer) String() string {
 	return l.b.String()
 }
 
-// leakRig builds the fixture API over r with keys as its idempotency store,
-// scan as the scan start row's StartFunc and its log written to the
-// answered buffer.
-func leakRig(t *testing.T, r *rig, keys httpwire.IdempotencyStore, scan jobhttp.StartFunc[payload, wirefixture.ScanBody]) *lockedBuffer {
+// leakRig builds the fixture API over r with scan as the scan start row's
+// StartFunc and its log written to the answered buffer.
+func leakRig(t *testing.T, r *rig, scan jobhttp.StartFunc[payload, wirefixture.ScanBody]) *lockedBuffer {
 	t.Helper()
 	table, err := wirefixture.Table()
 	if err != nil {
@@ -62,7 +59,7 @@ func leakRig(t *testing.T, r *rig, keys httpwire.IdempotencyStore, scan jobhttp.
 		t.Fatal(err)
 	}
 	log := &lockedBuffer{}
-	opts := append(fixtureOptions(t, keys), httpwire.WithLogger(slog.New(slog.NewTextHandler(log, &slog.HandlerOptions{Level: slog.LevelDebug}))))
+	opts := append(fixtureOptions(t), httpwire.WithLogger(slog.New(slog.NewTextHandler(log, &slog.HandlerOptions{Level: slog.LevelDebug}))))
 	api, err := httpwire.New(table, append(bindings(t, r.ex), s, b), opts...)
 	if err != nil {
 		t.Fatalf("New: %v", err)
@@ -71,58 +68,42 @@ func leakRig(t *testing.T, r *rig, keys httpwire.IdempotencyStore, scan jobhttp.
 	return log
 }
 
-type failingOthers struct{ err error }
-
-func (f failingOthers) Load(context.Context, httpwire.IdempotencyKey) (httpwire.KeptAnswer, bool, error) {
-	return httpwire.KeptAnswer{}, false, f.err
-}
-
-func (f failingOthers) Save(context.Context, httpwire.IdempotencyKey, httpwire.KeptAnswer) error {
-	return f.err
-}
-
 func TestErrorsCarryNoCallerText(t *testing.T) {
-	marked := fmt.Errorf("%s %s %s %s: %w", markBody, markCred, markKey, markCursor, errDisk)
+	marked := fmt.Errorf("%s %s %s: %w", markBody, markCred, markCursor, errDisk)
 	cancelled := fmt.Errorf("history after %s: %w", markCursor, context.Canceled)
 	cases := []struct {
 		name   string
-		others httpwire.IdempotencyStore
 		scan   jobhttp.StartFunc[payload, wirefixture.ScanBody]
-		fail   memrecords.Op
+		fail   op
 		err    error
 		method string
 		target string
 		body   string
-		key    string
 	}{
-		{name: "a ByKey error", fail: memrecords.OpByKey, err: marked, method: http.MethodPost, target: "/api/scans", body: `{"target":"a"}`, key: markKey},
-		{name: "an app store error", others: failingOthers{marked}, method: http.MethodPost, target: "/api/jobs/nope/wake", key: markKey},
+		{name: "an Insert error", fail: opInsert, err: marked, method: http.MethodPost, target: "/api/scans", body: `{"target":"a"}`},
+		{name: "a Get error", fail: opGet, err: marked, method: http.MethodPost, target: "/api/jobs/nope/wake"},
 		{name: "a StartFunc error", scan: func(_ context.Context, b wirefixture.ScanBody) (scheduler.Job[payload], error) {
 			return scheduler.Job[payload]{}, fmt.Errorf("no scan of %s", b.Target)
-		}, method: http.MethodPost, target: "/api/scans", body: `{"target":"` + markBody + `"}`, key: "k1"},
+		}, method: http.MethodPost, target: "/api/scans", body: `{"target":"` + markBody + `"}`},
 		{name: "a StartFunc *httpwire.Error in the row's union", scan: func(_ context.Context, b wirefixture.ScanBody) (scheduler.Job[payload], error) {
 			return scheduler.Job[payload]{}, &httpwire.Error{Code: "job_running", Message: "running " + string(b.Target)}
-		}, method: http.MethodPost, target: "/api/scans", body: `{"target":"` + markBody + `"}`, key: "k1"},
-		{name: "a history error wrapping cancellation", fail: memrecords.OpHistory, err: cancelled, method: http.MethodGet, target: "/api/jobs/history"},
-		{name: "a get error wrapping cancellation", fail: memrecords.OpGet, err: cancelled, method: http.MethodGet, target: "/api/jobs/nope"},
+		}, method: http.MethodPost, target: "/api/scans", body: `{"target":"` + markBody + `"}`},
+		{name: "a history error wrapping cancellation", fail: opHistory, err: cancelled, method: http.MethodGet, target: "/api/jobs/ended/history"},
+		{name: "a get error wrapping cancellation", fail: opGet, err: cancelled, method: http.MethodGet, target: "/api/jobs/nope"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			r := newRig(t, memrecords.New())
-			others := tc.others
-			if others == nil {
-				others = newKeptStore()
-			}
+			r := newRig(t, newFaultStore())
 			scan := tc.scan
 			if scan == nil {
 				scan = startScan
 			}
-			log := leakRig(t, r, keysWith(t, r.ex, isAdmin, canRead, others), scan)
+			log := leakRig(t, r, scan)
 			if tc.err != nil {
 				r.store.Fail(tc.fail, tc.err)
 			}
-			rec := r.do(tc.method, tc.target, tc.body, markCred, tc.key)
-			for _, m := range []string{markBody, markCred, markKey, markCursor} {
+			rec := r.do(tc.method, tc.target, tc.body, markCred)
+			for _, m := range []string{markBody, markCred, markCursor} {
 				if strings.Contains(rec.Body.String(), m) {
 					t.Errorf("%s %s answered %d %s, which carries %q", tc.method, tc.target, rec.Code, rec.Body, m)
 				}
@@ -137,11 +118,8 @@ func TestErrorsCarryNoCallerText(t *testing.T) {
 func TestConfigErrorsCarryNoOperand(t *testing.T) {
 	r := &rig{release: make(chan struct{})}
 	spec := scanSpec(r)
-	spec.Kind, spec.Kept = markKind, 0
+	spec.Kind = markKind
 	ex := executorOf(t, spec)
-	if _, err := jobhttp.BindStart(ex, wirefixture.StartRow, markKind, scheduler.TriggerAPI, startScan); err == nil || strings.Contains(err.Error(), markKind) {
-		t.Errorf("BindStart(a kind kept 0) = %v, want a refusal that does not name the kind", err)
-	}
 	if _, err := jobhttp.BindStart(ex, wirefixture.StartRow, markKind+"x", scheduler.TriggerAPI, startScan); err == nil || strings.Contains(err.Error(), markKind) {
 		t.Errorf("BindStart(an unknown kind) = %v, want a refusal that does not name the kind", err)
 	}

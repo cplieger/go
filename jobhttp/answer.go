@@ -21,7 +21,7 @@ func coreOf(rec *scheduler.Record, live map[scheduler.ID]scheduler.LiveJob) JobC
 		Proposal: string(rec.Proposal),
 	}
 	if rec.Step.Of > 0 {
-		c.Step = &Step{N: rec.Step.N, Of: rec.Step.Of}
+		c.Step = &Step{N: countOf(rec.Step.N), Of: countOf(rec.Step.Of)}
 	}
 	c.StartedAt = instant(rec.StartedAt)
 	c.EndedAt = instant(rec.EndedAt)
@@ -43,10 +43,10 @@ func coreOf(rec *scheduler.Record, live map[scheduler.ID]scheduler.LiveJob) JobC
 	// ended record carries no live part, a queued one only its position.
 	switch rec.State {
 	case scheduler.StateQueued:
-		c.Position = &l.Position
+		c.Position = new(countOf(l.Position))
 	case scheduler.StateRunning:
 		if l.Total > 0 {
-			c.Done, c.Total = &l.Done, &l.Total
+			c.Done, c.Total = new(countOf(l.Done)), new(countOf(l.Total))
 		}
 		c.Until = instant(l.Until)
 	}
@@ -108,7 +108,7 @@ func endedOf(rec *scheduler.Record) Ended {
 func detailOf(rec *scheduler.Record, live map[scheduler.ID]scheduler.LiveJob) Detail {
 	d := Detail{JobCore: coreOf(rec, live), Phases: phasesOf(rec), Facts: factsOf(rec)}
 	for i, l := range rec.Lines {
-		d.Lines = append(d.Lines, Line{Item: i, State: LineState(l.State), Reason: l.Reason, Facts: l.Facts})
+		d.Lines = append(d.Lines, Line{Item: LineNumber(i), State: LineState(l.State), Reason: l.Reason, Facts: l.Facts})
 	}
 	return d
 }

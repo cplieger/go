@@ -7,7 +7,7 @@ import (
 	"reflect"
 	"time"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/scheduler/v3"
 )
@@ -31,8 +31,7 @@ const (
 
 // Endpoints answers the job rows for a table: jobs.list, jobs.get and
 // jobs.history take read, jobs.cancel, jobs.wake and jobs.dismiss take
-// write. jobs.wake is Keyed, so the table needs WithHold and an
-// IdempotencyStore for it.
+// write.
 func Endpoints(read, write httpwire.Access) []httpwire.Endpoint {
 	return []httpwire.Endpoint{
 		{
@@ -40,6 +39,7 @@ func Endpoints(read, write httpwire.Access) []httpwire.Endpoint {
 			Summary:     "List the live jobs",
 			Description: "Answers the queued and running jobs and the recently ended ones, with each live job's queue position and progress.",
 			Query:       reflect.TypeFor[ListQuery](), Response: reflect.TypeFor[JobList](),
+			Codes:   []errcode.Code{codeStoreDown},
 			Changes: []string{ChangeJobs, ChangeJobCounts},
 		},
 		{
@@ -47,14 +47,15 @@ func Endpoints(read, write httpwire.Access) []httpwire.Endpoint {
 			Summary:     "Read one job",
 			Description: "Answers one job with its batch lines, the times it reached each phase and its end's facts.",
 			Params:      reflect.TypeFor[JobParams](), Response: reflect.TypeFor[Detail](),
-			Codes:   []httpserver.ErrorCode{codeUnknownJob},
+			Codes:   []errcode.Code{codeUnknownJob, codeStoreDown},
 			Changes: []string{ChangeJobs, ChangeJobCounts},
 		},
 		{
-			Name: RowHistory, Method: http.MethodGet, Path: "/jobs/history", Access: read, List: true,
+			Name: RowHistory, Method: http.MethodGet, Path: "/jobs/ended/history", Access: read, List: true,
 			Summary:     "Page through the ended jobs",
 			Description: "Answers the ended jobs newest first, one page at a time, with their phase times and facts. A caller who may read only some kinds' jobs names a kind, else is refused with bad_query.",
 			Query:       reflect.TypeFor[HistoryQuery](), Response: reflect.TypeFor[httpwire.List[Ended]](),
+			Codes:   []errcode.Code{"bad_query", codeCursorStale, codeStoreDown},
 			Changes: []string{ChangeJobs},
 		},
 		{
@@ -62,22 +63,21 @@ func Endpoints(read, write httpwire.Access) []httpwire.Endpoint {
 			Summary:     "Cancel a job",
 			Description: "Ends a queued job without running it, or stops a running one at the phase it reached; stopping is true while the job has still to return. Only the job's starter or an admin may cancel it, and a scheduled job or a proposing kind's job only an admin; any other caller is refused with job_not_owned.",
 			Params:      reflect.TypeFor[JobParams](), Response: reflect.TypeFor[Stopping](),
-			Codes: []httpserver.ErrorCode{codeUnknownJob, codeNotOwned, codeNotCancellable, codeCommitting},
+			Codes: []errcode.Code{codeUnknownJob, codeNotOwned, codeNotCancellable, codeCommitting, codeStoreDown},
 		},
 		{
 			Name: RowWake, Method: http.MethodPost, Path: "/jobs/{id}/wake", Access: write,
 			Summary:     "Wake a yielded job",
 			Description: "Brings a yielded job's return to its slot forward to now and answers the job; a job that is not yielded is left as it is. Only the job's starter or an admin may wake it, and a scheduled job only an admin; any other caller is refused with job_not_owned.",
 			Params:      reflect.TypeFor[JobParams](), Response: reflect.TypeFor[Job](),
-			Keyed: true,
-			Codes: []httpserver.ErrorCode{codeUnknownJob, codeNotOwned, codeNotYielded},
+			Codes: []errcode.Code{codeUnknownJob, codeNotOwned, codeNotYielded, codeStoreDown},
 		},
 		{
 			Name: RowDismiss, Method: http.MethodPost, Path: "/jobs/{id}/lines/{n}/dismiss", Access: write,
 			Summary:     "Dismiss a batch line",
 			Description: "Moves a batch line from review to skipped, keeping its reason; a line not in review is left as it is. Only the job's starter or an admin may dismiss its lines, and a scheduled job's only an admin; any other caller is refused with job_not_owned.",
 			Params:      reflect.TypeFor[LineParams](),
-			Codes:       []httpserver.ErrorCode{codeUnknownJob, codeNotOwned, codeUnknownLine},
+			Codes:       []errcode.Code{codeUnknownJob, codeNotOwned, codeUnknownLine, codeStoreDown},
 		},
 	}
 }
@@ -87,8 +87,8 @@ func Endpoints(read, write httpwire.Access) []httpwire.Endpoint {
 // caller may read jobs of kind, and of every kind for ""; a job of a kind it
 // refuses is absent from every row and its id answers job_unknown. admin,
 // whether the caller may act on any job, is asked only of a caller the
-// job's Owner does not let act, once per row call (Keys asks again on a
-// jobs.wake resend); its false is job_not_owned, so the app records it there.
+// job's Owner does not let act, once per row call; its false is
+// job_not_owned, so the app records it there.
 // It refuses a nil admin or read.
 func Bindings[P any](e *scheduler.Executor[P], admin func(ctx context.Context) bool, read func(ctx context.Context, kind string) bool) ([]httpwire.Binding, error) {
 	if e == nil || admin == nil || read == nil {
@@ -181,7 +181,7 @@ func (g *guard) owned(ctx context.Context, id scheduler.ID, adminOnly func(*sche
 	switch {
 	case err != nil:
 		return scheduler.Record{}, err
-	case (rec.Owner == "" || rec.Owner != httpwire.CredentialOf(ctx) || adminOnly != nil && adminOnly(&rec)) && !g.admin(ctx):
+	case (rec.Owner == "" || rec.Owner != httpwire.PrincipalOf(ctx).Credential() || adminOnly != nil && adminOnly(&rec)) && !g.admin(ctx):
 		return scheduler.Record{}, &httpwire.Error{Code: codeNotOwned, Message: "the caller may not act on this job"}
 	}
 	return rec, nil
@@ -233,8 +233,8 @@ func dismiss(ctx context.Context, g *guard, id scheduler.ID, n int) error {
 // refuses. A page of every kind asks read of "": the store counts every
 // kind's records, so a caller who may not read them all is answered
 // bad_query and names a kind. The store's cursor is the sealed position, so
-// httpwire binds it to the row, the query and the owner, and the store still
-// checks its own kind and direction.
+// httpwire binds it to the row, the query and the owner; a position the store
+// no longer holds answers job_cursor_stale.
 func history(ctx context.Context, r scheduler.Records, read func(context.Context, string) bool, c *httpwire.Call[httpwire.None, HistoryQuery, httpwire.None, httpwire.None]) (httpwire.List[Ended], error) {
 	switch {
 	case c.Query.Kind == "" && !read(ctx, ""):

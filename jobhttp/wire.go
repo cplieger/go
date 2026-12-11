@@ -10,7 +10,8 @@ import (
 
 // Trigger is who asked for a job. Its constants are the scheduler's values;
 // an app registers Trigger, JobState, Result and LineState with
-// wiregen.StringEnum, so its schema closes the four sets.
+// wiregen.StringEnum, so its schema closes the four sets, each listed by its
+// Values.
 type Trigger string
 
 // The triggers.
@@ -19,6 +20,11 @@ const (
 	TriggerAPI      = Trigger(scheduler.TriggerAPI)
 	TriggerAdmin    = Trigger(scheduler.TriggerAdmin)
 )
+
+// Values answers the triggers, in the document's order.
+func (Trigger) Values() []string {
+	return []string{string(TriggerSchedule), string(TriggerAPI), string(TriggerAdmin)}
+}
 
 // JobState is a job's state.
 type JobState string
@@ -29,6 +35,11 @@ const (
 	StateRunning JobState = scheduler.StateRunning
 	StateEnded   JobState = scheduler.StateEnded
 )
+
+// Values answers the job states, in the document's order.
+func (JobState) Values() []string {
+	return []string{string(StateQueued), string(StateRunning), string(StateEnded)}
+}
 
 // Result is how a job ended.
 type Result string
@@ -43,6 +54,14 @@ const (
 	ResultInterrupted = Result(scheduler.ResultInterrupted)
 )
 
+// Values answers the results, in the document's order.
+func (Result) Values() []string {
+	return []string{
+		string(ResultOK), string(ResultPartial), string(ResultFailed),
+		string(ResultCancelled), string(ResultSkipped), string(ResultInterrupted),
+	}
+}
+
 // LineState is how far one batch line got.
 type LineState string
 
@@ -54,6 +73,11 @@ const (
 	LineSkipped = LineState(scheduler.LineSkipped)
 	LineReview  = LineState(scheduler.LineReview)
 )
+
+// Values answers the line states, in the document's order.
+func (LineState) Values() []string {
+	return []string{string(LineQueued), string(LineRunning), string(LineDone), string(LineSkipped), string(LineReview)}
+}
 
 // JobList is jobs.list's answer.
 type JobList struct {
@@ -85,11 +109,11 @@ type JobCore struct {
 	Scope     string     `json:"scope"`
 	Trigger   Trigger    `json:"trigger"`
 	State     JobState   `json:"state"`
-	Position  *int       `json:"position,omitempty"`
+	Position  *Count     `json:"position,omitempty"`
 	Phase     string     `json:"phase,omitempty"`
 	Step      *Step      `json:"step,omitempty"`
-	Done      *int       `json:"done,omitempty"`
-	Total     *int       `json:"total,omitempty"`
+	Done      *Count     `json:"done,omitempty"`
+	Total     *Count     `json:"total,omitempty"`
 	Until     *time.Time `json:"until,omitempty"`
 	Result    Result     `json:"result,omitempty"`
 	Reasons   []Reason   `json:"reasons,omitempty"`
@@ -118,8 +142,8 @@ type Detail struct {
 
 // Step is step N of the kind's M phases.
 type Step struct {
-	N  int `json:"n"`
-	Of int `json:"of"`
+	N  Count `json:"n"`
+	Of Count `json:"of"`
 }
 
 // Reason is one reason of a job's end.
@@ -130,18 +154,18 @@ type Reason struct {
 
 // LineCounts counts a batch's lines by state.
 type LineCounts struct {
-	Queued  int `json:"queued"`
-	Running int `json:"running"`
-	Done    int `json:"done"`
-	Skipped int `json:"skipped"`
-	Review  int `json:"review"`
+	Queued  Count `json:"queued"`
+	Running Count `json:"running"`
+	Done    Count `json:"done"`
+	Skipped Count `json:"skipped"`
+	Review  Count `json:"review"`
 }
 
 // Line is one batch line.
 //
 //nolint:govet // fieldalignment: the declaration order is the wire's member order.
 type Line struct {
-	Item   int             `json:"item"`
+	Item   LineNumber      `json:"item"`
 	State  LineState       `json:"state"`
 	Reason string          `json:"reason,omitempty"`
 	Facts  json.RawMessage `json:"facts,omitempty"`
@@ -155,17 +179,31 @@ type PhaseAt struct {
 	At    time.Time `json:"at"`
 }
 
+// Count is a count a job answer carries, 0 to 2^53 - 1, the largest
+// integer a JavaScript number holds exactly.
+type Count int64
+
+// maxCount is Count's upper end.
+const maxCount = 1<<53 - 1
+
+// Range bounds a Count.
+func (Count) Range() (lo, hi int64) { return 0, maxCount }
+
+// countOf answers n as a Count, clamped into its Range: Run.Progress takes
+// any int.
+func countOf(n int) Count { return Count(min(max(int64(n), 0), maxCount)) }
+
 // KindName is a kind filter, at most 64 bytes.
 type KindName string
 
-// MaxBytes bounds a KindName.
-func (KindName) MaxBytes() int { return 64 }
+// Bytes bounds a KindName.
+func (KindName) Bytes() (lo, hi int) { return 1, 64 }
 
 // JobID is a job's id in a path, at most 64 bytes.
 type JobID string
 
-// MaxBytes bounds a JobID.
-func (JobID) MaxBytes() int { return 64 }
+// Bytes bounds a JobID.
+func (JobID) Bytes() (lo, hi int) { return 1, 64 }
 
 // LineNumber is a batch line's index, 0 to 499.
 type LineNumber int

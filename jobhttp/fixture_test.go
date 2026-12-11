@@ -38,10 +38,7 @@ func TestWireFixture(t *testing.T) {
 			wiregen.TypeRef[jobhttp.Ended](), wiregen.TypeRef[jobhttp.Reason](), wiregen.TypeRef[jobhttp.Step](),
 			wiregen.TypeRef[jobhttp.Line](), wiregen.TypeRef[jobhttp.LineCounts](), wiregen.TypeRef[jobhttp.PhaseAt](),
 		},
-		OpenAPI: wiregen.OpenAPIInfo{Title: "jobhttp fixture", Version: "1", SecuritySchemes: map[string]wiregen.SecurityScheme{
-			"session": {Type: "apiKey", In: "cookie", Name: "session"},
-			"key":     {Type: "http", Scheme: "bearer"},
-		}},
+		OpenAPI: wiregen.OpenAPIInfo{Title: "jobhttp fixture", Version: "1"},
 	}
 	if err := reg.Generate(t.Context(), wiregen.WithTSDir(dir), wiregen.WithOpenAPIFiles(doc)); err != nil {
 		t.Fatalf("Generate: %v", err)

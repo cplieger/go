@@ -8,7 +8,7 @@ import (
 // Proposal answers owner's held proposal id for an app's row that applies
 // one, or the proposal_unknown refusal for an id owner holds no proposal of:
 // another owner's, an expired one or one never held. owner is the request's
-// httpwire.CredentialOf, the Owner BindStart gave the proposing job.
+// httpwire.PrincipalOf credential, the Owner BindStart gave the proposing job.
 func Proposal[P any](e *scheduler.Executor[P], owner string, id scheduler.ProposalID) (any, error) {
 	if v, ok := e.Proposal(owner, id); ok {
 		return v, nil

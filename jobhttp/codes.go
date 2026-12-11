@@ -6,30 +6,33 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/scheduler/v3"
 )
 
 const (
-	codeQueueFull       httpserver.ErrorCode = "queue_full"
-	codeCapacity        httpserver.ErrorCode = "job_capacity"
-	codeRecent          httpserver.ErrorCode = "job_recent"
-	codeRunning         httpserver.ErrorCode = "job_running"
-	codeUnknownJob      httpserver.ErrorCode = "job_unknown"
-	codeNotCancellable  httpserver.ErrorCode = "job_not_cancellable"
-	codeNotOwned        httpserver.ErrorCode = "job_not_owned"
-	codeCommitting      httpserver.ErrorCode = "job_committing"
-	codeUnknownLine     httpserver.ErrorCode = "line_unknown"
-	codeUnknownProposal httpserver.ErrorCode = "proposal_unknown"
-	codeNotYielded      httpserver.ErrorCode = "job_not_yielded"
+	codeQueueFull       errcode.Code = "queue_full"
+	codeCapacity        errcode.Code = "job_capacity"
+	codeRecent          errcode.Code = "job_recent"
+	codeRunning         errcode.Code = "job_running"
+	codeUnknownJob      errcode.Code = "job_unknown"
+	codeNotCancellable  errcode.Code = "job_not_cancellable"
+	codeNotOwned        errcode.Code = "job_not_owned"
+	codeCommitting      errcode.Code = "job_committing"
+	codeUnknownLine     errcode.Code = "line_unknown"
+	codeUnknownProposal errcode.Code = "proposal_unknown"
+	codeNotYielded      errcode.Code = "job_not_yielded"
+	codeInvalid         errcode.Code = "job_invalid"
+	codeCursorStale     errcode.Code = "job_cursor_stale"
+	codeStoreDown       errcode.Code = "store_unavailable"
 )
 
-// CodeSpecs answers the codes the job rows and the start rows answer, for
-// Catalog.AddOwned. store_unavailable is the recovery gate's and is not
-// declared here.
-func CodeSpecs() map[httpserver.ErrorCode]httpserver.CodeSpec {
-	return map[httpserver.ErrorCode]httpserver.CodeSpec{
+// CodeSpecs answers the codes the job rows and the start rows answer, as
+// its own set for httpwire.NewCatalog. store_unavailable, which the rows
+// also answer, is httpwire's.
+func CodeSpecs() map[errcode.Code]httpwire.Spec {
+	return map[errcode.Code]httpwire.Spec{
 		codeQueueFull:       {Status: http.StatusServiceUnavailable, Remediation: "Wait for the Retry-After delay, then start the job again.", NoEffect: true},
 		codeCapacity:        {Status: http.StatusServiceUnavailable, Remediation: "Wait for older jobs to age out of the record store, then start the job again.", NoEffect: true},
 		codeRecent:          {Status: http.StatusTooManyRequests, Remediation: "The job ran recently; wait for the Retry-After delay to run it again.", NoEffect: true},
@@ -41,6 +44,8 @@ func CodeSpecs() map[httpserver.ErrorCode]httpserver.CodeSpec {
 		codeUnknownLine:     {Status: http.StatusNotFound, Remediation: "Read the job again; it has no line of this number.", NoEffect: true},
 		codeUnknownProposal: {Status: http.StatusNotFound, Remediation: "Run the job that proposes it again; the proposal expired or was never held.", NoEffect: true},
 		codeNotYielded:      {Status: http.StatusConflict, Remediation: "Read the job again; it is queued, running or ended, not waiting to return.", NoEffect: true},
+		codeInvalid:         {Status: http.StatusBadRequest, Remediation: "Change the request so it asks for a job its kind accepts, then send it again.", NoEffect: true},
+		codeCursorStale:     {Status: http.StatusBadRequest, Remediation: "Read the history again from its first page, without a cursor.", NoEffect: true},
 	}
 }
 
@@ -79,7 +84,7 @@ func refusalOr(err, fallback error) error {
 	case errors.Is(err, scheduler.ErrUnknownLine):
 		return &httpwire.Error{Code: codeUnknownLine, Message: "the job has no line of this number"}
 	case errors.Is(err, scheduler.ErrCursorInvalid):
-		return &httpwire.Error{Code: "cursor_invalid", Message: "the cursor does not open for this list"}
+		return &httpwire.Error{Code: codeCursorStale, Message: "the cursor's position is no longer in the history"}
 	case errors.Is(err, scheduler.ErrStoreUnavailable):
 		return unavailable()
 	}
@@ -106,15 +111,15 @@ func running() *httpwire.Error {
 }
 
 // startRefusal answers a failed Executor.Start. A scope outside the
-// grammar or too many items is the body's, so it answers bad_body, with
+// grammar or too many items is the body's, so it answers job_invalid, with
 // fixed text since the scope holds the body's operands.
 func startRefusal(err error) error {
 	if errors.Is(err, scheduler.ErrScope) || errors.Is(err, scheduler.ErrBatchSize) {
-		return &httpwire.Error{Code: "bad_body", Message: "the body asks for a job its kind refuses"}
+		return &httpwire.Error{Code: codeInvalid, Message: "the body asks for a job its kind refuses"}
 	}
 	return refusal(err)
 }
 
 func unavailable() *httpwire.Error {
-	return &httpwire.Error{Code: "store_unavailable", Message: "the job record store is unavailable"}
+	return &httpwire.Error{Code: codeStoreDown, Message: "the job record store is unavailable"}
 }
