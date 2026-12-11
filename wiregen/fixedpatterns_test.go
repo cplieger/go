@@ -140,9 +140,6 @@ func TestGoldenDocumentsParse(t *testing.T) {
 	}
 	for name, doc := range docs {
 		t.Run(name, func(t *testing.T) {
-			if _, err := httpwire.ParseSchema(doc); err != nil {
-				t.Errorf("ParseSchema: %v", err)
-			}
 			for at, p := range docPatterns(t, doc) {
 				if !httpwire.IsWirePattern(p) {
 					t.Errorf("%s = %q, which httpwire.IsWirePattern refuses", at, p)

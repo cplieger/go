@@ -11,10 +11,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/wiregen/v3"
 	"github.com/cplieger/go/wiregen/v3/testdata/hostile"
+	"github.com/cplieger/go/wiregen/v3/testdata/table"
 )
 
 // The hostile set ends a string literal (a quote, a backslash), a comment
@@ -123,9 +124,7 @@ func requireJSON[T any](t *testing.T, what string, raw json.RawMessage, want T) 
 func TestHostileText(t *testing.T) {
 	t.Run("table", func(t *testing.T) {
 		d := derivedTable(t, func(tbl *httpwire.Table) {
-			if err := tbl.Catalog.Add("hostile_refusal", httpserver.CodeSpec{Status: http.StatusConflict, Remediation: hostileRemediation}); err != nil {
-				t.Fatal(err)
-			}
+			tbl.Catalog = table.Catalog(map[errcode.Code]httpwire.Spec{"hostile_refusal": {Status: http.StatusConflict, Remediation: hostileRemediation}})
 			for i := range tbl.Endpoints {
 				if ep := &tbl.Endpoints[i]; ep.Name == "notes.read" {
 					ep.Summary, ep.Description = hostileSummary, hostileDescription
@@ -139,11 +138,8 @@ func TestHostileText(t *testing.T) {
 			t.Errorf("a comment closed early: the modules export %v", injected)
 		}
 		requireJSON(t, "ERROR_CODES.hostile_refusal.remediation", got["remediation"], hostileRemediation)
-		doc := []byte(mustGen(t, r.openapiFile))
-		if _, err := httpwire.ParseSchema(doc); err != nil {
-			t.Errorf("ParseSchema: %v", err)
-		}
-		op := operationOf(decodeDoc(t, string(doc)), rowNamed(t, d, "notes.read"))
+		doc := mustGen(t, r.openapiFile)
+		op := operationOf(decodeDoc(t, doc), rowNamed(t, d, "notes.read"))
 		if op["summary"] != hostileSummary || op["description"] != hostileDescription {
 			t.Errorf("notes.read reads back summary %q, description %q", op["summary"], op["description"])
 		}

@@ -206,7 +206,6 @@ func newASTEngine(ctx context.Context, g *generator) (*astEngine, error) {
 		return nil, err
 	}
 	e.refuseUndecodable()
-	e.refuseBodyLists()
 	if len(e.refusals) > 0 {
 		slices.Sort(e.refusals)
 		return nil, fmt.Errorf("wiregen: %d field(s) cannot cross the wire with a checked shape:\n  %s",
@@ -284,43 +283,6 @@ func (e *astEngine) usedDirections() map[string]map[direction]bool {
 		}
 	}
 	return used
-}
-
-// refuseBodyLists refuses a MaxItems list in any type a JSON body, an event
-// or a registered type reaches: httpwire reads MaxItems only on a query
-// list, and a JSON array's bound is Count. A Params or Query type nothing
-// else reaches is left to scalarFields, which checks its lists.
-func (e *astEngine) refuseBodyLists() {
-	used := e.usedDirections()
-	urlTypes := map[string]bool{}
-	for i := range e.gen.endpoints {
-		urlTypes[e.gen.endpoints[i].Params.Name], urlTypes[e.gen.endpoints[i].Query.Name] = true, true
-	}
-	for _, ti := range e.types {
-		if urlTypes[ti.Name] && len(used[ti.Name]) == 0 {
-			continue
-		}
-		name := e.gen.goName(Type{PkgPath: e.gen.typeNames[ti.Name], Name: ti.Name})
-		for i := range ti.Fields {
-			if carriesList(&ti.Fields[i]) {
-				e.refusals = append(e.refusals, name+"."+ti.Fields[i].GoName+": is a query list, but a JSON body carries it; a JSON array takes Count")
-			}
-		}
-		if ti.Map != nil && carriesList(ti.Map) {
-			e.refusals = append(e.refusals, name+": holds a query list, but a JSON body carries it; a JSON array takes Count")
-		}
-	}
-}
-
-// carriesList reports whether f, or a slice element or map value under it,
-// is bounded by MaxItems.
-func carriesList(f *fieldInfo) bool {
-	for ; f != nil; f = f.Elem {
-		if f.Bounds != nil && f.Bounds.list {
-			return true
-		}
-	}
-	return false
 }
 
 // inRefusals lists why encoding/json cannot decode ti, each prefixed with
@@ -615,8 +577,9 @@ func indexPackages(pkgs []*packages.Package) map[string]*packages.Package {
 	return all
 }
 
-// discoverEnums fills each registered enum's members from its own package,
-// reporting every enum it cannot resolve.
+// discoverEnums fills each registered enum's members from its Values and
+// its constants from its own package, reporting every enum it cannot
+// resolve.
 func (g *generator) discoverEnums(allPkgs map[string]*packages.Package) error {
 	var errs []error
 	for _, ref := range g.Enums {
@@ -630,10 +593,34 @@ func (g *generator) discoverEnums(allPkgs map[string]*packages.Package) error {
 	return errors.Join(errs...)
 }
 
-// enumMembers returns ref's wire members: the constants of exactly ref's type
-// in pkg, in declaration order, each named by its value or by ref.Wire, and
-// the Go constants on the wire.
-func enumMembers(ref EnumRef, pkg *packages.Package) (names, consts []string, err error) {
+// enumValues returns the members wt's Values lists, the one source the
+// binder also reads: on the value receiver, each listed once, at least one.
+func enumValues(wt Type) ([]string, error) {
+	if wt.rt == nil {
+		return nil, errors.New("its Type names no Go type to call Values on; name it with TypeRef or TypeOf")
+	}
+	e, ok := valueMethod[interface{ Values() []string }](wt.rt)
+	if !ok {
+		return nil, errors.New("has no Values() []string on the value receiver listing its members, which the document, the client and httpwire's binder read")
+	}
+	values := e.Values()
+	if len(values) == 0 {
+		return nil, errors.New("has Values listing no member")
+	}
+	seen := map[string]bool{}
+	for _, v := range values {
+		if seen[v] {
+			return nil, fmt.Errorf("has Values listing %q twice", v)
+		}
+		seen[v] = true
+	}
+	return slices.Clone(values), nil
+}
+
+// enumMembers returns ref's members, its Values, and the Go constants of
+// exactly ref's type in pkg whose wire names, each its value or the name
+// ref.Wire gives it, are among them, in declaration order.
+func enumMembers(ref EnumRef, pkg *packages.Package) (values, consts []string, err error) {
 	if pkg == nil || pkg.Types == nil {
 		return nil, nil, errors.New("package not loaded")
 	}
@@ -644,14 +631,11 @@ func enumMembers(ref EnumRef, pkg *packages.Package) (names, consts []string, er
 	if kindErr := checkEnumKind(ref, tn.Type()); kindErr != nil {
 		return nil, nil, kindErr
 	}
-	names, consts, err = memberNames(ref, typedConsts(pkg, tn.Type()))
-	if err != nil {
+	if values, err = enumValues(ref.Type); err != nil {
 		return nil, nil, err
 	}
-	if len(names) == 0 {
-		return nil, nil, errors.New("declares no constant with a wire name")
-	}
-	return names, consts, nil
+	consts, err = memberNames(ref, typedConsts(pkg, tn.Type()), values)
+	return values, consts, err
 }
 
 // checkEnumKind rejects an enum type whose kind ref cannot name: a string
@@ -681,11 +665,10 @@ func checkEnumKind(ref EnumRef, t types.Type) error {
 	return nil
 }
 
-// memberNames names consts on the wire, skipping a repeated value and a
-// constant Wire refuses, and rejects two values encoding alike, which no
-// decoder could tell apart. goNames holds every constant on the wire, a
-// repeated value's included.
-func memberNames(ref EnumRef, consts []*types.Const) (names, goNames []string, err error) {
+// memberNames lists the constants whose wire names values holds, a repeated
+// value's included, skipping a constant Wire refuses, and rejects two values
+// encoding alike, which no decoder could tell apart.
+func memberNames(ref EnumRef, consts []*types.Const, values []string) (goNames []string, err error) {
 	byName := map[string]string{}
 	onWire := map[string]bool{} // by value: whether its first constant is
 	for _, c := range consts {
@@ -698,20 +681,20 @@ func memberNames(ref EnumRef, consts []*types.Const) (names, goNames []string, e
 		}
 		name, member, err := wireName(ref, c)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
+		member = member && slices.Contains(values, name)
 		onWire[val] = member
 		if !member {
 			continue
 		}
 		if prev, dup := byName[name]; dup {
-			return nil, nil, fmt.Errorf("constants %s and %s both encode as %q", prev, c.Name(), name)
+			return nil, fmt.Errorf("constants %s and %s both encode as %q", prev, c.Name(), name)
 		}
 		byName[name] = c.Name()
-		names = append(names, name)
 		goNames = append(goNames, c.Name())
 	}
-	return names, goNames, nil
+	return goNames, nil
 }
 
 // typedConsts returns the constants of exactly type t declared in pkg, by

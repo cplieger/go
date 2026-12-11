@@ -5,7 +5,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/wiregen/v3"
 	"github.com/cplieger/go/wiregen/v3/testdata/client"
@@ -15,17 +15,15 @@ import (
 // rowsCatalog is httpwire's catalog with the codes the row tests list.
 func rowsCatalog(t testing.TB) *httpwire.Catalog {
 	t.Helper()
-	c := httpwire.NewCatalog()
-	for code, spec := range map[httpserver.ErrorCode]httpserver.CodeSpec{
+	c, err := httpwire.NewCatalog(map[errcode.Code]httpwire.Spec{
 		"gone":         {Status: http.StatusGone, Remediation: "Read the list again."},
 		"removed":      {Status: http.StatusNotFound, Remediation: "The item was removed; read the list again.", NoEffect: true},
 		"item_unknown": {Status: http.StatusNotFound, Remediation: "Read the item list again."},
 		"job_capacity": {Status: http.StatusTooManyRequests, Remediation: "Wait for a running job to end.", NoEffect: true},
 		"2fa_required": {Status: http.StatusUnauthorized, Remediation: "Enter the code your authenticator shows."},
-	} {
-		if err := c.Add(code, spec); err != nil {
-			t.Fatal(err)
-		}
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 	return c
 }
@@ -50,7 +48,7 @@ func withRows(t testing.TB, r *testRegistry, rows ...httpwire.Endpoint) *testReg
 			rows[i].Access.Class = httpwire.Public
 		}
 		if rows[i].Errors == nil {
-			rows[i].Errors = []httpserver.ErrorCode{"internal_error"}
+			rows[i].Errors = []errcode.Code{"internal_error"}
 		}
 	}
 	tr := tableRegistry(t, &httpwire.Table{Catalog: rowsCatalog(t), Schemes: table.Table().Schemes, Endpoints: rows})

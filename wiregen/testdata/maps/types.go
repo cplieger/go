@@ -4,6 +4,7 @@ package maps
 import (
 	"encoding/json"
 	"errors"
+	"reflect"
 	"strconv"
 	"strings"
 )
@@ -132,8 +133,8 @@ type HasSL struct {
 // Slug is a short word.
 type Slug string
 
-// MaxBytes bounds a slug.
-func (Slug) MaxBytes() int { return 64 }
+// Bytes bounds a slug.
+func (Slug) Bytes() (lo, hi int) { return 0, 64 }
 
 // Slugs maps a name to a slug.
 type Slugs map[string]Slug
@@ -267,4 +268,20 @@ func (c *Coin) UnmarshalText(b []byte) error {
 // HasTextMap carries a registered TextMap.
 type HasTextMap struct {
 	M TextMap `json:"m"`
+}
+
+// Command is a union whose create payload is a Labels.
+type Command struct {
+	Type string `json:"type"`
+	// Payload is the command's argument, typed by its case.
+	Payload json.RawMessage `json:"payload,omitempty"`
+}
+
+type commandCreate struct {
+	Payload Labels `json:"payload,omitempty"`
+}
+
+// Cases names Command's one case.
+func (Command) Cases() (string, map[string]reflect.Type) {
+	return "type", map[string]reflect.Type{"create": reflect.TypeFor[commandCreate]()}
 }

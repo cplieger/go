@@ -7,6 +7,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -37,7 +38,11 @@ func wideBindings(answer wide.Counter) []httpwire.Binding {
 			return c.Body, nil
 		}),
 		httpwire.Bind("counters.get", func(_ context.Context, c httpwire.Call[wide.CounterKey, wide.CounterSince, none, none]) (wide.Counter, error) {
-			return wide.Counter{UBig: c.Params.ID, Big: int64(c.Query.After % (1 << 62))}, nil
+			id, err := strconv.ParseUint(string(c.Params.ID), 10, 64)
+			if err != nil {
+				return wide.Counter{}, &httpwire.Error{Code: "not_found"}
+			}
+			return wide.Counter{UBig: id}, nil
 		}),
 		stub[none, none, wide.Order, wide.Counter]("orders.place"),
 		httpwire.Bind("slots.put", func(_ context.Context, c httpwire.Call[none, none, wide.Slots, none]) (wide.Slots, error) {
@@ -173,16 +178,27 @@ func TestWideIntegers(t *testing.T) {
 	}
 }
 
-// TestWideURLArguments: the binder parses a ,string uint64 path or query
-// value as the number it names, without the quotes a body carries, and
-// checks that number against the parameter's schema, so both read at 42
-// and at 2^64-1.
+// TestWideURLArguments: httpwire refuses a path or query integer past
+// 2^53 - 1, so a full-width id crosses a URL as decimal text, a string type
+// with Bytes, which the document states and the binder reads as sent.
 func TestWideURLArguments(t *testing.T) {
+	t.Run("Derive refuses a uint64 path value", func(t *testing.T) {
+		tbl := wide.Table()
+		for i := range tbl.Endpoints {
+			if tbl.Endpoints[i].Name == "counters.get" {
+				tbl.Endpoints[i].Params, tbl.Endpoints[i].Query = reflect.TypeFor[wide.WideKey](), nil
+			}
+		}
+		_, err := httpwire.Derive(tbl, nil)
+		if want := `row "counters.get": Params field "id" is uint64`; err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("Derive = %v, want an error naming %q", err, want)
+		}
+	})
 	doc := mustGen(t, wideRegistry(t).openapiFile)
 	get := operationOf(decodeDoc(t, doc), &httpwire.Endpoint{Name: "counters.get", Method: http.MethodGet})
 	for _, p := range get["parameters"].([]any) {
-		if got := obj(obj(p)["schema"]); got["type"] != "integer" || got["minimum"] != float64(0) || got["pattern"] != nil {
-			t.Errorf("parameter %v schema %v, want an integer from 0", obj(p)["name"], got)
+		if got := mustJSON(t, obj(p)["schema"]); got != `{"maxLength":20,"type":"string","x-max-bytes":20,"x-min-bytes":1}` {
+			t.Errorf("parameter %v schema %s, want a 1 to 20 byte string", obj(p)["name"], got)
 		}
 	}
 	api := startAPI(t, wide.Table(), wideBindings(wide.Counter{}), []byte(doc))
@@ -192,10 +208,8 @@ func TestWideURLArguments(t *testing.T) {
 			t.Errorf("GET /api/counters/%s?after=%s answered %d %s, want 200 naming it", id, id, w.Code, w.Body)
 		}
 	}
-	for _, path := range []string{"/api/counters/18446744073709551616?after=1", "/api/counters/1?after=-1", "/api/counters/042?after=1"} {
-		if w := answerOf(t, api, path); w.Code == http.StatusOK {
-			t.Errorf("GET %s answered 200, want a refusal", path)
-		}
+	if w := answerOf(t, api, "/api/counters/123456789012345678901?after=1"); w.Code == http.StatusOK {
+		t.Errorf("a 21-byte id answered 200, want a refusal")
 	}
 }
 
@@ -398,7 +412,7 @@ func TestWideTextIntegers(t *testing.T) {
 	urls := []struct {
 		id, after string
 		ok        bool
-	}{{u64Max, "0", true}, {u64Past, "0", false}, {"1", u64Past, false}, {"1", "-1", false}}
+	}{{u64Max, "0", true}, {"", "0", false}}
 	for _, u := range urls {
 		main.WriteString("console.log(countersGetEndpoint.request({ id: \"" + u.id + "\", after: \"" + u.after + "\" }) === undefined ? \"refused\" : \"sent\");\n")
 	}

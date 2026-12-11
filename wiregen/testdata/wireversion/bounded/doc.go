@@ -4,8 +4,8 @@ package bounded
 // Text is a note line.
 type Text string
 
-// MaxBytes bounds a note line.
-func (Text) MaxBytes() int { return 64 }
+// Bytes bounds a note line.
+func (Text) Bytes() (lo, hi int) { return 0, 64 }
 
 // Doc is a document whose field names are OpenAPI keywords.
 type Doc struct {
