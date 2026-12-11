@@ -1,0 +1,112 @@
+package webpush
+
+import (
+	"context"
+	"crypto/ecdsa"
+	"errors"
+	"net/http"
+	"net/url"
+	"time"
+)
+
+// MaxPayload is the largest payload Send accepts: the top size class's
+// 2,560 padded bytes less RFC 8291's one-byte padding delimiter.
+const MaxPayload = 2559
+
+// Config configures a Sender.
+type Config struct {
+	// Key is the VAPID signing key, ECDSA on P-256. Required.
+	Key *ecdsa.PrivateKey
+	// Proxy picks the outbound proxy per connection, the function
+	// envx.Proxy(httpclient.ProxyFunc) returns. nil dials direct. It is
+	// explicit only: webpush never reads the environment. An https proxy
+	// is verified against the system roots.
+	Proxy func(*http.Request) (*url.URL, error)
+	// Contact is the JWT "sub": an https: or mailto: URL, one per app
+	// (its repository's page). Required.
+	Contact string
+}
+
+// Sender is safe for concurrent use. Its JWT cache is per audience.
+type Sender struct{}
+
+var errNotBuilt = errors.New("webpush: not built yet")
+
+// New checks cfg and builds a Sender. It refuses a key not on P-256,
+// a Contact that is not an absolute https: or mailto: URL, and a nil key.
+func New(cfg Config) (*Sender, error) {
+	_ = cfg
+	return nil, errNotBuilt
+}
+
+// PublicKey is the VAPID public key as the browser's
+// applicationServerKey: base64url, no padding, uncompressed point.
+func (s *Sender) PublicKey() string { return "" }
+
+// Send posts one message. An error means no answer arrived or the
+// message was refused before sending; any HTTP answer is a Result.
+func (s *Sender) Send(ctx context.Context, sub Subscription, m Message) (Result, error) {
+	_, _, _ = ctx, sub, m
+	return Result{}, errNotBuilt
+}
+
+// Subscription is PushSubscription.toJSON()'s three strings.
+type Subscription struct {
+	Endpoint string
+	P256dh   string // base64url, a 65-byte uncompressed P-256 point
+	Auth     string // base64url, 16 bytes
+}
+
+// CheckSubscription runs every check Send runs on sub, with no network
+// call, and reports the endpoint's push host.
+func CheckSubscription(sub Subscription) (Endpoint, error) {
+	_ = sub
+	return Endpoint{}, errNotBuilt
+}
+
+// Endpoint is the push host a subscription's endpoint names.
+type Endpoint struct {
+	Host        string // the push host, lower case
+	Declarative bool   // the host takes the declarative envelope (Apple)
+}
+
+// Message is one push message.
+type Message struct {
+	Urgency Urgency       // zero sends no Urgency header (RFC 8030: normal)
+	Topic   string        // optional; at most 32 base64url characters
+	Payload []byte        // at most MaxPayload bytes, sent encrypted
+	TTL     time.Duration // at least 1 s; sent in whole seconds, rounded down
+}
+
+// Urgency is RFC 8030 section 5.3's Urgency header value.
+type Urgency string
+
+// The four urgencies RFC 8030 section 5.3 defines.
+const (
+	UrgencyVeryLow Urgency = "very-low"
+	UrgencyLow     Urgency = "low"
+	UrgencyNormal  Urgency = "normal"
+	UrgencyHigh    Urgency = "high"
+)
+
+// Result is the push service's answer to one Send.
+type Result struct {
+	Host       string        // the push host
+	Status     int           // the HTTP status
+	Outcome    Outcome       // the class below
+	RetryAfter time.Duration // the stated wait, uncapped; 0 when absent
+}
+
+// Outcome classifies an answer's status.
+type Outcome int
+
+// The answer classes.
+const (
+	Accepted     Outcome = iota + 1 // 2xx
+	Gone                            // 404, 410: the subscription is dead
+	Unauthorized                    // 401, 403
+	TooLarge                        // 413
+	Limited                         // 429, and 406 (native WNS's throttle answer)
+	Unavailable                     // 5xx
+	Rejected                        // any other status, a 3xx included
+)
