@@ -4,7 +4,6 @@ import (
 	"encoding/binary"
 	"io"
 	"net"
-	"net/netip"
 )
 
 // SOCKS5 wire values, RFC 1928 and RFC 1929.
@@ -20,13 +19,9 @@ const (
 	socksATypIPv6    = 0x04
 )
 
-// socks5Connect asks conn, past socks5Auth, for a tunnel to host, an IP
-// literal or a fixed host name, and port. It reads exactly the reply's bytes,
-// so the connection holds nothing of the proxy's after it.
-func socks5Connect(conn net.Conn, host string, port uint16) (ProxyReason, error) {
-	if _, err := conn.Write(socks5Request(host, port)); err != nil {
-		return ioReason(err), err
-	}
+// socks5Reply reads the proxy's answer to a socks5Request. It reads exactly
+// the reply's bytes, so the connection holds nothing of the proxy's after it.
+func socks5Reply(conn net.Conn) (ProxyReason, error) {
 	var head [5]byte
 	if _, err := io.ReadFull(conn, head[:]); err != nil {
 		return ioReason(err), err
@@ -95,20 +90,20 @@ func socks5Auth(conn net.Conn, pt *proxyTarget) (ProxyReason, error) {
 	return 0, nil
 }
 
-// socks5Request is the CONNECT request for host and port, with ATYP IPv4 or
-// IPv6 for an IP literal and ATYP domain for a name.
-func socks5Request(host string, port uint16) []byte {
+// socks5Request is the CONNECT request for target and port, with ATYP domain
+// for a name and ATYP IPv4 or IPv6 for an address.
+func socks5Request(target tunnelTarget, port uint16) []byte {
 	req := []byte{socksVersion, socksConnect, 0}
-	if ip, err := netip.ParseAddr(host); err == nil {
-		if ip.Is4() {
-			req = append(req, socksATypIPv4)
-		} else {
-			req = append(req, socksATypIPv6)
-		}
-		req = append(req, ip.AsSlice()...)
-	} else {
-		req = append(req, socksATypDomain, byte(len(host))) //nolint:gosec // canonicalFixedHosts holds names to maxDNSName bytes
-		req = append(req, host...)
+	switch {
+	case target.name != "":
+		req = append(req, socksATypDomain, byte(len(target.name))) //nolint:gosec // canonicalFixedHosts holds names to maxDNSName bytes
+		req = append(req, target.name...)
+	case target.ip.Is4():
+		req = append(req, socksATypIPv4)
+		req = append(req, target.ip.AsSlice()...)
+	default:
+		req = append(req, socksATypIPv6)
+		req = append(req, target.ip.AsSlice()...)
 	}
 	return binary.BigEndian.AppendUint16(req, port)
 }

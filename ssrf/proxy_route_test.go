@@ -2,20 +2,27 @@ package ssrf
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"fmt"
 	"io"
 	"log"
+	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
 	"net/netip"
 	"net/url"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -79,21 +86,29 @@ func TestWithProxy_routesByTheRequestScheme(t *testing.T) {
 			t.Errorf("function asked about %q, want %q", f.asked, want)
 		}
 	})
-	t.Run("https only, http on 443 dials direct", func(t *testing.T) {
+	t.Run("https only, http dials direct", func(t *testing.T) {
 		t.Parallel()
 		p := newConnectProxy(t, false, nil)
+		plain := plainOrigin(t)
+		plainPort := plain.Listener.Addr().(*net.TCPAddr).AddrPort().Port()
 		f := &perScheme{viaHTTPS: p.url("http")}
 		loopback := func(a netip.Addr) bool { return a == netip.MustParseAddr("127.0.0.1") }
 		client := proxiedClient(t, nil, WithResolver(nameResolver{"example.com": {netip.MustParseAddr("127.0.0.1")}}),
-			WithAddressPolicy(loopback), WithProxy(f.fn))
+			WithAddressPolicy(loopback), WithProxy(f.fn), WithAllowedPorts(443, plainPort))
+		authority := net.JoinHostPort("example.com", strconv.Itoa(int(plainPort)))
+		if body, err := getBody(t, client, "http://"+authority+"/"); err != nil || body != "origin:"+authority {
+			t.Errorf("GET on the origin's port = %q, %v; want origin:%s", body, err, authority)
+		}
+		// Port 443 needs privilege to listen on, so the direct dial there is
+		// pinned by its own answer or failure, never the proxy's.
 		_, err := getBody(t, client, "http://example.com:443/")
-		if _, ok := errors.AsType[*ProxyError](err); ok {
-			t.Errorf("GET error = %v, want no proxy involved", err)
+		if op, ok := errors.AsType[*net.OpError](err); err != nil && (!ok || op.Op != "dial" || op.Addr.String() != "127.0.0.1:443") {
+			t.Errorf("GET on 443 error = %v, want the direct dial to 127.0.0.1:443", err)
 		}
 		if n := p.conns.Load(); n != 0 {
 			t.Errorf("proxy accepted %d connections, want 0 for an http request", n)
 		}
-		if want := []string{"http://example.com:443/"}; !slices.Equal(f.asked, want) {
+		if want := []string{"http://" + authority + "/", "http://example.com:443/"}; !slices.Equal(f.asked, want) {
 			t.Errorf("function asked about %q, want %q", f.asked, want)
 		}
 	})
@@ -125,7 +140,9 @@ func TestWithProxy_routesByTheRequestScheme(t *testing.T) {
 }
 
 // h2Origin is an HTTPS origin that speaks HTTP/2 and HTTP/1.1, answering with
-// the protocol it served, and a pool trusting its certificate.
+// the protocol it served, and a pool trusting its certificate. It lists both
+// in ALPN: httptest's h2 default lists h2 alone, and crypto/tls then lets an
+// http/1.1-only client in with no protocol selected (golang/go#46310).
 func h2Origin(t *testing.T) (*httptest.Server, *x509.CertPool) {
 	t.Helper()
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -133,11 +150,31 @@ func h2Origin(t *testing.T) (*httptest.Server, *x509.CertPool) {
 	}))
 	srv.Config.ErrorLog = log.New(io.Discard, "", 0)
 	srv.EnableHTTP2 = true
+	srv.TLS = &tls.Config{NextProtos: []string{"h2", "http/1.1"}, MinVersion: tls.VersionTLS12}
 	srv.StartTLS()
 	t.Cleanup(srv.Close)
 	pool := x509.NewCertPool()
 	pool.AddCert(srv.Certificate())
 	return srv, pool
+}
+
+// getWithALPN is getBody plus the protocol the origin's TLS negotiated.
+func getWithALPN(t *testing.T, client *http.Client, target string) (body, alpn string, err error) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, target, http.NoBody)
+	if err != nil {
+		t.Fatalf("Setup: NewRequest: %v", err)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", "", err
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(resp.Body)
+	if resp.TLS != nil {
+		alpn = resp.TLS.NegotiatedProtocol
+	}
+	return string(b), alpn, err
 }
 
 // The origin's ALPN through the tunnel follows the transport: h2 by default,
@@ -150,10 +187,11 @@ func TestWithProxy_originALPNFollowsTheTransport(t *testing.T) {
 	cases := map[string]struct {
 		edit      func(*http.Transport)
 		wantProto string
+		wantALPN  string
 	}{
-		"default":            {wantProto: "HTTP/2.0"},
-		"HTTP/1-only":        {edit: func(tr *http.Transport) { tr.Protocols = http1Only }, wantProto: "HTTP/1.1"},
-		"empty TLSNextProto": {edit: func(tr *http.Transport) { tr.TLSNextProto = map[string]func(string, *tls.Conn) http.RoundTripper{} }, wantProto: "HTTP/1.1"},
+		"default":            {wantProto: "HTTP/2.0", wantALPN: "h2"},
+		"HTTP/1-only":        {edit: func(tr *http.Transport) { tr.Protocols = http1Only }, wantProto: "HTTP/1.1", wantALPN: "http/1.1"},
+		"empty TLSNextProto": {edit: func(tr *http.Transport) { tr.TLSNextProto = map[string]func(string, *tls.Conn) http.RoundTripper{} }, wantProto: "HTTP/1.1", wantALPN: "http/1.1"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -166,9 +204,9 @@ func TestWithProxy_originALPNFollowsTheTransport(t *testing.T) {
 				tr.TLSClientConfig.NextProtos = []string{"h2", "http/1.1"}
 				tc.edit(tr)
 			}
-			body, err := getBody(t, client, "https://example.com/")
-			if err != nil || body != tc.wantProto {
-				t.Errorf("GET = %q, %v; want %s", body, err, tc.wantProto)
+			body, alpn, err := getWithALPN(t, client, "https://example.com/")
+			if err != nil || body != tc.wantProto || alpn != tc.wantALPN {
+				t.Errorf("GET = %q over ALPN %q, %v; want %s over %s", body, alpn, err, tc.wantProto, tc.wantALPN)
 			}
 			if tc.edit != nil && !slices.Equal(tr.TLSClientConfig.NextProtos, []string{"h2", "http/1.1"}) {
 				t.Errorf("transport's NextProtos = %q, want them unchanged", tr.TLSClientConfig.NextProtos)
@@ -178,6 +216,112 @@ func TestWithProxy_originALPNFollowsTheTransport(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A TLSClientConfig and Protocols set on the transport after SafeTransport
+// returns are the ones the proxied origin dial uses: the roots trust the
+// origin, and HTTP/1 only keeps an h2-capable origin on HTTP/1.1.
+func TestWithProxy_usesFieldsSetAfterConstruction(t *testing.T) {
+	t.Parallel()
+	origin, pool := h2Origin(t)
+	p := newConnectProxy(t, false, func(p *connectProxy) { p.origin = origin.Listener.Addr().String() })
+	tr := SafeTransport(WithResolver(nameResolver{"example.com": {publicV4}}), WithProxy(proxyAt(p.url("http"))))
+	t.Cleanup(tr.CloseIdleConnections)
+	tr.TLSClientConfig = &tls.Config{RootCAs: pool, NextProtos: []string{"h2", "http/1.1"}, MinVersion: tls.VersionTLS12}
+	tr.Protocols = new(http.Protocols)
+	tr.Protocols.SetHTTP1(true)
+	body, alpn, err := getWithALPN(t, &http.Client{Transport: tr}, "https://example.com/")
+	if err != nil || body != "HTTP/1.1" || alpn != "http/1.1" {
+		t.Errorf("GET = %q over ALPN %q, %v; want HTTP/1.1 over http/1.1", body, alpn, err)
+	}
+}
+
+// Unencrypted HTTP/2 without HTTP/1 makes net/http pool http and https
+// connections by host and port alone (net/http/internal/http2 authorityAddr),
+// so an https request could ride a plaintext connection routed for http.
+// Every dial on such a transport is refused before fn is asked; with HTTP/1
+// also on, the dial goes on to fn's answer.
+func TestWithProxy_refusesUnencryptedHTTP2WithoutHTTP1(t *testing.T) {
+	t.Parallel()
+	cases := map[string]struct {
+		set     func(*http.Protocols)
+		refused bool
+	}{
+		"h2 and h2c":     {set: func(p *http.Protocols) { p.SetHTTP2(true); p.SetUnencryptedHTTP2(true) }, refused: true},
+		"h2c only":       {set: func(p *http.Protocols) { p.SetUnencryptedHTTP2(true) }, refused: true},
+		"h1, h2 and h2c": {set: func(p *http.Protocols) { p.SetHTTP1(true); p.SetHTTP2(true); p.SetUnencryptedHTTP2(true) }},
+		"h1 and h2c":     {set: func(p *http.Protocols) { p.SetHTTP1(true); p.SetUnencryptedHTTP2(true) }},
+		"h2 without h1":  {set: func(p *http.Protocols) { p.SetHTTP2(true) }},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var asked atomic.Int32
+			tr := SafeTransport(WithResolver(nameResolver{"example.com": {publicV4}}), WithProxy(func(*http.Request) (*url.URL, error) {
+				asked.Add(1)
+				return &url.URL{Scheme: "ftp", Host: "127.0.0.1:1"}, nil
+			}))
+			tr.Protocols = new(http.Protocols)
+			tc.set(tr.Protocols)
+			wantAsked := int32(2)
+			if tc.refused {
+				wantAsked = 0
+			}
+			for scheme, dial := range map[string]func(context.Context, string, string) (net.Conn, error){
+				"http": tr.DialContext, "https": tr.DialTLSContext,
+			} {
+				conn, err := dial(t.Context(), "tcp", "example.com:443")
+				if err == nil {
+					_ = conn.Close()
+				}
+				e, isErr := errors.AsType[*Error](err)
+				pe, isProxyErr := errors.AsType[*ProxyError](err)
+				switch {
+				case tc.refused && (!isErr || e.Kind != KindProtocolsRefused):
+					t.Errorf("%s dial error = %v, want an *Error of kind %s", scheme, err, KindProtocolsRefused)
+				case !tc.refused && (!isProxyErr || pe.Reason != ProxySchemeRefused):
+					t.Errorf("%s dial error = %v, want a *ProxyError with reason %s", scheme, err, ProxySchemeRefused)
+				}
+			}
+			if n := asked.Load(); n != wantAsked {
+				t.Errorf("proxy function asked %d times, want %d", n, wantAsked)
+			}
+		})
+	}
+	t.Run("Protocols changed between dials", func(t *testing.T) {
+		t.Parallel()
+		tr := SafeTransport(WithResolver(nameResolver{"example.com": {publicV4}}), WithProxy(func(*http.Request) (*url.URL, error) {
+			return &url.URL{Scheme: "ftp", Host: "127.0.0.1:1"}, nil
+		}))
+		steps := []struct {
+			set     func(*http.Protocols)
+			refused bool
+		}{
+			{},
+			{set: func(p *http.Protocols) { p.SetUnencryptedHTTP2(true) }, refused: true},
+			{set: func(p *http.Protocols) { p.SetHTTP1(true) }},
+		}
+		for i, step := range steps {
+			if step.set != nil {
+				if tr.Protocols == nil {
+					tr.Protocols = new(http.Protocols)
+				}
+				step.set(tr.Protocols)
+			}
+			conn, err := tr.DialContext(t.Context(), "tcp", "example.com:443")
+			if err == nil {
+				_ = conn.Close()
+			}
+			e, isErr := errors.AsType[*Error](err)
+			pe, isProxyErr := errors.AsType[*ProxyError](err)
+			switch {
+			case step.refused && (!isErr || e.Kind != KindProtocolsRefused):
+				t.Errorf("dial %d error = %v, want an *Error of kind %s", i, err, KindProtocolsRefused)
+			case !step.refused && (!isProxyErr || pe.Reason != ProxySchemeRefused):
+				t.Errorf("dial %d error = %v, want a *ProxyError with reason %s", i, err, ProxySchemeRefused)
+			}
+		}
+	})
 }
 
 // The origin's certificate is verified through the tunnel against the
@@ -214,6 +358,210 @@ func TestWithProxy_originTLSIsVerified(t *testing.T) {
 			}
 			if hits.Load() != 0 {
 				t.Errorf("origin handler reached %d times, want 0", hits.Load())
+			}
+		})
+	}
+}
+
+// certMarker is the only name markerCertOrigin's certificate holds.
+const certMarker = "cert-marker.test"
+
+// markerCertOrigin is an HTTPS origin whose self-signed certificate names
+// only certMarker, and a pool trusting it.
+func markerCertOrigin(t *testing.T) (*httptest.Server, *x509.CertPool) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("Setup: key: %v", err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1), DNSNames: []string{certMarker},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
+		KeyUsage: x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		BasicConstraintsValid: true, IsCA: true,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatalf("Setup: certificate: %v", err)
+	}
+	cert, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatalf("Setup: parse certificate: %v", err)
+	}
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "origin")
+	}))
+	srv.Config.ErrorLog = log.New(io.Discard, "", 0)
+	srv.TLS = &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}, MinVersion: tls.VersionTLS12}
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	pool := x509.NewCertPool()
+	pool.AddCert(cert)
+	return srv, pool
+}
+
+// garbageOrigin is a TCP listener that answers a client's first bytes with
+// five that are neither TLS nor HTTP.
+func garbageOrigin(t *testing.T) (net.Addr, *x509.CertPool) {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("Setup: listen: %v", err)
+	}
+	var wg sync.WaitGroup
+	t.Cleanup(func() {
+		_ = ln.Close()
+		wg.Wait()
+	})
+	wg.Go(func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			wg.Go(func() {
+				defer c.Close()
+				if _, err := c.Read(make([]byte, 1)); err == nil {
+					_, _ = c.Write([]byte("ABCDE"))
+				}
+			})
+		}
+	})
+	return ln.Addr(), x509.NewCertPool()
+}
+
+// serverAddr adapts an httptest origin to the address and pool the handshake
+// error cases dial.
+func serverAddr(origin func(*testing.T) (*httptest.Server, *x509.CertPool)) func(*testing.T) (net.Addr, *x509.CertPool) {
+	return func(t *testing.T) (net.Addr, *x509.CertPool) {
+		srv, pool := origin(t)
+		return srv.Listener.Addr(), pool
+	}
+}
+
+// A failed origin handshake, direct or tunnelled, renders fixed text in every
+// format: no certificate name and no field holding the peer's bytes, while
+// errors.As still reaches the TLS and x509 errors.
+func TestWithProxy_originHandshakeErrorsAreFixedText(t *testing.T) {
+	t.Parallel()
+	cases := map[string]struct {
+		origin    func(t *testing.T) (net.Addr, *x509.CertPool)
+		wantMsg   string
+		forbidden string
+		reaches   func(error) bool
+	}{
+		"certificate names another host": {
+			origin: serverAddr(markerCertOrigin), wantMsg: "dial: origin TLS certificate verification failed", forbidden: certMarker,
+			reaches: func(err error) bool {
+				_, isVerify := errors.AsType[*tls.CertificateVerificationError](err)
+				_, isHost := errors.AsType[x509.HostnameError](err)
+				return isVerify && isHost
+			},
+		},
+		"origin answers not TLS": {
+			origin:  garbageOrigin,
+			wantMsg: "dial: origin TLS handshake failed", forbidden: "RecordHeader",
+			reaches: func(err error) bool {
+				_, ok := errors.AsType[tls.RecordHeaderError](err)
+				return ok
+			},
+		},
+		"origin answers HTTP": {
+			origin:  serverAddr(func(t *testing.T) (*httptest.Server, *x509.CertPool) { return plainOrigin(t), x509.NewCertPool() }),
+			wantMsg: "dial: origin TLS handshake failed", forbidden: "RecordHeader",
+			reaches: func(err error) bool {
+				_, ok := errors.AsType[tls.RecordHeaderError](err)
+				return ok && errors.Is(err, http.ErrSchemeMismatch)
+			},
+		},
+	}
+	for name, tc := range cases {
+		for _, path := range []string{"direct", "tunnelled"} {
+			t.Run(name+" "+path, func(t *testing.T) {
+				t.Parallel()
+				origin, pool := tc.origin(t)
+				originPort := origin.(*net.TCPAddr).AddrPort().Port()
+				opts := []TransportOption{
+					WithResolver(nameResolver{"example.com": {netip.MustParseAddr("127.0.0.1")}}),
+					WithAddressPolicy(func(netip.Addr) bool { return true }),
+					WithAllowedPorts(originPort),
+					WithProxy(func(*http.Request) (*url.URL, error) { return nil, nil }),
+				}
+				if path == "tunnelled" {
+					p := newConnectProxy(t, false, func(p *connectProxy) { p.origin = origin.String() })
+					opts[len(opts)-1] = WithProxy(proxyAt(p.url("http")))
+				}
+				_, err := getBody(t, proxiedClient(t, pool, opts...), "https://example.com:"+strconv.Itoa(int(originPort))+"/")
+				ue, ok := errors.AsType[*url.Error](err)
+				if !ok {
+					t.Fatalf("GET error = %v, want a *url.Error", err)
+				}
+				if ue.Err.Error() != tc.wantMsg {
+					t.Errorf("dial error = %q, want %q", ue.Err.Error(), tc.wantMsg)
+				}
+				for _, format := range []string{"%s", "%v", "%+v", "%#v"} {
+					if strings.Contains(fmt.Sprintf(format, err), tc.forbidden) || strings.Contains(fmt.Sprintf(format, ue.Err), tc.forbidden) {
+						t.Errorf("%s of the error holds %q", format, tc.forbidden)
+					}
+				}
+				if !tc.reaches(err) {
+					t.Errorf("errors.As does not reach the handshake's own error")
+				}
+			})
+		}
+	}
+}
+
+// Under WithProxy the origin handshake runs inside DialTLSContext, so a trace
+// sees TLSHandshakeStart and TLSHandshakeDone only after it succeeded, and
+// neither when it failed.
+func TestWithProxy_traceSeesNoOriginHandshake(t *testing.T) {
+	t.Parallel()
+	cases := map[string]struct {
+		want    []string
+		trusted bool
+	}{
+		"verified": {trusted: true, want: []string{"ConnectStart", "ConnectDone", "TLSHandshakeStart", "TLSHandshakeDone", "GotConn"}},
+		"refused":  {want: []string{"ConnectStart", "ConnectDone"}},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			origin, pool, _ := tlsOrigin(t)
+			if !tc.trusted {
+				pool = x509.NewCertPool()
+			}
+			p := newConnectProxy(t, false, func(p *connectProxy) { p.origin = origin.Listener.Addr().String() })
+			client := proxiedClient(t, pool, WithResolver(nameResolver{"example.com": {publicV4}}), WithProxy(proxyAt(p.url("http"))))
+			var mu sync.Mutex
+			var events []string
+			record := func(e string) {
+				mu.Lock()
+				events = append(events, e)
+				mu.Unlock()
+			}
+			trace := &httptrace.ClientTrace{
+				ConnectStart:      func(string, string) { record("ConnectStart") },
+				ConnectDone:       func(string, string, error) { record("ConnectDone") },
+				TLSHandshakeStart: func() { record("TLSHandshakeStart") },
+				TLSHandshakeDone:  func(tls.ConnectionState, error) { record("TLSHandshakeDone") },
+				GotConn:           func(httptrace.GotConnInfo) { record("GotConn") },
+			}
+			req, err := http.NewRequestWithContext(httptrace.WithClientTrace(t.Context(), trace), http.MethodGet, "https://example.com/", http.NoBody)
+			if err != nil {
+				t.Fatalf("Setup: NewRequest: %v", err)
+			}
+			resp, err := client.Do(req)
+			if err == nil {
+				_ = resp.Body.Close()
+			}
+			if (err == nil) != tc.trusted {
+				t.Errorf("GET error = %v, want an error %t", err, !tc.trusted)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if !slices.Equal(events, tc.want) {
+				t.Errorf("trace events = %q, want %q", events, tc.want)
 			}
 		})
 	}
@@ -407,6 +755,42 @@ func TestWithProxy_nilDialsDirectWithTheGuard(t *testing.T) {
 			t.Errorf("proxy accepted %d connections, want 0", n)
 		}
 	})
+}
+
+// SafeTransport copies the dialer it was given: a change to that dialer
+// afterwards reaches neither the direct dial nor the proxy dial.
+func TestWithDialer_changedAfterConstructionReachesNoDial(t *testing.T) {
+	t.Parallel()
+	origin := plainOrigin(t)
+	originPort := origin.Listener.Addr().(*net.TCPAddr).AddrPort().Port()
+	p := newConnectProxy(t, false, func(p *connectProxy) { p.origin = origin.Listener.Addr().String() })
+	lan := netip.MustParsePrefix("127.0.0.0/8")
+	allowLAN := func(a netip.Addr) bool { return lan.Contains(a) || IsPublicAddr(a) }
+	noProxy := func(r *http.Request) (*url.URL, error) {
+		if r.URL.Hostname() == "nas.lan" {
+			return nil, nil
+		}
+		return p.url("http"), nil
+	}
+	d := &net.Dialer{Timeout: 5 * time.Second}
+	tr := SafeTransport(WithDialer(d), WithAddressPolicy(allowLAN), WithProxy(noProxy), WithAllowedPorts(originPort, 443),
+		WithResolver(nameResolver{"nas.lan": {netip.MustParseAddr("127.0.0.1")}, "example.com": {publicV4}}))
+	d.LocalAddr = &net.UnixAddr{Name: "changed", Net: "unix"}
+	for name, addr := range map[string]string{
+		"direct":            net.JoinHostPort("nas.lan", strconv.Itoa(int(originPort))),
+		"through the proxy": "example.com:443",
+	} {
+		t.Run(name, func(t *testing.T) {
+			conn, err := tr.DialContext(t.Context(), "tcp", addr)
+			if err != nil {
+				t.Fatalf("dial %s after the dialer changed: %v", addr, err)
+			}
+			_ = conn.Close()
+		})
+	}
+	if got := p.requests(); len(got) != 1 || got[0].line != "CONNECT 8.8.8.8:443 HTTP/1.1" {
+		t.Errorf("proxy saw %+v, want one CONNECT 8.8.8.8:443", got)
+	}
 }
 
 // A listed host is named in the tunnel and never resolved client-side, over
