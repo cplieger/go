@@ -69,12 +69,12 @@ The rule applies at every depth, in subtrees your destination ignores as well. F
 | `*ConfigError`, matching `ErrInvalidLimits` | A negative bound, which is a mistake in your code. |
 | `*LimitError`, matching `ErrLimit` | A bound fired. `Kind` names which one and `Offset` says where. |
 | `*OffsetError`, matching `ErrDuplicateKey` | An object repeated a key. `Offset` is the opening quote of the repeated member's name. |
-| `*OffsetError`, matching `ErrInvalidUTF8` | A string or an object name is not UTF-8, or holds a noncharacter under `RefuseNoncharacters`. `Offset`, which the text also gives, is at or before the string's opening quote. |
+| `*OffsetError`, matching `ErrInvalidUTF8` | A string or an object name is not UTF-8, or holds a noncharacter under `RefuseNoncharacters`. `Offset` is the string's opening quote, and the text gives a byte at or before it. |
 | `*OffsetError`, matching `ErrUnknownField` | Under `RefuseUnknownFields`, an object member named no field of its struct. `Offset` is the opening quote of the member's name, the text gives the byte where the name ends, and the error never gives the name. |
 | `*OffsetError`, matching `ErrTrailingData` | A second value, or other data, after the top-level value. `Offset` is the first byte after the value that is not whitespace. |
 | `*OffsetError`, matching `ErrMalformed` | The document is not valid JSON. `Offset`, which the text also gives, is where the last complete token ends, at or before the fault. |
 
-`Offset` is a byte offset into the document, as `LimitError.Offset` is. Read it with `errors.AsType[*jsonx.OffsetError](err)` instead of parsing the error text. `Preflight` returns the same type for a repeated key and for trailing data.
+`Offset` is a byte offset into the document, as `LimitError.Offset` is. Read it with `errors.AsType[*jsonx.OffsetError](err)` instead of parsing the error text. `Preflight` and `Decoder.End` return the same type for a repeated key and for trailing data. A syntax error inside the value they walk is `encoding/json`'s own error, and a read failure after the value is the reader's error, neither of them an `*OffsetError`.
 
 The errors in this table never quote document bytes, except the duplicate-key error, which quotes at most 64 bytes of the key. Because the quoted key is cut at 64 bytes, a redactor that matches a secret only whole will not catch a longer secret sent as a member name. If a member name can carry a secret, match `ErrDuplicateKey` with `errors.Is` and log the bare sentinel instead of the error. A failure of the decode itself, such as a type mismatch, is `encoding/json`'s own error returned unchanged, so `errors.As` still finds it. That error can quote the document. Decoding `{"at":"PRIVATE"}` into a `time.Time` field returns a parse error that names `PRIVATE`, and an error from your own `UnmarshalJSON` carries whatever your method put in it. Redact these before you log them.
 

@@ -155,9 +155,9 @@ Under `RefuseUnknownFields`, the same struct plan decides whether a member is kn
 
 Cap and budget errors carry the bound and never document bytes. `ErrArrayCap` and `ErrMapCap` errors also name the container through the `what` argument you pass, and never a map key, because at this boundary the keys are text an attacker shaped.
 
-An `ErrInvalidUTF8` error carries a byte offset at or before the string and never the string or any part of it. An `ErrDuplicateKey` error quotes the repeated key, cut to at most 64 bytes on a rune boundary and rendered with `%q`, which escapes control characters and newlines so the message stays on one line. The key is still document text. If a member name can carry a secret, log the bare sentinel instead of the error, as [Capped decoding](capped-decoding.md#errors) says.
+An `ErrInvalidUTF8` error carries the byte offset of the string's opening quote and never the string or any part of it. An `ErrDuplicateKey` error quotes the repeated key, cut to at most 64 bytes on a rune boundary and rendered with `%q`, which escapes control characters and newlines so the message stays on one line. The key is still document text. If a member name can carry a secret, log the bare sentinel instead of the error, as [Capped decoding](capped-decoding.md#errors) says.
 
-When `Open` or `Key` meets a token of the wrong kind, its error names the token's kind, such as `a string` or `'['`, and never its text. Errors from `encoding/json` itself, such as a syntax error, are returned as they are, or, when they follow the top-level value, wrapped by `End` in its `ErrTrailingData` refusal.
+When `Open` or `Key` meets a token of the wrong kind, its error names the token's kind, such as `a string` or `'['`, and never its text. Errors from `encoding/json` itself, such as a syntax error, are returned as they are, or, when they follow the top-level value, wrapped by `End` in its `ErrTrailingData` refusal. A read failure after the value with no data before it is not trailing data: `End` wraps the reader's error alone.
 
 Match each class with `errors.Is` through the wrapping error.
 

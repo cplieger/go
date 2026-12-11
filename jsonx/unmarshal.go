@@ -148,7 +148,7 @@ func (b *bounder) str(raw jsontext.Value) error {
 		}
 	}
 	if b.lim.RefuseNoncharacters && hasNoncharacter(text) {
-		return invalidText(start)
+		return invalidText(start, start)
 	}
 	if b.isName() {
 		return b.name(string(text), start)
@@ -324,13 +324,17 @@ func (b *bounder) limit(kind Kind, n int) error {
 // readFault classifies a tokenizer refusal. Whether invalid UTF-8 or a lone
 // surrogate escape caused it shows only in an unexported error value, so the
 // reads are replayed with invalid text allowed: if the refused token then
-// reads, its text was the only fault. The replay runs on refusal alone.
+// reads, its text was the only fault, and the replay locates its opening
+// quote. The replay runs on refusal alone.
 func (b *bounder) readFault() error {
 	lenient := newTokenizer(b.data, true)
+	quote := 0
 	for range b.reads + 1 {
 		var err error
 		if lenient.PeekKind() == '"' {
-			_, err = lenient.ReadValue()
+			var raw jsontext.Value
+			raw, err = lenient.ReadValue()
+			quote = int(lenient.InputOffset()) - len(raw)
 		} else {
 			_, err = lenient.ReadToken()
 		}
@@ -338,13 +342,14 @@ func (b *bounder) readFault() error {
 			return b.malformed()
 		}
 	}
-	return invalidText(int(b.dec.InputOffset()))
+	return invalidText(quote, int(b.dec.InputOffset()))
 }
 
-// invalidText builds an ErrInvalidUTF8 refusal for the string at or after
-// offset, quoting none of it.
-func invalidText(offset int) error {
-	return &OffsetError{Err: ErrInvalidUTF8, Offset: offset, detail: fmt.Sprintf(": in the string after byte %d", offset)}
+// invalidText builds an ErrInvalidUTF8 refusal for the string whose opening
+// quote is at quote, its text naming after, a byte at or before it. It quotes
+// none of the string.
+func invalidText(quote, after int) error {
+	return &OffsetError{Err: ErrInvalidUTF8, Offset: quote, detail: fmt.Sprintf(": in the string after byte %d", after)}
 }
 
 // malformed translates any other tokenizer error. Its offset is where the last

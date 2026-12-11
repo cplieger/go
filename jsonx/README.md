@@ -141,7 +141,7 @@ err := jsonx.Unmarshal(body, &rep, jsonx.Limits{MaxBytes: 8 << 20, MaxElements: 
 - A string holding invalid UTF-8 or a lone surrogate escape is refused rather than replaced with U+FFFD. A server decoding request bodies sets `RefuseNoncharacters` to refuse noncharacters as well, as I-JSON asks.
 - With `RefuseUnknownFields` set, an object member that names no field of the struct it decodes into is refused at any depth, as `Decoder.DisallowUnknownFields` judges it, so a misspelt member in a request body is an error rather than a silently dropped value. A map or `any` destination has no unknown members.
 - `LimitError` names the bound that fired. `ErrLimit`, `ErrNoDestination`, `ErrTrailingData`, `ErrMalformed`, `ErrDuplicateKey`, `ErrInvalidUTF8`, `ErrUnknownField` and `ErrInvalidLimits` match with `errors.Is`.
-- A refusal at a position in the document, `ErrMalformed`, `ErrInvalidUTF8`, `ErrDuplicateKey`, `ErrTrailingData` or `ErrUnknownField`, from `Unmarshal` or `Preflight`, is an `*OffsetError`. Read its byte `Offset` with `errors.AsType[*jsonx.OffsetError](err)` instead of parsing the error text.
+- A refusal at a position in the document is an `*OffsetError`: from `Unmarshal`, `ErrMalformed`, `ErrInvalidUTF8`, `ErrDuplicateKey`, `ErrTrailingData` or `ErrUnknownField`, and from `Preflight` or `Decoder.End`, `ErrDuplicateKey` or `ErrTrailingData`. Read its byte `Offset` with `errors.AsType[*jsonx.OffsetError](err)` instead of parsing the error text.
 
 For a shape you walk yourself, a `Decoder` reads the token stream and refuses the element that would cross your cap before it is allocated, while matching `json.Unmarshal` on well-formed input.
 

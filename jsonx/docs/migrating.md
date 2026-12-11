@@ -14,7 +14,7 @@ if oe, ok := errors.AsType[*jsonx.OffsetError](err); ok {
 }
 ```
 
-Nothing breaks. `errors.Is` still matches each sentinel, and the error text is unchanged byte for byte. The text and `Offset` give the same number for `ErrMalformed` and `ErrInvalidUTF8`. For `ErrUnknownField`, `Offset` is where the member's name starts, while the text gives where it ends. A trailing-data refusal from `Preflight` or `Decoder.End` now also matches `errors.Is(err, jsonx.ErrTrailingData)`, which it did not before.
+Nothing breaks. `errors.Is` still matches each sentinel, and the error text is unchanged byte for byte. The text and `Offset` give the same number for `ErrMalformed`. For `ErrInvalidUTF8`, `Offset` is the string's opening quote, while the text gives a byte at or before it. For `ErrUnknownField`, `Offset` is where the member's name starts, while the text gives where it ends. A trailing-data refusal from `Preflight` or `Decoder.End` now also matches `errors.Is(err, jsonx.ErrTrailingData)`, which it did not before. A read failure after the value still does not match it.
 
 ## v1.2.0
 

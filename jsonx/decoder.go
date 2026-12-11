@@ -1,6 +1,7 @@
 package jsonx
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -220,22 +221,42 @@ func (d *Decoder) Object(field func(key string) error) error {
 // End verifies the input is exhausted after the top-level value: anything
 // but io.EOF — trailing data or a syntax error — is rejected, matching
 // json.Unmarshal's whole-input strictness (json.Decoder alone would leave
-// trailing garbage unread and unreported). The refusal is an *OffsetError
-// for ErrTrailingData, wrapping the tokenizer's error alongside when there
-// is one.
+// trailing garbage unread and unreported). Trailing data is an *OffsetError
+// for ErrTrailingData, wrapping the tokenizer's error alongside when there is
+// one; a read failure after the value wraps the reader's error alone.
 func (d *Decoder) End() error {
-	// After More, InputOffset is where the next token starts. At the top
-	// level More's peek fails exactly where Token would, with the same error.
+	// After More, InputOffset is where the next token starts and the unread
+	// buffer holds that token's first byte, if the reader delivered one. At the
+	// top level More's peek fails exactly where Token would, with the same error.
 	d.dec.More()
 	trailing := &OffsetError{Err: ErrTrailingData, Offset: int(d.dec.InputOffset())}
+	pending := d.pending()
 	_, err := d.dec.Token()
 	switch {
 	case errors.Is(err, io.EOF):
 		return nil
-	case err != nil:
-		return fmt.Errorf("%w: %w", trailing, err)
-	default:
+	case err == nil:
 		return trailing
+	case !pending:
+		return fmt.Errorf("%s: %w", ErrTrailingData, err)
+	default:
+		return fmt.Errorf("%w: %w", trailing, err)
+	}
+}
+
+// pending reports whether the unread buffer holds a byte that is not JSON
+// whitespace.
+func (d *Decoder) pending() bool {
+	r := d.dec.Buffered()
+	var chunk [16]byte
+	for {
+		n, err := r.Read(chunk[:])
+		if len(bytes.TrimLeft(chunk[:n], jsonWhitespace)) > 0 {
+			return true
+		}
+		if err != nil {
+			return false
+		}
 	}
 }
 

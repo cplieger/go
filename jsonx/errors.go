@@ -33,8 +33,8 @@ var (
 	// Unicode text: invalid UTF-8, which RFC 8259 §8.1 forbids, an escaped
 	// surrogate with no partner (RFC 8259 §8.2), and a noncharacter (RFC 7493
 	// §2.1) when Limits.RefuseNoncharacters is set. Its *OffsetError's Offset
-	// is at or before the string's opening quote, and the error carries no
-	// document bytes.
+	// is the string's opening quote, the text gives a byte at or before it, and
+	// the error carries no document bytes.
 	ErrInvalidUTF8 = errors.New("jsonx: invalid Unicode text in a string")
 	// ErrUnknownField reports, under Limits.RefuseUnknownFields, an object
 	// member that names no field of the struct it decodes into. Its
@@ -60,8 +60,13 @@ type OffsetError struct {
 
 var _ error = (*OffsetError)(nil)
 
-// Error implements error.
-func (e *OffsetError) Error() string { return e.Err.Error() + e.detail }
+// Error implements error. A zero OffsetError renders its offset alone.
+func (e *OffsetError) Error() string {
+	if e.Err == nil {
+		return "jsonx: refused at byte " + strconv.Itoa(e.Offset)
+	}
+	return e.Err.Error() + e.detail
+}
 
 // Unwrap returns Err.
 func (e *OffsetError) Unwrap() error { return e.Err }

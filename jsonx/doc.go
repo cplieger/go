@@ -62,8 +62,9 @@
 // json.Unmarshal resolves silently.
 //
 // Errors wrap [ErrArrayCap], [ErrMapCap], [ErrElementBudget] and
-// [ErrDuplicateKey], which match with errors.Is. A refusal at a position in
-// the document, from either entry point, is an [*OffsetError], whose byte
-// Offset errors.AsType reads without parsing the text. The null, empty and
+// [ErrDuplicateKey], which match with errors.Is. [Unmarshal]'s positioned
+// refusals, Preflight's ErrDuplicateKey and [Decoder.End]'s ErrTrailingData are
+// an [*OffsetError], whose byte Offset errors.AsType reads without parsing the
+// text; a Decoder syntax error stays encoding/json's. The null, empty and
 // repeated-key rules in full are in docs/capped-decoding-internals.md.
 package jsonx

@@ -2,8 +2,10 @@ package jsonx_test
 
 import (
 	"errors"
+	"io"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/cplieger/go/jsonx"
 )
@@ -45,6 +47,19 @@ func positionedCases() []positionedCase {
 		{
 			"invalid UTF-8 in a string opening at byte 1", unmarshal("[\"\xff\"]", new(any), jsonx.Limits{}),
 			jsonx.ErrInvalidUTF8, 1, "jsonx: invalid Unicode text in a string: in the string after byte 1",
+		},
+		{
+			"invalid UTF-8 in a string opening at byte 5 after a comma and a space",
+			unmarshal("[1 , \"\xff\"]", new(any), jsonx.Limits{}),
+			jsonx.ErrInvalidUTF8, 5, "jsonx: invalid Unicode text in a string: in the string after byte 2",
+		},
+		{
+			"a lone surrogate in a member value opening at byte 6", unmarshal(`{"a": "\ud800"}`, new(any), jsonx.Limits{}),
+			jsonx.ErrInvalidUTF8, 6, "jsonx: invalid Unicode text in a string: in the string after byte 4",
+		},
+		{
+			"invalid UTF-8 in a member name opening at byte 8", unmarshal("{\"a\":1, \"b\xff\":2}", new(any), jsonx.Limits{}),
+			jsonx.ErrInvalidUTF8, 8, "jsonx: invalid Unicode text in a string: in the string after byte 6",
 		},
 		{
 			"a noncharacter in a string opening at byte 1",
@@ -124,5 +139,33 @@ func TestPositionedRefusalTextIsUnchanged(t *testing.T) {
 				t.Errorf("Error() = %q, want %q", got, tc.text)
 			}
 		})
+	}
+}
+
+func TestPreflightReadFailureAfterTheValueIsNotTrailingData(t *testing.T) {
+	reset := errors.New("connection reset")
+	for _, body := range []string{"{}", "{} \n"} {
+		err := jsonx.Preflight(io.MultiReader(strings.NewReader(body), iotest.ErrReader(reset)))
+		if !errors.Is(err, reset) {
+			t.Fatalf("Preflight(%q, then a read error) = %v, want the read error", body, err)
+		}
+		if errors.Is(err, jsonx.ErrTrailingData) {
+			t.Errorf("Preflight(%q, then a read error) = %v, matches ErrTrailingData", body, err)
+		}
+		if _, ok := errors.AsType[*jsonx.OffsetError](err); ok {
+			t.Errorf("Preflight(%q, then a read error) = %v, is an *OffsetError", body, err)
+		}
+		if want := "jsonx: trailing data after top-level value: connection reset"; err.Error() != want {
+			t.Errorf("Error() = %q, want %q", err.Error(), want)
+		}
+	}
+}
+
+func TestZeroOffsetErrorRendersItsOffset(t *testing.T) {
+	if got, want := (&jsonx.OffsetError{}).Error(), "jsonx: refused at byte 0"; got != want {
+		t.Errorf("zero OffsetError Error() = %q, want %q", got, want)
+	}
+	if got, want := (&jsonx.OffsetError{Offset: 7}).Error(), "jsonx: refused at byte 7"; got != want {
+		t.Errorf("OffsetError{Offset: 7} Error() = %q, want %q", got, want)
 	}
 }
