@@ -494,9 +494,9 @@ func routeRequest(ctx context.Context, scheme, authority string) *http.Request {
 // sharing the dial's deadline between them as a direct dial shares its
 // addresses', so a dialer Timeout bounds the tunnels under net/http's
 // deadline-free dial context.
-// Only a refusal, unavailable answer, close or timeout after the proxy has the whole tunnel
-// request moves on to the next target; any other failure is the proxy's own
-// and would repeat.
+// Only a refusal, unavailable answer, close or timeout after the proxy has
+// the whole tunnel request moves on to the next target; any other failure is
+// the proxy's own and would repeat.
 func (p *proxyDialer) tunnel(ctx context.Context, pt *proxyTarget, targets []tunnelTarget, port uint16) (net.Conn, error) {
 	proxyIPs, err := p.proxyIPs(ctx, pt.host)
 	if err != nil {
