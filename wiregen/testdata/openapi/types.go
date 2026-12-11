@@ -122,10 +122,16 @@ type ItemParams struct {
 	ID ID `json:"id"`
 }
 
+// Cursor names the item a list resumes after.
+type Cursor string
+
+// Bytes bounds a Cursor.
+func (Cursor) Bytes() (lo, hi int) { return 0, 64 }
+
 // ListQuery is a query string.
 type ListQuery struct {
 	Limit  *Limit `json:"limit,omitempty"`
-	Cursor string `json:"cursor"`
+	Cursor Cursor `json:"cursor"`
 }
 
 // Problem is the error envelope.

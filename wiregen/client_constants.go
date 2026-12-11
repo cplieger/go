@@ -52,7 +52,7 @@ func (g *generator) emitTableMaps(w *strings.Builder) {
 				continue
 			}
 			seen[er.Code] = true
-			// tableEndpoint refused a code the catalog lacks.
+			// Derive, which Generate requires, refuses a code the catalog lacks.
 			spec, _ := t.Catalog.Lookup(er.Code)
 			// The flags are the code's x-error-codes entry, as the spec's lists are.
 			noEffect, _ := er.entry["no_effect"].(bool)

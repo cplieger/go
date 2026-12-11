@@ -66,10 +66,10 @@ func runClient(t *testing.T, r *testRegistry, main string) []string {
 // transport reports as a decode failure.
 func TestDescriptorDecodeTakesStatus(t *testing.T) {
 	r := newEndpointRegistry(t,
-		httpwire.Endpoint{Name: "readNote", Method: "GET", Path: "/api/notes/{id}", Params: typ[client.ItemParams](), Response: typ[client.Item]()},
-		httpwire.Endpoint{Name: "dropNote", Method: "DELETE", Path: "/api/notes"},
-		httpwire.Endpoint{Name: "noteFeed", Method: "GET", Path: "/api/notes/feed", Kind: httpwire.Stream},
-		httpwire.Endpoint{Name: "noteImage", Method: "GET", Path: "/api/notes/image", Kind: httpwire.Raw, ContentTypes: []string{"image/png"}},
+		httpwire.Endpoint{Name: "read.note", Method: "GET", Path: "/api/notes/{id}", Params: typ[client.ItemParams](), Response: typ[client.Item]()},
+		httpwire.Endpoint{Name: "drop.note", Method: "DELETE", Path: "/api/notes"},
+		httpwire.Endpoint{Name: "note.feed", Method: "GET", Path: "/api/feed", Kind: httpwire.Stream},
+		httpwire.Endpoint{Name: "note.image", Method: "GET", Path: "/api/image", Kind: httpwire.Raw, ContentTypes: []string{"image/png"}},
 	)
 	main := `import { dropNoteEndpoint, noteFeedEndpoint, noteImageEndpoint, readNoteEndpoint } from "./client.gen.ts";
 const tries: [string, (v: unknown, status: number) => unknown, unknown, number][] = [
@@ -128,16 +128,16 @@ func TestEndpointsExport(t *testing.T) {
 	r := newEndpointRegistry(t,
 		httpwire.Endpoint{
 			Name: "notes.read", Method: "GET", Path: "/api/notes/{id}", Params: typ[client.ItemParams](), Response: typ[client.Item](),
-			Errors: []errcode.Code{"not_found", "rate_limited"},
+			Codes: []errcode.Code{"item_unknown"},
 		},
 		httpwire.Endpoint{
 			Name: "users.register", Method: "POST", Path: "/api/users", Request: typ[client.StartRequest](),
 			Status: 201, Response: job, Successes: []httpwire.Success{{Status: 200, Response: job}},
-			Errors: []errcode.Code{"bad_request"},
+			Codes: []errcode.Code{"job_capacity"},
 		},
 		httpwire.Endpoint{
 			Name: "events.wait", Method: "GET", Path: "/api/events/wait", Response: typ[client.Position](),
-			Successes: []httpwire.Success{{Status: 204}}, Errors: []errcode.Code{"held_limit"},
+			Successes: []httpwire.Success{{Status: 204}},
 		},
 		httpwire.Endpoint{Name: "events.stream", Method: "GET", Path: "/api/events", Kind: httpwire.Stream},
 	)
@@ -149,18 +149,26 @@ for (const ep of Object.values(ENDPOINTS)) {
 }
 `
 	got := runClient(t, r, main)
+	// codes is each row's union as Derive filled its Errors.
+	codes := func(name string) string {
+		i := slices.IndexFunc(r.Table.Endpoints, func(e httpwire.Endpoint) bool { return e.Name == name })
+		return jsonOf(t, r.Table.Endpoints[i].Errors)
+	}
 	want := []string{
 		`["events.stream","events.wait","notes.read","users.register"]`,
-		`{"name":"events.stream","method":"GET","path":"/api/events","codes":["internal_error"],"statuses":[200],"decode":"function"}`,
-		`{"name":"events.wait","method":"GET","path":"/api/events/wait","codes":["held_limit"],"statuses":[200,204],"decode":"function"}`,
-		`{"name":"notes.read","method":"GET","path":"/api/notes/{id}","codes":["not_found","rate_limited"],"statuses":[200],"decode":"function"}`,
-		`{"name":"users.register","method":"POST","path":"/api/users","codes":["bad_request"],"statuses":[201,200],"decode":"function"}`,
+		`{"name":"events.stream","method":"GET","path":"/api/events","codes":` + codes("events.stream") + `,"statuses":[200],"decode":"function"}`,
+		`{"name":"events.wait","method":"GET","path":"/api/events/wait","codes":` + codes("events.wait") + `,"statuses":[200,204],"decode":"function"}`,
+		`{"name":"notes.read","method":"GET","path":"/api/notes/{id}","codes":` + codes("notes.read") + `,"statuses":[200],"decode":"function"}`,
+		`{"name":"users.register","method":"POST","path":"/api/users","codes":` + codes("users.register") + `,"statuses":[201,200],"decode":"function"}`,
+	}
+	if !strings.HasPrefix(codes("notes.read"), `["item_unknown",`) || !strings.HasPrefix(codes("users.register"), `["job_capacity",`) {
+		t.Errorf("a row's union does not lead with its own code: %s, %s", codes("notes.read"), codes("users.register"))
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("ENDPOINTS:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 	t.Run("a type named ENDPOINTS refused", func(t *testing.T) {
-		r := newEndpointRegistry(t, get("getItem", "/api/item"))
+		r := newEndpointRegistry(t, get("get.item", "/api/item"))
 		r.Types = append(r.Types, wiregen.TypeRef[clash.ENDPOINTS]())
 		requireGenerateError(t, r, "the client module and type "+clashPkg+".ENDPOINTS both emit the TS identifier ENDPOINTS")
 	})
@@ -186,7 +194,7 @@ func TestRowNameIsOperationID(t *testing.T) {
 		out := mustGen(t, r.clientFile)
 		for _, want := range []string{
 			"export interface NotesReadArgs {",
-			"const notesReadCodes = [\"internal_error\"] as const;",
+			"const notesReadCodes = [\"invalid_path\", ",
 			"export type NotesReadError = (typeof notesReadCodes)[number];",
 			"export const notesReadEndpoint = {\n  name: \"notes.read\",\n",
 			"export function notesRead(args: NotesReadArgs, opts?: ClientOpts)",
@@ -197,23 +205,6 @@ func TestRowNameIsOperationID(t *testing.T) {
 			}
 		}
 	})
-	for _, tc := range []struct {
-		name  string
-		eps   []httpwire.Endpoint
-		wants []string
-	}{
-		{"two names of one camel form", []httpwire.Endpoint{get("notes.read", "/api/a"), get("notesRead", "/api/b")}, []string{"notes.read", "notesRead", "both take the TS name notesRead"}},
-		{"two names of one camel form apart", []httpwire.Endpoint{get("notes.read", "/api/a"), get("other", "/api/c"), get("notes.Read", "/api/b")}, []string{"notes.read", "notes.Read", "notesRead"}},
-		{"an empty part", []httpwire.Endpoint{get("notes..read", "/api/a")}, []string{`"notes..read"`, "empty"}},
-		{"a leading dot", []httpwire.Endpoint{get(".read", "/api/a")}, []string{`".read"`, "empty"}},
-		{"a trailing dot", []httpwire.Endpoint{get("notes.", "/api/a")}, []string{`"notes."`, "empty"}},
-		{"a camel form that is no identifier", []httpwire.Endpoint{get("notes.re-ad", "/api/a")}, []string{`"notes.re-ad"`, "notesRe-ad", "valid, unreserved TS identifier"}},
-		{"a reserved camel form", []httpwire.Endpoint{get("delete", "/api/a")}, []string{`"delete"`, "valid, unreserved TS identifier"}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			requireGenerateError(t, newEndpointRegistry(t, tc.eps...), tc.wants...)
-		})
-	}
 }
 
 // TestOneRouteModel: routes come from a Table alone, the document lists

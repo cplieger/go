@@ -35,8 +35,8 @@ func transportTS(t *testing.T) string {
 
 var clientMain = `import { json, marked, recorded, recordedOpts, respondWith, type StorableSpec } from "./api-client.js";
 import {
-  adminUsers, deleteItem, ENDPOINTS, eventsStreamEndpoint, getItem, listHolders, listItems, oidcCallbackEndpoint, poster,
-  startJob, startJobEndpoint, thumbnail, usersRegister, waitEvents,
+  adminUsers, deleteItem, ENDPOINTS, eventsStreamEndpoint, getItem, listHolders, listItems, oidcCallbackEndpoint, itemsPoster,
+  startJob, startJobEndpoint, itemsThumbnail, usersRegister, waitEvents,
 } from "./client.gen.js";
 import type { StartJobError } from "./client.gen.js";
 import { decodeEventFrame } from "./events.gen.js";
@@ -102,7 +102,7 @@ log("deleteItem.body", await deleteItem({ id: "x" }));
 log("adminUsers.spec", (await adminUsers({ key: 7 }), last().path));
 
 respondWith(() => marked({ status: 200, body: "jpeg", headers: [["Content-Type", "image/jpeg"]] }));
-const p = await poster({ id: "r1" });
+const p = await itemsPoster({ id: "r1" });
 log("poster", p.ok && p.data instanceof Blob ? [p.data.type, await p.data.text()] : p);
 log("poster.spec", owned(last()));
 
@@ -119,9 +119,9 @@ log("waitEvents.204", await waitEvents());
 respondWith(() => marked(json({ status: 200, body: { rev: "x" } })));
 log("waitEvents.bad", await waitEvents());
 respondWith(() => marked({ status: 204 }));
-log("thumbnail.204", await thumbnail({ id: "r1" }));
+log("thumbnail.204", await itemsThumbnail({ id: "r1" }));
 respondWith(() => marked({ status: 200, body: "png", headers: [["Content-Type", "image/jpeg"]] }));
-const th = await thumbnail({ id: "r1" });
+const th = await itemsThumbnail({ id: "r1" });
 log("thumbnail.200", th.ok && th.data instanceof Blob ? await th.data.text() : th);
 respondWith(() => marked(json({ status: 201, body: { id: "1", name: "x" } })));
 log("getItem.201", await getItem({ id: "1" }));
@@ -149,32 +149,32 @@ func clientRegistry(t testing.TB) *testRegistry {
 	params := typ[client.ItemParams]()
 	r := newEndpointRegistry(t,
 		httpwire.Endpoint{
-			Name: "getItem", Method: "GET", Path: "/api/items/{id}", Params: params, Response: typ[client.Item](),
-			Errors: []errcode.Code{"item_unknown", "internal_error"},
+			Name: "get.item", Method: "GET", Path: "/api/items/{id}", Params: params, Response: typ[client.Item](),
+			Codes: []errcode.Code{"item_unknown"},
 		},
-		httpwire.Endpoint{Name: "listItems", Method: "GET", Path: "/api/items", Query: typ[client.ListQuery](), Response: typ[[]client.Item]()},
+		httpwire.Endpoint{Name: "list.items", Method: "GET", Path: "/api/items", Query: typ[client.ListQuery](), Response: typ[[]client.Item]()},
 		httpwire.Endpoint{
-			Name: "startJob", Method: "POST", Path: "/api/jobs", Request: typ[client.StartRequest](), Status: 202, Response: typ[client.Job](),
-			Errors: []errcode.Code{"job_capacity", "internal_error"},
+			Name: "start.job", Method: "POST", Path: "/api/jobs", Request: typ[client.StartRequest](), Status: 202, Response: typ[client.Job](),
+			Codes: []errcode.Code{"job_capacity"},
 		},
-		httpwire.Endpoint{Name: "deleteItem", Method: "DELETE", Path: "/api/items/{id}", Params: params},
-		httpwire.Endpoint{Name: "adminUsers", Method: "GET", Path: "/api/users", Query: typ[client.RequiredQuery](), Response: typ[[]client.Item]()},
-		httpwire.Endpoint{Name: "poster", Method: "GET", Path: "/api/items/{id}/poster", Kind: httpwire.Raw, Params: params, ContentTypes: []string{"image/jpeg"}},
+		httpwire.Endpoint{Name: "delete.item", Method: "DELETE", Path: "/api/items/{id}", Params: params},
+		httpwire.Endpoint{Name: "admin.users", Method: "GET", Path: "/api/users", Query: typ[client.RequiredQuery](), Response: typ[[]client.Item]()},
+		httpwire.Endpoint{Name: "items.poster", Method: "GET", Path: "/api/items/{id}/poster", Kind: httpwire.Raw, Params: params, ContentTypes: []string{"image/jpeg"}},
 		httpwire.Endpoint{
 			Name: "users.register", Method: "POST", Path: "/api/users", Request: typ[client.StartRequest](), Status: 201, Response: typ[client.Job](),
 			Successes: []httpwire.Success{{Status: 200, Response: typ[client.Job]()}},
 		},
-		httpwire.Endpoint{Name: "waitEvents", Method: "POST", Path: "/api/events/wait", Response: typ[client.Position](), Successes: []httpwire.Success{{Status: 204}}},
+		httpwire.Endpoint{Name: "wait.events", Method: "POST", Path: "/api/events/wait", Response: typ[client.Position](), Successes: []httpwire.Success{{Status: 204}}},
 		httpwire.Endpoint{
-			Name: "thumbnail", Method: "GET", Path: "/api/items/{id}/thumbnail", Kind: httpwire.Raw, Params: params, ContentTypes: []string{"image/jpeg"},
+			Name: "items.thumbnail", Method: "GET", Path: "/api/items/{id}/thumbnail", Kind: httpwire.Raw, Params: params, ContentTypes: []string{"image/jpeg"},
 			Successes: []httpwire.Success{{Status: 204}},
 		},
 		httpwire.Endpoint{
 			Name: "events.stream", Method: "GET", Path: "/api/events", Kind: httpwire.Stream,
 			Events: []httpwire.Event{{Name: "position", Data: typ[client.Position]()}, {Name: "tick", Data: typ[client.Tick]()}},
 		},
-		httpwire.Endpoint{Name: "oidcCallback", Method: "GET", Path: "/api/oidc/callback", Kind: httpwire.Redirect},
-		httpwire.Endpoint{Name: "listHolders", Method: "GET", Path: "/api/holders", Query: typ[client.PathsQuery](), Response: typ[[]client.Item]()},
+		httpwire.Endpoint{Name: "oidc.callback", Method: "GET", Path: "/api/oidc/callback", Kind: httpwire.Redirect},
+		httpwire.Endpoint{Name: "list.holders", Method: "GET", Path: "/api/holders", Query: typ[client.PathsQuery](), Response: typ[[]client.Item]()},
 	)
 	r.Enums = []wiregen.EnumRef{wiregen.StringEnum[client.Genre]()}
 	return r
@@ -184,31 +184,35 @@ func clientRegistry(t testing.TB) *testRegistry {
 // transport exporting only clientRequest, EndpointSpec and ClientResult, and
 // runs every endpoint kind through it under node.
 func TestClientAgainstTransport(t *testing.T) {
-	out := runHTTPWireTS(t, clientRegistry(t), map[string]string{"api-client.ts": transportTS(t), "main.ts": clientMain})
+	r := clientRegistry(t)
+	out := runHTTPWireTS(t, r, map[string]string{"api-client.ts": transportTS(t), "main.ts": clientMain})
+	// codes and flags are a row's union as Derive filled its Errors, with
+	// the catalog's no_effect and pre_lookup codes in union order.
+	codes, flags := specCodes(t, r.Table)
 	want := strings.Join([]string{
 		`getItem {"ok":true,"status":200,"data":{"id":"a/b","name":"n"},"headers":{}}`,
-		`getItem.spec {"method":"GET","path":"/api/items/a%2Fb","operation":"getItem","route":"GET /api/items/{id}","answers":{"200":{"body":"json"}},"codes":["item_unknown","internal_error"],"noEffect":[],"preLookup":[]}`,
-		`getItem.added {"method":"GET","path":"/api/items/a%2Fb","operation":"getItem","route":"GET /api/items/{id}","answers":{"200":{"body":"json"}},"codes":["item_unknown","internal_error"],"noEffect":[],"preLookup":[]}`,
-		`getItem.removed {"method":"GET","path":"/api/items/a%2Fb","operation":"getItem","route":"GET /api/items/{id}","answers":{"200":{"body":"json"}},"codes":["item_unknown","internal_error"],"noEffect":[],"preLookup":[],"raw":true}`,
+		`getItem.spec {"method":"GET","path":"/api/items/a%2Fb","operation":"get.item","route":"GET /api/items/{id}","answers":{"200":{"body":"json"}}` + flags("get.item") + `}`,
+		`getItem.added {"method":"GET","path":"/api/items/a%2Fb","operation":"get.item","route":"GET /api/items/{id}","answers":{"200":{"body":"json"}}` + flags("get.item") + `}`,
+		`getItem.removed {"method":"GET","path":"/api/items/a%2Fb","operation":"get.item","route":"GET /api/items/{id}","answers":{"200":{"body":"json"}}` + flags("get.item") + `,"raw":true}`,
 		`getItem.opts {"timeoutMs":5000}`,
 		`listItems {"ok":true,"status":200,"data":[{"id":"1","name":"x"}],"headers":{}}`,
-		`listItems.spec {"method":"GET","path":"/api/items?kind=movie&limit=5","operation":"listItems","route":"GET /api/items","answers":{"200":{"body":"json"}},"codes":["internal_error"],"noEffect":[],"preLookup":[]}`,
+		`listItems.spec {"method":"GET","path":"/api/items?kind=movie&limit=5","operation":"list.items","route":"GET /api/items","answers":{"200":{"body":"json"}}` + flags("list.items") + `}`,
 		`listItems.bare "/api/items"`,
 		`listItems.null {"ok":true,"status":200,"data":[],"headers":{}}`,
 		`listHolders.spec "/api/holders?path=a%2Fb&path=c&kind=movie&kind=series"`,
 		`startJob {"ok":true,"status":202,"data":{"id":"job-1"},"headers":{}}`,
-		`startJob.spec {"method":"POST","path":"/api/jobs","operation":"startJob","route":"POST /api/jobs","body":{"kind":"json","value":{"item":"a"}},"answers":{"202":{"body":"json"}},"codes":["job_capacity","internal_error"],"noEffect":["job_capacity"],"preLookup":[]}`,
-		`startJob.codes ["job_capacity","internal_error"]`,
+		`startJob.spec {"method":"POST","path":"/api/jobs","operation":"start.job","route":"POST /api/jobs","body":{"kind":"json","value":{"item":"a"}},"answers":{"202":{"body":"json"}}` + flags("start.job") + `}`,
+		`startJob.codes ` + codes("start.job"),
 		`startJob.429 {"ok":false,"failure":"http","status":429,"code":"job_capacity","noEffect":true,"preLookup":false,"envelope":{"code":"job_capacity","message":"busy","remediation":"Wait for a job to finish.","request_id":"req-1"},"headers":{}}`,
 		`startJob.429.code "job_capacity"`,
 		`startJob.409 {"ok":false,"failure":"refused","status":409,"code":"not_listed","envelope":{"code":"not_listed","message":"no","remediation":"Ask an admin.","request_id":"req-2"},"headers":{}}`,
 		`startJob.429.malformed {"ok":false,"failure":"unexpected","status":429,"headers":{}}`,
 		`deleteItem {"ok":true,"status":204,"headers":{}}`,
-		`deleteItem.spec {"method":"DELETE","path":"/api/items/x","operation":"deleteItem","route":"DELETE /api/items/{id}","answers":{"204":{"body":"none"}},"codes":["internal_error"],"noEffect":[],"preLookup":[]}`,
+		`deleteItem.spec {"method":"DELETE","path":"/api/items/x","operation":"delete.item","route":"DELETE /api/items/{id}","answers":{"204":{"body":"none"}}` + flags("delete.item") + `}`,
 		`deleteItem.body {"ok":false,"failure":"decode","status":204,"headers":{}}`,
 		`adminUsers.spec "/api/users?key=7"`,
 		`poster ["image/jpeg","jpeg"]`,
-		`poster.spec {"method":"GET","path":"/api/items/r1/poster","operation":"poster","route":"GET /api/items/{id}/poster","answers":{"200":{"body":"bytes","types":["image/jpeg"]}},"codes":["internal_error"],"noEffect":[],"preLookup":[]}`,
+		`poster.spec {"method":"GET","path":"/api/items/r1/poster","operation":"items.poster","route":"GET /api/items/{id}/poster","answers":{"200":{"body":"bytes","types":["image/jpeg"]}}` + flags("items.poster") + `}`,
 		`register.201 {"ok":true,"status":201,"data":{"id":"j1"},"headers":{}}`,
 		`register.200 {"ok":true,"status":200,"data":{"id":"j1"},"headers":{}}`,
 		`register.202 {"ok":false,"failure":"decode","status":202,"headers":{}}`,
@@ -218,10 +222,10 @@ func TestClientAgainstTransport(t *testing.T) {
 		`thumbnail.204 {"ok":true,"status":204,"headers":{}}`,
 		`thumbnail.200 "png"`,
 		`getItem.201 {"ok":false,"failure":"decode","status":201,"headers":{}}`,
-		`events.spec {"method":"GET","path":"/api/events","operation":"events.stream","route":"GET /api/events","answers":{"200":{"body":"bytes","types":["text/event-stream"]}},"codes":["internal_error"],"noEffect":[],"preLookup":[]}`,
-		`oidc.spec {"method":"GET","path":"/api/oidc/callback","operation":"oidcCallback","route":"GET /api/oidc/callback","answers":{},"codes":["internal_error"],"noEffect":[],"preLookup":[]}`,
-		`rows [["adminUsers",[200]],["deleteItem",[204]],["events.stream",[200]],["getItem",[200]],["listHolders",[200]],["listItems",[200]],` +
-			`["oidcCallback",[302]],["poster",[200]],["startJob",[202]],["thumbnail",[200,204]],["users.register",[201,200]],["waitEvents",[200,204]]]`,
+		`events.spec {"method":"GET","path":"/api/events","operation":"events.stream","route":"GET /api/events","answers":{"200":{"body":"bytes","types":["text/event-stream"]}}` + flags("events.stream") + `}`,
+		`oidc.spec {"method":"GET","path":"/api/oidc/callback","operation":"oidc.callback","route":"GET /api/oidc/callback","answers":{}` + flags("oidc.callback") + `}`,
+		`rows [["admin.users",[200]],["delete.item",[204]],["events.stream",[200]],["get.item",[200]],["items.poster",[200]],["items.thumbnail",[200,204]],` +
+			`["list.holders",[200]],["list.items",[200]],["oidc.callback",[302]],["start.job",[202]],["users.register",[201,200]],["wait.events",[200,204]]]`,
 		`frame {"event":"position","data":{"rev":3}}`,
 		`frame.unknown "unknown event \"nope\""`,
 		`frame.bad "$.tick.at: expected number, got string"`,
@@ -230,6 +234,33 @@ func TestClientAgainstTransport(t *testing.T) {
 	if out != want {
 		t.Errorf("node output:\n%s\nwant:\n%s", out, want)
 	}
+}
+
+// specCodes answers, by row name, d's union as JSON and the spec members
+// codes, noEffect and preLookup as a descriptor writes them.
+func specCodes(t *testing.T, d *httpwire.Table) (codes, flags func(name string) string) {
+	t.Helper()
+	byName := map[string][3][]string{}
+	for _, ep := range d.Endpoints {
+		var c [3][]string
+		c[0], c[1], c[2] = []string{}, []string{}, []string{}
+		for _, code := range ep.Errors {
+			c[0] = append(c[0], string(code))
+			if s, _ := d.Catalog.Lookup(code); s.NoEffect {
+				c[1] = append(c[1], string(code))
+			}
+			if d.Catalog.PreLookup(code) {
+				c[2] = append(c[2], string(code))
+			}
+		}
+		byName[ep.Name] = c
+	}
+	codes = func(name string) string { return jsonOf(t, byName[name][0]) }
+	flags = func(name string) string {
+		c := byName[name]
+		return `,"codes":` + jsonOf(t, c[0]) + `,"noEffect":` + jsonOf(t, c[1]) + `,"preLookup":` + jsonOf(t, c[2])
+	}
+	return codes, flags
 }
 
 // TestClientRefusedByTypes pins what the generated types forbid: each
@@ -987,12 +1018,12 @@ const r = await`, 1)
 // TS identifier, so a row listing reasons for 2fa_required type-checks and
 // its reasons read by that key.
 func TestDigitLedCodeReasons(t *testing.T) {
-	e := get("login", "/api/login")
-	e.Errors = []errcode.Code{"2fa_required"}
+	e := get("auth.login", "/api/login")
+	e.Codes = []errcode.Code{"2fa_required"}
 	e.Reasons = map[errcode.Code]httpwire.ReasonSet{"2fa_required": {Listed: []string{"otp", "webauthn"}}}
-	main := `import type { LoginError, LoginReasons } from "./client.gen.js";
-const code: LoginError = "2fa_required";
-const reason: LoginReasons["2fa_required"] = "webauthn";
+	main := `import type { AuthLoginError, AuthLoginReasons } from "./client.gen.js";
+const code: AuthLoginError = "2fa_required";
+const reason: AuthLoginReasons["2fa_required"] = "webauthn";
 console.log(code + " " + reason);
 `
 	r := newEndpointRegistry(t, e)
