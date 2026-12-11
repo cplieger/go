@@ -3,8 +3,6 @@ package httpclient_test
 import (
 	"errors"
 	"net"
-	"net/http"
-	"net/url"
 	"strconv"
 	"syscall"
 	"testing"
@@ -29,8 +27,7 @@ func TestProxyConnectErrorOf_reads_each_reason_from_a_raw_client(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			pc := mk(t)
-			client := httpclient.New(5*time.Second, httpclient.WithProxy(func(*http.Request) (*url.URL, error) { return pc.proxy, nil }))
-			err := get(t, client, "https://"+proxyTarget+"/")
+			err := get(t, pc.newClient(t), "https://"+proxyTarget+"/")
 			pce, ok := httpclient.ProxyConnectErrorOf(err)
 			if !ok || pce == nil {
 				t.Fatalf("ProxyConnectErrorOf(%q) = %v, %v; want a *ProxyConnectError", httpclient.LogSafeError(err), pce, ok)

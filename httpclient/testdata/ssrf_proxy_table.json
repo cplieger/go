@@ -23,7 +23,8 @@
     {"fixture": "closed_port", "scheme": "socks5", "httpclient": "proxy_dial_failed", "ssrf": "dial_failed", "cause": "refused", "transient": true},
     {"fixture": "unresolvable_name", "scheme": "http", "httpclient": "proxy_lookup_failed", "ssrf": "lookup_failed", "cause": "dns", "transient": true},
     {"fixture": "untrusted_certificate", "scheme": "https", "httpclient": "proxy_tls_failed", "ssrf": "tls_failed", "cause": "tls", "transient": false},
-    {"fixture": "tls_alert", "scheme": "https", "httpclient": "proxy_tls_failed", "ssrf": "tls_failed", "cause": "tls", "transient": false}
+    {"fixture": "tls_alert", "scheme": "https", "httpclient": "proxy_tls_failed", "ssrf": "tls_failed", "cause": "tls", "transient": false},
+    {"fixture": "stalled_tls_handshake", "scheme": "https", "httpclient": "proxy_dial_failed", "ssrf": "timeout", "cause": "timeout", "transient": true, "note": "ssrf names a handshake past its deadline timeout; httpclient reads it as proxy_dial_failed with CauseTimeout"}
   ],
   "proxy_urls": [
     {"url":"http://proxy:3128", "proxy_func":"accept", "check_proxy_url":"accept", "relation":"agree"},

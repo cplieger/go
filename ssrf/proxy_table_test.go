@@ -112,7 +112,7 @@ func TestSharedProxyTable_connectAnswers(t *testing.T) {
 }
 
 // Each failure to reach the proxy fails a dial through WithProxy with the
-// table's label.
+// table's label. The stalled handshake waits out the 10-second bound.
 func TestSharedProxyTable_dialFailures(t *testing.T) {
 	t.Parallel()
 	for _, row := range loadSharedProxyTable(t).DialFailures {
@@ -132,6 +132,8 @@ func TestSharedProxyTable_dialFailures(t *testing.T) {
 				u.Host = newConnectProxy(t, true, nil).srv.Listener.Addr().String()
 			case "tls_alert":
 				u.Host = alertingTLSProxy(t)
+			case "stalled_tls_handshake":
+				u.Host = stalledTLSProxy(t)
 			default:
 				t.Fatalf("unknown fixture %q", row.Fixture)
 			}
@@ -196,9 +198,9 @@ func TestSharedProxyTable_proxyURLs(t *testing.T) {
 	}
 }
 
-// alertingTLSProxy answers every TLS ClientHello with a fatal
-// handshake_failure alert record (RFC 5246 section 7.2).
-func alertingTLSProxy(t *testing.T) string {
+// rawProxy is a loopback listener that runs serve on each connection it
+// accepts, for up to 15 seconds.
+func rawProxy(t *testing.T, serve func(net.Conn)) string {
 	t.Helper()
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -213,12 +215,28 @@ func alertingTLSProxy(t *testing.T) string {
 			}
 			go func() {
 				defer c.Close()
-				_ = c.SetDeadline(time.Now().Add(10 * time.Second))
-				_, _ = c.Read(make([]byte, 1024))
-				_, _ = c.Write([]byte{0x15, 0x03, 0x03, 0x00, 0x02, 0x02, 0x28})
-				_, _ = io.Copy(io.Discard, c)
+				_ = c.SetDeadline(time.Now().Add(15 * time.Second))
+				serve(c)
 			}()
 		}
 	}()
 	return l.Addr().String()
+}
+
+// alertingTLSProxy answers every TLS ClientHello with a fatal
+// handshake_failure alert record (RFC 5246 section 7.2).
+func alertingTLSProxy(t *testing.T) string {
+	t.Helper()
+	return rawProxy(t, func(c net.Conn) {
+		_, _ = c.Read(make([]byte, 1024))
+		_, _ = c.Write([]byte{0x15, 0x03, 0x03, 0x00, 0x02, 0x02, 0x28})
+		_, _ = io.Copy(io.Discard, c)
+	})
+}
+
+// stalledTLSProxy accepts TCP and never answers the TLS ClientHello, so the
+// handshake waits out proxyHandshakeTimeout.
+func stalledTLSProxy(t *testing.T) string {
+	t.Helper()
+	return rawProxy(t, func(c net.Conn) { _, _ = io.Copy(io.Discard, c) })
 }

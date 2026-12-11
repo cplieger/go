@@ -60,6 +60,7 @@ type dialFailureRow struct {
 	HTTPClient string `json:"httpclient"`
 	SSRF       string `json:"ssrf"`
 	Cause      string `json:"cause"`
+	Note       string `json:"note"`
 	Transient  bool   `json:"transient"`
 }
 
@@ -127,9 +128,9 @@ func TestProxyTable_reasons_are_ssrf_labels_and_all_exercised(t *testing.T) {
 	}
 }
 
-// connectAnswerProxy answers every CONNECT with status and connectPhrase,
-// then holds the connection until the client closes it.
-func connectAnswerProxy(t *testing.T, status int) string {
+// rawProxy is a loopback listener that runs serve on each connection it
+// accepts, for up to 10 seconds.
+func rawProxy(t *testing.T, serve func(net.Conn)) string {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -145,22 +146,31 @@ func connectAnswerProxy(t *testing.T, status int) string {
 			go func() {
 				defer c.Close()
 				_ = c.SetDeadline(time.Now().Add(10 * time.Second))
-				br := bufio.NewReader(c)
-				for {
-					line, err := br.ReadString('\n')
-					if err != nil {
-						return
-					}
-					if line == "\r\n" {
-						break
-					}
-				}
-				_, _ = fmt.Fprintf(c, "HTTP/1.1 %d %s\r\nContent-Length: 0\r\n\r\n", status, connectPhrase)
-				_, _ = io.Copy(io.Discard, c)
+				serve(c)
 			}()
 		}
 	}()
 	return ln.Addr().String()
+}
+
+// connectAnswerProxy answers every CONNECT with status and connectPhrase,
+// then holds the connection until the client closes it.
+func connectAnswerProxy(t *testing.T, status int) string {
+	t.Helper()
+	return rawProxy(t, func(c net.Conn) {
+		br := bufio.NewReader(c)
+		for {
+			line, err := br.ReadString('\n')
+			if err != nil {
+				return
+			}
+			if line == "\r\n" {
+				break
+			}
+		}
+		_, _ = fmt.Fprintf(c, "HTTP/1.1 %d %s\r\nContent-Length: 0\r\n\r\n", status, connectPhrase)
+		_, _ = io.Copy(io.Discard, c)
+	})
 }
 
 // untrustedTLSProxy is an https listener whose certificate no transport
@@ -179,37 +189,53 @@ func untrustedTLSProxy(t *testing.T) string {
 // certificate is sent.
 func alertingTLSProxy(t *testing.T) string {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { ln.Close() })
-	go func() {
-		for {
-			c, err := ln.Accept()
-			if err != nil {
-				return
-			}
-			go func() {
-				defer c.Close()
-				_ = c.SetDeadline(time.Now().Add(10 * time.Second))
-				_, _ = c.Read(make([]byte, 1024))
-				_, _ = c.Write([]byte{0x15, 0x03, 0x03, 0x00, 0x02, 0x02, 0x28})
-				_, _ = io.Copy(io.Discard, c)
-			}()
-		}
-	}()
-	return ln.Addr().String()
+	return rawProxy(t, func(c net.Conn) {
+		_, _ = c.Read(make([]byte, 1024))
+		_, _ = c.Write([]byte{0x15, 0x03, 0x03, 0x00, 0x02, 0x02, 0x28})
+		_, _ = io.Copy(io.Discard, c)
+	})
+}
+
+// stalledTLSProxy accepts TCP and never answers the TLS ClientHello.
+func stalledTLSProxy(t *testing.T) string {
+	t.Helper()
+	return rawProxy(t, func(c net.Conn) { _, _ = io.Copy(io.Discard, c) })
 }
 
 // proxyCase is one proxy failure and what every door must report for it.
+// handshake, when set, is the TLSHandshakeTimeout of every transport the
+// case runs on.
 type proxyCase struct {
 	proxy     *url.URL
 	reason    string
 	cause     string
 	markers   []string
+	handshake time.Duration
 	transient bool
 	dial      bool
+}
+
+func (pc proxyCase) proxyFunc() func(*http.Request) (*url.URL, error) {
+	return func(*http.Request) (*url.URL, error) { return pc.proxy, nil }
+}
+
+func (pc proxyCase) tune(tr *http.Transport) *http.Transport {
+	if pc.handshake > 0 {
+		tr.TLSHandshakeTimeout = pc.handshake
+	}
+	return tr
+}
+
+// newClient is New's client through pc's proxy.
+func (pc proxyCase) newClient(t *testing.T) *http.Client {
+	t.Helper()
+	client := httpclient.New(5*time.Second, httpclient.WithProxy(pc.proxyFunc()))
+	tr, ok := client.Transport.(*http.Transport)
+	if !ok {
+		t.Fatal("New's client has no *http.Transport")
+	}
+	pc.tune(tr)
+	return client
 }
 
 func connectCase(t *testing.T, r connectAnswerRow) proxyCase {
@@ -225,6 +251,7 @@ func connectCase(t *testing.T, r connectAnswerRow) proxyCase {
 func dialCase(t *testing.T, r dialFailureRow) proxyCase {
 	t.Helper()
 	var addr string
+	var handshake time.Duration
 	switch r.Fixture {
 	case "closed_port":
 		addr = closedPort(t)
@@ -234,13 +261,15 @@ func dialCase(t *testing.T, r dialFailureRow) proxyCase {
 		addr = untrustedTLSProxy(t)
 	case "tls_alert":
 		addr = alertingTLSProxy(t)
+	case "stalled_tls_handshake":
+		addr, handshake = stalledTLSProxy(t), 250*time.Millisecond
 	default:
 		t.Fatalf("unknown fixture %q", r.Fixture)
 	}
 	return proxyCase{
 		proxy:  &url.URL{Scheme: r.Scheme, User: url.UserPassword(connectUser, connectPass), Host: addr},
 		reason: r.HTTPClient, cause: r.Cause, transient: r.Transient, dial: true,
-		markers: markersFor(addr),
+		markers: markersFor(addr), handshake: handshake,
 	}
 }
 
@@ -253,7 +282,7 @@ func markersFor(addr string, more ...string) []string {
 // typed doors return the *ProxyConnectError for every failure; the raw
 // net/http client returns it for a CONNECT answer only.
 type door struct {
-	run   func(t *testing.T, proxy func(*http.Request) (*url.URL, error), target string) error
+	run   func(t *testing.T, pc proxyCase, target string) error
 	typed bool
 }
 
@@ -261,9 +290,10 @@ func doors(t *testing.T) map[string]door {
 	t.Helper()
 	builders := transportBuilders(t)
 	raw := func(build string) door {
-		return door{run: func(t *testing.T, proxy func(*http.Request) (*url.URL, error), target string) error {
+		return door{run: func(t *testing.T, pc proxyCase, target string) error {
 			t.Helper()
-			return get(t, &http.Client{Transport: builders[build](httpclient.WithProxy(proxy)), Timeout: 5 * time.Second}, target)
+			tr := pc.tune(builders[build](httpclient.WithProxy(pc.proxyFunc())))
+			return get(t, &http.Client{Transport: tr, Timeout: 5 * time.Second}, target)
 		}}
 	}
 	once := httpclient.TransportConfig{MaxAttempts: -1}
@@ -271,43 +301,54 @@ func doors(t *testing.T) map[string]door {
 		"New client.Do":                   raw("New"),
 		"CloneDefaultTransport client.Do": raw("CloneDefaultTransport"),
 		"CATransport client.Do":           raw("CATransport"),
-		"NewRetry": {typed: true, run: func(t *testing.T, proxy func(*http.Request) (*url.URL, error), target string) error {
+		"NewRetry": {typed: true, run: func(t *testing.T, pc proxyCase, target string) error {
 			t.Helper()
-			client := httpclient.NewRetry(builders["CloneDefaultTransport"](httpclient.WithProxy(proxy)), httpclient.DefaultRedirectPolicy, once)
+			tr := pc.tune(builders["CloneDefaultTransport"](httpclient.WithProxy(pc.proxyFunc())))
+			client := httpclient.NewRetry(tr, httpclient.DefaultRedirectPolicy, once)
 			client.Timeout = 5 * time.Second
 			return get(t, client, target)
 		}},
-		"NewRetryRoundTripper": {typed: true, run: func(t *testing.T, proxy func(*http.Request) (*url.URL, error), target string) error {
+		"NewRetryRoundTripper": {typed: true, run: func(t *testing.T, pc proxyCase, target string) error {
 			t.Helper()
-			rt := httpclient.NewRetryRoundTripper(builders["CATransport"](httpclient.WithProxy(proxy)), once)
+			tr := pc.tune(builders["CATransport"](httpclient.WithProxy(pc.proxyFunc())))
+			rt := httpclient.NewRetryRoundTripper(tr, once)
 			return get(t, &http.Client{Transport: rt, Timeout: 5 * time.Second}, target)
 		}},
-		"GetBytes": {typed: true, run: func(t *testing.T, proxy func(*http.Request) (*url.URL, error), target string) error {
+		"GetBytes": {typed: true, run: func(t *testing.T, pc proxyCase, target string) error {
 			t.Helper()
-			_, err := httpclient.GetBytes(t.Context(), httpclient.New(5*time.Second, httpclient.WithProxy(proxy)), target,
+			_, err := httpclient.GetBytes(t.Context(), pc.newClient(t), target,
 				httpclient.WithMaxAttempts(1), httpclient.WithLogger(discardLogger()))
 			return err
 		}},
-		"Do": {typed: true, run: func(t *testing.T, proxy func(*http.Request) (*url.URL, error), target string) error {
+		"Do": {typed: true, run: func(t *testing.T, pc proxyCase, target string) error {
 			t.Helper()
-			client := httpclient.New(5*time.Second, httpclient.WithProxy(proxy))
-			_, err := httpclient.Do(t.Context(), func(ctx context.Context) (struct{}, error) {
-				req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, http.NoBody)
-				if err != nil {
-					return struct{}{}, err
-				}
-				resp, err := client.Do(req)
-				if err == nil {
-					resp.Body.Close()
-				}
-				return struct{}{}, err
-			}, httpclient.WithMaxAttempts(1), httpclient.WithLogger(discardLogger()))
+			_, err := doRawGet(t, pc.newClient(t), target, httpclient.WithMaxAttempts(1))
 			if err == nil {
 				t.Fatal("Do succeeded, want a proxy failure")
 			}
 			return err
 		}},
 	}
+}
+
+// doRawGet runs Do over a raw client.Do GET of target and returns how many
+// attempts fn made.
+func doRawGet(t *testing.T, client *http.Client, target string, opts ...httpclient.DoOption) (int, error) {
+	t.Helper()
+	attempts := 0
+	_, err := httpclient.Do(t.Context(), func(ctx context.Context) (struct{}, error) {
+		attempts++
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, http.NoBody)
+		if err != nil {
+			return struct{}{}, err
+		}
+		resp, err := client.Do(req)
+		if err == nil {
+			resp.Body.Close()
+		}
+		return struct{}{}, err
+	}, append([]httpclient.DoOption{httpclient.WithLogger(discardLogger())}, opts...)...)
+	return attempts, err
 }
 
 // Every CONNECT answer and every failure to reach the proxy is reported with
@@ -334,12 +375,44 @@ func TestProxyConnectError_every_reason_through_every_door(t *testing.T) {
 				for _, target := range targets[name] {
 					t.Run(doorName+"_"+strings.SplitN(target, ":", 2)[0], func(t *testing.T) {
 						pc := mk(t)
-						err := d.run(t, func(*http.Request) (*url.URL, error) { return pc.proxy, nil }, target)
+						err := d.run(t, pc, target)
 						checkProxyFailure(t, err, pc, d.typed || !pc.dial)
 					})
 				}
 			}
 		})
+	}
+}
+
+// An https proxy that never answers the TLS ClientHello fails each attempt
+// past TLSHandshakeTimeout, which Do over a raw client.Do retries as a
+// timeout, and the error it returns still reads as a timeout.
+func TestProxyConnectError_stalled_handshake_retries_through_Do(t *testing.T) {
+	t.Parallel()
+	pc := proxyCase{proxy: &url.URL{Scheme: "https", Host: stalledTLSProxy(t)}, handshake: 100 * time.Millisecond}
+	attempts, err := doRawGet(t, pc.newClient(t), "https://"+proxyTarget+"/",
+		httpclient.WithMaxAttempts(3), httpclient.WithBaseDelay(time.Millisecond))
+	if attempts != 3 {
+		t.Errorf("Do ran %d attempts, want 3", attempts)
+	}
+	if got := httpclient.CauseOf(err); got != httpclient.CauseTimeout {
+		t.Errorf("CauseOf = %s, want timeout", got)
+	}
+	if !httpclient.IsTransient(err) {
+		t.Error("IsTransient = false, want true")
+	}
+	if urlErr, ok := errors.AsType[*url.Error](err); !ok || !urlErr.Timeout() {
+		t.Errorf("errors.AsType[*url.Error] = %v; want one whose Timeout() is true", ok)
+	}
+	pce, ok := errors.AsType[*httpclient.ProxyConnectError](err)
+	if !ok {
+		t.Fatalf("Do's error %q holds no *ProxyConnectError", httpclient.LogSafeError(err))
+	}
+	if got := pce.ProxyConnectReason(); got != "proxy_dial_failed" {
+		t.Errorf("ProxyConnectReason() = %q, want proxy_dial_failed", got)
+	}
+	if to, ok := any(pce).(interface{ Timeout() bool }); !ok || !to.Timeout() {
+		t.Errorf("*ProxyConnectError has Timeout() %v; want it, answering true", ok)
 	}
 }
 
@@ -355,6 +428,11 @@ func checkProxyFailure(t *testing.T, err error, pc proxyCase, typed bool) {
 		}
 		if got := httpclient.IsTransient(e); got != pc.transient {
 			t.Errorf("IsTransient(%s) = %v, want %v", label, got, pc.transient)
+		}
+	}
+	if pc.cause == "timeout" {
+		if ne, ok := errors.AsType[net.Error](err); !ok || !ne.Timeout() {
+			t.Errorf("errors.AsType[net.Error](error) = %v; want one whose Timeout() is true", ok)
 		}
 	}
 	reasoned := map[string]error{"LogSafeError": safe}
