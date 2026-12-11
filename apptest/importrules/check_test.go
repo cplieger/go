@@ -1,6 +1,7 @@
 package importrules
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -272,7 +273,7 @@ func TestCheckWalkSkips(t *testing.T) {
 	write(t, filepath.Join(root, "nested", "go.mod"), "module example.com/nested\n\ngo 1.27\n")
 	write(t, filepath.Join(root, "deep", "vendor", "w.go"), tagged)
 	write(t, filepath.Join(root, "control.go"), strings.Replace(tagged, "package s", "package planted", 1))
-	for _, f := range []string{"sub/thirdparty/s.go", "leafy/s.go"} {
+	for _, f := range []string{"sub/thirdparty/s.go", "leafy/s.go", "aleaf/s.go"} {
 		write(t, filepath.Join(root, f), tagged)
 	}
 	f, err := os.OpenFile(filepath.Join(root, "go.mod"), os.O_APPEND|os.O_WRONLY, 0)
@@ -291,12 +292,34 @@ func TestCheckWalkSkips(t *testing.T) {
 	}
 	want := []string{
 		". imports skiptarget (OnlyFrom)",
+		"aleaf imports skiptarget (OnlyFrom)",
 		"deep/vendor imports skiptarget (OnlyFrom)",
 		"leafy imports skiptarget (OnlyFrom)",
 		"sub/thirdparty imports skiptarget (OnlyFrom)",
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("findings:\n got %q\nwant %q", got, want)
+	}
+}
+
+// TestCheckIgnoredRoot checks the directives that make `./...` match no
+// package, by ignoring the module root.
+func TestCheckIgnoredRoot(t *testing.T) {
+	for name, d := range map[string]string{"dot": ".", "dot slash": "./", "slash": "/", "empty": `""`} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			tagged := "//go:build planted\n\npackage %s\n\nimport _ \"example.com/m/skiptarget\"\n"
+			write(t, filepath.Join(root, "go.mod"), "module example.com/m\n\ngo 1.27\n\nignore "+d+"\n")
+			write(t, filepath.Join(root, "m.go"), fmt.Sprintf(tagged, "m"))
+			write(t, filepath.Join(root, "sub", "s.go"), fmt.Sprintf(tagged, "sub"))
+			got, err := check(t.Context(), root, []Rule{OnlyFrom("./skiptarget")}, linux)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(got) != 0 {
+				t.Errorf("findings = %q, want none", got)
+			}
+		})
 	}
 }
 

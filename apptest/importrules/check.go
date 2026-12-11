@@ -511,10 +511,13 @@ func fileImports(path string) ([]string, error) {
 // directory named vendor is itself a package), one a go.mod ignore
 // directive names, and another module's root.
 func (c *checker) skipDir(path, rel, name string) error {
+	if c.ignored(rel) {
+		return fs.SkipDir
+	}
 	if rel == "." {
 		return nil
 	}
-	if name == "testdata" || ignoredName(name) || pathpkg.Base(pathpkg.Dir(rel)) == "vendor" || c.ignored(rel) {
+	if name == "testdata" || ignoredName(name) || pathpkg.Base(pathpkg.Dir(rel)) == "vendor" {
 		return fs.SkipDir
 	}
 	if _, err := os.Stat(filepath.Join(path, "go.mod")); err == nil {
@@ -525,19 +528,32 @@ func (c *checker) skipDir(path, rel, name string) error {
 	return nil
 }
 
-// ignored reports whether an ignore directive covers the directory rel, as
-// cmd/go's search.IgnorePatterns.ShouldIgnore matches it: "./p" names p at
-// the module root, "p" a directory path p at any depth, each with its tree.
+// ignored reports whether an ignore directive covers the directory rel, the
+// module root included, as cmd/go's search.IgnorePatterns.ShouldIgnore
+// matches it: "./p" names p at the module root, "p" a directory path p at
+// any depth, each with its tree.
 func (c *checker) ignored(rel string) bool {
-	dir := "/" + rel + "/"
+	dir := slashed(rel)
 	for _, d := range c.ignore {
 		p, rooted := strings.CutPrefix(d, "./")
-		p = "/" + strings.Trim(p, "/") + "/"
+		p = slashed(p)
 		if rooted && strings.HasPrefix(dir, p) || !rooted && strings.Contains(dir, p) {
 			return true
 		}
 	}
 	return false
+}
+
+// slashed adds a leading and a trailing slash where p lacks one, as cmd/go's
+// search.normalizePath does.
+func slashed(p string) string {
+	if !strings.HasPrefix(p, "/") {
+		p = "/" + p
+	}
+	if !strings.HasSuffix(p, "/") {
+		p += "/"
+	}
+	return p
 }
 
 // ignoreDirectives returns the paths of the ignore directives in dir's go.mod.
