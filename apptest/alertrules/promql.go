@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"maps"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -38,7 +40,8 @@ type PromQL struct {
 
 // CheckPromQL reads dir/promql.yaml and dir/promql_test.yaml and checks
 // them against the registry app.Build returns: every series and label a
-// rule reads is on the page, every condition selector names listed codes
+// rule reads is on the page, every selector on a family the page served
+// matches one of its series, every condition selector names listed codes
 // and is filtered before use, every code is decided, the condition family
 // serves app.Read at scrape time, every alert has a firing promtool case,
 // and Released names every alert. Each finding is one t.Errorf; a file or
@@ -65,6 +68,7 @@ func CheckPromQL(t testing.TB, dir string, app PromQL) {
 	}
 	c := &promChecker{
 		page:   pageOf(decls, fams),
+		series: seriesOf(fams),
 		cond:   prefix + "_condition",
 		codes:  app.Codes,
 		named:  map[string]bool{},
@@ -256,9 +260,15 @@ func addHistogram(page map[string]family, name string, labels []string) {
 	page[name+"_count"] = family{labels: labels}
 }
 
+// scrapeLabels are the labels the scrape adds to every series.
+var scrapeLabels = []string{"job", "instance"}
+
 // promChecker holds what the rules are checked against and what they named.
 type promChecker struct {
 	page map[string]family
+	// series holds, per series name, the label sets the Gather served,
+	// le and quantile included; a family with no series has no entry.
+	series map[string][]map[string]string
 	// named records each code a rule selects, firing each positive code by
 	// alert.
 	named  map[string]bool
@@ -292,7 +302,10 @@ func (c *promChecker) rule(r *Rule) []string {
 	}
 	var out []string
 	sels := selectorsOf(e)
-	carried := []string{"job", "instance"}
+	if len(sels) == 0 {
+		return []string{r.Alert + ": reads no series"}
+	}
+	carried := slices.Clone(scrapeLabels)
 	for _, s := range sels {
 		f, problems := c.selector(r.Alert, s)
 		out = append(out, problems...)
@@ -326,7 +339,7 @@ func (c *promChecker) selector(alert string, s selector) (f family, out []string
 	if !ok {
 		return family{}, []string{fmt.Sprintf("%s: reads %s, which the page does not serve", alert, name)}
 	}
-	allowed := append([]string{"job", "instance"}, f.labels...)
+	allowed := append(slices.Clone(scrapeLabels), f.labels...)
 	if f.bucket {
 		allowed = append(allowed, "le")
 	}
@@ -341,9 +354,115 @@ func (c *promChecker) selector(alert string, s selector) (f family, out []string
 		}
 	}
 	if name == c.cond && c.codes != nil {
-		out = append(out, c.condition(alert, shown, s)...)
+		return f, append(out, c.condition(alert, shown, s)...)
+	}
+	if len(out) == 0 {
+		out = append(out, c.values(alert, shown, name, s)...)
 	}
 	return f, out
+}
+
+// values reports a selector no series the Gather served satisfies, every
+// matcher of one of its or-groups at once, job and instance aside. A
+// family with no series is not checked.
+func (c *promChecker) values(alert, shown, name string, s selector) []string {
+	served, ok := c.series[name]
+	if !ok {
+		return nil
+	}
+	for _, group := range s.m.LabelFilterss {
+		if slices.ContainsFunc(served, seriesMatcher(group[1:])) {
+			return nil
+		}
+	}
+	return []string{fmt.Sprintf("%s: %s matches no series the page served", alert, shown)}
+}
+
+// seriesMatcher returns a test of one label set against filters, with
+// Prometheus semantics: a pattern is anchored at both ends with "." matching
+// a newline, and an absent label is "". metricsql.Parse has already refused
+// a pattern that does not compile.
+func seriesMatcher(filters []metricsql.LabelFilter) func(map[string]string) bool {
+	var tests []func(map[string]string) bool
+	for _, lf := range filters {
+		if slices.Contains(scrapeLabels, lf.Label) {
+			continue
+		}
+		equal := func(v string) bool { return v == lf.Value }
+		if lf.IsRegexp {
+			equal = regexp.MustCompile("^(?s:" + lf.Value + ")$").MatchString
+		}
+		tests = append(tests, func(labels map[string]string) bool { return equal(labels[lf.Label]) != lf.IsNegative })
+	}
+	return func(labels map[string]string) bool {
+		for _, test := range tests {
+			if !test(labels) {
+				return false
+			}
+		}
+		return true
+	}
+}
+
+// seriesOf is every series the Gather served, by the name a selector reads
+// it under.
+func seriesOf(fams []measure.Family) map[string][]map[string]string {
+	out := map[string][]map[string]string{}
+	for i := range fams {
+		for j := range fams[i].Samples {
+			addSeries(out, fams[i].Name, &fams[i].Samples[j])
+		}
+	}
+	return out
+}
+
+// addSeries adds one sample's series: a histogram's under _bucket with le,
+// _sum and _count, a summary's under its name with quantile, _sum and
+// _count.
+func addSeries(out map[string][]map[string]string, name string, smp *measure.Sample) {
+	add := func(n string, labels map[string]string) { out[n] = append(out[n], labels) }
+	labels := map[string]string{}
+	for _, l := range smp.Labels {
+		labels[l.Name] = l.Value
+	}
+	switch {
+	case smp.Histogram != nil:
+		for _, b := range smp.Histogram.Buckets {
+			add(name+"_bucket", with(labels, "le", promFloat(b.UpperBound)))
+		}
+		add(name+"_bucket", with(labels, "le", "+Inf"))
+	case smp.Summary != nil:
+		for _, q := range smp.Summary.Quantiles {
+			add(name, with(labels, "quantile", promFloat(q.Quantile)))
+		}
+	default:
+		add(name, labels)
+		return
+	}
+	add(name+"_sum", labels)
+	add(name+"_count", labels)
+}
+
+func with(labels map[string]string, name, value string) map[string]string {
+	out := maps.Clone(labels)
+	out[name] = value
+	return out
+}
+
+// promFloat renders a bound or quantile as Prometheus 3 stores it, which
+// rewrites the exposition's value on ingestion: Go's shortest form, with
+// ".0" added when that form has no dot or exponent, so 2 is "2.0" and 1e6
+// "1e+06", and either zero "0.0" (labels.FormatOpenMetricsFloat;
+// https://prometheus.io/docs/prometheus/latest/migration/).
+func promFloat(v float64) string {
+	if v == 0 {
+		return "0.0"
+	}
+	s := strconv.FormatFloat(v, 'g', -1, 64)
+	if strings.ContainsAny(s, "e.") {
+		return s
+	}
+	return s + ".0"
 }
 
 // condition checks a selector on the condition family: a code matcher of
