@@ -20,18 +20,14 @@ const (
 	proxyTLSFailed    = "proxy_tls_failed"
 )
 
-// ProxyConnectError is a failed tunnel through a [WithProxy] proxy: the
-// proxy's CONNECT answer was not 200, or the proxy itself could not be
-// reached. Its text is a fixed reason, never the proxy's address, login or
-// answer. A failure to reach the proxy keeps net/http's *net.OpError, and any
-// *net.DNSError under it, for [errors.As] and [errors.Is]; [errors.Unwrap]
-// returns nil, so no chain walk renders them.
-//
-// Every transport this package builds returns one for a CONNECT answer, and
-// [Do], [GetBytes] and the [RetryRoundTripper] return one for both kinds.
-// The *http.Client [New] returns is plain net/http, so its Do hands a failure
-// to reach the proxy back as the *net.OpError with Op "proxyconnect";
-// [ProxyConnectErrorOf] reads the reason from either form.
+// ProxyConnectError is a failed tunnel through a [WithProxy] proxy: its
+// CONNECT answer was not 200, or the proxy could not be reached. Its text is a
+// fixed reason, never the proxy's address, login or answer. A failure to reach
+// it keeps net/http's *net.OpError, and any *net.DNSError under it, for
+// [errors.As] and [errors.Is]; [errors.Unwrap] returns nil, so no chain walk
+// renders them. Transports this package builds type a CONNECT answer, and [Do],
+// [GetBytes] and the [RetryRoundTripper] type both; [New]'s client is plain
+// net/http, whose Do returns the raw OpError that [ProxyConnectErrorOf] reads.
 type ProxyConnectError struct {
 	cause  *valueBox[error]
 	reason string

@@ -44,15 +44,10 @@ func configureTransport(t *http.Transport, opts []TransportOption) *http.Transpo
 // ProxyFunc builds [WithProxy]'s function from the app's HTTP_PROXY,
 // HTTPS_PROXY and NO_PROXY values with golang.org/x/net/http/httpproxy's
 // matching, so localhost and loopback are never proxied. An empty value is
-// unset. A proxy must be an http, https, socks5 or socks5h URL with a host,
-// an optional port, no path other than /, no query and no fragment. The host
-// is an IP literal without a zone, or a DNS name whose labels are 1 to 63
-// letters, digits, hyphens or underscores, not hyphen-bounded, in at most
-// 253 bytes, whose last label is not a number (WHATWG URL's "ends in a
-// number"). Its userinfo is the proxy's login: an http or https username
-// has no colon (RFC 7617 section 2), and a socks5 or socks5h username is 1
-// to 255 bytes and its password at most 255 (RFC 1929). A refusal is a
-// *[ProxyError], success a nil error. noProxy is not checked: httpproxy
+// unset. A proxy must be an http, https, socks5 or socks5h URL with a valid
+// host, an optional port, no path other than /, no query, no fragment and a
+// login its scheme can carry; each [ProxyReason] states its rule. A refusal
+// is a *[ProxyError], success a nil error. noProxy is not checked: httpproxy
 // skips an entry it cannot use and exposes no check.
 func ProxyFunc(httpProxy, httpsProxy, noProxy string) (func(*http.Request) (*url.URL, error), error) {
 	if r := checkProxyURL(httpProxy); r != 0 {
@@ -221,10 +216,14 @@ const (
 	// ProxyHasFragment means the URL has a non-empty fragment.
 	ProxyHasFragment
 	// ProxyBadHost means the host is an IPv6 literal with a zone, or a name
-	// outside the DNS host grammar (see [ProxyFunc]).
+	// that is not 1 to 63 byte labels of letters, digits, hyphens and
+	// underscores, none hyphen-bounded, at most 253 bytes after one trailing
+	// dot, whose last label is not a number (WHATWG URL's "ends in a number").
 	ProxyBadHost
-	// ProxyBadUserinfo means the userinfo is one the scheme's proxy login
-	// cannot carry (see [ProxyFunc]).
+	// ProxyBadUserinfo means the scheme's login cannot carry the userinfo: an
+	// http or https username holds a colon (RFC 7617 section 2), or a socks5
+	// or socks5h username is empty or over 255 bytes, or its password is over
+	// 255 (RFC 1929).
 	ProxyBadUserinfo
 )
 

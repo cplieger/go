@@ -385,6 +385,7 @@ func checkProxyFailure(t *testing.T, err error, pc proxyCase, typed bool) {
 				t.Errorf("errors.AsType[*net.OpError](%s) = %v, %v; want the proxyconnect OpError", label, op != nil, ok)
 			}
 			var opErr *net.OpError
+			//nolint:modernize // errorsastype: errors.As is the caller shape under test, beside AsType above.
 			if !errors.As(e, &opErr) {
 				t.Errorf("errors.As(%s, *net.OpError) = false, want true", label)
 			}

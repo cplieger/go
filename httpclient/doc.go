@@ -33,9 +33,7 @@
 // For every non-2xx status, [CheckStatus] and [GetBytes] return an error whose
 // chain holds a *[StatusError], matched with errors.As or with errors.Is
 // against [ErrUnauthorized], [ErrForbidden], [ErrRateLimited] and
-// [ErrServerError]. A failed tunnel through a [WithProxy] proxy is a
-// *[ProxyConnectError], and [ProxyConnectErrorOf] reads its reason from
-// net/http's own error too.
+// [ErrServerError].
 //
 // # Secrets
 //

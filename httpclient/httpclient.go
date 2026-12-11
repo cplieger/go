@@ -1512,18 +1512,14 @@ func RedactSecretString(s string, secret Secret) string {
 	return strings.ReplaceAll(s, string(secret), "REDACTED")
 }
 
-// LogSafeError returns err with each *url.Error in its chain, which renders the
-// raw request URL, replaced by its cause. It keeps [Permanent], [MarkTransient],
-// [AttemptTimeout], the RetryRoundTripper's retry steps and [ErrMaxElapsed]
-// stop, and each branch of an errors.Join or multi-%w fmt.Errorf (rejoined
-// with errors.Join), and drops any other wrapper above a *url.Error: reduce
-// before you wrap. An error whose text quotes the remote end, such as a
-// redirect's Location, renders as a fixed class like "bad redirect location"
-// and still unwraps to it, and a failed proxy tunnel becomes its
-// *[ProxyConnectError]. Any other error with no *url.Error is returned
-// unchanged, nil stays nil, a non-nil error never becomes nil, and a chain
-// over eight *url.Error deep becomes "request failed". It is
-// RedactTransportError(err, "", ""), which httpclient applies before it logs.
+// LogSafeError is RedactTransportError(err, "", ""), which httpclient applies
+// before it logs: each *url.Error, which renders the raw request URL, becomes
+// its cause. It keeps [Permanent], [MarkTransient], [AttemptTimeout], the retry
+// steps, [ErrMaxElapsed] and each join branch (rejoined with errors.Join), and
+// drops any other wrapper above a *url.Error: reduce before you wrap. An error
+// quoting the remote end becomes a fixed class that still unwraps to it, a
+// failed proxy tunnel its *[ProxyConnectError], and any other error, nil too,
+// stays as is; a chain over eight *url.Error deep becomes "request failed".
 func LogSafeError(err error) error {
 	if err == nil {
 		return nil
