@@ -1,6 +1,7 @@
 package wiregen_test
 
 import (
+	"bytes"
 	"os"
 	"os/exec"
 	"strings"
@@ -13,9 +14,11 @@ import (
 func TestModuleGraphHoldsNoV2Server(t *testing.T) {
 	cmd := exec.CommandContext(t.Context(), "go", "list", "-m", "all")
 	cmd.Env = append(os.Environ(), "GOWORK=off")
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		t.Fatalf("go list -m all: %v", err)
+		t.Fatalf("go list -m all: %v\n%s", err, &stderr)
 	}
 	for line := range strings.Lines(string(out)) {
 		path, _, _ := strings.Cut(strings.TrimSpace(line), " ")
