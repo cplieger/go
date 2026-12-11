@@ -20,7 +20,7 @@ type SPAConfig struct {
 	CSPAdd    map[string][]string // additions to the default policy; SPAPolicy says which are allowed
 	Errors    ErrorResponder      // answers every refusal; nil is WriteError
 	Logger    *slog.Logger        // nil is slog.Default()
-	APIPrefix string              // the API's path prefix ("/api"); SPA answers nothing at or under it
+	APIPrefix string              // required: the API's path prefix ("/api"); SPA answers nothing at or under it
 	Pages     []Page              // the page patterns, each answering its shell
 }
 
