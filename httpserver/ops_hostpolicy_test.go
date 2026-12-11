@@ -114,8 +114,8 @@ func TestListenOpsHostPolicyIPLiteralHosts(t *testing.T) {
 }
 
 // A live source parsed from no non-blank entry (a public URL not yet saved)
-// still checks: it admits only what its options admit, beside loopback.
-func TestListenOpsHostPolicyInactiveStillChecks(t *testing.T) {
+// is active and checks: it admits only what its options admit, beside loopback.
+func TestListenOpsHostPolicyFromNoEntryChecks(t *testing.T) {
 	for name, tc := range map[string]struct {
 		opts      []httpserver.HostAllowlistOption
 		ipLiteral int
@@ -124,12 +124,8 @@ func TestListenOpsHostPolicyInactiveStillChecks(t *testing.T) {
 		"without it":                    {ipLiteral: http.StatusForbidden},
 	} {
 		t.Run(name, func(t *testing.T) {
-			p, invalid := httpserver.ParseHostList([]string{" ", ""}, tc.opts...)
-			if len(invalid) > 0 || p.Active() {
-				t.Fatalf("ParseHostList(blank) = invalid %v, active %v; want an inactive policy", invalid, p.Active())
-			}
 			var live atomic.Pointer[httpserver.HostPolicy]
-			live.Store(p)
+			live.Store(hostList(t, []string{" ", ""}, tc.opts...))
 			addr := liveOps(t, opsConfig("127.0.0.1:0"), &live)
 			_, port, _ := net.SplitHostPort(addr)
 			wantOpsAnswer(t, addr, "192.0.2.10", tc.ipLiteral)

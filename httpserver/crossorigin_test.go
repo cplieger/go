@@ -338,18 +338,18 @@ func TestCrossOriginHostsRefusesOtherOrigin(t *testing.T) {
 	}
 }
 
-func TestCrossOriginNoSelfMatchWithoutActiveHosts(t *testing.T) {
-	inactive, _ := httpserver.ParseHostList([]string{"", " "}, httpserver.WithIPLiteralHosts(true))
+func TestCrossOriginNoSelfMatchWithoutAListedHost(t *testing.T) {
+	empty, _ := httpserver.ParseHostList([]string{"", " "})
 	configs := map[string]httpserver.CrossOriginConfig{
-		"nil":          {EveryWrite: true},
-		"inactive":     {Hosts: inactive, EveryWrite: true},
-		"cookie check": {CredentialCookies: []string{"session"}},
+		"nil":             {EveryWrite: true},
+		"listing nothing": {Hosts: empty, EveryWrite: true},
+		"cookie check":    {CredentialCookies: []string{"session"}},
 	}
 	for name, cfg := range configs {
 		t.Run(name, func(t *testing.T) {
 			r := requestTo(http.MethodPost, "http://192.168.1.10:8080/api", "Cookie", "session=abc", "Origin", "http://192.168.1.10:8080")
 			if serveGuarded(t, cfg, r) {
-				t.Error("admitted the request's own origin with no active host allowlist")
+				t.Error("admitted the request's own origin with no host allowlist naming it")
 			}
 		})
 	}
