@@ -127,51 +127,11 @@ func rowHeaderFields(t *httpwire.Table, row *httpwire.Endpoint) ([]httpwire.Head
 		return nil, fmt.Errorf("wiregen: row %s Headers: %w", row.Name, err)
 	}
 	for _, f := range fields {
-		switch {
-		case transportSets(f.Name):
+		if transportSets(f.Name) {
 			return nil, fmt.Errorf("wiregen: row %s Headers field %q names a header the transport sets", row.Name, f.Name)
-		case fetchForbids(f.Name):
-			return nil, fmt.Errorf("wiregen: row %s Headers field %q names a header a browser's Fetch forbids a script to set", row.Name, f.Name)
-		case !jsSafeRange(f.Schema):
-			return nil, fmt.Errorf("wiregen: row %s Headers field %q can pass 2^53 - 1, which a JS number does not hold exactly; declare it as a decimal string type", row.Name, f.Name)
 		}
 	}
 	return fields, nil
-}
-
-// fetchForbidden are the Fetch standard's forbidden request-header names
-// (https://fetch.spec.whatwg.org/#forbidden-request-header), which a browser
-// sets itself or drops; it also forbids the Proxy- and Sec- prefixes. Until
-// httpwire's CheckHeaders refuses them, wiregen refuses each as an argument.
-var fetchForbidden = []string{
-	"Accept-Charset", "Accept-Encoding", "Access-Control-Request-Headers", "Access-Control-Request-Method",
-	"Connection", "Content-Length", "Cookie", "Cookie2", "Date", "Dnt", "Expect", "Host", "Keep-Alive",
-	"Origin", "Referer", "Set-Cookie", "Te", "Trailer", "Transfer-Encoding", "Upgrade", "Via",
-}
-
-// fetchForbids reports whether a script's fetch cannot set the header name.
-func fetchForbids(name string) bool {
-	lower := strings.ToLower(name)
-	return strings.HasPrefix(lower, "proxy-") || strings.HasPrefix(lower, "sec-") ||
-		slices.ContainsFunc(fetchForbidden, func(h string) bool { return strings.EqualFold(h, name) })
-}
-
-// jsSafeRange reports whether a header schema's integer bounds, when it has
-// them, lie within Number.MAX_SAFE_INTEGER either way.
-func jsSafeRange(schema map[string]any) bool {
-	for _, k := range []string{"minimum", "maximum"} {
-		switch v := schema[k].(type) {
-		case int64:
-			if v < -maxSafeInteger || v > maxSafeInteger {
-				return false
-			}
-		case uint64:
-			if v > maxSafeInteger {
-				return false
-			}
-		}
-	}
-	return true
 }
 
 // indexSchemes answers schemes by name, refusing one the document cannot
@@ -402,7 +362,7 @@ func accessValue(a httpwire.Access) map[string]any {
 	if a.Scope != "" {
 		m["scope"] = a.Scope
 	}
-	for name, set := range map[string]bool{"recent_auth": a.RecentAuth, "person_only": a.PersonOnly, "https": a.HTTPS, "passive": a.Passive} {
+	for name, set := range map[string]bool{"recent_auth": a.RecentAuth, "person_only": a.PersonOnly, "passive": a.Passive} {
 		if set {
 			m[name] = true
 		}

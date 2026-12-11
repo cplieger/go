@@ -46,9 +46,9 @@ The [executor docs](../../scheduler/docs/executor.md) define each executor term 
 
 | Row | Access | What it takes and answers |
 | --- | --- | --- |
-| `jobs.list` | read | The queued and running jobs and the recently ended ones, of the kinds in `kind` (one or more, comma-separated), or of every kind the caller may read when it names none |
+| `jobs.list` | read | The queued and running jobs and the recently ended ones, of the kinds in `kind` (one or more, as repeated `kind` parameters, `kind=a&kind=b`), or of every kind the caller may read when it names none |
 | `jobs.get` | read | One job by id, with its phase times, batch lines and end facts |
-| `jobs.history` | read | The ended jobs of the kinds in `kind`, or of every kind the caller may read when it names none, newest first, one page at a time with an exact total over those kinds |
+| `jobs.history` | read | The ended jobs of the kinds in `kind` (one or more, as repeated `kind` parameters), or of every kind the caller may read when it names none, newest first, one page at a time with an exact total over those kinds |
 | `jobs.cancel` | write | A job id. Ends a queued job, or stops a running one, as 4.4 says |
 | `jobs.wake` | write | A job id and an `Idempotency-Key`, kept in the app's durable replay store. Brings a yielded job's return forward to now and answers the woken job's receipt as 3.1 defines it, or `job_not_yielded` |
 | `jobs.dismiss` | write | A job id and a line number. Moves that batch line from review to skipped, and leaves a line already outside review unchanged |

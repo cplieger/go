@@ -21,8 +21,8 @@ type Status struct {
 // RunnerName is a runner's container name.
 type RunnerName string
 
-// MaxBytes bounds a runner name.
-func (RunnerName) MaxBytes() int { return 64 }
+// Bytes bounds a runner name.
+func (RunnerName) Bytes() (lo, hi int) { return 0, 64 }
 
 // RunnerParams is a runner row's path.
 type RunnerParams struct {
@@ -63,7 +63,7 @@ var public = httpwire.Access{Class: httpwire.Public}
 // Table answers a fresh, underived table of the host's own rows.
 func Table() *httpwire.Table {
 	return &httpwire.Table{
-		Catalog: httpwire.NewCatalog(),
+		Catalog: emptyCatalog(),
 		Prefix:  "/api",
 		Endpoints: []httpwire.Endpoint{
 			{
@@ -102,7 +102,7 @@ func Table() *httpwire.Table {
 // at the root.
 func Ops() *httpwire.Table {
 	return &httpwire.Table{
-		Catalog: httpwire.NewCatalog(),
+		Catalog: emptyCatalog(),
 		Endpoints: []httpwire.Endpoint{
 			{
 				Name: "ops.health", Method: http.MethodGet, Path: "/healthz", Access: public,
@@ -117,4 +117,13 @@ func Ops() *httpwire.Table {
 			httpwire.DocumentEndpoint(OpsDocumentRow, public),
 		},
 	}
+}
+
+// emptyCatalog is httpwire's built-in catalog, which never fails to build.
+func emptyCatalog() *httpwire.Catalog {
+	c, err := httpwire.NewCatalog()
+	if err != nil {
+		panic(err)
+	}
+	return c
 }

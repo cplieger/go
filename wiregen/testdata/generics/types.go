@@ -4,6 +4,7 @@ package generics
 
 import (
 	"encoding/json"
+	"reflect"
 
 	"github.com/cplieger/go/wiregen/v3/testdata/generics/other"
 )
@@ -135,4 +136,38 @@ type Slot[T any] struct {
 	Val  *T     `json:"val"`
 	Opt  *T     `json:"opt,omitempty"`
 	Kind string `json:"kind" wiregen:"const=slot"`
+}
+
+// Values lists Status's members.
+func (Status) Values() []string {
+	return []string{string(StatusUp), string(StatusDown)}
+}
+
+// Values lists Pair_int_int's members.
+func (Pair_int_int) Values() []string {
+	return []string{string(PairIntIntX)}
+}
+
+// Keyed is a generic union tagged by its key.
+type Keyed[K ~string, V any] struct {
+	Key K `json:"key"`
+	Val V `json:"val"`
+}
+
+type keyedVal[V any] struct {
+	Val V `json:"val"`
+}
+
+// Cases names Keyed's one case.
+func (Keyed[K, V]) Cases() (string, map[string]reflect.Type) {
+	return "key", map[string]reflect.Type{"peer": reflect.TypeFor[keyedVal[V]]()}
+}
+
+type commandPage struct {
+	Payload *List[Peer] `json:"payload,omitempty"`
+}
+
+// Cases names Command's one case, whose payload is a List[Peer].
+func (Command) Cases() (string, map[string]reflect.Type) {
+	return "type", map[string]reflect.Type{"page": reflect.TypeFor[commandPage]()}
 }

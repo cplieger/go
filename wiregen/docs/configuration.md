@@ -59,7 +59,8 @@ func TextEnum[T interface{ ~uint8; encoding.TextMarshaler }]() EnumRef
 // Union tags Type by its Tag field; each Cases key is a tag value listing the
 // other fields that case allows, all by wire name. Payload names a
 // json.RawMessage field whose type PayloadTypes gives per case. Required
-// lists, per case, the fields that case always sends.
+// lists, per case, the fields that case always sends. Type's own Cases()
+// (tag string, cases map[string]reflect.Type) must agree with all of it.
 type Union struct {
     Cases        map[string][]string
     PayloadTypes map[string]Type     // every Cases key; the zero Type: no payload

@@ -17,3 +17,8 @@ type Report struct {
 	Outcome Outcome `json:"outcome"`
 	Thing   Thing   `json:"thing"`
 }
+
+// Values lists Outcome's members.
+func (Outcome) Values() []string {
+	return []string{string(OutcomeDone)}
+}

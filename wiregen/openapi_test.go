@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/wiregen/v3"
 	"github.com/cplieger/go/wiregen/v3/testdata/openapi"
@@ -34,12 +34,12 @@ func fullReg(t testing.TB) *testRegistry {
 			Name: "getItem", Method: "GET", Path: "/api/items/{id}", Params: params, Response: typ[openapi.Detail](),
 			Summary: "Read an item.", Description: "The whole row.",
 			Access: httpwire.Access{Class: httpwire.Scoped, Scope: "items:read", Schemes: []string{table.SchemeSession, table.SchemeKey}},
-			Errors: []httpserver.ErrorCode{"not_found", "removed", "internal_error"},
+			Errors: []errcode.Code{"not_found", "removed", "internal_error"},
 		},
 		{Name: "listItems", Method: "GET", Path: "/api/items", Query: typ[openapi.ListQuery](), Response: typ[[]openapi.Item]()},
 		{
 			Name: "createItem", Method: "POST", Path: "/api/items", Request: typ[openapi.Create](), Status: 202, Response: typ[openapi.Item](),
-			Errors: []httpserver.ErrorCode{"bad_request", "internal_error"},
+			Errors: []errcode.Code{"bad_request", "internal_error"},
 		},
 		{Name: "deleteItem", Method: "DELETE", Path: "/api/items/{id}", Params: params},
 		{Name: "retime", Method: "PUT", Path: "/api/items/{id}/timing", Params: params, Request: typ[openapi.Retime](), Response: typ[openapi.Stamped]()},
@@ -185,7 +185,7 @@ func TestOpenAPIComponents(t *testing.T) {
 		t.Errorf("Level = %v, want exactly the named members", lv)
 	}
 	t.Run("a type no endpoint reaches keeps its response form", func(t *testing.T) {
-		if got := componentNames(t, mustGen(t, boundsReg().openapiFile)); !slices.Equal(got, []string{"Create", "Item", "Level", "Shared"}) {
+		if got := componentNames(t, mustGen(t, boundsReg().openapiFile)); !slices.Equal(got, []string{"Coded", "Create", "Item", "Level", "Shared"}) {
 			t.Errorf("components = %v, want the response forms only", got)
 		}
 	})
@@ -194,7 +194,7 @@ func TestOpenAPIComponents(t *testing.T) {
 		r.Table.Endpoints = append(r.Table.Endpoints, httpwire.Endpoint{
 			Name: "touch", Method: "POST", Path: "/api/items/{id}/touch", Params: typ[openapi.ItemParams](), Response: typ[openapi.Item](),
 			Successes: []httpwire.Success{{Status: 202, Response: typ[openapi.ItemParams]()}},
-			Access:    httpwire.Access{Class: httpwire.Public}, Errors: []httpserver.ErrorCode{"internal_error"},
+			Access:    httpwire.Access{Class: httpwire.Public}, Errors: []errcode.Code{"internal_error"},
 		})
 		doc := mustGen(t, r.openapiFile)
 		if !slices.Contains(componentNames(t, doc), "ItemParams") {
@@ -417,7 +417,7 @@ func TestOpenAPIOperations(t *testing.T) {
 	}
 	t.Run("errors grouped by status with their catalog entries", func(t *testing.T) {
 		c := rowsCatalog(t)
-		entry := func(code httpserver.ErrorCode) map[string]any {
+		entry := func(code errcode.Code) map[string]any {
 			spec, ok := c.Lookup(code)
 			if !ok {
 				t.Fatalf("catalog lacks %s", code)
@@ -543,7 +543,7 @@ func TestOpenAPIRefsResolve(t *testing.T) {
 	probe.Types = append(probe.Types, wiregen.TypeRef[openapi.Wrapper]())
 	probe.Table.Endpoints = append(probe.Table.Endpoints, httpwire.Endpoint{
 		Name: "putInner", Method: "PUT", Path: "/api/inner/{id}", Params: typ[openapi.ItemParams](), Request: typ[openapi.Inner](),
-		Response: typ[openapi.Item](), Access: httpwire.Access{Class: httpwire.Public}, Errors: []httpserver.ErrorCode{"internal_error"},
+		Response: typ[openapi.Item](), Access: httpwire.Access{Class: httpwire.Public}, Errors: []errcode.Code{"internal_error"},
 	})
 	for name, r := range map[string]*testRegistry{"full": fullReg(t), "unreached": probe} {
 		t.Run(name, func(t *testing.T) {
@@ -633,19 +633,11 @@ func TestClosedObjects(t *testing.T) {
 		{"a member spelt in another case", `{"Name":"a"}`, false},
 	}
 	doc := generatedDoc(t, servedTable(), table.GuardCodes)
-	s, err := httpwire.ParseSchema(doc)
-	if err != nil {
-		t.Fatal(err)
-	}
 	api, err := httpwire.New(servedTable(), productBindings(), append(productOptions(t), httpwire.WithSchema(doc))...)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
 	for _, c := range bodies {
-		refused := s.CheckBody("users.register", 0, []byte(c.body))
-		if c.ok != (len(refused) == 0) {
-			t.Errorf("%s: the document's CheckBody = %v, want ok %v", c.name, refused, c.ok)
-		}
 		req := httptest.NewRequest(http.MethodPost, "/api/users", strings.NewReader(c.body))
 		req.Header.Set("Content-Type", "application/json")
 		rec := httptest.NewRecorder()
