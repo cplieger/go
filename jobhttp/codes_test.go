@@ -15,23 +15,26 @@ import (
 )
 
 func TestCodeSpecs(t *testing.T) {
+	// retry is the catalog's fixed delay: job_recent, queue_full and
+	// job_committing carry theirs on each answer instead.
 	want := map[errcode.Code]struct {
 		status   int
 		noEffect bool
+		retry    time.Duration
 	}{
-		"queue_full":          {http.StatusServiceUnavailable, true},
-		"job_capacity":        {http.StatusServiceUnavailable, true},
-		"job_recent":          {http.StatusTooManyRequests, true},
-		"job_running":         {http.StatusConflict, true},
-		"job_unknown":         {http.StatusNotFound, true},
-		"job_not_cancellable": {http.StatusConflict, true},
-		"job_not_owned":       {http.StatusForbidden, true},
-		"job_committing":      {http.StatusConflict, true},
-		"line_unknown":        {http.StatusNotFound, true},
-		"proposal_unknown":    {http.StatusNotFound, true},
-		"job_not_yielded":     {http.StatusConflict, true},
-		"job_invalid":         {http.StatusBadRequest, true},
-		"job_cursor_stale":    {http.StatusBadRequest, true},
+		"queue_full":          {http.StatusServiceUnavailable, true, 0},
+		"job_capacity":        {http.StatusServiceUnavailable, true, time.Minute},
+		"job_recent":          {http.StatusTooManyRequests, true, 0},
+		"job_running":         {http.StatusConflict, true, 0},
+		"job_unknown":         {http.StatusNotFound, true, 0},
+		"job_not_cancellable": {http.StatusConflict, true, 0},
+		"job_not_owned":       {http.StatusForbidden, true, 0},
+		"job_committing":      {http.StatusConflict, true, 0},
+		"line_unknown":        {http.StatusNotFound, true, 0},
+		"proposal_unknown":    {http.StatusNotFound, true, 0},
+		"job_not_yielded":     {http.StatusConflict, true, 0},
+		"job_invalid":         {http.StatusBadRequest, true, 0},
+		"job_cursor_stale":    {http.StatusBadRequest, true, 0},
 	}
 	specs := jobhttp.CodeSpecs()
 	if len(specs) != len(want) {
@@ -39,8 +42,8 @@ func TestCodeSpecs(t *testing.T) {
 	}
 	for c, w := range want {
 		s, ok := specs[c]
-		if !ok || s.Status != w.status || s.NoEffect != w.noEffect || s.Remediation == "" {
-			t.Errorf("CodeSpecs()[%s] = %+v, %v, want status %d, NoEffect %v and a remediation", c, s, ok, w.status, w.noEffect)
+		if !ok || s.Status != w.status || s.NoEffect != w.noEffect || s.RetryAfter != w.retry || s.Remediation == "" || s.PreLookup || s.Detail != nil {
+			t.Errorf("CodeSpecs()[%s] = %+v, %v, want status %d, NoEffect %v, RetryAfter %v, a remediation and no PreLookup or Detail", c, s, ok, w.status, w.noEffect, w.retry)
 		}
 	}
 	if _, ok := specs["store_unavailable"]; ok {

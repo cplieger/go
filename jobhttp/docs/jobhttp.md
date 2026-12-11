@@ -61,7 +61,7 @@ A start row is the app's own: it decides the path, the access and the request bo
 | Code | Status | Retry-After | When |
 | --- | --- | --- | --- |
 | `queue_full` | 503 | 5 s | the job queue is full |
-| `job_capacity` | 503 | 60 s | the record store has no room for another job |
+| `job_capacity` | 503 | 60 s, its catalog entry's fixed delay | the record store has no room for another job |
 | `job_recent` | 429 | the join's end | the kind ran this scope too recently |
 | `job_running` | 409 | | a job of this scope is already queued or running |
 | `job_unknown` | 404 | | no job has this id |
