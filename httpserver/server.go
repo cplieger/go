@@ -16,22 +16,11 @@ import (
 	"time"
 )
 
-// ErrShutdownGraceExpired marks a Run return whose origin was the shutdown
-// grace period running out, so a caller can tell WHICH DeadlineExceeded it is
-// holding.
-//
-// Run's error is one value with two possible origins: a serve error carrying a
-// deadline of the caller's own making, or the graceful sequence outliving the
-// single shutdown grace. Both can satisfy
-// errors.Is(err, context.DeadlineExceeded), and a caller that assumes the
-// second is asserting something the value alone cannot prove. A grace-expiry
-// return is wrapped so both hold:
-//
-//	errors.Is(err, httpserver.ErrShutdownGraceExpired) // the origin: the grace ran out
-//	errors.Is(err, context.DeadlineExceeded)        // still true, unchanged
-//
-// The diagnosis itself stays the caller's: naming the grace constant to raise,
-// deciding the log level, and choosing the exit code are app policy.
+// ErrShutdownGraceExpired marks a Run error that is the shutdown grace running
+// out with nothing else failing, so a caller can tell it from a deadline of
+// its own inside a serve error. The marked error still satisfies
+// errors.Is(err, context.DeadlineExceeded); a serve error joined with an
+// expired drain is not marked. docs/server.md has the rest.
 var ErrShutdownGraceExpired = errors.New("httpserver: shutdown grace period expired")
 
 // Default server and shutdown tunables.
@@ -114,48 +103,11 @@ func redactPeerBytes(line string) string {
 }
 
 // New builds an *http.Server for handler with streaming-safe defaults:
-// ReadHeaderTimeout 10s (a slowloris guard), IdleTimeout 120s, MaxHeaderBytes
-// 1 MiB, and ReadTimeout/WriteTimeout left unset (0) so SSE, WebSocket, and
-// other long-lived responses work out of the box. Assign a field of the
-// returned server to change a default.
-//
-// Because ReadTimeout and WriteTimeout are unset by default, only header
-// reading is time-bounded (by ReadHeaderTimeout); a slow request BODY is not.
-// A non-streaming handler should set srv.ReadTimeout to bound slowloris-style
-// slow bodies; WriteTimeout must stay unset for a streaming one, because it
-// would cut off an in-progress stream. A streaming handler, which cannot use
-// a whole-request timeout, should instead apply per-request deadlines via
-// http.ResponseController.SetReadDeadline/SetWriteDeadline. Note that
-// MaxBytesReader (see LimitBody) bounds body SIZE, not the time taken to send
-// it.
-//
-// # Fields left to the caller, and one that logs nothing
-//
-// New returns the *http.Server, so every field is reachable with a plain
-// assignment and gets no option here — an option that only assigns a field of
-// the value the constructor hands back adds surface and no capability, which
-// is why WithSlogErrorLog, which builds a bridge, is the one ServerOption.
-// Three fields worth knowing about on Go 1.27:
-//
-//   - Server.MaxHeaderValueCount caps how many header VALUES a request may
-//     carry, defaulting to http.DefaultMaxHeaderValueCount (500). Set it
-//     directly: srv.MaxHeaderValueCount = 64. Measured on go1.27.0, and the
-//     reason it is called out rather than merely left alone: the 431 is
-//     answered BELOW the handler, so a request refused by this cap produces NO
-//     access-log line from Logging and NO headers from SecurityHeaders — a
-//     refusal class an operator watching httpserver's access log cannot see. Cap
-//     header count at a proxy, or alert on the server's own error log, if that
-//     matters. (MaxHeaderBytes, which New does set, refuses the same way.)
-//   - Server.DisableClientPriority = true restores round-robin HTTP/2 stream
-//     scheduling in place of Go 1.27's RFC 9218 client-priority handling. This
-//     library expresses no opinion: priority is a property of the workload, not
-//     of the plumbing, and New leaves Protocols nil so HTTP/2 arrives
-//     only over TLS anyway.
-//   - Server.Protocols is nil, which is net/http's default set and does NOT
-//     include unencrypted HTTP/2. That is what keeps the ReadHeaderTimeout
-//     guard above in force: Go 1.27 clears the header deadline after accepting
-//     an unencrypted h2 connection, and that path is unreachable unless a
-//     caller opts in by setting Protocols with UnencryptedHTTP2.
+// ReadHeaderTimeout 10s, IdleTimeout 120s, MaxHeaderBytes 1 MiB, and no
+// ReadTimeout or WriteTimeout, so SSE and WebSocket work but a slow request
+// body is not bounded. Assign a field of the result to change it. Protocols
+// stays nil, leaving out unencrypted HTTP/2, which Go 1.27 serves with the
+// header deadline cleared. docs/server.md has the rest.
 func New(handler http.Handler, opts ...ServerOption) *http.Server {
 	srv := &http.Server{
 		Handler:           handler,
@@ -189,15 +141,11 @@ func WithShutdownGrace(d time.Duration) RunOption {
 	return func(c *runConfig) { c.shutdownGrace = d }
 }
 
-// WithPreDrain registers a hook Run invokes after ctx is cancelled and
-// strictly before srv.Shutdown starts draining in-flight requests. It is the
-// place for the release-the-streams phase a graceful stop needs ahead of the
-// drain: flip a readiness gate so a load balancer stops routing here, cancel
-// the server's BaseContext or shut down an SSE hub so long-lived connections
-// end (otherwise Shutdown waits its full grace period for them). fn receives
-// a context bounded by the SAME shutdown deadline that Shutdown and
-// WithTeardown share; whatever budget it spends is no longer available to
-// them. A nil fn is ignored.
+// WithPreDrain registers a hook Run calls after ctx is cancelled and strictly
+// before srv.Shutdown starts the drain: the place to mark the instance unready
+// and end long-lived connections, or Shutdown waits its whole grace for them.
+// fn's context carries the same shutdown deadline Shutdown and WithTeardown
+// share, so its time comes out of theirs. A nil fn is ignored.
 func WithPreDrain(fn func(ctx context.Context)) RunOption {
 	return func(c *runConfig) {
 		if fn != nil {
@@ -364,18 +312,12 @@ func (s *silentConns) closeAll() {
 	}
 }
 
-// graceExpiryError marks a shutdown error that IS the grace period running out,
-// so Run's caller can identify that origin with errors.Is instead of inferring
-// it from a bare context.DeadlineExceeded (see ErrShutdownGraceExpired).
-//
-// It is a pure addition to the return contract: the original error stays in the
-// chain as the second %w, so every errors.Is / errors.As check a caller already
-// performs against it (context.DeadlineExceeded above all) keeps holding, and a
-// shutdown error of any other kind, or none, passes through untouched. The
-// expiry is read by identity: Shutdown answers this package's own deadline
-// context with a bare ctx.Err() (net/http/server.go:3310), while every other
-// value it returns is a tracked listener's own Close error
-// (net/http/server.go:3283), whose Is and Unwrap are the caller's code.
+// graceExpiryError wraps shutdownErr in ErrShutdownGraceExpired when it is the
+// grace running out, keeping it as the second %w so errors.Is against
+// context.DeadlineExceeded still holds; any other error passes through. The
+// expiry is read by identity: Shutdown answers this package's deadline with a
+// bare ctx.Err() (net/http/server.go:3310), and every other error it returns
+// is a listener's own Close error (server.go:3283).
 func graceExpiryError(shutdownErr error) error {
 	if shutdownErr != context.DeadlineExceeded {
 		return shutdownErr
@@ -383,27 +325,12 @@ func graceExpiryError(shutdownErr error) error {
 	return fmt.Errorf("%w: %w", ErrShutdownGraceExpired, shutdownErr)
 }
 
-// AwaitDone blocks until done is closed or ctx expires, and reports whether
-// done closed in time. It is the bounded WAIT a teardown needs, not the
-// teardown itself: shutdown teardown bodies stay app-owned, and so does every
-// policy around the result — what to log, at which level, whether to name the
-// grace constant, whether to count it.
-//
-// It deliberately creates NO timeout of its own and logs nothing. Run hands
-// the WithTeardown hook a context carrying whatever remains of the ONE
-// shutdown grace after the pre-drain phase and the HTTP drain have spent
-// their share, so a fresh deadline invented here would hand the teardown a
-// budget the shutdown sequence does not actually have.
-//
-// The post-expiry recheck is the reason this is worth sharing. A drain that
-// consumed the whole grace hands the teardown an ALREADY-EXPIRED context, and a
-// select whose cases are both ready picks pseudo-randomly — so the naive
-// two-case select reports a goroutine that DID finish as still running a
-// fraction of the time, turning a clean drain into a spurious warning. After
-// ctx fires, AwaitDone re-checks done and only then reports false.
-//
-// A nil done channel never becomes ready, so the wait is then bounded by ctx
-// alone.
+// AwaitDone blocks until done is closed or ctx expires and reports whether
+// done closed in time. It sets no timeout of its own, since a teardown's ctx
+// already carries what is left of the grace, and logs nothing. After ctx fires
+// it checks done once more: with both ready a select picks at random, so a
+// teardown handed an expired ctx would otherwise read a finished goroutine as
+// still running. A nil done waits for ctx alone.
 func AwaitDone(ctx context.Context, done <-chan struct{}) bool {
 	select {
 	case <-done:

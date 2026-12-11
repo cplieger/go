@@ -1386,15 +1386,10 @@ func TestRun_cleanShutdownIsNotMarkedAsGraceExpiry(t *testing.T) {
 	}
 }
 
-// TestMaxHeaderValueCountRefusalIsInvisibleToTheChain pins the claim New's
-// doc makes about Go 1.27's Server.MaxHeaderValueCount: the 431 it answers is
-// produced BELOW the handler, so neither Logging's access line nor
-// SecurityHeaders' headers appear on it.
-//
-// It is a tripwire on a stdlib behavior the library documents rather than owns.
-// If net/http ever moves that refusal above the handler, the doc note becomes
-// wrong and this test says so — which is the only way a "your access log cannot
-// see this" claim stays true.
+// TestMaxHeaderValueCountRefusalIsInvisibleToTheChain pins docs/server.md's
+// claim about Go 1.27's Server.MaxHeaderValueCount: its 431 is produced below
+// the handler, so neither Logging's access line nor SecurityHeaders' headers
+// appear on it. If net/http moves that refusal above the handler, this fails.
 func TestMaxHeaderValueCountRefusalIsInvisibleToTheChain(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		logs := &captureHandler{}
@@ -1423,15 +1418,13 @@ func TestMaxHeaderValueCountRefusalIsInvisibleToTheChain(t *testing.T) {
 			t.Fatalf("status = %d, want 431", resp.StatusCode)
 		}
 		if got := resp.Header.Get("X-Content-Type-Options"); got != "" {
-			t.Errorf("X-Content-Type-Options = %q on the 431; SecurityHeaders now reaches it, so New's doc note is stale", got)
+			t.Errorf("X-Content-Type-Options = %q on the 431; SecurityHeaders now reaches it, so docs/server.md's note is stale", got)
 		}
 		if n := len(logs.snapshot()); n != 0 {
-			t.Errorf("Logging emitted %d access lines for a 431; the refusal now reaches the chain, so New's doc note is stale", n)
+			t.Errorf("Logging emitted %d access lines for a 431; the refusal now reaches the chain, so docs/server.md's note is stale", n)
 		}
-		// The default is what a caller gets when the field is left alone, and the
-		// doc names the number.
 		if http.DefaultMaxHeaderValueCount != 500 {
-			t.Errorf("http.DefaultMaxHeaderValueCount = %d, want 500 (New's doc names it)", http.DefaultMaxHeaderValueCount)
+			t.Errorf("http.DefaultMaxHeaderValueCount = %d, want 500 (docs/server.md names it)", http.DefaultMaxHeaderValueCount)
 		}
 	})
 }

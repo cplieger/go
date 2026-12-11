@@ -30,13 +30,10 @@ const immutableCache = "public, max-age=31536000, immutable"
 // listed asset answers immutable (a BundleClassic or stable entry no-cache), a
 // notice text/plain, /favicon.ico 204, any other path under assets/ or
 // licenses/ a refusal, whatever the pages match; then a page path answers its
-// shell, any other the default shell with 404, no-cache. Each file answers
-// from memory under its ETag, with its gzip body when offered; Range is
-// ignored and no Last-Modified is sent, so If-Match is the one precondition
-// refused (precondition_failed). A path at or under APIPrefix, a dot segment
-// no page matches, another method and, unbuilt, a page (ui_unbuilt) answer a
-// refusal through Errors, no-store. Every answer carries SPAPolicy's policy
-// and every no-cache ETag binds it.
+// shell, any other the default shell with 404, no-cache. A path under
+// APIPrefix, an unmatched dot segment, another method and, unbuilt, a page
+// answer a refusal through Errors, no-store. Every answer carries SPAPolicy's
+// policy and every no-cache ETag binds it.
 func SPA(c SPAConfig) (http.Handler, error) { //nolint:gocritic // hugeParam: read once at construction, and a value keeps the caller's config unshared
 	policy, err := SPAPolicy(c.CSPAdd)
 	if err != nil {
@@ -302,15 +299,12 @@ func refuse(errs ErrorResponder, w http.ResponseWriter, r *http.Request, status 
 	errs(w, r, status, code, msg)
 }
 
-// serve writes f with status. A 200 selects the gzip body when it is kept and
-// offered, under f's ETag plus "-gz", and evaluates the preconditions against
-// that representation in RFC 9110 section 13.2.2's order: an If-Match it
-// fails (strong comparison, section 13.1.1) answers precondition_failed
+// serve writes f with status. A 200 picks the gzip body when kept and offered,
+// under f's ETag plus "-gz", then evaluates RFC 9110 section 13.2.2's order on
+// it: a failed If-Match (strong comparison) answers precondition_failed
 // through errs, no-store, and a matching If-None-Match answers 304. Range is
-// ignored (section 14.2) and no Last-Modified is sent, so If-Unmodified-Since,
-// If-Modified-Since and If-Range have nothing to act on. Any other status
-// carries no ETag and evaluates nothing (section 13.2.1), so nothing
-// revalidates it.
+// ignored and no Last-Modified is sent. Any other status carries no ETag and
+// evaluates nothing (section 13.2.1).
 func (f *spaFile) serve(w http.ResponseWriter, r *http.Request, status int, errs ErrorResponder) {
 	body, etag, gzipped := f.body, f.etag, false
 	if status == http.StatusOK {

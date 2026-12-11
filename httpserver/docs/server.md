@@ -21,7 +21,9 @@ With no read or write timeout, SSE, WebSocket and other long-lived responses wor
 
 Only header reading is bounded by time, so a slow request body is not. A handler that does not stream sets `ReadTimeout`. A streaming handler sets per-request deadlines with `http.ResponseController.SetReadDeadline` and `SetWriteDeadline` instead. `LimitBody` bounds the size of a body, not the time it takes to send.
 
-`srv.MaxHeaderValueCount = 64` caps how many header values a request may carry. A request refused by that cap, or by `MaxHeaderBytes`, gets its 431 below the handler. It therefore produces no access line and no security headers.
+`srv.MaxHeaderValueCount = 64` caps how many header values a request may carry, 500 (`http.DefaultMaxHeaderValueCount`) when left alone. A request refused by that cap, or by `MaxHeaderBytes`, gets its 431 below the handler. It therefore produces no access line and no security headers. Cap the header count at a proxy, or watch the server's own error log, if that refusal matters to you.
+
+`New` leaves `Protocols` nil, `net/http`'s default set, which does not include unencrypted HTTP/2. Go 1.27 clears the header deadline once it accepts an unencrypted HTTP/2 connection, so adding `UnencryptedHTTP2` to `Protocols` takes away the `ReadHeaderTimeout` guard on those connections. `New` also leaves `DisableClientPriority` alone. Set it to true to schedule HTTP/2 streams round-robin in place of Go 1.27's RFC 9218 client priorities.
 
 ### net/http's own errors
 
