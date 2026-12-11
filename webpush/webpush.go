@@ -60,8 +60,11 @@ type Subscription struct {
 // CheckSubscription runs every check Send runs on sub, with no network
 // call, and reports the endpoint's push host.
 func CheckSubscription(sub Subscription) (Endpoint, error) {
-	_ = sub
-	return Endpoint{}, errNotBuilt
+	t, err := checkSubscription(sub)
+	if err != nil {
+		return Endpoint{}, err
+	}
+	return Endpoint{Host: t.host, Declarative: t.declarative}, nil
 }
 
 // Endpoint is the push host a subscription's endpoint names.
