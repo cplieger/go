@@ -8,6 +8,7 @@ import (
 	"io"
 	"io/fs"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"strconv"
@@ -32,6 +33,12 @@ type sharedProxyTable struct {
 		Scheme  string `json:"scheme"`
 		SSRF    string `json:"ssrf"`
 	} `json:"dial_failures"`
+	ProxyURLs []struct {
+		URL           string `json:"url"`
+		ProxyFunc     string `json:"proxy_func"`
+		CheckProxyURL string `json:"check_proxy_url"`
+		Relation      string `json:"relation"`
+	} `json:"proxy_urls"`
 }
 
 // loadSharedProxyTable skips only outside the repository checkout, where the
@@ -132,6 +139,52 @@ func TestSharedProxyTable_dialFailures(t *testing.T) {
 			body, err := getBody(t, client, "https://example.com/")
 			if pe, ok := errors.AsType[*ProxyError](err); !ok || pe.Reason != want {
 				t.Errorf("GET = %q, %v; want a *ProxyError with reason %s", body, err, want)
+			}
+		})
+	}
+}
+
+// CheckProxyURL gives each proxy URL the table's verdict, and the row's
+// relation to httpclient's ProxyFunc column holds: agree is the same accept
+// or refuse, socks5h is the scheme refused here, and address is an IP literal
+// accepted by both, since the proxy's own address is judged at no start-time
+// check.
+func TestSharedProxyTable_proxyURLs(t *testing.T) {
+	t.Parallel()
+	for i, row := range loadSharedProxyTable(t).ProxyURLs {
+		t.Run(strconv.Itoa(i), func(t *testing.T) {
+			t.Parallel()
+			got := "accept"
+			u, err := url.Parse(row.URL)
+			if err != nil {
+				got = "parse_error"
+			} else if err := CheckProxyURL(u); err != nil {
+				pe, ok := errors.AsType[*ProxyError](err)
+				if !ok {
+					t.Fatalf("CheckProxyURL(%q) = %v, want a *ProxyError", row.URL, err)
+				}
+				got = pe.Reason.String()
+			}
+			if got != row.CheckProxyURL {
+				t.Errorf("CheckProxyURL(%q) = %s, want %s", row.URL, got, row.CheckProxyURL)
+			}
+			switch row.Relation {
+			case "agree":
+				if (row.ProxyFunc == "accept") != (row.CheckProxyURL == "accept") {
+					t.Errorf("%q: ProxyFunc %s and CheckProxyURL %s disagree in an agree row", row.URL, row.ProxyFunc, row.CheckProxyURL)
+				}
+			case "socks5h":
+				if u == nil || u.Scheme != "socks5h" || row.CheckProxyURL != ProxySchemeRefused.String() {
+					t.Errorf("%q: a socks5h row needs a socks5h URL refused as scheme_refused, has %s", row.URL, row.CheckProxyURL)
+				}
+			case "address":
+				if u == nil || row.ProxyFunc != "accept" || row.CheckProxyURL != "accept" {
+					t.Errorf("%q: an address row needs both to accept, has %s and %s", row.URL, row.ProxyFunc, row.CheckProxyURL)
+				} else if _, err := netip.ParseAddr(u.Hostname()); err != nil {
+					t.Errorf("%q: an address row needs an IP literal host", row.URL)
+				}
+			default:
+				t.Errorf("%q: unknown relation %q", row.URL, row.Relation)
 			}
 		})
 	}

@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -240,7 +242,11 @@ func TestProxyFunc_refuses_without_echoing_the_value(t *testing.T) {
 		{"query", "hTTp://" + cred + "Yj4Rt8.Lk2:3128?Qz7k=Vb3n", httpclient.ProxyHasQuery},
 		{"empty_query", "hTTp://" + cred + "Yj4Rt8.Lk2:3128?", httpclient.ProxyHasQuery},
 		{"fragment", "hTTp://" + cred + "Yj4Rt8.Lk2:3128#Fr4gZ", httpclient.ProxyHasFragment},
-		{"empty_fragment", "hTTp://" + cred + "Yj4Rt8.Lk2:3128#", httpclient.ProxyHasFragment},
+		{"hyphen_label", "hTTp://" + cred + "-Yj4Rt8.Lk2:3128", httpclient.ProxyBadHost},
+		{"numeric_last_label", "hTTp://" + cred + "Yj4Rt8.2130706433:3128", httpclient.ProxyBadHost},
+		{"colon_in_user", "hTTp://Zx9Q%3AWq7K:p3Vm@Yj4Rt8.Lk2:3128", httpclient.ProxyBadUserinfo},
+		{"socks5_empty_user", "sOcKs5://:Wq7Kp3Vm@Yj4Rt8.Lk2:1080", httpclient.ProxyBadUserinfo},
+		{"socks5h_empty_user", "sOcKs5h://:Wq7Kp3Vm@Yj4Rt8.Lk2:1080", httpclient.ProxyBadUserinfo},
 		{"socks5_path", "sOcKs5://" + cred + "Yj4Rt8.Lk2:1080/Pq7Zt", httpclient.ProxyHasPath},
 		{"socks5h_query", "sOcKs5h://" + cred + "Yj4Rt8.Lk2:1080?Qz7k=Vb3n", httpclient.ProxyHasQuery},
 		{"socks5h_fragment", "sOcKs5h://" + cred + "Yj4Rt8.Lk2:1080#Fr4gZ", httpclient.ProxyHasFragment},
@@ -374,6 +380,8 @@ func TestProxyError_ProxyReason_is_the_fixed_reason_text(t *testing.T) {
 		httpclient.ProxyHasPath:           "has_path",
 		httpclient.ProxyHasQuery:          "has_query",
 		httpclient.ProxyHasFragment:       "has_fragment",
+		httpclient.ProxyBadHost:           "bad_host",
+		httpclient.ProxyBadUserinfo:       "bad_userinfo",
 		httpclient.ProxyReason(0):         "ProxyReason(0)",
 		httpclient.ProxyReason(99):        "ProxyReason(99)",
 	}
@@ -491,4 +499,72 @@ func TestProxy_credentials_reach_the_proxy_and_no_error(t *testing.T) {
 			assertClean(t, err)
 		}
 	})
+}
+
+// proxyFuncVerdict is ProxyFunc's verdict on v as HTTP_PROXY: accept or the
+// refusal's reason. v as HTTPS_PROXY must give the same verdict.
+func proxyFuncVerdict(t *testing.T, v string) string {
+	t.Helper()
+	verdicts := map[httpclient.ProxyInput]string{}
+	for input, values := range map[httpclient.ProxyInput][2]string{httpclient.ProxyHTTP: {v, ""}, httpclient.ProxyHTTPS: {"", v}} {
+		verdicts[input] = "accept"
+		if _, err := httpclient.ProxyFunc(values[0], values[1], ""); err != nil {
+			pe, ok := errors.AsType[*httpclient.ProxyError](err)
+			if !ok || pe.Input != input {
+				t.Fatalf("ProxyFunc(%q as %v) = %v, want a *ProxyError for that input", v, input, err)
+			}
+			verdicts[input] = pe.ProxyReason()
+		}
+	}
+	if verdicts[httpclient.ProxyHTTP] != verdicts[httpclient.ProxyHTTPS] {
+		t.Errorf("ProxyFunc(%q) = %s as HTTP_PROXY, %s as HTTPS_PROXY", v, verdicts[httpclient.ProxyHTTP], verdicts[httpclient.ProxyHTTPS])
+	}
+	return verdicts[httpclient.ProxyHTTP]
+}
+
+// ProxyFunc accepts and refuses each proxy URL as the shared table says, and
+// the table's relation to ssrf's CheckProxyURL holds: agree is the same
+// accept or refuse, socks5h is ssrf refusing the scheme while ProxyFunc
+// judges the URL as socks5, and address is an IP literal both accept, since
+// neither judges the proxy's own address at start.
+func TestProxyTable_ProxyFunc_verdict_per_url(t *testing.T) {
+	rows := loadProxyTable(t).ProxyURLs
+	seen := map[string]bool{}
+	for i, r := range rows {
+		t.Run(strconv.Itoa(i), func(t *testing.T) {
+			got := proxyFuncVerdict(t, r.URL)
+			seen[got] = true
+			if got != r.ProxyFunc {
+				t.Errorf("ProxyFunc(%q) = %s, want %s", r.URL, got, r.ProxyFunc)
+			}
+			switch r.Relation {
+			case "agree":
+				if (r.ProxyFunc == "accept") != (r.CheckProxyURL == "accept") {
+					t.Errorf("%q: ProxyFunc %s and CheckProxyURL %s disagree in an agree row", r.URL, r.ProxyFunc, r.CheckProxyURL)
+				}
+			case "socks5h":
+				scheme, rest, _ := strings.Cut(r.URL, "://")
+				if !strings.EqualFold(scheme, "socks5h") || r.CheckProxyURL != "scheme_refused" {
+					t.Errorf("%q: a socks5h row needs a socks5h URL that CheckProxyURL refuses as scheme_refused, has %s", r.URL, r.CheckProxyURL)
+				}
+				if as5 := proxyFuncVerdict(t, "socks5://"+rest); as5 != got {
+					t.Errorf("ProxyFunc(%q) = %s, but %s as socks5", r.URL, got, as5)
+				}
+			case "address":
+				u, err := url.Parse(r.URL)
+				if err != nil || r.ProxyFunc != "accept" || r.CheckProxyURL != "accept" {
+					t.Errorf("%q: an address row needs both to accept, has %s and %s", r.URL, r.ProxyFunc, r.CheckProxyURL)
+				} else if _, err := netip.ParseAddr(u.Hostname()); err != nil {
+					t.Errorf("%q: an address row needs an IP literal host", r.URL)
+				}
+			default:
+				t.Errorf("%q: unknown relation %q", r.URL, r.Relation)
+			}
+		})
+	}
+	for r := httpclient.ProxyNoScheme; !strings.HasPrefix(r.String(), "ProxyReason("); r++ {
+		if !seen[r.String()] {
+			t.Errorf("no proxy_urls row is refused as %s", r)
+		}
+	}
 }

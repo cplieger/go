@@ -37,6 +37,7 @@ type proxyTable struct {
 	Reasons        []reasonRow        `json:"reasons"`
 	ConnectAnswers []connectAnswerRow `json:"connect_answers"`
 	DialFailures   []dialFailureRow   `json:"dial_failures"`
+	ProxyURLs      []proxyURLRow      `json:"proxy_urls"`
 }
 
 type reasonRow struct {
@@ -60,6 +61,16 @@ type dialFailureRow struct {
 	SSRF       string `json:"ssrf"`
 	Cause      string `json:"cause"`
 	Transient  bool   `json:"transient"`
+}
+
+// proxyURLRow is one proxy URL with ProxyFunc's verdict (accept or a
+// ProxyReason name) and CheckProxyURL's (accept, a ProxyReason label, or
+// parse_error when url.Parse refuses it).
+type proxyURLRow struct {
+	URL           string `json:"url"`
+	ProxyFunc     string `json:"proxy_func"`
+	CheckProxyURL string `json:"check_proxy_url"`
+	Relation      string `json:"relation"`
 }
 
 func loadProxyTable(t *testing.T) proxyTable {
