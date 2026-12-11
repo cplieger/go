@@ -317,11 +317,11 @@ func dismiss(ctx context.Context, g *guard, id scheduler.ID, n int) error {
 var errKindHidden = &httpwire.Error{Code: codeForbidden, Message: "the caller may not read a kind the query names"}
 
 // history answers one jobs.history page, errKindHidden for a named set
-// holding a kind read refuses. A page of every kind asks read of "": the store counts every
-// kind's records, so a caller who may not read them all is answered
-// bad_query and names kinds. The store's cursor is the sealed position, so
-// httpwire binds it to the row, the query and the owner; a position the store
-// no longer holds answers job_cursor_stale.
+// holding a kind read refuses. A page of every kind asks read of "": the
+// store counts every kind's records, so a caller who may not read them all
+// is answered bad_query and names kinds. The store's cursor is the sealed
+// position, so httpwire binds it to the row, the query and the owner; a
+// position the store no longer holds answers job_cursor_stale.
 func history(ctx context.Context, r scheduler.Records, read func(context.Context, string) bool, c *httpwire.Call[httpwire.None, HistoryQuery, httpwire.None, httpwire.None]) (httpwire.List[Ended], error) {
 	readable := readableKinds(ctx, read)
 	kinds, err := namedKinds(c.Query.Kind, readable)
