@@ -19,7 +19,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/chartdata/v2"
-	"github.com/cplieger/go/measure/v2"
+	"github.com/cplieger/go/measure/v3"
 )
 
 // fixtureDir holds the golden fixtures @cplieger/ui vendors beside contract/types.gen.ts.

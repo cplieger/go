@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/chartdata/v2"
-	"github.com/cplieger/go/measure/v2"
+	"github.com/cplieger/go/measure/v3"
 )
 
 // readAt is a whole read's instant with a nine-digit fraction, which the

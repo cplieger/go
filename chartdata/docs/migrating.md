@@ -2,6 +2,15 @@
 
 This page lists, newest first, what each breaking release of chartdata asks you to change. Do the edits of every release between your version and the new one, oldest first.
 
+## Upgrading to v2.0.0-dev.6
+
+chartdata now builds on `measure/v3`. Its constructors, its `Sampler` and its reading functions take `measure/v3` declarations and a `measure/v3` registry, so your service moves both modules in one change. Frames, events and the wire do not change.
+
+1. Make `measure`'s own edits first: its `docs/migrating.md` "Upgrading to v3.0.0-dev.1" moves every import to `github.com/cplieger/go/measure/v3` and gives each collect function its `error` return.
+2. Run `go get github.com/cplieger/go/chartdata/v2@v2.0.0-dev.6` and `go mod tidy`. Your chartdata imports keep their path.
+
+The compiler reports every place your code still passes a `measure/v2` declaration or registry to chartdata.
+
 ## Upgrading to v2.0.0-dev.1
 
 v2 types the six fields that hold an instant as an integer, so a wiregen run can prove each one fits a JavaScript number. The wire, the generated TypeScript types and the constructors' arguments do not change, so a page decoding frames needs no edit. A tool that resolves chartdata by its Go module path, such as a script vendoring the contract through the Go module proxy, names `github.com/cplieger/go/chartdata/v2` from v2 on. A copy of `contract/` finds those types in `contract/types.gen.ts`, where v1 shipped them as `contract/frame.ts`, so its imports name the new file. A Go caller makes these edits:

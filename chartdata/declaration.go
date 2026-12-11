@@ -3,7 +3,7 @@ package chartdata
 import (
 	"reflect"
 
-	"github.com/cplieger/go/measure/v2"
+	"github.com/cplieger/go/measure/v3"
 )
 
 // declarationOf reads d's metadata, refusing a nil declaration, a typed nil

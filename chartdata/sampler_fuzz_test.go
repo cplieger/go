@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/go/measure/v2"
+	"github.com/cplieger/go/measure/v3"
 )
 
 // refSampler is one track of a Sampler written as plainly as its rules
@@ -308,7 +308,7 @@ type scenario struct {
 	kind   measure.Kind
 }
 
-func (sc *scenario) collect(_ context.Context, e *measure.Emitter) {
+func (sc *scenario) collect(_ context.Context, e *measure.Emitter) error {
 	for _, set := range slices.Sorted(maps.Keys(sc.emit)) {
 		k, h := set[:2], set[2:]
 		if sc.kind != measure.KindHistogram {
@@ -325,6 +325,7 @@ func (sc *scenario) collect(_ context.Context, e *measure.Emitter) {
 		}
 		e.EmitHistogram(sc.desc, cum, count, 0, k, h)
 	}
+	return nil
 }
 
 // next picks the label sets read at the next step and their readings:
