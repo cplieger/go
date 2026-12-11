@@ -547,6 +547,7 @@ func (c *checker) ignored(rel string) bool {
 // slashed adds a leading and a trailing slash where p lacks one, as cmd/go's
 // search.normalizePath does.
 func slashed(p string) string {
+	p = filepath.ToSlash(p)
 	if !strings.HasPrefix(p, "/") {
 		p = "/" + p
 	}
