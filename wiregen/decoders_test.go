@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/wiregen/v3"
 	"github.com/cplieger/go/wiregen/v3/testdata/basic"
@@ -392,17 +393,17 @@ func TestMachineIntegerWidth(t *testing.T) {
 	})
 }
 
-// TestFieldRangeDecoder holds the table's generated decodeEnvelope to
-// httpwire's FieldRange: each range httpwire writes decodes member for member
-// into the value httpwire's own DecodeEnvelope reads, and a unit outside
-// RangeUnit is refused by both.
-func TestFieldRangeDecoder(t *testing.T) {
-	lo := int64(2)
-	written := []httpwire.FieldError{
-		httpwire.OutOfRange("tags", 1, 8, httpwire.RangeItems),
-		httpwire.OutOfRange("days", 1, 400, httpwire.RangeValue),
-		{Path: "name", Code: httpwire.FieldCodeRange, Message: "at least 2 bytes", Range: &httpwire.FieldRange{Min: &lo, Of: httpwire.RangeBytes}},
-		{Path: "title", Code: httpwire.FieldCodeRequired, Message: "required"},
+// TestEnvelopeRangeDecoder holds the table's generated decodeEnvelope to
+// httpwire's EnvelopeRange: each range httpwire writes decodes member for
+// member into the value httpwire's own DecodeEnvelope reads, and a unit
+// outside errcode's RangeUnit is refused by both.
+func TestEnvelopeRangeDecoder(t *testing.T) {
+	lo, hi, days := int64(2), int64(8), int64(400)
+	written := []httpwire.EnvelopeField{
+		{Path: "tags", Code: errcode.FieldRange, Message: "m", Range: &httpwire.EnvelopeRange{Min: new(int64(1)), Max: &hi, Of: errcode.RangeItems}},
+		{Path: "days", Code: errcode.FieldRange, Message: "m", Range: &httpwire.EnvelopeRange{Min: new(int64(1)), Max: &days, Of: errcode.RangeValue}},
+		{Path: "name", Code: errcode.FieldRange, Message: "m", Range: &httpwire.EnvelopeRange{Min: &lo, Of: errcode.RangeBytes}},
+		{Path: "title", Code: errcode.FieldRequired, Message: "m"},
 	}
 	env := httpwire.Envelope{Code: "invalid_input", Message: "m", Remediation: "r", RequestID: "req-1", Fields: written}
 	body, err := json.Marshal(env)
@@ -425,7 +426,7 @@ func TestFieldRangeDecoder(t *testing.T) {
 	if !reflect.DeepEqual(decoded.Fields, want.Fields) {
 		t.Errorf("decoded fields = %s, want httpwire's %s", got[0], body)
 	}
-	if !strings.Contains(got[1], "$.field_range.of: expected one of value|characters|bytes|items") {
+	if !strings.Contains(got[1], "$.envelope_range.of: expected one of value|characters|bytes|items") {
 		t.Errorf("decodeEnvelope of the unit furlongs = %q, want the of refusal", got[1])
 	}
 }

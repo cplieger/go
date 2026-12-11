@@ -403,7 +403,7 @@ func TestDecodeBody(t *testing.T) {
 		"a value its own decoder refuses":    {withItem(t, "even", "3"), []string{"even=malformed"}},
 		"an int8 past its range":             {withItem(t, "small", "128"), []string{"small=range"}},
 		"a text over its Bytes":              {withItem(t, "keys", `"`+strings.Repeat("a", 33)+`"`), []string{"keys=key_list"}},
-		"a name in another letter case":      {strings.Replace(validItem, `"name"`, `"NAME"`, 1), []string{"name=required"}},
+		"a name in another letter case":      {strings.Replace(validItem, `"name"`, `"NAME"`, 1), []string{"NAME=unknown", "name=required"}},
 		"each fault at once":                 {`{"name":"abcdefghi","kind":"tape","n":0,"copies":"5","size":0,"tags":[],"shape":{"type":"square","side":1}}`, []string{"kind=enum", "n=range", "name=range", "tags=range"}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -715,10 +715,11 @@ func TestBodyDecoderErrorIsLoggedAtDebug(t *testing.T) {
 type (
 	// pathsBody nests itself under a and child, so a body reaches any depth.
 	pathsBody struct {
-		Custom map[string]label `json:"custom,omitempty"`
-		A      *pathsBody       `json:"a,omitempty"`
-		Child  *pathsBody       `json:"child,omitempty"`
-		N      itemNum          `json:"n,omitempty"`
+		Custom     map[string]label `json:"custom,omitempty"`
+		A          *pathsBody       `json:"a,omitempty"`
+		Child      *pathsBody       `json:"child,omitempty"`
+		Expiration *itemNum         `json:"expirationTime,omitempty"`
+		N          itemNum          `json:"n,omitempty"`
 	}
 	pathsQuery struct {
 		N itemNum `json:"n,omitempty"`
@@ -787,7 +788,8 @@ func TestBinderFieldPaths(t *testing.T) {
 	}{
 		"an empty body":                       {method: http.MethodPost, body: "", code: "bad_body"},
 		"not one JSON value":                  {method: http.MethodPost, body: "[1]{}", code: "bad_body"},
-		"a member out of the segment grammar": {method: http.MethodPost, body: `{"userName":1}`, code: "invalid_body"},
+		"a member out of the segment grammar": {method: http.MethodPost, body: `{"q-key":1}`, code: "invalid_body"},
+		"a camelCase member keeps its case":   {method: http.MethodPost, body: `{"expirationTime":0}`, code: "invalid_body", want: []string{"expirationTime=range"}},
 		"a map key as an element":             {method: http.MethodPost, body: `{"custom":{"host.x":1}}`, code: "invalid_body", want: []string{"custom[host.x]=malformed"}},
 		"a key that cannot be an element":     {method: http.MethodPost, body: `{"custom":{"a]b":1}}`, code: "invalid_body", want: []string{"custom=malformed"}},
 		"an invalid-UTF-8 key":                {method: http.MethodPost, body: "{\"custom\":{\"\xff\":\"x\"}}", code: "bad_body", want: []string{"custom=malformed"}},

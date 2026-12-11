@@ -4,11 +4,12 @@ Each breaking release of wiregen v3 lists here what to change before upgrading t
 
 ## Upgrading to v3.0.0-dev.28
 
-This release builds on httpwire's next dev tag, which accepts snake-case row names.
+This release builds on httpwire's next dev tag, which accepts snake-case row names and answers errcode's field facts natively, and on errcode `v1.0.0-dev.6`.
 
 ### Source
 
 - A row name's TypeScript name now splits on `_` as well as `.`, so `toasts.mark_seen` gives `toastsMarkSeen`, `ToastsMarkSeenArgs` and `toastsMarkSeenEndpoint` where it gave `toastsMark_seen`. Rename your imports of a row whose name holds `_`. A name with an empty `_`-separated part, such as `a.b__c` or `__proto__`, is refused, and so are two rows that give one TypeScript name, such as `toasts.mark_seen` and `toasts.mark.seen`.
+- The generated `FieldError` and `FieldRange` types and components are now `EnvelopeField` and `EnvelopeRange`, and `RangeUnit` is errcode's: rename imports of them, and rename an app type colliding with the new names. Each row's client also exports `<Row>FieldCode`, the codes its refusal's fields may carry.
 
 ### Wire
 

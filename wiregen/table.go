@@ -53,7 +53,7 @@ func (g *generator) fromTable() error {
 		}
 	}
 	g.errorEnvelope = TypeRef[httpwire.Envelope]()
-	if unit := StringEnum[httpwire.RangeUnit](); !slices.ContainsFunc(g.Enums, func(e EnumRef) bool { return e.Type == unit.Type }) {
+	if unit := StringEnum[errcode.RangeUnit](); !slices.ContainsFunc(g.Enums, func(e EnumRef) bool { return e.Type == unit.Type }) {
 		g.Enums = append(g.Enums, unit)
 	}
 	return nil

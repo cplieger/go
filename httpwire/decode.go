@@ -115,7 +115,7 @@ func span(lo, hi int64, of errcode.RangeUnit) *errcode.Range {
 
 // writable is fields without each one whose path the envelope cannot carry:
 // out of errcode's grammar, such as a member name the client spelt
-// "userName" or a whole-body refusal's empty path, or over the envelope's
+// "q-key" or a whole-body refusal's empty path, or over the envelope's
 // string bound. The refusal's own code answers whatever is left.
 func writable(fields []errcode.Field) []errcode.Field {
 	var out []errcode.Field

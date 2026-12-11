@@ -2,7 +2,7 @@ import { parseJSON } from "./json.js";
 
 /** One refused field: its path in the request, its code and the server's sentence for that code. */
 export interface EnvelopeField {
-  /** The field's path: dotted lowercase members, each with optional `[...]` elements (a list index, an item's id or a map key), or a query key. */
+  /** The field's path: dotted members in the row's case, each with optional `[...]` elements (a list index, an item's id or a map key), or a query key. */
   path: string;
   /** A `SCHEMA_FIELD_CODES` code, or a code of the row's error union whose remediation is the message. */
   code: string;

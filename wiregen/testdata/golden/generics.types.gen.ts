@@ -12,7 +12,7 @@ export interface Envelope {
   message: string;
   remediation: string;
   reason?: string;
-  fields?: FieldError[];
+  fields?: EnvelopeField[];
   /** RetryAfterMS is the wait before a retry, in milliseconds; 0 is none. */
   retry_after_ms?: number;
   upstream?: Upstream;
@@ -22,23 +22,22 @@ export interface Envelope {
 }
 
 /**
- * FieldError names one refused part of a request: Path is the JSON path
- * ("items[1].key") or the query key, Code the field code.
+ * EnvelopeField is one entry of an error envelope's fields as it travels:
+ * a refused field's path, its field code, the sentence the writer wrote for
+ * that code, and the bound broken on a range code.
  */
-export interface FieldError {
+export interface EnvelopeField {
   path: string;
   code: string;
   message: string;
-  /** Range is set only on a FieldCodeRange refusal. */
-  range?: FieldRange;
+  range?: EnvelopeRange;
 }
 
 /**
- * FieldRange is the bounds a FieldCodeRange refusal broke; a nil bound is
- * none. The writer leaves out a range on any other code, one with Min above
- * Max, a bound past ±(2^53 - 1) or an unknown unit.
+ * EnvelopeRange is an envelope field's broken bound as it travels: a nil
+ * bound is none.
  */
-export interface FieldRange {
+export interface EnvelopeRange {
   min?: number;
   max?: number;
   of: RangeUnit;

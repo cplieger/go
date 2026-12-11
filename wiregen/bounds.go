@@ -277,10 +277,10 @@ func (fi *fieldInfo) refuseWide() {
 // ranges httpwire.Bounds answers by reflect type; every List instance has
 // List's.
 var libraryTypes = map[string]reflect.Type{
-	"Envelope":   reflect.TypeFor[httpwire.Envelope](),
-	"FieldRange": reflect.TypeFor[httpwire.FieldRange](),
-	"List":       reflect.TypeFor[httpwire.List[struct{}]](),
-	"Upstream":   reflect.TypeFor[httpwire.Upstream](),
+	"Envelope":      reflect.TypeFor[httpwire.Envelope](),
+	"EnvelopeRange": reflect.TypeFor[httpwire.EnvelopeRange](),
+	"List":          reflect.TypeFor[httpwire.List[struct{}]](),
+	"Upstream":      reflect.TypeFor[httpwire.Upstream](),
 }
 
 // libraryBounds is the range httpwire.Bounds states for field f, of wire

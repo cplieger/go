@@ -34,7 +34,7 @@
           },
           "fields": {
             "items": {
-              "$ref": "#/components/schemas/FieldError"
+              "$ref": "#/components/schemas/EnvelopeField"
             },
             "type": "array"
           },
@@ -79,7 +79,7 @@
           },
           "fields": {
             "items": {
-              "$ref": "#/components/schemas/FieldError"
+              "$ref": "#/components/schemas/EnvelopeField"
             },
             "type": "array"
           },
@@ -112,7 +112,7 @@
         ],
         "type": "object"
       },
-      "FieldError": {
+      "EnvelopeField": {
         "additionalProperties": true,
         "properties": {
           "code": {
@@ -125,7 +125,7 @@
             "type": "string"
           },
           "range": {
-            "$ref": "#/components/schemas/FieldRange"
+            "$ref": "#/components/schemas/EnvelopeRange"
           }
         },
         "required": [
@@ -135,7 +135,7 @@
         ],
         "type": "object"
       },
-      "FieldRange": {
+      "EnvelopeRange": {
         "additionalProperties": true,
         "properties": {
           "max": {
@@ -336,7 +336,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -404,7 +404,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -465,7 +465,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -526,7 +526,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -588,7 +588,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -717,7 +717,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -785,7 +785,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -847,7 +847,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -913,7 +913,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -974,7 +974,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -1037,7 +1037,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -1150,7 +1150,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -1218,7 +1218,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -1280,7 +1280,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -1341,7 +1341,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -1402,7 +1402,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -1463,7 +1463,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -1526,7 +1526,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -1641,7 +1641,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -1709,7 +1709,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -1772,7 +1772,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -1840,7 +1840,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -1906,7 +1906,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -1967,7 +1967,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -2029,7 +2029,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -2091,7 +2091,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -2154,7 +2154,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -2306,7 +2306,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -2391,7 +2391,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -2455,7 +2455,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -2528,7 +2528,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -2589,7 +2589,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -2654,7 +2654,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -2737,7 +2737,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -2799,7 +2799,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -2863,7 +2863,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -2934,7 +2934,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -2997,7 +2997,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -3101,7 +3101,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -3226,7 +3226,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -3294,7 +3294,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -3356,7 +3356,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -3419,7 +3419,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -3490,7 +3490,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -3551,7 +3551,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -3614,7 +3614,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -3764,7 +3764,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -3844,7 +3844,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -3911,7 +3911,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -3972,7 +3972,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -4033,7 +4033,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -4095,7 +4095,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -4157,7 +4157,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -4220,7 +4220,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },

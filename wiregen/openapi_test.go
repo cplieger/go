@@ -175,7 +175,7 @@ func TestOpenAPIComponents(t *testing.T) {
 	doc := mustGen(t, fullReg(t).openapiFile)
 	got := componentNames(t, doc)
 	want := []string{
-		"Create", "Detail", "FieldError", "FieldRange", "Item", "ItemInput", "Level", "RangeUnit", "Retime",
+		"Create", "Detail", "EnvelopeField", "EnvelopeRange", "Item", "ItemInput", "Level", "RangeUnit", "Retime",
 		"Shared", "SharedInput", "Shift", "Shift.none", "Shift.shift", "ShiftKind", "Stamped", "Tick", "Upstream",
 	}
 	if !slices.Equal(got, want) {

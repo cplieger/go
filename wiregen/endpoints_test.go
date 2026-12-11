@@ -114,6 +114,22 @@ func TestEndpointErrorsValidated(t *testing.T) {
 	})
 }
 
+// TestEndpointFieldCodes: a row's field code is one of errcode's eight or a
+// code of the row's union, so its client types the closed set (vote 10464
+// A′ "Typing"); the eight are httpwire's FieldCodes, in their order.
+func TestEndpointFieldCodes(t *testing.T) {
+	e := get("a", "/api/a")
+	e.Errors = []errcode.Code{"gone"}
+	out := mustGen(t, newEndpointRegistry(t, e).clientFile)
+	want := "export type AFieldCode = AError"
+	for _, c := range httpwire.FieldCodes() {
+		want += ` | "` + string(c) + `"`
+	}
+	if !strings.Contains(out, want+";\n") {
+		t.Errorf("client missing %q:\n%s", want, out)
+	}
+}
+
 // TestErrorCodeGrammar: a row's code is any code the shared grammar takes
 // (errcode's Valid: one or more of a-z, 0-9 and _, in any position), so
 // 2fa_required generates; a code outside it never reaches Generate, since

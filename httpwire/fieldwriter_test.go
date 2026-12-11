@@ -86,7 +86,7 @@ func TestWriterFields(t *testing.T) {
 			want:   []httpwire.EnvelopeField{{Path: "user_name", Code: "auth_username_taken", Message: "Choose another user name."}},
 		},
 		"a path out of errcode's grammar": {
-			fields:  []errcode.Field{{Path: "User.Name", Code: errcode.FieldRequired}},
+			fields:  []errcode.Field{{Path: "user-name", Code: errcode.FieldRequired}},
 			problem: []string{"breaks errcode's rules", "row=jobs.get", "code=settings_invalid", "field=0", "problem=invalid"},
 		},
 		"a path over 4096 bytes": {

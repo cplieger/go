@@ -1030,6 +1030,7 @@ func emitEndpoint(w *strings.Builder, e *endpoint, args *endpointArgs, st *clien
 	}
 	w.WriteString("] as const;\n\n")
 	w.WriteString("export type " + errType + " = (typeof " + codes + ")[number];\n\n")
+	w.WriteString("export type " + pascal(fn) + "FieldCode = " + errType + fieldCodeUnion + ";\n\n")
 	emitReasons(w, e, pascal(fn)+"Reasons")
 
 	param := ""
@@ -1075,6 +1076,16 @@ func emitEndpoint(w *strings.Builder, e *endpoint, args *endpointArgs, st *clien
 	w.WriteString(doc)
 	emitFunction(w, e, args, param, result)
 }
+
+// fieldCodeUnion is httpwire's fixed field codes as a TS union tail, the
+// codes a row's field takes beside its own union's.
+var fieldCodeUnion = func() string {
+	var b strings.Builder
+	for _, c := range httpwire.FieldCodes() {
+		b.WriteString(` | "` + string(c) + `"`)
+	}
+	return b.String()
+}()
 
 // emitFunction writes e's client function, whose parameter list starts with
 // param and whose success type is result.
