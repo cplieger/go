@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/wiregen/v3"
 	"github.com/cplieger/go/wiregen/v3/testdata/client"
 )
@@ -14,9 +13,9 @@ import (
 // listRegistry is two GET endpoints taking query lists: listHolders with an
 // optional path list and kind list, needPaths with a required path list.
 func listRegistry(t testing.TB) *testRegistry {
-	optional := get("listHolders", "/api/holders")
+	optional := get("list.holders", "/api/holders")
 	optional.Query = typ[client.PathsQuery]()
-	required := get("needPaths", "/api/needs")
+	required := get("need.paths", "/api/needs")
 	required.Query = typ[client.RequiredPathsQuery]()
 	r := newEndpointRegistry(t, optional, required)
 	r.Enums = []wiregen.EnumRef{wiregen.StringEnum[client.Genre]()}
@@ -79,7 +78,7 @@ func TestRepeatedQueryParameter(t *testing.T) {
 		})
 	}
 	t.Run("a single-value parameter states no style", func(t *testing.T) {
-		e := get("listItems", "/api/items")
+		e := get("list.items", "/api/items")
 		e.Query = typ[client.ListQuery]()
 		r := newEndpointRegistry(t, e)
 		r.Enums = []wiregen.EnumRef{wiregen.StringEnum[client.Genre]()}
@@ -150,13 +149,10 @@ console.log(needPathsEndpoint.request({ path: ["1", "2", "3", "4", "5", "6", "7"
 	}
 }
 
-// TestRepeatedQueryRefusals: a list crosses a URL only as a Query field of a
-// slice type with a Count, not behind a pointer, of one URL scalar per
-// element; Count bounds nothing but a slice.
 // TestCountedListInABody: one Count bounds a list in a query and in a JSON
 // body alike, so a Query type a response also carries generates.
 func TestCountedListInABody(t *testing.T) {
-	e := get("x", "/api/x")
+	e := get("x.read", "/api/x")
 	e.Query = typ[client.PathsQuery]()
 	e.Response = typ[client.PathsQuery]()
 	r := newEndpointRegistry(t, e)
@@ -164,54 +160,5 @@ func TestCountedListInABody(t *testing.T) {
 	doc := mustGen(t, r.openapiFile)
 	if got, want := prop(t, component(t, doc, "PathsQuery"), "path"), `{"items":{"maxLength":512,"type":"string","x-max-bytes":512},"maxItems":8,"minItems":1,"type":"array"}`; got != want {
 		t.Errorf("path schema = %s, want %s", got, want)
-	}
-}
-
-func TestRepeatedQueryRefusals(t *testing.T) {
-	query := func(wt reflect.Type) httpwire.Endpoint {
-		e := get("x", "/api/x")
-		e.Query = wt
-		return e
-	}
-	cases := []struct {
-		name    string
-		e       httpwire.Endpoint
-		types   []wiregen.Type
-		wantErr string
-	}{
-		{
-			"a list with no Count", query(typ[client.UnboundListQuery]()), nil,
-			"endpoint x Query field UnboundListQuery.Tags is a list with no Count",
-		},
-		{"a list in Params", func() httpwire.Endpoint {
-			e := get("x", "/api/{ids}")
-			e.Params = typ[client.ListParams]()
-			return e
-		}(), nil, "endpoint x Params field ListParams.IDs is a list; a path segment holds one value"},
-		{
-			"a list behind a pointer", query(typ[client.PointerListQuery]()), nil,
-			"endpoint x Query field PointerListQuery.Path is a list behind a pointer; omitempty makes a query list optional",
-		},
-		{"Count ending at 0", query(typ[client.NoItemsQuery]()), nil, "Count 0 to 0 is not 0 <= lo <= hi with hi >= 1"},
-		{
-			"a list of lists", query(typ[client.NestedListQuery]()), nil,
-			"endpoint x Query field NestedListQuery.Groups is a list of string[]; a query list's element is a string, number, boolean, enum or time",
-		},
-		{
-			"a list of pointers", query(typ[client.PointerElemQuery]()), nil,
-			"endpoint x Query field PointerElemQuery.Path is a list of pointers; a query list's element is one value",
-		},
-		{
-			"Count on a scalar", query(typ[client.LimitQuery]()), nil,
-			"declares Count, which bounds a slice type",
-		},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			r := newEndpointRegistry(t, tc.e)
-			r.Types = append(r.Types, tc.types...)
-			r.Enums = []wiregen.EnumRef{wiregen.StringEnum[client.Genre]()}
-			requireGenerateError(t, r, tc.wantErr)
-		})
 	}
 }

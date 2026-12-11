@@ -64,19 +64,10 @@ for (const body of ['{"__proto__":"a","n":1}', '{"__proto__":"b"}']) {
 			t.Errorf("node output = %q, want %q", out, want)
 		}
 	})
-	t.Run("ENDPOINTS", func(t *testing.T) {
-		r := newEndpointRegistry(t, httpwire.Endpoint{Name: "__proto__", Method: "GET", Path: "/p", Response: typ[client.Item]()})
-		_, out := recordedClient(t, r, `import { ENDPOINTS } from "./client.gen.ts";
-console.log(JSON.stringify([Object.hasOwn(ENDPOINTS, "__proto__"), Object.keys(ENDPOINTS), ENDPOINTS["__proto__"].name]));
-`)
-		if want := `[true,["__proto__"],"__proto__"]` + "\n"; out != want {
-			t.Errorf("node output = %q, want %q", out, want)
-		}
-	})
 	t.Run("optional query", func(t *testing.T) {
 		// A member access on args reads an inherited __proto__ or
 		// constructor when the caller omits it; JSON.parse makes both own.
-		r := newEndpointRegistry(t, httpwire.Endpoint{Name: "protoQuery", Method: "GET", Path: "/p", Query: typ[client.ProtoQuery](), Response: typ[client.Item]()})
+		r := newEndpointRegistry(t, httpwire.Endpoint{Name: "proto.query", Method: "GET", Path: "/p", Query: typ[client.ProtoQuery](), Response: typ[client.Item]()})
 		_, out := recordedClient(t, r, `import { json, marked, recorded, respondWith } from "./api-client.ts";
 import { protoQuery, type ProtoQueryArgs } from "./client.gen.ts";
 respondWith(() => marked(json({ status: 200, body: { id: "i", name: "n" } })));

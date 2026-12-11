@@ -3,6 +3,7 @@ package wiregen_test
 import (
 	"net/http"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/cplieger/go/errcode"
@@ -28,7 +29,7 @@ func rowsCatalog(t testing.TB) *httpwire.Catalog {
 	return c
 }
 
-// newEndpointRegistry is a registry over an underived table of rows at the
+// newEndpointRegistry is a registry over a derived table of rows at the
 // root (withRows) with the client fixtures' Item registered.
 func newEndpointRegistry(t testing.TB, rows ...httpwire.Endpoint) *testRegistry {
 	t.Helper()
@@ -37,25 +38,44 @@ func newEndpointRegistry(t testing.TB, rows ...httpwire.Endpoint) *testRegistry 
 	return r
 }
 
-// withRows gives r an underived table of rows at the root, so wiregen's own
-// row checks run on whatever a row holds, with the fixture's document info
-// and schemes and the recording transport. A row with no Access is Public
-// and one with no Errors lists internal_error, as Derive would leave them.
+// withRows gives r the derived table of rows at the root, with the
+// fixture's document info, the fixture schemes the rows name and the
+// recording transport. A row with no Access is Public, and one with no
+// Summary or Description takes a placeholder, which Derive requires.
 func withRows(t testing.TB, r *testRegistry, rows ...httpwire.Endpoint) *testRegistry {
 	t.Helper()
-	for i := range rows {
-		if rows[i].Access.Class == 0 {
-			rows[i].Access.Class = httpwire.Public
-		}
-		if rows[i].Errors == nil {
-			rows[i].Errors = []errcode.Code{"internal_error"}
-		}
+	d, err := httpwire.Derive(rowsTable(t, rows...), nil)
+	if err != nil {
+		t.Fatalf("Derive: %v", err)
 	}
-	tr := tableRegistry(t, &httpwire.Table{Catalog: rowsCatalog(t), Schemes: table.Table().Schemes, Endpoints: rows})
+	tr := tableRegistry(t, d)
 	r.Table, r.OpenAPI = tr.Table, tr.OpenAPI
 	// The caller's options come last, so they win.
 	r.opts = append(tr.opts, r.opts...)
 	return r
+}
+
+// rowsTable is the table withRows derives.
+func rowsTable(t testing.TB, rows ...httpwire.Endpoint) *httpwire.Table {
+	t.Helper()
+	named := map[string]bool{}
+	for i := range rows {
+		ep := &rows[i]
+		if ep.Access.Class == 0 {
+			ep.Access.Class = httpwire.Public
+		}
+		if ep.Summary == "" {
+			ep.Summary = "A row"
+		}
+		if ep.Description == "" {
+			ep.Description = "A row under test."
+		}
+		for _, s := range ep.Access.Schemes {
+			named[s] = true
+		}
+	}
+	schemes := slices.DeleteFunc(table.Table().Schemes, func(s httpwire.Scheme) bool { return !named[s.Name] })
+	return &httpwire.Table{Catalog: rowsCatalog(t), Schemes: schemes, Endpoints: rows}
 }
 
 // get is a JSON GET row named name at path.

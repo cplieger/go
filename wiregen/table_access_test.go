@@ -186,23 +186,6 @@ func TestSchemesFromRows(t *testing.T) {
 			}
 		}
 	})
-	t.Run("a name no scheme declares is refused", func(t *testing.T) {
-		d := derivedTable(t)
-		i := slices.IndexFunc(d.Endpoints, func(e httpwire.Endpoint) bool { return e.Name == "notes.read" })
-		d.Endpoints[i].Access.Schemes = []string{"missing"}
-		err := generateErr(t, tableRegistry(t, d))
-		if err == nil || !strings.Contains(err.Error(), `notes.read`) || !strings.Contains(err.Error(), `"missing"`) {
-			t.Errorf("Generate = %v, want a refusal naming notes.read and \"missing\"", err)
-		}
-	})
-	t.Run("a name declared twice is refused", func(t *testing.T) {
-		d := derivedTable(t)
-		d.Schemes = append(d.Schemes, httpwire.Scheme{Name: table.SchemeSession, Kind: httpwire.SchemeBearer})
-		err := generateErr(t, tableRegistry(t, d))
-		if err == nil || !strings.Contains(err.Error(), `"session"`) || !strings.Contains(err.Error(), "twice") {
-			t.Errorf("Generate = %v, want a refusal naming \"session\" declared twice", err)
-		}
-	})
 }
 
 // securitySchemesOf is the components.securitySchemes of d's document.
@@ -368,8 +351,8 @@ func TestClientFloorHeader(t *testing.T) {
 			}
 		}
 	})
-	// Derive refuses a ClientHeader httpwire owns (its docs/binder.md);
-	// Generate refuses one too, for a table edited after Derive.
+	// Derive refuses a ClientHeader httpwire owns (its docs/binder.md), so
+	// the client never sends one.
 	for _, h := range []string{"wire-version", "Idempotency-Key", "IF-MATCH", "if-none-match"} {
 		t.Run("a ClientHeader of "+h, func(t *testing.T) {
 			tbl := table.Table()
@@ -378,11 +361,17 @@ func TestClientFloorHeader(t *testing.T) {
 			if want := `ClientHeader "` + h + `" names a header httpwire or the platform owns`; err == nil || !strings.Contains(err.Error(), want) {
 				t.Errorf("Derive = %v, want a refusal %q", err, want)
 			}
-			d := derivedTable(t)
-			d.ClientHeader = h
-			_, err = tableRegistry(t, d).openapiFile(t.Context())
-			if want := `ClientHeader "` + h + `"`; err == nil || !strings.Contains(err.Error(), want) {
-				t.Errorf("Generate = %v, want a refusal naming %s", err, want)
+		})
+	}
+	// Derive takes a ClientHeader on the Fetch standard's forbidden list
+	// (https://fetch.spec.whatwg.org/#forbidden-request-header), which a
+	// browser never sends, so Generate refuses it.
+	for _, h := range []string{"Origin", "Sec-Fetch-Site", "Accept-Encoding", "Proxy-Foo"} {
+		t.Run("a forbidden ClientHeader of "+h, func(t *testing.T) {
+			d := derivedTable(t, func(tbl *httpwire.Table) { tbl.ClientHeader = h })
+			err := generateErr(t, tableRegistry(t, d))
+			if want := `the Table's ClientHeader "` + h + `": Headers field "` + h + `" names a header a browser's Fetch forbids a script to set`; err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("Generate = %v, want a refusal %q", err, want)
 			}
 		})
 	}

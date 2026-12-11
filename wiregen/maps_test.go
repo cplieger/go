@@ -17,7 +17,7 @@ import (
 // response bodies.
 func mapReg(t testing.TB) *testRegistry {
 	r := withRows(t, newTestRegistry(), httpwire.Endpoint{
-		Name: "patchSettings", Method: "PATCH", Path: "/api/settings", Request: typ[maps.Settings](), Response: typ[maps.Labels](),
+		Name: "patch.settings", Method: "PATCH", Path: "/api/settings", Request: typ[maps.Settings](), Response: typ[maps.Labels](),
 	})
 	r.Types = []wiregen.Type{wiregen.TypeRef[maps.Ranked](), wiregen.TypeRef[maps.Holder](), wiregen.TypeRef[maps.Item]()}
 	return r
@@ -192,13 +192,13 @@ func TestMapType_Refusals(t *testing.T) {
 		}, "union " + pkg + ".Union: a union type is a struct"},
 		{"a map as path parameters", func(r *testRegistry) {
 			r.Table.Endpoints[0].Path, r.Table.Endpoints[0].Params = "/api/settings/{id}", typ[maps.Ranked]()
-		}, "endpoint patchSettings Params type Ranked is a map; URL arguments are a plain struct's fields"},
+		}, "endpoint patch.settings Params type Ranked is a map; URL arguments are a plain struct's fields"},
 		{"a map as a query", func(r *testRegistry) {
 			r.Table.Endpoints[0].Query = typ[maps.Ranked]()
-		}, "endpoint patchSettings Query type Ranked is a map; URL arguments are a plain struct's fields"},
+		}, "endpoint patch.settings Query type Ranked is a map; URL arguments are a plain struct's fields"},
 		{"a map with its own marshaler", func(r *testRegistry) {
 			r.Table.Endpoints[0].Response = typ[maps.Custom]()
-		}, pkg + ".Custom: is the endpoint patchSettings success 200 Response type, but implements json.Marshaler"},
+		}, pkg + ".Custom: is the endpoint patch.settings success 200 Response type, but implements json.Marshaler"},
 		{"an alias of a map", func(r *testRegistry) {
 			r.Types = append(r.Types, wiregen.Type{PkgPath: pkg, Name: "Alias"})
 		}, "registered type " + pkg + ".Alias is an alias; register the type it stands for"},
@@ -260,7 +260,7 @@ func TestMapType_BodyRoles(t *testing.T) {
 // A named map whose value reads differently by direction has a request form
 // whose values are the value type's request form.
 func TestMapType_RequestForm(t *testing.T) {
-	r := withRows(t, newTestRegistry(), httpwire.Endpoint{Name: "opts", Method: "PUT", Path: "/api/opts", Request: typ[maps.Opts](), Response: typ[maps.Opts]()})
+	r := withRows(t, newTestRegistry(), httpwire.Endpoint{Name: "opts.put", Method: "PUT", Path: "/api/opts", Request: typ[maps.Opts](), Response: typ[maps.Opts]()})
 	r.Types = []wiregen.Type{wiregen.TypeRef[maps.Opt]()}
 	doc := mustGen(t, r.openapiFile)
 	if got := mustJSON(t, component(t, doc, "OptsInput")); !strings.Contains(got, `"additionalProperties":{"$ref":"#/components/schemas/OptInput"}`) {
@@ -299,7 +299,7 @@ func TestMapType_RoleShape(t *testing.T) {
 		r    *testRegistry
 		want string
 	}{
-		"Query":      {query, "wiregen: endpoint patchSettings Query type " + pkg + ".Word is not a struct"},
+		"Query":      {query, "wiregen: endpoint patch.settings Query type " + pkg + ".Word is not a struct"},
 		"event data": {event, `wiregen: event "w" data type ` + pkg + ".Word is not a struct or a map"},
 	} {
 		t.Run(name, func(t *testing.T) {

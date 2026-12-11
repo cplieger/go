@@ -58,6 +58,16 @@ func (s Secret) Format(f fmt.State, _ rune) {
 // LogValue returns the redacted rendering as a string value.
 func (s Secret) LogValue() slog.Value { return slog.StringValue(s.render()) }
 
+// String returns "[redacted]", or "" for the zero value.
+func (s Secret) String() string { return s.render() }
+
+// MarshalText returns the redacted rendering, so an encoder that reads
+// encoding.TextMarshaler, such as encoding/xml, writes it. It never fails.
+func (s Secret) MarshalText() ([]byte, error) { return []byte(s.render()), nil }
+
+// AppendText appends the redacted rendering to b. It never fails.
+func (s Secret) AppendText(b []byte) ([]byte, error) { return append(b, s.render()...), nil }
+
 // MarshalJSON encodes the redacted rendering as a JSON string, which
 // nothing decodes.
 func (s Secret) MarshalJSON() ([]byte, error) { return json.Marshal(s.render()) }
