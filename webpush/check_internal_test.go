@@ -30,7 +30,7 @@ func TestCheckMessage(t *testing.T) {
 		{"topic 32", with(func(m *Message) { m.Topic = strings.Repeat("aZ9_-", 6) + "ab" }), ""},
 		{"topic 33", with(func(m *Message) { m.Topic = strings.Repeat("a", 33) }), ReasonTopic},
 		{"topic with +", with(func(m *Message) { m.Topic = "a+b" }), ReasonTopic},
-		{"topic with /", with(func(m *Message) { m.Topic = "a/b" }), ReasonTopic},
+		{"topic with slash", with(func(m *Message) { m.Topic = "a/b" }), ReasonTopic},
 		{"topic with =", with(func(m *Message) { m.Topic = "ab==" }), ReasonTopic},
 		{"topic with space", with(func(m *Message) { m.Topic = "a b" }), ReasonTopic},
 	}

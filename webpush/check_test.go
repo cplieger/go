@@ -57,7 +57,16 @@ func TestCheckSubscriptionAdmits(t *testing.T) {
 	}
 }
 
-func TestCheckSubscriptionRefuses(t *testing.T) {
+// refusalCase is a subscription one check refuses, with the Reason and
+// Host the Error carries.
+type refusalCase struct {
+	name, endpoint, p256dh, auth string
+	reason                       webpush.Reason
+	host                         string
+}
+
+func subscriptionRefusals(t testing.TB) []refusalCase {
+	t.Helper()
 	p, a := browserKeys(t)
 	pb, _ := base64.RawURLEncoding.DecodeString(p)
 	enc := base64.RawURLEncoding.EncodeToString
@@ -65,11 +74,7 @@ func TestCheckSubscriptionRefuses(t *testing.T) {
 	offCurve[64] = 1
 	const fcm = "https://fcm.googleapis.com/fcm/send/abc"
 	long := fcm + "/" + strings.Repeat("a", 1024-len(fcm))
-	tests := []struct {
-		name, endpoint, p256dh, auth string
-		reason                       webpush.Reason
-		host                         string
-	}{
+	return []refusalCase{
 		{"empty port", "https://fcm.googleapis.com:/fcm/send/abc", p, a, webpush.ReasonEndpoint, ""},
 		{"port 443", "https://fcm.googleapis.com:443/fcm/send/abc", p, a, webpush.ReasonEndpoint, ""},
 		{"U+0130 lowers to i", "https://\u0130.push.apple.com/x", p, a, webpush.ReasonEndpoint, ""},
@@ -105,7 +110,10 @@ func TestCheckSubscriptionRefuses(t *testing.T) {
 		{"auth 17 bytes", fcm, p, enc(make([]byte, 17)), webpush.ReasonKey, "fcm.googleapis.com"},
 		{"auth empty", fcm, p, "", webpush.ReasonKey, "fcm.googleapis.com"},
 	}
-	for _, tt := range tests {
+}
+
+func TestCheckSubscriptionRefuses(t *testing.T) {
+	for _, tt := range subscriptionRefusals(t) {
 		t.Run(tt.name, func(t *testing.T) {
 			ep, err := webpush.CheckSubscription(webpush.Subscription{Endpoint: tt.endpoint, P256dh: tt.p256dh, Auth: tt.auth})
 			we, ok := errors.AsType[*webpush.Error](err)
