@@ -324,7 +324,8 @@ func (e *Emitter) Emit(d *Desc, value float64, labelValues ...string) {
 // emits nothing. It keeps one failed source's series while the run serves fresh
 // values for the rest and returns nil. A state set's labelValues stop before the
 // state label and the whole set is kept. The value is kept, so a kept timestamp
-// still ages. The problems [Emitter.Emit] drops for drop the call.
+// still ages. A desc this collector did not declare, the wrong number of label
+// values and a series already emitted in this run drop the call.
 func (e *Emitter) EmitLast(d *Desc, labelValues ...string) bool {
 	e.c.mu.Lock()
 	last := e.c.last
@@ -359,7 +360,7 @@ func (e *Emitter) EmitLast(d *Desc, labelValues ...string) bool {
 			h.Buckets = slices.Clone(h.Buckets)
 			s.Histogram = &h
 		}
-		e.record(d, s, valuesOf(s))
+		e.record(d, s, append(slices.Clone(labelValues), valuesOf(s)[len(labelValues):]...))
 	}
 	return true
 }

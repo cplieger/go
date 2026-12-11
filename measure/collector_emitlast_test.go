@@ -2,6 +2,7 @@ package measure
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -39,13 +40,7 @@ func (k *sources) set(db string, v float64, failed bool) {
 func (k *sources) collect(_ context.Context, e *Emitter) error {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	for _, db := range slices.Sorted(func(yield func(string) bool) {
-		for db := range k.vals {
-			if !yield(db) {
-				return
-			}
-		}
-	}) {
+	for _, db := range slices.Sorted(maps.Keys(k.vals)) {
 		if k.failed[db] {
 			k.answered[db] = e.EmitLast(k.g, db)
 			e.EmitLast(k.s, db)
@@ -200,5 +195,93 @@ func TestEmitLastKeepsAHistogram(t *testing.T) {
 	got := findFamily(t, fams, "lat_seconds").Samples[0].Histogram
 	if got == nil || got.Count != 3 || got.Sum != 4 || len(got.Buckets) != 1 || got.Buckets[0].Count != 2 {
 		t.Errorf("kept histogram = %+v, want count 3, sum 4 and bucket count 2 from the last good run", got)
+	}
+}
+
+func TestEmitLastDuplicateIsADrop(t *testing.T) {
+	captureDebugLogs(t)
+	g := NewGaugeDesc("g", "h", UnitNone, []string{"k"})
+	first := true
+	r := NewRegistry("")
+	r.MustRegister(NewCollector(func(_ context.Context, e *Emitter) error {
+		e.Emit(g, 1, "x")
+		if !first {
+			e.EmitLast(g, "x")
+		}
+		first = false
+		return nil
+	}, g))
+	r.Gather(t.Context())
+	if _, err := r.Gather(t.Context()); err == nil || !strings.Contains(err.Error(), problemDuplicate.String()) {
+		t.Errorf("Gather after EmitLast of a series emitted this run = %v, want its duplicate reported", err)
+	}
+}
+
+func TestEmitLastMatchesAndCountsRepairedLabels(t *testing.T) {
+	logs := captureDebugLogs(t)
+	g := NewGaugeDesc("g", "h", UnitNone, []string{"k"})
+	keep := false
+	var answered bool
+	r := NewRegistry("")
+	r.MustRegister(NewCollector(func(_ context.Context, e *Emitter) error {
+		if keep {
+			answered = e.EmitLast(g, "a\xff")
+			return nil
+		}
+		e.Emit(g, 1, "a\xff")
+		return nil
+	}, g))
+	r.Gather(t.Context())
+	keep = true
+	r.Gather(t.Context())
+	if !answered {
+		t.Error("EmitLast with the raw invalid label the last run repaired answered false, want it matched")
+	}
+	if strings.Contains(logs.String(), "level=INFO") {
+		t.Errorf("keeping a repaired label logs the repair cleared:\n%s", logs)
+	}
+}
+
+func TestEmitLastKeptHistogramSurvivesAReaderEditingIt(t *testing.T) {
+	captureDebugLogs(t)
+	h := NewHistogramDesc("lat_seconds", "h", UnitSeconds, []string{"k"}, []float64{1})
+	started, release := make(chan struct{}), make(chan struct{})
+	var mu sync.Mutex
+	step := 0
+	r := NewRegistry("")
+	r.MustRegister(NewCollector(func(_ context.Context, e *Emitter) error {
+		mu.Lock()
+		step++
+		n := step
+		mu.Unlock()
+		switch n {
+		case 1:
+			e.EmitHistogram(h, []uint64{2}, 3, 4, "x")
+		case 2:
+			close(started)
+			<-release
+			e.EmitLast(h, "x")
+		case 3:
+			e.EmitHistogram(h, []uint64{5}, 6, 7, "x")
+		default:
+			e.EmitLast(h, "x")
+		}
+		return nil
+	}, h))
+	r.Gather(t.Context())
+	var unstored []Family
+	slow := make(chan struct{})
+	go func() {
+		defer close(slow)
+		unstored, _ = r.Gather(t.Context())
+	}()
+	<-started
+	r.Gather(t.Context())
+	close(release)
+	<-slow
+	findFamily(t, unstored, "lat_seconds").Samples[0].Histogram.Buckets[0].Count = 99
+	fams, _ := r.Gather(t.Context())
+	if got := findFamily(t, fams, "lat_seconds").Samples[0].Histogram.Buckets[0].Count; got != 5 {
+		t.Errorf("kept bucket after a reader edited an unstored run's copy = %d, want the stored run's 5", got)
 	}
 }
