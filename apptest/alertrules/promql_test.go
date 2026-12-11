@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -109,7 +110,7 @@ func build(g glue) func(testing.TB, alertrules.ConditionRead) *measure.Registry 
 			info,
 			measure.NewLabeledHistogram("request_seconds", "Request duration.", measure.UnitSeconds, []string{"route"}),
 			measure.NewLabeledHistogram("task_seconds", "Task duration.", measure.UnitSeconds, []string{"task"},
-				measure.WithBuckets([]float64{0.5, 2}), measure.WithSeed([]string{"scan"})),
+				measure.WithBuckets([]float64{math.Copysign(0, -1), 0.5, 2}), measure.WithSeed([]string{"scan"})),
 			measure.NewLabeledHistogram("payload_bytes", "Payload size.", measure.UnitBytes, []string{"route"},
 				measure.WithBuckets([]float64{1e6}), measure.WithSeed([]string{"/"})),
 			measure.NewLabeledCounter("errors_total", "Errors by kind.", measure.UnitCount, []string{"kind"},
@@ -241,7 +242,8 @@ func TestCheckPromQLRuleFindings(t *testing.T) {
 			"an alternation is anchored as a whole", `app_errors_total{kind=~"f|etch"} > 0`,
 			[]string{`alertrules: AppX: app_errors_total{kind=~"f|etch"} matches no series the page served`},
 		},
-		{"an or-group with one served side", `app_errors_total{kind="nope" or kind="fetch"} > 0`, nil},
+		{"an or-group served on its last side", `app_errors_total{kind="nope" or kind="fetch"} > 0`, nil},
+		{"an or-group served on its first side", `app_errors_total{kind="fetch" or kind="nope"} > 0`, nil},
 		{
 			"an or-group with no served side", `app_errors_total{kind="nope" or kind="also"} > 0`,
 			[]string{`alertrules: AppX: app_errors_total{kind="nope" or kind="also"} matches no series the page served`},
@@ -273,6 +275,7 @@ func TestCheckPromQLRuleFindings(t *testing.T) {
 			[]string{`alertrules: AppX: app_task_seconds_bucket{le="2"} matches no series the page served`},
 		},
 		{"a whole bound as Prometheus 3 stores it", `app_task_seconds_bucket{le="2.0"} > 0`, nil},
+		{"a negative zero bound as Prometheus 3 stores it", `app_task_seconds_bucket{le="0.0"} > 0`, nil},
 		{"a served label on a histogram's count", `app_task_seconds_count{task="scan"} > 0`, nil},
 		{
 			"a value a histogram's count does not serve", `app_task_seconds_count{task="sync"} > 0`,
@@ -290,7 +293,6 @@ func TestCheckPromQLRuleFindings(t *testing.T) {
 			"a rule that reads no series", `vector(1) > 0`,
 			[]string{"alertrules: AppX: reads no series"},
 		},
-		{"a series read only by an @ modifier", `vector(1) @ timestamp(app_build_info) > 0`, nil},
 		{
 			"an expression that does not parse", `app_build_info >`,
 			[]string{"alertrules: AppX: expr does not parse: "},

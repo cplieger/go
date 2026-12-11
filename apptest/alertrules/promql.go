@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"math"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -451,15 +450,16 @@ func with(labels map[string]string, name, value string) map[string]string {
 }
 
 // promFloat renders a bound or quantile as Prometheus 3 stores it, which
-// rewrites the exposition's value on ingestion: a whole number gains ".0"
-// (labels.FormatOpenMetricsFloat;
+// rewrites the exposition's value on ingestion: Go's shortest form, with
+// ".0" added when that form has no dot or exponent, so 2 is "2.0" and 1e6
+// "1e+06", and either zero "0.0" (labels.FormatOpenMetricsFloat;
 // https://prometheus.io/docs/prometheus/latest/migration/).
 func promFloat(v float64) string {
 	if v == 0 {
 		return "0.0"
 	}
 	s := strconv.FormatFloat(v, 'g', -1, 64)
-	if math.IsInf(v, 0) || math.IsNaN(v) || strings.ContainsAny(s, "e.") {
+	if strings.ContainsAny(s, "e.") {
 		return s
 	}
 	return s + ".0"
