@@ -27,13 +27,13 @@ type SPAConfig struct {
 const immutableCache = "public, max-age=31536000, immutable"
 
 // SPA serves a single-page app's bundle (BundlePath) for GET and HEAD. A
-// listed asset answers immutable (a BundleClassic or stable entry no-cache), a
-// notice text/plain, /favicon.ico 204, any other path under assets/ or
-// licenses/ a refusal, whatever the pages match; then a page path answers its
-// shell, any other the default shell with 404, no-cache. A path under
-// APIPrefix, an unmatched dot segment, another method and, unbuilt, a page
-// answer a refusal through Errors, no-store. Every answer carries SPAPolicy's
-// policy and every no-cache ETag binds it.
+// listed asset answers immutable, a notice text/plain, any other path under
+// assets/ or licenses/ a refusal, whatever the pages match; then a page path
+// answers its shell, any other the default shell with 404. With Range ignored
+// and no Last-Modified, If-Match is the one precondition (precondition_failed).
+// A path at or under APIPrefix, an unmatched dot segment, another method and,
+// unbuilt, a page (ui_unbuilt) answer a refusal through Errors. Every answer
+// carries SPAPolicy's policy; docs/spa.md has the favicon and cache headers.
 func SPA(c SPAConfig) (http.Handler, error) { //nolint:gocritic // hugeParam: read once at construction, and a value keeps the caller's config unshared
 	policy, err := SPAPolicy(c.CSPAdd)
 	if err != nil {

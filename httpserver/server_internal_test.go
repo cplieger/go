@@ -19,8 +19,8 @@ func TestRedactPeerBytes(t *testing.T) {
 		},
 		{
 			name: "preface read failure",
-			line: "http2: server: error reading preface from client 10.0.0.1:5000: read tcp 10.0.0.2:443->10.0.0.1:5000: read: connection reset by peer",
-			want: "http2: server: error reading preface from client 10.0.0.1:5000: read tcp 10.0.0.2:443->10.0.0.1:5000: read: connection reset by peer",
+			line: "http2: server: error reading preface from client 192.0.2.1:5000: read tcp 192.0.2.2:443->192.0.2.1:5000: read: connection reset by peer",
+			want: "http2: server: error reading preface from client 192.0.2.1:5000: read tcp 192.0.2.2:443->192.0.2.1:5000: read: connection reset by peer",
 		},
 		{
 			name: "accept failure",

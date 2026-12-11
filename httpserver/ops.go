@@ -303,8 +303,9 @@ func RunWithOps(ctx context.Context, ops *Ops, served ...Served) error {
 	opsDone := make(chan error, 1)
 	if on {
 		go func() {
-			// The probes are cut before the products stop, so none still runs when
-			// a product teardown closes what it reads.
+			// Close the probes before stopping the products: Close ends their
+			// connections and starts cancelling their request contexts, but does
+			// not wait for their handlers.
 			opsDone <- Run(opsCtx, ops.srv, safeAccept(ops.ln, ops.setting), WithShutdownGrace(opsShutdownGrace),
 				WithServeExit(func(context.Context) { ops.cutProbes(); stopProducts() }))
 		}()

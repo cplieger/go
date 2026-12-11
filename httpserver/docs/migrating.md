@@ -41,7 +41,7 @@ An oversized body is still a `*http.MaxBytesError`, an empty body is still `io.E
 
 When `Serve` returns before `ctx` is cancelled, because the accept loop failed or you stopped the server yourself, `Run` now calls `srv.Shutdown` before it runs your `WithServeExit` hook or returns. The handlers on connections `Serve` had already accepted were still running when the hook ran, so a teardown that closed a store could close it under them. One edit:
 
-1. Move any cancellation that ends a long-lived handler, such as cancelling the context your `srv.BaseContext` returns, out of the `WithServeExit` hook and into a function you register with `srv.RegisterOnShutdown`. The hook now runs after the drain, and `Shutdown` never cancels a request's context, so a handler waiting on that cancellation holds the drain for the whole grace. `Shutdown` starts a registered function as the drain begins.
+1. Move any cancellation that ends a long-lived handler, such as cancelling the context your `srv.BaseContext` returns, out of the `WithServeExit` hook and into a function you register with `srv.RegisterOnShutdown`. The hook now runs after the drain, and `Shutdown` never cancels a request's context, so a handler waiting on that cancellation holds the drain for the whole grace. `Shutdown` starts a registered function as the drain begins. Cancelling `BaseContext` ends every request's context, short ones included. To let those finish, cancel a context only your long-lived handlers watch.
 
 Three other changes ask for no edit, but behave differently:
 
