@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/xml"
 	"fmt"
 	"go/ast"
 	"go/importer"
@@ -207,6 +208,54 @@ func TestSecretNeverPrints(t *testing.T) {
 	})
 }
 
+// TestSecretTextInterfaces checks the routes that ask a value for its text
+// without fmt: fmt.Stringer and the encoders that read
+// encoding.TextMarshaler or encoding.TextAppender, such as encoding/xml.
+func TestSecretTextInterfaces(t *testing.T) {
+	t.Parallel()
+	const known = "pl41n-v4lue-0451"
+	for name, tt := range map[string]struct {
+		s    masked.Secret
+		want string
+	}{
+		"set":  {masked.NewSecret(known), redacted},
+		"zero": {masked.Secret{}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var v any = tt.s
+			str, ok := v.(fmt.Stringer)
+			if !ok {
+				t.Fatal("Secret is not a fmt.Stringer")
+			}
+			if got := str.String(); got != tt.want {
+				t.Errorf("String() = %q, want %q", got, tt.want)
+			}
+			tm, ok := v.(encoding.TextMarshaler)
+			if !ok {
+				t.Fatal("Secret is not an encoding.TextMarshaler")
+			}
+			if b, err := tm.MarshalText(); err != nil || string(b) != tt.want {
+				t.Errorf("MarshalText() = %q, %v; want %q, nil", b, err, tt.want)
+			}
+			ta, ok := v.(encoding.TextAppender)
+			if !ok {
+				t.Fatal("Secret is not an encoding.TextAppender")
+			}
+			if b, err := ta.AppendText([]byte("p:")); err != nil || string(b) != "p:"+tt.want {
+				t.Errorf("AppendText(%q) = %q, %v; want %q, nil", "p:", b, err, "p:"+tt.want)
+			}
+			b, err := xml.Marshal(holder{Label: "lbl", Value: tt.s, hidden: tt.s})
+			if err != nil {
+				t.Fatalf("xml.Marshal(holder) error = %v", err)
+			}
+			if got, want := string(b), "<holder><Label>lbl</Label><Value>"+tt.want+"</Value></holder>"; got != want {
+				t.Errorf("xml.Marshal(holder) = %s, want %s", got, want)
+			}
+		})
+	}
+}
+
 // typeCheck type-checks the package's own source with one more function,
 // probe(a, b Secret) bool, whose body returns expr.
 func typeCheck(t *testing.T, expr string) error {
@@ -380,7 +429,6 @@ func TestSecretHasNoDecoder(t *testing.T) {
 		t.Parallel()
 		codecs := []reflect.Type{
 			reflect.TypeFor[json.Unmarshaler](),
-			reflect.TypeFor[encoding.TextMarshaler](),
 			reflect.TypeFor[encoding.TextUnmarshaler](),
 		}
 		for _, typ := range []reflect.Type{reflect.TypeFor[masked.Secret](), reflect.TypeFor[*masked.Secret]()} {
