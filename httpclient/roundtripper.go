@@ -16,6 +16,8 @@ type CheckRetry func(ctx context.Context, resp *http.Response, err error) (bool,
 
 // OnRetry is called before each retry attempt (not the initial request).
 // attempt is 1-indexed (first retry = 1). resp may be nil on transport errors.
+// req is the request as sent, credential headers included, so a library that
+// hands a hook to its own callers passes [Observer] instead.
 type OnRetry func(attempt int, req *http.Request, resp *http.Response, err error)
 
 // PrepareRetry is called before each retry to allow request mutation
@@ -35,7 +37,8 @@ type TransportConfig struct {
 	// an error [IsTransient] accepts, or a status [IsRetryableStatus] accepts.
 	CheckRetry CheckRetry
 	// OnRetry is a hook called before each retry attempt, with the request
-	// and the failed attempt's response or error.
+	// and the failed attempt's response or error. The request carries the
+	// caller's credential headers; Observer is the redacted record.
 	OnRetry OnRetry
 	// PrepareRetry is called before each retry to mutate the cloned request
 	// (e.g. refresh an auth token).
