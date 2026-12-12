@@ -2,6 +2,12 @@
 
 This page lists, newest first, what each release of httpclient asks you to change. A release not listed here needs no change on your side.
 
+## Upgrading to v2.0.0-dev.7
+
+These changes ship in `httpclient/v2.0.0-dev.7`.
+
+1. On Windows, `CauseOf` now reads a refused connection as `CauseRefused`, a reset or aborted one as `CauseReset`, and a timed-out one as `CauseTimeout`, where it read `CauseUnknown`. It now matches the Winsock codes Windows reports: `WSAECONNREFUSED`, `WSAECONNRESET`, `WSAECONNABORTED`, `WSAENETRESET` and `WSAETIMEDOUT`. The `Timeout()` method of an error httpclient returns, `*ProxyConnectError` included, now reports `WSAETIMEDOUT` as a timeout, as it does `ETIMEDOUT` on Linux and macOS. `IsTransient` accepts the three causes, so `Do`, `GetBytes` and the retry round tripper now retry these failures on Windows as they do on Linux and macOS. Code on Windows that counted on such a failure ending at the first attempt should cap the attempts with `WithMaxAttempts` or mark the error with `Permanent`.
+
 ## Upgrading to v2.0.0-dev.6
 
 These changes ship in `httpclient/v2.0.0-dev.6`.

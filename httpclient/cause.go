@@ -9,8 +9,8 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
-	"syscall"
 )
 
 // Cause names why a request failed below HTTP. Status answers are
@@ -79,7 +79,7 @@ func CauseOf(err error) Cause {
 		return CauseTLS
 	case isDNSFailure(err):
 		return CauseDNS
-	case errors.Is(err, syscall.ECONNREFUSED):
+	case isErrno(err, refusedErrnos):
 		return CauseRefused
 	case isReset(err):
 		return CauseReset
@@ -135,18 +135,21 @@ func isDNSFailure(err error) bool {
 	return ok
 }
 
-// isReset reports a connection the peer is no longer on. A peer RST gives
-// ECONNRESET on the first write and EPIPE on every later one (Go ignores
-// SIGPIPE), so which errno surfaces is a timing accident and both count.
+// isReset reports a connection the peer is no longer on.
 func isReset(err error) bool {
 	if urlErr, ok := errors.AsType[*url.Error](err); ok && urlErr != nil &&
 		errors.Is(nameHangUp(urlErr.Err), errServerClosed) {
 		return true
 	}
 	return errors.Is(err, errServerClosed) ||
-		errors.Is(err, syscall.ECONNRESET) ||
-		errors.Is(err, syscall.EPIPE) ||
+		isErrno(err, resetErrnos) ||
 		errors.Is(err, io.ErrUnexpectedEOF)
+}
+
+// isErrno takes its errnos already boxed: boxing a syscall.Errno above 255 on
+// each call allocates, and every Winsock code is above 255.
+func isErrno(err error, errnos []error) bool {
+	return slices.ContainsFunc(errnos, func(e error) bool { return errors.Is(err, e) })
 }
 
 // errServerClosed names the bare io.EOF a round trip returns when the server
@@ -168,5 +171,5 @@ func nameHangUp(err error) error {
 // net.Error whose Timeout reports true.
 func isTimeout(err error) bool {
 	netErr, ok := errors.AsType[net.Error](err)
-	return ok && netErr.Timeout()
+	return ok && netErr.Timeout() || isErrno(err, timeoutErrnos)
 }
