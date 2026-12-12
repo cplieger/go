@@ -440,7 +440,7 @@ func (tx *memTx) PutCondition(r toast.ConditionRow) error { //nolint:gocritic //
 	if err := tx.check(true); err != nil {
 		return err
 	}
-	if r.Kind == "" || r.Subject == "" {
+	if r.Kind == "" {
 		return errNoKey
 	}
 	c := copyCondition(&r)

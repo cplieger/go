@@ -121,7 +121,9 @@ type Service struct {
 	clock    clock.Clock
 	backend  push.Backend
 	metrics  *metrics
+	kinds    *kindIndex
 	key      atomic.Pointer[keyState]
+	once     sync.Map // the log lines toast writes once per process, by their key
 	onChange func(receiver string)
 	beats    loopBeats
 	cfg      Config
@@ -157,6 +159,7 @@ func newService(cfg *Config, clk clock.Clock, backend push.Backend) (*Service, e
 		return nil, fmt.Errorf("%w: %w", ErrConfig, errors.Join(errs...))
 	}
 	s.metrics = newMetrics(s.cfg.Store)
+	s.kinds = newKindIndex(s.cfg.Table)
 	return s, nil
 }
 

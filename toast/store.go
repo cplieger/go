@@ -78,8 +78,8 @@ type Tx interface {
 
 	// conditions
 	Condition(kind, subject string) (ConditionRow, bool, error)
-	ConditionsOf(kind string) iter.Seq2[ConditionRow, error] // in subject order
-	PutCondition(ConditionRow) error
+	ConditionsOf(kind string) iter.Seq2[ConditionRow, error] // in subject order, the kind's own row first
+	PutCondition(ConditionRow) error                         // Subject "" is the kind's own row
 
 	// windows of folds and digests
 	Window(id string) (WindowRow, bool, error)
@@ -203,7 +203,7 @@ type ToastRow struct { //nolint:revive // exported: every row type names its tab
 	Subject   string
 	Route     string
 	Fold      string // the fold or digest toast it lists under, "" for none
-	Window    string // the window it joined, "" for none
+	Window    string // the window it joined, or a fold's or digest's the window it shows; "" for none
 	Push      Push
 	Grants    []string // DevicesCurrent: the receiver's live subscription ids at the raise
 	Rev       uint64   // the store's stamp at the row's last PutToast
@@ -236,7 +236,9 @@ type DeliveryRow struct {
 	Locked         bool
 }
 
-// ConditionRow is one subject's presence for a condition-backed kind.
+// ConditionRow is one subject's presence for a condition-backed kind. The
+// row with an empty Subject is the kind's own: Present once its baseline
+// Sync ran, so the first Sync after a first start or a clear baselines.
 type ConditionRow struct {
 	Since     time.Time      // when the subject became present
 	ClearedAt time.Time      // when it was last absent; zero while present

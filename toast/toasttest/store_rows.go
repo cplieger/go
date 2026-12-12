@@ -13,6 +13,7 @@ func rowCases() []storeCase {
 		{name: "deliveries keep every field and list in subscription order", run: deliveries},
 		{name: "DueDeliveries answers pending rows in time order", run: dueDeliveries},
 		{name: "conditions keep every field and list in subject order", run: conditions},
+		{name: "a condition with an empty subject is the kind's own row", run: kindCondition},
 		{name: "a window row keeps every field", run: windowRoundTrip},
 		{name: "LatestWindow answers the group's latest start", run: latestWindow},
 		{name: "DueWindows answers unsettled fold windows in end order", run: dueWindows},
@@ -85,6 +86,27 @@ func dueDeliveries(e *env) {
 	}
 	if got := due(time.Minute, 10); len(got) != 0 {
 		e.t.Errorf("DueDeliveries before the earliest = %v, want none", got)
+	}
+}
+
+// kindCondition: toast keeps one row per condition kind under the empty
+// subject, recording that the kind's baseline Sync ran.
+func kindCondition(e *env) {
+	at := e.clock.Now()
+	mark := toast.ConditionRow{Since: at, Kind: kindA, Present: true}
+	e.update(func(tx toast.Tx) error {
+		return errors.Join(tx.PutCondition(mark), tx.PutCondition(toast.ConditionRow{Kind: kindA, Subject: subjectA, Present: true}))
+	})
+	got := read(e, func(tx toast.Tx) (toast.ConditionRow, error) {
+		r, _, err := tx.Condition(kindA, "")
+		return r, err
+	})
+	if !same(got, mark) {
+		e.t.Errorf("Condition(kind, \"\") = %+v, want %+v", got, mark)
+	}
+	rows := read(e, func(tx toast.Tx) ([]toast.ConditionRow, error) { return collect(tx.ConditionsOf(kindA)) })
+	if len(rows) != 2 || rows[0].Subject != "" || rows[1].Subject != subjectA {
+		e.t.Errorf("ConditionsOf = %+v, want the kind's row first, then %s", rows, subjectA)
 	}
 }
 

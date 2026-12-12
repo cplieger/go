@@ -1,0 +1,140 @@
+package toasttest
+
+import (
+	"testing"
+	"time"
+
+	"github.com/cplieger/go/toast"
+	"github.com/cplieger/go/toast/toasttest/testdata"
+)
+
+func arrDown(subject, code string) toast.Present {
+	return toast.Present{Subject: subject, To: toast.Role(admins), Facts: map[string]any{"arr": subject, "code": code}}
+}
+
+func TestSettleWindow(t *testing.T) {
+	r := newRig(t)
+	r.sync(testdata.KindItemStalled, itemStalled("job:1", "copy"))
+	if rows := r.rows(alice); len(rows) != 0 {
+		t.Fatalf("the baseline Sync raised %+v", rows)
+	}
+	r.sync(testdata.KindItemStalled, itemStalled("job:1", "copy"), itemStalled("job:2", "copy"))
+	if _, ok := r.open(alice, "job:1"); ok {
+		t.Error("a subject the baseline found raised at the next Sync")
+	}
+	row, ok := r.open(alice, "job:2")
+	if !ok {
+		t.Fatal("a new subject after the baseline raised nothing")
+	}
+	if row.Push.State != toast.PushHeld || !row.Push.HoldUntil.Equal(serviceStart.Add(10*time.Minute)) {
+		t.Errorf("Push = %+v, want held for the default 10 minutes", row.Push)
+	}
+	r.sync(testdata.KindItemStalled, itemStalled("job:1", "copy"))
+	if got := r.toast(row.ID); got.State != toast.Closed || got.Cause != toast.CauseResolved {
+		t.Errorf("an absent subject = state %v cause %v, want closed resolved", got.State, got.Cause)
+	}
+	r.sync(testdata.KindItemStalled)
+	r.advance(11 * time.Minute)
+	r.sync(testdata.KindItemStalled, itemStalled("job:1", "copy"))
+	if _, ok := r.open(alice, "job:1"); !ok {
+		t.Error("a baseline subject that cleared and came back raised nothing")
+	}
+}
+
+func TestMaterial(t *testing.T) {
+	r := newRig(t)
+	r.sync(testdata.KindArrDown)
+	r.sync(testdata.KindArrDown, arrDown("sonarr", "refused"))
+	first, _ := r.open(alice, "sonarr")
+	if !first.Push.HoldUntil.Equal(serviceStart.Add(5 * time.Minute)) {
+		t.Errorf("HoldUntil = %v, want the kind's 5 minute Hold", first.Push.HoldUntil)
+	}
+	r.sync(testdata.KindArrDown, arrDown("sonarr", "refused"))
+	if got := r.toast(first.ID); got.Rev != first.Rev {
+		t.Error("a Sync with the same material facts rewrote the row")
+	}
+	r.advance(time.Minute)
+	r.sync(testdata.KindArrDown, arrDown("sonarr", "timeout"))
+	got := r.toast(first.ID)
+	if got.Rev <= first.Rev || got.Facts["code"] != "timeout" || !got.RaisedAt.Equal(serviceStart.Add(time.Minute)) || got.Push != first.Push {
+		t.Errorf("after a material change = %+v, want the facts in place under a higher rev, raised now, the hold kept", got)
+	}
+	r.update(func(tx toast.Tx) error {
+		got.State = toast.Dismissed
+		return tx.PutToast(got)
+	})
+	r.sync(testdata.KindArrDown, arrDown("sonarr", "dns"))
+	got = r.toast(first.ID)
+	if got.State != toast.Dismissed || got.Facts["code"] != "dns" {
+		t.Errorf("a dismissed toast = %+v, want the new facts and its dismissal kept", got)
+	}
+	r.sync(testdata.KindArrDown, arrDown("sonarr", "dns"))
+	if _, ok := r.open(alice, "sonarr"); ok {
+		t.Error("a dismissed condition toast came back while the condition held")
+	}
+	r.sync(testdata.KindArrDown)
+	r.advance(11 * time.Minute)
+	r.sync(testdata.KindArrDown, arrDown("sonarr", "dns"))
+	if _, ok := r.open(alice, "sonarr"); !ok {
+		t.Error("a condition that cleared and came back raised nothing")
+	}
+}
+
+func TestReopen(t *testing.T) {
+	r := newRig(t)
+	r.sync(testdata.KindItemStalled)
+	r.sync(testdata.KindItemStalled, itemStalled("job:1", "copy"))
+	first, _ := r.open(alice, "job:1")
+	r.sync(testdata.KindItemStalled)
+	r.advance(9 * time.Minute)
+	r.sync(testdata.KindItemStalled, itemStalled("job:1", "copy"))
+	again, ok := r.open(alice, "job:1")
+	if !ok || again.ID == first.ID || again.Push.State != toast.PushNone {
+		t.Errorf("a reopen inside 10 minutes = %+v, want a fresh id with no push", again)
+	}
+	r.sync(testdata.KindItemStalled)
+	r.advance(10 * time.Minute)
+	r.sync(testdata.KindItemStalled, itemStalled("job:1", "copy"))
+	if late, _ := r.open(alice, "job:1"); late.Push.State != toast.PushHeld {
+		t.Errorf("a return 10 minutes after the close = %v, want held as a new raise", late.Push.State)
+	}
+}
+
+func TestRaiseAfterClear(t *testing.T) {
+	r := newRig(t)
+	r.sync(testdata.KindDiskFull, toast.Present{Subject: "disk:/data", To: toast.Role(admins), Facts: map[string]any{"volume": "/data"}})
+	r.sync(testdata.KindArrDown, arrDown("sonarr", "refused"))
+	row, ok := r.open(alice, "disk:/data")
+	if !ok || row.Push.State != toast.PushHeld || !row.Push.HoldUntil.Equal(serviceStart.Add(10*time.Minute)) {
+		t.Errorf("the RaiseAfterClear kind's first Sync = %+v (open %v), want raised and held 10 minutes", row, ok)
+	}
+	if _, ok := r.open(alice, "sonarr"); ok {
+		t.Error("another kind's first Sync raised")
+	}
+	t.Run("Material, Hold and RaiseAfterClear change nothing on a Raise", func(t *testing.T) {
+		r := newRig(t)
+		r.raise(toast.Toast{Kind: testdata.KindArrDown, Subject: "radarr", To: toast.Role(admins), Facts: map[string]any{"arr": "radarr", "code": "x"}})
+		r.raise(toast.Toast{Kind: testdata.KindDiskFull, Subject: "disk:/a", To: toast.Role(admins), Facts: map[string]any{"volume": "/a"}})
+		for _, s := range []string{"radarr", "disk:/a"} {
+			if row, _ := r.open(alice, s); row.Push.State != toast.PushNew {
+				t.Errorf("%s Push = %v, want undecided", s, row.Push.State)
+			}
+		}
+	})
+}
+
+func TestSyncDrops(t *testing.T) {
+	r := newRig(t)
+	r.sync(testdata.KindReviewFold)
+	r.sync(testdata.KindItemStalled)
+	r.sync(testdata.KindItemStalled, toast.Present{Subject: "job:1", To: toast.Starter(alice), Facts: map[string]any{"item": "x"}}, itemStalled("job:2", "copy"))
+	if got := r.counter("toast_dropped_total", "unknown_kind"); got != 1 {
+		t.Errorf("toast_dropped_total{unknown_kind} = %v, want 1 for the fold kind", got)
+	}
+	if got := r.counter("toast_dropped_total", "fact_missing"); got != 1 {
+		t.Errorf("toast_dropped_total{fact_missing} = %v, want 1", got)
+	}
+	if _, ok := r.open(alice, "job:2"); !ok {
+		t.Error("a dropped subject stopped the rest of the Sync")
+	}
+}
