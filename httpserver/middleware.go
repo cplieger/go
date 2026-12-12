@@ -20,24 +20,10 @@ import (
 // func(http.Handler) http.Handler value is a Middleware without conversion.
 type Middleware = func(http.Handler) http.Handler
 
-// Chain wraps h with the given middlewares and returns the composed handler.
-// The FIRST middleware listed becomes the OUTERMOST wrapper: it is the first to
-// see the request on the way in and the last to touch the response on the way
-// out. The LAST middleware listed sits closest to h.
-//
-// So Chain(h, A, B, C) is equivalent to A(B(C(h))): a request flows
-// A -> B -> C -> h and the response unwinds h -> C -> B -> A. List middlewares
-// in the order you want them to execute; a typical stack puts logging outermost
-// so it observes the final status, then a panic recoverer, then app concerns:
-//
-//	handler := httpserver.Chain(mux,
-//		httpserver.Logging(),         // outermost: logs every request
-//		httpserver.Recoverer(),       // catches panics from everything below it
-//		httpserver.SecurityHeaders(), // sets headers before the app runs
-//	)
-//
-// A nil middleware in the list is skipped, so callers can include entries
-// conditionally.
+// Chain wraps h with mw, the first listed outermost: Chain(h, A, B, C) is
+// A(B(C(h))), so a request flows A, B, C, h and the response unwinds the other
+// way. Put Logging first so it records the final status, then Recoverer. A nil
+// middleware is skipped, so an entry can be included conditionally.
 func Chain(h http.Handler, mw ...Middleware) http.Handler {
 	// Apply in reverse so the first-listed middleware ends up outermost.
 	for _, m := range slices.Backward(mw) {
@@ -206,7 +192,6 @@ type securityConfig struct {
 	csp               string
 	permissionsPolicy string
 	coop              string
-	hsts              string
 }
 
 // SecurityOption configures SecurityHeaders.
@@ -262,17 +247,10 @@ var (
 // value hstspreload.org states as a submission requirement.
 const hstsPreloadMinMaxAge = 365 * 24 * time.Hour
 
-// HSTS is the Strict-Transport-Security policy passed to WithHSTS. The fields
-// are named rather than positional because two of them are booleans standing
-// for different directives: as a pair of adjacent arguments they could be
-// handed over transposed and the header would still build.
-//
-// The zero value is MEANINGFUL but is not "off": it renders "max-age=0", the
-// directive that tells a browser to FORGET an HSTS policy it already holds for
-// the host. HSTS off is leaving the option out of SecurityHeaders entirely.
-//
-// A negative MaxAge is clamped to zero (same "forget it" instruction), and
-// MaxAge is truncated to whole seconds, which is the only unit the header has.
+// HSTS is the Strict-Transport-Security policy a product-port gate sends, given
+// as GateConfig.HSTS. Its zero value is not off: it renders "max-age=0", which
+// tells a browser to forget a policy it holds. A negative MaxAge renders as zero,
+// and MaxAge is truncated to whole seconds.
 type HSTS struct {
 	// MaxAge is how long a browser should keep enforcing HTTPS for the host.
 	MaxAge time.Duration
@@ -289,20 +267,11 @@ type HSTS struct {
 	Preload bool
 }
 
-// Validate reports whether the policy is internally consistent: it returns
-// ErrHSTSPreloadWithoutSubdomains when Preload is set without
-// IncludeSubdomains, ErrHSTSPreloadMaxAgeTooShort when Preload is set with a
-// MaxAge under one year (which also catches the classic unit mistake — an
-// integer count of seconds assigned to a time.Duration field is nanoseconds,
-// so 31536000 renders max-age=0, "forget me", beside "preload me"), and nil
-// otherwise.
-//
-// It is the STRICT door for a caller that builds its HSTS value from
-// configuration and wants to refuse to boot on a contradiction — the same split
-// ParseCIDRs and ParseHostList offer, where the refused input is named and the
-// caller decides between rejecting it and proceeding. WithHSTS itself takes
-// the lenient half of that split, because a SecurityOption has no way to return
-// anything: it drops the offending directive and logs.
+// Validate reports ErrHSTSPreloadWithoutSubdomains for Preload without
+// IncludeSubdomains, ErrHSTSPreloadMaxAgeTooShort for Preload with a MaxAge under
+// one year (31536000 in a Duration is nanoseconds, so it lands here), and nil
+// otherwise. The rendered header drops the preload directive of a policy
+// Validate refuses; call it to refuse such a policy at startup instead.
 func (h HSTS) Validate() error {
 	if !h.Preload {
 		return nil
@@ -331,71 +300,14 @@ func (h HSTS) header() string {
 	return v
 }
 
-// WithHSTS enables the Strict-Transport-Security header from the given policy.
-// HSTS is OFF by default: enable it only for a service reached exclusively over
-// HTTPS, because a browser that sees the header will refuse plain-HTTP and
-// untrusted-certificate connections to the host for the whole max-age window.
-//
-// The header is sent only on an answer to a request this server received over
-// TLS (r.TLS is set). A plain request never carries it, so an HTTP port that
-// only redirects or refuses states no transport policy. Where a proxy
-// terminates TLS and reaches this server over plain HTTP, the proxy serves the
-// browser's connection and sends the header.
-//
-//	httpserver.SecurityHeaders(httpserver.WithHSTS(httpserver.HSTS{
-//		MaxAge:            365 * 24 * time.Hour,
-//		IncludeSubdomains: true,
-//		Preload:           true,
-//	}))
-//
-// A policy asking for Preload WITHOUT IncludeSubdomains is REFUSED, not
-// repaired: the header is emitted without the preload directive, and the
-// contradiction is logged at Warn naming the field to set (once per WithHSTS
-// call, which is wiring time rather than a request path). That is the honest
-// rendering — the browsers' preload list rejects such a submission
-// (hstspreload.org), so a header carrying the directive would advertise a
-// posture the operator does not actually get, and the failure would surface
-// only at submission time.
-//
-// The two rejected alternatives are worth recording. PANICKING is wrong for a
-// value that can legitimately come from configuration; the library's answer for
-// a caller that wants to fail closed at startup is HSTS.Validate, which returns
-// the same verdict as an error. And SILENTLY SETTING IncludeSubdomains would
-// widen a security policy the caller did not ask for: HSTS on every subdomain
-// is a strictly larger commitment than HSTS on one host, and inferring it from
-// a neighbouring flag is exactly the kind of repair CanonicalHost refuses for
-// the same reason.
-func WithHSTS(policy HSTS) SecurityOption {
-	if err := policy.Validate(); err != nil {
-		fix := "set HSTS.IncludeSubdomains, or clear HSTS.Preload"
-		if errors.Is(err, ErrHSTSPreloadMaxAgeTooShort) {
-			// Name the unit too: an integer count of seconds in a Duration
-			// field is nanoseconds, which is how a policy meant to say one
-			// year ends up saying max-age=0.
-			fix = "set HSTS.MaxAge to at least 365*24*time.Hour (a bare 31536000 is nanoseconds), or clear HSTS.Preload"
-		}
-		slog.Warn("httpserver: HSTS preload directive dropped from the header",
-			"error", err,
-			"fix", fix,
-		)
-	}
-	v := policy.header()
-	return func(c *securityConfig) { c.hsts = v }
-}
-
 // SecurityHeaders returns middleware that sets a baseline of response security
-// headers before calling the next handler. Set by default are
-// X-Content-Type-Options: nosniff, X-Frame-Options: DENY, and Referrer-Policy:
-// strict-origin-when-cross-origin. The X-Frame-Options and Referrer-Policy
-// defaults are configurable (override with a value, or omit with an empty
-// string); nosniff is set by default with no option to change it here.
-// Content-Security-Policy, Permissions-Policy, Cross-Origin-Opener-Policy, and
-// Strict-Transport-Security are off unless their options are supplied.
-//
-// All of these are set BEFORE next runs, so none is immutable: the middleware
-// establishes the baseline but does not lock it. A handler that needs a
-// different value for a specific response can still override (or delete) any of
-// them, nosniff included, on the response header.
+// headers before calling next: X-Content-Type-Options: nosniff always, and by
+// default X-Frame-Options: DENY and Referrer-Policy:
+// strict-origin-when-cross-origin, which an option overrides or, given "",
+// omits. Content-Security-Policy, Permissions-Policy and
+// Cross-Origin-Opener-Policy are sent only when their options are given. It never
+// sends Strict-Transport-Security, which the product-port gates own. A handler
+// can still override or delete any of these headers on its response.
 func SecurityHeaders(opts ...SecurityOption) Middleware {
 	c := &securityConfig{
 		frameOptions:   "DENY",
@@ -416,9 +328,6 @@ func SecurityHeaders(opts ...SecurityOption) Middleware {
 			setIfNonEmpty(h, "Content-Security-Policy", c.csp)
 			setIfNonEmpty(h, "Permissions-Policy", c.permissionsPolicy)
 			setIfNonEmpty(h, "Cross-Origin-Opener-Policy", c.coop)
-			if r.TLS != nil {
-				setIfNonEmpty(h, "Strict-Transport-Security", c.hsts)
-			}
 			next.ServeHTTP(w, r)
 		})
 	}
@@ -432,46 +341,14 @@ func setIfNonEmpty(h http.Header, key, val string) {
 	}
 }
 
-// Logging returns a Chain-composable Middleware that gives each request a
-// request id, echoes it on the response HeaderRequestID header, threads it
-// through the request context (see RequestIDFromContext), and emits one
-// access-log line at Info after next returns:
-//
-//	logger.Info("http", "method", …, "path", …, "status", …,
-//		"duration_ms", …, "request_id", …)
-//
-// With WithClientIP the line additionally carries a "client_ip" attribute
-// resolved by ClientIP (spoof-proof, honoring only the trusted proxy ranges
-// passed to the option); WithClientIPFunc is the variant that resolves it with
-// a caller-supplied function, for a dynamic (e.g. config-reloaded) trusted set.
-// With WithPathFunc the recorded path is fn's return instead of r.URL.Path —
-// the token-redaction middle ground between logging a credential-bearing path
-// raw and skipping its access record entirely (fail-closed placeholder when
-// the transform fails; see the option).
-//
-// The two attacker-controlled attributes are bounded by default, whichever
-// policy produced them: the path to 512 bytes cut on a rune boundary plus a
-// truncation marker (WithMaxLoggedPath re-sets the cap), and the method to 24
-// bytes, over which it records a fixed "(overlong)" placeholder rather than a
-// misleading prefix. Both bounds apply to the LOG only — routing, the status,
-// and the response are unchanged.
-//
-// It records the status via a StatusRecorder that stays transparent to
-// http.ResponseController, so wrapped handlers can still Flush and Hijack. An
-// inbound HeaderRequestID is reused when it satisfies ValidRequestID; otherwise
-// a new id is minted with NewRequestID.
-//
-// A request matched by WithSkipPaths or WithSkipFunc still gets an id minted,
-// echoed, and threaded, but is served through the raw writer with no recorder,
-// no access-log line, and no metric hook. WithSkipUpgrades removes the record of
-// a request that actually SWITCHED PROTOCOLS (a completed WebSocket handshake),
-// decided from the response instead of predicted from the request, so every
-// refusal on the same route keeps its line; it can only remove a record, never
-// restore one a skip rule dropped.
-//
-// The access-log line and metric hook are emitted from a deferred call, so a
-// handler that panics is still logged (the status shows the recorded value)
-// before the panic continues up the stack to net/http.
+// Logging returns middleware that gives each request an id (an inbound
+// HeaderRequestID that passes ValidRequestID, else NewRequestID), echoes it on
+// the response and in the context, and logs one "http" line at Info after next
+// returns: method, path, status, duration_ms and request_id, then client_ip
+// (WithClientIP), a gate's refusal and AddLogAttrs' attributes. The path is cut
+// to 512 bytes and the method to 24. A skipped request gets its id but no line
+// and no metric. The line is written from a deferred call, so a panicking
+// handler is still logged.
 func Logging(opts ...LogOption) Middleware {
 	return func(next http.Handler) http.Handler {
 		return requestLogger(next, opts...)
@@ -479,29 +356,10 @@ func Logging(opts ...LogOption) Middleware {
 }
 
 // NoStore returns middleware that sets Cache-Control: no-store on every
-// response passing through it, before the next handler runs.
-//
-// The value is FIXED. This is deliberately not a cache-policy API: the one
-// header every dynamic surface needs is worth a name, and anything richer is
-// per-asset POLICY that already has a home in WithStaticCacheControl. Three
-// consumers had hand-written this exact three-line wrapper — for a
-// state-reporting API, for an SPA's HTML and API responses, and for an /api/
-// subtree whose handlers set no cache directive at all.
-//
-// PLACEMENT AND OVERRIDE ORDERING STAY APP-OWNED, exactly like
-// WithStaticCacheControl's policy hook. The header is set before next runs and
-// is not locked: a handler or an inner middleware that needs a different value
-// for its own responses (a long-lived immutable asset, a per-asset cache
-// policy, a cacheable preview image) simply Sets Cache-Control itself and wins,
-// which is why the usual placement is innermost in the Chain — early enough to
-// land before any handler writes a status, late enough that the asset paths
-// that need to override it still can. Scope it by mounting it on the subtree
-// that needs it rather than by configuring it.
-//
-// It is NOT the middleware for a conditional no-store: a response that must
-// only be uncacheable when it carries a Set-Cookie (the OWASP session-
-// management rule) has a different trigger and a different concern, and belongs
-// with the code that sets the cookie.
+// response before next runs. The value is fixed and not locked: a handler that
+// needs another policy sets Cache-Control itself, so mount NoStore innermost on
+// the subtree that needs it. A no-store only for a response carrying Set-Cookie
+// belongs with the code that sets the cookie.
 func NoStore() Middleware {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -2,7 +2,6 @@ package httpserver_test
 
 import (
 	"context"
-	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -395,96 +394,36 @@ func TestSecurityHeaders_emptyValueOmitsHeader(t *testing.T) {
 	}
 }
 
-func TestSecurityHeaders_hsts(t *testing.T) {
-	cases := []struct {
-		name string
-		opts []httpserver.SecurityOption
-		want string
-	}{
-		{"off by default", nil, ""},
-		{
-			"max-age only",
-			[]httpserver.SecurityOption{httpserver.WithHSTS(httpserver.HSTS{MaxAge: 24 * time.Hour})},
-			"max-age=86400",
-		},
-		{
-			"includeSubDomains",
-			[]httpserver.SecurityOption{httpserver.WithHSTS(httpserver.HSTS{MaxAge: 24 * time.Hour, IncludeSubdomains: true})},
-			"max-age=86400; includeSubDomains",
-		},
-		{
-			"includeSubDomains and preload",
-			[]httpserver.SecurityOption{httpserver.WithHSTS(httpserver.HSTS{MaxAge: 365 * 24 * time.Hour, IncludeSubdomains: true, Preload: true})},
-			"max-age=31536000; includeSubDomains; preload",
-		},
-		{
-			// The relational guard: the preload list refuses a submission
-			// without includeSubDomains, so the directive is dropped rather
-			// than advertising a posture the operator does not get.
-			"preload without subdomains drops the directive",
-			[]httpserver.SecurityOption{httpserver.WithHSTS(httpserver.HSTS{MaxAge: time.Hour, Preload: true})},
-			"max-age=3600",
-		},
-		{
-			"negative max-age clamped to zero",
-			[]httpserver.SecurityOption{httpserver.WithHSTS(httpserver.HSTS{MaxAge: -1 * time.Hour})},
-			"max-age=0",
-		},
-		{
-			// The zero value is meaningful and is NOT "off": it tells a browser
-			// to forget the policy. Leaving the option out is off.
-			"zero value forgets the policy",
-			[]httpserver.SecurityOption{httpserver.WithHSTS(httpserver.HSTS{})},
-			"max-age=0",
-		},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			h := httpserver.SecurityHeaders(tc.opts...)(okHandler())
-			rr := serveTLS(h, http.MethodGet, "/", nil)
-			if got := rr.Header().Get("Strict-Transport-Security"); got != tc.want {
-				t.Errorf("Strict-Transport-Security = %q, want %q", got, tc.want)
-			}
-		})
+// everySecurityOption is one of each exported SecurityOption.
+func everySecurityOption() []httpserver.SecurityOption {
+	return []httpserver.SecurityOption{
+		httpserver.WithCSP("default-src 'self'"),
+		httpserver.WithFrameOptions("SAMEORIGIN"),
+		httpserver.WithReferrerPolicy("no-referrer"),
+		httpserver.WithPermissionsPolicy("camera=()"),
+		httpserver.WithCOOP("same-origin"),
 	}
 }
 
-// serveTLS serves one request that arrived over TLS, which is what the HSTS
-// condition reads. httptest.NewRequest leaves r.TLS nil whatever the target's
-// scheme, so the state is set here rather than inferred from the URL.
-func serveTLS(h http.Handler, method, target string, header http.Header) *httptest.ResponseRecorder {
-	req := httptest.NewRequest(method, target, nil)
-	req.TLS = &tls.ConnectionState{}
-	for k, vs := range header {
-		for _, v := range vs {
-			req.Header.Add(k, v)
-		}
-	}
-	rr := httptest.NewRecorder()
-	h.ServeHTTP(rr, req)
-	return rr
-}
+// The product-port gates own Strict-Transport-Security, so SecurityHeaders
+// never writes it, even on an answer over TLS.
+func TestSecurityHeaders_neverWritesHSTS(t *testing.T) {
+	srv := httptest.NewTLSServer(httpserver.SecurityHeaders(everySecurityOption()...)(okHandler()))
+	t.Cleanup(srv.Close)
 
-// TestSecurityHeaders_hstsOnlyOverTLS pins the transport condition: the policy
-// is a statement about the connection the browser made, so a plain answer
-// carries none. An HTTP port that only redirects or refuses then states no
-// transport policy, and a proxy that terminates TLS sends the header itself.
-func TestSecurityHeaders_hstsOnlyOverTLS(t *testing.T) {
-	const want = "max-age=86400"
-	h := httpserver.SecurityHeaders(httpserver.WithHSTS(httpserver.HSTS{MaxAge: 24 * time.Hour}))(okHandler())
-
-	if got := serveTLS(h, http.MethodGet, "/", nil).Header().Get("Strict-Transport-Security"); got != want {
-		t.Errorf("over TLS: Strict-Transport-Security = %q, want %q", got, want)
+	resp, err := srv.Client().Get(srv.URL)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if got := serve(h, http.MethodGet, "/", nil).Header().Get("Strict-Transport-Security"); got != "" {
-		t.Errorf("over plain HTTP: Strict-Transport-Security = %q, want it absent", got)
+	_ = resp.Body.Close()
+	if resp.TLS == nil {
+		t.Fatal("the answer did not arrive over TLS")
 	}
-	// A forwarding header is not evidence here: SecurityHeaders holds no
-	// trusted-proxy set, so it cannot tell a real proxy from a client that
-	// typed the field.
-	spoofed := http.Header{"X-Forwarded-Proto": {"https"}}
-	if got := serve(h, http.MethodGet, "/", spoofed).Header().Get("Strict-Transport-Security"); got != "" {
-		t.Errorf("with a claimed X-Forwarded-Proto: Strict-Transport-Security = %q, want it absent", got)
+	if got := resp.Header.Get("Strict-Transport-Security"); got != "" {
+		t.Errorf("Strict-Transport-Security = %q, want it absent", got)
+	}
+	if got := resp.Header.Get("X-Content-Type-Options"); got != "nosniff" {
+		t.Errorf("X-Content-Type-Options = %q, want nosniff", got)
 	}
 }
 
@@ -537,47 +476,6 @@ func TestHSTS_Validate(t *testing.T) {
 				t.Errorf("Validate() = %v, want %v", got, tc.wantErr)
 			}
 		})
-	}
-}
-
-// TestWithHSTS_preloadWithoutSubdomainsWarns pins the lenient half of the guard:
-// a SecurityOption cannot return an error, so the contradiction is reported
-// through the log while HSTS.Validate stays the strict door for a caller that
-// wants to refuse to boot. The header itself is asserted in
-// TestSecurityHeaders_hsts (the directive is dropped, not repaired).
-func TestWithHSTS_preloadWithoutSubdomainsWarns(t *testing.T) {
-	logCap := &captureHandler{}
-	swapDefaultLogger(t, slog.New(logCap))
-
-	httpserver.WithHSTS(httpserver.HSTS{MaxAge: 365 * 24 * time.Hour, Preload: true})
-
-	recs := logCap.snapshot()
-	if len(recs) != 1 {
-		t.Fatalf("got %d log records, want 1 warn naming the contradiction", len(recs))
-	}
-	if recs[0].Level != slog.LevelWarn {
-		t.Errorf("level = %v, want Warn", recs[0].Level)
-	}
-	m := attrsOf(recs[0])
-	if m["error"] == nil {
-		t.Error("missing error attr; the warn must carry the verdict Validate returns")
-	}
-	if m["fix"] == nil {
-		t.Error("missing fix attr; the warn must name the field to set")
-	}
-}
-
-// TestWithHSTS_validPolicyIsSilent keeps the warn a signal rather than noise: a
-// policy Validate accepts logs nothing at wiring time.
-func TestWithHSTS_validPolicyIsSilent(t *testing.T) {
-	logCap := &captureHandler{}
-	swapDefaultLogger(t, slog.New(logCap))
-
-	httpserver.WithHSTS(httpserver.HSTS{MaxAge: 365 * 24 * time.Hour, IncludeSubdomains: true, Preload: true})
-	httpserver.WithHSTS(httpserver.HSTS{})
-
-	if recs := logCap.snapshot(); len(recs) != 0 {
-		t.Errorf("got %d log records for valid policies, want none", len(recs))
 	}
 }
 
