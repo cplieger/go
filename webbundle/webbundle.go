@@ -18,7 +18,7 @@ import (
 // draws every icon, writes the manifest and puts the head block in every
 // shell (docs/icons.md).
 type Config struct {
-	Define map[string]string // esbuild defines, each value JSON; BUNDLE_URLS is Build's own
+	Define map[string]string // esbuild defines, each value JSON; BUNDLE_URLS and CP_BUILD are Build's own
 	Src    string            // the static-src root, holding package.json and node_modules
 	// Build clears Out and writes it in place, so one build writes an Out at
 	// a time, Out holds no mount point, and Out and its parent are writable

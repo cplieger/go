@@ -15,7 +15,7 @@ This page lists every field of `Config` and `Entry`, for a developer writing an 
 | `PagesFile` | `pages.gen.ts` | The committed TypeScript page table |
 | `PageCorpusFile` | `pages.corpus.gen.json` | The committed page corpus |
 | `Packages` | `["@cplieger/*"]` | The npm packages a bundle may include, as `path.Match` patterns |
-| `Define` | none | esbuild defines, each value a JSON value. `BUNDLE_URLS` is reserved |
+| `Define` | none | esbuild defines, each value a JSON value. `BUNDLE_URLS` and `CP_BUILD` are reserved |
 | `Brand` | required | The app's mark, an `.svg` file every icon is drawn from, its `Fill`, and optional `Tile`, `Maskable` and `Monochrome` overrides. See [Icons, the head block and the manifest](icons.md#the-brand-block) |
 | `ThemeColor` | required | `@cplieger/ui`'s header (`Shell`) and page (`Page`) colours in the `Light` and `Dark` themes, each `#rrggbb`, decoded from the JSON file ui's `cp-shell-colours` writes |
 | `Manifest` | required | The app's own manifest members: `Name`, `ShortName`, `Description` and up to 3 `Shortcuts`. See [The manifest](icons.md#the-manifest) |
