@@ -87,6 +87,19 @@ func TestRegisterRefusesAContradictoryDeclaration(t *testing.T) {
 			"metric declares values for a label that is not one of its labels",
 		},
 		{"valuesOnUnlabeled", NewCounter("runs_total", "h", UnitCount, WithValues("result", "ok")), "for a label that is not one of its labels"},
+		{"valuesOnUnlabeledGauge", NewGauge("depth", "h", UnitCount, WithValues("result", "ok")), "for a label that is not one of its labels"},
+		{
+			"valuesOnUnlabeledHistogram", NewHistogram("op_seconds", "h", UnitSeconds, WithValues("result", "ok")),
+			"for a label that is not one of its labels",
+		},
+		{
+			"valuesNotALabelGauge", NewLabeledGauge("depth", "h", UnitCount, []string{"op"}, WithValues("result", "ok")),
+			"for a label that is not one of its labels",
+		},
+		{
+			"valuesNotALabelHistogram", NewLabeledHistogram("op_seconds", "h", UnitSeconds, []string{"op"}, WithValues("result", "ok")),
+			"for a label that is not one of its labels",
+		},
 		{"valuesNotALabelDesc", NewCollector(func(context.Context, *Emitter) error { return nil },
 			NewGaugeDesc("depth", "h", UnitCount, []string{"op"}, WithValues("result", "ok"))), "for a label that is not one of its labels"},
 		{"valuesOnStateLabel", NewStateSet("health", "h", []string{"provider", "health"}, []string{"up", "down"},
