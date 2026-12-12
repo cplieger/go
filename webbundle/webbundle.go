@@ -109,7 +109,8 @@ type Entry struct {
 	Allow  []string // when set, the only items its imports may reach
 	// Precache marks the service worker entry: a Classic entry at URL
 	// "/sw.js". After every other file of the tree is written, Build puts one
-	// statement defining CP_BUILD at the top of its output.
+	// statement defining CP_BUILD at the top of its output, after a leading
+	// "use strict" directive.
 	Precache bool
 }
 

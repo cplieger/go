@@ -1,6 +1,7 @@
 package webbundle
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -19,10 +20,15 @@ type buildInfo struct { //nolint:govet // fieldalignment: the field order is CP_
 	Badge    string   `json:"badge"`
 }
 
+// useStrict is the directive esbuild opens a strict tsconfig's output with;
+// it is one only as the script's first statement (ECMA-262 14.1.1).
+const useStrict = `"use strict";`
+
 // writeBuildID puts the statement defining CP_BUILD at the top of the
-// precache entry's file, found in paths, each entry's path in t; a build
-// with no precache entry writes none. It runs after every file but
-// bundle.json is written, so the id and the precache list see the whole tree.
+// precache entry's file, found in paths, each entry's path in t, after a
+// leading "use strict" directive; a build with no precache entry writes
+// none. It runs after every file but bundle.json is written, so the id and
+// the precache list see the whole tree.
 func (b *build) writeBuildID(t *tree, paths []string, icons *iconSet) error {
 	i := slices.IndexFunc(b.entries, func(e Entry) bool { return e.Precache })
 	if i < 0 {
@@ -68,5 +74,9 @@ func (b *build) writeBuildID(t *tree, paths []string, icons *iconSet) error {
 	if err != nil {
 		return fmt.Errorf("webbundle: %w", err)
 	}
-	return t.write(worker, slices.Concat([]byte("const "+cpBuild+"="), info, []byte(";\n"), body))
+	var directive []byte
+	if bytes.HasPrefix(body, []byte(useStrict)) {
+		directive, body = body[:len(useStrict)], body[len(useStrict):]
+	}
+	return t.write(worker, slices.Concat(directive, []byte("const "+cpBuild+"="), info, []byte(";\n"), body))
 }

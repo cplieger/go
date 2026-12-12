@@ -62,7 +62,7 @@ type cpBuild struct {
 }
 
 var (
-	cpBuildLine  = regexp.MustCompile(`^const CP_BUILD=(.*);\n`)
+	cpBuildLine  = regexp.MustCompile(`^(?:"use strict";)?const CP_BUILD=(.*);\n`)
 	cpBuildOrder = regexp.MustCompile(`^\{"id":"[0-9a-f]{16}","name":".*","precache":\[.*\],"icon":"[^"]+","badge":"[^"]+"\}$`)
 )
 
@@ -166,6 +166,25 @@ func TestBuildWritesCPBuild(t *testing.T) {
 			t.Errorf("%s hashes sw.js as %s, want the rewritten file's %s", httpserver.BundlePath, got, want)
 		}
 	})
+}
+
+// Under a strict tsconfig esbuild opens the worker with a "use strict"
+// directive, which stays a directive only as the script's first statement
+// (ECMA-262 14.1.1).
+func TestBuildKeepsTheWorkersStrictDirective(t *testing.T) {
+	t.Parallel()
+	c := precacheFixture(t, files{"tsconfig.json": `{"compilerOptions": {"strict": true}}`})
+	mustBuild(t, c)
+	sw := readFile(t, c.Out, "sw.js")
+	if !bytes.HasPrefix(sw, []byte(`"use strict";const CP_BUILD=`)) {
+		t.Errorf("sw.js does not open with the directive, then CP_BUILD:\n%s", sw)
+	}
+	if n := bytes.Count(sw, []byte(`"use strict"`)); n != 1 {
+		t.Errorf("sw.js holds the directive %d times:\n%s", n, sw)
+	}
+	if _, v := readCPBuild(t, c.Out); v.Name != c.Manifest.ShortName {
+		t.Errorf("name = %q, want Manifest.ShortName %q", v.Name, c.Manifest.ShortName)
+	}
 }
 
 func TestBuildIDFollowsTheTree(t *testing.T) {

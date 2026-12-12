@@ -7,7 +7,7 @@ This page describes what `Build` writes to `Out`, for a developer serving it wit
 | Path | What it holds |
 | --- | --- |
 | `<shell>.html` | Each shell, with its logical paths replaced by hashed ones and the [head block](icons.md#the-head-block) after its `<meta charset>`, written by `html.Render`: implied tags such as `<head>` are written out, attributes are double-quoted and void elements end in `/>` |
-| `<file>.js` | Each classic entry with a `URL`, such as `sw.js`, unhashed. The precache entry's opens with [`CP_BUILD`](#cp_build) |
+| `<file>.js` | Each classic entry with a `URL`, such as `sw.js`, unhashed. The precache entry's opens with [`CP_BUILD`](#cp_build), after a leading `"use strict"` directive |
 | `assets/<name>-<hash>.<ext>` | Each other entry's output, the fonts and images it uses, and the icon files |
 | `assets/chunks/<name>-<hash>.js` | The code module entries share, and each dynamic `import()` |
 | `licenses/` | The licence notices of the bundled npm packages and of the bundled files under `Src` |
@@ -50,7 +50,7 @@ The hashes above are cut short, and the file holds all 64 digits. Its Go types a
 
 ## CP_BUILD
 
-The [service worker entry](configuration.md#the-service-worker-entry)'s file opens with one statement, written after every other file of the tree but `bundle.json`:
+The [service worker entry](configuration.md#the-service-worker-entry)'s file opens with one statement, written after every other file of the tree but `bundle.json`. When esbuild opens the file with a `"use strict"` directive, as it does under a `strict` or `alwaysStrict` tsconfig, the statement follows the directive, which stays a directive only as the script's first statement:
 
 ```js
 const CP_BUILD={"id":"3f9c0a71d2e84b65","name":"Reading","precache":["/assets/app-DMFFLALO.css","/assets/app-XHG7BGA7.js","/assets/icon-any-192-6b1e0f3a9c2d4e57.png"],"icon":"/assets/icon-any-192-6b1e0f3a9c2d4e57.png","badge":"/assets/icon-monochrome-96-0d4f7a2c9e1b3a68.png"};

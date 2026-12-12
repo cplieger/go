@@ -71,7 +71,7 @@ declare const CP_BUILD: import("@cplieger/ui/worker").Build;
 startWorker(self, CP_BUILD);
 ```
 
-After every other file of the tree is written, `Build` puts one statement defining `CP_BUILD` at the top of the entry's output: the build's id, the app's short name, the files to precache and the notification icons. [The output tree](output-tree.md#cp_build) lists its members. The `Allow` takes every file ui's worker reaches inside `@cplieger/ui` (see [Forbid and Allow](#forbid-and-allow)), and refuses your own files and any other package, so no DOM code reaches the worker. `Precache` is taken only on a classic entry whose `URL` is `/sw.js`, so a tree has at most one, and no shell may name it: a page loading it would run the worker's code in a window.
+After every other file of the tree is written, `Build` puts one statement defining `CP_BUILD` at the top of the entry's output, after a leading `"use strict"` directive: the build's id, the app's short name, the files to precache and the notification icons. [The output tree](output-tree.md#cp_build) lists its members. The `Allow` takes every file ui's worker reaches inside `@cplieger/ui` (see [Forbid and Allow](#forbid-and-allow)), and refuses your own files and any other package, so no DOM code reaches the worker. `Precache` is taken only on a classic entry whose `URL` is `/sw.js`, so a tree has at most one, and no shell may name it: a page loading it would run the worker's code in a window.
 
 A build with no precache entry writes no `CP_BUILD`. `Build` allows that for a test fixture or a tool, but an app needs the entry: without it, ui's controller registers a `/sw.js` the server answers `404`, and the app has no service worker.
 
