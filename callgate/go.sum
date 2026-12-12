@@ -1,9 +1,9 @@
-github.com/cplieger/go/errcode v1.0.0-dev.4 h1:jVnRQNBCfokIFNt8tQpWKdJ60vzw3+r6bR49mTEd3ZE=
-github.com/cplieger/go/errcode v1.0.0-dev.4/go.mod h1:kyOTv+X5E9WRY3yS184oHZSnwU0g2m83IScx8a1mqMw=
-github.com/cplieger/go/httpclient/v2 v2.0.0-dev.4 h1:V6z6ZbB+5sCTNLrMyDxtgnmW1HdDLdviBX29e+h+YhM=
-github.com/cplieger/go/httpclient/v2 v2.0.0-dev.4/go.mod h1:u5OU6VgaHyrd1x5oxPoZLglqZ4HzGpg845Vz+Xbaxac=
-github.com/cplieger/go/masked v1.1.0-dev.2 h1:JLihRIuQxQQ39a0eSYr8FZ97ioYnX2HErOSy3YHG008=
-github.com/cplieger/go/masked v1.1.0-dev.2/go.mod h1:N0eIef0pWyTxOuLGCA1z0aWB1XDMk7SFRePPF39R/eQ=
+github.com/cplieger/go/errcode v1.0.0-dev.6 h1:YK5stXyInNNgEnwFKswcOSZVjgh+aPznsSq0kqmwqYs=
+github.com/cplieger/go/errcode v1.0.0-dev.6/go.mod h1:kyOTv+X5E9WRY3yS184oHZSnwU0g2m83IScx8a1mqMw=
+github.com/cplieger/go/httpclient/v2 v2.0.0-dev.5 h1:CiE00hQAPEnebhk3h8T2sXqFYZH3XXTvQbrSsLaYJ8U=
+github.com/cplieger/go/httpclient/v2 v2.0.0-dev.5/go.mod h1:u5OU6VgaHyrd1x5oxPoZLglqZ4HzGpg845Vz+Xbaxac=
+github.com/cplieger/go/masked v1.1.0-dev.3 h1:nEwyyv7ZxVqFXgimG9qCwxwHGM3mRWK41TWwDehDd9U=
+github.com/cplieger/go/masked v1.1.0-dev.3/go.mod h1:N0eIef0pWyTxOuLGCA1z0aWB1XDMk7SFRePPF39R/eQ=
 golang.org/x/net v0.65.0 h1:NiZK95UyWpPSIeZVsl5H2z+a8qIkbdgqW0FklA2Bpmw=
 golang.org/x/net v0.65.0/go.mod h1:ZX1VKpGHFtZWlJzoohc4zR6CQMLvEsAdDFWxAOLWRwQ=
 golang.org/x/text v0.45.0 h1:cld7bVBlRl50y3P0xk8sJHwwJGrV9w1Nl2dBJV9SHvs=

@@ -1,7 +1,6 @@
 package wiregen_test
 
 import (
-	"cmp"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -21,8 +20,7 @@ import (
 // The oracle is encoding/json itself: for values drawn over the fixture
 // types, what it writes must decode through the generated decoder to the
 // same value and validate against the emitted schema of its direction, and a
-// request body it writes, as a client sends it (clientJSON), must decode
-// back into the Go type unchanged.
+// request body it writes must decode back into the Go type unchanged.
 
 const oraclePkg = "github.com/cplieger/go/wiregen/v3/testdata/oracle"
 
@@ -37,10 +35,10 @@ type oracleCase struct {
 func newOracleCase(tb testing.TB, response, request []reflect.Type, more ...wiregen.Type) oracleCase {
 	var rows []httpwire.Endpoint
 	for i, t := range response {
-		rows = append(rows, httpwire.Endpoint{Name: fmt.Sprintf("get%d", i), Method: "GET", Path: fmt.Sprintf("/r/%d", i), Response: t})
+		rows = append(rows, httpwire.Endpoint{Name: fmt.Sprintf("r%d.get", i), Method: "GET", Path: fmt.Sprintf("/r/%d", i), Response: t})
 	}
 	for i, t := range request {
-		rows = append(rows, httpwire.Endpoint{Name: fmt.Sprintf("put%d", i), Method: "PUT", Path: fmt.Sprintf("/q/%d", i), Request: t})
+		rows = append(rows, httpwire.Endpoint{Name: fmt.Sprintf("q%d.put", i), Method: "PUT", Path: fmt.Sprintf("/q/%d", i), Request: t})
 	}
 	r := withRows(tb, newTestRegistry(), rows...)
 	r.Types = more
@@ -126,7 +124,7 @@ func (o *oracleRun) checkAll(tb testing.TB, rng *rand.Rand, n int) []string {
 		schema := compiled(tb, o.raw, "#/components/schemas/"+o.component(t, true))
 		at := o.schemaOf(tb, o.component(t, true))
 		for range n {
-			body := clientJSON(tb, t, marshalDrawn(tb, gen, t))
+			body := marshalDrawn(tb, gen, t)
 			if err := validates(tb, schema, body); err != nil {
 				fails = append(fails, fmt.Sprintf("%s: the request schema refuses encoding/json's %s: %v", t.Name(), body, err))
 			}
@@ -135,7 +133,7 @@ func (o *oracleRun) checkAll(tb testing.TB, rng *rand.Rand, n int) []string {
 				fails = append(fails, fmt.Sprintf("%s: encoding/json cannot decode the request body %s: %v", t.Name(), body, err))
 				continue
 			}
-			again := clientJSON(tb, t, mustMarshal(tb, back.Interface()))
+			again := mustMarshal(tb, back.Interface())
 			if diff := decodedDiff("$", at, parseJSON(tb, body), parseJSON(tb, again)); diff != "" {
 				fails = append(fails, fmt.Sprintf("%s: the request body %s decodes to a value that encodes as %s: %s", t.Name(), body, again, diff))
 			}
@@ -350,64 +348,6 @@ func marshalDrawn(tb testing.TB, gen *valueGen, t reflect.Type) string {
 	v := reflect.New(t)
 	gen.fill(v.Elem())
 	return mustMarshal(tb, v.Interface())
-}
-
-// clientJSON is body, encoding/json's writing of a t, as a client sends it:
-// each null member whose Go field is a pointer left out, since httpwire's
-// binder refuses null on a pointer request member.
-func clientJSON(tb testing.TB, t reflect.Type, body string) string {
-	tb.Helper()
-	dec := json.NewDecoder(strings.NewReader(body))
-	dec.UseNumber()
-	var v any
-	if err := dec.Decode(&v); err != nil {
-		tb.Fatal(err)
-	}
-	dropNullPointers(t, v)
-	return mustMarshal(tb, v)
-}
-
-// dropNullPointers deletes from v, t's JSON, each null member of a pointer
-// field, the shallowest field of a JSON name standing for it.
-func dropNullPointers(t reflect.Type, v any) {
-	for t.Kind() == reflect.Pointer {
-		t = t.Elem()
-	}
-	switch x := v.(type) {
-	case []any:
-		if t.Kind() == reflect.Slice || t.Kind() == reflect.Array {
-			for _, e := range x {
-				dropNullPointers(t.Elem(), e)
-			}
-		}
-	case map[string]any:
-		switch t.Kind() {
-		case reflect.Map:
-			for _, e := range x {
-				dropNullPointers(t.Elem(), e)
-			}
-		case reflect.Struct:
-			fields := reflect.VisibleFields(t)
-			slices.SortStableFunc(fields, func(a, b reflect.StructField) int { return len(a.Index) - len(b.Index) })
-			seen := map[string]bool{}
-			for _, f := range fields {
-				tag, _, _ := strings.Cut(f.Tag.Get("json"), ",")
-				if tag == "-" || f.Anonymous && tag == "" || !f.IsExported() && !f.Anonymous {
-					continue
-				}
-				name := cmp.Or(tag, f.Name)
-				if seen[name] {
-					continue
-				}
-				seen[name] = true
-				if e, ok := x[name]; ok && e == nil && f.Type.Kind() == reflect.Pointer {
-					delete(x, name)
-				} else if ok {
-					dropNullPointers(f.Type, e)
-				}
-			}
-		}
-	}
 }
 
 func mustMarshal(tb testing.TB, v any) string {

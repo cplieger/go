@@ -34,7 +34,7 @@
           },
           "fields": {
             "items": {
-              "$ref": "#/components/schemas/EnvelopeField"
+              "$ref": "#/components/schemas/FieldError"
             },
             "type": "array"
           },
@@ -79,7 +79,7 @@
           },
           "fields": {
             "items": {
-              "$ref": "#/components/schemas/EnvelopeField"
+              "$ref": "#/components/schemas/FieldError"
             },
             "type": "array"
           },
@@ -112,7 +112,7 @@
         ],
         "type": "object"
       },
-      "EnvelopeField": {
+      "FieldError": {
         "additionalProperties": true,
         "properties": {
           "code": {
@@ -125,7 +125,7 @@
             "type": "string"
           },
           "range": {
-            "$ref": "#/components/schemas/EnvelopeRange"
+            "$ref": "#/components/schemas/FieldRange"
           }
         },
         "required": [
@@ -135,7 +135,7 @@
         ],
         "type": "object"
       },
-      "EnvelopeRange": {
+      "FieldRange": {
         "additionalProperties": true,
         "properties": {
           "max": {
@@ -336,7 +336,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/EnvelopeField"
+                        "$ref": "#/components/schemas/FieldError"
                       },
                       "type": "array"
                     },
@@ -404,7 +404,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/EnvelopeField"
+                        "$ref": "#/components/schemas/FieldError"
                       },
                       "type": "array"
                     },
@@ -465,7 +465,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/EnvelopeField"
+                        "$ref": "#/components/schemas/FieldError"
                       },
                       "type": "array"
                     },
@@ -526,7 +526,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/EnvelopeField"
+                        "$ref": "#/components/schemas/FieldError"
                       },
                       "type": "array"
                     },
@@ -588,7 +588,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/EnvelopeField"
+                        "$ref": "#/components/schemas/FieldError"
                       },
                       "type": "array"
                     },
@@ -717,7 +717,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/EnvelopeField"
+                        "$ref": "#/components/schemas/FieldError"
                       },
                       "type": "array"
                     },
@@ -785,7 +785,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/EnvelopeField"
+                        "$ref": "#/components/schemas/FieldError"
                       },
                       "type": "array"
                     },
@@ -847,7 +847,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/EnvelopeField"
+                        "$ref": "#/components/schemas/FieldError"
                       },
                       "type": "array"
                     },
@@ -913,7 +913,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/EnvelopeField"
+                        "$ref": "#/components/schemas/FieldError"
                       },
                       "type": "array"
                     },
@@ -974,7 +974,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/EnvelopeField"
+                        "$ref": "#/components/schemas/FieldError"
                       },
                       "type": "array"
                     },
@@ -1037,7 +1037,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/EnvelopeField"
+                        "$ref": "#/components/schemas/FieldError"
                       },
                       "type": "array"
                     },
@@ -1150,7 +1150,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/EnvelopeField"
+                        "$ref": "#/components/schemas/FieldError"
                       },
                       "type": "array"
                     },
@@ -1218,7 +1218,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/EnvelopeField"
+                        "$ref": "#/components/schemas/FieldError"
                       },
                       "type": "array"
                     },
@@ -1280,7 +1280,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/EnvelopeField"
+                        "$ref": "#/components/schemas/FieldError"
                       },
                       "type": "array"
                     },
@@ -1341,7 +1341,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/EnvelopeField"
+                        "$ref": "#/components/schemas/FieldError"
                       },
                       "type": "array"
                     },
@@ -1402,7 +1402,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/EnvelopeField"
+                        "$ref": "#/components/schemas/FieldError"
                       },
                       "type": "array"
                     },
@@ -1463,7 +1463,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/EnvelopeField"
+                        "$ref": "#/components/schemas/FieldError"
                       },
                       "type": "array"
                     },
@@ -1526,7 +1526,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/EnvelopeField"
+                        "$ref": "#/components/schemas/FieldError"
                       },
                       "type": "array"
                     },
@@ -1641,7 +1641,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/EnvelopeField"
+                        "$ref": "#/components/schemas/FieldError"
                       },
                       "type": "array"
                     },
@@ -1709,7 +1709,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/EnvelopeField"
+                        "$ref": "#/components/schemas/FieldError"
                       },
                       "type": "array"
                     },
@@ -1772,7 +1772,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/EnvelopeField"
+                        "$ref": "#/components/schemas/FieldError"
                       },
                       "type": "array"
                     },
@@ -1840,7 +1840,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/EnvelopeField"
+                        "$ref": "#/components/schemas/FieldError"
                       },
                       "type": "array"
                     },
@@ -1906,7 +1906,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/EnvelopeField"
+                        "$ref": "#/components/schemas/FieldError"
                       },
                       "type": "array"
                     },
@@ -1967,7 +1967,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/EnvelopeField"
+                        "$ref": "#/components/schemas/FieldError"
                       },
                       "type": "array"
                     },
@@ -2029,7 +2029,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/EnvelopeField"
+                        "$ref": "#/components/schemas/FieldError"
                       },
                       "type": "array"
                     },
@@ -2091,7 +2091,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/EnvelopeField"
+                        "$ref": "#/components/schemas/FieldError"
                       },
                       "type": "array"
                     },
@@ -2154,7 +2154,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/EnvelopeField"
+                        "$ref": "#/components/schemas/FieldError"
                       },
                       "type": "array"
                     },
@@ -2283,7 +2283,20 @@
                 }
               }
             },
-            "description": "Accepted"
+            "description": "Accepted",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Location": {
+                "schema": {
+                  "format": "uri-reference",
+                  "type": "string"
+                }
+              }
+            }
           },
           "400": {
             "content": {
@@ -2306,7 +2319,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/EnvelopeField"
+                        "$ref": "#/components/schemas/FieldError"
                       },
                       "type": "array"
                     },
@@ -2363,7 +2376,7 @@
               },
               "invalid_body": {
                 "no_effect": true,
-                "remediation": "Fix the fields the error names, then send the request again.",
+                "remediation": "Fix the request body as the fields describe, then resend it under a new key.",
                 "status": 400
               },
               "upgrade_required": {
@@ -2391,7 +2404,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/EnvelopeField"
+                        "$ref": "#/components/schemas/FieldError"
                       },
                       "type": "array"
                     },
@@ -2455,7 +2468,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/EnvelopeField"
+                        "$ref": "#/components/schemas/FieldError"
                       },
                       "type": "array"
                     },
@@ -2528,7 +2541,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/EnvelopeField"
+                        "$ref": "#/components/schemas/FieldError"
                       },
                       "type": "array"
                     },
@@ -2589,7 +2602,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/EnvelopeField"
+                        "$ref": "#/components/schemas/FieldError"
                       },
                       "type": "array"
                     },
@@ -2654,7 +2667,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/EnvelopeField"
+                        "$ref": "#/components/schemas/FieldError"
                       },
                       "type": "array"
                     },
@@ -2737,7 +2750,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/EnvelopeField"
+                        "$ref": "#/components/schemas/FieldError"
                       },
                       "type": "array"
                     },
@@ -2799,7 +2812,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/EnvelopeField"
+                        "$ref": "#/components/schemas/FieldError"
                       },
                       "type": "array"
                     },
@@ -2863,7 +2876,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/EnvelopeField"
+                        "$ref": "#/components/schemas/FieldError"
                       },
                       "type": "array"
                     },
@@ -2934,7 +2947,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/EnvelopeField"
+                        "$ref": "#/components/schemas/FieldError"
                       },
                       "type": "array"
                     },
@@ -2997,7 +3010,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/EnvelopeField"
+                        "$ref": "#/components/schemas/FieldError"
                       },
                       "type": "array"
                     },
@@ -3101,7 +3114,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/EnvelopeField"
+                        "$ref": "#/components/schemas/FieldError"
                       },
                       "type": "array"
                     },
@@ -3206,7 +3219,20 @@
                 }
               }
             },
-            "description": "OK"
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Location": {
+                "schema": {
+                  "format": "uri-reference",
+                  "type": "string"
+                }
+              }
+            }
           },
           "400": {
             "content": {
@@ -3226,7 +3252,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/EnvelopeField"
+                        "$ref": "#/components/schemas/FieldError"
                       },
                       "type": "array"
                     },
@@ -3294,7 +3320,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/EnvelopeField"
+                        "$ref": "#/components/schemas/FieldError"
                       },
                       "type": "array"
                     },
@@ -3356,7 +3382,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/EnvelopeField"
+                        "$ref": "#/components/schemas/FieldError"
                       },
                       "type": "array"
                     },
@@ -3419,7 +3445,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/EnvelopeField"
+                        "$ref": "#/components/schemas/FieldError"
                       },
                       "type": "array"
                     },
@@ -3490,7 +3516,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/EnvelopeField"
+                        "$ref": "#/components/schemas/FieldError"
                       },
                       "type": "array"
                     },
@@ -3551,7 +3577,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/EnvelopeField"
+                        "$ref": "#/components/schemas/FieldError"
                       },
                       "type": "array"
                     },
@@ -3614,7 +3640,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/EnvelopeField"
+                        "$ref": "#/components/schemas/FieldError"
                       },
                       "type": "array"
                     },
@@ -3732,7 +3758,20 @@
                 }
               }
             },
-            "description": "OK"
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Location": {
+                "schema": {
+                  "format": "uri-reference",
+                  "type": "string"
+                }
+              }
+            }
           },
           "201": {
             "content": {
@@ -3742,7 +3781,20 @@
                 }
               }
             },
-            "description": "Created"
+            "description": "Created",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Location": {
+                "schema": {
+                  "format": "uri-reference",
+                  "type": "string"
+                }
+              }
+            }
           },
           "400": {
             "content": {
@@ -3764,7 +3816,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/EnvelopeField"
+                        "$ref": "#/components/schemas/FieldError"
                       },
                       "type": "array"
                     },
@@ -3815,7 +3867,7 @@
               },
               "invalid_body": {
                 "no_effect": true,
-                "remediation": "Fix the fields the error names, then send the request again.",
+                "remediation": "Fix the request body as the fields describe, then resend it under a new key.",
                 "status": 400
               },
               "upgrade_required": {
@@ -3844,7 +3896,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/EnvelopeField"
+                        "$ref": "#/components/schemas/FieldError"
                       },
                       "type": "array"
                     },
@@ -3911,7 +3963,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/EnvelopeField"
+                        "$ref": "#/components/schemas/FieldError"
                       },
                       "type": "array"
                     },
@@ -3972,7 +4024,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/EnvelopeField"
+                        "$ref": "#/components/schemas/FieldError"
                       },
                       "type": "array"
                     },
@@ -4033,7 +4085,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/EnvelopeField"
+                        "$ref": "#/components/schemas/FieldError"
                       },
                       "type": "array"
                     },
@@ -4095,7 +4147,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/EnvelopeField"
+                        "$ref": "#/components/schemas/FieldError"
                       },
                       "type": "array"
                     },
@@ -4157,7 +4209,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/EnvelopeField"
+                        "$ref": "#/components/schemas/FieldError"
                       },
                       "type": "array"
                     },
@@ -4220,7 +4272,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/EnvelopeField"
+                        "$ref": "#/components/schemas/FieldError"
                       },
                       "type": "array"
                     },

@@ -1,8 +1,8 @@
 # Migrating
 
-## Upgrading to v1.0.0-dev.42
+## Upgrading to v1.0.0-dev.44
 
-This dev tag accepts snake-case row names, answers errcode's field facts natively, maps error types and table-level owners to codes, lets a read row's handler answer a guard code its row lists and any row's handler answer `invalid_body` with field errors, refuses `null` on a request's pointer member, adds `Null[T]` for a member whose `null` means something, and folds an HTTP adapter library's one `Adapter` into each table that lists it. The app API layer guide's rule 1.3 now serves the product API under `/api`, with no version segment. It requires `github.com/cplieger/go/errcode` v1.0.0-dev.6 and `github.com/cplieger/go/httpserver/v3` v3.0.0-dev.21. httpwire now requires `github.com/cplieger/go/sse/v3` v3.0.0-dev.15 (for `sse.ValidTopic`), so an app's module graph gains it.
+This dev tag accepts snake-case row names, answers errcode's field facts natively, maps error types and table-level owners to codes, lets a read row's handler answer a guard code its row lists and any row's handler answer `invalid_body` with field errors, refuses `null` on a request's pointer member, adds `Null[T]` for a member whose `null` means something, and folds an HTTP adapter library's one `Adapter` into each table that lists it. The app API layer guide's rule 1.3 now serves the product API under `/api`, with no version segment. It requires `github.com/cplieger/go/errcode` v1.0.0-dev.6 and `github.com/cplieger/go/httpserver/v3` v3.0.0-dev.24. httpwire now requires `github.com/cplieger/go/sse/v3` v3.0.0-dev.17 (for `sse.ValidTopic`), so an app's module graph gains it.
 
 ### Source
 

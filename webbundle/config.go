@@ -23,6 +23,11 @@ const (
 	// served URLs from.
 	bundleURLs = "BUNDLE_URLS"
 
+	// cpBuild is the global Build declares atop the precache entry's output;
+	// precacheURL is the literal URL ui's controller registers the worker at.
+	cpBuild     = "CP_BUILD"
+	precacheURL = "/sw.js"
+
 	jsExt  = ".js"
 	cssExt = ".css"
 
@@ -36,9 +41,9 @@ var defaultPackages = []string{"@cplieger/*"}
 // each entry's path in the slash form esbuild's metafile names it by.
 type build struct {
 	define     map[string]string
-	pngs       map[IconPurpose]map[int]iconPNG // IconPNGs by purpose and size
-	manifest   *appManifest                    // nil writes none
-	icon       string                          // Icon's slash path under Src; "" is no icon
+	shortcuts  map[string]svgArt // each shortcut's ui icon, checked, by Icon
+	theme      ThemeColor
+	manifest   Manifest
 	src        string
 	out        string
 	apiPrefix  string
@@ -49,6 +54,7 @@ type build struct {
 	rules      []closureRules // each entry's Forbid and Allow, by index
 	pages      []Page
 	packages   []string
+	brand      brandArt
 }
 
 func newBuild(c *Config) (*build, error) {
@@ -88,6 +94,8 @@ func newBuild(c *Config) (*build, error) {
 		pagesFile:  cmpOr(c.PagesFile, defaultPagesFile),
 		corpusFile: cmpOr(c.PageCorpusFile, defaultCorpusFile),
 		define:     maps.Clone(c.Define),
+		theme:      c.ThemeColor,
+		manifest:   c.Manifest,
 	}
 	for _, check := range []func() error{
 		func() error { return b.checkEntries(c.Entries) },
@@ -95,7 +103,10 @@ func newBuild(c *Config) (*build, error) {
 		func() error { return b.checkShells(c.Pages) },
 		b.checkFiles,
 		b.checkClosureItems,
-		func() error { return b.checkIcons(c) },
+		func() error { return b.checkBrand(&c.Brand) },
+		func() error { return checkThemeColor(&c.ThemeColor) },
+		func() error { return checkManifest(&c.Manifest) },
+		b.checkShortcutIcons,
 	} {
 		if err := check(); err != nil {
 			return nil, err
@@ -209,7 +220,21 @@ func (b *build) checkEntries(entries []Entry) error {
 		e.Path, e.Forbid, e.Allow = p, slices.Clone(e.Forbid), slices.Clone(e.Allow)
 		b.entries = append(b.entries, e)
 	}
-	return checkEntryURLs(b.entries)
+	if err := checkEntryURLs(b.entries); err != nil {
+		return err
+	}
+	return checkPrecache(b.entries)
+}
+
+// checkPrecache refuses Precache on any entry but the one at precacheURL;
+// checkEntryURLs, which runs first, keeps a URL to one classic entry.
+func checkPrecache(entries []Entry) error {
+	for _, e := range entries {
+		if e.Precache && e.URL != precacheURL {
+			return fmt.Errorf("webbundle: %s entry %q at URL %q has Precache; the precache entry is a classic entry at URL %q, the URL ui's controller registers", e.Kind, e.Name, e.URL, precacheURL)
+		}
+	}
+	return nil
 }
 
 // checkEntryURLs refuses a URL that is not one file "/<file>.js" at the
@@ -305,6 +330,9 @@ func checkDefine(define map[string]string) error {
 	for name, value := range define {
 		if name == bundleURLs || strings.HasPrefix(name, bundleURLs+".") {
 			return fmt.Errorf("webbundle: define %s is Build's own: it holds the classic entries' URLs", name)
+		}
+		if name == cpBuild || strings.HasPrefix(name, cpBuild+".") {
+			return fmt.Errorf("webbundle: define %s is Build's own: it opens the precache entry's output", name)
 		}
 		if !json.Valid([]byte(value)) {
 			return fmt.Errorf("webbundle: define %s is %q, not a JSON value", name, value)

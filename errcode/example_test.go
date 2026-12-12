@@ -22,15 +22,16 @@ func ExampleCode_Valid() {
 }
 
 // ExampleField_Valid checks refused fields before they reach a response. A
-// map key may hold a dot inside its brackets, and a range belongs only on a
-// range refusal.
+// member keeps the case its row declares, a map key may hold a dot inside its
+// brackets, and a range belongs only on a range refusal.
 func ExampleField_Valid() {
 	for _, f := range []errcode.Field{
 		{Path: "items[2].key", Code: errcode.FieldDuplicate},
 		{Path: "custom[host.reenrol_required]", Code: errcode.FieldUnknown},
 		{Path: "port", Code: errcode.FieldRange, Range: &errcode.Range{Min: new(int64(1)), Max: new(int64(65535)), Of: errcode.RangeValue}},
 		{Path: "port", Code: errcode.FieldMalformed, Range: &errcode.Range{Min: new(int64(1)), Of: errcode.RangeValue}},
-		{Path: "Items[2]", Code: errcode.FieldDuplicate},
+		{Path: "subscription.expirationTime", Code: errcode.FieldMalformed},
+		{Path: "q-key", Code: errcode.FieldUnknown},
 	} {
 		fmt.Printf("%s %s %t\n", f.Path, string(f.Code), f.Valid())
 	}
@@ -39,5 +40,6 @@ func ExampleField_Valid() {
 	// custom[host.reenrol_required] unknown true
 	// port range true
 	// port malformed false
-	// Items[2] duplicate false
+	// subscription.expirationTime malformed true
+	// q-key unknown false
 }

@@ -230,15 +230,3 @@ export function checkCount<A extends readonly unknown[]>(a: A, lo: number, hi: n
   }
   return a;
 }
-
-/** Checks no item of a set repeats an earlier one. */
-export function checkUnique<A extends readonly unknown[]>(a: A, path = "$"): A {
-  const seen = new globalThis.Set<unknown>();
-  a.forEach((v, i) => {
-    if (seen.has(v)) {
-      fail(`${path}[${globalThis.String(i)}]`, "repeats an earlier item of a set");
-    }
-    seen.add(v);
-  });
-  return a;
-}

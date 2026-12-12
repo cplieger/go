@@ -326,14 +326,11 @@ func obfuscated(s string) bool {
 
 // ParseCIDRs parses trusted reverse-proxy entries into the prefix set
 // ResolveClient, ClientIP and WithClientIP take. An entry is a CIDR, masked to
-// its network, or a bare IP, a single-host prefix; an IPv4-mapped entry of 96
-// bits or more becomes its IPv4 prefix, so both spellings of a network are one
-// prefix. Every element of entries takes an index, blank or not, so in
-// {"a", "", "b"} the entry "b" is index 2, and a caller rendering an index for
-// an operator adds one. Entries are trimmed and a blank one is skipped. The
-// zero-based index of an entry that parses as neither, a zoned address
-// included, comes back in invalidIndexes, ascending, and its text never does.
-// An empty set trusts nothing.
+// its network, or a bare IP; an IPv4-mapped entry of 96 bits or more becomes
+// its IPv4 prefix. Entries are trimmed, and a blank one is skipped but keeps
+// its index. The zero-based indexes of the entries that parse as neither, a
+// zoned address included, come back ascending in invalidIndexes, never their
+// text. An empty set trusts nothing.
 func ParseCIDRs(entries []string) (prefixes []netip.Prefix, invalidIndexes []int) {
 	for i, e := range entries {
 		s := strings.TrimSpace(e)

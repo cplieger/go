@@ -2,7 +2,6 @@ package wiregen_test
 
 import (
 	"encoding/json"
-	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -14,7 +13,7 @@ import (
 // FuzzOpenAPI_encodingsValidate holds the emitted schemas to encoding/json:
 // whatever it writes for a valid Detail or Create, nil pointers, nil and
 // empty collections and every enum constant included, validates against
-// that type's component, a Create as a client sends it (clientJSON).
+// that type's component.
 func FuzzOpenAPI_encodingsValidate(f *testing.F) {
 	f.Add(false, uint8(255), "", int64(0), false, uint16(0), uint8(0))
 	f.Add(true, uint8(0), "é", int64(-1), true, uint16(499), uint8(3))
@@ -62,9 +61,8 @@ func FuzzOpenAPI_encodingsValidate(f *testing.F) {
 		if files == 255 {
 			c.Labels = map[string]string{}
 		}
-		sent := clientJSON(t, reflect.TypeFor[openapi.Create](), mustJSON(t, c))
-		if err := createSchema.Validate(instance(t, sent)); err != nil {
-			t.Errorf("Create %s: %v", sent, err)
+		if err := createSchema.Validate(instance(t, mustJSON(t, c))); err != nil {
+			t.Errorf("Create %s: %v", mustJSON(t, c), err)
 		}
 	})
 }

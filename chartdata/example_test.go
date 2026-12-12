@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/chartdata/v2"
-	"github.com/cplieger/go/measure/v2"
+	"github.com/cplieger/go/measure/v3"
 )
 
 // A series only charts draw is a Desc exported to chartdata alone, which

@@ -392,19 +392,11 @@ func TestServeGzip(t *testing.T) {
 	})
 }
 
-// TestStaticHandlerEscapedSlashFallThrough pins the behavior StaticHandler
-// inherits from http.FileServer for a path carrying an escaped slash, which Go
-// 1.27 changed under the library: net/http answers 404 rather than 301 wherever
-// FileServer would REDIRECT such a path, because with StripPrefix in play there
-// is no reliable target.
-//
-// It is a tripwire on a stdlib behavior, not on httpserver's own code, and that is
-// deliberate: StaticHandler's documented contract is that unknown, Range and
-// 404 shapes fall through to the identity FileServer, so what that handler does
-// with them IS part of the contract consumers observe. Differentially measured
-// against go1.26.7, only the three redirect shapes moved; the file and
-// trailing-slash shapes here are unchanged on both toolchains and pin that the
-// change did not reach further than the redirect.
+// TestStaticHandlerEscapedSlashFallThrough pins what http.FileServer does with
+// an escaped slash, which StaticHandler's fall-through makes part of its
+// contract: since Go 1.27 net/http answers 404 where FileServer would redirect
+// such a path. Measured against go1.26.7, only the redirect shapes moved; the
+// file and trailing-slash shapes pin that the change went no further.
 func TestStaticHandlerEscapedSlashFallThrough(t *testing.T) {
 	fsys := fstest.MapFS{
 		"sub/dir/leaf.txt":   {Data: []byte("leaf\n")},

@@ -35,7 +35,7 @@ type Tag struct {
 	Label string `json:"label"`
 }
 
-// Order is a request only; a request may leave out its Ref, never null.
+// Order is a request only; a request may leave out its Ref or send null.
 type Order struct {
 	Ref  *Tag   `json:"ref"`
 	Note string `json:"note"`

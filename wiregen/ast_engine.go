@@ -34,18 +34,9 @@ type typeInfo struct {
 	Name   string
 	Doc    string
 	Fields []fieldInfo
-	// Embeds are the struct embeds Fields are flattened from, at any depth.
-	Embeds []embedInfo
 	// InRefusals are why encoding/json cannot decode the type itself, which
 	// refuse it wherever a request reaches it.
 	InRefusals []string
-}
-
-// embedInfo is one flattened struct embed.
-type embedInfo struct {
-	// Owner is the struct declaration holding the embed.
-	Owner  *Type
-	GoName string // the selector from the registered type, through embeds
 }
 
 // fieldInfo is one field's wire plan, decided once from encoding/json's
@@ -67,9 +58,6 @@ type fieldInfo struct {
 	// Refusals are why this field cannot cross the wire; Generate fails
 	// listing every one.
 	Refusals []string
-	// Owner is the struct declaration holding the field: the registered type,
-	// or the embedded struct a promoted field comes from.
-	Owner    *Type
 	WireName string
 	GoName   string // the Go selector a refusal's path names, through embeds
 	TSType   string
@@ -97,10 +85,7 @@ type fieldInfo struct {
 	// CaseRequired: a union case's copy of a field its Required lists;
 	// presence.go derives its rules.
 	CaseRequired bool
-	// Null: an httpwire.Null of the value, whose null is a value in both
-	// directions; presence.go derives its rules.
-	Null   bool
-	Tagged bool // wire name came from an explicit json tag
+	Tagged       bool // wire name came from an explicit json tag
 }
 
 // wireKind is the one wire form encoding/json gives a value.
@@ -826,10 +811,8 @@ func (e *astEngine) resolveType(wt Type, allPkgs map[string]*packages.Package) (
 		return ti, nil
 	}
 	e.selected = selectedFields(st)
-	ti.Fields, ti.Embeds = e.resolveStructFields(st, pkg, allPkgs, 0, nil)
+	ti.Fields = e.resolveStructFields(st, pkg, allPkgs, 0, nil)
 	e.selected = nil
-	ownFields(ti.Fields, decl)
-	ownEmbeds(ti.Embeds, decl)
 	for i := range ti.Fields {
 		for _, why := range ti.Fields[i].Refusals {
 			e.refusals = append(e.refusals, full+"."+ti.Fields[i].GoName+": "+why)
@@ -894,12 +877,12 @@ func (e *astEngine) resolveMapTypeInfo(ti *typeInfo, named *types.Named, full st
 	ti.Map = &fi
 }
 
-func (e *astEngine) resolveStructFields(st *types.Struct, pkg *packages.Package, allPkgs map[string]*packages.Package, depth int, visited map[*types.Struct]bool) ([]fieldInfo, []embedInfo) {
+func (e *astEngine) resolveStructFields(st *types.Struct, pkg *packages.Package, allPkgs map[string]*packages.Package, depth int, visited map[*types.Struct]bool) []fieldInfo {
 	if visited == nil {
 		visited = make(map[*types.Struct]bool)
 	}
 	if visited[st] {
-		return nil, nil
+		return nil
 	}
 	visited[st] = true
 	// Scope visited to the current ancestry path: a struct on its own path is
@@ -909,21 +892,18 @@ func (e *astEngine) resolveStructFields(st *types.Struct, pkg *packages.Package,
 	defer delete(visited, st)
 
 	var raw []fieldInfo
-	var embeds []embedInfo
 	for i := range st.NumFields() {
 		f := st.Field(i)
 		tag := parseJSONTag(st.Tag(i))
 		if f.Anonymous() {
-			fields, inner := e.resolveEmbeddedField(f, tag, depth, pkg, allPkgs, visited)
-			raw = append(raw, fields...)
-			embeds = append(embeds, inner...)
+			raw = append(raw, e.resolveEmbeddedField(f, tag, depth, pkg, allPkgs, visited)...)
 			continue
 		}
 		if f.Exported() && !tag.skip && e.selects(f) {
 			raw = append(raw, e.resolveNamedField(f, tag, depth, pkg, allPkgs))
 		}
 	}
-	return dedupJSONFields(raw), embeds
+	return dedupJSONFields(raw)
 }
 
 // selects reports whether f is among the selected fields.
@@ -1038,10 +1018,8 @@ func isValidJSONName(s string) bool {
 // resolveEmbeddedField applies encoding/json's typeFields rules to an
 // embedded field: an untagged struct embed, exported or not, is flattened
 // into the parent; an unexported non-struct embed is skipped; any other embed
-// is a field named by its tag or its type name. A flattened embed is
-// returned with the embeds below it; it alone is unowned until its declaring
-// struct claims it.
-func (e *astEngine) resolveEmbeddedField(f *types.Var, tag jsonTag, depth int, pkg *packages.Package, allPkgs map[string]*packages.Package, visited map[*types.Struct]bool) ([]fieldInfo, []embedInfo) {
+// is a field named by its tag or its type name.
+func (e *astEngine) resolveEmbeddedField(f *types.Var, tag jsonTag, depth int, pkg *packages.Package, allPkgs map[string]*packages.Package, visited map[*types.Struct]bool) []fieldInfo {
 	declared := f.Type()
 	ptr, viaPtr := types.Unalias(declared).(*types.Pointer)
 	if viaPtr {
@@ -1050,26 +1028,19 @@ func (e *astEngine) resolveEmbeddedField(f *types.Var, tag jsonTag, depth int, p
 	embType := types.Unalias(declared)
 	embSt, isStruct := embType.Underlying().(*types.Struct)
 	if (!f.Exported() && !isStruct) || tag.skip {
-		return nil, nil
+		return nil
 	}
 	if tag.name != "" || tag.badName != "" || !isStruct {
 		if !e.selects(f) {
-			return nil, nil
+			return nil
 		}
-		return []fieldInfo{e.resolveNamedField(f, tag, depth, pkg, allPkgs)}, nil
+		return []fieldInfo{e.resolveNamedField(f, tag, depth, pkg, allPkgs)}
 	}
-	promoted, inner := e.resolveStructFields(embSt, pkg, allPkgs, depth+1, visited)
-	owner := structDeclaration(declared)
-	ownFields(promoted, owner)
-	ownEmbeds(inner, owner)
+	promoted := e.resolveStructFields(embSt, pkg, allPkgs, depth+1, visited)
 	for i := range promoted {
 		promote(&promoted[i], f, embType, viaPtr, tag.hasWiregen)
 	}
-	embeds := []embedInfo{{GoName: f.Name()}}
-	for _, in := range inner {
-		embeds = append(embeds, embedInfo{Owner: in.Owner, GoName: f.Name() + "." + in.GoName})
-	}
-	return promoted, embeds
+	return promoted
 }
 
 // promote applies to p, promoted through embedded field f of type embType,
@@ -1087,40 +1058,6 @@ func promote(p *fieldInfo, f *types.Var, embType types.Type, viaPtr, tagged bool
 	}
 	if viaPtr && !f.Exported() {
 		p.InRefusals = append(p.InRefusals, "is promoted through the embedded pointer to unexported "+embType.String()+", which encoding/json cannot allocate to decode into")
-	}
-}
-
-// structDeclaration is the type declaration an embedded struct type name t
-// reaches its fields through, as deadset-go records them: the alias whose
-// right-hand side is the struct literal, else the named struct. The origin
-// names a generic one.
-func structDeclaration(t types.Type) Type {
-	for a, ok := t.(*types.Alias); ok; a, ok = a.Rhs().(*types.Alias) {
-		if _, literal := a.Rhs().(*types.Struct); literal {
-			obj := a.Origin().Obj()
-			return Type{PkgPath: obj.Pkg().Path(), Name: obj.Name()}
-		}
-	}
-	obj := types.Unalias(t).(*types.Named).Origin().Obj() //nolint:errcheck // an embedded field is a type name, so one ending at no literal is a defined type
-	return Type{PkgPath: obj.Pkg().Path(), Name: obj.Name()}
-}
-
-// ownFields gives owner to each of fields an embedded struct deeper down has
-// not already claimed.
-func ownFields(fields []fieldInfo, owner Type) {
-	for i := range fields {
-		if fields[i].Owner == nil {
-			fields[i].Owner = &owner
-		}
-	}
-}
-
-// ownEmbeds is ownFields for embeds.
-func ownEmbeds(embeds []embedInfo, owner Type) {
-	for i := range embeds {
-		if embeds[i].Owner == nil {
-			embeds[i].Owner = &owner
-		}
 	}
 }
 
@@ -1172,8 +1109,6 @@ func (e *astEngine) applyConst(tag string, fi *fieldInfo) {
 		fi.refuse("the wiregen const tag pins a string or string enum field")
 	case fi.Ptrs > 0:
 		fi.refuse("the wiregen const tag pins a field encoding/json always writes as its value, but a pointer can be null")
-	case fi.Null:
-		fi.refuse("the wiregen const tag pins a field encoding/json always writes as its value, but an httpwire.Null can be null")
 	case fi.Omittable:
 		fi.refuse(constAbsent)
 	case fi.Bounds != nil:
@@ -1325,10 +1260,6 @@ func (e *astEngine) resolveInto(t types.Type, fi *fieldInfo) {
 		fi.refuse("a time.Duration encodes as integer nanoseconds; send int64 milliseconds")
 		return
 	}
-	if n, ok := t.(*types.Named); ok && isNamed(n, httpwirePath, "Null") {
-		e.resolveNull(n, fi)
-		return
-	}
 	switch ut := t.(type) {
 	case *types.Alias:
 		e.resolveInto(types.Unalias(ut), fi)
@@ -1417,19 +1348,6 @@ func (e *astEngine) resolveNamedType(ut *types.Named, fi *fieldInfo) {
 	e.applyBounds(ut, fullName, fi)
 }
 
-var httpwirePath = reflect.TypeFor[httpwire.Envelope]().PkgPath()
-
-// resolveNull plans httpwire.Null[T] as T that may also be null, refusing a
-// T that can itself encode as null, which would decode as Valid false.
-func (e *astEngine) resolveNull(ut *types.Named, fi *fieldInfo) {
-	ptrs := fi.Ptrs
-	e.resolveInto(ut.TypeArgs().At(0), fi)
-	if fi.Kind != kindRefused && (fi.Null || fi.Ptrs > ptrs || fi.Kind == kindRaw || fi.nilValue()) {
-		fi.refuse(types.TypeString(ut, nil) + " holds a value encoding/json can write as null, which would read back as Valid false; use a type that is never null")
-	}
-	fi.Null = true
-}
-
 // structOrMap reports whether named type t is a struct or a map, which a
 // field reaching it registers.
 func structOrMap(t *types.Named) bool {
@@ -1510,8 +1428,6 @@ func (e *astEngine) applyBounds(t *types.Named, fullName string, fi *fieldInfo) 
 		return
 	}
 	if why := b.misfit(fi); why != "" {
-		fi.refuse(fullName + " " + why)
-	} else if why := setMembersRefusal(t); b.unique && why != "" {
 		fi.refuse(fullName + " " + why)
 	}
 	fi.Bounds = b

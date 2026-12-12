@@ -2,26 +2,35 @@
 
 Each breaking release of wiregen v3 lists here what to change before upgrading to it, newest first, in three parts: your source, the wire, and stored state.
 
-## Upgrading to v3.0.0-dev.38
-
-This release builds on httpwire's next dev tag, which accepts snake-case row names, answers errcode's field facts natively, folds an HTTP adapter's rows, codes and topics into a table, refuses `null` on a request's pointer member, adds `httpwire.Null[T]` and reads a list's `Set()`, and on errcode `v1.0.0-dev.6` and httpserver/v3 `v3.0.0-dev.21`.
+## Upgrading to v3.0.0-dev.33
 
 ### Source
 
-- A row name's TypeScript name now splits on `_` as well as `.`, so `toasts.mark_seen` gives `toastsMarkSeen`, `ToastsMarkSeenArgs` and `toastsMarkSeenEndpoint` where it gave `toastsMark_seen`. Rename your imports of a row whose name holds `_`. A name with an empty `_`-separated part, such as `a.b__c` or `__proto__`, is refused, and so are two rows that give one TypeScript name, such as `toasts.mark_seen` and `toasts.mark.seen`.
-- The generated `FieldError` and `FieldRange` types and components are now `EnvelopeField` and `EnvelopeRange`, and `RangeUnit` is errcode's: rename imports of them, and rename an app type colliding with the new names. Each row's client also exports `<Row>FieldCode`, the codes its refusal's fields may carry.
-- An `httpwire.Null[T]` field is published as `T` that may be `null`, in both directions, with `T`'s bounds (TS `T | null`). wiregen refuses one whose `T` can itself encode as `null` (a pointer, slice, map, `[]byte`, `json.RawMessage` or another `Null`) and one in a row's `Params` or `Query`.
-- A type only a request carries, a row's `Request`, `Params` or `Query` and the types only they reach, has no decoder: `decode<Name>` is gone for it, since decoders read answers and the client never decodes a body it sends. Drop imports of such a decoder; check a request value with the type itself.
-- A slice type declaring `Set() bool` that answers true is a set: its schema states `uniqueItems: true`, its decoder refuses a repeated item through the new `checkUnique`, and its arbitrary draws distinct items. wiregen refuses a `Set` answering false, one on a type that is no slice, and one over members that are not a string, integer or bool kind written as themselves.
+- Hand `Registry.Table` the table `httpwire.Derive` returned: `Generate` refuses a copy of it, or a table Derive never saw, with `pass the table through httpwire.Derive`. An edit made to the table after `Derive` is never checked, so derive the table again after changing it. `Generate` no longer repeats Derive's checks of names, methods, paths, kinds, successes, content types, schemes, codes, `Params` and URL arguments.
 
 ### Wire
 
-- A request's pointer member is now optional and never `null`, as httpwire's binder refuses `null` on it: its TypeScript type drops `| null` (`ref?: Tag`), its request schema drops the `null` alternative, and a type whose request form now equals its response form loses its `<Name>Input` form. Send no member where you sent `null`.
-- A document records each adapter's provenance: `x-adapter` on an operation an adapter brought, `adapter` on each `x-error-codes` entry an adapter's code set gave, and a root `x-topics` list of every declared topic family with its adapter (`toasts:{receiver}` for a per-receiver one).
+- Each success of a JSON row declares optional `Location` and `ETag` response headers, which httpwire's `Status[T]` sets when its handler gives them. Regenerate the document; `WIRE_VERSION` moves with it.
 
 ### Stored state
 
-None. Regenerate the client.
+None. Regenerate every output and commit it, and deploy the regenerated document and client together.
+
+## Upgrading to v3.0.0-dev.30
+
+### Source
+
+- Drop `WithDeadsetEdges` and `WithDeadsetEdgesFile`, and delete the `deadset-edges.json` they wrote, or its `wiregen/` edges when it also holds edges of your own. Every run with `WithTSDir` now writes `wiregen-manifest.json` beside the TypeScript, pairing each generated export with its Go symbol, and deadset reads it from there ([The manifest](generated-files.md#the-manifest)). Commit it with the other generated files.
+- Move any `.gen.ts` file that the run does not write out of the TS directory, and delete an output your registry no longer produces, such as `client.gen.ts` once its table is gone: Generate now refuses a TS directory holding one. Two `Generate` calls sharing a TS directory get one directory each.
+- In chartdata, `contract/wiregen-manifest.json` replaces `deadset-edges.json`; update vendor scripts that copy `contract/`.
+
+### Wire
+
+None.
+
+### Stored state
+
+None. Regenerate every output and commit it.
 
 ## Upgrading to v3.0.0-dev.27
 

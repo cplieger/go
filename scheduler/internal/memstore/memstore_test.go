@@ -127,7 +127,7 @@ func TestFail(t *testing.T) {
 			return err
 		},
 		memstore.OpHistory: func() error {
-			_, err := s.History(t.Context(), "", scheduler.Page{Limit: 1})
+			_, err := s.History(t.Context(), nil, scheduler.Page{Limit: 1})
 			return err
 		},
 		memstore.OpLastEnds: func() error {

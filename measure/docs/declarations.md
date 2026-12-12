@@ -119,6 +119,7 @@ The checks of v1 stay: an invalid metric or label name, a reserved or repeated l
 ## Reading declarations
 
 - `Declaration()` on any instrument or `Desc` returns its metadata. Each implements the sealed `Declared` interface.
+- `Registry.Declarations()` returns every declaration the registry holds, in registration order, each with its registered name, whether or not it has a series yet. The Go and process families have no declaration and are not listed. The slices are copies.
 - `Registry.Gather(ctx)` reads every family, `ExportChartdata` ones included, and runs every collector.
 - `Registry.GatherOf(ctx, decls...)` reads only the named declarations, one `Family` each in the order given. It runs each collector they need once, and no other, and reads no Go or process family. It refuses a declaration the registry does not hold.
 - `Find(fams, name)` picks a family by name, and `Family.Sample(labels...)` picks a series by its label values in declared order, so a test reads a value without parsing the page.

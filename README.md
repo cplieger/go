@@ -38,6 +38,7 @@ Nothing here imports a cplieger repository outside this one.
 | [`jobhttp`](jobhttp) | Serves your Go app's background jobs over HTTP as `httpwire` rows: start rows that refuse a second start of a running scope, a live job list with progress, paged history, cancel and wake, over a `scheduler` executor. |
 | [`ownersock`](ownersock) | Gives your Go app an admin socket that only processes running as the app's own user can reach, serving HTTP over a unix socket with a client whose errors tell the command-line user what to do. |
 | [`sse`](sse) | Keeps browser tabs in step with your Go server's Server-Sent Events through sleep, reconnects and restarts, with a Go hub and a matching TypeScript browser client. |
+| [`webpush`](webpush) | Sends Web Push notifications from your Go server to your users' browsers: encrypts and signs each message, posts it only to the browser vendors' push services, and tells you whether to retry, wait or drop the subscription. |
 
 ### Service runtime
 
@@ -61,7 +62,13 @@ Nothing here imports a cplieger repository outside this one.
 | Module | What it does |
 | --- | --- |
 | [`wiregen`](wiregen) | Generates TypeScript types, validating JSON decoders, a typed HTTP client and an OpenAPI 3.1 document from your Go structs and endpoint table, so your TypeScript front end checks every payload your Go server sends. |
-| [`webbundle`](webbundle) | Builds your single-page app's web bundle at build time with esbuild: content-hashed scripts and stylesheets, shells that name them, licence notices, icons and the manifest `httpserver` serves. |
+| [`webbundle`](webbundle) | Builds your single-page app's web bundle at build time with esbuild: content-hashed scripts and stylesheets, shells that name them, licence notices, icons drawn from one SVG mark and the manifest `httpserver` serves. |
+
+### Testing
+
+| Module | What it does |
+| --- | --- |
+| [`apptest`](apptest) | Checks from your Go app's own tests that its packages import only what your import rules allow, and that its shipped Prometheus and Loki alert rules still read the metrics, condition codes and log lines the app writes. |
 
 ## Disclaimer
 

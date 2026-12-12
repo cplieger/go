@@ -66,15 +66,11 @@ func (g *generator) outputs() ([]genFile, error) {
 			out = append(out, genFile{role: opt.role, name: opt.name, ts: true})
 		}
 	}
+	if g.o.tsDir != "" {
+		out = append(out, genFile{role: roleManifest, name: manifestFile, ts: true})
+	}
 	for _, p := range g.o.openAPIFiles {
 		out = append(out, genFile{role: roleOpenAPI, name: p})
-	}
-	edges, on, err := g.o.edgesOutput()
-	if err != nil {
-		return nil, err
-	}
-	if on {
-		out = append(out, edges)
 	}
 	if g.o.tsDir == "" {
 		return out, claimOnce(out, func(f *genFile) (target, error) { return f.locate(nil, target{}) })
@@ -89,8 +85,38 @@ func (g *generator) outputs() ([]genFile, error) {
 			return nil, fmt.Errorf("wiregen: open %s: %w", g.o.tsDir, err)
 		}
 		defer root.Close()
+		if err := refuseUnwrittenTS(root, g.o.tsDir, out); err != nil {
+			return nil, err
+		}
 	}
 	return out, claimOnce(out, func(f *genFile) (target, error) { return f.locate(root, tsDir) })
+}
+
+// refuseUnwrittenTS refuses a .gen.ts file in the TS directory that this run
+// does not write, another generator's, a hand edit or an earlier run's this
+// registry no longer has: the manifest could not describe it, and its
+// exports would keep compiling against what wiregen no longer generates.
+func refuseUnwrittenTS(root *os.Root, tsDir string, out []genFile) error {
+	d, err := root.Open(".")
+	if err != nil {
+		return fmt.Errorf("wiregen: read %s: %w", tsDir, err)
+	}
+	defer d.Close()
+	names, err := d.Readdirnames(-1)
+	if err != nil {
+		return fmt.Errorf("wiregen: read %s: %w", tsDir, err)
+	}
+	var stale []string
+	for _, n := range names {
+		if strings.HasSuffix(strings.ToLower(n), ".gen.ts") && !slices.ContainsFunc(out, func(f genFile) bool { return f.ts && f.name == n }) {
+			stale = append(stale, n)
+		}
+	}
+	if len(stale) == 0 {
+		return nil
+	}
+	slices.Sort(stale)
+	return fmt.Errorf("wiregen: the TS directory %s holds %s, which this run does not write; delete or move it, as a TS directory holds one Generate call's files", tsDir, strings.Join(stale, ", "))
 }
 
 // claimOnce locates each output, resolving its name, and refuses two that are

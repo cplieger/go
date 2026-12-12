@@ -211,20 +211,13 @@ type HostPolicy struct {
 	active         bool
 }
 
-// ParseHostList parses allowlist entries into a HostPolicy and returns the
-// zero-based indexes into entries of the ones it could not use, ascending, as
-// ParseCIDRs does; a rejected entry's text is never returned. Every element of
-// entries takes an index, blank or not, so in {"a", "", "b"} the entry "b" is
-// index 2, and a caller rendering an index for an operator adds one. Each entry
-// is trimmed and canonicalized by CanonicalHost, and a blank one is skipped.
-// The policy is inactive (every Host passes) only when no entry is non-blank;
-// any non-blank entry makes it active. A list of only malformed entries
-// therefore leaves the gate active with an empty allowlist, which no Host
-// matches, instead of switching the check off. Exemptions the caller
-// configured still apply to that policy: WithIPLiteralHosts admits an
-// IP-literal Host and WithLoopbackExempt a qualifying local request, neither
-// of which consults the allowlist. A caller that must fail loud refuses to
-// start on a non-empty invalidIndexes.
+// ParseHostList parses allowlist entries into a HostPolicy, each trimmed and
+// canonicalized by CanonicalHost, a blank one skipped but keeping its index,
+// and returns the zero-based indexes of the entries it could not use,
+// ascending, never their text. Any non-blank entry makes the policy active, so
+// a list of only malformed entries matches no Host instead of switching the
+// check off; WithIPLiteralHosts and WithLoopbackExempt still apply. A caller
+// that must fail loud refuses to start on a non-empty invalidIndexes.
 func ParseHostList(entries []string, opts ...HostAllowlistOption) (policy *HostPolicy, invalidIndexes []int) {
 	c := &hostPolicyConfig{responder: WriteError}
 	for _, o := range opts {

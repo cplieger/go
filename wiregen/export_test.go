@@ -80,11 +80,3 @@ func RenderFile(ctx context.Context, r *Registry, role string, opts ...Option) (
 	}
 	return "", fmt.Errorf("no %s file rendered", role)
 }
-
-// TypeAt is t moved to pkgPath, still carrying t's Go type: a test copying a
-// compiled fixture package's source into a package of its own names the copy
-// with it, and Generate calls the compiled type's Values and Cases.
-func TypeAt(t Type, pkgPath string) Type {
-	t.PkgPath = pkgPath
-	return t
-}

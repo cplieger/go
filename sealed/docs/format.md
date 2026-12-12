@@ -41,7 +41,7 @@ Beside it, the lock file `<path>.lock` holds the lease. filesafe creates it at 0
 
 ## The rotation directory
 
-A rotation keeps its progress and its copies of the key file in the rotation directory, the key file's path with `.rotation` added: for `/keys/sealed.key`, `/keys/sealed.key.rotation/`. It is made at 0700 on first use, and it is refused (`ErrUnsafeKeyFile`) when it is a symlink, not a directory, another user's or open to group or other. Every file in it is written whole through filesafe's atomic write at 0600, and a step goes on only once filesafe reports the write durable.
+A rotation keeps its progress and its copies of the key file in the rotation directory, the key file's path with `.rotation` added: for `/data/keys/sealed.key`, `/data/keys/sealed.key.rotation/`. It is made at 0700 on first use, and it is refused (`ErrUnsafeKeyFile`) when it is a symlink, not a directory, another user's or open to group or other. Every file in it is written whole through filesafe's atomic write at 0600, and a step goes on only once filesafe reports the write durable.
 
 | Name | Holds |
 | --- | --- |

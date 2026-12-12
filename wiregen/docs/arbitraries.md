@@ -26,7 +26,7 @@ For fields wiregen can model, each arbitrary comes from the same metadata as its
 - A `[]byte` is a base64 string.
 - A `json.RawMessage` is any JSON value.
 - A slice or a map is a small collection over its element's arbitrary.
-- A bounded type draws within its bounds: an integer within its `Range`, a string within its `Bytes`, and a slice within its `Count`, with distinct items when it is a set (`Set()`). A `json:",string"` field draws text matching its JSON grammar, an integer's within its kind's range and `Range`.
+- A bounded type draws within its bounds: an integer within its `Range`, a string within its `Bytes`, and a slice within its `Count`. A `json:",string"` field draws text matching its JSON grammar, an integer's within its kind's range and `Range`.
 - A union draws from any of its cases, the tag fixed to the case's value.
 
 ## Properties of the module

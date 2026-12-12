@@ -21,7 +21,7 @@ type OutageConfig struct {
 	Style     string          // the style entry's logical name ("app.css"); "" is unstyled
 	Title     string          // required: "seadex-scout cannot start"
 	App       string          // required: the app's name, written into the class sentences
-	APIPrefix string          // the API's path prefix ("/api"); the page answers nothing at or under it
+	APIPrefix string          // required: the API's path prefix ("/api"); the page answers nothing at or under it
 	Notice    string          // one line drawn above the commands; "" draws none
 	Files     []OutageFile    // each file that cannot open
 	Commands  []OutageCommand // the commands that recover the files, in order

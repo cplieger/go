@@ -2,6 +2,10 @@
 
 This page lists, newest first, what each release of ssrf asks you to change. A release not listed here needs no change on your side.
 
+## Upgrading to `v2.0.0-dev.9`
+
+1. `WithFixedHosts` also accepts an entry with a leading dot, such as `.notify.windows.com`, which names every host under that suffix and never the suffix itself. This is an additive option shape: a list with no such entry behaves as before, so there is nothing to change.
+
 ## Upgrading to `v2.0.0-dev.8`
 
 A proxy that failed on its side, usually because it could not reach the destination, now fails with the new reason `ProxyUnavailable` in place of `ProxyRefused`. Add a `ProxyUnavailable` case wherever you switch on a `ProxyError`'s `Reason`.

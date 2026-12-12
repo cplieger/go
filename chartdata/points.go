@@ -1,7 +1,7 @@
 package chartdata
 
 import (
-	"github.com/cplieger/go/measure/v2"
+	"github.com/cplieger/go/measure/v3"
 )
 
 // Measures are the declarations a PointsFrame draws: one per axis, and R, a

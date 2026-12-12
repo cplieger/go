@@ -3,11 +3,11 @@ package wiregen
 import "strings"
 
 // inputs are the TS request forms of the types a request reaches: a member
-// a request may leave out is optional, and a member or element it may send
-// as null admits null (optionalIn, nullIn, nullElem), where the response
-// form follows what encoding/json writes. A type whose request form differs
-// is emitted again as <Name>Input when an answer also carries it, else in
-// its request form under its own name, as the OpenAPI components are named.
+// a request may leave out is optional, and one it may send as null admits
+// null (optionalIn, nullIn), where the response form follows what
+// encoding/json writes. A type whose request form differs is emitted again
+// as <Name>Input when an answer also carries it, else in its request form
+// under its own name, as the OpenAPI components are named.
 type inputs struct {
 	engine  *astEngine
 	used    map[string]map[direction]bool
@@ -46,12 +46,6 @@ func (in *inputs) name(name string) string {
 
 func inputName(name string) string { return name + "Input" }
 
-// decoded reports whether type name gets a decoder: an answer, the error
-// envelope among them, carries it.
-func (e *astEngine) decoded(name string) bool {
-	return name == e.gen.errorEnvelope.Name || e.requestForms().used[name][dirResponse]
-}
-
 // bodyType is the TS type of a request body of registered type name; a
 // named map body may be null, which encoding/json decodes to a nil map.
 func (in *inputs) bodyType(name string) string {
@@ -67,28 +61,20 @@ func (in *inputs) tsType(f *fieldInfo) string {
 	case f.Kind == kindStruct || f.mapRef():
 		return in.name(f.GoTypeName)
 	case f.Kind == kindSlice:
-		ts := in.elem(f.Elem)
+		ts := in.member(f.Elem)
 		if strings.HasSuffix(ts, " | null") {
 			ts = "(" + ts + ")"
 		}
 		return ts + "[]"
 	case f.Kind == kindMap:
-		return "{ [key: string]: " + in.elem(f.Elem) + " }"
+		return "{ [key: string]: " + in.member(f.Elem) + " }"
 	}
 	return f.TSType
 }
 
-// member is f's TS type in a request as a member.
+// member is f's TS type in a request as a member or an element.
 func (in *inputs) member(f *fieldInfo) string {
 	if f.nullIn() && !f.refusesNull() {
-		return in.tsType(f) + " | null"
-	}
-	return in.tsType(f)
-}
-
-// elem is f's TS type in a request as a collection element.
-func (in *inputs) elem(f *fieldInfo) string {
-	if f.nullElem() && !f.refusesNull() {
 		return in.tsType(f) + " | null"
 	}
 	return in.tsType(f)

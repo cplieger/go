@@ -152,10 +152,6 @@ func TestBoundRefusals(t *testing.T) {
 		openapiPkg + ".Misbound.E: " + openapiPkg + ".TextRange Range 5 to 1 is empty",
 		openapiPkg + ".Misbound.F: " + openapiPkg + ".CrossedBytes Bytes 5 to 1 is not 0 <= lo <= hi with hi >= 1",
 		openapiPkg + ".Misbound.G: " + openapiPkg + ".HugeBytes Bytes ends at 1152921504606846976, past 2^53 - 1, the largest integer a TypeScript number holds exactly",
-		openapiPkg + ".Misbound.H: " + openapiPkg + ".SetScalar declares Set, which marks a slice type",
-		openapiPkg + ".Misbound.I: " + openapiPkg + ".FalseSet Set answers false; an ordered list declares no Set",
-		openapiPkg + ".Misbound.J: " + openapiPkg + ".LevelSet declares Set over members with no wire text of their own",
-		openapiPkg + ".Misbound.K: " + openapiPkg + ".CodedSet declares Set over members with no wire text of their own",
 	} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error does not contain %q:\n%v", want, err)

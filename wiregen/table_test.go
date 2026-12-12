@@ -2,7 +2,6 @@ package wiregen_test
 
 import (
 	"encoding/json"
-	"fmt"
 	"maps"
 	"net/http"
 	"net/textproto"
@@ -186,19 +185,9 @@ func errorCodesOf(op map[string]any) map[string]int {
 	return codes
 }
 
-// codeStrings is codes as the strings a client's union holds.
-func codeStrings(codes []errcode.Code) []string {
-	out := make([]string, len(codes))
-	for i, c := range codes {
-		out[i] = string(c)
-	}
-	return out
-}
-
-// camel is a row name's TS name: its parts split on '.' and '_', joined in
-// camel case.
+// camel is a row name's TS name: the camel join of its dot-separated parts.
 func camel(name string) string {
-	parts := strings.FieldsFunc(name, func(r rune) bool { return r == '.' || r == '_' })
+	parts := strings.Split(name, ".")
 	for i := 1; i < len(parts); i++ {
 		parts[i] = strings.ToUpper(parts[i][:1]) + parts[i][1:]
 	}
@@ -305,12 +294,7 @@ func checkSuccessBody(t *testing.T, doc map[string]any, ep *httpwire.Endpoint, s
 }
 
 func TestTableUnionIsDerives(t *testing.T) {
-	d := derivedTable(t, func(tbl *httpwire.Table) {
-		tbl.Endpoints = append(tbl.Endpoints, httpwire.Endpoint{
-			Name: "session.sign_in", Method: http.MethodGet, Path: "/session", Summary: "Read the session", Description: "Reads the session.",
-			Response: reflect.TypeFor[table.Note](), Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{table.SchemeSession}},
-		})
-	})
+	d := derivedTable(t)
 	r := tableRegistry(t, d)
 	doc := decodeDoc(t, mustGen(t, r.openapiFile))
 	client := mustGen(t, r.clientFile)
@@ -333,11 +317,11 @@ func TestTableUnionIsDerives(t *testing.T) {
 			if m == nil {
 				t.Fatalf("the client has no %sCodes", camel(ep.Name))
 			}
-			var codes []string
+			var codes []errcode.Code
 			if err := json.Unmarshal([]byte("["+m[1]+"]"), &codes); err != nil {
 				t.Fatal(err)
 			}
-			if !slices.Equal(codes, codeStrings(ep.Errors)) {
+			if !slices.Equal(codes, ep.Errors) {
 				t.Errorf("%sCodes = %v, want Derive's %v", camel(ep.Name), codes, ep.Errors)
 			}
 		})
@@ -490,28 +474,28 @@ func TestTableEnvelopeSchema(t *testing.T) {
 			t.Errorf("Upstream has no %s", p)
 		}
 	}
-	// fields[].range is httpwire.EnvelopeRange: of always, one of
-	// errcode's RangeUnit values, min and max optional within Bounds.
-	fe := obj(schemas["EnvelopeField"])
-	if r := obj(obj(fe["properties"])["range"]); refName(r) != "EnvelopeRange" && refName(firstAlt(r)) != "EnvelopeRange" {
-		t.Errorf("EnvelopeField range = %v, want an EnvelopeRange reference", r)
+	// fields[].range is httpwire.FieldRange: of always, one of
+	// the RangeUnit values, min and max optional within Bounds.
+	fe := obj(schemas["FieldError"])
+	if r := obj(obj(fe["properties"])["range"]); refName(r) != "FieldRange" && refName(firstAlt(r)) != "FieldRange" {
+		t.Errorf("FieldError range = %v, want a FieldRange reference", r)
 	}
 	if got := required(fe); slices.Contains(got, "range") {
-		t.Errorf("EnvelopeField required = %v, want range optional", got)
+		t.Errorf("FieldError required = %v, want range optional", got)
 	}
-	fr := obj(schemas["EnvelopeRange"])
+	fr := obj(schemas["FieldRange"])
 	if got, want := required(fr), []string{"of"}; !slices.Equal(got, want) {
-		t.Errorf("EnvelopeRange required = %v, want %v", got, want)
+		t.Errorf("FieldRange required = %v, want %v", got, want)
 	}
 	if got := refName(obj(obj(fr["properties"])["of"])); got != "RangeUnit" {
-		t.Errorf("EnvelopeRange of = %q, want RangeUnit", got)
+		t.Errorf("FieldRange of = %q, want RangeUnit", got)
 	}
 	var units []string
 	for _, u := range obj(schemas["RangeUnit"])["enum"].([]any) {
 		units = append(units, u.(string))
 	}
 	slices.Sort(units)
-	if want := []string{string(errcode.RangeBytes), string(errcode.RangeCharacters), string(errcode.RangeItems), string(errcode.RangeValue)}; !slices.Equal(units, want) {
+	if want := []string{string(httpwire.RangeBytes), string(httpwire.RangeCharacters), string(httpwire.RangeItems), string(httpwire.RangeValue)}; !slices.Equal(units, want) {
 		t.Errorf("RangeUnit enum = %v, want %v", units, want)
 	}
 	// Each integer member of httpwire's own types states httpwire.Bounds.
@@ -521,7 +505,7 @@ func TestTableEnvelopeSchema(t *testing.T) {
 		typ       reflect.Type
 		members   []string
 	}{
-		{"EnvelopeRange", reflect.TypeFor[httpwire.EnvelopeRange](), []string{"min", "max"}},
+		{"FieldRange", reflect.TypeFor[httpwire.FieldRange](), []string{"min", "max"}},
 		{"Envelope", reflect.TypeFor[httpwire.Envelope](), []string{"retry_after_ms"}},
 		{"Upstream", reflect.TypeFor[httpwire.Upstream](), []string{"status"}},
 	} {
@@ -633,22 +617,7 @@ func TestTableRefusals(t *testing.T) {
 		{name: "an underived table", want: "pass the table through httpwire.Derive", edit: func(r *wiregen.Registry) {
 			r.Table = table.Table()
 		}},
-		{name: "a code the catalog lacks", want: `row notes.read: code "note_missing" is not in the table's Catalog`, edit: func(r *wiregen.Registry) {
-			tbl := *r.Table
-			full := table.Catalog()
-			set := map[errcode.Code]httpwire.Spec{}
-			for _, code := range []errcode.Code{"job_busy", "arr_failure", "auth_required", "auth_forbidden"} {
-				s, _ := full.Lookup(code)
-				set[code] = httpwire.Spec{Status: s.Status, Remediation: s.Remediation, NoEffect: s.NoEffect, PreLookup: full.PreLookup(code)}
-			}
-			c, err := httpwire.NewCatalog(set)
-			if err != nil {
-				t.Fatal(err)
-			}
-			tbl.Catalog = c
-			r.Table = &tbl
-		}},
-		{name: "an event of two data types", want: `event "note_changed" is events.stream's NoteChanged and jobs.stream's Job`, edit: func(r *wiregen.Registry) {
+		{name: "an event of two data types", want: `event "note_changed" is events.stream's table.NoteChanged and jobs.stream's table.Job`, edit: func(r *wiregen.Registry) {
 			r.Table = derivedTable(t, func(tbl *httpwire.Table) {
 				tbl.Endpoints = append(tbl.Endpoints, httpwire.Endpoint{
 					Name: "jobs.stream", Method: http.MethodGet, Path: "/jobs/events", Summary: "Job events", Description: "Streams job events.",
@@ -656,12 +625,6 @@ func TestTableRefusals(t *testing.T) {
 					Events: []httpwire.Event{{Name: "note_changed", Data: reflect.TypeFor[table.Job]()}},
 				})
 			})
-		}},
-		{name: "a scheme name outside the component grammar", want: `the Table's scheme "bad/name": the name holds a character outside ASCII letters, digits, '.', '-' and '_'`, edit: func(r *wiregen.Registry) {
-			r.Table.Schemes[0].Name = "bad/name"
-		}},
-		{name: "a scheme of no kind httpwire defines", want: `the Table's scheme "key" has Kind 99, which httpwire does not define`, edit: func(r *wiregen.Registry) {
-			r.Table.Schemes[1].Kind = 99
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -789,7 +752,8 @@ func TestConditionalRow(t *testing.T) {
 
 // A Conditional row's handler must set an ETag on each 200 (httpwire's
 // conditionalProblem, RFC 9110 section 13.1.2), so the document declares it
-// required there and on no other row's response.
+// required there and on no other Raw, Stream or Redirect row's response;
+// TestStatusHeaders holds a JSON row's optional one.
 func TestConditionalETag(t *testing.T) {
 	t.Run("fixture", func(t *testing.T) { checkConditionalETag(t, derivedTable(t), 1) })
 	// A range download's primary 206 carries no required ETag.
@@ -817,13 +781,53 @@ func checkConditionalETag(t *testing.T, d *httpwire.Table, want200s int) {
 				if !reflect.DeepEqual(etag, want) {
 					t.Errorf("%s 200 ETag = %v, want %v", ep.Name, etag, want)
 				}
-			case has:
+			case has && ep.Kind != httpwire.JSON:
 				t.Errorf("%s %s declares ETag %v, but only a Conditional row's 200 carries one", ep.Name, status, etag)
 			}
 		}
 	}
 	if conditional != want200s {
 		t.Fatalf("the table has %d Conditional rows with a 200, want %d", conditional, want200s)
+	}
+}
+
+// httpwire's Status[T] may set Location and ETag on any of a JSON row's
+// successes and on no Raw row's, so the document declares both, optional,
+// on exactly the JSON rows' successes.
+func TestStatusHeaders(t *testing.T) {
+	want := map[string]any{
+		"Location": map[string]any{"schema": map[string]any{"type": "string", "format": "uri-reference"}},
+		"ETag":     map[string]any{"schema": map[string]any{"type": "string"}},
+	}
+	d := derivedTable(t)
+	doc := tableDoc(t, d)
+	kinds := map[httpwire.Kind]int{}
+	for _, ep := range tableRows(d) {
+		if ep.Kind != httpwire.JSON && ep.Kind != httpwire.Raw {
+			continue
+		}
+		for status, resp := range obj(operationOf(doc, &ep)["responses"]) {
+			if !strings.HasPrefix(status, "2") {
+				continue
+			}
+			kinds[ep.Kind]++
+			headers := obj(obj(resp)["headers"])
+			if ep.Kind == httpwire.JSON {
+				if !reflect.DeepEqual(headers, want) {
+					t.Errorf("%s %s headers = %v, want %v", ep.Name, status, headers, want)
+				}
+				continue
+			}
+			if _, has := headers["Location"]; has {
+				t.Errorf("%s %s declares Location, but a Raw row's answer carries none of Status[T]'s", ep.Name, status)
+			}
+			if _, has := headers["ETag"]; has && (!ep.Conditional || status != "200") {
+				t.Errorf("%s %s declares ETag, but only a Conditional Raw row's 200 carries one", ep.Name, status)
+			}
+		}
+	}
+	if kinds[httpwire.JSON] == 0 || kinds[httpwire.Raw] == 0 {
+		t.Fatalf("successes seen per kind = %v, want JSON and Raw rows", kinds)
 	}
 }
 
@@ -885,7 +889,7 @@ func TestHTTPWireTypesTakeBareNames(t *testing.T) {
 		want string
 	}{
 		{name: "an app Envelope", typ: wiregen.TypeRef[namesakes.Envelope](), want: `name "Envelope" is registered from two packages`},
-		{name: "an app EnvelopeField", typ: wiregen.TypeRef[namesakes.EnvelopeField](), want: "github.com/cplieger/go/httpwire.EnvelopeField and github.com/cplieger/go/wiregen/v3/testdata/namesakes.EnvelopeField both take the generated name EnvelopeField"},
+		{name: "an app FieldError", typ: wiregen.TypeRef[namesakes.FieldError](), want: "github.com/cplieger/go/httpwire.FieldError and github.com/cplieger/go/wiregen/v3/testdata/namesakes.FieldError both take the generated name FieldError"},
 		{name: "an app Upstream", typ: wiregen.TypeRef[namesakes.Upstream](), want: "github.com/cplieger/go/httpwire.Upstream and github.com/cplieger/go/wiregen/v3/testdata/namesakes.Upstream both take the generated name Upstream"},
 		{name: "an app List of the same element", typ: wiregen.TypeRef[generics.List[table.Note]](), want: "both take the name List_Note"},
 	} {
@@ -897,38 +901,6 @@ func TestHTTPWireTypesTakeBareNames(t *testing.T) {
 				t.Errorf("Generate = %v, want an error naming %q", err, c.want)
 			}
 		})
-	}
-}
-
-func TestTableDeadsetEdges(t *testing.T) {
-	root, err := filepath.Abs(filepath.Join("testdata", "table"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	mirror := t.TempDir()
-	if err := os.Mkdir(filepath.Join(mirror, "web"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	writeFile(t, filepath.Join(mirror, "web", "package.json"), `{"name": "app"}`)
-	r := &wiregen.Registry{Table: derivedTable(t), OpenAPI: fixtureInfo()}
-	err = r.Generate(t.Context(), wiregen.WithTSDir(filepath.Join(mirror, "web", "src", "wire")),
-		wiregen.WithOpenAPIFiles(filepath.Join(mirror, "openapi.json")),
-		wiregen.WithDeadsetEdges(root), wiregen.WithDeadsetEdgesFile(filepath.Join(mirror, "deadset-edges.json")))
-	if err != nil {
-		t.Fatalf("Generate: %v", err)
-	}
-	b, err := os.ReadFile(filepath.Join(mirror, "deadset-edges.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, edges := readEdges(t, string(b))
-	const pkg = "github.com/cplieger/go/wiregen/v3/testdata/table"
-	for _, name := range []string{"Note", "Job", "JobStart", "User", "Registration", "NoteChanged", "NoteParams", "FileParams"} {
-		id := "wiregen/" + name
-		want := edgeSides{Provides: fmt.Sprintf("go://%s#%s", pkg, name), UsedBy: "ts://app/src/wire/types.gen.ts#" + name}
-		if got := edges[id]; got.Provides != want.Provides || got.UsedBy != want.UsedBy {
-			t.Errorf("%s = %+v, want %+v", id, got, want)
-		}
 	}
 }
 
@@ -1025,7 +997,7 @@ func withSpelledQuery(tbl *httpwire.Table) {
 // principal (api.go), so the document declares it on each write, required
 // on a SetsCredential write, stating when httpwire reads it, and on no read.
 func TestAccountExpectParam(t *testing.T) {
-	d := derivedTable(t, withRowsNamed("notes.remove", "session.sign_in", "session.ticket"))
+	d := derivedTable(t, withRowsNamed("notes.remove", "session.signIn", "session.ticket"))
 	doc := tableDoc(t, d)
 	for _, ep := range tableRows(d) {
 		p := headerParam(operationOf(doc, &ep), "Account-Expect")

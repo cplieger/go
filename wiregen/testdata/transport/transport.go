@@ -9,7 +9,6 @@ import (
 	"reflect"
 	"time"
 
-	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
 )
 
@@ -135,10 +134,6 @@ func Table() *httpwire.Table {
 		},
 	}
 }
-
-// GuardCodes is the fixture guard's codes: none, so each row's union holds
-// only the codes TRANSPORT_FIXTURE lists for it.
-func GuardCodes(httpwire.Access) []errcode.Code { return nil }
 
 // emptyCatalog is httpwire's built-in catalog, which never fails to build.
 func emptyCatalog() *httpwire.Catalog {

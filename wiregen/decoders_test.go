@@ -3,16 +3,13 @@ package wiregen_test
 import (
 	"encoding/json"
 	"math"
-	"net/http"
 	"reflect"
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/wiregen/v3"
 	"github.com/cplieger/go/wiregen/v3/testdata/basic"
-	"github.com/cplieger/go/wiregen/v3/testdata/client"
 	"github.com/cplieger/go/wiregen/v3/testdata/edges"
 	"github.com/cplieger/go/wiregen/v3/testdata/integers"
 )
@@ -353,9 +350,6 @@ func TestMachineIntegerWidth(t *testing.T) {
 		r.OpenAPI = wiregen.OpenAPIInfo{Title: "t", Version: "0"}
 		return r
 	}
-	query := func(t *testing.T) *testRegistry {
-		return newEndpointRegistry(t, httpwire.Endpoint{Name: "admin.users", Method: http.MethodGet, Path: "/api/admin/users", Query: typ[integers.MachineQuery](), Response: typ[client.Item]()})
-	}
 	t.Run("386", func(t *testing.T) {
 		t.Setenv("GOARCH", "386")
 		const i, u = `{"maximum":2147483647,"minimum":-2147483648,"type":"integer"}`, `{"maximum":4294967295,"minimum":0,"type":"integer"}`
@@ -373,10 +367,6 @@ func TestMachineIntegerWidth(t *testing.T) {
 		if got[0] != "ok" || !strings.Contains(got[1], "expected an integer from -2147483648 to 2147483647") || !strings.Contains(got[2], "$.machine.p: expected an integer from 0 to 4294967295") {
 			t.Errorf("verdicts = %q, want ok, then the int32 and uint32 range refusals", got)
 		}
-		params, _ := json.Marshal(operation(t, mustGen(t, query(t).openapiFile), "get", "/api/admin/users")["parameters"])
-		if want := `"schema":` + i; !strings.Contains(string(params), want) {
-			t.Errorf("query parameters = %s, want the key's schema %s", params, i)
-		}
 	})
 	t.Run("amd64", func(t *testing.T) {
 		t.Setenv("GOARCH", "amd64")
@@ -386,24 +376,20 @@ func TestMachineIntegerWidth(t *testing.T) {
 				t.Errorf("Generate = %v, want it to name %q", err, want)
 			}
 		}
-		_, err = query(t).typesFile(t.Context())
-		if want := integersPkg + ".MachineQuery.Key: can pass ±(2^53 - 1)"; err == nil || !strings.Contains(err.Error(), want) {
-			t.Errorf("Generate of the query = %v, want it to name %q", err, want)
-		}
 	})
 }
 
-// TestEnvelopeRangeDecoder holds the table's generated decodeEnvelope to
-// httpwire's EnvelopeRange: each range httpwire writes decodes member for
-// member into the value httpwire's own DecodeEnvelope reads, and a unit
-// outside errcode's RangeUnit is refused by both.
-func TestEnvelopeRangeDecoder(t *testing.T) {
-	lo, hi, days := int64(2), int64(8), int64(400)
-	written := []httpwire.EnvelopeField{
-		{Path: "tags", Code: errcode.FieldRange, Message: "m", Range: &httpwire.EnvelopeRange{Min: new(int64(1)), Max: &hi, Of: errcode.RangeItems}},
-		{Path: "days", Code: errcode.FieldRange, Message: "m", Range: &httpwire.EnvelopeRange{Min: new(int64(1)), Max: &days, Of: errcode.RangeValue}},
-		{Path: "name", Code: errcode.FieldRange, Message: "m", Range: &httpwire.EnvelopeRange{Min: &lo, Of: errcode.RangeBytes}},
-		{Path: "title", Code: errcode.FieldRequired, Message: "m"},
+// TestFieldRangeDecoder holds the table's generated decodeEnvelope to
+// httpwire's FieldRange: each range httpwire writes decodes member for member
+// into the value httpwire's own DecodeEnvelope reads, and a unit outside
+// RangeUnit is refused by both.
+func TestFieldRangeDecoder(t *testing.T) {
+	lo := int64(2)
+	written := []httpwire.FieldError{
+		httpwire.OutOfRange("tags", 1, 8, httpwire.RangeItems),
+		httpwire.OutOfRange("days", 1, 400, httpwire.RangeValue),
+		{Path: "name", Code: httpwire.FieldCodeRange, Message: "at least 2 bytes", Range: &httpwire.FieldRange{Min: &lo, Of: httpwire.RangeBytes}},
+		{Path: "title", Code: httpwire.FieldCodeRequired, Message: "required"},
 	}
 	env := httpwire.Envelope{Code: "invalid_input", Message: "m", Remediation: "r", RequestID: "req-1", Fields: written}
 	body, err := json.Marshal(env)
@@ -426,20 +412,7 @@ func TestEnvelopeRangeDecoder(t *testing.T) {
 	if !reflect.DeepEqual(decoded.Fields, want.Fields) {
 		t.Errorf("decoded fields = %s, want httpwire's %s", got[0], body)
 	}
-	if !strings.Contains(got[1], "$.envelope_range.of: expected one of value|characters|bytes|items") {
+	if !strings.Contains(got[1], "$.field_range.of: expected one of value|characters|bytes|items") {
 		t.Errorf("decodeEnvelope of the unit furlongs = %q, want the of refusal", got[1])
-	}
-}
-
-// Decoders read answers, so a type only a request carries has none, while
-// a type an answer carries, the error envelope among them, has one.
-func TestDecoders_onlyForAnswers(t *testing.T) {
-	out := mustGen(t, fullReg(t).decodersFile)
-	for name, want := range map[string]bool{
-		"decodeCreate": false, "decodeRetime": false, "decodeDetail": true, "decodeShared": true, "decodeEnvelope": true,
-	} {
-		if got := strings.Contains(out, "export const "+name+":"); got != want {
-			t.Errorf("%s emitted %v, want %v", name, got, want)
-		}
 	}
 }

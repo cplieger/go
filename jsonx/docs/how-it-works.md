@@ -36,6 +36,10 @@ A `Disposition` is `Reject`, `Zero` or `Accept`. `Zero` turns the value into 0 w
 
 A policy with every field set to `Zero` over the full `int64` range is the fully lenient decoder. It turns every value it would reject into 0, float forms included.
 
+### How Policy grows
+
+A field added to `Policy` after 1.0 gives, at its zero value, the outcome every 1.0 policy already gives that input, so a `Policy` you write as a literal today decodes the same values after an upgrade. A fact that 1.0 accepts everywhere, where a zero `Disposition` (`Reject`) would start refusing it, gets a field type whose zero value accepts. A fact whose 1.0 outcome differs by policy gets a field type whose zero value defers to the rule that decides that input today. Deriving a variant from a ready-made policy, as the examples do, still says more clearly which stance a field departs from.
+
 ## Errors
 
 A rejection returns a `*ParseError`. Match it with `errors.As`, or with `errors.AsType`. It carries three fields:

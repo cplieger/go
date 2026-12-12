@@ -301,12 +301,16 @@ func history(ctx context.Context, r scheduler.Records, read func(context.Context
 	case c.Query.Kind == "" && !read(ctx, ""):
 		return httpwire.List[Ended]{}, &httpwire.Error{
 			Code: "bad_query", Message: "the caller may read only some kinds' jobs",
-			Fields: []errcode.Field{{Path: "kind", Code: errcode.FieldRequired}},
+			Fields: []httpwire.FieldError{{Path: "kind", Code: "required", Message: "name a kind the caller may read"}},
 		}
 	case c.Query.Kind != "" && !read(ctx, string(c.Query.Kind)):
 		return httpwire.List[Ended]{}, errKindHidden
 	}
-	l, err := r.History(ctx, scheduler.Kind(c.Query.Kind), scheduler.Page{Cursor: string(c.Position), Limit: c.Limit, Backward: c.Backward})
+	var kinds []scheduler.Kind // nil pages every kind
+	if c.Query.Kind != "" {
+		kinds = []scheduler.Kind{scheduler.Kind(c.Query.Kind)}
+	}
+	l, err := r.History(ctx, kinds, scheduler.Page{Cursor: string(c.Position), Limit: c.Limit, Backward: c.Backward})
 	if err != nil {
 		return httpwire.List[Ended]{}, storeRefusal(err)
 	}

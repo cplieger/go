@@ -33,7 +33,7 @@ func fetchTS(t *testing.T) string {
 // fetch transport.
 func transportRegistry(t *testing.T) *testRegistry {
 	t.Helper()
-	d, err := httpwire.Derive(transport.Table(), transport.GuardCodes)
+	d, err := httpwire.Derive(transport.Table(), nil)
 	if err != nil {
 		t.Fatalf("Derive: %v", err)
 	}
@@ -276,10 +276,10 @@ console.log(JSON.stringify({ rows, cases, errorCodes: ERROR_CODES }));
 `
 
 type fixtureRow struct {
-	Method   string   `json:"method"`
-	Path     string   `json:"path"`
-	Codes    []string `json:"codes"`
-	Statuses []int    `json:"statuses"`
+	Method   string         `json:"method"`
+	Path     string         `json:"path"`
+	Codes    []errcode.Code `json:"codes"`
+	Statuses []int          `json:"statuses"`
 }
 
 type fixtureRequest struct {
@@ -308,9 +308,9 @@ type fixtureRun struct {
 		SpecBody        any              `json:"specBody"`
 		SharedGenerated *string          `json:"sharedGenerated"`
 		FixtureFlags    struct {
-			NoEffect  []string `json:"noEffect"`
-			PreLookup []string `json:"preLookup"`
-			Codes     []string `json:"codes"`
+			NoEffect  []errcode.Code `json:"noEffect"`
+			PreLookup []errcode.Code `json:"preLookup"`
+			Codes     []errcode.Code `json:"codes"`
 		} `json:"fixtureFlags"`
 		FlagsOff      []string `json:"flagsOff"`
 		Bodies        []any    `json:"bodies"`
@@ -320,7 +320,7 @@ type fixtureRun struct {
 		ViaGenerated  bool     `json:"viaGenerated"`
 		ChecksHint    bool     `json:"checksHint"`
 	} `json:"cases"`
-	ErrorCodes map[string]struct {
+	ErrorCodes map[errcode.Code]struct {
 		NoEffect  bool `json:"noEffect"`
 		PreLookup bool `json:"preLookup"`
 	} `json:"errorCodes"`
@@ -361,21 +361,20 @@ func TestTransportFixtureCases(t *testing.T) {
 	if len(run.Rows) != len(transport.Table().Endpoints) || len(run.Cases) == 0 {
 		t.Fatalf("the fixture has %d rows and %d cases", len(run.Rows), len(run.Cases))
 	}
-	d, err := httpwire.Derive(transport.Table(), transport.GuardCodes)
+	d, err := httpwire.Derive(transport.Table(), nil)
 	if err != nil {
 		t.Fatalf("Derive: %v", err)
 	}
-	derived := map[string][]string{}
+	derived := map[string][]errcode.Code{}
 	for _, ep := range d.Endpoints {
-		derived[ep.Name] = codeStrings(ep.Errors)
+		derived[ep.Name] = ep.Errors
 	}
 	// Every code a row can answer carries the catalog's flags, which a case
 	// whose own spec states them is held to as well.
 	for code, flags := range run.ErrorCodes {
-		c := errcode.Code(code)
-		spec, ok := d.Catalog.Lookup(c)
-		if !ok || flags.NoEffect != spec.NoEffect || flags.PreLookup != d.Catalog.PreLookup(c) {
-			t.Errorf("ERROR_CODES %s = %+v, want the catalog's noEffect %v, preLookup %v", code, flags, spec.NoEffect, d.Catalog.PreLookup(c))
+		spec, ok := d.Catalog.Lookup(code)
+		if !ok || flags.NoEffect != spec.NoEffect || flags.PreLookup != d.Catalog.PreLookup(code) {
+			t.Errorf("ERROR_CODES %s = %+v, want the catalog's noEffect %v, preLookup %v", code, flags, spec.NoEffect, d.Catalog.PreLookup(code))
 		}
 	}
 	for _, row := range run.Rows {

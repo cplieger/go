@@ -24,8 +24,6 @@ func (f *fieldInfo) nullOut() bool {
 		return true
 	case f.Kind == kindRaw:
 		return false
-	case f.Null:
-		return f.Ptrs > 0 || !f.Omittable
 	case f.Ptrs > 1:
 		return true
 	case f.Ptrs == 1:
@@ -34,17 +32,10 @@ func (f *fieldInfo) nullOut() bool {
 	return f.nilValue() && !f.Omittable
 }
 
-// nullIn reports whether a request member may be null: an httpwire.Null,
-// or a value encoding/json decodes to a nil collection. httpwire's binder
-// refuses null on any other pointer member, which is omit-only.
+// nullIn reports whether a request may send null, which encoding/json decodes
+// to a nil pointer or collection.
 func (f *fieldInfo) nullIn() bool {
-	return !f.CaseRequired && f.Kind != kindRaw && (f.Null || f.Ptrs == 0 && f.nilValue())
-}
-
-// nullElem reports whether a collection element may be null, which
-// encoding/json decodes to a nil pointer or collection.
-func (f *fieldInfo) nullElem() bool {
-	return f.Kind != kindRaw && (f.Ptrs > 0 || f.Null || f.nilValue())
+	return !f.CaseRequired && f.Kind != kindRaw && (f.Ptrs > 0 || f.nilValue())
 }
 
 // nilValue reports whether the value under the pointers can be nil.
@@ -52,12 +43,10 @@ func (f *fieldInfo) nilValue() bool {
 	return f.Kind == kindSlice || f.Kind == kindMap || f.Kind == kindBytes
 }
 
-// nullable reports whether f has a pointer level or an httpwire.Null that
-// can hold null. A required one keeps null and an optional one reads it as
-// absent; a nil collection with no pointer is not nullable and reads as empty.
-func (f *fieldInfo) nullable() bool {
-	return (f.Ptrs > 0 || f.Null) && f.Kind != kindRaw && !f.CaseRequired
-}
+// nullable reports whether f has a pointer level that can hold null. A
+// required one keeps null and an optional one reads it as absent; a nil
+// collection with no pointer is not nullable and reads as empty.
+func (f *fieldInfo) nullable() bool { return f.Ptrs > 0 && f.Kind != kindRaw && !f.CaseRequired }
 
 // memberTS is f's TS type as a required member or a collection element.
 func (f *fieldInfo) memberTS() string {

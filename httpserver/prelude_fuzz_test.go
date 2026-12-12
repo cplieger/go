@@ -45,6 +45,10 @@ var decodeSeeds = [][]byte{
 	[]byte("1e1000"),
 	[]byte(`{"n":[1e1000,9007199254740993]}`),
 	[]byte(`{"name":}`),
+	[]byte(`{"name":"neo","intall":true}`),
+	[]byte(`{"inner":{"name":"neo","nickname":"n"}}`),
+	[]byte(`{"inner":null}`),
+	[]byte(" null\n"),
 	[]byte(strings.Repeat("[", 65) + strings.Repeat("]", 65)),
 	append(append([]byte(`{"a":"`), bytes.Repeat([]byte("x"), 4096)...), []byte(`"}`)...),
 }
@@ -68,12 +72,23 @@ func (c *countingBody) Read(p []byte) (int, error) {
 
 func (*countingBody) Close() error { return nil }
 
+// fuzzForm is FuzzDecodeBody's struct destination, with a member at two
+// depths, so a member can be unknown at either.
+type fuzzForm struct {
+	Name  string `json:"name"`
+	Inner *struct {
+		Name string `json:"name"`
+	} `json:"inner"`
+}
+
 // FuzzDecodeBody asserts, for any body, that DecodeBody never reads past
 // MaxJSONBody+1 bytes; that within the cap it accepts exactly what
 // jsonx.Unmarshal accepts under the same limits, only valid UTF-8, and binds no
-// number as a float64; that DecodeJSONInto's error is one of its documented
-// classes; and that DecodeBody writes nothing on success and a 400 bad_request
-// carrying errMsg on failure.
+// number as a float64; that into a struct a top-level null is io.EOF and an
+// unknown member is ErrUnknownField, the rest as jsonx.Unmarshal judges it;
+// that DecodeJSONInto's error is one of its documented classes; and that
+// DecodeBody writes nothing on success and a 400 bad_request carrying errMsg on
+// failure.
 func FuzzDecodeBody(f *testing.F) {
 	for _, s := range decodeSeeds {
 		f.Add(s)
@@ -105,6 +120,7 @@ func FuzzDecodeBody(f *testing.F) {
 		if err != nil && !isDocumentedDecodeError(err) {
 			t.Fatalf("DecodeJSONInto err = %v (%T), not a documented class (body=%q)", err, err, body)
 		}
+		checkStructDecode(t, body)
 
 		if ok {
 			if !utf8.Valid(body) {
@@ -132,11 +148,39 @@ func FuzzDecodeBody(f *testing.F) {
 	})
 }
 
+// checkStructDecode asserts DecodeJSONInto's struct rules for body against
+// jsonx.Unmarshal under RefuseUnknownFields.
+func checkStructDecode(t *testing.T, body []byte) {
+	t.Helper()
+	err := httpserver.DecodeJSONInto(httptest.NewRecorder(),
+		httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(body)), new(fuzzForm), httpserver.MaxJSONBody)
+	if err != nil && !isDocumentedDecodeError(err) {
+		t.Fatalf("DecodeJSONInto into a struct err = %v (%T), not a documented class (body=%q)", err, err, body)
+	}
+	if int64(len(body)) > httpserver.MaxJSONBody {
+		return
+	}
+	lim := jsonx.Limits{MaxBytes: int(httpserver.MaxJSONBody), RefuseNoncharacters: true, RefuseUnknownFields: true}
+	oracle := jsonx.Unmarshal(body, new(fuzzForm), lim)
+	switch {
+	case string(bytes.Trim(body, " \t\r\n")) == "null":
+		if !errors.Is(err, io.EOF) {
+			t.Fatalf("DecodeJSONInto of a top-level null into a struct err = %v, want io.EOF (body=%q)", err, body)
+		}
+	case errors.Is(oracle, jsonx.ErrUnknownField):
+		if !errors.Is(err, httpserver.ErrUnknownField) {
+			t.Fatalf("DecodeJSONInto err = %v, want errors.Is httpserver.ErrUnknownField (body=%q)", err, body)
+		}
+	case (err == nil) != (oracle == nil):
+		t.Fatalf("DecodeJSONInto into a struct err = %v but jsonx.Unmarshal = %v (body=%q)", err, oracle, body)
+	}
+}
+
 // isDocumentedDecodeError reports whether err is one of the classes
 // DecodeJSONInto's godoc and docs/requests-and-responses.md name.
 func isDocumentedDecodeError(err error) bool {
 	sentinels := []error{
-		io.EOF, httpserver.ErrTrailingData, jsonx.ErrInvalidUTF8,
+		io.EOF, httpserver.ErrTrailingData, httpserver.ErrUnknownField, jsonx.ErrInvalidUTF8,
 		jsonx.ErrDuplicateKey, jsonx.ErrLimit, jsonx.ErrMalformed,
 	}
 	for _, sentinel := range sentinels {
@@ -167,26 +211,12 @@ func holdsFloat64(v any) bool {
 	return false
 }
 
-// FuzzSetAllow drives the REAL SetAllow over arbitrary method sets (the input
-// string is split on NUL into entries, so the corpus covers 1..n entries
-// including empty ones) and asserts, for every input:
-//
-//  1. It never panics, and always sets exactly one Allow field — never two,
-//     and never none, since RFC 9110 makes the header mandatory on the 405
-//     MethodNotAllowed builds on it.
-//  2. A single entry renders VERBATIM. This is the compatibility invariant for
-//     every existing RequireMethod caller: whatever byte sequence a
-//     single-method call passed before the list rendering existed, it still
-//     emits.
-//  3. Every non-empty entry survives into the field value.
-//  4. For entries that are real method tokens (the documented contract, RFC
-//     9110 9.1), a RECIPIENT's parse of the field — split on "," and strip OWS,
-//     per 5.6.1.2 — recovers exactly the deduplicated entry list in order, with
-//     no empty list element (5.6.1.1 forbids generating one). Parsing is a
-//     different operation from rendering, so this is an oracle cross-check
-//     rather than a restatement of the encoder.
-//  5. Rendering is idempotent: feeding a parsed field value back through
-//     SetAllow reproduces it byte for byte.
+// FuzzSetAllow drives SetAllow over method sets split on NUL, empty entries
+// included, and asserts it never panics and sets exactly one Allow field; a
+// single entry renders verbatim; every non-empty entry survives; for method
+// tokens, a recipient's parse (split on ",", OWS stripped, RFC 9110 5.6.1.2)
+// recovers the deduplicated list in order with no empty element; and a parsed
+// value fed back renders byte for byte the same.
 func FuzzSetAllow(f *testing.F) {
 	seeds := []string{
 		"",
@@ -305,27 +335,12 @@ func allTokensOrEmpty(entries []string) bool {
 	return true
 }
 
-// FuzzLimitBodyWriterChain fuzzes the ResponseWriter chain LimitBody must walk
-// (to reach net/http's own writer with the too-large signal) together with the
-// cap and the body length. The chain shape is untrusted input in the sense that
-// matters here: it is assembled from whatever middleware — first-party,
-// third-party, or buggy — a consumer composed, and each byte of `shape`
-// contributes one wrapper:
-//
-//	0: a wrapper exposing the inner writer via Unwrap (StatusRecorder's shape)
-//	1: a wrapper with no Unwrap at all (opaque third-party middleware)
-//	2: a wrapper whose Unwrap returns ITSELF (an unterminated chain)
-//	3: a wrapper whose Unwrap returns nil
-//
-// The invariants hold for every chain, which is the point: the walk is a
-// best-effort reach for an optional signal and must never change the guarantee
-// callers actually rely on.
-//
-//  1. It terminates and never panics — no chain, however degenerate or deep,
-//     can spin the walk or hand a nil writer onward.
-//  2. Reads never exceed the cap: at most maxBytes bytes are delivered.
-//  3. The error class is decided by size alone, never by the chain: a body over
-//     the cap always fails with *http.MaxBytesError, one within it never does.
+// FuzzLimitBodyWriterChain fuzzes the ResponseWriter chain LimitBody walks,
+// with the cap and body length. Each byte of shape adds one wrapper: 0 unwraps
+// to the inner writer, 1 has no Unwrap, 2 unwraps to itself and 3 unwraps to
+// nil. For every chain the walk terminates without panicking, reads never pass
+// the cap, and the error is *http.MaxBytesError exactly when the body is over
+// it, so the chain can never change the guarantee callers rely on.
 func FuzzLimitBodyWriterChain(f *testing.F) {
 	f.Add([]byte{}, int64(8), 128)
 	f.Add([]byte{0}, int64(8), 128)                     // one unwrappable wrapper

@@ -313,13 +313,13 @@ func TestUnion_PayloadTypeReachedOnlyThroughPayload(t *testing.T) {
 	u.PayloadTypes["rename"] = wiregen.TypeRef[unions.Nested]()
 	r.Types = []wiregen.Type{wiregen.TypeRef[unions.Rename]()}
 	r.Unions = []wiregen.Union{u}
-	withRows(t, r, httpwire.Endpoint{Name: "send", Method: "POST", Path: "/api/command", Request: typ[unions.NestedCommand]()})
+	withRows(t, r, httpwire.Endpoint{Name: "commands.send", Method: "POST", Path: "/api/command", Request: typ[unions.NestedCommand]()})
 	doc := mustGen(t, r.openapiFile)
 	// Nested is reached only through the rename payload of a request body, so
 	// its request form exists and the request case references it.
 	component(t, doc, "Nested")
-	if got := prop(t, component(t, doc, "NestedCommand.rename"), "payload"); got != `{"$ref":"#/components/schemas/Nested"}` {
-		t.Errorf("the request rename payload = %s, want a Nested $ref with no null", got)
+	if got := prop(t, component(t, doc, "NestedCommand.rename"), "payload"); got != `{"anyOf":[{"$ref":"#/components/schemas/Nested"},{"type":"null"}]}` {
+		t.Errorf("the request rename payload = %s, want a nullable Nested $ref", got)
 	}
 	if _, err := r.arbitrariesFile(t.Context()); err != nil {
 		t.Fatalf("arbitraries: %v", err)

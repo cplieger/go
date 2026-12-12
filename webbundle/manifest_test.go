@@ -3,234 +3,305 @@ package webbundle_test
 import (
 	"bytes"
 	"encoding/json"
-	"reflect"
+	"os"
+	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/cplieger/go/webbundle"
 )
 
-// decodeJSON decodes one JSON value, keeping each number's text.
-func decodeJSON(t testing.TB, body []byte) any {
+// assetHash is the 16 hex digits writeHashed puts in a file name. The
+// golden masks it: a PNG's bytes, and so its name, follow the Go version's
+// encoder, while every other byte of the manifest is Build's own.
+var assetHash = regexp.MustCompile(`-[0-9a-f]{16}\.`)
+
+const regenerate = "UPDATE_GOLDEN=1 go test ./... -run TestBuildWritesTheManifest"
+
+// topKeys returns the member names of the JSON object body in order.
+func topKeys(t testing.TB, body []byte) []string {
 	t.Helper()
 	dec := json.NewDecoder(bytes.NewReader(body))
-	dec.UseNumber()
-	var v any
-	if err := dec.Decode(&v); err != nil {
-		t.Fatalf("decode %s: %v", body, err)
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+		t.Fatalf("the manifest is not a JSON object: %v %v", tok, err)
 	}
-	return v
-}
-
-// fixtureManifest uses the members a browser reads beside the ones Build
-// checks, an app's own member, and src paths from the manifest's folder.
-const fixtureManifest = `{
-  "id": "/?app=fixture",
-  "name": "Fixture App",
-  "short_name": "Fixture",
-  "description": "A fixture app",
-  "start_url": "/library?source=pwa",
-  "scope": "/",
-  "display": "standalone",
-  "display_override": ["window-controls-overlay", "minimal-ui"],
-  "orientation": "any",
-  "theme_color": "#112233",
-  "background_color": "#f7f5f4",
-  "launch_handler": {"client_mode": "focus-existing"},
-  "shortcuts": [
-    {"name": "Library", "url": "/library", "icons": [{"src": "icons/library.png", "sizes": "96x96", "type": "image/png"}]},
-    {"name": "Search", "url": "/library?q=", "icons": [{"src": "./icons/library.png", "sizes": "96x96"}]}
-  ],
-  "screenshots": [{"src": "../shots/wide.webp", "sizes": "1280x720", "form_factor": "wide"}],
-  "share_target": {"action": "/library", "method": "GET", "params": {"title": "title", "text": "text"}},
-  "x_fixture_ratio": 1.50
-}`
-
-func manifestFixture(t testing.TB, manifest string) webbundle.Config {
-	t.Helper()
-	tree := files{
-		"app/manifest.json":     manifest,
-		"app/icons/library.png": solidPNG(t, 96, 0x10),
-		"shots/wide.webp":       "webp bytes",
-		"notes.txt":             "notes",
-	}
-	names := iconSet(t, tree)
-	c := newFixture(t, tree)
-	c.Icon, c.IconPNGs, c.Manifest = "icon.svg", names, "app/manifest.json"
-	return c
-}
-
-// jsonAt walks v by object keys and array indices.
-func jsonAt(t testing.TB, v any, steps ...any) any {
-	t.Helper()
-	for i, step := range steps {
-		switch k := step.(type) {
-		case string:
-			m, ok := v.(map[string]any)
-			if !ok {
-				t.Fatalf("at %v: %v is not an object", steps[:i], v)
-			}
-			v = m[k]
-		case int:
-			a, ok := v.([]any)
-			if !ok || k >= len(a) {
-				t.Fatalf("at %v: %v is not an array holding index %d", steps[:i], v, k)
-			}
-			v = a[k]
+	var keys []string
+	for dec.More() {
+		tok, err := dec.Token()
+		if err != nil {
+			t.Fatal(err)
+		}
+		keys = append(keys, tok.(string))
+		if err := dec.Decode(new(json.RawMessage)); err != nil {
+			t.Fatal(err)
 		}
 	}
-	return v
+	return keys
 }
 
-func builtManifest(t testing.TB, out string) map[string]any {
-	t.Helper()
-	manifests := listed(readBundle(t, out), regexp.MustCompile(`^assets/[^/]+\.webmanifest$`))
-	if len(manifests) != 1 {
-		t.Fatalf("listed manifests %q, want one", manifests)
-	}
-	m, ok := decodeJSON(t, readFile(t, out, manifests[0])).(map[string]any)
-	if !ok {
-		t.Fatalf("%s is not a JSON object", manifests[0])
-	}
-	return m
-}
-
-func TestManifestPassesMembersThrough(t *testing.T) {
+func TestBuildWritesTheManifest(t *testing.T) {
 	t.Parallel()
-	c := manifestFixture(t, fixtureManifest)
-	mustBuild(t, c)
-	b := readBundle(t, c.Out)
-	got := builtManifest(t, c.Out)
-
-	obj := func(steps ...any) map[string]any {
-		t.Helper()
-		m, ok := jsonAt(t, got, steps...).(map[string]any)
-		if !ok {
-			t.Fatalf("the built manifest at %v is not an object", steps)
-		}
-		return m
-	}
-	for _, s := range []struct {
-		in   map[string]any
-		from string
-		file string
+	for _, tc := range []struct {
+		name, golden string
+		shortcuts    []webbundle.Shortcut
+		keys         []string
 	}{
-		{in: obj("shortcuts", 0, "icons", 0), from: "icons/library.png", file: "app/icons/library.png"},
-		{in: obj("shortcuts", 1, "icons", 0), from: "./icons/library.png", file: "app/icons/library.png"},
-		{in: obj("screenshots", 0), from: "../shots/wide.webp", file: "shots/wide.webp"},
+		{
+			name: "Shortcuts", golden: "manifest-shortcuts.golden",
+			shortcuts: []webbundle.Shortcut{{Name: "Inbox", URL: "/inbox?view=unread", Icon: "mail"}, {Name: "Sent <mail> & more", URL: "/sent", Icon: "mail"}},
+			keys:      []string{"id", "name", "short_name", "description", "start_url", "scope", "display", "launch_handler", "theme_color", "background_color", "color_scheme_dark", "icons", "shortcuts"},
+		},
+		{
+			name: "None", golden: "manifest-none.golden",
+			keys: []string{"id", "name", "short_name", "description", "start_url", "scope", "display", "launch_handler", "theme_color", "background_color", "color_scheme_dark", "icons"},
+		},
 	} {
-		served, _ := s.in["src"].(string)
-		name := strings.TrimPrefix(served, "/")
-		if !strings.HasPrefix(served, "/") || !hashedName(s.file[strings.LastIndex(s.file, "/")+1:]).MatchString(name) {
-			t.Errorf("src %q is %q, want the served URL of %s as a hashed asset", s.from, served, s.file)
-		} else if _, ok := b.Files[name]; !ok {
-			t.Errorf("src %q is %q, which bundle.json does not list", s.from, served)
-		} else if !bytes.Equal(readFile(t, c.Out, name), readFile(t, c.Src, s.file)) {
-			t.Errorf("src %q is %q, which does not hold %s's bytes", s.from, served, s.file)
-		}
-		s.in["src"] = s.from
-	}
-	if _, ok := got["icons"]; !ok {
-		t.Error("the manifest has no icons")
-	}
-	delete(got, "icons")
-	if want := decodeJSON(t, []byte(fixtureManifest)); !reflect.DeepEqual(any(got), want) {
-		t.Errorf("the built manifest, src members and icons aside, is\n%v\nwant the source's\n%v", got, want)
-	}
-}
-
-func TestManifestSharedSrcIsOneFile(t *testing.T) {
-	t.Parallel()
-	c := manifestFixture(t, fixtureManifest)
-	mustBuild(t, c)
-	if got := listed(readBundle(t, c.Out), hashedName("library.png")); len(got) != 1 {
-		t.Errorf("listed %q for the two shortcuts' one src file, want one", got)
-	}
-}
-
-func TestManifestScope(t *testing.T) {
-	t.Parallel()
-	cases := []struct {
-		name, manifest string
-	}{
-		{name: "IDOutsideScope", manifest: `{"name": "A", "id": "/other", "scope": "/app/", "start_url": "/app/"}`},
-		{name: "DefaultScopeFromStartURL", manifest: `{"name": "A", "start_url": "/app/home?x=1", "shortcuts": [{"name": "s", "url": "/app/s"}]}`},
-		{name: "ScopeQueryIgnored", manifest: `{"name": "A", "scope": "/app/?v=1", "start_url": "/app/", "share_target": {"action": "/app/share"}}`},
-		{name: "NoScopeNorStartURL", manifest: `{"name": "A", "shortcuts": [{"name": "s", "url": "/s"}]}`},
-		{name: "ScopePrefixNotSegment", manifest: `{"name": "A", "scope": "/app", "start_url": "/apps"}`},
-	}
-	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			mustBuild(t, manifestFixture(t, tc.manifest))
+			c := newFixture(t, nil)
+			withUI(t, c.Src)
+			c.Manifest.Shortcuts = tc.shortcuts
+			mustBuild(t, c)
+			b := readBundle(t, c.Out)
+			manifests := listed(b, stemmed("manifest", ".webmanifest"))
+			if len(manifests) != 1 {
+				t.Fatalf("listed manifests %q, want one", manifests)
+			}
+			body := readFile(t, c.Out, manifests[0])
+
+			if got := topKeys(t, body); !slices.Equal(got, tc.keys) {
+				t.Errorf("the manifest's members are %q, want %q", got, tc.keys)
+			}
+			var m struct {
+				ThemeColor      string `json:"theme_color"`
+				BackgroundColor string `json:"background_color"`
+				ColorSchemeDark struct {
+					ThemeColor      string `json:"theme_color"`
+					BackgroundColor string `json:"background_color"`
+				} `json:"color_scheme_dark"`
+				Icons     []struct{ Src, Sizes, Type, Purpose string } `json:"icons"`
+				Shortcuts []struct {
+					Name, URL string
+					Icons     []struct{ Src, Sizes, Type string } `json:"icons"`
+				} `json:"shortcuts"`
+			}
+			if err := json.Unmarshal(body, &m); err != nil {
+				t.Fatal(err)
+			}
+			for got, want := range map[string]string{
+				m.ThemeColor: fixtureLightShell, m.BackgroundColor: fixtureLightPage,
+				m.ColorSchemeDark.ThemeColor: fixtureDarkShell, m.ColorSchemeDark.BackgroundColor: fixtureDarkPage,
+			} {
+				if got != want {
+					t.Errorf("a theme colour is %q, want %q", got, want)
+				}
+			}
+			var srcs []string
+			for _, i := range m.Icons {
+				srcs = append(srcs, i.Src)
+			}
+			for i, s := range m.Shortcuts {
+				if s.Name != tc.shortcuts[i].Name || s.URL != tc.shortcuts[i].URL {
+					t.Errorf("shortcut %d is %q %q, want %+v", i, s.Name, s.URL, tc.shortcuts[i])
+				}
+				for _, i := range s.Icons {
+					srcs = append(srcs, i.Src)
+				}
+			}
+			for _, src := range srcs {
+				if _, ok := b.Files[strings.TrimPrefix(src, "/")]; !ok || !strings.HasPrefix(src, "/assets/") {
+					t.Errorf("icon src %q is not a listed file under /assets/", src)
+				}
+			}
+
+			masked := assetHash.ReplaceAll(body, []byte("-@HASH@."))
+			golden := filepath.Join("testdata", tc.golden)
+			if os.Getenv("UPDATE_GOLDEN") == "1" {
+				if err := os.WriteFile(golden, masked, 0o644); err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			want, err := os.ReadFile(golden)
+			if err != nil {
+				t.Fatalf("read %s: %v; write it with %s", golden, err, regenerate)
+			}
+			if !bytes.Equal(masked, want) {
+				t.Errorf("the manifest, hashes masked, is\n%s\nwant %s\n%s\nregenerate with %s", masked, golden, want, regenerate)
+			}
 		})
 	}
 }
 
-func TestManifestRefuses(t *testing.T) {
+func repeat(n int) string { return strings.Repeat("a", n) }
+
+// TestBuildRefusesBrandAndManifest holds every check of the brand block,
+// the theme colours and the manifest, each refused before Out is cleared.
+func TestBuildRefusesBrandAndManifest(t *testing.T) {
 	t.Parallel()
-	cases := []struct {
-		name, manifest string
-		want           []string
-	}{
-		{name: "NotJSON", manifest: `{"name": `, want: []string{"app/manifest.json", "JSON"}},
-		{name: "NotObject", manifest: `["name"]`, want: []string{"app/manifest.json", "object"}},
-		{name: "TwoValues", manifest: `{"name": "A"} {}`, want: []string{"app/manifest.json", "more than one"}},
-		{name: "NoName", manifest: `{"short_name": "A"}`, want: []string{"name"}},
-		{name: "BlankName", manifest: `{"name": " "}`, want: []string{"name"}},
-		{name: "NameNotString", manifest: `{"name": 1}`, want: []string{"name"}},
-		{name: "ThemeColorNotHex", manifest: `{"name": "A", "theme_color": "red"}`, want: []string{"theme_color", "red"}},
-		{name: "BackgroundShortHex", manifest: `{"name": "A", "background_color": "#fff"}`, want: []string{"background_color", "#fff"}},
-		{name: "ColourNotString", manifest: `{"name": "A", "theme_color": 3}`, want: []string{"theme_color"}},
-		{name: "Icons", manifest: `{"name": "A", "icons": []}`, want: []string{"icons", "Config.IconPNGs"}},
-		{name: "StartURLAbsolute", manifest: `{"name": "A", "start_url": "https://example.com/"}`, want: []string{"start_url", "https://example.com/"}},
-		{name: "StartURLOtherHost", manifest: `{"name": "A", "start_url": "//example.com/"}`, want: []string{"start_url", "//example.com/"}},
-		{name: "StartURLBackslash", manifest: `{"name": "A", "start_url": "/\\example.com/"}`, want: []string{"start_url"}},
-		{name: "StartURLRelative", manifest: `{"name": "A", "start_url": "library"}`, want: []string{"start_url", "library"}},
-		{name: "StartURLNotString", manifest: `{"name": "A", "start_url": ["/"]}`, want: []string{"start_url"}},
-		{name: "ScopeRelative", manifest: `{"name": "A", "scope": "app/"}`, want: []string{"scope", "app/"}},
-		{name: "IDAbsolute", manifest: `{"name": "A", "id": "https://example.com/app"}`, want: []string{"id", "https://example.com/app"}},
-		{name: "StartURLOutsideScope", manifest: `{"name": "A", "scope": "/app/", "start_url": "/admin"}`, want: []string{"start_url", "/admin", "/app/"}},
-		{name: "StartURLDotSegment", manifest: `{"name": "A", "scope": "/app/", "start_url": "/app/../admin"}`, want: []string{"start_url", "dot segment"}},
-		{name: "StartURLEncodedDotSegment", manifest: `{"name": "A", "scope": "/app/", "start_url": "/app/%2E%2e/admin"}`, want: []string{"start_url", "dot segment"}},
-		{name: "ShortcutOutsideScope", manifest: `{"name": "A", "scope": "/app/", "start_url": "/app/", "shortcuts": [{"name": "s", "url": "/admin"}]}`, want: []string{"shortcuts[0].url", "/admin", "/app/"}},
-		{name: "ShortcutAbsolute", manifest: `{"name": "A", "shortcuts": [{"name": "s", "url": "https://example.com/"}]}`, want: []string{"shortcuts[0].url", "https://example.com/"}},
-		{name: "ShortcutNoURL", manifest: `{"name": "A", "shortcuts": [{"name": "s", "url": "/s"}, {"name": "t"}]}`, want: []string{"shortcuts[1].url", "missing"}},
-		{name: "ShortcutsNotArray", manifest: `{"name": "A", "shortcuts": {}}`, want: []string{"shortcuts", "array"}},
-		{name: "ShortcutNotObject", manifest: `{"name": "A", "shortcuts": ["/s"]}`, want: []string{"shortcuts[0]", "object"}},
-		{name: "ShareTargetOutsideScope", manifest: `{"name": "A", "scope": "/app/", "start_url": "/app/", "share_target": {"action": "/admin"}}`, want: []string{"share_target.action", "/admin"}},
-		{name: "ShareTargetNoAction", manifest: `{"name": "A", "share_target": {"method": "GET"}}`, want: []string{"share_target.action", "missing"}},
-		{name: "ShareTargetNotObject", manifest: `{"name": "A", "share_target": "/share"}`, want: []string{"share_target", "object"}},
-		{name: "DefaultScopeFromStartURL", manifest: `{"name": "A", "start_url": "/app/home", "shortcuts": [{"name": "s", "url": "/other"}]}`, want: []string{"/other", "/app/"}},
-		{name: "SrcRootRelative", manifest: `{"name": "A", "screenshots": [{"src": "/icons/library.png"}]}`, want: []string{"src", "/icons/library.png"}},
-		{name: "SrcURL", manifest: `{"name": "A", "screenshots": [{"src": "https://example.com/a.png"}]}`, want: []string{"src", "https://example.com/a.png"}},
-		{name: "SrcQuery", manifest: `{"name": "A", "screenshots": [{"src": "icons/library.png?v=1"}]}`, want: []string{"src", "icons/library.png?v=1"}},
-		{name: "SrcBackslash", manifest: `{"name": "A", "screenshots": [{"src": "icons\\library.png"}]}`, want: []string{"src"}},
-		{name: "SrcMissing", manifest: `{"name": "A", "screenshots": [{"src": "icons/none.png"}]}`, want: []string{"app/icons/none.png"}},
-		{name: "SrcOutsideSrc", manifest: `{"name": "A", "screenshots": [{"src": "../../x.png"}]}`, want: []string{"../x.png"}},
-		{name: "SrcNotImage", manifest: `{"name": "A", "screenshots": [{"src": "../notes.txt"}]}`, want: []string{"src", "../notes.txt", "image"}},
-		{name: "SrcNotString", manifest: `{"name": "A", "screenshots": [{"src": 1}]}`, want: []string{"src", "1"}},
-		{name: "SrcEmpty", manifest: `{"name": "A", "x_fixture": {"deep": [{"src": ""}]}}`, want: []string{"src", `""`}},
+	type row struct {
+		edit  func(c *webbundle.Config)
+		extra files
+		name  string
+		want  []string
+		noUI  bool
 	}
-	for _, tc := range cases {
+	mark := func(name, fixture string, want ...string) row {
+		return row{name: name, extra: files{"brand/x.svg": brandSVG(t, fixture)}, edit: func(c *webbundle.Config) { c.Brand.Mark = "brand/x.svg" }, want: append([]string{"Config.Brand.Mark", "brand/x.svg"}, want...)}
+	}
+	shortcut := func(name string, s webbundle.Shortcut, want ...string) row {
+		return row{name: name, edit: func(c *webbundle.Config) {
+			c.Manifest.Shortcuts = []webbundle.Shortcut{{Name: "Inbox", URL: "/inbox", Icon: "mail"}, s}
+		}, want: want}
+	}
+	ok := webbundle.Shortcut{Name: "Sent", URL: "/sent", Icon: "mail"}
+	with := func(edit func(s *webbundle.Shortcut)) webbundle.Shortcut {
+		s := ok
+		edit(&s)
+		return s
+	}
+	rows := []row{
+		{name: "MarkEmpty", edit: func(c *webbundle.Config) { c.Brand.Mark = "" }, want: []string{"Config.Brand.Mark"}},
+		{name: "MarkMissing", edit: func(c *webbundle.Config) { c.Brand.Mark = "brand/none.svg" }, want: []string{"Config.Brand.Mark", "brand/none.svg"}},
+		{name: "MarkOutsideSrc", edit: func(c *webbundle.Config) { c.Brand.Mark = "../mark.svg" }, want: []string{"Config.Brand.Mark", "../mark.svg"}},
+		{name: "MarkNotSVG", edit: func(c *webbundle.Config) { c.Brand.Mark = "package.json" }, want: []string{"Config.Brand.Mark", "package.json", ".svg"}},
+		{
+			name:  "MarkOverTheCap",
+			extra: files{"brand/x.svg": strings.Replace(fixtureBrandMark, "<path", "<!--"+strings.Repeat("x", 256<<10)+"--><path", 1)},
+			edit:  func(c *webbundle.Config) { c.Brand.Mark = "brand/x.svg" },
+			want:  []string{"Config.Brand.Mark", "brand/x.svg", "262144"},
+		},
+		mark("MarkNotXML", "not-xml.svg", "XML"),
+		mark("MarkRootNotSVG", "not-svg-root.svg", "<svg>"),
+		mark("MarkNoNamespace", "no-namespace.svg", "namespace"),
+		mark("MarkBadViewBox", "bad-viewbox.svg", "viewBox"),
+		mark("MarkText", "refused-text.svg", "<text>"),
+		mark("MarkTextNoNamespace", "refused-text-nons.svg", "<text>"),
+		mark("MarkFilter", "refused-filter.svg", "<filter>"),
+		mark("MarkMask", "refused-mask.svg", "<mask>"),
+		mark("MarkClipPath", "refused-clipPath.svg", "<clipPath>"),
+		mark("MarkImage", "refused-image.svg", "<image>"),
+		mark("MarkForeignObject", "refused-foreignObject.svg", "<foreignObject>"),
+		mark("MarkStyle", "refused-style.svg", "<style>"),
+		mark("MarkExternalUse", "mark-external-use.svg", "other.svg#a"),
+		mark("MarkCurrentColorLowerCase", "mark-lowercase.svg", `"currentcolor"`),
+		mark("MarkTwoColours", "mark-two-colour.svg", "#3372bf"),
+		mark("MarkTwoColoursInStyle", "mark-two-colour-style.svg", "style declaration", "fill:#3372bf"),
+		mark("MarkStrokeInStyle", "mark-stroke-style.svg", "stroke:#fff"),
+		mark("MarkNamespacedStyle", "mark-namespaced-style.svg", "style declaration", "fill:#3372bf"),
+		mark("MarkHiddenLayer", "hidden-display-style.svg", `"display:none"`, "hides content"),
+		{
+			name: "TileHiddenShape", extra: files{"brand/x.svg": brandSVG(t, "hidden-visibility.svg")},
+			edit: func(c *webbundle.Config) { c.Brand.Tile = "brand/x.svg" }, want: []string{"Config.Brand.Tile", "brand/x.svg", "visibility", "hides content"},
+		},
+		{
+			name: "TileRefusedElement", extra: files{"brand/x.svg": brandSVG(t, "refused-filter.svg")},
+			edit: func(c *webbundle.Config) { c.Brand.Tile = "brand/x.svg" }, want: []string{"Config.Brand.Tile", "brand/x.svg", "<filter>"},
+		},
+		{
+			name: "MaskableRefusedElement", extra: files{"brand/x.svg": brandSVG(t, "refused-image-nons.svg")},
+			edit: func(c *webbundle.Config) { c.Brand.Maskable = "brand/x.svg" }, want: []string{"Config.Brand.Maskable", "brand/x.svg", "<image>"},
+		},
+		{
+			name: "MonochromeRefusedElement", extra: files{"brand/x.svg": brandSVG(t, "refused-mask.svg")},
+			edit: func(c *webbundle.Config) { c.Brand.Monochrome = "brand/x.svg" }, want: []string{"Config.Brand.Monochrome", "brand/x.svg", "<mask>"},
+		},
+		{name: "MonochromeMissing", edit: func(c *webbundle.Config) { c.Brand.Monochrome = "brand/none.svg" }, want: []string{"Config.Brand.Monochrome", "brand/none.svg"}},
+		{name: "FillEmpty", edit: func(c *webbundle.Config) { c.Brand.Fill = "" }, want: []string{"Config.Brand.Fill", `""`}},
+		{name: "FillShortHex", edit: func(c *webbundle.Config) { c.Brand.Fill = "#fff" }, want: []string{"Config.Brand.Fill", `"#fff"`}},
+		{name: "FillName", edit: func(c *webbundle.Config) { c.Brand.Fill = "red" }, want: []string{"Config.Brand.Fill", `"red"`}},
+
+		{name: "NameEmpty", edit: func(c *webbundle.Config) { c.Manifest.Name = "" }, want: []string{"Config.Manifest.Name"}},
+		{name: "Name46Runes", edit: func(c *webbundle.Config) { c.Manifest.Name = strings.Repeat("é", 46) }, want: []string{"Config.Manifest.Name", "45"}},
+		{name: "NameNotUTF8", edit: func(c *webbundle.Config) { c.Manifest.Name = "Fixture \xff" }, want: []string{"Config.Manifest.Name", "UTF-8"}},
+		{name: "NameBell", edit: func(c *webbundle.Config) { c.Manifest.Name = "Fixture\aApp" }, want: []string{"Config.Manifest.Name", "U+0007"}},
+		{name: "NameNextLine", edit: func(c *webbundle.Config) { c.Manifest.Name = "Fixture\u0085App" }, want: []string{"Config.Manifest.Name", "U+0085"}},
+		{name: "NameLeadingSpace", edit: func(c *webbundle.Config) { c.Manifest.Name = " Fixture" }, want: []string{"Config.Manifest.Name", "white space"}},
+		{name: "NameTrailingSpace", edit: func(c *webbundle.Config) { c.Manifest.Name = "Fixture " }, want: []string{"Config.Manifest.Name", "white space"}},
+		{name: "ShortNameEmpty", edit: func(c *webbundle.Config) { c.Manifest.ShortName = "" }, want: []string{"Config.Manifest.ShortName"}},
+		{name: "ShortName13Runes", edit: func(c *webbundle.Config) { c.Manifest.ShortName = repeat(13) }, want: []string{"Config.Manifest.ShortName", "12"}},
+		{name: "DescriptionEmpty", edit: func(c *webbundle.Config) { c.Manifest.Description = "" }, want: []string{"Config.Manifest.Description"}},
+		{name: "Description301Runes", edit: func(c *webbundle.Config) { c.Manifest.Description = repeat(301) }, want: []string{"Config.Manifest.Description", "300"}},
+		{name: "FourShortcuts", edit: func(c *webbundle.Config) { c.Manifest.Shortcuts = []webbundle.Shortcut{ok, ok, ok, ok} }, want: []string{"Config.Manifest.Shortcuts", "4", "3"}},
+		shortcut("ShortcutNameEmpty", with(func(s *webbundle.Shortcut) { s.Name = "" }), "Config.Manifest.Shortcuts[1].Name"),
+		shortcut("ShortcutName46Runes", with(func(s *webbundle.Shortcut) { s.Name = repeat(46) }), "Config.Manifest.Shortcuts[1].Name", "45"),
+		shortcut("ShortcutNameControl", with(func(s *webbundle.Shortcut) { s.Name = "Sent\x1f" }), "Config.Manifest.Shortcuts[1].Name", "U+001F"),
+		shortcut("ShortcutURLEmpty", with(func(s *webbundle.Shortcut) { s.URL = "" }), "Config.Manifest.Shortcuts[1].URL"),
+		shortcut("ShortcutURLOtherHost", with(func(s *webbundle.Shortcut) { s.URL = "//x" }), "Config.Manifest.Shortcuts[1].URL", `"//x"`),
+		shortcut("ShortcutURLBackslash", with(func(s *webbundle.Shortcut) { s.URL = `/\x` }), "Config.Manifest.Shortcuts[1].URL", `"/\\x"`),
+		shortcut("ShortcutURLRelative", with(func(s *webbundle.Shortcut) { s.URL = "x" }), "Config.Manifest.Shortcuts[1].URL", `"x"`),
+		shortcut("ShortcutURLAbsolute", with(func(s *webbundle.Shortcut) { s.URL = "https://example.com/" }), "Config.Manifest.Shortcuts[1].URL", `"https://example.com/"`),
+		shortcut("ShortcutURLDotSegment", with(func(s *webbundle.Shortcut) { s.URL = "/a/../b" }), "Config.Manifest.Shortcuts[1].URL", `"/a/../b"`, "dot segment"),
+		shortcut("ShortcutURLEncodedDotSegment", with(func(s *webbundle.Shortcut) { s.URL = "/a/%2E%2e/b" }), "Config.Manifest.Shortcuts[1].URL", "dot segment"),
+		shortcut("ShortcutURL513Bytes", with(func(s *webbundle.Shortcut) { s.URL = "/" + repeat(512) }), "Config.Manifest.Shortcuts[1].URL", "512"),
+		shortcut("ShortcutURLControl", with(func(s *webbundle.Shortcut) { s.URL = "/sent\u0085" }), "Config.Manifest.Shortcuts[1].URL", "U+0085"),
+		shortcut("ShortcutIconEmpty", with(func(s *webbundle.Shortcut) { s.Icon = "" }), "Config.Manifest.Shortcuts[1].Icon"),
+		shortcut("ShortcutIconUpperCase", with(func(s *webbundle.Shortcut) { s.Icon = "Library" }), "Config.Manifest.Shortcuts[1].Icon", `"Library"`),
+		shortcut("ShortcutIconDoubleHyphen", with(func(s *webbundle.Shortcut) { s.Icon = "a--b" }), "Config.Manifest.Shortcuts[1].Icon", `"a--b"`),
+		shortcut("ShortcutIconLeadingHyphen", with(func(s *webbundle.Shortcut) { s.Icon = "-a" }), "Config.Manifest.Shortcuts[1].Icon", `"-a"`),
+		shortcut("ShortcutIconPath", with(func(s *webbundle.Shortcut) { s.Icon = "../mail" }), "Config.Manifest.Shortcuts[1].Icon", `"../mail"`),
+		shortcut("ShortcutIconMissing", with(func(s *webbundle.Shortcut) { s.Icon = "library" }), `Config.Manifest.Shortcuts[1].Icon "library"`, "node_modules/@cplieger/ui/icons/svg/library.svg"),
+		{
+			name: "ShortcutIconRefused", extra: files{"node_modules/@cplieger/ui/icons/svg/text.svg": brandSVG(t, "refused-text.svg")},
+			edit: func(c *webbundle.Config) {
+				c.Manifest.Shortcuts = []webbundle.Shortcut{ok, {Name: "Text", URL: "/text", Icon: "text"}}
+			},
+			want: []string{`Config.Manifest.Shortcuts[1].Icon "text"`, "icons/svg/text.svg", "<text>"},
+		},
+		{
+			name: "ShortcutIconHidden", extra: files{"node_modules/@cplieger/ui/icons/svg/hidden.svg": brandSVG(t, "hidden-display-style.svg")},
+			edit: func(c *webbundle.Config) {
+				c.Manifest.Shortcuts = []webbundle.Shortcut{{Name: "Hidden", URL: "/hidden", Icon: "hidden"}}
+			},
+			want: []string{`Config.Manifest.Shortcuts[0].Icon "hidden"`, "icons/svg/hidden.svg", "hides content"},
+		},
+		{
+			name: "NoUIInstalled", noUI: true,
+			edit: func(c *webbundle.Config) { c.Manifest.Shortcuts = []webbundle.Shortcut{ok} },
+			want: []string{`Config.Manifest.Shortcuts[0].Icon "mail"`, "node_modules/@cplieger/ui/icons/svg/mail.svg"},
+		},
+	}
+	themes := []struct {
+		field string
+		set   func(c *webbundle.Config, v string)
+	}{
+		{"Config.ThemeColor.Light.Shell", func(c *webbundle.Config, v string) { c.ThemeColor.Light.Shell = v }},
+		{"Config.ThemeColor.Light.Page", func(c *webbundle.Config, v string) { c.ThemeColor.Light.Page = v }},
+		{"Config.ThemeColor.Dark.Shell", func(c *webbundle.Config, v string) { c.ThemeColor.Dark.Shell = v }},
+		{"Config.ThemeColor.Dark.Page", func(c *webbundle.Config, v string) { c.ThemeColor.Dark.Page = v }},
+	}
+	for _, th := range themes {
+		for _, v := range []string{"", "#fff", "red"} {
+			rows = append(rows, row{
+				name: strings.ReplaceAll(strings.TrimPrefix(th.field, "Config."), ".", "") + map[string]string{"": "Empty", "#fff": "ShortHex", "red": "Name"}[v],
+				edit: func(c *webbundle.Config) { th.set(c, v) },
+				want: []string{th.field, `"` + v + `"`, "cp-shell-colours"},
+			})
+		}
+	}
+	for _, tc := range rows {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			c := manifestFixture(t, tc.manifest)
+			c := newFixture(t, tc.extra)
+			if !tc.noUI {
+				withUI(t, c.Src)
+			}
+			tc.edit(&c)
 			buildRefused(t, c, tc.want...)
 			outMissing(t, c.Out)
 		})
 	}
-	t.Run("FileMissing", func(t *testing.T) {
-		t.Parallel()
-		c := manifestFixture(t, fixtureManifest)
-		c.Manifest = "none.json"
-		buildRefused(t, c, "none.json")
-	})
-	t.Run("WithoutIcon", func(t *testing.T) {
-		t.Parallel()
-		c := manifestFixture(t, fixtureManifest)
-		c.Icon, c.IconPNGs = "", nil
-		buildRefused(t, c, "Manifest", "Icon")
-	})
+}
+
+// The overrides may hold any colour: a Tile or Maskable override is the
+// app's art as drawn.
+func TestBuildTakesColouredOverrides(t *testing.T) {
+	t.Parallel()
+	c := newFixture(t, files{"brand/two.svg": brandSVG(t, "mark-two-colour.svg"), "brand/style.svg": brandSVG(t, "mark-two-colour-style.svg")})
+	c.Brand.Tile, c.Brand.Maskable, c.Brand.Monochrome = "brand/two.svg", "brand/style.svg", "brand/two.svg"
+	if _, err := webbundle.Build(c); err != nil {
+		t.Errorf("Build refused two-colour overrides: %v", err)
+	}
 }

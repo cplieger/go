@@ -264,14 +264,13 @@ func checkServed(served []Served) {
 }
 
 // RunWithOps serves every Served with Run, and ops beside them, until ctx ends
-// or one fails, which stops the rest; every error is joined. The ops listener
+// or one fails, which stops the rest, and joins every error. The ops listener
 // stops only after every product Run has returned, within its own 1 s grace.
-// Either side may be empty; with neither it returns nil. It owns every listener
-// given and closes them whenever it will not serve them: when ListenOps's
-// context ended first, an error only while ctx is live and otherwise nil with
-// that reason at WARN, and on a second call for an Ops already served. A
-// listener it does serve is closed by net/http instead, with Run's boundary. It
-// panics on a Served with a nil Server or Listener. docs/server.md has the rest.
+// Either side may be empty; with neither it returns nil. It owns every
+// listener given, and closes those it will not serve: when ListenOps's context
+// ended first (an error only while ctx is live, else nil with a Warn line) and
+// on a second call for an Ops already served. It panics on a Served with a nil
+// Server or Listener. docs/server.md has the rest.
 func RunWithOps(ctx context.Context, ops *Ops, served ...Served) error {
 	checkServed(served)
 	on := ops != nil && ops.ln != nil
@@ -304,8 +303,11 @@ func RunWithOps(ctx context.Context, ops *Ops, served ...Served) error {
 	opsDone := make(chan error, 1)
 	if on {
 		go func() {
+			// Close the probes before stopping the products: Close ends their
+			// connections and starts cancelling their request contexts, but does
+			// not wait for their handlers.
 			opsDone <- Run(opsCtx, ops.srv, safeAccept(ops.ln, ops.setting), WithShutdownGrace(opsShutdownGrace),
-				WithServeExit(func(context.Context) { stopProducts() }))
+				WithServeExit(func(context.Context) { ops.cutProbes(); stopProducts() }))
 		}()
 	}
 	errs := make([]error, len(served), len(served)+1)
@@ -485,7 +487,7 @@ func (o *Ops) stopped(err error) error {
 	}
 	_, drainErr := runErrorParts(err)
 	if graceExpired(err) || drainErr == context.DeadlineExceeded {
-		_ = o.srv.Close()
+		o.cutProbes()
 		orDefault(o.logger).Warn("httpserver: ops requests still in flight at the end of the ops listener's grace were cut off",
 			"setting", o.setting, "grace", opsShutdownGrace.String())
 		if drainErr == nil {
@@ -494,6 +496,10 @@ func (o *Ops) stopped(err error) error {
 	}
 	return stopError(o.setting, err)
 }
+
+// cutProbes closes every ops connection, ending each probe still running and
+// its request context.
+func (o *Ops) cutProbes() { _ = o.srv.Close() }
 
 // joinType is errors.Join's dynamic type, the one runError joins with.
 var joinType = reflect.TypeOf(errors.Join(errNoAddr))
