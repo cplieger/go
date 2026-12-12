@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/toast"
+	"github.com/cplieger/go/toast/toasttest/testdata"
 )
 
 func peopleCases() []storeCase {
@@ -24,7 +25,9 @@ func peopleCases() []storeCase {
 		{name: "DeleteUnopenable answers 0 and deletes nothing when every subscription opens", run: allOpen},
 		{name: "a subscription that no longer opens is skipped by every read until DeleteUnopenable deletes it", run: unopenable},
 		{name: "the server key, the cursor and the checkpoint", run: grantsGroupRows},
-		{name: "MarkForgotten marks an account once and Forgotten lists the marks in order", run: forgotten},
+		{name: "MarkForgotten marks an account once and Forgotten pages the marks in order", run: forgotten},
+		{name: "every paged read refuses a limit below 1", run: pagedLimit},
+		{name: "the forget pass deletes a free account after a first page of accounts that still owe", run: forgetPastOwing},
 		{name: "DeleteAccount deletes every row keyed to the account and nothing else", run: deleteAccount},
 		{name: "DeletePeople deletes the person data and keeps the grants' group", run: deletePeople},
 		{name: "the expiry step deletes each row at its deadline", run: expiry},
@@ -508,17 +511,116 @@ func sealing(e *env) {
 
 func forgotten(e *env) {
 	e.update(func(tx toast.Tx) error {
-		return errors.Join(tx.MarkForgotten(receiver2), tx.MarkForgotten(receiver1), tx.MarkForgotten(receiver2))
+		return errors.Join(tx.MarkForgotten(receiver3), tx.MarkForgotten(receiver1), tx.MarkForgotten(receiver2), tx.MarkForgotten(receiver3))
 	})
-	marks := func(limit int) []string {
-		return read(e, func(tx toast.Tx) ([]string, error) { return tx.Forgotten(limit) })
+	marks := func(from string, limit int) (got []string, next string) {
+		e.view(func(tx toast.Tx) error {
+			var err error
+			got, next, err = tx.Forgotten(from, limit)
+			return err
+		})
+		return got, next
 	}
-	if got, want := marks(10), []string{receiver1, receiver2}; !slices.Equal(got, want) {
-		e.t.Errorf("Forgotten = %v, want %v", got, want)
+	if got, next := marks("", 10); !slices.Equal(got, []string{receiver1, receiver2, receiver3}) || next != "" {
+		e.t.Errorf("Forgotten(\"\", 10) = %v, %q; want each mark once in order and \"\"", got, next)
 	}
-	if got := marks(1); !slices.Equal(got, []string{receiver1}) {
-		e.t.Errorf("Forgotten(1) = %v, want the first mark", got)
+	var got []string
+	from := ""
+	for range 4 {
+		var rows []string
+		rows, from = marks(from, 2)
+		got = append(got, rows...)
+		if from == "" {
+			break
+		}
 	}
+	if want := []string{receiver1, receiver2, receiver3}; !slices.Equal(got, want) {
+		e.t.Errorf("Forgotten in pages of 2 = %v, want %v", got, want)
+	}
+	if from != "" {
+		e.t.Errorf("Forgotten's last page answered the position %q, want \"\"", from)
+	}
+	if got, _ := marks(receiver1, 10); !slices.Equal(got, []string{receiver2, receiver3}) {
+		e.t.Errorf("Forgotten after %s = %v, want the marks after it, not it", receiver1, got)
+	}
+	if got, next := marks(receiver3, 10); len(got) != 0 || next != "" {
+		e.t.Errorf("Forgotten after the last mark = %v, %q; want none and \"\"", got, next)
+	}
+}
+
+func pagedLimit(e *env) {
+	e.putToasts(e.open(toast1, receiver1, subjectA))
+	e.update(func(tx toast.Tx) error {
+		return errors.Join(
+			tx.PutInstallation(e.installation(inst1)),
+			tx.PutSubscription(e.subscription(sub1, receiver1, inst1)),
+			tx.MarkForgotten(receiver1),
+		)
+	})
+	reads := map[string]func(tx toast.Tx, limit int) error{
+		"ToastsOf": func(tx toast.Tx, limit int) error {
+			_, _, err := tx.ToastsOf(receiver1, toast.Range{Limit: limit})
+			return err
+		},
+		"OpenToastsByPrefix": func(tx toast.Tx, limit int) error {
+			_, _, err := tx.OpenToastsByPrefix("job:", "", limit)
+			return err
+		},
+		"Installations": func(tx toast.Tx, limit int) error { _, _, err := tx.Installations("", limit); return err },
+		"Subscriptions": func(tx toast.Tx, limit int) error { _, _, err := tx.Subscriptions("", limit); return err },
+		"Forgotten":     func(tx toast.Tx, limit int) error { _, _, err := tx.Forgotten("", limit); return err },
+	}
+	for name, page := range reads {
+		for _, limit := range []int{0, -1} {
+			if err := e.store.View(e.t.Context(), func(tx toast.Tx) error { return page(tx, limit) }); err == nil {
+				e.t.Errorf("%s with limit %d answered no error", name, limit)
+			}
+		}
+	}
+}
+
+// forgetPastOwing runs a Service over the store: forgotten accounts that
+// all still owe a locked delivery, more than one page of the forget pass's
+// reads, must not hide the free account after them, which the pass
+// deletes.
+func forgetPastOwing(e *env) {
+	const owing = 300
+	free := "acc-zfree" // sorts after every owing account
+	later := e.clock.Now().AddDate(1, 0, 0)
+	owes := func(i int) (account, id string) {
+		return fmt.Sprintf("acc-owes-%03d", i), fmt.Sprintf("toast-owes-%03d", i)
+	}
+	e.update(func(tx toast.Tx) error {
+		for i := range owing {
+			account, id := owes(i)
+			row := e.open(id, account, subjectA)
+			row.Kind, row.Locked, row.Push = testdata.KindPassword, true, toast.Push{State: toast.PushSent}
+			err := errors.Join(
+				tx.PutToast(row),
+				tx.PutDelivery(toast.DeliveryRow{ToastID: id, SubscriptionID: sub1, State: toast.DeliveryPending, NextAt: later}),
+				tx.MarkForgotten(account),
+			)
+			if err != nil {
+				return err
+			}
+		}
+		return errors.Join(tx.PutPreferences(toast.PreferencesRow{Account: free, Preset: standard}), tx.MarkForgotten(free))
+	})
+	h := NewHarness(e.t, testdata.Table(), e.clock, e.store, e.expire)
+	h.Advance(time.Minute)
+	if found := read(e, func(tx toast.Tx) (bool, error) { _, ok, err := tx.Preferences(free); return ok, err }); found {
+		e.t.Error("the forget pass kept a free account forgotten after a first page of accounts that still owe a locked delivery")
+	}
+	for _, i := range []int{0, owing - 1} {
+		if _, id := owes(i); !hasToast(e, id) {
+			e.t.Errorf("the forget pass deleted %s, which still owes a locked delivery", id)
+		}
+	}
+}
+
+func hasToast(e *env, id string) bool {
+	_, found := e.readToast(id)
+	return found
 }
 
 // accountRows writes one row of every table keyed to account, with ids
@@ -556,7 +658,7 @@ func held(e *env, account, n string) map[string]bool {
 		_, out["subscription"], _ = tx.Subscription("sub-" + n)
 		_, out["preferences"], _ = tx.Preferences(account)
 		_, out["condition"], _ = tx.Condition(kindA, "job:"+n)
-		marks, _ := tx.Forgotten(10)
+		marks, _, _ := tx.Forgotten("", 10)
 		out["mark"] = slices.Contains(marks, account)
 		return nil
 	})

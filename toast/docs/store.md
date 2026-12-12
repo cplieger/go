@@ -2,7 +2,7 @@
 
 This page is the contract a `toast.Store` implementation keeps, for a developer who stores toast's rows in a database of their own.
 
-toast declares the `Store` and `Tx` interfaces and the row types, and stores nothing itself. `toasttest.MemStore` is the reference implementation, and `toasttest.Store` is the conformance suite every implementation passes. Each method's own contract is its doc comment on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/toast#Tx). This page covers what spans methods.
+toast declares the `Store` and `Tx` interfaces and the row types, and stores nothing itself. `toasttest.MemStore` is the reference implementation, and `toasttest.Store` is the conformance suite every implementation passes. toaststore (`github.com/cplieger/bolttable/toaststore`, not yet tagged) is the store on bolttable. Each method's own contract is its doc comment on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/toast#Tx). This page covers what spans methods.
 
 The `Tx` method set may still change in a later `v1.0.0-dev` tag, until a store on a real database file passes `toasttest.Store`.
 
@@ -48,6 +48,10 @@ A row read back equals the row written, field for field. `ToastRow.Facts` and `C
 
 Each read answers in the order its doc comment states, and a paged read answers a position that continues after the last row it returned.
 
+- A paged read takes a position its last page answered, or `""` for the first page, and starts after it, so the row at the position is not answered again. It answers `""` as the next position once its page holds the last row.
+- A paged read answers an error for a limit below 1.
+- A store may hold a page under the limit, for example to cap every page at 1,000 rows, as long as the position it answers continues after that page. toast reads on until the position is `""`.
+
 - Open toasts by subject and receiver, unique, so a receiver has one open toast per subject, whatever the kind. `OpenToast` reads it, and `OpenToastsByPrefix` ranges over it by subject prefix.
 - Toasts by receiver and raise time for `ToastsOf`, and every toast by subject for `ToastsBySubject` and `LastToast`.
 - Open toasts whose push state is `PushNew`, by `Rev`, for `Undecided`.
@@ -60,6 +64,7 @@ Each read answers in the order its doc comment states, and a paged read answers 
 - Digest windows not yet delivered, by kind, for `OpenWindows`, and delivered windows with an open member, by kind, for `CarriedWindows`.
 - Preferences by filter and cleared value for `PreferencesClearing`.
 - Subscriptions by endpoint for `SubscriptionByEndpoint`, unique, and by account for `SubscriptionsOf`.
+- Forgotten marks by account for `Forgotten`, which the forget pass pages. It reads on past a page whose accounts all still owe a locked delivery, so those accounts never hold up the deletion of the accounts after them.
 
 A `PutToast`, `PutPush` or close moves the row's entries in the same write, so each read sees only rows that match it at that moment.
 
@@ -106,6 +111,14 @@ toast acts on the reports in that same `Update`. After a clear that took `subscr
 `SubscriptionRow` carries `Endpoint`, `P256dh` and `Auth` in clear, and the store seals them at rest. No other row holds them. A row whose sealed fields no longer open, as after the key file was replaced, is answered by no read. `DeleteUnopenable` deletes those rows and answers how many, and toast calls it at each key open.
 
 toast seals the VAPID private key itself, so `ServerKeyRow.Private` is already sealed when the store receives it. `InstallationRow.ProofHash` is a hash, never the proof.
+
+## Key rotation and exports
+
+A store whose values are sealed under the app's key file gives `rotate-key` a `sealed.ResealHook` for each table that holds them. It reseals the subscriptions' fields itself, since it sealed them.
+
+`server_key`'s `Private` is sealed under toast's own purpose, which toast does not export. `toast.ResealServerKey(in.Sealer, row.Private)` is that table's reseal hook. It answers the value sealed again under the new key with `stale` true when only the previous key opens it, and the value unchanged with `stale` false when the current key sealed it. The hook's `Pending` counts each stale answer, and its `Reseal` writes the resealed value back to the row. An error is the open's own, unchanged. For `sealed.ErrInvalid`, a value no key opens, `Pending` lists the row as unopenable and `Reseal` leaves it; any other error, such as `sealed.ErrNoKey`, fails the hook.
+
+A store's export leaves out every toast table, `server_key` included, so `server_key` has a reseal hook and no export or restore rewrite. A restore onto another key file therefore starts with no toast data, and toast makes a new key pair at its first key open. Each browser whose installation is not stopped then subscribes again under the new pair.
 
 ## Whole-account and whole-store deletes
 

@@ -190,6 +190,59 @@ func TestSaveFields(t *testing.T) {
 	})
 }
 
+func TestSaveLockedFields(t *testing.T) {
+	r, _ := newReadRig(t)
+	me := testdata.Session(alice)
+	lockedPath := "custom[" + testdata.KindPassword + "]"
+	t.Run("a locked kind beside another refused field answers both under ErrKindLocked", func(t *testing.T) {
+		doc := customDoc(map[string]toast.Switches{testdata.KindPassword: {InApp: true}, "host.unknown": {}}, nil)
+		doc.TZ = "Mars/Olympus"
+		_, err := r.save(me, "", doc)
+		if !errors.Is(err, toast.ErrKindLocked) {
+			t.Errorf("SavePreferences = %v, want ErrKindLocked", err)
+		}
+		fs := fieldsOf(t, err)
+		for _, want := range []errcode.Field{
+			{Path: lockedPath, Code: "kind_locked"},
+			{Path: "custom[host.unknown]", Code: errcode.FieldUnknown},
+			{Path: "tz", Code: errcode.FieldMalformed},
+		} {
+			if !hasField(fs, want.Path, want.Code) {
+				t.Errorf("fields = %+v, want %s %s among them", fs, want.Path, want.Code)
+			}
+		}
+		if len(fs) != 3 {
+			t.Errorf("fields = %+v, want 3", fs)
+		}
+	})
+	t.Run("every locked kind turned off is named", func(t *testing.T) {
+		_, err := r.save(me, "", customDoc(map[string]toast.Switches{testdata.KindPassword: {}, testdata.KindSession: {Browser: true}, "reply": {}}, nil))
+		if !errors.Is(err, toast.ErrKindLocked) {
+			t.Errorf("SavePreferences = %v, want ErrKindLocked", err)
+		}
+		fs := fieldsOf(t, err)
+		for _, kind := range []string{testdata.KindPassword, testdata.KindSession, "reply"} {
+			if !hasField(fs, "custom["+kind+"]", "kind_locked") {
+				t.Errorf("fields = %+v, want custom[%s] kind_locked", fs, kind)
+			}
+		}
+	})
+	t.Run("a refusal with no locked kind is not ErrKindLocked", func(t *testing.T) {
+		_, err := r.save(me, "", customDoc(map[string]toast.Switches{testdata.KindPassword: {InApp: true, Browser: true}, "host.unknown": {}}, nil))
+		if errors.Is(err, toast.ErrKindLocked) {
+			t.Errorf("SavePreferences = %v, want no ErrKindLocked", err)
+		}
+		if fs := fieldsOf(t, err); len(fs) != 1 || !hasField(fs, "custom[host.unknown]", errcode.FieldUnknown) {
+			t.Errorf("fields = %+v, want custom[host.unknown] unknown alone", fs)
+		}
+	})
+	t.Run("a refused save writes nothing", func(t *testing.T) {
+		if doc, _ := r.svc.Preferences(t.Context(), me); doc.Revision != "" {
+			t.Errorf("a refused save stored %+v", doc)
+		}
+	})
+}
+
 func TestReplySwitches(t *testing.T) {
 	r, _ := newReadRig(t)
 	me := testdata.Session(alice)

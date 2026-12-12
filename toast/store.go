@@ -122,9 +122,13 @@ type Tx interface {
 	// calls it at each key open.
 	DeleteUnopenable() (int, error)
 	// MarkForgotten records a deleted account whose rows wait for its owed
-	// deliveries to settle; Forgotten answers the marked accounts in order.
+	// deliveries to settle.
 	MarkForgotten(account string) error
-	Forgotten(limit int) ([]string, error)
+	// Forgotten answers the marked accounts in account order after the
+	// position from ("" for the first), and the next position, "" after
+	// the last, so the forget pass reads past accounts that still owe a
+	// locked delivery.
+	Forgotten(from string, limit int) ([]string, string, error)
 	// DeleteAccount deletes every row keyed to account: its toasts with
 	// their deliveries, its windows with their values, its installations
 	// with their subscriptions, its preferences and its forgotten mark.

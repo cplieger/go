@@ -303,15 +303,24 @@ func (tx *memTx) MarkForgotten(account string) error {
 	return nil
 }
 
-func (tx *memTx) Forgotten(limit int) ([]string, error) {
+func (tx *memTx) Forgotten(from string, limit int) (accounts []string, next string, err error) {
 	if err := tx.check(false); err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	if limit < 1 {
-		return nil, errLimit
+		return nil, "", errLimit
 	}
-	out := slices.Sorted(maps.Keys(tx.s.forgotten))
-	return out[:min(limit, len(out))], nil
+	var after func(*string) bool
+	if from != "" {
+		after = func(a *string) bool { return *a > from }
+	}
+	marks := slices.Sorted(maps.Keys(tx.s.forgotten))
+	rows := make([]*string, len(marks))
+	for i := range marks {
+		rows[i] = &marks[i]
+	}
+	accounts, next = page(rows, after, limit, func(a *string) string { return *a }, func(a *string) string { return *a })
+	return accounts, next, nil
 }
 
 func (tx *memTx) DeleteAccount(account string) error {

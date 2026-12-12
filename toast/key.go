@@ -224,6 +224,30 @@ func (s *Service) openStored(tx Tx, row ServerKeyRow) (loadedKey, bool, error) {
 	return loadedKey{priv: priv, row: row}, true, nil
 }
 
+// ResealServerKey is a store's reseal of a server_key row's sealed
+// Private, for the sealed.ResealHook of its server_key table, with s the
+// hook's ResealInput.Sealer. It opens v under toast's own purpose and, when
+// only s's previous key opens it, answers it sealed again under s's current
+// key with stale true; a value s's current key sealed answers unchanged
+// with stale false. The hook's Pending counts each stale answer and its
+// Reseal writes the resealed value. The open's or the seal's error is
+// returned unchanged: sealed.ErrInvalid for a value no key of s opens, and
+// sealed.ErrNoKey for an s holding no key.
+func ResealServerKey(s *sealed.Sealer, v string) (resealed string, stale bool, err error) {
+	plain, current, err := s.OpenAtRest(purposeServerKey, v)
+	if err != nil {
+		return "", false, err
+	}
+	defer clear(plain)
+	if current {
+		return v, false, nil
+	}
+	if resealed, err = s.SealAtRest(purposeServerKey, plain); err != nil {
+		return "", false, err
+	}
+	return resealed, true, nil
+}
+
 func (s *Service) seal(plain []byte) (string, error) {
 	v, err := s.cfg.Sealer.SealAtRest(purposeServerKey, plain)
 	if err != nil {
