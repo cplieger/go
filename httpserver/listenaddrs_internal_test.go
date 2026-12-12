@@ -1592,21 +1592,24 @@ func (l *closeStub) Close() error {
 // worker's own failed result, so the reported reason is right and the cleanup
 // still reaches the next listener.
 func TestCloseKeepsAHostileErrorUntouched(t *testing.T) {
-	// The blocking row waits the bound out twice, so the test shortens it.
-	// closeWait's shipped value is the production decision docs/server.md
-	// states.
-	was := closeWait
-	closeWait = 20 * time.Millisecond
-	t.Cleanup(func() { closeWait = was })
 	for name, tc := range map[string]struct {
 		close func() error
 		want  string
+		// wait, when set, shortens closeWait for a row that waits the bound
+		// out twice. A row whose Close returns keeps the shipped bound, which
+		// a loaded host's scheduling delay cannot reach.
+		wait time.Duration
 	}{
 		"every method hostile at once":       {close: func() error { return hostileErr{} }, want: "the close failed"},
 		"a Close that ends in Goexit":        {close: func() error { runtime.Goexit(); return nil }, want: "closing it did not finish"},
-		"a Close that blocks past the bound": {close: func() error { <-make(chan struct{}); return nil }, want: "closing it did not finish in time"},
+		"a Close that blocks past the bound": {close: func() error { <-make(chan struct{}); return nil }, want: "closing it did not finish in time", wait: 20 * time.Millisecond},
 	} {
 		t.Run(name, func(t *testing.T) {
+			if tc.wait != 0 {
+				was := closeWait
+				closeWait = tc.wait
+				t.Cleanup(func() { closeWait = was })
+			}
 			ln := &closeStub{close: tc.close}
 			err := closeFailure("OPS_LISTEN_ADDR", safeClose(ln))
 			if err == nil {
