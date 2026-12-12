@@ -22,12 +22,12 @@ import (
 // answer under Prefix.
 type ProtocolSurface struct {
 	Refuse      func(w http.ResponseWriter, r *http.Request, code errcode.Code) // required by HTTPGate; writes the protocol's own error
-	Prefix      string                                                          // an escaped path ending at a segment boundary
+	Prefix      string                                                          // a clean escaped path other than "/", with no trailing "/"
 	Credentials []string                                                        // the surface's own query parameter names, each also in CredentialNames.QueryParams
 }
 
-// checkSurfaces refuses an empty prefix, one not starting with "/" and two
-// that overlap, for both gates; forHTTP adds a nil Refuse and a credential
+// checkSurfaces refuses an empty prefix, one not starting with "/", "/", one
+// that is not a clean path and two that overlap, for both gates; forHTTP adds a nil Refuse and a credential
 // outside queryParams, which only HTTPGate reads.
 func checkSurfaces(gate string, ss []ProtocolSurface, queryParams []string, forHTTP bool) error {
 	var errs []error
@@ -49,6 +49,10 @@ func surfaceProblems(ss []ProtocolSurface, i int, queryParams []string, forHTTP 
 		out = append(out, "has an empty Prefix")
 	case !strings.HasPrefix(s.Prefix, "/"):
 		out = append(out, fmt.Sprintf("Prefix %q does not start with /", s.Prefix))
+	case s.Prefix == "/":
+		out = append(out, `Prefix "/" matches no path`)
+	case path.Clean(s.Prefix) != s.Prefix:
+		out = append(out, fmt.Sprintf("Prefix %q is not a clean path", s.Prefix))
 	}
 	for j, o := range ss[:i] {
 		if s.Prefix != "" && o.Prefix != "" && (under(s.Prefix, o.Prefix) || under(o.Prefix, s.Prefix)) {
