@@ -32,7 +32,7 @@ func FuzzBuildRewritesTheElementsHTMLParseBuilds(f *testing.F) {
 		c := newFixture(t, files{"index.html": shell})
 		_, err := webbundle.Build(c)
 		if err != nil {
-			if httpserver.CheckShell([]byte(shell)) == nil && onlyFixtureRefs(t, src) && readsBack(t, shell) {
+			if httpserver.CheckShell([]byte(shell)) == nil && onlyFixtureRefs(t, src) && !slices.ContainsFunc(src, buildsLink) && readsBack(t, shell) {
 				t.Fatalf("Build refused a shell whose only references are the fixture's: %v\n%s", err, shell)
 			}
 			return
@@ -51,11 +51,19 @@ func FuzzBuildRewritesTheElementsHTMLParseBuilds(f *testing.F) {
 			want[i] = ref.renamed(built)
 		}
 		got := make([]string, 0, len(want))
+		links := 0
 		for _, ref := range htmlRefs(t, string(readFile(t, c.Out, "index.html"))) {
+			if buildsLink(ref) {
+				links++
+				continue
+			}
 			got = append(got, ref.String())
 		}
 		if !slices.Equal(got, want) {
-			t.Fatalf("built shell elements\n%q\nwant\n%q\nfrom\n%s", got, want, shell)
+			t.Fatalf("built shell elements, Build's icon and manifest links aside,\n%q\nwant\n%q\nfrom\n%s", got, want, shell)
+		}
+		if links != 4 {
+			t.Fatalf("the built shell holds %d icon and manifest links, want Build's 4\nfrom\n%s", links, shell)
 		}
 	})
 }
@@ -89,6 +97,25 @@ func htmlRefs(t *testing.T, shell string) []htmlRef {
 		}
 	}
 	return refs
+}
+
+// buildsLink reports whether r is a link whose rel holds a relation Build
+// writes, compared as HTML compares keywords.
+func buildsLink(r htmlRef) bool {
+	if r.Data != "link" {
+		return false
+	}
+	for _, a := range r.Attr {
+		if a.Key != "rel" {
+			continue
+		}
+		for rel := range strings.FieldsSeq(strings.ToLower(a.Val)) {
+			if slices.Contains([]string{"icon", "apple-touch-icon", "apple-touch-icon-precomposed", "manifest"}, rel) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // readsBack reports whether html.Render writes shell so that it parses to

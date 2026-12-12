@@ -1,6 +1,7 @@
 package webbundle_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"log"
 	"os"
@@ -29,26 +30,28 @@ func ExampleRenderPages() {
 	// export const API_PREFIX = "/api";
 }
 
-// An app commits its icon SVG and the PNGs exported from it; the maskable
-// and monochrome PNGs are optional and listed only in the manifest.
+// An app commits its mark and the theme colours ui's cp-shell-colours
+// writes for its seeds (theme-color.gen.json, embedded here as a literal);
+// Build draws every icon from the mark and writes the manifest.
 func ExampleBuild() {
+	var theme webbundle.ThemeColor
+	themeJSON := `{"light": {"shell": "#f7f5f4", "page": "#ffffff"}, "dark": {"shell": "#1f1d1c", "page": "#141312"}}`
+	if err := json.Unmarshal([]byte(themeJSON), &theme); err != nil {
+		log.Fatal(err)
+	}
 	_, err := webbundle.Build(webbundle.Config{
-		Src:       "web",
-		Out:       "internal/webui/dist",
-		APIPrefix: "/api",
-		Entries:   []webbundle.Entry{{Name: "app", Path: "src/main.ts", Kind: webbundle.Module}},
-		Icon:      "brand/icon.svg",
-		IconPNGs: map[webbundle.IconPNG]string{
-			{Purpose: webbundle.PurposeAny, Size: 32}:         "brand/icon-32.png",
-			{Purpose: webbundle.PurposeAny, Size: 180}:        "brand/icon-180.png",
-			{Purpose: webbundle.PurposeAny, Size: 192}:        "brand/icon-192.png",
-			{Purpose: webbundle.PurposeAny, Size: 512}:        "brand/icon-512.png",
-			{Purpose: webbundle.PurposeMaskable, Size: 192}:   "brand/maskable-192.png",
-			{Purpose: webbundle.PurposeMaskable, Size: 512}:   "brand/maskable-512.png",
-			{Purpose: webbundle.PurposeMonochrome, Size: 192}: "brand/monochrome-192.png",
-			{Purpose: webbundle.PurposeMonochrome, Size: 512}: "brand/monochrome-512.png",
+		Src:        "web",
+		Out:        "internal/webui/dist",
+		APIPrefix:  "/api",
+		Brand:      webbundle.Brand{Mark: "brand/mark.svg", Fill: "#3372bf"},
+		ThemeColor: theme,
+		Manifest: webbundle.Manifest{
+			Name:        "Reading List",
+			ShortName:   "Reading",
+			Description: "Keep track of the books you mean to read.",
+			Shortcuts:   []webbundle.Shortcut{{Name: "Library", URL: "/library", Icon: "library"}},
 		},
-		Manifest: "manifest.json",
+		Entries: []webbundle.Entry{{Name: "app", Path: "src/main.ts", Kind: webbundle.Module}},
 	})
 	if err != nil {
 		log.Fatal(err)

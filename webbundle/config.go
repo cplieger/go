@@ -36,9 +36,8 @@ var defaultPackages = []string{"@cplieger/*"}
 // each entry's path in the slash form esbuild's metafile names it by.
 type build struct {
 	define     map[string]string
-	pngs       map[IconPurpose]map[int]iconPNG // IconPNGs by purpose and size
-	manifest   *appManifest                    // nil writes none
-	icon       string                          // Icon's slash path under Src; "" is no icon
+	theme      ThemeColor
+	manifest   Manifest
 	src        string
 	out        string
 	apiPrefix  string
@@ -49,6 +48,7 @@ type build struct {
 	rules      []closureRules // each entry's Forbid and Allow, by index
 	pages      []Page
 	packages   []string
+	brand      brandArt
 }
 
 func newBuild(c *Config) (*build, error) {
@@ -88,6 +88,8 @@ func newBuild(c *Config) (*build, error) {
 		pagesFile:  cmpOr(c.PagesFile, defaultPagesFile),
 		corpusFile: cmpOr(c.PageCorpusFile, defaultCorpusFile),
 		define:     maps.Clone(c.Define),
+		theme:      c.ThemeColor,
+		manifest:   c.Manifest,
 	}
 	for _, check := range []func() error{
 		func() error { return b.checkEntries(c.Entries) },
@@ -95,7 +97,9 @@ func newBuild(c *Config) (*build, error) {
 		func() error { return b.checkShells(c.Pages) },
 		b.checkFiles,
 		b.checkClosureItems,
-		func() error { return b.checkIcons(c) },
+		func() error { return b.checkBrand(&c.Brand) },
+		func() error { return checkThemeColor(&c.ThemeColor) },
+		func() error { return checkManifest(&c.Manifest) },
 	} {
 		if err := check(); err != nil {
 			return nil, err

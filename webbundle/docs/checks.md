@@ -1,6 +1,6 @@
 # What a build refuses
 
-This page lists every case `Build` refuses, for a developer reading one of its errors. Each error starts with `webbundle:` and names the field, entry, shell, file or package at fault. A refusal under [The configuration](#the-configuration), [Pages](#pages) or [Icons](#icons), or of a shell as it is read, leaves `Out` as it was. `Build` then clears `Out` and writes into it, so a later refusal leaves `Out` partly written and without `bundle.json`, which `httpserver.SPA` needs: fix the cause and build again.
+This page lists every case `Build` refuses, for a developer reading one of its errors. Each error starts with `webbundle:` and names the field, entry, shell, file or package at fault. A refusal under [The configuration](#the-configuration), [Pages](#pages), [Icons](#icons) or [Manifest](#manifest), or of a shell as it is read, leaves `Out` as it was, but for the draw-time failures [Icons](#icons) names. `Build` then clears `Out` and writes into it, so a later refusal leaves `Out` partly written and without `bundle.json`, which `httpserver.SPA` needs: fix the cause and build again.
 
 ## The configuration
 
@@ -15,10 +15,7 @@ This page lists every case `Build` refuses, for a developer reading one of its e
 - a `Define` value that is not JSON, or a `Define` of `BUNDLE_URLS` or under it
 - `Shells` without `index.html`, a shell that is not an `.html` file at the root of `Src`, a shell listed twice, or a page whose `Shell` is not in `Shells`
 - a `PagesFile` or `PageCorpusFile` outside `Src`, or a `Packages` pattern `path.Match` rejects
-- an `Icon` that is not an `.svg` file, an `Icon` without `PurposeAny` PNGs in `IconPNGs`, `IconPNGs` without an `Icon`, a `Manifest` without an `Icon`, or maskable or monochrome PNGs without a `Manifest`
-- a manifest that is not one JSON object, has no `name`, holds `icons`, or has a `theme_color` or `background_color` that is not `#rrggbb`
-- a manifest `id`, `start_url`, `scope`, shortcut `url` or `share_target.action` that is not a root-relative URL or holds a dot segment, or, but for `id`, lies outside the scope
-- a manifest `src` that is not a path from the manifest's folder to an image file under `Src` that `httpserver` serves
+- the brand, theme colours and manifest fields [Icons](#icons) and [Manifest](#manifest) list
 
 ## Pages
 
@@ -29,14 +26,14 @@ Run `go generate` to write both files again. [Pages](pages.md) describes them.
 
 ## Shells
 
-`Build` reads each shell once, with `html.Parse` from `golang.org/x/net/html`, which follows the HTML parsing rules a browser does. Only the HTML `<script>` and `<link>` elements of that tree are read and rewritten: a tag inside a comment, inside an attribute value, or inside the text of a `<title>`, `<textarea>`, `<noscript>` or `<script>` element is text, and a tag inside `<svg>` or `<math>` is an element of that markup, unless the parser returns to HTML there (an svg `<title>` or `<desc>`, or an end tag such as `</p>` that closes the foreign content). `Build` edits the tree's elements, appends the icon links to its head, and writes the shell with `html.Render`, then parses the written shell again. It refuses a shell that `httpserver.SPA`'s Content-Security-Policy would block, that names entries wrongly, or that does not read back as written:
+`Build` reads each shell once, with `html.Parse` from `golang.org/x/net/html`, which follows the HTML parsing rules a browser does. Only the HTML `<script>` and `<link>` elements of that tree are read and rewritten: a tag inside a comment, inside an attribute value, or inside the text of a `<title>`, `<textarea>`, `<noscript>` or `<script>` element is text, and a tag inside `<svg>` or `<math>` is an element of that markup, unless the parser returns to HTML there (an svg `<title>` or `<desc>`, or an end tag such as `</p>` that closes the foreign content). `Build` edits the tree's elements, appends the icon and manifest links to its head, and writes the shell with `html.Render`, then parses the written shell again. It refuses a shell that `httpserver.SPA`'s Content-Security-Policy would block, that names entries wrongly, or that does not read back as written:
 
 - what `httpserver.CheckShell` refuses, the check `SPA` runs at start: an inline `<script>` or `<style>` element, a `style` attribute, an event handler attribute such as `onclick`, which the policy blocks as it blocks an inline script, and a shell `html.Parse` cannot read whole. A `<script>` of a type that is no script, such as `text/template`, never runs and passes
 - a root path ending in `.js` or `.css`, such as `/main.js`, that is no entry's logical path
 - one logical path named twice in the shell
 - a logical path in a tag that does not load its entry's kind: a module entry needs `<script type="module" src>`, a classic entry a `<script src>` with no type or a JavaScript one, and a style entry a `<link rel="stylesheet" href>` that is not an alternate stylesheet
 - a module or style entry no shell names, or a classic entry that no shell names and no module entry reads, through `BUNDLE_URLS.<name>` or by holding the entry's served URL as a quoted string, such as a stable entry's `"/sw.js"`
-- with an `Icon`, a shell that already carries an `icon`, `apple-touch-icon` or `manifest` link
+- a shell that carries a `<link>` whose `rel` holds `icon`, `apple-touch-icon`, `apple-touch-icon-precomposed` or `manifest`, compared ASCII case-insensitively, anywhere in the document: `Build` writes those links from `Config.Brand` and `Config.Manifest`
 - a written shell whose `<script>` and `<link>` elements, read again, are not the edited tree's, with the same attributes in the same order, or that `httpserver.CheckShell` refuses. `html.Render` does not promise that every tree reads back as itself: a `<plaintext>` start tag inside a table, which the parser moves before the table, makes every element after it text
 
 ## Imports
@@ -75,6 +72,26 @@ It also refuses:
 
 ## Icons
 
-- an `IconPNGs` map that holds a purpose other than `PurposeAny`, `PurposeMaskable` and `PurposeMonochrome`, lacks one of a purpose's sizes (32, 180, 192 and 512 for `PurposeAny`, 192 and 512 for the other two), holds another size, or names a file that is not a regular file under `Src`, not a PNG of its size, or a PNG that does not decode whole, such as one whose export was cut short
+Before `Out` is cleared, `Build` refuses:
 
-[Icons](icons.md) lists the PNGs each purpose needs.
+- an empty `Brand.Mark`, or a `Brand.Mark`, `Brand.Tile`, `Brand.Maskable` or `Brand.Monochrome` that is not a regular file under `Src`, does not end in `.svg`, or is over 256 KiB
+- one of those SVGs that is not XML, whose root is not `svg` in the SVG namespace, whose `viewBox` is not four numbers with a positive width and height, or that has no `viewBox` and no positive unitless `width` and `height`
+- one holding a `text`, `filter`, `mask`, `clipPath`, `image`, `foreignObject` or `style` element in any namespace, an `href` or `xlink:href` that is not a same-document `#id`, or `currentColor` spelled in another case
+- a `Brand.Mark` with a `fill`, `stroke`, `color` or `stop-color`, as an attribute or a `style` declaration, that is not `currentColor` or `none`; the error names the element, the attribute or declaration, and its value
+- a `Brand.Fill` that is not `#rrggbb`
+- a `ThemeColor.Light.Shell`, `ThemeColor.Light.Page`, `ThemeColor.Dark.Shell` or `ThemeColor.Dark.Page` that is not `#rrggbb`; ui's `cp-shell-colours` writes the four for the app's seeds
+
+After `Out` is cleared, while drawing, `Build` fails on:
+
+- a mark or override that draws nothing, with no pixel of any alpha at 192 px, or a path or colour the drawing library cannot parse
+- a shortcut `Icon` with no file `node_modules/@cplieger/ui/icons/svg/<Icon>.svg` under `Src`, or whose file breaks one of the SVG rules above but the single colour
+
+[Icons, the head block and the manifest](icons.md) gives each rule's reason.
+
+## Manifest
+
+- a `Manifest.Name` or a shortcut `Name` that is empty or over 45 runes, a `Manifest.ShortName` empty or over 12, or a `Manifest.Description` empty or over 300
+- one of those that is not valid UTF-8, holds a control character (U+0000 to U+001F, U+007F to U+009F), or starts or ends with white space
+- more than 3 `Manifest.Shortcuts`
+- a shortcut `URL` that is empty, over 512 bytes, holds a control character, is not root-relative (such as `//host`, `/\host` or `library`) or holds a dot segment, encoded or not
+- a shortcut `Icon` that is not lower-case letters and digits in words joined by single hyphens, such as `library` or `arrow-left`

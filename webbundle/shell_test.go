@@ -156,10 +156,7 @@ func TestBuildReadsShellAsHTML(t *testing.T) {
 	t.Run("HeadEndInCommentUntouched", func(t *testing.T) {
 		t.Parallel()
 		comment := "<!-- the icon links go before </head> -->"
-		tree := files{"index.html": edit("<head>", "<head>\n"+comment)}
-		names := iconSet(t, tree)
-		c := newFixture(t, tree)
-		c.Icon, c.IconPNGs = "icon.svg", names
+		c := newFixture(t, files{"index.html": edit("<head>", "<head>\n"+comment)})
 		mustBuild(t, c)
 		shell := string(readFile(t, c.Out, "index.html"))
 		head, _, _ := strings.Cut(strings.Replace(shell, comment, "", 1), "</head>")

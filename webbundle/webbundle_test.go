@@ -74,7 +74,10 @@ func TestBuildWritesHashedTreeAndManifest(t *testing.T) {
 
 func TestBuildTwiceWritesEqualBytes(t *testing.T) {
 	t.Parallel()
-	c := newFixture(t, nil)
+	c := newFixture(t, files{"brand/tile.svg": brandSVG(t, "tile.svg")})
+	withUI(t, c.Src)
+	c.Brand.Tile = "brand/tile.svg"
+	c.Manifest.Shortcuts = []webbundle.Shortcut{{Name: "Inbox", URL: "/inbox", Icon: "mail"}}
 	mustBuild(t, c)
 	first := readTree(t, c.Out)
 

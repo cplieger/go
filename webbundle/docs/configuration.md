@@ -16,9 +16,9 @@ This page lists every field of `Config` and `Entry`, for a developer writing an 
 | `PageCorpusFile` | `pages.corpus.gen.json` | The committed page corpus |
 | `Packages` | `["@cplieger/*"]` | The npm packages a bundle may include, as `path.Match` patterns |
 | `Define` | none | esbuild defines, each value a JSON value. `BUNDLE_URLS` is reserved |
-| `Icon` | none | The app's icon, an `.svg` file linked as the tab icon. It needs `IconPNGs`. See [Icons](icons.md) |
-| `IconPNGs` | none | The icon's committed PNGs, keyed by purpose and size: `PurposeAny` at 32, 180, 192 and 512 px, and optionally `PurposeMaskable` and `PurposeMonochrome` at 192 and 512 px, which need `Manifest` |
-| `Manifest` | none | The web app manifest, a JSON file. It needs `Icon`. See [The manifest](icons.md#the-manifest) |
+| `Brand` | required | The app's mark, an `.svg` file every icon is drawn from, its `Fill`, and optional `Tile`, `Maskable` and `Monochrome` overrides. See [Icons, the head block and the manifest](icons.md#the-brand-block) |
+| `ThemeColor` | required | `@cplieger/ui`'s header (`Shell`) and page (`Page`) colours in the `Light` and `Dark` themes, each `#rrggbb`, decoded from the JSON file ui's `cp-shell-colours` writes |
+| `Manifest` | required | The app's own manifest members: `Name`, `ShortName`, `Description` and up to 3 `Shortcuts`. See [The manifest](icons.md#the-manifest) |
 
 `Src` and `Out` may be relative to the working directory. Symbolic links in them are resolved, and the folders compared by file identity, before `Build` checks that `Out` sits beside `Src`. An entry's path may run through a symbolic link, such as a pnpm package folder, as long as its target is under `Src`. `Build` runs `httpserver.NewPageMatcher` over `Pages` and `APIPrefix`, so an empty prefix or a page at or under it fails the build.
 

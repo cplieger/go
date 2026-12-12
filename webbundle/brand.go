@@ -5,9 +5,13 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"image/color"
 	"io"
 	"math"
+	"os"
 	"path"
+	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -185,4 +189,89 @@ func containsFold(list []string, s string) bool {
 		}
 	}
 	return false
+}
+
+// hexColour is an opaque sRGB colour as "#rrggbb".
+var hexColour = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
+
+// brandArt is Config.Brand checked: each SVG with the bytes checked, which
+// are the bytes drawn, and the fill.
+type brandArt struct {
+	tile, maskable, monochrome *svgArt // nil draws the generated composition
+	mark                       svgArt
+	fill                       color.NRGBA
+}
+
+func (b *build) checkBrand(br *Brand) error {
+	if br.Mark == "" {
+		return errors.New("webbundle: Config.Brand.Mark is empty; it names the SVG under Src every icon is drawn from")
+	}
+	mark, err := b.readSVG("Config.Brand.Mark", br.Mark, true)
+	if err != nil {
+		return err
+	}
+	b.brand.mark = mark
+	for _, o := range []struct {
+		dst         **svgArt
+		field, name string
+	}{
+		{&b.brand.tile, "Config.Brand.Tile", br.Tile},
+		{&b.brand.maskable, "Config.Brand.Maskable", br.Maskable},
+		{&b.brand.monochrome, "Config.Brand.Monochrome", br.Monochrome},
+	} {
+		if o.name == "" {
+			continue
+		}
+		a, err := b.readSVG(o.field, o.name, false)
+		if err != nil {
+			return err
+		}
+		*o.dst = &a
+	}
+	if !hexColour.MatchString(br.Fill) {
+		return fmt.Errorf(`webbundle: Config.Brand.Fill is %q, not an opaque "#rrggbb" colour`, br.Fill)
+	}
+	b.brand.fill = parseHex(br.Fill)
+	return nil
+}
+
+// readSVG reads the SVG name under Src for field and checks it.
+func (b *build) readSVG(field, name string, mark bool) (svgArt, error) {
+	p, err := b.srcFile(field, name)
+	if err != nil {
+		return svgArt{}, err
+	}
+	body, err := os.ReadFile(filepath.Join(b.src, filepath.FromSlash(p)))
+	if err != nil {
+		return svgArt{}, fmt.Errorf("webbundle: %s %s: %w", field, p, err)
+	}
+	if err := checkSVG(field, p, body, mark); err != nil {
+		return svgArt{}, err
+	}
+	return svgArt{field: field, file: p, body: body}, nil
+}
+
+// files lists the brand's files under Src, each shipped or drawn.
+func (br *brandArt) files() []string {
+	files := []string{br.mark.file}
+	for _, a := range []*svgArt{br.tile, br.maskable, br.monochrome} {
+		if a != nil {
+			files = append(files, a.file)
+		}
+	}
+	return files
+}
+
+func checkThemeColor(tc *ThemeColor) error {
+	for _, c := range []struct{ field, value string }{
+		{"Light.Shell", tc.Light.Shell},
+		{"Light.Page", tc.Light.Page},
+		{"Dark.Shell", tc.Dark.Shell},
+		{"Dark.Page", tc.Dark.Page},
+	} {
+		if !hexColour.MatchString(c.value) {
+			return fmt.Errorf(`webbundle: Config.ThemeColor.%s is %q, not a "#rrggbb" colour; ui's cp-shell-colours writes the four values for the app's seeds`, c.field, c.value)
+		}
+	}
+	return nil
 }

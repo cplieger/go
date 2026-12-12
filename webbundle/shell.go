@@ -54,7 +54,7 @@ func (b *build) readShell(name string) (shell, error) {
 		logical[logicalPath(&e)] = i
 	}
 	sh := shell{name: name, doc: doc, head: headOf(doc)}
-	r := shellReader{shell: &sh, entries: b.entries, logical: logical, named: map[string]bool{}, iconRels: b.icon != ""}
+	r := shellReader{shell: &sh, entries: b.entries, logical: logical, named: map[string]bool{}}
 	for n := range scriptsAndLinks(doc) {
 		if err := r.element(n); err != nil {
 			return shell{}, err
@@ -89,10 +89,9 @@ func scriptsAndLinks(doc *html.Node) iter.Seq[*html.Node] {
 // shellReader is one pass over a shell's script and link elements.
 type shellReader struct {
 	*shell
-	logical  map[string]int  // entry index by logical path
-	named    map[string]bool // the logical paths read so far
-	entries  []Entry
-	iconRels bool // whether to refuse a link Build writes for the icon
+	logical map[string]int  // entry index by logical path
+	named   map[string]bool // the logical paths read so far
+	entries []Entry
 }
 
 // element checks one script or link element and records it when it names
@@ -115,14 +114,14 @@ func (r *shellReader) element(n *html.Node) error {
 	return nil
 }
 
-// iconRel refuses a link relation Build writes itself for the icon.
+// iconRel refuses a link relation Build writes itself.
 func (r *shellReader) iconRel(n *html.Node, a html.Attribute) error {
-	if n.Data != linkElement || a.Key != relAttr || !r.iconRels {
+	if n.Data != linkElement || a.Key != relAttr {
 		return nil
 	}
 	for rel := range strings.FieldsSeq(lowerASCII(a.Val)) {
-		if slices.Contains(iconRels, rel) {
-			return fmt.Errorf("webbundle: shell %s carries a <link rel=%q>; Build writes the %s link from Config.Icon", r.name, a.Val, rel)
+		if field, ok := refusedRels[rel]; ok {
+			return fmt.Errorf("webbundle: shell %s carries <link rel=%q>; Build writes it from %s", r.name, a.Val, field)
 		}
 	}
 	return nil

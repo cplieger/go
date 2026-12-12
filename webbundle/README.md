@@ -2,9 +2,9 @@
 
 [![Go Reference](https://pkg.go.dev/badge/github.com/cplieger/go/webbundle.svg)](https://pkg.go.dev/github.com/cplieger/go/webbundle) [![Go version](https://img.shields.io/github/go-mod/go-version/cplieger/go?filename=webbundle%2Fgo.mod)](https://github.com/cplieger/go/blob/main/webbundle/go.mod)
 
-webbundle builds your single-page app's web bundle with esbuild at build time. It writes content-hashed scripts and stylesheets, the shells that name them, icons, licence notices and the manifest this repository's `httpserver.SPA` serves.
+webbundle builds your single-page app's web bundle with esbuild at build time. It writes content-hashed scripts and stylesheets, the shells that name them, every icon drawn from one SVG mark, licence notices and the web app manifest this repository's `httpserver.SPA` serves.
 
-It replaces the bundle program each app writes around esbuild's Go API. It runs from your Dockerfile's builder stage and from `go generate`, never in your app binary, and needs no Node process once your npm packages are installed. It depends on esbuild, `go/httpserver`, and `golang.org/x/net` (its HTML parser reads the shells), and is licensed under Apache-2.0.
+It replaces the bundle program each app writes around esbuild's Go API. It runs from your Dockerfile's builder stage and from `go generate`, never in your app binary, and needs no Node process once your npm packages are installed. It depends on esbuild, `go/httpserver`, `golang.org/x/net` (its HTML parser reads the shells), and oksvg and rasterx (they draw the icons), and is licensed under Apache-2.0.
 
 ## Why use it
 
@@ -15,7 +15,7 @@ webbundle is built for a Go server that serves a TypeScript front end through `h
 - A shell with an inline script, an inline style or an event handler fails the build, so the strict Content-Security-Policy of `SPA` never blocks your page.
 - An import of a package you did not allow fails the build with the chain of imports that reached it.
 - Each bundled package's licence files, and those beside your own vendored files, ship in the tree; a package or a vendored font with none fails the build.
-- Your committed icon SVG and PNGs give the favicon, touch icon and manifest icons, including maskable and monochrome ones.
+- One committed SVG mark gives every icon: the tab icon, the touch icon, and the manifest's maskable and monochrome icons, drawn at build time. Your manifest is four Go fields, and `Build` writes the rest.
 - A refused build leaves `Out` as it was, and one that fails after clearing it leaves no `bundle.json`, so `SPA` started on that tree serves none of it.
 
 Consider [Vite](https://vite.dev) if you want a dev server with hot module replacement, which webbundle does not have.
@@ -35,6 +35,8 @@ Your bundle program fills one `Config` and calls `Build`. The shells name each e
 package main
 
 import (
+	_ "embed"
+	"encoding/json"
 	"flag"
 	"log"
 	"os"
@@ -45,12 +47,22 @@ import (
 	"example.com/app/internal/webui"
 )
 
+// themeColour is the file @cplieger/ui's cp-shell-colours writes for the
+// app's seeds.
+//
+//go:embed theme-color.gen.json
+var themeColour []byte
+
 func main() {
 	pages := flag.Bool("pages", false, "write the page table and corpus, then stop")
 	flag.Parse()
 	if *pages {
 		writePages()
 		return
+	}
+	var theme webbundle.ThemeColor
+	if err := json.Unmarshal(themeColour, &theme); err != nil {
+		log.Fatal(err)
 	}
 	_, err := webbundle.Build(webbundle.Config{
 		Src:       "web",
@@ -62,14 +74,14 @@ func main() {
 			{Name: "app", Path: "src/main.ts", Kind: webbundle.Module},
 			{Name: "app", Path: "src/app.css", Kind: webbundle.Style},
 		},
-		Icon: "brand/icon.svg",
-		IconPNGs: map[webbundle.IconPNG]string{
-			{Purpose: webbundle.PurposeAny, Size: 32}:  "brand/icon-32.png",
-			{Purpose: webbundle.PurposeAny, Size: 180}: "brand/icon-180.png",
-			{Purpose: webbundle.PurposeAny, Size: 192}: "brand/icon-192.png",
-			{Purpose: webbundle.PurposeAny, Size: 512}: "brand/icon-512.png",
+		Brand:      webbundle.Brand{Mark: "brand/mark.svg", Fill: "#3372bf"},
+		ThemeColor: theme,
+		Manifest: webbundle.Manifest{
+			Name:        "Example Library",
+			ShortName:   "Library",
+			Description: "Browse and search your library.",
+			Shortcuts:   []webbundle.Shortcut{{Name: "Search", URL: "/search", Icon: "search"}},
 		},
-		Manifest: "manifest.json",
 	})
 	if err != nil {
 		log.Fatal(err)
@@ -113,7 +125,7 @@ Commit an `Out/.gitignore` that ignores everything else in the folder, so `//go:
 
 ## API
 
-- Building: `Build` with `Config`, `Entry`, `EntryKind` (`Module`, `Classic`, `Style`), `IconPNG` (`IconPurpose`: `PurposeAny`, `PurposeMaskable`, `PurposeMonochrome`) and `Result` (with `Output`, what each built script holds), and `Engines` (`Engine`) for the pinned browser versions.
+- Building: `Build` with `Config`, `Brand`, `ThemeColor` (`Colours`), `Manifest` (`Shortcut`), `Entry`, `EntryKind` (`Module`, `Classic`, `Style`) and `Result` (with `Output`, what each built script holds), and `Engines` (`Engine`) for the pinned browser versions.
 - Page files: `RenderPages` and `RenderPageCorpus`, which read `Page`.
 - One stylesheet: `BuildStyle` (`Stylesheet`) and the `cmd/style` command.
 
