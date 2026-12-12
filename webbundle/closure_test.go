@@ -285,6 +285,31 @@ func TestBuildRefusesEntryLinkedOutsideSrc(t *testing.T) {
 	})
 }
 
+const nestedUI = "node_modules/@cplieger/fixture-a/node_modules/@cplieger/fixture-ui/"
+
+// workerCopy is a copy of @cplieger/fixture-ui at root whose ./worker export
+// imports a sibling and a module outside src/worker/, as @cplieger/ui's
+// worker imports its shared notifications module; worker is the source of
+// src/worker/worker.js.
+func workerCopy(root, version, worker string) files {
+	return files{
+		root + "package.json":                    `{"name": "@cplieger/fixture-ui", "version": "` + version + `", "type": "module", "exports": {"./theme": "./src/theme.js", "./tokens": "./src/tokens.js", "./worker": "./src/worker/worker.js"}}`,
+		root + "LICENSE":                         "fixture-ui licence\n",
+		root + "src/tokens.js":                   "export const dark = \"TOKENS_MARKER\";\n",
+		root + "src/worker/worker.js":            worker,
+		root + "src/worker/queue.js":             "export const queue = [];\n",
+		root + "src/notifications/shared/ids.js": "export function id(n) { return \"cp-\" + n; }\n",
+	}
+}
+
+func workerFiles(worker string) files {
+	f := workerCopy("node_modules/@cplieger/fixture-ui/", "2.0.0", worker)
+	f["src/prepaint.js"] = "import { start } from \"@cplieger/fixture-ui/worker\";\nstart(1);\n"
+	return f
+}
+
+const workerJS = "import { queue } from \"./queue.js\";\nimport { id } from \"../notifications/shared/ids.js\";\nexport function start(n) { queue.push(id(n)); self.postMessage(queue); }\n"
+
 // uiFiles is a package whose exports map names its files by subpaths that
 // are not their paths inside it, as @cplieger/ui's does; theme is the
 // source of src/theme.js.
@@ -324,7 +349,53 @@ func TestBuildAllowHoldsTheClosure(t *testing.T) {
 			name:  "PackageFileImportingASecondModule",
 			extra: uiFiles(themeTokens),
 			allow: []string{"@cplieger/fixture-ui/theme"},
-			want:  []string{"prepaint", "Allow", "node_modules/@cplieger/fixture-ui/src/theme.js -> node_modules/@cplieger/fixture-ui/src/tokens.js"},
+		},
+		{
+			name:  "WorkerExportOverItsGraph",
+			extra: workerFiles(workerJS),
+			allow: []string{"@cplieger/fixture-ui/worker"},
+		},
+		{
+			name: "WorkerImportingAnAppFile",
+			extra: func() files {
+				f := workerFiles(workerJS)
+				f["src/prepaint.js"] = "import { start } from \"@cplieger/fixture-ui/worker\";\nimport { help } from \"./helper.js\";\nstart(help());\n"
+				f["src/helper.js"] = "export function help() { return document.title; }\n"
+				return f
+			}(),
+			allow: []string{"@cplieger/fixture-ui/worker"},
+			want:  []string{"prepaint", "Allow", "src/prepaint.js -> src/helper.js"},
+		},
+		{
+			name:  "WorkerImportingASecondPackage",
+			extra: workerFiles("import { greet } from \"@cplieger/fixture-a\";\n" + workerJS + "greet(\"worker\");\n"),
+			allow: []string{"@cplieger/fixture-ui/worker"},
+			want:  []string{"prepaint", "Allow", "node_modules/@cplieger/fixture-ui/src/worker/worker.js -> node_modules/@cplieger/fixture-a/index.js"},
+		},
+		{
+			// The entry reaches tokens.js itself, not through the worker
+			// export's file, so the worker item does not cover it.
+			name: "PackageFileOffTheExportsGraph",
+			extra: func() files {
+				f := workerFiles(workerJS)
+				f["src/prepaint.js"] = "import { start } from \"@cplieger/fixture-ui/worker\";\nimport { dark } from \"@cplieger/fixture-ui/tokens\";\nstart(dark);\n"
+				return f
+			}(),
+			allow: []string{"@cplieger/fixture-ui/worker"},
+			want:  []string{"prepaint", "Allow", "src/prepaint.js -> node_modules/@cplieger/fixture-ui/src/tokens.js"},
+		},
+		{
+			// A second installed copy is covered by the same item, over its
+			// own graph.
+			name: "WorkerInANestedCopy",
+			extra: func() files {
+				f := workerFiles(workerJS)
+				maps.Copy(f, workerCopy(nestedUI, "1.0.0", workerJS))
+				f["src/prepaint.js"] = "import { start } from \"@cplieger/fixture-ui/worker\";\nimport { greet } from \"@cplieger/fixture-a\";\nstart(greet);\n"
+				f["node_modules/@cplieger/fixture-a/index.js"] = "import { start } from \"@cplieger/fixture-ui/worker\";\nexport function greet(to) { start(to); }\n"
+				return f
+			}(),
+			allow: []string{"@cplieger/fixture-ui/worker", "@cplieger/fixture-a"},
 		},
 		{
 			name:  "BothPackageFiles",
@@ -410,6 +481,46 @@ func TestBuildAllowHoldsTheClosure(t *testing.T) {
 			t.Errorf("the prepaint entry holds %q, want the store file's script", js)
 		}
 	})
+	t.Run("WorkerThroughASymlinkedPackage", func(t *testing.T) {
+		t.Parallel()
+		const store = "node_modules/.pnpm/@cplieger+fixture-ui@2.0.0/node_modules/@cplieger/fixture-ui/"
+		f := workerCopy(store, "2.0.0", workerJS)
+		f["src/prepaint.js"] = "import { start } from \"@cplieger/fixture-ui/worker\";\nstart(1);\n"
+		c := newFixture(t, f)
+		symlink(t, c.Src, "../.pnpm/@cplieger+fixture-ui@2.0.0/node_modules/@cplieger/fixture-ui", "node_modules/@cplieger/fixture-ui")
+		c.Entries[2].Allow = []string{"@cplieger/fixture-ui/worker"}
+		mustBuild(t, c)
+	})
+	// Module entries share one esbuild run and one metafile, so another
+	// module entry importing the export must not cover the file for app.
+	for name, other := range map[string]bool{"ModuleEntryOffTheExportsGraph": false, "ModuleEntryOffTheExportsGraphBesideAnother": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c := withOtherModule(t, uiFiles(themeTokens), other)
+			c.Entries[0].Allow = []string{"@cplieger/fixture-ui/theme"}
+			buildRefused(t, c, "\"app\"", "bundles node_modules/@cplieger/fixture-ui/src/tokens.js, which its Allow does not name", "src/app.ts -> node_modules/@cplieger/fixture-ui/src/tokens.js")
+			unbuilt(t, c.Out)
+		})
+	}
+}
+
+// withOtherModule is the fixture with extra, an app entry importing
+// @cplieger/fixture-ui/tokens itself, and, when other is set, a second module
+// entry the shell loads, importing @cplieger/fixture-ui/theme, whose file
+// imports tokens.js.
+func withOtherModule(t *testing.T, extra files, other bool) webbundle.Config {
+	t.Helper()
+	f := files{
+		"src/app.ts":   "import { dark } from \"@cplieger/fixture-ui/tokens\";\nconsole.log(dark);\n",
+		"src/other.ts": "import { apply } from \"@cplieger/fixture-ui/theme\";\napply();\n",
+	}
+	maps.Copy(f, extra)
+	c := newFixture(t, f)
+	if other {
+		c.Entries = append(c.Entries, webbundle.Entry{Name: "other", Path: "src/other.ts", Kind: webbundle.Module})
+		writeFiles(t, c.Src, files{"index.html": strings.Replace(fixtureShell, "</body>", "<script type=\"module\" src=\"/other.js\"></script>\n</body>", 1)})
+	}
+	return c
 }
 
 // Forbid and Allow share one matcher, so a Forbid item of each shape fires.
@@ -427,6 +538,18 @@ func TestBuildForbidMatchesEveryShape(t *testing.T) {
 			extra:  uiFiles(themeTokens),
 			forbid: []string{"@cplieger/fixture-ui/tokens"},
 			want:   []string{"prepaint", "@cplieger/fixture-ui/tokens", "node_modules/@cplieger/fixture-ui/src/theme.js -> node_modules/@cplieger/fixture-ui/src/tokens.js"},
+		},
+		{
+			// Forbidding an export forbids what its file reaches inside its
+			// package, though the file itself puts no byte in the bundle.
+			name: "ExportsGraph",
+			extra: func() files {
+				f := uiFiles("export { dark } from \"./tokens.js\";\n")
+				f["src/prepaint.js"] = "import { dark } from \"@cplieger/fixture-ui/theme\";\ndocument.documentElement.dataset.theme = dark;\n"
+				return f
+			}(),
+			forbid: []string{"@cplieger/fixture-ui/theme"},
+			want:   []string{"prepaint", "@cplieger/fixture-ui/theme", "node_modules/@cplieger/fixture-ui/src/theme.js -> node_modules/@cplieger/fixture-ui/src/tokens.js"},
 		},
 		{
 			name:   "PackageFileNotReached",
@@ -472,6 +595,16 @@ func TestBuildForbidMatchesEveryShape(t *testing.T) {
 				buildRefused(t, c, tc.want...)
 				return
 			}
+			mustBuild(t, c)
+		})
+	}
+	// app reaches tokens.js itself; another module entry reaching it through
+	// the theme export, in the same esbuild run, does not make app reach theme.
+	for name, other := range map[string]bool{"ModuleEntryOffTheExportsGraph": false, "ModuleEntryOffTheExportsGraphBesideAnother": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c := withOtherModule(t, uiFiles(themeTokens), other)
+			c.Entries[0].Forbid = []string{"@cplieger/fixture-ui/theme"}
 			mustBuild(t, c)
 		})
 	}
@@ -627,8 +760,15 @@ func TestBuildJudgesOnlyTheFilesThatShip(t *testing.T) {
 			name:     "UsedPackageFileUnderAllow",
 			used:     true,
 			packages: allPackages,
+			allow:    []string{"@cplieger/fixture-ui/lifetime", "./src/used.js", "./src/vendor", "./src/pointer.js", "sidefree"},
+			want:     []string{"prepaint", "Allow", "src/prepaint.js -> node_modules/@cplieger/fixture-ui/src/theme.js"},
+		},
+		{
+			name:     "UsedPackageFileOnTheExportsGraph",
+			used:     true,
+			packages: allPackages,
 			allow:    []string{"@cplieger/fixture-ui/theme", "./src/used.js", "./src/vendor", "./src/pointer.js", "sidefree"},
-			want:     []string{"prepaint", "Allow", "node_modules/@cplieger/fixture-ui/src/theme.js -> node_modules/@cplieger/fixture-ui/src/lifetime/watch.js"},
+			has:      []string{uiNotice},
 		},
 		{
 			name:     "UsedOwnFileUnderAllow",

@@ -1,103 +1,130 @@
-# Icons
+# Icons, the head block and the manifest
 
-This page covers the icon files and the web app manifest `Build` writes from your committed icon SVG and PNGs, for a developer giving an app its favicon and home screen icon.
+This page covers what `Build` draws and writes from your app's brand mark and manifest fields, for a developer giving an app its tab icon, home screen icon and install identity. You commit one SVG and set three `Config` fields; `Build` writes every icon PNG, the head block in each shell and the manifest.
 
-## What Build writes
-
-Set `Config.Icon` to the app's icon, an `.svg` file under `Src`, and `Config.IconPNGs` to the PNGs you export from it and commit under `Src`. `IconPNGs` is keyed by `IconPNG{Purpose, Size}`, and `Build` needs these PNGs, each a square of its size:
-
-| Purpose | Sizes | Where it goes |
-| --- | --- | --- |
-| `PurposeAny` | 32, 180, 192 and 512 px | 32 px for the browser tab, 180 px for `apple-touch-icon`, 192 and 512 px for the manifest. Required with `Icon` |
-| `PurposeMaskable` | 192 and 512 px | The manifest only, listed as `maskable`. Optional; it needs `Manifest` |
-| `PurposeMonochrome` | 192 and 512 px | The manifest only, listed as `monochrome`. Optional; it needs `Manifest` |
+## The brand block
 
 ```go
 webbundle.Config{
 	// ...
-	Icon: "brand/icon.svg",
-	IconPNGs: map[webbundle.IconPNG]string{
-		{Purpose: webbundle.PurposeAny, Size: 32}:       "brand/icon-32.png",
-		{Purpose: webbundle.PurposeAny, Size: 180}:      "brand/icon-180.png",
-		{Purpose: webbundle.PurposeAny, Size: 192}:      "brand/icon-192.png",
-		{Purpose: webbundle.PurposeAny, Size: 512}:      "brand/icon-512.png",
-		{Purpose: webbundle.PurposeMaskable, Size: 192}: "brand/maskable-192.png",
-		{Purpose: webbundle.PurposeMaskable, Size: 512}: "brand/maskable-512.png",
+	Brand: webbundle.Brand{Mark: "brand/mark.svg", Fill: "#3372bf"},
+	ThemeColor: theme, // decoded from the JSON file ui's cp-shell-colours writes
+	Manifest: webbundle.Manifest{
+		Name:        "Example Library",
+		ShortName:   "Library",
+		Description: "Browse and search your library.",
+		Shortcuts:   []webbundle.Shortcut{{Name: "Search", URL: "/search", Icon: "search"}},
 	},
-	Manifest: "manifest.json",
 }
 ```
 
-`Build` writes these files under `assets/`, each with a content hash in its name and listed in `bundle.json`:
+- `Brand.Mark` is an SVG under `Src`: one shape drawn in `currentColor`, or with no `fill` at all. Every icon is drawn from it.
+- `Brand.Fill` is the opaque `#rrggbb` colour behind the mark on every opaque icon.
+- `Brand.Tile`, `Brand.Maskable` and `Brand.Monochrome` are optional SVGs under `Src` that replace one generated composition each (see [Overrides](#overrides)).
+- `ThemeColor` holds `@cplieger/ui`'s header and page colours in each theme. Its JSON tags match the file ui's `cp-shell-colours` writes for your seeds, so the bundle program decodes that file straight into the field.
+- `Manifest` holds the app's own four manifest members (see [The manifest](#the-manifest)).
 
-- the SVG itself, as it is in `Src`
-- each PNG, as it is in `Src`, named after its file, such as `assets/icon-32-17bfe12faa092c13.png`
-- with `Config.Manifest`, `manifest.webmanifest`, and the files its `src` members name
+All three fields are required on every build.
 
-A file name may hold any character a URL reads otherwise, such as `#` or `%`: each URL `Build` writes escapes it, so `brand/mark#dark-32.png` is linked as `/assets/mark%23dark-32-<hash>.png`.
+## The icon set
 
-It then appends these elements to each shell's head element, so they are written right before `</head>`:
+Each composition is drawn on a square canvas of the output size. "Fit" scales the SVG's view box uniformly to the largest size inside a centred square box, so a wide or tall mark keeps its proportions and the band it leaves is `Fill`.
+
+| Output | Sizes, px | Composition | Where it is listed |
+| --- | --- | --- | --- |
+| `any` | 32, 180, 192, 512 | `Fill` full-bleed, the mark fit inside a box of 70% of the side, in the ink colour | 32 as the tab's `rel="icon"`, 180 as `apple-touch-icon`, 192 and 512 in the manifest with no `purpose` |
+| `maskable` | 192, 512 | `Fill` full-bleed, the mark fit inside the square inscribed in the centred circle of radius 40% (a box of 56.57% of the side, the [safe zone](https://www.w3.org/TR/appmanifest/#icon-masks)), in the ink colour | the manifest, `"purpose": "maskable"` |
+| `monochrome` | 96, 192, 512 | the mark fit inside a box of 80% of the side on transparency, every pixel white with its alpha kept | 192 and 512 in the manifest, `"purpose": "monochrome"`; 96 is the notification badge |
+| shortcut | 192 | the `any` composition with the shortcut's ui icon in place of the mark | the shortcut's `icons` |
+| the mark | SVG | the mark's bytes unchanged | the tab's `rel="icon"` `type="image/svg+xml"` |
+
+- **The ink colour** is black or white, whichever has the higher [WCAG contrast ratio](https://www.w3.org/TR/WCAG21/#dfn-contrast-ratio) with `Fill`, white on a tie. It is the rule CSS [`contrast-color()`](https://drafts.csswg.org/css-color-5/#contrast-color) applies and ui's `--cp-on-brand` uses, and either choice clears 4.5:1 for any `Fill`.
+- **One colour**: the mark is drawn once into an alpha mask and the ink is painted through it, so a shape with no `fill` and one in `currentColor` draw the same.
+- **Opacity**: every `any`, `maskable` and shortcut PNG is opaque, so iOS never shows the 180 px `apple-touch-icon` on a black square.
+- **The tab icon** is the 32 px tile and the SVG mark as drawn. The mark holds no `style`, so it has no dark variant: draw one that reads on light and dark tab strips.
+- **File names**: `assets/icon-any-192-<hash>.png`, `assets/icon-maskable-512-<hash>.png`, `assets/icon-monochrome-96-<hash>.png`, `assets/shortcut-search-192-<hash>.png`, and the mark under its own file's name, such as `assets/mark-<hash>.svg`. Each URL `Build` writes escapes a character a URL reads otherwise, so `brand/mark#1.svg` is linked as `/assets/mark%231-<hash>.svg`. Two builds of one input with one Go, oksvg and rasterx version on one CPU architecture write the same bytes; an amd64 and an arm64 build can draw an edge pixel differently, because Go fuses floating-point multiply-adds on arm64, so each architecture's tree has its own icon and manifest hashes and `CP_BUILD` id.
+
+`Build` writes no `apple-touch-icon` at 120, 152 or 167 px, no startup image, no `favicon.ico` (`httpserver.SPA` answers it with an empty 204), no `mask-icon`, no `msapplication-*` element or `browserconfig.xml`, no 256 or 384 px icon, and no icon listed as `"any maskable"`: art drawn for the safe zone looks small unmasked, and art drawn to the edge loses its edges under a mask.
+
+### Overrides
+
+- `Brand.Tile` replaces the `any` composition: the SVG is fit full-bleed over `Fill` and drawn as written, its `currentColor` read as the ink.
+- `Brand.Maskable` replaces the `maskable` composition the same way. Keep its art inside the safe zone yourself.
+- `Brand.Monochrome` replaces the silhouette: it is fit inside the same 80% box and only its alpha is kept, so its colours never reach the PNG.
+
+An override is drawn, not shipped, and may hold any colour.
+
+## The SVG rules
+
+`Build` checks the mark, each override and each shortcut icon before it draws anything, and refuses a file that breaks one of these rules, naming the field, the file and what it found:
+
+- It is a regular file under `Src`, ends in `.svg`, and is at most 256 KiB.
+- It parses as XML whose root is `svg` in the SVG namespace, with a `viewBox` of four numbers whose width and height are positive, or, with no `viewBox`, positive unitless `width` and `height`.
+- No element anywhere is `text`, `filter`, `mask`, `clipPath`, `image`, `foreignObject` or `style`, in any namespace: the drawing library does not draw them as a browser does.
+- Every `href` and `xlink:href` is a same-document `#id`.
+- `currentColor` is spelled exactly so. `currentcolor` or `CurrentColor` is refused, because the drawing library replaces only that spelling.
+- No element is hidden: a `display` of `none`, or a `visibility` of `hidden` or `collapse`, as an attribute or as a declaration in a `style` attribute, in any case, is refused, because the drawing library draws hidden shapes and the browser does not. An editor's hidden layer is the usual source: delete the hidden shapes.
+- The mark alone is one colour: every `fill`, `stroke`, `color` and `stop-color`, as an attribute or as a declaration in a `style` attribute, is `currentColor` or `none`. A two-colour mark, such as a coloured tile with light strokes, is refused, because its silhouette would be one solid block. Put coloured art in `Brand.Tile` and `Brand.Maskable` instead.
+
+A file that passes these checks and still draws nothing, with no pixel of any alpha at 192 px, fails the build after `Out` is cleared, naming the file.
+
+## Shortcut icons
+
+A shortcut's `Icon` names a `@cplieger/ui` icon, such as `"search"`: the file `node_modules/@cplieger/ui/icons/svg/<Icon>.svg` under `Src`. The name is lower-case letters and digits in words joined by single hyphens. A name with no file fails the build before `Out` is cleared, naming the shortcut's field and the icon. The icon ships as a file of `@cplieger/ui`, so the bundle's licence notices carry ui's and Lucide's notices. Two shortcuts with one icon share one PNG.
+
+## The head block
+
+`Build` puts these elements into each shell's head, in this order:
 
 ```html
-<link rel="icon" href="/assets/icon-84ec58577e86f6b6.svg" type="image/svg+xml"/>
-<link rel="icon" href="/assets/icon-32-17bfe12faa092c13.png" sizes="32x32" type="image/png"/>
-<link rel="apple-touch-icon" href="/assets/icon-180-2fb7d3acde97a5c4.png"/>
-<link rel="manifest" href="/assets/manifest-9d84059a25eb421c.webmanifest"/>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"/>
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="<ThemeColor.Light.Shell>"/>
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="<ThemeColor.Dark.Shell>"/>
+<meta name="apple-mobile-web-app-status-bar-style" content="default"/>
+<link rel="icon" href="/assets/mark-<hash>.svg" type="image/svg+xml"/>
+<link rel="icon" href="/assets/icon-any-32-<hash>.png" sizes="32x32" type="image/png"/>
+<link rel="apple-touch-icon" href="/assets/icon-any-180-<hash>.png" sizes="180x180"/>
+<link rel="manifest" href="/assets/manifest-<hash>.webmanifest"/>
 ```
 
-A shell that already carries an `icon`, `apple-touch-icon` or `manifest` link fails the build. With no `Icon`, no link is added, and `SPA` answers `/favicon.ico` with an empty 204.
+- **Placement**: the block goes right after the head's `<meta charset>` element, or first in the head when it has none. `<meta charset>` stays first, so it stays inside the first 1,024 bytes the browser reads to find the encoding. A shell with no `<head>` in its source gets the block first in the head the parser makes.
+- **Before the prepaint script**: `@cplieger/ui`'s prepaint script, a blocking script in the head, rewrites the two `theme-color` metas to the theme the page shows, and a blocking script sees only the elements parsed before it. Keep the shell's prepaint `<script>` after `<meta charset>`.
+- **`viewport-fit=cover`** lets the page draw under a notch in landscape; ui's frame pads its sides with the safe-area insets.
+- **The status bar**: `default` gives an installed iOS app a status bar coloured by `theme-color`. `black-translucent` is never written: iPadOS from Safari 26 blurs the page under a translucent bar, and iOS keeps the value the app had when it was installed.
+
+A shell that carries any of these elements fails the build before `Out` is cleared, naming the shell, the element and what `Build` writes it from. The check covers a `<link>` whose `rel` holds `icon`, `apple-touch-icon`, `apple-touch-icon-precomposed` or `manifest`, and a `<meta>` whose `name` is `viewport`, `theme-color` or `apple-mobile-web-app-status-bar-style`, compared ASCII case-insensitively and anywhere in the document. Drop the shell's own `<meta name="viewport">`: `Build` writes it. Any other `<meta>`, such as a `description`, is the shell's and is kept.
 
 ## The manifest
 
-`Config.Manifest` names your manifest, a JSON file under `Src` holding every member but `icons`:
+`Build` writes `assets/manifest-<hash>.webmanifest` with these members, in this order:
 
 ```json
 {
-  "name": "Example",
-  "short_name": "Example",
+  "id": "/",
+  "name": "<Manifest.Name>",
+  "short_name": "<Manifest.ShortName>",
+  "description": "<Manifest.Description>",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "theme_color": "#1d4ed8",
-  "background_color": "#ffffff",
-  "shortcuts": [
-    {"name": "Library", "url": "/library", "icons": [{"src": "icons/library.png", "sizes": "96x96", "type": "image/png"}]}
-  ]
+  "launch_handler": {"client_mode": "focus-existing"},
+  "theme_color": "<ThemeColor.Light.Shell>",
+  "background_color": "<ThemeColor.Light.Page>",
+  "color_scheme_dark": {"theme_color": "<ThemeColor.Dark.Shell>", "background_color": "<ThemeColor.Dark.Page>"},
+  "icons": ["any 192, any 512, maskable 192, maskable 512, monochrome 192, monochrome 512"],
+  "shortcuts": [{"name": "<Shortcut.Name>", "url": "<Shortcut.URL>", "icons": [{"src": "/assets/shortcut-<icon>-192-<hash>.png", "sizes": "192x192", "type": "image/png"}]}]
 }
 ```
 
-`Build` passes every member through, so a new member needs no new webbundle release. It writes `icons` itself, and replaces each `src` member, at any depth, with the served URL of that file written as a hashed asset. A `src` is the path of an image file under `Src` from the manifest's folder, as a browser resolves it from the manifest's URL. The manifest above, with the `IconPNGs` of the example above, is written as:
+Each icon is `{"src", "sizes", "type": "image/png"}`, with `"purpose"` on the maskable and monochrome ones. `shortcuts` is left out when the app has none. The manifest is written one member per line with two-space indent.
 
-```json
-{
-  "background_color": "#ffffff",
-  "display": "standalone",
-  "icons": [
-    {"sizes": "192x192", "src": "/assets/icon-192-b94dbe2a375f68a2.png", "type": "image/png"},
-    {"sizes": "512x512", "src": "/assets/icon-512-1a88ae90e125883d.png", "type": "image/png"},
-    {"purpose": "maskable", "sizes": "192x192", "src": "/assets/maskable-192-ad7f663711a8f9c0.png", "type": "image/png"},
-    {"purpose": "maskable", "sizes": "512x512", "src": "/assets/maskable-512-f2fd495ad549f315.png", "type": "image/png"}
-  ],
-  "name": "Example",
-  "scope": "/",
-  "short_name": "Example",
-  "shortcuts": [
-    {"icons": [{"sizes": "96x96", "src": "/assets/library-9c61ea8739f4a0dd.png", "type": "image/png"}], "name": "Library", "url": "/library"}
-  ],
-  "start_url": "/",
-  "theme_color": "#1d4ed8"
-}
-```
+Four members are the app's:
 
-The members come out sorted by name, indented one per line. `Build` checks the members it knows:
+| Field | Rule |
+| --- | --- |
+| `Manifest.Name` | 1 to 45 runes, shown in install dialogs |
+| `Manifest.ShortName` | 1 to 12 runes, shown under the icon and in launchers, which truncate a longer one |
+| `Manifest.Description` | 1 to 300 runes, shown in Chromium's install dialog |
+| `Manifest.Shortcuts` | at most 3, each with a `Name` of 1 to 45 runes, a root-relative `URL` of at most 512 bytes, and a ui `Icon` |
 
-- `name` is a string that is not blank.
-- `theme_color` and `background_color`, when present, are `#rrggbb` colours.
-- `id`, `start_url`, `scope`, each shortcut's `url` and `share_target.action` are root-relative URLs, such as `/library?view=grid`, with no dot segment.
-- All of them but `id` lie inside the scope, as the [manifest spec](https://www.w3.org/TR/appmanifest/#dfn-within-scope) defines it: the scope's path is a prefix of theirs. The scope is the `scope` member or, with none, the folder of `start_url`. With neither, the scope is the folder of the page the app is installed from, and `Build` checks only that each URL is root-relative.
-
-## Maskable and monochrome icons
-
-An installed app's launcher may crop its icon to a circle or another shape. Commit `PurposeMaskable` PNGs drawn for that mask, with the art inside the central circle the [manifest spec](https://www.w3.org/TR/appmanifest/#icon-masks) calls the safe zone. A platform that consumes `monochrome` icons fills each one with a single colour of its choosing and keeps only its alpha ([purpose member](https://www.w3.org/TR/appmanifest/#purpose-member)): commit `PurposeMonochrome` PNGs drawn in one colour on transparency. A fully opaque full-colour icon renders there as a solid block of that colour.
-
-The manifest lists the `PurposeAny` icons with no purpose, then the maskable ones, then the monochrome ones. It never lists one icon with two purposes, such as `"any maskable"`: art drawn for the safe zone looks small unmasked, and art drawn to the edge loses its edges under a mask. Without a purpose's PNGs, the manifest lists no icon of that purpose. The shells never link a maskable or monochrome icon.
+Each text is valid UTF-8 with no control character and no white space at either end. Every other member is `Build`'s: an app cannot set `display_override`, `orientation`, `categories`, `screenshots`, `share_target`, `protocol_handlers`, `file_handlers` or any other.
