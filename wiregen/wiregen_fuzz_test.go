@@ -139,11 +139,13 @@ func FuzzConstTSName(f *testing.F) {
 	f.Add("foo\x00bar")
 
 	f.Fuzz(func(t *testing.T, input string) {
-		// validateConstants rejects exactly the TSNames that sanitize to an
-		// empty identifier; everything it accepts must emit a valid one below.
+		// validateConstants rejects a TSName that sanitizes to an empty
+		// identifier or to an ES-module reserved binding ("ex   port" gives
+		// "export", #676); every other TSNames must emit a valid identifier
+		// below.
 		r, err := newGenerator(&Registry{Constants: []Const{{TSName: input, Value: 42}}}, []Option{WithTSDir(".")})
 		if err != nil {
-			if sanitizeTSIdent(input) != "" {
+			if id := sanitizeTSIdent(input); id != "" && !esBindingReserved[id] {
 				t.Errorf("newGenerator rejected sanitizable TSName %q: %v", input, err)
 			}
 			return
