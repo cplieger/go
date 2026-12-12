@@ -290,19 +290,21 @@ func (s *Service) appChecks(ctx context.Context, tx Tx, a *attempt) (done bool, 
 // built is a delivery's message as buildSend built it in a View, with the
 // rows it was built from.
 type built struct {
-	toast, sub, binding, endpoint string
-	lang, origin, topic           string
-	urgency                       webpush.Urgency
-	payload                       []byte
-	rev                           uint64
-	private, replace, oversize    bool
+	binding, endpoint, lang    string
+	origin, topic              string
+	urgency                    webpush.Urgency
+	payload                    []byte
+	rev                        uint64
+	private, replace, oversize bool
 }
 
-// builtFrom reports whether b was built from the rows a's checks read.
+// builtFrom reports whether b was built from the rows a's checks read. Both
+// read one delivery's toast and subscription by id, so it compares every
+// field of them a payload reads that a write between the two can change.
 func (b *built) builtFrom(a *attempt) bool {
-	return b.toast == a.row.ID && b.rev == a.row.Rev && b.sub == a.sub.ID && b.binding == a.sub.Binding &&
-		b.endpoint == a.sub.Endpoint && b.lang == a.sub.Lang && b.origin == a.sub.Origin &&
-		b.private == a.sub.Private && b.replace == a.delivery.Replace
+	return b.rev == a.row.Rev && b.binding == a.sub.Binding && b.endpoint == a.sub.Endpoint &&
+		b.lang == a.sub.Lang && b.origin == a.sub.Origin && b.private == a.sub.Private &&
+		b.replace == a.delivery.Replace
 }
 
 // sendRows reads d's pending delivery, its open toast of a known kind and
@@ -343,7 +345,7 @@ func (s *Service) buildSend(ctx context.Context, tx Tx, d *DeliveryRow) (*built,
 		return nil, err
 	}
 	b := &built{
-		toast: row.ID, rev: row.Rev, sub: sub.ID, binding: sub.Binding, endpoint: sub.Endpoint,
+		rev: row.Rev, binding: sub.Binding, endpoint: sub.Endpoint,
 		lang: sub.Lang, origin: sub.Origin, private: sub.Private, replace: cur.Replace, urgency: k.Level.urgency(),
 	}
 	if isGatherer(k) {

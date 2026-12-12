@@ -141,9 +141,7 @@ type capSlot struct {
 // committed takes the pass's cap slots and counts its capped rows.
 func (d *decider) committed() {
 	for slot, n := range d.taken {
-		for range n {
-			d.s.capped.Take(slot.receiver, slot.end)
-		}
+		d.s.capped.Add(slot.receiver, slot.end, n)
 	}
 	for range d.capped {
 		d.s.metrics.pushed.Inc(outcomeCapped)

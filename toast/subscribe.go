@@ -19,14 +19,13 @@ import (
 type subscribing struct {
 	now     time.Time
 	req     *SubscribeRequest
-	headNow func() (uint64, error) // Config.Head over the call's context, read again before the write
+	headNow func() (uint64, error) // Config.Head over the call's context, read in the write's transaction
 	account string
 	session string
 	device  string
 	host    string
 	epoch   string // read in the write's transaction
 	keyID   string // read in the write's transaction
-	head    uint64
 	private bool
 	// conflicted is set when the write met an endpoint conflict.
 	conflicted bool
@@ -234,13 +233,9 @@ func (s *Service) admit(ctx context.Context, p Principal, req *SubscribeRequest)
 	if fields = append(fields, checkBody(req)...); len(fields) > 0 {
 		return nil, fields
 	}
-	head, err := s.cfg.Head(ctx)
-	if err != nil {
-		return nil, ErrStarting
-	}
 	return &subscribing{
 		now: s.clock.Now(), req: req, account: p.Account, session: p.Session, device: p.Device,
-		host: ep.Host, head: head, private: req.Private == nil || *req.Private,
+		host: ep.Host, private: req.Private == nil || *req.Private,
 		headNow: func() (uint64, error) { return s.cfg.Head(ctx) },
 	}, nil
 }
@@ -375,7 +370,7 @@ func (w *subscribing) place(tx Tx, stored *SubscriptionRow, found bool, inst str
 	if err != nil {
 		return SubscriptionRow{}, ErrStarting
 	}
-	row.CreatedSeq, row.EndSeq = max(w.head, head), 0
+	row.CreatedSeq, row.EndSeq = head, 0
 	err = tx.PutSubscription(row)
 	if err != nil {
 		return SubscriptionRow{}, err

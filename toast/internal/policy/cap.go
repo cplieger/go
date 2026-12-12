@@ -17,10 +17,9 @@ type capHour struct {
 	count int
 }
 
-// Take counts one push for person in the hour ending at hourEnd (from
-// HourEnd) and answers true, or answers false and counts nothing when the
-// person already had CapPerHour pushes in that hour.
-func (c *Cap) Take(person string, hourEnd time.Time) bool {
+// Add counts n pushes for person in the hour ending at hourEnd (from
+// HourEnd). It refuses nothing: the caller asks Left before it decides.
+func (c *Cap) Add(person string, hourEnd time.Time, n int) {
 	if c.hours == nil {
 		c.hours = map[string]capHour{}
 	}
@@ -28,12 +27,8 @@ func (c *Cap) Take(person string, hourEnd time.Time) bool {
 	if !h.end.Equal(hourEnd) {
 		h = capHour{end: hourEnd}
 	}
-	if h.count >= CapPerHour {
-		return false
-	}
-	h.count++
+	h.count += n
 	c.hours[person] = h
-	return true
 }
 
 // Left answers how many pushes person may still take in the hour ending at

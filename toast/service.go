@@ -162,8 +162,9 @@ type loopBeats struct {
 // New checks cfg, CheckTable included, registers toast's six loops through
 // cfg.AddLoop, and returns a Service that has not started. It answers every
 // configuration error at once, joined and wrapping ErrConfig, an AddLoop
-// error among them; it reads nothing from the store, so it never fails for
-// a store, key or network reason.
+// error among them, and a Push that webpush.New refuses, as in every process
+// under GODEBUG=fips140=only; it reads nothing from the store, so it never
+// fails for a store, key or network reason.
 func New(cfg Config) (*Service, error) { //nolint:gocritic // hugeParam: an app passes Config as a literal, once
 	return newService(&cfg, clock.Wall, newWebpush)
 }

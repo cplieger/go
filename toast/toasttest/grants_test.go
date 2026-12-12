@@ -217,9 +217,8 @@ func TestSubscribe(t *testing.T) {
 		r := newGrantRig(t, WithConfig(func(cfg *toast.Config) {
 			cfg.Head = func(context.Context) (uint64, error) { return head.Add(1) - 1, nil }
 		}))
-		start := head.Load()
 		c := r.subscribe(testdata.Session(alice), subscribeReq(newDevice(t, 1)))
-		if row, _ := r.subscription(c.ID); row.CreatedSeq != head.Load()-1 || row.CreatedSeq <= start {
+		if row, _ := r.subscription(c.ID); row.CreatedSeq != head.Load()-1 {
 			t.Errorf("CreatedSeq = %d, want the head read in the write's transaction, %d", row.CreatedSeq, head.Load()-1)
 		}
 	})

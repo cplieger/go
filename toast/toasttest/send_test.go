@@ -5,7 +5,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -14,6 +13,7 @@ import (
 	"github.com/cplieger/go/toast"
 	"github.com/cplieger/go/toast/toasttest/testdata"
 	"github.com/cplieger/go/webpush"
+	"github.com/cplieger/go/webpush/pushtest"
 )
 
 // sendOnce raises in for alice after scripting f, and answers the row and
@@ -149,8 +149,12 @@ func TestAnswers(t *testing.T) {
 	})
 	t.Run("a proxy failure starts the refusal state once, fails an unlocked delivery and keeps a locked one", func(t *testing.T) {
 		f := &FakeSender{}
-		for _, proxy := range []func(*http.Request) (*url.URL, error){proxyFailing, proxyAt("ftp"), proxyAt("ftp")} {
-			f.fail(proxyFailure(t, proxy))
+		srv := pushtest.NewServer(t)
+		p := pushtest.NewProxy(t, srv)
+		p.SetStatus(http.StatusProxyAuthRequired)
+		f.fail(proxyFailure(t, proxyAt("ftp")))
+		for range 2 {
+			f.fail(proxyFailure(t, http.ProxyURL(p.URL())))
 		}
 		r, _, _ := newPushRig(t, WithSender(f))
 		r.raise(itemFailed("item:1"))
@@ -169,17 +173,6 @@ func TestAnswers(t *testing.T) {
 			t.Errorf("refusing lines = %+v, want one with code proxy", lines)
 		}
 	})
-	for reason, code := range map[webpush.Reason]string{webpush.ReasonHost: "host_removed", webpush.ReasonEndpoint: "refused", webpush.ReasonKey: "refused"} {
-		t.Run("a "+string(reason)+" refusal at send deletes the subscription", func(t *testing.T) {
-			r, _, c, _, _ := sendOnce(t, failing(t, reason), itemFailed("item:1"))
-			if _, found := r.subscription(c.ID); found {
-				t.Error("the subscription is kept")
-			}
-			if lines := r.log.named("toast.subscription.pruned"); len(lines) != 1 || lines[0].attrs["code"] != code {
-				t.Errorf("pruned lines = %+v, want code %s", lines, code)
-			}
-		})
-	}
 	t.Run("a payload refusal fails the delivery", func(t *testing.T) {
 		r, _, _, _, d := sendOnce(t, failing(t, webpush.ReasonPayload), itemFailed("item:1"))
 		if d.State != toast.DeliveryFailed || len(r.log.named("toast.payload.oversize")) != 1 {
@@ -208,6 +201,19 @@ func TestAnswers(t *testing.T) {
 			t.Errorf("subscription kept %v, pushes %d; want pruned unsent", found, len(f.Sent()))
 		}
 		if lines := r.log.named("toast.subscription.pruned"); len(lines) != 1 || lines[0].attrs["code"] != "host_removed" {
+			t.Errorf("pruned lines = %+v", lines)
+		}
+	})
+	t.Run("a stored row webpush refuses is pruned with no send", func(t *testing.T) {
+		r, f, c := newPushRig(t)
+		sub, _ := r.subscription(c.ID)
+		sub.Auth = "AAAA"
+		r.update(func(tx toast.Tx) error { return tx.PutSubscription(sub) })
+		r.raise(itemFailed("item:1"))
+		if _, found := r.subscription(c.ID); found || len(f.Sent()) != 0 {
+			t.Errorf("subscription kept %v, pushes %d; want pruned unsent", found, len(f.Sent()))
+		}
+		if lines := r.log.named("toast.subscription.pruned"); len(lines) != 1 || lines[0].attrs["code"] != "refused" {
 			t.Errorf("pruned lines = %+v", lines)
 		}
 	})

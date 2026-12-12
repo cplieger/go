@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -122,7 +123,7 @@ func baseConfig(r *loopRecord) toast.Config {
 		Table:        testdata.Table(),
 		Store:        NewMemStore(0, NewClock(serviceStart).Now),
 		Sealer:       testdata.Sealer(),
-		Push:         toast.PushConfig{Contact: "https://example.com/fixture"},
+		Push:         toast.PushConfig{Contact: fixtureContact},
 		Authorize:    testdata.NewRights().Authorize,
 		Active:       func(context.Context, string) (bool, error) { return true, nil },
 		Members:      func(context.Context, string) ([]string, error) { return nil, nil },
@@ -201,26 +202,6 @@ func TestNewConfig(t *testing.T) {
 			t.Errorf("New = %v, want ErrConfig", err)
 		}
 	})
-	for _, c := range []struct {
-		contact string
-		ok      bool
-	}{
-		{"https://example.com/fixture", true},
-		{"mailto:ops@example.com", true},
-		{"http://example.com", false},
-		{"https://", false},
-		{"mailto:", false},
-		{"", false},
-	} {
-		t.Run(fmt.Sprintf("contact %q", c.contact), func(t *testing.T) {
-			cfg := baseConfig(&loopRecord{})
-			cfg.Push.Contact = c.contact
-			_, err := toast.New(cfg)
-			if got := err == nil; got != c.ok {
-				t.Errorf("New with Contact %q = %v, want ok %v", c.contact, err, c.ok)
-			}
-		})
-	}
 }
 
 // TestNewRefusesFIPSOnly re-runs itself with GODEBUG=fips140=only, which
@@ -229,10 +210,15 @@ func TestNewConfig(t *testing.T) {
 func TestNewRefusesFIPSOnly(t *testing.T) {
 	if os.Getenv("TOAST_FIPS_CHILD") == "1" {
 		_, err := toast.New(baseConfig(&loopRecord{}))
-		fmt.Printf("NEW_CONFIG=%v\n", errors.Is(err, toast.ErrConfig) && strings.Contains(err.Error(), "fips140=only"))
+		msg := "<nil>"
+		if err != nil {
+			msg = err.Error()
+		}
+		fmt.Printf("NEW_CONFIG=%v\nNEW_ERR=%q\n", errors.Is(err, toast.ErrConfig), msg)
 		return
 	}
-	run := func(t *testing.T, godebug string) string {
+	// run answers the child's errors.Is(err, ErrConfig) and its error text.
+	run := func(t *testing.T, godebug string) (isConfig bool, msg string) {
 		t.Helper()
 		cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestNewRefusesFIPSOnly$", "-test.count=1")
 		cmd.Env = append(os.Environ(), "TOAST_FIPS_CHILD=1", "GODEBUG="+godebug)
@@ -240,21 +226,29 @@ func TestNewRefusesFIPSOnly(t *testing.T) {
 		if err != nil {
 			t.Fatalf("child: %v\n%s", err, out)
 		}
-		_, line, ok := strings.Cut(string(out), "NEW_CONFIG=")
-		if !ok {
-			t.Fatalf("child printed no NEW_CONFIG line:\n%s", out)
+		line := func(key string) string {
+			_, rest, ok := strings.Cut("\n"+string(out), "\n"+key+"=")
+			if !ok {
+				t.Fatalf("child printed no %s line:\n%s", key, out)
+			}
+			v, _, _ := strings.Cut(rest, "\n")
+			return v
 		}
-		got, _, _ := strings.Cut(line, "\n")
-		return got
+		msg, err = strconv.Unquote(line("NEW_ERR"))
+		if err != nil {
+			t.Fatalf("child's NEW_ERR line: %v\n%s", err, out)
+		}
+		return line("NEW_CONFIG") == "true", msg
 	}
 	t.Run("fips140 only", func(t *testing.T) {
-		if got := run(t, "fips140=only"); got != "true" {
-			t.Errorf("New under fips140=only wraps ErrConfig = %s, want true", got)
+		isConfig, msg := run(t, "fips140=only")
+		if !isConfig || !strings.Contains(msg, "fips140=only") {
+			t.Errorf("New under fips140=only = %q (wraps ErrConfig %v), want ErrConfig naming fips140=only", msg, isConfig)
 		}
 	})
 	t.Run("default", func(t *testing.T) {
-		if got := run(t, ""); got != "false" {
-			t.Errorf("New by default wraps ErrConfig = %s, want false", got)
+		if _, msg := run(t, ""); msg != "<nil>" {
+			t.Errorf("New by default = %q, want <nil>", msg)
 		}
 	})
 }

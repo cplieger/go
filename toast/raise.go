@@ -386,7 +386,8 @@ func (s *Service) windowKept(tx Tx, row, open *ToastRow, p *person) (bool, error
 
 // moveCount moves one count of row's window from oldKind's count key to
 // row's, with the members and open members unchanged, and rewrites the
-// window's fold or digest toast when it has one.
+// window's fold or digest toast when it has one and p's preferences include
+// it.
 func (s *Service) moveCount(tx Tx, row *ToastRow, oldKind string, p *person) error {
 	gk := s.kinds.byName[s.kinds.byName[row.Kind].Into]
 	w, found, err := tx.Window(row.Window)
@@ -399,7 +400,7 @@ func (s *Service) moveCount(tx Tx, row *ToastRow, oldKind string, p *person) err
 	if err := s.tally(tx, &w, groupOf(gk), row); err != nil {
 		return err
 	}
-	if w.Toast != "" {
+	if w.Toast != "" && s.includes(p, gk, "") {
 		if _, err := s.writeGatherer(tx, &w, gk, p, s.clock.Now()); err != nil {
 			return err
 		}

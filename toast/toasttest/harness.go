@@ -103,13 +103,16 @@ func NewHarness(t *testing.T, table *toast.Table, clock *Clock, store toast.Stor
 	return h
 }
 
+// fixtureContact is the Harness's Config.Push.Contact.
+const fixtureContact = "https://example.com/fixture"
+
 // config is the Harness's toast.Config over table, with o's changes.
 func (h *Harness) config(table *toast.Table, o *harnessOptions) toast.Config {
 	cfg := toast.Config{
 		Table:        table,
 		Store:        h.store,
 		Sealer:       testdata.Sealer(),
-		Push:         toast.PushConfig{Contact: "https://example.com/fixture"},
+		Push:         toast.PushConfig{Contact: fixtureContact},
 		App:          "Fixture",
 		Authorize:    testdata.NewRights().Authorize,
 		Active:       func(context.Context, string) (bool, error) { return true, nil },

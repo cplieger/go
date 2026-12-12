@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -716,6 +717,108 @@ func TestSendBuiltFromOlderRowsWaits(t *testing.T) {
 	}
 	if title := notification(t, pushes[0])["title"]; title != "renamed failed" {
 		t.Errorf("title = %q, want the words of the row as the Update read it", title)
+	}
+}
+
+// changeTx applies change to a delivery's subscription and delivery at the
+// first DeliveriesOf of a write transaction after a View read one, as a
+// write landing between a send's View and its Update.
+type changeTx struct {
+	toast.Tx
+	viewed, changed *atomic.Bool
+	change          func(*toast.SubscriptionRow, *toast.DeliveryRow)
+}
+
+func (c changeTx) DeliveriesOf(id string) ([]toast.DeliveryRow, error) {
+	if c.viewed.Load() && c.changed.CompareAndSwap(false, true) {
+		ds, err := c.Tx.DeliveriesOf(id)
+		if err != nil || len(ds) != 1 {
+			return nil, errors.Join(err, errors.New("want one delivery to change"))
+		}
+		sub, found, err := c.Subscription(ds[0].SubscriptionID)
+		if err != nil || !found {
+			return nil, errors.Join(err, errors.New("no subscription to change"))
+		}
+		c.change(&sub, &ds[0])
+		if err := errors.Join(c.PutSubscription(sub), c.PutDelivery(ds[0])); err != nil {
+			return nil, err
+		}
+	}
+	return c.Tx.DeliveriesOf(id)
+}
+
+func TestSendBuiltFromAnOlderSubscriptionWaits(t *testing.T) {
+	const apple = "https://web.push.apple.com/device-1"
+	cases := []struct {
+		name   string
+		apple  bool // the subscription is on Apple's host before the raise
+		change func(*toast.SubscriptionRow, *toast.DeliveryRow)
+		pushed func(t *testing.T, p Push) bool
+	}{
+		{
+			name:   "binding",
+			change: func(s *toast.SubscriptionRow, _ *toast.DeliveryRow) { s.Binding = "rebound" },
+			pushed: func(t *testing.T, p Push) bool { return cp(t, p)["binding"] == "rebound" },
+		},
+		{
+			name:   "endpoint",
+			change: func(s *toast.SubscriptionRow, _ *toast.DeliveryRow) { s.Endpoint = apple },
+			pushed: func(_ *testing.T, p Push) bool { return p.Payload["web_push"] != nil },
+		},
+		{
+			name:   "language",
+			change: func(s *toast.SubscriptionRow, _ *toast.DeliveryRow) { s.Lang = "ja" },
+			pushed: func(t *testing.T, p Push) bool { return notification(t, p)["lang"] == "ja" },
+		},
+		{
+			name:   "origin",
+			apple:  true,
+			change: func(s *toast.SubscriptionRow, _ *toast.DeliveryRow) { s.Origin = "https://moved.example.com" },
+			pushed: func(t *testing.T, p Push) bool {
+				return strings.HasPrefix(fmt.Sprint(notification(t, p)["navigate"]), "https://moved.example.com/")
+			},
+		},
+		{
+			name:   "private flag",
+			change: func(s *toast.SubscriptionRow, _ *toast.DeliveryRow) { s.Private = !s.Private },
+			pushed: func(t *testing.T, p Push) bool { return cp(t, p)["private"] == false },
+		},
+		{
+			name:   "replace",
+			change: func(_ *toast.SubscriptionRow, d *toast.DeliveryRow) { d.Replace = true },
+			pushed: func(t *testing.T, p Push) bool { return notification(t, p)["silent"] == true },
+		},
+	}
+	for _, c := range cases {
+		t.Run("a changed "+c.name+" sends the rebuilt message", func(t *testing.T) {
+			r, _, created := newPushRig(t)
+			if c.apple {
+				sub, _ := r.subscription(created.ID)
+				sub.Endpoint = apple
+				r.update(func(tx toast.Tx) error { return tx.PutSubscription(sub) })
+			}
+			var viewed, changed atomic.Bool
+			store := &txStore{
+				MemStore: r.store,
+				update:   func(tx toast.Tx) toast.Tx { return changeTx{tx, &viewed, &changed, c.change} },
+				view:     func(tx toast.Tx) toast.Tx { return viewedTx{tx, &viewed} },
+			}
+			f := &FakeSender{}
+			r2 := r.restartOn(store, f)
+			r2.h.Advance(30 * time.Second)
+			viewed.Store(false)
+			r2.raise(itemFailed("item:1"))
+			if !changed.Load() {
+				t.Fatal("no write landed between the View and the Update")
+			}
+			pushes := f.Sent()
+			if len(pushes) != 1 {
+				t.Fatalf("pushes = %d, want 1", len(pushes))
+			}
+			if !c.pushed(t, pushes[0]) {
+				t.Errorf("push = %v, want the message built from the changed rows", pushes[0].Payload)
+			}
+		})
 	}
 }
 

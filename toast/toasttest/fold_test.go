@@ -298,6 +298,21 @@ func TestCrossKindReplaceInFold(t *testing.T) {
 			t.Errorf("window = %+v, want 4 members, 4 open, better 3 and gone 1", w)
 		}
 	})
+	t.Run("a cross-kind replace after the person turned the fold off writes no fold", func(t *testing.T) {
+		r, _ := newReadRig(t)
+		r.better(1, 4, "sonarr")
+		old, _ := r.open(alice, "release:sonarr:2")
+		r.mustSave(testdata.Session(alice), "", customDoc(map[string]toast.Switches{testdata.KindReleaseFold: {}}, nil))
+		if f := r.toast(old.Fold); f.State != toast.Closed || f.Cause != toast.CauseKindOff {
+			t.Fatalf("fold = %v %v, want closed kind_off", f.State, f.Cause)
+		}
+		r.raise(release(testdata.KindReleaseGone, "release:sonarr:2", "sonarr", "Series 2"))
+		for _, f := range r.ofKind(alice, testdata.KindReleaseFold) {
+			if f.State == toast.Open {
+				t.Errorf("open fold %+v, want none while the fold is off", f)
+			}
+		}
+	})
 	t.Run("a member replaced by another fold's member joins that window", func(t *testing.T) {
 		r := newRig(t)
 		r.everything(alice)

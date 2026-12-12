@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/cplieger/go/toast/internal/testhook"
-	"github.com/cplieger/go/webpush"
 )
 
 // The delivery loop's store backoff: it doubles from storeRetryFirst up to
@@ -229,14 +228,7 @@ func init() {
 		if !ok {
 			return nil, fmt.Errorf("%w: testhook.New takes a toast.Config, got %T", ErrConfig, cfg)
 		}
-		newSender := func(cfg webpush.Config) (pushSender, error) {
-			sender, err := h.NewSender(cfg)
-			if err != nil {
-				return nil, err
-			}
-			return sender, nil
-		}
-		s, err := newService(&c, h.Clock, newSender)
+		s, err := newService(&c, h.Clock, h.NewSender)
 		if err != nil {
 			return nil, err
 		}

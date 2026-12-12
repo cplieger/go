@@ -4,7 +4,7 @@ This page lists every log line toast writes, for an operator who reads the logs 
 
 ## How the lines are shaped
 
-Each line's message is the event name, `toast.<object>.<event>`. Its fields are `code` for a machine reason and `<thing>_id` for the row it is about. toast writes through the `*slog.Logger` in `Config.Logger`, or `slog.Default()` when that is nil.
+Each line's message is the event name, `toast.<object>.<event>`. Its fields are `code` for a machine reason and `<thing>_id` for the row it is about. toast writes through the `*slog.Logger` in `Config.Logger`, or `slog.Default()` when that is nil. webpush's outbound transport logs a refused dial or a proxy failure to `slog.Default()` whatever `Config.Logger` is, for example `ssrf proxy failed reason=auth_required`.
 
 A standing state, such as a store outage or a push host that refuses, is logged once when it starts and once when it ends. The end line carries `duration_seconds`. A line marked "once" is written the first time in the process for its key, so a restart can write it again.
 
@@ -17,7 +17,7 @@ No line holds a toast's facts, a push endpoint or part of one, a push service's 
 | `toast.kind.dropped` | error | `kind`, `code` | A raise was dropped, or a fold, digest or cap toast that toast writes itself, once per kind and code. [Codes](#drop-codes) |
 | `toast.call.refused` | error | `call`, `code` | A call could not do all it was asked, once per call and code. [Codes](#refused-calls) |
 | `toast.filter.malformed` | error | `filter`, `code` | `Config.FilterValues` answered a value whose id is off the id pattern, once per filter. The code is `malformed` |
-| `toast.key.unavailable` | error | `code` | The VAPID key pair could not be opened, made or used, at the first failure. The codes are `store`, `seal` and `sender` |
+| `toast.key.unavailable` | error | `code` | The VAPID key pair could not be opened, made or used, at the first failure. The codes are `store`, `seal` and `sender`. `sender` is the guard for a `webpush.New` refusal the check in `New` did not already answer, which the pinned webpush never produces |
 | `toast.key.ready` | info | `key_id` | The key pair opened after a failure |
 | `toast.key.replaced` | warn | `key_id`, `subscriptions` | The stored key pair no longer opened, so toast made a new one and deleted this many subscriptions |
 | `toast.subscription.unopenable` | warn | `count` | At a key open, the store deleted subscriptions whose sealed fields no longer opened, as after the key file was replaced |

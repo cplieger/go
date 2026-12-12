@@ -211,23 +211,28 @@ func (w *sendWords) reset() {
 	w.closed.reset()
 }
 
-// passCache keeps one delivery pass's reads by key.
+// passCache keeps one delivery pass's reads by key. gen counts resets, so
+// a read begun before a reset is never kept after it.
 type passCache[V any] struct {
-	m  map[string]V
-	mu sync.Mutex
+	m   map[string]V
+	gen uint64
+	mu  sync.Mutex
 }
 
 func (c *passCache[V]) reset() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.m = nil
+	c.gen++
 }
 
-// get answers key's value, or read's answer, which it keeps. read runs
-// without mu held, since it reads the store.
+// get answers key's value, or read's answer, which it keeps unless the
+// cache was reset while read ran. read runs without mu held, since it
+// reads the store.
 func (c *passCache[V]) get(key string, read func() (V, error)) (V, error) {
 	c.mu.Lock()
 	v, ok := c.m[key]
+	gen := c.gen
 	c.mu.Unlock()
 	if ok {
 		return v, nil
@@ -238,6 +243,9 @@ func (c *passCache[V]) get(key string, read func() (V, error)) (V, error) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.gen != gen {
+		return v, nil
+	}
 	if c.m == nil {
 		c.m = map[string]V{}
 	}

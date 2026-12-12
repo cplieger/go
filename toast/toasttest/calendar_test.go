@@ -239,6 +239,44 @@ func TestGathererUnwritten(t *testing.T) {
 			t.Errorf("the locked toast = %+v, %v; want it open", row, ok)
 		}
 	})
+	t.Run("a window fold whose subject another fold's toast holds", func(t *testing.T) {
+		table := tableWith(t, testdata.KindReleaseFold, func(k *toast.Kind) { k.Subject = "review:{arr}:{window}" })
+		r := newRigOn(t, table, 0)
+		r.everything(alice)
+		r.better(1, 4, "octo")
+		r.raise(review("review:1", alice, "octo"))
+		burst, _ := r.open(alice, fmt.Sprintf("review:octo:%d", serviceStart.Unix()))
+		m, _ := r.open(alice, "review:1")
+		r.h.Advance(time.Hour)
+		ended(r, []string{m.ID}, m.Window)
+		if got := r.toast(burst.ID); got.Kind != testdata.KindReleaseFold || got.Cause == toast.CauseSuperseded {
+			t.Errorf("the burst fold = %s %v, want it kept", got.Kind, got.Cause)
+		}
+		if got := r.counter("toast_dropped_total", "subject"); got != 1 {
+			t.Errorf("toast_dropped_total{subject} = %v, want 1", got)
+		}
+	})
+}
+
+// TestGathererReplacesInPlace pins that a fold's toast takes the id of
+// another kind's open toast on its subject, so the bound never refuses it.
+func TestGathererReplacesInPlace(t *testing.T) {
+	r := newRigOn(t, testdata.Table(), 3)
+	r.everything(alice)
+	subject := fmt.Sprintf("review:octo:%d", serviceStart.Unix())
+	r.raise(review("review:1", alice, "octo"), review("review:2", alice, "octo"), itemFailed(subject))
+	other, _ := r.open(alice, subject)
+	r.h.Advance(time.Hour)
+	fold := r.toast(other.ID)
+	if fold.Kind != testdata.KindReviewFold || fold.State != toast.Open || fold.Facts["n"] != int64(2) {
+		t.Fatalf("the subject's row = %+v, want the fold counting 2 in its place", fold)
+	}
+	if m, _ := r.open(alice, "review:1"); m.Fold != other.ID {
+		t.Errorf("member Fold = %q, want %s", m.Fold, other.ID)
+	}
+	if got := r.counter("toast_dropped_total", "bound"); got != 0 {
+		t.Errorf("toast_dropped_total{bound} = %v, want 0", got)
+	}
 }
 
 func TestAlignedFoldAcrossDaylightSaving(t *testing.T) {

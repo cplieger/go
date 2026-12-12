@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/sealed/v2"
+	"github.com/cplieger/go/toast/internal/testhook"
 	"github.com/cplieger/go/webpush"
 )
 
@@ -36,12 +37,9 @@ type keyState struct {
 	keyID  string
 }
 
-// pushSender is the part of *webpush.Sender toast calls, so toasttest can
-// stand in for the push service.
-type pushSender interface {
-	Send(ctx context.Context, sub webpush.Subscription, m webpush.Message) (webpush.Result, error)
-	PublicKey() string
-}
+// pushSender is the part of *webpush.Sender toast calls, declared in
+// testhook so toasttest's sender satisfies it.
+type pushSender = testhook.Sender
 
 // keyRetry is the key's backoff after a failed open.
 type keyRetry struct {

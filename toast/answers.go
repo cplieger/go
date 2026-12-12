@@ -86,18 +86,14 @@ func (s *Service) answered(ctx context.Context, tx Tx, a *attempt, res *webpush.
 
 // refusedSend acts on webpush's typed error: a transport failure retries as
 // an unavailable answer; a proxy failure is the host's refusal state; a
-// stored row it refuses is pruned; anything else is a bug in toast's own
-// message and fails the delivery.
+// payload refusal fails the delivery; anything else is a bug in toast's own
+// message and fails the delivery, logged once at error.
 func (s *Service) refusedSend(ctx context.Context, tx Tx, a *attempt, perr *webpush.Error) error {
 	switch perr.Reason {
 	case webpush.ReasonTransport:
 		return s.retry(ctx, tx, a, 0)
 	case webpush.ReasonProxy:
 		return s.refusal(ctx, tx, a, refusalCode(nil, perr))
-	case webpush.ReasonHost:
-		return s.prune(ctx, tx, a, pruneHostRemoved)
-	case webpush.ReasonEndpoint, webpush.ReasonKey:
-		return s.prune(ctx, tx, a, pruneRefused)
 	case webpush.ReasonPayload:
 		s.oversize(ctx, a.row.Kind)
 	default:

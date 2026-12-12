@@ -20,9 +20,6 @@ import (
 	"github.com/cplieger/go/webpush/pushtest"
 )
 
-// fixtureContact is the Harness's Config.Push.Contact.
-const fixtureContact = "https://example.com/fixture"
-
 // withPushService makes the Harness send through real webpush Senders to
 // srv, pushtest's push service, in place of its FakeSender.
 func withPushService(t *testing.T, srv *pushtest.Server) HarnessOption {
@@ -43,26 +40,16 @@ func vapidKey(t *testing.T) *ecdsa.PrivateKey {
 
 // webpushFailure answers the error a real webpush Send answers for reason,
 // so a FakeSender script carries webpush's own *webpush.Error: a hang-up
-// for ReasonTransport (cause reset), a failing proxy function for
-// ReasonProxy, and for every refusal a subscription or a message Send
-// refuses before it sends.
+// for ReasonTransport (cause reset), and for every other reason a message
+// Send refuses before it sends.
 func webpushFailure(t *testing.T, reason webpush.Reason) error {
 	t.Helper()
-	if reason == webpush.ReasonProxy {
-		return proxyFailure(t, proxyFailing)
-	}
 	srv := pushtest.NewServer(t)
 	sub := pushtest.Subscription(srv)
 	msg := webpush.Message{Payload: []byte("{}"), TTL: time.Minute}
 	switch reason {
 	case webpush.ReasonTransport:
 		srv.SetMode(pushtest.ModeCloseBeforeAnswer)
-	case webpush.ReasonEndpoint:
-		sub.Endpoint = strings.Replace(sub.Endpoint, "https:", "http:", 1)
-	case webpush.ReasonHost:
-		sub.Endpoint = "https://push.example.com/send/1"
-	case webpush.ReasonKey:
-		sub.Auth = "AAAA"
 	case webpush.ReasonPayload:
 		msg.Payload = make([]byte, webpush.MaxPayload+1)
 	case webpush.ReasonTTL:
@@ -92,8 +79,6 @@ func wantReason(t *testing.T, reason webpush.Reason, sender *webpush.Sender, sub
 	}
 	return err
 }
-
-func proxyFailing(*http.Request) (*url.URL, error) { return nil, errors.New("no proxy") }
 
 // proxyAt answers a proxy function naming a proxy URL of scheme.
 func proxyAt(scheme string) func(*http.Request) (*url.URL, error) {

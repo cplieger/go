@@ -116,15 +116,20 @@ func (s *Service) tally(tx Tx, w *WindowRow, g *Group, member *ToastRow) error {
 }
 
 // writeGatherer writes w's fold or digest toast with the window's tallies,
-// replacing in place an open one of its kind on the rendered subject, and
-// folds w's open members under it. It answers false, writing nothing, for an
-// empty subject, a receiver at the bound, or a locked toast on the subject.
+// in place of the subject's open toast as Raise replaces one, so the bound
+// refuses only a new row, and folds w's open members under it. It answers
+// false, writing nothing, for an empty subject, a receiver at the bound, or
+// a subject takeSubject refuses.
 func (s *Service) writeGatherer(tx Tx, w *WindowRow, gk *Kind, p *person, now time.Time) (bool, error) {
 	g := groupOf(gk)
 	subject := gathererSubject(gk, g, w, p.loc, now)
 	if subject == "" || len(subject) > maxSubject {
 		s.drop(gk.Name, dropSubject)
 		return false, nil
+	}
+	open, ok, err := s.takeSubject(tx, w, gk, subject)
+	if err != nil || !ok {
+		return false, err
 	}
 	route := gk.Route
 	if g.By != "" {
@@ -135,25 +140,10 @@ func (s *Service) writeGatherer(tx Tx, w *WindowRow, gk *Kind, p *person, now ti
 		RaisedAt: now, UpdatedAt: now, ExpiresAt: now.Add(kindTTL(gk)), State: Open, Window: w.ID,
 		Push: Push{State: PushNew},
 	}
-	open, found, err := tx.OpenToast(w.Receiver, subject)
-	if err != nil {
-		return false, err
-	}
-	switch {
-	case found && open.Kind == gk.Name:
+	if open != nil {
 		row.ID, row.Push = open.ID, replacePush(open.Push, row.Push)
-	case found && open.Locked:
-		return false, nil
-	case found:
-		err = s.endRow(tx, &open, Closed, CauseSuperseded)
-	}
-	if err != nil {
+	} else if row.ID, err = newID(); err != nil {
 		return false, err
-	}
-	if row.ID == "" {
-		if row.ID, err = newID(); err != nil {
-			return false, err
-		}
 	}
 	if err := tx.PutToast(row); errors.Is(err, ErrBound) {
 		s.drop(gk.Name, dropBound)
@@ -164,6 +154,48 @@ func (s *Service) writeGatherer(tx Tx, w *WindowRow, gk *Kind, p *person, now ti
 	s.metrics.raised.Inc(levelLabels[gk.Level-1])
 	w.Toast = row.ID
 	return true, s.foldMembers(tx, w.ID, row.ID)
+}
+
+// takeSubject answers the open toast on subject whose id w's toast takes,
+// nil when there is none, and false when a locked toast or another fold's
+// or digest's holds the subject.
+func (s *Service) takeSubject(tx Tx, w *WindowRow, gk *Kind, subject string) (*ToastRow, bool, error) {
+	open, found, err := tx.OpenToast(w.Receiver, subject)
+	switch {
+	case err != nil:
+		return nil, false, err
+	case !found:
+		return nil, true, nil
+	case open.Locked:
+		return nil, false, nil
+	case open.Kind == gk.Name:
+		return &open, true, nil
+	case isGatherer(s.kinds.byName[open.Kind]):
+		s.drop(gk.Name, dropSubject)
+		return nil, false, nil
+	}
+	return &open, true, s.vacate(tx, &open, w)
+}
+
+// vacate readies open, another kind's toast on w's subject, for w's toast
+// to take its id: its pending deliveries expire and it leaves its window.
+// It leaves w in memory, since the caller writes w after.
+func (s *Service) vacate(tx Tx, open *ToastRow, w *WindowRow) error {
+	if err := s.expirePending(tx, open.ID); err != nil {
+		return err
+	}
+	key := s.countKeyOf(open.Kind)
+	switch open.Window {
+	case "":
+		return nil
+	case w.ID:
+		w.Open--
+		if w.Counts[key] > 0 {
+			w.Counts[key]--
+		}
+		return nil
+	}
+	return s.leaveWindow(tx, open.Window, key, Closed, CauseSuperseded)
 }
 
 // dropWindow deletes w and closes its open members folded, when its fold or

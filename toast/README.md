@@ -4,7 +4,7 @@
 
 toast decides what a person using your Go app gets told, in the app and as a browser push. Your app declares its kinds of toast once and raises each one in the transaction that records its fact.
 
-It replaces the preference, grouping, wording and retry code an app would otherwise write around Web Push. It depends on the [webpush](https://github.com/cplieger/go/tree/main/webpush), [callgate](https://github.com/cplieger/go/tree/main/callgate), [errcode](https://github.com/cplieger/go/tree/main/errcode), [health](https://github.com/cplieger/go/tree/main/health), [measure](https://github.com/cplieger/go/tree/main/measure), [scheduler](https://github.com/cplieger/go/tree/main/scheduler), [sealed](https://github.com/cplieger/go/tree/main/sealed) and [textsafe](https://github.com/cplieger/go/tree/main/textsafe) modules and on `golang.org/x/text`, and is licensed under Apache-2.0.
+It replaces the preference, grouping, wording and retry code an app would otherwise write around Web Push. It depends on the [webpush](https://github.com/cplieger/go/tree/main/webpush), [callgate](https://github.com/cplieger/go/tree/main/callgate), [errcode](https://github.com/cplieger/go/tree/main/errcode), [health](https://github.com/cplieger/go/tree/main/health), [masked](https://github.com/cplieger/go/tree/main/masked), [measure](https://github.com/cplieger/go/tree/main/measure), [scheduler](https://github.com/cplieger/go/tree/main/scheduler), [sealed](https://github.com/cplieger/go/tree/main/sealed) and [textsafe](https://github.com/cplieger/go/tree/main/textsafe) modules and on `golang.org/x/text`, and is licensed under Apache-2.0.
 
 ## Why use it
 
