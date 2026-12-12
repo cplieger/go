@@ -90,7 +90,7 @@ func checkStates(name string, labels, states []string) error {
 }
 
 func (s *StateSet) seed(set []string) {
-	key := labelKeyFor(s.labels[:len(s.labels)-1], s.meta.values, set)
+	key := labelKeyFor(s.labels[:len(s.labels)-1], nil, set)
 	s.loadOrStore(s.vals, &key, func() *atomic.Int64 {
 		v := &atomic.Int64{}
 		v.Store(noState)
