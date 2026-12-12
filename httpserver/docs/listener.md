@@ -103,7 +103,7 @@ Nothing replaces the root on its own. Two host-only verbs, run against the servi
 
 A refusal from either, and from `OpenCerts`, is a `*RootRefusalError`, read with `errors.As`. Its message is fixed text naming the refusal, with no path and no fingerprint at any `fmt` verb, and its fields carry the fingerprints and file names the host verb prints. The operator keeps a copy of `root.pem`, taken at the first start and after every activation. When `root.pem` is gone beside a staged candidate, `OpenCerts` refuses to start: either restore the copy, or rename the candidate to `root.pem`, which makes it the root and costs every client a re-pin.
 
-When a commit write reports an error and its read-back finds another file, the store moves that file aside as `<name>.refused-<fingerprint>`, or `<name>.refused-unloadable-<hash>`, and refuses. The library never reads a `.refused-` file again. The operator inspects and removes it.
+When a commit write reports an error and its read-back finds another file, the store moves that file aside as `<name>.refused-<fingerprint>`, as `<name>.refused-unloadable-<hash>` when it does not load, or as `<name>.refused-unreadable-<random>` when it cannot be read at all, and refuses with the new name in the refusal's `Sibling`; the host verb prints it in every form, and an app that lists the private directory for the operator lists all three. A move never replaces an earlier unreadable file. The library never reads a `.refused-` file again. The operator inspects and removes it.
 
 ## The gates
 

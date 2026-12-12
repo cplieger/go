@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 	"testing"
@@ -219,5 +220,103 @@ func TestCommitWhoseMoveFailsCarriesBothErrors(t *testing.T) {
 	}
 	if got, _ := os.ReadFile(filepath.Join(dir, rootFileName)); !bytes.Equal(got, surprise) {
 		t.Error("the surprise is no longer at its name")
+	}
+}
+
+// unreadableSibling matches the name a file that cannot be read is moved to:
+// its own name, ".refused-unreadable-" and 32 lowercase hex digits.
+var unreadableSibling = regexp.MustCompile(`^` + regexp.QuoteMeta(candidateFileName) + `\.refused-unreadable-[0-9a-f]{32}$`)
+
+func TestCommitMovingTwoUnreadableFilesKeepsBoth(t *testing.T) {
+	d, dir, _ := testKeyDir(t)
+	moved := map[string][]byte{}
+	for _, fill := range []byte{'a', 'b'} {
+		over := bytes.Repeat([]byte{fill}, maxKeyFileBytes+1)
+		p, _ := encodedRoot(t)
+		replayRename(t, dir, over, syscall.EIO)
+		var rr *RootRefusalError
+		if !errors.As(d.commit(t.Context(), candidateFileName, p, nil), &rr) {
+			t.Fatal("commit did not refuse")
+		}
+		if !unreadableSibling.MatchString(rr.Sibling) || rr.File != candidateFileName {
+			t.Fatalf("Sibling %q File %q, want a random unreadable sibling and the file named", rr.Sibling, rr.File)
+		}
+		moved[rr.Sibling] = over
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 2 || len(moved) != 2 {
+		t.Fatalf("directory holds %v, want both moved files", entries)
+	}
+	for sibling, want := range moved {
+		if got, _ := os.ReadFile(filepath.Join(dir, sibling)); !bytes.Equal(got, want) {
+			t.Errorf("%s does not hold the file moved to it", sibling)
+		}
+	}
+}
+
+// commitUnreadableAmongTaken commits over an unreadable file with the first
+// taken of two fixed draws already held by earlier siblings, and returns the
+// refusal, the bytes left at the name and the oversized file's bytes.
+func commitUnreadableAmongTaken(t *testing.T, taken int) unreadableCommit {
+	t.Helper()
+	d, dir, _ := testKeyDir(t)
+	for _, s := range unreadableDraws[:taken] {
+		putFile(t, dir, candidateFileName+".refused-unreadable-"+s, earlierMove, 0o600)
+	}
+	prev := unreadableSuffix
+	t.Cleanup(func() { unreadableSuffix = prev })
+	n := 0
+	unreadableSuffix = func() string { n++; return unreadableDraws[min(n, len(unreadableDraws))-1] }
+	over := bytes.Repeat([]byte{'a'}, maxKeyFileBytes+1)
+	p, _ := encodedRoot(t)
+	replayRename(t, dir, over, syscall.EIO)
+	err := d.commit(t.Context(), candidateFileName, p, nil)
+	var rr *RootRefusalError
+	if !errors.As(err, &rr) {
+		t.Fatalf("commit: %v, want a *RootRefusalError", err)
+	}
+	for _, s := range unreadableDraws[:taken] {
+		if got, _ := os.ReadFile(filepath.Join(dir, candidateFileName+".refused-unreadable-"+s)); !bytes.Equal(got, earlierMove) {
+			t.Errorf("the earlier sibling %s was replaced", s)
+		}
+	}
+	atName, _ := os.ReadFile(filepath.Join(dir, candidateFileName))
+	return unreadableCommit{rr: rr, err: err, atName: atName, over: over, dir: dir}
+}
+
+type unreadableCommit struct {
+	err    error
+	rr     *RootRefusalError
+	dir    string
+	atName []byte
+	over   []byte
+}
+
+var (
+	unreadableDraws = []string{strings.Repeat("0", 32), strings.Repeat("1", 32)}
+	earlierMove     = []byte("an earlier move")
+)
+
+func TestCommitUnreadableFileTakesASecondDraw(t *testing.T) {
+	c := commitUnreadableAmongTaken(t, 1)
+	want := candidateFileName + ".refused-unreadable-" + unreadableDraws[1]
+	if c.rr.Sibling != want || c.atName != nil {
+		t.Errorf("Sibling %q, name holds %d bytes; want the move to %q", c.rr.Sibling, len(c.atName), want)
+	}
+	if got, _ := os.ReadFile(filepath.Join(c.dir, want)); !bytes.Equal(got, c.over) {
+		t.Error("the second draw does not hold the moved file")
+	}
+}
+
+func TestCommitUnreadableFileStaysWhenBothDrawsAreTaken(t *testing.T) {
+	c := commitUnreadableAmongTaken(t, 2)
+	if c.rr.Sibling != "" || !bytes.Equal(c.atName, c.over) {
+		t.Errorf("Sibling %q, name holds %d bytes; want the file left at its name", c.rr.Sibling, len(c.atName))
+	}
+	if !errors.Is(c.err, fs.ErrExist) || !errors.Is(c.err, syscall.EIO) {
+		t.Errorf("refusal %v does not carry the taken name and the rename error", c.rr.Err)
 	}
 }
