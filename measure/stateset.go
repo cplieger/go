@@ -132,8 +132,8 @@ func (s *StateSet) Set(state string, labelVals ...string) {
 
 // Delete removes every state of the state set that labelVals identify. It
 // panics on a label-arity mismatch or a value outside its label's
-// [WithValues] list. Values are sanitized as Set sanitizes them. A state set carrying a construction error has no series, so Delete
-// is a no-op.
+// [WithValues] list. Values are sanitized as Set sanitizes them. A state set
+// carrying a construction error has no series, so Delete is a no-op.
 func (s *StateSet) Delete(labelVals ...string) {
 	if s.err != nil {
 		return
