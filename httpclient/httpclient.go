@@ -612,9 +612,10 @@ func ContextWithDefaultTimeout(ctx context.Context, def time.Duration) (context.
 // --- Transient classification ---
 
 // IsTransient reports whether err is worth another attempt: a [Transient]
-// that says so, an [AttemptTimeout] mark, a proxy's 5xx CONNECT answer, or an
-// error whose [CauseOf] is DNS, refused, reset or timeout. A [Permanent] mark,
-// a *[StatusError] for 401, 403 or 429, any other CONNECT answer and the
+// that says so, an [AttemptTimeout] mark, a proxy's 5xx CONNECT answer, a
+// SOCKS5 proxy's reply 01 or 03 to 06, or an error whose [CauseOf] is DNS,
+// refused, reset or timeout. A [Permanent] mark, a *[StatusError] for 401, 403
+// or 429, any other CONNECT answer, a refused SOCKS5 login or target and the
 // caller's own expired or canceled context are never transient. The caller's
 // deadline is the sentinel itself in the chain, so an [http.Client.Timeout] or
 // a ResponseHeaderTimeout, which only match it, are per-attempt bounds and

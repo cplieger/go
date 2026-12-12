@@ -55,12 +55,13 @@ func (r ProxyConnectReason) String() string {
 
 // ProxyConnectError is a failed tunnel through a [WithProxy] proxy: a CONNECT
 // answer other than 200, a failed SOCKS5 handshake, or a proxy not reached or
-// gone before its answer. Its text is a fixed reason, never the proxy's address, login or answer. It keeps
-// net/http's *net.OpError, and any *net.DNSError under it, for [errors.As],
-// [errors.Is] and Timeout; [errors.Unwrap] returns nil, so no chain walk
-// renders them. Built transports type a CONNECT answer, and [Do], [GetBytes]
-// and the [RetryRoundTripper] every failure; [ProxyConnectErrorOf] reads the
-// raw OpError [New]'s client returns.
+// gone before its answer. Its text is a fixed reason, never the proxy's
+// address, login or answer. It keeps net/http's *net.OpError, and any
+// *net.DNSError under it, for [errors.As], [errors.Is] and Timeout;
+// [errors.Unwrap] returns nil, so no chain walk renders them. Built transports
+// type a CONNECT answer, and [Do], [GetBytes] and the [RetryRoundTripper]
+// every failure; [ProxyConnectErrorOf] reads the raw OpError [New]'s client
+// returns.
 type ProxyConnectError struct {
 	cause  *valueBox[error]
 	reason ProxyConnectReason
