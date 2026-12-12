@@ -330,6 +330,32 @@ func TestCheckPromQLRuleFindings(t *testing.T) {
 			"a named class with a bar is one alternative", `app_errors_total{kind=~"[[:alpha:]|]+|nope"} > 0`,
 			[]string{`alertrules: AppX: app_errors_total{kind=~"[[:alpha:]|]+|nope"} matches no series the page served with kind="nope"`},
 		},
+		{
+			"a bar inside a quote is not a split", `app_errors_total{kind=~"fetch|\\Q|\\\\E"} > 0`,
+			[]string{`alertrules: AppX: app_errors_total{kind=~"fetch|\\Q|\\\\E"} matches no series the page served with kind=~"\\Q|\\\\E"`},
+		},
+		{"a quoted alternative that is served", `app_jobs_total{kind=~"\\Qa|b\\E|scan"} > 0`, nil},
+		{
+			"a scoped flag group splits", `app_errors_total{kind=~"(?i:FETCH)|PARSE"} > 0`,
+			[]string{`alertrules: AppX: app_errors_total{kind=~"(?i:FETCH)|PARSE"} matches no series the page served with kind="PARSE"`},
+		},
+		{
+			"a named group splits", `app_errors_total{kind=~"(?P<n>fetch)|parsex"} > 0`,
+			[]string{`alertrules: AppX: app_errors_total{kind=~"(?P<n>fetch)|parsex"} matches no series the page served with kind="parsex"`},
+		},
+		{
+			"a class with a question mark splits", `app_errors_total{kind=~"[(?]|parse"} > 0`,
+			[]string{`alertrules: AppX: app_errors_total{kind=~"[(?]|parse"} matches no series the page served with kind=~"[(?]"`},
+		},
+		{
+			"a class whose first character is a bracket", `app_errors_total{kind=~"[]|]|fetch"} > 0`,
+			[]string{`alertrules: AppX: app_errors_total{kind=~"[]|]|fetch"} matches no series the page served with kind=~"[]|]"`},
+		},
+		{
+			"a negated class whose first character is a bracket", `app_errors_total{kind=~"[^]|]etch|nope"} > 0`,
+			[]string{`alertrules: AppX: app_errors_total{kind=~"[^]|]etch|nope"} matches no series the page served with kind="nope"`},
+		},
+		{"one group only is unwrapped", `app_errors_total{kind=~"((fetch|parsex))"} > 0`, nil},
 		{"a flag applies to every alternative, so it does not split", `app_errors_total{kind=~"(?i)FETCH|PARSE"} > 0`, nil},
 		{"a negative alternation is not split", `app_errors_total{kind!~"fetch|nope"} > 0`, nil},
 		{"a group that matches nothing is not split", `app_errors_total{kind="fetch" or kind=~"nope|also"} > 0`, nil},

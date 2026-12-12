@@ -380,7 +380,7 @@ func (c *promChecker) values(alert, shown, name string, s selector) []string {
 			continue
 		}
 		matched = true
-		for _, dead := range deadLiterals(served, filters) {
+		for _, dead := range deadAlternatives(served, filters) {
 			out = append(out, fmt.Sprintf("%s: %s matches no series the page served with %s", alert, shown, dead))
 		}
 	}
@@ -390,21 +390,17 @@ func (c *promChecker) values(alert, shown, name string, s selector) []string {
 	return out
 }
 
-// deadLiterals returns each top-level alternative of a positive =~ in
+// deadAlternatives returns each top-level alternative of a positive =~ in
 // filters that, as its own pattern in that matcher's place with the other
 // filters, matches no served series: label="value" for a literal,
 // label=~"pattern" otherwise.
-func deadLiterals(served []map[string]string, filters []metricsql.LabelFilter) []string {
+func deadAlternatives(served []map[string]string, filters []metricsql.LabelFilter) []string {
 	var dead []string
 	for i, lf := range filters {
 		if !lf.IsRegexp || lf.IsNegative {
 			continue
 		}
-		alternatives := topAlternatives(lf.Value)
-		if len(alternatives) < 2 {
-			continue
-		}
-		for _, a := range alternatives {
+		for _, a := range topAlternatives(lf.Value) {
 			one := slices.Clone(filters)
 			one[i] = metricsql.LabelFilter{Label: lf.Label, Value: a, IsRegexp: true}
 			if slices.ContainsFunc(served, seriesMatcher(one)) {
@@ -421,24 +417,23 @@ func deadLiterals(served []map[string]string, filters []metricsql.LabelFilter) [
 }
 
 // topAlternatives splits a pattern at each | outside a group, a character
-// class or an escape, after unwrapping one ( or (?: group around the whole
-// pattern; it answers nil for a pattern with a flag group, whose flags reach
-// past a |, and when an alternative does not compile on its own.
+// class, an escape or a \Q...\E quote, after unwrapping one ( or (?: group
+// around the whole pattern. It answers nil for a pattern with an unscoped
+// flag group such as (?i), whose flags reach past a |, and for one with a
+// single alternative. Each alternative compiles as seriesMatcher compiles
+// it, or it answers nil.
 func topAlternatives(pattern string) []string {
-	if strings.Contains(strings.ReplaceAll(pattern, "(?:", ""), "(?") {
-		return nil
-	}
-	for _, open := range []string{"(?:", "("} {
-		if inner, ok := strings.CutPrefix(pattern, open); ok && groupEnd(pattern) == len(pattern)-1 {
-			pattern = strings.TrimSuffix(inner, ")")
-			break
-		}
+	if plainGroup(pattern, 0) && groupEnd(pattern) == len(pattern)-1 {
+		pattern = strings.TrimSuffix(strings.TrimPrefix(strings.TrimPrefix(pattern, "(?:"), "("), ")")
 	}
 	var out []string
-	start := 0
-	for i, depth := 0, 0; i < len(pattern); i = next(pattern, i) {
+	start, depth := 0, 0
+	for i := 0; i < len(pattern); i = next(pattern, i) {
 		switch pattern[i] {
 		case '(':
+			if flagGroup(pattern, i) {
+				return nil
+			}
 			depth++
 		case ')':
 			depth--
@@ -449,13 +444,33 @@ func topAlternatives(pattern string) []string {
 			}
 		}
 	}
+	if out == nil {
+		return nil
+	}
 	out = append(out, pattern[start:])
 	for _, a := range out {
-		if _, err := regexp.Compile(a); err != nil {
+		if _, err := regexp.Compile("^(?s:" + a + ")$"); err != nil {
 			return nil
 		}
 	}
 	return out
+}
+
+// plainGroup reports whether pattern[i:] opens a capturing ( or a (?: group.
+func plainGroup(pattern string, i int) bool {
+	return strings.HasPrefix(pattern[i:], "(?:") || strings.HasPrefix(pattern[i:], "(") && !strings.HasPrefix(pattern[i:], "(?")
+}
+
+// flagGroup reports whether pattern[i:] opens an unscoped flag group, (?
+// then flags and a ), which sets its flags for the rest of the enclosing
+// group.
+func flagGroup(pattern string, i int) bool {
+	rest, ok := strings.CutPrefix(pattern[i:], "(?")
+	if !ok {
+		return false
+	}
+	end := strings.IndexAny(rest, ":)")
+	return end > 0 && rest[end] == ')' && strings.Trim(rest[:end], "imsU-") == ""
 }
 
 // groupEnd answers the index of the ) closing the group pattern opens with,
@@ -475,13 +490,19 @@ func groupEnd(pattern string) int {
 	return -1
 }
 
-// next answers the index after the token at i: past an escape's next byte,
-// and past a whole character class.
+// next answers the index after the token at i: past a \Q...\E quote, which
+// runs to the end of the pattern without its \E, past an escape's next
+// byte, and past a whole character class.
 func next(pattern string, i int) int {
-	switch pattern[i] {
-	case '\\':
+	switch {
+	case strings.HasPrefix(pattern[i:], `\Q`):
+		if end := strings.Index(pattern[i+2:], `\E`); end >= 0 {
+			return i + 2 + end + 2
+		}
+		return len(pattern)
+	case pattern[i] == '\\':
 		return i + 2
-	case '[':
+	case pattern[i] == '[':
 		return classEnd(pattern, i) + 1
 	}
 	return i + 1
