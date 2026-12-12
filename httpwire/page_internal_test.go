@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/sealed"
+	"github.com/cplieger/go/sealed/v2"
 )
 
 // TestOpenRefusesAPayloadOffTheLayout seals payloads SealNext and SealPrev
