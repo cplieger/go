@@ -279,3 +279,176 @@ func TestWithValuesSeedsCountTowardTheSeriesWarning(t *testing.T) {
 		t.Errorf("series warnings after seeding 1,024 series = %d, want 1\nlogs: %s", got, buf.String())
 	}
 }
+
+const outsideDeclaredPanic = "measure: label value outside the label's declared values"
+
+// declaredResult declares result's values on a [server, result] series, so
+// nothing is seeded and every series a case finds was recorded.
+func declaredResult(vals ...string) (labels []string, opt Option) {
+	return []string{"server", "result"}, WithValues("result", vals...)
+}
+
+func TestWithValuesPanicsOnAValueOutsideTheList(t *testing.T) {
+	labels, opt := declaredResult("ok", "")
+	stateLabels := []string{"server", "result", "health"}
+	cases := []struct {
+		name  string
+		setup func() (record func(), seriesCount func() int)
+	}{
+		{"counterAdd", func() (func(), func() int) {
+			lc := NewLabeledCounter("runs_total", "h", UnitCount, labels, opt)
+			return func() { lc.Add(2, "main", "zzz") }, func() int { return len(lc.vals) }
+		}},
+		{"counterInc", func() (func(), func() int) {
+			lc := NewLabeledCounter("runs_total", "h", UnitCount, labels, opt)
+			return func() { lc.Inc("main", "zzz") }, func() int { return len(lc.vals) }
+		}},
+		{"counterDelete", func() (func(), func() int) {
+			lc := NewLabeledCounter("runs_total", "h", UnitCount, labels, opt)
+			lc.Inc("main", "ok")
+			return func() { lc.Delete("main", "zzz") }, func() int { return len(lc.vals) }
+		}},
+		{"gaugeSet", func() (func(), func() int) {
+			lg := NewLabeledGauge("pool_up", "h", UnitNone, labels, opt)
+			return func() { lg.Set(1, "main", "zzz") }, func() int { return len(lg.vals) }
+		}},
+		{"gaugeDelete", func() (func(), func() int) {
+			lg := NewLabeledGauge("pool_up", "h", UnitNone, labels, opt)
+			lg.Set(1, "main", "ok")
+			return func() { lg.Delete("main", "zzz") }, func() int { return len(lg.vals) }
+		}},
+		{"histogramObserve", func() (func(), func() int) {
+			lh := NewLabeledHistogram("op_seconds", "h", UnitSeconds, labels, opt)
+			return func() { lh.Observe(1, "main", "zzz") }, func() int { return len(lh.vals) }
+		}},
+		{"histogramSeed", func() (func(), func() int) {
+			lh := NewLabeledHistogram("op_seconds", "h", UnitSeconds, labels, opt)
+			return func() { lh.Seed("main", "zzz") }, func() int { return len(lh.vals) }
+		}},
+		{"histogramDelete", func() (func(), func() int) {
+			lh := NewLabeledHistogram("op_seconds", "h", UnitSeconds, labels, opt)
+			lh.Observe(1, "main", "ok")
+			return func() { lh.Delete("main", "zzz") }, func() int { return len(lh.vals) }
+		}},
+		{"histogramNewTimer", func() (func(), func() int) {
+			lh := NewLabeledHistogram("op_seconds", "h", UnitSeconds, labels, opt)
+			return func() { lh.NewTimer("main", "zzz") }, func() int { return len(lh.vals) }
+		}},
+		{"stateSetSet", func() (func(), func() int) {
+			s := NewStateSet("provider_health", "h", stateLabels, []string{"up"}, opt)
+			return func() { s.Set("up", "main", "zzz") }, func() int { return len(s.vals) }
+		}},
+		{"stateSetDelete", func() (func(), func() int) {
+			s := NewStateSet("provider_health", "h", stateLabels, []string{"up"}, opt)
+			s.Set("up", "main", "ok")
+			return func() { s.Delete("main", "zzz") }, func() int { return len(s.vals) }
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			record, seriesCount := tc.setup()
+			before := seriesCount()
+			mustPanicContaining(t, outsideDeclaredPanic, record)
+			if got := seriesCount(); got != before {
+				t.Errorf("series after the panic = %d, want %d", got, before)
+			}
+		})
+	}
+}
+
+func TestWithValuesComparesTheValueAsWritten(t *testing.T) {
+	labels, opt := declaredResult("a\uFFFD", "")
+	lc := NewLabeledCounter("runs_total", "h", UnitCount, labels, opt)
+	t.Run("invalidValueRepairingToADeclaredOne", func(t *testing.T) {
+		mustPanicContaining(t, outsideDeclaredPanic, func() { lc.Add(1, "main", "a\xff") })
+		if got := len(lc.vals); got != 0 {
+			t.Errorf("series after the panic = %d, want 0", got)
+		}
+	})
+	t.Run("declaredValues", func(t *testing.T) {
+		lc.Add(1, "main", "a\uFFFD")
+		lc.Add(2, "main", "")
+		want := map[string]float64{"main,a\uFFFD": 1, "main,": 2}
+		if got := samplesOf(t, lc, lc); !maps.Equal(got, want) {
+			t.Errorf("samples = %v, want %v", got, want)
+		}
+	})
+}
+
+// Serial: it captures slog.Default().
+func TestWithValuesOnAnInertInstrumentRecordsNothing(t *testing.T) {
+	labels, opt := declaredResult("ok")
+	stateLabels := []string{"server", "result", "health"}
+	badSeed := WithSeed([]string{"main", "ok"})
+	cases := []struct {
+		name  string
+		setup func() (record func(), seriesCount func() int)
+	}{
+		{"counterAdd", func() (func(), func() int) {
+			lc := NewLabeledCounter("runs_total", "h", UnitCount, labels, opt, badSeed)
+			return func() { lc.Add(1, "main", "zzz") }, func() int { return len(lc.vals) }
+		}},
+		{"gaugeSet", func() (func(), func() int) {
+			lg := NewLabeledGauge("pool_up", "h", UnitNone, labels, opt, badSeed)
+			return func() { lg.Set(1, "main", "zzz") }, func() int { return len(lg.vals) }
+		}},
+		{"histogramObserve", func() (func(), func() int) {
+			lh := NewLabeledHistogram("op_seconds", "h", UnitSeconds, labels, opt, badSeed)
+			return func() { lh.Observe(1, "main", "zzz") }, func() int { return len(lh.vals) }
+		}},
+		{"histogramNewTimer", func() (func(), func() int) {
+			lh := NewLabeledHistogram("op_seconds", "h", UnitSeconds, labels, opt, badSeed)
+			return func() { lh.NewTimer("main", "zzz").ObserveDuration() }, func() int { return len(lh.vals) }
+		}},
+		{"stateSetSet", func() (func(), func() int) {
+			s := NewStateSet("provider_health", "h", stateLabels, []string{"up"}, opt, badSeed)
+			return func() { s.Set("up", "main", "zzz") }, func() int { return len(s.vals) }
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			buf := captureDebugLogs(t)
+			record, seriesCount := tc.setup()
+			record()
+			record()
+			if got := seriesCount(); got != 0 {
+				t.Errorf("series = %d, want 0", got)
+			}
+			if got := strings.Count(buf.String(), "metric carries a construction error"); got != 1 {
+				t.Errorf("inert-record warnings = %d, want 1\nlogs: %s", got, buf.String())
+			}
+		})
+	}
+}
+
+// Serial: it captures slog.Default().
+func TestWithValuesLeavesAnUndeclaredLabelAsItWas(t *testing.T) {
+	t.Run("otherLabelTakesAnyValue", func(t *testing.T) {
+		buf := captureDebugLogs(t)
+		labels, opt := declaredResult("ok")
+		lc := NewLabeledCounter("runs_total", "h", UnitCount, labels, opt)
+		lc.Inc("main", "ok")
+		lc.Inc("", "ok")
+		lc.Inc("x\xff", "ok")
+		want := map[string]float64{"main,ok": 1, ",ok": 1, "x\uFFFD,ok": 1}
+		if got := samplesOf(t, lc, lc); !maps.Equal(got, want) {
+			t.Errorf("samples = %v, want %v", got, want)
+		}
+		line := loggedLine(t, buf.String(), "label value contained invalid UTF-8")
+		if got := loggedAttr(t, line, "label_index"); got != "0" {
+			t.Errorf("label_index = %q, want 0", got)
+		}
+		if got := strings.Count(buf.String(), "label value contained invalid UTF-8"); got != 1 {
+			t.Errorf("sanitize warnings = %d, want 1\nlogs: %s", got, buf.String())
+		}
+	})
+	t.Run("noWithValues", func(t *testing.T) {
+		lc := NewLabeledCounter("runs_total", "h", UnitCount, []string{"server", "result"})
+		lc.Inc("main", "zzz")
+		lc.Inc("main", "")
+		want := map[string]float64{"main,zzz": 1, "main,": 1}
+		if got := samplesOf(t, lc, lc); !maps.Equal(got, want) {
+			t.Errorf("samples = %v, want %v", got, want)
+		}
+	})
+}

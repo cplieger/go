@@ -8,8 +8,8 @@
 // error is captured into the metric and surfaces at registration, where
 // Register returns it and MustRegister panics. Such a metric records nothing
 // (one warning on the first dropped record) and Handler emits nothing for
-// it. A label-arity mismatch on a record path, a negative Counter.Add and an
-// undeclared state passed to StateSet.Set panic.
+// it. A record path panics on a label-arity mismatch, a value outside a
+// WithValues list, a negative Counter.Add or an undeclared StateSet.Set state.
 //
 // Registry handlers, GatherOf and record paths are safe concurrently with
 // registration. What is left out by design is listed in the README.

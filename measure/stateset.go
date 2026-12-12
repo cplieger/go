@@ -90,7 +90,7 @@ func checkStates(name string, labels, states []string) error {
 }
 
 func (s *StateSet) seed(set []string) {
-	key := labelKeyFor(s.labels[:len(s.labels)-1], set)
+	key := labelKeyFor(s.labels[:len(s.labels)-1], s.meta.values, set)
 	s.loadOrStore(s.vals, &key, func() *atomic.Int64 {
 		v := &atomic.Int64{}
 		v.Store(noState)
@@ -110,9 +110,10 @@ func (s *StateSet) declared() *declMeta {
 
 // Set makes state current for the state set that labelVals, one value per
 // label before the state label, identify: a scrape sees the old state or the
-// new one, never both or neither. It panics on a label-arity mismatch or a
-// state the set does not declare. A state set carrying a construction error
-// records nothing (one warning on the first drop).
+// new one, never both or neither. It panics on a label-arity mismatch, a
+// value outside its label's [WithValues] list or a state the set does not
+// declare. A state set carrying a construction error records nothing (one
+// warning on the first drop).
 func (s *StateSet) Set(state string, labelVals ...string) {
 	if s.err != nil {
 		warnInertOnce(s.err, &s.warned)
@@ -122,7 +123,7 @@ func (s *StateSet) Set(state string, labelVals ...string) {
 	if idx < 0 {
 		panic("measure: StateSet.Set called with a state the set does not declare")
 	}
-	key := labelKeyFor(s.labels[:len(s.labels)-1], labelVals)
+	key := labelKeyFor(s.labels[:len(s.labels)-1], s.meta.values, labelVals)
 	if v, loaded := s.loadOrStore(s.vals, &key,
 		func() *atomic.Int64 { v := &atomic.Int64{}; v.Store(idx); return v }); loaded {
 		v.Store(idx)
@@ -130,14 +131,14 @@ func (s *StateSet) Set(state string, labelVals ...string) {
 }
 
 // Delete removes every state of the state set that labelVals identify. It
-// panics on a label-arity mismatch. Values are sanitized as Set sanitizes
-// them. A state set carrying a construction error has no series, so Delete
+// panics on a label-arity mismatch or a value outside its label's
+// [WithValues] list. Values are sanitized as Set sanitizes them. A state set carrying a construction error has no series, so Delete
 // is a no-op.
 func (s *StateSet) Delete(labelVals ...string) {
 	if s.err != nil {
 		return
 	}
-	s.deleteSeries(s.vals, s.labels[:len(s.labels)-1], labelVals)
+	s.deleteSeries(s.vals, s.labels[:len(s.labels)-1], s.meta.values, labelVals)
 }
 
 // eachSample calls f with each series' label values in declared order and
@@ -235,7 +236,7 @@ func (i *Info) Set(labelVals ...string) {
 		warnInertOnce(i.err, &i.warned)
 		return
 	}
-	key := labelKeyFor(i.labels, labelVals)
+	key := labelKeyFor(i.labels, nil, labelVals)
 	at, sanitized := sanitizeLabelKey(&key)
 	i.mu.Lock()
 	changed := i.cur == nil || *i.cur != key

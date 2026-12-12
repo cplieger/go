@@ -137,14 +137,14 @@ func (lg *LabeledGauge) declared() *declMeta {
 }
 
 // Set sets the gauge for the given label values. It panics on a label-arity
-// mismatch. A gauge carrying a construction error records nothing (one
-// warning on the first drop).
+// mismatch or a value outside its label's [WithValues] list. A gauge carrying
+// a construction error records nothing (one warning on the first drop).
 func (lg *LabeledGauge) Set(v float64, labelVals ...string) {
 	if lg.err != nil {
 		warnInertOnce(lg.err, &lg.warned)
 		return
 	}
-	key := labelKeyFor(lg.labels, labelVals)
+	key := labelKeyFor(lg.labels, lg.meta.values, labelVals)
 	if ptr, loaded := lg.loadOrStore(lg.vals, &key,
 		func() *atomic.Uint64 { u := &atomic.Uint64{}; u.Store(math.Float64bits(v)); return u }); loaded {
 		ptr.Store(math.Float64bits(v))
@@ -159,7 +159,8 @@ func (lg *LabeledGauge) Reset() {
 }
 
 // Delete removes a single label combination from the gauge.
-// It panics if the number of label values does not match the label count.
+// It panics if the number of label values does not match the label count or
+// a value is outside its label's [WithValues] list.
 // Label values are sanitized to valid UTF-8 the same way recording sanitizes
 // them, so Delete called with the original raw values removes the series
 // recording created. A gauge carrying a construction error has no series, so
@@ -168,5 +169,5 @@ func (lg *LabeledGauge) Delete(labelVals ...string) {
 	if lg.err != nil {
 		return
 	}
-	lg.deleteSeries(lg.vals, lg.labels, labelVals)
+	lg.deleteSeries(lg.vals, lg.labels, lg.meta.values, labelVals)
 }
