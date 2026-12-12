@@ -108,6 +108,7 @@ The decoders follow what `encoding/json` writes:
 - An array response, a success with `Array` set, reads a `null` body as `[]`, as `encoding/json` writes a handler's nil slice.
 - A pointer element of a slice or map reads `null` as `null`. Any other nil element reads as empty, as a required field does.
 - A `json.RawMessage` field, required or optional, passes `null` through as data.
+- An `httpwire.Null[T]` field is `T | null` and reads `null` as `null` in both directions, as a required pointer field does; through a pointer, a request may also leave it out. Its `T` is held to `T`'s bounds. A `Null` whose `T` can encode as `null`, or a `Null` URL argument, is refused.
 - A decoder reads only the object's own properties: a key such as `constructor` that every JavaScript object inherits is absent unless the JSON sends it, and a `__proto__` key, in a map or as a field, is kept as an own property.
 
 The OpenAPI schemas say the same thing in each direction:

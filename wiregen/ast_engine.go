@@ -97,7 +97,10 @@ type fieldInfo struct {
 	// CaseRequired: a union case's copy of a field its Required lists;
 	// presence.go derives its rules.
 	CaseRequired bool
-	Tagged       bool // wire name came from an explicit json tag
+	// Null: an httpwire.Null of the value, whose null is a value in both
+	// directions; presence.go derives its rules.
+	Null   bool
+	Tagged bool // wire name came from an explicit json tag
 }
 
 // wireKind is the one wire form encoding/json gives a value.
@@ -1169,6 +1172,8 @@ func (e *astEngine) applyConst(tag string, fi *fieldInfo) {
 		fi.refuse("the wiregen const tag pins a string or string enum field")
 	case fi.Ptrs > 0:
 		fi.refuse("the wiregen const tag pins a field encoding/json always writes as its value, but a pointer can be null")
+	case fi.Null:
+		fi.refuse("the wiregen const tag pins a field encoding/json always writes as its value, but an httpwire.Null can be null")
 	case fi.Omittable:
 		fi.refuse(constAbsent)
 	case fi.Bounds != nil:
@@ -1320,6 +1325,10 @@ func (e *astEngine) resolveInto(t types.Type, fi *fieldInfo) {
 		fi.refuse("a time.Duration encodes as integer nanoseconds; send int64 milliseconds")
 		return
 	}
+	if n, ok := t.(*types.Named); ok && isNamed(n, httpwirePath, "Null") {
+		e.resolveNull(n, fi)
+		return
+	}
 	switch ut := t.(type) {
 	case *types.Alias:
 		e.resolveInto(types.Unalias(ut), fi)
@@ -1406,6 +1415,19 @@ func (e *astEngine) resolveNamedType(ut *types.Named, fi *fieldInfo) {
 		return
 	}
 	e.applyBounds(ut, fullName, fi)
+}
+
+var httpwirePath = reflect.TypeFor[httpwire.Envelope]().PkgPath()
+
+// resolveNull plans httpwire.Null[T] as T that may also be null, refusing a
+// T that can itself encode as null, which would decode as Valid false.
+func (e *astEngine) resolveNull(ut *types.Named, fi *fieldInfo) {
+	ptrs := fi.Ptrs
+	e.resolveInto(ut.TypeArgs().At(0), fi)
+	if fi.Kind != kindRefused && (fi.Null || fi.Ptrs > ptrs || fi.Kind == kindRaw || fi.nilValue()) {
+		fi.refuse(types.TypeString(ut, nil) + " holds a value encoding/json can write as null, which would read back as Valid false; use a type that is never null")
+	}
+	fi.Null = true
 }
 
 // structOrMap reports whether named type t is a struct or a map, which a

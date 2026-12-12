@@ -857,6 +857,8 @@ func scalarFields(e *endpoint, role string, wt Type, engine *astEngine) ([]argFi
 			arg.tsType, arg.list, arg.check = f.Elem.TSType, true, f.Bounds
 		case f.Kind == kindQuoted && f.Bounds.decimal != nil:
 			arg.check = f.Bounds
+		case f.Null:
+			return nil, errors.New(at + " is an httpwire.Null; a URL argument is never null")
 		case !urlScalar(f):
 			return nil, fmt.Errorf("%s is %s; a URL argument is a string, number, boolean, enum or time, and a Query field may also be a list of one whose type declares Count", at, f.TSType)
 		}

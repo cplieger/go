@@ -525,6 +525,9 @@ func reachable(t reflect.Type) reflect.Type {
 		return nil
 	}
 	t = deref(t)
+	if elem, ok := nullElem(t); ok {
+		return reachable(elem)
+	}
 	if t.Kind() == reflect.Interface || reflect.PointerTo(t).Implements(jsonUnmarshalerType) {
 		return nil
 	}
@@ -596,6 +599,9 @@ func (w *boundWalk) value(t reflect.Type, v any, path string) {
 	for t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
+	if w.nullValue(t, v, path) {
+		return
+	}
 	if r, ok := methodOf[refuser](t); ok {
 		w.refusals[path] = errcode.Code(r.Refusal())
 	}
@@ -626,6 +632,16 @@ func (w *boundWalk) value(t reflect.Type, v any, path string) {
 		m, _ := v.(map[string]any) // jsonKindProblem checked it
 		w.object(t, m, path)
 	}
+}
+
+// nullValue walks v, a Null's JSON value, as its T, reporting false when t
+// is no Null.
+func (w *boundWalk) nullValue(t reflect.Type, v any, path string) bool {
+	elem, ok := nullElem(t)
+	if ok && v != nil {
+		w.value(elem, v, path)
+	}
+	return ok
 }
 
 // jsonKindProblem names the JSON kind t reads when v is another, as a
@@ -823,7 +839,8 @@ func (w *boundWalk) members(members map[string]jsonMember, m map[string]any, pat
 // member answers m's value for f, a ",string" integer read as its number,
 // or false after refusing it absent or null where f takes neither. A
 // request's pointer member is omit-only, since encoding/json reads its null
-// as absent; a member whose type decodes itself is handed its null.
+// as absent, except a *Null, whose null and absence mean the same; a member
+// whose type decodes itself is handed its null.
 func (w *boundWalk) member(f jsonMember, m map[string]any, name, at string) (any, bool) {
 	v, present := m[name]
 	switch {
@@ -832,7 +849,7 @@ func (w *boundWalk) member(f jsonMember, m map[string]any, name, at string) (any
 			w.add(at, errcode.FieldRequired)
 		}
 		return nil, false
-	case v == nil && f.pointer && !w.open:
+	case v == nil && f.pointer && !w.open && !isNull(deref(f.t)):
 		w.add(at, errcode.FieldMalformed)
 		return nil, false
 	case v == nil && !nilable(f.t) && !reflect.PointerTo(f.t).Implements(jsonUnmarshalerType):
@@ -865,6 +882,11 @@ func (w *boundWalk) quoted(f jsonMember, v any, at string) (any, bool) {
 		return json.Number(s), true
 	}
 	return v, true
+}
+
+func isNull(t reflect.Type) bool {
+	_, ok := nullElem(t)
+	return ok
 }
 
 // nilable reports whether encoding/json reads null into t as nil, not as a

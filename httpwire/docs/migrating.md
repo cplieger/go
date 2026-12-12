@@ -2,7 +2,7 @@
 
 ## Upgrading to v1.0.0-dev.35
 
-This dev tag accepts snake-case row names, answers errcode's field facts natively, maps error types and table-level owners to codes, lets a read row's handler answer a guard code its row lists and any row's handler answer `invalid_body` with field errors, refuses `null` on a request's pointer member, and folds an HTTP adapter library's one `Adapter` into each table that lists it. It requires `github.com/cplieger/go/errcode` v1.0.0-dev.6. httpwire now requires `github.com/cplieger/go/sse/v3` (for `sse.ValidTopic`), so an app's module graph gains it.
+This dev tag accepts snake-case row names, answers errcode's field facts natively, maps error types and table-level owners to codes, lets a read row's handler answer a guard code its row lists and any row's handler answer `invalid_body` with field errors, refuses `null` on a request's pointer member, adds `Null[T]` for a member whose `null` means something, and folds an HTTP adapter library's one `Adapter` into each table that lists it. It requires `github.com/cplieger/go/errcode` v1.0.0-dev.6. httpwire now requires `github.com/cplieger/go/sse/v3` (for `sse.ValidTopic`), so an app's module graph gains it.
 
 ### Source
 
@@ -14,6 +14,7 @@ This dev tag accepts snake-case row names, answers errcode's field facts nativel
 6. `Derive` refuses a `ClientHeader` that a browser's fetch cannot set (the Fetch standard's forbidden request-header names, `Sec-` and `Proxy-` names among them), since a generated client never sends it.
 7. `FieldError`, `FieldRange`, `RangeUnit`, `OutOfRange` and the `FieldCode*` constants are removed: put `errcode.Field{Path, Code, Range}` values in `Error.Fields`, with errcode's field codes (`errcode.FieldRequired` and the others, `errcode.FieldDuplicate` new) or a code of the row's union, a path in errcode's grammar (`items[2].key`, `custom[host.x]`) and no message, which the writer now writes; replace `OutOfRange(p, lo, hi, of)` by `errcode.Field{Path: p, Code: errcode.FieldRange, Range: &errcode.Range{Min: &lo, Max: &hi, Of: of}}` with errcode's unit; read a decoded envelope's `Fields` as `[]httpwire.EnvelopeField` (`EnvelopeRange` for its range); `httpwire.FieldCodes()` lists the eight field codes. A domain may return `errcode.FieldErrors` and map it with an `OwnerCode` whose `Type` is that type, or one wrapping it, and no `Answer`. A wire type's `Refusal` code must now be a field code or a code of each row whose `Params`, `Query` or `Request` reaches it, which `Derive` checks. In TypeScript, rename `FieldError` and `FieldRange` imports to `EnvelopeField` and `EnvelopeRange`.
 8. A row may list `invalid_body` in its `Codes`, which `Derive` refused, and its handler answers it with `Fields` for a body rule its types cannot state: replace an app code such as `body_fields_conflict` with `invalid_body` and the same fields.
+9. A member whose `null` means something, which a `json.RawMessage` carried and its handler parsed, can be `httpwire.Null[T]{V, Valid}`, the `database/sql.Null[T]` shape: `null` decodes as `Valid` false, a `T` as `V` with `Valid` true, and the binder holds `V` to `T`'s bounds and `Values`. As a member it is required and may be `null`; a `*Null[T]` may also be left out. Answers may carry it too.
 
 ### Wire
 
