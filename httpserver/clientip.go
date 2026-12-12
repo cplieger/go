@@ -324,13 +324,13 @@ func obfuscated(s string) bool {
 	return ok && rest != "" && strings.Trim(rest, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-") == ""
 }
 
-// ParseCIDRs parses trusted reverse-proxy entries into the prefixes
-// ResolveClient takes. An entry names one address, a bare IP or a /32 or /128
-// CIDR, an IPv4-mapped one read as its IPv4 address; a range is refused, so a
-// container network's subnet is never trusted. Entries are trimmed and a blank
-// one is skipped but keeps its index. invalidIndexes holds the zero-based
-// indexes of refused entries, ascending, never their text; a caller showing
-// one to an operator adds one. An empty set trusts nothing.
+// ParseCIDRs parses trusted reverse-proxy entries into the prefix set
+// ResolveClient, ClientIP and WithClientIP take. An entry names one address, a
+// bare IP or a /32 or /128 CIDR, an IPv4-mapped one read as its IPv4 address; a
+// range is refused, so a container network's subnet is never trusted. Entries
+// are trimmed and a blank one is skipped but keeps its index. invalidIndexes
+// holds the zero-based indexes of refused entries, a zoned address included,
+// ascending, never their text. An empty set trusts nothing.
 func ParseCIDRs(entries []string) (prefixes []netip.Prefix, invalidIndexes []int) {
 	for i, e := range entries {
 		s := strings.TrimSpace(e)

@@ -57,6 +57,8 @@ Suppression removes the whole record, with no line and no metric hook, while the
 
 The skip options win over this one. `WithSkipPaths` and `WithSkipFunc` act before the handler runs, so this option can only remove a record, never restore one. It takes no status argument. To quiet a noisy route without losing records, lower its level with `WithLogLevel` or `WithProbeLogLevel`.
 
+A handler that panics after the switch is not hidden: `Recoverer` logs the panic and its stack on its own line. HTTP/2's extended CONNECT (RFC 8441) answers 2xx rather than 101, so this option never suppresses it.
+
 ## What the line records
 
 The access line has two attributes an attacker controls, the path and the method. Both are bounded by default, so a megabyte URL cannot buy a megabyte log line.
@@ -85,7 +87,7 @@ Pass the prefix the package that owns the routes exports, not a literal you copy
 
 `fn` runs when the line is written, after routing, so `r.Pattern` is set. It is empty on an unmatched request, so return your own placeholder for those. Skip rules test the raw path, and skipped requests never call `fn`.
 
-A panicking or empty-returning `fn` records `(path-redaction-failed)`, never the raw path. The metric hook's labels are not affected by the path policy.
+A middleware between the logger and the mux that replaces the request, for example with `r.WithContext`, leaves `r.Pattern` empty for `fn`. A panicking or empty-returning `fn` records `(path-redaction-failed)`, never the raw path. The metric hook's labels are not affected by the path policy.
 
 ## Log level
 

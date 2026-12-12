@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/go/measure/v2"
+	"github.com/cplieger/go/measure/v3"
 )
 
 // Past 2^53 a cumulative count rounds in float64, so own counts differenced
@@ -157,8 +157,9 @@ func TestSamplerKeepsNoBaselinePastMissedEdges(t *testing.T) {
 	reg := measure.NewRegistry("")
 	jobs := measure.NewCounterDesc("jobs_total", "h", measure.UnitCount, nil)
 	total := 0.0
-	reg.MustRegister(measure.NewCollector(func(_ context.Context, e *measure.Emitter) {
+	reg.MustRegister(measure.NewCollector(func(_ context.Context, e *measure.Emitter) error {
 		e.Emit(jobs, total)
+		return nil
 	}, jobs))
 	track := Sampled(jobs)
 	s, err := NewSampler(Sampling{Registry: reg, Every: time.Minute, Keep: 10 * time.Minute}, track)
@@ -263,11 +264,12 @@ func TestSamplerKeepsAtMostMaxBaselinesOfUnobservedLabelSets(t *testing.T) {
 		agents[i] = strconv.Itoa(10_000 + i)
 	}
 	observed := map[string]uint64{}
-	reg.MustRegister(measure.NewCollector(func(_ context.Context, e *measure.Emitter) {
+	reg.MustRegister(measure.NewCollector(func(_ context.Context, e *measure.Emitter) error {
 		for _, a := range agents {
 			n := observed[a]
 			e.EmitHistogram(wait, []uint64{n, n, n}, n, float64(n)/2, a) // n observations of 0.5
 		}
+		return nil
 	}, wait))
 	track := Sampled(wait, AsQuantile(0.5), By("agent"))
 	s, err := NewSampler(Sampling{Registry: reg, Every: time.Minute, Keep: 10 * time.Minute, Logger: slog.New(slog.DiscardHandler)}, track)
@@ -309,13 +311,14 @@ func TestSamplerNeverForgetsTheBaselineOfALabelSetHoldingAPlace(t *testing.T) {
 	runs := measure.NewCounterDesc("runs_total", "h", measure.UnitCount, []string{"agent"},
 		measure.WithExport(measure.ExportChartdata), measure.WithUnbounded("agent"))
 	newer := 0
-	reg.MustRegister(measure.NewCollector(func(_ context.Context, e *measure.Emitter) {
+	reg.MustRegister(measure.NewCollector(func(_ context.Context, e *measure.Emitter) error {
 		for i := range MaxLabelSets {
 			e.Emit(runs, 1, "p"+strconv.Itoa(10_000+i)) // idle: an increase of 0 at each step
 		}
 		for i := range newer {
 			e.Emit(runs, 1, "q"+strconv.Itoa(10_000+i))
 		}
+		return nil
 	}, runs))
 	track := Sampled(runs, By("agent"))
 	s, err := NewSampler(Sampling{Registry: reg, Every: time.Minute, Keep: 10 * time.Minute, Logger: slog.New(slog.DiscardHandler)}, track)
@@ -463,19 +466,20 @@ func TestSamplerGivesNoPlaceForAStepWhoseSumIsAGap(t *testing.T) {
 			}
 			at := 0
 			reg := measure.NewRegistry("")
-			reg.MustRegister(measure.NewCollector(func(_ context.Context, e *measure.Emitter) {
+			reg.MustRegister(measure.NewCollector(func(_ context.Context, e *measure.Emitter) error {
 				if tc.kind == measure.KindHistogram {
 					for _, set := range slices.Sorted(maps.Keys(tc.steps[at])) {
 						key, host, _ := strings.Cut(set, "/")
 						cum := tc.steps[at][set]
 						e.EmitHistogram(desc, cum[:len(cum)-1], cum[len(cum)-1], 0, key, host)
 					}
-					return
+					return nil
 				}
 				for _, set := range slices.Sorted(maps.Keys(tc.gauges[at])) {
 					key, host, _ := strings.Cut(set, "/")
 					e.Emit(desc, tc.gauges[at][set], key, host)
 				}
+				return nil
 			}, desc))
 			track := Sampled(desc, tc.track...)
 			s, err := NewSampler(Sampling{Registry: reg, Every: time.Minute, Keep: 3 * time.Minute}, track)

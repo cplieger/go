@@ -4,7 +4,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/cplieger/go/measure/v2"
+	"github.com/cplieger/go/measure/v3"
 )
 
 // Option sets an optional part of a frame. An option the frame's type cannot

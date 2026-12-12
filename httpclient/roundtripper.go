@@ -307,6 +307,8 @@ func (e *stageError) Error() string { return "httpclient: " + e.stage }
 
 func (e *stageError) Unwrap() error { return unbox(e.err) }
 
+func (e *stageError) Timeout() bool { return isTimeout(e.Unwrap()) }
+
 // elapsedError is the MaxElapsedTime stop that follows a failed attempt. It
 // renders the sentinel alone, since the ceiling that produced it is the
 // caller's own configuration, and matches both ErrMaxElapsed and the last
@@ -324,6 +326,8 @@ func (*elapsedError) Error() string { return ErrMaxElapsed.Error() }
 func (e *elapsedError) cause() error { return unbox(e.err) }
 
 func (e *elapsedError) Unwrap() []error { return []error{ErrMaxElapsed, e.cause()} }
+
+func (e *elapsedError) Timeout() bool { return isTimeout(e.cause()) }
 
 // CloseIdleConnections closes the base transport's idle connections where it
 // can, so [http.Client.CloseIdleConnections] reaches them.

@@ -34,12 +34,12 @@ func TestErrorDetailDocument(t *testing.T) {
 	if row == nil {
 		t.Fatal("the fixture has no jobs.start row")
 	}
-	byStatus := map[int][]string{}
+	byStatus := map[int][]errcode.Code{}
 	for _, code := range row.Errors {
 		spec, _ := d.Catalog.Lookup(code)
-		byStatus[spec.Status] = append(byStatus[spec.Status], string(code))
+		byStatus[spec.Status] = append(byStatus[spec.Status], code)
 	}
-	for _, c := range []string{"arr_failure", "arr_timeout", "job_lost", "arr_down"} {
+	for _, c := range []errcode.Code{"arr_failure", "arr_timeout", "job_lost", "arr_down"} {
 		if !slices.Contains(byStatus[http.StatusBadGateway], c) {
 			t.Fatalf("jobs.start's 502 codes are %v, want %s among them", byStatus[http.StatusBadGateway], c)
 		}
@@ -49,8 +49,8 @@ func TestErrorDetailDocument(t *testing.T) {
 	responses := obj(operationOf(doc, row)["responses"])
 	for status, codes := range byStatus {
 		schema := obj(obj(obj(obj(responses[strconv.Itoa(status)])["content"])["application/json"])["schema"])
-		detailed := slices.ContainsFunc(codes, func(c string) bool {
-			_, ok := d.Catalog.Detail(errcode.Code(c))
+		detailed := slices.ContainsFunc(codes, func(c errcode.Code) bool {
+			_, ok := d.Catalog.Detail(c)
 			return ok
 		})
 		if !detailed {
@@ -62,8 +62,8 @@ func TestErrorDetailDocument(t *testing.T) {
 		mapping := map[string]any{}
 		var refs []any
 		for _, c := range codes {
-			mapping[c] = "#/components/schemas/Envelope." + c
-			refs = append(refs, map[string]any{"$ref": "#/components/schemas/Envelope." + c})
+			mapping[string(c)] = "#/components/schemas/Envelope." + string(c)
+			refs = append(refs, map[string]any{"$ref": "#/components/schemas/Envelope." + string(c)})
 		}
 		if got := obj(schema["discriminator"]); got["propertyName"] != "code" || !maps.EqualFunc(obj(got["mapping"]), mapping, func(a, b any) bool { return a == b }) {
 			t.Errorf("%d: discriminator %v, want code mapped to %v", status, got, mapping)
@@ -72,9 +72,9 @@ func TestErrorDetailDocument(t *testing.T) {
 			t.Errorf("%d: oneOf %v, want %v", status, got, refs)
 		}
 		for _, c := range codes {
-			variant := obj(schemas["Envelope."+c])
+			variant := obj(schemas["Envelope."+string(c)])
 			props := obj(variant["properties"])
-			if got := obj(props["code"]); got["const"] != c || !slices.Contains(variant["required"].([]any), any("code")) {
+			if got := obj(props["code"]); got["const"] != string(c) || !slices.Contains(variant["required"].([]any), any("code")) {
 				t.Errorf("Envelope.%s: code %v, required %v; want the code required and fixed to %q", c, got, variant["required"], c)
 			}
 			if variant["additionalProperties"] != envelope["additionalProperties"] {
@@ -88,7 +88,7 @@ func TestErrorDetailDocument(t *testing.T) {
 					t.Errorf("Envelope.%s.%s = %v, want the envelope's %v", c, name, props[name], s)
 				}
 			}
-			switch typ, has := d.Catalog.Detail(errcode.Code(c)); {
+			switch typ, has := d.Catalog.Detail(c); {
 			case has && obj(props["detail"])["$ref"] != "#/components/schemas/"+typ.Name():
 				t.Errorf("Envelope.%s.detail = %v, want %s", c, props["detail"], typ.Name())
 			case !has && mustJSON(t, props["detail"]) != `{"enum":[]}`:

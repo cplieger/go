@@ -50,6 +50,19 @@ type Shape struct {
 	Tags   []string `json:"tags"`
 }
 
+// LookupKey is one text value a Lookup carries.
+type LookupKey string
+
+// Bytes bounds a lookup value.
+func (LookupKey) Bytes() (lo, hi int) { return 0, 64 }
+
+// Lookup is a union whose every member is text a URL can carry.
+type Lookup struct {
+	By   LookupKey `json:"by"`
+	ID   LookupKey `json:"id,omitempty"`
+	Name LookupKey `json:"name,omitempty"`
+}
+
 // Holder holds unions as fields.
 type Holder struct {
 	Timing Timing  `json:"timing"`

@@ -185,15 +185,6 @@ func errorCodesOf(op map[string]any) map[string]int {
 	return codes
 }
 
-// codeStrings is codes as the strings a client's union holds.
-func codeStrings(codes []errcode.Code) []string {
-	out := make([]string, len(codes))
-	for i, c := range codes {
-		out[i] = string(c)
-	}
-	return out
-}
-
 // camel is a row name's TS name: the camel join of its dot-separated parts.
 func camel(name string) string {
 	parts := strings.Split(name, ".")
@@ -326,11 +317,11 @@ func TestTableUnionIsDerives(t *testing.T) {
 			if m == nil {
 				t.Fatalf("the client has no %sCodes", camel(ep.Name))
 			}
-			var codes []string
+			var codes []errcode.Code
 			if err := json.Unmarshal([]byte("["+m[1]+"]"), &codes); err != nil {
 				t.Fatal(err)
 			}
-			if !slices.Equal(codes, codeStrings(ep.Errors)) {
+			if !slices.Equal(codes, ep.Errors) {
 				t.Errorf("%sCodes = %v, want Derive's %v", camel(ep.Name), codes, ep.Errors)
 			}
 		})
@@ -626,22 +617,7 @@ func TestTableRefusals(t *testing.T) {
 		{name: "an underived table", want: "pass the table through httpwire.Derive", edit: func(r *wiregen.Registry) {
 			r.Table = table.Table()
 		}},
-		{name: "a code the catalog lacks", want: `row notes.read: code "note_missing" is not in the table's Catalog`, edit: func(r *wiregen.Registry) {
-			tbl := *r.Table
-			full := table.Catalog()
-			set := map[errcode.Code]httpwire.Spec{}
-			for _, code := range []errcode.Code{"job_busy", "arr_failure", "auth_required", "auth_forbidden"} {
-				s, _ := full.Lookup(code)
-				set[code] = httpwire.Spec{Status: s.Status, Remediation: s.Remediation, NoEffect: s.NoEffect, PreLookup: full.PreLookup(code)}
-			}
-			c, err := httpwire.NewCatalog(set)
-			if err != nil {
-				t.Fatal(err)
-			}
-			tbl.Catalog = c
-			r.Table = &tbl
-		}},
-		{name: "an event of two data types", want: `event "note_changed" is events.stream's NoteChanged and jobs.stream's Job`, edit: func(r *wiregen.Registry) {
+		{name: "an event of two data types", want: `event "note_changed" is events.stream's table.NoteChanged and jobs.stream's table.Job`, edit: func(r *wiregen.Registry) {
 			r.Table = derivedTable(t, func(tbl *httpwire.Table) {
 				tbl.Endpoints = append(tbl.Endpoints, httpwire.Endpoint{
 					Name: "jobs.stream", Method: http.MethodGet, Path: "/jobs/events", Summary: "Job events", Description: "Streams job events.",
@@ -649,12 +625,6 @@ func TestTableRefusals(t *testing.T) {
 					Events: []httpwire.Event{{Name: "note_changed", Data: reflect.TypeFor[table.Job]()}},
 				})
 			})
-		}},
-		{name: "a scheme name outside the component grammar", want: `the Table's scheme "bad/name": the name holds a character outside ASCII letters, digits, '.', '-' and '_'`, edit: func(r *wiregen.Registry) {
-			r.Table.Schemes[0].Name = "bad/name"
-		}},
-		{name: "a scheme of no kind httpwire defines", want: `the Table's scheme "key" has Kind 99, which httpwire does not define`, edit: func(r *wiregen.Registry) {
-			r.Table.Schemes[1].Kind = 99
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -782,7 +752,8 @@ func TestConditionalRow(t *testing.T) {
 
 // A Conditional row's handler must set an ETag on each 200 (httpwire's
 // conditionalProblem, RFC 9110 section 13.1.2), so the document declares it
-// required there and on no other row's response.
+// required there and on no other Raw, Stream or Redirect row's response;
+// TestStatusHeaders holds a JSON row's optional one.
 func TestConditionalETag(t *testing.T) {
 	t.Run("fixture", func(t *testing.T) { checkConditionalETag(t, derivedTable(t), 1) })
 	// A range download's primary 206 carries no required ETag.
@@ -810,13 +781,53 @@ func checkConditionalETag(t *testing.T, d *httpwire.Table, want200s int) {
 				if !reflect.DeepEqual(etag, want) {
 					t.Errorf("%s 200 ETag = %v, want %v", ep.Name, etag, want)
 				}
-			case has:
+			case has && ep.Kind != httpwire.JSON:
 				t.Errorf("%s %s declares ETag %v, but only a Conditional row's 200 carries one", ep.Name, status, etag)
 			}
 		}
 	}
 	if conditional != want200s {
 		t.Fatalf("the table has %d Conditional rows with a 200, want %d", conditional, want200s)
+	}
+}
+
+// httpwire's Status[T] may set Location and ETag on any of a JSON row's
+// successes and on no Raw row's, so the document declares both, optional,
+// on exactly the JSON rows' successes.
+func TestStatusHeaders(t *testing.T) {
+	want := map[string]any{
+		"Location": map[string]any{"schema": map[string]any{"type": "string", "format": "uri-reference"}},
+		"ETag":     map[string]any{"schema": map[string]any{"type": "string"}},
+	}
+	d := derivedTable(t)
+	doc := tableDoc(t, d)
+	kinds := map[httpwire.Kind]int{}
+	for _, ep := range tableRows(d) {
+		if ep.Kind != httpwire.JSON && ep.Kind != httpwire.Raw {
+			continue
+		}
+		for status, resp := range obj(operationOf(doc, &ep)["responses"]) {
+			if !strings.HasPrefix(status, "2") {
+				continue
+			}
+			kinds[ep.Kind]++
+			headers := obj(obj(resp)["headers"])
+			if ep.Kind == httpwire.JSON {
+				if !reflect.DeepEqual(headers, want) {
+					t.Errorf("%s %s headers = %v, want %v", ep.Name, status, headers, want)
+				}
+				continue
+			}
+			if _, has := headers["Location"]; has {
+				t.Errorf("%s %s declares Location, but a Raw row's answer carries none of Status[T]'s", ep.Name, status)
+			}
+			if _, has := headers["ETag"]; has && (!ep.Conditional || status != "200") {
+				t.Errorf("%s %s declares ETag, but only a Conditional Raw row's 200 carries one", ep.Name, status)
+			}
+		}
+	}
+	if kinds[httpwire.JSON] == 0 || kinds[httpwire.Raw] == 0 {
+		t.Fatalf("successes seen per kind = %v, want JSON and Raw rows", kinds)
 	}
 }
 

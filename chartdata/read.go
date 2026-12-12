@@ -5,7 +5,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/cplieger/go/measure/v2"
+	"github.com/cplieger/go/measure/v3"
 )
 
 // MaxReasonBytes is the longest reason a read carries.

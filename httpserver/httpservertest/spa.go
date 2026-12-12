@@ -32,14 +32,13 @@ const (
 )
 
 // CheckSPA fails t unless h, httpserver.SPA built from c (alone or at "/" of
-// an app handler), serves c.Assets as SPA must: every page, shell file name,
-// listed file (with and without gzip, with a Range it ignores, and with an
-// If-Match it holds and one it fails), unlisted file, sourcemap, dot-file, the
-// manifest, /favicon.ico, a same-origin and a cross-site POST, a path under
-// c.APIPrefix and an unknown path. Each answer outside c.APIPrefix carries
-// exactly SPAPolicy(c.CSPAdd) and its status, body, table content type,
-// Cache-Control and ETag; a refusal SPA writes decodes as the envelope with
-// no-store. A missing or unreadable bundle is fatal.
+// an app handler), serves c.Assets as SPA must: every page, shell name, listed
+// file (with and without gzip, under a Range, and with a passing and a failing
+// If-Match), unlisted file, sourcemap, dot-file, the manifest, /favicon.ico, a
+// same-origin and a cross-site POST, and a path under c.APIPrefix and an
+// unknown one. Each answer outside c.APIPrefix carries SPAPolicy(c.CSPAdd),
+// its status, body, content type, Cache-Control and ETag; a refusal is the
+// no-store envelope. A missing or unreadable bundle is fatal.
 func CheckSPA(t testing.TB, h http.Handler, c httpserver.SPAConfig) { //nolint:gocritic // hugeParam: SPA's own value config, read once
 	t.Helper()
 	b, found, err := httpserver.ReadBundle(c.Assets)

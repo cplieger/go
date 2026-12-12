@@ -170,10 +170,9 @@ var malformedCodeWarn warnOnce
 
 // checkedCode returns code when it is in errcode.Code's grammar and
 // InvalidErrorCode when it is not, logging the offender once per process. It
-// refuses rather than repairs, since a rewritten sentence would put a token no
-// client contract holds on the wire, and it never panics: it runs per request
-// on an error path, where a panic would turn a handled 400 into a dropped
-// connection or a 500 that blames the server.
+// never repairs a code, which would send a token no client knows, and never
+// panics: it runs per request on an error path, where a panic would turn a
+// handled 4xx into a dropped connection or a misreported 500.
 func checkedCode(code errcode.Code) errcode.Code {
 	if code.Valid() {
 		return code

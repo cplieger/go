@@ -4,7 +4,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cplieger/go/measure/v2"
+	"github.com/cplieger/go/measure/v3"
 )
 
 // NewCalendarFrame builds a CalendarFrame of d's values, one per calendar day

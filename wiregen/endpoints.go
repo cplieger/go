@@ -1,7 +1,6 @@
 package wiregen
 
 import (
-	"errors"
 	"fmt"
 	"maps"
 	"mime"
@@ -9,8 +8,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
 )
 
@@ -59,7 +58,7 @@ type errorRef struct {
 	entry map[string]any
 	// detail is the code's Catalog.Detail type; zero for a code with none.
 	detail Type
-	Code   string
+	Code   errcode.Code
 	Status int
 }
 
@@ -115,7 +114,7 @@ type endpoint struct {
 	Successes []success
 	// The reasons each code carries, the header parameters its fields give
 	// it, and whether it takes an If-Match tag or an If-None-Match validator.
-	reasons     map[string]httpwire.ReasonSet
+	reasons     map[errcode.Code]httpwire.ReasonSet
 	wireHeaders []wireHeader
 	// headers are the row's Headers fields, each one client argument.
 	headers []httpwire.HeaderField
@@ -175,12 +174,7 @@ type Event struct {
 	Name string
 }
 
-// endpointMethods is the closed set of allowed endpoint.Method values.
-var endpointMethods = map[string]bool{
-	http.MethodGet: true, http.MethodPost: true, http.MethodPut: true, http.MethodPatch: true, http.MethodDelete: true,
-}
-
-// pathTemplate is path with each placeholder's name dropped, so two routes
+// pathTemplate is path with each placeholder's name dropped, so two paths
 // that match the same requests compare equal.
 func pathTemplate(path string) string {
 	var b strings.Builder
@@ -219,8 +213,8 @@ func pascal(name string) string {
 }
 
 // tsName is e's TS name: its Name's dot-separated parts joined, each after
-// the first with its first letter upper-cased. validateEndpoint refuses an
-// empty part first.
+// the first with its first letter upper-cased. Derive refuses an empty
+// part.
 func (e *endpoint) tsName() string {
 	parts := strings.Split(e.Name, ".")
 	for i := 1; i < len(parts); i++ {
@@ -257,49 +251,52 @@ const (
 	tsNotModified     = "NotModified"
 )
 
-// validateEndpoints rejects a structurally invalid endpoint table before any
-// package is loaded, claiming each endpoint's identifiers in taken on a
+// checkEndpoints refuses what Derive takes but the document or the
+// transport cannot carry, and claims each endpoint's TS names in taken on a
 // run writing TS.
-// Field-level checks that need the loaded types are validateEndpointTypes'.
-func (g *generator) validateEndpoints(taken map[string]string) error {
-	names, routes, paths, tsNames := map[string]bool{}, map[string]string{}, map[string]string{}, map[string]string{}
+func (g *generator) checkEndpoints(taken map[string]string) error {
+	paths, tsNames := map[string]string{}, map[string]string{}
 	for i := range g.endpoints {
 		e := &g.endpoints[i]
-		if err := validateEndpoint(e); err != nil {
+		if err := claimPath(e, paths); err != nil {
 			return err
 		}
-		if names[e.Name] {
-			return fmt.Errorf("wiregen: endpoint name %s is registered twice", e.Name)
-		}
-		names[e.Name] = true
-		if g.o.tsDir != "" {
-			if err := claimTSName(e, tsNames, taken); err != nil {
-				return err
-			}
-		}
-		if err := claimRoute(e, paths, routes); err != nil {
+		if err := checkContentTypes(e); err != nil {
 			return err
 		}
-		if err := validateEndpointErrors(e); err != nil {
+		if g.o.tsDir == "" {
+			continue
+		}
+		if err := claimTSName(e, tsNames, taken); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// claimRoute claims e's path template and route, refusing a path differing
-// from a claimed one only in placeholder names and a route claimed twice.
-func claimRoute(e *endpoint, paths, routes map[string]string) error {
+// claimPath claims e's path template, refusing a path differing from a
+// claimed one only in placeholder names, which OpenAPI forbids
+// (https://spec.openapis.org/oas/v3.1.0#paths-object) and Derive takes on
+// rows of two methods.
+func claimPath(e *endpoint, paths map[string]string) error {
 	template := pathTemplate(e.Path)
 	if prev, ok := paths[template]; ok && prev != e.Path {
 		return fmt.Errorf("wiregen: paths %s and %s differ only in placeholder names, which OpenAPI forbids (https://spec.openapis.org/oas/v3.1.0#paths-object)", prev, e.Path)
 	}
 	paths[template] = e.Path
-	route := e.Method + " " + template
-	if prev, dup := routes[route]; dup {
-		return fmt.Errorf("wiregen: endpoints %s and %s are both %s %s", prev, e.Name, e.Method, e.Path)
+	return nil
+}
+
+// checkContentTypes refuses a content type carrying parameters, which
+// Derive takes: the transport matches an answer by type and subtype alone,
+// so a parameter would never be checked.
+func checkContentTypes(e *endpoint) error {
+	for _, ct := range e.ContentTypes {
+		if strings.Contains(ct, ";") {
+			m, _, _ := mime.ParseMediaType(ct)
+			return fmt.Errorf("wiregen: endpoint %s content type %q carries parameters; list it as %s", e.Name, ct, m)
+		}
 	}
-	routes[route] = e.Name
 	return nil
 }
 
@@ -347,78 +344,6 @@ func (e *endpoint) hasFunction() bool {
 	return (e.Kind == endpointJSON || e.Kind == endpointRaw) && !navigated
 }
 
-// validateEndpoint checks one endpoint's own fields.
-func validateEndpoint(e *endpoint) error {
-	if e.Name == "" {
-		return errors.New("wiregen: an endpoint has no Name")
-	}
-	if slices.Contains(strings.Split(e.Name, "."), "") {
-		return fmt.Errorf("wiregen: endpoint name %q has an empty dot-separated part", e.Name)
-	}
-	if e.Method == http.MethodHead {
-		return fmt.Errorf("wiregen: endpoint %s is a HEAD row, which httpwire does not take: its GET row answers HEAD with no body, so declare the GET row", e.Name)
-	}
-	if !endpointMethods[e.Method] {
-		return fmt.Errorf("wiregen: endpoint %s has unknown method %q", e.Name, e.Method)
-	}
-	if err := validatePath(e.Name, e.Path); err != nil {
-		return err
-	}
-	if err := validateKind(e); err != nil {
-		return err
-	}
-	if err := validateSuccesses(e); err != nil {
-		return err
-	}
-	if e.Request != (Type{}) && e.Method == http.MethodGet {
-		return fmt.Errorf("wiregen: endpoint %s is a GET and cannot take a Request body", e.Name)
-	}
-	if (len(pathParams(e.Path)) > 0) != (e.Params != (Type{})) {
-		return fmt.Errorf("wiregen: endpoint %s must set Params exactly when its path has placeholders", e.Name)
-	}
-	return nil
-}
-
-// validateKind checks the fields each kind allows besides its successes.
-func validateKind(e *endpoint) error {
-	if (e.Kind == endpointRaw) != (len(e.ContentTypes) > 0) {
-		return fmt.Errorf("wiregen: endpoint %s must set ContentTypes exactly when it is kind raw", e.Name)
-	}
-	if err := validateContentTypes(e); err != nil {
-		return err
-	}
-	if e.Kind == endpointEventStream || e.Kind == endpointRedirect {
-		if e.Method != http.MethodGet {
-			return fmt.Errorf("wiregen: endpoint %s is kind %s and must be a GET", e.Name, e.Kind)
-		}
-	}
-	return nil
-}
-
-// validateContentTypes refuses a content type that is no media type, one
-// carrying parameters, and one media type listed twice, compared as
-// mime.ParseMediaType lowers it. The transport matches an answer by type
-// and subtype alone, so a parameter would never be checked.
-func validateContentTypes(e *endpoint) error {
-	seen := map[string]bool{}
-	for _, ct := range e.ContentTypes {
-		// ParseMediaType also takes a Content-Disposition's bare token, so the
-		// type/subtype shape (RFC 9110 section 8.3.1) is checked apart.
-		m, _, err := mime.ParseMediaType(ct)
-		if typ, sub, ok := strings.Cut(m, "/"); err != nil || !ok || typ == "" || sub == "" {
-			return fmt.Errorf("wiregen: endpoint %s content type %q is not a media type", e.Name, ct)
-		}
-		if strings.Contains(ct, ";") {
-			return fmt.Errorf("wiregen: endpoint %s content type %q carries parameters; list it as %s", e.Name, ct, m)
-		}
-		if seen[m] {
-			return fmt.Errorf("wiregen: endpoint %s lists content type %s twice", e.Name, ct)
-		}
-		seen[m] = true
-	}
-	return nil
-}
-
 // isRedirectStatus reports whether st is a status an endpointRedirect endpoint
 // answers.
 func isRedirectStatus(st int) bool {
@@ -429,171 +354,8 @@ func isRedirectStatus(st int) bool {
 	return false
 }
 
-// isSuccess2xx reports whether st is a success status a non-redirect kind
-// answers. 205 is excluded: it carries no content and asks the user agent to reset its
-// view (RFC 9110 section 15.3.6), which no generated function can act on.
-func isSuccess2xx(st int) bool {
-	return st >= 200 && st <= 299 && st != http.StatusResetContent
-}
-
-// validateSuccesses checks each of e's successes against its kind and its
-// place, and that no status repeats.
-func validateSuccesses(e *endpoint) error {
-	successes := e.successes()
-	seen := make(map[int]bool, len(successes))
-	for i := range successes {
-		s := &successes[i]
-		if s.Status == 0 {
-			return fmt.Errorf("wiregen: endpoint %s success %d has no Status; every success after the first states its status", e.Name, i+1)
-		}
-		if err := validateSuccess(e, s, i == 0); err != nil {
-			return err
-		}
-		if seen[s.Status] {
-			return fmt.Errorf("wiregen: endpoint %s lists success status %d twice; drop one", e.Name, s.Status)
-		}
-		seen[s.Status] = true
-	}
-	return nil
-}
-
-// validateSuccess checks one success's status and body against e's kind.
-func validateSuccess(e *endpoint, s *success, primary bool) error {
-	hasBody := s.Response != (Type{})
-	if e.Kind != endpointJSON && (hasBody || s.Array) {
-		return fmt.Errorf("wiregen: endpoint %s is kind %s, so its success %d cannot set Response or Array; drop them, since only kind json answers a JSON body", e.Name, e.Kind, s.Status)
-	}
-	if s.Array && !hasBody {
-		return fmt.Errorf("wiregen: endpoint %s success %d sets Array without a Response; set Response to the element type or drop Array", e.Name, s.Status)
-	}
-	if e.Kind == endpointRedirect {
-		if !isRedirectStatus(s.Status) {
-			return fmt.Errorf("wiregen: endpoint %s is kind redirect and has success status %d, which is not a redirect; use 301, 302, 303, 307 or 308", e.Name, s.Status)
-		}
-		return nil
-	}
-	if !isSuccess2xx(s.Status) {
-		return fmt.Errorf("wiregen: endpoint %s has success status %d, which is not a 2xx other than 205; list a failure in Errors instead", e.Name, s.Status)
-	}
-	if e.Kind == endpointEventStream && primary && s.Status != http.StatusOK {
-		return fmt.Errorf("wiregen: endpoint %s is kind event-stream and answers %d first; an EventSource reads a stream only from a 200 (https://html.spec.whatwg.org/multipage/server-sent-events.html), so its first success is 200", e.Name, s.Status)
-	}
-	return validateSuccessBody(e, s, primary)
-}
-
-// validateSuccessBody checks a non-redirect success's body against its
-// status: a 204 never has a body, and a JSON success goes without one only
-// at 204, or at 202 for work not done when it answers (RFC 9110 section
-// 15.3.3); the client reads either as a none answer. A raw endpoint's transport
-// reads every 2xx as a Blob, so only its first success answers a body, and
-// an event stream's later successes are bodiless like a raw one's.
-func validateSuccessBody(e *endpoint, s *success, primary bool) error {
-	hasBody := s.Response != (Type{})
-	switch {
-	case hasBody && s.Status == http.StatusNoContent:
-		return fmt.Errorf("wiregen: endpoint %s success 204 sets a Response, but a 204 has no body; drop Response or use another 2xx", e.Name)
-	case e.Kind == endpointJSON && !hasBody && s.Status != http.StatusNoContent && s.Status != http.StatusAccepted:
-		return fmt.Errorf("wiregen: endpoint %s success %d has no Response, but only a 204 or a 202 has no body; set Response or use 204 or 202", e.Name, s.Status)
-	case e.Kind == endpointRaw && primary && s.Status == http.StatusNoContent:
-		return fmt.Errorf("wiregen: endpoint %s is kind raw and answers 204 first, but its first success answers a %s body; use another 2xx", e.Name, strings.Join(e.ContentTypes, " or "))
-	case e.Kind != endpointJSON && !primary && s.Status != http.StatusNoContent:
-		return fmt.Errorf("wiregen: endpoint %s is kind %s, whose only success after the first is a 204 with no body, and has success status %d; use 204", e.Name, e.Kind, s.Status)
-	}
-	return nil
-}
-
-// validateEndpointErrors refuses a code listed twice. Each code's grammar
-// is httpwire's catalog's to check: a row's code must be in the catalog,
-// which refuses one outside errcode's grammar.
-func validateEndpointErrors(e *endpoint) error {
-	seen := map[string]bool{}
-	for _, er := range e.Errors {
-		if seen[er.Code] {
-			return fmt.Errorf("wiregen: endpoint %s lists error %s twice", e.Name, er.Code)
-		}
-		seen[er.Code] = true
-	}
-	return nil
-}
-
 func isAlnum(c byte) bool {
 	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
-}
-
-// validatePath checks that path is absolute, holds only RFC 3986 path
-// characters outside its placeholders, and that its {name} placeholders are
-// balanced, unnested, unique TS identifiers. The character rule is what lets
-// the client embed the path in a string or template literal unescaped.
-func validatePath(epName, path string) error {
-	if !strings.HasPrefix(path, "/") {
-		return fmt.Errorf("wiregen: endpoint %s path %q must start with /", epName, path)
-	}
-	seen := map[string]bool{}
-	for rest := path; rest != ""; {
-		i := strings.IndexAny(rest, "{}")
-		if i < 0 {
-			i = len(rest)
-		}
-		if bad := badPathLiteral(rest[:i]); bad >= 0 {
-			c, _ := utf8.DecodeRuneInString(rest[bad:])
-			return fmt.Errorf("wiregen: endpoint %s path %q has %q, which is not a URL path character or a complete pct-encoding", epName, path, string(c))
-		}
-		if i == len(rest) {
-			break
-		}
-		n, err := placeholderAt(epName, path, rest[i:], seen)
-		if err != nil {
-			return err
-		}
-		rest = rest[i+n:]
-	}
-	return nil
-}
-
-// placeholderAt checks the placeholder rest starts with, records its name in
-// seen and returns its length in bytes.
-func placeholderAt(epName, path, rest string, seen map[string]bool) (int, error) {
-	if rest[0] == '}' {
-		return 0, fmt.Errorf("wiregen: endpoint %s path %q has unbalanced '}'", epName, path)
-	}
-	end := strings.IndexByte(rest, '}')
-	if end < 0 {
-		return 0, fmt.Errorf("wiregen: endpoint %s path %q has unbalanced '{'", epName, path)
-	}
-	name := rest[1:end]
-	switch {
-	case strings.Contains(name, "{"):
-		return 0, fmt.Errorf("wiregen: endpoint %s path %q has nested '{'", epName, path)
-	case !isValidTSIdent(name):
-		return 0, fmt.Errorf("wiregen: endpoint %s path %q placeholder {%s} is not a valid identifier", epName, path, name)
-	case seen[name]:
-		return 0, fmt.Errorf("wiregen: endpoint %s path %q has duplicate placeholder {%s}", epName, path, name)
-	}
-	seen[name] = true
-	return end + 1, nil
-}
-
-// badPathLiteral returns the offset of the first byte of lit that is not an
-// RFC 3986 pchar, a segment slash or the start of a "%" HEXDIG HEXDIG
-// pct-encoding (https://www.rfc-editor.org/rfc/rfc3986#section-3.3), or -1.
-func badPathLiteral(lit string) int {
-	for i := 0; i < len(lit); i++ {
-		c := lit[i]
-		switch {
-		case c == '%':
-			if i+2 >= len(lit) || !isHexDigit(lit[i+1]) || !isHexDigit(lit[i+2]) {
-				return i
-			}
-			i += 2
-		case !isAlnum(c) && !strings.ContainsRune("-._~!$&'()*+,;=:@/", rune(c)):
-			return i
-		}
-	}
-	return -1
-}
-
-func isHexDigit(c byte) bool {
-	return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
 }
 
 // argField is one member of an endpoint's arguments object.
@@ -685,11 +447,10 @@ func (a *endpointArgs) optional() bool {
 	return true
 }
 
-// validateEndpointTypes checks what needs the loaded types: that Params
-// fields match the placeholders and are required scalars, that Query fields
-// are scalars, and that no two arguments of a row share a name, which its
-// flattened TS arguments would merge, a check only a run writing TS makes.
-// It records each endpoint's arguments for the emitter.
+// validateEndpointTypes checks what needs the loaded types: that Params and
+// Query fields are scalars, and that no two arguments of a row share a name,
+// which its flattened TS arguments would merge, a check only a run writing
+// TS makes. It records each endpoint's arguments for the emitter.
 func (g *generator) validateEndpointTypes(engine *astEngine) (map[string]*endpointArgs, error) {
 	out := make(map[string]*endpointArgs, len(g.endpoints))
 	for i := range g.endpoints {
@@ -713,7 +474,7 @@ func (g *generator) resolveArgs(e *endpoint, engine *astEngine) (*endpointArgs, 
 	args := &endpointArgs{ifMatch: e.ifMatch}
 	var err error
 	if e.Params != (Type{}) {
-		if args.params, err = paramsFields(e, engine); err != nil {
+		if args.params, err = scalarFields(e, roleParams, e.Params, engine); err != nil {
 			return nil, err
 		}
 	}
@@ -809,30 +570,11 @@ func (a *endpointArgs) members() []argMember {
 	return members
 }
 
-// paramsFields returns e's Params fields, which must be required and name
-// exactly the path's placeholders.
-func paramsFields(e *endpoint, engine *astEngine) ([]argField, error) {
-	fields, err := scalarFields(e, roleParams, e.Params, engine)
-	if err != nil {
-		return nil, err
-	}
-	got := make([]string, 0, len(fields))
-	for _, f := range fields {
-		if f.optional {
-			return nil, fmt.Errorf("wiregen: endpoint %s Params field %s is optional, but a path segment is always present", e.Name, f.name)
-		}
-		got = append(got, f.name)
-	}
-	want := pathParams(e.Path)
-	if !slices.Equal(slices.Sorted(slices.Values(want)), slices.Sorted(slices.Values(got))) {
-		return nil, fmt.Errorf("wiregen: endpoint %s Params fields %v differ from its path placeholders %v", e.Name, got, want)
-	}
-	return fields, nil
-}
-
-// scalarFields returns wt's fields as arguments, refusing any that is not a
-// URL scalar or, in a Query, a list of one, and, on a run writing TS, any
-// whose wire name is no TS identifier, which the client's arguments spell.
+// scalarFields returns wt's fields as arguments, refusing a field or list
+// element that is no URL scalar in wiregen's reading of its type, which
+// Derive takes for a TextUnmarshaler of another shape, and, on a run writing
+// TS, a field whose wire name is no TS identifier, which the client's
+// arguments spell.
 func scalarFields(e *endpoint, role string, wt Type, engine *astEngine) ([]argField, error) {
 	ti := engine.byName[wt.Name] // a plain struct: checkURLArguments refused the rest
 	label := wt.Name
@@ -844,16 +586,15 @@ func scalarFields(e *endpoint, role string, wt Type, engine *astEngine) ([]argFi
 		f := &ti.Fields[i]
 		at := fmt.Sprintf("wiregen: endpoint %s %s field %s.%s", e.Name, role, label, f.GoName)
 		arg := argField{name: f.WireName, tsType: f.TSType, doc: f.Doc, optional: f.optionalIn()}
-		switch {
-		case f.Kind == kindSlice:
-			if why := listRefusal(f, role); why != "" {
-				return nil, errors.New(at + " " + why)
-			}
+		scalar := f
+		if f.Kind == kindSlice {
+			scalar = f.Elem
 			arg.tsType, arg.list, arg.check = f.Elem.TSType, true, f.Bounds
-		case f.Kind == kindQuoted && f.Bounds.decimal != nil:
+		} else if f.Kind == kindQuoted && f.Bounds.decimal != nil {
 			arg.check = f.Bounds
-		case !urlScalar(f):
-			return nil, fmt.Errorf("%s is %s; a URL argument is a string, number, boolean, enum or time, and a Query field may also be a list of one whose type declares Count", at, f.TSType)
+		}
+		if !urlScalar(scalar) {
+			return nil, fmt.Errorf("%s is %s; a URL argument is a string, number, boolean, enum or time", at, scalar.TSType)
 		}
 		if engine.gen.o.tsDir != "" && !isValidTSIdent(f.WireName) {
 			return nil, fmt.Errorf("%s has wire name %q, which is not a valid TS identifier", at, f.WireName)
@@ -861,26 +602,6 @@ func scalarFields(e *endpoint, role string, wt Type, engine *astEngine) ([]argFi
 		fields = append(fields, arg)
 	}
 	return fields, nil
-}
-
-// listRefusal returns why slice field f of a role type is no query list, or
-// "": the binder decodes a list only in a query, from a slice type declaring
-// Count, not behind a pointer, one URL scalar per occurrence
-// (httpwire docs/binder.md "Building the API").
-func listRefusal(f *fieldInfo, role string) string {
-	switch {
-	case role != roleQuery:
-		return "is a list; a path segment holds one value, so only a Query field may be a list"
-	case f.Ptrs > 0:
-		return "is a list behind a pointer; omitempty makes a query list optional"
-	case f.Bounds == nil || !f.Bounds.hasCount:
-		return "is a list with no Count; a query list's type declares Count() (lo, hi int), the fewest and most values it takes"
-	case f.Elem.Ptrs > 0:
-		return "is a list of pointers; a query list's element is one value"
-	case !urlScalar(f.Elem):
-		return "is a list of " + f.Elem.TSType + "; a query list's element is a string, number, boolean, enum or time"
-	}
-	return ""
 }
 
 // urlScalar reports whether f is a string, number, boolean, enum or
@@ -1021,7 +742,7 @@ func emitEndpoint(w *strings.Builder, e *endpoint, args *endpointArgs, st *clien
 		if i > 0 {
 			w.WriteString(", ")
 		}
-		w.WriteString("\"" + er.Code + "\"")
+		w.WriteString("\"" + string(er.Code) + "\"")
 	}
 	w.WriteString("] as const;\n\n")
 	w.WriteString("export type " + errType + " = (typeof " + codes + ")[number];\n\n")
@@ -1217,7 +938,7 @@ func emitReasons(w *strings.Builder, e *endpoint, name string) {
 			// which a bare string would absorb.
 			alts = append(alts, "(string & {})")
 		}
-		w.WriteString("  readonly " + tsPropName(er.Code) + ": " + strings.Join(alts, " | ") + ";\n")
+		w.WriteString("  readonly " + tsPropName(string(er.Code)) + ": " + strings.Join(alts, " | ") + ";\n")
 	}
 	w.WriteString("}\n\n")
 }
@@ -1362,7 +1083,7 @@ func flaggedList(e *endpoint, flag string) string {
 	var codes []string
 	for _, er := range e.Errors {
 		if on, _ := er.entry[flag].(bool); on {
-			codes = append(codes, "\""+tsStringLiteral(er.Code)+"\"")
+			codes = append(codes, "\""+tsStringLiteral(string(er.Code))+"\"")
 		}
 	}
 	return "[" + strings.Join(codes, ", ") + "]"
@@ -1688,7 +1409,7 @@ func (g *generator) emitClientImports(w *strings.Builder, st *clientState) {
 // type, once, in first-seen order: ERROR_CODES' order.
 func (g *generator) errorDetails() []errorRef {
 	var out []errorRef
-	seen := map[string]bool{}
+	seen := map[errcode.Code]bool{}
 	for i := range g.endpoints {
 		for _, er := range g.endpoints[i].Errors {
 			if er.detail != (Type{}) && !seen[er.Code] {
@@ -1713,7 +1434,7 @@ func emitDetailNarrowing(w *strings.Builder, details []errorRef, withDetail bool
 	w.WriteString("/** Each error code's typed detail, for the codes that declare one. */\n")
 	w.WriteString("export interface ErrorDetails {\n")
 	for _, d := range details {
-		w.WriteString("  readonly " + tsQuotedKey(d.Code) + ": " + d.detail.Name + ";\n")
+		w.WriteString("  readonly " + tsQuotedKey(string(d.Code)) + ": " + d.detail.Name + ";\n")
 	}
 	w.WriteString("}\n\n")
 	w.WriteString("type DetailArm<R, C> = C extends keyof ErrorDetails\n")

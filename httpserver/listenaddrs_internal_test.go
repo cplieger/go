@@ -1867,14 +1867,13 @@ var foreignMethods = []string{
 	"Close", "Accept", "Addr", "String",
 }
 
-// derivingCalls are the standard-library functions that read the value they
-// are given from code of their own: WithCancel's propagateCancel goroutine
-// (context/context.go:523-526), AfterFunc, WithoutCancel, WithValue and Cause,
-// net.ListenConfig's resolver goroutines (net/lookup.go:295-301), Serve's
-// accept loop (net/http/server.go:3578) and Shutdown's listener closes
-// (net/http/server.go:3283). Each takes the value clause two reads as its first
-// argument: the listener for Serve and ServeTLS, the context for Shutdown.
-// They are enumerated, not matched, so the list is reviewable.
+// derivingCalls are the standard-library calls that read their argument from
+// code of their own: the context derivers (context/context.go:523-526),
+// AfterFunc and Cause, ListenConfig's binds (net/lookup.go:295-301), Serve and
+// ServeTLS calling Accept (net/http/server.go:3578) and Shutdown calling Close
+// (net/http/server.go:3283). Clause two reads each one's first argument, the
+// listener for Serve and ServeTLS and the context for Shutdown. They are
+// enumerated, not matched, so the list is reviewable.
 var derivingCalls = []string{
 	"WithCancel", "WithCancelCause", "WithDeadline", "WithDeadlineCause",
 	"WithTimeout", "WithTimeoutCause", "WithValue", "WithoutCancel",
@@ -1883,13 +1882,10 @@ var derivingCalls = []string{
 	"Serve", "ServeTLS", "Shutdown",
 }
 
-// ownedParents are the first arguments clause two accepts at a deriving call, by
-// the declaration that makes the call: an expression this package built, out of
-// values read once in the caller's own goroutine. Every other argument is the
-// caller's value, so a parameter, a field read back off a struct the caller
-// filled (s.Listener) or off one of this package's (o.ctx), and an element of a
-// caller's slice all fail the check by construction, so a handoff written as a
-// selector fails the same way one written as a bare name does.
+// ownedParents are the first arguments clause two accepts at a deriving call,
+// by declaring function: expressions this package built from values read once
+// in the caller's goroutine. Any value of the caller's, a selector such as
+// s.Listener included, fails the check, because only what is owned is listed.
 var ownedParents = map[string][]string{
 	"ops.go:ListenOps":  {"doneCtx{done: ctx.Done()}"},
 	"ops.go:RunWithOps": {"doneCtx{done: ctx.Done()}", "context.Background()"},
@@ -1940,9 +1936,11 @@ var sanctionedCalls = map[string][]string{
 	// net/http's own retry contract: the listener's accept failure and the
 	// two answers net/http asks of it (net/http/server.go:3583-3594).
 	"ops.go:Accept": {"Accept", "Timeout", "Temporary"},
-	// net/http's own server, whose methods belong to the standard library, and
-	// this package's own grace constant, whose String is time.Duration's.
-	"ops.go:stopped": {"Close", "String"},
+	// net/http's own server, which ListenOps built, so its Close is the
+	// standard library's.
+	"ops.go:cutProbes": {"Close"},
+	// This package's own grace constant, whose String is time.Duration's.
+	"ops.go:stopped": {"String"},
 	// The descent over the standard library's own wrapper types.
 	"server.go:stdChildren": {"Unwrap"},
 }

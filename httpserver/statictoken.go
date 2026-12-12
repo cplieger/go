@@ -5,41 +5,21 @@ import (
 	"crypto/subtle"
 )
 
-// StaticTokenVerifier verifies presented credentials against the single
-// operator-configured secret guarding an endpoint. It is the constant-time
-// verification primitive for static machine credentials — an API key, a
-// bearer token, a basic-auth user or password — where exactly one expected
-// value comes from configuration. It verifies one shared secret, not user
-// identities: per-user credential stores, password hashing, and session
-// management belong to the access library (github.com/cplieger/access), not here.
-//
-// Construct it once with NewStaticTokenVerifier and reuse it for every
-// request. The configured secret is hashed with SHA-256 at construction;
-// Verify hashes only the presented value and compares the two fixed-length
-// digests with subtle.ConstantTimeCompare. Comparing 32-byte digests rather
-// than the raw strings removes ConstantTimeCompare's unequal-length
-// short-circuit (CWE-208), and pre-hashing the configured secret means no
-// per-call timing varies with the secret's length or content — hashing the
-// presented value per call reveals only what the caller already knows: its
-// own input.
-//
-// The zero value fails CLOSED: Verify returns false for every presented
-// value until the verifier is constructed from a non-empty secret.
+// StaticTokenVerifier checks a presented credential in constant time against
+// the single operator-configured secret guarding an endpoint, such as an API
+// key or a bearer token. Build it once with NewStaticTokenVerifier. Both sides
+// are compared as SHA-256 digests, so no timing depends on the secret's length
+// or content (CWE-208). The zero value fails closed. Per-user credentials
+// belong to github.com/cplieger/access.
 type StaticTokenVerifier struct {
 	digest [sha256.Size]byte
 	set    bool
 }
 
-// NewStaticTokenVerifier builds a verifier for the configured secret.
-//
-// An empty configured secret yields the zero verifier, which fails CLOSED:
-// Verify returns false for every presented value, including the empty
-// string. Without that guard the digest comparison would fail OPEN —
-// sha256("") equals sha256(""), so an unset secret would grant access to any
-// client that simply presents no credential. Treat an empty configured value
-// as "auth not configured", never as "no credential required": a caller that
-// wants an open endpoint should skip the gate explicitly rather than rely on
-// an empty secret.
+// NewStaticTokenVerifier builds a verifier for the configured secret. An empty
+// secret yields the zero verifier, which refuses every value, the empty string
+// included: compared as digests, an unset secret would otherwise admit a
+// client presenting nothing. Skip the gate explicitly for an open endpoint.
 func NewStaticTokenVerifier(configured string) StaticTokenVerifier {
 	if configured == "" {
 		return StaticTokenVerifier{}

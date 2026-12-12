@@ -200,8 +200,6 @@ func TestCrossOriginSafeMethodsPassUnchecked(t *testing.T) {
 	}
 }
 
-// everyWriteConfig checks every write, names no credential cookie and
-// answers origins.
 func everyWriteConfig(origins ...string) httpserver.CrossOriginConfig {
 	return httpserver.CrossOriginConfig{
 		Origins:    func() []string { return origins },

@@ -10,15 +10,14 @@ import (
 	"unicode/utf8"
 )
 
-// Unmarshal decodes one whole JSON value from data into v under lim, bounding the
-// bytes, the elements at every depth, the nesting depth and anything after the
-// value. v must be a non-nil pointer ([ErrNoDestination]); nothing is built into it
-// unless the whole document passes, and on success *v is REPLACED by a copy, so a
-// type whose UnmarshalJSON keeps its own address decodes through a pointer. A key
-// repeated case-insensitively into a struct, exactly into a string map, or by
-// numeric value into an integer or floating-point map, is [ErrDuplicateKey];
-// invalid UTF-8 or a lone surrogate, and a noncharacter under
-// lim.RefuseNoncharacters, is [ErrInvalidUTF8]. docs/capped-decoding.md has all.
+// Unmarshal decodes one JSON value from data into v under lim, bounding the bytes,
+// the elements at every depth, the nesting depth and anything after the value. v is
+// a non-nil pointer ([ErrNoDestination]); nothing is built unless the document
+// passes, then *v is REPLACED by a copy, so a type whose UnmarshalJSON keeps its own
+// address decodes through a pointer. A key repeated case-insensitively into a struct,
+// exactly into a string map or by value into a numeric map is [ErrDuplicateKey];
+// invalid UTF-8, a lone surrogate or a lim.RefuseNoncharacters noncharacter is
+// [ErrInvalidUTF8]. A positioned refusal is an [*OffsetError]. See docs/capped-decoding.md.
 func Unmarshal(data []byte, v any, lim Limits) error {
 	dst := reflect.ValueOf(v)
 	if dst.Kind() != reflect.Pointer || dst.IsNil() {
@@ -139,6 +138,7 @@ func (b *bounder) step() error {
 // A value is unescaped only for the noncharacter check, which is all it is
 // read for.
 func (b *bounder) str(raw jsontext.Value) error {
+	start := int(b.dec.InputOffset()) - len(raw)
 	text := raw[1 : len(raw)-1]
 	if b.lim.RefuseNoncharacters || b.isName() {
 		if bytes.IndexByte(text, '\\') >= 0 {
@@ -148,10 +148,10 @@ func (b *bounder) str(raw jsontext.Value) error {
 		}
 	}
 	if b.lim.RefuseNoncharacters && hasNoncharacter(text) {
-		return invalidText(b.dec.InputOffset() - int64(len(raw)))
+		return invalidText(start, start)
 	}
 	if b.isName() {
-		return b.name(string(text))
+		return b.name(string(text), start)
 	}
 	if err := b.element(); err != nil {
 		return err
@@ -208,8 +208,8 @@ func (b *bounder) token(tok jsontext.Token) error {
 // second value and garbage are the same refusal and no suffix is parsed; the
 // check lives in this pass so the refusal lands before anything is built.
 func (b *bounder) end() error {
-	if len(bytes.TrimLeft(b.data[b.dec.InputOffset():], jsonWhitespace)) > 0 {
-		return ErrTrailingData
+	if rest := bytes.TrimLeft(b.data[b.dec.InputOffset():], jsonWhitespace); len(rest) > 0 {
+		return &OffsetError{Err: ErrTrailingData, Offset: len(b.data) - len(rest)}
 	}
 	return nil
 }
@@ -227,8 +227,9 @@ func (b *bounder) element() error {
 
 // name charges one object member, refuses the first repeat of a key under
 // the object's plan, and an unknown member under RefuseUnknownFields, and
-// resolves the member's destination type.
-func (b *bounder) name(key string) error {
+// resolves the member's destination type. start is the offset of the name's
+// opening quote.
+func (b *bounder) name(key string, start int) error {
 	if err := b.charge(); err != nil {
 		return err
 	}
@@ -239,14 +240,15 @@ func (b *bounder) name(key string) error {
 		seen = f.plan.canon(key)
 	}
 	if _, dup := f.seen[seen]; dup {
-		return fmt.Errorf("%w: %q", ErrDuplicateKey, keySnippet(key))
+		return &OffsetError{Err: ErrDuplicateKey, Offset: start, detail: fmt.Sprintf(": %q", keySnippet(key))}
 	}
 	if f.seen == nil {
 		f.seen = make(map[string]struct{})
 	}
 	f.seen[seen] = struct{}{}
 	if b.lim.RefuseUnknownFields && f.judged && f.plan.unknown(key, seen) {
-		return fmt.Errorf("%w: the member name ending at byte %d", ErrUnknownField, b.dec.InputOffset())
+		end := fmt.Sprintf(": the member name ending at byte %d", b.dec.InputOffset())
+		return &OffsetError{Err: ErrUnknownField, Offset: start, detail: end}
 	}
 	f.next = f.plan.member(key, seen)
 	return nil
@@ -322,13 +324,17 @@ func (b *bounder) limit(kind Kind, n int) error {
 // readFault classifies a tokenizer refusal. Whether invalid UTF-8 or a lone
 // surrogate escape caused it shows only in an unexported error value, so the
 // reads are replayed with invalid text allowed: if the refused token then
-// reads, its text was the only fault. The replay runs on refusal alone.
+// reads, its text was the only fault, and the replay locates its opening
+// quote. The replay runs on refusal alone.
 func (b *bounder) readFault() error {
 	lenient := newTokenizer(b.data, true)
+	quote := 0
 	for range b.reads + 1 {
 		var err error
 		if lenient.PeekKind() == '"' {
-			_, err = lenient.ReadValue()
+			var raw jsontext.Value
+			raw, err = lenient.ReadValue()
+			quote = int(lenient.InputOffset()) - len(raw)
 		} else {
 			_, err = lenient.ReadToken()
 		}
@@ -336,13 +342,14 @@ func (b *bounder) readFault() error {
 			return b.malformed()
 		}
 	}
-	return invalidText(b.dec.InputOffset())
+	return invalidText(quote, int(b.dec.InputOffset()))
 }
 
-// invalidText builds an ErrInvalidUTF8 refusal for the string at or after
-// offset, quoting none of it.
-func invalidText(offset int64) error {
-	return fmt.Errorf("%w: in the string after byte %d", ErrInvalidUTF8, offset)
+// invalidText builds an ErrInvalidUTF8 refusal for the string whose opening
+// quote is at quote, its text naming after, a byte at or before it. It quotes
+// none of the string.
+func invalidText(quote, after int) error {
+	return &OffsetError{Err: ErrInvalidUTF8, Offset: quote, detail: fmt.Sprintf(": in the string after byte %d", after)}
 }
 
 // malformed translates any other tokenizer error. Its offset is where the last
@@ -350,5 +357,6 @@ func invalidText(offset int64) error {
 // only in jsontext.SyntacticError, whose contents are documented as subject to
 // change and whose text quotes document bytes on their way to a log line.
 func (b *bounder) malformed() error {
-	return fmt.Errorf("%w: last complete token ends at byte %d", ErrMalformed, b.dec.InputOffset())
+	offset := int(b.dec.InputOffset())
+	return &OffsetError{Err: ErrMalformed, Offset: offset, detail: fmt.Sprintf(": last complete token ends at byte %d", offset)}
 }

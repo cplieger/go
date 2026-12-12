@@ -21,9 +21,8 @@ import (
 type Middleware = func(http.Handler) http.Handler
 
 // Chain wraps h with mw, the first listed outermost: Chain(h, A, B, C) is
-// A(B(C(h))), so a request flows A, B, C, h and the response unwinds the other
-// way. Put Logging first so it records the final status, then Recoverer. A nil
-// middleware is skipped, so an entry can be included conditionally.
+// A(B(C(h))), so a request flows A, B, C, h and the response unwinds back. A
+// nil middleware is skipped, so an entry can be conditional.
 func Chain(h http.Handler, mw ...Middleware) http.Handler {
 	// Apply in reverse so the first-listed middleware ends up outermost.
 	for _, m := range slices.Backward(mw) {
@@ -357,9 +356,9 @@ func Logging(opts ...LogOption) Middleware {
 
 // NoStore returns middleware that sets Cache-Control: no-store on every
 // response before next runs. The value is fixed and not locked: a handler that
-// needs another policy sets Cache-Control itself, so mount NoStore innermost on
-// the subtree that needs it. A no-store only for a response carrying Set-Cookie
-// belongs with the code that sets the cookie.
+// needs its own value sets Cache-Control and wins, so place it innermost in
+// the Chain, on the subtree that needs it. Per-asset policy is
+// WithStaticCacheControl's.
 func NoStore() Middleware {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

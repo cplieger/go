@@ -208,7 +208,20 @@ The check reads Linux's `/proc/net/route` and `/proc/net/ipv6_route` and the hos
 
 `ClassifyBindHost(host)` classifies a bare host with no port and never returns `BindInvalid`. It is the fallback for a bind value that has no port. `BindClass.String()` returns `invalid`, `loopback` or `exposed` for a log attribute.
 
-What to do with an invalid address is your app's decision. The godoc shows three ways to handle it.
+What to do with an invalid address is your app's decision. Three ways to handle it:
+
+```go
+// Warn only on a definite exposure: an unparseable address fails at Listen anyway.
+if httpserver.ClassifyBind(addr) == httpserver.BindExposed { warn() }
+
+// Warn on anything not loopback: a spurious warning beats an unflagged open endpoint.
+if httpserver.ClassifyBind(addr) != httpserver.BindLoopback { warn() }
+
+// Read a portless value such as 127.0.0.1 as a bare host.
+class := httpserver.ClassifyBind(addr)
+if class == httpserver.BindInvalid { class = httpserver.ClassifyBindHost(addr) }
+if class != httpserver.BindLoopback { warn() }
+```
 
 ## One static credential
 

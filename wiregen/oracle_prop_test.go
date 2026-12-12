@@ -35,10 +35,10 @@ type oracleCase struct {
 func newOracleCase(tb testing.TB, response, request []reflect.Type, more ...wiregen.Type) oracleCase {
 	var rows []httpwire.Endpoint
 	for i, t := range response {
-		rows = append(rows, httpwire.Endpoint{Name: fmt.Sprintf("get%d", i), Method: "GET", Path: fmt.Sprintf("/r/%d", i), Response: t})
+		rows = append(rows, httpwire.Endpoint{Name: fmt.Sprintf("r%d.get", i), Method: "GET", Path: fmt.Sprintf("/r/%d", i), Response: t})
 	}
 	for i, t := range request {
-		rows = append(rows, httpwire.Endpoint{Name: fmt.Sprintf("put%d", i), Method: "PUT", Path: fmt.Sprintf("/q/%d", i), Request: t})
+		rows = append(rows, httpwire.Endpoint{Name: fmt.Sprintf("q%d.put", i), Method: "PUT", Path: fmt.Sprintf("/q/%d", i), Request: t})
 	}
 	r := withRows(tb, newTestRegistry(), rows...)
 	r.Types = more

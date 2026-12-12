@@ -494,7 +494,7 @@
     },
     {
       "go": {
-        "package": "github.com/cplieger/go/measure/v2",
+        "package": "github.com/cplieger/go/measure/v3",
         "name": "ReadBlind"
       },
       "ts": {
@@ -504,7 +504,7 @@
     },
     {
       "go": {
-        "package": "github.com/cplieger/go/measure/v2",
+        "package": "github.com/cplieger/go/measure/v3",
         "name": "ReadComplete"
       },
       "ts": {
@@ -514,7 +514,7 @@
     },
     {
       "go": {
-        "package": "github.com/cplieger/go/measure/v2",
+        "package": "github.com/cplieger/go/measure/v3",
         "name": "ReadExcluded"
       },
       "ts": {
@@ -524,7 +524,7 @@
     },
     {
       "go": {
-        "package": "github.com/cplieger/go/measure/v2",
+        "package": "github.com/cplieger/go/measure/v3",
         "name": "ReadPartial"
       },
       "ts": {
@@ -534,7 +534,7 @@
     },
     {
       "go": {
-        "package": "github.com/cplieger/go/measure/v2",
+        "package": "github.com/cplieger/go/measure/v3",
         "name": "ReadState"
       },
       "ts": {
@@ -544,7 +544,7 @@
     },
     {
       "go": {
-        "package": "github.com/cplieger/go/measure/v2",
+        "package": "github.com/cplieger/go/measure/v3",
         "name": "ReadUnread"
       },
       "ts": {
@@ -554,7 +554,7 @@
     },
     {
       "go": {
-        "package": "github.com/cplieger/go/measure/v2",
+        "package": "github.com/cplieger/go/measure/v3",
         "name": "ReadUnsupported"
       },
       "ts": {

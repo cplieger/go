@@ -21,24 +21,55 @@ var (
 	ErrNoDestination = errors.New("jsonx: destination must be a non-nil pointer")
 	// ErrTrailingData reports anything but JSON whitespace after the top-level
 	// value, a second value and garbage alike, which json.Unmarshal also
-	// refuses.
+	// refuses. Its *OffsetError's Offset is the first byte after the value
+	// that is not whitespace.
 	ErrTrailingData = errors.New("jsonx: trailing data after top-level value")
-	// ErrMalformed reports a document that is not valid JSON. The wrapping
-	// error carries the byte offset where the last complete token ends, at or
-	// before the fault rather than at it, and no document bytes.
+	// ErrMalformed reports a document that is not valid JSON. Its
+	// *OffsetError's Offset is where the last complete token ends, at or
+	// before the fault rather than at it, and the error carries no document
+	// bytes.
 	ErrMalformed = errors.New("jsonx: malformed JSON")
 	// ErrInvalidUTF8 reports a string, a name or a value, that is not
 	// Unicode text: invalid UTF-8, which RFC 8259 §8.1 forbids, an escaped
 	// surrogate with no partner (RFC 8259 §8.2), and a noncharacter (RFC 7493
-	// §2.1) when Limits.RefuseNoncharacters is set. The wrapping error
-	// carries a byte offset at or before the string and no document bytes.
+	// §2.1) when Limits.RefuseNoncharacters is set. Its *OffsetError's Offset
+	// is the string's opening quote, the text gives a byte at or before it, and
+	// the error carries no document bytes.
 	ErrInvalidUTF8 = errors.New("jsonx: invalid Unicode text in a string")
 	// ErrUnknownField reports, under Limits.RefuseUnknownFields, an object
-	// member that names no field of the struct it decodes into. The wrapping
-	// error carries the byte offset where the member's name ends and no
+	// member that names no field of the struct it decodes into. Its
+	// *OffsetError's Offset is the opening quote of the member's name, the
+	// text gives the byte where the name ends, and the error carries no
 	// document bytes, the name included.
 	ErrUnknownField = errors.New("jsonx: object member names no struct field")
 )
+
+// OffsetError reports a refusal at a position in the document, for
+// ErrMalformed, ErrInvalidUTF8, ErrDuplicateKey, ErrTrailingData and
+// ErrUnknownField. Match the class with errors.Is against the sentinel, which
+// Unwrap returns, and read the position with errors.AsType rather than parsing
+// the text. Each sentinel's doc names the byte Offset points at.
+type OffsetError struct {
+	// Err is the sentinel the refusal matches.
+	Err error
+	// detail is the message's text after Err's.
+	detail string
+	// Offset is a byte offset into the document, as LimitError.Offset is.
+	Offset int
+}
+
+var _ error = (*OffsetError)(nil)
+
+// Error implements error. A zero OffsetError renders its offset alone.
+func (e *OffsetError) Error() string {
+	if e.Err == nil {
+		return "jsonx: refused at byte " + strconv.Itoa(e.Offset)
+	}
+	return e.Err.Error() + e.detail
+}
+
+// Unwrap returns Err.
+func (e *OffsetError) Unwrap() error { return e.Err }
 
 // Kind names which bound a *LimitError reports, so a consumer can branch or
 // log on the specific bound without parsing an error string.
