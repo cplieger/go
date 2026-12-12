@@ -32,13 +32,13 @@ Each dial first reads the transport's `Protocols`. While they enable unencrypted
 
 A nil policy, resolver, dialer, logger, proxy function or proxy TLS configuration is ignored, and the default stays. A refusal by your own address policy reports `KindPolicyDenied`, and a refusal by the default policy reports `KindNonPublicIP`.
 
-A resolver answer that is a zero `netip.Addr` or carries an IPv6 zone such as `%eth0` is refused with `KindNonPublicIP` before any policy sees it. A zone drops out of every range check and out of the address a SOCKS5 proxy is sent.
+A resolver answer that is a zero `netip.Addr` or carries an IPv6 zone such as `%eth0` is refused with `KindNonPublicIP` before any policy sees it. That is because a zone would drop out of every range check and out of the address a SOCKS5 proxy is sent.
 
 `SafeTransport` copies the dialer you passed to `WithDialer` when it builds the transport, so ssrf never changes yours. A change you make to it afterwards reaches no dial, direct or through a proxy. On the copy it always installs its own `ControlContext` hook, in place of yours, and clears `Control`, which `net.Dialer` ignores once `ControlContext` is set.
 
 ## Through a proxy
 
-`WithProxy` sends each new connection through an HTTP, HTTPS or SOCKS5 proxy. The transport checks the destination as on a direct dial and asks the proxy for a tunnel to a checked address. So a refused destination never reaches the proxy. Only a host you list with `WithFixedHosts` is sent by name, unresolved. [Connecting through a proxy](proxy.md) covers the proxy URL, the tunnel, TLS to the destination, retries across addresses, `WithFixedHosts` and every failure.
+`WithProxy` sends each new connection through an HTTP, HTTPS or SOCKS5 proxy. The transport checks the destination as on a direct dial and asks the proxy for a tunnel to a checked address. So a refused destination never reaches the proxy. Only a host you list with `WithFixedHosts` is sent by name, unresolved. [Connecting through a proxy](proxy.md) covers the proxy URL, the tunnel, TLS to the destination, retries across addresses, `WithFixedHosts` and the failure at each step.
 
 ## Ports
 
@@ -91,7 +91,11 @@ The transport logs, because you cannot see its refusals otherwise. The dial path
 
 A proxy failure emits one `ssrf proxy failed` line. It is `Debug` for `lookup_failed`, `dial_failed`, `timeout` and `closed`, which are network faults. It is also `Debug` for `unavailable`, a failure on the proxy's side after which the next address is tried. Every other proxy reason logs at `Warn`.
 
-A dial that fails without a refusal, such as a failed DNS lookup or every address being unreachable, is not a block. It logs a `Debug` line, `ssrf dial failed`, and its error carries no `SSRF` prefix, since you receive it unchanged. A dial whose context ends before it connects logs a `Debug` line, `ssrf dial aborted`. When a name resolves to more than eight addresses, a `Warn` line, `ssrf dial capped`, records the cut.
+A dial that fails without a refusal, such as a failed DNS lookup or every address being unreachable, is not a block. It logs a `Debug` line, `ssrf dial failed`, and its error carries no `SSRF` prefix, since you receive it unchanged. When a name resolves to more than eight addresses, a `Warn` line, `ssrf dial capped`, records the cut.
+
+A direct dial logs a `Debug` line, `ssrf dial aborted`, when its context is already done as it moves on to the next address. A context that ends during the lookup logs `ssrf dial failed` with the reason `dns_failed` instead. One that ends during the last or only connect logs it with `all_addresses_failed`. Through a proxy, a context that ends during the proxy's lookup or a failed tunnel attempt logs `ssrf dial aborted`.
+
+That context is the dial's own. Under `net/http` it has no deadline, and a request's timeout or cancellation does not end it, because the dial goes on for a later request. Only `CloseIdleConnections` ends it, once no request waits on that dial.
 
 Every line but `ssrf dial capped` has a bounded snake_case `reason` attribute such as `non_public_ip`, `bad_port` or `too_many_redirects`, which you can count on a dashboard.
 
@@ -99,7 +103,7 @@ Every line is logged with the context of the dial or the redirected request. A h
 
 A `URLPolicy`'s redirect lines go to the logger you give it with `URLPolicy.WithLogger`, and otherwise to the default logger. `SafeRedirectPolicy` always uses the default. Both `WithLogger` forms ignore a nil logger and keep the one set before.
 
-The lines carry no text the caller or the peer supplied. Each holds its `reason`, and some lines add a count. The count is `hops` when a redirect chain is too long, `resolved` and `dialing` on `ssrf dial capped`, and `ips_tried` when every address failed. No host, URL, address, port, network, proxy URL, proxy credential or cause text appears.
+The lines carry no text the caller or the peer supplied. Each line but `ssrf dial capped` holds its `reason`, and some lines add a count. The count is `hops` when a redirect chain is too long, `resolved` and `dialing` on `ssrf dial capped`, and `ips_tried` when every address failed. No host, URL, address, port, network, proxy URL, proxy credential or cause text appears.
 
 A refused redirect's line leaves out its URL and its host, because the peer chose that target. A token in the path or query would survive `URL.Redacted`, which masks only a password.
 
@@ -116,4 +120,4 @@ if err := ssrf.ValidateURL(raw); err != nil {
 }
 ```
 
-`serr.Host()` hands back the host your caller asked for, sanitized and bounded. Put it in a message that caller reads. Add it to a log record only where you know the value is not a secret.
+`serr.Host()` hands back the host your caller asked for, sanitized and bounded. Put it in a message that caller reads, and keep it out of log records.
