@@ -97,7 +97,7 @@ func sanitizeUTF8(s string) (string, bool) {
 func sanitizeHelp(help string) string {
 	san, changed := sanitizeUTF8(help)
 	if changed {
-		slog.Warn("measure: help text contained invalid UTF-8; sanitized with U+FFFD")
+		slog.Warn(eventHelpSanitized)
 	}
 	return san
 }

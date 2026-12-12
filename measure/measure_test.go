@@ -446,7 +446,7 @@ func TestHandler_logsOnWriteError(t *testing.T) {
 
 	reg.Handler()(&failWriter{}, httptest.NewRequest(http.MethodGet, "/metrics", nil))
 
-	if got := buf.String(); !strings.Contains(got, "writing prometheus exposition failed") {
+	if got := buf.String(); !strings.Contains(got, eventExpositionWriteFailed) {
 		t.Fatalf("Handler() with failing writer: debug log = %q, want the write-failure message", got)
 	}
 }

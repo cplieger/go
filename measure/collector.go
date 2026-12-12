@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 // Desc declares one family a [Collector] emits: its name, HELP text, kind,
@@ -119,10 +120,10 @@ func (d *Desc) declared() *declMeta {
 type Collector struct {
 	err        error
 	collect    func(ctx context.Context, e *Emitter) error
-	active     map[problemKey]bool // problems the last scrape saw; guarded by mu
-	logger     *slog.Logger        // the registry's WithLogger; set once at registration
-	last       *keptRun            // the latest-started successful run; guarded by mu
-	pending    []logEntry          // transitions not logged yet, in order; guarded by mu
+	active     map[problemKey]time.Time // problems the last scrape saw, each with when it was first seen; guarded by mu
+	logger     *slog.Logger             // the registry's WithLogger; set once at registration
+	last       *keptRun                 // the latest-started successful run; guarded by mu
+	pending    []logEntry               // transitions not logged yet, in order; guarded by mu
 	descs      []*Desc
 	runs       atomic.Uint64 // runs started, numbering each
 	mu         sync.Mutex
@@ -147,7 +148,7 @@ type keptRun struct {
 // construction error: no descs, a nil desc or collect, a name declared twice, a
 // desc held elsewhere or not built by a NewXDesc, or a desc's own error.
 func NewCollector(collect func(ctx context.Context, e *Emitter) error, descs ...*Desc) *Collector {
-	c := &Collector{collect: collect, active: make(map[problemKey]bool)}
+	c := &Collector{collect: collect, active: make(map[problemKey]time.Time)}
 	c.err = c.adopt(descs)
 	return c
 }
@@ -666,7 +667,8 @@ func cloneFamilies(fams []Family) []Family {
 
 // logEntry is one transition logTransitions owes the log.
 type logEntry struct {
-	cause   error // a failed run's collect error
+	cause   error     // a failed run's collect error
+	since   time.Time // a cleared problem's first sighting
 	key     problemKey
 	count   int
 	cleared bool
@@ -688,18 +690,23 @@ func keptCauseClass(err error) string {
 
 func (e logEntry) log(l *slog.Logger) {
 	l = orDefault(l)
+	if e.key.kind == problemKept {
+		if e.cleared {
+			l.Info(eventCollectorReadRecovered, "duration", since(e.since))
+		} else {
+			l.Warn(eventCollectorReadFailed, "cause", keptCauseClass(e.cause))
+		}
+		return
+	}
 	attrs := []any{"problem", e.key.kind.String()}
 	if e.key.family != noFamily {
 		attrs = append([]any{"family_index", e.key.family}, attrs...)
 	}
-	switch {
-	case e.cleared:
-		l.Info("measure: collector problem cleared", attrs...)
-	case e.key.kind == problemKept:
-		l.Warn("measure: collector problem", append(attrs, "cause", keptCauseClass(e.cause))...)
-	default:
-		l.Warn("measure: collector problem", append(attrs, "count", e.count)...)
+	if e.cleared {
+		l.Info(eventCollectorProblemCleared, append(attrs, "duration", since(e.since))...)
+		return
 	}
+	l.Warn(eventCollectorProblemFound, append(attrs, "count", e.count)...)
 }
 
 // logTransitions logs a problem once when a scrape first sees it and once
@@ -711,15 +718,15 @@ func (e logEntry) log(l *slog.Logger) {
 func (c *Collector) logTransitions(seen map[problemKey]int, cause error) {
 	c.mu.Lock()
 	for k, n := range seen {
-		if !c.active[k] {
-			c.active[k] = true
+		if _, on := c.active[k]; !on {
+			c.active[k] = time.Now()
 			c.pending = append(c.pending, logEntry{key: k, count: n, cause: cause})
 		}
 	}
-	for k := range c.active {
+	for k, first := range c.active {
 		if _, still := seen[k]; !still {
 			delete(c.active, k)
-			c.pending = append(c.pending, logEntry{key: k, cleared: true})
+			c.pending = append(c.pending, logEntry{key: k, since: first, cleared: true})
 		}
 	}
 	if c.logging || len(c.pending) == 0 {

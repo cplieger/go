@@ -249,7 +249,7 @@ func TestCollectorDropsBadSamplesAndReportsThem(t *testing.T) {
 func droppedWarnings(logs string) int {
 	n := 0
 	for line := range strings.SplitSeq(logs, "\n") {
-		if strings.Contains(line, `level=WARN msg="measure: collector problem"`) &&
+		if strings.Contains(line, "level=WARN msg="+eventCollectorProblemFound+" ") &&
 			!strings.Contains(line, "invalid UTF-8") && !strings.Contains(line, "or more series") {
 			n++
 		}
@@ -281,7 +281,7 @@ func TestCollectorLogsAProblemOnceAndItsClearingOnce(t *testing.T) {
 	bad = false
 	mu.Unlock()
 	run(3)
-	if w, i := strings.Count(logs.String(), "level=WARN msg=\"measure: collector problem\""), strings.Count(logs.String(), `level=INFO msg="measure: collector problem cleared"`); w != 1 || i != 1 {
+	if w, i := strings.Count(logs.String(), "level=WARN msg="+eventCollectorProblemFound+" "), strings.Count(logs.String(), "level=INFO msg="+eventCollectorProblemCleared+" "); w != 1 || i != 1 {
 		t.Errorf("got %d warnings and %d clearings over six scrapes, want 1 and 1:\n%s", w, i, logs)
 	}
 	if _, err := r.Gather(t.Context()); err != nil {
@@ -312,7 +312,7 @@ func TestCollectorWarnsOnceAtTheSeriesThreshold(t *testing.T) {
 	mu.Unlock()
 	body(t, r)
 	got := logs.String()
-	if w, c := strings.Count(got, "or more series"), strings.Count(got, `level=INFO msg="measure: collector problem cleared"`); w != 2 || c != 1 {
+	if w, c := strings.Count(got, "or more series"), strings.Count(got, "level=INFO msg="+eventCollectorProblemCleared+" "); w != 2 || c != 1 {
 		t.Errorf("got %d threshold lines and %d clearings, want one warning, one clearing:\n%s", w, c, got)
 	}
 }
@@ -687,7 +687,7 @@ func TestCollectorLogsTransitionsInStateOrder(t *testing.T) {
 	wg.Wait()
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if want := []string{"measure: collector problem", "measure: collector problem cleared"}; !slices.Equal(h.msgs, want) {
+	if want := []string{eventCollectorProblemFound, eventCollectorProblemCleared}; !slices.Equal(h.msgs, want) {
 		t.Errorf("log order %q, want %q", h.msgs, want)
 	}
 }
@@ -747,9 +747,9 @@ func TestCollectorRecoversFromAPanickingLogHandler(t *testing.T) {
 	warns, clears := 0, 0
 	for _, m := range h.msgs {
 		switch {
-		case strings.HasPrefix(m, "measure: collector problem cleared"):
+		case strings.HasPrefix(m, eventCollectorProblemCleared+" "):
 			clears++
-		case strings.HasPrefix(m, "measure: collector problem"):
+		case strings.HasPrefix(m, eventCollectorProblemFound+" "):
 			warns++
 		}
 	}
@@ -830,7 +830,7 @@ func TestRegistryWithLogger_routesCollectorProblems(t *testing.T) {
 	if _, err := r.Gather(t.Context()); err == nil {
 		t.Fatal("Gather = nil error, want the dropped sample reported")
 	}
-	if out := buf.String(); !strings.Contains(out, "measure: collector problem") || !strings.Contains(out, "reg=r1") {
+	if out := buf.String(); !strings.Contains(out, "msg="+eventCollectorProblemFound+" ") || !strings.Contains(out, "reg=r1") {
 		t.Errorf("registry logger got %q, want the attributed collector problem", out)
 	}
 }
@@ -879,17 +879,14 @@ func TestFailedRunCauseNeverLogged(t *testing.T) {
 				if _, err := r.Gather(t.Context()); err != nil {
 					t.Fatalf("Gather = %v, want nil", err)
 				}
-				line := loggedLine(t, buf.String(), "measure: collector problem")
+				line := loggedLine(t, buf.String(), eventCollectorReadFailed)
 				if strings.Contains(line, secret) || strings.Contains(line, "REDACTED") {
 					t.Errorf("kept warning %q renders the collect error, want no text from it", line)
 				}
 				if got := h.attr(t, line, "cause"); got != c.class {
 					t.Errorf("cause attribute is %q, want the fixed class %q", got, c.class)
 				}
-				if got := h.attr(t, line, "problem"); got != problemKept.String() {
-					t.Errorf("problem attribute is %q, want the kind's fixed %q", got, problemKept.String())
-				}
-				for _, key := range []string{"reason", "error", "err"} {
+				for _, key := range []string{"reason", "error", "err", "problem", "family_index"} {
 					if strings.Contains(line, key+"=") || strings.Contains(line, `"`+key+`":`) {
 						t.Errorf("kept warning %q carries a %s attribute, want the cause omitted", line, key)
 					}

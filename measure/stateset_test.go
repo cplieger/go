@@ -189,7 +189,7 @@ func TestInfoWarnsOncePerSanitizedChange(t *testing.T) {
 	NewRegistry("").MustRegister(build)
 	build.Set("1.\xff")
 	build.Set("1.\xff")
-	if n := strings.Count(logs.String(), "invalid UTF-8"); n != 1 {
+	if n := strings.Count(logs.String(), eventLabelValueSanitized); n != 1 {
 		t.Errorf("logged %d invalid UTF-8 warnings for one sanitized value set twice, want 1:\n%s", n, logs)
 	}
 }

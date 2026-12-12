@@ -304,7 +304,7 @@ func TestWithValuesSeedsCountTowardTheSeriesWarning(t *testing.T) {
 	if got := len(lc.vals); got != 32*32 {
 		t.Errorf("seeded series = %d, want %d", got, 32*32)
 	}
-	if got := strings.Count(buf.String(), "possible label-cardinality explosion"); got != 1 {
+	if got := strings.Count(buf.String(), eventSeriesThresholdReached); got != 1 {
 		t.Errorf("series warnings after seeding 1,024 series = %d, want 1\nlogs: %s", got, buf.String())
 	}
 }
@@ -471,7 +471,7 @@ func TestWithValuesOnAnInertInstrumentRecordsNothing(t *testing.T) {
 			if got := seriesCount(); got != 0 {
 				t.Errorf("series = %d, want 0", got)
 			}
-			if got := strings.Count(buf.String(), "metric carries a construction error"); got != 1 {
+			if got := strings.Count(buf.String(), eventMetricRecordDropped); got != 1 {
 				t.Errorf("inert-record warnings = %d, want 1\nlogs: %s", got, buf.String())
 			}
 		})
@@ -491,11 +491,11 @@ func TestWithValuesLeavesAnUndeclaredLabelAsItWas(t *testing.T) {
 		if got := samplesOf(t, lc, lc); !maps.Equal(got, want) {
 			t.Errorf("samples = %v, want %v", got, want)
 		}
-		line := loggedLine(t, buf.String(), "label value contained invalid UTF-8")
+		line := loggedLine(t, buf.String(), eventLabelValueSanitized)
 		if got := loggedAttr(t, line, "label_index"); got != "0" {
 			t.Errorf("label_index = %q, want 0", got)
 		}
-		if got := strings.Count(buf.String(), "label value contained invalid UTF-8"); got != 1 {
+		if got := strings.Count(buf.String(), eventLabelValueSanitized); got != 1 {
 			t.Errorf("sanitize warnings = %d, want 1\nlogs: %s", got, buf.String())
 		}
 	})

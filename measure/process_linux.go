@@ -65,7 +65,7 @@ func readPlatformProcess(d *processMetricsData) {
 func readProcFile(path string) []byte {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		slog.Debug("measure: reading "+path+" failed", "error", err)
+		slog.Debug(eventProcessReadFailed, "path", path, "op", "read", "error_type", errorClass(err))
 		return nil
 	}
 	return data

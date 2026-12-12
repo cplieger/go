@@ -141,7 +141,7 @@ func TestConstruction_FirstErrorWins(t *testing.T) {
 // and never registered would otherwise die with no diagnostic at all. Serial:
 // it captures slog.Default.
 func TestErroredMetric_FirstDropWarnsOnce(t *testing.T) {
-	const warnMsg = "record dropped, metric carries a construction error"
+	const warnMsg = eventMetricRecordDropped
 	cases := []struct {
 		kind    string
 		metric  string
@@ -213,7 +213,7 @@ func TestValidMetric_RecordPathNeverWarns(t *testing.T) {
 	c := NewCounter("valid_total", "x", UnitCount)
 	c.Inc()
 	c.Add(2)
-	if logs := buf.String(); strings.Contains(logs, "record dropped") {
+	if logs := buf.String(); strings.Contains(logs, eventMetricRecordDropped) {
 		t.Errorf("valid metric records logged an inert-record warning: %q", logs)
 	}
 }
@@ -386,7 +386,7 @@ func TestSanitizeLabelValues_InvalidUTF8NoPanic(t *testing.T) {
 	if out := b.String(); !strings.Contains(out, "\uFFFD") {
 		t.Errorf("exposition missing U+FFFD replacement: %q", out)
 	}
-	if got := strings.Count(buf.String(), "label value contained invalid UTF-8"); got != 1 {
+	if got := strings.Count(buf.String(), eventLabelValueSanitized); got != 1 {
 		t.Fatalf("sanitize warnings after first record = %d, want 1", got)
 	}
 
@@ -399,7 +399,7 @@ func TestSanitizeLabelValues_InvalidUTF8NoPanic(t *testing.T) {
 			t.Errorf("sanitized series value = %d, want 2", got)
 		}
 	}
-	if got := strings.Count(buf.String(), "label value contained invalid UTF-8"); got != 1 {
+	if got := strings.Count(buf.String(), eventLabelValueSanitized); got != 1 {
 		t.Errorf("sanitize warnings after second record = %d, want 1 (no re-warn)", got)
 	}
 }
@@ -423,7 +423,7 @@ func TestSanitizeLabelValues_NoPanicAllTypes(t *testing.T) {
 		t.Run(tc.kind, func(t *testing.T) {
 			buf := captureDebugLogs(t)
 			tc.fn() // must not panic
-			if !strings.Contains(buf.String(), "label value contained invalid UTF-8") {
+			if !strings.Contains(buf.String(), eventLabelValueSanitized) {
 				t.Errorf("logs = %q, want sanitize warning", buf.String())
 			}
 		})
@@ -449,7 +449,7 @@ func TestSanitizeLabelValues_WarningNamesPositionNotValue(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			buf := captureDebugLogs(t)
 			NewLabeledCounter("cred_sanval_total", "test", UnitCount, []string{"region", "token"}).Inc("eu", tc.value)
-			line := loggedLine(t, buf.String(), "label value contained invalid UTF-8")
+			line := loggedLine(t, buf.String(), eventLabelValueSanitized)
 			if got := loggedAttr(t, line, "label_index"); got != "1" {
 				t.Errorf("label_index attribute = %q, want the sanitized value's position %q", got, "1")
 			}
@@ -491,7 +491,7 @@ func TestSanitizeHelp_InvalidUTF8NoPanic(t *testing.T) {
 			buf := captureDebugLogs(t)
 			tc.fn() // must not panic
 			logs := buf.String()
-			if !strings.Contains(logs, "help text contained invalid UTF-8") {
+			if !strings.Contains(logs, eventHelpSanitized) {
 				t.Fatalf("logs = %q, want help sanitize warning", logs)
 			}
 			if strings.Contains(logs, "metric=") || strings.Contains(logs, tc.metric) {
@@ -553,7 +553,7 @@ func TestSanitizeHelp_WarningOmitsHelp(t *testing.T) {
 	const secret = "help-s3cr3t"                              // gitleaks:allow
 	NewCounter("help_secret_total", secret+"\xff", UnitCount) // must not panic
 
-	line := loggedLine(t, buf.String(), "help text contained invalid UTF-8")
+	line := loggedLine(t, buf.String(), eventHelpSanitized)
 	if strings.Contains(line, "s3cr3t") || strings.Contains(line, "help=") {
 		t.Errorf("warning %q carries the help text", line)
 	}
@@ -575,7 +575,7 @@ func TestWarnings_NameNoDeclaredName(t *testing.T) {
 	}
 	NewCounter(name, "bad\xffhelp", UnitCount).Inc()
 
-	for _, msg := range []string{"help text contained invalid UTF-8", "record dropped, metric carries a construction error"} {
+	for _, msg := range []string{eventHelpSanitized, eventMetricRecordDropped} {
 		t.Run(msg, func(t *testing.T) {
 			line := loggedLine(t, buf.String(), msg)
 			if strings.Contains(line, "metric=") || strings.Contains(line, "nnn") || strings.Contains(line, "zzz") {
@@ -587,7 +587,7 @@ func TestWarnings_NameNoDeclaredName(t *testing.T) {
 		})
 	}
 	t.Run("the inert-record warning reports the refusal's problem", func(t *testing.T) {
-		line := loggedLine(t, buf.String(), "record dropped, metric carries a construction error")
+		line := loggedLine(t, buf.String(), eventMetricRecordDropped)
 		if got := loggedAttr(t, line, "problem"); got != "invalid metric name" {
 			t.Errorf("problem attribute = %q, want %q", got, "invalid metric name")
 		}

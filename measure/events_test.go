@@ -1,0 +1,332 @@
+package measure
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// logRecords is a slog.Handler keeping every record it is handed.
+type logRecords struct {
+	mu   sync.Mutex
+	recs []slog.Record
+}
+
+func (*logRecords) Enabled(context.Context, slog.Level) bool { return true }
+
+func (h *logRecords) Handle(_ context.Context, r slog.Record) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.recs = append(h.recs, r.Clone())
+	return nil
+}
+
+func (h *logRecords) WithAttrs([]slog.Attr) slog.Handler { return h }
+func (h *logRecords) WithGroup(string) slog.Handler      { return h }
+
+// only returns the one record with message msg, failing unless exactly one
+// was logged.
+func (h *logRecords) only(t *testing.T, msg string) slog.Record {
+	t.Helper()
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var got []slog.Record
+	for _, r := range h.recs {
+		if r.Message == msg {
+			got = append(got, r)
+		}
+	}
+	if len(got) != 1 {
+		msgs := make([]string, len(h.recs))
+		for i, r := range h.recs {
+			msgs[i] = r.Level.String() + " " + r.Message
+		}
+		t.Fatalf("%d records with message %q, want 1; logged %q", len(got), msg, msgs)
+	}
+	return got[0]
+}
+
+// attrs returns r's attributes by key.
+func attrs(r slog.Record) map[string]slog.Value {
+	m := map[string]slog.Value{}
+	r.Attrs(func(a slog.Attr) bool {
+		m[a.Key] = a.Value
+		return true
+	})
+	return m
+}
+
+// captureRecords points slog.Default at a recording handler for the test.
+// captureDebugLogs registers the cleanup that restores slog and the log
+// package; callers stay serial.
+func captureRecords(t *testing.T) *logRecords {
+	t.Helper()
+	captureDebugLogs(t)
+	h := &logRecords{}
+	slog.SetDefault(slog.New(h))
+	return h
+}
+
+// documentedEvents reads the event and level columns of the "Log events"
+// table in docs/how-it-works.md, the list a log query or an alert keys on.
+func documentedEvents(t *testing.T) map[string]string {
+	t.Helper()
+	doc, err := os.ReadFile(filepath.Join("docs", "how-it-works.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, section, ok := strings.Cut(string(doc), "\n## Log events\n")
+	if !ok {
+		t.Fatal(`docs/how-it-works.md has no "## Log events" section`)
+	}
+	section, _, _ = strings.Cut(section, "\n## ")
+	events := map[string]string{}
+	for line := range strings.SplitSeq(section, "\n") {
+		cells := strings.Split(line, "|")
+		if len(cells) < 4 || !strings.HasPrefix(strings.TrimSpace(cells[1]), "`") {
+			continue
+		}
+		events[strings.Trim(strings.TrimSpace(cells[1]), "`")] = strings.TrimSpace(cells[2])
+	}
+	if len(events) == 0 {
+		t.Fatal(`the "Log events" table lists no event`)
+	}
+	return events
+}
+
+// eventTrigger makes one call site log its event: through log when the site
+// writes to a registry's logger, or to slog.Default, which the test captures.
+type eventTrigger struct {
+	event string
+	site  string
+	fire  func(t *testing.T, log *slog.Logger)
+}
+
+// switchedCollector registers a collector on a registry logging to log. Its
+// runs fail until set(false): with a returned error when readErr, otherwise
+// with a sample dropped for its wrong number of label values.
+func switchedCollector(t *testing.T, log *slog.Logger, readErr bool) (c *Collector, scrape func(), set func(bad bool)) {
+	var mu sync.Mutex
+	bad := true
+	d := NewGaugeDesc("g", "h", UnitNone, []string{"k"})
+	c = NewCollector(func(_ context.Context, e *Emitter) error {
+		mu.Lock()
+		defer mu.Unlock()
+		switch {
+		case bad && readErr:
+			return errors.New("read failed")
+		case bad:
+			e.Emit(d, 1)
+		default:
+			e.Emit(d, 1, "v")
+		}
+		return nil
+	}, d)
+	r := NewRegistry("", WithLogger(log))
+	r.MustRegister(c)
+	scrape = func() { _, _ = r.Gather(t.Context()) }
+	set = func(b bool) {
+		mu.Lock()
+		bad = b
+		mu.Unlock()
+	}
+	return c, scrape, set
+}
+
+func failThenRecover(readErr bool) func(*testing.T, *slog.Logger) {
+	return func(t *testing.T, log *slog.Logger) {
+		_, scrape, set := switchedCollector(t, log, readErr)
+		scrape()
+		set(false)
+		scrape()
+	}
+}
+
+// eventTriggers names each event as docs/how-it-works.md "Log events" lists it.
+var eventTriggers = []eventTrigger{
+	{"measure.collector.problem_found", "collector problem", failThenRecover(false)},
+	{"measure.collector.problem_cleared", "collector problem", failThenRecover(false)},
+	{"measure.collector.read_failed", "collector read", failThenRecover(true)},
+	{"measure.collector.read_recovered", "collector read", failThenRecover(true)},
+	{"measure.metric.record_dropped", "inert metric", func(*testing.T, *slog.Logger) {
+		NewCounter("bad name", "h", UnitCount).Inc()
+	}},
+	{"measure.label_value.sanitized", "labeled instrument", func(*testing.T, *slog.Logger) {
+		NewLabeledCounter("c_total", "h", UnitCount, []string{"k"}).Inc("\xff")
+	}},
+	{"measure.label_value.sanitized", "info series", func(*testing.T, *slog.Logger) {
+		NewInfo("build_info", "h", []string{"k"}).Set("\xff")
+	}},
+	{"measure.series.threshold_reached", "labeled instrument", func(*testing.T, *slog.Logger) {
+		lc := NewLabeledCounter("c_total", "h", UnitCount, []string{"k"})
+		for i := range cardinalityWarnThreshold {
+			lc.Inc(fmt.Sprint(i))
+		}
+	}},
+	{"measure.help.sanitized", "constructor", func(*testing.T, *slog.Logger) {
+		NewCounter("c_total", "\xff", UnitCount)
+	}},
+	{"measure.process.collection_degraded", "process transition", func(*testing.T, *slog.Logger) {
+		logProcTransition(procOKAll&^procOKCPU, time.Time{})
+	}},
+	{"measure.process.collection_recovered", "process transition", func(*testing.T, *slog.Logger) {
+		logProcTransition(procOKAll, time.Now())
+	}},
+	{"measure.process.read_failed", "descriptor directory open", func(t *testing.T, _ *slog.Logger) {
+		readOpenFDs(filepath.Join(t.TempDir(), "missing"), 0)
+	}},
+	{"measure.process.read_failed", "descriptor directory listing", func(t *testing.T, _ *slog.Logger) {
+		file := filepath.Join(t.TempDir(), "file")
+		if err := os.WriteFile(file, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		readOpenFDs(file, 0)
+	}},
+	{"measure.exposition.write_failed", "handler", func(_ *testing.T, log *slog.Logger) {
+		NewRegistry("", WithLogger(log)).Handler()(&failWriter{}, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	}},
+}
+
+// TestLogEventsMatchTheDocs pins every call site's event name and level to
+// the docs table, and every documented event to a call site that logs it.
+func TestLogEventsMatchTheDocs(t *testing.T) {
+	docs := documentedEvents(t)
+	var fired []string
+	for _, tr := range eventTriggers {
+		fired = append(fired, tr.event)
+		t.Run(tr.event+"/"+tr.site, func(t *testing.T) {
+			level, ok := docs[tr.event]
+			if !ok {
+				t.Fatalf("%s is not in the docs table", tr.event)
+			}
+			h := captureRecords(t)
+			tr.fire(t, slog.New(h))
+			if got := h.only(t, tr.event).Level.String(); got != level {
+				t.Errorf("%s logged at %s, the docs table says %s", tr.event, got, level)
+			}
+		})
+	}
+	for event := range docs {
+		if !slices.Contains(fired, event) {
+			t.Errorf("documented event %s has no trigger in this test", event)
+		}
+	}
+}
+
+// clearedAfter runs one failing scrape, calls age on the collector, then one
+// succeeding scrape, and returns the duration the end event end carries.
+func clearedAfter(t *testing.T, end string, readErr bool, age func(c *Collector)) time.Duration {
+	t.Helper()
+	h := &logRecords{}
+	c, scrape, set := switchedCollector(t, slog.New(h), readErr)
+	scrape()
+	age(c)
+	set(false)
+	scrape()
+	got, ok := attrs(h.only(t, end))["duration"]
+	if !ok || got.Kind() != slog.KindDuration {
+		t.Fatalf("%s duration = %v, want a time.Duration", end, got)
+	}
+	return got.Duration()
+}
+
+// TestEndLinesCarryTheStateDuration checks that each end of a standing state
+// logs how long the state stood, from when it began.
+func TestEndLinesCarryTheStateDuration(t *testing.T) {
+	for _, tc := range []struct {
+		end     string
+		readErr bool
+	}{
+		{"measure.collector.problem_cleared", false},
+		{"measure.collector.read_recovered", true},
+	} {
+		t.Run(tc.end, func(t *testing.T) {
+			before := time.Now()
+			d := clearedAfter(t, tc.end, tc.readErr, func(*Collector) {})
+			if took := time.Since(before).Round(time.Millisecond); d < 0 || d > took {
+				t.Errorf("duration = %v, want at most the %v the test took, in milliseconds", d, took)
+			}
+			hourAgo := func(c *Collector) {
+				c.mu.Lock()
+				defer c.mu.Unlock()
+				for k := range c.active {
+					c.active[k] = time.Now().Add(-time.Hour)
+				}
+			}
+			if d := clearedAfter(t, tc.end, tc.readErr, hourAgo); d < time.Hour {
+				t.Errorf("duration = %v, want at least the hour the state stood", d)
+			}
+		})
+	}
+	t.Run("measure.process.collection_recovered", func(t *testing.T) {
+		h := captureRecords(t)
+		logProcTransition(procOKAll, time.Now().Add(-time.Hour))
+		got, ok := attrs(h.only(t, "measure.process.collection_recovered"))["duration"]
+		if !ok || got.Kind() != slog.KindDuration || got.Duration() < time.Hour {
+			t.Errorf("recovery duration = %v, want at least the hour the degradation stood", got)
+		}
+	})
+}
+
+// TestProcStateKeepsTheDegradationStart checks that a change of the failing
+// set keeps the degradation's start, and a recovery hands it back and clears it.
+func TestProcStateKeepsTheDegradationStart(t *testing.T) {
+	s := procState{mask: procOKAll}
+	start := time.Now().Add(-time.Hour)
+	if _, began := s.transition(procOKAll&^procOKCPU, start); !began.IsZero() {
+		t.Errorf("degraded edge began = %v, want zero", began)
+	}
+	if _, began := s.transition(procOKAll&^procOKRSS, time.Now()); !began.Equal(start) {
+		t.Errorf("detail change began = %v, want the degradation's start %v", began, start)
+	}
+	if _, began := s.transition(procOKAll, time.Now()); !began.Equal(start) {
+		t.Errorf("recovery began = %v, want the degradation's start %v", began, start)
+	}
+	if !s.since.IsZero() {
+		t.Errorf("start after recovery = %v, want zero", s.since)
+	}
+}
+
+// TestProcessReadFailedFields checks the Debug line names the path and the
+// step, and classes the error instead of rendering it.
+func TestProcessReadFailedFields(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "missing")
+	h := captureRecords(t)
+	readOpenFDs(missing, 0)
+	a := attrs(h.only(t, "measure.process.read_failed"))
+	if a["path"].String() != missing || a["op"].String() != "open" || a["error_type"].String() != "not_exist" {
+		t.Errorf("read_failed fields = %v, want path %s, op open, error_type not_exist", a, missing)
+	}
+	if _, ok := a["error"]; ok {
+		t.Errorf("read_failed carries error %v, want only its class", a["error"])
+	}
+}
+
+func TestErrorClass(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want string
+	}{
+		{fs.ErrNotExist, "not_exist"},
+		{&fs.PathError{Op: "open", Path: "/x", Err: fs.ErrPermission}, "permission"},
+		{os.ErrDeadlineExceeded, "deadline"},
+		{fmt.Errorf("write: %w", context.DeadlineExceeded), "deadline"},
+		{context.Canceled, "canceled"},
+		{errors.New("broken pipe"), "other"},
+	} {
+		if got := errorClass(tc.err); got != tc.want {
+			t.Errorf("errorClass(%v) = %q, want %q", tc.err, got, tc.want)
+		}
+	}
+}

@@ -386,7 +386,7 @@ func (r *Registry) Handler() http.HandlerFunc {
 		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		if _, err := io.WriteString(w, encodePrometheus(r.collect(req.Context()))); err != nil {
-			orDefault(r.logger).Debug("measure: writing prometheus exposition failed", "error", err)
+			orDefault(r.logger).Debug(eventExpositionWriteFailed, "error_type", errorClass(err))
 		}
 	}
 }

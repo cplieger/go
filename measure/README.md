@@ -237,7 +237,7 @@ The page an unchanged declaration serves is byte for byte v1's, which a test che
 
 ## Documentation
 
-- [How measure works](docs/how-it-works.md) covers each metric type, the registry, collectors, read state, reading a registry with `Gather` and `GatherOf`, label values, HTTP instrumentation, process metrics and the output format.
+- [How measure works](docs/how-it-works.md) covers each metric type, the registry, collectors, read state, reading a registry with `Gather` and `GatherOf`, label values, HTTP instrumentation, process metrics, the events measure logs and the output format.
 - [Declarations](docs/declarations.md) covers units, kinds, export, unbounded labels, declared label values, seeding, taking a series off the page and every refusal.
 - [Non-goals](docs/non-goals.md) lists what the library leaves out and why.
 - [Upgrading](docs/migrating.md) lists what each release asks you to change.

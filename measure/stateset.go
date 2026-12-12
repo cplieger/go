@@ -239,7 +239,7 @@ func (i *Info) Set(labelVals ...string) {
 	i.cur = &key
 	i.mu.Unlock()
 	if changed && sanitized {
-		slog.Warn("measure: label value contained invalid UTF-8; sanitized with U+FFFD", "label_index", at)
+		slog.Warn(eventLabelValueSanitized, "label_index", at)
 	}
 }
 

@@ -21,8 +21,7 @@ const cardinalityWarnThreshold = 1000
 // carries the refusal's fixed problem alone.
 func warnInertOnce(err error, warned *atomic.Bool) {
 	if warned.CompareAndSwap(false, true) {
-		slog.Warn("measure: record dropped, metric carries a construction error",
-			"problem", declarationProblem(err))
+		slog.Warn(eventMetricRecordDropped, "problem", declarationProblem(err))
 	}
 }
 
@@ -254,12 +253,10 @@ func (s *series) loadOrStore[V any](m map[labelKey]V, key *labelKey, makeV func(
 	var w seriesWarnings
 	v, loaded, w = s.storeNewSeries(m, key, makeV)
 	if w.san {
-		slog.Warn("measure: label value contained invalid UTF-8; sanitized with U+FFFD",
-			"label_index", w.sanAt)
+		slog.Warn(eventLabelValueSanitized, "label_index", w.sanAt)
 	}
 	if w.card {
-		slog.Warn("measure: labeled metric series count crossed threshold; possible label-cardinality explosion",
-			"series", cardinalityWarnThreshold)
+		slog.Warn(eventSeriesThresholdReached, "series", cardinalityWarnThreshold)
 	}
 	return v, loaded
 }
