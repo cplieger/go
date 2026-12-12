@@ -166,12 +166,17 @@ func TestDigest_validationTable(t *testing.T) {
 	}
 }
 
-func TestDigest_unknownFieldsIgnored(t *testing.T) {
+func TestDigest_unknownFieldsRefused(t *testing.T) {
 	h := mustNew(t, withEpoch(testEpoch))
 	handler := mustDigestHandler(t, h, staticResolver(map[Subject]State{{Kind: "chat", Ref: "c1"}: current("chat", "c1", "1")}))
 	rec, got := postDigest(t, handler, `{"epoch":"`+testEpoch+`","future":true,"subjects":[{"kind":"chat","ref":"c1","version":"1","extra":1}]}`)
-	if rec.Code != http.StatusOK || got["must_refetch"] != false || got["checked"] != float64(1) {
-		t.Errorf("status %d response %v, want 200 checked 1 with unknown fields ignored", rec.Code, got)
+	if rec.Code != http.StatusBadRequest || got["code"] != "digest_invalid" {
+		t.Fatalf("status %d response %v, want 400 digest_invalid", rec.Code, got)
+	}
+	for _, member := range []string{"future", "extra"} {
+		if strings.Contains(rec.Body.String(), member) {
+			t.Errorf("answer %s names the unknown member %q", rec.Body.String(), member)
+		}
 	}
 }
 

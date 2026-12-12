@@ -2,6 +2,19 @@
 
 This page lists, newest first, what each breaking release of httpserver asks you to change. Do the edits of every release between your version and the new one, oldest first. The move from v1 is the README's [Moving from v1](../README.md#moving-from-v1) list.
 
+## Upgrading to v3.0.0-dev.22
+
+`DecodeJSONInto` and `DecodeBody` now refuse a JSON object member that names no field of the struct it decodes into, at any depth, where they dropped it. A client that misspells a member, such as `"intall"`, now gets an error instead of a saved default. They also treat a body of only `null` decoded into a struct, or a pointer to one, as no body. `DecodeBody` answers both with its usual 400 `bad_request`, and `DecodeJSONInto` returns an error you match with `errors.Is`:
+
+- a member no field takes: `httpserver.ErrUnknownField`. A member is matched as `encoding/json` matches it, case-insensitively, promoted fields of embedded structs included. A `map` or `any` destination, and a type with its own `UnmarshalJSON`, accept every member.
+- a top-level `null` into a struct: `io.EOF`, as for an empty body. A `null` inside the body, and a top-level `null` into a map, slice or `any`, decode as before.
+
+There is no option that keeps the old behaviour. Three edits:
+
+1. Declare every member your clients send on purpose in the destination struct, or decode that part into a `map[string]any`, an `any` or a `json.RawMessage` field. A member you do not want can be declared as a field and ignored.
+2. If you treat `io.EOF` from `DecodeJSONInto` as an absent body, a `null` body now takes that path too. If `null` must mean something other than no body, decode into a `json.RawMessage`, check it for `null`, then decode it into your struct with `jsonx.Unmarshal` and `RefuseNoncharacters` and `RefuseUnknownFields` set, so it keeps the refusals `DecodeJSONInto` makes.
+3. Ship a server that knows a new member before the clients that send it, because an older server now refuses it.
+
 ## Upgrading to httpserver/v3.0.0-dev.15
 
 `CrossOrigin` takes a third argument, a `CrossOriginConfig`, and checks only a write that carries one of your credential cookies. It no longer runs the standard library's `http.CrossOriginProtection`. That guard passed a write with neither `Sec-Fetch-Site` nor `Origin`, and it compared `Origin` by host alone, so `http://` passed for `https://`. Four edits:

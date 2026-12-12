@@ -101,7 +101,7 @@ httpserver's own test runs it over the package with `CodeSpecs()`, and a library
 | `DecodeBody(w, r, v, errMsg)` | `MaxJSONBody` | writes 400 with `errMsg` and returns false |
 | `DecodeJSONInto(w, r, v, maxBytes)` | `maxBytes` | writes nothing and returns the error |
 
-Each decodes a single JSON value with [`jsonx.Unmarshal`](https://pkg.go.dev/github.com/cplieger/go/jsonx#Unmarshal) and accepts unknown fields. A number decoded into an `any` is a `json.Number`. A body that passes replaces the value you pass a pointer to, so set defaults after the call, not before. A refused body leaves that value untouched. For a body that may be absent, use `DecodeJSONInto` and treat `errors.Is(err, io.EOF)` as the absent case, which an empty or whitespace-only body returns.
+Each decodes a single JSON value with [`jsonx.Unmarshal`](https://pkg.go.dev/github.com/cplieger/go/jsonx#Unmarshal). A number decoded into an `any` is a `json.Number`. A body that passes replaces the value you pass a pointer to, so set defaults after the call, not before. A refused body leaves that value untouched. For a body that may be absent, use `DecodeJSONInto` and treat `errors.Is(err, io.EOF)` as the absent case, which an empty or whitespace-only body returns, and so does a body of only `null` decoded into a struct or a pointer to one. A `null` inside the body decodes as `encoding/json` decodes it, and a top-level `null` into a map, a slice or an `any` decodes to its zero value.
 
 `encoding/json` would replace invalid UTF-8 and lone surrogates with U+FFFD and hand the handler text the client never sent, so these helpers refuse such a body, along with the others in this table:
 
@@ -110,12 +110,13 @@ Each decodes a single JSON value with [`jsonx.Unmarshal`](https://pkg.go.dev/git
 | Invalid UTF-8 in a string, or an escaped lone surrogate such as `"\ud800"` (RFC 8259 §8.1, §8.2) | `jsonx.ErrInvalidUTF8` |
 | A Unicode noncharacter, raw or escaped: U+FDD0 to U+FDEF, or any code point ending in FFFE or FFFF (RFC 7493 §2.1) | `jsonx.ErrInvalidUTF8` |
 | A repeated object key | `jsonx.ErrDuplicateKey` |
+| An object member that names no field of the struct it decodes into, at any depth | `ErrUnknownField`, also `jsonx.ErrUnknownField` |
 | More than 100,000 array elements and object members, counted across the whole body | `jsonx.ErrLimit` |
 | Objects and arrays nested more than 64 deep | `jsonx.ErrLimit` |
 | Anything but whitespace after the value | `ErrTrailingData` |
 | Anything else that is not JSON | `jsonx.ErrMalformed` |
 
-A repeated key is judged by the type it decodes into. Into a struct, keys that differ only in case are a repeat, because `encoding/json` matches struct fields without regard to case. Into a `map[string]T`, only an exact repeat counts, so `http_proxy` and `HTTP_PROXY` stay two keys. A `jsonx.ErrLimit` error is a `*jsonx.LimitError`, whose `Kind` names the bound. A value of the wrong type for its field is a `*json.UnmarshalTypeError`.
+A repeated key is judged by the type it decodes into. Into a struct, keys that differ only in case are a repeat, because `encoding/json` matches struct fields without regard to case. Into a `map[string]T`, only an exact repeat counts, so `http_proxy` and `HTTP_PROXY` stay two keys. A member is matched to a struct field as `encoding/json` matches it, by its exact name and then without regard to case, so `{"NAME":"a"}` fills a field named `name`; promoted fields of embedded structs count. A `map` or `any` destination has no unknown members, and neither does a type with its own `UnmarshalJSON`, such as `json.RawMessage`. The `ErrUnknownField` error names no member, so you can log it as it is. A `jsonx.ErrLimit` error is a `*jsonx.LimitError`, whose `Kind` names the bound. A value of the wrong type for its field is a `*json.UnmarshalTypeError`.
 
 `DecodeJSONInto` is the mechanism behind `DecodeBody`, for an app with its own error envelope or a cap per endpoint. It returns a `*http.MaxBytesError` for an oversized body and one of the errors above for everything else. Map the result to your own status and envelope, for example 413 for the size error and 400 for the rest. A document whose structure is larger than these bounds allow needs its own decode: call `LimitBody`, read the body, and call `jsonx.Unmarshal` with raised `jsonx.Limits`.
 

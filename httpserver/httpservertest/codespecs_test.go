@@ -198,6 +198,8 @@ func TestCheckCodeSpecs(t *testing.T) {
 		}
 	})
 	t.Run("a package that does not compile is fatal", func(t *testing.T) {
+		// The fixture is its own module, outside any go.work the run inherits.
+		t.Setenv("GOWORK", "off")
 		dir := t.TempDir()
 		if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module broken\n\ngo 1.27\n"), 0o600); err != nil {
 			t.Fatal(err)
