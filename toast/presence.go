@@ -21,8 +21,9 @@ var clientID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 // presence is every person's pages in memory; a restart forgets it, so
 // everyone reads as away until their next report.
 type presence struct {
-	people map[string][]*page // account to its pages, least recently reported first
-	mu     sync.Mutex
+	people   map[string][]*page // account to its pages, least recently reported first
+	returned map[string]bool    // accounts a report made looking since the last pass took them
+	mu       sync.Mutex
 }
 
 // page is one client's presence and the times of its latest reports, for
@@ -36,7 +37,8 @@ type page struct {
 // Report records one page's presence. It answers an errcode.FieldErrors on
 // client for an id off [A-Za-z0-9_-]{1,64}, and *RateLimitError past 10
 // reports per client per minute; a person keeps at most 16 clients, the
-// least recently reported dropped.
+// least recently reported dropped. A report that makes the person looking
+// wakes the delivery loop, which ends their away holds.
 func (s *Service) Report(_ context.Context, p Principal, client string, visible, focused bool) error {
 	switch {
 	case client == "":
@@ -44,19 +46,28 @@ func (s *Service) Report(_ context.Context, p Principal, client string, visible,
 	case !clientID.MatchString(client):
 		return errcode.FieldErrors{{Path: "client", Code: errcode.FieldMalformed}}
 	}
-	now := s.clock.Now()
-	s.presence.mu.Lock()
-	defer s.presence.mu.Unlock()
-	if s.presence.people == nil {
-		s.presence.people = map[string][]*page{}
+	returned, err := s.presence.report(p.Account, client, visible && focused, s.clock.Now())
+	if returned {
+		s.signal()
 	}
-	pages := s.presence.people[p.Account]
+	return err
+}
+
+// report records one report and answers whether it made account looking.
+func (pr *presence) report(account, client string, looking bool, now time.Time) (bool, error) {
+	pr.mu.Lock()
+	defer pr.mu.Unlock()
+	if pr.people == nil {
+		pr.people, pr.returned = map[string][]*page{}, map[string]bool{}
+	}
+	before := pr.lookingLocked(account, now)
+	pages := pr.people[account]
 	i := slices.IndexFunc(pages, func(pg *page) bool { return pg.id == client })
 	pg := &page{id: client}
 	if i >= 0 {
 		pg = pages[i]
 		if len(pg.reports) == reportsPerMin && now.Before(pg.reports[0].Add(time.Minute)) {
-			return &RateLimitError{RetryAfter: pg.reports[0].Add(time.Minute).Sub(now)}
+			return false, &RateLimitError{RetryAfter: pg.reports[0].Add(time.Minute).Sub(now)}
 		}
 		pages = slices.Delete(pages, i, i+1)
 	} else if len(pages) == maxClients {
@@ -66,12 +77,16 @@ func (s *Service) Report(_ context.Context, p Principal, client string, visible,
 		pg.reports = pg.reports[1:]
 	}
 	pg.reports = append(pg.reports, now)
-	pg.At, pg.Looking = now, visible && focused
-	if pg.Looking {
+	pg.At, pg.Looking = now, looking
+	if looking {
 		pg.LastLooking = now
 	}
-	s.presence.people[p.Account] = append(pages, pg)
-	return nil
+	pr.people[account] = append(pages, pg)
+	if looking && !before {
+		pr.returned[account] = true
+		return true, nil
+	}
+	return false, nil
 }
 
 // looking reports whether account is looking at now, and its latest looking
@@ -79,9 +94,35 @@ func (s *Service) Report(_ context.Context, p Principal, client string, visible,
 func (s *Service) looking(account string, now time.Time) (bool, time.Time) {
 	s.presence.mu.Lock()
 	defer s.presence.mu.Unlock()
-	clients := make([]policy.Client, 0, len(s.presence.people[account]))
-	for _, pg := range s.presence.people[account] {
+	return s.presence.lookingLocked(account, now), policy.LastLooking(s.presence.clients(account))
+}
+
+func (pr *presence) lookingLocked(account string, now time.Time) bool {
+	return policy.Looking(pr.clients(account), now)
+}
+
+func (pr *presence) clients(account string) []policy.Client {
+	clients := make([]policy.Client, 0, len(pr.people[account]))
+	for _, pg := range pr.people[account] {
 		clients = append(clients, pg.Client)
 	}
-	return policy.Looking(clients, now), policy.LastLooking(clients)
+	return clients
+}
+
+// takeReturned answers, and forgets, the accounts a report made looking.
+func (pr *presence) takeReturned() []string {
+	pr.mu.Lock()
+	defer pr.mu.Unlock()
+	out := sortedKeys(pr.returned)
+	clear(pr.returned)
+	return out
+}
+
+// giveBack keeps accounts for the next pass, after a pass that failed.
+func (pr *presence) giveBack(accounts []string) {
+	pr.mu.Lock()
+	defer pr.mu.Unlock()
+	for _, a := range accounts {
+		pr.returned[a] = true
+	}
 }

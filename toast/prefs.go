@@ -431,7 +431,7 @@ func (s *Service) Kinds(ctx context.Context, p Principal, lang string) (KindsVie
 }
 
 func (s *Service) kindInfo(r *reading, k *Kind) KindInfo {
-	label := k.Name
+	label := k.Name // the built-in reply kind has no words: the page names it
 	if k.Label != "" {
 		label = s.label(r, k.Label)
 	}

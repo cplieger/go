@@ -10,7 +10,20 @@ import (
 var (
 	levelLabels  = []string{"critical", "important", "info"}
 	dropReasons  = []string{"unknown_kind", "subject", "fact_missing", "filter_value", "route", "receiver_rule", "bound"}
-	pushOutcomes = []string{"accepted", "retried", "failed", "expired", "pruned", "capped", "unauthorized"}
+	pushOutcomes = []string{
+		outcomeAccepted, outcomeRetried, outcomeFailed, outcomeExpired, outcomePruned, outcomeCapped, outcomeUnauthorized,
+	}
+)
+
+// The toast_push_total outcomes.
+const (
+	outcomeAccepted     = "accepted"
+	outcomeRetried      = "retried"
+	outcomeFailed       = "failed"
+	outcomeExpired      = "expired"
+	outcomePruned       = "pruned"
+	outcomeCapped       = "capped"
+	outcomeUnauthorized = "unauthorized"
 )
 
 // metrics are toast's instruments; no label carries a person, a subject,

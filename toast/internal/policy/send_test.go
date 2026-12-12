@@ -111,3 +111,25 @@ func TestNextAttempt(t *testing.T) {
 		})
 	}
 }
+
+func TestInBudget(t *testing.T) {
+	t0 := time.Date(2026, time.December, 17, 9, 0, 0, 0, time.UTC)
+	week := t0.Add(7 * 24 * time.Hour)
+	for _, c := range []struct {
+		name   string
+		next   time.Time
+		locked bool
+		want   bool
+	}{
+		{name: "unlocked, 60 s after the first attempt", next: t0.Add(60 * time.Second), want: true},
+		{name: "unlocked, past 60 s", next: t0.Add(61 * time.Second)},
+		{name: "locked, before its TTL ends", next: week.Add(-time.Second), locked: true, want: true},
+		{name: "locked, at its TTL's end", next: week, locked: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := InBudget(t0, c.next, week, c.locked); got != c.want {
+				t.Errorf("InBudget = %v, want %v", got, c.want)
+			}
+		})
+	}
+}

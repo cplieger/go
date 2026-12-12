@@ -235,6 +235,12 @@ func (r *rig) pushed(ids ...string) {
 
 func (r *rig) advance(d time.Duration) { r.clock.Advance(d) }
 
+// heldAway reports the delivery loop's decision for a fresh row of a
+// receiver who never reported: held until 30 s after the process start.
+func heldAway(p toast.Push) bool {
+	return p.State == toast.PushHeld && p.HoldUntil.Equal(serviceStart.Add(30*time.Second))
+}
+
 // releaseFacts are a release member's facts in arr.
 func releaseFacts(arr, series string) map[string]any {
 	return map[string]any{"arr": arr, "arr_name": arr + " label", "series": series}

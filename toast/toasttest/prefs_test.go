@@ -116,8 +116,8 @@ func TestSaveEffects(t *testing.T) {
 		r, _ := newReadRig(t)
 		r.raise(itemFailed("item:1"))
 		r.mustSave(testdata.Session(alice), "", customDoc(map[string]toast.Switches{testdata.KindItemFailed: {Browser: true}}, nil))
-		if got, _ := r.open(alice, "item:1"); got.Push.State != toast.PushNew {
-			t.Errorf("push = %v, want still undecided", got.Push.State)
+		if got, _ := r.open(alice, "item:1"); !heldAway(got.Push) {
+			t.Errorf("push = %+v, want still held for the browser", got.Push)
 		}
 	})
 	t.Run("a locked toast stays open under any save", func(t *testing.T) {
@@ -349,15 +349,15 @@ func TestKinds(t *testing.T) {
 			t.Errorf("review = %+v", k)
 		}
 	})
-	t.Run("labels in the best language, else the default's, else the key or name", func(t *testing.T) {
+	t.Run("labels in the best language, else the default's, else the key", func(t *testing.T) {
 		if got := byName[testdata.KindItemFailed].Label; got != "項目の失敗" {
 			t.Errorf("item.failed label = %q", got)
 		}
 		if got := byName[testdata.KindReview].Label; got != "Review requested" {
 			t.Errorf("review label = %q, want the default language's", got)
 		}
-		if got := byName[testdata.KindImport].Label; got != testdata.KindImport {
-			t.Errorf("import label = %q, want its name", got)
+		if got := byName["reply"].Label; got != "reply" {
+			t.Errorf("reply label = %q, want its name: the built-in kind has no words", got)
 		}
 		if v.Categories[0] != (toast.CategoryInfo{ID: testdata.CategoryJobs, Label: "ジョブ"}) {
 			t.Errorf("categories = %+v", v.Categories)

@@ -24,6 +24,9 @@ type Driver interface {
 	Start(ctx context.Context) error
 	// Step runs every step due at the clock's time.
 	Step(ctx context.Context) error
+	// Run runs the Service's own goroutines on the hooks' clock and
+	// backend, in place of Start and Step.
+	Run(ctx context.Context) error
 }
 
 // New builds a Driver over cfg, a toast.Config, as toast.New checks it.

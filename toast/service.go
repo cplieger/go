@@ -13,8 +13,8 @@ import (
 
 	"github.com/cplieger/go/sealed/v2"
 	"github.com/cplieger/go/toast/internal/clock"
+	"github.com/cplieger/go/toast/internal/policy"
 	"github.com/cplieger/go/toast/internal/push"
-	"github.com/cplieger/go/toast/internal/testhook"
 )
 
 // Principal is who a read, a write or a send runs as, in toast's own terms.
@@ -118,18 +118,24 @@ var (
 
 // Service is one app's toast domain. Its methods are safe for concurrent use.
 type Service struct {
+	started  time.Time // the process start, which the away hold also counts from
 	clock    clock.Clock
 	backend  push.Backend
 	metrics  *metrics
 	kinds    *kindIndex
+	queue    *sendQueue
+	wake     chan struct{} // one slot: a presence change, MarkReady, a key opened or a send recorded
 	key      atomic.Pointer[keyState]
 	once     sync.Map // the log lines toast writes once per process, by their key
 	presence presence
+	gates    gates
 	// subscribes is the subscribe rate and the conflict log's rate.
 	subscribes subscribeLimits
 	onChange   func(receiver string)
 	beats      loopBeats
 	cfg        Config
+	capped     policy.Cap // owned by the delivery loop
+	loop       loopState  // owned by the delivery loop
 	keyRetry   keyRetry   // owned by the goroutine that opens the key
 	mu         sync.Mutex // guards onChange and running
 	running    bool
@@ -163,6 +169,7 @@ func newService(cfg *Config, clk clock.Clock, backend push.Backend) (*Service, e
 	}
 	s.metrics = newMetrics(s.cfg.Store)
 	s.kinds = newKindIndex(s.cfg.Table)
+	s.queue, s.wake = newSendQueue(), make(chan struct{}, 1)
 	return s, nil
 }
 
@@ -248,49 +255,16 @@ func (s *Service) OnChange(fn func(receiver string)) error {
 	return nil
 }
 
-// start marks the Service running; a second Run answers ErrConfig.
+// start marks the Service running from now; a second Run answers
+// ErrConfig.
 func (s *Service) start() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.running {
 		return fmt.Errorf("%w: Run called twice", ErrConfig)
 	}
-	s.running = true
+	s.running, s.started = true, s.clock.Now()
 	return nil
-}
-
-// Run owns toast's goroutines: the delivery loop, the senders and the
-// calendar loop. It opens or makes the VAPID key pair first, retrying a
-// store error with backoff to 30 s while browser delivery stays off and
-// in-app toasts still list. It returns when ctx ends, after its goroutines
-// return.
-func (s *Service) Run(ctx context.Context) error {
-	if err := s.start(); err != nil {
-		return err
-	}
-	var wg sync.WaitGroup
-	wg.Go(func() { s.keyLoop(ctx) })
-	for _, b := range s.beats.all() {
-		wg.Go(func() { idle(ctx, b) })
-	}
-	wg.Wait()
-	return nil
-}
-
-func (b *loopBeats) all() []Beat {
-	return append([]Beat{b.delivery, b.calendar}, b.senders[:]...)
-}
-
-// idle keeps a loop's lease fresh while it has no work of its own.
-func idle(ctx context.Context, b Beat) {
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-b.C():
-			b.Beat()
-		}
-	}
 }
 
 // Ready reports whether the first accounts-epoch comparison has committed
@@ -298,50 +272,17 @@ func idle(ctx context.Context, b Beat) {
 // ErrStarting and the senders do not start.
 func (s *Service) Ready() bool { return s.ready.Load() }
 
-// MarkReady records that the first epoch comparison committed. An app with
-// no account events calls it once at start.
-func (s *Service) MarkReady() { s.ready.Store(true) }
+// MarkReady records that the first epoch comparison committed, and wakes
+// the delivery loop for the deliveries that waited on it. An app with no
+// account events calls it once at start.
+func (s *Service) MarkReady() {
+	s.ready.Store(true)
+	s.signal()
+}
 
 func (s *Service) log() *slog.Logger {
 	if s.cfg.Logger != nil {
 		return s.cfg.Logger
 	}
 	return slog.Default()
-}
-
-// driver runs a Service synchronously for toasttest.
-type driver struct{ s *Service }
-
-func init() {
-	testhook.New = func(cfg any, h testhook.Hooks) (testhook.Driver, error) {
-		c, ok := cfg.(Config)
-		if !ok {
-			return nil, fmt.Errorf("%w: testhook.New takes a toast.Config, got %T", ErrConfig, cfg)
-		}
-		s, err := newService(&c, h.Clock, h.Backend)
-		if err != nil {
-			return nil, err
-		}
-		return &driver{s: s}, nil
-	}
-}
-
-func (d *driver) Service() any { return d.s }
-
-func (d *driver) Start(ctx context.Context) error {
-	if err := d.s.start(); err != nil {
-		return err
-	}
-	d.s.keyStep(ctx)
-	return nil
-}
-
-func (d *driver) Step(ctx context.Context) error {
-	if d.s.keyDue() {
-		d.s.keyStep(ctx)
-	}
-	if _, err := d.s.syncKey(ctx); err != nil {
-		return err
-	}
-	return d.s.forgetPass(ctx)
 }

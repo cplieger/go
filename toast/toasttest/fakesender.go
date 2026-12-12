@@ -22,6 +22,7 @@ type Push struct {
 	Topic          string
 	Urgency        string
 	TTL            time.Duration
+	size           int // the payload's length in bytes as Send received it
 }
 
 // FakeSender records each push and answers from a script. Its zero value
@@ -37,8 +38,17 @@ type FakeSender struct {
 }
 
 type fakeAnswer struct {
+	err        error
 	status     int
 	retryAfter time.Duration
+}
+
+// fail scripts the next unanswered push to answer err, as webpush answers
+// a refusal or a failure with no answer.
+func (f *FakeSender) fail(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.answers = append(f.answers, fakeAnswer{err: err})
 }
 
 // Answer scripts the next unanswered push's HTTP status and Retry-After.
@@ -48,7 +58,8 @@ func (f *FakeSender) Answer(status int, retryAfter time.Duration) {
 	f.answers = append(f.answers, fakeAnswer{status: status, retryAfter: retryAfter})
 }
 
-// Sent answers every push received so far, oldest first.
+// Sent answers every push Send received so far, oldest first, those a
+// scripted answer refused included.
 func (f *FakeSender) Sent() []Push {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -108,7 +119,7 @@ func (s *fakeKeyed) Send(_ context.Context, sub push.Subscription, m push.Messag
 		a, f.answers = f.answers[0], f.answers[1:]
 	}
 	f.mu.Unlock()
-	p := Push{Endpoint: sub.Endpoint, Topic: m.Topic, Urgency: string(m.Urgency), TTL: m.TTL}
+	p := Push{Endpoint: sub.Endpoint, Topic: m.Topic, Urgency: string(m.Urgency), TTL: m.TTL, size: len(m.Payload)}
 	if now != nil {
 		p.At = now()
 	}
@@ -121,6 +132,9 @@ func (s *fakeKeyed) Send(_ context.Context, sub push.Subscription, m push.Messag
 	f.mu.Lock()
 	f.sent = append(f.sent, p)
 	f.mu.Unlock()
+	if a.err != nil {
+		return push.Result{}, a.err
+	}
 	host := ""
 	if u, err := url.Parse(sub.Endpoint); err == nil {
 		host = u.Hostname()

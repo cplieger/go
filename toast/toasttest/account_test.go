@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"log/slog"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -152,7 +153,10 @@ func (r *rig) checkpoint() uint64 {
 }
 
 func testForget(t *testing.T) {
-	r := newGrantRig(t)
+	f := &FakeSender{}
+	f.Answer(http.StatusServiceUnavailable, 0)
+	f.Answer(http.StatusServiceUnavailable, 0)
+	r := newGrantRig(t, WithSender(f))
 	c := r.subscribe(testdata.Session(alice), subscribeReq(newDevice(t, 1)))
 	bobs := r.subscribe(testdata.Session(bob), subscribeReq(newDevice(t, 2)))
 	r.everything(alice)

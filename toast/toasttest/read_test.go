@@ -59,7 +59,7 @@ func TestGet(t *testing.T) {
 		}
 		if v.ID != row.ID || v.Title != "item:1 failed" || v.Body != "Open it to see why." || v.Action != "Open" ||
 			v.Level != toast.Important || v.Tone != toast.ToneDanger || v.State != toast.Open || v.Rev != row.Rev ||
-			v.Route != "/items/item:1" || v.Subject != "item:1" || v.Push != toast.PushNew || v.Condition != "" {
+			v.Route != "/items/item:1" || v.Subject != "item:1" || v.Push != toast.PushHeld || v.Condition != "" {
 			t.Errorf("View = %+v", v)
 		}
 	})

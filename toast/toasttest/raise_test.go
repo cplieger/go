@@ -20,7 +20,7 @@ func TestRaise(t *testing.T) {
 			if !ok {
 				t.Fatalf("no open row for %s", who)
 			}
-			if row.Push.State != toast.PushNew || row.Route != "/arrs/sonarr/releases" || row.Facts["series"] != "Show" {
+			if !heldAway(row.Push) || row.Route != "/arrs/sonarr/releases" || row.Facts["series"] != "Show" {
 				t.Errorf("%s's row = %+v", who, row)
 			}
 			if want := serviceStart.Add(time.Hour); !row.ExpiresAt.Equal(want) {
@@ -182,8 +182,8 @@ func TestCrossKindReplace(t *testing.T) {
 		if !ok || b.ID != a.ID || b.Kind != testdata.KindItemFailed || b.Rev <= a.Rev {
 			t.Fatalf("after B = %+v, want A's id %s under %s with a rev above %d", b, a.ID, testdata.KindItemFailed, a.Rev)
 		}
-		if b.Push.State != toast.PushNew {
-			t.Errorf("Push = %v, want PushNew for the replacement push", b.Push.State)
+		if !heldAway(b.Push) {
+			t.Errorf("Push = %+v, want A's hold kept for the replacement push", b.Push)
 		}
 		if want := serviceStart.Add(4 * time.Hour); !b.ExpiresAt.Equal(want) {
 			t.Errorf("ExpiresAt = %v, want B's Important TTL, %v", b.ExpiresAt, want)
@@ -222,8 +222,8 @@ func TestCrossKindReplace(t *testing.T) {
 		r.advance(3 * time.Minute)
 		r.raise(itemFailed("item:1"))
 		again, ok := r.open(alice, "item:1")
-		if !ok || again.ID == first.ID || again.Push.State != toast.PushNew {
-			t.Errorf("after the close = %+v, want a new undecided row", again)
+		if !ok || again.ID == first.ID || again.Quiet || again.State != toast.Open {
+			t.Errorf("after the close = %+v, want a new open row that pops", again)
 		}
 	})
 }
@@ -329,7 +329,7 @@ func TestDevices(t *testing.T) {
 		in.Devices = toast.AtSeq(5)
 		r.raise(in)
 		row, _ := r.open(alice, "item:1")
-		if ds := r.deliveries(row.ID); len(ds) != 0 || row.Push.State != toast.PushNew {
+		if ds := r.deliveries(row.ID); len(ds) != 0 || !heldAway(row.Push) {
 			t.Errorf("deliveries = %+v, push %v; the loop decides an unlocked row", ds, row.Push.State)
 		}
 	})

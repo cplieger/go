@@ -119,6 +119,12 @@ func refusals(t *testing.T) []refusal {
 		{name: "no default-language words", want: `kind "import.done": no words "import.missing" in the default language`, mutate: func(tb *toast.Table) {
 			k(tb, testdata.KindImport).Words = "import.missing"
 		}},
+		{name: "no Label", want: `kind "import.done": no Label`, mutate: func(tb *toast.Table) {
+			k(tb, testdata.KindImport).Label = ""
+		}},
+		{name: "a Label with no default-language words", want: `kind "import.done": no label words "label.missing" in the default language`, mutate: func(tb *toast.Table) {
+			k(tb, testdata.KindImport).Label = "label.missing"
+		}},
 		{name: "no default-language nameless words", want: `no nameless words "mention.gone"`, mutate: func(tb *toast.Table) {
 			k(tb, testdata.KindMention).Private = "mention.gone"
 		}},

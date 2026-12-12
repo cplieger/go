@@ -328,6 +328,12 @@ func (c *checker) checkWords(k *Kind) {
 	if _, ok := def[k.Private]; k.Private != "" && !ok {
 		c.add("kind %q: no nameless words %q in the default language", k.Name, k.Private)
 	}
+	switch _, ok := def[k.Label]; {
+	case k.Label == "":
+		c.add("kind %q: no Label", k.Name)
+	case !ok:
+		c.add("kind %q: no label words %q in the default language", k.Name, k.Label)
+	}
 	for _, lang := range sortedKeys(c.t.Words.Entries) {
 		for _, key := range []string{k.Words, k.Private} {
 			if e, ok := c.t.Words.Entries[lang][key]; ok && key != "" {

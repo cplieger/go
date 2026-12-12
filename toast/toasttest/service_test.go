@@ -536,10 +536,14 @@ func testKeyUnavailable(t *testing.T) {
 	for range 63 {
 		h.Advance(time.Second)
 	}
-	// Attempts at 0, 1, 3, 7, 15, 31 and 61 s: the wait doubles from 1 s
-	// and is capped at 30 s, so the next is at 91 s.
-	if got := store.failed.Load(); got != 7 {
-		t.Errorf("attempts in the first 63 s = %d, want 7", got)
+	// The key's open and the delivery loop's pass each try at 0, 1, 3, 7,
+	// 15, 31 and 61 s: the wait doubles from 1 s and is capped at 30 s, so
+	// the next is at 91 s.
+	if got := store.failed.Load(); got != 14 {
+		t.Errorf("Updates in the first 63 s = %d, want 7 by the key and 7 by the delivery loop", got)
+	}
+	if lines := logs.named("toast.store.unavailable"); len(lines) != 1 || lines[0].level != slog.LevelWarn {
+		t.Errorf("toast.store.unavailable lines = %+v, want one warn line for the loop's outage", lines)
 	}
 	if lines := logs.named("toast.key.unavailable"); len(lines) != 1 || lines[0].level != slog.LevelError || lines[0].attrs["code"] != "store" {
 		t.Errorf("toast.key.unavailable lines = %+v, want one error with code store", lines)
@@ -556,6 +560,9 @@ func testKeyUnavailable(t *testing.T) {
 	}
 	if lines := logs.named("toast.key.ready"); len(lines) != 1 || lines[0].attrs["key_id"] != row.KeyID {
 		t.Errorf("toast.key.ready lines = %+v, want one with the key id", lines)
+	}
+	if lines := logs.named("toast.store.available"); len(lines) != 1 || lines[0].attrs["duration_seconds"] == "" {
+		t.Errorf("toast.store.available lines = %+v, want one with the outage's duration", lines)
 	}
 	if len(f.built()) != 1 {
 		t.Errorf("senders built %d, want 1", len(f.built()))

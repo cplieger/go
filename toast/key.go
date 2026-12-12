@@ -103,6 +103,7 @@ func (s *Service) keyStep(ctx context.Context) {
 		s.log().Log(ctx, slog.LevelInfo, "toast.key.ready", "key_id", s.key.Load().keyID)
 	}
 	*r = keyRetry{}
+	s.signal()
 }
 
 // openKey opens or makes the key pair in one Update and builds its sender.

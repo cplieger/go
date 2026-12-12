@@ -73,22 +73,7 @@ func NewHarness(t *testing.T, table *toast.Table, clock *Clock, store toast.Stor
 		o.sender = &FakeSender{}
 	}
 	h := &Harness{t: t, store: store, expire: expire, clock: clock, sender: o.sender, loops: &loopRecord{}}
-	cfg := toast.Config{
-		Table:        table,
-		Store:        store,
-		Sealer:       testdata.Sealer(),
-		Push:         toast.PushConfig{Contact: "https://example.com/fixture"},
-		App:          "Fixture",
-		Authorize:    testdata.NewRights().Authorize,
-		Active:       func(context.Context, string) (bool, error) { return true, nil },
-		FilterValues: testdata.NewOwners().FilterValues,
-		Head:         func(context.Context) (uint64, error) { return h.head.Load(), nil },
-		AddLoop:      h.loops.add,
-	}
-	for _, fn := range o.config {
-		fn(&cfg)
-	}
-	d, err := testhook.New(cfg, testhook.Hooks{Clock: clock.m, Backend: o.sender.backend(clock.Now, h.subscriptionOf)})
+	d, err := testhook.New(h.config(table, &o), testhook.Hooks{Clock: clock.m, Backend: o.sender.backend(clock.Now, h.subscriptionOf)})
 	if err != nil {
 		t.Fatalf("NewHarness: %v", err)
 	}
@@ -107,6 +92,26 @@ func NewHarness(t *testing.T, table *toast.Table, clock *Clock, store toast.Stor
 		t.Fatalf("NewHarness: start: %v", err)
 	}
 	return h
+}
+
+// config is the Harness's toast.Config over table, with o's changes.
+func (h *Harness) config(table *toast.Table, o *harnessOptions) toast.Config {
+	cfg := toast.Config{
+		Table:        table,
+		Store:        h.store,
+		Sealer:       testdata.Sealer(),
+		Push:         toast.PushConfig{Contact: "https://example.com/fixture"},
+		App:          "Fixture",
+		Authorize:    testdata.NewRights().Authorize,
+		Active:       func(context.Context, string) (bool, error) { return true, nil },
+		FilterValues: testdata.NewOwners().FilterValues,
+		Head:         func(context.Context) (uint64, error) { return h.head.Load(), nil },
+		AddLoop:      h.loops.add,
+	}
+	for _, fn := range o.config {
+		fn(&cfg)
+	}
+	return cfg
 }
 
 // Service answers the Harness's Service.

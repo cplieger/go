@@ -58,8 +58,15 @@ func NextAttempt(r *Retry) (time.Time, bool) {
 	}
 	wait = max(wait, r.RetryAfter)
 	next := r.Now.Add(wait)
-	if r.Locked {
-		return next, next.Before(r.Expires)
+	return next, InBudget(r.First, next, r.Expires, r.Locked) && (r.Locked || r.Attempts < unlockedAttempts)
+}
+
+// InBudget reports whether a delivery first tried at first may try again
+// at next: a locked one before its TTL ends at expires, an unlocked one
+// within 60 s of its first attempt.
+func InBudget(first, next, expires time.Time, locked bool) bool {
+	if locked {
+		return next.Before(expires)
 	}
-	return next, r.Attempts < unlockedAttempts && !next.After(r.First.Add(unlockedBudget))
+	return !next.After(first.Add(unlockedBudget))
 }

@@ -1,0 +1,257 @@
+package toast
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"sync"
+	"time"
+
+	"github.com/cplieger/go/toast/internal/testhook"
+)
+
+// The delivery loop's store backoff: it doubles from storeRetryFirst up to
+// storeRetryMax.
+const (
+	storeRetryFirst = time.Second
+	storeRetryMax   = 30 * time.Second
+)
+
+// loopState is the delivery loop's own: the time it armed for, and a store
+// outage's start and backoff.
+type loopState struct {
+	armed      time.Time // zero for nothing stored to act on
+	outage     time.Time // when the store started failing; zero while it works
+	outageWait time.Duration
+}
+
+// Run owns toast's goroutines: the key's opening, the delivery loop, the 4
+// senders and the calendar loop. It opens or makes the VAPID key pair,
+// retrying a store error with backoff to 30 s while browser delivery stays
+// off and in-app toasts still list. It returns when ctx ends, after every
+// goroutine returns; a send in flight finishes within its 10 s timeout.
+func (s *Service) Run(ctx context.Context) error {
+	if err := s.start(); err != nil {
+		return err
+	}
+	var wg sync.WaitGroup
+	wg.Go(func() { s.keyLoop(ctx) })
+	wg.Go(func() { s.deliveryLoop(ctx) })
+	for _, b := range s.beats.senders {
+		wg.Go(func() { s.sender(ctx, b) })
+	}
+	wg.Go(func() { idle(ctx, s.beats.calendar) })
+	wg.Wait()
+	return nil
+}
+
+// idle keeps a loop's lease fresh while it has no work of its own.
+func idle(ctx context.Context, b Beat) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-b.C():
+			b.Beat()
+		}
+	}
+}
+
+// signal wakes the delivery loop without blocking.
+func (s *Service) signal() {
+	select {
+	case s.wake <- struct{}{}:
+	default:
+	}
+}
+
+// deliveryLoop runs a pass at start and after every wake, then waits on
+// one timer armed for the earliest stored time the pass read.
+func (s *Service) deliveryLoop(ctx context.Context) {
+	b := s.beats.delivery
+	for {
+		sends, next := s.deliveryStep(ctx)
+		s.queue.add(sends)
+		b.Beat()
+		if !s.awaitDelivery(ctx, b, next) {
+			return
+		}
+	}
+}
+
+// awaitDelivery waits for a wake or next, beating on the lease's C, and
+// reports false once ctx ends.
+func (s *Service) awaitDelivery(ctx context.Context, b Beat, next time.Time) bool {
+	var timer <-chan time.Time
+	if !next.IsZero() {
+		t := s.clock.NewTimer(next.Sub(s.clock.Now()))
+		defer t.Stop()
+		timer = t.C()
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-b.C():
+			b.Beat()
+		case <-s.cfg.Store.Wake():
+			return true
+		case <-s.wake:
+			return true
+		case <-timer:
+			return true
+		}
+	}
+}
+
+// deliveryStep runs one pass and answers its deliveries for the senders
+// and when the loop acts next: the pass's time, or the store's backoff
+// after a failed pass.
+func (s *Service) deliveryStep(ctx context.Context) ([]DeliveryRow, time.Time) {
+	p, err := s.deliveryPass(ctx)
+	now := s.clock.Now()
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, time.Time{}
+		}
+		s.loop.armed = s.storeFailed(ctx, now)
+		return nil, s.loop.armed
+	}
+	s.storeWorks(ctx, now)
+	s.loop.armed = p.next
+	s.metrics.lastSuccess.Set(float64(now.Unix()))
+	if !p.next.IsZero() {
+		s.metrics.deadline.Set(float64(p.next.Unix()))
+	}
+	return p.sends, p.next
+}
+
+// storeFailed logs an outage's start once and answers the retry's time.
+func (s *Service) storeFailed(ctx context.Context, now time.Time) time.Time {
+	l := &s.loop
+	if l.outage.IsZero() {
+		l.outage = now
+		s.log().Log(ctx, slog.LevelWarn, "toast.store.unavailable", "code", codeStore)
+	}
+	l.outageWait = min(max(2*l.outageWait, storeRetryFirst), storeRetryMax)
+	return now.Add(l.outageWait)
+}
+
+// storeWorks logs an outage's end with its duration.
+func (s *Service) storeWorks(ctx context.Context, now time.Time) {
+	l := &s.loop
+	if !l.outage.IsZero() {
+		s.log().Log(ctx, slog.LevelInfo, "toast.store.available", "duration_seconds", now.Sub(l.outage).Seconds())
+	}
+	l.outage, l.outageWait = time.Time{}, 0
+}
+
+// sender sends the deliveries the loop hands off, one at a time, and wakes
+// the loop after each so it arms for the time the answer stored.
+func (s *Service) sender(ctx context.Context, b Beat) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-b.C():
+			b.Beat()
+		case <-s.queue.ready:
+			for d, ok := s.queue.take(); ok && ctx.Err() == nil; d, ok = s.queue.take() {
+				s.sendOne(ctx, &d)
+				b.Beat()
+			}
+		}
+	}
+}
+
+// sendOne makes d's attempt, releases it and wakes the loop to arm for the
+// time the answer stored. An error leaves the delivery pending, as it was,
+// and wakes nothing, so the loop takes it again at its next wake and never
+// spins on it.
+func (s *Service) sendOne(ctx context.Context, d *DeliveryRow) {
+	err := s.sendDelivery(ctx, d)
+	s.queue.done(d)
+	if err != nil {
+		s.log().Log(ctx, slog.LevelDebug, "toast.delivery.attempt", "toast_id", d.ToastID, "subscription_id", d.SubscriptionID, "code", "unrecorded")
+		return
+	}
+	s.signal()
+}
+
+// driver runs a Service synchronously for toasttest.
+type driver struct{ s *Service }
+
+func init() {
+	testhook.New = func(cfg any, h testhook.Hooks) (testhook.Driver, error) {
+		c, ok := cfg.(Config)
+		if !ok {
+			return nil, fmt.Errorf("%w: testhook.New takes a toast.Config, got %T", ErrConfig, cfg)
+		}
+		s, err := newService(&c, h.Clock, h.Backend)
+		if err != nil {
+			return nil, err
+		}
+		return &driver{s: s}, nil
+	}
+}
+
+func (d *driver) Service() any { return d.s }
+
+func (d *driver) Run(ctx context.Context) error { return d.s.Run(ctx) }
+
+// Start opens the key and runs the delivery loop's start pass.
+func (d *driver) Start(ctx context.Context) error {
+	if err := d.s.start(); err != nil {
+		return err
+	}
+	d.s.keyStep(ctx)
+	return d.deliver(ctx)
+}
+
+// Step runs the key's retry, a delivery pass when a wake is pending or the
+// armed time has come, as the loops would, and the forget pass.
+func (d *driver) Step(ctx context.Context) error {
+	if d.s.keyDue() {
+		d.s.keyStep(ctx)
+	}
+	if d.woken() {
+		if err := d.deliver(ctx); err != nil {
+			return err
+		}
+	}
+	if _, err := d.s.syncKey(ctx); err != nil {
+		return err
+	}
+	return d.s.forgetPass(ctx)
+}
+
+// woken drains the pending wakes and reports whether a pass is due.
+func (d *driver) woken() bool {
+	woken := false
+	for _, c := range []<-chan struct{}{d.s.cfg.Store.Wake(), d.s.wake} {
+		select {
+		case <-c:
+			woken = true
+		default:
+		}
+	}
+	armed := d.s.loop.armed
+	return woken || !armed.IsZero() && !d.s.clock.Now().Before(armed)
+}
+
+// deliver runs a pass and its sends in order, and another after them, as
+// each send's wake would, until a pass hands nothing off. A store error is
+// the loop's outage, retried at its backoff.
+func (d *driver) deliver(ctx context.Context) error {
+	for {
+		sends, _ := d.s.deliveryStep(ctx)
+		if len(sends) == 0 {
+			return nil
+		}
+		for i := range sends {
+			if err := d.s.sendDelivery(ctx, &sends[i]); err != nil {
+				return err
+			}
+		}
+	}
+}

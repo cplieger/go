@@ -26,7 +26,10 @@ func rowCases() []storeCase {
 
 func deliveries(e *env) {
 	at := e.clock.Now()
-	want := toast.DeliveryRow{NextAt: at.Add(time.Minute), SettledAt: at.Add(2 * time.Minute), ToastID: toast1, SubscriptionID: sub2, Attempts: 3, State: toast.DeliveryFailed, Locked: true}
+	want := toast.DeliveryRow{
+		NextAt: at.Add(time.Minute), SettledAt: at.Add(2 * time.Minute), FirstAt: at, ToastID: toast1, SubscriptionID: sub2,
+		Attempts: 3, State: toast.DeliveryFailed, Locked: true, Replace: true,
+	}
 	e.update(func(tx toast.Tx) error {
 		return errors.Join(
 			tx.PutDelivery(want),

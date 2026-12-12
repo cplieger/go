@@ -29,8 +29,8 @@ func TestBurstFold(t *testing.T) {
 		r := newRig(t)
 		r.better(1, 4, "sonarr")
 		fold, ok := r.open(alice, foldSubject("sonarr", serviceStart))
-		if !ok || fold.Kind != testdata.KindReleaseFold || fold.Push.State != toast.PushNew {
-			t.Fatalf("fold = %+v (open %v), want an undecided release.burst row", fold, ok)
+		if !ok || fold.Kind != testdata.KindReleaseFold || !heldAway(fold.Push) {
+			t.Fatalf("fold = %+v (open %v), want a release.burst row decided as any toast", fold, ok)
 		}
 		if fold.Facts["n"] != int64(4) || fold.Facts["count."+testdata.KindReleaseBetter] != int64(4) || fold.Route != "/arrs/sonarr/releases" {
 			t.Errorf("fold = %+v", fold)
@@ -120,7 +120,7 @@ func TestBurstFold(t *testing.T) {
 			t.Error("alice, with the fold off, got a fold")
 		}
 		for _, m := range r.ofKind(alice, testdata.KindReleaseBetter) {
-			if m.Fold != "" || m.Push.State != toast.PushNew {
+			if m.Fold != "" || !heldAway(m.Push) {
 				t.Errorf("member %s = %+v, want on its own", m.Subject, m.Push)
 			}
 		}
@@ -243,7 +243,7 @@ func TestCrossKindReplaceInFold(t *testing.T) {
 		f, _ := r.open(alice, foldSubject("sonarr", serviceStart))
 		r.raise(toast.Toast{Kind: testdata.KindItemFailed, Subject: "release:sonarr:1", To: toast.Accounts(alice), Facts: map[string]any{"item": "x"}})
 		row, _ := r.open(alice, "release:sonarr:1")
-		if row.Kind != testdata.KindItemFailed || row.Fold != "" || row.Window != "" || row.Push.State != toast.PushNew {
+		if row.Kind != testdata.KindItemFailed || row.Fold != "" || row.Window != "" || !heldAway(row.Push) {
 			t.Errorf("replaced member = %+v, want on its own", row)
 		}
 		w, _ := r.window(f.Window)
@@ -386,7 +386,7 @@ func TestDigestDue(t *testing.T) {
 		}
 		due(r, testdata.KindRoundDigest)
 		d, ok := r.open(alice, digestSubject(17))
-		if !ok || d.Kind != testdata.KindRoundDigest || d.Facts["n"] != int64(2) || d.Push.State != toast.PushNew || d.Route != "/rounds/hd" {
+		if !ok || d.Kind != testdata.KindRoundDigest || d.Facts["n"] != int64(2) || !heldAway(d.Push) || d.Route != "/rounds/hd" {
 			t.Fatalf("digest = %+v (open %v)", d, ok)
 		}
 		if m := r.toast(m.ID); m.Fold != d.ID {
@@ -406,10 +406,11 @@ func TestDigestDue(t *testing.T) {
 	t.Run("the next date's digest closes the earlier one superseded and its members folded", func(t *testing.T) {
 		r := newRig(t)
 		r.everything(alice)
+		r.advance(10 * time.Hour)
 		r.raise(round("item:1", alice, "hd"))
 		due(r, testdata.KindRoundDigest)
 		first, _ := r.open(alice, digestSubject(17))
-		r.advance(24 * time.Hour)
+		r.advance(6 * time.Hour) // the next date, inside the digest's 8 h TTL
 		r.raise(round("item:2", alice, "hd"))
 		due(r, testdata.KindRoundDigest)
 		if got := r.toast(first.ID); got.State != toast.Closed || got.Cause != toast.CauseSuperseded {
