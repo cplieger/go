@@ -81,7 +81,7 @@ func CauseOf(err error) Cause {
 		return CauseDNS
 	case isErrno(err, refusedErrnos):
 		return CauseRefused
-	case isReset(err):
+	case isReset(err), isProxyHangUp(err):
 		return CauseReset
 	case isTimeout(err):
 		return CauseTimeout
@@ -128,6 +128,14 @@ func isTLSFailure(err error) bool {
 func isProxyTLSFailure(err error) bool {
 	pce, ok := ProxyConnectErrorOf(err)
 	return ok && pce.reason == proxyTLSFailed
+}
+
+// isProxyHangUp reports a proxy that closed the connection before the tunnel
+// was up, whose bare io.EOF under the *net.OpError reads as an empty body
+// elsewhere.
+func isProxyHangUp(err error) bool {
+	pce, ok := ProxyConnectErrorOf(err)
+	return ok && pce.reason == proxyDialFailed && errors.Is(unbox(pce.cause), io.EOF)
 }
 
 func isDNSFailure(err error) bool {

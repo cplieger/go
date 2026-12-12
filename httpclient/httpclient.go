@@ -649,8 +649,8 @@ func IsTransient(err error) bool {
 	if isCallerContextError(err) {
 		return false
 	}
-	// A proxy's CONNECT answer has no cause to judge, and like a status it
-	// outranks a MarkTransient wrapper.
+	// A proxy's refusal has no cause to judge, and like a status it outranks a
+	// MarkTransient wrapper.
 	if pce, ok := ProxyConnectErrorOf(err); ok {
 		switch pce.reason {
 		case proxyUnavailable:
