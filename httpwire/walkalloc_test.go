@@ -23,8 +23,8 @@ type (
 // The binder's walk reads the body as a token stream: beyond what
 // encoding/json allocates for the value itself, a large body's decode
 // allocates within a small multiple of its size, under a member that
-// decodes itself and under a typed array alike (owner ruling 11 Dec 12:30,
-// seadex-scout 11272: a boxed copy of the body cost about 90 times it).
+// decodes itself and under a typed array alike, where a boxed copy of the
+// body cost about 90 times its size.
 func TestBodyWalkAllocation(t *testing.T) {
 	const size = 4 << 20
 	items := strings.Repeat(`"abcdefgh",`, size/11)

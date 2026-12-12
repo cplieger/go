@@ -12,7 +12,7 @@ import (
 
 // TestRequestForms: a request may send null for a nil slice or map, which
 // encoding/json decodes to nil, and leave out a pointer with no omit option,
-// but not send it null, which httpwire's binder refuses (ballot 11181, A),
+// but not send it null, which httpwire's binder refuses,
 // so the TS argument types admit what the binder does, and the answer types
 // keep what encoding/json writes.
 func TestRequestForms(t *testing.T) {

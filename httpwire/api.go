@@ -529,6 +529,9 @@ func (a *API) wireBody(r *http.Request, ep *Endpoint, d *decoded) ([]byte, *Erro
 	if e != nil {
 		return nil, e
 	}
+	if len(b) == 0 {
+		return nil, &Error{Code: codeBadBody, Message: msgEmptyBody}
+	}
 	if f := wireJSON(b, ep.Request); f != nil {
 		return nil, &Error{Code: codeBadBody, Message: "the body does not match this request", Fields: writable([]errcode.Field{*f})}
 	}

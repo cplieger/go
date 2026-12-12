@@ -195,9 +195,10 @@ func codeStrings(codes []errcode.Code) []string {
 	return out
 }
 
-// camel is a row name's TS name: the camel join of its dot-separated parts.
+// camel is a row name's TS name: its parts split on '.' and '_', joined in
+// camel case.
 func camel(name string) string {
-	parts := strings.Split(name, ".")
+	parts := strings.FieldsFunc(name, func(r rune) bool { return r == '.' || r == '_' })
 	for i := 1; i < len(parts); i++ {
 		parts[i] = strings.ToUpper(parts[i][:1]) + parts[i][1:]
 	}
@@ -304,7 +305,12 @@ func checkSuccessBody(t *testing.T, doc map[string]any, ep *httpwire.Endpoint, s
 }
 
 func TestTableUnionIsDerives(t *testing.T) {
-	d := derivedTable(t)
+	d := derivedTable(t, func(tbl *httpwire.Table) {
+		tbl.Endpoints = append(tbl.Endpoints, httpwire.Endpoint{
+			Name: "session.sign_in", Method: http.MethodGet, Path: "/session", Summary: "Read the session", Description: "Reads the session.",
+			Response: reflect.TypeFor[table.Note](), Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{table.SchemeSession}},
+		})
+	})
 	r := tableRegistry(t, d)
 	doc := decodeDoc(t, mustGen(t, r.openapiFile))
 	client := mustGen(t, r.clientFile)

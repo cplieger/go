@@ -39,8 +39,7 @@ func fieldAPI(t *testing.T, fields []errcode.Field) (*httpwire.API, *logSink) {
 }
 
 // The writer holds each field to errcode's rules and writes its message:
-// one fixed sentence per field code, the remediation of a row-union code
-// (vote 10464 A′; design note K10b-3 "Writer rules" and its message table).
+// one fixed sentence per field code, the remediation of a row-union code.
 // A field errcode refuses, one over 4096 bytes of path, or one whose code is
 // neither answers internal_error, logged with the row and the field's index,
 // never its path.

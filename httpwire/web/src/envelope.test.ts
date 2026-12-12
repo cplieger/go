@@ -354,7 +354,7 @@ describe("SCHEMA_FIELD_CODES", () => {
     expect(Object.isFrozen(SCHEMA_FIELD_CODES)).toBe(true);
   });
 
-  // errcode's eight field codes, duplicate last (vote 10464 A′).
+  // errcode's eight field codes, duplicate last.
   it("holds errcode's eight codes", () => {
     expect(SCHEMA_FIELD_CODES).toHaveLength(8);
     expect(SCHEMA_FIELD_CODES.at(-1)).toBe("duplicate");

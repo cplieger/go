@@ -28,8 +28,8 @@ func TestFieldCodesFile(t *testing.T) {
 	}
 }
 
-// FieldCodes is errcode's eight field codes in SCHEMA_FIELD_CODES' order
-// (design note K10b-3 "Added"), and a fresh slice each call.
+// FieldCodes is errcode's eight field codes in SCHEMA_FIELD_CODES' order,
+// and a fresh slice each call.
 func TestFieldCodesAreErrcodes(t *testing.T) {
 	want := []errcode.Code{
 		errcode.FieldMalformed, errcode.FieldRequired, errcode.FieldUnknown, errcode.FieldEnum,

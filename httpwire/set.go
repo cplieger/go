@@ -3,6 +3,9 @@ package httpwire
 import (
 	"cmp"
 	"encoding/json"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
+	"errors"
 	"fmt"
 	"reflect"
 	"slices"
@@ -11,7 +14,9 @@ import (
 
 // setMarked is a list type whose order and repeats carry no meaning: the
 // binder sorts its members by their wire text and drops repeats before
-// Count and the handler, so a cursor or fingerprint binds the set.
+// Count and the handler, so a cursor or fingerprint binds the set, and an
+// answer writes it the same way, so it holds the uniqueItems its document
+// publishes.
 type setMarked interface{ Set() bool }
 
 // isSet reports whether t is a slice type declaring Set true.
@@ -104,6 +109,45 @@ func sortSet(list reflect.Value) reflect.Value {
 		}
 	}
 	return out
+}
+
+// isCanonicalSet reports whether list's members are sorted by their wire
+// text with no repeat, the form sortSet answers.
+func isCanonicalSet(list reflect.Value) bool {
+	for i := 1; i < list.Len(); i++ {
+		if memberText(list.Index(i-1)) >= memberText(list.Index(i)) {
+			return false
+		}
+	}
+	return true
+}
+
+// answerOptions encode an answer as encoding/json does, but write each set
+// it holds through writeSet. Null's MarshalJSON would encode V with fresh
+// options, so writeNull writes it on the answer's encoder instead.
+var answerOptions = jsonv2.JoinOptions(json.DefaultOptionsV1(), jsonv2.WithMarshalers(jsonv2.JoinMarshalers(
+	jsonv2.MarshalToFunc(writeSet),
+	jsonv2.MarshalToFunc(writeNull),
+)))
+
+// writeSet writes a sorted copy of a set that is not canonical, leaving the
+// handler's value as it answered it. encoding/json/v2 hands it a pointer to
+// the value, and errors.ErrUnsupported has it encode the value as usual.
+func writeSet(enc *jsontext.Encoder, s setMarked) error {
+	v := reflect.ValueOf(s).Elem()
+	if !isSet(v.Type()) || !isSetMember(v.Type().Elem()) || isCanonicalSet(v) {
+		return errors.ErrUnsupported
+	}
+	return jsonv2.MarshalEncode(enc, sortSet(v).Interface())
+}
+
+// writeNull writes null, or n's V on enc when Valid.
+func writeNull(enc *jsontext.Encoder, n nullBox) error {
+	v, ok := n.held()
+	if !ok {
+		return enc.WriteToken(jsontext.Null)
+	}
+	return jsonv2.MarshalEncode(enc, v)
 }
 
 // setSorter sorts every set a decoded value holds, remembering which types

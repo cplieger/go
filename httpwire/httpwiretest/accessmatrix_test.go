@@ -454,9 +454,8 @@ func matrixDoc(t *testing.T) []byte {
 }
 
 // AccessMatrix binds an adapter's rows to stubs too, on copies of the
-// table's adapters, and reads codes from the folded catalog (design note
-// K10b-2 "httpwiretest.AccessMatrix", G3): the adapter's own binding never
-// runs, and the caller's adapter keeps it.
+// table's adapters, and reads codes from the folded catalog: the adapter's
+// own binding never runs, and the caller's adapter keeps it.
 func TestAccessMatrixAdapter(t *testing.T) {
 	var calls atomic.Int64
 	toasts := &httpwire.Adapter{

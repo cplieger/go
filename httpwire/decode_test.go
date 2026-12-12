@@ -551,8 +551,8 @@ func TestBodyMediaTypeRefusals(t *testing.T) {
 	}
 	t.Run("an empty JSON body is still a missing body", func(t *testing.T) {
 		d := newDecodeAPI(t, decodeDoc(t))
-		if env := envelopeOf(t, post(d.api, "/api/items", "", "application/json")); env.Code != "bad_body" || len(env.Fields) != 0 {
-			t.Errorf("answered %s %v, want bad_body with no field", env.Code, fieldCodes(env))
+		if env := envelopeOf(t, post(d.api, "/api/items", "", "application/json")); env.Code != "bad_body" || len(env.Fields) != 0 || env.Message != "the body is empty" {
+			t.Errorf("answered %s %q %v, want bad_body, the body is empty, with no field", env.Code, env.Message, fieldCodes(env))
 		}
 	})
 	t.Run("a bytes body on a Raw row", func(t *testing.T) {
@@ -772,9 +772,7 @@ func nested(name string, depth int, leaf string) string {
 	return strings.Repeat(`{"`+name+`":`, depth) + leaf + strings.Repeat("}", depth)
 }
 
-// The binder builds each field's path in errcode's grammar (vote 10464 A′;
-// PLAN K10b-3 "Root and unwritable paths"; design note K10b-3 "Binder
-// rules"): a refusal of the whole body, query or header names no field, a
+// The binder builds each field's path in errcode's grammar: a refusal of the whole body, query or header names no field, a
 // map key is an element, a key that cannot be one is reported on the map
 // member, and a field whose path is out of the grammar or over 4096 bytes is
 // left out while the error's own code still answers. Read from the wire.

@@ -39,8 +39,13 @@ func (n *Null[T]) UnmarshalJSON(b []byte) error {
 
 func (Null[T]) nullOf() reflect.Type { return reflect.TypeFor[T]() }
 
+func (n Null[T]) held() (any, bool) { return n.V, n.Valid }
+
 // nullBox is every Null, which the binder's walk reads as its T or null.
-type nullBox interface{ nullOf() reflect.Type }
+type nullBox interface {
+	nullOf() reflect.Type
+	held() (any, bool)
+}
 
 // nullElem is the T of a Null type t, false for any other t.
 func nullElem(t reflect.Type) (reflect.Type, bool) {

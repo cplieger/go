@@ -174,8 +174,8 @@ func TestDeriveAcceptsEveryBinderFieldType(t *testing.T) {
 }
 
 // A type's Refusal code replaces a refused value's field code, and the
-// writer writes only a fixed field code or one of the row's union (vote
-// 10464 A′; design note K10b-3 "Binder rules"): Derive refuses a Params,
+// writer writes only a fixed field code or one of the row's union: Derive
+// refuses a Params,
 // Query or Request type answering any other, which would answer
 // internal_error at run time.
 func TestRefusalCodeInUnion(t *testing.T) {

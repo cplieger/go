@@ -258,7 +258,7 @@ func TestHeadersDecode(t *testing.T) {
 		}
 	})
 	// A header name is never in errcode's path grammar, so each refusal
-	// names no field (design note K10b-3 "Binder rules").
+	// names no field.
 	for name, header := range map[string][]string{
 		"a required header missing":          nil,
 		"a header given twice":               {"Grelot-Session", "abc", "Grelot-Session", "abd"},
@@ -745,7 +745,7 @@ func TestHeaderFields(t *testing.T) {
 
 type (
 	// installationProof is toasthttp's bearer proof: a string of at most
-	// 76 bytes (toasthttp design, owner 10 Dec).
+	// 76 bytes.
 	installationProof string
 	proofHeaders      struct {
 		Proof installationProof `header:"Installation-Proof"`
@@ -755,8 +755,7 @@ type (
 func (installationProof) Bytes() (lo, hi int) { return 1, 76 }
 
 // A declared header the binder refuses answers 400 bad_header with no
-// field, never a field whose path is the header name, and so never 500
-// (owner 11 Dec 16:55, Q-WIRE-5).
+// field, never a field whose path is the header name, and so never 500.
 func TestDeclaredHeaderRefusalNamesNoField(t *testing.T) {
 	tb := headerTable(t)
 	tb.Endpoints[0].Headers = reflect.TypeFor[proofHeaders]()

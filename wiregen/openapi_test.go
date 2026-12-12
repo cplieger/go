@@ -255,8 +255,8 @@ func TestNullabilityByDirection(t *testing.T) {
 			t.Errorf("a Create without item fails: %v", err)
 		}
 	})
-	// httpwire's binder refuses null on a pointer request member (ballot
-	// 11181, A), so the request form leaves it out instead.
+	// httpwire's binder refuses null on a pointer request member, so the
+	// request form leaves it out instead.
 	t.Run("a request pointer is not nullable", func(t *testing.T) {
 		for k, v := range map[string]any{"item": nil, "shared": map[string]any{"hint": nil}} {
 			if err := validates(t, create, with(k, v)); err == nil {
@@ -681,8 +681,7 @@ func adapterTable(t *testing.T) *httpwire.Table {
 // The document records each adapter's provenance: x-adapter on the
 // operations it brought, adapter on each x-error-codes entry it gave, and
 // a root x-topics of every declared family, name:{receiver} for a
-// per-receiver one (design note K10b-2 "EXPORTS.md (wiregen)"; vote 10442:
-// per row, code and topic).
+// per-receiver one.
 func TestDocumentTopics(t *testing.T) {
 	d := adapterTable(t)
 	doc := tableDoc(t, d)

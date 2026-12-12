@@ -113,7 +113,7 @@ describe("maintenance", () => {
   });
 });
 
-// errcode's field fact (vote 10464 A′): the envelope's field types are named as the Go ones are.
+// errcode's field fact: the envelope's field types are named as the Go ones are.
 describe("the field error types", () => {
   it.each(["FieldError", "FieldRange"])("%s is not exported", (name) => {
     expect(mainIndex).not.toMatch(new RegExp(`\\b${name}\\b`));

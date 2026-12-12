@@ -100,7 +100,7 @@ var (
 
 // An OwnerCode matches a sentinel with errors.Is or a type with errors.As
 // and answers its Answer's Error, built from the matched error and the
-// time (PLAN K10b-1; design note "Binder rule"): another code or a nil
+// time: another code or a nil
 // Answer result answers internal_error, logged with the row, the owner and
 // the entry's code; a nil Answer on a Type entry answers the bare code, never
 // the type's own text.
@@ -172,8 +172,7 @@ func TestOwnerCodeType(t *testing.T) {
 }
 
 // A table-level owner is tried on every row after the row's own owners, and
-// answers only a code already in that row's union (PLAN K10b-1, access
-// 10420): outside it the error answers internal_error, logged with its type
+// answers only a code already in that row's union: outside it the error answers internal_error, logged with its type
 // and the code it matched.
 func TestTableOwners(t *testing.T) {
 	setup := func(code errcode.Code) *httpwire.Owner {

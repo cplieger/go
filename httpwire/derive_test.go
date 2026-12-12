@@ -553,7 +553,7 @@ func TestDeriveRefusesNamesMethodsAndPaths(t *testing.T) {
 	})
 }
 
-// TestRowNameGrammar holds Derive to the row-name grammar of PLAN K10b-0:
+// TestRowNameGrammar holds Derive to the row-name grammar:
 // two or more dot-separated segments of lowercase snake case, each a letter,
 // then letters, digits and single underscores, not ending in one.
 func TestRowNameGrammar(t *testing.T) {
@@ -989,8 +989,7 @@ func TestDeriveRefusesOwners(t *testing.T) {
 
 // An OwnerCode sets exactly one of Err and Type, a Type is a concrete error
 // type, and every name of Types is mapped by a Type entry or listed in
-// Through with a reason (PLAN K10b-1; design note "Derive rules"); a
-// table-level owner is checked as a row's is.
+// Through with a reason; a table-level owner is checked as a row's is.
 func TestOwnerCodeShape(t *testing.T) {
 	typed := func(f func(o *httpwire.Owner)) func(*httpwire.Table) {
 		return edit("jobs.get", func(e *httpwire.Endpoint) {
@@ -1051,7 +1050,7 @@ func TestOwnerTypeOutsideTypes(t *testing.T) {
 
 // A row's own PreLookup code is accepted only on a GET row that is not
 // Keyed, and never one of httpwire's own codes or a 401; an owner never
-// maps one (PLAN K10b-4, design note "Derive rule").
+// maps one.
 func TestOwnCodePreLookup(t *testing.T) {
 	lists := func(name string, code errcode.Code) func(*httpwire.Table) {
 		return edit(name, func(e *httpwire.Endpoint) { e.Codes = append(e.Codes, code) })
@@ -1200,8 +1199,7 @@ func TestFeedMarker(t *testing.T) {
 }
 
 // Derive refuses a row that is not Public when it is given no guard's
-// codes, since its union would lack them (design note K10b-2 "Guard", N6;
-// vote 10442: the Guard stays the table's).
+// codes, since its union would lack them: the Guard stays the table's.
 func TestDeriveNeedsGuard(t *testing.T) {
 	_, err := httpwire.Derive(fixtureTable(t), nil)
 	want := `row "jobs.list" admits a Session class, which needs a guard: pass WithGuard to New, or the guard's Codes to Derive`

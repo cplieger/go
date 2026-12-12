@@ -164,8 +164,9 @@ func foldCatalog(base *Catalog, uses []AdapterUse) (*Catalog, []error) {
 // adapterChecker checks a table's adapter listings and folds them onto t.
 type adapterChecker struct {
 	*tableChecker
-	// mounted maps each mounted adapter row to its adapter's name.
-	mounted map[string]string
+	// mounted holds each mounted row as its adapter's name and the row's,
+	// so two adapters mounting one name both reach the duplicate-name check.
+	mounted map[[2]string]bool
 }
 
 // adapters checks every AdapterUse of c.t and folds the valid ones: rows,
@@ -176,7 +177,7 @@ func (c *tableChecker) adapters() {
 	if !c.unfolded() {
 		return
 	}
-	ac := &adapterChecker{tableChecker: c, mounted: map[string]string{}}
+	ac := &adapterChecker{tableChecker: c, mounted: map[[2]string]bool{}}
 	names := map[string]bool{}
 	topics := map[string]string{}
 	for i, u := range c.t.Adapters {
@@ -257,7 +258,7 @@ func (ac *adapterChecker) selection(u AdapterUse) {
 			default:
 				classed[name] = list.field
 				if list.field == "Mount" {
-					ac.mounted[name] = a.Name
+					ac.mounted[[2]string{a.Name, name}] = true
 				}
 			}
 		}
@@ -332,7 +333,7 @@ func (ac *adapterChecker) fold() {
 			continue
 		}
 		for i := range a.Endpoints {
-			if ac.mounted[a.Endpoints[i].Name] == a.Name {
+			if ac.mounted[[2]string{a.Name, a.Endpoints[i].Name}] {
 				t.Endpoints = append(t.Endpoints, a.Endpoints[i])
 			}
 		}

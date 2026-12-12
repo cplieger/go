@@ -19,7 +19,7 @@ func nullsReg(t testing.TB) *testRegistry {
 	return r
 }
 
-// httpwire.Null[T] (ballot 11431, A) is published as T's schema plus null,
+// httpwire.Null[T] is published as T's schema plus null,
 // with T's bounds, in both directions; as a member it is required, and
 // through a pointer a request may also leave it out. TS reads it as
 // `T | null`.

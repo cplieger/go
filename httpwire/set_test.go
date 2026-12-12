@@ -16,7 +16,7 @@ import (
 	"github.com/cplieger/go/httpwire"
 )
 
-// The set-typed list (ballot 11621, A): a list type declaring Set() bool
+// The set-typed list: a list type declaring Set() bool
 // (true) is a set. The binder sorts its members by their wire text and
 // drops repeats before Count and the handler, in a query and a JSON body
 // alike, so a page cursor binds the set. A list without the method keeps
@@ -246,4 +246,56 @@ func TestSetQuery(t *testing.T) {
 			t.Errorf("answered %d %q %+v, want 400 bad_query at kind[3]", res.Code, env.Code, env.Fields)
 		}
 	})
+}
+
+// setAnswer holds sets where an answer can reach them, beside an ordered
+// list.
+type setAnswer struct {
+	Tags   tagSet                `json:"tags"`
+	Order  tagList               `json:"order"`
+	Groups []tagGroup            `json:"groups"`
+	Maybe  httpwire.Null[tagSet] `json:"maybe"`
+	ByName map[string]tagSet     `json:"by_name"`
+	Nums   *numSet               `json:"nums"`
+}
+
+// An answer's set is written in the canonical form the binder gives a
+// request, so it keeps the uniqueItems the document publishes; an ordered
+// list keeps its order and repeats, and the handler's value is left as it
+// answered it.
+func TestSetAnswer(t *testing.T) {
+	nums := numSet{9, 10, 9}
+	given := setAnswer{
+		Tags: tagSet{"a", "a", "b"}, Order: tagList{"b", "a", "b"},
+		Groups: []tagGroup{{Tags: tagSet{"b", "a"}}},
+		Maybe:  httpwire.Null[tagSet]{V: tagSet{"b", "a", "b"}, Valid: true},
+		ByName: map[string]tagSet{"x": {"b", "a", "a"}},
+		Nums:   &nums,
+	}
+	tb := &httpwire.Table{
+		Schemes: fixtureSchemes(), Prefix: "/api", Catalog: fixtureCatalog(t),
+		Endpoints: []httpwire.Endpoint{{
+			Name: "items.tags", Method: http.MethodGet, Path: "/tags", Summary: "Read the tags", Description: "Reads the tags.",
+			Response: reflect.TypeFor[setAnswer](), Access: session,
+		}},
+	}
+	api, err := httpwire.New(tb, []httpwire.Binding{
+		httpwire.Bind("items.tags", func(context.Context, httpwire.Call[noP, noQ, noB, noH]) (setAnswer, error) {
+			return given, nil
+		}),
+	}, httpwire.WithSchema([]byte(`{"openapi":"3.1.0"}`)), httpwire.WithGuard(pageGuard{}), httpwire.WithCursorOwner(pageOwner), httpwire.WithSealer(pageSealer))
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	r := httptest.NewRequest(http.MethodGet, "/api/tags", nil)
+	r.Header.Set("Principal", sessionA)
+	res := answer(api, r)
+	want := `{"tags":["a","b"],"order":["b","a","b"],"groups":[{"tags":["a","b"]}],"maybe":["a","b"],"by_name":{"x":["a","b"]},"nums":[10,9]}`
+	if res.Code != http.StatusOK || !jsonSame(t, res.Body.Bytes(), []byte(want)) {
+		t.Errorf("answered %d %s, want 200 %s", res.Code, res.Body, want)
+	}
+	if !slices.Equal(given.Tags, tagSet{"a", "a", "b"}) || !slices.Equal(given.Groups[0].Tags, tagSet{"b", "a"}) ||
+		!slices.Equal(given.ByName["x"], tagSet{"b", "a", "a"}) || !slices.Equal(nums, numSet{9, 10, 9}) {
+		t.Errorf("the handler's value changed to %+v", given)
+	}
 }

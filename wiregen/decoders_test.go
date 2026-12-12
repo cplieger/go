@@ -432,8 +432,7 @@ func TestEnvelopeRangeDecoder(t *testing.T) {
 }
 
 // Decoders read answers, so a type only a request carries has none, while
-// a type an answer carries, the error envelope among them, has one (owner
-// ruling 11 Dec 16:55).
+// a type an answer carries, the error envelope among them, has one.
 func TestDecoders_onlyForAnswers(t *testing.T) {
 	out := mustGen(t, fullReg(t).decodersFile)
 	for name, want := range map[string]bool{

@@ -364,7 +364,7 @@ func TestOneCredentialStripIsLeft(t *testing.T) {
 	}
 }
 
-// errcode's Field is the one field-error fact (vote 10464 A′): httpwire's own
+// errcode's Field is the one field-error fact: httpwire's own
 // field type, its range, units, constructor and field-code constants are
 // left to call.
 func TestHttpwireFieldErrorIsGone(t *testing.T) {

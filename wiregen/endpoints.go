@@ -84,10 +84,12 @@ type endpoint struct {
 	Params     Type
 	Query      Type
 	Request    Type
-	// Name is the operationId and the ENDPOINTS key. Its TS name is the
-	// camel join of its dot-separated parts ("notes.read" is notesRead),
-	// which names the function, the <name>Endpoint descriptor and, with its
-	// first letter upper-cased, the Error union and the Args interface.
+	// Name is the operationId and the ENDPOINTS key. Its TS name splits it
+	// on '.' and '_' and joins the parts in camel case ("notes.read" is
+	// notesRead, "session.sign_in" is sessionSignIn). The TS name names the
+	// function, the <name>Endpoint descriptor and, with its first letter
+	// upper-cased, the Error union, the Args interface and the FieldCode
+	// union.
 	Name   string
 	Method string
 	Path   string
@@ -321,7 +323,7 @@ func claimTSName(e *endpoint, tsNames, taken map[string]string) error {
 // refusing one already taken.
 func (e *endpoint) claimIdents(taken map[string]string) error {
 	fn := e.tsName()
-	ids := []string{descriptorName(fn), codesName(fn), pascal(fn) + "Error", pascal(fn) + "Args"}
+	ids := []string{descriptorName(fn), codesName(fn), pascal(fn) + "Error", pascal(fn) + "FieldCode", pascal(fn) + "Args"}
 	if len(e.reasons) > 0 {
 		ids = append(ids, pascal(fn)+"Reasons")
 	}

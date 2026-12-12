@@ -14,7 +14,7 @@ import (
 // can come from it.
 var opaqueDoc = []byte(`{"openapi":"3.1.0"}`)
 
-// A pointer request member is omit-only (ballot 11181, A): the binder
+// A pointer request member is omit-only: the binder
 // refuses null on one with invalid_body and malformed on the member, while
 // a member whose type decodes itself is handed its null.
 func TestNullOnARequestMember(t *testing.T) {

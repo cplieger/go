@@ -64,13 +64,24 @@ func mountToasts(tb *httpwire.Table, a *httpwire.Adapter) {
 	tb.Adapters = append(tb.Adapters, httpwire.AdapterUse{Adapter: a, Mount: []string{"toasts.list", "toasts.mark_seen"}})
 }
 
-// Derive refuses each fault of an adapter's listing, naming the adapter
-// (design note K10b-2 "Derive rules"; vote 10442 "Design requirements";
-// owner rulings 06:00 and 06:35 for the topic families).
+// Derive refuses each fault of an adapter's listing, naming the adapter.
 func TestAdapterDerive(t *testing.T) {
 	long := strings.Repeat("t", 129)
 	other := func(name string, topics ...httpwire.Topic) httpwire.AdapterUse {
 		return httpwire.AdapterUse{Adapter: &httpwire.Adapter{Name: name, Topics: topics}}
+	}
+	// reader is adapter name mounting its one GET row, named row.
+	reader := func(name, row string) httpwire.AdapterUse {
+		return httpwire.AdapterUse{Mount: []string{row}, Adapter: &httpwire.Adapter{
+			Name: name,
+			Endpoints: []httpwire.Endpoint{{
+				Name: row, Method: http.MethodGet, Path: "/" + name, Summary: "Read", Description: "Reads it.",
+				Response: reflect.TypeFor[[]toast](), Access: session, Adapter: name,
+			}},
+			Bindings: []httpwire.Binding{httpwire.Bind(row, func(context.Context, httpwire.Call[noP, noQ, noB, noH]) ([]toast, error) {
+				return nil, nil
+			})},
+		}}
 	}
 	for name, tc := range map[string]struct {
 		edit func(tb *httpwire.Table, u *httpwire.AdapterUse)
@@ -192,6 +203,17 @@ func TestAdapterDerive(t *testing.T) {
 			},
 			want: `row "toasts.list" (adapter "toasthttp"): the name is used twice`,
 		},
+		"two adapters mounting one row name": {
+			edit: func(tb *httpwire.Table, _ *httpwire.AdapterUse) {
+				tb.Adapters = []httpwire.AdapterUse{reader("a", "x.read"), reader("b", "x.read")}
+			},
+			want: `row "x.read" (adapter "b"): the name is used twice, also by row "x.read" (adapter "a")`,
+		},
+		"two adapters mounting distinct row names": {
+			edit: func(tb *httpwire.Table, _ *httpwire.AdapterUse) {
+				tb.Adapters = []httpwire.AdapterUse{reader("a", "x.read"), reader("b", "y.read")}
+			},
+		},
 		"a library row naming another adapter": {
 			edit: func(_ *httpwire.Table, u *httpwire.AdapterUse) { u.Adapter.Endpoints[1].Adapter = "jobhttp" },
 			want: `adapter "toasthttp": row "toasts.mark_seen" carries Adapter "jobhttp", not the adapter's name`,
@@ -260,7 +282,7 @@ func TestAdapterDerive(t *testing.T) {
 // An adapter listed on a product table and an admin table serves each
 // table's selection through its own bindings, its code lands in each
 // derived catalog with its provenance, and its owner answers on the
-// table's rows (design note K10b-2; vote 10442 "Design requirements").
+// table's rows.
 func TestAdapterServes(t *testing.T) {
 	a := toastAdapter()
 	product := newCase(t)
@@ -389,7 +411,7 @@ func eventRows(tb *httpwire.Table) []string {
 
 // An adapter's Events fold into the Feed row, else the table's one Stream
 // row; several Stream rows and no Feed row is refused, and a table with no
-// Stream row leaves them out (design note K10b-2 "Derive rules", G4, G8).
+// Stream row leaves them out.
 func TestAdapterEvents(t *testing.T) {
 	toastStream := func(a *httpwire.Adapter) {
 		a.Endpoints = append(a.Endpoints, httpwire.Endpoint{
@@ -463,8 +485,8 @@ func TestAdapterEvents(t *testing.T) {
 
 // Topic.Grants: a fixed family grants exactly its Name, a per-receiver one
 // Name, ':' and a non-empty id within sse.ValidTopic's grammar, and an
-// invalid Name grants nothing (owner ruling 06:35; sse/scope.go ValidTopic:
-// 1 to 128 bytes of printable ASCII but '"' and '\').
+// invalid Name grants nothing (sse/scope.go ValidTopic: 1 to 128 bytes of
+// printable ASCII but '"' and '\').
 func TestTopicGrants(t *testing.T) {
 	fixed := httpwire.Topic{Name: "toasts"}
 	per := httpwire.Topic{Name: "toasts", PerReceiver: true}
@@ -498,7 +520,7 @@ func TestTopicGrants(t *testing.T) {
 
 // API.SessionTopics keeps each answer one of its adapter's families grants,
 // once, and drops the others, logging the adapter and the failed family
-// but never the answer (owner ruling 06:35).
+// but never the answer.
 func TestAdapterSessionTopics(t *testing.T) {
 	c := newCase(t)
 	a := toastAdapter()

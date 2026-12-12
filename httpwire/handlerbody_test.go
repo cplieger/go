@@ -11,7 +11,7 @@ import (
 	"github.com/cplieger/go/httpwire"
 )
 
-// TestHandlerInvalidBody pins ballot 11182 (option A): a row that lists
+// TestHandlerInvalidBody: a row that lists
 // invalid_body in its own Codes answers it from its handler with field
 // errors, a fixed field code or one of the row's own codes; a row that does
 // not list it answers internal_error, logged, since the code is otherwise
@@ -56,10 +56,9 @@ func TestHandlerInvalidBody(t *testing.T) {
 	}
 }
 
-// TestRemediationsHoldForEveryRow pins the sweep ballot 11182 asked for: a
-// library code's remediation says nothing that is false for a row answering
+// TestRemediationsHoldForEveryRow: a library code's remediation says nothing that is false for a row answering
 // it. invalid_body and bad_query reach unkeyed and GET rows, so neither names
-// a key; a header refusal carries no field (owner reply 11016), so
+// a key; a header refusal carries no field, so
 // bad_header's names none.
 func TestRemediationsHoldForEveryRow(t *testing.T) {
 	for code, want := range map[errcode.Code]string{

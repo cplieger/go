@@ -174,8 +174,7 @@ type Plain struct{}
 }
 
 // The exported error types the package declares are exactly the keys of
-// Types, and each is mapped by a Type entry or listed in Through (PLAN
-// K10b-1; design note "httpwiretest").
+// Types, and each is mapped by a Type entry or listed in Through.
 func TestSentinelsTypes(t *testing.T) {
 	bad, value := reflect.TypeFor[*BadError](), reflect.TypeFor[ValueError]()
 	typed := func(types map[string]reflect.Type, through map[string]string, codes ...httpwire.OwnerCode) *httpwire.Owner {

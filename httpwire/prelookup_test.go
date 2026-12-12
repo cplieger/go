@@ -154,8 +154,7 @@ type codesGuard struct {
 func (g codesGuard) Codes(httpwire.Access) []errcode.Code { return g.codes }
 
 // Derive refuses a row of the binder's whose own codes hold a PreLookup
-// code, so a kept refusal never carries pre_lookup (replay-record "No
-// effect", owner ruling 13).
+// code, so a kept refusal never carries pre_lookup.
 func TestDeriveRefusesARowsOwnPreLookupCode(t *testing.T) {
 	tb := fixtureTable(t)
 	i := slices.IndexFunc(tb.Endpoints, func(ep httpwire.Endpoint) bool { return ep.Name == "jobs.start" })
@@ -260,8 +259,7 @@ func TestAWireCodeMutatedOutOfPreLookupAnswersInternalNotRun(t *testing.T) {
 // The handler of a GET row that is not Keyed answers a guard code its row
 // lists in Codes as returned or written, with the catalog's status and
 // remediation, whatever the guard gives the row's Access; a write's handler
-// or a row that does not list it still answers internal_error, logged (PLAN
-// K10b-4, owner ruling 11 Dec 06:20).
+// or a row that does not list it still answers internal_error, logged.
 func TestReadRowGuardCode(t *testing.T) {
 	forbidden := &httpwire.Error{Code: "auth_forbidden"}
 	for name, tc := range map[string]struct {

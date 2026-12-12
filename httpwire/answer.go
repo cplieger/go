@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
-	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -50,11 +50,12 @@ func (a *API) writeAnswer(w http.ResponseWriter, r *http.Request, ep *Endpoint, 
 		}
 	}
 	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(body); err != nil {
+	if err := jsonv2.MarshalWrite(&buf, body, answerOptions); err != nil {
 		a.log().ErrorContext(r.Context(), "httpwire: a handler's answer does not encode as JSON", "row", ep.Name, "code", codeInternal, "error_type", errType(err))
 		a.table.Catalog.WriteError(w, r, &Error{Code: codeInternal})
 		return
 	}
+	buf.WriteByte('\n')
 	httpserver.JSONHeaders(w)
 	rep.setHeaders(w.Header())
 	w.WriteHeader(code)

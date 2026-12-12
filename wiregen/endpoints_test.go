@@ -80,6 +80,7 @@ func TestEndpoints_Validation(t *testing.T) {
 		{"name takes a client binding", []httpwire.Endpoint{get("qs", "/api/x")}, "qs, which the client module already uses"},
 		{"dotted name takes a client binding", []httpwire.Endpoint{get("decode.blob", "/api/x")}, "decodeBlob, which the client module already uses"},
 		{"two names collide on their types", []httpwire.Endpoint{get("x", "/api/x"), get("xEndpoint", "/api/y")}, "already uses"},
+		{"a name takes another row's field-code type", []httpwire.Endpoint{get("x", "/api/x"), get("XFieldCode", "/api/y")}, "endpoint x emits XFieldCode, which endpoint XFieldCode already uses"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -115,8 +116,7 @@ func TestEndpointErrorsValidated(t *testing.T) {
 }
 
 // TestEndpointFieldCodes: a row's field code is one of errcode's eight or a
-// code of the row's union, so its client types the closed set (vote 10464
-// A′ "Typing"); the eight are httpwire's FieldCodes, in their order.
+// code of the row's union, so its client types the closed set; the eight are httpwire's FieldCodes, in their order.
 func TestEndpointFieldCodes(t *testing.T) {
 	e := get("a", "/api/a")
 	e.Errors = []errcode.Code{"gone"}

@@ -381,8 +381,7 @@ func (*settingsError) Error() string   { return "settings refused" }
 func (e *settingsError) Unwrap() error { return e.fields }
 
 // An OwnerCode whose Type is errcode.FieldErrors, or whose matched value
-// wraps one, answers its code with those fields when its Answer is nil
-// (vote 10464 A; design note K10b-3 "OwnerCode with errcode.FieldErrors"),
+// wraps one, answers its code with those fields when its Answer is nil,
 // each worded by the writer.
 func TestOwnerFieldErrors(t *testing.T) {
 	theme := errcode.FieldErrors{{Path: "theme", Code: errcode.FieldEnum}}

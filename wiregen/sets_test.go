@@ -9,8 +9,7 @@ import (
 	"github.com/cplieger/go/wiregen/v3/testdata/openapi"
 )
 
-// A list type declaring Set() bool (true) is a set (httpwire ballot 11621,
-// A): its schema states uniqueItems, the decoder refuses a repeated item and
+// A list type declaring Set() bool (true) is a set: its schema states uniqueItems, the decoder refuses a repeated item and
 // the arbitraries draw distinct ones. An ordered list states none of them.
 func TestSetList(t *testing.T) {
 	r := newTestRegistry()

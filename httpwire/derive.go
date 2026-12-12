@@ -381,6 +381,8 @@ func (c *tableChecker) names(refs []*Endpoint) map[string]*Endpoint {
 		switch {
 		case !isRowName(name):
 			c.fail(`%s: the name is not "<area>.<verb>", two or more dot-separated segments of lowercase snake case`, rowAt(ep))
+		case byName[name] != nil && byName[name].Adapter != ep.Adapter:
+			c.fail("%s: the name is used twice, also by %s", rowAt(ep), rowAt(byName[name]))
 		case byName[name] != nil:
 			c.fail("%s: the name is used twice", rowAt(ep))
 		default:

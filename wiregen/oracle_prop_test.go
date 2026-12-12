@@ -354,7 +354,7 @@ func marshalDrawn(tb testing.TB, gen *valueGen, t reflect.Type) string {
 
 // clientJSON is body, encoding/json's writing of a t, as a client sends it:
 // each null member whose Go field is a pointer left out, since httpwire's
-// binder refuses null on a pointer request member (ballot 11181, A).
+// binder refuses null on a pointer request member.
 func clientJSON(tb testing.TB, t reflect.Type, body string) string {
 	tb.Helper()
 	dec := json.NewDecoder(strings.NewReader(body))

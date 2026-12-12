@@ -20,7 +20,7 @@ type nullBodyQ6 struct {
 	Maybe   *httpwire.Null[expiryMs] `json:"maybe"`
 }
 
-// Null[T] (ballot 11431, A): as a request member it is required and may
+// Null[T]: as a request member it is required and may
 // be null; through a pointer it may also be left out; bounds and kinds apply
 // to V when Valid. An answer reads it the same way, a nil pointer written as
 // null.

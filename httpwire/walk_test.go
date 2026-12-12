@@ -71,9 +71,9 @@ func (ownJSONKind) Values() []string                { return []string{"a"} }
 
 // The walk refuses what encoding/json lets through with no rule run: a
 // null where Go keeps a zero value (RFC 8259 null is no object or number)
-// or on a pointer member, which is omit-only (ballot 11181, A), a union payload of another JSON kind than its case's member, a map key
-// past its type's Range or off its Values, and it reads a ",string"
-// member as encoding/json does.
+// or on a pointer member, which is omit-only, a union payload of another
+// JSON kind than its case's member, a map key past its type's Range or off
+// its Values, and it reads a ",string" member as encoding/json does.
 func TestTheWalkRefusesWhatTheDecoderLetsThrough(t *testing.T) {
 	for name, tc := range map[string]struct {
 		t    reflect.Type
@@ -123,7 +123,7 @@ func TestTheWalkRefusesWhatTheDecoderLetsThrough(t *testing.T) {
 }
 
 // An answer's null pointer member is nil, as encoding/json writes a nil
-// one with no omit option; only a request's is omit-only (ballot 11181, A).
+// one with no omit option; only a request's is omit-only.
 func TestAnAnswersNullPointerMemberIsNil(t *testing.T) {
 	if refused := httpwire.CheckAnswerAs(reflect.TypeFor[nullBody](), []byte(`{"settings":{"name":"a"},"maybe":null}`)); len(refused) != 0 {
 		t.Errorf("refused %v, want none", refused)
