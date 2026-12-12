@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -467,26 +469,277 @@ func TestBurstFoldCloses(t *testing.T) {
 	}
 }
 
+// gauge answers the value of the rig's unlabeled gauge name.
+func (r *rig) gauge(name string) float64 {
+	r.t.Helper()
+	fams, err := r.reg.Gather(r.t.Context())
+	if err != nil {
+		r.t.Fatalf("Gather: %v", err)
+	}
+	f, ok := measure.Find(fams, "fixture_"+name)
+	if !ok {
+		r.t.Fatalf("%s not gathered", name)
+	}
+	s, _ := f.Sample()
+	return s.Value
+}
+
 func TestLoopGauges(t *testing.T) {
-	r := newGrantRig(t)
-	r.raise(itemFailed("item:1"))
-	gauge := func(name string) float64 {
-		t.Helper()
-		fams, err := r.reg.Gather(t.Context())
-		if err != nil {
-			t.Fatalf("Gather: %v", err)
+	const deadline, last = "toast_delivery_deadline_timestamp_seconds", "toast_delivery_last_success_timestamp_seconds"
+	t.Run("the deadline is the held row's hold end", func(t *testing.T) {
+		r := newGrantRig(t)
+		r.raise(itemFailed("item:1"))
+		if got, want := r.gauge(deadline), float64(serviceStart.Add(30*time.Second).Unix()); got != want {
+			t.Errorf("deadline = %v, want the held row's hold end %v", got, want)
 		}
-		f, ok := measure.Find(fams, "fixture_"+name)
-		if !ok {
-			t.Fatalf("%s not gathered", name)
+		if got, want := r.gauge(last), float64(serviceStart.Unix()); got != want {
+			t.Errorf("last success = %v, want the pass's time %v", got, want)
 		}
-		s, _ := f.Sample()
-		return s.Value
+	})
+	t.Run("an idle loop's deadline stays ahead and a pass runs at it", func(t *testing.T) {
+		r, f, _ := newPushRig(t)
+		row := awayAndHeld(r)
+		r.h.Advance(30 * time.Second)
+		if n := len(pushesOf(t, f, row.ID)); n != 1 {
+			t.Fatalf("pushes at the hold end = %d, want 1", n)
+		}
+		sent := r.clock.Now()
+		if got, want := r.gauge(deadline), float64(sent.Add(time.Minute).Unix()); got != want {
+			t.Errorf("deadline after the send = %v, want a minute ahead %v", got, want)
+		}
+		r.h.Advance(time.Minute)
+		if got, want := r.gauge(last), float64(sent.Add(time.Minute).Unix()); got != want {
+			t.Errorf("last success = %v, want the idle pass at the deadline %v", got, want)
+		}
+		if got, want := r.gauge(deadline), float64(sent.Add(2*time.Minute).Unix()); got != want {
+			t.Errorf("deadline after the idle pass = %v, want %v", got, want)
+		}
+	})
+}
+
+// failTx fails the next write of a settled delivery while fail is set, as a
+// store failing a sender's record Update.
+type failTx struct {
+	toast.Tx
+	fail *atomic.Bool
+}
+
+func (f failTx) PutDelivery(d toast.DeliveryRow) error {
+	if d.State != toast.DeliveryPending && f.fail.CompareAndSwap(true, false) {
+		return errors.New("store down")
 	}
-	if got, want := gauge("toast_delivery_deadline_timestamp_seconds"), float64(serviceStart.Add(30*time.Second).Unix()); got != want {
-		t.Errorf("deadline = %v, want the held row's hold end %v", got, want)
+	return f.Tx.PutDelivery(d)
+}
+
+// restartOn starts a new process on r's rows through store, sending through
+// f and ready at head 5, with a registry of its own metrics.
+func (r *rig) restartOn(store toast.Store, f *FakeSender) *rig {
+	r.t.Helper()
+	h := NewHarness(r.t, testdata.Table(), r.clock, store, r.store.Expire, WithSender(f), withLogger(r.log))
+	h.SetHead(5)
+	h.Service().MarkReady()
+	reg := measure.NewRegistry("fixture", measure.WithLogger(slog.New(slog.DiscardHandler)))
+	for _, m := range h.Service().Metrics() {
+		if err := reg.Register(m); err != nil {
+			r.t.Fatalf("Register: %v", err)
+		}
 	}
-	if got, want := gauge("toast_delivery_last_success_timestamp_seconds"), float64(serviceStart.Unix()); got != want {
-		t.Errorf("last success = %v, want the pass's time %v", got, want)
+	return &rig{t: r.t, h: h, store: r.store, clock: r.clock, log: r.log, reg: reg, svc: h.Service()}
+}
+
+func TestSendRetriesAfterAStoreError(t *testing.T) {
+	r, _, _ := newPushRig(t)
+	var fail atomic.Bool
+	f := &FakeSender{}
+	r2 := r.restartOn(&txStore{MemStore: r.store, update: func(tx toast.Tx) toast.Tx { return failTx{tx, &fail} }}, f)
+	fail.Store(true)
+	r2.raise(password("acc:1"))
+	if n := len(f.Sent()); n != 1 {
+		t.Fatalf("pushes = %d, want the 1 whose record failed", n)
+	}
+	row, _ := r.open(alice, "acc:1")
+	if ds := r.deliveries(row.ID); len(ds) != 1 || ds[0].State != toast.DeliveryPending {
+		t.Fatalf("deliveries = %+v, want one still pending", ds)
+	}
+	if got := r2.counter("toast_push_total", "accepted"); got != 0 {
+		t.Errorf("toast_push_total{accepted} after the failed record = %v, want 0", got)
+	}
+	r2.h.Advance(999 * time.Millisecond)
+	if n := len(f.Sent()); n != 1 {
+		t.Errorf("pushes before the backoff = %d, want 1", n)
+	}
+	r2.h.Advance(time.Millisecond)
+	if n := len(f.Sent()); n != 2 {
+		t.Errorf("pushes at the backoff = %d, want the retry", n)
+	}
+	if ds := r.deliveries(row.ID); len(ds) != 1 || ds[0].State != toast.DeliveryAccepted {
+		t.Errorf("deliveries = %+v, want accepted", ds)
+	}
+	if got := r2.counter("toast_push_total", "accepted"); got != 1 {
+		t.Errorf("toast_push_total{accepted} = %v, want 1", got)
+	}
+}
+
+// failPushTx fails the next write of a push decision in the state fail
+// holds, then clears it, as a store failing a delivery pass's Update after
+// it decided.
+type failPushTx struct {
+	toast.Tx
+	fail *atomic.Int32
+}
+
+func (f failPushTx) PutPush(id string, p toast.Push) error {
+	if p.State != toast.PushNew && f.fail.CompareAndSwap(int32(p.State), int32(toast.PushNew)) {
+		return errors.New("store down")
+	}
+	return f.Tx.PutPush(id, p)
+}
+
+func TestRolledBackPassSpendsNoCap(t *testing.T) {
+	r, _, _ := newPushRig(t)
+	var fail atomic.Int32
+	fail.Store(int32(toast.PushNew))
+	f := &FakeSender{}
+	r2 := r.restartOn(&txStore{MemStore: r.store, update: func(tx toast.Tx) toast.Tx { return failPushTx{tx, &fail} }}, f)
+	r2.h.Advance(30 * time.Second)
+	var first []toast.Toast
+	for i := range 19 {
+		first = append(first, itemFailed(fmt.Sprintf("item:%d", i)))
+	}
+	r2.raise(first...)
+	fail.Store(int32(toast.PushSent))
+	r2.raise(itemFailed("item:last"))
+	r2.h.Advance(time.Second)
+	if row, _ := r.open(alice, "item:last"); row.Push.State != toast.PushSent {
+		t.Errorf("the 20th toast after a rolled-back pass = %+v, want sent", row.Push)
+	}
+	if got := r2.counter("toast_push_total", "capped"); got != 0 {
+		t.Errorf("toast_push_total{capped} = %v, want 0", got)
+	}
+	fail.Store(int32(toast.PushCapped))
+	r2.raise(itemFailed("item:over"))
+	r2.h.Advance(time.Second)
+	if row, _ := r.open(alice, "item:over"); row.Push.State != toast.PushCapped {
+		t.Errorf("the 21st toast = %+v, want capped", row.Push)
+	}
+	if got := r2.counter("toast_push_total", "capped"); got != 1 {
+		t.Errorf("toast_push_total{capped} after a rolled-back pass capped it once = %v, want 1", got)
+	}
+}
+
+// toastsOfTx counts ToastsOf reads.
+type toastsOfTx struct {
+	toast.Tx
+	reads *atomic.Int64
+}
+
+func (c toastsOfTx) ToastsOf(receiver string, rg toast.Range) ([]toast.ToastRow, string, error) {
+	c.reads.Add(1)
+	return c.Tx.ToastsOf(receiver, rg)
+}
+
+func TestSendReadsRowsOutsideTheWrite(t *testing.T) {
+	r, _, _ := newPushRig(t)
+	var inUpdate, inView atomic.Int64
+	store := &txStore{
+		MemStore: r.store,
+		update:   func(tx toast.Tx) toast.Tx { return toastsOfTx{tx, &inUpdate} },
+		view:     func(tx toast.Tx) toast.Tx { return toastsOfTx{tx, &inView} },
+	}
+	f := &FakeSender{}
+	r2 := r.restartOn(store, f)
+	inUpdate.Store(0)
+	inView.Store(0)
+	r2.raise(password("acc:1"), password("acc:2"))
+	if n := len(f.Sent()); n != 2 {
+		t.Fatalf("pushes = %d, want 2 in one pass", n)
+	}
+	if n := inUpdate.Load(); n != 0 {
+		t.Errorf("ToastsOf reads in write transactions = %d, want 0", n)
+	}
+	if n := inView.Load(); n != 2 {
+		t.Errorf("ToastsOf reads in Views = %d, want the badge and the closes read once for the pass", n)
+	}
+}
+
+// renameTx rewrites a delivery's toast with new facts at the first
+// DeliveriesOf of a write transaction after a View read one, as an app
+// write landing between a send's View and its Update.
+type renameTx struct {
+	toast.Tx
+	viewed, renamed *atomic.Bool
+}
+
+func (r renameTx) DeliveriesOf(id string) ([]toast.DeliveryRow, error) {
+	if r.viewed.Load() && r.renamed.CompareAndSwap(false, true) {
+		row, found, err := r.Toast(id)
+		if err != nil || !found {
+			return nil, errors.Join(err, errors.New("no toast to rename"))
+		}
+		row.Facts = map[string]any{"item": "renamed"}
+		if err := r.PutToast(row); err != nil {
+			return nil, err
+		}
+	}
+	return r.Tx.DeliveriesOf(id)
+}
+
+type viewedTx struct {
+	toast.Tx
+	viewed *atomic.Bool
+}
+
+func (v viewedTx) DeliveriesOf(id string) ([]toast.DeliveryRow, error) {
+	v.viewed.Store(true)
+	return v.Tx.DeliveriesOf(id)
+}
+
+func TestSendBuiltFromOlderRowsWaits(t *testing.T) {
+	r, _, _ := newPushRig(t)
+	var viewed, renamed atomic.Bool
+	store := &txStore{
+		MemStore: r.store,
+		update:   func(tx toast.Tx) toast.Tx { return renameTx{tx, &viewed, &renamed} },
+		view:     func(tx toast.Tx) toast.Tx { return viewedTx{tx, &viewed} },
+	}
+	f := &FakeSender{}
+	r2 := r.restartOn(store, f)
+	r2.h.Advance(30 * time.Second)
+	viewed.Store(false)
+	r2.raise(itemFailed("item:1"))
+	if !renamed.Load() {
+		t.Fatal("no write landed between the View and the Update")
+	}
+	pushes := f.Sent()
+	if len(pushes) != 1 {
+		t.Fatalf("pushes = %d, want 1", len(pushes))
+	}
+	if title := notification(t, pushes[0])["title"]; title != "renamed failed" {
+		t.Errorf("title = %q, want the words of the row as the Update read it", title)
+	}
+}
+
+func TestSendRetriesAfterAHeadError(t *testing.T) {
+	r, f, _ := newPushRig(t)
+	var down atomic.Bool
+	h := NewHarness(t, testdata.Table(), r.clock, r.store, r.store.Expire, WithSender(f), WithConfig(func(cfg *toast.Config) {
+		cfg.Head = func(context.Context) (uint64, error) {
+			if down.Load() {
+				return 0, errors.New("log down")
+			}
+			return 5, nil
+		}
+	}))
+	h.Service().MarkReady()
+	before := len(f.Sent())
+	down.Store(true)
+	h.Commit(func(txn toast.Txn) error { return h.Service().Raise(txn, password("acc:1")) })
+	if n := len(f.Sent()) - before; n != 0 {
+		t.Fatalf("pushes while the head is unread = %d, want 0", n)
+	}
+	down.Store(false)
+	h.Advance(time.Second)
+	if n := len(f.Sent()) - before; n != 1 {
+		t.Errorf("pushes at the backoff = %d, want 1", n)
 	}
 }

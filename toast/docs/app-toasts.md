@@ -4,7 +4,7 @@ This page walks an app's developer through adopting toast. It covers the kind ta
 
 ## Declare the kind table
 
-An app declares everything it can tell a person once, as a `toast.Table`. Each `toast.Kind` is one thing that happens, such as an import that finished or a disk that filled. Its `Name` keys people's preferences, so it never changes once shipped.
+An app declares everything it can tell a person once, as a `toast.Table`. Each `toast.Kind` is one thing that happens, such as an import that finished or a disk that filled. Its `Name` keys people's preferences, so it never changes once shipped. Its `Why` states in one line why the person acts on it in the web UI, for whoever reviews the table. `CheckTable` refuses a kind with an empty `Why`.
 
 A kind takes one of four shapes:
 
@@ -13,7 +13,7 @@ A kind takes one of four shapes:
 - A fold kind, with `Fold` set, gathers the toasts of the member kinds whose `Into` names it, per receiver, group and window. A `FoldBurst` fold takes its members' place once a window holds more than 3. A `FoldWindow` fold delivers once when its window ends.
 - A digest kind, with `Digest` set, gathers its members into one toast per receiver, group and local date, at `At`, at 09:00 by default, or when the app calls `DigestDue` for an `Event` digest.
 
-toast raises fold and digest toasts itself. The app only raises their members.
+toast raises fold and digest toasts itself. The app only raises their members. A fold's or digest's `Subject` must stay within 128 bytes at its widest: `CheckTable` counts the grouping fact at 4 bytes per rune of its `Cap`, or at its `Cap` for a filter id. When toast cannot write the fold or digest toast, because the receiver is at the store's bound or a locked toast holds the subject, it closes the members it would have gathered.
 
 ### Words
 
@@ -86,8 +86,8 @@ if err != nil {
 
 - `New` checks the whole configuration and answers every problem at once, wrapping `ErrConfig`. It reads nothing from the store, so it never fails for a store, key or network reason.
 - `New` calls `AddLoop` once for each of toast's six loops: `toast_delivery`, `toast_sender_1` to `toast_sender_4` and `toast_calendar`. Each comes with its freshness lease, so your app restates none.
-- Set `Muted` when your app lets a person mute an item, and `FilterValues` when your table declares filters.
-- Every function in `Config` runs on toast's goroutines and must not block on the network.
+- Set `Muted` when your app lets a person mute an item, `FilterValues` when your table declares filters, and `Members` when it declares a `RuleRole` kind.
+- A function in `Config` may run on toast's goroutines or on the caller's, and `Members` runs inside the caller's transaction. None may block on the network or open a write transaction on your app's store.
 - `Push.Contact` is an `https:` or `mailto:` address push services can reach you at. `Push.Proxy` picks the outbound proxy for each push. Build it from your validated `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY`.
 
 Register your change callback with `OnChange` before `Run`, then run the service beside your other loops:
@@ -151,6 +151,8 @@ for _, m := range svc.Metrics() {
 | `toast_delivery_last_success_timestamp_seconds` | gauge | none |
 
 Every label combination starts at 0, and no label carries a person, a subject, an endpoint or a push host. Your registry adds your app's prefix to each name.
+
+`toast_raised_total` and `toast_dropped_total` count inside the transaction that raises, which is often your app's own, so a raise in a transaction that rolls back still counts. `toast_push_total` counts only what toast's own transactions committed. The delivery loop passes at least once a minute even when nothing is due, so `toast_delivery_deadline_timestamp_seconds` is at most a minute ahead and the stall rule `time() > deadline + grace and deadline > 0` fires only when the loop stops finishing passes.
 
 Each loop beats its own lease, so a stalled loop names itself on your health endpoint. A push host that refuses or times out never makes your app unhealthy. It shows in `toast_push_total` and in the `toast.host.refusing` log line.
 

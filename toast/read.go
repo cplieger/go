@@ -23,7 +23,7 @@ type View struct {
 	Condition string
 	Rev       uint64 // the row's stamp at its last write the reader sees; rises, never consecutively
 	Level     Level
-	Tone      Tone
+	Tone      Tone // the kind's Tone, or its level's for a kind with none; never ToneDefault
 	State     State
 	// Push is the row's push state: toasthttp reads PushNew and PushHeld
 	// as held, the states in which no surface has the toast yet.
@@ -109,7 +109,7 @@ func (s *Service) reading(tx Tx, account, lang string) (reading, error) {
 func (s *Service) view(tx Tx, r *reading, k *Kind, row *ToastRow) (View, error) {
 	w := s.words(r, k, row)
 	v := View{
-		ID: row.ID, Kind: row.Kind, Level: k.Level, Tone: k.Tone, Facts: maps.Clone(row.Facts),
+		ID: row.ID, Kind: row.Kind, Level: k.Level, Tone: k.Level.tone(k.Tone), Facts: maps.Clone(row.Facts),
 		Title: w.title, Body: w.body, Action: w.action, Route: row.Route, State: row.State,
 		RaisedAt: row.RaisedAt, Rev: row.Rev, Fold: row.Fold, Subject: row.Subject, Push: row.Push.State,
 		Quiet: row.Quiet,

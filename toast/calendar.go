@@ -57,10 +57,9 @@ func (s *Service) calendarPass(ctx context.Context) error {
 	return nil
 }
 
-// settleWindows settles each fold window whose End has passed (1.5.2, rule
-// 3): a window fold with an open member writes its fold toast over them; a
-// burst fold's window takes no member after it; a window with no open
-// member is deleted.
+// settleWindows settles each fold window whose End has passed: a window
+// fold with an open member writes its fold toast over them; a burst fold's
+// window takes no member after it; a window with no open member is deleted.
 func (s *Service) settleWindows(tx Tx, now time.Time) error {
 	for {
 		due, err := tx.DueWindows(dueBy(now), batch)
@@ -85,14 +84,18 @@ func (s *Service) settleWindow(tx Tx, w *WindowRow, now time.Time) error {
 		if err != nil {
 			return err
 		}
-		if err := s.writeGatherer(tx, w, gk, &p, now); err != nil {
+		wrote, err := s.writeGatherer(tx, w, gk, &p, now)
+		if err != nil {
 			return err
+		}
+		if !wrote {
+			return s.dropWindow(tx, w)
 		}
 	}
 	return tx.PutWindow(*w)
 }
 
-// capFolds runs the cap's end-of-hour fold (1.5.2, rule 7): each open row
+// capFolds runs the cap's end-of-hour fold: each open row
 // still capped when its hour ended moves to PushNone, and each receiver gets
 // one fold per hour that counts them. The rows keep their own surfaces;
 // the fold is the browser's summary of what the cap held.

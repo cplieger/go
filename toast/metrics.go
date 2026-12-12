@@ -48,14 +48,14 @@ func seeds(values []string) measure.Option {
 func newMetrics(store Store) *metrics {
 	count := measure.NewGaugeDesc("toast_subscriptions", "Stored push subscriptions.", measure.UnitCount, nil)
 	return &metrics{
-		raised: measure.NewLabeledCounter("toast_raised_total", "Toast rows raised, by level.",
+		raised: measure.NewLabeledCounter("toast_raised_total", "Toast rows raised, by level, counted when raised whether or not the transaction commits.",
 			measure.UnitCount, []string{"level"}, seeds(levelLabels)),
-		dropped: measure.NewLabeledCounter("toast_dropped_total", "Raises dropped, by reason.",
+		dropped: measure.NewLabeledCounter("toast_dropped_total", "Raises dropped, by reason, counted when dropped whether or not the transaction commits.",
 			measure.UnitCount, []string{"reason"}, seeds(dropReasons)),
 		pushed: measure.NewLabeledCounter("toast_push_total", "Push attempts and settlements, by outcome.",
 			measure.UnitCount, []string{"outcome"}, seeds(pushOutcomes)),
 		deadline: measure.NewGauge("toast_delivery_deadline_timestamp_seconds",
-			"When the delivery loop next acts, in Unix seconds.", measure.UnitSeconds),
+			"When the delivery loop next passes, at most a minute ahead, in Unix seconds.", measure.UnitSeconds),
 		lastSuccess: measure.NewGauge("toast_delivery_last_success_timestamp_seconds",
 			"When the delivery loop last finished a pass, in Unix seconds.", measure.UnitSeconds),
 		// A failed read returns its error, so measure serves the last good

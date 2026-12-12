@@ -124,6 +124,7 @@ func baseConfig(r *loopRecord) toast.Config {
 		Push:         toast.PushConfig{Contact: "https://example.com/fixture"},
 		Authorize:    testdata.NewRights().Authorize,
 		Active:       func(context.Context, string) (bool, error) { return true, nil },
+		Members:      func(context.Context, string) ([]string, error) { return nil, nil },
 		FilterValues: testdata.NewOwners().FilterValues,
 		Head:         func(context.Context) (uint64, error) { return 0, nil },
 		AddLoop:      r.add,
@@ -183,6 +184,13 @@ func TestNewConfig(t *testing.T) {
 		cfg.FilterValues = nil
 		if _, err := toast.New(cfg); !errors.Is(err, toast.ErrConfig) || !strings.Contains(err.Error(), "FilterValues") {
 			t.Errorf("New = %v, want ErrConfig naming FilterValues", err)
+		}
+	})
+	t.Run("a table with a Role kind needs Members", func(t *testing.T) {
+		cfg := baseConfig(&loopRecord{})
+		cfg.Members = nil
+		if _, err := toast.New(cfg); !errors.Is(err, toast.ErrConfig) || !strings.Contains(err.Error(), "Members") {
+			t.Errorf("New = %v, want ErrConfig naming Members", err)
 		}
 	})
 	t.Run("a table CheckTable refuses", func(t *testing.T) {

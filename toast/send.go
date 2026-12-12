@@ -87,20 +87,23 @@ func (q *sendQueue) signal() {
 	}
 }
 
-// attempt is one send the checks admitted.
+// attempt is one send the checks admitted. outcomes are the push outcomes
+// its transaction decided, counted once that transaction commits.
 type attempt struct {
 	sender   push.Sender
 	kind     *Kind
 	host     string
+	outcomes []string
 	delivery DeliveryRow
 	msg      push.Message
 	sub      SubscriptionRow
 	row      ToastRow
 }
 
-// sendDelivery makes one attempt of d: the send-time checks, the payload,
-// the send through the push host's gate, and the answer recorded. A
-// shutdown lets an attempt it started finish within sendTimeout.
+// sendDelivery makes one attempt of d: a View builds its message, an Update
+// runs the send-time checks and admits it, the send goes through the push
+// host's gate, and a last Update records the answer. A shutdown lets an
+// attempt it started finish within sendTimeout.
 func (s *Service) sendDelivery(ctx context.Context, d *DeliveryRow) error {
 	if ctx.Err() != nil {
 		return nil //nolint:nilerr // a shutdown leaves the delivery pending, resumed at the next start
@@ -110,16 +113,43 @@ func (s *Service) sendDelivery(ctx context.Context, d *DeliveryRow) error {
 	if err != nil || !caught {
 		return err
 	}
-	var a *attempt
-	err = s.cfg.Store.Update(ctx, func(tx Tx) (txErr error) {
-		a, txErr = s.admitSend(ctx, tx, d)
+	var b *built
+	if err := s.cfg.Store.View(ctx, func(tx Tx) (txErr error) {
+		b, txErr = s.buildSend(ctx, tx, d)
 		return txErr
-	})
-	if err != nil || a == nil {
+	}); err != nil {
 		return err
 	}
+	a := &attempt{}
+	admitted := false
+	if err := s.cfg.Store.Update(ctx, func(tx Tx) (txErr error) {
+		a.outcomes = nil
+		admitted, txErr = s.admitSend(ctx, tx, d, a, b)
+		return txErr
+	}); err != nil {
+		return err
+	}
+	s.countOutcomes(a)
+	if !admitted {
+		return nil
+	}
 	res, sendErr := s.push(ctx, a)
-	return s.cfg.Store.Update(ctx, func(tx Tx) error { return s.record(ctx, tx, a, &res, sendErr) })
+	if err := s.cfg.Store.Update(ctx, func(tx Tx) error {
+		a.outcomes = nil
+		return s.record(ctx, tx, a, &res, sendErr)
+	}); err != nil {
+		return err
+	}
+	s.countOutcomes(a)
+	return nil
+}
+
+// countOutcomes counts the outcomes a's committed transaction decided.
+func (s *Service) countOutcomes(a *attempt) {
+	for _, o := range a.outcomes {
+		s.metrics.pushed.Inc(o)
+	}
+	a.outcomes = nil
 }
 
 // push sends a through its host's gate. A throttle answer with a
@@ -154,62 +184,78 @@ func (s *Service) push(ctx context.Context, a *attempt) (push.Result, error) {
 	return res, err
 }
 
-// admitSend runs the send-time checks on d in tx and answers its attempt,
-// or nil when a check settled or held it: the delivery still pending and
-// due, then its stored rows (stored), the TTL left, the grant live or owed,
-// the receiver's read, and for an unlocked kind Active and Muted.
-func (s *Service) admitSend(ctx context.Context, tx Tx, d *DeliveryRow) (*attempt, error) {
+// admitSend runs the send-time checks on d in tx and reports whether a may
+// send, false when a check settled or held it: the delivery still pending
+// and due, then its stored rows (stored), the TTL left, the grant live or
+// owed, the receiver's read, and for an unlocked kind Active and Muted, then
+// takeBuilt.
+func (s *Service) admitSend(ctx context.Context, tx Tx, d *DeliveryRow, a *attempt, b *built) (bool, error) {
 	now := s.clock.Now()
 	ds, err := tx.DeliveriesOf(d.ToastID)
 	if err != nil {
-		return nil, err
+		return false, err
 	}
 	cur, ok := deliveryTo(ds, d.SubscriptionID)
 	key := s.key.Load()
 	if !ok || cur.State != DeliveryPending || cur.NextAt.After(now) || key == nil {
-		return nil, nil
+		return false, nil
 	}
-	a := &attempt{delivery: cur, sender: key.sender}
-	ep, live, err := s.stored(ctx, tx, a, key, now)
-	if err != nil || !live {
-		return nil, err
+	a.delivery, a.sender = cur, key.sender
+	if live, err := s.stored(ctx, tx, a, key, now); err != nil || !live {
+		return false, err
 	}
 	ttl, left := policy.RemainingTTL(a.row.ExpiresAt, now)
 	switch {
 	case !left, !eligible(&a.sub, &a.row):
-		return nil, s.settleDelivery(tx, a, DeliveryExpired, outcomeExpired)
+		return false, s.settleDelivery(tx, a, DeliveryExpired, outcomeExpired)
 	case !s.authorized(ctx, Principal{Account: a.row.Receiver}, &a.row):
-		return nil, s.settleDelivery(tx, a, DeliveryExpired, outcomeUnauthorized)
+		return false, s.settleDelivery(tx, a, DeliveryExpired, outcomeUnauthorized)
 	}
 	if !a.row.Locked {
 		if done, err := s.appChecks(ctx, tx, a); done || err != nil {
-			return nil, err
+			return false, err
 		}
 	}
-	return s.build(ctx, tx, a, ep, ttl)
+	return s.takeBuilt(ctx, tx, a, b, ttl)
+}
+
+// takeBuilt gives a b's message with the TTL left, when b was built from
+// the rows a's checks read. A b built from older rows sends nothing now,
+// and the next pass hands the delivery off again; a payload over the limit
+// fails the delivery unsent.
+func (s *Service) takeBuilt(ctx context.Context, tx Tx, a *attempt, b *built, ttl time.Duration) (bool, error) {
+	switch {
+	case b == nil || !b.builtFrom(a):
+		return false, nil
+	case b.oversize:
+		s.oversize(ctx, a.row.Kind)
+		return false, s.settleDelivery(tx, a, DeliveryFailed, outcomeFailed)
+	}
+	a.msg = push.Message{Payload: b.payload, TTL: ttl, Urgency: b.urgency, Topic: b.topic}
+	return true, nil
 }
 
 // stored reads a's toast and subscription into a and reports whether they
 // may send: the toast open, the subscription stored, unexpired, made under
 // the current key and on a listed push host. It settles or prunes what may
 // not.
-func (s *Service) stored(ctx context.Context, tx Tx, a *attempt, key *keyState, now time.Time) (push.Endpoint, bool, error) {
+func (s *Service) stored(ctx context.Context, tx Tx, a *attempt, key *keyState, now time.Time) (bool, error) {
 	row, found, err := tx.Toast(a.delivery.ToastID)
 	if err != nil {
-		return push.Endpoint{}, false, err
+		return false, err
 	}
 	sub, subFound, err := tx.Subscription(a.delivery.SubscriptionID)
 	if err != nil {
-		return push.Endpoint{}, false, err
+		return false, err
 	}
 	a.row, a.kind, a.sub = row, s.kinds.byName[row.Kind], sub
 	switch {
 	case !found || row.State != Open || a.kind == nil || !subFound:
-		return push.Endpoint{}, false, s.settleDelivery(tx, a, DeliveryExpired, outcomeExpired)
+		return false, s.settleDelivery(tx, a, DeliveryExpired, outcomeExpired)
 	case !sub.ExpiresAt.IsZero() && !now.Before(sub.ExpiresAt):
-		return push.Endpoint{}, false, s.prune(ctx, tx, a, pruneExpired)
+		return false, s.prune(ctx, tx, a, pruneExpired)
 	case sub.KeyID != key.keyID:
-		return push.Endpoint{}, false, s.prune(ctx, tx, a, pruneKeyMismatch)
+		return false, s.prune(ctx, tx, a, pruneKeyMismatch)
 	}
 	ep, err := s.backend.CheckSubscription(push.Subscription{Endpoint: sub.Endpoint, P256dh: sub.P256dh, Auth: sub.Auth})
 	if err != nil {
@@ -217,10 +263,10 @@ func (s *Service) stored(ctx context.Context, tx Tx, a *attempt, key *keyState, 
 		if perr, ok := errors.AsType[*push.Error](err); ok && perr.Reason == push.ReasonHost {
 			code = pruneHostRemoved
 		}
-		return push.Endpoint{}, false, s.prune(ctx, tx, a, code)
+		return false, s.prune(ctx, tx, a, code)
 	}
 	a.host = ep.Host
-	return ep, true, nil
+	return true, nil
 }
 
 // appChecks asks Active and Muted for an unlocked delivery: false or true
@@ -241,31 +287,80 @@ func (s *Service) appChecks(ctx context.Context, tx Tx, a *attempt) (done bool, 
 	return false, nil
 }
 
-// build answers a's message: the payload cut to push.MaxPayload, the TTL
-// left, the level's Urgency (low for every fold and digest) and the Topic.
-// A payload still over after every cut fails the delivery unsent.
-func (s *Service) build(ctx context.Context, tx Tx, a *attempt, ep push.Endpoint, ttl time.Duration) (*attempt, error) {
-	in, err := s.pushInput(ctx, tx, &a.row, a.kind, &a.sub, &a.delivery, ep)
+// built is a delivery's message as buildSend built it in a View, with the
+// rows it was built from.
+type built struct {
+	toast, sub, binding, endpoint string
+	lang, origin, topic           string
+	urgency                       push.Urgency
+	payload                       []byte
+	rev                           uint64
+	private, replace, oversize    bool
+}
+
+// builtFrom reports whether b was built from the rows a's checks read.
+func (b *built) builtFrom(a *attempt) bool {
+	return b.toast == a.row.ID && b.rev == a.row.Rev && b.sub == a.sub.ID && b.binding == a.sub.Binding &&
+		b.endpoint == a.sub.Endpoint && b.lang == a.sub.Lang && b.origin == a.sub.Origin &&
+		b.private == a.sub.Private && b.replace == a.delivery.Replace
+}
+
+// sendRows reads d's pending delivery, its open toast of a known kind and
+// its subscription; ok is false when one is missing.
+func (s *Service) sendRows(tx Tx, d *DeliveryRow) (cur DeliveryRow, row ToastRow, sub SubscriptionRow, ok bool, err error) {
+	ds, err := tx.DeliveriesOf(d.ToastID)
+	if err != nil {
+		return cur, row, sub, false, err
+	}
+	if cur, ok = deliveryTo(ds, d.SubscriptionID); !ok || cur.State != DeliveryPending {
+		return cur, row, sub, false, nil
+	}
+	if row, ok, err = tx.Toast(cur.ToastID); err != nil || !ok || row.State != Open || s.kinds.byName[row.Kind] == nil {
+		return cur, row, sub, false, err
+	}
+	sub, ok, err = tx.Subscription(cur.SubscriptionID)
+	return cur, row, sub, ok, err
+}
+
+// buildSend builds d's message in a View, from the rows as they stand: the
+// payload cut to push.MaxPayload, the level's Urgency (low for every fold
+// and digest) and the Topic. The words, closes and badge read the
+// receiver's rows, so the Update that admits the send holds the write
+// transaction for none of them. It answers nil when d is not one to send
+// now; the Update decides why.
+func (s *Service) buildSend(ctx context.Context, tx Tx, d *DeliveryRow) (*built, error) {
+	cur, row, sub, ok, err := s.sendRows(tx, d)
+	if err != nil || !ok {
+		return nil, err
+	}
+	ep, err := s.backend.CheckSubscription(push.Subscription{Endpoint: sub.Endpoint, P256dh: sub.P256dh, Auth: sub.Auth})
+	if err != nil {
+		return nil, nil //nolint:nilerr // the Update's check prunes a subscription webpush refuses
+	}
+	k := s.kinds.byName[row.Kind]
+	in, err := s.pushInput(ctx, tx, &row, k, &sub, &cur, ep)
 	if err != nil {
 		return nil, err
+	}
+	b := &built{
+		toast: row.ID, rev: row.Rev, sub: sub.ID, binding: sub.Binding, endpoint: sub.Endpoint,
+		lang: sub.Lang, origin: sub.Origin, private: sub.Private, replace: cur.Replace, urgency: k.Level.urgency(),
+	}
+	if isGatherer(k) {
+		b.urgency = push.UrgencyLow
 	}
 	p, err := payload.Build(in)
 	if errors.Is(err, payload.ErrOversize) {
-		s.oversize(ctx, a.row.Kind)
-		return nil, s.settleDelivery(tx, a, DeliveryFailed, outcomeFailed)
+		b.oversize = true
+		return b, nil
 	} else if err != nil {
 		return nil, err
 	}
-	topic, err := s.topic(a.row.Subject, a.sub.ID)
-	if err != nil {
+	b.payload = p.JSON
+	if b.topic, err = s.topic(row.Subject, sub.ID); err != nil {
 		return nil, err
 	}
-	urgency := a.kind.Level.urgency()
-	if isGatherer(a.kind) {
-		urgency = push.UrgencyLow
-	}
-	a.msg = push.Message{Payload: p.JSON, TTL: ttl, Urgency: urgency, Topic: topic}
-	return a, nil
+	return b, nil
 }
 
 func (s *Service) oversize(ctx context.Context, kind string) {

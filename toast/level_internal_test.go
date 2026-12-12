@@ -45,17 +45,6 @@ func TestLevels(t *testing.T) {
 	}
 }
 
-func TestReplyLevel(t *testing.T) {
-	if got := replyLevel(ToneDanger); got != Important {
-		t.Errorf("a failure reply = %d, want Important", got)
-	}
-	for _, tone := range []Tone{ToneDefault, ToneInfo, ToneSuccess, ToneWarning} {
-		if got := replyLevel(tone); got != Info {
-			t.Errorf("reply with tone %d = %d, want Info", tone, got)
-		}
-	}
-}
-
 func TestDefaults(t *testing.T) {
 	t.Run("a fold Window of 0 is 2 minutes", func(t *testing.T) {
 		if got := foldWindow(&Fold{}); got != 2*time.Minute {

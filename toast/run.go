@@ -11,18 +11,59 @@ import (
 )
 
 // The delivery loop's store backoff: it doubles from storeRetryFirst up to
-// storeRetryMax.
+// storeRetryMax. deliveryIdle is the longest the loop waits between passes,
+// so its deadline gauge never stays in the past while it is idle.
 const (
 	storeRetryFirst = time.Second
 	storeRetryMax   = 30 * time.Second
+	deliveryIdle    = time.Minute
 )
 
-// loopState is the delivery loop's own: the time it armed for, and a store
-// outage's start and backoff.
+// loopState is the delivery loop's own: the time it armed for, a store
+// outage's start and backoff, and the backoff of a failed Head read.
 type loopState struct {
-	armed      time.Time // zero for nothing stored to act on
-	outage     time.Time // when the store started failing; zero while it works
-	outageWait time.Duration
+	armed  time.Time
+	outage time.Time // when the store started failing; zero while it works
+	store  backoff
+	head   backoff
+}
+
+// backoff is a retry time that moves out by a wait doubling from
+// storeRetryFirst to storeRetryMax at each failure, cleared at a success.
+type backoff struct {
+	at   time.Time
+	wait time.Duration
+}
+
+func (b *backoff) fail(now time.Time) {
+	b.wait = min(max(2*b.wait, storeRetryFirst), storeRetryMax)
+	b.at = now.Add(b.wait)
+}
+
+// sendBackoff is the senders' backoff after a failed store write, which
+// holds every hand-off until its time; the senders write it and the
+// delivery loop reads it.
+type sendBackoff struct {
+	b  backoff
+	mu sync.Mutex
+}
+
+func (h *sendBackoff) fail(now time.Time) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.b.fail(now)
+}
+
+func (h *sendBackoff) clear() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.b = backoff{}
+}
+
+func (h *sendBackoff) until() time.Time {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.b.at
 }
 
 // Run owns toast's goroutines: the key's opening, the delivery loop, the 4
@@ -110,12 +151,14 @@ func (s *Service) deliveryStep(ctx context.Context) ([]DeliveryRow, time.Time) {
 		return p.sends, s.loop.armed
 	}
 	s.storeWorks(ctx, now)
-	s.loop.armed = p.next
-	s.metrics.lastSuccess.Set(float64(now.Unix()))
-	if !p.next.IsZero() {
-		s.metrics.deadline.Set(float64(p.next.Unix()))
+	next := now.Add(deliveryIdle)
+	if !p.next.IsZero() && p.next.Before(next) {
+		next = p.next
 	}
-	return p.sends, p.next
+	s.loop.armed = next
+	s.metrics.lastSuccess.Set(float64(now.Unix()))
+	s.metrics.deadline.Set(float64(next.Unix()))
+	return p.sends, next
 }
 
 // storeFailed logs an outage's start once and answers the retry's time.
@@ -125,8 +168,8 @@ func (s *Service) storeFailed(ctx context.Context, now time.Time) time.Time {
 		l.outage = now
 		s.log().Log(ctx, slog.LevelWarn, "toast.store.unavailable", "code", codeStore)
 	}
-	l.outageWait = min(max(2*l.outageWait, storeRetryFirst), storeRetryMax)
-	return now.Add(l.outageWait)
+	l.store.fail(now)
+	return l.store.at
 }
 
 // storeWorks logs an outage's end with its duration.
@@ -135,7 +178,7 @@ func (s *Service) storeWorks(ctx context.Context, now time.Time) {
 	if !l.outage.IsZero() {
 		s.log().Log(ctx, slog.LevelInfo, "toast.store.available", "duration_seconds", now.Sub(l.outage).Seconds())
 	}
-	l.outage, l.outageWait = time.Time{}, 0
+	l.outage, l.store = time.Time{}, backoff{}
 }
 
 // sender sends the deliveries the loop hands off, one at a time, and wakes
@@ -158,14 +201,16 @@ func (s *Service) sender(ctx context.Context, b Beat) {
 
 // sendOne makes d's attempt, releases it and wakes the loop to arm for the
 // time the answer stored. An error leaves the delivery pending, as it was,
-// and wakes nothing, so the loop takes it again at its next wake and never
-// spins on it.
+// and moves the senders' backoff out, so the loop hands it off again at the
+// backoff's time and never spins on it.
 func (s *Service) sendOne(ctx context.Context, d *DeliveryRow) {
 	err := s.sendDelivery(ctx, d)
 	s.queue.done(d)
 	if err != nil {
+		s.sendHold.fail(s.clock.Now())
 		s.log().Log(ctx, slog.LevelDebug, "toast.delivery.attempt", "toast_id", d.ToastID, "subscription_id", d.SubscriptionID, "code", "unrecorded")
-		return
+	} else {
+		s.sendHold.clear()
 	}
 	s.signal()
 }
@@ -204,7 +249,8 @@ func (d *driver) Start(ctx context.Context) error {
 	d.s.keyStep(ctx)
 	d.calendarPass(ctx)
 	d.woken() // the start pass reads every stored time, so it answers the wakes before it
-	return d.deliver(ctx)
+	d.deliver(ctx)
+	return nil
 }
 
 // Step runs the key's retry, the calendar pass once its minute has come,
@@ -218,9 +264,7 @@ func (d *driver) Step(ctx context.Context) error {
 		d.calendarPass(ctx)
 	}
 	if d.woken() {
-		if err := d.deliver(ctx); err != nil {
-			return err
-		}
+		d.deliver(ctx)
 	}
 	_, err := d.s.syncKey(ctx)
 	return err
@@ -248,19 +292,18 @@ func (d *driver) woken() bool {
 	return woken || !armed.IsZero() && !d.s.clock.Now().Before(armed)
 }
 
-// deliver runs a pass and its sends in order, and another after them, as
-// each send's wake would, until a pass hands nothing off. A store error is
-// the loop's outage, retried at its backoff.
-func (d *driver) deliver(ctx context.Context) error {
+// deliver runs a pass and its sends in order, as the senders make them, and
+// another after them, as each send's wake would, until a pass hands nothing
+// off. A store error is the loop's or the senders' backoff, retried at its
+// time.
+func (d *driver) deliver(ctx context.Context) {
 	for {
 		sends, _ := d.s.deliveryStep(ctx)
 		if len(sends) == 0 {
-			return nil
+			return
 		}
 		for i := range sends {
-			if err := d.s.sendDelivery(ctx, &sends[i]); err != nil {
-				return err
-			}
+			d.s.sendOne(ctx, &sends[i])
 		}
 	}
 }

@@ -111,7 +111,7 @@ func (e *dropError) Error() string { return "toast: dropped: " + e.reason }
 // declaration error drops the toast and answers nil, so a product commit
 // never fails for a toast; only a store or Config.Members error is returned,
 // and Members is called with context.Background, since Raise takes none.
-func (s *Service) Raise(txn Txn, t Toast) error { //nolint:gocritic // hugeParam: TL 1.4.3's signature takes Toast by value
+func (s *Service) Raise(txn Txn, t Toast) error { //nolint:gocritic // hugeParam: the exported signature takes Toast by value
 	tx, err := s.cfg.Store.In(txn)
 	if err != nil {
 		return err
@@ -252,8 +252,13 @@ func renderRoute(tpl string, facts map[string]any) string {
 	return words.Render(tpl, slots)
 }
 
+// rootRelative answers whether route stays on the app's origin. The WHATWG
+// URL parser (https://url.spec.whatwg.org/#concept-basic-url-parser) strips
+// tabs and newlines and reads a backslash as a slash, so "/\t/host" would
+// resolve as "//host".
 func rootRelative(route string) bool {
-	return strings.HasPrefix(route, "/") && !strings.HasPrefix(route, "//") && !strings.ContainsAny(route, "\\\r\n")
+	return strings.HasPrefix(route, "/") && !strings.HasPrefix(route, "//") &&
+		!strings.ContainsFunc(route, func(r rune) bool { return r < 0x20 || r == 0x7f || r == '\\' })
 }
 
 // receivers resolves to against k's receiver rule, each account once.
@@ -264,7 +269,7 @@ func (s *Service) receivers(k *Kind, to Receivers) ([]string, error) {
 	accounts := to.accounts
 	if to.rule == RuleRole {
 		var err error
-		if accounts, err = s.members(k, to.role); err != nil {
+		if accounts, err = s.members(to.role); err != nil {
 			return nil, err
 		}
 	}
@@ -281,12 +286,9 @@ func (s *Service) receivers(k *Kind, to Receivers) ([]string, error) {
 }
 
 // members resolves a role through Config.Members.
-func (s *Service) members(k *Kind, role string) ([]string, error) {
+func (s *Service) members(role string) ([]string, error) {
 	if role == "" {
 		return nil, &dropError{dropReceiverRule}
-	}
-	if s.cfg.Members == nil {
-		return nil, fmt.Errorf("toast: a Role raise of %q with no Config.Members", k.Name)
 	}
 	accounts, err := s.cfg.Members(context.Background(), role)
 	if err != nil {
@@ -333,17 +335,76 @@ func (s *Service) raiseFor(tx Tx, r *raising, receiver string) error {
 	if err != nil {
 		return err
 	}
-	sameKind := found && open.Kind == k.Name
-	if found {
-		inPlace(&row, &open, sameKind)
+	if !found {
+		return s.place(tx, &row, &p, false)
 	}
-	if err := s.place(tx, &row, &p, sameKind); err != nil {
+	return s.replaceOpen(tx, &row, &open, &p)
+}
+
+// replaceOpen writes row in open's place: in place of a row of its own
+// kind; for another kind in open's window when windowKept, moving open's
+// count, and otherwise leaving open's window.
+func (s *Service) replaceOpen(tx Tx, row, open *ToastRow, p *person) error {
+	sameKind := open.Kind == row.Kind
+	inPlace(row, open, sameKind)
+	kept := sameKind
+	if !sameKind {
+		var err error
+		if kept, err = s.windowKept(tx, row, open, p); err != nil {
+			return err
+		}
+	}
+	if err := s.place(tx, row, p, kept); err != nil {
 		return err
 	}
-	if found && !sameKind && open.Window != "" {
+	switch {
+	case sameKind:
+		return nil
+	case kept:
+		return s.moveCount(tx, row, open.Kind, p)
+	case open.Window != "":
 		return s.leaveWindow(tx, open.Window, s.countKeyOf(open.Kind), Closed, CauseSuperseded)
 	}
 	return nil
+}
+
+// windowKept reports whether row, replacing open of another kind, stays in
+// open's window: both gather into one fold or digest, and row would join
+// open's window. It then keeps open's fold and window on row.
+func (s *Service) windowKept(tx Tx, row, open *ToastRow, p *person) (bool, error) {
+	k, old := s.kinds.byName[row.Kind], s.kinds.byName[open.Kind]
+	if open.Window == "" || old == nil || k.Into == "" || k.Into != old.Into {
+		return false, nil
+	}
+	w, err := s.window(tx, row, s.kinds.byName[k.Into], p.loc, s.clock.Now())
+	if err != nil || w.ID != open.Window {
+		return false, err
+	}
+	row.Fold, row.Window = open.Fold, open.Window
+	return true, nil
+}
+
+// moveCount moves one count of row's window from oldKind's count key to
+// row's, with the members and open members unchanged, and rewrites the
+// window's fold or digest toast when it has one.
+func (s *Service) moveCount(tx Tx, row *ToastRow, oldKind string, p *person) error {
+	gk := s.kinds.byName[s.kinds.byName[row.Kind].Into]
+	w, found, err := tx.Window(row.Window)
+	if err != nil || !found {
+		return err
+	}
+	if key := s.countKeyOf(oldKind); w.Counts[key] > 0 {
+		w.Counts[key]--
+	}
+	if err := s.tally(tx, &w, groupOf(gk), row); err != nil {
+		return err
+	}
+	if w.Toast != "" {
+		if _, err := s.writeGatherer(tx, &w, gk, p, s.clock.Now()); err != nil {
+			return err
+		}
+	}
+	return tx.PutWindow(w)
 }
 
 // inPlace makes row replace open in place: it keeps open's id and any hold
@@ -435,9 +496,9 @@ func (s *Service) countKeyOf(kind string) string {
 	return ""
 }
 
-// place writes row: a member joins its window, unless sameKind kept it in
-// the window it was in, and a locked row writes its deliveries.
-func (s *Service) place(tx Tx, row *ToastRow, p *person, sameKind bool) error {
+// place writes row: a member joins its window, unless kept keeps it in the
+// window it was in, and a locked row writes its deliveries.
+func (s *Service) place(tx Tx, row *ToastRow, p *person, kept bool) error {
 	k := s.kinds.byName[row.Kind]
 	gk, member := s.kinds.byName[k.Into]
 	switch {
@@ -451,7 +512,7 @@ func (s *Service) place(tx Tx, row *ToastRow, p *person, sameKind bool) error {
 			return err
 		}
 	}
-	if !member || sameKind && row.Window != "" {
+	if !member || kept && row.Window != "" {
 		return s.putRaised(tx, row, k)
 	}
 	return s.join(tx, row, k, gk, p)

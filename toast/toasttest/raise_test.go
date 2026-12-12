@@ -59,8 +59,16 @@ func TestRaise(t *testing.T) {
 		if _, ok := r.open(alice, "item:2"); ok {
 			t.Error("a protocol-relative route was written")
 		}
-		if got := r.counter("toast_dropped_total", "route"); got != 1 {
-			t.Errorf("toast_dropped_total{route} = %v, want 1", got)
+		for i, route := range []string{"/\t/evil.example/x", "/\n/evil.example", "/x\x7f", "/\\evil.example"} {
+			in = itemFailed("item:c" + string(rune('0'+i)))
+			in.Route = route
+			r.raise(in)
+			if _, ok := r.open(alice, in.Subject); ok {
+				t.Errorf("route %q was written, want it dropped", route)
+			}
+		}
+		if got := r.counter("toast_dropped_total", "route"); got != 5 {
+			t.Errorf("toast_dropped_total{route} = %v, want 5", got)
 		}
 	})
 }

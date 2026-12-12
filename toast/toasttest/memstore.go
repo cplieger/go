@@ -196,48 +196,38 @@ var (
 	}
 )
 
-// The reasons a Clear carries. A MemStore clears only as a format change
-// does, since toast.Store has no clear call.
-const (
-	reasonFormat  = "format"
-	reasonGroup   = "group"
-	reasonCascade = "cascade"
-)
-
 // reportClear empties table with everything its ClearGroup and cascades
 // reach, as a format change does in toaststore, and reports one Clear per
-// table emptied: table itself with reason format, a table its group reached
-// with reason group and cause table, and a cascade child with reason
-// cascade and its parent as cause.
+// table emptied. A MemStore clears only as a format change does, since
+// toast.Store has no clear call.
 func (m *MemStore) reportClear(ctx context.Context, table string) error {
 	if !slices.Contains(tables, table) {
 		return errUnknownTable
 	}
 	return m.write(ctx, func(s *state) error {
-		reached := []toast.Clear{{Table: table, Reason: reasonFormat}}
+		reached := []string{table}
 		for i := 0; i < len(reached); i++ {
-			t := reached[i].Table
+			t := reached[i]
 			for _, g := range clearGroups {
 				if slices.Contains(g, t) {
-					reached = appendNew(reached, g, reasonGroup, table)
+					reached = appendNew(reached, g)
 				}
 			}
-			reached = appendNew(reached, cascadeChildren[t], reasonCascade, t)
+			reached = appendNew(reached, cascadeChildren[t])
 		}
-		for i := range reached {
-			s.empty(reached[i].Table)
+		for _, t := range reached {
+			s.empty(t)
 			m.tokens++
-			reached[i].Token = "clear-" + strconv.FormatUint(m.tokens, 10)
+			s.clears = append(s.clears, toast.Clear{Table: t, Token: "clear-" + strconv.FormatUint(m.tokens, 10)})
 		}
-		s.clears = append(s.clears, reached...)
 		return nil
 	})
 }
 
-func appendNew(reached []toast.Clear, tables []string, reason, cause string) []toast.Clear {
+func appendNew(reached, tables []string) []string {
 	for _, t := range tables {
-		if !slices.ContainsFunc(reached, func(c toast.Clear) bool { return c.Table == t }) {
-			reached = append(reached, toast.Clear{Table: t, Reason: reason, Cause: cause})
+		if !slices.Contains(reached, t) {
+			reached = append(reached, t)
 		}
 	}
 	return reached

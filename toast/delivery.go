@@ -29,12 +29,14 @@ type pass struct {
 // the pass's commits wrote, and reopens the key when the stored pair is
 // another one, as after Reset.
 func (s *Service) deliveryPass(ctx context.Context) (pass, error) {
-	head, headErr := s.cfg.Head(ctx)
+	head, headErr := s.readHead(ctx)
 	returned := s.presence.takeReturned()
 	var (
 		p     pass
 		stale bool
+		d     *decider
 	)
+	s.sendWords.reset()
 	err := s.cfg.Store.Update(ctx, func(tx Tx) error {
 		now := s.clock.Now()
 		if err := s.reconcile(tx, now); err != nil {
@@ -45,14 +47,17 @@ func (s *Service) deliveryPass(ctx context.Context) (pass, error) {
 			return err
 		}
 		stale = keyStale
-		d := &decider{s: s, tx: tx, now: now, people: map[string]*person{}}
-		p, err = d.run(returned, sendable)
+		hold := s.sendHold.until()
+		d = &decider{s: s, tx: tx, now: now, people: map[string]*person{}, taken: map[capSlot]int{}}
+		p, err = d.run(returned, sendable && !hold.After(now))
+		p.next = earliestAfter(now, p.next, s.loop.head.at, hold)
 		return err
 	})
 	if err != nil {
 		s.presence.giveBack(returned)
 		return pass{}, err
 	}
+	d.committed()
 	s.changed()
 	if stale {
 		if _, err := s.syncKey(ctx); err != nil {
@@ -61,6 +66,29 @@ func (s *Service) deliveryPass(ctx context.Context) (pass, error) {
 		s.signal()
 	}
 	return p, nil
+}
+
+// readHead reads Config.Head, moving the loop's Head backoff out on an
+// error and clearing it on a read.
+func (s *Service) readHead(ctx context.Context) (uint64, error) {
+	head, err := s.cfg.Head(ctx)
+	if err != nil {
+		s.loop.head.fail(s.clock.Now())
+	} else {
+		s.loop.head = backoff{}
+	}
+	return head, err
+}
+
+// earliestAfter answers the earliest of next and each retry time after now;
+// a zero next is none.
+func earliestAfter(now, next time.Time, retries ...time.Time) time.Time {
+	for _, at := range retries {
+		if at.After(now) && (next.IsZero() || at.Before(next)) {
+			next = at
+		}
+	}
+	return next
 }
 
 // sendable reports whether deliveries may be handed off: the Service is
@@ -92,12 +120,34 @@ func (s *Service) changed() {
 	}
 }
 
-// decider is one pass's Update.
+// decider is one pass's Update. The cap slots it takes and the rows it caps
+// count only once the Update commits, so a pass that rolls back spends and
+// counts nothing.
 type decider struct {
 	now    time.Time
 	s      *Service
 	tx     Tx
 	people map[string]*person // preferences read once per pass
+	taken  map[capSlot]int
+	capped int
+}
+
+// capSlot is one receiver's clock hour of the cap.
+type capSlot struct {
+	end      time.Time
+	receiver string
+}
+
+// committed takes the pass's cap slots and counts its capped rows.
+func (d *decider) committed() {
+	for slot, n := range d.taken {
+		for range n {
+			d.s.capped.Take(slot.receiver, slot.end)
+		}
+	}
+	for range d.capped {
+		d.s.metrics.pushed.Inc(outcomeCapped)
+	}
 }
 
 func (d *decider) run(returned []string, sendable bool) (pass, error) {
@@ -229,11 +279,12 @@ func (d *decider) deliver(row *ToastRow, k *Kind, p *person) (Push, error) {
 		return Push{State: PushNone}, err
 	}
 	if !row.Locked && k.Level != Critical {
-		end := policy.HourEnd(d.now, p.loc)
-		if !d.s.capped.Take(row.Receiver, end) {
-			d.s.metrics.pushed.Inc(outcomeCapped)
-			return Push{State: PushCapped, HoldUntil: end}, nil
+		slot := capSlot{receiver: row.Receiver, end: policy.HourEnd(d.now, p.loc)}
+		if d.s.capped.Left(slot.receiver, slot.end) <= d.taken[slot] {
+			d.capped++
+			return Push{State: PushCapped, HoldUntil: slot.end}, nil
 		}
+		d.taken[slot]++
 	}
 	prev, err := d.tx.DeliveriesOf(row.ID)
 	if err != nil {

@@ -42,7 +42,7 @@ The store keeps twelve tables. A `Clear` report names them by these names.
 | `subscriptions` | subscription id | `SubscriptionRow` |
 | `forgotten` | account id | none: the accounts `MarkForgotten` marked |
 
-A row read back equals the row written, field for field. `ToastRow.Facts` and `ConditionRow.Material` hold `string`, `int64`, `bool` and `time.Time` values, and a time reads back as the same instant.
+A row read back equals the row written, field for field. `ToastRow.Facts` and `ConditionRow.Material` hold `string`, `int64`, `bool` and `time.Time` values. Each reads back as the same Go type, and a time as the same instant in any `Location`: `Sync` compares the stored `Material` with the new facts, and a value that reads back as another type counts as a change, which replaces the open toast at every pass.
 
 ### Indexes the reads need
 
@@ -96,7 +96,7 @@ Some tables clear together, because their rows mean nothing apart.
 
 A store may empty a table without toast asking, for example when the table's stored format changes. It then reports one `Clear` per table it emptied, durably, until toast acknowledges it.
 
-- The table the clear started at carries the store's own reason. A table its group reached carries reason `group`, and a cascade child carries reason `cascade`. Each of those names, as its `Cause`, the table that reached it.
+- A clear reports the table it started at, every table of that table's group and every cascade child of a table it emptied, each once.
 - `Clears` answers the reports not yet acknowledged. `AckClear` acknowledges one by its token, and a token is valid only in the store open that read it. toast reads and acknowledges every report in one `Update`, and never stores a token.
 
 toast acts on the reports in that same `Update`. After a clear that took `subscriptions`, it settles every pending delivery whose subscription is gone as expired and sets `EndedAt` on each installation left with no subscription. The next pass then finds no key pair and makes a new one. After a clear of `toasts`, it marks every condition absent, so each kind's next `Sync` takes its baseline again, as after a clear of `conditions`.
@@ -136,6 +136,7 @@ func TestStorePassesToast(t *testing.T) {
 - The bound, the stamp, `PutPush`, `Wake` and `Changed`, and a failed `Update`.
 - A write started between a read and the write that decides on it, `In` over the store's own transaction, and an iterator used too late.
 - The cascades, `DeleteAccount`, `DeletePeople` and the expiry deadlines.
+- That a second `Sync` with the same material facts, a time and an integer among them, rewrites neither the condition nor its toast.
 - That no read but the subscription row answers an endpoint or a key.
 - The clear reports, and a subscription that no longer opens.
 

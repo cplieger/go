@@ -73,7 +73,7 @@ No line holds a toast's facts, a push endpoint or part of one, a push service's 
 A `toast.delivery.attempt` line that reached the push service carries `push_host` and the answer's `status`. One the push library refused carries `push_host`, the error's reason as `code` and its cause as `cause`. Two lines carry no host:
 
 - `code` `held` is an attempt `Config.Active` or `Config.Muted` could not answer. It retries within its budget.
-- `code` `unrecorded` is an attempt whose result the store did not record. The delivery loop tries it again at its next pass.
+- `code` `unrecorded` is an attempt whose result the store did not record. The delivery loop hands it off again after a backoff that starts at 1 s and doubles to 30 s, and holds every other hand-off until then.
 
 `toast.delivery.budget_spent` also fires when a `Retry-After` or a held host would put an unlocked delivery's next attempt past its budget.
 

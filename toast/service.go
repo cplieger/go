@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -56,8 +57,9 @@ type PushConfig struct {
 	Contact string // the VAPID sub: one https: or mailto: URL per app, such as the repository's page
 }
 
-// Config wires a Service. Every function field is called on toast's own
-// goroutines and must not block on the network.
+// Config wires a Service. A function field may run on toast's goroutines or
+// on the caller's, Members inside the caller's transaction; none may block
+// on the network or open a write transaction on the app's store.
 type Config struct {
 	Store Store
 	// Authorize is the app's one read check: the kind's Read permission
@@ -68,7 +70,8 @@ type Config struct {
 	// asked at each send attempt; an error holds that attempt, which retries
 	// within its budget, and nothing is sent on an unread answer.
 	Active func(ctx context.Context, account string) (bool, error)
-	// Members resolves a role to account ids, for a To of Role.
+	// Members resolves a role to account ids, for a To of Role. Required
+	// when the table declares a Role kind.
 	Members func(ctx context.Context, role string) ([]string, error)
 	// Muted reports whether the person muted the item behind a subject,
 	// asked again at each send attempt; an error holds that attempt as for
@@ -137,6 +140,8 @@ type Service struct {
 	capped     policy.Cap // owned by the delivery loop
 	loop       loopState  // owned by the delivery loop
 	keyRetry   keyRetry   // owned by the goroutine that opens the key
+	sendWords  sendWords
+	sendHold   sendBackoff
 	mu         sync.Mutex // guards onChange and running
 	running    bool
 	ready      atomic.Bool
@@ -197,6 +202,9 @@ func checkConfig(cfg *Config) []error {
 		}
 		if len(cfg.Table.Filters) > 0 && cfg.FilterValues == nil {
 			errs = append(errs, errors.New("toast: Config.FilterValues is nil while the table declares filters"))
+		}
+		if cfg.Members == nil && slices.ContainsFunc(cfg.Table.Kinds, func(k Kind) bool { return k.Receivers == RuleRole }) {
+			errs = append(errs, errors.New("toast: Config.Members is nil while the table declares a Role kind"))
 		}
 	}
 	if !validContact(cfg.Push.Contact) {

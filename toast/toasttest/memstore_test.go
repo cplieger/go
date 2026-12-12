@@ -221,31 +221,14 @@ func TestMemStoreIn(t *testing.T) {
 }
 
 func TestMemStoreReportClear(t *testing.T) {
-	type report struct{ table, reason, cause string }
 	cases := []struct {
 		table string
-		want  []report
+		want  []string
 	}{
-		{"toasts", []report{
-			{"toasts", "format", ""},
-			{"windows", "group", "toasts"},
-			{"window_values", "group", "toasts"},
-			{"deliveries", "cascade", "toasts"},
-		}},
-		{"window_values", []report{
-			{"window_values", "format", ""},
-			{"toasts", "group", "window_values"},
-			{"windows", "group", "window_values"},
-			{"deliveries", "cascade", "toasts"},
-		}},
-		{"installations", []report{
-			{"installations", "format", ""},
-			{"subscriptions", "cascade", "installations"},
-			{"checkpoint", "group", "installations"},
-			{"server_key", "group", "installations"},
-			{"cursors", "group", "installations"},
-		}},
-		{"conditions", []report{{"conditions", "format", ""}}},
+		{"toasts", []string{"toasts", "windows", "window_values", "deliveries"}},
+		{"window_values", []string{"window_values", "toasts", "windows", "deliveries"}},
+		{"installations", []string{"installations", "subscriptions", "checkpoint", "server_key", "cursors"}},
+		{"conditions", []string{"conditions"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.table, func(t *testing.T) {
@@ -266,9 +249,9 @@ func TestMemStoreReportClear(t *testing.T) {
 				}
 				return nil
 			})
-			got := make([]report, len(clears))
+			got := make([]string, len(clears))
 			for i, c := range clears {
-				got[i] = report{c.Table, c.Reason, c.Cause}
+				got[i] = c.Table
 			}
 			if !slices.Equal(got, tc.want) {
 				t.Errorf("Clears = %v, want %v", got, tc.want)

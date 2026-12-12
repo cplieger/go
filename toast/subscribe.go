@@ -19,6 +19,7 @@ import (
 type subscribing struct {
 	now     time.Time
 	req     *SubscribeRequest
+	headNow func() (uint64, error) // Config.Head over the call's context, read again before the write
 	account string
 	session string
 	device  string
@@ -135,7 +136,7 @@ func (s *Service) resubscribe(tx Tx, w *subscribing, proof *Proof) (Resubscribed
 	if err != nil || refused != 0 {
 		return Resubscribed{Outcome: refused}, err
 	}
-	old, err := w.replaced(tx, inst.ID)
+	old, oldLive, err := w.replaced(tx, inst.ID)
 	if err != nil {
 		return Resubscribed{}, err
 	}
@@ -143,7 +144,7 @@ func (s *Service) resubscribe(tx Tx, w *subscribing, proof *Proof) (Resubscribed
 	if err != nil {
 		return Resubscribed{}, err
 	}
-	repeat, err := w.meet(tx, &stored, found, inst.ID, old)
+	repeat, err := w.meet(tx, &stored, found, inst.ID, old, oldLive)
 	switch {
 	case err != nil:
 		return Resubscribed{}, err
@@ -171,27 +172,28 @@ func (s *Service) resubscribe(tx Tx, w *subscribing, proof *Proof) (Resubscribed
 }
 
 // replaced answers the id of the subscription a refresh's Replaces names,
-// "" for none, refusing one that is not inst's with that binding.
-func (w *subscribing) replaced(tx Tx, inst string) (string, error) {
+// "" for none, and whether it is a live grant, refusing one that is not
+// inst's with that binding.
+func (w *subscribing) replaced(tx Tx, inst string) (id string, live bool, err error) {
 	b := w.req.Replaces
 	if b == nil {
-		return "", nil
+		return "", false, nil
 	}
 	row, found, err := tx.Subscription(b.ID)
 	switch {
 	case err != nil:
-		return "", err
+		return "", false, err
 	case !found || row.Installation != inst || row.Binding != b.Binding:
-		return "", errcode.FieldErrors{replacesUnknown}
+		return "", false, errcode.FieldErrors{replacesUnknown}
 	}
-	return row.ID, nil
+	return row.ID, row.EndSeq == 0, nil
 }
 
 // meet decides a resubscribe against the row stored at its endpoint: it
 // refuses another account's endpoint and changed keys another installation
 // holds, reports an exact repeat of inst's live row, and holds a new grant
-// to the cap unless it replaces old.
-func (w *subscribing) meet(tx Tx, stored *SubscriptionRow, found bool, inst, old string) (repeat bool, err error) {
+// to the cap unless it replaces old, a live grant whose slot it takes.
+func (w *subscribing) meet(tx Tx, stored *SubscriptionRow, found bool, inst, old string, oldLive bool) (repeat bool, err error) {
 	same := found && sameKeys(stored, &w.req.Subscription)
 	switch {
 	case found && stored.Account != w.account:
@@ -200,10 +202,17 @@ func (w *subscribing) meet(tx Tx, stored *SubscriptionRow, found bool, inst, old
 		return false, w.conflict(keysMalformed)
 	case same && stored.Installation == inst && stored.EndSeq == 0 && (old == "" || old == stored.ID):
 		return true, nil
-	case (!found || stored.EndSeq != 0) && old == "":
+	case takesSlot(stored, found, old, oldLive):
 		return false, w.underCap(tx)
 	}
 	return false, nil
+}
+
+// takesSlot reports whether a write at stored's endpoint adds a live grant
+// that no live grant it replaces frees: none is stored there, or an ended
+// one is, and old is none or ended.
+func takesSlot(stored *SubscriptionRow, found bool, old string, oldLive bool) bool {
+	return (!found || stored.EndSeq != 0) && (old == "" || !oldLive)
 }
 
 // conflict answers an endpoint conflict's refusal on field and records it
@@ -232,6 +241,7 @@ func (s *Service) admit(ctx context.Context, p Principal, req *SubscribeRequest)
 	return &subscribing{
 		now: s.clock.Now(), req: req, account: p.Account, session: p.Session, device: p.Device,
 		host: ep.Host, head: head, private: req.Private == nil || *req.Private,
+		headNow: func() (uint64, error) { return s.cfg.Head(ctx) },
 	}, nil
 }
 
@@ -361,7 +371,11 @@ func (w *subscribing) place(tx Tx, stored *SubscriptionRow, found bool, inst str
 	row.Epoch, row.Endpoint, row.P256dh, row.Auth, row.Installation = w.epoch, r.Endpoint, r.P256dh, r.Auth, inst
 	row.PushHost, row.Origin, row.Lang, row.Private, row.ExpiresAt = w.host, r.Origin, r.Lang, w.private, r.Expires
 	row.Binding, row.RenewedBy, row.Device, row.RenewedAt = binding, w.session, w.device, w.now
-	row.CreatedSeq, row.EndSeq = w.head, 0
+	head, err := w.headNow()
+	if err != nil {
+		return SubscriptionRow{}, ErrStarting
+	}
+	row.CreatedSeq, row.EndSeq = max(w.head, head), 0
 	err = tx.PutSubscription(row)
 	if err != nil {
 		return SubscriptionRow{}, err

@@ -185,6 +185,9 @@ func (c *checker) checkFields(k *Kind) {
 	if k.Read == "" {
 		c.add("kind %q: no Read", k.Name)
 	}
+	if strings.TrimSpace(k.Why) == "" {
+		c.add("kind %q: no Why", k.Name)
+	}
 	if k.TTL < 0 || k.Hold < 0 {
 		c.add("kind %q: a negative TTL or Hold", k.Name)
 	}
@@ -194,7 +197,7 @@ func (c *checker) checkRoute(k *Kind) {
 	switch {
 	case k.Route == "":
 		c.add("kind %q: no Route", k.Name)
-	case !strings.HasPrefix(k.Route, "/") || strings.HasPrefix(k.Route, "//") || strings.ContainsRune(k.Route, '\\'):
+	case !rootRelative(k.Route):
 		c.add("kind %q: Route %q is not root-relative", k.Name, k.Route)
 	}
 }
@@ -576,6 +579,40 @@ func (c *checker) checkGathererSubject(k *Kind, g *Group) {
 	if k.Digest != nil && !slices.Contains(slots, slotDate) {
 		c.add("kind %q: a digest subject without {date}", k.Name)
 	}
+	if c.subjectWidth(k, g, own) > maxSubject {
+		c.add("kind %q: the subject can render past %d bytes", k.Name, maxSubject)
+	}
+}
+
+// The widest a gatherer subject's slots render: {window} is Unix seconds
+// through the year 9999, {date} a local date, and an integer fact an int64.
+const (
+	windowWidth = 12
+	dateWidth   = len(time.DateOnly)
+	intWidth    = 20
+)
+
+// subjectWidth answers the most bytes k's subject can render: its own slot
+// at its widest, and {<By>} at the widest value a member's fact can hold, a
+// filter id's Cap ASCII bytes with a cut value's ellipsis, else 4 bytes per
+// rune.
+func (c *checker) subjectWidth(k *Kind, g *Group, own string) int {
+	slots := map[string]string{own: strings.Repeat("0", windowWidth)}
+	if own == slotDate {
+		slots[own] = strings.Repeat("0", dateWidth)
+	}
+	if g.By != "" {
+		by := intWidth
+		for _, m := range c.members[k.Name] {
+			if f, ok := fact(m, g.By); ok && m.Filter == g.By {
+				by = max(by, f.Cap-1+len(words.Ellipsis))
+			} else if ok {
+				by = max(by, utf8.UTFMax*f.Cap)
+			}
+		}
+		slots[g.By] = strings.Repeat("x", by)
+	}
+	return len(words.Render(k.Subject, slots))
 }
 
 // checkMember holds a member kind to its fold or digest.

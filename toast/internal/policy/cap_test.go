@@ -36,6 +36,22 @@ func TestCap(t *testing.T) {
 			t.Error("Take(bob) = false after ada's cap, want true")
 		}
 	})
+	t.Run("Left counts down within the hour and nothing for a new one", func(t *testing.T) {
+		var c Cap
+		if got := c.Left("ada", hour); got != CapPerHour {
+			t.Errorf("Left of a new person = %d, want %d", got, CapPerHour)
+		}
+		takeN(&c, "ada", hour, 3)
+		if got := c.Left("ada", hour); got != CapPerHour-3 {
+			t.Errorf("Left after 3 = %d, want %d", got, CapPerHour-3)
+		}
+		if got := c.Left("ada", hour); got != CapPerHour-3 {
+			t.Errorf("a second Left = %d, want it to count nothing", got)
+		}
+		if got := c.Left("ada", hour.Add(time.Hour)); got != CapPerHour {
+			t.Errorf("Left in the next hour = %d, want %d", got, CapPerHour)
+		}
+	})
 	t.Run("an hour end in another zone's form", func(t *testing.T) {
 		var c Cap
 		takeN(&c, "ada", hour, CapPerHour)

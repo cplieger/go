@@ -109,6 +109,23 @@ func TestPresenceLimits(t *testing.T) {
 		clk.Advance(50 * time.Second)
 		report(t, s, "alice", "page", true, true)
 	})
+	t.Run("rotating client ids past 160 reports in a minute answers RateLimitError", func(t *testing.T) {
+		s, clk := presenceService()
+		for i := range 160 {
+			report(t, s, "alice", "page-"+strconv.Itoa(i%17), true, true)
+			clk.Advance(100 * time.Millisecond)
+		}
+		err := s.Report(t.Context(), Principal{Account: "alice"}, "page-new", true, true)
+		rl, ok := errors.AsType[*RateLimitError](err)
+		if !ok || rl.RetryAfter != 44*time.Second {
+			t.Fatalf("161st Report = %v, want a RateLimitError with 44 s to wait", err)
+		}
+		if err := s.Report(t.Context(), Principal{Account: "bob"}, "page-new", true, true); err != nil {
+			t.Errorf("another person's report = %v, want accepted", err)
+		}
+		clk.Advance(44 * time.Second)
+		report(t, s, "alice", "page-new", true, true)
+	})
 	for _, c := range []struct {
 		name, client string
 		code         errcode.Code

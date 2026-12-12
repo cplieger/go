@@ -90,7 +90,7 @@ func (s *Service) carryIfDue(tx Tx, cw *WindowRow, gk *Kind, due dueFunc, now ti
 // the group's earlier digests; a window with no open member delivers
 // nothing; and the group's earlier digests close superseded. A digest
 // already on the receiver's local date stops it, since its subject holds
-// that date.
+// that date. A digest that cannot be written drops w (writeDigest).
 func (s *Service) deliverDigest(tx Tx, w *WindowRow, gk *Kind, p *person, now time.Time) error {
 	g := groupOf(gk)
 	if last, found, err := tx.LastToast(w.Receiver, gathererSubject(gk, g, w, p.loc, now)); err != nil || found && last.Kind == gk.Name {
@@ -100,14 +100,11 @@ func (s *Service) deliverDigest(tx Tx, w *WindowRow, gk *Kind, p *person, now ti
 	if err != nil {
 		return err
 	}
-	if err := s.carryAll(tx, gk, prev, w); err != nil || w.Open <= 0 {
+	if err = s.carryAll(tx, gk, prev, w); err != nil || w.Open <= 0 {
 		return err
 	}
-	if err := s.writeGatherer(tx, w, gk, p, now); err != nil {
-		return err
-	}
-	w.Delivered, w.Settled = now, true
-	if err := tx.PutWindow(*w); err != nil {
+	closePrev, err := s.writeDigest(tx, w, gk, p, now)
+	if err != nil || !closePrev {
 		return err
 	}
 	for i := range prev {
@@ -116,6 +113,22 @@ func (s *Service) deliverDigest(tx Tx, w *WindowRow, gk *Kind, p *person, now ti
 		}
 	}
 	return nil
+}
+
+// writeDigest writes w's digest and settles w delivered, or drops w when
+// the digest cannot be written. It reports whether the group's earlier
+// digests close: always after a write, and after a drop only for a Carry
+// digest, whose earlier digests' members moved into w.
+func (s *Service) writeDigest(tx Tx, w *WindowRow, gk *Kind, p *person, now time.Time) (bool, error) {
+	wrote, err := s.writeGatherer(tx, w, gk, p, now)
+	switch {
+	case err != nil:
+		return false, err
+	case !wrote:
+		return gk.Digest.Carry, s.dropWindow(tx, w)
+	}
+	w.Delivered, w.Settled = now, true
+	return true, tx.PutWindow(*w)
 }
 
 // earlierDigests answers the receiver's and group's delivered windows of

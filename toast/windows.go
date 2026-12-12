@@ -40,7 +40,8 @@ func (s *Service) join(tx Tx, row *ToastRow, k, gk *Kind, p *person) error {
 		return err
 	}
 	if gk.Fold != nil && gk.Fold.Mode == FoldBurst && w.Members > burstAt && s.includes(p, gk, "") {
-		if err := s.writeGatherer(tx, &w, gk, p, now); err != nil {
+		// A burst fold that cannot be written leaves its members on their own.
+		if _, err := s.writeGatherer(tx, &w, gk, p, now); err != nil {
 			return err
 		}
 	}
@@ -83,12 +84,17 @@ func (s *Service) window(tx Tx, row *ToastRow, gk *Kind, loc *time.Location, now
 	return w, nil
 }
 
-// count adds member to w's tallies: one more member and open member, one
-// more under its count key, and its List value when the window has not
-// seen it.
+// count adds member to w's tallies: one more member and open member, and
+// its tally.
 func (s *Service) count(tx Tx, w *WindowRow, g *Group, member *ToastRow) error {
 	w.Members++
 	w.Open++
+	return s.tally(tx, w, g, member)
+}
+
+// tally counts member once more under its count key, and its List value
+// when the window has not seen it.
+func (s *Service) tally(tx Tx, w *WindowRow, g *Group, member *ToastRow) error {
 	if w.Counts == nil {
 		w.Counts = map[string]int{}
 	}
@@ -111,13 +117,14 @@ func (s *Service) count(tx Tx, w *WindowRow, g *Group, member *ToastRow) error {
 
 // writeGatherer writes w's fold or digest toast with the window's tallies,
 // replacing in place an open one of its kind on the rendered subject, and
-// folds w's open members under it.
-func (s *Service) writeGatherer(tx Tx, w *WindowRow, gk *Kind, p *person, now time.Time) error {
+// folds w's open members under it. It answers false, writing nothing, for an
+// empty subject, a receiver at the bound, or a locked toast on the subject.
+func (s *Service) writeGatherer(tx Tx, w *WindowRow, gk *Kind, p *person, now time.Time) (bool, error) {
 	g := groupOf(gk)
 	subject := gathererSubject(gk, g, w, p.loc, now)
 	if subject == "" || len(subject) > maxSubject {
 		s.drop(gk.Name, dropSubject)
-		return nil
+		return false, nil
 	}
 	route := gk.Route
 	if g.By != "" {
@@ -130,33 +137,54 @@ func (s *Service) writeGatherer(tx Tx, w *WindowRow, gk *Kind, p *person, now ti
 	}
 	open, found, err := tx.OpenToast(w.Receiver, subject)
 	if err != nil {
-		return err
+		return false, err
 	}
 	switch {
 	case found && open.Kind == gk.Name:
 		row.ID, row.Push = open.ID, replacePush(open.Push, row.Push)
 	case found && open.Locked:
-		return nil
+		return false, nil
 	case found:
 		err = s.endRow(tx, &open, Closed, CauseSuperseded)
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
 	if row.ID == "" {
 		if row.ID, err = newID(); err != nil {
-			return err
+			return false, err
 		}
 	}
 	if err := tx.PutToast(row); errors.Is(err, ErrBound) {
 		s.drop(gk.Name, dropBound)
-		return nil
+		return false, nil
 	} else if err != nil {
-		return err
+		return false, err
 	}
 	s.metrics.raised.Inc(levelLabels[gk.Level-1])
 	w.Toast = row.ID
-	return s.foldMembers(tx, w.ID, row.ID)
+	return true, s.foldMembers(tx, w.ID, row.ID)
+}
+
+// dropWindow deletes w and closes its open members folded, when its fold or
+// digest toast could not be written: they deliver through nothing else, so
+// kept they would never list or expire and would hold bound slots.
+func (s *Service) dropWindow(tx Tx, w *WindowRow) error {
+	members, err := drain(tx.Members(w.ID))
+	if err != nil {
+		return err
+	}
+	if err := tx.DeleteWindow(w.ID); err != nil {
+		return err
+	}
+	for i := range members {
+		if m := &members[i]; m.State == Open {
+			if err := s.endRow(tx, m, Closed, CauseFolded); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // foldMembers lists window's open members under fold; one not yet pushed

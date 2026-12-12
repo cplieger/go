@@ -281,6 +281,23 @@ func TestCrossKindReplaceInFold(t *testing.T) {
 			t.Errorf("fold = state %v cause %v, want closed superseded", got.State, got.Cause)
 		}
 	})
+	t.Run("a member replaced by another member kind of its fold moves its count", func(t *testing.T) {
+		r := newRig(t)
+		r.better(1, 4, "sonarr")
+		old, _ := r.open(alice, "release:sonarr:2")
+		r.raise(release(testdata.KindReleaseGone, "release:sonarr:2", "sonarr", "Series 2"))
+		row := r.toast(old.ID)
+		if row.Kind != testdata.KindReleaseGone || row.Window != old.Window || row.Fold != old.Fold {
+			t.Fatalf("row = %+v, want it kept in its window and fold", row)
+		}
+		fold := r.toast(old.Fold)
+		if fold.Facts["n"] != int64(4) || fold.Facts["count."+testdata.KindReleaseBetter] != int64(3) || fold.Facts["count."+testdata.KindReleaseGone] != int64(1) {
+			t.Errorf("fold facts = %v, want n 4 with better 3 and gone 1", fold.Facts)
+		}
+		if w, _ := r.window(old.Window); w.Members != 4 || w.Open != 4 || w.Counts[testdata.KindReleaseBetter] != 3 || w.Counts[testdata.KindReleaseGone] != 1 {
+			t.Errorf("window = %+v, want 4 members, 4 open, better 3 and gone 1", w)
+		}
+	})
 	t.Run("a member replaced by another fold's member joins that window", func(t *testing.T) {
 		r := newRig(t)
 		r.everything(alice)

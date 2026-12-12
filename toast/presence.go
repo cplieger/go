@@ -11,9 +11,13 @@ import (
 	"github.com/cplieger/go/toast/internal/policy"
 )
 
+// A person's report limit is a page's times the clients they keep, so
+// rotating client ids, which drops the oldest page with its report times,
+// cannot pass what 16 honest pages could send.
 const (
-	maxClients    = 16
-	reportsPerMin = 10
+	maxClients          = 16
+	reportsPerMin       = 10
+	personReportsPerMin = reportsPerMin * maxClients
 )
 
 var clientID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
@@ -21,8 +25,9 @@ var clientID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 // presence is every person's pages in memory; a restart forgets it, so
 // everyone reads as away until their next report.
 type presence struct {
-	people   map[string][]*page // account to its pages, least recently reported first
-	returned map[string]bool    // accounts a report made looking since the last pass took them
+	people   map[string][]*page     // account to its pages, least recently reported first
+	reports  map[string][]time.Time // account to its latest reports, at most personReportsPerMin, oldest first
+	returned map[string]bool        // accounts a report made looking since the last pass took them
 	mu       sync.Mutex
 }
 
@@ -36,8 +41,8 @@ type page struct {
 
 // Report records one page's presence. It answers an errcode.FieldErrors on
 // client for an id off [A-Za-z0-9_-]{1,64}, and *RateLimitError past 10
-// reports per client per minute; a person keeps at most 16 clients, the
-// least recently reported dropped. A report that makes the person looking
+// reports per client or 160 per person per minute; a person keeps at most
+// 16 clients, the least recently reported dropped. A report that makes the person looking
 // wakes the delivery loop, which ends their away holds.
 func (s *Service) Report(_ context.Context, p Principal, client string, visible, focused bool) error {
 	switch {
@@ -58,7 +63,10 @@ func (pr *presence) report(account, client string, looking bool, now time.Time) 
 	pr.mu.Lock()
 	defer pr.mu.Unlock()
 	if pr.people == nil {
-		pr.people, pr.returned = map[string][]*page{}, map[string]bool{}
+		pr.people, pr.reports, pr.returned = map[string][]*page{}, map[string][]time.Time{}, map[string]bool{}
+	}
+	if err := limited(pr.reports[account], personReportsPerMin, now); err != nil {
+		return false, err
 	}
 	before := pr.lookingLocked(account, now)
 	pages := pr.people[account]
@@ -66,17 +74,15 @@ func (pr *presence) report(account, client string, looking bool, now time.Time) 
 	pg := &page{id: client}
 	if i >= 0 {
 		pg = pages[i]
-		if len(pg.reports) == reportsPerMin && now.Before(pg.reports[0].Add(time.Minute)) {
-			return false, &RateLimitError{RetryAfter: pg.reports[0].Add(time.Minute).Sub(now)}
+		if err := limited(pg.reports, reportsPerMin, now); err != nil {
+			return false, err
 		}
 		pages = slices.Delete(pages, i, i+1)
 	} else if len(pages) == maxClients {
 		pages = pages[1:]
 	}
-	if len(pg.reports) == reportsPerMin {
-		pg.reports = pg.reports[1:]
-	}
-	pg.reports = append(pg.reports, now)
+	pg.reports = admitted(pg.reports, reportsPerMin, now)
+	pr.reports[account] = admitted(pr.reports[account], personReportsPerMin, now)
 	pg.At, pg.Looking = now, looking
 	if looking {
 		pg.LastLooking = now
@@ -87,6 +93,23 @@ func (pr *presence) report(account, client string, looking bool, now time.Time) 
 		return true, nil
 	}
 	return false, nil
+}
+
+// limited answers *RateLimitError when reports, the latest at most n
+// report times, already holds n within the minute before now.
+func limited(reports []time.Time, n int, now time.Time) error {
+	if len(reports) == n && now.Before(reports[0].Add(time.Minute)) {
+		return &RateLimitError{RetryAfter: reports[0].Add(time.Minute).Sub(now)}
+	}
+	return nil
+}
+
+// admitted appends now to reports, keeping the latest n.
+func admitted(reports []time.Time, n int, now time.Time) []time.Time {
+	if len(reports) == n {
+		reports = reports[1:]
+	}
+	return append(reports, now)
 }
 
 // looking reports whether account is looking at now, and its latest looking

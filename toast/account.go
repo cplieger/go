@@ -46,7 +46,7 @@ var errEndSeq = errors.New("toast: EndGrants with Seq 0, which no log entry has"
 // session, so it ends every grant of the account. An ended grant keeps its
 // row, owed its locked deliveries up to its end_seq, and its installation
 // is ended once it holds no live grant.
-func (s *Service) EndGrants(txn Txn, e End) error { //nolint:gocritic // hugeParam: TL 1.4.6's signature takes the End by value
+func (s *Service) EndGrants(txn Txn, e End) error { //nolint:gocritic // hugeParam: the exported signature takes End by value
 	if e.Seq == 0 {
 		return errEndSeq
 	}
@@ -104,38 +104,49 @@ func (s *Service) Forget(txn Txn, account string) error {
 }
 
 // forgetPass deletes, in one Update, the data of each forgotten account
-// that is owed no pending locked delivery. A View finds whether any is
-// marked first, so a pass with none writes nothing.
+// that is owed no pending locked delivery. A View decides which accounts
+// are ready, so a pass with none ready writes nothing; the Update checks
+// each again before it deletes.
 func (s *Service) forgetPass(ctx context.Context) error {
-	var marked []string
+	var ready []string
 	if err := s.cfg.Store.View(ctx, func(tx Tx) (txErr error) {
-		marked, txErr = tx.Forgotten(1)
+		ready, txErr = readyToForget(tx)
 		return txErr
-	}); err != nil || len(marked) == 0 {
+	}); err != nil || len(ready) == 0 {
 		return err
 	}
-	return s.cfg.Store.Update(ctx, drainForgotten)
+	return s.cfg.Store.Update(ctx, func(tx Tx) error {
+		for _, a := range ready {
+			owed, err := owesLocked(tx, a)
+			if err == nil && !owed {
+				err = tx.DeleteAccount(a)
+			}
+			if err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
-func drainForgotten(tx Tx) error {
+// readyToForget answers the first batch of forgotten accounts that are owed
+// no pending locked delivery.
+func readyToForget(tx Tx) ([]string, error) {
 	accounts, err := tx.Forgotten(batch)
 	if err != nil {
-		return err
+		return nil, err
 	}
+	var ready []string
 	for _, a := range accounts {
-		owed, oerr := owesLocked(tx, a)
-		switch {
-		case oerr != nil:
-			return oerr
-		case owed:
-			continue
-		}
-		err = tx.DeleteAccount(a)
+		owed, err := owesLocked(tx, a)
 		if err != nil {
-			return err
+			return nil, err
+		}
+		if !owed {
+			ready = append(ready, a)
 		}
 	}
-	return nil
+	return ready, nil
 }
 
 // owesLocked reports whether a locked toast of account still has a pending

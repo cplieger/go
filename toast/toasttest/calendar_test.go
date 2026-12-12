@@ -182,6 +182,65 @@ func TestWindowFoldDelivery(t *testing.T) {
 	})
 }
 
+// TestGathererUnwritten pins that a window whose fold or digest toast cannot
+// be written is deleted and its members close folded, so none waits unlisted
+// on a bound slot.
+func TestGathererUnwritten(t *testing.T) {
+	ended := func(r *rig, ids []string, window string) {
+		r.t.Helper()
+		for _, id := range ids {
+			if m := r.toast(id); m.State != toast.Closed || m.Cause != toast.CauseFolded {
+				r.t.Errorf("member %s = %v %v, want closed folded", id, m.State, m.Cause)
+			}
+		}
+		if _, found := r.window(window); found {
+			r.t.Error("the window is still stored")
+		}
+	}
+	t.Run("a window fold over a receiver at the bound", func(t *testing.T) {
+		r := newRigOn(t, testdata.Table(), 2)
+		r.everything(alice)
+		r.raise(review("review:1", alice, "octo"), review("review:2", alice, "octo"))
+		m1, _ := r.open(alice, "review:1")
+		m2, _ := r.open(alice, "review:2")
+		r.h.Advance(time.Hour)
+		if got := r.ofKind(alice, testdata.KindReviewFold); len(got) != 0 {
+			t.Errorf("folds = %+v, want none", got)
+		}
+		ended(r, []string{m1.ID, m2.ID}, m1.Window)
+		if got := r.counter("toast_dropped_total", "bound"); got != 1 {
+			t.Errorf("toast_dropped_total{bound} = %v, want 1", got)
+		}
+	})
+	t.Run("a window fold whose subject renders empty", func(t *testing.T) {
+		table := tableWith(t, testdata.KindReleaseFold, func(k *toast.Kind) {
+			k.Fold.Mode, k.Subject = toast.FoldWindow, "{arr}"
+		})
+		r := newRigOn(t, table, 0)
+		r.raise(release(testdata.KindReleaseBetter, "rel:1", "", "A"))
+		m, _ := r.open(alice, "rel:1")
+		r.h.Advance(10 * time.Minute)
+		ended(r, []string{m.ID}, m.Window)
+		if got := r.counter("toast_dropped_total", "subject"); got != 2 {
+			t.Errorf("toast_dropped_total{subject} = %v, want one per receiver", got)
+		}
+	})
+	t.Run("a digest whose subject a locked toast holds", func(t *testing.T) {
+		r := newRigAt(t, serviceStart.Add(-2*time.Hour), testdata.Table(), 0)
+		r.everything(alice)
+		r.raise(waitingPick("pick:1", alice, "A"), password("picks:2026-12-17"))
+		m, _ := r.open(alice, "pick:1")
+		r.h.Advance(90 * time.Minute)
+		if got := r.ofKind(alice, testdata.KindPickDigest); len(got) != 0 {
+			t.Errorf("digests = %+v, want none", got)
+		}
+		ended(r, []string{m.ID}, m.Window)
+		if row, ok := r.open(alice, "picks:2026-12-17"); !ok || row.Kind != testdata.KindPassword {
+			t.Errorf("the locked toast = %+v, %v; want it open", row, ok)
+		}
+	})
+}
+
 func TestAlignedFoldAcrossDaylightSaving(t *testing.T) {
 	paris := func(r *rig) {
 		r.prefs(toast.PreferencesRow{Account: alice, Preset: testdata.PresetEverything, TZ: "Europe/Paris"})

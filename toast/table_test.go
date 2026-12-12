@@ -104,11 +104,17 @@ func refusals(t *testing.T) []refusal {
 		{name: "the reserved capped name", want: `kind "capped": the name is toast's built-in kind`, mutate: func(tb *toast.Table) {
 			k(tb, testdata.KindItemFailed).Name = "capped"
 		}},
+		{name: "no Why", want: `kind "import.done": no Why`, mutate: func(tb *toast.Table) {
+			k(tb, testdata.KindImport).Why = " "
+		}},
 		{name: "no Route", want: `kind "import.done": no Route`, mutate: func(tb *toast.Table) {
 			k(tb, testdata.KindImport).Route = ""
 		}},
 		{name: "a Route that is not root-relative", want: "is not root-relative", mutate: func(tb *toast.Table) {
 			k(tb, testdata.KindImport).Route = "//evil.example/{job}"
+		}},
+		{name: "a Route with a tab before a second slash", want: "is not root-relative", mutate: func(tb *toast.Table) {
+			k(tb, testdata.KindImport).Route = "/\t/evil.example/{job}"
 		}},
 		{name: "no Category", want: `kind "import.done": category "" is not declared`, mutate: func(tb *toast.Table) {
 			k(tb, testdata.KindImport).Category = ""
@@ -369,6 +375,15 @@ func refusals(t *testing.T) []refusal {
 		}},
 		{name: "a digest subject without {date}", want: `kind "pick.daily": a digest subject without {date}`, mutate: func(tb *toast.Table) {
 			k(tb, testdata.KindPickDigest).Subject = "picks"
+		}},
+		{name: "a fold subject that can render past 128 bytes", want: `kind "release.burst": the subject can render past 128 bytes`, mutate: func(tb *toast.Table) {
+			k(tb, testdata.KindReleaseFold).Subject = strings.Repeat("r", 20) + ":{arr}:{window}"
+		}},
+		{name: "a digest subject that can render past 128 bytes", want: `kind "round.digest": the subject can render past 128 bytes`, mutate: func(tb *toast.Table) {
+			k(tb, testdata.KindRoundDigest).Subject = strings.Repeat("r", 21) + ":{profile}:{date}"
+		}},
+		{name: "a subject whose By is a filter id counts its ASCII width", want: `kind "review.hourly": the subject can render past 128 bytes`, mutate: func(tb *toast.Table) {
+			k(tb, testdata.KindReviewFold).Subject = strings.Repeat("r", 74) + ":{owner}:{window}"
 		}},
 		{name: "a fold route slot other than By", want: `kind "release.burst": route slot {window} is not {<By>}`, mutate: func(tb *toast.Table) {
 			k(tb, testdata.KindReleaseFold).Route = "/arrs/{arr}/{window}"

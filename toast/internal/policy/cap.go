@@ -35,3 +35,12 @@ func (c *Cap) Take(person string, hourEnd time.Time) bool {
 	c.hours[person] = h
 	return true
 }
+
+// Left answers how many pushes person may still take in the hour ending at
+// hourEnd, counting nothing.
+func (c *Cap) Left(person string, hourEnd time.Time) int {
+	if h, ok := c.hours[person]; ok && h.end.Equal(hourEnd) {
+		return CapPerHour - h.count
+	}
+	return CapPerHour
+}

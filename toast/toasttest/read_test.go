@@ -63,6 +63,13 @@ func TestGet(t *testing.T) {
 			t.Errorf("View = %+v", v)
 		}
 	})
+	t.Run("a kind with no Tone answers its level's", func(t *testing.T) {
+		r.raise(toast.Toast{Kind: testdata.KindMention, Subject: "post:1", To: toast.Person(alice), Facts: map[string]any{"author": "Bob", "post": "1"}})
+		m, _ := r.open(alice, "post:1")
+		if v, err := r.svc.Get(t.Context(), testdata.Session(alice), m.ID, "en"); err != nil || v.Tone != toast.ToneWarning {
+			t.Errorf("Get = Tone %d, %v; want the Important level's warning", v.Tone, err)
+		}
+	})
 	t.Run("in the reader's best language", func(t *testing.T) {
 		v, _ := r.svc.Get(t.Context(), testdata.Session(alice), row.ID, "ja-JP")
 		if v.Title != "item:1が失敗しました" {

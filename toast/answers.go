@@ -171,7 +171,7 @@ func (s *Service) putPending(tx Tx, a *attempt, outcome string) error {
 		return err
 	}
 	if outcome != "" {
-		s.metrics.pushed.Inc(outcome)
+		a.outcomes = append(a.outcomes, outcome)
 	}
 	return tx.PutDelivery(a.delivery)
 }
@@ -182,7 +182,7 @@ func (s *Service) settleDelivery(tx Tx, a *attempt, state DeliveryState, outcome
 		return err
 	}
 	a.delivery.State, a.delivery.SettledAt = state, s.clock.Now()
-	s.metrics.pushed.Inc(outcome)
+	a.outcomes = append(a.outcomes, outcome)
 	return tx.PutDelivery(a.delivery)
 }
 
@@ -207,7 +207,7 @@ func (s *Service) prune(ctx context.Context, tx Tx, a *attempt, code string) err
 	if err := tx.DeleteDelivery(a.delivery.ToastID, a.delivery.SubscriptionID); err != nil {
 		return err
 	}
-	s.metrics.pushed.Inc(outcomePruned)
+	a.outcomes = append(a.outcomes, outcomePruned)
 	host := a.host
 	if host == "" {
 		host = a.sub.PushHost

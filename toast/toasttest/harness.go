@@ -59,7 +59,8 @@ func WithOnChange(fn func(receiver string)) HarnessOption {
 // NewHarness builds a Service over table, clock and store and runs its
 // start, failing t on a configuration error. Its Config reads the head
 // from Harness.SetHead, authorizes every principal, finds every account
-// active, mutes nothing, answers testdata's owner values and seals with
+// active, mutes nothing, resolves every role to no account, answers
+// testdata's owner values and seals with
 // testdata.Sealer; WithConfig changes any of it.
 func NewHarness(t *testing.T, table *toast.Table, clock *Clock, store toast.Store, expire func(ctx context.Context) error, opts ...HarnessOption) *Harness {
 	t.Helper()
@@ -104,6 +105,7 @@ func (h *Harness) config(table *toast.Table, o *harnessOptions) toast.Config {
 		App:          "Fixture",
 		Authorize:    testdata.NewRights().Authorize,
 		Active:       func(context.Context, string) (bool, error) { return true, nil },
+		Members:      func(context.Context, string) ([]string, error) { return nil, nil },
 		FilterValues: testdata.NewOwners().FilterValues,
 		Head:         func(context.Context) (uint64, error) { return h.head.Load(), nil },
 		AddLoop:      h.loops.add,

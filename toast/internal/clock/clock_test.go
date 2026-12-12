@@ -52,21 +52,6 @@ func TestManual(t *testing.T) {
 			t.Error("a second Stop answered true")
 		}
 	})
-	t.Run("reset leaves no stale value", func(t *testing.T) {
-		m := NewManual(start)
-		tm := m.NewTimer(time.Second)
-		m.Advance(time.Second)
-		if tm.Reset(time.Minute) {
-			t.Error("Reset of a fired timer answered true")
-		}
-		if fired(tm) {
-			t.Fatal("Reset kept the stale value")
-		}
-		m.Advance(time.Minute)
-		if !fired(tm) {
-			t.Error("the reset timer did not fire")
-		}
-	})
 }
 
 func TestWall(t *testing.T) {

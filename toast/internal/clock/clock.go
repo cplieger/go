@@ -14,12 +14,11 @@ type Clock interface {
 	NewTimer(d time.Duration) Timer
 }
 
-// Timer is the part of *time.Timer the loops use. Stop and Reset leave no
-// stale value in C, as a Go 1.23 timer does.
+// Timer is the part of *time.Timer the loops use. Stop leaves no stale
+// value in C, as a Go 1.23 timer does.
 type Timer interface {
 	C() <-chan time.Time
 	Stop() bool
-	Reset(d time.Duration) bool
 }
 
 // Wall is the system clock.
@@ -33,9 +32,8 @@ func (wall) NewTimer(d time.Duration) Timer { return wallTimer{time.NewTimer(d)}
 
 type wallTimer struct{ t *time.Timer }
 
-func (w wallTimer) C() <-chan time.Time        { return w.t.C }
-func (w wallTimer) Stop() bool                 { return w.t.Stop() }
-func (w wallTimer) Reset(d time.Duration) bool { return w.t.Reset(d) }
+func (w wallTimer) C() <-chan time.Time { return w.t.C }
+func (w wallTimer) Stop() bool          { return w.t.Stop() }
 
 // Manual is a clock that moves only when Advance is called. Its zero value
 // is not usable; make one with NewManual.
@@ -113,15 +111,6 @@ func (t *manualTimer) Stop() bool {
 	was := t.active
 	t.active = false
 	t.drain()
-	return was
-}
-
-func (t *manualTimer) Reset(d time.Duration) bool {
-	t.m.mu.Lock()
-	defer t.m.mu.Unlock()
-	was := t.active
-	t.drain()
-	t.arm(d)
 	return was
 }
 

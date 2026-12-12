@@ -5,6 +5,7 @@ import (
 	"context"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/cplieger/go/toast/internal/payload"
@@ -44,7 +45,10 @@ func (s *Service) pushInput(ctx context.Context, tx Tx, row *ToastRow, k *Kind, 
 	if err != nil {
 		return nil, err
 	}
-	_, badge, err := s.openCounts(ctx, tx, Principal{Account: row.Receiver})
+	badge, err := s.sendWords.badges.get(row.Receiver, func() (int, error) {
+		_, n, rerr := s.openCounts(ctx, tx, Principal{Account: row.Receiver})
+		return n, rerr
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -101,13 +105,15 @@ type closed struct {
 // with no delivery row left counts as sent to every subscription made
 // before its close.
 func (s *Service) closes(tx Tx, row *ToastRow, sub *SubscriptionRow, now time.Time) ([]payload.Close, error) {
-	out, err := s.foldCloses(tx, row, sub, now)
+	fold, err := s.foldCloses(tx, row, sub, now)
 	if err != nil {
 		return nil, err
 	}
-	if out, err = closedSent(tx, out, row.Receiver, sub, now); err != nil {
+	recent, err := s.sendWords.closed.get(sub.ID, func() ([]closed, error) { return closedSent(tx, row.Receiver, sub, now) })
+	if err != nil {
 		return nil, err
 	}
+	out := slices.Concat(fold, recent)
 	slices.SortStableFunc(out, func(a, b closed) int { return cmp.Or(b.at.Compare(a.at), cmp.Compare(a.ID, b.ID)) })
 	cs := make([]payload.Close, 0, min(len(out), payload.MaxCloses))
 	for i := range out[:min(len(out), payload.MaxCloses)] {
@@ -139,9 +145,10 @@ func (s *Service) foldCloses(tx Tx, row *ToastRow, sub *SubscriptionRow, now tim
 	return out, nil
 }
 
-// closedSent appends receiver's toasts closed in the last 7 days that
-// were sent to sub.
-func closedSent(tx Tx, out []closed, receiver string, sub *SubscriptionRow, now time.Time) ([]closed, error) {
+// closedSent answers receiver's toasts closed in the last 7 days that were
+// sent to sub.
+func closedSent(tx Tx, receiver string, sub *SubscriptionRow, now time.Time) ([]closed, error) {
+	var out []closed
 	for from := ""; ; {
 		rows, next, err := tx.ToastsOf(receiver, Range{From: from, Limit: batch})
 		if err != nil {
@@ -187,4 +194,53 @@ func sentTo(tx Tx, row *ToastRow, sub *SubscriptionRow, by time.Time) (bool, err
 		return d.State == DeliveryAccepted, nil
 	}
 	return sub.CreatedAt.Before(by), nil
+}
+
+// sendWords is what the pushes of one delivery pass share, read once per
+// pass by the first send that needs it: each receiver's badge, and each
+// subscription's closes of the receiver's closed toasts, which no caller
+// changes. Each pass resets it, so a send reads what the commits before the
+// latest pass left.
+type sendWords struct {
+	badges passCache[int]
+	closed passCache[[]closed] // by subscription id
+}
+
+func (w *sendWords) reset() {
+	w.badges.reset()
+	w.closed.reset()
+}
+
+// passCache keeps one delivery pass's reads by key.
+type passCache[V any] struct {
+	m  map[string]V
+	mu sync.Mutex
+}
+
+func (c *passCache[V]) reset() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.m = nil
+}
+
+// get answers key's value, or read's answer, which it keeps. read runs
+// without mu held, since it reads the store.
+func (c *passCache[V]) get(key string, read func() (V, error)) (V, error) {
+	c.mu.Lock()
+	v, ok := c.m[key]
+	c.mu.Unlock()
+	if ok {
+		return v, nil
+	}
+	v, err := read()
+	if err != nil {
+		return v, err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.m == nil {
+		c.m = map[string]V{}
+	}
+	c.m[key] = v
+	return v, nil
 }

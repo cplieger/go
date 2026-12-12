@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/toast"
+	"github.com/cplieger/go/toast/toasttest/testdata"
 )
 
 func rowCases() []storeCase {
@@ -14,6 +15,7 @@ func rowCases() []storeCase {
 		{name: "DueDeliveries answers pending rows in time order", run: dueDeliveries},
 		{name: "conditions keep every field and list in subject order", run: conditions},
 		{name: "a condition with an empty subject is the kind's own row", run: kindCondition},
+		{name: "a Sync with unchanged material facts rewrites nothing", run: syncUnchanged},
 		{name: "a window row keeps every field", run: windowRoundTrip},
 		{name: "LatestWindow answers the group's latest start", run: latestWindow},
 		{name: "DueWindows answers unsettled fold windows in end order", run: dueWindows},
@@ -136,6 +138,57 @@ func conditions(e *env) {
 	}
 	if found := read(e, func(tx toast.Tx) (bool, error) { _, ok, err := tx.Condition(kindB, subjectB); return ok, err }); found {
 		e.t.Error("Condition answers a row never written")
+	}
+}
+
+// syncUnchanged runs a Service over the store: a second Sync with the same
+// material facts, a time and an integer among them, must find them equal as
+// the store reads them back, or each Sync would replace the toast again.
+func syncUnchanged(e *env) {
+	const since, tries = "since", "tries"
+	tb := testdata.Table()
+	k := tb.Kinds[slices.IndexFunc(tb.Kinds, func(k toast.Kind) bool { return k.Name == testdata.KindItemStalled })]
+	k.Facts = append(slices.Clone(k.Facts), toast.Fact{Name: since, Cap: 16, Time: true}, toast.Fact{Name: tries, Cap: 4})
+	k.Material, k.RaiseAfterClear = []string{"stage", since, tries}, true
+	for _, entries := range tb.Words.Entries {
+		if w, ok := entries[testdata.KindItemStalled]; ok {
+			w.Body += " {since} {tries}"
+			entries[testdata.KindItemStalled] = w
+		}
+	}
+	tb.Kinds = append(slices.DeleteFunc(tb.Kinds, func(k toast.Kind) bool { return k.Name == testdata.KindItemStalled }), k)
+	h := NewHarness(e.t, tb, e.clock, e.store, e.expire)
+	present := toast.Present{Subject: subjectA, To: toast.Starter(receiver1), Facts: map[string]any{
+		"item": "x", "stage": "copy", since: suiteStart.Add(-time.Hour), tries: 3,
+	}}
+	state := func() (toast.ConditionRow, toast.ToastRow) {
+		var cond toast.ConditionRow
+		var row toast.ToastRow
+		e.view(func(tx toast.Tx) error {
+			var err error
+			if cond, _, err = tx.Condition(testdata.KindItemStalled, subjectA); err != nil {
+				return err
+			}
+			row, _, err = tx.OpenToast(receiver1, subjectA)
+			return err
+		})
+		return cond, row
+	}
+	sync := func() {
+		h.Commit(func(txn toast.Txn) error {
+			return h.Service().Sync(txn, testdata.KindItemStalled, []toast.Present{present})
+		})
+	}
+	sync()
+	cond, row := state()
+	if row.ID == "" {
+		e.t.Fatal("the first Sync raised nothing")
+	}
+	e.advance(time.Minute)
+	sync()
+	if gotCond, got := state(); !same(gotCond, cond) || got.Rev != row.Rev || !got.RaisedAt.Equal(row.RaisedAt) {
+		e.t.Errorf("after an unchanged Sync: condition %+v, toast rev %d raised %v; want %+v, rev %d raised %v",
+			gotCond, got.Rev, got.RaisedAt, cond, row.Rev, row.RaisedAt)
 	}
 }
 

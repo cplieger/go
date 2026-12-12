@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -209,6 +210,43 @@ func testForget(t *testing.T) {
 		return err
 	}); err != nil || len(marked) != 0 {
 		t.Errorf("Forgotten after the drain = %v, %v; want none", marked, err)
+	}
+}
+
+// forgottenTx counts Forgotten reads, as a write transaction's.
+type forgottenTx struct {
+	toast.Tx
+	reads *atomic.Int64
+}
+
+func (f forgottenTx) Forgotten(limit int) ([]string, error) {
+	f.reads.Add(1)
+	return f.Tx.Forgotten(limit)
+}
+
+func TestForgetOwedWritesNothing(t *testing.T) {
+	r := newGrantRig(t)
+	r.subscribe(testdata.Session(alice), subscribeReq(newDevice(t, 1)))
+	f := &FakeSender{}
+	for range 100 {
+		f.Answer(http.StatusServiceUnavailable, 0)
+	}
+	var reads atomic.Int64
+	store := &txStore{MemStore: r.store, update: func(tx toast.Tx) toast.Tx { return forgottenTx{tx, &reads} }}
+	h := NewHarness(t, testdata.Table(), r.clock, store, r.store.Expire, WithSender(f))
+	h.SetHead(5)
+	h.Service().MarkReady()
+	h.Commit(func(txn toast.Txn) error {
+		return errors.Join(h.Service().Raise(txn, password("acc:9")), h.Service().Forget(txn, alice))
+	})
+	for range 3 {
+		h.Advance(time.Minute)
+	}
+	if n := reads.Load(); n != 0 {
+		t.Errorf("Forgotten reads in write transactions while a locked delivery is owed = %d, want 0", n)
+	}
+	if rows := r.rows(alice); len(rows) != 1 {
+		t.Errorf("alice's rows = %d, want the owed notice kept", len(rows))
 	}
 }
 

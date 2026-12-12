@@ -78,7 +78,7 @@ func (s *Service) syncPresent(tx Tx, r *raising, quiet bool) error {
 	}
 	material := materialOf(k, r.facts)
 	if found && cond.Present {
-		if maps.EqualFunc(cond.Material, material, func(a, b any) bool { return a == b }) {
+		if maps.EqualFunc(cond.Material, material, factEqual) {
 			return nil
 		}
 		cond.Material = material
@@ -95,6 +95,16 @@ func (s *Service) syncPresent(tx Tx, r *raising, quiet bool) error {
 	return s.raise(tx, r)
 }
 
+// factEqual compares two fact values; a time compares by instant, since a
+// store may read it back in another Location.
+func factEqual(a, b any) bool {
+	if at, ok := a.(time.Time); ok {
+		bt, ok := b.(time.Time)
+		return ok && at.Equal(bt)
+	}
+	return a == b
+}
+
 func materialOf(k *Kind, facts map[string]any) map[string]any {
 	m := make(map[string]any, len(k.Material))
 	for _, name := range k.Material {
@@ -104,8 +114,9 @@ func materialOf(k *Kind, facts map[string]any) map[string]any {
 }
 
 // syncUpdate writes a material change into each receiver's toast of the
-// kind on the subject: an open one is replaced in place as rule 5 says, and
-// a dismissed or seen one takes the facts and keeps its state.
+// kind on the subject: an open one is replaced in place as a same-kind raise
+// replaces it, and a dismissed or seen one takes the facts and keeps its
+// state.
 func (s *Service) syncUpdate(tx Tx, r *raising) error {
 	now := s.clock.Now()
 	for _, receiver := range r.receivers {
@@ -127,7 +138,7 @@ func (s *Service) syncUpdate(tx Tx, r *raising) error {
 	return nil
 }
 
-// replaceInPlace moves an open row's raise to now, as rule 5's replace does:
+// replaceInPlace moves an open row's raise to now, as a same-kind raise's replace does:
 // its TTL restarts and a row on its own is decided again.
 func replaceInPlace(row *ToastRow, k *Kind, now time.Time) {
 	row.RaisedAt = now

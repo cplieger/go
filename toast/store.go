@@ -340,7 +340,7 @@ type SubscriptionRow struct {
 	RenewedBy    string // the access session that last renewed the grant
 	Device       string // that session's browser and OS, for the /account list
 	KeyID        string // the VAPID key it was made under
-	CreatedSeq   uint64 // the security-log head at its create
+	CreatedSeq   uint64 // the security-log head read in its create's transaction; an entry appended after that read and before the commit counts as later
 	EndSeq       uint64 // the entry that ended the grant; 0 while live
 	Private      bool   // the person hides names
 }
@@ -365,8 +365,6 @@ type Cursor struct {
 // or the app's own clear emptied. Token is valid only in the store open
 // that read it.
 type Clear struct {
-	Table  string // "toasts", "deliveries", "conditions", "windows", "window_values", "cursors", "preferences", "installations", "subscriptions", "checkpoint", "server_key", "forgotten"
-	Reason string // "group" or "cascade" for a table another table's clear reached
-	Cause  string // the table whose clear reached it, "" for the first
-	Token  string
+	Table string // "toasts", "deliveries", "conditions", "windows", "window_values", "cursors", "preferences", "installations", "subscriptions", "checkpoint", "server_key", "forgotten"
+	Token string
 }

@@ -143,7 +143,7 @@ type Kind struct {
 	Count    string   // a member kind: the words key of the count form it is counted under; "" is its own Words key
 	Words    string   // the words table key
 	Private  string   // the nameless variant's key, "" when the words name nothing
-	Why      string   // the scope rule's one-line test
+	Why      string   // the scope rule's one-line test, required; toast reads it nowhere else
 	Fold     *Fold    // non-nil on a fold kind
 	Digest   *Digest  // non-nil on a digest kind
 	Material []string // condition-backed: the facts whose change updates the open toast

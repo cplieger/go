@@ -70,15 +70,6 @@ func (l Level) tone(t Tone) Tone {
 	}
 }
 
-// replyLevel follows a reply's tone: a failure (danger) is Important,
-// because the person waits on it, and anything else Info.
-func replyLevel(t Tone) Level {
-	if t == ToneDanger {
-		return Important
-	}
-	return Info
-}
-
 // kindTTL answers k's TTL: its own, else a digest's 8 h, a window fold's
 // Window, or the level's.
 func kindTTL(k *Kind) time.Duration {

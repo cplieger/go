@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -208,6 +209,18 @@ func TestSubscribe(t *testing.T) {
 		r.subscribe(testdata.Session(alice), subscribeReq(newDevice(t, 20)))
 		if _, err := r.svc.Subscribe(t.Context(), testdata.Session(alice), subscribeReq(ended)); !errors.Is(err, toast.ErrLimit) {
 			t.Errorf("reviving an ended grant at 20 live = %v, want ErrLimit", err)
+		}
+	})
+	t.Run("an entry appended while the subscribe waits counts as before the grant", func(t *testing.T) {
+		var head atomic.Uint64
+		head.Store(5)
+		r := newGrantRig(t, WithConfig(func(cfg *toast.Config) {
+			cfg.Head = func(context.Context) (uint64, error) { return head.Add(1) - 1, nil }
+		}))
+		start := head.Load()
+		c := r.subscribe(testdata.Session(alice), subscribeReq(newDevice(t, 1)))
+		if row, _ := r.subscription(c.ID); row.CreatedSeq != head.Load()-1 || row.CreatedSeq <= start {
+			t.Errorf("CreatedSeq = %d, want the head read in the write's transaction, %d", row.CreatedSeq, head.Load()-1)
 		}
 	})
 	t.Run("an endpoint another account holds is refused and its grant and deliveries stay", func(t *testing.T) {
@@ -594,6 +607,24 @@ func TestResubscribe(t *testing.T) {
 		}
 		if n := r.subscriptionCount(); n != 2 {
 			t.Errorf("SubscriptionCount = %d, want 2", n)
+		}
+	})
+	t.Run("a refresh replacing an ended grant takes a slot", func(t *testing.T) {
+		r := newGrantRig(t)
+		c := r.subscribe(session(alice, "x"), subscribeReq(newDevice(t, 0)))
+		for i := 1; i < 20; i++ {
+			if i == 10 {
+				r.advance(time.Hour)
+			}
+			r.subscribe(testdata.Session(alice), subscribeReq(newDevice(t, i)))
+		}
+		r.endGrants(toast.End{Account: alice, Seq: 6, Sessions: []string{"x"}})
+		r.advance(time.Hour)
+		r.subscribe(testdata.Session(alice), subscribeReq(newDevice(t, 20)))
+		req := subscribeReq(newDevice(t, 99))
+		req.Replaces = &toast.Binding{ID: c.ID, Binding: c.Binding}
+		if _, err := r.svc.Resubscribe(t.Context(), session(alice, "y"), r.proof(c), req); !errors.Is(err, toast.ErrLimit) {
+			t.Errorf("a refresh of an ended grant at 20 live = %v, want ErrLimit", err)
 		}
 	})
 	t.Run("changed keys are refused unless the proof holds the row", func(t *testing.T) {

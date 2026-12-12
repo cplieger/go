@@ -1,5 +1,5 @@
-github.com/cplieger/go/callgate v1.0.0-dev.14 h1:wqCSQPPqFtqKXG7+qaL4L6WGPUk2BO0smYMVR+H8uYY=
-github.com/cplieger/go/callgate v1.0.0-dev.14/go.mod h1:zhph49UXOVGkzjq4Q9LfAT9wm6w1dkiJ9NCUl8mb9ps=
+github.com/cplieger/go/callgate v1.0.0-dev.15 h1:AJOzX47KLYjP/yVx/umtdiiUmDVVpLAOUKDje5mQotU=
+github.com/cplieger/go/callgate v1.0.0-dev.15/go.mod h1:g0bXjxoFrYo4V9IROdVbQR9hsO1mBktpPtU224Slvi8=
 github.com/cplieger/go/errcode v1.0.0-dev.6 h1:YK5stXyInNNgEnwFKswcOSZVjgh+aPznsSq0kqmwqYs=
 github.com/cplieger/go/errcode v1.0.0-dev.6/go.mod h1:kyOTv+X5E9WRY3yS184oHZSnwU0g2m83IScx8a1mqMw=
 github.com/cplieger/go/filesafe v1.3.0-dev.3 h1:f9FlaM+haJGPsuY/9AkonNx7TibmtazUk1yKtOg4NQo=
@@ -8,14 +8,14 @@ github.com/cplieger/go/health/v2 v2.1.0-dev.5 h1:7AmdCUVCzEBJE9WHSoNElOzlqzV8iD+
 github.com/cplieger/go/health/v2 v2.1.0-dev.5/go.mod h1:X9I5HLjT+ENlg61hNPZWNDldiW3wXPG3anNmcBRNPPM=
 github.com/cplieger/go/httpclient/v2 v2.0.0-dev.5 h1:CiE00hQAPEnebhk3h8T2sXqFYZH3XXTvQbrSsLaYJ8U=
 github.com/cplieger/go/httpclient/v2 v2.0.0-dev.5/go.mod h1:u5OU6VgaHyrd1x5oxPoZLglqZ4HzGpg845Vz+Xbaxac=
-github.com/cplieger/go/masked v1.1.0-dev.2 h1:JLihRIuQxQQ39a0eSYr8FZ97ioYnX2HErOSy3YHG008=
-github.com/cplieger/go/masked v1.1.0-dev.2/go.mod h1:N0eIef0pWyTxOuLGCA1z0aWB1XDMk7SFRePPF39R/eQ=
+github.com/cplieger/go/masked v1.1.0-dev.3 h1:nEwyyv7ZxVqFXgimG9qCwxwHGM3mRWK41TWwDehDd9U=
+github.com/cplieger/go/masked v1.1.0-dev.3/go.mod h1:N0eIef0pWyTxOuLGCA1z0aWB1XDMk7SFRePPF39R/eQ=
 github.com/cplieger/go/measure/v3 v3.0.0-dev.2 h1:v5EXG00+ZJyfRNu5qo9WFG2cpJJLjwcsnSnvhNsXJiM=
 github.com/cplieger/go/measure/v3 v3.0.0-dev.2/go.mod h1:eaRTrJbcxUd/CtwKxNTVoJ4c3O30mNc/wJmQsSNGUmA=
 github.com/cplieger/go/scheduler/v3 v3.0.0-dev.8 h1:lLBpOI/1rMgvo606KnhNZENSVRgbYa9gAJfC7d4Z1jM=
 github.com/cplieger/go/scheduler/v3 v3.0.0-dev.8/go.mod h1:hqWr7elXuRN52vDBI28tRn+6RQyquSlCaK2+Pb99D+g=
-github.com/cplieger/go/sealed/v2 v2.0.0-dev.4 h1:1yw6HJOj/Z+SyjKPFZ0ARBCzA/bpb34LMCM7/3b3nZE=
-github.com/cplieger/go/sealed/v2 v2.0.0-dev.4/go.mod h1:eNOs13udSIRpFnOlbFK0v70PtHRE7ohzxMhVYmqFvnM=
+github.com/cplieger/go/sealed/v2 v2.0.0-dev.5 h1:dl2MTmshZktI+yHOXVH2SzGsBcQs+ScMcxt5hFPbpZE=
+github.com/cplieger/go/sealed/v2 v2.0.0-dev.5/go.mod h1:YENaTacLrDwhVU8ZPAc5VikTIw/4W2H2L9FC/hTGthA=
 github.com/cplieger/go/textsafe v1.2.0-dev.2 h1:FikQwsu/ZiLL0h2xUoFFkE9r+hG3QDxxWGJR6Tl5tzI=
 github.com/cplieger/go/textsafe v1.2.0-dev.2/go.mod h1:Rtaf+NDDYytxacLjtKbcyyf1BByRHr89W4Dr0FZ6dfI=
 golang.org/x/net v0.65.0 h1:NiZK95UyWpPSIeZVsl5H2z+a8qIkbdgqW0FklA2Bpmw=

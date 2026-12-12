@@ -1,7 +1,6 @@
 package toasttest
 
 import (
-	"cmp"
 	"errors"
 	"slices"
 
@@ -37,23 +36,23 @@ func (e *env) memStore() *MemStore {
 }
 
 // ackAll reads the clears and acknowledges each in one Update, answering
-// them as table, reason and cause.
-func (e *env) ackAll() [][3]string {
-	var out [][3]string
+// their tables in name order.
+func (e *env) ackAll() []string {
+	var out []string
 	e.update(func(tx toast.Tx) error {
 		clears, err := tx.Clears()
 		if err != nil {
 			return err
 		}
 		for _, c := range clears {
-			out = append(out, [3]string{c.Table, c.Reason, c.Cause})
+			out = append(out, c.Table)
 			if err := tx.AckClear(c.Token); err != nil {
 				return err
 			}
 		}
 		return nil
 	})
-	slices.SortFunc(out, func(a, b [3]string) int { return cmp.Compare(a[0], b[0]) })
+	slices.Sort(out)
 	return out
 }
 
@@ -71,12 +70,7 @@ func grantsClear(e *env) {
 	if err := m.reportClear(e.t.Context(), tableServerKey); err != nil {
 		e.t.Fatalf("reportClear: %v", err)
 	}
-	want := [][3]string{
-		{tableCheckpoint, reasonGroup, tableServerKey},
-		{tableCursors, reasonGroup, tableServerKey},
-		{tableServerKey, reasonFormat, ""},
-		{tableSubscriptions, reasonGroup, tableServerKey},
-	}
+	want := []string{tableCheckpoint, tableCursors, tableServerKey, tableSubscriptions}
 	if got := e.ackAll(); !slices.Equal(got, want) {
 		e.t.Errorf("Clears = %v, want %v", got, want)
 	}
@@ -116,14 +110,7 @@ func rowsClear(e *env, table string) {
 	if err := m.reportClear(e.t.Context(), table); err != nil {
 		e.t.Fatalf("reportClear: %v", err)
 	}
-	want := [][3]string{{tableDeliveries, reasonCascade, tableToasts}}
-	for _, t := range []string{tableToasts, tableValues, tableWindows} {
-		if t == table {
-			want = append(want, [3]string{t, reasonFormat, ""})
-		} else {
-			want = append(want, [3]string{t, reasonGroup, table})
-		}
-	}
+	want := []string{tableDeliveries, tableToasts, tableValues, tableWindows}
 	if got := e.ackAll(); !slices.Equal(got, want) {
 		e.t.Errorf("Clears = %v, want %v", got, want)
 	}
@@ -167,7 +154,7 @@ func clearToken(e *env) {
 	if !errors.Is(err, boom) {
 		e.t.Fatalf("Update = %v, want fn's error", err)
 	}
-	if got, want := e.ackAll(), [][3]string{{tableConditions, reasonFormat, ""}}; !slices.Equal(got, want) {
+	if got, want := e.ackAll(), []string{tableConditions}; !slices.Equal(got, want) {
 		e.t.Errorf("Clears after a failed acknowledgement = %v, want %v", got, want)
 	}
 	if got := read(e, func(tx toast.Tx) ([]toast.Clear, error) { return tx.Clears() }); len(got) != 0 {
