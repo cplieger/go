@@ -653,9 +653,9 @@ func IsTransient(err error) bool {
 	// MarkTransient wrapper.
 	if pce, ok := ProxyConnectErrorOf(err); ok {
 		switch pce.reason {
-		case proxyUnavailable:
+		case ProxyUnavailable:
 			return true
-		case proxyAuthRequired, proxyRefused:
+		case ProxyAuthRequired, ProxyRefused:
 			return false
 		}
 	}

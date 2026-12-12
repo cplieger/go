@@ -7,19 +7,51 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 )
 
-// The reasons [ProxyConnectError.ProxyConnectReason] returns. Each is ssrf's
-// ProxyReason label behind "proxy_", pinned by testdata/ssrf_proxy_table.json,
-// which ssrf's suite reads too.
+// ProxyConnectReason names how a tunnel through a [WithProxy] proxy failed.
+// The zero value names no reason.
+type ProxyConnectReason int
+
+// The reasons [ProxyConnectError.ProxyConnectReason] returns.
 const (
-	proxyAuthRequired = "proxy_auth_required"
-	proxyRefused      = "proxy_refused"
-	proxyUnavailable  = "proxy_unavailable"
-	proxyDialFailed   = "proxy_dial_failed"
-	proxyLookupFailed = "proxy_lookup_failed"
-	proxyTLSFailed    = "proxy_tls_failed"
+	// ProxyAuthRequired means a 407 answer, a refused SOCKS5 login or no
+	// SOCKS5 method the client offered.
+	ProxyAuthRequired ProxyConnectReason = iota + 1
+	// ProxyRefused means a CONNECT answer other than 200, 407 or a 5xx, a
+	// SOCKS5 reply 02, 07 or 08, or a SOCKS5 failure of unknown text.
+	ProxyRefused
+	// ProxyUnavailable means a 5xx answer or a SOCKS5 reply 01 or 03 to 06.
+	ProxyUnavailable
+	// ProxyDialFailed means the proxy was not reached, or closed the
+	// connection or stalled before the tunnel was up.
+	ProxyDialFailed
+	// ProxyLookupFailed means the proxy's name did not resolve.
+	ProxyLookupFailed
+	// ProxyTLSFailed means the https proxy refused the TLS handshake.
+	ProxyTLSFailed
 )
+
+// proxyConnectReasonNames are ssrf's ProxyReason labels behind "proxy_",
+// pinned by testdata/ssrf_proxy_table.json, which ssrf's suite reads too.
+var proxyConnectReasonNames = [...]string{
+	ProxyAuthRequired: "proxy_auth_required",
+	ProxyRefused:      "proxy_refused",
+	ProxyUnavailable:  "proxy_unavailable",
+	ProxyDialFailed:   "proxy_dial_failed",
+	ProxyLookupFailed: "proxy_lookup_failed",
+	ProxyTLSFailed:    "proxy_tls_failed",
+}
+
+// String returns the reason's snake_case label, or ProxyConnectReason(n) for a
+// value outside the constants.
+func (r ProxyConnectReason) String() string {
+	if r >= ProxyAuthRequired && int(r) < len(proxyConnectReasonNames) {
+		return proxyConnectReasonNames[r]
+	}
+	return "ProxyConnectReason(" + strconv.Itoa(int(r)) + ")"
+}
 
 // ProxyConnectError is a failed tunnel through a [WithProxy] proxy: a CONNECT
 // answer other than 200, a failed SOCKS5 handshake, or a proxy not reached or
@@ -31,20 +63,16 @@ const (
 // raw OpError [New]'s client returns.
 type ProxyConnectError struct {
 	cause  *valueBox[error]
-	reason string
+	reason ProxyConnectReason
 }
 
 // Error renders the reason alone.
-func (e *ProxyConnectError) Error() string { return "httpclient: proxy connect failed: " + e.reason }
+func (e *ProxyConnectError) Error() string {
+	return "httpclient: proxy connect failed: " + e.reason.String()
+}
 
-// ProxyConnectReason returns one of proxy_auth_required (a 407 answer or a
-// refused SOCKS5 login), proxy_refused (any other answer but a 5xx or 200, a
-// SOCKS5 reply 02, 07 or 08, or a SOCKS5 failure of unknown text),
-// proxy_unavailable (a 5xx answer or a SOCKS5 reply 01 or 03 to 06),
-// proxy_dial_failed (the proxy not reached, or closing or stalling before the
-// tunnel was up), proxy_lookup_failed (the proxy's name did not resolve) and
-// proxy_tls_failed (the https proxy refused the TLS handshake).
-func (e *ProxyConnectError) ProxyConnectReason() string { return e.reason }
+// ProxyConnectReason returns how the tunnel failed, one of the six constants.
+func (e *ProxyConnectError) ProxyConnectReason() ProxyConnectReason { return e.reason }
 
 // Timeout reports whether the failure behind a dial-side reason timed out,
 // which [url.Error.Timeout] asks of the error it holds; a CONNECT answer is
@@ -65,7 +93,7 @@ func (e *ProxyConnectError) As(target any) bool {
 // was not reached, or on a built transport failed before its CONNECT answer)
 // or "socks connect" (a SOCKS5 handshake failed), keeping that *net.OpError
 // reachable through [errors.As]. An unknown SOCKS5 failure text reads
-// proxy_refused. Any other err answers (nil, false), such as an https proxy's
+// [ProxyRefused]. Any other err answers (nil, false), such as an https proxy's
 // TLS close_notify before its answer (io.ErrUnexpectedEOF, CauseReset) and a
 // malformed CONNECT answer (net/http's parse error).
 func ProxyConnectErrorOf(err error) (*ProxyConnectError, bool) {
@@ -76,15 +104,15 @@ func ProxyConnectErrorOf(err error) (*ProxyConnectError, bool) {
 	if !ok {
 		return nil, false
 	}
-	var reason string
+	var reason ProxyConnectReason
 	switch op.Op {
 	case "proxyconnect":
-		reason = proxyDialFailed
+		reason = ProxyDialFailed
 		switch {
 		case isDNSFailure(op.Err):
-			reason = proxyLookupFailed
+			reason = ProxyLookupFailed
 		case isTLSFailure(op.Err):
-			reason = proxyTLSFailed
+			reason = ProxyTLSFailed
 		}
 	case "socks connect":
 		reason = socksReason(op.Err)
@@ -97,35 +125,35 @@ func ProxyConnectErrorOf(err error) (*ProxyConnectError, bool) {
 // socksReasons are the texts net/http gives a SOCKS5 login or CONNECT refusal
 // (net/http/socks_bundle.go). Replies 01 and 03 to 06 are the proxy failing
 // on its side (RFC 1928 section 6), as ssrf splits them.
-var socksReasons = map[string]string{
-	"no acceptable authentication methods":            proxyAuthRequired,
-	"username/password authentication failed":         proxyAuthRequired,
-	"invalid username/password":                       proxyAuthRequired,
-	"invalid username/password version":               proxyAuthRequired,
-	"unknown error general SOCKS server failure":      proxyUnavailable,
-	"unknown error connection not allowed by ruleset": proxyRefused,
-	"unknown error network unreachable":               proxyUnavailable,
-	"unknown error host unreachable":                  proxyUnavailable,
-	"unknown error connection refused":                proxyUnavailable,
-	"unknown error TTL expired":                       proxyUnavailable,
-	"unknown error command not supported":             proxyRefused,
-	"unknown error address type not supported":        proxyRefused,
+var socksReasons = map[string]ProxyConnectReason{
+	"no acceptable authentication methods":            ProxyAuthRequired,
+	"username/password authentication failed":         ProxyAuthRequired,
+	"invalid username/password":                       ProxyAuthRequired,
+	"invalid username/password version":               ProxyAuthRequired,
+	"unknown error general SOCKS server failure":      ProxyUnavailable,
+	"unknown error connection not allowed by ruleset": ProxyRefused,
+	"unknown error network unreachable":               ProxyUnavailable,
+	"unknown error host unreachable":                  ProxyUnavailable,
+	"unknown error connection refused":                ProxyUnavailable,
+	"unknown error TTL expired":                       ProxyUnavailable,
+	"unknown error command not supported":             ProxyRefused,
+	"unknown error address type not supported":        ProxyRefused,
 }
 
 // socksReason reads a SOCKS5 handshake failure: a close or a connection fault
-// CauseOf names is proxy_dial_failed, a known refusal text its reason, and
-// anything else proxy_refused, so a text a Go release changes never reads
+// CauseOf names is ProxyDialFailed, a known refusal text its reason, and
+// anything else ProxyRefused, so a text a Go release changes never reads
 // transient.
-func socksReason(cause error) string {
+func socksReason(cause error) ProxyConnectReason {
 	if errors.Is(cause, io.EOF) || CauseOf(cause) != CauseUnknown {
-		return proxyDialFailed
+		return ProxyDialFailed
 	}
 	if cause != nil {
 		if reason, ok := socksReasons[cause.Error()]; ok {
 			return reason
 		}
 	}
-	return proxyRefused
+	return ProxyRefused
 }
 
 // proxyConnectResponse answers every built transport's OnProxyConnectResponse.
@@ -137,11 +165,11 @@ func proxyConnectResponse(_ context.Context, _ *url.URL, _ *http.Request, resp *
 	case resp.StatusCode == http.StatusOK:
 		return nil
 	case resp.StatusCode == http.StatusProxyAuthRequired:
-		return &ProxyConnectError{reason: proxyAuthRequired}
+		return &ProxyConnectError{reason: ProxyAuthRequired}
 	case resp.StatusCode/100 == 5:
-		return &ProxyConnectError{reason: proxyUnavailable}
+		return &ProxyConnectError{reason: ProxyUnavailable}
 	}
-	return &ProxyConnectError{reason: proxyRefused}
+	return &ProxyConnectError{reason: ProxyRefused}
 }
 
 // withProxyConnectError returns err with a *net.OpError [ProxyConnectErrorOf]

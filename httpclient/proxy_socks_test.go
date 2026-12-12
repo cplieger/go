@@ -446,7 +446,7 @@ func checkSOCKSRefusal(t *testing.T, err error, rc socksRefusal, typed bool) {
 	if !ok {
 		t.Fatalf("ProxyConnectErrorOf(%q) = false, want reason %s", safe, rc.reason)
 	}
-	if got := pce.ProxyConnectReason(); got != rc.reason {
+	if got := pce.ProxyConnectReason().String(); got != rc.reason {
 		t.Errorf("ProxyConnectReason() = %q, want %q", got, rc.reason)
 	}
 	assertRendersNone(t, "ProxyConnectErrorOf's value", pce, rc.markers)

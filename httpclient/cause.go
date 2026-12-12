@@ -127,7 +127,7 @@ func isTLSFailure(err error) bool {
 // proxyconnect *net.OpError above it hides from isTLSFailure's match.
 func isProxyTLSFailure(err error) bool {
 	pce, ok := ProxyConnectErrorOf(err)
-	return ok && pce.reason == proxyTLSFailed
+	return ok && pce.reason == ProxyTLSFailed
 }
 
 // isProxyHangUp reports a proxy that closed the connection before the tunnel
@@ -135,7 +135,7 @@ func isProxyTLSFailure(err error) bool {
 // elsewhere.
 func isProxyHangUp(err error) bool {
 	pce, ok := ProxyConnectErrorOf(err)
-	return ok && pce.reason == proxyDialFailed && errors.Is(unbox(pce.cause), io.EOF)
+	return ok && pce.reason == ProxyDialFailed && errors.Is(unbox(pce.cause), io.EOF)
 }
 
 func isDNSFailure(err error) bool {

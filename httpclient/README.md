@@ -77,7 +77,7 @@ if err := httpclient.CheckStatus(resp); err != nil {
 - Status and errors: `CheckStatus`, the `StatusError` type with its `ErrUnauthorized`, `ErrForbidden`, `ErrRateLimited` and `ErrServerError` sentinels, and the `ResponseTooLargeError` type.
 - Redirects: `DefaultRedirectPolicy`, `RefuseAllRedirects` and `RedirectPolicy` with its `RedirectOption` options, the `CheckRedirect` shape they share, and the `RedirectRefusedError` every hard refusal returns, whose `RedirectReason` names the rule.
 - TLS: `CATransport` pins a private CA and returns `ErrNoCertsInPEM` for PEM data holding no certificate, `CloneDefaultTransport`, and the `certtest` package for tests.
-- Proxy: `WithProxy`, the `TransportOption` that `New`, `CloneDefaultTransport` and `CATransport` take, `ProxyFunc`, which builds its function and refuses a bad value with a `ProxyError` whose `ProxyInput` and `ProxyReason` name the setting and the rule, and the `ProxyConnectError` a failed tunnel returns, with `ProxyConnectErrorOf` to read it from net/http's own error.
+- Proxy: `WithProxy`, the `TransportOption` that `New`, `CloneDefaultTransport` and `CATransport` take, `ProxyFunc`, which builds its function and refuses a bad value with a `ProxyError` whose `ProxyInput` and `ProxyReason` name the setting and the rule, and the `ProxyConnectError` a failed tunnel returns, whose `ProxyConnectReason` names how, with `ProxyConnectErrorOf` to read it from net/http's own error.
 - Redaction: `LogSafeError`, `RedactSecret`, `RedactSecretString`, `RedactTransportError`.
 - Bodies: `ReadLimitedBody`, `Drain`, `DrainClose`.
 
@@ -125,16 +125,16 @@ Credentials in the URL are sent to the proxy, as `Proxy-Authorization` or as a S
 
 net/http sends a SOCKS proxy the target's host name under either SOCKS scheme, so the proxy resolves it. A client with no SSRF guard checks no address, so it loses nothing to that. An SSRF-guarded client must not hand net/http a SOCKS proxy of either scheme, because the proxy would dial an address the guard never checked. Pass the proxy function to ssrf's `WithProxy` instead, which dials a `socks5://` proxy itself, sending the address it checked, and refuses `socks5h://`. Refusing it is ssrf's job, not `ProxyFunc`'s, which accepts the same four schemes for every client.
 
-A failed tunnel is a `*ProxyConnectError`. Its text is a fixed reason, never the proxy's address, login or answer, and its `ProxyConnectReason()` method returns the reason alone:
+A failed tunnel is a `*ProxyConnectError`. Its text is a fixed reason, never the proxy's address, login or answer. Its `ProxyConnectReason()` method returns the reason as a `ProxyConnectReason` constant, whose `String()` is the label in the error's text:
 
 | Reason | What failed | `IsTransient` |
 | --- | --- | --- |
-| `proxy_auth_required` | the proxy answered `CONNECT` with 407, or a SOCKS5 proxy refused the login or accepted none of the client's methods | false |
-| `proxy_refused` | the proxy answered `CONNECT` with a status other than 200, 407 or a 5xx, or a SOCKS5 proxy refused the target with reply 02, 07 or 08 or failed in a way httpclient does not recognise | false |
-| `proxy_unavailable` | the proxy answered `CONNECT` with a 5xx, or a SOCKS5 proxy failed on its side with reply 01, 03, 04, 05 or 06 | true |
-| `proxy_dial_failed` | the connection to the proxy failed, or the proxy closed it, reset it or did not answer before the tunnel was up | by its cause, as for a direct dial: true for a close (`CauseReset`) and a timeout (`CauseTimeout`) |
-| `proxy_lookup_failed` | the proxy's name did not resolve | true, as for any DNS failure |
-| `proxy_tls_failed` | an `https://` proxy refused the TLS handshake, such as an untrusted certificate or an alert | false, as for any TLS failure |
+| `ProxyAuthRequired`, `proxy_auth_required` | the proxy answered `CONNECT` with 407, or a SOCKS5 proxy refused the login or accepted none of the client's methods | false |
+| `ProxyRefused`, `proxy_refused` | the proxy answered `CONNECT` with a status other than 200, 407 or a 5xx, or a SOCKS5 proxy refused the target with reply 02, 07 or 08 or failed in a way httpclient does not recognise | false |
+| `ProxyUnavailable`, `proxy_unavailable` | the proxy answered `CONNECT` with a 5xx, or a SOCKS5 proxy failed on its side with reply 01, 03, 04, 05 or 06 | true |
+| `ProxyDialFailed`, `proxy_dial_failed` | the connection to the proxy failed, or the proxy closed it, reset it or did not answer before the tunnel was up | by its cause, as for a direct dial: true for a close (`CauseReset`) and a timeout (`CauseTimeout`) |
+| `ProxyLookupFailed`, `proxy_lookup_failed` | the proxy's name did not resolve | true, as for any DNS failure |
+| `ProxyTLSFailed`, `proxy_tls_failed` | an `https://` proxy refused the TLS handshake, such as an untrusted certificate or an alert | false, as for any TLS failure |
 
 A handshake that stalls past the transport's `TLSHandshakeTimeout` is `proxy_dial_failed` with `CauseTimeout`. net/http opens a tunnel on a 200 alone, so a 204 or another 2xx is `proxy_refused`. `CauseOf` answers the cause of the last three, such as `CauseDNS` for `proxy_lookup_failed`, and `errors.As` still reaches net/http's `*net.OpError` and any `*net.DNSError` under it. The `Timeout()` method answers that `*net.OpError`'s, false for a `CONNECT` answer, so a `*url.Error` holding a timed-out proxy dial still reports `Timeout()`, and `Do` still retries it.
 

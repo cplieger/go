@@ -104,7 +104,33 @@ func loadProxyTable(t *testing.T) proxyTable {
 // proxyConnectReasoner is the method set of *httpclient.ProxyConnectError.
 type proxyConnectReasoner interface {
 	error
-	ProxyConnectReason() string
+	ProxyConnectReason() httpclient.ProxyConnectReason
+}
+
+// Each ProxyConnectReason constant's String is one reasons row's label, and
+// a value outside the constants renders its number.
+func TestProxyTable_reasons_are_the_constants(t *testing.T) {
+	constants := []httpclient.ProxyConnectReason{
+		httpclient.ProxyAuthRequired, httpclient.ProxyRefused, httpclient.ProxyUnavailable,
+		httpclient.ProxyDialFailed, httpclient.ProxyLookupFailed, httpclient.ProxyTLSFailed,
+	}
+	labels := map[string]bool{}
+	for _, r := range loadProxyTable(t).Reasons {
+		labels[r.HTTPClient] = true
+	}
+	if len(labels) != len(constants) {
+		t.Errorf("the table lists %d reasons, the package %d", len(labels), len(constants))
+	}
+	for _, c := range constants {
+		if !labels[c.String()] {
+			t.Errorf("ProxyConnectReason %d renders %q, which reasons does not list", int(c), c.String())
+		}
+	}
+	for _, n := range []int{0, len(constants) + 1} {
+		if got, want := httpclient.ProxyConnectReason(n).String(), "ProxyConnectReason("+strconv.Itoa(n)+")"; got != want {
+			t.Errorf("ProxyConnectReason(%d).String() = %q, want %q", n, got, want)
+		}
+	}
 }
 
 // Every reason is named once, as ssrf's label behind "proxy_", and is what at
@@ -510,8 +536,8 @@ func TestProxyConnectError_stalled_handshake_retries_through_Do(t *testing.T) {
 	if !ok {
 		t.Fatalf("Do's error %q holds no *ProxyConnectError", httpclient.LogSafeError(err))
 	}
-	if got := pce.ProxyConnectReason(); got != "proxy_dial_failed" {
-		t.Errorf("ProxyConnectReason() = %q, want proxy_dial_failed", got)
+	if got := pce.ProxyConnectReason(); got != httpclient.ProxyDialFailed {
+		t.Errorf("ProxyConnectReason() = %v, want ProxyDialFailed", got)
 	}
 	if to, ok := any(pce).(interface{ Timeout() bool }); !ok || !to.Timeout() {
 		t.Errorf("*ProxyConnectError has Timeout() %v; want it, answering true", ok)
@@ -549,7 +575,7 @@ func checkProxyFailure(t *testing.T, err error, pc proxyCase, typed bool) {
 		if got := fmt.Sprintf("%T", pce); got != "*httpclient.ProxyConnectError" {
 			t.Errorf("%s: reason carrier is %s, want *httpclient.ProxyConnectError", label, got)
 		}
-		if got := pce.ProxyConnectReason(); got != pc.reason {
+		if got := pce.ProxyConnectReason().String(); got != pc.reason {
 			t.Errorf("%s: ProxyConnectReason() = %q, want %q", label, got, pc.reason)
 		}
 		if !strings.Contains(pce.Error(), pc.reason) {

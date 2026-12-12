@@ -35,7 +35,7 @@ func TestProxyConnectErrorOf_reads_each_reason_from_a_raw_client(t *testing.T) {
 			if !ok || pce == nil {
 				t.Fatalf("ProxyConnectErrorOf(%q) = %v, %v; want a *ProxyConnectError", httpclient.LogSafeError(err), pce, ok)
 			}
-			if got := pce.ProxyConnectReason(); got != pc.reason {
+			if got := pce.ProxyConnectReason().String(); got != pc.reason {
 				t.Errorf("ProxyConnectReason() = %q, want %q", got, pc.reason)
 			}
 			assertRendersNone(t, "ProxyConnectErrorOf's value", pce, pc.markers)
