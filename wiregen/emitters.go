@@ -762,7 +762,11 @@ func (g *generator) arbElemValue(f *fieldInfo) string {
 	}
 	switch f.Kind {
 	case kindSlice:
-		return "fc.array(" + g.arbElemExpr(f.Elem) + ", " + arbArrayConstraintsFor(f.Bounds) + ")"
+		arb := "fc.array("
+		if f.Bounds != nil && f.Bounds.unique {
+			arb = "fc.uniqueArray("
+		}
+		return arb + g.arbElemExpr(f.Elem) + ", " + arbArrayConstraintsFor(f.Bounds) + ")"
 	case kindMap:
 		if f.mapRef() {
 			return "tie(\"" + f.GoTypeName + "\")"
@@ -1158,6 +1162,18 @@ export function checkCount<A extends readonly unknown[]>(a: A, lo: number, hi: n
   if (a.length < lo || a.length > hi) {
     fail(path, ` + "`expected ${globalThis.String(lo)} to ${globalThis.String(hi)} items, got ${globalThis.String(a.length)}`" + `);
   }
+  return a;
+}
+
+/** Checks no item of a set repeats an earlier one. */
+export function checkUnique<A extends readonly unknown[]>(a: A, path = "$"): A {
+  const seen = new globalThis.Set<unknown>();
+  a.forEach((v, i) => {
+    if (seen.has(v)) {
+      fail(` + "`${path}[${globalThis.String(i)}]`" + `, "repeats an earlier item of a set");
+    }
+    seen.add(v);
+  });
   return a;
 }
 `

@@ -102,6 +102,17 @@ type Genres []Genre
 
 func (Genres) Count() (lo, hi int) { return 1, 2 }
 
+// GenreSet is a query set of one or two genres.
+type GenreSet []Genre
+
+func (GenreSet) Count() (lo, hi int) { return 1, 2 }
+func (GenreSet) Set() bool           { return true }
+
+// GenreSetQuery filters by a set of genres.
+type GenreSetQuery struct {
+	Kind GenreSet `json:"kind"`
+}
+
 // PathsQuery filters by any of up to eight paths.
 type PathsQuery struct {
 	// Path names a path to match; each value is one parameter.

@@ -29,6 +29,9 @@ type bounds struct {
 	maxItems int
 	hasRange bool
 	hasCount bool
+	// unique marks a set: Set() true, whose order and repeats carry no
+	// meaning, so the binder sorts and deduplicates it.
+	unique bool
 }
 
 // boundMethod is one method wiregen reads a bound from: its name and the
@@ -43,12 +46,14 @@ const (
 	methodRange = "Range"
 	methodBytes = "Bytes"
 	methodCount = "Count"
+	methodSet   = "Set"
 )
 
 var boundMethods = []boundMethod{
 	{methodRange, []types.BasicKind{types.Int64, types.Int64}},
 	{methodBytes, []types.BasicKind{types.Int, types.Int}},
 	{methodCount, []types.BasicKind{types.Int, types.Int}},
+	{methodSet, []types.BasicKind{types.Bool}},
 }
 
 // namedBounds reads t's bound methods. Each must have a value receiver, its
@@ -164,6 +169,9 @@ func funcDeclAt(files []*ast.File, fn *types.Func) *ast.FuncDecl {
 
 // set records method name's values, returning why they are not a bound.
 func (b *bounds) set(name string, vals []constant.Value) string {
+	if name == methodSet {
+		return b.markSet(vals[0])
+	}
 	ints := make([]int64, 0, len(vals))
 	for _, v := range vals {
 		n, exact := constant.Int64Val(v)
@@ -198,6 +206,15 @@ func (b *bounds) set(name string, vals []constant.Value) string {
 	return ""
 }
 
+// markSet records a Set method's value, returning why it marks no set.
+func (b *bounds) markSet(v constant.Value) string {
+	if !constant.BoolVal(v) {
+		return "Set answers false; an ordered list declares no Set"
+	}
+	b.unique = true
+	return ""
+}
+
 // addKeywords writes b's JSON Schema keywords into s.
 func (b *bounds) addKeywords(s map[string]any) {
 	if b == nil {
@@ -218,6 +235,9 @@ func (b *bounds) addKeywords(s map[string]any) {
 	if b.hasCount {
 		s["minItems"], s["maxItems"] = b.minItems, b.maxItems
 	}
+	if b.unique {
+		s["uniqueItems"] = true
+	}
 }
 
 // misfit returns why b cannot bound a field of fi's shape, or "": Range bounds
@@ -233,6 +253,30 @@ func (b *bounds) misfit(fi *fieldInfo) string {
 		return "declares Bytes, which bounds a string type"
 	case b.hasCount && fi.Kind != kindSlice:
 		return "declares Count, which bounds a slice type"
+	case b.unique && fi.Kind != kindSlice:
+		return "declares Set, which marks a slice type"
+	}
+	return ""
+}
+
+// setMembersRefusal is why slice type t cannot be a set, or "": the binder
+// sorts a set's members by their wire text, which only a string, integer or
+// bool that does not encode or decode itself states as its value (httpwire
+// docs/binder.md). A uint8 slice is base64 text, no list.
+func setMembersRefusal(t *types.Named) string {
+	const why = "declares Set over members with no wire text of their own; a set's members are strings, integers or bools"
+	st, ok := t.Underlying().(*types.Slice)
+	if !ok {
+		return ""
+	}
+	elem := st.Elem()
+	if marshalCodec(elem) != codecPlain || types.Implements(types.NewPointer(elem), textUnmarshaler) ||
+		types.Implements(types.NewPointer(elem), jsonUnmarshaler) {
+		return why
+	}
+	b, ok := elem.Underlying().(*types.Basic)
+	if !ok || b.Kind() == types.Uint8 || b.Kind() == types.Uintptr || b.Info()&(types.IsString|types.IsInteger|types.IsBoolean) == 0 {
+		return why
 	}
 	return ""
 }
@@ -343,6 +387,10 @@ func (b *bounds) validatorCheck(expr, path string, used *usedIdents) string {
 	if b.hasCount {
 		used.helper("checkCount")
 		expr = "checkCount(" + expr + ", " + strconv.Itoa(b.minItems) + ", " + strconv.Itoa(b.maxItems) + ", " + path + ")"
+	}
+	if b.unique {
+		used.helper("checkUnique")
+		expr = "checkUnique(" + expr + ", " + path + ")"
 	}
 	return expr
 }

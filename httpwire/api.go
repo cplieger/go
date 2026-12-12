@@ -502,7 +502,7 @@ func (a *API) sentParts(r *http.Request, ep *Endpoint) (*decoded, *Error) {
 		d.sent.path = append(d.sent.path, v)
 	}
 	if ep.Query != nil {
-		d.sent.query = sentQuery(r)
+		d.sent.query = sentQuery(r, ep.Query)
 	}
 	if ep.Headers != nil {
 		d.sent.headers = a.sentHeaders(r, ep)

@@ -88,6 +88,7 @@ A field type can declare its own limits through methods with a value receiver wh
 | `Range() (lo, hi int64)` | a signed integer type, as httpwire's `Derive` requires | `minimum`, `maximum` | `checkRange`: a safe integer from lo to hi, each end clipped to the kind's range |
 | `Bytes() (lo, hi int)` | a string type | `x-max-bytes` and `maxLength` at hi, plus `x-min-bytes` at lo when lo is above 0 | `checkBytes`: lo to hi UTF-8 bytes |
 | `Count() (lo, hi int)` | a slice type: a JSON array or an endpoint's `Query` list | `minItems`, `maxItems` | `checkCount`: lo to hi items |
+| `Set() bool`, answering true | a slice of string, integer or bool members written as themselves | `uniqueItems: true` | `checkUnique`: no item repeats an earlier one |
 
 A string's shape is never an app's pattern: it is a named format added to wiregen with a Go check, a TS check and one shared corpus. `Generate` refuses a wire type that declares `Pattern() string`, naming the field, because the only `pattern` keywords a document carries are httpwire's fixed ones (`httpwire.IsWirePattern`), which both halves check alike. A fixed set of values is an enum; another shape is an `encoding.TextUnmarshaler` with `Bytes`, checked on the server.
 

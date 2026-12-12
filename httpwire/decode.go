@@ -159,10 +159,17 @@ func decodePath(r *http.Request, ep *Endpoint) (any, bool) {
 	return pv.Interface(), true
 }
 
-// sentQuery answers every key r's query string carries, with its values
-// in request order, as far as the string parses.
-func sentQuery(r *http.Request) map[string][]string {
+// sentQuery answers every key r's query string carries, as far as the
+// string parses: with its values in request order, or, for a set field of
+// t, sorted with repeats dropped.
+func sentQuery(r *http.Request, t reflect.Type) map[string][]string {
 	vals, _ := url.ParseQuery(r.URL.RawQuery)
+	fields, _ := textFields(t)
+	for _, f := range fields {
+		if given := vals[f.name]; f.list && isSet(f.typ) && len(given) > 0 {
+			vals[f.name] = sortedTexts(given)
+		}
+	}
 	return vals
 }
 
@@ -220,23 +227,32 @@ func textValue(v reflect.Value, in string, f *textField, given []string) *errcod
 }
 
 // queryList parses every occurrence of a list field, in order, naming each
-// refused element by its index.
+// refused element by its index as sent. A set counts its distinct values
+// and binds them sorted.
 func queryList(qv reflect.Value, f *textField, given []string) []errcode.Field {
 	var c checker
 	m, _ := methodOf[counted](f.typ)
 	lo, hi := m.Count()
+	set := isSet(f.typ)
+	n := len(given)
+	if set {
+		n = len(sortedTexts(given))
+	}
 	switch {
 	case len(given) == 0 && f.optional:
 		return nil
 	case len(given) == 0:
 		c.add(f.name, errcode.FieldRequired)
 		return c.out
-	case len(given) < lo:
+	case n < lo:
 		c.addRange(f.name, span(int64(lo), int64(hi), errcode.RangeItems))
 		return c.out
-	case len(given) > hi:
+	case n > hi:
 		// The envelope keeps the first maxFields entries.
-		for i := hi; i < len(given) && len(c.out) < maxFields; i++ {
+		for _, i := range pastCount(given, hi, set) {
+			if len(c.out) == maxFields {
+				break
+			}
 			c.addRange(f.name+"["+strconv.Itoa(i)+"]", span(int64(lo), int64(hi), errcode.RangeItems))
 		}
 		return c.out
@@ -250,9 +266,33 @@ func queryList(qv reflect.Value, f *textField, given []string) []errcode.Field {
 		}
 	}
 	if len(c.out) == 0 {
+		if set {
+			list = sortSet(list)
+		}
 		qv.FieldByIndex(f.index).Set(list)
 	}
 	return c.out
+}
+
+// pastCount answers the indices of given past a list's hi values: for a
+// set, every occurrence of a value after its first hi distinct ones.
+func pastCount(given []string, hi int, set bool) []int {
+	var out []int
+	first := map[string]int{}
+	for i, text := range given {
+		k := i
+		if set {
+			var ok bool
+			if k, ok = first[text]; !ok {
+				k = len(first)
+				first[text] = k
+			}
+		}
+		if k >= hi {
+			out = append(out, i)
+		}
+	}
+	return out
 }
 
 // jsonMediaType refuses a body r does not send as application/json in
@@ -352,6 +392,7 @@ func decodeAs(t reflect.Type, b []byte, open bool) (v any, refused []errcode.Fie
 		w.applyRefusals()
 		return nil, w.out, err
 	}
+	(&setSorter{reaches: map[reflect.Type]bool{}}).sort(ptr.Elem())
 	return ptr.Elem().Interface(), nil, nil
 }
 
@@ -888,10 +929,25 @@ func (w *boundWalk) list(t reflect.Type, path string) {
 	}
 	w.read()
 	start, n := len(w.fields), 0
+	set := isSet(t)
+	var members map[string]bool
+	if set {
+		members = map[string]bool{}
+	}
 	for ; w.more(); n++ {
-		w.value(t.Elem(), path+"["+strconv.Itoa(n)+"]")
+		at := path + "[" + strconv.Itoa(n) + "]"
+		if !set {
+			w.value(t.Elem(), at)
+			continue
+		}
+		raw := w.readValue()
+		w.within(raw, func() { w.value(t.Elem(), at) })
+		members[jsonMemberText(t.Elem(), raw)] = true
 	}
 	w.read()
+	if set {
+		n = len(members)
+	}
 	if c, ok := methodOf[counted](t); ok && t.Kind() == reflect.Slice {
 		if lo, hi := c.Count(); n < lo || n > hi {
 			f := errcode.Field{Path: path, Code: errcode.FieldRange, Range: span(int64(lo), int64(hi), errcode.RangeItems)}

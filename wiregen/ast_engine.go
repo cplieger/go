@@ -1511,6 +1511,8 @@ func (e *astEngine) applyBounds(t *types.Named, fullName string, fi *fieldInfo) 
 	}
 	if why := b.misfit(fi); why != "" {
 		fi.refuse(fullName + " " + why)
+	} else if why := setMembersRefusal(t); b.unique && why != "" {
+		fi.refuse(fullName + " " + why)
 	}
 	fi.Bounds = b
 	// A Range on a non-integer leaves IntRange nil; misfit refused it above.

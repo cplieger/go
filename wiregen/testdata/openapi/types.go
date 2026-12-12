@@ -213,6 +213,30 @@ type TextRange string
 // Range is empty and bounds no integer.
 func (TextRange) Range() (lo, hi int64) { return 5, 1 }
 
+// SetScalar declares Set on a type that is no list.
+type SetScalar string
+
+// Set marks no list.
+func (SetScalar) Set() bool { return true }
+
+// FalseSet declares Set false.
+type FalseSet []Name
+
+// Set answers false, which makes no set.
+func (FalseSet) Set() bool { return false }
+
+// LevelSet is a set of a type that decodes from text itself.
+type LevelSet []Level
+
+// Set marks LevelSet a set.
+func (LevelSet) Set() bool { return true }
+
+// CodedSet is a set of structs.
+type CodedSet []Coded
+
+// Set marks CodedSet a set.
+func (CodedSet) Set() bool { return true }
+
 // Misbound gathers the refused bounds.
 type Misbound struct {
 	A BadRange     `json:"a"`
@@ -222,6 +246,25 @@ type Misbound struct {
 	E TextRange    `json:"e"`
 	F CrossedBytes `json:"f"`
 	G HugeBytes    `json:"g"`
+	H SetScalar    `json:"h"`
+	I FalseSet     `json:"i"`
+	J LevelSet     `json:"j"`
+	K CodedSet     `json:"k"`
+}
+
+// Names is a set of one to three names.
+type Names []Name
+
+// Count bounds Names.
+func (Names) Count() (lo, hi int) { return 1, 3 }
+
+// Set marks Names a set: order and repeats carry no meaning.
+func (Names) Set() bool { return true }
+
+// Tagged holds a set and an ordered list of the same members.
+type Tagged struct {
+	Tags  Names `json:"tags"`
+	Order Files `json:"order"`
 }
 
 // Wide holds a string bounded past 32 bits.
