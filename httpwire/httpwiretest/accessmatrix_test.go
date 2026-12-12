@@ -1,6 +1,7 @@
 package httpwiretest_test
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"os"
@@ -450,4 +451,37 @@ func matrixDoc(t *testing.T) []byte {
 		t.Fatal(err)
 	}
 	return doc
+}
+
+// AccessMatrix binds an adapter's rows to stubs too, on copies of the
+// table's adapters, and reads codes from the folded catalog: the adapter's
+// own binding never runs, and the caller's adapter keeps it.
+func TestAccessMatrixAdapter(t *testing.T) {
+	var calls atomic.Int64
+	toasts := &httpwire.Adapter{
+		Name:  "toasthttp",
+		Specs: map[errcode.Code]httpwire.Spec{"toast_gone": {Status: http.StatusNotFound, Remediation: "Read the toasts again."}},
+		Endpoints: []httpwire.Endpoint{{
+			Name: "toasts.read", Method: http.MethodGet, Path: "/toasts", Summary: "Read the toasts", Description: "Reads the toasts.",
+			Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}}, Codes: []errcode.Code{"toast_gone"}, Adapter: "toasthttp",
+		}},
+		Bindings: []httpwire.Binding{httpwire.Bind("toasts.read", func(context.Context, httpwire.Call[httpwire.None, httpwire.None, httpwire.None, httpwire.None]) (httpwire.None, error) {
+			calls.Add(1)
+			return httpwire.None{}, nil
+		})},
+	}
+	tb := matrixTable(t)
+	tb.Adapters = []httpwire.AdapterUse{{Adapter: toasts, Mount: []string{"toasts.read"}}}
+	g := newMatrixGuard()
+	g.want["toasts.read"] = slices.Clone(matrixWant["me.read"])
+	r := record(t, func(rt testing.TB) { httpwiretest.AccessMatrix(rt, tb, g, matrixCredentials(), matrixOptions(t)...) })
+	for _, s := range r.failures {
+		t.Errorf("AccessMatrix failed a table listing an adapter: %s", s)
+	}
+	if n := calls.Load(); n != 0 {
+		t.Errorf("the adapter's own binding ran %d times, want a stub in its place", n)
+	}
+	if b := toasts.Bindings; len(b) != 1 {
+		t.Errorf("the caller's adapter holds %d bindings, want its own one", len(b))
+	}
 }

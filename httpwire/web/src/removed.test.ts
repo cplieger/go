@@ -112,3 +112,10 @@ describe("maintenance", () => {
     expect(WIRE_CODES).not.toContain("maintenance");
   });
 });
+
+// errcode's field fact: the envelope's field types are named as the Go ones are.
+describe("the field error types", () => {
+  it.each(["FieldError", "FieldRange"])("%s is not exported", (name) => {
+    expect(mainIndex).not.toMatch(new RegExp(`\\b${name}\\b`));
+  });
+});

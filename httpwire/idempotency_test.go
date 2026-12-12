@@ -35,6 +35,7 @@ type (
 		Created bool   `json:"created"`
 	}
 	jobBody struct {
+		Tag  *string `json:"tag,omitempty"`
 		Kind string  `json:"kind"`
 		Note string  `json:"note,omitempty"`
 		Size jobSize `json:"size"`
@@ -628,9 +629,9 @@ func TestWhatIsKept(t *testing.T) {
 // a success past it is refused by KeepAnswer, so its run commits nothing.
 func TestAnAnswerPastMaxAnswerIsNeverKept(t *testing.T) {
 	kf := newKeyed(t, httpwire.IdempotencyOptions{MaxAnswer: kib}, nil)
-	fields := make([]httpwire.FieldError, 10)
+	fields := make([]errcode.Field, 10)
 	for i := range fields {
-		fields[i] = httpwire.FieldError{Path: "items[" + strconv.Itoa(i) + "]", Code: "invalid", Message: strings.Repeat("m", 200)}
+		fields[i] = errcode.Field{Path: "items[" + strconv.Itoa(i) + "]." + strings.Repeat("m", 200), Code: errcode.FieldRequired}
 	}
 	for name, tc := range map[string]struct {
 		answer func() (jobAnswer, error)

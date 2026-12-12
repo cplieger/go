@@ -1,6 +1,8 @@
 package httpwire_test
 
 import (
+	"context"
+	"log/slog"
 	"maps"
 	"net/http"
 	"slices"
@@ -152,8 +154,7 @@ type codesGuard struct {
 func (g codesGuard) Codes(httpwire.Access) []errcode.Code { return g.codes }
 
 // Derive refuses a row of the binder's whose own codes hold a PreLookup
-// code, so a kept refusal never carries pre_lookup (replay-record "No
-// effect", owner ruling 13).
+// code, so a kept refusal never carries pre_lookup.
 func TestDeriveRefusesARowsOwnPreLookupCode(t *testing.T) {
 	tb := fixtureTable(t)
 	i := slices.IndexFunc(tb.Endpoints, func(ep httpwire.Endpoint) bool { return ep.Name == "jobs.start" })
@@ -252,5 +253,59 @@ func TestAWireCodeMutatedOutOfPreLookupAnswersInternalNotRun(t *testing.T) {
 	rec := answer(f, request(http.MethodPost, "/api/archive", "", "Wire-Version", "other"))
 	if codeOf(t, rec) != "internal_not_run" {
 		t.Errorf("an unflagged wire_mismatch at wire answered %d %s, want internal_not_run", rec.Code, rec.Body)
+	}
+}
+
+// The handler of a GET row that is not Keyed answers a guard code its row
+// lists in Codes as returned or written, with the catalog's status and
+// remediation, whatever the guard gives the row's Access; a write's handler
+// or a row that does not list it still answers internal_error, logged.
+func TestReadRowGuardCode(t *testing.T) {
+	forbidden := &httpwire.Error{Code: "auth_forbidden"}
+	for name, tc := range map[string]struct {
+		row, method, path, body string
+		header                  []string
+		listed, write           bool
+		status                  int
+		code                    errcode.Code
+	}{
+		"a listing GET row's handler returning it":  {"jobs.get", http.MethodGet, "/api/jobs/a", "", nil, true, false, http.StatusForbidden, "auth_forbidden"},
+		"a listing Stream row's handler writing it": {"live.stream", http.MethodGet, "/api/stream", "", nil, true, true, http.StatusForbidden, "auth_forbidden"},
+		"a GET row that does not list it":           {"jobs.list", http.MethodGet, "/api/jobs", "", nil, false, false, http.StatusInternalServerError, "internal_error"},
+		"a write row's handler returning it":        {"settings.save", http.MethodPatch, "/api/settings", `{"name":"x"}`, []string{"If-Match", fixtureIfMatch}, false, false, http.StatusInternalServerError, "internal_error"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := newCase(t)
+			sink := &logSink{}
+			c.opts["logger"] = httpwire.WithLogger(slog.New(sink))
+			if tc.listed {
+				row(c.tb, tc.row).Codes = append(row(c.tb, tc.row).Codes, "auth_forbidden")
+			}
+			switch {
+			case tc.write:
+				c.binds[tc.row] = httpwire.BindStream(tc.row, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					c.tb.Catalog.WriteError(w, r, forbidden)
+				}))
+			case tc.row == "jobs.get":
+				c.binds[tc.row] = httpwire.Bind(tc.row, func(context.Context, httpwire.Call[jobParams, noQ, noB, noH]) (job, error) { return job{}, forbidden })
+			case tc.row == "jobs.list":
+				c.binds[tc.row] = httpwire.Bind(tc.row, func(context.Context, httpwire.Call[noP, jobQuery, noB, noH]) ([]job, error) { return nil, forbidden })
+			default:
+				c.binds[tc.row] = httpwire.Bind(tc.row, func(context.Context, httpwire.Call[noP, noQ, otherBody, noH]) (httpwire.None, error) {
+					return httpwire.None{}, forbidden
+				})
+			}
+			rec := answer(c.mustBuild(t), request(tc.method, tc.path, tc.body, tc.header...))
+			env := envelopeOf(t, rec)
+			if rec.Code != tc.status || env.Code != tc.code {
+				t.Errorf("answered %d %s, want %d %s", rec.Code, env.Code, tc.status, tc.code)
+			}
+			if tc.listed && env.Remediation != "Sign in." {
+				t.Errorf("remediation %q, want the catalog's", env.Remediation)
+			}
+			if logged := sink.has("ERROR"); logged == tc.listed {
+				t.Errorf("an ERROR line logged = %v, want %v: %v", logged, !tc.listed, sink.all())
+			}
+		})
 	}
 }

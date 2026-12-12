@@ -2,14 +2,18 @@ package httpwire
 
 import (
 	"bytes"
+	"cmp"
 	"context"
-	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"log/slog"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
+	"time"
 
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpserver/v3"
 )
 
@@ -46,11 +50,12 @@ func (a *API) writeAnswer(w http.ResponseWriter, r *http.Request, ep *Endpoint, 
 		}
 	}
 	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(body); err != nil {
+	if err := jsonv2.MarshalWrite(&buf, body, answerOptions); err != nil {
 		a.log().ErrorContext(r.Context(), "httpwire: a handler's answer does not encode as JSON", "row", ep.Name, "code", codeInternal, "error_type", errType(err))
 		a.table.Catalog.WriteError(w, r, &Error{Code: codeInternal})
 		return
 	}
+	buf.WriteByte('\n')
 	httpserver.JSONHeaders(w)
 	rep.setHeaders(w.Header())
 	w.WriteHeader(code)
@@ -112,16 +117,16 @@ func (a *API) writeError(w http.ResponseWriter, r *http.Request, ep *Endpoint, e
 }
 
 // mapError answers a handler's error: its *Error when the row's union holds
-// the code, else the first owner sentinel it wraps, with the sentinel's own
-// text, since the wrapped text may name paths. Anything else is a bug,
-// answered internal_error.
+// the code, else the answer of the first owner entry it matches. Anything
+// else is a bug, answered internal_error.
 func (a *API) mapError(r *http.Request, ep *Endpoint, err error) *Error {
 	ctx := r.Context()
 	e, isErr := errors.AsType[*Error](err)
 	if isErr && e != nil && slices.Contains(ep.Errors, e.Code) {
 		return e
 	}
-	if owned := a.ownerError(ctx, ep, err); owned != nil {
+	owned, tableCode := a.ownerError(ctx, ep, err)
+	if owned != nil {
 		return owned
 	}
 	level := slog.LevelError
@@ -134,23 +139,89 @@ func (a *API) mapError(r *http.Request, ep *Endpoint, err error) *Error {
 	case isErr:
 		a.log().Log(ctx, level, "httpwire: a handler answered a code outside its row's union", append([]any{attrRow, ep.Name}, a.table.Catalog.codeAttr(e.Code)...)...)
 	default:
-		a.log().Log(ctx, level, "httpwire: a handler's error matches no code of its row", "row", ep.Name, "code", codeInternal, "error_type", errType(err))
+		args := []any{attrRow, ep.Name, attrCode, codeInternal, "error_type", errType(err)}
+		if tableCode != "" {
+			args = append(args, "table_code", tableCode)
+		}
+		a.log().Log(ctx, level, "httpwire: a handler's error matches no code of its row", args...)
 	}
 	return &Error{Code: codeInternal}
 }
 
-// ownerError answers the code of the first owner sentinel err wraps, or
-// nil.
-func (a *API) ownerError(ctx context.Context, ep *Endpoint, err error) *Error {
-	for _, o := range ep.Owners {
-		for _, oc := range o.Codes {
-			if errors.Is(err, oc.Err) {
-				if spec, _ := a.table.Catalog.Lookup(oc.Code); spec.Status >= http.StatusInternalServerError {
-					a.log().WarnContext(ctx, "httpwire: a handler answered a server-side owner code", "row", ep.Name, "code", oc.Code)
+// ownerError answers the first entry err matches of ep's owners, then of
+// the table's, a table-level one only for a code in ep's union; else nil,
+// with the code of a table-level entry it matched outside the union.
+func (a *API) ownerError(ctx context.Context, ep *Endpoint, err error) (*Error, errcode.Code) {
+	var outside errcode.Code
+	for _, set := range []struct {
+		owners []*Owner
+		table  bool
+	}{{ep.Owners, false}, {a.table.Owners, true}} {
+		for _, o := range set.owners {
+			for _, oc := range o.Codes {
+				matched := oc.match(err)
+				switch {
+				case matched == nil:
+				case set.table && !slices.Contains(ep.Errors, oc.Code):
+					outside = cmp.Or(outside, oc.Code)
+				default:
+					return a.ownerAnswer(ctx, ep, o, oc, matched), ""
 				}
-				return &Error{Code: oc.Code, Message: oc.Err.Error()}
 			}
 		}
 	}
-	return nil
+	return nil, outside
+}
+
+// match answers the error oc's answer is built from, nil when err does not
+// match: err itself for an Err entry, so an Answer reads a wrapping type's
+// facts with errors.As, and the value errors.As finds for a Type entry.
+func (oc OwnerCode) match(err error) error {
+	if oc.Type == nil {
+		if errors.Is(err, oc.Err) {
+			return err
+		}
+		return nil
+	}
+	target := reflect.New(oc.Type)
+	if !errors.As(err, target.Interface()) {
+		return nil
+	}
+	matched, _ := reflect.TypeAssert[error](target.Elem()) // Derive holds Type to an error type
+	return matched
+}
+
+// ownerAnswer is oc's answer to matched. With no Answer, an Err entry
+// answers with the sentinel's own text, since the wrapped text may name
+// paths, and a Type entry with none, since its text may too, but with the
+// fields of an errcode.FieldErrors matched holds.
+func (a *API) ownerAnswer(ctx context.Context, ep *Endpoint, o *Owner, oc OwnerCode, matched error) *Error {
+	var e *Error
+	switch {
+	case oc.Answer != nil:
+		e = oc.Answer(matched, time.Now())
+	case oc.Type != nil:
+		e = &Error{Code: oc.Code}
+		if fields, ok := errors.AsType[errcode.FieldErrors](matched); ok {
+			e.Fields = fields
+		}
+	default:
+		e = &Error{Code: oc.Code, Message: oc.Err.Error()}
+	}
+	switch {
+	case e == nil:
+		a.log().ErrorContext(ctx, "httpwire: an owner's Answer returned nil, answered internal_error", attrRow, ep.Name, "owner", o.Name, attrCode, oc.Code)
+		return &Error{Code: codeInternal}
+	case e.Code != oc.Code:
+		returned := []any{"returned_bytes", len(e.Code)}
+		if _, ok := a.table.Catalog.Lookup(e.Code); ok {
+			returned = []any{"returned", e.Code}
+		}
+		a.log().ErrorContext(ctx, "httpwire: an owner's Answer returned another code, answered internal_error", append([]any{attrRow, ep.Name, "owner", o.Name, attrCode, oc.Code}, returned...)...)
+		return &Error{Code: codeInternal}
+	}
+	if spec, _ := a.table.Catalog.Lookup(oc.Code); spec.Status >= http.StatusInternalServerError {
+		a.log().WarnContext(ctx, "httpwire: a handler answered a server-side owner code", "row", ep.Name, "code", oc.Code)
+	}
+	return e
 }

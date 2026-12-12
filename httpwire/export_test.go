@@ -10,10 +10,6 @@ import (
 	"github.com/cplieger/go/errcode"
 )
 
-// FieldCodes is the field-code map's codes in the order the TS half's
-// SCHEMA_FIELD_CODES lists them.
-var FieldCodes = []string{FieldCodeMalformed, FieldCodeRequired, FieldCodeUnknown, FieldCodeEnum, FieldCodeUnion, FieldCodeRange, FieldCodePattern}
-
 // CatalogCodes answers every code c holds, sorted.
 func CatalogCodes(c *Catalog) []errcode.Code {
 	return slices.Sorted(maps.Keys(c.specs))
@@ -55,11 +51,25 @@ func RefuseKeyed() Option { return func(o *options) { o.keyed = false } }
 
 // CheckBodyAs answers the refusals the binder's typed stage finds in body
 // for a request of type t.
-func CheckBodyAs(t reflect.Type, body []byte) []FieldError {
+func CheckBodyAs(t reflect.Type, body []byte) []errcode.Field {
 	_, refused, _ := decodeAs(t, body, false)
+	return refused
+}
+
+// CheckAnswerAs answers the refusals the open walk an answer is read with
+// finds in body for type t.
+func CheckAnswerAs(t reflect.Type, body []byte) []errcode.Field {
+	_, refused, _ := decodeAs(t, body, true)
 	return refused
 }
 
 // RequestTypeProblems answers every reason Derive refuses t as a request
 // part's type.
 func RequestTypeProblems(t reflect.Type) []string { return refusalProblems(t, map[reflect.Type]bool{}) }
+
+// DecodeBodyAs answers the value the binder's typed stage decodes from body
+// for a request of type t, or its refusals.
+func DecodeBodyAs(t reflect.Type, body []byte) (any, []errcode.Field) {
+	v, refused, _ := decodeAs(t, body, false)
+	return v, refused
+}

@@ -9,7 +9,7 @@ type IntBound struct {
 
 // Bounds answers the range of every integer member of a library wire type
 // by its JSON member name: List's offset and total, Envelope's
-// retry_after_ms, Upstream's status and FieldRange's min and max. ok is
+// retry_after_ms, Upstream's status and EnvelopeRange's min and max. ok is
 // false for any other type.
 func Bounds(t reflect.Type) (map[string]IntBound, bool) {
 	safe := IntBound{Min: -maxSafeInteger, Max: maxSafeInteger}
@@ -22,7 +22,7 @@ func Bounds(t reflect.Type) (map[string]IntBound, bool) {
 		return map[string]IntBound{"retry_after_ms": {0, maxSafeInteger}}, true
 	case t == reflect.TypeFor[Upstream]():
 		return map[string]IntBound{"status": {100, 599}}, true
-	case t == reflect.TypeFor[FieldRange]():
+	case t == reflect.TypeFor[EnvelopeRange]():
 		return map[string]IntBound{"min": safe, "max": safe}, true
 	}
 	return nil, false

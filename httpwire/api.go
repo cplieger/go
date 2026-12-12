@@ -173,6 +173,11 @@ func (a *API) allowed(r *http.Request) string {
 	return strings.Join(allow, ", ")
 }
 
+// mountsCrossOrigin reports whether the binder mounts httpserver.CrossOrigin
+// on t's writes, and so whether a write row's union holds
+// cross_origin_refused: exactly when t has a SchemeAPIKeyCookie scheme.
+func mountsCrossOrigin(t *Table) bool { return len(credentialCookies(t.Schemes)) > 0 }
+
 // credentialCookies answers the Param of every SchemeAPIKeyCookie scheme,
 // in table order.
 func credentialCookies(schemes []Scheme) []string {
@@ -202,7 +207,7 @@ func (a *API) rowHandler(ep *Endpoint, b *Binding) http.Handler {
 		h = a.keyRate(h)
 	}
 	h = a.admit(ep, a.expected(ep, h))
-	if isWrite(ep.Method) && len(a.cookies) > 0 {
+	if isWrite(ep.Method) && mountsCrossOrigin(a.table) {
 		h = httpserver.CrossOrigin(h, httpserver.ErrorResponder(a.table.Catalog.Responder()), httpserver.CrossOriginConfig{
 			Origins: a.o.origins, CredentialCookies: a.cookies,
 		})
@@ -269,7 +274,7 @@ func (a *API) decoded(ep *Endpoint, b *Binding) http.Handler {
 // one with no body, announced (Content-Length: 0) or found empty on its
 // first read, since a bytes row's body is required.
 func uploadPresent(r *http.Request, limit int) *Error {
-	empty := &Error{Code: codeBadBody, Message: msgEmptyBody, Fields: []FieldError{{Path: "", Code: FieldCodeRequired, Message: msgEmptyBody}}}
+	empty := &Error{Code: codeBadBody, Message: msgEmptyBody}
 	switch {
 	case r.ContentLength > int64(limit):
 		return tooLarge(limit)
@@ -497,7 +502,7 @@ func (a *API) sentParts(r *http.Request, ep *Endpoint) (*decoded, *Error) {
 		d.sent.path = append(d.sent.path, v)
 	}
 	if ep.Query != nil {
-		d.sent.query = sentQuery(r)
+		d.sent.query = sentQuery(r, ep.Query)
 	}
 	if ep.Headers != nil {
 		d.sent.headers = a.sentHeaders(r, ep)
@@ -524,8 +529,11 @@ func (a *API) wireBody(r *http.Request, ep *Endpoint, d *decoded) ([]byte, *Erro
 	if e != nil {
 		return nil, e
 	}
-	if f := wireJSON(b); f != nil {
-		return nil, &Error{Code: codeBadBody, Message: "the body does not match this request", Fields: []FieldError{*f}}
+	if len(b) == 0 {
+		return nil, &Error{Code: codeBadBody, Message: msgEmptyBody}
+	}
+	if f := wireJSON(b, ep.Request); f != nil {
+		return nil, &Error{Code: codeBadBody, Message: "the body does not match this request", Fields: writable([]errcode.Field{*f})}
 	}
 	d.jsonBody = b
 	return b, nil
@@ -546,14 +554,14 @@ func (a *API) typed(r *http.Request, ep *Endpoint, d *decoded) *Error {
 	if ep.Query != nil {
 		v, fields := decodeQuery(r, ep)
 		if len(fields) > 0 {
-			return &Error{Code: codeBadQuery, Message: "the query does not match this request", Fields: fields}
+			return &Error{Code: codeBadQuery, Message: "the query does not match this request", Fields: writable(fields)}
 		}
 		d.query = v
 	}
 	if ep.Headers != nil {
-		v, fields := a.decodeHeaders(r, ep)
-		if len(fields) > 0 {
-			return &Error{Code: codeBadHeader, Message: "the request headers do not match this request", Fields: fields}
+		v, ok := a.decodeHeaders(r, ep)
+		if !ok {
+			return &Error{Code: codeBadHeader, Message: "the request headers do not match this request"}
 		}
 		d.headers = v
 	}
@@ -704,12 +712,14 @@ func (c *newChecker) fail(format string, args ...any) {
 	c.errs = append(c.errs, fmt.Errorf("httpwire: "+format, args...))
 }
 
-// bindings pairs each table row with its binding, refusing every miss.
-func (c *newChecker) bindings(bs []Binding) map[string]*Binding {
+// bindings pairs each table row with its binding, the app's from bs and a
+// mounted adapter row's from its adapter, refusing every miss.
+func (c *newChecker) bindings(app []Binding) map[string]*Binding {
 	rows := map[string]*Endpoint{}
 	for i := range c.t.Endpoints {
 		rows[c.t.Endpoints[i].Name] = &c.t.Endpoints[i]
 	}
+	bs := c.adapterBindings(app, rows)
 	bound := map[string]*Binding{}
 	for i := range bs {
 		b := &bs[i]
@@ -728,20 +738,52 @@ func (c *newChecker) bindings(bs []Binding) map[string]*Binding {
 			bound[b.name] = &own
 		}
 	}
+	c.checkBound(bs, bound)
+	return bound
+}
+
+// checkBound refuses a row of the app's with no binding, and each bound
+// row's binding problems; Derive refuses an adapter row with no binding.
+func (c *newChecker) checkBound(bs []Binding, bound map[string]*Binding) {
 	for i := range c.t.Endpoints {
 		ep := &c.t.Endpoints[i]
 		b := bound[ep.Name]
-		if b == nil {
-			if !slices.ContainsFunc(bs, func(b Binding) bool { return b.name == ep.Name }) {
-				c.fail("row %q has no binding", ep.Name)
+		switch {
+		case b != nil:
+			for _, p := range bindingProblems(ep, b) {
+				c.fail("%s", p)
 			}
-			continue
-		}
-		for _, p := range bindingProblems(ep, b) {
-			c.fail("%s", p)
+		case ep.Adapter == "" && !slices.ContainsFunc(bs, func(b Binding) bool { return b.name == ep.Name }):
+			c.fail("row %q has no binding", ep.Name)
 		}
 	}
-	return bound
+}
+
+// adapterBindings answers app's bindings, refusing one that names a
+// mounted adapter row, followed by each mounted row's first adapter
+// binding.
+func (c *newChecker) adapterBindings(app []Binding, rows map[string]*Endpoint) []Binding {
+	var bs []Binding
+	for _, b := range app {
+		if ep := rows[b.name]; ep != nil && ep.Adapter != "" {
+			c.fail("binding %q names row %q, which adapter %q binds", b.name, ep.Name, ep.Adapter)
+			continue
+		}
+		bs = append(bs, b)
+	}
+	for _, u := range c.t.Adapters {
+		if u.Adapter == nil {
+			continue
+		}
+		taken := map[string]bool{}
+		for _, b := range u.Adapter.Bindings {
+			if ep := rows[b.name]; ep != nil && ep.Adapter == u.Adapter.Name && !taken[b.name] {
+				taken[b.name] = true
+				bs = append(bs, b)
+			}
+		}
+	}
+	return bs
 }
 
 func (c *newChecker) firstRow(pred func(*Endpoint) bool) *Endpoint {
@@ -791,19 +833,12 @@ func bindKeyedStore(keyed bool, o *options) (time.Time, error) {
 	return bindStore(o.idem.Store, time.Now(), cmp.Or(o.logger, slog.Default()))
 }
 
-// principal names the first row that needs a principal option missing.
+// principal names the first row that needs WithCursorOwner missing;
+// Derive refuses the same row with no guard.
 func (c *newChecker) principal() {
 	ep := c.firstRow(func(ep *Endpoint) bool { return ep.Access.Class != Public })
-	if ep == nil {
-		return
-	}
-	for _, need := range []struct {
-		name    string
-		missing bool
-	}{{"WithGuard", c.o.guard == nil}, {"WithCursorOwner", c.o.cursorOwner == nil}} {
-		if need.missing {
-			c.fail("row %q: a row whose class is not Public needs %s", ep.Name, need.name)
-		}
+	if ep != nil && c.o.cursorOwner == nil {
+		c.fail("row %q: a row whose class is not Public needs WithCursorOwner", ep.Name)
 	}
 }
 

@@ -1,0 +1,380 @@
+package httpwire
+
+import (
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+
+	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/sse/v3"
+)
+
+// Adapter is everything an HTTP adapter library hands an app: its rows
+// with their bindings, the codes and owners they answer, its feed parts and
+// events, and the stream topic families it grants. The app lists it in
+// each table that serves its rows; Derive folds it into that table.
+type Adapter struct {
+	// SessionTopics answers the stream topics a session principal is
+	// granted; nil is none. API.SessionTopics keeps only the answers one of
+	// Topics grants, for sessions only.
+	SessionTopics func(Principal) []string
+	// Specs are the codes the adapter answers, folded into each derived
+	// table's catalog that lists the adapter.
+	Specs map[errcode.Code]Spec
+	// Name is ^[a-z][a-z0-9_]{0,31}$, unique in a table: each row's and
+	// code's provenance.
+	Name string
+	// Endpoints are every row the adapter serves, each with Adapter set to
+	// Name; each table selects the ones it mounts by name.
+	Endpoints []Endpoint
+	// Bindings bind each of Endpoints, one per row.
+	Bindings []Binding
+	// Owners are added to the table's Owners.
+	Owners []*Owner
+	// Topics are every stream topic family the adapter grants, through
+	// SessionTopics or any other grant it makes; each Name is unique in a
+	// table across its adapters.
+	Topics []Topic
+	// Events are app events, folded into the Feed row of each table
+	// listing the adapter, else into its one Stream row; a table with no
+	// Stream row leaves them out, and a table with several Stream rows and
+	// no Feed row is refused.
+	Events []Event
+	// Sources and Kinds are added to the table's change feed.
+	Sources []FeedSource
+	Kinds   []FeedKind
+}
+
+// AdapterUse lists one adapter in a table, naming every one of its rows as
+// mounted or skipped, so a row an adapter adds is a Derive refusal until
+// the app decides.
+type AdapterUse struct {
+	Adapter *Adapter
+	// Mount names the adapter's rows the table serves.
+	Mount []string
+	// Skip names the adapter's rows the table does not serve.
+	Skip []string
+}
+
+// Topic is one family of stream topics an adapter grants. A fixed topic is
+// exactly Name; a per-receiver topic is Name, a colon and a receiver id,
+// such as toasts:<account id>.
+type Topic struct {
+	// Name is a topic sse.ValidTopic accepts, holding no ':'.
+	Name string
+	// PerReceiver marks a family of Name + ":" + id topics, one per receiver.
+	PerReceiver bool
+}
+
+// Grants reports whether t grants topic: a fixed t grants exactly its Name,
+// and a per-receiver t grants Name + ":" + id for a non-empty id when the
+// whole topic passes sse.ValidTopic. A t whose Name is invalid grants
+// nothing. Every grant an adapter makes filters with it.
+func (t Topic) Grants(topic string) bool {
+	if !isTopicName(t.Name) || !sse.ValidTopic(topic) {
+		return false
+	}
+	if !t.PerReceiver {
+		return topic == t.Name
+	}
+	id, ok := strings.CutPrefix(topic, t.Name+":")
+	return ok && id != ""
+}
+
+// isTopicName reports whether name may name a family: a topic holding no
+// ':', so the text of a granted topic before its first ':' is the Name of
+// the one family granting it.
+func isTopicName(name string) bool {
+	return sse.ValidTopic(name) && !strings.Contains(name, ":")
+}
+
+// SessionTopics answers the stream topics every adapter of the table grants
+// p, in adapter order with each topic once, or nil when p is not a session.
+// An answer none of its adapter's Topics grants is dropped and logged at
+// Error.
+func (a *API) SessionTopics(p Principal) []string {
+	if p.Kind() != ShapeSession {
+		return nil
+	}
+	var out []string
+	for _, u := range a.table.Adapters {
+		ad := u.Adapter
+		if ad.SessionTopics == nil {
+			continue
+		}
+		kept := map[string]bool{}
+		for _, topic := range ad.SessionTopics(p) {
+			switch {
+			case kept[topic]:
+			case slices.ContainsFunc(ad.Topics, func(t Topic) bool { return t.Grants(topic) }):
+				kept[topic] = true
+				out = append(out, topic)
+			default:
+				// The answer may hold an account id, so only its family is named.
+				args := []any{"adapter", ad.Name}
+				family, _, _ := strings.Cut(topic, ":")
+				if slices.ContainsFunc(ad.Topics, func(t Topic) bool { return t.Name == family }) {
+					args = append(args, "family", family)
+				}
+				a.log().Error("httpwire: an adapter's SessionTopics answered a topic none of its Topics grants, dropped it", args...)
+			}
+		}
+	}
+	return out
+}
+
+// Adapter names the adapter whose Specs gave code, or "" for a code of
+// httpwire, httpserver or a set NewCatalog took.
+func (c *Catalog) Adapter(code errcode.Code) string {
+	return c.adapters[code]
+}
+
+// foldCatalog answers base with each adapter's Specs added, recording each
+// code's adapter, under NewCatalog's rules; base itself when no adapter
+// gives a code.
+func foldCatalog(base *Catalog, uses []AdapterUse) (*Catalog, []error) {
+	if !slices.ContainsFunc(uses, func(u AdapterUse) bool { return u.Adapter != nil && len(u.Adapter.Specs) > 0 }) {
+		return base, nil
+	}
+	c := &Catalog{specs: maps.Clone(base.specs), given: base.given, adapters: map[errcode.Code]string{}}
+	var errs []error
+	for _, u := range uses {
+		if u.Adapter == nil {
+			continue
+		}
+		name := u.Adapter.Name
+		for _, code := range slices.Sorted(maps.Keys(u.Adapter.Specs)) {
+			switch by, ok := c.adapters[code]; {
+			case base.given[code]:
+				errs = append(errs, fmt.Errorf("httpwire: code %q is given by NewCatalog's sets and adapter %q", code, name))
+			case ok:
+				errs = append(errs, fmt.Errorf("httpwire: code %q is given by adapters %q and %q", code, by, name))
+			default:
+				c.adapters[code] = name
+				if err := c.add(code, u.Adapter.Specs[code]); err != nil {
+					errs = append(errs, fmt.Errorf("httpwire: adapter %q: %s", name, strings.TrimPrefix(err.Error(), "httpwire: ")))
+				}
+			}
+		}
+	}
+	return c, errs
+}
+
+// adapterChecker checks a table's adapter listings and folds them onto t.
+type adapterChecker struct {
+	*tableChecker
+	// mounted holds each mounted row as its adapter's name and the row's,
+	// so two adapters mounting one name both reach the duplicate-name check.
+	mounted map[[2]string]bool
+}
+
+// adapters checks every AdapterUse of c.t and folds the valid ones: rows,
+// owners, feed parts, then events, and the catalog. It refuses a catalog
+// that already holds a fold, since a second fold would double every part.
+func (c *tableChecker) adapters() {
+	c.adapterRows()
+	if !c.unfolded() {
+		return
+	}
+	ac := &adapterChecker{tableChecker: c, mounted: map[[2]string]bool{}}
+	names := map[string]bool{}
+	topics := map[string]string{}
+	for i, u := range c.t.Adapters {
+		a := u.Adapter
+		switch {
+		case a == nil:
+			c.fail("Adapters[%d] has no Adapter", i)
+			continue
+		case !isSourceName(a.Name):
+			c.fail("adapter %q: the name is not ^[a-z][a-z0-9_]{0,31}$", a.Name)
+		case names[a.Name]:
+			c.fail("adapter %q is listed twice", a.Name)
+			continue
+		}
+		names[a.Name] = true
+		ac.selection(u)
+		ac.ownRows(a)
+		ac.bindings(a)
+		ac.topics(a, topics)
+	}
+	if c.t.Catalog != nil {
+		folded, errs := foldCatalog(c.t.Catalog, c.t.Adapters)
+		c.errs = append(c.errs, errs...)
+		c.t.Catalog = folded
+	}
+	ac.fold()
+}
+
+// adapterRows refuses a table row naming an adapter, before the fold adds
+// any: an adapter's rows reach a table only through its AdapterUse, so its
+// owners, codes and selection come with them.
+func (c *tableChecker) adapterRows() {
+	for i := range c.t.Endpoints {
+		ep := &c.t.Endpoints[i]
+		switch {
+		case ep.Adapter == "":
+		case slices.ContainsFunc(c.t.Adapters, func(u AdapterUse) bool { return u.Adapter != nil && u.Adapter.Name == ep.Adapter }):
+			c.fail("row %q of adapter %q is already among the table's rows: an adapter's rows come only from its AdapterUse", ep.Name, ep.Adapter)
+		default:
+			c.fail("row %q carries adapter %q, which the table's Adapters do not list: mount the adapter's rows through an AdapterUse", ep.Name, ep.Adapter)
+		}
+	}
+}
+
+// unfolded refuses a table whose catalog already holds an adapter's code,
+// the mark of a table Derive returned, reporting whether it is free of one.
+func (c *tableChecker) unfolded() bool {
+	if c.t.Catalog == nil || len(c.t.Catalog.adapters) == 0 {
+		return true
+	}
+	code := slices.Sorted(maps.Keys(c.t.Catalog.adapters))[0]
+	c.fail("the catalog already holds code %q of adapter %q: pass the table Derive was given, not its result", code, c.t.Catalog.adapters[code])
+	return false
+}
+
+// selection holds Mount and Skip to the adapter's rows, each named once
+// across both.
+func (ac *adapterChecker) selection(u AdapterUse) {
+	a := u.Adapter
+	at := fmt.Sprintf("adapter %q", a.Name)
+	rows := map[string]bool{}
+	for i := range a.Endpoints {
+		rows[a.Endpoints[i].Name] = true
+	}
+	classed := map[string]string{}
+	for _, list := range []struct {
+		field string
+		names []string
+	}{{"Mount", u.Mount}, {"Skip", u.Skip}} {
+		for _, name := range list.names {
+			switch prev, seen := classed[name]; {
+			case !rows[name]:
+				ac.fail("%s: %s names %q, which is not one of its rows", at, list.field, name)
+			case seen && prev == list.field:
+				ac.fail("%s: %s lists %q twice", at, list.field, name)
+			case seen:
+				ac.fail("%s: row %q is in both Mount and Skip", at, name)
+			default:
+				classed[name] = list.field
+				if list.field == "Mount" {
+					ac.mounted[[2]string{a.Name, name}] = true
+				}
+			}
+		}
+	}
+	for i := range a.Endpoints {
+		if name := a.Endpoints[i].Name; classed[name] == "" {
+			ac.fail("%s: row %q is neither mounted nor skipped", at, name)
+		}
+	}
+}
+
+// ownRows refuses a row of a naming another adapter than a.
+func (ac *adapterChecker) ownRows(a *Adapter) {
+	for i := range a.Endpoints {
+		if ep := &a.Endpoints[i]; ep.Adapter != a.Name {
+			ac.fail("adapter %q: row %q carries Adapter %q, not the adapter's name", a.Name, ep.Name, ep.Adapter)
+		}
+	}
+}
+
+// bindings holds the adapter's Bindings to its rows, one each.
+func (ac *adapterChecker) bindings(a *Adapter) {
+	at := fmt.Sprintf("adapter %q", a.Name)
+	bound := map[string]bool{}
+	for i := range a.Bindings {
+		name := a.Bindings[i].name
+		switch {
+		case !slices.ContainsFunc(a.Endpoints, func(ep Endpoint) bool { return ep.Name == name }):
+			ac.fail("%s: binding %q names no row of the adapter", at, name)
+		case bound[name]:
+			ac.fail("%s: row %q is bound twice", at, name)
+		}
+		bound[name] = true
+	}
+	for i := range a.Endpoints {
+		if name := a.Endpoints[i].Name; !bound[name] {
+			ac.fail("%s: row %q has no binding", at, name)
+		}
+	}
+}
+
+// topics holds the adapter's families to valid names, each declared once in
+// the table; owner maps each Name to the adapter declaring it first.
+func (ac *adapterChecker) topics(a *Adapter, owner map[string]string) {
+	at := fmt.Sprintf("adapter %q", a.Name)
+	if a.SessionTopics != nil && len(a.Topics) == 0 {
+		ac.fail("%s: SessionTopics is set and Topics declares no topic, so every topic it answers would be dropped", at)
+	}
+	declared := map[string]bool{}
+	for i, t := range a.Topics {
+		switch first, taken := owner[t.Name]; {
+		case !isTopicName(t.Name):
+			ac.fail("%s: Topics[%d] is %q, which is not a topic name: sse.ValidTopic refuses it or it holds ':'", at, i, t.Name)
+		case declared[t.Name]:
+			ac.fail("%s: topic %q is declared twice", at, t.Name)
+		case taken:
+			ac.fail("topic %q is declared by adapters %q and %q", t.Name, first, a.Name)
+		default:
+			owner[t.Name] = a.Name
+		}
+		declared[t.Name] = true
+	}
+}
+
+// fold appends each adapter's mounted rows, owners and feed parts to the
+// table in Adapters order, then its events.
+func (ac *adapterChecker) fold() {
+	t := ac.t
+	for _, u := range t.Adapters {
+		a := u.Adapter
+		if a == nil {
+			continue
+		}
+		for i := range a.Endpoints {
+			if ac.mounted[[2]string{a.Name, a.Endpoints[i].Name}] {
+				t.Endpoints = append(t.Endpoints, a.Endpoints[i])
+			}
+		}
+		for _, o := range a.Owners {
+			if !slices.Contains(t.Owners, o) {
+				t.Owners = append(t.Owners, o)
+			}
+		}
+		t.Sources = append(t.Sources, a.Sources...)
+		t.Kinds = append(t.Kinds, a.Kinds...)
+	}
+	ac.foldEvents()
+}
+
+// foldEvents appends every adapter's Events to the table's Feed row, else
+// to its one Stream row, since a Stream row's Events are that row's own;
+// several Stream rows and no Feed row leave no row to send them.
+func (ac *adapterChecker) foldEvents() {
+	t := ac.t
+	var feed *Endpoint
+	var streams []*Endpoint
+	for i := range t.Endpoints {
+		ep := &t.Endpoints[i]
+		if ep.Feed && feed == nil {
+			feed = ep
+		}
+		if ep.Kind == Stream {
+			streams = append(streams, ep)
+		}
+	}
+	if feed == nil && len(streams) == 1 {
+		feed = streams[0]
+	}
+	for _, u := range t.Adapters {
+		switch a := u.Adapter; {
+		case a == nil || len(a.Events) == 0:
+		case feed != nil:
+			feed.Events = append(feed.Events, a.Events...)
+		case len(streams) > 1:
+			ac.fail("adapter %q declares Events, and the table has several Stream rows and no Feed row to send them", a.Name)
+			return
+		}
+	}
+}

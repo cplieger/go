@@ -27,6 +27,7 @@ const (
 	codeBadBody         = "bad_body"
 	codeMediaType       = "unsupported_media_type"
 	codeWire            = "wire_mismatch"
+	codeCrossOrigin     = "cross_origin_refused"
 	codeAccounts        = "accounts_unavailable"
 	codeIfMatchReq      = "if_match_required"
 	codeIfMatchBad      = "if_match_invalid"
@@ -67,7 +68,7 @@ const (
 var libraryCodes = map[errcode.Code]errcode.Spec{
 	codeBadBody:         {Status: http.StatusBadRequest, Remediation: "Fix the request body as the fields describe, then resend it.", NoEffect: true},
 	codeBadQuery:        {Status: http.StatusBadRequest, Remediation: "Fix the query parameters as the fields describe, then resend the request.", NoEffect: true},
-	codeBadHeader:       {Status: http.StatusBadRequest, Remediation: "Fix the request headers as the fields describe, then resend the request.", NoEffect: true},
+	codeBadHeader:       {Status: http.StatusBadRequest, Remediation: "Fix the request headers, then send the request again.", NoEffect: true},
 	codeBodyTooLarge:    {Status: http.StatusRequestEntityTooLarge, Remediation: "Send a smaller request body.", NoEffect: true},
 	codeUploadOverCap:   {Status: http.StatusRequestEntityTooLarge, Remediation: "The body went over its cap while the request ran, so part of it may have taken effect. Read the result, then send a smaller body."},
 	codeMediaType:       {Status: http.StatusUnsupportedMediaType, Remediation: "Send the body as JSON, with Content-Type: application/json.", NoEffect: true},
@@ -83,7 +84,7 @@ var libraryCodes = map[errcode.Code]errcode.Spec{
 	codeInFlight:        {Status: http.StatusConflict, Remediation: "Wait, then resend with the same Idempotency-Key to get the first request's answer.", NoEffect: true},
 	codeStoreFull:       {Status: http.StatusServiceUnavailable, Remediation: "Wait for earlier keyed requests to expire, then retry.", NoEffect: true},
 	"upgrade_required":  {Status: http.StatusBadRequest, Remediation: "Install the client release the message names.", NoEffect: true},
-	codeHeld:            {Status: http.StatusTooManyRequests, Remediation: "Wait for an open request to end, then retry.", NoEffect: true},
+	codeHeld:            {Status: http.StatusTooManyRequests, Remediation: "Wait for an open request or stream to end, then retry.", NoEffect: true},
 	codePerson:          {Status: http.StatusForbidden, Remediation: "Do this from a signed-in session; an API key cannot.", NoEffect: true},
 	codeStoreDown:       {Status: http.StatusServiceUnavailable, Remediation: "Wait for the server's data store to open, then retry.", NoEffect: true},
 	codeAccounts:        {Status: http.StatusServiceUnavailable, Remediation: "Wait for the server's account store to open, then retry.", NoEffect: true},
@@ -95,7 +96,7 @@ var libraryCodes = map[errcode.Code]errcode.Spec{
 	codeOtherSlot:       {Status: http.StatusConflict, Remediation: "This key belongs to another sign-in; read the outcome before acting again.", NoEffect: true},
 	codeNotRun:          {Status: http.StatusInternalServerError, Remediation: "The server failed before running the request, and nothing ran. Retry it; if it fails again, report its request id.", NoEffect: true},
 	codeAccountMismatch: {Status: http.StatusConflict, Remediation: "Another account is signed in on this server now; reload, then act again as that account or sign in again.", NoEffect: true},
-	codeInvalidBody:     {Status: http.StatusBadRequest, Remediation: "Fix the request body as the fields describe, then resend it under a new key.", NoEffect: true},
+	codeInvalidBody:     {Status: http.StatusBadRequest, Remediation: "Fix the fields the error names, then send the request again.", NoEffect: true},
 	codeInvalidPath:     {Status: http.StatusNotFound, Remediation: "Check the path's values; nothing is served at them.", NoEffect: true},
 }
 
@@ -125,7 +126,7 @@ var libraryDelays = map[errcode.Code]time.Duration{
 // NoEffect (not_found, method_not_allowed, host_not_allowed,
 // loopback_only), since PreLookup says nothing ran.
 var serverPreLookup = map[errcode.Code]bool{
-	"cross_origin_refused": true, "host_not_allowed": false, "loopback_only": false, codeMethod: false,
+	codeCrossOrigin: true, "host_not_allowed": false, "loopback_only": false, codeMethod: false,
 	"not_found": false, "rate_limited": true, "too_many_auth_failures": true,
 	"bad_request": false, "internal_error": false, "precondition_failed": false, "timeout": false, "ui_unbuilt": false,
 }
@@ -150,6 +151,10 @@ type Spec struct {
 // it is safe for concurrent use.
 type Catalog struct {
 	specs map[errcode.Code]Spec
+	// given are the codes NewCatalog's sets gave, which no adapter may give.
+	given map[errcode.Code]bool
+	// adapters names the adapter each folded code came from.
+	adapters map[errcode.Code]string
 }
 
 // NewCatalog returns the catalog of httpwire's and httpserver's codes plus
@@ -161,7 +166,7 @@ type Catalog struct {
 // internal_error, a RetryAfter under a second or off a NoEffect 503, and a
 // built-in code given other flags, status or delay, all in one error.
 func NewCatalog(sets ...map[errcode.Code]Spec) (*Catalog, error) {
-	c := &Catalog{specs: builtinSpecs()}
+	c := &Catalog{specs: builtinSpecs(), given: map[errcode.Code]bool{}}
 	var errs []error
 	given := map[errcode.Code]int{}
 	for i, set := range sets {
@@ -171,6 +176,7 @@ func NewCatalog(sets ...map[errcode.Code]Spec) (*Catalog, error) {
 				continue
 			}
 			given[code] = i
+			c.given[code] = true
 			if err := c.add(code, set[code]); err != nil {
 				errs = append(errs, err)
 			}
@@ -320,17 +326,22 @@ func (c *Catalog) WriteError(w http.ResponseWriter, r *http.Request, e *Error) {
 	}
 	h := w.Header()
 	deleteFold(h, "Content-Length")
-	env, status := c.envelope(r, e)
+	var ep *Endpoint
+	if aw != nil {
+		ep = aw.ep
+	}
+	env, status := c.envelope(r, ep, e)
 	m := markOf(row)
 	switch {
 	case m.mayHaveRun(c, env.Code):
 		logError(r, "httpwire: a row whose handler ran answered a code saying nothing ran, answered internal_error", "code", env.Code)
-		env, status = c.envelope(r, &Error{Code: codeInternal})
+		env, status = c.envelope(r, nil, &Error{Code: codeInternal})
 	case m.notRun(r, c, env.Code):
-		env, status = c.envelope(r, &Error{Code: codeNotRun, Message: notRunMessage})
+		env, status = c.envelope(r, nil, &Error{Code: codeNotRun, Message: notRunMessage})
 	}
 	env.RequestID = requestID(row, h)
 	status = c.fit(r, &env, status)
+	logCode(row, env.Code)
 	noteCode(w, env.Code)
 	if h.Get(httpserver.HeaderRequestID) != env.RequestID {
 		h.Set(httpserver.HeaderRequestID, env.RequestID)
@@ -340,6 +351,14 @@ func (c *Catalog) WriteError(w http.ResponseWriter, r *http.Request, e *Error) {
 	}
 	h.Set("Cache-Control", "no-store")
 	httpserver.WriteJSONStatus(w, status, env)
+}
+
+// logCode puts a refusal's code on the access line httpserver's Logging
+// writes for r: the code alone, never its message, fields or detail.
+func logCode(r *http.Request, code errcode.Code) {
+	if r != nil {
+		httpserver.AddLogAttrs(r.Context(), slog.String(attrCode, string(code)))
+	}
 }
 
 // codeAttr names code in a log line when the catalog holds it, else only
@@ -370,14 +389,16 @@ func (c *Catalog) fit(r *http.Request, env *Envelope, status int) int {
 		default:
 			logError(r, "httpwire: an error envelope is over MaxEnvelopeBytes without fields, answered internal_error", "code", env.Code, "fields", had)
 			id := env.RequestID
-			*env, status = c.envelope(r, &Error{Code: codeInternal})
+			*env, status = c.envelope(r, nil, &Error{Code: codeInternal})
 			env.RequestID = id
 			return status
 		}
 	}
 }
 
-func (c *Catalog) envelope(r *http.Request, e *Error) (env Envelope, status int) {
+// envelope is e as written for row ep, nil outside an API, whose union a
+// field's code may come from.
+func (c *Catalog) envelope(r *http.Request, ep *Endpoint, e *Error) (env Envelope, status int) {
 	if e == nil {
 		logError(r, "httpwire: a nil *Error was answered")
 		e = &Error{Code: codeInternal}
@@ -394,6 +415,11 @@ func (c *Catalog) envelope(r *http.Request, e *Error) (env Envelope, status int)
 		spec, _ = c.Lookup(codeInternal)
 		e = &Error{Code: codeInternal}
 	}
+	fields, ok := c.fieldsOf(r, ep, e)
+	if !ok {
+		spec, _ = c.Lookup(codeInternal)
+		e = &Error{Code: codeInternal}
+	}
 	env = Envelope{Code: e.Code, Remediation: cmp.Or(e.remediation, spec.Remediation)}
 	if e.Code == codeInternal {
 		env.Message = internalMessage
@@ -401,7 +427,7 @@ func (c *Catalog) envelope(r *http.Request, e *Error) (env Envelope, status int)
 	}
 	env.Message = boundText(e.Message)
 	env.Reason = reasonOf(r, e)
-	env.Fields = boundFields(r, e.Fields)
+	env.Fields = fields
 	if wait := cmp.Or(c.specs[e.Code].RetryAfter, e.RetryAfter); wait > 0 {
 		env.RetryAfterMS = ceilDiv(wait, time.Millisecond)
 	}
@@ -439,25 +465,49 @@ func reasonOf(r *http.Request, e *Error) string {
 	return ""
 }
 
-func boundFields(r *http.Request, fields []FieldError) []FieldError {
-	if len(fields) == 0 {
+// fieldsOf words e's first maxFields fields, or answers false after logging
+// the first field errcode refuses, whose path is over the envelope's string
+// bound, or whose code is neither one of FieldCodes nor in ep's union. A log
+// line never holds the path, which can carry a key the client chose.
+func (c *Catalog) fieldsOf(r *http.Request, ep *Endpoint, e *Error) ([]EnvelopeField, bool) {
+	var out []EnvelopeField
+	for i, f := range e.Fields {
+		args := append(c.codeAttr(e.Code), "field", i)
+		if ep != nil {
+			args = append(args, attrRow, ep.Name)
+		}
+		switch {
+		case !f.Valid():
+			logError(r, "httpwire: an error's field breaks errcode's rules, answered internal_error", append(args, "problem", "invalid")...)
+			return nil, false
+		case len(f.Path) > maxEnvelopeString:
+			logError(r, "httpwire: an error's field breaks errcode's rules, answered internal_error", append(args, "problem", "path over 4096 bytes")...)
+			return nil, false
+		}
+		message, ok := fixedMessage(f.Code)
+		if spec, listed := c.Lookup(f.Code); !ok && listed && ep != nil && slices.Contains(ep.Errors, f.Code) {
+			message, ok = spec.Remediation, true
+		}
+		if !ok {
+			fieldCode := []any{"field_code_bytes", len(f.Code)}
+			if _, listed := c.Lookup(f.Code); listed {
+				fieldCode = []any{"field_code", f.Code}
+			}
+			logError(r, "httpwire: an error's field code is neither a field code nor in the row's union, answered internal_error", append(args, fieldCode...)...)
+			return nil, false
+		}
+		if len(out) < maxFields {
+			out = append(out, EnvelopeField{Path: f.Path, Code: f.Code, Message: message, Range: envelopeRange(f.Range)})
+		}
+	}
+	return out, true
+}
+
+func envelopeRange(r *errcode.Range) *EnvelopeRange {
+	if r == nil {
 		return nil
 	}
-	out := make([]FieldError, min(len(fields), maxFields))
-	for i := range out {
-		f := fields[i]
-		out[i] = FieldError{Path: boundText(f.Path), Code: boundText(f.Code), Message: boundText(f.Message)}
-		if f.Range == nil {
-			continue
-		}
-		if problem := rangeProblem(f.Code, f.Range); problem != "" {
-			logError(r, "httpwire: a field range breaks the wire rules, left out", "field", i, "problem", problem)
-			continue
-		}
-		rng := *f.Range
-		out[i].Range = &rng
-	}
-	return out
+	return &EnvelopeRange{Min: r.Min, Max: r.Max, Of: r.Of}
 }
 
 func upstreamOf(r *http.Request, e *Error) *Upstream {

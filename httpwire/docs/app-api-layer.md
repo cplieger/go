@@ -37,12 +37,12 @@ A row's name MUST be its area, any further dotted segments, then its verb, each 
 | `cancel` | a `POST` row |
 | `stream` | a `GET` row of kind `Stream` |
 
-Any other verb makes the row a custom method: a `GET` row when it only reads, otherwise a `POST` row, never a `PUT` or `DELETE` row. A custom method's path MUST end in one segment that is its verb with each `_` written as `-`, so `runners.stop_now` is `POST /api/v1/runners/{id}/stop-now`. A `GET` custom method ends in its verb the same way.
+Any other verb makes the row a custom method: a `GET` row when it only reads, otherwise a `POST` row, never a `PUT` or `DELETE` row. A custom method's path MUST end in one segment that is its verb with each `_` written as `-`, so `runners.stop_now` is `POST /api/runners/{id}/stop-now`. A `GET` custom method ends in its verb the same way.
 
 One declaration gives the router, the access checks, the document and the generated clients a single source, so they cannot disagree. The `<area>.<verb>` name is a design choice, and wiregen writes it into the document as the row's `operationId`. A reserved verb tells a client and a reviewer the row's method and answer from its name alone. AIP-136 ends a custom method's path in `:verb`; the path segment in its place is a design choice.
 
 - Rests on: [Zalando rule 100][z100], API first. [AIP-136][aip136] and [RFC 9110 section 9.2.1][rfc9110-safe] for the methods. [Zalando rule 129][z129] for kebab-case path segments.
-- API: [`httpwire.Table`][Table], [`httpwire.Endpoint`][Endpoint] with `Name`, `Method`, `Path` and `List`, [`httpwire.New`][New], [`httpwire.Bind`][Bind], [`httpwire.BindProducer`][BindProducer] for `Raw` and `Redirect` rows and [`httpwire.BindStream`][BindStream]. On this release [`httpwire.Derive`][Derive] refuses a name that is not two or more dotted segments of a lowercase letter then letters and digits, so it refuses a `_` and accepts a capital after a segment's first letter, and it checks no verb's shape. Until httpwire's Keyed tag accepts `_` and checks the shapes, each segment is one lowercase word.
+- API: [`httpwire.Table`][Table], [`httpwire.Endpoint`][Endpoint] with `Name`, `Method`, `Path` and `List`, [`httpwire.New`][New], [`httpwire.Bind`][Bind], [`httpwire.BindProducer`][BindProducer] for `Raw` and `Redirect` rows and [`httpwire.BindStream`][BindStream]. On this release [`httpwire.Derive`][Derive] refuses a name that is not two or more dot-separated segments of lowercase snake case, and it checks no verb's shape until httpwire's Keyed tag.
 
 ### 1.2 Generate from the derived table, commit the document and let CI diff it
 
@@ -53,11 +53,11 @@ The document is rendered from the same Go types the handlers use, so a diff is t
 - Rests on: [Zalando rules 101][z101] and [192][z192], a specification kept in version control and published.
 - API: [`httpwire.Derive`][Derive], [`wiregen.Registry`][Registry] with `Table` and `OpenAPI`, [`Registry.Generate`][Generate], [`wiregen.WithTSDir`][WithTSDir] set to `web/src/api`, [`wiregen.WithOpenAPIFiles`][WithOpenAPIFiles], [`httpwire.WithSchema`][WithSchema].
 
-### 1.3 Serve the product API under `/api/v1` and carry its version in `Wire-Version`
+### 1.3 Serve the product API under `/api` and carry its version in `Wire-Version`
 
-The product table's `Prefix` MUST be `/api/v1`, unchanged across the app's major versions, and the API's version MUST travel only in `Wire-Version` (10.2), never in the path. An answer that a cache may store and whose content depends on the request's `Wire-Version` MUST carry `Vary: Wire-Version`. A reverse proxy in front of the app MUST pass `Wire-Version` through unchanged in both directions.
+The product table's `Prefix` MUST be `/api`, unchanged across the app's major versions, and the API's version MUST travel only in `Wire-Version` (10.2), never in the path. An answer that a cache may store and whose content depends on the request's `Wire-Version` MUST carry `Vary: Wire-Version`. A reverse proxy in front of the app MUST pass `Wire-Version` through unchanged in both directions. `/healthz`, `/readyz` and `/metrics` stay outside the product prefix, on the ops listener. The prefix is the table's one `Prefix` constant: an app's remediation text names a path through it, never as a literal.
 
-A fixed prefix keeps every link and stored URL valid across a major change, for the reason section 11 gives. Without `Vary`, a cache could serve an answer built for one document to a client built against another. A proxy that drops the header makes every keyed write answer `wire_mismatch` (409).
+A fixed prefix keeps every link and stored URL valid across a major change, for the reason section 11 gives. A version segment that never changes, such as `/api/v1`, would carry no information and suggest a `/v2`. Without `Vary`, a cache could serve an answer built for one document to a client built against another. A proxy that drops the header makes every keyed write answer `wire_mismatch` (409).
 
 - Rests on: [Zalando rules 113][z113] and [115][z115], no URL versioning. [RFC 9110 section 12.5.5][rfc9110-vary] for `Vary`.
 - API: [`Table.Prefix`][Table] and [`httpwire.WireVersion`][WireVersion]. httpwire sets `Wire-Version` and `Cache-Control: no-store` on every answer of a table, so no row's answer is stored by a cache and none needs `Vary`. The `Vary` rule binds an answer the app serves outside its tables.
@@ -122,18 +122,20 @@ A code MUST be `<area>_<condition>` in lowercase snake case, where the area is t
 
 A code then lives beside the error that causes it, and the domain stays free of routes and handlers. A code named for its owner and state reads the same in every app that answers it.
 
-- API: [`httpwire.Owner`][Owner] with `Name`, `Sentinels`, `Outside` and `Codes`, [`httpwire.OwnerCode`][OwnerCode]. The catalog refuses a code that is not one or more of `a` to `z`, `0` to `9` and `_`; the area and the condition are the app's to choose. [`httpwiretest.Sentinels`][Sentinels] fails the owner's test when a sentinel has no code.
+A domain module that imports no httpwire names its sentinels and error types, and its adapter module supplies the `Owner`, listing the error types in `Types`: an `OwnerCode` matches one by type and builds its detail, fields or retry delay in `Answer`.
+
+- API: [`httpwire.Owner`][Owner] with `Name`, `Sentinels`, `Types`, `Outside`, `Through` and `Codes`, [`httpwire.OwnerCode`][OwnerCode] with `Err` or `Type`, `Code` and `Answer`. The catalog refuses a code that is not one or more of `a` to `z`, `0` to `9` and `_`; the area and the condition are the app's to choose. [`httpwiretest.Sentinels`][Sentinels] fails the owner's test when a sentinel or an exported error type has no code.
 
 ### 3.2 List the owners each row reaches, and give every retryable 503 its delay
 
-Each row MUST list the owners it reaches. Its error union then holds the listed owners' complete code sets and the binder's and the guard's codes that apply to it, and no other code. A store's own error reaches the wire the same way, through an owner on the row; a store outage follows 3.2's outage rule.
+Each row MUST list the owners it reaches. Its error union then holds the listed owners' complete code sets and the binder's and the guard's codes that apply to it, and no other code. An owner every row shares, such as a store's, MAY be listed once in the table's `Owners` instead: it answers on a row only a code that row's union already holds. The handler of a `GET` row that is not `Keyed` answers a guard's code, such as `auth_forbidden` for an object the principal can't read, by listing it in the row's `Codes`. A body rule the row's types cannot state, such as naming exactly one of two members, answers `invalid_body` with `fields`, listed in the row's `Codes`, never an app code of its own. A store's own error reaches the wire the same way, through an owner on the row; a store outage follows 3.2's outage rule.
 
 Every 503 whose catalog entry is retryable MUST carry that entry's fixed, positive delay as `Retry-After`, whoever writes it. Outages follow [security standard rules 12.2 and 12.3][std]. A store's outage reaches the wire through the row's `Owners`, which map the store's could-not-begin error (bolttable's `ErrClosed`) to `store_unavailable`, and the handler returns that error. Each retryable code carries its delay in its catalog entry, and httpwire writes `Retry-After` for it whoever answers: 5 seconds for httpwire's `store_unavailable`, `accounts_unavailable` and `sealing_key_unavailable`, 60 for `idempotency_store_full`, and the entry's `RetryAfter` for the app's own. The app's tests check `Retry-After` on every retryable 503 its rows can answer.
 
 A client then handles only codes the row can really answer, and the document lists them per row. A 503 with no delay leaves a client to guess when to try again.
 
 - Rests on: [Zalando rule 151][z151], every row specifies its success and error answers. [RFC 9110 section 10.2.3][rfc9110-ra] for `Retry-After`.
-- API: [`Endpoint.Owners`][Endpoint.Owners], [`Endpoint.Codes`][Endpoint.Codes], [`httpwire.Union`][Union], [`Spec`][Spec] `RetryAfter`, and [`Error.RetryAfter`][Error] for a 503 whose entry gives no delay.
+- API: [`Endpoint.Owners`][Endpoint.Owners], [`Table`][Table] `Owners`, [`Endpoint.Codes`][Endpoint.Codes], [`httpwire.Union`][Union], [`Spec`][Spec] `RetryAfter`, and [`Error.RetryAfter`][Error] for a 503 whose entry gives no delay.
 
 ### 3.3 Keep one catalog for the whole app
 
@@ -142,7 +144,7 @@ An app MUST build one catalog, in one package every table imports, and use it fo
 Two catalogs could give one code two statuses, and a client branching on the code would then be wrong on one of them.
 
 - Rests on: [AIP-193][aip193], one reason for one error across a service.
-- API: [`httpwire.Catalog`][Catalog] and [`httpwire.NewCatalog`][NewCatalog], set as [`Table.Catalog`][Table] on each table. `NewCatalog` takes every code's [`Spec`][Spec] in one call, its status, remediation, flags, retry delay and detail type included, with each library's code set and the app's passed as separate arguments. A library below httpwire that answers plain `errcode.Spec` values, such as toolbelt's `httpapi.CodeSpecs()`, joins through [`httpwire.PlainSpecs`][PlainSpecs]: `httpwire.NewCatalog(httpwire.PlainSpecs(httpapi.CodeSpecs()), appCodes)`. It refuses a code two sets both give, and a catalog never changes after it.
+- API: [`httpwire.Catalog`][Catalog] and [`httpwire.NewCatalog`][NewCatalog], set as [`Table.Catalog`][Table] on each table. `NewCatalog` takes every code's [`Spec`][Spec] in one call, its status, remediation, flags, retry delay and detail type included, with each library's code set and the app's passed as separate arguments. A library below httpwire that answers plain `errcode.Spec` values, such as toolbelt's `httpapi.CodeSpecs()`, joins through [`httpwire.PlainSpecs`][PlainSpecs]: `httpwire.NewCatalog(httpwire.PlainSpecs(httpapi.CodeSpecs()), appCodes)`. It refuses a code two sets both give, and a catalog never changes after it. An HTTP adapter library's codes come in through its [`httpwire.AdapterUse`][AdapterUse], never through `NewCatalog`: `Derive` folds them into each derived table's catalog that lists the adapter, so the base catalog holds the app's and the libraries' plain sets only.
 
 ### 3.4 Answer every error in httpwire's envelope
 
@@ -159,7 +161,7 @@ Every error answer MUST be httpwire's envelope, served as `application/json`. A 
 
 A code whose refusal carries facts, such as the ids of the accounts a credential is in use by, MUST declare one struct type as its detail in the catalog. httpwire then refuses to answer that code with a detail of another type, and the envelope carries the value as `detail`.
 
-Each entry of `fields` carries a field code in `code`, a vocabulary of its own that httpwire owns, never a wire code from the catalog. On this release the binder and the schema check answer `malformed`, `required`, `unknown`, `enum`, `union`, `range` and `pattern`, and a wire type's `Refusal` method names its own ([binder.md](binder.md)). From the response-ownership tag `pattern` is answered only for a declared header value outside visible ASCII and spaces, and a `,string` integer or an integer map key that is not one decimal spelling answers `malformed`. A length bound answers `range`.
+Each entry of `fields` carries a field code in `code`: one of errcode's eight (`malformed`, `required`, `unknown`, `enum`, `union`, `range`, `pattern`, `duplicate`), or a code of the row's union for a domain refusal that points at one field, such as `auth_username_taken`. A domain module returns them as `errcode.Field` values, often in an `errcode.FieldErrors`, and imports no httpwire; the writer words each, so no domain supplies a field's message. A wire type's `Refusal` method names a code of its own, which must be in each using row's union ([binder.md](binder.md)). From the response-ownership tag `pattern` is answered only for a declared header value outside visible ASCII and spaces, and a `,string` integer or an integer map key that is not one decimal spelling answers `malformed`. A length bound answers `range`.
 
 One envelope for every answer lets a client decode any refusal with one function, and a declared detail type gives the document and the tests a shape to check.
 
@@ -449,7 +451,7 @@ A form left open while another person signs in on that browser would otherwise s
 
 ## 11. A second API
 
-A second API MUST be a second `httpwire.Table` with its own `Prefix` and its own committed document (1.2), built with its own `httpwire.New` and sharing the app's one catalog (3.3 above). Its wire types live in that contract's own package (section 9). Its version token's major number is the app's own. The token travels in the handshake or in a header the table reads, and MUST NOT be a segment of the URL path. A fixed path prefix that is not the version token, such as `/v1` kept unchanged across majors, MAY stay. A second API MAY be served by another role of the same binary, over a connection that role dialled.
+A second API MUST be a second `httpwire.Table` with its own `Prefix` and its own committed document (1.2), built with its own `httpwire.New` and sharing the app's one catalog (3.3 above). Its wire types live in that contract's own package (section 9). Its version token's major number is the app's own. The token travels in the handshake or in a header the table reads, and MUST NOT be a segment of the URL path. A second table's `Prefix` names what it serves (`/host`, `/admin`), or is empty when its listener serves that API alone. It never holds a version segment such as `/v1`, for the reason 1.3 gives. A second API MAY be served by another role of the same binary, over a connection that role dialled.
 
 The upgrade to that connection is a row of the table, bound through httpwire's upgrade binding from the upgrade tag. httpwire admits the upgrade request through the client floor, the cross-origin check (which runs on the upgrade `GET` as on a write), the guard, `Account-Expect` and the key rate, and hands the handler the principal. The handler's WebSocket library owns the handshake, the `426` answer with the `Upgrade` header the answer requires, negotiation and the connection's end, shutdown included, since `http.Server.Shutdown` does not close upgraded connections. Until the upgrade tag the app serves no upgrade on a table.
 
@@ -506,7 +508,7 @@ An unkeyed write whose store commit is unknown answers `outcome_unknown` through
 - Every route is a row of its contract's table, the product table in `internal/wirespec`, and no `GET` row changes state (1.1).
 - Each row is named area, further segments, then verb, in lowercase snake case, a reserved verb has its shape, any other verb is a `GET` or `POST` custom method, and a custom method's path ends in its verb with `-` for `_` (1.1).
 - wiregen generates from `httpwire.Derive`'s table, the product document is `docs/openapi.json` with each other table's document beside it under its own name, the TypeScript client is in `web/src/api/`, CI regenerates the client and each document and fails on a difference, each `New` gets its own table's document through `WithSchema`, and no row declares `Headers` (1.2).
-- The product table's prefix is `/api/v1`, the version travels only in `Wire-Version`, a cacheable answer outside the tables that depends on it carries `Vary: Wire-Version`, and the proxy passes the header through unchanged (1.3).
+- The product table's prefix is `/api`, the version travels only in `Wire-Version`, a cacheable answer outside the tables that depends on it carries `Vary: Wire-Version`, the proxy passes the header through unchanged, `/healthz`, `/readyz` and `/metrics` stay outside the prefix on the ops listener, and remediation text names a path through the table's one `Prefix` constant, never as a literal (1.3).
 - No handler opens a transaction or calls an upstream, and every adapter error is translated before it leaves the owner (2.1).
 - A keyed write's replay record commits in the effect's transaction through `KeepAnswer` and is kept for the row's window across a restart, unless each row's own state refuses a resend after one, and the app passes its own store (2.2).
 - A replay record is bound to the credential identity, row, key and request, each key and session is named by its id prefixed by its kind, never a secret, a resend passes the guard, class and scope and expected-account checks before a replay, a kept answer is a receipt or a kept refusal, object access that must end inside the window ends by revoking the credential or its scope, and no `ShownOnce` row is keyed (2.4).
@@ -531,7 +533,7 @@ An unkeyed write whose store commit is unknown answers `outcome_unknown` through
 - The CLI is hand-written and decodes errors with `DecodeEnvelope` (10.1).
 - A Go client of keyed writes follows the nine steps of 10.2, sends `Wire-Version`, checks the HTTPS destination before attaching a credential, and retries at most once before any answer.
 - An editable browser view is bound to its account and sends `Account-Expect` on every write, a no-session client sends `Account-Expect: ""` on a credential-setting row and a key client sends none, the CLI and other clients the app ships send their version in the client header, and an app with clients it does not ship never requires that header (10.3).
-- A second API is a second table with its own document, its version is never a path segment though a fixed prefix may stay, and an upgrade is a row whose handler owns its handshake, `426` and shutdown (11).
+- A second API is a second table with its own document, its `Prefix` names what it serves (`/host`, `/admin`) or is empty when its listener serves it alone, its version is never a path segment, a fixed `/v1` included, and an upgrade is a row whose handler owns its handshake, `426` and shutdown (11).
 - An app with `Held` rows caps them per credential and in total through `WithHold`, and an app with `Stream` rows caps open streams per credential and in total, in its guard (12).
 - The coverage table covers every feature, screen, CLI command and endpoint by table and row, with every allowed principal exercised (13.1).
 - The tests drive the built binary with each entry's principal and transport and assert each answer's status, media type, headers and body rule, and offline commands run with the app stopped (13.2).
@@ -609,6 +611,7 @@ An unkeyed write whose store commit is unknown answers `outcome_unknown` through
 [Union]: https://pkg.go.dev/github.com/cplieger/go/httpwire#Union
 [Error]: https://pkg.go.dev/github.com/cplieger/go/httpwire#Error
 [Catalog]: https://pkg.go.dev/github.com/cplieger/go/httpwire#Catalog
+[AdapterUse]: https://pkg.go.dev/github.com/cplieger/go/httpwire#AdapterUse
 [NewCatalog]: https://pkg.go.dev/github.com/cplieger/go/httpwire#NewCatalog
 [PlainSpecs]: https://pkg.go.dev/github.com/cplieger/go/httpwire#PlainSpecs
 [Spec]: https://pkg.go.dev/github.com/cplieger/go/httpwire#Spec

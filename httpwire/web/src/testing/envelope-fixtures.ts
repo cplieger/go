@@ -12,7 +12,7 @@ export const ENVELOPE_FIXTURES: readonly {
 }[] = [
   {
     name: "catalog-bad-body-fields",
-    body: '{"code":"bad_body","message":"Fix the marked fields.","remediation":"Fix the request body as the fields describe, then resend it.","fields":[{"path":"retention.days","code":"range","message":"Use 1 to 400."},{"path":"items[1].key","code":"required","message":"Name the key."}],"request_id":"req-1"}\n',
+    body: '{"code":"bad_body","message":"Fix the marked fields.","remediation":"Fix the request body as the fields describe, then resend it.","fields":[{"path":"retention.days","code":"range","message":"The value is outside the field\'s range."},{"path":"items[1].key","code":"required","message":"The field is required."}],"request_id":"req-1"}\n',
     valid: true,
   },
   {
@@ -27,7 +27,7 @@ export const ENVELOPE_FIXTURES: readonly {
   },
   {
     name: "catalog-field-range",
-    body: '{"code":"bad_body","message":"Fix the marked fields.","remediation":"Fix the request body as the fields describe, then resend it.","fields":[{"path":"tags","code":"range","message":"1 to 8 items","range":{"min":1,"max":8,"of":"items"}}],"request_id":"req-1"}\n',
+    body: '{"code":"bad_body","message":"Fix the marked fields.","remediation":"Fix the request body as the fields describe, then resend it.","fields":[{"path":"tags","code":"range","message":"The value is outside the field\'s range.","range":{"min":1,"max":8,"of":"items"}}],"request_id":"req-1"}\n',
     valid: true,
   },
   {

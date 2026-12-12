@@ -14,6 +14,37 @@ import (
 // can come from it.
 var opaqueDoc = []byte(`{"openapi":"3.1.0"}`)
 
+// A pointer request member is omit-only: the binder
+// refuses null on one with invalid_body and malformed on the member, while
+// a member whose type decodes itself is handed its null.
+func TestNullOnARequestMember(t *testing.T) {
+	for name, tc := range map[string]struct {
+		body string
+		code errcode.Code // "" for an answer the handler gives
+		want []string
+	}{
+		"a pointer member left out":     {withItem(t, "alias", ""), "", nil},
+		"a pointer member with a value": {withItem(t, "alias", `"b"`), "", nil},
+		"a pointer member null":         {withItem(t, "alias", "null"), "invalid_body", []string{"alias=malformed"}},
+		"a self-decoding member null":   {withItem(t, "even", "null"), "", nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := newDecodeAPI(t, opaqueDoc)
+			rec := serve(d.api, http.MethodPost, "/api/items", tc.body)
+			if tc.code == "" {
+				if rec.Code != http.StatusNoContent || !d.ran() {
+					t.Errorf("answer %d %s, ran %v; want 204 from the handler", rec.Code, rec.Body, d.ran())
+				}
+				return
+			}
+			env := envelopeOf(t, rec)
+			if rec.Code != http.StatusBadRequest || env.Code != tc.code || !slices.Equal(fieldCodes(env), tc.want) || d.ran() {
+				t.Errorf("answer %d %s %v, ran %v; want 400 %s %v", rec.Code, env.Code, fieldCodes(env), d.ran(), tc.code, tc.want)
+			}
+		})
+	}
+}
+
 // The Go type and its methods are the only request check: every rule the
 // document states is refused from the type, with the code the schema check
 // gave, except a ,string integer's or an integer map key's spelling, which
@@ -35,7 +66,7 @@ func TestTheGoTypeIsTheOnlyRequestCheck(t *testing.T) {
 		"a required member missing":          {http.MethodPost, "/api/items", withItem(t, "name", ""), 400, "invalid_body", []string{"name=required"}},
 		"a required member null":             {http.MethodPost, "/api/items", withItem(t, "name", "null"), 400, "invalid_body", []string{"name=required"}},
 		"a ,string integer off its grammar":  {http.MethodPost, "/api/items", withItem(t, "copies", `"5x"`), 400, "invalid_body", []string{"copies=malformed"}},
-		"an integer map key that is not one": {http.MethodPost, "/api/items", withItem(t, "slots", `{"x":"s"}`), 400, "invalid_body", []string{"slots.x=malformed"}},
+		"an integer map key that is not one": {http.MethodPost, "/api/items", withItem(t, "slots", `{"x":"s"}`), 400, "invalid_body", []string{"slots[x]=malformed"}},
 		"an integer past its kind":           {http.MethodPost, "/api/items", withItem(t, "small", "128"), 400, "invalid_body", []string{"small=range"}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -157,9 +188,9 @@ func TestDeriveRefusesValuesAndCases(t *testing.T) {
 		"a case member retyped":     {body(member(reflect.TypeFor[retypedCase]())), []string{`type httpwire_test.retypedCase has case "a" with member "n" of type string, but it decodes int64`}},
 		"a case naming the tag":     {body(member(reflect.TypeFor[tagInCase]())), []string{`type httpwire_test.tagInCase has case "a" with member "kind", its tag`}},
 		"no case":                   {body(member(reflect.TypeFor[emptyCases]())), []string{`type httpwire_test.emptyCases has Cases listing no case`}},
-		"invalid_body among Codes": {edit("jobs.start", func(ep *httpwire.Endpoint) {
-			ep.Codes = append(ep.Codes, "invalid_body")
-		}), []string{`row "jobs.start": the row's own code "invalid_body" is the binder's typed-stage refusal`}},
+		"invalid_path among Codes": {edit("jobs.start", func(ep *httpwire.Endpoint) {
+			ep.Codes = append(ep.Codes, "invalid_path")
+		}), []string{`row "jobs.start": the row's own code "invalid_path" is the binder's typed-stage refusal`}},
 		"invalid_path from an owner": {edit("jobs.get", func(ep *httpwire.Endpoint) {
 			o := jobOwner()
 			o.Codes = append(o.Codes, httpwire.OwnerCode{Err: errStray, Code: "invalid_path"})

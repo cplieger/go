@@ -23,7 +23,7 @@ func FuzzWriteErrorDecodes(f *testing.F) {
 		rec := httptest.NewRecorder()
 		c.WriteError(rec, r, &httpwire.Error{
 			Code: errcode.Code(code), Message: msg, Reason: reason,
-			Fields:     []httpwire.FieldError{{Path: path, Code: fcode, Message: msg}},
+			Fields:     []errcode.Field{{Path: path, Code: errcode.Code(fcode)}},
 			RetryAfter: time.Duration(retryMS) * time.Millisecond,
 			Upstream:   &httpwire.Upstream{Service: service, Status: status, Message: upstream},
 		})

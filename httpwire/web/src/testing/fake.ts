@@ -1,4 +1,4 @@
-import { decodeEnvelope, singleLine, type ErrorEnvelope, type FieldError } from "../envelope.js";
+import { decodeEnvelope, singleLine, type EnvelopeField, type ErrorEnvelope } from "../envelope.js";
 import { REQUEST_ID_HEADER, WIRE_VERSION_HEADER } from "../headers.js";
 
 /** One row of a generated client's `ENDPOINTS`. */
@@ -108,7 +108,7 @@ export interface RefuseOptions {
   /** The envelope's `reason`. */
   readonly reason?: string;
   /** The envelope's `fields`. */
-  readonly fields?: readonly FieldError[];
+  readonly fields?: readonly EnvelopeField[];
   /** The envelope's `retry_after_ms`, also sent as `Retry-After` in whole seconds; 0 is none. */
   readonly retryAfterMs?: number;
   /** The envelope's `upstream`. */

@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
 )
 
@@ -93,6 +94,7 @@ type (
 		Side int64 `json:"side"`
 	}
 	itemBody struct {
+		Alias  *label           `json:"alias,omitempty"`
 		Slots  map[int64]label  `json:"slots,omitempty"`
 		Notes  map[string]label `json:"notes,omitempty"`
 		Shape  shape            `json:"shape"`
@@ -118,11 +120,16 @@ func decodeDoc(t *testing.T) []byte {
 	return b
 }
 
+// decodeCatalog holds keyList's Refusal code, which a row taking keyList
+// lists.
+var decodeCatalog = mustCatalog(map[errcode.Code]httpwire.Spec{"key_list": {Status: http.StatusBadRequest, Remediation: "Send lowercase words joined by commas."}})
+
 // decodeTable is one Public row per decoded part, so no principal option
 // stands between a request and its decode.
 func decodeTable() *httpwire.Table {
+	keys := []errcode.Code{"key_list"}
 	return &httpwire.Table{
-		Prefix: "/api", Catalog: builtins, MaxBody: 512,
+		Prefix: "/api", Catalog: decodeCatalog, MaxBody: 512,
 		Endpoints: []httpwire.Endpoint{
 			{
 				Name: "items.get", Method: http.MethodGet, Path: "/items/{kind}/{n}", Summary: "Read an item", Description: "Reads one item.",
@@ -135,7 +142,7 @@ func decodeTable() *httpwire.Table {
 			},
 			{
 				Name: "items.list", Method: http.MethodGet, Path: "/items", Summary: "List items", Description: "Lists the items.",
-				Query: reflect.TypeFor[itemQuery](), Response: reflect.TypeFor[[]itemOut](), Access: public,
+				Query: reflect.TypeFor[itemQuery](), Response: reflect.TypeFor[[]itemOut](), Access: public, Codes: keys,
 			},
 			{
 				Name: "items.holders", Method: http.MethodGet, Path: "/holders", Summary: "Read the holders",
@@ -144,12 +151,12 @@ func decodeTable() *httpwire.Table {
 			},
 			{
 				Name: "items.put", Method: http.MethodPost, Path: "/items", Summary: "Store an item", Description: "Stores one item.",
-				Request: reflect.TypeFor[itemBody](), Access: public,
+				Request: reflect.TypeFor[itemBody](), Access: public, Codes: keys,
 			},
 			{
 				Name: "items.import", Method: http.MethodPost, Path: "/items/import", Summary: "Import an item",
 				Description: "Imports one item, answering its receipt.", Request: reflect.TypeFor[itemBody](), Kind: httpwire.Raw,
-				ContentTypes: []string{"text/plain"}, Access: public,
+				ContentTypes: []string{"text/plain"}, Access: public, Codes: keys,
 			},
 		},
 	}
@@ -210,7 +217,7 @@ func (d *decodeAPI) ran() bool {
 func fieldCodes(env httpwire.Envelope) []string {
 	var out []string
 	for _, f := range env.Fields {
-		out = append(out, f.Path+"="+f.Code)
+		out = append(out, f.Path+"="+string(f.Code))
 	}
 	slices.Sort(out)
 	return out
@@ -293,7 +300,7 @@ func TestDecodeQuery(t *testing.T) {
 		"invalid UTF-8":               {"limit=5&kind=%FF", []string{"kind=malformed"}},
 		"a text its type refuses":     {"limit=5&keys=A", []string{"keys=key_list"}},
 		"a text over its Bytes":       {"limit=5&keys=" + strings.Repeat("a", 33), []string{"keys=key_list"}},
-		"a query that does not parse": {"limit=5;x", []string{"=malformed"}},
+		"a query that does not parse": {"limit=5;x", nil},
 		"each fault at once":          {"limit=0&flag=no&zz=1", []string{"flag=malformed", "limit=range", "zz=unknown"}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -369,10 +376,10 @@ func TestDecodeBody(t *testing.T) {
 		body string
 		want []string
 	}{
-		"an empty body":                      {"", []string{"=required"}},
-		"not JSON":                           {"{", []string{"=malformed"}},
-		"two values":                         {validItem + " {}", []string{"=malformed"}},
-		"not an object":                      {"[]", []string{"=malformed"}},
+		"an empty body":                      {"", nil},
+		"not JSON":                           {"{", nil},
+		"two values":                         {validItem + " {}", nil},
+		"not an object":                      {"[]", nil},
 		"an unknown field":                   {withItem(t, "zz", "1"), []string{"zz=unknown"}},
 		"a required field sent as null":      {withItem(t, "name", "null"), []string{"name=required"}},
 		"a required field missing":           {withItem(t, "name", ""), []string{"name=required"}},
@@ -383,8 +390,8 @@ func TestDecodeBody(t *testing.T) {
 		"a ,string integer off its grammar":  {withItem(t, "copies", `"5x"`), []string{"copies=malformed"}},
 		"a ,string integer over Range":       {withItem(t, "copies", `"101"`), []string{"copies=range"}},
 		"a ,string integer past int64":       {withItem(t, "copies", `"99999999999999999999"`), []string{"copies=range"}},
-		"an integer map key that is not one": {withItem(t, "slots", `{"x":"s"}`), []string{"slots.x=malformed"}},
-		"an integer map key spelled -0":      {withItem(t, "slots", `{"0":"a","-0":"b"}`), []string{"slots.0=malformed"}},
+		"an integer map key that is not one": {withItem(t, "slots", `{"x":"s"}`), []string{"slots[x]=malformed"}},
+		"an integer map key spelled -0":      {withItem(t, "slots", `{"0":"a","-0":"b"}`), []string{"slots[0]=malformed"}},
 		"an integer a unit over Range":       {withItem(t, "size", "9007199254740993"), []string{"size=range"}},
 		"a fraction under integer":           {withItem(t, "n", "1.5"), []string{"n=malformed"}},
 		"an integer below Range":             {withItem(t, "n", "0"), []string{"n=range"}},
@@ -407,7 +414,7 @@ func TestDecodeBody(t *testing.T) {
 			// The wire stage refuses what is not one JSON value; the typed
 			// stage refuses the rest.
 			code := "invalid_body"
-			if tc.want[0] == "=required" || tc.want[0] == "=malformed" && tc.body != "[]" {
+			if tc.want == nil && tc.body != "[]" {
 				code = "bad_body"
 			}
 			if rec.Code != http.StatusBadRequest || string(env.Code) != code || !slices.Equal(fieldCodes(env), tc.want) {
@@ -427,7 +434,7 @@ func TestRepeatedMembers(t *testing.T) {
 		"a struct member twice":        {strings.Replace(validItem, `"shape":{"type":"circle","radius":2}`, `"shape":{"type":"circle","radius":2},"shape":{}`, 1), "shape=malformed"},
 		"a scalar member twice":        {strings.Replace(validItem, `"n":1`, `"n":1,"n":2`, 1), "n=malformed"},
 		"a name repeated as an escape": {strings.Replace(validItem, `"n":1`, `"n":1,"\u006e":2`, 1), "n=malformed"},
-		"a map key twice":              {withItem(t, "slots", `{"1":"a","\u0031":"b"}`), "slots.1=malformed"},
+		"a map key twice":              {withItem(t, "slots", `{"1":"a","\u0031":"b"}`), "slots[1]=malformed"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			d := newDecodeAPI(t, decodeDoc(t))
@@ -452,22 +459,26 @@ func TestRepeatedMembers(t *testing.T) {
 
 // RFC 8259 section 8.1 requires UTF-8 and section 8.2 leaves an unpaired
 // surrogate escape's meaning to the reader: both are refused, not replaced.
+// A member name that is no path segment names no field.
 func TestBodyUTF8(t *testing.T) {
-	for name, body := range map[string]string{
-		"a byte that is not UTF-8":     withItem(t, "name", "\"a\xffb\""),
-		"a lone surrogate escape":      withItem(t, "name", `"\ud800"`),
-		"a surrogate in a member name": strings.Replace(validItem, "{", `{"\udc00":1,`, 1),
-		"a noncharacter, literal":      withItem(t, "name", "\"a\xEF\xB7\x90\""),
-		"a noncharacter, escaped":      withItem(t, "name", `"\uFDD0"`),
-		"a plane's last code point":    withItem(t, "name", `"\ud83f\udfff"`),
-		"a noncharacter member name":   strings.Replace(validItem, "{", `{"\uFFFE":1,`, 1),
+	for name, tc := range map[string]struct {
+		body string
+		want []string
+	}{
+		"a byte that is not UTF-8":     {withItem(t, "name", "\"a\xffb\""), []string{"name=malformed"}},
+		"a lone surrogate escape":      {withItem(t, "name", `"\ud800"`), []string{"name=malformed"}},
+		"a surrogate in a member name": {strings.Replace(validItem, "{", `{"\udc00":1,`, 1), nil},
+		"a noncharacter, literal":      {withItem(t, "name", "\"a\xEF\xB7\x90\""), []string{"name=malformed"}},
+		"a noncharacter, escaped":      {withItem(t, "name", `"\uFDD0"`), []string{"name=malformed"}},
+		"a plane's last code point":    {withItem(t, "name", `"\ud83f\udfff"`), []string{"name=malformed"}},
+		"a noncharacter member name":   {strings.Replace(validItem, "{", `{"\uFFFE":1,`, 1), nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			d := newDecodeAPI(t, decodeDoc(t))
-			rec := serve(d.api, http.MethodPost, "/api/items", body)
+			rec := serve(d.api, http.MethodPost, "/api/items", tc.body)
 			env := envelopeOf(t, rec)
-			if rec.Code != http.StatusBadRequest || env.Code != "bad_body" || len(env.Fields) != 1 || env.Fields[0].Code != "malformed" {
-				t.Errorf("answer %d %s %v, want 400 bad_body with one malformed field", rec.Code, env.Code, fieldCodes(env))
+			if rec.Code != http.StatusBadRequest || env.Code != "bad_body" || !slices.Equal(fieldCodes(env), tc.want) {
+				t.Errorf("answer %d %s %v, want 400 bad_body %v", rec.Code, env.Code, fieldCodes(env), tc.want)
 			}
 			if d.ran() {
 				t.Errorf("the handler ran with %+v", *d.body)
@@ -540,8 +551,8 @@ func TestBodyMediaTypeRefusals(t *testing.T) {
 	}
 	t.Run("an empty JSON body is still a missing body", func(t *testing.T) {
 		d := newDecodeAPI(t, decodeDoc(t))
-		if env := envelopeOf(t, post(d.api, "/api/items", "", "application/json")); env.Code != "bad_body" || !slices.Equal(fieldCodes(env), []string{"=required"}) {
-			t.Errorf("answered %s %v, want bad_body =required", env.Code, fieldCodes(env))
+		if env := envelopeOf(t, post(d.api, "/api/items", "", "application/json")); env.Code != "bad_body" || len(env.Fields) != 0 || env.Message != "the body is empty" {
+			t.Errorf("answered %s %q %v, want bad_body, the body is empty, with no field", env.Code, env.Message, fieldCodes(env))
 		}
 	})
 	t.Run("a bytes body on a Raw row", func(t *testing.T) {
@@ -659,8 +670,8 @@ func TestBodyRefusalsNameNoGoInternals(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			rec := serve(newDecodeAPI(t, tc.doc).api, http.MethodPost, "/api/items", tc.body)
 			env := envelopeOf(t, rec)
-			if env.Code != "bad_body" && env.Code != "invalid_body" || len(env.Fields) == 0 {
-				t.Fatalf("answer %d %s %v, want bad_body or invalid_body with fields", rec.Code, env.Code, env.Fields)
+			if env.Code != "bad_body" && env.Code != "invalid_body" {
+				t.Fatalf("answer %d %s %v, want bad_body or invalid_body", rec.Code, env.Code, env.Fields)
 			}
 			text := env.Message
 			for _, f := range env.Fields {
@@ -700,4 +711,120 @@ func TestBodyDecoderErrorIsLoggedAtDebug(t *testing.T) {
 			t.Errorf("answer %d, lines %q", rec.Code, sink.all())
 		}
 	})
+}
+
+type (
+	// pathsBody nests itself under a and child, so a body reaches any depth.
+	pathsBody struct {
+		Custom     map[string]label `json:"custom,omitempty"`
+		A          *pathsBody       `json:"a,omitempty"`
+		Child      *pathsBody       `json:"child,omitempty"`
+		Expiration *itemNum         `json:"expirationTime,omitempty"`
+		N          itemNum          `json:"n,omitempty"`
+	}
+	pathsQuery struct {
+		N itemNum `json:"n,omitempty"`
+	}
+	pathsHeaders struct {
+		Env envTag `header:"X-Env,omitempty"`
+	}
+)
+
+// pathsAPI serves one row per decoded part under its own Public table.
+func pathsAPI(t *testing.T) http.Handler {
+	t.Helper()
+	tb := &httpwire.Table{
+		Prefix: "/api", Catalog: builtins,
+		Endpoints: []httpwire.Endpoint{
+			{
+				Name: "paths.put", Method: http.MethodPost, Path: "/paths", Summary: "Store paths", Description: "Stores a tree.",
+				Request: reflect.TypeFor[pathsBody](), MaxBody: 16 << 10, Access: public,
+			},
+			{
+				Name: "paths.list", Method: http.MethodGet, Path: "/paths", Summary: "List paths", Description: "Lists the paths.",
+				Query: reflect.TypeFor[pathsQuery](), Response: reflect.TypeFor[itemOut](), Access: public,
+			},
+			{
+				Name: "paths.env", Method: http.MethodGet, Path: "/paths/env", Summary: "Read the env", Description: "Reads the env.",
+				Headers: reflect.TypeFor[pathsHeaders](), Response: reflect.TypeFor[itemOut](), Access: public,
+			},
+		},
+	}
+	api, err := httpwire.New(tb, []httpwire.Binding{
+		httpwire.Bind("paths.put", func(context.Context, httpwire.Call[noP, noQ, pathsBody, noH]) (httpwire.None, error) {
+			return httpwire.None{}, nil
+		}),
+		httpwire.Bind("paths.list", func(context.Context, httpwire.Call[noP, pathsQuery, noB, noH]) (itemOut, error) {
+			return itemOut{}, nil
+		}),
+		httpwire.Bind("paths.env", func(context.Context, httpwire.Call[noP, noQ, noB, pathsHeaders]) (itemOut, error) {
+			return itemOut{}, nil
+		}),
+	}, httpwire.WithSchema([]byte(`{"openapi":"3.1.0"}`)))
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	return api
+}
+
+// nested is depth objects, each the member name of the next, around leaf.
+func nested(name string, depth int, leaf string) string {
+	return strings.Repeat(`{"`+name+`":`, depth) + leaf + strings.Repeat("}", depth)
+}
+
+// The binder builds each field's path in errcode's grammar: a refusal of the whole body, query or header names no field, a
+// map key is an element, a key that cannot be one is reported on the map
+// member, and a field whose path is out of the grammar or over 4096 bytes is
+// left out while the error's own code still answers. Read from the wire.
+func TestBinderFieldPaths(t *testing.T) {
+	api := pathsAPI(t)
+	deep := strings.Repeat("a.", 599) + "a"
+	for name, tc := range map[string]struct {
+		method, target, body string
+		header               []string
+		code                 string
+		want                 []string
+	}{
+		"an empty body":                       {method: http.MethodPost, body: "", code: "bad_body"},
+		"not one JSON value":                  {method: http.MethodPost, body: "[1]{}", code: "bad_body"},
+		"a member out of the segment grammar": {method: http.MethodPost, body: `{"q-key":1}`, code: "invalid_body"},
+		"a camelCase member keeps its case":   {method: http.MethodPost, body: `{"expirationTime":0}`, code: "invalid_body", want: []string{"expirationTime=range"}},
+		"a map key as an element":             {method: http.MethodPost, body: `{"custom":{"host.x":1}}`, code: "invalid_body", want: []string{"custom[host.x]=malformed"}},
+		"a key that cannot be an element":     {method: http.MethodPost, body: `{"custom":{"a]b":1}}`, code: "invalid_body", want: []string{"custom=malformed"}},
+		"an invalid-UTF-8 key":                {method: http.MethodPost, body: "{\"custom\":{\"\xff\":\"x\"}}", code: "bad_body", want: []string{"custom=malformed"}},
+		"a dotted key named twice":            {method: http.MethodPost, body: `{"custom":{"host.x":"a","host.x":"b"}}`, code: "bad_body", want: []string{"custom[host.x]=malformed"}},
+		"a 1,199-byte path":                   {method: http.MethodPost, body: nested("a", 599, `{"a":5}`), code: "invalid_body", want: []string{deep + "=malformed"}},
+		"a path over 4096 bytes beside a short one": {
+			method: http.MethodPost, body: `{"n":0,"child":` + nested("child", 820, `{"n":0}`) + "}", code: "invalid_body", want: []string{"n=range"},
+		},
+		"a query that does not parse":  {method: http.MethodGet, target: "/api/paths?n=5;x", code: "bad_query"},
+		"a query key out of grammar":   {method: http.MethodGet, target: "/api/paths?q-key=1", code: "bad_query"},
+		"a header refusal":             {method: http.MethodGet, target: "/api/paths/env", header: []string{"X-Env", "ABCD"}, code: "bad_header"},
+		"a query value keeps its path": {method: http.MethodGet, target: "/api/paths?n=0", code: "bad_query", want: []string{"n=range"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			target := tc.target
+			if target == "" {
+				target = "/api/paths"
+			}
+			rec := answer(api, request(tc.method, target, tc.body, tc.header...))
+			var env struct {
+				Code   string `json:"code"`
+				Fields []struct {
+					Path string `json:"path"`
+					Code string `json:"code"`
+				} `json:"fields"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil {
+				t.Fatalf("answer %d %q: %v", rec.Code, rec.Body, err)
+			}
+			var got []string
+			for _, f := range env.Fields {
+				got = append(got, f.Path+"="+f.Code)
+			}
+			if rec.Code != http.StatusBadRequest || env.Code != tc.code || !slices.Equal(got, tc.want) {
+				t.Errorf("answer %d %s %.200q, want 400 %s %q", rec.Code, env.Code, got, tc.code, tc.want)
+			}
+		})
+	}
 }
