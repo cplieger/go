@@ -668,7 +668,7 @@ func adapterTable(t *testing.T) *httpwire.Table {
 			Specs: map[errcode.Code]httpwire.Spec{"toast_gone": {Status: http.StatusNotFound, Remediation: "Read the toasts again."}},
 			Endpoints: []httpwire.Endpoint{{
 				Name: "toasts.mark_seen", Method: http.MethodPost, Path: "/toasts/seen", Summary: "Mark seen", Description: "Marks the toasts seen.",
-				Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{table.SchemeSession}}, Codes: []errcode.Code{"toast_gone"},
+				Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{table.SchemeSession}}, Codes: []errcode.Code{"toast_gone"}, Adapter: "toasthttp",
 			}},
 			Bindings: []httpwire.Binding{httpwire.BindProducer("toasts.mark_seen", func(http.ResponseWriter, *http.Request) error { return nil })},
 			Topics:   []httpwire.Topic{{Name: "toasts", PerReceiver: true}},

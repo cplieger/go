@@ -464,7 +464,7 @@ func TestAccessMatrixAdapter(t *testing.T) {
 		Specs: map[errcode.Code]httpwire.Spec{"toast_gone": {Status: http.StatusNotFound, Remediation: "Read the toasts again."}},
 		Endpoints: []httpwire.Endpoint{{
 			Name: "toasts.read", Method: http.MethodGet, Path: "/toasts", Summary: "Read the toasts", Description: "Reads the toasts.",
-			Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}}, Codes: []errcode.Code{"toast_gone"},
+			Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}}, Codes: []errcode.Code{"toast_gone"}, Adapter: "toasthttp",
 		}},
 		Bindings: []httpwire.Binding{httpwire.Bind("toasts.read", func(context.Context, httpwire.Call[httpwire.None, httpwire.None, httpwire.None, httpwire.None]) (httpwire.None, error) {
 			calls.Add(1)

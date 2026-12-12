@@ -35,11 +35,11 @@ func toastAdapter() *httpwire.Adapter {
 		Endpoints: []httpwire.Endpoint{
 			{
 				Name: "toasts.list", Method: http.MethodGet, Path: "/toasts", Summary: "List toasts", Description: "Lists the toasts.",
-				Response: reflect.TypeFor[[]toast](), Access: session,
+				Response: reflect.TypeFor[[]toast](), Access: session, Adapter: "toasthttp",
 			},
 			{
 				Name: "toasts.mark_seen", Method: http.MethodPost, Path: "/toasts/seen", Summary: "Mark seen", Description: "Marks the toasts seen.",
-				Access: session, Codes: []errcode.Code{"toast_gone"},
+				Access: session, Codes: []errcode.Code{"toast_gone"}, Adapter: "toasthttp",
 			},
 		},
 		Bindings: []httpwire.Binding{
@@ -192,9 +192,24 @@ func TestAdapterDerive(t *testing.T) {
 			},
 			want: `row "toasts.list" (adapter "toasthttp"): the name is used twice`,
 		},
-		"an input row carrying an adapter": {
+		"a library row naming another adapter": {
+			edit: func(_ *httpwire.Table, u *httpwire.AdapterUse) { u.Adapter.Endpoints[1].Adapter = "jobhttp" },
+			want: `adapter "toasthttp": row "toasts.mark_seen" carries Adapter "jobhttp", not the adapter's name`,
+		},
+		"a library row naming no adapter": {
+			edit: func(_ *httpwire.Table, u *httpwire.AdapterUse) { u.Adapter.Endpoints[0].Adapter = "" },
+			want: `adapter "toasthttp": row "toasts.list" carries Adapter "", not the adapter's name`,
+		},
+		"a table row naming an adapter the table does not list": {
 			edit: func(tb *httpwire.Table, _ *httpwire.AdapterUse) { row(tb, "jobs.get").Adapter = "x" },
-			want: `row "jobs.get" already carries adapter "x": pass the table Derive was given, not its result`,
+			want: `row "jobs.get" carries adapter "x", which the table's Adapters do not list: mount the adapter's rows through an AdapterUse`,
+		},
+		"a copied row its AdapterUse skips": {
+			edit: func(tb *httpwire.Table, u *httpwire.AdapterUse) {
+				u.Mount, u.Skip = []string{"toasts.list"}, []string{"toasts.mark_seen"}
+				tb.Endpoints = append(tb.Endpoints, u.Adapter.Endpoints[1])
+			},
+			want: `row "toasts.mark_seen" of adapter "toasthttp" is already among the table's rows: an adapter's rows come only from its AdapterUse`,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -216,7 +231,7 @@ func TestAdapterDerive(t *testing.T) {
 	}{
 		"a derived table with adapter rows": {
 			use:  httpwire.AdapterUse{Mount: []string{"toasts.list", "toasts.mark_seen"}},
-			want: `row "toasts.list" already carries adapter "toasthttp": pass the table Derive was given, not its result`,
+			want: `row "toasts.list" of adapter "toasthttp" is already among the table's rows: an adapter's rows come only from its AdapterUse`,
 		},
 		"a derived table whose adapter skips every row": {
 			use:  httpwire.AdapterUse{Skip: []string{"toasts.list", "toasts.mark_seen"}},
@@ -307,6 +322,21 @@ func TestAdapterServes(t *testing.T) {
 			t.Errorf("New = %v, want a refusal holding %q", err, want)
 		}
 	})
+	t.Run("an adapter's rows copied in with no AdapterUse are refused", func(t *testing.T) {
+		c := newCase(t)
+		a := toastAdapter()
+		c.tb.Endpoints = append(c.tb.Endpoints, a.Endpoints...)
+		c.extra = a.Bindings
+		_, err := c.build()
+		for _, want := range []string{
+			`row "toasts.list" carries adapter "toasthttp", which the table's Adapters do not list`,
+			`row "toasts.mark_seen" carries adapter "toasthttp", which the table's Adapters do not list`,
+		} {
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("New = %v, want a refusal holding %q", err, want)
+			}
+		}
+	})
 	t.Run("SessionTopics unions the adapters' grants for a session only", func(t *testing.T) {
 		var calls atomic.Int64
 		c := newCase(t)
@@ -364,7 +394,7 @@ func TestAdapterEvents(t *testing.T) {
 	toastStream := func(a *httpwire.Adapter) {
 		a.Endpoints = append(a.Endpoints, httpwire.Endpoint{
 			Name: "toasts.stream", Method: http.MethodGet, Path: "/toasts/stream", Summary: "Stream", Description: "Streams toasts.",
-			Kind: httpwire.Stream, Access: session, Feed: true,
+			Kind: httpwire.Stream, Access: session, Feed: true, Adapter: a.Name,
 		})
 		a.Bindings = append(a.Bindings, httpwire.BindStream("toasts.stream", http.NotFoundHandler()))
 	}

@@ -25,8 +25,8 @@ type Adapter struct {
 	// Name is ^[a-z][a-z0-9_]{0,31}$, unique in a table: each row's and
 	// code's provenance.
 	Name string
-	// Endpoints are every row the adapter serves; each table selects the
-	// ones it mounts by name.
+	// Endpoints are every row the adapter serves, each with Adapter set to
+	// Name; each table selects the ones it mounts by name.
 	Endpoints []Endpoint
 	// Bindings bind each of Endpoints, one per row.
 	Bindings []Binding
@@ -169,9 +169,10 @@ type adapterChecker struct {
 }
 
 // adapters checks every AdapterUse of c.t and folds the valid ones: rows,
-// owners, feed parts, then events, and the catalog. It refuses an input
+// owners, feed parts, then events, and the catalog. It refuses a catalog
 // that already holds a fold, since a second fold would double every part.
 func (c *tableChecker) adapters() {
+	c.adapterRows()
 	if !c.unfolded() {
 		return
 	}
@@ -192,6 +193,7 @@ func (c *tableChecker) adapters() {
 		}
 		names[a.Name] = true
 		ac.selection(u)
+		ac.ownRows(a)
 		ac.bindings(a)
 		ac.topics(a, topics)
 	}
@@ -203,22 +205,31 @@ func (c *tableChecker) adapters() {
 	ac.fold()
 }
 
-// unfolded refuses a table whose rows or catalog already carry an
-// adapter's fold, reporting whether it is free of one.
-func (c *tableChecker) unfolded() bool {
-	ok := true
+// adapterRows refuses a table row naming an adapter, before the fold adds
+// any: an adapter's rows reach a table only through its AdapterUse, so its
+// owners, codes and selection come with them.
+func (c *tableChecker) adapterRows() {
 	for i := range c.t.Endpoints {
-		if ep := &c.t.Endpoints[i]; ep.Adapter != "" {
-			c.fail("row %q already carries adapter %q: pass the table Derive was given, not its result", ep.Name, ep.Adapter)
-			ok = false
+		ep := &c.t.Endpoints[i]
+		switch {
+		case ep.Adapter == "":
+		case slices.ContainsFunc(c.t.Adapters, func(u AdapterUse) bool { return u.Adapter != nil && u.Adapter.Name == ep.Adapter }):
+			c.fail("row %q of adapter %q is already among the table's rows: an adapter's rows come only from its AdapterUse", ep.Name, ep.Adapter)
+		default:
+			c.fail("row %q carries adapter %q, which the table's Adapters do not list: mount the adapter's rows through an AdapterUse", ep.Name, ep.Adapter)
 		}
 	}
-	if c.t.Catalog != nil && len(c.t.Catalog.adapters) > 0 {
-		code := slices.Sorted(maps.Keys(c.t.Catalog.adapters))[0]
-		c.fail("the catalog already holds code %q of adapter %q: pass the table Derive was given, not its result", code, c.t.Catalog.adapters[code])
-		ok = false
+}
+
+// unfolded refuses a table whose catalog already holds an adapter's code,
+// the mark of a table Derive returned, reporting whether it is free of one.
+func (c *tableChecker) unfolded() bool {
+	if c.t.Catalog == nil || len(c.t.Catalog.adapters) == 0 {
+		return true
 	}
-	return ok
+	code := slices.Sorted(maps.Keys(c.t.Catalog.adapters))[0]
+	c.fail("the catalog already holds code %q of adapter %q: pass the table Derive was given, not its result", code, c.t.Catalog.adapters[code])
+	return false
 }
 
 // selection holds Mount and Skip to the adapter's rows, each named once
@@ -254,6 +265,15 @@ func (ac *adapterChecker) selection(u AdapterUse) {
 	for i := range a.Endpoints {
 		if name := a.Endpoints[i].Name; classed[name] == "" {
 			ac.fail("%s: row %q is neither mounted nor skipped", at, name)
+		}
+	}
+}
+
+// ownRows refuses a row of a naming another adapter than a.
+func (ac *adapterChecker) ownRows(a *Adapter) {
+	for i := range a.Endpoints {
+		if ep := &a.Endpoints[i]; ep.Adapter != a.Name {
+			ac.fail("adapter %q: row %q carries Adapter %q, not the adapter's name", a.Name, ep.Name, ep.Adapter)
 		}
 	}
 }
@@ -313,9 +333,7 @@ func (ac *adapterChecker) fold() {
 		}
 		for i := range a.Endpoints {
 			if ac.mounted[a.Endpoints[i].Name] == a.Name {
-				ep := a.Endpoints[i]
-				ep.Adapter = a.Name
-				t.Endpoints = append(t.Endpoints, ep)
+				t.Endpoints = append(t.Endpoints, a.Endpoints[i])
 			}
 		}
 		for _, o := range a.Owners {

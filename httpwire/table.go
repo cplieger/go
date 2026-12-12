@@ -40,9 +40,10 @@ type Endpoint struct {
 	// Result names the read row that returns a Keyed row's result, which a
 	// client reads when it cannot tell whether its write ran.
 	Result string
-	// Adapter names the adapter that brought the row, filled by Derive; "" is
-	// the app's own row. Derive and New refuse a table whose rows already
-	// carry one: pass the table Derive was given, never its result.
+	// Adapter names the adapter whose row this is: an adapter library sets it
+	// to its Adapter's Name on each of its rows, and an app's own row leaves
+	// it "". Derive refuses an adapter's row naming another, and a table row
+	// naming any: an adapter's rows reach a table only through its AdapterUse.
 	Adapter string
 
 	// Successes are the success statuses the row answers besides Status. A
