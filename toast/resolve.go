@@ -41,12 +41,13 @@ func (s *Service) appZone() *time.Location {
 	return time.UTC
 }
 
-// switches answers k's two switches for p: a LockedBoth kind is on for both
-// and reply's in-app switch is on; the preset in force includes a kind of
+// switches answers k's two switches for p: a LockedBoth kind and the cap's
+// fold, which sums rows the person's switches already sent to the browser,
+// are on for both and reply's in-app switch is on; the preset in force includes a kind of
 // its rung or a quieter one; under Custom a kind the document does not
 // name, such as one the app added later, takes the default preset's.
 func (s *Service) switches(p *person, k *Kind) Switches {
-	if k.Locked == LockedBoth {
+	if k.Locked == LockedBoth || k.Name == capKind {
 		return Switches{InApp: true, Browser: true}
 	}
 	preset := s.cfg.Table.Default

@@ -39,17 +39,15 @@ func newRig(t *testing.T, opts ...HarnessOption) *rig {
 
 func newRigOn(t *testing.T, table *toast.Table, bound int, opts ...HarnessOption) *rig {
 	t.Helper()
-	clk := NewClock(serviceStart)
+	return newRigAt(t, serviceStart, table, bound, opts...)
+}
+
+// newRigAt is newRigOn with its clock starting at start.
+func newRigAt(t *testing.T, start time.Time, table *toast.Table, bound int, opts ...HarnessOption) *rig {
+	t.Helper()
+	clk := NewClock(start)
 	r := &rig{t: t, clock: clk, log: newCapture(), store: NewMemStore(bound, clk.Now)}
-	members := WithConfig(func(cfg *toast.Config) {
-		cfg.Members = func(_ context.Context, role string) ([]string, error) {
-			if role == admins {
-				return []string{alice, bob}, nil
-			}
-			return nil, nil
-		}
-	})
-	r.h = NewHarness(t, table, clk, r.store, r.store.Expire, append([]HarnessOption{withLogger(r.log), members}, opts...)...)
+	r.h = r.harness(table, opts...)
 	r.svc = r.h.Service()
 	r.reg = measure.NewRegistry("fixture", measure.WithLogger(slog.New(slog.DiscardHandler)))
 	for _, m := range r.svc.Metrics() {
@@ -58,6 +56,21 @@ func newRigOn(t *testing.T, table *toast.Table, bound int, opts ...HarnessOption
 		}
 	}
 	return r
+}
+
+// harness builds a Harness over the rig's clock and store, as a process
+// that starts on them; the rig's own Harness is the first.
+func (r *rig) harness(table *toast.Table, opts ...HarnessOption) *Harness {
+	r.t.Helper()
+	members := WithConfig(func(cfg *toast.Config) {
+		cfg.Members = func(_ context.Context, role string) ([]string, error) {
+			if role == admins {
+				return []string{alice, bob}, nil
+			}
+			return nil, nil
+		}
+	})
+	return NewHarness(r.t, table, r.clock, r.store, r.store.Expire, append([]HarnessOption{withLogger(r.log), members}, opts...)...)
 }
 
 // commit runs fn in one app transaction.

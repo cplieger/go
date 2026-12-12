@@ -538,9 +538,9 @@ func testKeyUnavailable(t *testing.T) {
 	}
 	// The key's open and the delivery loop's pass each try at 0, 1, 3, 7,
 	// 15, 31 and 61 s: the wait doubles from 1 s and is capped at 30 s, so
-	// the next is at 91 s.
-	if got := store.failed.Load(); got != 14 {
-		t.Errorf("Updates in the first 63 s = %d, want 7 by the key and 7 by the delivery loop", got)
+	// the next is at 91 s. The calendar passes at 0 and 60 s.
+	if got := store.failed.Load(); got != 16 {
+		t.Errorf("Updates in the first 63 s = %d, want 7 by the key, 7 by the delivery loop and 2 by the calendar", got)
 	}
 	if lines := logs.named("toast.store.unavailable"); len(lines) != 1 || lines[0].level != slog.LevelWarn {
 		t.Errorf("toast.store.unavailable lines = %+v, want one warn line for the loop's outage", lines)

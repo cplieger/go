@@ -201,7 +201,7 @@ func (s *Service) checkCustom(ctx context.Context, p Principal, custom map[strin
 		sw := custom[name]
 		k, ok := s.kinds.byName[name]
 		switch {
-		case !ok || name != replyKind && !s.cfg.Authorize(ctx, p, name, ""):
+		case !ok || name == capKind || name != replyKind && !s.cfg.Authorize(ctx, p, name, ""):
 			*fields = append(*fields, errcode.Field{Path: memberPath(pathCustom, name), Code: errcode.FieldUnknown})
 		case locked != "":
 		case k.Locked == LockedBoth && (!sw.InApp || !sw.Browser), k.Locked == LockedInApp && !sw.InApp:

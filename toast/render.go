@@ -104,7 +104,29 @@ type rendered struct{ title, body, action string }
 // words renders row's words for r: a kind's own entry with its facts, or a
 // fold's or digest's from its tallies.
 func (s *Service) words(r *reading, k *Kind, row *ToastRow) rendered {
+	if k.Name == capKind {
+		return s.capWords(r, row)
+	}
 	return s.wordsOf(r, k, row, k.Words)
+}
+
+// capWords renders the cap's fold from Words.Capped with {n} and {app}.
+func (s *Service) capWords(r *reading, row *ToastRow) rendered {
+	w := &s.cfg.Table.Words
+	e, ok := w.Capped[r.lang]
+	if !ok {
+		e = w.Capped[w.Default]
+	}
+	n, _ := row.Facts[factN].(int64)
+	title, body := e.Title, e.Body
+	if n != 1 {
+		title, body = orElse(e.TitleOther, e.Title), orElse(e.BodyOther, e.Body)
+	}
+	slots := map[string]string{slotN: strconv.FormatInt(n, 10), slotApp: s.cfg.App}
+	return rendered{
+		title: words.Clip(words.Render(title, slots), words.TitleCap),
+		body:  words.Clip(words.Render(body, slots), words.BodyCap),
+	}
 }
 
 // wordsOf renders row's words from the entry key names, such as the kind's

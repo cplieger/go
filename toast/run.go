@@ -40,21 +40,9 @@ func (s *Service) Run(ctx context.Context) error {
 	for _, b := range s.beats.senders {
 		wg.Go(func() { s.sender(ctx, b) })
 	}
-	wg.Go(func() { idle(ctx, s.beats.calendar) })
+	wg.Go(func() { s.calendarLoop(ctx) })
 	wg.Wait()
 	return nil
-}
-
-// idle keeps a loop's lease fresh while it has no work of its own.
-func idle(ctx context.Context, b Beat) {
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-b.C():
-			b.Beat()
-		}
-	}
 }
 
 // signal wakes the delivery loop without blocking.
@@ -104,18 +92,22 @@ func (s *Service) awaitDelivery(ctx context.Context, b Beat, next time.Time) boo
 	}
 }
 
-// deliveryStep runs one pass and answers its deliveries for the senders
-// and when the loop acts next: the pass's time, or the store's backoff
-// after a failed pass.
+// deliveryStep runs one pass and the drain after Forget, and answers the
+// pass's deliveries for the senders and when the loop acts next: the pass's
+// time, or the store's backoff after a failure. A pass that committed hands
+// off its deliveries even when the drain fails.
 func (s *Service) deliveryStep(ctx context.Context) ([]DeliveryRow, time.Time) {
 	p, err := s.deliveryPass(ctx)
+	if err == nil {
+		err = s.forgetPass(ctx)
+	}
 	now := s.clock.Now()
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, time.Time{}
 		}
 		s.loop.armed = s.storeFailed(ctx, now)
-		return nil, s.loop.armed
+		return p.sends, s.loop.armed
 	}
 	s.storeWorks(ctx, now)
 	s.loop.armed = p.next
@@ -178,8 +170,12 @@ func (s *Service) sendOne(ctx context.Context, d *DeliveryRow) {
 	s.signal()
 }
 
-// driver runs a Service synchronously for toasttest.
-type driver struct{ s *Service }
+// driver runs a Service synchronously for toasttest. calendar is when the
+// calendar pass runs next, a minute after the last, as RunLoop runs it.
+type driver struct {
+	calendar time.Time
+	s        *Service
+}
 
 func init() {
 	testhook.New = func(cfg any, h testhook.Hooks) (testhook.Driver, error) {
@@ -199,30 +195,43 @@ func (d *driver) Service() any { return d.s }
 
 func (d *driver) Run(ctx context.Context) error { return d.s.Run(ctx) }
 
-// Start opens the key and runs the delivery loop's start pass.
+// Start opens the key and runs the calendar's and the delivery loop's
+// start passes.
 func (d *driver) Start(ctx context.Context) error {
 	if err := d.s.start(); err != nil {
 		return err
 	}
 	d.s.keyStep(ctx)
+	d.calendarPass(ctx)
+	d.woken() // the start pass reads every stored time, so it answers the wakes before it
 	return d.deliver(ctx)
 }
 
-// Step runs the key's retry, a delivery pass when a wake is pending or the
-// armed time has come, as the loops would, and the forget pass.
+// Step runs the key's retry, the calendar pass once its minute has come,
+// and a delivery pass when a wake is pending or the armed time has come,
+// as the loops would.
 func (d *driver) Step(ctx context.Context) error {
 	if d.s.keyDue() {
 		d.s.keyStep(ctx)
+	}
+	if !d.s.clock.Now().Before(d.calendar) {
+		d.calendarPass(ctx)
 	}
 	if d.woken() {
 		if err := d.deliver(ctx); err != nil {
 			return err
 		}
 	}
-	if _, err := d.s.syncKey(ctx); err != nil {
-		return err
-	}
-	return d.s.forgetPass(ctx)
+	_, err := d.s.syncKey(ctx)
+	return err
+}
+
+// calendarPass runs one pass as calendarLoop's job does, its error dropped
+// as there.
+func (d *driver) calendarPass(ctx context.Context) {
+	d.calendar = d.s.clock.Now().Add(calendarEvery)
+	_ = d.s.calendarPass(ctx)
+	d.s.beats.calendar.Beat()
 }
 
 // woken drains the pending wakes and reports whether a pass is due.

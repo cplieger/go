@@ -186,9 +186,10 @@ func (r *loopRecord) add(id string, l toast.Lease) (toast.Beat, error) {
 type fakeBeat struct {
 	c     chan time.Time
 	beats atomic.Int64
+	reads atomic.Int64 // calls to C
 }
 
-func (b *fakeBeat) C() <-chan time.Time { return b.c }
+func (b *fakeBeat) C() <-chan time.Time { b.reads.Add(1); return b.c }
 func (b *fakeBeat) Beat()               { b.beats.Add(1) }
 
 // Look reports client of account visible and focused now.

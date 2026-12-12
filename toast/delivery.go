@@ -23,9 +23,9 @@ type pass struct {
 }
 
 // deliveryPass reads and decides in one Update, the first transaction it
-// opens: the held rows of the people whose report made them looking, the
-// undecided rows, the held rows whose hold ended, the open rows past their
-// TTL and the deliveries due now. It then calls OnChange for each receiver
+// opens: the store's clears to reconcile, the held rows of the people whose
+// report made them looking, the undecided rows, the held rows whose hold
+// ended, the open rows past their TTL and the deliveries due now. It then calls OnChange for each receiver
 // the pass's commits wrote, and reopens the key when the stored pair is
 // another one, as after Reset.
 func (s *Service) deliveryPass(ctx context.Context) (pass, error) {
@@ -36,12 +36,16 @@ func (s *Service) deliveryPass(ctx context.Context) (pass, error) {
 		stale bool
 	)
 	err := s.cfg.Store.Update(ctx, func(tx Tx) error {
+		now := s.clock.Now()
+		if err := s.reconcile(tx, now); err != nil {
+			return err
+		}
 		sendable, keyStale, err := s.sendable(tx, head, headErr == nil)
 		if err != nil {
 			return err
 		}
 		stale = keyStale
-		d := &decider{s: s, tx: tx, now: s.clock.Now(), people: map[string]*person{}}
+		d := &decider{s: s, tx: tx, now: now, people: map[string]*person{}}
 		p, err = d.run(returned, sendable)
 		return err
 	})

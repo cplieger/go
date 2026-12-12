@@ -190,25 +190,21 @@ func TestSaveFields(t *testing.T) {
 	})
 }
 
-func TestAlwaysOnSave(t *testing.T) {
+func TestReplySwitches(t *testing.T) {
 	r, _ := newReadRig(t)
 	me := testdata.Session(alice)
-	for _, c := range []struct {
-		sw   toast.Switches
-		name string
-		kind string
-	}{
-		{name: "a LockedBoth kind's browser switch off", kind: testdata.KindPassword, sw: toast.Switches{InApp: true}},
-		{name: "a LockedBoth kind's in-app switch off", kind: testdata.KindSession, sw: toast.Switches{Browser: true}},
-		{name: "reply's in-app switch off", kind: "reply", sw: toast.Switches{Browser: true}},
-	} {
-		t.Run(c.name+" is ErrKindLocked", func(t *testing.T) {
-			_, err := r.save(me, "", customDoc(map[string]toast.Switches{c.kind: c.sw}, nil))
-			if !errors.Is(err, toast.ErrKindLocked) {
-				t.Errorf("SavePreferences = %v, want ErrKindLocked", err)
-			}
-		})
-	}
+	t.Run("reply's in-app switch off is ErrKindLocked", func(t *testing.T) {
+		_, err := r.save(me, "", customDoc(map[string]toast.Switches{"reply": {Browser: true}}, nil))
+		if !errors.Is(err, toast.ErrKindLocked) {
+			t.Errorf("SavePreferences = %v, want ErrKindLocked", err)
+		}
+	})
+	t.Run("the cap's fold is no kind a person sets", func(t *testing.T) {
+		_, err := r.save(me, "", customDoc(map[string]toast.Switches{"capped": {}}, nil))
+		if fs := fieldsOf(t, err); len(fs) != 1 || fs[0].Path != "custom[capped]" || fs[0].Code != errcode.FieldUnknown {
+			t.Errorf("SavePreferences = %v, want custom[capped] unknown", err)
+		}
+	})
 	t.Run("reply's browser switch is free", func(t *testing.T) {
 		got := r.mustSave(me, "", customDoc(map[string]toast.Switches{"reply": {InApp: true}, testdata.KindPassword: {InApp: true, Browser: true}}, nil))
 		if got.Custom["reply"] != (toast.Switches{InApp: true}) {

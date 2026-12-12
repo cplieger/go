@@ -178,7 +178,7 @@ func (s *Service) admitSend(ctx context.Context, tx Tx, d *DeliveryRow) (*attemp
 	switch {
 	case !left, !eligible(&a.sub, &a.row):
 		return nil, s.settleDelivery(tx, a, DeliveryExpired, outcomeExpired)
-	case !s.cfg.Authorize(ctx, Principal{Account: a.row.Receiver}, a.row.Kind, a.row.Subject):
+	case !s.authorized(ctx, Principal{Account: a.row.Receiver}, &a.row):
 		return nil, s.settleDelivery(tx, a, DeliveryExpired, outcomeUnauthorized)
 	}
 	if !a.row.Locked {

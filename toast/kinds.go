@@ -27,14 +27,15 @@ func newKindIndex(t *Table) *kindIndex {
 		x.byName[kinds[i].Name] = &kinds[i]
 	}
 	x.byName[replyKind] = &Kind{Name: replyKind, Level: Info, Locked: LockedInApp, Words: replyKind}
+	x.byName[capKind] = &Kind{Name: capKind, Level: Info}
 	return x
 }
 
-// appKind answers a kind the app raises itself: neither a fold, a digest nor
-// the page's reply.
+// appKind answers a kind the app raises itself: neither a fold, a digest,
+// the page's reply nor the cap's fold.
 func (x *kindIndex) appKind(name string) (*Kind, bool) {
 	k, ok := x.byName[name]
-	if !ok || isGatherer(k) || name == replyKind {
+	if !ok || isGatherer(k) || name == replyKind || name == capKind {
 		return nil, false
 	}
 	return k, true

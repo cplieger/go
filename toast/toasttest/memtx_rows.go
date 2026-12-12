@@ -146,6 +146,23 @@ func (tx *memTx) Installation(id string) (toast.InstallationRow, bool, error) {
 	return r, ok, nil
 }
 
+func (tx *memTx) Installations(from string, limit int) ([]toast.InstallationRow, string, error) {
+	if err := tx.check(false); err != nil {
+		return nil, "", err
+	}
+	if limit < 1 {
+		return nil, "", errLimit
+	}
+	var after func(*toast.InstallationRow) bool
+	if from != "" {
+		after = func(r *toast.InstallationRow) bool { return r.ID > from }
+	}
+	rows := filter(tx.s.installations, func(*toast.InstallationRow) bool { return true })
+	slices.SortFunc(rows, func(a, b *toast.InstallationRow) int { return cmp.Compare(a.ID, b.ID) })
+	out, next := page(rows, after, limit, func(r *toast.InstallationRow) string { return r.ID }, copyFlat)
+	return out, next, nil
+}
+
 func (tx *memTx) PutInstallation(r toast.InstallationRow) error { //nolint:gocritic // hugeParam: toast.Tx takes the row by value
 	if err := tx.check(true); err != nil {
 		return err

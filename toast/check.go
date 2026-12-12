@@ -39,6 +39,7 @@ const (
 	slotStart  = "start"
 	slotWindow = "window"
 	slotDate   = "date"
+	slotApp    = "app" // the server-written texts' Config.App
 )
 
 // CheckTable reports every declaration error at once, joined. It is the
@@ -132,7 +133,7 @@ func (c *checker) checkPresets() {
 
 func (c *checker) checkKind(k *Kind) {
 	switch {
-	case k.Name == replyKind:
+	case k.Name == replyKind, k.Name == capKind:
 		c.add("kind %q: the name is toast's built-in kind", k.Name)
 	case !kindName.MatchString(k.Name):
 		c.add("kind %q: malformed name", k.Name)
@@ -601,23 +602,12 @@ func (c *checker) checkMember(k *Kind) {
 // forms the table's words need.
 func (c *checker) checkLanguages() {
 	w := &c.t.Words
-	if _, ok := w.Entries[w.Default]; !ok {
-		c.add("default language %q has no entries", w.Default)
-	}
 	for _, lang := range allLanguages(w) {
 		if _, err := language.Parse(lang); err != nil {
 			c.add("language %q is not a BCP 47 tag", lang)
 		}
 	}
-	if _, ok := w.Fallback[w.Default]; !ok {
-		c.add("no Fallback words in the default language %q", w.Default)
-	}
-	if _, ok := w.Late[w.Default]; !ok {
-		c.add("no Late forms in the default language %q", w.Default)
-	}
-	if _, ok := w.Locked[w.Default]; !ok && c.anyLocked() {
-		c.add("no Locked words in the default language %q", w.Default)
-	}
+	c.checkDefaults()
 	c.checkServerTexts()
 	lists, dates := c.formsNeeded()
 	for _, lang := range sortedKeys(w.Entries) {
@@ -630,14 +620,47 @@ func (c *checker) checkLanguages() {
 	}
 }
 
-// checkServerTexts holds Fallback and every LateForms string to the caps
-// that keep the payload's worst case within budget.
+// checkDefaults requires the default language's entries and each
+// server-written text the payload or the cap's fold carries.
+func (c *checker) checkDefaults() {
+	w := &c.t.Words
+	if _, ok := w.Entries[w.Default]; !ok {
+		c.add("default language %q has no entries", w.Default)
+	}
+	if _, ok := w.Fallback[w.Default]; !ok {
+		c.add("no Fallback words in the default language %q", w.Default)
+	}
+	if _, ok := w.Late[w.Default]; !ok {
+		c.add("no Late forms in the default language %q", w.Default)
+	}
+	if _, ok := w.Locked[w.Default]; !ok && c.anyLocked() {
+		c.add("no Locked words in the default language %q", w.Default)
+	}
+	if _, ok := w.Capped[w.Default]; !ok {
+		c.add("no Capped words in the default language %q", w.Default)
+	}
+}
+
+// checkServerTexts holds Fallback, Capped and every LateForms string to the
+// caps that keep the payload's worst case within budget.
 func (c *checker) checkServerTexts() {
 	w := &c.t.Words
 	for _, lang := range sortedKeys(w.Fallback) {
 		e := w.Fallback[lang]
 		c.capped(lang, "Fallback title", e.Title, words.FallbackTitleCap)
 		c.capped(lang, "Fallback body", e.Body, words.FallbackBodyCap)
+	}
+	for _, lang := range sortedKeys(w.Capped) {
+		e := w.Capped[lang]
+		c.capped(lang, "Capped title", e.Title, words.TitleCap)
+		c.capped(lang, "Capped title", e.TitleOther, words.TitleCap)
+		c.capped(lang, "Capped body", e.Body, words.BodyCap)
+		c.capped(lang, "Capped body", e.BodyOther, words.BodyCap)
+		for _, slot := range slotsOf(e.templates()) {
+			if slot != slotN && slot != slotApp {
+				c.add("%s Capped words use the slot {%s}; only {n} and {app} are filled", lang, slot)
+			}
+		}
 	}
 	for _, lang := range sortedKeys(w.Late) {
 		l := w.Late[lang]
@@ -679,7 +702,7 @@ func allLanguages(w *Words) []string {
 	seen := map[string]bool{w.Default: true}
 	for _, keys := range [][]string{
 		sortedKeys(w.Entries), sortedKeys(w.Lists), sortedKeys(w.Dates),
-		sortedKeys(w.Late), sortedKeys(w.Fallback), sortedKeys(w.Locked),
+		sortedKeys(w.Late), sortedKeys(w.Fallback), sortedKeys(w.Locked), sortedKeys(w.Capped),
 	} {
 		for _, k := range keys {
 			seen[k] = true

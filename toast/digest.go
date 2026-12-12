@@ -149,7 +149,8 @@ func (s *Service) carryAll(tx Tx, gk *Kind, prev []WindowRow, w *WindowRow) erro
 
 // carry moves from's open members into to, counting them there as a join
 // does; from loses them from Open only, so its digest's words keep their
-// tallies, and is deleted once settled with none open.
+// tallies, and is deleted once settled with none open. The digest row
+// shows from too, and is no member.
 func (s *Service) carry(tx Tx, from, to *WindowRow, g *Group) error {
 	members, err := drain(tx.Members(from.ID))
 	if err != nil {
@@ -157,7 +158,7 @@ func (s *Service) carry(tx Tx, from, to *WindowRow, g *Group) error {
 	}
 	for i := range members {
 		m := &members[i]
-		if m.State != Open {
+		if m.State != Open || m.Kind == from.Kind {
 			continue
 		}
 		m.Window, m.Fold = to.ID, ""

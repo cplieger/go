@@ -101,6 +101,9 @@ func refusals(t *testing.T) []refusal {
 		{name: "the reserved reply name", want: `kind "reply": the name is toast's built-in kind`, mutate: func(tb *toast.Table) {
 			k(tb, testdata.KindItemFailed).Name = "reply"
 		}},
+		{name: "the reserved capped name", want: `kind "capped": the name is toast's built-in kind`, mutate: func(tb *toast.Table) {
+			k(tb, testdata.KindItemFailed).Name = "capped"
+		}},
 		{name: "no Route", want: `kind "import.done": no Route`, mutate: func(tb *toast.Table) {
 			k(tb, testdata.KindImport).Route = ""
 		}},
@@ -194,6 +197,24 @@ func refusals(t *testing.T) []refusal {
 		}},
 		{name: "no Locked words with a LockedBoth kind", want: "no Locked words in the default language", mutate: func(tb *toast.Table) {
 			delete(tb.Words.Locked, "en")
+		}},
+		{name: "no Capped words in the default language", want: "no Capped words in the default language", mutate: func(tb *toast.Table) {
+			delete(tb.Words.Capped, "en")
+		}},
+		{name: "a Capped title over 60", want: "ja Capped title is 61 runes, over 60", mutate: func(tb *toast.Table) {
+			e := tb.Words.Capped["ja"]
+			e.TitleOther = strings.Repeat("件", 61)
+			tb.Words.Capped["ja"] = e
+		}},
+		{name: "a Capped body over 160", want: "en Capped body is 161 runes, over 160", mutate: func(tb *toast.Table) {
+			e := tb.Words.Capped["en"]
+			e.Body = strings.Repeat("b", 161)
+			tb.Words.Capped["en"] = e
+		}},
+		{name: "a Capped slot other than n and app", want: "en Capped words use the slot {title}; only {n} and {app} are filled", mutate: func(tb *toast.Table) {
+			e := tb.Words.Capped["en"]
+			e.Body = "{title} and {n} more"
+			tb.Words.Capped["en"] = e
 		}},
 		{name: "a language that is no BCP 47 tag", want: `language "not a tag!" is not a BCP 47 tag`, mutate: func(tb *toast.Table) {
 			tb.Words.Late["not a tag!"] = toast.LateForms{}

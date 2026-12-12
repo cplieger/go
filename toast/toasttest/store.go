@@ -62,6 +62,7 @@ const (
 	sub3      = "sub-3"
 	inst1     = "inst-1"
 	inst2     = "inst-2"
+	inst3     = "inst-3"
 	window1   = "window-1"
 	window2   = "window-2"
 	window3   = "window-3"

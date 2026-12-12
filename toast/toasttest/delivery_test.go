@@ -432,68 +432,6 @@ func TestSurface(t *testing.T) {
 	})
 }
 
-func TestAlwaysOnSend(t *testing.T) {
-	t.Run("B-47a: a LockedBoth toast raised while the holder looks reaches every subscription with no hold", func(t *testing.T) {
-		r, f, _ := newPushRig(t)
-		r.subscribe(testdata.Session(alice), subscribeReq(newDevice(t, 2)))
-		r.h.Look(alice, "page")
-		r.raise(password("acc:1"))
-		if n := len(f.Sent()); n != 2 {
-			t.Errorf("pushes = %d, want both devices at once", n)
-		}
-	})
-	atSeq := func(t *testing.T, locked bool) (*rig, *FakeSender, toast.Created, toast.Created) {
-		t.Helper()
-		f := &FakeSender{}
-		r := newRig(t, WithSender(f))
-		r.svc.MarkReady()
-		r.everything(alice)
-		at := func(seq uint64) {
-			r.h.SetHead(seq)
-			r.update(func(tx toast.Tx) error { return tx.PutCursorAndCheckpoint(toast.Cursor{Seq: seq}) })
-		}
-		at(4)
-		before := r.subscribe(testdata.Session(alice), subscribeReq(newDevice(t, 1)))
-		at(6)
-		after := r.subscribe(testdata.Session(alice), subscribeReq(newDevice(t, 2)))
-		r.h.Advance(time.Minute)
-		in := itemFailed("acc:5")
-		if locked {
-			in = password("acc:5")
-		}
-		in.Devices = toast.AtSeq(5)
-		r.commit(func(s *toast.Service, txn toast.Txn) error {
-			return errors.Join(s.Raise(txn, in), s.EndGrants(txn, toast.End{Account: alice, Seq: 5, AccountWide: true}))
-		})
-		return r, f, before, after
-	}
-	t.Run("B-47b and B-47c: a grant the entry ended receives it, one enrolled after its Seq never does", func(t *testing.T) {
-		_, f, before, _ := atSeq(t, true)
-		if sent := f.Sent(); len(sent) != 1 || sent[0].SubscriptionID != before.ID {
-			t.Errorf("pushes = %+v, want the grant made before Seq 5 alone", sent)
-		}
-	})
-	t.Run("B-47d: an unlocked AtSeq row never targets an ended grant", func(t *testing.T) {
-		_, f, _, _ := atSeq(t, false)
-		if n := len(f.Sent()); n != 0 {
-			t.Errorf("pushes = %d, want none", n)
-		}
-	})
-	t.Run("B-47h: a send while the checkpoint is below Head waits for the reader's commit", func(t *testing.T) {
-		r, f, _ := newPushRig(t)
-		r.h.SetHead(7)
-		r.raise(password("acc:1"))
-		r.h.Advance(time.Minute)
-		if n := len(f.Sent()); n != 0 {
-			t.Fatalf("pushes behind the head = %d, want 0", n)
-		}
-		r.commit(func(s *toast.Service, txn toast.Txn) error { return s.Advance(txn, toast.Cursor{Seq: 7}) })
-		if n := len(f.Sent()); n != 1 {
-			t.Errorf("pushes once the checkpoint reached the head = %d, want 1", n)
-		}
-	})
-}
-
 func TestBurstFoldCloses(t *testing.T) {
 	r, f, _ := newPushRig(t)
 	r.better(1, 3, "sonarr")

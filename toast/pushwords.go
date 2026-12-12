@@ -74,7 +74,7 @@ func (s *Service) serverText(entries map[string]Entry, lang string, titleCap, bo
 // appText fills only {app}, since the late forms keep their {n} and
 // {title} slots for the worker.
 func (s *Service) appText(tpl string, n int) string {
-	return words.Clip(strings.ReplaceAll(tpl, "{app}", s.cfg.App), n)
+	return words.Clip(strings.ReplaceAll(tpl, "{"+slotApp+"}", s.cfg.App), n)
 }
 
 func (s *Service) lateForms(lang string) payload.Forms {

@@ -100,6 +100,10 @@ type Tx interface {
 	PutPreferences(PreferencesRow) error
 	PreferencesClearing(filter, value string) ([]string, error) // in account order, the accounts whose cleared values for filter hold value
 	Installation(id string) (InstallationRow, bool, error)
+	// Installations answers every account's installations in id order after
+	// the position from ("" for the first), and the next position, "" after
+	// the last, for the reconcile after a clear of the grants' group.
+	Installations(from string, limit int) ([]InstallationRow, string, error)
 	PutInstallation(InstallationRow) error
 	DeleteInstallation(id string) error // takes its subscriptions with it
 	Subscription(id string) (SubscriptionRow, bool, error)

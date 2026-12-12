@@ -186,8 +186,8 @@ type Entry struct {
 }
 
 // Words holds one entry table per language. Default is the table's default
-// language; Late, Fallback and Locked are the app-wide server-written texts
-// the payload carries.
+// language; Late, Fallback, Locked and Capped are the app-wide
+// server-written texts the payload carries.
 type Words struct {
 	Entries  map[string]map[string]Entry // language, then words key
 	Lists    map[string]ListForms        // language: how {counts} and {list} join
@@ -195,6 +195,7 @@ type Words struct {
 	Late     map[string]LateForms        // language; each string at most 40 runes
 	Fallback map[string]Entry            // "<app> has an update" / "Open <app> to see it."; title at most 40 runes, body 60
 	Locked   map[string]Entry            // "Account security notice" / "Open <app> to see it."
+	Capped   map[string]Entry            // the cap's end-of-hour fold, {n} and {app}: "{n} more toasts from {app}"
 	Default  string                      // BCP 47
 }
 

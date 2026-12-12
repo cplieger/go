@@ -89,6 +89,10 @@ func Table() *toast.Table {
 			Late:     map[string]toast.LateForms{"en": englishLate, "ja": japaneseLate},
 			Fallback: map[string]toast.Entry{"en": {Title: "Fixture has an update", Body: "Open Fixture to see it."}, "ja": {Title: "Fixtureに更新があります", Body: "Fixtureを開いて確認してください。"}},
 			Locked:   map[string]toast.Entry{"en": {Title: "Account security notice", Body: "Open Fixture to see it."}, "ja": {Title: "アカウントのセキュリティ通知", Body: "Fixtureを開いて確認してください。"}},
+			Capped: map[string]toast.Entry{
+				"en": {Title: "1 more toast from {app}", TitleOther: "{n} more toasts from {app}", Body: "Open {app} to see it.", BodyOther: "Open {app} to see them."},
+				"ja": {Title: "{app}からさらに1件", TitleOther: "{app}からさらに{n}件", Body: "{app}を開いて確認してください。"},
+			},
 		},
 	}
 }

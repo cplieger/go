@@ -88,7 +88,13 @@ func (s *Service) readable(ctx context.Context, p Principal, row *ToastRow) (*Ki
 	if !ok || row.Receiver != p.Account || p.Account == "" {
 		return nil, false
 	}
-	return k, s.cfg.Authorize(ctx, p, row.Kind, row.Subject)
+	return k, s.authorized(ctx, p, row)
+}
+
+// authorized is row's read check for p now. The cap's fold counts only p's
+// own rows and names none, so no app permission guards it.
+func (s *Service) authorized(ctx context.Context, p Principal, row *ToastRow) bool {
+	return row.Kind == capKind || s.cfg.Authorize(ctx, p, row.Kind, row.Subject)
 }
 
 // reading answers account's zone, the best table language for lang, and now.

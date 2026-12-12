@@ -17,6 +17,7 @@ func peopleCases() []storeCase {
 		{name: "an installation keeps every field", run: installationRoundTrip},
 		{name: "a subscription keeps every field and is found by its endpoint", run: subscriptionRoundTrip},
 		{name: "one endpoint holds one subscription", run: endpointUnique},
+		{name: "Installations pages every account's installations in id order", run: installationsAll},
 		{name: "SubscriptionsOf lists an account's subscriptions in id order", run: subscriptionsOf},
 		{name: "Subscriptions pages every account's subscriptions in id order", run: subscriptionsAll},
 		{name: "DeleteInstallation takes its subscriptions and SubscriptionCount follows", run: installationCascade},
@@ -210,6 +211,40 @@ func subscriptionsAll(e *env) {
 	}
 	if from != "" {
 		e.t.Errorf("Subscriptions' last page answered the position %q, want \"\"", from)
+	}
+}
+
+func installationsAll(e *env) {
+	e.update(func(tx toast.Tx) error {
+		other := e.installation(inst2)
+		other.Account = receiver2
+		return errors.Join(
+			tx.PutInstallation(e.installation(inst3)),
+			tx.PutInstallation(other),
+			tx.PutInstallation(e.installation(inst1)),
+		)
+	})
+	var got []string
+	from := ""
+	for range 4 {
+		var rows []toast.InstallationRow
+		e.view(func(tx toast.Tx) error {
+			var err error
+			rows, from, err = tx.Installations(from, 2)
+			return err
+		})
+		for i := range rows {
+			got = append(got, rows[i].ID)
+		}
+		if from == "" {
+			break
+		}
+	}
+	if want := []string{inst1, inst2, inst3}; !slices.Equal(got, want) {
+		e.t.Errorf("Installations in pages of 2 = %v, want %v", got, want)
+	}
+	if from != "" {
+		e.t.Errorf("Installations' last page answered the position %q, want \"\"", from)
 	}
 }
 

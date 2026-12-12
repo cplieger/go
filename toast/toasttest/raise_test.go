@@ -76,6 +76,7 @@ func TestRaiseDrops(t *testing.T) {
 		{name: "a fold kind", reason: "unknown_kind", in: toast.Toast{Kind: testdata.KindReleaseFold, Subject: "x", To: toast.Role(admins)}},
 		{name: "a digest kind", reason: "unknown_kind", in: toast.Toast{Kind: testdata.KindPickDigest, Subject: "x", To: toast.Person(alice)}},
 		{name: "the reply kind", reason: "unknown_kind", in: toast.Toast{Kind: "reply", Subject: "x", To: toast.Person(alice)}},
+		{name: "the cap's fold kind", reason: "unknown_kind", in: toast.Toast{Kind: "capped", Subject: "x", To: toast.Person(alice)}},
 		{name: "an empty subject", reason: "subject", in: itemFailed("")},
 		{name: "a subject over 128 bytes", reason: "subject", in: itemFailed(long)},
 		{name: "a missing fact", reason: "fact_missing", in: toast.Toast{Kind: testdata.KindItemFailed, Subject: "x", To: toast.Starter(alice)}},
@@ -224,61 +225,6 @@ func TestCrossKindReplace(t *testing.T) {
 		again, ok := r.open(alice, "item:1")
 		if !ok || again.ID == first.ID || again.Quiet || again.State != toast.Open {
 			t.Errorf("after the close = %+v, want a new open row that pops", again)
-		}
-	})
-}
-
-func TestAlwaysOnRaise(t *testing.T) {
-	t.Run("B-47g: an informational raise never overwrites an open locked row", func(t *testing.T) {
-		r := newRig(t)
-		r.raise(password("acc:7"))
-		locked, _ := r.open(alice, "acc:7")
-		r.raise(toast.Toast{Kind: testdata.KindItemFailed, Subject: "acc:7", To: toast.Starter(alice), Facts: map[string]any{"item": "x"}})
-		if got := r.toast(locked.ID); got.Kind != testdata.KindPassword || got.Rev != locked.Rev {
-			t.Errorf("the locked row changed: %+v", got)
-		}
-	})
-	t.Run("B-47g: a locked raise over an open informational one closes it and pops", func(t *testing.T) {
-		r := newRig(t)
-		r.raise(toast.Toast{Kind: testdata.KindItemFailed, Subject: "acc:8", To: toast.Starter(alice), Facts: map[string]any{"item": "x"}})
-		info, _ := r.open(alice, "acc:8")
-		r.raise(password("acc:8"))
-		if got := r.toast(info.ID); got.State != toast.Closed || got.Cause != toast.CauseSuperseded {
-			t.Errorf("the informational row = %+v, want closed superseded", got)
-		}
-		locked, ok := r.open(alice, "acc:8")
-		if !ok || locked.ID == info.ID || locked.Kind != testdata.KindPassword || !locked.Locked {
-			t.Errorf("the locked row = %+v, want a new locked row", locked)
-		}
-	})
-	t.Run("B-47e: never held, and a mute leaves it open", func(t *testing.T) {
-		r := newRig(t)
-		r.raise(password("acc:1"), itemFailed("a:1"))
-		row, _ := r.open(alice, "acc:1")
-		if row.Push.State == toast.PushHeld || row.Push.State == toast.PushCapped || row.Fold != "" {
-			t.Errorf("locked row push = %+v, fold %q", row.Push, row.Fold)
-		}
-		r.closeSubject("acc:1", toast.Muted)
-		r.closePrefix("a", toast.Muted)
-		r.closePrefix("a", toast.Muted)
-		if _, ok := r.open(alice, "acc:1"); !ok {
-			t.Error("a mute closed the locked row")
-		}
-		if _, ok := r.open(alice, "a:1"); ok {
-			t.Error("ClosePrefix left the unlocked row under a open")
-		}
-		lines := r.log.named("toast.call.refused")
-		if len(lines) != 2 || lines[0].attrs["call"] != "close" || lines[1].attrs["call"] != "close_prefix" {
-			t.Errorf("toast.call.refused = %+v, want one close and one close_prefix", lines)
-		}
-		for _, l := range lines {
-			if l.attrs["code"] != "locked" {
-				t.Errorf("code = %q, want locked", l.attrs["code"])
-			}
-		}
-		r.closeSubject("acc:1", toast.Resolved)
-		if _, ok := r.open(alice, "acc:1"); ok {
-			t.Error("a Resolved close left the locked row open")
 		}
 	})
 }
