@@ -146,6 +146,7 @@ func TestBuildRefusesBrandAndManifest(t *testing.T) {
 		extra files
 		name  string
 		want  []string
+		noUI  bool
 	}
 	mark := func(name, fixture string, want ...string) row {
 		return row{name: name, extra: files{"brand/x.svg": brandSVG(t, fixture)}, edit: func(c *webbundle.Config) { c.Brand.Mark = "brand/x.svg" }, want: append([]string{"Config.Brand.Mark", "brand/x.svg"}, want...)}
@@ -235,6 +236,19 @@ func TestBuildRefusesBrandAndManifest(t *testing.T) {
 		shortcut("ShortcutIconDoubleHyphen", with(func(s *webbundle.Shortcut) { s.Icon = "a--b" }), "Config.Manifest.Shortcuts[1].Icon", `"a--b"`),
 		shortcut("ShortcutIconLeadingHyphen", with(func(s *webbundle.Shortcut) { s.Icon = "-a" }), "Config.Manifest.Shortcuts[1].Icon", `"-a"`),
 		shortcut("ShortcutIconPath", with(func(s *webbundle.Shortcut) { s.Icon = "../mail" }), "Config.Manifest.Shortcuts[1].Icon", `"../mail"`),
+		shortcut("ShortcutIconMissing", with(func(s *webbundle.Shortcut) { s.Icon = "library" }), `Config.Manifest.Shortcuts[1].Icon "library"`, "node_modules/@cplieger/ui/icons/svg/library.svg"),
+		{
+			name: "ShortcutIconRefused", extra: files{"node_modules/@cplieger/ui/icons/svg/text.svg": brandSVG(t, "refused-text.svg")},
+			edit: func(c *webbundle.Config) {
+				c.Manifest.Shortcuts = []webbundle.Shortcut{ok, {Name: "Text", URL: "/text", Icon: "text"}}
+			},
+			want: []string{`Config.Manifest.Shortcuts[1].Icon "text"`, "icons/svg/text.svg", "<text>"},
+		},
+		{
+			name: "NoUIInstalled", noUI: true,
+			edit: func(c *webbundle.Config) { c.Manifest.Shortcuts = []webbundle.Shortcut{ok} },
+			want: []string{`Config.Manifest.Shortcuts[0].Icon "mail"`, "node_modules/@cplieger/ui/icons/svg/mail.svg"},
+		},
 	}
 	themes := []struct {
 		field string
@@ -258,7 +272,9 @@ func TestBuildRefusesBrandAndManifest(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			c := newFixture(t, tc.extra)
-			withUI(t, c.Src)
+			if !tc.noUI {
+				withUI(t, c.Src)
+			}
 			tc.edit(&c)
 			buildRefused(t, c, tc.want...)
 			outMissing(t, c.Out)

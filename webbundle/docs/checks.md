@@ -80,13 +80,13 @@ Before `Out` is cleared, `Build` refuses:
 - one of those SVGs that is not XML, whose root is not `svg` in the SVG namespace, whose `viewBox` is not four numbers with a positive width and height, or that has no `viewBox` and no positive unitless `width` and `height`
 - one holding a `text`, `filter`, `mask`, `clipPath`, `image`, `foreignObject` or `style` element in any namespace, an `href` or `xlink:href` that is not a same-document `#id`, or `currentColor` spelled in another case
 - a `Brand.Mark` with a `fill`, `stroke`, `color` or `stop-color`, as an attribute or a `style` declaration, that is not `currentColor` or `none`; the error names the element, the attribute or declaration, and its value
+- a shortcut `Icon` with no file `node_modules/@cplieger/ui/icons/svg/<Icon>.svg` under `Src`, or whose file breaks one of the SVG rules above but the single colour
 - a `Brand.Fill` that is not `#rrggbb`
 - a `ThemeColor.Light.Shell`, `ThemeColor.Light.Page`, `ThemeColor.Dark.Shell` or `ThemeColor.Dark.Page` that is not `#rrggbb`; ui's `cp-shell-colours` writes the four for the app's seeds
 
 After `Out` is cleared, while drawing, `Build` fails on:
 
-- a mark or override that draws nothing, with no pixel of any alpha at 192 px, or a path or colour the drawing library cannot parse
-- a shortcut `Icon` with no file `node_modules/@cplieger/ui/icons/svg/<Icon>.svg` under `Src`, or whose file breaks one of the SVG rules above but the single colour
+- a mark, override or shortcut icon that draws nothing, with no pixel of any alpha at 192 px, or a path or colour the drawing library cannot parse
 
 [Icons, the head block and the manifest](icons.md) gives each rule's reason.
 

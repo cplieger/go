@@ -69,7 +69,7 @@ A file that passes these checks and still draws nothing, with no pixel of any al
 
 ## Shortcut icons
 
-A shortcut's `Icon` names a `@cplieger/ui` icon, such as `"search"`: the file `node_modules/@cplieger/ui/icons/svg/<Icon>.svg` under `Src`. The name is lower-case letters and digits in words joined by single hyphens. A name with no file fails the build after `Out` is cleared, naming the shortcut and the icon. The icon ships as a file of `@cplieger/ui`, so the bundle's licence notices carry ui's and Lucide's notices; `Config.Packages` must match `@cplieger/ui`, which the default `@cplieger/*` does. Two shortcuts with one icon share one PNG.
+A shortcut's `Icon` names a `@cplieger/ui` icon, such as `"search"`: the file `node_modules/@cplieger/ui/icons/svg/<Icon>.svg` under `Src`. The name is lower-case letters and digits in words joined by single hyphens. A name with no file fails the build before `Out` is cleared, naming the shortcut's field and the icon. The icon ships as a file of `@cplieger/ui`, so the bundle's licence notices carry ui's and Lucide's notices; `Config.Packages` must match `@cplieger/ui`, which the default `@cplieger/*` does. Two shortcuts with one icon share one PNG.
 
 ## The head block
 

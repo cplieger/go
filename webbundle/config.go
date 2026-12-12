@@ -41,6 +41,7 @@ var defaultPackages = []string{"@cplieger/*"}
 // each entry's path in the slash form esbuild's metafile names it by.
 type build struct {
 	define     map[string]string
+	shortcuts  map[string]svgArt // each shortcut's ui icon, checked, by Icon
 	theme      ThemeColor
 	manifest   Manifest
 	src        string
@@ -105,6 +106,7 @@ func newBuild(c *Config) (*build, error) {
 		func() error { return b.checkBrand(&c.Brand) },
 		func() error { return checkThemeColor(&c.ThemeColor) },
 		func() error { return checkManifest(&c.Manifest) },
+		b.checkShortcutIcons,
 	} {
 		if err := check(); err != nil {
 			return nil, err

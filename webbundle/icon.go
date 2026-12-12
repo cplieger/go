@@ -4,9 +4,7 @@ import (
 	"fmt"
 	"image"
 	"net/url"
-	"os"
 	"path"
-	"path/filepath"
 	"strings"
 )
 
@@ -92,11 +90,12 @@ func (b *build) writeIcons(t *tree) (iconSet, error) {
 		if _, ok := shortcutIcons[s.Icon]; ok {
 			continue
 		}
-		u, file, serr := b.writeShortcutIcon(t, &s)
+		a := b.shortcuts[s.Icon]
+		u, serr := b.writeShortcutIcon(t, s.Icon, a)
 		if serr != nil {
 			return iconSet{}, serr
 		}
-		shortcutIcons[s.Icon], set.files = u, append(set.files, file)
+		shortcutIcons[s.Icon], set.files = u, append(set.files, a.file)
 	}
 	manifest, err := b.writeManifest(t, manifestIcons(urls), shortcutIcons)
 	if err != nil {
@@ -146,29 +145,33 @@ func manifestIcons(urls map[string]string) []webIcon {
 	return icons
 }
 
-// writeShortcutIcon draws s's ui icon as a tile and returns its served URL
-// and the icon's file under Src.
-func (b *build) writeShortcutIcon(t *tree, s *Shortcut) (served, file string, err error) {
-	what := fmt.Sprintf("shortcut %q icon %q", s.Name, s.Icon)
-	file, err = b.srcFile(what, uiIcons+s.Icon+".svg")
-	if err != nil {
-		return "", "", err
+// checkShortcutIcons reads and checks each shortcut's ui icon, once per
+// Icon, before Out is cleared.
+func (b *build) checkShortcutIcons() error {
+	b.shortcuts = map[string]svgArt{}
+	for i, s := range b.manifest.Shortcuts {
+		if _, ok := b.shortcuts[s.Icon]; ok {
+			continue
+		}
+		a, err := b.readSVG(fmt.Sprintf("Config.Manifest.Shortcuts[%d].Icon %q", i, s.Icon), uiIcons+s.Icon+".svg", false)
+		if err != nil {
+			return err
+		}
+		b.shortcuts[s.Icon] = a
 	}
-	body, err := os.ReadFile(filepath.Join(b.src, filepath.FromSlash(file)))
-	if err != nil {
-		return "", "", fmt.Errorf("webbundle: %s %s: %w", what, file, err)
+	return nil
+}
+
+// writeShortcutIcon draws a, the ui icon named icon, as a tile and returns
+// its served URL.
+func (b *build) writeShortcutIcon(t *tree, icon string, a svgArt) (string, error) {
+	if err := checkDraws(a); err != nil {
+		return "", err
 	}
-	if cerr := checkSVG(what, file, body, false); cerr != nil {
-		return "", "", cerr
-	}
-	a := svgArt{field: what, file: file, body: body}
-	if derr := checkDraws(a); derr != nil {
-		return "", "", derr
-	}
-	p, err := writeIcon(t, "shortcut-"+s.Icon+"-192", smallIcon, func(size int) (image.Image, error) {
+	p, err := writeIcon(t, "shortcut-"+icon+"-192", smallIcon, func(size int) (image.Image, error) {
 		return composeTile(a, b.brand.fill, size, tileBox)
 	})
-	return servedURL(p), file, err
+	return servedURL(p), err
 }
 
 // writeIcon draws one PNG at size and writes it as assets/<stem>-<hash>.png.

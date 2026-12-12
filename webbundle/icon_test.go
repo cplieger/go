@@ -6,6 +6,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -277,40 +278,14 @@ func TestBuildDrawFailureLeavesNoBundle(t *testing.T) {
 	for _, tc := range []struct {
 		edit func(c *webbundle.Config)
 		name string
-		ui   bool
 		want []string
 	}{
 		{name: "MarkDrawsNothing", edit: func(c *webbundle.Config) { c.Brand.Mark = "brand/empty.svg" }, want: []string{"Config.Brand.Mark", "brand/empty.svg", "draws nothing"}},
 		{name: "TileDrawsNothing", edit: func(c *webbundle.Config) { c.Brand.Tile = "brand/empty.svg" }, want: []string{"Config.Brand.Tile", "brand/empty.svg", "draws nothing"}},
-		{
-			name: "ShortcutIconMissing", ui: true,
-			edit: func(c *webbundle.Config) {
-				c.Manifest.Shortcuts = []webbundle.Shortcut{{Name: "Library", URL: "/library", Icon: "library"}}
-			},
-			want: []string{`"Library"`, `"library"`, "node_modules/@cplieger/ui/icons/svg/library.svg"},
-		},
-		{
-			name: "NoUIInstalled",
-			edit: func(c *webbundle.Config) {
-				c.Manifest.Shortcuts = []webbundle.Shortcut{{Name: "Inbox", URL: "/inbox", Icon: "mail"}}
-			},
-			want: []string{`"Inbox"`, `"mail"`},
-		},
-		{
-			name: "ShortcutIconRefused", ui: true,
-			edit: func(c *webbundle.Config) {
-				c.Manifest.Shortcuts = []webbundle.Shortcut{{Name: "Text", URL: "/text", Icon: "text"}}
-			},
-			want: []string{`"Text"`, "icons/svg/text.svg", "<text>"},
-		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			c := newFixture(t, files{"brand/empty.svg": brandSVG(t, "mark-empty.svg")})
-			if tc.ui {
-				withUI(t, c.Src)
-				writeFiles(t, c.Src, files{"node_modules/@cplieger/ui/icons/svg/text.svg": brandSVG(t, "refused-text.svg")})
-			}
 			tc.edit(&c)
 			buildRefused(t, c, tc.want...)
 			if _, err := os.Stat(c.Out); err != nil {
@@ -318,6 +293,23 @@ func TestBuildDrawFailureLeavesNoBundle(t *testing.T) {
 			}
 			unbuilt(t, c.Out)
 		})
+	}
+}
+
+// A shortcut's ui icon is read and checked before Out is cleared, so a
+// mistyped name leaves the last build's tree as it was.
+func TestBuildRefusesShortcutIconBeforeClearingOut(t *testing.T) {
+	t.Parallel()
+	c := newFixture(t, nil)
+	withUI(t, c.Src)
+	c.Manifest.Shortcuts = []webbundle.Shortcut{{Name: "Inbox", URL: "/inbox", Icon: "mail"}}
+	mustBuild(t, c)
+	good := readTree(t, c.Out)
+
+	c.Manifest.Shortcuts[0].Icon = "mial"
+	buildRefused(t, c, `Config.Manifest.Shortcuts[0].Icon "mial"`, "node_modules/@cplieger/ui/icons/svg/mial.svg")
+	if after := readTree(t, c.Out); !maps.EqualFunc(good, after, bytes.Equal) {
+		t.Errorf("a refused build changed Out: %q, want %q", slices.Sorted(maps.Keys(after)), slices.Sorted(maps.Keys(good)))
 	}
 }
 
