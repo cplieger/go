@@ -2,6 +2,28 @@
 
 This page lists, newest first, what each release of httpclient asks you to change. A release not listed here needs no change on your side.
 
+## Upgrading to v2.0.0-dev.6
+
+These changes ship in `httpclient/v2.0.0-dev.6`.
+
+1. A failed tunnel through a `WithProxy` proxy is now a `*ProxyConnectError`, whose text is a fixed reason and whose `ProxyConnectReason()` names it: `proxy_auth_required`, `proxy_refused`, `proxy_unavailable`, `proxy_dial_failed`, `proxy_lookup_failed` or `proxy_tls_failed`. The README's [Outbound proxy](../README.md#outbound-proxy) section says when each applies. Code that matched the proxy's status line in a refused `CONNECT`'s error, `LogSafeError`'s old `proxyconnect: the proxy refused the tunnel`, or a `*net.OpError` with `Op` `"proxyconnect"` should call `httpclient.ProxyConnectErrorOf(err)` and switch on the reason. `errors.As` still reaches the `*net.OpError`, and any `*net.DNSError` under it.
+2. A `CONNECT` answer is typed on every transport httpclient builds, a `client.Do` on `New`'s client included, since each sets `OnProxyConnectResponse`. A failure to reach the proxy is typed by `Do`, `GetBytes`, the retry round tripper and `LogSafeError`; `New`'s own `client.Do` still returns net/http's `*net.OpError`, which `ProxyConnectErrorOf` reads.
+3. Verdicts moved with the type. `IsTransient` now accepts a 5xx `CONNECT` answer and refuses every other one, even under `MarkTransient`. A 2xx answer other than 200, which net/http refuses as a tunnel, reads `proxy_refused`. A TLS alert from an `https://` proxy now reads `CauseTLS` rather than `CauseUnknown`. `CauseOf` answers as before for the other dial failures, such as `CauseDNS` when the proxy's name did not resolve. The new `Timeout()` method on `*ProxyConnectError` answers the proxy dial's own, so a `*url.Error` over it, and a `net.Error` check on that, still report a proxy dial or TLS handshake that timed out.
+4. `ProxyFunc` checks a proxy URL with the rules of ssrf's `CheckProxyURL`, `socks5h://` and a zoned IPv6 address such as `[fe80::1%25eth0]` aside, both still accepted, and refuses at start what it accepted before:
+    - as `bad_host`, the new `ProxyBadHost`: a label that is empty, over 63 bytes, starts or ends with a hyphen, or holds a byte other than a letter, digit, hyphen or underscore, so a non-ASCII or percent-encoded name and `*` are refused; a name over 253 bytes; and a name whose last label is a number, such as `127.1`, `2130706433`, `010.0.0.1`, `0x7f.1` or `proxy.123`. Write an internationalized name in its `xn--` form and an IPv4 address in dotted decimal.
+    - as `bad_userinfo`, the new `ProxyBadUserinfo`: an `http` or `https` user name holding a colon (`%3A`), and a `socks5` or `socks5h` user name that is empty or over 255 bytes or a password over 255 bytes, which net/http refused on every request to a proxy that asked for a login and ignored for one that asked for none, so drop the userinfo from such a URL.
+    - It now accepts an empty fragment, `http://proxy:3128#`, which it refused as `has_fragment`.
+
+    A `switch` over `ProxyReason` should add the two new reasons.
+5. A `*url.Error` from a `client.Do` on a `NewRetry` client, or on any client whose transport is a `RetryRoundTripper`, now reports `Timeout()` for a timed-out attempt, a TLS handshake that stalled past `TLSHandshakeTimeout` included, so `CauseOf` reads `CauseTimeout` and `IsTransient` accepts it where it read `CauseUnknown` and refused it. `Timeout()` and `CauseOf` read the same after a `MaxElapsedTime` stop, a failed `CheckRetry`, `PrepareRetry` or body rewind, and under `Permanent`, `MarkTransient` or `AttemptTimeout`. `IsTransient` accepts the timeout in each of these except under `Permanent`, which it still refuses. Code that retries on its own `net.Error` `Timeout()` check now retries such an error, one marked `Permanent` included; check `IsTransient` to honour the mark.
+
+## Upgrading to v2.0.0-dev.5
+
+These changes ship in `httpclient/v2.0.0-dev.5`.
+
+1. `ProxyBadScheme` is now `ProxyUnsupportedScheme`, and its `ProxyReason()` text is `unsupported_scheme` rather than `bad_scheme`. Rename the constant in your code and the text in a log query or a test.
+2. `ProxyFunc` accepts `socks5://` and `socks5h://` proxies as well as `http://` and `https://`, where it refused them before. An SSRF-guarded client must never hand net/http a SOCKS proxy through `ProxyFunc`, because the proxy resolves the target's name and dials an address the guard never checked: pass the proxy function to ssrf's `WithProxy` instead, as the README's [Outbound proxy](../README.md#outbound-proxy) section says.
+
 ## Upgrading to v2.0.0-dev.3
 
 These changes ship in `httpclient/v2.0.0-dev.3`.

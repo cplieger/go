@@ -479,15 +479,14 @@ func (c *loopConfig) exhaustedLevel() slog.Level {
 
 // --- Door 1: Do ---
 
-// Do calls fn up to WithMaxAttempts times (total) with jittered exponential
-// backoff and returns the first success; a non-retryable error returns at
-// once. By default only IsTransient errors retry (a 429 is not transient)
-// and a positive RetryAfterHint replaces the backoff wait. After a
-// failed attempt a canceled context returns ctx.Err(), except under
-// WithRateLimitOnly, where the final attempt's error wins. Retries log at
-// Debug to WithLogger; exhaustion logs at Warn, or Debug for a single-attempt
-// budget (see exhaustedLevel). WithObserver reports each attempt and the
-// outcome.
+// Do calls fn up to WithMaxAttempts times in total with jittered exponential
+// backoff and returns the first success; a non-retryable error returns at once.
+// By default only IsTransient errors retry (a 429 is not transient) and a
+// positive RetryAfterHint replaces the backoff wait. After a failed attempt a
+// canceled context returns ctx.Err(), but the final attempt's error under
+// WithRateLimitOnly. fn's proxyconnect failure comes back as a
+// *ProxyConnectError, or as a *url.Error whose Err is one; ProxyConnectErrorOf
+// reads a deeper wrap. WithLogger logs retries; WithObserver reports attempts.
 func Do[T any](ctx context.Context, fn func(ctx context.Context) (T, error), opts ...DoOption) (T, error) {
 	var zero T
 	cfg := newLoopConfig(opts)
@@ -497,6 +496,7 @@ func Do[T any](ctx context.Context, fn func(ctx context.Context) (T, error), opt
 	exhausted, stopErr := cfg.schedule().run(ctx, func(n int) (bool, time.Duration) {
 		obs.begin(n)
 		result, err = cfg.runAttempt(ctx, fn)
+		_, err = withProxyConnectError(err)
 		obs.endErr(err)
 		if err == nil {
 			cfg.logRetrySuccess(n)

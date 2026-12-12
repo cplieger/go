@@ -34,7 +34,7 @@ A nil policy, resolver, dialer, logger, proxy function or proxy TLS configuratio
 
 ## Through a proxy
 
-With `WithProxy`, each new connection asks the function where to go. `httpclient.ProxyFunc` accepts `http://` and `https://` proxies only, so for a SOCKS5 proxy pass your own function that returns a `socks5://` URL. A nil answer, such as for a `NO_PROXY` host, dials directly with both checks, as above. Allow a LAN destination with `WithAddressPolicy`. A proxy URL takes this path:
+With `WithProxy`, each new connection asks the function where to go. `httpclient.ProxyFunc` checks a proxy URL with the same rules as `CheckProxyURL`, except that it accepts `socks5h://` and a zoned IPv6 address, which this transport refuses, so use `socks5://` for a SOCKS5 proxy. A nil answer, such as for a `NO_PROXY` host, dials directly with both checks, as above. Allow a LAN destination with `WithAddressPolicy`. A proxy URL takes this path:
 
 1. The destination's port must be in the allowed set, and the proxy URL must be `http://`, `https://` or `socks5://` with a host, an optional port (80, 443 and 1080 by default) and no path, query or fragment. `socks5h://` and every other scheme fail with `ProxySchemeRefused` and are never dialed, because a proxy that resolves the name would skip the check. `CheckProxyURL` runs this URL check alone, with no network call and no log line, so you can refuse a bad proxy setting at startup with the reason a dial would give.
 2. The destination is resolved with the transport's resolver and every address is checked under the address policy, exactly as on a direct dial. A refusal is the same `*ssrf.Error`, returned before the proxy is dialed.

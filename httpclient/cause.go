@@ -75,7 +75,7 @@ func CauseOf(err error) Cause {
 	switch {
 	case isTooLarge(err):
 		return CauseTooLarge
-	case isTLSFailure(err):
+	case isTLSFailure(err), isProxyTLSFailure(err):
 		return CauseTLS
 	case isDNSFailure(err):
 		return CauseDNS
@@ -121,6 +121,13 @@ func isTLSFailure(err error) bool {
 	}
 	op, ok := errors.AsType[*net.OpError](err)
 	return ok && op.Op == "remote error"
+}
+
+// isProxyTLSFailure reports an https proxy's TLS refusal, whose alert the
+// proxyconnect *net.OpError above it hides from isTLSFailure's match.
+func isProxyTLSFailure(err error) bool {
+	pce, ok := ProxyConnectErrorOf(err)
+	return ok && pce.reason == proxyTLSFailed
 }
 
 func isDNSFailure(err error) bool {
