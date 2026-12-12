@@ -68,11 +68,13 @@ The rule applies at every depth, in subtrees your destination ignores as well. F
 | `ErrNoDestination` | The destination was not a non-nil pointer. |
 | `*ConfigError`, matching `ErrInvalidLimits` | A negative bound, which is a mistake in your code. |
 | `*LimitError`, matching `ErrLimit` | A bound fired. `Kind` names which one and `Offset` says where. |
-| `ErrDuplicateKey` | An object repeated a key. |
-| `ErrInvalidUTF8` | A string or an object name is not UTF-8, or holds a noncharacter under `RefuseNoncharacters`. The error gives a byte offset at or before the string. |
-| `ErrUnknownField` | Under `RefuseUnknownFields`, an object member named no field of its struct. The error gives the byte offset where the member's name ends and never the name. |
-| `ErrTrailingData` | A second value, or other data, after the top-level value. |
-| `ErrMalformed` | The document is not valid JSON. The error gives the byte offset where the last complete token ends, which is at or before the fault. |
+| `*OffsetError`, matching `ErrDuplicateKey` | An object repeated a key. `Offset` is the opening quote of the repeated member's name. |
+| `*OffsetError`, matching `ErrInvalidUTF8` | A string or an object name is not UTF-8, or holds a noncharacter under `RefuseNoncharacters`. `Offset` is the string's opening quote, and the text gives a byte at or before it. |
+| `*OffsetError`, matching `ErrUnknownField` | Under `RefuseUnknownFields`, an object member named no field of its struct. `Offset` is the opening quote of the member's name, the text gives the byte where the name ends, and the error never gives the name. |
+| `*OffsetError`, matching `ErrTrailingData` | A second value, or other data, after the top-level value. `Offset` is the first byte after the value that is not whitespace. |
+| `*OffsetError`, matching `ErrMalformed` | The document is not valid JSON. `Offset`, which the text also gives, is where the last complete token ends, at or before the fault. |
+
+`Offset` is a byte offset into the document, as `LimitError.Offset` is. Read it with `errors.AsType[*jsonx.OffsetError](err)` instead of parsing the error text. `Preflight` and `Decoder.End` return the same type for a repeated key and for trailing data. A syntax error inside the value they walk is `encoding/json`'s own error, and a read failure after the value is the reader's error, neither of them an `*OffsetError`.
 
 The errors in this table never quote document bytes, except the duplicate-key error, which quotes at most 64 bytes of the key. Because the quoted key is cut at 64 bytes, a redactor that matches a secret only whole will not catch a longer secret sent as a member name. If a member name can carry a secret, match `ErrDuplicateKey` with `errors.Is` and log the bare sentinel instead of the error. A failure of the decode itself, such as a type mismatch, is `encoding/json`'s own error returned unchanged, so `errors.As` still finds it. That error can quote the document. Decoding `{"at":"PRIVATE"}` into a `time.Time` field returns a parse error that names `PRIVATE`, and an error from your own `UnmarshalJSON` carries whatever your method put in it. Redact these before you log them.
 
@@ -186,7 +188,7 @@ if err := jsonx.Preflight(bytes.NewReader(body)); err != nil {
 ## API
 
 - `Unmarshal(data, v, lim)` decodes one whole value under `Limits`. `DefaultLimits()` returns the starting bounds, and a zero field takes its default.
-- `Limits` carries `MaxBytes`, `MaxElements`, `MaxDepth`, `RefuseNoncharacters` and `RefuseUnknownFields`. `LimitError` reports which bound fired, as a `Kind` of `KindBytes`, `KindElements` or `KindDepth`, with the configured `Limit` and the byte `Offset`. `ConfigError` names a negative bound.
+- `Limits` carries `MaxBytes`, `MaxElements`, `MaxDepth`, `RefuseNoncharacters` and `RefuseUnknownFields`. `LimitError` reports which bound fired, as a `Kind` of `KindBytes`, `KindElements` or `KindDepth`, with the configured `Limit` and the byte `Offset`. `OffsetError` carries the byte `Offset` of a refusal at a position and unwraps to its sentinel. `ConfigError` names a negative bound.
 - `ErrLimit`, `ErrInvalidLimits`, `ErrNoDestination`, `ErrTrailingData`, `ErrMalformed`, `ErrDuplicateKey`, `ErrInvalidUTF8` and `ErrUnknownField` match with `errors.Is`.
 - `NewDecoder(r, elementBudget)` starts a walk over one JSON value. A budget of zero or less turns the aggregate bound off, so pass a real one. `Next(r)` continues the same budget over the next body of a paginated response. A `Decoder` is not safe for concurrent use.
 - `Array`, `Map` and `Object` decode a slice, a Go map and a struct-shaped object with `json.Unmarshal`'s null, empty and repeated-key handling.

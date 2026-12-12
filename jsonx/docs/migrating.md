@@ -2,6 +2,20 @@
 
 What each release asks you to change. A release not listed here needs no change on your side.
 
+## Upgrading to v1.2.0-dev.5
+
+### Read a refusal's position with errors.AsType
+
+A refusal at a position in the document, `ErrMalformed`, `ErrInvalidUTF8`, `ErrDuplicateKey`, `ErrTrailingData` or `ErrUnknownField`, is now an `*OffsetError` that carries the byte offset and unwraps to the sentinel. If your code parses the offset out of `err.Error()`, read the field instead:
+
+```go
+if oe, ok := errors.AsType[*jsonx.OffsetError](err); ok {
+    slog.Info("body refused", "at_byte", oe.Offset)
+}
+```
+
+Nothing breaks. `errors.Is` still matches each sentinel, and the error text is unchanged byte for byte. The text and `Offset` give the same number for `ErrMalformed`. For `ErrInvalidUTF8`, `Offset` is the string's opening quote, while the text gives a byte at or before it. For `ErrUnknownField`, `Offset` is where the member's name starts, while the text gives where it ends. A trailing-data refusal from `Preflight` or `Decoder.End` now also matches `errors.Is(err, jsonx.ErrTrailingData)`, which it did not before. A read failure after the value still does not match it.
+
 ## v1.2.0
 
 ### jsonx no longer builds under GOEXPERIMENT=nojsonv2
