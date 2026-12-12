@@ -22,13 +22,13 @@ import (
 )
 
 // Principal is who a read, a write or a send runs as, in toast's own terms.
-// toasthttp builds it from httpwire's principal through its config; the
-// sender builds it from the receiver's account.
+// The app's HTTP layer builds it from its own principal; the sender builds
+// it from the receiver's account.
 type Principal struct {
 	Ref     any    // the app's own principal, passed back to Authorize untouched
 	Account string // the decimal form of access.User.ID
 	Session string // the access session id, "" for a key or the sender
-	Device  string // access.AgentLabel's words for the session's user agent, such as "Firefox on Linux"
+	Device  string // the app's words for the session's user agent, such as "Firefox on Linux"
 	Key     bool   // an API key: its scopes are the app's to judge in Authorize
 }
 

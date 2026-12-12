@@ -41,8 +41,8 @@ var (
 
 // Subscribe is a press: it makes a new installation, issues its proof once
 // and writes the subscription, or moves the stored row of an exact repeat
-// to the new installation. p must be a session over HTTPS; toasthttp
-// checks both before the call. It answers ErrStarting before Ready or
+// to the new installation. p must be a session over HTTPS, which the
+// HTTP layer checks before the call. It answers ErrStarting before Ready or
 // while the head cannot be read, ErrPushHost, an errcode.FieldErrors,
 // ErrLimit at the 21st live grant, or *RateLimitError past 10 subscribes an
 // hour, and writes nothing then.

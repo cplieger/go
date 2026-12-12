@@ -13,7 +13,7 @@ A kind takes one of four shapes:
 - A fold kind, with `Fold` set, gathers the toasts of the member kinds whose `Into` names it, per receiver, group and window. A `FoldBurst` fold takes its members' place once a window holds more than 3. A `FoldWindow` fold delivers once when its window ends.
 - A digest kind, with `Digest` set, gathers its members into one toast per receiver, group and local date, at `At`, at 09:00 by default, or when the app calls `DigestDue` for an `Event` digest.
 
-toast raises fold and digest toasts itself. The app only raises their members. A fold's or digest's `Subject` must stay within 128 bytes at its widest: `CheckTable` counts the grouping fact at 4 bytes per rune of its `Cap`, or at its `Cap` for a filter id. A fold or digest toast replaces any other open toast on its subject in place. When toast cannot write a window fold's or a digest's toast, because its subject renders empty, the receiver is at the store's bound, or a locked toast or another fold's or digest's toast holds the subject, it closes the members it would have gathered. A burst fold that cannot be written leaves its members on their own.
+toast raises fold and digest toasts itself. The app only raises their members. A fold's or digest's `Subject` must stay within 128 bytes at its widest: `CheckTable` counts the grouping fact at 4 bytes per rune of its `Cap`, or at its `Cap` plus 2 bytes for a filter id, whose cut value ends in a 3-byte ellipsis. A fold or digest toast replaces any other open toast on its subject in place. When toast cannot write a window fold's or a digest's toast, because its subject renders empty, the receiver is at the store's bound, or a locked toast or another fold's or digest's toast holds the subject, it closes the members it would have gathered. A burst fold that cannot be written leaves its members on their own.
 
 ### Words
 
@@ -101,6 +101,19 @@ go func() { errs <- svc.Run(ctx) }()
 
 `Run` opens or makes the push key pair, then runs the delivery loop, the senders and the calendar loop. It returns once `ctx` ends and every goroutine has returned. On shutdown, call `BeginDrain` on your `health.Status` before you cancel `ctx`, so the app reads unhealthy at once.
 
+## Follow your accounts
+
+`Config.Head` answers your security log's head Seq, and no push is handed off until toast's checkpoint reaches it. An app with no security log answers 0 from `Head`. An app with one follows it in the transaction that reads each log entry:
+
+- `ReadCursor` answers where you left off. It reports none after a first start, a clear of the grants' tables or a restore.
+- `EndGrants` applies an entry's end of sessions to the push grants they renewed.
+- `Forget`, called after `EndGrants`, marks a deleted account's data for removal.
+- `Advance` moves the cursor and the checkpoint to the entry's Seq.
+- `Discontinue` ends every grant and moves both to the head, for a log that lost continuity.
+- `Reset` deletes every person's rows and makes a new push key pair, for a replaced accounts store.
+
+`VerifyProof` checks an `Installation-Proof` header against an account's installations and answers the installation it proves.
+
 Call `MarkReady` once your first accounts-epoch comparison has committed. An app with no account events calls it once at start. Until then the reads, subscribes and rebinds answer `ErrStarting`, and no push is sent.
 
 ## Raise toasts in your own transaction
@@ -108,9 +121,9 @@ Call `MarkReady` once your first accounts-epoch comparison has committed. An app
 toast's writes run inside the transaction that records the fact they report, so a toast commits or rolls back with it. Wrap that transaction as a `toast.Txn` through your store package and pass it to the call:
 
 ```go
-err := db.Update(ctx, func(tx *bolttable.Tx) error {
+err := db.Update(ctx, func(tx *yourdb.Tx) error {
     // ... record the import as finished ...
-    txn, err := toaststore.In(tx)
+    txn, err := yourstore.In(tx) // answers toast.WrapTxn(tx)
     if err != nil {
         return err
     }
@@ -122,8 +135,6 @@ err := db.Update(ctx, func(tx *bolttable.Tx) error {
     })
 })
 ```
-
-With the bolttable store, `toaststore.In` refuses a transaction with no `Op` bound, because the row stamps need one. Bind an `Op` first in every transaction you pass, a rerun included.
 
 - `Raise` writes one toast per receiver whose preferences include the kind. `Close` and `ClosePrefix` close the open toasts of a subject or a subject prefix. `Sync` reports a condition kind's set. `DigestDue` reports an `Event` digest's event. `DropFilterValue` runs in the transaction that stops listing a filter value.
 - A declaration error, such as an unknown kind or a missing fact, drops the toast, counts it in `toast_dropped_total` and logs `toast.kind.dropped` once. The call still answers nil, so a product commit never fails for a toast. Only a store error or a `Config.Members` error is returned.

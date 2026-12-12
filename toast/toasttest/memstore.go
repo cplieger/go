@@ -12,10 +12,10 @@ import (
 	"github.com/cplieger/go/toast"
 )
 
-// defaultBound is toaststore's default per-receiver bound.
+// defaultBound is the per-receiver bound NewMemStore uses for 0.
 const defaultBound = 10_000
 
-// The expiry deadlines, toaststore's leases.
+// The expiry deadlines docs/store.md sets.
 const (
 	closedToastLife       = 30 * 24 * time.Hour
 	settledDeliveryLife   = 24 * time.Hour
@@ -36,11 +36,11 @@ var (
 	errUnknownTable = errors.New("toasttest: unknown table")
 )
 
-// MemStore is an in-memory toast.Store with the same expiry and
-// per-receiver bound as toaststore. Its deadlines are read at now, and its
-// Expire step deletes the rows past them. It gives each Update one stamp,
-// strictly above the last, which every PutToast in that Update sets as Rev,
-// and runs its Updates one at a time. A failed Update writes nothing.
+// MemStore is an in-memory toast.Store with the expiry deadlines and
+// per-receiver bound docs/store.md sets. Its deadlines are read at now, and
+// its Expire step deletes the rows past them. It gives each Update one
+// stamp, strictly above the last, which every PutToast in that Update sets
+// as Rev, and runs its Updates one at a time. A failed Update writes nothing.
 type MemStore struct {
 	now     func() time.Time
 	cur     *state // published at commit and never written again
@@ -56,7 +56,7 @@ type MemStore struct {
 var _ toast.Store = (*MemStore)(nil)
 
 // NewMemStore answers an empty MemStore. bound is the toasts a receiver may
-// hold; 0 is toaststore's default.
+// hold; 0 is 10,000.
 func NewMemStore(bound int, now func() time.Time) *MemStore {
 	if bound == 0 {
 		bound = defaultBound
@@ -183,7 +183,8 @@ const (
 	tableForgotten     = "forgotten"
 )
 
-// clearGroups and cascadeChildren are toaststore's ClearGroups and cascades.
+// clearGroups and cascadeChildren are the clear groups and cascades
+// docs/store.md sets.
 var (
 	clearGroups = [][]string{
 		{tableToasts, tableWindows, tableValues},
@@ -197,7 +198,7 @@ var (
 )
 
 // reportClear empties table with everything its ClearGroup and cascades
-// reach, as a format change does in toaststore, and reports one Clear per
+// reach, as a store's format change does, and reports one Clear per
 // table emptied. A MemStore clears only as a format change does, since
 // toast.Store has no clear call.
 func (m *MemStore) reportClear(ctx context.Context, table string) error {
@@ -234,7 +235,7 @@ func appendNew(reached, tables []string) []string {
 }
 
 // markUnopenable makes the subscription id no longer open, as a replaced
-// key file does to a sealed row in toaststore.
+// key file does to a store's sealed row.
 func (m *MemStore) markUnopenable(ctx context.Context, id string) error {
 	return m.write(ctx, func(s *state) error {
 		if _, ok := s.subscriptions[id]; !ok {

@@ -1,6 +1,6 @@
 # Implementing the store
 
-This page is the contract a `toast.Store` implementation keeps, for a developer who stores toast's rows in a database of their own. An app that uses an existing store needs only [the app guide](app-toasts.md).
+This page is the contract a `toast.Store` implementation keeps, for a developer who stores toast's rows in a database of their own.
 
 toast declares the `Store` and `Tx` interfaces and the row types, and stores nothing itself. `toasttest.MemStore` is the reference implementation, and `toasttest.Store` is the conformance suite every implementation passes. Each method's own contract is its doc comment on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/toast#Tx). This page covers what spans methods.
 

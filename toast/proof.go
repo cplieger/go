@@ -29,7 +29,7 @@ const proofPurpose = "toast/installation-proof"
 var proofEncoding = base64.RawURLEncoding.Strict()
 
 // ParseProof parses "<32 hex>.<43 base64url>", 76 bytes in all. It answers
-// ErrProofShape for any other value and never echoes it; toasthttp answers
+// ErrProofShape for any other value and never echoes it; an HTTP layer answers
 // that as installation_proof_invalid, with no field.
 func ParseProof(header string) (Proof, error) {
 	if len(header) != proofLen || header[installationIDLen] != '.' || !lowerHex(header[:installationIDLen]) {

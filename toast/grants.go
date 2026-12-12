@@ -92,7 +92,7 @@ type SubscribeRequest struct {
 	Subscription
 	Lang   string // BCP 47, at most 35 bytes, language.Parse accepts it
 	TZ     string // optional IANA zone, at most 64 bytes; seeds a preference row with none
-	Origin string // the matched authority-list entry, as scheme://host[:port], at most 267 bytes; toasthttp supplies it
+	Origin string // the matched authority-list entry, as scheme://host[:port], at most 267 bytes; the HTTP layer supplies it
 }
 
 // Binding names one subscription and its binding id.

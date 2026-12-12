@@ -43,7 +43,7 @@ func Holder(account string) Receivers {
 // Role names a role, resolved by Config.Members in the raise.
 func Role(name string) Receivers { return Receivers{rule: RuleRole, role: name} }
 
-// Accounts names an audience accesstoast resolved itself. It meets every
+// Accounts names an audience the caller resolved itself. It meets every
 // kind's receiver rule.
 func Accounts(accounts ...string) Receivers {
 	return Receivers{accounts: slices.Clone(accounts), audience: true}
@@ -61,12 +61,12 @@ type Devices struct {
 var AllDevices Devices
 
 // AtSeq makes eligible the grants valid when security-log entry seq
-// committed. Only accesstoast sets it.
+// committed. Only an accounts adapter that follows the security log sets it.
 func AtSeq(seq uint64) Devices { return Devices{filter: DevicesAtSeq, seq: seq} }
 
 // CurrentGrants records the receiver's live grants in the raise's own
 // transaction, with no checkpoint wait, for an unlocked raise no log entry
-// backs. Only accesstoast sets it.
+// backs. Only an accounts adapter that follows the security log sets it.
 var CurrentGrants = Devices{filter: DevicesCurrent}
 
 // Toast is one raise.

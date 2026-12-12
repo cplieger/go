@@ -48,18 +48,19 @@ The `CheckTable` example on pkg.go.dev declares a whole table, and `go test` kee
 ## API
 
 - The table: `Table`, `Kind` with its `Fold`, `Digest` and `Fact`, `Words`, and `CheckTable`.
-- The service: `New` with its `Config`, `Run`, `OnChange`, `MarkReady` and `Metrics`.
-- Raising: `Raise`, `Close`, `ClosePrefix`, `Sync`, `DigestDue` and `DropFilterValue`, each in your own transaction.
+- The service: `New` with its `Config`, `Run`, `OnChange`, `MarkReady`, `Ready` and `Metrics`.
+- Raising: `Raise`, `Close`, `ClosePrefix`, `Sync`, `DigestDue` and `DropFilterValue`, each in your own transaction, with receivers built by `Person`, `Starter`, `Holder`, `Role` or `Accounts`.
 - Reading and settings: `Get`, `List`, `Dismiss`, `MarkSeen`, `Kinds`, `Preferences`, `SavePreferences` and `Report`.
-- Devices: `Key`, `Subscribe`, `Resubscribe`, `Rebind`, `Grants` and `Stop`.
-- The store: `Store`, `Tx` and their row types.
+- Devices: `Key`, `Subscribe`, `Resubscribe`, `Rebind`, `Grants`, `Stop` and `ParseProof`.
+- Accounts: `ReadCursor`, `Advance`, `EndGrants`, `Forget`, `Discontinue`, `Reset` and `VerifyProof`, called as your app follows its security log.
+- The store: `Store`, `Tx`, `Txn` with `WrapTxn`, and their row types.
 - Tests: package `toasttest`, with `MemStore`, `Clock`, `Harness`, `FakeSender` and the `Store` and `AlwaysOn` conformance suites.
 
 The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/toast).
 
 ### What may still change
 
-This is a `v1.0.0-dev` release. The `Tx` method set may still change in a later dev tag, until a store on a real database file passes `toasttest.Store`. An app that uses an existing store is not affected.
+This is a `v1.0.0-dev` release. The `Tx` method set may still change in a later dev tag, until a store on a real database file passes `toasttest.Store`.
 
 ## Documentation
 

@@ -6,8 +6,8 @@ import (
 	"time"
 )
 
-// Txn is the caller's write transaction as the store package made it, such
-// as toaststore.In(tx) over a *bolttable.Tx. toast passes it back to its
+// Txn is the caller's write transaction as the store package made it with
+// WrapTxn. toast passes it back to its
 // Store unchanged and calls no method on it, so it cannot commit, roll back
 // or open one. WrapTxn and Unwrap are for Store implementations only.
 type Txn struct{ tx any }

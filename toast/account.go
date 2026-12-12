@@ -92,9 +92,8 @@ func (e *End) ends(r *SubscriptionRow) bool {
 
 // Forget marks a deleted account's data for removal; toast deletes its
 // toasts, windows, deliveries, installations, subscriptions and preferences
-// in one transaction once every locked delivery owed to it has settled. For
-// a user_deleted change, accesstoast calls EndGrants and then Forget in the
-// cursor's transaction.
+// in one transaction once every locked delivery owed to it has settled.
+// Call it after EndGrants, in the cursor's transaction.
 func (s *Service) Forget(txn Txn, account string) error {
 	tx, err := s.cfg.Store.In(txn)
 	if err != nil {
@@ -231,8 +230,9 @@ func (s *Service) Reset(txn Txn, epoch string, head uint64) error {
 }
 
 // VerifyProof answers the installation id when header is a proof of an
-// installation of account under the current epoch, for access's ChangeTag
-// hook; "" and false otherwise. It only reads.
+// installation of account under the current epoch, for a route that tags
+// the installation an account-wide end keeps; "" and false otherwise. It
+// only reads.
 func (s *Service) VerifyProof(ctx context.Context, account, header string) (installation string, ok bool) {
 	proof, err := ParseProof(header)
 	if err != nil {
