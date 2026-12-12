@@ -21,8 +21,9 @@ import (
 	"github.com/cplieger/go/filesafe"
 )
 
-// errCertsClosed is every mutator's answer once Close has been called.
-var errCertsClosed = errors.New("httpserver: the certificate store is closed")
+// errClosed is every Certs and TrustedProxies mutator's answer once Close
+// has been called, so one errors.Is serves both.
+var errClosed = errors.New("httpserver: Close has been called")
 
 // CertConfig is where OpenCerts keeps the local root and the serving
 // certificate, and the name every serving certificate carries.

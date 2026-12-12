@@ -22,7 +22,7 @@ func (c *Certs) Save(a *Authorities, persist func() error) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.closing.Load() {
-		return errCertsClosed
+		return errClosed
 	}
 	now := c.clock.now()
 	g := c.gen.Load()
@@ -53,7 +53,7 @@ func (c *Certs) register(b gateBuilder) (int, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.closing.Load() {
-		return 0, errCertsClosed
+		return 0, errClosed
 	}
 	g := c.gen.Load()
 	h, err := b(g.auth)

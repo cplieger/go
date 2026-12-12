@@ -154,12 +154,13 @@ func onInterface(peer netip.Addr, ifaces []InterfaceAddrs, defaults []string) bo
 	return false
 }
 
-// routeTable is the gateways of every route, both families, and the
-// interfaces that carry each family's default route.
+// routeTable is the gateways of every route and of the default routes, both
+// families, and the interfaces that carry each family's default route.
 type routeTable struct {
-	gateways []netip.Addr
-	default4 []string
-	default6 []string
+	gateways        []netip.Addr
+	defaultGateways []netip.Addr
+	default4        []string
+	default6        []string
 }
 
 func (c *ForwarderCheck) readRoutes() (routeTable, error) {
@@ -187,6 +188,20 @@ func parseRouteTable(v4, v6 []byte) (routeTable, error) {
 	return t, nil
 }
 
+// add records one route's gateway, when its flags mark one, and for a default
+// route also that gateway and its interface in defaults.
+func (t *routeTable) add(gw netip.Addr, flags uint64, isDefault bool, defaults *[]string, iface string) {
+	if flags&rtfGateway != 0 {
+		t.gateways = append(t.gateways, gw)
+		if isDefault {
+			t.defaultGateways = append(t.defaultGateways, gw)
+		}
+	}
+	if isDefault {
+		*defaults = append(*defaults, iface)
+	}
+}
+
 // parseIPv4Routes reads rows of Iface, Destination, Gateway, Flags, RefCnt,
 // Use, Metric and Mask after one header line. Addresses are little-endian hex.
 func parseIPv4Routes(b []byte, t *routeTable) error {
@@ -212,12 +227,7 @@ func parseIPv4Routes(b []byte, t *routeTable) error {
 		if err := errors.Join(err1, err2, err3, err4); err != nil {
 			return fmt.Errorf("line %d: %w", line, err)
 		}
-		if flags&rtfGateway != 0 {
-			t.gateways = append(t.gateways, gw)
-		}
-		if dst.IsUnspecified() && mask.IsUnspecified() {
-			t.default4 = append(t.default4, f[0])
-		}
+		t.add(gw, flags, dst.IsUnspecified() && mask.IsUnspecified(), &t.default4, f[0])
 	}
 	return s.Err()
 }
@@ -255,12 +265,7 @@ func parseIPv6Routes(b []byte, t *routeTable) error {
 		if err := errors.Join(err1, err2, err3, err4); err != nil {
 			return fmt.Errorf("line %d: %w", line, err)
 		}
-		if flags&rtfGateway != 0 {
-			t.gateways = append(t.gateways, hop.Unmap())
-		}
-		if dst.IsUnspecified() && plen == 0 {
-			t.default6 = append(t.default6, f[9])
-		}
+		t.add(hop.Unmap(), flags, dst.IsUnspecified() && plen == 0, &t.default6, f[9])
 	}
 	return s.Err()
 }

@@ -30,7 +30,7 @@ func (c *Certs) StageRoot() (candidate [sha256.Size]byte, err error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.closing.Load() {
-		return candidate, errCertsClosed
+		return candidate, errClosed
 	}
 	st, g, err := c.rotationState(ctx)
 	if err != nil {
@@ -74,7 +74,7 @@ func (c *Certs) ActivateRoot(candidate [sha256.Size]byte) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.closing.Load() {
-		return errCertsClosed
+		return errClosed
 	}
 	st, g, err := c.rotationState(ctx)
 	if err != nil {
