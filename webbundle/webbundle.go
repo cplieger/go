@@ -73,11 +73,11 @@ const (
 // Entry is one bundle entry point.
 //
 // A Forbid or Allow item names an npm package ("@scope/name"), a file a
-// package exports ("@scope/name/sub") or a path under Src ("src/wire", or
-// "./<path>" where it is also a package name), by whole path segments. Both
-// judge only the files whose code the entry ships; the entry file is exempt,
-// and an item that can match no input fails the build. docs/configuration.md
-// gives the full rules.
+// package exports ("@scope/name/sub") and what it reaches inside the
+// package, or a path under Src ("src/wire", or "./<path>" where it is also a
+// package name), by whole path segments. Both judge only the files whose
+// code the entry ships; the entry file is exempt, and an item that can match
+// no input fails the build. docs/configuration.md gives the full rules.
 type Entry struct {
 	Name string // the logical name, [a-z][a-z0-9_]*: "/<Name>.js" or "/<Name>.css" in a shell
 	Path string // the source file under Src

@@ -62,8 +62,10 @@ Both lists take the same items:
 | Item | Matches |
 | --- | --- |
 | `@cplieger/ui`, `lit` | every file of that npm package |
-| `@cplieger/ui/theme` | the file an import of `@cplieger/ui/theme` resolves to, through the package's `exports`, in every installed copy of the package. A style entry resolves it as a CSS `@import` does, a script entry as an `import` statement does |
+| `@cplieger/ui/theme` | the file an import of `@cplieger/ui/theme` resolves to, through the package's `exports`, and every file of the same package on that file's import graph, in every installed copy of the package. A style entry resolves it as a CSS `@import` does, a script entry as an `import` statement does |
 | `src/wire` | that file or folder under `Src` and everything under it, by whole path segments, so `src/wire` does not cover `src/wirelike.ts` |
 | `./lit/core` | a path under `Src` whose first segment is also the name of an installed package |
+
+An export item covers only files of its own package: a file of another package or of your app that the export's file imports is judged by its own item. So an entry allowing only `@cplieger/ui/worker` takes every file ui's worker imports, and fails on any file of your app or of another package. Forbidding an export forbids what that export's file reaches inside its package, too.
 
 An item that exists under `Src` is a path. Any other item is a package or a file a package exports. An item that can match nothing fails the build before anything is built: an empty item or `.`, a path leaving `Src`, a path under `node_modules` (name the package instead), a package `Packages` does not match, a package file that resolves to no file or to another package's file, and a path that is also a package name, written without `./`.

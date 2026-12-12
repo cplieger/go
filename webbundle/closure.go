@@ -204,6 +204,7 @@ func (b *build) checkClosure(m *metafile, i int) (pkgs packageRoots, own []strin
 	if err := insideSrc(&e, from); err != nil {
 		return nil, nil, err
 	}
+	reach := m.reach(&rules)
 	pkgs = packageRoots{}
 	for _, in := range slices.Sorted(maps.Keys(m.shipped(&e))) {
 		if !ownInput(in) {
@@ -221,7 +222,7 @@ func (b *build) checkClosure(m *metafile, i int) (pkgs packageRoots, own []strin
 		if in == e.Path {
 			continue
 		}
-		if err := rules.check(in, pkg, root); err != nil {
+		if err := rules.check(in, pkg, reach); err != nil {
 			return nil, nil, fmt.Errorf("webbundle: entry %q %w: %s", e.Name, err, chain(from, in))
 		}
 	}
@@ -243,21 +244,67 @@ func insideSrc(e *Entry, from map[string]string) error {
 // closureRules is one entry's Forbid and Allow, parsed.
 type closureRules struct{ forbid, allow []closureItem }
 
-// check refuses input in, of package pkg rooted at root, when the Forbid
+// itemReach holds, for each package-file item, the inputs it covers in one
+// metafile.
+type itemReach map[*closureItem]map[string]bool
+
+// reach returns the inputs each package-file item of r covers in m: the
+// item's file in every installed copy of its package, and every file of that
+// copy the file reaches over imports that stay inside the copy. A file of
+// another package or of the app on the way is judged by its own item.
+func (m *metafile) reach(r *closureRules) itemReach {
+	reach := itemReach{}
+	for _, items := range [][]closureItem{r.forbid, r.allow} {
+		for i := range items {
+			it := &items[i]
+			if it.file == "" {
+				continue
+			}
+			covered := map[string]bool{}
+			for in := range m.Inputs {
+				if pkg, root := packageOf(in); pkg == it.pkg && strings.TrimPrefix(in, root+"/") == it.file {
+					m.walkPackage(in, root, covered)
+				}
+			}
+			reach[it] = covered
+		}
+	}
+	return reach
+}
+
+// walkPackage adds start, and every input it reaches over imports between
+// files of the package copy rooted at root, to covered.
+func (m *metafile) walkPackage(start, root string, covered map[string]bool) {
+	covered[start] = true
+	for queue := []string{start}; len(queue) > 0; queue = queue[1:] {
+		for _, imp := range m.Inputs[queue[0]].Imports {
+			if imp.External || !ownInput(imp.Path) || covered[imp.Path] {
+				continue
+			}
+			if _, r := packageOf(imp.Path); r == root {
+				covered[imp.Path] = true
+				queue = append(queue, imp.Path)
+			}
+		}
+	}
+}
+
+// check refuses input in, of package pkg, when the Forbid
 // names it or an Allow does not.
-func (r *closureRules) check(in, pkg, root string) error {
-	if f, ok := matchItem(r.forbid, in, pkg, root); ok {
+func (r *closureRules) check(in, pkg string, reach itemReach) error {
+	if f, ok := matchItem(r.forbid, in, pkg, reach); ok {
 		return fmt.Errorf("reaches %s, which its Forbid names", f.text)
 	}
-	if _, ok := matchItem(r.allow, in, pkg, root); len(r.allow) > 0 && !ok {
+	if _, ok := matchItem(r.allow, in, pkg, reach); len(r.allow) > 0 && !ok {
 		return fmt.Errorf("bundles %s, which its Allow does not name", in)
 	}
 	return nil
 }
 
 // closureItem is one Forbid or Allow item: a path under Src (dir), a whole
-// npm package (pkg), or one file of a package (pkg and file, the file's
-// slash path inside the package).
+// npm package (pkg), or a file a package exports (pkg and file, the file's
+// slash path inside the package), which covers what that file reaches
+// inside the package.
 type closureItem struct {
 	text string // as the entry lists it
 	pkg  string
@@ -265,23 +312,24 @@ type closureItem struct {
 	dir  string // links resolved, as esbuild names inputs
 }
 
-// matches reports whether input in, of package pkg rooted at root ("" for a
-// file of the app's own), is it. A package file matches in every installed
-// copy of the package, a nested one or a second version included.
-func (it *closureItem) matches(in, pkg, root string) bool {
+// matches reports whether input in, of package pkg ("" for a file of the
+// app's own), is it. A package-file item matches what reach
+// gives it, in every installed copy of the package, a nested one or a second
+// version included.
+func (it *closureItem) matches(in, pkg string, reach itemReach) bool {
 	switch {
 	case it.pkg == "":
 		return in == it.dir || strings.HasPrefix(in, it.dir+"/")
 	case it.file == "":
 		return pkg == it.pkg
 	default:
-		return pkg == it.pkg && strings.TrimPrefix(in, root+"/") == it.file
+		return reach[it][in]
 	}
 }
 
-func matchItem(items []closureItem, in, pkg, root string) (*closureItem, bool) {
+func matchItem(items []closureItem, in, pkg string, reach itemReach) (*closureItem, bool) {
 	for i := range items {
-		if items[i].matches(in, pkg, root) {
+		if items[i].matches(in, pkg, reach) {
 			return &items[i], true
 		}
 	}

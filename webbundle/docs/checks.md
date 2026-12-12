@@ -45,7 +45,7 @@ Run `go generate` to write both files again. [Pages](pages.md) describes them.
 
 - a file outside `Src`, reached by an import, an `@import` or a `url()`, or through a symbolic link whose target leaves `Src`; a link that stays inside `Src`, such as a pnpm package folder linked into `node_modules/.pnpm`, is followed. This holds for every file an entry imports, used or not
 - a file from an npm package that `Packages` does not match
-- a file an entry's `Forbid` names, or, when the entry has an `Allow`, a file its `Allow` does not name; the items are those of [Forbid and Allow](configuration.md#forbid-and-allow)
+- a file an entry's `Forbid` names, or, when the entry has an `Allow`, a file its `Allow` does not name; the items are those of [Forbid and Allow](configuration.md#forbid-and-allow), where an export item names the export's file and every file of its package that file imports
 
 It also refuses:
 
