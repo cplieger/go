@@ -132,7 +132,7 @@ func (b *bounder) step() error {
 }
 
 // str applies the bounds for one string, a name or a value. Only a name is
-// unescaped, for the duplicate-key rule.
+// unescaped, since every member rule reads it.
 func (b *bounder) str(raw jsontext.Value) error {
 	if b.isName() {
 		text := raw[1 : len(raw)-1]
