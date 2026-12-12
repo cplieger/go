@@ -24,9 +24,10 @@ const (
 
 var alwaysOnStart = time.Date(2026, time.December, 17, 9, 0, 0, 0, time.UTC)
 
-// AlwaysOn runs the named always-on cases (B-47a to B-47h) on a Harness
-// over stores made by newStore with the Harness's Clock and the testdata
-// table, so toaststore runs them on bolttable too.
+// AlwaysOn runs the always-on cases, the rules a LockedBoth kind keeps
+// under every preset, on a Harness over stores made by newStore with the
+// Harness's Clock and the testdata table, so a store runs them on its own
+// storage too.
 func AlwaysOn(t *testing.T, newStore func(t *testing.T, bound int, now func() time.Time) (toast.Store, func(ctx context.Context) error)) {
 	for _, c := range alwaysOnCases {
 		t.Run(c.name, func(t *testing.T) { c.run(t, newStore) })
@@ -37,14 +38,14 @@ var alwaysOnCases = []struct {
 	run  func(t *testing.T, newStore storeMaker)
 	name string
 }{
-	{name: "B-47a: a LockedBoth toast raised while the holder looks reaches every subscription with no hold", run: alwaysOnLooking},
-	{name: "B-47b and B-47c: a grant the entry ended receives it, one enrolled after its Seq never does", run: alwaysOnAtSeqLocked},
-	{name: "B-47d: an unlocked AtSeq row never targets an ended grant", run: alwaysOnAtSeqUnlocked},
-	{name: "B-47e: it is never folded, capped or held, and a mute leaves it open", run: alwaysOnMute},
-	{name: "B-47f: a save that turns it off answers ErrKindLocked", run: alwaysOnSave},
-	{name: "B-47g: an informational raise never overwrites an open locked row", run: alwaysOnNoOverwrite},
-	{name: "B-47g: a locked raise over an open informational one closes it and pops", run: alwaysOnOverInfo},
-	{name: "B-47h: a send while the checkpoint is below Head waits for the reader's commit", run: alwaysOnBehindHead},
+	{name: "a LockedBoth toast raised while the holder looks reaches every subscription with no hold", run: alwaysOnLooking},
+	{name: "a grant the entry ended receives a LockedBoth toast, one enrolled after its Seq never does", run: alwaysOnAtSeqLocked},
+	{name: "an unlocked AtSeq row never targets an ended grant", run: alwaysOnAtSeqUnlocked},
+	{name: "a LockedBoth toast is never folded, capped or held, and a mute leaves it open", run: alwaysOnMute},
+	{name: "a save that turns a LockedBoth kind off answers ErrKindLocked", run: alwaysOnSave},
+	{name: "an informational raise never overwrites an open locked row", run: alwaysOnNoOverwrite},
+	{name: "a locked raise over an open informational one closes it and pops", run: alwaysOnOverInfo},
+	{name: "a locked send while the checkpoint is below Head waits for the reader's commit", run: alwaysOnBehindHead},
 }
 
 // kit is one always-on case's Harness, store, sender and log.

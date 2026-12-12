@@ -386,7 +386,7 @@ func TestSendAuthorization(t *testing.T) {
 }
 
 func TestSurface(t *testing.T) {
-	t.Run("B-47i: a looking person whose only focused page is on another window gets the push", func(t *testing.T) {
+	t.Run("a looking person whose only focused page is on another window gets the push", func(t *testing.T) {
 		r, f, _ := newPushRig(t)
 		if err := r.svc.Report(t.Context(), testdata.Session(alice), "page", true, false); err != nil {
 			t.Fatalf("Report: %v", err)
@@ -396,7 +396,7 @@ func TestSurface(t *testing.T) {
 			t.Errorf("pushes = %d, want 1", n)
 		}
 	})
-	t.Run("B-47j: a kind with In the app off pops nowhere while the person looks", func(t *testing.T) {
+	t.Run("a kind with In the app off pops nowhere while the person looks", func(t *testing.T) {
 		r, f, _ := newPushRig(t)
 		r.mustSave(testdata.Session(alice), "", customDoc(map[string]toast.Switches{testdata.KindItemFailed: {Browser: true}}, nil))
 		r.h.Look(alice, "page")
@@ -408,7 +408,7 @@ func TestSurface(t *testing.T) {
 			t.Errorf("listed %d, want it in For you", len(page.Toasts))
 		}
 	})
-	t.Run("B-47k: turning off only In the browser cancels pending and held deliveries and keeps the row", func(t *testing.T) {
+	t.Run("turning off only In the browser cancels pending and held deliveries and keeps the row", func(t *testing.T) {
 		f := &FakeSender{}
 		f.Answer(http.StatusServiceUnavailable, 0)
 		r, _, _ := newPushRig(t, WithSender(f))

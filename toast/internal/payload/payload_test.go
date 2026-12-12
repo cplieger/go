@@ -12,8 +12,7 @@ import (
 	"github.com/cplieger/go/toast/internal/words"
 )
 
-// The scripts of TOAST-LIBRARIES 1.5.3's worst case: a rune of 1, 3 or
-// 4 bytes.
+// The scripts of the worst cases: a rune of 1, 3 or 4 bytes.
 const (
 	r1 = "a"
 	r3 = "あ"
@@ -31,9 +30,9 @@ func forms(one, other, bodyOne, bodyOther int, r string) Forms {
 	}
 }
 
-// The fleet's own English late forms and fallback, in runes.
-func fleetForms(r string) Forms   { return forms(29, 32, 7, 21, r) }
-func fleetFallback(r string) Text { return text(26, 28, r) }
+// The shared English late forms and fallback, in runes.
+func sharedForms(r string) Forms   { return forms(29, 32, 7, 21, r) }
+func sharedFallback(r string) Text { return text(26, 28, r) }
 
 func capForms(r string) Forms {
 	return forms(words.LateCap, words.LateCap, words.LateCap, words.LateCap, r)
@@ -71,18 +70,18 @@ func worst() *Input {
 	return in
 }
 
-func fleetSizes(in *Input) {
+func sharedSizes(in *Input) {
 	in.Origin, in.Lang, in.Tag, in.Kind = strings.Repeat("h", 40), "l-ang", strings.Repeat("t", 64), strings.Repeat("k", 24)
 }
 
 func oneByte(in *Input) {
 	in.Outer, in.Action = text(words.TitleCap, words.BodyCap, r1), strings.Repeat(r1, words.ActionCap)
-	in.Forms, in.Fallback = fleetForms(r1), fleetFallback(r1)
+	in.Forms, in.Fallback = sharedForms(r1), sharedFallback(r1)
 	in.Last = in.Outer
 }
 
-// TestWorstCases builds TOAST-LIBRARIES 1.5.3's W1 to W10 and pins each
-// size and the cuts "At send" takes, the figures its budget script gives.
+// TestWorstCases builds the payload's worst cases W1 to W10 and pins each
+// size and the cuts Build takes to fit MaxPayload.
 func TestWorstCases(t *testing.T) {
 	cases := []struct {
 		name          string
@@ -93,9 +92,9 @@ func TestWorstCases(t *testing.T) {
 		swapped       bool
 	}{
 		{name: "W1", edit: func(*Input) {}, with: 3456, without: 2545, closes: 0},
-		{name: "W2", edit: func(in *Input) { in.Fallback, in.Forms = fleetFallback(r3), fleetForms(r3) }, with: 3105, without: 2194, closes: 7},
+		{name: "W2", edit: func(in *Input) { in.Fallback, in.Forms = sharedFallback(r3), sharedForms(r3) }, with: 3105, without: 2194, closes: 7},
 		{name: "W3", edit: func(in *Input) {
-			in.Fallback, in.Forms, in.Named = fleetFallback(r3), fleetForms(r3), text(words.TitleCap, words.BodyCap, r3)
+			in.Fallback, in.Forms, in.Named = sharedFallback(r3), sharedForms(r3), text(words.TitleCap, words.BodyCap, r3)
 		}, with: 2885, without: 2194, closes: 7},
 		{name: "W4", edit: oneByte, with: 2347, without: 1436, closes: 4, named: true},
 		{name: "W5", edit: func(in *Input) {
@@ -105,8 +104,8 @@ func TestWorstCases(t *testing.T) {
 		{name: "W6", edit: func(in *Input) { in.Declarative = false }, with: 3102, without: 2191, closes: 7},
 		{name: "W7", edit: func(in *Input) { in.Named = in.Outer }, without: 2545, closes: 0},
 		{name: "W8", edit: func(in *Input) {
-			in.Fallback, in.Forms = fleetFallback(r3), fleetForms(r3)
-			fleetSizes(in)
+			in.Fallback, in.Forms = sharedFallback(r3), sharedForms(r3)
+			sharedSizes(in)
 		}, with: 2760, without: 1849, closes: 14},
 		{name: "W9", edit: func(in *Input) {
 			oneByte(in)

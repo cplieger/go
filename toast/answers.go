@@ -65,7 +65,8 @@ func attemptAttrs(a *attempt, res *push.Result, perr *push.Error) []any {
 	return append(attrs, "status", res.Status)
 }
 
-// answered acts on a push host's answer, as DESIGN.md's answer table says.
+// answered acts on a push host's answer; docs/events.md lists what each
+// answer logs.
 func (s *Service) answered(ctx context.Context, tx Tx, a *attempt, res *push.Result) error {
 	switch res.Outcome {
 	case push.Accepted:

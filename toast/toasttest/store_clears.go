@@ -26,12 +26,12 @@ func noClears(e *env) {
 }
 
 // memStore answers the case's store as a MemStore, the one store the
-// suite can make report a clear; another store runs these cases in its own
-// tests.
+// suite can make report a clear or hold a row that does not open; another
+// store runs these cases in its own tests.
 func (e *env) memStore() *MemStore {
 	m, ok := e.store.(*MemStore)
 	if !ok {
-		e.t.Skip("toast.Store has no call that causes a clear; the store's own tests cover its clears")
+		e.t.Skip("toast.Store has no call that causes this case's state; the store's own tests cover it")
 	}
 	return m
 }

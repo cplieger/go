@@ -21,6 +21,8 @@ func peopleCases() []storeCase {
 		{name: "SubscriptionsOf lists an account's subscriptions in id order", run: subscriptionsOf},
 		{name: "Subscriptions pages every account's subscriptions in id order", run: subscriptionsAll},
 		{name: "DeleteInstallation takes its subscriptions and SubscriptionCount follows", run: installationCascade},
+		{name: "DeleteUnopenable answers 0 and deletes nothing when every subscription opens", run: allOpen},
+		{name: "a subscription that no longer opens is skipped by every read until DeleteUnopenable deletes it", run: unopenable},
 		{name: "the server key, the cursor and the checkpoint", run: grantsGroupRows},
 		{name: "MarkForgotten marks an account once and Forgotten lists the marks in order", run: forgotten},
 		{name: "DeleteAccount deletes every row keyed to the account and nothing else", run: deleteAccount},
@@ -179,6 +181,75 @@ func subscriptionsOf(e *env) {
 	if want := []string{sub1, sub3}; !slices.Equal(got, want) {
 		e.t.Errorf("SubscriptionsOf = %v, want %v", got, want)
 	}
+}
+
+func allOpen(e *env) {
+	e.update(func(tx toast.Tx) error {
+		return errors.Join(tx.PutInstallation(e.installation(inst1)), tx.PutSubscription(e.subscription(sub1, receiver1, inst1)))
+	})
+	var n int
+	e.update(func(tx toast.Tx) error {
+		var err error
+		n, err = tx.DeleteUnopenable()
+		return err
+	})
+	if n != 0 {
+		e.t.Errorf("DeleteUnopenable = %d, want 0", n)
+	}
+	if count := read(e, func(tx toast.Tx) (int64, error) { return tx.SubscriptionCount() }); count != 1 {
+		e.t.Errorf("SubscriptionCount = %d, want 1", count)
+	}
+}
+
+func unopenable(e *env) {
+	m := e.memStore()
+	e.update(func(tx toast.Tx) error {
+		return errors.Join(
+			tx.PutInstallation(e.installation(inst1)),
+			tx.PutSubscription(e.subscription(sub1, receiver1, inst1)),
+			tx.PutSubscription(e.subscription(sub2, receiver1, inst1)),
+		)
+	})
+	off := e.subscription(sub1, receiver1, inst1)
+	if err := m.markUnopenable(e.t.Context(), sub1); err != nil {
+		e.t.Fatalf("markUnopenable: %v", err)
+	}
+	e.unopenableUnread(off.Endpoint)
+	var first, second int
+	e.update(func(tx toast.Tx) error {
+		var err error
+		if first, err = tx.DeleteUnopenable(); err != nil {
+			return err
+		}
+		second, err = tx.DeleteUnopenable()
+		return err
+	})
+	if first != 1 || second != 0 {
+		e.t.Errorf("DeleteUnopenable = %d then %d, want 1 then 0", first, second)
+	}
+	if count := read(e, func(tx toast.Tx) (int64, error) { return tx.SubscriptionCount() }); count != 1 {
+		e.t.Errorf("SubscriptionCount after DeleteUnopenable = %d, want 1", count)
+	}
+}
+
+// unopenableUnread checks that no read answers sub1, which no longer opens,
+// and that sub2 still reads.
+func (e *env) unopenableUnread(endpoint string) {
+	e.view(func(tx toast.Tx) error {
+		if _, found, err := tx.Subscription(sub1); err != nil || found {
+			e.t.Errorf("Subscription = found %v, %v; want not found", found, err)
+		}
+		if _, found, err := tx.SubscriptionByEndpoint(endpoint); err != nil || found {
+			e.t.Errorf("SubscriptionByEndpoint = found %v, %v; want not found", found, err)
+		}
+		if rows, err := tx.SubscriptionsOf(receiver1); err != nil || len(rows) != 1 || rows[0].ID != sub2 {
+			e.t.Errorf("SubscriptionsOf = %+v, %v; want only %s", rows, err, sub2)
+		}
+		if rows, _, err := tx.Subscriptions("", 10); err != nil || len(rows) != 1 || rows[0].ID != sub2 {
+			e.t.Errorf("Subscriptions = %+v, %v; want only %s", rows, err, sub2)
+		}
+		return nil
+	})
 }
 
 func subscriptionsAll(e *env) {

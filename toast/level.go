@@ -6,7 +6,7 @@ import (
 	"github.com/cplieger/go/toast/internal/push"
 )
 
-// replyKind is the fleet's built-in kind: the page raises it from the
+// replyKind is the built-in kind: the page raises it from the
 // answer to a press, so it has no server words, and its in-app switch is
 // locked on.
 const replyKind = "reply"

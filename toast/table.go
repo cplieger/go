@@ -15,7 +15,7 @@ const (
 	Info                       // Urgency low, TTL 1 h, passes after 7 s, polite
 )
 
-// Tone is ui's toast kind, for colour and glyph. The zero Tone takes the
+// Tone is the @cplieger/ui toast kind, for colour and glyph. The zero Tone takes the
 // level's default: danger for Critical, warning for Important, info for Info.
 type Tone uint8
 
@@ -64,6 +64,7 @@ type Fact struct {
 // FoldMode is when a fold's members reach a surface.
 type FoldMode uint8
 
+// The fold modes.
 const (
 	// FoldBurst delivers each member on its own until its window holds
 	// more than 3, and the fold then takes their place.

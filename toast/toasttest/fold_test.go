@@ -45,6 +45,24 @@ func TestBurstFold(t *testing.T) {
 			t.Errorf("window = %+v", w)
 		}
 	})
+	t.Run("5 new subjects of a member kind in one Sync make one fold", func(t *testing.T) {
+		r := newRig(t)
+		r.sync(testdata.KindReleaseBetter)
+		present := make([]toast.Present, 5)
+		for i := range present {
+			present[i] = toast.Present{Subject: fmt.Sprintf("release:%d", i), To: toast.Role(admins), Facts: releaseFacts("sonarr", fmt.Sprintf("S%d", i))}
+		}
+		r.sync(testdata.KindReleaseBetter, present...)
+		folds := r.ofKind(alice, testdata.KindReleaseFold)
+		if len(folds) != 1 || folds[0].Facts["n"] != int64(5) {
+			t.Fatalf("folds = %+v, want one counting 5", folds)
+		}
+		for _, m := range r.ofKind(alice, testdata.KindReleaseBetter) {
+			if m.Fold != folds[0].ID || m.Push.State != toast.PushNone {
+				t.Errorf("member %s = fold %q push %v, want under the fold with no push", m.Subject, m.Fold, m.Push.State)
+			}
+		}
+	})
 	t.Run("across commits the 3 sent stay sent and the 4th forms the fold", func(t *testing.T) {
 		r := newRig(t)
 		r.better(1, 3, "sonarr")

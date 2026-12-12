@@ -39,6 +39,7 @@ var (
 // RateLimitError is a presence or subscribe refusal with its wait.
 type RateLimitError struct{ RetryAfter time.Duration }
 
+// Error names the refusal and its wait in whole seconds.
 func (e *RateLimitError) Error() string {
 	return "toast: rate limited; retry after " + strconv.FormatInt(int64(e.RetryAfter.Round(time.Second)/time.Second), 10) + " s"
 }

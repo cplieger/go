@@ -108,21 +108,18 @@ func (s *Service) keyStep(ctx context.Context) {
 
 // openKey opens or makes the key pair in one Update and builds its sender.
 func (s *Service) openKey(ctx context.Context) error {
-	var (
-		k       loadedKey
-		dropped int
-	)
+	var o opened
 	err := s.cfg.Store.Update(ctx, func(tx Tx) error {
 		var err error
-		k, err = s.loadKey(tx)
-		if err != nil || !k.replaced {
-			return err
-		}
-		dropped, err = endEveryGrant(tx, s.clock.Now())
+		o, err = s.openIn(tx)
 		return err
 	})
 	if err != nil {
 		return err
+	}
+	k := o.key
+	if o.unopenable > 0 {
+		s.log().Log(ctx, slog.LevelWarn, "toast.subscription.unopenable", "count", o.unopenable)
 	}
 	sender, err := s.backend.New(push.Config{Key: k.priv, Contact: s.cfg.Push.Contact, Proxy: s.cfg.Push.Proxy})
 	if err != nil {
@@ -130,9 +127,45 @@ func (s *Service) openKey(ctx context.Context) error {
 	}
 	s.key.Store(&keyState{sender: sender, keyID: k.row.KeyID})
 	if k.replaced {
-		s.log().Log(ctx, slog.LevelWarn, "toast.key.replaced", "key_id", k.row.KeyID, "subscriptions", dropped)
+		s.log().Log(ctx, slog.LevelWarn, "toast.key.replaced", "key_id", k.row.KeyID, "subscriptions", o.dropped)
 	}
 	return nil
+}
+
+// opened is what a key open did in its transaction.
+type opened struct {
+	key        loadedKey
+	dropped    int // subscriptions a replaced pair deleted
+	unopenable int // subscriptions deleted because they no longer opened
+}
+
+// openIn opens or makes the key pair in tx, deletes the subscriptions that
+// no longer open, and ends the grants a new pair or those deletions leave
+// without a subscription.
+func (s *Service) openIn(tx Tx) (opened, error) {
+	var (
+		o   opened
+		err error
+	)
+	if o.key, err = s.loadKey(tx); err != nil {
+		return o, err
+	}
+	if o.unopenable, err = tx.DeleteUnopenable(); err != nil {
+		return o, err
+	}
+	now := s.clock.Now()
+	if o.key.replaced {
+		if o.dropped, err = endEveryGrant(tx, now); err != nil {
+			return o, err
+		}
+	}
+	if o.unopenable == 0 {
+		return o, nil
+	}
+	if err := expireOrphans(tx, now); err != nil {
+		return o, err
+	}
+	return o, endEmptyInstallations(tx, now)
 }
 
 // loadedKey is the key pair loadKey opened or made.

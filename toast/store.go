@@ -116,6 +116,11 @@ type Tx interface {
 	SubscriptionCount() (int64, error)     // every stored subscription, kept as a count and never scanned
 	PutSubscription(SubscriptionRow) error // the store seals Endpoint, P256dh and Auth; one row per endpoint
 	DeleteSubscription(id string) error
+	// DeleteUnopenable deletes every subscription whose sealed fields no
+	// longer open, as after the key file was replaced, and answers how many.
+	// Until then every other subscription read answers no such row. toast
+	// calls it at each key open.
+	DeleteUnopenable() (int, error)
 	// MarkForgotten records a deleted account whose rows wait for its owed
 	// deliveries to settle; Forgotten answers the marked accounts in order.
 	MarkForgotten(account string) error

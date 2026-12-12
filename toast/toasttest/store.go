@@ -18,10 +18,11 @@ type storeMaker = func(t *testing.T, bound int, now func() time.Time) (toast.Sto
 // Store runs the store conformance suite against stores made by newStore,
 // one new store per named case, with the given bound and the suite's clock
 // as now. The suite runs the expiry step after each advance of its clock,
-// reads Wake as soon as Update returns, and runs the clear-report cases
-// only on a MemStore, since toast.Store has no way to cause a clear;
-// docs/store.md lists the cases.
-func Store(t *testing.T, newStore storeMaker) {
+// reads Wake as soon as Update returns, and runs the cases on a clear
+// report or a subscription that no longer opens only on a MemStore, since
+// toast.Store has no call that causes either; docs/store.md lists what
+// the cases check.
+func Store(t *testing.T, newStore func(t *testing.T, bound int, now func() time.Time) (toast.Store, func(ctx context.Context) error)) {
 	t.Helper()
 	for _, c := range storeCases() {
 		t.Run(c.name, func(t *testing.T) {

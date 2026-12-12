@@ -7,7 +7,7 @@ import (
 	"github.com/cplieger/go/errcode"
 )
 
-// TestFieldsValid holds every path and code TL 1.4.8's field table names to
+// TestFieldsValid holds every path and code a field refusal answers to
 // errcode.Field.Valid, the map members through memberPath over names a
 // table may declare.
 func TestFieldsValid(t *testing.T) {

@@ -186,8 +186,18 @@ func (tx *memTx) Subscription(id string) (toast.SubscriptionRow, bool, error) {
 	if err := tx.check(false); err != nil {
 		return toast.SubscriptionRow{}, false, err
 	}
+	if _, off := tx.s.unopenable[id]; off {
+		return toast.SubscriptionRow{}, false, nil
+	}
 	r, ok := get(tx.s.subscriptions, id, copyFlat)
 	return r, ok, nil
+}
+
+// opens reports whether r's sealed fields open; every read but
+// DeleteUnopenable skips a row that does not.
+func (tx *memTx) opens(r *toast.SubscriptionRow) bool {
+	_, off := tx.s.unopenable[r.ID]
+	return !off
 }
 
 func (tx *memTx) byEndpoint(endpoint string) *toast.SubscriptionRow {
@@ -204,7 +214,7 @@ func (tx *memTx) SubscriptionByEndpoint(endpoint string) (toast.SubscriptionRow,
 		return toast.SubscriptionRow{}, false, err
 	}
 	r := tx.byEndpoint(endpoint)
-	if r == nil {
+	if r == nil || !tx.opens(r) {
 		return toast.SubscriptionRow{}, false, nil
 	}
 	return *r, true, nil
@@ -214,7 +224,7 @@ func (tx *memTx) SubscriptionsOf(account string) ([]toast.SubscriptionRow, error
 	if err := tx.check(false); err != nil {
 		return nil, err
 	}
-	rows := filter(tx.s.subscriptions, func(r *toast.SubscriptionRow) bool { return r.Account == account })
+	rows := filter(tx.s.subscriptions, func(r *toast.SubscriptionRow) bool { return r.Account == account && tx.opens(r) })
 	slices.SortFunc(rows, func(a, b *toast.SubscriptionRow) int { return cmp.Compare(a.ID, b.ID) })
 	return copies(rows, copyFlat), nil
 }
@@ -230,7 +240,7 @@ func (tx *memTx) Subscriptions(from string, limit int) ([]toast.SubscriptionRow,
 	if from != "" {
 		after = func(r *toast.SubscriptionRow) bool { return r.ID > from }
 	}
-	rows := filter(tx.s.subscriptions, func(*toast.SubscriptionRow) bool { return true })
+	rows := filter(tx.s.subscriptions, tx.opens)
 	slices.SortFunc(rows, func(a, b *toast.SubscriptionRow) int { return cmp.Compare(a.ID, b.ID) })
 	out, next := page(rows, after, limit, func(r *toast.SubscriptionRow) string { return r.ID }, copyFlat)
 	return out, next, nil
@@ -254,6 +264,7 @@ func (tx *memTx) PutSubscription(r toast.SubscriptionRow) error { //nolint:gocri
 		return errEndpoint
 	}
 	tx.s.subscriptions[r.ID] = &r
+	delete(tx.s.unopenable, r.ID)
 	return nil
 }
 
@@ -262,7 +273,23 @@ func (tx *memTx) DeleteSubscription(id string) error {
 		return err
 	}
 	delete(tx.s.subscriptions, id)
+	delete(tx.s.unopenable, id)
 	return nil
+}
+
+func (tx *memTx) DeleteUnopenable() (int, error) {
+	if err := tx.check(true); err != nil {
+		return 0, err
+	}
+	n := 0
+	for id := range tx.s.unopenable {
+		if _, ok := tx.s.subscriptions[id]; ok {
+			delete(tx.s.subscriptions, id)
+			n++
+		}
+	}
+	clear(tx.s.unopenable)
+	return n, nil
 }
 
 func (tx *memTx) MarkForgotten(account string) error {

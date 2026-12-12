@@ -357,7 +357,7 @@ func TestDigestEvent(t *testing.T) {
 		r.commit(func(s *toast.Service, txn toast.Txn) error { return s.DigestDue(txn, testdata.KindRoundDigest) })
 	}
 	rounds := func(r *rig) []toast.ToastRow { return r.ofKind(alice, testdata.KindRoundDigest) }
-	t.Run("B-47n: DigestDue delivers and the fallback adds none that date", func(t *testing.T) {
+	t.Run("DigestDue delivers and the fallback adds none that date", func(t *testing.T) {
 		r := newRig(t)
 		r.everything(alice)
 		r.raise(round("item:1", alice, "hd"))
@@ -372,7 +372,7 @@ func TestDigestEvent(t *testing.T) {
 			t.Errorf("digests after the fallback = %d, want 1", len(got))
 		}
 	})
-	t.Run("B-47n: the fallback delivers and DigestDue adds none that date", func(t *testing.T) {
+	t.Run("the fallback delivers and DigestDue adds none that date", func(t *testing.T) {
 		r := newRig(t)
 		r.everything(alice)
 		r.raise(round("item:1", alice, "hd"))
@@ -390,7 +390,7 @@ func TestDigestEvent(t *testing.T) {
 			t.Errorf("digests after DigestDue = %d, want 1", len(got))
 		}
 	})
-	t.Run("B-47n: a digest kind with no trigger time delivers at 09:00", func(t *testing.T) {
+	t.Run("a digest kind with no trigger time delivers at 09:00", func(t *testing.T) {
 		tb := tableWith(t, testdata.KindPickDigest, func(k *toast.Kind) { k.Digest.At = toast.LocalTime{} })
 		r := newRigAt(t, serviceStart.Add(-2*time.Hour), tb, 0)
 		r.everything(alice)

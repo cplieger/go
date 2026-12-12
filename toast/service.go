@@ -154,7 +154,7 @@ type loopBeats struct {
 // configuration error at once, joined and wrapping ErrConfig, an AddLoop
 // error among them; it reads nothing from the store, so it never fails for
 // a store, key or network reason.
-func New(cfg Config) (*Service, error) { //nolint:gocritic // hugeParam: TL 1.4.2's signature takes Config by value
+func New(cfg Config) (*Service, error) { //nolint:gocritic // hugeParam: an app passes Config as a literal, once
 	return newService(&cfg, clock.Wall, push.Unwired)
 }
 

@@ -46,7 +46,7 @@ var (
 // while the head cannot be read, ErrPushHost, an errcode.FieldErrors,
 // ErrLimit at the 21st live grant, or *RateLimitError past 10 subscribes an
 // hour, and writes nothing then.
-func (s *Service) Subscribe(ctx context.Context, p Principal, req SubscribeRequest) (Created, error) { //nolint:gocritic // hugeParam: TL 1.4.5's signature takes the request by value
+func (s *Service) Subscribe(ctx context.Context, p Principal, req SubscribeRequest) (Created, error) { //nolint:gocritic // hugeParam: the request is a decoded body, passed once
 	w, err := s.admit(ctx, p, &req)
 	if err != nil {
 		return Created{}, err
@@ -103,7 +103,7 @@ func (w *subscribing) subscribe(tx Tx, proof *Proof) (Created, error) {
 // Unknown. A refresh replaces only the proven installation's old binding,
 // in one transaction; an exact repeat answers the stored row. Its errors
 // are Subscribe's.
-func (s *Service) Resubscribe(ctx context.Context, p Principal, proof *Proof, req SubscribeRequest) (Resubscribed, error) { //nolint:gocritic // hugeParam: TL 1.4.5's signature takes the request by value
+func (s *Service) Resubscribe(ctx context.Context, p Principal, proof *Proof, req SubscribeRequest) (Resubscribed, error) { //nolint:gocritic // hugeParam: the request is a decoded body, passed once
 	w, err := s.admit(ctx, p, &req)
 	if err != nil {
 		return Resubscribed{}, err

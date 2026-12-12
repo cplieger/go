@@ -243,6 +243,18 @@ func appendNew(reached []toast.Clear, tables []string, reason, cause string) []t
 	return reached
 }
 
+// markUnopenable makes the subscription id no longer open, as a replaced
+// key file does to a sealed row in toaststore.
+func (m *MemStore) markUnopenable(ctx context.Context, id string) error {
+	return m.write(ctx, func(s *state) error {
+		if _, ok := s.subscriptions[id]; !ok {
+			return errNoKey
+		}
+		s.unopenable[id] = struct{}{}
+		return nil
+	})
+}
+
 // write runs fn on a copy of the state and publishes it when fn answers nil,
 // as a store-side write with no Tx.
 func (m *MemStore) write(ctx context.Context, fn func(*state) error) error {
@@ -300,6 +312,7 @@ type state struct {
 	installations map[string]*toast.InstallationRow
 	subscriptions map[string]*toast.SubscriptionRow
 	forgotten     map[string]struct{}
+	unopenable    map[string]struct{} // subscription ids whose rows no longer open
 	serverKey     *toast.ServerKeyRow
 	cursor        *toast.Cursor
 	checkpoint    *uint64
@@ -317,6 +330,7 @@ func newState() *state {
 		installations: map[string]*toast.InstallationRow{},
 		subscriptions: map[string]*toast.SubscriptionRow{},
 		forgotten:     map[string]struct{}{},
+		unopenable:    map[string]struct{}{},
 	}
 }
 
@@ -331,6 +345,7 @@ func (s *state) clone() *state {
 	c.installations = maps.Clone(s.installations)
 	c.subscriptions = maps.Clone(s.subscriptions)
 	c.forgotten = maps.Clone(s.forgotten)
+	c.unopenable = maps.Clone(s.unopenable)
 	c.clears = slices.Clone(s.clears)
 	return &c
 }

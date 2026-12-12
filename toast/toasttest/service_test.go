@@ -411,6 +411,9 @@ func TestKey(t *testing.T) {
 	t.Run("a key sealed under a previous key is sealed again in place", func(t *testing.T) {
 		testKeyResealed(t)
 	})
+	t.Run("a subscription that no longer opens is deleted at the key open", func(t *testing.T) {
+		testKeyUnopenable(t)
+	})
 	t.Run("a store error retries with backoff and logs the outage once", func(t *testing.T) {
 		testKeyUnavailable(t)
 	})
@@ -474,6 +477,55 @@ func testKeyReplaced(t *testing.T) {
 	lines := logs.named("toast.key.replaced")
 	if len(lines) != 1 || lines[0].level != slog.LevelWarn || lines[0].attrs["subscriptions"] != "2" || lines[0].attrs["key_id"] != row.KeyID {
 		t.Errorf("toast.key.replaced lines = %+v, want one warn with 2 subscriptions and the new key id", lines)
+	}
+}
+
+func testKeyUnopenable(t *testing.T) {
+	clk := NewClock(serviceStart)
+	store := NewMemStore(0, clk.Now)
+	NewHarness(t, testdata.Table(), clk, store, store.Expire)
+	if err := store.Update(t.Context(), func(tx toast.Tx) error {
+		return errors.Join(
+			tx.PutInstallation(toast.InstallationRow{ID: inst1, Account: receiver1}),
+			tx.PutInstallation(toast.InstallationRow{ID: inst2, Account: receiver1}),
+			tx.PutSubscription(toast.SubscriptionRow{ID: sub1, Account: receiver1, Installation: inst1, Endpoint: "https://fcm.googleapis.com/a"}),
+			tx.PutSubscription(toast.SubscriptionRow{ID: sub2, Account: receiver1, Installation: inst2, Endpoint: "https://fcm.googleapis.com/b"}),
+			tx.PutToast(toast.ToastRow{ID: toast1, Receiver: receiver1, Kind: testdata.KindImport, Subject: subjectA, State: toast.Open, Push: toast.Push{State: toast.PushSent}}),
+			tx.PutDelivery(toast.DeliveryRow{ToastID: toast1, SubscriptionID: sub1, State: toast.DeliveryPending, NextAt: serviceStart.Add(time.Hour)}),
+		)
+	}); err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	if err := store.markUnopenable(t.Context(), sub1); err != nil {
+		t.Fatalf("markUnopenable: %v", err)
+	}
+	clk.Advance(time.Minute)
+	logs := newCapture()
+	NewHarness(t, testdata.Table(), clk, store, store.Expire, withLogger(logs))
+	now := clk.Now()
+	if err := store.View(t.Context(), func(tx toast.Tx) error {
+		if n, err := tx.SubscriptionCount(); err != nil || n != 1 {
+			t.Errorf("SubscriptionCount = %d, %v; want the one that opens", n, err)
+		}
+		ds, err := tx.DeliveriesOf(toast1)
+		if err != nil || len(ds) != 1 || ds[0].State != toast.DeliveryExpired || !ds[0].SettledAt.Equal(now) {
+			t.Errorf("deliveries = %+v, %v; want one expired now", ds, err)
+		}
+		if inst, found, err := tx.Installation(inst1); err != nil || !found || !inst.EndedAt.Equal(now) {
+			t.Errorf("installation %s = %+v (found %v, %v); want kept with ended_at now", inst1, inst, found, err)
+		}
+		if inst, _, err := tx.Installation(inst2); err != nil || !inst.EndedAt.IsZero() {
+			t.Errorf("installation %s = %+v, %v; want no ended_at", inst2, inst, err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("View: %v", err)
+	}
+	if lines := logs.named("toast.subscription.unopenable"); len(lines) != 1 || lines[0].level != slog.LevelWarn || lines[0].attrs["count"] != "1" {
+		t.Errorf("toast.subscription.unopenable lines = %+v, want one warn with count 1", lines)
+	}
+	if lines := logs.named("toast.key.replaced"); len(lines) != 0 {
+		t.Errorf("toast.key.replaced lines = %+v, want none: the key opened", lines)
 	}
 }
 
