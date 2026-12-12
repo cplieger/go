@@ -77,8 +77,9 @@ func drawSVG(a svgArt, current string, size int, box float64) (*image.RGBA, erro
 	side := box * float64(size)
 	scale := min(side/vb.W, side/vb.H)
 	x, y := (float64(size)-vb.W*scale)/2, (float64(size)-vb.H*scale)/2
-	// oksvg's SetTarget misplaces a non-zero viewBox origin; the transform
-	// is set here instead.
+	// oksvg's SetTarget misplaces a non-zero viewBox origin, so the
+	// transform is set here instead:
+	// https://github.com/srwiley/oksvg/issues/66
 	icon.Transform = rasterx.Identity.Translate(x, y).Scale(scale, scale).Translate(-vb.X, -vb.Y)
 	img := image.NewRGBA(image.Rect(0, 0, size, size))
 	icon.Draw(rasterx.NewDasher(size, size, rasterx.NewScannerGV(size, size, img, img.Bounds())), 1)
