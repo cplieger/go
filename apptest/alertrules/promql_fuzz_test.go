@@ -2,64 +2,51 @@ package alertrules
 
 import (
 	"regexp"
+	"slices"
 	"testing"
-
-	"github.com/VictoriaMetrics/metricsql"
 )
 
-// probes is every string of up to two characters over an alphabet of the
-// bytes the scanner treats specially, plus letters, a digit and a newline.
-var probes = func() []string {
-	alphabet := []string{"a", "x", "!", "]", "-", ":", "|", "[", "1", "B", "\n"}
-	out := []string{""}
-	for _, c := range alphabet {
-		out = append(out, c)
-		for _, d := range alphabet {
-			out = append(out, c+d)
-		}
-	}
-	return out
-}()
-
-// FuzzTopAlternatives_partition checks that each alternative of a value
-// metricsql accepts compiles as seriesMatcher compiles it, and that on every
-// probe the alternatives together match exactly when the whole value does.
-func FuzzTopAlternatives_partition(f *testing.F) {
+// FuzzLiterals_exact checks that a pattern literals reads as a list
+// matches, anchored as Prometheus anchors it, exactly the strings of that
+// list: each of them, and no probe outside them.
+func FuzzLiterals_exact(f *testing.F) {
 	for _, seed := range []string{
-		`(?:(a)|b)`, `(?:(a|b)(c|d))`, `\Qa|b\E|c`, `[]|]|a`, `[^]|]a|b`, `[\]|]a|b`,
-		`(?i:a)|b`, `(?P<n>a)|b`, `a|(?i)b`, `((a)|b)`, `(?)a|b`, `fetc)(h|x`,
-		`fetch|[!-[:x:][]|x]`, `[!-[:x:])]|(fetch`, `[a-\x{7A}-[:alpha:]|x]`,
+		`ok|failed`, `fetch|feed`, `a|b|c`, `ok|`, `\Qa|b\E|c`, `(?:a|b)(?:c|d)`, `ab|ac|ad`,
+		`[a-c]x`, `(ok|failed)`, `(?i)ok`, `[a-z]`, `fa.*`, `^ok`, `o{1}k`, `[^a]`, `a\.b|a\|b`,
 	} {
 		f.Add(seed)
 	}
-	f.Fuzz(func(t *testing.T, v string) {
-		if len(v) > 32 {
+	alphabet := []string{"", "a", "b", "c", "x", ".", "|", "\n", "A"}
+	f.Fuzz(func(t *testing.T, pattern string) {
+		if len(pattern) > 32 {
 			return
 		}
-		whole, err := metricsql.CompileRegexpAnchored(v)
+		re, err := regexp.Compile(anchored(pattern))
 		if err != nil {
 			return
 		}
-		pieces := topAlternatives(v)
-		var compiled []*regexp.Regexp
-		for _, p := range pieces {
-			re, err := regexp.Compile("^(?s:" + p + ")$")
-			if err != nil {
-				t.Fatalf("topAlternatives(%q) yields %q, which does not compile: %v", v, p, err)
-			}
-			compiled = append(compiled, re)
-		}
-		if pieces == nil {
+		list, ok := literals(pattern)
+		if !ok {
 			return
 		}
-		dotAll := regexp.MustCompile("^(?s:" + v + ")$")
-		for _, s := range probes {
-			hit := false
-			for _, re := range compiled {
-				hit = hit || re.MatchString(s)
+		if len(list) > len(pattern)+1 {
+			t.Fatalf("literals(%q) = %q, more strings than a list of its length holds", pattern, list)
+		}
+		probes := slices.Clone(alphabet)
+		for _, v := range list {
+			if !re.MatchString(v) {
+				t.Fatalf("literals(%q) gives %q, which the pattern does not match", pattern, v)
 			}
-			if want := dotAll.MatchString(s); hit != want {
-				t.Fatalf("topAlternatives(%q) = %q: the alternatives match %q %v, the whole value %v (metricsql's form %v)", v, pieces, s, hit, want, whole.MatchString(s))
+			for _, a := range alphabet {
+				probes = append(probes, v+a, a+v)
+			}
+			if v != "" {
+				probes = append(probes, v[1:], v[:len(v)-1])
+			}
+		}
+		for _, p := range probes {
+			if re.MatchString(p) && !slices.Contains(list, p) {
+				t.Fatalf("literals(%q) = %q, but the pattern matches %q too", pattern, list, p)
 			}
 		}
 	})

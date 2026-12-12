@@ -97,12 +97,22 @@ func newRegistry() *measure.Registry {
 
 type glue func(health.Codes, alertrules.ConditionRead) *measure.Collector
 
-// build returns a Build over the app's registry: build info, a labelled
-// histogram with no series, two seeded with a series, a counter seeded on a
-// fixed list, a counter on two labels seeded with two pairs and a value
-// holding a pipe, a counter seeded with an empty and a set value, a gauge
-// seeded with a two-line value, a gauge kept for charts and, with glue set, the condition
-// collector.
+// poolCollector serves the hot pool of the two its label declares.
+func poolCollector() *measure.Collector {
+	d := measure.NewGaugeDesc("pool_ready", "1 while the pool is ready.", measure.UnitNone, []string{"pool"},
+		measure.WithValues("pool", "hot", "cold"))
+	return measure.NewCollector(func(_ context.Context, e *measure.Emitter) error {
+		e.Emit(d, 1, "hot")
+		return nil
+	}, d)
+}
+
+// build returns a Build over the app's registry: build info, histograms
+// with and without series, counters and gauges seeded on fixed lists, pipe,
+// empty and two-line values, a chart-only gauge, a status counter seeded
+// with 500, families whose labels declare values (seeded on another label,
+// served empty, a histogram, one on job and a collector serving one of two
+// values) and, with glue set, the condition collector.
 func build(g glue) func(testing.TB, alertrules.ConditionRead) *measure.Registry {
 	return func(t testing.TB, read alertrules.ConditionRead) *measure.Registry {
 		r := newRegistry()
@@ -124,6 +134,17 @@ func build(g glue) func(testing.TB, alertrules.ConditionRead) *measure.Registry 
 			measure.NewLabeledGauge("notice", "A notice.", measure.UnitNone, []string{"text"},
 				measure.WithSeed([]string{"line one\nline two"})),
 			measure.NewGauge("chart_points", "Points for charts.", measure.UnitCount, measure.WithExport(measure.ExportChartdata)),
+			measure.NewLabeledCounter("responses_total", "Responses by status code.", measure.UnitCount, []string{"code"},
+				measure.WithSeed([]string{"500"})),
+			measure.NewLabeledCounter("backups_total", "Backups by database and result.", measure.UnitCount, []string{"db", "result"},
+				measure.WithSeed([]string{"main"}), measure.WithValues("result", "ok", "failed", "fatal", "n.a")),
+			measure.NewLabeledCounter("syncs_total", "Syncs by source and result.", measure.UnitCount, []string{"source", "result"},
+				measure.WithValues("result", "ok", "failed")),
+			measure.NewLabeledHistogram("step_seconds", "Step duration.", measure.UnitSeconds, []string{"step"},
+				measure.WithValues("step", "fetch", "store")),
+			measure.NewLabeledCounter("tasks_total", "Tasks by job.", measure.UnitCount, []string{"job"},
+				measure.WithValues("job", "sync")),
+			poolCollector(),
 		)
 		if g != nil {
 			r.MustRegister(g(codes, read))
@@ -196,6 +217,7 @@ func withRule(name, expr string) ([]alertRule, string) {
 }
 
 func TestCheckPromQLRuleFindings(t *testing.T) {
+	const resultValues = `its result values are "ok", "failed", "fatal", "n.a"`
 	tests := []struct {
 		name, expr string
 		want       []string
@@ -259,136 +281,120 @@ func TestCheckPromQLRuleFindings(t *testing.T) {
 			[]string{`alertrules: AppX: app_errors_total{kind="fetch",zone="a"} matches label zone, which app_errors_total does not declare`},
 		},
 		{"a dot matches a newline", `app_notice{text=~"line one.line two"} > 0`, nil},
+		{"an alternation is matched whole, not split", `app_errors_total{kind=~"fetch|parsex"} > 0`, nil},
+		{"a list with one value served", `app_responses_total{code=~"500|429"} > 0`, nil},
 		{
-			"an alternation with one value the family never serves", `app_errors_total{kind=~"fetch|parsex"} > 0`,
-			[]string{`alertrules: AppX: app_errors_total{kind=~"fetch|parsex"} matches no series the page served with kind="parsex"`},
+			"a list with no value served", `app_responses_total{code=~"429|404"} > 0`,
+			[]string{`alertrules: AppX: app_responses_total{code=~"429|404"} matches no series the page served`},
 		},
-		{
-			"an alternation literal is matched as written", `app_errors_total{kind=~"fetch|Parse"} > 0`,
-			[]string{`alertrules: AppX: app_errors_total{kind=~"fetch|Parse"} matches no series the page served with kind="Parse"`},
-		},
-		{
-			"each alternation literal with the selector's other matchers", `app_errors_total{kind=~"fetch|parse",kind!="parse"} > 0`,
-			[]string{`alertrules: AppX: app_errors_total{kind=~"fetch|parse",kind!="parse"} matches no series the page served with kind="parse"`},
-		},
-		{
-			"the first literal of an alternation is checked too", `app_errors_total{kind=~"parsex|fetch"} > 0`,
-			[]string{`alertrules: AppX: app_errors_total{kind=~"parsex|fetch"} matches no series the page served with kind="parsex"`},
-		},
-		{
-			"an empty alternative is a literal", `app_errors_total{kind=~"fetch|parsex|"} > 0`,
-			[]string{
-				`alertrules: AppX: app_errors_total{kind=~"fetch|parsex|"} matches no series the page served with kind="parsex"`,
-				`alertrules: AppX: app_errors_total{kind=~"fetch|parsex|"} matches no series the page served with kind=""`,
-			},
-		},
-		{"an empty alternative a series serves", `app_marks_total{kind=~"x|"} > 0`, nil},
-		{
-			"a dead literal in a later alternation", `app_jobs_total{kind=~"scan|sync",result=~"ok|failed|lost"} > 0`,
-			[]string{`alertrules: AppX: app_jobs_total{kind=~"scan|sync",result=~"ok|failed|lost"} matches no series the page served with result="lost"`},
-		},
+		{"a pattern on a label with no declared values", `app_errors_total{kind=~"fet.h"} > 0`, nil},
 		{"two alternations whose served pairs differ", `app_jobs_total{kind=~"scan|sync",result=~"ok|failed"} > 0`, nil},
-		{"an equality on a value holding a pipe is not split", `app_jobs_total{kind="a|b"} > 0`, nil},
-		{"a pattern alternative that matches", `app_errors_total{kind=~"fetch|pars."} > 0`, nil},
-		{
-			"a pattern alternative that matches nothing", `app_errors_total{kind=~"fetch|parsx."} > 0`,
-			[]string{`alertrules: AppX: app_errors_total{kind=~"fetch|parsx."} matches no series the page served with kind=~"parsx."`},
-		},
-		{
-			"a pattern alternative does not spare a literal", `app_errors_total{kind=~"fetc.|parsex"} > 0`,
-			[]string{`alertrules: AppX: app_errors_total{kind=~"fetc.|parsex"} matches no series the page served with kind="parsex"`},
-		},
-		{
-			"an alternation in one group", `app_errors_total{kind=~"(fetch|parsex)"} > 0`,
-			[]string{`alertrules: AppX: app_errors_total{kind=~"(fetch|parsex)"} matches no series the page served with kind="parsex"`},
-		},
-		{
-			"an alternation in one non-capturing group", `app_errors_total{kind=~"(?:fetch|parsex)"} > 0`,
-			[]string{`alertrules: AppX: app_errors_total{kind=~"(?:fetch|parsex)"} matches no series the page served with kind="parsex"`},
-		},
-		{"an alternation inside a larger pattern is matched whole", `app_errors_total{kind=~"fe(tch|xx)"} > 0`, nil},
-		{"two groups are not one group", `app_errors_total{kind=~"(fetch)|(parse)"} > 0`, nil},
-		{
-			"two groups split at their top-level bar", `app_errors_total{kind=~"(fetch)|(parsex)"} > 0`,
-			[]string{`alertrules: AppX: app_errors_total{kind=~"(fetch)|(parsex)"} matches no series the page served with kind=~"(parsex)"`},
-		},
-		{"a bar inside a class does not split", `app_errors_total{kind=~"[f|p]etch"} > 0`, nil},
-		{"an escaped bar does not split", `app_jobs_total{kind=~"a\\|b"} > 0`, nil},
-		{
-			"a group with a bar is one alternative", `app_errors_total{kind=~"(?:fetch|parse)|nope"} > 0`,
-			[]string{`alertrules: AppX: app_errors_total{kind=~"(?:fetch|parse)|nope"} matches no series the page served with kind="nope"`},
-		},
-		{
-			"a class with a bar is one alternative", `app_errors_total{kind=~"[f|]etch|nope"} > 0`,
-			[]string{`alertrules: AppX: app_errors_total{kind=~"[f|]etch|nope"} matches no series the page served with kind="nope"`},
-		},
-		{
-			"an escaped bar is one alternative", `app_jobs_total{kind=~"a\\|b|nope"} > 0`,
-			[]string{`alertrules: AppX: app_jobs_total{kind=~"a\\|b|nope"} matches no series the page served with kind="nope"`},
-		},
-		{
-			"a named class with a bar is one alternative", `app_errors_total{kind=~"[[:alpha:]|]+|nope"} > 0`,
-			[]string{`alertrules: AppX: app_errors_total{kind=~"[[:alpha:]|]+|nope"} matches no series the page served with kind="nope"`},
-		},
-		{
-			"a bar inside a quote is not a split", `app_errors_total{kind=~"fetch|\\Q|\\\\E"} > 0`,
-			[]string{`alertrules: AppX: app_errors_total{kind=~"fetch|\\Q|\\\\E"} matches no series the page served with kind=~"\\Q|\\\\E"`},
-		},
-		{"a quoted alternative that is served", `app_jobs_total{kind=~"\\Qa|b\\E|scan"} > 0`, nil},
-		{
-			"a scoped flag group splits", `app_errors_total{kind=~"(?i:FETCH)|PARSE"} > 0`,
-			[]string{`alertrules: AppX: app_errors_total{kind=~"(?i:FETCH)|PARSE"} matches no series the page served with kind="PARSE"`},
-		},
-		{
-			"a named group splits", `app_errors_total{kind=~"(?P<n>fetch)|parsex"} > 0`,
-			[]string{`alertrules: AppX: app_errors_total{kind=~"(?P<n>fetch)|parsex"} matches no series the page served with kind="parsex"`},
-		},
-		{
-			"a class with a question mark splits", `app_errors_total{kind=~"[(?]|parse"} > 0`,
-			[]string{`alertrules: AppX: app_errors_total{kind=~"[(?]|parse"} matches no series the page served with kind=~"[(?]"`},
-		},
-		{
-			"a class whose first character is a bracket", `app_errors_total{kind=~"[]|]|fetch"} > 0`,
-			[]string{`alertrules: AppX: app_errors_total{kind=~"[]|]|fetch"} matches no series the page served with kind=~"[]|]"`},
-		},
-		{
-			"a negated class whose first character is a bracket", `app_errors_total{kind=~"[^]|]etch|nope"} > 0`,
-			[]string{`alertrules: AppX: app_errors_total{kind=~"[^]|]etch|nope"} matches no series the page served with kind="nope"`},
-		},
-		{
-			"a non-capturing group around a group", `app_errors_total{kind=~"(?:(fetch)|parsex)"} > 0`,
-			[]string{`alertrules: AppX: app_errors_total{kind=~"(?:(fetch)|parsex)"} matches no series the page served with kind="parsex"`},
-		},
-		{
-			"a non-capturing group around a non-capturing group", `app_errors_total{kind=~"(?:(?:fetch)|parsex)"} > 0`,
-			[]string{`alertrules: AppX: app_errors_total{kind=~"(?:(?:fetch)|parsex)"} matches no series the page served with kind="parsex"`},
-		},
-		{
-			"an escaped bracket inside a class", `app_errors_total{kind=~"[\\]f|]etch|nope"} > 0`,
-			[]string{`alertrules: AppX: app_errors_total{kind=~"[\\]f|]etch|nope"} matches no series the page served with kind="nope"`},
-		},
-		{
-			"a quote ends at its terminator", `app_jobs_total{kind=~"\\Qa|b\\E|nope"} > 0`,
-			[]string{`alertrules: AppX: app_jobs_total{kind=~"\\Qa|b\\E|nope"} matches no series the page served with kind="nope"`},
-		},
+		{"an equality on a value holding a pipe", `app_jobs_total{kind="a|b"} > 0`, nil},
+		{"an escaped bar", `app_jobs_total{kind=~"a\\|b"} > 0`, nil},
+		{"an alternation inside a larger pattern", `app_errors_total{kind=~"fe(tch|xx)"} > 0`, nil},
 		{"a closing parenthesis the value does not open", `app_errors_total{kind=~"fetc)(h|x"} > 0`, nil},
-		{
-			"a range up to a bracket", `app_errors_total{kind=~"fetch|[!-[:x:][]|x]"} > 0`,
-			[]string{`alertrules: AppX: app_errors_total{kind=~"fetch|[!-[:x:][]|x]"} matches no series the page served with kind=~"[!-[:x:][]|x]"`},
-		},
-		{
-			"a class with a Perl and a Unicode escape", `app_errors_total{kind=~"[\\d\\pN]|fetch|nope"} > 0`,
-			[]string{
-				`alertrules: AppX: app_errors_total{kind=~"[\\d\\pN]|fetch|nope"} matches no series the page served with kind=~"[\\d\\pN]"`,
-				`alertrules: AppX: app_errors_total{kind=~"[\\d\\pN]|fetch|nope"} matches no series the page served with kind="nope"`,
-			},
-		},
 		{
 			"a pattern that does not compile", `app_errors_total{kind=~"fetch|[a"} > 0`,
 			[]string{"alertrules: AppX: expr does not parse: "},
 		},
-		{"one group only is unwrapped", `app_errors_total{kind=~"((fetch|parsex))"} > 0`, nil},
-		{"a flag applies to every alternative, so it does not split", `app_errors_total{kind=~"(?i)FETCH|PARSE"} > 0`, nil},
+		{"= a declared value", `app_backups_total{result="fatal"} > 0`, nil},
+		{
+			"= an undeclared value", `app_backups_total{result="lost"} > 0`,
+			[]string{`alertrules: AppX: app_backups_total{result="lost"} names result "lost", which app_backups_total does not declare; ` + resultValues},
+		},
+		{"!= a declared value", `app_backups_total{result!="ok"} > 0`, nil},
+		{
+			"!= an undeclared value", `app_backups_total{result!="lost"} > 0`,
+			[]string{`alertrules: AppX: app_backups_total{result!="lost"} names result "lost", which app_backups_total does not declare; ` + resultValues},
+		},
+		{"=~ a list of declared values", `app_backups_total{result=~"ok|n\\.a"} > 0`, nil},
+		{"=~ a list the parser factors", `app_backups_total{result=~"failed|fatal"} > 0`, nil},
+		{
+			"=~ a list with an undeclared value", `app_backups_total{result=~"ok|lost"} > 0`,
+			[]string{`alertrules: AppX: app_backups_total{result=~"ok|lost"} names result "lost", which app_backups_total does not declare; ` + resultValues},
+		},
+		{
+			"=~ a list with an empty value", `app_backups_total{result=~"ok|"} > 0`,
+			[]string{`alertrules: AppX: app_backups_total{result=~"ok|"} names result "", which app_backups_total does not declare; ` + resultValues},
+		},
+		{"!~ a list of declared values", `app_backups_total{result!~"failed|fatal"} > 0`, nil},
+		{
+			"!~ a list with an undeclared value", `app_backups_total{result!~"ok|lost"} > 0`,
+			[]string{`alertrules: AppX: app_backups_total{result!~"ok|lost"} names result "lost", which app_backups_total does not declare; ` + resultValues},
+		},
+		{
+			"=~ a pattern", `app_backups_total{result=~"fa.*"} > 0`,
+			[]string{`alertrules: AppX: app_backups_total{result=~"fa.*"} matches result by a pattern that is not a plain list of literals; write the declared values it matches: result=~"failed|fatal"`},
+		},
+		{
+			"!~ a group", `app_backups_total{result!~"(ok|failed)"} > 0`,
+			[]string{`alertrules: AppX: app_backups_total{result!~"(ok|failed)"} matches result by a pattern that is not a plain list of literals; write the declared values it matches: result!~"ok|failed"`},
+		},
+		{
+			"a refused pattern's list escapes each value", `app_backups_total{result=~"n.a"} > 0`,
+			[]string{`alertrules: AppX: app_backups_total{result=~"n.a"} matches result by a pattern that is not a plain list of literals; write the declared values it matches: result=~"n\\.a"`},
+		},
+		{
+			"a pattern that matches no declared value", `app_backups_total{result=~"x.*"} > 0`,
+			[]string{`alertrules: AppX: app_backups_total{result=~"x.*"} matches result by a pattern that is not a plain list of literals, and it matches none of the values app_backups_total declares for it: "ok", "failed", "fatal", "n.a"`},
+		},
+		{
+			"a case-folded literal", `app_backups_total{result=~"(?i)OK"} > 0`,
+			[]string{`alertrules: AppX: app_backups_total{result=~"(?i)OK"} matches result by a pattern that is not a plain list of literals; write the declared values it matches: result=~"ok"`},
+		},
+		{
+			"a counted repeat", `app_backups_total{result=~"o{1}k"} > 0`,
+			[]string{`alertrules: AppX: app_backups_total{result=~"o{1}k"} matches result by a pattern that is not a plain list of literals; write the declared values it matches: result=~"ok"`},
+		},
+		{
+			"an anchor inside the pattern", `app_backups_total{result=~"^ok"} > 0`,
+			[]string{`alertrules: AppX: app_backups_total{result=~"^ok"} matches result by a pattern that is not a plain list of literals; write the declared values it matches: result=~"ok"`},
+		},
+		{
+			"a class matching more strings than a list of its length", `app_backups_total{result=~"[a-z]"} > 0`,
+			[]string{`alertrules: AppX: app_backups_total{result=~"[a-z]"} matches result by a pattern that is not a plain list of literals, and it matches none of the values app_backups_total declares for it: "ok", "failed", "fatal", "n.a"`},
+		},
+		{
+			"a list the parser merges into a class", `app_backups_total{result=~"ok|ox"} > 0`,
+			[]string{`alertrules: AppX: app_backups_total{result=~"ok|ox"} names result "ox", which app_backups_total does not declare; ` + resultValues},
+		},
+		{
+			"a concatenation matching more strings than a list of its length", `app_backups_total{result=~"[ab][ab][ab][ab][ab]"} > 0`,
+			[]string{`alertrules: AppX: app_backups_total{result=~"[ab][ab][ab][ab][ab]"} matches result by a pattern that is not a plain list of literals, and it matches none of the values app_backups_total declares for it: "ok", "failed", "fatal", "n.a"`},
+		},
+		{
+			"an alternation matching more strings than a list of its length", `app_backups_total{result=~"[a-k]x|[b-l]y"} > 0`,
+			[]string{`alertrules: AppX: app_backups_total{result=~"[a-k]x|[b-l]y"} matches result by a pattern that is not a plain list of literals, and it matches none of the values app_backups_total declares for it: "ok", "failed", "fatal", "n.a"`},
+		},
+		{
+			"a pattern that closes the anchoring group", `app_backups_total{result=~"ok)|(lost"} > 0`,
+			[]string{`alertrules: AppX: app_backups_total{result=~"ok)|(lost"} matches result by a pattern that is not a plain list of literals; write the declared values it matches: result=~"ok"`},
+		},
+		{"job is the scrape's on a family that declares job values", `app_tasks_total{job="app"} > 0`, nil},
+		{
+			"every or-group is checked against the declaration", `app_backups_total{result="ok" or result="lost"} > 0`,
+			[]string{`alertrules: AppX: app_backups_total{result="ok" or result="lost"} names result "lost", which app_backups_total does not declare; ` + resultValues},
+		},
+		{"a declared and a served label together", `app_backups_total{db="main",result="ok"} > 0`, nil},
+		{
+			"a declared value beside a label value never served", `app_backups_total{db="other",result="ok"} > 0`,
+			[]string{`alertrules: AppX: app_backups_total{db="other",result="ok"} matches no series the page served`},
+		},
+		{
+			"an undeclared value beside a served label value", `app_backups_total{db="main",result="lost"} > 0`,
+			[]string{`alertrules: AppX: app_backups_total{db="main",result="lost"} names result "lost", which app_backups_total does not declare; ` + resultValues},
+		},
+		{"a declared value the Gather did not serve", `app_pool_ready{pool="cold"} == 0`, nil},
+		{
+			"an undeclared value on a family served empty", `app_syncs_total{result="lost"} > 0`,
+			[]string{`alertrules: AppX: app_syncs_total{result="lost"} names result "lost", which app_syncs_total does not declare; its result values are "ok", "failed"`},
+		},
+		{"a declared value on a family served empty", `app_syncs_total{source="plex",result="ok"} > 0`, nil},
+		{
+			"an undeclared value on a histogram's buckets", `app_step_seconds_bucket{step="push",le="+Inf"} > 0`,
+			[]string{`alertrules: AppX: app_step_seconds_bucket{step="push",le="+Inf"} names step "push", which app_step_seconds_bucket does not declare; its step values are "fetch", "store"`},
+		},
+		{"a declared value on a histogram's count", `app_step_seconds_count{step="store"} > 0`, nil},
 		{"a negative alternation is not split", `app_errors_total{kind!~"fetch|nope"} > 0`, nil},
 		{"a group that matches nothing is not split", `app_errors_total{kind="fetch" or kind=~"nope|also"} > 0`, nil},
 		{"a negative matcher another value passes", `app_errors_total{kind!="fetch"} > 0`, nil},
