@@ -419,12 +419,12 @@ func deadAlternatives(served []map[string]string, filters []metricsql.LabelFilte
 // topAlternatives splits a pattern at each | outside a group, a character
 // class, an escape or a \Q...\E quote, after unwrapping one ( or (?: group
 // around the whole pattern. It answers nil for a pattern with an unscoped
-// flag group such as (?i), whose flags reach past a |, and for one with a
-// single alternative. Each alternative compiles as seriesMatcher compiles
-// it, or it answers nil.
+// flag group such as (?i), whose flags reach past a |, for a ) that closes
+// no group of the pattern, which only the anchored form balances, and for a
+// pattern with a single alternative.
 func topAlternatives(pattern string) []string {
 	if plainGroup(pattern, 0) && groupEnd(pattern) == len(pattern)-1 {
-		pattern = strings.TrimSuffix(strings.TrimPrefix(strings.TrimPrefix(pattern, "(?:"), "("), ")")
+		pattern = strings.TrimPrefix(pattern[1:len(pattern)-1], "?:")
 	}
 	var out []string
 	start, depth := 0, 0
@@ -437,6 +437,9 @@ func topAlternatives(pattern string) []string {
 			depth++
 		case ')':
 			depth--
+			if depth < 0 {
+				return nil
+			}
 		case '|':
 			if depth == 0 {
 				out = append(out, pattern[start:i])
@@ -447,13 +450,7 @@ func topAlternatives(pattern string) []string {
 	if out == nil {
 		return nil
 	}
-	out = append(out, pattern[start:])
-	for _, a := range out {
-		if _, err := regexp.Compile("^(?s:" + a + ")$"); err != nil {
-			return nil
-		}
-	}
-	return out
+	return append(out, pattern[start:])
 }
 
 // plainGroup reports whether pattern[i:] opens a capturing ( or a (?: group.

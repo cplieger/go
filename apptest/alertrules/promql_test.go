@@ -355,6 +355,23 @@ func TestCheckPromQLRuleFindings(t *testing.T) {
 			"a negated class whose first character is a bracket", `app_errors_total{kind=~"[^]|]etch|nope"} > 0`,
 			[]string{`alertrules: AppX: app_errors_total{kind=~"[^]|]etch|nope"} matches no series the page served with kind="nope"`},
 		},
+		{
+			"a non-capturing group around a group", `app_errors_total{kind=~"(?:(fetch)|parsex)"} > 0`,
+			[]string{`alertrules: AppX: app_errors_total{kind=~"(?:(fetch)|parsex)"} matches no series the page served with kind="parsex"`},
+		},
+		{
+			"a non-capturing group around a non-capturing group", `app_errors_total{kind=~"(?:(?:fetch)|parsex)"} > 0`,
+			[]string{`alertrules: AppX: app_errors_total{kind=~"(?:(?:fetch)|parsex)"} matches no series the page served with kind="parsex"`},
+		},
+		{
+			"an escaped bracket inside a class", `app_errors_total{kind=~"[\\]f|]etch|nope"} > 0`,
+			[]string{`alertrules: AppX: app_errors_total{kind=~"[\\]f|]etch|nope"} matches no series the page served with kind="nope"`},
+		},
+		{
+			"a quote ends at its terminator", `app_jobs_total{kind=~"\\Qa|b\\E|nope"} > 0`,
+			[]string{`alertrules: AppX: app_jobs_total{kind=~"\\Qa|b\\E|nope"} matches no series the page served with kind="nope"`},
+		},
+		{"a closing parenthesis the value does not open", `app_errors_total{kind=~"fetc)(h|x"} > 0`, nil},
 		{"one group only is unwrapped", `app_errors_total{kind=~"((fetch|parsex))"} > 0`, nil},
 		{"a flag applies to every alternative, so it does not split", `app_errors_total{kind=~"(?i)FETCH|PARSE"} > 0`, nil},
 		{"a negative alternation is not split", `app_errors_total{kind!~"fetch|nope"} > 0`, nil},
