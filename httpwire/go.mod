@@ -3,7 +3,7 @@ module github.com/cplieger/go/httpwire
 go 1.27.5
 
 require (
-	github.com/cplieger/go/errcode v1.0.0-dev.5
+	github.com/cplieger/go/errcode v1.0.0-dev.6
 	github.com/cplieger/go/httpserver/v3 v3.0.0-dev.20
 	github.com/cplieger/go/sealed v1.1.0-dev.3
 	github.com/cplieger/go/slogx v1.2.0-dev.4
