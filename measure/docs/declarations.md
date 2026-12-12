@@ -1,6 +1,6 @@
 # Declarations
 
-This page is for a Go developer declaring the series a service exports. It covers what every declaration states, the units and kinds, where a series is served, which labels may be unbounded, a label's declared values, seeding, taking a series off the page, what registration refuses, and how other code reads a declaration.
+This page is for a Go developer declaring the series a service exports. It covers what every declaration states, the units and kinds, where a series is served and which labels may be unbounded. It then covers a label's declared values, seeding, taking a series off the page, what registration refuses, and how other code reads a declaration.
 
 Declare each series once, at startup, in the package that records it, and register it into the service's one registry. Series with no chart and charts with no `/metrics` series are both normal.
 
@@ -68,7 +68,9 @@ reg.MustRegister(runs)
 
 Every label is bounded unless you declare it unbounded. A bounded label's values come from a fixed list in the code (`op`, `reason`), from the service's configuration (hosts, profiles), or from the process (`version`).
 
-`WithValues(label, values...)` declares the list of a label whose values your own code fixes, such as a `result` that is `ok` or `failed`. Give it once per label. `""` is a value like any other. Map a raw value onto the list before you record it, and leave a label undeclared when its values come from the configuration, from the process or from a set another module owns. On an instrument, a record, `Seed` or `Delete` with a value outside the list panics, as a wrong number of label values does. A collector drops such a sample, and `Gather` reports the drop. The value is compared as written, before invalid UTF-8 is repaired, so a list holds only valid UTF-8. A label with no list takes any value.
+`WithValues(label, values...)` declares the list of a label whose values your own code fixes, such as a `result` that is `ok` or `failed`. Give it once per label. `""` is a value like any other. Map a raw value onto the list before you record it, and leave a label undeclared when its values come from the configuration, from the process or from a set another module owns.
+
+On an instrument, a record, `Seed` or `Delete` with a value outside the list panics, as a wrong number of label values does. A collector drops such a sample, and `Gather` reports the drop. The value is compared as written, before invalid UTF-8 is repaired, so a list holds only valid UTF-8. Any other label takes any value, except a state set's state label, which takes only its states.
 
 `WithUnbounded(labels...)` declares labels whose values no part of the program bounds, such as an agent's or a thread's name. Only an `ExportChartdata` declaration may carry one: Prometheus keeps every label set as its own series, so an unbounded label on `/metrics` grows its storage without end.
 
