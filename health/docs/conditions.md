@@ -38,6 +38,8 @@ c.Facts.SetNumber("max_bytes", float64(st.Max))
 
 A fact's name carries its unit: `_bytes`, `_ms`, `_count` or `_ratio` for a number, `_at` for an instant, and none of these for a text. The set is closed and grows only in a health release.
 
+A fact is one of two sorts, and its `FactSpec` says which. Most facts describe the instance and stay put while it stands, like `store_full`'s `max_bytes`. A reading moves while the condition stands, like its `in_use_bytes` or a connection's `last_error_at`. Mark one with `Reading: true` in its `FactSpec`. A change in a reading is not a new state of the condition. A reader that notifies someone of a change skips it, and a status screen can show it live. `Validate` adds no rule for `Reading`, because only the code that declares a fact knows whether it moves.
+
 ## The code list
 
 `health.Codes` is your app's closed list of codes. Every reader takes it from the same value: your derive tests, the metric family's seeding, the API's code row and the generated client's enum.
@@ -57,7 +59,7 @@ var Codes = health.Codes{
 	{
 		Name: string(CodeStoreFull), Level: health.LevelProblem, Urgent: true,
 		Facts: []health.FactSpec{
-			{Name: "in_use_bytes", Kind: health.FactNumber, Meaning: "Bytes the store holds."},
+			{Name: "in_use_bytes", Kind: health.FactNumber, Reading: true, Meaning: "Bytes the store holds."},
 			{Name: "max_bytes", Kind: health.FactNumber, Meaning: "The size the store may not pass."},
 		},
 		Meaning: "The store is full and refuses writes.",
@@ -83,14 +85,20 @@ A `Code` declares:
 - `Level`: the one level every instance stands at. A state an alert must tell apart by level is two codes, because the metric family carries no level label.
 - `Urgent`: the code reaches every screen.
 - `Seen`: instances may carry `seen`.
-- `Facts`: one `FactSpec` per fact, with its `Kind`, an optional closed `Values` set for a text fact, `Optional` for a fact that can have no value yet, and its `Meaning`.
+- `Facts`: one `FactSpec` per fact, with its `Kind` and its `Meaning`. A text fact may add a closed `Values` set. `Optional` marks a fact that can have no value yet, and `Reading` marks a fact whose value moves while the condition stands.
 - `Meaning`: one sentence for the API reference, not for the UI.
 
 A library that owns codes exports them as a `health.Codes` of its own, and your app appends it to its list with `slices.Concat`.
 
 ## Testing derived conditions
 
-Call `Validate` once in a test. It checks the list itself and returns every problem joined: names unique and matching `^[a-z][a-z0-9]*(_[a-z0-9]+)*$` (so `http_5xx` passes and `5xx_http`, `store__full` and `store-full` fail), a level of `problem` or `warning`, a `Meaning` on every code and fact, a known fact kind with the unit suffix of that kind, and `Values` only on a text fact.
+Call `Validate` once in a test. It checks the list itself and returns every problem joined. It wants:
+
+- names that are unique and match `^[a-z][a-z0-9]*(_[a-z0-9]+)*$`, so `http_5xx` passes and `5xx_http`, `store__full` and `store-full` fail;
+- a level of `problem` or `warning`;
+- a `Meaning` on every code and fact;
+- a known fact kind, with the unit suffix of that kind;
+- `Values` only on a text fact.
 
 ```go
 func TestCodes(t *testing.T) {
@@ -100,7 +108,18 @@ func TestCodes(t *testing.T) {
 }
 ```
 
-Run every condition your derive tests produce through `Check`. It refuses an unknown code, an `id` set on a code with no subject or missing on one with a subject, a level other than the code's, a zero `since`, a `seen` on a code that keeps none, a `since` or `seen` not in UTC with whole seconds, a required fact missing, an undeclared fact, a fact of the wrong kind, an instant fact that is not an RFC 3339 string in UTC and a text outside its `Values`. Its errors name the code and the fact, never a fact's value. A production derive function does not call `Check`: a mismatch is a programming fault your tests catch.
+Run every condition your derive tests produce through `Check`. It refuses:
+
+- an unknown code;
+- an `id` set on a code with no subject, or missing on one with a subject;
+- a level other than the code's;
+- a zero `since`, or a `seen` on a code that keeps none;
+- a `since` or `seen` not in UTC with whole seconds;
+- a required fact missing, an undeclared fact or a fact of the wrong kind;
+- an instant fact that is not an RFC 3339 string in UTC;
+- a text outside its `Values`.
+
+Its errors name the code and the fact, never a fact's value. A production derive function does not call `Check`: a mismatch is a programming fault your tests catch.
 
 `health/testdata/conditions.golden.json` holds a list of codes and the conditions built from them, including one whose code the list does not hold. A client test can read the same bytes from the directory `go list -m -f '{{.Dir}}' github.com/cplieger/go/health/v2` prints, to show that a client meeting a code it does not know still shows a visible problem.
 
@@ -147,4 +166,4 @@ Serve your `Codes` value as it is, as the JSON answer of the row `status.codes.g
 
 Register your code type with `wiregen.StringEnum[status.ConditionCode]()`. Its `Values` method returns `Codes.Names()`, so the generated client's union and `ENUM_VALUES.ConditionCode` hold exactly the list's names, in its order. Register the library's two wire enums the same way, `wiregen.StringEnum[health.Level]()` and `wiregen.StringEnum[health.FactKind]()`: their `Values` methods list their constants, so the client types `level` and a fact's `kind` as unions instead of plain strings.
 
-The wire fields `Condition.Code` and `Code.Name` stay plain strings. A field of the enum type would make an older client refuse a newer code when it decodes. The client decodes `code` as a string, narrows it against `ENUM_VALUES.ConditionCode`, words a known code in an exhaustive switch, and shows an unknown one as a visible problem, ranked by the code row's `level` and `urgent`.
+The wire fields `Condition.Code` and `Code.Name` stay plain strings. A field of the enum type would make an older client refuse a newer code when it decodes. The client decodes `code` as a string and narrows it against `ENUM_VALUES.ConditionCode`. It words a known code in an exhaustive switch, and shows an unknown one as a visible problem, ranked by the code row's `level` and `urgent`.

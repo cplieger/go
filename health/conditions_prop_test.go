@@ -22,6 +22,7 @@ func genFactSpec(rt *rapid.T) health.FactSpec {
 		Name:     rapid.StringMatching(`[a-z][a-z0-9]{0,4}(_[a-z][a-z0-9]{0,2}){0,2}`).Draw(rt, "name") + rapid.SampledFrom(unitsByKind[kind]).Draw(rt, "unit"),
 		Kind:     kind,
 		Optional: rapid.Bool().Draw(rt, "optional"),
+		Reading:  rapid.Bool().Draw(rt, "reading"),
 		Meaning:  "m",
 	}
 	if kind == health.FactText && rapid.Bool().Draw(rt, "closed") {

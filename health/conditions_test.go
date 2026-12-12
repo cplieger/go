@@ -24,7 +24,7 @@ var testCodes = health.Codes{
 	{
 		Name: "store_full", Level: health.LevelProblem, Urgent: true,
 		Facts: []health.FactSpec{
-			{Name: "in_use_bytes", Kind: health.FactNumber, Meaning: "Bytes the store holds."},
+			{Name: "in_use_bytes", Kind: health.FactNumber, Reading: true, Meaning: "Bytes the store holds."},
 			{Name: "max_bytes", Kind: health.FactNumber, Meaning: "The store's ceiling."},
 		},
 		Meaning: "The store refuses to grow.",
@@ -496,6 +496,20 @@ func TestConditionsGolden(t *testing.T) {
 		}
 		if got := string(raw.Conditions[2]["seen"]); got != `"2026-12-10T08:50:00Z"` {
 			t.Errorf("seen = %s, want \"2026-12-10T08:50:00Z\"", got)
+		}
+		var specs struct {
+			Codes []struct {
+				Facts []map[string]json.RawMessage `json:"facts"`
+			} `json:"codes"`
+		}
+		if err := json.Unmarshal(golden, &specs); err != nil {
+			t.Fatal(err)
+		}
+		if got := string(specs.Codes[0].Facts[0]["reading"]); got != "true" {
+			t.Errorf("reading of in_use_bytes = %q, want true", got)
+		}
+		if _, ok := specs.Codes[0].Facts[1]["reading"]; ok {
+			t.Error("a fact that is not a reading carries a reading key")
 		}
 	})
 }
