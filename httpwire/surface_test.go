@@ -19,14 +19,23 @@ import (
 const httpserverPath = "github.com/cplieger/go/httpserver"
 
 // An app pins httpwire and httpserver apart, so no exported identifier of
-// httpwire or httpwiretest names an httpserver type.
+// httpwire or httpwiretest names an httpserver type, except a type it
+// answers for the caller to hand on to httpserver: go.md's rule names a
+// dependency's type that travels onward to the module that defines it, as
+// Catalog.Responder's httpserver.ErrorResponder goes to GateConfig.Errors.
+// A type travels onward when it is a result here and httpserver's own
+// exported surface takes it as a parameter or a field.
 func TestTheSurfaceNamesNoHTTPServerType(t *testing.T) {
-	pkgs := exportedPackages(t, "github.com/cplieger/go/httpwire", "github.com/cplieger/go/httpwire/httpwiretest")
+	pkgs := exportedPackages(t, "github.com/cplieger/go/httpwire", "github.com/cplieger/go/httpwire/httpwiretest", httpserverPath+"/v3")
+	takes := httpserverTakes(pkgs[2])
 	var sites []string
-	for _, pkg := range pkgs {
+	for _, pkg := range pkgs[:2] {
 		w := surfaceWalk{pkg: pkg.Name()}
 		w.scope(pkg.Scope())
 		for _, s := range w.sites {
+			if s.result && takes[s.named] {
+				continue
+			}
 			sites = append(sites, s.at+": "+s.named)
 		}
 	}
@@ -34,6 +43,20 @@ func TestTheSurfaceNamesNoHTTPServerType(t *testing.T) {
 	for _, s := range sites {
 		t.Errorf("%s names an httpserver type", s)
 	}
+}
+
+// httpserverTakes answers each httpserver type its exported surface names
+// as a parameter or a struct field, which a caller hands to httpserver.
+func httpserverTakes(pkg *types.Package) map[string]bool {
+	w := surfaceWalk{pkg: pkg.Name()}
+	w.scope(pkg.Scope())
+	takes := map[string]bool{}
+	for _, s := range w.sites {
+		if !s.result {
+			takes[s.named] = true
+		}
+	}
+	return takes
 }
 
 // exportedPackages loads each package's export data, which go list builds
@@ -80,14 +103,18 @@ func exportedPackages(t *testing.T, paths ...string) []*types.Package {
 	return pkgs
 }
 
-type surfaceSite struct{ at, named string }
+type surfaceSite struct {
+	at, named string
+	result    bool // named in a function's results
+}
 
 // surfaceWalk records each httpserver type an exported declaration names.
 // It never enters a named type: another package's is not this surface, and
 // one of this package's is walked at its own declaration.
 type surfaceWalk struct {
-	pkg   string
-	sites []surfaceSite
+	pkg    string
+	sites  []surfaceSite
+	result bool // walking a function's results
 }
 
 func (w *surfaceWalk) scope(s *types.Scope) {
@@ -124,7 +151,7 @@ func (w *surfaceWalk) typ(at string, t types.Type) {
 		w.typ(at, types.Unalias(t))
 	case *types.Named:
 		if obj := t.Obj(); obj.Pkg() != nil && strings.HasPrefix(obj.Pkg().Path(), httpserverPath) {
-			w.sites = append(w.sites, surfaceSite{at, obj.Pkg().Name() + "." + obj.Name()})
+			w.sites = append(w.sites, surfaceSite{at, obj.Pkg().Name() + "." + obj.Name(), w.result})
 			return
 		}
 		for arg := range t.TypeArgs().Types() {
@@ -143,12 +170,16 @@ func (w *surfaceWalk) typ(at string, t types.Type) {
 		w.typ(at, t.Elem())
 	case *types.Signature:
 		w.typeParams(at, t.TypeParams())
+		outer := w.result
 		for v := range t.Params().Variables() {
+			w.result = false
 			w.typ(at, v.Type())
 		}
 		for v := range t.Results().Variables() {
+			w.result = true
 			w.typ(at, v.Type())
 		}
+		w.result = outer
 	case *types.Struct:
 		for f := range t.Fields() {
 			if f.Exported() || f.Embedded() {

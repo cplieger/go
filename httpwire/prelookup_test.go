@@ -36,6 +36,9 @@ var serverPreLookupWant = map[errcode.Code]bool{
 	"precondition_failed":    false,
 	"timeout":                false,
 	"ui_unbuilt":             false,
+	// The listener's gates answer both before any route.
+	"auth_https_required":      true,
+	"forwarded_proto_required": true,
 }
 
 // PreLookup says nothing ran, so it implies NoEffect for every code a new

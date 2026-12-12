@@ -1,5 +1,18 @@
 # Migrating
 
+## Upgrading to v1.0.0-dev.NEXT
+
+This dev tag requires `github.com/cplieger/go/httpserver/v3` v3.0.0-dev.27, the two-port listener, so an app's module graph moves to it: follow httpserver's own "Upgrading to v3.0.0-dev.27" steps as well.
+
+### Source
+
+1. `httpwire.ErrorResponder` is removed: `Catalog.Responder()` now answers `httpserver.ErrorResponder`. A call written `httpserver.ErrorResponder(catalog.Responder())` still compiles; write `catalog.Responder()` instead, and pass it as `GateConfig.Errors` on the listener's gates. Replace any `httpwire.ErrorResponder` you name with `httpserver.ErrorResponder`.
+2. `PlainSpecs` now gives a built-in code its built-in `PreLookup`, so a library's plain set may re-word any built-in code, such as httpserver's host refusal; `NewCatalog` refused such an entry for a code flagged `PreLookup`.
+
+### Wire
+
+1. The catalog gains httpserver's `auth_https_required` (403) and `forwarded_proto_required` (400), both `NoEffect` and `pre_lookup`, which the listener's gates answer before any route; `WIRE_CODES` gains both, so a client generated from the document regenerates.
+
 ## Upgrading to v1.0.0-dev.46
 
 This dev tag accepts snake-case row names, answers errcode's field facts natively, maps error types and table-level owners to codes, lets a read row's handler answer a guard code its row lists and any row's handler answer `invalid_body` with field errors, refuses `null` on a request's pointer member, adds `Null[T]` for a member whose `null` means something, and folds an HTTP adapter library's one `Adapter` into each table that lists it. The app API layer guide's rule 1.3 now serves the product API under `/api`, with no version segment. It requires `github.com/cplieger/go/errcode` v1.0.0-dev.6 and `github.com/cplieger/go/httpserver/v3` v3.0.0-dev.25. httpwire now requires `github.com/cplieger/go/sse/v3` v3.0.0-dev.17 (for `sse.ValidTopic`), so an app's module graph gains it.

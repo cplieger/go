@@ -129,6 +129,7 @@ var serverPreLookup = map[errcode.Code]bool{
 	codeCrossOrigin: true, "host_not_allowed": false, "loopback_only": false, codeMethod: false,
 	"not_found": false, "rate_limited": true, "too_many_auth_failures": true,
 	"bad_request": false, "internal_error": false, "precondition_failed": false, "timeout": false, "ui_unbuilt": false,
+	"auth_https_required": true, "forwarded_proto_required": true,
 }
 
 // Spec is one code's catalog entry. PreLookup marks a code answered before
@@ -205,13 +206,21 @@ func (c *Catalog) add(code errcode.Code, s Spec) error {
 
 // PlainSpecs lifts a code set of a library below httpwire into one of
 // NewCatalog's sets: each entry keeps its Status, Remediation and NoEffect,
-// with no PreLookup, Detail or RetryAfter. The map is the caller's own.
+// with no Detail or RetryAfter, and PreLookup only on a built-in code that
+// has it, so a set may re-word any built-in code, such as httpserver's
+// HostRefusalSpecs. The map is the caller's own.
 func PlainSpecs(set map[errcode.Code]errcode.Spec) map[errcode.Code]Spec {
 	out := make(map[errcode.Code]Spec, len(set))
 	for code, s := range set {
-		out[code] = Spec{Status: s.Status, Remediation: s.Remediation, NoEffect: s.NoEffect}
+		out[code] = Spec{Status: s.Status, Remediation: s.Remediation, NoEffect: s.NoEffect, PreLookup: builtinPreLookup(code)}
 	}
 	return out
+}
+
+// builtinPreLookup reports whether code is a built-in code flagged
+// PreLookup.
+func builtinPreLookup(code errcode.Code) bool {
+	return serverPreLookup[code] || slices.Contains(preLookupCodes, code)
 }
 
 func builtinSpecs() map[errcode.Code]Spec {
@@ -219,7 +228,7 @@ func builtinSpecs() map[errcode.Code]Spec {
 	maps.Copy(out, PlainSpecs(httpserver.CodeSpecs()))
 	for code, s := range out {
 		s.RetryAfter = libraryDelays[code]
-		s.PreLookup = serverPreLookup[code] || slices.Contains(preLookupCodes, code)
+		s.PreLookup = builtinPreLookup(code)
 		out[code] = s
 	}
 	internal := out[codeInternal]
@@ -536,15 +545,11 @@ func boundUpstream(u *Upstream) (out *Upstream, ok bool) {
 	return out, true
 }
 
-// ErrorResponder writes one refusal. It has the shape of httpserver's
-// ErrorResponder, so an app converts it for the listener's own writers
-// (host policy, SPA, not found).
-type ErrorResponder func(w http.ResponseWriter, r *http.Request, status int, code errcode.Code, msg string)
-
-// Responder adapts WriteError to an ErrorResponder: the catalog's status
-// replaces the one the caller passes, and a code missing from the catalog
-// answers internal_error.
-func (c *Catalog) Responder() ErrorResponder {
+// Responder adapts WriteError to httpserver's ErrorResponder, for the
+// listener's own writers (the gates, host policy, SPA, not found): the
+// catalog's status replaces the one the caller passes, and a code missing
+// from the catalog answers internal_error.
+func (c *Catalog) Responder() httpserver.ErrorResponder {
 	return func(w http.ResponseWriter, r *http.Request, _ int, code errcode.Code, msg string) {
 		c.WriteError(w, r, &Error{Code: code, Message: msg})
 	}

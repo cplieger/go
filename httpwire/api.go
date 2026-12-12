@@ -208,7 +208,7 @@ func (a *API) rowHandler(ep *Endpoint, b *Binding) http.Handler {
 	}
 	h = a.admit(ep, a.expected(ep, h))
 	if isWrite(ep.Method) && mountsCrossOrigin(a.table) {
-		h = httpserver.CrossOrigin(h, httpserver.ErrorResponder(a.table.Catalog.Responder()), httpserver.CrossOriginConfig{
+		h = httpserver.CrossOrigin(h, a.table.Catalog.Responder(), httpserver.CrossOriginConfig{
 			Origins: a.o.origins, CredentialCookies: a.cookies,
 		})
 	}

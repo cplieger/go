@@ -69,3 +69,24 @@ func TestBuiltinsLiftHTTPServersCodesAsPlainSpecs(t *testing.T) {
 		}
 	}
 }
+
+// A plain set may re-word a built-in code, one flagged PreLookup included:
+// the lifted entry takes the built-in flags, so NewCatalog admits it and
+// answers the new words.
+func TestPlainSpecsRewordsABuiltinCode(t *testing.T) {
+	for _, code := range []errcode.Code{"rate_limited", "host_not_allowed", "auth_https_required"} {
+		s := httpserver.CodeSpecs()[code]
+		s.Remediation = "New words for " + string(code) + "."
+		c, err := httpwire.NewCatalog(httpwire.PlainSpecs(map[errcode.Code]errcode.Spec{code: s}))
+		if err != nil {
+			t.Fatalf("NewCatalog re-wording %s: %v", code, err)
+		}
+		base, _ := httpwire.NewCatalog()
+		want, _ := base.Lookup(code)
+		got, _ := c.Lookup(code)
+		want.Remediation = s.Remediation
+		if got != want {
+			t.Errorf("Lookup(%s) = %+v, want %+v", code, got, want)
+		}
+	}
+}
