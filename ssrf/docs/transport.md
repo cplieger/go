@@ -107,7 +107,7 @@ The lines carry no text the caller or the peer supplied. Each line but `ssrf dia
 
 A refused redirect's line leaves out its URL and its host, because the peer chose that target. A token in the path or query would survive `URL.Redacted`, which masks only a password.
 
-The refused host and value travel on the returned `*ssrf.Error`, behind `Host()` and `Value()`, for a caller that decides to look. Both arrive sanitized to one line and capped, as [Error kinds](errors.md) describes. `slog`'s `JSONHandler` escapes what JSON requires and U+2028 and U+2029, nothing more. Without the sanitizing, C1 control characters and Unicode bidirectional controls would reach your log pipeline intact.
+The refused host and value travel on the returned `*ssrf.Error`, behind `Host()` and `Value()`, for a caller that decides to look. Both arrive sanitized to one line and capped, as [Error kinds](errors.md) describes. Without the sanitizing, C1 control characters and Unicode bidirectional controls would reach whatever displays the value, such as a message to the caller.
 
 To record a refusal yourself, take its classification from the error. `Kind` is the package's own value and carries nothing a caller wrote, so it is safe in any sink:
 
