@@ -142,17 +142,18 @@ func (g *generator) generateDecoders(w *strings.Builder, engine *astEngine) {
 }
 
 // decoderBodies returns the decoders' body and the identifiers it used,
-// which decide the import and const lines above it.
+// which decide the import and const lines above it. Decoders read answers,
+// so a type no answer carries has none.
 func (g *generator) decoderBodies(engine *astEngine) (string, *usedIdents) {
 	var bodies strings.Builder
 	used := newUsedIdents()
 	for _, ti := range engine.types {
-		if ti.Union == nil {
+		if ti.Union == nil && engine.decoded(ti.Name) {
 			g.emitDecoder(&bodies, ti, used)
 		}
 	}
 	for _, ti := range engine.types {
-		if ti.Union != nil {
+		if ti.Union != nil && engine.decoded(ti.Name) {
 			g.emitUnionDecoder(&bodies, ti, used)
 		}
 	}
@@ -761,7 +762,11 @@ func (g *generator) arbElemValue(f *fieldInfo) string {
 	}
 	switch f.Kind {
 	case kindSlice:
-		return "fc.array(" + g.arbElemExpr(f.Elem) + ", " + arbArrayConstraintsFor(f.Bounds) + ")"
+		arb := "fc.array("
+		if f.Bounds != nil && f.Bounds.unique {
+			arb = "fc.uniqueArray("
+		}
+		return arb + g.arbElemExpr(f.Elem) + ", " + arbArrayConstraintsFor(f.Bounds) + ")"
 	case kindMap:
 		if f.mapRef() {
 			return "tie(\"" + f.GoTypeName + "\")"
@@ -1157,6 +1162,18 @@ export function checkCount<A extends readonly unknown[]>(a: A, lo: number, hi: n
   if (a.length < lo || a.length > hi) {
     fail(path, ` + "`expected ${globalThis.String(lo)} to ${globalThis.String(hi)} items, got ${globalThis.String(a.length)}`" + `);
   }
+  return a;
+}
+
+/** Checks no item of a set repeats an earlier one. */
+export function checkUnique<A extends readonly unknown[]>(a: A, path = "$"): A {
+  const seen = new globalThis.Set<unknown>();
+  a.forEach((v, i) => {
+    if (seen.has(v)) {
+      fail(` + "`${path}[${globalThis.String(i)}]`" + `, "repeats an earlier item of a set");
+    }
+    seen.add(v);
+  });
   return a;
 }
 `

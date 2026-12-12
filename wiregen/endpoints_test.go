@@ -62,6 +62,21 @@ func TestPathsDifferOnlyInPlaceholders(t *testing.T) {
 	requireGenerateError(t, newEndpointRegistry(t, read, drop), "paths /api/{other} and /api/{id} differ only in placeholder names")
 }
 
+// TestEndpointFieldCodes: a row's field code is one of errcode's eight or a
+// code of the row's union, so its client types the closed set; the eight are httpwire's FieldCodes, in their order.
+func TestEndpointFieldCodes(t *testing.T) {
+	e := get("a", "/api/a")
+	e.Errors = []errcode.Code{"gone"}
+	out := mustGen(t, newEndpointRegistry(t, e).clientFile)
+	want := "export type AFieldCode = AError"
+	for _, c := range httpwire.FieldCodes() {
+		want += ` | "` + string(c) + `"`
+	}
+	if !strings.Contains(out, want+";\n") {
+		t.Errorf("client missing %q:\n%s", want, out)
+	}
+}
+
 // TestErrorCodeGrammar: a row's code is any code the shared grammar takes
 // (errcode's Valid: one or more of a-z, 0-9 and _, in any position), so
 // 2fa_required generates, first in the union as the row's own code.
@@ -152,6 +167,24 @@ func TestEndpointWithoutArguments(t *testing.T) {
 			t.Errorf("an endpoint with no arguments emits %q:\n%s", unwanted, plain)
 		}
 	}
+}
+
+// TestTSNameSnake: a row name's TS name splits on "." and "_" and upper-cases
+// each part after the first (httpwire's snake-case row names), so two rows
+// whose names give one TS name are refused.
+func TestTSNameSnake(t *testing.T) {
+	e := get("toasts.mark_seen", "/api/toasts/{key}")
+	e.Params = typ[client.RequiredQuery]()
+	out := mustGen(t, newEndpointRegistry(t, e).clientFile)
+	for _, want := range []string{"export function toastsMarkSeen(", "ToastsMarkSeenArgs", "export const toastsMarkSeenEndpoint ="} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the client of row toasts.mark_seen lacks %q:\n%s", want, out)
+		}
+	}
+	requireGenerateError(t, newEndpointRegistry(t, get("toasts.mark_seen", "/api/a"), get("toasts.mark.seen", "/api/b")),
+		"wiregen: endpoints toasts.mark.seen and toasts.mark_seen both take the TS name toastsMarkSeen; rename one")
+	requireGenerateError(t, newEndpointRegistry(t, get("a.b__c", "/api/a")),
+		`wiregen: endpoint name "a.b__c" has an empty underscore-separated part`)
 }
 
 // TestNumberPathArgumentUnchecked: a number's string form is never "", "."

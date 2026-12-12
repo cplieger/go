@@ -33,7 +33,7 @@ func fetchTS(t *testing.T) string {
 // fetch transport.
 func transportRegistry(t *testing.T) *testRegistry {
 	t.Helper()
-	d, err := httpwire.Derive(transport.Table(), nil)
+	d, err := httpwire.Derive(transport.Table(), transport.GuardCodes)
 	if err != nil {
 		t.Fatalf("Derive: %v", err)
 	}
@@ -361,7 +361,7 @@ func TestTransportFixtureCases(t *testing.T) {
 	if len(run.Rows) != len(transport.Table().Endpoints) || len(run.Cases) == 0 {
 		t.Fatalf("the fixture has %d rows and %d cases", len(run.Rows), len(run.Cases))
 	}
-	d, err := httpwire.Derive(transport.Table(), nil)
+	d, err := httpwire.Derive(transport.Table(), transport.GuardCodes)
 	if err != nil {
 		t.Fatalf("Derive: %v", err)
 	}

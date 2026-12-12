@@ -76,7 +76,7 @@ A failed check throws a `TypeError` whose message starts with the JSON path, suc
 - `reqOneOf<T extends string>(o, key, vals: readonly T[], path = "$"): T`
 - `decodeArray<T>(v: unknown, decode: Decoder<T>, path = "$"): T[]`
 - `decodeRecord<T>(v: unknown, decode: Decoder<T>, path = "$"): globalThis.Record<string, T>`, whose every key, `__proto__` included, is an own property
-- `checkRange(v: number, lo, hi, path = "$")`, `checkBytes(s: string, lo, hi, path = "$")`, `checkPattern(s: string, pattern, path = "$")`, `checkDecimal(s: string, lo: string, hi: string, path = "$")`, `checkKeys(o: object, pattern, lo: string, hi: string, path = "$")` and `checkCount(a: readonly T[], lo, hi, path = "$")`, each returning its value or throwing. `checkDecimal` and `checkKeys` take their bounds as decimal text, so a 64-bit bound is exact; `checkKeys` also refuses two keys naming one integer, such as `"0"` and `"-0"`
+- `checkRange(v: number, lo, hi, path = "$")`, `checkBytes(s: string, lo, hi, path = "$")`, `checkPattern(s: string, pattern, path = "$")`, `checkDecimal(s: string, lo: string, hi: string, path = "$")`, `checkKeys(o: object, pattern, lo: string, hi: string, path = "$")` `checkCount(a: readonly T[], lo, hi, path = "$")` and `checkUnique(a: readonly T[], path = "$")`, each returning its value or throwing. `checkDecimal` and `checkKeys` take their bounds as decimal text, so a 64-bit bound is exact; `checkKeys` also refuses two keys naming one integer, such as `"0"` and `"-0"`
 
 ## Events module
 

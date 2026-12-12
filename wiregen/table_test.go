@@ -185,9 +185,10 @@ func errorCodesOf(op map[string]any) map[string]int {
 	return codes
 }
 
-// camel is a row name's TS name: the camel join of its dot-separated parts.
+// camel is a row name's TS name: its parts split on '.' and '_', joined in
+// camel case.
 func camel(name string) string {
-	parts := strings.Split(name, ".")
+	parts := strings.FieldsFunc(name, func(r rune) bool { return r == '.' || r == '_' })
 	for i := 1; i < len(parts); i++ {
 		parts[i] = strings.ToUpper(parts[i][:1]) + parts[i][1:]
 	}
@@ -294,7 +295,12 @@ func checkSuccessBody(t *testing.T, doc map[string]any, ep *httpwire.Endpoint, s
 }
 
 func TestTableUnionIsDerives(t *testing.T) {
-	d := derivedTable(t)
+	d := derivedTable(t, func(tbl *httpwire.Table) {
+		tbl.Endpoints = append(tbl.Endpoints, httpwire.Endpoint{
+			Name: "session.sign_in", Method: http.MethodGet, Path: "/session", Summary: "Read the session", Description: "Reads the session.",
+			Response: reflect.TypeFor[table.Note](), Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{table.SchemeSession}},
+		})
+	})
 	r := tableRegistry(t, d)
 	doc := decodeDoc(t, mustGen(t, r.openapiFile))
 	client := mustGen(t, r.clientFile)
@@ -474,28 +480,28 @@ func TestTableEnvelopeSchema(t *testing.T) {
 			t.Errorf("Upstream has no %s", p)
 		}
 	}
-	// fields[].range is httpwire.FieldRange: of always, one of
-	// the RangeUnit values, min and max optional within Bounds.
-	fe := obj(schemas["FieldError"])
-	if r := obj(obj(fe["properties"])["range"]); refName(r) != "FieldRange" && refName(firstAlt(r)) != "FieldRange" {
-		t.Errorf("FieldError range = %v, want a FieldRange reference", r)
+	// fields[].range is httpwire.EnvelopeRange: of always, one of
+	// errcode's RangeUnit values, min and max optional within Bounds.
+	fe := obj(schemas["EnvelopeField"])
+	if r := obj(obj(fe["properties"])["range"]); refName(r) != "EnvelopeRange" && refName(firstAlt(r)) != "EnvelopeRange" {
+		t.Errorf("EnvelopeField range = %v, want an EnvelopeRange reference", r)
 	}
 	if got := required(fe); slices.Contains(got, "range") {
-		t.Errorf("FieldError required = %v, want range optional", got)
+		t.Errorf("EnvelopeField required = %v, want range optional", got)
 	}
-	fr := obj(schemas["FieldRange"])
+	fr := obj(schemas["EnvelopeRange"])
 	if got, want := required(fr), []string{"of"}; !slices.Equal(got, want) {
-		t.Errorf("FieldRange required = %v, want %v", got, want)
+		t.Errorf("EnvelopeRange required = %v, want %v", got, want)
 	}
 	if got := refName(obj(obj(fr["properties"])["of"])); got != "RangeUnit" {
-		t.Errorf("FieldRange of = %q, want RangeUnit", got)
+		t.Errorf("EnvelopeRange of = %q, want RangeUnit", got)
 	}
 	var units []string
 	for _, u := range obj(schemas["RangeUnit"])["enum"].([]any) {
 		units = append(units, u.(string))
 	}
 	slices.Sort(units)
-	if want := []string{string(httpwire.RangeBytes), string(httpwire.RangeCharacters), string(httpwire.RangeItems), string(httpwire.RangeValue)}; !slices.Equal(units, want) {
+	if want := []string{string(errcode.RangeBytes), string(errcode.RangeCharacters), string(errcode.RangeItems), string(errcode.RangeValue)}; !slices.Equal(units, want) {
 		t.Errorf("RangeUnit enum = %v, want %v", units, want)
 	}
 	// Each integer member of httpwire's own types states httpwire.Bounds.
@@ -505,7 +511,7 @@ func TestTableEnvelopeSchema(t *testing.T) {
 		typ       reflect.Type
 		members   []string
 	}{
-		{"FieldRange", reflect.TypeFor[httpwire.FieldRange](), []string{"min", "max"}},
+		{"EnvelopeRange", reflect.TypeFor[httpwire.EnvelopeRange](), []string{"min", "max"}},
 		{"Envelope", reflect.TypeFor[httpwire.Envelope](), []string{"retry_after_ms"}},
 		{"Upstream", reflect.TypeFor[httpwire.Upstream](), []string{"status"}},
 	} {
@@ -889,7 +895,7 @@ func TestHTTPWireTypesTakeBareNames(t *testing.T) {
 		want string
 	}{
 		{name: "an app Envelope", typ: wiregen.TypeRef[namesakes.Envelope](), want: `name "Envelope" is registered from two packages`},
-		{name: "an app FieldError", typ: wiregen.TypeRef[namesakes.FieldError](), want: "github.com/cplieger/go/httpwire.FieldError and github.com/cplieger/go/wiregen/v3/testdata/namesakes.FieldError both take the generated name FieldError"},
+		{name: "an app EnvelopeField", typ: wiregen.TypeRef[namesakes.EnvelopeField](), want: "github.com/cplieger/go/httpwire.EnvelopeField and github.com/cplieger/go/wiregen/v3/testdata/namesakes.EnvelopeField both take the generated name EnvelopeField"},
 		{name: "an app Upstream", typ: wiregen.TypeRef[namesakes.Upstream](), want: "github.com/cplieger/go/httpwire.Upstream and github.com/cplieger/go/wiregen/v3/testdata/namesakes.Upstream both take the generated name Upstream"},
 		{name: "an app List of the same element", typ: wiregen.TypeRef[generics.List[table.Note]](), want: "both take the name List_Note"},
 	} {
@@ -997,7 +1003,7 @@ func withSpelledQuery(tbl *httpwire.Table) {
 // principal (api.go), so the document declares it on each write, required
 // on a SetsCredential write, stating when httpwire reads it, and on no read.
 func TestAccountExpectParam(t *testing.T) {
-	d := derivedTable(t, withRowsNamed("notes.remove", "session.signIn", "session.ticket"))
+	d := derivedTable(t, withRowsNamed("notes.remove", "session.sign_in", "session.ticket"))
 	doc := tableDoc(t, d)
 	for _, ep := range tableRows(d) {
 		p := headerParam(operationOf(doc, &ep), "Account-Expect")
