@@ -293,18 +293,18 @@ type Emitter struct {
 // keySep joins label values into one map key; it cannot occur in valid UTF-8.
 const keySep = "\xff"
 
-// Emit records value for d, a gauge, counter or info family, with
-// labelValues, one per label name d declares, in order. A desc this
-// collector did not declare, a histogram or state set desc, the wrong number
-// of label values, a label set already emitted in this run (the first
-// stands), a negative or NaN counter value and an info value other than 1
-// drop the sample: the scrape still answers, and [Registry.Gather] reports
-// the drop. An Emit after collect returned records nothing. Label values are
-// sanitized to valid UTF-8.
+// Emit records value for d, a gauge, counter or info family, with labelValues,
+// one per label name d declares, in order. A desc this collector did not
+// declare, a histogram or state set desc, the wrong number of label values, a
+// value outside its label's [WithValues] list as written, a label set already
+// emitted in this run (the first stands), a negative or NaN counter value and
+// an info value other than 1 drop the sample: the scrape still answers, and
+// [Registry.Gather] reports the drop. An Emit after collect returned records
+// nothing. Label values are sanitized to valid UTF-8.
 func (e *Emitter) Emit(d *Desc, value float64, labelValues ...string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if !e.accepts(d, len(labelValues)) {
+	if !e.accepts(d, len(labelValues), labelValues) {
 		return
 	}
 	switch kind := d.meta.kind; {
@@ -319,13 +319,13 @@ func (e *Emitter) Emit(d *Desc, value float64, labelValues ...string) {
 }
 
 // EmitLast emits d's series with labelValues at the value this collector
-// served for it in its latest-started successful run, and reports whether that
-// run held it; a series it did not hold, or a collector with no successful run,
-// emits nothing. It keeps one failed source's series while the run serves fresh
-// values for the rest and returns nil. A state set's labelValues stop before the
-// state label and the whole set is kept. The value is kept, so a kept timestamp
-// still ages. A desc this collector did not declare, the wrong number of label
-// values and a series already emitted in this run drop the call.
+// served for it in its latest-started successful run, and reports whether
+// that run held it; a series it did not hold, or a collector with no
+// successful run, emits nothing. It keeps one failed source's series while
+// the run serves fresh values for the rest and returns nil. A state set's
+// labelValues stop before the state label and the whole set is kept. The
+// value is kept, so a kept timestamp still ages. An undeclared desc, a wrong
+// label count, a value outside a [WithValues] list and a repeated series drop it.
 func (e *Emitter) EmitLast(d *Desc, labelValues ...string) bool {
 	e.c.mu.Lock()
 	last := e.c.last
@@ -336,7 +336,7 @@ func (e *Emitter) EmitLast(d *Desc, labelValues ...string) bool {
 	if d != nil && d.meta.kind == KindStateSet {
 		n++
 	}
-	if !e.accepts(d, n) || last == nil {
+	if !e.accepts(d, n, labelValues) || last == nil {
 		return false
 	}
 	want := sanitizedKey(labelValues)
@@ -382,7 +382,7 @@ func valuesOf(s Sample) []string {
 func (e *Emitter) EmitState(d *Desc, state string, labelValues ...string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if !e.accepts(d, len(labelValues)+1) {
+	if !e.accepts(d, len(labelValues)+1, labelValues) {
 		return
 	}
 	if d.meta.kind != KindStateSet || !slices.Contains(d.meta.states, state) {
@@ -413,7 +413,7 @@ func (e *Emitter) EmitState(d *Desc, state string, labelValues ...string) {
 func (e *Emitter) EmitHistogram(d *Desc, buckets []uint64, count uint64, sum float64, labelValues ...string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if !e.accepts(d, len(labelValues)) {
+	if !e.accepts(d, len(labelValues), labelValues) {
 		return
 	}
 	if d.typ != TypeHistogram || !cumulative(buckets, len(d.bounds), count) || math.IsNaN(sum) {
@@ -441,9 +441,11 @@ func cumulative(buckets []uint64, n int, count uint64) bool {
 	return true
 }
 
-// accepts reports whether a sample for d with n label values may be recorded
-// in this run, counting the problem when not. e.mu is held.
-func (e *Emitter) accepts(d *Desc, n int) bool {
+// accepts reports whether a sample for d with n label values, labelValues
+// first, may be recorded in this run, counting the problem when not. The
+// declared-value check runs before record sanitizes, so a value that only
+// repairs into a list is dropped. e.mu is held.
+func (e *Emitter) accepts(d *Desc, n int, labelValues []string) bool {
 	switch {
 	case e.done:
 		return false
@@ -452,6 +454,9 @@ func (e *Emitter) accepts(d *Desc, n int) bool {
 		return false
 	case n != len(d.labels):
 		e.problems[problemKey{e.index(d), problemArity}]++
+		return false
+	case outsideDeclared(d.meta.values, labelValues):
+		e.problems[problemKey{e.index(d), problemUndeclaredValue}]++
 		return false
 	}
 	return true
@@ -502,10 +507,11 @@ const (
 	problemArity
 	problemDuplicate
 	problemCounterValue
-	problemShape       // a sample that does not fit its family's type or buckets
-	problemCardinality // a warning only: nothing is dropped
-	problemSanitized   // a warning only: the value was kept with U+FFFD
-	problemKept        // a warning only: a run's collect returned an error, keyed on the first desc
+	problemShape           // a sample that does not fit its family's type or buckets
+	problemUndeclaredValue // a value outside its label's WithValues list, as written
+	problemCardinality     // a warning only: nothing is dropped
+	problemSanitized       // a warning only: the value was kept with U+FFFD
+	problemKept            // a warning only: a run's collect returned an error, keyed on the first desc
 )
 
 // dropped reports whether the problem drops samples, which Gather returns as
@@ -524,6 +530,8 @@ func (k problemKind) String() string {
 		return "a negative or NaN counter value"
 	case problemShape:
 		return "values that do not fit the family's type or buckets"
+	case problemUndeclaredValue:
+		return "a label value outside the label's declared values"
 	case problemCardinality:
 		return fmt.Sprintf("%d or more series", cardinalityWarnThreshold)
 	case problemSanitized:

@@ -3,10 +3,14 @@ package measure
 import (
 	"context"
 	"maps"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // Declared values: WithValues fixes a label's list, so construction refuses
@@ -161,18 +165,20 @@ func samplesOf(t *testing.T, m Metric, d Declared) map[string]float64 {
 	if err != nil {
 		t.Fatalf("GatherOf: %v", err)
 	}
+	return sampleValues(fams...)
+}
+
+// sampleValues returns each sample's label values in fams, joined by ",",
+// with its value: a histogram's is its count.
+func sampleValues(fams ...Family) map[string]float64 {
 	got := map[string]float64{}
 	for _, f := range fams {
 		for _, s := range f.Samples {
-			vals := make([]string, len(s.Labels))
-			for i, l := range s.Labels {
-				vals[i] = l.Value
-			}
 			v := s.Value
 			if s.Histogram != nil {
 				v = float64(s.Histogram.Count)
 			}
-			got[strings.Join(vals, ",")] = v
+			got[strings.Join(valuesOf(s), ",")] = v
 		}
 	}
 	return got
@@ -451,4 +457,155 @@ func TestWithValuesLeavesAnUndeclaredLabelAsItWas(t *testing.T) {
 			t.Errorf("samples = %v, want %v", got, want)
 		}
 	})
+}
+
+const outsideDeclaredDrop = "sample(s) dropped for a label value outside the label's declared values"
+
+// Serial: it captures slog.Default().
+func TestWithValuesDropsAnEmittedValueOutsideTheList(t *testing.T) {
+	labels, opt := declaredResult("ok", "")
+	stateLabels := []string{"server", "result", "health"}
+	asOf := time.Unix(1700000000, 0)
+	cases := []struct {
+		name     string
+		descs    func() []*Desc
+		emit     func(e *Emitter, run int, d []*Desc)
+		wantErrs []string
+		want     map[string]map[string]float64
+	}{
+		{
+			"emit",
+			func() []*Desc { return []*Desc{NewGaugeDesc("pool_up", "h", UnitNone, labels, opt)} },
+			func(e *Emitter, _ int, d []*Desc) {
+				e.Emit(d[0], 1, "main", "zzz")
+				e.Emit(d[0], 2, "main", "ok")
+				e.Emit(d[0], 3, "main", "")
+			},
+			[]string{"collector family 0: 1 " + outsideDeclaredDrop},
+			map[string]map[string]float64{"pool_up": {"main,ok": 2, "main,": 3}},
+		},
+		{
+			"emitHistogram",
+			func() []*Desc {
+				return []*Desc{NewHistogramDesc("op_seconds", "h", UnitSeconds, labels, []float64{1}, opt)}
+			},
+			func(e *Emitter, _ int, d []*Desc) {
+				e.EmitHistogram(d[0], []uint64{1}, 1, 0.5, "main", "zzz")
+				e.EmitHistogram(d[0], []uint64{1}, 2, 3, "main", "ok")
+				e.EmitHistogram(d[0], []uint64{0}, 3, 9, "main", "")
+			},
+			[]string{"collector family 0: 1 " + outsideDeclaredDrop},
+			map[string]map[string]float64{"op_seconds": {"main,ok": 2, "main,": 3}},
+		},
+		{
+			"emitState",
+			func() []*Desc {
+				return []*Desc{NewStateSetDesc("provider_health", "h", stateLabels, []string{"up", "down"}, opt)}
+			},
+			func(e *Emitter, _ int, d []*Desc) {
+				e.EmitState(d[0], "up", "main", "zzz")
+				e.EmitState(d[0], "up", "main", "ok")
+				e.EmitState(d[0], "down", "main", "")
+			},
+			[]string{"collector family 0: 1 " + outsideDeclaredDrop},
+			map[string]map[string]float64{"provider_health": {
+				"main,ok,up": 1, "main,ok,down": 0, "main,,up": 0, "main,,down": 1,
+			}},
+		},
+		{
+			"emitLast",
+			func() []*Desc { return []*Desc{NewGaugeDesc("pool_up", "h", UnitNone, labels, opt)} },
+			func(e *Emitter, run int, d []*Desc) {
+				if run == 0 {
+					e.Emit(d[0], 2, "main", "ok")
+					e.Emit(d[0], 3, "main", "")
+					return
+				}
+				e.EmitLast(d[0], "main", "zzz")
+				e.EmitLast(d[0], "main", "ok")
+				e.EmitLast(d[0], "main", "")
+			},
+			[]string{"collector family 0: 1 " + outsideDeclaredDrop},
+			map[string]map[string]float64{"pool_up": {"main,ok": 2, "main,": 3}},
+		},
+		{
+			"emitRead",
+			func() []*Desc {
+				rd := NewReadDescs("scan", "the scan", []string{"scope"}, WithValues("scope", "lib", ""))
+				return []*Desc{rd.State, rd.Complete}
+			},
+			func(e *Emitter, _ int, d []*Desc) {
+				rd := ReadDescs{State: d[0], Complete: d[1]}
+				e.EmitRead(rd, Whole(asOf), "zzz")
+				e.EmitRead(rd, Whole(asOf), "lib")
+				e.EmitRead(rd, Read{}, "")
+			},
+			[]string{"collector family 0: 1 " + outsideDeclaredDrop, "collector family 1: 1 " + outsideDeclaredDrop},
+			map[string]map[string]float64{
+				"scan_state": {
+					"lib,complete": 1, "lib,partial": 0, "lib,blind": 0, "lib,unread": 0, "lib,unsupported": 0, "lib,excluded": 0,
+					",complete": 0, ",partial": 0, ",blind": 0, ",unread": 1, ",unsupported": 0, ",excluded": 0,
+				},
+				"scan_complete_timestamp_seconds": {"lib": 1700000000, "": 0},
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			logs := captureDebugLogs(t)
+			descs := tc.descs()
+			var run atomic.Int64
+			r := NewRegistry("")
+			r.MustRegister(NewCollector(func(_ context.Context, e *Emitter) error {
+				tc.emit(e, int(run.Add(1)-1), descs)
+				return nil
+			}, descs...))
+			for range 3 {
+				w := httptest.NewRecorder()
+				r.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+				if w.Code != http.StatusOK {
+					t.Fatalf("scrape answered %d, want 200", w.Code)
+				}
+			}
+			fams, err := r.Gather(t.Context())
+			if err == nil {
+				t.Fatal("Gather error = nil, want the drop reported")
+			}
+			if got, want := strings.Count(err.Error(), "\n")+1, len(tc.wantErrs); got != want {
+				t.Errorf("Gather reports %d problems, want %d: %v", got, want, err)
+			}
+			for _, want := range tc.wantErrs {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("Gather error = %v, want one naming %q", err, want)
+				}
+			}
+			for name, want := range tc.want {
+				if got := sampleValues(findFamily(t, fams, name)); !maps.Equal(got, want) {
+					t.Errorf("%s samples = %v, want %v", name, got, want)
+				}
+			}
+			if got := droppedWarnings(logs.String()); got != len(tc.wantErrs) {
+				t.Errorf("%d drop warnings over four runs, want %d:\n%s", got, len(tc.wantErrs), logs)
+			}
+		})
+	}
+}
+
+// Serial: it captures slog.Default().
+func TestWithValuesDropsAnEmittedValueThatOnlyRepairsIntoTheList(t *testing.T) {
+	logs := captureDebugLogs(t)
+	labels, opt := declaredResult("a\uFFFD")
+	d := NewGaugeDesc("pool_up", "h", UnitNone, labels, opt)
+	r := NewRegistry("")
+	r.MustRegister(staticCollector(func(e *Emitter) { e.Emit(d, 1, "main", "a\xff") }, d))
+	fams, err := r.Gather(t.Context())
+	if want := "collector family 0: 1 " + outsideDeclaredDrop; err == nil || err.Error() != "measure: "+want {
+		t.Errorf("Gather error = %v, want %q only", err, "measure: "+want)
+	}
+	if got := sampleValues(findFamily(t, fams, "pool_up")); len(got) != 0 {
+		t.Errorf("samples = %v, want none", got)
+	}
+	if strings.Contains(logs.String(), "invalid UTF-8") {
+		t.Errorf("a dropped value was sanitized:\n%s", logs)
+	}
 }
