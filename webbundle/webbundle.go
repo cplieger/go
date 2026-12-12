@@ -136,7 +136,7 @@ type Output struct {
 // reads the shells, then clears Out but Out/.gitignore and writes into it: a
 // refusal before that leaves Out as it was, and a failure after it leaves
 // Out without bundle.json. Two builds of the same inputs write the same
-// bytes.
+// bytes on one CPU architecture.
 func Build(c Config) (Result, error) { //nolint:gocritic // hugeParam: read once per build, and a value keeps the caller's config unshared
 	b, err := newBuild(&c)
 	if err != nil {
