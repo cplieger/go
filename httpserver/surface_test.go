@@ -105,6 +105,8 @@ func TestCheckSurfaces(t *testing.T) {
 		{"the root prefix", []ProtocolSurface{{Prefix: "/", Refuse: refuseNothing}}, true, true, "Surfaces[0]"},
 		{"a prefix with a dot segment", []ProtocolSurface{{Prefix: "/feed/../torznab", Refuse: refuseNothing}}, true, true, "/feed/../torznab"},
 		{"a prefix with a doubled slash", []ProtocolSurface{{Prefix: "/feed//torznab", Refuse: refuseNothing}}, true, true, "/feed//torznab"},
+		{"a prefix with an encoded dot segment", []ProtocolSurface{{Prefix: "/feed/%2e%2e", Refuse: refuseNothing}}, true, true, "/feed/%2e%2e"},
+		{"a prefix with a bad escape", []ProtocolSurface{{Prefix: "/a%zz", Refuse: refuseNothing}}, true, true, "/a%zz"},
 		{"a prefix nested in another", []ProtocolSurface{torznab(), {Prefix: "/torznab/api", Refuse: refuseNothing}}, true, true, "Surfaces[1]"},
 		{"a prefix nesting another", []ProtocolSurface{{Prefix: "/torznab/api", Refuse: refuseNothing}, torznab()}, true, true, "Surfaces[1]"},
 		{"two equal prefixes", []ProtocolSurface{torznab(), torznab()}, true, true, "Surfaces[1]"},

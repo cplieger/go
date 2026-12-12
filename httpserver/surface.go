@@ -22,13 +22,14 @@ import (
 // answer under Prefix.
 type ProtocolSurface struct {
 	Refuse      func(w http.ResponseWriter, r *http.Request, code errcode.Code) // required by HTTPGate; writes the protocol's own error
-	Prefix      string                                                          // a clean escaped path other than "/", with no trailing "/"
+	Prefix      string                                                          // an escaped path other than "/", clean both escaped and decoded
 	Credentials []string                                                        // the surface's own query parameter names, each also in CredentialNames.QueryParams
 }
 
 // checkSurfaces refuses an empty prefix, one not starting with "/", "/", one
-// that is not a clean path and two that overlap, for both gates; forHTTP adds a nil Refuse and a credential
-// outside queryParams, which only HTTPGate reads.
+// that is not a clean path escaped or decoded and two that overlap, for both
+// gates; forHTTP adds a nil Refuse and a credential outside queryParams, which
+// only HTTPGate reads.
 func checkSurfaces(gate string, ss []ProtocolSurface, queryParams []string, forHTTP bool) error {
 	var errs []error
 	for i := range ss {
@@ -51,8 +52,8 @@ func surfaceProblems(ss []ProtocolSurface, i int, queryParams []string, forHTTP 
 		out = append(out, fmt.Sprintf("Prefix %q does not start with /", s.Prefix))
 	case s.Prefix == "/":
 		out = append(out, `Prefix "/" matches no path`)
-	case path.Clean(s.Prefix) != s.Prefix:
-		out = append(out, fmt.Sprintf("Prefix %q is not a clean path", s.Prefix))
+	case path.Clean(s.Prefix) != s.Prefix || !decodesClean(s.Prefix):
+		out = append(out, fmt.Sprintf("Prefix %q is not a clean path, escaped or decoded", s.Prefix))
 	}
 	for j, o := range ss[:i] {
 		if s.Prefix != "" && o.Prefix != "" && (under(s.Prefix, o.Prefix) || under(o.Prefix, s.Prefix)) {
@@ -71,6 +72,13 @@ func surfaceProblems(ss []ProtocolSurface, i int, queryParams []string, forHTTP 
 		}
 	}
 	return out
+}
+
+// decodesClean applies surfaceMatch's decoded-path rule to a prefix, which
+// otherwise matches no request.
+func decodesClean(p string) bool {
+	d, err := url.PathUnescape(p)
+	return err == nil && path.Clean(d) == d
 }
 
 // under reports whether p equals prefix or continues it at a "/".
