@@ -84,12 +84,7 @@ func newGeneration(a *Authorities, root, leaf *certPair, gates []http.Handler) *
 }
 
 // gate is the handler the i-th registered gate built for this generation.
-func (g *generation) gate(i int) http.Handler {
-	if i < 0 || i >= len(g.gates) {
-		return nil
-	}
-	return g.gates[i]
-}
+func (g *generation) gate(i int) http.Handler { return g.gates[i] }
 
 // gateBuilder builds a registered gate's handler for an authority list.
 type gateBuilder func(*Authorities) (http.Handler, error)
