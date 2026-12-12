@@ -116,8 +116,9 @@ func TestResealServerKey(t *testing.T) {
 	t.Run("toast's key open keeps the resealed pair", func(t *testing.T) {
 		NewHarness(t, testdata.Table(), clk, m, m.Expire, onKeys)
 		got := serverKeyRow(t, m)
-		if got.KeyID != made.KeyID || string(got.Public) != string(made.Public) || got.Private != resealed.Private {
-			t.Errorf("after a restart the server key is %s, want %s kept as resealed", got.KeyID, made.KeyID)
+		keyID, public, private := got.KeyID == made.KeyID, string(got.Public) == string(made.Public), got.Private == resealed.Private
+		if !keyID || !public || !private {
+			t.Errorf("after a restart: KeyID kept %v, Public kept %v, Private kept as resealed %v; want all true", keyID, public, private)
 		}
 	})
 }

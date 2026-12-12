@@ -158,7 +158,7 @@ func TestSaveFields(t *testing.T) {
 			_, err := r.save(me, "", c.doc)
 			fs := fieldsOf(t, err)
 			if !hasField(fs, c.path, c.code) {
-				t.Errorf("fields = %+v, want %s %s", fs, c.path, c.code)
+				t.Errorf("fields = %+v, want %s %s", []errcode.Field(fs), c.path, c.code)
 			}
 			for _, f := range fs {
 				if !f.Valid() {
@@ -180,7 +180,7 @@ func TestSaveFields(t *testing.T) {
 		fs := fieldsOf(t, err)
 		if len(fs) != 1 || fs[0].Path != "filters" || fs[0].Code != errcode.FieldRange || fs[0].Range == nil ||
 			*fs[0].Range.Max != 256 || fs[0].Range.Of != errcode.RangeItems || !fs[0].Valid() {
-			t.Errorf("fields = %+v, want one valid filters range of at most 256 items", fs)
+			t.Errorf("fields = %+v, want one valid filters range of at most 256 items", []errcode.Field(fs))
 		}
 	})
 	t.Run("a refused save writes nothing", func(t *testing.T) {
@@ -208,11 +208,11 @@ func TestSaveLockedFields(t *testing.T) {
 			{Path: "tz", Code: errcode.FieldMalformed},
 		} {
 			if !hasField(fs, want.Path, want.Code) {
-				t.Errorf("fields = %+v, want %s %s among them", fs, want.Path, want.Code)
+				t.Errorf("fields = %+v, want %s %s among them", []errcode.Field(fs), want.Path, want.Code)
 			}
 		}
 		if len(fs) != 3 {
-			t.Errorf("fields = %+v, want 3", fs)
+			t.Errorf("fields = %+v, want 3", []errcode.Field(fs))
 		}
 	})
 	t.Run("every locked kind turned off is named", func(t *testing.T) {
@@ -223,7 +223,7 @@ func TestSaveLockedFields(t *testing.T) {
 		fs := fieldsOf(t, err)
 		for _, kind := range []string{testdata.KindPassword, testdata.KindSession, "reply"} {
 			if !hasField(fs, "custom["+kind+"]", "kind_locked") {
-				t.Errorf("fields = %+v, want custom[%s] kind_locked", fs, kind)
+				t.Errorf("fields = %+v, want custom[%s] kind_locked", []errcode.Field(fs), kind)
 			}
 		}
 	})
@@ -233,7 +233,7 @@ func TestSaveLockedFields(t *testing.T) {
 			t.Errorf("SavePreferences = %v, want no ErrKindLocked", err)
 		}
 		if fs := fieldsOf(t, err); len(fs) != 1 || !hasField(fs, "custom[host.unknown]", errcode.FieldUnknown) {
-			t.Errorf("fields = %+v, want custom[host.unknown] unknown alone", fs)
+			t.Errorf("fields = %+v, want custom[host.unknown] unknown alone", []errcode.Field(fs))
 		}
 	})
 	t.Run("a refused save writes nothing", func(t *testing.T) {

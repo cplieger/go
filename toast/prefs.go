@@ -110,9 +110,8 @@ func (s *Service) filterValues(ctx context.Context, p Principal, filter string) 
 // value newly cleared, closes p's open toasts of it as kind_off, and a kind
 // whose browser switch went off cancels their pushes not yet sent. Each
 // cleared value must be one Config.FilterValues answers for p. It answers
-// ErrStale, an errcode.FieldErrors, or FilterValues' error, and writes
-// nothing then. A FieldErrors naming a locked kind is wrapped with
-// ErrKindLocked.
+// ErrStale, an errcode.FieldErrors (wrapped with ErrKindLocked when it
+// names a locked kind), or FilterValues' error, and writes nothing then.
 func (s *Service) SavePreferences(ctx context.Context, p Principal, ifMatch string, doc Preferences) (Preferences, error) {
 	row, err := s.checkDocument(ctx, p, &doc)
 	if err != nil {

@@ -286,6 +286,15 @@ func subscriptionsAll(e *env) {
 	if from != "" {
 		e.t.Errorf("Subscriptions' last page answered the position %q, want \"\"", from)
 	}
+	var full []toast.SubscriptionRow
+	e.view(func(tx toast.Tx) error {
+		var err error
+		full, from, err = tx.Subscriptions("", 3)
+		return err
+	})
+	if len(full) != 3 || from != "" {
+		e.t.Errorf("Subscriptions(\"\", 3) over 3 rows = %d rows, %q; want 3 and \"\"", len(full), from)
+	}
 }
 
 func installationsAll(e *env) {
@@ -319,6 +328,15 @@ func installationsAll(e *env) {
 	}
 	if from != "" {
 		e.t.Errorf("Installations' last page answered the position %q, want \"\"", from)
+	}
+	var full []toast.InstallationRow
+	e.view(func(tx toast.Tx) error {
+		var err error
+		full, from, err = tx.Installations("", 3)
+		return err
+	})
+	if len(full) != 3 || from != "" {
+		e.t.Errorf("Installations(\"\", 3) over 3 rows = %d rows, %q; want 3 and \"\"", len(full), from)
 	}
 }
 
@@ -524,6 +542,9 @@ func forgotten(e *env) {
 	if got, next := marks("", 10); !slices.Equal(got, []string{receiver1, receiver2, receiver3}) || next != "" {
 		e.t.Errorf("Forgotten(\"\", 10) = %v, %q; want each mark once in order and \"\"", got, next)
 	}
+	if got, next := marks("", 3); len(got) != 3 || next != "" {
+		e.t.Errorf("Forgotten(\"\", 3) over 3 marks = %v, %q; want all three and \"\"", got, next)
+	}
 	var got []string
 	from := ""
 	for range 4 {
@@ -582,7 +603,8 @@ func pagedLimit(e *env) {
 // forgetPastOwing runs a Service over the store: forgotten accounts that
 // all still owe a locked delivery, more than one page of the forget pass's
 // reads, must not hide the free account after them, which the pass
-// deletes.
+// deletes. owing must exceed toast's batch (key.go); toast's own
+// TestReadyToForgetPastOwingPages is sized from batch itself.
 func forgetPastOwing(e *env) {
 	const owing = 300
 	free := "acc-zfree" // sorts after every owing account
