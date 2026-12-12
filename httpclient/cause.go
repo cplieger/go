@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"syscall"
 )
@@ -79,7 +80,7 @@ func CauseOf(err error) Cause {
 		return CauseTLS
 	case isDNSFailure(err):
 		return CauseDNS
-	case errors.Is(err, syscall.ECONNREFUSED):
+	case isErrno(err, refusedErrnos):
 		return CauseRefused
 	case isReset(err):
 		return CauseReset
@@ -135,18 +136,19 @@ func isDNSFailure(err error) bool {
 	return ok
 }
 
-// isReset reports a connection the peer is no longer on. A peer RST gives
-// ECONNRESET on the first write and EPIPE on every later one (Go ignores
-// SIGPIPE), so which errno surfaces is a timing accident and both count.
+// isReset reports a connection the peer is no longer on.
 func isReset(err error) bool {
 	if urlErr, ok := errors.AsType[*url.Error](err); ok && urlErr != nil &&
 		errors.Is(nameHangUp(urlErr.Err), errServerClosed) {
 		return true
 	}
 	return errors.Is(err, errServerClosed) ||
-		errors.Is(err, syscall.ECONNRESET) ||
-		errors.Is(err, syscall.EPIPE) ||
+		isErrno(err, resetErrnos) ||
 		errors.Is(err, io.ErrUnexpectedEOF)
+}
+
+func isErrno(err error, errnos []syscall.Errno) bool {
+	return slices.ContainsFunc(errnos, func(e syscall.Errno) bool { return errors.Is(err, e) })
 }
 
 // errServerClosed names the bare io.EOF a round trip returns when the server
