@@ -21,59 +21,60 @@ func TestWithValuesRefusalsCarryTheirOperands(t *testing.T) {
 	nop := func(context.Context, *Emitter) error { return nil }
 	cases := []struct {
 		name    string
+		metric  string
 		m       Metric
 		problem string
 		value   string
 	}{
 		{
-			"notALabel", NewLabeledCounter("runs_total", "h", UnitCount, []string{"op"}, WithValues("result", "ok")),
+			"notALabel", "runs_total", NewLabeledCounter("runs_total", "h", UnitCount, []string{"op"}, WithValues("result", "ok")),
 			"metric declares values for a label that is not one of its labels", "result",
 		},
 		{
-			"stateLabel", NewStateSet("runs_total", "h", []string{"op", "result"}, []string{"ok"}, WithValues("result", "ok")),
+			"stateLabel", "provider_health", NewStateSet("provider_health", "h", []string{"op", "result"}, []string{"ok"}, WithValues("result", "ok")),
 			"metric declares values for its state label, whose values are its states", "result",
 		},
 		{
-			"twice", NewLabeledCounter("runs_total", "h", UnitCount, []string{"result"}, WithValues("result", "ok"), WithValues("result", "ok")),
+			"twice", "runs_total", NewLabeledCounter("runs_total", "h", UnitCount, []string{"result"}, WithValues("result", "ok"), WithValues("result", "ok")),
 			"metric declares one label's values twice", "result",
 		},
 		{
-			"empty", NewLabeledCounter("runs_total", "h", UnitCount, []string{"result"}, WithValues("result")),
+			"empty", "runs_total", NewLabeledCounter("runs_total", "h", UnitCount, []string{"result"}, WithValues("result")),
 			"metric declares a label with an empty list of values", "result",
 		},
 		{
-			"unbounded", NewLabeledCounter("runs_total", "h", UnitCount, []string{"result"},
+			"unbounded", "runs_total", NewLabeledCounter("runs_total", "h", UnitCount, []string{"result"},
 				WithValues("result", "ok"), WithUnbounded("result"), WithExport(ExportChartdata)),
 			"metric declares a label both unbounded and with a list of values", "result",
 		},
 		{
-			"repeatedValue", NewLabeledCounter("runs_total", "h", UnitCount, []string{"result"}, WithValues("result", "zzz", "ok", "zzz")),
+			"repeatedValue", "runs_total", NewLabeledCounter("runs_total", "h", UnitCount, []string{"result"}, WithValues("result", "zzz", "ok", "zzz")),
 			"metric declares a label value twice", "zzz",
 		},
 		{
-			"invalidUTF8Value", NewLabeledCounter("runs_total", "h", UnitCount, []string{"result"}, WithValues("result", "zzz\xff")),
+			"invalidUTF8Value", "runs_total", NewLabeledCounter("runs_total", "h", UnitCount, []string{"result"}, WithValues("result", "zzz\xff")),
 			"metric declares a label value that is not valid UTF-8", "zzz\xff",
 		},
 		{
-			"seedOnAllDeclared", NewLabeledCounter("runs_total", "h", UnitCount, []string{"result"}, WithValues("result", "ok"), WithSeed()),
+			"seedOnAllDeclared", "runs_total", NewLabeledCounter("runs_total", "h", UnitCount, []string{"result"}, WithValues("result", "ok"), WithSeed()),
 			"WithSeed on a metric whose labels all declare their values", "",
 		},
 		{
-			"infoNotALabel", NewInfo("runs_total", "h", []string{"result"}, WithValues("version", "1")),
+			"infoNotALabel", "build_info", NewInfo("build_info", "h", []string{"result"}, WithValues("version", "1")),
 			"metric declares values for a label that is not one of its labels", "version",
 		},
 		{
-			"infoSeedWithValues", NewInfo("runs_total", "h", []string{"result"}, WithValues("result", "ok"), WithSeed([]string{"ok"})),
+			"infoSeedWithValues", "build_info", NewInfo("build_info", "h", []string{"result"}, WithValues("result", "ok"), WithSeed([]string{"ok"})),
 			"WithSeed on a metric that takes no seed", "",
 		},
 		{
-			"desc", NewCollector(nop, NewGaugeDesc("runs_total", "h", UnitCount, []string{"op"}, WithValues("result", "ok"))),
+			"desc", "rows", NewCollector(nop, NewGaugeDesc("rows", "h", UnitCount, []string{"op"}, WithValues("result", "ok"))),
 			"metric declares values for a label that is not one of its labels", "result",
 		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			mustRegisterDeclarationError(t, NewRegistry(""), tc.m, tc.problem, "runs_total", tc.value)
+			mustRegisterDeclarationError(t, NewRegistry(""), tc.m, tc.problem, tc.metric, tc.value)
 		})
 	}
 }
