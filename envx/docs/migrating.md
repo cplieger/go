@@ -2,6 +2,12 @@
 
 This page lists, newest first, what each breaking release of envx changed and the edits an app makes for it. Do the edits of every release between your version and the new one, oldest first.
 
+## Upgrading to v3.0.0-dev.13
+
+The warning of `Bool`, `Int` and `Duration` has a new message, `envx.value.malformed`, which was `envx: malformed value, using fallback`. Its fields are unchanged. Make this edit:
+
+1. Update a log query, alert or test that matches the old message to match `envx.value.malformed`.
+
 ## Upgrading to v3.0.0-dev.1
 
 No warning or error carries a malformed value any more, and `ParseError` is removed. Make these edits in order:

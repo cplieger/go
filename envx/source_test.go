@@ -204,8 +204,8 @@ func TestSourceReadsThroughTheInjectedGetter(t *testing.T) {
 	if got := src.Int("FAKE_BAD_INT", 42); got != 42 {
 		t.Errorf("Int(malformed) = %d, want the fallback", got)
 	}
-	if rec.count("malformed") != 1 {
-		t.Errorf("warns = %d, want exactly 1: %v", rec.count("malformed"), rec.msgs)
+	if rec.count("envx.value.malformed") != 1 {
+		t.Errorf("warns = %d, want exactly 1: %v", rec.count("envx.value.malformed"), rec.msgs)
 	}
 	if len(rec.keys) != 1 || rec.keys[0] != "FAKE_BAD_INT" {
 		t.Errorf("warn key attrs = %v, want [FAKE_BAD_INT]", rec.keys)
@@ -227,7 +227,7 @@ func TestSourceReadsThroughTheInjectedGetter(t *testing.T) {
 	if strings.Contains(berr.Error(), "ture") {
 		t.Errorf("BoolStrict error echoes the value through an injected source: %v", berr)
 	}
-	if rec.count("malformed") != 1 {
+	if rec.count("envx.value.malformed") != 1 {
 		t.Errorf("strict variants logged: %v", rec.msgs)
 	}
 }

@@ -42,12 +42,13 @@ func (r *recorder) Handle(_ context.Context, rec slog.Record) error {
 func (r *recorder) WithAttrs([]slog.Attr) slog.Handler { return r }
 func (r *recorder) WithGroup(string) slog.Handler      { return r }
 
-func (r *recorder) count(sub string) int {
+// count returns how many records carry exactly the event name msg.
+func (r *recorder) count(msg string) int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	n := 0
 	for _, m := range r.msgs {
-		if strings.Contains(m, sub) {
+		if m == msg {
 			n++
 		}
 	}
@@ -161,7 +162,7 @@ func TestBool(t *testing.T) {
 			if got := Bool("ENVX_TEST_BOOL", tt.fallback); got != tt.want {
 				t.Errorf("Bool() = %v, want %v", got, tt.want)
 			}
-			if warned := rec.count("malformed") > 0; warned != tt.wantWarn {
+			if warned := rec.count("envx.value.malformed") > 0; warned != tt.wantWarn {
 				t.Errorf("warned = %v, want %v (msgs: %v)", warned, tt.wantWarn, rec.msgs)
 			}
 		})
@@ -195,7 +196,7 @@ func TestInt(t *testing.T) {
 			if got := Int("ENVX_TEST_INT", tt.fallback); got != tt.want {
 				t.Errorf("Int() = %d, want %d", got, tt.want)
 			}
-			if warned := rec.count("malformed") > 0; warned != tt.wantWarn {
+			if warned := rec.count("envx.value.malformed") > 0; warned != tt.wantWarn {
 				t.Errorf("warned = %v, want %v", warned, tt.wantWarn)
 			}
 		})
@@ -229,7 +230,7 @@ func TestDuration(t *testing.T) {
 			if got := Duration("ENVX_TEST_DUR", tt.fallback); got != tt.want {
 				t.Errorf("Duration() = %v, want %v", got, tt.want)
 			}
-			if warned := rec.count("malformed") > 0; warned != tt.wantWarn {
+			if warned := rec.count("envx.value.malformed") > 0; warned != tt.wantWarn {
 				t.Errorf("warned = %v, want %v", warned, tt.wantWarn)
 			}
 		})
