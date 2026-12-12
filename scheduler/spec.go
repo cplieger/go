@@ -18,7 +18,7 @@ func (e *Executor[P]) Kind(k Kind) (KindSpec[P], bool) {
 }
 
 // Kinds answers every kind the executor was configured with, sorted, in a
-// slice the caller owns.
+// slice the caller owns, nil for none.
 func (e *Executor[P]) Kinds() []Kind {
 	return slices.Sorted(maps.Keys(e.kinds))
 }

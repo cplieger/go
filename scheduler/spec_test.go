@@ -43,7 +43,8 @@ func TestKindAnswersACopyOfTheRegisteredSpec(t *testing.T) {
 func TestKindsListsTheConfiguredKindsSorted(t *testing.T) {
 	t.Parallel()
 	var specs []scheduler.KindSpec[payload]
-	for _, k := range []scheduler.Kind{"sync", "backup", "scan"} {
+	want := []scheduler.Kind{"backup", "export", "fetch", "index", "prune", "scan", "sync", "vacuum"}
+	for _, k := range slices.Backward(want) {
 		s := spec(k, "a")
 		s.Run = runOK
 		specs = append(specs, s)
@@ -52,7 +53,6 @@ func TestKindsListsTheConfiguredKindsSorted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []scheduler.Kind{"backup", "scan", "sync"}
 	got := ex.Kinds()
 	if !slices.Equal(got, want) {
 		t.Fatalf("Kinds() = %q, want %q", got, want)
