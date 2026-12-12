@@ -98,7 +98,7 @@ func newDesc(kind Kind, name, help string, unit Unit, labels []string, opts []Op
 	d := &Desc{name: name, help: help, typ: typ, labels: owned}
 	d.meta.fill(name, help, kind, unit, owned, &o)
 	d.meta.source = SourceRead
-	d.err = firstErr(checkMetricName(name), lerr, checkOptionFits(name, &o, false, -1),
+	d.err = firstErr(checkMetricName(name), lerr, checkValues(name, kind, owned, &o), checkOptionFits(name, &o, false, -1),
 		checkDeclaration(name, kind, unit, owned, &o))
 	return d
 }

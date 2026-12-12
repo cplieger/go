@@ -30,8 +30,8 @@ type StateSet struct {
 // NewStateSet creates a state set. Its last label is the state label, whose
 // values are states, and any labels before it identify one state set each,
 // such as a provider whose health the states name. With only the state
-// label, every state starts at 0; with more, [WithSeed] takes the other
-// labels' values and starts each such set at 0. A state set's unit is
+// label, every state starts at 0; with more, the sets [WithSeed] and
+// [WithValues] name start at 0, as WithSeed describes. A state set's unit is
 // [UnitNone]. No labels, no states, an empty or repeated state or one that
 // is not valid UTF-8 is a construction error, as is any error
 // [NewLabeledGauge] captures.
@@ -48,8 +48,8 @@ func NewStateSet(name, help string, labels, states []string, opts ...Option) *St
 	s.name = name
 	s.meta.fill(name, help, KindStateSet, UnitNone, owned, &o)
 	s.meta.states = s.states
-	s.err = firstErr(err, checkStates(name, owned, s.states), checkOptionFits(name, &o, false, len(owned)-1),
-		checkDeclaration(name, KindStateSet, UnitNone, owned, &o))
+	s.err = firstErr(err, checkStates(name, owned, s.states), checkValues(name, KindStateSet, owned, &o),
+		checkOptionFits(name, &o, false, len(owned)-1), checkDeclaration(name, KindStateSet, UnitNone, owned, &o))
 	if s.err != nil {
 		return s
 	}
@@ -197,7 +197,8 @@ type Info struct {
 
 // NewInfo creates an info series with the given label names. Its unit is
 // [UnitNone]. It captures the errors [NewLabeledGauge] captures, and
-// [WithSeed] is a construction error, since an info series has no 0.
+// [WithSeed] and [WithValues] are construction errors, since an info series
+// has no 0.
 func NewInfo(name, help string, labels []string, opts ...Option) *Info {
 	help = sanitizeHelp(help)
 	o := applyOptions(opts)
@@ -205,7 +206,11 @@ func NewInfo(name, help string, labels []string, opts ...Option) *Info {
 	i := &Info{help: help, labels: owned}
 	i.name = name
 	i.meta.fill(name, help, KindInfo, UnitNone, owned, &o)
-	i.err = firstErr(err, checkOptionFits(name, &o, false, -1),
+	var verr error
+	if len(o.values) > 0 {
+		verr = declarationError(name, "", "WithValues on an info series", nil)
+	}
+	i.err = firstErr(err, verr, checkOptionFits(name, &o, false, -1),
 		checkDeclaration(name, KindInfo, UnitNone, owned, &o))
 	return i
 }

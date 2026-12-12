@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"sync/atomic"
+	"unicode/utf8"
 )
 
 // Unit is the unit a declaration's values are in, from a closed list.
@@ -94,7 +95,7 @@ func (s Source) String() string {
 }
 
 // Declaration is the metadata of one declared series, as
-// [Declared.Declaration] returns it. Its slices are fresh copies.
+// [Declared.Declaration] returns it. Its slices and map are fresh copies.
 type Declaration struct {
 	// Name is the registered name, registry prefix included, or the declared
 	// name while the declaration is not registered.
@@ -105,6 +106,9 @@ type Declaration struct {
 	// Labels are the label names in declared order. A state set's last
 	// label is its state label.
 	Labels []string
+	// Values are the lists [WithValues] declares, by label, each in declared
+	// order; nil when no label declares one.
+	Values map[string][]string
 	// Unbounded are the labels declared with [WithUnbounded].
 	Unbounded []string
 	// Buckets are a histogram's finite bucket bounds, without +Inf.
@@ -135,6 +139,7 @@ type declMeta struct {
 	unbounded []string
 	buckets   []float64
 	states    []string
+	values    [][]string // aligned with labels; a nil entry is an undeclared label
 	export    Export
 	source    Source
 }
@@ -145,6 +150,16 @@ func (m *declMeta) fill(name, help string, kind Kind, unit Unit, labels []string
 	m.base, m.help, m.kind, m.unit, m.labels = name, help, kind, unit, labels
 	m.unbounded = slices.Clone(o.unbounded)
 	m.export = o.export
+	for _, v := range o.values {
+		i := slices.Index(labels, v.label)
+		if i < 0 {
+			continue
+		}
+		if m.values == nil {
+			m.values = make([][]string, len(labels))
+		}
+		m.values[i] = v.values
+	}
 }
 
 // firstErr returns the first non-nil error, the one a construction captures.
@@ -171,9 +186,24 @@ func (m *declMeta) declaration() Declaration {
 		Unbounded: slices.Clone(m.unbounded),
 		Buckets:   slices.Clone(m.buckets),
 		States:    slices.Clone(m.states),
+		Values:    m.valuesByLabel(),
 		Export:    m.export,
 		Source:    m.source,
 	}
+}
+
+func (m *declMeta) valuesByLabel() map[string][]string {
+	var out map[string][]string
+	for i, v := range m.values {
+		if v == nil {
+			continue
+		}
+		if out == nil {
+			out = make(map[string][]string)
+		}
+		out[m.labels[i]] = slices.Clone(v)
+	}
+	return out
 }
 
 // Option configures a declaration. An option a declaration cannot take is a
@@ -184,9 +214,15 @@ type options struct {
 	buckets    []float64
 	unbounded  []string
 	seeds      [][]string
+	values     []valueList
 	export     Export
 	bucketsSet bool
 	seedsSet   bool
+}
+
+type valueList struct {
+	label  string
+	values []string
 }
 
 // WithBuckets sets a histogram instrument's bucket bounds, a strictly
@@ -216,14 +252,28 @@ func WithUnbounded(labels ...string) Option {
 	}
 }
 
+// WithValues declares the fixed list of values label takes, such as a result
+// that is "ok" or "failed"; "" is a value. Give it once per label. An
+// instrument whose labels all declare values seeds every combination at 0,
+// and otherwise crosses each [WithSeed] set with the lists; it panics on a
+// value outside a list, and a [Collector] drops and reports such a sample.
+// An unknown, state or [WithUnbounded] label, an empty list, a repeated or
+// invalid-UTF-8 value, an unlabeled instrument and an info series are
+// construction errors.
+func WithValues(label string, values ...string) Option {
+	return func(o *options) {
+		o.values = append(o.values, valueList{label: label, values: slices.Clone(values)})
+	}
+}
+
 // WithSeed creates each label set at 0 when the instrument is built, so an
 // increase() rule sees a series before its first event. Each set holds one
-// value per label name in declared order; a state set's sets leave out its
-// state label and start with every state at 0. Seed the values known at
-// start, from configuration or an enum; a value that appears later is
-// recorded by the code that adds it. It is a construction error on an
-// unlabeled instrument, an info series and a collector's [Desc], whose
-// series a read function produces.
+// value per label in declared order, leaving out a state set's state label
+// and every label [WithValues] declares; measure crosses each set with every
+// combination of the declared lists. Seed the values known at start, from
+// configuration. It is a construction error on an unlabeled instrument, an
+// info series, a collector's [Desc], whose series a read function produces,
+// and an instrument whose labels all declare their values.
 func WithSeed(labelSets ...[]string) Option {
 	return func(o *options) {
 		o.seeds = make([][]string, len(labelSets))
@@ -304,15 +354,56 @@ func checkSuffix(name string, kind Kind, unit Unit) error {
 	return nil
 }
 
+// checkValues refuses a [WithValues] the declaration cannot take. A state
+// set's state label is its last label. An invalid-UTF-8 value is refused
+// because the record path stores the sanitized repair, a series outside the
+// list the value check compared as written.
+func checkValues(name string, kind Kind, labels []string, o *options) error {
+	stateLabel := ""
+	if kind == KindStateSet && len(labels) > 0 {
+		stateLabel = labels[len(labels)-1]
+	}
+	for i, v := range o.values {
+		switch {
+		case stateLabel != "" && v.label == stateLabel:
+			return declarationError(name, v.label, "metric declares values for its state label, whose values are its states", nil)
+		case !slices.Contains(labels, v.label):
+			return declarationError(name, v.label, "metric declares values for a label that is not one of its labels", nil)
+		case slices.ContainsFunc(o.values[:i], func(p valueList) bool { return p.label == v.label }):
+			return declarationError(name, v.label, "metric declares one label's values twice", nil)
+		case len(v.values) == 0:
+			return declarationError(name, v.label, "metric declares a label with an empty list of values", nil)
+		case slices.Contains(o.unbounded, v.label):
+			return declarationError(name, v.label, "metric declares a label both unbounded and with a list of values", nil)
+		}
+		for j, val := range v.values {
+			if !utf8.ValidString(val) {
+				return declarationError(name, val, "metric declares a label value that is not valid UTF-8", nil)
+			}
+			if slices.Contains(v.values[:j], val) {
+				return declarationError(name, val, "metric declares a label value twice", nil)
+			}
+		}
+	}
+	return nil
+}
+
 // checkOptionFits refuses the options a declaration of this shape cannot
-// take. seedArity is the number of values a seed set holds, or -1 when the
-// declaration takes no seed.
+// take. seedArity is the number of seedable labels, or -1 when the
+// declaration takes no seed. A seed set holds a value for each label
+// [WithValues] leaves undeclared, a count that is right only once
+// [checkValues] has passed, so a constructor checks that first.
 func checkOptionFits(name string, o *options, histogram bool, seedArity int) error {
+	if seedArity >= 0 {
+		seedArity -= len(o.values)
+	}
 	switch {
 	case o.bucketsSet && !histogram:
 		return declarationError(name, "", "WithBuckets on a metric that is not a histogram instrument", nil)
 	case o.seedsSet && seedArity < 0:
 		return declarationError(name, "", "WithSeed on a metric that takes no seed", nil)
+	case o.seedsSet && seedArity == 0 && len(o.values) > 0:
+		return declarationError(name, "", "WithSeed on a metric whose labels all declare their values", nil)
 	}
 	for _, s := range o.seeds {
 		if len(s) != seedArity {

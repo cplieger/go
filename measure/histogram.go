@@ -93,7 +93,7 @@ func NewHistogram(name, help string, unit Unit, opts ...Option) *Histogram {
 	}
 	h.meta.fill(name, help, KindHistogram, unit, nil, &o)
 	h.meta.buckets = bounds
-	h.err = firstErr(checkMetricName(name), berr, checkOptionFits(name, &o, true, -1),
+	h.err = firstErr(checkMetricName(name), berr, checkValues(name, KindHistogram, nil, &o), checkOptionFits(name, &o, true, -1),
 		checkDeclaration(name, KindHistogram, unit, nil, &o))
 	return h
 }
@@ -180,7 +180,7 @@ func NewLabeledHistogram(name, help string, unit Unit, labels []string, opts ...
 	lh.name = name
 	lh.meta.fill(name, help, KindHistogram, unit, owned, &o)
 	lh.meta.buckets = bounds
-	lh.err = firstErr(err, berr, checkOptionFits(name, &o, true, len(owned)),
+	lh.err = firstErr(err, berr, checkValues(name, KindHistogram, owned, &o), checkOptionFits(name, &o, true, len(owned)),
 		checkDeclaration(name, KindHistogram, unit, owned, &o))
 	if lh.err == nil {
 		for _, set := range o.seeds {

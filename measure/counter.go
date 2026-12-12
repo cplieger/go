@@ -47,7 +47,7 @@ func NewCounter(name, help string, unit Unit, opts ...Option) *Counter {
 	o := applyOptions(opts)
 	c := &Counter{name: name, help: help}
 	c.meta.fill(name, help, KindCounter, unit, nil, &o)
-	c.err = firstErr(checkMetricName(name), checkOptionFits(name, &o, false, -1),
+	c.err = firstErr(checkMetricName(name), checkValues(name, KindCounter, nil, &o), checkOptionFits(name, &o, false, -1),
 		checkDeclaration(name, KindCounter, unit, nil, &o))
 	return c
 }
@@ -154,7 +154,7 @@ func NewLabeledCounter(name, help string, unit Unit, labels []string, opts ...Op
 	}
 	lc.name = name
 	lc.meta.fill(name, help, KindCounter, unit, owned, &o)
-	lc.err = firstErr(err, checkOptionFits(name, &o, false, len(owned)),
+	lc.err = firstErr(err, checkValues(name, KindCounter, owned, &o), checkOptionFits(name, &o, false, len(owned)),
 		checkDeclaration(name, KindCounter, unit, owned, &o))
 	if lc.err == nil {
 		for _, set := range o.seeds {

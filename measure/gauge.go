@@ -26,7 +26,7 @@ func NewGauge(name, help string, unit Unit, opts ...Option) *Gauge {
 	o := applyOptions(opts)
 	g := &Gauge{name: name, help: help}
 	g.meta.fill(name, help, KindGauge, unit, nil, &o)
-	g.err = firstErr(checkMetricName(name), checkOptionFits(name, &o, false, -1),
+	g.err = firstErr(checkMetricName(name), checkValues(name, KindGauge, nil, &o), checkOptionFits(name, &o, false, -1),
 		checkDeclaration(name, KindGauge, unit, nil, &o))
 	return g
 }
@@ -115,7 +115,7 @@ func NewLabeledGauge(name, help string, unit Unit, labels []string, opts ...Opti
 	}
 	lg.name = name
 	lg.meta.fill(name, help, KindGauge, unit, owned, &o)
-	lg.err = firstErr(err, checkOptionFits(name, &o, false, len(owned)),
+	lg.err = firstErr(err, checkValues(name, KindGauge, owned, &o), checkOptionFits(name, &o, false, len(owned)),
 		checkDeclaration(name, KindGauge, unit, owned, &o))
 	if lg.err == nil {
 		for _, set := range o.seeds {
