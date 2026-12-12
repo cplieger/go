@@ -491,15 +491,28 @@ func TestReplaceWithADeadSocketReReadsAndReopens(t *testing.T) {
 	f.waitEvent(t, "backoff", 1)
 	f.routes.set(nil, "10.0.0.6")
 	reads := f.routes.count()
-	positions, err := f.tp.Replace([]string{"10.0.0.6", "10.0.0.7"})
-	if err != nil || !slices.Equal(positions, []int{0}) {
-		t.Fatalf("Replace = %v, %v; want [0] from a fresh route read", positions, err)
+	// Replace's own read is held, so the reopen it kicks reads the routes
+	// set below, never the ones Replace read.
+	entered, release := f.routes.hold()
+	type replaced struct {
+		err       error
+		positions []int
 	}
+	done := make(chan replaced, 1)
+	go func() {
+		p, err := f.tp.Replace([]string{"10.0.0.6", "10.0.0.7"})
+		done <- replaced{positions: p, err: err}
+	}()
+	<-entered
 	if got := f.routes.count(); got != reads+1 {
 		t.Errorf("route reads = %d, want %d", got, reads+1)
 	}
-	f.conns <- newFakeConn()
 	f.routes.set(nil, "172.17.0.1")
+	f.conns <- newFakeConn()
+	close(release)
+	if r := <-done; r.err != nil || !slices.Equal(r.positions, []int{0}) {
+		t.Fatalf("Replace = %v, %v; want [0] from a fresh route read", r.positions, r.err)
+	}
 	f.waitEvent(t, "reopened", 1)
 	if live, want := f.tp.Live(), prefixes("10.0.0.6/32", "10.0.0.7/32"); !slices.Equal(live, want) {
 		t.Errorf("Live() after the reopen = %v, want %v", live, want)
