@@ -2,6 +2,13 @@
 
 This page lists, newest first, what each breaking release of httpserver asks you to change. Do the edits of every release between your version and the new one, oldest first. The move from v1 is the README's [Moving from v1](../README.md#moving-from-v1) list.
 
+## Upgrading to v3.0.0-dev.26
+
+`DecodeJSONInto` and `DecodeBody` now admit a Unicode noncharacter, such as U+FFFE or U+FDD0, raw or escaped, in a member name or a value. They refused it with `jsonx.ErrInvalidUTF8`. A noncharacter is valid Unicode, and `encoding/json` writes it as it is, so a server now accepts the text its own encoder writes. Invalid UTF-8 and an escaped lone surrogate are still `jsonx.ErrInvalidUTF8`. Two edits:
+
+1. If a handler relied on the decoder refusing a noncharacter, check the field yourself after the call, for example with `unicode.Is(unicode.Noncharacter_Code_Point, r)` over its runes.
+2. If you decode a body yourself with `jsonx.Unmarshal` to make the refusals `DecodeJSONInto` makes, as step 2 of v3.0.0-dev.23 describes, delete `RefuseNoncharacters` from its `jsonx.Limits`. The decoders no longer set it, and jsonx removes the field.
+
 ## Upgrading to v3.0.0-dev.23
 
 `DecodeJSONInto` and `DecodeBody` now refuse a JSON object member that names no field of the struct it decodes into, at any depth, where they dropped it. A client that misspells a member, such as `"intall"`, now gets an error instead of a saved default. They also treat a body of only `null` decoded into a struct, or a pointer to one, as no body. `DecodeBody` answers both with its usual 400 `bad_request`, and `DecodeJSONInto` returns an error you match with `errors.Is`:

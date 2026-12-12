@@ -399,17 +399,18 @@ func decodeOverWire[T any](t *testing.T, body string, maxBytes int64) (T, error)
 }
 
 // decodeBodyOverWire POSTs body to a real server whose handler runs
-// DecodeBody into a fresh *T, and returns the response's status and envelope.
-func decodeBodyOverWire[T any](t *testing.T, body string) (int, httpserver.ErrorResponse) {
+// DecodeBody into a fresh *T, and returns the decoded value and the
+// response's status and envelope.
+func decodeBodyOverWire[T any](t *testing.T, body string) (T, int, httpserver.ErrorResponse) {
 	t.Helper()
 	var (
+		got    T
 		status int
 		er     httpserver.ErrorResponse
 	)
 	synctest.Test(t, func(t *testing.T) {
 		srv := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			var v T
-			if httpserver.DecodeBody(w, r, &v, "bad body") {
+			if httpserver.DecodeBody(w, r, &got, "bad body") {
 				w.WriteHeader(http.StatusNoContent)
 			}
 		}))
@@ -421,7 +422,7 @@ func decodeBodyOverWire[T any](t *testing.T, body string) (int, httpserver.Error
 			}
 		}
 	})
-	return status, er
+	return got, status, er
 }
 
 type wireResponse struct {
@@ -468,7 +469,7 @@ type wireOutcome struct {
 func decodeBoth[T any](t *testing.T, body string) wireOutcome {
 	t.Helper()
 	_, err := decodeOverWire[T](t, body, httpserver.MaxJSONBody)
-	status, envelope := decodeBodyOverWire[T](t, body)
+	_, status, envelope := decodeBodyOverWire[T](t, body)
 	return wireOutcome{err: err, envelope: envelope, status: status}
 }
 
@@ -483,8 +484,8 @@ func TestDecodeJSONInto_refusesWhatEncodingJSONRepairs(t *testing.T) {
 	}{
 		{jsonx.ErrInvalidUTF8, decodeBoth[payload], "invalid UTF-8", "{\"name\":\"a\xffb\"}"},
 		{jsonx.ErrInvalidUTF8, decodeBoth[payload], "lone surrogate", `{"name":"a\ud800b"}`},
-		{jsonx.ErrInvalidUTF8, decodeBoth[payload], "raw noncharacter", "{\"name\":\"a\uFFFEb\"}"},
-		{jsonx.ErrInvalidUTF8, decodeBoth[payload], "escaped noncharacter", `{"name":"a\ufdd0b"}`},
+		{jsonx.ErrInvalidUTF8, decodeBoth[map[string]string], "invalid UTF-8 in a member name", "{\"a\xffb\":\"v\"}"},
+		{jsonx.ErrInvalidUTF8, decodeBoth[map[string]string], "lone surrogate in a member name", `{"a\udfffb":"v"}`},
 		{jsonx.ErrDuplicateKey, decodeBoth[payload], "struct field named twice in different case", `{"name":"a","Name":"b"}`},
 		{jsonx.ErrDuplicateKey, decodeBoth[map[string]string], "map key repeated", `{"a":"1","a":"2"}`},
 		{jsonx.ErrLimit, decodeBoth[[]int], "more than 100,000 elements", zeroArray(100_001)},
@@ -498,6 +499,34 @@ func TestDecodeJSONInto_refusesWhatEncodingJSONRepairs(t *testing.T) {
 			}
 			if got.status != http.StatusBadRequest || got.envelope.Code != "bad_request" || got.envelope.Message != "bad body" {
 				t.Errorf("DecodeBody answered %d %+v, want 400 bad_request %q", got.status, got.envelope, "bad body")
+			}
+		})
+	}
+}
+
+// A noncharacter is valid Unicode that a server's own encoder writes, so both
+// decoders admit it, raw or escaped, in a member name or a value, byte-exact.
+func TestDecodeJSONInto_admitsNoncharacters(t *testing.T) {
+	cases := []struct {
+		want map[string]string
+		name string
+		body string
+	}{
+		{map[string]string{"k": "a\uFFFEb"}, "raw in a value", "{\"k\":\"a\uFFFEb\"}"},
+		{map[string]string{"k": "a\U0010FFFFb"}, "raw past the BMP in a value", "{\"k\":\"a\U0010FFFFb\"}"},
+		{map[string]string{"k": "a\uFDD0b"}, "escaped in a value", `{"k":"a\ufdd0b"}`},
+		{map[string]string{"a\uFDEFb": "v"}, "raw in a member name", "{\"a\uFDEFb\":\"v\"}"},
+		{map[string]string{"a\U0001FFFFb": "v"}, "escaped surrogate pair in a member name", `{"a\ud83f\udfffb":"v"}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := decodeOverWire[map[string]string](t, tc.body, httpserver.MaxJSONBody)
+			if err != nil || !maps.Equal(got, tc.want) {
+				t.Errorf("DecodeJSONInto = %q, %v; want %q, nil", got, err, tc.want)
+			}
+			got, status, envelope := decodeBodyOverWire[map[string]string](t, tc.body)
+			if status != http.StatusNoContent || !maps.Equal(got, tc.want) {
+				t.Errorf("DecodeBody answered %d %+v with %q, want 204 with %q", status, envelope, got, tc.want)
 			}
 		})
 	}
@@ -551,7 +580,7 @@ func TestDecodeJSONInto_overCapOverTheWireIsMaxBytesError(t *testing.T) {
 	if tooLarge.Limit != 16 {
 		t.Errorf("MaxBytesError.Limit = %d, want 16", tooLarge.Limit)
 	}
-	if status, _ := decodeBodyOverWire[payload](t, `{"name":"`+strings.Repeat("x", int(httpserver.MaxJSONBody))+`"}`); status != http.StatusBadRequest {
+	if _, status, _ := decodeBodyOverWire[payload](t, `{"name":"`+strings.Repeat("x", int(httpserver.MaxJSONBody))+`"}`); status != http.StatusBadRequest {
 		t.Errorf("DecodeBody over MaxJSONBody answered %d, want 400", status)
 	}
 }
@@ -686,8 +715,8 @@ func TestDecodeJSONInto_topLevelNullIntoAStructIsEOF(t *testing.T) {
 	if _, err := decodeOverWire[*payload](t, "null", httpserver.MaxJSONBody); !errors.Is(err, io.EOF) {
 		t.Errorf("into a pointer to a struct: err = %v, want io.EOF", err)
 	}
-	nullStatus, nullEnvelope := decodeBodyOverWire[payload](t, "null")
-	emptyStatus, emptyEnvelope := decodeBodyOverWire[payload](t, "")
+	_, nullStatus, nullEnvelope := decodeBodyOverWire[payload](t, "null")
+	_, emptyStatus, emptyEnvelope := decodeBodyOverWire[payload](t, "")
 	if nullStatus != emptyStatus || nullEnvelope.Code != emptyEnvelope.Code || nullEnvelope.Message != emptyEnvelope.Message {
 		t.Errorf("DecodeBody answered null with %d %+v, want the empty body's %d %+v", nullStatus, nullEnvelope, emptyStatus, emptyEnvelope)
 	}
@@ -710,7 +739,7 @@ func TestDecodeJSONInto_nullIntoAMapOrAnyOrNestedDecodes(t *testing.T) {
 	if got, err := decodeOverWire[nested](t, `{"inner":null}`, httpserver.MaxJSONBody); err != nil || got != (nested{}) {
 		t.Errorf("nested null: got %+v, %v; want the zero value and nil", got, err)
 	}
-	if status, _ := decodeBodyOverWire[nested](t, `{"inner":{"name":null}}`); status != http.StatusNoContent {
+	if _, status, _ := decodeBodyOverWire[nested](t, `{"inner":{"name":null}}`); status != http.StatusNoContent {
 		t.Errorf("DecodeBody answered a nested null with %d, want the handler's 204", status)
 	}
 }

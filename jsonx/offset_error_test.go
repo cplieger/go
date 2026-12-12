@@ -62,11 +62,6 @@ func positionedCases() []positionedCase {
 			jsonx.ErrInvalidUTF8, 8, "jsonx: invalid Unicode text in a string: in the string after byte 6",
 		},
 		{
-			"a noncharacter in a string opening at byte 1",
-			unmarshal(`["\ufffe"]`, new(any), jsonx.Limits{RefuseNoncharacters: true}),
-			jsonx.ErrInvalidUTF8, 1, "jsonx: invalid Unicode text in a string: in the string after byte 1",
-		},
-		{
 			"a repeated map key whose name starts at byte 7", unmarshal(`{"a":1,"a":2}`, new(any), jsonx.Limits{}),
 			jsonx.ErrDuplicateKey, 7, `jsonx: duplicate object key: "a"`,
 		},
