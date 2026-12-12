@@ -263,11 +263,10 @@ func checkServed(served []Served) {
 // or one fails, which stops the rest; every error is joined. The ops listener
 // stops only after every product Run has returned, within its own 1 s grace.
 // Either side may be empty; with neither it returns nil. It owns every listener
-// given and closes them whenever it will not serve them: when ListenOps's
-// context ended first, an error only while ctx is live and otherwise nil with
-// that reason at WARN, and on a second call for an Ops already served. A
-// listener it does serve is closed by net/http instead, with Run's boundary. It
-// panics on a Served with a nil Server or Listener. docs/server.md has the rest.
+// given and closes one it will not serve: when ListenOps's context ended first
+// (an error while ctx is live, else nil and a WARN) and on a second call for
+// an Ops already served. It panics on a Served with a nil Server or Listener.
+// docs/server.md has the rest.
 func RunWithOps(ctx context.Context, ops *Ops, served ...Served) error {
 	checkServed(served)
 	on := ops != nil && ops.ln != nil

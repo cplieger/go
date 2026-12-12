@@ -7,15 +7,14 @@ import (
 	"strings"
 )
 
-// HTTPGate is the HTTP port's gate, mounted directly below Logging and
-// Recoverer. It does what HTTPSGate does, a trusted proxy's forwarded-HTTPS
-// request reaching the chain, and answers a direct peer from the request's
-// headers and parsed length alone: 403 auth_https_required for a write or a
-// body; on a protocol surface's clean path, the chain for a loopback or
-// private peer that is no default gateway and carries no credential but the
-// surface's own, else the surface's Refuse; then 403 auth_https_required for
-// any credential, else a 308 to the matched authority-list entry at
-// httpsPort. An error is a wiring error in c or a port outside 1 to 65535.
+// HTTPGate is the HTTP port's gate, mounted and answering as HTTPSGate does,
+// with a direct peer's plain request answered from its headers and parsed
+// length alone: 403 auth_https_required for a write, a body or a credential;
+// on a protocol surface's clean path, the chain for a loopback or private peer
+// that is no default gateway and sends no credential but the surface's own,
+// else the surface's Refuse; and otherwise a 308 to the matched
+// authority-list entry at httpsPort. An error is a wiring error in c or a
+// port outside 1 to 65535.
 func HTTPGate(c GateConfig, httpsPort int) (Middleware, error) { //nolint:gocritic // hugeParam: read once at construction, and a value keeps the caller's config unshared
 	if httpsPort < 1 || httpsPort > 65535 {
 		return nil, fmt.Errorf("httpserver: HTTPGate: httpsPort %d is outside 1 to 65535", httpsPort)

@@ -120,14 +120,13 @@ type gate struct {
 }
 
 // HTTPSGate is the HTTPS port's gate, mounted directly below Logging and
-// Recoverer. It sets SecurityHeaders from c.Security, HSTS on a request that
-// counts as HTTPS and the surface headers, refuses a Host off the live
-// authority list with 403 host_not_allowed, and refuses a trusted proxy's
-// request that counts as plain, a write or a credential with 403
-// auth_https_required and anything else with 400 forwarded_proto_required,
-// each ending the connection and read from the headers alone. Every other
-// request reaches the chain through a cross-origin check built from
-// c.CredentialNames and the live list. An error is a wiring error in c.
+// Recoverer. It sets the security headers, HSTS when the request counts as
+// HTTPS and a surface's two headers; refuses a Host off the live authority
+// list with 403 host_not_allowed; answers a trusted proxy's plain request from
+// its headers alone and ending the connection, 403 auth_https_required for a
+// write or a credential and 400 forwarded_proto_required otherwise; and passes
+// the rest to the chain through a cross-origin check. An error is a wiring
+// error in c.
 func HTTPSGate(c GateConfig) (Middleware, error) { //nolint:gocritic // hugeParam: read once at construction, and a value keeps the caller's config unshared
 	return newGate(&c, gateSpec{name: "HTTPSGate", direct: (*gate).refusePlain})
 }

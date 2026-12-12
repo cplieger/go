@@ -1867,17 +1867,14 @@ var foreignMethods = []string{
 	"Close", "Accept", "Addr", "String",
 }
 
-// derivingCalls are the standard-library functions that read the value they are
-// given from code of their own: WithCancel's propagateCancel goroutine calls its
-// parent's Done, Err and Value (context/context.go:523-526), AfterFunc
-// registers against it, WithoutCancel and WithValue forward Value, Cause walks
-// it, net.ListenConfig's binds hand it to the resolver's goroutines
-// (net/lookup.go:295-301), Serve and ServeTLS call a listener's Accept from the
-// accept loop (net/http/server.go:3578) and Shutdown calls the Close of every
-// listener Serve was given (net/http/server.go:3283). Each takes the value
-// clause two reads as its first argument: the listener for Serve and ServeTLS,
-// the context for Shutdown, whose listener closes are the ones a sanctioned
-// Serve handed it. They are enumerated, not matched, so the list is reviewable.
+// derivingCalls are the standard-library functions that read the value they
+// are given from code of their own: WithCancel's propagateCancel goroutine
+// (context/context.go:523-526), AfterFunc, WithoutCancel, WithValue and Cause,
+// net.ListenConfig's resolver goroutines (net/lookup.go:295-301), Serve's
+// accept loop (net/http/server.go:3578) and Shutdown's listener closes
+// (net/http/server.go:3283). Each takes the value clause two reads as its first
+// argument: the listener for Serve and ServeTLS, the context for Shutdown.
+// They are enumerated, not matched, so the list is reviewable.
 var derivingCalls = []string{
 	"WithCancel", "WithCancelCause", "WithDeadline", "WithDeadlineCause",
 	"WithTimeout", "WithTimeoutCause", "WithValue", "WithoutCancel",
@@ -1891,10 +1888,8 @@ var derivingCalls = []string{
 // values read once in the caller's own goroutine. Every other argument is the
 // caller's value, so a parameter, a field read back off a struct the caller
 // filled (s.Listener) or off one of this package's (o.ctx), and an element of a
-// caller's slice all fail the check by construction. Enumerating what this
-// package owns, rather than tracking the identifiers a caller's value arrives
-// in, is what makes a handoff written as a selector fail the same way one
-// written as a bare name does.
+// caller's slice all fail the check by construction, so a handoff written as a
+// selector fails the same way one written as a bare name does.
 var ownedParents = map[string][]string{
 	"ops.go:ListenOps":  {"doneCtx{done: ctx.Done()}"},
 	"ops.go:RunWithOps": {"doneCtx{done: ctx.Done()}", "context.Background()"},
