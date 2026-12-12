@@ -4,7 +4,7 @@ go 1.27.5
 
 require (
 	github.com/cplieger/go/errcode v1.0.0-dev.6
-	github.com/cplieger/go/httpserver/v3 v3.0.0-dev.25
+	github.com/cplieger/go/httpserver/v3 v3.0.0-dev.26
 	github.com/cplieger/go/textsafe v1.2.0-dev.2
 	pgregory.net/rapid v1.3.0
 )
