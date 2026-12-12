@@ -41,7 +41,8 @@ type PromQL struct {
 // CheckPromQL reads dir/promql.yaml and dir/promql_test.yaml and checks
 // them against the registry app.Build returns: every series and label a
 // rule reads is on the page, every selector on a family the page served
-// matches one of its series, every condition selector names listed codes
+// matches one of its series, and so does each literal of a =~ alternation
+// of literals, every condition selector names listed codes
 // and is filtered before use, every code is decided, the condition family
 // serves app.Read at scrape time, every alert has a firing promtool case,
 // and Released names every alert. Each finding is one t.Errorf; a file or
@@ -363,19 +364,54 @@ func (c *promChecker) selector(alert string, s selector) (f family, out []string
 }
 
 // values reports a selector no series the Gather served satisfies, every
-// matcher of one of its or-groups at once, job and instance aside. A
-// family with no series is not checked.
+// matcher of one of its or-groups at once, job and instance aside, and in
+// a group that matches, each literal of a =~ alternation of literals that
+// matches nothing. A family with no series is not checked.
 func (c *promChecker) values(alert, shown, name string, s selector) []string {
 	served, ok := c.series[name]
 	if !ok {
 		return nil
 	}
+	var out []string
+	matched := false
 	for _, group := range s.m.LabelFilterss {
-		if slices.ContainsFunc(served, seriesMatcher(group[1:])) {
-			return nil
+		filters := group[1:]
+		if !slices.ContainsFunc(served, seriesMatcher(filters)) {
+			continue
+		}
+		matched = true
+		for _, dead := range deadLiterals(served, filters) {
+			out = append(out, fmt.Sprintf("%s: %s matches no series the page served with %s", alert, shown, dead))
 		}
 	}
-	return []string{fmt.Sprintf("%s: %s matches no series the page served", alert, shown)}
+	if !matched {
+		return []string{fmt.Sprintf("%s: %s matches no series the page served", alert, shown)}
+	}
+	return out
+}
+
+// deadLiterals returns, as label="value", each literal of a positive =~
+// alternation of literals in filters that, in that matcher's place with
+// the other filters, matches no served series.
+func deadLiterals(served []map[string]string, filters []metricsql.LabelFilter) []string {
+	var dead []string
+	for i, lf := range filters {
+		if !lf.IsRegexp || lf.IsNegative {
+			continue
+		}
+		alternatives := strings.Split(lf.Value, "|")
+		if slices.ContainsFunc(alternatives, func(a string) bool { return regexp.QuoteMeta(a) != a }) {
+			continue
+		}
+		for _, a := range alternatives {
+			one := slices.Clone(filters)
+			one[i] = metricsql.LabelFilter{Label: lf.Label, Value: a}
+			if !slices.ContainsFunc(served, seriesMatcher(one)) {
+				dead = append(dead, fmt.Sprintf("%s=%q", lf.Label, a))
+			}
+		}
+	}
+	return dead
 }
 
 // seriesMatcher returns a test of one label set against filters, with
