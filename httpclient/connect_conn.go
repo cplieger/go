@@ -2,6 +2,7 @@ package httpclient
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -30,6 +31,10 @@ var connectAnswerTimeout = func() *atomic.Int64 {
 func markConnect(t *http.Transport) {
 	p := &connectConns{conns: map[<-chan struct{}]connectEntry{}}
 	dial := t.DialContext
+	//nolint:staticcheck // SA1019: net/http dials through a set Dial when DialContext is nil, so the wrapper keeps it.
+	if d := t.Dial; dial == nil && d != nil {
+		dial = func(_ context.Context, network, addr string) (net.Conn, error) { return d(network, addr) }
+	}
 	if dial == nil {
 		var d net.Dialer
 		dial = d.DialContext
@@ -70,6 +75,9 @@ func (p *connectConns) add(key <-chan struct{}, c net.Conn) *connectConn {
 	defer p.mu.Unlock()
 	e := p.conns[key]
 	e.n++
+	if e.cc != nil {
+		e.cc.endWindow()
+	}
 	e.cc = nil
 	if e.n == 1 {
 		e.cc = cc
@@ -90,8 +98,8 @@ func (p *connectConns) open(key <-chan struct{}) {
 func (p *connectConns) answered(key <-chan struct{}) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if cc := p.conns[key].cc; cc != nil && cc.connecting.Swap(false) {
-		_ = cc.SetDeadline(time.Time{})
+	if cc := p.conns[key].cc; cc != nil {
+		cc.endWindow()
 	}
 }
 
@@ -107,25 +115,41 @@ func (p *connectConns) drop(key <-chan struct{}) {
 	p.conns[key] = e
 }
 
-// connectConn is a connection a built transport dialed while it had a proxy.
-// Between its CONNECT and the answer, a read or write failure is a
-// proxyconnect *net.OpError.
+// connectConn is every connection a built transport dials. While its
+// CONNECT is unanswered, a read or write failure is a proxyconnect
+// *net.OpError. The window ends at OnProxyConnectResponse or, when a caller
+// replaced that hook, at the first write after the answer began to arrive:
+// net/http writes nothing between the CONNECT and its answer.
 type connectConn struct {
 	net.Conn
 	owner      *connectConns
 	key        <-chan struct{}
 	connecting atomic.Bool
+	answering  atomic.Bool
 	closed     atomic.Bool
 }
 
 func (c *connectConn) Read(b []byte) (int, error) {
 	n, err := c.Conn.Read(b)
+	if n > 0 && c.connecting.Load() {
+		c.answering.Store(true)
+	}
 	return n, c.mark(err)
 }
 
 func (c *connectConn) Write(b []byte) (int, error) {
+	if c.answering.Load() {
+		c.endWindow()
+	}
 	n, err := c.Conn.Write(b)
 	return n, c.mark(err)
+}
+
+// endWindow ends the CONNECT window and its answer deadline, once.
+func (c *connectConn) endWindow() {
+	if c.connecting.Swap(false) {
+		_ = c.SetDeadline(time.Time{})
+	}
 }
 
 func (c *connectConn) mark(err error) error {
@@ -146,3 +170,12 @@ func (c *connectConn) Close() error {
 // ReadFrom keeps the inner connection's io.ReaderFrom, such as sendfile,
 // for the request bodies net/http copies onto it.
 func (c *connectConn) ReadFrom(r io.Reader) (int64, error) { return io.Copy(c.Conn, r) }
+
+// CloseWrite keeps the inner connection's half-close, which net/http's
+// upgraded (101) response body forwards to.
+func (c *connectConn) CloseWrite() error {
+	if cw, ok := c.Conn.(interface{ CloseWrite() error }); ok {
+		return cw.CloseWrite()
+	}
+	return errors.ErrUnsupported
+}

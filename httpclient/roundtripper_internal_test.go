@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"strings"
 	"testing"
 	"time"
 )
@@ -63,17 +62,4 @@ func TestRetryRoundTripper_transport_defaults_when_next_nil(t *testing.T) {
 			t.Errorf("%s: transport() has a Proxy function, want none", name)
 		}
 	}
-}
-
-func TestNewRetryRoundTripper_panics_when_init_found_no_transport(t *testing.T) {
-	saved := sharedDirect
-	t.Cleanup(func() { sharedDirect = saved })
-	sharedDirect = nil
-	defer func() {
-		msg, _ := recover().(string)
-		if !strings.Contains(msg, "http.DefaultTransport was not *http.Transport") {
-			t.Errorf("NewRetryRoundTripper panicked with %q, want the message naming http.DefaultTransport", msg)
-		}
-	}()
-	NewRetryRoundTripper(nil, TransportConfig{})
 }

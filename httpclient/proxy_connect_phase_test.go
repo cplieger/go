@@ -14,12 +14,10 @@ import (
 	"github.com/cplieger/go/httpclient/v2"
 )
 
-// The CONNECT answer bound must fire before net/http's own one-minute bound
-// (transport.go, dialConn), which net/http keeps unexported: that one closes
-// the connection and returns a bare context.DeadlineExceeded naming no proxy.
-func TestProxyConnectError_CONNECT_answer_bound_sits_under_net_http_minute(t *testing.T) {
-	if got := httpclient.ConnectAnswerTimeout(); got != 59*time.Second || got >= time.Minute {
-		t.Errorf("ConnectAnswerTimeout() = %v, want 59s, under net/http's 1m", got)
+// The shipped CONNECT answer bound is 59s.
+func TestProxyConnectError_CONNECT_answer_bound_is_59s(t *testing.T) {
+	if got := httpclient.ConnectAnswerTimeout(); got != 59*time.Second {
+		t.Errorf("ConnectAnswerTimeout() = %v, want 59s", got)
 	}
 }
 
