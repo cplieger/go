@@ -1,0 +1,194 @@
+# The two-port listener
+
+An app on the listener serves two product ports beside its ops port. The HTTPS port answers from the first start, under a serving certificate signed by a local root the app creates once and keeps. The plain HTTP port answers only three things: a trusted proxy's request that its client sent over HTTPS, a redirect to the HTTPS port, and a protocol surface's read routes for a client on the local network. Everything else there is refused before any route runs and before the request body is read.
+
+The pieces are plain values the app wires in a fixed order: `NewTrustedProxies` and `NewAuthorities` read the settings, `OpenCerts` keeps the certificates, `ListenTLS` and `Listen` bind the two ports, and `HTTPSGate` and `HTTPGate` guard them.
+
+## What each port answers
+
+Each product port has one gate, mounted directly below `Logging` and `Recoverer` and above every route. Nothing else sits above the gate, since the gate decides from the request's headers and never reads its body. Inside the gate the order is fixed:
+
+1. The transport is resolved. A request counts as HTTPS when its peer is outside the trusted-proxy set and the connection itself is TLS, or when its peer is inside the set and sent exactly one `X-Forwarded-Proto: https`. A trusted proxy's own TLS hop does not count, since it says nothing about how its client connected.
+2. The response headers are set: `SecurityHeaders` from `GateConfig.Security`, then `Strict-Transport-Security` from `GateConfig.HSTS` when the request counts as HTTPS, then, on a protocol surface's path, `Referrer-Policy: no-referrer` and `Cache-Control: private, no-store`. Every answer from here on carries them, refusals included.
+3. The `Host` check. A `Host` the live authority list does not admit is answered 403 `host_not_allowed`.
+4. A request that counts as HTTPS is passed on to the chain. A trusted proxy's request that counts as plain is answered 403 `auth_https_required` when it is a write or carries a credential, and 400 `forwarded_proto_required` otherwise, naming the header the proxy must set. Neither is ever redirected.
+5. On the HTTP port only, a direct client's plain request takes the rest of the order: a method other than `GET` or `HEAD` is 403 `auth_https_required`; so is a request with a body, decided from the length the server parsed, which is -1 for a chunked body; a protocol surface's request is served or refused through the surface's own `Refuse`; any other request carrying a credential is 403 `auth_https_required`; and the rest get a 308 to the same path and query at the HTTPS port.
+
+The 403 and 400 answers of steps 4 and 5 carry `Connection: close`, so the server closes the connection rather than read on through a body nobody will read. On HTTP/2 the server turns it into GOAWAY. A large upload can therefore see the connection close before it reads the status.
+
+The 308 goes to the authority-list entry the `Host` matched, at the HTTPS port your app passes to `HTTPGate`. It is never built from the raw `Host`, so a page cannot use it to send a browser to a name of its choice, and an owner who types the HTTP address of an IP literal lands on the HTTPS port at the same address. The port is left out when it is 443.
+
+A credential is an `Authorization` header, a cookie whose name is in `CredentialNames.Cookies`, or a query parameter whose name is in `CredentialNames.QueryParams`. Only names are read, never a value. A cookie part with no `=` or a name that is not a token, and a query name that does not decode, count as a credential, since they cannot be proved not to be one.
+
+## Wiring it
+
+The order is the one the gates need: the `Host` check runs before any other check, and the transport answers come before any route.
+
+```go
+// 1. Read the settings. A refused entry is a condition, never a failed start.
+trusted, proxyRefused := httpserver.NewTrustedProxies(ctx, settings.TrustedProxies, logger)
+authorities, hostsRefused := httpserver.NewAuthorities(settings.PublicURLs, settings.Aliases)
+
+// 2. Check the three addresses before anything is built or bound.
+https := httpserver.ListenSetting{Name: "LISTEN_ADDR", Addr: env.HTTPSAddr}
+plain := httpserver.ListenSetting{Name: "PLAIN_LISTEN_ADDR", Addr: env.PlainAddr}
+if err := httpserver.CheckListenAddrs(https, plain, httpserver.ListenSetting{Name: "OPS_LISTEN_ADDR", Addr: env.OpsAddr}); err != nil {
+	return cleanup(err)
+}
+
+// 3. Keep the certificates. This binds nothing.
+certs, err := httpserver.OpenCerts(ctx, httpserver.CertConfig{
+	Dir: "/config/tls", TrustBundleFile: "/config/tls-public/bundle.pem", FixedName: "myapp.internal", Logger: logger,
+}, authorities)
+
+// 4. Bind the HTTPS, HTTP and ops ports.
+httpsLn, err := httpserver.ListenTLS(ctx, https, certs)
+plainLn, err := httpserver.Listen(ctx, plain)
+ops, err := httpserver.ListenOps(opsCtx, opsConfig)
+
+// 5. One GateConfig for both gates, each below Logging and Recoverer.
+cfg := httpserver.GateConfig{
+	Certs:           certs,
+	Trusted:         trusted,
+	CredentialNames: func() httpserver.CredentialNames { return names },
+	Security:        []httpserver.SecurityOption{httpserver.WithCSP(policy)},
+	HSTS:            httpserver.HSTS{MaxAge: 365 * 24 * time.Hour},
+	Errors:          catalog.Responder(),
+}
+httpsGate, err := httpserver.HTTPSGate(cfg)
+httpGate, err := httpserver.HTTPGate(cfg, httpsPort)
+
+// 6. Serve both product ports and ops under one RunWithOps.
+err = httpserver.RunWithOps(ctx, ops,
+	httpserver.Served{Server: httpserver.New(httpserver.Chain(routes, httpserver.Logging(), httpserver.Recoverer(), httpsGate)), Listener: httpsLn},
+	httpserver.Served{Server: httpserver.New(httpserver.Chain(routes, httpserver.Logging(), httpserver.Recoverer(), httpGate)), Listener: plainLn},
+)
+
+// 9. After RunWithOps returns, the same cleanup.
+return cleanup(err)
+```
+
+Write one cleanup function and register each step with it as the step succeeds. On any error before `RunWithOps` is called, it closes every listener bound in step 4 and not yet handed over, ends the ops listener's listen context, then calls `certs.Close()` if step 3 succeeded and `trusted.Close()`, and joins every error. After `RunWithOps` returns, which owns the listeners, it does the same with nothing left to close but the two stores. `Certs.Close` and `TrustedProxies.Close` each stop the goroutine their constructor started and return once it has, so a stopped app leaves no library goroutine behind. The package's `listener_example_test.go` runs this order and fails it at each step.
+
+Only these stop a start: a clash between the three addresses, `OpenCerts` refusing (the fixed name, the directory, a key file that does not load or is refused by the checked open), a bind that fails, `ListenOps` refusing its config, and a gate refusing its `GateConfig`. A refused trusted-proxy entry or host-list entry never does. Each is reported by position, and the app raises its condition.
+
+Mount no `SecurityHeaders` and no `CrossOrigin` of your own on a product port. The gates apply both, so each header has one writer, and no middleware below a gate sets one of them again. Mount nothing between the gate and your mux that replaces the request: the gate copies the matched route back to the request `Logging` holds, so the access line and `RequestMetric.Path` name the route, also for a route that panics.
+
+## The authority list
+
+`NewAuthorities(publicURLs, aliases)` builds the one list every reader shares: the public URLs and aliases the app is reached by, each an `https` URL, an alias being an origin with no path beyond `/`. An entry outside that grammar is refused by position in `AuthorityRefusals`, and a blank one is skipped but keeps its index. The list's `Host` policy admits every listed host and, by themselves, every IP literal and `localhost`, on every product port.
+
+Five readers take the list from the live certificate generation, so one `Certs.Save` moves all of them at once: the serving certificate's names, the `Host` check, the 308 target, the origins `CrossOrigin` admits and the serving fingerprint. On a host-list save, call `NewAuthorities` with the new lists, then `Certs.Save(authorities, persist)`. `persist` stores the whole new settings or returns an error having stored none of them. When its write can report an error after it took effect, it reads its own destination back before it answers. `Save` publishes only once `persist` returns nil. An error from `persist` or before it changes nothing. An error after it is the serving certificate file's write: the new settings are saved and served, and the next `Save` with the same list, the renewal or the next start rewrites the file.
+
+Below a gate, `MatchedAuthority(ctx)` answers the entry the request's `Host` matched, its host with its port when the entry keeps one, and `CountsAsHTTPS(ctx)` answers the transport decision above. With no gate they answer `""`, false and false. Build any URL a handler sends back, such as a link in an email, from configuration or from `MatchedAuthority`, never from `Host`.
+
+## Certificates
+
+`OpenCerts(ctx, cfg, authorities)` keeps three key files in `CertConfig.Dir`, a private directory it creates at 0700: `root.pem`, the root certificate and its key, `leaf.pem`, the serving certificate and its key, and while a rotation is staged, `root.candidate.pem`. Each is written at 0600 and opened with a check that it is a regular file, not a link, owned by the process and at that mode. The root is an ECDSA P-384 certificate for about ten years, created at the first start and never replaced by the app itself. The serving certificate is ECDSA P-256, valid for 45 days, names the fixed name, `localhost`, the loopback addresses and every host the authority list names, and is re-issued 15 days before it expires and on every host-list save, retried every 10 minutes after a failure. A new certificate is served from the next TLS handshake, so no connection is dropped.
+
+`CertConfig.FixedName` is a name of your choice, ASCII letters, digits and hyphens, at most 64 octets, that no public DNS resolves for you. A proxy on another machine sends it as the TLS server name and checks the serving certificate against it.
+
+`CertConfig.TrustBundleFile` is where the public trust bundle is written, as PEM at 0644: the live root's certificate, and while a rotation is staged, the candidate's. It holds no key. Point a proxy and every local client at it: it is what they trust, and they trust every certificate in it. It must not be one of the key files.
+
+`Certs.RootFingerprint()` and `Certs.ServingFingerprint()` are the SHA-256 of each certificate's DER. A host verb prints both, so the operator can compare the one the browser shows before typing anything past its warning. Pin the root, or trust the bundle, never the serving certificate, whose fingerprint changes at every re-issue.
+
+`Certs.RootFinalWindow()` reports whether the root is inside its last 90 days, and the store logs one Warn when it enters them. `Certs.Facts()` gives the facts the app's conditions read.
+
+### Root rotation
+
+Nothing replaces the root on its own. Two host-only verbs, run against the serving process and never reachable from a product or ops route, rotate it:
+
+1. `Certs.StageRoot()` creates a successor, writes it as `root.candidate.pem`, adds it to the trust bundle and returns its fingerprint. The live root keeps signing. Between the two phases, the operator gets every client and proxy to trust the bundle as it now is.
+2. `Certs.ActivateRoot(candidate)` makes that candidate the live root: it writes it over `root.pem`, serves a certificate it signed from the next connection, removes the candidate file and leaves only the new root in the bundle. Given the live root's fingerprint, it finishes an earlier activation that stopped partway.
+
+A refusal from either, and from `OpenCerts`, is a `*RootRefusalError`, read with `errors.As`. Its message is fixed text naming the refusal, with no path and no fingerprint at any `fmt` verb, and its fields carry the fingerprints and file names the host verb prints. The operator keeps a copy of `root.pem`, taken at the first start and after every activation. When `root.pem` is gone beside a staged candidate, `OpenCerts` refuses to start: either restore the copy, or rename the candidate to `root.pem`, which makes it the root and costs every client a re-pin.
+
+When a commit write reports an error and its read-back finds another file, the store moves that file aside as `<name>.refused-<fingerprint>`, or `<name>.refused-unloadable-<hash>`, and refuses. The library never reads a `.refused-` file again. The operator inspects and removes it.
+
+## The gates
+
+`HTTPSGate(cfg)` guards the HTTPS port, and `HTTPGate(cfg, httpsPort)` the HTTP port. One `GateConfig` serves both:
+
+| Field | Meaning |
+| --- | --- |
+| `Certs` | the store whose live generation the gates read. Required |
+| `Trusted` | the trusted-proxy set and the default gateways. Required |
+| `CredentialNames` | your credential names, called on each request a gate tests for a credential and once per generation for `CrossOrigin`. Required |
+| `Security` | the options of the gates' own `SecurityHeaders` step |
+| `Surfaces` | your protocol surfaces |
+| `HSTS` | the `Strict-Transport-Security` policy, with a `MaxAge` of at least one year |
+| `Errors` | the responder every refusal of the gates' own is written through; nil means `WriteError` |
+| `Logger` | the construction warnings; nil means `slog.Default` |
+
+A gate is not built, and the start stops, for a nil `Certs`, `Trusted` or `CredentialNames`, an `HSTS` `MaxAge` under one year, a cookie name that is not an HTTP token (named by its position, never by its text), or a surface with an empty prefix, one not starting with `/`, or two overlapping. `HTTPGate` also refuses a surface with a nil `Refuse` or a credential outside `CredentialNames.QueryParams`, and a port outside 1 to 65535. A `Preload` the header cannot carry is dropped from it and logged.
+
+`CredentialNames` holds your app's cookie names (an app built on access returns `CookieConfig.Names()`), every query parameter name a route takes as a credential, each surface's included, and `EveryWrite`, which you set when a browser attaches another credential to your writes by itself: a cached HTTP Basic login, a TLS client certificate, or network position with no sign-in.
+
+Each gate mounts one `CrossOrigin` per certificate generation, built from `CredentialNames` and the generation's list: its `Origins` are the list's origins, its `Hosts` the list's `Host` policy. With no cookie name and no `EveryWrite`, it mounts none. A refusal is 403 `cross_origin_refused` through `GateConfig.Errors`. A cookie name your `CredentialNames` starts returning without a settings save or a restart reaches `CrossOrigin` at the next `Certs.Save`, while the gates' own credential tests read the new name at once. A non-token name returned then fails that `Save` with nothing changed.
+
+HSTS goes out on every answer to a request that counts as HTTPS and on no other, so an app behind a TLS-terminating proxy that forwards `X-Forwarded-Proto: https` sends it. A browser that holds the policy for a name switches to `https` and keeps the port it was given, so on an HTTP port other than 80 a name never reaches the 308. Publish the HTTPS port under the same number it listens on, and give the break-glass URL in full with that port. An IP address never matches an HSTS policy, so the address form always reaches the redirect.
+
+## Protocol surfaces
+
+A protocol surface is a path whose clients poll it over plain HTTP with a credential in the query and cannot trust a local root, such as a Torznab feed. Declare each in `GateConfig.Surfaces`:
+
+```go
+httpserver.ProtocolSurface{
+	Prefix:      "/torznab",
+	Credentials: []string{"apikey"}, // also listed in CredentialNames.QueryParams
+	Refuse: func(w http.ResponseWriter, r *http.Request, code errcode.Code) {
+		writeTorznabError(w, 100, "use HTTPS") // the protocol's own error, answered 200
+	},
+}
+```
+
+On the HTTP port, a bodyless `GET` or `HEAD` from a direct client whose path is under `Prefix`, with the escaped and the decoded path both clean, is a surface request. It reaches your routes when the client's address is loopback or private (RFC 1918 or RFC 4193) and is none of the host's default gateways, and the request carries no `Authorization` header, no cookie of yours and no credential parameter but the surface's own. Every other surface request goes to `Refuse` with `auth_https_required`, which is recorded as the request's refusal although `Refuse` answers 200. While the gateway addresses cannot be read, no client is admitted. A path with a dot segment, encoded or not, is no surface request and takes the redirect or the 403.
+
+`Refuse` must write an error your protocol's clients treat as a failure, never an empty result; pin it with a test of your own. Neither `Refuse` nor the surface's handler may set `Referrer-Policy` or `Cache-Control`: both gates set `no-referrer` and `private, no-store` on every answer under a surface prefix, on every arm. A `Prefix` ending in `/` matches nothing.
+
+The HTTP port's allowance for a surface holds only where each client's source address reaches the app unchanged: host networking, or published ports with Docker's userland proxy off. Otherwise every client arrives from the gateway's address and is refused, and its clients use the HTTPS port or the proxy. A client reaching the app across a network you do not trust uses the HTTPS port or a tunnel.
+
+## Trusted proxies
+
+`NewTrustedProxies(ctx, entries, logger)` builds the trusted-proxy set from your stored entries and returns the positions it refused. An entry names one address, so a range such as `10.0.0.0/8` is refused, and an entry equal to one of the host's default gateway addresses is refused too, since with Docker's port publishing every client can arrive from the gateway. While any entry is refused, or the gateways cannot be read, no proxy is trusted. List only proxies on the same host.
+
+On Linux the set watches the host's routes and interfaces and re-checks every entry on each change, so an entry a network change makes equal to a gateway is refused while it is, and the set is restored once it is not. Off Linux it trusts no proxy. `TrustedProxies.Replace(entries)` swaps in a saved set and returns its refused positions; its error, after `Close`, means nothing was saved to it. `Live()` and `Refused()` answer the current set and refusals.
+
+## Conditions
+
+`ConditionCodes()` returns the codes this package raises, to append to your own `health.Codes` with `slices.Concat`. Your one condition function derives each condition from the facts `Certs.Facts`, `TrustedProxies.Refused` and the `AuthorityRefusals` you kept, every instant already in UTC whole seconds:
+
+| Code | From |
+| --- | --- |
+| `tls_root_expiring` | `RootFinalWindowSince`, with the `not_after_at` and `root_fingerprint` facts |
+| `tls_reissue_failed` | `ReissueFailedSince` |
+| `tls_leaf_file_unwritten` | `LeafFileUnwrittenSince` |
+| `tls_candidate_root_invalid` | `CandidateInvalidSince` |
+| `trusted_proxies_refused` | `Positions` and `RefusedSince`, one condition per position, its id the position in decimal |
+| `trusted_proxies_unverifiable` | `RoutesUnreadable` and `UnreadableSince` |
+| `host_list_refused` | the refused positions and `Since`, ids `public_url.<n>` and `alias.<n>` |
+| `host_list_empty` | `Since`, when the list holds nothing valid |
+
+Ship an alert on `tls_root_expiring`, and pin the ids with your own `Check` test.
+
+## The ops listener
+
+Bind the ops listener to loopback, or to a network only your scrapers reach. Its `Host` check is always on: it answers the names in `OpsConfig.Hosts` and a request from the host's own network stack, as `LoopbackRequest` decides one, and refuses every other `Host`, even with `Hosts` empty. [Server and shutdown](server.md#the-ops-listeners-host-check) has the details.
+
+## What your documentation tells the operator
+
+An app on the listener documents for its operator:
+
+- the break-glass URL in full, with the HTTPS port, and that its fingerprint is compared with the host verb's before anything is typed past the browser's warning
+- the root's two-phase rotation, the operator's steps between and after the two verbs, the copy of `root.pem` taken at the first start and after every activation, and the two ways out when `root.pem` is gone beside a staged candidate, with the re-pin the second one costs
+- that a `.refused-` file in the private directory is one the library refused and moved aside, which it never reads again and the operator inspects and removes
+- the trust bundle's path, for the proxy and local clients, and that they trust every certificate it holds
+- the fixed name, and for a proxy on another machine, that it trusts the bundle and never needs `root.pem`, which holds the root's key, sends the fixed name as the TLS server name and verifies the serving certificate against it with verification on
+- that the proxy and local clients pin the root or trust the bundle, never the serving certificate
+- that a name holding an HSTS policy never reaches the redirect on an HTTP port other than 80, and that the HTTPS port is published under the number it listens on
+- the ops listener's binding
+- that trusted-proxy entries name same-host proxies, and the deployment that keeps a client's source address
+- that apps that do not trust each other never share the address the HTTPS port is reached at
+- for a protocol surface, the source-address condition above and the HTTPS port or a tunnel for a client on a network the owner does not trust
+- a working URL for each way a caller that sends a credential gets in: through the proxy, by trusting the bundle, or on the HTTP port as a surface client
+- that a credential cookie name changed without a settings save or a restart reaches the cross-origin check at the next save

@@ -87,6 +87,10 @@ After `ctx` fires, it checks `done` once more. A drain that used the whole grace
 
 What to log, at which level, and what exit code to use stay your decisions for all three helpers.
 
+## The HTTPS listener
+
+`ListenTLS(ctx, setting, certs)` binds `setting` as `Listen` does and serves TLS on it from `certs.TLSConfig()`: HTTP/2, then HTTP/1.1, by ALPN, no session tickets, and the live serving certificate on every handshake, so a re-issued certificate is served from the next connection. Its errors are `Listen`'s. Set no `TLSConfig` on the `http.Server` you give `Run` for it: the listener carries it. The plain HTTP port of the [two-port listener](listener.md) binds with `Listen`, under the setting name `PLAIN_LISTEN_ADDR`.
+
 ## The ops listener
 
 `/healthz`, `/readyz` and `/metrics` live on a listener of their own, the ops listener, so they never share a port with the app's product routes or its API. An app with no product port uses the same listener alone.
@@ -188,8 +192,7 @@ return httpserver.RunWithOps(ctx, ops, httpserver.Served{
 
 A DNS rebinding page on the network can point its own name at the ops port and read what `/healthz`, `/readyz` and `/metrics` answer. Pick the form that matches what those routes hold:
 
-- **No check.** With no `Hosts` (nil, empty or all blank) and no `HostPolicy`, the listener answers every `Host`. This fits most apps: `/metrics` labels carry no secret and `/healthz` reasons are fixed sentences. Bind `Addr` to `127.0.0.1` to keep the port private.
-- **A fixed `Hosts` list.** A `Host` outside the list answers 403 `host_not_allowed`, as on every listener. An entry is a host name or an IP literal (`192.0.2.10`, `2001:db8::1` or `[2001:db8::1]`), compared exactly after `CanonicalHost`. An entry no `Host` can match fails `ListenOps`, naming `HostsSetting`, the setting the entries came from, so the operator sees the one to fix (`OpsConfig.Hosts` when it is blank).
+- **A fixed `Hosts` list**, the default. A `Host` outside the list answers 403 `host_not_allowed`, as on every listener. With no `Hosts` (nil, empty or all blank) and no `HostPolicy`, the list is empty and only a request from this host's own network stack passes, as described below, so a scraper that reaches the port by a name or an address must have it listed. Bind `Addr` to `127.0.0.1`, or to a network only your scrapers reach, to keep the port private. An entry is a host name or an IP literal (`192.0.2.10`, `2001:db8::1` or `[2001:db8::1]`), compared exactly after `CanonicalHost`. An entry no `Host` can match fails `ListenOps`, naming `HostsSetting`, the setting the entries came from, so the operator sees the one to fix (`OpsConfig.Hosts` when it is blank).
 - **A live `HostPolicy`.** Use it when your `/metrics` or `/healthz` names something a page on the network must not read, such as private repository names, and the names the port answers change at run time or include any IP literal. `HostPolicy` is called on each request, from many goroutines at once, and the `Host` is checked against the `*HostPolicy` it returns, so a policy the app swaps in (for a public URL saved in its settings) applies from the next request with no restart. Build the policy with `ParseHostList`, adding `WithIPLiteralHosts(true)` to admit any address. A refusal answers `host_not_allowed` through `Errors`, not the policy's `WithHostResponder`, and logs through the policy's `WithHostAllowlistLogger`. The returned policy always checks, even one parsed from no non-blank entry: before a public URL is saved, `ParseHostList` over the blank setting with `WithIPLiteralHosts(true)` admits only IP literals. A nil return refuses every `Host` that `LoopbackRequest` does not pass, logged to `Logger`, so a live source with nothing to say keeps the port closed. Setting `HostPolicy` beside a non-blank `Hosts` fails `ListenOps`, naming both fields.
 
 ```go
