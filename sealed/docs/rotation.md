@@ -101,7 +101,7 @@ stderr holds a refusal: a first line `rotate-key: <name>` with the error's name,
 
 ## The rotation directory
 
-The verbs keep their progress and their copies in the key file's path with `.rotation` added, inside the key directory: for `/keys/sealed.key`, `/keys/sealed.key.rotation/`. It is made at 0700 on first use and refused (`ErrUnsafeKeyFile`) when it is a symlink, not a directory, another user's or open to group or other. Its files are 0600, written whole and synced before the next step. Their format is in [Key file and sealed value formats](format.md#the-rotation-directory). Its copies hold usable keys: keep the directory out of served roots and data backups, as [Backup and restore](durability.md#backup-and-restore) says.
+The verbs keep their progress and their copies in the key file's path with `.rotation` added, inside the key directory: for `/data/keys/sealed.key`, `/data/keys/sealed.key.rotation/`. It is made at 0700 on first use and refused (`ErrUnsafeKeyFile`) when it is a symlink, not a directory, another user's or open to group or other. Its files are 0600, written whole and synced before the next step. Their format is in [Key file and sealed value formats](format.md#the-rotation-directory). Its copies hold usable keys: keep the directory out of every root the app serves, and encrypt a data backup that holds it, as [Backup and restore](durability.md#backup-and-restore) says.
 
 | Name | Written by | Holds | Needed for |
 | --- | --- | --- | --- |
@@ -112,9 +112,9 @@ The verbs keep their progress and their copies in the key file's path with `.rot
 
 A copy is written only where nothing is, then read back and checked byte for byte against the key file and against the key ids it should hold. No copy is ever written over or installed as the key file. A copy that is missing, differs or holds other ids is `ErrCopyMismatch`.
 
-The copies stay until you remove them: sealed cannot see which backups still need which key. That has a cost. The directory keeps every old key beside the current one, so anyone who can read the key mount can also open the older data backups. So:
+The copies stay until you remove them: sealed cannot see which backups still need which key. That has a cost. The directory keeps every old key beside the current one, so anyone who can read the key directory, or a data backup that holds it, can also open the older data backups. So:
 
-- **Keep an off-host copy of each copy beside the data backups it opens.** A lost key mount then does not lose the key an older backup needs.
+- **Keep an off-host copy of each copy beside the data backups it opens.** A lost data volume then does not lose the key an older backup needs.
 - Keep each copy where only the people who may read every sealed value can reach it, apart from the data's own backup.
 - To narrow the exposure, remove a copy here once its off-host copy is made and the retire is done.
 
