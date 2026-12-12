@@ -103,9 +103,9 @@ transport := ssrf.SafeTransport(ssrf.WithProxy(proxy))
 
 The transport checks the destination as on a direct connection, then asks the proxy for a tunnel to a checked IP address, so a refused destination never reaches the proxy. Every proxied connection is a tunnel, plain `http://` included, so the proxy must allow `CONNECT` to every port you allow. Use `socks5://`, never `socks5h://`, and pass the proxy URL to `CheckProxyURL` to refuse a bad setting at startup. A proxy failure is a `*ssrf.ProxyError` whose `Reason` you can switch on, and no error or log line carries the proxy URL or its credentials.
 
-`WithFixedHosts` lists host names fixed in your own code, and the tunnel names a listed host instead of an address, so a proxy that allows destinations by name can admit it. A listed host is not resolved, and an exact entry is not checked. Never fill the list from a setting, a request or an upstream answer. An entry with a leading dot, such as `.notify.windows.com`, lists each host under it that passes the host check, never the suffix itself. Every other host, a redirect off the list included, still takes a checked address.
+`WithFixedHosts` lists host names fixed in your own code, and the tunnel names a listed host instead of an address, so a proxy that allows destinations by name can admit it. A listed host is not resolved, so no address check runs on it. Never fill the list from a setting, a request or an upstream answer. An entry with a leading dot, such as `.notify.windows.com`, lists each host under it that passes the host check, never the suffix itself. Every other host, a redirect off the list included, still takes a checked address.
 
-[Through a proxy](docs/transport.md#through-a-proxy) covers the proxy URL, TLS, `NO_PROXY` hosts, the function's contract and every failure reason.
+[Connecting through a proxy](docs/proxy.md) covers the proxy URL, TLS, `NO_PROXY` hosts, the function's contract and the failure at each step.
 
 ## Unsupported by design
 
@@ -118,7 +118,8 @@ The socket-time check uses a `net.Dialer` `ControlContext` hook the way [safedia
 ## Documentation
 
 - [Host validation](docs/host-validation.md) defines which hosts pass and why.
-- [The transport and redirect policies](docs/transport.md) covers both checks, the options, the proxy path, the defaults and the log lines.
+- [The transport and redirect policies](docs/transport.md) covers both checks, the options, the defaults and the log lines.
+- [Connecting through a proxy](docs/proxy.md) covers `WithProxy` and `WithFixedHosts`.
 - [Error kinds](docs/errors.md) lists every `Kind` and proxy `Reason` and the remedy each one asks for.
 - [Blocked address ranges](docs/blocked-ranges.md) lists every refused IPv4 and IPv6 range.
 - [Unsupported by design](docs/non-goals.md) lists the features left out on purpose, with the reasons.
