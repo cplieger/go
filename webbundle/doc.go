@@ -16,7 +16,8 @@
 // CP_BUILD: the build's id, the files to precache and the notification icons.
 // Build clears Out, but its .gitignore, before it writes; a build that fails
 // after that leaves Out without bundle.json, which httpserver.SPA needs. Two
-// builds of the same inputs write the same bytes.
+// builds of the same inputs write the same bytes on one CPU architecture;
+// the drawn icons can differ between amd64 and arm64 (docs/icons.md).
 //
 // [RenderPages] and [RenderPageCorpus] give the bytes of the TypeScript page
 // table and the page corpus go generate commits; Build refuses either file
