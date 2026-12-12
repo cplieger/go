@@ -88,7 +88,7 @@ Below a gate, `MatchedAuthority(ctx)` answers the entry the request's `Host` mat
 
 `CertConfig.FixedName` is a name of your choice, ASCII letters, digits and hyphens, at most 64 octets, that no public DNS resolves for you. A proxy on another machine sends it as the TLS server name and checks the serving certificate against it.
 
-`CertConfig.TrustBundleFile` is where the public trust bundle is written, as PEM at 0644: the live root's certificate, and while a rotation is staged, the candidate's. It holds no key. Point a proxy and every local client at it: it is what they trust, and they trust every certificate in it. It must not be one of the key files.
+`CertConfig.TrustBundleFile` is where the public trust bundle is written, as PEM at 0644: the live root's certificate, and while a rotation is staged, the candidate's. It holds no key. Point a proxy and every local client at it: it is what they trust, and they trust every certificate in it. It must not name a key file in `Dir`, or the name a refused key file is moved to, in any letter case.
 
 `Certs.RootFingerprint()` and `Certs.ServingFingerprint()` are the SHA-256 of each certificate's DER. A host verb prints both, so the operator can compare the one the browser shows before typing anything past its warning. Pin the root, or trust the bundle, never the serving certificate, whose fingerprint changes at every re-issue.
 

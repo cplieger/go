@@ -18,14 +18,11 @@ const (
 )
 
 // resolveBundle resolves the bundle path and refuses one naming a key file
-// in dir, or a name a refused key file is moved to, through any spelling or
-// symlinked parent. The bundle's own name is not resolved: the write refuses
-// a symlink there.
+// in dir, or a name a refused key file is moved to, through any spelling,
+// letter case, symlinked parent or second mount of dir. The bundle's own
+// name is not resolved: the write refuses a symlink there.
 func resolveBundle(dir, bundle string) (string, error) {
-	rdir, err := filepath.EvalSymlinks(dir)
-	if err == nil {
-		rdir, err = filepath.Abs(rdir)
-	}
+	dirInfo, err := os.Stat(dir)
 	if err != nil {
 		return "", fmt.Errorf("httpserver: CertConfig.Dir cannot be resolved: %w", err)
 	}
@@ -34,18 +31,26 @@ func resolveBundle(dir, bundle string) (string, error) {
 		return "", fmt.Errorf("httpserver: CertConfig.TrustBundleFile cannot be resolved: %w", err)
 	}
 	parent, err := filepath.EvalSymlinks(filepath.Dir(abs))
+	var parentInfo os.FileInfo
+	if err == nil {
+		parentInfo, err = os.Stat(parent)
+	}
 	if err != nil {
 		return "", fmt.Errorf("httpserver: the directory of CertConfig.TrustBundleFile cannot be resolved: %w", err)
 	}
 	base := filepath.Base(abs)
-	if parent == rdir {
+	if os.SameFile(dirInfo, parentInfo) {
 		for _, name := range []string{rootFileName, candidateFileName, leafFileName} {
-			if base == name || strings.HasPrefix(base, name+".refused-") {
+			if strings.EqualFold(base, name) || hasPrefixFold(base, name+".refused-") {
 				return "", fmt.Errorf("httpserver: CertConfig.TrustBundleFile names the key file %s in CertConfig.Dir", name)
 			}
 		}
 	}
 	return filepath.Join(parent, base), nil
+}
+
+func hasPrefixFold(s, prefix string) bool {
+	return len(s) >= len(prefix) && strings.EqualFold(s[:len(prefix)], prefix)
 }
 
 // projectBundle brings the trust bundle to the root file's certificate, then

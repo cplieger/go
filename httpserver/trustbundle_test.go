@@ -48,7 +48,10 @@ func TestBundleNeverNamesAPrivateFile(t *testing.T) {
 		)
 	}
 	cases = append(cases,
+		alias{"root.pem in upper case", filepath.Join(f.keys, "ROOT.PEM")},
+		alias{"leaf.pem in mixed case", filepath.Join(f.keys, "Leaf.Pem")},
 		alias{"a refused sibling's name", filepath.Join(f.keys, refused)},
+		alias{"a refused sibling's name in another case", filepath.Join(f.keys, "Root.Pem.REFUSED-"+strings.Repeat("ab", 32))},
 		alias{"an unresolvable parent", filepath.Join(f.dir, "missing", "bundle.pem")},
 	)
 	for _, tc := range cases {
