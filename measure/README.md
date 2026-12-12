@@ -13,6 +13,7 @@ measure is built for Go services whose set of metrics is fixed when the program 
 - Every declaration states its unit, kind and labels, and whether `/metrics`, your charts or both serve it. Registration refuses a declaration that contradicts itself, such as `_total` on a gauge or a `_seconds` name in bytes.
 - Counters, gauges and histograms each have a labeled variant, plus a timer and a `RecordHTTP` hook for middleware. A state set moves its one current state atomically, and an info series holds one label set at 1.
 - Seeds put the label sets known at start on the page at 0, so an `increase()` rule sees the first failure, and a labeled histogram seeds a label set added at run time.
+- A label whose values your code fixes, such as a `result`, declares its list. measure seeds every value at 0, an instrument panics on a value outside the list, and a collector drops and reports one.
 - A bad declaration never panics at construction. `Register` returns the error, and `MustRegister` panics at startup naming the metric.
 - The handler writes valid Prometheus text format 0.0.4, with invalid UTF-8 replaced by U+FFFD.
 - Every registry adds the Go and process metrics that client_golang's default collectors serve, under the same names, so stock Go dashboards work. On Linux and macOS, the process ones the OS gives a program without cgo appear when their reads succeed.
@@ -154,6 +155,7 @@ var turns = measure.NewLabeledCounter("turns_total", "Turns taken, by agent", me
 The [package reference](https://pkg.go.dev/github.com/cplieger/go/measure/v3) has a runnable example of each pattern except serving `Handler` alone and taking a series with no labels off the page, which tests check, so `go test` keeps them true.
 
 - Seed a labeled counter at 0. A labeled counter has no series until its first record, so an alert on `increase()` cannot tell no failures from no series. Pass the label sets known at startup, from your configuration or an enum, with `WithSeed`, and record a value added later with `Add(0, labels...)` where your code adds it. A labeled histogram's label set added later, such as a profile created in the UI, takes `Seed(labels...)`, which serves every bucket, `_sum` and `_count` at 0 until its first observation. The HTTP request counter is the exception. Its status codes are not known at startup, so it stays unseeded. `increase()` misses the request that creates each of its series, so a rule that must see a single request adds the series that appeared within the window, as in `increase(c[15m]) > 0 or (c unless c offset 15m) > 0`. A rule on sustained volume can ignore the miss.
+- Declare a label's fixed list with `WithValues`, such as a `result` that is `ok` or `failed`. measure seeds every value at 0, crossed with the `WithSeed` sets of the labels that declare no list, so the configured hosts and the results need no loop that pairs them. A value outside the list panics on an instrument, and a collector drops and reports it. Map a raw value onto the list before recording it, and declare no list for a label whose values come from the configuration or from another module.
 - Remove a series with `Delete`. Never `Reset` and then set the survivors again: a scrape between the two sees an empty family, and every alert on it resolves.
 - Serve `Handler` alone. Its page already includes the Go and process metrics.
 - Time each route beside `RecordHTTP`. `RecordHTTP` takes an unlabeled histogram, so observe a `LabeledHistogram` keyed by route in the same middleware, and pass nil as `RecordHTTP`'s histogram.
@@ -167,7 +169,7 @@ The [package reference](https://pkg.go.dev/github.com/cplieger/go/measure/v3) ha
 
 - Metrics: `NewCounter`, `NewGauge`, `NewHistogram`, their labeled variants `NewLabeledCounter`, `NewLabeledGauge` and `NewLabeledHistogram`, `NewStateSet` and `NewInfo`.
 - Run-time seeding: `(*LabeledHistogram).Seed`, and a labeled counter seeds with `Add(0, labels...)`.
-- Declarations: `Unit`, `Kind`, `Export` and `Source` with their constants, the `Option` functions `WithExport`, `WithUnbounded`, `WithSeed` and `WithBuckets`, and `Declaration`, which every instrument and `Desc` returns through the sealed `Declared` interface.
+- Declarations: `Unit`, `Kind`, `Export` and `Source` with their constants, the `Option` functions `WithExport`, `WithUnbounded`, `WithValues`, `WithSeed` and `WithBuckets`, and `Declaration`, which every instrument and `Desc` returns through the sealed `Declared` interface. `Declaration.Values` holds each declared label's list.
 - Buckets: `DefaultBuckets` and `APIBuckets`.
 - Timing and HTTP: `NewTimer`, `(*LabeledHistogram).NewTimer` and `RecordHTTP`.
 - Errors: `DeclarationError`, whose `Metric()` and `Value()` accessors hand back the declaration a refusal names. Neither its message nor any rendering of the error prints them: the two operands sit in unexported fields, so `json.Marshal`, a nested slog record, `%#v` and a copy of the struct are safe by default.
@@ -184,7 +186,7 @@ A constructor never panics on an invalid metric name, an invalid, reserved or du
 
 `Register` also rejects a metric that is already registered, a nil metric and a name that collides with another metric or with a process metric. When `Register` refuses a metric because its name collides, the metric stays unattached, and you can still register it with a different registry. A metric with a construction error stays broken, so build a new one with valid arguments. Every `Register` call reports an invalid registry prefix.
 
-A metric that carries a construction error records nothing and never reaches the output. Its first dropped record logs one warning. Three mistakes panic at the call that makes them. A record on a labeled metric with the wrong number of label values panics, and so do a negative `Add` on a counter and a state the state set does not declare.
+A metric that carries a construction error records nothing and never reaches the output. Its first dropped record logs one warning. Four mistakes panic at the call that makes them. A record on a labeled metric with the wrong number of label values panics, and so do a label value outside the label's `WithValues` list, a negative `Add` on a counter and a state the state set does not declare.
 
 ## Output follows the Prometheus text format
 
@@ -234,7 +236,7 @@ The page an unchanged declaration serves is byte for byte v1's, which a test che
 ## Documentation
 
 - [How measure works](docs/how-it-works.md) covers each metric type, the registry, collectors, read state, reading a registry with `Gather` and `GatherOf`, label values, HTTP instrumentation, process metrics and the output format.
-- [Declarations](docs/declarations.md) covers units, kinds, export, unbounded labels, seeding, taking a series off the page and every refusal.
+- [Declarations](docs/declarations.md) covers units, kinds, export, unbounded labels, declared label values, seeding, taking a series off the page and every refusal.
 - [Non-goals](docs/non-goals.md) lists what the library leaves out and why.
 - [Upgrading](docs/migrating.md) lists what each release asks you to change.
 

@@ -1,6 +1,6 @@
 # Declarations
 
-This page is for a Go developer declaring the series a service exports. It covers what every declaration states, the units and kinds, where a series is served, which labels may be unbounded, seeding, taking a series off the page, what registration refuses, and how other code reads a declaration.
+This page is for a Go developer declaring the series a service exports. It covers what every declaration states, the units and kinds, where a series is served, which labels may be unbounded, a label's declared values, seeding, taking a series off the page, what registration refuses, and how other code reads a declaration.
 
 Declare each series once, at startup, in the package that records it, and register it into the service's one registry. Series with no chart and charts with no `/metrics` series are both normal.
 
@@ -15,9 +15,10 @@ Declare each series once, at startup, in the package that records it, and regist
 | Source | An instrument is recorded by your code. A collector's `Desc` is read by the collector's function at each scrape and each `GatherOf`. |
 | Export | `WithExport`, which defaults to `ExportMetric`. |
 | Unbounded labels | `WithUnbounded`, for a series only charts read. |
+| Declared values | `WithValues`, for a label whose values your code fixes. |
 | Seeds | `WithSeed`, for a labeled instrument. A labeled histogram also takes `Seed` at run time. |
 
-`Declaration()` returns all of it as a `Declaration` value, whose slices are copies. Its `Name` is the registered name, prefix included, once the declaration is registered.
+`Declaration()` returns all of it as a `Declaration` value, whose slices and map are copies. Its `Values` maps each declared label to its list, in the order given, and is nil when no label declares one. Its `Name` is the registered name, prefix included, once the declaration is registered.
 
 ## Units
 
@@ -65,7 +66,9 @@ reg.MustRegister(runs)
 
 ## Labels
 
-Every label is bounded unless you declare it unbounded. A bounded label's values come from a fixed list in the code (`op`, `reason`), from the service's configuration (hosts, profiles), or from the process (`version`). The library needs no list of the values.
+Every label is bounded unless you declare it unbounded. A bounded label's values come from a fixed list in the code (`op`, `reason`), from the service's configuration (hosts, profiles), or from the process (`version`).
+
+`WithValues(label, values...)` declares the list of a label whose values your own code fixes, such as a `result` that is `ok` or `failed`. Give it once per label. `""` is a value like any other. Map a raw value onto the list before you record it, and leave a label undeclared when its values come from the configuration, from the process or from a set another module owns. On an instrument, a record, `Seed` or `Delete` with a value outside the list panics, as a wrong number of label values does. A collector drops such a sample, and `Gather` reports the drop. The value is compared as written, before invalid UTF-8 is repaired, so a list holds only valid UTF-8. A label with no list takes any value.
 
 `WithUnbounded(labels...)` declares labels whose values no part of the program bounds, such as an agent's or a thread's name. Only an `ExportChartdata` declaration may carry one: Prometheus keeps every label set as its own series, so an unbounded label on `/metrics` grows its storage without end.
 
@@ -86,8 +89,39 @@ failures := measure.NewLabeledCounter("sync_failures_total", "Sync failures by s
 - Leave the HTTP request counter unseeded: its route and status pairs are not known in advance. A rule that must see a single request also counts the series new in its window.
 - A state set's seeds leave out the state label and start every state at 0.
 - A collector's families are never seeded. They serve what the function reads at each scrape, so a series absent by design stays absent for `absent()` and `unless`.
+- An instrument whose labels all declare their values with `WithValues` seeds every combination of the lists at 0, and takes no `WithSeed`. When only some labels declare their values, each `WithSeed` set holds the values of the other labels, in declared label order, and measure crosses it with every combination of the lists. Without `WithSeed`, it seeds nothing. On a state set, these rules cover the labels before its state label, and every state starts at 0.
 
-`WithSeed` works on `NewLabeledCounter`, `NewLabeledGauge`, `NewLabeledHistogram` and `NewStateSet`.
+`WithSeed` works on `NewLabeledCounter`, `NewLabeledGauge`, `NewLabeledHistogram` and `NewStateSet`. `WithValues` works on the same four, on the labels before a state set's state label, and on every collector `Desc`, which it never seeds.
+
+### Declaring a label's values
+
+A list your code fixes is often written as seed sets, one per value:
+
+```go
+runs := measure.NewLabeledCounter("sync_runs_total", "Sync runs by result.", measure.UnitCount,
+	[]string{"result"}, measure.WithSeed([]string{"ok"}, []string{"failed"}))
+```
+
+Declare it with `WithValues` instead. The declaration seeds the same two series at 0, and `runs.Inc("skipped")` panics:
+
+```go
+runs := measure.NewLabeledCounter("sync_runs_total", "Sync runs by result.", measure.UnitCount,
+	[]string{"result"}, measure.WithValues("result", "ok", "failed"))
+```
+
+When the other labels come from the configuration, seed their sets and declare the fixed label. Each configured server and database pair is seeded once for each result:
+
+```go
+var seeds [][]string
+for _, srv := range cfg.Servers {
+	for _, db := range srv.Databases {
+		seeds = append(seeds, []string{srv.Name, db}) // server and db only
+	}
+}
+backups := measure.NewLabeledCounter("backup_runs_total", "Backup runs by server, database and result.",
+	measure.UnitCount, []string{"server", "db", "result"},
+	measure.WithSeed(seeds...), measure.WithValues("result", "ok", "failed"))
+```
 
 ## Taking a series off the page
 
@@ -109,7 +143,12 @@ A constructor never panics on a bad declaration. It captures the error, and `Reg
 | An unbounded label the declaration does not have | `metric declares an unbounded label that is not one of its labels` |
 | An export off the list | `metric declares an export that is not metric, chartdata or both` |
 | `WithBuckets` on anything but a histogram instrument | `WithBuckets on a metric that is not a histogram instrument` |
-| `WithSeed` on an unlabeled instrument, an info series or a collector family, or with the wrong number of values | `WithSeed on a metric that takes no seed`, `WithSeed gives 1 label values, want 2` |
+| `WithSeed` on an unlabeled instrument, an info series or a collector family, or with the wrong number of values, which leaves out every label `WithValues` declares | `WithSeed on a metric that takes no seed`, `WithSeed gives 1 label values, want 2` |
+| `WithSeed` on an instrument whose labels all declare their values | `WithSeed on a metric whose labels all declare their values` |
+| `WithValues` for a label the declaration does not have, which every unlabeled instrument is, or on an info series | `metric declares values for a label that is not one of its labels`, `WithValues on an info series` |
+| `WithValues` for a state set's state label | `metric declares values for its state label, whose values are its states` |
+| `WithValues` twice for one label, with no values, with a repeated value or with a value that is not valid UTF-8 | `metric declares one label's values twice`, `metric declares a label with an empty list of values`, `metric declares a label value twice`, `metric declares a label value that is not valid UTF-8` |
+| A label declared both `WithUnbounded` and `WithValues` | `metric declares a label both unbounded and with a list of values` |
 | A state set with no labels, no states, an empty state, a repeated state or a state that is not valid UTF-8 | `has no state label`, `declares no states`, `declares an empty state`, `declares a state twice`, `not valid UTF-8` |
 
 A name with no suffix contradicts nothing: `jobs_queued` may be `UnitCount`, and a counter may leave out `_total`. A gauge whose name ends in `_count` or `_info` is a valid Prometheus name and is accepted. Every series the cplieger apps export under measure v1 passes these rules, which a test checks on every release.
@@ -119,7 +158,7 @@ The checks of v1 stay: an invalid metric or label name, a reserved or repeated l
 ## Reading declarations
 
 - `Declaration()` on any instrument or `Desc` returns its metadata. Each implements the sealed `Declared` interface.
-- `Registry.Declarations()` returns every declaration the registry holds, in registration order, each with its registered name, whether or not it has a series yet. The Go and process families have no declaration and are not listed. The slices are copies.
+- `Registry.Declarations()` returns every declaration the registry holds, in registration order, each with its registered name, whether or not it has a series yet. The Go and process families have no declaration and are not listed. The slices and maps are copies.
 - `Registry.Gather(ctx)` reads every family, `ExportChartdata` ones included, and runs every collector.
 - `Registry.GatherOf(ctx, decls...)` reads only the named declarations, one `Family` each in the order given. It runs each collector they need once, and no other, and reads no Go or process family. It refuses a declaration the registry does not hold.
 - `Find(fams, name)` picks a family by name, and `Family.Sample(labels...)` picks a series by its label values in declared order, so a test reads a value without parsing the page.
