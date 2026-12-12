@@ -124,6 +124,7 @@ type Service struct {
 	kinds    *kindIndex
 	key      atomic.Pointer[keyState]
 	once     sync.Map // the log lines toast writes once per process, by their key
+	presence presence
 	onChange func(receiver string)
 	beats    loopBeats
 	cfg      Config

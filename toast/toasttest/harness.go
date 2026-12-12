@@ -185,3 +185,17 @@ type fakeBeat struct {
 
 func (b *fakeBeat) C() <-chan time.Time { return b.c }
 func (b *fakeBeat) Beat()               { b.beats.Add(1) }
+
+// Look reports client of account visible and focused now.
+func (h *Harness) Look(account, client string) { h.report(account, client, true) }
+
+// Away reports client of account hidden now.
+func (h *Harness) Away(account, client string) { h.report(account, client, false) }
+
+func (h *Harness) report(account, client string, looking bool) {
+	h.t.Helper()
+	if err := h.svc.Report(h.t.Context(), testdata.Session(account), client, looking, looking); err != nil {
+		h.t.Fatalf("Harness: Report: %v", err)
+	}
+	h.step()
+}

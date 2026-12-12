@@ -143,7 +143,7 @@ func kinds() []toast.Kind {
 			Why:  "review requests per owner, hourly",
 		},
 		{
-			Name: KindReview, Level: toast.Info, Category: CategoryJobs, Preset: PresetEverything,
+			Name: KindReview, Label: "label.review", Level: toast.Info, Category: CategoryJobs, Preset: PresetEverything,
 			Receivers: toast.RulePerson, Read: "reviews.read", Route: "/reviews/{owner}", Words: KindReview,
 			Into: KindReviewFold, Filter: FilterOwner, Facts: review, Why: "the person was asked to review",
 		},
@@ -182,7 +182,7 @@ func kinds() []toast.Kind {
 			Why: "the person's item stopped moving",
 		},
 		{
-			Name: KindItemFailed, Level: toast.Important, Tone: toast.ToneDanger, Category: CategoryJobs, Preset: PresetEssential,
+			Name: KindItemFailed, Label: "label.item_failed", Level: toast.Important, Tone: toast.ToneDanger, Category: CategoryJobs, Preset: PresetEssential,
 			Receivers: toast.RuleStarter, Read: "jobs.read", Route: "/items/{item}", Words: KindItemFailed,
 			Facts: []toast.Fact{{Name: "item", Cap: 28}}, Why: "the person's item failed",
 		},
@@ -241,15 +241,22 @@ func english() map[string]toast.Entry {
 			Title: "A pick to make", Body: "{list} waits on a choice.",
 			TitleOther: "{n} picks to make", BodyOther: "{list} wait on a choice.",
 		},
-		KindPick:                 {Title: "A pick to make", Body: "{series} waits on a choice.", CountOne: "{n} pick", CountOther: "{n} picks"},
-		KindRoundDigest:          {Title: "Round done in {profile}", Body: "{counts}.", TitleOther: "Round done in {profile}", BodyOther: "{counts}."},
-		KindRound:                {Title: "{title} finished", Body: "In {profile}.", CountOne: "{n} item finished", CountOther: "{n} items finished"},
-		KindItemStalled:          {Title: "{item} stalled", Body: "It stopped at {stage}.", Action: "Open"},
-		KindItemFailed:           {Title: "{item} failed", Body: "Open it to see why.", Action: "Open"},
-		KindMention:              {Title: "{author} mentioned you", Body: "In post {post}. Open it to read and reply.", Action: "Open"},
-		KindMention + ".private": {Title: "Someone mentioned you", Body: "Open it to read and reply.", Action: "Open"},
-		KindPassword:             {Title: "Your password changed", Body: "Not you? Tell the person who runs this install."},
-		KindSession:              {Title: "A new sign-in", Body: "From {client}. Not you? Open Security now.", Action: "Review"},
+		KindPick:                       {Title: "A pick to make", Body: "{series} waits on a choice.", CountOne: "{n} pick", CountOther: "{n} picks"},
+		KindRoundDigest:                {Title: "Round done in {profile}", Body: "{counts}.", TitleOther: "Round done in {profile}", BodyOther: "{counts}."},
+		KindRound:                      {Title: "{title} finished", Body: "In {profile}.", CountOne: "{n} item finished", CountOther: "{n} items finished"},
+		KindItemStalled:                {Title: "{item} stalled", Body: "It stopped at {stage}.", Action: "Open"},
+		KindItemFailed:                 {Title: "{item} failed", Body: "Open it to see why.", Action: "Open"},
+		KindMention:                    {Title: "{author} mentioned you", Body: "In post {post}. Open it to read and reply.", Action: "Open"},
+		KindMention + ".private":       {Title: "Someone mentioned you", Body: "Open it to read and reply.", Action: "Open"},
+		KindPassword:                   {Title: "Your password changed", Body: "Not you? Tell the person who runs this install."},
+		KindSession:                    {Title: "A new sign-in", Body: "From {client}. Not you? Open Security now.", Action: "Review"},
+		"label.item_failed":            {Title: "Item failed"},
+		"label.review":                 {Title: "Review requested"},
+		"category.jobs":                {Title: "Jobs"},
+		"category.security":            {Title: "Account security"},
+		"preset.essential":             {Title: "Essential"},
+		"preset.essential.description": {Title: "What needs you."},
+		"filter.owner":                 {Title: "Owner"},
 	}
 }
 
@@ -284,6 +291,8 @@ func japanese() map[string]toast.Entry {
 		KindMention + ".private": {Title: "誰かがあなたに言及しました", Body: "開いて読んで返信してください。", Action: "開く"},
 		KindPassword:             {Title: "パスワードが変更されました", Body: "心当たりがなければ、管理者に連絡してください。"},
 		KindSession:              {Title: "新しいサインイン", Body: "{client}から。心当たりがなければセキュリティを開いてください。", Action: "確認"},
+		"label.item_failed":      {Title: "項目の失敗"},
+		"category.jobs":          {Title: "ジョブ"},
 	}
 }
 

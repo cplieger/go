@@ -131,6 +131,7 @@ type Digest struct {
 // preferences.
 type Kind struct {
 	Name     string   // [a-z0-9_.]{1,48}, unique in the table
+	Label    string   // the words key of its name in Settings, a noun phrase; "" shows Name
 	Category string   // one of Table.Categories
 	Preset   string   // the quietest preset that includes it; "" is Custom only
 	Read     string   // the app's permission, passed to Config.Authorize

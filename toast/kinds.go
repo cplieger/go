@@ -14,10 +14,11 @@ import (
 type kindIndex struct {
 	byName     map[string]*Kind
 	presetRank map[string]int // preset id to its place, quietest first
+	langs      languages
 }
 
 func newKindIndex(t *Table) *kindIndex {
-	x := &kindIndex{byName: map[string]*Kind{}, presetRank: map[string]int{}}
+	x := &kindIndex{byName: map[string]*Kind{}, presetRank: map[string]int{}, langs: newLanguages(&t.Words)}
 	for i, p := range t.Presets {
 		x.presetRank[p.ID] = i
 	}
