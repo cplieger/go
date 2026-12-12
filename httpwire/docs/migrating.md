@@ -24,6 +24,7 @@ This dev tag accepts snake-case row names, answers errcode's field facts nativel
 4. Every refusal httpwire writes or replays now puts its code on the request's `httpserver.Logging` access line as `code`, never its message, fields or detail; no code changes.
 5. `invalid_body`'s remediation is now "Fix the fields the error names, then send the request again.", since unkeyed rows answer it too, and `bad_header`'s is "Fix the request headers, then send the request again.", since a header refusal carries no field; a client reading the remediation from the document regenerates.
 6. A request's pointer member is omit-only: a `null` on one answers 400 `invalid_body` with a `malformed` field on the member, where the binder read it as absent. Leave the member out instead; clear a value through the row's own rule (a `clear` list). A member whose type decodes itself (`json.RawMessage`, a `json.Unmarshaler`) is still handed its `null`, a non-pointer one included, which answered `required`. Answers do not change.
+7. The typed stage now checks a JSON body by reading its tokens against the row's types, where it decoded a second, boxed copy of the body, so a large body's decode allocates a small multiple of its size where it allocated about 90 times it; a member whose type decodes itself is skipped by the check. No refusal changes.
 
 ### Stored state
 
