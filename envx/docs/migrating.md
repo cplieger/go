@@ -1,6 +1,6 @@
 # Upgrading
 
-This page lists, newest first, what each breaking release of envx changed and the edits an app makes for it. Do the edits of every release between your version and the new one, oldest first.
+This page lists, newest first, each release of envx that asks an app for an edit, what it changed and the edit. Do the edits of every release between your version and the new one, oldest first.
 
 ## Upgrading to v3.0.0-dev.13
 

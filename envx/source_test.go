@@ -227,7 +227,7 @@ func TestSourceReadsThroughTheInjectedGetter(t *testing.T) {
 	if strings.Contains(berr.Error(), "ture") {
 		t.Errorf("BoolStrict error echoes the value through an injected source: %v", berr)
 	}
-	if rec.count("envx.value.malformed") != 1 {
+	if len(rec.msgs) != 1 {
 		t.Errorf("strict variants logged: %v", rec.msgs)
 	}
 }

@@ -75,10 +75,9 @@ func parseBool(v string) (bool, error) {
 	}
 }
 
-// warnMalformed logs key's malformed value of form f as the event
-// envx.value.malformed, with its key and the reason in fixed words, never the
-// value, which may be a secret wired to the wrong key; the operator reads the
-// variable where it is set.
+// warnMalformed logs key's malformed value of form f by its key and the
+// reason in fixed words, never the value, which may be a secret wired to the
+// wrong key; the operator reads the variable where it is set.
 func warnMalformed(key Key, f form, err error, fallback any) {
 	slog.Warn("envx.value.malformed",
 		"key", string(key), "reason", f.reason(err), "fallback", fallback)
