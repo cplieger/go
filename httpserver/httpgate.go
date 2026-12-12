@@ -3,6 +3,7 @@ package httpserver
 import (
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 )
@@ -49,8 +50,33 @@ func (g *gate) plainDirect(w http.ResponseWriter, r *http.Request, a admitted, h
 		g.refusePlain(w, r, a)
 		return
 	}
-	w.Header().Set("Location", "https://"+redirectAuthority(a.entry, httpsPort)+r.URL.RequestURI())
+	target, ok := redirectTarget(r.URL)
+	if !ok {
+		g.refusePlain(w, r, a)
+		return
+	}
+	w.Header().Set("Location", "https://"+redirectAuthority(a.entry, httpsPort)+target)
 	w.WriteHeader(http.StatusPermanentRedirect)
+}
+
+// redirectTarget is u's path and query, or false for an opaque or asterisk
+// target, whose text appended to the authority could name another host. An
+// absolute target's empty path is "/" (RFC 9112 section 3.2.1).
+func redirectTarget(u *url.URL) (string, bool) {
+	if u.Opaque != "" {
+		return "", false
+	}
+	p := u.EscapedPath()
+	if p == "" {
+		p = "/"
+	}
+	if !strings.HasPrefix(p, "/") {
+		return "", false
+	}
+	if u.RawQuery != "" || u.ForceQuery {
+		p += "?" + u.RawQuery
+	}
+	return p, true
 }
 
 // redirectAuthority is entry's host at port, the port left out for 443 as an

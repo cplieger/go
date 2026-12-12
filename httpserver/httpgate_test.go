@@ -251,6 +251,34 @@ func TestHTTPGateRedirectsToTheMatchedEntry(t *testing.T) {
 			}
 		})
 	}
+	// A request line names the 308's path and query only in origin or
+	// absolute form; any other target is refused, so a Location never
+	// carries text that could name another host.
+	for _, tc := range []struct{ name, target, want string }{
+		{name: "an opaque target naming a host", target: "x:@evil.example/p"},
+		{name: "an opaque target", target: "a:b"},
+		{name: "an asterisk target", target: "*"},
+		{name: "an absolute target", target: "http://app.example/items/1?q=1", want: "https://app.example:8443/items/1?q=1"},
+		{name: "an absolute target with an empty path", target: "http://app.example", want: "https://app.example:8443/"},
+		{name: "an empty query", target: "/items/1?", want: "https://app.example:8443/items/1?"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resp := plainExchange(t, rig.addr, "GET "+tc.target+" HTTP/1.1\r\nHost: app.example", "")
+			rig.metric(t)
+			if tc.want != "" {
+				if resp.StatusCode != http.StatusPermanentRedirect || resp.Header.Get("Location") != tc.want {
+					t.Fatalf("status %d Location %q, want 308 to %q", resp.StatusCode, resp.Header.Get("Location"), tc.want)
+				}
+				return
+			}
+			if resp.StatusCode != http.StatusForbidden || errorCode(t, resp) != "auth_https_required" || resp.Header.Get("Location") != "" {
+				t.Fatalf("status %d Location %q, want 403 auth_https_required", resp.StatusCode, resp.Header.Get("Location"))
+			}
+			if n := rig.reached.Load(); n != 0 {
+				t.Errorf("%d requests reached a route", n)
+			}
+		})
+	}
 	t.Run("the HTTPS port 443 is left out", func(t *testing.T) {
 		rig := newHTTPGateRig(t, httpRigConfig{publicURLs: []string{"https://app.example"}, httpsPort: 443})
 		req := rig.request(t, http.MethodGet, "/items/1")
