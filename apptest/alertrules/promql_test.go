@@ -99,7 +99,8 @@ type glue func(health.Codes, alertrules.ConditionRead) *measure.Collector
 
 // build returns a Build over the app's registry: build info, a labelled
 // histogram with no series, two seeded with a series, a counter seeded on a
-// fixed list, a gauge seeded with a two-line value, a gauge kept for charts and, with glue set, the condition
+// fixed list, a counter on two labels seeded with two pairs and a value
+// holding a pipe, a gauge seeded with a two-line value, a gauge kept for charts and, with glue set, the condition
 // collector.
 func build(g glue) func(testing.TB, alertrules.ConditionRead) *measure.Registry {
 	return func(t testing.TB, read alertrules.ConditionRead) *measure.Registry {
@@ -115,6 +116,8 @@ func build(g glue) func(testing.TB, alertrules.ConditionRead) *measure.Registry 
 				measure.WithBuckets([]float64{1e6}), measure.WithSeed([]string{"/"})),
 			measure.NewLabeledCounter("errors_total", "Errors by kind.", measure.UnitCount, []string{"kind"},
 				measure.WithSeed([]string{"fetch"}, []string{"parse"})),
+			measure.NewLabeledCounter("jobs_total", "Jobs by kind and result.", measure.UnitCount, []string{"kind", "result"},
+				measure.WithSeed([]string{"scan", "ok"}, []string{"sync", "failed"}, []string{"a|b", "ok"})),
 			measure.NewLabeledGauge("notice", "A notice.", measure.UnitNone, []string{"text"},
 				measure.WithSeed([]string{"line one\nline two"})),
 			measure.NewGauge("chart_points", "Points for charts.", measure.UnitCount, measure.WithExport(measure.ExportChartdata)),
@@ -265,6 +268,19 @@ func TestCheckPromQLRuleFindings(t *testing.T) {
 			"each alternation literal with the selector's other matchers", `app_errors_total{kind=~"fetch|parse",kind!="parse"} > 0`,
 			[]string{`alertrules: AppX: app_errors_total{kind=~"fetch|parse",kind!="parse"} matches no series the page served with kind="parse"`},
 		},
+		{
+			"the first literal of an alternation is checked too", `app_errors_total{kind=~"parsex|fetch"} > 0`,
+			[]string{`alertrules: AppX: app_errors_total{kind=~"parsex|fetch"} matches no series the page served with kind="parsex"`},
+		},
+		{
+			"an empty alternative is a literal", `app_errors_total{kind=~"fetch|parsex|"} > 0`,
+			[]string{
+				`alertrules: AppX: app_errors_total{kind=~"fetch|parsex|"} matches no series the page served with kind="parsex"`,
+				`alertrules: AppX: app_errors_total{kind=~"fetch|parsex|"} matches no series the page served with kind=""`,
+			},
+		},
+		{"two alternations whose served pairs differ", `app_jobs_total{kind=~"scan|sync",result=~"ok|failed"} > 0`, nil},
+		{"an equality on a value holding a pipe is not split", `app_jobs_total{kind="a|b"} > 0`, nil},
 		{"an alternation that is a pattern is matched whole", `app_errors_total{kind=~"fetch|pars."} > 0`, nil},
 		{"a negative alternation is not split", `app_errors_total{kind!~"fetch|nope"} > 0`, nil},
 		{"a group that matches nothing is not split", `app_errors_total{kind="fetch" or kind=~"nope|also"} > 0`, nil},

@@ -41,7 +41,8 @@ type PromQL struct {
 // CheckPromQL reads dir/promql.yaml and dir/promql_test.yaml and checks
 // them against the registry app.Build returns: every series and label a
 // rule reads is on the page, every selector on a family the page served
-// matches one of its series, every condition selector names listed codes
+// matches one of its series, and so does each literal of a =~ alternation,
+// every condition selector names listed codes
 // and is filtered before use, every code is decided, the condition family
 // serves app.Read at scrape time, every alert has a firing promtool case,
 // and Released names every alert. Each finding is one t.Errorf; a file or
@@ -395,11 +396,11 @@ func (c *promChecker) values(alert, shown, name string, s selector) []string {
 func deadLiterals(served []map[string]string, filters []metricsql.LabelFilter) []string {
 	var dead []string
 	for i, lf := range filters {
-		if !lf.IsRegexp || lf.IsNegative || slices.Contains(scrapeLabels, lf.Label) {
+		if !lf.IsRegexp || lf.IsNegative {
 			continue
 		}
 		alternatives := strings.Split(lf.Value, "|")
-		if slices.ContainsFunc(alternatives, func(a string) bool { return a == "" || regexp.QuoteMeta(a) != a }) {
+		if slices.ContainsFunc(alternatives, func(a string) bool { return regexp.QuoteMeta(a) != a }) {
 			continue
 		}
 		for _, a := range alternatives {
