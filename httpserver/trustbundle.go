@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/cplieger/go/filesafe"
 )
@@ -49,8 +50,17 @@ func resolveBundle(dir, bundle string) (string, error) {
 	return filepath.Join(parent, base), nil
 }
 
+// hasPrefixFold counts the prefix in runes, not bytes: a fold can change a
+// rune's byte length, as U+017F folds with "s".
 func hasPrefixFold(s, prefix string) bool {
-	return len(s) >= len(prefix) && strings.EqualFold(s[:len(prefix)], prefix)
+	n := utf8.RuneCountInString(prefix)
+	for i := range s {
+		if n == 0 {
+			return strings.EqualFold(s[:i], prefix)
+		}
+		n--
+	}
+	return n == 0 && strings.EqualFold(s, prefix)
 }
 
 // projectBundle brings the trust bundle to the root file's certificate, then
