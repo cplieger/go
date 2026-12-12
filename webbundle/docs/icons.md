@@ -63,6 +63,7 @@ An override is drawn, not shipped, and may hold any colour.
 - No element anywhere is `text`, `filter`, `mask`, `clipPath`, `image`, `foreignObject` or `style`, in any namespace: the drawing library does not draw them as a browser does.
 - Every `href` and `xlink:href` is a same-document `#id`.
 - `currentColor` is spelled exactly so. `currentcolor` or `CurrentColor` is refused, because the drawing library replaces only that spelling.
+- No element is hidden: a `display` of `none`, or a `visibility` of `hidden` or `collapse`, as an attribute or as a declaration in a `style` attribute, in any case, is refused, because the drawing library draws hidden shapes and the browser does not. An editor's hidden layer is the usual source: delete the hidden shapes.
 - The mark alone is one colour: every `fill`, `stroke`, `color` and `stop-color`, as an attribute or as a declaration in a `style` attribute, is `currentColor` or `none`. A two-colour mark, such as a coloured tile with light strokes, is refused, because its silhouette would be one solid block. Put coloured art in `Brand.Tile` and `Brand.Maskable` instead.
 
 A file that passes these checks and still draws nothing, with no pixel of any alpha at 192 px, fails the build after `Out` is cleared, naming the file.

@@ -79,6 +79,7 @@ Before `Out` is cleared, `Build` refuses:
 - an empty `Brand.Mark`, or a `Brand.Mark`, `Brand.Tile`, `Brand.Maskable` or `Brand.Monochrome` that is not a regular file under `Src`, does not end in `.svg`, or is over 256 KiB
 - one of those SVGs that is not XML, whose root is not `svg` in the SVG namespace, whose `viewBox` is not four numbers with a positive width and height, or that has no `viewBox` and no positive unitless `width` and `height`
 - one holding a `text`, `filter`, `mask`, `clipPath`, `image`, `foreignObject` or `style` element in any namespace, an `href` or `xlink:href` that is not a same-document `#id`, or `currentColor` spelled in another case
+- one with a `display` of `none`, or a `visibility` of `hidden` or `collapse`, as an attribute or a `style` declaration, in any case
 - a `Brand.Mark` with a `fill`, `stroke`, `color` or `stop-color`, as an attribute or a `style` declaration, that is not `currentColor` or `none`; the error names the element, the attribute or declaration, and its value
 - a shortcut `Icon` with no file `node_modules/@cplieger/ui/icons/svg/<Icon>.svg` under `Src`, or whose file breaks one of the SVG rules above but the single colour
 - a `Brand.Fill` that is not `#rrggbb`

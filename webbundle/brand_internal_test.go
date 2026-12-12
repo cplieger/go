@@ -47,6 +47,7 @@ func TestCheckSVG(t *testing.T) {
 		{"TwoColourStyle", "mark-two-colour-style.svg", true, []string{"mark-two-colour-style.svg", "<rect>", "style declaration", "fill:#3372bf"}},
 		{"StrokeInStyle", "mark-stroke-style.svg", true, []string{"mark-stroke-style.svg", "<path>", "stroke:#fff"}},
 		{"NamespacedStyle", "mark-namespaced-style.svg", true, []string{"mark-namespaced-style.svg", "<rect>", "style declaration", "fill:#3372bf"}},
+		{"ShownDisplayAndVisibility", "shown-display.svg", true, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -54,17 +55,39 @@ func TestCheckSVG(t *testing.T) {
 			assertSVGError(t, err, tc.want)
 		})
 	}
-	for _, elem := range []string{"text", "filter", "mask", "clipPath", "image", "foreignObject", "style"} {
-		for _, file := range []string{"refused-" + elem + ".svg", "refused-" + elem + "-nons.svg"} {
-			t.Run("Refuses/"+file, func(t *testing.T) {
+	t.Run("Refuses", func(t *testing.T) {
+		t.Parallel()
+		for _, elem := range []string{"text", "filter", "mask", "clipPath", "image", "foreignObject", "style"} {
+			for _, file := range []string{"refused-" + elem + ".svg", "refused-" + elem + "-nons.svg"} {
+				t.Run(file, func(t *testing.T) {
+					t.Parallel()
+					for _, mark := range []bool{true, false} {
+						err := checkSVG("Brand.Tile", "brand/"+file, readBrand(t, file), mark)
+						assertSVGError(t, err, []string{"Brand.Tile", file, "<" + elem + ">"})
+					}
+				})
+			}
+		}
+	})
+	// oksvg draws what display and visibility hide, so a hidden shape would
+	// show in every PNG and not in the SVG tab icon.
+	t.Run("RefusesHidden", func(t *testing.T) {
+		t.Parallel()
+		for _, tc := range []struct{ file, what string }{
+			{"hidden-display.svg", `<g> attribute display="None"`},
+			{"hidden-display-style.svg", `<g> style declaration "display:none"`},
+			{"hidden-visibility.svg", `<rect> attribute visibility=" hidden "`},
+			{"hidden-visibility-style.svg", `<rect> style declaration "visibility:Collapse"`},
+		} {
+			t.Run(tc.file, func(t *testing.T) {
 				t.Parallel()
 				for _, mark := range []bool{true, false} {
-					err := checkSVG("Brand.Tile", "brand/"+file, readBrand(t, file), mark)
-					assertSVGError(t, err, []string{"Brand.Tile", file, "<" + elem + ">"})
+					err := checkSVG("Brand.Tile", "brand/"+tc.file, readBrand(t, tc.file), mark)
+					assertSVGError(t, err, []string{"Brand.Tile", tc.file, tc.what, "hides content"})
 				}
 			})
 		}
-	}
+	})
 	t.Run("NotSVGFile", func(t *testing.T) {
 		t.Parallel()
 		err := checkSVG("Brand.Mark", "brand/mark.png", readBrand(t, "mark.svg"), true)

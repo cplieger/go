@@ -191,6 +191,11 @@ func TestBuildRefusesBrandAndManifest(t *testing.T) {
 		mark("MarkTwoColoursInStyle", "mark-two-colour-style.svg", "style declaration", "fill:#3372bf"),
 		mark("MarkStrokeInStyle", "mark-stroke-style.svg", "stroke:#fff"),
 		mark("MarkNamespacedStyle", "mark-namespaced-style.svg", "style declaration", "fill:#3372bf"),
+		mark("MarkHiddenLayer", "hidden-display-style.svg", `"display:none"`, "hides content"),
+		{
+			name: "TileHiddenShape", extra: files{"brand/x.svg": brandSVG(t, "hidden-visibility.svg")},
+			edit: func(c *webbundle.Config) { c.Brand.Tile = "brand/x.svg" }, want: []string{"Config.Brand.Tile", "brand/x.svg", "visibility", "hides content"},
+		},
 		{
 			name: "TileRefusedElement", extra: files{"brand/x.svg": brandSVG(t, "refused-filter.svg")},
 			edit: func(c *webbundle.Config) { c.Brand.Tile = "brand/x.svg" }, want: []string{"Config.Brand.Tile", "brand/x.svg", "<filter>"},
@@ -244,6 +249,13 @@ func TestBuildRefusesBrandAndManifest(t *testing.T) {
 				c.Manifest.Shortcuts = []webbundle.Shortcut{ok, {Name: "Text", URL: "/text", Icon: "text"}}
 			},
 			want: []string{`Config.Manifest.Shortcuts[1].Icon "text"`, "icons/svg/text.svg", "<text>"},
+		},
+		{
+			name: "ShortcutIconHidden", extra: files{"node_modules/@cplieger/ui/icons/svg/hidden.svg": brandSVG(t, "hidden-display-style.svg")},
+			edit: func(c *webbundle.Config) {
+				c.Manifest.Shortcuts = []webbundle.Shortcut{{Name: "Hidden", URL: "/hidden", Icon: "hidden"}}
+			},
+			want: []string{`Config.Manifest.Shortcuts[0].Icon "hidden"`, "icons/svg/hidden.svg", "hides content"},
 		},
 		{
 			name: "NoUIInstalled", noUI: true,

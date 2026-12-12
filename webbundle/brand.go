@@ -170,10 +170,14 @@ func checkStyle(elem, style string, mark bool) error {
 	return nil
 }
 
-// checkPaint checks one property's value: currentColor spelled exactly, and
-// on a mark a paint property holding only currentColor or none.
+// checkPaint checks one property's value: currentColor spelled exactly, no
+// display or visibility that hides content, which oksvg draws anyway, and on
+// a mark a paint property holding only currentColor or none.
 func checkPaint(name, value string, mark bool) error {
 	switch {
+	case strings.EqualFold(name, "display") && strings.EqualFold(value, "none"),
+		strings.EqualFold(name, "visibility") && (strings.EqualFold(value, "hidden") || strings.EqualFold(value, "collapse")):
+		return errors.New("hides content the drawing library would draw; delete the hidden shapes")
 	case strings.EqualFold(value, currentColor) && value != currentColor:
 		return fmt.Errorf("spells currentColor as %q; write it currentColor", value)
 	case mark && value != currentColor && value != "none" && containsFold(paintProperties, name):
