@@ -46,6 +46,7 @@ func TestCheckSVG(t *testing.T) {
 		{"TwoColourAttributes", "mark-two-colour.svg", true, []string{"mark-two-colour.svg", "<rect>", `fill="#3372bf"`}},
 		{"TwoColourStyle", "mark-two-colour-style.svg", true, []string{"mark-two-colour-style.svg", "<rect>", "style declaration", "fill:#3372bf"}},
 		{"StrokeInStyle", "mark-stroke-style.svg", true, []string{"mark-stroke-style.svg", "<path>", "stroke:#fff"}},
+		{"NamespacedStyle", "mark-namespaced-style.svg", true, []string{"mark-namespaced-style.svg", "<rect>", "style declaration", "fill:#3372bf"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

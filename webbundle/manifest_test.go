@@ -190,6 +190,7 @@ func TestBuildRefusesBrandAndManifest(t *testing.T) {
 		mark("MarkTwoColours", "mark-two-colour.svg", "#3372bf"),
 		mark("MarkTwoColoursInStyle", "mark-two-colour-style.svg", "style declaration", "fill:#3372bf"),
 		mark("MarkStrokeInStyle", "mark-stroke-style.svg", "stroke:#fff"),
+		mark("MarkNamespacedStyle", "mark-namespaced-style.svg", "style declaration", "fill:#3372bf"),
 		{
 			name: "TileRefusedElement", extra: files{"brand/x.svg": brandSVG(t, "refused-filter.svg")},
 			edit: func(c *webbundle.Config) { c.Brand.Tile = "brand/x.svg" }, want: []string{"Config.Brand.Tile", "brand/x.svg", "<filter>"},

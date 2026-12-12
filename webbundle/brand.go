@@ -143,7 +143,7 @@ func checkSVGAttr(elem string, a xml.Attr, mark bool) error {
 		if !strings.HasPrefix(a.Value, "#") {
 			return fmt.Errorf("<%s> references %q; only a same-document #id is drawn", elem, a.Value)
 		}
-	case strings.EqualFold(a.Name.Local, "style") && a.Name.Space == "":
+	case strings.EqualFold(a.Name.Local, "style"):
 		return checkStyle(elem, a.Value, mark)
 	default:
 		if err := checkPaint(a.Name.Local, strings.TrimSpace(a.Value), mark); err != nil {
