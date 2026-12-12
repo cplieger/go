@@ -100,7 +100,8 @@ type glue func(health.Codes, alertrules.ConditionRead) *measure.Collector
 // build returns a Build over the app's registry: build info, a labelled
 // histogram with no series, two seeded with a series, a counter seeded on a
 // fixed list, a counter on two labels seeded with two pairs and a value
-// holding a pipe, a gauge seeded with a two-line value, a gauge kept for charts and, with glue set, the condition
+// holding a pipe, a counter seeded with an empty and a set value, a gauge
+// seeded with a two-line value, a gauge kept for charts and, with glue set, the condition
 // collector.
 func build(g glue) func(testing.TB, alertrules.ConditionRead) *measure.Registry {
 	return func(t testing.TB, read alertrules.ConditionRead) *measure.Registry {
@@ -118,6 +119,8 @@ func build(g glue) func(testing.TB, alertrules.ConditionRead) *measure.Registry 
 				measure.WithSeed([]string{"fetch"}, []string{"parse"})),
 			measure.NewLabeledCounter("jobs_total", "Jobs by kind and result.", measure.UnitCount, []string{"kind", "result"},
 				measure.WithSeed([]string{"scan", "ok"}, []string{"sync", "failed"}, []string{"a|b", "ok"})),
+			measure.NewLabeledCounter("marks_total", "Marks by kind.", measure.UnitCount, []string{"kind"},
+				measure.WithSeed([]string{""}, []string{"x"})),
 			measure.NewLabeledGauge("notice", "A notice.", measure.UnitNone, []string{"text"},
 				measure.WithSeed([]string{"line one\nline two"})),
 			measure.NewGauge("chart_points", "Points for charts.", measure.UnitCount, measure.WithExport(measure.ExportChartdata)),
@@ -278,6 +281,11 @@ func TestCheckPromQLRuleFindings(t *testing.T) {
 				`alertrules: AppX: app_errors_total{kind=~"fetch|parsex|"} matches no series the page served with kind="parsex"`,
 				`alertrules: AppX: app_errors_total{kind=~"fetch|parsex|"} matches no series the page served with kind=""`,
 			},
+		},
+		{"an empty alternative a series serves", `app_marks_total{kind=~"x|"} > 0`, nil},
+		{
+			"a dead literal in a later alternation", `app_jobs_total{kind=~"scan|sync",result=~"ok|failed|lost"} > 0`,
+			[]string{`alertrules: AppX: app_jobs_total{kind=~"scan|sync",result=~"ok|failed|lost"} matches no series the page served with result="lost"`},
 		},
 		{"two alternations whose served pairs differ", `app_jobs_total{kind=~"scan|sync",result=~"ok|failed"} > 0`, nil},
 		{"an equality on a value holding a pipe is not split", `app_jobs_total{kind="a|b"} > 0`, nil},
