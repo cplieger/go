@@ -223,10 +223,10 @@ func (i *Info) declared() *declMeta {
 
 // Set makes labelVals, one value per label name, the info series' one label
 // set, replacing the previous one. It panics on a label-arity mismatch or a
-// value outside its label's [WithValues] list. Invalid UTF-8 is replaced
-// with U+FFFD, with one warning per such Set that changes the series. An info
-// series carrying a construction error records nothing (one warning on the
-// first drop).
+// value outside its label's [WithValues] list. Invalid UTF-8 in a label
+// whose values are not declared is replaced with U+FFFD, with one warning per
+// such Set that changes the series. An info series carrying a construction
+// error records nothing (one warning on the first drop).
 func (i *Info) Set(labelVals ...string) {
 	if i.err != nil {
 		warnInertOnce(i.err, &i.warned)

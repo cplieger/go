@@ -369,11 +369,12 @@ func TestValidateLabelNames_SingleUnderscoreValid(t *testing.T) {
 }
 
 // TestSanitizeLabelValues_InvalidUTF8NoPanic pins the record-time UTF-8
-// policy: recording an invalid-UTF-8 label value never panics — the value is
-// sanitized with the Unicode replacement character U+FFFD, the sanitized
-// series appears in the exposition, a warning is logged exactly once, and a
-// second record of the same bad value increments the SAME sanitized series
-// without re-warning. Serial: it captures slog.Default.
+// policy: recording an invalid-UTF-8 value of a label whose values are not
+// declared never panics — the value is sanitized with the Unicode
+// replacement character U+FFFD, the sanitized series appears in the
+// exposition, a warning is logged exactly once, and a second record of the
+// same bad value increments the SAME sanitized series without re-warning.
+// Serial: it captures slog.Default.
 func TestSanitizeLabelValues_InvalidUTF8NoPanic(t *testing.T) {
 	buf := captureDebugLogs(t)
 	bad := "\xff\xfe"
@@ -404,7 +405,8 @@ func TestSanitizeLabelValues_InvalidUTF8NoPanic(t *testing.T) {
 }
 
 // TestSanitizeLabelValues_NoPanicAllTypes verifies the no-panic UTF-8 policy
-// holds across every labeled metric type. Serial: it captures slog.Default.
+// on a label whose values are not declared holds across every labeled metric
+// type. Serial: it captures slog.Default.
 func TestSanitizeLabelValues_NoPanicAllTypes(t *testing.T) {
 	bad := "\xff\xfe"
 	cases := []struct {
