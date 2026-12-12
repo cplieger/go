@@ -2,7 +2,7 @@
 
 This page lists, newest first, what each breaking release of webbundle asks you to change. Do the edits of every release between your version and the new one, oldest first.
 
-## Upgrading to v1.0.0-dev.43
+## Upgrading to v1.0.0-dev.45
 
 `Build` now draws every icon from one SVG mark, writes the manifest from Go fields, writes the head block into every shell and can open the service worker entry with `CP_BUILD`. `Config.Brand`, `Config.ThemeColor` and `Config.Manifest` are required on every build. `Config.Icon`, `Config.IconPNGs`, `IconPNG`, `IconPurpose`, `PurposeAny`, `PurposeMaskable` and `PurposeMonochrome` are gone, and `Config.Manifest` is a struct instead of a file name, so a bundle program that sets any of them stops compiling until these edits are done, in this order:
 
