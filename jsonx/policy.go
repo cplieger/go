@@ -22,28 +22,12 @@ const (
 )
 
 // Policy decides, fact by fact, how ParseInt64 treats one number-or-string
-// JSON value. Policies are plain values: copy a ready-made one and adjust
-// fields to compose a variant (see the package examples).
-//
-// The zero-value Policy rejects every fact and accepts only values inside
-// its zero range [0, 0] - i.e. the literal 0 - which is fail-closed by
-// construction. MinValue and MaxValue are never defaulted: every policy
-// states its accepted range explicitly (use math.MinInt64/math.MaxInt64
-// for "unbounded").
-//
-// Gate order for numeric values: PaddedString, then FloatForm, then
-// Fractional, then the range check. Non-numeric shapes are dispatched on
-// their Shape field before any of those gates.
-//
-// How Policy grows: a fact field added after 1.0 gives, at its zero value,
-// the outcome every 1.0 policy already gives that input, so a Policy written
-// as a literal today decodes the same values tomorrow. A fact that 1.0
-// accepts everywhere, where a zero Disposition (Reject) would start refusing
-// it, gets a field type whose zero value accepts. A fact whose 1.0 outcome
-// differs by policy gets a field type whose zero value defers to the gate that
-// decides that input today. Deriving a variant from a
-// ready-made policy, as the examples do, is still the clearer way to say
-// which stance a field departs from.
+// JSON value; copy a ready-made one and adjust fields for a variant. The zero
+// Policy rejects every fact and accepts only 0, and MinValue and MaxValue are
+// never defaulted. A number passes PaddedString, FloatForm, Fractional, then
+// the range check; any other shape goes by its Shape first. A field added
+// later gives, at its zero value, the outcome every earlier policy gives that
+// input. docs/how-it-works.md has the gate order and how Policy grows.
 type Policy struct {
 	// MinValue is the smallest accepted value; anything below is
 	// OutOfRange.
@@ -83,19 +67,12 @@ type Policy struct {
 	OutOfRange Disposition
 }
 
-// TolerantZero returns the tolerant-zero policy, for an upstream id field
-// where one bad value must not fail the record. Any odd shape or invalid
-// value decodes to 0 - an
-// upstream placeholder must neither fail the record nor masquerade as a
-// valid id - with two deliberate exceptions: a malformed JSON string is
-// still an error (document corruption, not shape variance), and a
-// fractional value zeroes rather than truncates (9.9 truncated to 9 would
-// silently point at a different entity). Integral float forms are
-// accepted ("9.0" -> 9, "1e3" -> 1000), padded numeric strings are
-// accepted (" 12 " -> 12), and the accepted range is pinned to
-// [0, math.MaxInt32] - real-world ids are non-negative int32s, so
-// negatives and larger values decode to 0. Widen the bound by copying the
-// policy and raising MaxValue.
+// TolerantZero returns the policy for an upstream id field where one bad
+// value must not fail the record: any odd shape or invalid value decodes to
+// 0, except a malformed JSON string, which is an error. Integral float forms
+// and padded numeric strings are accepted, a fractional value zeroes rather
+// than truncates, and the range is [0, math.MaxInt32]; copy the policy and
+// raise MaxValue to widen it. README "The three policies" gives the reasons.
 func TolerantZero() Policy {
 	return Policy{
 		MinValue:         0,
