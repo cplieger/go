@@ -63,7 +63,7 @@ webbundle.Entry{Name: "sw", Path: "src/sw.ts", Kind: webbundle.Classic, URL: "/s
 	Allow: []string{"@cplieger/ui/worker"}}
 ```
 
-Its source is two lines:
+Its source is two statements and the declaration of `CP_BUILD`:
 
 ```ts
 import { startWorker } from "@cplieger/ui/worker";
