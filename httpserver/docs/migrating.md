@@ -2,7 +2,7 @@
 
 This page lists, newest first, what each breaking release of httpserver asks you to change. Do the edits of every release between your version and the new one, oldest first. The move from v1 is the README's [Moving from v1](../README.md#moving-from-v1) list.
 
-## Upgrading to v3.0.0-dev.25
+## Upgrading to v3.0.0-dev.27
 
 This release adds the [two-port listener](listener.md): an HTTPS port under a local root your app creates once and keeps, and a plain HTTP port behind a gate. An app moves onto it by the steps in that page's [Wiring it](listener.md#wiring-it). Every app, on the listener or not, makes these edits:
 
@@ -19,6 +19,13 @@ Four other changes ask for no edit, but an operator or a test may notice them:
 2. An app behind a TLS-terminating proxy that forwards `X-Forwarded-Proto: https` now sends HSTS on those answers. A browser that has cached the policy keeps using HTTPS for that name for the whole `max-age`, which is hard to undo, so serve HTTPS on every name in the list before the header goes out.
 3. `RequestMetric` gains `Refusal`, and the access line a `refusal` attribute, naming the code a gate refused the request with, a protocol surface's 200 refusal included. `AddLogAttrs` drops an attribute named `refusal`.
 4. httpserver now requires `github.com/cplieger/go/health/v2` for `ConditionCodes`, one more module in your graph, which an app on the conditions kit already has. `CodeSpecs` gains `auth_https_required` (403) and `forwarded_proto_required` (400).
+
+## Upgrading to v3.0.0-dev.26
+
+`DecodeJSONInto` and `DecodeBody` now admit a Unicode noncharacter, such as U+FFFE or U+FDD0, raw or escaped, in a member name or a value. They refused it with `jsonx.ErrInvalidUTF8`. A noncharacter is valid Unicode, and `encoding/json` writes it as it is, so a server now accepts the text its own encoder writes. Invalid UTF-8 and an escaped lone surrogate are still `jsonx.ErrInvalidUTF8`. Two edits:
+
+1. If a handler relied on the decoder refusing a noncharacter, check the field yourself after the call, for example with `unicode.Is(unicode.Noncharacter_Code_Point, r)` over its runes.
+2. If you decode a body yourself with `jsonx.Unmarshal` to make the refusals `DecodeJSONInto` makes, as step 2 of v3.0.0-dev.23 describes, delete `RefuseNoncharacters` from its `jsonx.Limits`. The decoders no longer set it, and jsonx removes the field.
 
 ## Upgrading to v3.0.0-dev.23
 

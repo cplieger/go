@@ -5,9 +5,11 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -199,15 +201,33 @@ func TestCloneDefaultTransport_errors_when_DefaultTransport_replaced(t *testing.
 	}
 }
 
-func TestNew_panics_when_init_found_no_transport(t *testing.T) {
-	saved := initTransport
-	t.Cleanup(func() { initTransport = saved })
-	initTransport = nil
-	defer func() {
-		msg, _ := recover().(string)
-		if !strings.Contains(msg, "http.DefaultTransport was not *http.Transport") {
-			t.Errorf("New panicked with %q, want the message naming http.DefaultTransport", msg)
-		}
-	}()
-	New(time.Second)
+// CloneDefaultTransport keeps a global transport's deprecated Dial when it
+// sets no DialContext. Not parallel: it replaces http.DefaultTransport.
+func TestCloneDefaultTransport_keeps_a_Dial_only_dialer(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	t.Cleanup(srv.Close)
+	var dials atomic.Int64
+	orig := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = orig })
+	//nolint:staticcheck // SA1019: the deprecated field is the case under test.
+	http.DefaultTransport = &http.Transport{Dial: func(network, addr string) (net.Conn, error) {
+		dials.Add(1)
+		return net.Dial(network, addr)
+	}}
+	tr, err := CloneDefaultTransport()
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL, http.NoBody)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := (&http.Client{Transport: tr}).Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if n := dials.Load(); n != 1 {
+		t.Errorf("the Dial function ran %d times, want 1", n)
+	}
 }

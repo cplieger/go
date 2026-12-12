@@ -32,13 +32,6 @@ type Limits struct {
 	// errors.Is can classify, while below that ceiling the refusal is this
 	// package's *LimitError.
 	MaxDepth int
-	// RefuseNoncharacters refuses a string holding a Unicode noncharacter
-	// (U+FDD0 to U+FDEF, and every code point ending in FFFE or FFFF), raw or
-	// escaped, as [ErrInvalidUTF8]. It is I-JSON's string rule (RFC 7493
-	// §2.1) for a server decoding request bodies. Leave it false to decode a
-	// third party's answers: a noncharacter is valid Unicode, and a service
-	// can store and send one.
-	RefuseNoncharacters bool
 	// RefuseUnknownFields refuses, as [ErrUnknownField], an object member
 	// that names no field of the struct it decodes into, at any depth,
 	// judged as encoding/json's Decoder.DisallowUnknownFields judges it. A

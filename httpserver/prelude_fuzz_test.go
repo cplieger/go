@@ -107,7 +107,7 @@ func FuzzDecodeBody(f *testing.F) {
 		}
 
 		if int64(len(body)) <= httpserver.MaxJSONBody {
-			lim := jsonx.Limits{MaxBytes: int(httpserver.MaxJSONBody), RefuseNoncharacters: true}
+			lim := jsonx.Limits{MaxBytes: int(httpserver.MaxJSONBody)}
 			if oracleOK := jsonx.Unmarshal(body, new(any), lim) == nil; ok != oracleOK {
 				t.Fatalf("DecodeBody=%v but jsonx.Unmarshal=%v (body=%q)", ok, oracleOK, body)
 			}
@@ -160,7 +160,7 @@ func checkStructDecode(t *testing.T, body []byte) {
 	if int64(len(body)) > httpserver.MaxJSONBody {
 		return
 	}
-	lim := jsonx.Limits{MaxBytes: int(httpserver.MaxJSONBody), RefuseNoncharacters: true, RefuseUnknownFields: true}
+	lim := jsonx.Limits{MaxBytes: int(httpserver.MaxJSONBody), RefuseUnknownFields: true}
 	oracle := jsonx.Unmarshal(body, new(fuzzForm), lim)
 	switch {
 	case string(bytes.Trim(body, " \t\r\n")) == "null":

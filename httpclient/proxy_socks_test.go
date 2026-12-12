@@ -1,12 +1,15 @@
 package httpclient_test
 
 import (
+	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -259,4 +262,192 @@ func TestProxyFunc_SOCKS5_failure_renders_no_login_or_target(t *testing.T) {
 			}
 		})
 	}
+}
+
+// socksScriptProxy is a SOCKS5 proxy that picks method, answers the login
+// with login when method is username/password, and answers CONNECT with
+// reply.
+func socksScriptProxy(t *testing.T, method byte, login []byte, reply byte) string {
+	t.Helper()
+	return rawProxy(t, func(c net.Conn) {
+		hdr := make([]byte, 2)
+		if _, err := io.ReadFull(c, hdr); err != nil {
+			return
+		}
+		if _, err := io.ReadFull(c, make([]byte, hdr[1])); err != nil {
+			return
+		}
+		if _, err := c.Write([]byte{5, method}); err != nil || method == 0xff {
+			return
+		}
+		if method == 2 {
+			if _, _, ok := readLogin(c); !ok {
+				return
+			}
+			if _, err := c.Write(login); err != nil {
+				return
+			}
+		}
+		if _, ok := readConnect(c); !ok {
+			return
+		}
+		_, _ = c.Write([]byte{5, reply, 0, 1, 0, 0, 0, 0, 0, 0})
+	})
+}
+
+// socksHangUpProxy is a SOCKS5 proxy that reads the whole greeting and closes
+// the connection: with an RST when reset is set, else with a FIN. Unread
+// bytes would turn the FIN into an RST.
+func socksHangUpProxy(t *testing.T, reset bool) string {
+	t.Helper()
+	return rawProxy(t, func(c net.Conn) {
+		hdr := make([]byte, 2)
+		if _, err := io.ReadFull(c, hdr); err != nil {
+			return
+		}
+		if _, err := io.ReadFull(c, make([]byte, hdr[1])); err != nil {
+			return
+		}
+		if reset {
+			_ = c.(*net.TCPConn).SetLinger(0)
+		}
+	})
+}
+
+// socksRefusal is a SOCKS5 proxy that takes the connection and then fails
+// the handshake, and the reason and IsTransient verdict every door must
+// report for it.
+type socksRefusal struct {
+	proxy     *url.URL
+	reason    string
+	markers   []string
+	transient bool
+	known     bool
+}
+
+func socksRefusals(t *testing.T) map[string]func(t *testing.T) socksRefusal {
+	t.Helper()
+	at := func(user *url.Userinfo, addr, reason string, transient, known bool) socksRefusal {
+		return socksRefusal{
+			proxy:  &url.URL{Scheme: "socks5h", User: user, Host: addr},
+			reason: reason, transient: transient, known: known, markers: markersFor(addr),
+		}
+	}
+	login := url.UserPassword(connectUser, connectPass)
+	auth := func(method byte, reply []byte, user *url.Userinfo) func(t *testing.T) socksRefusal {
+		return func(t *testing.T) socksRefusal {
+			t.Helper()
+			return at(user, socksScriptProxy(t, method, reply, 0), "proxy_auth_required", false, true)
+		}
+	}
+	cases := map[string]func(t *testing.T) socksRefusal{
+		"login_refused":        auth(2, []byte{1, 1}, login),
+		"login_bad_version":    auth(2, []byte{5, 0}, login),
+		"login_empty_user":     auth(2, []byte{1, 0}, url.UserPassword("", connectPass)),
+		"no_acceptable_method": auth(0xff, nil, login),
+		"reply_09_unassigned": func(t *testing.T) socksRefusal {
+			t.Helper()
+			return at(login, socksScriptProxy(t, 0, nil, 9), "proxy_refused", false, false)
+		},
+		"reset_mid_handshake": func(t *testing.T) socksRefusal {
+			t.Helper()
+			return at(login, socksHangUpProxy(t, true), "proxy_dial_failed", true, false)
+		},
+	}
+	for _, r := range loadProxyTable(t).SOCKSReplies {
+		cases[fmt.Sprintf("reply_%02d", r.Reply)] = func(t *testing.T) socksRefusal {
+			t.Helper()
+			return at(login, socksScriptProxy(t, 0, nil, byte(r.Reply)), r.HTTPClient, r.Transient, true)
+		}
+	}
+	return cases
+}
+
+// A SOCKS5 proxy that takes the connection and then refuses the login or the
+// CONNECT fails every door with a *ProxyConnectError, read from net/http's
+// own refusal: its reason and IsTransient verdict follow the refusal, the
+// "socks connect" *net.OpError stays reachable, and no login or proxy address
+// renders.
+func TestProxyConnectError_SOCKS5_refusal_through_every_door(t *testing.T) {
+	for name, mk := range socksRefusals(t) {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			for doorName, d := range doors(t) {
+				t.Run(doorName, func(t *testing.T) {
+					rc := mk(t)
+					err := d.run(t, proxyCase{proxy: rc.proxy}, "http://"+proxyTarget+"/")
+					checkSOCKSRefusal(t, err, rc, d.typed)
+				})
+			}
+		})
+	}
+}
+
+// A SOCKS5 proxy that never answers the greeting fails the handshake on the
+// connection's deadline, which reads proxy_dial_failed and a transient
+// timeout. The deadline is the connection's own: a request deadline would
+// race net/http's context error.
+func TestProxyConnectError_SOCKS5_handshake_deadline(t *testing.T) {
+	addr := stalledTLSProxy(t)
+	rc := socksRefusal{
+		proxy:  &url.URL{Scheme: "socks5h", User: url.UserPassword(connectUser, connectPass), Host: addr},
+		reason: "proxy_dial_failed", transient: true, markers: markersFor(addr),
+	}
+	client := proxyCase{proxy: rc.proxy}.newClient(t)
+	client.Timeout = 0
+	tr := client.Transport.(*http.Transport)
+	dial := tr.DialContext
+	tr.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+		c, err := dial(ctx, network, address)
+		if err == nil {
+			_ = c.SetDeadline(time.Now().Add(200 * time.Millisecond))
+		}
+		return c, err
+	}
+	target := "http://" + proxyTarget + "/"
+	t.Run("New client.Do", func(t *testing.T) {
+		err := get(t, client, target)
+		checkSOCKSRefusal(t, err, rc, false)
+		if got := httpclient.CauseOf(err); got != httpclient.CauseTimeout {
+			t.Errorf("CauseOf = %s, want timeout", got)
+		}
+	})
+	t.Run("Do", func(t *testing.T) {
+		_, err := doRawGet(t, client, target, httpclient.WithMaxAttempts(1))
+		checkSOCKSRefusal(t, err, rc, true)
+		if got := httpclient.CauseOf(err); got != httpclient.CauseTimeout {
+			t.Errorf("CauseOf = %s, want timeout", got)
+		}
+	})
+}
+
+func checkSOCKSRefusal(t *testing.T, err error, rc socksRefusal, typed bool) {
+	t.Helper()
+	if err == nil {
+		t.Fatal("request succeeded, want a SOCKS5 refusal")
+	}
+	safe := httpclient.LogSafeError(err)
+	for label, e := range map[string]error{"error": err, "LogSafeError": safe} {
+		if got := httpclient.IsTransient(e); got != rc.transient {
+			t.Errorf("IsTransient(%s) = %v, want %v", label, got, rc.transient)
+		}
+		if op, ok := errors.AsType[*net.OpError](e); !ok || op.Op != "socks connect" {
+			t.Errorf("errors.AsType[*net.OpError](%s) = %v; want the socks connect OpError", label, ok)
+		}
+	}
+	if _, ok := errors.AsType[*httpclient.ProxyConnectError](err); typed && !ok {
+		t.Errorf("error %q holds no *ProxyConnectError", safe)
+	}
+	if got := httpclient.SOCKSTextKnown(err); got != rc.known {
+		t.Errorf("SOCKSTextKnown = %v, want %v", got, rc.known)
+	}
+	assertRendersNone(t, "LogSafeError", safe, rc.markers)
+	pce, ok := httpclient.ProxyConnectErrorOf(err)
+	if !ok {
+		t.Fatalf("ProxyConnectErrorOf(%q) = false, want reason %s", safe, rc.reason)
+	}
+	if got := pce.ProxyConnectReason().String(); got != rc.reason {
+		t.Errorf("ProxyConnectReason() = %q, want %q", got, rc.reason)
+	}
+	assertRendersNone(t, "ProxyConnectErrorOf's value", pce, rc.markers)
 }

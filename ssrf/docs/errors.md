@@ -14,7 +14,7 @@ A `KindDNSFailed` error wraps the resolver's own error when the lookup failed. W
 
 `Value()` returns a refused value that is not a host, such as the scheme, the port text, the address or the zone identifier, and `""` when none is at fault. It arrives sanitized to one line and capped at 259 bytes, the longest `host:port` address, marker included.
 
-Both accessors hand back text your own caller supplied, the URL or host it asked you to reach, so the library leaves the decision to record it with you: write it into a message a person reads, not into a log line, unless you know that value is not a secret. Sanitizing bounds the damage a hostile value can do to a text sink, removing control and bidirectional characters while keeping `<` and `"`. It says nothing about confidentiality. An HTML page or a JSON document you build yourself still needs that format's own encoder.
+Both accessors hand back text your own caller supplied, the URL or host it asked you to reach, so write it into a message a person reads and keep it out of log records. Sanitizing bounds the damage a hostile value can do to a text sink, removing control and bidirectional characters while keeping `<` and `"`. It says nothing about confidentiality. An HTML page or a JSON document you build yourself still needs that format's own encoder.
 
 ## Kinds
 

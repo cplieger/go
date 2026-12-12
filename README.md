@@ -54,6 +54,7 @@ Nothing here imports a cplieger repository outside this one.
 | [`measure`](measure) | Gives your Go service a Prometheus `/metrics` endpoint with counters, gauges, histograms, state sets and process metrics, declaring each series' unit once for the page and your charts, using only the standard library. |
 | [`chartdata`](chartdata) | Turns those series into the data your charts draw: typed frames the `@cplieger/ui` chart elements take as they are, built from your store or sampled from the registry, and live events that change a chart already drawn. |
 | [`scheduler`](scheduler) | Lets your Go container run its job on an interval or an outside trigger, with no overlapping runs and a clean shutdown. |
+| [`toast`](toast) | Decides what a person using your Go app gets told, in the app and as a browser push, from a table of kinds your app raises inside its own store transactions. |
 | [`filesafe`](filesafe) | Writes files from Go so that a crash or a power loss leaves the complete old content or the complete new content, never a partial file. |
 | [`keylock`](keylock) | Gives your Go code one lock per key, so work on one file, user or record waits for itself while work on other keys runs. |
 
@@ -62,7 +63,7 @@ Nothing here imports a cplieger repository outside this one.
 | Module | What it does |
 | --- | --- |
 | [`wiregen`](wiregen) | Generates TypeScript types, validating JSON decoders, a typed HTTP client and an OpenAPI 3.1 document from your Go structs and endpoint table, so your TypeScript front end checks every payload your Go server sends. |
-| [`webbundle`](webbundle) | Builds your single-page app's web bundle at build time with esbuild: content-hashed scripts and stylesheets, shells that name them, licence notices, icons and the manifest `httpserver` serves. |
+| [`webbundle`](webbundle) | Builds your single-page app's web bundle at build time with esbuild: content-hashed scripts and stylesheets, shells that name them, licence notices, icons drawn from one SVG mark and the manifest `httpserver` serves. |
 
 ### Testing
 

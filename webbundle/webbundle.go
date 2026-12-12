@@ -14,51 +14,66 @@ import (
 )
 
 // Config is one app's bundle: where its sources are, where the tree goes,
-// and what it holds.
-//
-// Manifest's members pass through to the built manifest, which gains
-// "icons" from IconPNGs; each "src" member names a file by its
-// path from the manifest's folder, written as a hashed asset and named by
-// its served URL. Its id, start_url, scope, shortcut urls and
-// share_target.action are root-relative, and all but id lie inside scope.
+// and what it holds. Brand, ThemeColor and Manifest are required: Build
+// draws every icon, writes the manifest and puts the head block in every
+// shell (docs/icons.md).
 type Config struct {
-	Define   map[string]string  // esbuild defines, each value JSON
-	IconPNGs map[IconPNG]string // Icon's committed PNGs under Src, each at its key's purpose and size
-	Src      string             // the static-src root, holding package.json and node_modules
+	Define map[string]string // esbuild defines, each value JSON; BUNDLE_URLS and CP_BUILD are Build's own
+	Src    string            // the static-src root, holding package.json and node_modules
 	// Build clears Out and writes it in place, so one build writes an Out at
 	// a time, Out holds no mount point, and Out and its parent are writable
 	// only by the user running the build, as with any build output.
-	Out            string   // the output tree the UI package embeds, cleared but its .gitignore
-	PagesFile      string   // the TypeScript page table under Src; "" is "pages.gen.ts"
-	APIPrefix      string   // the API's path prefix ("/api"), as httpserver.SPAConfig.APIPrefix
-	PageCorpusFile string   // the page corpus under Src; "" is "pages.corpus.gen.json"
-	Icon           string   // the app's icon, an SVG under Src linked as the tab icon, with IconPNGs; "" is none
-	Manifest       string   // the web app manifest, a JSON file under Src; "" writes none
-	Shells         []string // the shells under Src; nil is ["index.html"]
+	Out            string     // the output tree the UI package embeds, cleared but its .gitignore
+	PagesFile      string     // the TypeScript page table under Src; "" is "pages.gen.ts"
+	APIPrefix      string     // the API's path prefix ("/api"), as httpserver.SPAConfig.APIPrefix
+	PageCorpusFile string     // the page corpus under Src; "" is "pages.corpus.gen.json"
+	Brand          Brand      // the mark every icon is drawn from
+	ThemeColor     ThemeColor // ui's shell and page colours per theme, as hex
+	Manifest       Manifest   // the app's own manifest members
+	Shells         []string   // the shells under Src; nil is ["index.html"]
 	Entries        []Entry
 	Pages          []Page   // the UI package's pages
 	Packages       []string // npm packages a bundle may include; nil is ["@cplieger/*"]
 }
 
-// IconPNG keys one committed PNG of Config.IconPNGs. PurposeAny needs one
-// at each of 32, 180, 192 and 512 px; PurposeMaskable and PurposeMonochrome
-// are each optional, need the manifest, and then need one at each of 192
-// and 512 px.
-type IconPNG struct {
-	Purpose IconPurpose
-	Size    int // in px, the PNG being square
+// Brand is the app's mark and the fill behind it. Every icon PNG is drawn
+// from it; docs/icons.md gives each composition.
+type Brand struct {
+	Mark       string // required: an SVG under Src, one shape drawn in currentColor
+	Tile       string // optional: an SVG under Src drawn full-bleed in place of the generated tile
+	Maskable   string // optional: an SVG under Src drawn full-bleed in place of the generated maskable icon
+	Monochrome string // optional: an SVG under Src whose alpha replaces the generated silhouette
+	Fill       string // required: the opaque "#rrggbb" behind the mark
 }
 
-// IconPurpose is the purpose a manifest lists an icon with
-// (https://www.w3.org/TR/appmanifest/#purpose-member).
-type IconPurpose string
+// ThemeColor is ui's header and page colours in each theme, as sRGB hex.
+// The app's bundle program decodes it from the JSON file ui's
+// cp-shell-colours writes for the app's seeds (ui docs/design-colour.md).
+type ThemeColor struct {
+	Light Colours `json:"light"`
+	Dark  Colours `json:"dark"`
+}
 
-// The icon purposes.
-const (
-	PurposeAny        IconPurpose = ""           // the tab and touch icons, and listed with no purpose, which is "any"
-	PurposeMaskable   IconPurpose = "maskable"   // drawn inside a mask's safe zone, listed only in the manifest
-	PurposeMonochrome IconPurpose = "monochrome" // one colour on transparency the platform tints, listed only in the manifest
-)
+// Colours is one theme's pair, each "#rrggbb".
+type Colours struct {
+	Shell string `json:"shell"` // --cp-shell-bg: the theme-color meta, the manifest's theme_color
+	Page  string `json:"page"`  // --cp-surface-page: the manifest's background_color
+}
+
+// Manifest is the app's own manifest members; Build writes the rest.
+type Manifest struct {
+	Name        string     // required: install dialogs; 1 to 45 runes
+	ShortName   string     // required: under the icon and in launchers; 1 to 12 runes
+	Description string     // required: Chromium's install dialog; 1 to 300 runes
+	Shortcuts   []Shortcut // at most 3
+}
+
+// Shortcut is one jump-list, Dock-menu, launcher or long-press entry.
+type Shortcut struct {
+	Name string // required: 1 to 45 runes
+	URL  string // required: a root-relative path, at most 512 bytes
+	Icon string // required: a @cplieger/ui icon name, such as "library"
+}
 
 // EntryKind is how an entry is built.
 type EntryKind string
@@ -73,11 +88,11 @@ const (
 // Entry is one bundle entry point.
 //
 // A Forbid or Allow item names an npm package ("@scope/name"), a file a
-// package exports ("@scope/name/sub") or a path under Src ("src/wire", or
-// "./<path>" where it is also a package name), by whole path segments. Both
-// judge only the files whose code the entry ships; the entry file is exempt,
-// and an item that can match no input fails the build. docs/configuration.md
-// gives the full rules.
+// package exports ("@scope/name/sub") and what it reaches inside the
+// package, or a path under Src ("src/wire", or "./<path>" where it is also a
+// package name), by whole path segments. Both judge only the files whose
+// code the entry ships; the entry file is exempt, and an item that can match
+// no input fails the build. docs/configuration.md gives the full rules.
 type Entry struct {
 	Name string // the logical name, [a-z][a-z0-9_]*: "/<Name>.js" or "/<Name>.css" in a shell
 	Path string // the source file under Src
@@ -92,6 +107,11 @@ type Entry struct {
 	URL    string
 	Forbid []string // items its imports may not reach
 	Allow  []string // when set, the only items its imports may reach
+	// Precache marks the service worker entry: a Classic entry at URL
+	// "/sw.js". After every other file of the tree is written, Build puts one
+	// statement defining CP_BUILD at the top of its output, after a leading
+	// "use strict" directive.
+	Precache bool
 }
 
 // Result is what a build wrote.
@@ -116,7 +136,7 @@ type Output struct {
 // reads the shells, then clears Out but Out/.gitignore and writes into it: a
 // refusal before that leaves Out as it was, and a failure after it leaves
 // Out without bundle.json. Two builds of the same inputs write the same
-// bytes.
+// bytes on one CPU architecture.
 func Build(c Config) (Result, error) { //nolint:gocritic // hugeParam: read once per build, and a value keeps the caller's config unshared
 	b, err := newBuild(&c)
 	if err != nil {
@@ -158,6 +178,9 @@ func (b *build) readShells() ([]shell, []bool, error) {
 			return nil, nil, err
 		}
 		for _, l := range sh.refs {
+			if e := &b.entries[l.entry]; e.Precache {
+				return nil, nil, fmt.Errorf("webbundle: shell %s names the precache entry %q (%s); a page loading it would run the service worker's code in a window", name, e.Name, logicalPath(e))
+			}
 			named[l.entry] = true
 		}
 		shells = append(shells, sh)
@@ -186,7 +209,7 @@ func (b *build) write(t *tree, shells []shell, named []bool) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	head, err := b.writeIcons(t)
+	icons, err := b.writeIcons(t)
 	if err != nil {
 		return Result{}, err
 	}
@@ -195,10 +218,10 @@ func (b *build) write(t *tree, shells []shell, named []bool) (Result, error) {
 			return Result{}, fmt.Errorf("webbundle: classic entry %q is named by no shell and read by no module entry, through BUNDLE_URLS or its URL", e.Name)
 		}
 	}
-	if werr := writeShells(t, shells, eb.paths, head); werr != nil {
+	if werr := writeShells(t, shells, eb.paths, headBlock(&b.theme, &icons)); werr != nil {
 		return Result{}, werr
 	}
-	for _, f := range b.iconFiles() {
+	for _, f := range icons.files {
 		if pkg, root := packageOf(f); pkg != "" {
 			eb.pkgs.add(pkg, root, f)
 		} else {
@@ -207,6 +230,9 @@ func (b *build) write(t *tree, shells []shell, named []bool) (Result, error) {
 	}
 	if nerr := writeNotices(t, b.src, eb.pkgs, eb.own); nerr != nil {
 		return Result{}, nerr
+	}
+	if perr := b.writeBuildID(t, eb.paths, &icons); perr != nil {
+		return Result{}, perr
 	}
 	entries := make([]httpserver.BundleEntry, len(b.entries))
 	for i, e := range b.entries {
@@ -220,9 +246,9 @@ func (b *build) write(t *tree, shells []shell, named []bool) (Result, error) {
 }
 
 // writeShells renders every shell into t.
-func writeShells(t *tree, shells []shell, paths []string, head [][]html.Attribute) error {
+func writeShells(t *tree, shells []shell, paths []string, block []html.Token) error {
 	for _, sh := range shells {
-		body, err := sh.render(paths, head)
+		body, err := sh.render(paths, block)
 		if err != nil {
 			return err
 		}
