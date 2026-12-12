@@ -274,7 +274,7 @@ func WithValues(label string, values ...string) Option {
 // combination of the declared lists. Seed the values known at start, from
 // configuration. It is a construction error on an unlabeled instrument, an
 // info series, a collector's [Desc], whose series a read function produces,
-// and an instrument whose labels all declare their values.
+// and an instrument whose [WithValues] lists leave each set empty.
 func WithSeed(labelSets ...[]string) Option {
 	return func(o *options) {
 		o.seeds = make([][]string, len(labelSets))
