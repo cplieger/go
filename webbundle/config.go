@@ -226,11 +226,11 @@ func (b *build) checkEntries(entries []Entry) error {
 	return checkPrecache(b.entries)
 }
 
-// checkPrecache refuses Precache on any entry but a classic one at
-// precacheURL; checkEntryURLs keeps that URL to one entry.
+// checkPrecache refuses Precache on any entry but the one at precacheURL;
+// checkEntryURLs, which runs first, keeps a URL to one classic entry.
 func checkPrecache(entries []Entry) error {
 	for _, e := range entries {
-		if e.Precache && (e.Kind != Classic || e.URL != precacheURL) {
+		if e.Precache && e.URL != precacheURL {
 			return fmt.Errorf("webbundle: %s entry %q at URL %q has Precache; the precache entry is a classic entry at URL %q, the URL ui's controller registers", e.Kind, e.Name, e.URL, precacheURL)
 		}
 	}
