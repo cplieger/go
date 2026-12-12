@@ -24,7 +24,21 @@
     {"fixture": "unresolvable_name", "scheme": "http", "httpclient": "proxy_lookup_failed", "ssrf": "lookup_failed", "cause": "dns", "transient": true},
     {"fixture": "untrusted_certificate", "scheme": "https", "httpclient": "proxy_tls_failed", "ssrf": "tls_failed", "cause": "tls", "transient": false},
     {"fixture": "tls_alert", "scheme": "https", "httpclient": "proxy_tls_failed", "ssrf": "tls_failed", "cause": "tls", "transient": false},
-    {"fixture": "stalled_tls_handshake", "scheme": "https", "httpclient": "proxy_dial_failed", "ssrf": "timeout", "cause": "timeout", "transient": true, "note": "ssrf names a handshake past its deadline timeout; httpclient reads it as proxy_dial_failed with CauseTimeout"}
+    {"fixture": "stalled_tls_handshake", "scheme": "https", "httpclient": "proxy_dial_failed", "ssrf": "timeout", "cause": "timeout", "transient": true, "note": "ssrf names a handshake past its deadline timeout; httpclient reads it as proxy_dial_failed with CauseTimeout"},
+    {"fixture": "connect_hang_up", "scheme": "http", "httpclient": "proxy_dial_failed", "ssrf": "closed", "cause": "reset", "transient": true},
+    {"fixture": "connect_hang_up", "scheme": "https", "httpclient": "proxy_dial_failed", "ssrf": "closed", "cause": "reset", "transient": true, "note": "the proxy closes the TCP connection under TLS; a TLS close_notify instead stays untyped in httpclient"},
+    {"fixture": "connect_no_answer", "scheme": "http", "httpclient": "proxy_dial_failed", "ssrf": "timeout", "cause": "timeout", "transient": true, "note": "httpclient bounds the answer at 59 seconds, under net/http's minute; ssrf at its 10-second handshake bound"},
+    {"fixture": "socks_hang_up", "scheme": "socks5", "httpclient": "proxy_dial_failed", "ssrf": "closed", "cause": "reset", "transient": true}
+  ],
+  "socks_replies": [
+    {"reply": 1, "httpclient": "proxy_unavailable", "ssrf": "unavailable", "transient": true},
+    {"reply": 2, "httpclient": "proxy_refused", "ssrf": "refused", "transient": false},
+    {"reply": 3, "httpclient": "proxy_unavailable", "ssrf": "unavailable", "transient": true},
+    {"reply": 4, "httpclient": "proxy_unavailable", "ssrf": "unavailable", "transient": true},
+    {"reply": 5, "httpclient": "proxy_unavailable", "ssrf": "unavailable", "transient": true},
+    {"reply": 6, "httpclient": "proxy_unavailable", "ssrf": "unavailable", "transient": true},
+    {"reply": 7, "httpclient": "proxy_refused", "ssrf": "refused", "transient": false},
+    {"reply": 8, "httpclient": "proxy_refused", "ssrf": "refused", "transient": false}
   ],
   "proxy_urls": [
     {"url":"http://proxy:3128", "proxy_func":"accept", "check_proxy_url":"accept", "relation":"agree"},

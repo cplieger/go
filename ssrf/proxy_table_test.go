@@ -1,13 +1,18 @@
 package ssrf
 
 import (
+	"bufio"
 	"bytes"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"net/url"
 	"os"
@@ -33,6 +38,10 @@ type sharedProxyTable struct {
 		Scheme  string `json:"scheme"`
 		SSRF    string `json:"ssrf"`
 	} `json:"dial_failures"`
+	SOCKSReplies []struct {
+		SSRF  string `json:"ssrf"`
+		Reply int    `json:"reply"`
+	} `json:"socks_replies"`
 	ProxyURLs []struct {
 		URL           string `json:"url"`
 		ProxyFunc     string `json:"proxy_func"`
@@ -111,8 +120,32 @@ func TestSharedProxyTable_connectAnswers(t *testing.T) {
 	}
 }
 
-// Each failure to reach the proxy fails a dial through WithProxy with the
-// table's label. The stalled handshake waits out the 10-second bound.
+// Each SOCKS5 CONNECT reply code splits as the table says.
+func TestSharedProxyTable_socksReplies(t *testing.T) {
+	t.Parallel()
+	for _, row := range loadSharedProxyTable(t).SOCKSReplies {
+		t.Run(strconv.Itoa(row.Reply), func(t *testing.T) {
+			t.Parallel()
+			want, ok := proxyReasonByLabel(row.SSRF)
+			if !ok {
+				t.Fatalf("ssrf label %q is no ProxyReason", row.SSRF)
+			}
+			client, server := net.Pipe()
+			defer client.Close()
+			go func() {
+				defer server.Close()
+				_, _ = server.Write([]byte{socksVersion, byte(row.Reply), 0, socksATypIPv4, 0, 0, 0, 0, 0, 0})
+			}()
+			if got, _ := socks5Reply(client); got != want {
+				t.Errorf("SOCKS5 reply %d = %v, want %v", row.Reply, got, want)
+			}
+		})
+	}
+}
+
+// Each failure to reach the proxy, or of the proxy before the tunnel is up,
+// fails a dial through WithProxy with the table's label. The stalled
+// handshake and the unanswered CONNECT wait out the 10-second bound.
 func TestSharedProxyTable_dialFailures(t *testing.T) {
 	t.Parallel()
 	for _, row := range loadSharedProxyTable(t).DialFailures {
@@ -123,6 +156,7 @@ func TestSharedProxyTable_dialFailures(t *testing.T) {
 				t.Fatalf("ssrf label %q is no ProxyReason", row.SSRF)
 			}
 			u := &url.URL{Scheme: row.Scheme, User: url.UserPassword(proxyUser, proxyPassword)}
+			opts := []TransportOption{WithResolver(nameResolver{"example.com": {publicV4}})}
 			switch row.Fixture {
 			case "closed_port":
 				u.Host = closedPort(t)
@@ -134,10 +168,18 @@ func TestSharedProxyTable_dialFailures(t *testing.T) {
 				u.Host = alertingTLSProxy(t)
 			case "stalled_tls_handshake":
 				u.Host = stalledTLSProxy(t)
+			case "connect_hang_up", "connect_no_answer":
+				var roots *x509.CertPool
+				u.Host, roots = connectThenProxy(t, row.Scheme == "https", row.Fixture == "connect_no_answer")
+				if roots != nil {
+					opts = append(opts, WithProxyTLS(&tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}))
+				}
+			case "socks_hang_up":
+				u.Host = socksHangUpProxy(t)
 			default:
 				t.Fatalf("unknown fixture %q", row.Fixture)
 			}
-			client := proxiedClient(t, nil, WithProxy(proxyAt(u)), WithResolver(nameResolver{"example.com": {publicV4}}))
+			client := proxiedClient(t, nil, append(opts, WithProxy(proxyAt(u)))...)
 			body, err := getBody(t, client, "https://example.com/")
 			if pe, ok := errors.AsType[*ProxyError](err); !ok || pe.Reason != want {
 				t.Errorf("GET = %q, %v; want a *ProxyError with reason %s", body, err, want)
@@ -231,6 +273,56 @@ func alertingTLSProxy(t *testing.T) string {
 		_, _ = c.Read(make([]byte, 1024))
 		_, _ = c.Write([]byte{0x15, 0x03, 0x03, 0x00, 0x02, 0x02, 0x28})
 		_, _ = io.Copy(io.Discard, c)
+	})
+}
+
+// connectThenProxy reads every CONNECT head, over TLS with a certificate
+// roots trusts when useTLS is set, then closes the TCP connection, or holds
+// it unanswered when hold is set.
+func connectThenProxy(t *testing.T, useTLS, hold bool) (addr string, roots *x509.CertPool) {
+	t.Helper()
+	var cfg *tls.Config
+	if useTLS {
+		srv := httptest.NewUnstartedServer(http.NotFoundHandler())
+		srv.StartTLS()
+		t.Cleanup(srv.Close)
+		roots = x509.NewCertPool()
+		roots.AddCert(srv.Certificate())
+		cfg = srv.TLS.Clone()
+	}
+	return rawProxy(t, func(c net.Conn) {
+		var rw io.ReadWriter = c
+		if cfg != nil {
+			tc := tls.Server(c, cfg)
+			if tc.Handshake() != nil {
+				return
+			}
+			rw = tc
+		}
+		br := bufio.NewReader(rw)
+		for {
+			line, err := br.ReadString('\n')
+			if err != nil {
+				return
+			}
+			if line == "\r\n" {
+				break
+			}
+		}
+		if hold {
+			_, _ = io.Copy(io.Discard, rw)
+		}
+	}), roots
+}
+
+// socksHangUpProxy reads a whole SOCKS5 greeting and closes the connection.
+func socksHangUpProxy(t *testing.T) string {
+	t.Helper()
+	return rawProxy(t, func(c net.Conn) {
+		hdr := make([]byte, 2)
+		if _, err := io.ReadFull(c, hdr); err == nil {
+			_, _ = io.ReadFull(c, make([]byte, hdr[1]))
+		}
 	})
 }
 
