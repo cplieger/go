@@ -4,16 +4,31 @@ import (
 	"context"
 	"net"
 	"net/http"
+	"os"
+	"os/exec"
 	"reflect"
 	"testing"
 	"unsafe"
 )
 
+const cleanDefaultEnv = "HTTPCLIENT_TEST_CLEAN_DEFAULT_TRANSPORT"
+
 // baseTransport matches net/http's DefaultTransport in every exported field
 // but Proxy, its dialer included, so a Go release that changes a default
-// fails here and is taken on purpose. Not parallel: other tests change the
-// global's Proxy for their duration.
+// fails here and is taken on purpose. The comparison runs in a child process:
+// a Clone of the global or a first request through it fills its
+// TLSClientConfig, TLSNextProto and HTTP2, so any earlier test in the same
+// process would leave the global no longer net/http's default.
 func TestBaseTransport_matches_net_http_DefaultTransport(t *testing.T) {
+	if os.Getenv(cleanDefaultEnv) == "" {
+		t.Parallel()
+		cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^"+t.Name()+"$", "-test.v")
+		cmd.Env = append(os.Environ(), cleanDefaultEnv+"=1")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("the run in a clean process failed: %v\n%s", err, out)
+		}
+		return
+	}
 	def, ok := http.DefaultTransport.(*http.Transport)
 	if !ok {
 		t.Fatalf("http.DefaultTransport is %T, want *http.Transport", http.DefaultTransport)

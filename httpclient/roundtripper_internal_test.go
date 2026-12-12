@@ -43,16 +43,13 @@ func TestSchedule_run_surfaces_sleep_error(t *testing.T) {
 
 // TestRetryRoundTripper_transport_defaults_when_next_nil pins the nil-transport
 // fallback: a zero value and NewRetryRoundTripper(nil, ...) both send through
-// one proxy-cleared transport that is not http.DefaultTransport.
+// sharedDirect, which has no Proxy.
 func TestRetryRoundTripper_transport_defaults_when_next_nil(t *testing.T) {
 	for name, rt := range map[string]*RetryRoundTripper{
 		"zero value":                {},
 		"NewRetryRoundTripper(nil)": NewRetryRoundTripper(nil, TransportConfig{}),
 	} {
 		got := rt.transport()
-		if got == http.DefaultTransport {
-			t.Errorf("%s: transport() is http.DefaultTransport, want a private clone", name)
-		}
 		tr, ok := got.(*http.Transport)
 		if !ok || tr != sharedDirect {
 			t.Errorf("%s: transport() = %T, want the shared direct transport", name, got)
