@@ -491,6 +491,36 @@ func TestBuildAllowHoldsTheClosure(t *testing.T) {
 		c.Entries[2].Allow = []string{"@cplieger/fixture-ui/worker"}
 		mustBuild(t, c)
 	})
+	// Module entries share one esbuild run and one metafile, so another
+	// module entry importing the export must not cover the file for app.
+	for name, other := range map[string]bool{"ModuleEntryOffTheExportsGraph": false, "ModuleEntryOffTheExportsGraphBesideAnother": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c := withOtherModule(t, uiFiles(themeTokens), other)
+			c.Entries[0].Allow = []string{"@cplieger/fixture-ui/theme"}
+			buildRefused(t, c, "\"app\"", "bundles node_modules/@cplieger/fixture-ui/src/tokens.js, which its Allow does not name", "src/app.ts -> node_modules/@cplieger/fixture-ui/src/tokens.js")
+			unbuilt(t, c.Out)
+		})
+	}
+}
+
+// withOtherModule is the fixture with extra, an app entry importing
+// @cplieger/fixture-ui/tokens itself, and, when other is set, a second module
+// entry the shell loads, importing @cplieger/fixture-ui/theme, whose file
+// imports tokens.js.
+func withOtherModule(t *testing.T, extra files, other bool) webbundle.Config {
+	t.Helper()
+	f := files{
+		"src/app.ts":   "import { dark } from \"@cplieger/fixture-ui/tokens\";\nconsole.log(dark);\n",
+		"src/other.ts": "import { apply } from \"@cplieger/fixture-ui/theme\";\napply();\n",
+	}
+	maps.Copy(f, extra)
+	c := newFixture(t, f)
+	if other {
+		c.Entries = append(c.Entries, webbundle.Entry{Name: "other", Path: "src/other.ts", Kind: webbundle.Module})
+		writeFiles(t, c.Src, files{"index.html": strings.Replace(fixtureShell, "</body>", "<script type=\"module\" src=\"/other.js\"></script>\n</body>", 1)})
+	}
+	return c
 }
 
 // Forbid and Allow share one matcher, so a Forbid item of each shape fires.
@@ -565,6 +595,16 @@ func TestBuildForbidMatchesEveryShape(t *testing.T) {
 				buildRefused(t, c, tc.want...)
 				return
 			}
+			mustBuild(t, c)
+		})
+	}
+	// app reaches tokens.js itself; another module entry reaching it through
+	// the theme export, in the same esbuild run, does not make app reach theme.
+	for name, other := range map[string]bool{"ModuleEntryOffTheExportsGraph": false, "ModuleEntryOffTheExportsGraphBesideAnother": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c := withOtherModule(t, uiFiles(themeTokens), other)
+			c.Entries[0].Forbid = []string{"@cplieger/fixture-ui/theme"}
 			mustBuild(t, c)
 		})
 	}

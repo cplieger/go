@@ -204,7 +204,7 @@ func (b *build) checkClosure(m *metafile, i int) (pkgs packageRoots, own []strin
 	if err := insideSrc(&e, from); err != nil {
 		return nil, nil, err
 	}
-	reach := m.reach(&rules)
+	reach := m.reach(&rules, from)
 	pkgs = packageRoots{}
 	for _, in := range slices.Sorted(maps.Keys(m.shipped(&e))) {
 		if !ownInput(in) {
@@ -248,28 +248,33 @@ type closureRules struct{ forbid, allow []closureItem }
 // metafile.
 type itemReach map[*closureItem]map[string]bool
 
-// reach returns the inputs each package-file item of r covers in m: the
-// item's file in every installed copy of its package, and every file of that
-// copy the file reaches over imports that stay inside the copy. A file of
-// another package or of the app on the way is judged by its own item.
-func (m *metafile) reach(r *closureRules) itemReach {
+// reach returns the inputs each package-file item of r covers for the entry
+// whose import graph is from: the item's file in every installed copy of its
+// package the entry reaches, and every file of that copy the file reaches
+// over imports that stay inside the copy. A file of another package or of the
+// app on the way is judged by its own item. Module entries share one
+// metafile, so a copy only another entry reaches covers nothing.
+func (m *metafile) reach(r *closureRules, from map[string]string) itemReach {
 	reach := itemReach{}
 	for _, items := range [][]closureItem{r.forbid, r.allow} {
 		for i := range items {
-			it := &items[i]
-			if it.file == "" {
-				continue
+			if it := &items[i]; it.file != "" {
+				reach[it] = m.itemCovers(it, from)
 			}
-			covered := map[string]bool{}
-			for in := range m.Inputs {
-				if pkg, root := packageOf(in); pkg == it.pkg && strings.TrimPrefix(in, root+"/") == it.file {
-					m.walkPackage(in, root, covered)
-				}
-			}
-			reach[it] = covered
 		}
 	}
 	return reach
+}
+
+// itemCovers is reach for one package-file item.
+func (m *metafile) itemCovers(it *closureItem, from map[string]string) map[string]bool {
+	covered := map[string]bool{}
+	for in := range from {
+		if pkg, root := packageOf(in); pkg == it.pkg && strings.TrimPrefix(in, root+"/") == it.file {
+			m.walkPackage(in, root, covered)
+		}
+	}
+	return covered
 }
 
 // walkPackage adds start, and every input it reaches over imports between
