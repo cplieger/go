@@ -16,7 +16,8 @@ import (
 // binder sorts its members by their wire text and drops repeats before
 // Count and the handler, so a cursor or fingerprint binds the set, and an
 // answer writes it the same way, so it holds the uniqueItems its document
-// publishes.
+// publishes. An event's data is its publisher's to write sorted without
+// repeats, since httpwire writes no event.
 type setMarked interface{ Set() bool }
 
 // isSet reports whether t is a slice type declaring Set true.

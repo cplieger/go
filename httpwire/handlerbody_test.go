@@ -47,7 +47,7 @@ func TestHandlerInvalidBody(t *testing.T) {
 				t.Errorf("answered %d %s %v, want %d %s %v", rec.Code, env.Code, fieldCodes(env), tc.status, tc.code, tc.fields)
 			}
 			if tc.listed && env.Remediation != "Fix the fields the error names, then send the request again." {
-				t.Errorf("remediation %q, want ballot 11182's key-neutral sentence", env.Remediation)
+				t.Errorf("remediation %q, want the key-neutral sentence", env.Remediation)
 			}
 			if logged := sink.has("ERROR"); logged == tc.listed {
 				t.Errorf("an ERROR line logged = %v, want %v: %v", logged, !tc.listed, sink.all())

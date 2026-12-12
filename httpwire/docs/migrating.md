@@ -28,6 +28,7 @@ This dev tag accepts snake-case row names, answers errcode's field facts nativel
 6. A request's pointer member is omit-only: a `null` on one answers 400 `invalid_body` with a `malformed` field on the member, where the binder read it as absent. Leave the member out instead; clear a value through the row's own rule (a `clear` list). A member whose type decodes itself (`json.RawMessage`, a `json.Unmarshaler`) is still handed its `null`, a non-pointer one included, which answered `required`. Answers do not change.
 7. The typed stage now checks a JSON body by reading its tokens against the row's types, where it decoded a second, boxed copy of the body, so a large body's decode allocates a small multiple of its size where it allocated about 90 times it; a member whose type decodes itself is skipped by the check. No refusal changes.
 8. A list type declaring `Set()` publishes `uniqueItems: true`, httpwire writes it in an answer sorted with its repeats dropped, and its generated decoder refuses an answer that repeats an item.
+9. `held_limit`'s remediation is now "Wait for an open request or stream to end, then retry.", since a guard refuses with it past its cap on open streams as a hold does past its cap on held requests. The document changes, so `Wire-Version` moves and an open client reloads; regenerate the document and the generated client.
 
 ### Stored state
 

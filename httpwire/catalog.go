@@ -84,7 +84,7 @@ var libraryCodes = map[errcode.Code]errcode.Spec{
 	codeInFlight:        {Status: http.StatusConflict, Remediation: "Wait, then resend with the same Idempotency-Key to get the first request's answer.", NoEffect: true},
 	codeStoreFull:       {Status: http.StatusServiceUnavailable, Remediation: "Wait for earlier keyed requests to expire, then retry.", NoEffect: true},
 	"upgrade_required":  {Status: http.StatusBadRequest, Remediation: "Install the client release the message names.", NoEffect: true},
-	codeHeld:            {Status: http.StatusTooManyRequests, Remediation: "Wait for an open request to end, then retry.", NoEffect: true},
+	codeHeld:            {Status: http.StatusTooManyRequests, Remediation: "Wait for an open request or stream to end, then retry.", NoEffect: true},
 	codePerson:          {Status: http.StatusForbidden, Remediation: "Do this from a signed-in session; an API key cannot.", NoEffect: true},
 	codeStoreDown:       {Status: http.StatusServiceUnavailable, Remediation: "Wait for the server's data store to open, then retry.", NoEffect: true},
 	codeAccounts:        {Status: http.StatusServiceUnavailable, Remediation: "Wait for the server's account store to open, then retry.", NoEffect: true},

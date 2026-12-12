@@ -69,6 +69,16 @@ func TestKeyReusedAsksForACorrectedRequest(t *testing.T) {
 	}
 }
 
+// TestHeldLimitNamesStreams holds held_limit's remediation to both things
+// an app's cap may count, since a guard refuses with it past its open
+// streams' cap and a hold past its held requests'.
+func TestHeldLimitNamesStreams(t *testing.T) {
+	want := "Wait for an open request or stream to end, then retry."
+	if got, _ := newCatalog(t).Lookup("held_limit"); got.Remediation != want {
+		t.Errorf("remediation = %q, want %q", got.Remediation, want)
+	}
+}
+
 // TestOutcomeUnknownIsTheLibrarysCode holds outcome_unknown to its spec: 502,
 // not NoEffect, with method-neutral default words an app may replace, since
 // an unkeyed write answers it too.
