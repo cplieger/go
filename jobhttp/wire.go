@@ -207,7 +207,8 @@ type LineNumber int
 func (LineNumber) Range() (lo, hi int64) { return 0, 499 }
 
 // KindSet is a read's kind filter, sent as one kind parameter per kind,
-// 1 to 32 of them; their order and repeats change nothing.
+// 1 to 32 kind parameters, repeats counted; their order and repeats change
+// nothing in the answer.
 type KindSet []KindName
 
 // Count bounds a KindSet.

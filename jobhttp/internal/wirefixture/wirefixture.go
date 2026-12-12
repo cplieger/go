@@ -68,7 +68,7 @@ const (
 func Table(a *httpwire.Adapter) (*httpwire.Table, error) {
 	c, err := httpwire.NewCatalog(map[errcode.Code]httpwire.Spec{
 		codeAuthRequired:  {Status: http.StatusUnauthorized, Remediation: "Sign in, then resend the request.", NoEffect: true, PreLookup: true},
-		codeAuthForbidden: {Status: http.StatusForbidden, Remediation: "Ask for a role that may change jobs.", NoEffect: true, PreLookup: true},
+		codeAuthForbidden: {Status: http.StatusForbidden, Remediation: "Ask for a role that may use this request.", NoEffect: true, PreLookup: true},
 	})
 	if err != nil {
 		return nil, err

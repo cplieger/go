@@ -19,7 +19,7 @@ import (
 // codes in with jobhttp's provenance and binds every row from it.
 func TestAdapter(t *testing.T) {
 	r := newRig(t, newFaultStore())
-	a, err := jobhttp.Adapter(r.ex, wirefixture.Read, wirefixture.Write, isAdmin, canRead)
+	a, err := jobhttp.Adapter(r.ex, jobhttp.Access{Read: wirefixture.Read, Write: wirefixture.Write}, isAdmin, canRead)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,13 +62,13 @@ func TestAdapter(t *testing.T) {
 		t.Errorf("New(the fixture table, the start rows' bindings) = %v, want the job rows bound from the adapter", err)
 	}
 
-	if _, err := jobhttp.Adapter[payload](nil, wirefixture.Read, wirefixture.Write, isAdmin, canRead); err == nil {
+	if _, err := jobhttp.Adapter[payload](nil, jobhttp.Access{Read: wirefixture.Read, Write: wirefixture.Write}, isAdmin, canRead); err == nil {
 		t.Error("Adapter with no executor = nil error, want a refusal")
 	}
-	if _, err := jobhttp.Adapter(r.ex, wirefixture.Read, wirefixture.Write, nil, canRead); err == nil {
+	if _, err := jobhttp.Adapter(r.ex, jobhttp.Access{Read: wirefixture.Read, Write: wirefixture.Write}, nil, canRead); err == nil {
 		t.Error("Adapter with no admin predicate = nil error, want a refusal")
 	}
-	if _, err := jobhttp.Adapter(r.ex, wirefixture.Read, wirefixture.Write, isAdmin, nil); err == nil {
+	if _, err := jobhttp.Adapter(r.ex, jobhttp.Access{Read: wirefixture.Read, Write: wirefixture.Write}, isAdmin, nil); err == nil {
 		t.Error("Adapter with no read check = nil error, want a refusal")
 	}
 }
@@ -100,7 +100,7 @@ func TestNoYieldingKindSkipsTheWakeRow(t *testing.T) {
 // says why it answers none.
 func TestAdapterOwner(t *testing.T) {
 	r := newRig(t, newFaultStore())
-	a, err := jobhttp.Adapter(r.ex, wirefixture.Read, wirefixture.Write, isAdmin, canRead)
+	a, err := jobhttp.Adapter(r.ex, jobhttp.Access{Read: wirefixture.Read, Write: wirefixture.Write}, isAdmin, canRead)
 	if err != nil {
 		t.Fatal(err)
 	}

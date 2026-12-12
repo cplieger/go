@@ -10,8 +10,8 @@ It is licensed under Apache-2.0.
 
 jobhttp is built for apps that run long work from a button or an API call and show its progress in a browser.
 
-- A start that finds the same work already queued or running is refused with `409 job_running` instead of queuing a second job. The screen that started it already shows the live jobs, and `jobs.list?kind=` answers that job.
-- `jobs.list` and `jobs.history` read a set of kinds (`?kind=scan&kind=batch`) as one page with one exact total, and refuse a set naming a kind the caller may not read with `403 auth_forbidden`, so a page never shows "no jobs" for a kind the caller cannot see. A start inside the kind's window after that work ended, or while a proposing kind's ended job still holds its owner's proposal, is refused with `429 job_recent` and a `Retry-After` at the end of that wait.
+- A start that finds the same work already queued or running is refused with `409 job_running` instead of queuing a second job. The screen that started it already shows the live jobs, and `jobs.list?kind=` answers that job. A start inside the kind's window after that work ended, or while a proposing kind's ended job still holds its owner's proposal, is refused with `429 job_recent` and a `Retry-After` at the end of that wait.
+- `jobs.list` and `jobs.history` read a set of kinds (`?kind=scan&kind=batch`) as one page with one exact total, and refuse a set naming a kind the caller may not read with `403 auth_forbidden`, so a page never shows "no jobs" for a kind the caller cannot see.
 - A start whose answer was lost needs no key to recover: a scope runs one job at a time, so the kind's `jobs.list` and `jobs.history` show the job it started, or the one that answered it.
 - A batch job's answer counts its lines in each state: queued, running, done, skipped and review.
 - `jobs.list` and `jobs.get` merge the executor's live counts (queue position, progress, a yielded job's wake time) over the stored records, so one read shows both.
@@ -35,7 +35,7 @@ List the job rows' adapter on the table wiregen reads, add your start rows to it
 // refused authorization: record it there. canRead reports whether the
 // caller may read a kind's jobs, and every kind's for ""; a job of a kind it
 // refuses is absent from every row.
-jobs, err := jobhttp.Adapter(ex, read, write, isAdmin, canRead)
+jobs, err := jobhttp.Adapter(ex, jobhttp.Access{Read: read, Write: write}, isAdmin, canRead)
 if err != nil {
     return err
 }

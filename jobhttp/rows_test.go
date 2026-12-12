@@ -27,7 +27,7 @@ func TestEndpoints(t *testing.T) {
 		list, keyed        bool
 		changes            []string
 	}
-	a, err := jobhttp.Adapter(executorOf(t, scanSpec(nil)), wirefixture.Read, wirefixture.Write, isAdmin, canRead)
+	a, err := jobhttp.Adapter(executorOf(t, scanSpec(nil)), jobhttp.Access{Read: wirefixture.Read, Write: wirefixture.Write}, isAdmin, canRead)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -870,7 +870,7 @@
               "auth_forbidden": {
                 "no_effect": true,
                 "pre_lookup": true,
-                "remediation": "Ask for a role that may change jobs.",
+                "remediation": "Ask for a role that may use this request.",
                 "status": 403
               },
               "cross_origin_refused": {
@@ -1685,7 +1685,7 @@
               "auth_forbidden": {
                 "no_effect": true,
                 "pre_lookup": true,
-                "remediation": "Ask for a role that may change jobs.",
+                "remediation": "Ask for a role that may use this request.",
                 "status": 403
               },
               "host_not_allowed": {
@@ -2285,7 +2285,7 @@
               "auth_forbidden": {
                 "no_effect": true,
                 "pre_lookup": true,
-                "remediation": "Ask for a role that may change jobs.",
+                "remediation": "Ask for a role that may use this request.",
                 "status": 403
               },
               "host_not_allowed": {
@@ -3414,7 +3414,7 @@
               "auth_forbidden": {
                 "no_effect": true,
                 "pre_lookup": true,
-                "remediation": "Ask for a role that may change jobs.",
+                "remediation": "Ask for a role that may use this request.",
                 "status": 403
               },
               "cross_origin_refused": {
@@ -4098,7 +4098,7 @@
               "auth_forbidden": {
                 "no_effect": true,
                 "pre_lookup": true,
-                "remediation": "Ask for a role that may change jobs.",
+                "remediation": "Ask for a role that may use this request.",
                 "status": 403
               },
               "cross_origin_refused": {
@@ -4772,7 +4772,7 @@
               "auth_forbidden": {
                 "no_effect": true,
                 "pre_lookup": true,
-                "remediation": "Ask for a role that may change jobs.",
+                "remediation": "Ask for a role that may use this request.",
                 "status": 403
               },
               "cross_origin_refused": {
@@ -5464,7 +5464,7 @@
               "auth_forbidden": {
                 "no_effect": true,
                 "pre_lookup": true,
-                "remediation": "Ask for a role that may change jobs.",
+                "remediation": "Ask for a role that may use this request.",
                 "status": 403
               },
               "cross_origin_refused": {

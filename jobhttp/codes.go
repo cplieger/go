@@ -33,7 +33,7 @@ const (
 )
 
 // CodeSpecs answers the codes the job rows and the start rows answer, as
-// its own set for httpwire.NewCatalog. store_unavailable, which the rows
+// the Adapter's Specs. store_unavailable, which the rows
 // also answer, is httpwire's. job_capacity and queue_full have fixed catalog
 // delays; job_recent and job_committing carry a Retry-After on each answer.
 func CodeSpecs() map[errcode.Code]httpwire.Spec {
@@ -139,7 +139,7 @@ func storeRefusal(err error) error {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return err
 	}
-	return fmt.Errorf("%w: %w", err, scheduler.ErrStoreUnavailable)
+	return fmt.Errorf("%w: %w", scheduler.ErrStoreUnavailable, err)
 }
 
 // running is a start's refusal when the scheduler answered it with another

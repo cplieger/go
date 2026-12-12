@@ -32,22 +32,26 @@ const (
 	ChangeJobCounts = "job_counts"
 )
 
+// Access is the job rows' access: Read on jobs.list, jobs.get and
+// jobs.history, Write on jobs.cancel, jobs.dismiss and jobs.wake.
+type Access struct {
+	Read, Write httpwire.Access
+}
+
 // Adapter answers the job rows as one httpwire adapter, with CodeSpecs as
 // its codes, scheduler's sentinels and error types mapped to them as its
-// owner, and no stream topic: jobs.list, jobs.get and jobs.history take
-// read, and jobs.cancel, jobs.dismiss and jobs.wake write (a table whose
-// kinds never yield skips jobs.wake). canRead reports whether the caller may
-// read a kind's jobs, and every kind's for "": a job it may not read is
-// absent and its id answers job_unknown. admin is asked once per write, only
-// of a caller the job's Owner does not let act; its false is job_not_owned.
-// It refuses a nil e, admin or canRead.
-func Adapter[P any](e *scheduler.Executor[P], read, write httpwire.Access, admin func(ctx context.Context) bool, canRead func(ctx context.Context, kind string) bool) (*httpwire.Adapter, error) {
+// owner, and no stream topic. canRead reports whether the caller may read a
+// kind's jobs, and every kind's for "": a job it may not read is absent and
+// its id answers job_unknown. admin is asked once per write, only of a
+// caller the job's Owner does not let act; its false is job_not_owned. It
+// refuses a nil e, admin or canRead.
+func Adapter[P any](e *scheduler.Executor[P], access Access, admin func(ctx context.Context) bool, canRead func(ctx context.Context, kind string) bool) (*httpwire.Adapter, error) { //nolint:gocritic // hugeParam: read once at construction, and a value keeps the caller's access unshared
 	if e == nil || admin == nil || canRead == nil {
 		return nil, errors.New("jobhttp: Adapter needs an executor, an admin predicate and a read check")
 	}
 	return &httpwire.Adapter{
 		Name:      "jobhttp",
-		Endpoints: endpoints(read, write),
+		Endpoints: endpoints(access.Read, access.Write),
 		Bindings:  bindings(e, admin, canRead),
 		Specs:     CodeSpecs(),
 		Owners:    []*httpwire.Owner{owner()},

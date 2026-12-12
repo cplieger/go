@@ -399,7 +399,7 @@ func fixtureTable(t *testing.T, ex *scheduler.Executor[payload]) *httpwire.Table
 // tableWith answers the fixture table over ex with admin and read.
 func tableWith(t *testing.T, ex *scheduler.Executor[payload], admin func(context.Context) bool, read func(context.Context, string) bool) *httpwire.Table {
 	t.Helper()
-	a, err := jobhttp.Adapter(ex, wirefixture.Read, wirefixture.Write, admin, read)
+	a, err := jobhttp.Adapter(ex, jobhttp.Access{Read: wirefixture.Read, Write: wirefixture.Write}, admin, read)
 	if err != nil {
 		t.Fatal(err)
 	}
