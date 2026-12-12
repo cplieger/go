@@ -2,7 +2,7 @@
 
 ## Upgrading to v1.0.0-dev.35
 
-This dev tag accepts snake-case row names, answers errcode's field facts natively, maps error types and table-level owners to codes, lets a read row's handler answer a guard code its row lists and any row's handler answer `invalid_body` with field errors, refuses `null` on a request's pointer member, adds `Null[T]` for a member whose `null` means something, and folds an HTTP adapter library's one `Adapter` into each table that lists it. It requires `github.com/cplieger/go/errcode` v1.0.0-dev.6. httpwire now requires `github.com/cplieger/go/sse/v3` (for `sse.ValidTopic`), so an app's module graph gains it.
+This dev tag accepts snake-case row names, answers errcode's field facts natively, maps error types and table-level owners to codes, lets a read row's handler answer a guard code its row lists and any row's handler answer `invalid_body` with field errors, refuses `null` on a request's pointer member, adds `Null[T]` for a member whose `null` means something, and folds an HTTP adapter library's one `Adapter` into each table that lists it. The app API layer guide's rule 1.3 now serves the product API under `/api`, with no version segment. It requires `github.com/cplieger/go/errcode` v1.0.0-dev.6. httpwire now requires `github.com/cplieger/go/sse/v3` (for `sse.ValidTopic`), so an app's module graph gains it.
 
 ### Source
 
@@ -16,6 +16,7 @@ This dev tag accepts snake-case row names, answers errcode's field facts nativel
 8. A row may list `invalid_body` in its `Codes`, which `Derive` refused, and its handler answers it with `Fields` for a body rule its types cannot state: replace an app code such as `body_fields_conflict` with `invalid_body` and the same fields.
 9. A member whose `null` means something, which a `json.RawMessage` carried and its handler parsed, can be `httpwire.Null[T]{V, Valid}`, the `database/sql.Null[T]` shape: `null` decodes as `Valid` false, a `T` as `V` with `Valid` true, and the binder holds `V` to `T`'s bounds and `Values`. As a member it is required and may be `null`; a `*Null[T]` may also be left out. Answers may carry it too.
 10. Declare `Set() bool { return true }` on a list type whose order and repeats carry no meaning, such as a filter of kinds: the binder then sorts it by its members' wire text and drops repeats before `Count` and the handler, so a page cursor opens under the same set in any order. A list without the method keeps its order and repeats as before.
+11. Change the product table's `Prefix` from `/api/v1` to `/api` and your proxy rule, then regenerate the document and the generated client: rule 1.3 of the app API layer guide no longer puts a fixed `/v1` in the path, and the version still travels only in `Wire-Version`.
 
 ### Wire
 

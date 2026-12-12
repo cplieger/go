@@ -37,7 +37,7 @@ A row's name MUST be its area, any further dotted segments, then its verb, each 
 | `cancel` | a `POST` row |
 | `stream` | a `GET` row of kind `Stream` |
 
-Any other verb makes the row a custom method: a `GET` row when it only reads, otherwise a `POST` row, never a `PUT` or `DELETE` row. A custom method's path MUST end in one segment that is its verb with each `_` written as `-`, so `runners.stop_now` is `POST /api/v1/runners/{id}/stop-now`. A `GET` custom method ends in its verb the same way.
+Any other verb makes the row a custom method: a `GET` row when it only reads, otherwise a `POST` row, never a `PUT` or `DELETE` row. A custom method's path MUST end in one segment that is its verb with each `_` written as `-`, so `runners.stop_now` is `POST /api/runners/{id}/stop-now`. A `GET` custom method ends in its verb the same way.
 
 One declaration gives the router, the access checks, the document and the generated clients a single source, so they cannot disagree. The `<area>.<verb>` name is a design choice, and wiregen writes it into the document as the row's `operationId`. A reserved verb tells a client and a reviewer the row's method and answer from its name alone. AIP-136 ends a custom method's path in `:verb`; the path segment in its place is a design choice.
 
@@ -53,11 +53,11 @@ The document is rendered from the same Go types the handlers use, so a diff is t
 - Rests on: [Zalando rules 101][z101] and [192][z192], a specification kept in version control and published.
 - API: [`httpwire.Derive`][Derive], [`wiregen.Registry`][Registry] with `Table` and `OpenAPI`, [`Registry.Generate`][Generate], [`wiregen.WithTSDir`][WithTSDir] set to `web/src/api`, [`wiregen.WithOpenAPIFiles`][WithOpenAPIFiles], [`httpwire.WithSchema`][WithSchema].
 
-### 1.3 Serve the product API under `/api/v1` and carry its version in `Wire-Version`
+### 1.3 Serve the product API under `/api` and carry its version in `Wire-Version`
 
-The product table's `Prefix` MUST be `/api/v1`, unchanged across the app's major versions, and the API's version MUST travel only in `Wire-Version` (10.2), never in the path. An answer that a cache may store and whose content depends on the request's `Wire-Version` MUST carry `Vary: Wire-Version`. A reverse proxy in front of the app MUST pass `Wire-Version` through unchanged in both directions.
+The product table's `Prefix` MUST be `/api`, unchanged across the app's major versions, and the API's version MUST travel only in `Wire-Version` (10.2), never in the path. An answer that a cache may store and whose content depends on the request's `Wire-Version` MUST carry `Vary: Wire-Version`. A reverse proxy in front of the app MUST pass `Wire-Version` through unchanged in both directions.
 
-A fixed prefix keeps every link and stored URL valid across a major change, for the reason section 11 gives. Without `Vary`, a cache could serve an answer built for one document to a client built against another. A proxy that drops the header makes every keyed write answer `wire_mismatch` (409).
+A fixed prefix keeps every link and stored URL valid across a major change, for the reason section 11 gives. A version segment that never changes, such as `/api/v1`, would carry no information and suggest a `/v2`. Without `Vary`, a cache could serve an answer built for one document to a client built against another. A proxy that drops the header makes every keyed write answer `wire_mismatch` (409).
 
 - Rests on: [Zalando rules 113][z113] and [115][z115], no URL versioning. [RFC 9110 section 12.5.5][rfc9110-vary] for `Vary`.
 - API: [`Table.Prefix`][Table] and [`httpwire.WireVersion`][WireVersion]. httpwire sets `Wire-Version` and `Cache-Control: no-store` on every answer of a table, so no row's answer is stored by a cache and none needs `Vary`. The `Vary` rule binds an answer the app serves outside its tables.
@@ -451,7 +451,7 @@ A form left open while another person signs in on that browser would otherwise s
 
 ## 11. A second API
 
-A second API MUST be a second `httpwire.Table` with its own `Prefix` and its own committed document (1.2), built with its own `httpwire.New` and sharing the app's one catalog (3.3 above). Its wire types live in that contract's own package (section 9). Its version token's major number is the app's own. The token travels in the handshake or in a header the table reads, and MUST NOT be a segment of the URL path. A fixed path prefix that is not the version token, such as `/v1` kept unchanged across majors, MAY stay. A second API MAY be served by another role of the same binary, over a connection that role dialled.
+A second API MUST be a second `httpwire.Table` with its own `Prefix` and its own committed document (1.2), built with its own `httpwire.New` and sharing the app's one catalog (3.3 above). Its wire types live in that contract's own package (section 9). Its version token's major number is the app's own. The token travels in the handshake or in a header the table reads, and MUST NOT be a segment of the URL path. Its `Prefix` MUST NOT hold a fixed version segment such as `/v1` either, for the reason 1.3 gives. A second API MAY be served by another role of the same binary, over a connection that role dialled.
 
 The upgrade to that connection is a row of the table, bound through httpwire's upgrade binding from the upgrade tag. httpwire admits the upgrade request through the client floor, the cross-origin check (which runs on the upgrade `GET` as on a write), the guard, `Account-Expect` and the key rate, and hands the handler the principal. The handler's WebSocket library owns the handshake, the `426` answer with the `Upgrade` header the answer requires, negotiation and the connection's end, shutdown included, since `http.Server.Shutdown` does not close upgraded connections. Until the upgrade tag the app serves no upgrade on a table.
 
@@ -508,7 +508,7 @@ An unkeyed write whose store commit is unknown answers `outcome_unknown` through
 - Every route is a row of its contract's table, the product table in `internal/wirespec`, and no `GET` row changes state (1.1).
 - Each row is named area, further segments, then verb, in lowercase snake case, a reserved verb has its shape, any other verb is a `GET` or `POST` custom method, and a custom method's path ends in its verb with `-` for `_` (1.1).
 - wiregen generates from `httpwire.Derive`'s table, the product document is `docs/openapi.json` with each other table's document beside it under its own name, the TypeScript client is in `web/src/api/`, CI regenerates the client and each document and fails on a difference, each `New` gets its own table's document through `WithSchema`, and no row declares `Headers` (1.2).
-- The product table's prefix is `/api/v1`, the version travels only in `Wire-Version`, a cacheable answer outside the tables that depends on it carries `Vary: Wire-Version`, and the proxy passes the header through unchanged (1.3).
+- The product table's prefix is `/api`, the version travels only in `Wire-Version`, a cacheable answer outside the tables that depends on it carries `Vary: Wire-Version`, and the proxy passes the header through unchanged (1.3).
 - No handler opens a transaction or calls an upstream, and every adapter error is translated before it leaves the owner (2.1).
 - A keyed write's replay record commits in the effect's transaction through `KeepAnswer` and is kept for the row's window across a restart, unless each row's own state refuses a resend after one, and the app passes its own store (2.2).
 - A replay record is bound to the credential identity, row, key and request, each key and session is named by its id prefixed by its kind, never a secret, a resend passes the guard, class and scope and expected-account checks before a replay, a kept answer is a receipt or a kept refusal, object access that must end inside the window ends by revoking the credential or its scope, and no `ShownOnce` row is keyed (2.4).
@@ -533,7 +533,7 @@ An unkeyed write whose store commit is unknown answers `outcome_unknown` through
 - The CLI is hand-written and decodes errors with `DecodeEnvelope` (10.1).
 - A Go client of keyed writes follows the nine steps of 10.2, sends `Wire-Version`, checks the HTTPS destination before attaching a credential, and retries at most once before any answer.
 - An editable browser view is bound to its account and sends `Account-Expect` on every write, a no-session client sends `Account-Expect: ""` on a credential-setting row and a key client sends none, the CLI and other clients the app ships send their version in the client header, and an app with clients it does not ship never requires that header (10.3).
-- A second API is a second table with its own document, its version is never a path segment though a fixed prefix may stay, and an upgrade is a row whose handler owns its handshake, `426` and shutdown (11).
+- A second API is a second table with its own document, its version is never a path segment, a fixed `/v1` included, and an upgrade is a row whose handler owns its handshake, `426` and shutdown (11).
 - An app with `Held` rows caps them per credential and in total through `WithHold`, and an app with `Stream` rows caps open streams per credential and in total, in its guard (12).
 - The coverage table covers every feature, screen, CLI command and endpoint by table and row, with every allowed principal exercised (13.1).
 - The tests drive the built binary with each entry's principal and transport and assert each answer's status, media type, headers and body rule, and offline commands run with the app stopped (13.2).
