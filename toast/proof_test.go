@@ -13,7 +13,7 @@ import (
 // characters of unpadded base64url.
 const (
 	proofID     = "0123456789abcdef0123456789abcdef"
-	proofSecret = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+	proofSecret = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8" //gitleaks:allow (test vector: the bytes 0 to 31)
 )
 
 func TestParseProof(t *testing.T) {
