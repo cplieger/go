@@ -64,7 +64,7 @@ func (br *brandArt) maskableIcon(size int) (image.Image, error) {
 
 func (br *brandArt) monochromeIcon(size int) (image.Image, error) {
 	if br.monochrome != nil {
-		return composeMonochrome(*br.monochrome, size, fullBleed)
+		return composeMonochrome(*br.monochrome, size, monochromeBox)
 	}
 	return composeMonochrome(br.mark, size, monochromeBox)
 }

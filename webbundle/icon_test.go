@@ -230,14 +230,15 @@ func TestBuildWithoutShortcutsDrawsNoShortcutIcon(t *testing.T) {
 	}
 }
 
-// Each override is drawn full-bleed as written over Fill; the Monochrome
-// override keeps only its alpha.
+// The Tile and Maskable overrides are drawn full-bleed as written over Fill;
+// the Monochrome override is fit in the silhouette's 80% box and keeps only
+// its alpha.
 func TestBuildDrawsTheBrandOverrides(t *testing.T) {
 	t.Parallel()
 	c := newFixture(t, files{
 		"brand/tile.svg":       brandSVG(t, "tile.svg"),
 		"brand/maskable.svg":   brandSVG(t, "maskable.svg"),
-		"brand/monochrome.svg": brandSVG(t, "monochrome.svg"),
+		"brand/monochrome.svg": brandSVG(t, "monochrome-full.svg"),
 	})
 	c.Brand.Tile, c.Brand.Maskable, c.Brand.Monochrome = "brand/tile.svg", "brand/maskable.svg", "brand/monochrome.svg"
 	mustBuild(t, c)
@@ -254,8 +255,10 @@ func TestBuildDrawsTheBrandOverrides(t *testing.T) {
 		{stem: "icon-any-32", size: 32, corner: red, centre: white},
 		// maskable.svg: green to the edges, blue from 40% to 60%.
 		{stem: "icon-maskable-512", size: 512, corner: green, centre: blue},
-		// monochrome.svg: a red square from 20% to 80%, made white.
+		// monochrome-full.svg: red to the edges of its view box, made white
+		// inside the 80% box, so the 10% band around it stays transparent.
 		{stem: "icon-monochrome-512", size: 512, corner: color.NRGBA{}, centre: white},
+		{stem: "icon-monochrome-96", size: 96, corner: color.NRGBA{}, centre: white},
 	} {
 		name, img := onePNG(t, c.Out, b, tc.stem, tc.size)
 		if got := nrgba(img, 1, 1); got.A != tc.corner.A || got.A != 0 && got != tc.corner {
@@ -263,6 +266,16 @@ func TestBuildDrawsTheBrandOverrides(t *testing.T) {
 		}
 		if got := nrgba(img, tc.size/2, tc.size/2); got != tc.centre {
 			t.Errorf("%s centre pixel is %v, want %v", name, got, tc.centre)
+		}
+		if !strings.HasPrefix(tc.stem, "icon-monochrome-") {
+			continue
+		}
+		band, box := tc.size/20, tc.size*3/20 // 5% and 15% of the side
+		if got := nrgba(img, band, tc.size/2); got.A != 0 {
+			t.Errorf("%s pixel at 5%% of the side is %v, want transparency outside the 80%% box", name, got)
+		}
+		if got := nrgba(img, box, tc.size/2); got != white {
+			t.Errorf("%s pixel at 15%% of the side is %v, want white inside the 80%% box", name, got)
 		}
 	}
 	marks := listed(b, regexp.MustCompile(`^assets/[^/]+\.svg$`))

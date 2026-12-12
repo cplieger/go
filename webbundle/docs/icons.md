@@ -50,7 +50,7 @@ Each composition is drawn on a square canvas of the output size. "Fit" scales th
 
 - `Brand.Tile` replaces the `any` composition: the SVG is fit full-bleed over `Fill` and drawn as written, its `currentColor` read as the ink.
 - `Brand.Maskable` replaces the `maskable` composition the same way. Keep its art inside the safe zone yourself.
-- `Brand.Monochrome` replaces the silhouette: it is fit full-bleed and only its alpha is kept, so its colours never reach the PNG.
+- `Brand.Monochrome` replaces the silhouette: it is fit inside the same 80% box and only its alpha is kept, so its colours never reach the PNG.
 
 An override is drawn, not shipped, and may hold any colour.
 
