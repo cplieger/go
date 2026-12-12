@@ -253,6 +253,21 @@ func TestCheckPromQLRuleFindings(t *testing.T) {
 			[]string{`alertrules: AppX: app_errors_total{kind="fetch",zone="a"} matches label zone, which app_errors_total does not declare`},
 		},
 		{"a dot matches a newline", `app_notice{text=~"line one.line two"} > 0`, nil},
+		{
+			"an alternation with one value the family never serves", `app_errors_total{kind=~"fetch|parsex"} > 0`,
+			[]string{`alertrules: AppX: app_errors_total{kind=~"fetch|parsex"} matches no series the page served with kind="parsex"`},
+		},
+		{
+			"an alternation literal is matched as written", `app_errors_total{kind=~"fetch|Parse"} > 0`,
+			[]string{`alertrules: AppX: app_errors_total{kind=~"fetch|Parse"} matches no series the page served with kind="Parse"`},
+		},
+		{
+			"each alternation literal with the selector's other matchers", `app_errors_total{kind=~"fetch|parse",kind!="parse"} > 0`,
+			[]string{`alertrules: AppX: app_errors_total{kind=~"fetch|parse",kind!="parse"} matches no series the page served with kind="parse"`},
+		},
+		{"an alternation that is a pattern is matched whole", `app_errors_total{kind=~"fetch|pars."} > 0`, nil},
+		{"a negative alternation is not split", `app_errors_total{kind!~"fetch|nope"} > 0`, nil},
+		{"a group that matches nothing is not split", `app_errors_total{kind="fetch" or kind=~"nope|also"} > 0`, nil},
 		{"a negative matcher another value passes", `app_errors_total{kind!="fetch"} > 0`, nil},
 		{
 			"a negative pattern that excludes every value", `app_errors_total{kind!~"fetch|parse"} > 0`,
