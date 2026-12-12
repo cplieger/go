@@ -24,27 +24,41 @@ func TestParseCIDRs(t *testing.T) {
 		{"empty entries are skipped", []string{"", "  ", "\t"}, nil, nil},
 		{"a bare IPv4 address is a host prefix", []string{"192.168.1.5"}, []netip.Prefix{p("192.168.1.5/32")}, nil},
 		{"a bare IPv6 address is a host prefix", []string{"2001:db8::1"}, []netip.Prefix{p("2001:db8::1/128")}, nil},
-		{"an IPv4 CIDR", []string{"10.0.0.0/8"}, []netip.Prefix{p("10.0.0.0/8")}, nil},
-		{"an IPv6 CIDR", []string{"2001:db8::/32"}, []netip.Prefix{p("2001:db8::/32")}, nil},
-		{"host bits are masked", []string{"10.1.2.3/8", "2001:db8::1/32"}, []netip.Prefix{p("10.0.0.0/8"), p("2001:db8::/32")}, nil},
-		{"an IPv4-mapped CIDR is unmapped", []string{"::ffff:10.0.0.0/104"}, []netip.Prefix{p("10.0.0.0/8")}, nil},
+		{"a single-address IPv4 prefix", []string{"10.0.0.1/32"}, []netip.Prefix{p("10.0.0.1/32")}, nil},
+		{"a single-address IPv6 prefix", []string{"2001:db8::1/128"}, []netip.Prefix{p("2001:db8::1/128")}, nil},
+		{"an IPv4-mapped single-address prefix is unmapped", []string{"::ffff:10.0.0.1/128"}, []netip.Prefix{p("10.0.0.1/32")}, nil},
 		{"an IPv4-mapped address is unmapped", []string{"::ffff:192.0.2.1"}, []netip.Prefix{p("192.0.2.1/32")}, nil},
-		{"the whole mapped range is all of IPv4", []string{"::ffff:0.0.0.0/96"}, []netip.Prefix{p("0.0.0.0/0")}, nil},
-		{"surrounding whitespace is trimmed", []string{"  10.0.0.0/8\t"}, []netip.Prefix{p("10.0.0.0/8")}, nil},
+		{
+			// A range names more than one address, so a container network's
+			// subnet is never trusted; the refusal is by index like any other.
+			"a range is refused by index",
+			[]string{"10.0.0.0/8", "10.0.0.1", "2001:db8::/32", "10.1.2.3/31", "2001:db8::1/127"},
+			[]netip.Prefix{p("10.0.0.1/32")},
+			[]int{0, 2, 3, 4},
+		},
+		{
+			// The mapped rewrite runs first, so a mapped range is refused as
+			// the IPv4 range it names.
+			"an IPv4-mapped range is refused by index",
+			[]string{"::ffff:10.0.0.0/104", "::ffff:0.0.0.0/96", "::ffff:10.0.0.1/128"},
+			[]netip.Prefix{p("10.0.0.1/32")},
+			[]int{0, 1},
+		},
+		{"surrounding whitespace is trimmed", []string{"  10.0.0.1/32\t"}, []netip.Prefix{p("10.0.0.1/32")}, nil},
 		{
 			// Zero-based indexes into the input: the valid entry at 1 is
 			// absent, and the zoned entries are numbered, never quoted.
 			"invalid entries come back by index in input order",
-			[]string{"nope", "10.0.0.0/8", " 999.999.0.0/8", "fe80::1%eth0", "10.0.0.0/33", "fe80::/10%eth0"},
-			[]netip.Prefix{p("10.0.0.0/8")},
+			[]string{"nope", "10.0.0.1", " 999.999.0.0/8", "fe80::1%eth0", "10.0.0.0/33", "fe80::/10%eth0"},
+			[]netip.Prefix{p("10.0.0.1/32")},
 			[]int{0, 2, 3, 4, 5},
 		},
 		{
 			// A blank element takes an index like any other, which is what a
 			// caller mapping an index back to its own configuration depends on.
 			"a blank element still takes an index",
-			[]string{"10.0.0.0/8", "", "nope"},
-			[]netip.Prefix{p("10.0.0.0/8")},
+			[]string{"10.0.0.1", "", "nope"},
+			[]netip.Prefix{p("10.0.0.1/32")},
 			[]int{2},
 		},
 	}
@@ -67,7 +81,7 @@ func TestParseCIDRs(t *testing.T) {
 // request reads as coming from the proxy.
 func TestParseCIDRsTrustsBothPeerSpellings(t *testing.T) {
 	t.Parallel()
-	prefixes, invalid := httpserver.ParseCIDRs([]string{"10.0.0.0/8", "192.0.2.1", "::1", "::ffff:172.16.0.0/108"})
+	prefixes, invalid := httpserver.ParseCIDRs([]string{"10.0.0.7", "192.0.2.1", "::1", "::ffff:172.16.0.9"})
 	if len(invalid) != 0 || len(prefixes) != 4 {
 		t.Fatalf("ParseCIDRs = %v, invalid entry indexes %v; want 4 prefixes, none invalid", prefixes, invalid)
 	}
@@ -76,11 +90,11 @@ func TestParseCIDRsTrustsBothPeerSpellings(t *testing.T) {
 		name, peer string
 		wantClient string
 	}{
-		{"plain IPv4 peer in a CIDR entry", "10.0.0.7", client},
-		{"mapped peer in the same CIDR entry", "::ffff:10.0.0.7", client},
-		{"plain IPv4 peer as a bare host entry", "192.0.2.1", client},
+		{"plain IPv4 peer as a bare host entry", "10.0.0.7", client},
+		{"mapped peer against the same entry", "::ffff:10.0.0.7", client},
+		{"plain IPv4 peer as a second bare host entry", "192.0.2.1", client},
 		{"mapped peer against that bare host entry", "::ffff:192.0.2.1", client},
-		{"plain IPv4 peer in a mapped CIDR entry", "172.16.0.9", client},
+		{"plain IPv4 peer against a mapped entry", "172.16.0.9", client},
 		{"IPv6 loopback entry, canonical spelling", "::1", client},
 		{"IPv6 loopback entry, expanded spelling", "0:0:0:0:0:0:0:1", client},
 		{"untrusted plain IPv4 peer", "198.51.100.20", "198.51.100.20"},

@@ -6,8 +6,10 @@
 // write guard (CrossOrigin), one JSON error envelope (WriteError), request
 // preludes (LimitBody, RequireMethod, DecodeBody), StaticHandler, single-page
 // app serving (SPA, OutagePage), static credential checks, ClassifyBind, a
-// graceful server (New, Run, Listen) and the ops listener (ListenOps,
-// RunWithOps). Package httpservertest checks an app's use of them.
+// graceful server (New, Run, Listen), the ops listener (ListenOps, RunWithOps)
+// and the two-port listener (OpenCerts, ListenTLS, NewAuthorities,
+// NewTrustedProxies, HTTPSGate, HTTPGate). Package httpservertest checks an
+// app's use of them.
 //
 // Middleware is func(http.Handler) http.Handler and Chain lists the outermost
 // first, so Chain(mux, Logging(), Recoverer(), SecurityHeaders()) logs a

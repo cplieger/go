@@ -191,7 +191,6 @@ type securityConfig struct {
 	csp               string
 	permissionsPolicy string
 	coop              string
-	hsts              string
 }
 
 // SecurityOption configures SecurityHeaders.
@@ -247,11 +246,10 @@ var (
 // value hstspreload.org states as a submission requirement.
 const hstsPreloadMinMaxAge = 365 * 24 * time.Hour
 
-// HSTS is the Strict-Transport-Security policy passed to WithHSTS, with named
-// fields because two adjacent booleans would transpose silently. The zero
-// value renders "max-age=0", which tells a browser to forget the policy; HSTS
-// off is leaving WithHSTS out. A negative MaxAge counts as zero, and MaxAge is
-// truncated to whole seconds.
+// HSTS is the Strict-Transport-Security policy a product-port gate sends, given
+// as GateConfig.HSTS. Its zero value is not off: it renders "max-age=0", which
+// tells a browser to forget a policy it holds. A negative MaxAge renders as zero,
+// and MaxAge is truncated to whole seconds.
 type HSTS struct {
 	// MaxAge is how long a browser should keep enforcing HTTPS for the host.
 	MaxAge time.Duration
@@ -268,11 +266,11 @@ type HSTS struct {
 	Preload bool
 }
 
-// Validate returns ErrHSTSPreloadWithoutSubdomains when Preload is set without
-// IncludeSubdomains, ErrHSTSPreloadMaxAgeTooShort when Preload is set with a
-// MaxAge under one year, and nil otherwise. It is the strict check for a
-// caller that would rather refuse to start; WithHSTS drops the preload
-// directive and logs instead.
+// Validate reports ErrHSTSPreloadWithoutSubdomains for Preload without
+// IncludeSubdomains, ErrHSTSPreloadMaxAgeTooShort for Preload with a MaxAge under
+// one year (31536000 in a Duration is nanoseconds, so it lands here), and nil
+// otherwise. The rendered header drops the preload directive of a policy
+// Validate refuses; call it to refuse such a policy at startup instead.
 func (h HSTS) Validate() error {
 	if !h.Preload {
 		return nil
@@ -301,36 +299,14 @@ func (h HSTS) header() string {
 	return v
 }
 
-// WithHSTS enables the Strict-Transport-Security header from policy; HSTS is
-// off by default. Enable it only for a service reached over HTTPS alone. The
-// header is sent only on an answer to a request received over TLS (r.TLS set).
-// A policy HSTS.Validate refuses is sent without the preload directive and
-// logged at Warn once, here, never repaired. docs/middleware.md has the rest.
-func WithHSTS(policy HSTS) SecurityOption {
-	if err := policy.Validate(); err != nil {
-		fix := "set HSTS.IncludeSubdomains, or clear HSTS.Preload"
-		if errors.Is(err, ErrHSTSPreloadMaxAgeTooShort) {
-			// Name the unit too: an integer count of seconds in a Duration
-			// field is nanoseconds, which is how a policy meant to say one
-			// year ends up saying max-age=0.
-			fix = "set HSTS.MaxAge to at least 365*24*time.Hour (a bare 31536000 is nanoseconds), or clear HSTS.Preload"
-		}
-		slog.Warn("httpserver: HSTS preload directive dropped from the header",
-			"error", err,
-			"fix", fix,
-		)
-	}
-	v := policy.header()
-	return func(c *securityConfig) { c.hsts = v }
-}
-
-// SecurityHeaders returns middleware that sets baseline security headers
-// before next runs: X-Content-Type-Options: nosniff, and by default
-// X-Frame-Options: DENY and Referrer-Policy: strict-origin-when-cross-origin,
-// which an empty option value omits. Content-Security-Policy,
-// Permissions-Policy, Cross-Origin-Opener-Policy and HSTS are off unless their
-// options are given. None is locked: a handler can override or delete any of
-// them.
+// SecurityHeaders returns middleware that sets a baseline of response security
+// headers before calling next: X-Content-Type-Options: nosniff always, and by
+// default X-Frame-Options: DENY and Referrer-Policy:
+// strict-origin-when-cross-origin, which an option overrides or, given "",
+// omits. Content-Security-Policy, Permissions-Policy and
+// Cross-Origin-Opener-Policy are sent only when their options are given. It never
+// sends Strict-Transport-Security, which the product-port gates own. A handler
+// can still override or delete any of these headers on its response.
 func SecurityHeaders(opts ...SecurityOption) Middleware {
 	c := &securityConfig{
 		frameOptions:   "DENY",
@@ -351,9 +327,6 @@ func SecurityHeaders(opts ...SecurityOption) Middleware {
 			setIfNonEmpty(h, "Content-Security-Policy", c.csp)
 			setIfNonEmpty(h, "Permissions-Policy", c.permissionsPolicy)
 			setIfNonEmpty(h, "Cross-Origin-Opener-Policy", c.coop)
-			if r.TLS != nil {
-				setIfNonEmpty(h, "Strict-Transport-Security", c.hsts)
-			}
 			next.ServeHTTP(w, r)
 		})
 	}
@@ -367,13 +340,14 @@ func setIfNonEmpty(h http.Header, key, val string) {
 	}
 }
 
-// Logging returns middleware that gives each request a request id, reusing an
-// inbound HeaderRequestID that satisfies ValidRequestID, echoes it on the
-// response, threads it through the context (RequestIDFromContext), and emits
-// one Info access line after next returns, from a deferred call so a panicking
-// handler is still logged. Its StatusRecorder stays transparent to
-// http.ResponseController. The line caps the path at 512 bytes and the method
-// at 24. docs/access-logging.md covers the options.
+// Logging returns middleware that gives each request an id (an inbound
+// HeaderRequestID that passes ValidRequestID, else NewRequestID), echoes it on
+// the response and in the context, and logs one "http" line at Info after next
+// returns: method, path, status, duration_ms and request_id, then client_ip
+// (WithClientIP), a gate's refusal and AddLogAttrs' attributes. The path is cut
+// to 512 bytes and the method to 24. A skipped request gets its id but no line
+// and no metric. The line is written from a deferred call, so a panicking
+// handler is still logged.
 func Logging(opts ...LogOption) Middleware {
 	return func(next http.Handler) http.Handler {
 		return requestLogger(next, opts...)

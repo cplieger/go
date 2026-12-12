@@ -139,6 +139,7 @@ type hostPolicyConfig struct {
 	responder      ErrorResponder
 	loopbackExempt bool
 	ipLiteralHosts bool
+	localhost      bool
 }
 
 // maxLoggedHost bounds the Host a refusal line records. r.Host is
@@ -197,27 +198,46 @@ func WithHostAllowlistLogger(l *slog.Logger) HostAllowlistOption {
 	return func(c *hostPolicyConfig) { c.logger = l }
 }
 
+// wireAuthority is CanonicalHost for a request's Host, which RFC 3986
+// section 3.2.2 and RFC 9110 hold to the authority grammar: a bare IPv6
+// address, which an operator may type in a list entry, is malformed on the
+// wire and gives "".
+func wireAuthority(hostport string) string {
+	if ip := net.ParseIP(hostport); ip != nil && strings.Contains(hostport, ":") {
+		return ""
+	}
+	return CanonicalHost(hostport)
+}
+
+// localhostName is the name every host on its own loopback answers to.
+const localhostName = "localhost"
+
+// withLocalhost admits the name localhost by itself, beside the allowlist.
+func withLocalhost() HostAllowlistOption {
+	return func(c *hostPolicyConfig) { c.localhost = true }
+}
+
 // HostPolicy is an immutable, canonicalized exact-match Host allowlist. Build
 // one with ParseHostList and apply it with Middleware; the same policy answers
-// the per-request decision through Allows. The zero value and a nil pointer are
-// both inactive (permissive), so a policy parsed from unset configuration is a
-// safe pass-through.
+// the per-request decision through Allows. Every policy ParseHostList returns
+// is active; a nil pointer is inactive (permissive).
 type HostPolicy struct {
 	allowed        map[string]struct{}
 	logger         *slog.Logger
 	responder      ErrorResponder
 	loopbackExempt bool
 	ipLiteralHosts bool
+	localhost      bool
 	active         bool
 }
 
-// ParseHostList parses allowlist entries into a HostPolicy, each trimmed and
-// canonicalized by CanonicalHost, a blank one skipped but keeping its index,
-// and returns the zero-based indexes of the entries it could not use,
-// ascending, never their text. Any non-blank entry makes the policy active, so
-// a list of only malformed entries matches no Host instead of switching the
-// check off; WithIPLiteralHosts and WithLoopbackExempt still apply. A caller
-// that must fail loud refuses to start on a non-empty invalidIndexes.
+// ParseHostList parses allowlist entries, each trimmed and canonicalized by
+// CanonicalHost, into a HostPolicy. invalidIndexes holds the zero-based
+// indexes of refused entries, ascending, never their text; a blank entry is
+// skipped but keeps its index. The policy is active whatever the entries, so
+// an unset or all-malformed list admits only what the options admit
+// (WithIPLiteralHosts, WithLoopbackExempt), never every Host. A caller that
+// must fail loud refuses to start on a non-empty invalidIndexes.
 func ParseHostList(entries []string, opts ...HostAllowlistOption) (policy *HostPolicy, invalidIndexes []int) {
 	c := &hostPolicyConfig{responder: WriteError}
 	for _, o := range opts {
@@ -231,13 +251,14 @@ func ParseHostList(entries []string, opts ...HostAllowlistOption) (policy *HostP
 		responder:      c.responder,
 		loopbackExempt: c.loopbackExempt,
 		ipLiteralHosts: c.ipLiteralHosts,
+		localhost:      c.localhost,
+		active:         true,
 	}
 	for i, e := range entries {
 		s := strings.TrimSpace(e)
 		if s == "" {
-			continue // a blank entry never engages the gate
+			continue
 		}
-		p.active = true // any non-blank entry engages the gate (fail closed)
 		key := CanonicalHost(s)
 		if key == "" {
 			invalidIndexes = append(invalidIndexes, i)
@@ -248,9 +269,8 @@ func ParseHostList(entries []string, opts ...HostAllowlistOption) (policy *HostP
 	return p, invalidIndexes
 }
 
-// Active reports whether the gate is engaged. A policy parsed from unset or
-// all-blank configuration is inactive: Middleware is a pass-through and Allows
-// returns true for every request. A nil policy is inactive.
+// Active reports whether the gate is engaged: true for every policy
+// ParseHostList returns, false for a nil one.
 func (p *HostPolicy) Active() bool {
 	return p != nil && p.active
 }
@@ -265,14 +285,13 @@ func (p *HostPolicy) Size() int {
 	return len(p.allowed)
 }
 
-// Allows reports whether the request is admitted. An inactive (or nil) policy
-// admits every request. An active policy admits a request only when its
-// canonicalized Host is in the allowlist, when WithIPLiteralHosts was set and
-// the Host is an IP address, or, when WithLoopbackExempt was set, when the
-// request is local by LoopbackRequest's rule. r.Host is the only host value
-// consulted; X-Forwarded-Host is deliberately ignored (it is
-// client-controlled and this check must hold on the direct-exposure path). A
-// malformed Host canonicalizes to "" and can never match.
+// Allows reports whether the request is admitted. A nil policy admits every
+// request. Any other admits a request only when its Host is in the allowlist,
+// when WithIPLiteralHosts was set and the Host is an IP address, or, when
+// WithLoopbackExempt was set, when the request is local by LoopbackRequest's
+// rule. r.Host is the only host value consulted; X-Forwarded-Host is
+// client-controlled and ignored. A malformed Host, a bare IPv6 address
+// included, never matches.
 func (p *HostPolicy) Allows(r *http.Request) bool {
 	if p == nil || !p.active {
 		return true
@@ -282,21 +301,22 @@ func (p *HostPolicy) Allows(r *http.Request) bool {
 
 // admits applies p's rule to r whether or not p is active.
 func (p *HostPolicy) admits(r *http.Request) bool {
-	host := CanonicalHost(r.Host)
+	host := wireAuthority(r.Host)
 	return p.listsHost(r.Host, host) || p.loopbackExempt && localRequest(r, host)
 }
 
 // listsHost reports whether p names hostport, canonicalized as canon, by its
-// allowlist or, with WithIPLiteralHosts, as an IP address. It leaves out
-// WithLoopbackExempt, which admits by the socket peer rather than a name.
+// allowlist, with WithIPLiteralHosts as an IP address, or with withLocalhost
+// as localhost. It leaves out WithLoopbackExempt, which admits by the socket
+// peer rather than a name.
 func (p *HostPolicy) listsHost(hostport, canon string) bool {
 	_, ok := p.allowed[canon]
-	return ok || p.ipLiteralHosts && ipLiteralHost(hostport, canon)
+	return ok || p.ipLiteralHosts && ipLiteralHost(hostport, canon) || p.localhost && canon == localhostName
 }
 
-// Middleware returns the allowlist as httpserver middleware. An inactive or nil
-// policy returns the next handler unwrapped, the "off" contract RateLimiter and
-// RouteTimeout share. An active policy answers a disallowed Host with 403
+// Middleware returns the allowlist as httpserver middleware. A nil policy
+// returns the next handler unwrapped, the "off" contract RateLimiter and
+// RouteTimeout share. Any other answers a disallowed Host with 403
 // host_not_allowed through its responder (WithHostResponder) before the next
 // handler runs, and logs one Warn with the reason, host, remote and, when the
 // context has one, request_id (see WithHostAllowlistLogger). Put it outermost among
@@ -327,7 +347,7 @@ func (p *HostPolicy) Middleware() Middleware {
 // whose allowlist admits a remote caller sending an allowed Host such as
 // localhost, nothing outside this host can satisfy it.
 func LoopbackRequest(r *http.Request) bool {
-	return localRequest(r, CanonicalHost(r.Host))
+	return localRequest(r, wireAuthority(r.Host))
 }
 
 // localRequest reports whether r came from this host's own network stack and
@@ -335,7 +355,7 @@ func LoopbackRequest(r *http.Request) bool {
 // or a peer at the connection's own local address whose Host is that address
 // (the probe of a service bound to one non-loopback address). No remote peer
 // can hold the server's own address: the handshake's reply to it never leaves
-// the host. canon is CanonicalHost(r.Host).
+// the host. canon is wireAuthority(r.Host).
 func localRequest(r *http.Request, canon string) bool {
 	peer, ok := peerAddr(r.RemoteAddr)
 	if !ok {
@@ -354,7 +374,7 @@ func localRequest(r *http.Request, canon string) bool {
 // isLoopbackHost reports whether a CanonicalHost-normalized value names the
 // local host: the literal "localhost" or any loopback IP (127.0.0.0/8, ::1).
 func isLoopbackHost(canon string) bool {
-	if canon == "localhost" {
+	if canon == localhostName {
 		return true
 	}
 	ip := net.ParseIP(canon)
@@ -408,7 +428,7 @@ func (p *HostPolicy) LogRefusal(r *http.Request) {
 	switch {
 	case r.Host == "":
 		reason = "missing host"
-	case CanonicalHost(r.Host) == "":
+	case wireAuthority(r.Host) == "":
 		reason = "malformed host"
 	}
 	attrs := []slog.Attr{

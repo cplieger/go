@@ -944,24 +944,52 @@ func declNames(d ast.Decl) []string {
 	return nil
 }
 
-// An ops listener with no Hosts answers every Host, a name or an IP literal,
-// whether Hosts is nil or empty.
-func TestListenOpsEmptyHostsAnswersEveryHost(t *testing.T) {
-	for name, hosts := range map[string][]string{"nil": nil, "empty": {}} {
+// An ops listener with no Hosts still checks Host, whether Hosts is nil or
+// empty: it refuses a name and an IP literal, and answers a loopback probe.
+func TestListenOpsEmptyHostsStillChecks(t *testing.T) {
+	for name, hosts := range map[string][]string{"nil": nil, "empty": {}, "blank": {" "}} {
 		t.Run(name, func(t *testing.T) {
 			c := opsConfig("127.0.0.1:0")
 			c.Hosts = hosts
 			o := listenOps(t, c)
 			stop := runOps(t, o)
 			addr := o.Addr().String()
-			for _, host := range []string{"prometheus:9090", "192.0.2.10"} {
-				if rec := opsDo(t, http.MethodGet, addr, "/metrics", host); rec.Code != http.StatusOK || rec.Body.String() != "metrics page" {
-					t.Errorf("Host %s: %d %q, want 200 metrics page", host, rec.Code, rec.Body.String())
-				}
-			}
+			_, port, _ := net.SplitHostPort(addr)
+			wantOpsAnswer(t, addr, "rebind.example", http.StatusForbidden)
+			wantOpsAnswer(t, addr, "192.0.2.10", http.StatusForbidden)
+			wantOpsAnswer(t, addr, "localhost:"+port, http.StatusOK)
+			wantOpsAnswer(t, addr, "127.0.0.1", http.StatusOK)
 			_ = stop()
 		})
 	}
+}
+
+// The host's own probe of an ops listener bound to one non-loopback address
+// passes with no Hosts listed: its peer is that address and its Host names it.
+func TestListenOpsEmptyHostsAnswersTheOwnAddressProbe(t *testing.T) {
+	ip := ownIPv4(t)
+	o := listenOps(t, opsConfig(net.JoinHostPort(ip, "0")))
+	runOps(t, o)
+	addr := o.Addr().String()
+	wantOpsAnswer(t, addr, "", http.StatusOK)
+	wantOpsAnswer(t, addr, "rebind.example", http.StatusForbidden)
+}
+
+// ownIPv4 is one of this host's non-loopback IPv4 addresses, skipping the
+// test when it has none.
+func ownIPv4(t *testing.T) string {
+	t.Helper()
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		t.Skipf("no interface addresses: %v", err)
+	}
+	for _, a := range addrs {
+		if n, ok := a.(*net.IPNet); ok && !n.IP.IsLoopback() && n.IP.To4() != nil {
+			return n.IP.String()
+		}
+	}
+	t.Skip("this host has no non-loopback IPv4 address")
+	return ""
 }
 
 // opsMarker is a credential a miswired setting left in a cancellation cause,

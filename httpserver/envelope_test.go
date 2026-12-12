@@ -79,6 +79,8 @@ func TestCodeSpecsDeclaredValues(t *testing.T) {
 		{code: "ui_unbuilt", status: 503},
 		{code: "cross_origin_refused", status: 403, noEffect: true},
 		{code: "precondition_failed", status: 412, noEffect: true},
+		{code: "auth_https_required", status: 403, noEffect: true},
+		{code: "forwarded_proto_required", status: 400, noEffect: true},
 	}
 	for _, tc := range cases {
 		t.Run(string(tc.code), func(t *testing.T) {

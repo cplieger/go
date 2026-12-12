@@ -81,6 +81,7 @@ func TestAddLogAttrs_dropsWhatTheLineCannotTake(t *testing.T) {
 			slog.String("status", "forged"),
 			slog.String("request_id", "forged"),
 			slog.String("client_ip", "forged"),
+			slog.String("refusal", "forged"),
 			slog.Group("", slog.String("path", "forged")),
 			slog.String("key", "kept"),
 		))

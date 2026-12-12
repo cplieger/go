@@ -1,0 +1,117 @@
+package httpserver
+
+import (
+	"context"
+	"encoding/pem"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/cplieger/go/filesafe"
+)
+
+const (
+	bundleFileMode os.FileMode = 0o644
+	maxBundleBytes             = 64 << 10
+)
+
+// resolveBundle resolves the bundle path and refuses one naming a key file
+// in dir, or a name a refused key file is moved to, through any spelling,
+// letter case, symlinked parent or second mount of dir. The bundle's own
+// name is not resolved: the write refuses a symlink there.
+func resolveBundle(dir, bundle string) (string, error) {
+	dirInfo, err := os.Stat(dir)
+	if err != nil {
+		return "", fmt.Errorf("httpserver: CertConfig.Dir cannot be resolved: %w", err)
+	}
+	abs, err := filepath.Abs(bundle)
+	if err != nil {
+		return "", fmt.Errorf("httpserver: CertConfig.TrustBundleFile cannot be resolved: %w", err)
+	}
+	parent, err := filepath.EvalSymlinks(filepath.Dir(abs))
+	var parentInfo os.FileInfo
+	if err == nil {
+		parentInfo, err = os.Stat(parent)
+	}
+	if err != nil {
+		return "", fmt.Errorf("httpserver: the directory of CertConfig.TrustBundleFile cannot be resolved: %w", err)
+	}
+	base := filepath.Base(abs)
+	if os.SameFile(dirInfo, parentInfo) {
+		for _, name := range []string{rootFileName, candidateFileName, leafFileName} {
+			if strings.EqualFold(base, name) || hasPrefixFold(base, name+".refused-") {
+				return "", fmt.Errorf("httpserver: CertConfig.TrustBundleFile names the key file %s in CertConfig.Dir", name)
+			}
+		}
+	}
+	return filepath.Join(parent, base), nil
+}
+
+// hasPrefixFold counts the prefix in runes, not bytes: a fold can change a
+// rune's byte length, as U+017F folds with "s".
+func hasPrefixFold(s, prefix string) bool {
+	n := utf8.RuneCountInString(prefix)
+	for i := range s {
+		if n == 0 {
+			return strings.EqualFold(s[:i], prefix)
+		}
+		n--
+	}
+	return n == 0 && strings.EqualFold(s, prefix)
+}
+
+// projectBundle brings the trust bundle to the root file's certificate, then
+// the candidate's when one loads and differs, rewriting it only when its
+// certificates or their order differ.
+func (c *Certs) projectBundle(ctx context.Context, st *rootState) error {
+	want := []*certPair{st.root}
+	if st.candidate == candidateLoads && st.candFP != st.rootFP {
+		want = append(want, st.cand)
+	}
+	if c.bundleHolds(ctx, want) {
+		return nil
+	}
+	var b []byte
+	for _, p := range want {
+		b = append(b, pem.EncodeToMemory(&pem.Block{Type: pemCertificate, Bytes: p.cert.Raw})...)
+	}
+	return writeBundle(ctx, c.bundle, b)
+}
+
+// writeBundle is every trust-bundle write; tests swap it to fail one.
+var writeBundle = func(ctx context.Context, path string, b []byte) error {
+	_, err := filesafe.WriteFile(ctx, path, b, filesafe.WithMode(bundleFileMode))
+	return err
+}
+
+// bundleHolds reports whether the bundle is a regular file at 0644 holding
+// exactly want's certificates, in order, and nothing else.
+func (c *Certs) bundleHolds(ctx context.Context, want []*certPair) bool {
+	f, fi, err := filesafe.OpenRegularNoFollow(c.bundle)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = f.Close() }()
+	b, err := filesafe.ReadBoundedFile(ctx, f, maxBundleBytes)
+	if err != nil || fi.Mode().Perm() != bundleFileMode {
+		return false
+	}
+	var got [][]byte
+	for {
+		var blk *pem.Block
+		blk, b = pem.Decode(b)
+		if blk == nil {
+			break
+		}
+		if blk.Type != pemCertificate {
+			return false
+		}
+		got = append(got, blk.Bytes)
+	}
+	return strings.TrimSpace(string(b)) == "" && slices.EqualFunc(got, want, func(der []byte, p *certPair) bool {
+		return fingerprint(der) == fingerprint(p.cert.Raw)
+	})
+}
