@@ -1,6 +1,9 @@
 package scheduler
 
-import "slices"
+import (
+	"maps"
+	"slices"
+)
 
 // Kind answers a copy of the spec the executor was configured with for k,
 // and false for a kind it was not.
@@ -12,6 +15,12 @@ func (e *Executor[P]) Kind(k Kind) (KindSpec[P], bool) {
 	s := *spec
 	s.Phases = slices.Clone(s.Phases)
 	return s, true
+}
+
+// Kinds answers every kind the executor was configured with, sorted, in a
+// slice the caller owns.
+func (e *Executor[P]) Kinds() []Kind {
+	return slices.Sorted(maps.Keys(e.kinds))
 }
 
 // Records answers the Records the executor was configured with, nil for
