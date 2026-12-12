@@ -159,10 +159,11 @@ type LabeledHistogram struct {
 
 // NewLabeledHistogram creates a labeled histogram with the given label
 // names, its observations in unit. It uses DefaultBuckets unless WithBuckets
-// sets others, and [WithSeed] creates label sets with no observations.
-// Construction through it is mandatory: the zero LabeledHistogram panics on
-// the first record. An invalid declaration, including the reserved "le"
-// label and bad buckets, is captured and surfaces at registration.
+// sets others, and [WithSeed] and [WithValues] create label sets with no
+// observations. Construction through it is mandatory: the zero
+// LabeledHistogram panics on the first record. An invalid declaration,
+// including the reserved "le" label and bad buckets, is captured and
+// surfaces at registration.
 func NewLabeledHistogram(name, help string, unit Unit, labels []string, opts ...Option) *LabeledHistogram {
 	help = sanitizeHelp(help)
 	o := applyOptions(opts)
@@ -183,7 +184,7 @@ func NewLabeledHistogram(name, help string, unit Unit, labels []string, opts ...
 	lh.err = firstErr(err, berr, checkValues(name, KindHistogram, owned, &o), checkOptionFits(name, &o, true, len(owned)),
 		checkDeclaration(name, KindHistogram, unit, owned, &o))
 	if lh.err == nil {
-		for _, set := range o.seeds {
+		for set := range seedSets(lh.meta.values, o.seeds, len(owned)) {
 			lh.Seed(set...)
 		}
 	}

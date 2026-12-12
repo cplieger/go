@@ -61,7 +61,7 @@ func NewStateSet(name, help string, labels, states []string, opts ...Option) *St
 	if len(owned) == 1 {
 		s.seed(nil)
 	}
-	for _, set := range o.seeds {
+	for set := range seedSets(s.meta.values, o.seeds, len(owned)-1) {
 		s.seed(set)
 	}
 	return s

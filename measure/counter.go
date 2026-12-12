@@ -137,8 +137,8 @@ type LabeledCounter struct {
 
 // NewLabeledCounter creates a labeled counter with the given label names,
 // its values in unit. As with NewCounter, the name should end in `_total`
-// per Prometheus convention. [WithSeed] creates label sets at 0.
-// Construction through NewLabeledCounter is mandatory: the zero
+// per Prometheus convention. [WithSeed] and [WithValues] create label sets
+// at 0. Construction through NewLabeledCounter is mandatory: the zero
 // LabeledCounter has a nil series map and panics on the first record. An
 // invalid declaration, including more than 8 labels, is captured into the
 // counter rather than panicking: the counter records nothing and the error
@@ -157,7 +157,7 @@ func NewLabeledCounter(name, help string, unit Unit, labels []string, opts ...Op
 	lc.err = firstErr(err, checkValues(name, KindCounter, owned, &o), checkOptionFits(name, &o, false, len(owned)),
 		checkDeclaration(name, KindCounter, unit, owned, &o))
 	if lc.err == nil {
-		for _, set := range o.seeds {
+		for set := range seedSets(lc.meta.values, o.seeds, len(owned)) {
 			lc.Add(0, set...)
 		}
 	}

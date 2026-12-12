@@ -3,6 +3,7 @@ package measure
 import (
 	"errors"
 	"fmt"
+	"iter"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -282,6 +283,64 @@ func WithSeed(labelSets ...[]string) Option {
 		}
 		o.seedsSet = true
 	}
+}
+
+// seedSets yields each label-value set an instrument seeds, a fresh slice of
+// its first n labels' values: every combination of the declared lists,
+// crossed with each seed set, which holds the undeclared labels' values. With
+// all n labels declared there is no seed set. The seeds must have passed
+// [checkOptionFits], or a short set panics.
+func seedSets(values, seeds [][]string, n int) iter.Seq[[]string] {
+	var declared []int
+	for i := range min(n, len(values)) {
+		if values[i] != nil {
+			declared = append(declared, i)
+		}
+	}
+	bases := seeds
+	if n > 0 && len(declared) == n {
+		bases = [][]string{nil}
+	}
+	return func(yield func([]string) bool) {
+		for _, base := range bases {
+			pick := make([]int, len(declared))
+			for more := true; more; more = nextPick(pick, values, declared) {
+				if !yield(fillSet(base, values, declared, pick, n)) {
+					return
+				}
+			}
+		}
+	}
+}
+
+// fillSet returns a fresh set of n values: values[i][pick[d]] at the d-th
+// declared position i, and base's values in order everywhere else.
+func fillSet(base []string, values [][]string, declared, pick []int, n int) []string {
+	set := make([]string, 0, n)
+	d, b := 0, 0
+	for i := range n {
+		if d < len(declared) && declared[d] == i {
+			set = append(set, values[i][pick[d]])
+			d++
+			continue
+		}
+		set = append(set, base[b])
+		b++
+	}
+	return set
+}
+
+// nextPick steps pick, one index into each declared list with the last list
+// fastest, to the next combination, and reports false once it wraps.
+func nextPick(pick []int, values [][]string, declared []int) bool {
+	for k := len(pick) - 1; k >= 0; k-- {
+		pick[k]++
+		if pick[k] < len(values[declared[k]]) {
+			return true
+		}
+		pick[k] = 0
+	}
+	return false
 }
 
 func applyOptions(opts []Option) options {

@@ -98,12 +98,13 @@ type LabeledGauge struct {
 }
 
 // NewLabeledGauge creates a labeled gauge whose values are in unit.
-// [WithSeed] creates label sets at 0. With no labels it holds at most one
-// series, which Delete takes off the page. Construction through
-// NewLabeledGauge is mandatory: the zero LabeledGauge has a nil series map
-// and panics on the first record. An invalid declaration, including more
-// than 8 labels, is captured into the gauge rather than panicking: the gauge
-// records nothing and the error surfaces at registration.
+// [WithSeed] and [WithValues] create label sets at 0. With no labels it
+// holds at most one series, which Delete takes off the page. Construction
+// through NewLabeledGauge is mandatory: the zero LabeledGauge has a nil
+// series map and panics on the first record. An invalid declaration,
+// including more than 8 labels, is captured into the gauge rather than
+// panicking: the gauge records nothing and the error surfaces at
+// registration.
 func NewLabeledGauge(name, help string, unit Unit, labels []string, opts ...Option) *LabeledGauge {
 	help = sanitizeHelp(help)
 	o := applyOptions(opts)
@@ -118,7 +119,7 @@ func NewLabeledGauge(name, help string, unit Unit, labels []string, opts ...Opti
 	lg.err = firstErr(err, checkValues(name, KindGauge, owned, &o), checkOptionFits(name, &o, false, len(owned)),
 		checkDeclaration(name, KindGauge, unit, owned, &o))
 	if lg.err == nil {
-		for _, set := range o.seeds {
+		for set := range seedSets(lg.meta.values, o.seeds, len(owned)) {
 			lg.Set(0, set...)
 		}
 	}

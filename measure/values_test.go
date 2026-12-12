@@ -4,6 +4,8 @@ import (
 	"context"
 	"maps"
 	"slices"
+	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -146,5 +148,134 @@ func TestDeclarationValuesNamesEachDeclaredLabel(t *testing.T) {
 				t.Errorf("Declaration().Values = %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+// samplesOf registers m alone, gathers d and returns each sample's label
+// values, joined by ",", with its value: a histogram's is its count.
+func samplesOf(t *testing.T, m Metric, d Declared) map[string]float64 {
+	t.Helper()
+	r := NewRegistry("")
+	r.MustRegister(m)
+	fams, err := r.GatherOf(t.Context(), d)
+	if err != nil {
+		t.Fatalf("GatherOf: %v", err)
+	}
+	got := map[string]float64{}
+	for _, f := range fams {
+		for _, s := range f.Samples {
+			vals := make([]string, len(s.Labels))
+			for i, l := range s.Labels {
+				vals[i] = l.Value
+			}
+			v := s.Value
+			if s.Histogram != nil {
+				v = float64(s.Histogram.Count)
+			}
+			got[strings.Join(vals, ",")] = v
+		}
+	}
+	return got
+}
+
+func TestWithValuesSeedsTheDeclaredCombinations(t *testing.T) {
+	cases := []struct {
+		name string
+		d    interface {
+			Metric
+			Declared
+		}
+		want map[string]float64
+	}{
+		{
+			"everyLabelDeclared", NewLabeledCounter("runs_total", "h", UnitCount, []string{"op", "result"},
+				WithValues("op", "get", "put"), WithValues("result", "ok", "")),
+			map[string]float64{"get,ok": 0, "get,": 0, "put,ok": 0, "put,": 0},
+		},
+		{
+			"declaredLabelLast", NewLabeledCounter("backup_runs_total", "h", UnitCount, []string{"server", "db", "result"},
+				WithValues("result", "ok", "failed"), WithSeed([]string{"main", "app"}, []string{"main", "logs"})),
+			map[string]float64{"main,app,ok": 0, "main,app,failed": 0, "main,logs,ok": 0, "main,logs,failed": 0},
+		},
+		{
+			"declaredLabelsAroundASeededOne", NewLabeledGauge("pool_up", "h", UnitNone, []string{"tier", "pool", "zone"},
+				WithValues("zone", "eu", "us"), WithValues("tier", "hot", "cold"), WithSeed([]string{"a"}, []string{"b"})),
+			map[string]float64{
+				"hot,a,eu": 0, "hot,a,us": 0, "cold,a,eu": 0, "cold,a,us": 0,
+				"hot,b,eu": 0, "hot,b,us": 0, "cold,b,eu": 0, "cold,b,us": 0,
+			},
+		},
+		{
+			"partlyDeclaredWithoutSeed", NewLabeledCounter("backup_runs_total", "h", UnitCount, []string{"server", "result"},
+				WithValues("result", "ok", "failed")),
+			map[string]float64{},
+		},
+		{
+			"gaugeEveryLabelDeclared", NewLabeledGauge("pool_up", "h", UnitNone, []string{"pool"}, WithValues("pool", "a", "b", "c")),
+			map[string]float64{"a": 0, "b": 0, "c": 0},
+		},
+		{
+			"histogramEveryLabelDeclared", NewLabeledHistogram("op_seconds", "h", UnitSeconds, []string{"op", "result"},
+				WithBuckets([]float64{1}), WithValues("op", "get", "put"), WithValues("result", "ok")),
+			map[string]float64{"get,ok": 0, "put,ok": 0},
+		},
+		{
+			"stateSetEveryLabelDeclared", NewStateSet("provider_health", "h", []string{"provider", "health"}, []string{"ok", "down"},
+				WithValues("provider", "a", "b")),
+			map[string]float64{"a,down": 0, "a,ok": 0, "b,down": 0, "b,ok": 0},
+		},
+		{
+			"stateSetPartlyDeclared", NewStateSet("provider_health", "h", []string{"provider", "zone", "health"}, []string{"ok"},
+				WithValues("provider", "a", "b"), WithSeed([]string{"eu"})),
+			map[string]float64{"a,eu,ok": 0, "b,eu,ok": 0},
+		},
+		{
+			"zeroLabelGaugeWithoutSeed", NewLabeledGauge("pool_up", "h", UnitNone, nil),
+			map[string]float64{},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := samplesOf(t, tc.d, tc.d); !maps.Equal(got, tc.want) {
+				t.Errorf("seeded samples = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestWithValuesSeedsNoDesc(t *testing.T) {
+	up := NewGaugeDesc("pool_up", "h", UnitNone, []string{"pool"}, WithValues("pool", "a", "b"))
+	c := NewCollector(func(context.Context, *Emitter) error { return nil }, up)
+	if got := samplesOf(t, c, up); len(got) != 0 {
+		t.Errorf("an all-declared Desc whose collector emits nothing serves %v, want no samples", got)
+	}
+}
+
+func TestWithValuesPutsADeclaredEmptyValueOnThePage(t *testing.T) {
+	r := NewRegistry("")
+	r.MustRegister(NewLabeledCounter("runs_total", "h", UnitCount, []string{"op", "result"},
+		WithValues("op", "get"), WithValues("result", "ok", "")))
+	page := body(t, r)
+	for _, line := range []string{`runs_total{op="get",result=""} 0`, `runs_total{op="get",result="ok"} 0`} {
+		if !strings.Contains(page, line+"\n") {
+			t.Errorf("page has no seeded line %q:\n%s", line, page)
+		}
+	}
+}
+
+// Serial: it captures slog.Default().
+func TestWithValuesSeedsCountTowardTheSeriesWarning(t *testing.T) {
+	buf := captureDebugLogs(t)
+	vals := make([]string, 32)
+	for i := range vals {
+		vals[i] = strconv.Itoa(i)
+	}
+	lc := NewLabeledCounter("runs_total", "h", UnitCount, []string{"op", "result"},
+		WithValues("op", vals...), WithValues("result", vals...))
+	if got := len(lc.vals); got != 32*32 {
+		t.Errorf("seeded series = %d, want %d", got, 32*32)
+	}
+	if got := strings.Count(buf.String(), "possible label-cardinality explosion"); got != 1 {
+		t.Errorf("series warnings after seeding 1,024 series = %d, want 1\nlogs: %s", got, buf.String())
 	}
 }

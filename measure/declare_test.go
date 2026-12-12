@@ -197,6 +197,8 @@ func TestRegisterAcceptsADeclarationItsNameDoesNotContradict(t *testing.T) {
 		{"emptyStringValue", NewLabeledCounter("runs_total", "h", UnitCount, []string{"result"}, WithValues("result", "ok", ""))},
 		{"valuesWithAnotherLabelUnbounded", NewLabeledCounter("turns_total", "h", UnitCount, []string{"agent", "result"},
 			WithUnbounded("agent"), WithValues("result", "ok"), chart)},
+		{"valuesWithASeedForTheOtherLabels", NewLabeledCounter("backup_runs_total", "h", UnitCount, []string{"server", "db", "result"},
+			WithValues("result", "ok", "failed"), WithSeed([]string{"main", "app"}))},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
