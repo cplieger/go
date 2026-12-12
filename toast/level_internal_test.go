@@ -4,22 +4,22 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/go/toast/internal/push"
+	"github.com/cplieger/go/webpush"
 )
 
 func TestLevels(t *testing.T) {
 	cases := []struct {
 		name     string
-		urgency  push.Urgency
+		urgency  webpush.Urgency
 		tone     Tone
 		ttl      time.Duration
 		lockedTT time.Duration
 		level    Level
 		require  bool
 	}{
-		{name: "critical", level: Critical, urgency: push.UrgencyHigh, ttl: 12 * time.Hour, lockedTT: 7 * 24 * time.Hour, tone: ToneDanger, require: true},
-		{name: "important", level: Important, urgency: push.UrgencyNormal, ttl: 4 * time.Hour, lockedTT: 4 * time.Hour, tone: ToneWarning},
-		{name: "info", level: Info, urgency: push.UrgencyLow, ttl: time.Hour, lockedTT: time.Hour, tone: ToneInfo},
+		{name: "critical", level: Critical, urgency: webpush.UrgencyHigh, ttl: 12 * time.Hour, lockedTT: 7 * 24 * time.Hour, tone: ToneDanger, require: true},
+		{name: "important", level: Important, urgency: webpush.UrgencyNormal, ttl: 4 * time.Hour, lockedTT: 4 * time.Hour, tone: ToneWarning},
+		{name: "info", level: Info, urgency: webpush.UrgencyLow, ttl: time.Hour, lockedTT: time.Hour, tone: ToneInfo},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

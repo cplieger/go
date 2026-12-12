@@ -10,7 +10,7 @@ import (
 	"github.com/cplieger/go/callgate"
 	"github.com/cplieger/go/toast/internal/payload"
 	"github.com/cplieger/go/toast/internal/policy"
-	"github.com/cplieger/go/toast/internal/push"
+	"github.com/cplieger/go/webpush"
 )
 
 // sendTimeout bounds one send, and a shutdown's wait for one in flight.
@@ -90,12 +90,12 @@ func (q *sendQueue) signal() {
 // attempt is one send the checks admitted. outcomes are the push outcomes
 // its transaction decided, counted once that transaction commits.
 type attempt struct {
-	sender   push.Sender
+	sender   pushSender
 	kind     *Kind
 	host     string
 	outcomes []string
 	delivery DeliveryRow
-	msg      push.Message
+	msg      webpush.Message
 	sub      SubscriptionRow
 	row      ToastRow
 }
@@ -154,24 +154,24 @@ func (s *Service) countOutcomes(a *attempt) {
 
 // push sends a through its host's gate. A throttle answer with a
 // Retry-After is the gate's hold; every other answer comes back as is.
-func (s *Service) push(ctx context.Context, a *attempt) (push.Result, error) {
+func (s *Service) push(ctx context.Context, a *attempt) (webpush.Result, error) {
 	b, err := s.gate(ctx, a.host)
 	if err != nil {
-		return push.Result{}, err
+		return webpush.Result{}, err
 	}
-	var res push.Result
+	var res webpush.Result
 	err = b.Call(ctx, callgate.Background, func(ctx context.Context) error {
 		ctx, cancel := context.WithTimeout(ctx, sendTimeout)
 		defer cancel()
-		sub := push.Subscription{Endpoint: a.sub.Endpoint, P256dh: a.sub.P256dh, Auth: a.sub.Auth}
+		sub := webpush.Subscription{Endpoint: a.sub.Endpoint, P256dh: a.sub.P256dh, Auth: a.sub.Auth}
 		var sendErr error
 		res, sendErr = a.sender.Send(ctx, sub, a.msg)
 		switch {
 		case sendErr != nil:
 			return sendErr
-		case res.RetryAfter > 0 && (res.Outcome == push.Limited || res.Outcome == push.Unavailable):
+		case res.RetryAfter > 0 && (res.Outcome == webpush.Limited || res.Outcome == webpush.Unavailable):
 			return &throttled{retryAfter: res.RetryAfter, status: res.Status}
-		case res.Outcome != push.Accepted:
+		case res.Outcome != webpush.Accepted:
 			return errAnswered
 		}
 		return nil
@@ -231,7 +231,7 @@ func (s *Service) takeBuilt(ctx context.Context, tx Tx, a *attempt, b *built, tt
 		s.oversize(ctx, a.row.Kind)
 		return false, s.settleDelivery(tx, a, DeliveryFailed, outcomeFailed)
 	}
-	a.msg = push.Message{Payload: b.payload, TTL: ttl, Urgency: b.urgency, Topic: b.topic}
+	a.msg = webpush.Message{Payload: b.payload, TTL: ttl, Urgency: b.urgency, Topic: b.topic}
 	return true, nil
 }
 
@@ -257,10 +257,10 @@ func (s *Service) stored(ctx context.Context, tx Tx, a *attempt, key *keyState, 
 	case sub.KeyID != key.keyID:
 		return false, s.prune(ctx, tx, a, pruneKeyMismatch)
 	}
-	ep, err := s.backend.CheckSubscription(push.Subscription{Endpoint: sub.Endpoint, P256dh: sub.P256dh, Auth: sub.Auth})
+	ep, err := webpush.CheckSubscription(webpush.Subscription{Endpoint: sub.Endpoint, P256dh: sub.P256dh, Auth: sub.Auth})
 	if err != nil {
 		code := pruneRefused
-		if perr, ok := errors.AsType[*push.Error](err); ok && perr.Reason == push.ReasonHost {
+		if perr, ok := errors.AsType[*webpush.Error](err); ok && perr.Reason == webpush.ReasonHost {
 			code = pruneHostRemoved
 		}
 		return false, s.prune(ctx, tx, a, code)
@@ -292,7 +292,7 @@ func (s *Service) appChecks(ctx context.Context, tx Tx, a *attempt) (done bool, 
 type built struct {
 	toast, sub, binding, endpoint string
 	lang, origin, topic           string
-	urgency                       push.Urgency
+	urgency                       webpush.Urgency
 	payload                       []byte
 	rev                           uint64
 	private, replace, oversize    bool
@@ -323,7 +323,7 @@ func (s *Service) sendRows(tx Tx, d *DeliveryRow) (cur DeliveryRow, row ToastRow
 }
 
 // buildSend builds d's message in a View, from the rows as they stand: the
-// payload cut to push.MaxPayload, the level's Urgency (low for every fold
+// payload cut to webpush.MaxPayload, the level's Urgency (low for every fold
 // and digest) and the Topic. The words, closes and badge read the
 // receiver's rows, so the Update that admits the send holds the write
 // transaction for none of them. It answers nil when d is not one to send
@@ -333,7 +333,7 @@ func (s *Service) buildSend(ctx context.Context, tx Tx, d *DeliveryRow) (*built,
 	if err != nil || !ok {
 		return nil, err
 	}
-	ep, err := s.backend.CheckSubscription(push.Subscription{Endpoint: sub.Endpoint, P256dh: sub.P256dh, Auth: sub.Auth})
+	ep, err := webpush.CheckSubscription(webpush.Subscription{Endpoint: sub.Endpoint, P256dh: sub.P256dh, Auth: sub.Auth})
 	if err != nil {
 		return nil, nil //nolint:nilerr // the Update's check prunes a subscription webpush refuses
 	}
@@ -347,7 +347,7 @@ func (s *Service) buildSend(ctx context.Context, tx Tx, d *DeliveryRow) (*built,
 		lang: sub.Lang, origin: sub.Origin, private: sub.Private, replace: cur.Replace, urgency: k.Level.urgency(),
 	}
 	if isGatherer(k) {
-		b.urgency = push.UrgencyLow
+		b.urgency = webpush.UrgencyLow
 	}
 	p, err := payload.Build(in)
 	if errors.Is(err, payload.ErrOversize) {

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -220,6 +221,42 @@ func TestNewConfig(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestNewRefusesFIPSOnly re-runs itself with GODEBUG=fips140=only, which
+// the process reads only at start: webpush cannot send there, so New
+// answers ErrConfig instead of a key open that retries forever.
+func TestNewRefusesFIPSOnly(t *testing.T) {
+	if os.Getenv("TOAST_FIPS_CHILD") == "1" {
+		_, err := toast.New(baseConfig(&loopRecord{}))
+		fmt.Printf("NEW_CONFIG=%v\n", errors.Is(err, toast.ErrConfig) && strings.Contains(err.Error(), "fips140=only"))
+		return
+	}
+	run := func(t *testing.T, godebug string) string {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestNewRefusesFIPSOnly$", "-test.count=1")
+		cmd.Env = append(os.Environ(), "TOAST_FIPS_CHILD=1", "GODEBUG="+godebug)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("child: %v\n%s", err, out)
+		}
+		_, line, ok := strings.Cut(string(out), "NEW_CONFIG=")
+		if !ok {
+			t.Fatalf("child printed no NEW_CONFIG line:\n%s", out)
+		}
+		got, _, _ := strings.Cut(line, "\n")
+		return got
+	}
+	t.Run("fips140 only", func(t *testing.T) {
+		if got := run(t, "fips140=only"); got != "true" {
+			t.Errorf("New under fips140=only wraps ErrConfig = %s, want true", got)
+		}
+	})
+	t.Run("default", func(t *testing.T) {
+		if got := run(t, ""); got != "false" {
+			t.Errorf("New by default wraps ErrConfig = %s, want false", got)
+		}
+	})
 }
 
 func TestOnChangeAndRun(t *testing.T) {

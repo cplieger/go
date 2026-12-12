@@ -13,7 +13,7 @@ import (
 
 	"github.com/cplieger/go/callgate"
 	"github.com/cplieger/go/masked"
-	"github.com/cplieger/go/toast/internal/push"
+	"github.com/cplieger/go/webpush"
 )
 
 // gates is one callgate gate per push host, built at its first send, and
@@ -108,7 +108,7 @@ func (s *Service) accepting(ctx context.Context, host string) {
 }
 
 // refusalCode is a refusal's code: the status class, or proxy.
-func refusalCode(r *push.Result, perr *push.Error) string {
+func refusalCode(r *webpush.Result, perr *webpush.Error) string {
 	if perr != nil {
 		return string(perr.Reason)
 	}

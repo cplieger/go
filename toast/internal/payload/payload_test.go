@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/go/toast/internal/push"
 	"github.com/cplieger/go/toast/internal/words"
+	"github.com/cplieger/go/webpush"
 )
 
 // The scripts of the worst cases: a rune of 1, 3 or 4 bytes.
@@ -132,8 +132,8 @@ func TestWorstCases(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Build() = %v", err)
 			}
-			if len(p.JSON) > push.MaxPayload {
-				t.Errorf("sent %d bytes, over %d", len(p.JSON), push.MaxPayload)
+			if len(p.JSON) > webpush.MaxPayload {
+				t.Errorf("sent %d bytes, over %d", len(p.JSON), webpush.MaxPayload)
 			}
 			if p.Closes != c.closes || p.Named != c.named || p.Swapped != c.swapped {
 				t.Errorf("Build() closes %d, named %v, swapped %v; want %d, %v, %v",

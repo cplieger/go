@@ -8,7 +8,7 @@ import (
 
 	"github.com/cplieger/go/callgate"
 	"github.com/cplieger/go/toast/internal/policy"
-	"github.com/cplieger/go/toast/internal/push"
+	"github.com/cplieger/go/webpush"
 )
 
 // The codes toast.subscription.pruned names.
@@ -23,9 +23,9 @@ const (
 // record writes what a's send answered. The subscription's own effects,
 // a prune and its last push times, apply even when the delivery settled
 // meanwhile; the delivery's apply only while it is still pending.
-func (s *Service) record(ctx context.Context, tx Tx, a *attempt, res *push.Result, err error) error {
+func (s *Service) record(ctx context.Context, tx Tx, a *attempt, res *webpush.Result, err error) error {
 	now := s.clock.Now()
-	perr, _ := errors.AsType[*push.Error](err)
+	perr, _ := errors.AsType[*webpush.Error](err)
 	held, _ := errors.AsType[*callgate.RefusedError](err)
 	s.log().Log(ctx, slog.LevelDebug, "toast.delivery.attempt", attemptAttrs(a, res, perr)...)
 	switch {
@@ -37,7 +37,7 @@ func (s *Service) record(ctx context.Context, tx Tx, a *attempt, res *push.Resul
 	if perr != nil {
 		return s.refusedSend(ctx, tx, a, perr)
 	}
-	if err := touch(tx, a.sub.ID, now, res.Outcome == push.Accepted); err != nil {
+	if err := touch(tx, a.sub.ID, now, res.Outcome == webpush.Accepted); err != nil {
 		return err
 	}
 	return s.answered(ctx, tx, a, res)
@@ -57,7 +57,7 @@ func touch(tx Tx, id string, now time.Time, ok bool) error {
 	return tx.PutSubscription(sub)
 }
 
-func attemptAttrs(a *attempt, res *push.Result, perr *push.Error) []any {
+func attemptAttrs(a *attempt, res *webpush.Result, perr *webpush.Error) []any {
 	attrs := []any{"push_host", a.host, "toast_id", a.row.ID, "subscription_id", a.sub.ID}
 	if perr != nil {
 		return append(attrs, "code", string(perr.Reason), "cause", perr.Cause())
@@ -67,17 +67,17 @@ func attemptAttrs(a *attempt, res *push.Result, perr *push.Error) []any {
 
 // answered acts on a push host's answer; docs/events.md lists what each
 // answer logs.
-func (s *Service) answered(ctx context.Context, tx Tx, a *attempt, res *push.Result) error {
+func (s *Service) answered(ctx context.Context, tx Tx, a *attempt, res *webpush.Result) error {
 	switch res.Outcome {
-	case push.Accepted:
+	case webpush.Accepted:
 		s.accepting(ctx, a.host)
 		return s.settleDelivery(tx, a, DeliveryAccepted, outcomeAccepted)
-	case push.Gone:
+	case webpush.Gone:
 		return s.prune(ctx, tx, a, pruneGone)
-	case push.TooLarge:
+	case webpush.TooLarge:
 		s.oversize(ctx, a.row.Kind)
 		return s.settleDelivery(tx, a, DeliveryFailed, outcomeFailed)
-	case push.Unauthorized, push.Rejected:
+	case webpush.Unauthorized, webpush.Rejected:
 		return s.refusal(ctx, tx, a, refusalCode(res, nil))
 	default:
 		return s.retry(ctx, tx, a, res.RetryAfter)
@@ -88,17 +88,17 @@ func (s *Service) answered(ctx context.Context, tx Tx, a *attempt, res *push.Res
 // an unavailable answer; a proxy failure is the host's refusal state; a
 // stored row it refuses is pruned; anything else is a bug in toast's own
 // message and fails the delivery.
-func (s *Service) refusedSend(ctx context.Context, tx Tx, a *attempt, perr *push.Error) error {
+func (s *Service) refusedSend(ctx context.Context, tx Tx, a *attempt, perr *webpush.Error) error {
 	switch perr.Reason {
-	case push.ReasonTransport:
+	case webpush.ReasonTransport:
 		return s.retry(ctx, tx, a, 0)
-	case push.ReasonProxy:
+	case webpush.ReasonProxy:
 		return s.refusal(ctx, tx, a, refusalCode(nil, perr))
-	case push.ReasonHost:
+	case webpush.ReasonHost:
 		return s.prune(ctx, tx, a, pruneHostRemoved)
-	case push.ReasonEndpoint, push.ReasonKey:
+	case webpush.ReasonEndpoint, webpush.ReasonKey:
 		return s.prune(ctx, tx, a, pruneRefused)
-	case push.ReasonPayload:
+	case webpush.ReasonPayload:
 		s.oversize(ctx, a.row.Kind)
 	default:
 		s.logOnceCtx(ctx, "send\x00"+string(perr.Reason), slog.LevelError, "toast.send.refused", "code", string(perr.Reason))

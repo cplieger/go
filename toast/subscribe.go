@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/errcode"
-	"github.com/cplieger/go/toast/internal/push"
+	"github.com/cplieger/go/webpush"
 	"golang.org/x/text/language"
 )
 
@@ -247,21 +247,21 @@ func (s *Service) admit(ctx context.Context, p Principal, req *SubscribeRequest)
 
 // checkPush runs webpush's subscription check: ErrPushHost for a host off
 // the list, a field for an endpoint or keys it refuses.
-func (s *Service) checkPush(req *SubscribeRequest) (push.Endpoint, errcode.FieldErrors, error) {
-	ep, err := s.backend.CheckSubscription(push.Subscription{Endpoint: req.Endpoint, P256dh: req.P256dh, Auth: req.Auth})
+func (s *Service) checkPush(req *SubscribeRequest) (webpush.Endpoint, errcode.FieldErrors, error) {
+	ep, err := webpush.CheckSubscription(webpush.Subscription{Endpoint: req.Endpoint, P256dh: req.P256dh, Auth: req.Auth})
 	if err == nil {
 		return ep, nil, nil
 	}
-	pe, ok := errors.AsType[*push.Error](err)
+	pe, ok := errors.AsType[*webpush.Error](err)
 	switch {
-	case ok && pe.Reason == push.ReasonHost:
-		return push.Endpoint{}, nil, ErrPushHost
-	case ok && pe.Reason == push.ReasonEndpoint:
-		return push.Endpoint{}, errcode.FieldErrors{endpointMalformed}, nil
-	case ok && pe.Reason == push.ReasonKey:
-		return push.Endpoint{}, errcode.FieldErrors{keysMalformed}, nil
+	case ok && pe.Reason == webpush.ReasonHost:
+		return webpush.Endpoint{}, nil, ErrPushHost
+	case ok && pe.Reason == webpush.ReasonEndpoint:
+		return webpush.Endpoint{}, errcode.FieldErrors{endpointMalformed}, nil
+	case ok && pe.Reason == webpush.ReasonKey:
+		return webpush.Endpoint{}, errcode.FieldErrors{keysMalformed}, nil
 	}
-	return push.Endpoint{}, nil, fmt.Errorf("toast: check the subscription: %w", err)
+	return webpush.Endpoint{}, nil, fmt.Errorf("toast: check the subscription: %w", err)
 }
 
 // checkBody checks the subscribe body's lang, tz and origin.

@@ -2,6 +2,9 @@ package toast
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -15,7 +18,7 @@ import (
 	"github.com/cplieger/go/sealed/v2"
 	"github.com/cplieger/go/toast/internal/clock"
 	"github.com/cplieger/go/toast/internal/policy"
-	"github.com/cplieger/go/toast/internal/push"
+	"github.com/cplieger/go/webpush"
 )
 
 // Principal is who a read, a write or a send runs as, in toast's own terms.
@@ -121,17 +124,19 @@ var (
 
 // Service is one app's toast domain. Its methods are safe for concurrent use.
 type Service struct {
-	started  time.Time // the process start, which the away hold also counts from
-	clock    clock.Clock
-	backend  push.Backend
-	metrics  *metrics
-	kinds    *kindIndex
-	queue    *sendQueue
-	wake     chan struct{} // one slot: a presence change, MarkReady, a key opened or a send recorded
-	key      atomic.Pointer[keyState]
-	once     sync.Map // the log lines toast writes once per process, by their key
-	presence presence
-	gates    gates
+	started time.Time // the process start, which the away hold also counts from
+	clock   clock.Clock
+	// newSender builds the push sender over one key pair: webpush.New in
+	// production, toasttest's sender under testhook.
+	newSender func(webpush.Config) (pushSender, error)
+	metrics   *metrics
+	kinds     *kindIndex
+	queue     *sendQueue
+	wake      chan struct{} // one slot: a presence change, MarkReady, a key opened or a send recorded
+	key       atomic.Pointer[keyState]
+	once      sync.Map // the log lines toast writes once per process, by their key
+	presence  presence
+	gates     gates
 	// subscribes is the subscribe rate and the conflict log's rate.
 	subscribes subscribeLimits
 	onChange   func(receiver string)
@@ -160,12 +165,22 @@ type loopBeats struct {
 // error among them; it reads nothing from the store, so it never fails for
 // a store, key or network reason.
 func New(cfg Config) (*Service, error) { //nolint:gocritic // hugeParam: an app passes Config as a literal, once
-	return newService(&cfg, clock.Wall, push.Unwired)
+	return newService(&cfg, clock.Wall, newWebpush)
 }
 
-func newService(cfg *Config, clk clock.Clock, backend push.Backend) (*Service, error) {
+// newWebpush is the production sender: webpush.New, with no typed nil in
+// the interface on an error.
+func newWebpush(cfg webpush.Config) (pushSender, error) {
+	s, err := webpush.New(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+func newService(cfg *Config, clk clock.Clock, newSender func(webpush.Config) (pushSender, error)) (*Service, error) {
 	errs := checkConfig(cfg)
-	s := &Service{cfg: *cfg, clock: clk, backend: backend}
+	s := &Service{cfg: *cfg, clock: clk, newSender: newSender}
 	if cfg.AddLoop != nil {
 		errs = append(errs, s.addLoops()...)
 	}
@@ -207,25 +222,24 @@ func checkConfig(cfg *Config) []error {
 			errs = append(errs, errors.New("toast: Config.Members is nil while the table declares a Role kind"))
 		}
 	}
-	if !validContact(cfg.Push.Contact) {
-		errs = append(errs, errors.New("toast: Config.Push.Contact is not an absolute https: or mailto: URL"))
+	if err := checkPushConfig(cfg.Push); err != nil {
+		errs = append(errs, err)
 	}
 	return errs
 }
 
-func validContact(s string) bool {
-	u, err := url.Parse(s)
+// checkPushConfig runs webpush.New on p with a throwaway key, so a Contact
+// webpush refuses, or a process where webpush cannot send at all (under
+// GODEBUG fips140=only), fails New instead of every later key open.
+func checkPushConfig(p PushConfig) error {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
-		return false
+		return fmt.Errorf("toast: Config.Push: %w", err)
 	}
-	switch u.Scheme {
-	case "https":
-		return u.Host != "" && u.Opaque == ""
-	case "mailto":
-		return u.Opaque != ""
-	default:
-		return false
+	if _, err := webpush.New(webpush.Config{Key: key, Contact: p.Contact, Proxy: p.Proxy}); err != nil {
+		return fmt.Errorf("toast: Config.Push: %w", err)
 	}
+	return nil
 }
 
 func (s *Service) addLoops() []error {

@@ -3,7 +3,7 @@ package toast
 import (
 	"time"
 
-	"github.com/cplieger/go/toast/internal/push"
+	"github.com/cplieger/go/webpush"
 )
 
 // replyKind is the built-in kind: the page raises it from the
@@ -26,14 +26,14 @@ func (l Level) valid() bool { return l >= Critical && l <= Info }
 
 // urgency answers the level's push Urgency. Every fold and digest pushes
 // low, whatever its level.
-func (l Level) urgency() push.Urgency {
+func (l Level) urgency() webpush.Urgency {
 	switch l {
 	case Critical:
-		return push.UrgencyHigh
+		return webpush.UrgencyHigh
 	case Important:
-		return push.UrgencyNormal
+		return webpush.UrgencyNormal
 	default:
-		return push.UrgencyLow
+		return webpush.UrgencyLow
 	}
 }
 

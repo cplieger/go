@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/sealed/v2"
-	"github.com/cplieger/go/toast/internal/push"
+	"github.com/cplieger/go/webpush"
 )
 
 // purposeServerKey seals the VAPID private key at rest.
@@ -32,8 +32,15 @@ var farFuture = time.Date(9999, time.December, 31, 0, 0, 0, 0, time.UTC)
 
 // keyState is the open key pair and the sender built over it.
 type keyState struct {
-	sender push.Sender
+	sender pushSender
 	keyID  string
+}
+
+// pushSender is the part of *webpush.Sender toast calls, so toasttest can
+// stand in for the push service.
+type pushSender interface {
+	Send(ctx context.Context, sub webpush.Subscription, m webpush.Message) (webpush.Result, error)
+	PublicKey() string
 }
 
 // keyRetry is the key's backoff after a failed open.
@@ -121,7 +128,7 @@ func (s *Service) openKey(ctx context.Context) error {
 	if o.unopenable > 0 {
 		s.log().Log(ctx, slog.LevelWarn, "toast.subscription.unopenable", "count", o.unopenable)
 	}
-	sender, err := s.backend.New(push.Config{Key: k.priv, Contact: s.cfg.Push.Contact, Proxy: s.cfg.Push.Proxy})
+	sender, err := s.newSender(webpush.Config{Key: k.priv, Contact: s.cfg.Push.Contact, Proxy: s.cfg.Push.Proxy})
 	if err != nil {
 		return &keyError{code: codeSender, err: err}
 	}

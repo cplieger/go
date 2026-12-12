@@ -88,7 +88,7 @@ if err != nil {
 - `New` calls `AddLoop` once for each of toast's six loops: `toast_delivery`, `toast_sender_1` to `toast_sender_4` and `toast_calendar`. Each comes with its freshness lease, so your app restates none.
 - Set `Muted` when your app lets a person mute an item, `FilterValues` when your table declares filters, and `Members` when it declares a `RuleRole` kind.
 - A function in `Config` may run on toast's goroutines or on the caller's, and `Members` runs inside the caller's transaction. None may block on the network or open a write transaction on your app's store.
-- `Push.Contact` is an `https:` or `mailto:` address push services can reach you at. `Push.Proxy` picks the outbound proxy for each push. Build it from your validated `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY`.
+- `Push.Contact` is an `https:` or `mailto:` address push services can reach you at. `Push.Proxy` picks the outbound proxy for each push. Build it from your validated `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY`. `New` answers `ErrConfig` for a `Contact` webpush refuses, and in a process started with `GODEBUG=fips140=only`, where webpush cannot encrypt a push.
 
 Register your change callback with `OnChange` before `Run`, then run the service beside your other loops:
 

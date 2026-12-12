@@ -10,6 +10,7 @@ import (
 	"github.com/cplieger/go/toast"
 	"github.com/cplieger/go/toast/internal/testhook"
 	"github.com/cplieger/go/toast/toasttest/testdata"
+	"github.com/cplieger/go/webpush"
 )
 
 // Harness is a Service on a Clock, a FakeSender and a store, with no
@@ -34,7 +35,10 @@ type HarnessOption func(*harnessOptions)
 type harnessOptions struct {
 	sender   *FakeSender
 	onChange func(receiver string)
-	config   []func(*toast.Config)
+	// newSender, when set, builds the senders in place of the FakeSender's,
+	// for toasttest's own end-to-end cases against pushtest.
+	newSender func(webpush.Config) (testhook.Sender, error)
+	config    []func(*toast.Config)
 }
 
 // WithSender makes the Harness send through f, so a test scripts its
@@ -74,7 +78,11 @@ func NewHarness(t *testing.T, table *toast.Table, clock *Clock, store toast.Stor
 		o.sender = &FakeSender{}
 	}
 	h := &Harness{t: t, store: store, expire: expire, clock: clock, sender: o.sender, loops: &loopRecord{}}
-	d, err := testhook.New(h.config(table, &o), testhook.Hooks{Clock: clock.m, Backend: o.sender.backend(clock.Now, h.subscriptionOf)})
+	newSender := o.sender.newSender(clock.Now, h.subscriptionOf)
+	if o.newSender != nil {
+		newSender = o.newSender
+	}
+	d, err := testhook.New(h.config(table, &o), testhook.Hooks{Clock: clock.m, NewSender: newSender})
 	if err != nil {
 		t.Fatalf("NewHarness: %v", err)
 	}

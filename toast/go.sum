@@ -16,8 +16,14 @@ github.com/cplieger/go/scheduler/v3 v3.0.0-dev.8 h1:lLBpOI/1rMgvo606KnhNZENSVRgb
 github.com/cplieger/go/scheduler/v3 v3.0.0-dev.8/go.mod h1:hqWr7elXuRN52vDBI28tRn+6RQyquSlCaK2+Pb99D+g=
 github.com/cplieger/go/sealed/v2 v2.0.0-dev.5 h1:dl2MTmshZktI+yHOXVH2SzGsBcQs+ScMcxt5hFPbpZE=
 github.com/cplieger/go/sealed/v2 v2.0.0-dev.5/go.mod h1:YENaTacLrDwhVU8ZPAc5VikTIw/4W2H2L9FC/hTGthA=
+github.com/cplieger/go/ssrf/v2 v2.0.0-dev.9 h1:giGU1p83Sc3FntlmOj26ZzmkZQ+rHeZaM0Jl0D5khXc=
+github.com/cplieger/go/ssrf/v2 v2.0.0-dev.9/go.mod h1:Y4rnB3twusXqcqwk46qSruFShnB6i6Q5mDbE4ZSkMtI=
 github.com/cplieger/go/textsafe v1.2.0-dev.2 h1:FikQwsu/ZiLL0h2xUoFFkE9r+hG3QDxxWGJR6Tl5tzI=
 github.com/cplieger/go/textsafe v1.2.0-dev.2/go.mod h1:Rtaf+NDDYytxacLjtKbcyyf1BByRHr89W4Dr0FZ6dfI=
+github.com/cplieger/go/urlform v1.3.0-dev.2 h1:vy/2eO26zrubrD7hsyBPfuKcHQ5jImocvkBm5UPO1ug=
+github.com/cplieger/go/urlform v1.3.0-dev.2/go.mod h1:YkfZlnh8zFjWs7RuwHuM9NGEDQPX0tZPx+TSou+LU/U=
+github.com/cplieger/go/webpush v1.0.0-dev.1 h1:P/KN/G8QNLOH4W4NkPORlPcL0/ZFmShlsGC7iLAY1oY=
+github.com/cplieger/go/webpush v1.0.0-dev.1/go.mod h1:RT/x/HsfQ3Slu6NsHcCplbSHoQNOZ6q6GnRAVEaGBcI=
 golang.org/x/net v0.65.0 h1:NiZK95UyWpPSIeZVsl5H2z+a8qIkbdgqW0FklA2Bpmw=
 golang.org/x/net v0.65.0/go.mod h1:ZX1VKpGHFtZWlJzoohc4zR6CQMLvEsAdDFWxAOLWRwQ=
 golang.org/x/text v0.45.0 h1:cld7bVBlRl50y3P0xk8sJHwwJGrV9w1Nl2dBJV9SHvs=

@@ -5,14 +5,15 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/cplieger/go/toast"
-	"github.com/cplieger/go/toast/internal/push"
 	"github.com/cplieger/go/toast/toasttest/testdata"
+	"github.com/cplieger/go/webpush"
 )
 
 // sendOnce raises in for alice after scripting f, and answers the row and
@@ -37,8 +38,10 @@ func answering(status int, retryAfter time.Duration) func(*FakeSender) {
 	return func(f *FakeSender) { f.Answer(status, retryAfter) }
 }
 
-func failing(reason push.Reason, cause string) func(*FakeSender) {
-	return func(f *FakeSender) { f.fail(push.NewError("fcm.googleapis.com", reason, cause, nil)) }
+func failing(t *testing.T, reason webpush.Reason) func(*FakeSender) {
+	t.Helper()
+	err := webpushFailure(t, reason)
+	return func(f *FakeSender) { f.fail(err) }
 }
 
 func TestAnswers(t *testing.T) {
@@ -128,12 +131,12 @@ func TestAnswers(t *testing.T) {
 		}
 	})
 	t.Run("a transport failure retries as a 5xx and its debug line carries the cause, never the endpoint", func(t *testing.T) {
-		r, _, _, _, d := sendOnce(t, failing(push.ReasonTransport, "timeout"), itemFailed("item:1"))
+		r, _, _, _, d := sendOnce(t, failing(t, webpush.ReasonTransport), itemFailed("item:1"))
 		if d.State != toast.DeliveryPending || !d.NextAt.Equal(r.clock.Now().Add(2*time.Second)) {
 			t.Errorf("delivery = %+v, want pending for 2 s", d)
 		}
 		lines := r.log.named("toast.delivery.attempt")
-		if len(lines) != 1 || lines[0].level != slog.LevelDebug || lines[0].attrs["cause"] != "timeout" || lines[0].attrs["code"] != string(push.ReasonTransport) {
+		if len(lines) != 1 || lines[0].level != slog.LevelDebug || lines[0].attrs["cause"] != "reset" || lines[0].attrs["code"] != string(webpush.ReasonTransport) {
 			t.Errorf("attempt lines = %+v", lines)
 		}
 		for _, l := range *r.log.lines {
@@ -146,8 +149,8 @@ func TestAnswers(t *testing.T) {
 	})
 	t.Run("a proxy failure starts the refusal state once, fails an unlocked delivery and keeps a locked one", func(t *testing.T) {
 		f := &FakeSender{}
-		for _, cause := range []string{"scheme", "proxy_auth", "proxy_auth"} {
-			f.fail(push.NewError("fcm.googleapis.com", push.ReasonProxy, cause, nil))
+		for _, proxy := range []func(*http.Request) (*url.URL, error){proxyFailing, proxyAt("ftp"), proxyAt("ftp")} {
+			f.fail(proxyFailure(t, proxy))
 		}
 		r, _, _ := newPushRig(t, WithSender(f))
 		r.raise(itemFailed("item:1"))
@@ -166,9 +169,9 @@ func TestAnswers(t *testing.T) {
 			t.Errorf("refusing lines = %+v, want one with code proxy", lines)
 		}
 	})
-	for reason, code := range map[push.Reason]string{push.ReasonHost: "host_removed", push.ReasonEndpoint: "refused", push.ReasonKey: "refused"} {
+	for reason, code := range map[webpush.Reason]string{webpush.ReasonHost: "host_removed", webpush.ReasonEndpoint: "refused", webpush.ReasonKey: "refused"} {
 		t.Run("a "+string(reason)+" refusal at send deletes the subscription", func(t *testing.T) {
-			r, _, c, _, _ := sendOnce(t, failing(reason, ""), itemFailed("item:1"))
+			r, _, c, _, _ := sendOnce(t, failing(t, reason), itemFailed("item:1"))
 			if _, found := r.subscription(c.ID); found {
 				t.Error("the subscription is kept")
 			}
@@ -178,14 +181,14 @@ func TestAnswers(t *testing.T) {
 		})
 	}
 	t.Run("a payload refusal fails the delivery", func(t *testing.T) {
-		r, _, _, _, d := sendOnce(t, failing(push.ReasonPayload, ""), itemFailed("item:1"))
+		r, _, _, _, d := sendOnce(t, failing(t, webpush.ReasonPayload), itemFailed("item:1"))
 		if d.State != toast.DeliveryFailed || len(r.log.named("toast.payload.oversize")) != 1 {
 			t.Errorf("delivery %v, oversize lines %d", d.State, len(r.log.named("toast.payload.oversize")))
 		}
 	})
-	for _, reason := range []push.Reason{push.ReasonTTL, push.ReasonTopic, push.ReasonUrgency} {
+	for _, reason := range []webpush.Reason{webpush.ReasonTTL, webpush.ReasonTopic, webpush.ReasonUrgency} {
 		t.Run("a "+string(reason)+" refusal fails the delivery as toast's bug, never retried", func(t *testing.T) {
-			r, f, _, _, d := sendOnce(t, failing(reason, ""), itemFailed("item:1"))
+			r, f, _, _, d := sendOnce(t, failing(t, reason), itemFailed("item:1"))
 			r.h.Advance(time.Minute)
 			if d.State != toast.DeliveryFailed || len(f.Sent()) != 1 {
 				t.Errorf("delivery %v after %d pushes, want failed after 1", d.State, len(f.Sent()))
@@ -530,8 +533,8 @@ func TestPayloadCuts(t *testing.T) {
 		if len(sent) != 1 {
 			t.Fatalf("pushes = %d, want 1", len(sent))
 		}
-		if _, named := cp(t, sent[0])["words"]; named || sent[0].size > push.MaxPayload {
-			t.Errorf("size %d, named copy %v; want it cut to fit %d", sent[0].size, named, push.MaxPayload)
+		if _, named := cp(t, sent[0])["words"]; named || sent[0].size > webpush.MaxPayload {
+			t.Errorf("size %d, named copy %v; want it cut to fit %d", sent[0].size, named, webpush.MaxPayload)
 		}
 		if nav, _ := notification(t, sent[0])["navigate"].(string); !strings.HasSuffix(nav, "/notifications/open/"+cp(t, sent[0])["id"].(string)) {
 			t.Errorf("navigate = %q, want the landing in the declarative envelope", nav)

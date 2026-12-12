@@ -1,5 +1,5 @@
 // Package testhook lets toasttest build a Service on its own clock and push
-// backend, with no goroutines, while toast's exported API carries no hook.
+// sender, with no goroutines, while toast's exported API carries no hook.
 // toast assigns New in its init; only this module can import the package.
 package testhook
 
@@ -7,13 +7,20 @@ import (
 	"context"
 
 	"github.com/cplieger/go/toast/internal/clock"
-	"github.com/cplieger/go/toast/internal/push"
+	"github.com/cplieger/go/webpush"
 )
 
 // Hooks replace what production reads from the wall clock and webpush.
 type Hooks struct {
-	Clock   clock.Clock
-	Backend push.Backend
+	Clock clock.Clock
+	// NewSender builds the sender over one key pair in place of webpush.New.
+	NewSender func(webpush.Config) (Sender, error)
+}
+
+// Sender is the part of *webpush.Sender toast calls.
+type Sender interface {
+	Send(ctx context.Context, sub webpush.Subscription, m webpush.Message) (webpush.Result, error)
+	PublicKey() string
 }
 
 // Driver runs a Service's work synchronously, in place of Run.
@@ -25,7 +32,7 @@ type Driver interface {
 	// Step runs every step due at the clock's time.
 	Step(ctx context.Context) error
 	// Run runs the Service's own goroutines on the hooks' clock and
-	// backend, in place of Start and Step.
+	// sender, in place of Start and Step.
 	Run(ctx context.Context) error
 }
 

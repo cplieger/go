@@ -1,5 +1,5 @@
 // Package payload builds a push's JSON in its host's envelope and cuts it
-// to push.MaxPayload: the oldest closes entry first, then data.cp.words,
+// to webpush.MaxPayload: the oldest closes entry first, then data.cp.words,
 // then the outer words for their last-cut form. It never truncates: a
 // payload still over after every cut is an error.
 package payload
@@ -11,13 +11,13 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/cplieger/go/toast/internal/push"
+	"github.com/cplieger/go/webpush"
 )
 
 // MaxCloses is how many closes entries a payload carries at most.
 const MaxCloses = 20
 
-// ErrOversize reports a payload over push.MaxPayload after every cut, a
+// ErrOversize reports a payload over webpush.MaxPayload after every cut, a
 // bound toast failed to keep.
 var ErrOversize = errors.New("payload: over the push limit after every cut")
 
@@ -108,7 +108,7 @@ type Payload struct {
 	Swapped bool // its outer words are Input.Last
 }
 
-// Build encodes in for its envelope and cuts it to push.MaxPayload, in
+// Build encodes in for its envelope and cuts it to webpush.MaxPayload, in
 // order: the oldest closes entry while over; with none left, data.cp.words
 // out and every entry back; then Last as the outer words, every entry
 // back. It answers ErrOversize when the last cut is still over.
@@ -132,7 +132,7 @@ func Build(in *Input) (Payload, error) {
 			if err != nil {
 				return Payload{}, err
 			}
-			if len(b) <= push.MaxPayload {
+			if len(b) <= webpush.MaxPayload {
 				return Payload{JSON: b, Closes: k, Named: c.named, Swapped: c.swapped}, nil
 			}
 		}

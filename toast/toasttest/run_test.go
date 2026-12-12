@@ -30,7 +30,7 @@ func TestRunLoops(t *testing.T) {
 	store := NewMemStore(0, clk.Now)
 	f := &FakeSender{}
 	h := &Harness{t: t, store: store, clock: clk, sender: f, loops: &loopRecord{}}
-	d, err := testhook.New(h.config(testdata.Table(), &harnessOptions{sender: f}), testhook.Hooks{Clock: clk.m, Backend: f.backend(clk.Now, h.subscriptionOf)})
+	d, err := testhook.New(h.config(testdata.Table(), &harnessOptions{sender: f}), testhook.Hooks{Clock: clk.m, NewSender: f.newSender(clk.Now, h.subscriptionOf)})
 	if err != nil {
 		t.Fatalf("testhook.New: %v", err)
 	}

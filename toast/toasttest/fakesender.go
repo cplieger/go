@@ -2,7 +2,6 @@ package toasttest
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/url"
@@ -10,7 +9,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/cplieger/go/toast/internal/push"
+	"github.com/cplieger/go/toast/internal/testhook"
+	"github.com/cplieger/go/webpush"
 )
 
 // Push is one push a FakeSender received.
@@ -77,25 +77,24 @@ func (f *FakeSender) built() []string {
 	return slices.Clone(f.keys)
 }
 
-// backend answers a push.Backend whose senders record into f, reading the
-// time from now and each endpoint's subscription id from lookup, and whose
-// subscription check is checkSubscription.
-func (f *FakeSender) backend(now func() time.Time, lookup func(endpoint string) string) push.Backend {
+// newSender answers the testhook sender builder whose senders record into
+// f, reading the time from now and each endpoint's subscription id from
+// lookup.
+func (f *FakeSender) newSender(now func() time.Time, lookup func(endpoint string) string) func(webpush.Config) (testhook.Sender, error) {
 	f.mu.Lock()
 	f.now, f.lookup = now, lookup
 	f.mu.Unlock()
-	return push.Backend{New: f.build, CheckSubscription: checkSubscription}
+	return f.build
 }
 
-func (f *FakeSender) build(cfg push.Config) (push.Sender, error) {
-	if cfg.Key == nil {
-		return nil, push.NewError("", push.ReasonKey, "", nil)
-	}
-	pub, err := cfg.Key.PublicKey.Bytes()
+// build checks cfg as webpush.New does, by running it, and answers a sender
+// with the public key webpush derives.
+func (f *FakeSender) build(cfg webpush.Config) (testhook.Sender, error) {
+	ws, err := webpush.New(cfg)
 	if err != nil {
-		return nil, push.NewError("", push.ReasonKey, "", err)
+		return nil, err
 	}
-	k := base64.RawURLEncoding.EncodeToString(pub)
+	k := ws.PublicKey()
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.keys = append(f.keys, k)
@@ -110,7 +109,7 @@ type fakeKeyed struct {
 
 func (s *fakeKeyed) PublicKey() string { return s.public }
 
-func (s *fakeKeyed) Send(_ context.Context, sub push.Subscription, m push.Message) (push.Result, error) {
+func (s *fakeKeyed) Send(_ context.Context, sub webpush.Subscription, m webpush.Message) (webpush.Result, error) {
 	f := s.f
 	f.mu.Lock()
 	now, lookup := f.now, f.lookup
@@ -133,32 +132,32 @@ func (s *fakeKeyed) Send(_ context.Context, sub push.Subscription, m push.Messag
 	f.sent = append(f.sent, p)
 	f.mu.Unlock()
 	if a.err != nil {
-		return push.Result{}, a.err
+		return webpush.Result{}, a.err
 	}
 	host := ""
 	if u, err := url.Parse(sub.Endpoint); err == nil {
 		host = u.Hostname()
 	}
-	return push.Result{Host: host, Status: a.status, Outcome: outcome(a.status), RetryAfter: a.retryAfter}, nil
+	return webpush.Result{Host: host, Status: a.status, Outcome: outcome(a.status), RetryAfter: a.retryAfter}, nil
 }
 
 // outcome classes a status as webpush does.
-func outcome(status int) push.Outcome {
+func outcome(status int) webpush.Outcome {
 	switch {
 	case status >= 200 && status < 300:
-		return push.Accepted
+		return webpush.Accepted
 	case status == http.StatusNotFound, status == http.StatusGone:
-		return push.Gone
+		return webpush.Gone
 	case status == http.StatusUnauthorized, status == http.StatusForbidden:
-		return push.Unauthorized
+		return webpush.Unauthorized
 	case status == http.StatusRequestEntityTooLarge:
-		return push.TooLarge
+		return webpush.TooLarge
 	case status == http.StatusTooManyRequests, status == http.StatusNotAcceptable:
-		return push.Limited
+		return webpush.Limited
 	case status >= 500 && status < 600:
-		return push.Unavailable
+		return webpush.Unavailable
 	default:
-		return push.Rejected
+		return webpush.Rejected
 	}
 }
 

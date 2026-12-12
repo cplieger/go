@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"github.com/cplieger/go/toast/internal/payload"
-	"github.com/cplieger/go/toast/internal/push"
 	"github.com/cplieger/go/toast/internal/words"
+	"github.com/cplieger/go/webpush"
 )
 
 // closesWindow is how far back a push's closes reach.
@@ -22,7 +22,7 @@ var payloadLevels = map[Level]string{Critical: payload.Critical, Important: payl
 // pushInput is row's payload for sub: the words in the subscription's
 // language and the receiver's zone, the outer words naming nothing for a
 // locked or Private kind, the closes this device still shows and the badge.
-func (s *Service) pushInput(ctx context.Context, tx Tx, row *ToastRow, k *Kind, sub *SubscriptionRow, d *DeliveryRow, ep push.Endpoint) (*payload.Input, error) {
+func (s *Service) pushInput(ctx context.Context, tx Tx, row *ToastRow, k *Kind, sub *SubscriptionRow, d *DeliveryRow, ep webpush.Endpoint) (*payload.Input, error) {
 	r, err := s.reading(tx, row.Receiver, sub.Lang)
 	if err != nil {
 		return nil, err
