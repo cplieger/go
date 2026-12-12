@@ -59,8 +59,12 @@ func TestWithValuesRefusalsCarryTheirOperands(t *testing.T) {
 			"WithSeed on a metric whose labels all declare their values", "",
 		},
 		{
-			"info", NewInfo("runs_total", "h", []string{"result"}, WithValues("result", "ok")),
-			"WithValues on an info series", "",
+			"infoNotALabel", NewInfo("runs_total", "h", []string{"result"}, WithValues("version", "1")),
+			"metric declares values for a label that is not one of its labels", "version",
+		},
+		{
+			"infoSeedWithValues", NewInfo("runs_total", "h", []string{"result"}, WithValues("result", "ok"), WithSeed([]string{"ok"})),
+			"WithSeed on a metric that takes no seed", "",
 		},
 		{
 			"desc", NewCollector(nop, NewGaugeDesc("runs_total", "h", UnitCount, []string{"op"}, WithValues("result", "ok"))),
@@ -136,6 +140,10 @@ func TestDeclarationValuesNamesEachDeclaredLabel(t *testing.T) {
 		{
 			"stateSet", NewStateSet("provider_health", "h", []string{"provider", "health"}, []string{"ok"}, WithValues("provider", "b", "a")),
 			map[string][]string{"provider": {"b", "a"}},
+		},
+		{
+			"info", NewInfo("build_info", "h", []string{"version", "channel"}, WithValues("channel", "stable", "")),
+			map[string][]string{"channel": {"stable", ""}},
 		},
 		{
 			"infoDesc", NewInfoDesc("store_info", "h", []string{"engine"}, WithValues("engine", "sqlite", "")),
@@ -349,6 +357,10 @@ func TestWithValuesPanicsOnAValueOutsideTheList(t *testing.T) {
 			s.Set("up", "main", "ok")
 			return func() { s.Delete("main", "zzz") }, func() int { return len(s.vals) }
 		}},
+		{"infoSet", func() (func(), func() int) {
+			i := NewInfo("build_info", "h", labels, opt)
+			return func() { i.Set("main", "zzz") }, func() int { return infoSeries(i) }
+		}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -360,6 +372,14 @@ func TestWithValuesPanicsOnAValueOutsideTheList(t *testing.T) {
 			}
 		})
 	}
+}
+
+// infoSeries returns how many label sets i serves: 0 or 1.
+func infoSeries(i *Info) int {
+	if i.current() == nil {
+		return 0
+	}
+	return 1
 }
 
 func TestWithValuesComparesTheValueAsWritten(t *testing.T) {
@@ -376,6 +396,18 @@ func TestWithValuesComparesTheValueAsWritten(t *testing.T) {
 		lc.Add(2, "main", "")
 		want := map[string]float64{"main,a\uFFFD": 1, "main,": 2}
 		if got := samplesOf(t, lc, lc); !maps.Equal(got, want) {
+			t.Errorf("samples = %v, want %v", got, want)
+		}
+	})
+	t.Run("info", func(t *testing.T) {
+		i := NewInfo("build_info", "h", labels, opt)
+		mustPanicContaining(t, outsideDeclaredPanic, func() { i.Set("main", "a\xff") })
+		if got := infoSeries(i); got != 0 {
+			t.Errorf("series after the panic = %d, want 0", got)
+		}
+		i.Set("main", "")
+		want := map[string]float64{"main,": 1}
+		if got := samplesOf(t, i, i); !maps.Equal(got, want) {
 			t.Errorf("samples = %v, want %v", got, want)
 		}
 	})
@@ -409,6 +441,10 @@ func TestWithValuesOnAnInertInstrumentRecordsNothing(t *testing.T) {
 		{"stateSetSet", func() (func(), func() int) {
 			s := NewStateSet("provider_health", "h", stateLabels, []string{"up"}, opt, badSeed)
 			return func() { s.Set("up", "main", "zzz") }, func() int { return len(s.vals) }
+		}},
+		{"infoSet", func() (func(), func() int) {
+			i := NewInfo("build_info", "h", labels, opt, WithSeed([]string{"main"}))
+			return func() { i.Set("main", "zzz") }, func() int { return infoSeries(i) }
 		}},
 	}
 	for _, tc := range cases {

@@ -91,7 +91,7 @@ failures := measure.NewLabeledCounter("sync_failures_total", "Sync failures by s
 - A collector's families are never seeded. They serve what the function reads at each scrape, so a series absent by design stays absent for `absent()` and `unless`.
 - An instrument whose labels all declare their values with `WithValues` seeds every combination of the lists at 0, and takes no `WithSeed`. When only some labels declare their values, each `WithSeed` set holds the values of the other labels, in declared label order, and measure crosses it with every combination of the lists. Without `WithSeed`, it seeds nothing. On a state set, these rules cover the labels before its state label, and every state starts at 0.
 
-`WithSeed` works on `NewLabeledCounter`, `NewLabeledGauge`, `NewLabeledHistogram` and `NewStateSet`. `WithValues` works on the same four, on the labels before a state set's state label, and on every collector `Desc`, which it never seeds.
+`WithSeed` works on `NewLabeledCounter`, `NewLabeledGauge`, `NewLabeledHistogram` and `NewStateSet`. `WithValues` works on the same four, on the labels before a state set's state label, and on `NewInfo` and every collector `Desc`, neither of which it seeds.
 
 ### Declaring a label's values
 
@@ -145,7 +145,7 @@ A constructor never panics on a bad declaration. It captures the error, and `Reg
 | `WithBuckets` on anything but a histogram instrument | `WithBuckets on a metric that is not a histogram instrument` |
 | `WithSeed` on an unlabeled instrument, an info series or a collector family, or with the wrong number of values, which leaves out every label `WithValues` declares | `WithSeed on a metric that takes no seed`, `WithSeed gives 1 label values, want 2` |
 | `WithSeed` on an instrument whose labels all declare their values | `WithSeed on a metric whose labels all declare their values` |
-| `WithValues` for a label the declaration does not have, which every unlabeled instrument is, or on an info series | `metric declares values for a label that is not one of its labels`, `WithValues on an info series` |
+| `WithValues` for a label the declaration does not have, as on every unlabeled instrument | `metric declares values for a label that is not one of its labels` |
 | `WithValues` for a state set's state label | `metric declares values for its state label, whose values are its states` |
 | `WithValues` twice for one label, with no values, with a repeated value or with a value that is not valid UTF-8 | `metric declares one label's values twice`, `metric declares a label with an empty list of values`, `metric declares a label value twice`, `metric declares a label value that is not valid UTF-8` |
 | A label declared both `WithUnbounded` and `WithValues` | `metric declares a label both unbounded and with a list of values` |

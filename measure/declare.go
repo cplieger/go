@@ -254,13 +254,13 @@ func WithUnbounded(labels ...string) Option {
 }
 
 // WithValues declares the fixed list of values label takes, such as a result
-// that is "ok" or "failed"; "" is a value. Give it once per label. An
-// instrument whose labels all declare values seeds every combination at 0,
-// and otherwise crosses each [WithSeed] set with the lists; it panics on a
-// value outside a list, and a [Collector] drops and reports such a sample.
-// An unknown, state or [WithUnbounded] label, an empty list, a repeated or
-// invalid-UTF-8 value, an unlabeled instrument and an info series are
-// construction errors.
+// that is "ok" or "failed"; "" is a value. Give it once per label. A
+// counter, gauge, histogram or state set whose labels all declare values
+// seeds every combination at 0, and otherwise crosses each [WithSeed] set
+// with the lists. An instrument panics on a value outside a list, and a
+// [Collector] drops and reports such a sample. An unknown, state or
+// [WithUnbounded] label, an empty list, a repeated or invalid-UTF-8 value and
+// an unlabeled instrument are construction errors.
 func WithValues(label string, values ...string) Option {
 	return func(o *options) {
 		o.values = append(o.values, valueList{label: label, values: slices.Clone(values)})

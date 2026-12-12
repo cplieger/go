@@ -151,7 +151,6 @@ func TestRegisterRefusesAContradictoryDeclaration(t *testing.T) {
 				WithValues("result", "ok"), WithSeed([]string{"s", "d", "ok"})),
 			"WithSeed gives 3 label values, want 2",
 		},
-		{"valuesOnInfo", NewInfo("build_info", "h", []string{"version"}, WithValues("version", "1")), "WithValues on an info series"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -201,6 +200,7 @@ func TestRegisterAcceptsADeclarationItsNameDoesNotContradict(t *testing.T) {
 		{"valuesOnHistogram", NewLabeledHistogram("op_seconds", "h", UnitSeconds, []string{"op"}, WithValues("op", "get", "put"))},
 		{"valuesOnStateSet", NewStateSet("provider_health", "h", []string{"provider", "health"}, []string{"ok", "down"},
 			WithValues("provider", "a", "b"))},
+		{"valuesOnInfo", NewInfo("build_info", "h", []string{"version", "channel"}, WithValues("channel", "stable", "beta"))},
 		{"valuesOnEachDesc", NewCollector(collect,
 			NewGaugeDesc("rows", "h", UnitCount, []string{"table"}, WithValues("table", "a")),
 			NewCounterDesc("reads_total", "h", UnitCount, []string{"table"}, WithValues("table", "a")),

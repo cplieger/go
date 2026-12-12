@@ -198,8 +198,7 @@ type Info struct {
 
 // NewInfo creates an info series with the given label names. Its unit is
 // [UnitNone]. It captures the errors [NewLabeledGauge] captures, and
-// [WithSeed] and [WithValues] are construction errors, since an info series
-// has no 0.
+// [WithSeed] is a construction error, since an info series has no 0.
 func NewInfo(name, help string, labels []string, opts ...Option) *Info {
 	help = sanitizeHelp(help)
 	o := applyOptions(opts)
@@ -207,11 +206,7 @@ func NewInfo(name, help string, labels []string, opts ...Option) *Info {
 	i := &Info{help: help, labels: owned}
 	i.name = name
 	i.meta.fill(name, help, KindInfo, UnitNone, owned, &o)
-	var verr error
-	if len(o.values) > 0 {
-		verr = declarationError(name, "", "WithValues on an info series", nil)
-	}
-	i.err = firstErr(err, verr, checkOptionFits(name, &o, false, -1),
+	i.err = firstErr(err, checkValues(name, KindInfo, owned, &o), checkOptionFits(name, &o, false, -1),
 		checkDeclaration(name, KindInfo, UnitNone, owned, &o))
 	return i
 }
@@ -227,16 +222,17 @@ func (i *Info) declared() *declMeta {
 }
 
 // Set makes labelVals, one value per label name, the info series' one label
-// set, replacing the previous one. It panics on a label-arity mismatch.
-// Invalid UTF-8 is replaced with U+FFFD, with one warning per such Set that
-// changes the series. An info series carrying a construction error records
-// nothing (one warning on the first drop).
+// set, replacing the previous one. It panics on a label-arity mismatch or a
+// value outside its label's [WithValues] list. Invalid UTF-8 is replaced
+// with U+FFFD, with one warning per such Set that changes the series. An info
+// series carrying a construction error records nothing (one warning on the
+// first drop).
 func (i *Info) Set(labelVals ...string) {
 	if i.err != nil {
 		warnInertOnce(i.err, &i.warned)
 		return
 	}
-	key := labelKeyFor(i.labels, nil, labelVals)
+	key := labelKeyFor(i.labels, i.meta.values, labelVals)
 	at, sanitized := sanitizeLabelKey(&key)
 	i.mu.Lock()
 	changed := i.cur == nil || *i.cur != key
