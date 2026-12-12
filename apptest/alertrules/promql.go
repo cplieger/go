@@ -7,6 +7,7 @@ import (
 	"maps"
 	"path/filepath"
 	"regexp"
+	"regexp/syntax"
 	"slices"
 	"strconv"
 	"strings"
@@ -505,34 +506,27 @@ func next(pattern string, i int) int {
 	return i + 1
 }
 
-// classEnd answers the index of the ] closing the class opened at i. Its
-// first ], after an optional ^, is a literal, and it may hold a [:name:]
-// class.
+// classEnd answers the index of the ] closing the class opened at i: the
+// first ] that regexp/syntax accepts as the end of pattern[i:], since a ]
+// before it is a literal, an escape or part of a [:name:] class and leaves
+// the class open.
 func classEnd(pattern string, i int) int {
-	j := i + 1
-	if j < len(pattern) && pattern[j] == '^' {
-		j++
-	}
-	if j < len(pattern) && pattern[j] == ']' {
-		j++
-	}
-	for ; j < len(pattern) && pattern[j] != ']'; j++ {
-		switch {
-		case pattern[j] == '\\':
-			j++
-		case strings.HasPrefix(pattern[j:], "[:"):
-			if k := strings.Index(pattern[j+2:], ":]"); k >= 0 {
-				j += k + 3
-			}
+	for k := i + 1; k < len(pattern); k++ {
+		if pattern[k] != ']' {
+			continue
+		}
+		if _, err := syntax.Parse(pattern[i:k+1], syntax.Perl); err == nil {
+			return k
 		}
 	}
-	return j
+	return len(pattern)
 }
 
 // seriesMatcher returns a test of one label set against filters, with
 // Prometheus semantics: a pattern is anchored at both ends with "." matching
-// a newline, and an absent label is "". metricsql.Parse has already refused
-// a pattern that does not compile.
+// a newline, and an absent label is "". A value compiles because
+// metricsql.Parse compiled it inside ^(?:...)$, and an alternative because
+// topAlternatives splits only where regexp/syntax alternates.
 func seriesMatcher(filters []metricsql.LabelFilter) func(map[string]string) bool {
 	var tests []func(map[string]string) bool
 	for _, lf := range filters {
