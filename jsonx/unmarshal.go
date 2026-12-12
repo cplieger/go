@@ -6,8 +6,6 @@ import (
 	"encoding/json/jsontext"
 	"fmt"
 	"reflect"
-	"unicode"
-	"unicode/utf8"
 )
 
 // Unmarshal decodes one JSON value from data into v under lim, bounding the bytes,
@@ -16,8 +14,7 @@ import (
 // passes, then *v is REPLACED by a copy, so a type whose UnmarshalJSON keeps its own
 // address decodes through a pointer. A key repeated case-insensitively into a struct,
 // exactly into a string map or by value into a numeric map is [ErrDuplicateKey];
-// invalid UTF-8, a lone surrogate or a lim.RefuseNoncharacters noncharacter is
-// [ErrInvalidUTF8]. A positioned refusal is an [*OffsetError]. See docs/capped-decoding.md.
+// invalid UTF-8 or a lone surrogate is [ErrInvalidUTF8]. A positioned refusal is an [*OffsetError]. See docs/capped-decoding.md.
 func Unmarshal(data []byte, v any, lim Limits) error {
 	dst := reflect.ValueOf(v)
 	if dst.Kind() != reflect.Pointer || dst.IsNil() {
@@ -76,7 +73,7 @@ type bounder struct {
 	// root is the destination type of the top-level value.
 	root reflect.Type
 	data []byte
-	// text holds the last unescaped string, reused across strings.
+	// text holds the last unescaped member name, reused across names.
 	text     []byte
 	lim      Limits
 	elements int
@@ -134,24 +131,17 @@ func (b *bounder) step() error {
 	return b.token(tok)
 }
 
-// str applies the text rule and the bounds for one string, a name or a value.
-// A value is unescaped only for the noncharacter check, which is all it is
-// read for.
+// str applies the bounds for one string, a name or a value. Only a name is
+// unescaped, for the duplicate-key rule.
 func (b *bounder) str(raw jsontext.Value) error {
-	start := int(b.dec.InputOffset()) - len(raw)
-	text := raw[1 : len(raw)-1]
-	if b.lim.RefuseNoncharacters || b.isName() {
+	if b.isName() {
+		text := raw[1 : len(raw)-1]
 		if bytes.IndexByte(text, '\\') >= 0 {
 			// ReadValue has validated raw, so the unquote cannot fail.
 			b.text, _ = jsontext.AppendUnquote(b.text[:0], raw)
 			text = b.text
 		}
-	}
-	if b.lim.RefuseNoncharacters && hasNoncharacter(text) {
-		return invalidText(start, start)
-	}
-	if b.isName() {
-		return b.name(string(text), start)
+		return b.name(string(text), int(b.dec.InputOffset())-len(raw))
 	}
 	if err := b.element(); err != nil {
 		return err
@@ -164,20 +154,6 @@ func (b *bounder) str(raw jsontext.Value) error {
 func (b *bounder) isName() bool {
 	f := b.open()
 	return f != nil && f.object && f.expectName
-}
-
-// hasNoncharacter reports a Unicode noncharacter in valid UTF-8 text, which
-// jsontext accepts raw and escaped. Every noncharacter is at or above U+FDD0,
-// which keeps the table lookup off the common path.
-func hasNoncharacter(text []byte) bool {
-	for len(text) > 0 {
-		r, n := utf8.DecodeRune(text)
-		if r >= 0xFDD0 && unicode.Is(unicode.Noncharacter_Code_Point, r) {
-			return true
-		}
-		text = text[n:]
-	}
-	return false
 }
 
 // token applies the bounds for one token other than a string. A container
