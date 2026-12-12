@@ -1,6 +1,6 @@
 module github.com/cplieger/go/chartdata/internal/gen
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/cplieger/go/chartdata v0.0.0-00010101000000-000000000000
@@ -10,9 +10,9 @@ require (
 require (
 	github.com/cplieger/go/filesafe v1.2.0 // indirect
 	github.com/cplieger/go/measure/v2 v2.1.0 // indirect
-	golang.org/x/mod v0.43.0 // indirect
+	golang.org/x/mod v0.44.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
-	golang.org/x/tools v0.53.0 // indirect
+	golang.org/x/tools v0.54.0 // indirect
 )
 
 replace github.com/cplieger/go/chartdata => ../..

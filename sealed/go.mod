@@ -1,6 +1,6 @@
 module github.com/cplieger/go/sealed
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/cplieger/go/filesafe v1.2.0
