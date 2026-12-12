@@ -36,7 +36,7 @@ The `{app}` slot is filled with `Config.App` in those four texts only. A kind's 
 
 ### Locked kinds and the cap
 
-A kind with `Locked: toast.LockedBoth` is on in the app and in the browser under every preset, and a person's save that turns it off answers `ErrKindLocked`. It belongs to the `account_security` category, and it is never folded, capped or held.
+A kind with `Locked: toast.LockedBoth` is on in the app and in the browser under every preset, and a person's save that turns it off is refused with a `kind_locked` field on `custom[<kind>]` beside the save's other refused fields, in an `errcode.FieldErrors`, and the returned error matches `errors.Is(err, toast.ErrKindLocked)`. It belongs to the `account_security` category, and it is never folded, capped or held.
 
 Each person gets at most 20 pushes an hour. Past that, a toast of an unlocked kind that is not `Critical` still shows in the app, and its push is not sent. At the end of that hour in the person's time zone, toast raises one toast with the `Capped` words, "{n} more toasts from {app}", which counts those still open.
 

@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -37,6 +39,7 @@ type proxyTable struct {
 	Reasons        []reasonRow        `json:"reasons"`
 	ConnectAnswers []connectAnswerRow `json:"connect_answers"`
 	DialFailures   []dialFailureRow   `json:"dial_failures"`
+	SOCKSReplies   []socksReplyRow    `json:"socks_replies"`
 	ProxyURLs      []proxyURLRow      `json:"proxy_urls"`
 }
 
@@ -61,6 +64,15 @@ type dialFailureRow struct {
 	SSRF       string `json:"ssrf"`
 	Cause      string `json:"cause"`
 	Note       string `json:"note"`
+	Transient  bool   `json:"transient"`
+}
+
+// socksReplyRow is a SOCKS5 CONNECT reply code (RFC 1928 section 6) and the
+// reason it gives.
+type socksReplyRow struct {
+	HTTPClient string `json:"httpclient"`
+	SSRF       string `json:"ssrf"`
+	Reply      int    `json:"reply"`
 	Transient  bool   `json:"transient"`
 }
 
@@ -92,7 +104,33 @@ func loadProxyTable(t *testing.T) proxyTable {
 // proxyConnectReasoner is the method set of *httpclient.ProxyConnectError.
 type proxyConnectReasoner interface {
 	error
-	ProxyConnectReason() string
+	ProxyConnectReason() httpclient.ProxyConnectReason
+}
+
+// Each ProxyConnectReason constant's String is one reasons row's label, and
+// a value outside the constants renders its number.
+func TestProxyTable_reasons_are_the_constants(t *testing.T) {
+	constants := []httpclient.ProxyConnectReason{
+		httpclient.ProxyAuthRequired, httpclient.ProxyRefused, httpclient.ProxyUnavailable,
+		httpclient.ProxyDialFailed, httpclient.ProxyLookupFailed, httpclient.ProxyTLSFailed,
+	}
+	labels := map[string]bool{}
+	for _, r := range loadProxyTable(t).Reasons {
+		labels[r.HTTPClient] = true
+	}
+	if len(labels) != len(constants) {
+		t.Errorf("the table lists %d reasons, the package %d", len(labels), len(constants))
+	}
+	for _, c := range constants {
+		if !labels[c.String()] {
+			t.Errorf("ProxyConnectReason %d renders %q, which reasons does not list", int(c), c.String())
+		}
+	}
+	for _, n := range []int{0, len(constants) + 1} {
+		if got, want := httpclient.ProxyConnectReason(n).String(), "ProxyConnectReason("+strconv.Itoa(n)+")"; got != want {
+			t.Errorf("ProxyConnectReason(%d).String() = %q, want %q", n, got, want)
+		}
+	}
 }
 
 // Every reason is named once, as ssrf's label behind "proxy_", and is what at
@@ -114,6 +152,9 @@ func TestProxyTable_reasons_are_ssrf_labels_and_all_exercised(t *testing.T) {
 		used[r.HTTPClient] = true
 	}
 	for _, r := range tbl.DialFailures {
+		used[r.HTTPClient] = true
+	}
+	for _, r := range tbl.SOCKSReplies {
 		used[r.HTTPClient] = true
 	}
 	for name := range used {
@@ -202,13 +243,73 @@ func stalledTLSProxy(t *testing.T) string {
 	return rawProxy(t, func(c net.Conn) { _, _ = io.Copy(io.Discard, c) })
 }
 
+// readHead reads a request head up to its blank line.
+func readHead(r io.Reader) bool {
+	br := bufio.NewReader(r)
+	for {
+		line, err := br.ReadString('\n')
+		if err != nil {
+			return false
+		}
+		if line == "\r\n" {
+			return true
+		}
+	}
+}
+
+// connectProxyThen reads every CONNECT and runs then on the connection, over
+// TLS with a certificate roots trusts when useTLS is set. Returning from then
+// closes the TCP connection, with no TLS close_notify.
+func connectProxyThen(t *testing.T, useTLS bool, then func(io.ReadWriter)) (string, *x509.CertPool) {
+	t.Helper()
+	if !useTLS {
+		return rawProxy(t, func(c net.Conn) {
+			if readHead(c) {
+				then(c)
+			}
+		}), nil
+	}
+	srv := httptest.NewUnstartedServer(http.NotFoundHandler())
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	roots := x509.NewCertPool()
+	roots.AddCert(srv.Certificate())
+	cfg := srv.TLS.Clone()
+	return rawProxy(t, func(c net.Conn) {
+		tc := tls.Server(c, cfg)
+		if tc.Handshake() == nil && readHead(tc) {
+			then(tc)
+		}
+	}), roots
+}
+
+// tlsHijackProxy is an https proxy that hijacks every request and closes it,
+// which ends the TLS session with a close_notify before any answer.
+func tlsHijackProxy(t *testing.T) (string, *x509.CertPool) {
+	t.Helper()
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if c, _, err := http.NewResponseController(w).Hijack(); err == nil {
+			_ = c.Close()
+		}
+	}))
+	srv.Config.ErrorLog = log.New(io.Discard, "", 0)
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	roots := x509.NewCertPool()
+	roots.AddCert(srv.Certificate())
+	return srv.Listener.Addr().String(), roots
+}
+
 // proxyCase is one proxy failure and what every door must report for it.
 // handshake, when set, is the TLSHandshakeTimeout of every transport the
-// case runs on.
+// case runs on, and roots, when set, the proxy's trust. op is the Op of the
+// *net.OpError a dial-side failure keeps.
 type proxyCase struct {
 	proxy     *url.URL
+	roots     *x509.CertPool
 	reason    string
 	cause     string
+	op        string
 	markers   []string
 	handshake time.Duration
 	transient bool
@@ -222,6 +323,9 @@ func (pc proxyCase) proxyFunc() func(*http.Request) (*url.URL, error) {
 func (pc proxyCase) tune(tr *http.Transport) *http.Transport {
 	if pc.handshake > 0 {
 		tr.TLSHandshakeTimeout = pc.handshake
+	}
+	if pc.roots != nil {
+		tr.TLSClientConfig = &tls.Config{RootCAs: pc.roots, MinVersion: tls.VersionTLS12}
 	}
 	return tr
 }
@@ -252,6 +356,8 @@ func dialCase(t *testing.T, r dialFailureRow) proxyCase {
 	t.Helper()
 	var addr string
 	var handshake time.Duration
+	var roots *x509.CertPool
+	op := "proxyconnect"
 	switch r.Fixture {
 	case "closed_port":
 		addr = closedPort(t)
@@ -263,14 +369,33 @@ func dialCase(t *testing.T, r dialFailureRow) proxyCase {
 		addr = alertingTLSProxy(t)
 	case "stalled_tls_handshake":
 		addr, handshake = stalledTLSProxy(t), 250*time.Millisecond
+	case "connect_hang_up":
+		addr, roots = connectProxyThen(t, r.Scheme == "https", func(io.ReadWriter) {})
+	case "connect_no_answer":
+		addr, roots = connectProxyThen(t, r.Scheme == "https", func(rw io.ReadWriter) { _, _ = io.Copy(io.Discard, rw) })
+	case "socks_hang_up":
+		addr, op = socksHangUpProxy(t, false), "socks connect"
 	default:
 		t.Fatalf("unknown fixture %q", r.Fixture)
 	}
 	return proxyCase{
 		proxy:  &url.URL{Scheme: r.Scheme, User: url.UserPassword(connectUser, connectPass), Host: addr},
-		reason: r.HTTPClient, cause: r.Cause, transient: r.Transient, dial: true,
-		markers: markersFor(addr), handshake: handshake,
+		reason: r.HTTPClient, cause: r.Cause, transient: r.Transient, dial: true, op: op,
+		markers: markersFor(addr), handshake: handshake, roots: roots,
 	}
+}
+
+// shortensBound reports a row that waits out the CONNECT answer bound, which
+// only a test that is not parallel may shorten.
+func (r dialFailureRow) shortensBound() bool { return r.Fixture == "connect_no_answer" }
+
+// targets are the targets a dial row runs on: a CONNECT opens for an
+// https target alone, and an http one is forwarded to the proxy as it is.
+func (r dialFailureRow) targets() []string {
+	if strings.HasPrefix(r.Fixture, "connect_") {
+		return []string{"https://" + proxyTarget + "/"}
+	}
+	return []string{"https://" + proxyTarget + "/", "http://" + proxyTarget + "/"}
 }
 
 func markersFor(addr string, more ...string) []string {
@@ -364,9 +489,12 @@ func TestProxyConnectError_every_reason_through_every_door(t *testing.T) {
 		targets[name] = []string{"https://" + proxyTarget + "/"}
 	}
 	for _, r := range tbl.DialFailures {
+		if r.shortensBound() {
+			continue // TestProxyConnectError_CONNECT_answer_deadline
+		}
 		name := r.Fixture + "_" + r.Scheme
 		cases[name] = func(t *testing.T) proxyCase { t.Helper(); return dialCase(t, r) }
-		targets[name] = []string{"https://" + proxyTarget + "/", "http://" + proxyTarget + "/"}
+		targets[name] = r.targets()
 	}
 	for name, mk := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -408,8 +536,8 @@ func TestProxyConnectError_stalled_handshake_retries_through_Do(t *testing.T) {
 	if !ok {
 		t.Fatalf("Do's error %q holds no *ProxyConnectError", httpclient.LogSafeError(err))
 	}
-	if got := pce.ProxyConnectReason(); got != "proxy_dial_failed" {
-		t.Errorf("ProxyConnectReason() = %q, want proxy_dial_failed", got)
+	if got := pce.ProxyConnectReason(); got != httpclient.ProxyDialFailed {
+		t.Errorf("ProxyConnectReason() = %v, want ProxyDialFailed", got)
 	}
 	if to, ok := any(pce).(interface{ Timeout() bool }); !ok || !to.Timeout() {
 		t.Errorf("*ProxyConnectError has Timeout() %v; want it, answering true", ok)
@@ -447,7 +575,7 @@ func checkProxyFailure(t *testing.T, err error, pc proxyCase, typed bool) {
 		if got := fmt.Sprintf("%T", pce); got != "*httpclient.ProxyConnectError" {
 			t.Errorf("%s: reason carrier is %s, want *httpclient.ProxyConnectError", label, got)
 		}
-		if got := pce.ProxyConnectReason(); got != pc.reason {
+		if got := pce.ProxyConnectReason().String(); got != pc.reason {
 			t.Errorf("%s: ProxyConnectReason() = %q, want %q", label, got, pc.reason)
 		}
 		if !strings.Contains(pce.Error(), pc.reason) {
@@ -458,8 +586,8 @@ func checkProxyFailure(t *testing.T, err error, pc proxyCase, typed bool) {
 	}
 	if pc.dial {
 		for label, e := range map[string]error{"error": err, "LogSafeError": safe} {
-			if op, ok := errors.AsType[*net.OpError](e); !ok || op.Op != "proxyconnect" {
-				t.Errorf("errors.AsType[*net.OpError](%s) = %v, %v; want the proxyconnect OpError", label, op != nil, ok)
+			if op, ok := errors.AsType[*net.OpError](e); !ok || op.Op != pc.op {
+				t.Errorf("errors.AsType[*net.OpError](%s) = %v, %v; want the %s OpError", label, op != nil, ok, pc.op)
 			}
 			var opErr *net.OpError
 			//nolint:modernize // errorsastype: errors.As is the caller shape under test, beside AsType above.

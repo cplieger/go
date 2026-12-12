@@ -21,6 +21,9 @@ func TestProxyConnectErrorOf_reads_each_reason_from_a_raw_client(t *testing.T) {
 		cases["CONNECT_"+strconv.Itoa(r.Status)] = func(t *testing.T) proxyCase { t.Helper(); return connectCase(t, r) }
 	}
 	for _, r := range tbl.DialFailures {
+		if r.shortensBound() {
+			continue // TestProxyConnectError_CONNECT_answer_deadline
+		}
 		cases[r.Fixture+"_"+r.Scheme] = func(t *testing.T) proxyCase { t.Helper(); return dialCase(t, r) }
 	}
 	for name, mk := range cases {
@@ -32,15 +35,15 @@ func TestProxyConnectErrorOf_reads_each_reason_from_a_raw_client(t *testing.T) {
 			if !ok || pce == nil {
 				t.Fatalf("ProxyConnectErrorOf(%q) = %v, %v; want a *ProxyConnectError", httpclient.LogSafeError(err), pce, ok)
 			}
-			if got := pce.ProxyConnectReason(); got != pc.reason {
+			if got := pce.ProxyConnectReason().String(); got != pc.reason {
 				t.Errorf("ProxyConnectReason() = %q, want %q", got, pc.reason)
 			}
 			assertRendersNone(t, "ProxyConnectErrorOf's value", pce, pc.markers)
 			if !pc.dial {
 				return
 			}
-			if op, ok := errors.AsType[*net.OpError](pce); !ok || op.Op != "proxyconnect" {
-				t.Errorf("errors.AsType[*net.OpError] on the built value = %v; want the proxyconnect OpError", ok)
+			if op, ok := errors.AsType[*net.OpError](pce); !ok || op.Op != pc.op {
+				t.Errorf("errors.AsType[*net.OpError] on the built value = %v; want the %s OpError", ok, pc.op)
 			}
 			if _, ok := errors.AsType[*net.DNSError](pce); ok != (pc.cause == "dns") {
 				t.Errorf("errors.AsType[*net.DNSError] on the built value = %v, want %v", ok, pc.cause == "dns")

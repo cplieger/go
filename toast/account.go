@@ -128,24 +128,30 @@ func (s *Service) forgetPass(ctx context.Context) error {
 	})
 }
 
-// readyToForget answers the first batch of forgotten accounts that are owed
-// no pending locked delivery.
+// readyToForget answers the forgotten accounts owed no pending locked
+// delivery in the first page that holds any, reading on past pages whose
+// accounts all still owe one, so those never hide the accounts after them.
+// It answers none when no page holds one.
 func readyToForget(tx Tx) ([]string, error) {
-	accounts, err := tx.Forgotten(batch)
-	if err != nil {
-		return nil, err
-	}
-	var ready []string
-	for _, a := range accounts {
-		owed, err := owesLocked(tx, a)
+	for from := ""; ; {
+		accounts, next, err := tx.Forgotten(from, batch)
 		if err != nil {
 			return nil, err
 		}
-		if !owed {
-			ready = append(ready, a)
+		var ready []string
+		for _, a := range accounts {
+			owed, err := owesLocked(tx, a)
+			if err != nil {
+				return nil, err
+			}
+			if !owed {
+				ready = append(ready, a)
+			}
+		}
+		if from = next; len(ready) > 0 || from == "" {
+			return ready, nil
 		}
 	}
-	return ready, nil
 }
 
 // owesLocked reports whether a locked toast of account still has a pending

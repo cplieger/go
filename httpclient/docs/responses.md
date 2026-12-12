@@ -29,7 +29,7 @@ A 3xx is an ordinary `*StatusError`, so the rest of the package handles it uncha
 - A `*StatusError` reads `HTTP <code>` from every door. `RequestOrigin()` answers `<scheme>://<host>` of the URL `GetBytes` was given, with no userinfo, path or query, and is empty for a `CheckStatus` answer.
 - `NewStatusError(code, retryAfter)` builds one, for a test fixture or an error of your own.
 - `*ResponseTooLargeError` means a body went over its cap. `Limit()` answers the cap it exceeded, and no body is returned with it.
-- `*ProxyConnectError` means a tunnel through a `WithProxy` proxy failed. `ProxyConnectReason()` names how, and `ProxyConnectErrorOf(err)` reads it from net/http's own error as well. The README's [Outbound proxy](../README.md#outbound-proxy) section lists the reasons and their `IsTransient` verdicts.
+- `*ProxyConnectError` means a tunnel through a `WithProxy` proxy failed. `ProxyConnectReason()` names how as a `ProxyConnectReason` constant, and `ProxyConnectErrorOf(err)` reads it from net/http's own error as well. The README's [Outbound proxy](../README.md#outbound-proxy) section lists the reasons and their `IsTransient` verdicts.
 - `Permanent(err)` marks an error that must not be retried, and `IsPermanent` reports the mark. The mark unwraps to `err`, so `errors.Is` and `errors.As` still reach what it wraps.
 - `ErrUnauthorized`, `ErrForbidden`, `ErrRateLimited` and `ErrServerError` are the sentinels a `*StatusError` matches with `errors.Is`, for 401, 403, 429 and any status of 500 or more.
 

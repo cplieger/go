@@ -4,7 +4,7 @@ go 1.27.5
 
 require (
 	github.com/cplieger/go/errcode v1.0.0-dev.6
-	github.com/cplieger/go/httpserver/v3 v3.0.0-dev.24
+	github.com/cplieger/go/httpserver/v3 v3.0.0-dev.25
 	github.com/cplieger/go/httpwire v1.0.0-dev.34
 	github.com/cplieger/go/scheduler/v3 v3.0.0-dev.8
 	github.com/cplieger/go/wiregen/v3 v3.0.0-dev.33
@@ -18,7 +18,7 @@ require (
 	github.com/cplieger/go/sealed v1.1.0-dev.3 // indirect
 	github.com/cplieger/go/slogx v1.2.0-dev.4 // indirect
 	github.com/cplieger/go/sse/v3 v3.0.0-dev.17 // indirect
-	github.com/cplieger/go/ssrf/v2 v2.0.0-dev.7 // indirect
+	github.com/cplieger/go/ssrf/v2 v2.0.0-dev.9 // indirect
 	github.com/cplieger/go/textsafe v1.2.0-dev.2 // indirect
 	github.com/cplieger/go/urlform v1.3.0-dev.2 // indirect
 	golang.org/x/mod v0.44.0 // indirect

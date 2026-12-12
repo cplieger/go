@@ -13,7 +13,7 @@ import (
 // into the input.
 func FuzzRefusalOffsetWithinInput(f *testing.F) {
 	for _, seed := range []string{
-		`[x]`, `x`, `[1,x]`, "[\"\xff\"]", `["\ufffe"]`, `{"a":1,"a":2}`, `{"Name":1,"name":2}`,
+		`[x]`, `x`, `[1,x]`, "[\"\xff\"]", `{"a":1,"a":2}`, `{"Name":1,"name":2}`,
 		`{"a":1} x`, `1x`, `{"a":1,"zz":2}`, `{"a":1, "A":2}`, `{} x`, `{} {}`, ``, `   `, `{"a":`,
 		`["\ud800"]`, "{\"a\xff\":1}", `{"A":{"zz":1}}`, `[1,2] `,
 	} {
@@ -37,7 +37,7 @@ func FuzzRefusalOffsetWithinInput(f *testing.F) {
 				t.Fatalf("%s(%q) Offset = %d, want within [0, %d]", where, data, oe.Offset, len(data))
 			}
 		}
-		strict := jsonx.Limits{RefuseNoncharacters: true, RefuseUnknownFields: true}
+		strict := jsonx.Limits{RefuseUnknownFields: true}
 		check("Unmarshal into any", jsonx.Unmarshal(data, new(any), jsonx.Limits{}))
 		check("strict Unmarshal into any", jsonx.Unmarshal(data, new(any), strict))
 		check("strict Unmarshal into a struct", jsonx.Unmarshal(data, new(struct{ A aField }), strict))

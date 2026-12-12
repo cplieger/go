@@ -88,12 +88,11 @@ type RetryRoundTripper struct {
 
 // NewRetryRoundTripper creates a RetryRoundTripper wrapping next with the
 // given configuration. A nil next means one transport shared by every
-// RetryRoundTripper without a base: a clone of the snapshot [New] clones,
-// with no proxy. It panics, as New does, when that snapshot is missing.
+// RetryRoundTripper without a base, with [New]'s settings and no proxy.
 // TransportConfig{} gives the defaults (see its field docs).
 func NewRetryRoundTripper(next http.RoundTripper, cfg TransportConfig) *RetryRoundTripper {
 	if next == nil {
-		next = directTransport()
+		next = sharedDirect
 	}
 	return &RetryRoundTripper{
 		observer:           cfg.Observer,
@@ -175,7 +174,7 @@ func (rt *RetryRoundTripper) transport() http.RoundTripper {
 	if rt.next != nil {
 		return rt.next
 	}
-	return directTransport()
+	return sharedDirect
 }
 
 func (rt *RetryRoundTripper) getCheckRetry() CheckRetry {

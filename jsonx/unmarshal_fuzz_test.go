@@ -6,9 +6,7 @@ import (
 	"encoding/json/jsontext"
 	"errors"
 	"reflect"
-	"strings"
 	"testing"
-	"unicode"
 
 	"github.com/cplieger/go/jsonx"
 )
@@ -17,9 +15,8 @@ import (
 // Unmarshal safe as a replacement for json.Unmarshal on an untrusted body:
 // anything it accepts is valid whole-input JSON, valid UTF-8 with no lone
 // surrogate as encoding/json/v2's default options read it, and decodes to the
-// value a stdlib UseNumber decoder produces; RefuseNoncharacters refuses it
-// exactly when that value holds a noncharacter; anything it refuses leaves
-// the destination untouched.
+// value a stdlib UseNumber decoder produces; anything it refuses leaves the
+// destination untouched.
 func FuzzUnmarshalNeverLooserThanUnmarshal(f *testing.F) {
 	for _, seed := range []string{
 		`null`, `1`, `"s"`, `{}`, `[]`, `true`,
@@ -53,12 +50,6 @@ func FuzzUnmarshalNeverLooserThanUnmarshal(f *testing.F) {
 		if !jsontext.Value(data).IsValid() {
 			t.Fatalf("Unmarshal accepted %q but jsontext's default options refuse it", data)
 		}
-		strict := lim
-		strict.RefuseNoncharacters = true
-		err := jsonx.Unmarshal(data, new(any), strict)
-		if s, has := noncharacterIn(got); has != errors.Is(err, jsonx.ErrInvalidUTF8) || !has && err != nil {
-			t.Fatalf("RefuseNoncharacters on %q = %v, which decodes to %q", data, err, s)
-		}
 		dec := json.NewDecoder(bytes.NewReader(data))
 		dec.UseNumber()
 		var want any
@@ -69,34 +60,6 @@ func FuzzUnmarshalNeverLooserThanUnmarshal(f *testing.F) {
 			t.Fatalf("Unmarshal(%q) = %#v, want the stdlib UseNumber value %#v", data, got, want)
 		}
 	})
-}
-
-// noncharacterIn returns the first string or object name in v carrying a
-// Unicode noncharacter.
-func noncharacterIn(v any) (string, bool) {
-	has := func(s string) bool {
-		return strings.ContainsFunc(s, func(r rune) bool { return unicode.Is(unicode.Noncharacter_Code_Point, r) })
-	}
-	switch v := v.(type) {
-	case string:
-		return v, has(v)
-	case []any:
-		for _, e := range v {
-			if s, ok := noncharacterIn(e); ok {
-				return s, true
-			}
-		}
-	case map[string]any:
-		for k, e := range v {
-			if has(k) {
-				return k, true
-			}
-			if s, ok := noncharacterIn(e); ok {
-				return s, true
-			}
-		}
-	}
-	return "", false
 }
 
 // fuzzForm is the destination FuzzRefuseUnknownFieldsAsEncodingJSON decodes

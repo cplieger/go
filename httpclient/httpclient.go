@@ -612,9 +612,10 @@ func ContextWithDefaultTimeout(ctx context.Context, def time.Duration) (context.
 // --- Transient classification ---
 
 // IsTransient reports whether err is worth another attempt: a [Transient]
-// that says so, an [AttemptTimeout] mark, a proxy's 5xx CONNECT answer, or an
-// error whose [CauseOf] is DNS, refused, reset or timeout. A [Permanent] mark,
-// a *[StatusError] for 401, 403 or 429, any other CONNECT answer and the
+// that says so, an [AttemptTimeout] mark, a proxy's 5xx CONNECT answer, a
+// SOCKS5 proxy's reply 01 or 03 to 06, or an error whose [CauseOf] is DNS,
+// refused, reset or timeout. A [Permanent] mark, a *[StatusError] for 401, 403
+// or 429, any other CONNECT answer, a refused SOCKS5 login or target and the
 // caller's own expired or canceled context are never transient. The caller's
 // deadline is the sentinel itself in the chain, so an [http.Client.Timeout] or
 // a ResponseHeaderTimeout, which only match it, are per-attempt bounds and
@@ -649,13 +650,13 @@ func IsTransient(err error) bool {
 	if isCallerContextError(err) {
 		return false
 	}
-	// A proxy's CONNECT answer has no cause to judge, and like a status it
-	// outranks a MarkTransient wrapper.
+	// A proxy's refusal has no cause to judge, and like a status it outranks a
+	// MarkTransient wrapper.
 	if pce, ok := ProxyConnectErrorOf(err); ok {
 		switch pce.reason {
-		case proxyUnavailable:
+		case ProxyUnavailable:
 			return true
-		case proxyAuthRequired, proxyRefused:
+		case ProxyAuthRequired, ProxyRefused:
 			return false
 		}
 	}
@@ -1368,49 +1369,34 @@ func RefuseAllRedirects(*http.Request, []*http.Request) error {
 // RedirectPolicy) is a CheckRedirect.
 type CheckRedirect = func(req *http.Request, via []*http.Request) error
 
-// initTransport is http.DefaultTransport cloned when this package
-// initialized, nil when another package had already replaced it with a
-// RoundTripper that is not an *http.Transport.
-var initTransport = cloneTransport(http.DefaultTransport)
-
-func cloneTransport(rt http.RoundTripper) *http.Transport {
-	if t, ok := rt.(*http.Transport); ok {
-		return t.Clone()
+// baseTransport is the transport New and a RetryRoundTripper with no base
+// start from: net/http's documented DefaultTransport values, with no proxy.
+// It never reads http.DefaultTransport, so another package's replacement,
+// wrapper or change of that global does not reach it.
+func baseTransport() *http.Transport {
+	return &http.Transport{
+		DialContext:           (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+		ForceAttemptHTTP2:     true,
+		MaxIdleConns:          100,
+		IdleConnTimeout:       90 * time.Second,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ExpectContinueTimeout: 1 * time.Second,
 	}
-	return nil
 }
 
-// sharedDirect is the proxy-cleared transport a RetryRoundTripper with no
-// base sends through; one value, so those round trippers share its pool.
-var sharedDirect = newSharedDirect()
-
-func newSharedDirect() *http.Transport {
-	if initTransport == nil {
-		return nil
-	}
-	return configureTransport(initTransport.Clone(), nil)
-}
-
-// directTransport returns sharedDirect, checked as an interface value so a
-// missing snapshot panics here instead of as a typed nil in RoundTrip.
-func directTransport() http.RoundTripper {
-	if sharedDirect == nil {
-		panic("httpclient: http.DefaultTransport was not *http.Transport when httpclient initialized")
-	}
-	return sharedDirect
-}
+// sharedDirect is the transport a RetryRoundTripper with no base sends
+// through; one value, so those round trippers share its pool.
+var sharedDirect = configureTransport(baseTransport(), nil)
 
 // New returns an *http.Client with the given timeout, DefaultRedirectPolicy
-// and its own clone of http.DefaultTransport as it stood when this package
-// initialized, so no later change to the global reaches it. The transport
-// dials every host direct unless opts carry [WithProxy]. New panics when
-// http.DefaultTransport was not an *http.Transport at that point.
+// and a transport of its own with net/http's DefaultTransport settings
+// (pooling, dial and keep-alive timeouts, HTTP/2). It never reads
+// http.DefaultTransport, so no change another package makes to that global
+// reaches it. The transport dials every host direct unless opts carry
+// [WithProxy].
 func New(timeout time.Duration, opts ...TransportOption) *http.Client {
-	if initTransport == nil {
-		panic("httpclient.New: http.DefaultTransport was not *http.Transport when httpclient initialized")
-	}
 	return &http.Client{
-		Transport:     configureTransport(initTransport.Clone(), opts),
+		Transport:     configureTransport(baseTransport(), opts),
 		Timeout:       timeout,
 		CheckRedirect: DefaultRedirectPolicy,
 	}

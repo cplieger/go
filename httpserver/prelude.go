@@ -120,13 +120,11 @@ func RequireMethod(w http.ResponseWriter, r *http.Request, method string) bool {
 // DecodeJSONInto caps the body at maxBytes (LimitBody) and decodes exactly one
 // JSON value into v with [jsonx.Unmarshal], writing nothing to w. Its error is
 // the *http.MaxBytesError past the cap, io.EOF for an empty or blank body or a
-// top-level null into a struct, ErrUnknownField for a member no struct field
-// takes, ErrTrailingData for anything after the value, or jsonx.Unmarshal's
-// own, among them [jsonx.ErrInvalidUTF8] (invalid UTF-8, a lone surrogate, a
-// noncharacter), [jsonx.ErrDuplicateKey], [jsonx.ErrLimit] and
-// [jsonx.ErrMalformed]. A success replaces *v rather than merging into it, and
-// a number decoded into an interface is a json.Number; an error leaves *v
-// untouched.
+// top-level null into a struct, ErrUnknownField, ErrTrailingData, or one of
+// jsonx.Unmarshal's, among them [jsonx.ErrInvalidUTF8], [jsonx.ErrDuplicateKey],
+// [jsonx.ErrLimit] and [jsonx.ErrMalformed]; a noncharacter decodes as sent. A
+// success replaces *v rather than merging into it, and a number decoded into an
+// interface is a json.Number; an error leaves *v untouched.
 func DecodeJSONInto(w http.ResponseWriter, r *http.Request, v any, maxBytes int64) error {
 	LimitBody(w, r, maxBytes)
 	data, err := io.ReadAll(r.Body)
@@ -138,7 +136,7 @@ func DecodeJSONInto(w http.ResponseWriter, r *http.Request, v any, maxBytes int6
 		return io.EOF
 	}
 	// len(data) as jsonx's byte bound leaves the transport cap the only one.
-	lim := jsonx.Limits{MaxBytes: len(data), RefuseNoncharacters: true, RefuseUnknownFields: true}
+	lim := jsonx.Limits{MaxBytes: len(data), RefuseUnknownFields: true}
 	if err := jsonx.Unmarshal(data, v, lim); err != nil {
 		switch {
 		case errors.Is(err, jsonx.ErrTrailingData):

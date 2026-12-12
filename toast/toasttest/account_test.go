@@ -206,7 +206,7 @@ func testForget(t *testing.T) {
 	var marked []string
 	if err := r.store.View(t.Context(), func(tx toast.Tx) error {
 		var err error
-		marked, err = tx.Forgotten(10)
+		marked, _, err = tx.Forgotten("", 10)
 		return err
 	}); err != nil || len(marked) != 0 {
 		t.Errorf("Forgotten after the drain = %v, %v; want none", marked, err)
@@ -219,9 +219,9 @@ type forgottenTx struct {
 	reads *atomic.Int64
 }
 
-func (f forgottenTx) Forgotten(limit int) ([]string, error) {
+func (f forgottenTx) Forgotten(from string, limit int) ([]string, string, error) {
 	f.reads.Add(1)
-	return f.Tx.Forgotten(limit)
+	return f.Tx.Forgotten(from, limit)
 }
 
 func TestForgetOwedWritesNothing(t *testing.T) {

@@ -20,7 +20,9 @@ var (
 	ErrNotFound = errors.New("toast: not found")
 	// ErrStale answers SavePreferences against another revision.
 	ErrStale = errors.New("toast: stale revision")
-	// ErrKindLocked is wrapped with the locked kind's name.
+	// ErrKindLocked wraps a SavePreferences refusal whose
+	// errcode.FieldErrors holds a kind_locked field on custom[<kind>] for
+	// each locked kind the document turns off.
 	ErrKindLocked = errors.New("toast: kind is locked")
 	// ErrLimit answers an account's 21st subscription.
 	ErrLimit = errors.New("toast: subscription limit")

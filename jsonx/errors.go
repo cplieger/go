@@ -30,11 +30,11 @@ var (
 	// bytes.
 	ErrMalformed = errors.New("jsonx: malformed JSON")
 	// ErrInvalidUTF8 reports a string, a name or a value, that is not
-	// Unicode text: invalid UTF-8, which RFC 8259 §8.1 forbids, an escaped
-	// surrogate with no partner (RFC 8259 §8.2), and a noncharacter (RFC 7493
-	// §2.1) when Limits.RefuseNoncharacters is set. Its *OffsetError's Offset
-	// is the string's opening quote, the text gives a byte at or before it, and
-	// the error carries no document bytes.
+	// Unicode text: invalid UTF-8, which RFC 8259 §8.1 forbids, or an escaped
+	// surrogate with no partner (RFC 8259 §8.2). A noncharacter is valid
+	// Unicode and decodes as sent. Its *OffsetError's Offset is the string's
+	// opening quote, the text gives a byte at or before it, and the error
+	// carries no document bytes.
 	ErrInvalidUTF8 = errors.New("jsonx: invalid Unicode text in a string")
 	// ErrUnknownField reports, under Limits.RefuseUnknownFields, an object
 	// member that names no field of the struct it decodes into. Its

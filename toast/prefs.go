@@ -36,6 +36,9 @@ const (
 	codeFilter  = "filter"
 	pathCustom  = "custom"
 	pathFilters = "filters"
+	// codeKindLocked is the field code on custom[<kind>] for a locked kind
+	// a document turns off.
+	codeKindLocked errcode.Code = "kind_locked"
 )
 
 // Preferences answers p's document, the default preset when none is stored.
@@ -107,8 +110,8 @@ func (s *Service) filterValues(ctx context.Context, p Principal, filter string) 
 // value newly cleared, closes p's open toasts of it as kind_off, and a kind
 // whose browser switch went off cancels their pushes not yet sent. Each
 // cleared value must be one Config.FilterValues answers for p. It answers
-// ErrStale, an errcode.FieldErrors, an error wrapping ErrKindLocked, or
-// FilterValues' error, and writes nothing then.
+// ErrStale, an errcode.FieldErrors (wrapped with ErrKindLocked when it
+// names a locked kind), or FilterValues' error, and writes nothing then.
 func (s *Service) SavePreferences(ctx context.Context, p Principal, ifMatch string, doc Preferences) (Preferences, error) {
 	row, err := s.checkDocument(ctx, p, &doc)
 	if err != nil {
@@ -166,10 +169,10 @@ func (s *Service) checkDocument(ctx context.Context, p Principal, doc *Preferenc
 	switch {
 	case err != nil:
 		return nil, err
+	case locked:
+		return nil, fmt.Errorf("%w: %w", ErrKindLocked, fields)
 	case len(fields) > 0:
 		return nil, fields
-	case locked != "":
-		return nil, fmt.Errorf("%w: %s", ErrKindLocked, locked)
 	}
 	row.Custom, row.Filters = maps.Clone(doc.Custom), filters
 	return row, nil
@@ -194,18 +197,18 @@ func (s *Service) checkHead(doc *Preferences) errcode.FieldErrors {
 }
 
 // checkCustom adds a field for each kind custom names that the table lacks
-// or p may not read, and answers the first kind, in name order, whose locked
-// switch the document turns off.
-func (s *Service) checkCustom(ctx context.Context, p Principal, custom map[string]Switches, fields *errcode.FieldErrors) (locked string) {
+// or p may not read, and one for each kind whose locked switch the document
+// turns off, and reports whether it added one of those.
+func (s *Service) checkCustom(ctx context.Context, p Principal, custom map[string]Switches, fields *errcode.FieldErrors) (locked bool) {
 	for _, name := range sortedKeys(custom) {
 		sw := custom[name]
 		k, ok := s.kinds.byName[name]
 		switch {
 		case !ok || name == capKind || name != replyKind && !s.cfg.Authorize(ctx, p, name, ""):
 			*fields = append(*fields, errcode.Field{Path: memberPath(pathCustom, name), Code: errcode.FieldUnknown})
-		case locked != "":
 		case k.Locked == LockedBoth && (!sw.InApp || !sw.Browser), k.Locked == LockedInApp && !sw.InApp:
-			locked = name
+			*fields = append(*fields, errcode.Field{Path: memberPath(pathCustom, name), Code: codeKindLocked})
+			locked = true
 		}
 	}
 	return locked
