@@ -84,6 +84,20 @@ func (m *Manual) Advance(d time.Duration) {
 	}
 }
 
+// Armed answers how many timers wait to fire, so a test moves the clock
+// only once a goroutine it drives is waiting.
+func (m *Manual) Armed() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	n := 0
+	for _, t := range m.timers {
+		if t.active {
+			n++
+		}
+	}
+	return n
+}
+
 type manualTimer struct {
 	at     time.Time
 	m      *Manual

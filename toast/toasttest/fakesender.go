@@ -67,12 +67,13 @@ func (f *FakeSender) built() []string {
 }
 
 // backend answers a push.Backend whose senders record into f, reading the
-// time from now and each endpoint's subscription id from lookup.
+// time from now and each endpoint's subscription id from lookup, and whose
+// subscription check is checkSubscription.
 func (f *FakeSender) backend(now func() time.Time, lookup func(endpoint string) string) push.Backend {
 	f.mu.Lock()
 	f.now, f.lookup = now, lookup
 	f.mu.Unlock()
-	return push.Backend{New: f.build}
+	return push.Backend{New: f.build, CheckSubscription: checkSubscription}
 }
 
 func (f *FakeSender) build(cfg push.Config) (push.Sender, error) {

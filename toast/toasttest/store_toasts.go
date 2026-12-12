@@ -12,6 +12,7 @@ func toastCases() []storeCase {
 	return slices.Concat([]storeCase{
 		{name: "a toast row keeps every field", run: toastRoundTrip},
 		{name: "a PutToast of a stored id replaces the row", run: toastReplace},
+		{name: "a quiet row reads back quiet everywhere and a rewrite without the mark clears it", run: toastQuiet},
 		{name: "the open index holds one open row per receiver and subject", run: openIndex},
 		{name: "LastToast answers the newest raise open or closed", run: lastToast},
 		{name: "ToastsBySubject answers every receiver's rows of the subject", run: toastsBySubject},
@@ -44,7 +45,7 @@ func toastRoundTrip(e *env) {
 		ID:    toast1, Receiver: receiver1, Kind: kindA, Subject: subjectA, Route: "/jobs/a", Fold: toast2, Window: window1,
 		Push:   toast.Push{HoldUntil: at.Add(30 * time.Second), State: toast.PushHeld},
 		Grants: []string{sub1, sub2}, Seq: 7, State: toast.Closed, Cause: toast.CauseSuperseded,
-		Devices: toast.DevicesCurrent, Locked: true,
+		Devices: toast.DevicesCurrent, Locked: true, Quiet: true,
 	}
 	e.putToasts(want)
 	got, ok := e.readToast(toast1)
@@ -380,5 +381,30 @@ func dueMoved(e *env, d dueRead) {
 	got := ids(read(e, func(tx toast.Tx) ([]toast.ToastRow, error) { return d.read(tx, e.clock.Now().Add(time.Hour), 10) }))
 	if !slices.Equal(got, want) {
 		e.t.Errorf("%s after a PutPush, a replace and a close = %v, want %v", d.name, got, want)
+	}
+}
+
+func toastQuiet(e *env) {
+	row := e.open(toast1, receiver1, subjectA)
+	row.Quiet = true
+	e.putToasts(row)
+	e.view(func(tx toast.Tx) error {
+		open, _, err := tx.OpenToast(receiver1, subjectA)
+		if err != nil {
+			return err
+		}
+		page, _, err := tx.ToastsOf(receiver1, toast.Range{Limit: 10})
+		if err != nil {
+			return err
+		}
+		if !open.Quiet || len(page) != 1 || !page[0].Quiet {
+			e.t.Errorf("OpenToast quiet %v, ToastsOf %+v; want the mark on both", open.Quiet, page)
+		}
+		return nil
+	})
+	row.Quiet = false
+	e.putToasts(row)
+	if got, _ := e.readToast(toast1); got.Quiet {
+		e.t.Error("a rewrite without the mark kept it")
 	}
 }

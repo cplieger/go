@@ -125,13 +125,15 @@ type Service struct {
 	key      atomic.Pointer[keyState]
 	once     sync.Map // the log lines toast writes once per process, by their key
 	presence presence
-	onChange func(receiver string)
-	beats    loopBeats
-	cfg      Config
-	keyRetry keyRetry   // owned by the goroutine that opens the key
-	mu       sync.Mutex // guards onChange and running
-	running  bool
-	ready    atomic.Bool
+	// subscribes is the subscribe rate and the conflict log's rate.
+	subscribes subscribeLimits
+	onChange   func(receiver string)
+	beats      loopBeats
+	cfg        Config
+	keyRetry   keyRetry   // owned by the goroutine that opens the key
+	mu         sync.Mutex // guards onChange and running
+	running    bool
+	ready      atomic.Bool
 }
 
 // loopBeats are the leases AddLoop answered, one per loop.
@@ -338,5 +340,8 @@ func (d *driver) Step(ctx context.Context) error {
 	if d.s.keyDue() {
 		d.s.keyStep(ctx)
 	}
-	return nil
+	if _, err := d.s.syncKey(ctx); err != nil {
+		return err
+	}
+	return d.s.forgetPass(ctx)
 }

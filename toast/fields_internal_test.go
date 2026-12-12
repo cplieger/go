@@ -11,7 +11,7 @@ import (
 // errcode.Field.Valid, the map members through memberPath over names a
 // table may declare.
 func TestFieldsValid(t *testing.T) {
-	limit256, limit267 := int64(maxCleared), int64(267)
+	limit256, limit267 := int64(maxCleared), int64(maxOrigin)
 	fields := []errcode.Field{
 		{Path: "preset", Code: errcode.FieldRequired},
 		{Path: "preset", Code: errcode.FieldMalformed},

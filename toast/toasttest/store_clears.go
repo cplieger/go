@@ -65,7 +65,7 @@ func grantsClear(e *env) {
 			tx.PutSubscription(e.subscription(sub1, receiver1, inst1)),
 			tx.PutServerKey(toast.ServerKeyRow{KeyID: keyID, Public: []byte{4}}),
 			tx.PutCursorAndCheckpoint(toast.Cursor{Epoch: "e1", Seq: 3}),
-			tx.PutPreferences(toast.PreferencesRow{Account: receiver1, Preset: "standard"}),
+			tx.PutPreferences(toast.PreferencesRow{Account: receiver1, Preset: standard}),
 		)
 	})
 	if err := m.reportClear(e.t.Context(), tableServerKey); err != nil {

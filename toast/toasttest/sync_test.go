@@ -89,14 +89,24 @@ func TestReopen(t *testing.T) {
 	r.advance(9 * time.Minute)
 	r.sync(testdata.KindItemStalled, itemStalled("job:1", "copy"))
 	again, ok := r.open(alice, "job:1")
-	if !ok || again.ID == first.ID || again.Push.State != toast.PushNone {
-		t.Errorf("a reopen inside 10 minutes = %+v, want a fresh id with no push", again)
+	if !ok || again.ID == first.ID || again.Push.State != toast.PushNone || !again.Quiet {
+		t.Errorf("a reopen inside 10 minutes = %+v, want a fresh quiet id with no push", again)
+	}
+	r.svc.MarkReady()
+	if v, err := r.svc.Get(t.Context(), testdata.Session(alice), again.ID, "en"); err != nil || !v.Quiet {
+		t.Errorf("Get of the reopened toast = Quiet %v, %v; want quiet", v.Quiet, err)
+	}
+	if page := r.list(testdata.Session(alice), toast.ListQuery{}); len(page.Toasts) == 0 || !page.Toasts[0].Quiet || page.OpenTotal != 1 {
+		t.Errorf("List = %+v, want the reopened toast listed quiet and counted", page)
 	}
 	r.sync(testdata.KindItemStalled)
 	r.advance(10 * time.Minute)
 	r.sync(testdata.KindItemStalled, itemStalled("job:1", "copy"))
-	if late, _ := r.open(alice, "job:1"); late.Push.State != toast.PushHeld {
-		t.Errorf("a return 10 minutes after the close = %v, want held as a new raise", late.Push.State)
+	if late, _ := r.open(alice, "job:1"); late.Push.State != toast.PushHeld || late.Quiet {
+		t.Errorf("a return 10 minutes after the close = %v quiet %v, want held as a new raise and not quiet", late.Push.State, late.Quiet)
+	}
+	if first.Quiet {
+		t.Error("the first raise of the subject is quiet")
 	}
 }
 

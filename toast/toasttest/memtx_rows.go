@@ -3,6 +3,7 @@ package toasttest
 import (
 	"cmp"
 	"iter"
+	"maps"
 	"slices"
 	"time"
 
@@ -244,6 +245,67 @@ func (tx *memTx) DeleteSubscription(id string) error {
 		return err
 	}
 	delete(tx.s.subscriptions, id)
+	return nil
+}
+
+func (tx *memTx) MarkForgotten(account string) error {
+	if err := tx.check(true); err != nil {
+		return err
+	}
+	if account == "" {
+		return errNoKey
+	}
+	tx.s.forgotten[account] = struct{}{}
+	return nil
+}
+
+func (tx *memTx) Forgotten(limit int) ([]string, error) {
+	if err := tx.check(false); err != nil {
+		return nil, err
+	}
+	if limit < 1 {
+		return nil, errLimit
+	}
+	out := slices.Sorted(maps.Keys(tx.s.forgotten))
+	return out[:min(limit, len(out))], nil
+}
+
+func (tx *memTx) DeleteAccount(account string) error {
+	if err := tx.check(true); err != nil {
+		return err
+	}
+	s := tx.s
+	for id, r := range s.toasts {
+		if r.Receiver == account {
+			s.deleteToast(id)
+		}
+	}
+	for id, r := range s.windows {
+		if r.Receiver == account {
+			s.deleteWindow(id)
+		}
+	}
+	for id, r := range s.installations {
+		if r.Account == account {
+			s.deleteInstallation(id)
+		}
+	}
+	maps.DeleteFunc(s.subscriptions, func(_ string, r *toast.SubscriptionRow) bool { return r.Account == account })
+	delete(s.preferences, account)
+	delete(s.forgotten, account)
+	return nil
+}
+
+func (tx *memTx) DeletePeople() error {
+	if err := tx.check(true); err != nil {
+		return err
+	}
+	for _, t := range []string{
+		tableToasts, tableDeliveries, tableConditions, tableWindows, tableValues,
+		tableInstallations, tableSubscriptions, tablePreferences, tableForgotten,
+	} {
+		tx.s.empty(t)
+	}
 	return nil
 }
 

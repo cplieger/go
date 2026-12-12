@@ -28,6 +28,9 @@ type View struct {
 	// Push is the row's push state: toasthttp reads PushNew and PushHeld
 	// as held, the states in which no surface has the toast yet.
 	Push PushState
+	// Quiet is a subject its kind's Sync reopened soon after a close: it
+	// lists and counts, and no page pops it.
+	Quiet bool
 }
 
 // ListQuery selects a page of p's toasts.
@@ -103,6 +106,7 @@ func (s *Service) view(tx Tx, r *reading, k *Kind, row *ToastRow) (View, error) 
 		ID: row.ID, Kind: row.Kind, Level: k.Level, Tone: k.Tone, Facts: maps.Clone(row.Facts),
 		Title: w.title, Body: w.body, Action: w.action, Route: row.Route, State: row.State,
 		RaisedAt: row.RaisedAt, Rev: row.Rev, Fold: row.Fold, Subject: row.Subject, Push: row.Push.State,
+		Quiet: row.Quiet,
 	}
 	if _, tracked, err := tx.Condition(row.Kind, row.Subject); err != nil {
 		return View{}, err

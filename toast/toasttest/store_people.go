@@ -21,6 +21,9 @@ func peopleCases() []storeCase {
 		{name: "Subscriptions pages every account's subscriptions in id order", run: subscriptionsAll},
 		{name: "DeleteInstallation takes its subscriptions and SubscriptionCount follows", run: installationCascade},
 		{name: "the server key, the cursor and the checkpoint", run: grantsGroupRows},
+		{name: "MarkForgotten marks an account once and Forgotten lists the marks in order", run: forgotten},
+		{name: "DeleteAccount deletes every row keyed to the account and nothing else", run: deleteAccount},
+		{name: "DeletePeople deletes the person data and keeps the grants' group", run: deletePeople},
 		{name: "the expiry step deletes each row at its deadline", run: expiry},
 		{name: "no read but the subscription row answers the endpoint, auth or proof", run: sealing},
 	}
@@ -41,7 +44,7 @@ func preferences(e *env) {
 	if got := get(); !same(got, want) {
 		e.t.Errorf("Preferences = %+v, want %+v", got, want)
 	}
-	next := toast.PreferencesRow{Account: receiver1, Preset: "standard", Revision: "r2"}
+	next := toast.PreferencesRow{Account: receiver1, Preset: standard, Revision: "r2"}
 	e.update(func(tx toast.Tx) error { return tx.PutPreferences(next) })
 	if got := get(); !same(got, next) {
 		e.t.Errorf("Preferences after a second write = %+v, want %+v", got, next)
@@ -394,5 +397,118 @@ func sealing(e *env) {
 	got := read(e, func(tx toast.Tx) (toast.SubscriptionRow, error) { r, _, err := tx.Subscription(sub1); return r, err })
 	if got.Endpoint != sub.Endpoint || got.P256dh != sub.P256dh || got.Auth != sub.Auth {
 		e.t.Error("the subscription row does not answer its endpoint and keys in clear")
+	}
+}
+
+func forgotten(e *env) {
+	e.update(func(tx toast.Tx) error {
+		return errors.Join(tx.MarkForgotten(receiver2), tx.MarkForgotten(receiver1), tx.MarkForgotten(receiver2))
+	})
+	marks := func(limit int) []string {
+		return read(e, func(tx toast.Tx) ([]string, error) { return tx.Forgotten(limit) })
+	}
+	if got, want := marks(10), []string{receiver1, receiver2}; !slices.Equal(got, want) {
+		e.t.Errorf("Forgotten = %v, want %v", got, want)
+	}
+	if got := marks(1); !slices.Equal(got, []string{receiver1}) {
+		e.t.Errorf("Forgotten(1) = %v, want the first mark", got)
+	}
+}
+
+// accountRows writes one row of every table keyed to account, with ids
+// suffixed by n.
+func accountRows(e *env, account, n string) {
+	e.t.Helper()
+	now := e.clock.Now()
+	e.update(func(tx toast.Tx) error {
+		row := e.open("toast-"+n, account, "job:"+n)
+		row.Window = "window-" + n
+		_, err := tx.AddSeen("window-"+n, [8]byte{1})
+		return errors.Join(
+			err,
+			tx.PutToast(row),
+			tx.PutDelivery(toast.DeliveryRow{ToastID: "toast-" + n, SubscriptionID: "sub-" + n, State: toast.DeliveryPending, NextAt: now}),
+			tx.PutWindow(toast.WindowRow{ID: "window-" + n, Receiver: account, Kind: kindFold, Start: now, End: now.Add(time.Hour), Members: 1, Open: 1}),
+			tx.PutInstallation(toast.InstallationRow{ID: "inst-" + n, Account: account, CreatedAt: now}),
+			tx.PutSubscription(toast.SubscriptionRow{ID: "sub-" + n, Account: account, Installation: "inst-" + n, Endpoint: "https://fcm.googleapis.com/" + n}),
+			tx.PutPreferences(toast.PreferencesRow{Account: account, Preset: standard}),
+			tx.PutCondition(toast.ConditionRow{Kind: kindA, Subject: "job:" + n, Present: true, Since: now}),
+			tx.MarkForgotten(account),
+		)
+	})
+}
+
+// held reports which of the rows accountRows wrote under n are stored.
+func held(e *env, account, n string) map[string]bool {
+	out := map[string]bool{}
+	e.view(func(tx toast.Tx) error {
+		_, out["toast"], _ = tx.Toast("toast-" + n)
+		ds, _ := tx.DeliveriesOf("toast-" + n)
+		out["delivery"] = len(ds) > 0
+		_, out["window"], _ = tx.Window("window-" + n)
+		_, out["installation"], _ = tx.Installation("inst-" + n)
+		_, out["subscription"], _ = tx.Subscription("sub-" + n)
+		_, out["preferences"], _ = tx.Preferences(account)
+		_, out["condition"], _ = tx.Condition(kindA, "job:"+n)
+		marks, _ := tx.Forgotten(10)
+		out["mark"] = slices.Contains(marks, account)
+		return nil
+	})
+	return out
+}
+
+func deleteAccount(e *env) {
+	accountRows(e, receiver1, "1")
+	accountRows(e, receiver2, "2")
+	e.update(func(tx toast.Tx) error { return tx.DeleteAccount(receiver1) })
+	for table, kept := range held(e, receiver1, "1") {
+		if kept != (table == "condition") {
+			e.t.Errorf("after DeleteAccount the account's %s row is kept %v, want %v", table, kept, table == "condition")
+		}
+	}
+	for table, kept := range held(e, receiver2, "2") {
+		if !kept {
+			e.t.Errorf("DeleteAccount took another account's %s row", table)
+		}
+	}
+	e.update(func(tx toast.Tx) error {
+		added, err := tx.AddSeen("window-1", [8]byte{1})
+		if !added {
+			e.t.Error("the deleted window's values were kept")
+		}
+		return err
+	})
+}
+
+func deletePeople(e *env) {
+	accountRows(e, receiver1, "1")
+	e.update(func(tx toast.Tx) error {
+		return errors.Join(
+			tx.PutServerKey(toast.ServerKeyRow{KeyID: keyID, Public: []byte{4}}),
+			tx.PutCursorAndCheckpoint(toast.Cursor{Seq: 7, Epoch: "e1"}),
+		)
+	})
+	e.quiet()
+	e.update(func(tx toast.Tx) error { return tx.DeletePeople() })
+	for table, kept := range held(e, receiver1, "1") {
+		if kept {
+			e.t.Errorf("DeletePeople kept the %s row", table)
+		}
+	}
+	e.view(func(tx toast.Tx) error {
+		_, keyFound, _ := tx.ServerKey()
+		c, cursorFound, _ := tx.Cursor()
+		cp, _, err := tx.Checkpoint()
+		if !keyFound || !cursorFound || c.Seq != 7 || cp != 7 {
+			e.t.Errorf("DeletePeople took the grants' group: key %v, cursor %+v (%v), checkpoint %d", keyFound, c, cursorFound, cp)
+		}
+		clears, _ := tx.Clears()
+		if len(clears) != 0 {
+			e.t.Errorf("DeletePeople reported clears %+v, want none", clears)
+		}
+		return err
+	})
+	if got := e.store.Changed(); len(got) != 0 {
+		e.t.Errorf("Changed after DeletePeople = %v, want none", got)
 	}
 }

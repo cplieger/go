@@ -388,7 +388,7 @@ func (s *Service) newRow(tx Tx, r *raising, receiver string) (ToastRow, error) {
 		Locked: r.kind.Locked == LockedBoth, Devices: r.devices.filter, Seq: r.devices.seq,
 	}
 	var err error
-	if row.Push, err = s.freshPush(tx, r, receiver, now); err != nil {
+	if row.Push, row.Quiet, err = s.freshPush(tx, r, receiver, now); err != nil {
 		return ToastRow{}, err
 	}
 	if row.ID, err = newID(); err != nil {
@@ -402,21 +402,21 @@ func (s *Service) newRow(tx Tx, r *raising, receiver string) (ToastRow, error) {
 	return row, nil
 }
 
-// freshPush answers a new row's push state: a Sync raise holds for the
-// kind's Hold, and pushes nothing when it reopens a subject its kind closed
-// less than reopenWindow ago.
-func (s *Service) freshPush(tx Tx, r *raising, receiver string, now time.Time) (Push, error) {
+// freshPush answers a new row's push state and whether it is quiet: a Sync
+// raise holds for the kind's Hold, and one that reopens a subject its kind
+// closed less than reopenWindow ago pushes nothing and pops nowhere.
+func (s *Service) freshPush(tx Tx, r *raising, receiver string, now time.Time) (p Push, quiet bool, err error) {
 	if !r.sync {
-		return Push{State: PushNew}, nil
+		return Push{State: PushNew}, false, nil
 	}
 	last, found, err := tx.LastToast(receiver, r.subject)
 	if err != nil {
-		return Push{}, err
+		return Push{}, false, err
 	}
 	if found && last.Kind == r.kind.Name && (last.State == Closed || last.State == Expired) && now.Sub(last.ClosedAt) < reopenWindow {
-		return Push{State: PushNone}, nil
+		return Push{State: PushNone}, true, nil
 	}
-	return Push{State: PushHeld, HoldUntil: now.Add(kindHold(r.kind))}, nil
+	return Push{State: PushHeld, HoldUntil: now.Add(kindHold(r.kind))}, false, nil
 }
 
 // replacePush keeps a replaced row's hold or cap, which a replace never

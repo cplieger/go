@@ -112,6 +112,18 @@ type Tx interface {
 	SubscriptionCount() (int64, error)     // every stored subscription, kept as a count and never scanned
 	PutSubscription(SubscriptionRow) error // the store seals Endpoint, P256dh and Auth; one row per endpoint
 	DeleteSubscription(id string) error
+	// MarkForgotten records a deleted account whose rows wait for its owed
+	// deliveries to settle; Forgotten answers the marked accounts in order.
+	MarkForgotten(account string) error
+	Forgotten(limit int) ([]string, error)
+	// DeleteAccount deletes every row keyed to account: its toasts with
+	// their deliveries, its windows with their values, its installations
+	// with their subscriptions, its preferences and its forgotten mark.
+	DeleteAccount(account string) error
+	// DeletePeople deletes every toast, delivery, condition, window,
+	// installation, subscription, preference and forgotten mark, and
+	// reports no clear: it is toast's own write.
+	DeletePeople() error
 
 	// the grants' group
 	ServerKey() (ServerKeyRow, bool, error)
@@ -212,6 +224,7 @@ type ToastRow struct { //nolint:revive // exported: every row type names its tab
 	Cause     CloseCause
 	Devices   DeviceFilter
 	Locked    bool // the kind is LockedBoth; the store's bound reads it
+	Quiet     bool // a Sync reopen inside the reopen window: it pops on no surface
 }
 
 // DeliveryState is one delivery's state.
@@ -341,7 +354,7 @@ type Cursor struct {
 // or the app's own clear emptied. Token is valid only in the store open
 // that read it.
 type Clear struct {
-	Table  string // "toasts", "deliveries", "conditions", "windows", "window_values", "cursors", "preferences", "installations", "subscriptions", "checkpoint", "server_key"
+	Table  string // "toasts", "deliveries", "conditions", "windows", "window_values", "cursors", "preferences", "installations", "subscriptions", "checkpoint", "server_key", "forgotten"
 	Reason string // "group" or "cascade" for a table another table's clear reached
 	Cause  string // the table whose clear reached it, "" for the first
 	Token  string

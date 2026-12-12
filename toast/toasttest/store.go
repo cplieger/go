@@ -68,6 +68,7 @@ const (
 	toast5    = "toast-5"
 	keyID     = "key-1"
 	custom    = "custom"
+	standard  = "standard"
 )
 
 var suiteStart = time.Date(2026, time.December, 17, 9, 0, 0, 0, time.UTC)

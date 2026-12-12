@@ -180,6 +180,7 @@ const (
 	tableSubscriptions = "subscriptions"
 	tableCheckpoint    = "checkpoint"
 	tableServerKey     = "server_key"
+	tableForgotten     = "forgotten"
 )
 
 // clearGroups and cascadeChildren are toaststore's ClearGroups and cascades.
@@ -283,7 +284,7 @@ type (
 
 var tables = []string{
 	tableToasts, tableDeliveries, tableConditions, tableWindows, tableValues, tableCursors,
-	tablePreferences, tableInstallations, tableSubscriptions, tableCheckpoint, tableServerKey,
+	tablePreferences, tableInstallations, tableSubscriptions, tableCheckpoint, tableServerKey, tableForgotten,
 }
 
 // state is one version of the tables. Its rows are shared between versions,
@@ -298,6 +299,7 @@ type state struct {
 	preferences   map[string]*toast.PreferencesRow
 	installations map[string]*toast.InstallationRow
 	subscriptions map[string]*toast.SubscriptionRow
+	forgotten     map[string]struct{}
 	serverKey     *toast.ServerKeyRow
 	cursor        *toast.Cursor
 	checkpoint    *uint64
@@ -314,6 +316,7 @@ func newState() *state {
 		preferences:   map[string]*toast.PreferencesRow{},
 		installations: map[string]*toast.InstallationRow{},
 		subscriptions: map[string]*toast.SubscriptionRow{},
+		forgotten:     map[string]struct{}{},
 	}
 }
 
@@ -327,6 +330,7 @@ func (s *state) clone() *state {
 	c.preferences = maps.Clone(s.preferences)
 	c.installations = maps.Clone(s.installations)
 	c.subscriptions = maps.Clone(s.subscriptions)
+	c.forgotten = maps.Clone(s.forgotten)
 	c.clears = slices.Clone(s.clears)
 	return &c
 }
@@ -370,5 +374,7 @@ func (s *state) empty(table string) {
 		s.checkpoint = nil
 	case tableServerKey:
 		s.serverKey = nil
+	case tableForgotten:
+		clear(s.forgotten)
 	}
 }
