@@ -65,7 +65,7 @@ func personTable(t *testing.T) *httpwire.Table {
 			},
 			{
 				Name: "keys.rotate", Method: http.MethodPost, Path: "/keys/rotate", Summary: "Rotate a key", Description: "Rotate a key.",
-				Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}, PersonOnly: true, RecentAuth: true}, PersonActions: []string{"key_rotate"},
+				Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}, PersonOnly: true, RecentAuth: httpwire.RecentFullSignIn}, PersonActions: []string{"key_rotate"},
 			},
 		},
 	}

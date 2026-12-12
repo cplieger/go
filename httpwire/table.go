@@ -146,13 +146,27 @@ type Access struct {
 	// request: none on a Public row, at least one on any other.
 	Schemes []string
 	Class   Class
-	// RecentAuth asks a session to have authenticated recently (a step-up).
-	RecentAuth bool
+	// RecentAuth asks a session to have authenticated recently: zero asks
+	// nothing.
+	RecentAuth Recency
 	// PersonOnly refuses every API key whatever its scopes; valid only on a
 	// Session row.
 	PersonOnly bool
 	Passive    bool // not session activity
 }
+
+// Recency is how recently a row asks a session to have authenticated.
+type Recency uint8
+
+// The recency forms.
+const (
+	// RecentStepUp asks a recent step-up of any form, a second-factor code
+	// included.
+	RecentStepUp Recency = iota + 1
+	// RecentFullSignIn asks a recent full sign-in, which a code step-up
+	// never satisfies.
+	RecentFullSignIn
+)
 
 // Class is a row's admission class. The zero Class is refused.
 type Class uint8

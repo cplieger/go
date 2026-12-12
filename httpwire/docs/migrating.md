@@ -1,5 +1,21 @@
 # Migrating
 
+## Upgrading to v1.0.0-dev.47
+
+This dev tag lets a row ask a recent full sign-in where it asked a recent step-up of any form.
+
+### Source
+
+1. `Access.RecentAuth` is a `Recency`, where it was a `bool`: write `RecentAuth: httpwire.RecentStepUp` where you wrote `RecentAuth: true`, and `httpwire.RecentFullSignIn` on a row a code step-up must not satisfy, such as rotating a key. A guard reads the form from the `Access` it is handed and answers a session past it with its recent-auth refusal: under access, call `RequireRecentFullAuth` for `RecentFullSignIn` and `RequireRecentAuth` for `RecentStepUp`. `Guard.Codes` answers the refusals of the form it is handed, and a row listing `PersonActions` now holds the guard's codes for both forms, since `PersonGuard.Person` may ask either. `Derive` refuses a `RecentAuth` past `RecentFullSignIn`. `httpwiretest.AccessMatrix` takes a `SessionStepUp` credential, a session that stepped up by a code only, which a `RecentFullSignIn` row refuses with `auth_recent_auth_required`, and `SessionRecent` is now a session that signed in in full recently.
+
+### Wire
+
+None.
+
+### Stored state
+
+None.
+
 ## Upgrading to v1.0.0-dev.46
 
 This dev tag accepts snake-case row names, answers errcode's field facts natively, maps error types and table-level owners to codes, lets a read row's handler answer a guard code its row lists and any row's handler answer `invalid_body` with field errors, refuses `null` on a request's pointer member, adds `Null[T]` for a member whose `null` means something, and folds an HTTP adapter library's one `Adapter` into each table that lists it. The app API layer guide's rule 1.3 now serves the product API under `/api`, with no version segment. It requires `github.com/cplieger/go/errcode` v1.0.0-dev.6 and `github.com/cplieger/go/httpserver/v3` v3.0.0-dev.25. httpwire now requires `github.com/cplieger/go/sse/v3` v3.0.0-dev.17 (for `sse.ValidTopic`), so an app's module graph gains it.

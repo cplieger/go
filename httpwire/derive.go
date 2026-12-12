@@ -157,7 +157,9 @@ func unionOf(t *Table, ep *Endpoint, guardCodes func(Access) []errcode.Code) []e
 	if len(ep.PersonActions) > 0 {
 		u.add(codePerson)
 		if guardCodes != nil {
-			u.add(guardCodes(Access{Class: Session, RecentAuth: true})...)
+			// PersonGuard.Person may ask either form.
+			u.add(guardCodes(Access{Class: Session, RecentAuth: RecentStepUp})...)
+			u.add(guardCodes(Access{Class: Session, RecentAuth: RecentFullSignIn})...)
 		}
 	}
 	u.addIf(admitsKey(ep.Access.Class), "rate_limited")
@@ -765,8 +767,11 @@ func accessProblems(a Access) []string {
 	if s := scopeProblem(a); s != "" {
 		p = append(p, s)
 	}
+	if a.RecentAuth > RecentFullSignIn {
+		p = append(p, fmt.Sprintf("RecentAuth %d is not RecentStepUp or RecentFullSignIn", a.RecentAuth))
+	}
 	if a.Class == Public {
-		for flag, set := range map[string]bool{"Passive": a.Passive, "RecentAuth": a.RecentAuth} {
+		for flag, set := range map[string]bool{"Passive": a.Passive, "RecentAuth": a.RecentAuth != 0} {
 			if set {
 				p = append(p, flag+" is refused on a Public row")
 			}

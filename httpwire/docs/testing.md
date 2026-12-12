@@ -22,7 +22,7 @@ Each case's request carries its own principal, built by the test. A HEAD answer'
 
 ## AccessMatrix
 
-`httpwiretest.AccessMatrix(t, table, guard, creds, options...)` holds an app's guard to every row's `Access`. It builds an API of the table with the guard and options, every row bound to a stub, and serves each row once per `Credential` over HTTPS, with each path wildcard filled. Each credential is a `Kind` and an `Apply` that adds it to a request: `None`, `Session` (a session past its recent-authentication window, with the `Scopes` its role grants), `SessionRecent` (a session authenticated recently, with its role's `Scopes`), `Key` (with the `Scopes` it passes) or `KeyInvalid` (a revoked or expired key). It fails the test, naming the row and the credential, wherever the answer is not the one the row's `Access` gives:
+`httpwiretest.AccessMatrix(t, table, guard, creds, options...)` holds an app's guard to every row's `Access`. It builds an API of the table with the guard and options, every row bound to a stub, and serves each row once per `Credential` over HTTPS, with each path wildcard filled. Each credential is a `Kind` and an `Apply` that adds it to a request: `None`, `Session` (a session past its recent-authentication window, with the `Scopes` its role grants), `SessionStepUp` (a session that stepped up recently by a code only, with its role's `Scopes`), `SessionRecent` (a session that signed in in full recently, with its role's `Scopes`), `Key` (with the `Scopes` it passes) or `KeyInvalid` (a revoked or expired key). It fails the test, naming the row and the credential, wherever the answer is not the one the row's `Access` gives:
 
 | Credential | Answer |
 | --- | --- |
@@ -32,12 +32,12 @@ Each case's request carries its own principal, built by the test. A HEAD answer'
 | `Key` on a `PersonOnly` row | `person_required` |
 | `Key` on a `Session` row | `auth_session_required` |
 | `Key` without the row's `Scope` | `auth_scope_required`, with `error="insufficient_scope"` in `WWW-Authenticate` |
-| `Session` or `SessionRecent` on a `Key` row | `auth_key_required` |
-| `Session` or `SessionRecent` without the `Scope` of a `Scoped` row or a `PersonOnly` `Session` row | `auth_forbidden` |
-| `Session` on a `RecentAuth` row | `auth_recent_auth_required` |
+| any session on a `Key` row | `auth_key_required` |
+| any session without the `Scope` of a `Scoped` row or a `PersonOnly` `Session` row | `auth_forbidden` |
+| `Session` on a `RecentStepUp` row, and `Session` or `SessionStepUp` on a `RecentFullSignIn` row | `auth_recent_auth_required` |
 | any other | the guard admits it as the credential's principal (a session or a key holding exactly its scopes), and the binder does not refuse that account; a refusal of the bodiless request itself passes |
 
-Each refusal must come at the catalog's status, and a 401 must carry `WWW-Authenticate`. A row's `Scope` is checked only where the row names one, a session's before its step-up, and `RecentAuth` steps up sessions only. The guard must implement `httpwire.ShapeGuard`, whose `Shape` names each admitted principal, and a table `New` refuses fails at once. The package's own test serves nine: no credential, a session and a recently authenticated session whose role grants every scope, a session whose role grants none, keys holding `read`, `read` and `operate`, and every scope, a key of a scope no row names, and a revoked key. A credential's `Scopes` list every scope it passes, those its scopes imply included.
+Each refusal must come at the catalog's status, and a 401 must carry `WWW-Authenticate`. A row's `Scope` is checked only where the row names one, a session's before its step-up, and `RecentAuth` steps up sessions only. The guard must implement `httpwire.ShapeGuard`, whose `Shape` names each admitted principal, and a table `New` refuses fails at once. The package's own test serves ten: no credential, a session, a session that stepped up by a code and a session that signed in in full recently, each of whose role grants every scope, a session whose role grants none, keys holding `read`, `read` and `operate`, and every scope, a key of a scope no row names, and a revoked key. A credential's `Scopes` list every scope it passes, those its scopes imply included.
 
 ## Sentinels
 

@@ -22,9 +22,10 @@ type CredentialKind uint8
 const (
 	None          CredentialKind = iota + 1 // no credential
 	Session                                 // a session past its recent-authentication window
-	SessionRecent                           // a session authenticated recently
+	SessionRecent                           // a session that signed in in full recently
 	Key                                     // a valid API key
 	KeyInvalid                              // a revoked or expired key
+	SessionStepUp                           // a session that stepped up recently by a code only
 )
 
 // Credential is one principal AccessMatrix serves every row as.
@@ -75,7 +76,7 @@ func AccessMatrix(t testing.TB, table *httpwire.Table, guard httpwire.Guard, cre
 		return
 	}
 	for _, c := range creds {
-		if c.Apply == nil || c.Kind < None || c.Kind > KeyInvalid {
+		if c.Apply == nil || c.Kind < None || c.Kind > SessionStepUp {
 			t.Fatalf("httpwiretest: AccessMatrix: credential %q has no Apply or no Kind", c.Name)
 			return
 		}
@@ -215,7 +216,7 @@ func (m *matrix) cell(ep *httpwire.Endpoint, c Credential) {
 // account its screen was built for.
 func (m *matrix) expect(ep *httpwire.Endpoint, c Credential, r *http.Request) {
 	write := ep.Method != http.MethodGet && ep.Method != http.MethodHead
-	if !write || c.Kind != Session && c.Kind != SessionRecent || r.Header.Get("Account-Expect") != "" {
+	if !write || c.Kind != Session && c.Kind != SessionStepUp && c.Kind != SessionRecent || r.Header.Get("Account-Expect") != "" {
 		return
 	}
 	if p, ok := admitted(m.guard, ep, r); ok && p.Kind() == httpwire.ShapeSession {
@@ -263,15 +264,23 @@ func expected(a httpwire.Access, c Credential) errcode.Code {
 		case a.Scope != "" && !slices.Contains(c.Scopes, a.Scope):
 			return codeScopeRequired
 		}
-	case Session, SessionRecent:
-		switch {
-		case a.Class == httpwire.Key:
-			return codeKeyRequired
-		case a.Scope != "" && !slices.Contains(c.Scopes, a.Scope):
-			return codeForbidden
-		case a.RecentAuth && c.Kind == Session:
-			return codeRecentRequired
-		}
+	case Session, SessionStepUp, SessionRecent:
+		return sessionExpected(a, c)
+	}
+	return ""
+}
+
+// sessionExpected is expected for a session credential: a full sign-in
+// form passes only a session that signed in in full recently.
+func sessionExpected(a httpwire.Access, c Credential) errcode.Code {
+	switch {
+	case a.Class == httpwire.Key:
+		return codeKeyRequired
+	case a.Scope != "" && !slices.Contains(c.Scopes, a.Scope):
+		return codeForbidden
+	case a.RecentAuth == httpwire.RecentStepUp && c.Kind == Session,
+		a.RecentAuth == httpwire.RecentFullSignIn && c.Kind != SessionRecent:
+		return codeRecentRequired
 	}
 	return ""
 }
@@ -285,7 +294,7 @@ func sameShape(s httpwire.Shape, ep *httpwire.Endpoint, c Credential) bool {
 	}
 	scoped := slices.Equal(s.Scopes, slices.Sorted(slices.Values(c.Scopes)))
 	switch c.Kind {
-	case Session, SessionRecent:
+	case Session, SessionStepUp, SessionRecent:
 		return s.Principal == httpwire.ShapeSession && scoped
 	case Key:
 		return s.Principal == httpwire.ShapeKey && scoped

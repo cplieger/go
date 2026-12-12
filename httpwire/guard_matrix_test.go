@@ -51,7 +51,7 @@ func verdictOf(a httpwire.Access, p string) verdict {
 		return verdict{code: "auth_required", challenge: `Bearer realm="fixture"`}
 	case isKey && scopeRank[key] < scopeRank[a.Scope]:
 		return verdict{code: "auth_forbidden", challenge: `Bearer realm="fixture", error="insufficient_scope", scope="` + a.Scope + `"`}
-	case a.RecentAuth && p != "recent":
+	case a.RecentAuth != 0 && p != "recent":
 		return verdict{code: "auth_recent_auth_required"}
 	}
 	return verdict{}

@@ -32,7 +32,7 @@ const (
 // everyScope is every scope the fixture's rows name.
 var everyScope = []string{"admin", "operate", "read"}
 
-// matrixCredentials are the nine credentials, presented through the
+// matrixCredentials are the ten credentials, presented through the
 // fixture's Principal header.
 func matrixCredentials() []httpwiretest.Credential {
 	as := func(p string) func(*http.Request) *http.Request {
@@ -57,6 +57,7 @@ func matrixCredentials() []httpwiretest.Credential {
 		key("a key of an unknown scope", "library:read"),
 		{Name: "a revoked key", Apply: as("invalid"), Kind: httpwiretest.KeyInvalid},
 		{Name: "a member's session", Apply: as("member"), Kind: httpwiretest.Session},
+		{Name: "a code-confirmed session", Apply: as("stepped"), Kind: httpwiretest.SessionStepUp, Scopes: everyScope},
 	}
 }
 
@@ -64,21 +65,21 @@ func matrixCredentials() []httpwiretest.Credential {
 // in their order, written from the Access rules: "" runs the row.
 var matrixWant = func() map[string][]errcode.Code {
 	const ar, ki, sr, kr, sc, ra, pr, fb = codeAuthRequired, codeKeyInvalid, codeSessionRequired, codeKeyRequired, codeScopeRequired, codeRecentRequired, codePersonRequired, codeForbidden
-	session := []errcode.Code{ar, "", "", sr, sr, sr, sr, ki, ""}
-	scopedRead := []errcode.Code{ar, "", "", "", "", "", sc, ki, fb}
+	session := []errcode.Code{ar, "", "", sr, sr, sr, sr, ki, "", ""}
+	scopedRead := []errcode.Code{ar, "", "", "", "", "", sc, ki, fb, ""}
 	return map[string][]errcode.Code{
-		"open.read":     {"", "", "", "", "", "", "", "", ""},
+		"open.read":     {"", "", "", "", "", "", "", "", "", ""},
 		"me.read":       session,
-		"me.save":       {ar, ra, "", sr, sr, sr, sr, ki, ra},
-		"security.read": {ar, "", "", pr, pr, pr, pr, ki, ""},
-		"security.save": {ar, ra, "", pr, pr, pr, pr, ki, ra},
-		"roles.read":    {ar, "", "", pr, pr, pr, pr, ki, fb},
-		"feed.read":     {ar, kr, kr, "", "", "", "", ki, kr},
-		"exports.read":  {ar, kr, kr, sc, "", "", sc, ki, kr},
+		"me.save":       {ar, ra, "", sr, sr, sr, sr, ki, ra, ""},
+		"security.read": {ar, "", "", pr, pr, pr, pr, ki, "", ""},
+		"security.save": {ar, ra, "", pr, pr, pr, pr, ki, ra, ra},
+		"roles.read":    {ar, "", "", pr, pr, pr, pr, ki, fb, ""},
+		"feed.read":     {ar, kr, kr, "", "", "", "", ki, kr, kr},
+		"exports.read":  {ar, kr, kr, sc, "", "", sc, ki, kr, kr},
 		"items.list":    scopedRead,
 		"items.get":     scopedRead,
-		"items.drop":    {ar, "", "", sc, sc, "", sc, ki, fb},
-		"keys.permit":   {ar, ra, "", sc, sc, "", sc, ki, fb},
+		"items.drop":    {ar, "", "", sc, sc, "", sc, ki, fb, ""},
+		"keys.permit":   {ar, ra, "", sc, sc, "", sc, ki, fb, ""},
 		"live.stream":   session,
 	}
 }()
@@ -120,16 +121,16 @@ func matrixTable(t testing.TB) *httpwire.Table {
 	return &httpwire.Table{Catalog: c, Prefix: "/api", Schemes: []httpwire.Scheme{{Name: "session", Kind: httpwire.SchemeAPIKeyCookie, Param: "sid"}, {Name: "key", Kind: httpwire.SchemeBearer}}, Endpoints: []httpwire.Endpoint{
 		row("open.read", http.MethodGet, "/open", "Read the open page", httpwire.Access{Class: httpwire.Public}),
 		row("me.read", http.MethodGet, "/me", "Read me", session),
-		row("me.save", http.MethodPost, "/me", "Save me", httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}, RecentAuth: true}),
+		row("me.save", http.MethodPost, "/me", "Save me", httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}, RecentAuth: httpwire.RecentStepUp}),
 		row("security.read", http.MethodGet, "/security", "Read the security settings", httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}, PersonOnly: true}),
-		row("security.save", http.MethodPost, "/security", "Save the security settings", httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}, PersonOnly: true, RecentAuth: true}),
+		row("security.save", http.MethodPost, "/security", "Save the security settings", httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}, PersonOnly: true, RecentAuth: httpwire.RecentFullSignIn}),
 		row("roles.read", http.MethodGet, "/roles", "Read the roles", httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}, PersonOnly: true, Scope: "admin"}),
 		feed,
 		row("exports.read", http.MethodGet, "/exports", "Read the exports", httpwire.Access{Class: httpwire.Key, Schemes: []string{"key"}, Scope: "operate"}),
 		row("items.list", http.MethodGet, "/items", "List the items", httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session", "key"}, Scope: "read"}),
 		get,
 		row("items.drop", http.MethodDelete, "/items", "Drop the items", httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session", "key"}, Scope: "admin"}),
-		row("keys.permit", http.MethodPost, "/keys/permit", "Permit a key", httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session", "key"}, Scope: "admin", RecentAuth: true}),
+		row("keys.permit", http.MethodPost, "/keys/permit", "Permit a key", httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session", "key"}, Scope: "admin", RecentAuth: httpwire.RecentStepUp}),
 		live,
 	}}
 }
@@ -163,7 +164,7 @@ type matrixGuard struct {
 	keyScheme    bool // admits a session by the key scheme too
 }
 
-var principalNames = []string{"", "session", "recent", "key read", "key read,operate", "key read,operate,admin", "key library:read", "invalid", "member"}
+var principalNames = []string{"", "session", "recent", "key read", "key read,operate", "key read,operate,admin", "key library:read", "invalid", "member", "stepped"}
 
 func (g matrixGuard) Admit(r *http.Request, row string, a httpwire.Access, _ bool) httpwire.Admission {
 	g.served.Add(1)
@@ -209,7 +210,7 @@ func (g matrixGuard) Shape(pr httpwire.Principal) httpwire.Shape {
 	p, _ := pr.Ext().(string)
 	switch {
 	case g.anonymous:
-	case p == "session" || p == "recent" || p == "member" && g.fullRole:
+	case p == "session" || p == "recent" || p == "stepped" || p == "member" && g.fullRole:
 		return httpwire.Shape{Principal: httpwire.ShapeSession, Scopes: everyScope}
 	case p == "member":
 		return httpwire.Shape{Principal: httpwire.ShapeSession}
@@ -247,7 +248,7 @@ func TestAccessMatrixPassesAGuardThatFollowsAccess(t *testing.T) {
 	for _, ep := range tb.Endpoints {
 		if ep.Method != http.MethodGet && ep.Method != http.MethodHead {
 			for _, c := range creds {
-				if c.Kind == httpwiretest.Session || c.Kind == httpwiretest.SessionRecent {
+				if c.Kind == httpwiretest.Session || c.Kind == httpwiretest.SessionStepUp || c.Kind == httpwiretest.SessionRecent {
 					probes++
 				}
 			}
@@ -296,6 +297,12 @@ func TestAccessMatrixFailsAGuardOffItsAccess(t *testing.T) {
 		"a key admitted on a Session row":   {cell: "me.read/a read key", want: []string{`"me.read"`, "a read key", string(codeSessionRequired)}},
 		"a session past its window stepping up": {
 			cell: "me.save/the session", want: []string{`"me.save"`, "the session", string(codeRecentRequired)},
+		},
+		"a code-confirmed session admitted on a full sign-in row": {
+			cell: "security.save/a code-confirmed session", want: []string{`"security.save"`, "a code-confirmed session", string(codeRecentRequired)},
+		},
+		"a code-confirmed session asked for a full sign-in on a step-up row": {
+			cell: "me.save/a code-confirmed session", code: codeRecentRequired, want: []string{`"me.save"`, "a code-confirmed session", "the row to run"},
 		},
 		"a session admitted on a Key row": {cell: "feed.read/the session", want: []string{`"feed.read"`, "the session", string(codeKeyRequired)}},
 		"a key below the row's scope":     {cell: "exports.read/a read key", want: []string{`"exports.read"`, "a read key", string(codeScopeRequired)}},

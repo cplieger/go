@@ -112,7 +112,7 @@ func guardCodes(a httpwire.Access) []errcode.Code {
 	if a.PersonOnly {
 		codes = append(codes, "person_required")
 	}
-	if a.RecentAuth {
+	if a.RecentAuth != 0 {
 		codes = append(codes, "auth_recent_auth_required")
 	}
 	return codes
@@ -162,7 +162,7 @@ func fixtureTable(t *testing.T) *httpwire.Table {
 			},
 			{
 				Name: "settings.save", Method: http.MethodPatch, Path: "/settings", Summary: "Save sign-in", Description: "Saves the sign-in methods.",
-				Request: reflect.TypeFor[otherBody](), Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}, PersonOnly: true, RecentAuth: true},
+				Request: reflect.TypeFor[otherBody](), Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}, PersonOnly: true, RecentAuth: httpwire.RecentStepUp},
 				PersonActions: []string{"sign_in_methods"}, IfMatch: true,
 			},
 			{
@@ -659,7 +659,9 @@ func TestDeriveRefusesAccess(t *testing.T) {
 		"scoped with no scope":     {with("jobs.start", httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session", "key"}}), []string{`row "jobs.start"`, "Scope"}},
 		"scope outside grammar":    {with("jobs.start", httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session", "key"}, Scope: "Read All"}), []string{`row "jobs.start"`, "Scope"}},
 		"passive on public":        {with("auth.sso", httpwire.Access{Class: httpwire.Public, Passive: true}), []string{`row "auth.sso"`, "Passive"}},
-		"recent auth on public":    {with("auth.sso", httpwire.Access{Class: httpwire.Public, RecentAuth: true}), []string{`row "auth.sso"`, "RecentAuth"}},
+		"recent auth on public":    {with("auth.sso", httpwire.Access{Class: httpwire.Public, RecentAuth: httpwire.RecentStepUp}), []string{`row "auth.sso"`, "RecentAuth"}},
+		"full sign-in on public":   {with("auth.sso", httpwire.Access{Class: httpwire.Public, RecentAuth: httpwire.RecentFullSignIn}), []string{`row "auth.sso"`, "RecentAuth"}},
+		"recent auth past full":    {with("jobs.list", httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}, RecentAuth: httpwire.RecentFullSignIn + 1}), []string{`row "jobs.list"`, "RecentAuth 3"}},
 		"person only on key":       {with("jobs.start", httpwire.Access{Class: httpwire.Key, Schemes: []string{"key"}, PersonOnly: true}), []string{`row "jobs.start"`, "PersonOnly"}},
 		"person only on public":    {with("auth.sso", httpwire.Access{Class: httpwire.Public, PersonOnly: true}), []string{`row "auth.sso"`, "PersonOnly"}},
 		"event readers malformed":  {edit("live.stream", func(e *httpwire.Endpoint) { e.Events[0].Readers = httpwire.Access{Class: httpwire.Public, Scope: "x"} }), []string{`row "live.stream"`, `event "changed"`, "Scope"}},
@@ -673,7 +675,8 @@ func TestDeriveAcceptsAccessForms(t *testing.T) {
 	addRow(httpwire.Endpoint{Name: "key.any", Method: http.MethodGet, Path: "/k1", Access: httpwire.Access{Class: httpwire.Key, Schemes: []string{"key"}}})(tb)
 	addRow(httpwire.Endpoint{Name: "key.scope", Method: http.MethodGet, Path: "/k2", Access: httpwire.Access{Class: httpwire.Key, Schemes: []string{"key"}, Scope: "read"}})(tb)
 	addRow(httpwire.Endpoint{Name: "person.scope", Method: http.MethodGet, Path: "/p", Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}, PersonOnly: true, Scope: "admin"}})(tb)
-	addRow(httpwire.Endpoint{Name: "scoped.step", Method: http.MethodPost, Path: "/s", Access: httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session", "key"}, Scope: "admin", RecentAuth: true}})(tb)
+	addRow(httpwire.Endpoint{Name: "scoped.step", Method: http.MethodPost, Path: "/s", Access: httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session", "key"}, Scope: "admin", RecentAuth: httpwire.RecentStepUp}})(tb)
+	addRow(httpwire.Endpoint{Name: "keys.rotate", Method: http.MethodPost, Path: "/kr", Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}, PersonOnly: true, RecentAuth: httpwire.RecentFullSignIn}})(tb)
 	addRow(httpwire.Endpoint{Name: "session.passive", Method: http.MethodGet, Path: "/r", Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}, Passive: true}})(tb)
 	row(tb, "live.stream").Events[0].Readers = httpwire.Access{Class: httpwire.Scoped, Scope: "read"}
 	if _, err := httpwire.Derive(tb, guardCodes); err != nil {
@@ -1214,5 +1217,60 @@ func TestDeriveNeedsGuard(t *testing.T) {
 	tb.Sources, tb.Kinds, tb.Schemes = nil, nil, nil
 	if _, err := httpwire.Derive(tb, nil); err != nil {
 		t.Errorf("Derive of a Public-only table with no guard = %v, want the table", err)
+	}
+}
+
+// TestRecentAuthForms pins the codes each recency form brings: a row's union
+// holds the guard's codes for its own form, and a row listing a person
+// action holds the guard's codes for both forms, since PersonGuard.Person
+// may ask either (access's key_rotate asks a full sign-in).
+func TestRecentAuthForms(t *testing.T) {
+	const stepUp, fullSignIn errcode.Code = "auth_recent_auth_required", "auth_full_sign_in_required"
+	codes := func(a httpwire.Access) []errcode.Code {
+		switch a.RecentAuth {
+		case httpwire.RecentStepUp:
+			return append(guardCodes(a), stepUp)
+		case httpwire.RecentFullSignIn:
+			return append(guardCodes(httpwire.Access{Class: a.Class}), fullSignIn)
+		}
+		return guardCodes(a)
+	}
+	for name, tc := range map[string]struct {
+		row        httpwire.Endpoint
+		has, lacks []errcode.Code
+	}{
+		"a step-up row": {
+			row: httpwire.Endpoint{Name: "me.save", Method: http.MethodPost, Path: "/me", Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}, RecentAuth: httpwire.RecentStepUp}},
+			has: []errcode.Code{stepUp}, lacks: []errcode.Code{fullSignIn},
+		},
+		"a full sign-in row": {
+			row: httpwire.Endpoint{Name: "keys.rotate", Method: http.MethodPost, Path: "/kr", Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}, PersonOnly: true, RecentAuth: httpwire.RecentFullSignIn}},
+			has: []errcode.Code{fullSignIn}, lacks: []errcode.Code{stepUp},
+		},
+		"a row listing a person action": {
+			row: httpwire.Endpoint{Name: "secret.save", Method: http.MethodPost, Path: "/sec", Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}}, PersonActions: []string{"secret_retarget"}},
+			has: []errcode.Code{"person_required", stepUp, fullSignIn},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tb := fixtureTable(t)
+			tb.Catalog = fixtureCatalog(t, guardSpecs(map[errcode.Code]int{fullSignIn: http.StatusForbidden}))
+			addRow(tc.row)(tb)
+			got, err := httpwire.Derive(tb, codes)
+			if err != nil {
+				t.Fatalf("Derive: %v", err)
+			}
+			union := row(got, tc.row.Name).Errors
+			for _, c := range tc.has {
+				if !slices.Contains(union, c) {
+					t.Errorf("union %v lacks %s", union, c)
+				}
+			}
+			for _, c := range tc.lacks {
+				if slices.Contains(union, c) {
+					t.Errorf("union %v holds %s", union, c)
+				}
+			}
+		})
 	}
 }
