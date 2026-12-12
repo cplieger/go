@@ -9,9 +9,9 @@ import "syscall"
 // on Windows matches only the EAGAIN, EWOULDBLOCK and ETIMEDOUT values Go
 // invents (syscall/syscall_windows.go).
 var (
-	refusedErrnos = []syscall.Errno{syscall.ECONNREFUSED, errWSAECONNREFUSED}
-	resetErrnos   = []syscall.Errno{syscall.ECONNRESET, syscall.EPIPE, syscall.WSAECONNRESET, syscall.WSAECONNABORTED, errWSAENETRESET}
-	timeoutErrnos = []syscall.Errno{errWSAETIMEDOUT}
+	refusedErrnos = []error{syscall.ECONNREFUSED, errWSAECONNREFUSED}
+	resetErrnos   = []error{syscall.ECONNRESET, syscall.EPIPE, syscall.WSAECONNRESET, syscall.WSAECONNABORTED, errWSAENETRESET}
+	timeoutErrnos = []error{errWSAETIMEDOUT}
 )
 
 // The Winsock codes (winerror.h) syscall does not name.

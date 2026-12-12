@@ -11,7 +11,6 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
-	"syscall"
 )
 
 // Cause names why a request failed below HTTP. Status answers are
@@ -147,8 +146,10 @@ func isReset(err error) bool {
 		errors.Is(err, io.ErrUnexpectedEOF)
 }
 
-func isErrno(err error, errnos []syscall.Errno) bool {
-	return slices.ContainsFunc(errnos, func(e syscall.Errno) bool { return errors.Is(err, e) })
+// isErrno takes its errnos already boxed: boxing a syscall.Errno above 255 on
+// each call allocates, and every Winsock code is above 255.
+func isErrno(err error, errnos []error) bool {
+	return slices.ContainsFunc(errnos, func(e error) bool { return errors.Is(err, e) })
 }
 
 // errServerClosed names the bare io.EOF a round trip returns when the server
