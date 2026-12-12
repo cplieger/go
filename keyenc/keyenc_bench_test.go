@@ -3,6 +3,7 @@ package keyenc
 import (
 	"errors"
 	"fmt"
+	"math"
 	"runtime"
 	"strings"
 	"testing"
@@ -363,19 +364,30 @@ func TestSplitAllocationCountTracksWhatItRecovers(t *testing.T) {
 // allocBytesPerRun is the bytes twin of [testing.AllocsPerRun]. It exists
 // because a capacity-hint defect moves BYTES while leaving the allocation count
 // untouched, so a contract written only on the count cannot see the whole class.
-// Same shape as AllocsPerRun: run once to settle any lazy initialisation, then
-// measure the delta over n runs with the GC held still.
+// One run first settles any lazy initialisation.
+// TotalAlloc is process-wide, so another goroutine's allocation during the loop
+// lands in the delta. That noise only ever adds bytes, so the least of
+// allocTrials trials is the closest reading of f's own cost, and a real cost
+// shows in every trial. GOMAXPROCS is 1 for the call, as in AllocsPerRun.
 func allocBytesPerRun(n int, f func()) uint64 {
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(1))
 	f()
-	runtime.GC()
-	var before, after runtime.MemStats
-	runtime.ReadMemStats(&before)
-	for range n {
-		f()
+	least := uint64(math.MaxUint64)
+	for range allocTrials {
+		var before, after runtime.MemStats
+		runtime.GC()
+		runtime.ReadMemStats(&before)
+		for range n {
+			f()
+		}
+		runtime.ReadMemStats(&after)
+		least = min(least, (after.TotalAlloc-before.TotalAlloc)/uint64(n))
 	}
-	runtime.ReadMemStats(&after)
-	return (after.TotalAlloc - before.TotalAlloc) / uint64(n)
+	return least
 }
+
+// allocTrials is how many trials allocBytesPerRun takes the least of.
+const allocTrials = 5
 
 // BenchmarkJoinComponentCount varies how many components are joined at a fixed
 // 16 bytes each, which is the axis a real call site grows along: a key gains a
