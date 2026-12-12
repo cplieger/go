@@ -115,7 +115,7 @@ Each decodes a single JSON value with [`jsonx.Unmarshal`](https://pkg.go.dev/git
 | Anything but whitespace after the value | `ErrTrailingData` |
 | Anything else that is not JSON | `jsonx.ErrMalformed` |
 
-A Unicode noncharacter (U+FDD0 to U+FDEF, or any code point ending in FFFE or FFFF) is valid Unicode, so these helpers decode it as sent, raw or escaped, in a member name or a value. A server accepts the text its own encoder writes, and `encoding/json` writes a noncharacter as it is. A field whose stored text must hold no noncharacter checks that itself.
+A Unicode noncharacter, such as U+FFFE or U+FDD0, is valid Unicode that `encoding/json` writes as it is, so these helpers decode it as sent, raw or escaped, in a member name or a value. A field whose stored text must hold no noncharacter checks that itself.
 
 A repeated key is judged by the type it decodes into. Into a struct, keys that differ only in case are a repeat, because `encoding/json` matches struct fields without regard to case. Into a `map[string]T`, only an exact repeat counts, so `http_proxy` and `HTTP_PROXY` stay two keys. A member is matched to a struct field as `encoding/json` matches it, by its exact name and then without regard to case, so `{"NAME":"a"}` fills a field named `name`; promoted fields of embedded structs count. A `map` or `any` destination has no unknown members, and neither does a type with its own `UnmarshalJSON`, such as `json.RawMessage`. The `ErrUnknownField` error names no member, so you can log it as it is. A `jsonx.ErrLimit` error is a `*jsonx.LimitError`, whose `Kind` names the bound. A value of the wrong type for its field is a `*json.UnmarshalTypeError`.
 

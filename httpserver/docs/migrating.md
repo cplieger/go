@@ -2,11 +2,11 @@
 
 This page lists, newest first, what each breaking release of httpserver asks you to change. Do the edits of every release between your version and the new one, oldest first. The move from v1 is the README's [Moving from v1](../README.md#moving-from-v1) list.
 
-## Upgrading to v3.0.0-dev.25
+## Upgrading to v3.0.0-dev.26
 
-`DecodeJSONInto` and `DecodeBody` now admit a Unicode noncharacter (U+FDD0 to U+FDEF, or any code point ending in FFFE or FFFF), raw or escaped, in a member name or a value, where they refused it with `jsonx.ErrInvalidUTF8`. A noncharacter is valid Unicode, and `encoding/json` writes it as it is, so a server now accepts the text its own encoder writes. Invalid UTF-8 and an escaped lone surrogate are still `jsonx.ErrInvalidUTF8`. Two edits:
+`DecodeJSONInto` and `DecodeBody` now admit a Unicode noncharacter, such as U+FFFE or U+FDD0, raw or escaped, in a member name or a value. They refused it with `jsonx.ErrInvalidUTF8`. A noncharacter is valid Unicode, and `encoding/json` writes it as it is, so a server now accepts the text its own encoder writes. Invalid UTF-8 and an escaped lone surrogate are still `jsonx.ErrInvalidUTF8`. Two edits:
 
-1. If a handler relied on the decoder refusing a noncharacter, check the field yourself after the call, for example by ranging over its runes and refusing U+FDD0 to U+FDEF and every rune whose low 16 bits are FFFE or FFFF.
+1. If a handler relied on the decoder refusing a noncharacter, check the field yourself after the call, for example with `unicode.Is(unicode.Noncharacter_Code_Point, r)` over its runes.
 2. If you decode a body yourself with `jsonx.Unmarshal` to make the refusals `DecodeJSONInto` makes, as step 2 of v3.0.0-dev.23 describes, delete `RefuseNoncharacters` from its `jsonx.Limits`. The decoders no longer set it, and jsonx removes the field.
 
 ## Upgrading to v3.0.0-dev.23
