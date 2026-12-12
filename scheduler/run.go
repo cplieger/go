@@ -72,7 +72,7 @@ func (r *Run[P]) Commit() bool {
 // or an executor phase with n 0, and writes it once per change.
 func (e *Executor[P]) reach(en *job[P], p Phase, n int) {
 	now := time.Now()
-	moved := e.write(en, &Transition{Phase: p, At: now}, func(rec *Record) bool {
+	e.write(en, &Transition{Phase: p, At: now}, func(rec *Record) bool {
 		// A pipeline may name an executor phase (started) as its own first step.
 		if rec.Phase == p && (n == 0 || rec.Step.N == n) {
 			return false
@@ -86,9 +86,6 @@ func (e *Executor[P]) reach(en *job[P], p Phase, n int) {
 		}
 		return true
 	})
-	if moved {
-		e.flush(en)
-	}
 }
 
 // guarded runs en's Run, ending the job failed with run_panicked when it

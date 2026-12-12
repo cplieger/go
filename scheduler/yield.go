@@ -70,8 +70,8 @@ func (r *Run[P]) Yield(ctx context.Context, until time.Time) error {
 		return e.cancelled(ctx, en, w)
 	}
 	err := e.unyield(en, w)
-	if err == nil && e.observer.SlotWait != nil {
-		e.observer.SlotWait(en.spec.Slot, en.class, en.slot.waited(w))
+	if err == nil {
+		e.postSlotWait(en.spec.Slot, en.class, en.slot.waited(w))
 	}
 	return err
 }

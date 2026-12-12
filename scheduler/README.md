@@ -164,7 +164,7 @@ These are deliberate non-goals, which keep the library small.
 | --- | --- |
 | Logging setup | Your `main` owns logging. The library logs through `slog.Default()` or a logger you pass, and never configures a handler. |
 | Health signaling | Set health inside your job, with the companion [health](https://github.com/cplieger/go/tree/main/health) library. The executor answers a `health.Signal` per scheduled scope, which you wire into your own check. |
-| Metrics | The package imports no metrics library. Your collector reads `Executor.Deadline` at scrape time and the `Observer` for transitions. |
+| Metrics | The package imports no metrics library. Your collector reads `Executor.Deadline` at scrape time and the `Observer` for transitions, which one executor goroutine delivers in order. |
 | What a job does and its result type | `RunLoop` takes a `func(context.Context)`. Exit codes, health and log lines are your policy. |
 | Cron expressions and calendar schedules | `Daily` runs a job at one wall-clock time each day. For anything richer, run an external scheduler such as Ofelia or cron in `ModeExternal`. |
 | Coordination across hosts | The `flock` guard works on one host. Leader election across nodes needs a lease store. |

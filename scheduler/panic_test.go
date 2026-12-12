@@ -2,10 +2,14 @@ package scheduler_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"os"
+	"os/exec"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -283,122 +287,184 @@ func TestReachedUnknownPhaseEndsJob(t *testing.T) {
 	})
 }
 
-// TestObserverPanicInRunEndsJob pins that an Observer callback panicking on
-// Run's stack ends the job as a panic in Run does: the slot is freed and the
-// Observer gets the end.
-func TestObserverPanicInRunEndsJob(t *testing.T) {
-	t.Run("a batch item's slot wait", func(t *testing.T) {
-		synctest.Test(t, func(t *testing.T) {
-			lines, seen := &logLines{}, &transitions{}
-			obs := seen.observer()
-			var panicked1 atomic.Bool
-			obs.SlotWait = func(_ string, c scheduler.Class, _ time.Duration) {
-				if c == scheduler.Batch && panicked1.CompareAndSwap(false, true) {
-					panic("slot wait gauge")
+// observerPanicCase names the case TestObserverPanicChild runs.
+const observerPanicCase = "SCHEDULER_OBSERVER_PANIC_CASE"
+
+// The markers a child prints when an Observer panic did not end it.
+const (
+	panicReachedStart = "PANIC REACHED START"
+	childSurvived     = "CHILD SURVIVED"
+)
+
+// TestObserverPanicEndsProcess pins that a panic in Transition or SlotWait
+// ends the process: it is raised on the executor's own goroutine, so it
+// reaches neither the Start caller nor a job's Run, which would recover it.
+func TestObserverPanicEndsProcess(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ name, value string }{
+		{"a transition of a phase Run reached", "transition gauge"},
+		{"a transition Start posted", "queued gauge"},
+		{"a batch item's slot wait", "slot wait gauge"},
+		{"the slot wait of a yield taking its slot back", "slot wait gauge"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestObserverPanicChild$", "-test.v") // #nosec G204 -- re-executes this test binary
+			cmd.Env = append(os.Environ(), observerPanicCase+"="+tc.name, scheduler.ChildGORACE())
+			out, err := cmd.CombinedOutput()
+			if ctx.Err() != nil {
+				t.Fatalf("case %q: the child did not exit within 2 minutes, output:\n%s", tc.name, out)
+			}
+			if _, ok := errors.AsType[*exec.ExitError](err); !ok {
+				t.Errorf("case %q: the child exited with %v, want the panic to end it, output:\n%s", tc.name, err, out)
+			}
+			if !strings.Contains(string(out), "panic: "+tc.value) {
+				t.Errorf("case %q: output holds no \"panic: %s\", output:\n%s", tc.name, tc.value, out)
+			}
+			for _, marker := range []string{panicReachedStart, childSurvived} {
+				if strings.Contains(string(out), marker) {
+					t.Errorf("case %q: output holds %q, want the process ended first, output:\n%s", tc.name, marker, out)
 				}
 			}
-			k := grab(done)
-			k.Slot = "passes"
-			r := newRig(t, scheduler.Config[payload]{
-				Kinds:  []scheduler.KindSpec[payload]{k, spec("next", "passes")},
-				Logger: slog.New(lines), Observer: obs,
-			})
-			s := r.start(t, api("grab", "", "alice", payload{N: 2}))
-			synctest.Wait()
-			r.wantEnd(t, s.Job, scheduler.ResultFailed, panicked)
-			wantPanicLogged(t, lines, "slot wait gauge", "TestObserverPanicInRunEndsJob")
-			wantLastResult(t, seen, s.Job, scheduler.ResultFailed)
-			r.wantSlotFreed(t)
 		})
-	})
-	t.Run("a batch item whose slot wait panicked runs when Run recovers and calls it again", func(t *testing.T) {
-		synctest.Test(t, func(t *testing.T) {
-			var panicked1 atomic.Bool
-			obs := scheduler.Observer{SlotWait: func(string, scheduler.Class, time.Duration) {
-				if panicked1.CompareAndSwap(false, true) {
-					panic("slot wait gauge")
+	}
+}
+
+// TestObserverPanicChild is the child half of TestObserverPanicEndsProcess.
+// It runs the case its env names on the real clock and prints a marker only
+// when the case's Observer panic did not end the process.
+func TestObserverPanicChild(t *testing.T) {
+	name := os.Getenv(observerPanicCase)
+	if name == "" {
+		t.Skip("helper process for TestObserverPanicEndsProcess")
+	}
+	await := func(ch <-chan struct{}, what string) {
+		t.Helper()
+		select {
+		case <-ch:
+		case <-time.After(time.Minute):
+			t.Fatalf("CHILD TIMEOUT waiting for %s", what)
+		}
+	}
+	var (
+		ended   = make(chan struct{})
+		endOnce sync.Once
+	)
+	endOf := func(kind scheduler.Kind, tr scheduler.Transition) {
+		if tr.Kind == kind && tr.Result != "" {
+			endOnce.Do(func() { close(ended) })
+		}
+	}
+	blocking, blockerGate := make(chan struct{}), make(chan struct{})
+	blocker := spec("blocker", "passes")
+	blocker.Run = func(ctx context.Context, _ *scheduler.Run[payload]) scheduler.End {
+		close(blocking)
+		select {
+		case <-blockerGate:
+		case <-ctx.Done():
+		}
+		return scheduler.End{Result: scheduler.ResultOK}
+	}
+	full := spec("full", "passes")
+	var (
+		kinds []scheduler.KindSpec[payload]
+		obs   scheduler.Observer
+		job   scheduler.Job[payload]
+		act   func() // run once job's Start is under way
+		// blocked holds slot passes with a blocker job before job starts, so
+		// job stays queued until act closes blockerGate.
+		blocked bool
+	)
+	switch name {
+	case "a transition of a phase Run reached":
+		inQueued, release, reached := make(chan struct{}), make(chan struct{}), make(chan struct{})
+		full.Phases = []scheduler.Phase{"fetched"}
+		full.Run = func(_ context.Context, run *scheduler.Run[payload]) scheduler.End {
+			run.Reached("fetched")
+			close(reached)
+			return scheduler.End{Result: scheduler.ResultOK}
+		}
+		obs.Transition = func(tr scheduler.Transition) {
+			endOf("full", tr)
+			switch {
+			case tr.Kind == "full" && tr.Phase == scheduler.PhaseQueued && tr.Result == "":
+				close(inQueued)
+				select {
+				case <-release:
+				case <-t.Context().Done():
 				}
-			}}
-			k := spec("grab", "passes")
-			k.MaxItems = 1
-			k.Items = func(payload) int { return 1 }
-			k.Run = func(ctx context.Context, run *scheduler.Run[payload]) scheduler.End {
-				fn := func(context.Context) scheduler.Line { return scheduler.Line{State: scheduler.LineDone} }
-				func() {
-					defer func() { _ = recover() }()
-					_ = run.Item(ctx, 0, fn)
-				}()
-				if err := run.Item(ctx, 0, fn); err != nil {
-					t.Errorf("second Item(0) = %v, want nil", err)
-				}
-				return scheduler.End{Result: scheduler.ResultOK}
+			case tr.Kind == "full" && tr.Phase == "fetched" && tr.Result == "":
+				panic("transition gauge")
 			}
-			r := newRig(t, scheduler.Config[payload]{
-				Kinds: []scheduler.KindSpec[payload]{k, spec("next", "passes")}, Observer: obs,
-			})
-			s := r.start(t, api("grab", "", "alice", payload{}))
-			synctest.Wait()
-			r.wantEnd(t, s.Job, scheduler.ResultOK)
-			r.wantLines(t, s.Job, scheduler.Line{State: scheduler.LineDone})
-			r.wantSlotFreed(t)
-		})
-	})
-	t.Run("the slot wait of a yield taking its slot back", func(t *testing.T) {
-		synctest.Test(t, func(t *testing.T) {
-			lines, seen := &logLines{}, &transitions{}
-			obs := seen.observer()
-			var calls atomic.Int32
-			obs.SlotWait = func(string, scheduler.Class, time.Duration) {
-				if calls.Add(1) == 2 {
-					panic("slot wait gauge")
-				}
+		}
+		kinds, job = []scheduler.KindSpec[payload]{blocker, full}, api("full", "", "alice", payload{})
+		blocked = true
+		act = func() {
+			await(inQueued, "the queued transition")
+			close(blockerGate)
+			await(reached, "the job's Reached")
+			close(release)
+		}
+	case "a transition Start posted":
+		obs.Transition = func(tr scheduler.Transition) {
+			if tr.Kind == "full" && tr.Phase == scheduler.PhaseQueued && tr.Result == "" {
+				panic("queued gauge")
 			}
-			full := spec("full", "passes")
-			full.Run = func(ctx context.Context, run *scheduler.Run[payload]) scheduler.End {
-				_ = run.Yield(ctx, time.Now().Add(time.Minute))
-				return scheduler.End{Result: scheduler.ResultOK}
+		}
+		blocked = true
+		kinds, job = []scheduler.KindSpec[payload]{blocker, full}, api("full", "", "alice", payload{})
+	case "a batch item's slot wait":
+		k := grab(done)
+		k.Slot = "passes"
+		obs.Transition = func(tr scheduler.Transition) { endOf("grab", tr) }
+		obs.SlotWait = func(_ string, c scheduler.Class, _ time.Duration) {
+			if c == scheduler.Batch {
+				panic("slot wait gauge")
 			}
-			r := newRig(t, scheduler.Config[payload]{
-				Kinds:  []scheduler.KindSpec[payload]{full, spec("next", "passes")},
-				Logger: slog.New(lines), Observer: obs,
-			})
-			s := r.start(t, timer("full", "", payload{}))
-			time.Sleep(time.Minute)
-			synctest.Wait()
-			r.wantEnd(t, s.Job, scheduler.ResultFailed, panicked)
-			wantPanicLogged(t, lines, "slot wait gauge", "TestObserverPanicInRunEndsJob")
-			wantLastResult(t, seen, s.Job, scheduler.ResultFailed)
-			r.wantSlotFreed(t)
-		})
-	})
-	t.Run("a transition of a phase Run reached", func(t *testing.T) {
-		synctest.Test(t, func(t *testing.T) {
-			lines, seen := &logLines{}, &transitions{}
-			record := seen.observer().Transition
-			obs := scheduler.Observer{Transition: func(tr scheduler.Transition) {
-				record(tr)
-				if tr.Phase == "fetched" && tr.Result == "" {
-					panic("transition gauge")
-				}
-			}}
-			full := spec("full", "passes")
-			full.Phases = []scheduler.Phase{"fetched"}
-			full.Run = func(_ context.Context, run *scheduler.Run[payload]) scheduler.End {
-				run.Reached("fetched")
-				return scheduler.End{Result: scheduler.ResultOK}
+		}
+		kinds, job = []scheduler.KindSpec[payload]{k}, api("grab", "", "alice", payload{N: 2})
+	case "the slot wait of a yield taking its slot back":
+		full.Run = func(ctx context.Context, run *scheduler.Run[payload]) scheduler.End {
+			_ = run.Yield(ctx, time.Now())
+			return scheduler.End{Result: scheduler.ResultOK}
+		}
+		var calls atomic.Int32
+		obs.Transition = func(tr scheduler.Transition) { endOf("full", tr) }
+		obs.SlotWait = func(string, scheduler.Class, time.Duration) {
+			if calls.Add(1) == 2 {
+				panic("slot wait gauge")
 			}
-			r := newRig(t, scheduler.Config[payload]{
-				Kinds:  []scheduler.KindSpec[payload]{full, spec("next", "passes")},
-				Logger: slog.New(lines), Observer: obs,
-			})
-			s := r.start(t, timer("full", "", payload{}))
-			synctest.Wait()
-			r.wantEnd(t, s.Job, scheduler.ResultFailed, panicked)
-			wantPanicLogged(t, lines, "transition gauge", "TestObserverPanicInRunEndsJob")
-			wantLastResult(t, seen, s.Job, scheduler.ResultFailed)
-			r.wantSlotFreed(t)
-		})
-	})
+		}
+		kinds, job = []scheduler.KindSpec[payload]{full}, api("full", "", "alice", payload{})
+	default:
+		t.Fatalf("unknown case %q", name)
+	}
+	r := newRig(t, scheduler.Config[payload]{Kinds: kinds, Observer: obs})
+	if blocked {
+		r.start(t, timer("blocker", "", payload{}))
+		await(blocking, "the blocker to hold the slot")
+	}
+	started := make(chan any, 1)
+	go func() {
+		defer func() { started <- recover() }()
+		_, _ = r.ex.Start(t.Context(), job)
+	}()
+	if act != nil {
+		act()
+	}
+	select {
+	case v := <-started:
+		if v != nil {
+			fmt.Println(panicReachedStart, v)
+			return
+		}
+	case <-time.After(time.Minute):
+		t.Fatal("CHILD TIMEOUT waiting for Start")
+	}
+	await(ended, "the job's end")
+	fmt.Println(childSurvived)
 }
 
 // proposalPutPanics is a store whose Put panics once, in the first write of

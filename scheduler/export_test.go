@@ -5,6 +5,10 @@ import (
 	"time"
 )
 
+// ChildGORACE is childGORACE, for a black-box test that re-executes the test
+// binary.
+func ChildGORACE() string { return childGORACE() }
+
 // Slot is the class-ordered slot, for the black-box tests.
 type Slot struct{ s *slot }
 
@@ -39,4 +43,11 @@ func (e *Executor[P]) EndsHeld() int {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return len(e.ends)
+}
+
+// Undelivered answers how many Observer calls are queued and not yet made.
+func (e *Executor[P]) Undelivered() int {
+	e.obsMu.Lock()
+	defer e.obsMu.Unlock()
+	return len(e.observations)
 }
