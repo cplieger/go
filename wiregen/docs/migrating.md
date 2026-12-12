@@ -2,9 +2,9 @@
 
 Each breaking release of wiregen v3 lists here what to change before upgrading to it, newest first, in three parts: your source, the wire, and stored state.
 
-## Upgrading to v3.0.0-dev.28
+## Upgrading to v3.0.0-dev.38
 
-This release builds on httpwire's next dev tag, which accepts snake-case row names, answers errcode's field facts natively refuses `null` on a request's pointer member, adds `httpwire.Null[T]` and reads a list's `Set()`, and on errcode `v1.0.0-dev.6`.
+This release builds on httpwire's next dev tag, which accepts snake-case row names, answers errcode's field facts natively, folds an HTTP adapter's rows, codes and topics into a table, refuses `null` on a request's pointer member, adds `httpwire.Null[T]` and reads a list's `Set()`, and on errcode `v1.0.0-dev.6` and httpserver/v3 `v3.0.0-dev.21`.
 
 ### Source
 
@@ -17,6 +17,7 @@ This release builds on httpwire's next dev tag, which accepts snake-case row nam
 ### Wire
 
 - A request's pointer member is now optional and never `null`, as httpwire's binder refuses `null` on it: its TypeScript type drops `| null` (`ref?: Tag`), its request schema drops the `null` alternative, and a type whose request form now equals its response form loses its `<Name>Input` form. Send no member where you sent `null`.
+- A document records each adapter's provenance: `x-adapter` on an operation an adapter brought, `adapter` on each `x-error-codes` entry an adapter's code set gave, and a root `x-topics` list of every declared topic family with its adapter (`toasts:{receiver}` for a per-receiver one).
 
 ### Stored state
 
