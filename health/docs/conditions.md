@@ -38,6 +38,8 @@ c.Facts.SetNumber("max_bytes", float64(st.Max))
 
 A fact's name carries its unit: `_bytes`, `_ms`, `_count` or `_ratio` for a number, `_at` for an instant, and none of these for a text. The set is closed and grows only in a health release.
 
+A fact is one of two sorts, and its `FactSpec` says which. Most facts describe the instance and stay put while it stands, like `store_full`'s `max_bytes`. A reading moves while the condition stands, like its `in_use_bytes` or a connection's `last_error_at`: mark it `Reading`. A change in a reading is not a new state of the condition, so a reader that tells someone about a change, such as a notification, skips it, and a status screen can show it live. The field adds no rule to `Validate`; the library that declares the code is the one place that knows which facts move.
+
 ## The code list
 
 `health.Codes` is your app's closed list of codes. Every reader takes it from the same value: your derive tests, the metric family's seeding, the API's code row and the generated client's enum.
@@ -57,7 +59,7 @@ var Codes = health.Codes{
 	{
 		Name: string(CodeStoreFull), Level: health.LevelProblem, Urgent: true,
 		Facts: []health.FactSpec{
-			{Name: "in_use_bytes", Kind: health.FactNumber, Meaning: "Bytes the store holds."},
+			{Name: "in_use_bytes", Kind: health.FactNumber, Reading: true, Meaning: "Bytes the store holds."},
 			{Name: "max_bytes", Kind: health.FactNumber, Meaning: "The size the store may not pass."},
 		},
 		Meaning: "The store is full and refuses writes.",
@@ -83,7 +85,7 @@ A `Code` declares:
 - `Level`: the one level every instance stands at. A state an alert must tell apart by level is two codes, because the metric family carries no level label.
 - `Urgent`: the code reaches every screen.
 - `Seen`: instances may carry `seen`.
-- `Facts`: one `FactSpec` per fact, with its `Kind`, an optional closed `Values` set for a text fact, `Optional` for a fact that can have no value yet, and its `Meaning`.
+- `Facts`: one `FactSpec` per fact, with its `Kind`, an optional closed `Values` set for a text fact, `Optional` for a fact that can have no value yet, `Reading` for a fact whose value moves while the condition stands, and its `Meaning`.
 - `Meaning`: one sentence for the API reference, not for the UI.
 
 A library that owns codes exports them as a `health.Codes` of its own, and your app appends it to its list with `slices.Concat`.
