@@ -30,7 +30,13 @@ func safeTransport(proxy func(*http.Request) (*url.URL, error), extra ...ssrf.Tr
 		proxy = noProxy
 	}
 	opts := append([]ssrf.TransportOption{ssrf.WithProxy(proxy), ssrf.WithFixedHosts(fixedHosts()...)}, extra...)
-	return ssrf.SafeTransport(opts...)
+	tr := ssrf.SafeTransport(opts...)
+	// net/http logs, verbatim through the standard logger, bytes a peer
+	// sends on an idle HTTP/1 connection (transport.go,
+	// readLoopPeekFailLocked). A dial a cancelled request leaves behind
+	// would otherwise be pooled idle, so no connection is kept.
+	tr.DisableKeepAlives = true
+	return tr
 }
 
 func noProxy(*http.Request) (*url.URL, error) { return nil, nil }

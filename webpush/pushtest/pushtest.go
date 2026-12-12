@@ -93,8 +93,8 @@ const (
 // ModeNeverAnswer.
 type Request struct {
 	Header http.Header
-	// Err is why the body did not decrypt or the JWT did not verify; the
-	// server then answered 400.
+	// Err is why the body did not decrypt or the JWT did not verify; in
+	// ModeAnswer the server answered 400.
 	Err       error
 	Claims    Claims
 	Host      string

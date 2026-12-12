@@ -77,7 +77,7 @@ func TestRFC8188Record(t *testing.T) {
 	body := mustDecode(t, rfc8188Body31)
 	// Section 3.1's text says 54 octets; the published base64 decodes to 53
 	// (21-byte header, 1-byte plaintext loss to the single record form plus
-	// its 16-byte tag). Pin the bytes, not the prose count (R8).
+	// its 16-byte tag). Pin the bytes, not the prose count.
 	if len(body) != 53 {
 		t.Fatalf("body = %d bytes, want 53", len(body))
 	}
@@ -170,7 +170,7 @@ func TestPad(t *testing.T) {
 }
 
 func TestBodyFitsBridge(t *testing.T) {
-	// Mozilla's FCM bridge accepts at most 2,744 bytes (R12).
+	// Mozilla's FCM bridge accepts at most 2,744 bytes.
 	if got := headerLen + padClasses[len(padClasses)-1] + tagLen; got > 2744 {
 		t.Fatalf("top-class body = %d bytes, over the 2,744 bridge limit", got)
 	}

@@ -49,7 +49,7 @@ The `Authorization` header carries an ES256 JWT (RFC 8292) and the Sender's publ
 Each Sender has one transport, built by go/ssrf's `SafeTransport` and reaching only the push hosts on port 443.
 
 - `Send` makes one `RoundTrip`, never through an `http.Client`, so it follows no redirect and never parses a `Location`. net/http may still resend an HTTP/2 request the server reported as unprocessed, which delivered nothing.
-- Every request sets `Connection: close`, so no connection is left idle after its answer. net/http logs, through the standard logger, any bytes a peer sends on an idle HTTP/1 connection, and those bytes could be anything. The cost is one TLS handshake per send.
+- The transport keeps no connection idle, after an answer or after a dial a cancelled send left behind. net/http logs, through the standard logger, any bytes a peer sends on an idle HTTP/1 connection, and those bytes could be anything. The cost is one TLS handshake per send.
 - One `Send` is bounded to 10 s, or the caller's earlier deadline.
 - One connection is bounded to 5 s across resolution, every address, the proxy tunnel and the origin TLS handshake.
 - With `Config.Proxy` set, the tunnel names the push host (`CONNECT fcm.googleapis.com:443`), so a proxy that allows by name admits push with no setup. TLS to the push host is verified end to end inside the tunnel. A host the function sends direct, such as a `NO_PROXY` host, is dialed with ssrf's address check. webpush never reads `HTTPS_PROXY` itself.

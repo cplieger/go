@@ -70,9 +70,7 @@ func (s *Sender) request(ctx context.Context, endpoint string, t target, m Messa
 	if err != nil {
 		return nil, err
 	}
-	// Close: net/http logs, verbatim through the standard logger, bytes a
-	// peer sends on an idle HTTP/1 connection (transport.go,
-	// readLoopPeekFailLocked), so no connection is left idle.
+	// The transport keeps no connection idle (safeTransport owns why).
 	req.Close = true
 	h := req.Header
 	h.Set("Content-Encoding", "aes128gcm")
