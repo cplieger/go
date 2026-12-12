@@ -6,7 +6,7 @@ require (
 	github.com/cplieger/go/filesafe v1.2.0
 	github.com/cplieger/go/ssrf v1.1.0
 	github.com/cplieger/go/textsafe v1.1.0
-	golang.org/x/net v0.63.0
+	golang.org/x/net v0.64.0
 	golang.org/x/sync v0.25.0
 )
 

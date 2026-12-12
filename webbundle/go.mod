@@ -7,7 +7,7 @@ require (
 	github.com/evanw/esbuild v0.28.2
 	github.com/srwiley/oksvg v0.0.0-20261210181853-9c80e0ef424a
 	github.com/srwiley/rasterx v0.0.0-20261128054241-78f2104be592
-	golang.org/x/net v0.63.0
+	golang.org/x/net v0.64.0
 )
 
 require (
