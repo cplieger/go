@@ -19,6 +19,8 @@ func TestCauseOf_winsock_codes(t *testing.T) {
 		"WSAECONNREFUSED": {10061, httpclient.CauseRefused},
 		"WSAECONNRESET":   {syscall.WSAECONNRESET, httpclient.CauseReset},
 		"WSAECONNABORTED": {syscall.WSAECONNABORTED, httpclient.CauseReset},
+		"WSAENETRESET":    {10052, httpclient.CauseReset},
+		"WSAETIMEDOUT":    {10060, httpclient.CauseTimeout},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {

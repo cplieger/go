@@ -170,5 +170,5 @@ func nameHangUp(err error) error {
 // net.Error whose Timeout reports true.
 func isTimeout(err error) bool {
 	netErr, ok := errors.AsType[net.Error](err)
-	return ok && netErr.Timeout()
+	return ok && netErr.Timeout() || isErrno(err, timeoutErrnos)
 }
