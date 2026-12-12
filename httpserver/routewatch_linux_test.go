@@ -37,7 +37,5 @@ func TestNewTrustedProxiesWatchesARealRouteSocket(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("Close did not return while the watch blocked in a read")
 	}
-	if n := watchesRunning(); n != before {
-		t.Errorf("%d watches running after Close, want %d", n, before)
-	}
+	waitWatchesBack(t, before)
 }

@@ -218,6 +218,13 @@ func watchesRunning() int {
 	return strings.Count(string(buf[:n]), "(*TrustedProxies).run(")
 }
 
+// waitWatchesBack waits until as many watches run as before. run closes done
+// as it returns, so its frame can still be on the stack just after Close.
+func waitWatchesBack(t *testing.T, before int) {
+	t.Helper()
+	waitFor(t, "the watch goroutine to return", func() bool { return watchesRunning() == before })
+}
+
 func prefixes(s ...string) []netip.Prefix {
 	var out []netip.Prefix
 	for _, p := range s {
@@ -558,9 +565,10 @@ func TestTrustedProxiesCloseEndsABlockedRead(t *testing.T) {
 	if err := f.tp.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
 	}
-	if !watchDone(f.tp) || watchesRunning() != before {
-		t.Errorf("watch still running after Close (%d watches, %d before)", watchesRunning(), before)
+	if !watchDone(f.tp) {
+		t.Error("watch not done after Close")
 	}
+	waitWatchesBack(t, before)
 	if n := conn.closes.Load(); n != 1 {
 		t.Errorf("socket closed %d times, want 1", n)
 	}

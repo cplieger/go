@@ -1,3 +1,5 @@
+//go:build unix
+
 package httpserver_test
 
 import (
@@ -12,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -88,6 +91,10 @@ func startChrome(t *testing.T, home string) *devtools {
 	cmd := exec.CommandContext(ctx, bin, "--headless=new", "--no-sandbox", "--disable-gpu", "--no-first-run",
 		"--remote-debugging-port=0", "--remote-allow-origins="+devtoolsOrigin, "--user-data-dir="+profile, "about:blank")
 	cmd.Env = append(os.Environ(), "HOME="+home)
+	// Chromium's children write into the profile after the browser dies, so
+	// the whole process group is killed before TempDir removes it.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	if err := cmd.Start(); err != nil {
 		cancel()
 		t.Fatalf("start %s: %v", bin, err)
