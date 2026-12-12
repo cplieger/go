@@ -265,6 +265,20 @@ func TestWithValuesSeedsNoDesc(t *testing.T) {
 	}
 }
 
+func TestWithValuesSeedsNoInfo(t *testing.T) {
+	for name, i := range map[string]*Info{
+		"everyLabelDeclared": NewInfo("build_info", "h", []string{"version", "channel"},
+			WithValues("version", "1.0", "2.0"), WithValues("channel", "stable", "")),
+		"partlyDeclared": NewInfo("build_info", "h", []string{"version", "channel"}, WithValues("channel", "stable", "")),
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := samplesOf(t, i, i); len(got) != 0 {
+				t.Errorf("an info series never Set serves %v, want no samples", got)
+			}
+		})
+	}
+}
+
 func TestWithValuesPutsADeclaredEmptyValueOnThePage(t *testing.T) {
 	r := NewRegistry("")
 	r.MustRegister(NewLabeledCounter("runs_total", "h", UnitCount, []string{"op", "result"},
