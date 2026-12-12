@@ -123,8 +123,6 @@ No warning carries text the caller wrote. The label-value warning carries `label
 
 Repair, on a label whose values are not declared, has two costs. Distinct raw values that repair to the same string share one series. Every record carrying invalid UTF-8 takes the slower series-lookup path, even after the repaired series exists. Validate values that come from untrusted input before you record them. `Delete` repairs its values the same way, so calling it with the original raw values removes the series that recording created.
 
-A declared value or state is never repaired. An invalid one is outside its list, so an instrument's record or `Delete` panics and a collector drops the sample, before any repair.
-
 Each distinct label combination is a series that stays until `Delete` or `Reset`. A label whose values nothing in the program bounds is declared with `WithUnbounded`, which only a series charts read may carry. A label filled from a raw request path or a header grows memory and scrape size without bound, so map paths to a fixed set of routes first. When a labeled metric reaches 1,000 series, it logs one warning carrying the series count. The threshold is fixed and cannot be configured. The warning does not cap or reject anything, and it fires once per metric even when the count drops and rises again.
 
 ## HTTP instrumentation
