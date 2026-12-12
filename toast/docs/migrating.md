@@ -2,7 +2,7 @@
 
 This page lists, newest first, what each breaking release of toast changed and the edits an app makes for it. Do the edits of every release between your version and the new one, oldest first.
 
-## Upgrading to v1.0.0-dev.3
+## Upgrading to v1.0.0-dev.4
 
 `SavePreferences` names each locked kind a document turns off as a field, and `Tx.Forgotten` is paged. A store implementation also gives its `server_key` table a reseal hook through the new `toast.ResealServerKey`.
 
