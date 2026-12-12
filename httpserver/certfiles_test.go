@@ -120,7 +120,7 @@ type fakeInfo struct {
 	mode os.FileMode
 }
 
-func (f fakeInfo) Name() string      { return rootFileName }
+func (fakeInfo) Name() string        { return rootFileName }
 func (fakeInfo) Size() int64         { return 0 }
 func (f fakeInfo) Mode() os.FileMode { return f.mode }
 func (fakeInfo) ModTime() time.Time  { return time.Time{} }

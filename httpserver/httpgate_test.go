@@ -136,7 +136,7 @@ func (g *httpRig) request(t *testing.T, method, path string) *http.Request {
 }
 
 // do sends req on a fresh connection, never following a redirect.
-func (g *httpRig) do(t *testing.T, req *http.Request) *gateAnswer {
+func (*httpRig) do(t *testing.T, req *http.Request) *gateAnswer {
 	t.Helper()
 	tr := &http.Transport{}
 	t.Cleanup(tr.CloseIdleConnections)

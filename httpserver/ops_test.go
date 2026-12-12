@@ -1038,7 +1038,9 @@ func cancelCause(cause error) func(*testing.T) listenStop {
 
 func deadlineCause(cause error) func(*testing.T) listenStop {
 	return func(t *testing.T) listenStop {
-		ctx, cancel := context.WithDeadlineCause(context.WithoutCancel(t.Context()), time.Now().Add(50*time.Millisecond), cause)
+		// The deadline must outlast ListenOps's bind, which a loaded host can
+		// delay past 50 ms; end waits it out, so it costs each row its length.
+		ctx, cancel := context.WithDeadlineCause(context.WithoutCancel(t.Context()), time.Now().Add(500*time.Millisecond), cause)
 		t.Cleanup(cancel)
 		return listenStop{ctx: ctx, end: func() { <-ctx.Done() }, cause: cause, reason: "its context's deadline passed"}
 	}

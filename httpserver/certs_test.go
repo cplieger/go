@@ -247,10 +247,17 @@ func leafDue(t *testing.T, c *Certs) time.Time {
 	return liveLeaf(t, c).NotAfter.Add(-leafRenewWindow)
 }
 
-func storeRunning(c *Certs) int {
+func storeRunning() int {
 	buf := make([]byte, 1<<20)
 	n := runtime.Stack(buf, true)
 	return strings.Count(string(buf[:n]), "(*Certs).run(")
+}
+
+// waitStoresStopped waits until no renewal loop runs. run closes done in its
+// deferred call, so its frame can still be on the stack just after Close.
+func waitStoresStopped(t *testing.T) {
+	t.Helper()
+	waitFor(t, "every renewal loop to return", func() bool { return storeRunning() == 0 })
 }
 
 // replayRootWrite makes the next root-file write leave install(data) at the
@@ -582,9 +589,7 @@ func TestCertsCloseStopsTheRenewalLoop(t *testing.T) {
 	if err := c.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
 	}
-	if n := storeRunning(c); n != 0 {
-		t.Errorf("%d renewal loops still running", n)
-	}
+	waitStoresStopped(t)
 	if err := c.Close(); err != nil {
 		t.Errorf("second Close: %v, want nil", err)
 	}
@@ -640,9 +645,7 @@ func TestCertsCloseWaitsForASaveAndTheLoopPublishesNothing(t *testing.T) {
 	if n := f.logs.countWith(msgReissued, "reason=renewal_window"); n != 0 {
 		t.Errorf("the loop published %d renewals after Close began:\n%s", n, f.logs)
 	}
-	if n := storeRunning(c); n != 0 {
-		t.Errorf("%d renewal loops still running", n)
-	}
+	waitStoresStopped(t)
 }
 
 func TestCertsFactsAreUTCWholeSeconds(t *testing.T) {

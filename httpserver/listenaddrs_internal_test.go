@@ -1635,9 +1635,9 @@ func TestCloseKeepsAHostileErrorUntouched(t *testing.T) {
 			if want := "the listener of Served 0 could not be closed: " + tc.want; cleanup == nil || !strings.Contains(cleanup.Error(), want) {
 				t.Errorf("closeServed() = %v, want it to carry %q", cleanup, want)
 			}
-			if got := next.closes.Load(); got != 1 {
-				t.Errorf("the next listener's Close calls = %d, want the cleanup to have reached it", got)
-			}
+			// The next Close runs on safeClose's own goroutine, which a loaded
+			// host can start after the shortened bound has passed.
+			waitFor(t, "the cleanup to reach the next listener", func() bool { return next.closes.Load() == 1 })
 		})
 	}
 }
