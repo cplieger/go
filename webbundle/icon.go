@@ -8,8 +8,6 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
-
-	"golang.org/x/net/html"
 )
 
 // The icon sizes Build draws, in px.
@@ -182,16 +180,6 @@ func writeIcon(t *tree, stem string, size int, draw composition) (string, error)
 	return t.writeHashed(stem, ".png", body)
 }
 
-// links are the attributes of the link elements each shell's head gains.
-func (s *iconSet) links() [][]html.Attribute {
-	return [][]html.Attribute{
-		{{Key: relAttr, Val: relIcon}, {Key: hrefAttr, Val: s.mark}, {Key: typeAttr, Val: "image/svg+xml"}},
-		{{Key: relAttr, Val: relIcon}, {Key: hrefAttr, Val: s.tab}, {Key: "sizes", Val: fmt.Sprintf("%[1]dx%[1]d", tabIcon)}, {Key: typeAttr, Val: "image/png"}},
-		{{Key: relAttr, Val: relTouchIcon}, {Key: hrefAttr, Val: s.touch}, {Key: "sizes", Val: fmt.Sprintf("%[1]dx%[1]d", touchIcon)}},
-		{{Key: relAttr, Val: relManifest}, {Key: hrefAttr, Val: s.manifest}},
-	}
-}
-
 // writeHashedFile writes body, the bytes of the file at p under Src, into t
 // as a hashed asset named after it.
 func writeHashedFile(t *tree, p string, body []byte) (string, error) {
@@ -210,21 +198,3 @@ func servedURL(p string) string {
 	}
 	return "/" + strings.Join(segs, "/")
 }
-
-const (
-	relIcon      = "icon"
-	relTouchIcon = "apple-touch-icon"
-	relManifest  = "manifest"
-)
-
-// refusedRels are the link relations a shell may not carry, by the field
-// Build writes the link from. apple-touch-icon-precomposed is among them:
-// iOS takes it over the apple-touch-icon Build writes.
-var refusedRels = map[string]string{
-	relIcon:                       brandField,
-	relTouchIcon:                  brandField,
-	relTouchIcon + "-precomposed": brandField,
-	relManifest:                   "Config.Manifest",
-}
-
-const brandField = "Config.Brand"

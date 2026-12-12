@@ -210,7 +210,7 @@ func (b *build) write(t *tree, shells []shell, named []bool) (Result, error) {
 			return Result{}, fmt.Errorf("webbundle: classic entry %q is named by no shell and read by no module entry, through BUNDLE_URLS or its URL", e.Name)
 		}
 	}
-	if werr := writeShells(t, shells, eb.paths, icons.links()); werr != nil {
+	if werr := writeShells(t, shells, eb.paths, headBlock(&b.theme, &icons)); werr != nil {
 		return Result{}, werr
 	}
 	for _, f := range icons.files {
@@ -235,9 +235,9 @@ func (b *build) write(t *tree, shells []shell, named []bool) (Result, error) {
 }
 
 // writeShells renders every shell into t.
-func writeShells(t *tree, shells []shell, paths []string, head [][]html.Attribute) error {
+func writeShells(t *tree, shells []shell, paths []string, block []html.Token) error {
 	for _, sh := range shells {
-		body, err := sh.render(paths, head)
+		body, err := sh.render(paths, block)
 		if err != nil {
 			return err
 		}

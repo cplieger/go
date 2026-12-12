@@ -11,7 +11,6 @@ import (
 
 	"github.com/cplieger/go/httpserver/v3"
 	"golang.org/x/net/html"
-	"golang.org/x/net/html/atom"
 )
 
 // shell is one shell read from Src: html.Parse's tree of it and each
@@ -36,7 +35,7 @@ type ref struct {
 // elements of html.Parse's tree naming a logical path, so a comment, a
 // raw-text body or foreign content holds none. It also refuses a logical
 // path named twice, by an element that does not load its entry's kind, or
-// one no entry is.
+// one no entry is, and any element of the head block.
 func (b *build) readShell(name string) (shell, error) {
 	body, err := os.ReadFile(filepath.Join(b.src, name))
 	if err != nil {
@@ -55,7 +54,7 @@ func (b *build) readShell(name string) (shell, error) {
 	}
 	sh := shell{name: name, doc: doc, head: headOf(doc)}
 	r := shellReader{shell: &sh, entries: b.entries, logical: logical, named: map[string]bool{}}
-	for n := range scriptsAndLinks(doc) {
+	for n := range headElements(doc) {
 		if err := r.element(n); err != nil {
 			return shell{}, err
 		}
@@ -74,19 +73,19 @@ func headOf(doc *html.Node) *html.Node {
 	return nil
 }
 
-// scriptsAndLinks yields doc's HTML script and link elements in document
+// headElements yields doc's HTML script, link and meta elements in document
 // order.
-func scriptsAndLinks(doc *html.Node) iter.Seq[*html.Node] {
+func headElements(doc *html.Node) iter.Seq[*html.Node] {
 	return func(yield func(*html.Node) bool) {
 		for n := range doc.Descendants() {
-			if n.Type == html.ElementNode && n.Namespace == "" && (n.Data == scriptElement || n.Data == linkElement) && !yield(n) {
+			if n.Type == html.ElementNode && n.Namespace == "" && (n.Data == scriptElement || n.Data == linkElement || n.Data == metaElement) && !yield(n) {
 				return
 			}
 		}
 	}
 }
 
-// shellReader is one pass over a shell's script and link elements.
+// shellReader is one pass over a shell's script, link and meta elements.
 type shellReader struct {
 	*shell
 	logical map[string]int  // entry index by logical path
@@ -94,11 +93,11 @@ type shellReader struct {
 	entries []Entry
 }
 
-// element checks one script or link element and records it when it names
-// an entry.
+// element checks one script, link or meta element and records it when it
+// names an entry.
 func (r *shellReader) element(n *html.Node) error {
 	for i, a := range n.Attr {
-		if err := r.iconRel(n, a); err != nil {
+		if err := r.headBlockElement(n, a); err != nil {
 			return err
 		}
 		isRef := n.Data == scriptElement && a.Key == "src" || n.Data == linkElement && a.Key == hrefAttr
@@ -114,14 +113,23 @@ func (r *shellReader) element(n *html.Node) error {
 	return nil
 }
 
-// iconRel refuses a link relation Build writes itself.
-func (r *shellReader) iconRel(n *html.Node, a html.Attribute) error {
-	if n.Data != linkElement || a.Key != relAttr {
-		return nil
-	}
-	for rel := range strings.FieldsSeq(lowerASCII(a.Val)) {
-		if field, ok := refusedRels[rel]; ok {
-			return fmt.Errorf("webbundle: shell %s carries <link rel=%q>; Build writes it from %s", r.name, a.Val, field)
+// headBlockElement refuses a link relation or a meta name Build writes
+// itself.
+func (r *shellReader) headBlockElement(n *html.Node, a html.Attribute) error {
+	switch {
+	case n.Data == linkElement && a.Key == relAttr:
+		for rel := range strings.FieldsSeq(lowerASCII(a.Val)) {
+			if field, ok := refusedRels[rel]; ok {
+				return fmt.Errorf("webbundle: shell %s carries <link rel=%q>; Build writes it from %s", r.name, a.Val, field)
+			}
+		}
+	case n.Data == metaElement && a.Key == nameAttr:
+		if field, ok := refusedMetaNames[lowerASCII(a.Val)]; ok {
+			from := ""
+			if field != "" {
+				from = " from " + field
+			}
+			return fmt.Errorf("webbundle: shell %s carries <meta name=%q>; Build writes it%s", r.name, a.Val, from)
 		}
 	}
 	return nil
@@ -237,19 +245,16 @@ func rootScriptOrStyle(v string) bool {
 }
 
 // render writes the shell with each element naming a logical path naming
-// its entry's built one and icon's link elements appended to the head. It
-// edits the tree, so it runs once. html.Render does not promise that every
-// tree reads back as itself, so the written shell is parsed again and
-// refused unless its script and link elements are the edited tree's, and
-// CheckShell runs on it as SPA will.
-func (s *shell) render(paths []string, icon [][]html.Attribute) ([]byte, error) {
+// its entry's built one and block inserted in the head. It edits the tree,
+// so it runs once. html.Render does not promise that every tree reads back
+// as itself, so the written shell is parsed again and refused unless its
+// script, link and meta elements are the edited tree's, and CheckShell runs
+// on it as SPA will.
+func (s *shell) render(paths []string, block []html.Token) ([]byte, error) {
 	for _, r := range s.refs {
 		r.node.Attr[r.attr].Val = "/" + paths[r.entry]
 	}
-	for _, attrs := range icon {
-		s.head.AppendChild(&html.Node{Type: html.ElementNode, Data: linkElement, DataAtom: atom.Link, Attr: attrs})
-		s.head.AppendChild(&html.Node{Type: html.TextNode, Data: "\n"})
-	}
+	insertHead(s.head, block)
 	var out bytes.Buffer
 	if err := html.Render(&out, s.doc); err != nil {
 		return nil, fmt.Errorf("webbundle: shell %s: %w", s.name, err)
@@ -258,8 +263,8 @@ func (s *shell) render(paths []string, icon [][]html.Attribute) ([]byte, error) 
 	if err != nil {
 		return nil, fmt.Errorf("webbundle: shell %s as written: %w", s.name, err)
 	}
-	if !slices.EqualFunc(slices.Collect(scriptsAndLinks(s.doc)), slices.Collect(scriptsAndLinks(back)), sameElement) {
-		return nil, fmt.Errorf("webbundle: shell %s does not read back as written: html.Render moves or changes a script or link element", s.name)
+	if !slices.EqualFunc(slices.Collect(headElements(s.doc)), slices.Collect(headElements(back)), sameElement) {
+		return nil, fmt.Errorf("webbundle: shell %s does not read back as written: html.Render moves or changes a script, link or meta element", s.name)
 	}
 	if bad := httpserver.CheckShell(out.Bytes()); bad != nil {
 		return nil, fmt.Errorf("webbundle: shell %s as written %w", s.name, bad)

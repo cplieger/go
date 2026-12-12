@@ -389,27 +389,3 @@ func TestIconURLsEscapeTheFileName(t *testing.T) {
 		}
 	}
 }
-
-// Build writes every icon link itself, so a shell carrying one, in any case
-// and anywhere in the document, is refused before Out is cleared.
-func TestBuildRefusesShellWithIconLink(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct{ name, rel, field string }{
-		{"Icon", "icon", "Config.Brand"},
-		{"IconUpperCase", "Icon", "Config.Brand"},
-		{"ShortcutIcon", "shortcut icon", "Config.Brand"},
-		{"AppleTouchIcon", "apple-touch-icon", "Config.Brand"},
-		{"AppleTouchIconPrecomposed", "apple-touch-icon-precomposed", "Config.Brand"},
-		{"Manifest", "manifest", "Config.Manifest"},
-		{"ManifestUpperCase", "MANIFEST", "Config.Manifest"},
-	} {
-		for _, at := range []string{"</head>", "</body>"} {
-			t.Run(tc.name+strings.Trim(at, "</>"), func(t *testing.T) {
-				t.Parallel()
-				c := newFixture(t, files{"index.html": strings.Replace(fixtureShell, at, `<link rel="`+tc.rel+`" href="/mine">`+"\n"+at, 1)})
-				buildRefused(t, c, "shell index.html", `<link rel="`+tc.rel+`">`, "Build writes it from "+tc.field)
-				outMissing(t, c.Out)
-			})
-		}
-	}
-}

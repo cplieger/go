@@ -10,8 +10,9 @@
 // under licenses/, and bundle.json, the manifest listing every written file
 // with its SHA-256 and every entry with its logical name, kind and path.
 // Build also draws the icon set from Config.Brand, writes the web app
-// manifest from Config.Manifest and Config.ThemeColor, and links both from
-// every shell.
+// manifest from Config.Manifest and Config.ThemeColor, and puts the head
+// block (the viewport and theme-color metas and the icon and manifest
+// links) in every shell.
 // Build clears Out, but its .gitignore, before it writes; a build that fails
 // after that leaves Out without bundle.json, which httpserver.SPA needs. Two
 // builds of the same inputs write the same bytes.

@@ -1,6 +1,6 @@
 # Icons, the head block and the manifest
 
-This page covers what `Build` draws and writes from your app's brand mark and manifest fields, for a developer giving an app its tab icon, home screen icon and install identity. You commit one SVG and set three `Config` fields; `Build` writes every icon PNG, the links in each shell and the manifest.
+This page covers what `Build` draws and writes from your app's brand mark and manifest fields, for a developer giving an app its tab icon, home screen icon and install identity. You commit one SVG and set three `Config` fields; `Build` writes every icon PNG, the head block in each shell and the manifest.
 
 ## The brand block
 
@@ -71,18 +71,27 @@ A file that passes these checks and still draws nothing, with no pixel of any al
 
 A shortcut's `Icon` names a `@cplieger/ui` icon, such as `"search"`: the file `node_modules/@cplieger/ui/icons/svg/<Icon>.svg` under `Src`. The name is lower-case letters and digits in words joined by single hyphens. A name with no file fails the build after `Out` is cleared, naming the shortcut and the icon. The icon ships as a file of `@cplieger/ui`, so the bundle's licence notices carry ui's and Lucide's notices; `Config.Packages` must match `@cplieger/ui`, which the default `@cplieger/*` does. Two shortcuts with one icon share one PNG.
 
-## The links
+## The head block
 
-`Build` appends these elements to each shell's head, in this order:
+`Build` puts these elements into each shell's head, in this order:
 
 ```html
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"/>
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="<ThemeColor.Light.Shell>"/>
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="<ThemeColor.Dark.Shell>"/>
+<meta name="apple-mobile-web-app-status-bar-style" content="default"/>
 <link rel="icon" href="/assets/mark-<hash>.svg" type="image/svg+xml"/>
 <link rel="icon" href="/assets/icon-any-32-<hash>.png" sizes="32x32" type="image/png"/>
 <link rel="apple-touch-icon" href="/assets/icon-any-180-<hash>.png" sizes="180x180"/>
 <link rel="manifest" href="/assets/manifest-<hash>.webmanifest"/>
 ```
 
-A shell that carries a link whose `rel` holds `icon`, `apple-touch-icon`, `apple-touch-icon-precomposed` or `manifest`, in any case and anywhere in the document, fails the build before `Out` is cleared, naming the shell, the element and the field `Build` writes it from.
+- **Placement**: the block goes right after the head's `<meta charset>` element, or first in the head when it has none. `<meta charset>` stays first, so it stays inside the first 1,024 bytes the browser reads to find the encoding. A shell with no `<head>` in its source gets the block first in the head the parser makes.
+- **Before the prepaint script**: `@cplieger/ui`'s prepaint script, a blocking script in the head, rewrites the two `theme-color` metas to the theme the page shows, and a blocking script sees only the elements parsed before it. Keep the shell's prepaint `<script>` after `<meta charset>`.
+- **`viewport-fit=cover`** lets the page draw under a notch in landscape; ui's frame pads its sides with the safe-area insets.
+- **The status bar**: `default` gives an installed iOS app a status bar coloured by `theme-color`. `black-translucent` is never written: iPadOS from Safari 26 blurs the page under a translucent bar, and iOS keeps the value the app had when it was installed.
+
+A shell that carries any of these elements fails the build before `Out` is cleared, naming the shell, the element and what `Build` writes it from. The check covers a `<link>` whose `rel` holds `icon`, `apple-touch-icon`, `apple-touch-icon-precomposed` or `manifest`, and a `<meta>` whose `name` is `viewport`, `theme-color` or `apple-mobile-web-app-status-bar-style`, compared ASCII case-insensitively and anywhere in the document. Drop the shell's own `<meta name="viewport">`: `Build` writes it. Any other `<meta>`, such as a `description`, is the shell's and is kept.
 
 ## The manifest
 

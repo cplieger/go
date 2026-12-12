@@ -150,7 +150,7 @@ A bundled package whose root folder holds no `LICENSE`, `LICENCE`, `COPYING`, `N
 - [Configuration](docs/configuration.md) lists every field with its default.
 - [The output tree](docs/output-tree.md) covers file names, `bundle.json`, the notices and how a build writes the tree.
 - [Pages](docs/pages.md) covers the page table and the page corpus.
-- [Icons](docs/icons.md) covers the icon files and the web app manifest.
+- [Icons, the head block and the manifest](docs/icons.md) covers the icon files, the elements `Build` puts in each shell's head and the web app manifest.
 - [Stylesheets](docs/stylesheets.md) covers style entries, their fonts and images, and `cmd/style`.
 - [What a build refuses](docs/checks.md) lists every refusal.
 - [Upgrading](docs/migrating.md) lists, newest first, what each breaking release asks you to change.
