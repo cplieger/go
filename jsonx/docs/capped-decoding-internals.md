@@ -52,7 +52,7 @@ Duplicate keys use one name set per open container. A set of at most 64 names is
 
 ### Text
 
-Every string token, names included, is checked as the pass reads it. `jsontext` itself refuses invalid UTF-8 and an escaped surrogate with no partner, because the pass reads with `AllowInvalidUTF8` off, and it accepts noncharacters, which jsonx admits too. A string value is not unescaped at all. A member name with an escape is unescaped into one buffer the pass reuses, for the duplicate-key rule, so the check allocates nothing per name.
+Every string token, names included, is checked as the pass reads it. `jsontext` itself refuses invalid UTF-8 and an escaped surrogate with no partner, because the pass reads with `AllowInvalidUTF8` off, and it accepts noncharacters, which jsonx admits too. A string value is not unescaped at all. A member name with an escape is unescaped into one buffer the pass reuses. The duplicate-key rule, the unknown-member check and the destination-type lookup all read that unescaped text.
 
 The refusal is `ErrInvalidUTF8`, never `ErrMalformed`, though `jsontext` reports both through one error type. Only an unexported error value inside `jsontext` says which fault it was, so on a refusal the pass replays the tokens it read with `AllowInvalidUTF8` on. If the refused token then reads, its text was the only fault. The replay runs only on a refusal, so an accepted document never pays for it.
 
