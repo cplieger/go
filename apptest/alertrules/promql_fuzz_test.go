@@ -2,7 +2,6 @@ package alertrules
 
 import (
 	"regexp"
-	"regexp/syntax"
 	"testing"
 
 	"github.com/VictoriaMetrics/metricsql"
@@ -23,8 +22,8 @@ var probes = func() []string {
 }()
 
 // FuzzTopAlternatives_partition checks that each alternative of a value
-// metricsql accepts compiles as seriesMatcher compiles it, and that the
-// alternatives together match exactly the strings the whole value matches.
+// metricsql accepts compiles as seriesMatcher compiles it, and that on every
+// probe the alternatives together match exactly when the whole value does.
 func FuzzTopAlternatives_partition(f *testing.F) {
 	for _, seed := range []string{
 		`(?:(a)|b)`, `(?:(a|b)(c|d))`, `\Qa|b\E|c`, `[]|]|a`, `[^]|]a|b`, `[\]|]a|b`,
@@ -51,9 +50,6 @@ func FuzzTopAlternatives_partition(f *testing.F) {
 			compiled = append(compiled, re)
 		}
 		if pieces == nil {
-			return
-		}
-		if _, err := syntax.Parse(v, syntax.Perl|syntax.DotNL); err != nil {
 			return
 		}
 		dotAll := regexp.MustCompile("^(?s:" + v + ")$")

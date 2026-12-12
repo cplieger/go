@@ -376,6 +376,17 @@ func TestCheckPromQLRuleFindings(t *testing.T) {
 			"a range up to a bracket", `app_errors_total{kind=~"fetch|[!-[:x:][]|x]"} > 0`,
 			[]string{`alertrules: AppX: app_errors_total{kind=~"fetch|[!-[:x:][]|x]"} matches no series the page served with kind=~"[!-[:x:][]|x]"`},
 		},
+		{
+			"a class with a Perl and a Unicode escape", `app_errors_total{kind=~"[\\d\\pN]|fetch|nope"} > 0`,
+			[]string{
+				`alertrules: AppX: app_errors_total{kind=~"[\\d\\pN]|fetch|nope"} matches no series the page served with kind=~"[\\d\\pN]"`,
+				`alertrules: AppX: app_errors_total{kind=~"[\\d\\pN]|fetch|nope"} matches no series the page served with kind="nope"`,
+			},
+		},
+		{
+			"a pattern that does not compile", `app_errors_total{kind=~"fetch|[a"} > 0`,
+			[]string{"alertrules: AppX: expr does not parse: "},
+		},
 		{"one group only is unwrapped", `app_errors_total{kind=~"((fetch|parsex))"} > 0`, nil},
 		{"a flag applies to every alternative, so it does not split", `app_errors_total{kind=~"(?i)FETCH|PARSE"} > 0`, nil},
 		{"a negative alternation is not split", `app_errors_total{kind!~"fetch|nope"} > 0`, nil},
