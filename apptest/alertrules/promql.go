@@ -41,8 +41,8 @@ type PromQL struct {
 // CheckPromQL reads dir/promql.yaml and dir/promql_test.yaml and checks
 // them against the registry app.Build returns: every series and label a
 // rule reads is on the page, every selector on a family the page served
-// matches one of its series, and so does each literal of a =~ alternation
-// of literals, every condition selector names listed codes
+// matches one of its series, and so does each top-level alternative of a
+// =~, every condition selector names listed codes
 // and is filtered before use, every code is decided, the condition family
 // serves app.Read at scrape time, every alert has a firing promtool case,
 // and Released names every alert. Each finding is one t.Errorf; a file or
@@ -365,8 +365,8 @@ func (c *promChecker) selector(alert string, s selector) (f family, out []string
 
 // values reports a selector no series the Gather served satisfies, every
 // matcher of one of its or-groups at once, job and instance aside, and in
-// a group that matches, each literal of a =~ alternation of literals that
-// matches nothing. A family with no series is not checked.
+// a group that matches, each top-level alternative of a =~ that matches
+// nothing. A family with no series is not checked.
 func (c *promChecker) values(alert, shown, name string, s selector) []string {
 	served, ok := c.series[name]
 	if !ok {
@@ -390,28 +390,125 @@ func (c *promChecker) values(alert, shown, name string, s selector) []string {
 	return out
 }
 
-// deadLiterals returns, as label="value", each literal of a positive =~
-// alternation of literals in filters that, in that matcher's place with
-// the other filters, matches no served series.
+// deadLiterals returns each top-level alternative of a positive =~ in
+// filters that, as its own pattern in that matcher's place with the other
+// filters, matches no served series: label="value" for a literal,
+// label=~"pattern" otherwise.
 func deadLiterals(served []map[string]string, filters []metricsql.LabelFilter) []string {
 	var dead []string
 	for i, lf := range filters {
 		if !lf.IsRegexp || lf.IsNegative {
 			continue
 		}
-		alternatives := strings.Split(lf.Value, "|")
-		if slices.ContainsFunc(alternatives, func(a string) bool { return regexp.QuoteMeta(a) != a }) {
+		alternatives := topAlternatives(lf.Value)
+		if len(alternatives) < 2 {
 			continue
 		}
 		for _, a := range alternatives {
 			one := slices.Clone(filters)
-			one[i] = metricsql.LabelFilter{Label: lf.Label, Value: a}
-			if !slices.ContainsFunc(served, seriesMatcher(one)) {
+			one[i] = metricsql.LabelFilter{Label: lf.Label, Value: a, IsRegexp: true}
+			if slices.ContainsFunc(served, seriesMatcher(one)) {
+				continue
+			}
+			if regexp.QuoteMeta(a) == a {
 				dead = append(dead, fmt.Sprintf("%s=%q", lf.Label, a))
+			} else {
+				dead = append(dead, fmt.Sprintf("%s=~%q", lf.Label, a))
 			}
 		}
 	}
 	return dead
+}
+
+// topAlternatives splits a pattern at each | outside a group, a character
+// class or an escape, after unwrapping one ( or (?: group around the whole
+// pattern; it answers nil for a pattern with a flag group, whose flags reach
+// past a |, and when an alternative does not compile on its own.
+func topAlternatives(pattern string) []string {
+	if strings.Contains(strings.ReplaceAll(pattern, "(?:", ""), "(?") {
+		return nil
+	}
+	for _, open := range []string{"(?:", "("} {
+		if inner, ok := strings.CutPrefix(pattern, open); ok && groupEnd(pattern) == len(pattern)-1 {
+			pattern = strings.TrimSuffix(inner, ")")
+			break
+		}
+	}
+	var out []string
+	start := 0
+	for i, depth := 0, 0; i < len(pattern); i = next(pattern, i) {
+		switch pattern[i] {
+		case '(':
+			depth++
+		case ')':
+			depth--
+		case '|':
+			if depth == 0 {
+				out = append(out, pattern[start:i])
+				start = i + 1
+			}
+		}
+	}
+	out = append(out, pattern[start:])
+	for _, a := range out {
+		if _, err := regexp.Compile(a); err != nil {
+			return nil
+		}
+	}
+	return out
+}
+
+// groupEnd answers the index of the ) closing the group pattern opens with,
+// or -1.
+func groupEnd(pattern string) int {
+	for i, depth := 0, 0; i < len(pattern); i = next(pattern, i) {
+		switch pattern[i] {
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth == 0 {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
+// next answers the index after the token at i: past an escape's next byte,
+// and past a whole character class.
+func next(pattern string, i int) int {
+	switch pattern[i] {
+	case '\\':
+		return i + 2
+	case '[':
+		return classEnd(pattern, i) + 1
+	}
+	return i + 1
+}
+
+// classEnd answers the index of the ] closing the class opened at i. Its
+// first ], after an optional ^, is a literal, and it may hold a [:name:]
+// class.
+func classEnd(pattern string, i int) int {
+	j := i + 1
+	if j < len(pattern) && pattern[j] == '^' {
+		j++
+	}
+	if j < len(pattern) && pattern[j] == ']' {
+		j++
+	}
+	for ; j < len(pattern) && pattern[j] != ']'; j++ {
+		switch {
+		case pattern[j] == '\\':
+			j++
+		case strings.HasPrefix(pattern[j:], "[:"):
+			if k := strings.Index(pattern[j+2:], ":]"); k >= 0 {
+				j += k + 3
+			}
+		}
+	}
+	return j
 }
 
 // seriesMatcher returns a test of one label set against filters, with

@@ -289,7 +289,48 @@ func TestCheckPromQLRuleFindings(t *testing.T) {
 		},
 		{"two alternations whose served pairs differ", `app_jobs_total{kind=~"scan|sync",result=~"ok|failed"} > 0`, nil},
 		{"an equality on a value holding a pipe is not split", `app_jobs_total{kind="a|b"} > 0`, nil},
-		{"an alternation that is a pattern is matched whole", `app_errors_total{kind=~"fetch|pars."} > 0`, nil},
+		{"a pattern alternative that matches", `app_errors_total{kind=~"fetch|pars."} > 0`, nil},
+		{
+			"a pattern alternative that matches nothing", `app_errors_total{kind=~"fetch|parsx."} > 0`,
+			[]string{`alertrules: AppX: app_errors_total{kind=~"fetch|parsx."} matches no series the page served with kind=~"parsx."`},
+		},
+		{
+			"a pattern alternative does not spare a literal", `app_errors_total{kind=~"fetc.|parsex"} > 0`,
+			[]string{`alertrules: AppX: app_errors_total{kind=~"fetc.|parsex"} matches no series the page served with kind="parsex"`},
+		},
+		{
+			"an alternation in one group", `app_errors_total{kind=~"(fetch|parsex)"} > 0`,
+			[]string{`alertrules: AppX: app_errors_total{kind=~"(fetch|parsex)"} matches no series the page served with kind="parsex"`},
+		},
+		{
+			"an alternation in one non-capturing group", `app_errors_total{kind=~"(?:fetch|parsex)"} > 0`,
+			[]string{`alertrules: AppX: app_errors_total{kind=~"(?:fetch|parsex)"} matches no series the page served with kind="parsex"`},
+		},
+		{"an alternation inside a larger pattern is matched whole", `app_errors_total{kind=~"fe(tch|xx)"} > 0`, nil},
+		{"two groups are not one group", `app_errors_total{kind=~"(fetch)|(parse)"} > 0`, nil},
+		{
+			"two groups split at their top-level bar", `app_errors_total{kind=~"(fetch)|(parsex)"} > 0`,
+			[]string{`alertrules: AppX: app_errors_total{kind=~"(fetch)|(parsex)"} matches no series the page served with kind=~"(parsex)"`},
+		},
+		{"a bar inside a class does not split", `app_errors_total{kind=~"[f|p]etch"} > 0`, nil},
+		{"an escaped bar does not split", `app_jobs_total{kind=~"a\\|b"} > 0`, nil},
+		{
+			"a group with a bar is one alternative", `app_errors_total{kind=~"(?:fetch|parse)|nope"} > 0`,
+			[]string{`alertrules: AppX: app_errors_total{kind=~"(?:fetch|parse)|nope"} matches no series the page served with kind="nope"`},
+		},
+		{
+			"a class with a bar is one alternative", `app_errors_total{kind=~"[f|]etch|nope"} > 0`,
+			[]string{`alertrules: AppX: app_errors_total{kind=~"[f|]etch|nope"} matches no series the page served with kind="nope"`},
+		},
+		{
+			"an escaped bar is one alternative", `app_jobs_total{kind=~"a\\|b|nope"} > 0`,
+			[]string{`alertrules: AppX: app_jobs_total{kind=~"a\\|b|nope"} matches no series the page served with kind="nope"`},
+		},
+		{
+			"a named class with a bar is one alternative", `app_errors_total{kind=~"[[:alpha:]|]+|nope"} > 0`,
+			[]string{`alertrules: AppX: app_errors_total{kind=~"[[:alpha:]|]+|nope"} matches no series the page served with kind="nope"`},
+		},
+		{"a flag applies to every alternative, so it does not split", `app_errors_total{kind=~"(?i)FETCH|PARSE"} > 0`, nil},
 		{"a negative alternation is not split", `app_errors_total{kind!~"fetch|nope"} > 0`, nil},
 		{"a group that matches nothing is not split", `app_errors_total{kind="fetch" or kind=~"nope|also"} > 0`, nil},
 		{"a negative matcher another value passes", `app_errors_total{kind!="fetch"} > 0`, nil},
