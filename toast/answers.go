@@ -162,7 +162,7 @@ func (s *Service) spent(ctx context.Context, tx Tx, a *attempt) error {
 }
 
 // putPending writes a's delivery back pending, while it still is.
-func (s *Service) putPending(tx Tx, a *attempt, outcome string) error {
+func (*Service) putPending(tx Tx, a *attempt, outcome string) error {
 	if live, err := stillPending(tx, &a.delivery); err != nil || !live {
 		return err
 	}

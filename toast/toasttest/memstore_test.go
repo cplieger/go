@@ -12,10 +12,9 @@ import (
 
 var memStart = time.Date(2026, time.December, 17, 9, 0, 0, 0, time.UTC)
 
-func newMem(t *testing.T, bound int) (*MemStore, *Clock) {
+func newMem(t *testing.T, bound int) *MemStore {
 	t.Helper()
-	c := NewClock(memStart)
-	return NewMemStore(bound, c.Now), c
+	return NewMemStore(bound, NewClock(memStart).Now)
 }
 
 func openRow(id, receiver, subject string) toast.ToastRow {
@@ -47,7 +46,7 @@ func rev(t *testing.T, m *MemStore, id string) uint64 {
 }
 
 func TestMemStoreStamp(t *testing.T) {
-	m, _ := newMem(t, 0)
+	m := newMem(t, 0)
 	update(t, m, func(tx toast.Tx) error {
 		if err := tx.PutToast(openRow("a", "1", "s1")); err != nil {
 			return err
@@ -77,7 +76,7 @@ func TestMemStoreStamp(t *testing.T) {
 }
 
 func TestMemStoreBound(t *testing.T) {
-	m, _ := newMem(t, 2)
+	m := newMem(t, 2)
 	update(t, m, func(tx toast.Tx) error {
 		if err := tx.PutToast(openRow("a", "1", "s1")); err != nil {
 			return err
@@ -126,7 +125,7 @@ func TestMemStoreBound(t *testing.T) {
 }
 
 func TestMemStoreAfterFn(t *testing.T) {
-	m, _ := newMem(t, 0)
+	m := newMem(t, 0)
 	update(t, m, func(tx toast.Tx) error { return tx.PutToast(openRow("a", "1", "s1")) })
 	var (
 		kept    toast.Tx
@@ -159,7 +158,7 @@ func TestMemStoreAfterFn(t *testing.T) {
 }
 
 func TestMemStoreRollback(t *testing.T) {
-	m, _ := newMem(t, 0)
+	m := newMem(t, 0)
 	boom := errors.New("boom")
 	err := m.Update(t.Context(), func(tx toast.Tx) error {
 		if err := tx.PutToast(openRow("a", "1", "s1")); err != nil {
@@ -190,7 +189,7 @@ func TestMemStoreRollback(t *testing.T) {
 }
 
 func TestMemStoreIn(t *testing.T) {
-	m, _ := newMem(t, 0)
+	m := newMem(t, 0)
 	var outer toast.Tx
 	update(t, m, func(tx toast.Tx) error {
 		outer = tx
@@ -201,7 +200,7 @@ func TestMemStoreIn(t *testing.T) {
 			}
 		})
 		t.Run("another store", func(t *testing.T) {
-			other, _ := newMem(t, 0)
+			other := newMem(t, 0)
 			if _, err := other.In(toast.WrapTxn(tx)); !errors.Is(err, errForeignTxn) {
 				t.Errorf("In = %v, want errForeignTxn", err)
 			}
@@ -232,7 +231,7 @@ func TestMemStoreReportClear(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.table, func(t *testing.T) {
-			m, _ := newMem(t, 0)
+			m := newMem(t, 0)
 			if err := m.reportClear(t.Context(), tc.table); err != nil {
 				t.Fatalf("reportClear: %v", err)
 			}

@@ -133,7 +133,7 @@ func (s *Service) writeDigest(tx Tx, w *WindowRow, gk *Kind, p *person, now time
 
 // earlierDigests answers the receiver's and group's delivered windows of
 // w's kind that still hold an open member.
-func (s *Service) earlierDigests(tx Tx, w *WindowRow) ([]WindowRow, error) {
+func (*Service) earlierDigests(tx Tx, w *WindowRow) ([]WindowRow, error) {
 	all, err := drain(tx.CarriedWindows(w.Kind))
 	if err != nil {
 		return nil, err

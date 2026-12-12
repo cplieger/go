@@ -32,14 +32,19 @@ func tableWith(t *testing.T, kind string, fn func(k *toast.Kind)) *toast.Table {
 	return nil
 }
 
-// calendarBeat answers the Harness's toast_calendar lease.
-func calendarBeat(t *testing.T, h *Harness) *fakeBeat {
+// recordLoops makes the Harness's AddLoop record into r.
+func recordLoops(r *loopRecord) func(*toast.Config) {
+	return func(cfg *toast.Config) { cfg.AddLoop = r.add }
+}
+
+// calendarBeat answers the toast_calendar lease r recorded.
+func calendarBeat(t *testing.T, r *loopRecord) *fakeBeat {
 	t.Helper()
-	h.loops.mu.Lock()
-	defer h.loops.mu.Unlock()
-	for i, id := range h.loops.ids {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for i, id := range r.ids {
 		if id == "toast_calendar" {
-			return h.loops.beats[i]
+			return r.beats[i]
 		}
 	}
 	t.Fatal("no toast_calendar loop")
@@ -62,8 +67,9 @@ func (r *rig) listed() []string {
 
 func TestCalendar(t *testing.T) {
 	t.Run("the Harness's pass beats once a minute and reads no C", func(t *testing.T) {
-		r := newRig(t)
-		b := calendarBeat(t, r.h)
+		loops := &loopRecord{}
+		r := newRig(t, WithConfig(recordLoops(loops)))
+		b := calendarBeat(t, loops)
 		if n := b.beats.Load(); n != 1 {
 			t.Fatalf("beats after the start pass = %d, want 1", n)
 		}
@@ -83,12 +89,13 @@ func TestCalendar(t *testing.T) {
 		clk := NewClock(serviceStart)
 		store := NewMemStore(0, clk.Now)
 		f := &FakeSender{}
-		h := &Harness{t: t, store: store, clock: clk, sender: f, loops: &loopRecord{}}
-		d, err := testhook.New(h.config(testdata.Table(), &harnessOptions{sender: f}), testhook.Hooks{Clock: clk.m, NewSender: f.newSender(clk.Now, h.subscriptionOf)})
+		loops := &loopRecord{}
+		h := &Harness{t: t, store: store, clock: clk}
+		d, err := testhook.New(h.config(testdata.Table(), &harnessOptions{sender: f, config: []func(*toast.Config){recordLoops(loops)}}), testhook.Hooks{Clock: clk.m, NewSender: f.newSender(clk.Now, h.subscriptionOf)})
 		if err != nil {
 			t.Fatalf("testhook.New: %v", err)
 		}
-		b := calendarBeat(t, h)
+		b := calendarBeat(t, loops)
 		ctx, cancel := context.WithCancel(t.Context())
 		done := make(chan error, 1)
 		go func() { done <- d.Run(ctx) }()

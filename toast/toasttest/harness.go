@@ -2,7 +2,6 @@ package toasttest
 
 import (
 	"context"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -24,8 +23,6 @@ type Harness struct {
 	store  toast.Store
 	expire func(ctx context.Context) error
 	clock  *Clock
-	sender *FakeSender
-	loops  *loopRecord
 	head   atomic.Uint64
 }
 
@@ -77,7 +74,7 @@ func NewHarness(t *testing.T, table *toast.Table, clock *Clock, store toast.Stor
 	if o.sender == nil {
 		o.sender = &FakeSender{}
 	}
-	h := &Harness{t: t, store: store, expire: expire, clock: clock, sender: o.sender, loops: &loopRecord{}}
+	h := &Harness{t: t, store: store, expire: expire, clock: clock}
 	newSender := o.sender.newSender(clock.Now, h.subscriptionOf)
 	if o.newSender != nil {
 		newSender = o.newSender
@@ -119,7 +116,7 @@ func (h *Harness) config(table *toast.Table, o *harnessOptions) toast.Config {
 		Members:      func(context.Context, string) ([]string, error) { return nil, nil },
 		FilterValues: testdata.NewOwners().FilterValues,
 		Head:         func(context.Context) (uint64, error) { return h.head.Load(), nil },
-		AddLoop:      h.loops.add,
+		AddLoop:      idleLoop,
 	}
 	for _, fn := range o.config {
 		fn(&cfg)
@@ -177,23 +174,10 @@ func (h *Harness) subscriptionOf(endpoint string) string {
 	return id
 }
 
-// loopRecord is the Harness's Config.AddLoop: it records each loop and
-// answers a Beat whose C never fires, since the Harness runs no goroutine.
-type loopRecord struct {
-	ids    []string
-	leases []toast.Lease
-	beats  []*fakeBeat
-	mu     sync.Mutex
-}
-
-func (r *loopRecord) add(id string, l toast.Lease) (toast.Beat, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	b := &fakeBeat{c: make(chan time.Time)}
-	r.ids = append(r.ids, id)
-	r.leases = append(r.leases, l)
-	r.beats = append(r.beats, b)
-	return b, nil
+// idleLoop is the Harness's Config.AddLoop: it answers a Beat whose C
+// never fires, since the Harness runs no goroutine.
+func idleLoop(string, toast.Lease) (toast.Beat, error) {
+	return &fakeBeat{c: make(chan time.Time)}, nil
 }
 
 type fakeBeat struct {

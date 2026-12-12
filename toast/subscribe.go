@@ -242,7 +242,7 @@ func (s *Service) admit(ctx context.Context, p Principal, req *SubscribeRequest)
 
 // checkPush runs webpush's subscription check: ErrPushHost for a host off
 // the list, a field for an endpoint or keys it refuses.
-func (s *Service) checkPush(req *SubscribeRequest) (webpush.Endpoint, errcode.FieldErrors, error) {
+func (*Service) checkPush(req *SubscribeRequest) (webpush.Endpoint, errcode.FieldErrors, error) {
 	ep, err := webpush.CheckSubscription(webpush.Subscription{Endpoint: req.Endpoint, P256dh: req.P256dh, Auth: req.Auth})
 	if err == nil {
 		return ep, nil, nil

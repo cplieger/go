@@ -54,7 +54,7 @@ func (s *Service) Close(txn Txn, subject string, cause Cause) error {
 
 // stillOpen rereads a row a walk answered before its own writes, since a
 // member's close can close its fold first.
-func (s *Service) stillOpen(tx Tx, id string) (ToastRow, bool, error) {
+func (*Service) stillOpen(tx Tx, id string) (ToastRow, bool, error) {
 	row, found, err := tx.Toast(id)
 	return row, found && row.State == Open, err
 }

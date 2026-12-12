@@ -68,9 +68,9 @@ type capture struct {
 
 func newCapture() *capture { return &capture{lines: &[]logRecord{}, mu: &sync.Mutex{}} }
 
-func (c *capture) Enabled(context.Context, slog.Level) bool { return true }
-func (c *capture) WithAttrs([]slog.Attr) slog.Handler       { return c }
-func (c *capture) WithGroup(string) slog.Handler            { return c }
+func (*capture) Enabled(context.Context, slog.Level) bool { return true }
+func (c *capture) WithAttrs([]slog.Attr) slog.Handler     { return c }
+func (c *capture) WithGroup(string) slog.Handler          { return c }
 
 func (c *capture) Handle(_ context.Context, r slog.Record) error {
 	rec := logRecord{msg: r.Message, level: r.Level, attrs: map[string]string{}}
@@ -115,6 +115,25 @@ func serverKey(t *testing.T, s toast.Store) (toast.ServerKeyRow, bool) {
 		t.Fatalf("View: %v", err)
 	}
 	return row, found
+}
+
+// loopRecord is an AddLoop that records each loop and answers the
+// Harness's idle Beat.
+type loopRecord struct {
+	ids    []string
+	leases []toast.Lease
+	beats  []*fakeBeat
+	mu     sync.Mutex
+}
+
+func (r *loopRecord) add(id string, l toast.Lease) (toast.Beat, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	b, err := idleLoop(id, l)
+	r.ids = append(r.ids, id)
+	r.leases = append(r.leases, l)
+	r.beats = append(r.beats, b.(*fakeBeat))
+	return b, err
 }
 
 // baseConfig is a Config New accepts, with an AddLoop that records into r.

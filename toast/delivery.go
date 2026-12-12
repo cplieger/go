@@ -182,7 +182,7 @@ func (d *decider) run(returned []string, sendable bool) (pass, error) {
 
 // each acts on the rows read answers until a read answers none it has not
 // seen, so a row an act leaves in place never loops the pass.
-func (d *decider) each(read func() ([]ToastRow, error), act func(*ToastRow) error) error {
+func (*decider) each(read func() ([]ToastRow, error), act func(*ToastRow) error) error {
 	seen := map[string]bool{}
 	for {
 		rows, err := read()

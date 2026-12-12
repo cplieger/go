@@ -332,7 +332,7 @@ func (s *Service) leftInstallation(tx Tx, account, id string, stop bool) error {
 // the installation it proves, refused 0, or Stopped or Unknown. With write
 // set it deletes a proven installation of another epoch, which never
 // outlives the accounts it was made for.
-func (s *Service) proveIn(tx Tx, account string, proof *Proof, write bool) (inst InstallationRow, refused Outcome, err error) {
+func (*Service) proveIn(tx Tx, account string, proof *Proof, write bool) (inst InstallationRow, refused Outcome, err error) {
 	inst, found, err := tx.Installation(proof.Installation)
 	if err != nil || !found || inst.Account != account || !proof.proves(&inst) {
 		return InstallationRow{}, Unknown, err

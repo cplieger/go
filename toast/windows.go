@@ -52,7 +52,7 @@ func (s *Service) join(tx Tx, row *ToastRow, k, gk *Kind, p *person) error {
 // members, else a new one. A fold window starts now, or with Align at the
 // latest aligned start in the receiver's zone; a digest window starts at
 // its first member and carries the group's previous delivery as Last.
-func (s *Service) window(tx Tx, row *ToastRow, gk *Kind, loc *time.Location, now time.Time) (WindowRow, error) {
+func (*Service) window(tx Tx, row *ToastRow, gk *Kind, loc *time.Location, now time.Time) (WindowRow, error) {
 	g := groupOf(gk)
 	group := ""
 	if g.By != "" {
@@ -221,7 +221,7 @@ func (s *Service) dropWindow(tx Tx, w *WindowRow) error {
 
 // foldMembers lists window's open members under fold; one not yet pushed
 // never is.
-func (s *Service) foldMembers(tx Tx, window, fold string) error {
+func (*Service) foldMembers(tx Tx, window, fold string) error {
 	members, err := drain(tx.Members(window))
 	if err != nil {
 		return err

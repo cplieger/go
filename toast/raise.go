@@ -467,7 +467,7 @@ func (s *Service) newRow(tx Tx, r *raising, receiver string) (ToastRow, error) {
 // freshPush answers a new row's push state and whether it is quiet: a Sync
 // raise holds for the kind's Hold, and one that reopens a subject its kind
 // closed less than reopenWindow ago pushes nothing and pops nowhere.
-func (s *Service) freshPush(tx Tx, r *raising, receiver string, now time.Time) (p Push, quiet bool, err error) {
+func (*Service) freshPush(tx Tx, r *raising, receiver string, now time.Time) (p Push, quiet bool, err error) {
 	if !r.sync {
 		return Push{State: PushNew}, false, nil
 	}

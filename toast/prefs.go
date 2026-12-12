@@ -312,7 +312,7 @@ func (s *Service) cancelPush(tx Tx, row *ToastRow) error {
 }
 
 // openRows answers every open row of receiver.
-func (s *Service) openRows(tx Tx, receiver string) ([]ToastRow, error) {
+func (*Service) openRows(tx Tx, receiver string) ([]ToastRow, error) {
 	var out []ToastRow
 	for from := ""; ; {
 		rows, next, err := tx.ToastsOf(receiver, Range{From: from, Limit: batch, OpenOnly: true})
