@@ -195,7 +195,7 @@ A metric that carries a construction error records nothing and never reaches the
 `Handler` serves Prometheus text exposition format 0.0.4, the plain-text format every Prometheus server can scrape.
 
 - Label values escape only `\`, `"` and newline. HELP text escapes only `\` and newline.
-- Invalid UTF-8 in HELP text, or in the value of a label whose values are not declared, is replaced with U+FFFD and never panics. A `WithValues` list and a state set's states hold only valid UTF-8, so an invalid declared value or state is outside them. An instrument panics on it, and a collector drops the sample. On an instrument, a label value logs one warning per new series, and HELP text one warning per metric. A collector logs it once when it appears and once when it clears.
+- Invalid UTF-8 in HELP text, or in the value of a label whose values are not declared, is replaced with U+FFFD and never panics. On an instrument, a label value logs one warning per new series, and HELP text one warning per metric. A collector logs it once when it appears and once when it clears. A `WithValues` list and a state set's states hold only valid UTF-8. An invalid value of a label whose values are declared is outside them, so an instrument panics on it and a collector drops the sample.
 - Every histogram has a `+Inf` bucket equal to its `_count`.
 - A state set and an info series render as gauges, since the format has no type for either.
 - Whole numbers render as bare integers such as `42`, other values in the shortest form that reads back exactly, and non-finite values as `+Inf`, `-Inf` and `NaN`.
