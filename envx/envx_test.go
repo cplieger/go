@@ -15,10 +15,11 @@ import (
 // recorder is a minimal slog.Handler capturing messages + attrs so tests can
 // assert on the Warn diagnostics without an external dependency.
 type recorder struct {
-	mu    sync.Mutex
-	msgs  []string
-	keys  []string            // the "key" attr of each record
-	attrs []map[string]string // every attr of each record, by key
+	mu     sync.Mutex
+	msgs   []string
+	levels []slog.Level
+	keys   []string            // the "key" attr of each record
+	attrs  []map[string]string // every attr of each record, by key
 }
 
 func (*recorder) Enabled(context.Context, slog.Level) bool { return true }
@@ -27,6 +28,7 @@ func (r *recorder) Handle(_ context.Context, rec slog.Record) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.msgs = append(r.msgs, rec.Message)
+	r.levels = append(r.levels, rec.Level)
 	attrs := map[string]string{}
 	rec.Attrs(func(a slog.Attr) bool {
 		if a.Key == "key" {
@@ -42,12 +44,12 @@ func (r *recorder) Handle(_ context.Context, rec slog.Record) error {
 func (r *recorder) WithAttrs([]slog.Attr) slog.Handler { return r }
 func (r *recorder) WithGroup(string) slog.Handler      { return r }
 
-func (r *recorder) count(sub string) int {
+func (r *recorder) count(msg string) int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	n := 0
 	for _, m := range r.msgs {
-		if strings.Contains(m, sub) {
+		if m == msg {
 			n++
 		}
 	}
@@ -161,7 +163,7 @@ func TestBool(t *testing.T) {
 			if got := Bool("ENVX_TEST_BOOL", tt.fallback); got != tt.want {
 				t.Errorf("Bool() = %v, want %v", got, tt.want)
 			}
-			if warned := rec.count("malformed") > 0; warned != tt.wantWarn {
+			if warned := rec.count("envx.value.malformed") > 0; warned != tt.wantWarn {
 				t.Errorf("warned = %v, want %v (msgs: %v)", warned, tt.wantWarn, rec.msgs)
 			}
 		})
@@ -195,7 +197,7 @@ func TestInt(t *testing.T) {
 			if got := Int("ENVX_TEST_INT", tt.fallback); got != tt.want {
 				t.Errorf("Int() = %d, want %d", got, tt.want)
 			}
-			if warned := rec.count("malformed") > 0; warned != tt.wantWarn {
+			if warned := rec.count("envx.value.malformed") > 0; warned != tt.wantWarn {
 				t.Errorf("warned = %v, want %v", warned, tt.wantWarn)
 			}
 		})
@@ -229,7 +231,7 @@ func TestDuration(t *testing.T) {
 			if got := Duration("ENVX_TEST_DUR", tt.fallback); got != tt.want {
 				t.Errorf("Duration() = %v, want %v", got, tt.want)
 			}
-			if warned := rec.count("malformed") > 0; warned != tt.wantWarn {
+			if warned := rec.count("envx.value.malformed") > 0; warned != tt.wantWarn {
 				t.Errorf("warned = %v, want %v", warned, tt.wantWarn)
 			}
 		})
@@ -270,6 +272,9 @@ func TestWarn_names_the_reason_never_the_value(t *testing.T) {
 			tc.read(Source{Lookup: mapLookup(map[string]string{key: tc.value})}, key)
 			if len(rec.attrs) != 1 {
 				t.Fatalf("records = %d, want one Warn", len(rec.attrs))
+			}
+			if got := rec.levels[0]; got != slog.LevelWarn {
+				t.Errorf("Warn level = %v, want WARN", got)
 			}
 			want := map[string]string{"key": key, "reason": tc.reason, "fallback": tc.fallback}
 			if got := rec.attrs[0]; !maps.Equal(got, want) {

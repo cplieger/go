@@ -27,7 +27,7 @@ The grammar is narrower than what an operating system accepts, on purpose. A typ
 
 No warning or error carries a malformed value, or any part of one. An operator can set a token on the wrong variable, and envx cannot tell a secret from a setting, so it names the variable and the form it wants, in fixed words. The operator reads the value where it is set.
 
-A tolerant getter returns its default for a malformed value and logs one warning through `slog.Default()`. The warning carries the `key`, the `reason` and the `fallback` used, so a deployment typo shows in the logs instead of silently changing behavior. A malformed value never stops the program. `Secret` never goes through this warning.
+A tolerant getter returns its default for a malformed value and logs one warning through `slog.Default()`, the event `envx.value.malformed` listed under [Log events](#log-events). The warning carries the `key`, the `reason` and the `fallback` used, so a deployment typo shows in the logs instead of silently changing behavior. A malformed value never stops the program. `Secret` never goes through this warning.
 
 The strict getters hand the result to the caller and never log:
 
@@ -89,6 +89,14 @@ A refusal from `build` names the key behind it. `Proxy` calls `build` again with
 envx recovers no panic from `Lookup`, `Open` or the file `Open` returned, so a panic there reaches the caller. envx reads their errors with `errors.Is` and `errors.As`, so a typed nil pointer error panics when its `Is` or `Unwrap` method dereferences it, such as a nil `*fs.PathError`, and an error whose `Unwrap` loops back on itself does not return, as anywhere else those functions meet it.
 
 The zero `Source` reads the process environment and opens files through the operating system, and the package-level functions are the zero `Source`'s methods, so both forms run the same parsers, trim rules, warnings and key checks.
+
+## Log events
+
+envx logs one event, through `slog.Default()`. Its message is the event name, and an alert or a log query can key on it.
+
+| Event | Level | Fields | When |
+| --- | --- | --- | --- |
+| `envx.value.malformed` | WARN | `key`, `reason`, `fallback` | `Bool`, `Int` or `Duration` read a malformed value and returned the default |
 
 ## State
 
