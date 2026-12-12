@@ -32,7 +32,8 @@ func ExampleRenderPages() {
 
 // An app commits its mark and the theme colours ui's cp-shell-colours
 // writes for its seeds (theme-color.gen.json, embedded here as a literal);
-// Build draws every icon from the mark and writes the manifest.
+// Build draws every icon from the mark, writes the manifest, and opens the
+// service worker's file with CP_BUILD.
 func ExampleBuild() {
 	var theme webbundle.ThemeColor
 	themeJSON := `{"light": {"shell": "#f7f5f4", "page": "#ffffff"}, "dark": {"shell": "#1f1d1c", "page": "#141312"}}`
@@ -51,7 +52,10 @@ func ExampleBuild() {
 			Description: "Keep track of the books you mean to read.",
 			Shortcuts:   []webbundle.Shortcut{{Name: "Library", URL: "/library", Icon: "library"}},
 		},
-		Entries: []webbundle.Entry{{Name: "app", Path: "src/main.ts", Kind: webbundle.Module}},
+		Entries: []webbundle.Entry{
+			{Name: "app", Path: "src/main.ts", Kind: webbundle.Module},
+			{Name: "sw", Path: "src/sw.ts", Kind: webbundle.Classic, URL: "/sw.js", Precache: true, Allow: []string{"@cplieger/ui/worker"}},
+		},
 	})
 	if err != nil {
 		log.Fatal(err)

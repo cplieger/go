@@ -73,6 +73,7 @@ func main() {
 			{Name: "prepaint", Path: "src/prepaint.ts", Kind: webbundle.Classic, Allow: []string{"@cplieger/ui/theme"}},
 			{Name: "app", Path: "src/main.ts", Kind: webbundle.Module},
 			{Name: "app", Path: "src/app.css", Kind: webbundle.Style},
+			{Name: "sw", Path: "src/sw.ts", Kind: webbundle.Classic, URL: "/sw.js", Precache: true, Allow: []string{"@cplieger/ui/worker"}},
 		},
 		Brand:      webbundle.Brand{Mark: "brand/mark.svg", Fill: "#3372bf"},
 		ThemeColor: theme,
@@ -143,12 +144,12 @@ A bundled package whose root folder holds no `LICENSE`, `LICENCE`, `COPYING`, `N
 
 ## What a build refuses
 
-`Build` checks the configuration, the page files, the icons and the shells before it clears `Out`, and each error names the entry, file or package at fault. It refuses a shell `SPA` would refuse, an import outside the allowed packages, a file type `SPA` does not serve, a stale page file and an icon PNG missing or of the wrong size. [What a build refuses](docs/checks.md) lists every case.
+`Build` checks the configuration, the page files, the icons and the shells before it clears `Out`, and each error names the entry, file or package at fault. It refuses a shell `SPA` would refuse, an import outside the allowed packages, a file type `SPA` does not serve, a stale page file, a brand mark that is not a single-colour SVG, and a theme colour, manifest member or service worker entry outside its rules. [What a build refuses](docs/checks.md) lists every case.
 
 ## Documentation
 
 - [Configuration](docs/configuration.md) lists every field with its default.
-- [The output tree](docs/output-tree.md) covers file names, `bundle.json`, the notices and how a build writes the tree.
+- [The output tree](docs/output-tree.md) covers file names, `bundle.json`, `CP_BUILD`, the notices and how a build writes the tree.
 - [Pages](docs/pages.md) covers the page table and the page corpus.
 - [Icons, the head block and the manifest](docs/icons.md) covers the icon files, the elements `Build` puts in each shell's head and the web app manifest.
 - [Stylesheets](docs/stylesheets.md) covers style entries, their fonts and images, and `cmd/style`.

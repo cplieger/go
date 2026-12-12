@@ -107,6 +107,10 @@ type Entry struct {
 	URL    string
 	Forbid []string // items its imports may not reach
 	Allow  []string // when set, the only items its imports may reach
+	// Precache marks the service worker entry: a Classic entry at URL
+	// "/sw.js". After every other file of the tree is written, Build puts one
+	// statement defining CP_BUILD at the top of its output.
+	Precache bool
 }
 
 // Result is what a build wrote.
@@ -173,6 +177,9 @@ func (b *build) readShells() ([]shell, []bool, error) {
 			return nil, nil, err
 		}
 		for _, l := range sh.refs {
+			if e := &b.entries[l.entry]; e.Precache {
+				return nil, nil, fmt.Errorf("webbundle: shell %s names the precache entry %q (%s); a page loading it would run the service worker's code in a window", name, e.Name, logicalPath(e))
+			}
 			named[l.entry] = true
 		}
 		shells = append(shells, sh)
@@ -222,6 +229,9 @@ func (b *build) write(t *tree, shells []shell, named []bool) (Result, error) {
 	}
 	if nerr := writeNotices(t, b.src, eb.pkgs, eb.own); nerr != nil {
 		return Result{}, nerr
+	}
+	if perr := b.writeBuildID(t, eb.paths, &icons); perr != nil {
+		return Result{}, perr
 	}
 	entries := make([]httpserver.BundleEntry, len(b.entries))
 	for i, e := range b.entries {

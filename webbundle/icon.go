@@ -23,10 +23,11 @@ const (
 // icon is read from, the one ui's ./icons/svg/* export names.
 const uiIcons = "node_modules/@cplieger/ui/icons/svg/"
 
-// iconSet is what writeIcons wrote: the served URLs the shells link, and
-// every file under Src it shipped or drew from.
+// iconSet is what writeIcons wrote: the served URLs the shells link and
+// CP_BUILD names, and every file under Src it shipped or drew from.
 type iconSet struct {
 	mark, tab, touch, manifest string
+	icon, badge                string
 	files                      []string
 }
 
@@ -82,7 +83,10 @@ func (b *build) writeIcons(t *tree) (iconSet, error) {
 	if err != nil {
 		return iconSet{}, err
 	}
-	set := iconSet{mark: servedURL(mark), tab: urls["icon-any-32"], touch: urls["icon-any-180"], files: br.files()}
+	set := iconSet{
+		mark: servedURL(mark), tab: urls["icon-any-32"], touch: urls["icon-any-180"],
+		icon: urls["icon-any-192"], badge: urls["icon-monochrome-96"], files: br.files(),
+	}
 	shortcutIcons := map[string]string{}
 	for _, s := range b.manifest.Shortcuts {
 		if _, ok := shortcutIcons[s.Icon]; ok {

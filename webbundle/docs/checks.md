@@ -12,7 +12,8 @@ This page lists every case `Build` refuses, for a developer reading one of its e
 - an entry whose file is not a regular file under `Src`, or is a symbolic link to a file outside `Src`, a style entry that is not a `.css` file, a module or classic entry that is, or an unknown kind
 - a `URL` on an entry that is not classic, a `URL` that is not `/<file>.js` with a file name of ASCII letters, digits, `-`, `.`, `_` and `~` not starting with `.`, or a `URL` that is, ignoring case, another entry's `URL` or logical path
 - a `Forbid` or `Allow` item that can match nothing, as [Forbid and Allow](configuration.md#forbid-and-allow) lists
-- a `Define` value that is not JSON, or a `Define` of `BUNDLE_URLS` or under it
+- `Precache` on an entry that is not classic or whose `URL` is not `/sw.js`
+- a `Define` value that is not JSON, or a `Define` of `BUNDLE_URLS` or `CP_BUILD`, or under either
 - `Shells` without `index.html`, a shell that is not an `.html` file at the root of `Src`, a shell listed twice, or a page whose `Shell` is not in `Shells`
 - a `PagesFile` or `PageCorpusFile` outside `Src`, or a `Packages` pattern `path.Match` rejects
 - the brand, theme colours and manifest fields [Icons](#icons) and [Manifest](#manifest) list
@@ -33,6 +34,7 @@ Run `go generate` to write both files again. [Pages](pages.md) describes them.
 - one logical path named twice in the shell
 - a logical path in a tag that does not load its entry's kind: a module entry needs `<script type="module" src>`, a classic entry a `<script src>` with no type or a JavaScript one, and a style entry a `<link rel="stylesheet" href>` that is not an alternate stylesheet
 - a module or style entry no shell names, or a classic entry that no shell names and no module entry reads, through `BUNDLE_URLS.<name>` or by holding the entry's served URL as a quoted string, such as a stable entry's `"/sw.js"`
+- a shell that names the precache entry, since a page loading it would run the service worker's code in a window
 - a shell that carries an element of the head block, anywhere in the document: a `<link>` whose `rel` holds `icon`, `apple-touch-icon`, `apple-touch-icon-precomposed` or `manifest`, which `Build` writes from `Config.Brand` and `Config.Manifest`, or a `<meta>` whose `name` is `theme-color`, which it writes from `Config.ThemeColor`, `viewport` or `apple-mobile-web-app-status-bar-style`, each compared ASCII case-insensitively
 - a written shell whose `<script>`, `<link>` and `<meta>` elements, read again, are not the edited tree's, with the same attributes in the same order, or that `httpserver.CheckShell` refuses. `html.Render` does not promise that every tree reads back as itself: a `<plaintext>` start tag inside a table, which the parser moves before the table, makes every element after it text
 

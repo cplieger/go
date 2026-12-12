@@ -32,6 +32,7 @@ This page lists every field of `Config` and `Entry`, for a developer writing an 
 | `URL` | hashed | For a classic entry, a root URL such as `/sw.js` to write it at unhashed. See [An entry at its own URL](#an-entry-at-its-own-url) |
 | `Forbid` | none | Items the entry's imports may not reach |
 | `Allow` | none | When set, the only items the entry's imports may reach |
+| `Precache` | `false` | Marks the service worker entry, a classic entry at `URL` `/sw.js`. See [The service worker entry](#the-service-worker-entry) |
 
 A script entry and a style entry may share a name, since one is `/app.js` and the other `/app.css`.
 
@@ -52,6 +53,27 @@ webbundle.Entry{Name: "sw", Path: "src/sw.ts", Kind: webbundle.Classic, URL: "/s
 ```
 
 The URL is one file at the root ending in `.js`. Its name may differ from the entry's, though one rule still holds: a module entry reads it, or a shell names it. A module reads it as `BUNDLE_URLS.sw`, such as `navigator.serviceWorker.register(BUNDLE_URLS.sw)`, or by its URL as a quoted string, such as `register("/sw.js")`, since that URL never changes. `bundle.json` marks the entry `"stable": true`, and `SPA` serves it with `Cache-Control: no-cache`, so every load asks whether it changed.
+
+## The service worker entry
+
+`@cplieger/ui`'s controller registers the service worker at `/sw.js`, so every app has this entry:
+
+```go
+webbundle.Entry{Name: "sw", Path: "src/sw.ts", Kind: webbundle.Classic, URL: "/sw.js", Precache: true,
+	Allow: []string{"@cplieger/ui/worker"}}
+```
+
+Its source is two lines:
+
+```ts
+import { startWorker } from "@cplieger/ui/worker";
+declare const CP_BUILD: import("@cplieger/ui/worker").Build;
+startWorker(self, CP_BUILD);
+```
+
+After every other file of the tree is written, `Build` puts one statement defining `CP_BUILD` at the top of the entry's output: the build's id, the app's short name, the files to precache and the notification icons. [The output tree](output-tree.md#cp_build) lists its members. The `Allow` takes every file ui's worker reaches inside `@cplieger/ui` (see [Forbid and Allow](#forbid-and-allow)), and refuses your own files and any other package, so no DOM code reaches the worker. `Precache` is taken only on a classic entry whose `URL` is `/sw.js`, so a tree has at most one, and no shell may name it: a page loading it would run the worker's code in a window.
+
+A build with no precache entry writes no `CP_BUILD`. `Build` allows that for a test fixture or a tool, but an app needs the entry: without it, ui's controller registers a `/sw.js` the server answers `404`, and the app has no service worker.
 
 ## Forbid and Allow
 

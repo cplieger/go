@@ -23,6 +23,11 @@ const (
 	// served URLs from.
 	bundleURLs = "BUNDLE_URLS"
 
+	// cpBuild is the global Build declares atop the precache entry's output;
+	// precacheURL is the literal URL ui's controller registers the worker at.
+	cpBuild     = "CP_BUILD"
+	precacheURL = "/sw.js"
+
 	jsExt  = ".js"
 	cssExt = ".css"
 
@@ -213,7 +218,21 @@ func (b *build) checkEntries(entries []Entry) error {
 		e.Path, e.Forbid, e.Allow = p, slices.Clone(e.Forbid), slices.Clone(e.Allow)
 		b.entries = append(b.entries, e)
 	}
-	return checkEntryURLs(b.entries)
+	if err := checkEntryURLs(b.entries); err != nil {
+		return err
+	}
+	return checkPrecache(b.entries)
+}
+
+// checkPrecache refuses Precache on any entry but a classic one at
+// precacheURL; checkEntryURLs keeps that URL to one entry.
+func checkPrecache(entries []Entry) error {
+	for _, e := range entries {
+		if e.Precache && (e.Kind != Classic || e.URL != precacheURL) {
+			return fmt.Errorf("webbundle: %s entry %q at URL %q has Precache; the precache entry is a classic entry at URL %q, the URL ui's controller registers", e.Kind, e.Name, e.URL, precacheURL)
+		}
+	}
+	return nil
 }
 
 // checkEntryURLs refuses a URL that is not one file "/<file>.js" at the
@@ -309,6 +328,9 @@ func checkDefine(define map[string]string) error {
 	for name, value := range define {
 		if name == bundleURLs || strings.HasPrefix(name, bundleURLs+".") {
 			return fmt.Errorf("webbundle: define %s is Build's own: it holds the classic entries' URLs", name)
+		}
+		if name == cpBuild || strings.HasPrefix(name, cpBuild+".") {
+			return fmt.Errorf("webbundle: define %s is Build's own: it opens the precache entry's output", name)
 		}
 		if !json.Valid([]byte(value)) {
 			return fmt.Errorf("webbundle: define %s is %q, not a JSON value", name, value)
