@@ -148,8 +148,9 @@ func TestWriteThenRefusedRead(t *testing.T) {
 }
 
 // TestBoundRefusal: a held gate's refusal reaches the client through a bound
-// endpoint set up as the README shows, as a 503 with both retry hints,
-// whether a write returns its Result's error or a read Call's error.
+// endpoint set up as docs/codes.md "Answering a refusal" shows, as a 503
+// with both retry hints, whether a write returns its Result's error or a
+// read Call's error.
 func TestBoundRefusal(t *testing.T) {
 	cases := []struct {
 		name string

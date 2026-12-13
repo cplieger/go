@@ -27,9 +27,8 @@ go get github.com/cplieger/go/callgate@latest
 ## Usage
 
 ```go
-// refused holds the positions of the entries it dropped: serve them as the
-// setting's condition.
 dests, refused := callgate.ParseDestinations([]string{"http://sonarr:8989/api/v3/"})
+serveCondition(refused) // the positions of the entries it dropped
 gate, err := callgate.New(callgate.Config{
     Service:      "sonarr",
     Destinations: dests,    // where the key may be sent

@@ -2,7 +2,7 @@
 
 This page lists, newest first, what each breaking release of callgate changed and the edits an app makes for it. Do the edits of every release between your version and the new one, oldest first.
 
-## Upgrading to v1.0.0-dev.20
+## Upgrading to v1.0.0-dev.21
 
 A malformed `Config.Destinations` entry no longer fails start: `ParseDestinations` drops it and names its position. The callwire module is now callgate's package `github.com/cplieger/go/callgate/callwire`, and callgate's go.mod requires httpwire v1.0.0-dev.51, which lists httpserver; a program that imports only callgate still links neither. Make these edits in order:
 

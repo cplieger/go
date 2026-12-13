@@ -233,10 +233,10 @@ type WriteWindow struct {
 // DisableStore keeps a gate's refused-credential records, one per refused
 // credential, under the gate's store name: its Service, or Service "/" key
 // for a gate of a Set, so gates of any Service can share one store. Each gate
-// calls it one call at a time and never under its state lock, so a store
-// several gates share must be safe for concurrent use. It must not call the
-// gate. Each method, its Hasher's included, must return once its ctx ends:
-// Gate.Bind's wait is bounded by ctx only through them. It serves one
+// calls it one call at a time, never under its state lock; gates sharing a
+// store call it at once, so it must be safe for concurrent use. It must not
+// call the gate. Each method, its Hasher's included, must return once its ctx
+// ends: Gate.Bind's wait is bounded by ctx only through them. It serves one
 // process, as bbolt's file lock already enforces.
 type DisableStore interface {
 	// Disables returns gate's records, none when it has none.

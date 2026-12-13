@@ -44,6 +44,7 @@ func TestRefusal(t *testing.T) {
 		{name: "expired", err: callgate.RefusedError{Code: callgate.CodeCooling, Service: service, Until: now.Add(-time.Second)}, service: service},
 		{name: "no_until", err: callgate.RefusedError{Code: callgate.CodeCredentialDisabled, Service: service}, service: service},
 		{name: "no_service", err: callgate.RefusedError{Code: callgate.CodeCooldownActive, Until: now.Add(2 * time.Minute)}, retry: 2 * time.Minute, ms: 120000, header: "120"},
+		{name: "destination_refused", err: callgate.RefusedError{Code: callgate.CodeDestinationRefused, Service: service}, service: service},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

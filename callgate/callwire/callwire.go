@@ -23,9 +23,10 @@ func Adapter() *httpwire.Adapter {
 // call. Add it to the Owners of each row whose handler calls an upstream,
 // which then lists no refusal code itself; the handler returns Call's error,
 // or Settle(ctx, r, reread).Error() after Act. A write that may have run
-// answers outcome_unknown, a refusal its code with RetryAfter until its Until
-// and Upstream naming its Service, and binding_released, gate_removed,
-// write_unclassified and ErrActionClass answer internal_error.
+// answers outcome_unknown, or write_redirect when it was redirected; a
+// refusal answers its code with RetryAfter until its Until and Upstream
+// naming its Service; binding_released, gate_removed, write_unclassified and
+// ErrActionClass answer internal_error.
 func Owner() *httpwire.Owner {
 	return &httpwire.Owner{
 		Name: "callgate",
