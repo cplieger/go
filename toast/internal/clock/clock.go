@@ -84,8 +84,6 @@ func (m *Manual) Advance(d time.Duration) {
 
 // Armed answers how many timers wait to fire, so a test moves the clock
 // only once a goroutine it drives is waiting.
-//
-//deadset:ignore DS1102 -- A test-only hook: Manual exists for toasttest, whose rig waits on it before moving the clock.
 func (m *Manual) Armed() int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
