@@ -97,7 +97,6 @@ func (s *Server) serveRaw(c *conn, m Mode) {
 		proto = alpnH2
 	case ModeAnswer, ModeNeverAnswer, ModeCloseBeforeAnswer, ModeCloseMidAnswer,
 		ModeMalformedStatus, ModeControlByteLocation, ModeBytesAfterAnswer, ModeStallHandshake:
-		// The leaf certificate over HTTP/1.1.
 	}
 	tc := tls.Server(c, &tls.Config{Certificates: []tls.Certificate{cert}, NextProtos: []string{proto}, MinVersion: tls.VersionTLS12})
 	ctx, cancel := context.WithTimeout(context.Background(), rawTimeout)
@@ -129,7 +128,6 @@ func (s *Server) serveRaw(c *conn, m Mode) {
 	case ModeBytesAfterAnswer:
 		_, _ = io.WriteString(tc, "HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\n\r\n"+Marker)
 	case ModeAnswer, ModeNeverAnswer, ModeGoAway, ModeStallHandshake, ModeWrongName:
-		// Write nothing.
 	}
 	// Wait for the client's close, so a test that reads Open() == 0 knows
 	// the client has read everything the server sent.

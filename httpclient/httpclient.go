@@ -659,7 +659,7 @@ func IsTransient(err error) bool {
 		case ProxyAuthRequired, ProxyRefused:
 			return false
 		case ProxyDialFailed, ProxyLookupFailed, ProxyTLSFailed:
-			// A proxy not reached is judged by its cause below.
+			// A proxy not reached falls through to the checks below.
 		}
 	}
 	if t, ok := errors.AsType[Transient](err); ok {

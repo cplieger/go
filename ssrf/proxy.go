@@ -732,7 +732,6 @@ func (p *proxyDialer) fail(ctx context.Context, r ProxyReason, addr string, caus
 		level = slog.LevelDebug
 	case ProxyFuncFailed, ProxyInvalidURL, ProxySchemeRefused, ProxyTLSFailed,
 		ProxyAuthRequired, ProxyRefused, ProxyBadResponse, ProxyFixedHostInvalid:
-		// A refusal stays at Warn.
 	}
 	orDefault(p.logger).Log(ctx, level, "ssrf proxy failed", "reason", r.String())
 	return &ProxyError{Reason: r, addr: addr, cause: holdCause(cause)}
