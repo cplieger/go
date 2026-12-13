@@ -1,6 +1,7 @@
 package httpclient
 
 import (
+	"encoding/pem"
 	"fmt"
 	"io"
 	"net/http"
@@ -17,9 +18,9 @@ import (
 // makes Go initialize wrapglobal before httpclient (imports first), so
 // httpclient's package variables meet a global that is not an
 // *http.Transport, as they do in a program whose instrumentation package
-// sorts before httpclient. Every client built without a base must still work
-// and send nothing through the wrapper.
-func TestClients_work_when_DefaultTransport_was_wrapped_before_init(t *testing.T) {
+// sorts before httpclient. Every constructor that takes no base must still
+// work and send nothing through the wrapper.
+func TestConstructors_work_when_DefaultTransport_was_wrapped_before_init(t *testing.T) {
 	if os.Getenv(wrapglobal.Env) == "" {
 		cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^"+t.Name()+"$", "-test.v")
 		cmd.Env = append(os.Environ(), wrapglobal.Env+"=1")
@@ -32,16 +33,25 @@ func TestClients_work_when_DefaultTransport_was_wrapped_before_init(t *testing.T
 	if !ok {
 		t.Fatalf("http.DefaultTransport is %T, want the wrapper", http.DefaultTransport)
 	}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok") }))
-	t.Cleanup(srv.Close)
+	handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok") })
+	plain := httptest.NewServer(handler)
+	t.Cleanup(plain.Close)
+	tlsSrv := httptest.NewTLSServer(handler)
+	t.Cleanup(tlsSrv.Close)
+	ca := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: tlsSrv.Certificate().Raw})
 	once := TransportConfig{MaxAttempts: -1}
-	for name, build := range map[string]func() *http.Client{
-		"New":                       func() *http.Client { return New(5 * time.Second) },
-		"NewRetryRoundTripper(nil)": func() *http.Client { return &http.Client{Transport: NewRetryRoundTripper(nil, once)} },
-		"zero RetryRoundTripper":    func() *http.Client { return &http.Client{Transport: &RetryRoundTripper{}} },
+	for _, c := range []struct {
+		name, url string
+		build     func() (http.RoundTripper, error)
+	}{
+		{"New", plain.URL, func() (http.RoundTripper, error) { return New(5 * time.Second).Transport, nil }},
+		{"NewRetryRoundTripper(nil)", plain.URL, func() (http.RoundTripper, error) { return NewRetryRoundTripper(nil, once), nil }},
+		{"zero RetryRoundTripper", plain.URL, func() (http.RoundTripper, error) { return &RetryRoundTripper{}, nil }},
+		{"Transport", plain.URL, func() (http.RoundTripper, error) { return Transport(), nil }},
+		{"CATransport", tlsSrv.URL, func() (http.RoundTripper, error) { return CATransport(ca) }},
 	} {
-		if err := getStatusOK(t, build, srv.URL); err != nil {
-			t.Errorf("%s: %v", name, err)
+		if err := getStatusOK(t, c.build, c.url); err != nil {
+			t.Errorf("%s: %v", c.name, err)
 		}
 	}
 	if n := w.Requests.Load(); n != 0 {
@@ -49,18 +59,22 @@ func TestClients_work_when_DefaultTransport_was_wrapped_before_init(t *testing.T
 	}
 }
 
-func getStatusOK(t *testing.T, build func() *http.Client, url string) (err error) {
+func getStatusOK(t *testing.T, build func() (http.RoundTripper, error), url string) (err error) {
 	t.Helper()
 	defer func() {
 		if r := recover(); r != nil {
 			err = fmt.Errorf("panicked: %v", r)
 		}
 	}()
+	rt, err := build()
+	if err != nil {
+		return err
+	}
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url, http.NoBody)
 	if err != nil {
 		return err
 	}
-	resp, err := build().Do(req)
+	resp, err := (&http.Client{Transport: rt, Timeout: 5 * time.Second}).Do(req)
 	if err != nil {
 		return err
 	}
