@@ -1,5 +1,10 @@
 # Migrating
 
+## Upgrading to v1.0.0-dev.50
+
+### Wire
+
+1. `API.ServeHTTP` sets the request's `Pattern` to the matched row's pattern, such as `GET /api/library/{id}`, so a logger or metric outside the API records the row's route, where it recorded the mount prefix. httpserver's access line and `WithRecordRouteMetric` then label each row by its route. A dashboard or alert keyed on the prefix (`route="/api/"`) moves to the row routes. A path no row matches keeps the outer pattern.
 ## Upgrading to v1.0.0-dev.49
 
 This dev tag requires a one-line `Summary` on every row and a description for every row-name area, serves the human API reference and the RFC 9727 API catalog beside the document, links both description rows from every answer, and admits Unicode noncharacters in JSON bodies.

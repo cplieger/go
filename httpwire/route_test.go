@@ -136,3 +136,29 @@ func TestRoutingAMatchedWildcardIsTheRow(t *testing.T) {
 		t.Errorf("an escaped slash inside one segment answered %d, handler %q", rec.Code, got)
 	}
 }
+
+// A logger or metric outside the API reads the route from the request it
+// holds, so ServeHTTP sets the matched row's pattern on the caller's
+// request, as httpserver's gates do, and leaves the outer pattern on a
+// path no row matches.
+func TestRoutingSetsTheRowPatternOnTheCallersRequest(t *testing.T) {
+	api := newCase(t).mustBuild(t)
+	for name, tc := range map[string]struct{ method, path, want string }{
+		"a read row":        {http.MethodGet, "/api/jobs/abc", "GET /api/jobs/{id}"},
+		"a write row":       {http.MethodPatch, "/api/settings", "PATCH /api/settings"},
+		"a path no row has": {http.MethodGet, "/api/nothing", "/api/"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var got string
+			outer := http.NewServeMux()
+			outer.Handle("/api/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				api.ServeHTTP(w, r)
+				got = r.Pattern
+			}))
+			serve(outer, tc.method, tc.path, "")
+			if got != tc.want {
+				t.Errorf("the caller's r.Pattern = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
