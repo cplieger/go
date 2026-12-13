@@ -139,13 +139,13 @@ func (c *clientConn) Read(p []byte) (int, error) {
 	if err != nil && c.refusal != nil {
 		return n, c.refusal
 	}
-	return n, err
+	return n, withoutAddr(err)
 }
 
 func (c *clientConn) Write(p []byte) (int, error) {
 	n, err := c.Conn.Write(p)
 	if err == nil || !closedByPeer(err) && !errors.Is(err, net.ErrClosed) {
-		return n, err
+		return n, withoutAddr(err)
 	}
 	t := time.NewTimer(verdictWait)
 	defer t.Stop()
@@ -156,7 +156,7 @@ func (c *clientConn) Write(p []byte) (int, error) {
 		}
 	case <-t.C:
 	}
-	return n, err
+	return n, withoutAddr(err)
 }
 
 // closedByPeer includes ENOTCONN, which darwin's write(2) returns on a unix

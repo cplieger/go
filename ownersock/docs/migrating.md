@@ -2,6 +2,13 @@
 
 This page lists, newest first, what each release of ownersock asks you to change. A release not listed here needs no change on your side.
 
+## Upgrading to v1.1.0-dev.7
+
+These changes ship first in `ownersock/v1.1.0-dev.7`, the next dev tag above `ownersock/v1.1.0-dev.6`. None of them names the socket path any more. Match each cause with `errors.Is`, and update a test or a log query that matches the old text.
+
+1. A failed bind, socket mode change, read of the socket path or removal of a dead socket reads `ownersock: <operation>: <operating system reason>`. For example, `ownersock: binding the socket: permission denied` replaces `ownersock: listen unix <path>: bind: permission denied`.
+2. An error from the listener's `Accept` or `Close`, or from an accepted or dialled connection's `Read`, `Write` or `Close`, is still a `*net.OpError` with the same `Op` and cause, but has no `Source` or `Addr`. So it reads `accept unix: use of closed network connection`, without the path.
+
 ## Upgrading to v1.1.0-dev.2
 
 These changes ship first in `ownersock/v1.1.0-dev.2`, the next dev tag above `ownersock/v1.1.0-dev.1`.

@@ -87,7 +87,7 @@ func Listen(c Config) (net.Listener, error) {
 	// reaches no other non-root uid because the directory is already 0700 and
 	// ours, and Accept refuses root like any other uid but the server's.
 	if err := os.Chmod(path, 0o600); err != nil {
-		return nil, errors.Join(&opError{op: "setting the socket's mode", err: err}, ul.Close())
+		return nil, errors.Join(&opError{op: "setting the socket's mode", err: err}, wrapOp("closing the socket", ul.Close()))
 	}
 	logger := c.Logger
 	if logger == nil {
@@ -189,6 +189,27 @@ func (e *opError) Error() string {
 
 func (e *opError) Unwrap() error { return e.err }
 
+// wrapOp is an opError for a non-nil err, so errors.Join drops a nil one.
+func wrapOp(op string, err error) error {
+	if err == nil {
+		return nil
+	}
+	return &opError{op: op, err: err}
+}
+
+// withoutAddr returns a *net.OpError with its addresses dropped, so its
+// text names the operation and the cause but not the socket path. It stays
+// a *net.OpError with the same Op, because net/http reads one directly to
+// tell a peer's reset from a malformed request and to retry a temporary
+// Accept; every other error, io.EOF included, is returned as it is.
+func withoutAddr(err error) error {
+	oe, ok := err.(*net.OpError) //nolint:errorlint // net returns the *net.OpError itself, and only that shape names an address
+	if !ok || oe.Source == nil && oe.Addr == nil {
+		return err
+	}
+	return &net.OpError{Op: oe.Op, Net: oe.Net, Err: oe.Err}
+}
+
 func fileKind(m fs.FileMode) string {
 	switch m.Type() {
 	case 0:
@@ -220,7 +241,7 @@ func (l *listener) Accept() (net.Conn, error) {
 	for {
 		c, err := l.ul.AcceptUnix()
 		if err != nil {
-			return nil, err
+			return nil, withoutAddr(err)
 		}
 		uid, err := l.peerUID(c)
 		if err == nil && uid == l.uid {
@@ -236,7 +257,7 @@ func (l *listener) Accept() (net.Conn, error) {
 }
 
 // Close stops the listener and removes the socket file.
-func (l *listener) Close() error { return l.ul.Close() }
+func (l *listener) Close() error { return withoutAddr(l.ul.Close()) }
 
 // Addr is the socket's address.
 func (l *listener) Addr() net.Addr { return l.ul.Addr() }
@@ -276,6 +297,20 @@ type conn struct {
 	*net.UnixConn
 	uid int
 }
+
+// Read, Write and Close keep the socket path out of a connection's errors,
+// whose own text names the local address.
+func (c *conn) Read(p []byte) (int, error) {
+	n, err := c.UnixConn.Read(p)
+	return n, withoutAddr(err)
+}
+
+func (c *conn) Write(p []byte) (int, error) {
+	n, err := c.UnixConn.Write(p)
+	return n, withoutAddr(err)
+}
+
+func (c *conn) Close() error { return withoutAddr(c.UnixConn.Close()) }
 
 type peerKey struct{}
 
