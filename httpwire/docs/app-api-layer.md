@@ -247,7 +247,7 @@ While an object has an outside act whose outcome is unresolved, as the [callgate
 A person who sees no answer presses again, and a second send of a write that takes no key can make a second effect. The refusal sends nothing, so a second tab or a reload cannot repeat the write. A 409 says the request conflicts with the target's current state, and the unresolved act is that state.
 
 - Rests on: [RFC 9110 section 15.5.10][rfc9110-409], 409 Conflict. The block itself is a design choice, the callgate guide's.
-- API: none in this release. From the Keyed tag the code `action_unresolved` (409) is in httpwire's built-in catalog with its `NoEffect` flag and its detail `action_id` and `since`.
+- API: the code `action_unresolved` (409) is in httpwire's built-in catalog with its `NoEffect` flag and its detail `httpwire.ActionUnresolved` (`action_id`, `since`); the handler sets `Error.RetryAfter` to the time left in the act's bound.
 
 ## 5. Who a row admits
 

@@ -5,6 +5,7 @@
 export const WIRE_CODES = [
   "account_mismatch",
   "accounts_unavailable",
+  "action_unresolved",
   "bad_body",
   "bad_header",
   "bad_query",

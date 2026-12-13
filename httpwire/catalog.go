@@ -56,6 +56,7 @@ const (
 	codeMethod          = "method_not_allowed"
 	codeKeyless         = "sealing_key_unavailable"
 	codeHTTP11          = "http11_required"
+	codeUnresolved      = "action_unresolved"
 	internalMessage     = "internal error"
 	notRunMessage       = "the server failed before running the request"
 )
@@ -94,6 +95,7 @@ var libraryCodes = map[errcode.Code]errcode.Spec{
 	codeAccountMismatch: {Status: http.StatusConflict, Remediation: "Another account is signed in on this server now; reload, then act again as that account or sign in again.", NoEffect: true},
 	codeInvalidBody:     {Status: http.StatusBadRequest, Remediation: "Fix the fields the error names, then send the request again.", NoEffect: true},
 	codeInvalidPath:     {Status: http.StatusNotFound, Remediation: "Check the path's values; nothing is served at them.", NoEffect: true},
+	codeUnresolved:      {Status: http.StatusConflict, Remediation: "An earlier action on this object has not settled. Read the action the detail names, then act again once it settles.", NoEffect: true},
 }
 
 // preLookupCodes are httpwire's codes answered before the binder reads an
@@ -113,6 +115,9 @@ var preLookupCodes = []errcode.Code{
 var libraryDelays = map[errcode.Code]time.Duration{
 	codeStoreDown: 5 * time.Second, codeAccounts: 5 * time.Second, codeKeyless: 5 * time.Second, codeStoreFull: time.Minute,
 }
+
+// libraryDetails are the detail types of httpwire's codes that carry one.
+var libraryDetails = map[errcode.Code]reflect.Type{codeUnresolved: reflect.TypeFor[ActionUnresolved]()}
 
 // serverPreLookup classifies every code of httpserver.CodeSpecs: true for
 // a chain code httpserver flags NoEffect, which answers before a handler
@@ -160,7 +165,8 @@ type Catalog struct {
 // 599, a remediation empty, over 4 KiB or not one line of valid UTF-8,
 // PreLookup without NoEffect, a Detail that is no struct or sits on
 // internal_error, a RetryAfter under a second or off a NoEffect 503, and a
-// built-in code given other flags, status or delay, all in one error.
+// built-in code given other flags, status, delay or detail type, all in one
+// error.
 func NewCatalog(sets ...map[errcode.Code]Spec) (*Catalog, error) {
 	c := &Catalog{specs: builtinSpecs(), given: map[errcode.Code]bool{}}
 	var errs []error
@@ -189,11 +195,13 @@ func (c *Catalog) add(code errcode.Code, s Spec) error {
 		return err
 	}
 	have, ok := c.specs[code]
-	if ok && (have.Status != s.Status || have.NoEffect != s.NoEffect || have.PreLookup != s.PreLookup || s.RetryAfter != 0 && s.RetryAfter != have.RetryAfter) {
-		return fmt.Errorf("httpwire: code %q is httpwire's or httpserver's, fixed at status %d, NoEffect %v, PreLookup %v, RetryAfter %v", code, have.Status, have.NoEffect, have.PreLookup, have.RetryAfter)
+	if ok && (have.Status != s.Status || have.NoEffect != s.NoEffect || have.PreLookup != s.PreLookup ||
+		s.RetryAfter != 0 && s.RetryAfter != have.RetryAfter || have.Detail != nil && s.Detail != nil && s.Detail != have.Detail) {
+		return fmt.Errorf("httpwire: code %q is httpwire's or httpserver's, fixed at status %d, NoEffect %v, PreLookup %v, RetryAfter %v, detail %v", code, have.Status, have.NoEffect, have.PreLookup, have.RetryAfter, have.Detail)
 	}
 	if ok {
 		s.RetryAfter = have.RetryAfter
+		s.Detail = cmp.Or(s.Detail, have.Detail)
 	}
 	c.specs[code] = s
 	return nil
@@ -215,6 +223,7 @@ func builtinSpecs() map[errcode.Code]Spec {
 	maps.Copy(out, PlainSpecs(httpserver.CodeSpecs()))
 	for code, s := range out {
 		s.RetryAfter = libraryDelays[code]
+		s.Detail = libraryDetails[code]
 		s.PreLookup = serverPreLookup[code] || slices.Contains(preLookupCodes, code)
 		out[code] = s
 	}

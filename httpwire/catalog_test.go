@@ -54,6 +54,7 @@ var libraryCodes = map[errcode.Code]struct {
 	"account_mismatch":               {409, true},
 	"invalid_body":                   {400, true},
 	"invalid_path":                   {404, true},
+	"action_unresolved":              {409, true},
 }
 
 // TestKeyReusedAsksForACorrectedRequest holds idempotency_key_reused's

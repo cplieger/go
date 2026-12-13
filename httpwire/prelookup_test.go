@@ -86,7 +86,7 @@ func TestLibraryCodesPreLookup(t *testing.T) {
 		"invalid_body": false, "invalid_path": false, "store_unavailable": false, "bad_query": false, "bad_header": false,
 		"idempotency_key_reused": false, "idempotency_credential_changed": false,
 		"idempotency_in_flight": false, "outcome_unknown": false,
-		"stale_version": false, "upload_over_cap": false,
+		"stale_version": false, "upload_over_cap": false, "action_unresolved": false,
 	}
 	c := newCatalog(t)
 	for _, code := range httpwire.CatalogCodes(c) {

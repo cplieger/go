@@ -2,7 +2,7 @@
 
 ## Upgrading to v1.0.0-dev.47
 
-This dev tag serves `Keyed` rows, which `New` refused before, lets a row ask a recent full sign-in where it asked a recent step-up of any form, cuts the idempotency store to two calls, holds one claim per row and key with no join or hold, answers a record as the store holds it, with no cross-check or permission check of its own, fingerprints a `Keyed` request's body by its bytes, drops the replay observer and the store registry, publishes only the window in `x-idempotency`, lets a `Keyed` row run without `WithHold`, refuses an in-row person action on a `Keyed` row, runs a `Keyed` request under a request id of its own, and holds each reserved row verb to its shape.
+This dev tag serves `Keyed` rows, which `New` refused before, lets a row ask a recent full sign-in where it asked a recent step-up of any form, cuts the idempotency store to two calls, holds one claim per row and key with no join or hold, answers a record as the store holds it, with no cross-check or permission check of its own, fingerprints a `Keyed` request's body by its bytes, drops the replay observer and the store registry, publishes only the window in `x-idempotency`, lets a `Keyed` row run without `WithHold`, refuses an in-row person action on a `Keyed` row, runs a `Keyed` request under a request id of its own, holds each reserved row verb to its shape, and adds the built-in code `action_unresolved`.
 
 ### Source
 
@@ -17,6 +17,7 @@ This dev tag serves `Keyed` rows, which `New` refused before, lets a row ask a r
 9. `New` no longer requires `WithHold` for a `Keyed` row, only for a `Held` row: drop a `WithHold` you passed only because the table has a `Keyed` row.
 10. `Derive` refuses `PersonActions` on a `Keyed` row that is not `PersonOnly`, since a kept answer must not depend on a `RequirePerson` decision taken inside the run: make the row `PersonOnly`, so the guard decides its actions at admission, or drop `Keyed`.
 11. `Derive` holds a row whose verb, its name's last segment, is reserved to that verb's shape (app API layer guide rule 1.1): `list` a `GET` row with `List` set; `get` a JSON or Raw `GET` row that is not a list; `create` a JSON `POST` row whose one success is 201; `save` a `PUT` row with `IfMatch`; `delete` a `DELETE` row; `start` a `POST` row answering 202 whose union holds `job_running` at 409; `cancel` a `POST` row; `stream` a `GET` `Stream` row. Any other verb is a `GET` or `POST` row, and `Derive` refuses it on `PUT` or `DELETE`. A `create` row's binding answers `httpwire.Status[T]`, which `New` checks, and a 201 with no `Location` answers `internal_error`, logged. `PATCH` is no longer a row method, since no verb's shape takes it. Rename each refused row, for example a plain `GET` collection `jobs.list` to `jobs.all` or a `List` row, a `POST` `settings.save` to a `PUT` under `IfMatch` or a custom verb such as `settings.change`, and a `DELETE` `items.drop` to `items.delete`, then regenerate the document and the client, whose operation ids and function names follow the row names.
+12. Answer a further press on an object whose earlier outside act is unresolved with the built-in `action_unresolved` (app API layer guide rule 4.7): list it in the row's `Codes` and return `&httpwire.Error{Code: "action_unresolved", Detail: httpwire.ActionUnresolved{ActionID: row, Since: pressed}, RetryAfter: left}`, with `RetryAfter` the time left in the act's bound or zero. Delete an `action_unresolved` entry from your own `NewCatalog` set unless it only rewords the code: `NewCatalog` refuses one with another status, flags or detail type.
 
 ### Wire
 
@@ -27,6 +28,7 @@ This dev tag serves `Keyed` rows, which `New` refused before, lets a row ask a r
 5. A `Keyed` request's fingerprint hashes its JSON body's bytes as received, where it hashed a canonical form, so a resend under the same key that orders members, spaces or spells a number otherwise answers `idempotency_key_reused`. A client resends the bytes it sent first.
 6. `idempotency_credential_changed`'s remediation is "This key's request was made under an earlier sign-in and was answered there. Check whether the action happened before doing it again.", and `idempotency_store_full`'s "Retry after earlier requests on this account finish."
 7. A `Keyed` request runs under a fresh request id the binder mints, never its inbound `X-Request-Id` or the one a middleware put in the context: its answer's `X-Request-Id`, its refusal's `request_id` and the kept `RunID` carry the fresh id, and an INFO line names it beside the inbound one. Correlate a `Keyed` write's access line with its answer through that line.
+8. The catalog and `WIRE_CODES` gain `action_unresolved` (409, `no_effect`, detail `action_id` and `since`, `retry_after_ms` when the handler sets the act's remaining bound). A `Keyed` row's handler that answers it keeps it, and a resend under the key replays it.
 
 ### Stored state
 

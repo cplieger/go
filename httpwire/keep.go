@@ -118,7 +118,7 @@ func (b *answerBuffer) answer() (ans KeptAnswer, ok bool) {
 
 // keepable is the kept rule: a success, the typed stage's refusal, and a
 // refusal whose code is in the row's union and is neither a library code
-// but stale_version nor one c flags PreLookup, a guard's code included,
+// but handlerLibraryCodes nor one c flags PreLookup, a guard's code included,
 // since the run was entered. Any other code a handler returns is never
 // kept, so its run settles as an unknown outcome.
 func keepable(c *Catalog, ep *Endpoint, ans *KeptAnswer, typed bool) bool {
@@ -129,9 +129,9 @@ func keepable(c *Catalog, ep *Endpoint, ans *KeptAnswer, typed bool) bool {
 }
 
 // handlerLibraryCodes are the library codes a handler decides itself and
-// that are kept: an IfMatch row's handler finds the tag stale before any
-// effect.
-var handlerLibraryCodes = []errcode.Code{codeStale}
+// that are kept: an IfMatch row's handler finds the tag stale, and a
+// handler finds an earlier act unresolved, before any effect.
+var handlerLibraryCodes = []errcode.Code{codeStale, codeUnresolved}
 
 var serverCodes = httpserver.CodeSpecs()
 
