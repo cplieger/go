@@ -42,15 +42,15 @@ func jsonSame(t *testing.T, a, want []byte) bool {
 	return reflect.DeepEqual(x, y)
 }
 
-// fieldEqual compares two field errors by value, their ranges included.
-func fieldEqual(a, b httpwire.FieldError) bool {
+// fieldEqual compares two envelope fields by value, their ranges included.
+func fieldEqual(a, b httpwire.EnvelopeField) bool {
 	if (a.Range == nil) != (b.Range == nil) || a.Range != nil && !rangeEqual(*a.Range, *b.Range) {
 		return false
 	}
 	return a.Path == b.Path && a.Code == b.Code && a.Message == b.Message
 }
 
-func rangeEqual(a, b httpwire.FieldRange) bool {
+func rangeEqual(a, b httpwire.EnvelopeRange) bool {
 	same := func(x, y *int64) bool { return x == nil && y == nil || x != nil && y != nil && *x == *y }
 	return a.Of == b.Of && same(a.Min, b.Min) && same(a.Max, b.Max)
 }

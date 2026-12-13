@@ -25,8 +25,9 @@ func tierOf(c Class) tier {
 		return tierAutomatic
 	case Batch:
 		return tierBatch
+	default:
+		return tierInteractive
 	}
-	return tierInteractive
 }
 
 // waiter is one take of a slot. state is guarded by the slot's mu.
@@ -130,8 +131,15 @@ func (s *slot) ahead(w *waiter) int {
 		return slices.Index(s.queues[tierInteractive], w)
 	case tierYielded:
 		return len(s.queues[tierInteractive]) + slices.Index(s.queues[tierYielded], w)
+	default:
+		return len(s.queues[tierInteractive]) + len(s.queues[tierYielded]) + s.sharedAheadLocked(w)
 	}
-	n := len(s.queues[tierInteractive]) + len(s.queues[tierYielded])
+}
+
+// sharedAheadLocked counts the automatic and batch takes the slot serves
+// before w, a take of one of those two tiers, as they alternate.
+func (s *slot) sharedAheadLocked(w *waiter) int {
+	n := 0
 	auto, batch, shared := s.queues[tierAutomatic], s.queues[tierBatch], s.shared
 	for {
 		t, ok := alternate(len(auto) > 0, len(batch) > 0, shared)

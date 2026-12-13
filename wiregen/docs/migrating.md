@@ -2,6 +2,28 @@
 
 Each breaking release of wiregen v3 lists here what to change before upgrading to it, newest first, in three parts: your source, the wire, and stored state.
 
+## Upgrading to v3.0.0-dev.43
+
+This release builds on httpwire `v1.0.0-dev.46`, which accepts snake-case row names, answers errcode's field facts natively, folds an HTTP adapter's rows, codes and topics into a table, refuses `null` on a request's pointer member, adds `httpwire.Null[T]` and reads a list's `Set()`, and on errcode `v1.0.0-dev.6`, httpserver/v3 `v3.0.0-dev.25` and sse/v3 `v3.0.0-dev.17`.
+
+### Source
+
+- A row name's TypeScript name now splits on `_` as well as `.`, so `toasts.mark_seen` gives `toastsMarkSeen`, `ToastsMarkSeenArgs` and `toastsMarkSeenEndpoint` where it gave `toastsMark_seen`. Rename your imports of a row whose name holds `_`. A name with an empty `_`-separated part, such as `a.b__c` or `__proto__`, is refused, and so are two rows that give one TypeScript name, such as `toasts.mark_seen` and `toasts.mark.seen`.
+- The generated `FieldError` and `FieldRange` types and components are now `EnvelopeField` and `EnvelopeRange`, and `RangeUnit` is errcode's: rename imports of them, and rename an app type colliding with the new names. Each row's client also exports `<Row>FieldCode`, the codes its refusal's fields may carry.
+- An `httpwire.Null[T]` field is published as `T` that may be `null`, in both directions, with `T`'s bounds (TS `T | null`). wiregen refuses one whose `T` can itself encode as `null` (a pointer, slice, map, `[]byte`, `json.RawMessage` or another `Null`), and httpwire's Derive refuses one in a row's `Params` or `Query`.
+- A type only a request carries, a row's `Request`, `Params` or `Query` and the types only they reach, has no decoder: `decode<Name>` is gone for it, since decoders read answers and the client never decodes a body it sends. Drop imports of such a decoder; check a request value with the type itself.
+- httpwire's Derive now refuses a row name outside `<area>.<verb>` snake case, such as `toasts.markSeen`, and refuses the `ClientHeader` the [Fetch standard](https://fetch.spec.whatwg.org/#forbidden-request-header) forbids a script to set, which wiregen refused after it. Fix the table where `Derive` names it.
+- A slice type declaring `Set() bool` that answers true is a set: its schema states `uniqueItems: true`, its decoder refuses a repeated item through the new `checkUnique`, and its arbitrary draws distinct items. wiregen refuses a `Set` answering false, one on a type that is no slice, and one over members that are not a string, integer or bool kind written as themselves.
+
+### Wire
+
+- A request's pointer member is now optional and never `null`, as httpwire's binder refuses `null` on it: its TypeScript type drops `| null` (`ref?: Tag`), its request schema drops the `null` alternative, and a type whose request form now equals its response form loses its `<Name>Input` form. Send no member where you sent `null`.
+- A document records each adapter's provenance: `x-adapter` on an operation an adapter brought, `adapter` on each `x-error-codes` entry an adapter's code set gave, and a root `x-topics` list of every declared topic family with its adapter (`toasts:{receiver}` for a per-receiver one).
+
+### Stored state
+
+None. Regenerate the client.
+
 ## Upgrading to v3.0.0-dev.33
 
 ### Source

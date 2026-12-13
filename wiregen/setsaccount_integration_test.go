@@ -13,18 +13,19 @@ import (
 
 // setsAccountMain prints each listed descriptor's setsAccount ("absent" when
 // the spec has no such member) and, for every ENDPOINTS row, whether the
-// client exports its function, by the camel join of the row's name.
+// client exports its function, by the camel join of the row's name split on
+// "." and "_".
 const setsAccountMain = `import * as gen from "./client.gen.js";
 import {
   authSsoEndpoint, notesReadEndpoint, sessionCallbackEndpoint, sessionSignInEndpoint, sessionTicketEndpoint, usersRegisterEndpoint,
 } from "./client.gen.js";
 
 const flag = (s: { readonly setsAccount?: true } | undefined): unknown => s !== undefined && Object.hasOwn(s, "setsAccount") ? s.setsAccount : "absent";
-const camel = (name: string): string => name.split(".").map((p, i) => i === 0 ? p : p[0].toUpperCase() + p.slice(1)).join("");
+const camel = (name: string): string => name.split(/[._]/).map((p, i) => i === 0 ? p : p[0].toUpperCase() + p.slice(1)).join("");
 const exports = gen as unknown as Record<string, unknown>;
 console.log(JSON.stringify({
   flags: {
-    "session.signIn": flag(sessionSignInEndpoint.request({ body: { name: "n" } })),
+    "session.sign_in": flag(sessionSignInEndpoint.request({ body: { name: "n" } })),
     "session.callback": flag(sessionCallbackEndpoint.request()),
     "session.ticket": flag(sessionTicketEndpoint.request()),
     "notes.read": flag(notesReadEndpoint.request({ id: "n1" })),
@@ -40,7 +41,7 @@ console.log(JSON.stringify({
 // navigation, gets no client function while a SetsCredential write keeps
 // its own.
 func TestSetsAccount(t *testing.T) {
-	d := derivedTable(t, withRowsNamed("session.signIn", "session.callback", "session.ticket"))
+	d := derivedTable(t, withRowsNamed("session.sign_in", "session.callback", "session.ticket"))
 	out := runHTTPWireTS(t, tableRegistry(t, d), map[string]string{"api-client.ts": transportTS(t), "main.ts": setsAccountMain})
 	var got struct {
 		Flags     map[string]any  `json:"flags"`
@@ -51,7 +52,7 @@ func TestSetsAccount(t *testing.T) {
 	}
 	t.Run("the flag", func(t *testing.T) {
 		want := map[string]any{
-			"session.signIn": true, "session.callback": true, "session.ticket": true,
+			"session.sign_in": true, "session.callback": true, "session.ticket": true,
 			"notes.read": "absent", "users.register": "absent", "auth.sso": "absent",
 		}
 		if !maps.Equal(got.Flags, want) {
@@ -64,7 +65,7 @@ func TestSetsAccount(t *testing.T) {
 			navigated := ep.SetsCredential && ep.Method == http.MethodGet
 			want[ep.Name] = (ep.Kind == httpwire.JSON || ep.Kind == httpwire.Raw) && !navigated
 		}
-		if !want["session.signIn"] || want["session.ticket"] {
+		if !want["session.sign_in"] || want["session.ticket"] {
 			t.Fatalf("the table lost its SetsCredential write or Raw GET: %v", want)
 		}
 		if !maps.Equal(got.Functions, want) {

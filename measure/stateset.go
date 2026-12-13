@@ -30,8 +30,8 @@ type StateSet struct {
 // NewStateSet creates a state set. Its last label is the state label, whose
 // values are states, and any labels before it identify one state set each,
 // such as a provider whose health the states name. With only the state
-// label, every state starts at 0; with more, [WithSeed] takes the other
-// labels' values and starts each such set at 0. A state set's unit is
+// label, every state starts at 0; with more, the sets [WithSeed] and
+// [WithValues] name start at 0, as WithSeed describes. A state set's unit is
 // [UnitNone]. No labels, no states, an empty or repeated state or one that
 // is not valid UTF-8 is a construction error, as is any error
 // [NewLabeledGauge] captures.
@@ -48,8 +48,8 @@ func NewStateSet(name, help string, labels, states []string, opts ...Option) *St
 	s.name = name
 	s.meta.fill(name, help, KindStateSet, UnitNone, owned, &o)
 	s.meta.states = s.states
-	s.err = firstErr(err, checkStates(name, owned, s.states), checkOptionFits(name, &o, false, len(owned)-1),
-		checkDeclaration(name, KindStateSet, UnitNone, owned, &o))
+	s.err = firstErr(err, checkStates(name, owned, s.states), checkValues(name, KindStateSet, owned, &o),
+		checkOptionFits(name, &o, false, len(owned)-1), checkDeclaration(name, KindStateSet, UnitNone, owned, &o))
 	if s.err != nil {
 		return s
 	}
@@ -61,7 +61,7 @@ func NewStateSet(name, help string, labels, states []string, opts ...Option) *St
 	if len(owned) == 1 {
 		s.seed(nil)
 	}
-	for _, set := range o.seeds {
+	for set := range seedSets(s.meta.values, o.seeds, len(owned)-1) {
 		s.seed(set)
 	}
 	return s
@@ -90,7 +90,7 @@ func checkStates(name string, labels, states []string) error {
 }
 
 func (s *StateSet) seed(set []string) {
-	key := labelKeyFor(s.labels[:len(s.labels)-1], set)
+	key := labelKeyFor(s.labels[:len(s.labels)-1], nil, set)
 	s.loadOrStore(s.vals, &key, func() *atomic.Int64 {
 		v := &atomic.Int64{}
 		v.Store(noState)
@@ -110,9 +110,10 @@ func (s *StateSet) declared() *declMeta {
 
 // Set makes state current for the state set that labelVals, one value per
 // label before the state label, identify: a scrape sees the old state or the
-// new one, never both or neither. It panics on a label-arity mismatch or a
-// state the set does not declare. A state set carrying a construction error
-// records nothing (one warning on the first drop).
+// new one, never both or neither. It panics on a label-arity mismatch, a
+// value outside its label's [WithValues] list or a state the set does not
+// declare. A state set carrying a construction error records nothing (one
+// warning on the first drop).
 func (s *StateSet) Set(state string, labelVals ...string) {
 	if s.err != nil {
 		warnInertOnce(s.err, &s.warned)
@@ -122,7 +123,7 @@ func (s *StateSet) Set(state string, labelVals ...string) {
 	if idx < 0 {
 		panic("measure: StateSet.Set called with a state the set does not declare")
 	}
-	key := labelKeyFor(s.labels[:len(s.labels)-1], labelVals)
+	key := labelKeyFor(s.labels[:len(s.labels)-1], s.meta.values, labelVals)
 	if v, loaded := s.loadOrStore(s.vals, &key,
 		func() *atomic.Int64 { v := &atomic.Int64{}; v.Store(idx); return v }); loaded {
 		v.Store(idx)
@@ -130,14 +131,14 @@ func (s *StateSet) Set(state string, labelVals ...string) {
 }
 
 // Delete removes every state of the state set that labelVals identify. It
-// panics on a label-arity mismatch. Values are sanitized as Set sanitizes
-// them. A state set carrying a construction error has no series, so Delete
-// is a no-op.
+// panics on a label-arity mismatch or a value outside its label's
+// [WithValues] list. Values are sanitized as Set sanitizes them. A state set
+// carrying a construction error has no series, so Delete is a no-op.
 func (s *StateSet) Delete(labelVals ...string) {
 	if s.err != nil {
 		return
 	}
-	s.deleteSeries(s.vals, s.labels[:len(s.labels)-1], labelVals)
+	s.deleteSeries(s.vals, s.labels[:len(s.labels)-1], s.meta.values, labelVals)
 }
 
 // eachSample calls f with each series' label values in declared order and
@@ -205,7 +206,7 @@ func NewInfo(name, help string, labels []string, opts ...Option) *Info {
 	i := &Info{help: help, labels: owned}
 	i.name = name
 	i.meta.fill(name, help, KindInfo, UnitNone, owned, &o)
-	i.err = firstErr(err, checkOptionFits(name, &o, false, -1),
+	i.err = firstErr(err, checkValues(name, KindInfo, owned, &o), checkOptionFits(name, &o, false, -1),
 		checkDeclaration(name, KindInfo, UnitNone, owned, &o))
 	return i
 }
@@ -221,23 +222,24 @@ func (i *Info) declared() *declMeta {
 }
 
 // Set makes labelVals, one value per label name, the info series' one label
-// set, replacing the previous one. It panics on a label-arity mismatch.
-// Invalid UTF-8 is replaced with U+FFFD, with one warning per such Set that
-// changes the series. An info series carrying a construction error records
-// nothing (one warning on the first drop).
+// set, replacing the previous one. It panics on a label-arity mismatch or a
+// value outside its label's [WithValues] list. Invalid UTF-8 in a label
+// whose values are not declared is replaced with U+FFFD, with one warning per
+// such Set that changes the series. An info series carrying a construction
+// error records nothing (one warning on the first drop).
 func (i *Info) Set(labelVals ...string) {
 	if i.err != nil {
 		warnInertOnce(i.err, &i.warned)
 		return
 	}
-	key := labelKeyFor(i.labels, labelVals)
+	key := labelKeyFor(i.labels, i.meta.values, labelVals)
 	at, sanitized := sanitizeLabelKey(&key)
 	i.mu.Lock()
 	changed := i.cur == nil || *i.cur != key
 	i.cur = &key
 	i.mu.Unlock()
 	if changed && sanitized {
-		slog.Warn("measure: label value contained invalid UTF-8; sanitized with U+FFFD", "label_index", at)
+		slog.Warn(eventLabelValueSanitized, "label_index", at)
 	}
 }
 

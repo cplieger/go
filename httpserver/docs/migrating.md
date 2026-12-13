@@ -2,6 +2,51 @@
 
 This page lists, newest first, what each breaking release of httpserver asks you to change. Do the edits of every release between your version and the new one, oldest first. The move from v1 is the README's [Moving from v1](../README.md#moving-from-v1) list.
 
+## Upgrading to v3.0.0-dev.29
+
+`Run`, and `RunWithOps` for each listener it serves, now keeps the bound address out of an accept or close error. The error reads `httpserver: the listener could not accept a connection: <reason>`, or `the listener of Served <i>` under `RunWithOps`, where it was net's own `accept tcp <address>: ...`. Two edits:
+
+1. If you match the text of an error `Run` returns, or of `net/http`'s `http: Accept error` line, match the new text, or better, test the cause with `errors.Is` or `errors.As`, which still reach your listener's own error. If you wrapped the listener yourself to hide the address, you can delete that wrapper.
+2. If your `srv.BaseContext` compares or type-asserts its listener argument, key off something else. It now receives the listener wrapper `Run` serves, not the listener you passed in.
+
+## Upgrading to v3.0.0-dev.27
+
+This release adds the [two-port listener](listener.md): an HTTPS port under a local root your app creates once and keeps, and a plain HTTP port behind a gate. An app moves onto it by the steps in that page's [Wiring it](listener.md#wiring-it). Every app, on the listener or not, makes these edits:
+
+1. Remove `WithHSTS` from every `SecurityHeaders` call. `SecurityHeaders` no longer sends `Strict-Transport-Security` at all. Pass the `HSTS` policy as `GateConfig.HSTS` to `HTTPSGate` and `HTTPGate`, which send it on every answer to a request that counts as HTTPS: one that arrived over TLS from a peer outside the trusted-proxy set, or one a trusted proxy forwarded with exactly one `X-Forwarded-Proto: https`. A gate is not built from a policy whose `MaxAge` is under one year.
+2. Fill in every host allowlist you parse with `ParseHostList`. A policy it returns now checks whatever its entries, so an allowlist that was nil or all blank, which admitted every `Host`, now admits only what its options admit, such as IP literals with `WithIPLiteralHosts`. A nil `*HostPolicy` still lets every request pass.
+3. List in `OpsConfig.Hosts` every name or address a scraper reaches the ops listener by. With no `Hosts` and no `HostPolicy`, the ops listener no longer answers every `Host`: it answers only a request from the host's own network stack, as `LoopbackRequest` decides one, so the image's healthcheck on `127.0.0.1` still passes.
+4. Make every trusted-proxy entry one address. `ParseCIDRs` now refuses an entry naming more than one address, such as `10.0.0.0/8` or `::ffff:10.0.0.0/104`, by its index, so an app that trusted a subnet trusts none of it until the entry names the proxy's own address. On the listener, `NewTrustedProxies` also refuses an entry equal to one of the host's default gateway addresses, and while any entry is refused no proxy is trusted.
+5. On the listener, remove your own `SecurityHeaders` and `CrossOrigin` calls from each product port and put `Logging` and `Recoverer` above the gate and nothing else there. Pass the `SecurityHeaders` options as `GateConfig.Security`, and your credential cookie names, credential query parameter names and `EveryWrite` as `GateConfig.CredentialNames`. The gates build `CrossOrigin` from the authority list, so its origins become the list's: an origin not in the list no longer passes a cookie-authenticated write, and a cookie name your `CredentialNames` starts returning between settings saves is checked from the next save on.
+6. On the listener, declare each protocol surface in `GateConfig.Surfaces` with its own `Refuse`, which must write an error your protocol's clients treat as a failure, and set neither `Referrer-Policy` nor `Cache-Control` in the surface's handler or `Refuse`. A surface's clients on a private address reach it over plain HTTP, and a write or a body on its path is refused 403.
+
+Four other changes ask for no edit, but an operator or a test may notice them:
+
+1. A request whose `Host` is a bare IPv6 address, such as `2001:db8::1` without brackets, is now refused as malformed, where it was admitted. An entry in a list may still be written either way.
+2. An app behind a TLS-terminating proxy that forwards `X-Forwarded-Proto: https` now sends HSTS on those answers. A browser that has cached the policy keeps using HTTPS for that name for the whole `max-age`, which is hard to undo, so serve HTTPS on every name in the list before the header goes out.
+3. `RequestMetric` gains `Refusal`, and the access line a `refusal` attribute, naming the code a gate refused the request with, a protocol surface's 200 refusal included. `AddLogAttrs` drops an attribute named `refusal`.
+4. httpserver now requires `github.com/cplieger/go/health/v2` for `ConditionCodes`, one more module in your graph, which an app on the conditions kit already has. `CodeSpecs` gains `auth_https_required` (403) and `forwarded_proto_required` (400).
+
+## Upgrading to v3.0.0-dev.26
+
+`DecodeJSONInto` and `DecodeBody` now admit a Unicode noncharacter, such as U+FFFE or U+FDD0, raw or escaped, in a member name or a value. They refused it with `jsonx.ErrInvalidUTF8`. A noncharacter is valid Unicode, and `encoding/json` writes it as it is, so a server now accepts the text its own encoder writes. Invalid UTF-8 and an escaped lone surrogate are still `jsonx.ErrInvalidUTF8`. Two edits:
+
+1. If a handler relied on the decoder refusing a noncharacter, check the field yourself after the call, for example with `unicode.Is(unicode.Noncharacter_Code_Point, r)` over its runes.
+2. If you decode a body yourself with `jsonx.Unmarshal` to make the refusals `DecodeJSONInto` makes, as step 2 of v3.0.0-dev.23 describes, delete `RefuseNoncharacters` from its `jsonx.Limits`. The decoders no longer set it, and jsonx removes the field.
+
+## Upgrading to v3.0.0-dev.23
+
+`DecodeJSONInto` and `DecodeBody` now refuse a JSON object member that names no field of the struct it decodes into, at any depth, where they dropped it. A client that misspells a member, such as `"intall"`, now gets an error instead of a saved default. They also treat a body of only `null` decoded into a struct, or a pointer to one, as no body. `DecodeBody` answers both with its usual 400 `bad_request`, and `DecodeJSONInto` returns an error you match with `errors.Is`:
+
+- a member no field takes: `httpserver.ErrUnknownField`. A member is matched as `encoding/json` matches it, case-insensitively, promoted fields of embedded structs included. A `map` or `any` destination, and a type with its own `UnmarshalJSON`, accept every member.
+- a top-level `null` into a struct: `io.EOF`, as for an empty body. A `null` inside the body, and a top-level `null` into a map, slice or `any`, decode as before.
+
+There is no option that keeps the old behaviour. Three edits:
+
+1. Declare every member your clients send on purpose in the destination struct, or decode that part into a `map[string]any`, an `any` or a `json.RawMessage` field. A member you do not want can be declared as a field and ignored.
+2. If you treat `io.EOF` from `DecodeJSONInto` as an absent body, a `null` body now takes that path too. If `null` must mean something other than no body, decode into a `json.RawMessage`, check it for `null`, then decode it into your struct with `jsonx.Unmarshal` and `RefuseNoncharacters` and `RefuseUnknownFields` set, so it keeps the refusals `DecodeJSONInto` makes.
+3. Ship a server that knows a new member before the clients that send it, because an older server now refuses it.
+
 ## Upgrading to httpserver/v3.0.0-dev.15
 
 `CrossOrigin` takes a third argument, a `CrossOriginConfig`, and checks only a write that carries one of your credential cookies. It no longer runs the standard library's `http.CrossOriginProtection`. That guard passed a write with neither `Sec-Fetch-Site` nor `Origin`, and it compared `Origin` by host alone, so `http://` passed for `https://`. Four edits:

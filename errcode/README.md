@@ -2,9 +2,9 @@
 
 [![Go Reference](https://pkg.go.dev/badge/github.com/cplieger/go/errcode.svg)](https://pkg.go.dev/github.com/cplieger/go/errcode) [![Go version](https://img.shields.io/github/go-mod/go-version/cplieger/go?filename=errcode%2Fgo.mod)](https://github.com/cplieger/go/blob/main/errcode/go.mod)
 
-errcode gives your Go services one machine error-code vocabulary: the grammar a code must match, what a code means to a client, and the facts of a refused field.
+errcode gives your Go services one machine error-code vocabulary. It holds the grammar a code must match, what a code means to a client, and the facts of a refused field.
 
-A machine error code is the short token in an error body's `code` field, such as `host_not_allowed`. A client branches on it and a log query keys on it, so every service that answers one has to agree on which tokens are legal. errcode holds that agreement in one place. It has no dependencies, imports only `slices`, `strconv` and `unicode/utf8` from the standard library, and is licensed under Apache-2.0.
+A machine error code is the short token in an error body's `code` field, such as `host_not_allowed`. A client branches on it and a log query keys on it. So every service that answers one has to agree on which tokens are legal. errcode holds that agreement in one place. It has no dependencies, imports only `slices`, `strconv` and `unicode/utf8` from the standard library, and is licensed under Apache-2.0.
 
 ## Why use it
 
@@ -14,7 +14,7 @@ Each service that writes an error body tends to grow its own copy of the code ch
 - No byte position is special, so `2fa_required` and `9lives` are codes. A copy that demands a leading letter refuses them.
 - The empty string is not a code. A copy with no non-empty guard accepts it.
 - There is no length limit in the grammar. A holder that needs a length bound applies its own, and `errcode` does not take sides. `httpwire` caps its refusal reason at 64 bytes, for example, and that cap stays `httpwire`'s.
-- `Spec` is what a code means to a client, so a catalog of codes carries the same three facts everywhere: the status, the remediation line, and whether the refused request changed nothing.
+- `Spec` is what a code means to a client. So a catalog of codes carries the same three facts everywhere: the status, the remediation line, and whether the refused request changed nothing.
 - `Field` is one refused part of a request: its path, a field code and, for a range refusal, the bounds broken. A domain returns `FieldErrors` without naming any wire type, and the server's wire layer words and writes them.
 
 `Spec` holds `Status` as a plain `int` rather than an HTTP constant, so errcode imports no server. A worker or a chart reader can hold a `Spec` without linking `net/http`.
@@ -84,7 +84,11 @@ if cfg.Port < 1 || cfg.Port > 65535 {
 - `Code.Valid` reports whether a code is in the grammar. It judges the token alone, and what you do with a code outside the grammar is your policy.
 - `Spec` carries `Remediation`, `Status` and `NoEffect`. Its zero value is a valid `Spec` whose `Status` is unset.
 - The field codes every holder shares are `Code` constants: `FieldMalformed`, `FieldRequired`, `FieldUnknown`, `FieldEnum`, `FieldUnion`, `FieldRange`, `FieldPattern` and `FieldDuplicate`. A field may also carry a code of its own error row.
-- `Field` holds `Path`, `Code` and `Range`. `Field.Valid` reports whether the code is in the code grammar, the path is in the path grammar and the range is valid and set only on `FieldRange`. A path is one or more member segments joined by `.`. Each segment is an ASCII letter then ASCII letters, digits and `_`, with its case kept. A name an outside standard fixes, such as the Push API's `expirationTime`, is a valid member. Each segment may be followed by elements in brackets, such as `items[2].key` or `custom[host.reenrol_required]`. An element is 1 to 128 bytes of valid UTF-8 with no `[`, `]`, `/` or control character, so it can hold a list index, an item's id or a map key.
+- `Field` holds `Path`, `Code` and `Range`. `Field.Valid` reports whether the code is in the code grammar and the path is in the path grammar. It also reports whether the range is valid and set only on `FieldRange`.
+
+  A path is one or more member segments joined by `.`. Each segment is an ASCII letter then ASCII letters, digits and `_`, with its case kept. A name an outside standard fixes, such as the Push API's `expirationTime`, is a valid member.
+
+  Each segment may be followed by elements in brackets, such as `items[2].key` or `custom[host.reenrol_required]`. An element is 1 to 128 bytes of valid UTF-8 with no `[`, `]`, `/` or control character. So it can hold a list index, an item's id or a map key.
 - `Range` holds `Min` and `Max`, each optional, and `Of`, one of `RangeValue`, `RangeCharacters`, `RangeBytes` and `RangeItems`, which `RangeUnit.Values` lists. `Range.Valid` reports a known unit, each bound within ±(2^53 − 1), the integers a JavaScript number holds exactly, and `Min` not above `Max`.
 - `FieldErrors` is a list of `Field` that is an `error`. Return it only when it holds a field, since an empty one is still a non-nil error. Its text is a count, such as `errcode: 2 fields refused`, and never a path, because a path can hold a map key the client chose.
 

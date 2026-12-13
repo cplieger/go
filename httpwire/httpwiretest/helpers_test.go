@@ -470,6 +470,8 @@ func (fixtureGuard) Codes(a httpwire.Access) []errcode.Code {
 		return nil
 	case httpwire.Key, httpwire.Scoped:
 		return []errcode.Code{"auth_required", "auth_forbidden"}
+	case httpwire.Session:
+		return []errcode.Code{"auth_required"}
 	}
 	return []errcode.Code{"auth_required"}
 }

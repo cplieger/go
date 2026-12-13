@@ -170,6 +170,9 @@ type FactSpec struct {
 	Values []string `json:"values,omitempty"`
 	// Optional lets the fact be absent, for a value that does not exist yet.
 	Optional bool `json:"optional,omitempty"`
+	// Reading marks a value that moves while the condition stands, so a
+	// change in it is not a new state of the condition.
+	Reading bool `json:"reading,omitempty"`
 	// Meaning is one sentence for the API reference.
 	Meaning string `json:"meaning"`
 }

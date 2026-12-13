@@ -46,6 +46,9 @@ func (p *provenance) addType(t reflect.Type, seen map[reflect.Type]bool) {
 		for f := range t.Fields() {
 			p.addType(f.Type, seen)
 		}
+	default:
+		// No other kind reaches a type a wrong-type message names: an
+		// interface decodes into generic maps and slices.
 	}
 }
 

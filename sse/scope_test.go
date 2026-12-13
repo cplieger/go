@@ -376,6 +376,7 @@ func TestScopeHandler_answers(t *testing.T) {
 		{"absent topics", http.MethodPost, "application/json", fmt.Sprintf(`{"conn":%q,"seq":1}`, hello.Conn), "p", http.StatusBadRequest, "scope_invalid"},
 		{"absent seq", http.MethodPost, "application/json", fmt.Sprintf(`{"conn":%q,"topics":[]}`, hello.Conn), "p", http.StatusBadRequest, "scope_invalid"},
 		{"seq zero", http.MethodPost, "application/json", body(0, "[]"), "p", http.StatusBadRequest, "scope_invalid"},
+		{"an unknown member", http.MethodPost, "application/json", fmt.Sprintf(`{"conn":%q,"topics":[],"seq":1,"extra":1}`, hello.Conn), "p", http.StatusBadRequest, "scope_invalid"},
 		{"a topic outside the grammar", http.MethodPost, "application/json", body(1, `["run a"]`), "p", http.StatusBadRequest, "sse_scope"},
 		{"an unknown conn", http.MethodPost, "application/json", `{"conn":"AAAAAAAAAAAAAAAAAAAAAA","seq":1,"topics":[]}`, "p", http.StatusNotFound, "scope_conn"},
 		{"another principal", http.MethodPost, "application/json", body(1, "[]"), "q", http.StatusForbidden, "scope_forbidden"},
@@ -388,6 +389,9 @@ func TestScopeHandler_answers(t *testing.T) {
 			handler.ServeHTTP(w, r)
 			if w.Code != tc.wantStatus || !strings.Contains(w.Body.String(), `"`+tc.wantCode+`"`) {
 				t.Errorf("answered %d %s, want %d %s", w.Code, w.Body.String(), tc.wantStatus, tc.wantCode)
+			}
+			if strings.Contains(w.Body.String(), "extra") {
+				t.Errorf("answer %s names the unknown member", w.Body.String())
 			}
 			if tc.wantStatus == http.StatusMethodNotAllowed && w.Header().Get("Allow") != http.MethodPost {
 				t.Errorf("405 Allow = %q, want POST", w.Header().Get("Allow"))

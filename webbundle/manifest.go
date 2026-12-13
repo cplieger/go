@@ -5,194 +5,106 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"maps"
 	"net/url"
-	"os"
-	"path"
-	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
-
-	"github.com/cplieger/go/httpserver/v3"
+	"unicode"
+	"unicode/utf8"
 )
 
-// srcMember is the manifest member naming an image file.
-const srcMember = "src"
+// The limits of the app's manifest members. The rune caps follow the
+// platforms' displays: Chrome truncates a short_name past about 12
+// characters under a launcher icon, and 45 runes holds every install
+// dialog's name line.
+const (
+	maxName        = 45
+	maxShortName   = 12
+	maxDescription = 300
+	maxShortcuts   = 3
+	maxShortcutURL = 512
+)
 
-// appManifest is the app's manifest file, read and checked.
-type appManifest struct {
-	doc  map[string]any
-	path string
-	srcs []manifestSrc
-}
+// uiIconName is a @cplieger/ui icon's file stem under icons/svg/.
+var uiIconName = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 
-// manifestSrc is one "src" member and the file under Src it names.
-type manifestSrc struct {
-	in   map[string]any // the object holding the member
-	file string
-}
-
-func (b *build) readManifest(name string) (*appManifest, error) {
-	p, err := b.srcFile("manifest", name)
-	if err != nil {
-		return nil, err
-	}
-	body, err := os.ReadFile(filepath.Join(b.src, filepath.FromSlash(p)))
-	if err != nil {
-		return nil, fmt.Errorf("webbundle: manifest %s: %w", p, err)
-	}
-	doc, err := decodeManifest(body)
-	if err == nil {
-		err = checkManifest(doc)
-	}
-	if err != nil {
-		return nil, fmt.Errorf("webbundle: manifest %s: %w", p, err)
-	}
-	m := &appManifest{doc: doc, path: p}
-	return m, b.findSrcs(m, doc)
-}
-
-// decodeManifest reads one JSON object, keeping each number's text.
-func decodeManifest(body []byte) (map[string]any, error) {
-	dec := json.NewDecoder(bytes.NewReader(body))
-	dec.UseNumber()
-	var v any
-	if err := dec.Decode(&v); err != nil {
-		return nil, fmt.Errorf("it is not JSON: %w", err)
-	}
-	if err := dec.Decode(new(any)); !errors.Is(err, io.EOF) {
-		return nil, errors.New("it holds more than one JSON value")
-	}
-	doc, ok := v.(map[string]any)
-	if !ok {
-		return nil, errors.New("it is not a JSON object")
-	}
-	return doc, nil
-}
-
-var hexColour = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
-
-func checkManifest(doc map[string]any) error {
-	if name, _ := doc["name"].(string); strings.TrimSpace(name) == "" {
-		return errors.New(`its "name" is missing, empty or not a string`)
-	}
-	for _, k := range []string{"theme_color", "background_color"} {
-		v, ok := doc[k]
-		if !ok {
-			continue
-		}
-		if s, _ := v.(string); !hexColour.MatchString(s) {
-			return fmt.Errorf("%s is %s, not a #rrggbb colour", k, jsonText(v))
-		}
-	}
-	if _, ok := doc["icons"]; ok {
-		return errors.New(`it holds "icons"; Build writes them from Config.IconPNGs`)
-	}
-	return checkManifestURLs(doc)
-}
-
-// manifestURL is one URL member Build checks, by its place in the manifest.
-type manifestURL struct {
-	at, value string
-	inScope   bool
-}
-
-// checkManifestURLs checks that id, start_url, scope, each shortcut's url
-// and share_target.action are root-relative and that all but id lie inside
-// the scope.
-func checkManifestURLs(doc map[string]any) error {
-	var urls []manifestURL
-	for _, k := range []string{"id", "start_url", "scope"} {
-		v, ok := doc[k]
-		if !ok {
-			continue
-		}
-		u := manifestURL{at: k, inScope: k == "start_url"}
-		if err := urlString(k, v, &u.value); err != nil {
+func checkManifest(m *Manifest) error {
+	for _, f := range []struct {
+		field, value string
+		limit        int
+	}{
+		{"Name", m.Name, maxName},
+		{"ShortName", m.ShortName, maxShortName},
+		{"Description", m.Description, maxDescription},
+	} {
+		if err := checkText("Config.Manifest."+f.field, f.value, f.limit); err != nil {
 			return err
 		}
-		urls = append(urls, u)
 	}
-	more, err := memberURLs(doc)
-	if err != nil {
+	if n := len(m.Shortcuts); n > maxShortcuts {
+		return fmt.Errorf("webbundle: Config.Manifest.Shortcuts holds %d shortcuts, more than %d", n, maxShortcuts)
+	}
+	for i := range m.Shortcuts {
+		if err := checkShortcut(fmt.Sprintf("Config.Manifest.Shortcuts[%d]", i), &m.Shortcuts[i]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func checkShortcut(at string, s *Shortcut) error {
+	if err := checkText(at+".Name", s.Name, maxName); err != nil {
 		return err
 	}
-	urls = append(urls, more...)
-	for _, u := range urls {
-		if err := rootRelative(u.value); err != nil {
-			return fmt.Errorf("%s %q %w", u.at, u.value, err)
-		}
+	var err error
+	if r, ok := control(s.URL); ok {
+		err = fmt.Errorf("holds the control character %U", r)
+	} else if len(s.URL) > maxShortcutURL {
+		err = fmt.Errorf("is %d bytes, over %d", len(s.URL), maxShortcutURL)
+	} else {
+		err = rootRelative(s.URL)
 	}
-	scope, ok := manifestScope(doc)
-	if !ok {
+	if err != nil {
+		return fmt.Errorf("webbundle: %s.URL %q %w", at, s.URL, err)
+	}
+	if !uiIconName.MatchString(s.Icon) {
+		return fmt.Errorf(`webbundle: %s.Icon %q is not a @cplieger/ui icon name such as "library"`, at, s.Icon)
+	}
+	return nil
+}
+
+// checkText checks one member of text a platform shows: present, valid
+// UTF-8, at most limit runes, no control character and no white space at
+// either end.
+func checkText(field, s string, limit int) error {
+	var why string
+	n := utf8.RuneCountInString(s)
+	r, ctl := control(s)
+	switch {
+	case s == "":
+		why = "is empty"
+	case !utf8.ValidString(s):
+		why = "is not valid UTF-8"
+	case n > limit:
+		why = fmt.Sprintf("is %d runes, over %d", n, limit)
+	case ctl:
+		why = fmt.Sprintf("holds the control character %U", r)
+	case strings.TrimSpace(s) != s:
+		why = "starts or ends with white space"
+	default:
 		return nil
 	}
-	for _, u := range urls {
-		if u.inScope && !withinScope(u.value, scope) {
-			return fmt.Errorf("%s %q is outside the scope %q", u.at, u.value, scope)
-		}
-	}
-	return nil
+	return fmt.Errorf("webbundle: %s %q %s", field, s, why)
 }
 
-// memberURLs returns each shortcut's url and share_target.action.
-func memberURLs(doc map[string]any) ([]manifestURL, error) {
-	urls, err := shortcutURLs(doc)
-	if err != nil {
-		return nil, err
-	}
-	v, ok := doc["share_target"]
-	if !ok {
-		return urls, nil
-	}
-	s, ok := v.(map[string]any)
-	if !ok {
-		return nil, fmt.Errorf("share_target is %s, not an object", jsonText(v))
-	}
-	u := manifestURL{at: "share_target.action", inScope: true}
-	if err := urlString(u.at, s["action"], &u.value); err != nil {
-		return nil, err
-	}
-	return append(urls, u), nil
-}
-
-func shortcutURLs(doc map[string]any) ([]manifestURL, error) {
-	v, ok := doc["shortcuts"]
-	if !ok {
-		return nil, nil
-	}
-	list, ok := v.([]any)
-	if !ok {
-		return nil, fmt.Errorf("shortcuts is %s, not an array", jsonText(v))
-	}
-	urls := make([]manifestURL, 0, len(list))
-	for i, item := range list {
-		at := fmt.Sprintf("shortcuts[%d]", i)
-		s, ok := item.(map[string]any)
-		if !ok {
-			return nil, fmt.Errorf("%s is %s, not an object", at, jsonText(item))
+// control returns the first control character of s (U+0000 to U+001F,
+// U+007F to U+009F).
+func control(s string) (rune, bool) {
+	for _, r := range s {
+		if unicode.IsControl(r) {
+			return r, true
 		}
-		u := manifestURL{at: at + ".url", inScope: true}
-		if err := urlString(u.at, s["url"], &u.value); err != nil {
-			return nil, err
-		}
-		urls = append(urls, u)
 	}
-	return urls, nil
-}
-
-func urlString(at string, v any, dst *string) error {
-	if v == nil {
-		return fmt.Errorf("%s is missing", at)
-	}
-	s, ok := v.(string)
-	if !ok {
-		return fmt.Errorf("%s is %s, not a URL string", at, jsonText(v))
-	}
-	*dst = s
-	return nil
+	return 0, false
 }
 
 // rootRelative refuses a URL that is not a path from the origin's root: a
@@ -211,117 +123,76 @@ func rootRelative(s string) error {
 	return nil
 }
 
-// manifestScope is the manifest's navigation scope as the manifest spec
-// processes it (https://www.w3.org/TR/appmanifest/#scope-member): the
-// scope member, else start_url's folder; with neither, it is the folder of
-// the page the app is installed from, which Build cannot know.
-func manifestScope(doc map[string]any) (string, bool) {
-	if s, ok := doc["scope"].(string); ok {
-		return urlPath(s), true
-	}
-	if s, ok := doc["start_url"].(string); ok {
-		p := urlPath(s)
-		return p[:strings.LastIndex(p, "/")+1], true
-	}
-	return "", false
+// webManifest is the manifest Build writes, its members in this order.
+type webManifest struct {
+	ID              string        `json:"id"`
+	Name            string        `json:"name"`
+	ShortName       string        `json:"short_name"`
+	Description     string        `json:"description"`
+	StartURL        string        `json:"start_url"`
+	Scope           string        `json:"scope"`
+	Display         string        `json:"display"`
+	LaunchHandler   launchHandler `json:"launch_handler"`
+	ThemeColor      string        `json:"theme_color"`
+	BackgroundColor string        `json:"background_color"`
+	ColorSchemeDark colourScheme  `json:"color_scheme_dark"`
+	Icons           []webIcon     `json:"icons"`
+	Shortcuts       []webShortcut `json:"shortcuts,omitempty"`
 }
 
-// withinScope is the manifest spec's "within scope": target's path starts
-// with scope's (https://www.w3.org/TR/appmanifest/#dfn-within-scope).
-func withinScope(target, scope string) bool {
-	return strings.HasPrefix(urlPath(target), scope)
+type launchHandler struct {
+	ClientMode string `json:"client_mode"`
 }
 
-// urlPath is a root-relative URL's path, rootRelative having checked it.
-func urlPath(s string) string {
-	u, err := url.Parse(s)
-	if err != nil {
-		return s
-	}
-	return u.EscapedPath()
+type colourScheme struct {
+	ThemeColor      string `json:"theme_color"`
+	BackgroundColor string `json:"background_color"`
 }
 
-// findSrcs records every "src" member in v, at any depth, with the file
-// under Src it names by its path from the manifest's folder, as a browser
-// resolves it against the manifest's URL.
-func (b *build) findSrcs(m *appManifest, v any) error {
-	switch v := v.(type) {
-	case map[string]any:
-		for _, k := range slices.Sorted(maps.Keys(v)) {
-			if err := b.findSrc(m, v, k); err != nil {
-				return err
-			}
-		}
-	case []any:
-		for _, item := range v {
-			if err := b.findSrcs(m, item); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
+type webIcon struct {
+	Src     string `json:"src"`
+	Sizes   string `json:"sizes"`
+	Type    string `json:"type"`
+	Purpose string `json:"purpose,omitempty"`
 }
 
-// findSrc records obj[k] when k is "src", else looks inside it.
-func (b *build) findSrc(m *appManifest, obj map[string]any, k string) error {
-	if k != srcMember {
-		return b.findSrcs(m, obj[k])
-	}
-	file, err := b.srcOf(m.path, obj[k])
-	if err != nil {
-		return err
-	}
-	m.srcs = append(m.srcs, manifestSrc{in: obj, file: file})
-	return nil
+type webShortcut struct {
+	Name  string    `json:"name"`
+	URL   string    `json:"url"`
+	Icons []webIcon `json:"icons"`
 }
 
-func (b *build) srcOf(manifest string, v any) (string, error) {
-	s, _ := v.(string)
-	u, err := url.Parse(s)
-	if s == "" || err != nil || u.Scheme != "" || u.Host != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" ||
-		strings.HasPrefix(s, "/") || strings.ContainsRune(s, '\\') {
-		return "", fmt.Errorf("webbundle: manifest %s: src %s is not a file's path from the manifest's folder", manifest, jsonText(v))
+// writeManifest writes the manifest as a hashed asset, the app's members
+// from b and the icons Build drew; shortcutIcons holds each shortcut
+// icon's served URL by its name.
+func (b *build) writeManifest(t *tree, icons []webIcon, shortcutIcons map[string]string) (string, error) {
+	m := webManifest{
+		ID:              "/",
+		Name:            b.manifest.Name,
+		ShortName:       b.manifest.ShortName,
+		Description:     b.manifest.Description,
+		StartURL:        "/",
+		Scope:           "/",
+		Display:         "standalone",
+		LaunchHandler:   launchHandler{ClientMode: "focus-existing"},
+		ThemeColor:      b.theme.Light.Shell,
+		BackgroundColor: b.theme.Light.Page,
+		ColorSchemeDark: colourScheme{ThemeColor: b.theme.Dark.Shell, BackgroundColor: b.theme.Dark.Page},
+		Icons:           icons,
 	}
-	file, err := b.srcFile("manifest src", path.Join(path.Dir(manifest), u.Path))
-	if err != nil {
-		return "", err
+	for _, s := range b.manifest.Shortcuts {
+		m.Shortcuts = append(m.Shortcuts, webShortcut{Name: s.Name, URL: s.URL, Icons: []webIcon{pngIcon(shortcutIcons[s.Icon], smallIcon, "")}})
 	}
-	if !strings.HasPrefix(httpserver.ContentTypes()[path.Ext(file)], "image/") {
-		return "", fmt.Errorf("webbundle: manifest %s: src %q is not an image file httpserver serves", manifest, s)
-	}
-	return file, nil
-}
-
-// write writes each src file as a hashed asset named by its served URL,
-// adds icons, and writes the manifest as a hashed asset.
-func (m *appManifest) write(t *tree, src string, icons []any) (string, error) {
-	for _, s := range m.srcs {
-		body, err := os.ReadFile(filepath.Join(src, filepath.FromSlash(s.file)))
-		if err != nil {
-			return "", fmt.Errorf("webbundle: manifest src %s: %w", s.file, err)
-		}
-		hashed, err := writeHashedFile(t, s.file, body)
-		if err != nil {
-			return "", err
-		}
-		s.in[srcMember] = servedURL(hashed)
-	}
-	m.doc["icons"] = icons
 	var body bytes.Buffer
 	enc := json.NewEncoder(&body)
 	enc.SetEscapeHTML(false)
 	enc.SetIndent("", "  ")
-	if err := enc.Encode(m.doc); err != nil {
-		return "", fmt.Errorf("webbundle: manifest %s: %w", m.path, err)
+	if err := enc.Encode(m); err != nil {
+		return "", fmt.Errorf("webbundle: the manifest: %w", err)
 	}
 	return t.writeHashed("manifest", ".webmanifest", body.Bytes())
 }
 
-// jsonText is v as JSON, for an error naming a manifest value.
-func jsonText(v any) string {
-	b, err := json.Marshal(v)
-	if err != nil {
-		return fmt.Sprint(v)
-	}
-	return string(b)
+func pngIcon(src string, size int, purpose string) webIcon {
+	return webIcon{Src: src, Sizes: fmt.Sprintf("%[1]dx%[1]d", size), Type: "image/png", Purpose: purpose}
 }

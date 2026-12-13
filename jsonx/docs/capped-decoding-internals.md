@@ -52,7 +52,7 @@ Duplicate keys use one name set per open container. A set of at most 64 names is
 
 ### Text
 
-Every string token, names included, is checked as the pass reads it. `jsontext` itself refuses invalid UTF-8 and an escaped surrogate with no partner, because the pass reads with `AllowInvalidUTF8` off. `jsontext` accepts noncharacters, so under `RefuseNoncharacters` the pass decodes each string's escapes and checks the code points itself, against `unicode.Noncharacter_Code_Point`: U+FDD0 to U+FDEF and every code point whose low 16 bits are FFFE or FFFF, raw or escaped. A string with no escape is checked in place, and one with an escape is unescaped into one buffer the pass reuses, so the check allocates nothing per string. With the field off, a string value is not unescaped at all; only a member name is, for the duplicate-key rule.
+Every string token, names included, is checked as the pass reads it. `jsontext` itself refuses invalid UTF-8 and an escaped surrogate with no partner, because the pass reads with `AllowInvalidUTF8` off, and it accepts noncharacters, which jsonx admits too. A string value is not unescaped at all. A member name with an escape is unescaped into one buffer the pass reuses. The duplicate-key rule, the unknown-member check and the destination-type lookup all read that unescaped text.
 
 The refusal is `ErrInvalidUTF8`, never `ErrMalformed`, though `jsontext` reports both through one error type. Only an unexported error value inside `jsontext` says which fault it was, so on a refusal the pass replays the tokens it read with `AllowInvalidUTF8` on. If the refused token then reads, its text was the only fault. The replay runs only on a refusal, so an accepted document never pays for it.
 
@@ -106,6 +106,7 @@ The fuzz target `FuzzParityWithUnmarshal` decodes arbitrary bytes through a sche
 - An empty object `{}` gives an empty map that is not nil when `prior` is nil, and leaves a non-nil `prior` in place.
 - Keys compare exactly, so `"a"` and `"A"` are two entries.
 - The value function receives the key as well, so a per-key rule needs no second walk.
+- `Map` is a twin of `Array` rather than an exported charge for one entry, so every caller gets the check order and the `json.Unmarshal` semantics from one walk. A map rule this shape does not fit uses the token walk (`Open`, `Key`, `Decode`, `Skip`, `More`, `Close`) and counts its own entries.
 - On an error, the returned map holds the entries decoded so far, as a failed `json.Unmarshal` leaves them in your map. The error is the result.
 
 ### Trailing data
@@ -155,9 +156,9 @@ Under `RefuseUnknownFields`, the same struct plan decides whether a member is kn
 
 Cap and budget errors carry the bound and never document bytes. `ErrArrayCap` and `ErrMapCap` errors also name the container through the `what` argument you pass, and never a map key, because at this boundary the keys are text an attacker shaped.
 
-An `ErrInvalidUTF8` error carries a byte offset at or before the string and never the string or any part of it. An `ErrDuplicateKey` error quotes the repeated key, cut to at most 64 bytes on a rune boundary and rendered with `%q`, which escapes control characters and newlines so the message stays on one line. The key is still document text. If a member name can carry a secret, log the bare sentinel instead of the error, as [Capped decoding](capped-decoding.md#errors) says.
+An `ErrInvalidUTF8` error carries the byte offset of the string's opening quote and never the string or any part of it. An `ErrDuplicateKey` error quotes the repeated key, cut to at most 64 bytes on a rune boundary and rendered with `%q`, which escapes control characters and newlines so the message stays on one line. The key is still document text. If a member name can carry a secret, log the bare sentinel instead of the error, as [Capped decoding](capped-decoding.md#errors) says.
 
-When `Open` or `Key` meets a token of the wrong kind, its error names the token's kind, such as `a string` or `'['`, and never its text. Errors from `encoding/json` itself, such as a syntax error, are returned as they are, or wrapped by `End` when they follow the top-level value.
+When `Open` or `Key` meets a token of the wrong kind, its error names the token's kind, such as `a string` or `'['`, and never its text. Errors from `encoding/json` itself, such as a syntax error, are returned as they are, or, when they follow the top-level value, wrapped by `End` in its `ErrTrailingData` refusal. A read failure after the value with no data before it is not trailing data: `End` wraps the reader's error alone.
 
 Match each class with `errors.Is` through the wrapping error.
 

@@ -1,6 +1,6 @@
 # Rotating and retiring keys
 
-This page covers how an app's key file gets a new key and loses its old one: the two verbs, what each does and refuses, the copies they keep, and what a holder's re-seal hook must do. It is for the person who runs the app and for the developer who wires the verbs into it. The key file itself is in [The key file](key-file.md), and its backups in [Durability and backups](durability.md).
+This page covers how an app's key file gets a new key and loses its old one. It covers the two verbs, what each does and refuses, the copies they keep, and what a holder's re-seal hook must do. It is for the person who runs the app and for the developer who wires the verbs into it. The key file itself is in [The key file](key-file.md), and its backups in [Durability and backups](durability.md).
 
 ## The two verbs
 
@@ -9,7 +9,7 @@ A key file changes keys only through these two verbs:
 - **`rotate-key`**, the host command `RunRotateKey` runs, with the app stopped. It makes a new current key, keeps the old one as the previous key, and seals every holder's stored values again under the new key. It never retires the previous key. In an app built on bolttable it is `store rotate-key`.
 - **`admin retire-key`**, the running app's admin verb, which calls `RetireKey`. It removes the previous key once nothing needs it, and refuses until then.
 
-Run `rotate-key` only from the host command that holds the app's store leases, never in the running app, so no running app seals under the old key while the hooks re-seal.
+Run `rotate-key` only from the host command that holds the app's store leases, never in the running app. Then no running app seals under the old key while the hooks re-seal.
 
 ## The order of a rotation
 
@@ -26,7 +26,9 @@ An unexpired session, sign-in cookie or other expiring value never stops `rotate
 
 ## The longest ttl
 
-The retire's wait covers every value sealed under the bound the rotation recorded or the running key file's own, and the key file's `Sealer` enforces that bound at `Seal`. A value sealed under a larger bound that was lowered at or before the rotation is the operator's to wait out, as below. Open the key file with `OpenKeyFile(ctx, path, sealed.WithLongestTTL(d))`, where `d` is the longest ttl any code passes to `Seal` on the key file's `Sealer`: the app's own sessions and flows, and every library the app hands that `Sealer` to. A value on a `Sealer` from `Derive`, such as httpwire's page cursors, is not counted. The host command that runs `rotate-key` and the running app pass the same `d`, from the app's configuration. `KeyFile.LongestTTL` reads it back, so the program that composes both can compare them.
+The retire's wait covers every value sealed under the bound the rotation recorded or the running key file's own. The key file's `Sealer` enforces that bound at `Seal`. A value sealed under a larger bound that was lowered at or before the rotation is the operator's to wait out, as below.
+
+Open the key file with `OpenKeyFile(ctx, path, sealed.WithLongestTTL(d))`, where `d` is the longest ttl any code passes to `Seal` on the key file's `Sealer`. That covers the app's own sessions and flows, and every library the app hands that `Sealer` to. A value on a `Sealer` from `Derive`, such as httpwire's page cursors, is not counted. The host command that runs `rotate-key` and the running app pass the same `d`, from the app's configuration. `KeyFile.LongestTTL` reads it back, so the program that composes both can compare them.
 
 - The key file's `Sealer` refuses a `Seal` whose ttl is over `d` with `ErrLongTTL`. A key file opened with no bound, or with one under a second, refuses every `Seal`. `SealAtRest` takes no bound. A missed issuer therefore fails at its first `Seal`, in the app's tests, instead of outliving the retire.
 - `rotate-key` records the offline key file's `d` in the rotation record, in whole seconds rounded up, when the record first names the new key.
@@ -53,7 +55,7 @@ The retire's wait covers every value sealed under the bound the rotation recorde
 
 Every run after the rotation landed uses `before-C`, read without being written, as the key file before the rotation: a hook gets it as `ResealInput.Before`. A missing `before-C`, or one holding other ids, stops the run with exit 5 and `ErrCopyMismatch`. Put back its off-host copy and run `rotate-key` again. The live key file is never rolled back to it.
 
-An adopted rotation records the run's own time as its rotation time, later than the real one, so the retire's wait only gets longer, and the run's own bound.
+An adopted rotation records the run's own time and bound. That time is later than the real one, so the retire's wait only gets longer.
 
 ## Exit codes
 
@@ -65,13 +67,24 @@ An adopted rotation records the run's own time as its rotation time, later than 
 | 4 | a check failed before the rotation, nothing changed in the key file: a copy that does not hold the key ids it should, or a hook's fault in the pre-check |
 | 5 | did not finish: an I/O failure, a write not reported durable, a hook's fault, values that open under no key found after the rotation, the completion check, a copy check after the rotation, or a signal. Run `rotate-key` again to resume |
 
-Exit 3, locked, belongs to a host command that answers it before `rotate-key` runs, such as bolttable's store command when the app still holds its store. "Nothing changed" counts the key file and the stores: a copy or record written before a refusal is progress, and the next run reuses it.
+Exit 3, locked, belongs to a host command that answers it before `rotate-key` runs. An example is bolttable's store command when the app still holds its store. The phrase "Nothing changed" counts the key file and the stores. A copy or record written before a refusal is progress, and the next run reuses it.
 
 ## What it prints
 
-stdout holds one line per step: the case it took (`case: fresh`, `case: Rotate never landed`, `case: resumed after Rotate`, `case: check again`, `case: copy taken` or `case: rotated outside rotate-key, adopted`), each copy's name in the rotation directory with the key ids it holds, each hook's name with how many values it sealed again, and on exit 0 the line `rotated at <time>; retire after this plus the larger of the recorded and live ttl bounds`: the recorded bound is the record's `ttl`, and the live one is the `WithLongestTTL` of the key file `admin retire-key` opens.
+stdout holds one line per step:
 
-stderr holds a refusal: a first line `rotate-key: <name>` with the error's name, a line per fact the command computed (key ids, hook names, counts, a value's reference, a copy's name), then a last line `fix: <fix>` with the fix below. Neither stream holds a key, a sealed value, a value's plaintext, the key file's path or an error's own text, which can carry the path or a holder's detail. A reference is printed in Go's quoted form, with every byte outside printable ASCII escaped. Neither verb writes a log line: `rotate-key` reports on its two streams, and `RetireKey` returns its report or refusal to the admin verb that calls it, which logs it.
+- The case it took: `case: fresh`, `case: Rotate never landed`, `case: resumed after Rotate`, `case: check again`, `case: copy taken` or `case: rotated outside rotate-key, adopted`.
+- Each copy's name in the rotation directory, with the key ids it holds.
+- Each hook's name, with how many values it sealed again.
+- On exit 0, the line `rotated at <time>; retire after this plus the larger of the recorded and live ttl bounds`. The recorded bound is the record's `ttl`, and the live one is the `WithLongestTTL` of the key file `admin retire-key` opens.
+
+stderr holds a refusal:
+
+- A first line `rotate-key: <name>` with the error's name.
+- A line per fact the command computed (key ids, hook names, counts, a value's reference, a copy's name).
+- A last line `fix: <fix>` with the fix below.
+
+Neither stream holds a key, a sealed value, a value's plaintext, the key file's path or an error's own text. That text can carry the path or a holder's detail. A reference is printed in Go's quoted form, with every byte outside printable ASCII escaped. Neither verb writes a log line. `rotate-key` reports on its two streams, and `RetireKey` returns its report or refusal to the admin verb that calls it, which logs it.
 
 | Error | Fix |
 | --- | --- |
@@ -90,18 +103,20 @@ stderr holds a refusal: a first line `rotate-key: <name>` with the error's name,
 | `stopped` | run rotate-key again, which resumes where it stopped |
 | `I/O error` | run rotate-key again, which resumes where it stopped |
 
-`I/O error` is followed by the system's error text, such as `input/output error`, when it has one. `ErrUnopenable` names each value that opens under no key the file holds, by the reference its hook gives, such as a settings path or a user id. Clearing it is the app's own step: the admin channel's reset for a second factor, and clearing that path for a settings secret.
+`I/O error` is followed by the system's error text, such as `input/output error`, when it has one. `ErrUnopenable` names each value that opens under no key the file holds. It names each by the reference its hook gives, such as a settings path or a user id. Clearing it is the app's own step: the admin channel's reset for a second factor, and clearing that path for a settings secret.
 
 ### Deciding which key file is right
 
-`ErrRotationUnknown` means the key file and the record disagree, and sealed does not guess, since a wrong guess rolls back the keys a store is sealed under. The rotation directory names every copy by the key id it holds. With the app stopped:
+`ErrRotationUnknown` means the key file and the record disagree, and sealed does not guess. A wrong guess rolls back the keys a store is sealed under. The rotation directory names every copy by the key id it holds. With the app stopped:
 
-1. With the key file holding two keys and no record, a rotation outside these verbs left it: place the copy taken before that rotation, which holds the old key alone, at `before-<old id>`, moving aside any other file there first, and run `rotate-key` again.
+1. With the key file holding two keys and no record, a rotation outside these verbs left it. First move aside any other file at `before-<old id>`. Then place there the copy taken before that rotation, which holds the old key alone, and run `rotate-key` again.
 2. Otherwise, decide from the copies and the app's data backups which key file the stores are sealed under. Restore that one as [Backup and restore](durability.md#backup-and-restore) says, move the record aside, and run `rotate-key` again.
 
 ## The rotation directory
 
-The verbs keep their progress and their copies in the key file's path with `.rotation` added, inside the key directory: for `/keys/sealed.key`, `/keys/sealed.key.rotation/`. It is made at 0700 on first use and refused (`ErrUnsafeKeyFile`) when it is a symlink, not a directory, another user's or open to group or other. Its files are 0600, written whole and synced before the next step. Their format is in [Key file and sealed value formats](format.md#the-rotation-directory). Its copies hold usable keys: keep the directory out of served roots and data backups, as [Backup and restore](durability.md#backup-and-restore) says.
+The verbs keep their progress and their copies in the key file's path with `.rotation` added, inside the key directory. For `/data/keys/sealed.key`, it is `/data/keys/sealed.key.rotation/`. It is made at 0700 on first use. It is refused (`ErrUnsafeKeyFile`) when it is a symlink, not a directory, another user's or open to group or other.
+
+Its files are 0600, written whole and synced before the next step. Their format is in [Key file and sealed value formats](format.md#the-rotation-directory). Its copies hold usable keys. Keep the directory out of every root the app serves, and encrypt a data backup that holds it, as [Backup and restore](durability.md#backup-and-restore) says.
 
 | Name | Written by | Holds | Needed for |
 | --- | --- | --- | --- |
@@ -110,23 +125,24 @@ The verbs keep their progress and their copies in the key file's path with `.rot
 | `after-<new id>` | `rotate-key`, after the rotation | both keys | the retire's check, and restoring a data backup taken between the rotation and the retire |
 | `retired-<new id>` | `admin retire-key`, after the retire | the new key alone | the next change, and restoring a data backup taken after the retire |
 
-A copy is written only where nothing is, then read back and checked byte for byte against the key file and against the key ids it should hold. No copy is ever written over or installed as the key file. A copy that is missing, differs or holds other ids is `ErrCopyMismatch`.
+A copy is written only where nothing is. It is then read back and checked byte for byte against the key file and against the key ids it should hold. No copy is ever written over or installed as the key file. A copy that is missing, differs or holds other ids is `ErrCopyMismatch`.
 
-The copies stay until you remove them: sealed cannot see which backups still need which key. That has a cost. The directory keeps every old key beside the current one, so anyone who can read the key mount can also open the older data backups. So:
+The copies stay until you remove them: sealed cannot see which backups still need which key. That has a cost. The directory keeps every old key beside the current one. So anyone who can read the key directory, or a data backup that holds it, can also open the older data backups. So:
 
-- **Keep an off-host copy of each copy beside the data backups it opens.** A lost key mount then does not lose the key an older backup needs.
+- **Keep an off-host copy of each copy beside the data backups it opens**. A lost data volume then does not lose the key an older backup needs.
 - Keep each copy where only the people who may read every sealed value can reach it, apart from the data's own backup.
 - To narrow the exposure, remove a copy here once its off-host copy is made and the retire is done.
 
 ## The re-seal hook
 
-Each holder of the key file, a store or file whose values are sealed under it, gives `rotate-key` a `ResealHook` under its holder name: 1 to 257 bytes of a-z, 0-9 and `._/-`. The same name keys its count for `admin retire-key`. Both verbs take at most 4,096 holders.
+Each holder of the key file, a store or file whose values are sealed under it, gives `rotate-key` a `ResealHook` under its holder name. The name is 1 to 257 bytes of a-z, 0-9 and `._/-`. The same name keys its count for `admin retire-key`. Both verbs take at most 4,096 holders.
 
 - `Pending` counts the holder's values that need the previous key (`Stale`) and names those that open under no key (`Unopenable`). It writes nothing. `Reseal` seals each stale value again under its own purpose and answers how many. A second call answers 0. Both run in name order, `Pending` before and after `Reseal`.
 - Both see only values sealed with `SealAtRest`. An expiring value is never counted, sealed again or named.
-- Each call judges against the key file as it stands at that call. A holder whose store keeps per-open state opens the store inside each call, so a hook built before the rotation still counts what the rotation made stale.
-- A holder on the key file's own `Sealer` judges a value with `ResealInput.Sealer`: current true is current, current false is stale, and no open is unopenable. A holder on a `Sealer` from `Derive` judges with `ResealInput.Before.Derive(label)` and `ResealInput.Sealer.Derive(label)`: a value that opens under the second is current, one that opens only under the first is stale, and one that opens under neither is unopenable.
-- A reference names a value the operator can clear, such as a settings path, a user id or a record id: never a value, a URL or stored bytes.
+- Each call judges against the key file as it stands at that call. A holder whose store keeps per-open state opens the store inside each call. So a hook built before the rotation still counts what the rotation made stale.
+- A holder on the key file's own `Sealer` judges a value with `ResealInput.Sealer`. There, current true is current, current false is stale, and no open is unopenable.
+- A holder on a `Sealer` from `Derive` judges with `ResealInput.Before.Derive(label)` and `ResealInput.Sealer.Derive(label)`. A value that opens under the second is current, and one that opens only under the first is stale. One that opens under neither is unopenable.
+- A reference names a value the operator can clear, such as a settings path, a user id or a record id. A reference is never a value, a URL or stored bytes.
 - A holder that stores a `MAC` tag makes it again in `Reseal`.
 - A hook seals and writes only its own holder's values.
 
@@ -141,9 +157,11 @@ Each holder of the key file, a store or file whose values are sealed under it, g
 5. The larger of the bound the rotation recorded and the key file's own has passed since the recorded rotation time.
 6. Every holder's count, judged with `before-<old id>` as `ResealInput.Before`, is zero, and the counts' holder names are exactly the record's hook names.
 
-Then it removes the previous key from the key file, from the `Sealer` the app already holds at once, and takes `retired-<new id>`, checked to hold the new key alone. A call stopped after the key file changed finishes on the next call. While the running app still holds both keys, because the key file's write landed and was not reported durable, the next call finishes that write without checking conditions 4 to 6 again: the key file already holds the new key alone, so `after-<new id>` no longer matches it. After a restart the key file holds the new key alone, and condition 1 applies.
+Then it removes the previous key from the key file, and at once from the `Sealer` the app already holds. It takes `retired-<new id>`, checked to hold the new key alone. A call stopped after the key file changed finishes on the next call.
 
-A refusal is a `*RetireRefusalError` carrying facts, never prose: its code, the key ids, the copy that failed its check, the time the wait ends and each holder's count. `key_copy_mismatch` has one fix per copy, so its `Copy` picks the row.
+The running app can still hold both keys, when the key file's write landed and was not reported durable. In that case, the next call finishes that write without checking conditions 4 to 6 again. The key file already holds the new key alone, so `after-<new id>` no longer matches it. After a restart the key file holds the new key alone, and condition 1 applies.
+
+A refusal is a `*RetireRefusalError` carrying facts, never prose. The facts are its code, the key ids, the copy that failed its check, the time the wait ends and each holder's count. `key_copy_mismatch` has one fix per copy, so its `Copy` picks the row.
 
 | Code | Copy | Error | Fix |
 | --- | --- | --- | --- |
@@ -157,8 +175,12 @@ A refusal is a `*RetireRefusalError` carrying facts, never prose: its code, the 
 
 ### Why the retire needs no restart
 
-`RetireKey` rebuilds nothing a `Sealer` from `Derive` holds, and that is safe for one reason: `Derive` follows only the current key, and the retire removes only the previous one, so no derived key changes. Stored values sit on the key file's own `Sealer`, which the retire updates in place. No exported call rotates a key in a running process, so this holds for every app.
+`RetireKey` rebuilds nothing a `Sealer` from `Derive` holds, and that is safe for one reason. `Derive` follows only the current key, and the retire removes only the previous one, so no derived key changes. Stored values sit on the key file's own `Sealer`, which the retire updates in place. No exported call rotates a key in a running process, so this holds for every app.
 
 ## After a leaked key
 
-A rotation does not hide a value that was already exposed: whoever read the old key can still open every value sealed under it, in the store and in every backup. After a leaked key, rotate and retire as above, and also replace each secret at its source: re-enrol every authenticator, revoke and reissue every forge or API token, and change every password a sealed value held.
+A rotation does not hide a value that was already exposed. Whoever read the old key can still open every value sealed under it, in the store and in every backup. After a leaked key, rotate and retire as above, and also replace each secret at its source:
+
+- Re-enrol every authenticator.
+- Revoke and reissue every forge or API token.
+- Change every password a sealed value held.

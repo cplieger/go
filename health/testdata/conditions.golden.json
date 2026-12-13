@@ -9,6 +9,7 @@
         {
           "name": "in_use_bytes",
           "kind": "number",
+          "reading": true,
           "meaning": "Bytes the store holds."
         },
         {

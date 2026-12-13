@@ -84,6 +84,8 @@ func FuzzClassify(f *testing.F) {
 			if fm.Host == "" {
 				t.Errorf("Host empty for ClassAbsolute input %q", raw)
 			}
+		case ClassHiddenHost, ClassProtocolRelative, ClassSchemelessHost:
+			// Host may be empty or set in these classes.
 		}
 		if fm.HostUnrecoverable && fm.Class != ClassSchemelessHost && fm.Class != ClassHiddenHost {
 			t.Errorf("HostUnrecoverable set on class %v, want only the authority-reparse classes", fm.Class)

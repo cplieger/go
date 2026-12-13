@@ -110,7 +110,7 @@ func socks5Request(target tunnelTarget, port uint16) []byte {
 	req := []byte{socksVersion, socksConnect, 0}
 	switch {
 	case target.name != "":
-		req = append(req, socksATypDomain, byte(len(target.name))) //nolint:gosec // canonicalFixedHosts holds names to maxDNSName bytes
+		req = append(req, socksATypDomain, byte(len(target.name))) //nolint:gosec // fixedName returns names the address check holds to maxDNSName bytes
 		req = append(req, target.name...)
 	case target.ip.Is4():
 		req = append(req, socksATypIPv4)

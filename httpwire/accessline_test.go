@@ -1,0 +1,99 @@
+package httpwire_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"log/slog"
+	"net/http"
+	"testing"
+
+	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/httpserver/v3"
+	"github.com/cplieger/go/httpwire"
+)
+
+// refusingGuard is fixtureGuard refusing with the code a request's
+// Guard-Answer header names.
+type refusingGuard struct{ fixtureGuard }
+
+func (g refusingGuard) Admit(r *http.Request, scheme string, a httpwire.Access, head bool) httpwire.Admission {
+	if code := r.Header.Get(hGuard); code != "" {
+		return httpwire.Refuse(httpwire.Anonymous(), &httpwire.Error{Code: errcode.Code(code)}, `Cookie realm="fixture"`)
+	}
+	return g.fixtureGuard.Admit(r, scheme, a, head)
+}
+
+// accessLine answers the attributes of the one access line httpserver's
+// Logging writes for r through api.
+func accessLine(t *testing.T, api http.Handler, r *http.Request) (status int, attrs map[string]any) {
+	t.Helper()
+	var buf bytes.Buffer
+	logged := httpserver.Logging(httpserver.WithLogger(slog.New(slog.NewJSONHandler(&buf, nil))))(api)
+	status = answer(logged, r).Code
+	var line map[string]any
+	for l := range bytes.Lines(buf.Bytes()) {
+		var m map[string]any
+		if json.Unmarshal(l, &m) == nil && m["request_id"] != nil && m["status"] != nil {
+			if line != nil {
+				t.Fatalf("two access lines in %s", buf.String())
+			}
+			if bytes.Count(l, []byte(`"code":`)) > 1 {
+				t.Errorf("the access line names a code twice: %s", l)
+			}
+			line = m
+		}
+	}
+	if line == nil {
+		t.Fatalf("no access line in %q", buf.String())
+	}
+	return status, line
+}
+
+// Every refusal httpwire writes puts its code, and only its code, on the
+// request's access line; an answer that is not a refusal puts none.
+func TestRefusalCodeOnTheAccessLine(t *testing.T) {
+	for name, c := range map[string]struct {
+		r    func() *http.Request
+		want string
+	}{
+		"a cross-site write": {func() *http.Request { return exportWrite("Cookie", "sid=s1", "Sec-Fetch-Site", "cross-site") }, "cross_origin_refused"},
+		"a malformed body":   {func() *http.Request { return request(http.MethodPatch, "/api/settings", `{`) }, "bad_body"},
+		"a guard refusal":    {func() *http.Request { return request(http.MethodGet, "/api/jobs", "", hGuard, "auth_required") }, "auth_required"},
+		"an unknown path":    {func() *http.Request { return request(http.MethodGet, "/api/nothing/here", "") }, "not_found"},
+		"a 200":              {func() *http.Request { return request(http.MethodGet, "/api/jobs", "") }, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tc := newCase(t)
+			tc.opts["guard"] = httpwire.WithGuard(refusingGuard{})
+			status, line := accessLine(t, tc.mustBuild(t), c.r())
+			got, _ := line["code"].(string)
+			if got != c.want {
+				t.Errorf("access line code %q (status %d), want %q: %v", got, status, c.want, line)
+			}
+			for _, k := range []string{"message", "fields", "detail", "remediation"} {
+				if _, ok := line[k]; ok {
+					t.Errorf("access line carries %s: %v", k, line)
+				}
+			}
+		})
+	}
+}
+
+// A replayed refusal was written by the first run, so the replay puts the
+// kept code on its own access line.
+func TestReplayedRefusalCodeOnTheAccessLine(t *testing.T) {
+	kf := newKeyed(t, httpwire.IdempotencyOptions{}, nil)
+	kf.quick = func(context.Context, httpwire.Call[noP, noQ, jobBody, noH]) (jobAnswer, error) {
+		return jobAnswer{}, &httpwire.Error{Code: "queue_full", Message: "the queue is full"}
+	}
+	for _, run := range []string{"the first run", "the replay"} {
+		_, line := accessLine(t, kf.api, kf.request(http.MethodPost, "/api/jobs/quick", `{"kind":"a","size":1}`, testKey("r")))
+		if got, _ := line["code"].(string); got != "queue_full" {
+			t.Errorf("%s: access line code %q, want queue_full: %v", run, got, line)
+		}
+	}
+	if kf.runsOf("jobs.quick") != 1 {
+		t.Errorf("%d runs, want one run and a replay", kf.runsOf("jobs.quick"))
+	}
+}

@@ -1178,19 +1178,30 @@ func mallocsOver(n int, f func()) uint64 {
 // allocBytesPerRun is the bytes twin of [testing.AllocsPerRun]. It exists
 // because a parse that clones its input moves BYTES while leaving the
 // allocation count untouched, so a contract written only on the count cannot
-// see that class at all. Same shape as AllocsPerRun: one settling run, then the
-// delta over n runs measured from a known GC point.
+// see that class at all. One run first settles any lazy initialisation.
+// TotalAlloc is process-wide, so another goroutine's allocation during the loop
+// lands in the delta. That noise only ever adds bytes, so the least of
+// allocTrials trials is the closest reading of f's own cost, and a real cost
+// shows in every trial. GOMAXPROCS is 1 for the call, as in AllocsPerRun.
 func allocBytesPerRun(n int, f func()) uint64 {
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(1))
 	f()
-	runtime.GC()
-	var before, after runtime.MemStats
-	runtime.ReadMemStats(&before)
-	for range n {
-		f()
+	least := uint64(math.MaxUint64)
+	for range allocTrials {
+		var before, after runtime.MemStats
+		runtime.GC()
+		runtime.ReadMemStats(&before)
+		for range n {
+			f()
+		}
+		runtime.ReadMemStats(&after)
+		least = min(least, (after.TotalAlloc-before.TotalAlloc)/uint64(n))
 	}
-	runtime.ReadMemStats(&after)
-	return (after.TotalAlloc - before.TotalAlloc) / uint64(n)
+	return least
 }
+
+// allocTrials is how many trials allocBytesPerRun takes the least of.
+const allocTrials = 5
 
 // TestParseRetryAfterRefusesAPaddedZoneOffset pins the one input where
 // maxRetryAfterDateLen changes behaviour, so the change stays a decision on the

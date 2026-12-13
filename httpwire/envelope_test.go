@@ -73,22 +73,22 @@ func writerCases(t *testing.T) []writerCase {
 		},
 		{
 			name: "catalog-bad-body-fields", status: 400,
-			write: catalogWrites(t, &httpwire.Error{Code: "bad_body", Message: "Fix the marked fields.", Fields: []httpwire.FieldError{
-				{Path: "retention.days", Code: "range", Message: "Use 1 to 400."},
-				{Path: "items[1].key", Code: "required", Message: "Name the key."},
+			write: catalogWrites(t, &httpwire.Error{Code: "bad_body", Message: "Fix the marked fields.", Fields: []errcode.Field{
+				{Path: "retention.days", Code: errcode.FieldRange},
+				{Path: "items[1].key", Code: errcode.FieldRequired},
 			}}),
-			want: httpwire.Envelope{Code: "bad_body", Message: "Fix the marked fields.", Remediation: words("bad_body"), RequestID: "req-1", Fields: []httpwire.FieldError{
-				{Path: "retention.days", Code: "range", Message: "Use 1 to 400."},
-				{Path: "items[1].key", Code: "required", Message: "Name the key."},
+			want: httpwire.Envelope{Code: "bad_body", Message: "Fix the marked fields.", Remediation: words("bad_body"), RequestID: "req-1", Fields: []httpwire.EnvelopeField{
+				{Path: "retention.days", Code: "range", Message: "The value is outside the field's range."},
+				{Path: "items[1].key", Code: "required", Message: "The field is required."},
 			}},
 		},
 		{
 			name: "catalog-field-range", status: 400,
-			write: catalogWrites(t, &httpwire.Error{Code: "bad_body", Message: "Fix the marked fields.", Fields: []httpwire.FieldError{
-				httpwire.OutOfRange("tags", 1, 8, httpwire.RangeItems),
+			write: catalogWrites(t, &httpwire.Error{Code: "bad_body", Message: "Fix the marked fields.", Fields: []errcode.Field{
+				{Path: "tags", Code: errcode.FieldRange, Range: &errcode.Range{Min: new(int64(1)), Max: new(int64(8)), Of: errcode.RangeItems}},
 			}}),
-			want: httpwire.Envelope{Code: "bad_body", Message: "Fix the marked fields.", Remediation: words("bad_body"), RequestID: "req-1", Fields: []httpwire.FieldError{
-				{Path: "tags", Code: "range", Message: "1 to 8 items", Range: &httpwire.FieldRange{Min: new(int64(1)), Max: new(int64(8)), Of: httpwire.RangeItems}},
+			want: httpwire.Envelope{Code: "bad_body", Message: "Fix the marked fields.", Remediation: words("bad_body"), RequestID: "req-1", Fields: []httpwire.EnvelopeField{
+				{Path: "tags", Code: "range", Message: "The value is outside the field's range.", Range: &httpwire.EnvelopeRange{Min: new(int64(1)), Max: new(int64(8)), Of: errcode.RangeItems}},
 			}},
 		},
 		{
@@ -503,9 +503,9 @@ func TestDecodeEnvelopeBounds(t *testing.T) {
 // WriteError keeps an envelope within MaxEnvelopeBytes, as both decoders
 // refuse a longer one: it cuts the fields to fit.
 func TestWriteErrorFitsTheEnvelopeBudget(t *testing.T) {
-	fields := make([]httpwire.FieldError, 100)
+	fields := make([]errcode.Field, 100)
 	for i := range fields {
-		fields[i] = httpwire.FieldError{Path: "p", Code: "required", Message: strings.Repeat("<", 4096)}
+		fields[i] = errcode.Field{Path: strings.Repeat("p", 4096), Code: errcode.FieldRequired}
 	}
 	rec := httptest.NewRecorder()
 	newCatalog(t).WriteError(rec, requestWithID(t, "req-1"), &httpwire.Error{Code: "bad_body", Message: "x", Fields: fields})

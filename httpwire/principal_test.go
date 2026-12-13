@@ -595,7 +595,7 @@ func TestNewRefusesAMissingPrincipalOption(t *testing.T) {
 		edit func(*apiCase)
 		want string
 	}{
-		"a protected row with no guard": {func(c *apiCase) { delete(c.opts, "guard") }, "needs WithGuard"},
+		"a protected row with no guard": {func(c *apiCase) { delete(c.opts, "guard") }, "needs a guard: pass WithGuard"},
 		"a protected row with no owner": {func(c *apiCase) { delete(c.opts, "cursorOwner") }, "needs WithCursorOwner"},
 		"a key row with no key rate":    {func(c *apiCase) { acceptKeyRow(c); delete(c.opts, "keyRate") }, "needs WithKeyRate"},
 		"an in-row action with no PersonGuard": {func(c *apiCase) {

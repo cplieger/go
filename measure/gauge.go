@@ -26,7 +26,7 @@ func NewGauge(name, help string, unit Unit, opts ...Option) *Gauge {
 	o := applyOptions(opts)
 	g := &Gauge{name: name, help: help}
 	g.meta.fill(name, help, KindGauge, unit, nil, &o)
-	g.err = firstErr(checkMetricName(name), checkOptionFits(name, &o, false, -1),
+	g.err = firstErr(checkMetricName(name), checkValues(name, KindGauge, nil, &o), checkOptionFits(name, &o, false, -1),
 		checkDeclaration(name, KindGauge, unit, nil, &o))
 	return g
 }
@@ -98,12 +98,13 @@ type LabeledGauge struct {
 }
 
 // NewLabeledGauge creates a labeled gauge whose values are in unit.
-// [WithSeed] creates label sets at 0. With no labels it holds at most one
-// series, which Delete takes off the page. Construction through
-// NewLabeledGauge is mandatory: the zero LabeledGauge has a nil series map
-// and panics on the first record. An invalid declaration, including more
-// than 8 labels, is captured into the gauge rather than panicking: the gauge
-// records nothing and the error surfaces at registration.
+// [WithSeed] and [WithValues] create label sets at 0. With no labels it
+// holds at most one series, which Delete takes off the page. Construction
+// through NewLabeledGauge is mandatory: the zero LabeledGauge has a nil
+// series map and panics on the first record. An invalid declaration,
+// including more than 8 labels, is captured into the gauge rather than
+// panicking: the gauge records nothing and the error surfaces at
+// registration.
 func NewLabeledGauge(name, help string, unit Unit, labels []string, opts ...Option) *LabeledGauge {
 	help = sanitizeHelp(help)
 	o := applyOptions(opts)
@@ -115,10 +116,10 @@ func NewLabeledGauge(name, help string, unit Unit, labels []string, opts ...Opti
 	}
 	lg.name = name
 	lg.meta.fill(name, help, KindGauge, unit, owned, &o)
-	lg.err = firstErr(err, checkOptionFits(name, &o, false, len(owned)),
+	lg.err = firstErr(err, checkValues(name, KindGauge, owned, &o), checkOptionFits(name, &o, false, len(owned)),
 		checkDeclaration(name, KindGauge, unit, owned, &o))
 	if lg.err == nil {
-		for _, set := range o.seeds {
+		for set := range seedSets(lg.meta.values, o.seeds, len(owned)) {
 			lg.Set(0, set...)
 		}
 	}
@@ -136,14 +137,14 @@ func (lg *LabeledGauge) declared() *declMeta {
 }
 
 // Set sets the gauge for the given label values. It panics on a label-arity
-// mismatch. A gauge carrying a construction error records nothing (one
-// warning on the first drop).
+// mismatch or a value outside its label's [WithValues] list. A gauge carrying
+// a construction error records nothing (one warning on the first drop).
 func (lg *LabeledGauge) Set(v float64, labelVals ...string) {
 	if lg.err != nil {
 		warnInertOnce(lg.err, &lg.warned)
 		return
 	}
-	key := labelKeyFor(lg.labels, labelVals)
+	key := labelKeyFor(lg.labels, lg.meta.values, labelVals)
 	if ptr, loaded := lg.loadOrStore(lg.vals, &key,
 		func() *atomic.Uint64 { u := &atomic.Uint64{}; u.Store(math.Float64bits(v)); return u }); loaded {
 		ptr.Store(math.Float64bits(v))
@@ -158,7 +159,8 @@ func (lg *LabeledGauge) Reset() {
 }
 
 // Delete removes a single label combination from the gauge.
-// It panics if the number of label values does not match the label count.
+// It panics if the number of label values does not match the label count or
+// a value is outside its label's [WithValues] list.
 // Label values are sanitized to valid UTF-8 the same way recording sanitizes
 // them, so Delete called with the original raw values removes the series
 // recording created. A gauge carrying a construction error has no series, so
@@ -167,5 +169,5 @@ func (lg *LabeledGauge) Delete(labelVals ...string) {
 	if lg.err != nil {
 		return
 	}
-	lg.deleteSeries(lg.vals, lg.labels, labelVals)
+	lg.deleteSeries(lg.vals, lg.labels, lg.meta.values, labelVals)
 }

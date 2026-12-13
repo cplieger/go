@@ -74,6 +74,7 @@ func TestTypedStageRefusalsAreKept(t *testing.T) {
 		"a query value its type refuses": {"/api/jobs/j/retry?mode=" + strings.Repeat("m", 17), valid, http.StatusBadRequest, "bad_query"},
 		"an unknown query parameter":     {"/api/jobs/j/retry?zz=1", valid, http.StatusBadRequest, "bad_query"},
 		"a body its type refuses":        {"/api/jobs/j/retry", `{"kind":1,"size":1}`, http.StatusBadRequest, "invalid_body"},
+		"a null on a pointer member":     {"/api/jobs/j/retry", `{"kind":"a","size":1,"tag":null}`, http.StatusBadRequest, "invalid_body"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			kf := newKeyed(t, httpwire.IdempotencyOptions{}, nil)

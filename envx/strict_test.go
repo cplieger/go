@@ -179,9 +179,9 @@ func TestBoolAndBoolStrictAgreeOnMalformed(t *testing.T) {
 			if got := Bool("ENVX_TEST_BOOL_AGREE_BAD", false); got {
 				t.Errorf("Bool did not fall back to false for %q", value)
 			}
-			if rec.count("malformed") != 2 {
-				t.Errorf("Bool warns = %d, want 2 (one per call); BoolStrict must add none: %v",
-					rec.count("malformed"), rec.msgs)
+			if n := rec.count("envx.value.malformed"); n != 2 || len(rec.msgs) != 2 {
+				t.Errorf("Bool warns = %d of %d records, want 2 of 2 (one per call); BoolStrict must add none: %v",
+					n, len(rec.msgs), rec.msgs)
 			}
 		})
 	}

@@ -1,4 +1,4 @@
 {
-  "body": "{\"code\":\"bad_body\",\"message\":\"Fix the marked fields.\",\"remediation\":\"Fix the request body as the fields describe, then resend it.\",\"fields\":[{\"path\":\"tags\",\"code\":\"range\",\"message\":\"1 to 8 items\",\"range\":{\"min\":1,\"max\":8,\"of\":\"items\"}}],\"request_id\":\"req-1\"}\n",
+  "body": "{\"code\":\"bad_body\",\"message\":\"Fix the marked fields.\",\"remediation\":\"Fix the request body as the fields describe, then resend it.\",\"fields\":[{\"path\":\"tags\",\"code\":\"range\",\"message\":\"The value is outside the field's range.\",\"range\":{\"min\":1,\"max\":8,\"of\":\"items\"}}],\"request_id\":\"req-1\"}\n",
   "valid": true
 }

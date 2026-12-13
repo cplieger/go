@@ -62,7 +62,8 @@ func SelfSignedCA(tb testing.TB) []byte {
 // SelfSignedCA), writes it PEM-encoded to a "ca.pem" file under tb.TempDir(),
 // and returns the path. Use it for code under test that reads a CA from a file
 // path (for example a PLEX_CA_CERT_PATH-style setting) rather than from bytes.
-// The file is created mode 0o600 and is removed with the test's temp dir.
+// The file is created mode 0o600, which Windows keeps only as a writable file
+// (os reports 0o666), and is removed with the test's temp dir.
 func WriteSelfSignedCA(tb testing.TB) string {
 	tb.Helper()
 	path := filepath.Join(tb.TempDir(), "ca.pem")

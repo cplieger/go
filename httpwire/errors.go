@@ -1,29 +1,46 @@
 package httpwire
 
 import (
+	"reflect"
 	"time"
 
 	"github.com/cplieger/go/errcode"
 )
 
-// Owner is the error-code table of a package whose sentinels a handler may
-// return: each sentinel answers its code, or is named in Outside with the
-// reason it never reaches the wire.
+// Owner is the error-code table of a package whose sentinels and error
+// types a handler may return: each answers its code, or is named in Outside
+// or Through with the reason it answers no code of its own.
 type Owner struct {
 	// Sentinels holds every exported Err* variable the owner package
 	// declares, by name; httpwiretest.Sentinels holds it to the source.
 	Sentinels map[string]error
+	// Types holds every exported error type the owner package declares, by
+	// type name, each the type errors.As finds (a pointer type when its
+	// Error method has a pointer receiver); httpwiretest.Sentinels holds it
+	// to the source.
+	Types map[string]reflect.Type
 	// Outside names a sentinel that is handled inside the package, with why.
 	Outside map[string]string
+	// Through names a type of Types whose code depends on the sentinel it
+	// wraps, with why: it is answered through those sentinels' entries.
+	Through map[string]string
 	Name    string
-	// Codes is matched in order, with errors.Is: the first match answers.
+	// Codes is matched in order: the first match answers.
 	Codes []OwnerCode
 }
 
-// OwnerCode maps one sentinel to the code it answers.
+// OwnerCode maps one sentinel, matched with errors.Is, or one error type,
+// matched with errors.As, to the code it answers. Exactly one of Err and
+// Type is set.
 type OwnerCode struct {
 	Err  error
-	Code errcode.Code
+	Type reflect.Type
+	// Answer, when set, builds the answer from the matched error and the
+	// time of the answer; its Code must be the entry's. Nil answers the bare
+	// code, with the fields of an errcode.FieldErrors a Type entry's matched
+	// value is or wraps.
+	Answer func(err error, now time.Time) *Error
+	Code   errcode.Code
 }
 
 // Error is a handler's own refusal. Its Code must be in the row's error
@@ -44,8 +61,11 @@ type Error struct {
 	// remediation replaces the catalog's line where the binder completes
 	// it for one row.
 	remediation string
-	// Fields names the refused parts of the request; at most 100 are written.
-	Fields []FieldError
+	// Fields names the refused parts of the request, each a fact the writer
+	// holds to errcode's rules and words itself: a field errcode.Field.Valid
+	// refuses, or whose code is neither one of FieldCodes nor a code of the
+	// row's union, answers internal_error. At most 100 are written.
+	Fields []errcode.Field
 	// RetryAfter is the wait before a retry, written as Retry-After; a code
 	// whose Spec has a RetryAfter is written with that one instead.
 	RetryAfter time.Duration
@@ -71,16 +91,4 @@ type Upstream struct {
 	// Message is the service's own text, written as one line of at most 512
 	// bytes.
 	Message string `json:"message"`
-}
-
-// FieldError names one refused part of a request: Path is the JSON path
-// ("items[1].key") or the query key, Code the field code.
-//
-//nolint:govet // fieldalignment: the declaration order is the wire's member order.
-type FieldError struct {
-	Path    string `json:"path"`
-	Code    string `json:"code"`
-	Message string `json:"message"`
-	// Range is set only on a FieldCodeRange refusal.
-	Range *FieldRange `json:"range,omitempty"`
 }

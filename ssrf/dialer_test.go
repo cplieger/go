@@ -583,29 +583,25 @@ func TestRegression_dialer_controlcontext_cleared(t *testing.T) {
 	}
 }
 
-// safeDialContext caps dial attempts at maxDialIPs (8) even when the resolver
-// returns more policy-passing IPs, bounding total dial time. Every resolved IP
-// is still validated (fail-closed); the cap only limits how many of the
-// validated set are dialed. Counts SSRF-policy invocations: the resolve-once
-// loop calls the policy once per resolved IP (all 20 pass), then safeControl
-// calls it once per dial attempt, so (total - resolved) == the dial attempts.
+// safeDialContext dials at most maxDialIPs of more validated IPs. The resolve
+// loop calls the policy once per resolved IP, then safeControl once per dial
+// attempt, so (total - resolved) is the attempt count. The policy refuses
+// every attempt at safeControl, before the connect: darwin answers only
+// 127.0.0.1 on lo0, so a connect to 127.0.0.2 would wait out the dial deadline
+// and leave the later attempts no time.
 func TestRegression_caps_dial_attempts_at_maxDialIPs(t *testing.T) {
 	t.Parallel()
+	const resolved = 20
 	var mu sync.Mutex
 	policyCalls := 0
 	countPolicy := func(_ netip.Addr) bool {
 		mu.Lock()
+		defer mu.Unlock()
 		policyCalls++
-		mu.Unlock()
-		return true
+		return policyCalls <= resolved
 	}
 
-	const resolved = 20
-	ips := make([]netip.Addr, resolved)
-	for i := range ips {
-		ips[i] = netip.AddrFrom4([4]byte{127, 0, 0, byte(i + 1)})
-	}
-	r := &mockResolver{ips: ips}
+	r := &mockResolver{ips: loopbackIPs(resolved)}
 
 	dial := safeDialContext(
 		&net.Dialer{Timeout: 250 * time.Millisecond},
@@ -614,9 +610,6 @@ func TestRegression_caps_dial_attempts_at_maxDialIPs(t *testing.T) {
 		map[uint16]struct{}{9: {}}, nil,
 	)
 
-	// All 20 loopback IPs pass the (allow-all) policy in the resolve-once loop;
-	// the dialer then attempts at most maxDialIPs of them on loopback:9 (no
-	// service -> each attempt fails fast and the loop continues).
 	_, _ = dial(t.Context(), "tcp", "many-ips.example:9")
 
 	mu.Lock()

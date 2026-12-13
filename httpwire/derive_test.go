@@ -2,6 +2,7 @@ package httpwire_test
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"reflect"
 	"slices"
@@ -333,12 +334,8 @@ func TestUnionHoldsAStoreCodeOnlyFromItsSource(t *testing.T) {
 func TestUnionWithoutClientHeaderOrGuard(t *testing.T) {
 	tb := fixtureTable(t)
 	tb.ClientHeader = ""
-	got, err := httpwire.Derive(tb, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
 	want := join([]errcode.Code{"bad_query", "idempotency_key_unsupported"}, everyRow)
-	if e := row(got, "jobs.list").Errors; !slices.Equal(e, want) {
+	if e := httpwire.Union(tb, row(tb, "jobs.list"), nil); !slices.Equal(e, want) {
 		t.Errorf("Errors = %v, want %v", e, want)
 	}
 }
@@ -475,6 +472,17 @@ func TestDeriveRefusesTableShape(t *testing.T) {
 		"window under minute":   {func(tb *httpwire.Table) { tb.Window = 59 * time.Second }, []string{"the table's Window"}},
 		"window over 7 days":    {func(tb *httpwire.Table) { tb.Window = 7*24*time.Hour + time.Second }, []string{"the table's Window"}},
 		"client header token":   {func(tb *httpwire.Table) { tb.ClientHeader = "Fixture Version" }, []string{"ClientHeader"}},
+		// A generated client can never send a header a browser's fetch
+		// forbids (https://fetch.spec.whatwg.org/#forbidden-request-header).
+		"client header Origin": {func(tb *httpwire.Table) { tb.ClientHeader = "origin" }, []string{
+			`ClientHeader "origin" is a header a browser's fetch cannot set`,
+		}},
+		"client header Sec-": {func(tb *httpwire.Table) { tb.ClientHeader = "Sec-Client-Version" }, []string{
+			`ClientHeader "Sec-Client-Version" is a header a browser's fetch cannot set`,
+		}},
+		"client header Referer": {func(tb *httpwire.Table) { tb.ClientHeader = "Referer" }, []string{
+			`ClientHeader "Referer" is a header a browser's fetch cannot set`,
+		}},
 		"source name uppercase": {func(tb *httpwire.Table) { tb.Sources[0].Name = "Store" }, []string{`source "Store"`}},
 		"source name too long": {func(tb *httpwire.Table) {
 			tb.Sources = append(tb.Sources, httpwire.FeedSource{Name: strings.Repeat("s", 33)})
@@ -543,6 +551,51 @@ func TestDeriveRefusesNamesMethodsAndPaths(t *testing.T) {
 		"empty description":       {edit("jobs.list", func(e *httpwire.Endpoint) { e.Description = " " }), []string{`row "jobs.list"`, "Description"}},
 		"negative row MaxBody":    {edit("jobs.start", func(e *httpwire.Endpoint) { e.MaxBody = -1 }), []string{`row "jobs.start"`, "MaxBody"}},
 	})
+}
+
+// TestRowNameGrammar holds Derive to the row-name grammar:
+// two or more dot-separated segments of lowercase snake case, each a letter,
+// then letters, digits and single underscores, not ending in one.
+func TestRowNameGrammar(t *testing.T) {
+	cases := []struct {
+		name string
+		ok   bool
+	}{
+		{"a.b", true},
+		{"a.b_c", true},
+		{"a.b2_c3", true},
+		{"toasts.mark_seen", true},
+		{"a.b.c_d", true},
+		{"a.b__c", false},
+		{"a.b_", false},
+		{"a._b", false},
+		{"a.B", false},
+		{"a.bC", false},
+		{"a.1b", false},
+		{"a", false},
+		{"a.", false},
+		{".a", false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			tb := &httpwire.Table{Catalog: fixtureCatalog(t), Endpoints: []httpwire.Endpoint{{
+				Name: c.name, Method: http.MethodGet, Path: "/x", Summary: "Go", Description: "Redirects.",
+				Kind: httpwire.Redirect, Access: public,
+			}}}
+			_, err := httpwire.Derive(tb, guardCodes)
+			switch {
+			case c.ok && err != nil:
+				t.Fatalf("Derive refused %q: %v", c.name, err)
+			case !c.ok && err == nil:
+				t.Fatalf("Derive accepted %q", c.name)
+			case !c.ok:
+				want := fmt.Sprintf(`row %q: the name is not "<area>.<verb>", two or more dot-separated segments of lowercase snake case`, c.name)
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error %q does not hold %q", err, want)
+				}
+			}
+		})
+	}
 }
 
 func TestDeriveRefusesKindsAndStatuses(t *testing.T) {
@@ -903,7 +956,7 @@ func TestDeriveRefusesOwners(t *testing.T) {
 	runRefusals(t, map[string]refusal{
 		"nil owner":     {edit("jobs.get", func(e *httpwire.Endpoint) { e.Owners = []*httpwire.Owner{nil} }), []string{`row "jobs.get"`, "nil"}},
 		"unnamed owner": {owner(func(o *httpwire.Owner) { o.Name = "" }), []string{`owner ""`, "Name"}},
-		"nil err":       {owner(func(o *httpwire.Owner) { o.Codes[0].Err = nil }), []string{`owner "jobs"`, "nil"}},
+		"nil err":       {owner(func(o *httpwire.Owner) { o.Codes[0].Err = nil }), []string{`owner "jobs"`, "Codes[0] sets neither Err nor Type"}},
 		"empty code":    {owner(func(o *httpwire.Owner) { o.Codes[0].Code = "" }), []string{`owner "jobs"`, "ErrJobMissing", "code"}},
 		"not a sentinel": {owner(func(o *httpwire.Owner) {
 			o.Codes = append(o.Codes, httpwire.OwnerCode{Err: errStray, Code: "job_missing"})
@@ -932,6 +985,93 @@ func TestDeriveRefusesOwners(t *testing.T) {
 			owner(func(o *httpwire.Owner) { o.Codes[1].Code = "run_missing" }), []string{`owner "jobs"`, `"run_missing"`, "catalog"},
 		},
 	})
+}
+
+// An OwnerCode sets exactly one of Err and Type, a Type is a concrete error
+// type, and every name of Types is mapped by a Type entry or listed in
+// Through with a reason; a table-level owner is checked as a row's is.
+func TestOwnerCodeShape(t *testing.T) {
+	typed := func(f func(o *httpwire.Owner)) func(*httpwire.Table) {
+		return edit("jobs.get", func(e *httpwire.Endpoint) {
+			o := jobOwner()
+			o.Types = map[string]reflect.Type{"incompleteError": incompleteType, "kindError": kindType}
+			o.Codes = append(o.Codes, httpwire.OwnerCode{Type: incompleteType, Code: "job_busy"})
+			o.Through = map[string]string{"kindError": "answered through ErrJobMissing"}
+			f(o)
+			e.Owners = []*httpwire.Owner{o}
+		})
+	}
+	at := `owner "jobs"`
+	runRefusals(t, map[string]refusal{
+		"both Err and Type": {typed(func(o *httpwire.Owner) { o.Codes[0].Type = incompleteType }), []string{at, "Codes[0] sets both Err and Type"}},
+		"neither Err nor Type": {typed(func(o *httpwire.Owner) {
+			o.Codes = append(o.Codes, httpwire.OwnerCode{Code: "job_busy"})
+		}), []string{at, "Codes[3] sets neither Err nor Type"}},
+		"a Type that is no error":     {typed(func(o *httpwire.Owner) { o.Codes[2].Type = reflect.TypeFor[job]() }), []string{at, "Codes[2]'s Type", "does not implement error"}},
+		"a Type that is an interface": {typed(func(o *httpwire.Owner) { o.Codes[2].Type = reflect.TypeFor[error]() }), []string{at, "Codes[2]'s Type error is an interface"}},
+		"a type listed twice": {typed(func(o *httpwire.Owner) {
+			o.Codes = append(o.Codes, httpwire.OwnerCode{Type: incompleteType, Code: "job_missing"})
+		}), []string{at, "type *httpwire_test.incompleteError is listed twice in Codes"}},
+		"an unmapped type":            {typed(func(o *httpwire.Owner) { o.Codes = o.Codes[:2] }), []string{at, "type incompleteError is in neither Codes nor Through"}},
+		"a type in Codes and Through": {typed(func(o *httpwire.Owner) { o.Through["incompleteError"] = "x" }), []string{at, "type incompleteError is in both Codes and Through"}},
+		"a Through name of no type":   {typed(func(o *httpwire.Owner) { o.Through["goneError"] = "x" }), []string{at, "Through names goneError, which is not one of its Types"}},
+		"a Through with no reason":    {typed(func(o *httpwire.Owner) { o.Through["kindError"] = " " }), []string{at, "Through gives kindError no reason"}},
+		"a nil Types value":           {typed(func(o *httpwire.Owner) { o.Types["nilError"] = nil }), []string{at, `Types["nilError"] is nil`}},
+		"a Types value that is no error": {typed(func(o *httpwire.Owner) {
+			o.Types["job"], o.Through["job"] = reflect.TypeFor[job](), "x"
+		}), []string{at, `Types["job"] is httpwire_test.job, which does not implement error`}},
+		"a Types key that is not the type's name": {typed(func(o *httpwire.Owner) {
+			o.Types["otherError"], o.Through["otherError"] = untilType, "x"
+		}), []string{at, `Types["otherError"] is *httpwire_test.untilError, whose name is not "otherError"`}},
+		"a Type entry's empty code":               {typed(func(o *httpwire.Owner) { o.Codes[2].Code = "" }), []string{at, "type *httpwire_test.incompleteError maps to an empty code"}},
+		"a Type entry's code outside the catalog": {typed(func(o *httpwire.Owner) { o.Codes[2].Code = "setup_gone" }), []string{at, `code "setup_gone" of type *httpwire_test.incompleteError is not in the catalog`}},
+		"a nil table-level owner":                 {func(tb *httpwire.Table) { tb.Owners = []*httpwire.Owner{nil} }, []string{"Table.Owners holds a nil owner"}},
+		"a table-level owner's refusal": {func(tb *httpwire.Table) {
+			o := jobOwner()
+			o.Name = "shared"
+			o.Codes[0].Err = nil
+			tb.Owners = []*httpwire.Owner{o}
+		}, []string{`owner "shared"`, "Codes[0] sets neither Err nor Type"}},
+	})
+}
+
+// A Type entry may name a type the owner package does not declare, such as
+// errcode.FieldErrors: Types is what the package must map, not a limit on
+// what an entry matches.
+func TestOwnerTypeOutsideTypes(t *testing.T) {
+	tb := fixtureTable(t)
+	o := jobOwner()
+	o.Codes = append(o.Codes, httpwire.OwnerCode{Type: incompleteType, Code: "job_busy"})
+	row(tb, "jobs.get").Owners = []*httpwire.Owner{o}
+	if _, err := httpwire.Derive(tb, guardCodes); err != nil {
+		t.Errorf("Derive = %v, want a Type entry outside Types accepted", err)
+	}
+}
+
+// A row's own PreLookup code is accepted only on a GET row that is not
+// Keyed, and never one of httpwire's own codes or a 401; an owner never
+// maps one.
+func TestOwnCodePreLookup(t *testing.T) {
+	lists := func(name string, code errcode.Code) func(*httpwire.Table) {
+		return edit(name, func(e *httpwire.Endpoint) { e.Codes = append(e.Codes, code) })
+	}
+	runRefusals(t, map[string]refusal{
+		"a Keyed row":     {lists("jobs.start", "auth_forbidden"), []string{`row "jobs.start"`, `the row's own code "auth_forbidden" is PreLookup: only the handler of a GET row that is not Keyed`}},
+		"a write row":     {lists("archive.export", "auth_forbidden"), []string{`row "archive.export"`, "only the handler of a GET row that is not Keyed"}},
+		"httpwire's own":  {lists("jobs.get", "bad_body"), []string{`row "jobs.get"`, `the row's own code "bad_body" is httpwire's, which only the binder answers`}},
+		"held_limit":      {lists("jobs.get", "held_limit"), []string{`row "jobs.get"`, `"held_limit" is httpwire's`}},
+		"a 401":           {lists("jobs.get", "auth_required"), []string{`row "jobs.get"`, `the row's own code "auth_required" is a 401, which needs the guard's challenge`}},
+		"an owner's code": {edit("jobs.get", func(e *httpwire.Endpoint) { e.Owners[0].Codes[0].Code = "auth_forbidden" }), []string{`row "jobs.get"`, `the row's own code "auth_forbidden" is PreLookup, which a handler's answer never is`}},
+	})
+	tb := fixtureTable(t)
+	lists("jobs.get", "auth_forbidden")(tb)
+	got, err := httpwire.Derive(tb, guardCodes)
+	if err != nil {
+		t.Fatalf("Derive = %v, want a Session GET row listing auth_forbidden accepted", err)
+	}
+	if !slices.Contains(row(got, "jobs.get").Errors, "auth_forbidden") {
+		t.Errorf("Errors = %v, want auth_forbidden in the union", row(got, "jobs.get").Errors)
+	}
 }
 
 // listErr is an error type == cannot compare.
@@ -972,10 +1112,10 @@ func TestDeriveChecksASharedOwnerOnce(t *testing.T) {
 	row(tb, "jobs.list").Owners = []*httpwire.Owner{o}
 	_, err := httpwire.Derive(tb, guardCodes)
 	if err == nil {
-		t.Fatal("Derive accepted an owner with a nil Err")
+		t.Fatal("Derive accepted an owner entry with no Err")
 	}
-	if n := strings.Count(err.Error(), "nil Err"); n != 1 {
-		t.Errorf("the nil Err is reported %d times, want once: %v", n, err)
+	if n := strings.Count(err.Error(), "sets neither Err nor Type"); n != 1 {
+		t.Errorf("the entry with no Err is reported %d times, want once: %v", n, err)
 	}
 }
 
@@ -1055,5 +1195,24 @@ func TestFeedMarker(t *testing.T) {
 				t.Fatalf("Derive = %v, want an error naming %q", err, tc.want)
 			}
 		})
+	}
+}
+
+// Derive refuses a row that is not Public when it is given no guard's
+// codes, since its union would lack them: the Guard stays the table's.
+func TestDeriveNeedsGuard(t *testing.T) {
+	_, err := httpwire.Derive(fixtureTable(t), nil)
+	want := `row "jobs.list" admits a Session class, which needs a guard: pass WithGuard to New, or the guard's Codes to Derive`
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("Derive with no guard = %v, want a refusal holding %q", err, want)
+	}
+	if err != nil && strings.Count(err.Error(), "needs a guard") != 1 {
+		t.Errorf("Derive with no guard printed the refusal more than once: %v", err)
+	}
+	tb := fixtureTable(t)
+	tb.Endpoints = []httpwire.Endpoint{*row(tb, "auth.sso")}
+	tb.Sources, tb.Kinds, tb.Schemes = nil, nil, nil
+	if _, err := httpwire.Derive(tb, nil); err != nil {
+		t.Errorf("Derive of a Public-only table with no guard = %v, want the table", err)
 	}
 }

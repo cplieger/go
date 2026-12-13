@@ -3,6 +3,7 @@ package httpserver_test
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"maps"
@@ -398,17 +399,18 @@ func decodeOverWire[T any](t *testing.T, body string, maxBytes int64) (T, error)
 }
 
 // decodeBodyOverWire POSTs body to a real server whose handler runs
-// DecodeBody into a fresh *T, and returns the response's status and envelope.
-func decodeBodyOverWire[T any](t *testing.T, body string) (int, httpserver.ErrorResponse) {
+// DecodeBody into a fresh *T, and returns the decoded value and the
+// response's status and envelope.
+func decodeBodyOverWire[T any](t *testing.T, body string) (T, int, httpserver.ErrorResponse) {
 	t.Helper()
 	var (
+		got    T
 		status int
 		er     httpserver.ErrorResponse
 	)
 	synctest.Test(t, func(t *testing.T) {
 		srv := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			var v T
-			if httpserver.DecodeBody(w, r, &v, "bad body") {
+			if httpserver.DecodeBody(w, r, &got, "bad body") {
 				w.WriteHeader(http.StatusNoContent)
 			}
 		}))
@@ -420,7 +422,7 @@ func decodeBodyOverWire[T any](t *testing.T, body string) (int, httpserver.Error
 			}
 		}
 	})
-	return status, er
+	return got, status, er
 }
 
 type wireResponse struct {
@@ -467,7 +469,7 @@ type wireOutcome struct {
 func decodeBoth[T any](t *testing.T, body string) wireOutcome {
 	t.Helper()
 	_, err := decodeOverWire[T](t, body, httpserver.MaxJSONBody)
-	status, envelope := decodeBodyOverWire[T](t, body)
+	_, status, envelope := decodeBodyOverWire[T](t, body)
 	return wireOutcome{err: err, envelope: envelope, status: status}
 }
 
@@ -482,8 +484,8 @@ func TestDecodeJSONInto_refusesWhatEncodingJSONRepairs(t *testing.T) {
 	}{
 		{jsonx.ErrInvalidUTF8, decodeBoth[payload], "invalid UTF-8", "{\"name\":\"a\xffb\"}"},
 		{jsonx.ErrInvalidUTF8, decodeBoth[payload], "lone surrogate", `{"name":"a\ud800b"}`},
-		{jsonx.ErrInvalidUTF8, decodeBoth[payload], "raw noncharacter", "{\"name\":\"a\uFFFEb\"}"},
-		{jsonx.ErrInvalidUTF8, decodeBoth[payload], "escaped noncharacter", `{"name":"a\ufdd0b"}`},
+		{jsonx.ErrInvalidUTF8, decodeBoth[map[string]string], "invalid UTF-8 in a member name", "{\"a\xffb\":\"v\"}"},
+		{jsonx.ErrInvalidUTF8, decodeBoth[map[string]string], "lone surrogate in a member name", `{"a\udfffb":"v"}`},
 		{jsonx.ErrDuplicateKey, decodeBoth[payload], "struct field named twice in different case", `{"name":"a","Name":"b"}`},
 		{jsonx.ErrDuplicateKey, decodeBoth[map[string]string], "map key repeated", `{"a":"1","a":"2"}`},
 		{jsonx.ErrLimit, decodeBoth[[]int], "more than 100,000 elements", zeroArray(100_001)},
@@ -497,6 +499,34 @@ func TestDecodeJSONInto_refusesWhatEncodingJSONRepairs(t *testing.T) {
 			}
 			if got.status != http.StatusBadRequest || got.envelope.Code != "bad_request" || got.envelope.Message != "bad body" {
 				t.Errorf("DecodeBody answered %d %+v, want 400 bad_request %q", got.status, got.envelope, "bad body")
+			}
+		})
+	}
+}
+
+// A noncharacter is valid Unicode that a server's own encoder writes, so both
+// decoders admit it, raw or escaped, in a member name or a value, byte-exact.
+func TestDecodeJSONInto_admitsNoncharacters(t *testing.T) {
+	cases := []struct {
+		want map[string]string
+		name string
+		body string
+	}{
+		{map[string]string{"k": "a\uFFFEb"}, "raw in a value", "{\"k\":\"a\uFFFEb\"}"},
+		{map[string]string{"k": "a\U0010FFFFb"}, "raw past the BMP in a value", "{\"k\":\"a\U0010FFFFb\"}"},
+		{map[string]string{"k": "a\uFDD0b"}, "escaped in a value", `{"k":"a\ufdd0b"}`},
+		{map[string]string{"a\uFDEFb": "v"}, "raw in a member name", "{\"a\uFDEFb\":\"v\"}"},
+		{map[string]string{"a\U0001FFFFb": "v"}, "escaped surrogate pair in a member name", `{"a\ud83f\udfffb":"v"}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := decodeOverWire[map[string]string](t, tc.body, httpserver.MaxJSONBody)
+			if err != nil || !maps.Equal(got, tc.want) {
+				t.Errorf("DecodeJSONInto = %q, %v; want %q, nil", got, err, tc.want)
+			}
+			got, status, envelope := decodeBodyOverWire[map[string]string](t, tc.body)
+			if status != http.StatusNoContent || !maps.Equal(got, tc.want) {
+				t.Errorf("DecodeBody answered %d %+v with %q, want 204 with %q", status, envelope, got, tc.want)
 			}
 		})
 	}
@@ -550,7 +580,7 @@ func TestDecodeJSONInto_overCapOverTheWireIsMaxBytesError(t *testing.T) {
 	if tooLarge.Limit != 16 {
 		t.Errorf("MaxBytesError.Limit = %d, want 16", tooLarge.Limit)
 	}
-	if status, _ := decodeBodyOverWire[payload](t, `{"name":"`+strings.Repeat("x", int(httpserver.MaxJSONBody))+`"}`); status != http.StatusBadRequest {
+	if _, status, _ := decodeBodyOverWire[payload](t, `{"name":"`+strings.Repeat("x", int(httpserver.MaxJSONBody))+`"}`); status != http.StatusBadRequest {
 		t.Errorf("DecodeBody over MaxJSONBody answered %d, want 400", status)
 	}
 }
@@ -614,6 +644,103 @@ func TestDecodeJSONInto_absentBodyIsEOF(t *testing.T) {
 		if _, err := decodeOverWire[payload](t, body, httpserver.MaxJSONBody); !errors.Is(err, io.EOF) {
 			t.Errorf("body %q: err = %v, want io.EOF", body, err)
 		}
+	}
+}
+
+// nested is a destination with a struct member, so a nested member can be
+// unknown.
+type nested struct {
+	Inner payload `json:"inner"`
+}
+
+func TestDecodeJSONInto_refusesAnUnknownMember(t *testing.T) {
+	cases := []struct {
+		decode func(t *testing.T, body string) wireOutcome
+		name   string
+		body   string
+	}{
+		{decodeBoth[payload], "at the top level", `{"name":"a","intall":true}`},
+		{decodeBoth[nested], "in a nested object", `{"inner":{"name":"a","nickname":"b"}}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := tc.decode(t, tc.body)
+			if !errors.Is(got.err, httpserver.ErrUnknownField) || !errors.Is(got.err, jsonx.ErrUnknownField) {
+				t.Errorf("DecodeJSONInto err = %v, want errors.Is httpserver.ErrUnknownField and jsonx.ErrUnknownField", got.err)
+			}
+			if got.status != http.StatusBadRequest || got.envelope.Code != "bad_request" || got.envelope.Message != "bad body" {
+				t.Errorf("DecodeBody answered %d %+v, want 400 bad_request %q", got.status, got.envelope, "bad body")
+			}
+		})
+	}
+}
+
+// A struct field is matched case-insensitively, as encoding/json matches it.
+func TestDecodeJSONInto_matchesAMemberInAnotherCase(t *testing.T) {
+	got, err := decodeOverWire[payload](t, `{"NAME":"a"}`, httpserver.MaxJSONBody)
+	if err != nil || got.Name != "a" {
+		t.Errorf("DecodeJSONInto = %+v, %v; want {Name:a} and nil", got, err)
+	}
+}
+
+func TestDecodeJSONInto_mapAndAnyAcceptEveryMember(t *testing.T) {
+	const body = `{"anything":{"deeper":1}}`
+	if _, err := decodeOverWire[map[string]any](t, body, httpserver.MaxJSONBody); err != nil {
+		t.Errorf("into a map: err = %v, want nil", err)
+	}
+	if _, err := decodeOverWire[any](t, body, httpserver.MaxJSONBody); err != nil {
+		t.Errorf("into an any: err = %v, want nil", err)
+	}
+}
+
+func TestDecodeJSONInto_unknownMemberErrorCarriesNoRequestBytes(t *testing.T) {
+	const marker = "MARKERabcdefghij"
+	_, err := decodeOverWire[payload](t, `{"name":"a","`+marker+`":"`+marker+`"}`, httpserver.MaxJSONBody)
+	if !errors.Is(err, httpserver.ErrUnknownField) {
+		t.Fatalf("DecodeJSONInto err = %v, want errors.Is httpserver.ErrUnknownField", err)
+	}
+	for _, format := range []string{"%s", "%v", "%+v", "%#v"} {
+		if text := fmt.Sprintf(format, err); strings.Contains(text, "MARKER") {
+			t.Errorf("Sprintf(%q, err) = %q, carries the member name", format, text)
+		}
+	}
+}
+
+// A top-level null into a struct is no body, so a handler never runs on a
+// zero value it did not ask for.
+func TestDecodeJSONInto_topLevelNullIntoAStructIsEOF(t *testing.T) {
+	if _, err := decodeOverWire[payload](t, " null\n", httpserver.MaxJSONBody); !errors.Is(err, io.EOF) {
+		t.Errorf("into a struct: err = %v, want io.EOF", err)
+	}
+	if _, err := decodeOverWire[*payload](t, "null", httpserver.MaxJSONBody); !errors.Is(err, io.EOF) {
+		t.Errorf("into a pointer to a struct: err = %v, want io.EOF", err)
+	}
+	_, nullStatus, nullEnvelope := decodeBodyOverWire[payload](t, "null")
+	_, emptyStatus, emptyEnvelope := decodeBodyOverWire[payload](t, "")
+	if nullStatus != emptyStatus || nullEnvelope.Code != emptyEnvelope.Code || nullEnvelope.Message != emptyEnvelope.Message {
+		t.Errorf("DecodeBody answered null with %d %+v, want the empty body's %d %+v", nullStatus, nullEnvelope, emptyStatus, emptyEnvelope)
+	}
+}
+
+// selfPointer is a pointer type that points at itself, so no pointer chain
+// from it ends.
+type selfPointer *selfPointer
+
+func TestDecodeJSONInto_nullIntoAMapOrAnyOrNestedDecodes(t *testing.T) {
+	if _, err := decodeOverWire[map[string]any](t, "null", httpserver.MaxJSONBody); err != nil {
+		t.Errorf("top-level null into a map: err = %v, want nil", err)
+	}
+	if _, err := decodeOverWire[any](t, "null", httpserver.MaxJSONBody); err != nil {
+		t.Errorf("top-level null into an any: err = %v, want nil", err)
+	}
+	if _, err := decodeOverWire[selfPointer](t, "null", httpserver.MaxJSONBody); err != nil {
+		t.Errorf("top-level null into a pointer type that points at itself: err = %v, want nil", err)
+	}
+	if got, err := decodeOverWire[nested](t, `{"inner":null}`, httpserver.MaxJSONBody); err != nil || got != (nested{}) {
+		t.Errorf("nested null: got %+v, %v; want the zero value and nil", got, err)
+	}
+	if _, status, _ := decodeBodyOverWire[nested](t, `{"inner":{"name":null}}`); status != http.StatusNoContent {
+		t.Errorf("DecodeBody answered a nested null with %d, want the handler's 204", status)
 	}
 }
 

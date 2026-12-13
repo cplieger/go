@@ -6,8 +6,8 @@ type Envelope struct {
 	Code string `json:"code"`
 }
 
-// FieldError is an app's own field refusal.
-type FieldError struct {
+// EnvelopeField is an app's own field refusal.
+type EnvelopeField struct {
 	Field string `json:"field"`
 }
 

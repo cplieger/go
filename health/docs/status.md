@@ -6,9 +6,9 @@ This page is for a Go developer wiring health into a service. It covers recordin
 
 A service keeps its verdict in one `*health.Status`, created with `NewStatus` in the long-running process. A Status starts unhealthy. Call `Set(true)` once the service is doing its job, and `Set(false)` when it cannot. `Set` is safe to call from any goroutine, and `Healthy` reads the verdict without waiting on a writer.
 
-Healthy should mean that the service is doing its own job now. Never make it depend on an upstream outside the service: a restart cannot fix an upstream, and a healthcheck that fails for one restarts a working container.
+Healthy should mean that the service is doing its own job now. Never make it depend on an upstream outside the service. A restart cannot fix an upstream, and a healthcheck that fails for one restarts a working container.
 
-The zero `Status` is ready to use, with no marker and `slog.Default`; only its first healthy log line lacks a `duration` (see Logging). A `Status` must not be copied after first use.
+The zero `Status` is ready to use, with no marker and `slog.Default`. Only its first healthy log line lacks a `duration` (see Logging). A `Status` must not be copied after first use.
 
 ## Serving it
 
@@ -57,13 +57,15 @@ mux.Handle("GET /healthz", health.CheckHandler(
 ))
 ```
 
-Every healthy `Set` restarts the age, even when the verdict was already healthy. `Fresh` passes an unhealthy verdict, so each failure gives its own reason: the Status's when the service reports a fault, and `Fresh`'s when a loop stopped refreshing a healthy verdict. During a drain only the Status's reason is listed. A non-positive `d` never fails. Pass `Fresh` the same lease the healthcheck gives `WithMaxAge`; the [freshness deadline](freshness.md) page explains how to build it.
+Every healthy `Set` restarts the age, even when the verdict was already healthy. `Fresh` passes an unhealthy verdict, so each failure gives its own reason. The Status's reason shows when the service reports a fault, and `Fresh`'s when a loop stopped refreshing a healthy verdict.
 
-To test the stale case, create the Status inside `synctest.Test`, call `Set(true)`, sleep one nanosecond past the lease, then serve the request with `httptest.NewRecorder` and the handler's `ServeHTTP`. Do not send it through a listener: a goroutine waiting on the network keeps the bubble's clock from moving, so the sleep never returns. Check the marker file there only by whether it exists, never by its age, because its modification time comes from the real clock.
+During a drain only the Status's reason is listed. A non-positive `d` never fails. Pass `Fresh` the same lease the healthcheck gives `WithMaxAge`. The [freshness deadline](freshness.md) page explains how to build it.
+
+To test the stale case, create the Status inside `synctest.Test`, call `Set(true)` and sleep one nanosecond past the lease. Then serve the request with `httptest.NewRecorder` and the handler's `ServeHTTP`. Do not send it through a listener: a goroutine waiting on the network keeps the bubble's clock from moving, so the sleep never returns. Check the marker file there only by whether it exists, never by its age, because its modification time comes from the real clock.
 
 ## Several work loops
 
-A service with several event-driven loops gives each loop its own lease and one owner of the Status. Loops that each refresh one shared verdict hide a stopped loop behind a live one. `Loops` is that owner: on every tick it sets the Status healthy only while every loop has beaten within its lease, and `/healthz` lists one `Check` per loop, so its reasons name the loop that stopped.
+A service with several event-driven loops gives each loop its own lease and one owner of the Status. Loops that each refresh one shared verdict hide a stopped loop behind a live one. `Loops` is that owner. On every tick it sets the Status healthy only while every loop has beaten within its lease. `/healthz` lists one `Check` per loop, so its reasons name the loop that stopped.
 
 ```go
 st := health.NewStatus()
@@ -94,17 +96,23 @@ for {
 }
 ```
 
-- Once `NewLoops` has the Status, `Loops` is its only writer. A Status holds one verdict, so a second writer's verdict would last only until the next tick, and only a writer that ticks keeps `Fresh` passing.
-- The owner sets the Status on every tick, 5 seconds unless `LoopsOptions.Tick` says otherwise, not only when the value changes, because a healthy `Set` is what restarts the age `Fresh` and `RunProbe` read. `Lease` is the owner's own lease, three ticks, for `Fresh` and `WithMaxAge`, so an owner that stopped fails too.
-- An idle loop still beats: it selects on its own `C`, which ticks every `Interval` of its lease, in the same wait that receives its events, and beats after every wake. A loop that stopped turning, idle or busy, stops beating and goes stale. Treating a loop that is idle by design as holding its deadline would let a wedged idle loop read healthy for ever.
+- Once `NewLoops` has the Status, `Loops` is its only writer. A Status holds one verdict, so a second writer's verdict would last only until the next tick. Only a writer that ticks keeps `Fresh` passing.
+- The owner sets the Status on every tick, 5 seconds unless `LoopsOptions.Tick` says otherwise, not only when the value changes. That is because a healthy `Set` is what restarts the age `Fresh` and `RunProbe` read. `Lease` is the owner's own lease, three ticks, for `Fresh` and `WithMaxAge`, so an owner that stopped fails too.
+- An idle loop still beats. It selects on its own `C` in the same wait that receives its events, and beats after every wake. `C` ticks every `Interval` of its lease. A loop that stopped turning, idle or busy, stops beating and goes stale. Treating a loop that is idle by design as holding its deadline would let a wedged idle loop read healthy for ever.
 - One goroutine is one loop, and every wait in it wakes within `Interval`:
-  - A goroutine with several phases, such as a connection's read phase and its reconnect backoff, registers one loop, and every phase beats. Two loops that hand liveness to each other inside one goroutine are that goroutine's one loop, and one parked while the other runs could never fail.
-  - A wait that cannot select, such as a blocking network read, wakes on a read deadline of `Interval`, or on the connection's keepalive, and beats on that wake.
-  - A loop that waits for a dependency before its first pass, such as a scan that starts once an upstream answers, starts its goroutine at boot and waits in a `select` on the dependency's signal, the context and `C`. An upstream that stays down keeps it turning and healthy, so an upstream problem never fails `/healthz`.
+  - A goroutine with several phases, such as a connection's read phase and its reconnect backoff, registers one loop, and every phase beats. Two loops that hand liveness to each other inside one goroutine are that goroutine's one loop. One parked while the other runs could never fail.
+  - A wait that cannot select, such as a blocking network read, wakes on a read deadline of `Interval` or on the connection's keepalive. It beats on that wake.
+  - A loop may wait for a dependency before its first pass, such as a scan that starts once an upstream answers. It starts its goroutine at boot and waits in a `select` on the dependency's signal, the context and `C`. An upstream that stays down keeps it turning and healthy, so an upstream problem never fails `/healthz`.
 - A loop's lease counts from `Run`'s start until its first `Beat`. `Add` refuses a lease no longer than its `Interval`, which would read a turning loop as stale between its beats. The owner's tick only sets how late a stall is read.
-- A verdict the service already keeps moves into `Loops` by its kind. A level verdict, true or false now and false by itself when its cause fails (a supervisor's last ping), goes in `LoopsOptions.Also` as a `Signal`, which `Loops` ANDs into every `Set`. A per-pass beat, a `Set(true)` after each pass (a sweeper's committed pass), becomes a loop: register it with a lease longer than its longest pass interval, call `Beat` where it called `Set(true)`, and never read its `C`. Folded into `Also`, the stored value would stay true after the passes stop, and a stalled sweeper would read healthy for ever.
+- A verdict the service already keeps moves into `Loops` by its kind:
+  - A level verdict is true or false now, and false by itself when its cause fails (a supervisor's last ping). It goes in `LoopsOptions.Also` as a `Signal`, which `Loops` ANDs into every `Set`.
+  - A per-pass beat is a `Set(true)` after each pass (a sweeper's committed pass). It becomes a loop. Register it with a lease longer than its longest pass interval, call `Beat` where it called `Set(true)`, and never read its `C`. Folded into `Also`, the stored value would stay true after the passes stop, and a stalled sweeper would read healthy for ever.
 - After `BeginDrain` every healthy `Set` the owner makes is dropped, so a shutdown never reads healthy. Call `BeginDrain` before ending `Run`'s context. Once `Run` returns, every loop's `C` stops ticking, so a loop also selects on that context.
-- `NewLoops`, `Add` and `Run` answer an error for a call the API does not allow: a nil Status, a negative tick, a nil `Also` entry, a loop id outside `a-z`, `0-9` and `_` or taken twice, a lease `Add` refuses, an `Add` after `Run` began, or a second `Run`.
+- `NewLoops`, `Add` and `Run` answer an error for a call the API does not allow:
+  - A nil Status, a negative tick or a nil `Also` entry.
+  - A loop id outside `a-z`, `0-9` and `_`, or taken twice.
+  - A lease `Add` refuses.
+  - An `Add` after `Run` began, or a second `Run`.
 
 `Loops` logs a loop's lease running out and its return through `LoopsOptions.Logger`, or `slog.Default()` at the time of each line. Its events are part of the module's API: an alert may key on them, so a rename waits for a major release.
 

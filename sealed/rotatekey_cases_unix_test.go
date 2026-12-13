@@ -169,22 +169,29 @@ func stopOnce(t *testing.T, kind stopKind, cancel context.CancelFunc, match func
 			return filesafe.Result{}, &filesafe.WriteError{Phase: filesafe.PhaseTempWrite, Err: syscall.EIO}
 		case stopRenameLost:
 			return filesafe.Result{}, renameErr
+		default:
+			res, err := filesafe.WriteFileInRoot(ctx, root, name, data, opts...)
+			if err != nil {
+				return res, err
+			}
+			return landed(kind, res, renameErr, cancel)
 		}
-		res, err := filesafe.WriteFileInRoot(ctx, root, name, data, opts...)
-		if err != nil {
-			return res, err
-		}
-		switch kind {
-		case stopNotDurable:
-			res.Durable = false
-		case stopRenameTook:
-			return filesafe.Result{}, renameErr
-		case stopSignal:
-			cancel()
-		}
-		return res, nil
 	})
 	return &fired
+}
+
+// landed applies kind's stop to a write that landed as res.
+func landed(kind stopKind, res filesafe.Result, renameErr error, cancel context.CancelFunc) (filesafe.Result, error) {
+	switch kind {
+	case stopNotDurable:
+		res.Durable = false
+	case stopRenameTook:
+		return filesafe.Result{}, renameErr
+	case stopSignal:
+		cancel()
+	case stopRefused, stopRenameLost:
+	}
+	return res, nil
 }
 
 // stopsInside is h's hook, its first Reseal sealing one value again and

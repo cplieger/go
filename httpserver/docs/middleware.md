@@ -65,21 +65,18 @@ Use `WithGzipSkip` for a route whose writes must reach the client as they happen
 | `WithReferrerPolicy(v)` | `Referrer-Policy`, default `strict-origin-when-cross-origin` |
 | `WithPermissionsPolicy(v)` | `Permissions-Policy`, none by default |
 | `WithCOOP(v)` | `Cross-Origin-Opener-Policy`, none by default |
-| `WithHSTS(HSTS{...})` | `Strict-Transport-Security`, off by default |
+
+`SecurityHeaders` never sends `Strict-Transport-Security`. On the [two-port listener](listener.md) the gates apply `SecurityHeaders` themselves, from `GateConfig.Security`, so an app there mounts it on no product port.
 
 Pass an empty string to leave out a header that has a default. The middleware builds no Content-Security-Policy, because a policy must match your own script and style sources. Pass the exact policy with `WithCSP`. [Static assets and CSP hashes](static-assets.md) shows how to hash-pin inline scripts in it.
 
 ### HSTS
 
-Enable HSTS only for a service reached over HTTPS alone. A browser that has seen the header refuses plain-HTTP and untrusted-certificate connections to the host for the whole max-age.
+The `Strict-Transport-Security` header is sent by the [listener's gates](listener.md#the-gates), `HTTPSGate` and `HTTPGate`, from `GateConfig.HSTS`, and by nothing else. They send it on every answer to a request that counts as HTTPS: one that arrived over TLS from a peer outside the trusted-proxy set, or one a trusted proxy forwarded with exactly one `X-Forwarded-Proto: https`. Any other answer carries none, so a plain request never gets it, and neither does a trusted proxy's request that its client sent in clear. A browser that has seen the header refuses plain-HTTP and untrusted-certificate connections to the host for the whole max-age.
 
-The header goes out only on an answer to a request this server received over TLS, read from `r.TLS`. A plain-HTTP answer never carries it, so an HTTP port that only redirects or refuses states no transport policy. Where a proxy terminates TLS and reaches this server over plain HTTP, the proxy serves the browser's connection and sends the header.
+`HSTS` has three named fields: `MaxAge`, `IncludeSubdomains` and `Preload`. `MaxAge` is truncated to whole seconds, and a negative value counts as zero. A gate is not built from a policy whose `MaxAge` is under one year.
 
-`HSTS` has three named fields: `MaxAge`, `IncludeSubdomains` and `Preload`. `MaxAge` is truncated to whole seconds, and a negative value counts as zero.
-
-The zero `HSTS` value renders `max-age=0`, which tells a browser to forget a policy it already holds. To turn HSTS off, leave `WithHSTS` out.
-
-The browsers' preload list sets two rules, and `WithHSTS` enforces both. `Preload` needs `IncludeSubdomains`, and it needs a `MaxAge` of at least one year. A policy that breaks either rule has the `preload` directive dropped from the header, and the problem is logged.
+The browsers' preload list sets two rules, and the gates enforce both. `Preload` needs `IncludeSubdomains`, and it needs a `MaxAge` of at least one year. A policy that breaks either rule has the `preload` directive dropped from the header, and the problem is logged.
 
 The max-age rule also catches a common unit mistake. A bare `31536000` assigned to a `time.Duration` field is nanoseconds, so it would render `max-age=0` beside `preload`.
 

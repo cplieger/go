@@ -257,35 +257,34 @@ func TestHeadersDecode(t *testing.T) {
 			t.Errorf("answer %d, Headers %+v", resp.StatusCode, h.headers)
 		}
 	})
-	for name, tc := range map[string]struct {
-		header []string
-		want   []string
-	}{
-		"a required header missing":          {nil, []string{"Grelot-Session=required"}},
-		"a header given twice":               {[]string{"Grelot-Session", "abc", "Grelot-Session", "abd"}, []string{"Grelot-Session=malformed"}},
-		"a string over its Bytes":            {[]string{"Grelot-Session", strings.Repeat("s", 9)}, []string{"Grelot-Session=range"}},
-		"a string under its Bytes":           {[]string{"Grelot-Session", "ab"}, []string{"Grelot-Session=range"}},
-		"invalid UTF-8":                      {[]string{"Grelot-Session", "ab\xff"}, []string{"Grelot-Session=pattern"}},
-		"UTF-8 text past visible ASCII":      {[]string{"Grelot-Session", "a\u674e"}, []string{"Grelot-Session=pattern"}},
-		"a tab inside the value":             {[]string{"Grelot-Session", "a\tbc"}, []string{"Grelot-Session=pattern"}},
-		"a DEL byte":                         {[]string{"Grelot-Session", "ab\x7f"}, []string{"Grelot-Session=pattern"}},
-		"a field whose tag is not canonical": {[]string{"Grelot-Session", "abc", "Grelot-As", "robot"}, []string{"Grelot-As=range"}},
-		"a value outside its Values":         {[]string{"Grelot-Session", "abc", "Grelot-Self", "2"}, []string{"Grelot-Self=enum"}},
-		"an integer below Range":             {[]string{"Grelot-Session", "abc", "X-Slot", "0"}, []string{"X-Slot=range"}},
-		"an integer above Range":             {[]string{"Grelot-Session", "abc", "X-Slot", "10"}, []string{"X-Slot=range"}},
-		"an integer with a leading zero":     {[]string{"Grelot-Session", "abc", "X-Slot", "07"}, []string{"X-Slot=malformed"}},
-		"an empty integer":                   {[]string{"Grelot-Session", "abc", "X-Slot", ""}, []string{"X-Slot=malformed"}},
-		"a bool in another spelling":         {[]string{"Grelot-Session", "abc", "X-Fast", "True"}, []string{"X-Fast=malformed"}},
-		"a text its type refuses":            {[]string{"Grelot-Session", "abc", "X-Env", "PROD"}, []string{"X-Env=env_tag"}},
-		"a text over its Bytes":              {[]string{"Grelot-Session", "abc", "X-Env", "prods"}, []string{"X-Env=env_tag"}},
-		"each fault at once":                 {[]string{"X-Slot", "0", "X-Fast", "no"}, []string{"Grelot-Session=required", "X-Fast=malformed", "X-Slot=range"}},
+	// A header name is never in errcode's path grammar, so each refusal
+	// names no field.
+	for name, header := range map[string][]string{
+		"a required header missing":          nil,
+		"a header given twice":               {"Grelot-Session", "abc", "Grelot-Session", "abd"},
+		"a string over its Bytes":            {"Grelot-Session", strings.Repeat("s", 9)},
+		"a string under its Bytes":           {"Grelot-Session", "ab"},
+		"invalid UTF-8":                      {"Grelot-Session", "ab\xff"},
+		"UTF-8 text past visible ASCII":      {"Grelot-Session", "a\u674e"},
+		"a tab inside the value":             {"Grelot-Session", "a\tbc"},
+		"a DEL byte":                         {"Grelot-Session", "ab\x7f"},
+		"a field whose tag is not canonical": {"Grelot-Session", "abc", "Grelot-As", "robot"},
+		"a value outside its Values":         {"Grelot-Session", "abc", "Grelot-Self", "2"},
+		"an integer below Range":             {"Grelot-Session", "abc", "X-Slot", "0"},
+		"an integer above Range":             {"Grelot-Session", "abc", "X-Slot", "10"},
+		"an integer with a leading zero":     {"Grelot-Session", "abc", "X-Slot", "07"},
+		"an empty integer":                   {"Grelot-Session", "abc", "X-Slot", ""},
+		"a bool in another spelling":         {"Grelot-Session", "abc", "X-Fast", "True"},
+		"a text its type refuses":            {"Grelot-Session", "abc", "X-Env", "PROD"},
+		"a text over its Bytes":              {"Grelot-Session", "abc", "X-Env", "prods"},
+		"each fault at once":                 {"X-Slot", "0", "X-Fast", "no"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newHeaderAPI(t)
-			rec := h.get("/api/agents", tc.header...)
+			rec := h.get("/api/agents", header...)
 			env := envelopeOf(t, rec)
-			if rec.Code != http.StatusBadRequest || env.Code != "bad_header" || !slices.Equal(fieldCodes(env), tc.want) {
-				t.Errorf("answer %d %s %v, want 400 bad_header %v", rec.Code, env.Code, fieldCodes(env), tc.want)
+			if rec.Code != http.StatusBadRequest || env.Code != "bad_header" || len(env.Fields) != 0 {
+				t.Errorf("answer %d %s %v, want 400 bad_header with no field", rec.Code, env.Code, fieldCodes(env))
 			}
 			if h.runs() != 0 {
 				t.Error("the handler ran")
@@ -302,7 +301,7 @@ func TestHeadersCheckedBeforeARawOrStreamHandler(t *testing.T) {
 			h := newHeaderAPI(t)
 			rec := h.get(target, "X-Slot", "0")
 			env := envelopeOf(t, rec)
-			if rec.Code != http.StatusBadRequest || env.Code != "bad_header" || !slices.Equal(fieldCodes(env), []string{"Grelot-Session=required", "X-Slot=range"}) {
+			if rec.Code != http.StatusBadRequest || env.Code != "bad_header" || len(env.Fields) != 0 {
 				t.Errorf("answer %d %s %v, want 400 bad_header", rec.Code, env.Code, fieldCodes(env))
 			}
 			if h.runs() != 0 {
@@ -741,5 +740,53 @@ func TestHeaderFields(t *testing.T) {
 	}
 	if _, err := httpwire.HeaderFields(nil, ""); err == nil {
 		t.Error("HeaderFields of a nil type answered no error")
+	}
+}
+
+type (
+	// installationProof is toasthttp's bearer proof: a string of at most
+	// 76 bytes.
+	installationProof string
+	proofHeaders      struct {
+		Proof installationProof `header:"Installation-Proof"`
+	}
+)
+
+func (installationProof) Bytes() (lo, hi int) { return 1, 76 }
+
+// A declared header the binder refuses answers 400 bad_header with no
+// field, never a field whose path is the header name, and so never 500.
+func TestDeclaredHeaderRefusalNamesNoField(t *testing.T) {
+	tb := headerTable(t)
+	tb.Endpoints[0].Headers = reflect.TypeFor[proofHeaders]()
+	runs := 0
+	h, err := buildHeaderAPI(tb, headerDoc(t), map[string]httpwire.Binding{
+		"agents.get": httpwire.Bind("agents.get", func(context.Context, httpwire.Call[noP, noQ, noB, proofHeaders]) (httpwire.None, error) {
+			runs++
+			return httpwire.None{}, nil
+		}),
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if rec := h.get("/api/agents", "Installation-Proof", strings.Repeat("p", 76)); rec.Code != http.StatusNoContent || runs != 1 {
+		t.Fatalf("a proof at its bound: answer %d %q after %d runs, want 204", rec.Code, rec.Body.String(), runs)
+	}
+	for name, header := range map[string][]string{
+		"over its bound":     {"Installation-Proof", strings.Repeat("p", 77)},
+		"given twice":        {"Installation-Proof", "p", "Installation-Proof", "q"},
+		"past visible ASCII": {"Installation-Proof", "pr\u00e9"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			runs = 0
+			rec := h.get("/api/agents", header...)
+			env := envelopeOf(t, rec)
+			if rec.Code != http.StatusBadRequest || env.Code != "bad_header" || strings.Contains(rec.Body.String(), `"fields"`) {
+				t.Errorf("answer %d %q, want 400 bad_header with no fields", rec.Code, rec.Body.String())
+			}
+			if runs != 0 {
+				t.Error("the handler ran")
+			}
+		})
 	}
 }

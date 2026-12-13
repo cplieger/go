@@ -13,13 +13,13 @@ health is built for container images with no shell, whether the main process is 
 - Your code decides what healthy means. `Set(true)` records a healthy verdict and `Set(false)` an unhealthy one.
 - `/healthz` reports the verdict your code recorded, because it reads memory and never a file.
 - Shutdown cannot be hidden by late work. After `BeginDrain`, a healthy `Set` is dropped.
-- Conditions share one shape. `Condition` is the problem or warning your API serves, `Codes` is your closed code list, `Check` holds each derived condition to its code in your tests, and `Series` gives the seeded `<prefix>_condition{code, id}` series.
+- Conditions share one shape. `Condition` is the problem or warning your API serves, and `Codes` is your closed code list. `Check` holds each derived condition to its code in your tests, and `Series` gives the seeded `<prefix>_condition{code, id}` series.
 - A work loop that stops is caught. One lease, passed to `Fresh` and `WithMaxAge`, fails both `/healthz` and the healthcheck once the loop stops refreshing its verdict. With several event-driven loops, `Loops` gives each its own lease and names the one that stopped.
 - A read-only root filesystem needs no extra mount. A service with no port keeps its marker file in `/dev/shm`, which stays writable.
 - `CheckHandler` serves `GET /healthz`: 200 with `{"status":"ok"}`, or 503 listing one plain reason for each failing check.
-- The `probe` binary checks a server you did not write: it passes only when every URL answers 2xx within one shared timeout, and it writes each failure to stderr.
+- The `probe` binary checks a server you did not write. It passes only when every URL answers 2xx within one shared timeout, and it writes each failure to stderr.
 
-Consider [alexliesenfeld/health](https://github.com/alexliesenfeld/health) if you want an HTTP health endpoint that runs checks against your database and other dependencies, with caching, periodic checks and a status for each component.
+Consider [alexliesenfeld/health](https://github.com/alexliesenfeld/health) if you want an HTTP health endpoint that runs checks against your database and other dependencies. It has caching, periodic checks and a status for each component.
 
 ## Install
 
@@ -64,7 +64,7 @@ func main() {
 }
 ```
 
-The `log.SetOutput` line keeps the standard library's default logger out of the health log: `net/http` writes the bytes it read on a connection with no request pending through that logger. The [HTTP probe](docs/http-probe.md) page covers what the no-value guarantee covers.
+The `log.SetOutput` line keeps the standard library's default logger out of the health log. `net/http` writes the bytes it read on a connection with no request pending through that logger. The [HTTP probe](docs/http-probe.md) page covers what the no-value guarantee covers.
 
 Point the image's healthcheck at the same binary by its absolute path:
 
@@ -98,7 +98,9 @@ func main() {
 }
 ```
 
-`MarkerPath(name)` is `/dev/shm/myservice.healthy`. Every `Set(true)` refreshes the file, so `RunProbe` with `WithMaxAge(lease)` reads the same age that `Fresh(lease)` reads in memory. The two ages match while the wall clock does not step. `Fresh` measures with the monotonic clock and `RunProbe` with the file's modification time, so a forward step larger than the lease fails the file probe while `Fresh` still passes, and a backward step makes the file probe catch a stopped loop later by the size of the step.
+`MarkerPath(name)` is `/dev/shm/myservice.healthy`. Every `Set(true)` refreshes the file, so `RunProbe` with `WithMaxAge(lease)` reads the same age that `Fresh(lease)` reads in memory. The two ages match while the wall clock does not step.
+
+`Fresh` measures with the monotonic clock and `RunProbe` with the file's modification time. So a forward step larger than the lease fails the file probe while `Fresh` still passes. A backward step makes the file probe catch a stopped loop later by the size of the step.
 
 When the same service also serves `/healthz`, for example on an opt-in metrics listener, list the Status and its freshness as two checks:
 
@@ -131,8 +133,10 @@ Keep the probe's `-timeout` below Docker's `--timeout`, so the probe can write i
 - The endpoint: `CheckHandler` with `Check`.
 - The marker side: `MarkerPath`, `RunProbe` and its `WithMaxAge` option (`ProbeOption`), with `Lease` to build the deadline.
 - Several loops: `Loops` from `NewLoops` with `LoopsOptions`, its `Add`, `Run` and `Lease` methods, and `Loop` with `C`, `Beat` and `Healthy`.
-- Conditions: `Condition` with `Level` and `Facts` (`SetNumber`, `SetText` taking a `Text`, `SetInstant`, `Number`, `Text`, `Instant`), the code list `Codes` of `Code` and `FactSpec` with `FactKind`, `Level` and `FactKind` each with `Values` for registering it as a wiregen enum, its `Names`, `Validate`, `Check` and `Series` methods, and `Series`, one sample of the `<prefix>_condition{code, id}` family.
-- The HTTP probe package: `probe.CheckSetting` for one named setting, `probe.Check` and `probe.Run` for a list of URLs, with `probe.DefaultTimeout`, `probe.LocalURL` and the `probe/cmd/probe` binary. A failure line names the setting, or the URL's position for `probe.Check`, and one reason, which never holds the address, the route or the text the answering server wrote. The one value the server picks is a validated status code from 300 to 599. By design, a native build of the probe refuses any informational (`1xx`) response and any redirect to another scheme, host or port. It speaks HTTP/1.1 only and makes one attempt per URL, leaving retries to the orchestrator. The [HTTP probe](docs/http-probe.md) page lists the reasons and the rule for your own setting label.
+- Conditions: `Condition` with `Level` and `Facts` (`SetNumber`, `SetText` taking a `Text`, `SetInstant`, `Number`, `Text`, `Instant`). The code list `Codes` of `Code` and `FactSpec` with `FactKind`, and its `Names`, `Validate`, `Check` and `Series` methods. `Level` and `FactKind` each with `Values` for registering it as a wiregen enum. `Series`, one sample of the `<prefix>_condition{code, id}` family.
+- The HTTP probe package: `probe.CheckSetting` for one named setting, `probe.Check` and `probe.Run` for a list of URLs, with `probe.DefaultTimeout`, `probe.LocalURL` and the `probe/cmd/probe` binary. A failure line names the setting, or the URL's position for `probe.Check`, and one reason. The reason never holds the address, the route or the text the answering server wrote.
+
+  The one value the server picks is a validated status code from 300 to 599. By design, a native build of the probe refuses any informational (`1xx`) response and any redirect to another scheme, host or port. It speaks HTTP/1.1 only and makes one attempt per URL, leaving retries to the orchestrator. The [HTTP probe](docs/http-probe.md) page lists the reasons and the rule for your own setting label.
 
 The full reference is on pkg.go.dev for [health](https://pkg.go.dev/github.com/cplieger/go/health/v2) and [health/probe](https://pkg.go.dev/github.com/cplieger/go/health/v2/probe). Its `Example` functions are runnable, and `go test` keeps them true.
 
@@ -140,7 +144,7 @@ The full reference is on pkg.go.dev for [health](https://pkg.go.dev/github.com/c
 
 When `NewStatus` cannot write the marker, the Status enters degraded mode and logs one warning that names the fix. `RunProbe` then reports healthy, because the service still works and only its marker is broken, which a restart would not fix. `Healthy`, `Fresh` and `/healthz` keep reporting the verdict your code recorded.
 
-A service that keeps calling `Set` needs no restart once the cause is fixed: the first `Set` that can write leaves degraded mode. One that sets its verdict only at startup makes no later `Set`, so once the obstacle is gone its probe reads the path as it stands until the service restarts: absent when nothing is there, and present when a regular file already is. The [marker file](docs/file-marker.md) page lists the causes.
+A service that keeps calling `Set` needs no restart once the cause is fixed: the first `Set` that can write leaves degraded mode. One that sets its verdict only at startup makes no later `Set`. So once the obstacle is gone, its probe reads the path as it stands until the service restarts. The path reads absent when nothing is there, and present when a regular file already is. The [marker file](docs/file-marker.md) page lists the causes.
 
 ## Unsupported by design
 

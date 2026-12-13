@@ -244,12 +244,12 @@ type visitKey struct {
 	n   int
 }
 
-// fieldStrings collects every string and every number a field-only reflective
+// fieldStrings collects every string and every integer a field-only reflective
 // dump would print, the walk go-spew performs with DisableMethods: it reads
 // unexported fields and calls no method. There is no depth limit, because
 // go-spew's own MaxDepth default is unlimited; seen stops a cycle instead, for
 // a pointer, a map and a slice alike, so a value nested behind an errors.Join is
-// still reached. Numbers and map entries are collected because a port is a
+// still reached. Integers and map entries are collected because a port is a
 // uint16 and a label set is a map, and a dump reads both.
 func fieldStrings(v reflect.Value, seen map[visitKey]bool, out *[]string) {
 	if !v.IsValid() {
@@ -296,6 +296,8 @@ func fieldStrings(v reflect.Value, seen map[visitKey]bool, out *[]string) {
 		}
 	case reflect.Func:
 		*out = append(*out, v.Type().String())
+	default:
+		// A bool, float, complex, chan or unsafe pointer holds no listen address or port.
 	}
 }
 
@@ -1592,21 +1594,24 @@ func (l *closeStub) Close() error {
 // worker's own failed result, so the reported reason is right and the cleanup
 // still reaches the next listener.
 func TestCloseKeepsAHostileErrorUntouched(t *testing.T) {
-	// The blocking row waits the bound out twice, so the test shortens it.
-	// closeWait's shipped value is the production decision docs/server.md
-	// states.
-	was := closeWait
-	closeWait = 20 * time.Millisecond
-	t.Cleanup(func() { closeWait = was })
 	for name, tc := range map[string]struct {
 		close func() error
 		want  string
+		// wait, when set, shortens closeWait for a row that waits the bound
+		// out twice. A row whose Close returns keeps the shipped bound, which
+		// a loaded host's scheduling delay cannot reach.
+		wait time.Duration
 	}{
 		"every method hostile at once":       {close: func() error { return hostileErr{} }, want: "the close failed"},
 		"a Close that ends in Goexit":        {close: func() error { runtime.Goexit(); return nil }, want: "closing it did not finish"},
-		"a Close that blocks past the bound": {close: func() error { <-make(chan struct{}); return nil }, want: "closing it did not finish in time"},
+		"a Close that blocks past the bound": {close: func() error { <-make(chan struct{}); return nil }, want: "closing it did not finish in time", wait: 20 * time.Millisecond},
 	} {
 		t.Run(name, func(t *testing.T) {
+			if tc.wait != 0 {
+				was := closeWait
+				closeWait = tc.wait
+				t.Cleanup(func() { closeWait = was })
+			}
 			ln := &closeStub{close: tc.close}
 			err := closeFailure("OPS_LISTEN_ADDR", safeClose(ln))
 			if err == nil {
@@ -1632,9 +1637,9 @@ func TestCloseKeepsAHostileErrorUntouched(t *testing.T) {
 			if want := "the listener of Served 0 could not be closed: " + tc.want; cleanup == nil || !strings.Contains(cleanup.Error(), want) {
 				t.Errorf("closeServed() = %v, want it to carry %q", cleanup, want)
 			}
-			if got := next.closes.Load(); got != 1 {
-				t.Errorf("the next listener's Close calls = %d, want the cleanup to have reached it", got)
-			}
+			// The next Close runs on safeClose's own goroutine, which a loaded
+			// host can start after the shortened bound has passed.
+			waitFor(t, "the cleanup to reach the next listener", func() bool { return next.closes.Load() == 1 })
 		})
 	}
 }
@@ -1805,11 +1810,11 @@ func (*gatedAcceptListener) Addr() net.Addr { return stubAddr(credAddr) }
 
 // TestRunReadsTheStandardSentinelsByIdentity pins the serve and shutdown
 // classifications against the caller's own values, which reach both: Serve
-// returns http.ErrServerClosed bare (net/http/server.go:3562,3581) and the
-// listener's own Accept error otherwise (net/http/server.go:3594), while
-// Shutdown answers a bare ctx.Err() for the grace (net/http/server.go:3310)
-// and a tracked listener's own Close error otherwise
-// (net/http/server.go:3283).
+// returns http.ErrServerClosed bare (net/http/server.go:3562,3581) and
+// otherwise the served listener's Accept error (:3596) or the HTTP/2 setup
+// error (:3557), while Shutdown answers a bare ctx.Err() for the grace (:3310)
+// and the served listener's Close error otherwise (:3283). The Accept and
+// Close errors wrap the caller's own once.
 func TestRunReadsTheStandardSentinelsByIdentity(t *testing.T) {
 	t.Run("a serve error wrapping the serve sentinel is returned, not asked", func(t *testing.T) {
 		var calls atomic.Int32
@@ -1820,8 +1825,8 @@ func TestRunReadsTheStandardSentinelsByIdentity(t *testing.T) {
 		if got := calls.Load(); got != 0 {
 			t.Errorf("the caller's Is and Unwrap were called %d times, want 0", got)
 		}
-		if err != error(planted) {
-			t.Errorf("Run = %#v, want the planted serve error itself: a wrapped sentinel is not a clean stop", err)
+		if errors.Unwrap(err) != error(planted) {
+			t.Errorf("Run = %#v, want the planted serve error wrapped once: a wrapped sentinel is not a clean stop", err)
 		}
 	})
 	t.Run("a shutdown error wrapping the deadline is returned unmarked", func(t *testing.T) {
@@ -1843,8 +1848,11 @@ func TestRunReadsTheStandardSentinelsByIdentity(t *testing.T) {
 		if got := calls.Load(); got != 0 {
 			t.Errorf("the caller's Is and Unwrap were called %d times, want 0", got)
 		}
-		if err != error(planted) {
-			t.Errorf("Run = %#v, want the planted close error itself, unmarked: the grace did not expire", err)
+		if errors.Unwrap(err) != error(planted) {
+			t.Errorf("Run = %#v, want the planted close error wrapped once, unmarked: the grace did not expire", err)
+		}
+		if want := "httpserver: the listener could not be closed: the close failed"; err.Error() != want {
+			t.Errorf("Run = %q, want %q", err.Error(), want)
 		}
 	})
 }
@@ -1886,7 +1894,7 @@ var derivingCalls = []string{
 var ownedParents = map[string][]string{
 	"ops.go:ListenOps":  {"doneCtx{done: ctx.Done()}"},
 	"ops.go:RunWithOps": {"doneCtx{done: ctx.Done()}", "context.Background()"},
-	"server.go:Run":     {"context.Background()", "shutdownCtx"},
+	"server.go:run":     {"context.Background()", "shutdownCtx"},
 }
 
 // invariantFiles are the sources the invariant covers, which is its scope: the
@@ -1903,7 +1911,7 @@ var invariantFiles = []struct {
 	{name: "ops.go"},
 	{name: "server.go", covered: []string{
 		"CausedByCancellation", "carriesStop", "bindCarriesStop", "stdChildren", "sameError", "liveCause",
-		"Run", "graceExpiryError",
+		"Run", "run", "graceExpiryError",
 	}},
 }
 
@@ -1921,7 +1929,7 @@ var sanctionedCalls = map[string][]string{
 	"listenaddrs.go:newSentinelCtx":  {"Done", "Deadline"},
 	"ops.go:ListenOps":               {"Done"},
 	"server.go:CausedByCancellation": {"Err"},
-	"server.go:Run":                  {"Done"},
+	"server.go:run":                  {"Done"},
 	// This package's own derived context, whose methods are the standard
 	// library's.
 	"ops.go:RunWithOps": {"Done"},
@@ -1933,6 +1941,8 @@ var sanctionedCalls = map[string][]string{
 	// net/http's own retry contract: the listener's accept failure and the
 	// two answers net/http asks of it (net/http/server.go:3583-3594).
 	"ops.go:Accept": {"Accept", "Timeout", "Temporary"},
+	// Shutdown's close of the served listener (net/http/server.go:3354-3361).
+	"ops.go:Close": {"Close"},
 	// net/http's own server, which ListenOps built, so its Close is the
 	// standard library's.
 	"ops.go:cutProbes": {"Close"},
@@ -1952,13 +1962,12 @@ var sanctionedHandoffs = map[string][]string{
 	"listenaddrs.go:ctxCause":        {"Cause"},
 	"listenaddrs.go:listenTCP":       {"Listen"},
 	"server.go:CausedByCancellation": {"Cause"},
-	// Serving is net/http calling the listener: Serve calls its Accept from the
-	// accept loop this package starts, and Shutdown its Close. Neither call can
-	// be made from the caller's goroutine, and wrapping the listener would put
-	// back the guard around caller code this classification replaced, so the
-	// limit is stated in docs/server.md instead: a served listener's own Accept
-	// or Close panic ends the process, and the caller contains it.
-	"server.go:Run": {"Serve"},
+	// Serving is net/http calling the listener through safeAccept: Serve calls
+	// its Accept from the accept loop this package starts, and Shutdown its
+	// Close. Neither call can be made from the caller's goroutine, so the limit
+	// is stated in docs/server.md instead: a served listener's own Accept or
+	// Close panic ends the process, and the caller contains it.
+	"server.go:run": {"Serve"},
 }
 
 // governed is one declaration the check scans, named for its failure messages.

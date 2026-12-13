@@ -3,6 +3,7 @@ package httpclient_test
 import (
 	"net/http"
 	"net/url"
+	"strings"
 	"testing"
 
 	"github.com/cplieger/go/httpclient/v2"
@@ -17,13 +18,14 @@ func FuzzProxyFunc_fixed_refusal_or_kept_url(f *testing.F) {
 		"", "http://u:p@proxy.example:3128", "https://proxy.example/", "proxy.example:3128",
 		"socks5://proxy.example", "http://:3128", "http://proxy.example:0", "http://proxy.example/p",
 		"http://proxy.example?q", "http://proxy.example#", "http://[::1]:3128", "HTTP://Proxy.Example",
-		"socks5h://u:p@proxy.example:1080", "socks4://proxy.example",
+		"socks5h://u:p@proxy.example:1080", "socks4://proxy.example", "http://-proxy.example",
+		"http://proxy.2130706433", "http://[fe80::1%25eth0]:3128", "http://us%3Aer:p@proxy.example", "socks5://:p@proxy.example",
 	} {
 		f.Add(seed)
 	}
 	fixed := map[string]bool{}
 	for _, in := range []httpclient.ProxyInput{httpclient.ProxyHTTP, httpclient.ProxyHTTPS} {
-		for r := httpclient.ProxyNoScheme; r <= httpclient.ProxyHasFragment; r++ {
+		for r := httpclient.ProxyNoScheme; !strings.HasPrefix(r.String(), "ProxyReason("); r++ {
 			fixed[(&httpclient.ProxyError{Input: in, Reason: r}).Error()] = true
 		}
 	}

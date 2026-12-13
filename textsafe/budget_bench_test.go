@@ -2,6 +2,7 @@ package textsafe_test
 
 import (
 	"fmt"
+	"math"
 	"runtime"
 	"strings"
 	"testing"
@@ -65,47 +66,40 @@ func writeGroups(b *textsafe.Budget, groups []string) (string, bool) {
 	return b.Result()
 }
 
-// allocBytesPerRun is testing.AllocsPerRun's missing twin: mean BYTES allocated per
-// call rather than mean allocations. The work bound this file gates is a bytes
-// property, and the allocation COUNT is a poor witness for it — deleting Write's
-// pre-cap entirely leaves the count unchanged for every input class but one, since a
-// value the sanitizer merely rewrites needs exactly one buffer whatever its size.
-// Bytes see it immediately: 368 against four million.
-//
-// TotalAlloc is cumulative and monotonic, so the delta over a known number of calls is
-// the mean directly. Background allocation from the runtime can add to it, which is why
-// every assertion built on this compares magnitudes with wide headroom rather than
-// exact equality.
+// allocBytesPerRun is testing.AllocsPerRun's twin for BYTES. The bound this file
+// gates is a bytes property: deleting Write's pre-cap leaves the allocation count
+// unchanged for every input class but one, while bytes go from 368 to four million.
+// TotalAlloc is process-wide and its noise only adds bytes, so the result is the
+// least of allocTrials trials, with GOMAXPROCS at 1 as in AllocsPerRun. One trial
+// once read 1486 bytes against a true 368 in CI.
 func allocBytesPerRun(runs int, f func()) float64 {
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(1))
 	f() // Warm up, so first-call lazy initialization is not charged to the mean.
-	var before, after runtime.MemStats
-	runtime.GC()
-	runtime.ReadMemStats(&before)
-	for range runs {
-		f()
+	least := math.Inf(1)
+	for range allocTrials {
+		var before, after runtime.MemStats
+		runtime.GC()
+		runtime.ReadMemStats(&before)
+		for range runs {
+			f()
+		}
+		runtime.ReadMemStats(&after)
+		least = min(least, float64(after.TotalAlloc-before.TotalAlloc)/float64(runs))
 	}
-	runtime.ReadMemStats(&after)
-	return float64(after.TotalAlloc-before.TotalAlloc) / float64(runs)
+	return least
 }
 
-// TestSanitizeCappedWorkBoundDoesNotScaleWithInput gates the reason the Capped
-// pair exists: it caps the RAW bytes on a rune boundary before the sanitizer walks
-// them, so its cost is a function of the CAP and not of the value an upstream chose to
-// send.
-//
-// The assertion is on allocated BYTES, because that is what the claim is about and the
-// allocation count barely moves — see allocBytesPerRun. With a 64-byte cap over
-// invalid UTF-8 the cap-first order allocates 368 bytes per call at every raw size from
-// 1 KiB to 1 MiB, while sanitizing first (legacyCapped) runs about 3.0 KB, 98 KB, then
-// 4.0 MB. Deleting the pre-cap puts the Capped pair on the sanitize-first numbers,
-// which is how this assertion was seen to fail.
-//
-// The tolerance is a factor of two across a 1024x increase in input, not equality:
-// TotalAlloc picks up whatever else the runtime did during the loop. The count is
-// checked for constancy too, but as the weaker of the two.
-//
-// The class is invalid UTF-8 because it is where the two orders separate furthest:
-// sanitizing grows each invalid byte into the three-byte U+FFFD.
+// allocTrials is how many trials allocBytesPerRun takes the least of.
+const allocTrials = 5
+
+// TestSanitizeCappedWorkBoundDoesNotScaleWithInput gates why the Capped pair
+// exists: it caps the RAW bytes on a rune boundary before the sanitizer walks them,
+// so its cost follows the cap, not the value an upstream sent. With a 64-byte cap
+// over invalid UTF-8 (where U+FFFD triples each byte, so the orders separate most),
+// cap-first allocates 368 bytes at every size from 1 KiB to 1 MiB and sanitize-first
+// (legacyCapped) about 3.0 KB, 98 KB and 4.0 MB; deleting the pre-cap fails it. The
+// factor-of-two tolerance absorbs a runtime allocation even the least trial can
+// carry; the constant allocation count is the weaker second check.
 func TestSanitizeCappedWorkBoundDoesNotScaleWithInput(t *testing.T) {
 	const (
 		runs      = 5

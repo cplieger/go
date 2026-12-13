@@ -37,6 +37,20 @@ const fixtureShell = `<!doctype html>
 </html>
 `
 
+// fixtureBrandMark is one square shape with no fill, drawn in the default
+// black, so its coverage is the whole view box.
+const fixtureBrandMark = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><path d="M0 0H100V100H0Z"/></svg>`
+
+// The fixture's brand: a fill white ink reads on, and theme colours unlike
+// one another, so each is told apart where it is written.
+const (
+	fixtureFill       = "#3372bf"
+	fixtureLightShell = "#f7f5f4"
+	fixtureLightPage  = "#ffffff"
+	fixtureDarkShell  = "#1a1a1a"
+	fixtureDarkPage   = "#101010"
+)
+
 var fixturePages = []webbundle.Page{
 	{Name: "library", Pattern: "/library"},
 	{Name: "entry", Pattern: "/library/{id}"},
@@ -53,6 +67,7 @@ func fixtureFiles() files {
 import { greet } from "@cplieger/fixture-a";
 greet(PAGES.library);
 `,
+		"brand/logo.svg":  fixtureBrandMark,
 		"src/app.css":     ".fixture-app { color: rgb(10 20 30); }\n",
 		"src/prepaint.js": "document.documentElement.dataset.theme = localStorage.getItem(\"theme\") ?? \"light\";\n",
 		"node_modules/@cplieger/fixture-a/package.json": `{"name": "@cplieger/fixture-a", "version": "1.2.3", "type": "module", "main": "index.js"}`,
@@ -86,6 +101,12 @@ func newFixture(t testing.TB, extra files) webbundle.Config {
 		Entries:   fixtureEntries(),
 		Pages:     slices.Clone(fixturePages),
 		APIPrefix: fixtureAPIPrefix,
+		Brand:     webbundle.Brand{Mark: "brand/logo.svg", Fill: fixtureFill},
+		ThemeColor: webbundle.ThemeColor{
+			Light: webbundle.Colours{Shell: fixtureLightShell, Page: fixtureLightPage},
+			Dark:  webbundle.Colours{Shell: fixtureDarkShell, Page: fixtureDarkPage},
+		},
+		Manifest: webbundle.Manifest{Name: "Fixture App", ShortName: "Fixture", Description: "A fixture app"},
 	}
 	writePageFiles(t, c)
 	return c
@@ -110,6 +131,36 @@ func writePageFiles(t testing.TB, c webbundle.Config) {
 		corpusFile = "pages.corpus.gen.json"
 	}
 	writeFiles(t, c.Src, files{pagesFile: string(table), corpusFile: string(corpus)})
+}
+
+// withUI installs testdata/brand/ui, a fixture @cplieger/ui holding ui's
+// mail icon and its notices, under src's node_modules.
+func withUI(t testing.TB, src string) {
+	t.Helper()
+	tree := files{}
+	err := filepath.WalkDir("testdata/brand/ui", func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		body, err := os.ReadFile(p)
+		rel, _ := filepath.Rel("testdata/brand/ui", p)
+		tree["node_modules/@cplieger/ui/"+filepath.ToSlash(rel)] = string(body)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFiles(t, src, tree)
+}
+
+// brandSVG reads testdata/brand/<name>.
+func brandSVG(t testing.TB, name string) string {
+	t.Helper()
+	body, err := os.ReadFile("testdata/brand/" + name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(body)
 }
 
 func writeFiles(t testing.TB, root string, tree files) {

@@ -401,3 +401,25 @@ func loopbackAddr(remoteAddr string) bool {
 	ip := net.ParseIP(host)
 	return ip != nil && ip.IsLoopback()
 }
+
+// FuzzWireAuthority holds the strict wire parse to CanonicalHost minus one
+// shape: an input net.ParseIP reads as a bare IPv6 address gives "", and every
+// other input gives exactly what CanonicalHost gives.
+func FuzzWireAuthority(f *testing.F) {
+	for _, s := range []string{
+		"", "::1", "[::1]", "[::1]:80", "2001:db8::1", "::ffff:192.0.2.1", "192.0.2.1", "192.0.2.1:80",
+		"Example.COM.", "example.com:8443", "[fe80::1%eth0]", "[192.0.2.1]", "a:b:c", "localhost",
+	} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, in string) {
+		got := httpserver.WireAuthority(in)
+		want := httpserver.CanonicalHost(in)
+		if ip := net.ParseIP(in); ip != nil && strings.Contains(in, ":") {
+			want = ""
+		}
+		if got != want {
+			t.Fatalf("WireAuthority(%q) = %q, want %q", in, got, want)
+		}
+	})
+}

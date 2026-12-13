@@ -40,8 +40,12 @@ A skipped request still gets an id minted, echoed and threaded. It gets no acces
 `AddLogAttrs(ctx, attrs...)` adds attributes to the access line of the request `ctx` belongs to, after the line's own. Use it for what only a handler knows, such as the name of the API key a request authenticated with. It is safe from any goroutine.
 
 - It does nothing without `Logging` in the chain, for a request `Logging` skips, or once the line has been written.
-- An attribute whose key is empty or repeats one of the line's own (`method`, `path`, `status`, `duration_ms`, `request_id`, `client_ip`) is dropped, so a handler cannot rewrite what the line records.
+- An attribute whose key is empty or repeats one of the line's own (`method`, `path`, `status`, `duration_ms`, `request_id`, `client_ip`, `refusal`) is dropped, so a handler cannot rewrite what the line records.
 - A line takes at most eight added attributes, and a group at most eight members. Each value is resolved when it is added. A string, or any other value written as text, is cut at 256 bytes on a rune boundary with the `...(truncated)` marker, like an over-long path.
+
+### A gate's refusal
+
+When a [listener gate](listener.md#the-gates) below `Logging` refuses a request, the line carries `refusal`, the refusal's code: `auth_https_required`, `host_not_allowed`, `cross_origin_refused` or `forwarded_proto_required`. The gate records it before it writes the answer, so a protocol surface's refusal, which its own `Refuse` answers with 200, is counted as a refusal all the same. A request no gate refused has no `refusal` attribute.
 
 ### Upgraded connections
 
@@ -103,7 +107,7 @@ Prefer it over skipping probe paths, which removes the lines even under `LOG_LEV
 
 `WithRecordRouteMetric(fn)` calls `fn` once per logged request with a `RequestMetric`. It fires from the access log's deferred call, so a panicking handler is still recorded. A panicking hook skips that request's metric and leaves the connection alone, and a nil `fn` is ignored.
 
-`RequestMetric` has named fields, `Method`, `Path`, `Status` and `Latency`, so a hook cannot read the method and path in the wrong order.
+`RequestMetric` has named fields, `Method`, `Path`, `Refusal`, `Status` and `Latency`, so a hook cannot read the method and path in the wrong order. `Refusal` is the line's `refusal`, empty unless a gate refused the request, and draws only from the four codes above, so it is a bounded label too.
 
 The package derives the method and path labels, and the app never sees the raw request through the hook, so it has no derivation to get wrong. The path policy options do not reach these labels, because they bound a log line, not a set of label values.
 

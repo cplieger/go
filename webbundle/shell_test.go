@@ -153,19 +153,16 @@ func TestBuildReadsShellAsHTML(t *testing.T) {
 			t.Errorf("index.html rewrote the comment or missed the real tag:\n%s", shell)
 		}
 	})
-	t.Run("HeadEndInCommentUntouched", func(t *testing.T) {
+	t.Run("CharsetInCommentUntouched", func(t *testing.T) {
 		t.Parallel()
-		comment := "<!-- the icon links go before </head> -->"
-		tree := files{"index.html": edit("<head>", "<head>\n"+comment)}
-		names := iconSet(t, tree)
-		c := newFixture(t, tree)
-		c.Icon, c.IconPNGs = "icon.svg", names
+		comment := `<!-- the head block goes after <meta charset="utf-8"> and before </head> -->`
+		c := newFixture(t, files{"index.html": edit("<head>", "<head>\n"+comment)})
 		mustBuild(t, c)
 		shell := string(readFile(t, c.Out, "index.html"))
 		head, _, _ := strings.Cut(strings.Replace(shell, comment, "", 1), "</head>")
-		if !strings.Contains(shell, comment) || !strings.Contains(head, `rel="stylesheet"`) || !strings.Contains(head, "apple-touch-icon") ||
-			strings.Index(head, "apple-touch-icon") < strings.Index(head, `rel="stylesheet"`) {
-			t.Errorf("the icon links are not at the end of the real <head>, or the comment changed:\n%s", shell)
+		charset, touch, title := strings.Index(head, `<meta charset="utf-8"/>`), strings.Index(head, "apple-touch-icon"), strings.Index(head, "<title>")
+		if !strings.Contains(shell, comment) || charset < 0 || touch < charset || title < touch {
+			t.Errorf("the head block is not between the real <meta charset> and <title>, or the comment changed:\n%s", shell)
 		}
 	})
 }
@@ -265,18 +262,26 @@ func TestBuildRewritesTagsAfterForeignContentEnds(t *testing.T) {
 
 // TestBuildRefusesShellRenderDoesNotWriteBack pins the re-read of a built
 // shell: a <plaintext> start tag in a table is put before the table, so the
-// written shell holds it ahead of the script, and everything after it is
-// text when read back.
+// written shell holds it ahead of the table's script or template, and
+// everything after it is text when read back.
 func TestBuildRefusesShellRenderDoesNotWriteBack(t *testing.T) {
 	t.Parallel()
 	const moduleTag = `<script type="module" src="/app.js"></script>`
-	shell := strings.Replace(fixtureShell, moduleTag, "<table>"+moduleTag+"<plaintext>", 1)
-	if err := httpserver.CheckShell([]byte(shell)); err != nil {
-		t.Fatalf("CheckShell = %v, the case needs a shell it passes", err)
+	for _, tc := range []struct{ name, repl string }{
+		{"Script", "<table>" + moduleTag + "<plaintext>"},
+		{"Meta", moduleTag + `<table><template><meta name="description" content="x"></template><plaintext>`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			shell := strings.Replace(fixtureShell, moduleTag, tc.repl, 1)
+			if err := httpserver.CheckShell([]byte(shell)); err != nil {
+				t.Fatalf("CheckShell = %v, the case needs a shell it passes", err)
+			}
+			c := newFixture(t, files{"index.html": shell})
+			buildRefused(t, c, "index.html", "read back")
+			unbuilt(t, c.Out)
+		})
 	}
-	c := newFixture(t, files{"index.html": shell})
-	buildRefused(t, c, "index.html", "read back")
-	unbuilt(t, c.Out)
 }
 
 // parsedLinks counts the HTML link elements html.Parse builds from shell

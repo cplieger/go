@@ -9,7 +9,7 @@ The host check is an allowlist. It accepts a host only in one of two shapes and 
 - An IP literal that `netip.ParseAddr` accepts, with no zone identifier. A zone identifier is the `%eth0` suffix that ties an address to one network interface. It means nothing on a global address, and the WHATWG URL Standard leaves zone support out of host parsing for the same reason.
 - A DNS name of at most 253 bytes with two or more labels. Each label is 1 to 63 bytes of ASCII letters, digits, `-` or `_`, and does not begin or end with a hyphen. One trailing root dot is allowed.
 
-A name whose rightmost label is numeric is treated as an IPv4 address rather than a domain, following WHATWG's [ends in a number](https://url.spec.whatwg.org/#ends-in-a-number-checker) rule. That rule is what refuses `0177.0.0.1`, `0x7f.0.0.1`, `127.1` and `192.168.257`.
+A name whose rightmost label is numeric is treated as an IPv4 address rather than a domain, following WHATWG's [ends in a number](https://url.spec.whatwg.org/#ends-in-a-number-checker) rule. The C library's resolver reads such names as addresses, so the rule refuses `0177.0.0.1`, `0x7f.0.0.1`, `127.1` and `192.168.257` with `KindNonPublicIP`.
 
 `localhost` in any ASCII case is refused with `KindLocalhost`, and a name with no dot with `KindBareHostname`.
 

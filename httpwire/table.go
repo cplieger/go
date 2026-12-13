@@ -19,8 +19,9 @@ type Endpoint struct {
 	// Reasons maps a code of the row's union to the reasons it may carry.
 	Reasons map[errcode.Code]ReasonSet
 
-	// Name is "<area>.<verb>", unique in the table: the operation id and the
-	// generated client function's name.
+	// Name is "<area>.<verb>", two or more dot-separated segments of lowercase
+	// snake case, unique in the table: the operation id and the generated
+	// client function's name.
 	Name string
 	// Method is GET, POST, PUT, PATCH or DELETE; a GET row also answers HEAD.
 	Method string
@@ -39,13 +40,25 @@ type Endpoint struct {
 	// Result names the read row that returns a Keyed row's result, which a
 	// client reads when it cannot tell whether its write ran.
 	Result string
+	// Adapter names the adapter whose row this is: an adapter library sets it
+	// to its Adapter's Name on each of its rows, and an app's own row leaves
+	// it "". Derive refuses an adapter's row naming another, and a table row
+	// naming any: an adapter's rows reach a table only through its AdapterUse.
+	Adapter string
 
 	// Successes are the success statuses the row answers besides Status. A
 	// JSON row's are a 2xx other than 205 with a Response, or a 204 or 202 with none;
 	// a Raw or Stream row's only a 204 with none; a Redirect row's other
 	// redirect statuses with none.
 	Successes []Success
-	// Codes are the codes the handler answers itself.
+	// Codes are the codes the handler answers itself. A GET row that is not
+	// Keyed may list a catalog code flagged PreLookup, such as auth_forbidden
+	// for an object the principal can't read, unless it is one of httpwire's
+	// own codes or a 401: the listing is the declaration, whatever the
+	// guard's Codes give for the row's Access. No other row lists a
+	// PreLookup code. A row may list invalid_body for a body rule its types
+	// cannot state, answered with field errors; it is flagged NoEffect, so
+	// the handler answers it only before it acts.
 	Codes []errcode.Code
 	// Owners are the owner code sets mapError tries, in order.
 	Owners []*Owner
@@ -183,6 +196,13 @@ type Table struct {
 	// httpwire or the platform owns (docs/binder.md); "" is no floor.
 	ClientHeader string
 	Endpoints    []Endpoint
+	// Owners are tried on every row after the row's own Owners; a match
+	// answers only when its code is in that row's union, and adds no code to
+	// any union.
+	Owners []*Owner
+	// Adapters are the adapters whose rows, owners, codes and feed parts
+	// Derive folds into the table; the Guard stays the table's.
+	Adapters []AdapterUse
 	// Sources are the change feed's sources.
 	Sources []FeedSource
 	// Kinds are every change kind with its source; empty with no feed.

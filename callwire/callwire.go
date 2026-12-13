@@ -34,6 +34,8 @@ func Refusal(r callgate.Result, now time.Time) (*httpwire.Error, bool) { //nolin
 	switch re.Code {
 	case callgate.CodeBindingReleased, callgate.CodeGateRemoved, callgate.CodeWriteUnclassified:
 		return nil, false
+	default:
+		// Every other callgate code is answered on the wire.
 	}
 	w := &httpwire.Error{Code: re.Code}
 	if d := re.Until.Sub(now); d > 0 {

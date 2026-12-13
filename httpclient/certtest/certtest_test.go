@@ -3,8 +3,10 @@ package certtest_test
 import (
 	"crypto/x509"
 	"encoding/pem"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -87,7 +89,13 @@ func TestWriteSelfSignedCA(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Stat(%q): %v", path, err)
 	}
-	if perm := info.Mode().Perm(); perm != 0o600 {
-		t.Errorf("file permissions = %#o, want 0o600", perm)
+	want := fs.FileMode(0o600)
+	if runtime.GOOS == "windows" {
+		// Windows keeps only a read-only attribute, which os reports as 0o444
+		// or 0o666 (os/types_windows.go, fileStat.Mode).
+		want = 0o666
+	}
+	if perm := info.Mode().Perm(); perm != want {
+		t.Errorf("file permissions = %#o, want %#o", perm, want)
 	}
 }

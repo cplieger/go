@@ -367,6 +367,8 @@ func (f *Fixture) handleRest(w http.ResponseWriter, r *http.Request) {
 	case sse.StatusForbidden:
 		httpserver.WriteError(w, r, http.StatusForbidden, "rest_forbidden", "subject is forbidden")
 		return
+	case sse.StatusCurrent:
+		// A current subject is answered below.
 	}
 	version := strconv.FormatUint(entry.version, 10)
 	httpserver.WriteJSON(w, restResponse{Kind: key.Kind, Ref: key.Ref, Version: version, Epoch: epoch, Payload: "v" + version})

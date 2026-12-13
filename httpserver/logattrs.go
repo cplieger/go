@@ -5,6 +5,8 @@ import (
 	"log/slog"
 	"slices"
 	"sync"
+
+	"github.com/cplieger/go/errcode"
 )
 
 // maxLogAttrs bounds the attributes AddLogAttrs adds to one access line, and
@@ -17,15 +19,16 @@ const maxLogAttrValue = 256
 
 // reservedLogKeys are the access line's own attribute keys, which an added
 // attribute may not repeat.
-var reservedLogKeys = []string{"method", "path", "status", "duration_ms", "request_id", "client_ip"}
+var reservedLogKeys = []string{"method", "path", "status", "duration_ms", "request_id", "client_ip", "refusal"}
 
 type logAttrsKey struct{}
 
-// logAttrs holds one request's added attributes until its access line takes
-// them.
+// logAttrs holds one request's added attributes, and the code a gate refused
+// it with, until its access line takes them.
 type logAttrs struct {
-	attrs []slog.Attr
-	mu    sync.Mutex
+	refusal errcode.Code
+	attrs   []slog.Attr
+	mu      sync.Mutex
 }
 
 // AddLogAttrs adds attrs to the access line Logging writes for the request ctx
@@ -84,4 +87,24 @@ func boundLogAttr(a slog.Attr) slog.Attr {
 	default:
 		return slog.Attr{Key: a.Key, Value: v}
 	}
+}
+
+// setRefusal records code as the gate refusal of the request ctx belongs to,
+// for its access line and its RequestMetric. It does nothing without Logging
+// or for a skipped request.
+func setRefusal(ctx context.Context, code errcode.Code) {
+	h, ok := ctx.Value(logAttrsKey{}).(*logAttrs)
+	if !ok {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.refusal = code
+}
+
+// refused returns the refusal setRefusal recorded, or empty.
+func (h *logAttrs) refused() errcode.Code {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.refusal
 }

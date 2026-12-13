@@ -105,8 +105,9 @@ func inBinderSet(t reflect.Type) bool {
 		return ok
 	case reflect.Bool:
 		return true
+	default:
+		return false
 	}
-	return false
 }
 
 // unsafeRangeProblem says why integer type t cannot be a URL or header
@@ -335,7 +336,11 @@ func ownJSONProblem(t reflect.Type) string {
 		name string
 		has  bool
 	}{
-		{"Values", hasMethod[enumerated](t)}, {"Range", hasMethod[ranged](t)}, {"Bytes", hasMethod[byteBound](t)}, {"Count", hasMethod[counted](t)},
+		{"Values", hasMethod[enumerated](t)},
+		{"Range", hasMethod[ranged](t)},
+		{"Bytes", hasMethod[byteBound](t)},
+		{"Count", hasMethod[counted](t)},
+		{"Set", hasMethod[setMarked](t)},
 	} {
 		if m.has {
 			return fmt.Sprintf("type %s decodes its own JSON, so its %s is never checked; check it in UnmarshalJSON and drop the method", t, m.name)
@@ -397,7 +402,8 @@ func refusalProblems(t reflect.Type, seen map[reflect.Type]bool) []string {
 	return typeProblems(t, seen, func(t reflect.Type) []string {
 		var out []string
 		for _, p := range []string{
-			refusalProblem(t), typeRangeProblem(t), typeSizeProblem(t), ambiguousProblem(t), valuesProblem(t), unionProblem(t), ownJSONProblem(t),
+			refusalProblem(t), typeRangeProblem(t), typeSizeProblem(t), setProblem(t), ambiguousProblem(t), valuesProblem(t), unionProblem(t),
+			ownJSONProblem(t),
 		} {
 			if p != "" {
 				out = append(out, p)
@@ -412,7 +418,7 @@ func refusalProblems(t reflect.Type, seen map[reflect.Type]bool) []string {
 func answerRangeProblems(t reflect.Type, seen map[reflect.Type]bool) []string {
 	return typeProblems(t, seen, func(t reflect.Type) []string {
 		var out []string
-		for _, p := range []string{typeRangeProblem(t), typeSizeProblem(t), valuesProblem(t), unionProblem(t)} {
+		for _, p := range []string{typeRangeProblem(t), typeSizeProblem(t), setProblem(t), valuesProblem(t), unionProblem(t)} {
 			if p != "" {
 				out = append(out, p)
 			}
@@ -453,6 +459,8 @@ func reached(t reflect.Type) []reflect.Type {
 		out = append(out, t.Key(), t.Elem())
 	case reflect.Slice, reflect.Array:
 		out = append(out, t.Elem())
+	default:
+		// A scalar has no member types.
 	}
 	if u, ok := methodOf[unioned](t); ok {
 		_, cases := u.Cases()

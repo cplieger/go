@@ -84,13 +84,17 @@ func TestBinderLogsNoErrorText(t *testing.T) {
 		"an upstream service outside the code grammar": {func(t *testing.T) []string {
 			return catalogLines(t, newCatalog(t), &httpwire.Error{Code: "bad_query", Upstream: &httpwire.Upstream{Service: secretText}})
 		}, []string{"ERROR", "code=bad_query", "service_bytes=34"}},
-		"a field range breaking the wire rules": {func(t *testing.T) []string {
-			lines := catalogLines(t, newCatalog(t), &httpwire.Error{Code: "bad_query", Fields: []httpwire.FieldError{
-				{Path: secretText, Code: secretText, Message: "x", Range: &httpwire.FieldRange{Of: httpwire.RangeValue}},
-				{Path: secretText, Code: httpwire.FieldCodeRange, Message: "x", Range: &httpwire.FieldRange{Of: secretText}},
+		"a field breaking errcode's rules": {func(t *testing.T) []string {
+			return catalogLines(t, newCatalog(t), &httpwire.Error{Code: "bad_query", Fields: []errcode.Field{
+				{Path: "q", Code: errcode.FieldRequired},
+				{Path: "custom[" + strings.ReplaceAll(secretText, "/", "") + "]", Code: errcode.FieldRange, Range: &errcode.Range{Of: secretText}},
 			}})
-			return lines[:len(lines)-1] // the response publishes the handler's own path and code
-		}, []string{"ERROR", "field=1", "problem="}},
+		}, []string{"ERROR", "field=1", "problem=invalid"}},
+		"a field code outside every union": {func(t *testing.T) []string {
+			return catalogLines(t, newCatalog(t), &httpwire.Error{Code: "bad_query", Fields: []errcode.Field{
+				{Path: "custom[" + strings.ReplaceAll(secretText, "/", "") + "]", Code: "hunter2"},
+			}})
+		}, []string{"ERROR", "field=0", "field_code_bytes=7"}},
 		"an answer the encoder refuses": {func(t *testing.T) []string {
 			c := newCase(t)
 			sink := &logSink{}

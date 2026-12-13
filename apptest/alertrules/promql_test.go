@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -96,9 +97,22 @@ func newRegistry() *measure.Registry {
 
 type glue func(health.Codes, alertrules.ConditionRead) *measure.Collector
 
-// build returns a Build over the app's registry: build info, a labelled
-// histogram, a gauge kept for charts and, with glue set, the condition
-// collector.
+// poolCollector serves the hot pool of the two its label declares.
+func poolCollector() *measure.Collector {
+	d := measure.NewGaugeDesc("pool_ready", "1 while the pool is ready.", measure.UnitNone, []string{"pool"},
+		measure.WithValues("pool", "hot", "cold"))
+	return measure.NewCollector(func(_ context.Context, e *measure.Emitter) error {
+		e.Emit(d, 1, "hot")
+		return nil
+	}, d)
+}
+
+// build returns a Build over the app's registry: build info, histograms
+// with and without series, counters and gauges seeded on fixed lists, pipe,
+// empty and two-line values, a chart-only gauge, a status counter seeded
+// with 500, families whose labels declare values (seeded on another label,
+// served empty, a histogram, one on job and a collector serving one of two
+// values) and, with glue set, the condition collector.
 func build(g glue) func(testing.TB, alertrules.ConditionRead) *measure.Registry {
 	return func(t testing.TB, read alertrules.ConditionRead) *measure.Registry {
 		r := newRegistry()
@@ -107,7 +121,30 @@ func build(g glue) func(testing.TB, alertrules.ConditionRead) *measure.Registry 
 		r.MustRegister(
 			info,
 			measure.NewLabeledHistogram("request_seconds", "Request duration.", measure.UnitSeconds, []string{"route"}),
+			measure.NewLabeledHistogram("task_seconds", "Task duration.", measure.UnitSeconds, []string{"task"},
+				measure.WithBuckets([]float64{math.Copysign(0, -1), 0.5, 2}), measure.WithSeed([]string{"scan"})),
+			measure.NewLabeledHistogram("payload_bytes", "Payload size.", measure.UnitBytes, []string{"route"},
+				measure.WithBuckets([]float64{1e6}), measure.WithSeed([]string{"/"})),
+			measure.NewLabeledCounter("errors_total", "Errors by kind.", measure.UnitCount, []string{"kind"},
+				measure.WithSeed([]string{"fetch"}, []string{"parse"})),
+			measure.NewLabeledCounter("jobs_total", "Jobs by kind and result.", measure.UnitCount, []string{"kind", "result"},
+				measure.WithSeed([]string{"scan", "ok"}, []string{"sync", "failed"}, []string{"a|b", "ok"})),
+			measure.NewLabeledCounter("marks_total", "Marks by kind.", measure.UnitCount, []string{"kind"},
+				measure.WithSeed([]string{""}, []string{"x"})),
+			measure.NewLabeledGauge("notice", "A notice.", measure.UnitNone, []string{"text"},
+				measure.WithSeed([]string{"line one\nline two"})),
 			measure.NewGauge("chart_points", "Points for charts.", measure.UnitCount, measure.WithExport(measure.ExportChartdata)),
+			measure.NewLabeledCounter("responses_total", "Responses by status code.", measure.UnitCount, []string{"code"},
+				measure.WithSeed([]string{"500"})),
+			measure.NewLabeledCounter("backups_total", "Backups by database and result.", measure.UnitCount, []string{"db", "result"},
+				measure.WithSeed([]string{"main"}), measure.WithValues("result", "ok", "failed", "fatal", "n.a")),
+			measure.NewLabeledCounter("syncs_total", "Syncs by source and result.", measure.UnitCount, []string{"source", "result"},
+				measure.WithValues("result", "ok", "failed")),
+			measure.NewLabeledHistogram("step_seconds", "Step duration.", measure.UnitSeconds, []string{"step"},
+				measure.WithValues("step", "fetch", "store")),
+			measure.NewLabeledCounter("tasks_total", "Tasks by job.", measure.UnitCount, []string{"job"},
+				measure.WithValues("job", "sync")),
+			poolCollector(),
 		)
 		if g != nil {
 			r.MustRegister(g(codes, read))
@@ -180,6 +217,7 @@ func withRule(name, expr string) ([]alertRule, string) {
 }
 
 func TestCheckPromQLRuleFindings(t *testing.T) {
+	const resultValues = `its result values are "ok", "failed", "fatal", "n.a"`
 	tests := []struct {
 		name, expr string
 		want       []string
@@ -204,7 +242,7 @@ func TestCheckPromQLRuleFindings(t *testing.T) {
 			"le off a bucket", `app_request_seconds_sum{le="1"} > 0`,
 			[]string{`alertrules: AppX: app_request_seconds_sum{le="1"} matches label le, which app_request_seconds_sum does not declare`},
 		},
-		{"quantile on the Go summary", `go_gc_duration_seconds{quantile="1"} > 1`, nil},
+		{"quantile on the Go summary", `go_gc_duration_seconds{quantile="1.0"} > 1`, nil},
 		{
 			"a name matched by pattern", `{__name__=~"app_.*"} > 0`,
 			[]string{`alertrules: AppX: selector {__name__=~"app_.*"} names no metric by =, so its family cannot be known`},
@@ -218,6 +256,298 @@ func TestCheckPromQLRuleFindings(t *testing.T) {
 			[]string{"alertrules: AppX: groups by pod, which no family the rule reads carries"},
 		},
 		{"a label label_replace defines", `max by (zone) (label_replace(app_build_info, "zone", "$1", "version", "(.*)")) > 0`, nil},
+		{"a value the family serves", `app_errors_total{kind="fetch"} > 0`, nil},
+		{
+			"a value the family never serves", `app_errors_total{kind="fecth"} > 0`,
+			[]string{`alertrules: AppX: app_errors_total{kind="fecth"} matches no series the page served`},
+		},
+		{"an alternation of served values", `app_errors_total{kind=~"fetch|parse"} > 0`, nil},
+		{
+			"a pattern is anchored", `app_errors_total{kind=~"fet"} > 0`,
+			[]string{`alertrules: AppX: app_errors_total{kind=~"fet"} matches no series the page served`},
+		},
+		{
+			"an alternation is anchored as a whole", `app_errors_total{kind=~"f|etch"} > 0`,
+			[]string{`alertrules: AppX: app_errors_total{kind=~"f|etch"} matches no series the page served`},
+		},
+		{"an or-group served on its last side", `app_errors_total{kind="nope" or kind="fetch"} > 0`, nil},
+		{"an or-group served on its first side", `app_errors_total{kind="fetch" or kind="nope"} > 0`, nil},
+		{
+			"an or-group with no served side", `app_errors_total{kind="nope" or kind="also"} > 0`,
+			[]string{`alertrules: AppX: app_errors_total{kind="nope" or kind="also"} matches no series the page served`},
+		},
+		{
+			"an undeclared label on a served family is one finding", `app_errors_total{kind="fetch",zone="a"} > 0`,
+			[]string{`alertrules: AppX: app_errors_total{kind="fetch",zone="a"} matches label zone, which app_errors_total does not declare`},
+		},
+		{"a dot matches a newline", `app_notice{text=~"line one.line two"} > 0`, nil},
+		{"an alternation is matched whole, not split", `app_errors_total{kind=~"fetch|parsex"} > 0`, nil},
+		{"a list with one value served", `app_responses_total{code=~"500|429"} > 0`, nil},
+		{
+			"a list with no value served", `app_responses_total{code=~"429|404"} > 0`,
+			[]string{`alertrules: AppX: app_responses_total{code=~"429|404"} matches no series the page served`},
+		},
+		{"a pattern on a label with no declared values", `app_errors_total{kind=~"fet.h"} > 0`, nil},
+		{"two alternations whose served pairs differ", `app_jobs_total{kind=~"scan|sync",result=~"ok|failed"} > 0`, nil},
+		{"an equality on a value holding a pipe", `app_jobs_total{kind="a|b"} > 0`, nil},
+		{"an escaped bar", `app_jobs_total{kind=~"a\\|b"} > 0`, nil},
+		{"an alternation inside a larger pattern", `app_errors_total{kind=~"fe(tch|xx)"} > 0`, nil},
+		{"a closing parenthesis the value does not open", `app_errors_total{kind=~"fetc)(h|x"} > 0`, nil},
+		{
+			"a pattern that does not compile", `app_errors_total{kind=~"fetch|[a"} > 0`,
+			[]string{"alertrules: AppX: expr does not parse: "},
+		},
+		{"= a declared value", `app_backups_total{result="fatal"} > 0`, nil},
+		{
+			"= an undeclared value", `app_backups_total{result="lost"} > 0`,
+			[]string{
+				`alertrules: AppX: app_backups_total{result="lost"} names result "lost", which app_backups_total does not declare; ` + resultValues,
+				`alertrules: AppX: app_backups_total{result="lost"} matches no value app_backups_total declares`,
+			},
+		},
+		{
+			"= an undeclared value inside a declared one", `app_backups_total{result="fail"} > 0`,
+			[]string{
+				`alertrules: AppX: app_backups_total{result="fail"} names result "fail", which app_backups_total does not declare; ` + resultValues,
+				`alertrules: AppX: app_backups_total{result="fail"} matches no value app_backups_total declares`,
+			},
+		},
+		{"!= a declared value", `app_backups_total{result!="ok"} > 0`, nil},
+		{
+			"!= an undeclared value", `app_backups_total{result!="lost"} > 0`,
+			[]string{`alertrules: AppX: app_backups_total{result!="lost"} names result "lost", which app_backups_total does not declare; ` + resultValues},
+		},
+		{"=~ a list of declared values", `app_backups_total{result=~"ok|n\\.a"} > 0`, nil},
+		{"=~ a list the parser factors", `app_backups_total{result=~"failed|fatal"} > 0`, nil},
+		{
+			"=~ a list with an undeclared value", `app_backups_total{result=~"ok|lost"} > 0`,
+			[]string{`alertrules: AppX: app_backups_total{result=~"ok|lost"} names result "lost", which app_backups_total does not declare; ` + resultValues},
+		},
+		{
+			"=~ a list with an empty value", `app_backups_total{result=~"ok|"} > 0`,
+			[]string{`alertrules: AppX: app_backups_total{result=~"ok|"} names result "", which app_backups_total does not declare; ` + resultValues},
+		},
+		{
+			"=~ a list naming one value twice", `app_backups_total{result=~"|ok|"} > 0`,
+			[]string{`alertrules: AppX: app_backups_total{result=~"|ok|"} names result "", which app_backups_total does not declare; ` + resultValues},
+		},
+		{"!~ a list of declared values", `app_backups_total{result!~"failed|fatal"} > 0`, nil},
+		{
+			"!~ a list with an undeclared value", `app_backups_total{result!~"ok|lost"} > 0`,
+			[]string{`alertrules: AppX: app_backups_total{result!~"ok|lost"} names result "lost", which app_backups_total does not declare; ` + resultValues},
+		},
+		{
+			"=~ a pattern", `app_backups_total{result=~"fa.*"} > 0`,
+			[]string{`alertrules: AppX: app_backups_total{result=~"fa.*"} matches result by a pattern that is not a plain list of literals; write the declared values it matches: result=~"failed|fatal"`},
+		},
+		{
+			"!~ a group", `app_backups_total{result!~"(ok|failed)"} > 0`,
+			[]string{`alertrules: AppX: app_backups_total{result!~"(ok|failed)"} matches result by a pattern that is not a plain list of literals; write the declared values it matches: result!~"ok|failed"`},
+		},
+		{
+			"a refused pattern's list escapes each value", `app_backups_total{result=~"n.a"} > 0`,
+			[]string{`alertrules: AppX: app_backups_total{result=~"n.a"} matches result by a pattern that is not a plain list of literals; write the declared values it matches: result=~"n\\.a"`},
+		},
+		{
+			"a pattern that matches no declared value", `app_backups_total{result=~"x.*"} > 0`,
+			[]string{
+				`alertrules: AppX: app_backups_total{result=~"x.*"} matches result by a pattern that is not a plain list of literals, and it matches none of the values app_backups_total declares for it: "ok", "failed", "fatal", "n.a"`,
+				`alertrules: AppX: app_backups_total{result=~"x.*"} matches no value app_backups_total declares`,
+			},
+		},
+		{
+			"a case-folded literal", `app_backups_total{result=~"(?i)OK"} > 0`,
+			[]string{`alertrules: AppX: app_backups_total{result=~"(?i)OK"} matches result by a pattern that is not a plain list of literals; write the declared values it matches: result=~"ok"`},
+		},
+		{
+			"a counted repeat", `app_backups_total{result=~"o{1}k"} > 0`,
+			[]string{`alertrules: AppX: app_backups_total{result=~"o{1}k"} matches result by a pattern that is not a plain list of literals; write the declared values it matches: result=~"ok"`},
+		},
+		{
+			"an anchor inside the pattern", `app_backups_total{result=~"^ok"} > 0`,
+			[]string{`alertrules: AppX: app_backups_total{result=~"^ok"} matches result by a pattern that is not a plain list of literals; write the declared values it matches: result=~"ok"`},
+		},
+		{
+			"a class whose strings outgrow the pattern", `app_backups_total{result=~"[a-z]"} > 0`,
+			[]string{
+				`alertrules: AppX: app_backups_total{result=~"[a-z]"} matches result by a pattern that is not a plain list of literals, and it matches none of the values app_backups_total declares for it: "ok", "failed", "fatal", "n.a"`,
+				`alertrules: AppX: app_backups_total{result=~"[a-z]"} matches no value app_backups_total declares`,
+			},
+		},
+		{
+			"a list the parser merges into a class", `app_backups_total{result=~"ok|ox"} > 0`,
+			[]string{`alertrules: AppX: app_backups_total{result=~"ok|ox"} names result "ox", which app_backups_total does not declare; ` + resultValues},
+		},
+		{
+			"a concatenation of classes", `app_backups_total{result=~"[ab][ab][ab][ab][ab]"} > 0`,
+			[]string{
+				`alertrules: AppX: app_backups_total{result=~"[ab][ab][ab][ab][ab]"} matches result by a pattern that is not a plain list of literals, and it matches none of the values app_backups_total declares for it: "ok", "failed", "fatal", "n.a"`,
+				`alertrules: AppX: app_backups_total{result=~"[ab][ab][ab][ab][ab]"} matches no value app_backups_total declares`,
+			},
+		},
+		{
+			"an alternation of concatenations led by a class", `app_backups_total{result=~"[a-k]x|[b-l]y"} > 0`,
+			[]string{
+				`alertrules: AppX: app_backups_total{result=~"[a-k]x|[b-l]y"} matches result by a pattern that is not a plain list of literals, and it matches none of the values app_backups_total declares for it: "ok", "failed", "fatal", "n.a"`,
+				`alertrules: AppX: app_backups_total{result=~"[a-k]x|[b-l]y"} matches no value app_backups_total declares`,
+			},
+		},
+		{
+			"a pattern Prometheus does not parse", `app_backups_total{result=~"ok)|(lost"} > 0`,
+			[]string{
+				`alertrules: AppX: app_backups_total{result=~"ok)|(lost"} matches result by a pattern that is not a plain list of literals, and it matches none of the values app_backups_total declares for it: "ok", "failed", "fatal", "n.a"`,
+				`alertrules: AppX: app_backups_total{result=~"ok)|(lost"} matches no value app_backups_total declares`,
+			},
+		},
+		{
+			"a pattern Prometheus does not parse and its wrap reads as a list", `app_backups_total{result=~"ok)(?s:x"} > 0`,
+			[]string{
+				`alertrules: AppX: app_backups_total{result=~"ok)(?s:x"} matches result by a pattern that is not a plain list of literals, and it matches none of the values app_backups_total declares for it: "ok", "failed", "fatal", "n.a"`,
+				`alertrules: AppX: app_backups_total{result=~"ok)(?s:x"} matches no value app_backups_total declares`,
+			},
+		},
+		{
+			"a concatenation of classes", `app_backups_total{result=~"[of][ka]"} > 0`,
+			[]string{`alertrules: AppX: app_backups_total{result=~"[of][ka]"} matches result by a pattern that is not a plain list of literals; write the declared values it matches: result=~"ok"`},
+		},
+		{
+			"a class before a literal", `app_backups_total{result=~"[a-c]x"} > 0`,
+			[]string{
+				`alertrules: AppX: app_backups_total{result=~"[a-c]x"} matches result by a pattern that is not a plain list of literals, and it matches none of the values app_backups_total declares for it: "ok", "failed", "fatal", "n.a"`,
+				`alertrules: AppX: app_backups_total{result=~"[a-c]x"} matches no value app_backups_total declares`,
+			},
+		},
+		{
+			"an alternation before a literal", `app_backups_total{result=~"(?:ok|fa)iled"} > 0`,
+			[]string{`alertrules: AppX: app_backups_total{result=~"(?:ok|fa)iled"} matches result by a pattern that is not a plain list of literals; write the declared values it matches: result=~"failed"`},
+		},
+		{
+			"=~ an empty class", `app_backups_total{result=~"\\P{Any}"} > 0`,
+			[]string{
+				`alertrules: AppX: app_backups_total{result=~"\\P{Any}"} matches result by a pattern that is not a plain list of literals, and it matches none of the values app_backups_total declares for it: "ok", "failed", "fatal", "n.a"`,
+				`alertrules: AppX: app_backups_total{result=~"\\P{Any}"} matches no value app_backups_total declares`,
+			},
+		},
+		{
+			"!~ an empty class", `app_backups_total{result!~"\\P{Any}"} > 0`,
+			[]string{`alertrules: AppX: app_backups_total{result!~"\\P{Any}"} matches result by a pattern that is not a plain list of literals, and it matches none of the values app_backups_total declares for it: "ok", "failed", "fatal", "n.a"`},
+		},
+		{
+			"a list beside an empty class", `app_backups_total{result=~"ok|\\P{Any}"} > 0`,
+			[]string{`alertrules: AppX: app_backups_total{result=~"ok|\\P{Any}"} matches result by a pattern that is not a plain list of literals; write the declared values it matches: result=~"ok"`},
+		},
+		{
+			"!~ every declared value", `app_backups_total{result!~"ok|failed|fatal|n\\.a"} > 0`,
+			[]string{`alertrules: AppX: app_backups_total{result!~"ok|failed|fatal|n\\.a"} matches no value app_backups_total declares`},
+		},
+		{
+			"two declared values at once", `app_backups_total{result="ok",result="failed"} > 0`,
+			[]string{`alertrules: AppX: app_backups_total{result="ok",result="failed"} matches no value app_backups_total declares`},
+		},
+		{
+			"a declared value and its negation", `app_backups_total{result="ok",result!="ok"} > 0`,
+			[]string{`alertrules: AppX: app_backups_total{result="ok",result!="ok"} matches no value app_backups_total declares`},
+		},
+		{
+			"two declared values at once on a family served empty", `app_syncs_total{result="ok",result="failed"} > 0`,
+			[]string{`alertrules: AppX: app_syncs_total{result="ok",result="failed"} matches no value app_syncs_total declares`},
+		},
+		{"an or-group that admits a declared value", `app_backups_total{result="ok",result="failed" or result="fatal"} > 0`, nil},
+		{
+			"only an or-group that admits a declared value is matched against the served series",
+			`app_backups_total{db="main",result="ok",result="failed" or db="other",result="ok"} > 0`,
+			[]string{`alertrules: AppX: app_backups_total{db="main",result="ok",result="failed" or db="other",result="ok"} matches no series the page served`},
+		},
+		{"job is the scrape's on a family that declares job values", `app_tasks_total{job="app"} > 0`, nil},
+		{
+			"every or-group is checked against the declaration", `app_backups_total{result="ok" or result="lost"} > 0`,
+			[]string{`alertrules: AppX: app_backups_total{result="ok" or result="lost"} names result "lost", which app_backups_total does not declare; ` + resultValues},
+		},
+		{"a declared and a served label together", `app_backups_total{db="main",result="ok"} > 0`, nil},
+		{
+			"a declared value beside a label value never served", `app_backups_total{db="other",result="ok"} > 0`,
+			[]string{`alertrules: AppX: app_backups_total{db="other",result="ok"} matches no series the page served`},
+		},
+		{
+			"an undeclared value beside a served label value", `app_backups_total{db="main",result="lost"} > 0`,
+			[]string{
+				`alertrules: AppX: app_backups_total{db="main",result="lost"} names result "lost", which app_backups_total does not declare; ` + resultValues,
+				`alertrules: AppX: app_backups_total{db="main",result="lost"} matches no value app_backups_total declares`,
+			},
+		},
+		{"a declared value the Gather did not serve", `app_pool_ready{pool="cold"} == 0`, nil},
+		{
+			"an undeclared value on a family served empty", `app_syncs_total{result="lost"} > 0`,
+			[]string{
+				`alertrules: AppX: app_syncs_total{result="lost"} names result "lost", which app_syncs_total does not declare; its result values are "ok", "failed"`,
+				`alertrules: AppX: app_syncs_total{result="lost"} matches no value app_syncs_total declares`,
+			},
+		},
+		{"a declared value on a family served empty", `app_syncs_total{source="plex",result="ok"} > 0`, nil},
+		{
+			"an undeclared value on a histogram's buckets", `app_step_seconds_bucket{step="push",le="+Inf"} > 0`,
+			[]string{
+				`alertrules: AppX: app_step_seconds_bucket{step="push",le="+Inf"} names step "push", which app_step_seconds_bucket does not declare; its step values are "fetch", "store"`,
+				`alertrules: AppX: app_step_seconds_bucket{step="push",le="+Inf"} matches no value app_step_seconds_bucket declares`,
+			},
+		},
+		{"a declared value on a histogram's count", `app_step_seconds_count{step="store"} > 0`, nil},
+		{
+			"an undeclared value on a histogram's count", `app_step_seconds_count{step="push"} > 0`,
+			[]string{
+				`alertrules: AppX: app_step_seconds_count{step="push"} names step "push", which app_step_seconds_count does not declare; its step values are "fetch", "store"`,
+				`alertrules: AppX: app_step_seconds_count{step="push"} matches no value app_step_seconds_count declares`,
+			},
+		},
+		{
+			"an undeclared value on a histogram's sum", `app_step_seconds_sum{step="push"} > 0`,
+			[]string{
+				`alertrules: AppX: app_step_seconds_sum{step="push"} names step "push", which app_step_seconds_sum does not declare; its step values are "fetch", "store"`,
+				`alertrules: AppX: app_step_seconds_sum{step="push"} matches no value app_step_seconds_sum declares`,
+			},
+		},
+		{"a negative alternation is not split", `app_errors_total{kind!~"fetch|nope"} > 0`, nil},
+		{"a group that matches nothing is not split", `app_errors_total{kind="fetch" or kind=~"nope|also"} > 0`, nil},
+		{"a negative matcher another value passes", `app_errors_total{kind!="fetch"} > 0`, nil},
+		{
+			"a negative pattern that excludes every value", `app_errors_total{kind!~"fetch|parse"} > 0`,
+			[]string{`alertrules: AppX: app_errors_total{kind!~"fetch|parse"} matches no series the page served`},
+		},
+		{
+			"matchers apply together", `app_errors_total{kind="fetch",kind!="fetch"} > 0`,
+			[]string{`alertrules: AppX: app_errors_total{kind="fetch",kind!="fetch"} matches no series the page served`},
+		},
+		{"job and instance are the scrape's", `app_errors_total{job="app",instance="h:1",kind="parse"} > 0`, nil},
+		{"a family with no series is not value checked", `app_request_seconds_count{route="/none"} > 0`, nil},
+		{"a served bucket bound", `app_task_seconds_bucket{le="0.5"} > 0 or app_task_seconds_bucket{le="+Inf"} > 0`, nil},
+		{
+			"a bucket bound the histogram does not have", `app_task_seconds_bucket{le="1"} > 0`,
+			[]string{`alertrules: AppX: app_task_seconds_bucket{le="1"} matches no series the page served`},
+		},
+		{"a large bound as Prometheus 3 stores it", `app_payload_bytes_bucket{le="1e+06"} > 0`, nil},
+		{
+			"a whole bound as the exposition writes it", `app_task_seconds_bucket{le="2"} > 0`,
+			[]string{`alertrules: AppX: app_task_seconds_bucket{le="2"} matches no series the page served`},
+		},
+		{"a whole bound as Prometheus 3 stores it", `app_task_seconds_bucket{le="2.0"} > 0`, nil},
+		{"a negative zero bound as Prometheus 3 stores it", `app_task_seconds_bucket{le="0.0"} > 0`, nil},
+		{"a served label on a histogram's count", `app_task_seconds_count{task="scan"} > 0`, nil},
+		{
+			"a value a histogram's count does not serve", `app_task_seconds_count{task="sync"} > 0`,
+			[]string{`alertrules: AppX: app_task_seconds_count{task="sync"} matches no series the page served`},
+		},
+		{
+			"a value a histogram's sum does not serve", `app_task_seconds_sum{task="sync"} > 0`,
+			[]string{`alertrules: AppX: app_task_seconds_sum{task="sync"} matches no series the page served`},
+		},
+		{
+			"a quantile the summary does not serve", `go_gc_duration_seconds{quantile="0.99"} > 1`,
+			[]string{`alertrules: AppX: go_gc_duration_seconds{quantile="0.99"} matches no series the page served`},
+		},
+		{
+			"a rule that reads no series", `vector(1) > 0`,
+			[]string{"alertrules: AppX: reads no series"},
+		},
 		{
 			"an expression that does not parse", `app_build_info >`,
 			[]string{"alertrules: AppX: expr does not parse: "},

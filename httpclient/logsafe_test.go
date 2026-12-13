@@ -239,7 +239,7 @@ func TestLogSafeError_peer_text_renders_its_class(t *testing.T) {
 			func(e error) bool { _, ok := errors.AsType[x509.HostnameError](e); return ok && CauseOf(e) == CauseTLS },
 		},
 		{
-			"proxy reason phrase", &url.Error{Op: "Get", URL: "https://api.example/x", Err: proxyErr}, "proxyconnect: the proxy refused the tunnel",
+			"proxy reason phrase", &url.Error{Op: "Get", URL: "https://api.example/x", Err: proxyErr}, "httpclient: proxy connect failed: proxy_dial_failed",
 			func(e error) bool { got, ok := errors.AsType[*net.OpError](e); return ok && got == proxyErr },
 		},
 		{

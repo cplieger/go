@@ -412,7 +412,7 @@ func TestLabeledMetricCardinalityWarning(t *testing.T) {
 	}
 
 	logs := buf.String()
-	if !strings.Contains(logs, "possible label-cardinality explosion") {
+	if !strings.Contains(logs, eventSeriesThresholdReached) {
 		t.Fatalf("cardinality warning log = %q, want threshold warning", logs)
 	}
 	if strings.Contains(logs, "metric=") || strings.Contains(logs, "cardinality_warn_total") {
@@ -423,7 +423,7 @@ func TestLabeledMetricCardinalityWarning(t *testing.T) {
 	}
 
 	lc.Inc("beyond-threshold")
-	if got := strings.Count(buf.String(), "possible label-cardinality explosion"); got != 1 {
+	if got := strings.Count(buf.String(), eventSeriesThresholdReached); got != 1 {
 		t.Errorf("cardinality warnings after crossing threshold = %d, want 1", got)
 	}
 
@@ -433,7 +433,7 @@ func TestLabeledMetricCardinalityWarning(t *testing.T) {
 	lc.Delete("B")
 	lc.Inc("re-cross-1")
 	lc.Inc("re-cross-2")
-	if got := strings.Count(buf.String(), "possible label-cardinality explosion"); got != 1 {
+	if got := strings.Count(buf.String(), eventSeriesThresholdReached); got != 1 {
 		t.Errorf("cardinality warnings after a dip and re-cross = %d, want 1", got)
 	}
 }

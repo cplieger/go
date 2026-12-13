@@ -65,9 +65,7 @@ type OpsConfig struct {
 	HostsSetting string
 	// Addr is read through ListenAddr; blank opens nothing.
 	Addr string
-	// Hosts, when it has a non-blank entry, are the host names or IP literals
-	// answered besides loopback's; empty, with no HostPolicy, answers every
-	// Host.
+	// Hosts are the host names or IP literals answered besides loopback's.
 	Hosts []string
 }
 
@@ -120,7 +118,7 @@ func ListenOps(ctx context.Context, c OpsConfig) (*Ops, error) { //nolint:gocrit
 		if err != nil {
 			return nil, fmt.Errorf("httpserver: %s: %w", cmp.Or(c.HostsSetting, "OpsConfig.Hosts"), err)
 		}
-		hostCheck = hosts.Middleware()
+		hostCheck = liveHostCheck(func() *HostPolicy { return hosts }, errs, c.Logger)
 	}
 	ln, err := Listen(ctx, ListenSetting{Name: c.Setting, Addr: addr})
 	if err != nil {
@@ -184,9 +182,7 @@ func (o *Ops) Addr() net.Addr {
 	return o.ln.Addr()
 }
 
-// opsHostPolicy is the ops listener's host check, inactive over no non-blank
-// entry: /healthz, /readyz and /metrics hold no secret a DNS-rebinding page
-// could read, and binding Addr to loopback is what keeps the port private.
+// opsHostPolicy is the ops listener's host policy parsed from Hosts.
 func opsHostPolicy(hosts []string, errs ErrorResponder, logger *slog.Logger) (*HostPolicy, error) {
 	p, invalidIndexes := ParseHostList(hosts, WithLoopbackExempt(true), WithHostResponder(errs), WithHostAllowlistLogger(logger))
 	if len(invalidIndexes) > 0 {
@@ -306,7 +302,7 @@ func RunWithOps(ctx context.Context, ops *Ops, served ...Served) error {
 			// Close the probes before stopping the products: Close ends their
 			// connections and starts cancelling their request contexts, but does
 			// not wait for their handlers.
-			opsDone <- Run(opsCtx, ops.srv, safeAccept(ops.ln, ops.setting), WithShutdownGrace(opsShutdownGrace),
+			opsDone <- run(opsCtx, ops.srv, ops.ln, ops.setting, WithShutdownGrace(opsShutdownGrace),
 				WithServeExit(func(context.Context) { ops.cutProbes(); stopProducts() }))
 		}()
 	}
@@ -314,7 +310,7 @@ func RunWithOps(ctx context.Context, ops *Ops, served ...Served) error {
 	var wg sync.WaitGroup
 	for i, s := range served {
 		wg.Go(func() {
-			errs[i] = Run(productCtx, s.Server, s.Listener, s.Options...)
+			errs[i] = run(productCtx, s.Server, s.Listener, servedSubject(i), s.Options...)
 			stopProducts()
 		})
 	}
@@ -332,10 +328,13 @@ func RunWithOps(ctx context.Context, ops *Ops, served ...Served) error {
 func closeServed(served []Served) error {
 	errs := make([]error, 0, len(served))
 	for i, s := range served {
-		errs = append(errs, closeFailure(fmt.Sprintf("the listener of Served %d", i), safeClose(s.Listener)))
+		errs = append(errs, closeFailure(servedSubject(i), safeClose(s.Listener)))
 	}
 	return errors.Join(errs...)
 }
+
+// servedSubject names served[i]'s listener in its errors.
+func servedSubject(i int) string { return fmt.Sprintf("the listener of Served %d", i) }
 
 // errClosePanicked stands in for a Close that panicked, errCloseAbandoned for
 // one that ended without returning, and errCloseTimedOut for one still running
@@ -403,6 +402,12 @@ func closeFailure(subject string, err error) error {
 	if err == nil || closedOnly(err) {
 		return nil
 	}
+	return closeError(subject, err)
+}
+
+// closeError is closeFailure's error, which reports an already-closed listener
+// too.
+func closeError(subject string, err error) error {
 	return &bindError{
 		msg:   fmt.Sprintf("httpserver: %s could not be closed: %s", clean(subject), clean(closeReason(err))),
 		cause: func() error { return err },
@@ -431,19 +436,26 @@ func closeReason(err error) string {
 // real cleanup failure is worse than reporting a benign one.
 func closedOnly(err error) bool { return classify(err).closed }
 
-// safeAccept hands srv.Serve a listener whose accept failures carry no address.
-// net/http logs a temporary accept error itself, through the standard logger
-// when ErrorLog is nil (net/http/server.go:3583-3594), and net wraps every
-// accept failure in a *net.OpError quoting the bound address
-// (net/tcpsock.go:383-391). Addr and Close forward, so the claim and the close
-// paths keep reading the listener itself.
-func safeAccept(ln net.Listener, setting string) net.Listener {
-	return &safeAcceptListener{Listener: ln, setting: setting}
+// safeAccept hands srv.Serve a listener whose accept and close failures carry
+// subject and no address. net/http logs a temporary accept error itself,
+// through the standard logger when ErrorLog is nil
+// (net/http/server.go:3583-3594), srv.Shutdown returns a close error
+// (net/http/server.go:3354-3361), and net wraps either failure in a
+// *net.OpError quoting the bound address (net/tcpsock.go:383-404).
+func safeAccept(ln net.Listener, subject string) net.Listener {
+	return &safeAcceptListener{Listener: ln, subject: subject}
 }
 
 type safeAcceptListener struct {
 	net.Listener
-	setting string
+	subject string
+}
+
+func (l *safeAcceptListener) Close() error {
+	if err := l.Listener.Close(); err != nil {
+		return closeError(l.subject, err)
+	}
+	return nil
 }
 
 func (l *safeAcceptListener) Accept() (net.Conn, error) {
@@ -452,7 +464,7 @@ func (l *safeAcceptListener) Accept() (net.Conn, error) {
 		return c, nil
 	}
 	e := &acceptError{}
-	e.msg = fmt.Sprintf("httpserver: %s could not accept a connection: %s", clean(l.setting), clean(socketPhrase(err, "the accept failed")))
+	e.msg = fmt.Sprintf("httpserver: %s could not accept a connection: %s", clean(l.subject), clean(socketPhrase(err, "the accept failed")))
 	e.cause = func() error { return err }
 	if ne, ok := err.(net.Error); ok {
 		e.timeout = ne.Timeout()

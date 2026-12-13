@@ -233,6 +233,8 @@ func kindBinding(k Kind) bindKind {
 		return bindRaw
 	case Stream:
 		return bindStream
+	case JSON:
+		return bindJSON
 	}
 	return bindJSON
 }

@@ -812,6 +812,11 @@ func (a *API) replay(w http.ResponseWriter, r *http.Request, ep *Endpoint, fp [3
 	default:
 		a.idem.event(ep.Name, OutcomeReplayed)
 	}
+	// The first run's WriteError logged the kept refusal's code on its own
+	// access line; the replay writes it again, so it logs it again.
+	if _, ok := a.table.Catalog.Lookup(ans.Code); ok && ans.Status >= http.StatusBadRequest {
+		logCode(r, ans.Code)
+	}
 	writeKept(w, ans, ans.Body)
 }
 

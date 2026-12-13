@@ -428,6 +428,7 @@ func FuzzSampler_matchesItsReference(f *testing.F) {
 			trackOpts = append(trackOpts, By("k"))
 		}
 		switch m.form {
+		case formValue:
 		case formQuantile:
 			trackOpts = append(trackOpts, AsQuantile(m.q))
 		case formBins:

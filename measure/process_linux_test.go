@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestUserHZ_Value(t *testing.T) {
@@ -123,15 +124,15 @@ func TestProcExpected_linux(t *testing.T) {
 // all seven families, and a full recovery logs the Info line alone.
 func TestLogProcTransition_linux(t *testing.T) {
 	buf := captureDebugLogs(t)
-	logProcTransition(procOKAll &^ procOKNetwork)
+	logProcTransition(procOKAll&^procOKNetwork, time.Time{})
 	for _, kv := range []string{"cpu_ok=true", "rss_ok=true", "fds_ok=true", "max_fds_ok=true", "vsize_ok=true", "max_vsize_ok=true", "network_ok=false"} {
 		if !strings.Contains(buf.String(), " "+kv) {
 			t.Errorf("Warn line %q lacks %s", buf.String(), kv)
 		}
 	}
 	buf.Reset()
-	logProcTransition(procOKAll)
-	if out := buf.String(); !strings.Contains(out, "recovered") || strings.Contains(out, "_ok=") {
+	logProcTransition(procOKAll, time.Now())
+	if out := buf.String(); !strings.Contains(out, "msg="+eventProcessRecovered) || strings.Contains(out, "_ok=") {
 		t.Errorf("recovery log = %q, want the Info line with no family states", out)
 	}
 }

@@ -69,6 +69,16 @@ func TestKeyReusedAsksForACorrectedRequest(t *testing.T) {
 	}
 }
 
+// TestHeldLimitNamesStreams holds held_limit's remediation to both things
+// an app's cap may count, since a guard refuses with it past its open
+// streams' cap and a hold past its held requests'.
+func TestHeldLimitNamesStreams(t *testing.T) {
+	want := "Wait for an open request or stream to end, then retry."
+	if got, _ := newCatalog(t).Lookup("held_limit"); got.Remediation != want {
+		t.Errorf("remediation = %q, want %q", got.Remediation, want)
+	}
+}
+
 // TestOutcomeUnknownIsTheLibrarysCode holds outcome_unknown to its spec: 502,
 // not NoEffect, with method-neutral default words an app may replace, since
 // an unkeyed write answers it too.
@@ -377,9 +387,9 @@ func TestWriteError(t *testing.T) {
 		}
 	})
 	t.Run("fields_capped_at_100", func(t *testing.T) {
-		fields := make([]httpwire.FieldError, 150)
+		fields := make([]errcode.Field, 150)
 		for i := range fields {
-			fields[i] = httpwire.FieldError{Path: "items[" + strconv.Itoa(i) + "]", Code: "required", Message: "Name it."}
+			fields[i] = errcode.Field{Path: "items[" + strconv.Itoa(i) + "]", Code: errcode.FieldRequired}
 		}
 		_, env := writeOne(t, newCatalog(t), requestWithID(t, "req-1"), &httpwire.Error{Code: "bad_body", Message: "Fix the body.", Fields: fields})
 		if len(env.Fields) != 100 {
@@ -391,17 +401,9 @@ func TestWriteError(t *testing.T) {
 	})
 	t.Run("long_and_invalid_text_capped", func(t *testing.T) {
 		long := strings.Repeat("\xff", 5000)
-		_, env := writeOne(t, newCatalog(t), requestWithID(t, "req-1"), &httpwire.Error{
-			Code: "bad_body", Message: long,
-			Fields: []httpwire.FieldError{{Path: long, Code: long, Message: long}},
-		})
-		if len(env.Fields) != 1 {
-			t.Fatalf("wrote %d fields; want 1", len(env.Fields))
-		}
-		for name, s := range map[string]string{"message": env.Message, "path": env.Fields[0].Path, "code": env.Fields[0].Code, "field message": env.Fields[0].Message} {
-			if len(s) > 4096 || !utf8.ValidString(s) {
-				t.Errorf("%s is %d bytes, valid UTF-8 %v; want at most 4096 valid bytes", name, len(s), utf8.ValidString(s))
-			}
+		_, env := writeOne(t, newCatalog(t), requestWithID(t, "req-1"), &httpwire.Error{Code: "bad_body", Message: long})
+		if len(env.Message) > 4096 || !utf8.ValidString(env.Message) {
+			t.Errorf("message is %d bytes, valid UTF-8 %v; want at most 4096 valid bytes", len(env.Message), utf8.ValidString(env.Message))
 		}
 	})
 	t.Run("request_id_fresh_without_one", func(t *testing.T) {

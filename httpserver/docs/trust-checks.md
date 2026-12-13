@@ -54,7 +54,9 @@ For `IgnoredPublic`, an `X-Forwarded-For` or `X-Real-IP` entry names an address 
 
 `ClientIP(r, trusted...)` returns `ResolveClient`'s `IP` as text, for a log line or a rate-limit key. An IPv4-mapped peer reads as its IPv4 address unless it carries a zone, which it keeps, and a `RemoteAddr` that is not an IP reads as `invalid IP`.
 
-`ParseCIDRs(entries)` turns an operator list of CIDRs or bare IPs into that trusted set. A bare IP becomes a `/32` or `/128` prefix, a CIDR is masked to its network, and an IPv4-mapped entry becomes its IPv4 prefix. Blank entries are skipped. Malformed entries, zoned addresses included, come back as their zero-based indexes into the list, ascending, so a strict caller can reject them and a lenient one can log the indexes and use the rest.
+`ParseCIDRs(entries)` turns an operator list of proxy addresses into that trusted set. Each entry names one address: a bare IP becomes a `/32` or `/128` prefix, a `/32` or `/128` CIDR is kept, and an IPv4-mapped entry becomes its IPv4 prefix. An entry naming more than one address, such as `10.0.0.0/8`, is refused, so a container network's subnet is never trusted. Blank entries are skipped. Refused and malformed entries, zoned addresses included, come back as their zero-based indexes into the list, ascending, so a strict caller can reject them and a lenient one can log the indexes and use the rest.
+
+An app on the [two-port listener](listener.md) keeps its trusted set in a `TrustedProxies`, which also refuses an entry equal to one of the host's default gateway addresses and re-checks every entry when the host's routes change; [Trusted proxies](listener.md#trusted-proxies) has the details.
 
 ### Moving from v3
 
@@ -68,7 +70,7 @@ For `IgnoredPublic`, an `X-Forwarded-For` or `X-Real-IP` entry names an address 
 A DNS rebinding attack starts on a page the attacker controls. The page's own hostname is made to resolve to your service's address, so the victim's browser sends requests to your service with the attacker's name in `Host`. The allowlist refuses any request whose `Host` you did not list, which breaks the attack. It is listed as CWE-346.
 
 - `ParseHostList(entries, opts...)` parses an operator allowlist, such as a config array or a comma-split environment variable, into an immutable `*HostPolicy`. Malformed entries come back as their zero-based indexes, as with `ParseCIDRs`.
-- `(*HostPolicy).Middleware()` answers 403 with the code `host_not_allowed` for a request whose `Host` is not listed, and logs one Warn line, `httpserver: host not allowed`. An inactive policy returns the handler unwrapped.
+- `(*HostPolicy).Middleware()` answers 403 with the code `host_not_allowed` for a request whose `Host` is not listed, and logs one Warn line, `httpserver: host not allowed`. A nil policy returns the handler unwrapped.
 - `(*HostPolicy).Allows(r)` is the same decision for one request. `Active()` and `Size()` describe the policy, for startup logs.
 - `(*HostPolicy).LogRefusal(r)` writes the same Warn line for a caller that admits by its own rule and writes its own refusal, so the refusal is logged once in one shape. It uses the policy's logger. A policy with none, a zero-value policy and a nil policy log through `slog.Default` as it is at that moment.
 - `WithHostResponder(fn)` writes the refusal through your `ErrorResponder` instead of `WriteError`, so your app's catalog can add its own remediation. It receives 403, `host_not_allowed` and `host not allowed`, and the status and code are the same on every listener.
@@ -88,9 +90,13 @@ A name is ASCII labels of letters, digits, hyphens and underscores (Docker Compo
 
 The lowercasing stops at ASCII on purpose. `strings.ToLower` maps U+212A and U+0130 to `k` and `i`, which would let a non-ASCII name canonicalize onto an allowlisted ASCII one. Configure a non-ASCII name as its Punycode A-label, because matching is byte-exact.
 
+A request's `Host` is held to the URI authority grammar, which is stricter than an entry: an IPv6 address must be in brackets, so a bare `2001:db8::1` in `Host` is malformed and refused, while an entry may be written either way.
+
 Matching is exact and purely textual. There is no name resolution, because resolving would reopen the race the check closes. `X-Forwarded-Host` is ignored, because a client controls it. A malformed `Host` is rejected rather than repaired, because a repair would map distinct wire values onto allowlisted entries.
 
-Activation fails closed. A nil or all-blank entry list leaves the policy inactive, so requests pass through. Any non-blank entry turns the check on, so even a list where every entry is invalid denies every request rather than silently turning protection off.
+Every policy `ParseHostList` returns checks, whatever its entries. A nil or all-blank list admits no name, so it answers only what its options admit, such as an IP literal with `WithIPLiteralHosts`, and a list where every entry is invalid does the same. Only a nil `*HostPolicy` lets every request pass.
+
+On the [two-port listener](listener.md), the product ports' policy comes from `NewAuthorities`: it admits every host the authority list names and, by themselves, every IP literal and `localhost`, and no option turns either off.
 
 ### The loopback exemption
 
@@ -106,7 +112,7 @@ A rebinding attack cannot reach it, because the attack's `Host` is the attacker'
 `WithIPLiteralHosts(true)` admits any request whose `Host`, with the port cut, is an IP address, beside the names you list. That keeps a service reachable by address, such as `http://192.0.2.10:8080` from the LAN, without an entry per address. It reads:
 
 - an IPv4 address, in any form `CanonicalHost` accepts, such as `192.0.2.10:8080` or `192.0.2.10.`
-- an IPv6 address in brackets, such as `[2001:db8::10]:8080`, or a bare one as `CanonicalHost` accepts it
+- an IPv6 address in brackets, such as `[2001:db8::10]:8080`
 - an IPv6 address in brackets with a zone, such as `[fe80::1%eth0]:8080`, as Go's `net/netip` parses one. The zone is any non-empty text after `%`, so `%25eth0` reads as the zone `25eth0`.
 
 Brackets around an IPv4 address, a zone outside brackets, a bad port and an IPv4 address with leading zeros are refused, as is every name. It is safe because a DNS rebinding attack needs the attacker's name in `Host`: the victim's browser sends the name of the page it loaded, and an address names no domain the attacker controls. The option admits every IP literal, not only the addresses this process listens on, and the unspecified `0.0.0.0` and `[::]` too, so an app that builds a URL from `Host`, such as a link in a reset email, must not take the host from `Host` with the option on. A page on another site can still make the browser send a simple request, such as a form `POST`, to the service by address, and the option admits it, so keep `CrossOrigin` or the app's own CSRF check on every write. `false` means the same as leaving the option out, and options resolve last-wins.
@@ -114,6 +120,8 @@ Brackets around an IPv4 address, a zone outside brackets, a bad port and an IPv4
 ## Cross-origin writes
 
 `CrossOrigin(next, errs, cfg)` serves `next` and refuses a cookie-authenticated write, or with `EveryWrite` any write, that does not prove it came from your app's own origin. A refused request gets 403 with the code `cross_origin_refused` through `errs`, nil being `WriteError`.
+
+On the [two-port listener](listener.md) the gates mount it for you, from the authority list and `GateConfig.CredentialNames`, so an app there calls it on no product port. The rest of this section describes the check they mount.
 
 ```go
 api := httpserver.CrossOrigin(apiMux, nil, httpserver.CrossOriginConfig{
@@ -139,7 +147,7 @@ Every other checked request is refused. That covers `same-site`, `cross-site` an
 
 A browser sends `Sec-Fetch-Site` only to an `https` address or to a loopback address such as localhost or 127.0.0.1. A write to an app reached over plain HTTP, such as `http://192.0.2.10:8080` on a LAN, therefore passes only by `Origin`, through `Origins()` or `Hosts`. With both left nil, every such write is refused.
 
-`Hosts` is your app's host allowlist, the `HostPolicy` from `ParseHostList` that its Host check uses. With it, a write whose `Origin` is the request's own origin passes when the request's `Host` is on the list, or is an IP address and the policy was built with `WithIPLiteralHosts`. `WithLoopbackExempt` does not apply here, because it admits by the connection's peer and not by a name you listed. The list is what refuses DNS rebinding: an attacker's page whose name now points at your server sends that name in both `Host` and `Origin`, so they match and only the list tells the request apart. A nil or inactive `Hosts` admits no write by its own origin. Behind a proxy that ends TLS the request's own origin reads `http` and never matches, so such an app relies on `Sec-Fetch-Site`, which current browsers send to an `https` address; to admit a browser without it, such as Safari before 16.4, list the `https` origin in `Origins`.
+`Hosts` is your app's host allowlist, the `HostPolicy` from `ParseHostList` that its Host check uses. With it, a write whose `Origin` is the request's own origin passes when the request's `Host` is on the list, or is an IP address and the policy was built with `WithIPLiteralHosts`. `WithLoopbackExempt` does not apply here, because it admits by the connection's peer and not by a name you listed. The list is what refuses DNS rebinding: an attacker's page whose name now points at your server sends that name in both `Host` and `Origin`, so they match and only the list tells the request apart. A nil `Hosts` admits no write by its own origin. Behind a proxy that ends TLS the request's own origin reads `http` and never matches, so such an app relies on `Sec-Fetch-Site`, which current browsers send to an `https` address; to admit a browser without it, such as Safari before 16.4, list the `https` origin in `Origins`.
 
 With `EveryWrite` false, a request with no credential cookie passes, whatever its fetch headers say. That covers a key in a header, `Authorization`, a client certificate, and another app's cookie on a shared host name.
 

@@ -4,7 +4,7 @@ This page lists what health leaves out on purpose and why, for a developer decid
 
 | Left out | Reason |
 | --- | --- |
-| Running dependency checks on each request | The Status is a verdict the service records, not a registry of checks. `CheckHandler` reads the signals it is given and never calls a database or an upstream; a registry that does so per request is a different abstraction |
+| Running dependency checks on each request | The Status is a verdict the service records, not a registry of checks. `CheckHandler` reads the signals it is given and never calls a database or an upstream. A registry that does so per request is a different abstraction |
 | Separate liveness and readiness signals | Docker has one `HEALTHCHECK`. On Kubernetes, serve two `CheckHandler`s over two Status values |
 | A shutdown hook, or a `context.Context` outside `Loops.Run` | The library starts no goroutine of its own. `BeginDrain` is the shutdown action. `Loops.Run` blocks in the caller's goroutine and returns only when its context ends, so the caller cancels that context to stop it |
 | Status-change callbacks | Each change of verdict is logged through `slog`. Wrap `Set` to add your own callback |

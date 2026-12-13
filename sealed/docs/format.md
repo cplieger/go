@@ -1,6 +1,6 @@
 # Key file and sealed value formats
 
-This page gives the key file and both kinds of sealed value byte by byte, with every key derivation and the test vectors, for a developer who writes another reader or checks this one.
+This page gives the key file and both kinds of sealed value byte by byte, with every key derivation and the test vectors. It is for a developer who writes another reader or checks this one.
 
 ## The key file
 
@@ -27,13 +27,13 @@ LF            = %x0A
 
 A reader enforces these rules, and refuses a file that breaks one with `ErrKeyFileFormat`, naming the line number and never the line's text:
 
-1. The file is opened without following a symlink, its owner and mode are checked on the open descriptor, and at most 512 bytes are read from that same descriptor. A larger file is refused before it is read.
+1. The file is opened without following a symlink, and its owner and mode are checked on the open descriptor. At most 512 bytes are read from that same descriptor. A larger file is refused before it is read.
 2. The bytes match the grammar exactly. Nothing comes before the first line or after the last LF, and there is no CR, no other whitespace and no uppercase hex.
 3. Each `id` equals the id derived from the `key` on its line.
 4. A `previous` line's id differs from the `current` line's.
 5. The reader encodes what it read again and compares the result with the file byte for byte, so one key state has one spelling.
 
-The reader also compares the bytes it read with the size the open descriptor reported. A file that was cut short or grew during the read is no ring and no proof of another file, so the read answers `io.ErrUnexpectedEOF`, or an error saying the file changed, instead of `ErrKeyFileFormat`.
+The reader also compares the bytes it read with the size the open descriptor reported. A file that was cut short or grew during the read is no ring and no proof of another file. So the read answers `io.ErrUnexpectedEOF`, or an error saying the file changed, instead of `ErrKeyFileFormat`.
 
 The file is written only as a whole, through filesafe's atomic write, so it is never partly written. Its mode is 0600, and an open also accepts any other mode with no bit outside 0600, such as 0400. Its owner is the app's effective user, and its directory admits no group or other access.
 
@@ -41,7 +41,9 @@ Beside it, the lock file `<path>.lock` holds the lease. filesafe creates it at 0
 
 ## The rotation directory
 
-A rotation keeps its progress and its copies of the key file in the rotation directory, the key file's path with `.rotation` added: for `/keys/sealed.key`, `/keys/sealed.key.rotation/`. It is made at 0700 on first use, and it is refused (`ErrUnsafeKeyFile`) when it is a symlink, not a directory, another user's or open to group or other. Every file in it is written whole through filesafe's atomic write at 0600, and a step goes on only once filesafe reports the write durable.
+A rotation keeps its progress and its copies of the key file in the rotation directory. That is the key file's path with `.rotation` added. For `/data/keys/sealed.key`, it is `/data/keys/sealed.key.rotation/`.
+
+It is made at 0700 on first use. It is refused (`ErrUnsafeKeyFile`) when it is a symlink, not a directory, another user's or open to group or other. Every file in it is written whole through filesafe's atomic write at 0600, and a step goes on only once filesafe reports the write durable.
 
 | Name | Holds |
 | --- | --- |
@@ -50,7 +52,7 @@ A rotation keeps its progress and its copies of the key file in the rotation dir
 | `after-<new id>` | the key file after the rotation, both keys |
 | `retired-<new id>` | the key file after the retire, the new key alone |
 
-Each copy is a key file in the grammar above, read with its rules. A copy is written only under a name where nothing is, then read back and compared with the key file byte for byte and with the key ids the step expects. A copy that is missing, differs or holds other ids is `ErrCopyMismatch`. A copy is never written over and never installed as the key file.
+Each copy is a key file in the grammar above, read with its rules. A copy is written only under a name where nothing is. It is then read back and compared with the key file byte for byte and with the key ids the step expects. A copy that is missing, differs or holds other ids is `ErrCopyMismatch`. A copy is never written over and never installed as the key file.
 
 The record holds key ids, a time and a ttl, never a key:
 
@@ -69,7 +71,7 @@ unix          = "0" / (%x31-39 *18%x30-39)   ; Unix seconds, at most 2^63 - 1
 seconds       = "0" / (%x31-39 *9%x30-39)    ; at most 9,223,372,036
 ```
 
-A reader refuses a record that breaks one of these rules, at most 1,077,504 bytes are read, and every refusal is the same answer:
+A reader reads at most 1,077,504 bytes of a record. It refuses a record that breaks one of these rules, and every refusal is the same answer:
 
 1. The bytes match the grammar exactly, as for the key file.
 2. The new id differs from the old one.
@@ -77,9 +79,9 @@ A reader refuses a record that breaks one of these rules, at most 1,077,504 byte
 4. The hook lines are in strictly increasing byte order, at most 4,096 of them.
 5. The ttl is at most 9,223,372,036.
 
-`rotated` is the time the rotation's key file write returned, in Unix seconds rounded up, so the retire's wait never ends early while the wall clock does not step backward between a `Seal` and the rotation. A resume that finds the rotation landed with no time recorded, and a rotation adopted from outside the two verbs, record the run's own time, which is later.
+`rotated` is the time the rotation's key file write returned, in Unix seconds rounded up. So the retire's wait never ends early while the wall clock does not step backward between a `Seal` and the rotation. A resume that finds the rotation landed with no time recorded records the run's own time, which is later. So does a rotation adopted from outside the two verbs.
 
-`ttl` is the bound the key file was opened with in the run that first named the new key (`WithLongestTTL`), in whole seconds rounded up, and at most the 9,223,372,036 seconds a Go `time.Duration` holds. A record with a new line and no ttl line is refused.
+`ttl` is the bound the key file was opened with (`WithLongestTTL`) in the run that first named the new key. It is in whole seconds rounded up, and at most the 9,223,372,036 seconds a Go `time.Duration` holds. A record with a new line and no ttl line is refused.
 
 ## Sealed values
 
@@ -116,11 +118,11 @@ Both kinds are written as base64url, RFC 4648 §5, without the padding of §3.2 
 4. For the current key, then the previous key, derive the GCM key and open N, C and T with A = `0x01`. The first key that authenticates wins, and `current` reports whether it was the current key. In Go this is `aead.Open(nil, nil, raw[1:], []byte{0x01})` on `cipher.NewGCMWithRandomNonce`, which reads N from the front of `raw[1:]` and panics on a non-empty nonce argument.
 5. Refuse the value when no key authenticates it (`ErrInvalid`), and refuse an expiring value whose expiry is at or before now (`ErrExpired`).
 
-Every refusal of steps 1 to 4 is `ErrInvalid`, with no detail and with `current` false. A caller learns only that the value did not authenticate, as libsodium's single `-1` tells its caller. The one other answer comes from a build that cannot make step 4's cipher, which only `GOEXPERIMENT=boringcrypto` gives. Each call there that reaches step 4 answers an error naming that cause, as [the security model](security-model.md#gos-crypto-modes) says, while a value refused in steps 1 to 3 is still `ErrInvalid`.
+Every refusal of steps 1 to 4 is `ErrInvalid`, with no detail and with `current` false. A caller learns only that the value did not authenticate, as libsodium's single `-1` tells its caller. The one other answer comes from a build that cannot make step 4's cipher, which only `GOEXPERIMENT=boringcrypto` gives. Each call there that reaches step 4 answers an error naming that cause, as [the security model](security-model.md#gos-crypto-modes) says. A value refused in steps 1 to 3 is still `ErrInvalid` there.
 
 ## Key derivations
 
-Every derived key is the HKDF-SHA256 of RFC 5869 §2, with IKM one 32-byte ring key and an empty salt, which §2.2 defines as HashLen zero bytes and Go's `hkdf.Key` takes as a nil salt. Its `info` and length L are these:
+Every derived key is the HKDF-SHA256 of RFC 5869 §2, with IKM one 32-byte ring key and an empty salt. The RFC's §2.2 defines an empty salt as HashLen zero bytes, and Go's `hkdf.Key` takes it as a nil salt. A derived key's `info` and length L are these:
 
 | Use | `info` | L, in bytes | Bound to the value format |
 | --- | --- | --- | --- |
@@ -134,7 +136,7 @@ NUL is the byte `0x00`. The map from a use and its purpose or label to `info` is
 
 So reading up to the first NUL recovers the use, and the rest is exactly the caller's purpose or label. A purpose may itself hold NUL bytes, and only the first NUL separates. RFC 5116 §3.3 asks the same injectivity of additional data. Here it is asked of `info`, where the binding happens.
 
-The value key `info` strings carry `v1`, so a future value format gets keys of its own. The key id, `Derive` and `MAC` derivations carry no version. What they make is recorded outside the module, as an app's recorded key id, a library's key or an archive's MAC, so it must stay the same across releases while the key does.
+The value key `info` strings carry `v1`, so a future value format gets keys of its own. The key id, `Derive` and `MAC` derivations carry no version. What they make is recorded outside the module, as an app's recorded key id, a library's key or an archive's MAC. So it must stay the same across releases while the key does.
 
 A `MAC` tag is the 32-byte HMAC-SHA256 of RFC 2104 §2, over the message under the MAC key. `VerifyMAC` refuses a tag of any other length.
 
@@ -162,5 +164,5 @@ These vectors are in `testdata/vectors.json`, computed with Python 3.15.2's `cry
   - the expiring value key is `b28c9a34b25fc3e55a413239acef74ef998cb35e9d49acccbbbe3998e800097c`, and with expiry 4102444800, 2100-01-01T00:00:00Z, the value is `AaChoqOkpaanqKmqq89Rc9CQ2lWXBo36gugw72WLmhj7BOGqgdRSRzsp`, 42 bytes in 56 characters.
   - the at-rest value key is `a3664333faa15ab2e4bb3a2acad133bf1b54feb5bf7948d9f1ad1c725b8fa194`, and the value is `AaChoqOkpaanqKmqq_nCUFgeYVjJApnL6jlNSQwfJWtLNw`, 34 bytes in 46 characters.
 - Under K1, the key `Derive("example/cursor")` holds is `06a613c5bc49e3e6efd70c3b5f8bf403c9fb981197d71bfaca44446225db35f8`, and `MAC("example/manifest", "example manifest")` is `90c989e51170bc63130b9888d84f37a7e962ede9ba867393c5b177351f10fa09` with key id `70603bd36c8291d779397aa614e66b28`.
-- RFC 5869 Appendix A.3, SHA-256 with a zero-length salt and info, gives OKM `8da4e775a563c18f715f802a063c5a31b8a11f5c5ee1879ec3454e5f3c738d2d9d201395faa4b61a96c8` through the same `hkdf.Key` call with a nil salt, which pins that a nil salt is the RFC's empty salt.
+- RFC 5869 Appendix A.3, SHA-256 with a zero-length salt and info, gives OKM `8da4e775a563c18f715f802a063c5a31b8a11f5c5ee1879ec3454e5f3c738d2d9d201395faa4b61a96c8` through the same `hkdf.Key` call with a nil salt. That pins that a nil salt is the RFC's empty salt.
 - Lengths: `ExpiringLen(0)` is 50, `ExpiringLen(1024)` 1,415, `ExpiringLen(1025)` 1,416, `ExpiringLen(3035)` 4,096 and `ExpiringLen(3036)` 0. `AtRestLen(0)` is 39, `AtRestLen(3035)` 4,086, `AtRestLen(65536)` 87,420 and `AtRestLen(65537)` 0.

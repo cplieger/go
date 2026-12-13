@@ -380,16 +380,15 @@ func TestNoticesOfFilesUnderSrc(t *testing.T) {
 			}
 		}
 	})
-	t.Run("IconFolder", func(t *testing.T) {
+	t.Run("BrandFolder", func(t *testing.T) {
 		t.Parallel()
-		tree := files{"brand/icon.svg": fixtureMark, "brand/LICENSE": "brand licence\n", "icons/NOTICE": "icons notice\n"}
-		names := committedPNGs(t, tree, anyPNGs)
+		tree := files{"brand/LICENSE": "brand licence\n", "art/tile.svg": brandSVG(t, "tile.svg"), "art/NOTICE": "art notice\n"}
 		c := newFixture(t, tree)
-		c.Icon, c.IconPNGs = "brand/icon.svg", names
+		c.Brand.Tile = "art/tile.svg"
 		mustBuild(t, c)
-		for name, want := range map[string]string{"licenses/brand/LICENSE": "brand licence\n", "licenses/icons/NOTICE": "icons notice\n"} {
+		for name, want := range map[string]string{"licenses/brand/LICENSE": "brand licence\n", "licenses/art/NOTICE": "art notice\n"} {
 			if got := string(readFile(t, c.Out, name)); got != want {
-				t.Errorf("%s = %q, want the notice beside the icon's files", name, got)
+				t.Errorf("%s = %q, want the notice beside the brand's files", name, got)
 			}
 		}
 	})
@@ -433,25 +432,22 @@ func TestNoticesLeaveOutGoFiles(t *testing.T) {
 	})
 }
 
-// A package whose only bundled file is an image the manifest names, its
-// code never imported, ships that file and so its notice, as a package
-// does.
-func TestNoticesOfAnImageOnlyPackage(t *testing.T) {
+// A package whose only bundled file is a shortcut's icon, its code never
+// imported, ships that file and so its notice, as a package does.
+func TestNoticesOfAnIconOnlyPackage(t *testing.T) {
 	t.Parallel()
-	const pkg = "node_modules/@cplieger/fixture-img/"
+	const pkg = "node_modules/@cplieger/ui/"
 	build := func(t *testing.T, licence bool) webbundle.Config {
 		t.Helper()
 		tree := files{
-			"manifest.json":      `{"name": "Fixture App", "shortcuts": [{"name": "Library", "url": "/library", "icons": [{"src": "` + pkg + `mark.png", "sizes": "96x96"}]}]}`,
-			pkg + "package.json": `{"name": "@cplieger/fixture-img", "version": "2.0.0"}`,
-			pkg + "mark.png":     solidPNG(t, 96, 0x10),
+			pkg + "package.json":       `{"name": "@cplieger/ui", "version": "2.0.0"}`,
+			pkg + "icons/svg/mail.svg": brandSVG(t, "ui/icons/svg/mail.svg"),
 		}
 		if licence {
-			tree[pkg+"LICENSE"] = "fixture-img licence\n"
+			tree[pkg+"LICENSE"] = "ui licence\n"
 		}
-		names := iconSet(t, tree)
 		c := newFixture(t, tree)
-		c.Icon, c.IconPNGs, c.Manifest = "icon.svg", names, "manifest.json"
+		c.Manifest.Shortcuts = []webbundle.Shortcut{{Name: "Inbox", URL: "/inbox", Icon: "mail"}}
 		return c
 	}
 	t.Run("WithItsLicence", func(t *testing.T) {
@@ -459,23 +455,23 @@ func TestNoticesOfAnImageOnlyPackage(t *testing.T) {
 		c := build(t, true)
 		r := mustBuild(t, c)
 		tree := readTree(t, c.Out)
-		if got := string(tree["licenses/@cplieger/fixture-img@2.0.0/LICENSE"]); got != "fixture-img licence\n" {
-			t.Errorf("licenses/@cplieger/fixture-img@2.0.0/LICENSE = %q; licenses/ holds %q", got, slices.Sorted(maps.Keys(tree)))
+		if got := string(tree["licenses/@cplieger/ui@2.0.0/LICENSE"]); got != "ui licence\n" {
+			t.Errorf("licenses/@cplieger/ui@2.0.0/LICENSE = %q; licenses/ holds %q", got, slices.Sorted(maps.Keys(tree)))
 		}
 		for name := range tree {
 			if strings.HasPrefix(name, "licenses/node_modules/") {
 				t.Errorf("the package's notice is at %s, as a file under Src", name)
 			}
 		}
-		if got, want := string(tree["licenses/index.txt"]), "@cplieger/fixture-a 1.2.3\n@cplieger/fixture-img 2.0.0\n"; got != want {
+		if got, want := string(tree["licenses/index.txt"]), "@cplieger/fixture-a 1.2.3\n@cplieger/ui 2.0.0\n"; got != want {
 			t.Errorf("licenses/index.txt = %q, want %q", got, want)
 		}
-		if want := []string{"@cplieger/fixture-a", "@cplieger/fixture-img"}; !slices.Equal(r.Notices, want) {
+		if want := []string{"@cplieger/fixture-a", "@cplieger/ui"}; !slices.Equal(r.Notices, want) {
 			t.Errorf("Result.Notices = %q, want %q", r.Notices, want)
 		}
 	})
 	t.Run("WithNone", func(t *testing.T) {
 		t.Parallel()
-		buildRefused(t, build(t, false), "@cplieger/fixture-img", "ships no LICENSE")
+		buildRefused(t, build(t, false), "@cplieger/ui", "ships no LICENSE")
 	})
 }

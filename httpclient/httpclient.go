@@ -204,6 +204,7 @@ type permanentError struct{ Err error }
 
 func (e *permanentError) Error() string { return e.Err.Error() }
 func (e *permanentError) Unwrap() error { return e.Err }
+func (e *permanentError) Timeout() bool { return isTimeout(e.Err) }
 
 // Permanent wraps err so that no retry door repeats it, whatever else it
 // carries: [IsTransient] reports false for it, and the rate-limit options do
@@ -236,6 +237,7 @@ var _ Transient = (*transientError)(nil)
 
 func (e *transientError) Error() string { return e.Err.Error() }
 func (e *transientError) Unwrap() error { return e.Err }
+func (e *transientError) Timeout() bool { return isTimeout(e.Err) }
 
 // IsTransient implements Transient: the caller marked this error retryable.
 func (*transientError) IsTransient() bool { return true }
@@ -267,6 +269,7 @@ type attemptTimeoutError struct{ Err error }
 
 func (e *attemptTimeoutError) Error() string { return "attempt timeout: " + e.Err.Error() }
 func (e *attemptTimeoutError) Unwrap() error { return e.Err }
+func (e *attemptTimeoutError) Timeout() bool { return isTimeout(e.Err) }
 
 // IsTransient implements Transient: a bound that governed a single attempt
 // expired, which is a retryable failure by construction.
@@ -609,12 +612,14 @@ func ContextWithDefaultTimeout(ctx context.Context, def time.Duration) (context.
 // --- Transient classification ---
 
 // IsTransient reports whether err is worth another attempt: a [Transient]
-// that says so, an [AttemptTimeout] mark, or an error whose [CauseOf] is DNS,
+// that says so, an [AttemptTimeout] mark, a proxy's 5xx CONNECT answer, a
+// SOCKS5 proxy's reply 01 or 03 to 06, or an error whose [CauseOf] is DNS,
 // refused, reset or timeout. A [Permanent] mark, a *[StatusError] for 401, 403
-// or 429 and the caller's own expired or canceled context are never
-// transient. The caller's deadline is the sentinel itself in the chain, so an
-// [http.Client.Timeout] or a ResponseHeaderTimeout, which only match it, are
-// per-attempt bounds and retried (see isCallerContextError).
+// or 429, any other CONNECT answer, a refused SOCKS5 login or target and the
+// caller's own expired or canceled context are never transient. The caller's
+// deadline is the sentinel itself in the chain, so an [http.Client.Timeout] or
+// a ResponseHeaderTimeout, which only match it, are per-attempt bounds and
+// retried (see isCallerContextError).
 func IsTransient(err error) bool {
 	if err == nil {
 		return false
@@ -645,6 +650,18 @@ func IsTransient(err error) bool {
 	if isCallerContextError(err) {
 		return false
 	}
+	// A proxy's refusal has no cause to judge, and like a status it outranks a
+	// MarkTransient wrapper.
+	if pce, ok := ProxyConnectErrorOf(err); ok {
+		switch pce.reason {
+		case ProxyUnavailable:
+			return true
+		case ProxyAuthRequired, ProxyRefused:
+			return false
+		case ProxyDialFailed, ProxyLookupFailed, ProxyTLSFailed:
+			// A proxy not reached falls through to the checks below.
+		}
+	}
 	if t, ok := errors.AsType[Transient](err); ok {
 		return t.IsTransient()
 	}
@@ -653,6 +670,7 @@ func IsTransient(err error) bool {
 	switch CauseOf(err) {
 	case CauseDNS, CauseRefused, CauseReset, CauseTimeout:
 		return true
+	case CauseUnknown, CauseTLS, CauseTooLarge:
 	}
 	return false
 }
@@ -1354,49 +1372,34 @@ func RefuseAllRedirects(*http.Request, []*http.Request) error {
 // RedirectPolicy) is a CheckRedirect.
 type CheckRedirect = func(req *http.Request, via []*http.Request) error
 
-// initTransport is http.DefaultTransport cloned when this package
-// initialized, nil when another package had already replaced it with a
-// RoundTripper that is not an *http.Transport.
-var initTransport = cloneTransport(http.DefaultTransport)
-
-func cloneTransport(rt http.RoundTripper) *http.Transport {
-	if t, ok := rt.(*http.Transport); ok {
-		return t.Clone()
+// baseTransport is the transport New and a RetryRoundTripper with no base
+// start from: net/http's documented DefaultTransport values, with no proxy.
+// It never reads http.DefaultTransport, so another package's replacement,
+// wrapper or change of that global does not reach it.
+func baseTransport() *http.Transport {
+	return &http.Transport{
+		DialContext:           (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+		ForceAttemptHTTP2:     true,
+		MaxIdleConns:          100,
+		IdleConnTimeout:       90 * time.Second,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ExpectContinueTimeout: 1 * time.Second,
 	}
-	return nil
 }
 
-// sharedDirect is the proxy-cleared transport a RetryRoundTripper with no
-// base sends through; one value, so those round trippers share its pool.
-var sharedDirect = newSharedDirect()
-
-func newSharedDirect() *http.Transport {
-	if initTransport == nil {
-		return nil
-	}
-	return configureTransport(initTransport.Clone(), nil)
-}
-
-// directTransport returns sharedDirect, checked as an interface value so a
-// missing snapshot panics here instead of as a typed nil in RoundTrip.
-func directTransport() http.RoundTripper {
-	if sharedDirect == nil {
-		panic("httpclient: http.DefaultTransport was not *http.Transport when httpclient initialized")
-	}
-	return sharedDirect
-}
+// sharedDirect is the transport a RetryRoundTripper with no base sends
+// through; one value, so those round trippers share its pool.
+var sharedDirect = configureTransport(baseTransport(), nil)
 
 // New returns an *http.Client with the given timeout, DefaultRedirectPolicy
-// and its own clone of http.DefaultTransport as it stood when this package
-// initialized, so no later change to the global reaches it. The transport
-// dials every host direct unless opts carry [WithProxy]. New panics when
-// http.DefaultTransport was not an *http.Transport at that point.
+// and a transport of its own with net/http's DefaultTransport settings
+// (pooling, dial and keep-alive timeouts, HTTP/2). It never reads
+// http.DefaultTransport, so no change another package makes to that global
+// reaches it. The transport dials every host direct unless opts carry
+// [WithProxy].
 func New(timeout time.Duration, opts ...TransportOption) *http.Client {
-	if initTransport == nil {
-		panic("httpclient.New: http.DefaultTransport was not *http.Transport when httpclient initialized")
-	}
 	return &http.Client{
-		Transport:     configureTransport(initTransport.Clone(), opts),
+		Transport:     configureTransport(baseTransport(), opts),
 		Timeout:       timeout,
 		CheckRedirect: DefaultRedirectPolicy,
 	}
@@ -1499,18 +1502,14 @@ func RedactSecretString(s string, secret Secret) string {
 	return strings.ReplaceAll(s, string(secret), "REDACTED")
 }
 
-// LogSafeError returns err with each *url.Error in its chain, which renders the
-// raw request URL, replaced by its cause. It keeps [Permanent], [MarkTransient],
-// [AttemptTimeout], the RetryRoundTripper's retry steps and [ErrMaxElapsed]
-// stop, and each branch of an errors.Join or multi-%w fmt.Errorf (rejoined
-// with errors.Join), and drops any other wrapper above a *url.Error: reduce
-// before you wrap. An error whose text quotes the remote end, such as a
-// redirect's Location, renders as a fixed class like "bad redirect location"
-// and still unwraps to it. Any other error
-// with no *url.Error is returned unchanged, nil stays nil, a non-nil error
-// never becomes nil, and a chain over eight *url.Error deep becomes "request
-// failed". It is RedactTransportError(err, "", ""), which httpclient applies
-// before it logs.
+// LogSafeError is RedactTransportError(err, "", ""), which httpclient applies
+// before it logs: each *url.Error, which renders the raw request URL, becomes
+// its cause. It keeps [Permanent], [MarkTransient], [AttemptTimeout], the retry
+// steps, [ErrMaxElapsed] and each join branch (rejoined with errors.Join), and
+// drops any other wrapper above a *url.Error: reduce before you wrap. An error
+// quoting the remote end becomes a fixed class that still unwraps to it, a
+// failed proxy tunnel its *[ProxyConnectError], and any other error, nil too,
+// stays as is; a chain over eight *url.Error deep becomes "request failed".
 func LogSafeError(err error) error {
 	if err == nil {
 		return nil
@@ -1645,6 +1644,10 @@ func (e *diagError) Is(target error) bool { return errors.Is(unbox(e.cause), tar
 // deliberately still reaches it.
 func (e *diagError) As(target any) bool { return errors.As(unbox(e.cause), target) }
 
+// Timeout reports whether the cause timed out, which [url.Error.Timeout]
+// asks of the error it holds without walking the chain.
+func (e *diagError) Timeout() bool { return isTimeout(unbox(e.cause)) }
+
 // transportCause classifies an error that entered this package from outside
 // it: a round trip's answer, a response body's reader, a caller's retry
 // callback. The renderings it keeps are the ones this package can vouch for;
@@ -1760,11 +1763,12 @@ var wrapErrorType = reflect.TypeOf(fmt.Errorf("%w", errRequestFailed))
 
 // classify rebuilds err with every rendering that carries an operand
 // replaced by its class, descending this package's marks, the call's steps
-// and every join branch, so each is judged by what it renders. leaf names
-// the class of an error that is none of those wrappers, or "" to keep that
-// error and its identity. It reports whether anything changed rather than
-// leaving the caller to compare two errors, because == on two values of one
-// uncomparable type (go/scanner.ErrorList is a slice) panics.
+// and every join branch, so each is judged by what it renders. A failed proxy
+// tunnel becomes its *ProxyConnectError. leaf names the class of an error
+// that is none of those wrappers, or "" to keep that error and its identity.
+// It reports whether anything changed rather than leaving the caller to
+// compare two errors, because == on two values of one uncomparable type
+// (go/scanner.ErrorList is a slice) panics.
 func classify(err error, leaf func(error) string) (changed bool, classified error) {
 	if err == nil {
 		return false, nil
@@ -1783,10 +1787,24 @@ func classify(err error, leaf func(error) string) (changed bool, classified erro
 	case interface{ Unwrap() []error }:
 		return classifyBranches(err, e.Unwrap(), leaf)
 	}
+	if pce, ok := proxyConnectLeaf(err); ok {
+		_, typed := err.(*ProxyConnectError)
+		return !typed, pce
+	}
 	if class := leaf(err); class != "" {
 		return true, newDiag(class, err)
 	}
 	return false, err
+}
+
+// proxyConnectLeaf is [ProxyConnectErrorOf] for an err holding no
+// *url.Error, which reduceURL descends first: a *url.Error can be its own
+// cause, and errors.As never returns on that chain.
+func proxyConnectLeaf(err error) (*ProxyConnectError, bool) {
+	if _, nested := errors.AsType[*url.Error](err); nested {
+		return nil, false
+	}
+	return ProxyConnectErrorOf(err)
 }
 
 // remark rebuilds err's wrapper over a classified inner error, and returns
@@ -1906,7 +1924,7 @@ func operandClass(err error) string {
 // stdlibOperandClass names the class of an exported standard-library error
 // type whose rendering carries an operand, and is empty otherwise.
 func stdlibOperandClass(err error) string {
-	switch e := err.(type) {
+	switch err.(type) {
 	case textproto.ProtocolError:
 		return "malformed response header"
 	case url.EscapeError, url.InvalidHostError:
@@ -1923,12 +1941,6 @@ func stdlibOperandClass(err error) string {
 		// A body reader or a retried callback reports the path it was
 		// reading (io/fs, PathError).
 		return "file operation failed"
-	case *net.OpError:
-		// A proxy's refused CONNECT is its reason phrase as plain text
-		// (transport.go, Transport.dialConn).
-		if e.Op == "proxyconnect" && reflect.TypeOf(e.Err) == errorStringType {
-			return "proxyconnect: the proxy refused the tunnel"
-		}
 	}
 	return ""
 }

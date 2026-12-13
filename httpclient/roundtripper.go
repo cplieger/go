@@ -16,6 +16,8 @@ type CheckRetry func(ctx context.Context, resp *http.Response, err error) (bool,
 
 // OnRetry is called before each retry attempt (not the initial request).
 // attempt is 1-indexed (first retry = 1). resp may be nil on transport errors.
+// req is the request as sent, credential headers included, so a library that
+// hands a hook to its own callers passes [Observer] instead.
 type OnRetry func(attempt int, req *http.Request, resp *http.Response, err error)
 
 // PrepareRetry is called before each retry to allow request mutation
@@ -35,7 +37,8 @@ type TransportConfig struct {
 	// an error [IsTransient] accepts, or a status [IsRetryableStatus] accepts.
 	CheckRetry CheckRetry
 	// OnRetry is a hook called before each retry attempt, with the request
-	// and the failed attempt's response or error.
+	// and the failed attempt's response or error. The request carries the
+	// caller's credential headers; Observer is the redacted record.
 	OnRetry OnRetry
 	// PrepareRetry is called before each retry to mutate the cloned request
 	// (e.g. refresh an auth token).
@@ -88,12 +91,11 @@ type RetryRoundTripper struct {
 
 // NewRetryRoundTripper creates a RetryRoundTripper wrapping next with the
 // given configuration. A nil next means one transport shared by every
-// RetryRoundTripper without a base: a clone of the snapshot [New] clones,
-// with no proxy. It panics, as New does, when that snapshot is missing.
+// RetryRoundTripper without a base, with [New]'s settings and no proxy.
 // TransportConfig{} gives the defaults (see its field docs).
 func NewRetryRoundTripper(next http.RoundTripper, cfg TransportConfig) *RetryRoundTripper {
 	if next == nil {
-		next = directTransport()
+		next = sharedDirect
 	}
 	return &RetryRoundTripper{
 		observer:           cfg.Observer,
@@ -175,7 +177,7 @@ func (rt *RetryRoundTripper) transport() http.RoundTripper {
 	if rt.next != nil {
 		return rt.next
 	}
-	return directTransport()
+	return sharedDirect
 }
 
 func (rt *RetryRoundTripper) getCheckRetry() CheckRetry {
@@ -307,6 +309,8 @@ func (e *stageError) Error() string { return "httpclient: " + e.stage }
 
 func (e *stageError) Unwrap() error { return unbox(e.err) }
 
+func (e *stageError) Timeout() bool { return isTimeout(e.Unwrap()) }
+
 // elapsedError is the MaxElapsedTime stop that follows a failed attempt. It
 // renders the sentinel alone, since the ceiling that produced it is the
 // caller's own configuration, and matches both ErrMaxElapsed and the last
@@ -324,6 +328,8 @@ func (*elapsedError) Error() string { return ErrMaxElapsed.Error() }
 func (e *elapsedError) cause() error { return unbox(e.err) }
 
 func (e *elapsedError) Unwrap() []error { return []error{ErrMaxElapsed, e.cause()} }
+
+func (e *elapsedError) Timeout() bool { return isTimeout(e.cause()) }
 
 // CloseIdleConnections closes the base transport's idle connections where it
 // can, so [http.Client.CloseIdleConnections] reaches them.
