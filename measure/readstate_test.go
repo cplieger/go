@@ -459,7 +459,7 @@ func TestFailedRunServesLastSamples(t *testing.T) {
 	body(t, r)
 	warns := strings.Count(logs.String(), "level=WARN")
 	clears := strings.Count(logs.String(), "level=INFO")
-	if warns != 1 || clears != 1 || !strings.Contains(logs.String(), "cause=other") {
+	if warns != 1 || clears != 1 || !strings.Contains(logs.String(), "error_type=other") {
 		t.Errorf("got %d warnings and %d clearings carrying the cause's class, want 1 and 1:\n%s", warns, clears, logs)
 	}
 	if strings.Contains(logs.String(), "store read failed") {

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 // Desc declares one family a [Collector] emits: its name, HELP text, kind,
@@ -98,7 +99,7 @@ func newDesc(kind Kind, name, help string, unit Unit, labels []string, opts []Op
 	d := &Desc{name: name, help: help, typ: typ, labels: owned}
 	d.meta.fill(name, help, kind, unit, owned, &o)
 	d.meta.source = SourceRead
-	d.err = firstErr(checkMetricName(name), lerr, checkOptionFits(name, &o, false, -1),
+	d.err = firstErr(checkMetricName(name), lerr, checkValues(name, kind, owned, &o), checkOptionFits(name, &o, false, -1),
 		checkDeclaration(name, kind, unit, owned, &o))
 	return d
 }
@@ -119,10 +120,11 @@ func (d *Desc) declared() *declMeta {
 type Collector struct {
 	err        error
 	collect    func(ctx context.Context, e *Emitter) error
-	active     map[problemKey]bool // problems the last scrape saw; guarded by mu
-	logger     *slog.Logger        // the registry's WithLogger; set once at registration
-	last       *keptRun            // the latest-started successful run; guarded by mu
-	pending    []logEntry          // transitions not logged yet, in order; guarded by mu
+	active     map[problemKey]time.Time // problems the last scrape saw, each with when it was first seen; guarded by mu
+	logger     *slog.Logger             // the registry's WithLogger; set once at registration
+	last       *keptRun                 // the latest-started successful run; guarded by mu
+	keptClass  string                   // the standing failed read's error_type, empty while runs succeed; guarded by mu
+	pending    []logEntry               // transitions not logged yet, in order; guarded by mu
 	descs      []*Desc
 	runs       atomic.Uint64 // runs started, numbering each
 	mu         sync.Mutex
@@ -147,7 +149,7 @@ type keptRun struct {
 // construction error: no descs, a nil desc or collect, a name declared twice, a
 // desc held elsewhere or not built by a NewXDesc, or a desc's own error.
 func NewCollector(collect func(ctx context.Context, e *Emitter) error, descs ...*Desc) *Collector {
-	c := &Collector{collect: collect, active: make(map[problemKey]bool)}
+	c := &Collector{collect: collect, active: make(map[problemKey]time.Time)}
 	c.err = c.adopt(descs)
 	return c
 }
@@ -293,18 +295,18 @@ type Emitter struct {
 // keySep joins label values into one map key; it cannot occur in valid UTF-8.
 const keySep = "\xff"
 
-// Emit records value for d, a gauge, counter or info family, with
-// labelValues, one per label name d declares, in order. A desc this
-// collector did not declare, a histogram or state set desc, the wrong number
-// of label values, a label set already emitted in this run (the first
-// stands), a negative or NaN counter value and an info value other than 1
-// drop the sample: the scrape still answers, and [Registry.Gather] reports
-// the drop. An Emit after collect returned records nothing. Label values are
-// sanitized to valid UTF-8.
+// Emit records value for d, a gauge, counter or info family, with labelValues,
+// one per label name d declares, in order. A desc this collector did not
+// declare, a histogram or state set desc, the wrong number of label values, a
+// value outside its label's [WithValues] list as written, a label set already
+// emitted in this run (the first stands), a negative or NaN counter value and
+// an info value other than 1 drop the sample: the scrape still answers, and
+// [Registry.Gather] reports the drop. An Emit after collect returned records
+// nothing. Label values are sanitized to valid UTF-8.
 func (e *Emitter) Emit(d *Desc, value float64, labelValues ...string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if !e.accepts(d, len(labelValues)) {
+	if !e.accepts(d, len(labelValues), labelValues) {
 		return
 	}
 	switch kind := d.meta.kind; {
@@ -319,13 +321,13 @@ func (e *Emitter) Emit(d *Desc, value float64, labelValues ...string) {
 }
 
 // EmitLast emits d's series with labelValues at the value this collector
-// served for it in its latest-started successful run, and reports whether that
-// run held it; a series it did not hold, or a collector with no successful run,
-// emits nothing. It keeps one failed source's series while the run serves fresh
-// values for the rest and returns nil. A state set's labelValues stop before the
-// state label and the whole set is kept. The value is kept, so a kept timestamp
-// still ages. A desc this collector did not declare, the wrong number of label
-// values and a series already emitted in this run drop the call.
+// served for it in its latest-started successful run, and reports whether
+// that run held it; a series it did not hold, or a collector with no
+// successful run, emits nothing. It keeps one failed source's series while
+// the run serves fresh values for the rest and returns nil. A state set's
+// labelValues stop before the state label and the whole set is kept. The
+// value is kept, so a kept timestamp still ages. An undeclared desc, a wrong
+// label count, a value outside a [WithValues] list and a repeated series drop it.
 func (e *Emitter) EmitLast(d *Desc, labelValues ...string) bool {
 	e.c.mu.Lock()
 	last := e.c.last
@@ -336,7 +338,7 @@ func (e *Emitter) EmitLast(d *Desc, labelValues ...string) bool {
 	if d != nil && d.meta.kind == KindStateSet {
 		n++
 	}
-	if !e.accepts(d, n) || last == nil {
+	if !e.accepts(d, n, labelValues) || last == nil {
 		return false
 	}
 	want := sanitizedKey(labelValues)
@@ -382,7 +384,7 @@ func valuesOf(s Sample) []string {
 func (e *Emitter) EmitState(d *Desc, state string, labelValues ...string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if !e.accepts(d, len(labelValues)+1) {
+	if !e.accepts(d, len(labelValues)+1, labelValues) {
 		return
 	}
 	if d.meta.kind != KindStateSet || !slices.Contains(d.meta.states, state) {
@@ -413,7 +415,7 @@ func (e *Emitter) EmitState(d *Desc, state string, labelValues ...string) {
 func (e *Emitter) EmitHistogram(d *Desc, buckets []uint64, count uint64, sum float64, labelValues ...string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if !e.accepts(d, len(labelValues)) {
+	if !e.accepts(d, len(labelValues), labelValues) {
 		return
 	}
 	if d.typ != TypeHistogram || !cumulative(buckets, len(d.bounds), count) || math.IsNaN(sum) {
@@ -441,9 +443,11 @@ func cumulative(buckets []uint64, n int, count uint64) bool {
 	return true
 }
 
-// accepts reports whether a sample for d with n label values may be recorded
-// in this run, counting the problem when not. e.mu is held.
-func (e *Emitter) accepts(d *Desc, n int) bool {
+// accepts reports whether a sample for d with n label values, labelValues
+// first, may be recorded in this run, counting the problem when not. The
+// declared-value check runs before record sanitizes, so a value that only
+// repairs into a list is dropped. e.mu is held.
+func (e *Emitter) accepts(d *Desc, n int, labelValues []string) bool {
 	switch {
 	case e.done:
 		return false
@@ -452,6 +456,9 @@ func (e *Emitter) accepts(d *Desc, n int) bool {
 		return false
 	case n != len(d.labels):
 		e.problems[problemKey{e.index(d), problemArity}]++
+		return false
+	case outsideDeclared(d.meta.values, labelValues):
+		e.problems[problemKey{e.index(d), problemUndeclaredValue}]++
 		return false
 	}
 	return true
@@ -502,10 +509,11 @@ const (
 	problemArity
 	problemDuplicate
 	problemCounterValue
-	problemShape       // a sample that does not fit its family's type or buckets
-	problemCardinality // a warning only: nothing is dropped
-	problemSanitized   // a warning only: the value was kept with U+FFFD
-	problemKept        // a warning only: a run's collect returned an error, keyed on the first desc
+	problemShape           // a sample that does not fit its family's type or buckets
+	problemUndeclaredValue // a value outside its label's WithValues list, as written
+	problemCardinality     // a warning only: nothing is dropped
+	problemSanitized       // a warning only: the value was kept with U+FFFD
+	problemKept            // a run's collect returned an error, keyed on the first desc; logged as read_failed, never rendered
 )
 
 // dropped reports whether the problem drops samples, which Gather returns as
@@ -524,12 +532,12 @@ func (k problemKind) String() string {
 		return "a negative or NaN counter value"
 	case problemShape:
 		return "values that do not fit the family's type or buckets"
+	case problemUndeclaredValue:
+		return "a label value outside the label's declared values"
 	case problemCardinality:
 		return fmt.Sprintf("%d or more series", cardinalityWarnThreshold)
 	case problemSanitized:
 		return "label values with invalid UTF-8, replaced with U+FFFD"
-	case problemKept:
-		return "a failed read, so the collector serves its last successful run's samples, none before its first"
 	}
 	return "unknown"
 }
@@ -658,62 +666,44 @@ func cloneFamilies(fams []Family) []Family {
 
 // logEntry is one transition logTransitions owes the log.
 type logEntry struct {
-	cause   error // a failed run's collect error
+	class   string // a failed run's error_type
 	key     problemKey
 	count   int
+	dur     time.Duration // how long a cleared problem stood, taken when it cleared
 	cleared bool
-}
-
-// keptCauseClass classifies a failed run's cause for its warning. The cause
-// is an error the caller wrote, so neither its text nor the object itself is
-// logged: rendering the text would also bypass the redaction an application's
-// own [slog.LogValuer] error applies.
-func keptCauseClass(err error) string {
-	switch {
-	case errors.Is(err, context.DeadlineExceeded):
-		return "deadline"
-	case errors.Is(err, context.Canceled):
-		return "canceled"
-	}
-	return "other"
 }
 
 func (e logEntry) log(l *slog.Logger) {
 	l = orDefault(l)
+	if e.key.kind == problemKept {
+		if e.cleared {
+			l.Info(eventCollectorReadRecovered, "duration", e.dur)
+		} else {
+			l.Warn(eventCollectorReadFailed, "error_type", e.class)
+		}
+		return
+	}
 	attrs := []any{"problem", e.key.kind.String()}
 	if e.key.family != noFamily {
 		attrs = append([]any{"family_index", e.key.family}, attrs...)
 	}
-	switch {
-	case e.cleared:
-		l.Info("measure: collector problem cleared", attrs...)
-	case e.key.kind == problemKept:
-		l.Warn("measure: collector problem", append(attrs, "cause", keptCauseClass(e.cause))...)
-	default:
-		l.Warn("measure: collector problem", append(attrs, "count", e.count)...)
+	if e.cleared {
+		l.Info(eventCollectorProblemCleared, append(attrs, "duration", e.dur)...)
+		return
 	}
+	l.Warn(eventCollectorProblemFound, append(attrs, "count", e.count)...)
 }
 
 // logTransitions logs a problem once when a scrape first sees it and once
-// when a later scrape no longer does, never on every scrape; a failed run's
-// entry carries cause. Transitions queue under c.mu in the order they happen,
-// and one run at a time drains the queue with c.mu released: concurrent
-// scrapes log in state order, and a log handler that scrapes the registry
-// only queues, so it cannot deadlock.
+// when a later scrape no longer does, never on every scrape; a failed read
+// also logs when its cause's class changes. Transitions queue under c.mu in
+// the order they happen, and one run at a time drains the queue with c.mu
+// released: concurrent scrapes log in state order, and a log handler that
+// scrapes the registry only queues, so it cannot deadlock.
 func (c *Collector) logTransitions(seen map[problemKey]int, cause error) {
 	c.mu.Lock()
-	for k, n := range seen {
-		if !c.active[k] {
-			c.active[k] = true
-			c.pending = append(c.pending, logEntry{key: k, count: n, cause: cause})
-		}
-	}
-	for k := range c.active {
-		if _, still := seen[k]; !still {
-			delete(c.active, k)
-			c.pending = append(c.pending, logEntry{key: k, cleared: true})
-		}
-	}
+	c.queueStarts(seen, cause)
+	c.queueEnds(seen)
 	if c.logging || len(c.pending) == 0 {
 		c.mu.Unlock()
 		return
@@ -747,6 +737,42 @@ func (c *Collector) logTransitions(seen map[problemKey]int, cause error) {
 			e.log(logger)
 		}
 		rest = nil
+	}
+}
+
+// queueStarts queues each problem in seen that no earlier scrape saw, and a
+// failed read whose cause's class differs from the one last logged. c.mu is held.
+func (c *Collector) queueStarts(seen map[problemKey]int, cause error) {
+	for k, n := range seen {
+		_, on := c.active[k]
+		if !on {
+			c.active[k] = time.Now()
+		}
+		if k.kind != problemKept {
+			if !on {
+				c.pending = append(c.pending, logEntry{key: k, count: n})
+			}
+			continue
+		}
+		if class := errorClass(cause); class != c.keptClass {
+			c.keptClass = class
+			c.pending = append(c.pending, logEntry{key: k, class: class})
+		}
+	}
+}
+
+// queueEnds queues each active problem seen no longer holds, with how long it
+// stood. c.mu is held.
+func (c *Collector) queueEnds(seen map[problemKey]int) {
+	for k, first := range c.active {
+		if _, still := seen[k]; still {
+			continue
+		}
+		delete(c.active, k)
+		if k.kind == problemKept {
+			c.keptClass = ""
+		}
+		c.pending = append(c.pending, logEntry{key: k, dur: since(first), cleared: true})
 	}
 }
 

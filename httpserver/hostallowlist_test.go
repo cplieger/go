@@ -124,8 +124,9 @@ func TestLoopbackRequest(t *testing.T) {
 		{"trailing-dot fqdn Host", "localhost.:9848", "127.0.0.1:5000", true},
 		{"127/8 is loopback, not just 127.0.0.1", "127.9.9.9:9848", "127.0.0.5:5000", true},
 		{"bracketed ipv6 Host + ipv6 peer", "[::1]:9848", "[::1]:5000", true},
-		{"bare ipv6 Host (no port possible)", "::1", "[::1]:5000", true},
-		{"expanded ipv6 spelling", "0:0:0:0:0:0:0:1", "[::1]:5000", true},
+		{"bare ipv6 Host refused as malformed", "::1", "[::1]:5000", false},
+		{"bare expanded ipv6 spelling refused", "0:0:0:0:0:0:0:1", "[::1]:5000", false},
+		{"bracketed expanded ipv6 spelling", "[0:0:0:0:0:0:0:1]", "[::1]:5000", true},
 		{"v4-mapped bracketed ipv6 Host", "[::ffff:127.0.0.1]:9848", "127.0.0.1:5000", true},
 
 		// The Host leg alone refusing. A DNS-rebound page reaches a same-host
@@ -237,6 +238,87 @@ func TestLoopbackRequest(t *testing.T) {
 	})
 }
 
+// TestHostPolicyRefusesABareIPv6Host pins the strict wire authority: RFC 3986
+// section 3.2.2 brackets an IPv6 Host, so a bare one is malformed and refused
+// by every admission rule, while the same address in a list entry is accepted.
+func TestHostPolicyRefusesABareIPv6Host(t *testing.T) {
+	policies := map[string]*httpserver.HostPolicy{
+		"listed":     hostPolicy(t, []string{"2001:db8::1", "::1"}),
+		"IP literal": hostPolicy(t, nil, httpserver.WithIPLiteralHosts(true)),
+		"loopback":   hostPolicy(t, []string{"app.example"}, httpserver.WithLoopbackExempt(true)),
+	}
+	for name, p := range policies {
+		t.Run(name, func(t *testing.T) {
+			for host, want := range map[string]bool{
+				"2001:db8::1":      false,
+				"::1":              false,
+				"0:0:0:0:0:0:0:1":  false,
+				"::ffff:127.0.0.1": false,
+				"[::1]":            true,
+				"[::1]:8443":       true,
+			} {
+				req := httptest.NewRequest(http.MethodGet, "http://placeholder/", http.NoBody)
+				req.Host = host
+				req.RemoteAddr = "[::1]:5000"
+				if got := p.Allows(req); got != want {
+					t.Errorf("Allows(Host %q) = %v, want %v", host, got, want)
+				}
+			}
+		})
+	}
+	listed := hostPolicy(t, []string{"2001:db8::1"})
+	req := httptest.NewRequest(http.MethodGet, "http://placeholder/", http.NoBody)
+	req.Host = "[2001:db8::1]:443"
+	if !listed.Allows(req) {
+		t.Error("a bracketed Host of a listed bare-IPv6 entry was refused")
+	}
+}
+
+// TestLoopbackRequestRefusesABareIPv6Host holds LoopbackRequest to the same
+// strict authority, since the ops listener admits by it beside the policy.
+func TestLoopbackRequestRefusesABareIPv6Host(t *testing.T) {
+	for host, want := range map[string]bool{"::1": false, "0:0:0:0:0:0:0:1": false, "[::1]": true, "[::1]:9190": true} {
+		req := httptest.NewRequest(http.MethodGet, "http://placeholder/", http.NoBody)
+		req.Host = host
+		req.RemoteAddr = "[::1]:5000"
+		if got := httpserver.LoopbackRequest(req); got != want {
+			t.Errorf("LoopbackRequest(Host %q) = %v, want %v", host, got, want)
+		}
+	}
+}
+
+// TestHostPolicyLocalhostByItself pins the unexported localhost rule: the name
+// localhost, in any spelling CanonicalHost folds, from any peer, and nothing
+// that only starts with it.
+func TestHostPolicyLocalhostByItself(t *testing.T) {
+	with := hostPolicy(t, nil, httpserver.WithLocalhost())
+	without := hostPolicy(t, nil)
+	for host, want := range map[string]bool{
+		"localhost": true, "localhost:8443": true, "LOCALHOST.": true,
+		"localhost.example": false, "127.0.0.1": false, "xlocalhost": false,
+	} {
+		req := httptest.NewRequest(http.MethodGet, "http://placeholder/", http.NoBody)
+		req.Host = host
+		req.RemoteAddr = "203.0.113.9:5000"
+		if got := with.Allows(req); got != want {
+			t.Errorf("with the rule, Allows(Host %q) = %v, want %v", host, got, want)
+		}
+		if without.Allows(req) {
+			t.Errorf("without the rule, Allows(Host %q) = true, want false", host)
+		}
+	}
+}
+
+// hostPolicy parses entries, failing the test on a refused one.
+func hostPolicy(t *testing.T, entries []string, opts ...httpserver.HostAllowlistOption) *httpserver.HostPolicy {
+	t.Helper()
+	p, invalid := httpserver.ParseHostList(entries, opts...)
+	if len(invalid) > 0 {
+		t.Fatalf("ParseHostList(%q) refused %v", entries, invalid)
+	}
+	return p
+}
+
 func TestParseHostList(t *testing.T) {
 	cases := []struct {
 		name        string
@@ -245,8 +327,8 @@ func TestParseHostList(t *testing.T) {
 		wantSize    int
 		wantIndexes []int
 	}{
-		{"nil is inactive", nil, false, 0, nil},
-		{"all blank is inactive", []string{"  ", "", " \t "}, false, 0, nil},
+		{"nil is active", nil, true, 0, nil},
+		{"all blank is active", []string{"  ", "", " \t "}, true, 0, nil},
 		{"valid entries", []string{"localhost", "192.168.1.5", "Webterm.Example.COM."}, true, 3, nil},
 		{"duplicate canonicalizes to one", []string{"example.com", "EXAMPLE.com:80", "example.com."}, true, 1, nil},
 		{"pasted url reported by index, gate active", []string{"http://example.com"}, true, 0, []int{0}},
@@ -350,11 +432,22 @@ func TestHostPolicyMiddleware(t *testing.T) {
 		}
 	})
 
-	t.Run("inactive policy is a pass-through", func(t *testing.T) {
-		p, _ := httpserver.ParseHostList(nil)
-		h := p.Middleware()(ok)
-		if got, _ := do(h, "anything.example:9848", "", ""); got != http.StatusOK {
-			t.Errorf("inactive gate rejected a request: got %d, want %d", got, http.StatusOK)
+	t.Run("a policy from no entry is active and lists nothing", func(t *testing.T) {
+		for name, entries := range map[string][]string{"nil": nil, "all blank": {"", " "}} {
+			p, _ := httpserver.ParseHostList(entries)
+			h := p.Middleware()(ok)
+			for _, host := range []string{"rebind.example:9848", "192.0.2.7"} {
+				if got, _ := do(h, host, "", ""); got != http.StatusForbidden {
+					t.Errorf("%s: Host %q = %d, want %d", name, host, got, http.StatusForbidden)
+				}
+			}
+		}
+	})
+
+	t.Run("a nil policy is a pass-through", func(t *testing.T) {
+		var p *httpserver.HostPolicy
+		if got, _ := do(p.Middleware()(ok), "anything.example:9848", "", ""); got != http.StatusOK {
+			t.Errorf("nil policy rejected a request: got %d, want %d", got, http.StatusOK)
 		}
 	})
 
@@ -737,8 +830,8 @@ func TestHostPolicyIPLiteralHosts(t *testing.T) {
 		{"ipv4", "192.0.2.7", true},
 		{"ipv4 with a port", "192.0.2.7:8080", true},
 		{"ipv4 with a trailing dot", "192.0.2.7.", true},
+		{"bare ipv6 refused as malformed", "2001:db8::7", false},
 		{"bracketed ipv6", "[2001:db8::7]", true},
-		{"bare ipv6", "2001:db8::7", true},
 		{"bracketed ipv6 with a port", "[2001:db8::7]:8080", true},
 		{"bracketed v4-mapped ipv6", "[::ffff:192.0.2.7]:8080", true},
 		{"ipv6 with a zone", "[fe80::1%eth0]", true},

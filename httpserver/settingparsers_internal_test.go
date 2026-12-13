@@ -205,7 +205,7 @@ func TestSettingParsersWriteNoLogOnRefusal(t *testing.T) {
 	cred := plantedCred()
 
 	ParseHostList([]string{"ops.example", cred}, WithHostAllowlistLogger(logger))
-	ParseCIDRs([]string{"10.0.0.0/8", cred})
+	ParseCIDRs([]string{"10.0.0.1", cred})
 	if p, err := opsHostPolicy([]string{"ops.example", cred}, WriteError, logger); err == nil {
 		t.Fatalf("opsHostPolicy = %v, nil; want a refusal", p)
 	}

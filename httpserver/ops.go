@@ -65,9 +65,7 @@ type OpsConfig struct {
 	HostsSetting string
 	// Addr is read through ListenAddr; blank opens nothing.
 	Addr string
-	// Hosts, when it has a non-blank entry, are the host names or IP literals
-	// answered besides loopback's; empty, with no HostPolicy, answers every
-	// Host.
+	// Hosts are the host names or IP literals answered besides loopback's.
 	Hosts []string
 }
 
@@ -120,7 +118,7 @@ func ListenOps(ctx context.Context, c OpsConfig) (*Ops, error) { //nolint:gocrit
 		if err != nil {
 			return nil, fmt.Errorf("httpserver: %s: %w", cmp.Or(c.HostsSetting, "OpsConfig.Hosts"), err)
 		}
-		hostCheck = hosts.Middleware()
+		hostCheck = liveHostCheck(func() *HostPolicy { return hosts }, errs, c.Logger)
 	}
 	ln, err := Listen(ctx, ListenSetting{Name: c.Setting, Addr: addr})
 	if err != nil {
@@ -184,9 +182,7 @@ func (o *Ops) Addr() net.Addr {
 	return o.ln.Addr()
 }
 
-// opsHostPolicy is the ops listener's host check, inactive over no non-blank
-// entry: /healthz, /readyz and /metrics hold no secret a DNS-rebinding page
-// could read, and binding Addr to loopback is what keeps the port private.
+// opsHostPolicy is the ops listener's host policy parsed from Hosts.
 func opsHostPolicy(hosts []string, errs ErrorResponder, logger *slog.Logger) (*HostPolicy, error) {
 	p, invalidIndexes := ParseHostList(hosts, WithLoopbackExempt(true), WithHostResponder(errs), WithHostAllowlistLogger(logger))
 	if len(invalidIndexes) > 0 {

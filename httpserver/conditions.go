@@ -1,0 +1,49 @@
+package httpserver
+
+import "github.com/cplieger/go/health/v2"
+
+// ConditionCodes returns the condition codes this package's facts raise, a
+// fresh value per call, for an app to append to its own list. The app builds
+// each condition from CertFacts, ProxyRefusals and AuthorityRefusals: a
+// trusted_proxy id is the entry's position, and a host_entry id is
+// public_url.<n> or alias.<n>.
+func ConditionCodes() health.Codes {
+	return health.Codes{
+		{
+			Name: "tls_root_expiring", Level: health.LevelWarning,
+			Facts: []health.FactSpec{
+				{Name: "not_after_at", Kind: health.FactInstant, Meaning: "When the live local root expires."},
+				{Name: "root_fingerprint", Kind: health.FactText, Meaning: "The live local root's certificate fingerprint."},
+			},
+			Meaning: "The local root is inside the last 90 days before it expires, so a successor root is due.",
+		},
+		{
+			Name: "tls_reissue_failed", Level: health.LevelProblem,
+			Meaning: "Re-issuing the serving certificate failed, and the previous one is still served.",
+		},
+		{
+			Name: "tls_leaf_file_unwritten", Level: health.LevelWarning,
+			Meaning: "The serving certificate in use was not written to its file.",
+		},
+		{
+			Name: "tls_candidate_root_invalid", Level: health.LevelWarning,
+			Meaning: "The candidate root file does not load as a certificate and key pair.",
+		},
+		{
+			Name: "trusted_proxies_refused", Subject: "trusted_proxy", Level: health.LevelProblem,
+			Meaning: "A trusted proxy entry is malformed, a range or a default gateway address, so no proxy is trusted.",
+		},
+		{
+			Name: "trusted_proxies_unverifiable", Level: health.LevelProblem,
+			Meaning: "The default gateway addresses cannot be read or watched, so no proxy is trusted.",
+		},
+		{
+			Name: "host_list_refused", Subject: "host_entry", Level: health.LevelWarning,
+			Meaning: "A public URL or owner alias is not a valid https entry and is left out of the host list.",
+		},
+		{
+			Name: "host_list_empty", Level: health.LevelProblem,
+			Meaning: "The host list holds no valid entry, so only IP literals and localhost are admitted.",
+		},
+	}
+}

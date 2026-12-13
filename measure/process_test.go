@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -359,7 +358,7 @@ func TestOpenFDCount(t *testing.T) {
 	}
 }
 
-func TestProcDegradedTransition(t *testing.T) {
+func TestProcStateTransition(t *testing.T) {
 	cpuFailed := procOKAll &^ procOKCPU
 	cpuRSSFailed := procOKAll &^ (procOKCPU | procOKRSS)
 	tests := []struct {
@@ -377,13 +376,12 @@ func TestProcDegradedTransition(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var s atomic.Uint32
-			s.Store(tt.initial)
-			if got := procDegradedTransition(&s, tt.mask); got != tt.want {
-				t.Errorf("procDegradedTransition(%#05b, %#05b) = %v, want %v",
+			s := procState{mask: tt.initial}
+			if got, _ := s.transition(tt.mask, time.Now()); got != tt.want {
+				t.Errorf("transition(%#05b, %#05b) = %v, want %v",
 					tt.initial, tt.mask, got, tt.want)
 			}
-			if got := s.Load(); got != tt.mask {
+			if got := s.load(); got != tt.mask {
 				t.Errorf("state after transition = %#05b, want %#05b", got, tt.mask)
 			}
 		})
@@ -669,26 +667,27 @@ func TestCollectProcessMetrics_LogsRecoveryTransition(t *testing.T) {
 	// environment so the injected degraded mask transitions back to healthy.
 	var d processMetricsData
 	collectProcessMetrics(&d)
-	if procDegraded.Load() != procOKAll {
+	if procDegraded.load() != procOKAll {
 		t.Skip("process metric collection degraded in this environment")
 	}
 
 	buf := captureDebugLogs(t)
-	t.Cleanup(func() { procDegraded.Store(procOKAll) })
-	procDegraded.Store(procOKAll &^ procOKCPU) // simulate a prior degraded scrape
+	t.Cleanup(func() { procDegraded.store(procOKAll, time.Time{}) })
+	procDegraded.store(procOKAll&^procOKCPU, time.Now().Add(-time.Hour)) // simulate a prior degraded scrape
 
 	collectProcessMetrics(&d)
 
-	if logs := buf.String(); !strings.Contains(logs, "process metric collection recovered") {
-		t.Fatalf("logs after degraded->healthy scrape = %q, want the recovery Info line", logs)
+	line := loggedLine(t, buf.String(), "msg="+eventProcessRecovered)
+	if d, err := time.ParseDuration(loggedAttr(t, line, "duration")); err != nil || d < time.Hour {
+		t.Errorf("recovery line %q, want a duration of at least the hour the degradation stood", line)
 	}
-	if got := procDegraded.Load(); got != procOKAll {
+	if got := procDegraded.load(); got != procOKAll {
 		t.Errorf("procDegraded after recovery = %#05b, want procOKAll", got)
 	}
 
 	// One log per transition: a second healthy scrape must not re-log.
 	collectProcessMetrics(&d)
-	if got := strings.Count(buf.String(), "process metric collection recovered"); got != 1 {
+	if got := strings.Count(buf.String(), eventProcessRecovered); got != 1 {
 		t.Errorf("recovery logged %d times across two healthy scrapes, want exactly 1", got)
 	}
 }
@@ -825,4 +824,18 @@ func TestParseProcNetstatOctets(t *testing.T) {
 			}
 		})
 	}
+}
+
+// load is the last stored ok-mask.
+func (s *procState) load() uint32 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.mask
+}
+
+// store sets the ok-mask and the degradation's start.
+func (s *procState) store(mask uint32, began time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.mask, s.since = mask, began
 }

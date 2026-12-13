@@ -2,6 +2,30 @@
 
 This page lists, newest first, what each release of measure asks you to change. A release not listed here needs no change on your side.
 
+## Upgrading to v3.0.0-dev.4
+
+Every line measure logs has a new message, the event name listed in [Log events](how-it-works.md#log-events). Make these edits:
+
+1. Update a log query, alert, test or doc that matches an old message to match its event.
+
+   | Old message | Event |
+   | --- | --- |
+   | `measure: collector problem`, with `count` | `measure.collector.problem_found` |
+   | `measure: collector problem cleared`, after a `count` warning | `measure.collector.problem_cleared` |
+   | `measure: collector problem`, with `cause` | `measure.collector.read_failed`, with `error_type` |
+   | `measure: collector problem cleared`, after a `cause` warning | `measure.collector.read_recovered` |
+   | `measure: record dropped, metric carries a construction error` | `measure.metric.record_dropped` |
+   | `measure: label value contained invalid UTF-8; sanitized with U+FFFD` | `measure.label_value.sanitized` |
+   | `measure: labeled metric series count crossed threshold; possible label-cardinality explosion` | `measure.series.threshold_reached` |
+   | `measure: help text contained invalid UTF-8; sanitized with U+FFFD` | `measure.help.sanitized` |
+   | `process metric collection partially failed; some process_* metrics will be omitted` | `measure.process.collection_degraded` |
+   | `process metric collection recovered; process_* metrics restored` | `measure.process.collection_recovered` |
+   | `measure: opening <dir> failed`, `measure: reading <dir> entries failed` and `measure: reading <path> failed` | `measure.process.read_failed` |
+   | `measure: writing prometheus exposition failed` | `measure.exposition.write_failed` |
+
+2. Update a query that reads a changed field. `measure.collector.read_failed` and `measure.collector.read_recovered` carry no `problem` or `family_index`, and `measure.collector.read_failed` carries the error's class as `error_type` in place of `cause`. The three recovery and cleared events add `duration`. Each `error_type` is `not_exist`, `permission`, `deadline`, `canceled` or `other`, so a collector failure that `cause` called `other` can now read any of the first three. The two Debug events carry `error_type` in place of `error`, and `measure.process.read_failed` carries the file as `path` and the step as `op`.
+3. Update a query or alert that counts `measure.collector.read_failed` lines as failures. A failure that stands logs the event again each time its error's class changes, such as from `deadline` to `other`.
+
 ## Upgrading to v3.0.0-dev.1
 
 These changes ship first in `measure/v3.0.0-dev.1`. A collect function now returns an error, and a failed read is said only by returning it, so a collector can no longer forget to keep its last good series. The registry also lists its declarations.

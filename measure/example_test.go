@@ -58,6 +58,32 @@ func ExampleWithSeed() {
 	// sync_failures_total{source="sonarr"} 0
 }
 
+// A label whose values the code fixes, such as a run's result, declares its
+// list. Each seed set then holds only the configured labels, and measure
+// seeds it once for each declared value, so a failure that has never
+// happened still has a series at 0.
+func ExampleWithValues() {
+	seeds := [][]string{{"main", "app"}, {"main", "logs"}} // server and db, from the configuration
+	backups := measure.NewLabeledCounter("backup_runs_total", "Backup runs by server, database and result.",
+		measure.UnitCount, []string{"server", "db", "result"},
+		measure.WithSeed(seeds...), measure.WithValues("result", "ok", "failed"))
+
+	r := measure.NewRegistry("")
+	r.MustRegister(backups)
+	backups.Inc("main", "app", "ok")
+	rec := httptest.NewRecorder()
+	r.Handler()(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	page, _, _ := strings.Cut(rec.Body.String(), "# HELP go_") // the runtime and process families follow
+	fmt.Print(page)
+	// Output:
+	// # HELP backup_runs_total Backup runs by server, database and result.
+	// # TYPE backup_runs_total counter
+	// backup_runs_total{db="app",result="failed",server="main"} 0
+	// backup_runs_total{db="app",result="ok",server="main"} 1
+	// backup_runs_total{db="logs",result="failed",server="main"} 0
+	// backup_runs_total{db="logs",result="ok",server="main"} 0
+}
+
 // A label set added while the program runs, such as a profile created in the
 // UI, is seeded by the code that adds it, so its histogram shows before the
 // first observation.

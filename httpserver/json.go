@@ -88,6 +88,12 @@ var codeSpecs = map[errcode.Code]errcode.Spec{
 	"ui_unbuilt":             {Status: http.StatusServiceUnavailable, Remediation: "Build the web UI with go generate ./..., then restart the server."},
 	"cross_origin_refused":   {Status: http.StatusForbidden, Remediation: "Send the request from a page served by this server's own origin.", NoEffect: true},
 	"precondition_failed":    {Status: http.StatusPreconditionFailed, Remediation: "Fetch the file again without If-Match; it has changed since its entity tag was read.", NoEffect: true},
+	"auth_https_required":    {Status: http.StatusForbidden, Remediation: "Resend the request over HTTPS.", NoEffect: true},
+	"forwarded_proto_required": {
+		Status:      http.StatusBadRequest,
+		Remediation: "Set the proxy to replace X-Forwarded-Proto with the scheme its client used, as exactly one field, and to take credentials only over its client's HTTPS.",
+		NoEffect:    true,
+	},
 }
 
 // CodeSpecs returns every code a writer in this package answers, with its

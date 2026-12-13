@@ -2,9 +2,9 @@
 
 [![Go Reference](https://pkg.go.dev/badge/github.com/cplieger/go/httpserver/v3.svg)](https://pkg.go.dev/github.com/cplieger/go/httpserver/v3) [![Go version](https://img.shields.io/github/go-mod/go-version/cplieger/go?filename=httpserver%2Fgo.mod)](https://github.com/cplieger/go/blob/main/httpserver/go.mod)
 
-httpserver hardens your Go `net/http` server with access logging, security headers, a client IP that cannot be spoofed and graceful shutdown, and serves a single-page app under a strict Content-Security-Policy.
+httpserver hardens your Go `net/http` server with access logging, security headers, a client IP that cannot be spoofed and graceful shutdown, serves a single-page app under a strict Content-Security-Policy, and gives a self-hosted app an HTTPS port under its own local root beside a guarded plain HTTP port.
 
-Every piece is a plain `http.Handler` around `http.ServeMux`, so your app keeps its own routes and error codes. It ships no router, depends only on the standard library, `golang.org/x/net/html`, `go/errcode`, `go/jsonx`, `go/ssrf` and `go/textsafe`, plus `golang.org/x/sync` and `go/filesafe` for `imagecache`, and is licensed under Apache-2.0.
+Every piece is a plain `http.Handler` around `http.ServeMux`, so your app keeps its own routes and error codes. It ships no router, depends only on the standard library, `golang.org/x/net/html`, `go/errcode`, `go/filesafe`, `go/health`, `go/jsonx`, `go/ssrf` and `go/textsafe`, plus `golang.org/x/sync` for `imagecache`, and is licensed under Apache-2.0.
 
 ## Why use it
 
@@ -17,6 +17,7 @@ httpserver is built for a Go service on `http.ServeMux` that faces a browser or 
 - `SPA` serves only the files your bundle's manifest lists, with the policy on every answer and year-long caching for hashed assets. A stable entry, such as a service worker, keeps one URL at the root and revalidates on every load. `httpservertest.CheckSPA` checks every path in a test.
 - The access log caps the path and method it writes, and metric labels stay bounded.
 - `imagecache` serves an upstream's images from your own origin, each one's type checked against its bytes, kept in a bounded directory and answered with an ETag.
+- The [two-port listener](docs/listener.md) serves HTTPS from the first start under a root the app creates once and keeps, and answers its plain HTTP port with only a redirect, a trusted proxy's forwarded HTTPS and a protocol surface's read routes, refusing everything else before any route runs and before the body is read.
 - `New` leaves the write timeout off, so streams stay open. `Run` drains in-flight requests within a grace period, and the ops listener keeps `/healthz` answering through the drain.
 
 Consider [chi](https://github.com/go-chi/chi) for route groups and sub-routers, or [golang.org/x/time/rate](https://pkg.go.dev/golang.org/x/time/rate) for a limiter that waits instead of refusing.
@@ -95,18 +96,19 @@ func main() {
 }
 ```
 
-A service that browsers reach should also refuse unknown `Host` names. Build a `HostPolicy` with `ParseHostList` and put its `Middleware()` in the chain ahead of `CrossOrigin`, which guards the routes that change state. Each refusal logs one Warn line naming the reason and the host. An API that only machines call can skip it. The examples on pkg.go.dev run under `go test`, which keeps them true.
+A service that browsers reach should also refuse unknown `Host` names. Build a `HostPolicy` with `ParseHostList` and put its `Middleware()` in the chain ahead of `CrossOrigin`, which guards the routes that change state. An app on the [two-port listener](docs/listener.md) mounts `HTTPSGate` and `HTTPGate` instead, which apply the Host check, `SecurityHeaders` and `CrossOrigin` themselves, so it mounts none of the three on a product port. Each refusal logs one Warn line naming the reason and the host. An API that only machines call can skip it. The examples on pkg.go.dev run under `go test`, which keeps them true.
 
 ## API
 
-- Middleware: `Chain`, `Recoverer`, `SecurityHeaders` with `HSTS`, `Gzip`, `Logging`, `RouteTimeout`, `RouteDeadline`, `RateLimiter` with its `FailedAuthRateLimit` preset, `NewKeyedRateLimiter` (`KeyedRate`, `KeyedRateLimiter`), `NoStore`.
-- Logging and metrics: `Logging`'s options with `WithProbeLogLevel` and `WithRecordRouteMetric` (`RequestMetric`), `AddLogAttrs` for a handler's own access-line attributes, the request-id helpers (`HeaderRequestID`, `NewRequestID`, `ValidRequestID`, `RequestIDFromContext`, `WithRequestID`), `StatusRecorder` and `NewStatusRecorder`.
+- Middleware: `Chain`, `Recoverer`, `SecurityHeaders`, `Gzip`, `Logging`, `RouteTimeout`, `RouteDeadline`, `RateLimiter` with its `FailedAuthRateLimit` preset, `NewKeyedRateLimiter` (`KeyedRate`, `KeyedRateLimiter`), `NoStore`.
+- Logging and metrics: `Logging`'s options with `WithProbeLogLevel` and `WithRecordRouteMetric` (`RequestMetric`, whose `Refusal` names a gate's refusal), `AddLogAttrs` for a handler's own access-line attributes, the request-id helpers (`HeaderRequestID`, `NewRequestID`, `ValidRequestID`, `RequestIDFromContext`, `WithRequestID`), `StatusRecorder` and `NewStatusRecorder`.
 - Trust checks: `ClientIP`, `ResolveClient` (`ClientResolution`), `ParseCIDRs`, `ParseHostList` and `HostPolicy` (with `WithLoopbackExempt`, `WithIPLiteralHosts`, `WithHostResponder`, `WithHostAllowlistLogger` and `LogRefusal`), `CanonicalHost`, `CrossOrigin` (`CrossOriginConfig`), `LoopbackOnly`, `LoopbackRequest`, `ProxiedRequest`, `ClassifyBind` and `ClassifyBindHost`, `NewForwarderCheck` (`ForwarderCheck`), `NewStaticTokenVerifier`, `NewTokenSet` (`TokenSet`, `TokenSetError` with its `Err` reasons, `MaxTokenBytes`), `NewFailureLimiter` (`FailureLimiter`, `FailureLimits`), `CheckFieldValue` (`FieldValueError` with its `Err` reasons), `SetChallenge` (`Challenge`, `AuthParam`).
 - Requests and responses: `WriteJSON`, `WriteJSONStatus`, `OK`, `JSONHeaders`, `WriteError` with `ErrorResponse` and `ErrorResponder`, `NewErrorResponse` and `WriteErrorBody` (`ErrorBody`) for an envelope with its own remediation or fields, `CodeSpecs`, `DecodeBody`, `DecodeJSONInto` with `ErrTrailingData`, `ErrUnknownField` and `MaxJSONBody`, `LimitBody`, `RequireMethod`, `MethodNotAllowed`, `SetAllow`, `IfMatchFails`, `IfNoneMatch`, `CanonicalRequestPath`.
 - Static files: `StaticHandler` with `WithStaticCacheControl` and `WithStaticETags`, `ContentTypes`, `InlineScriptHashes`, `InlineStyleHashes`.
 - Single-page apps: `SPA` (`SPAConfig`), `Page`, `CheckPages`, `NewPageMatcher` (`PageMatcher`, `PageMatch`), `NotFound`, the manifest (`BundlePath`, `ReadBundle`, `Bundle`, `BundleEntry`, `BundleKind`), `SPAPolicy`, `CheckShell`, and `OutagePage` (`OutageConfig`, `OutageFile`, `OutageClass`, `OutageCommand`).
 - Upstream images in `imagecache`: `New` (`Options`, `Key`, `Image`, `Fetch`), `Cache.Serve`, `Forget`, `ForgetSpace`, `Shutdown`, `CodeSpecs`.
 - Test helpers in `httpservertest`: `CheckSPA`, `CheckNoUI`, `CheckCodeSpecs`.
+- The two-port listener: `NewAuthorities` (`Authorities`, `AuthorityRefusals`), `OpenCerts` (`CertConfig`, `Certs` with `TLSConfig`, `Authorities`, `Save`, `RootFingerprint`, `ServingFingerprint`, `RootExpiry`, `RootFinalWindow`, `StageRoot`, `ActivateRoot`, `Facts` and `Close`, `CertFacts`, `RootRefusalError`), `ListenTLS`, `NewTrustedProxies` (`TrustedProxies` with `Replace`, `Live`, `Refused` and `Close`, `ProxyRefusals`), `HTTPSGate` and `HTTPGate` (`GateConfig` with `HSTS`, `CredentialNames`, `ProtocolSurface`), `MatchedAuthority`, `CountsAsHTTPS`, `ConditionCodes`.
 - Server: `New` with `WithSlogErrorLog`, `Run` with `WithPreDrain`, `WithTeardown`, `WithServeExit` and `WithShutdownGrace`, `ErrShutdownGraceExpired`, `AwaitDone`, `CausedByCancellation`, and the ops listener for `/healthz`, `/readyz` and `/metrics`: `ListenAddr`, `ListenOps` (`OpsConfig`, `Ops`), `RunWithOps` (`Served`), and `Listen` and `CheckListenAddrs` over `ListenSetting`.
 
 The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/httpserver/v3).
@@ -119,7 +121,7 @@ A module holding one of httpserver's types on its own exported surface names it 
 
 Place a `HostPolicy` before any cross-origin or CSRF check. In a DNS rebinding attack, the page's `Origin` and the request's `Host` both name the attacker's domain, so a cross-origin check passes it and only the Host allowlist refuses it. Place `NoStore` innermost, so a handler that sets its own `Cache-Control` still wins.
 
-`SecurityHeaders` always sends `X-Content-Type-Options: nosniff`, and by default `X-Frame-Options: DENY` and `Referrer-Policy: strict-origin-when-cross-origin`. It builds no Content-Security-Policy and sends no HSTS until you pass `WithCSP` or `WithHSTS`. Enable HSTS only for a service reached over HTTPS alone. A browser that has seen the header refuses plain-HTTP and untrusted-certificate connections to the host for the whole max-age.
+`SecurityHeaders` always sends `X-Content-Type-Options: nosniff`, and by default `X-Frame-Options: DENY` and `Referrer-Policy: strict-origin-when-cross-origin`. It builds no Content-Security-Policy until you pass `WithCSP`, and it never sends HSTS. The listener's gates send HSTS from `GateConfig.HSTS`, on every answer to a request that counts as HTTPS and on no other. A browser that has seen the header refuses plain-HTTP and untrusted-certificate connections to the host for the whole max-age.
 
 `RouteTimeout` buffers the whole response, so never wrap a streaming or hijacking handler with it. If the handler is still running at its deadline, it answers 503 without stopping it, so never wrap a handler that changes state with it either. Use `RouteDeadline` for that one. [Middleware](docs/middleware.md) has each option and default.
 
@@ -167,7 +169,8 @@ When `Serve` returns before `ctx` is cancelled, for example because the listener
 - [Requests and responses](docs/requests-and-responses.md) covers the JSON helpers, the error envelope and its codes, body decoding and path checks.
 - [Static assets and CSP hashes](docs/static-assets.md) covers embedded files, content types, caching and entity-tags.
 - [Single-page apps and the outage page](docs/spa.md) covers `SPA`, its manifest, pages, policy and caching, the test helpers and `OutagePage`.
-- [Server and shutdown](docs/server.md) covers timeouts, shutdown order and the ops listener with its three forms of host check: none, a fixed `Hosts` list or a live `HostPolicy`.
+- [The two-port listener](docs/listener.md) covers the HTTPS and HTTP ports, the authority list, the local root and its rotation, the gates, protocol surfaces, trusted proxies, the conditions and what an app documents for its operator.
+- [Server and shutdown](docs/server.md) covers timeouts, shutdown order, `ListenTLS` and the ops listener with its two forms of host check: a fixed `Hosts` list or a live `HostPolicy`.
 - [Upstream images](docs/imagecache.md) covers `imagecache`: its options, what it keeps, serving and 304, its codes, eviction, restart and shutdown.
 - [Upgrading](docs/migrating.md) lists, newest first, what each breaking v2 release asks you to change.
 

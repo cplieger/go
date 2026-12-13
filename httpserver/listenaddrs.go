@@ -18,7 +18,7 @@ import (
 )
 
 // ListenSetting is one TCP listener's setting and value, such as
-// {"LISTEN_ADDR", ":9737"}.
+// {"LISTEN_ADDR", ":9737"} or {"PLAIN_LISTEN_ADDR", ":9736"}.
 type ListenSetting struct{ Name, Addr string }
 
 // ListenAddr is a listener's address from its setting's raw value, such as
@@ -423,14 +423,11 @@ func listenMsg(s ListenSetting, reason string) string {
 // *net.DNSError out of it.
 type bindError struct {
 	cause func() error
-	// stop answers the caller context's stable Err() as this classification
-	// observed it, read only when interrupted holds: CausedByCancellation
-	// matches it instead of walking an arbitrary cause, whose tree can hold a
-	// typed-nil error that panics on Unwrap (net/net.go:495-499). It is a func
-	// for the same reason cause is: nothing enforces the two sentinels the
-	// Context interface names (context/context.go:110-116), so a caller's own
-	// implementation answers Err() with any error it likes and a plain field
-	// would hand that value to a field-walking dumper.
+	// stop is ctx's Err() as classified, read only when interrupted holds, so
+	// CausedByCancellation never walks a cause tree that can hold a typed-nil
+	// error panicking on Unwrap (net/net.go:495-499). A func, as cause is, so
+	// a caller's Context answering Err() with any error never reaches a
+	// field-walking dumper (context/context.go:110-116).
 	stop func() error
 	msg  string
 	// interrupted is set by the one branch that saw ctx end before the listener

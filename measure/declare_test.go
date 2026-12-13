@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -81,6 +82,75 @@ func TestRegisterRefusesAContradictoryDeclaration(t *testing.T) {
 			NewStateSetDesc("mode", "h", []string{"mode"}, nil)), "declares no states"},
 		{"stateSetDescEmptyState", NewCollector(func(context.Context, *Emitter) error { return nil },
 			NewStateSetDesc("mode", "h", []string{"mode"}, []string{""})), "declares an empty state"},
+		{
+			"valuesNotALabel", NewLabeledCounter("runs_total", "h", UnitCount, []string{"op"}, WithValues("result", "ok")),
+			"metric declares values for a label that is not one of its labels",
+		},
+		{"valuesOnUnlabeled", NewCounter("runs_total", "h", UnitCount, WithValues("result", "ok")), "for a label that is not one of its labels"},
+		{"valuesOnUnlabeledGauge", NewGauge("depth", "h", UnitCount, WithValues("result", "ok")), "for a label that is not one of its labels"},
+		{
+			"valuesOnUnlabeledHistogram", NewHistogram("op_seconds", "h", UnitSeconds, WithValues("result", "ok")),
+			"for a label that is not one of its labels",
+		},
+		{
+			"valuesNotALabelGauge", NewLabeledGauge("depth", "h", UnitCount, []string{"op"}, WithValues("result", "ok")),
+			"for a label that is not one of its labels",
+		},
+		{
+			"valuesNotALabelHistogram", NewLabeledHistogram("op_seconds", "h", UnitSeconds, []string{"op"}, WithValues("result", "ok")),
+			"for a label that is not one of its labels",
+		},
+		{"valuesNotALabelDesc", NewCollector(func(context.Context, *Emitter) error { return nil },
+			NewGaugeDesc("depth", "h", UnitCount, []string{"op"}, WithValues("result", "ok"))), "for a label that is not one of its labels"},
+		{"valuesOnStateLabel", NewStateSet("health", "h", []string{"provider", "health"}, []string{"up", "down"},
+			WithValues("health", "up", "down")), "metric declares values for its state label, whose values are its states"},
+		{
+			"valuesOnStateLabelDesc", NewCollector(func(context.Context, *Emitter) error { return nil },
+				NewStateSetDesc("health", "h", []string{"provider", "health"}, []string{"up", "down"}, WithValues("health", "up"))),
+			"values for its state label",
+		},
+		{
+			"valuesTwice", NewLabeledCounter("runs_total", "h", UnitCount, []string{"result"},
+				WithValues("result", "ok"), WithValues("result", "failed")),
+			"metric declares one label's values twice",
+		},
+		{
+			"valuesEmpty", NewLabeledCounter("runs_total", "h", UnitCount, []string{"result"}, WithValues("result")),
+			"metric declares a label with an empty list of values",
+		},
+		{
+			"valueRepeated", NewLabeledCounter("runs_total", "h", UnitCount, []string{"result"}, WithValues("result", "zzz", "ok", "zzz")),
+			"metric declares a label value twice",
+		},
+		{
+			"valueInvalidUTF8", NewLabeledCounter("runs_total", "h", UnitCount, []string{"result"}, WithValues("result", "ok", "a\xff")),
+			"metric declares a label value that is not valid UTF-8",
+		},
+		{
+			"valuesAndUnbounded", NewLabeledCounter("runs_total", "h", UnitCount, []string{"result"},
+				WithValues("result", "ok"), WithUnbounded("result"), chart),
+			"metric declares a label both unbounded and with a list of values",
+		},
+		{
+			"emptySeedOnAllDeclared", NewLabeledCounter("runs_total", "h", UnitCount, []string{"op", "result"},
+				WithValues("op", "get"), WithValues("result", "ok"), WithSeed()),
+			"WithSeed on a metric whose labels all declare their values",
+		},
+		{
+			"seedOnAllDeclared", NewLabeledCounter("runs_total", "h", UnitCount, []string{"op", "result"},
+				WithValues("op", "get"), WithValues("result", "ok"), WithSeed([]string{"get", "ok"})),
+			"WithSeed on a metric whose labels all declare their values",
+		},
+		{
+			"seedOnAllDeclaredStateSet", NewStateSet("health", "h", []string{"provider", "health"}, []string{"up"},
+				WithValues("provider", "a"), WithSeed([]string{"a"})),
+			"whose labels all declare their values",
+		},
+		{
+			"seedMixedArity", NewLabeledCounter("runs_total", "h", UnitCount, []string{"server", "db", "result"},
+				WithValues("result", "ok"), WithSeed([]string{"s", "d", "ok"})),
+			"WithSeed gives 3 label values, want 2",
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -125,6 +195,23 @@ func TestRegisterAcceptsADeclarationItsNameDoesNotContradict(t *testing.T) {
 		{"stateSetAndInfoDescs", NewCollector(collect,
 			NewStateSetDesc("health", "h", []string{"component", "health"}, []string{"ok", "down"}),
 			NewInfoDesc("store_info", "h", []string{"engine"}))},
+		{"valuesOnCounter", NewLabeledCounter("runs_total", "h", UnitCount, []string{"result"}, WithValues("result", "ok", "failed"))},
+		{"valuesOnGauge", NewLabeledGauge("pool_up", "h", UnitNone, []string{"pool"}, WithValues("pool", "a", "b"))},
+		{"valuesOnHistogram", NewLabeledHistogram("op_seconds", "h", UnitSeconds, []string{"op"}, WithValues("op", "get", "put"))},
+		{"valuesOnStateSet", NewStateSet("provider_health", "h", []string{"provider", "health"}, []string{"ok", "down"},
+			WithValues("provider", "a", "b"))},
+		{"valuesOnInfo", NewInfo("build_info", "h", []string{"version", "channel"}, WithValues("channel", "stable", "beta"))},
+		{"valuesOnEachDesc", NewCollector(collect,
+			NewGaugeDesc("rows", "h", UnitCount, []string{"table"}, WithValues("table", "a")),
+			NewCounterDesc("reads_total", "h", UnitCount, []string{"table"}, WithValues("table", "a")),
+			NewHistogramDesc("scan_seconds", "h", UnitSeconds, []string{"table"}, nil, WithValues("table", "a")),
+			NewStateSetDesc("health", "h", []string{"component", "health"}, []string{"ok"}, WithValues("component", "db")),
+			NewInfoDesc("store_info", "h", []string{"engine"}, WithValues("engine", "sqlite")))},
+		{"emptyStringValue", NewLabeledCounter("runs_total", "h", UnitCount, []string{"result"}, WithValues("result", "ok", ""))},
+		{"valuesWithAnotherLabelUnbounded", NewLabeledCounter("turns_total", "h", UnitCount, []string{"agent", "result"},
+			WithUnbounded("agent"), WithValues("result", "ok"), chart)},
+		{"valuesWithASeedForTheOtherLabels", NewLabeledCounter("backup_runs_total", "h", UnitCount, []string{"server", "db", "result"},
+			WithValues("result", "ok", "failed"), WithSeed([]string{"main", "app"}))},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -137,11 +224,11 @@ func TestRegisterAcceptsADeclarationItsNameDoesNotContradict(t *testing.T) {
 
 func TestDeclarationCarriesWhatWasDeclared(t *testing.T) {
 	lh := NewLabeledHistogram("op_seconds", "Op latency", UnitSeconds, []string{"op", "path"},
-		WithBuckets([]float64{0.1, 1}), WithUnbounded("path"), WithExport(ExportChartdata))
+		WithBuckets([]float64{0.1, 1}), WithUnbounded("path"), WithExport(ExportChartdata), WithValues("op", "get", "put"))
 	want := Declaration{
 		Name: "op_seconds", Help: "Op latency", Kind: KindHistogram, Unit: UnitSeconds,
 		Labels: []string{"op", "path"}, Unbounded: []string{"path"}, Buckets: []float64{0.1, 1},
-		Export: ExportChartdata, Source: SourceRecorded,
+		Values: map[string][]string{"op": {"get", "put"}}, Export: ExportChartdata, Source: SourceRecorded,
 	}
 	checkDeclaration := func(t *testing.T, got, want Declaration) {
 		t.Helper()
@@ -150,7 +237,8 @@ func TestDeclarationCarriesWhatWasDeclared(t *testing.T) {
 			t.Errorf("Declaration() = %+v, want %+v", got, want)
 		}
 		if !slices.Equal(got.Labels, want.Labels) || !slices.Equal(got.Unbounded, want.Unbounded) ||
-			!slices.Equal(got.Buckets, want.Buckets) || !slices.Equal(got.States, want.States) {
+			!slices.Equal(got.Buckets, want.Buckets) || !slices.Equal(got.States, want.States) ||
+			!maps.EqualFunc(got.Values, want.Values, slices.Equal) {
 			t.Errorf("Declaration() lists = %+v, want %+v", got, want)
 		}
 	}
@@ -166,7 +254,7 @@ func TestDeclarationCarriesWhatWasDeclared(t *testing.T) {
 	})
 	t.Run("returnsFreshCopies", func(t *testing.T) {
 		d := lh.Declaration()
-		d.Labels[0], d.Unbounded[0], d.Buckets[0] = "x", "x", 99
+		d.Labels[0], d.Unbounded[0], d.Buckets[0], d.Values["op"][0] = "x", "x", 99, "x"
 		w := want
 		w.Name = "app_op_seconds"
 		checkDeclaration(t, lh.Declaration(), w)
