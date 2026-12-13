@@ -4,11 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"path/filepath"
-	"runtime"
 	"slices"
-	"strconv"
 	"time"
+
+	"github.com/cplieger/go/slogx"
 )
 
 // Run is a running job's handle, passed to its kind's Run func. Its methods
@@ -93,7 +92,7 @@ func (e *Executor[P]) reach(en *job[P], p Phase, n int) {
 
 // guarded runs en's Run, ending the job failed with run_panicked when it
 // panics, so one job's programming error never stops the process. The log
-// line carries the panic's frames and never the panic value, which can hold a
+// line carries slogx.PanicAttrs and never the panic value, which can hold a
 // request's payload. Whether Run returned chooses the path, never the
 // recovered value, which is nil for a panic(nil) under GODEBUG=panicnil=1.
 func (e *Executor[P]) guarded(ctx context.Context, en *job[P]) (end End) {
@@ -102,34 +101,16 @@ func (e *Executor[P]) guarded(ctx context.Context, en *job[P]) (end End) {
 		if returned {
 			return
 		}
-		_ = recover()
-		e.log.Error("job panicked", "job", en.j.ID, "frames", panicFrames())
+		args := []any{"job", en.j.ID}
+		for _, a := range slogx.PanicAttrs(recover()) {
+			args = append(args, a)
+		}
+		e.log.Error("job panicked", args...)
 		end = End{Result: ResultFailed, Reasons: []Reason{{Code: ReasonRunPanicked}}}
 	}()
 	end = en.spec.Run(ctx, &Run[P]{e: e, en: en})
 	returned = true
 	return end
-}
-
-// maxFrames is how many frames a panic line carries.
-const maxFrames = 32
-
-// panicFrames answers the frames under a recover as "function file:line"
-// entries. debug.Stack is not used: it renders each frame's argument words,
-// where a numeric credential passed to a non-inlined helper appears in
-// hexadecimal.
-func panicFrames() []string {
-	pcs := make([]uintptr, maxFrames)
-	n := runtime.Callers(3, pcs)
-	frames := runtime.CallersFrames(pcs[:n])
-	out := make([]string, 0, n)
-	for {
-		f, more := frames.Next()
-		out = append(out, f.Function+" "+filepath.Base(f.File)+":"+strconv.Itoa(f.Line))
-		if !more {
-			return out
-		}
-	}
 }
 
 // The bounds of an end and a line.

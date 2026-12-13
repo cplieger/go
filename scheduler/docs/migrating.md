@@ -14,6 +14,10 @@ This page lists, newest first, what each release of scheduler asks you to change
 2. A lock file an earlier release created is 0644, which the new `TryLock` refuses with an `*Error` matching `filesafe.ErrModeTooOpen`. On storage that outlives the container, run `chmod 600` on it, or delete it while no process runs. This covers `cycle.lock` in an `Exclusive` directory.
 3. Point a lock or slot path that is a symlink at the file itself, and run the process as the user that owns its lock files.
 
+The executor's `job panicked` ERROR line now carries `slogx.PanicAttrs`'s attributes in place of `frames`: `panic_type`, the panic value's Go type, and `stack`, one string with a function name and a file position per frame. The file position is the full source path a build records, so build with `-trimpath` where the build machine's paths must not reach a log. Make this edit:
+
+1. Change a log query or alert that reads `frames` on `job panicked` to read `stack`.
+
 ## Upgrading to v3.0.0-dev.11
 
 `Observer.Transition` and `Observer.SlotWait` now run on one goroutine `Run` starts, in the order the transitions and waits happened, and `Run` returns once each has run. A panic in either ends the process instead of reaching the call that caused the transition. Make this edit:
