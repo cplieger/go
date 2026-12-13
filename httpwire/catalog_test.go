@@ -49,8 +49,6 @@ var libraryCodes = map[errcode.Code]struct {
 	"sealing_key_unavailable":        {503, true},
 	"http11_required":                {426, true},
 	"outcome_unknown":                {502, false},
-	"idempotency_record_stale":       {422, true},
-	"idempotency_record_expired":     {422, true},
 	"idempotency_credential_changed": {409, true},
 	"internal_not_run":               {500, true},
 	"account_mismatch":               {409, true},
@@ -66,6 +64,21 @@ func TestKeyReusedAsksForACorrectedRequest(t *testing.T) {
 	want := "This key was used for a different request. Correct the request and resend it under its own key, or use a new key only for a different action."
 	if got, _ := newCatalog(t).Lookup("idempotency_key_reused"); got.Remediation != want {
 		t.Errorf("remediation = %q, want %q", got.Remediation, want)
+	}
+}
+
+// The key-state codes only a Keyed row answers name what the client does
+// next (simplify build delta, "Endpoint.Result" and "Catalog").
+func TestKeyedRemediations(t *testing.T) {
+	for code, want := range map[errcode.Code]string{
+		"idempotency_credential_changed": "This key's request was made under an earlier sign-in and was answered there. Check whether the action happened before doing it again.",
+		"idempotency_store_full":         "Retry after earlier requests on this account finish.",
+	} {
+		t.Run(string(code), func(t *testing.T) {
+			if got, _ := newCatalog(t).Lookup(code); got.Remediation != want {
+				t.Errorf("remediation = %q, want %q", got.Remediation, want)
+			}
+		})
 	}
 }
 

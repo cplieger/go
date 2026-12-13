@@ -251,7 +251,7 @@ var everyRow = []errcode.Code{"host_not_allowed", "internal_error", "internal_no
 
 var keyedCodes = []errcode.Code{
 	"idempotency_key_invalid", "idempotency_key_required", "idempotency_key_reused", "idempotency_in_flight",
-	"idempotency_store_full", "idempotency_record_expired", "idempotency_record_stale",
+	"idempotency_store_full",
 	"idempotency_credential_changed", "store_unavailable", "outcome_unknown",
 }
 

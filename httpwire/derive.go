@@ -30,8 +30,7 @@ const (
 var (
 	keyedUnion = []errcode.Code{
 		codeKeyInvalid, codeKeyRequired, codeKeyReused, codeInFlight,
-		codeStoreFull, codeRecordExpired, codeRecordStale,
-		codeOtherSlot, codeStoreDown, codeOutcome,
+		codeStoreFull, codeOtherSlot, codeStoreDown, codeOutcome,
 	}
 	ifMatchUnion  = []errcode.Code{codeIfMatchReq, codeIfMatchBad, codeStale}
 	everyRowUnion = []errcode.Code{"host_not_allowed", codeInternal, codeNotRun, codeNotFound, codeMethod}

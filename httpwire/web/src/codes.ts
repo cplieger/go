@@ -20,8 +20,6 @@ export const WIRE_CODES = [
   "idempotency_key_required",
   "idempotency_key_reused",
   "idempotency_key_unsupported",
-  "idempotency_record_expired",
-  "idempotency_record_stale",
   "idempotency_store_full",
   "if_match_invalid",
   "if_match_required",

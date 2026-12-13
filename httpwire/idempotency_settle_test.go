@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/cplieger/go/errcode"
@@ -104,7 +105,12 @@ func TestSettlementWithNoOwnRecordIsAnUnknownOutcome(t *testing.T) {
 		}, again: "outcome_unknown", runs: 2},
 		"a returned library code": {edit: func(kf *keyedFixture) {
 			kf.quick = func(context.Context, httpwire.Call[noP, noQ, jobBody, noH]) (jobAnswer, error) {
-				return jobAnswer{}, &httpwire.Error{Code: "store_unavailable", Message: "the queue's store did not answer"}
+				return jobAnswer{}, &httpwire.Error{Code: "idempotency_in_flight", Message: "another job runs"}
+			}
+		}, again: "outcome_unknown", runs: 2},
+		"a returned guard code": {edit: func(kf *keyedFixture) {
+			kf.quick = func(context.Context, httpwire.Call[noP, noQ, jobBody, noH]) (jobAnswer, error) {
+				return jobAnswer{}, &httpwire.Error{Code: "auth_required", Message: "the session ended"}
 			}
 		}, again: "outcome_unknown", runs: 2},
 		"a panic before commit": {edit: func(kf *keyedFixture) {
@@ -121,9 +127,7 @@ func TestSettlementWithNoOwnRecordIsAnUnknownOutcome(t *testing.T) {
 				return jobAnswer{ID: "two"}, nil
 			}
 		}, again: "outcome_unknown", runs: 2},
-		"an Unconfirmed record":      {edit: committed(func(a *httpwire.KeptAnswer) { a.Unconfirmed, a.Body = true, nil }), again: "idempotency_record_stale", runs: 1},
-		"a record another run wrote": {edit: committed(func(a *httpwire.KeptAnswer) { a.RunID = "another-run" }), again: "", runs: 1},
-		"a record past its Expires":  {edit: committed(func(a *httpwire.KeptAnswer) { a.Expires = time.Now().Add(-time.Second) }), again: "outcome_unknown", runs: 2},
+		"a record past its Expires": {edit: committed(func(a *httpwire.KeptAnswer) { a.Expires = time.Now().Add(-time.Second) }), again: "outcome_unknown", runs: 2},
 	} {
 		t.Run(name, func(t *testing.T) {
 			kf := newKeyed(t, tc.opts, nil)
@@ -367,5 +371,88 @@ func TestAMillisecondStoreConfirmsItsOwnRun(t *testing.T) {
 		if !at.Equal(at.Truncate(time.Millisecond)) {
 			t.Errorf("the call's %s %v is not a whole millisecond", name, at)
 		}
+	}
+}
+
+// A record Confirm finds is the run's answer as the store holds it: the
+// binder checks none of its run id, fingerprint or Expires against the run
+// (replay-record "Admission and settlement", settlement's first case).
+func TestAFoundRecordIsTheAnswer(t *testing.T) {
+	for name, edit := range map[string]func(*httpwire.KeptAnswer){
+		"another run id":      func(a *httpwire.KeptAnswer) { a.RunID = "another-run" },
+		"another fingerprint": func(a *httpwire.KeptAnswer) { a.Fingerprint = [32]byte{9} },
+		"another Expires":     func(a *httpwire.KeptAnswer) { a.Expires = a.Expires.Add(time.Hour) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			kf := newKeyed(t, httpwire.IdempotencyOptions{}, nil)
+			kf.noCommit = true
+			kf.quick = func(ctx context.Context, _ httpwire.Call[noP, noQ, jobBody, noH]) (jobAnswer, error) {
+				c, _ := httpwire.Idempotency(ctx)
+				ans, _, _ := httpwire.KeepAnswer(ctx, jobAnswer{ID: "one"}, nil)
+				edit(&ans)
+				kf.store.put(c.Key, ans)
+				return jobAnswer{ID: "one"}, nil
+			}
+			if rec := kf.quickJob(testKey("f")); rec.Code != http.StatusOK || rec.Body.String() != quickOne || kf.runsOf("jobs.quick") != 1 {
+				t.Errorf("the run answered %d %q after %d runs, want the found record %q after 1", rec.Code, rec.Body, kf.runsOf("jobs.quick"), quickOne)
+			}
+		})
+	}
+}
+
+// A Keyed handler's store_unavailable says its first transaction could not
+// begin, so nothing committed: it answers as written, NoEffect, with no
+// record, and a Confirm failing on the same closed store leaves it so; a
+// same-key resend then runs (RULINGS addendum of 5 Dec 16:5x).
+func TestAHandlersStoreUnavailableKeepsNoRecord(t *testing.T) {
+	for name, confirm := range map[string]error{"Confirm reads": nil, "Confirm fails": errors.New("store closed")} {
+		t.Run(name, func(t *testing.T) {
+			s := &faultStore{memStore: newMemStore(), confirm: confirm}
+			kf := newKeyed(t, httpwire.IdempotencyOptions{Store: s}, nil)
+			closed := true
+			kf.quick = func(context.Context, httpwire.Call[noP, noQ, jobBody, noH]) (jobAnswer, error) {
+				if closed {
+					return jobAnswer{}, &httpwire.Error{Code: "store_unavailable", Message: "the store is closed"}
+				}
+				return jobAnswer{ID: "one"}, nil
+			}
+			first := kf.quickJob(testKey("d"))
+			if env := envelopeOf(t, first); first.Code != http.StatusServiceUnavailable || env.Code != "store_unavailable" || env.RetryAfterMS != 5000 {
+				t.Errorf("the run answered %d %q, want 503 store_unavailable with its catalog delay", first.Code, first.Body)
+			}
+			if ans, ok := s.lastConfirm(); confirm == nil && (!ok || ans.Code != "store_unavailable") {
+				t.Errorf("Confirm was handed %+v, want the run's store_unavailable read", ans)
+			}
+			closed, s.confirm = false, nil
+			if again := kf.quickJob(testKey("d")); again.Body.String() != quickOne || kf.runsOf("jobs.quick") != 2 {
+				t.Errorf("a resend answered %d %q after %d runs, want a run once the store opens", again.Code, again.Body, kf.runsOf("jobs.quick"))
+			}
+		})
+	}
+}
+
+// The server's half of a client that resends a keyed write on a lost
+// answer until window_s/2 (reactive v2.5.0-dev.9): every resend under the
+// key inside the window answers the record the handler committed, after a
+// 5xx and across a restart, and the handler never runs twice.
+func TestAResendAfterALostAnswerReplaysAcrossARestart(t *testing.T) {
+	for name, after := range map[string]error{"a success": nil, "internal_error after the commit": errors.New("lost after the commit")} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s := newMemStore()
+				kf := newKeyed(t, httpwire.IdempotencyOptions{Store: s}, nil)
+				kf.quick = func(ctx context.Context, _ httpwire.Call[noP, noQ, jobBody, noH]) (jobAnswer, error) {
+					keepJSON(ctx, kf.commit, jobAnswer{ID: "one"}, nil)
+					return jobAnswer{ID: "one"}, after
+				}
+				kf.quickJob(testKey("l"))
+				restarted := newKeyed(t, httpwire.IdempotencyOptions{Store: s.again()}, nil)
+				time.Sleep(5 * time.Minute)
+				rec := restarted.quickJob(testKey("l"))
+				if rec.Code != http.StatusOK || rec.Body.String() != quickOne || kf.runsOf("jobs.quick")+restarted.runsOf("jobs.quick") != 1 {
+					t.Errorf("a resend at window_s/2 after a restart answered %d %q after %d runs, want the record after 1", rec.Code, rec.Body, kf.runsOf("jobs.quick")+restarted.runsOf("jobs.quick"))
+				}
+			})
+		})
 	}
 }

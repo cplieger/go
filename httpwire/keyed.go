@@ -7,12 +7,10 @@ import (
 	"fmt"
 	"net/http"
 	"reflect"
-	"slices"
 	"sync"
 	"time"
 
 	"github.com/cplieger/go/errcode"
-	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/slogx"
 )
 
@@ -38,7 +36,6 @@ type keyedRuns struct {
 	byCred  map[[32]byte]int       // requests counted by credentialSum
 	store   IdempotencyStore
 	observe func(IdempotencyEvent)
-	stale   map[string]bool // rows whose stale record was logged
 	lim     idemLimits
 	perCred int
 	all     int
@@ -110,7 +107,7 @@ func wholeMilli(t time.Time) time.Time {
 func newKeyedRuns(o IdempotencyOptions, l idemLimits) *keyedRuns {
 	return &keyedRuns{
 		claims: map[[32]byte]time.Time{}, byCred: map[[32]byte]int{}, store: o.Store, observe: o.Observer,
-		stale: map[string]bool{}, lim: l, perCred: maxPerCredential, all: maxInFlight,
+		lim: l, perCred: maxPerCredential, all: maxInFlight,
 	}
 }
 
@@ -241,10 +238,10 @@ func (a *API) fromLookup(w http.ResponseWriter, r *http.Request, ep *Endpoint, k
 		})
 	case ev.rec.Credential != credentialSum(k.Credential):
 		a.table.Catalog.WriteError(w, r, &Error{Code: codeOtherSlot, Message: "this Idempotency-Key is held under another credential"})
-	case ev.rec.Unconfirmed || a.staleRefusal(r, ep, &ev.rec):
-		a.table.Catalog.WriteError(w, r, &Error{Code: codeRecordStale, Message: "the server holds a record of this request it can no longer replay"})
+	case ev.rec.Fingerprint != fp:
+		a.reused(w, r, ep)
 	default:
-		a.replay(w, r, ep, fp, &ev.rec)
+		a.replay(w, r, ep, &ev.rec)
 	}
 }
 
@@ -306,10 +303,11 @@ func (a *API) runBuffered(buf *answerBuffer, r *http.Request, run http.HandlerFu
 }
 
 // settle reads the run's outcome from one Confirm, inserting a kept
-// typed-stage or NoEffect refusal, and answers the record this run wrote,
+// typed-stage or NoEffect refusal, and answers the record found,
 // internal_not_run when none was written after KeepAnswer refused an
-// answer past MaxAnswer, or outcome_unknown for anything else the store
-// does not establish.
+// answer past MaxAnswer, a handler's store_unavailable as written when
+// none was found, or outcome_unknown for anything else the store does not
+// establish.
 func (a *API) settle(kr *keyedRun, buf *answerBuffer) settled {
 	s, ep, r := a.idem, kr.ep, kr.r
 	ans, captured := buf.answer()
@@ -317,12 +315,18 @@ func (a *API) settle(kr *keyedRun, buf *answerBuffer) settled {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), storeTimeout)
 	defer cancel()
 	got, found, err := confirm(ctx, s.store, kr.call.Key, &ans, insert)
-	at := time.Now()
-	if err == nil && !found && kr.tooLarge.Load() {
+	found = found && err == nil
+	switch {
+	case found:
+	case err == nil && kr.tooLarge.Load():
 		a.log().ErrorContext(r.Context(), "httpwire: a Keyed row's answer is larger than MaxAnswer, so its run committed nothing", "row", ep.Name)
 		return settled{err: &Error{Code: codeNotRun, Message: "the answer was too large to keep, so nothing was committed"}}
-	}
-	if !a.ranOwn(kr, owed, &got, found && err == nil, at, err) {
+	case captured && !buf.typed && ans.Code == codeStoreDown:
+		// The handler's first transaction could not begin, so nothing
+		// committed, and a Confirm failing on the same store says no more.
+		return settled{rec: &ans}
+	default:
+		a.logUnsettled(kr, owed, err)
 		return settled{err: unknownOutcome()}
 	}
 	if captured && (got.Status != buf.status && buf.status != 0 || !bytes.Equal(got.Body, buf.body.Bytes())) {
@@ -342,7 +346,7 @@ func (a *API) insertRule(ep *Endpoint, ans *KeptAnswer, captured, typed bool) (i
 		return false, ""
 	case ans.Status < http.StatusBadRequest:
 		return false, "httpwire: handler returned success without a confirmed replay record"
-	case !keepable(ep, ans, typed):
+	case !keepable(a.table.Catalog, ep, ans, typed):
 		return false, ""
 	case typed || a.noEffect(ans.Code):
 		return true, ""
@@ -361,27 +365,16 @@ func confirm(ctx context.Context, st IdempotencyStore, k IdempotencyKey, ans *Ke
 	return st.Confirm(ctx, k, *ans, insert)
 }
 
-// ranOwn reports whether Confirm's answer got is a live record this run
-// wrote, logging each disagreement between the store and the binder; owed
-// is the log line for no record when the handler owed one.
-func (a *API) ranOwn(kr *keyedRun, owed string, got *KeptAnswer, found bool, at time.Time, err error) bool {
+// logUnsettled logs why a run settled with no record: Confirm's error, or
+// owed, the log line for a record the handler should have committed.
+func (a *API) logUnsettled(kr *keyedRun, owed string, err error) {
 	ctx, row := kr.r.Context(), kr.ep.Name
 	switch {
 	case err != nil:
 		a.log().ErrorContext(ctx, "httpwire: the idempotency store could not confirm an answer", "row", row, "error_type", errType(err))
-		return false
-	case !found:
-		if owed != "" {
-			a.log().ErrorContext(ctx, owed, "row", row)
-		}
-		return false
-	case got.Unconfirmed, !at.Before(got.Expires):
-		return false
-	case got.RunID != httpserver.RequestIDFromContext(ctx) || got.Fingerprint != kr.call.Fingerprint || !got.Expires.Equal(kr.call.Expires):
-		a.log().ErrorContext(ctx, "httpwire: the idempotency store holds another run's record for a settled run", "row", row)
-		return false
+	case owed != "":
+		a.log().ErrorContext(ctx, owed, "row", row)
 	}
-	return true
 }
 
 // runBudget is a Keyed run's fixed budget: the server's WriteTimeout, else
@@ -394,15 +387,6 @@ func runBudget(r *http.Request) time.Duration {
 	return defaultRowBudget
 }
 
-// logOnce reports whether row is new to seen, marking it.
-func (s *keyedRuns) logOnce(seen map[string]bool, row string) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	first := !seen[row]
-	seen[row] = true
-	return first
-}
-
 func cmpStatus(s int) int {
 	if s == 0 {
 		return http.StatusOK
@@ -410,18 +394,9 @@ func cmpStatus(s int) int {
 	return s
 }
 
-// replay answers a record: idempotency_record_expired past its Expires,
-// idempotency_key_reused under another fingerprint, else its status, kept
-// headers and body; the API's writer sets Wire-Version and X-Request-Id.
-func (a *API) replay(w http.ResponseWriter, r *http.Request, ep *Endpoint, fp [32]byte, ans *KeptAnswer) {
-	switch {
-	case !time.Now().Before(ans.Expires):
-		a.table.Catalog.WriteError(w, r, &Error{Code: codeRecordExpired, Message: "the request with this Idempotency-Key is past its replay window"})
-		return
-	case ans.Fingerprint != fp:
-		a.reused(w, r, ep)
-		return
-	}
+// replay answers a record with its status, kept headers and body; the
+// API's writer sets Wire-Version and X-Request-Id.
+func (a *API) replay(w http.ResponseWriter, r *http.Request, ep *Endpoint, ans *KeptAnswer) {
 	a.idem.event(ep.Name, OutcomeReplayed)
 	// The first run's WriteError logged the kept refusal's code on its own
 	// access line; the replay writes it again, so it logs it again.
@@ -429,21 +404,6 @@ func (a *API) replay(w http.ResponseWriter, r *http.Request, ep *Endpoint, fp [3
 		logCode(r, ans.Code)
 	}
 	writeKept(w, ans, ans.Body)
-}
-
-// staleRefusal reports whether ans is a refusal whose code this table no
-// longer answers on ep, logging it once per row.
-func (a *API) staleRefusal(r *http.Request, ep *Endpoint, ans *KeptAnswer) bool {
-	if ans.Status < http.StatusBadRequest {
-		return false
-	}
-	if _, ok := a.table.Catalog.Lookup(ans.Code); ok && slices.Contains(ep.Errors, ans.Code) {
-		return false
-	}
-	if a.idem.logOnce(a.idem.stale, ep.Name) {
-		a.log().ErrorContext(r.Context(), "httpwire: a kept refusal's code is not in the row's union, so its record answers idempotency_record_stale", "row", ep.Name, "code", ans.Code)
-	}
-	return true
 }
 
 // noEffect reports whether the catalog flags code NoEffect.

@@ -84,8 +84,8 @@ func TestLibraryCodesPreLookup(t *testing.T) {
 		"bad_body": true, "body_too_large": true, "internal_not_run": true, "idempotency_store_full": true,
 		"sealing_key_unavailable": true, "http11_required": true,
 		"invalid_body": false, "invalid_path": false, "store_unavailable": false, "bad_query": false, "bad_header": false,
-		"idempotency_key_reused": false, "idempotency_credential_changed": false, "idempotency_record_stale": false,
-		"idempotency_record_expired": false, "idempotency_in_flight": false, "outcome_unknown": false,
+		"idempotency_key_reused": false, "idempotency_credential_changed": false,
+		"idempotency_in_flight": false, "outcome_unknown": false,
 		"stale_version": false, "upload_over_cap": false,
 	}
 	c := newCatalog(t)
@@ -190,7 +190,7 @@ var statedOutcome = map[errcode.Code]outcome{
 	"held_limit": readNoSlot, "idempotency_key_required": readNoSlot, "idempotency_key_invalid": readNoSlot,
 	"idempotency_store_full": readNoSlot, "http11_required": readNoSlot,
 	"bad_query": slotNoRun, "invalid_path": slotNoRun, "invalid_body": slotNoRun,
-	"idempotency_key_reused": slotNoRun, "idempotency_record_expired": slotNoRun, "idempotency_record_stale": slotNoRun,
+	"idempotency_key_reused":         slotNoRun,
 	"idempotency_credential_changed": slotNoRun, "idempotency_in_flight": slotNoRun,
 	"job_missing": rowsOwn, "job_busy": rowsOwn, "stale_version": rowsOwn, "auth_bad_request": rowsOwn,
 	"internal_error": mayHaveRun, "outcome_unknown": mayHaveRun, "upload_over_cap": mayHaveRun,

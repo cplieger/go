@@ -253,8 +253,7 @@ var driveTargets = map[string]rowTarget{
 var notDriven = map[string]map[errcode.Code]string{
 	"*": {"host_not_allowed": "httpserver's host check answers it in front of the API"},
 	"jobs.start": {
-		"internal_error":             "a Keyed row settles every fault after its handler ran as outcome_unknown; the code is every row's",
-		"idempotency_record_expired": "the store answers a record only before its Expires, so the replay's own check meets one only on that boundary",
+		"internal_error": "a Keyed row settles every fault after its handler ran as outcome_unknown; the code is every row's",
 	},
 	"auth.sso": {
 		"internal_error": "a Public Redirect row's handler writes its own answer and no credential is read; the code is every row's",
@@ -458,7 +457,6 @@ func driveKeyed(d *drove) {
 		d.f.store.put(httpwire.IdempotencyKey{Credential: "s:seeded", Row: row, Key: strings.Trim(testKey(key), `"`)}, a)
 		return func(tg *rowTarget) { tg.header = []string{"Idempotency-Key", testKey(key), hCred, "s:seeded"} }
 	}
-	d.send(row, "idempotency_record_stale", seeded("stale", httpwire.KeptAnswer{Unconfirmed: true, Expires: time.Now().Add(time.Hour)}))
 	seeded("other", httpwire.KeptAnswer{Status: http.StatusAccepted, Expires: time.Now().Add(time.Hour)})
 	d.send(row, "idempotency_credential_changed", func(tg *rowTarget) {
 		tg.header = []string{"Idempotency-Key", testKey("other"), hCred, "s:another"}
@@ -480,7 +478,7 @@ func driveKeyed(d *drove) {
 	}
 	d.send(row, "internal_not_run", big)
 	d.send(row, "outcome_unknown", func(tg *rowTarget) {
-		tg.header = []string{"Idempotency-Key", testKey("lib"), hHandler, "store_unavailable", hCred, "s:lib"}
+		tg.header = []string{"Idempotency-Key", testKey("lib"), hHandler, "idempotency_in_flight", hCred, "s:lib"}
 	})
 
 	answer(d.f, request(http.MethodPost, "/api/jobs", `{"kind":"a"}`, "Idempotency-Key", testKey("k"), hKey, "key-1", hCred, "k:1"))

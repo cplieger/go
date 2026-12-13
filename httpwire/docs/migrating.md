@@ -2,18 +2,22 @@
 
 ## Upgrading to v1.0.0-dev.47
 
-This dev tag lets a row ask a recent full sign-in where it asked a recent step-up of any form, cuts the idempotency store to two calls, and holds one claim per row and key with no join or hold.
+This dev tag lets a row ask a recent full sign-in where it asked a recent step-up of any form, cuts the idempotency store to two calls, holds one claim per row and key with no join or hold, and answers a record as the store holds it, with no cross-check.
 
 ### Source
 
 1. `Access.RecentAuth` is a `Recency`, where it was a `bool`: write `RecentAuth: httpwire.RecentStepUp` where you wrote `RecentAuth: true`, and `httpwire.RecentFullSignIn` on a row a code step-up must not satisfy, such as rotating a key. A guard reads the form from the `Access` it is handed and answers a session past it with its recent-auth refusal: under access, call `RequireRecentFullAuth` for `RecentFullSignIn` and `RequireRecentAuth` for `RecentStepUp`. `Guard.Codes` answers the refusals of the form it is handed, and a row listing `PersonActions` now holds the guard's codes for both forms, since `PersonGuard.Person` may ask either. `Derive` refuses a `RecentAuth` past `RecentFullSignIn`. `httpwiretest.AccessMatrix` takes a `SessionStepUp` credential, a session that stepped up by a code only, which a `RecentFullSignIn` row refuses with `auth_recent_auth_required`, and `SessionRecent` is now a session that signed in in full recently.
 2. An `IdempotencyStore` of your own implements two calls, `Load(ctx, k)` and `Confirm(ctx, k, a, insert)`, with no time parameter: it keeps one record per `k.Sum()`, judges each record's `Expires` by its own wall clock and expires records itself. Delete its `Holder`, `Sweep`, `Mark` and `LatestExpiry` and their holder index, tombstones and mark. `k.Sum()` now hashes the row and key alone; the record's new `KeptAnswer.Credential` carries the credential's digest, which `KeepAnswer` fills. `HolderSum`, `CredentialSum` and `SlotGrace` are removed: a record ends at its `Expires`, after which the key runs as new.
 3. Delete `IdempotencyOptions.MaxPerCredential`: a credential's `Keyed` requests in flight are capped at 1,000, fixed, beside 10,000 overall, and each is counted until its answer is written. `OutcomeJoined` and `IdempotencyPolicy.Concurrent` are removed.
+4. `KeptAnswer.Unconfirmed` is removed: a store that holds a record it will not replay deletes it instead, and the key then runs as new.
 
 ### Wire
 
 1. A request arriving while another on its row and key is looked up or run answers `idempotency_in_flight` at once, its `retry_after_ms` the first request's remaining budget, where it waited for the first run's answer. A resend after `outcome_unknown` replays the record its run committed or runs once more, where the key was held until the run's `Expires`.
 2. `x-idempotency` no longer carries `concurrent`, so every document with a `Keyed` row has a new `Wire-Version`.
+3. `idempotency_record_stale` and `idempotency_record_expired` are removed from the catalog, every `Keyed` row's union and `WIRE_CODES`: a record replays as the store holds it, a kept refusal whose code has left the row's union included, and the store answers no record past its `Expires`. Drop both from any client switch.
+4. A `Keyed` row's handler that returns a guard's code, or any code the catalog flags `PreLookup`, keeps nothing and answers `outcome_unknown`, where the refusal was kept and replayed. A handler's `store_unavailable` answers as written with no record, where it answered `outcome_unknown`, so a resend under the same key runs once the store opens. Settlement answers the record `Confirm` finds even when its `RunID`, fingerprint or `Expires` differ from the run's, where it answered `outcome_unknown`.
+5. `idempotency_credential_changed`'s remediation is "This key's request was made under an earlier sign-in and was answered there. Check whether the action happened before doing it again.", and `idempotency_store_full`'s "Retry after earlier requests on this account finish."
 
 ### Stored state
 

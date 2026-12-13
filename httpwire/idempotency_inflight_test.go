@@ -202,9 +202,14 @@ func TestEveryExitReturnsItsCount(t *testing.T) {
 		}, want: "outcome_unknown"},
 		"a returned library code": {setup: func(kf *keyedFixture) {
 			kf.quick = func(context.Context, httpwire.Call[noP, noQ, jobBody, noH]) (jobAnswer, error) {
-				return jobAnswer{}, &httpwire.Error{Code: "store_unavailable", Message: "the queue's store did not answer"}
+				return jobAnswer{}, &httpwire.Error{Code: "idempotency_in_flight", Message: "another job runs"}
 			}
 		}, want: "outcome_unknown"},
+		"a handler's store_unavailable": {setup: func(kf *keyedFixture) {
+			kf.quick = func(context.Context, httpwire.Call[noP, noQ, jobBody, noH]) (jobAnswer, error) {
+				return jobAnswer{}, &httpwire.Error{Code: "store_unavailable", Message: "the queue's store is closed"}
+			}
+		}, want: "store_unavailable"},
 		"a panic": {setup: func(kf *keyedFixture) {
 			kf.quick = func(context.Context, httpwire.Call[noP, noQ, jobBody, noH]) (jobAnswer, error) { panic("boom") }
 		}, want: "outcome_unknown"},

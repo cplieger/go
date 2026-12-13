@@ -117,14 +117,15 @@ func (b *answerBuffer) answer() (ans KeptAnswer, ok bool) {
 }
 
 // keepable is the kept rule: a success, the typed stage's refusal, and a
-// refusal whose code is in the row's union and is not a library code but
-// stale_version. Any other library code a handler returns is never kept,
-// so its run settles as an unknown outcome.
-func keepable(ep *Endpoint, ans *KeptAnswer, typed bool) bool {
+// refusal whose code is in the row's union and is neither a library code
+// but stale_version nor one c flags PreLookup, a guard's code included,
+// since the run was entered. Any other code a handler returns is never
+// kept, so its run settles as an unknown outcome.
+func keepable(c *Catalog, ep *Endpoint, ans *KeptAnswer, typed bool) bool {
 	if ans.Status < http.StatusBadRequest || typed {
 		return true
 	}
-	return slices.Contains(ep.Errors, ans.Code) && !isLibraryCode(ans.Code)
+	return slices.Contains(ep.Errors, ans.Code) && !isLibraryCode(ans.Code) && !c.PreLookup(ans.Code)
 }
 
 // handlerLibraryCodes are the library codes a handler decides itself and
@@ -180,7 +181,7 @@ func KeepAnswer(ctx context.Context, resp any, err error) (ans KeptAnswer, kept 
 		kr.tooLarge.Store(true)
 		return KeptAnswer{}, false, fmt.Errorf("httpwire: row %q: %w", kr.ep.Name, ErrAnswerTooLarge)
 	}
-	if ans, ok = b.answer(); !ok || !keepable(kr.ep, &ans, false) {
+	if ans, ok = b.answer(); !ok || !keepable(kr.a.table.Catalog, kr.ep, &ans, false) {
 		return KeptAnswer{}, false, nil
 	}
 	return ans, true, nil

@@ -230,44 +230,26 @@ func TestStoreRecordsTheKeptAnswer(t *testing.T) {
 	})
 }
 
-func TestARecordTheTableCannotReplayIsStale(t *testing.T) {
-	slot := func(key string) httpwire.IdempotencyKey {
-		return httpwire.IdempotencyKey{Credential: "s:a", Row: "jobs.quick", Key: strings.Trim(testKey(key), `"`)}
-	}
+// A committed record replays as committed, a refusal whose code has left
+// the row's union included: the binder checks a record against nothing but
+// its credential and fingerprint (replay-record "Tests", "Frozen bytes").
+func TestARecordReplaysAsCommitted(t *testing.T) {
+	slot := httpwire.IdempotencyKey{Credential: "s:a", Row: "jobs.quick", Key: strings.Trim(testKey("s"), `"`)}
 	for name, ans := range map[string]httpwire.KeptAnswer{
-		"an Unconfirmed record":             {Status: http.StatusOK, Unconfirmed: true},
-		"a refusal outside the row's union": {Status: http.StatusConflict, Code: "gone_code", ContentType: "application/json", Body: []byte(`{}`)},
+		"a success":                         {Status: http.StatusOK, ContentType: "application/json", Body: []byte(`{"id":"kept"}`)},
+		"a refusal outside the row's union": {Status: http.StatusConflict, Code: "gone_code", ContentType: "application/json", Body: []byte(`{"code":"gone_code"}`)},
 	} {
 		t.Run(name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				kf := newKeyed(t, httpwire.IdempotencyOptions{}, nil)
-				ans.Expires = time.Now().Add(time.Hour)
-				ans.Fingerprint = [32]byte{1}
-				kf.store.put(slot("s"), ans)
-				for range 2 {
-					if rec := kf.quickJob(testKey("s")); codeOf(t, rec) != "idempotency_record_stale" || rec.Code != http.StatusUnprocessableEntity || kf.runsOf("jobs.quick") != 0 {
-						t.Errorf("answered %d %s after %d runs, want 422 idempotency_record_stale under any fingerprint and no run", rec.Code, rec.Body, kf.runsOf("jobs.quick"))
-					}
-				}
-			})
+			kf := newKeyed(t, httpwire.IdempotencyOptions{}, nil)
+			kf.quickJob(testKey("probe"))
+			c, _ := kf.store.lastConfirm()
+			ans.Expires, ans.Fingerprint = time.Now().Add(time.Hour), c.Fingerprint
+			kf.store.put(slot, ans)
+			if rec := kf.quickJob(testKey("s")); rec.Code != ans.Status || rec.Body.String() != string(ans.Body) || kf.runsOf("jobs.quick") != 1 {
+				t.Errorf("answered %d %s after %d runs, want %d %s replayed and only the probe run", rec.Code, rec.Body, kf.runsOf("jobs.quick"), ans.Status, ans.Body)
+			}
 		})
 	}
-	t.Run("a stale refusal is logged once per row", func(t *testing.T) {
-		kf := newKeyed(t, httpwire.IdempotencyOptions{}, nil)
-		for _, key := range []string{"a", "b"} {
-			kf.store.put(slot(key), httpwire.KeptAnswer{Status: http.StatusConflict, Code: "gone_code", Expires: time.Now().Add(time.Hour)})
-			kf.quickJob(testKey(key))
-		}
-		n := 0
-		for _, line := range kf.log.all() {
-			if strings.Contains(line, "gone_code") {
-				n++
-			}
-		}
-		if n != 1 {
-			t.Errorf("%d log lines name the stale code, want 1: %q", n, kf.log.all())
-		}
-	})
 }
 
 func TestStoreErrors(t *testing.T) {

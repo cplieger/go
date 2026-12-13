@@ -113,6 +113,16 @@ describe("maintenance", () => {
   });
 });
 
+// A record is checked against its credential and fingerprint alone, so none is stale or expired.
+describe("the record cross-check codes", () => {
+  it.each(["idempotency_record_stale", "idempotency_record_expired"])(
+    "%s is not a wire code",
+    (code) => {
+      expect(WIRE_CODES).not.toContain(code);
+    },
+  );
+});
+
 // errcode's field fact: the envelope's field types are named as the Go ones are.
 describe("the field error types", () => {
   it.each(["FieldError", "FieldRange"])("%s is not exported", (name) => {

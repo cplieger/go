@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
 )
 
@@ -426,6 +427,26 @@ func TestOneClaimPerKey(t *testing.T) {
 	} {
 		if _, ok := typ.FieldByName(field); ok {
 			t.Errorf("%s still has %s", typ, field)
+		}
+	}
+}
+
+// Lookup and settlement check a record against nothing but its credential
+// and fingerprint (replay-record "Admission and settlement"), so no record
+// is stale or expired at replay and no record is marked Unconfirmed.
+func TestNoRecordCrossChecks(t *testing.T) {
+	declared := packageDecls(t)
+	for _, name := range []string{"API.staleRefusal", "keyedRuns.logOnce", "codeRecordStale", "codeRecordExpired"} {
+		if path, ok := declared[name]; ok {
+			t.Errorf("%s: %s is still declared", path, name)
+		}
+	}
+	if _, ok := reflect.TypeFor[httpwire.KeptAnswer]().FieldByName("Unconfirmed"); ok {
+		t.Error("KeptAnswer still has Unconfirmed")
+	}
+	for _, code := range []errcode.Code{"idempotency_record_stale", "idempotency_record_expired"} {
+		if slices.Contains(httpwire.CatalogCodes(newCatalog(t)), code) {
+			t.Errorf("the catalog still holds %s", code)
 		}
 	}
 }

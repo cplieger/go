@@ -69,10 +69,6 @@ type KeptAnswer struct {
 	// admitted under; an arrival under another answers
 	// idempotency_credential_changed.
 	Credential [32]byte
-	// Unconfirmed marks a record the store holds but will not replay, since
-	// its own state no longer stands behind it: it answers
-	// idempotency_record_stale.
-	Unconfirmed bool
 }
 
 // IdempotencyStore keeps settled answers for one serving process, which

@@ -43,8 +43,6 @@ const (
 	codeBadQuery        = "bad_query"
 	codeOutcome         = "outcome_unknown"
 	codeStale           = "stale_version"
-	codeRecordStale     = "idempotency_record_stale"
-	codeRecordExpired   = "idempotency_record_expired"
 	codeOtherSlot       = "idempotency_credential_changed"
 	codeNotRun          = "internal_not_run"
 	codeAccountMismatch = "account_mismatch"
@@ -82,7 +80,7 @@ var libraryCodes = map[errcode.Code]errcode.Spec{
 	codeKeyUnsupported:  {Status: http.StatusBadRequest, Remediation: "Resend without the Idempotency-Key header; this endpoint does not take one.", NoEffect: true},
 	codeKeyReused:       {Status: http.StatusUnprocessableEntity, Remediation: "This key was used for a different request. Correct the request and resend it under its own key, or use a new key only for a different action.", NoEffect: true},
 	codeInFlight:        {Status: http.StatusConflict, Remediation: "Wait, then resend with the same Idempotency-Key to get the first request's answer.", NoEffect: true},
-	codeStoreFull:       {Status: http.StatusServiceUnavailable, Remediation: "Wait for earlier keyed requests to expire, then retry.", NoEffect: true},
+	codeStoreFull:       {Status: http.StatusServiceUnavailable, Remediation: "Retry after earlier requests on this account finish.", NoEffect: true},
 	"upgrade_required":  {Status: http.StatusBadRequest, Remediation: "Install the client release the message names.", NoEffect: true},
 	codeHeld:            {Status: http.StatusTooManyRequests, Remediation: "Wait for an open request or stream to end, then retry.", NoEffect: true},
 	codePerson:          {Status: http.StatusForbidden, Remediation: "Do this from a signed-in session; an API key cannot.", NoEffect: true},
@@ -91,9 +89,7 @@ var libraryCodes = map[errcode.Code]errcode.Spec{
 	codeKeyless:         {Status: http.StatusServiceUnavailable, Remediation: "Wait for the server's sealing key to load, then retry.", NoEffect: true},
 	codeHTTP11:          {Status: http.StatusUpgradeRequired, Remediation: "Retry over HTTP/1.1 or HTTP/2.", NoEffect: true},
 	codeOutcome:         {Status: http.StatusBadGateway, Remediation: "The request may have run. Read its result before you send it again."},
-	codeRecordStale:     {Status: http.StatusUnprocessableEntity, Remediation: "The first request may have completed. Read the outcome first; never resend it under a new key.", NoEffect: true},
-	codeRecordExpired:   {Status: http.StatusUnprocessableEntity, Remediation: "This request's answer is no longer kept, and it may have completed. Read the outcome first; use a new key only for a new action.", NoEffect: true},
-	codeOtherSlot:       {Status: http.StatusConflict, Remediation: "This key belongs to another sign-in; read the outcome before acting again.", NoEffect: true},
+	codeOtherSlot:       {Status: http.StatusConflict, Remediation: "This key's request was made under an earlier sign-in and was answered there. Check whether the action happened before doing it again.", NoEffect: true},
 	codeNotRun:          {Status: http.StatusInternalServerError, Remediation: "The server failed before running the request, and nothing ran. Retry it; if it fails again, report its request id.", NoEffect: true},
 	codeAccountMismatch: {Status: http.StatusConflict, Remediation: "Another account is signed in on this server now; reload, then act again as that account or sign in again.", NoEffect: true},
 	codeInvalidBody:     {Status: http.StatusBadRequest, Remediation: "Fix the fields the error names, then send the request again.", NoEffect: true},
