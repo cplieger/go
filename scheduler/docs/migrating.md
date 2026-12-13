@@ -2,7 +2,7 @@
 
 This page lists, newest first, what each release of scheduler asks you to change. A release not listed here needs no change on your side.
 
-## Upgrading to v3.0.0-dev.9
+## Upgrading to v3.0.0-dev.11
 
 `Observer.Transition` and `Observer.SlotWait` now run on one goroutine `Run` starts, in the order the transitions and waits happened, and `Run` returns once each has run. A panic in either ends the process instead of reaching the call that caused the transition. Make this edit:
 
