@@ -60,11 +60,12 @@ func (c *cooling) reason(service string) string {
 		return service + " timed out"
 	case httpclient.CauseTooLarge:
 		return service + " sent a body over the limit"
+	default:
+		if c.status != 0 {
+			return service + " answered " + strconv.Itoa(c.status)
+		}
+		return service + " failed"
 	}
-	if c.status != 0 {
-		return service + " answered " + strconv.Itoa(c.status)
-	}
-	return service + " failed"
 }
 
 // succeeded is a success under key: the upstream answered, so the
