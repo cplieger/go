@@ -71,52 +71,31 @@ func (*emptyStore) Confirm(context.Context, httpwire.IdempotencyKey, httpwire.Ke
 // valueStore is a store passed by value.
 type valueStore struct{ *memStore }
 
-func TestNewBindsOneStorePerAPI(t *testing.T) {
-	refused := func(t *testing.T, opts httpwire.IdempotencyOptions, want string) {
-		t.Helper()
-		_, _, err := buildKeyed(t, opts, nil)
-		if err == nil || !strings.Contains(err.Error(), want) {
-			t.Errorf("New answered %v, want a refusal holding %q", err, want)
-		}
+// A table with a Keyed row needs a store, and any non-nil one serves: New
+// keeps no registry of the stores it was given (SIMP-42).
+func TestNewNeedsANonNilStore(t *testing.T) {
+	shared := newMemStore()
+	newKeyed(t, httpwire.IdempotencyOptions{Store: shared}, nil)
+	for name, tc := range map[string]struct {
+		store   httpwire.IdempotencyStore
+		refused bool
+	}{
+		"no store":                       {withoutStore, true},
+		"a nil pointer":                  {(*memStore)(nil), true},
+		"a store another New was given":  {shared, false},
+		"a store passed by value":        {valueStore{newMemStore()}, false},
+		"a pointer to a zero-size store": {&emptyStore{}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, _, err := buildKeyed(t, httpwire.IdempotencyOptions{Store: tc.store}, nil)
+			if tc.refused && (err == nil || !strings.Contains(err.Error(), "needs IdempotencyOptions.Store")) {
+				t.Errorf("New answered %v, want a refusal naming IdempotencyOptions.Store", err)
+			}
+			if !tc.refused && err != nil {
+				t.Errorf("New answered %v, want the store taken", err)
+			}
+		})
 	}
-	t.Run("no store", func(t *testing.T) {
-		_, _, err := buildKeyed(t, httpwire.IdempotencyOptions{Store: withoutStore}, nil)
-		if err == nil || !strings.Contains(err.Error(), "needs IdempotencyOptions.Store") {
-			t.Errorf("New answered %v, want a refusal naming IdempotencyOptions.Store", err)
-		}
-	})
-	t.Run("a nil pointer", func(t *testing.T) {
-		refused(t, httpwire.IdempotencyOptions{Store: (*memStore)(nil)}, "needs IdempotencyOptions.Store")
-	})
-	t.Run("a store that is not a pointer", func(t *testing.T) {
-		refused(t, httpwire.IdempotencyOptions{Store: valueStore{newMemStore()}}, "not a pointer")
-	})
-	t.Run("a pointer to a zero-size store", func(t *testing.T) {
-		refused(t, httpwire.IdempotencyOptions{Store: &emptyStore{}}, "zero-size")
-	})
-	t.Run("a second New over one store", func(t *testing.T) {
-		s := newMemStore()
-		newKeyed(t, httpwire.IdempotencyOptions{Store: s}, nil)
-		refused(t, httpwire.IdempotencyOptions{Store: s}, "bound to another API")
-	})
-	t.Run("two stores over equal values", func(t *testing.T) {
-		s := newMemStore()
-		newKeyed(t, httpwire.IdempotencyOptions{Store: s}, nil)
-		newKeyed(t, httpwire.IdempotencyOptions{Store: s.again()}, nil)
-	})
-	t.Run("a failed New binds nothing", func(t *testing.T) {
-		s := newMemStore()
-		refused(t, httpwire.IdempotencyOptions{Store: s, MaxAnswer: 1}, "MaxAnswer")
-		newKeyed(t, httpwire.IdempotencyOptions{Store: s}, nil)
-	})
-	t.Run("a table with no Keyed row binds nothing", func(t *testing.T) {
-		s := newMemStore()
-		_, err := httpwire.New(prefixTable(), prefixBindings(), httpwire.WithSchema(prefixDoc(t)), httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: s}))
-		if err != nil {
-			t.Fatalf("New: %v", err)
-		}
-		newKeyed(t, httpwire.IdempotencyOptions{Store: s}, nil)
-	})
 }
 
 func TestNewRefusesIdempotencyOptionsOutOfBounds(t *testing.T) {

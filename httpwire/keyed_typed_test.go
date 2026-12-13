@@ -47,9 +47,6 @@ func TestTypedStageAfterTheComparison(t *testing.T) {
 		if again.Code != http.StatusBadRequest || codeOf(t, again) != "invalid_body" || after.runsOf("jobs.quick") != 0 {
 			t.Errorf("the resend answered %d %s, %d runs; want the kept invalid_body", again.Code, again.Body, after.runsOf("jobs.quick"))
 		}
-		if !slices.Contains(after.outcomes(), httpwire.IdempotencyEvent{Row: "jobs.quick", Outcome: httpwire.OutcomeReplayed}) {
-			t.Errorf("outcomes %v, want the resend replayed", after.outcomes())
-		}
 	})
 }
 
@@ -84,9 +81,6 @@ func TestTypedStageRefusalsAreKept(t *testing.T) {
 			}
 			if status, code := retry(kf, tc.path, tc.body, key); status != tc.status || code != tc.code {
 				t.Errorf("the resend answered %d %s, want the kept %d %s", status, code, tc.status, tc.code)
-			}
-			if !slices.Contains(kf.outcomes(), httpwire.IdempotencyEvent{Row: "jobs.retry", Outcome: httpwire.OutcomeReplayed}) {
-				t.Errorf("outcomes %v, want the resend replayed", kf.outcomes())
 			}
 			if kf.runsOf("jobs.retry") != 0 {
 				t.Error("the handler ran")

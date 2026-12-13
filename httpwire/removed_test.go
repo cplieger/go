@@ -476,3 +476,19 @@ func TestNoCanonicalBody(t *testing.T) {
 		}
 	}
 }
+
+// New keeps no registry of the stores it was given and no observer of
+// replays (SIMP-42, 43; simplify-build-delta "Registry and observer"): a
+// store is any non-nil IdempotencyStore, and an app counts outcomes from
+// its own logs.
+func TestNoStoreRegistryOrObserver(t *testing.T) {
+	declared := packageDecls(t)
+	for _, name := range []string{"boundStores", "bindStore", "IdempotencyOutcome", "IdempotencyEvent", "OutcomeReplayed", "OutcomeReused", "keyedRuns.event"} {
+		if path, ok := declared[name]; ok {
+			t.Errorf("%s: %s is still declared", path, name)
+		}
+	}
+	if _, ok := reflect.TypeFor[httpwire.IdempotencyOptions]().FieldByName("Observer"); ok {
+		t.Error("IdempotencyOptions still has Observer")
+	}
+}

@@ -84,29 +84,11 @@ type IdempotencyStore interface {
 	Confirm(ctx context.Context, k IdempotencyKey, a KeptAnswer, insert bool) (KeptAnswer, bool, error)
 }
 
-// IdempotencyOutcome is what a keyed request met instead of a first run.
-type IdempotencyOutcome string
-
-// The outcomes an Observer is told of.
-const (
-	OutcomeReplayed IdempotencyOutcome = "replayed" // a kept answer was written again
-	OutcomeReused   IdempotencyOutcome = "reused"   // the key was held for another request
-)
-
-// IdempotencyEvent is one outcome on one row, for the app's counters.
-type IdempotencyEvent struct {
-	Row     string
-	Outcome IdempotencyOutcome
-}
-
 // IdempotencyOptions configures every Keyed row. Each zero value is its
 // default; New refuses a value outside its bound.
 type IdempotencyOptions struct {
-	// Store keeps settled answers; a table with a Keyed row needs one, a
-	// pointer no other New was given.
+	// Store keeps settled answers; a table with a Keyed row needs one.
 	Store IdempotencyStore
-	// Observer is told of each outcome other than a first run.
-	Observer func(IdempotencyEvent)
 	// MaxAnswer is the largest body kept: 64 KiB when zero, else 1 KiB to
 	// 1 MiB. KeepAnswer refuses a larger one with ErrAnswerTooLarge.
 	MaxAnswer int

@@ -139,7 +139,6 @@ type keyedFixture struct {
 	runs    map[string]int
 	users   map[string]bool
 	keys    []httpwire.IdempotencyKey
-	events  []httpwire.IdempotencyEvent
 	// noCommit stops the jobs rows committing their successes, so a run
 	// settles with no record of its own.
 	noCommit bool
@@ -156,12 +155,6 @@ func (kf *keyedFixture) runsOf(row string) int {
 	kf.mu.Lock()
 	defer kf.mu.Unlock()
 	return kf.runs[row]
-}
-
-func (kf *keyedFixture) outcomes() []httpwire.IdempotencyEvent {
-	kf.mu.Lock()
-	defer kf.mu.Unlock()
-	return append([]httpwire.IdempotencyEvent(nil), kf.events...)
 }
 
 // noHold is the hold New requires of a table with a Keyed row; no keyed
@@ -273,15 +266,6 @@ func buildKeyedDoc(t testing.TB, io httpwire.IdempotencyOptions, edit func(*http
 	}
 	kf := &keyedFixture{store: own, catalog: tb.Catalog, log: &logSink{}, version: httpwire.WireVersion(doc), runs: map[string]int{}, users: map[string]bool{}}
 	kf.commit, _ = io.Store.(committer)
-	observer := io.Observer
-	io.Observer = func(e httpwire.IdempotencyEvent) {
-		kf.mu.Lock()
-		kf.events = append(kf.events, e)
-		kf.mu.Unlock()
-		if observer != nil {
-			observer(e)
-		}
-	}
 	api, err := httpwire.New(tb, kf.bindings(),
 		httpwire.WithSchema(doc),
 		httpwire.WithGuard(fixtureGuard{credential: "s:a"}),
@@ -504,10 +488,6 @@ func TestRegisterAnswers201Or200Replayed(t *testing.T) {
 	if again := register(testKey("one")); again.Code != http.StatusCreated {
 		t.Errorf("the first key again %d, want its 201", again.Code)
 	}
-	want := []httpwire.IdempotencyEvent{{Row: "users.register", Outcome: httpwire.OutcomeReplayed}}
-	if got := kf.outcomes(); len(got) != 3 || got[0] != want[0] || got[1] != want[0] || got[2] != want[0] {
-		t.Errorf("observer saw %+v, want three replays", got)
-	}
 }
 
 func TestReplayWritesKeptHeadersAndFreshWireHeaders(t *testing.T) {
@@ -663,9 +643,6 @@ func TestFingerprint(t *testing.T) {
 		rec := post("/api/jobs/quick", `{"kind":"a","size":2}`, testKey("f"))
 		if rec.Code != http.StatusUnprocessableEntity || codeOf(t, rec) != "idempotency_key_reused" || kf.runsOf("jobs.quick") != 1 {
 			t.Errorf("answer %d %s after %d runs, want 422 idempotency_key_reused and one run", rec.Code, rec.Body, kf.runsOf("jobs.quick"))
-		}
-		if got := kf.outcomes(); len(got) != 1 || got[0] != (httpwire.IdempotencyEvent{Row: "jobs.quick", Outcome: httpwire.OutcomeReused}) {
-			t.Errorf("observer saw %+v, want one reuse", got)
 		}
 	})
 	t.Run("the same body", func(t *testing.T) {

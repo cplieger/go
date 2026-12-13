@@ -3,7 +3,6 @@ package httpwire
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"reflect"
@@ -35,7 +34,6 @@ type keyedRuns struct {
 	claims  map[[32]byte]time.Time // a claim's run budget end, by IdempotencyKey.Sum
 	byCred  map[[32]byte]int       // requests counted by credentialSum
 	store   IdempotencyStore
-	observe func(IdempotencyEvent)
 	lim     idemLimits
 	perCred int
 	all     int
@@ -61,37 +59,10 @@ type lookupResult struct {
 	admit  bool
 }
 
-// boundStores holds every store a successful New was given, for the
-// process's life: one store value has one admission authority.
-var boundStores = struct {
-	m  map[IdempotencyStore]bool
-	mu sync.Mutex
-}{m: map[IdempotencyStore]bool{}}
-
-// storeProblem names what makes s unusable as a Keyed table's store.
-func storeProblem(s IdempotencyStore) string {
+// noStore reports whether s is nil or a nil pointer.
+func noStore(s IdempotencyStore) bool {
 	v := reflect.ValueOf(s)
-	switch {
-	case s == nil || v.Kind() == reflect.Pointer && v.IsNil():
-		return "a table with a Keyed row needs IdempotencyOptions.Store"
-	case v.Kind() != reflect.Pointer:
-		return "IdempotencyOptions.Store is a " + v.Type().String() + ", not a pointer"
-	case v.Type().Elem().Size() == 0:
-		return "IdempotencyOptions.Store points to a zero-size " + v.Type().Elem().String() + ", whose pointers may share an address"
-	}
-	return ""
-}
-
-// bindStore binds s for the process's life, refusing a store another New
-// bound.
-func bindStore(s IdempotencyStore) error {
-	boundStores.mu.Lock()
-	defer boundStores.mu.Unlock()
-	if boundStores.m[s] {
-		return errors.New("httpwire: IdempotencyOptions.Store is bound to another API")
-	}
-	boundStores.m[s] = true
-	return nil
+	return s == nil || v.Kind() == reflect.Pointer && v.IsNil()
 }
 
 // wholeMilli rounds t up to a whole millisecond with no monotonic reading,
@@ -106,7 +77,7 @@ func wholeMilli(t time.Time) time.Time {
 
 func newKeyedRuns(o IdempotencyOptions, l idemLimits) *keyedRuns {
 	return &keyedRuns{
-		claims: map[[32]byte]time.Time{}, byCred: map[[32]byte]int{}, store: o.Store, observe: o.Observer,
+		claims: map[[32]byte]time.Time{}, byCred: map[[32]byte]int{}, store: o.Store,
 		lim: l, perCred: maxPerCredential, all: maxInFlight,
 	}
 }
@@ -152,12 +123,6 @@ func (s *keyedRuns) unclaim(hs [32]byte) {
 	s.mu.Unlock()
 }
 
-func (s *keyedRuns) event(row string, o IdempotencyOutcome) {
-	if s.observe != nil {
-		s.observe(IdempotencyEvent{Row: row, Outcome: o})
-	}
-}
-
 // keyed runs a Keyed row's request at most once per (row, key). The
 // request is counted until its answer's write returns; one claim per
 // (row, key) spans the lookup and the run, and an arrival meeting it
@@ -188,7 +153,7 @@ func (a *API) keyed(w http.ResponseWriter, r *http.Request, ep *Endpoint, d *dec
 	ev := a.lookup(r, ep, k)
 	if !ev.admit {
 		s.unclaim(hs)
-		a.fromLookup(w, r, ep, k, fp, &ev)
+		a.fromLookup(w, r, k, fp, &ev)
 		return
 	}
 	a.runClaim(w, r, &keyedRun{a: a, ep: ep, d: d, call: IdempotencyCall{Key: k, Fingerprint: fp, Now: ev.at, Expires: ev.at.Add((budget + ep.Window).Truncate(time.Millisecond))}}, end, run)
@@ -222,7 +187,7 @@ func (a *API) lookup(r *http.Request, ep *Endpoint, k IdempotencyKey) (out looku
 
 // fromLookup answers request k with fingerprint fp from a lookup ev that
 // admitted no run.
-func (a *API) fromLookup(w http.ResponseWriter, r *http.Request, ep *Endpoint, k IdempotencyKey, fp [32]byte, ev *lookupResult) {
+func (a *API) fromLookup(w http.ResponseWriter, r *http.Request, k IdempotencyKey, fp [32]byte, ev *lookupResult) {
 	switch {
 	case ev.broke:
 		a.table.Catalog.WriteError(w, r, &Error{Code: codeNotRun, Message: notRunMessage})
@@ -234,9 +199,9 @@ func (a *API) fromLookup(w http.ResponseWriter, r *http.Request, ep *Endpoint, k
 	case ev.rec.Credential != credentialSum(k.Credential):
 		a.table.Catalog.WriteError(w, r, &Error{Code: codeOtherSlot, Message: "this Idempotency-Key is held under another credential"})
 	case ev.rec.Fingerprint != fp:
-		a.reused(w, r, ep)
+		a.reused(w, r)
 	default:
-		a.replay(w, r, ep, &ev.rec)
+		a.replay(w, r, &ev.rec)
 	}
 }
 
@@ -391,8 +356,7 @@ func cmpStatus(s int) int {
 
 // replay answers a record with its status, kept headers and body; the
 // API's writer sets Wire-Version and X-Request-Id.
-func (a *API) replay(w http.ResponseWriter, r *http.Request, ep *Endpoint, ans *KeptAnswer) {
-	a.idem.event(ep.Name, OutcomeReplayed)
+func (a *API) replay(w http.ResponseWriter, r *http.Request, ans *KeptAnswer) {
 	// The first run's WriteError logged the kept refusal's code on its own
 	// access line; the replay writes it again, so it logs it again.
 	if _, ok := a.table.Catalog.Lookup(ans.Code); ok && ans.Status >= http.StatusBadRequest {
@@ -407,7 +371,6 @@ func (a *API) noEffect(code errcode.Code) bool {
 	return ok && spec.NoEffect
 }
 
-func (a *API) reused(w http.ResponseWriter, r *http.Request, ep *Endpoint) {
-	a.idem.event(ep.Name, OutcomeReused)
+func (a *API) reused(w http.ResponseWriter, r *http.Request) {
 	a.table.Catalog.WriteError(w, r, &Error{Code: codeKeyReused, Message: "this Idempotency-Key was sent with a different request"})
 }

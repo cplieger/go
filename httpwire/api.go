@@ -64,14 +64,9 @@ func New(t *Table, bs []Binding, opts ...Option) (*API, error) {
 	c.options()
 	c.document()
 	s := c.sealer()
-	lim, keyed := c.idempotency()
+	lim := c.idempotency()
 	if len(c.errs) > 0 {
 		return nil, errors.Join(c.errs...)
-	}
-	if keyed {
-		if err := bindStore(o.idem.Store); err != nil {
-			return nil, err
-		}
 	}
 	a := &API{
 		table: d, logger: o.logger, sealer: s, version: WireVersion(o.schema), o: o, mux: http.NewServeMux(),
@@ -809,20 +804,20 @@ func (c *newChecker) options() {
 }
 
 // idempotency checks WithIdempotency's bounds and, on a table with a Keyed
-// row, its store, answering the filled limits and whether a row is Keyed.
-func (c *newChecker) idempotency() (l idemLimits, keyed bool) {
+// row, its store, answering the filled limits.
+func (c *newChecker) idempotency() idemLimits {
 	l, problems := c.o.idem.limits()
-	keyed = slices.ContainsFunc(c.t.Endpoints, func(ep Endpoint) bool { return ep.Keyed })
+	keyed := slices.ContainsFunc(c.t.Endpoints, func(ep Endpoint) bool { return ep.Keyed })
 	if ep := c.firstRow(func(ep *Endpoint) bool { return ep.Keyed }); ep != nil && !c.o.keyed {
 		c.fail("row %q is Keyed: this v1.0.0 dev tag serves no Keyed row, which a later dev tag ships", ep.Name)
 	}
-	if p := storeProblem(c.o.idem.Store); keyed && p != "" {
-		problems = append(problems, p)
+	if keyed && noStore(c.o.idem.Store) {
+		problems = append(problems, "a table with a Keyed row needs IdempotencyOptions.Store")
 	}
 	for _, p := range problems {
 		c.fail("WithIdempotency: %s", p)
 	}
-	return l, keyed
+	return l
 }
 
 // principal names the first row that needs WithCursorOwner missing;

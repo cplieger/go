@@ -2,7 +2,7 @@
 
 ## Upgrading to v1.0.0-dev.47
 
-This dev tag lets a row ask a recent full sign-in where it asked a recent step-up of any form, cuts the idempotency store to two calls, holds one claim per row and key with no join or hold, answers a record as the store holds it, with no cross-check or permission check of its own, and fingerprints a `Keyed` request's body by its bytes.
+This dev tag lets a row ask a recent full sign-in where it asked a recent step-up of any form, cuts the idempotency store to two calls, holds one claim per row and key with no join or hold, answers a record as the store holds it, with no cross-check or permission check of its own, fingerprints a `Keyed` request's body by its bytes, and drops the replay observer and the store registry.
 
 ### Source
 
@@ -11,6 +11,7 @@ This dev tag lets a row ask a recent full sign-in where it asked a recent step-u
 3. Delete `IdempotencyOptions.MaxPerCredential`: a credential's `Keyed` requests in flight are capped at 1,000, fixed, beside 10,000 overall, and each is counted until its answer is written. `OutcomeJoined` and `IdempotencyPolicy.Concurrent` are removed.
 4. `KeptAnswer.Unconfirmed` is removed: a store that holds a record it will not replay deletes it instead, and the key then runs as new.
 5. `KeptAnswer.Scope` is removed: a replay checks no permission past the guard, which admits every attempt before the record is looked up, so a store has no scope to keep.
+6. `IdempotencyOptions.Observer`, `IdempotencyEvent`, `IdempotencyOutcome`, `OutcomeReplayed` and `OutcomeReused` are removed: count replays and reused keys from your own logs or metrics. `New` takes any non-nil `IdempotencyOptions.Store`, where it refused a store another `New` was given, a store passed by value and a pointer to a zero-size type; you keep one store per serving process, which holds its exclusive lock.
 
 ### Wire
 
