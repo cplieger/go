@@ -43,7 +43,7 @@ type attempts struct {
 
 // callOf is the attempts of a call admitted under cfg on g with b.
 func callOf(g *Gate, b *Binding, cfg *Config, act bool) *attempts {
-	return &attempts{g: g, b: b, act: act, classify: cfg.Classify, poolOf: cfg.PoolOf, dests: cfg.dests}
+	return &attempts{g: g, b: b, act: act, classify: cfg.Classify, poolOf: cfg.PoolOf, dests: cfg.Destinations.list}
 }
 
 // released reports n a call whose binding was released, false for none.

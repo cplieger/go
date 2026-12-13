@@ -15,7 +15,7 @@ import (
 
 // hookFed is a Config mod for a gate a client library's attempt hook feeds:
 // it sends nothing through Wrap, so it names no Destinations.
-func hookFed(c *callgate.Config) { c.Destinations = nil }
+func hookFed(c *callgate.Config) { c.Destinations = callgate.Destinations{} }
 
 var (
 	read       = callgate.Attempt{Write: false, Known: true}

@@ -98,7 +98,7 @@ func destsOf(cfg *Config, seen *attempts) []destination {
 	if seen != nil {
 		return seen.dests
 	}
-	return cfg.dests
+	return cfg.Destinations.list
 }
 
 // origin is u's scheme, host and port, lower-cased, the port the scheme's
