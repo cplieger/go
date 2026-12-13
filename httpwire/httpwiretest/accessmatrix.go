@@ -42,7 +42,6 @@ type Credential struct {
 // httpwire's own codes, which the binder answers after a guard admits.
 const (
 	codeNotRun          errcode.Code = "internal_not_run"
-	codeInternal        errcode.Code = "internal_error"
 	codeAccountMismatch errcode.Code = "account_mismatch"
 )
 
@@ -205,7 +204,7 @@ func (m *matrix) cell(ep *httpwire.Endpoint, c Credential) {
 		m.ranAs(at, ep, c, rec)
 		return
 	}
-	if want == codeNotRun || want == codeInternal || want == codeAccountMismatch {
+	if wirelink.BinderOnly(want) {
 		m.t.Errorf("%s: Expect gives %s, which only the binder answers", at, want)
 		return
 	}

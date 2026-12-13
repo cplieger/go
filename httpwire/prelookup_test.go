@@ -160,7 +160,9 @@ func TestNewRefusesAGuardDeclaringHTTPWiresOwnCode(t *testing.T) {
 		refused bool
 	}{
 		{"internal_not_run", true},
+		{"internal_error", true},
 		{"account_mismatch", true},
+		{"bad_body", true},
 		{"person_required", false},
 		{"accounts_unavailable", false},
 		{"auth_required", false},
@@ -170,7 +172,7 @@ func TestNewRefusesAGuardDeclaringHTTPWiresOwnCode(t *testing.T) {
 			c := newCase(t)
 			c.opts["guard"] = httpwire.WithGuard(codesGuard{fixtureGuard{}, []errcode.Code{tc.code}})
 			_, err := c.build()
-			named := err != nil && strings.Contains(err.Error(), `"`+string(tc.code)+`"`)
+			named := err != nil && strings.Contains(err.Error(), `"`+string(tc.code)+`", which is httpwire's own code that only the binder answers`)
 			if named != tc.refused {
 				t.Errorf("New = %v; refused naming %s = %t, want %t", err, tc.code, named, tc.refused)
 			}

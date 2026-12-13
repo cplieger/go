@@ -7,6 +7,8 @@ package wirelink
 import (
 	"net/http"
 	"reflect"
+
+	"github.com/cplieger/go/errcode"
 )
 
 // Built is what New was given: the guard (httpwire.Guard, nil when none)
@@ -43,4 +45,7 @@ var (
 	// Admitted answers the principal an httpwire.Admission admits, and ok
 	// false for a refusal.
 	Admitted func(adm any) (principal any, ok bool)
+	// BinderOnly reports whether only httpwire's binder answers code, so
+	// no guard declares or answers it.
+	BinderOnly func(code errcode.Code) bool
 )

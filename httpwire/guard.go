@@ -16,8 +16,9 @@ type Guard interface {
 	// context that ends with the credential.
 	Admit(r *http.Request, row string, a Access, holds bool) Admission
 	// Codes are the refusal codes Admit may answer for a row with this
-	// Access; each must be PreLookup in the catalog, and none of
-	// httpwire's own but person_required and accounts_unavailable.
+	// Access; each must be PreLookup in the catalog, and neither
+	// internal_error nor one of httpwire's own but person_required and
+	// accounts_unavailable.
 	Codes(a Access) []errcode.Code
 }
 

@@ -611,6 +611,18 @@ func TestAccessMatrixHoldsTheGuardToTheCallersExpect(t *testing.T) {
 	if !r.failed(`"me.read"`, "no credential", "only the binder answers", "account_mismatch") {
 		t.Errorf("AccessMatrix passed an Expect naming account_mismatch: %q", r.failures)
 	}
+	body := func(a httpwire.Access, c httpwiretest.Credential) errcode.Code {
+		if c.Kind == httpwiretest.None && a.Class != httpwire.Public {
+			return "bad_body"
+		}
+		return matrixExpect(a, c)
+	}
+	r = record(t, func(rt testing.TB) {
+		httpwiretest.AccessMatrix(rt, described(tb), newMatrixGuard(), matrixCredentials(), body, matrixOptions(t)...)
+	})
+	if !r.failed(`"me.read"`, "no credential", "only the binder answers", "bad_body") {
+		t.Errorf("AccessMatrix passed an Expect naming bad_body, which New refuses a guard declaring: %q", r.failures)
+	}
 }
 
 // stepUpGuard is matrixGuard as a PersonGuard whose Person asks a
