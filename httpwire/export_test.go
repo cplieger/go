@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/sealed/v2"
 )
 
 // CatalogCodes answers every code c holds, sorted.
@@ -70,3 +71,6 @@ func DecodeBodyAs(t reflect.Type, body []byte) (any, []errcode.Field) {
 // SetKeyedCaps sets a's caps on Keyed requests in flight, per credential
 // and overall, before a serves.
 func SetKeyedCaps(a *API, perCred, all int) { a.idem.perCred, a.idem.all = perCred, all }
+
+// SealerOf answers the sealer a's cursors and handles are sealed under.
+func SealerOf(a *API) *sealed.Sealer { return a.sealer }

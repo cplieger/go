@@ -18,7 +18,7 @@ import (
 
 	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpserver/v3"
-	"github.com/cplieger/go/sealed"
+	"github.com/cplieger/go/sealed/v2"
 	"github.com/cplieger/go/slogx"
 )
 
@@ -907,12 +907,18 @@ func (c *newChecker) floor() {
 	}
 }
 
-// sealer answers WithSealer's sealer, else an ephemeral one.
+// sealerLabel names httpwire's key under WithSealer's sealer. Changing it
+// stops every cursor and handle already sealed from opening.
+const sealerLabel sealed.Label = "httpwire/v1"
+
+// sealer answers httpwire's own sealer: sealerLabel's Derive of WithSealer's
+// sealer, else of an ephemeral one. It follows that sealer's key, a key
+// created after New and its close included.
 func (c *newChecker) sealer() *sealed.Sealer {
 	if !c.o.sealerSet {
-		return sealed.NewEphemeral()
+		return sealed.NewEphemeral().Derive(sealerLabel)
 	}
-	return c.o.sealer
+	return c.o.sealer.Derive(sealerLabel)
 }
 
 // document refuses a New given no WithSchema: the document the API serves

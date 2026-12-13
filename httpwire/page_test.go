@@ -22,7 +22,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/httpwire"
-	"github.com/cplieger/go/sealed"
+	"github.com/cplieger/go/sealed/v2"
 )
 
 type (

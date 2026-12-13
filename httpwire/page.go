@@ -15,7 +15,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/cplieger/go/sealed"
+	"github.com/cplieger/go/sealed/v2"
 )
 
 // Cursor is a page cursor as the query carries it: opaque, at most 1,416
@@ -170,8 +170,8 @@ func scopeOf(ctx context.Context) *scope {
 	return s
 }
 
-// Seal seals payload, at most 1,024 bytes, under WithSealer's sealer until
-// ttl from now, under a purpose naming purpose and the principal's
+// Seal seals payload, at most 1,024 bytes, under httpwire's key derived
+// from WithSealer's sealer until ttl from now, under a purpose naming purpose and the principal's
 // credential. Open rebuilds the purpose from its own caller's credential,
 // so another credential's Open fails sealed's purpose check. It refuses a
 // Public row, where a handle would come back from anyone, and wraps
@@ -215,13 +215,13 @@ func Open(ctx context.Context, purpose, value string) ([]byte, error) {
 	return payload, nil
 }
 
-// WithSealer sets the sealer list cursors and Seal's handles are sealed
-// under, such as a sealed.KeyFile's Sealer, so they outlive a restart.
-// Without it, New uses sealed.NewEphemeral, so cursors stop opening at a
-// restart. A Sealer holding no key, such as a nil KeyFile's or one not yet
-// created, is taken too: until it holds one, every List row answers
-// sealing_key_unavailable before its handler runs, as it does once the
-// KeyFile closes.
+// WithSealer sets s, such as a sealed.KeyFile's Sealer, whose
+// Derive("httpwire/v1") seals list cursors and Seal's handles, so they
+// outlive a restart but not a key rotation; s's WithLongestTTL needs no
+// entry for them. Without it, New derives from sealed.NewEphemeral. A
+// Sealer holding no key, such as a nil KeyFile's or one not yet created, is
+// taken too: until it holds one, every List row answers
+// sealing_key_unavailable before its handler runs, as after its close.
 func WithSealer(s *sealed.Sealer) Option {
 	return func(o *options) { o.sealer, o.sealerSet = s, true }
 }
