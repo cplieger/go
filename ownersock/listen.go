@@ -87,7 +87,7 @@ func Listen(c Config) (net.Listener, error) {
 	// reaches no other non-root uid because the directory is already 0700 and
 	// ours, and Accept refuses root like any other uid but the server's.
 	if err := os.Chmod(path, 0o600); err != nil {
-		return nil, errors.Join(fmt.Errorf("ownersock: chmod socket: %w", err), ul.Close())
+		return nil, errors.Join(&opError{op: "setting the socket's mode", err: err}, ul.Close())
 	}
 	logger := c.Logger
 	if logger == nil {
@@ -134,7 +134,7 @@ func bind(path string) (*net.UnixListener, error) {
 func listenUnix(path string) (*net.UnixListener, error) {
 	ul, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
 	if err != nil {
-		return nil, fmt.Errorf("ownersock: %w", err)
+		return nil, &opError{op: "binding the socket", err: err}
 	}
 	return ul, nil
 }
@@ -149,7 +149,7 @@ func removeDeadSocket(path string) error {
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("ownersock: %w", err)
+		return &opError{op: "reading the socket path", err: err}
 	}
 	if fi.Mode().Type() != fs.ModeSocket {
 		return fmt.Errorf("ownersock: the socket path is a %s, not a socket; refusing to replace it", fileKind(fi.Mode()))
@@ -164,28 +164,30 @@ func removeDeadSocket(path string) error {
 	case errors.Is(err, syscall.ENOENT):
 		return nil
 	case !errors.Is(err, syscall.ECONNREFUSED):
-		return &probeError{err: err}
+		return &opError{op: "probing the socket", err: err}
 	}
 	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("ownersock: removing a dead socket: %w", err)
+		return &opError{op: "removing a dead socket", err: err}
 	}
 	return nil
 }
 
-// probeError is the failure of the dial that asks whether a socket left at
-// the path still has a server behind it. Its message renders the operating
-// system's reason and never the path or the dial error's own text, which
-// names it; the cause stays matchable with errors.Is.
-type probeError struct{ err error }
-
-func (e *probeError) Error() string {
-	if reason := osReason(e.err); reason != "" {
-		return "ownersock: probing the socket: " + reason
-	}
-	return "ownersock: probing the socket failed"
+// opError is a failed operation on the socket path. Its message renders the
+// operation and the operating system's reason, never the path or the cause's
+// own text, which names it; the cause stays matchable with errors.Is.
+type opError struct {
+	err error
+	op  string
 }
 
-func (e *probeError) Unwrap() error { return e.err }
+func (e *opError) Error() string {
+	if reason := osReason(e.err); reason != "" {
+		return "ownersock: " + e.op + ": " + reason
+	}
+	return "ownersock: " + e.op + " failed"
+}
+
+func (e *opError) Unwrap() error { return e.err }
 
 func fileKind(m fs.FileMode) string {
 	switch m.Type() {
