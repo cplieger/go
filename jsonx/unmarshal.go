@@ -171,12 +171,13 @@ func (b *bounder) token(tok jsontext.Token) error {
 		b.depth--
 		b.valueDone()
 		return nil
+	default:
+		if err := b.element(); err != nil {
+			return err
+		}
+		b.valueDone()
+		return nil
 	}
-	if err := b.element(); err != nil {
-		return err
-	}
-	b.valueDone()
-	return nil
 }
 
 // end refuses anything but JSON whitespace after the first top-level value, as
