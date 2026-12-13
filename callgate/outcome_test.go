@@ -398,6 +398,54 @@ func TestSettleWithoutBinding(t *testing.T) {
 	}
 }
 
+// TestResultError: a handler's error is nil for OK, the action's own for a
+// write that did not run, and wraps ErrOutcomeUnknown for one that may have,
+// except write_redirect, which keeps its own code.
+func TestResultError(t *testing.T) {
+	cut := errors.New("connection reset")
+	held := &callgate.RefusedError{Code: callgate.CodeHeld, Service: service}
+	redirect := &callgate.RefusedError{Code: callgate.CodeWriteRedirect, Service: service, Err: callgate.ErrWriteRedirect}
+	reread := callgate.Settle(t.Context(), callgate.Result{Outcome: callgate.OutcomeUnknown, Err: cut},
+		func(context.Context) (bool, error) { return false, errBusy })
+	tests := []struct {
+		name    string
+		r       callgate.Result
+		same    error // Error() returns this error itself
+		matches []error
+		absent  []error
+	}{
+		{name: "ok", r: callgate.Result{Outcome: callgate.OutcomeOK}},
+		{name: "refused_held", r: callgate.Result{Outcome: callgate.OutcomeRefused, Err: held}, same: held},
+		{name: "call_held", r: callgate.Result{Err: held}, same: held},
+		{name: "unknown_cut", r: callgate.Result{Outcome: callgate.OutcomeUnknown, Err: cut}, matches: []error{callgate.ErrOutcomeUnknown, cut}},
+		{name: "unknown_held", r: callgate.Result{Outcome: callgate.OutcomeUnknown, Err: held}, matches: []error{callgate.ErrOutcomeUnknown, callgate.ErrHeld}},
+		{name: "unknown_write_redirect", r: callgate.Result{Outcome: callgate.OutcomeUnknown, Err: redirect}, same: redirect, absent: []error{callgate.ErrOutcomeUnknown}},
+		{name: "unknown_nil_err", r: callgate.Result{Outcome: callgate.OutcomeUnknown}, same: callgate.ErrOutcomeUnknown},
+		{name: "unknown_reread_failed", r: reread, matches: []error{callgate.ErrOutcomeUnknown, cut, errBusy}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := tc.r.Error()
+			if tc.same == nil && tc.matches == nil && got != nil {
+				t.Errorf("Error() = %v, want nil", got)
+			}
+			if tc.same != nil && got != tc.same {
+				t.Errorf("Error() = %v, want %v itself", got, tc.same)
+			}
+			for _, want := range tc.matches {
+				if !errors.Is(got, want) {
+					t.Errorf("errors.Is(%v, %v) = false, want true", got, want)
+				}
+			}
+			for _, not := range tc.absent {
+				if errors.Is(got, not) {
+					t.Errorf("errors.Is(%v, %v) = true, want false", got, not)
+				}
+			}
+		})
+	}
+}
+
 func TestCooldownLetsOneThrough(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := callgate.NewCooldowns(map[string]time.Duration{"rescan": 2 * time.Minute, "search": 10 * time.Minute})

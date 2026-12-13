@@ -1,11 +1,15 @@
 package callgate_test
 
 import (
+	"errors"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/cplieger/go/callgate"
+	"github.com/cplieger/go/errcode"
 )
 
 // TestRefusedErrorText: the message names what the error holds, the code,
@@ -31,4 +35,96 @@ func TestRefusedErrorText(t *testing.T) {
 			}
 		}
 	})
+}
+
+// sentinels is every exported sentinel the callgate package declares.
+var sentinels = map[string]error{
+	"ErrHeld":               callgate.ErrHeld,
+	"ErrCooling":            callgate.ErrCooling,
+	"ErrCredentialWait":     callgate.ErrCredentialWait,
+	"ErrCredentialDisabled": callgate.ErrCredentialDisabled,
+	"ErrReserve":            callgate.ErrReserve,
+	"ErrPaced":              callgate.ErrPaced,
+	"ErrWriteCapReached":    callgate.ErrWriteCapReached,
+	"ErrCooldownActive":     callgate.ErrCooldownActive,
+	"ErrStoreUnavailable":   callgate.ErrStoreUnavailable,
+	"ErrOutcomeUnknown":     callgate.ErrOutcomeUnknown,
+	"ErrReleased":           callgate.ErrReleased,
+	"ErrActionClass":        callgate.ErrActionClass,
+	"ErrWriteRedirect":      callgate.ErrWriteRedirect,
+	"ErrDestinationRefused": callgate.ErrDestinationRefused,
+	"ErrWriteUnclassified":  callgate.ErrWriteUnclassified,
+	"ErrRemoved":            callgate.ErrRemoved,
+	"ErrClosed":             callgate.ErrClosed,
+}
+
+// TestRefusedErrorIs: a refusal matches its own code's sentinel and no
+// other, and still unwraps to the error it carries.
+func TestRefusedErrorIs(t *testing.T) {
+	clientErr := errors.New("client at its reserve")
+	tests := []struct {
+		name string
+		err  *callgate.RefusedError
+		want []error
+	}{
+		{"upstream_held", &callgate.RefusedError{Code: callgate.CodeHeld}, []error{callgate.ErrHeld}},
+		{"upstream_cooling", &callgate.RefusedError{Code: callgate.CodeCooling}, []error{callgate.ErrCooling}},
+		{"upstream_credential_wait", &callgate.RefusedError{Code: callgate.CodeCredentialWait}, []error{callgate.ErrCredentialWait}},
+		{"upstream_credential_disabled", &callgate.RefusedError{Code: callgate.CodeCredentialDisabled}, []error{callgate.ErrCredentialDisabled}},
+		{"upstream_reserve", &callgate.RefusedError{Code: callgate.CodeReserve}, []error{callgate.ErrReserve}},
+		{"upstream_reserve_client_error", &callgate.RefusedError{Code: callgate.CodeReserve, Err: clientErr}, []error{callgate.ErrReserve, clientErr}},
+		{"upstream_paced", &callgate.RefusedError{Code: callgate.CodePaced}, []error{callgate.ErrPaced}},
+		{"write_cap_reached", &callgate.RefusedError{Code: callgate.CodeWriteCapReached}, []error{callgate.ErrWriteCapReached}},
+		{"cooldown_active", &callgate.RefusedError{Code: callgate.CodeCooldownActive}, []error{callgate.ErrCooldownActive}},
+		{"store_unavailable", &callgate.RefusedError{Code: callgate.CodeStoreUnavailable, Err: errBusy}, []error{callgate.ErrStoreUnavailable, errBusy}},
+		{"write_unclassified", &callgate.RefusedError{Code: callgate.CodeWriteUnclassified}, []error{callgate.ErrWriteUnclassified}},
+		{"write_redirect", &callgate.RefusedError{Code: callgate.CodeWriteRedirect}, []error{callgate.ErrWriteRedirect}},
+		{"write_redirect_wrapping_its_sentinel", &callgate.RefusedError{Code: callgate.CodeWriteRedirect, Err: callgate.ErrWriteRedirect}, []error{callgate.ErrWriteRedirect}},
+		{"destination_refused", &callgate.RefusedError{Code: callgate.CodeDestinationRefused}, []error{callgate.ErrDestinationRefused}},
+		{"binding_released", &callgate.RefusedError{Code: callgate.CodeBindingReleased}, []error{callgate.ErrReleased}},
+		{"gate_removed_no_err", &callgate.RefusedError{Code: callgate.CodeGateRemoved}, nil},
+		{"gate_removed_removed", &callgate.RefusedError{Code: callgate.CodeGateRemoved, Err: callgate.ErrRemoved}, []error{callgate.ErrRemoved}},
+		{"gate_removed_closed", &callgate.RefusedError{Code: callgate.CodeGateRemoved, Err: callgate.ErrClosed}, []error{callgate.ErrClosed}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			err := fmt.Errorf("forge: %w", tc.err)
+			for _, want := range tc.want {
+				if !errors.Is(err, want) {
+					t.Errorf("errors.Is(%v, %v) = false, want true", err, want)
+				}
+			}
+			for name, s := range sentinels {
+				if !slices.Contains(tc.want, s) && errors.Is(err, s) {
+					t.Errorf("errors.Is(%v, %s) = true, want false", err, name)
+				}
+			}
+		})
+	}
+}
+
+// TestEveryCodeHasASentinel: each code but gate_removed, whose two
+// sentinels its Err carries, has one sentinel a bare refusal matches.
+func TestEveryCodeHasASentinel(t *testing.T) {
+	codes := []errcode.Code{
+		callgate.CodeHeld, callgate.CodeCooling, callgate.CodeCredentialWait,
+		callgate.CodeCredentialDisabled, callgate.CodeReserve, callgate.CodePaced,
+		callgate.CodeWriteCapReached, callgate.CodeCooldownActive,
+		callgate.CodeStoreUnavailable, callgate.CodeWriteUnclassified,
+		callgate.CodeWriteRedirect, callgate.CodeDestinationRefused,
+		callgate.CodeBindingReleased,
+	}
+	for _, c := range codes {
+		t.Run(string(c), func(t *testing.T) {
+			var matched []string
+			for name, s := range sentinels {
+				if errors.Is(&callgate.RefusedError{Code: c}, s) {
+					matched = append(matched, name)
+				}
+			}
+			if len(matched) != 1 {
+				t.Errorf("a bare %s refusal matches %v, want exactly one sentinel", c, matched)
+			}
+		})
+	}
 }
