@@ -189,8 +189,7 @@ func landed(kind stopKind, res filesafe.Result, renameErr error, cancel context.
 		return filesafe.Result{}, renameErr
 	case stopSignal:
 		cancel()
-	default:
-		// stopRefused and stopRenameLost return before the write lands.
+	case stopRefused, stopRenameLost:
 	}
 	return res, nil
 }

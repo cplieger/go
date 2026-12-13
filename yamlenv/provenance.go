@@ -47,7 +47,8 @@ func (p *provenance) addType(t reflect.Type, seen map[reflect.Type]bool) {
 			p.addType(f.Type, seen)
 		}
 	default:
-		// Every other kind holds no type a decode constructs into.
+		// No other kind reaches a type a wrong-type message names: an
+		// interface decodes into generic maps and slices.
 	}
 }
 
