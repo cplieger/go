@@ -350,7 +350,7 @@ func (g *Gate) learn(ctx context.Context, b *Binding, cfg *Config, err error, la
 	}
 	switch a.Kind {
 	case Deferred:
-		return "deferred", a, &RefusedError{Code: CodeReserve, Service: cfg.Service, Until: reserveEnd(cfg, a.Pool), Err: err}
+		return "deferred", a, &RefusedError{Code: CodeReserve, Service: cfg.Service, Until: reserveEnd(cfg, a.Pool), Err: cause(err)}
 	case Refused, Transient:
 		var s *disableSave
 		g.mu.Lock()

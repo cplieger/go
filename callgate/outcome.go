@@ -29,16 +29,17 @@ type Result struct {
 }
 
 // Error is r's error for a handler to return: nil for OutcomeOK; for
-// OutcomeUnknown, r.Err wrapped with ErrOutcomeUnknown, or r.Err as it is
-// when it holds a write_redirect refusal, which keeps its own code; for any
-// other outcome, r.Err. A write handler returns Settle(ctx, r, reread).Error().
+// OutcomeUnknown, r.Err wrapped with ErrOutcomeUnknown, or the write_redirect
+// refusal alone when r.Err holds one, so it keeps its own code past a refused
+// re-read Settle joined; for any other outcome, r.Err. A write handler
+// returns Settle(ctx, r, reread).Error().
 func (r Result) Error() error { //nolint:gocritic // hugeParam: r is the Result Act returned, and a value receiver lets Settle(...).Error() chain
 	switch r.Outcome {
 	case OutcomeOK:
 		return nil
 	case OutcomeUnknown:
 		if re, ok := errors.AsType[*RefusedError](r.Err); ok && re.Code == CodeWriteRedirect {
-			return r.Err
+			return re
 		}
 		if r.Err == nil {
 			return ErrOutcomeUnknown

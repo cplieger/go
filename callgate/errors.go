@@ -2,6 +2,8 @@ package callgate
 
 import (
 	"errors"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/cplieger/go/errcode"
@@ -48,7 +50,8 @@ type RefusedError struct {
 	// Err is the cause behind the refusal: the client's own error for
 	// upstream_reserve, the store's for store_unavailable, and ErrRemoved or
 	// ErrClosed for gate_removed. errors.Is matches every other code through
-	// Is, which knows its sentinel.
+	// Is, which knows its sentinel. A cause holding a callgate refusal hides
+	// it from errors.Is, so the refusal answers its own code.
 	Err     error
 	Code    errcode.Code
 	Service string
@@ -76,6 +79,39 @@ func (e *RefusedError) Unwrap() error { return e.Err }
 func (e *RefusedError) Is(target error) bool {
 	s, ok := codeSentinel[e.Code]
 	return ok && target == s
+}
+
+// cause is err as a refusal carries it: wrapped in hidden when it holds a
+// callgate refusal or sentinel, else err itself.
+func cause(err error) error {
+	if _, ok := errors.AsType[*RefusedError](err); ok {
+		return hidden{err}
+	}
+	for _, s := range refusalSentinels() {
+		if errors.Is(err, s) {
+			return hidden{err}
+		}
+	}
+	return err
+}
+
+// hidden is a cause whose callgate refusal errors.Is must not reach: the
+// first Owner entry a handler's error matches answers, so an inner sentinel
+// earlier in Owner's order would answer in place of the outer code. Its
+// text and every other error it wraps stay reachable.
+type hidden struct{ err error }
+
+func (h hidden) Error() string { return h.err.Error() }
+
+func (h hidden) Is(target error) bool {
+	return !slices.Contains(refusalSentinels(), target) && errors.Is(h.err, target)
+}
+
+func (h hidden) As(target any) bool { return errors.As(h.err, target) }
+
+// refusalSentinels is every callgate sentinel a refusal can match.
+func refusalSentinels() []error {
+	return append(slices.Collect(maps.Values(codeSentinel)), ErrRemoved, ErrClosed, ErrOutcomeUnknown, ErrActionClass)
 }
 
 // codeSentinel names the one sentinel of each code; gate_removed has two,

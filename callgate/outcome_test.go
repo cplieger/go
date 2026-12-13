@@ -407,6 +407,9 @@ func TestResultError(t *testing.T) {
 	redirect := &callgate.RefusedError{Code: callgate.CodeWriteRedirect, Service: service, Err: callgate.ErrWriteRedirect}
 	reread := callgate.Settle(t.Context(), callgate.Result{Outcome: callgate.OutcomeUnknown, Err: cut},
 		func(context.Context) (bool, error) { return false, errBusy })
+	cooldown := &callgate.RefusedError{Code: callgate.CodeCooldownActive, Until: time.Now().Add(time.Minute)}
+	redirectReread := callgate.Settle(t.Context(), callgate.Result{Outcome: callgate.OutcomeUnknown, Err: redirect},
+		func(context.Context) (bool, error) { return false, cooldown })
 	tests := []struct {
 		name    string
 		r       callgate.Result
@@ -422,6 +425,7 @@ func TestResultError(t *testing.T) {
 		{name: "unknown_write_redirect", r: callgate.Result{Outcome: callgate.OutcomeUnknown, Err: redirect}, same: redirect, absent: []error{callgate.ErrOutcomeUnknown}},
 		{name: "unknown_nil_err", r: callgate.Result{Outcome: callgate.OutcomeUnknown}, same: callgate.ErrOutcomeUnknown},
 		{name: "unknown_reread_failed", r: reread, matches: []error{callgate.ErrOutcomeUnknown, cut, errBusy}},
+		{name: "write_redirect_reread_refused", r: redirectReread, same: redirect, absent: []error{callgate.ErrOutcomeUnknown, callgate.ErrCooldownActive}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

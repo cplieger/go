@@ -101,6 +101,9 @@ func TestRefusalOutcome(t *testing.T) {
 	held := &callgate.RefusedError{Code: callgate.CodeHeld, Service: service, Until: time.Now().Add(time.Minute)}
 	redirect := &callgate.RefusedError{Code: callgate.CodeWriteRedirect, Service: service, Err: callgate.ErrWriteRedirect}
 	cut := errors.New("connection reset")
+	cooldown := &callgate.RefusedError{Code: callgate.CodeCooldownActive, Until: time.Now().Add(time.Minute)}
+	redirectReread := callgate.Settle(t.Context(), callgate.Result{Outcome: callgate.OutcomeUnknown, Err: redirect},
+		func(context.Context) (bool, error) { return false, cooldown })
 	cases := []struct {
 		name   string
 		r      callgate.Result
@@ -110,6 +113,7 @@ func TestRefusalOutcome(t *testing.T) {
 		{name: "unknown_after_a_refused_read", r: callgate.Result{Outcome: callgate.OutcomeUnknown, Err: held}, want: "outcome_unknown", status: http.StatusBadGateway},
 		{name: "unknown_upstream_error", r: callgate.Result{Outcome: callgate.OutcomeUnknown, Err: cut}, want: "outcome_unknown", status: http.StatusBadGateway},
 		{name: "unknown_redirect", r: callgate.Result{Outcome: callgate.OutcomeUnknown, Err: redirect}, want: "write_redirect", status: http.StatusBadGateway},
+		{name: "unknown_redirect_reread_refused", r: redirectReread, want: "write_redirect", status: http.StatusBadGateway},
 		{name: "refused_by_the_gate", r: callgate.Result{Outcome: callgate.OutcomeRefused, Err: held}, want: "upstream_held", status: http.StatusServiceUnavailable},
 		{name: "a_calls_refusal", r: callgate.Result{Err: held}, want: "upstream_held", status: http.StatusServiceUnavailable},
 		{name: "refused_upstream_error", r: callgate.Result{Outcome: callgate.OutcomeRefused, Err: cut}, want: "internal_error", status: http.StatusInternalServerError},
@@ -138,6 +142,9 @@ func TestRefusalOutcome(t *testing.T) {
 	if w.Code != "outcome_unknown" || w.RetryAfter != 0 || w.Upstream != nil || w.Message != "" {
 		t.Errorf("outcome_unknown = %+v, want no retry hint, upstream or message", w)
 	}
+	if w := answered(t, redirectReread.Error(), time.Now()); w.Code != "write_redirect" || w.RetryAfter != 0 {
+		t.Errorf("write_redirect past a refused re-read = %+v, want write_redirect with no retry hint", w)
+	}
 }
 
 func TestGateRefusal(t *testing.T) {
@@ -156,6 +163,60 @@ func TestGateRefusal(t *testing.T) {
 		}
 	})
 }
+
+// TestRefusalAnswersItsOwnCode: a refusal whose cause holds an earlier
+// Owner entry's sentinel answers its own code, the reserve with its wait.
+func TestRefusalAnswersItsOwnCode(t *testing.T) {
+	t.Run("upstream_reserve", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			reset := time.Now().Add(7 * time.Minute)
+			b := gate(t, &callgate.Config{
+				Budget: func() []callgate.Pool { return []callgate.Pool{{Name: "core", Remaining: 1, Limit: 100, Reset: reset}} },
+			}).Bind(t.Context(), masked.Secret{})
+			deferred := &upErr{callgate.Answer{Kind: callgate.Deferred, Pool: "core"}}
+			err := b.Call(t.Context(), callgate.Person, returns(errors.Join(deferred, callgate.ErrHeld)))
+			if w := answered(t, err, time.Now()); w.Code != "upstream_reserve" || w.RetryAfter != 7*time.Minute {
+				t.Errorf("a reserve holding ErrHeld = %+v, want upstream_reserve retrying after 7m", w)
+			}
+		})
+	})
+	t.Run("store_unavailable", func(t *testing.T) {
+		store := &failingWrites{err: fmt.Errorf("%w: %w", errNoStore, callgate.ErrPaced)}
+		g := gate(t, &callgate.Config{
+			WriteOf:  func(*http.Request) (write, known bool) { return true, true },
+			WriteCap: &callgate.WriteCap{Store: store, Windows: []callgate.WriteWindow{{Limit: 1, Window: time.Hour}}},
+		})
+		rt := g.Wrap(roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			t.Error("a write past a failed store was sent")
+			return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Request: r}, nil
+		}))
+		err := g.Bind(t.Context(), masked.Secret{}).Call(t.Context(), callgate.Person, func(ctx context.Context) error {
+			req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://upstream.test/items", http.NoBody)
+			if err != nil {
+				return err
+			}
+			resp, err := rt.RoundTrip(req)
+			if err != nil {
+				return err
+			}
+			return resp.Body.Close()
+		})
+		if w := answered(t, err, time.Now()); w.Code != "store_unavailable" {
+			t.Errorf("a store error holding ErrPaced = %+v, want store_unavailable", w)
+		}
+	})
+}
+
+// failingWrites is a WriteStore whose reads and writes fail with err.
+type failingWrites struct{ err error }
+
+var _ callgate.WriteStore = (*failingWrites)(nil)
+
+func (s *failingWrites) CountSince(context.Context, time.Time) (int, time.Time, error) {
+	return 0, time.Time{}, s.err
+}
+func (s *failingWrites) AddWrite(context.Context, time.Time) error    { return s.err }
+func (s *failingWrites) PruneBefore(context.Context, time.Time) error { return s.err }
 
 // answered is the answer of the first Owner entry err matches, as httpwire
 // tries them; it fails t when none matches.

@@ -17,11 +17,10 @@ type writes struct {
 // the store before the attempt is sent. A full window refuses with
 // write_cap_reached, Until the latest moment across the refusing windows at
 // which the write fits, zero when one has no known moment; a store that
-// cannot be read or written refuses with store_unavailable. It first prunes
-// writes older than the longest window, logging a prune that fails. The
-// store cannot take a write back, so a write grant then refuses stays
-// counted until it ages out of its windows: it only over-refuses, by one
-// unit, and recovers on its own.
+// cannot be read or written refuses with store_unavailable. The store cannot
+// take a write back, so a write grant then refuses stays counted until it
+// ages out of its windows: it only over-refuses, by one unit, and recovers
+// on its own.
 func (g *Gate) commit(ctx context.Context, wc *WriteCap, svc string) error {
 	g.mu.Lock()
 	name, logger := g.name, g.logger
@@ -40,12 +39,12 @@ func (g *Gate) commit(ctx context.Context, wc *WriteCap, svc string) error {
 	until, fits, err := room(ctx, wc, now)
 	switch {
 	case err != nil:
-		return &RefusedError{Code: CodeStoreUnavailable, Service: svc, Err: err}
+		return &RefusedError{Code: CodeStoreUnavailable, Service: svc, Err: cause(err)}
 	case !fits:
 		return &RefusedError{Code: CodeWriteCapReached, Service: svc, Until: until}
 	}
 	if err := wc.Store.AddWrite(ctx, now); err != nil {
-		return &RefusedError{Code: CodeStoreUnavailable, Service: svc, Err: err}
+		return &RefusedError{Code: CodeStoreUnavailable, Service: svc, Err: cause(err)}
 	}
 	return nil
 }
