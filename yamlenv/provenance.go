@@ -46,6 +46,8 @@ func (p *provenance) addType(t reflect.Type, seen map[reflect.Type]bool) {
 		for f := range t.Fields() {
 			p.addType(f.Type, seen)
 		}
+	default:
+		// Every other kind holds no type a decode constructs into.
 	}
 }
 

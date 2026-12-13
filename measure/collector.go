@@ -89,12 +89,14 @@ func newDesc(kind Kind, name, help string, unit Unit, labels []string, opts []Op
 	o := applyOptions(opts)
 	help = sanitizeHelp(help)
 	owned, lerr := checkLabelNames(name, labels)
-	typ := TypeGauge
+	var typ Type
 	switch kind {
 	case KindCounter:
 		typ = TypeCounter
 	case KindHistogram:
 		typ = TypeHistogram
+	default:
+		typ = TypeGauge
 	}
 	d := &Desc{name: name, help: help, typ: typ, labels: owned}
 	d.meta.fill(name, help, kind, unit, owned, &o)
@@ -538,8 +540,9 @@ func (k problemKind) String() string {
 		return fmt.Sprintf("%d or more series", cardinalityWarnThreshold)
 	case problemSanitized:
 		return "label values with invalid UTF-8, replaced with U+FFFD"
+	default:
+		return "unknown"
 	}
-	return "unknown"
 }
 
 // problemKey identifies one problem a run saw, by the family's position in
@@ -790,7 +793,7 @@ func pageFamily(f *Family) (metricFamily, bool) {
 	if len(f.Samples) == 0 {
 		return metricFamily{}, false
 	}
-	typ := typeGauge
+	var typ string
 	switch f.Type {
 	case TypeCounter:
 		typ = typeCounter
@@ -798,6 +801,8 @@ func pageFamily(f *Family) (metricFamily, bool) {
 		typ = typeSummary
 	case TypeHistogram:
 		typ = typeHistogram
+	default:
+		typ = typeGauge
 	}
 	samples := make([]sample, 0, len(f.Samples))
 	for i := range f.Samples {
@@ -806,12 +811,11 @@ func pageFamily(f *Family) (metricFamily, bool) {
 		switch f.Type {
 		case TypeSummary:
 			samples = summarySamples(samples, labels, s.Summary)
-			continue
 		case TypeHistogram:
 			samples = histogramValueSamples(samples, labels, s.Histogram)
-			continue
+		default:
+			samples = append(samples, sample{labels: labels, value: formatValue(s.Value)})
 		}
-		samples = append(samples, sample{labels: labels, value: formatValue(s.Value)})
 	}
 	return metricFamily{name: f.Name, typ: typ, help: f.Help, samples: samples}, true
 }
