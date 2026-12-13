@@ -351,8 +351,8 @@ func (g *generator) rootPackages() []string {
 			addArgs(&sp.args[i])
 		}
 	}
-	for _, name := range slices.Sorted(maps.Keys(g.instances)) {
-		sp := g.instances[name]
+	for _, name := range slices.Sorted(maps.Keys(g.spellings)) {
+		sp := g.spellings[name]
 		add(sp.pkg)
 		addArgs(&sp)
 	}
@@ -579,7 +579,7 @@ func (g *generator) discoverEnums(allPkgs map[string]*packages.Package) error {
 			errs = append(errs, fmt.Errorf("wiregen: enum %s.%s: %w", ref.Type.PkgPath, ref.Type.Name, err))
 			continue
 		}
-		g.enums[ref.Type.Name] = enumDef{pkgPath: ref.Type.PkgPath, values: values, consts: consts}
+		g.enums[g.enumName(ref.Type)] = enumDef{pkgPath: ref.Type.PkgPath, values: values, consts: consts}
 	}
 	return errors.Join(errs...)
 }
@@ -729,14 +729,14 @@ func wireName(ref EnumRef, c *types.Const) (name string, member bool, err error)
 func (e *astEngine) lookupType(pkg *packages.Package, wt Type) (t types.Type, st *types.Struct, mp *types.Named, err error) {
 	role, named := e.gen.typeRoles[wt.Name]
 	full := e.gen.goName(wt)
-	if sp, generic := e.gen.instances[wt.Name]; generic {
+	if sp, spelled := e.gen.spellings[wt.Name]; spelled && len(sp.args) > 0 {
 		if t, err = e.instantiate(&sp); err != nil {
 			if named {
 				return nil, nil, nil, fmt.Errorf("wiregen: %s %s: %w", role, full, err)
 			}
 			return nil, nil, nil, fmt.Errorf("wiregen: registered type %s: %w", full, err)
 		}
-	} else if t, err = lookupDeclared(pkg, wt, role, named); err != nil {
+	} else if t, err = lookupDeclared(pkg, e.gen.declaration(wt), role, named); err != nil {
 		return nil, nil, nil, err
 	}
 	switch u := t.Underlying().(type) {
@@ -1327,8 +1327,8 @@ func (e *astEngine) resolveNamedType(ut *types.Named, fi *fieldInfo) {
 	if stdlibWireType(pkgPath, name, fi) {
 		return
 	}
-	if en, ok := e.gen.enums[name]; ok && en.pkgPath == pkgPath {
-		fi.Kind, fi.TSType, fi.GoTypeName = kindEnum, name, name
+	if enum, ok := e.gen.registeredEnum(ut); ok {
+		fi.Kind, fi.TSType, fi.GoTypeName = kindEnum, enum, enum
 		fi.needDecoder(ut)
 		return
 	}
@@ -1397,21 +1397,17 @@ func (e *astEngine) registerReached(ut *types.Named) string {
 	if !ok {
 		return types.TypeString(ut, nil) + " has a type argument no generated name can spell; declare a named type for it"
 	}
-	name := sp.wireName()
-	if prev, taken := g.bareNames[name]; taken {
-		other := prev + "." + name
-		if inst, generic := g.instances[name]; generic {
-			other = inst.text()
-		}
-		return sp.text() + " and " + other + " both take the generated name " + name + "; rename one of the Go types"
+	name := g.nameOf(&sp)
+	if prev, taken := g.goNames[name]; taken {
+		return sp.text() + " and " + prev + " both take the generated name " + name + "; rename one of the Go types, or give one a TSNames entry"
 	}
 	if g.o.tsDir != "" && tsReservedWords[name] {
-		return sp.text() + " takes the TS name " + name + ", which TypeScript reserves; rename the Go type"
+		return sp.text() + " takes the TS name " + name + ", which TypeScript reserves; rename the Go type or give it a TSNames entry"
 	}
-	if len(sp.args) > 0 {
-		g.instances[name] = sp
+	if name != sp.name || len(sp.args) > 0 {
+		g.spellings[name] = sp
 	}
-	g.bareNames[name], g.typeNames[name] = sp.pkg, sp.pkg
+	g.goNames[name], g.typeNames[name] = sp.text(), sp.pkg
 	g.Types = append(g.Types, Type{PkgPath: sp.pkg, Name: name})
 	return ""
 }

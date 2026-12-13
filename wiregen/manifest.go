@@ -116,15 +116,22 @@ func (l *pairList) types(engine *astEngine) {
 	}
 }
 
+// enums pairs each enum's TS name with its type and its constants, which
+// are Go names in the enum's package, never TS names.
 func (l *pairList) enums() {
+	values := tsExport{File: typesFile, Export: enumValuesIdent}
 	for name, def := range l.g.enums {
-		for _, goName := range append([]string{name}, def.consts...) {
-			wt := Type{PkgPath: def.pkgPath, Name: goName}
-			l.add(wt, typesFile, name)
-			l.addToAggregate(wt, typesFile, enumValuesIdent)
+		enum := l.symbol(Type{PkgPath: def.pkgPath, Name: name})
+		syms := []goSymbol{enum}
+		for _, c := range def.consts {
+			syms = append(syms, goSymbol{Package: def.pkgPath, Name: c})
+		}
+		for _, sym := range syms {
+			l.pairs = append(l.pairs, manifestPair{Go: sym, TS: tsExport{File: typesFile, Export: name}})
+			l.aggregates[values] = append(l.aggregates[values], sym)
 		}
 		if l.g.o.arbitraries {
-			l.add(Type{PkgPath: def.pkgPath, Name: name}, arbitrariesFile, arbName(name))
+			l.pairs = append(l.pairs, manifestPair{Go: enum, TS: tsExport{File: arbitrariesFile, Export: arbName(name)}})
 		}
 	}
 }

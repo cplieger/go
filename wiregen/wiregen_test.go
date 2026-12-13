@@ -668,7 +668,7 @@ func TestGenerate_RejectsDuplicateTypeNames(t *testing.T) {
 				{PkgPath: crossrefPkg, Name: "Color"},
 				{PkgPath: depPkg, Name: "Color"},
 			},
-			wantErr: "registered from two packages",
+			wantErr: "type " + crossrefPkg + ".Color and type " + depPkg + ".Color both emit the TS identifier Color",
 		},
 	}
 	for _, tc := range cases {

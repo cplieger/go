@@ -79,7 +79,7 @@ func (e *astEngine) resolveUnions() error {
 		}
 		ui, err := e.resolveUnion(&u, ti)
 		if err == nil {
-			err = checkCases(&u)
+			err = e.gen.checkCases(&u)
 		}
 		if err != nil {
 			errs = append(errs, fmt.Errorf("wiregen: union %s: %w", e.gen.goName(u.Type), err))
@@ -556,7 +556,7 @@ func (g *generator) arbForUnion(ti *typeInfo, recursive func(*fieldInfo) bool) s
 // same tag, the same case values, each case's fields its struct's JSON
 // members besides the payload, and each payload type the type of that
 // struct's payload member.
-func checkCases(u *Union) error {
+func (g *generator) checkCases(u *Union) error {
 	if u.Type.rt == nil {
 		return errors.New("its Type names no Go type to call Cases on; name it with TypeRef or TypeOf")
 	}
@@ -575,7 +575,7 @@ func checkCases(u *Union) error {
 		return fmt.Errorf("its Union lists the cases %v, but its Cases method lists %v", want, got)
 	}
 	for _, v := range want {
-		if err := checkCase(u, v, cases[v]); err != nil {
+		if err := g.checkCase(u, v, cases[v]); err != nil {
 			return err
 		}
 	}
@@ -587,7 +587,7 @@ func checkCases(u *Union) error {
 // union type's is (its omit option and pointer depth) unless u.Required
 // lists it for v, which ct must then require, and the payload member typed
 // as u.PayloadTypes gives it.
-func checkCase(u *Union, v string, ct reflect.Type) error {
+func (g *generator) checkCase(u *Union, v string, ct reflect.Type) error {
 	if ct == nil || ct.Kind() != reflect.Struct {
 		return fmt.Errorf("case %q is %v in its Cases method, which is no struct", v, ct)
 	}
@@ -610,7 +610,7 @@ func checkCase(u *Union, v string, ct reflect.Type) error {
 		return fmt.Errorf("case %q has no PayloadTypes entry, but %v carries the payload %q", v, ct, u.Payload)
 	case pt != (Type{}) && !carries:
 		return fmt.Errorf("case %q has the payload type %s, but %v carries no %q", v, pt.Name, ct, u.Payload)
-	case pt != (Type{}) && !samePayload(TypeOf(payload.t), u.PayloadTypes[v]):
+	case pt != (Type{}) && !g.samePayload(TypeOf(payload.t), u.PayloadTypes[v]):
 		return fmt.Errorf("case %q has the payload type %s, but %v carries %q as %v", v, pt.Name, ct, u.Payload, payload.t)
 	}
 	return nil
@@ -669,13 +669,14 @@ func pointerDepth(t reflect.Type) int {
 }
 
 // samePayload reports whether a case struct's payload member type got is
-// want: by Go type when want carries one, else by name, since Generate
-// renames an instantiation to its wire name.
-func samePayload(got, want Type) bool {
+// want: by Go type when want carries one, else by package and TS name, which
+// Generate renamed want to.
+func (g *generator) samePayload(got, want Type) bool {
 	if want.rt != nil {
 		return got.rt == want.rt
 	}
-	return got.named() == want.named()
+	sp, err := spellingOfType(got)
+	return err == nil && sp.pkg == want.PkgPath && g.nameOf(&sp) == want.Name
 }
 
 // jsonMembers maps each JSON member encoding/json reads from struct t to

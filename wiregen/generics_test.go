@@ -381,7 +381,7 @@ func TestGenerics_Refusals(t *testing.T) {
 		r := newTestRegistry()
 		r.Enums = []wiregen.EnumRef{wiregen.StringEnum[generics.Pair_int_int]()}
 		r.Types = []wiregen.Type{wiregen.TypeRef[generics.Pair[int, int]]()}
-		requireGenerateError(t, r, inst("Pair_int_int")+" and "+inst("Pair[int,int]")+" both take the name Pair_int_int")
+		requireGenerateError(t, r, "type "+inst("Pair[int,int]")+" and enum "+inst("Pair_int_int")+" both emit the TS identifier Pair_int_int")
 	})
 }
 

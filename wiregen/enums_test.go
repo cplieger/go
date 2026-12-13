@@ -46,16 +46,12 @@ func TestRequiredEnumWithUnnamedZero(t *testing.T) {
 }
 
 func TestEnumsByType(t *testing.T) {
-	t.Run("two packages' same-named enums are refused", func(t *testing.T) {
+	t.Run("two packages' same-named enums with no TSNames entry are refused", func(t *testing.T) {
 		r := enumsReg([]wiregen.EnumRef{wiregen.StringEnum[a.Outcome](), wiregen.StringEnum[b.Outcome]()})
 		err := generateErr(t, r)
-		if err == nil {
-			t.Fatal("Generate accepted two enums named Outcome")
-		}
-		for _, pkg := range []string{enumsPkg + "/a", enumsPkg + "/b"} {
-			if !strings.Contains(err.Error(), pkg) {
-				t.Errorf("error does not name %s: %v", pkg, err)
-			}
+		want := "enum " + enumsPkg + "/a.Outcome and enum " + enumsPkg + "/b.Outcome both emit the TS identifier Outcome"
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("err = %v, want it to contain %q", err, want)
 		}
 	})
 	t.Run("an enum in a package with no registered type is discovered", func(t *testing.T) {
@@ -90,7 +86,8 @@ func TestEnumsByType(t *testing.T) {
 	})
 	t.Run("an enum and a type sharing a name are refused", func(t *testing.T) {
 		r := enumsReg([]wiregen.EnumRef{wiregen.StringEnum[enums.Empty]()}, wiregen.Type{PkgPath: enumsPkg + "/a", Name: "Empty"})
-		if err := generateErr(t, r); err == nil || !strings.Contains(err.Error(), `"Empty" is registered from two packages`) {
+		want := "type " + enumsPkg + "/a.Empty and enum " + enumsPkg + ".Empty both emit the TS identifier Empty"
+		if err := generateErr(t, r); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("err = %v, want the shared name refused", err)
 		}
 	})

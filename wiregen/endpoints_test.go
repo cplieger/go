@@ -405,7 +405,7 @@ func TestEndpointTypesJoinRegistry(t *testing.T) {
 	})
 	t.Run("same name from another package refused", func(t *testing.T) {
 		r := newEndpointRegistry(t, httpwire.Endpoint{Name: "x.read", Method: "GET", Path: "/api/x", Response: typ[crossref.Item]()})
-		requireGenerateError(t, r, "registered from two packages")
+		requireGenerateError(t, r, "type github.com/cplieger/go/wiregen/v3/testdata/client.Item and type github.com/cplieger/go/wiregen/v3/testdata/crossref.Item both emit the TS identifier Item")
 	})
 }
 

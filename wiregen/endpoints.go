@@ -579,8 +579,8 @@ func (a *endpointArgs) members() []argMember {
 // arguments spell.
 func scalarFields(e *endpoint, role string, wt Type, engine *astEngine) ([]argField, error) {
 	ti := engine.byName[wt.Name] // a plain struct: checkURLArguments refused the rest
-	label := wt.Name
-	if sp, ok := engine.gen.instances[wt.Name]; ok {
+	label := engine.gen.declaration(wt).Name
+	if sp, ok := engine.gen.spellings[wt.Name]; ok && len(sp.args) > 0 {
 		label = sp.text()
 	}
 	fields := make([]argField, 0, len(ti.Fields))

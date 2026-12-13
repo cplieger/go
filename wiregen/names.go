@@ -313,9 +313,14 @@ type identClaims struct {
 func (c *identClaims) claim(who string, ids ...string) {
 	for _, id := range ids {
 		if prev, dup := c.taken[id]; dup {
-			c.errs = append(c.errs, fmt.Errorf("wiregen: %s and %s both emit the TS identifier %s; rename one of the Go types", prev, who, id))
+			c.errs = append(c.errs, identCollision(prev, who, id))
 			continue
 		}
 		c.taken[id] = who
 	}
+}
+
+// identCollision refuses two claimants of one TS identifier.
+func identCollision(prev, who, id string) error {
+	return fmt.Errorf("wiregen: %s and %s both emit the TS identifier %s; rename one of the Go types, or give one a TSNames entry", prev, who, id)
 }
