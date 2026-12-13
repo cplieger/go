@@ -55,7 +55,7 @@ func (m *slotMount) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(body)
 }
 
-// slotAPI serves slot.get through slotMount's script and slot.put, which
+// slotAPI serves slot.get through slotMount's script and slot.take, which
 // takes a slot, through the binder.
 func slotAPI(t *testing.T) (*httpwire.API, *slotMount) {
 	t.Helper()
@@ -70,13 +70,13 @@ func slotAPI(t *testing.T) (*httpwire.API, *slotMount) {
 		Access: public, Response: reflect.TypeFor[slot](), Codes: []errcode.Code{"slot_taken", "slot_full", "slot_bad"},
 	}
 	put := httpwire.Endpoint{
-		Name: "slot.put", Method: http.MethodPut, Path: "/slot", Summary: "Take the slot", Description: "Take the slot.",
+		Name: "slot.take", Method: http.MethodPost, Path: "/slot", Summary: "Take the slot", Description: "Take the slot.",
 		Access: public, Request: reflect.TypeFor[slot](),
 	}
 	m := &slotMount{catalog: c}
 	tb := &httpwire.Table{Catalog: c, Prefix: "/api", Endpoints: []httpwire.Endpoint{put, get}}
 	api, err := httpwire.New(tb, append(scripted(tb, "slot.get"),
-		httpwire.Bind("slot.put", func(context.Context, httpwire.Call[httpwire.None, httpwire.None, slot, httpwire.None]) (httpwire.None, error) {
+		httpwire.Bind("slot.take", func(context.Context, httpwire.Call[httpwire.None, httpwire.None, slot, httpwire.None]) (httpwire.None, error) {
 			return httpwire.None{}, nil
 		}),
 	), httpwire.WithSchema([]byte(`{"openapi":"3.1.0"}`)))
@@ -102,7 +102,7 @@ func TestContractOpenSuccess(t *testing.T) {
 	for _, s := range r.failures {
 		t.Errorf("Contract failed an answer with an extra member: %s", s)
 	}
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/api/slot", strings.NewReader(`{"id":"a","more":1}`))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/slot", strings.NewReader(`{"id":"a","more":1}`))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	api.ServeHTTP(rec, req)

@@ -31,6 +31,11 @@ func (a *API) writeAnswer(w http.ResponseWriter, r *http.Request, ep *Endpoint, 
 		a.table.Catalog.WriteError(w, r, &Error{Code: codeInternal})
 		return
 	}
+	if verbOf(ep.Name) == verbCreate && rep.location == "" {
+		a.log().ErrorContext(r.Context(), "httpwire: a create row answered no Location", "row", ep.Name)
+		a.table.Catalog.WriteError(w, r, &Error{Code: codeInternal})
+		return
+	}
 	if p := rep.headerProblem(); p != "" {
 		a.log().ErrorContext(r.Context(), "httpwire: a handler answered a header that breaks its rule", "row", ep.Name, "problem", p)
 		a.table.Catalog.WriteError(w, r, &Error{Code: codeInternal})

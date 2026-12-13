@@ -24,7 +24,7 @@ func TestABodiless202(t *testing.T) {
 	}{
 		"a primary 202 with no Response": {
 			edit: bodiless,
-			bind: httpwire.Bind("jobs.start", func(context.Context, httpwire.Call[noP, noQ, startRequest, noH]) (httpwire.None, error) {
+			bind: httpwire.Bind("jobs.launch", func(context.Context, httpwire.Call[noP, noQ, startRequest, noH]) (httpwire.None, error) {
 				return httpwire.None{}, nil
 			}),
 		},
@@ -33,7 +33,7 @@ func TestABodiless202(t *testing.T) {
 				e.Keyed, e.Window = false, 0
 				e.Status, e.Successes = http.StatusCreated, []httpwire.Success{{Status: http.StatusAccepted}}
 			},
-			bind: httpwire.Bind("jobs.start", func(context.Context, httpwire.Call[noP, noQ, startRequest, noH]) (httpwire.Status[job], error) {
+			bind: httpwire.Bind("jobs.launch", func(context.Context, httpwire.Call[noP, noQ, startRequest, noH]) (httpwire.Status[job], error) {
 				return httpwire.Status[job]{Code: http.StatusAccepted}, nil
 			}),
 		},
@@ -59,10 +59,12 @@ func TestABodiless202(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := newCase(t)
-			tc.edit(row(c.tb, "jobs.start"))
+			ep := row(c.tb, "jobs.start")
+			ep.Name = "jobs.launch"
+			tc.edit(ep)
 			_, err := httpwire.Derive(c.tb, guardCodes)
 			if tc.refused != "" {
-				if err == nil || !strings.Contains(err.Error(), `row "jobs.start": `+tc.refused) {
+				if err == nil || !strings.Contains(err.Error(), `row "jobs.launch": `+tc.refused) {
 					t.Fatalf("Derive = %v, want a refusal holding %q", err, tc.refused)
 				}
 				return

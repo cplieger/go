@@ -282,7 +282,7 @@ func (f *fixture) table(personal bool) *httpwire.Table {
 	pmake := row("probe.make", http.MethodPost, "/probe", "Make a probe", public)
 	pmake.Status, pmake.Response = http.StatusCreated, reflect.TypeFor[probe]()
 	pmake.Successes = []httpwire.Success{{Status: http.StatusOK, Response: reflect.TypeFor[probe]()}}
-	pdrop := row("probe.drop", http.MethodDelete, "/probe", "Drop the probe", public)
+	pdrop := row("probe.delete", http.MethodDelete, "/probe", "Drop the probe", public)
 	pqueue := row("probe.queue", http.MethodPost, "/probe/queue", "Queue the probe", public)
 	pqueue.Status = http.StatusAccepted
 	pfile := row("probe.file", http.MethodGet, "/probe/file", "Read the probe file", public)
@@ -303,7 +303,7 @@ func (f *fixture) table(personal bool) *httpwire.Table {
 }
 
 // probeRows are the fixture's rows each test scripts, answered by f itself.
-var probeRows = []string{"probe.get", "probe.make", "probe.drop", "probe.queue", "probe.file", "probe.away", "probe.item", "probe.list"}
+var probeRows = []string{"probe.get", "probe.make", "probe.delete", "probe.queue", "probe.file", "probe.away", "probe.item", "probe.list"}
 
 // scripted binds each of rows of tb to a stub and makes h answer them.
 func scripted(tb *httpwire.Table, rows ...string) []httpwire.Binding {

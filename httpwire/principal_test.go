@@ -107,7 +107,7 @@ func principalCase(t *testing.T, g httpwire.Guard) (*apiCase, *atomic.Int64, *at
 		record(ctx)
 		return job{ID: "one"}, nil
 	})
-	c.binds["jobs.list"] = httpwire.Bind("jobs.list", func(ctx context.Context, _ httpwire.Call[noP, jobQuery, noB, noH]) ([]job, error) {
+	c.binds["jobs.all"] = httpwire.Bind("jobs.all", func(ctx context.Context, _ httpwire.Call[noP, jobQuery, noB, noH]) ([]job, error) {
 		record(ctx)
 		return []job{}, nil
 	})
@@ -327,7 +327,7 @@ func TestAKeyRefusedOnAPersonOnlyRow(t *testing.T) {
 		ran.Add(1)
 		return httpwire.None{}, nil
 	})
-	r := httptest.NewRequest(http.MethodPatch, "/api/settings", strings.NewReader(`{}`))
+	r := httptest.NewRequest(http.MethodPut, "/api/settings", strings.NewReader(`{}`))
 	r.Header.Set("Content-Type", "application/json")
 	r.Header.Set("If-Match", fixtureIfMatch)
 	rec := httptest.NewRecorder()
@@ -357,7 +357,7 @@ func TestAdmitIsCalledOncePerRequestReachingIt(t *testing.T) {
 			return r
 		}, 0},
 		"a cross-origin write": {func() *http.Request {
-			r := httptest.NewRequest(http.MethodPatch, "/api/settings", strings.NewReader(`{}`))
+			r := httptest.NewRequest(http.MethodPut, "/api/settings", strings.NewReader(`{}`))
 			r.Header.Set("Content-Type", "application/json")
 			r.Header.Set("Cookie", "sid=s1")
 			r.Header.Set("Sec-Fetch-Site", "cross-site")
@@ -411,7 +411,7 @@ func TestAdmitIsToldWhetherTheRowHolds(t *testing.T) {
 		r := httptest.NewRequest(http.MethodGet, path, nil)
 		api.ServeHTTP(httptest.NewRecorder(), r)
 	}
-	want := map[string]bool{"jobs.list": false, "jobs.get": false, "auth.sso": false, "events.wait": true, "live.stream": true}
+	want := map[string]bool{"jobs.all": false, "jobs.get": false, "auth.sso": false, "events.wait": true, "live.stream": true}
 	for row, w := range want {
 		if got, ok := holds[row]; !ok || got != w {
 			t.Errorf("row %s: holds %v (called %v), want %v", row, got, ok, w)
@@ -470,7 +470,7 @@ func TestTheRowRunsUnderTheAdmissionsContext(t *testing.T) {
 		}}
 		c, _, _ := principalCase(t, g)
 		var got any
-		c.binds["jobs.list"] = httpwire.Bind("jobs.list", func(ctx context.Context, _ httpwire.Call[noP, jobQuery, noB, noH]) ([]job, error) {
+		c.binds["jobs.all"] = httpwire.Bind("jobs.all", func(ctx context.Context, _ httpwire.Call[noP, jobQuery, noB, noH]) ([]job, error) {
 			got = ctx.Value(ctxKey{})
 			return []job{}, nil
 		})
@@ -485,7 +485,7 @@ func TestTheRowRunsUnderTheAdmissionsContext(t *testing.T) {
 		}}
 		c, _, _ := principalCase(t, g)
 		var got any
-		c.binds["jobs.list"] = httpwire.Bind("jobs.list", func(ctx context.Context, _ httpwire.Call[noP, jobQuery, noB, noH]) ([]job, error) {
+		c.binds["jobs.all"] = httpwire.Bind("jobs.all", func(ctx context.Context, _ httpwire.Call[noP, jobQuery, noB, noH]) ([]job, error) {
 			got = ctx.Value(ctxKey{})
 			return []job{}, nil
 		})
@@ -692,7 +692,7 @@ func TestASealedHandleFollowsTheCredential(t *testing.T) {
 		return httpwire.Admitted(r.Context(), httpwire.SessionPrincipal(cred, hint, nil), "session")
 	}}
 	c, _, _ := principalCase(t, g)
-	c.binds["jobs.list"] = httpwire.Bind("jobs.list", func(ctx context.Context, _ httpwire.Call[noP, jobQuery, noB, noH]) ([]job, error) {
+	c.binds["jobs.all"] = httpwire.Bind("jobs.all", func(ctx context.Context, _ httpwire.Call[noP, jobQuery, noB, noH]) ([]job, error) {
 		if handle == "" {
 			h, err := httpwire.Seal(ctx, "test", []byte("v"), time.Minute)
 			if err != nil {

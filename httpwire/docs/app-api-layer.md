@@ -29,8 +29,8 @@ A row's name MUST be its area, any further dotted segments, then its verb, each 
 | Verb | Shape |
 | --- | --- |
 | `list` | a `GET` row with `List` set |
-| `get` | a `GET` row that answers one resource |
-| `create` | a `POST` row that answers 201 with `Location` |
+| `get` | a JSON or Raw `GET` row that answers one resource, not a list |
+| `create` | a JSON `POST` row whose one success is 201 with `Location` |
 | `save` | a `PUT` row under `If-Match` (4.2) |
 | `delete` | a `DELETE` row |
 | `start` | a `POST` row that answers 202, with `409 job_running` in its error union |
@@ -42,7 +42,7 @@ Any other verb makes the row a custom method: a `GET` row when it only reads, ot
 One declaration gives the router, the access checks, the document and the generated clients a single source, so they cannot disagree. The `<area>.<verb>` name is a design choice, and wiregen writes it into the document as the row's `operationId`. A reserved verb tells a client and a reviewer the row's method and answer from its name alone. AIP-136 ends a custom method's path in `:verb`; the path segment in its place is a design choice.
 
 - Rests on: [Zalando rule 100][z100], API first. [AIP-136][aip136] and [RFC 9110 section 9.2.1][rfc9110-safe] for the methods. [Zalando rule 129][z129] for kebab-case path segments.
-- API: [`httpwire.Table`][Table], [`httpwire.Endpoint`][Endpoint] with `Name`, `Method`, `Path` and `List`, [`httpwire.New`][New], [`httpwire.Bind`][Bind], [`httpwire.BindProducer`][BindProducer] for `Raw` and `Redirect` rows and [`httpwire.BindStream`][BindStream]. On this release [`httpwire.Derive`][Derive] refuses a name that is not two or more dot-separated segments of lowercase snake case, and it checks no verb's shape until httpwire's Keyed tag.
+- API: [`httpwire.Table`][Table], [`httpwire.Endpoint`][Endpoint] with `Name`, `Method`, `Path` and `List`, [`httpwire.New`][New], [`httpwire.Bind`][Bind], [`httpwire.BindProducer`][BindProducer] for `Raw` and `Redirect` rows and [`httpwire.BindStream`][BindStream]. [`httpwire.Derive`][Derive] refuses a name that is not two or more dot-separated segments of lowercase snake case, a reserved verb on a row of another shape and any other verb on a `PUT` or `DELETE` row; a row's method is never `PATCH`. [`httpwire.New`][New] refuses a `create` row whose binding cannot set `Location`, and a `create` row's 201 with no `Location` answers `internal_error`. Derive does not check a custom method's last path segment.
 
 ### 1.2 Generate from the derived table, commit the document and let CI diff it
 

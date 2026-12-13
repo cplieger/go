@@ -46,8 +46,8 @@ func newOrderCase(t *testing.T) *orderCase {
 	t.Helper()
 	o := &orderCase{apiCase: newCase(t)}
 	o.opts["guard"] = httpwire.WithGuard(orderGuard{ran: &o.guarded})
-	o.binds["jobs.list"] = httpwire.Bind("jobs.list", func(context.Context, httpwire.Call[noP, jobQuery, noB, noH]) ([]job, error) {
-		o.handled = append(o.handled, "jobs.list")
+	o.binds["jobs.all"] = httpwire.Bind("jobs.all", func(context.Context, httpwire.Call[noP, jobQuery, noB, noH]) ([]job, error) {
+		o.handled = append(o.handled, "jobs.all")
 		return nil, nil
 	})
 	o.binds["jobs.get"] = httpwire.Bind("jobs.get", func(context.Context, httpwire.Call[jobParams, noQ, noB, noH]) (job, error) {
@@ -91,7 +91,7 @@ func answer(h http.Handler, r *http.Request) *httptest.ResponseRecorder {
 func TestCrossSiteWriteIsRefusedBeforeTheGuard(t *testing.T) {
 	t.Run("a table write row", func(t *testing.T) {
 		o := newOrderCase(t)
-		rec := answer(o.mustBuild(t), request(http.MethodPatch, "/api/settings", `{"name":"x"}`, "Cookie", "sid=s1", "Sec-Fetch-Site", "cross-site"))
+		rec := answer(o.mustBuild(t), request(http.MethodPut, "/api/settings", `{"name":"x"}`, "Cookie", "sid=s1", "Sec-Fetch-Site", "cross-site"))
 		if env := envelopeOf(t, rec); rec.Code != http.StatusForbidden || env.Code != "cross_origin_refused" {
 			t.Errorf("answer %d %s, want 403 cross_origin_refused", rec.Code, env.Code)
 		}
@@ -101,7 +101,7 @@ func TestCrossSiteWriteIsRefusedBeforeTheGuard(t *testing.T) {
 	})
 	t.Run("a same-origin write passes", func(t *testing.T) {
 		o := newOrderCase(t)
-		if rec := answer(o.mustBuild(t), request(http.MethodPatch, "/api/settings", `{"name":"x"}`, "Sec-Fetch-Site", "same-origin", "If-Match", fixtureIfMatch)); rec.Code != http.StatusNoContent {
+		if rec := answer(o.mustBuild(t), request(http.MethodPut, "/api/settings", `{"name":"x"}`, "Sec-Fetch-Site", "same-origin", "If-Match", fixtureIfMatch)); rec.Code != http.StatusNoContent {
 			t.Errorf("answer %d %q", rec.Code, rec.Body.String())
 		}
 	})
@@ -257,7 +257,7 @@ func TestClientFloorRefusesBeforeTheGuard(t *testing.T) {
 	t.Run("the floor comes before the cross-origin check", func(t *testing.T) {
 		o := newOrderCase(t)
 		o.opts["floor"] = floorOption()
-		rec := answer(o.mustBuild(t), request(http.MethodPatch, "/api/settings", `{"name":"x"}`, "Cookie", "sid=s1", "Sec-Fetch-Site", "cross-site", "Fixture-Version", "1"))
+		rec := answer(o.mustBuild(t), request(http.MethodPut, "/api/settings", `{"name":"x"}`, "Cookie", "sid=s1", "Sec-Fetch-Site", "cross-site", "Fixture-Version", "1"))
 		if env := envelopeOf(t, rec); env.Code != "upgrade_required" {
 			t.Errorf("answer %d %s, want upgrade_required", rec.Code, env.Code)
 		}
@@ -268,7 +268,7 @@ func TestGuardRunsBeforeDecoding(t *testing.T) {
 	o := newOrderCase(t)
 	api := o.mustBuild(t)
 	for name, r := range map[string]*http.Request{
-		"a bad body":   request(http.MethodPatch, "/api/settings", `{"zz":1}`, "Refuse", "yes"),
+		"a bad body":   request(http.MethodPut, "/api/settings", `{"zz":1}`, "Refuse", "yes"),
 		"a bad query":  request(http.MethodGet, "/api/jobs?zz=1", "", "Refuse", "yes"),
 		"a stream row": request(http.MethodGet, "/api/stream", "", "Refuse", "yes"),
 	} {
@@ -306,7 +306,7 @@ func TestEmptyOwnerIsInternalNotRun(t *testing.T) {
 			if len(o.guarded) != 1 || len(o.handled) != 0 {
 				t.Errorf("guarded %v, handled %v; want the guard once and no handler", o.guarded, o.handled)
 			}
-			if !sink.has("ERROR", `row=jobs.list`) {
+			if !sink.has("ERROR", `row=jobs.all`) {
 				t.Errorf("no ERROR line names the row: %v", sink.all())
 			}
 			if rec := answer(api, request(http.MethodGet, "/api/sso", "")); rec.Code != http.StatusFound {

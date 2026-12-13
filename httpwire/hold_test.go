@@ -19,7 +19,7 @@ func heldWrite() httpwire.Endpoint {
 	return httpwire.Endpoint{
 		Name: "events.nudge", Method: http.MethodPost, Path: "/events/nudge", Summary: "Nudge", Description: "Nudges the waits.",
 		Request: reflect.TypeFor[otherBody](), Response: reflect.TypeFor[nudge](), Access: session, Held: true,
-		Codes: []errcode.Code{"job_busy"},
+		Codes: []errcode.Code{"job_running"},
 	}
 }
 
@@ -116,7 +116,7 @@ func TestHoldRefusalMembership(t *testing.T) {
 		"an app's 503 its guard lists, at its delay":           {waitRequest, "app_busy", "app_busy", http.StatusServiceUnavailable, "10"},
 		"httpserver's code in the union":                       {func() *http.Request { return nudgeRequest(`{"name":"x"}`) }, "cross_origin_refused", "cross_origin_refused", http.StatusForbidden, ""},
 		"a code outside the union":                             {waitRequest, "rate_limited", "internal_not_run", http.StatusInternalServerError, ""},
-		"the row's code with neither flag":                     {func() *http.Request { return nudgeRequest(`{"name":"x"}`) }, "job_busy", "internal_not_run", http.StatusInternalServerError, ""},
+		"the row's code with neither flag":                     {func() *http.Request { return nudgeRequest(`{"name":"x"}`) }, "job_running", "internal_not_run", http.StatusInternalServerError, ""},
 		"a NoEffect code without PreLookup":                    {func() *http.Request { return nudgeRequest(`{"name":"x"}`) }, "invalid_body", "internal_not_run", http.StatusInternalServerError, ""},
 		"wire_mismatch on a write":                             {func() *http.Request { return nudgeRequest(`{"name":"x"}`) }, "wire_mismatch", "internal_not_run", http.StatusInternalServerError, ""},
 		"account_mismatch":                                     {waitRequest, "account_mismatch", "internal_not_run", http.StatusInternalServerError, ""},
@@ -155,7 +155,7 @@ func TestHoldReleasesOnce(t *testing.T) {
 		releases int
 	}{
 		"a success":       {body: `{"name":"x"}`, runs: 1, releases: 1},
-		"a handler error": {answer: returns(&httpwire.Error{Code: "job_busy"}), body: `{"name":"x"}`, runs: 1, releases: 1},
+		"a handler error": {answer: returns(&httpwire.Error{Code: "job_running"}), body: `{"name":"x"}`, runs: 1, releases: 1},
 		"a handler panic": {answer: func(context.CancelFunc) func(context.Context) error {
 			return func(context.Context) error { panic("the nudge failed") }
 		}, body: `{"name":"x"}`, runs: 1, releases: 1},
@@ -198,7 +198,7 @@ func TestHeldLimitOnlyOnHeldRows(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, want := range map[string]bool{
-		"events.wait": true, "events.nudge": true, "live.stream": false, "jobs.start": false, "jobs.list": false,
+		"events.wait": true, "events.nudge": true, "live.stream": false, "jobs.start": false, "jobs.all": false,
 	} {
 		if has := slices.Contains(row(got, name).Errors, "held_limit"); has != want {
 			t.Errorf("%s publishes held_limit %v, want %v", name, has, want)

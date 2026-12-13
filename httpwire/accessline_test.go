@@ -58,7 +58,7 @@ func TestRefusalCodeOnTheAccessLine(t *testing.T) {
 		want string
 	}{
 		"a cross-site write": {func() *http.Request { return exportWrite("Cookie", "sid=s1", "Sec-Fetch-Site", "cross-site") }, "cross_origin_refused"},
-		"a malformed body":   {func() *http.Request { return request(http.MethodPatch, "/api/settings", `{`) }, "bad_body"},
+		"a malformed body":   {func() *http.Request { return request(http.MethodPut, "/api/settings", `{`) }, "bad_body"},
 		"a guard refusal":    {func() *http.Request { return request(http.MethodGet, "/api/jobs", "", hGuard, "auth_required") }, "auth_required"},
 		"an unknown path":    {func() *http.Request { return request(http.MethodGet, "/api/nothing/here", "") }, "not_found"},
 		"a 200":              {func() *http.Request { return request(http.MethodGet, "/api/jobs", "") }, ""},

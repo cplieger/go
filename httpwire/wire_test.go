@@ -19,9 +19,9 @@ const otherVersion = "0123456789abcdef"
 // success of each kind, a refusal and the router's own answers.
 var wireRequests = map[string]struct{ method, path, body string }{
 	"a JSON read":       {http.MethodGet, "/api/jobs", ""},
-	"a bodiless write":  {http.MethodPatch, "/api/settings", `{"name":"x"}`},
+	"a bodiless write":  {http.MethodPut, "/api/settings", `{"name":"x"}`},
 	"a held 200":        {http.MethodGet, "/api/events/wait", ""},
-	"a refused body":    {http.MethodPatch, "/api/settings", `{"name":1}`},
+	"a refused body":    {http.MethodPut, "/api/settings", `{"name":1}`},
 	"a refused path":    {http.MethodGet, "/api/jobs/" + strings.Repeat("a", 65), ""},
 	"a Raw answer":      {http.MethodPost, "/api/archive", ""},
 	"a Stream answer":   {http.MethodGet, "/api/stream", ""},
@@ -63,7 +63,7 @@ func TestEveryAnswerCarriesWireVersionAndRequestID(t *testing.T) {
 func TestRequestIDIsTheRequestsOwn(t *testing.T) {
 	var seen string
 	c := newCase(t)
-	c.binds["jobs.list"] = httpwire.Bind("jobs.list", func(ctx context.Context, _ httpwire.Call[noP, jobQuery, noB, noH]) ([]job, error) {
+	c.binds["jobs.all"] = httpwire.Bind("jobs.all", func(ctx context.Context, _ httpwire.Call[noP, jobQuery, noB, noH]) ([]job, error) {
 		seen = httpserver.RequestIDFromContext(ctx)
 		return nil, nil
 	})
@@ -114,12 +114,12 @@ func TestWriteWithAnotherWireVersionIsMismatch(t *testing.T) {
 		method, path, body string
 		pins               []string
 	}{
-		"a table write":                   {http.MethodPatch, "/api/settings", `{"name":"x"}`, []string{otherVersion}},
-		"a table write with a stale body": {http.MethodPatch, "/api/settings", `{"title":"x"}`, []string{otherVersion}},
-		"a table write with an empty pin": {http.MethodPatch, "/api/settings", `{"name":"x"}`, []string{""}},
-		"a table write with two pins":     {http.MethodPatch, "/api/settings", `{"name":"x"}`, []string{version, otherVersion}},
+		"a table write":                   {http.MethodPut, "/api/settings", `{"name":"x"}`, []string{otherVersion}},
+		"a table write with a stale body": {http.MethodPut, "/api/settings", `{"title":"x"}`, []string{otherVersion}},
+		"a table write with an empty pin": {http.MethodPut, "/api/settings", `{"name":"x"}`, []string{""}},
+		"a table write with two pins":     {http.MethodPut, "/api/settings", `{"name":"x"}`, []string{version, otherVersion}},
 		"a Raw write":                     {http.MethodPost, "/api/archive", "", []string{otherVersion}},
-		"a table write in upper case":     {http.MethodPatch, "/api/settings", `{"name":"x"}`, []string{strings.ToUpper(version)}},
+		"a table write in upper case":     {http.MethodPut, "/api/settings", `{"name":"x"}`, []string{strings.ToUpper(version)}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			o := newOrderCase(t)
@@ -141,8 +141,8 @@ func TestWriteWithAnotherWireVersionIsMismatch(t *testing.T) {
 		header             []string
 		status             int
 	}{
-		"a table write at this version": {http.MethodPatch, "/api/settings", `{"name":"x"}`, []string{"Wire-Version", version, "If-Match", fixtureIfMatch}, http.StatusNoContent},
-		"a table write with no pin":     {http.MethodPatch, "/api/settings", `{"name":"x"}`, []string{"If-Match", fixtureIfMatch}, http.StatusNoContent},
+		"a table write at this version": {http.MethodPut, "/api/settings", `{"name":"x"}`, []string{"Wire-Version", version, "If-Match", fixtureIfMatch}, http.StatusNoContent},
+		"a table write with no pin":     {http.MethodPut, "/api/settings", `{"name":"x"}`, []string{"If-Match", fixtureIfMatch}, http.StatusNoContent},
 		"a table read with another pin": {http.MethodGet, "/api/jobs", "", []string{"Wire-Version", otherVersion}, http.StatusOK},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -155,7 +155,7 @@ func TestWriteWithAnotherWireVersionIsMismatch(t *testing.T) {
 	}
 	t.Run("a table row's guard comes first", func(t *testing.T) {
 		o := newOrderCase(t)
-		rec := answer(o.mustBuild(t), request(http.MethodPatch, "/api/settings", `{"name":"x"}`, "Wire-Version", otherVersion, "Refuse", "yes"))
+		rec := answer(o.mustBuild(t), request(http.MethodPut, "/api/settings", `{"name":"x"}`, "Wire-Version", otherVersion, "Refuse", "yes"))
 		if env := envelopeOf(t, rec); env.Code != "auth_required" {
 			t.Errorf("answer %d %s, want the guard's auth_required", rec.Code, env.Code)
 		}
@@ -193,7 +193,7 @@ func TestFeedPositionSeedsAFeedRowsSuccess(t *testing.T) {
 		if got := rec.Header().Values("Feed-Position"); rec.Code != http.StatusOK || len(got) != 1 || got[0] != `store=4;epoch="b"` {
 			t.Errorf("answer %d Feed-Position %q", rec.Code, got)
 		}
-		if strings.Join(o.handled, ",") != "position,jobs.list" {
+		if strings.Join(o.handled, ",") != "position,jobs.all" {
 			t.Errorf("ran %v, want the position read before the handler", o.handled)
 		}
 		if strings.Join(*kinds, ",") != "jobs,status" {

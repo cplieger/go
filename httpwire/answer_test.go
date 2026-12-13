@@ -28,7 +28,7 @@ func TestJSONRowAnswersItsPrimaryStatus(t *testing.T) {
 	}{
 		"a 200 read":                  {http.MethodGet, "/api/jobs", "", nil, http.StatusOK, "[{\"id\":\"a\"}]\n"},
 		"a declared 202":              {http.MethodPost, "/api/jobs", `{"kind":"x"}`, []string{"Idempotency-Key", testKey("k"), "Wire-Version", httpwire.WireVersion(apiDoc(t))}, http.StatusAccepted, "{\"id\":\"new\"}\n"},
-		"a row with no Response, 204": {http.MethodPatch, "/api/settings", `{"name":"x"}`, []string{"If-Match", fixtureIfMatch}, http.StatusNoContent, ""},
+		"a row with no Response, 204": {http.MethodPut, "/api/settings", `{"name":"x"}`, []string{"If-Match", fixtureIfMatch}, http.StatusNoContent, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			rec := answer(api, request(tc.method, tc.path, tc.body, tc.header...))
@@ -111,9 +111,9 @@ func TestASingleStatusRowSendsLocation(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			c := newCase(t)
 			ep := row(c.tb, "jobs.start")
-			ep.Keyed, ep.Window = false, 0
+			ep.Name, ep.Keyed, ep.Window = "jobs.launch", false, 0
 			ep.Status = tc.status
-			c.binds["jobs.start"] = httpwire.Bind("jobs.start", func(context.Context, httpwire.Call[noP, noQ, startRequest, noH]) (httpwire.Status[job], error) {
+			c.binds["jobs.start"] = httpwire.Bind("jobs.launch", func(context.Context, httpwire.Call[noP, noQ, startRequest, noH]) (httpwire.Status[job], error) {
 				return tc.answer, nil
 			})
 			rec := answer(c.mustBuild(t), request(http.MethodPost, "/api/jobs", `{"kind":"x"}`, "Wire-Version", httpwire.WireVersion(apiDoc(t))))
@@ -165,12 +165,12 @@ func TestStatusCarriesLocationAndETag(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			c := newCase(t)
 			ep := row(c.tb, "jobs.start")
-			ep.Keyed, ep.Window = false, 0
+			ep.Name, ep.Keyed, ep.Window = "jobs.launch", false, 0
 			ep.Status = http.StatusCreated
 			ep.Successes = []httpwire.Success{{Status: http.StatusOK, Response: reflect.TypeFor[job]()}, {Status: http.StatusNoContent}}
 			sink := &logSink{}
 			c.opts["logger"] = httpwire.WithLogger(slog.New(sink))
-			c.binds["jobs.start"] = httpwire.Bind("jobs.start", func(context.Context, httpwire.Call[noP, noQ, startRequest, noH]) (httpwire.Status[job], error) {
+			c.binds["jobs.start"] = httpwire.Bind("jobs.launch", func(context.Context, httpwire.Call[noP, noQ, startRequest, noH]) (httpwire.Status[job], error) {
 				return tc.answer, nil
 			})
 			rec := answer(c.mustBuild(t), request(http.MethodPost, "/api/jobs", `{"kind":"x"}`, "Wire-Version", httpwire.WireVersion(apiDoc(t))))
@@ -178,7 +178,7 @@ func TestStatusCarriesLocationAndETag(t *testing.T) {
 				if rec.Code != http.StatusInternalServerError || codeOf(t, rec) != "internal_error" {
 					t.Errorf("answer %d %q, want internal_error", rec.Code, rec.Body.String())
 				}
-				if !sink.has("ERROR", "row=jobs.start") {
+				if !sink.has("ERROR", "row=jobs.launch") {
 					t.Errorf("no ERROR line naming the row: %v", sink.all())
 				}
 			} else if rec.Code != tc.status {
@@ -266,7 +266,7 @@ func TestMapErrorAnswersInternalErrorForAWiringBug(t *testing.T) {
 		err  error
 		want []string
 	}{
-		"an Error outside the union":    {&httpwire.Error{Code: "job_busy", Message: "busy"}, []string{"row=jobs.get", "code=job_busy"}},
+		"an Error outside the union":    {&httpwire.Error{Code: "job_running", Message: "busy"}, []string{"row=jobs.get", "code=job_running"}},
 		"an Error with an empty code":   {&httpwire.Error{Message: "what"}, []string{"row=jobs.get"}},
 		"an error matching no owner":    {errUnmapped, []string{"row=jobs.get", "error_type=*errors.errorString"}},
 		"a nil Error pointer":           {(*httpwire.Error)(nil), []string{"row=jobs.get"}},

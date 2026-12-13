@@ -41,7 +41,7 @@ func TestHandlerInvalidBody(t *testing.T) {
 			c.binds["settings.save"] = httpwire.Bind("settings.save", func(context.Context, httpwire.Call[noP, noQ, otherBody, noH]) (httpwire.None, error) {
 				return httpwire.None{}, refused
 			})
-			rec := answer(c.mustBuild(t), request(http.MethodPatch, "/api/settings", `{"name":"x"}`, "If-Match", fixtureIfMatch))
+			rec := answer(c.mustBuild(t), request(http.MethodPut, "/api/settings", `{"name":"x"}`, "If-Match", fixtureIfMatch))
 			env := envelopeOf(t, rec)
 			if rec.Code != tc.status || env.Code != tc.code || !slices.Equal(fieldCodes(env), tc.fields) {
 				t.Errorf("answered %d %s %v, want %d %s %v", rec.Code, env.Code, fieldCodes(env), tc.status, tc.code, tc.fields)

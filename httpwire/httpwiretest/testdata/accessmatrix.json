@@ -72,7 +72,7 @@
     "/api/items": {
       "delete": {
         "description": "Drop the items.",
-        "operationId": "items.drop",
+        "operationId": "items.delete",
         "responses": {
           "204": {
             "description": "No Content"
@@ -90,7 +90,7 @@
       },
       "get": {
         "description": "List the items.",
-        "operationId": "items.list",
+        "operationId": "items.all",
         "responses": {
           "204": {
             "description": "No Content"
@@ -204,7 +204,7 @@
       },
       "post": {
         "description": "Save me.",
-        "operationId": "me.save",
+        "operationId": "me.edit",
         "responses": {
           "204": {
             "description": "No Content"
@@ -265,7 +265,7 @@
       },
       "post": {
         "description": "Save the security settings.",
-        "operationId": "security.save",
+        "operationId": "security.edit",
         "responses": {
           "204": {
             "description": "No Content"

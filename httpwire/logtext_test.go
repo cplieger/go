@@ -120,7 +120,7 @@ func TestBinderLogsNoErrorText(t *testing.T) {
 			pc.action = "secret_retarget"
 			answer(pc.api, request(http.MethodPost, "/api/settings", "", "Principal", "nobody"))
 			return sink.all()
-		}, []string{"ERROR", "row=settings.save", "error_type=*errors.errorString"}},
+		}, []string{"ERROR", "row=settings.change", "error_type=*errors.errorString"}},
 		"a store's failed lookup": {func(t *testing.T) []string {
 			kf := newKeyed(t, httpwire.IdempotencyOptions{Store: &faultStore{memStore: newMemStore(), load: secret}}, nil)
 			kf.quickJob(testKey("l"))

@@ -15,7 +15,7 @@ func TestRoutingAnswersMethodNotAllowedWithAllow(t *testing.T) {
 	for name, tc := range map[string]struct{ method, path, allow string }{
 		"a read path":                    {http.MethodPost, "/api/jobs/abc", "GET, HEAD"},
 		"a path with a read and a write": {http.MethodDelete, "/api/jobs", "GET, HEAD, POST"},
-		"a write path":                   {http.MethodGet, "/api/settings", "PATCH"},
+		"a write path":                   {http.MethodGet, "/api/settings", "PUT"},
 		"an OPTIONS request":             {http.MethodOptions, "/api/jobs", "GET, HEAD, POST"},
 	} {
 		t.Run(name, func(t *testing.T) {

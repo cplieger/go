@@ -41,7 +41,7 @@ func (personGuard) Person(ctx context.Context, _ string) error {
 	case "stale session":
 		return &httpwire.Error{Code: "auth_recent_auth_required", Message: "sign in again"}
 	case "stray code":
-		return &httpwire.Error{Code: "job_busy", Message: "busy"}
+		return &httpwire.Error{Code: "job_running", Message: "busy"}
 	}
 	return errors.New("the guard could not read the principal")
 }
@@ -60,7 +60,7 @@ func personTable(t *testing.T) *httpwire.Table {
 				Kind: httpwire.Raw, ContentTypes: []string{"application/zip"}, Access: keyed, PersonActions: []string{"accounts_archive"},
 			},
 			{
-				Name: "settings.save", Method: http.MethodPost, Path: "/settings", Summary: "Save settings", Description: "Save settings.",
+				Name: "settings.change", Method: http.MethodPost, Path: "/settings", Summary: "Save settings", Description: "Save settings.",
 				Access: keyed, PersonActions: []string{"secret_retarget", "person_setting", personName64},
 			},
 			{
@@ -102,7 +102,7 @@ func newPersonCase(t *testing.T, opts ...httpwire.Option) *personCase {
 			w.Header().Set("Content-Type", "application/zip")
 			_, _ = w.Write([]byte("PK"))
 		})),
-		httpwire.Bind("settings.save", inRow),
+		httpwire.Bind("settings.change", inRow),
 		httpwire.Bind("keys.rotate", func(context.Context, httpwire.Call[noP, noQ, noB, noH]) (httpwire.None, error) {
 			pc.entries++
 			return httpwire.None{}, nil

@@ -97,8 +97,8 @@ func TestWriterFields(t *testing.T) {
 			problem: []string{"breaks errcode's rules", "row=jobs.get", "field=0", "problem=invalid"},
 		},
 		"a code outside the row's union": {
-			fields:  []errcode.Field{{Path: "theme", Code: "job_busy"}},
-			problem: []string{"neither a field code nor in the row's union", "row=jobs.get", "code=settings_invalid", "field=0", "field_code=job_busy"},
+			fields:  []errcode.Field{{Path: "theme", Code: "job_running"}},
+			problem: []string{"neither a field code nor in the row's union", "row=jobs.get", "code=settings_invalid", "field=0", "field_code=job_running"},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

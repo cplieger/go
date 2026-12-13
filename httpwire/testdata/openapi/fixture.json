@@ -121,7 +121,7 @@
     "/api/jobs": {
       "get": {
         "description": "Lists the jobs.",
-        "operationId": "jobs.list",
+        "operationId": "jobs.all",
         "parameters": [
           {
             "in": "query",
@@ -245,7 +245,7 @@
       }
     },
     "/api/settings": {
-      "patch": {
+      "put": {
         "description": "Saves the sign-in methods.",
         "operationId": "settings.save",
         "parameters": [

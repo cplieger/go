@@ -46,8 +46,8 @@ func TestARunHandlerNeverSaysNothingRan(t *testing.T) {
 		code                    errcode.Code
 		write                   bool // the handler writes the refusal through the catalog
 	}{
-		"a write returning internal_not_run":    {"settings.save", http.MethodPatch, "/api/settings", `{"name":"x"}`, []string{"If-Match", fixtureIfMatch}, "internal_not_run", false},
-		"a write returning account_mismatch":    {"settings.save", http.MethodPatch, "/api/settings", `{"name":"x"}`, []string{"If-Match", fixtureIfMatch}, "account_mismatch", false},
+		"a write returning internal_not_run":    {"settings.save", http.MethodPut, "/api/settings", `{"name":"x"}`, []string{"If-Match", fixtureIfMatch}, "internal_not_run", false},
+		"a write returning account_mismatch":    {"settings.save", http.MethodPut, "/api/settings", `{"name":"x"}`, []string{"If-Match", fixtureIfMatch}, "account_mismatch", false},
 		"a read returning account_mismatch":     {"jobs.get", http.MethodGet, "/api/jobs/a", "", nil, "account_mismatch", false},
 		"a read returning internal_not_run":     {"jobs.get", http.MethodGet, "/api/jobs/a", "", nil, "internal_not_run", false},
 		"a Raw read writing bad_body":           {"auth.sso", http.MethodGet, "/api/sso", "", nil, "bad_body", true},
@@ -107,7 +107,7 @@ func TestPolicyHeadersMatchInAnyCase(t *testing.T) {
 	}{
 		"a client header below the floor": {http.MethodGet, "/api/jobs", "", "fixture-version", "0", nil, "upgrade_required"},
 		"another account expected":        {http.MethodGet, "/api/jobs", "", "account-expect", `"NISyzff3B19vcZpParKaUw"`, []string{hNoExp, "1"}, "account_mismatch"},
-		"another wire version":            {http.MethodPatch, "/api/settings", `{"name":"x"}`, "wire-version", otherVersion, []string{"If-Match", fixtureIfMatch}, "wire_mismatch"},
+		"another wire version":            {http.MethodPut, "/api/settings", `{"name":"x"}`, "wire-version", otherVersion, []string{"If-Match", fixtureIfMatch}, "wire_mismatch"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newDrive(t)

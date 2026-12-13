@@ -468,13 +468,13 @@ func TestFingerprintHoldsEachHeaderAsSent(t *testing.T) {
 func TestUnionOfARowWithHeaders(t *testing.T) {
 	t.Run("a table row", func(t *testing.T) {
 		tb := fixtureTable(t)
-		row(tb, "jobs.list").Headers = reflect.TypeFor[agentHeaders]()
+		row(tb, "jobs.all").Headers = reflect.TypeFor[agentHeaders]()
 		got, err := httpwire.Derive(tb, guardCodes)
 		if err != nil {
 			t.Fatal(err)
 		}
 		want := join([]errcode.Code{"bad_query", "bad_header", "idempotency_key_unsupported", "upgrade_required", "auth_required"}, everyRow)
-		if e := row(got, "jobs.list").Errors; !slices.Equal(e, want) {
+		if e := row(got, "jobs.all").Errors; !slices.Equal(e, want) {
 			t.Errorf("Errors = %v, want %v", e, want)
 		}
 	})
@@ -486,7 +486,7 @@ func oneHeader(ft reflect.Type, tag string) reflect.Type {
 }
 
 func headers(t reflect.Type) func(*httpwire.Table) {
-	return edit("jobs.list", func(ep *httpwire.Endpoint) { ep.Headers = t })
+	return edit("jobs.all", func(ep *httpwire.Endpoint) { ep.Headers = t })
 }
 
 func TestDeriveRefusesHeaders(t *testing.T) {
@@ -494,42 +494,42 @@ func TestDeriveRefusesHeaders(t *testing.T) {
 	cases := map[string]refusal{
 		"the table's ClientHeader": {
 			headers(oneHeader(text, `header:"fixture-version"`)),
-			[]string{`row "jobs.list": Headers field "Fixture-Version" names the table's ClientHeader`},
+			[]string{`row "jobs.all": Headers field "Fixture-Version" names the table's ClientHeader`},
 		},
 		"a field with no header tag": {
 			headers(reflect.TypeFor[struct{ V sessionToken }]()),
-			[]string{`row "jobs.list": Headers field V names no header`},
+			[]string{`row "jobs.all": Headers field V names no header`},
 		},
 		"a header tag with no name": {
 			headers(oneHeader(text, `header:",omitempty"`)),
-			[]string{`row "jobs.list": Headers field V names no header`},
+			[]string{`row "jobs.all": Headers field V names no header`},
 		},
 		"a name outside the token grammar": {
 			headers(oneHeader(text, `header:"Bad Header"`)),
-			[]string{`row "jobs.list": Headers field V names "Bad Header", which is not a header name`},
+			[]string{`row "jobs.all": Headers field V names "Bad Header", which is not a header name`},
 		},
 		"one header named twice": {headers(reflect.TypeFor[struct {
 			A sessionToken `header:"X-Thing"`
 			B sessionToken `header:"x-thing"`
-		}]()), []string{`row "jobs.list": Headers field "X-Thing" is declared twice`}},
+		}]()), []string{`row "jobs.all": Headers field "X-Thing" is declared twice`}},
 		"a field outside the binder set": {
 			headers(oneHeader(reflect.TypeFor[float64](), `header:"X-Thing"`)),
-			[]string{`row "jobs.list": Headers field "X-Thing" is float64, outside the types a header value parses into`},
+			[]string{`row "jobs.all": Headers field "X-Thing" is float64, outside the types a header value parses into`},
 		},
 		"a list": {
 			headers(oneHeader(reflect.TypeFor[heldPaths](), `header:"X-Thing"`)),
-			[]string{`row "jobs.list": Headers field "X-Thing" is a list; a header takes one value`},
+			[]string{`row "jobs.all": Headers field "X-Thing" is a list; a header takes one value`},
 		},
 		"a cursor": {
 			headers(oneHeader(reflect.TypeFor[httpwire.Cursor](), `header:"X-Thing"`)),
-			[]string{`row "jobs.list": Headers field "X-Thing" is an httpwire.Cursor`},
+			[]string{`row "jobs.all": Headers field "X-Thing" is an httpwire.Cursor`},
 		},
 		"a Refusal outside the code grammar": {
 			headers(oneHeader(reflect.TypeFor[badRefusal](), `header:"X-Thing"`)),
-			[]string{`row "jobs.list"`, `Refusal "Not-A-Code"`},
+			[]string{`row "jobs.all"`, `Refusal "Not-A-Code"`},
 		},
-		"Headers not a struct": {headers(reflect.TypeFor[string]()), []string{`row "jobs.list": Headers string is not a struct`}},
-		"Headers is None":      {headers(reflect.TypeFor[httpwire.None]()), []string{`row "jobs.list": Headers is httpwire.None`}},
+		"Headers not a struct": {headers(reflect.TypeFor[string]()), []string{`row "jobs.all": Headers string is not a struct`}},
+		"Headers is None":      {headers(reflect.TypeFor[httpwire.None]()), []string{`row "jobs.all": Headers is httpwire.None`}},
 	}
 	// RFC 9110 sections 7.6.1 and 8, httputil's hop-by-hop list, and the
 	// headers the binder reads itself.
@@ -543,7 +543,7 @@ func TestDeriveRefusesHeaders(t *testing.T) {
 	} {
 		cases["the owned header "+tag] = refusal{
 			headers(oneHeader(text, `header:"`+tag+`"`)),
-			[]string{`row "jobs.list": Headers field "` + canonical + `" names a header httpwire or the platform owns`},
+			[]string{`row "jobs.all": Headers field "` + canonical + `" names a header httpwire or the platform owns`},
 		}
 	}
 	runRefusals(t, cases)
@@ -660,7 +660,7 @@ func TestCheckHeaders(t *testing.T) {
 				if !strings.Contains(errs[i].Error(), w) {
 					t.Errorf("error %d %q does not hold %q", i, errs[i], w)
 				}
-				if derr == nil || !strings.Contains(derr.Error(), `row "jobs.list": `+errs[i].Error()) {
+				if derr == nil || !strings.Contains(derr.Error(), `row "jobs.all": `+errs[i].Error()) {
 					t.Errorf("Derive = %v, which does not give %q", derr, errs[i])
 				}
 			}

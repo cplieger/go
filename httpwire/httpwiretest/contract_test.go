@@ -30,7 +30,7 @@ func passingCases(t testing.TB) []httpwiretest.Case {
 		{Row: "probe.get", Request: request(t, http.MethodHead, "/api/probe?missing", "")},
 		{Row: "probe.make", Request: post},
 		{Row: "probe.make", Request: request(t, http.MethodPost, "/api/probe?again", "")},
-		{Row: "probe.drop", Request: request(t, http.MethodDelete, "/api/probe", "")},
+		{Row: "probe.delete", Request: request(t, http.MethodDelete, "/api/probe", "")},
 		{Row: "probe.queue", Request: request(t, http.MethodPost, "/api/probe/queue", "")},
 		{Row: "probe.file", Request: request(t, http.MethodGet, "/api/probe/file", "")},
 		{Row: "probe.away", Request: request(t, http.MethodGet, "/api/probe/away", "")},
@@ -104,7 +104,7 @@ func TestContractFailsAnAnswerOutsideItsShapes(t *testing.T) {
 			s: script{body: "a,b\n", header: map[string]string{"Content-Type": "text/plain"}}, want: []string{"Content-Type", "text/csv"},
 		},
 		"a body on a bodiless status": {
-			key: "DELETE /api/probe", row: "probe.drop", check: "/api/probe",
+			key: "DELETE /api/probe", row: "probe.delete", check: "/api/probe",
 			s: script{status: http.StatusNoContent, body: "x", noJSONC: true}, want: []string{"body"},
 		},
 		"a body on a bodiless 202": {

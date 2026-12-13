@@ -116,7 +116,7 @@ func TestTheHintFollowsThePrincipal(t *testing.T) {
 		"the router's not_found": {http.MethodGet, "/api/nope", "", nil, "-"},
 		"the router's 405":       {http.MethodDelete, "/api/jobs", "", nil, "-"},
 		"the hold's refusal":     {http.MethodGet, "/api/events/wait", "", []string{hHold, "held_limit"}, driveHint},
-		"a cross-origin write":   {http.MethodPatch, "/api/settings", `{"name":"x"}`, []string{"If-Match", fixtureIfMatch, "Cookie", "sid=s1", "Sec-Fetch-Site", "cross-site"}, "-"},
+		"a cross-origin write":   {http.MethodPut, "/api/settings", `{"name":"x"}`, []string{"If-Match", fixtureIfMatch, "Cookie", "sid=s1", "Sec-Fetch-Site", "cross-site"}, "-"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newDrive(t)
@@ -235,7 +235,7 @@ func TestDeriveSetsCredential(t *testing.T) {
 		row  string
 		want []string
 	}{
-		"a JSON read":        {"jobs.list", []string{`row "jobs.list": SetsCredential is set only on a Raw or Redirect row`}},
+		"a JSON read":        {"jobs.all", []string{`row "jobs.all": SetsCredential is set only on a Raw or Redirect row`}},
 		"a Keyed JSON write": {"jobs.start", []string{`row "jobs.start": a Keyed row is not SetsCredential`, `row "jobs.start": SetsCredential is set only`}},
 		"a Raw write":        {"archive.export", nil},
 		"a Redirect read":    {"auth.sso", nil},

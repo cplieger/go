@@ -113,11 +113,11 @@ func TestLibraryCodesPreLookup(t *testing.T) {
 // answered internal_not_run and logged.
 func TestTheWriterHoldsTheWireStageToPreLookupCodes(t *testing.T) {
 	f := newDrive(t)
-	rec := answer(f, request(http.MethodGet, "/api/events/wait", "", hHold, "job_busy"))
+	rec := answer(f, request(http.MethodGet, "/api/events/wait", "", hHold, "job_running"))
 	if rec.Code != http.StatusInternalServerError || codeOf(t, rec) != "internal_not_run" {
-		t.Errorf("a hold's job_busy answered %d %s, want 500 internal_not_run", rec.Code, rec.Body)
+		t.Errorf("a hold's job_running answered %d %s, want 500 internal_not_run", rec.Code, rec.Body)
 	}
-	if !f.log.has("ERROR", "job_busy") {
+	if !f.log.has("ERROR", "job_running") {
 		t.Errorf("the unflagged code at wire was not logged: %v", f.log.all())
 	}
 	rec = answer(f, request(http.MethodGet, "/api/events/wait", "", hHold, "held_limit"))
@@ -125,9 +125,9 @@ func TestTheWriterHoldsTheWireStageToPreLookupCodes(t *testing.T) {
 		t.Errorf("a hold's PreLookup held_limit answered %d %s, want it unchanged", rec.Code, rec.Body)
 	}
 	tb := f.api.Table()
-	jobs := tb.Endpoints[slices.IndexFunc(tb.Endpoints, func(ep httpwire.Endpoint) bool { return ep.Name == "jobs.list" })]
+	jobs := tb.Endpoints[slices.IndexFunc(tb.Endpoints, func(ep httpwire.Endpoint) bool { return ep.Name == "jobs.all" })]
 	if !slices.Contains(jobs.Errors, "bad_query") {
-		t.Fatal("jobs.list does not take a query")
+		t.Fatal("jobs.all does not take a query")
 	}
 	rec = answer(f, request(http.MethodGet, "/api/jobs?state="+strings.Repeat("s", 17), ""))
 	if codeOf(t, rec) != "bad_query" {
@@ -139,10 +139,10 @@ func TestTheWriterHoldsTheWireStageToPreLookupCodes(t *testing.T) {
 // naming the code.
 func TestNewRefusesAGuardCodeNotPreLookup(t *testing.T) {
 	c := newCase(t)
-	c.opts["guard"] = httpwire.WithGuard(codesGuard{fixtureGuard{}, []errcode.Code{"auth_required", "job_busy"}})
+	c.opts["guard"] = httpwire.WithGuard(codesGuard{fixtureGuard{}, []errcode.Code{"auth_required", "job_running"}})
 	_, err := c.build()
-	if err == nil || !strings.Contains(err.Error(), `"job_busy"`) || strings.Contains(err.Error(), `"auth_required"`) {
-		t.Errorf("New = %v; want a refusal naming job_busy alone", err)
+	if err == nil || !strings.Contains(err.Error(), `"job_running"`) || strings.Contains(err.Error(), `"auth_required"`) {
+		t.Errorf("New = %v; want a refusal naming job_running alone", err)
 	}
 }
 
@@ -192,7 +192,7 @@ var statedOutcome = map[errcode.Code]outcome{
 	"bad_query": slotNoRun, "invalid_path": slotNoRun, "invalid_body": slotNoRun,
 	"idempotency_key_reused":         slotNoRun,
 	"idempotency_credential_changed": slotNoRun, "idempotency_in_flight": slotNoRun,
-	"job_missing": rowsOwn, "job_busy": rowsOwn, "stale_version": rowsOwn, "auth_bad_request": rowsOwn,
+	"job_missing": rowsOwn, "job_running": rowsOwn, "stale_version": rowsOwn, "auth_bad_request": rowsOwn,
 	"internal_error": mayHaveRun, "outcome_unknown": mayHaveRun, "upload_over_cap": mayHaveRun,
 }
 
@@ -271,8 +271,8 @@ func TestReadRowGuardCode(t *testing.T) {
 	}{
 		"a listing GET row's handler returning it":  {"jobs.get", http.MethodGet, "/api/jobs/a", "", nil, true, false, http.StatusForbidden, "auth_forbidden"},
 		"a listing Stream row's handler writing it": {"live.stream", http.MethodGet, "/api/stream", "", nil, true, true, http.StatusForbidden, "auth_forbidden"},
-		"a GET row that does not list it":           {"jobs.list", http.MethodGet, "/api/jobs", "", nil, false, false, http.StatusInternalServerError, "internal_error"},
-		"a write row's handler returning it":        {"settings.save", http.MethodPatch, "/api/settings", `{"name":"x"}`, []string{"If-Match", fixtureIfMatch}, false, false, http.StatusInternalServerError, "internal_error"},
+		"a GET row that does not list it":           {"jobs.all", http.MethodGet, "/api/jobs", "", nil, false, false, http.StatusInternalServerError, "internal_error"},
+		"a write row's handler returning it":        {"settings.save", http.MethodPut, "/api/settings", `{"name":"x"}`, []string{"If-Match", fixtureIfMatch}, false, false, http.StatusInternalServerError, "internal_error"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := newCase(t)
@@ -288,7 +288,7 @@ func TestReadRowGuardCode(t *testing.T) {
 				}))
 			case tc.row == "jobs.get":
 				c.binds[tc.row] = httpwire.Bind(tc.row, func(context.Context, httpwire.Call[jobParams, noQ, noB, noH]) (job, error) { return job{}, forbidden })
-			case tc.row == "jobs.list":
+			case tc.row == "jobs.all":
 				c.binds[tc.row] = httpwire.Bind(tc.row, func(context.Context, httpwire.Call[noP, jobQuery, noB, noH]) ([]job, error) { return nil, forbidden })
 			default:
 				c.binds[tc.row] = httpwire.Bind(tc.row, func(context.Context, httpwire.Call[noP, noQ, otherBody, noH]) (httpwire.None, error) {

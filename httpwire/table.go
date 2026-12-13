@@ -21,9 +21,11 @@ type Endpoint struct {
 
 	// Name is "<area>.<verb>", two or more dot-separated segments of lowercase
 	// snake case, unique in the table: the operation id and the generated
-	// client function's name.
+	// client function's name. A reserved verb (list, get, create, save,
+	// delete, start, cancel, stream) binds the row's shape, and any other
+	// verb makes a GET or a POST row.
 	Name string
-	// Method is GET, POST, PUT, PATCH or DELETE; a GET row also answers HEAD.
+	// Method is GET, POST, PUT or DELETE; a GET row also answers HEAD.
 	Method string
 	// Path is relative to the table's Prefix, which New prepends: "/" then
 	// literal segments and whole-segment {name} wildcards.

@@ -56,7 +56,7 @@
     "/api/settings": {
       "post": {
         "description": "Save settings.",
-        "operationId": "settings.save",
+        "operationId": "settings.change",
         "responses": {
           "204": {
             "description": "No Content"

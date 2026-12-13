@@ -414,14 +414,68 @@ func (c *tableChecker) row(ep *Endpoint) {
 	}
 	c.rowOwners(ep, at)
 	ep.Errors = unionOf(c.t, ep, c.guard)
+	c.verb(ep, at)
 	c.refusalCodes(ep, at)
 	c.codes(ep, at)
 	c.reasons(ep, at)
 }
 
+// reservedVerbs ties each reserved verb to its row shape (app-api-layer.md
+// 1.1); fits reads the row after its union is derived.
+var reservedVerbs = map[string]struct {
+	fits  func(*Endpoint, *Catalog) bool
+	shape string
+}{
+	"list": {func(ep *Endpoint, _ *Catalog) bool { return ep.Method == http.MethodGet && ep.List }, "a GET row with List set"},
+	"get": {func(ep *Endpoint, _ *Catalog) bool {
+		return ep.Method == http.MethodGet && !ep.List && (ep.Kind == JSON || ep.Kind == Raw)
+	}, "a JSON or Raw GET row that is not a List"},
+	verbCreate: {func(ep *Endpoint, _ *Catalog) bool {
+		return ep.Method == http.MethodPost && ep.Kind == JSON && primaryStatus(ep) == http.StatusCreated && len(ep.Successes) == 0
+	}, "a JSON POST row whose one success is 201 with a Location"},
+	"save":   {func(ep *Endpoint, _ *Catalog) bool { return ep.Method == http.MethodPut && ep.IfMatch }, "a PUT row under If-Match"},
+	"delete": {func(ep *Endpoint, _ *Catalog) bool { return ep.Method == http.MethodDelete }, "a DELETE row"},
+	"start": {func(ep *Endpoint, cat *Catalog) bool {
+		if cat == nil {
+			return true
+		}
+		spec, ok := cat.Lookup(codeJobRunning)
+		return ep.Method == http.MethodPost && primaryStatus(ep) == http.StatusAccepted &&
+			slices.Contains(ep.Errors, codeJobRunning) && ok && spec.Status == http.StatusConflict
+	}, "a POST row answering 202, with 409 job_running in its union"},
+	"cancel": {func(ep *Endpoint, _ *Catalog) bool { return ep.Method == http.MethodPost }, "a POST row"},
+	"stream": {func(ep *Endpoint, _ *Catalog) bool { return ep.Method == http.MethodGet && ep.Kind == Stream }, "a GET row of kind Stream"},
+}
+
+// codeJobRunning is the app's code a start row answers while its job runs.
+const codeJobRunning errcode.Code = "job_running"
+
+// verbCreate is the verb whose row answers 201 with a Location.
+const verbCreate = "create"
+
+// verbOf is a row name's last segment.
+func verbOf(name string) string { return name[strings.LastIndexByte(name, '.')+1:] }
+
+// verb holds a reserved verb to its shape and any other verb, a custom
+// method (AIP-136), to a GET or a POST. No shape takes PATCH, so
+// isRowMethod refuses it.
+func (c *tableChecker) verb(ep *Endpoint, at string) {
+	if !isRowName(ep.Name) {
+		return
+	}
+	verb := verbOf(ep.Name)
+	r, reserved := reservedVerbs[verb]
+	switch {
+	case reserved && !r.fits(ep, c.t.Catalog):
+		c.fail("%s: verb %q is reserved for %s", at, verb, r.shape)
+	case !reserved && (ep.Method == http.MethodPut || ep.Method == http.MethodDelete):
+		c.fail("%s: verb %q is a custom method, a GET or a POST row, never %s", at, verb, ep.Method)
+	}
+}
+
 func (c *tableChecker) shape(ep *Endpoint, at string) {
 	if !isRowMethod(ep.Method) {
-		c.fail("%s: method %q is not GET, POST, PUT, PATCH or DELETE", at, ep.Method)
+		c.fail("%s: method %q is not GET, POST, PUT or DELETE", at, ep.Method)
 	}
 	wildcards, err := pathWildcards(ep.Path)
 	if err != nil {
@@ -1228,7 +1282,7 @@ func pattern(prefix string, ep *Endpoint) string { return ep.Method + " " + pref
 
 func isRowMethod(m string) bool {
 	switch m {
-	case http.MethodGet, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
+	case http.MethodGet, http.MethodPost, http.MethodPut, http.MethodDelete:
 		return true
 	}
 	return false

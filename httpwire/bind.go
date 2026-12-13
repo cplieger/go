@@ -304,6 +304,8 @@ func resultProblem(ep *Endpoint, r reflect.Type) string {
 	body := bodyOf(ep)
 	inner, isStatus := statusBody(r)
 	switch {
+	case verbOf(ep.Name) == verbCreate && !isStatus:
+		return fmt.Sprintf("a create row answers 201 with a Location, so the binding's R is httpwire.Status[T] with T %s, not %s", typeName(body), r)
 	case len(ep.Successes) > 0 && !isStatus:
 		return fmt.Sprintf("the row declares Successes, so the binding's R is httpwire.Status[T] with T the row's body %s, not %s", typeName(body), r)
 	case len(ep.Successes) > 0 && !declares(inner, body):

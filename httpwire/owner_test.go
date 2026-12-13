@@ -180,7 +180,7 @@ func TestTableOwners(t *testing.T) {
 			return &httpwire.Error{Code: code, Detail: incompleteDetail{Missing: err.(*incompleteError).Missing}}
 		}}})
 	}
-	rowOwn := typedOwner([]httpwire.OwnerCode{{Type: incompleteType, Code: "job_busy"}})
+	rowOwn := typedOwner([]httpwire.OwnerCode{{Type: incompleteType, Code: "job_running"}})
 	rowOwn.Name = "row"
 	for name, tc := range map[string]struct {
 		codes    []errcode.Code
@@ -198,7 +198,7 @@ func TestTableOwners(t *testing.T) {
 			log: []string{"ERROR", "row=jobs.get", "error_type=*httpwire_test.incompleteError", "table_code=setup_incomplete"},
 		},
 		"the row's own owner wins": {
-			codes: []errcode.Code{"setup_incomplete"}, rowOwner: rowOwn, status: http.StatusConflict, code: "job_busy",
+			codes: []errcode.Code{"setup_incomplete"}, rowOwner: rowOwn, status: http.StatusConflict, code: "job_running",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

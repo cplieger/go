@@ -164,7 +164,7 @@ func headToCredential(r *http.Request, rt *route) bool {
 }
 
 // allowMethods is sorted, as Allow lists them.
-var allowMethods = []string{http.MethodDelete, http.MethodGet, http.MethodHead, http.MethodPatch, http.MethodPost, http.MethodPut}
+var allowMethods = []string{http.MethodDelete, http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut}
 
 // allowed lists the methods some row answers on r's path; the mux matches
 // a GET pattern for HEAD too.

@@ -99,7 +99,7 @@ func TestJSONAndRefusalsAreNoStore(t *testing.T) {
 		status int
 	}{
 		"a JSON 200":       {request(http.MethodGet, "/api/jobs/abc", ""), http.StatusOK},
-		"a JSON 204":       {request(http.MethodPatch, "/api/settings", `{"name":"x"}`, "If-Match", fixtureIfMatch), http.StatusNoContent},
+		"a JSON 204":       {request(http.MethodPut, "/api/settings", `{"name":"x"}`, "If-Match", fixtureIfMatch), http.StatusNoContent},
 		"a replay":         {start(testKey("cache")), http.StatusAccepted},
 		"a 404":            {request(http.MethodGet, "/api/nope", ""), http.StatusNotFound},
 		"a 405":            {request(http.MethodDelete, "/api/jobs", ""), http.StatusMethodNotAllowed},

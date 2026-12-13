@@ -1,0 +1,153 @@
+package httpwire_test
+
+import (
+	"context"
+	"net/http"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/httpwire"
+)
+
+// TestReservedVerbShapes holds each reserved verb to its row shape and
+// every other verb to a GET or a POST (app-api-layer.md 1.1; owner 8 Dec,
+// fleet cross-review 8792; a create row's only success, owner 10 Dec; the
+// stream verb, owner 9 Dec).
+func TestReservedVerbShapes(t *testing.T) {
+	jsonGet := httpwire.Endpoint{Method: http.MethodGet, Response: reflect.TypeFor[job]()}
+	post := httpwire.Endpoint{Method: http.MethodPost, Request: reflect.TypeFor[startRequest](), Response: reflect.TypeFor[job]()}
+	with := func(ep httpwire.Endpoint, f func(*httpwire.Endpoint)) httpwire.Endpoint { f(&ep); return ep }
+	listRow := httpwire.Endpoint{
+		Method: http.MethodGet, Query: reflect.TypeFor[entryQuery](), Response: reflect.TypeFor[httpwire.List[entry]](), List: true,
+	}
+	created := with(post, func(e *httpwire.Endpoint) { e.Status = http.StatusCreated })
+	started := with(post, func(e *httpwire.Endpoint) {
+		e.Status, e.Response, e.Codes = http.StatusAccepted, nil, []errcode.Code{"job_running"}
+	})
+	saved := httpwire.Endpoint{Method: http.MethodPut, Request: reflect.TypeFor[otherBody](), IfMatch: true}
+	stream := httpwire.Endpoint{Method: http.MethodGet, Kind: httpwire.Stream, Events: []httpwire.Event{{Name: "changed", Data: reflect.TypeFor[changed]()}}}
+	cases := map[string]struct {
+		verb string
+		ep   httpwire.Endpoint
+		want string // "" accepts
+	}{
+		"list on a List row":             {"list", listRow, ""},
+		"list on a GET that is not List": {"list", jsonGet, `verb "list" is reserved for a GET row with List set`},
+		"get on a JSON GET":              {"get", jsonGet, ""},
+		"get on a Raw GET":               {"get", httpwire.Endpoint{Method: http.MethodGet, Kind: httpwire.Raw, ContentTypes: []string{"text/csv"}}, ""},
+		"get on a List row":              {"get", listRow, `verb "get" is reserved for a JSON or Raw GET row that is not a List`},
+		"get on a POST":                  {"get", post, `verb "get" is reserved`},
+		"get on a Stream row":            {"get", stream, `verb "get" is reserved`},
+		"create answering 201":           {"create", created, ""},
+		"create answering 200":           {"create", post, `verb "create" is reserved for a JSON POST row whose one success is 201`},
+		"create with another success": {"create", with(created, func(e *httpwire.Endpoint) {
+			e.Successes = []httpwire.Success{{Status: http.StatusOK, Response: reflect.TypeFor[job]()}}
+		}), `verb "create" is reserved`},
+		"create on a PUT":                      {"create", with(created, func(e *httpwire.Endpoint) { e.Method = http.MethodPut }), `verb "create" is reserved`},
+		"save on a PUT under IfMatch":          {"save", saved, ""},
+		"save on a PUT with no IfMatch":        {"save", with(saved, func(e *httpwire.Endpoint) { e.IfMatch = false }), `verb "save" is reserved for a PUT row under If-Match`},
+		"save on a PATCH":                      {"save", with(saved, func(e *httpwire.Endpoint) { e.Method = http.MethodPatch }), `verb "save" is reserved`},
+		"delete on a DELETE":                   {"delete", httpwire.Endpoint{Method: http.MethodDelete}, ""},
+		"delete on a POST":                     {"delete", httpwire.Endpoint{Method: http.MethodPost}, `verb "delete" is reserved for a DELETE row`},
+		"start answering 202 with job_running": {"start", started, ""},
+		"start answering 200":                  {"start", with(started, func(e *httpwire.Endpoint) { e.Status, e.Response = 0, reflect.TypeFor[job]() }), `verb "start" is reserved for a POST row answering 202, with 409 job_running in its union`},
+		"start with no job_running":            {"start", with(started, func(e *httpwire.Endpoint) { e.Codes = nil }), `verb "start" is reserved`},
+		"cancel on a POST":                     {"cancel", httpwire.Endpoint{Method: http.MethodPost}, ""},
+		"cancel on a DELETE":                   {"cancel", httpwire.Endpoint{Method: http.MethodDelete}, `verb "cancel" is reserved for a POST row`},
+		"stream on a Stream row":               {"stream", stream, ""},
+		"stream on a JSON GET":                 {"stream", jsonGet, `verb "stream" is reserved for a GET row of kind Stream`},
+		"a custom verb on a GET":               {"history", jsonGet, ""},
+		"a custom verb on a POST":              {"stop_now", httpwire.Endpoint{Method: http.MethodPost}, ""},
+		"a custom verb on a PUT":               {"rename", with(saved, func(e *httpwire.Endpoint) { e.IfMatch = false }), `verb "rename" is a custom method, a GET or a POST row, never PUT`},
+		"a custom verb on a DELETE":            {"purge", httpwire.Endpoint{Method: http.MethodDelete}, `verb "purge" is a custom method, a GET or a POST row, never DELETE`},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			ep := c.ep
+			ep.Name, ep.Path, ep.Summary, ep.Description, ep.Access = "items."+c.verb, "/items", "Go", "Does it.", public
+			tb := &httpwire.Table{Catalog: runningCatalog(t, http.StatusConflict), Endpoints: []httpwire.Endpoint{ep}}
+			_, err := httpwire.Derive(tb, guardCodes)
+			switch {
+			case c.want == "" && err != nil:
+				t.Fatalf("Derive refused the row: %v", err)
+			case c.want != "" && err == nil:
+				t.Fatal("Derive accepted the row")
+			case c.want != "" && !strings.Contains(err.Error(), `row "items.`+c.verb+`": `+c.want):
+				t.Errorf("error %q does not hold %q", err, c.want)
+			}
+		})
+	}
+}
+
+// TestAStartRowsJobRunningIs409 holds a start row's job_running to 409
+// (app-api-layer.md 1.1).
+func TestAStartRowsJobRunningIs409(t *testing.T) {
+	tb := &httpwire.Table{Catalog: runningCatalog(t, http.StatusUnprocessableEntity), Endpoints: []httpwire.Endpoint{{
+		Name: "items.start", Method: http.MethodPost, Path: "/items", Summary: "Go", Description: "Does it.", Access: public,
+		Request: reflect.TypeFor[startRequest](), Status: http.StatusAccepted, Codes: []errcode.Code{"job_running"},
+	}}}
+	_, err := httpwire.Derive(tb, guardCodes)
+	if want := `row "items.start": verb "start" is reserved for a POST row answering 202, with 409 job_running in its union`; err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("Derive = %v, want %q", err, want)
+	}
+}
+
+// runningCatalog holds the fixture's codes with job_running at status.
+func runningCatalog(t *testing.T, status int) *httpwire.Catalog {
+	t.Helper()
+	specs := fixtureSpecs()
+	specs["job_running"] = httpwire.Spec{Status: status, Remediation: "Wait for the job to end."}
+	return newCatalog(t, specs)
+}
+
+// TestACreateRowAnswersLocation holds a create row to its 201 with a
+// Location (app-api-layer.md 1.1): its binding answers httpwire.Status[T],
+// and a 201 with no Location is answered internal_error.
+func TestACreateRowAnswersLocation(t *testing.T) {
+	createRow := httpwire.Endpoint{
+		Name: "notes.create", Method: http.MethodPost, Path: "/notes", Summary: "Create a note", Description: "Creates a note.",
+		Request: reflect.TypeFor[startRequest](), Response: reflect.TypeFor[job](), Status: http.StatusCreated, Access: public,
+	}
+	cases := map[string]struct {
+		bind     httpwire.Binding
+		buildErr string
+		status   int
+		location string
+	}{
+		"with a Location": {bind: httpwire.Bind("notes.create", func(context.Context, httpwire.Call[noP, noQ, startRequest, noH]) (httpwire.Status[job], error) {
+			return httpwire.Status[job]{Body: job{ID: "n1"}, Location: "/api/notes/n1"}, nil
+		}), status: http.StatusCreated, location: "/api/notes/n1"},
+		"with no Location": {bind: httpwire.Bind("notes.create", func(context.Context, httpwire.Call[noP, noQ, startRequest, noH]) (httpwire.Status[job], error) {
+			return httpwire.Status[job]{Body: job{ID: "n1"}}, nil
+		}), status: http.StatusInternalServerError},
+		"a binding that cannot set one": {bind: httpwire.Bind("notes.create", func(context.Context, httpwire.Call[noP, noQ, startRequest, noH]) (job, error) {
+			return job{ID: "n1"}, nil
+		}), buildErr: `row "notes.create": a create row answers 201 with a Location, so the binding's R is httpwire.Status[T]`},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			c := newCase(t)
+			c.tb.Endpoints = append(c.tb.Endpoints, createRow)
+			c.extra = append(c.extra, tc.bind)
+			api, err := c.build()
+			if tc.buildErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.buildErr) {
+					t.Fatalf("New error %v does not hold %q", err, tc.buildErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("New: %v", err)
+			}
+			rec := answer(api, request(http.MethodPost, "/api/notes", `{"kind":"x"}`))
+			if rec.Code != tc.status || rec.Header().Get("Location") != tc.location {
+				t.Errorf("answer %d with Location %q, want %d with %q", rec.Code, rec.Header().Get("Location"), tc.status, tc.location)
+			}
+			if tc.status == http.StatusInternalServerError && codeOf(t, rec) != "internal_error" {
+				t.Errorf("code %q, want internal_error", codeOf(t, rec))
+			}
+		})
+	}
+}

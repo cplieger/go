@@ -52,7 +52,7 @@ func drivePrincipal(r *http.Request) httpwire.Principal {
 }
 
 // reasonOf is the reason a scripted refusal carries, from its row's set.
-var reasonOf = map[errcode.Code]string{"job_busy": "running", "auth_bad_request": "name"}
+var reasonOf = map[errcode.Code]string{"job_running": "running", "auth_bad_request": "name"}
 
 // driveFixture serves fixtureTable with every collaborator scripted.
 type driveFixture struct {
@@ -134,7 +134,7 @@ func newDriveWith(t *testing.T, edit func(tb *httpwire.Table)) *driveFixture {
 	f.catalog = c.tb.Catalog
 	archivePublic := row(c.tb, "archive.export").Access.Class == httpwire.Public
 	big := strings.Repeat("x", 2<<10)
-	c.binds["jobs.list"] = httpwire.Bind("jobs.list", func(ctx context.Context, _ httpwire.Call[noP, jobQuery, noB, noH]) ([]job, error) {
+	c.binds["jobs.all"] = httpwire.Bind("jobs.all", func(ctx context.Context, _ httpwire.Call[noP, jobQuery, noB, noH]) ([]job, error) {
 		return []job{}, f.handlerError(answerOf(ctx))
 	})
 	c.binds["jobs.get"] = httpwire.Bind("jobs.get", func(ctx context.Context, _ httpwire.Call[jobParams, noQ, noB, noH]) (job, error) {
@@ -238,10 +238,10 @@ type rowTarget struct {
 }
 
 var driveTargets = map[string]rowTarget{
-	"jobs.list":      {http.MethodGet, "/api/jobs", "", nil},
+	"jobs.all":       {http.MethodGet, "/api/jobs", "", nil},
 	"jobs.get":       {http.MethodGet, "/api/jobs/a", "", nil},
 	"jobs.start":     {http.MethodPost, "/api/jobs", `{"kind":"a"}`, []string{"Idempotency-Key", testKey("k")}},
-	"settings.save":  {http.MethodPatch, "/api/settings", `{"name":"x"}`, []string{"If-Match", fixtureIfMatch}},
+	"settings.save":  {http.MethodPut, "/api/settings", `{"name":"x"}`, []string{"If-Match", fixtureIfMatch}},
 	"archive.export": {http.MethodPost, "/api/archive", "", nil},
 	"events.wait":    {http.MethodGet, "/api/events/wait", "", nil},
 	"live.stream":    {http.MethodGet, "/api/stream", "", nil},
@@ -397,12 +397,12 @@ func driveEveryRow(d *drove, ep httpwire.Endpoint) {
 
 // driveRowFeatures draws the codes each row's own features bring.
 func driveRowFeatures(d *drove) {
-	d.send("jobs.list", "internal_error", header(hHandler, "stray"))
+	d.send("jobs.all", "internal_error", header(hHandler, "stray"))
 	d.send("settings.save", "internal_error", header(hHandler, "stray"))
 	d.send("events.wait", "internal_error", header(hHandler, "stray"))
 	d.send("archive.export", "internal_error", header(hHandler, "panic"))
 	d.send("live.stream", "internal_error", header(hHandler, "panic"))
-	d.send("jobs.list", "bad_query", func(tg *rowTarget) { tg.path += "?state=" + strings.Repeat("s", 17) })
+	d.send("jobs.all", "bad_query", func(tg *rowTarget) { tg.path += "?state=" + strings.Repeat("s", 17) })
 	d.send("jobs.get", "invalid_path", func(tg *rowTarget) { tg.path = "/api/jobs/" + strings.Repeat("i", 65) })
 	d.send("jobs.get", "not_found", func(tg *rowTarget) { tg.path = "/api/jobs/%2E%2E" })
 	d.send("jobs.get", "job_missing", header(hHandler, "ErrJobMissing"))
@@ -442,8 +442,8 @@ func driveKeyed(d *drove) {
 	d.send(row, "bad_body", func(tg *rowTarget) { tg.body = `{` })
 	d.send(row, "invalid_body", func(tg *rowTarget) { tg.body = `{"kind":1}` })
 	d.send(row, "body_too_large", func(tg *rowTarget) { tg.body = `{"kind":"` + strings.Repeat("k", 64<<10) + `"}` })
-	d.send(row, "job_busy", func(tg *rowTarget) {
-		tg.header = []string{"Idempotency-Key", testKey("busy"), hHandler, "job_busy", hCred, "s:busy"}
+	d.send(row, "job_running", func(tg *rowTarget) {
+		tg.header = []string{"Idempotency-Key", testKey("busy"), hHandler, "job_running", hCred, "s:busy"}
 	})
 	d.send(row, "idempotency_key_required", func(tg *rowTarget) { tg.header = nil })
 	d.send(row, "idempotency_key_invalid", func(tg *rowTarget) { tg.header = []string{"Idempotency-Key", "k"} })

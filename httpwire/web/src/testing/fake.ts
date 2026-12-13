@@ -156,7 +156,7 @@ const WIRE = /^[0-9a-f]{16}$/;
 const BODILESS = new Set([204, 205, 304]);
 const ACCOUNT_EXPECT = "Account-Expect";
 const ACCOUNT_HINT = "Account-Hint";
-const ALLOW_METHODS = ["DELETE", "GET", "HEAD", "PATCH", "POST", "PUT"];
+const ALLOW_METHODS = ["DELETE", "GET", "HEAD", "POST", "PUT"];
 
 type Params = Readonly<Record<string, string>>;
 type Matcher = (pathname: string) => Record<string, string> | undefined;

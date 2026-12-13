@@ -95,7 +95,7 @@ func keyedTable(t testing.TB) *httpwire.Table {
 			{
 				Name: "jobs.start", Method: http.MethodPost, Path: "/jobs", Summary: "Start a job", Description: "Start a job.",
 				Request: reflect.TypeFor[jobBody](), Response: reflect.TypeFor[jobAnswer](), Status: http.StatusAccepted,
-				Access: session, Keyed: true, Codes: jobCodes,
+				Access: session, Keyed: true, Codes: append([]errcode.Code{"job_running"}, jobCodes...),
 			},
 			{
 				Name: "jobs.quick", Method: http.MethodPost, Path: "/jobs/quick", Summary: "Run a quick job", Description: "Run a quick job.",
