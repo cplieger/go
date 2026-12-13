@@ -541,8 +541,9 @@ func strs(re *syntax.Regexp, prefix string, left *int) ([]string, bool) {
 		return concatStrs(re.Sub, prefix, left)
 	case syntax.OpAlternate:
 		return altStrs(re.Sub, prefix, left)
+	default:
+		return nil, false
 	}
-	return nil, false
 }
 
 // leaf answers s alone, charging its bytes to left, or false once left is
