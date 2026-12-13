@@ -10,8 +10,9 @@ import (
 )
 
 // reactiveCopy is a frozen copy of @cplieger/reactive's /fetch sources, the
-// transport the generated client imports, at reactiveCommit, with the
-// package.json it was published with.
+// transport the generated client imports, at reactiveCommit, beside a
+// package.json cut down to the published name, type, side effects, peer
+// range and /fetch export.
 const reactiveCopy = "testdata/ts/reactive"
 
 // reactiveCommit is the cplieger/reactive commit reactiveCopy holds, which
