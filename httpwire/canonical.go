@@ -50,8 +50,9 @@ func canonicalValue(dec *jsontext.Decoder, out []byte) ([]byte, error) {
 		return canonicalString(out, tok.String()), nil
 	case '0':
 		return append(out, canonicalNumber(tok.String())...), nil
+	default:
+		return append(out, tok.String()...), nil
 	}
-	return append(out, tok.String()...), nil
 }
 
 func canonicalObject(dec *jsontext.Decoder, out []byte) ([]byte, error) {

@@ -147,8 +147,9 @@ func schemeDocument(s httpwire.Scheme) map[string]any {
 		return map[string]any{kwType: "http", "scheme": "bearer"}
 	case httpwire.SchemeMutualTLS:
 		return map[string]any{kwType: "mutualTLS"}
+	default:
+		return nil
 	}
-	return nil
 }
 
 // tableRows is every row of t.

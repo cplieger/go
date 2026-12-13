@@ -344,6 +344,8 @@ func (g *generator) reqDecode(f *fieldInfo, path string, used *usedIdents) strin
 		return "reqOneOf(o, \"" + wn + "\", " + enumConstName(f.GoTypeName) + at
 	case kindStruct:
 		return decoderName(f.GoTypeName) + "(" + wholeRead(f, wn, path, used) + ")"
+	case kindRefused, kindString, kindNumber, kindInt, kindUint, kindBool, kindQuoted, kindTime:
+		// A primitive reads through its helper below.
 	}
 	helper := primHelpers[f.Kind]
 	used.helper(helper)
@@ -460,6 +462,8 @@ func (g *generator) elemDecode(elem *fieldInfo, wn, path string, used *usedIdent
 		return "(v) => { if (v === null) return \"\"; " + check
 	case kindRaw:
 		return tsIdentityCast
+	case kindRefused, kindString, kindNumber, kindInt, kindUint, kindBool, kindQuoted, kindTime:
+		// A primitive element is checked by its TypeScript type below.
 	}
 	ts := elem.TSType
 	check := "typeof v !== \"" + ts + "\""
@@ -785,6 +789,8 @@ func (g *generator) arbElemValue(f *fieldInfo) string {
 		return arbBase64
 	case kindRaw:
 		return arbJSON
+	case kindRefused, kindString, kindNumber, kindInt, kindUint, kindBool, kindQuoted, kindTime:
+		// A primitive's arbitrary is built below.
 	}
 	if b := f.checkedBounds(); b != nil {
 		return arbBoundedPrim(f.TSType, b)

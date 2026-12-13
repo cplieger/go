@@ -879,8 +879,9 @@ func nilLimiter(l KeyLimiter) bool {
 	switch v := reflect.ValueOf(l); v.Kind() {
 	case reflect.Pointer, reflect.Map, reflect.Func, reflect.Chan, reflect.Slice, reflect.Interface:
 		return v.IsNil()
+	default:
+		return false
 	}
-	return false
 }
 
 func (c *newChecker) rowOptions(ep *Endpoint) {

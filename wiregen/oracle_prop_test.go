@@ -406,6 +406,8 @@ func dropNullPointers(t reflect.Type, v any) {
 					dropNullPointers(f.Type, e)
 				}
 			}
+		default:
+			// No other kind holds a pointer member.
 		}
 	}
 }

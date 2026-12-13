@@ -1260,6 +1260,20 @@ func (e *astEngine) resolveFieldType(t types.Type, depth int) fieldInfo {
 	return fi
 }
 
+// resolveBasic fills fi from a basic type: its kind and TypeScript type,
+// an integer's range, or the refusal of a kind JSON cannot encode.
+func (e *astEngine) resolveBasic(ut *types.Basic, fi *fieldInfo) {
+	fi.Kind, fi.TSType = basicKind(ut)
+	switch fi.Kind {
+	case kindRefused:
+		fi.refuse("a " + ut.Name() + " has no JSON encoding")
+	case kindInt, kindUint:
+		fi.IntRange = e.integerRange(ut.Kind())
+	case kindString, kindNumber, kindBool, kindQuoted, kindBytes, kindTime, kindRaw, kindEnum, kindStruct, kindSlice, kindMap:
+		// basicKind's answer needs nothing more.
+	}
+}
+
 func (e *astEngine) resolveInto(t types.Type, fi *fieldInfo) {
 	if isNamed(types.Unalias(t), "time", "Duration") {
 		fi.refuse("a time.Duration encodes as integer nanoseconds; send int64 milliseconds")
@@ -1278,13 +1292,7 @@ func (e *astEngine) resolveInto(t types.Type, fi *fieldInfo) {
 	case *types.Named:
 		e.resolveNamedType(ut, fi)
 	case *types.Basic:
-		fi.Kind, fi.TSType = basicKind(ut)
-		switch fi.Kind {
-		case kindRefused:
-			fi.refuse("a " + ut.Name() + " has no JSON encoding")
-		case kindInt, kindUint:
-			fi.IntRange = e.integerRange(ut.Kind())
-		}
+		e.resolveBasic(ut, fi)
 	case *types.Slice:
 		e.resolveSliceType(ut, fi)
 	case *types.Map:
@@ -1480,6 +1488,8 @@ func (fi *fieldInfo) needDecoder(t types.Type) {
 		if why := textOnlyDecoder(t); why != "" {
 			fi.InRefusals = append(fi.InRefusals, why)
 		}
+	case codecPtrText:
+		// A pointer-receiver MarshalText is refused before a decoder is needed.
 	}
 }
 
@@ -1543,6 +1553,8 @@ func (c codec) why() string {
 		return "implements json.Marshaler, so encoding/json writes its MarshalJSON output, whose shape is unchecked"
 	case codecPtrText:
 		return "has a pointer-receiver MarshalText, which encoding/json calls only for addressable values, so one field encodes two ways"
+	case codecPlain:
+		return ""
 	}
 	return ""
 }
@@ -1660,6 +1672,8 @@ func (e *astEngine) integerRange(k types.BasicKind) *[2]int64 {
 			k = types.Int32
 		case types.Uint, types.Uintptr:
 			k = types.Uint32
+		default:
+			// Every other kind keeps its own size.
 		}
 	}
 	return kindRange(k)
@@ -1682,8 +1696,9 @@ func kindRange(k types.BasicKind) *[2]int64 {
 		return &[2]int64{0, 1<<32 - 1}
 	case types.Uint, types.Uint64, types.Uintptr:
 		return &[2]int64{0, math.MaxInt64}
+	default:
+		return &[2]int64{math.MinInt64, math.MaxInt64}
 	}
-	return &[2]int64{math.MinInt64, math.MaxInt64}
 }
 
 // mapRef reports that f references a registered named map by name, its value

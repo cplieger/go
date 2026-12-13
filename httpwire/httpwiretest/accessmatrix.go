@@ -289,6 +289,8 @@ func sameShape(s httpwire.Shape, ep *httpwire.Endpoint, c Credential) bool {
 		return s.Principal == httpwire.ShapeSession && scoped
 	case Key:
 		return s.Principal == httpwire.ShapeKey && scoped
+	case None, KeyInvalid:
+		return s.Principal == httpwire.ShapeAnonymous
 	}
 	return s.Principal == httpwire.ShapeAnonymous
 }

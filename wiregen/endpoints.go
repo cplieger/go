@@ -612,6 +612,8 @@ func urlScalar(f *fieldInfo) bool {
 	switch f.Kind {
 	case kindSlice, kindMap, kindStruct, kindRaw, kindBytes, kindRefused:
 		return false
+	case kindString, kindNumber, kindInt, kindUint, kindBool, kindQuoted, kindTime, kindEnum:
+		return true
 	}
 	return true
 }

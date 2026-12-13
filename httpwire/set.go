@@ -55,8 +55,9 @@ func isSetMember(t reflect.Type) bool {
 	case reflect.String, reflect.Bool, reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
 		reflect.Uint, reflect.Uint16, reflect.Uint32, reflect.Uint64:
 		return true
+	default:
+		return false
 	}
-	return false
 }
 
 // memberText is a set member's wire text: a query value as sent, a JSON
@@ -69,8 +70,9 @@ func memberText(v reflect.Value) string {
 		return strconv.FormatBool(v.Bool())
 	case reflect.Uint, reflect.Uint16, reflect.Uint32, reflect.Uint64:
 		return strconv.FormatUint(v.Uint(), 10)
+	default:
+		return strconv.FormatInt(v.Int(), 10)
 	}
-	return strconv.FormatInt(v.Int(), 10)
 }
 
 // sortedTexts is texts sorted with repeats dropped, a set's canonical
@@ -188,6 +190,8 @@ func (s *setSorter) sort(v reflect.Value) {
 		}
 	case reflect.Slice, reflect.Array, reflect.Map:
 		s.sortItems(v)
+	default:
+		// A scalar holds nothing to sort.
 	}
 }
 

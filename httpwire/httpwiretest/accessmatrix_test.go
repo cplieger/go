@@ -178,6 +178,8 @@ func (g matrixGuard) Admit(r *http.Request, row string, a httpwire.Access, _ boo
 			if !g.noScopeError {
 				challenge += `, error="insufficient_scope", scope="` + a.Scope + `"`
 			}
+		default:
+			// Other codes carry no error parameter.
 		}
 		if code != codeScopeRequired && code != codeAuthRequired && code != codeKeyInvalid || g.noChallenge && code != codeScopeRequired {
 			challenge = ""

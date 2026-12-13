@@ -105,8 +105,9 @@ func inBinderSet(t reflect.Type) bool {
 		return ok
 	case reflect.Bool:
 		return true
+	default:
+		return false
 	}
-	return false
 }
 
 // unsafeRangeProblem says why integer type t cannot be a URL or header
@@ -458,6 +459,8 @@ func reached(t reflect.Type) []reflect.Type {
 		out = append(out, t.Key(), t.Elem())
 	case reflect.Slice, reflect.Array:
 		out = append(out, t.Elem())
+	default:
+		// A scalar has no member types.
 	}
 	if u, ok := methodOf[unioned](t); ok {
 		_, cases := u.Cases()

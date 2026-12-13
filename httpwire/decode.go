@@ -571,8 +571,9 @@ func hasMembers(t reflect.Type) bool {
 	switch deref(t).Kind() {
 	case reflect.Struct, reflect.Map, reflect.Slice, reflect.Array, reflect.Interface:
 		return true
+	default:
+		return false
 	}
-	return false
 }
 
 // memberType is struct t's member name's type, nil where t names none.
@@ -827,8 +828,9 @@ func kindFits(t reflect.Type, kind jsontext.Kind) bool {
 		return kind == '['
 	case reflect.Map, reflect.Struct:
 		return kind == '{'
+	default:
+		return true
 	}
-	return true
 }
 
 // ownJSON runs t's own JSON decoder on the value when w.own, since
@@ -1138,8 +1140,9 @@ func nilable(t reflect.Type) bool {
 	switch t.Kind() {
 	case reflect.Pointer, reflect.Slice, reflect.Map, reflect.Interface:
 		return true
+	default:
+		return false
 	}
-	return false
 }
 
 // jsonMember is a struct field as encoding/json reads it: its type, quoted
@@ -1321,24 +1324,27 @@ func emptiable(t reflect.Type) bool {
 		return false
 	case reflect.Array:
 		return t.Len() == 0
+	default:
+		return true
 	}
-	return true
 }
 
 func isIntegerKind(t reflect.Type) bool {
 	switch t.Kind() {
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
 		return true
+	default:
+		return false
 	}
-	return false
 }
 
 func isUnsignedKind(t reflect.Type) bool {
 	switch t.Kind() {
 	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
 		return true
+	default:
+		return false
 	}
-	return false
 }
 
 // isDecimalInteger reports s in the one spelling a ",string" integer and an
