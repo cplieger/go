@@ -49,8 +49,8 @@ type ServerOption func(*http.Server)
 // exhausted fd budget), into slog.Default() at level, resolved as each line is
 // logged. A failed HTTP/2 preface's or TLS handshake's line, whose reason can
 // quote the peer's bytes or the bound address, keeps the remote address and
-// logs the reason's length instead. Without it, ErrorLog stays net/http's
-// standard logger.
+// logs the reason's length instead, except net/http's own plaintext-request
+// reason. Without it, ErrorLog stays net/http's standard logger.
 func WithSlogErrorLog(level slog.Level) ServerOption {
 	return func(s *http.Server) {
 		s.ErrorLog = log.New(defaultLogWriter(level), "", 0)
@@ -226,9 +226,9 @@ func run(ctx context.Context, srv *http.Server, ln net.Listener, subject string,
 	go func() {
 		err := srv.Serve(safeAccept(ln, subject))
 		// Compared by identity, because this value reaches the invariant's
-		// scope: Serve returns this sentinel bare (net/http/server.go:3562,3581)
-		// and every other return is an accept error (net/http/server.go:3594)
-		// wrapping ln's own, whose Is and Unwrap are the caller's code.
+		// scope: Serve returns this sentinel bare (net/http/server.go:3562,3581);
+		// its other returns, an accept error wrapping ln's own (:3596) or the
+		// HTTP/2 setup error (:3557), are compared, never asked.
 		if err == http.ErrServerClosed {
 			err = nil
 		}
@@ -326,7 +326,8 @@ func (s *silentConns) closeAll() {
 // context.DeadlineExceeded still holds; any other error passes through. The
 // expiry is read by identity: Shutdown answers this package's deadline with a
 // bare ctx.Err() (net/http/server.go:3310), and every other error it returns
-// is a listener's own Close error (server.go:3283).
+// is safeAccept's close error (server.go:3283), which names no address and
+// unwraps to the listener's own.
 func graceExpiryError(shutdownErr error) error {
 	if shutdownErr != context.DeadlineExceeded {
 		return shutdownErr

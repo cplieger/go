@@ -1809,7 +1809,7 @@ func (*gatedAcceptListener) Addr() net.Addr { return stubAddr(credAddr) }
 // TestRunReadsTheStandardSentinelsByIdentity pins the serve and shutdown
 // classifications against the caller's own values, which reach both: Serve
 // returns http.ErrServerClosed bare (net/http/server.go:3562,3581) and the
-// served listener's Accept error otherwise (net/http/server.go:3594), while
+// served listener's Accept error otherwise (net/http/server.go:3596), while
 // Shutdown answers a bare ctx.Err() for the grace (net/http/server.go:3310)
 // and the served listener's Close error otherwise (net/http/server.go:3283).
 // Either error wraps the caller's own once.

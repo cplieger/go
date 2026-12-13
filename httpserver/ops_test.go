@@ -689,6 +689,9 @@ func TestRunWithOpsProductFailureReturns(t *testing.T) {
 		if !errors.Is(err, net.ErrClosed) {
 			t.Errorf("RunWithOps = %v, want the product's serve error", err)
 		}
+		if want := "httpserver: the listener of Served 0 could not accept a connection: its listener was closed"; err == nil || !strings.HasPrefix(err.Error(), want) {
+			t.Errorf("RunWithOps = %v, want it to start with %q", err, want)
+		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("RunWithOps did not return after the product listener failed")
 	}
