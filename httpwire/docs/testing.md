@@ -16,7 +16,7 @@ This page covers the `httpwiretest` package and the TypeScript fixtures, for any
 
 Contract never compares a refusal's `request_id` with its `X-Request-Id`, because a replayed answer keeps the first request's `request_id` ([wire.md](wire.md)). Which answers replay, and for whom, is the server's rule ([binder.md](binder.md)).
 
-Each case's request carries its own principal, built by the test. A HEAD answer's body is not read. A case naming no row, a `Stream` row, or a request the API routes to another row fails, so a case always tests the row it names.
+Each case's request carries its own principal, built by the test. On a table with a cookie or mutual-TLS scheme, a write case whose request no gate marked fails, since the binder answers it `internal_not_run` and no handler runs: build it under `httpserver.WithTestAuthority(ctx, host)`. A HEAD answer's body is not read. A case naming no row, a `Stream` row, or a request the API routes to another row fails, so a case always tests the row it names.
 
 `WithSameShape(SameShape{A, B})` serves every case of a read row with `Changes` and no `Personal` mark as both principals, two of one shape that own different records in the fixture store. It fails the row when the guard, which must implement `httpwire.ShapeGuard`, gives the two principals two shapes, refuses either of them, or their answers differ as JSON values, cursors left out. Every such row then needs a case. A read whose rows differ per principal is marked `Personal`, and this check finds the one that is not.
 

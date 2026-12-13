@@ -15,8 +15,9 @@ import (
 
 // IdempotencyKey is the (row, key) a kept answer is held under, and the
 // credential that sent it. Credential is the admitted principal's, as the
-// guard gave it: a non-secret id. A store keys a record by Sum and keeps
-// none of these strings.
+// guard gave it: a non-secret id for the store's own use, which the binder
+// never compares (it compares KeptAnswer.Credential). A store keys a record
+// by Sum and keeps none of these strings.
 type IdempotencyKey struct {
 	Credential string
 	Row        string
@@ -41,7 +42,7 @@ func credentialSum(p Principal) [32]byte {
 }
 
 // kindWords names each principal kind in a credential digest.
-var kindWords = map[ShapeKind]string{ShapeAnonymous: "anonymous", ShapeSession: "session", ShapeKey: "key"}
+var kindWords = map[ShapeKind]string{ShapeSession: "session", ShapeKey: "key"}
 
 func replayHash(parts ...string) [32]byte {
 	return sha256.Sum256([]byte(lengthPrefixed(append([]string{replayRevision}, parts...)...)))

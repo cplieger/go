@@ -177,7 +177,8 @@ func TestContractFailsACaseItCannotCheck(t *testing.T) {
 			httpwiretest.Case{Row: "probe.item", Request: request(t, http.MethodGet, "/api/probe/file", "")},
 			[]string{`row "probe.item"`, "does not reach"},
 		},
-		"no request": {httpwiretest.Case{Row: "probe.get"}, []string{`row "probe.get"`, "no Request"}},
+		"no request":             {httpwiretest.Case{Row: "probe.get"}, []string{`row "probe.get"`, "no Request"}},
+		"a write no gate passed": {ungated(t, runJob(t, `"_____________________k2"`)), []string{`row "jobs.run"`, "WithTestAuthority"}},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -216,6 +217,12 @@ func keyedCase(t testing.TB, row, target, body, key, id string) httpwiretest.Cas
 
 func runJob(t testing.TB, key string) httpwiretest.Case {
 	return keyedCase(t, "jobs.run", "/api/jobs/run", `{"kind":"a"}`, key, "")
+}
+
+// ungated is c with its request's gate authority dropped.
+func ungated(t testing.TB, c httpwiretest.Case) httpwiretest.Case {
+	c.Request = c.Request.WithContext(t.Context())
+	return c
 }
 
 // A replayed refusal is the first run's body, so its request_id names the

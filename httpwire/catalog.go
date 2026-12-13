@@ -76,8 +76,7 @@ const (
 	// CodeUpgradeRequired answers a client below the release the table
 	// requires.
 	CodeUpgradeRequired errcode.Code = "upgrade_required"
-	// CodeHeldLimit answers a Held row past its hold's cap, or a Stream row
-	// past its guard's.
+	// CodeHeldLimit answers a Held row past its hold's cap.
 	CodeHeldLimit errcode.Code = "held_limit"
 	// CodePersonRequired answers an API key on an action only a signed-in
 	// session may take.

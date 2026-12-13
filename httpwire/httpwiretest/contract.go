@@ -106,6 +106,8 @@ type checker struct {
 	mux     *http.ServeMux
 	prefix  string
 	order   []*httpwire.Endpoint
+	// gateChecked is whether the binder refuses a write no gate passed.
+	gateChecked bool
 }
 
 func newChecker(t testing.TB, api *httpwire.API) *checker {
@@ -113,6 +115,8 @@ func newChecker(t testing.TB, api *httpwire.API) *checker {
 	tb := api.Table()
 	c := &checker{t: t, api: api, catalog: tb.Catalog, rows: map[string]*httpwire.Endpoint{}, mux: http.NewServeMux(), prefix: tb.Prefix}
 	c.guard, _ = b.Guard.(httpwire.Guard)
+	n := api.CredentialNames()
+	c.gateChecked = len(n.Cookies) > 0 || n.EveryWrite
 	add := func(ep *httpwire.Endpoint) {
 		c.rows[ep.Name] = ep
 		c.order = append(c.order, ep)
@@ -151,6 +155,12 @@ func (c *checker) admit(cs Case) (ep *httpwire.Endpoint, body []byte, ok bool) {
 	if !c.reaches(ep, cs.Request) {
 		c.t.Errorf("httpwiretest: row %q: the case's %s %s does not reach the row (%s %s)", cs.Row, cs.Request.Method, cs.Request.URL.Path, ep.Method, ep.Path)
 		return nil, nil, false
+	}
+	if c.gateChecked && ep.Method != http.MethodGet && ep.Method != http.MethodHead {
+		if host, _ := httpserver.MatchedAuthority(cs.Request.Context()); host == "" {
+			c.t.Errorf("httpwiretest: row %q: the case's write passed no gate, so it answers internal_not_run and no handler runs; build its request under httpserver.WithTestAuthority(ctx, host)", cs.Row)
+			return nil, nil, false
+		}
 	}
 	if cs.Request.Body != nil {
 		var err error
