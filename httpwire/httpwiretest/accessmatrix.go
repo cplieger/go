@@ -43,7 +43,6 @@ const (
 	codeNotRun          errcode.Code = "internal_not_run"
 	codeInternal        errcode.Code = "internal_error"
 	codeAccountMismatch errcode.Code = "account_mismatch"
-	codeCrossOrigin     errcode.Code = "cross_origin_refused"
 )
 
 // Expect answers the code guard refuses c with on row, or "" where the
@@ -196,7 +195,11 @@ func (m *matrix) cell(ep *httpwire.Endpoint, c Credential) {
 	rec := httptest.NewRecorder()
 	m.api.ServeHTTP(rec, r)
 	at := fmt.Sprintf("httpwiretest: row %q: %s", ep.Name, c.Name)
-	row := *ep // a copy, so an Expect cannot rewrite what cell reads next
+	// A copy, so an Expect cannot rewrite the row later cells serve: the
+	// Access, its Schemes included, reaches the guard again.
+	row := *ep
+	row.Access.Schemes = slices.Clone(ep.Access.Schemes)
+	row.PersonActions = slices.Clone(ep.PersonActions)
 	want := m.want(&row, c)
 	if want == "" && ep.Access.Class != httpwire.Public && (c.Kind == None || c.Kind == KeyInvalid) {
 		m.t.Errorf("%s: Expect admits it on a row that is not Public; the matrix has no principal for it", at)
@@ -242,7 +245,7 @@ func (m *matrix) request(ep *httpwire.Endpoint, c Credential) *http.Request {
 
 // binderOnly reports whether only the binder answers code, never a guard.
 func binderOnly(code errcode.Code) bool {
-	return code == codeNotRun || code == codeInternal || code == codeAccountMismatch || code == codeCrossOrigin
+	return code == codeNotRun || code == codeInternal || code == codeAccountMismatch
 }
 
 // accountExpect sets the Account-Expect a client sends with a session's

@@ -602,18 +602,6 @@ func TestAccessMatrixHoldsTheGuardToTheCallersExpect(t *testing.T) {
 	if !r.failed(`"me.read"`, "no credential", "only the binder answers", "account_mismatch") {
 		t.Errorf("AccessMatrix passed an Expect naming account_mismatch: %q", r.failures)
 	}
-	cross := func(row *httpwire.Endpoint, c httpwiretest.Credential) errcode.Code {
-		if c.Kind == httpwiretest.None && row.Method != http.MethodGet && row.Access.Class != httpwire.Public {
-			return "cross_origin_refused"
-		}
-		return matrixExpect(row, c)
-	}
-	r = record(t, func(rt testing.TB) {
-		httpwiretest.AccessMatrix(rt, described(tb), newMatrixGuard(), matrixCredentials(), cross, matrixOptions(t)...)
-	})
-	if !r.failed(`"me.save"`, "no credential", "only the binder answers", "cross_origin_refused") {
-		t.Errorf("AccessMatrix passed an Expect naming cross_origin_refused: %q", r.failures)
-	}
 }
 
 // stepUpGuard is matrixGuard as a PersonGuard whose Person asks a
@@ -708,4 +696,44 @@ func TestAccessMatrixExpectSeesPersonActions(t *testing.T) {
 	for _, s := range r.failures {
 		t.Errorf("AccessMatrix failed a per-action refusal Expect predicts from the row: %s", s)
 	}
+}
+
+// An Expect that rewrites the row it is handed changes no later cell: the
+// matrix hands it a copy, the Access's Schemes and the PersonActions
+// included.
+func TestAccessMatrixHandsExpectACopy(t *testing.T) {
+	mutating := func(row *httpwire.Endpoint, c httpwiretest.Credential) errcode.Code {
+		code := matrixExpect(row, c)
+		row.Access.Class = httpwire.Public
+		if len(row.Access.Schemes) > 0 {
+			row.Access.Schemes[0] = "nope"
+		}
+		row.PersonActions = append(row.PersonActions[:0], "nope")
+		return code
+	}
+	var seen atomic.Bool
+	g := schemeWatchGuard{matrixGuard: newMatrixGuard(), seen: &seen}
+	r := record(t, func(rt testing.TB) {
+		httpwiretest.AccessMatrix(rt, described(matrixTable(t)), g, matrixCredentials(), mutating, matrixOptions(t)...)
+	})
+	for _, s := range r.failures {
+		t.Errorf("AccessMatrix let an Expect rewrite the row: %s", s)
+	}
+	if seen.Load() {
+		t.Error("the guard was handed an Access an Expect rewrote")
+	}
+}
+
+// schemeWatchGuard is matrixGuard noting any Access whose schemes an Expect
+// rewrote before the guard saw it.
+type schemeWatchGuard struct {
+	matrixGuard
+	seen *atomic.Bool
+}
+
+func (g schemeWatchGuard) Admit(r *http.Request, row string, a httpwire.Access, holds bool) httpwire.Admission {
+	if slices.Contains(a.Schemes, "nope") {
+		g.seen.Store(true)
+	}
+	return g.matrixGuard.Admit(r, row, a, holds)
 }

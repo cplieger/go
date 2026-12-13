@@ -8,8 +8,7 @@
 
 ### Wire
 
-1. `AccessMatrix` sends `Sec-Fetch-Site: same-origin` with every write, so a write whose credential carries a cookie scheme's cookie reaches the guard, where it answered `cross_origin_refused`. A matrix over many key rows spends the key rate limiter's burst, so pass `AccessMatrix` a `WithKeyRate` sized for the run.
-2. An `Expect` that names `cross_origin_refused` fails, since only the binder answers it.
+1. `AccessMatrix` sends `Sec-Fetch-Site: same-origin` with every write, so a write whose credential carries a cookie scheme's cookie reaches the guard, where it answered `cross_origin_refused`.
 
 ## Upgrading to v1.0.0-dev.54
 
