@@ -75,7 +75,7 @@ type Registry struct {
 	// its union in Derive's order with each code's catalog entry, and every
 	// error body is httpwire.Envelope. A Registry with a Table sets no
 	// Events, and Generate needs [WithOpenAPIFiles], since the binder starts
-	// from the document.
+	// from the document, and [WithReferenceFiles].
 	Table *httpwire.Table
 	// OpenAPI is the document's info and security schemes, read when
 	// [WithOpenAPIFiles] names an output.
@@ -126,6 +126,7 @@ type Option func(*options)
 type options struct {
 	tsDir           string
 	openAPIFiles    []string
+	referenceFiles  []string
 	requireJSONTags bool
 	arbitraries     bool
 }
@@ -159,6 +160,15 @@ func WithRequireJSONTags(require bool) Option {
 // Registry.OpenAPI must name a title and a version.
 func WithOpenAPIFiles(paths ...string) Option {
 	return func(o *options) { o.openAPIFiles = slices.Clone(paths) }
+}
+
+// WithReferenceFiles makes Generate write the human reference of the
+// table's OpenAPI document: the HTML page an app serves through
+// httpwire.ReferenceBinding at htmlPath, and the Markdown page GitHub
+// renders at markdownPath, each relative to the working directory like
+// WithOpenAPIFiles' paths. A Registry with a Table requires it.
+func WithReferenceFiles(htmlPath, markdownPath string) Option {
+	return func(o *options) { o.referenceFiles = []string{htmlPath, markdownPath} }
 }
 
 // generator is one Generate call's state: the registry, cloned so nothing the
@@ -373,9 +383,12 @@ func (g *generator) referencedTypes() []typeReference {
 // eventsIdents are the names the events module exports.
 var eventsIdents = []string{"EventFrame", "EventName", "EVENT_DECODERS", "decodeEventFrame"}
 
-// checkOutputs refuses an option set that writes nothing, and an input only
-// the TS files carry when no TS file is written.
+// checkOutputs refuses an option set that writes nothing, a reference with
+// no Table, and an input only the TS files carry when no TS file is written.
 func (g *generator) checkOutputs() error {
+	if g.o.referenceFiles != nil && g.Table == nil {
+		return errors.New("wiregen: WithReferenceFiles renders a Table's document and needs a Table")
+	}
 	if g.o.tsDir != "" {
 		return nil
 	}
@@ -484,16 +497,31 @@ func (g *generator) buildGenFiles(engine *astEngine, args map[string]*endpointAr
 		}
 		g.wireVersion = httpwire.WireVersion([]byte(doc))
 	}
+	var page, md string
+	if g.o.referenceFiles != nil {
+		ref, err := buildReference([]byte(doc))
+		if err != nil {
+			return nil, err
+		}
+		if page, err = renderHTML(ref); err != nil {
+			return nil, err
+		}
+		if md, err = renderMarkdown(ref); err != nil {
+			return nil, err
+		}
+	}
 	files := slices.Clone(g.files)
 	render := map[string]func(*strings.Builder){
-		"types":       func(b *strings.Builder) { g.generateTypes(b, engine) },
-		"decoders":    func(b *strings.Builder) { g.generateDecoders(b, engine) },
-		"validators":  generateValidators,
-		"events":      g.generateEvents,
-		"constants":   g.generateConstants,
-		"client":      func(b *strings.Builder) { g.generateClient(b, args, engine) },
-		"arbitraries": func(b *strings.Builder) { g.generateArbitraries(b, engine) },
-		roleOpenAPI:   func(b *strings.Builder) { b.WriteString(doc) },
+		"types":           func(b *strings.Builder) { g.generateTypes(b, engine) },
+		"decoders":        func(b *strings.Builder) { g.generateDecoders(b, engine) },
+		"validators":      generateValidators,
+		"events":          g.generateEvents,
+		"constants":       g.generateConstants,
+		"client":          func(b *strings.Builder) { g.generateClient(b, args, engine) },
+		"arbitraries":     func(b *strings.Builder) { g.generateArbitraries(b, engine) },
+		roleOpenAPI:       func(b *strings.Builder) { b.WriteString(doc) },
+		roleReferenceHTML: func(b *strings.Builder) { b.WriteString(page) },
+		roleReferenceMD:   func(b *strings.Builder) { b.WriteString(md) },
 	}
 	if g.o.tsDir != "" {
 		manifest, err := g.renderManifest(engine)

@@ -1,0 +1,134 @@
+{
+	"source": "commonmark.js 0.31.2 (CommonMark 0.31.2)",
+	"command": "npm install commonmark@0.31.2, then node gen.js < inputs.json, where inputs.json is the JSON array of mdAccepted's inputs and gen.js maps each through new commonmark.HtmlRenderer().render(new commonmark.Parser().parse(markdown))",
+	"cases": [
+		{
+			"markdown": "Lists the jobs.",
+			"html": "<p>Lists the jobs.</p>\n"
+		},
+		{
+			"markdown": "Lists the jobs\nin start order.",
+			"html": "<p>Lists the jobs\nin start order.</p>\n"
+		},
+		{
+			"markdown": "One.\n\n\nTwo.\n",
+			"html": "<p>One.</p>\n<p>Two.</p>\n"
+		},
+		{
+			"markdown": "One\r\nline.\r\n\r\nTwo.\r\n",
+			"html": "<p>One\nline.</p>\n<p>Two.</p>\n"
+		},
+		{
+			"markdown": "# Examples\n\nText.\n\n## Paging\n\nMore.",
+			"html": "<h1>Examples</h1>\n<p>Text.</p>\n<h2>Paging</h2>\n<p>More.</p>\n"
+		},
+		{
+			"markdown": "Text.\n# Next\n## Then",
+			"html": "<p>Text.</p>\n<h1>Next</h1>\n<h2>Then</h2>\n"
+		},
+		{
+			"markdown": "# One\n\n## Examples\n\n# Two\n\n## Examples",
+			"html": "<h1>One</h1>\n<h2>Examples</h2>\n<h1>Two</h1>\n<h2>Examples</h2>\n"
+		},
+		{
+			"markdown": "# The `limit` and _why_ of C# #5?",
+			"html": "<h1>The <code>limit</code> and <em>why</em> of C# #5?</h1>\n"
+		},
+		{
+			"markdown": "Before.\n\n- one\n- two\n  continued\n\nAfter.",
+			"html": "<p>Before.</p>\n<ul>\n<li>one</li>\n<li>two\ncontinued</li>\n</ul>\n<p>After.</p>\n"
+		},
+		{
+			"markdown": "1. one\n2. _two_\n3. three",
+			"html": "<ol>\n<li>one</li>\n<li><em>two</em></li>\n<li>three</li>\n</ol>\n"
+		},
+		{
+			"markdown": "1. item 1\n2. item 2\n3. item 3\n4. item 4\n5. item 5\n6. item 6\n7. item 7\n8. item 8\n9. item 9\n10. item 10\n    more",
+			"html": "<ol>\n<li>item 1</li>\n<li>item 2</li>\n<li>item 3</li>\n<li>item 4</li>\n<li>item 5</li>\n<li>item 6</li>\n<li>item 7</li>\n<li>item 8</li>\n<li>item 9</li>\n<li>item 10\nmore</li>\n</ol>\n"
+		},
+		{
+			"markdown": "- a\n\n1. b",
+			"html": "<ul>\n<li>a</li>\n</ul>\n<ol>\n<li>b</li>\n</ol>\n"
+		},
+		{
+			"markdown": "```go\nx := 1\n\tif x {\n\n}\n```",
+			"html": "<pre><code class=\"language-go\">x := 1\n\tif x {\n\n}\n</code></pre>\n"
+		},
+		{
+			"markdown": "Text.\n```\n<b>&amp;</b> `x` _y_ https://x.example\n    ```\n```\nAfter.",
+			"html": "<p>Text.</p>\n<pre><code>&lt;b&gt;&amp;amp;&lt;/b&gt; `x` _y_ https://x.example\n    ```\n</code></pre>\n<p>After.</p>\n"
+		},
+		{
+			"markdown": "```\n```",
+			"html": "<pre><code></code></pre>\n"
+		},
+		{
+			"markdown": "Send `If-Match` with `*` or `a  b`.",
+			"html": "<p>Send <code>If-Match</code> with <code>*</code> or <code>a  b</code>.</p>\n"
+		},
+		{
+			"markdown": "_Only_ the **owner** may.",
+			"html": "<p><em>Only</em> the <strong>owner</strong> may.</p>\n"
+		},
+		{
+			"markdown": "**a _b_ c** and _d **e** f_",
+			"html": "<p><strong>a <em>b</em> c</strong> and <em>d <strong>e</strong> f</em></p>\n"
+		},
+		{
+			"markdown": "**a**b**c**",
+			"html": "<p><strong>a</strong>b<strong>c</strong></p>\n"
+		},
+		{
+			"markdown": "_(x)_ and **(y)**",
+			"html": "<p><em>(x)</em> and <strong>(y)</strong></p>\n"
+		},
+		{
+			"markdown": "The job_runs area and snake__case.",
+			"html": "<p>The job_runs area and snake__case.</p>\n"
+		},
+		{
+			"markdown": "Answers [the envelope](#conceptEnvelope).",
+			"html": "<p>Answers <a href=\"#conceptEnvelope\">the envelope</a>.</p>\n"
+		},
+		{
+			"markdown": "See [the RFC](https://www.rfc-editor.org/rfc/rfc9727?x=1&y=2#section-3) and [**bold** text](https://x.example/caf%C3%A9/é).",
+			"html": "<p>See <a href=\"https://www.rfc-editor.org/rfc/rfc9727?x=1&amp;y=2#section-3\">the RFC</a> and <a href=\"https://x.example/caf%C3%A9/%C3%A9\"><strong>bold</strong> text</a>.</p>\n"
+		},
+		{
+			"markdown": "[two\nlines](https://x.example)",
+			"html": "<p><a href=\"https://x.example\">two\nlines</a></p>\n"
+		},
+		{
+			"markdown": "See <https://example.com/a_b?c=d&e>.",
+			"html": "<p>See <a href=\"https://example.com/a_b?c=d&amp;e\">https://example.com/a_b?c=d&amp;e</a>.</p>\n"
+		},
+		{
+			"markdown": "\\*not\\* \\_x\\_ \\[y\\] \\<b\\> \\&amp; \\# \\~~ \\!\\[ a\\\\b C:\\path",
+			"html": "<p>*not* _x_ [y] &lt;b&gt; &amp;amp; # ~~ ![ a\\b C:\\path</p>\n"
+		},
+		{
+			"markdown": "AT&T, x < y, a > b, a ] b (c), 3 ~ 4, !important, <3 and 1.5",
+			"html": "<p>AT&amp;T, x &lt; y, a &gt; b, a ] b (c), 3 ~ 4, !important, &lt;3 and 1.5</p>\n"
+		},
+		{
+			"markdown": "1.5 million rows\n2024 was a year.",
+			"html": "<p>1.5 million rows\n2024 was a year.</p>\n"
+		},
+		{
+			"markdown": "Ask @fleet or a@b, the www site, www. and https\\://x.example.",
+			"html": "<p>Ask @fleet or a@b, the www site, www. and https://x.example.</p>\n"
+		},
+		{
+			"markdown": "**Note.**\n\n_Why?_",
+			"html": "<p><strong>Note.</strong></p>\n<p><em>Why?</em></p>\n"
+		},
+		{
+			"markdown": "Café, naïve, 日本語 and �.",
+			"html": "<p>Café, naïve, 日本語 and �.</p>\n"
+		},
+		{
+			"markdown": "",
+			"html": ""
+		}
+	]
+}

@@ -19,6 +19,7 @@ export type {
 } from "./client.js";
 
 export { accountHintOf } from "./request.js";
+export { accountChanged, onAccountChanged } from "./account.js";
 
 export { API_TIMEOUT_MS, withTimeout } from "./timeout.js";
 

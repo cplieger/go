@@ -15,7 +15,19 @@ import (
 	"github.com/cplieger/go/filesafe"
 )
 
-const roleOpenAPI = "openapi"
+const (
+	roleOpenAPI       = "openapi"
+	roleReferenceHTML = "reference HTML"
+	roleReferenceMD   = "reference Markdown"
+)
+
+// optionOf names the option that sets a non-TS output of role.
+func optionOf(role string) string {
+	if role == roleOpenAPI {
+		return "WithOpenAPIFiles"
+	}
+	return "WithReferenceFiles"
+}
 
 // The TS outputs' names in the TS directory, the header every generated file
 // opens with, and the packages the generated code imports.
@@ -71,6 +83,9 @@ func (g *generator) outputs() ([]genFile, error) {
 	}
 	for _, p := range g.o.openAPIFiles {
 		out = append(out, genFile{role: roleOpenAPI, name: p})
+	}
+	if g.o.referenceFiles != nil {
+		out = append(out, genFile{role: roleReferenceHTML, name: g.o.referenceFiles[0]}, genFile{role: roleReferenceMD, name: g.o.referenceFiles[1]})
 	}
 	if g.o.tsDir == "" {
 		return out, claimOnce(out, func(f *genFile) (target, error) { return f.locate(nil, target{}) })
@@ -143,7 +158,7 @@ func claimOnce(out []genFile, locate func(*genFile) (target, error)) error {
 func (f *genFile) locate(root *os.Root, tsDir target) (target, error) {
 	if !f.ts {
 		if f.name == "" {
-			return target{}, errors.New("wiregen: WithOpenAPIFiles names an empty path")
+			return target{}, errors.New("wiregen: " + optionOf(f.role) + " names an empty path")
 		}
 		name, err := workingDirPath(f.name)
 		if err != nil {

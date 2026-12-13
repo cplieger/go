@@ -27,8 +27,10 @@ import (
 // grammar, so no hostile text reaches them.
 
 const (
-	hostileSummary     = `Read "a" note \ */ export const INJECTED_SUMMARY = 1; /* </script>`
-	hostileDescription = "Line one.\nLine two \u2028 */ export const INJECTED_DESCRIPTION = 1; /*\r\nend \u2029 </script>"
+	hostileSummary = `Read "a" note \ */ export const INJECTED_SUMMARY = 1; /* </script>`
+	// A description is subset Markdown, which refuses U+2028 and U+2029
+	// (the moods carry them); a code span keeps the rest verbatim.
+	hostileDescription = "Line one.\nLine two `*/ export const INJECTED_DESCRIPTION = 1; /*`\r\nend `</script>`"
 	// A remediation is one line: httpwire's catalog refuses a line break.
 	hostileRemediation = `Say "retry" \ then */ export const INJECTED_REMEDIATION = 1; /* </script>`
 )
@@ -140,7 +142,7 @@ func TestHostileText(t *testing.T) {
 		requireJSON(t, "ERROR_CODES.hostile_refusal.remediation", got["remediation"], hostileRemediation)
 		doc := mustGen(t, r.openapiFile)
 		op := operationOf(decodeDoc(t, doc), rowNamed(t, d, "notes.read"))
-		if op["summary"] != hostileSummary || op["description"] != hostileDescription {
+		if op["summary"] != hostileSummary || op["description"] != strings.ReplaceAll(hostileDescription, "\r\n", "\n") {
 			t.Errorf("notes.read reads back summary %q, description %q", op["summary"], op["description"])
 		}
 	})

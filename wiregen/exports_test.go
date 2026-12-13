@@ -37,7 +37,7 @@ func docTable(t *testing.T, resp reflect.Type, remediation string, edit func(*ht
 	if edit != nil {
 		edit(&row)
 	}
-	d, err := httpwire.Derive(&httpwire.Table{Catalog: c, Prefix: "/api", Endpoints: []httpwire.Endpoint{row}}, table.GuardCodes)
+	d, err := httpwire.Derive(described(&httpwire.Table{Catalog: c, Prefix: "/api", Endpoints: []httpwire.Endpoint{row}}), table.GuardCodes)
 	if err != nil {
 		t.Fatalf("Derive: %v", err)
 	}

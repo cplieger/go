@@ -7,34 +7,41 @@ export const API_TIMEOUT_MS = 30_000;
  * `TypeError` of `AbortSignal.timeout` for an out-of-range `ms`.
  */
 export function withTimeout(signal: AbortSignal | undefined, ms: number): AbortSignal {
-  const timeout = AbortSignal.timeout(ms);
-  if (signal === undefined) {
-    return timeout;
+  return anySignal(signal, AbortSignal.timeout(ms));
+}
+
+function anySignal(a: AbortSignal | undefined, b: AbortSignal): AbortSignal {
+  if (a === undefined) {
+    return b;
   }
   // Preferred where present: the native composite lets a finished request be
   // collected at once instead of when its timeout fires.
   if (typeof AbortSignal.any === "function") {
-    return AbortSignal.any([signal, timeout]);
+    return AbortSignal.any([a, b]);
   }
-  return firstAbort(signal, timeout);
+  return firstAbort(a, b);
 }
 
 /** @internal Which source aborted a request's signal first. */
 export type AbortSource = "caller" | "timeout";
 
-/** @internal {@link withTimeout}'s signal, plus the source that won it: set
- *  once when the signal aborts, `undefined` while it has not. */
+/** @internal {@link withTimeout}'s signal, also aborted by `account`, plus the source that won it:
+ *  set once when the signal aborts, `undefined` while it has not; `account` counts as the caller. */
 export function requestSignal(
   caller: AbortSignal | undefined,
   ms: number,
+  account?: AbortSignal,
 ): { readonly signal: AbortSignal; readonly winner: () => AbortSource | undefined } {
-  const signal = withTimeout(caller, ms);
+  // The account signal outlives every request, so it is joined last: the fallback's listeners on
+  // it go when the inner signal aborts, at the request's timeout at the latest.
+  const timed = withTimeout(caller, ms);
+  const signal = account === undefined ? timed : anySignal(timed, account);
   let winner: AbortSource | undefined;
   // Write-once on the real abort: an "abort" event anyone dispatches on the
   // handed-out signal, before it aborted or after the winner is set, is ignored.
   const record = (): void => {
     if (winner === undefined && signal.aborted) {
-      winner = caller?.aborted === true ? "caller" : "timeout";
+      winner = caller?.aborted === true || account?.aborted === true ? "caller" : "timeout";
     }
   };
   record();

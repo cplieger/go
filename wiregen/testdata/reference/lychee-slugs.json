@@ -1,0 +1,16 @@
+{
+	"source": "lychee lychee-v0.24.2, lychee-lib/src/extract/markdown.rs: test_kebab_case's checks and test_extract_fragments' headings with their ids (its {#…} attribute id left out, since wiregen escapes {); https://github.com/lycheeverse/lychee/blob/lychee-v0.24.2/lychee-lib/src/extract/markdown.rs",
+	"kebab": [
+		{"heading": "A Heading", "id": "a-heading"},
+		{"heading": "This header has a :thumbsup: in it", "id": "this-header-has-a-thumbsup-in-it"},
+		{"heading": "Header with 한글 characters (using unicode)", "id": "header-with-한글-characters-using-unicode"},
+		{"heading": "Underscores foo_bar_, dots . and numbers 1.7e-3", "id": "underscores-foo_bar_-dots--and-numbers-17e-3"},
+		{"heading": "Many          spaces", "id": "many----------spaces"}
+	],
+	"pages": [
+		{
+			"headings": ["A Test", "A test", "Some code in a heading."],
+			"ids": ["a-test", "a-test-1", "some-code-in-a-heading"]
+		}
+	]
+}

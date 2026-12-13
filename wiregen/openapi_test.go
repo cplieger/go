@@ -650,6 +650,7 @@ func adapterTable(t *testing.T) *httpwire.Table {
 			}},
 			Bindings: []httpwire.Binding{httpwire.BindProducer("toasts.mark_seen", func(http.ResponseWriter, *http.Request) error { return nil })},
 			Topics:   []httpwire.Topic{{Name: "toasts", PerReceiver: true}},
+			Areas:    []httpwire.Area{{Name: "toasts", Description: "The signed-in user's toasts."}},
 		}
 		jobs := &httpwire.Adapter{Name: "jobhttp", Topics: []httpwire.Topic{{Name: "jobs"}}}
 		tbl.Adapters = []httpwire.AdapterUse{{Adapter: toasts, Mount: []string{"toasts.mark_seen"}}, {Adapter: jobs}}
@@ -699,4 +700,124 @@ func reflectEqualJSON(got, want any) bool {
 	a, errA := json.Marshal(got)
 	b, errB := json.Marshal(want)
 	return errA == nil && errB == nil && bytes.Equal(a, b)
+}
+
+// Each operation is in the tag of its row's area, and the root tags are the
+// derived table's areas, adapters' included, in name order with the
+// descriptions the table wrote in Go.
+func TestDocumentTags(t *testing.T) {
+	d := adapterTable(t)
+	doc := tableDoc(t, d)
+	for i := range d.Endpoints {
+		ep := &d.Endpoints[i]
+		area, _, _ := strings.Cut(ep.Name, ".")
+		if got := jsonOf(t, operationOf(doc, ep)["tags"]); got != jsonOf(t, []string{area}) {
+			t.Errorf("%s tags = %s, want [%q]", ep.Name, got, area)
+		}
+	}
+	areas := slices.SortedFunc(slices.Values(d.Areas), func(a, b httpwire.Area) int { return strings.Compare(a.Name, b.Name) })
+	want := make([]map[string]string, 0, len(areas))
+	for _, a := range areas {
+		want = append(want, map[string]string{"name": a.Name, "description": a.Description})
+	}
+	if !slices.ContainsFunc(areas, func(a httpwire.Area) bool { return a.Name == "toasts" }) {
+		t.Fatalf("the derived areas %v lack the adapter's toasts", areas)
+	}
+	if got := jsonOf(t, doc["tags"]); got != jsonOf(t, want) {
+		t.Errorf("tags = %s,\nwant %s", got, jsonOf(t, want))
+	}
+}
+
+// The document carries httpwire's concepts for its table, then wiregen's
+// client-answers, each body byte for byte as its library embeds it; a table
+// with a row of each feature gets every concept, so Generate holds each
+// concept file to the subset.
+func TestDocumentConcepts(t *testing.T) {
+	answers, err := os.ReadFile("docs/concepts/client-answers.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	every := derivedTable(t, func(tbl *httpwire.Table) {
+		for _, ep := range extraRows() {
+			if ep.List || ep.IfMatch {
+				tbl.Endpoints = append(tbl.Endpoints, ep)
+			}
+		}
+	})
+	for _, tc := range []struct {
+		name string
+		d    *httpwire.Table
+		ids  []string
+	}{
+		{"the fixture table", derivedTable(t), nil},
+		{"one plain row", derive(t, rowsTable(t, get("items.read", "/items"))), []string{"envelope", "wire-version", "request-id", "transport", "client-answers"}},
+		{"a row of each feature", every, []string{
+			"envelope", "wire-version", "request-id", "accounts", "bodies", "paging", "idempotency",
+			"if-match", "conditional", "streams", "transport", "client-answers",
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var want []docConcept
+			for _, c := range httpwire.Concepts(tc.d) {
+				want = append(want, docConcept{c.ID, c.Title, c.Description})
+			}
+			want = append(want, docConcept{"client-answers", "How the TypeScript client reads an answer", string(answers)})
+			var got []docConcept
+			raw, err := json.Marshal(tableDoc(t, tc.d)["x-concepts"])
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal(raw, &got); err != nil {
+				t.Fatalf("x-concepts %s: %v", raw, err)
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("x-concepts ids %v, want %v (or a body differs)", conceptIDs(got), conceptIDs(want))
+			}
+			if tc.ids != nil && !slices.Equal(conceptIDs(got), tc.ids) {
+				t.Errorf("x-concepts ids %v, want %v", conceptIDs(got), tc.ids)
+			}
+		})
+	}
+}
+
+type docConcept struct {
+	ID          string `json:"id"`
+	Title       string `json:"title"`
+	Description string `json:"description"`
+}
+
+func conceptIDs(cs []docConcept) []string {
+	out := make([]string, 0, len(cs))
+	for _, c := range cs {
+		out = append(out, c.ID)
+	}
+	return out
+}
+
+// Every Generate that writes a document holds its Markdown fields to the
+// subset, naming the field, before it writes anything.
+func TestDocumentProseSubset(t *testing.T) {
+	bare := "See https://x.example for more."
+	for _, c := range []struct {
+		name, field string
+		edit        func(*testRegistry)
+	}{
+		{"info", "OpenAPIInfo Description", func(r *testRegistry) { r.OpenAPI.Description = bare }},
+		{"area", "area items Description", func(r *testRegistry) {
+			r.Table = derive(t, rowsTable(t, get("items.read", "/items")))
+			r.Table.Areas[0].Description = bare
+		}},
+		{"row", "row items.read Description", func(r *testRegistry) {
+			r.Table = derive(t, rowsTable(t, httpwire.Endpoint{Name: "items.read", Method: http.MethodGet, Path: "/items", Description: "# Detail\n\nA heading in a row."}))
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := tableRegistry(t, derive(t, rowsTable(t, get("items.read", "/items"))))
+			c.edit(r)
+			err := generateErr(t, r)
+			if err == nil || !strings.Contains(err.Error(), "wiregen: "+c.field+", line 1 column ") {
+				t.Errorf("Generate = %v, want the subset refusal naming %s", err, c.field)
+			}
+		})
+	}
 }

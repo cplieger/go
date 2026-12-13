@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"reflect"
 	"slices"
+	"strings"
 
 	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
@@ -183,6 +184,15 @@ func Table() *httpwire.Table {
 		},
 		Sources: []httpwire.FeedSource{{Name: "store", Log: true}},
 		Kinds:   []httpwire.FeedKind{{Name: "notes", Source: "store"}},
+		Areas: []httpwire.Area{
+			{Name: "auth", Description: "Signing in through the identity provider."},
+			{Name: "covers", Description: "The notes' cover images."},
+			{Name: "events", Description: "The note and job events."},
+			{Name: "files", Description: "Stored files and their bytes."},
+			{Name: "jobs", Description: "Background jobs."},
+			{Name: "notes", Description: "Notes, each read by its id."},
+			{Name: "users", Description: "The users who sign in."},
+		},
 		Endpoints: []httpwire.Endpoint{
 			{
 				Name: "notes.read", Method: http.MethodGet, Path: "/notes/{id}", Summary: "Read a note", Description: "Reads one note.",
@@ -225,14 +235,19 @@ func Table() *httpwire.Table {
 
 // Unkeyed drops t's Keyed rows, leaving the table httpwire's first train-1
 // tag starts: its New refuses a Keyed row. It drops the schemes only those
-// rows named too, since the document declares only the schemes rows accept.
+// rows named and the areas only they were in too, since the document
+// declares only the schemes rows accept and Derive refuses an area no row
+// is in.
 func Unkeyed(t *httpwire.Table) {
 	t.Endpoints = slices.DeleteFunc(t.Endpoints, func(ep httpwire.Endpoint) bool { return ep.Keyed })
-	named := map[string]bool{}
+	named, areas := map[string]bool{}, map[string]bool{}
 	for _, ep := range t.Endpoints {
 		for _, s := range ep.Access.Schemes {
 			named[s] = true
 		}
+		area, _, _ := strings.Cut(ep.Name, ".")
+		areas[area] = true
 	}
 	t.Schemes = slices.DeleteFunc(t.Schemes, func(s httpwire.Scheme) bool { return !named[s.Name] })
+	t.Areas = slices.DeleteFunc(t.Areas, func(a httpwire.Area) bool { return !areas[a.Name] })
 }

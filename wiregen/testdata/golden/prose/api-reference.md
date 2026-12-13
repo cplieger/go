@@ -1,0 +1,682 @@
+# Fixture 1.0.0
+
+Wire version\: `9bbce88d55d562ce`
+
+Client version header\: `Fixture-Version`
+
+- [Overview](#overview)
+- [Shared concepts](#shared-concepts)
+  - [The error envelope](#the-error-envelope)
+  - [The wire version](#the-wire-version)
+  - [Request ids](#request-ids)
+  - [Accounts](#accounts)
+  - [Request bodies](#request-bodies)
+  - [Idempotency keys](#idempotency-keys)
+  - [Conditional reads](#conditional-reads)
+  - [Streams and the change feed](#streams-and-the-change-feed)
+  - [Caching, waits and HTTP versions](#caching-waits-and-http-versions)
+  - [How the TypeScript client reads an answer](#how-the-typescript-client-reads-an-answer)
+- [Area `auth`](#area-auth)
+  - [`GET /api/auth/sso` auth.sso](#get-apiauthsso-authsso)
+- [Area `covers`](#area-covers)
+  - [`GET /api/covers/{id}` covers.get](#get-apicoversid-coversget)
+- [Area `events`](#area-events)
+  - [`GET /api/events` events.stream](#get-apievents-eventsstream)
+- [Area `files`](#area-files)
+  - [`GET /api/files/{name}` files.get](#get-apifilesname-filesget)
+- [Area `jobs`](#area-jobs)
+  - [`POST /api/jobs` jobs.start](#post-apijobs-jobsstart)
+- [Area `notes`](#area-notes)
+  - [`GET /api/notes/{id}` notes.read](#get-apinotesid-notesread)
+- [Area `users`](#area-users)
+  - [`POST /api/users` users.register](#post-apiusers-usersregister)
+- [Shapes](#shapes)
+  - [Shape `ArrFailure`](#shape-arrfailure)
+  - [Shape `Envelope.arr_failure`](#shape-envelopearr_failure)
+  - [Shape `Envelope.outcome_unknown`](#shape-envelopeoutcome_unknown)
+  - [Shape `EnvelopeField`](#shape-envelopefield)
+  - [Shape `EnvelopeRange`](#shape-enveloperange)
+  - [Shape `Job`](#shape-job)
+  - [Shape `JobStart`](#shape-jobstart)
+  - [Shape `Note`](#shape-note)
+  - [Shape `NoteChanged`](#shape-notechanged)
+  - [Shape `RangeUnit`](#shape-rangeunit)
+  - [Shape `Registration`](#shape-registration)
+  - [Shape `Upstream`](#shape-upstream)
+  - [Shape `User`](#shape-user)
+
+## Overview
+
+The fixture's prose, using every construct the subset accepts.
+
+### Getting started
+
+Read [the error envelope](#the-error-envelope) first, then <https://example.com/guide?a=1&b=2>.
+
+#### Paging
+
+1. Read the first page.
+2. Follow _next_ with **its cursor**,
+   until there is none.
+
+```sh
+echo fenced
+```
+
+## Shared concepts
+
+### The error envelope
+
+Every refusal is one JSON object of at most 65,536 bytes (`MaxEnvelopeBytes` in Go, `MAX_ENVELOPE_BYTES` in TypeScript), decoded from its bytes by the same rules in Go (`DecodeEnvelope`) and TypeScript (`decodeEnvelope`)\: UTF-8 text with no byte order mark, nested at most 10,000 deep, naming no member twice in any object ([RFC 7493](https://www.rfc-editor.org/rfc/rfc7493) section 2.3), and each integer member written as that integer, so `1.00000000000000001` is no `retry_after_ms`. A reader reads an error body to that budget at most and treats a longer one as a failed read; the binder cuts a refusal's `fields` to fit it. The budget is apart from any download limit.
+
+Its members are\:
+
+- `code`\: required, one or more lowercase ASCII letters, digits and `_`.
+- `message`\: required, at most 4 KiB.
+- `remediation`\: required, at most 4 KiB.
+- `request_id`\: required, this request's id, except that a replayed answer keeps the first request's.
+- `reason`\: optional, the same grammar as `code`, at most 64 bytes.
+- `fields`\: optional, at most 100 entries of `path`, `code`, `message` and, only on code `range`, `range`\: `of` (`value`, `characters`, `bytes` or `items`) with optional `min` and `max`, integers within ±(2^53 - 1) and `min` at most `max`. The writer writes a `path` in errcode's grammar (dotted members, each an ASCII letter then letters, digits and `_` in the case the row declares, each with optional `[...]` elements of 1 to 128 bytes), a `code` that is one of errcode's eight field codes or a code of the row's union, and the `message` itself\: one fixed sentence per field code, or the row code's remediation.
+- `retry_after_ms`\: optional, an integer from 0 to 2^53 - 1; `idempotency_in_flight` always carries it.
+- `upstream`\: optional, `service` in the same grammar, `status` from 100 to 599, `message` at most 512 bytes.
+- `detail`\: optional, the code's typed detail\: a JSON object with at most 100 members per object and 100 items per array, nested at most 8 deep (the detail itself is 1), at most 4 KiB as RFC 8785 encodes it, and every string, member names included, one line of at most 512 bytes.
+
+A member present as `null` breaks its rule, and an unknown member is ignored. `internal_error` carries the message `internal error` and nothing else. A fault before a row's handler was called (a store lookup that panicked, a wiring bug, a reader's panic) answers `internal_not_run` (500, `no_effect`) instead, so `internal_error` always means the request may have run. A code answered before the binder read a `Keyed` row's idempotency slot carries `pre_lookup` beside `no_effect` in the document's `x-error-codes`\: it reports nothing about the key, so a resend under the same key may run. Until the binder reads the slot, a code without `pre_lookup` answers `internal_not_run`, and a row's own code is never `pre_lookup`. `upstream.message` is another service's text\: no code or remediation depends on it.
+
+`outcome_unknown` (502) answers a write whose effect is not known\: it may have run, so the person reads its result before sending it again. A row's union holds it exactly when the row can answer it. On a `Keyed` row the binder answers it to a run whose outcome the store does not establish, to that run's waiters and to every later request on the key until the run's `Expires`, so the write never runs twice, unless the store then holds the record that run wrote, which replays; it is httpwire's own code, never kept from a handler. Whether a `Keyed` client resends under the same `Idempotency-Key` is the client's choice. Any other write answers it through an `Owners` mapping that sends a store's unknown-commit error to it. A row that records an outside write's state answers a success naming that state, never `outcome_unknown`.
+
+### The wire version
+
+Every answer carries `Wire-Version`, whatever a handler set. A write may send it too\: a write that names another one answers `wire_mismatch` (409), and so does a `Keyed` write naming none; any other request naming none passes. The binder answers `wire_mismatch` before any handler, so a client reads it as a refusal with `no_effect` and `pre_lookup` whatever the document says; any other answer to a write under another version is unknown to it.
+
+The wire version is the first 16 lowercase hex characters of the SHA-256 of the committed document's bytes. Any edit to them moves it, a description's or the layout's included, so a docs-only release makes an open client reload once.
+
+### Request ids
+
+`X-Request-Id` goes both ways. An answer's id is the context's id, else a valid inbound one, else a fresh one. Every answer carries this request's id, whatever a handler set, and a refusal's `request_id` is the same id, except that a replayed answer keeps the first request's.
+
+### Accounts
+
+`Account-Expect` is a request header\: one sf-string naming the account the request was built for, `""` signed out. A malformed one, two field lines, one naming another account than the principal's, `""` from a principal that is not signed out (an API key included), any value from a principal with no account hint, or none on a session's write or on any write to a row that signs a principal in or out, answers `account_mismatch` (409); any other request naming none passes.
+
+`Account-Hint` is an answer header\: an sf-string naming a protected row's session account, `""` for a key, on every answer written once the principal is resolved, a replay, the guard's refusal and `account_mismatch` included, whatever a handler set. A sign-in or sign-out answer names the account it leaves signed in. A `Public` row reads no account, so its other answers carry none, and the client keeps the hint it last read; so does an answer written before the principal is resolved (the client floor, routing, the cross-origin check) and `accounts_unavailable`.
+
+### Request bodies
+
+A row takes no request body, a JSON body or a bytes body of the media types its operation's `requestBody` lists. A bytes body is required\: an empty one answers `bad_body` (400) before the handler runs. One sent as another media type, or with two `Content-Type` field lines, answers `unsupported_media_type` (415); one declaring a length over the row's cap answers `body_too_large` (413) before the handler runs, and one that passes the cap while the handler reads it `upload_over_cap` (413, which may have run).
+
+A JSON body is sent with `Content-Type: application/json` (a charset, if given, is `utf-8`); anything else answers `unsupported_media_type` (415). It must be one JSON value of UTF-8 text naming no member twice ([RFC 8259](https://www.rfc-editor.org/rfc/rfc8259) sections 4 and 8\: an unpaired surrogate escape is refused too), else `bad_body`; a Unicode noncharacter, literal or escaped, is admitted as sent. It is then decoded into the row's type, which admits no member the type does not declare, and a refusal there answers `invalid_body` (400). A path value outside its type answers `invalid_path` (404).
+
+### Idempotency keys
+
+A `Keyed` row requires one `Idempotency-Key`\: one quoted string of 22 to 255 base64url characters ([RFC 4648](https://www.rfc-editor.org/rfc/rfc4648) section 5; a UUID passes). A key short or patterned enough to collide is refused as `idempotency_key_invalid` before any lookup, and any other row refuses the header with `idempotency_key_unsupported`. A key is held per credential, row and key, so one principal never replays another's answer.
+
+A resend with the same key and the same request gets the kept answer with this request's `Wire-Version` and `X-Request-Id`; the same key with another request gets `idempotency_key_reused`. Two requests are the same when their path values, query parameters and declared headers as sent, their `If-Match` tag and their JSON body in canonical form are\: a body spelled another way (member order, whitespace, `1` or `1.0e0`) is the same request, while an optional member sent as its zero value makes another. A resend while the first run is in flight waits for it, then gets its answer; one still waiting at its own row deadline gets `idempotency_in_flight`, whose `retry_after_ms` is always present\: the time left before the first run reaches its row deadline, at least 1 ms.
+
+A kept answer replays for the run's budget plus the row's window, which the operation's `x-idempotency` gives as `window_s` in whole seconds. A run whose outcome the server cannot establish answers `outcome_unknown` on its key, as the error envelope describes, so the write never runs twice.
+
+### Conditional reads
+
+A `Conditional` row is a GET whose 200 carries an `ETag`, a required header of its 200 in the document. A request whose `If-None-Match` matches the current entity-tag is answered `304 Not Modified` with no body ([RFC 9110](https://www.rfc-editor.org/rfc/rfc9110) sections 13.1.2 and 15.4.5). The match is the weak comparison over every field line, and `*` matches only as the whole field. A 304 carries the `ETag`, `Cache-Control`, `Vary` and `Expires` its 200 would carry.
+
+### Streams and the change feed
+
+A `Stream` row answers `text/event-stream`, the [server-sent events](https://html.spec.whatwg.org/multipage/server-sent-events.html) format. Its operation's 200 lists each event it sends under `x-events`, with the event's name and the schema of its `data`, one JSON value.
+
+The change feed is the one stream whose operation carries `x-feed`, naming the version of its frame format; [feedwire](https://github.com/cplieger/go/tree/main/sse/feedwire) describes its `changed` and `listening` frames. Every 2xx of a row with `Changes` carries `Feed-Position`, the feed's position taken before the read\: an [RFC 9651](https://www.rfc-editor.org/rfc/rfc9651) dictionary with one member per source, such as `store=1234;epoch="9f2c4e1a7b3d5f60819a2b3c4d5e6f70"`.
+
+### Caching, waits and HTTP versions
+
+Every answer carries `Cache-Control: no-store`, refusals, replays and bodiless answers included, whatever a handler set.
+
+A refusal that carries a wait carries `Retry-After` in whole seconds, rounded up; the envelope's `retry_after_ms` gives the exact wait. A code whose catalog entry has a delay always carries that one\: 5 seconds for `store_unavailable`, `accounts_unavailable` and `sealing_key_unavailable`, 60 for `idempotency_store_full`.
+
+A row may also take request headers of its own, each an `in: header` parameter of its operation. A header name matches in any case. Each takes one value, and a required one missing, one sent twice, or a value outside its schema answers `bad_header` (400) with no `fields`, since a header name is never a field path. No row takes `Wire-Version`, `Account-Expect`, `X-Request-Id`, `Idempotency-Key`, `If-Match`, `If-None-Match`, a credential, body framing or connection header, or the client version header as its own.
+
+A `Raw` row answers over HTTP/1.1 or HTTP/2 only\: an HTTP/1.0 request to one answers `http11_required` (426, `no_effect` and `pre_lookup`) with `Upgrade: HTTP/1.1` and `Connection: Upgrade, close`, since HTTP/1.0 reads a closed connection as the answer's end and a cut download would read as whole. Every other row serves HTTP/1.0.
+
+### How the TypeScript client reads an answer
+
+`clientRequest` answers by the first of these rules that applies, and a failure is returned, never thrown.
+
+#### Rule 1
+
+`invalid`, with nothing sent\: an `undefined` spec; a spec whose method and path, as URL parsing resolves it with its dot segments, do not match its `route` (a HEAD matches its GET row's route, each `{name}` one non-empty segment, the path on the page's origin without userinfo); an `answers` status outside 2xx, `ifNoneMatch` on a method other than GET, a header `Headers` refuses, one named twice in any case, or one the transport sets; `replay` on a GET or HEAD, beside `setsAccount` or `ifNoneMatch`, or with a bytes body or answer; a spec with `replay` and no `opts.key` or one that is not 22 to 255 base64url characters, or without `replay` and with an `opts.key`; a `wire` that is not 16 lowercase hex digits; and an `opts.expect` that is no sf-string.
+
+#### Rule 2
+
+`network`, `timeout`, `cancelled`\: `network` and `timeout` mean no answer arrived; `cancelled` is the caller's signal firing, or an answer discarded because the signed-in account changed during the call (any answer to a read, or a write's 2xx or 3xx). `sent` is false only when the signal or the timeout had already fired before `fetch` was called; on a write, `sent: true` leaves the outcome unknown.
+
+#### Rule 3
+
+A redirect, either the browser's opaque one (the status-0 answer with no headers that is all `redirect: "manual"` lets a script see) or the 301, 302, 303, 307 or 308 itself in a runtime that does not filter it, such as Node\: `unexpected`, status 0.
+
+#### Rule 4
+
+Authority, before any success, 304 or envelope. Rules 5 to 7 read only an answer carrying a well-formed `Wire-Version`, which on a write must equal the spec's `wire` it sent. An answer with none, a malformed one, two combined (`a, b`), or on a write one other than the spec's `wire`, is `unexpected` with its status, a 304 or an envelope included. The one exception is a write's JSON 409 under another well-formed version whose envelope's code is `wire_mismatch`\: the binder answers it before any handler under every version, so it is `http` and the write ran nothing. A well-formed other version on a GET or HEAD is accepted and tells the page a new API version is out.
+
+#### Rule 5
+
+304 to a spec carrying `ifNoneMatch` (sent as `If-None-Match`)\: `{ok: true, status: 304, notModified: true, headers}`, before any success check or body read. A 304 to any other spec is `decode`.
+
+#### Rule 6
+
+A 2xx in `spec.answers`\: its body is decoded with `decode(body, response.status)`, read as `answers` declares for that status\: a `Blob` for `bytes`, the parsed JSON for `json`, `undefined` for `none`, which must be empty. A `types` entry carries no parameters, and the transport compares a media type by type and subtype alone. JSON is read as UTF-8 with a fatal decoder and refused when it names a member twice or holds a number token that rounds onto an integer it does not spell (`9007199254740993`). A wrong media type or a `decode` that throws is `decode`.
+
+#### Rule 7
+
+A 4xx or 5xx envelope\: `http` when `spec.codes` lists its code and `refused` otherwise, keeping its status, code and envelope. An `http` result also carries the envelope's `upstream` and `detail` when the envelope has them, and never invents one it lacks.
+
+#### Rule 8
+
+Any other 4xx or 5xx\: `unexpected`, with its status.
+
+#### Rule 9
+
+Anything else, such as an undeclared 2xx or a 300\: `decode`.
+
+#### Body reads that fail
+
+A body read that fails after the headers, under rule 6 or 7, is `truncated`, or `cancelled` or `timeout` when the caller's signal or the timeout aborted it.
+
+## Area `auth`
+
+Signing in through the identity provider.
+
+### `GET /api/auth/sso` auth.sso
+
+Sign in elsewhere
+
+Redirects to the identity provider.
+
+Access\: public\: no credential
+
+Parameters of auth.sso
+
+| Name | In | Required | Type | Constraints | Description |
+| --- | --- | --- | --- | --- | --- |
+| `Fixture-Version` | header | no | string | pattern `"^[\\x20-\\x7E]*$"` | |
+
+Answers of auth.sso
+
+| Status | Answer |
+| --- | --- |
+| 303 See Other | no body; header `Location` |
+
+Errors of auth.sso
+
+| Status | Code | No effect | Before lookup | Adapter | Body | Remediation |
+| --- | --- | --- | --- | --- | --- | --- |
+| 400 | `idempotency_key_unsupported` | yes | yes | | [the error envelope](#the-error-envelope) | Resend without the Idempotency-Key header; this endpoint does not take one. |
+| 400 | `upgrade_required` | yes | yes | | [the error envelope](#the-error-envelope) | Install the client release the message names. |
+| 403 | `host_not_allowed` | no | no | | [the error envelope](#the-error-envelope) | Use one of the server's configured host names. |
+| 404 | `not_found` | no | no | | [the error envelope](#the-error-envelope) | Check the path; nothing is served at it. |
+| 405 | `method_not_allowed` | no | no | | [the error envelope](#the-error-envelope) | Resend with a method the Allow header lists. |
+| 500 | `internal_error` | no | no | | [the error envelope](#the-error-envelope) | The request may have run\: check its result before sending it again; if it fails again, report its request id. |
+| 500 | `internal_not_run` | yes | yes | | [the error envelope](#the-error-envelope) | The server failed before running the request, and nothing ran. Retry it; if it fails again, report its request id. |
+
+## Area `covers`
+
+The notes' cover images.
+
+### `GET /api/covers/{id}` covers.get
+
+Read a cover
+
+Reads a note's cover image, or answers that the held one is current.
+
+Access\: public\: no credential
+
+Parameters of covers.get
+
+| Name | In | Required | Type | Constraints | Description |
+| --- | --- | --- | --- | --- | --- |
+| `id` | path | yes | string | at most `64` bytes | |
+| `If-None-Match` | header | no | string | pattern `"^[\\x20-\\x7E]*$"` | |
+| `Fixture-Version` | header | no | string | pattern `"^[\\x20-\\x7E]*$"` | |
+
+Answers of covers.get
+
+| Status | Answer |
+| --- | --- |
+| 200 OK | bytes of `image/jpeg` or bytes of `image/png`; header `ETag` |
+| 304 Not Modified | no body |
+
+Errors of covers.get
+
+| Status | Code | No effect | Before lookup | Adapter | Body | Remediation |
+| --- | --- | --- | --- | --- | --- | --- |
+| 400 | `idempotency_key_unsupported` | yes | yes | | [the error envelope](#the-error-envelope) | Resend without the Idempotency-Key header; this endpoint does not take one. |
+| 400 | `upgrade_required` | yes | yes | | [the error envelope](#the-error-envelope) | Install the client release the message names. |
+| 403 | `host_not_allowed` | no | no | | [the error envelope](#the-error-envelope) | Use one of the server's configured host names. |
+| 404 | `invalid_path` | yes | no | | [the error envelope](#the-error-envelope) | Check the path's values; nothing is served at them. |
+| 404 | `not_found` | no | no | | [the error envelope](#the-error-envelope) | Check the path; nothing is served at it. |
+| 405 | `method_not_allowed` | no | no | | [the error envelope](#the-error-envelope) | Resend with a method the Allow header lists. |
+| 426 | `http11_required` | yes | yes | | [the error envelope](#the-error-envelope) | Retry over HTTP/1.1 or HTTP/2. |
+| 500 | `internal_error` | no | no | | [the error envelope](#the-error-envelope) | The request may have run\: check its result before sending it again; if it fails again, report its request id. |
+| 500 | `internal_not_run` | yes | yes | | [the error envelope](#the-error-envelope) | The server failed before running the request, and nothing ran. Retry it; if it fails again, report its request id. |
+
+## Area `events`
+
+The note and job events.
+
+### `GET /api/events` events.stream
+
+Events
+
+Streams the note events.
+
+Access\: a signed-in session
+
+Credentials\: `session` (cookie `fixture_session`)
+
+Change feed\: version `1`
+
+Parameters of events.stream
+
+| Name | In | Required | Type | Constraints | Description |
+| --- | --- | --- | --- | --- | --- |
+| `Fixture-Version` | header | no | string | pattern `"^[\\x20-\\x7E]*$"` | |
+
+Answers of events.stream
+
+| Status | Answer |
+| --- | --- |
+| 200 OK | an event stream (`text/event-stream`) of the events below |
+
+Events of events.stream
+
+| Event | Data |
+| --- | --- |
+| `heartbeat` | [`NoteChanged`](#shape-notechanged) |
+| `job_done` | [`Job`](#shape-job) |
+| `note_changed` | [`NoteChanged`](#shape-notechanged) |
+
+Errors of events.stream
+
+| Status | Code | No effect | Before lookup | Adapter | Body | Remediation |
+| --- | --- | --- | --- | --- | --- | --- |
+| 400 | `idempotency_key_unsupported` | yes | yes | | [the error envelope](#the-error-envelope) | Resend without the Idempotency-Key header; this endpoint does not take one. |
+| 400 | `upgrade_required` | yes | yes | | [the error envelope](#the-error-envelope) | Install the client release the message names. |
+| 401 | `auth_required` | yes | yes | | [the error envelope](#the-error-envelope) | Sign in, then retry. |
+| 403 | `host_not_allowed` | no | no | | [the error envelope](#the-error-envelope) | Use one of the server's configured host names. |
+| 404 | `not_found` | no | no | | [the error envelope](#the-error-envelope) | Check the path; nothing is served at it. |
+| 405 | `method_not_allowed` | no | no | | [the error envelope](#the-error-envelope) | Resend with a method the Allow header lists. |
+| 409 | `account_mismatch` | yes | yes | | [the error envelope](#the-error-envelope) | Another account is signed in on this server now; reload, then act again as that account or sign in again. |
+| 500 | `internal_error` | no | no | | [the error envelope](#the-error-envelope) | The request may have run\: check its result before sending it again; if it fails again, report its request id. |
+| 500 | `internal_not_run` | yes | yes | | [the error envelope](#the-error-envelope) | The server failed before running the request, and nothing ran. Retry it; if it fails again, report its request id. |
+
+## Area `files`
+
+Stored files and their bytes.
+
+### `GET /api/files/{name}` files.get
+
+Read a file
+
+Reads a stored file.
+
+Access\: an API key
+
+Credentials\: `key` (HTTP bearer)
+
+Parameters of files.get
+
+| Name | In | Required | Type | Constraints | Description |
+| --- | --- | --- | --- | --- | --- |
+| `name` | path | yes | string | at most `255` bytes | |
+| `Fixture-Version` | header | no | string | pattern `"^[\\x20-\\x7E]*$"` | |
+
+Answers of files.get
+
+| Status | Answer |
+| --- | --- |
+| 200 OK | bytes of `application/octet-stream` |
+
+Errors of files.get
+
+| Status | Code | No effect | Before lookup | Adapter | Body | Remediation |
+| --- | --- | --- | --- | --- | --- | --- |
+| 400 | `idempotency_key_unsupported` | yes | yes | | [the error envelope](#the-error-envelope) | Resend without the Idempotency-Key header; this endpoint does not take one. |
+| 400 | `upgrade_required` | yes | yes | | [the error envelope](#the-error-envelope) | Install the client release the message names. |
+| 401 | `auth_required` | yes | yes | | [the error envelope](#the-error-envelope) | Sign in, then retry. |
+| 403 | `auth_forbidden` | yes | yes | | [the error envelope](#the-error-envelope) | Use a key with the scope this needs. |
+| 403 | `host_not_allowed` | no | no | | [the error envelope](#the-error-envelope) | Use one of the server's configured host names. |
+| 404 | `invalid_path` | yes | no | | [the error envelope](#the-error-envelope) | Check the path's values; nothing is served at them. |
+| 404 | `not_found` | no | no | | [the error envelope](#the-error-envelope) | Check the path; nothing is served at it. |
+| 405 | `method_not_allowed` | no | no | | [the error envelope](#the-error-envelope) | Resend with a method the Allow header lists. |
+| 409 | `account_mismatch` | yes | yes | | [the error envelope](#the-error-envelope) | Another account is signed in on this server now; reload, then act again as that account or sign in again. |
+| 426 | `http11_required` | yes | yes | | [the error envelope](#the-error-envelope) | Retry over HTTP/1.1 or HTTP/2. |
+| 429 | `rate_limited` | yes | yes | | [the error envelope](#the-error-envelope) | Wait for the Retry-After delay, then retry. |
+| 500 | `internal_error` | no | no | | [the error envelope](#the-error-envelope) | The request may have run\: check its result before sending it again; if it fails again, report its request id. |
+| 500 | `internal_not_run` | yes | yes | | [the error envelope](#the-error-envelope) | The server failed before running the request, and nothing ran. Retry it; if it fails again, report its request id. |
+
+## Area `jobs`
+
+Background jobs.
+
+### Examples
+
+Start one with [the start row](#post-apijobs-jobsstart).
+
+### `POST /api/jobs` jobs.start
+
+Start a job
+
+Starts a job.
+
+Access\: an API key with scope `operate`
+
+Credentials\: `key` (HTTP bearer) with scope `operate`
+
+Idempotency\: [`Idempotency-Key`](#idempotency-keys) required; window `600` seconds; scope `credential,operation`; concurrent `join`; kept `success_and_refusals`
+
+Request body\: JSON [`JobStart`](#shape-jobstart)
+
+Parameters of jobs.start
+
+| Name | In | Required | Type | Constraints | Description |
+| --- | --- | --- | --- | --- | --- |
+| `Idempotency-Key` | header | yes | string | `24` to `257` characters; pattern `"^[\\x20-\\x7E]*$"` | |
+| `Wire-Version` | header | yes | string | exactly `16` characters; pattern `"^[\\x20-\\x7E]*$"` | |
+| `Account-Expect` | header | no | string | at least `2` characters; pattern `"^[\\x20-\\x7E]*$"` | The account the request was built for, as an RFC 9651 String\: the Account-Hint of the answer the screen was built from, "" signed out. Required on a write by a signed-in session; a write with no principal may omit it. A request authenticated by anything but a session must omit it. A malformed value, or one naming another account, is refused account\_mismatch. |
+| `Fixture-Version` | header | no | string | pattern `"^[\\x20-\\x7E]*$"` | |
+
+Answers of jobs.start
+
+| Status | Answer |
+| --- | --- |
+| 202 Accepted | JSON [`Job`](#shape-job) |
+
+Errors of jobs.start
+
+| Status | Code | No effect | Before lookup | Adapter | Body | Remediation |
+| --- | --- | --- | --- | --- | --- | --- |
+| 400 | `bad_body` | yes | yes | | [the error envelope](#the-error-envelope) | Fix the request body as the fields describe, then resend it. |
+| 400 | `idempotency_key_invalid` | yes | yes | | [the error envelope](#the-error-envelope) | Send the key as a quoted string\: Idempotency-Key\: "\<key\>". |
+| 400 | `idempotency_key_required` | yes | yes | | [the error envelope](#the-error-envelope) | Resend with an Idempotency-Key header\: Idempotency-Key\: "\<key\>". |
+| 400 | `invalid_body` | yes | no | | [the error envelope](#the-error-envelope) | Fix the fields the error names, then send the request again. |
+| 400 | `upgrade_required` | yes | yes | | [the error envelope](#the-error-envelope) | Install the client release the message names. |
+| 401 | `auth_required` | yes | yes | | [the error envelope](#the-error-envelope) | Sign in, then retry. |
+| 403 | `auth_forbidden` | yes | yes | | [the error envelope](#the-error-envelope) | Use a key with the scope this needs. |
+| 403 | `cross_origin_refused` | yes | yes | | [the error envelope](#the-error-envelope) | Send the request from a page served by this server's own origin. |
+| 403 | `host_not_allowed` | no | no | | [the error envelope](#the-error-envelope) | Use one of the server's configured host names. |
+| 404 | `not_found` | no | no | | [the error envelope](#the-error-envelope) | Check the path; nothing is served at it. |
+| 405 | `method_not_allowed` | no | no | | [the error envelope](#the-error-envelope) | Resend with a method the Allow header lists. |
+| 409 | `account_mismatch` | yes | yes | | [the error envelope](#the-error-envelope) | Another account is signed in on this server now; reload, then act again as that account or sign in again. |
+| 409 | `idempotency_credential_changed` | yes | no | | [the error envelope](#the-error-envelope) | This key belongs to another sign-in; read the outcome before acting again. |
+| 409 | `idempotency_in_flight` | yes | no | | [the error envelope](#the-error-envelope) | Wait, then resend with the same Idempotency-Key to get the first request's answer. |
+| 409 | `job_busy` | yes | no | | [the error envelope](#the-error-envelope) | Wait for the running job to end, then start again. |
+| 409 | `wire_mismatch` | yes | yes | | [the error envelope](#the-error-envelope) | Reload the client\: the server's API changed since it loaded. |
+| 413 | `body_too_large` | yes | yes | | [the error envelope](#the-error-envelope) | Send a smaller request body. |
+| 415 | `unsupported_media_type` | yes | yes | | [the error envelope](#the-error-envelope) | Send the body as JSON, with Content-Type\: application/json. |
+| 422 | `idempotency_key_reused` | yes | no | | [the error envelope](#the-error-envelope) | This key was used for a different request. Correct the request and resend it under its own key, or use a new key only for a different action. |
+| 422 | `idempotency_record_expired` | yes | no | | [the error envelope](#the-error-envelope) | This request's answer is no longer kept, and it may have completed. Read the outcome first; use a new key only for a new action. |
+| 422 | `idempotency_record_stale` | yes | no | | [the error envelope](#the-error-envelope) | The first request may have completed. Read the outcome first; never resend it under a new key. |
+| 429 | `rate_limited` | yes | yes | | [the error envelope](#the-error-envelope) | Wait for the Retry-After delay, then retry. |
+| 500 | `internal_error` | no | no | | [the error envelope](#the-error-envelope) | The request may have run\: check its result before sending it again; if it fails again, report its request id. |
+| 500 | `internal_not_run` | yes | yes | | [the error envelope](#the-error-envelope) | The server failed before running the request, and nothing ran. Retry it; if it fails again, report its request id. |
+| 502 | `arr_failure` | yes | no | | [`Envelope.arr_failure`](#shape-envelopearr_failure) | Check the media server the detail names, then retry. |
+| 502 | `outcome_unknown` | no | no | | [`Envelope.outcome_unknown`](#shape-envelopeoutcome_unknown) | The request may have run. Read its result before you send it again. |
+| 503 | `idempotency_store_full` | yes | yes | | [the error envelope](#the-error-envelope) | Wait for earlier keyed requests to expire, then retry. |
+| 503 | `store_unavailable` | yes | no | | [the error envelope](#the-error-envelope) | Wait for the server's data store to open, then retry. |
+
+## Area `notes`
+
+Notes, each read by its id.
+
+### Examples
+
+Read one with [the read row](#get-apinotesid-notesread).
+
+### `GET /api/notes/{id}` notes.read
+
+Read a note
+
+Reads one note, keyed by its `id`.
+
+- by its id, as **JSON**
+- with its _cover_,
+  when it has one
+
+```json
+{"id": "n1"}
+```
+
+A snake\_case name stays literal, and \* and \_ are escaped. See [the notes guide](https://example.com/notes).
+
+Access\: a signed-in session
+
+Credentials\: `session` (cookie `fixture_session`)
+
+Parameters of notes.read
+
+| Name | In | Required | Type | Constraints | Description |
+| --- | --- | --- | --- | --- | --- |
+| `id` | path | yes | string | at most `64` bytes | |
+| `Fixture-Version` | header | no | string | pattern `"^[\\x20-\\x7E]*$"` | |
+
+Answers of notes.read
+
+| Status | Answer |
+| --- | --- |
+| 200 OK | JSON [`Note`](#shape-note) |
+
+Errors of notes.read
+
+| Status | Code | No effect | Before lookup | Adapter | Body | Remediation |
+| --- | --- | --- | --- | --- | --- | --- |
+| 400 | `idempotency_key_unsupported` | yes | yes | | [the error envelope](#the-error-envelope) | Resend without the Idempotency-Key header; this endpoint does not take one. |
+| 400 | `upgrade_required` | yes | yes | | [the error envelope](#the-error-envelope) | Install the client release the message names. |
+| 401 | `auth_required` | yes | yes | | [the error envelope](#the-error-envelope) | Sign in, then retry. |
+| 403 | `host_not_allowed` | no | no | | [the error envelope](#the-error-envelope) | Use one of the server's configured host names. |
+| 404 | `invalid_path` | yes | no | | [the error envelope](#the-error-envelope) | Check the path's values; nothing is served at them. |
+| 404 | `not_found` | no | no | | [the error envelope](#the-error-envelope) | Check the path; nothing is served at it. |
+| 404 | `note_missing` | no | no | | [the error envelope](#the-error-envelope) | Read the note list again; this note is gone. |
+| 405 | `method_not_allowed` | no | no | | [the error envelope](#the-error-envelope) | Resend with a method the Allow header lists. |
+| 409 | `account_mismatch` | yes | yes | | [the error envelope](#the-error-envelope) | Another account is signed in on this server now; reload, then act again as that account or sign in again. |
+| 500 | `internal_error` | no | no | | [the error envelope](#the-error-envelope) | The request may have run\: check its result before sending it again; if it fails again, report its request id. |
+| 500 | `internal_not_run` | yes | yes | | [the error envelope](#the-error-envelope) | The server failed before running the request, and nothing ran. Retry it; if it fails again, report its request id. |
+
+## Area `users`
+
+The users who sign in.
+
+### `POST /api/users` users.register
+
+Register
+
+Registers a user, or answers the one already registered.
+
+Access\: public\: no credential
+
+Request body\: JSON [`Registration`](#shape-registration)
+
+Parameters of users.register
+
+| Name | In | Required | Type | Constraints | Description |
+| --- | --- | --- | --- | --- | --- |
+| `Wire-Version` | header | no | string | exactly `16` characters; pattern `"^[\\x20-\\x7E]*$"` | |
+| `Account-Expect` | header | no | string | at least `2` characters; pattern `"^[\\x20-\\x7E]*$"` | The account the request was built for, as an RFC 9651 String\: the Account-Hint of the answer the screen was built from, "" signed out. Required on a write by a signed-in session; a write with no principal may omit it. A request authenticated by anything but a session must omit it. A malformed value, or one naming another account, is refused account\_mismatch. |
+| `Fixture-Version` | header | no | string | pattern `"^[\\x20-\\x7E]*$"` | |
+
+Answers of users.register
+
+| Status | Answer |
+| --- | --- |
+| 200 OK | JSON [`User`](#shape-user) |
+| 201 Created | JSON [`User`](#shape-user) |
+
+Errors of users.register
+
+| Status | Code | No effect | Before lookup | Adapter | Body | Remediation |
+| --- | --- | --- | --- | --- | --- | --- |
+| 400 | `bad_body` | yes | yes | | [the error envelope](#the-error-envelope) | Fix the request body as the fields describe, then resend it. |
+| 400 | `idempotency_key_unsupported` | yes | yes | | [the error envelope](#the-error-envelope) | Resend without the Idempotency-Key header; this endpoint does not take one. |
+| 400 | `invalid_body` | yes | no | | [the error envelope](#the-error-envelope) | Fix the fields the error names, then send the request again. |
+| 400 | `upgrade_required` | yes | yes | | [the error envelope](#the-error-envelope) | Install the client release the message names. |
+| 403 | `cross_origin_refused` | yes | yes | | [the error envelope](#the-error-envelope) | Send the request from a page served by this server's own origin. |
+| 403 | `host_not_allowed` | no | no | | [the error envelope](#the-error-envelope) | Use one of the server's configured host names. |
+| 404 | `not_found` | no | no | | [the error envelope](#the-error-envelope) | Check the path; nothing is served at it. |
+| 405 | `method_not_allowed` | no | no | | [the error envelope](#the-error-envelope) | Resend with a method the Allow header lists. |
+| 409 | `wire_mismatch` | yes | yes | | [the error envelope](#the-error-envelope) | Reload the client\: the server's API changed since it loaded. |
+| 413 | `body_too_large` | yes | yes | | [the error envelope](#the-error-envelope) | Send a smaller request body. |
+| 415 | `unsupported_media_type` | yes | yes | | [the error envelope](#the-error-envelope) | Send the body as JSON, with Content-Type\: application/json. |
+| 500 | `internal_error` | no | no | | [the error envelope](#the-error-envelope) | The request may have run\: check its result before sending it again; if it fails again, report its request id. |
+| 500 | `internal_not_run` | yes | yes | | [the error envelope](#the-error-envelope) | The server failed before running the request, and nothing ran. Retry it; if it fails again, report its request id. |
+
+## Shapes
+
+### Shape `ArrFailure`
+
+An answer may carry members not listed here; a client ignores them.
+
+Members of ArrFailure
+
+| Member | Type | Required | Constraints |
+| --- | --- | --- | --- |
+| `app` | string | yes | |
+| `status` | integer | no | `-2147483648` to `2147483647` |
+| `transient` | boolean | yes | |
+
+### Shape `Envelope.arr_failure`
+
+An answer may carry members not listed here; a client ignores them.
+
+Members of Envelope.arr\_failure
+
+| Member | Type | Required | Constraints |
+| --- | --- | --- | --- |
+| `code` | `"arr_failure"` | yes | |
+| `detail` | [`ArrFailure`](#shape-arrfailure) | no | |
+| `fields` | array of [`EnvelopeField`](#shape-envelopefield) | no | |
+| `message` | string | yes | |
+| `reason` | string | no | |
+| `remediation` | string | yes | |
+| `request_id` | string | yes | |
+| `retry_after_ms` | integer | no | `0` to `9007199254740991` |
+| `upstream` | [`Upstream`](#shape-upstream) | no | |
+
+### Shape `Envelope.outcome_unknown`
+
+An answer may carry members not listed here; a client ignores them.
+
+Members of Envelope.outcome\_unknown
+
+| Member | Type | Required | Constraints |
+| --- | --- | --- | --- |
+| `code` | `"outcome_unknown"` | yes | |
+| `detail` | never sent | no | |
+| `fields` | array of [`EnvelopeField`](#shape-envelopefield) | no | |
+| `message` | string | yes | |
+| `reason` | string | no | |
+| `remediation` | string | yes | |
+| `request_id` | string | yes | |
+| `retry_after_ms` | integer | no | `0` to `9007199254740991` |
+| `upstream` | [`Upstream`](#shape-upstream) | no | |
+
+### Shape `EnvelopeField`
+
+An answer may carry members not listed here; a client ignores them.
+
+Members of EnvelopeField
+
+| Member | Type | Required | Constraints |
+| --- | --- | --- | --- |
+| `code` | string | yes | |
+| `message` | string | yes | |
+| `path` | string | yes | |
+| `range` | [`EnvelopeRange`](#shape-enveloperange) | no | |
+
+### Shape `EnvelopeRange`
+
+An answer may carry members not listed here; a client ignores them.
+
+Members of EnvelopeRange
+
+| Member | Type | Required | Constraints |
+| --- | --- | --- | --- |
+| `max` | integer | no | `-9007199254740991` to `9007199254740991` |
+| `min` | integer | no | `-9007199254740991` to `9007199254740991` |
+| `of` | [`RangeUnit`](#shape-rangeunit) | yes | |
+
+### Shape `Job`
+
+An answer may carry members not listed here; a client ignores them.
+
+Members of Job
+
+| Member | Type | Required | Constraints |
+| --- | --- | --- | --- |
+| `id` | string | yes | |
+
+### Shape `JobStart`
+
+A member not listed here is refused.
+
+Members of JobStart
+
+| Member | Type | Required | Constraints |
+| --- | --- | --- | --- |
+| `kind` | string | yes | |
+
+### Shape `Note`
+
+An answer may carry members not listed here; a client ignores them.
+
+Members of Note
+
+| Member | Type | Required | Constraints |
+| --- | --- | --- | --- |
+| `id` | string | yes | |
+| `tag` | string | yes | |
+| `text` | string | yes | |
+
+### Shape `NoteChanged`
+
+An answer may carry members not listed here; a client ignores them.
+
+Members of NoteChanged
+
+| Member | Type | Required | Constraints |
+| --- | --- | --- | --- |
+| `id` | string | yes | |
+
+### Shape `RangeUnit`
+
+Type\: one of `"value"`, `"characters"`, `"bytes"`, `"items"`
+
+### Shape `Registration`
+
+A member not listed here is refused.
+
+Members of Registration
+
+| Member | Type | Required | Constraints |
+| --- | --- | --- | --- |
+| `name` | string | yes | |
+
+### Shape `Upstream`
+
+An answer may carry members not listed here; a client ignores them.
+
+Members of Upstream
+
+| Member | Type | Required | Constraints |
+| --- | --- | --- | --- |
+| `message` | string | yes | |
+| `service` | string | yes | |
+| `status` | integer | no | `100` to `599` |
+
+### Shape `User`
+
+An answer may carry members not listed here; a client ignores them.
+
+Members of User
+
+| Member | Type | Required | Constraints |
+| --- | --- | --- | --- |
+| `id` | string | yes | |
+| `name` | string | yes | |
+
+Generated by wiregen from the OpenAPI document; wire version `9bbce88d55d562ce`.

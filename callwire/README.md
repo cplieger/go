@@ -35,6 +35,8 @@ table.Endpoints = append(table.Endpoints, httpwire.Endpoint{
 })
 ```
 
+The row's area, `items`, needs an `httpwire.Area` in `table.Areas` unless the table or one of its adapters already describes it.
+
 httpwire answers a code a row does not declare as `500 internal_error`, so each row whose handler answers a refusal lists the refusal codes in its `Codes`. The list above holds every code `CodeSpecs` declares; a row may keep only the codes its calls can meet. `outcome_unknown` is httpwire's own code, owed by a row whose handler runs `Act`.
 
 The handler answers the gate's refusal and returns any other error as usual:

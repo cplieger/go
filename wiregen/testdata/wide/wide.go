@@ -120,6 +120,13 @@ func Table() *httpwire.Table {
 	return &httpwire.Table{
 		Catalog: emptyCatalog(),
 		Prefix:  "/api",
+		Areas: []httpwire.Area{
+			{Name: "counters", Description: "The counters."},
+			{Name: "items", Description: "The items."},
+			{Name: "orders", Description: "The orders."},
+			{Name: "slots", Description: "The slots."},
+			{Name: "tallies", Description: "The tallies."},
+		},
 		Endpoints: []httpwire.Endpoint{
 			{
 				Name: "counters.read", Method: http.MethodGet, Path: "/counters", Access: public,
@@ -169,6 +176,7 @@ func CmdTable() *httpwire.Table {
 	return &httpwire.Table{
 		Catalog: emptyCatalog(),
 		Prefix:  "/api",
+		Areas:   []httpwire.Area{{Name: "cmds", Description: "Commands the counters run."}},
 		Endpoints: []httpwire.Endpoint{{
 			Name: "cmds.send", Method: http.MethodPost, Path: "/cmds", Access: public,
 			Summary: "Send a command", Description: "Runs the command and answers the counters.",

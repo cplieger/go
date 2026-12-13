@@ -33,7 +33,7 @@ func derivedTable(t *testing.T, edit ...func(*httpwire.Table)) *httpwire.Table {
 	for _, f := range edit {
 		f(tbl)
 	}
-	d, err := httpwire.Derive(tbl, table.GuardCodes)
+	d, err := httpwire.Derive(described(tbl), table.GuardCodes)
 	if err != nil {
 		t.Fatalf("Derive: %v", err)
 	}
@@ -43,7 +43,7 @@ func derivedTable(t *testing.T, edit ...func(*httpwire.Table)) *httpwire.Table {
 // derive is tbl as Derive answers it under the fixture guard's codes.
 func derive(t *testing.T, tbl *httpwire.Table) *httpwire.Table {
 	t.Helper()
-	d, err := httpwire.Derive(tbl, table.GuardCodes)
+	d, err := httpwire.Derive(described(tbl), table.GuardCodes)
 	if err != nil {
 		t.Fatalf("Derive: %v", err)
 	}
@@ -55,10 +55,16 @@ func fixtureInfo() wiregen.OpenAPIInfo {
 	return wiregen.OpenAPIInfo{Title: "Fixture", Version: "1.0.0"}
 }
 
+// refFiles writes a table's reference pages under dir.
+func refFiles(dir string) wiregen.Option {
+	return wiregen.WithReferenceFiles(filepath.Join(dir, "api-reference.html"), filepath.Join(dir, "api-reference.md"))
+}
+
 // tableRegistry writes its document under a temporary directory, so a
 // Generate a test expected to fail never leaves one in the module.
 func tableRegistry(t testing.TB, d *httpwire.Table) *testRegistry {
-	r := newTestRegistry(wiregen.WithOpenAPIFiles(filepath.Join(t.TempDir(), "openapi.json")))
+	dir := t.TempDir()
+	r := newTestRegistry(wiregen.WithOpenAPIFiles(filepath.Join(dir, "openapi.json")), refFiles(dir))
 	r.Table = d
 	r.OpenAPI = fixtureInfo()
 	return r
@@ -865,7 +871,7 @@ func TestTableLeavesTableUnchanged(t *testing.T) {
 	r := &wiregen.Registry{Table: d, OpenAPI: fixtureInfo()}
 	doc := filepath.Join(dir, "openapi.json")
 	for range 2 {
-		if err := r.Generate(t.Context(), wiregen.WithTSDir(dir), wiregen.WithOpenAPIFiles(doc)); err != nil {
+		if err := r.Generate(t.Context(), wiregen.WithTSDir(dir), wiregen.WithOpenAPIFiles(doc), refFiles(dir)); err != nil {
 			t.Fatalf("Generate: %v", err)
 		}
 	}
@@ -919,7 +925,7 @@ func TestGolden_Table(t *testing.T) {
 	out := t.TempDir()
 	// The document is the one this Generate wrote, so a written file that
 	// differs from a fresh render shows here.
-	r.opts = append(r.opts, wiregen.WithOpenAPIFiles(filepath.Join(out, "openapi.json")))
+	r.opts = append(r.opts, wiregen.WithOpenAPIFiles(filepath.Join(out, "openapi.json")), refFiles(out))
 	if err := r.generate(t.Context(), out); err != nil {
 		t.Fatalf("Generate: %v", err)
 	}
@@ -959,6 +965,45 @@ func TestGolden_Table(t *testing.T) {
 	}
 }
 
+// TestGolden_Prose pins the reference pages of the fixture table with prose
+// using every construct of the subset, which TestReferenceLint lints.
+func TestGolden_Prose(t *testing.T) {
+	pinGoldenTarget(t)
+	d := derivedTable(t, func(tbl *httpwire.Table) {
+		for i := range tbl.Areas {
+			switch tbl.Areas[i].Name {
+			case "jobs":
+				tbl.Areas[i].Description = "Background jobs.\n\n# Examples\n\nStart one with [the start row](#opJobsStart)."
+			case "notes":
+				tbl.Areas[i].Description = "Notes, each read by its id.\n\n# Examples\n\nRead one with [the read row](#opNotesRead)."
+			}
+		}
+		i := slices.IndexFunc(tbl.Endpoints, func(ep httpwire.Endpoint) bool { return ep.Name == "notes.read" })
+		tbl.Endpoints[i].Description = "Reads one note, keyed by its `id`.\n\n" +
+			"- by its id, as **JSON**\n- with its _cover_,\n  when it has one\n\n" +
+			"```json\n{\"id\": \"n1\"}\n```\n\n" +
+			"A snake_case name stays literal, and \\* and \\_ are escaped. See [the notes guide](https://example.com/notes)."
+	})
+	r := tableRegistry(t, d)
+	r.OpenAPI.Description = "The fixture's prose, using every construct the subset accepts.\n\n" +
+		"# Getting started\n\nRead [the error envelope](#conceptEnvelope) first, then <https://example.com/guide?a=1&b=2>.\n\n" +
+		"## Paging\n\n1. Read the first page.\n2. Follow _next_ with **its cursor**,\n   until there is none.\n\n" +
+		"```sh\necho fenced\n```"
+	out := t.TempDir()
+	html, md := filepath.Join(out, "api-reference.html"), filepath.Join(out, "api-reference.md")
+	r.opts = append(r.opts, wiregen.WithReferenceFiles(html, md))
+	if err := r.Generate(t.Context(), r.opts...); err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+	for _, f := range []string{html, md} {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		goldenCompare(t, filepath.Join("testdata/golden/prose", filepath.Base(f)), string(b))
+	}
+}
+
 // Every row's Query wire names must spell TS identifiers, since each row's
 // client function takes them as its arguments object's members.
 func TestQueryWireNamesSpellTSIdentifiers(t *testing.T) {
@@ -974,8 +1019,9 @@ func TestDocumentOnlySkipsTSNames(t *testing.T) {
 		i := slices.IndexFunc(tbl.Endpoints, func(ep httpwire.Endpoint) bool { return ep.Name == "notes.audit" })
 		tbl.Endpoints[i].Headers = reflect.StructOf([]reflect.StructField{{Name: "V", Type: reflect.TypeFor[bool](), Tag: `header:"2fa"`}})
 	})
-	path := filepath.Join(t.TempDir(), "openapi.json")
-	if err := tableRegistry(t, d).Generate(t.Context(), wiregen.WithOpenAPIFiles(path)); err != nil {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "openapi.json")
+	if err := tableRegistry(t, d).Generate(t.Context(), wiregen.WithOpenAPIFiles(path), refFiles(dir)); err != nil {
 		t.Fatalf("Generate without WithTSDir = %v, want the document written", err)
 	}
 	doc, err := os.ReadFile(path)
