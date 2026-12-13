@@ -36,6 +36,10 @@ func (e *throttled) Error() string { return "toast: push host throttled: " + str
 // errAnswered is every other answer, which teaches the gate nothing.
 var errAnswered = errors.New("toast: push host answered")
 
+// errPushHost is a push host ParseDestinations refuses as a destination;
+// the delivery retries within its budget, then expires.
+var errPushHost = errors.New("toast: the push host is no https destination")
+
 // classify holds a gate only for a throttle answer with its Retry-After;
 // every other answer and error is a plain one, so no transport failure or
 // refusal cools the host.
@@ -54,9 +58,13 @@ func (s *Service) gate(ctx context.Context, host string) (*callgate.Binding, err
 	if b, ok := s.gates.byHost[host]; ok {
 		return b, nil
 	}
+	dests, refused := callgate.ParseDestinations([]string{"https://" + host + "/"})
+	if refused != nil {
+		return nil, errPushHost
+	}
 	g, err := callgate.New(callgate.Config{
 		Service:      gateName(host),
-		Destinations: []string{"https://" + host + "/"},
+		Destinations: dests,
 		Classify:     classify,
 		Disables:     &memDisables{},
 		Logger:       s.cfg.Logger,
