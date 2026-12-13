@@ -47,9 +47,10 @@ type ServerOption func(*http.Server)
 // WithSlogErrorLog sets http.Server.ErrorLog to forward net/http's own
 // connection-level lines, above all "http: Accept error: ...; retrying" (an
 // exhausted fd budget), into slog.Default() at level, resolved as each line is
-// logged. A line quoting bytes a peer sent (a bad HTTP/2 preface, a failed TLS
-// handshake's reason) keeps the remote address and logs the quoted part's
-// length instead. Without it, ErrorLog stays net/http's standard logger.
+// logged. A failed HTTP/2 preface's or TLS handshake's line, whose reason can
+// quote the peer's bytes or the bound address, keeps the remote address and
+// logs the reason's length instead. Without it, ErrorLog stays net/http's
+// standard logger.
 func WithSlogErrorLog(level slog.Level) ServerOption {
 	return func(s *http.Server) {
 		s.ErrorLog = log.New(defaultLogWriter(level), "", 0)
@@ -73,11 +74,11 @@ func (l defaultLogWriter) Write(p []byte) (int, error) {
 	return len(p), h.Handle(ctx, slog.NewRecord(time.Now(), lvl, redactPeerBytes(strings.TrimSuffix(string(p), "\n")), pcs[0]))
 }
 
-// The two ErrorLog lines that quote peer bytes: readPreface's bogus greeting
+// The two ErrorLog lines whose reason can quote peer bytes or, as a socket
+// read's *net.OpError, the bound address: readPreface's failure
 // (net/http/internal/http2/server.go) and conn.serve's handshake failure
 // (net/http/server.go), whose crypto/tls reason can quote the client's offer.
-// plaintextReason is net/http's own constant for that line, carrying no peer
-// bytes.
+// plaintextReason is net/http's own constant for that line, carrying neither.
 const (
 	prefaceLine     = "http2: server: error reading preface from client "
 	bogusGreeting   = ": bogus greeting "
@@ -85,13 +86,16 @@ const (
 	plaintextReason = "client sent an HTTP request to an HTTPS server"
 )
 
-// redactPeerBytes replaces the peer-quoted part of a preface or handshake line
-// with its byte length, keeping the remote address, and returns any other line
+// redactPeerBytes replaces the reason of a preface or handshake line with its
+// byte length, keeping the remote address, and returns any other line
 // unchanged.
 func redactPeerBytes(line string) string {
 	if rest, ok := strings.CutPrefix(line, prefaceLine); ok {
 		if addr, quoted, ok := strings.Cut(rest, bogusGreeting); ok {
 			return fmt.Sprintf("%s%s: bogus greeting of %d bytes (redacted)", prefaceLine, addr, len(quoted))
+		}
+		if addr, reason, ok := strings.Cut(rest, ": "); ok {
+			return fmt.Sprintf("%s%s: reason of %d bytes (redacted)", prefaceLine, addr, len(reason))
 		}
 	}
 	if rest, ok := strings.CutPrefix(line, handshakeLine); ok {
@@ -183,14 +187,19 @@ func WithServeExit(fn func(ctx context.Context)) RunOption {
 }
 
 // Run serves srv on ln until ctx is cancelled, then runs the WithPreDrain hook,
-// srv.Shutdown and the WithTeardown hook within one grace (WithShutdownGrace).
-// When Serve returns first, srv.Shutdown and the WithServeExit hook run instead.
-// Run returns a serve error joined with any shutdown error, else the shutdown
-// error (see ErrShutdownGraceExpired); http.ErrServerClosed is a clean stop. It
-// wraps srv.ConnState and closes connections that sent no request once Shutdown
-// starts. srv and ln must be non-nil, or Run panics. Options and hooks run on the
-// caller's goroutine; a panic in ln's methods ends the process (docs/server.md).
+// srv.Shutdown and the WithTeardown hook in one grace (WithShutdownGrace); when
+// Serve returns first, srv.Shutdown and the WithServeExit hook run instead. It
+// returns a serve error joined with any shutdown error, else the shutdown error
+// (see ErrShutdownGraceExpired); http.ErrServerClosed is a clean stop. ln's
+// Accept and Close errors name no address and unwrap to their cause. It wraps
+// srv.ConnState. srv and ln must be non-nil, or Run panics; a panic in ln's
+// methods ends the process. docs/server.md has the rest.
 func Run(ctx context.Context, srv *http.Server, ln net.Listener, opts ...RunOption) error {
+	return run(ctx, srv, ln, "the listener", opts...)
+}
+
+// run is Run, with subject naming ln in its accept and close errors.
+func run(ctx context.Context, srv *http.Server, ln net.Listener, subject string, opts ...RunOption) error {
 	if srv == nil || ln == nil {
 		// Checked here so the panic is the caller's to recover: a nil ln would
 		// otherwise panic inside Serve's goroutine and kill the process.
@@ -215,11 +224,11 @@ func Run(ctx context.Context, srv *http.Server, ln net.Listener, opts ...RunOpti
 
 	serveErr := make(chan error, 1)
 	go func() {
-		err := srv.Serve(ln)
+		err := srv.Serve(safeAccept(ln, subject))
 		// Compared by identity, because this value reaches the invariant's
 		// scope: Serve returns this sentinel bare (net/http/server.go:3562,3581)
-		// and every other return is ln's own Accept error
-		// (net/http/server.go:3594), whose Is and Unwrap are the caller's code.
+		// and every other return is an accept error (net/http/server.go:3594)
+		// wrapping ln's own, whose Is and Unwrap are the caller's code.
 		if err == http.ErrServerClosed {
 			err = nil
 		}

@@ -2,6 +2,12 @@
 
 This page lists, newest first, what each breaking release of httpserver asks you to change. Do the edits of every release between your version and the new one, oldest first. The move from v1 is the README's [Moving from v1](../README.md#moving-from-v1) list.
 
+## Upgrading to v3.0.0-dev.NN
+
+`Run`, and `RunWithOps` for each listener it serves, now keeps the bound address out of an accept or close error. The error reads `httpserver: the listener could not accept a connection: <reason>`, or `the listener of Served <i>` under `RunWithOps`, where it was net's own `accept tcp <address>: ...`. One edit:
+
+1. If you match the text of an error `Run` returns, or of `net/http`'s `http: Accept error` line, match the new text, or better, test the cause with `errors.Is` or `errors.As`, which still reach your listener's own error. If you wrapped the listener yourself to hide the address, you can delete that wrapper.
+
 ## Upgrading to v3.0.0-dev.27
 
 This release adds the [two-port listener](listener.md): an HTTPS port under a local root your app creates once and keeps, and a plain HTTP port behind a gate. An app moves onto it by the steps in that page's [Wiring it](listener.md#wiring-it). Every app, on the listener or not, makes these edits:
