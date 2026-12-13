@@ -305,6 +305,13 @@ func TestCheckPromQLRuleFindings(t *testing.T) {
 				`alertrules: AppX: app_backups_total{result="lost"} matches no value app_backups_total declares`,
 			},
 		},
+		{
+			"= an undeclared value inside a declared one", `app_backups_total{result="fail"} > 0`,
+			[]string{
+				`alertrules: AppX: app_backups_total{result="fail"} names result "fail", which app_backups_total does not declare; ` + resultValues,
+				`alertrules: AppX: app_backups_total{result="fail"} matches no value app_backups_total declares`,
+			},
+		},
 		{"!= a declared value", `app_backups_total{result!="ok"} > 0`, nil},
 		{
 			"!= an undeclared value", `app_backups_total{result!="lost"} > 0`,
@@ -319,6 +326,10 @@ func TestCheckPromQLRuleFindings(t *testing.T) {
 		{
 			"=~ a list with an empty value", `app_backups_total{result=~"ok|"} > 0`,
 			[]string{`alertrules: AppX: app_backups_total{result=~"ok|"} names result "", which app_backups_total does not declare; ` + resultValues},
+		},
+		{
+			"=~ a list naming one value twice", `app_backups_total{result=~"|ok|"} > 0`,
+			[]string{`alertrules: AppX: app_backups_total{result=~"|ok|"} names result "", which app_backups_total does not declare; ` + resultValues},
 		},
 		{"!~ a list of declared values", `app_backups_total{result!~"failed|fatal"} > 0`, nil},
 		{
@@ -383,7 +394,10 @@ func TestCheckPromQLRuleFindings(t *testing.T) {
 		},
 		{
 			"a pattern Prometheus does not parse", `app_backups_total{result=~"ok)|(lost"} > 0`,
-			[]string{`alertrules: AppX: app_backups_total{result=~"ok)|(lost"} matches result by a pattern that is not a plain list of literals, and it matches none of the values app_backups_total declares for it: "ok", "failed", "fatal", "n.a"`},
+			[]string{
+				`alertrules: AppX: app_backups_total{result=~"ok)|(lost"} matches result by a pattern that is not a plain list of literals, and it matches none of the values app_backups_total declares for it: "ok", "failed", "fatal", "n.a"`,
+				`alertrules: AppX: app_backups_total{result=~"ok)|(lost"} matches no value app_backups_total declares`,
+			},
 		},
 		{
 			"a pattern Prometheus does not parse and its wrap reads as a list", `app_backups_total{result=~"ok)(?s:x"} > 0`,

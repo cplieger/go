@@ -5,6 +5,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cplieger/go/measure/v3"
 )
@@ -53,6 +54,19 @@ func TestLiteralsRefusesAWideAlternationUnlisted(t *testing.T) {
 	}
 	if allocs > 20000 {
 		t.Errorf("literals of %d alternatives allocates %v times, want at most 20000", len(alts), allocs)
+	}
+}
+
+// A deeply nested alternation is refused without quadratic work per level.
+func TestLiteralsRefusesADeepAlternationQuickly(t *testing.T) {
+	pattern := strings.Repeat("a(?:", 250) + `[\x{1000}-\x{15ff}]` + strings.Repeat("|x)", 250)
+	start := time.Now()
+	_, ok := literals(pattern)
+	if took := time.Since(start); took > time.Second {
+		t.Errorf("literals of a %d-byte nested alternation took %v, want at most 1s", len(pattern), took)
+	}
+	if ok {
+		t.Errorf("literals of a %d-byte nested alternation reads a list, want a refusal", len(pattern))
 	}
 }
 
