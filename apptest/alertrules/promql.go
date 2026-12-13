@@ -454,7 +454,7 @@ func declared(alert, shown, name string, lf metricsql.LabelFilter, list []string
 }
 
 // refused words the finding on a pattern that is not a plain list, with
-// the declared values it matches as the list to write.
+// the declared values the pattern matches as the list to write.
 func refused(alert, shown, name string, lf metricsql.LabelFilter, list []string) string {
 	var hit []string
 	if re, err := promRegexp(lf.Value); err == nil {
