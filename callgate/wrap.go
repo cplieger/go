@@ -1,11 +1,13 @@
 package callgate
 
 import (
+	"cmp"
 	"context"
 	"net"
 	"net/http"
 	"net/url"
-	"strings"
+
+	"github.com/cplieger/go/urlform"
 )
 
 // Wrap returns the per-attempt round tripper over next: Admit for an
@@ -101,19 +103,17 @@ func destsOf(cfg *Config, seen *attempts) []destination {
 	return cfg.Destinations.list
 }
 
-// origin is u's scheme, host and port, lower-cased, the port the scheme's
-// default when u names none.
+// origin is u's scheme, host and port, an http or https scheme and the host
+// in ASCII lower case, the port the scheme's default when u names none.
 func origin(u *url.URL) string {
-	scheme, port := strings.ToLower(u.Scheme), u.Port()
-	if port == "" {
-		switch scheme {
-		case "http":
-			port = "80"
-		case "https":
-			port = "443"
-		}
+	scheme, port := u.Scheme, u.Port()
+	switch {
+	case urlform.EqualASCIIFold(scheme, "http"):
+		scheme, port = "http", cmp.Or(port, "80")
+	case urlform.EqualASCIIFold(scheme, "https"):
+		scheme, port = "https", cmp.Or(port, "443")
 	}
-	return scheme + "://" + net.JoinHostPort(strings.ToLower(u.Hostname()), port)
+	return scheme + "://" + net.JoinHostPort(urlform.FoldHostASCII(u.Hostname()), port)
 }
 
 // safe reports a method RFC 9110 section 9.2.1 defines as safe, "" being
