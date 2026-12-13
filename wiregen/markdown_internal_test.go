@@ -273,7 +273,6 @@ func TestMarkdownLimits(t *testing.T) {
 // commonmarkCorpus is testdata/reference/commonmark.json: each accepted
 // case's HTML as commonmark.js renders it, written by the command it records.
 type commonmarkCorpus struct {
-	Source  string `json:"source"`
 	Command string `json:"command"`
 	Cases   []struct {
 		Markdown string `json:"markdown"`

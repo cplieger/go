@@ -495,7 +495,7 @@ var classText = map[string]string{
 	classNames[httpwire.Key]: "an API key", classNames[httpwire.Scoped]: "an API key",
 }
 
-func (b *refBuilder) access(op *refOp, m map[string]any, at string) error {
+func (*refBuilder) access(op *refOp, m map[string]any, at string) error {
 	a, err := object(m["x-access"], at+"/x-access", "class", "passive", "person_only", "recent_auth", "scope")
 	if err != nil {
 		return err
@@ -571,7 +571,7 @@ func (b *refBuilder) schemeRun(name string, roles []any, at string) ([]refInline
 	return run, nil
 }
 
-func (b *refBuilder) personOnly(op *refOp, m map[string]any, at string) error {
+func (*refBuilder) personOnly(op *refOp, m map[string]any, at string) error {
 	v, ok := m["x-person-only"]
 	if !ok {
 		return nil
@@ -598,7 +598,7 @@ func (b *refBuilder) personOnly(op *refOp, m map[string]any, at string) error {
 	return nil
 }
 
-func (b *refBuilder) rowFlags(op *refOp, m map[string]any, at string) error {
+func (*refBuilder) rowFlags(op *refOp, m map[string]any, at string) error {
 	if m["x-shown-once"] == true {
 		op.Facts = append(op.Facts, refFact{"Shown once", []refInline{text("the answer carries a secret shown once, which no later call answers again")}})
 	}
@@ -844,7 +844,7 @@ func (b *refBuilder) conceptRefText(id, label string) refInline {
 	return text(label)
 }
 
-func (b *refBuilder) reasons(op *refOp, m map[string]any, at string) error {
+func (*refBuilder) reasons(op *refOp, m map[string]any, at string) error {
 	rs, _ := m["x-reasons"].(map[string]any)
 	for _, c := range sortedKeys(rs) {
 		r, err := object(rs[c], pointer(at+"/x-reasons", c), "listed", "open")

@@ -625,7 +625,6 @@ type mdItem struct {
 	node         mdInline
 	at           int // the span index
 	targetAt     int
-	n            int
 	mark         byte // 0 for a node, else '*', '_', '[' or ']'
 	open, closes bool
 	hasTarget    bool
@@ -855,7 +854,7 @@ func (s *mdScan) delim(i int) (int, error) {
 	if err := s.delimRun(i, c, n, open || closes); err != nil {
 		return 0, err
 	}
-	s.push(&mdItem{mark: c, at: i, n: n, open: open, closes: closes})
+	s.push(&mdItem{mark: c, at: i, open: open, closes: closes})
 	return i + n, nil
 }
 
