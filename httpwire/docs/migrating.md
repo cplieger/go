@@ -1,5 +1,11 @@
 # Migrating
 
+## Upgrading to v1.0.0-dev.51
+
+### Source
+
+1. `httpwiretest.AccessMatrix` takes an `httpwiretest.Expect` after the credentials: `AccessMatrix(t, table, guard, creds, expect, options...)`. It answers the code your guard refuses a credential with on a row of a given `Access`, or `""` where the guard admits it. The matrix no longer carries its own copy of access's refusal codes. On access, pass access/fleet's `fleettest.Expect`. With a stand-in guard of your own, write its `Expect` beside it from the same policy. The matrix no longer checks a scope refusal's `error="insufficient_scope"` challenge, because which code is a scope refusal is the guard's policy. The guard's own test kit checks it.
+
 ## Upgrading to v1.0.0-dev.50
 
 ### Wire

@@ -60,6 +60,39 @@ func matrixCredentials() []httpwiretest.Credential {
 	}
 }
 
+// matrixExpect is the fixture guard's policy, which its owner hands
+// AccessMatrix: the code it refuses c with on a row of Access a.
+func matrixExpect(a httpwire.Access, c httpwiretest.Credential) errcode.Code {
+	if a.Class == httpwire.Public {
+		return ""
+	}
+	switch c.Kind {
+	case httpwiretest.None:
+		return codeAuthRequired
+	case httpwiretest.KeyInvalid:
+		return codeKeyInvalid
+	case httpwiretest.Key:
+		switch {
+		case a.PersonOnly:
+			return codePersonRequired
+		case a.Class == httpwire.Session:
+			return codeSessionRequired
+		case a.Scope != "" && !slices.Contains(c.Scopes, a.Scope):
+			return codeScopeRequired
+		}
+	case httpwiretest.Session, httpwiretest.SessionRecent:
+		switch {
+		case a.Class == httpwire.Key:
+			return codeKeyRequired
+		case a.Scope != "" && !slices.Contains(c.Scopes, a.Scope):
+			return codeForbidden
+		case a.RecentAuth && c.Kind == httpwiretest.Session:
+			return codeRecentRequired
+		}
+	}
+	return ""
+}
+
 // matrixWant is each row's answer to each credential of matrixCredentials,
 // in their order, written from the Access rules: "" runs the row.
 var matrixWant = func() map[string][]errcode.Code {
@@ -154,13 +187,12 @@ func matrixOptions(t testing.TB) []httpwire.Option {
 // only when the answers it derives from Access are the ones written there.
 // Each other field breaks it one way.
 type matrixGuard struct {
-	want         map[string][]errcode.Code
-	served       *atomic.Int64
-	noChallenge  bool // no WWW-Authenticate on a 401
-	noScopeError bool // no RFC 6750 error="insufficient_scope" on a scope refusal
-	anonymous    bool // Shape answers anonymous for every principal
-	fullRole     bool // Shape answers every scope for every session
-	keyScheme    bool // admits a session by the key scheme too
+	want        map[string][]errcode.Code
+	served      *atomic.Int64
+	noChallenge bool // no WWW-Authenticate on a 401
+	anonymous   bool // Shape answers anonymous for every principal
+	fullRole    bool // Shape answers every scope for every session
+	keyScheme   bool // admits a session by the key scheme too
 }
 
 var principalNames = []string{"", "session", "recent", "key read", "key read,operate", "key read,operate,admin", "key library:read", "invalid", "member"}
@@ -175,9 +207,7 @@ func (g matrixGuard) Admit(r *http.Request, row string, a httpwire.Access, _ boo
 		case codeKeyInvalid:
 			challenge += `, error="invalid_token"`
 		case codeScopeRequired:
-			if !g.noScopeError {
-				challenge += `, error="insufficient_scope", scope="` + a.Scope + `"`
-			}
+			challenge += `, error="insufficient_scope", scope="` + a.Scope + `"`
 		default:
 			// Other codes carry no error parameter.
 		}
@@ -240,7 +270,9 @@ func TestAccessMatrixPassesAGuardThatFollowsAccess(t *testing.T) {
 	tb := matrixTable(t)
 	g := newMatrixGuard()
 	creds := matrixCredentials()
-	r := record(t, func(rt testing.TB) { httpwiretest.AccessMatrix(rt, described(tb), g, creds, matrixOptions(t)...) })
+	r := record(t, func(rt testing.TB) {
+		httpwiretest.AccessMatrix(rt, described(tb), g, creds, matrixExpect, matrixOptions(t)...)
+	})
 	for _, s := range r.failures {
 		t.Errorf("AccessMatrix failed a guard that follows Access: %s", s)
 	}
@@ -275,7 +307,7 @@ func TestAccessMatrixFailsKeyOnPersonOnly(t *testing.T) {
 	g := newMatrixGuard()
 	g.want["security.read"][cellOf(t, "an admin key")] = ""
 	r := record(t, func(rt testing.TB) {
-		httpwiretest.AccessMatrix(rt, described(tb), g, matrixCredentials(), matrixOptions(t)...)
+		httpwiretest.AccessMatrix(rt, described(tb), g, matrixCredentials(), matrixExpect, matrixOptions(t)...)
 	})
 	if !r.failed(`"security.read"`, "an admin key", string(codePersonRequired)) {
 		t.Errorf("AccessMatrix passed a guard that admits a key on a PersonOnly row: %q", r.failures)
@@ -334,9 +366,6 @@ func TestAccessMatrixFailsAGuardOffItsAccess(t *testing.T) {
 		"no WWW-Authenticate on a 401": {
 			edit: func(g *matrixGuard) { g.noChallenge = true }, want: []string{`"me.read"`, "no credential", "internal_not_run"},
 		},
-		"no insufficient_scope on a scope refusal": {
-			edit: func(g *matrixGuard) { g.noScopeError = true }, want: []string{`"items.drop"`, "a read key", "insufficient_scope"},
-		},
 		"the row run as another principal": {
 			edit: func(g *matrixGuard) { g.anonymous = true }, want: []string{`"items.list"`, "a read key", "principal"},
 		},
@@ -352,7 +381,7 @@ func TestAccessMatrixFailsAGuardOffItsAccess(t *testing.T) {
 				tc.edit(&g)
 			}
 			r := record(t, func(rt testing.TB) {
-				httpwiretest.AccessMatrix(rt, described(tb), g, matrixCredentials(), matrixOptions(t)...)
+				httpwiretest.AccessMatrix(rt, described(tb), g, matrixCredentials(), matrixExpect, matrixOptions(t)...)
 			})
 			if !r.failed(tc.want...) {
 				t.Errorf("no failure holds %q: %q", tc.want, r.failures)
@@ -365,7 +394,7 @@ func TestAccessMatrixFailsATableItCannotServe(t *testing.T) {
 	tb := matrixTable(t)
 	tb.Endpoints[1].Access.Class = 0
 	r := record(t, func(rt testing.TB) {
-		httpwiretest.AccessMatrix(rt, described(tb), newMatrixGuard(), matrixCredentials(), matrixOptions(t)...)
+		httpwiretest.AccessMatrix(rt, described(tb), newMatrixGuard(), matrixCredentials(), matrixExpect, matrixOptions(t)...)
 	})
 	if !r.fatal || !r.failed("New") {
 		t.Errorf("AccessMatrix over a table New refuses: %q, fatal %v", r.failures, r.fatal)
@@ -379,7 +408,7 @@ func TestAccessMatrixFailsAWrongScheme(t *testing.T) {
 	g := newMatrixGuard()
 	g.keyScheme = true
 	r := record(t, func(rt testing.TB) {
-		httpwiretest.AccessMatrix(rt, described(tb), g, matrixCredentials(), matrixOptions(t)...)
+		httpwiretest.AccessMatrix(rt, described(tb), g, matrixCredentials(), matrixExpect, matrixOptions(t)...)
 	})
 	if !r.failed(`"me.read"`, "internal_not_run", "scheme") {
 		t.Errorf("AccessMatrix passed a guard admitting a session by the key scheme: %q", r.failures)
@@ -400,7 +429,7 @@ func TestAccessMatrixFailsARowRefusedAfterTheGuard(t *testing.T) {
 		return c
 	}
 	r := record(t, func(rt testing.TB) {
-		httpwiretest.AccessMatrix(rt, described(tb), g, []httpwiretest.Credential{session}, matrixOptions(t)...)
+		httpwiretest.AccessMatrix(rt, described(tb), g, []httpwiretest.Credential{session}, matrixExpect, matrixOptions(t)...)
 	})
 	if !r.failed(`"items.drop"`, "the session", "account_mismatch") {
 		t.Errorf("AccessMatrix passed a write the binder refused after the guard: %q", r.failures)
@@ -444,7 +473,7 @@ func TestAccessMatrixPassesRowsTheBinderRefusesAfterAdmission(t *testing.T) {
 	}
 	opts := append(matrixOptions(t), httpwire.WithSchema(raw))
 	r := record(t, func(rt testing.TB) {
-		httpwiretest.AccessMatrix(rt, described(tb), newMatrixGuard(), matrixCredentials(), opts...)
+		httpwiretest.AccessMatrix(rt, described(tb), newMatrixGuard(), matrixCredentials(), matrixExpect, opts...)
 	})
 	for _, s := range r.failures {
 		t.Errorf("AccessMatrix failed a guard that follows Access: %s", s)
@@ -483,7 +512,7 @@ func TestAccessMatrixAdapter(t *testing.T) {
 	g := newMatrixGuard()
 	g.want["toasts.read"] = slices.Clone(matrixWant["me.read"])
 	r := record(t, func(rt testing.TB) {
-		httpwiretest.AccessMatrix(rt, described(tb), g, matrixCredentials(), matrixOptions(t)...)
+		httpwiretest.AccessMatrix(rt, described(tb), g, matrixCredentials(), matrixExpect, matrixOptions(t)...)
 	})
 	for _, s := range r.failures {
 		t.Errorf("AccessMatrix failed a table listing an adapter: %s", s)
@@ -493,5 +522,30 @@ func TestAccessMatrixAdapter(t *testing.T) {
 	}
 	if b := toasts.Bindings; len(b) != 1 {
 		t.Errorf("the caller's adapter holds %d bindings, want its own one", len(b))
+	}
+}
+
+// The matrix holds the guard to the caller's Expect, not to a policy of its
+// own: an Expect that disagrees with the guard on one cell fails that cell,
+// and a missing Expect fails at once.
+func TestAccessMatrixHoldsTheGuardToTheCallersExpect(t *testing.T) {
+	tb := matrixTable(t)
+	other := func(a httpwire.Access, c httpwiretest.Credential) errcode.Code {
+		if a.PersonOnly && c.Kind == httpwiretest.Key {
+			return codeSessionRequired
+		}
+		return matrixExpect(a, c)
+	}
+	r := record(t, func(rt testing.TB) {
+		httpwiretest.AccessMatrix(rt, described(tb), newMatrixGuard(), matrixCredentials(), other, matrixOptions(t)...)
+	})
+	if !r.failed(`"security.read"`, "a read key", string(codePersonRequired), string(codeSessionRequired)) {
+		t.Errorf("AccessMatrix passed a guard against an Expect it disagrees with: %q", r.failures)
+	}
+	r = record(t, func(rt testing.TB) {
+		httpwiretest.AccessMatrix(rt, described(tb), newMatrixGuard(), matrixCredentials(), nil, matrixOptions(t)...)
+	})
+	if !r.fatal || !r.failed("Expect") {
+		t.Errorf("AccessMatrix with no Expect: %q, fatal %v", r.failures, r.fatal)
 	}
 }
