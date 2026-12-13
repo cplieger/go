@@ -569,8 +569,20 @@ func TestAccessMatrixHoldsTheGuardToTheCallersExpect(t *testing.T) {
 	r = record(t, func(rt testing.TB) {
 		httpwiretest.AccessMatrix(rt, tb, newMatrixGuard(), matrixCredentials(), binders, matrixOptions(t)...)
 	})
-	if !r.failed(`"me.read"`, "no credential", "only the binder answers", "internal_not_run") {
-		t.Errorf("AccessMatrix passed an Expect naming a code only the binder answers: %q", r.failures)
+	if !r.failed(`"me.read"`, "no credential", "the binder answers too", "internal_not_run") {
+		t.Errorf("AccessMatrix passed an Expect naming a code the binder answers: %q", r.failures)
+	}
+	internal := func(a httpwire.Access, c httpwiretest.Credential) errcode.Code {
+		if c.Kind == httpwiretest.None && a.Class != httpwire.Public {
+			return "internal_error"
+		}
+		return matrixExpect(a, c)
+	}
+	r = record(t, func(rt testing.TB) {
+		httpwiretest.AccessMatrix(rt, tb, newMatrixGuard(), matrixCredentials(), internal, matrixOptions(t)...)
+	})
+	if !r.failed(`"me.read"`, "no credential", "the binder answers too", "internal_error") {
+		t.Errorf("AccessMatrix passed an Expect naming internal_error: %q", r.failures)
 	}
 }
 
@@ -608,5 +620,43 @@ func TestAccessMatrixPassesAPersonGuardRefusal(t *testing.T) {
 	})
 	if !r.failed(`"security.save"`, "the stepped-up session", "Person refused it", string(codeRecentRequired)) {
 		t.Errorf("AccessMatrix passed a Person refusal where Expect admits: %q", r.failures)
+	}
+}
+
+// mismatchGuard is matrixGuard declaring account_mismatch, a PreLookup code
+// a guard may answer itself.
+type mismatchGuard struct{ matrixGuard }
+
+func (g mismatchGuard) Codes(a httpwire.Access) []errcode.Code {
+	codes := g.matrixGuard.Codes(a)
+	if a.Class != httpwire.Public {
+		codes = append(codes, "account_mismatch")
+	}
+	return codes
+}
+
+// A guard's own account_mismatch, answered in Admit where Expect names it,
+// passes: only the binder's account_mismatch after admission fails.
+func TestAccessMatrixPassesAGuardsAccountMismatch(t *testing.T) {
+	tb := matrixTable(t)
+	g := newMatrixGuard()
+	for row, cells := range g.want {
+		for i, code := range cells {
+			if code == codeAuthRequired {
+				g.want[row][i] = "account_mismatch"
+			}
+		}
+	}
+	expect := func(a httpwire.Access, c httpwiretest.Credential) errcode.Code {
+		if code := matrixExpect(a, c); code != codeAuthRequired {
+			return code
+		}
+		return "account_mismatch"
+	}
+	r := record(t, func(rt testing.TB) {
+		httpwiretest.AccessMatrix(rt, tb, mismatchGuard{g}, matrixCredentials(), expect, matrixOptions(t)...)
+	})
+	for _, s := range r.failures {
+		t.Errorf("AccessMatrix failed a guard's own account_mismatch: %s", s)
 	}
 }
