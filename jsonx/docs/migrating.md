@@ -12,7 +12,9 @@ What each release asks you to change. A release not listed here needs no change 
 unknown field RefuseNoncharacters in struct literal of type jsonx.Limits
 ```
 
-Delete the field from the literal. If a string field must hold no noncharacter, check it after the decode, for example with `strings.ContainsFunc(s, func(r rune) bool { return unicode.Is(unicode.Noncharacter_Code_Point, r) })`, and refuse the request there.
+Delete the field from the literal. The error can also name a file of `github.com/cplieger/go/httpserver/v3` at `v3.0.0-dev.25` or earlier, whose `prelude.go` sets the field. That happens when your module takes this jsonx with an older httpserver. Move httpserver to `v3.0.0-dev.26` or later in the same change, which no longer sets it.
+
+If a string field must hold no noncharacter, check it after the decode, for example with `strings.ContainsFunc(s, func(r rune) bool { return unicode.Is(unicode.Noncharacter_Code_Point, r) })`, and refuse the request there.
 
 ## Upgrading to v1.2.0-dev.5
 
