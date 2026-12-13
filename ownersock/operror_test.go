@@ -42,32 +42,21 @@ func noSecret(t *testing.T, err error, wantPrefix string) {
 	}
 }
 
-// TestOpErrorRendersNoPath feeds opError the errors the operating system
-// returns for each operation Listen makes on a socket path. Every one of
-// them names the path; the message keeps the operation and the reason, and
-// errors.Is still finds the cause. It stands in for the Lstat site, which no
-// input from outside the package reaches.
+// TestOpErrorRendersNoPath feeds opError the error Lstat returns for a
+// missing path, which names the path. The message keeps the operation and the
+// reason, and errors.Is still finds the cause. It stands in for the Lstat
+// site, which no input from outside the package reaches.
 func TestOpErrorRendersNoPath(t *testing.T) {
-	missing := filepath.Join(t.TempDir(), secretDir, "admin.sock")
-	_, serr := os.Lstat(missing)
-	for _, c := range []struct {
-		op  string
-		err error
-	}{
-		{"reading the socket path", serr},
-	} {
-		t.Run(c.op, func(t *testing.T) {
-			if c.err == nil || !strings.Contains(c.err.Error(), secretDir) {
-				t.Fatalf("the operating system's error %v does not name the path; the case proves nothing", c.err)
-			}
-			err := &opError{op: c.op, err: c.err}
-			if want := "ownersock: " + c.op + ": " + syscall.ENOENT.Error(); err.Error() != want {
-				t.Errorf("Error() = %q, want %q", err.Error(), want)
-			}
-			if !errors.Is(err, fs.ErrNotExist) {
-				t.Errorf("errors.Is(%v, fs.ErrNotExist) = false, want the cause kept", err)
-			}
-		})
+	_, serr := os.Lstat(filepath.Join(t.TempDir(), secretDir, "admin.sock"))
+	if serr == nil || !strings.Contains(serr.Error(), secretDir) {
+		t.Fatalf("Lstat's error %v does not name the path; the case proves nothing", serr)
+	}
+	err := &opError{op: "reading the socket path", err: serr}
+	if want := "ownersock: reading the socket path: " + syscall.ENOENT.Error(); err.Error() != want {
+		t.Errorf("Error() = %q, want %q", err.Error(), want)
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("errors.Is(%v, fs.ErrNotExist) = false, want the cause kept", err)
 	}
 	if got, want := (&opError{op: "binding the socket", err: errors.New("x")}).Error(), "ownersock: binding the socket failed"; got != want {
 		t.Errorf("Error() with no errno = %q, want %q", got, want)
