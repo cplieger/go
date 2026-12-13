@@ -5,7 +5,7 @@ go 1.27.5
 require (
 	github.com/cplieger/go/httpserver/v3 v3.0.0-dev.25
 	github.com/evanw/esbuild v0.28.2
-	github.com/srwiley/oksvg v0.0.0-20261210181853-9c80e0ef424a
+	github.com/srwiley/oksvg v0.1.0
 	github.com/srwiley/rasterx v0.0.0-20261128054241-78f2104be592
 	golang.org/x/net v0.65.0
 )
