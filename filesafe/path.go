@@ -40,7 +40,7 @@ func validateAbsClean(path string) (string, error) {
 	}
 	clean := filepath.Clean(path)
 	if !filepath.IsAbs(clean) {
-		return "", &NameError{Name: path, Class: ErrUnsafePath, Detail: "not absolute"}
+		return "", &NameError{name: new(path), Class: ErrUnsafePath, Detail: "not absolute"}
 	}
 	return clean, nil
 }

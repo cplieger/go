@@ -908,8 +908,8 @@ func TestLeaseInRoot_TypedRefusalsCarryTheNameTheCallerPassed(t *testing.T) {
 		if !ok {
 			t.Fatalf("err = %v, want a *NotRegularError", err)
 		}
-		if want := filepath.Join("tenant", "app.lock"); nr.Name != want {
-			t.Errorf("NotRegularError.Name = %q, want %q", nr.Name, want)
+		if want := filepath.Join("tenant", "app.lock"); nr.Name() != want {
+			t.Errorf("NotRegularError.Name = %q, want %q", nr.Name(), want)
 		}
 	})
 }

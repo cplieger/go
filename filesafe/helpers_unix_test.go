@@ -193,8 +193,8 @@ func assertModeTooOpen(t *testing.T, err error, path, name string, want os.FileM
 	if !ok {
 		t.Fatalf("err = %v, want a *ModeTooOpenError", err)
 	}
-	if mt.Name != name || mt.Mode != want {
-		t.Errorf("ModeTooOpenError = {Name: %q, Mode: %#o}, want {Name: %q, Mode: %#o}", mt.Name, uint32(mt.Mode), name, uint32(want))
+	if mt.Name() != name || mt.Mode != want {
+		t.Errorf("ModeTooOpenError = {Name: %q, Mode: %#o}, want {Name: %q, Mode: %#o}", mt.Name(), uint32(mt.Mode), name, uint32(want))
 	}
 	msg := err.Error()
 	if err := os.Chmod(path, 0o777); err != nil {

@@ -21,7 +21,7 @@ func openNoFollow(clean string) (*os.File, error) {
 	}
 	if fi.Mode()&os.ModeSymlink != 0 {
 		_ = f.Close()
-		return nil, &NameError{Name: clean, Class: ErrSymlinkTarget}
+		return nil, &NameError{name: new(clean), Class: ErrSymlinkTarget}
 	}
 	return f, nil
 }

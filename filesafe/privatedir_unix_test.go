@@ -582,8 +582,8 @@ func assertNotDirectory(t *testing.T, err error, name string, wantType os.FileMo
 	if !ok {
 		t.Fatalf("err = %v, want a *NotDirectoryError", err)
 	}
-	if nd.Name != name || nd.Mode.Type() != wantType {
-		t.Errorf("NotDirectoryError = {Name: %q, Mode: %v}, want {Name: %q, type %v}", nd.Name, nd.Mode, name, wantType)
+	if nd.Name() != name || nd.Mode.Type() != wantType {
+		t.Errorf("NotDirectoryError = {Name: %q, Mode: %v}, want {Name: %q, type %v}", nd.Name(), nd.Mode, name, wantType)
 	}
 }
 
@@ -685,7 +685,7 @@ func TestNotOwnedError_UndeterminedOwnerIsMinusOne(t *testing.T) {
 	if !ok {
 		t.Fatalf("ownerErr = %v, want a *NotOwnedError", err)
 	}
-	if no.Name != "d" || no.Owner != -1 || no.EUID != uidOf(os.Geteuid()) {
+	if no.Name() != "d" || no.Owner != -1 || no.EUID != uidOf(os.Geteuid()) {
 		t.Errorf("NotOwnedError = %+v, want {Name: d, Owner: -1, EUID: %d}", *no, uidOf(os.Geteuid()))
 	}
 	if want := "filesafe: not owned by the effective uid: ownership could not be determined"; err.Error() != want {

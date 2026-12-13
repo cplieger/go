@@ -24,8 +24,8 @@ func refusalNamesNoPath(t *testing.T, input string, err error, want ...string) {
 	if !slices.Contains(want, err.Error()) {
 		t.Fatalf("refusal of %q = %q, want one of %q", input, err, want)
 	}
-	if ne, ok := errors.AsType[*NameError](err); ok && ne.Name != input {
-		t.Fatalf("refusal of %q carries Name %q, want the input", input, ne.Name)
+	if ne, ok := errors.AsType[*NameError](err); ok && ne.Name() != input {
+		t.Fatalf("refusal of %q carries Name %q, want the input", input, ne.Name())
 	}
 }
 

@@ -203,13 +203,13 @@ func waitEnded(ctx context.Context, name string, last error) error {
 	if errors.Is(last, ErrRaced) {
 		return fmt.Errorf("%w: %w", last, ctx.Err())
 	}
-	return &NameError{Name: name, Class: ErrLeaseHeld, Detail: "the wait ended", Err: ctx.Err()}
+	return &NameError{name: new(name), Class: ErrLeaseHeld, Detail: "the wait ended", cause: holdCause(ctx.Err())}
 }
 
 func tryLease(t leaseTarget, shared bool) (*Lease, error) {
 	l, err := takeLease(t, shared)
 	if errors.Is(err, errLeaseBusy) {
-		return nil, &NameError{Name: t.name, Class: ErrLeaseHeld}
+		return nil, &NameError{name: new(t.name), Class: ErrLeaseHeld}
 	}
 	return l, err
 }

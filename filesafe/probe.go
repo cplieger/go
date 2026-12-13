@@ -255,5 +255,5 @@ func probeErr(dir string, phase ProbePhase, err error) error {
 	if err == nil {
 		return nil
 	}
-	return &NameError{Name: dir, Detail: phase.String(), Err: err}
+	return &NameError{name: new(dir), Detail: phase.String(), cause: holdCause(err)}
 }

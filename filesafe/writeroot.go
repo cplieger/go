@@ -31,7 +31,7 @@ func validateRootName(name string) (string, error) {
 	// A Windows rooted (\x) or drive-relative (C:x) name is not IsAbs, yet
 	// it is not relative to the root either.
 	if filepath.IsAbs(name) || filepath.VolumeName(name) != "" || os.IsPathSeparator(name[0]) {
-		return "", &NameError{Name: name, Class: ErrUnsafePath, Detail: "not relative"}
+		return "", &NameError{name: new(name), Class: ErrUnsafePath, Detail: "not relative"}
 	}
 	return filepath.Clean(name), nil
 }
@@ -47,7 +47,7 @@ func validateRootEntry(name string) (string, error) {
 	}
 	switch filepath.Base(clean) {
 	case ".", "..", string(filepath.Separator):
-		return "", &NameError{Name: name, Class: ErrUnsafePath, Detail: "names no entry"}
+		return "", &NameError{name: new(name), Class: ErrUnsafePath, Detail: "names no entry"}
 	}
 	return clean, nil
 }
@@ -84,14 +84,14 @@ func createTempInRoot(root *os.Root, dir, dest string, c *cfg) (*os.File, string
 			if _, mErr := enforceMode(f, 0o600); mErr != nil {
 				f.Close()
 				_ = root.Remove(name)
-				return nil, "", &WriteError{Phase: PhaseTempCreate, Name: dest, Err: mErr}
+				return nil, "", &WriteError{Phase: PhaseTempCreate, name: new(dest), cause: holdCause(mErr)}
 			}
 			return f, name, nil
 		}
 		if errors.Is(err, fs.ErrExist) && try < 10000 {
 			continue
 		}
-		return nil, "", &WriteError{Phase: PhaseTempCreate, Name: dest, Err: err}
+		return nil, "", &WriteError{Phase: PhaseTempCreate, name: new(dest), cause: holdCause(err)}
 	}
 }
 
@@ -106,11 +106,11 @@ func checkWriteTargetInRoot(root *os.Root, name string) error {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil
 		}
-		return &NameError{Name: name, Detail: "stat the target", Err: err}
+		return &NameError{name: new(name), Detail: "stat the target", cause: holdCause(err)}
 	}
 	switch {
 	case fi.Mode()&os.ModeSymlink != 0:
-		return &NameError{Name: name, Class: ErrSymlinkTarget}
+		return &NameError{name: new(name), Class: ErrSymlinkTarget}
 	case !fi.Mode().IsRegular():
 		return notRegular(name, fi.Mode())
 	}
@@ -276,7 +276,7 @@ func openTempForRoot(ctx context.Context, root *os.Root, name string, c *cfg) (s
 	if mode, enforce, create := c.parentDirs(); create {
 		durable, mkErr := mkdirAllInRoot(root, dir, mode, enforce, false, c.logger)
 		if mkErr != nil {
-			return stagedTemp{}, &NameError{Name: dir, Detail: "create parent directory", Err: mkErr}
+			return stagedTemp{}, &NameError{name: new(dir), Detail: "create parent directory", cause: holdCause(mkErr)}
 		}
 		dirSyncFailed = !durable
 	}
@@ -321,7 +321,7 @@ func writeAtomicInRoot(ctx context.Context, root *os.Root, name string, c *cfg, 
 	}()
 	if wErr := writeData(st.file); wErr != nil {
 		st.file.Close()
-		return Result{}, &WriteError{Phase: PhaseTempWrite, Name: st.dest, Err: wErr}
+		return Result{}, &WriteError{Phase: PhaseTempWrite, name: new(st.dest), cause: holdCause(wErr)}
 	}
 	if fErr := finalizeTempFile(ctx, st.file, st.dest, c); fErr != nil {
 		return Result{}, fErr

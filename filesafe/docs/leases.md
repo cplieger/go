@@ -30,7 +30,7 @@ Before it locks, every form refuses, from the open descriptor:
 - a file with group or other access, with `ErrModeTooOpen` (a `*ModeTooOpenError`), since another user who can open it could hold the lease against you;
 - a created file whose 0600 the filesystem did not store, with `ErrModeNotStored` (a `*ModeNotStoredError`), which never reaches its path.
 
-Each of those errors carries the lock file's path, or its root-relative name as you passed it, cleaned, on the error rather than in the message. Read it with `filesafe.FailedName(err)`, or with `errors.As` for the typed error's `Name`. One refusal names something else. `ErrModeNotStored` on a lock file the attempt created names the staging file, because that file is the one whose mode the filesystem did not store. [Durability and errors](durability.md#errors) explains why no message holds a name.
+Each of those errors carries the lock file's path, or its root-relative name as you passed it, cleaned, on the error rather than in the message. Read it with `filesafe.FailedName(err)`, or with `errors.As` and the typed error's `Name()` method. One refusal names something else. `ErrModeNotStored` on a lock file the attempt created names the staging file, because that file is the one whose mode the filesystem did not store. [Durability and errors](durability.md#errors) explains why no message holds a name.
 
 Only the final component is checked, and the absolute-path forms pin no ancestor. They resolve the whole path again on each step, so an ancestor repointed between two steps carries the rest of the sequence with it. The directory requirements above are what keep those refusals meaningful.
 

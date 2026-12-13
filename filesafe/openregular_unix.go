@@ -26,11 +26,11 @@ func openNoFollow(clean string) (*os.File, error) {
 // os.isNoFollowErr), and socketRefusal's verdict otherwise.
 func noFollowRefusal(err error, name string, lstat func() (os.FileInfo, error)) error {
 	if errors.Is(err, syscall.ELOOP) {
-		return &NameError{Name: name, Class: ErrSymlinkTarget, Err: err}
+		return &NameError{name: new(name), Class: ErrSymlinkTarget, cause: holdCause(err)}
 	}
 	fi, lerr := lstat()
 	if lerr == nil && fi.Mode()&os.ModeSymlink != 0 {
-		return &NameError{Name: name, Class: ErrSymlinkTarget, Err: err}
+		return &NameError{name: new(name), Class: ErrSymlinkTarget, cause: holdCause(err)}
 	}
 	return socketRefusal(err, name, func() (os.FileInfo, error) { return fi, lerr })
 }

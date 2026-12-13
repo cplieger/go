@@ -48,13 +48,13 @@ func openParentRoot(ctx context.Context, path string, c *cfg) (root *os.Root, ba
 	if mode, enforce, create := c.parentDirs(); create {
 		failed, mkErr := mkdirAllAbs(dir, mode, enforce, c.logger)
 		if mkErr != nil {
-			return nil, "", false, &NameError{Name: dir, Detail: "create parent directory", Err: mkErr}
+			return nil, "", false, &NameError{name: new(dir), Detail: "create parent directory", cause: holdCause(mkErr)}
 		}
 		dirSyncFailed = failed
 	}
 	root, err = os.OpenRoot(dirOpenName(dir))
 	if err != nil {
-		return nil, "", false, &WriteError{Phase: PhaseTempCreate, Name: cleanPath, Err: callerPath(dir, err)}
+		return nil, "", false, &WriteError{Phase: PhaseTempCreate, name: new(cleanPath), cause: holdCause(callerPath(dir, err))}
 	}
 	return root, filepath.Base(cleanPath), dirSyncFailed, nil
 }
@@ -136,7 +136,7 @@ func finalizeTempFile(ctx context.Context, tmp *os.File, dest string, c *cfg) er
 		fi, err := tmp.Stat()
 		if err != nil {
 			tmp.Close()
-			return &NameError{Name: dest, Detail: "stat the staged file for the WithMaxBytes check", Err: err}
+			return &NameError{name: new(dest), Detail: "stat the staged file for the WithMaxBytes check", cause: holdCause(err)}
 		}
 		if fi.Size() > c.maxBytes {
 			tmp.Close()
@@ -146,12 +146,12 @@ func finalizeTempFile(ctx context.Context, tmp *os.File, dest string, c *cfg) er
 	if c.modeSet {
 		if _, err := enforceMode(tmp, c.mode); err != nil {
 			tmp.Close()
-			return &WriteError{Phase: PhaseTempChmod, Name: dest, Err: err}
+			return &WriteError{Phase: PhaseTempChmod, name: new(dest), cause: holdCause(err)}
 		}
 	}
 	if err := tmp.Sync(); err != nil {
 		tmp.Close()
-		return &WriteError{Phase: PhaseTempSync, Name: dest, Err: err}
+		return &WriteError{Phase: PhaseTempSync, name: new(dest), cause: holdCause(err)}
 	}
 	if err := ctx.Err(); err != nil {
 		tmp.Close()
