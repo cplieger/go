@@ -2,7 +2,7 @@
 
 This page lists, newest first, what each breaking release of httpserver asks you to change. Do the edits of every release between your version and the new one, oldest first. The move from v1 is the README's [Moving from v1](../README.md#moving-from-v1) list.
 
-## Upgrading to v3.0.0-dev.30
+## Upgrading to v3.0.0-dev.31
 
 This release makes two changes that ask for edits: `ParseHostSetting` replaces `ParseHostList`, and `CanonicalPaths` refuses a non-canonical request path in one place. A third lets you delete code: `OpenCerts` creates the trust bundle's directory.
 
