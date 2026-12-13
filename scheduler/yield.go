@@ -75,18 +75,16 @@ func (r *Run[P]) Yield(ctx context.Context, until time.Time) error {
 	if ctx.Err() != nil {
 		return e.cancelled(ctx, en, w)
 	}
-	err := e.unyield(en, w)
-	if err == nil {
-		e.postWaited(en, en.class, w)
-	}
-	return err
+	return e.unyield(en, w)
 }
 
-// unyield ends en's wait, giving it w as its slot, and answers *CoveredError
-// when a covering start came first, in which case w is passed on: a grant and
-// a cover that arrive together resolve to the cover, so a covered job never
-// goes on to commit. It passes w on and answers context.Canceled once en's
-// Run returned, since finish has already freed en's slot.
+// unyield ends en's wait, giving it w as its slot and posting w's SlotWait
+// under the mu that grants it, so the wait comes before finish posts en's end.
+// It answers *CoveredError when a covering start came first, in which case w
+// is passed on: a grant and a cover that arrive together resolve to the cover,
+// so a covered job never goes on to commit. It passes w on and answers
+// context.Canceled once en's Run returned, since finish has already freed
+// en's slot.
 func (e *Executor[P]) unyield(en *job[P], w *waiter) error {
 	var err error
 	e.mu.Lock()
@@ -97,6 +95,9 @@ func (e *Executor[P]) unyield(en *job[P], w *waiter) error {
 		err = context.Canceled
 	default:
 		en.w = w
+		if w != nil {
+			e.postSlotWait(en.spec.Slot, en.class, en.slot.waited(w))
+		}
 	}
 	en.yield = nil
 	e.moved()

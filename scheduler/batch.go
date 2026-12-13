@@ -86,7 +86,7 @@ func (e *Executor[P]) takeItem(ctx context.Context, en *job[P]) (func(), error) 
 	if err != nil {
 		return nil, err
 	}
-	e.postWaited(en, Batch, w)
+	e.postItemWait(en, w)
 	if err := e.stoppedErr(ctx, en); err != nil {
 		release()
 		return nil, err

@@ -952,16 +952,18 @@ func TestObserverToldOfAnEndBeforeTheNextJobInItsSlot(t *testing.T) {
 		mu.Lock()
 		got := slices.Clone(calls)
 		mu.Unlock()
+		waits := func(calls []string) (n int) {
+			for _, c := range calls {
+				if c == "wait" {
+					n++
+				}
+			}
+			return n
+		}
 		aEnd := slices.Index(got, fmt.Sprintf("%s started ok", a.Job))
 		bStarted := slices.Index(got, fmt.Sprintf("%s started ", b.Job))
-		waits := 0
-		for _, c := range got[:max(aEnd, 0)] {
-			if c == "wait" {
-				waits++
-			}
-		}
-		if aEnd < 0 || bStarted < aEnd || waits != 1 {
-			t.Fatalf("executor %d observed %q, want the first job's end before the second's slot wait and started", i, got)
+		if aEnd < 0 || bStarted < aEnd || waits(got[:aEnd]) != 1 || waits(got[aEnd:bStarted]) != 1 {
+			t.Fatalf("executor %d observed %q, want one slot wait before the first job's end and one between it and the second's started", i, got)
 		}
 	}
 }

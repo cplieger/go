@@ -786,14 +786,14 @@ func (e *Executor[P]) postSlotWait(slot string, c Class, waited time.Duration) {
 	e.observe(func() { e.observer.SlotWait(slot, c, waited) })
 }
 
-// postWaited queues the SlotWait of en's take w in class c unless en's Run
+// postItemWait queues the SlotWait of a batch item's take w unless en's Run
 // returned: posted under mu, it comes before finish posts en's end.
-func (e *Executor[P]) postWaited(en *job[P], c Class, w *waiter) {
+func (e *Executor[P]) postItemWait(en *job[P], w *waiter) {
 	waited := en.slot.waited(w)
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if !en.returned {
-		e.postSlotWait(en.spec.Slot, c, waited)
+		e.postSlotWait(en.spec.Slot, Batch, waited)
 	}
 }
 
