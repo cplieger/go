@@ -146,6 +146,35 @@ func TestNewRefusesAGuardCodeNotPreLookup(t *testing.T) {
 	}
 }
 
+// New refuses a guard declaring one of httpwire's own codes, which the
+// binder answers, except those a guard answers by contract: binder.md
+// step 2 has a guard refuse a key on a PersonOnly row with
+// person_required, and Unknown() answer accounts_unavailable where the
+// row's Codes list it. account_mismatch is the binder's step 3 check.
+func TestNewRefusesAGuardDeclaringHTTPWiresOwnCode(t *testing.T) {
+	cases := []struct {
+		code    errcode.Code
+		refused bool
+	}{
+		{"internal_not_run", true},
+		{"account_mismatch", true},
+		{"person_required", false},
+		{"accounts_unavailable", false},
+		{"auth_required", false},
+	}
+	for _, tc := range cases {
+		t.Run(string(tc.code), func(t *testing.T) {
+			c := newCase(t)
+			c.opts["guard"] = httpwire.WithGuard(codesGuard{fixtureGuard{}, []errcode.Code{tc.code}})
+			_, err := c.build()
+			named := err != nil && strings.Contains(err.Error(), `"`+string(tc.code)+`"`)
+			if named != tc.refused {
+				t.Errorf("New = %v; refused naming %s = %t, want %t", err, tc.code, named, tc.refused)
+			}
+		})
+	}
+}
+
 type codesGuard struct {
 	fixtureGuard
 	codes []errcode.Code

@@ -838,8 +838,14 @@ func (c *newChecker) principal() {
 	}
 }
 
-// guardCodes names each code the guard declares for a row that the catalog
-// does not flag PreLookup: the guard answers before any slot is read.
+// guardOwnCodes are httpwire's codes a guard answers: person_required to a
+// key on a PersonOnly row, and accounts_unavailable through Unknown.
+var guardOwnCodes = []errcode.Code{codePerson, codeAccounts}
+
+// guardCodes names each code the guard declares for a row that is one of
+// httpwire's own but guardOwnCodes, which only the binder answers, or that
+// the catalog does not flag PreLookup: the guard answers before any slot
+// is read.
 func (c *newChecker) guardCodes() {
 	if c.o.guard == nil || c.t.Catalog == nil {
 		return
@@ -847,7 +853,13 @@ func (c *newChecker) guardCodes() {
 	named := map[errcode.Code]bool{}
 	for i := range c.t.Endpoints {
 		for _, code := range c.o.guard.Codes(cloneAccess(c.t.Endpoints[i].Access)) {
-			if !named[code] && !c.t.Catalog.PreLookup(code) {
+			_, own := libraryCodes[code]
+			switch {
+			case named[code]:
+			case own && !slices.Contains(guardOwnCodes, code):
+				named[code] = true
+				c.fail("WithGuard: the guard declares %q, which is httpwire's own code that only the binder answers", code)
+			case !c.t.Catalog.PreLookup(code):
 				named[code] = true
 				c.fail("WithGuard: the guard declares %q, which the catalog does not flag PreLookup (Spec.PreLookup)", code)
 			}
