@@ -2,18 +2,18 @@
 
 [![Go Reference](https://pkg.go.dev/badge/github.com/cplieger/go/envx/v3.svg)](https://pkg.go.dev/github.com/cplieger/go/envx/v3) [![Go version](https://img.shields.io/github/go-mod/go-version/cplieger/go?filename=envx%2Fgo.mod)](https://github.com/cplieger/go/blob/main/envx/go.mod)
 
-envx configures your Go app from environment variables and Docker secrets, with typed getters that fall back to your defaults and log a typo instead of hiding it.
+envx configures your Go app from environment variables and Docker secrets. Its typed getters fall back to your defaults and log a typo instead of hiding it.
 
-It replaces the `os.Getenv`, `strconv` and `KEY_FILE` code a service otherwise writes at startup. envx depends only on [pathinside](https://github.com/cplieger/go/tree/main/pathinside) and [masked](https://github.com/cplieger/go/tree/main/masked), which use only the standard library. It is licensed under Apache-2.0.
+It replaces the `os.Getenv`, `strconv` and `KEY_FILE` code a service otherwise writes at startup. envx depends only on [pathinside](https://github.com/cplieger/go/tree/main/pathinside) and [masked](https://github.com/cplieger/go/tree/main/masked). Both use only the standard library. It is licensed under Apache-2.0.
 
 ## Why use it
 
 envx is built for Go services in containers, configured by compose or Kubernetes through variables and mounted secret files.
 
-- `Bool`, `Int` and `Duration` return your default for an unset, empty or malformed value. A malformed one also logs a warning through `slog.Default()` naming the variable and the form it wants, never the value, which could be a secret set on the wrong variable.
+- `Bool`, `Int` and `Duration` return your default for an unset, empty or malformed value. A malformed one also logs a warning through `slog.Default()` naming the variable and the form it wants. It never names the value, which could be a secret set on the wrong variable.
 - A key name no variable can have, such as `APP LISTEN`, panics on first read. Otherwise the getter would return its default forever.
 - `Require` returns a typed error, so startup can report every missing variable at once.
-- `Secret` takes the file `KEY_FILE` names over `KEY` when both are set, refuses a blank `KEY_FILE`, caps the file at 1 MiB and returns the value as a `masked.Secret`, which no error, log line, JSON body or debug dump shows. Its errors name the variable, never the file path.
+- `Secret` takes the file `KEY_FILE` names over `KEY` when both are set, refuses a blank `KEY_FILE` and caps the file at 1 MiB. It returns the value as a `masked.Secret`, which no error, log line, JSON body or debug dump shows. Its errors name the variable, never the file path.
 
 Consider [caarlos0/env](https://github.com/caarlos0/env) if you want your whole config parsed into a tagged struct, with float, slice, map and custom-type parsers.
 
@@ -72,8 +72,8 @@ The runnable examples on pkg.go.dev show more cases, and `go test` keeps them tr
 
 - Getters: `String`, `Bool`, `Int` and `Duration`, which take the variable name as a `Key`.
 - Strict getters that return a malformed value as an error and never log: `BoolStrict`, `IntStrict` and `DurationStrict`.
-- Required values and secrets: `Require`, `Secret` and `SecretWithSource` (which return a `masked.Secret`), `SecretFilePath` for an app that reads the file itself, `MissingError` and one error value for each way a secret file can fail.
-- The outbound proxy: `Proxy`, which reads `http_proxy`, `https_proxy` and `no_proxy` (each falling back to its uppercase form) and hands them to a parser such as `httpclient.ProxyFunc`.
+- Required values and secrets: `Require`, `Secret` and `SecretWithSource`, which return a `masked.Secret`. `SecretFilePath` for an app that reads the file itself. `MissingError` and one error value for each way a secret file can fail.
+- The outbound proxy: `Proxy`, which reads `http_proxy`, `https_proxy` and `no_proxy`, each falling back to its uppercase form. It hands them to a parser such as `httpclient.ProxyFunc`.
 - An injected environment: `Source`, which carries every getter and secret call as a method over an injected lookup and file opener.
 
 The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/envx/v3).

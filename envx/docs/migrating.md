@@ -20,7 +20,7 @@ No warning or error carries a malformed value any more, and `ParseError` is remo
 
 Secret reading now fails closed, and no error carries a secret file's path or a raw value. Make these edits in order:
 
-1. Remove every `KEY_FILE` entry your deployment does not use. A `KEY_FILE` that is present but empty or only whitespace now fails with `ErrBlankSecretFilePath`, whatever `KEY` holds, so an unchanged deployment with an entry such as `AUTH_TOKEN_FILE: ${TOKEN_PATH}` and `TOKEN_PATH` unset no longer starts.
+1. Remove every `KEY_FILE` entry your deployment does not use. A `KEY_FILE` that is present but empty or only whitespace now fails with `ErrBlankSecretFilePath`, whatever `KEY` holds. So an unchanged deployment with an entry such as `AUTH_TOKEN_FILE: ${TOKEN_PATH}` and `TOKEN_PATH` unset no longer starts.
 2. Delete every call to `IsBlankSecretFilePath`, which is removed. The secret calls refuse a blank `KEY_FILE` themselves.
 3. Replace `envx.Source{Get: f}` with `envx.Source{Lookup: g}`, where `g` is `os.LookupEnv` or a map lookup such as `func(k string) (string, bool) { v, ok := m[k]; return v, ok }`. `Source` has no `Get` field.
 4. Take the fourth value `SecretWithSource` returns, `keySet`, between the channel and the error. Use it in place of your own check that `KEY` was also set.
