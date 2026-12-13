@@ -225,8 +225,9 @@ func TestClient_aPathTooLongToDialCarriesNoCode(t *testing.T) {
 const credSock = "api-key-AKIAIOSFODNN7EXAMPLE.sock"
 
 // TestCredentialShapedPath checks the ruling on every code a dial answers: no
-// message, hint or rendering of the struct holds the socket path or its
-// name, and the operating system's reason still matches with errors.Is.
+// message, hint, JSON or fmt rendering of the struct holds the socket path
+// or its name, and the operating system's reason still matches with
+// errors.Is.
 func TestCredentialShapedPath(t *testing.T) {
 	path := filepath.Join(shortRoot(t), credSock)
 	// The dialer's own error names the address it dialled, as net's does.
@@ -248,8 +249,8 @@ func TestCredentialShapedPath(t *testing.T) {
 			if oerr.Code != tc.code {
 				t.Errorf("Code = %q, want %q", oerr.Code, tc.code)
 			}
-			// Every rendering of the struct, not only Error(), must leave the
-			// path out: a caller may marshal or %#v an error it logs.
+			// json and fmt's verbs must leave the path out too, not only
+			// Error(): a caller may marshal or %#v an error it logs.
 			js, jerr := json.Marshal(oerr)
 			if jerr != nil {
 				t.Fatalf("json.Marshal: %v", jerr)
