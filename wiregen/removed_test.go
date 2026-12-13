@@ -104,6 +104,7 @@ func TestRemoved(t *testing.T) {
 		"edgeSet", "edgeSet.add", "generator.generatedEdges", "generator.typeEdges", "edgeSet.unionFields", "edgeSet.field", "edgeSet.member",
 		"generator.enumEdges", "edgeSegment", "tsComponent", "isTSIdent",
 		"embedInfo", "structDeclaration", "ownFields", "ownEmbeds",
+		"answers", "embedsPointer",
 	} {
 		t.Run(name, func(t *testing.T) {
 			if names[name] {
@@ -137,6 +138,48 @@ func TestRemovedFromOutput(t *testing.T) {
 					t.Errorf("%s still holds %s", file, name)
 				}
 			})
+		}
+	}
+}
+
+// Generate decides whether a zero value answers a method from its type
+// alone, so no function calls a method by reflection under a recover: a
+// recovered nil dereference is fatal on some Windows hosts.
+func TestNoRecoveredReflectiveCall(t *testing.T) {
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range files {
+		if strings.HasSuffix(path, "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range f.Decls {
+			fn, ok := d.(*ast.FuncDecl)
+			if !ok || fn.Body == nil {
+				continue
+			}
+			var recovers, calls bool
+			ast.Inspect(fn.Body, func(n ast.Node) bool {
+				c, ok := n.(*ast.CallExpr)
+				if !ok {
+					return true
+				}
+				switch f := c.Fun.(type) {
+				case *ast.Ident:
+					recovers = recovers || f.Name == "recover"
+				case *ast.SelectorExpr:
+					calls = calls || f.Sel.Name == "Call" || f.Sel.Name == "CallSlice"
+				}
+				return true
+			})
+			if recovers && calls {
+				t.Errorf("%s: %s calls a method by reflection under a recover", path, fn.Name.Name)
+			}
 		}
 	}
 }

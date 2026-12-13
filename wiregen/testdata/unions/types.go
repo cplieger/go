@@ -280,6 +280,33 @@ func (CasesOnly) Cases() (string, map[string]reflect.Type) {
 	return "kind", map[string]reflect.Type{"a": reflect.TypeFor[struct{}]()}
 }
 
+// PromotedPointerCases is a union whose pointer-receiver Cases is promoted
+// through an embedded pointer, which its zero value holds nil.
+type PromotedPointerCases struct {
+	*PointerCases
+	Kind string `json:"kind"`
+}
+
+// PointerCases has a Cases on the pointer receiver and no JSON members.
+type PointerCases struct{}
+
+// Cases names one empty case, without reading its receiver.
+func (*PointerCases) Cases() (string, map[string]reflect.Type) {
+	return "kind", map[string]reflect.Type{"a": reflect.TypeFor[struct{}]()}
+}
+
+// PromotedInterfaceCases is a union whose Cases is promoted through an
+// embedded interface, which its zero value holds nil.
+type PromotedInterfaceCases struct {
+	casesSource
+	Kind string `json:"kind"`
+}
+
+// casesSource is an interface holding Cases.
+type casesSource interface {
+	Cases() (string, map[string]reflect.Type)
+}
+
 // LoopBoth is a union whose every case requires a field leading back to
 // it, through LinkBoth.
 type LoopBoth struct {
