@@ -90,3 +90,16 @@ func TestPlainSpecsRewordsABuiltinCode(t *testing.T) {
 		}
 	}
 }
+
+// A plain set that changes a built-in PreLookup code's NoEffect is refused
+// as a change to the built-in's fixed flags.
+func TestPlainSpecsFlagChangeNamesTheBuiltin(t *testing.T) {
+	for _, code := range []errcode.Code{"rate_limited", "auth_https_required"} {
+		s := httpserver.CodeSpecs()[code]
+		s.NoEffect = false
+		_, err := httpwire.NewCatalog(httpwire.PlainSpecs(map[errcode.Code]errcode.Spec{code: s}))
+		if err == nil || !strings.Contains(err.Error(), "is httpwire's or httpserver's, fixed at") {
+			t.Errorf("NewCatalog with %s's NoEffect changed = %v, want it refused as the built-in's fixed flags", code, err)
+		}
+	}
+}

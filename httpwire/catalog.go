@@ -206,13 +206,14 @@ func (c *Catalog) add(code errcode.Code, s Spec) error {
 
 // PlainSpecs lifts a code set of a library below httpwire into one of
 // NewCatalog's sets: each entry keeps its Status, Remediation and NoEffect,
-// with no Detail or RetryAfter, and PreLookup only on a built-in code that
-// has it, so a set may re-word any built-in code, such as httpserver's
-// HostRefusalSpecs. The map is the caller's own.
+// with no Detail or RetryAfter, and PreLookup only on a NoEffect entry of a
+// built-in code that has it, so a set may re-word any built-in code, such as
+// httpserver's HostRefusalSpecs, and NewCatalog names a changed flag as the
+// built-in's. The map is the caller's own.
 func PlainSpecs(set map[errcode.Code]errcode.Spec) map[errcode.Code]Spec {
 	out := make(map[errcode.Code]Spec, len(set))
 	for code, s := range set {
-		out[code] = Spec{Status: s.Status, Remediation: s.Remediation, NoEffect: s.NoEffect, PreLookup: builtinPreLookup(code)}
+		out[code] = Spec{Status: s.Status, Remediation: s.Remediation, NoEffect: s.NoEffect, PreLookup: s.NoEffect && builtinPreLookup(code)}
 	}
 	return out
 }
@@ -228,7 +229,6 @@ func builtinSpecs() map[errcode.Code]Spec {
 	maps.Copy(out, PlainSpecs(httpserver.CodeSpecs()))
 	for code, s := range out {
 		s.RetryAfter = libraryDelays[code]
-		s.PreLookup = builtinPreLookup(code)
 		out[code] = s
 	}
 	internal := out[codeInternal]
