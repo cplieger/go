@@ -61,8 +61,8 @@ func matrixCredentials() []httpwiretest.Credential {
 }
 
 // matrixExpect is the fixture guard's policy, which its owner hands
-// AccessMatrix: the code it refuses c with on a row of Access a.
-func matrixExpect(row httpwire.Endpoint, c httpwiretest.Credential) errcode.Code {
+// AccessMatrix: the code it refuses c with on row.
+func matrixExpect(row *httpwire.Endpoint, c httpwiretest.Credential) errcode.Code {
 	a := row.Access
 	if a.Class == httpwire.Public {
 		return ""
@@ -516,7 +516,7 @@ func TestAccessMatrixAdapter(t *testing.T) {
 // and a missing Expect fails at once.
 func TestAccessMatrixHoldsTheGuardToTheCallersExpect(t *testing.T) {
 	tb := matrixTable(t)
-	other := func(row httpwire.Endpoint, c httpwiretest.Credential) errcode.Code {
+	other := func(row *httpwire.Endpoint, c httpwiretest.Credential) errcode.Code {
 		a := row.Access
 		if a.PersonOnly && c.Kind == httpwiretest.Key {
 			return codeSessionRequired
@@ -535,7 +535,7 @@ func TestAccessMatrixHoldsTheGuardToTheCallersExpect(t *testing.T) {
 	if !r.fatal || !r.failed("Expect") {
 		t.Errorf("AccessMatrix with no Expect: %q, fatal %v", r.failures, r.fatal)
 	}
-	stale := func(row httpwire.Endpoint, c httpwiretest.Credential) errcode.Code {
+	stale := func(row *httpwire.Endpoint, c httpwiretest.Credential) errcode.Code {
 		a := row.Access
 		if c.Kind == httpwiretest.KeyInvalid && a.Class != httpwire.Public {
 			return "auth_key_revoked"
@@ -548,7 +548,7 @@ func TestAccessMatrixHoldsTheGuardToTheCallersExpect(t *testing.T) {
 	if !r.failed(`"me.read"`, "a revoked key", "the catalog has no", "auth_key_revoked") {
 		t.Errorf("AccessMatrix passed an Expect naming a code the catalog lacks: %q", r.failures)
 	}
-	admitsNone := func(row httpwire.Endpoint, c httpwiretest.Credential) errcode.Code {
+	admitsNone := func(row *httpwire.Endpoint, c httpwiretest.Credential) errcode.Code {
 		if c.Kind == httpwiretest.None || c.Kind == httpwiretest.KeyInvalid {
 			return ""
 		}
@@ -563,7 +563,7 @@ func TestAccessMatrixHoldsTheGuardToTheCallersExpect(t *testing.T) {
 	if !r.failed(`"me.read"`, "a revoked key", "Expect admits it on a row that is not Public") {
 		t.Errorf("AccessMatrix passed an Expect admitting a revoked key on a Session row: %q", r.failures)
 	}
-	binders := func(row httpwire.Endpoint, c httpwiretest.Credential) errcode.Code {
+	binders := func(row *httpwire.Endpoint, c httpwiretest.Credential) errcode.Code {
 		a := row.Access
 		if c.Kind == httpwiretest.None && a.Class != httpwire.Public {
 			return "internal_not_run"
@@ -576,7 +576,7 @@ func TestAccessMatrixHoldsTheGuardToTheCallersExpect(t *testing.T) {
 	if !r.failed(`"me.read"`, "no credential", "only the binder answers", "internal_not_run") {
 		t.Errorf("AccessMatrix passed an Expect naming a code the binder answers: %q", r.failures)
 	}
-	internal := func(row httpwire.Endpoint, c httpwiretest.Credential) errcode.Code {
+	internal := func(row *httpwire.Endpoint, c httpwiretest.Credential) errcode.Code {
 		a := row.Access
 		if c.Kind == httpwiretest.None && a.Class != httpwire.Public {
 			return "internal_error"
@@ -589,7 +589,7 @@ func TestAccessMatrixHoldsTheGuardToTheCallersExpect(t *testing.T) {
 	if !r.failed(`"me.read"`, "no credential", "only the binder answers", "internal_error") {
 		t.Errorf("AccessMatrix passed an Expect naming internal_error: %q", r.failures)
 	}
-	mismatch := func(row httpwire.Endpoint, c httpwiretest.Credential) errcode.Code {
+	mismatch := func(row *httpwire.Endpoint, c httpwiretest.Credential) errcode.Code {
 		a := row.Access
 		if c.Kind == httpwiretest.None && a.Class != httpwire.Public {
 			return "account_mismatch"
@@ -601,6 +601,18 @@ func TestAccessMatrixHoldsTheGuardToTheCallersExpect(t *testing.T) {
 	})
 	if !r.failed(`"me.read"`, "no credential", "only the binder answers", "account_mismatch") {
 		t.Errorf("AccessMatrix passed an Expect naming account_mismatch: %q", r.failures)
+	}
+	cross := func(row *httpwire.Endpoint, c httpwiretest.Credential) errcode.Code {
+		if c.Kind == httpwiretest.None && row.Method != http.MethodGet && row.Access.Class != httpwire.Public {
+			return "cross_origin_refused"
+		}
+		return matrixExpect(row, c)
+	}
+	r = record(t, func(rt testing.TB) {
+		httpwiretest.AccessMatrix(rt, described(tb), newMatrixGuard(), matrixCredentials(), cross, matrixOptions(t)...)
+	})
+	if !r.failed(`"me.save"`, "no credential", "only the binder answers", "cross_origin_refused") {
+		t.Errorf("AccessMatrix passed an Expect naming cross_origin_refused: %q", r.failures)
 	}
 }
 
@@ -621,7 +633,7 @@ func TestAccessMatrixPassesAPersonGuardRefusal(t *testing.T) {
 	tb := matrixTable(t)
 	i := slices.IndexFunc(tb.Endpoints, func(ep httpwire.Endpoint) bool { return ep.Name == "security.save" })
 	tb.Endpoints[i].PersonActions = []string{"security_save"}
-	expect := func(row httpwire.Endpoint, c httpwiretest.Credential) errcode.Code {
+	expect := func(row *httpwire.Endpoint, c httpwiretest.Credential) errcode.Code {
 		a := row.Access
 		if a.PersonOnly && a.RecentAuth && c.Kind == httpwiretest.SessionRecent {
 			return codeRecentRequired
@@ -684,7 +696,7 @@ func TestAccessMatrixExpectSeesPersonActions(t *testing.T) {
 	g := newMatrixGuard()
 	g.want["security.save"][cellOf(t, "the session")] = ""
 	g.want["security.save"][cellOf(t, "a member's session")] = ""
-	expect := func(row httpwire.Endpoint, c httpwiretest.Credential) errcode.Code {
+	expect := func(row *httpwire.Endpoint, c httpwiretest.Credential) errcode.Code {
 		if len(row.PersonActions) > 0 && c.Kind == httpwiretest.Session && c.Name == "the session" {
 			return codeRecentRequired
 		}

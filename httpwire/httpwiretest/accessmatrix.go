@@ -43,24 +43,26 @@ const (
 	codeNotRun          errcode.Code = "internal_not_run"
 	codeInternal        errcode.Code = "internal_error"
 	codeAccountMismatch errcode.Code = "account_mismatch"
+	codeCrossOrigin     errcode.Code = "cross_origin_refused"
 )
 
 // Expect answers the code guard refuses c with on row, or "" where the
 // guard admits c. It gets the derived row, its Access and PersonActions
-// among them, as the guard does. The guard's owner writes it from the
+// among them. The guard's owner writes it from the
 // guard's own policy, so the matrix holds no copy of it. It refuses None
 // and KeyInvalid on every row that is not Public: the matrix has no
 // principal to hold such an admission to.
-type Expect func(row httpwire.Endpoint, c Credential) errcode.Code
+type Expect func(row *httpwire.Endpoint, c Credential) errcode.Code
 
 // AccessMatrix builds an API of table with guard, which must be a
 // ShapeGuard, and opts, each row bound to a stub (an adapter's rows
 // included, on copies of its adapters), and serves each row once
 // per credential over HTTPS. It fails t, naming the row and the credential,
-// wherever the answer is not the code expect gives for the row's Access,
+// wherever the answer is not the code expect gives for the row,
 // or the guard does not admit the credential's principal where expect
-// admits it, or the binder then refuses that principal. A table New
-// refuses fails t at once.
+// admits it, or the binder then refuses that principal. Each write carries
+// Sec-Fetch-Site: same-origin, so a cookie scheme's cross-origin check
+// passes and the guard answers. A table New refuses fails t at once.
 func AccessMatrix(t testing.TB, table *httpwire.Table, guard httpwire.Guard, creds []Credential, expect Expect, opts ...httpwire.Option) {
 	t.Helper()
 	switch {
@@ -189,19 +191,13 @@ var wildcard = regexp.MustCompile(`\{[^}]*\}`)
 // cell serves ep once as c and checks the answer.
 func (m *matrix) cell(ep *httpwire.Endpoint, c Credential) {
 	m.t.Helper()
-	path := wildcard.ReplaceAllString(wirelink.FullPath(m.prefix, ep), "x")
-	r := c.Apply(httptest.NewRequestWithContext(m.t.Context(), ep.Method, "https://example.com"+path, nil))
-	if ep.Method != http.MethodGet {
-		// A browser on the app's own origin sends this with every write, so
-		// the cross-origin check passes and the guard answers.
-		r.Header.Set("Sec-Fetch-Site", "same-origin")
-	}
-	m.accountExpect(ep, c, r)
+	r := m.request(ep, c)
 	m.ran = nil
 	rec := httptest.NewRecorder()
 	m.api.ServeHTTP(rec, r)
 	at := fmt.Sprintf("httpwiretest: row %q: %s", ep.Name, c.Name)
-	want := m.want(*ep, c)
+	row := *ep // a copy, so an Expect cannot rewrite what cell reads next
+	want := m.want(&row, c)
 	if want == "" && ep.Access.Class != httpwire.Public && (c.Kind == None || c.Kind == KeyInvalid) {
 		m.t.Errorf("%s: Expect admits it on a row that is not Public; the matrix has no principal for it", at)
 		return
@@ -210,7 +206,7 @@ func (m *matrix) cell(ep *httpwire.Endpoint, c Credential) {
 		m.ranAs(at, ep, c, rec)
 		return
 	}
-	if want == codeNotRun || want == codeInternal || want == codeAccountMismatch {
+	if binderOnly(want) {
 		m.t.Errorf("%s: Expect gives %s, which only the binder answers", at, want)
 		return
 	}
@@ -228,6 +224,25 @@ func (m *matrix) cell(ep *httpwire.Endpoint, c Credential) {
 	case rec.Code != spec.Status || got != want:
 		m.t.Errorf("%s answered %d %s, want %d %s", at, rec.Code, got, spec.Status, want)
 	}
+}
+
+// request is the request cell serves ep with as c: a browser on the app's
+// own origin sends Sec-Fetch-Site with every write, so the cross-origin
+// check passes and the guard answers, and a session's write names its
+// account.
+func (m *matrix) request(ep *httpwire.Endpoint, c Credential) *http.Request {
+	path := wildcard.ReplaceAllString(wirelink.FullPath(m.prefix, ep), "x")
+	r := c.Apply(httptest.NewRequestWithContext(m.t.Context(), ep.Method, "https://example.com"+path, nil))
+	if ep.Method != http.MethodGet {
+		r.Header.Set("Sec-Fetch-Site", "same-origin")
+	}
+	m.accountExpect(ep, c, r)
+	return r
+}
+
+// binderOnly reports whether only the binder answers code, never a guard.
+func binderOnly(code errcode.Code) bool {
+	return code == codeNotRun || code == codeInternal || code == codeAccountMismatch || code == codeCrossOrigin
 }
 
 // accountExpect sets the Account-Expect a client sends with a session's
