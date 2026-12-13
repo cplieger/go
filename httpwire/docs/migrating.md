@@ -1,6 +1,6 @@
 # Migrating
 
-## Upgrading to v1.0.0-dev.NEXT
+## Upgrading to v1.0.0-dev.47
 
 This dev tag requires `github.com/cplieger/go/httpserver/v3` v3.0.0-dev.27, the two-port listener, so an app's module graph moves to it: follow httpserver's own "Upgrading to v3.0.0-dev.27" steps as well.
 

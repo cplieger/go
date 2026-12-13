@@ -74,6 +74,15 @@ func ResultFunc() func(httpserver.ErrorResponder) { return nil }
 type Field struct{ E httpserver.ErrorResponder }
 type FieldFunc struct{ Build func() httpserver.ErrorResponder }
 type Maker interface{ Make() httpserver.ErrorResponder }
+
+func Gen[T httpserver.ErrorResponder](T) {}
+func Sink() chan<- httpserver.ErrorResponder { return nil }
+func Source() <-chan httpserver.ErrorResponder { return nil }
+
+var Hook func() httpserver.ErrorResponder
+
+func RetStruct() *struct{ E httpserver.ErrorResponder } { return nil }
+func RetIface() interface{ Make() httpserver.ErrorResponder } { return nil }
 `
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, "probe.go", src, 0)
@@ -89,11 +98,16 @@ type Maker interface{ Make() httpserver.ErrorResponder }
 	want := []string{
 		"probe.Field.E: httpserver.ErrorResponder",
 		"probe.FieldFunc.Build: httpserver.ErrorResponder",
+		"probe.Gen: httpserver.ErrorResponder",
+		"probe.Hook: httpserver.ErrorResponder",
 		"probe.Maker.Make: httpserver.ErrorResponder",
 		"probe.NestedParam: httpserver.ErrorResponder",
 		"probe.NestedResult: httpserver.ErrorResponder",
 		"probe.Param: httpserver.ErrorResponder",
 		"probe.ResultFunc: httpserver.ErrorResponder",
+		"probe.RetIface.Make: httpserver.ErrorResponder",
+		"probe.RetStruct.E: httpserver.ErrorResponder",
+		"probe.Sink: httpserver.ErrorResponder",
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("violations = %q, want %q", got, want)
@@ -236,14 +250,19 @@ func (w *surfaceWalk) typ(at string, t types.Type) {
 	case *types.Array:
 		w.typ(at, t.Elem())
 	case *types.Chan:
+		// The caller sends into a channel it can send on, so only a
+		// receive-only channel's element is produced.
+		outer := w.out
+		w.out = outer && t.Dir() == types.RecvOnly
 		w.typ(at, t.Elem())
+		w.out = outer
 	case *types.Map:
 		w.typ(at, t.Key())
 		w.typ(at, t.Elem())
 	case *types.Signature:
-		w.typeParams(at, t.TypeParams())
 		produced := w.out
 		w.out = false
+		w.typeParams(at, t.TypeParams())
 		for v := range t.Params().Variables() {
 			w.typ(at, v.Type())
 		}
