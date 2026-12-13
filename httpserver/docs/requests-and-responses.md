@@ -72,13 +72,15 @@ The remediation is empty here because `has_dependents` is the app's own code, ou
 | `loopback_only` | 403 | no | `LoopbackOnly` |
 | `too_many_auth_failures` | 429 | yes | `FailedAuthRateLimit` |
 | `rate_limited` | 429 | yes | `RateLimiter`, `KeyedRateLimiter` |
-| `host_not_allowed` | 403 | no | `HostPolicy` |
+| `host_not_allowed` | 403 | no | `HostPolicy`, the ops listener, the gates |
 | `timeout` | 503 | no | `RouteTimeout`, whose handler may still commit after the 503 |
 | `ui_unbuilt` | 503 | no | `SPA` with no bundle |
 | `cross_origin_refused` | 403 | yes | `CrossOrigin` |
 | `precondition_failed` | 412 | yes | `SPA`, `OutagePage`, for an `If-Match` the file does not hold |
 
 `invalid_error_code` is not in the map, because no writer in the package passes a malformed code.
+
+`HostRefusalSpecs(setting)` returns `host_not_allowed` in the same shape, with the remediation that names the app's host setting, `Add this request's host name to ALLOWED_HOSTS, or use a host name it lists.`, for a catalog that writes the refusal itself. A `HostPolicy` from `ParseHostSetting`, and the ops listener with `HostsSetting`, answer that sentence when they write the refusal through `WriteError`.
 
 `httpservertest.CheckCodeSpecs(t, dir, specs)` holds a package's spec map to its source. It type-checks the package in `dir`, reading the non-test files `go build` selects for the running platform and its imports through `go list -export`, so the package must compile and the `go` command must be on `PATH`, as it is under `go test`. It fails naming each code written but missing from `specs` and each key nothing writes. A code is any constant expression of string value: a literal, a constant of this package or another, a concatenation or a conversion. It is written when it is passed as an `errcode.Code` argument of `WriteError` or `NewErrorResponse`, of a function or method the package declares, or of a func value such as an `ErrorResponder`, or when it fills an `errcode.Code` field of any struct literal, such as `httpserver.ErrorResponse` or another library's error type, or is listed in an `errcode.Code` slice or array that a struct field holds. The exception is an `errcode.Field` literal. Its `Code`, one of errcode's shared field codes or a code of the app's own error row, travels inside an envelope's `fields`, so the check does not count it as written. An own-row code a field carries counts only where the package also writes it as an envelope's code. Another package's functions do not count, so registering a code in a catalog is not answering it, and neither does a map key or a slice no struct holds, since an app's own spec map or code list would otherwise count as writing every code it holds. A code held in a variable is counted where its constant enters. A constant passed to any function or method the package declares that takes an `errcode.Code` counts as written, a predicate or log helper included, so pass such a helper a variable or type its parameter as a plain string.
 

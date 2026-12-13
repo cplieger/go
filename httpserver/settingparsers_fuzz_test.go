@@ -33,8 +33,8 @@ func FuzzSettingParserIndexesOnly(f *testing.F) {
 	}
 	f.Fuzz(func(t *testing.T, in string) {
 		entries := strings.Split(in, "\n")
-		_, hostIndexes := ParseHostList(entries)
-		checkIndexesOnly(t, "ParseHostList", entries, hostIndexes)
+		_, hostIndexes := ParseHostEntries(entries)
+		checkIndexesOnly(t, "ParseHostEntries", entries, hostIndexes)
 		_, proxyIndexes := ParseCIDRs(entries)
 		checkIndexesOnly(t, "ParseCIDRs", entries, proxyIndexes)
 	})
@@ -58,9 +58,9 @@ func checkIndexesOnly(t *testing.T, parser string, entries []string, indexes []i
 			t.Fatalf("%s: index %d names a blank entry, which is skipped and never refused", parser, idx)
 		}
 		switch parser {
-		case "ParseHostList":
+		case "ParseHostEntries":
 			if CanonicalHost(s) != "" {
-				t.Fatalf("ParseHostList: index %d names %q, which CanonicalHost accepts", idx, s)
+				t.Fatalf("ParseHostEntries: index %d names %q, which CanonicalHost accepts", idx, s)
 			}
 		case "ParseCIDRs":
 			// The entry is not quoted: a CIDR-shaped entry is the one shape a

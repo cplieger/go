@@ -2,6 +2,18 @@
 
 This page lists, newest first, what each breaking release of httpserver asks you to change. Do the edits of every release between your version and the new one, oldest first. The move from v1 is the README's [Moving from v1](../README.md#moving-from-v1) list.
 
+## Upgrading to v3.0.0-dev.30
+
+`ParseHostList` is gone. `ParseHostSetting` takes its place: it parses the host allowlist an operator wrote, fails on an entry no `Host` can match by naming the setting and the entry's position, never its text, and words the refusal from the setting's name. Edits:
+
+1. Replace each `ParseHostList` call, and the wrapper around it (the comma split, the check of the refused indexes, and the warning or start-up error built from them), with one call: `httpserver.ParseHostSetting("ALLOWED_HOSTS", httpserver.SplitHostSetting(os.Getenv("ALLOWED_HOSTS")), opts...)` for an environment variable, or `httpserver.ParseHostSetting("server.allowed_hosts", entries, opts...)` for a setting that already holds a list. Fail start on its error. An app that dropped a bad entry with a warning now refuses to start on it, so say so in your release note.
+2. Delete your own `host_not_allowed` remediation sentence. A policy writing through the default `WriteError` already names the setting. If your `WithHostResponder` or `OpsConfig.Errors` writes from your own catalog, add `httpserver.HostRefusalSpecs("ALLOWED_HOSTS")` to it, for example through `httpwire.PlainSpecs`.
+3. If your app admits hosts from a second place, such as a public URL saved in its Settings, pass those hosts as `httpserver.WithHostSource("the public URL in Settings", hosts)` instead of appending them to the setting's entries, and pass the same option to `HostRefusalSpecs`.
+4. If you check which setting a `ListenOps` error came from, or rebuild its text, call `ParseHostSetting` on the same entries instead. Its error is the one `ListenOps` returns, word for word, and carries no entry text.
+5. If you pass `OpsConfig.Hosts` without `OpsConfig.HostsSetting`, set it, so the ops listener's refusal names the setting.
+
+One change asks for no edit: with `HostsSetting` set and `Errors` nil, the ops listener's `host_not_allowed` remediation reads `Add this request's host name to <HostsSetting>, or use a host name it lists.`, where it read `Use one of the server's configured host names.`
+
 ## Upgrading to v3.0.0-dev.29
 
 `Run`, and `RunWithOps` for each listener it serves, now keeps the bound address out of an accept or close error. The error reads `httpserver: the listener could not accept a connection: <reason>`, or `the listener of Served <i>` under `RunWithOps`, where it was net's own `accept tcp <address>: ...`. Two edits:

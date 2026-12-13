@@ -69,7 +69,8 @@ func NewAuthorities(publicURLs, aliases []string) (*Authorities, AuthorityRefusa
 	for i, e := range a.entries {
 		hosts[i] = e.host
 	}
-	a.policy, _ = ParseHostList(hosts, WithIPLiteralHosts(true), withLocalhost())
+	a.policy = newHostPolicy(&hostPolicyConfig{ipLiteralHosts: true, localhost: true})
+	a.policy.admit(hosts)
 	return a, refusals
 }
 

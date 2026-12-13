@@ -21,7 +21,7 @@ func plantedCredURL() string { return "https://admin:" + plantedCredPassword() +
 // this, so it is asserted on its own and not only inside the whole URL.
 func plantedCredPassword() string { return "hunter2" + "-cred-7f3a91" }
 
-// opsHostRefusalTail is the remediation opsHostPolicy appends. The no-leak
+// opsHostRefusalTail is the remediation ParseHostSetting appends. The no-leak
 // tests compare the whole message against it, so a refusal that appended any
 // part of an entry fails even when it still names the position.
 const opsHostRefusalTail = ": give a bare host name or IP address, with no scheme, path or CIDR prefix"
@@ -89,22 +89,23 @@ func assertNoPlant(t *testing.T, subject string, renderings map[string]string, p
 	}
 }
 
-// TestOpsHostPolicyRefusalCarriesNoEntryText holds opsHostPolicy's refusal to
-// the entry's position. A miswired ALLOWED_HOSTS can hold a credential, so the
-// entry's text must reach no rendering of the error and no field under it.
-func TestOpsHostPolicyRefusalCarriesNoEntryText(t *testing.T) {
+// TestParseHostSettingRefusalCarriesNoEntryText holds ParseHostSetting's
+// refusal to the entry's position. A miswired ALLOWED_HOSTS can hold a
+// credential, so the entry's text must reach no rendering of the error and no
+// field under it.
+func TestParseHostSettingRefusalCarriesNoEntryText(t *testing.T) {
 	cred := plantedCred()
-	p, err := opsHostPolicy([]string{"ops.example", cred}, WriteError, nil)
+	p, err := ParseHostSetting("ALLOWED_HOSTS", []string{"ops.example", cred})
 	if err == nil {
-		t.Fatalf("opsHostPolicy = %v, nil; want a refusal of an entry no Host can match", p)
+		t.Fatalf("ParseHostSetting = %v, nil; want a refusal of an entry no Host can match", p)
 	}
 	if !strings.Contains(err.Error(), "entry 2") {
 		t.Errorf("error %q does not name the rejected entry's one-based position", err)
 	}
-	if want := "no Host can match entry 2" + opsHostRefusalTail; err.Error() != want {
+	if want := "httpserver: ALLOWED_HOSTS: no Host can match entry 2" + opsHostRefusalTail; err.Error() != want {
 		t.Errorf("error = %q, want exactly %q; a refusal that adds any part of an entry fails here", err.Error(), want)
 	}
-	assertNoPlant(t, "opsHostPolicy error", errRenderings(err), cred)
+	assertNoPlant(t, "ParseHostSetting error", errRenderings(err), cred)
 	var found []string
 	walkStrings(reflect.ValueOf(err), 0, &found)
 	for _, s := range found {
@@ -155,7 +156,7 @@ func TestListenOpsRefusalCarriesNoEntryText(t *testing.T) {
 	}
 }
 
-// TestSettingParsersHoldNoRefusedEntry walks what ParseHostList returns, every
+// TestSettingParsersHoldNoRefusedEntry walks what ParseHostEntries returns, every
 // unexported field and map key included: a rejected entry must be nowhere in
 // the policy either, not only out of the refusal's message. ParseCIDRs returns
 // []netip.Prefix and []int, neither of which can hold an entry's text, because
@@ -165,9 +166,9 @@ func TestSettingParsersHoldNoRefusedEntry(t *testing.T) {
 	cred, credURL := plantedCred(), plantedCredURL()
 	planted := []string{cred, credURL}
 
-	policy, hostIndexes := ParseHostList(planted)
+	policy, hostIndexes := ParseHostEntries(planted)
 	if !slices.Equal(hostIndexes, []int{0, 1}) {
-		t.Fatalf("ParseHostList invalidIndexes = %v, want [0 1]", hostIndexes)
+		t.Fatalf("ParseHostEntries invalidIndexes = %v, want [0 1]", hostIndexes)
 	}
 	if policy.Size() != 0 {
 		t.Errorf("Size() = %d, want 0; no planted entry is a host name", policy.Size())
@@ -204,10 +205,9 @@ func TestSettingParsersWriteNoLogOnRefusal(t *testing.T) {
 	swapDefaultLogger(t, logger)
 	cred := plantedCred()
 
-	ParseHostList([]string{"ops.example", cred}, WithHostAllowlistLogger(logger))
 	ParseCIDRs([]string{"10.0.0.1", cred})
-	if p, err := opsHostPolicy([]string{"ops.example", cred}, WriteError, logger); err == nil {
-		t.Fatalf("opsHostPolicy = %v, nil; want a refusal", p)
+	if p, err := ParseHostSetting("ALLOWED_HOSTS", []string{"ops.example", cred}, WithHostAllowlistLogger(logger)); err == nil {
+		t.Fatalf("ParseHostSetting = %v, nil; want a refusal", p)
 	}
 	h := http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})
 	if o, err := ListenOps(t.Context(), OpsConfig{

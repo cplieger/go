@@ -4,9 +4,9 @@ This page is for a developer deciding what a request may claim about itself. It 
 
 ## What a refused setting entry tells you
 
-Three functions on this page read a list an operator wrote: `ParseHostList` takes `ALLOWED_HOSTS` or `OpsConfig.Hosts`, `ParseCIDRs` takes `TRUSTED_PROXIES`, and `NewTokenSet` takes a credential list. Each one refuses an entry by saying where it sits in the list, never by any part of its text. A miswired setting can hold a credential, and a message that quotes the entry copies that secret into every log the message reaches. Where the entry sits is enough to act on, because you read the entry in your own configuration.
+Three functions on this page read a list an operator wrote: `ParseHostSetting` takes `ALLOWED_HOSTS` or another host setting, and `ListenOps` runs it on `OpsConfig.Hosts`, `ParseCIDRs` takes `TRUSTED_PROXIES`, and `NewTokenSet` takes a credential list. Each one refuses an entry by saying where it sits in the list, never by any part of its text. A miswired setting can hold a credential, and a message that quotes the entry copies that secret into every log the message reaches. Where the entry sits is enough to act on, because you read the entry in your own configuration.
 
-All three count from zero, as a Go index does. `ParseHostList` and `ParseCIDRs` return indexes into the slice you passed. `NewTokenSet` reports `TokenSetError.Index`. Every element takes an index, blank or not, so in the list `a,,b` the entry `b` is index 2, provided you kept the empty fields and their order.
+`ParseHostSetting` returns an error that already names the setting and each refused entry's position, counted from one. `ParseCIDRs` and `NewTokenSet` count from zero, as a Go index does: `ParseCIDRs` returns indexes into the slice you passed, and `NewTokenSet` reports `TokenSetError.Index`. Every element takes an index, blank or not, so in the list `a,,b` the entry `b` is index 2 and position 3, provided you kept the empty fields and their order, as `SplitHostSetting` does.
 
 An index addresses the slice you passed and nothing else. If you filtered, reordered or deduplicated entries before parsing, keep your own map back to the line the operator wrote. The parser cannot recover a field that never reached it.
 
@@ -14,7 +14,7 @@ Add one when you write a position for a person to read. The two messages below d
 
 The guarantee covers these three functions and nothing else this package writes:
 
-- `ParseHostList` on `ALLOWED_HOSTS` or `OpsConfig.Hosts`, and the malformed-host error `ListenOps` wraps around it.
+- `ParseHostSetting` on `ALLOWED_HOSTS` or another host setting, and the same error `ListenOps` returns for `OpsConfig.Hosts`.
 - `ParseCIDRs` on `TRUSTED_PROXIES`.
 - `NewTokenSet` on its credential list.
 
@@ -69,11 +69,12 @@ An app on the [two-port listener](listener.md) keeps its trusted set in a `Trust
 
 A DNS rebinding attack starts on a page the attacker controls. The page's own hostname is made to resolve to your service's address, so the victim's browser sends requests to your service with the attacker's name in `Host`. The allowlist refuses any request whose `Host` you did not list, which breaks the attack. It is listed as CWE-346.
 
-- `ParseHostList(entries, opts...)` parses an operator allowlist, such as a config array or a comma-split environment variable, into an immutable `*HostPolicy`. Malformed entries come back as their zero-based indexes, as with `ParseCIDRs`.
-- `(*HostPolicy).Middleware()` answers 403 with the code `host_not_allowed` for a request whose `Host` is not listed, and logs one Warn line, `httpserver: host not allowed`. A nil policy returns the handler unwrapped.
+- `ParseHostSetting(setting, entries, opts...)` parses the allowlist an operator wrote in `setting`, such as `ALLOWED_HOSTS` or a settings document's `server.allowed_hosts`, into an immutable `*HostPolicy`. An environment variable goes through `SplitHostSetting(value)` first, which splits it on commas and trims whitespace and invisible characters from each entry's edges, as `ListenAddr` trims an address. A caller that holds a list passes its entries as they are, and both get the same policy. An entry no `Host` can match fails the call with `httpserver: ALLOWED_HOSTS: no Host can match entry 2: give a bare host name or IP address, with no scheme, path or CIDR prefix`, so the app fails start. A blank setting name fails it too.
+- `(*HostPolicy).Middleware()` answers 403 with the code `host_not_allowed` for a request whose `Host` is not listed, and logs one Warn line, `httpserver: host not allowed`. The answer's remediation names the setting: `Add this request's host name to ALLOWED_HOSTS, or use a host name it lists.` A nil policy returns the handler unwrapped.
 - `(*HostPolicy).Allows(r)` is the same decision for one request. `Active()` and `Size()` describe the policy, for startup logs.
 - `(*HostPolicy).LogRefusal(r)` writes the same Warn line for a caller that admits by its own rule and writes its own refusal, so the refusal is logged once in one shape. It uses the policy's logger. A policy with none, a zero-value policy and a nil policy log through `slog.Default` as it is at that moment.
-- `WithHostResponder(fn)` writes the refusal through your `ErrorResponder` instead of `WriteError`, so your app's catalog can add its own remediation. It receives 403, `host_not_allowed` and `host not allowed`, and the status and code are the same on every listener.
+- `WithHostResponder(fn)` writes the refusal through your `ErrorResponder` instead of `WriteError`. It receives 403, `host_not_allowed` and `host not allowed`, and the status and code are the same on every listener. Give your app's catalog the sentence that names the setting with `HostRefusalSpecs(setting, opts...)`, which returns `host_not_allowed`'s `errcode.Spec` in `CodeSpecs`' shape, as in `httpwire.PlainSpecs(httpserver.HostRefusalSpecs("ALLOWED_HOSTS"))`. A blank setting keeps `CodeSpecs`' sentence.
+- `WithHostSource(place, entries)` admits hosts from a second place the operator sets beside the setting, such as a public URL saved in the app's Settings. Use it only when your app has such a place. The refusal then names both: `Add this request's host name to ALLOWED_HOSTS or the public URL in Settings, or use a host name they list.` An entry there that no `Host` can match fails `ParseHostSetting`, naming `place` and the entry's position in `entries`. Pass the same option to `HostRefusalSpecs`, which reads only `place`.
 - `WithLoopbackExempt(true)` admits a request from this host's own network stack, described below.
 - `WithIPLiteralHosts(true)` admits a request whose `Host` is an IP address, described below.
 - `WithHostAllowlistLogger(logger)` sends the refusal line to `logger`. Nil, the default, means `slog.Default()` as it is when the refusal is logged, so a policy parsed before the app installs its logger still logs through it. Pass a logger with a discarding handler to silence it.
@@ -94,7 +95,7 @@ A request's `Host` is held to the URI authority grammar, which is stricter than 
 
 Matching is exact and purely textual. There is no name resolution, because resolving would reopen the race the check closes. `X-Forwarded-Host` is ignored, because a client controls it. A malformed `Host` is rejected rather than repaired, because a repair would map distinct wire values onto allowlisted entries.
 
-Every policy `ParseHostList` returns checks, whatever its entries. A nil or all-blank list admits no name, so it answers only what its options admit, such as an IP literal with `WithIPLiteralHosts`, and a list where every entry is invalid does the same. Only a nil `*HostPolicy` lets every request pass.
+Every policy `ParseHostSetting` returns checks, whatever its entries. A nil or all-blank list admits no name, so it answers only what its options admit, such as an IP literal with `WithIPLiteralHosts`. Only a nil `*HostPolicy` lets every request pass.
 
 On the [two-port listener](listener.md), the product ports' policy comes from `NewAuthorities`: it admits every host the authority list names and, by themselves, every IP literal and `localhost`, and no option turns either off.
 
@@ -147,7 +148,7 @@ Every other checked request is refused. That covers `same-site`, `cross-site` an
 
 A browser sends `Sec-Fetch-Site` only to an `https` address or to a loopback address such as localhost or 127.0.0.1. A write to an app reached over plain HTTP, such as `http://192.0.2.10:8080` on a LAN, therefore passes only by `Origin`, through `Origins()` or `Hosts`. With both left nil, every such write is refused.
 
-`Hosts` is your app's host allowlist, the `HostPolicy` from `ParseHostList` that its Host check uses. With it, a write whose `Origin` is the request's own origin passes when the request's `Host` is on the list, or is an IP address and the policy was built with `WithIPLiteralHosts`. `WithLoopbackExempt` does not apply here, because it admits by the connection's peer and not by a name you listed. The list is what refuses DNS rebinding: an attacker's page whose name now points at your server sends that name in both `Host` and `Origin`, so they match and only the list tells the request apart. A nil `Hosts` admits no write by its own origin. Behind a proxy that ends TLS the request's own origin reads `http` and never matches, so such an app relies on `Sec-Fetch-Site`, which current browsers send to an `https` address; to admit a browser without it, such as Safari before 16.4, list the `https` origin in `Origins`.
+`Hosts` is your app's host allowlist, the `HostPolicy` from `ParseHostSetting` that its Host check uses. With it, a write whose `Origin` is the request's own origin passes when the request's `Host` is on the list, or is an IP address and the policy was built with `WithIPLiteralHosts`. `WithLoopbackExempt` does not apply here, because it admits by the connection's peer and not by a name you listed. The list is what refuses DNS rebinding: an attacker's page whose name now points at your server sends that name in both `Host` and `Origin`, so they match and only the list tells the request apart. A nil `Hosts` admits no write by its own origin. Behind a proxy that ends TLS the request's own origin reads `http` and never matches, so such an app relies on `Sec-Fetch-Site`, which current browsers send to an `https` address; to admit a browser without it, such as Safari before 16.4, list the `https` origin in `Origins`.
 
 With `EveryWrite` false, a request with no credential cookie passes, whatever its fetch headers say. That covers a key in a header, `Authorization`, a client certificate, and another app's cookie on a shared host name.
 

@@ -14,12 +14,12 @@ import (
 )
 
 // hostList builds an active policy over hosts, failing the test on an entry
-// ParseHostList refuses.
+// ParseHostEntries refuses.
 func hostList(t *testing.T, hosts []string, opts ...httpserver.HostAllowlistOption) *httpserver.HostPolicy {
 	t.Helper()
-	p, invalid := httpserver.ParseHostList(hosts, opts...)
+	p, invalid := httpserver.ParseHostEntries(hosts, opts...)
 	if len(invalid) > 0 || !p.Active() {
-		t.Fatalf("ParseHostList(%q) = invalid %v, active %v", hosts, invalid, p.Active())
+		t.Fatalf("ParseHostEntries(%q) = invalid %v, active %v", hosts, invalid, p.Active())
 	}
 	return p
 }

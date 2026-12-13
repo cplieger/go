@@ -45,7 +45,10 @@ type OpsConfig struct {
 	// outage the app cannot fix and takes the app out of service for someone
 	// else's failure.
 	Readyz http.Handler
-	// Errors writes every refusal; nil is WriteError.
+	// Errors writes every refusal. A nil Errors writes WriteError's envelope
+	// with the Host's policy's remediation (HostsSetting's, or the one
+	// HostPolicy returns); a non-nil one is called as given and takes its
+	// host_not_allowed sentence from HostRefusalSpecs.
 	Errors ErrorResponder
 	// HostPolicy, when set, is called on each request, concurrently, for the
 	// policy its Host is checked against in place of Hosts, even one parsed
@@ -61,7 +64,9 @@ type OpsConfig struct {
 	// Setting names the setting Addr came from ("OPS_LISTEN_ADDR") in errors.
 	Setting string
 	// HostsSetting names the setting Hosts came from ("ALLOWED_HOSTS") in
-	// ListenOps' errors about Hosts; blank is "OpsConfig.Hosts".
+	// ListenOps' errors about Hosts and in the refusal's remediation, as
+	// ParseHostSetting does; blank is "OpsConfig.Hosts" in errors and
+	// CodeSpecs' sentence in the refusal.
 	HostsSetting string
 	// Addr is read through ListenAddr; blank opens nothing.
 	Addr string
@@ -112,13 +117,13 @@ func ListenOps(ctx context.Context, c OpsConfig) (*Ops, error) { //nolint:gocrit
 	}
 	var hostCheck Middleware
 	if c.HostPolicy != nil {
-		hostCheck = liveHostCheck(c.HostPolicy, errs, c.Logger)
+		hostCheck = liveHostCheck(c.HostPolicy, c.Errors, c.Logger)
 	} else {
-		hosts, err := opsHostPolicy(c.Hosts, errs, c.Logger)
+		hosts, err := opsHostPolicy(c.HostsSetting, c.Hosts, c.Logger)
 		if err != nil {
-			return nil, fmt.Errorf("httpserver: %s: %w", cmp.Or(c.HostsSetting, "OpsConfig.Hosts"), err)
+			return nil, err
 		}
-		hostCheck = liveHostCheck(func() *HostPolicy { return hosts }, errs, c.Logger)
+		hostCheck = liveHostCheck(func() *HostPolicy { return hosts }, c.Errors, c.Logger)
 	}
 	ln, err := Listen(ctx, ListenSetting{Name: c.Setting, Addr: addr})
 	if err != nil {
@@ -182,18 +187,19 @@ func (o *Ops) Addr() net.Addr {
 	return o.ln.Addr()
 }
 
-// opsHostPolicy is the ops listener's host policy parsed from Hosts.
-func opsHostPolicy(hosts []string, errs ErrorResponder, logger *slog.Logger) (*HostPolicy, error) {
-	p, invalidIndexes := ParseHostList(hosts, WithLoopbackExempt(true), WithHostResponder(errs), WithHostAllowlistLogger(logger))
-	if len(invalidIndexes) > 0 {
-		return nil, fmt.Errorf("no Host can match %s %s: give a bare host name or IP address, with no scheme, path or CIDR prefix", entryNoun(invalidIndexes), entryPositions(invalidIndexes))
+// opsHostPolicy is the ops listener's host policy parsed from Hosts, which
+// setting names.
+func opsHostPolicy(setting string, hosts []string, logger *slog.Logger) (*HostPolicy, error) {
+	label := setting
+	if blankName(setting) {
+		label = "OpsConfig.Hosts"
 	}
-	return p, nil
+	return parseHostSetting(setting, label, hosts, WithLoopbackExempt(true), WithHostAllowlistLogger(logger))
 }
 
 // hostsFrom names the setting Hosts came from, when there is one.
 func hostsFrom(setting string) string {
-	if setting == "" {
+	if blankName(setting) {
 		return ""
 	}
 	return fmt.Sprintf(" (from %s)", setting)
@@ -201,7 +207,8 @@ func hostsFrom(setting string) string {
 
 // liveHostCheck checks each request's Host against policy's answer as an
 // active policy, so an answer parsed from no entry still refuses a rebinding
-// Host. A nil answer stands in as a policy that lists nothing and logs to
+// Host, and refuses through errs, or the policy's own envelope when errs is
+// nil. A nil answer stands in as a policy that lists nothing and logs to
 // logger.
 func liveHostCheck(policy func() *HostPolicy, errs ErrorResponder, logger *slog.Logger) Middleware {
 	closed := &HostPolicy{logger: logger}
@@ -213,7 +220,7 @@ func liveHostCheck(policy func() *HostPolicy, errs ErrorResponder, logger *slog.
 				return
 			}
 			p.LogRefusal(r)
-			errs(w, r, http.StatusForbidden, hostRefusalCode, hostRefusalMsg)
+			p.refuse(w, r, errs)
 		})
 	}
 }
