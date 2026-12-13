@@ -45,12 +45,13 @@ const (
 	codeAccountMismatch errcode.Code = "account_mismatch"
 )
 
-// Expect answers the code guard refuses c with on a row whose Access is a,
-// or "" where the guard admits c. The guard's owner writes it from the
-// guard's own policy, so the matrix holds no copy of it. It refuses None and
-// KeyInvalid on every row that is not Public: the matrix has no principal
-// to hold such an admission to.
-type Expect func(a httpwire.Access, c Credential) errcode.Code
+// Expect answers the code guard refuses c with on row, or "" where the
+// guard admits c. It gets the derived row, its Access and PersonActions
+// among them, as the guard does. The guard's owner writes it from the
+// guard's own policy, so the matrix holds no copy of it. It refuses None
+// and KeyInvalid on every row that is not Public: the matrix has no
+// principal to hold such an admission to.
+type Expect func(row httpwire.Endpoint, c Credential) errcode.Code
 
 // AccessMatrix builds an API of table with guard, which must be a
 // ShapeGuard, and opts, each row bound to a stub (an adapter's rows
@@ -190,12 +191,17 @@ func (m *matrix) cell(ep *httpwire.Endpoint, c Credential) {
 	m.t.Helper()
 	path := wildcard.ReplaceAllString(wirelink.FullPath(m.prefix, ep), "x")
 	r := c.Apply(httptest.NewRequestWithContext(m.t.Context(), ep.Method, "https://example.com"+path, nil))
+	if ep.Method != http.MethodGet {
+		// A browser on the app's own origin sends this with every write, so
+		// the cross-origin check passes and the guard answers.
+		r.Header.Set("Sec-Fetch-Site", "same-origin")
+	}
 	m.accountExpect(ep, c, r)
 	m.ran = nil
 	rec := httptest.NewRecorder()
 	m.api.ServeHTTP(rec, r)
 	at := fmt.Sprintf("httpwiretest: row %q: %s", ep.Name, c.Name)
-	want := m.want(ep.Access, c)
+	want := m.want(*ep, c)
 	if want == "" && ep.Access.Class != httpwire.Public && (c.Kind == None || c.Kind == KeyInvalid) {
 		m.t.Errorf("%s: Expect admits it on a row that is not Public; the matrix has no principal for it", at)
 		return

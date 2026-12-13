@@ -1,5 +1,15 @@
 # Migrating
 
+## Upgrading to v1.0.0-dev.55
+
+### Source
+
+1. `httpwiretest.Expect` takes the derived row: `func(row httpwire.Endpoint, c Credential) errcode.Code`, where it took `(a httpwire.Access, c Credential)`. Read `row.Access` where you read `a`, and `row.PersonActions` to predict a guard's per-action refusal, such as a step-up on a person-only write that lists actions without `RecentAuth`.
+
+### Wire
+
+1. `AccessMatrix` sends `Sec-Fetch-Site: same-origin` with every write, so a table with a cookie scheme reaches the guard, where every such write answered `cross_origin_refused`.
+
 ## Upgrading to v1.0.0-dev.54
 
 ### Source
