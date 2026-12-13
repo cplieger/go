@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"unicode"
 
 	"github.com/VictoriaMetrics/metricsql"
 	"github.com/cplieger/go/health/v2"
@@ -41,11 +42,11 @@ type PromQL struct {
 
 // CheckPromQL checks dir/promql.yaml and dir/promql_test.yaml against the
 // registry app.Build returns: each series and label a rule reads is on the
-// page, a matcher on a label with measure.WithValues values names only
-// declared values, by a plain list for a pattern, any other selector matches
-// a served series, condition selectors name listed, filtered codes, every
-// code is decided, the condition family serves app.Read at scrape time, and
-// each alert has a firing promtool case and a Released entry. Each finding
+// page, a matcher on a measure.WithValues label names declared values, by a
+// plain list for a pattern, any other selector matches a served series, both
+// skipping job and instance, condition selectors name listed, filtered codes,
+// every code is decided, the condition family serves app.Read at scrape time,
+// and each alert has a firing promtool case and a Released entry. Each finding
 // is one t.Errorf; an unreadable file or registry is t.Fatalf.
 func CheckPromQL(t testing.TB, dir string, app PromQL) {
 	t.Helper()
@@ -368,16 +369,18 @@ func (c *promChecker) selector(alert string, s selector) (f family, out []string
 }
 
 // values checks each matcher on a label whose values the family declares
-// against that list, and reports a selector no series the Gather served
-// satisfies, in one of its or-groups, with every matcher on a label that
-// declares no values, job and instance aside. A family with no series
-// skips the served check.
+// against that list, and reports a selector none of whose or-groups admits
+// a declared value on each such label, or whose admitting groups no series
+// the Gather served satisfies, on every matcher on a label that declares
+// no values, job and instance aside. A family with no series skips the
+// served check.
 func (c *promChecker) values(alert, shown, name string, s selector) []string {
 	f := c.page[name]
 	var out []string
 	open := make([][]metricsql.LabelFilter, 0, len(s.m.LabelFilterss))
 	for _, group := range s.m.LabelFilterss {
 		var rest []metricsql.LabelFilter
+		on := map[string][]metricsql.LabelFilter{}
 		for _, lf := range group[1:] {
 			list, ok := f.values[lf.Label]
 			if !ok || slices.Contains(scrapeLabels, lf.Label) {
@@ -385,8 +388,14 @@ func (c *promChecker) values(alert, shown, name string, s selector) []string {
 				continue
 			}
 			out = append(out, declared(alert, shown, name, lf, list)...)
+			on[lf.Label] = append(on[lf.Label], lf)
 		}
-		open = append(open, rest)
+		if admits(f.values, on) {
+			open = append(open, rest)
+		}
+	}
+	if len(open) == 0 {
+		return append(out, fmt.Sprintf("%s: %s matches no value %s declares", alert, shown, name))
 	}
 	served, ok := c.series[name]
 	matches := func(filters []metricsql.LabelFilter) bool { return slices.ContainsFunc(served, seriesMatcher(filters)) }
@@ -394,6 +403,18 @@ func (c *promChecker) values(alert, shown, name string, s selector) []string {
 		out = append(out, fmt.Sprintf("%s: %s matches no series the page served", alert, shown))
 	}
 	return out
+}
+
+// admits reports whether, on each label, some value values declares
+// passes every matcher on holds for that label.
+func admits(values map[string][]string, on map[string][]metricsql.LabelFilter) bool {
+	for label, filters := range on {
+		match := seriesMatcher(filters)
+		if !slices.ContainsFunc(values[label], func(v string) bool { return match(map[string]string{label: v}) }) {
+			return false
+		}
+	}
+	return true
 }
 
 // declared checks one matcher against list, the values name declares for
@@ -419,11 +440,12 @@ func declared(alert, shown, name string, lf metricsql.LabelFilter, list []string
 // refused words the finding on a pattern that is not a plain list, with
 // the declared values it matches as the list to write.
 func refused(alert, shown, name string, lf metricsql.LabelFilter, list []string) string {
-	re := regexp.MustCompile(anchored(lf.Value))
 	var hit []string
-	for _, v := range list {
-		if re.MatchString(v) {
-			hit = append(hit, regexp.QuoteMeta(v))
+	if re, err := promRegexp(lf.Value); err == nil {
+		for _, v := range list {
+			if re.MatchString(v) {
+				hit = append(hit, regexp.QuoteMeta(v))
+			}
 		}
 	}
 	head := fmt.Sprintf("%s: %s matches %s by a pattern that is not a plain list of literals", alert, shown, lf.Label)
@@ -445,36 +467,46 @@ func quoted(list []string) string {
 	return strings.Join(out, ", ")
 }
 
-// anchored is pattern as Prometheus 3 compiles a matcher's: anchored at
-// both ends, with "." matching a newline.
+// anchored is pattern anchored at both ends, with "." matching a newline.
 func anchored(pattern string) string {
 	return "^(?s:" + pattern + ")$"
 }
 
+// promFlags are the flags Prometheus 3 parses a matcher's pattern with.
+const promFlags = syntax.Perl | syntax.DotNL
+
+// promRegexp compiles a matcher's pattern as Prometheus 3 does: parsed
+// alone, then anchored (labels.NewFastRegexMatcher in
+// prometheus/model/labels/regexp.go).
+func promRegexp(pattern string) (*regexp.Regexp, error) {
+	parsed, err := syntax.Parse(pattern, promFlags)
+	if err != nil {
+		return nil, err
+	}
+	return regexp.Compile(anchored(parsed.String()))
+}
+
 // literals answers the strings pattern matches when regexp/syntax parses
-// its anchored form into nothing but literals, empty matches, character
-// classes, concatenations and alternations, with no case folding: the
-// nodes a plain list such as a|b parses to, since the parser factors
-// fetch|feed into fe(?:tch|ed) and a|b into [ab]. A list of n strings
-// takes n-1 bars, so a pattern matching more than len(pattern)+1 strings
-// is not one.
+// it, as Prometheus 3 does, into nothing but literals, empty matches,
+// character classes, concatenations and alternations, with no case folding:
+// the nodes a plain list such as a|b parses to, since the parser factors
+// fetch|feed into fe(?:tch|ed) and a|b into [ab]. Factoring takes only a
+// common literal prefix, so in a concatenation only the last part may be
+// other than a literal. A list of n strings takes n-1 bars, so a pattern
+// matching more than len(pattern)+1 strings is not one.
 func literals(pattern string) ([]string, bool) {
-	re, err := syntax.Parse(anchored(pattern), syntax.Perl)
-	if err != nil || re.Op != syntax.OpConcat || len(re.Sub) < 2 ||
-		re.Sub[0].Op != syntax.OpBeginText || re.Sub[len(re.Sub)-1].Op != syntax.OpEndText {
+	re, err := syntax.Parse(pattern, promFlags)
+	if err != nil {
 		return nil, false
 	}
-	body := &syntax.Regexp{Op: syntax.OpConcat, Sub: re.Sub[1 : len(re.Sub)-1]}
-	return strs(body, len(pattern)+1)
+	return strs(re, len(pattern)+1)
 }
 
 // strs answers the strings re matches, in parse order without repeats,
 // or false when re holds another node or matches more than limit strings.
-// An alternation is not capped itself: it sits in a concatenation, which
-// caps its product.
 func strs(re *syntax.Regexp, limit int) ([]string, bool) {
 	if re.Flags&syntax.FoldCase != 0 {
-		return nil, false
+		return foldStrs(re)
 	}
 	switch re.Op {
 	case syntax.OpEmptyMatch:
@@ -493,7 +525,9 @@ func strs(re *syntax.Regexp, limit int) ([]string, bool) {
 				return nil, false
 			}
 			for _, a := range alts {
-				out = appendNew(out, a)
+				if out = appendNew(out, a); len(out) > limit {
+					return nil, false
+				}
 			}
 		}
 		return out, true
@@ -501,9 +535,28 @@ func strs(re *syntax.Regexp, limit int) ([]string, bool) {
 	return nil, false
 }
 
+// foldStrs answers a case-folded node's strings when it is the one-rune
+// literal the parser writes for a two-rune list such as B|b; any other
+// folding is not a list.
+func foldStrs(re *syntax.Regexp) ([]string, bool) {
+	if re.Op != syntax.OpLiteral || len(re.Rune) != 1 {
+		return nil, false
+	}
+	r := re.Rune[0]
+	other := unicode.SimpleFold(r)
+	if other == r || unicode.SimpleFold(other) != r {
+		return nil, false
+	}
+	return []string{string(r), string(other)}, true
+}
+
 // classStrs answers each rune of a class's ranges, lo-hi pairs as
-// syntax.Regexp.Rune holds them.
+// syntax.Regexp.Rune holds them. A class with no ranges matches nothing,
+// which no list does.
 func classStrs(ranges []rune, limit int) ([]string, bool) {
+	if len(ranges) == 0 {
+		return nil, false
+	}
 	var out []string
 	for i := 0; i < len(ranges); i += 2 {
 		if len(out)+int(ranges[i+1]-ranges[i])+1 > limit {
@@ -516,21 +569,21 @@ func classStrs(ranges []rune, limit int) ([]string, bool) {
 	return out, true
 }
 
-// concatStrs answers every product of subs' strings, in order.
+// concatStrs answers a concatenation's strings when it is a plain literal
+// before one other part: the literal before each string of that part. The
+// parser merges adjacent literals, so a factored list has this shape.
 func concatStrs(subs []*syntax.Regexp, limit int) ([]string, bool) {
-	out := []string{""}
-	for _, sub := range subs {
-		tails, ok := strs(sub, limit)
-		if !ok || len(out)*len(tails) > limit {
-			return nil, false
-		}
-		var next []string
-		for _, head := range out {
-			for _, tail := range tails {
-				next = appendNew(next, head+tail)
-			}
-		}
-		out = next
+	if len(subs) != 2 || subs[0].Op != syntax.OpLiteral || subs[0].Flags&syntax.FoldCase != 0 {
+		return nil, false
+	}
+	tails, ok := strs(subs[1], limit)
+	if !ok {
+		return nil, false
+	}
+	prefix := string(subs[0].Rune)
+	out := make([]string, len(tails))
+	for i, tail := range tails {
+		out[i] = prefix + tail
 	}
 	return out, true
 }
