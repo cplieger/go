@@ -146,14 +146,22 @@ func TestRoutingSetsTheRowPatternOnTheCallersRequest(t *testing.T) {
 	c.binds["archive.export"] = bindHandler("archive.export", http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		panic(http.ErrAbortHandler)
 	}))
+	row(c.tb, "auth.sso").SetsCredential = true
 	api := c.mustBuild(t)
+	c.opts["floor"] = httpwire.WithClientFloor(httpwire.ClientFloor{
+		Below:   func(string) bool { return true },
+		Message: func(v string) string { return "install a client newer than " + v },
+	})
+	floored := c.mustBuild(t)
 	for name, tc := range map[string]struct{ method, path, want string }{
-		"a read row":           {http.MethodGet, "/api/jobs/abc", "GET /api/jobs/{id}"},
-		"a HEAD to a read row": {http.MethodHead, "/api/jobs/abc", "GET /api/jobs/{id}"},
-		"a write row":          {http.MethodPatch, "/api/settings", "PATCH /api/settings"},
-		"a row that aborts":    {http.MethodPost, "/api/archive", "POST /api/archive"},
-		"a path no row has":    {http.MethodGet, "/api/nothing", ""},
-		"a method no row has":  {http.MethodDelete, "/api/settings", ""},
+		"a read row":                           {http.MethodGet, "/api/jobs/abc", "GET /api/jobs/{id}"},
+		"a HEAD to a read row":                 {http.MethodHead, "/api/jobs/abc", "GET /api/jobs/{id}"},
+		"a write row":                          {http.MethodPatch, "/api/settings", "PATCH /api/settings"},
+		"a row that aborts":                    {http.MethodPost, "/api/archive", "POST /api/archive"},
+		"a path no row has":                    {http.MethodGet, "/api/nothing", ""},
+		"a method no row has":                  {http.MethodDelete, "/api/settings", ""},
+		"a HEAD to a row setting a credential": {http.MethodHead, "/api/sso", ""},
+		"a client below the floor":             {http.MethodGet, "/api/jobs/abc", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var got string
@@ -165,6 +173,11 @@ func TestRoutingSetsTheRowPatternOnTheCallersRequest(t *testing.T) {
 						panic(v)
 					}
 				}()
+				if name == "a client below the floor" {
+					r.Header.Set("Fixture-Version", "1")
+					floored.ServeHTTP(w, r)
+					return
+				}
 				api.ServeHTTP(w, r)
 			}))
 			serveSession(outer, tc.method, tc.path, "")
