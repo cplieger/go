@@ -17,6 +17,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/cplieger/go/urlform"
 )
 
 // maxBody is over any body webpush sends, so a larger one fails to decrypt.
@@ -190,7 +192,7 @@ func verifyVAPID(auth string) (Claims, error) {
 // checkClaims is RFC 8292 section 2: aud is the endpoint's origin and exp
 // is ahead, by at most 24 hours.
 func checkClaims(c Claims, host string, now time.Time) error {
-	if c.Aud != "https://"+strings.ToLower(host) {
+	if c.Aud != "https://"+urlform.FoldHostASCII(host) {
 		return errors.New("pushtest: aud is not the endpoint's origin")
 	}
 	if exp := time.Unix(c.Exp, 0); !exp.After(now) || exp.After(now.Add(24*time.Hour)) {

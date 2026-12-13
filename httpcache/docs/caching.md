@@ -15,7 +15,7 @@ What that saves depends on the server. A `304` carries no body, so the transfer 
 - A request other than a GET, and a GET that carries its own `If-None-Match` or `If-Modified-Since`. These pass through as given.
 - An answer other than a `200`. Any answer that is not kept forgets what was held for its request: an error status, a failure in transit, a body that cannot be read, and every case below.
 - An answer with no validator. An `ETag` counts only when it is one entity-tag, weak or strong, and a `Last-Modified` only when it is one HTTP date, each at most 1 KiB ([RFC 9110 section 8.8](https://www.rfc-editor.org/rfc/rfc9110#section-8.8)). A wildcard or a list replayed as `If-None-Match` would match other representations.
-- An answer whose `Cache-Control` says `no-store`, in any case. A `304` that says `no-store` serves its read from the held copy, which is then forgotten ([RFC 9111 section 5.2.2.5](https://www.rfc-editor.org/rfc/rfc9111#section-5.2.2.5)).
+- An answer whose `Cache-Control` says `no-store`, in any ASCII case. A `304` that says `no-store` serves its read from the held copy, which is then forgotten ([RFC 9111 section 5.2.2.5](https://www.rfc-editor.org/rfc/rfc9111#section-5.2.2.5)).
 - A read whose request says `Cache-Control: no-store`. It is sent without a validator and its answer is not kept.
 - A read that followed a redirect. A validator names one resource's representation, so a hop leaves without one and its answer is not kept.
 - A read whose request or answer a round tripper between the cache and the wire changed. See [Observers](#observers-and-the-guard).

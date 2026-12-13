@@ -6,6 +6,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/cplieger/go/urlform"
 )
 
 const maxEndpoint = 1024
@@ -69,7 +71,7 @@ func asciiHost(h string) (string, bool) {
 			return "", false
 		}
 	}
-	return strings.ToLower(h), true
+	return urlform.FoldHostASCII(h), true
 }
 
 func isLDH(s string) bool {

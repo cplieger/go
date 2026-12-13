@@ -1090,13 +1090,18 @@ func originOf(u *url.URL) string {
 // for a scheme net/http does not dial.
 func defaultPort(scheme string) string {
 	switch scheme {
-	case "http":
+	case schemeHTTP:
 		return "80"
-	case "https":
+	case schemeHTTPS:
 		return "443"
 	}
 	return ""
 }
+
+const (
+	schemeHTTP  = "http"
+	schemeHTTPS = "https"
+)
 
 // hostKey is a host's identity for every redirect decision, comparable with
 // ==. An IP literal sets addr only, so it compares by address with its IPv6
@@ -1290,12 +1295,10 @@ func (rp *resolvedRedirect) targetAllowed(target, origURL *url.URL) bool {
 }
 
 // isSchemeDowngrade reports whether redirecting from scheme `from` to scheme
-// `to` drops transport security (https -> http). It compares with
-// strings.EqualFold, whose Unicode fold can only read more `from` schemes as
-// https, so it refuses more hops, never fewer. A same-scheme redirect and an
-// http->https upgrade are not downgrades.
+// `to` drops transport security (https -> http), folding ASCII case only. A
+// same-scheme redirect and an http->https upgrade are not downgrades.
 func isSchemeDowngrade(from, to string) bool {
-	return strings.EqualFold(from, "https") && strings.EqualFold(to, "http")
+	return asciiLower(from) == schemeHTTPS && asciiLower(to) == schemeHTTP
 }
 
 // normalizeSuffixes dot-anchors and lowercases each allowed redirect suffix so a

@@ -2,9 +2,8 @@ package httpserver
 
 // equalASCIIFold reports whether s and t are equal under ASCII-only case
 // folding: 'A'-'Z' fold to 'a'-'z' and every other byte must match exactly.
-// strings.EqualFold is wrong here: its Unicode folding makes "localhoſt"
-// (U+017F) equal "localhost". Both grammars folded here are ASCII: "localhost"
-// (RFC 6761 §6.3) and a content-coding token (RFC 9110 §8.4.1).
+// strings.EqualFold is wrong for an ASCII protocol token: its Unicode folding
+// makes "localhoſt" (U+017F) equal "localhost".
 func equalASCIIFold(s, t string) bool {
 	if len(s) != len(t) {
 		return false

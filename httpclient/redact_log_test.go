@@ -188,57 +188,36 @@ func TestStatusErrorRendersTheOriginAlone(t *testing.T) {
 	})
 }
 
-// TestSchemeDowngradeFoldIsUnicodeIndependent pins that the library's one
-// fold-based predicate cannot move with a Unicode upgrade.
-//
-// isSchemeDowngrade is the only strings.EqualFold in this package; every other
-// case-insensitive comparison (the redirect host allowlist and its suffixes)
-// goes through asciiLower, a byte loop that consults no Unicode table at all —
-// deliberately, because strings.ToLower folds each invalid UTF-8 byte to U+FFFD
-// and would collapse distinct hosts into one allowlist-matching class.
-//
-// Go 1.27 moves unicode from 15 to 17, changing SimpleFold for 116 runes.
-// Measured on both toolchains: the fold orbits of h/t/p/s in either case are
-// byte-identical (10 non-self partners on 1.26.7 and on 1.27.0), so none of the
-// 116 joins an orbit this predicate reads. Two further facts bound it to zero:
-// url.Parse refuses a non-ASCII scheme outright rather than producing one, and
-// it lowercases the scheme it does produce — so on any URL net/http hands a
-// CheckRedirect, the EqualFold is doing no folding at all. And the direction is
-// safe regardless: a true verdict REFUSES the hop, so a more permissive fold can
-// only refuse more, never allow more.
-func TestSchemeDowngradeFoldIsUnicodeIndependent(t *testing.T) {
+// TestSchemeDowngradeFoldsASCIIOnly pins that only an ASCII spelling of https
+// makes an http hop a downgrade: U+017F folds with 's' under strings.EqualFold.
+// url.Parse never emits that scheme, so the case sets the field directly.
+func TestSchemeDowngradeFoldsASCIIOnly(t *testing.T) {
 	t.Parallel()
-
-	// U+017F LATIN SMALL LETTER LONG S folds with 's'/'S', and has since long
-	// before Unicode 15 — it is the one non-ASCII rune reachable here, and it is
-	// not part of the 1.27 delta.
-	const longS = "\u017f"
-	for _, from := range []string{"https", "HTTPS", "HtTpS", "http" + longS, "HTTP" + longS} {
-		policy := httpclient.RedirectPolicy(httpclient.WithSameHost(true))
-		orig, _ := http.NewRequest(http.MethodGet, "https://example.com/a", http.NoBody)
-		orig.URL.Scheme = from // set directly: url.Parse would never emit the long-s form
-		next, _ := http.NewRequest(http.MethodGet, "http://example.com/b", http.NoBody)
-
-		err := policy(next, []*http.Request{orig})
-		if err == nil {
-			t.Errorf("policy(from=%q -> http) = nil, want a scheme-downgrade refusal", from)
-		}
-	}
-
-	// url.Parse cannot produce a long-s scheme from the wire, so the case above
-	// is only reachable by a hand-built *url.URL.
-	//nolint:staticcheck // SA1007 correctly reports this literal as an invalid URL; asserting exactly that is the test.
-	if u, err := url.Parse("http" + longS + "://example.com/x"); err == nil {
-		t.Errorf("url.Parse(long-s scheme) = %+v, want an error; the fold exposure is only reachable via a hand-built URL", u)
-	}
-	// And the scheme net/url does produce is already lowercased, so EqualFold
-	// has nothing to fold on any URL that came through it.
-	u, err := url.Parse("HTTPS://example.com/x")
-	if err != nil {
-		t.Fatalf("url.Parse = %v, want nil", err)
-	}
-	if u.Scheme != "https" {
-		t.Errorf("url.Parse(%q).Scheme = %q, want %q (net/url lowercases it)", "HTTPS://example.com/x", u.Scheme, "https")
+	for _, tc := range []struct {
+		from      string
+		downgrade bool
+	}{
+		{"https", true},
+		{"HTTPS", true},
+		{"HtTpS", true},
+		{"http\u017f", false},
+		{"HTTP\u017f", false},
+	} {
+		t.Run(tc.from, func(t *testing.T) {
+			t.Parallel()
+			policy := httpclient.RedirectPolicy(httpclient.WithAllowedHosts("example.com"))
+			orig := httptest.NewRequest(http.MethodGet, "https://example.com/a", http.NoBody)
+			orig.URL.Scheme = tc.from
+			next := httptest.NewRequest(http.MethodGet, "http://example.com/b", http.NoBody)
+			err := policy(next, []*http.Request{orig})
+			refusal, refused := errors.AsType[*httpclient.RedirectRefusedError](err)
+			switch {
+			case tc.downgrade && (!refused || refusal.Reason != httpclient.RedirectDowngrade):
+				t.Errorf("policy(from=%q -> http) = %v, want a downgrade refusal", tc.from, err)
+			case !tc.downgrade && err != nil:
+				t.Errorf("policy(from=%q -> http) = %v, want nil: the scheme is not https", tc.from, err)
+			}
+		})
 	}
 }
 

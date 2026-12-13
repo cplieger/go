@@ -111,3 +111,14 @@ func TestNewSenderIsNotTrusted(t *testing.T) {
 		t.Errorf("proxy saw %q, want one CONNECT fcm.googleapis.com:443", got)
 	}
 }
+
+func TestCheckClaimsFoldsHostASCIIOnly(t *testing.T) {
+	now := time.Now()
+	c := Claims{Aud: "https://kube.example", Exp: now.Add(time.Hour).Unix()}
+	if err := checkClaims(c, "KUBE.example", now); err != nil {
+		t.Errorf("checkClaims(host in another case) = %v, want nil", err)
+	}
+	if err := checkClaims(c, "\u212aube.example", now); err == nil {
+		t.Error("checkClaims accepted an aud for kube.example from a host spelled with U+212A")
+	}
+}

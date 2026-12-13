@@ -76,14 +76,14 @@ func safeMethod(method string) bool {
 // It splits the raw lines itself because net/http's parser drops a malformed
 // pair, which another reader of the header may still accept. It splits at ','
 // too because an intermediary may fold Cookie lines with ", ". Each extra
-// split, like Unicode folding, only adds checks.
+// split only adds checks.
 func carriesCookie(lines, names []string) bool {
 	for _, line := range lines {
 		for pair := range strings.FieldsFuncSeq(line, isCookieSeparator) {
 			name, _, _ := strings.Cut(pair, "=")
 			name = strings.TrimSpace(name)
 			for _, want := range names {
-				if strings.EqualFold(name, want) {
+				if equalASCIIFold(name, want) {
 					return true
 				}
 			}
