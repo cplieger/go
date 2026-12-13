@@ -384,11 +384,12 @@ func TestWrapDestinationEntries(t *testing.T) {
 	})
 }
 
-// TestWrapDestinationHostFoldsASCII holds Wrap to matching an attempt's host
-// against an entry's under ASCII case folding only: a host differing in ASCII
-// case is sent, and a host whose U+0130 or U+212A a Unicode fold reads as "i"
-// or "k" is refused destination_refused, whichever side carries the rune.
-func TestWrapDestinationHostFoldsASCII(t *testing.T) {
+// TestWrapDestinationOriginFoldsASCII holds Wrap to matching an attempt's
+// scheme and host against an entry's under ASCII case folding only: a scheme
+// or host differing in ASCII case is sent, and a host whose U+0130 or U+212A a
+// Unicode fold reads as "i" or "k" is refused destination_refused, whichever
+// side carries the rune.
+func TestWrapDestinationOriginFoldsASCII(t *testing.T) {
 	for _, c := range []struct {
 		name, entry, u string
 		sent           bool
@@ -418,6 +419,32 @@ func TestWrapDestinationHostFoldsASCII(t *testing.T) {
 			}
 		})
 	}
+	inBubble(t, "scheme_ascii_case", func(t *testing.T) {
+		var s callgate.Set
+		g, b := add(t, &s, newStore(), "user:1", []func(*callgate.Config){func(cfg *callgate.Config) {
+			cfg.Destinations = destinations("https://kiro.test/")
+		}})
+		up := &redirector{from: "/never"}
+		client := &http.Client{Transport: g.Wrap(up)}
+		if err := b.Call(t.Context(), callgate.Person, func(ctx context.Context) error {
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://kiro.test/a", http.NoBody)
+			if err != nil {
+				return err
+			}
+			req.URL.Scheme = "HTTPS"
+			resp, err := client.Do(req)
+			if err != nil {
+				return err
+			}
+			_ = resp.Body.Close()
+			return httpclient.CheckStatus(resp)
+		}); err != nil {
+			t.Fatalf("an attempt whose scheme differs in ASCII case: %v", err)
+		}
+		if n := len(up.sends()); n != 1 {
+			t.Errorf("the upstream was sent %v, want one attempt", up.sends())
+		}
+	})
 }
 
 // TestDestinationsReconfigured holds a call to the Destinations of the
