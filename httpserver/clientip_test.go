@@ -449,6 +449,7 @@ func TestResolveClientReadsForwardedHTTPSFromATrustedPeerOnly(t *testing.T) {
 		{"one https field from a trusted peer", "10.0.0.1:4000", []string{"https"}, true},
 		{"https in another case, with spaces", "10.0.0.1:4000", []string{"  HTTPS \t"}, true},
 		{"https spelled with U+017F", "10.0.0.1:4000", []string{"http\u017f"}, false},
+		{"https followed by U+00A0", "10.0.0.1:4000", []string{"https\u00a0"}, false},
 		{"a list holding https first", "10.0.0.1:4000", []string{"https, http"}, false},
 		{"a list of https twice", "10.0.0.1:4000", []string{"https,https"}, false},
 		{"two fields", "10.0.0.1:4000", []string{"https", "https"}, false},

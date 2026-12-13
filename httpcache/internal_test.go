@@ -140,6 +140,7 @@ func TestNoStoreFoldsASCIIOnly(t *testing.T) {
 		{"lowercase", "no-store", true},
 		{"another case in a list", "max-age=0, No-Store ", true},
 		{"spelled with U+017F", "no-\u017ftore", false},
+		{"followed by U+00A0", "no-store\u00a0", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := http.Header{"Cache-Control": {tc.value}}

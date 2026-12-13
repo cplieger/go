@@ -451,7 +451,7 @@ func validFieldValue(value string) bool {
 func noStore(h http.Header) bool {
 	for _, value := range h.Values("Cache-Control") {
 		for directive := range strings.SplitSeq(value, ",") {
-			if equalASCIIFold(strings.TrimSpace(directive), "no-store") {
+			if equalASCIIFold(strings.Trim(directive, " \t"), "no-store") {
 				return true
 			}
 		}

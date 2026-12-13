@@ -81,7 +81,7 @@ func carriesCookie(lines, names []string) bool {
 	for _, line := range lines {
 		for pair := range strings.FieldsFuncSeq(line, isCookieSeparator) {
 			name, _, _ := strings.Cut(pair, "=")
-			name = strings.TrimSpace(name)
+			name = strings.Trim(name, " \t")
 			for _, want := range names {
 				if equalASCIIFold(name, want) {
 					return true

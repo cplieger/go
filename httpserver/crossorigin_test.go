@@ -136,6 +136,7 @@ func TestCrossOriginAdmitsWriteWithoutCredentialCookie(t *testing.T) {
 		{"cookie named with the name as a prefix", []string{"Cookie", "session_old=x"}},
 		{"cookie whose value is the name", []string{"Cookie", "theme=session"}},
 		{"cookie whose name folds onto the name only under Unicode", []string{"Cookie", "\u017fession=x"}},
+		{"cookie whose name is the name followed by U+00A0", []string{"Cookie", "session\u00a0=x"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
