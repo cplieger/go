@@ -368,7 +368,7 @@ func TestCheckPromQLRuleFindings(t *testing.T) {
 			[]string{`alertrules: AppX: app_backups_total{result=~"^ok"} matches result by a pattern that is not a plain list of literals; write the declared values it matches: result=~"ok"`},
 		},
 		{
-			"a class matching more strings than a list of its length", `app_backups_total{result=~"[a-z]"} > 0`,
+			"a class whose strings outgrow the pattern", `app_backups_total{result=~"[a-z]"} > 0`,
 			[]string{
 				`alertrules: AppX: app_backups_total{result=~"[a-z]"} matches result by a pattern that is not a plain list of literals, and it matches none of the values app_backups_total declares for it: "ok", "failed", "fatal", "n.a"`,
 				`alertrules: AppX: app_backups_total{result=~"[a-z]"} matches no value app_backups_total declares`,
@@ -379,14 +379,14 @@ func TestCheckPromQLRuleFindings(t *testing.T) {
 			[]string{`alertrules: AppX: app_backups_total{result=~"ok|ox"} names result "ox", which app_backups_total does not declare; ` + resultValues},
 		},
 		{
-			"a concatenation matching more strings than a list of its length", `app_backups_total{result=~"[ab][ab][ab][ab][ab]"} > 0`,
+			"a concatenation of classes", `app_backups_total{result=~"[ab][ab][ab][ab][ab]"} > 0`,
 			[]string{
 				`alertrules: AppX: app_backups_total{result=~"[ab][ab][ab][ab][ab]"} matches result by a pattern that is not a plain list of literals, and it matches none of the values app_backups_total declares for it: "ok", "failed", "fatal", "n.a"`,
 				`alertrules: AppX: app_backups_total{result=~"[ab][ab][ab][ab][ab]"} matches no value app_backups_total declares`,
 			},
 		},
 		{
-			"an alternation matching more strings than a list of its length", `app_backups_total{result=~"[a-k]x|[b-l]y"} > 0`,
+			"an alternation of concatenations led by a class", `app_backups_total{result=~"[a-k]x|[b-l]y"} > 0`,
 			[]string{
 				`alertrules: AppX: app_backups_total{result=~"[a-k]x|[b-l]y"} matches result by a pattern that is not a plain list of literals, and it matches none of the values app_backups_total declares for it: "ok", "failed", "fatal", "n.a"`,
 				`alertrules: AppX: app_backups_total{result=~"[a-k]x|[b-l]y"} matches no value app_backups_total declares`,

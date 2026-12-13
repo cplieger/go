@@ -89,6 +89,18 @@ func TestLiteralsReadsAFactoredList(t *testing.T) {
 	}
 }
 
+// A pattern holding a rune UTF-8 cannot encode is refused: the string of a
+// surrogate is U+FFFD, which the pattern does not match.
+func TestLiteralsRefusesASurrogate(t *testing.T) {
+	for _, pattern := range []string{
+		`[\x{D800}-\x{DFFF}]`, `[\x{D7FF}-\x{E000}]`, `a[\x{D800}-\x{DFFF}]`, `\x{D800}|ok`, `\x{D800}(?:a|b)`,
+	} {
+		if got, ok := literals(pattern); ok {
+			t.Errorf("literals(`%s`) = %q, true, want a refusal", pattern, got)
+		}
+	}
+}
+
 // admits compares an = or != value, never compiling it as a pattern: n.a
 // is not nXa.
 func TestAdmitsEqualityIsNotAPattern(t *testing.T) {

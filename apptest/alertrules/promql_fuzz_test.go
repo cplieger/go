@@ -17,6 +17,7 @@ func FuzzLiterals_exact(f *testing.F) {
 		`ok|failed`, `fetch|feed`, `a|b|c`, `ok|`, `\Qa|b\E|c`, `(?:a|b)(?:c|d)`, `ab|ac|ad`,
 		`[a-c]x`, `(ok|failed)`, `(?i)ok`, `[a-z]`, `fa.*`, `^ok`, `o{1}k`, `[^a]`, `a\.b|a\|b`,
 		`[of][ka]`, `\P{Any}`, `ok|\P{Any}`, `ok)|(lost`, `ok)(?s:x`, `(?i)b`, `(?i)k`, `ok^`, `x(?i:b)`, `(?i:b)x`, `ab(?:)[xy]`,
+		`[\x{D800}-\x{DFFF}]`, `\x{D800}|ok`,
 	} {
 		f.Add(seed)
 	}

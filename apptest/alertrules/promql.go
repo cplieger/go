@@ -509,6 +509,7 @@ func promRegexp(pattern string) (*regexp.Regexp, error) {
 // tree as (?i)b. The parser factors fetch|feed into fe(?:tch|ed), so a
 // concatenation is a literal before one other part. A list writes each
 // string in full, so a pattern whose strings hold more bytes than it is not.
+// A rune UTF-8 cannot encode, such as a surrogate, is refused.
 func literals(pattern string) ([]string, bool) {
 	re, err := syntax.Parse(pattern, promFlags)
 	if err != nil {
@@ -521,7 +522,7 @@ func literals(pattern string) ([]string, bool) {
 // strs answers prefix before each string re matches, in parse order
 // without repeats, or false when re holds another node or its strings
 // hold more bytes than left. Each string is built once, at its leaf, and
-// charged to left there, so a nested list costs no copy per level.
+// charged to left there.
 func strs(re *syntax.Regexp, prefix string, left *int) ([]string, bool) {
 	if re.Flags&syntax.FoldCase != 0 {
 		return foldStrs(re, prefix, left)
@@ -530,6 +531,9 @@ func strs(re *syntax.Regexp, prefix string, left *int) ([]string, bool) {
 	case syntax.OpEmptyMatch:
 		return leaf(left, prefix)
 	case syntax.OpLiteral:
+		if !encodable(re.Rune) {
+			return nil, false
+		}
 		return leaf(left, prefix+string(re.Rune))
 	case syntax.OpCharClass:
 		return classStrs(re.Rune, prefix, left)
@@ -548,6 +552,12 @@ func leaf(left *int, s string) ([]string, bool) {
 		return nil, false
 	}
 	return []string{s}, true
+}
+
+// encodable reports whether UTF-8 can encode every rune of rs; it cannot
+// encode a surrogate, which string() turns into U+FFFD.
+func encodable(rs []rune) bool {
+	return !slices.ContainsFunc(rs, func(r rune) bool { return !utf8.ValidRune(r) })
 }
 
 // altStrs answers an alternation's strings without repeats.
@@ -598,7 +608,8 @@ func classStrs(ranges []rune, prefix string, left *int) ([]string, bool) {
 	var out []string
 	for i := 0; i < len(ranges); i += 2 {
 		for r := ranges[i]; r <= ranges[i+1]; r++ {
-			if *left -= len(prefix) + utf8.RuneLen(r); *left < 0 {
+			n := utf8.RuneLen(r)
+			if *left -= len(prefix) + n; n < 0 || *left < 0 {
 				return nil, false
 			}
 			out = append(out, prefix+string(r))
@@ -611,7 +622,7 @@ func classStrs(ranges []rune, prefix string, left *int) ([]string, bool) {
 // before one other part: the literal before each string of that part. The
 // parser merges adjacent literals, so a factored list has this shape.
 func concatStrs(subs []*syntax.Regexp, prefix string, left *int) ([]string, bool) {
-	if len(subs) != 2 || subs[0].Op != syntax.OpLiteral || subs[0].Flags&syntax.FoldCase != 0 {
+	if len(subs) != 2 || subs[0].Op != syntax.OpLiteral || subs[0].Flags&syntax.FoldCase != 0 || !encodable(subs[0].Rune) {
 		return nil, false
 	}
 	return strs(subs[1], prefix+string(subs[0].Rune), left)
