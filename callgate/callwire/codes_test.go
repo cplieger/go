@@ -118,9 +118,10 @@ func TestOwnerMatchesSpecs(t *testing.T) {
 	}
 }
 
-// scanGate parses the non-test files of callgate's root package and answers its errcode.Code constants by name, which of
-// them a refusal writes, and the position of each refusal whose code the
-// scan cannot tie to a constant.
+// scanGate parses the non-test files of callgate's root package and
+// answers its errcode.Code constants by name, which of them a refusal
+// writes, and the position of each refusal whose code the scan cannot tie
+// to a constant.
 func scanGate(t *testing.T) (declared map[string]string, used map[string]bool, stray []string) {
 	t.Helper()
 	names, err := filepath.Glob(filepath.Join("..", "*.go"))
