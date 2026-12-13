@@ -14,6 +14,7 @@ import (
 	"sync"
 	"testing"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/VictoriaMetrics/metricsql"
 	"github.com/cplieger/go/health/v2"
@@ -501,52 +502,60 @@ func promRegexp(pattern string) (*regexp.Regexp, error) {
 	return regexp.Compile(anchored(parsed.String()))
 }
 
-// literals answers the strings pattern matches when regexp/syntax parses
-// it, as Prometheus 3 does, into only the nodes a plain list parses to:
-// literals, empty matches, character classes, concatenations and
-// alternations, with no case folding but the one-rune fold literal the
-// parser writes for a two-rune orbit such as B|b, the same tree as (?i)b.
-// The parser factors fetch|feed into fe(?:tch|ed), so a concatenation is a
-// literal before one other part. A list of n strings takes n-1 bars, so a
-// pattern matching more than len(pattern)+1 strings is not one.
+// literals answers the strings pattern matches when regexp/syntax parses it,
+// as Prometheus 3 does, into only literals, empty matches, classes,
+// concatenations and alternations, with no case folding but the one-rune
+// fold literal the parser writes for a two-rune orbit such as B|b, the same
+// tree as (?i)b. The parser factors fetch|feed into fe(?:tch|ed), so a
+// concatenation is a literal before one other part. A list writes each
+// string in full, so a pattern whose strings hold more bytes than it is not.
 func literals(pattern string) ([]string, bool) {
 	re, err := syntax.Parse(pattern, promFlags)
 	if err != nil {
 		return nil, false
 	}
-	return strs(re, "", len(pattern)+1)
+	left := len(pattern)
+	return strs(re, "", &left)
 }
 
 // strs answers prefix before each string re matches, in parse order
-// without repeats, or false when re holds another node or matches more
-// than limit strings. Each string is built once, at its leaf, so a nested
-// list costs no copy per level.
-func strs(re *syntax.Regexp, prefix string, limit int) ([]string, bool) {
+// without repeats, or false when re holds another node or its strings
+// hold more bytes than left. Each string is built once, at its leaf, and
+// charged to left there, so a nested list costs no copy per level.
+func strs(re *syntax.Regexp, prefix string, left *int) ([]string, bool) {
 	if re.Flags&syntax.FoldCase != 0 {
-		return foldStrs(re, prefix)
+		return foldStrs(re, prefix, left)
 	}
 	switch re.Op {
 	case syntax.OpEmptyMatch:
-		return []string{prefix}, true
+		return leaf(left, prefix)
 	case syntax.OpLiteral:
-		return []string{prefix + string(re.Rune)}, true
+		return leaf(left, prefix+string(re.Rune))
 	case syntax.OpCharClass:
-		return classStrs(re.Rune, prefix, limit)
+		return classStrs(re.Rune, prefix, left)
 	case syntax.OpConcat:
-		return concatStrs(re.Sub, prefix, limit)
+		return concatStrs(re.Sub, prefix, left)
 	case syntax.OpAlternate:
-		return altStrs(re.Sub, prefix, limit)
+		return altStrs(re.Sub, prefix, left)
 	}
 	return nil, false
 }
 
-// altStrs answers an alternation's strings without repeats, stopping once
-// it holds more than limit.
-func altStrs(subs []*syntax.Regexp, prefix string, limit int) ([]string, bool) {
+// leaf answers s alone, charging its bytes to left, or false once left is
+// spent.
+func leaf(left *int, s string) ([]string, bool) {
+	if *left -= len(s); *left < 0 {
+		return nil, false
+	}
+	return []string{s}, true
+}
+
+// altStrs answers an alternation's strings without repeats.
+func altStrs(subs []*syntax.Regexp, prefix string, left *int) ([]string, bool) {
 	var out []string
 	seen := map[string]bool{}
 	for _, sub := range subs {
-		alts, ok := strs(sub, prefix, limit)
+		alts, ok := strs(sub, prefix, left)
 		if !ok {
 			return nil, false
 		}
@@ -555,9 +564,7 @@ func altStrs(subs []*syntax.Regexp, prefix string, limit int) ([]string, bool) {
 				continue
 			}
 			seen[a] = true
-			if out = append(out, a); len(out) > limit {
-				return nil, false
-			}
+			out = append(out, a)
 		}
 	}
 	return out, true
@@ -566,7 +573,7 @@ func altStrs(subs []*syntax.Regexp, prefix string, limit int) ([]string, bool) {
 // foldStrs answers a case-folded node's strings when it is the one-rune
 // literal the parser writes for a two-rune list such as B|b; any other
 // folding is not a list.
-func foldStrs(re *syntax.Regexp, prefix string) ([]string, bool) {
+func foldStrs(re *syntax.Regexp, prefix string, left *int) ([]string, bool) {
 	if re.Op != syntax.OpLiteral || len(re.Rune) != 1 {
 		return nil, false
 	}
@@ -575,22 +582,25 @@ func foldStrs(re *syntax.Regexp, prefix string) ([]string, bool) {
 	if other == r || unicode.SimpleFold(other) != r {
 		return nil, false
 	}
+	if *left -= 2*len(prefix) + utf8.RuneLen(r) + utf8.RuneLen(other); *left < 0 {
+		return nil, false
+	}
 	return []string{prefix + string(r), prefix + string(other)}, true
 }
 
 // classStrs answers each rune of a class's ranges, lo-hi pairs as
 // syntax.Regexp.Rune holds them. A class with no ranges matches nothing,
 // which no list does.
-func classStrs(ranges []rune, prefix string, limit int) ([]string, bool) {
+func classStrs(ranges []rune, prefix string, left *int) ([]string, bool) {
 	if len(ranges) == 0 {
 		return nil, false
 	}
 	var out []string
 	for i := 0; i < len(ranges); i += 2 {
-		if len(out)+int(ranges[i+1]-ranges[i])+1 > limit {
-			return nil, false
-		}
 		for r := ranges[i]; r <= ranges[i+1]; r++ {
+			if *left -= len(prefix) + utf8.RuneLen(r); *left < 0 {
+				return nil, false
+			}
 			out = append(out, prefix+string(r))
 		}
 	}
@@ -600,11 +610,11 @@ func classStrs(ranges []rune, prefix string, limit int) ([]string, bool) {
 // concatStrs answers a concatenation's strings when it is a plain literal
 // before one other part: the literal before each string of that part. The
 // parser merges adjacent literals, so a factored list has this shape.
-func concatStrs(subs []*syntax.Regexp, prefix string, limit int) ([]string, bool) {
+func concatStrs(subs []*syntax.Regexp, prefix string, left *int) ([]string, bool) {
 	if len(subs) != 2 || subs[0].Op != syntax.OpLiteral || subs[0].Flags&syntax.FoldCase != 0 {
 		return nil, false
 	}
-	return strs(subs[1], prefix+string(subs[0].Rune), limit)
+	return strs(subs[1], prefix+string(subs[0].Rune), left)
 }
 
 // seriesMatcher returns a test of one label set against filters, with

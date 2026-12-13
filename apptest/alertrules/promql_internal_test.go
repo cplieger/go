@@ -3,10 +3,11 @@ package alertrules
 import (
 	"fmt"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
-	"time"
 
+	"github.com/VictoriaMetrics/metricsql"
 	"github.com/cplieger/go/measure/v3"
 )
 
@@ -25,8 +26,8 @@ func TestLinuxOnlyFamiliesAreServedOnLinux(t *testing.T) {
 	}
 }
 
-// A class over every rune but one is refused before its runes are listed:
-// listing them would allocate a string each.
+// A class over every rune but one is refused once its runes outgrow the
+// pattern: listing them all would allocate a string each.
 func TestLiteralsRefusesAWideClassUnlisted(t *testing.T) {
 	var ok bool
 	allocs := testing.AllocsPerRun(1, func() { _, ok = literals(`[^a]`) })
@@ -38,8 +39,8 @@ func TestLiteralsRefusesAWideClassUnlisted(t *testing.T) {
 	}
 }
 
-// An alternation of wide classes is refused once it holds more strings
-// than a list of its length, before it lists the rest of its alternatives.
+// An alternation of wide classes is refused once its strings outgrow the
+// pattern, before it lists the rest of its alternatives.
 func TestLiteralsRefusesAWideAlternationUnlisted(t *testing.T) {
 	alts := make([]string, 80)
 	for k := range alts {
@@ -57,16 +58,56 @@ func TestLiteralsRefusesAWideAlternationUnlisted(t *testing.T) {
 	}
 }
 
-// A deeply nested alternation is refused without quadratic work per level.
-func TestLiteralsRefusesADeepAlternationQuickly(t *testing.T) {
-	pattern := strings.Repeat("a(?:", 250) + `[\x{1000}-\x{15ff}]` + strings.Repeat("|x)", 250)
-	start := time.Now()
-	_, ok := literals(pattern)
-	if took := time.Since(start); took > time.Second {
-		t.Errorf("literals of a %d-byte nested alternation took %v, want at most 1s", len(pattern), took)
+// A pattern whose strings hold more bytes than the pattern is refused
+// before it builds them, since a list writes each string in full.
+func TestLiteralsRefusesAListLongerThanItsPattern(t *testing.T) {
+	for _, pattern := range []string{
+		strings.Repeat("a(?:", 250) + `[\x{1000}-\x{15ff}]` + strings.Repeat("|x)", 250),
+		strings.Repeat("aaaaaaaaaa(?:", 300) + `[\x{1000}-\x{2194}]` + strings.Repeat("|x)", 300),
+		strings.Repeat("a", 20000) + `[\x{1000}-\x{4fff}]`,
+		`aaaaaaaaaa(?:bb|cc|dd)`,
+		`aaaaaaaaaa(?i:b)`,
+	} {
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		_, ok := literals(pattern)
+		runtime.ReadMemStats(&after)
+		if ok {
+			t.Errorf("literals of a %d-byte pattern reads a list, want a refusal", len(pattern))
+		}
+		if took := after.TotalAlloc - before.TotalAlloc; took >= 16<<20 {
+			t.Errorf("literals of a %d-byte pattern allocates %d bytes, want under 16 MB", len(pattern), took)
+		}
 	}
-	if ok {
-		t.Errorf("literals of a %d-byte nested alternation reads a list, want a refusal", len(pattern))
+}
+
+// A factored list whose strings hold fewer bytes than its pattern is read.
+func TestLiteralsReadsAFactoredList(t *testing.T) {
+	got, ok := literals(`fail(?:ed|ure)`)
+	if want := []string{"failed", "failure"}; !ok || !slices.Equal(got, want) {
+		t.Errorf("literals(`fail(?:ed|ure)`) = %q, %v, want %q, true", got, ok, want)
+	}
+}
+
+// admits compares an = or != value, never compiling it as a pattern: n.a
+// is not nXa.
+func TestAdmitsEqualityIsNotAPattern(t *testing.T) {
+	is := metricsql.LabelFilter{Label: "result", Value: "n.a"}
+	isNot := is
+	isNot.IsNegative = true
+	for _, c := range []struct {
+		lf     metricsql.LabelFilter
+		values []string
+		want   bool
+	}{
+		{is, []string{"n.a", "nXa"}, true},
+		{is, []string{"nXa"}, false},
+		{isNot, []string{"n.a", "nXa"}, true},
+	} {
+		on := map[string][]metricsql.LabelFilter{"result": {c.lf}}
+		if got := admits(map[string][]string{"result": c.values}, on); got != c.want {
+			t.Errorf("admits(%q, %+v) = %v, want %v", c.values, c.lf, got, c.want)
+		}
 	}
 }
 
