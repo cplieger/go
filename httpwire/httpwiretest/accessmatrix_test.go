@@ -540,7 +540,7 @@ func TestAccessMatrixHoldsTheGuardToTheCallersExpect(t *testing.T) {
 		return matrixExpect(a, c)
 	}
 	r = record(t, func(rt testing.TB) {
-		httpwiretest.AccessMatrix(rt, tb, newMatrixGuard(), matrixCredentials(), stale, matrixOptions(t)...)
+		httpwiretest.AccessMatrix(rt, described(tb), newMatrixGuard(), matrixCredentials(), stale, matrixOptions(t)...)
 	})
 	if !r.failed(`"me.read"`, "a revoked key", "the catalog has no", "auth_key_revoked") {
 		t.Errorf("AccessMatrix passed an Expect naming a code the catalog lacks: %q", r.failures)
@@ -552,7 +552,7 @@ func TestAccessMatrixHoldsTheGuardToTheCallersExpect(t *testing.T) {
 		return matrixExpect(a, c)
 	}
 	r = record(t, func(rt testing.TB) {
-		httpwiretest.AccessMatrix(rt, tb, newMatrixGuard(), matrixCredentials(), admitsNone, matrixOptions(t)...)
+		httpwiretest.AccessMatrix(rt, described(tb), newMatrixGuard(), matrixCredentials(), admitsNone, matrixOptions(t)...)
 	})
 	if !r.failed(`"me.read"`, "no credential", "Expect admits it on a row that is not Public") {
 		t.Errorf("AccessMatrix passed an Expect admitting no credential on a Session row: %q", r.failures)
@@ -567,7 +567,7 @@ func TestAccessMatrixHoldsTheGuardToTheCallersExpect(t *testing.T) {
 		return matrixExpect(a, c)
 	}
 	r = record(t, func(rt testing.TB) {
-		httpwiretest.AccessMatrix(rt, tb, newMatrixGuard(), matrixCredentials(), binders, matrixOptions(t)...)
+		httpwiretest.AccessMatrix(rt, described(tb), newMatrixGuard(), matrixCredentials(), binders, matrixOptions(t)...)
 	})
 	if !r.failed(`"me.read"`, "no credential", "only the binder answers", "internal_not_run") {
 		t.Errorf("AccessMatrix passed an Expect naming a code the binder answers: %q", r.failures)
@@ -579,7 +579,7 @@ func TestAccessMatrixHoldsTheGuardToTheCallersExpect(t *testing.T) {
 		return matrixExpect(a, c)
 	}
 	r = record(t, func(rt testing.TB) {
-		httpwiretest.AccessMatrix(rt, tb, newMatrixGuard(), matrixCredentials(), internal, matrixOptions(t)...)
+		httpwiretest.AccessMatrix(rt, described(tb), newMatrixGuard(), matrixCredentials(), internal, matrixOptions(t)...)
 	})
 	if !r.failed(`"me.read"`, "no credential", "only the binder answers", "internal_error") {
 		t.Errorf("AccessMatrix passed an Expect naming internal_error: %q", r.failures)
@@ -591,7 +591,7 @@ func TestAccessMatrixHoldsTheGuardToTheCallersExpect(t *testing.T) {
 		return matrixExpect(a, c)
 	}
 	r = record(t, func(rt testing.TB) {
-		httpwiretest.AccessMatrix(rt, tb, newMatrixGuard(), matrixCredentials(), mismatch, matrixOptions(t)...)
+		httpwiretest.AccessMatrix(rt, described(tb), newMatrixGuard(), matrixCredentials(), mismatch, matrixOptions(t)...)
 	})
 	if !r.failed(`"me.read"`, "no credential", "only the binder answers", "account_mismatch") {
 		t.Errorf("AccessMatrix passed an Expect naming account_mismatch: %q", r.failures)
@@ -622,13 +622,13 @@ func TestAccessMatrixPassesAPersonGuardRefusal(t *testing.T) {
 		return matrixExpect(a, c)
 	}
 	r := record(t, func(rt testing.TB) {
-		httpwiretest.AccessMatrix(rt, tb, stepUpGuard{newMatrixGuard()}, matrixCredentials(), expect, matrixOptions(t)...)
+		httpwiretest.AccessMatrix(rt, described(tb), stepUpGuard{newMatrixGuard()}, matrixCredentials(), expect, matrixOptions(t)...)
 	})
 	for _, s := range r.failures {
 		t.Errorf("AccessMatrix failed a PersonGuard step-up Expect names: %s", s)
 	}
 	r = record(t, func(rt testing.TB) {
-		httpwiretest.AccessMatrix(rt, tb, stepUpGuard{newMatrixGuard()}, matrixCredentials(), matrixExpect, matrixOptions(t)...)
+		httpwiretest.AccessMatrix(rt, described(tb), stepUpGuard{newMatrixGuard()}, matrixCredentials(), matrixExpect, matrixOptions(t)...)
 	})
 	if !r.failed(`"security.save"`, "the stepped-up session", "Person refused it", string(codeRecentRequired)) {
 		t.Errorf("AccessMatrix passed a Person refusal where Expect admits: %q", r.failures)
