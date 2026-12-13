@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/cplieger/go/httpwire"
-	"github.com/cplieger/go/httpwire/internal/wirelink"
 )
 
 // memStore is an in-memory IdempotencyStore keeping each (row, key)'s
@@ -57,7 +56,3 @@ func (s *memStore) keepRefusal(ctx context.Context, err error) error {
 	}
 	return err
 }
-
-// allowKeyed is the option letting New serve the fixtures' Keyed rows,
-// which this dev tag refuses an app.
-func allowKeyed() httpwire.Option { o, _ := wirelink.AllowKeyed().(httpwire.Option); return o }

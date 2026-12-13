@@ -133,10 +133,14 @@ type keyedFixture struct {
 	version string    // the document's Wire-Version, which every keyed write names
 	quick   func(context.Context, httpwire.Call[noP, noQ, jobBody, noH]) (jobAnswer, error)
 	retry   *httpwire.Binding // serves jobs.retry when set
-	saveErr error             // notes.save returns it in place of a save
-	runs    map[string]int
-	users   map[string]bool
-	keys    []httpwire.IdempotencyKey
+	// hold is the app's hold, noHold unless a test sets it before a request.
+	hold func(*http.Request) (func(), *httpwire.Error)
+	// location and etag are users.register's Location and ETag on a 201.
+	location, etag string
+	saveErr        error // notes.save returns it in place of a save
+	runs           map[string]int
+	users          map[string]bool
+	keys           []httpwire.IdempotencyKey
 	// noCommit stops the jobs rows committing their successes, so a run
 	// settles with no record of its own.
 	noCommit bool
@@ -155,8 +159,8 @@ func (kf *keyedFixture) runsOf(row string) int {
 	return kf.runs[row]
 }
 
-// noHold is the hold New requires of a table with a Keyed row; no keyed
-// fixture row is Held.
+// noHold is the fixture's hold, which admits every request and releases
+// nothing.
 func noHold(*http.Request) (func(), *httpwire.Error) { return nil, nil }
 
 func (kf *keyedFixture) jobs(row string) httpwire.Binding {
@@ -198,7 +202,8 @@ func (kf *keyedFixture) bindings() []httpwire.Binding {
 				return keepJSON(ctx, kf.commit, httpwire.Answer(http.StatusOK, account{Name: name}), nil)
 			}
 			kf.users[name] = true
-			return keepJSON(ctx, kf.commit, httpwire.Answer(http.StatusCreated, account{Name: name, Created: true}), nil)
+			created := httpwire.Status[account]{Code: http.StatusCreated, Body: account{Name: name, Created: true}, Location: kf.location, ETag: kf.etag}
+			return keepJSON(ctx, kf.commit, created, nil)
 		}),
 		httpwire.Bind("jobs.read", func(context.Context, httpwire.Call[noP, noQ, noB, noH]) ([]jobAnswer, error) { return nil, nil }),
 		kf.jobs("jobs.start"),
@@ -262,13 +267,13 @@ func buildKeyedDoc(t testing.TB, io httpwire.IdempotencyOptions, edit func(*http
 		own = newMemStore()
 		io.Store = own
 	}
-	kf := &keyedFixture{store: own, catalog: tb.Catalog, log: &logSink{}, version: httpwire.WireVersion(doc), runs: map[string]int{}, users: map[string]bool{}}
+	kf := &keyedFixture{store: own, catalog: tb.Catalog, log: &logSink{}, version: httpwire.WireVersion(doc), runs: map[string]int{}, users: map[string]bool{}, hold: noHold}
 	kf.commit, _ = io.Store.(committer)
 	api, err := httpwire.New(tb, kf.bindings(),
 		httpwire.WithSchema(doc),
 		httpwire.WithGuard(fixtureGuard{credential: "s:a"}),
 		httpwire.WithCursorOwner(func(httpwire.Principal) string { return "u:a" }),
-		httpwire.WithHold(noHold),
+		httpwire.WithHold(func(r *http.Request) (func(), *httpwire.Error) { return kf.hold(r) }),
 		httpwire.WithIdempotency(io),
 		httpwire.WithLogger(slog.New(kf.log)),
 	)

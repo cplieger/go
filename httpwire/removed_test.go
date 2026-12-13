@@ -512,3 +512,16 @@ func TestNoResultOrConstantPolicy(t *testing.T) {
 		}
 	}
 }
+
+// New serves Keyed rows now that the engine is the replay record's, so no
+// hook letting a test serve them is left (PLAN K10).
+func TestNoKeyedServingHook(t *testing.T) {
+	for dir, names := range map[string][]string{".": {"keyedServed", "withKeyed"}, "internal/wirelink": {"AllowKeyed"}} {
+		declared := dirDecls(t, dir)
+		for _, name := range names {
+			if path, ok := declared[name]; ok {
+				t.Errorf("%s: %s is still declared", path, name)
+			}
+		}
+	}
+}

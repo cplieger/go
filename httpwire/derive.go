@@ -913,6 +913,9 @@ func (c *tableChecker) personActions(ep *Endpoint, at string) {
 	if len(ep.PersonActions) > 0 && ep.Method == http.MethodGet {
 		c.fail("%s: a GET row lists no PersonActions, since a read decides no person-only action", at)
 	}
+	if len(ep.PersonActions) > 0 && ep.Keyed && !ep.Access.PersonOnly {
+		c.fail("%s: a Keyed row lists PersonActions only when PersonOnly, since a kept answer must not depend on a decision taken inside the run", at)
+	}
 	seen := map[string]bool{}
 	for _, a := range ep.PersonActions {
 		switch {

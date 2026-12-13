@@ -40,7 +40,4 @@ var (
 	// Admitted answers the principal an httpwire.Admission admits, and ok
 	// false for a refusal.
 	Admitted func(adm any) (principal any, ok bool)
-	// AllowKeyed answers the httpwire.Option letting New serve Keyed rows,
-	// which this dev tag refuses, for httpwiretest's own tests.
-	AllowKeyed func() any
 )

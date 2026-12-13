@@ -50,7 +50,7 @@ func outcomeAPI(t *testing.T) *httpwire.API {
 	}, httpwire.WithSchema(doc), httpwire.WithGuard(fixtureGuard{c}),
 		httpwire.WithCursorOwner(fixtureOwner),
 		httpwire.WithHold(func(*http.Request) (func(), *httpwire.Error) { return nil, nil }),
-		httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: newMemStore()}), allowKeyed())
+		httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: newMemStore()}))
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}

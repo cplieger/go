@@ -875,6 +875,20 @@ func TestPersonActionNames(t *testing.T) {
 			mutate:  edit("jobs.list", func(e *httpwire.Endpoint) { e.PersonActions = []string{"person_setting"} }),
 			refused: []string{`row "jobs.list"`, "GET"},
 		},
+		// A kept answer must not depend on a decision taken inside the run
+		// (replay-record "No effect").
+		"an in-row action on a Keyed row": {
+			mutate:  edit("jobs.start", func(e *httpwire.Endpoint) { e.PersonActions = []string{"person_setting"} }),
+			refused: []string{`row "jobs.start"`, "Keyed", "PersonOnly"},
+		},
+		"a Keyed PersonOnly row's name": {
+			row: "person.save", mutate: func(tb *httpwire.Table) {
+				ep := personOnlyWrite
+				ep.Keyed, ep.PersonActions = true, []string{"person_setting"}
+				addRow(ep)(tb)
+			},
+			has: []errcode.Code{"person_required", "idempotency_in_flight"},
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			tb := fixtureTable(t)

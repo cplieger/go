@@ -65,7 +65,8 @@ type Endpoint struct {
 	Events []Event
 	// PersonActions names the row's person-only actions, each in the code
 	// grammar and at most 64 bytes: the whole row's on a PersonOnly row, else
-	// each decided inside the row through RequirePerson.
+	// each decided inside the row through RequirePerson, which a Keyed row
+	// may not do.
 	PersonActions []string
 	// Errors is the row's error union, filled by Derive; a value set by hand
 	// is replaced.

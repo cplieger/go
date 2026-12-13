@@ -55,7 +55,6 @@ func init() {
 		}
 		return out
 	}
-	wirelink.AllowKeyed = func() any { return withKeyed() }
 	wirelink.Admitted = func(v any) (any, bool) {
 		adm, _ := v.(Admission)
 		return adm.p, adm.refusal == nil

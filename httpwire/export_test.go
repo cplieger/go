@@ -42,13 +42,6 @@ func ParseIdempotencyKey(v string) (string, bool) {
 	return key, e == nil
 }
 
-// The package's tests build Keyed rows, which this dev tag refuses.
-func init() { keyedServed = true }
-
-// RefuseKeyed is the option for a build whose Keyed rows New refuses, as
-// it does an app's.
-func RefuseKeyed() Option { return func(o *options) { o.keyed = false } }
-
 // CheckBodyAs answers the refusals the binder's typed stage finds in body
 // for a request of type t.
 func CheckBodyAs(t reflect.Type, body []byte) []errcode.Field {
