@@ -25,9 +25,11 @@ const (
 	eventExpositionWriteFailed   = "measure.exposition.write_failed"
 )
 
-// errorClass is the error_type a Debug line carries for a failed read or
-// write. The error comes from the operating system or net/http, so its text
-// is never logged, only this fixed class.
+// errorClass is the error_type an event carries for a failed read or write.
+// The error comes from outside the package (the operating system, net/http or
+// a collector's own read), so neither its text nor the object is logged, only
+// this fixed class: rendering a caller's error would also bypass the
+// redaction an application's own [slog.LogValuer] error applies.
 func errorClass(err error) string {
 	switch {
 	case errors.Is(err, fs.ErrNotExist):

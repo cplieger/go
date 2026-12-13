@@ -446,8 +446,15 @@ func TestHandler_logsOnWriteError(t *testing.T) {
 
 	reg.Handler()(&failWriter{}, httptest.NewRequest(http.MethodGet, "/metrics", nil))
 
-	if got := buf.String(); !strings.Contains(got, eventExpositionWriteFailed) {
+	got := buf.String()
+	if !strings.Contains(got, eventExpositionWriteFailed) {
 		t.Fatalf("Handler() with failing writer: debug log = %q, want the write-failure message", got)
+	}
+	if !strings.Contains(got, "error_type=other") {
+		t.Errorf("write-failure line %q, want error_type=other", got)
+	}
+	if strings.Contains(got, "forced write failure") || strings.Contains(got, "error=") {
+		t.Errorf("write-failure line %q renders the writer's error, want only its class", got)
 	}
 }
 

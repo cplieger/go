@@ -298,18 +298,104 @@ func TestProcStateKeepsTheDegradationStart(t *testing.T) {
 	}
 }
 
+// readFailedSite makes one process read log measure.process.read_failed,
+// with the op and error_type it must carry; fire returns the path it read.
+type readFailedSite struct {
+	op, errorType string
+	fire          func(t *testing.T) string
+}
+
+var readFailedSites = []readFailedSite{
+	{"open", "not_exist", func(t *testing.T) string {
+		missing := filepath.Join(t.TempDir(), "missing")
+		readOpenFDs(missing, 0)
+		return missing
+	}},
+	{"readdir", "other", func(t *testing.T) string {
+		file := filepath.Join(t.TempDir(), "file")
+		if err := os.WriteFile(file, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		readOpenFDs(file, 0)
+		return file
+	}},
+}
+
 // TestProcessReadFailedFields checks the Debug line names the path and the
 // step, and classes the error instead of rendering it.
 func TestProcessReadFailedFields(t *testing.T) {
-	missing := filepath.Join(t.TempDir(), "missing")
-	h := captureRecords(t)
-	readOpenFDs(missing, 0)
-	a := attrs(h.only(t, "measure.process.read_failed"))
-	if a["path"].String() != missing || a["op"].String() != "open" || a["error_type"].String() != "not_exist" {
-		t.Errorf("read_failed fields = %v, want path %s, op open, error_type not_exist", a, missing)
+	for _, site := range readFailedSites {
+		t.Run(site.op, func(t *testing.T) {
+			h := captureRecords(t)
+			path := site.fire(t)
+			a := attrs(h.only(t, "measure.process.read_failed"))
+			if a["path"].String() != path || a["op"].String() != site.op || a["error_type"].String() != site.errorType {
+				t.Errorf("read_failed fields = %v, want path %s, op %s, error_type %s", a, path, site.op, site.errorType)
+			}
+			if _, ok := a["error"]; ok {
+				t.Errorf("read_failed carries error %v, want only its class", a["error"])
+			}
+		})
 	}
-	if _, ok := a["error"]; ok {
-		t.Errorf("read_failed carries error %v, want only its class", a["error"])
+}
+
+// TestFailedReadLogsEachClassChange checks that a failed read logs again when
+// its error's class changes, not when the same class repeats, that its
+// recovery measures from the first failure, and that a later failure starts anew.
+func TestFailedReadLogsEachClassChange(t *testing.T) {
+	var mu sync.Mutex
+	var cause error
+	d := NewGaugeDesc("g", "h", UnitNone, nil)
+	c := NewCollector(func(_ context.Context, e *Emitter) error {
+		mu.Lock()
+		defer mu.Unlock()
+		e.Emit(d, 1)
+		return cause
+	}, d)
+	h := &logRecords{}
+	r := NewRegistry("", WithLogger(slog.New(h)))
+	r.MustRegister(c)
+	scrapeWith := func(err error) {
+		mu.Lock()
+		cause = err
+		mu.Unlock()
+		_, _ = r.Gather(t.Context())
+	}
+	scrapeWith(nil)
+	scrapeWith(fmt.Errorf("read: %w", context.DeadlineExceeded))
+	c.mu.Lock()
+	for k := range c.active {
+		c.active[k] = time.Now().Add(-time.Hour)
+	}
+	c.mu.Unlock()
+	scrapeWith(fmt.Errorf("read again: %w", context.DeadlineExceeded))
+	scrapeWith(errors.New("store read failed"))
+	scrapeWith(nil)
+	scrapeWith(errors.New("store read failed again"))
+
+	var got []string
+	for _, rec := range h.recs {
+		a := attrs(rec)
+		switch rec.Message {
+		case "measure.collector.read_failed":
+			got = append(got, rec.Message+" "+a["error_type"].String())
+		case "measure.collector.read_recovered":
+			got = append(got, rec.Message)
+			if a["duration"].Duration() < time.Hour {
+				t.Errorf("read_recovered duration = %v, want at least the hour since the first failure", a["duration"])
+			}
+		default:
+			got = append(got, rec.Message)
+		}
+	}
+	want := []string{
+		"measure.collector.read_failed deadline",
+		"measure.collector.read_failed other",
+		"measure.collector.read_recovered",
+		"measure.collector.read_failed other",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("logged %q, want %q", got, want)
 	}
 }
 

@@ -883,10 +883,10 @@ func TestFailedRunCauseNeverLogged(t *testing.T) {
 				if strings.Contains(line, secret) || strings.Contains(line, "REDACTED") {
 					t.Errorf("kept warning %q renders the collect error, want no text from it", line)
 				}
-				if got := h.attr(t, line, "cause"); got != c.class {
-					t.Errorf("cause attribute is %q, want the fixed class %q", got, c.class)
+				if got := h.attr(t, line, "error_type"); got != c.class {
+					t.Errorf("error_type attribute is %q, want the fixed class %q", got, c.class)
 				}
-				for _, key := range []string{"reason", "error", "err", "problem", "family_index"} {
+				for _, key := range []string{"reason", "error", "err", "cause", "problem", "family_index"} {
 					if strings.Contains(line, key+"=") || strings.Contains(line, `"`+key+`":`) {
 						t.Errorf("kept warning %q carries a %s attribute, want the cause omitted", line, key)
 					}

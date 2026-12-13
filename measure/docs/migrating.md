@@ -12,7 +12,7 @@ Every line measure logs has a new message, the event name listed in [Log events]
    | --- | --- |
    | `measure: collector problem`, with `count` | `measure.collector.problem_found` |
    | `measure: collector problem cleared`, after a `count` warning | `measure.collector.problem_cleared` |
-   | `measure: collector problem`, with `cause` | `measure.collector.read_failed` |
+   | `measure: collector problem`, with `cause` | `measure.collector.read_failed`, with `error_type` |
    | `measure: collector problem cleared`, after a `cause` warning | `measure.collector.read_recovered` |
    | `measure: record dropped, metric carries a construction error` | `measure.metric.record_dropped` |
    | `measure: label value contained invalid UTF-8; sanitized with U+FFFD` | `measure.label_value.sanitized` |
@@ -23,7 +23,8 @@ Every line measure logs has a new message, the event name listed in [Log events]
    | `measure: opening <dir> failed`, `measure: reading <dir> entries failed` and `measure: reading <path> failed` | `measure.process.read_failed` |
    | `measure: writing prometheus exposition failed` | `measure.exposition.write_failed` |
 
-2. Update a query that reads a changed field. `measure.collector.read_failed` and `measure.collector.read_recovered` carry no `problem` or `family_index`. The three recovery and cleared events add `duration`. The two Debug events carry `error_type`, a fixed class, in place of `error`, and `measure.process.read_failed` carries the file as `path` and the step as `op`.
+2. Update a query that reads a changed field. `measure.collector.read_failed` and `measure.collector.read_recovered` carry no `problem` or `family_index`, and `measure.collector.read_failed` carries the error's class as `error_type` in place of `cause`. The three recovery and cleared events add `duration`. The two Debug events carry `error_type`, one of `not_exist`, `permission`, `deadline`, `canceled` and `other`, in place of `error`, and `measure.process.read_failed` carries the file as `path` and the step as `op`.
+3. Update a query or alert that counts `measure.collector.read_failed` lines as failures. A failure that stands logs the event again each time its error's class changes, such as from `deadline` to `other`.
 
 ## Upgrading to v3.0.0-dev.1
 
