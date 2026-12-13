@@ -28,6 +28,11 @@ export type RequestCore = <T>(
 
 const JSON_CT = "application/json";
 
+/** The browsers' keepalive budget, the Fetch standard's 64 KiB: a larger body is `invalid` under
+ *  `keepalive`.
+ *  @internal */
+export const KEEPALIVE_MAX_BYTES = 65_536;
+
 /** The Fetch standard's redirect statuses. */
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 
@@ -219,6 +224,25 @@ function mergeHeaders(target: Headers, source: Record<string, string> | Headers 
  *  with no Content-Type `text/plain;charset=UTF-8`; bytes get none. */
 export function jsonPayload(encoded: string, headers: Headers): BodyInit {
   return headers.has("Content-Type") ? encoded : new TextEncoder().encode(encoded);
+}
+
+/** A keepalive body as the bytes `fetch` sends and the Content-Type it infers, or a throw past the
+ *  budget. */
+async function keepaliveBody(body: BodyInit): Promise<{ bytes: ArrayBuffer; type: string | null }> {
+  // The Fetch standard refuses a keepalive stream body, and reading one to measure it consumes it.
+  if (Object.prototype.toString.call(body) === "[object ReadableStream]") {
+    throw new TypeError("keepalive cannot send a ReadableStream");
+  }
+  // A Blob knows its size, so one past the budget is refused without reading it.
+  if (body instanceof Blob && body.size > KEEPALIVE_MAX_BYTES) {
+    throw new TypeError(`keepalive body over ${String(KEEPALIVE_MAX_BYTES)} bytes`);
+  }
+  const read = new Response(body);
+  const bytes = await read.arrayBuffer();
+  if (bytes.byteLength > KEEPALIVE_MAX_BYTES) {
+    throw new TypeError(`keepalive body over ${String(KEEPALIVE_MAX_BYTES)} bytes`);
+  }
+  return { bytes, type: read.headers.get("Content-Type") };
 }
 
 /** A failure with no answer: `sent` is whether `fetch` was called. */
@@ -529,6 +553,10 @@ export function makeRequestRaw(cfg: FetchConfig): RequestRawCore {
       as = loose?.as;
       decoder = opts?.decoder;
       ignoreBody = loose?.ignoreBody;
+      const keepalive: unknown = opts?.keepalive;
+      if (keepalive !== undefined && keepalive !== true) {
+        throw new TypeError("keepalive must be true");
+      }
       if (rawBody !== undefined && body != null) {
         throw new TypeError("body and rawBody are mutually exclusive");
       }
@@ -552,8 +580,21 @@ export function makeRequestRaw(cfg: FetchConfig): RequestRawCore {
         headers.set("Content-Type", JSON_CT);
       }
       mergeHeaders(headers, optHeaders);
+      const sent = rawBody ?? encoded;
+      // Before the hook, so a refused body calls no hook and the hook sees the inferred type.
+      if (keepalive === true && write && sent !== undefined) {
+        const { bytes, type } = await keepaliveBody(sent);
+        init.body = bytes;
+        encoded = undefined;
+        if (type !== null && !headers.has("Content-Type")) {
+          headers.set("Content-Type", type);
+        }
+      }
       if (cfg.credentials !== undefined) {
         init.credentials = cfg.credentials;
+      }
+      if (keepalive === true) {
+        init.keepalive = true;
       }
       if (redirect !== undefined) {
         init.redirect = redirect === "error" ? "manual" : redirect;
