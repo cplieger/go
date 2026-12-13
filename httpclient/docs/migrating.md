@@ -2,6 +2,14 @@
 
 This page lists, newest first, what each release of httpclient asks you to change. A release not listed here needs no change on your side.
 
+## Upgrading to v2.0.0-dev.11
+
+These changes ship in `httpclient/v2.0.0-dev.11`.
+
+1. `CloneDefaultTransport(opts...)` is now `Transport(opts...)`, which returns only the transport: rename the call and delete its error branch. `Transport` is built with net/http's `DefaultTransport` settings, like `New`, and never reads `http.DefaultTransport`, so a change another package makes to that global no longer reaches it.
+2. `CATransport` no longer returns an error when another package replaced or wrapped `http.DefaultTransport`. Its only error is `ErrNoCertsInPEM`.
+3. A test that replaced or changed `http.DefaultTransport` to reach the transport `CloneDefaultTransport` returned no longer reaches `Transport`'s. Pass the test's own transport where the code under test takes one, pass a proxy with `WithProxy`, or set the field on the transport `Transport` returns.
+
 ## Upgrading to v2.0.0-dev.8
 
 These changes ship in `httpclient/v2.0.0-dev.8`.
