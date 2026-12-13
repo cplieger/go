@@ -105,14 +105,14 @@ func (c *Certs) rotationState(ctx context.Context) (rootState, [sha256.Size]byte
 	g := fingerprint(c.gen.Load().root.cert.Raw)
 	switch {
 	case st.rootAbsent || st.rootErr != nil:
-		return st, g, &RootRefusalError{File: rootFileName, Err: st.rootErr, kind: refusalRootUnreadable}
+		return st, g, &RootRefusalError{file: new(rootFileName), cause: holdCause(st.rootErr), kind: refusalRootUnreadable}
 	case st.candidate == candidateUnreadable:
 		c.factsMu.Lock()
 		if c.facts.candidateInvalid.IsZero() {
 			c.facts.candidateInvalid = utcSecond(c.clock.now())
 		}
 		c.factsMu.Unlock()
-		return st, g, &RootRefusalError{File: candidateFileName, Err: st.candErr, kind: refusalCandidateUnreadable}
+		return st, g, &RootRefusalError{file: new(candidateFileName), cause: holdCause(st.candErr), kind: refusalCandidateUnreadable}
 	}
 	c.factsMu.Lock()
 	c.facts.candidateInvalid = time.Time{}

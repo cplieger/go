@@ -281,10 +281,7 @@ func replayWrite(t *testing.T, dir, target string, install func(data []byte) []b
 		if b := install(data); b != nil {
 			putFile(t, dir, name, b, 0o600)
 		}
-		return &filesafe.WriteError{
-			Phase: filesafe.PhaseRename, Name: name,
-			Err: &os.LinkError{Op: "rename", Old: "tmp", New: name, Err: errno},
-		}
+		return writeFailure(filesafe.PhaseRename, &os.LinkError{Op: "rename", Old: "tmp", New: name, Err: errno})
 	}
 }
 
@@ -374,10 +371,10 @@ func TestOpenCertsCreationWriteThatFoundAnotherRoot(t *testing.T) {
 	if rr.Found != otherFP {
 		t.Errorf("Found %x, want %x", rr.Found, otherFP)
 	}
-	if want := rootFileName + ".refused-" + hex.EncodeToString(otherFP[:]); rr.Sibling != want {
-		t.Errorf("Sibling %q, want %q", rr.Sibling, want)
+	if want := rootFileName + ".refused-" + hex.EncodeToString(otherFP[:]); rr.Sibling() != want {
+		t.Errorf("Sibling %q, want %q", rr.Sibling(), want)
 	}
-	if !bytes.Equal(f.read(t, rr.Sibling), otherBytes) {
+	if !bytes.Equal(f.read(t, rr.Sibling()), otherBytes) {
 		t.Error("the moved file's bytes changed")
 	}
 	if f.exists(rootFileName) {
@@ -410,7 +407,7 @@ func TestOpenCertsRefusesAnUnusableRootFile(t *testing.T) {
 			putFile(t, f.keys, rootFileName, tc.b, tc.mode)
 			_, err := f.open(t)
 			rr, ok := errors.AsType[*RootRefusalError](err)
-			if !ok || rr.File != rootFileName {
+			if !ok || rr.File() != rootFileName {
 				t.Fatalf("OpenCerts: %v, want a refusal naming %s", err, rootFileName)
 			}
 			if !bytes.Equal(f.read(t, rootFileName), tc.b) {
@@ -678,7 +675,7 @@ func failLeafWrites(t *testing.T) {
 	t.Cleanup(func() { writeKeyFile = prev })
 	writeKeyFile = func(ctx context.Context, root *os.Root, name string, data []byte) error {
 		if name == leafFileName {
-			return &filesafe.WriteError{Phase: filesafe.PhaseTempSync, Name: name, Err: syscall.ENOSPC}
+			return writeFailure(filesafe.PhaseTempSync, syscall.ENOSPC)
 		}
 		return prev(ctx, root, name, data)
 	}

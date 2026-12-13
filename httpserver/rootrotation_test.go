@@ -195,7 +195,7 @@ func TestRotationRefusesAnUnloadableCandidate(t *testing.T) {
 		c := f.mustOpen(t)
 		putFile(t, f.keys, candidateFileName, []byte("corrupt"), 0o600)
 		before := snapshot(t, f)
-		if _, err := c.StageRoot(); refusal(t, err).File != candidateFileName {
+		if _, err := c.StageRoot(); refusal(t, err).File() != candidateFileName {
 			t.Errorf("StageRoot: %v, want a refusal naming %s", err, candidateFileName)
 		}
 		sameFiles(t, f, before)
@@ -209,10 +209,10 @@ func TestRotationRefusesAnUnloadableCandidate(t *testing.T) {
 		}
 		putFile(t, f.keys, candidateFileName, []byte("corrupt"), 0o600)
 		before := snapshot(t, f)
-		if _, err := c.StageRoot(); refusal(t, err).File != candidateFileName {
+		if _, err := c.StageRoot(); refusal(t, err).File() != candidateFileName {
 			t.Errorf("StageRoot: %v, want a refusal naming the file", err)
 		}
-		if err := c.ActivateRoot(cand); refusal(t, err).File != candidateFileName {
+		if err := c.ActivateRoot(cand); refusal(t, err).File() != candidateFileName {
 			t.Errorf("ActivateRoot: %v, want a refusal naming the file", err)
 		}
 		sameFiles(t, f, before)
@@ -324,13 +324,13 @@ func TestStageRootCommitWriteReadBack(t *testing.T) {
 			replayWrite(t, f.keys, candidateFileName, func([]byte) []byte { return tc.install }, syscall.EIO)
 			_, err := c.StageRoot()
 			rr := refusal(t, err)
-			if rr.Intended == ([sha256.Size]byte{}) || rr.Found != tc.found || rr.Sibling == "" {
-				t.Errorf("refusal Intended %x Found %x Sibling %q", rr.Intended, rr.Found, rr.Sibling)
+			if rr.Intended == ([sha256.Size]byte{}) || rr.Found != tc.found || rr.Sibling() == "" {
+				t.Errorf("refusal Intended %x Found %x Sibling %q", rr.Intended, rr.Found, rr.Sibling())
 			}
-			if tc.found == ([sha256.Size]byte{}) && rr.File != candidateFileName {
-				t.Errorf("refusal File %q, want %s", rr.File, candidateFileName)
+			if tc.found == ([sha256.Size]byte{}) && rr.File() != candidateFileName {
+				t.Errorf("refusal File %q, want %s", rr.File(), candidateFileName)
 			}
-			if !bytes.Equal(f.read(t, rr.Sibling), tc.install) || f.exists(candidateFileName) {
+			if !bytes.Equal(f.read(t, rr.Sibling()), tc.install) || f.exists(candidateFileName) {
 				t.Error("the surprise was not moved aside whole")
 			}
 			if !bytes.Equal(f.read(t, "../bundle.pem"), bundle) {
@@ -646,13 +646,13 @@ func TestActivateRootCommitWriteReadBack(t *testing.T) {
 		if rr.RootFile != r || rr.Intended != cand || rr.Found != found {
 			t.Errorf("refusal R %x Intended %x Found %x", rr.RootFile, rr.Intended, rr.Found)
 		}
-		if want := rootFileName + ".refused-" + hex.EncodeToString(found[:]); rr.Sibling != want || !bytes.Equal(f.read(t, want), thirdBytes) {
+		if want := rootFileName + ".refused-" + hex.EncodeToString(found[:]); rr.Sibling() != want || !bytes.Equal(f.read(t, want), thirdBytes) {
 			t.Errorf("the surprise was not moved whole to %s", want)
 		}
 		if c.RootFingerprint() != r {
 			t.Error("the live generation changed")
 		}
-		if err := c.ActivateRoot(cand); refusal(t, err).File != rootFileName {
+		if err := c.ActivateRoot(cand); refusal(t, err).File() != rootFileName {
 			t.Errorf("a second ActivateRoot: %v, want a refusal naming the root file", err)
 		}
 		if err := c.Close(); err != nil {

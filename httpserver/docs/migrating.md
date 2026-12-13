@@ -2,6 +2,14 @@
 
 This page lists, newest first, what each breaking release of httpserver asks you to change. Do the edits of every release between your version and the new one, oldest first. The move from v1 is the README's [Moving from v1](../README.md#moving-from-v1) list.
 
+## Upgrading to v3.0.0-dev.34
+
+`RootRefusalError` keeps the key file names and the failure underneath out of its exported fields, so `json.Marshal` no longer renders them or the path the failure names. Its fingerprint fields stay. A key file owned by another uid fails with httpserver's own error, no longer a `*filesafe.NotOwnedError`; it reads `httpserver: key file <name> is owned by uid <owner>, want the effective uid <euid>`. Edits:
+
+1. Read `rr.File()` and `rr.Sibling()` where you read `rr.File` and `rr.Sibling`.
+2. Read the failure underneath with `errors.As` or `errors.Is` on the error, or `errors.Unwrap(rr)`, where you read `rr.Err`.
+3. If you read an ownership refusal from `OpenCerts`, `StageRoot` or `ActivateRoot` with `errors.As` into a `*filesafe.NotOwnedError`, test `errors.Is(err, filesafe.ErrNotOwned)` instead, which still matches.
+
 ## Upgrading to v3.0.0-dev.32
 
 `NewTokenSet` no longer fails. It drops a bad token, keeps the rest and returns the dropped tokens' positions, never their text, in `TokenSetRefusals`. `TokenSetError` and its reasons `ErrNoTokens`, `ErrTokenEmpty`, `ErrTokenTooLong` and `ErrTokenRepeated` are gone. Edits:

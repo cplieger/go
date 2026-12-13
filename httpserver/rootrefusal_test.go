@@ -3,10 +3,16 @@ package httpserver
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/cplieger/go/filesafe"
 )
 
 // colonHex is the openssl -fingerprint form of a fingerprint.
@@ -27,11 +33,12 @@ func TestRootRefusalErrorFormatsNoOperatorValue(t *testing.T) {
 		return out
 	}
 	full := RootRefusalError{
-		Err: under, File: "/srv/certs/root.pem", Sibling: "root.pem.refused-secretname",
+		cause: holdCause(under), file: new("/srv/certs/root.pem"), sibling: new("root.pem.refused-secretname"),
 		RootFile: fp(0x10), Live: fp(0x30), Candidate: fp(0x50),
 		Given: fp(0x70), Intended: fp(0x90), Found: fp(0xb0),
 	}
-	leaks := []string{full.File, "root.pem", full.Sibling}
+	names := []string{full.File(), "root.pem", full.Sibling()}
+	leaks := slices.Clone(names)
 	for _, f := range [][sha256.Size]byte{full.RootFile, full.Live, full.Candidate, full.Given, full.Intended, full.Found} {
 		leaks = append(leaks, hex.EncodeToString(f[:]), colonHex(f), strings.ToUpper(hex.EncodeToString(f[:])))
 	}
@@ -53,6 +60,15 @@ func TestRootRefusalErrorFormatsNoOperatorValue(t *testing.T) {
 					}
 				}
 			}
+			b, err := json.Marshal(&rr)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, name := range names {
+				if strings.Contains(string(b), name) {
+					t.Errorf("json.Marshal = %s, which contains %q", b, name)
+				}
+			}
 			if got := fmt.Sprintf("%v", &rr); got != text {
 				t.Errorf("%%v = %q, want the fixed text %q", got, text)
 			}
@@ -63,5 +79,37 @@ func TestRootRefusalErrorFormatsNoOperatorValue(t *testing.T) {
 				t.Error("Unwrap does not reach Err")
 			}
 		})
+	}
+}
+
+// A refusal over a real filesafe failure renders neither its path nor its
+// key file names through json.Marshal or any fmt verb of it or of a copy,
+// while errors.As still reaches the cause.
+func TestRootRefusalErrorOverARealRefusalRendersNoPath(t *testing.T) {
+	_, cause := filesafe.SyncDir(filepath.Join(t.TempDir(), "tok3n-abc123"))
+	if cause == nil {
+		t.Fatal("SyncDir(missing) = nil, want an error")
+	}
+	sibling := rootFileName + ".refused-unreadable-secretname"
+	rr := &RootRefusalError{cause: holdCause(cause), file: new(rootFileName), sibling: new(sibling), kind: refusalMovedAside}
+	b, err := json.Marshal(rr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	renders := map[string]string{"json.Marshal": string(b)}
+	for _, verb := range []string{"%s", "%q", "%v", "%+v", "%#v"} {
+		renders[verb] = fmt.Sprintf(verb, rr)
+		renders[verb+" of a copy"] = fmt.Sprintf(verb, *rr)
+		renders[verb+" of a nested copy"] = fmt.Sprintf(verb, struct{ held any }{*rr})
+	}
+	for what, got := range renders {
+		for _, leak := range []string{"tok3n-abc123", rootFileName, sibling} {
+			if strings.Contains(got, leak) {
+				t.Errorf("%s = %s, which contains %q", what, got, leak)
+			}
+		}
+	}
+	if _, ok := errors.AsType[*fs.PathError](rr); !ok {
+		t.Error("errors.As does not reach the cause's *fs.PathError")
 	}
 }

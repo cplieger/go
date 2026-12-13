@@ -36,16 +36,18 @@ var refusalText = map[refusalKind]string{
 // RootRefusalError is a refusal by OpenCerts, Certs.StageRoot or Certs.ActivateRoot
 // that names root fingerprints or key files. Read it with errors.As. Its
 // message is fixed text naming the refusal and it formats as that text at
-// every verb; the fingerprints and names are in its fields only. A zero
-// fingerprint field is not part of this refusal.
+// every verb. The fingerprints are in its fields only, the key file names
+// behind its File and Sibling methods, and the failure underneath behind
+// Unwrap, so json.Marshal renders no path either, and a copy fmt reaches
+// through a caller's unexported field prints the fingerprints but no name or
+// cause. A zero fingerprint field is not part of this refusal.
 type RootRefusalError struct {
-	// Err is the failure underneath, such as a *filesafe.WriteError, or both
-	// errors joined when a move aside did not take; nil for a state check.
-	Err error
-	// File is the key file, by its name in CertConfig.Dir, that does not load.
-	File string
-	// Sibling is the name in CertConfig.Dir the found file was moved to.
-	Sibling string
+	// Boxed: fmt walks a copy it cannot call Format on, such as one in a
+	// caller's unexported field, and prints a pointer as an address where a
+	// string or the cause's *fs.PathError would print the path.
+	cause   *causeHolder
+	file    *string
+	sibling *string
 	// RootFile is the root file's certificate fingerprint.
 	RootFile [sha256.Size]byte
 	// Live is the live generation's root fingerprint.
@@ -69,9 +71,47 @@ func (e *RootRefusalError) Error() string {
 	return "httpserver: root refused"
 }
 
-// Unwrap returns Err.
-func (e *RootRefusalError) Unwrap() error { return e.Err }
+// File is the key file, by its name in CertConfig.Dir, that does not load,
+// or "" when the refusal names none.
+func (e *RootRefusalError) File() string { return unboxName(e.file) }
 
-// Format writes Error at every verb, %#v included, so no field reaches a log
-// line through fmt.
-func (e *RootRefusalError) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, e.Error()) }
+// Sibling is the name in CertConfig.Dir the found file was moved to, or ""
+// when no move took.
+func (e *RootRefusalError) Sibling() string { return unboxName(e.sibling) }
+
+// Unwrap returns the failure underneath, such as a *filesafe.WriteError, or
+// both errors joined when a move aside did not take; nil for a state check.
+func (e *RootRefusalError) Unwrap() error { return e.cause.unwrap() }
+
+// Format writes Error at every verb, %#v included, so no key file name or
+// cause reaches a log line through fmt. Its value receiver makes fmt call it
+// for a copy too.
+func (e RootRefusalError) Format(f fmt.State, _ rune) { //nolint:gocritic // hugeParam: a pointer receiver leaves a copy to fmt's field walk
+	_, _ = io.WriteString(f, e.Error())
+}
+
+func unboxName(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
+}
+
+type causeHolder struct{ err error }
+
+// holdCause boxes err, and returns nil for a nil error so Unwrap keeps
+// answering nil.
+func holdCause(err error) *causeHolder {
+	if err == nil {
+		return nil
+	}
+	return &causeHolder{err: err}
+}
+
+// unwrap returns the held error, and nil for no holder.
+func (h *causeHolder) unwrap() error {
+	if h == nil {
+		return nil
+	}
+	return h.err
+}
