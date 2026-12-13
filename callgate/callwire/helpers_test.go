@@ -72,12 +72,22 @@ func bind(t *testing.T) *callgate.Binding {
 // destination, classify and an unusedStore.
 func gate(t *testing.T, cfg *callgate.Config) *callgate.Gate {
 	t.Helper()
-	cfg.Service, cfg.Destinations, cfg.Classify, cfg.Disables = service, []string{"http://upstream.test/"}, classify, &unusedStore{t}
+	cfg.Service, cfg.Destinations, cfg.Classify, cfg.Disables = service, upstream(t), classify, &unusedStore{t}
 	g, err := callgate.New(*cfg)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
 	return g
+}
+
+// upstream is the one destination every test gate calls.
+func upstream(t *testing.T) callgate.Destinations {
+	t.Helper()
+	d, refused := callgate.ParseDestinations([]string{"http://upstream.test/"})
+	if refused != nil {
+		t.Fatalf("ParseDestinations refused %v", refused)
+	}
+	return d
 }
 
 // refusal fails t unless err is the gate's refusal with code.

@@ -4,9 +4,13 @@ This page lists, newest first, what each breaking release of callgate changed an
 
 ## Upgrading to v1.0.0-dev.20
 
-A malformed `Config.Destinations` entry no longer fails start: `ParseDestinations` drops it and names its position. Make these edits in order:
+A malformed `Config.Destinations` entry no longer fails start: `ParseDestinations` drops it and names its position. The callwire module is now callgate's package `github.com/cplieger/go/callgate/callwire`, and callgate's go.mod requires httpwire v1.0.0-dev.51, which lists httpserver; a program that imports only callgate still links neither. Make these edits in order:
 
 1. Build `Config.Destinations` with `callgate.ParseDestinations(entries)`, which returns the entries it keeps and the zero-based positions of those it dropped. Serve the positions as the setting's condition, and delete the handling of a Destinations error from `New`, `Set.Add` and `Reconfigure`, which no longer return one. A dropped entry's attempts answer `destination_refused`.
+2. Drop `github.com/cplieger/go/callwire` from go.mod and import `github.com/cplieger/go/callgate/callwire`. An app on an httpwire older than v1.0.0-dev.51 moves to it, with httpwire's own upgrade steps.
+3. Build the catalog without `callwire.CodeSpecs()`, and add `httpwire.AdapterUse{Adapter: callwire.Adapter()}` to each table whose rows call an upstream: the Adapter declares the same ten codes.
+4. Add `callwire.Owner()` to the `Owners` of each such row, and delete the refusal codes and `outcome_unknown` from its `Codes`.
+5. Replace `if w, ok := callwire.Refusal(res, time.Now()); ok { return w }; return res.Err` with `return res.Error()` after `Settle`, and in a read return `Call`'s error as it is, where you passed it to `Refusal` as `callgate.Result{Err: err}`. Code that compares `RefusedError.Code` keeps working, and `errors.Is(err, callgate.ErrHeld)` and the other sentinels now match too.
 
 ## Upgrading to v1.0.0-dev.9
 

@@ -4,7 +4,7 @@
 
 callgate gives your Go app one gate per upstream service, which every call to that service passes. The gate refuses calls while a rate limit holds, naming when it ends, stops sending a refused credential and tells you whether a failed write may have run.
 
-It replaces the backoff, pause and disable rules each client otherwise writes for itself. It depends on the [httpclient](https://github.com/cplieger/go/tree/main/httpclient), [masked](https://github.com/cplieger/go/tree/main/masked) and [errcode](https://github.com/cplieger/go/tree/main/errcode) modules and is licensed under Apache-2.0.
+It replaces the backoff, pause and disable rules each client otherwise writes for itself. It depends on the [httpclient](https://github.com/cplieger/go/tree/main/httpclient), [masked](https://github.com/cplieger/go/tree/main/masked) and [errcode](https://github.com/cplieger/go/tree/main/errcode) modules, and only its callwire package imports [httpwire](https://github.com/cplieger/go/tree/main/httpwire). It is licensed under Apache-2.0.
 
 ## Why use it
 
@@ -53,17 +53,17 @@ client, err := github.New(conn, forgeapi.WithAttemptObserver(gate.Wrap), forgeap
 
 A hook that hands the gate no `*http.Request` calls `Admit` before each attempt, `Admitted.Headers` when its headers arrive and `Admitted.Done` after it. [A client library's attempt hook](docs/actions.md#a-client-librarys-attempt-hook) has all three.
 
-The package examples on pkg.go.dev show a held service, a write's outcome and its re-read, and the per-item cooldown, and `go test` keeps them true. callwire's examples show a refusal's wire answer.
+The package examples on pkg.go.dev show a held service, a write's outcome and its re-read, and the per-item cooldown, and `go test` keeps them true. The callwire package's examples show a refusal's wire answer and the codes its Adapter declares.
 
 ## API
 
-- Gates: `New` with its `Config`, `Bind`, `Binding.Call`, `Probe`, `Forget`, `State` and `Reconfigure`.
+- Gates: `New` with its `Config`, `ParseDestinations` for its `Destinations`, `Bind`, `Binding.Call`, `Probe`, `Forget`, `State` and `Reconfigure`.
 - Attempts: `Wrap` for each attempt, which the holds, the write cap and the time cap read, and `Admit` with its `Attempt`, `Admitted.Headers` and `Admitted.Done` for each attempt a client library's own hook reports.
 - Gate sets: `Set` with `Add`, `Get`, `Remove`, `Forget` and `Close`, `ForgetRecord` for a key no set holds, and `InGroup` for one App's gates.
 - Writes: `Binding.Act`, `OutcomeOf`, `Settle`, and `Cooldowns` with `Clear` and `ClearAll`.
 - Reads: `Cache` with its options, `Forget` and `ForgetAll`, `Checker` and `ReadSource` for an item's open check.
-- Errors: `*RefusedError` with its `Code` and `Until`; the sentinels its `Err` wraps, `ErrReleased`, `ErrRemoved`, `ErrClosed`, `ErrWriteRedirect`, `ErrDestinationRefused` and `ErrWriteUnclassified`; and `ErrActionClass`.
-- The companion [callwire](https://github.com/cplieger/go/tree/main/callwire) module answers a refusal through httpwire, so an app that serves no API never requires httpwire or httpserver.
+- Errors: `*RefusedError` with its `Code` and `Until`, which `errors.Is` matches against its code's sentinel: `ErrHeld`, `ErrCooling`, `ErrCredentialWait`, `ErrCredentialDisabled`, `ErrReserve`, `ErrPaced`, `ErrWriteCapReached`, `ErrCooldownActive`, `ErrStoreUnavailable`, `ErrWriteRedirect`, `ErrDestinationRefused`, `ErrWriteUnclassified` and `ErrReleased`, or for `gate_removed` the `ErrRemoved` or `ErrClosed` its `Err` wraps; `Result.Error`, which wraps a write that may have run with `ErrOutcomeUnknown`; and `ErrActionClass`.
+- HTTP answers: the [callwire](https://pkg.go.dev/github.com/cplieger/go/callgate/callwire) package's `Adapter` and `Owner` answer a refusal through httpwire, as [Refusal codes](docs/codes.md#answering-a-refusal) shows. A program that imports only callgate links neither httpwire nor httpserver, though its module graph lists them.
 
 The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/callgate).
 

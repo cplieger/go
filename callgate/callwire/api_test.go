@@ -57,7 +57,7 @@ func TestExportsOnlyTheRefusalMapping(t *testing.T) {
 		}
 	}
 	slices.Sort(exported)
-	if want := []string{"CodeSpecs", "Refusal"}; !slices.Equal(exported, want) {
+	if want := []string{"Adapter", "Owner"}; !slices.Equal(exported, want) {
 		t.Errorf("callwire exports %v, want %v", exported, want)
 	}
 }
