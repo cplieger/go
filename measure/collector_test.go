@@ -5,11 +5,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"maps"
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -860,6 +862,9 @@ func TestFailedRunCauseNeverLogged(t *testing.T) {
 		{"plain", errors.New(secret), "other"},
 		{"deadline", fmt.Errorf("read %s: %w", secret, context.DeadlineExceeded), "deadline"},
 		{"canceled", fmt.Errorf("read %s: %w", secret, context.Canceled), "canceled"},
+		{"not_exist", fmt.Errorf("read %s: %w", secret, fs.ErrNotExist), "not_exist"},
+		{"permission", fmt.Errorf("read %s: %w", secret, fs.ErrPermission), "permission"},
+		{"os_deadline", fmt.Errorf("read %s: %w", secret, os.ErrDeadlineExceeded), "deadline"},
 	}
 	handlers := []struct {
 		name string

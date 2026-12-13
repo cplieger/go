@@ -279,6 +279,67 @@ func TestEndLinesCarryTheStateDuration(t *testing.T) {
 	})
 }
 
+// endSleep is how long slowEnds holds up the lines queued behind its first end line.
+const endSleep = 200 * time.Millisecond
+
+// slowEnds is a logRecords that sleeps endSleep on the first end line it is handed.
+type slowEnds struct {
+	logRecords
+	slept bool
+}
+
+func (h *slowEnds) Handle(ctx context.Context, r slog.Record) error {
+	if !h.slept && (r.Message == eventCollectorProblemCleared || r.Message == eventCollectorReadRecovered) {
+		h.slept = true
+		time.Sleep(endSleep)
+	}
+	return h.logRecords.Handle(ctx, r)
+}
+
+func (h *slowEnds) WithAttrs([]slog.Attr) slog.Handler { return h }
+func (h *slowEnds) WithGroup(string) slog.Handler      { return h }
+
+// TestEndDurationsIgnoreASlowHandler checks that every end line one scrape
+// queues carries the duration at the scrape, not when a slow handler gets to it.
+func TestEndDurationsIgnoreASlowHandler(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		runs []func(e *Emitter, d1, d2 *Desc) error // the last clears every problem the others raised
+	}{
+		{"two problems cleared", []func(e *Emitter, d1, d2 *Desc) error{
+			func(e *Emitter, d1, d2 *Desc) error { e.Emit(d1, 1); e.Emit(d2, 1); return nil },
+			func(e *Emitter, d1, d2 *Desc) error { e.Emit(d1, 1, "v"); e.Emit(d2, 1, "v"); return nil },
+		}},
+		{"read recovered beside a problem cleared", []func(e *Emitter, d1, d2 *Desc) error{
+			func(e *Emitter, d1, _ *Desc) error { e.Emit(d1, 1); return nil },
+			func(*Emitter, *Desc, *Desc) error { return errors.New("read failed") },
+			func(e *Emitter, d1, _ *Desc) error { e.Emit(d1, 1, "v"); return nil },
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d1 := NewGaugeDesc("g1", "h", UnitNone, []string{"k"})
+			d2 := NewGaugeDesc("g2", "h", UnitNone, []string{"k"})
+			run := 0
+			c := NewCollector(func(_ context.Context, e *Emitter) error { return tc.runs[run](e, d1, d2) }, d1, d2)
+			h := &slowEnds{}
+			r := NewRegistry("", WithLogger(slog.New(h)))
+			r.MustRegister(c)
+			for run = range tc.runs {
+				_, _ = r.Gather(t.Context())
+			}
+			var durs []time.Duration
+			for _, rec := range h.recs {
+				if d, ok := attrs(rec)["duration"]; ok {
+					durs = append(durs, d.Duration())
+				}
+			}
+			if len(durs) != 2 || slices.Max(durs) >= endSleep/2 {
+				t.Errorf("end durations = %v, want two, each under %v", durs, endSleep/2)
+			}
+		})
+	}
+}
+
 // TestProcStateKeepsTheDegradationStart checks that a change of the failing
 // set keeps the degradation's start, and a recovery hands it back and clears it.
 func TestProcStateKeepsTheDegradationStart(t *testing.T) {
