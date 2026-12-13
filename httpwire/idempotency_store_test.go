@@ -42,6 +42,10 @@ func replaySum(parts ...string) [32]byte {
 	return sha256.Sum256(b)
 }
 
+// sessionSum is the credential digest a record carries for a session
+// admitted under cred.
+func sessionSum(cred string) [32]byte { return replaySum("credential", "session", cred) }
+
 // A record is keyed by its (row, key) alone and carries its credential's
 // digest (replay-record "The record").
 func TestReplayHashes(t *testing.T) {
@@ -202,8 +206,8 @@ func TestStoreRecordsTheKeptAnswer(t *testing.T) {
 	t.Run("the credential's digest", func(t *testing.T) {
 		kf := newKeyed(t, httpwire.IdempotencyOptions{}, nil)
 		kf.quickJob(testKey("c"), asCredential("s:c")...)
-		if ans, ok := kf.store.lastConfirm(); !ok || ans.Credential != replaySum("s:c") {
-			t.Errorf("Confirm was handed Credential %x, want the digest of s:c %x", ans.Credential, replaySum("s:c"))
+		if ans, ok := kf.store.lastConfirm(); !ok || ans.Credential != sessionSum("s:c") {
+			t.Errorf("Confirm was handed Credential %x, want the digest of the session s:c %x", ans.Credential, sessionSum("s:c"))
 		}
 	})
 }
@@ -260,7 +264,7 @@ func TestAnswerCommittedThroughIdempotencyIsReplayed(t *testing.T) {
 			if !kf.store.commit(c, httpwire.KeptAnswer{
 				Fingerprint: c.Fingerprint, Status: http.StatusOK, ContentType: "application/json",
 				Body: []byte("{\"id\":\"tx\",\"pad\":\"\"}\n"), Expires: c.Expires, RunID: httpserver.RequestIDFromContext(ctx),
-				Credential: replaySum(c.Key.Credential),
+				Credential: sessionSum(c.Key.Credential),
 			}) {
 				t.Error("the handler's insert failed")
 			}

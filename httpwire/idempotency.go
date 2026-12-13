@@ -15,8 +15,8 @@ import (
 
 // IdempotencyKey is the (row, key) a kept answer is held under, and the
 // credential that sent it. Credential is the admitted principal's, as the
-// guard gave it: a non-secret id namespaced by its kind (session:, key:).
-// A store keys a record by Sum and keeps none of these strings.
+// guard gave it: a non-secret id. A store keys a record by Sum and keeps
+// none of these strings.
 type IdempotencyKey struct {
 	Credential string
 	Row        string
@@ -34,10 +34,14 @@ func (k IdempotencyKey) Sum() [32]byte {
 }
 
 // credentialSum is the digest a record and the binder's count carry for
-// cred.
-func credentialSum(cred string) [32]byte {
-	return replayHash(cred)
+// p's credential. It covers p's kind, so a session and a key never match
+// whatever strings the guard gives them.
+func credentialSum(p Principal) [32]byte {
+	return replayHash("credential", kindWords[p.kind], p.credential)
 }
+
+// kindWords names each principal kind in a credential digest.
+var kindWords = map[ShapeKind]string{ShapeAnonymous: "anonymous", ShapeSession: "session", ShapeKey: "key"}
 
 func replayHash(parts ...string) [32]byte {
 	return sha256.Sum256([]byte(lengthPrefixed(append([]string{replayRevision}, parts...)...)))
@@ -63,8 +67,8 @@ type KeptAnswer struct {
 	// a refusal.
 	Status      int
 	Fingerprint [32]byte
-	// Credential is the digest of the credential the first run was
-	// admitted under; an arrival under another answers
+	// Credential is the digest of the kind and credential of the principal
+	// the first run was admitted as; an arrival under another answers
 	// idempotency_credential_changed.
 	Credential [32]byte
 }

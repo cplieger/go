@@ -134,8 +134,9 @@ func (a *API) keyed(w http.ResponseWriter, r *http.Request, ep *Endpoint, d *dec
 		return
 	}
 	s := a.idem
-	k := IdempotencyKey{Credential: PrincipalOf(r.Context()).credential, Row: ep.Name, Key: d.key}
-	cred := credentialSum(k.Credential)
+	p := PrincipalOf(r.Context())
+	k := IdempotencyKey{Credential: p.credential, Row: ep.Name, Key: d.key}
+	cred := credentialSum(p)
 	if !s.admit(cred) {
 		a.table.Catalog.WriteError(w, r, &Error{Code: codeStoreFull, Message: "the server runs no more keyed requests for this credential now"})
 		return
@@ -153,10 +154,10 @@ func (a *API) keyed(w http.ResponseWriter, r *http.Request, ep *Endpoint, d *dec
 	ev := a.lookup(r, ep, k)
 	if !ev.admit {
 		s.unclaim(hs)
-		a.fromLookup(w, r, k, fp, &ev)
+		a.fromLookup(w, r, cred, fp, &ev)
 		return
 	}
-	a.runClaim(w, r, &keyedRun{a: a, ep: ep, d: d, call: IdempotencyCall{Key: k, Fingerprint: fp, Now: ev.at, Expires: ev.at.Add((budget + ep.Window).Truncate(time.Millisecond))}}, end, run)
+	a.runClaim(w, r, &keyedRun{a: a, ep: ep, d: d, cred: cred, call: IdempotencyCall{Key: k, Fingerprint: fp, Now: ev.at, Expires: ev.at.Add((budget + ep.Window).Truncate(time.Millisecond))}}, end, run)
 }
 
 // lookup reads k's (row, key) record at the wall time, bounded by
@@ -185,9 +186,9 @@ func (a *API) lookup(r *http.Request, ep *Endpoint, k IdempotencyKey) (out looku
 	return lookupResult{at: at, rec: rec, admit: !found}
 }
 
-// fromLookup answers request k with fingerprint fp from a lookup ev that
-// admitted no run.
-func (a *API) fromLookup(w http.ResponseWriter, r *http.Request, k IdempotencyKey, fp [32]byte, ev *lookupResult) {
+// fromLookup answers the request of credential digest cred and fingerprint
+// fp from a lookup ev that admitted no run.
+func (a *API) fromLookup(w http.ResponseWriter, r *http.Request, cred, fp [32]byte, ev *lookupResult) {
 	switch {
 	case ev.broke:
 		a.table.Catalog.WriteError(w, r, &Error{Code: codeNotRun, Message: notRunMessage})
@@ -196,7 +197,7 @@ func (a *API) fromLookup(w http.ResponseWriter, r *http.Request, k IdempotencyKe
 			Code: codeStoreDown, Message: "the server could not read its data store, and nothing ran",
 			remediation: "Resend with the same Idempotency-Key.",
 		})
-	case ev.rec.Credential != credentialSum(k.Credential):
+	case ev.rec.Credential != cred:
 		a.table.Catalog.WriteError(w, r, &Error{Code: codeOtherSlot, Message: "this Idempotency-Key is held under another credential"})
 	case ev.rec.Fingerprint != fp:
 		a.reused(w, r)

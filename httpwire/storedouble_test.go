@@ -149,12 +149,13 @@ func (s *memStore) lastConfirm() (httpwire.KeptAnswer, bool) {
 }
 
 // put stores a under k as a handler's transaction would have, whatever
-// the insert rule says, with k's credential digest when a carries none.
+// the insert rule says, with the digest of a session of k's credential
+// when a carries none.
 func (s *memStore) put(k httpwire.IdempotencyKey, a httpwire.KeptAnswer) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if a.Credential == ([32]byte{}) {
-		a.Credential = replaySum(k.Credential)
+		a.Credential = sessionSum(k.Credential)
 	}
 	s.records[k.Sum()] = owned(a)
 }

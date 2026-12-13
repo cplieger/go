@@ -100,11 +100,12 @@ func acceptKey(t *testing.T, c *apiCase) {
 // handler compares no tag.
 const fixtureIfMatch = `"0000000000000000.0"`
 
-// fixtureGuard admits a session by the request's Scheme header ("session"
-// when absent), a key when it names "key", and Anonymous on a Public row;
-// the credential is the Credential header, else credential, else
-// "s:fixture". It carries the fixture guard's codes and passes every
-// person action.
+// fixtureGuard admits by the request's Scheme header ("session" when
+// absent) a principal of the kind its Kind header names, else the scheme's
+// ("key" a key, any other a session), and Anonymous on a Public row; the
+// credential is the Credential header, else credential, else "s:fixture".
+// A Without-Scope header refuses a row's Scope with auth_forbidden. It
+// carries the fixture guard's codes and passes every person action.
 type fixtureGuard struct{ credential string }
 
 func (g fixtureGuard) Admit(r *http.Request, _ string, a httpwire.Access, _ bool) httpwire.Admission {
@@ -115,7 +116,9 @@ func (g fixtureGuard) Admit(r *http.Request, _ string, a httpwire.Access, _ bool
 		return httpwire.Admitted(r.Context(), httpwire.Anonymous(), "")
 	case r.Header.Get("Refuse") != "":
 		return httpwire.Refuse(httpwire.Anonymous(), &httpwire.Error{Code: "auth_required", Message: "sign in"}, `Cookie realm="fixture"`)
-	case scheme == "key":
+	case a.Scope != "" && r.Header.Get("Without-Scope") != "":
+		return httpwire.Refuse(httpwire.KeyPrincipal(cred, nil), &httpwire.Error{Code: "auth_forbidden", Message: "the key lacks the scope"}, "")
+	case cmp.Or(r.Header.Get("Kind"), scheme) == "key":
 		return httpwire.Admitted(r.Context(), httpwire.KeyPrincipal(cred, nil), scheme)
 	}
 	return httpwire.Admitted(r.Context(), httpwire.SessionPrincipal(cred, hintA, nil), scheme)

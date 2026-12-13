@@ -2,9 +2,11 @@ package httpwire_test
 
 import (
 	"context"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -14,18 +16,29 @@ import (
 	"github.com/cplieger/go/httpwire"
 )
 
-// keptFields is every KeptAnswer field; the header fields among them are
-// the allow-list a replay writes back.
-var keptFields = map[string]bool{
-	"Expires": false, "ContentType": true, "ETag": true, "Location": true, "Code": false, "RunID": false,
-	"Body": false, "RetryAfter": true, "Status": false, "Fingerprint": false, "Credential": false,
+// keptFields is every KeptAnswer field, each header field naming the
+// header it holds: the allow-list a replay writes back.
+var keptFields = map[string]string{
+	"Expires": "", "ContentType": "Content-Type", "ETag": "ETag", "Location": "Location", "Code": "", "RunID": "",
+	"Body": "", "RetryAfter": "Retry-After", "Status": "", "Fingerprint": "", "Credential": "",
+}
+
+// binderHeaders are the headers the binder writes on every answer, a
+// replay's included, beside what the answer kept.
+var binderHeaders = []string{"Account-Hint", "Cache-Control", "Content-Length", "Wire-Version", "X-Content-Type-Options", "X-Request-Id"}
+
+// scopedQuick makes jobs.quick a Scoped row under the scope "jobs" that
+// keyScheme's bearer token admits, for a session or a key.
+func scopedQuick(tb *httpwire.Table) {
+	tb.Schemes = append(tb.Schemes, keyScheme)
+	row(tb, "jobs.quick").Access = httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"key"}, Scope: "jobs"}
 }
 
 // One case per clause of the security standard's rule 3.15 (access
 // docs/app-security-standard.md): a kept answer replays only to a retry
-// that passes admission, from the same credential and fingerprint; it
-// keeps allow-listed headers only; a ShownOnce row keeps nothing; and an
-// in-flight duplicate never runs twice.
+// that passes admission, from the same kind of credential, credential and
+// fingerprint; it keeps allow-listed headers only; a ShownOnce row keeps
+// nothing; and an in-flight duplicate never runs twice.
 func TestKeyedReplayRule(t *testing.T) {
 	refused := func(t *testing.T, kf *keyedFixture, rec *httptest.ResponseRecorder, status int, code string) {
 		t.Helper()
@@ -34,27 +47,47 @@ func TestKeyedReplayRule(t *testing.T) {
 		}
 	}
 	for name, check := range map[string]func(*testing.T){
-		"a replay only after the guard, the row's class and the expected account": func(t *testing.T) {
+		"a replay only after the guard, the row's class and scope, and the expected account": func(t *testing.T) {
 			for name, tc := range map[string]struct {
-				header []string
-				status int
-				code   string
+				edit          func(*httpwire.Table)
+				first, resend []string
+				status        int
+				code          string
 			}{
-				"the guard refuses":        {[]string{"Refuse", "yes"}, http.StatusUnauthorized, "auth_required"},
-				"a key on a Session row":   {[]string{"Scheme", "key"}, http.StatusInternalServerError, "internal_not_run"},
-				"another expected account": {[]string{"Account-Expect", `"other"`}, http.StatusConflict, "account_mismatch"},
+				"the guard refuses":        {resend: []string{"Refuse", "yes"}, status: http.StatusUnauthorized, code: "auth_required"},
+				"a key on a Session row":   {resend: []string{"Scheme", "key"}, status: http.StatusInternalServerError, code: "internal_not_run"},
+				"a key without the scope":  {edit: scopedQuick, first: []string{"Scheme", "key"}, resend: []string{"Scheme", "key", "Without-Scope", "yes"}, status: http.StatusForbidden, code: "auth_forbidden"},
+				"another expected account": {resend: []string{"Account-Expect", `"other"`}, status: http.StatusConflict, code: "account_mismatch"},
 			} {
 				t.Run(name, func(t *testing.T) {
-					kf := newKeyed(t, httpwire.IdempotencyOptions{}, nil)
-					kf.quickJob(testKey("a"))
-					refused(t, kf, kf.quickJob(testKey("a"), tc.header...), tc.status, tc.code)
+					kf := newKeyed(t, httpwire.IdempotencyOptions{}, tc.edit)
+					if rec := kf.quickJob(testKey("a"), tc.first...); rec.Code != http.StatusOK {
+						t.Fatalf("the first run answered %d %s, want 200", rec.Code, rec.Body)
+					}
+					refused(t, kf, kf.quickJob(testKey("a"), tc.resend...), tc.status, tc.code)
 				})
 			}
 		},
-		"a session and a key of one user share no replay": func(t *testing.T) {
-			kf := newKeyed(t, httpwire.IdempotencyOptions{}, nil)
-			kf.quickJob(testKey("b"), asCredential("session:7")...)
-			refused(t, kf, kf.quickJob(testKey("b"), asCredential("key:7")...), http.StatusConflict, "idempotency_credential_changed")
+		"a session and a key share no replay": func(t *testing.T) {
+			for name, tc := range map[string]struct {
+				edit          func(*httpwire.Table)
+				first, resend []string
+			}{
+				"one credential string": {
+					edit:   scopedQuick,
+					first:  []string{"Scheme", "key", "Kind", "session", "Credential", "u:7", "Account-Expect", fixtureExpect},
+					resend: []string{"Scheme", "key", "Credential", "u:7"},
+				},
+				"two credential strings": {first: asCredential("session:7"), resend: asCredential("key:7")},
+			} {
+				t.Run(name, func(t *testing.T) {
+					kf := newKeyed(t, httpwire.IdempotencyOptions{}, tc.edit)
+					if rec := kf.quickJob(testKey("b"), tc.first...); rec.Code != http.StatusOK {
+						t.Fatalf("the first run answered %d %s, want 200", rec.Code, rec.Body)
+					}
+					refused(t, kf, kf.quickJob(testKey("b"), tc.resend...), http.StatusConflict, "idempotency_credential_changed")
+				})
+			}
 		},
 		"another fingerprint under the key is refused": func(t *testing.T) {
 			kf := newKeyed(t, httpwire.IdempotencyOptions{}, nil)
@@ -68,6 +101,38 @@ func TestKeyedReplayRule(t *testing.T) {
 				if _, ok := keptFields[f.Name]; !ok || f.Type.Kind() == reflect.Map {
 					t.Errorf("KeptAnswer.%s (%s) is outside the kept allow-list", f.Name, f.Type)
 				}
+			}
+			kf := newKeyed(t, httpwire.IdempotencyOptions{}, nil)
+			kf.location, kf.etag = "/api/users/ann", `"r1"`
+			kf.quick = func(context.Context, httpwire.Call[noP, noQ, jobBody, noH]) (jobAnswer, error) {
+				return jobAnswer{}, &httpwire.Error{Code: "queue_full", Message: "full", RetryAfter: 5 * time.Second}
+			}
+			replayed := map[string]bool{}
+			for _, send := range []func() *httptest.ResponseRecorder{
+				func() *httptest.ResponseRecorder {
+					return kf.do(http.MethodPost, "/api/users", `{"name":"ann"}`, testKey("d"))
+				},
+				func() *httptest.ResponseRecorder { return kf.quickJob(testKey("e")) },
+			} {
+				send()
+				for h := range send().Header() {
+					replayed[h] = true
+				}
+			}
+			for _, h := range binderHeaders {
+				delete(replayed, http.CanonicalHeaderKey(h))
+			}
+			want := map[string]bool{}
+			for _, h := range keptFields {
+				if h != "" {
+					want[http.CanonicalHeaderKey(h)] = true
+				}
+			}
+			if !maps.Equal(replayed, want) {
+				t.Errorf("the replays wrote back %v beside the binder's own headers, want the allow-list %v", slices.Sorted(maps.Keys(replayed)), slices.Sorted(maps.Keys(want)))
+			}
+			if n, m := kf.runsOf("users.register"), kf.runsOf("jobs.quick"); n != 1 || m != 1 {
+				t.Errorf("users.register ran %d times and jobs.quick %d, want each once", n, m)
 			}
 		},
 		"a ShownOnce row is never Keyed": func(t *testing.T) {

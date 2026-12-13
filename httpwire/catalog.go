@@ -159,15 +159,14 @@ type Catalog struct {
 	adapters map[errcode.Code]string
 }
 
-// NewCatalog returns the catalog of httpwire's and httpserver's codes plus
-// sets: each library's code set and the app's own, passed separately, each
-// giving codes and new words or a detail type for a built-in one. It refuses
-// a code two sets give, a code outside the grammar, a status outside 400 to
-// 599, a remediation empty, over 4 KiB or not one line of valid UTF-8,
-// PreLookup without NoEffect, a Detail that is no struct or sits on
-// internal_error, a RetryAfter under a second or off a NoEffect 503, and a
-// built-in code given other flags, status, delay or detail type, all in one
-// error.
+// NewCatalog returns httpwire's and httpserver's codes plus sets (each
+// library's and the app's own), each giving codes and new words or a detail
+// type for a built-in one. It refuses, all in one error, a code two sets
+// give, a code outside the grammar, a status outside 400 to 599, a
+// remediation empty, over 4 KiB or not one line of valid UTF-8, PreLookup
+// without NoEffect, a Detail that is no struct or sits on internal_error, a
+// RetryAfter under a second or off a NoEffect 503, and a built-in code given
+// other flags, status, delay or detail type.
 func NewCatalog(sets ...map[errcode.Code]Spec) (*Catalog, error) {
 	c := &Catalog{specs: builtinSpecs(), given: map[errcode.Code]bool{}}
 	var errs []error

@@ -23,6 +23,7 @@ type keyedRun struct {
 	r    *http.Request
 	d    *decoded
 	call IdempotencyCall
+	cred [32]byte // credentialSum of the admitted principal
 	kept atomic.Bool
 	// tooLarge latches KeepAnswer's ErrAnswerTooLarge, so the run settles
 	// as internal_not_run whatever its handler returns.
@@ -99,7 +100,7 @@ func (b *answerBuffer) answer() (ans KeptAnswer, ok bool) {
 		Status: cmpStatus(b.status), ContentType: h.Get("Content-Type"), ETag: h.Get("ETag"), Location: h.Get("Location"),
 		Body:        bytes.Clone(b.body.Bytes()),
 		Fingerprint: b.run.call.Fingerprint, Expires: b.run.call.Expires, RunID: httpserver.RequestIDFromContext(b.run.r.Context()),
-		Credential: credentialSum(b.run.call.Key.Credential),
+		Credential: b.run.cred,
 	}
 	if ans.Status < http.StatusBadRequest {
 		return ans, true

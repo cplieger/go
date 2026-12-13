@@ -269,12 +269,17 @@ func buildKeyedDoc(t testing.TB, io httpwire.IdempotencyOptions, edit func(*http
 	}
 	kf := &keyedFixture{store: own, catalog: tb.Catalog, log: &logSink{}, version: httpwire.WireVersion(doc), runs: map[string]int{}, users: map[string]bool{}, hold: noHold}
 	kf.commit, _ = io.Store.(committer)
+	limiter, err := httpserver.NewKeyedRateLimiter(httpserver.KeyedRate{})
+	if err != nil {
+		t.Fatal(err)
+	}
 	api, err := httpwire.New(described(tb), append(kf.bindings(), extra...),
 		httpwire.WithSchema(doc),
 		httpwire.WithGuard(fixtureGuard{credential: "s:a"}),
 		httpwire.WithCursorOwner(func(httpwire.Principal) string { return "u:a" }),
 		httpwire.WithHold(func(r *http.Request) (func(), *httpwire.Error) { return kf.hold(r) }),
 		httpwire.WithIdempotency(io),
+		httpwire.WithKeyRate(limiter),
 		httpwire.WithLogger(slog.New(kf.log)),
 	)
 	return api, kf, err
