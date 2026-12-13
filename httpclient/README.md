@@ -4,7 +4,7 @@
 
 httpclient makes your Go HTTP calls survive flaky servers, with retries, backoff and Retry-After built in.
 
-It replaces the retry loop, status check and redirect policy you would otherwise write around `net/http`, and it hands back a plain `*http.Client`. At run time it uses the standard library, `golang.org/x/net` and, through it, `golang.org/x/text`, and it is licensed under Apache-2.0.
+It replaces the retry loop, status check and redirect policy you would otherwise write around `net/http`, and it hands back a plain `*http.Client`. At run time it uses the standard library, `golang.org/x/net` and, through it, `golang.org/x/text`, and this repository's [filesafe](https://github.com/cplieger/go/tree/main/filesafe). It is licensed under Apache-2.0.
 
 ## Why use it
 
@@ -77,7 +77,7 @@ if err := httpclient.CheckStatus(resp); err != nil {
 - Status and errors: `CheckStatus`, the `StatusError` type with its `ErrUnauthorized`, `ErrForbidden`, `ErrRateLimited` and `ErrServerError` sentinels, and the `ResponseTooLargeError` type.
 - Redirects: `DefaultRedirectPolicy`, `RefuseAllRedirects` and `RedirectPolicy` with its `RedirectOption` options, the `CheckRedirect` shape they share, and the `RedirectRefusedError` every hard refusal returns, whose `RedirectReason` names the rule.
 - Transports: `Transport` builds a transport with net/http's `DefaultTransport` settings for you to tune, and never reads `http.DefaultTransport`.
-- TLS: `CATransport` pins a private CA and returns `ErrNoCertsInPEM` for PEM data holding no certificate, and the `certtest` package for tests.
+- TLS: `CATransport` pins a private CA and returns `ErrNoCertsInPEM` for PEM data holding no certificate, `ReadCAFile` reads the CA file a setting names with errors that never show its path, and the `certtest` package for tests.
 - Proxy: `WithProxy`, the `TransportOption` that `New`, `Transport` and `CATransport` take, and `ProxyFunc`, which builds its function and refuses a bad value with a `ProxyError` whose `ProxyInput` and `ProxyReason` name the setting and the rule. A failed tunnel returns a `ProxyConnectError`, whose `ProxyConnectReason` names how, and `ProxyConnectErrorOf` reads it from net/http's own error.
 - Redaction: `LogSafeError`, `RedactSecret`, `RedactSecretString`, `RedactTransportError`.
 - Bodies: `ReadLimitedBody`, `Drain`, `DrainClose`.

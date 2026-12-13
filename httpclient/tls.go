@@ -1,10 +1,15 @@
 package httpclient
 
 import (
+	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
 	"net/http"
+	"strconv"
+	"syscall"
+
+	"github.com/cplieger/go/filesafe"
 )
 
 // ErrNoCertsInPEM is returned by CATransport when the supplied PEM data
@@ -58,3 +63,52 @@ func CATransport(pem []byte, opts ...TransportOption) (*http.Transport, error) {
 	}
 	return tr, nil
 }
+
+// caFileMaxBytes caps ReadCAFile; a full public CA bundle is about 220 KB.
+const caFileMaxBytes = 1 << 20
+
+// ReadCAFile reads the CA file at path, named by the caller's setting (an
+// environment variable or flag name), for [CATransport] or a client
+// library's CA option. It reads at most 1 MiB from a regular file at an
+// absolute path, and refuses a file holding no PEM certificate with an error
+// matching ErrNoCertsInPEM. An error's text is the setting and a fixed
+// reason, never the path or the file's content, and nothing in its chain
+// holds the path; a failed open or read keeps the OS errno for errors.Is.
+func ReadCAFile(setting, path string) ([]byte, error) {
+	pemBytes, err := filesafe.ReadBounded(context.Background(), path, caFileMaxBytes)
+	if err != nil {
+		reason, cause := caFileReason(err)
+		return nil, &caFileError{setting: setting, reason: reason, cause: cause}
+	}
+	if _, err := caCertPool(pemBytes); err != nil {
+		return nil, &caFileError{setting: setting, reason: "the CA file holds no PEM certificate", cause: err}
+	}
+	return pemBytes, nil
+}
+
+// caFileReason maps a ReadBounded failure to a fixed reason and the one
+// path-free cause kept in the chain: filesafe's errors hold the path.
+func caFileReason(err error) (string, error) {
+	switch {
+	case errors.Is(err, filesafe.ErrEmptyPath), errors.Is(err, filesafe.ErrUnsafePath):
+		return "the CA file path is not a valid absolute path", nil
+	case errors.Is(err, filesafe.ErrFileTooLarge):
+		return "the CA file is larger than " + strconv.Itoa(caFileMaxBytes>>20) + " MiB", nil
+	case errors.Is(err, filesafe.ErrNotRegular):
+		return "the CA file is not a regular file", nil
+	}
+	if errno, ok := errors.AsType[syscall.Errno](err); ok {
+		return "cannot read the CA file: " + errno.Error(), errno
+	}
+	return "cannot read the CA file", nil
+}
+
+type caFileError struct {
+	cause   error
+	setting string
+	reason  string
+}
+
+func (e *caFileError) Error() string { return e.setting + ": " + e.reason }
+
+func (e *caFileError) Unwrap() error { return e.cause }

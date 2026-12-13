@@ -2,6 +2,13 @@
 
 This page lists, newest first, what each release of httpclient asks you to change. A release not listed here needs no change on your side.
 
+## Upgrading to v2.0.0-dev.12
+
+These changes ship in `httpclient/v2.0.0-dev.12`.
+
+1. `ReadCAFile(setting, path)` reads a CA file for `CATransport`, capped at 1 MiB, with errors that name your setting and never the path. An app or client library that reads its CA file with `filesafe.ReadBounded` or `os.ReadFile` and rewrites the error should call `ReadCAFile` and drop its own wording. [Reading the CA file](security-model.md#reading-the-ca-file) lists the errors.
+2. httpclient now requires `github.com/cplieger/go/filesafe`.
+
 ## Upgrading to v2.0.0-dev.11
 
 These changes ship in `httpclient/v2.0.0-dev.11`.
