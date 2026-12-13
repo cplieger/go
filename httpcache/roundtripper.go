@@ -35,7 +35,7 @@ type RoundTripper struct {
 // through HTTP_PROXY or HTTPS_PROXY, as the package doc describes.
 func NewRoundTripper(next http.RoundTripper, cfg Config) *RoundTripper {
 	if next == nil {
-		next = directTransport()
+		next = direct
 	}
 	return &RoundTripper{next: next, cache: New(cfg)}
 }

@@ -114,22 +114,13 @@ func (b *wireBody) Read(p []byte) (int, error) {
 // package doc describes.
 func Guard(next http.RoundTripper) http.RoundTripper {
 	if next == nil {
-		next = directTransport()
+		next = direct
 	}
 	return cacheGuard{next: next}
 }
 
 // direct is the one transport every nil next shares, so they share its pool.
-var direct, directErr = httpclient.CloneDefaultTransport()
-
-// directTransport returns direct, checked here so a missing clone panics at
-// construction instead of as a typed nil in RoundTrip.
-func directTransport() http.RoundTripper {
-	if directErr != nil {
-		panic("httpcache: no transport for a nil next: " + directErr.Error())
-	}
-	return direct
-}
+var direct = httpclient.Transport()
 
 type cacheGuard struct {
 	next http.RoundTripper

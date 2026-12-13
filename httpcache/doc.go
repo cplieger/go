@@ -9,12 +9,12 @@
 // package's job: put github.com/cplieger/go/httpclient/v2's RetryRoundTripper
 // beneath the cache.
 //
-// A nil next given to [NewRoundTripper] or [Guard] sends through one clone of
-// [net/http.DefaultTransport], taken when this package initialized and shared
-// by every nil next. It dials every host direct and never reads HTTP_PROXY or
-// HTTPS_PROXY: pass a transport built with httpclient's WithProxy to use a
-// proxy. A nil next panics where it is given if DefaultTransport was not an
-// *http.Transport when this package initialized.
+// A nil next given to [NewRoundTripper] or [Guard] sends through one transport
+// from httpclient's Transport, built when this package initialized and shared
+// by every nil next. It dials every host direct, never reads HTTP_PROXY or
+// HTTPS_PROXY, and no change another package makes to
+// [net/http.DefaultTransport] reaches it: pass a transport built with
+// httpclient's WithProxy to use a proxy.
 //
 // docs/caching.md holds the full contract: what is kept, when a 304 serves
 // it, the key and the memory bound.
