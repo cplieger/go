@@ -74,6 +74,14 @@ func MatchedAuthority(ctx context.Context) (string, bool) {
 	return "", false
 }
 
+// WithTestAuthority returns a context under which MatchedAuthority answers
+// host and true, as below a gate; CountsAsHTTPS stays false. It is for tests:
+// production never needs it, because the gates set the authority, and a
+// production caller that uses it marks an ungated request as gated.
+func WithTestAuthority(ctx context.Context, host string) context.Context {
+	return context.WithValue(ctx, gateKey{}, &gateRequest{entry: host})
+}
+
 // CountsAsHTTPS reports whether the gate counted the request as HTTPS: its own
 // TLS from a peer outside the trusted set, one X-Forwarded-Proto: https from
 // a peer inside it. Outside a gate it is false.
