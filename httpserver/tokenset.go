@@ -37,9 +37,9 @@ type TokenSetRefusals struct {
 // NewTokenSet keeps the SHA-256 digest of each token it can match, and Match
 // answers that token's index in tokens. It drops, and returns the index of, an
 // empty token, one longer than MaxTokenBytes, one with whitespace at an edge
-// or that CheckFieldValue refuses, which no client sends verbatim, and a
-// repeat of an earlier token, which would make the index ambiguous. A set left
-// with no token refuses every value.
+// (dropped, never trimmed), one CheckFieldValue refuses, and a repeat of an
+// earlier token, which would make the index ambiguous. A dropped token refuses
+// only its holder. A set left with no token refuses every value.
 func NewTokenSet(tokens []string) (TokenSet, TokenSetRefusals) {
 	refusals := TokenSetRefusals{Since: utcSecond(time.Now())}
 	var set TokenSet

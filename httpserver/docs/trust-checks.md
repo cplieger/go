@@ -240,7 +240,11 @@ This checks one shared secret, not user identities. Per-user credentials, passwo
 
 Each secret is hashed with SHA-256 once, at construction. `Match` hashes the presented value once and compares it with every kept digest, with no early exit, so the time taken depends only on how many secrets the set holds. A presented value longer than `MaxTokenBytes` (512) answers no match without being hashed. The zero `TokenSet` matches nothing.
 
-`NewTokenSet` never fails. A credential list only restricts who gets in, so a bad entry is dropped and refuses only the caller who holds it, and the set keeps every other secret. It drops an empty secret, one longer than `MaxTokenBytes`, one with whitespace at either edge, one `CheckFieldValue` refuses, and a repeat of an earlier secret, which would make the index ambiguous; the first of a repeated pair is kept. A secret with edge whitespace is dropped, never trimmed, because the client must send it byte for byte. The second return, `TokenSetRefusals`, holds each dropped secret's zero-based index in `Positions`, ascending, and the instant the call ran in `Since`, in UTC to the second. It never holds a secret. Report it at start, as a condition naming each position or, in an app with no API, one Warn line naming the setting and the positions, and keep serving. A set left with no secret, an empty list included, refuses every value.
+`NewTokenSet` never fails. A credential list only restricts who gets in, so a bad entry is dropped and refuses only the caller who holds it, and the set keeps every other secret.
+
+It drops an empty secret, one longer than `MaxTokenBytes`, one with whitespace at either edge, one `CheckFieldValue` refuses, and a repeat of an earlier secret, which would make the index ambiguous. The first of a repeated pair is kept. A secret with edge whitespace is dropped, never trimmed, because the client must send it byte for byte. A set left with no secret, an empty list included, refuses every value.
+
+The second return, `TokenSetRefusals`, holds each dropped secret's zero-based index in `Positions`, ascending, and the instant the call ran in `Since`, in UTC to the second. It never holds a secret. Report it at start, as a condition naming each position or, in an app with no API, one Warn line naming the setting and the positions, and keep serving.
 
 ## A value that must travel in a header
 

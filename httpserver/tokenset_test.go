@@ -162,11 +162,11 @@ func FuzzTokenSet_matchesOnlyItsOwn(f *testing.F) {
 	})
 }
 
-// FuzzNewTokenSet_dropsOnlyWhatCannotMatch holds the drop to the fail
-// direction: an entry is refused exactly when it is empty, over MaxTokenBytes,
-// not sendable verbatim as a field value, edged by whitespace, or a repeat,
-// and every other entry matches at its own position.
-func FuzzNewTokenSet_dropsOnlyWhatCannotMatch(f *testing.F) {
+// FuzzNewTokenSet_keepsEveryOtherEntry holds the drop to the fail direction:
+// every kept entry matches at its own position, and a refused one matches
+// nothing or an earlier position. TestNewTokenSet_dropsBadEntries owns which
+// entries are refused.
+func FuzzNewTokenSet_keepsEveryOtherEntry(f *testing.F) {
 	f.Add("alpha-token", "bravo-token", "alpha-token")
 	f.Add("", " lead", "trail\t")
 	f.Add("ok", "a\x00b", "\u200b")
@@ -178,14 +178,16 @@ func FuzzNewTokenSet_dropsOnlyWhatCannotMatch(f *testing.F) {
 		if !slices.IsSorted(refused.Positions) {
 			t.Fatalf("Positions = %v, want ascending", refused.Positions)
 		}
+		if set.Len()+len(refused.Positions) != len(in) {
+			t.Fatalf("Len %d + %d refused, want %d entries", set.Len(), len(refused.Positions), len(in))
+		}
 		for i, tok := range in {
-			kept := tok != "" && len(tok) <= httpserver.MaxTokenBytes &&
-				httpserver.CheckFieldValue(tok) == nil && strings.TrimSpace(tok) == tok &&
-				!slices.Contains(in[:i], tok)
-			if slices.Contains(refused.Positions, i) == kept {
-				t.Fatalf("entry %d %q: refused = %v, want %v", i, tok, kept, !kept)
-			}
-			if index, ok := set.Match(tok); kept && (!ok || index != i) {
+			index, ok := set.Match(tok)
+			if slices.Contains(refused.Positions, i) {
+				if ok && index >= i {
+					t.Fatalf("refused entry %d %q Match = (%d, true), want no match or an index below %d", i, tok, index, i)
+				}
+			} else if !ok || index != i {
 				t.Fatalf("kept entry %d Match = (%d, %v), want (%d, true)", i, index, ok, i)
 			}
 		}
