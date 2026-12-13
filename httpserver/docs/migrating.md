@@ -2,6 +2,16 @@
 
 This page lists, newest first, what each breaking release of httpserver asks you to change. Do the edits of every release between your version and the new one, oldest first. The move from v1 is the README's [Moving from v1](../README.md#moving-from-v1) list.
 
+## Upgrading to v3.0.0-dev.32
+
+`NewTokenSet` no longer fails. It drops a bad token, keeps the rest and returns the dropped tokens' positions, never their text, in `TokenSetRefusals`. `TokenSetError` and its reasons `ErrNoTokens`, `ErrTokenEmpty`, `ErrTokenTooLong` and `ErrTokenRepeated` are gone. Edits:
+
+1. Replace `set, err := httpserver.NewTokenSet(tokens)` with `set, refused := httpserver.NewTokenSet(tokens)`, and delete the code that read the error: the `errors.As` on `*httpserver.TokenSetError`, the `errors.Is` checks on its reasons, and the start-up error built from `Index` and `First`. Report `refused` at start and keep serving: `TokenSetRefusals.Positions` holds the dropped tokens' zero-based indexes into `tokens`, ascending, and `Since` the instant the call ran, for a condition naming each position or, in an app with no API, one Warn line naming the setting and the positions. A repeated token now keeps its first copy and drops the later one.
+2. Expect a token with whitespace at either edge, or one `CheckFieldValue` refuses, to be dropped too. Remove your own pre-check of these if it refused to start, since `NewTokenSet` now reports them by position. Never trim such a token before the call: the client must send it byte for byte.
+3. An empty token list no longer fails start. The set then refuses every value, so an app that required at least one token says so itself, for example in its own condition.
+
+An app that refused to start on a bad token now starts without it, so say so in your release note.
+
 ## Upgrading to v3.0.0-dev.31
 
 This release makes two changes that ask for edits: `ParseHostSetting` replaces `ParseHostList`, and `CanonicalPaths` refuses a non-canonical request path in one place. A third lets you delete code: `OpenCerts` creates the trust bundle's directory.

@@ -185,8 +185,8 @@ func TestSettingParsersWriteNoLogOnRefusal(t *testing.T) {
 	if _, refused := ParseHostSetting("ALLOWED_HOSTS", []string{"ops.example", cred}, WithHostAllowlistLogger(logger)); len(refused.Setting) != 1 {
 		t.Fatalf("ParseHostSetting refused %v, want position 1", refused.Setting)
 	}
-	if ts, err := NewTokenSet([]string{cred, cred}); err == nil {
-		t.Fatalf("NewTokenSet = %v, nil; want a refusal of a repeated token", ts)
+	if _, refused := NewTokenSet([]string{cred, cred}); !slices.Equal(refused.Positions, []int{1}) {
+		t.Fatalf("NewTokenSet Positions = %v, want [1], the repeated token", refused.Positions)
 	}
 
 	for _, r := range logs.snapshot() {
