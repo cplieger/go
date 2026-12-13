@@ -4,9 +4,10 @@ This page lists, newest first, what each breaking release of httpserver asks you
 
 ## Upgrading to v3.0.0-dev.NN
 
-`Run`, and `RunWithOps` for each listener it serves, now keeps the bound address out of an accept or close error. The error reads `httpserver: the listener could not accept a connection: <reason>`, or `the listener of Served <i>` under `RunWithOps`, where it was net's own `accept tcp <address>: ...`. One edit:
+`Run`, and `RunWithOps` for each listener it serves, now keeps the bound address out of an accept or close error. The error reads `httpserver: the listener could not accept a connection: <reason>`, or `the listener of Served <i>` under `RunWithOps`, where it was net's own `accept tcp <address>: ...`. Two edits:
 
 1. If you match the text of an error `Run` returns, or of `net/http`'s `http: Accept error` line, match the new text, or better, test the cause with `errors.Is` or `errors.As`, which still reach your listener's own error. If you wrapped the listener yourself to hide the address, you can delete that wrapper.
+2. If your `srv.BaseContext` compares or type-asserts its listener argument, key off something else. It now receives the listener wrapper `Run` serves, not the listener you passed in.
 
 ## Upgrading to v3.0.0-dev.27
 
