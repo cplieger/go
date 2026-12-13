@@ -31,14 +31,6 @@ func renderings(v any) map[string]string {
 	}
 }
 
-// errRenderings adds Error() to the verbs, which is the rendering an operator
-// actually reads.
-func errRenderings(err error) map[string]string {
-	out := renderings(err)
-	out["Error()"] = err.Error()
-	return out
-}
-
 // walkStrings collects every string reachable from v, unexported fields
 // included: reflect reads a string field without CanInterface, so an in-package
 // walk sees what no rendering would show. A func value's captured variables are
