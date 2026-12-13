@@ -1,6 +1,6 @@
 # Migrating
 
-## Upgrading to v1.0.0-dev.50
+## Upgrading to v1.0.0-dev.52
 
 This dev tag serves `Keyed` rows, which `New` refused before, lets a row ask a recent full sign-in where it asked a recent step-up of any form, cuts the idempotency store to two calls, holds one claim per row and key with no join or hold, answers a record as the store holds it, with no cross-check or permission check of its own, fingerprints a `Keyed` request's body by its bytes, drops the replay observer and the store registry, publishes only the window in `x-idempotency`, lets a `Keyed` row run without `WithHold`, refuses an in-row person action on a `Keyed` row, runs a `Keyed` request under a request id of its own, holds each reserved row verb to its shape, adds the built-in code `action_unresolved`, runs a held or streaming row only under its admission's own context, moves to sealed v2, sealing cursors and handles under its own derived key, hands a typed detail decoder an integer whose token rounds as `NaN`, and refuses a guard declaring a code only the binder answers.
 
@@ -38,6 +38,12 @@ This dev tag serves `Keyed` rows, which `New` refused before, lets a row ask a r
 ### Stored state
 
 1. A list cursor or a `Seal` handle sealed before the upgrade no longer opens, since httpwire now seals under its own derived key: a cursor answers `cursor_invalid`, so the client reads the list again from its first page, and a handle's `Open` answers `ErrSealed`. After a key rotation every open cursor and handle stops opening the same way, since the derived key holds no previous key.
+
+## Upgrading to v1.0.0-dev.50
+
+### Wire
+
+1. `API.ServeHTTP` sets the request's `Pattern` to the row's pattern when a row answers, such as `GET /api/library/{id}`, and to `""` for any other answer (a 404, a 405 or `upgrade_required`), as `http.ServeMux` does for its own. httpserver's `WithRecordRouteMetric` then records each row's route, and a miss as `unmatched`, where it recorded the mount prefix. The access line does the same under `WithTemplatePathsUnder`, and the default access line still records the request path. Move a dashboard or alert keyed on the prefix (`route="/api/"`) to the row routes. A wrapper between the outer mux and the API that replaces the request, such as `http.StripPrefix` or `httpserver.RouteDeadline`, drops the pattern, so mount the API directly under the outer mux.
 
 ## Upgrading to v1.0.0-dev.49
 

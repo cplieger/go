@@ -136,3 +136,54 @@ func TestRoutingAMatchedWildcardIsTheRow(t *testing.T) {
 		t.Errorf("an escaped slash inside one segment answered %d, handler %q", rec.Code, got)
 	}
 }
+
+// A logger or metric outside the API reads the route from the request it
+// holds, so ServeHTTP sets the matched row's pattern on the caller's
+// request, as httpserver's gates do, and "" for any other answer, as
+// http.ServeMux does for its own 404 and 405.
+func TestRoutingSetsTheRowPatternOnTheCallersRequest(t *testing.T) {
+	c := newCase(t)
+	c.binds["archive.export"] = bindHandler("archive.export", http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		panic(http.ErrAbortHandler)
+	}))
+	row(c.tb, "auth.sso").SetsCredential = true
+	api := c.mustBuild(t)
+	c.opts["floor"] = httpwire.WithClientFloor(httpwire.ClientFloor{
+		Below:   func(string) bool { return true },
+		Message: func(v string) string { return "install a client newer than " + v },
+	})
+	floored := c.mustBuild(t)
+	for name, tc := range map[string]struct{ method, path, want string }{
+		"a read row":                           {http.MethodGet, "/api/jobs/abc", "GET /api/jobs/{id}"},
+		"a HEAD to a read row":                 {http.MethodHead, "/api/jobs/abc", "GET /api/jobs/{id}"},
+		"a write row":                          {http.MethodPut, "/api/settings", "PUT /api/settings"},
+		"a row that aborts":                    {http.MethodPost, "/api/archive", "POST /api/archive"},
+		"a path no row has":                    {http.MethodGet, "/api/nothing", ""},
+		"a method no row has":                  {http.MethodDelete, "/api/settings", ""},
+		"a HEAD to a row setting a credential": {http.MethodHead, "/api/sso", ""},
+		"a client below the floor":             {http.MethodGet, "/api/jobs/abc", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var got string
+			outer := http.NewServeMux()
+			outer.Handle("/api/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				defer func() {
+					got = r.Pattern
+					if v := recover(); v != nil && v != http.ErrAbortHandler {
+						panic(v)
+					}
+				}()
+				if name == "a client below the floor" {
+					r.Header.Set("Fixture-Version", "1")
+					floored.ServeHTTP(w, r)
+					return
+				}
+				api.ServeHTTP(w, r)
+			}))
+			serveSession(outer, tc.method, tc.path, "")
+			if got != tc.want {
+				t.Errorf("the caller's r.Pattern = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
