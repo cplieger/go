@@ -16,9 +16,9 @@ const documentDoc = `{"openapi": "3.1.0", "info": {"title": "document fixture", 
 // The document row's answer, on a root table, is within its row's shapes.
 func TestContractCoversTheDocumentRow(t *testing.T) {
 	tb := &httpwire.Table{Catalog: newCatalog(t), Endpoints: []httpwire.Endpoint{
-		httpwire.DocumentEndpoint("meta.document", httpwire.Access{Class: httpwire.Public}),
+		httpwire.DocumentEndpoint("meta.document"),
 	}}
-	api, err := httpwire.New(tb, []httpwire.Binding{httpwire.DocumentBinding("meta.document")}, httpwire.WithSchema([]byte(documentDoc)))
+	api, err := httpwire.New(described(tb), []httpwire.Binding{httpwire.DocumentBinding("meta.document")}, httpwire.WithSchema([]byte(documentDoc)))
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}

@@ -47,6 +47,7 @@ type wireWriter struct {
 	body      *cappedBody
 	log       func(msg string)
 	version   string
+	link      string // added at the final status, never set
 	id        string
 	position  string
 	last      []byte // a declared length's last byte, once written
@@ -256,6 +257,9 @@ func (w *wireWriter) stamp(h http.Header) {
 		h.Set(headerAccountHint, sfString(hint))
 	}
 	h.Set("Cache-Control", "no-store")
+	if w.link != "" {
+		h.Add("Link", w.link)
+	}
 }
 
 // declaredTrailers is a Trailer field's names without the owned ones.

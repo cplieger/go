@@ -1,0 +1,1 @@
+`X-Request-Id` goes both ways. An answer's id is the context's id, else a valid inbound one, else a fresh one. Every answer carries this request's id, whatever a handler set, and a refusal's `request_id` is the same id, except that a replayed answer keeps the first request's.

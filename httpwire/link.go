@@ -16,6 +16,10 @@ func init() {
 		a, _ := v.(*API)
 		return wirelink.Built{Guard: a.o.guard, Version: a.version}
 	}
+	wirelink.FullPath = func(prefix string, v any) string {
+		ep, _ := v.(*Endpoint)
+		return fullPath(prefix, ep)
+	}
 	wirelink.Primary = func(v any) int {
 		ep, _ := v.(*Endpoint)
 		return primaryStatus(ep)

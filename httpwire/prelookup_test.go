@@ -162,7 +162,7 @@ func TestDeriveRefusesARowsOwnPreLookupCode(t *testing.T) {
 	tb := fixtureTable(t)
 	i := slices.IndexFunc(tb.Endpoints, func(ep httpwire.Endpoint) bool { return ep.Name == "jobs.start" })
 	tb.Endpoints[i].Codes = append(tb.Endpoints[i].Codes, "auth_required")
-	_, err := httpwire.Derive(tb, guardCodes)
+	_, err := httpwire.Derive(described(tb), guardCodes)
 	if err == nil || !strings.Contains(err.Error(), `"auth_required"`) {
 		t.Errorf("Derive = %v; want a refusal naming auth_required", err)
 	}

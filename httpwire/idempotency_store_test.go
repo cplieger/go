@@ -136,7 +136,7 @@ func TestNewBindsOneStorePerAPI(t *testing.T) {
 	})
 	t.Run("a table with no Keyed row binds nothing", func(t *testing.T) {
 		s := newMemStore()
-		_, err := httpwire.New(prefixTable(), prefixBindings(), httpwire.WithSchema(prefixDoc(t)), httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: s}))
+		_, err := httpwire.New(described(prefixTable()), prefixBindings(), httpwire.WithSchema(prefixDoc(t)), httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: s}))
 		if err != nil {
 			t.Fatalf("New: %v", err)
 		}

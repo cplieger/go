@@ -182,7 +182,7 @@ func (s *pageStore) build(t testing.TB, opts ...httpwire.Option) *httpwire.API {
 
 func (s *pageStore) newAPI(t testing.TB, opts ...httpwire.Option) (*httpwire.API, error) {
 	t.Helper()
-	return httpwire.New(pageTable(t), s.bindings(), append([]httpwire.Option{
+	return httpwire.New(described(pageTable(t)), s.bindings(), append([]httpwire.Option{
 		httpwire.WithSchema(pageDoc(t)),
 		httpwire.WithGuard(pageGuard{}),
 		httpwire.WithCursorOwner(pageOwner),
@@ -754,7 +754,7 @@ func scopedWith[Q, H any](t *testing.T) (*httpwire.API, func() int) {
 		runs++
 		return scanPage(span(1, 10), c)
 	})
-	api, err := httpwire.New(tb, slices.Collect(maps.Values(bs)), httpwire.WithSchema(pageDoc(t)), httpwire.WithGuard(pageGuard{}),
+	api, err := httpwire.New(described(tb), slices.Collect(maps.Values(bs)), httpwire.WithSchema(pageDoc(t)), httpwire.WithGuard(pageGuard{}),
 		httpwire.WithCursorOwner(pageOwner), httpwire.WithSealer(pageSealer))
 	if err != nil {
 		t.Fatalf("New: %v", err)
@@ -1227,8 +1227,8 @@ func TestDeriveRefusesListMisuse(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			tb := pageTable(t)
 			tc.edit(tb)
-			_, derr := httpwire.Derive(tb, guardCodes)
-			_, nerr := httpwire.New(tb, (&pageStore{}).bindings(), httpwire.WithSchema(pageDoc(t)), httpwire.WithGuard(fixtureGuard{}))
+			_, derr := httpwire.Derive(described(tb), guardCodes)
+			_, nerr := httpwire.New(described(tb), (&pageStore{}).bindings(), httpwire.WithSchema(pageDoc(t)), httpwire.WithGuard(fixtureGuard{}))
 			for _, err := range []error{derr, nerr} {
 				if err == nil {
 					t.Fatal("accepted the table")
@@ -1242,7 +1242,7 @@ func TestDeriveRefusesListMisuse(t *testing.T) {
 		})
 	}
 	t.Run("the fixture table", func(t *testing.T) {
-		if _, err := httpwire.Derive(pageTable(t), guardCodes); err != nil {
+		if _, err := httpwire.Derive(described(pageTable(t)), guardCodes); err != nil {
 			t.Errorf("Derive = %v", err)
 		}
 	})

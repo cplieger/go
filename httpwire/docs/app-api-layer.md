@@ -39,14 +39,16 @@ A row's name MUST be its area, any further dotted segments, then its verb, each 
 
 Any other verb makes the row a custom method: a `GET` row when it only reads, otherwise a `POST` row, never a `PUT` or `DELETE` row. A custom method's path MUST end in one segment that is its verb with each `_` written as `-`, so `runners.stop_now` is `POST /api/runners/{id}/stop-now`. A `GET` custom method ends in its verb the same way.
 
+Every row MUST carry a `Summary` of one line of at most 200 bytes, and a `Description`. Each area, the first segment of a row's name, MUST be described once: in `Table.Areas` for the app's areas, or in an adapter library's `Adapter.Areas` for the areas its rows bring, which then cover the app's own rows in that area too. wiregen writes each area as the tag its rows carry, with its description.
+
 One declaration gives the router, the access checks, the document and the generated clients a single source, so they cannot disagree. The `<area>.<verb>` name is a design choice, and wiregen writes it into the document as the row's `operationId`. A reserved verb tells a client and a reviewer the row's method and answer from its name alone. AIP-136 ends a custom method's path in `:verb`; the path segment in its place is a design choice.
 
 - Rests on: [Zalando rule 100][z100], API first. [AIP-136][aip136] and [RFC 9110 section 9.2.1][rfc9110-safe] for the methods. [Zalando rule 129][z129] for kebab-case path segments.
-- API: [`httpwire.Table`][Table], [`httpwire.Endpoint`][Endpoint] with `Name`, `Method`, `Path` and `List`, [`httpwire.New`][New], [`httpwire.Bind`][Bind], [`httpwire.BindProducer`][BindProducer] for `Raw` and `Redirect` rows and [`httpwire.BindStream`][BindStream]. On this release [`httpwire.Derive`][Derive] refuses a name that is not two or more dot-separated segments of lowercase snake case, and it checks no verb's shape until httpwire's Keyed tag.
+- API: [`httpwire.Table`][Table] with `Areas`, [`httpwire.Endpoint`][Endpoint] with `Name`, `Method`, `Path`, `Summary`, `Description` and `List`, [`httpwire.Area`][Area], [`httpwire.New`][New], [`httpwire.Bind`][Bind], [`httpwire.BindProducer`][BindProducer] for `Raw` and `Redirect` rows and [`httpwire.BindStream`][BindStream]. On this release [`httpwire.Derive`][Derive] refuses a name that is not two or more dot-separated segments of lowercase snake case, and it checks no verb's shape until httpwire's Keyed tag.
 
 ### 1.2 Generate from the derived table, commit the document and let CI diff it
 
-wiregen MUST render the TypeScript client and the contract's OpenAPI document from the table as `httpwire.Derive` returns it. The product table's document is `docs/openapi.json`, and each other table's document, such as the admin socket's or a second API's, sits beside it in `docs/` under its own name. The TypeScript client goes in `web/src/api/`. The app MUST commit both, and its CI MUST regenerate them and fail on any difference. The app MUST pass each table's own committed document to its `httpwire.New` through `httpwire.WithSchema`, never another table's document. A row MUST NOT declare custom request headers through `Endpoint.Headers` while wiregen cannot generate them: this wiregen release refuses such a row.
+wiregen MUST render the TypeScript client and the contract's OpenAPI document from the table as `httpwire.Derive` returns it. The product table's document is `docs/openapi.json`, with its human reference, `docs/api-reference.html` and `docs/api-reference.md`, rendered by wiregen from it, and each other table's document and reference, such as the admin socket's or a second API's, sit beside them in `docs/` under their own names. The TypeScript client goes in `web/src/api/`. The app MUST commit all of them, and its CI MUST regenerate them and fail on any difference. The app MUST pass each table's own committed document to its `httpwire.New` through `httpwire.WithSchema`, never another table's document. A row MUST NOT declare custom request headers through `Endpoint.Headers` while wiregen cannot generate them: this wiregen release refuses such a row.
 
 The document is rendered from the same Go types the handlers use, so a diff is the only way the two can drift, and CI catches it before release. wiregen refuses a table that has not been through `Derive`, since only the derived table carries the catalog and each row's error union.
 
@@ -507,7 +509,7 @@ An unkeyed write whose store commit is unknown answers `outcome_unknown` through
 
 - Every route is a row of its contract's table, the product table in `internal/wirespec`, and no `GET` row changes state (1.1).
 - Each row is named area, further segments, then verb, in lowercase snake case, a reserved verb has its shape, any other verb is a `GET` or `POST` custom method, and a custom method's path ends in its verb with `-` for `_` (1.1).
-- wiregen generates from `httpwire.Derive`'s table, the product document is `docs/openapi.json` with each other table's document beside it under its own name, the TypeScript client is in `web/src/api/`, CI regenerates the client and each document and fails on a difference, each `New` gets its own table's document through `WithSchema`, and no row declares `Headers` (1.2).
+- wiregen generates from `httpwire.Derive`'s table, the product document is `docs/openapi.json` with its reference pages and each other table's document and reference beside it under their own names, the TypeScript client is in `web/src/api/`, CI regenerates the client and each document and fails on a difference, each `New` gets its own table's document through `WithSchema`, and no row declares `Headers` (1.2).
 - The product table's prefix is `/api`, the version travels only in `Wire-Version`, a cacheable answer outside the tables that depends on it carries `Vary: Wire-Version`, the proxy passes the header through unchanged, `/healthz`, `/readyz` and `/metrics` stay outside the prefix on the ops listener, and remediation text names a path through the table's one `Prefix` constant, never as a literal (1.3).
 - No handler opens a transaction or calls an upstream, and every adapter error is translated before it leaves the owner (2.1).
 - A keyed write's replay record commits in the effect's transaction through `KeepAnswer` and is kept for the row's window across a restart, unless each row's own state refuses a resend after one, and the app passes its own store (2.2).
@@ -590,6 +592,7 @@ An unkeyed write whose store commit is unknown answers `outcome_unknown` through
 [Table]: https://pkg.go.dev/github.com/cplieger/go/httpwire#Table
 [Table.Window]: https://pkg.go.dev/github.com/cplieger/go/httpwire#Table.Window
 [Endpoint]: https://pkg.go.dev/github.com/cplieger/go/httpwire#Endpoint
+[Area]: https://pkg.go.dev/github.com/cplieger/go/httpwire#Area
 [Endpoint.Window]: https://pkg.go.dev/github.com/cplieger/go/httpwire#Endpoint.Window
 [Endpoint.Owners]: https://pkg.go.dev/github.com/cplieger/go/httpwire#Endpoint.Owners
 [Endpoint.Codes]: https://pkg.go.dev/github.com/cplieger/go/httpwire#Endpoint.Codes

@@ -36,7 +36,7 @@ func cacheHandler(cc string) http.HandlerFunc {
 func cacheAPI(t *testing.T, h http.HandlerFunc) *httpwire.API {
 	t.Helper()
 	tb := conditionalTable()
-	api, err := httpwire.New(tb, []httpwire.Binding{
+	api, err := httpwire.New(described(tb), []httpwire.Binding{
 		bindHandler("poster.get", h), bindHandler("poster.plain", h),
 	}, httpwire.WithSchema(conditionalDoc(t)))
 	if err != nil {

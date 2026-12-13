@@ -108,7 +108,7 @@ func TestCrossOriginCodeOnlyWhereTheCheckIsMounted(t *testing.T) {
 			if !cookie {
 				tc.tb.Schemes = []httpwire.Scheme{{Name: "session", Kind: httpwire.SchemeBearer}}
 			}
-			d, err := httpwire.Derive(tc.tb, guardCodes)
+			d, err := httpwire.Derive(described(tc.tb), guardCodes)
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -176,7 +176,7 @@ var wildcard = regexp.MustCompile(`\{[^}]*\}`)
 // cell serves ep once as c and checks the answer.
 func (m *matrix) cell(ep *httpwire.Endpoint, c Credential) {
 	m.t.Helper()
-	path := wildcard.ReplaceAllString(m.prefix+ep.Path, "x")
+	path := wildcard.ReplaceAllString(wirelink.FullPath(m.prefix, ep), "x")
 	r := c.Apply(httptest.NewRequestWithContext(m.t.Context(), ep.Method, "https://example.com"+path, nil))
 	m.expect(ep, c, r)
 	m.ran = nil

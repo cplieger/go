@@ -273,7 +273,7 @@ func TestStreamWithoutFeed(t *testing.T) {
 		Kind: httpwire.Stream, Access: public, Events: []httpwire.Event{{Name: "seen", Data: reflect.TypeFor[seenEvent]()}},
 	}}}
 	const stream = "event: seen\ndata: {\"at\":1}\n\n"
-	api, err := httpwire.New(tb, []httpwire.Binding{httpwire.BindStream("agents.watch", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	api, err := httpwire.New(described(tb), []httpwire.Binding{httpwire.BindStream("agents.watch", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		_, _ = io.WriteString(w, stream)
 	}))}, httpwire.WithSchema([]byte(doc)))

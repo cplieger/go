@@ -15,7 +15,7 @@ import (
 
 func TestNewAcceptsFixtureTable(t *testing.T) {
 	api := newCase(t).mustBuild(t)
-	want, err := httpwire.Derive(fixtureTable(t), guardCodes)
+	want, err := httpwire.Derive(described(fixtureTable(t)), guardCodes)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -35,6 +35,9 @@ type API struct {
 	// binder writes.
 	scripts map[string]http.Handler
 	version string
+	// link is the Link field line every answer carries, "" when the table
+	// mounts no description row.
+	link string
 	// cookies are the table's cookie schemes' cookie names, which
 	// CrossOrigin checks a write for.
 	cookies []string
@@ -63,6 +66,8 @@ func New(t *Table, bs []Binding, opts ...Option) (*API, error) {
 	bound := c.bindings(bs)
 	c.options()
 	c.document()
+	c.reference(bound)
+	link := c.descriptions(bound)
 	s := c.sealer()
 	lim, keyed := c.idempotency()
 	if len(c.errs) > 0 {
@@ -73,7 +78,7 @@ func New(t *Table, bs []Binding, opts ...Option) (*API, error) {
 		return nil, err
 	}
 	a := &API{
-		table: d, logger: o.logger, sealer: s, version: WireVersion(o.schema), o: o, mux: http.NewServeMux(),
+		table: d, logger: o.logger, sealer: s, version: WireVersion(o.schema), link: link, o: o, mux: http.NewServeMux(),
 		idem: newKeyedRuns(o.idem, lim, mark), cookies: credentialCookies(d.Schemes),
 	}
 	for i := range d.Endpoints {
@@ -101,7 +106,7 @@ type route struct {
 func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	r, id := requestIDOf(r)
 	r = withMark(r)
-	cw := &wireWriter{w: w, hint: &hintCell{}, version: a.version, id: id}
+	cw := &wireWriter{w: w, hint: &hintCell{}, version: a.version, link: a.link, id: id}
 	markOf(r).writer = cw
 	cw.log = func(msg string) { a.log().ErrorContext(r.Context(), msg) }
 	w = cw
@@ -464,7 +469,7 @@ func (a *API) wireCheck(keyed bool, next http.Handler) http.Handler {
 
 // wire reads what a request's fingerprint covers, refusing it only by its
 // bytes: the path values, the query and declared headers as sent, the media
-// type, the body to one I-JSON value, If-Match and the Idempotency-Key. It
+// type, the body to one strict JSON value, If-Match and the Idempotency-Key. It
 // answers the body bytes it read.
 func (a *API) wire(r *http.Request, ep *Endpoint) (*decoded, []byte, *Error) {
 	d, e := a.sentParts(r, ep)
@@ -511,7 +516,7 @@ func (a *API) sentParts(r *http.Request, ep *Endpoint) (*decoded, *Error) {
 }
 
 // wireBody checks the body's media type and reads a JSON body, held to one
-// I-JSON value, into d.
+// strict JSON value, into d.
 func (a *API) wireBody(r *http.Request, ep *Endpoint, d *decoded) ([]byte, *Error) {
 	var e *Error
 	if len(ep.RequestTypes) > 0 {
@@ -734,6 +739,9 @@ func (c *newChecker) bindings(app []Binding) map[string]*Binding {
 			own := *b // the caller's slice may change after New returns
 			if own.document {
 				own.produce = serve(documentHandler(c.o.schema))
+			}
+			if own.reference {
+				own.produce = serve(referenceHandler(c.o.reference))
 			}
 			bound[b.name] = &own
 		}

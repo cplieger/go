@@ -76,6 +76,7 @@ func ExampleNew() {
 			Params: reflect.TypeFor[exampleRef](), Response: reflect.TypeFor[exampleItem](),
 			Access: httpwire.Access{Class: httpwire.Public},
 		}},
+		Areas: []httpwire.Area{{Name: "items", Description: "The items the app keeps."}},
 	}
 	get := func(_ context.Context, c httpwire.Call[exampleRef, httpwire.None, httpwire.None, httpwire.None]) (exampleItem, error) {
 		return exampleItem{ID: string(c.Params.ID), Name: "first"}, nil
@@ -129,7 +130,11 @@ func ExampleNew_adminSocket() {
 				Summary: "Read the status", Description: "Reads the server's status.",
 				Response: reflect.TypeFor[adminStatus](), Access: httpwire.Access{Class: httpwire.Public},
 			},
-			httpwire.DocumentEndpoint("meta.document", httpwire.Access{Class: httpwire.Public}),
+			httpwire.DocumentEndpoint("meta.document"),
+		},
+		Areas: []httpwire.Area{
+			{Name: "admin", Description: "The server's own state."},
+			{Name: "meta", Description: "This API's own description."},
 		},
 	}
 	status := func(context.Context, httpwire.Call[httpwire.None, httpwire.None, httpwire.None, httpwire.None]) (adminStatus, error) {

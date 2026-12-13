@@ -9,15 +9,22 @@ import (
 
 const mediaJSON = "application/json"
 
-// DocumentEndpoint is the row serving the API's own OpenAPI document: a Raw
-// GET named name at /openapi.json under the table's Prefix, answering
-// application/json, admitting a. Bind it with DocumentBinding.
-func DocumentEndpoint(name string, a Access) Endpoint {
+// DocumentPath and ReferencePath are the description rows' paths under the
+// table's Prefix.
+const (
+	DocumentPath  = "/openapi.json"
+	ReferencePath = "/reference"
+)
+
+// DocumentEndpoint is the row serving the API's own OpenAPI document: a
+// Public Raw GET named name at DocumentPath under the table's Prefix,
+// answering application/json. Bind it with DocumentBinding.
+func DocumentEndpoint(name string) Endpoint {
 	return Endpoint{
-		Name: name, Method: http.MethodGet, Path: "/openapi.json",
+		Name: name, Method: http.MethodGet, Path: DocumentPath,
 		Summary:     "Read the API document",
 		Description: "Answers the OpenAPI document this API checks its requests and answers against.",
-		Kind:        Raw, ContentTypes: []string{mediaJSON}, Access: a,
+		Kind:        Raw, ContentTypes: []string{mediaJSON}, Access: Access{Class: Public},
 	}
 }
 
@@ -45,6 +52,7 @@ func documentHandler(doc []byte) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", mediaJSON)
 		w.Header().Set("Content-Length", size)
+		w.Header().Set("X-Content-Type-Options", "nosniff")
 		_, _ = w.Write(doc)
 	})
 }

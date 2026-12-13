@@ -24,7 +24,7 @@ func TestDeriveRefusesOverlappingRoutes(t *testing.T) {
 			for _, ep := range rows {
 				addRow(ep)(tb)
 			}
-			_, err := httpwire.Derive(tb, guardCodes)
+			_, err := httpwire.Derive(described(tb), guardCodes)
 			if err == nil || !strings.Contains(err.Error(), `"jobs.stop"`) || !strings.Contains(err.Error(), `"jobs.current"`) || !strings.Contains(err.Error(), "overlap") {
 				t.Errorf("Derive = %v, want the two rows refused as overlapping", err)
 			}
@@ -33,7 +33,7 @@ func TestDeriveRefusesOverlappingRoutes(t *testing.T) {
 	t.Run("two methods", func(t *testing.T) {
 		tb := fixtureTable(t)
 		addRow(current)(tb)
-		if _, err := httpwire.Derive(tb, guardCodes); err != nil {
+		if _, err := httpwire.Derive(described(tb), guardCodes); err != nil {
 			t.Errorf("Derive = %v, want POST /jobs/current beside GET /jobs/{id} accepted", err)
 		}
 	})
@@ -60,7 +60,7 @@ func TestDeriveRefusesAPointerAnswer(t *testing.T) {
 			} else {
 				row(tb, "jobs.get").Response = reflect.TypeFor[*job]()
 			}
-			_, err := httpwire.Derive(tb, guardCodes)
+			_, err := httpwire.Derive(described(tb), guardCodes)
 			if refused := err != nil && strings.Contains(err.Error(), "pointer"); refused != (typ != nil) {
 				t.Errorf("Derive = %v, want a pointer refusal %v", err, typ != nil)
 			}
@@ -81,7 +81,7 @@ func TestDocumentBindingRefusesAnotherStatus(t *testing.T) {
 					edit(&tb.Endpoints[i])
 				}
 			}
-			if _, err := httpwire.New(tb, documentBindings(), httpwire.WithSchema(documentDoc(""))); err == nil || !strings.Contains(err.Error(), "DocumentBinding") {
+			if _, err := httpwire.New(described(tb), documentBindings(), httpwire.WithSchema(documentDoc(""))); err == nil || !strings.Contains(err.Error(), "DocumentBinding") {
 				t.Errorf("New = %v, want the DocumentBinding refused", err)
 			}
 		})
@@ -112,7 +112,7 @@ func TestDeriveRefusesARangePastItsTypeInAnAnswer(t *testing.T) {
 	}
 	tb := fixtureTable(t)
 	row(tb, "jobs.get").Response = reflect.TypeFor[answer]()
-	if _, err := httpwire.Derive(tb, guardCodes); err == nil || !strings.Contains(err.Error(), "Range") {
+	if _, err := httpwire.Derive(described(tb), guardCodes); err == nil || !strings.Contains(err.Error(), "Range") {
 		t.Errorf("Derive = %v, want the answer's Range past int8 refused", err)
 	}
 }

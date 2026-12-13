@@ -193,7 +193,7 @@ func returns(err error) func(context.CancelFunc) func(context.Context) error {
 func TestHeldLimitOnlyOnHeldRows(t *testing.T) {
 	tb := fixtureTable(t)
 	tb.Endpoints = append(tb.Endpoints, heldWrite())
-	got, err := httpwire.Derive(tb, guardCodes)
+	got, err := httpwire.Derive(described(tb), guardCodes)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -340,20 +340,18 @@ func readBody(r *http.Request, limit int) ([]byte, *Error) {
 
 const msgEmptyBody = "the body is empty"
 
-// wireJSON refuses a non-empty body that is not one I-JSON value (RFC
-// 7493), the form the fingerprint canonicalizes, or answers nil.
+// wireJSON refuses a non-empty body that is not one strict JSON value, UTF-8
+// text with no unpaired surrogate escape naming no member twice, the form the
+// fingerprint canonicalizes, or answers nil.
 func wireJSON(b []byte, t reflect.Type) *errcode.Field {
 	f := strictJSON(b, t)
-	if f == nil {
-		f = nonCharacter(b, t)
-	}
 	if f == nil && !jsontext.Value(b).IsValid() {
 		f = &errcode.Field{Code: errcode.FieldMalformed}
 	}
 	return f
 }
 
-// decodeBody reads ep's Request from b, one I-JSON value, held to its Go
+// decodeBody reads ep's Request from b, one strict JSON value, held to its Go
 // types: no unknown field, each required member present, and each type's
 // bound methods. The decoder's own error stays in a DEBUG line, since its
 // text names Go types.
@@ -452,28 +450,6 @@ func strictJSON(b []byte, t reflect.Type) *errcode.Field {
 		return nil
 	}
 	return &errcode.Field{Path: pointerPath(dec, se.JSONPointer, t), Code: errcode.FieldMalformed}
-}
-
-// nonCharacter refuses a noncharacter in a member name or a string, literal
-// or escaped, which an I-JSON message must not hold (RFC 7493 section 2.1).
-// b has passed strictJSON.
-func nonCharacter(b []byte, t reflect.Type) *errcode.Field {
-	dec := jsontext.NewDecoder(bytes.NewReader(b))
-	for {
-		tok, err := dec.ReadToken()
-		if err != nil {
-			return nil
-		}
-		if tok.Kind() == '"' && strings.ContainsFunc(tok.String(), isNonCharacter) {
-			return &errcode.Field{Path: pointerPath(dec, dec.StackPointer(), t), Code: errcode.FieldMalformed}
-		}
-	}
-}
-
-// isNonCharacter reports U+FDD0 to U+FDEF and the last two code points of
-// every plane (Unicode section 23.7).
-func isNonCharacter(r rune) bool {
-	return r >= 0xFDD0 && r <= 0xFDEF || r&0xFFFE == 0xFFFE
 }
 
 // readTokens reads dec to its first error, io.EOF after the last value.

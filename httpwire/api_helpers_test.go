@@ -218,7 +218,7 @@ func (c *apiCase) build() (*httpwire.API, error) {
 	for _, name := range slices.Sorted(maps.Keys(c.opts)) {
 		opts = append(opts, c.opts[name])
 	}
-	return httpwire.New(c.tb, append(bs, c.extra...), opts...)
+	return httpwire.New(described(c.tb), append(bs, c.extra...), opts...)
 }
 
 func (c *apiCase) mustBuild(t *testing.T) *httpwire.API {

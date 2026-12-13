@@ -287,7 +287,7 @@ func TestTransportFixtureCodesAreTheCatalogs(t *testing.T) {
 			t.Errorf("row %s: codes %q are not sorted", r.Name, r.Codes)
 		}
 	}
-	twin, err := httpwire.Derive(transportTable(t), guardCodes)
+	twin, err := httpwire.Derive(described(transportTable(t)), guardCodes)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -641,7 +641,7 @@ func transportAPI(t *testing.T, s *transportServer) (*httpwire.API, string) {
 	nf, _ := builtins.Lookup("not_found")
 	table.Catalog = fixtureCatalog(t, map[errcode.Code]httpwire.Spec{"not_found": builtinSpec("not_found", nf.Remediation, reflect.TypeFor[transportMissing]())})
 	s.cat = table.Catalog
-	api, err := httpwire.New(table, s.bindings(),
+	api, err := httpwire.New(described(table), s.bindings(),
 		httpwire.WithSchema(doc), httpwire.WithGuard(transportGuard{account: s.account}),
 		httpwire.WithCursorOwner(func(httpwire.Principal) string { return "u:transport" }),
 		httpwire.WithKeyRate(fixtureLimiter(t)),

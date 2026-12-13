@@ -34,7 +34,7 @@ func documentTable(prefix string) *httpwire.Table {
 			Name: "health.get", Method: http.MethodGet, Path: "/healthz", Summary: "Read the health",
 			Description: "Answers ok while the server runs.", Kind: httpwire.Raw, ContentTypes: []string{"text/plain"}, Access: public,
 		},
-		httpwire.DocumentEndpoint("meta.document", public),
+		httpwire.DocumentEndpoint("meta.document"),
 	}}
 }
 
@@ -50,7 +50,7 @@ func documentBindings() []httpwire.Binding {
 
 func documentAPI(t *testing.T, prefix string, doc []byte) *httpwire.API {
 	t.Helper()
-	api, err := httpwire.New(documentTable(prefix), documentBindings(), httpwire.WithSchema(doc))
+	api, err := httpwire.New(described(documentTable(prefix)), documentBindings(), httpwire.WithSchema(doc))
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -60,14 +60,14 @@ func documentAPI(t *testing.T, prefix string, doc []byte) *httpwire.API {
 // A table with an empty Prefix serves its rows at the root, and another
 // API's table does not see them.
 func TestRootTable(t *testing.T) {
-	if _, err := httpwire.Derive(documentTable(""), nil); err != nil {
+	if _, err := httpwire.Derive(described(documentTable("")), nil); err != nil {
 		t.Fatalf("Derive of a root table: %v", err)
 	}
 	root := documentAPI(t, "", documentDoc(""))
 	if rec := serve(root, http.MethodGet, "/healthz", ""); rec.Code != http.StatusOK || rec.Body.String() != "ok" {
 		t.Errorf("GET /healthz on the root table = %d %q, want 200 ok", rec.Code, rec.Body)
 	}
-	other, err := httpwire.New(prefixTable(), prefixBindings(), httpwire.WithSchema(prefixDoc(t)))
+	other, err := httpwire.New(described(prefixTable()), prefixBindings(), httpwire.WithSchema(prefixDoc(t)))
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -117,7 +117,7 @@ func TestDocumentBindingRefusesOtherRows(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			tb := documentTable("")
 			edit(&tb.Endpoints[1])
-			_, err := httpwire.New(tb, documentBindings(), httpwire.WithSchema(documentDoc("")))
+			_, err := httpwire.New(described(tb), documentBindings(), httpwire.WithSchema(documentDoc("")))
 			want := `row "meta.document" is bound with DocumentBinding`
 			if err == nil || !strings.Contains(err.Error(), want) {
 				t.Fatalf("New = %v, want %q", err, want)
@@ -125,7 +125,7 @@ func TestDocumentBindingRefusesOtherRows(t *testing.T) {
 		})
 	}
 	tb := documentTable("")
-	_, err := httpwire.New(tb, []httpwire.Binding{httpwire.DocumentBinding("health.get"), httpwire.DocumentBinding("meta.document")}, httpwire.WithSchema(documentDoc("")))
+	_, err := httpwire.New(described(tb), []httpwire.Binding{httpwire.DocumentBinding("health.get"), httpwire.DocumentBinding("meta.document")}, httpwire.WithSchema(documentDoc("")))
 	if err == nil || !strings.Contains(err.Error(), `row "health.get" is bound with DocumentBinding`) {
 		t.Fatalf("New with health.get bound by DocumentBinding = %v, want a refusal", err)
 	}

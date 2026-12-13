@@ -1,6 +1,7 @@
 package httpwiretest_test
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -11,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -219,7 +221,7 @@ func newFixture(t testing.TB, personal bool) *fixture {
 	}
 	f.catalog, f.store = newCatalog(t, specs), newMemStore()
 	var err error
-	f.api, err = httpwire.New(f.table(personal), f.bindings(),
+	f.api, err = httpwire.New(described(f.table(personal)), f.bindings(),
 		httpwire.WithSchema(contractDoc(t)),
 		httpwire.WithGuard(fixtureGuard{f.catalog}),
 		httpwire.WithCursorOwner(fixtureOwner),
@@ -555,3 +557,43 @@ func newCatalog(t testing.TB, sets ...map[errcode.Code]httpwire.Spec) *httpwire.
 	}
 	return c
 }
+
+// described sets tb.Areas to one entry per area its own and its mounted
+// adapter rows are in that no adapter describes, keeping each description
+// tb gives, for a test whose subject is not the area rules (TestAreas).
+func described(tb *httpwire.Table) *httpwire.Table {
+	if tb == nil {
+		return nil
+	}
+	rows := slices.Clone(tb.Endpoints)
+	byAdapter := map[string]bool{}
+	for _, u := range tb.Adapters {
+		if u.Adapter == nil {
+			continue
+		}
+		for _, ep := range u.Adapter.Endpoints {
+			if slices.Contains(u.Mount, ep.Name) {
+				rows = append(rows, ep)
+			}
+		}
+		for _, a := range u.Adapter.Areas {
+			byAdapter[a.Name] = true
+		}
+	}
+	given := map[string]string{}
+	for _, a := range tb.Areas {
+		given[a.Name] = a.Description
+	}
+	var areas []httpwire.Area
+	for _, ep := range rows {
+		name, _, _ := strings.Cut(ep.Name, ".")
+		if !areaName.MatchString(name) || byAdapter[name] || slices.ContainsFunc(areas, func(a httpwire.Area) bool { return a.Name == name }) {
+			continue
+		}
+		areas = append(areas, httpwire.Area{Name: name, Description: cmp.Or(given[name], "The "+name+" rows.")})
+	}
+	tb.Areas = areas
+	return tb
+}
+
+var areaName = regexp.MustCompile(`^[a-z](?:[a-z0-9]|_[a-z0-9])*$`)

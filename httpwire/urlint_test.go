@@ -57,7 +57,7 @@ func TestDeriveRefusesURLIntegersPastSafe(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			tb := fixtureTable(t)
 			tc.edit(tb)
-			_, err := httpwire.Derive(tb, guardCodes)
+			_, err := httpwire.Derive(described(tb), guardCodes)
 			switch {
 			case tc.want == "" && err != nil:
 				t.Errorf("Derive refused: %v", err)

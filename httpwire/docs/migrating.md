@@ -1,5 +1,24 @@
 # Migrating
 
+## Upgrading to v1.0.0-dev.49
+
+This dev tag requires a one-line `Summary` on every row and a description for every row-name area, serves the human API reference and the RFC 9727 API catalog beside the document, links both description rows from every answer, and admits Unicode noncharacters in JSON bodies.
+
+### Source
+
+1. Give every row a `Summary` of one line of at most 200 bytes: `Derive` refuses a row with none, one holding a line break, a control or bidi rune (textsafe's single-line set) or invalid UTF-8, and one over 200 bytes.
+2. Describe every row-name area in `Table.Areas`: `httpwire.Area{Name: "jobs", Description: "..."}`, one per first name segment your rows use, and none for an area no row is in. An adapter library puts its areas in `Adapter.Areas`, and an area it describes keeps the adapter's words for your own rows in it too: do not describe an adapter's area yourself, since `Derive` refuses an area described twice (by the table and an adapter, or by two adapters), naming both. `Derive` keeps an adapter's area when a mounted row of the table is in it and drops it otherwise, and refuses an area a row is in that no describer covers.
+3. Serve the reference: add `httpwire.ReferenceEndpoint(name)` to the table, bind it with `httpwire.ReferenceBinding(name)`, and pass the committed `docs/api-reference.html` to `New` with `httpwire.WithReference(page)`. `New` refuses a page rendered from another document than `WithSchema`'s, so commit both from one generator run, and a page without exactly one `<style>` element; never edit the committed page by hand. Name the rows' paths through `httpwire.DocumentPath` and `httpwire.ReferencePath`.
+4. Drop the `Access` argument of `DocumentEndpoint`: `httpwire.DocumentEndpoint("meta.openapi")`. The row is always `Public`, and `New` refuses a row bound with `DocumentBinding`, `ReferenceBinding` or `APICatalogBinding` whose `Access` is another class.
+5. Serve the API catalog: add `httpwire.APICatalogEndpoint(name)` to the product table, bind it with `httpwire.APICatalogBinding(name)`, and route `httpwire.APICatalogPath` (`/.well-known/api-catalog`) to the API on your root mux beside its `Prefix`, on the HTTPS port only. `New` refuses the catalog row on a table with no row bound with `DocumentBinding` or `ReferenceBinding`.
+6. A row's `Path` may now sit under `/.well-known/` (RFC 8615): it is served at that path, outside the `Prefix`, so route it on your root mux as in step 5. `Derive` refuses such a row that is not `Public`, a suffix that is not one literal segment, and two rows declaring one suffix, naming both. Serve a well-known resource your app or an adapter owns as such a row, never as a handler outside the table.
+
+### Wire
+
+1. httpwire admits Unicode noncharacters in JSON bodies, as httpserver's decoders do (vote 11975): a body holding U+FDD0 to U+FDEF or a code point ending in FFFE or FFFF, literal or escaped, in a member name or a value, binds as sent, where it answered `bad_body` with a `malformed` field. A handler's answer holding one, sent back, binds too. Invalid UTF-8, an unpaired surrogate escape, a repeated member name and an unknown member are still refused. A field whose stored text must hold no noncharacter checks that itself, for example with `unicode.Is(unicode.Noncharacter_Code_Point, r)` over its runes.
+2. The document row's answer carries `X-Content-Type-Options: nosniff`.
+3. Every answer of a table bound with `DocumentBinding` or `ReferenceBinding` carries `Link: </api/openapi.json>; rel="service-desc"; type="application/json", </api/reference>; rel="service-doc"; type="text/html"`, the paths from your `Prefix` and each link only for a bound row, beside any `Link` a handler wrote; drop a `Link` your middleware set for the document.
+
 ## Upgrading to v1.0.0-dev.47
 
 This dev tag requires `github.com/cplieger/go/httpserver/v3` v3.0.0-dev.27, the two-port listener, so an app's module graph moves to it: follow httpserver's own "Upgrading to v3.0.0-dev.27" steps as well.

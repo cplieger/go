@@ -137,7 +137,7 @@ func TestDeriveRefusesQueryLists(t *testing.T) {
 	})
 	tb := fixtureTable(t)
 	addRow(httpwire.Endpoint{Name: "holders.optional", Method: http.MethodGet, Path: "/holders", Query: reflect.TypeFor[optionalHolders]()})(tb)
-	if _, err := httpwire.Derive(tb, guardCodes); err != nil {
+	if _, err := httpwire.Derive(described(tb), guardCodes); err != nil {
 		t.Errorf("Derive of an optional query list = %v, want nil", err)
 	}
 }

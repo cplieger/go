@@ -41,6 +41,7 @@ table := &httpwire.Table{
 		Params: reflect.TypeFor[itemRef](), Response: reflect.TypeFor[item](),
 		Access: httpwire.Access{Class: httpwire.Public},
 	}},
+	Areas: []httpwire.Area{{Name: "items", Description: "The items the app keeps."}},
 }
 get := func(_ context.Context, c httpwire.Call[itemRef, httpwire.None, httpwire.None, httpwire.None]) (item, error) {
 	return item{ID: string(c.Params.ID), Name: "first"}, nil
@@ -53,7 +54,7 @@ api, err := httpwire.New(table, []httpwire.Binding{httpwire.Bind("items.get", ge
 
 ## API
 
-- `Table`, `Endpoint`, `Access`, `Kind`, `Owner`, `Scheme` and `Derive` declare the API, and `Table.Derived` tells a generator the table passed `Derive`; a table's `Schemes` and each row's `Access.Schemes` say how a request is authenticated. `Bind`, `BindProducer` (a `Raw` or `Redirect` row, whose producer returns the error it failed with and whose answer is held until it returns nil; a `Raw` row serves HTTP/1.1 and HTTP/2 only), `BindStream`, `Call`, `None`, `Status` and `Answer` bind handlers, and `DocumentEndpoint` with `DocumentBinding` serve the API's own document; a `Call` carries the row's path, query, body and request headers. A `Raw` row names the media types it may answer in `ContentTypes`; a row taking a bytes body names its media types in `RequestTypes` and reads it from `Call.Upload` or `r.Body`, and a `Conditional` Raw GET row answers 304 to a matching `If-None-Match`.
+- `Table`, `Endpoint`, `Area`, `Access`, `Kind`, `Owner`, `Scheme` and `Derive` declare the API, each row with a one-line `Summary` and each row-name area described once in `Table.Areas` or an adapter's `Areas`, and `Table.Derived` tells a generator the table passed `Derive`; a table's `Schemes` and each row's `Access.Schemes` say how a request is authenticated. `Bind`, `BindProducer` (a `Raw` or `Redirect` row, whose producer returns the error it failed with and whose answer is held until it returns nil; a `Raw` row serves HTTP/1.1 and HTTP/2 only), `BindStream`, `Call`, `None`, `Status` and `Answer` bind handlers, `DocumentEndpoint` with `DocumentBinding` serve the API's own document, `ReferenceEndpoint` with `ReferenceBinding` and `WithReference` its human reference page, and `APICatalogEndpoint` with `APICatalogBinding` its RFC 9727 catalog at `/.well-known/api-catalog`, every answer then linking the document and the reference, and `Concepts` answers the shared concepts its rows use, which wiregen writes into the document; a `Call` carries the row's path, query, body and request headers. A `Raw` row names the media types it may answer in `ContentTypes`; a row taking a bytes body names its media types in `RequestTypes` and reads it from `Call.Upload` or `r.Body`, and a `Conditional` Raw GET row answers 304 to a matching `If-None-Match`.
 - `CheckHeaders` checks a `Headers` struct as `Derive` does, and `HeaderFields` describes its fields as header parameters.
 - `Bounds`, `IntBound`, `IdempotencyKeyMin`, `IdempotencyKeyMax` and `PersonOnlyDescription` give a generator the library's own wire bounds and texts.
 - `New` and its `With*` options build an `API`, which serves the table. `Guard` admits each request with an `Admission` (`Admitted`, `Refuse`, `Unknown`) naming a `Principal` (`Anonymous`, `SessionPrincipal`, `KeyPrincipal`), which a handler reads with `PrincipalOf`; `ShapeGuard` and `PersonGuard` are a guard's optional parts.
@@ -73,7 +74,7 @@ A handler's error answers through the row's union: an `*Error` whose code the un
 
 ## The wire both halves agree on
 
-Every answer carries `Wire-Version`, the first 16 hex characters of the SHA-256 of the committed document's bytes, and the request's `X-Request-Id`. Refusals are one envelope (`code`, `message`, `remediation`, `request_id`, optional `reason`, `fields`, `retry_after_ms`, `upstream` and `detail`), decoded by the same rules in Go and TypeScript. A List row's page carries `offset`, `total` and cursors sealed by [go/sealed](https://github.com/cplieger/go/tree/main/sealed) under `WithSealer`'s sealer, bound to the row, its path values, its query and the request headers it declares, as sent, and the owner, that open for 24 hours. [The wire](docs/wire.md) lists the headers, the envelope bounds, the page rules and the tag form.
+Every answer carries `Wire-Version`, the first 16 hex characters of the SHA-256 of the committed document's bytes, and the request's `X-Request-Id`. Refusals are one envelope (`code`, `message`, `remediation`, `request_id`, optional `reason`, `fields`, `retry_after_ms`, `upstream` and `detail`), decoded by the same rules in Go and TypeScript. A List row's page carries `offset`, `total` and cursors sealed by [go/sealed](https://github.com/cplieger/go/tree/main/sealed) under `WithSealer`'s sealer, bound to the row, its path values, its query and the request headers it declares, as sent, and the owner, that open for 24 hours. [The wire](docs/wire.md) and its [concepts](docs/concepts) give the headers, the envelope bounds, the page rules and the tag form.
 
 ## Documentation
 

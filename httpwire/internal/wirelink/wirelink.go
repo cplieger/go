@@ -19,6 +19,9 @@ type Built struct {
 var (
 	// Inspect answers what an *httpwire.API was built with.
 	Inspect func(api any) Built
+	// FullPath answers the path an *httpwire.Endpoint is served at under a
+	// table's Prefix.
+	FullPath func(prefix string, ep any) string
 	// Primary answers an *httpwire.Endpoint's primary success status.
 	Primary func(ep any) int
 	// OwnerProblems answers every refusal Derive makes of an *httpwire.Owner
@@ -34,7 +37,7 @@ var (
 	// their bindings, for httpwiretest's own tests.
 	Script func(api any, h http.Handler, rows ...string)
 	// Answer answers each way body breaks the type t it answers as, each
-	// path under at: one I-JSON value, decoded strictly into t, held to t's
+	// path under at: one strict JSON value, decoded strictly into t, held to t's
 	// bound methods, with members t lacks admitted.
 	Answer func(t reflect.Type, body []byte, at string) []string
 	// Admitted answers the principal an httpwire.Admission admits, and ok

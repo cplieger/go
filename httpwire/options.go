@@ -12,21 +12,23 @@ import (
 type Option func(*options)
 
 type options struct {
-	guard       Guard
-	feed        feedPosition
-	keyRate     KeyLimiter
-	cursorOwner func(Principal) string
-	hold        func(*http.Request) (release func(), refusal *Error)
-	origins     func() []string
-	floor       *ClientFloor
-	sealer      *sealed.Sealer
-	logger      *slog.Logger
-	schema      []byte
-	idem        IdempotencyOptions
-	keyRateSet  bool
-	schemaSet   bool
-	sealerSet   bool
-	keyed       bool // the test hook letting New serve Keyed rows
+	guard        Guard
+	feed         feedPosition
+	keyRate      KeyLimiter
+	cursorOwner  func(Principal) string
+	hold         func(*http.Request) (release func(), refusal *Error)
+	origins      func() []string
+	floor        *ClientFloor
+	sealer       *sealed.Sealer
+	logger       *slog.Logger
+	schema       []byte
+	reference    []byte
+	idem         IdempotencyOptions
+	keyRateSet   bool
+	schemaSet    bool
+	referenceSet bool
+	sealerSet    bool
+	keyed        bool // the test hook letting New serve Keyed rows
 }
 
 type feedPosition interface {

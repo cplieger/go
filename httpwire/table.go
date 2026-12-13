@@ -26,8 +26,13 @@ type Endpoint struct {
 	// Method is GET, POST, PUT, PATCH or DELETE; a GET row also answers HEAD.
 	Method string
 	// Path is relative to the table's Prefix, which New prepends: "/" then
-	// literal segments and whole-segment {name} wildcards.
-	Path        string
+	// literal segments and whole-segment {name} wildcards. A Path under
+	// /.well-known/ is absolute (RFC 8615): one literal suffix segment, on a
+	// Public row, each suffix declared once in the table.
+	Path string
+	// Summary is one line of at most 200 bytes, required: the row's entry in
+	// the reference and in every OpenAPI viewer. Description is wiregen's
+	// Markdown subset, at most 16 KiB.
 	Summary     string
 	Description string
 	// ContentTypes are a Raw row's 2xx media types, one or more, required
@@ -196,6 +201,10 @@ type Table struct {
 	// httpwire or the platform owns (docs/binder.md); "" is no floor.
 	ClientHeader string
 	Endpoints    []Endpoint
+	// Areas describe every area the table's own rows are in, each once,
+	// and no area no row is in. Derive adds each adapter's Areas a mounted
+	// row is in, and refuses an area a row is in that neither describes.
+	Areas []Area
 	// Owners are tried on every row after the row's own Owners; a match
 	// answers only when its code is in that row's union, and adds no code to
 	// any union.
@@ -218,6 +227,17 @@ type Table struct {
 	// OnePerson says only one person can sign in, so a Personal read may
 	// name kinds.
 	OnePerson bool
+}
+
+// Area describes one row-name area, the first segment of each of its rows'
+// names: the reference groups those rows under it, and the document writes
+// it as the tag the rows carry.
+type Area struct {
+	// Name is one row-name segment, such as "jobs" or "job_runs".
+	Name string
+	// Description is what the area's rows act on, in wiregen's Markdown
+	// subset (wiregen/docs/reference.md), at most 16 KiB.
+	Description string
 }
 
 // Scheme is one way a listener authenticates a request, by the name rows
