@@ -125,10 +125,10 @@ func WithGate(gate func() bool) ExclusiveOption {
 // time, queueing pending rerun requests rather than blocking waiters. A runner
 // holds an flock(2) on dir/cycle.lock for the whole job, so the kernel releases
 // it if the holder dies and there is no stale-lock state; a requester finding it
-// busy records demand in dir/cycle.queued and exits. Both files are created on
-// first use and never deleted — unlinking a locked file would let a concurrent
-// opener land on a different inode and break mutual exclusion. Place dir where
-// untrusted local users cannot write, per TryLock's symlink caveat.
+// busy records demand in dir/cycle.queued and exits. The files are created on
+// first use and the lock files never deleted — unlinking a locked file would
+// let a concurrent opener land on a different inode and break mutual
+// exclusion. Place dir where untrusted local users cannot write, per TryLock.
 type Exclusive struct {
 	logger   *slog.Logger
 	gate     func() bool
@@ -423,12 +423,10 @@ func (e *Exclusive) dequeueOne() (had bool, err error) {
 }
 
 // mutateQueue applies fn to the queued-request counter and returns the count
-// fn saw. The counter rides SlotFile's flock'd read-modify-write transaction,
-// so a blocking lock keeps requesters effectively non-blocking (the critical
-// section is one short line) while making the counter race-free across
-// processes. Torn or garbage content (a crash mid-write) parses as zero,
-// which self-heals: the worst case is dropped rerun demand that the next
-// scheduled run satisfies.
+// fn saw, through SlotFile's transaction: the lease wait is one short line's
+// critical section, so requesters stay effectively non-blocking. Garbage parses
+// as zero, which self-heals: the worst case is dropped rerun demand that the
+// next scheduled run satisfies.
 func (e *Exclusive) mutateQueue(fn func(int) int) (before int, err error) {
 	raw, err := NewSlotFile(e.queuePath()).Mutate(func(cur []byte) []byte {
 		n := parseCount(string(cur))
@@ -442,7 +440,7 @@ func (e *Exclusive) mutateQueue(fn func(int) int) (before int, err error) {
 }
 
 // parseCount interprets the queue counter's content, treating anything
-// unreadable (empty file, torn write, garbage) as zero.
+// unreadable (empty file, garbage) as zero.
 func parseCount(raw string) int {
 	n, err := strconv.Atoi(strings.TrimSpace(raw))
 	if err != nil || n < 0 {

@@ -12,6 +12,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/cplieger/go/filesafe"
 )
 
 func lockPath(t *testing.T) string {
@@ -143,7 +145,7 @@ func TestReadHolderMissingFile(t *testing.T) {
 func TestReadHolderTornOrGarbageLine(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), ".torn.lock")
-	if err := os.WriteFile(path, []byte("not-a-timestamp\n"), 0o644); err != nil {
+	if err := os.WriteFile(holderPath(path), []byte("not-a-timestamp\n"), 0o600); err != nil {
 		t.Fatalf("seeding lock file: %v", err)
 	}
 	since, known := ReadHolder(path)
@@ -157,62 +159,129 @@ func TestReadHolderTornOrGarbageLine(t *testing.T) {
 
 func TestReadHolderUnreadablePath(t *testing.T) {
 	t.Parallel()
-	// Opening a directory succeeds but ReadAt fails with a non-EOF error, so
-	// ReadHolder must report the holder as unknown rather than parse garbage.
-	since, known := ReadHolder(t.TempDir())
+	path := filepath.Join(t.TempDir(), ".dir.lock")
+	if err := os.Mkdir(holderPath(path), 0o700); err != nil {
+		t.Fatalf("blocking the holder path: %v", err)
+	}
+	since, known := ReadHolder(path)
 	if known {
-		t.Errorf("ReadHolder(directory) known = true, want false")
+		t.Errorf("ReadHolder(holder is a directory) known = true, want false")
 	}
 	if !since.IsZero() {
-		t.Errorf("ReadHolder(directory) since = %s, want zero time", since)
+		t.Errorf("ReadHolder(holder is a directory) since = %s, want zero time", since)
 	}
 }
 
-// TestReadHolderFileLongerThanTheReadWindow pins that the fixed read buffer is
-// a window, not a size requirement: a lock file long enough to fill it without
-// reaching EOF still yields the holder timestamp, so a short read is the
-// tolerated case rather than the required one.
-func TestReadHolderFileLongerThanTheReadWindow(t *testing.T) {
-	t.Parallel()
-	path := filepath.Join(t.TempDir(), ".padded.lock")
-	want := time.Date(2026, 8, 21, 10, 30, 0, 0, time.UTC)
-	padded := want.Format(time.RFC3339Nano) + strings.Repeat(" ", 80)
-	if err := os.WriteFile(path, []byte(padded), 0o644); err != nil {
-		t.Fatalf("seeding lock file: %v", err)
-	}
-
-	since, known := ReadHolder(path)
-	if !known {
-		t.Fatalf("ReadHolder(%d-byte file) known = false, want true", len(padded))
-	}
-	if !since.Equal(want) {
-		t.Errorf("ReadHolder(%d-byte file) since = %s, want %s", len(padded), since, want)
-	}
-}
-
-func TestWriteHolderTruncatesStaleTail(t *testing.T) {
+func TestWriteHolderReplacesALongerLine(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), ".holder.lock")
-	// Seed a longer valid line than writeHolder produces, plus a tail. If
-	// writeHolder skipped Truncate, the shorter new line would leave the
-	// tail behind and ReadHolder would fail to parse the mixed content.
-	seed := "2099-12-31T23:59:59.999999999Z\nleftover-stale-tail-bytes\n"
-	if err := os.WriteFile(path, []byte(seed), 0o644); err != nil {
-		t.Fatalf("seeding lock file: %v", err)
+	seed := "2099-12-31T23:59:59.999999999Z\nleftover-stale-tail\n"
+	if err := os.WriteFile(holderPath(path), []byte(seed), 0o600); err != nil {
+		t.Fatalf("seeding holder file: %v", err)
 	}
-	f, err := os.OpenFile(path, os.O_RDWR, 0o644)
-	if err != nil {
-		t.Fatalf("open: %v", err)
-	}
-	defer func() { _ = f.Close() }()
 
-	writeHolder(f)
+	writeHolder(holderPath(path))
 
 	since, known := ReadHolder(path)
 	if !known {
-		t.Fatal("ReadHolder after writeHolder over a longer line: known = false, want true (stale tail not truncated)")
+		t.Fatal("ReadHolder after writeHolder over a longer line: known = false, want true")
 	}
 	if d := time.Since(since); d < 0 || d > time.Minute {
 		t.Errorf("ReadHolder since = %s (age %s), want a fresh near-now timestamp", since, d)
+	}
+}
+
+func TestTryLockRefusesASymlinkAtPath(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(t.TempDir(), "tok3n-abc123")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(dir, "target")
+	if err := os.WriteFile(target, []byte("keep\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, ".lock")
+	if err := os.Symlink(target, path); err != nil {
+		t.Fatal(err)
+	}
+
+	l, ok, err := TryLock(path)
+	if ok {
+		l.Unlock()
+		t.Fatal("TryLock(symlink) acquired the lock, want a refusal")
+	}
+	if err == nil {
+		t.Fatal("TryLock(symlink) err = nil, want a refusal")
+	}
+	wantPathError(t, err, path, filesafe.ErrSymlinkTarget)
+	if raw, rerr := os.ReadFile(target); rerr != nil || string(raw) != "keep\n" {
+		t.Errorf("symlink target after TryLock = (%q, %v), want it untouched", raw, rerr)
+	}
+	if _, serr := os.Lstat(holderPath(path)); !errors.Is(serr, fs.ErrNotExist) {
+		t.Errorf("holder file after a refused TryLock: lstat err = %v, want none written", serr)
+	}
+}
+
+// TestTryLockRefusesAFileOthersCanOpen pins the group/other-access refusal: a
+// lock file another user can open could be held against its owner.
+func TestTryLockRefusesAFileOthersCanOpen(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "tok3n-abc123.lock")
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	l, ok, err := TryLock(path)
+	if ok {
+		l.Unlock()
+		t.Fatal("TryLock(0644 file) acquired the lock, want a refusal")
+	}
+	if err == nil {
+		t.Fatal("TryLock(0644 file) err = nil, want a refusal")
+	}
+	wantPathError(t, err, path, filesafe.ErrModeTooOpen)
+}
+
+func TestTryLockCreatesPrivateFiles(t *testing.T) {
+	t.Parallel()
+	path := lockPath(t)
+	l, ok, err := TryLock(path)
+	if err != nil || !ok {
+		t.Fatalf("TryLock = (ok=%v, err=%v), want (true, nil)", ok, err)
+	}
+	defer l.Unlock()
+
+	for _, p := range []string{path, holderPath(path)} {
+		fi, serr := os.Lstat(p)
+		if serr != nil {
+			t.Errorf("lstat %s: %v", filepath.Base(p), serr)
+			continue
+		}
+		if !fi.Mode().IsRegular() || fi.Mode().Perm() != 0o600 {
+			t.Errorf("%s mode = %v, want a regular file at 0600", filepath.Base(p), fi.Mode())
+		}
+	}
+}
+
+// TestTryLockRelativePath pins that a relative path resolves against the
+// working directory. t.Chdir rules out t.Parallel.
+func TestTryLockRelativePath(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+
+	l, ok, err := TryLock(".rel.lock")
+	if err != nil || !ok {
+		t.Fatalf("TryLock(relative) = (ok=%v, err=%v), want (true, nil)", ok, err)
+	}
+	defer l.Unlock()
+	if _, serr := os.Stat(filepath.Join(dir, ".rel.lock")); serr != nil {
+		t.Errorf("lock file under the working directory: %v", serr)
+	}
+	if _, known := ReadHolder(".rel.lock"); !known {
+		t.Error("ReadHolder(relative) known = false, want true")
 	}
 }

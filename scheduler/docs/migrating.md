@@ -8,6 +8,12 @@ This page lists, newest first, what each release of scheduler asks you to change
 
 1. If a stamp path is a symlink, point the `NewStamp` path at the file itself.
 
+`TryLock`, `SlotFile` and `Exclusive` now lock through filesafe's lease. `TryLock` creates its lock file at 0600 and refuses one that is a symlink, is not a regular file, is owned by another user or grants group or other access. The holder timestamp moves to `<path>.holder`, and a `SlotFile` locks `<path>.lock` beside its slot and replaces the slot with a temp file and a rename. Make these edits in order:
+
+1. Stop every process of the old release that shares a lock or slot file before the new one starts: the old `SlotFile` locks the slot itself and the new one its `.lock` file, so the two do not exclude each other.
+2. A lock file an earlier release created is 0644, which the new `TryLock` refuses with an `*Error` matching `filesafe.ErrModeTooOpen`. On storage that outlives the container, run `chmod 600` on it, or delete it while no process runs. This covers `cycle.lock` in an `Exclusive` directory.
+3. Point a lock or slot path that is a symlink at the file itself, and run the process as the user that owns its lock files.
+
 ## Upgrading to v3.0.0-dev.11
 
 `Observer.Transition` and `Observer.SlotWait` now run on one goroutine `Run` starts, in the order the transitions and waits happened, and `Run` returns once each has run. A panic in either ends the process instead of reaching the call that caused the transition. Make this edit:

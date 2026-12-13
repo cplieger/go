@@ -4,11 +4,11 @@ This page covers how scheduler stops two runs of one job from overlapping when t
 
 ## The overlap guard
 
-`TryLock(path)` takes a non-blocking `flock(2)` lock on a file, creating the file when it is absent, and `Unlock` releases it. The lock serializes runs within one process, such as a startup run racing a tick, and across processes, such as a `docker exec` trigger racing the loop. When another holder owns the lock, `TryLock` returns `ok == false` with no error.
+`TryLock(path)` takes a non-blocking exclusive lease on a lock file through filesafe's `TryLease`, creating the file at mode 0600 when it is absent, and `Unlock` releases it. A lease is a `flock(2)` lock. The lock serializes runs within one process, such as a startup run racing a tick, and across processes, such as a `docker exec` trigger racing the loop. When another holder owns the lock, `TryLock` returns `ok == false` with no error.
 
-Each acquisition writes the current time into the file. `ReadHolder(path)` reads it back, so a contender can report how long the current holder has run. That value is for logs only and never affects locking.
+Each acquisition writes the current time into `<path>.holder` beside the lock file, since a lease never writes its own lock file. `ReadHolder(path)` reads it back, so a contender can report how long the current holder has run. That value is for logs only and never affects locking.
 
-Put the lock file where untrusted local users cannot write, such as a container-private directory, never a shared host `/tmp`. The file is opened following symlinks, so a planted symlink would be overwritten.
+Put the lock file in a directory only the lock's users can write, such as a container-private directory, never a shared host `/tmp`. `TryLock` refuses a symlink, a file that is not regular, a file another user owns and a file with group or other access at the path, each an `*Error` matching filesafe's `ErrSymlinkTarget`, `ErrNotRegular`, `ErrNotOwned` or `ErrModeTooOpen`. A lock file replaced during the attempt is `ErrRaced`, which a later call resolves. filesafe's [leases page](https://github.com/cplieger/go/blob/main/filesafe/docs/leases.md) states what the lease guarantees.
 
 With `TryLock` alone, a trigger that arrives mid-run is refused. `Exclusive` queues it as a rerun instead.
 
@@ -52,7 +52,7 @@ A lock, queue or slot file failure is an `*Error`. Its message names the operati
 
 The lock is a `flock(2)` on `cycle.lock` in the directory, so the kernel releases it when the holding process dies. A crashed run never blocks the scheduler, and a queue counter left by a crash is cleared at the next acquisition. `Pending` reports the queued request count, and `ReadHolder` on `ExclusiveLockName` reports when the current cycle started.
 
-The directory must exist. Both files stay in it for good, because deleting a locked file would let a second opener lock a different file. The same symlink caution as `TryLock` applies to the directory.
+The directory must exist. `cycle.lock`, `cycle.lock.holder`, `cycle.queued` and `cycle.queued.lock` stay in it for good, because deleting a lock file would let a second opener lock a different file. The same placement rule as `TryLock` applies to the directory.
 
 ## Deferral rules
 
@@ -79,6 +79,6 @@ Three rules are deliberate. A deferred request stays in the counter for the next
 
 ## Custom coalescing state
 
-The counter under the queue is exported as `SlotFile`. It stores one payload of bytes, shared across processes through one file, and changes it by read-modify-write transactions under a short exclusive `flock` on the file itself. Build on it when your coalescing state needs more than a count.
+The counter under the queue is exported as `SlotFile`. It stores one payload of bytes, shared across processes through one file, and changes it by read-modify-write transactions under a short exclusive lease on `<path>.lock` beside it. Build on it when your coalescing state needs more than a count.
 
-`SlotFile` owns only the transaction. It creates the file on first use, takes a blocking lock, skips the write when the bytes are unchanged and never deletes a live slot. What the bytes mean, how concurrent requests merge and when a request counts as served are your policy. Your parser must read torn or unreadable bytes as the zero value, because a crash mid-write can tear the slot.
+`SlotFile` owns only the transaction. It creates the lock file on first use, waits for the lease, and skips the write when the bytes are unchanged. A write replaces the slot through an fsynced temp file renamed over it at mode 0600, so a crash never tears it, and refuses a symlink or special file at the slot's path and a payload over 64 KiB. A missing slot, or one over 64 KiB, reads as empty. What the bytes mean, how concurrent requests merge and when a request counts as served are your policy. Your parser must read unreadable bytes as the zero value, because anything that can write the file can scribble on it.
