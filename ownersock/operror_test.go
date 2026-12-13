@@ -139,7 +139,7 @@ func TestConnectionErrorsRenderNoPath(t *testing.T) {
 	if server == nil {
 		t.FailNow()
 	}
-	cc := &clientConn{Conn: client, decided: make(chan struct{}), path: path}
+	cc := &clientConn{Conn: client, decided: make(chan struct{})}
 	// A deadline that has passed fails a live connection's write and read
 	// with a timeout, the errors a closed one never returns.
 	past := time.Now().Add(-time.Second)

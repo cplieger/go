@@ -26,8 +26,7 @@ const (
 )
 
 // The hints an [*Error] carries, each a sentence a command-line tool prints
-// as it is. None names the socket path: [Error.Path] carries it, and the
-// caller passed it to [Client].
+// as it is. None names the socket path, which the caller passed to [Client].
 const (
 	deniedHint = "only the server's user can use the admin socket; " +
 		"run the command as that user (docker exec --user <PUID>:<PGID>)"
@@ -47,32 +46,30 @@ func osReason(err error) string {
 }
 
 // Error is a [Client] failure with a stable code and a hint a command-line
-// tool can print as it is. Err is the cause and matches with errors.Is.
+// tool can print as it is. Its cause matches with errors.Is and errors.As.
+// It holds no exported path or cause, so no rendering of the struct, such
+// as json.Marshal or %#v, shows the socket path the caller passed.
 type Error struct {
-	Err  error
-	Code string
-	Hint string
-	// Path is the socket the dial was for. Error never renders it: a caller
-	// that logs an error logs no path it did not choose to log, and the
-	// caller passed this one to [Client].
-	Path string
+	cause error
+	Code  string
+	Hint  string
 }
 
 // Error renders the code, the hint and the operating system's reason for
-// Err. It renders neither Path nor Err's own text.
+// the cause, never the cause's own text, which names the socket path.
 func (e *Error) Error() string {
 	msg := "ownersock: " + e.Code
 	if e.Hint != "" {
 		msg += ": " + e.Hint
 	}
-	if reason := osReason(e.Err); reason != "" {
+	if reason := osReason(e.cause); reason != "" {
 		msg += ": " + reason
 	}
 	return msg
 }
 
 // Unwrap returns the cause.
-func (e *Error) Unwrap() error { return e.Err }
+func (e *Error) Unwrap() error { return e.cause }
 
 // Client returns an *http.Client that dials the socket at path whatever a
 // request's host, with keep-alives off so each request has its own
@@ -89,22 +86,22 @@ func Client(path string) *http.Client {
 			}
 			c, err := (&net.Dialer{}).DialContext(ctx, "unix", path)
 			if err != nil {
-				return nil, dialError(path, err)
+				return nil, dialError(err)
 			}
-			return &clientConn{Conn: c, path: path, decided: make(chan struct{})}, nil
+			return &clientConn{Conn: c, decided: make(chan struct{})}, nil
 		},
 		DisableKeepAlives: true,
 	}}
 }
 
-func dialError(path string, err error) error {
+func dialError(err error) error {
 	switch {
 	case errors.Is(err, syscall.EACCES):
-		return &Error{Code: CodeDenied, Hint: deniedHint, Path: path, Err: err}
+		return &Error{Code: CodeDenied, Hint: deniedHint, cause: err}
 	case errors.Is(err, syscall.ENOENT), errors.Is(err, syscall.ECONNREFUSED):
-		return &Error{Code: CodeUnavailable, Hint: unavailableHint, Path: path, Err: err}
+		return &Error{Code: CodeUnavailable, Hint: unavailableHint, cause: err}
 	}
-	return &Error{Code: CodeDialFailed, Hint: dialFailedHint, Path: path, Err: err}
+	return &Error{Code: CodeDialFailed, Hint: dialFailedHint, cause: err}
 }
 
 // verdictWait bounds how long a failed write waits for the first read's
@@ -122,7 +119,6 @@ type clientConn struct {
 	net.Conn
 	refusal error
 	decided chan struct{}
-	path    string
 	once    sync.Once
 }
 
@@ -131,7 +127,7 @@ func (c *clientConn) Read(p []byte) (int, error) {
 	if n > 0 || err != nil {
 		c.once.Do(func() {
 			if n == 0 && closedByPeer(err) {
-				c.refusal = &Error{Code: CodePeerRefused, Hint: deniedHint, Path: c.path, Err: err}
+				c.refusal = &Error{Code: CodePeerRefused, Hint: deniedHint, cause: err}
 			}
 			close(c.decided)
 		})
