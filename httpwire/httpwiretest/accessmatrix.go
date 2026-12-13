@@ -204,8 +204,8 @@ func (m *matrix) cell(ep *httpwire.Endpoint, c Credential) {
 		m.ranAs(at, ep, c, rec)
 		return
 	}
-	if want == codeNotRun || want == codeInternal {
-		m.t.Errorf("%s: Expect gives %s, which the binder answers too, so the matrix cannot tell the guard's answer from the binder's", at, want)
+	if want == codeNotRun || want == codeInternal || want == codeAccountMismatch {
+		m.t.Errorf("%s: Expect gives %s, which only the binder answers", at, want)
 		return
 	}
 	spec, ok := m.catalog.Lookup(want)
