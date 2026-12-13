@@ -7,10 +7,10 @@ import (
 	"testing"
 )
 
-// FuzzParseDestinations_everyEntryAccounted splits its input into entries at newlines: the
-// refused positions ascend inside the list, nil when there are none, they
-// and the kept entries account for every entry, and each kept entry, in
-// order, admits its own URL.
+// FuzzParseDestinations_everyEntryAccounted splits its input into entries
+// at newlines: the refused positions ascend inside the list, nil when there
+// are none, they and the kept entries account for every entry, and each
+// kept entry, in order, admits its own URL.
 func FuzzParseDestinations_everyEntryAccounted(f *testing.F) {
 	for _, seed := range []string{
 		"",
