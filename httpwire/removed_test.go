@@ -450,3 +450,18 @@ func TestNoRecordCrossChecks(t *testing.T) {
 		}
 	}
 }
+
+// Permission is checked at admission only (replay-record "Permission is
+// checked at admission only", SIMP-15), so a record names no scope and no
+// replay-time check is left to call.
+func TestNoPermissionAtReplay(t *testing.T) {
+	declared := packageDecls(t)
+	for _, name := range []string{"ReplayCheck", "SetReplayScope", "RequestScope"} {
+		if path, ok := declared[name]; ok {
+			t.Errorf("%s: %s is still declared", path, name)
+		}
+	}
+	if _, ok := reflect.TypeFor[httpwire.KeptAnswer]().FieldByName("Scope"); ok {
+		t.Error("KeptAnswer still has Scope")
+	}
+}

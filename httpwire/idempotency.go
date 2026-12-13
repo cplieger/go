@@ -54,8 +54,6 @@ type KeptAnswer struct {
 	Location    string
 	// Code is a refusal's envelope code; empty on a success.
 	Code errcode.Code
-	// Scope names what the answer discloses, for a row's ReplayCheck.
-	Scope string
 	// RunID is the request id of the run that produced the answer.
 	RunID string
 	Body  []byte
