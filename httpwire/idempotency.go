@@ -124,9 +124,6 @@ func Idempotency(ctx context.Context) (c IdempotencyCall, ok bool) {
 // IdempotencyPolicy is a Keyed row's published policy, its OpenAPI
 // operation's x-idempotency member.
 type IdempotencyPolicy struct {
-	Scope  string `json:"scope"`
-	Kept   string `json:"kept"`
-	Result string `json:"result,omitempty"`
 	// WindowS is the row's Window in whole seconds, rounded down.
 	WindowS int64 `json:"window_s"`
 }
@@ -140,9 +137,6 @@ func PolicyOf(ep *Endpoint) (p IdempotencyPolicy, ok bool) {
 	}
 	return IdempotencyPolicy{
 		WindowS: int64(ep.Window / time.Second),
-		Scope:   "credential,operation",
-		Kept:    "success_and_refusals",
-		Result:  ep.Result,
 	}, true
 }
 

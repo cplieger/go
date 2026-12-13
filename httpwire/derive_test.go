@@ -157,7 +157,7 @@ func fixtureTable(t *testing.T) *httpwire.Table {
 				Name: "jobs.start", Method: http.MethodPost, Path: "/jobs", Summary: "Start a job", Description: "Starts a job.",
 				Request: reflect.TypeFor[startRequest](), Response: reflect.TypeFor[job](), Status: http.StatusAccepted,
 				Access: httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session"}, Scope: "operate"}, Codes: []errcode.Code{"job_busy"},
-				Keyed: true, Window: 24 * time.Hour, Result: "jobs.list",
+				Keyed: true, Window: 24 * time.Hour,
 				Reasons: map[errcode.Code]httpwire.ReasonSet{"job_busy": {Listed: []string{"running"}}},
 			},
 			{
@@ -686,16 +686,13 @@ func TestDeriveAcceptsAccessForms(t *testing.T) {
 
 func TestDeriveRefusesKeyedAndHeldRows(t *testing.T) {
 	runRefusals(t, map[string]refusal{
-		"keyed public":         {edit("auth.sso", func(e *httpwire.Endpoint) { e.Keyed = true }), []string{`row "auth.sso"`, "Keyed", "Public"}},
-		"keyed stream":         {edit("live.stream", func(e *httpwire.Endpoint) { e.Keyed = true }), []string{`row "live.stream"`, "Keyed", "Stream"}},
-		"keyed shown once":     {edit("jobs.start", func(e *httpwire.Endpoint) { e.ShownOnce = true }), []string{`row "jobs.start"`, "ShownOnce"}},
-		"window not keyed":     {edit("settings.save", func(e *httpwire.Endpoint) { e.Window = time.Hour }), []string{`row "settings.save"`, "Window"}},
-		"window under minute":  {edit("jobs.start", func(e *httpwire.Endpoint) { e.Window = 59 * time.Second }), []string{`row "jobs.start"`, "Window"}},
-		"window over 7 days":   {edit("jobs.start", func(e *httpwire.Endpoint) { e.Window = 7*24*time.Hour + time.Second }), []string{`row "jobs.start"`, "Window"}},
-		"result not keyed":     {edit("settings.save", func(e *httpwire.Endpoint) { e.Result = "jobs.list" }), []string{`row "settings.save"`, "Result"}},
-		"result names nothing": {edit("jobs.start", func(e *httpwire.Endpoint) { e.Result = "jobs.gone" }), []string{`row "jobs.start"`, `"jobs.gone"`}},
-		"result is a write":    {edit("jobs.start", func(e *httpwire.Endpoint) { e.Result = "settings.save" }), []string{`row "jobs.start"`, `"settings.save"`}},
-		"keyed read":           {edit("jobs.get", func(e *httpwire.Endpoint) { e.Keyed = true }), []string{`row "jobs.get"`, "Keyed", "read"}},
+		"keyed public":        {edit("auth.sso", func(e *httpwire.Endpoint) { e.Keyed = true }), []string{`row "auth.sso"`, "Keyed", "Public"}},
+		"keyed stream":        {edit("live.stream", func(e *httpwire.Endpoint) { e.Keyed = true }), []string{`row "live.stream"`, "Keyed", "Stream"}},
+		"keyed shown once":    {edit("jobs.start", func(e *httpwire.Endpoint) { e.ShownOnce = true }), []string{`row "jobs.start"`, "ShownOnce"}},
+		"window not keyed":    {edit("settings.save", func(e *httpwire.Endpoint) { e.Window = time.Hour }), []string{`row "settings.save"`, "Window"}},
+		"window under minute": {edit("jobs.start", func(e *httpwire.Endpoint) { e.Window = 59 * time.Second }), []string{`row "jobs.start"`, "Window"}},
+		"window over 7 days":  {edit("jobs.start", func(e *httpwire.Endpoint) { e.Window = 7*24*time.Hour + time.Second }), []string{`row "jobs.start"`, "Window"}},
+		"keyed read":          {edit("jobs.get", func(e *httpwire.Endpoint) { e.Keyed = true }), []string{`row "jobs.get"`, "Keyed", "read"}},
 		"keyed raw": {addRow(httpwire.Endpoint{
 			Name: "files.put", Method: http.MethodPost, Path: "/files", Kind: httpwire.Raw, ContentTypes: []string{"text/plain"}, Keyed: true,
 		}), []string{`row "files.put"`, "Keyed", "Raw"}},
@@ -802,7 +799,6 @@ func TestDeriveAcceptsKeyedBounds(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			tb := fixtureTable(t)
 			row(tb, "jobs.start").Window = w
-			row(tb, "jobs.start").Result = "jobs.get"
 			if _, err := httpwire.Derive(tb, guardCodes); err != nil {
 				t.Errorf("Derive = %v, want nil", err)
 			}

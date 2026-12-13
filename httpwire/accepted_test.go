@@ -14,7 +14,7 @@ import (
 // Content-Type, beside the 204; every other status still needs a body.
 func TestABodiless202(t *testing.T) {
 	bodiless := func(e *httpwire.Endpoint) {
-		e.Keyed, e.Window, e.Result = false, 0, ""
+		e.Keyed, e.Window = false, 0
 		e.Response, e.Status = nil, http.StatusAccepted
 	}
 	for name, tc := range map[string]struct {
@@ -30,7 +30,7 @@ func TestABodiless202(t *testing.T) {
 		},
 		"an extra 202 with none beside a body": {
 			edit: func(e *httpwire.Endpoint) {
-				e.Keyed, e.Window, e.Result = false, 0, ""
+				e.Keyed, e.Window = false, 0
 				e.Status, e.Successes = http.StatusCreated, []httpwire.Success{{Status: http.StatusAccepted}}
 			},
 			bind: httpwire.Bind("jobs.start", func(context.Context, httpwire.Call[noP, noQ, startRequest, noH]) (httpwire.Status[job], error) {
@@ -39,7 +39,7 @@ func TestABodiless202(t *testing.T) {
 		},
 		"a 202 with no Response on a Raw row": {
 			edit: func(e *httpwire.Endpoint) {
-				e.Keyed, e.Window, e.Result = false, 0, ""
+				e.Keyed, e.Window = false, 0
 				e.Kind, e.Response, e.ContentTypes = httpwire.Raw, nil, []string{"text/csv"}
 				e.Successes = []httpwire.Success{{Status: http.StatusAccepted}}
 			},

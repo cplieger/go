@@ -205,10 +205,7 @@
         ],
         "summary": "Start a job",
         "x-idempotency": {
-          "kept": "success_and_refusals",
-          "scope": "credential,operation",
-          "window_s": 86400,
-          "result": "jobs.list"
+          "window_s": 86400
         }
       }
     },

@@ -70,9 +70,9 @@ func derive(t *Table, guardCodes func(Access) []errcode.Code) (*Table, []error) 
 	c.offered = c.schemes()
 	c.feed()
 	refs := c.rows()
-	names := c.names(refs)
+	c.names(refs)
 	for _, ep := range refs {
-		c.row(ep, names)
+		c.row(ep)
 	}
 	c.patterns(refs)
 	c.feedRow(refs)
@@ -374,8 +374,8 @@ func (c *tableChecker) rows() []*Endpoint {
 	return refs
 }
 
-// names checks each name once and answers every row by name.
-func (c *tableChecker) names(refs []*Endpoint) map[string]*Endpoint {
+// names checks each row's name and that no two rows share one.
+func (c *tableChecker) names(refs []*Endpoint) {
 	byName := map[string]*Endpoint{}
 	for _, ep := range refs {
 		name := ep.Name
@@ -390,10 +390,9 @@ func (c *tableChecker) names(refs []*Endpoint) map[string]*Endpoint {
 			byName[name] = ep
 		}
 	}
-	return byName
 }
 
-func (c *tableChecker) row(ep *Endpoint, names map[string]*Endpoint) {
+func (c *tableChecker) row(ep *Endpoint) {
 	at := rowAt(ep)
 	c.shape(ep, at)
 	c.textParts(ep, at)
@@ -403,7 +402,7 @@ func (c *tableChecker) row(ep *Endpoint, names map[string]*Endpoint) {
 		c.fail("%s: %s", at, p)
 	}
 	c.rowSchemes(ep.Access, at)
-	c.keyed(ep, at, names)
+	c.keyed(ep, at)
 	if ep.Held && ep.Kind != JSON {
 		c.fail("%s: a Held row is a JSON row", at)
 	}
@@ -797,7 +796,7 @@ func scopeProblem(a Access) string {
 	return ""
 }
 
-func (c *tableChecker) keyed(ep *Endpoint, at string, names map[string]*Endpoint) {
+func (c *tableChecker) keyed(ep *Endpoint, at string) {
 	if p := keyedProblem(ep); p != "" {
 		c.fail("%s: a Keyed row is not %s", at, p)
 	} else if ep.Keyed {
@@ -805,9 +804,6 @@ func (c *tableChecker) keyed(ep *Endpoint, at string, names map[string]*Endpoint
 	}
 	if ep.Window != 0 && (!ep.Keyed || ep.Window < minWindow || ep.Window > maxWindow) {
 		c.fail("%s: Window %v is set only on a Keyed row, from 1 minute to 7 days", at, ep.Window)
-	}
-	if r := names[ep.Result]; ep.Result != "" && (!ep.Keyed || r == nil || r.Method != http.MethodGet) {
-		c.fail("%s: Result %q is set only on a Keyed row and names a GET row", at, ep.Result)
 	}
 }
 

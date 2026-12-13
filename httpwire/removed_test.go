@@ -492,3 +492,23 @@ func TestNoStoreRegistryOrObserver(t *testing.T) {
 		t.Error("IdempotencyOptions still has Observer")
 	}
 }
+
+// A Keyed row names no result read, and x-idempotency publishes the row's
+// window only, since its scope and what it keeps are the same on every row
+// (RULINGS addendum 5 Dec 11:3x; simplify-build-delta "Endpoint.Result",
+// "x-idempotency").
+func TestNoResultOrConstantPolicy(t *testing.T) {
+	for _, c := range []struct {
+		typ   reflect.Type
+		field string
+	}{
+		{reflect.TypeFor[httpwire.Endpoint](), "Result"},
+		{reflect.TypeFor[httpwire.IdempotencyPolicy](), "Scope"},
+		{reflect.TypeFor[httpwire.IdempotencyPolicy](), "Kept"},
+		{reflect.TypeFor[httpwire.IdempotencyPolicy](), "Result"},
+	} {
+		if _, ok := c.typ.FieldByName(c.field); ok {
+			t.Errorf("%s still has %s", c.typ, c.field)
+		}
+	}
+}

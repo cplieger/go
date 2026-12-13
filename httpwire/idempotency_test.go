@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
-	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -65,8 +64,7 @@ var keyedSpecs = map[errcode.Code]httpwire.Spec{
 }
 
 // keyedTable holds Keyed rows of each shape: one with two success
-// statuses, one with a Result read and one without, an IfMatch one, and
-// rows that are not Keyed.
+// statuses, a 202 one, an IfMatch one, and rows that are not Keyed.
 
 var jobSizeMax int64 = 1 << 53
 
@@ -88,7 +86,7 @@ func keyedTable(t testing.TB) *httpwire.Table {
 				Name: "users.register", Method: http.MethodPost, Path: "/users", Summary: "Register a user", Description: "Register a user.",
 				Request: reflect.TypeFor[regBody](), Response: reflect.TypeFor[account](), Status: http.StatusCreated,
 				Successes: []httpwire.Success{{Status: http.StatusOK, Response: reflect.TypeFor[account]()}},
-				Access:    session, Keyed: true, Result: "users.read",
+				Access:    session, Keyed: true,
 			},
 			{
 				Name: "jobs.read", Method: http.MethodGet, Path: "/jobs", Summary: "Read the jobs", Description: "Read the jobs.",
@@ -97,7 +95,7 @@ func keyedTable(t testing.TB) *httpwire.Table {
 			{
 				Name: "jobs.start", Method: http.MethodPost, Path: "/jobs", Summary: "Start a job", Description: "Start a job.",
 				Request: reflect.TypeFor[jobBody](), Response: reflect.TypeFor[jobAnswer](), Status: http.StatusAccepted,
-				Access: session, Keyed: true, Result: "jobs.read", Codes: jobCodes,
+				Access: session, Keyed: true, Codes: jobCodes,
 			},
 			{
 				Name: "jobs.quick", Method: http.MethodPost, Path: "/jobs/quick", Summary: "Run a quick job", Description: "Run a quick job.",
@@ -277,17 +275,9 @@ func buildKeyedDoc(t testing.TB, io httpwire.IdempotencyOptions, edit func(*http
 	return api, kf, err
 }
 
-// policy is a Keyed operation's x-idempotency: the window in seconds, the
-// fixed scope and kept members, and extra (result).
-func policy(windowS int, extra map[string]any) map[string]any {
-	p := map[string]any{"window_s": windowS, "scope": "credential,operation", "kept": "success_and_refusals"}
-	maps.Copy(p, extra)
-	return p
-}
-
 // publishPolicies writes into doc each Keyed row's policy as the client
 // generator publishes it: the row's window, else the table's, else 10
-// minutes, with result when the row sets it.
+// minutes.
 func publishPolicies(t testing.TB, doc []byte, tb *httpwire.Table) []byte {
 	t.Helper()
 	var d map[string]any
@@ -299,12 +289,8 @@ func publishPolicies(t testing.TB, doc []byte, tb *httpwire.Table) []byte {
 			continue
 		}
 		window := cmp.Or(ep.Window, tb.Window, 10*time.Minute)
-		extra := map[string]any{}
-		if ep.Result != "" {
-			extra["result"] = ep.Result
-		}
 		op := d["paths"].(map[string]any)[tb.Prefix+ep.Path].(map[string]any)[strings.ToLower(ep.Method)].(map[string]any)
-		op["x-idempotency"] = policy(int(window/time.Second), extra)
+		op["x-idempotency"] = map[string]any{"window_s": int(window / time.Second)}
 	}
 	b, err := json.Marshal(d)
 	if err != nil {

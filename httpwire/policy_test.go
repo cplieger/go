@@ -59,20 +59,16 @@ func TestPolicyOfIsTheDocumentsPolicy(t *testing.T) {
 }
 
 func TestPolicyOfMembers(t *testing.T) {
-	ep := httpwire.Endpoint{Keyed: true, Window: 90*time.Second + 999*time.Millisecond, Result: "jobs.read"}
+	ep := httpwire.Endpoint{Keyed: true, Window: 90*time.Second + 999*time.Millisecond}
 	p, ok := httpwire.PolicyOf(&ep)
-	want := httpwire.IdempotencyPolicy{
-		WindowS: 90, Scope: "credential,operation", Kept: "success_and_refusals",
-		Result: "jobs.read",
-	}
-	if !ok || p != want {
+	if want := (httpwire.IdempotencyPolicy{WindowS: 90}); !ok || p != want {
 		t.Errorf("PolicyOf = %+v, %v; want %+v", p, ok, want)
 	}
 	got, err := json.Marshal(p)
 	if err != nil {
 		t.Fatal(err)
 	}
-	const wantJSON = `{"window_s":90,"scope":"credential,operation","kept":"success_and_refusals","result":"jobs.read"}`
+	const wantJSON = `{"window_s":90}`
 	if !jsonSame(t, got, []byte(wantJSON)) {
 		t.Errorf("as JSON %s, want %s", got, wantJSON)
 	}

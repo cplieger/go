@@ -111,7 +111,7 @@ func TestASingleStatusRowSendsLocation(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			c := newCase(t)
 			ep := row(c.tb, "jobs.start")
-			ep.Keyed, ep.Window, ep.Result = false, 0, ""
+			ep.Keyed, ep.Window = false, 0
 			ep.Status = tc.status
 			c.binds["jobs.start"] = httpwire.Bind("jobs.start", func(context.Context, httpwire.Call[noP, noQ, startRequest, noH]) (httpwire.Status[job], error) {
 				return tc.answer, nil
@@ -127,7 +127,7 @@ func TestASingleStatusRowSendsLocation(t *testing.T) {
 func TestASingleBodilessStatusRowSendsLocation(t *testing.T) {
 	c := newCase(t)
 	ep := row(c.tb, "jobs.start")
-	ep.Keyed, ep.Window, ep.Result, ep.Response = false, 0, "", nil
+	ep.Keyed, ep.Window, ep.Response = false, 0, nil
 	c.binds["jobs.start"] = httpwire.Bind("jobs.start", func(context.Context, httpwire.Call[noP, noQ, startRequest, noH]) (httpwire.Status[httpwire.None], error) {
 		return httpwire.Status[httpwire.None]{Location: "/api/jobs/new", ETag: `"r1"`}, nil
 	})
@@ -165,7 +165,7 @@ func TestStatusCarriesLocationAndETag(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			c := newCase(t)
 			ep := row(c.tb, "jobs.start")
-			ep.Keyed, ep.Window, ep.Result = false, 0, ""
+			ep.Keyed, ep.Window = false, 0
 			ep.Status = http.StatusCreated
 			ep.Successes = []httpwire.Success{{Status: http.StatusOK, Response: reflect.TypeFor[job]()}, {Status: http.StatusNoContent}}
 			sink := &logSink{}

@@ -37,9 +37,6 @@ type Endpoint struct {
 	// parameters, on a write with no Request. A row with neither takes no
 	// body: its handler reads an empty one.
 	RequestTypes []string
-	// Result names the read row that returns a Keyed row's result, which a
-	// client reads when it cannot tell whether its write ran.
-	Result string
 	// Adapter names the adapter whose row this is: an adapter library sets it
 	// to its Adapter's Name on each of its rows, and an app's own row leaves
 	// it "". Derive refuses an adapter's row naming another, and a table row
