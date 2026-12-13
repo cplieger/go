@@ -28,12 +28,12 @@ Every line measure logs has a new message, the event name listed in [Log events]
 
 ## Upgrading to v3.0.0-dev.1
 
-These changes ship first in `measure/v3.0.0-dev.1`. A collect function now returns an error, and a failed read is said only by returning it, so a collector can no longer forget to keep its last good series. The registry also lists its declarations.
+These changes ship first in `measure/v3.0.0-dev.1`. A collect function now returns an error, and a failed read is said only by returning it. So a collector can no longer forget to keep its last good series. The registry also lists its declarations.
 
 1. Change every import of `github.com/cplieger/go/measure/v2` to `github.com/cplieger/go/measure/v3`, and the `require` line in your `go.mod` to `github.com/cplieger/go/measure/v3 v3.0.0-dev.1`.
 2. Give every function you pass to `NewCollector` the signature `func(ctx context.Context, e *measure.Emitter) error`, and end it with `return nil`. A run that returns nil serves what it emitted, as a run that did not call `Keep` did before.
-3. Replace each `e.Keep(err)` with `return err`. A run that returns an error serves the collector's last successful run again, or nothing before its first, exactly as `Keep` did, and `Emitter.Keep` is gone.
-4. Where a collect function's read can fail and it emitted nothing or a partial run on that error, decide which you mean. Return the error to keep serving the last good run, which keeps a firing alert from resolving on a read that told it nothing. Return nil after emitting a series that reports the failure itself, such as an `up` gauge at 0, when that series is what your alerts read.
+3. Replace each `e.Keep(err)` with `return err`. A run that returns an error serves the collector's last successful run again, or nothing before its first, exactly as `Keep` did. `Emitter.Keep` is gone.
+4. Where a collect function's read can fail and it emitted nothing or a partial run on that error, decide which you mean. Return the error to keep serving the last good run, which keeps a firing alert from resolving on a read that told it nothing. When a series that reports the failure itself is what your alerts read, return nil after emitting it. An example is an `up` gauge at 0.
 5. The failed-read warning's `cause` attribute is `deadline`, `canceled` or `other`. The `none` class is gone, since a nil error is a successful run.
 6. New: `Registry.Declarations()` returns every registered declaration in registration order, each with its registered name and label names, whether or not it has a series yet. It needs no change on your side.
 
@@ -41,11 +41,21 @@ These changes ship first in `measure/v3.0.0-dev.1`. A collect function now retur
 
 These changes ship first in `measure/v2.2.0-dev.1`, the next dev tag above the highest stable tag, `measure/v2.1.0`.
 
-1. Every refused declaration returns the new type `*measure.DeclarationError`, carrying the exported field `Problem` and the accessors `Metric()` and `Value()`. That is every refusal `docs/declarations.md` lists plus an invalid metric or label name, a reserved prefix, a duplicate label, an empty, invalid or duplicate state, an invalid registry prefix, a bad histogram bucket bound, the reserved `le` label, more than 8 labels, a family-name collision, a desc declared twice or owned elsewhere, and `GatherOf` on an unregistered declaration. Its message is `measure: <problem>` and names neither the metric nor the value, and neither does any default rendering of the error, because both operands sit in unexported fields. Reach them with `errors.As` and then the accessors. `MustRegister` panics with the same value. Update a test that matches the old message text.
-2. The label-sanitisation warning carries `label_index`, the repaired value's position in the declared label list, in place of `metric` and `value`, which held the metric's name and the repaired value. No warning carries a metric name, a label name or a help string: all three are declaration text.
+1. Every refused declaration returns the new type `*measure.DeclarationError`, carrying the exported field `Problem` and the accessors `Metric()` and `Value()`. That is every refusal `docs/declarations.md` lists, plus these:
+   - An invalid metric or label name, a reserved prefix or a duplicate label.
+   - An empty, invalid or duplicate state.
+   - An invalid registry prefix.
+   - A bad histogram bucket bound, the reserved `le` label or more than 8 labels.
+   - A family-name collision, or a desc declared twice or owned elsewhere.
+   - `GatherOf` on an unregistered declaration.
+
+   Its message is `measure: <problem>` and names neither the metric nor the value. Neither does any default rendering of the error, because both operands sit in unexported fields. Reach them with `errors.As` and then the accessors. `MustRegister` panics with the same value. Update a test that matches the old message text.
+2. The label-sanitisation warning carries `label_index`, the repaired value's position in the declared label list. It replaces `metric` and `value`, which held the metric's name and the repaired value. No warning carries a metric name, a label name or a help string: all three are declaration text.
 3. The help-sanitisation warning carries no attribute.
 4. The `Emitter.Keep` warning carries `cause`, the cause's class, in place of `error`, which held the cause itself. The class is `deadline`, `canceled`, `other` or `none`, and the cause's text is never logged.
 5. The dropped-record warning carries `problem`, the refusal's fixed text, in place of `metric` and `error`.
 6. The cardinality warning carries `series` alone.
-7. A collector problem is logged with `family_index`, the family's position in the collector's declaration order, in place of `family`. A problem no declared family owns, a sample emitted for a desc the collector does not declare, carries no position. The error `Gather` and `GatherOf` return reports a family the same way: `measure: collector family 2: 3 sample(s) dropped for <problem>`, by position in the descs you passed to `NewCollector` and no longer by registered name, with `an undeclared family` in place of a position for a problem no declared family owns. Update a test that matches a quoted family name.
-8. No warning truncates a value any more: the 256-byte cap on a repaired label value or help string in a warning is gone, because no warning carries either. measure still requires nothing outside the standard library.
+7. A collector problem is logged with `family_index`, the family's position in the collector's declaration order, in place of `family`. A problem no declared family owns, a sample emitted for a desc the collector does not declare, carries no position. The error `Gather` and `GatherOf` return reports a family the same way, as in `measure: collector family 2: 3 sample(s) dropped for <problem>`. It names the family by position in the descs you passed to `NewCollector`, no longer by registered name. A problem no declared family owns shows `an undeclared family` in place of a position.
+
+   Update a test that matches a quoted family name.
+8. No warning truncates a value any more. The 256-byte cap on a repaired label value or help string in a warning is gone, because no warning carries either. As before, measure requires nothing outside the standard library.
