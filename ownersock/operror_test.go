@@ -178,8 +178,12 @@ func TestConnectionErrorsRenderNoPath(t *testing.T) {
 			}
 		})
 	}
-	_ = cc.Close()
-	_ = server.Close()
+	if err := cc.Close(); err != nil {
+		t.Fatalf("client Close: %v", err)
+	}
+	if err := server.Close(); err != nil {
+		t.Fatalf("server Close: %v", err)
+	}
 	if err := ln.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
 	}
@@ -189,26 +193,71 @@ func TestConnectionErrorsRenderNoPath(t *testing.T) {
 	_, sread := server.Read(make([]byte, 1))
 	_, swrite := server.Write([]byte("x"))
 	_, aerr := ln.Accept()
-	for name, err := range map[string]error{
-		"client read":           cerr,
-		"client write":          werr,
-		"server read":           sread,
-		"server write":          swrite,
-		"Accept after Close":    aerr,
-		"second listener Close": ln.Close(),
-		"second server Close":   server.Close(),
+	sc, ok := server.(*conn)
+	if !ok {
+		t.Fatalf("Accept returned a %T, want the package's *conn", server)
+	}
+	// Each closed-socket error keeps the Op net/http reads: "read" makes a
+	// peer's reset a common read error, and "accept" keeps an Accept error
+	// what Serve retries or returns on.
+	for name, c := range map[string]struct {
+		err error
+		op  string
+	}{
+		"client read":                {cerr, "read"},
+		"client write":               {werr, "write"},
+		"client Close":               {cc.Close(), "close"},
+		"client SetDeadline":         {cc.SetDeadline(time.Time{}), "set"},
+		"client SetReadDeadline":     {cc.SetReadDeadline(time.Time{}), "set"},
+		"client SetWriteDeadline":    {cc.SetWriteDeadline(time.Time{}), "set"},
+		"server read":                {sread, "read"},
+		"server write":               {swrite, "write"},
+		"server Close":               {server.Close(), "close"},
+		"server CloseWrite":          {sc.CloseWrite(), "close"},
+		"server CloseRead":           {sc.CloseRead(), "close"},
+		"server SetDeadline":         {server.SetDeadline(time.Time{}), "set"},
+		"server SetReadDeadline":     {server.SetReadDeadline(time.Time{}), "set"},
+		"server SetWriteDeadline":    {server.SetWriteDeadline(time.Time{}), "set"},
+		"Accept after Close":         {aerr, "accept"},
+		"listener Close after Close": {ln.Close(), "close"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if err == nil {
+			if c.err == nil {
 				t.Fatal("no error, want one from a closed socket")
 			}
-			noSecret(t, err, "")
-			if !errors.Is(err, net.ErrClosed) {
-				t.Errorf("errors.Is(%v, net.ErrClosed) = false, want the cause kept", err)
+			noSecret(t, c.err, "")
+			if !errors.Is(c.err, net.ErrClosed) {
+				t.Errorf("errors.Is(%v, net.ErrClosed) = false, want the cause kept", c.err)
 			}
-			if _, ok := err.(*net.OpError); !ok { //nolint:errorlint // net/http asserts this exact type
-				t.Errorf("error is a %T, want a *net.OpError", err)
+			oe, ok := c.err.(*net.OpError) //nolint:errorlint // net/http asserts this exact type
+			if !ok {
+				t.Fatalf("error is a %T, want a *net.OpError", c.err)
+			}
+			if oe.Op != c.op || oe.Net != "unix" {
+				t.Errorf("Op, Net = %q, %q, want %q, \"unix\"", oe.Op, oe.Net, c.op)
 			}
 		})
+	}
+}
+
+// TestListenChmodRefusal makes the socket's mode change fail after a good
+// bind. The refusal is that one failure, path-free, and the listener it
+// closed adds nothing to it.
+func TestListenChmodRefusal(t *testing.T) {
+	_, path := secretSock(t)
+	old := chmod
+	chmod = func(name string, _ os.FileMode) error {
+		return &fs.PathError{Op: "chmod", Path: name, Err: syscall.EPERM}
+	}
+	t.Cleanup(func() { chmod = old })
+	_, err := Listen(Config{Path: path})
+	if !errors.Is(err, syscall.EPERM) {
+		t.Fatalf("Listen: %v, want the chmod's EPERM", err)
+	}
+	if got, want := err.Error(), "ownersock: setting the socket's mode: "+syscall.EPERM.Error(); got != want {
+		t.Errorf("Listen: %q, want exactly %q", got, want)
+	}
+	if _, err := os.Lstat(path); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("Lstat after the refusal: %v, want the socket removed with the listener", err)
 	}
 }

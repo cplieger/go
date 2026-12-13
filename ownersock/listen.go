@@ -50,6 +50,7 @@ var (
 	peerUID   = socketPeerUID
 	now       = time.Now
 	probeDial = (&net.Dialer{}).DialContext
+	chmod     = os.Chmod
 )
 
 // Listen creates c.Path's directory at 0700 if missing or proves an existing
@@ -86,7 +87,7 @@ func Listen(c Config) (net.Listener, error) {
 	// The socket is born with the umask's mode; the window before this chmod
 	// reaches no other non-root uid because the directory is already 0700 and
 	// ours, and Accept refuses root like any other uid but the server's.
-	if err := os.Chmod(path, 0o600); err != nil {
+	if err := chmod(path, 0o600); err != nil {
 		return nil, errors.Join(&opError{op: "setting the socket's mode", err: err}, wrapOp("closing the socket", ul.Close()))
 	}
 	logger := c.Logger
@@ -204,7 +205,7 @@ func wrapOp(op string, err error) error {
 // Accept; every other error, io.EOF included, is returned as it is.
 func withoutAddr(err error) error {
 	oe, ok := err.(*net.OpError) //nolint:errorlint // net returns the *net.OpError itself, and only that shape names an address
-	if !ok || oe.Source == nil && oe.Addr == nil {
+	if !ok {
 		return err
 	}
 	return &net.OpError{Op: oe.Op, Net: oe.Net, Err: oe.Err}
@@ -245,7 +246,7 @@ func (l *listener) Accept() (net.Conn, error) {
 		}
 		uid, err := l.peerUID(c)
 		if err == nil && uid == l.uid {
-			return &conn{UnixConn: c, uid: uid}, nil
+			return &conn{c: c, uid: uid}, nil
 		}
 		if err != nil {
 			uid = -1
@@ -294,23 +295,31 @@ func (l *listener) warn(uid int, cause error) {
 
 // conn is a connection Accept peer-checked; ConnContext recognises it.
 type conn struct {
-	*net.UnixConn
+	c   *net.UnixConn
 	uid int
 }
 
-// Read, Write and Close keep the socket path out of a connection's errors,
-// whose own text names the local address.
+// conn is a net.Conn and the closeWriter net/http asserts, and no more: a
+// *net.UnixConn method it promoted would return an error naming the path.
+// Every method that returns an error drops its addresses.
 func (c *conn) Read(p []byte) (int, error) {
-	n, err := c.UnixConn.Read(p)
+	n, err := c.c.Read(p)
 	return n, withoutAddr(err)
 }
 
 func (c *conn) Write(p []byte) (int, error) {
-	n, err := c.UnixConn.Write(p)
+	n, err := c.c.Write(p)
 	return n, withoutAddr(err)
 }
 
-func (c *conn) Close() error { return withoutAddr(c.UnixConn.Close()) }
+func (c *conn) Close() error                       { return withoutAddr(c.c.Close()) }
+func (c *conn) CloseWrite() error                  { return withoutAddr(c.c.CloseWrite()) }
+func (c *conn) CloseRead() error                   { return withoutAddr(c.c.CloseRead()) }
+func (c *conn) SetDeadline(t time.Time) error      { return withoutAddr(c.c.SetDeadline(t)) }
+func (c *conn) SetReadDeadline(t time.Time) error  { return withoutAddr(c.c.SetReadDeadline(t)) }
+func (c *conn) SetWriteDeadline(t time.Time) error { return withoutAddr(c.c.SetWriteDeadline(t)) }
+func (c *conn) LocalAddr() net.Addr                { return c.c.LocalAddr() }
+func (c *conn) RemoteAddr() net.Addr               { return c.c.RemoteAddr() }
 
 type peerKey struct{}
 
