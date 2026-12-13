@@ -20,13 +20,20 @@ type (
 	// its zero value holds nil.
 	promotedRefusal struct{ *codeRefusal }
 	deepRefusal     struct{ promotedRefusal }
-	ptrBytes        string
-	maxOnlyText     string
-	emptyBytes      string
-	negativeBytes   string
-	bytesInt        int64
-	countText       string
-	pageLike        struct {
+	// ptrPromotedRefusal has ptrRefusal's pointer-receiver Refusal only
+	// through its embedded pointer.
+	ptrPromotedRefusal struct{ *ptrRefusal }
+	// ifaceRefusal has Refusal only through its embedded interface, which
+	// its zero value holds nil.
+	ifaceRefusal  struct{ refuserIface }
+	refuserIface  interface{ Refusal() string }
+	ptrBytes      string
+	maxOnlyText   string
+	emptyBytes    string
+	negativeBytes string
+	bytesInt      int64
+	countText     string
+	pageLike      struct {
 		Limit itemNum `json:"limit"`
 	}
 	embedsPage struct {
@@ -139,6 +146,19 @@ func TestDeriveRefusesParamsAndQueryFields(t *testing.T) {
 				Code deepRefusal `json:"code"`
 			}]()
 		}), []string{`row "jobs.start": type httpwire_test.deepRefusal has Refusal only through a pointer`}},
+		// A Refusal reached only through an embedded pointer or interface
+		// is refused even when calling it on the zero value would not
+		// panic: Derive decides from the type (go-runtime-owner 9568).
+		"a pointer-receiver Refusal through an embedded pointer": {edit("jobs.start", func(ep *httpwire.Endpoint) {
+			ep.Request = reflect.TypeFor[struct {
+				Code ptrPromotedRefusal `json:"code"`
+			}]()
+		}), []string{`row "jobs.start": type httpwire_test.ptrPromotedRefusal has Refusal only through a pointer`}},
+		"a Refusal through an embedded interface": {edit("jobs.start", func(ep *httpwire.Endpoint) {
+			ep.Request = reflect.TypeFor[struct {
+				Code ifaceRefusal `json:"code"`
+			}]()
+		}), []string{`row "jobs.start": type httpwire_test.ifaceRefusal has Refusal only through a pointer`}},
 		"a Cursor outside Page": {query(reflect.TypeFor[struct {
 			After httpwire.Cursor `json:"after"`
 		}]()), []string{`row "jobs.all": Query field "after" is an httpwire.Cursor, which only an embedded httpwire.Page carries`}},
