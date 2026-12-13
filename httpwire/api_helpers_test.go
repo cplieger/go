@@ -113,6 +113,8 @@ func (g fixtureGuard) Admit(r *http.Request, _ string, a httpwire.Access, _ bool
 	switch {
 	case a.Class == httpwire.Public:
 		return httpwire.Admitted(r.Context(), httpwire.Anonymous(), "")
+	case r.Header.Get("Refuse") != "":
+		return httpwire.Refuse(httpwire.Anonymous(), &httpwire.Error{Code: "auth_required", Message: "sign in"}, `Cookie realm="fixture"`)
 	case scheme == "key":
 		return httpwire.Admitted(r.Context(), httpwire.KeyPrincipal(cred, nil), scheme)
 	}

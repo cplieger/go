@@ -37,7 +37,8 @@ This dev tag serves `Keyed` rows, which `New` refused before, lets a row ask a r
 
 ### Stored state
 
-1. A list cursor or a `Seal` handle sealed before the upgrade no longer opens, since httpwire now seals under its own derived key: a cursor answers `cursor_invalid`, so the client reads the list again from its first page, and a handle's `Open` answers `ErrSealed`. After a key rotation every open cursor and handle stops opening the same way, since the derived key holds no previous key.
+1. No earlier tag served a `Keyed` row, so a store holds no record to move: every record is written under this tag's `IdempotencyKey.Sum`, credential digest and body-bytes fingerprint.
+2. A list cursor or a `Seal` handle sealed before the upgrade no longer opens, since httpwire now seals under its own derived key: a cursor answers `cursor_invalid`, so the client reads the list again from its first page, and a handle's `Open` answers `ErrSealed`. After a key rotation every open cursor and handle stops opening the same way, since the derived key holds no previous key.
 
 ## Upgrading to v1.0.0-dev.50
 
