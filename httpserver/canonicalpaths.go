@@ -60,7 +60,7 @@ func canonicalPath(escaped string) bool {
 	}
 	for seg := range strings.SplitSeq(escaped, "/") {
 		for _, d := range encodedDots {
-			if strings.EqualFold(seg, d) {
+			if equalASCIIFold(seg, d) {
 				return false
 			}
 		}
