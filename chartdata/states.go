@@ -73,7 +73,7 @@ func NewStatesFrame(d measure.Declared, states []State, opts ...Option) (StatesF
 			continue
 		}
 		if decl.Kind == measure.KindStateSet && !slices.Contains(decl.States, s.Key) {
-			return StatesFrame{}, refusef(RuleShape, field+".key", "names %q, which %s does not declare", s.Key, decl.Name)
+			return StatesFrame{}, refuse(RuleShape, field+".key", "names a state the declaration does not declare")
 		}
 		key := s.Key
 		keys[i] = &key

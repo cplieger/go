@@ -74,11 +74,11 @@ func TestQuantilePanicsOnACallerError(t *testing.T) {
 		{"qNaN", edges, counts, math.NaN(), "is not from 0 to 1"},
 		{"countsShort", edges, counts[:3], 0.5, "3 counts for 3 edges"},
 		{"countsLong", edges, append(counts, 0), 0.5, "5 counts for 3 edges"},
-		{"edgeNaN", []float64{1, math.NaN(), 4}, counts, 0.5, "edges[1] NaN is not finite"},
-		{"edgeInfinite", []float64{1, 2, math.Inf(1)}, counts, 0.5, "edges[2] +Inf is not finite"},
-		{"edgeNegativeInfinite", []float64{math.Inf(-1), 2, 4}, counts, 0.5, "edges[0] -Inf is not finite"},
-		{"edgeRepeated", []float64{1, 2, 2}, counts, 0.5, "edges[2] 2 does not strictly increase"},
-		{"edgeDecreasing", []float64{1, 0, 4}, counts, 0.5, "edges[1] 0 does not strictly increase"},
+		{"edgeNaN", []float64{1, math.NaN(), 4}, counts, 0.5, "edges[1] is not finite"},
+		{"edgeInfinite", []float64{1, 2, math.Inf(1)}, counts, 0.5, "edges[2] is not finite"},
+		{"edgeNegativeInfinite", []float64{math.Inf(-1), 2, 4}, counts, 0.5, "edges[0] is not finite"},
+		{"edgeRepeated", []float64{1, 2, 2}, counts, 0.5, "edges[2] does not strictly increase"},
+		{"edgeDecreasing", []float64{1, 0, 4}, counts, 0.5, "edges[1] does not strictly increase"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

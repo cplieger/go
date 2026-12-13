@@ -58,7 +58,7 @@ func NewFlowFrame(d measure.Declared, f Flow, opts ...Option) (FlowFrame, error)
 
 func buildLinks(in []FlowLink, stages []string) ([]FrameFlowLink, error) {
 	links := make([]FrameFlowLink, len(in))
-	seen := make(map[[3]string]struct{}, len(in))
+	seen := make(map[[3]string]int, len(in))
 	for i, l := range in {
 		field := indexed("links", i)
 		stage, err := linkStage(field, l, stages)
@@ -66,10 +66,10 @@ func buildLinks(in []FlowLink, stages []string) ([]FrameFlowLink, error) {
 			return nil, err
 		}
 		join := [3]string{l.From, l.To, stage}
-		if _, dup := seen[join]; dup {
-			return nil, refusef(RuleDuplicate, field, "joins %q to %q again", l.From, l.To)
+		if j, dup := seen[join]; dup {
+			return nil, refusef(RuleDuplicate, field, "joins the same from and to nodes, in the same stage, as %s", indexed("links", j))
 		}
-		seen[join] = struct{}{}
+		seen[join] = i
 		if err := checkPart(field+".value", l.Value); err != nil {
 			return nil, err
 		}
@@ -113,16 +113,16 @@ func checkFlowNodes(nodes []string, links []FlowLink) error {
 		named[n] = false
 	}
 	for i, l := range links {
-		for _, end := range [2]string{l.From, l.To} {
-			if _, ok := named[end]; !ok {
-				return refusef(RuleShape, indexed("links", i), "names %q, which nodes does not list", end)
+		for _, end := range [2]struct{ node, which string }{{l.From, "from"}, {l.To, "to"}} {
+			if _, ok := named[end.node]; !ok {
+				return refusef(RuleShape, indexed("links", i), "names a %s node that nodes does not list", end.which)
 			}
-			named[end] = true
+			named[end.node] = true
 		}
 	}
 	for i, n := range nodes {
 		if !named[n] {
-			return refusef(RuleShape, indexed("nodes", i), "lists %q, which no link names", n)
+			return refuse(RuleShape, indexed("nodes", i), "lists a node that no link names")
 		}
 	}
 	return nil
@@ -147,7 +147,7 @@ func linkStage(field string, l FlowLink, stages []string) (string, error) {
 	i := slices.Index(stages, l.Stage)
 	switch {
 	case i < 0:
-		return "", refusef(RuleShape, field+".stage", "names %q, which stages does not list", l.Stage)
+		return "", refuse(RuleShape, field+".stage", "names a stage that stages does not list")
 	case i == len(stages)-1:
 		return "", refuse(RuleShape, field+".stage", "names the last stage, which has no next")
 	}

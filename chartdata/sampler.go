@@ -200,13 +200,13 @@ func NewSampler(cfg Sampling, tracks ...*Track) (*Sampler, error) {
 	case cfg.Registry == nil:
 		return nil, errors.New("chartdata: Sampling.Registry is nil")
 	case cfg.Every < MinEvery:
-		return nil, fmt.Errorf("chartdata: Sampling.Every %v is below %v", cfg.Every, MinEvery)
+		return nil, fmt.Errorf("chartdata: Sampling.Every is below MinEvery, %v", MinEvery)
 	case cfg.Keep < cfg.Every:
-		return nil, fmt.Errorf("chartdata: Sampling.Keep %v is below Every %v", cfg.Keep, cfg.Every)
+		return nil, errors.New("chartdata: Sampling.Keep is below Sampling.Every")
 	}
 	points := steps(cfg.Keep, cfg.Every)
 	if points > MaxPoints {
-		return nil, fmt.Errorf("chartdata: Sampling.Keep holds %d steps of %v, past the most, %d", points, cfg.Every, MaxPoints)
+		return nil, fmt.Errorf("chartdata: Sampling.Keep holds more steps of Every than MaxPoints, %d", MaxPoints)
 	}
 	s := &Sampler{
 		reg: cfg.Registry, logger: cfg.Logger, emit: cfg.Emit, every: cfg.Every, keep: cfg.Keep,
@@ -255,7 +255,7 @@ func (s *Sampler) track(t *Track) (*tracked, error) {
 	}
 	if t.by != "" {
 		if ts.byAt = slices.Index(decl.Labels, t.by); ts.byAt < 0 {
-			return nil, fmt.Errorf("By(%q) names no label of %s", t.by, decl.Name)
+			return nil, errors.New("By names no label of the declaration")
 		}
 	}
 	if err := s.checkForm(t, &decl); err != nil {
@@ -278,15 +278,15 @@ func (s *Sampler) track(t *Track) (*tracked, error) {
 func (s *Sampler) checkForm(t *Track, decl *measure.Declaration) error {
 	switch {
 	case decl.Kind == measure.KindHistogram && t.form == formValue:
-		return fmt.Errorf("%s is a histogram, sampled with AsQuantile or AsBins", decl.Name)
+		return errors.New("the declaration is a histogram, sampled with AsQuantile or AsBins")
 	case decl.Kind != measure.KindHistogram && t.form != formValue:
-		return fmt.Errorf("%s is not a histogram, so it takes no AsQuantile or AsBins", decl.Name)
+		return errors.New("the declaration is not a histogram, so it takes no AsQuantile or AsBins")
 	case t.form == formQuantile && !(t.q >= 0 && t.q <= 1):
-		return fmt.Errorf("AsQuantile(%v) is not from 0 to 1", t.q)
+		return errors.New("AsQuantile's q is not from 0 to 1")
 	case t.form == formBins && (t.window < s.every || t.window > s.keep):
-		return fmt.Errorf("AsBins(%v) is not from Every %v to Keep %v", t.window, s.every, s.keep)
+		return errors.New("AsBins' window is not from Sampling.Every to Sampling.Keep")
 	case t.form == formBins && slices.ContainsFunc(decl.Buckets, func(b float64) bool { return !isWithin(b) }):
-		return fmt.Errorf("%s has a bucket bound beyond ±%g, which no BinsFrame carries", decl.Name, MaxMagnitude)
+		return fmt.Errorf("the declaration has a bucket bound beyond ±%g, which no BinsFrame carries", MaxMagnitude)
 	}
 	return nil
 }
@@ -941,7 +941,7 @@ func (s *Sampler) Series(t *Track, last time.Duration) (SeriesFrame, error) {
 		return SeriesFrame{}, errors.New("chartdata: an AsBins track is read with Bins")
 	}
 	if last < s.every || last > s.keep {
-		return SeriesFrame{}, fmt.Errorf("chartdata: Series(%v) is not from Every %v to Keep %v", last, s.every, s.keep)
+		return SeriesFrame{}, errors.New("chartdata: Series' last is not from Sampling.Every to Sampling.Keep")
 	}
 	return s.seriesFrame(ts, last)
 }

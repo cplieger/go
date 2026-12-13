@@ -53,7 +53,7 @@ func NewSeriesFrame(d measure.Declared, x []float64, series []Series, opts ...Op
 // WithRead.
 func NewBinsFrame(d measure.Declared, axis FrameAxis, bins []Bin, series []Series, opts ...Option) (BinsFrame, error) {
 	if axis != AxisTime && axis != AxisValue {
-		return BinsFrame{}, refusef(RuleShape, "axis", "must be %q or %q, not %q", AxisTime, AxisValue, axis)
+		return BinsFrame{}, refusef(RuleShape, "axis", "must be %q or %q", AxisTime, AxisValue)
 	}
 	decl, o, err := begin(d, opts, optMarks|optDomain|optOpen|optResets, seriesCharge(len(series), len(bins)))
 	if err != nil {

@@ -10,6 +10,10 @@ import (
 	"github.com/cplieger/go/measure/v3"
 )
 
+// callerText stands for text a frame's caller passes in, such as a name from
+// an upstream: a refusal names the field that holds it, never the text.
+const callerText = "caller-text"
+
 type refusalCase struct {
 	build func() error
 	name  string
@@ -22,7 +26,11 @@ func runRefusals(t *testing.T, cases []refusalCase) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			wantRefusal(t, tc.build(), tc.rule, tc.field)
+			err := tc.build()
+			wantRefusal(t, err, tc.rule, tc.field)
+			if err != nil && strings.Contains(err.Error(), callerText) {
+				t.Errorf("refusal = %q, which repeats the caller's text", err)
+			}
 		})
 	}
 }
@@ -154,9 +162,9 @@ func TestSeriesAndBinsFramesRefuseMalformedData(t *testing.T) {
 		{name: "valueTooLarge", rule: chartdata.RuleMagnitude, field: "series[0].values[0]", build: newSeries([]float64{1}, series("a", 1e301))},
 		{
 			name: "keyTwice", rule: chartdata.RuleDuplicate, field: "series[1].key",
-			build: newSeries([]float64{1}, []chartdata.Series{{Key: "a", Values: []float64{1}}, {Key: "a", Values: []float64{2}}}),
+			build: newSeries([]float64{1}, []chartdata.Series{{Key: callerText, Values: []float64{1}}, {Key: callerText, Values: []float64{2}}}),
 		},
-		{name: "axis", rule: chartdata.RuleShape, field: "axis", build: newBins("bucket", two, nil)},
+		{name: "axis", rule: chartdata.RuleShape, field: "axis", build: newBins(callerText, two, nil)},
 		{
 			name: "x1Unsorted", rule: chartdata.RuleOrder, field: "x1[1]",
 			build: newBins(chartdata.AxisValue, []chartdata.Bin{{From: 1, To: 2}, {From: 1, To: 3}}, nil),
@@ -209,7 +217,7 @@ func TestCategoriesAndBoxesFramesRefuseMalformedData(t *testing.T) {
 	one := []string{"x"}
 	runRefusals(t, []refusalCase{
 		{name: "emptyName", rule: chartdata.RuleEmpty, field: "names[1]", build: newCategories([]string{"a", ""}, nil)},
-		{name: "nameTwice", rule: chartdata.RuleDuplicate, field: "names[1]", build: newCategories([]string{"a", "a"}, nil)},
+		{name: "nameTwice", rule: chartdata.RuleDuplicate, field: "names[1]", build: newCategories([]string{callerText, callerText}, nil)},
 		{name: "valuesLong", rule: chartdata.RuleLength, field: "series[0].values", build: newCategories(one, series("a", 1, 2))},
 		{name: "valueInfinite", rule: chartdata.RuleFinite, field: "series[0].values[0]", build: newCategories(one, series("a", -inf))},
 		{name: "boxNameTwice", rule: chartdata.RuleDuplicate, field: "names[1]", build: newBoxes([]string{"x", "x"})},
@@ -313,6 +321,8 @@ func TestCalendarFrameRefusesABadZoneOrStart(t *testing.T) {
 		{name: "posixTreeZone", rule: chartdata.RuleShape, field: "zone", build: newCalendar("posix/Europe/Paris", midnight)},
 		{name: "rightTreeZone", rule: chartdata.RuleShape, field: "zone", build: newCalendar("right/Europe/Paris", midnight)},
 		{name: "unknownZone", rule: chartdata.RuleShape, field: "zone", build: newCalendar("Mars/Olympus", midnight)},
+		{name: "callerZone", rule: chartdata.RuleShape, field: "zone", build: newCalendar(callerText, midnight)},
+		{name: "callerPosixZone", rule: chartdata.RuleShape, field: "zone", build: newCalendar("posix/"+callerText, midnight)},
 		{name: "notMidnight", rule: chartdata.RuleShape, field: "start", build: newCalendar("UTC", midnight.Add(time.Hour))},
 		{name: "borrowedParis", rule: chartdata.RuleShape, field: "start", build: newCalendar("Europe/Paris", borrowed("Europe/Paris"))},
 		{name: "borrowedNewYork", rule: chartdata.RuleShape, field: "start", build: newCalendar("America/New_York", borrowed("America/New_York"))},
@@ -331,13 +341,6 @@ func TestCalendarFrameRefusesABadZoneOrStart(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), "a browser takes") {
 				t.Errorf("zone %q: error = %v, want it refused as a name no browser takes", zone, err)
 			}
-		}
-	})
-	t.Run("unknownZoneKeepsTheCause", func(t *testing.T) {
-		t.Parallel()
-		_, err := chartdata.NewCalendarFrame(d, "Mars/Olympus", midnight, nil)
-		if _, want := time.LoadLocation("Mars/Olympus"); err == nil || !strings.Contains(err.Error(), want.Error()) {
-			t.Errorf("error = %v, want it to carry LoadLocation's %q", err, want)
 		}
 	})
 }
@@ -388,10 +391,10 @@ func TestTreeAndFlowFramesRefuseMalformedData(t *testing.T) {
 		{name: "linkEmptyEnd", rule: chartdata.RuleEmpty, field: "links[0]", build: newFlow(chartdata.Flow{Links: []chartdata.FlowLink{link("a", "", 1)}})},
 		{name: "nodeTwice", rule: chartdata.RuleDuplicate, field: "nodes[1]", build: newFlow(chartdata.Flow{Nodes: []string{"a", "a"}})},
 		{name: "linkToUnlistedNode", rule: chartdata.RuleShape, field: "links[0]", build: newFlow(chartdata.Flow{
-			Nodes: []string{"a"}, Links: []chartdata.FlowLink{link("a", "b", 1)},
+			Nodes: []string{"a"}, Links: []chartdata.FlowLink{link("a", callerText, 1)},
 		})},
 		{name: "listedNodeUnlinked", rule: chartdata.RuleShape, field: "nodes[2]", build: newFlow(chartdata.Flow{
-			Nodes: []string{"a", "b", "c"}, Links: []chartdata.FlowLink{link("a", "b", 1)},
+			Nodes: []string{"a", "b", callerText}, Links: []chartdata.FlowLink{link("a", "b", 1)},
 		})},
 		{name: "stageWithoutStages", rule: chartdata.RuleShape, field: "links[0].stage", build: newFlow(chartdata.Flow{
 			Links: []chartdata.FlowLink{staged("a", "b", "x")},
@@ -406,13 +409,13 @@ func TestTreeAndFlowFramesRefuseMalformedData(t *testing.T) {
 			Stages: three, Links: []chartdata.FlowLink{link("x", "y", 1)},
 		})},
 		{name: "stageUnlisted", rule: chartdata.RuleShape, field: "links[0].stage", build: newFlow(chartdata.Flow{
-			Stages: three, Links: []chartdata.FlowLink{staged("x", "y", "d")},
+			Stages: three, Links: []chartdata.FlowLink{staged("x", "y", callerText)},
 		})},
 		{name: "lastStage", rule: chartdata.RuleShape, field: "links[0].stage", build: newFlow(chartdata.Flow{
 			Stages: three, Links: []chartdata.FlowLink{staged("x", "y", "c")},
 		})},
 		{name: "linkTwice", rule: chartdata.RuleDuplicate, field: "links[1]", build: newFlow(chartdata.Flow{
-			Links: []chartdata.FlowLink{link("a", "b", 1), link("a", "b", 2)},
+			Links: []chartdata.FlowLink{link(callerText, "b", 1), link(callerText, "b", 2)},
 		})},
 		{name: "linkTwiceAtTheFirstOfTwoStages", rule: chartdata.RuleDuplicate, field: "links[1]", build: newFlow(chartdata.Flow{
 			Stages: []string{"a", "b"}, Links: []chartdata.FlowLink{link("x", "y", 1), staged("x", "y", "a")},
@@ -429,7 +432,7 @@ func TestTreeAndFlowFramesRefuseMalformedData(t *testing.T) {
 func TestEventsStatesAndValueFramesRefuseMalformedData(t *testing.T) {
 	t.Parallel()
 	d := gauge("restarts", measure.UnitCount)
-	health := measure.NewStateSet("health", "h", []string{"health"}, []string{"up", "down"})
+	health := measure.NewStateSet(callerText, "h", []string{"health"}, []string{"up", "down"})
 	at := func(ms ...int64) []time.Time {
 		out := make([]time.Time, len(ms))
 		for i, m := range ms {
@@ -462,7 +465,7 @@ func TestEventsStatesAndValueFramesRefuseMalformedData(t *testing.T) {
 			return err
 		}},
 		{name: "stateUndeclared", rule: chartdata.RuleShape, field: "states[1].key", build: func() error {
-			_, err := chartdata.NewStatesFrame(health, []chartdata.State{{At: time.UnixMilli(1), Key: "up"}, {At: time.UnixMilli(2), Key: "sideways"}})
+			_, err := chartdata.NewStatesFrame(health, []chartdata.State{{At: time.UnixMilli(1), Key: "up"}, {At: time.UnixMilli(2), Key: callerText}})
 			return err
 		}},
 		{name: "meterKeyTwice", rule: chartdata.RuleDuplicate, field: "meters[1].key", build: newMeters(meter, meter)},

@@ -93,9 +93,9 @@ func checkOrder(field string, xs []float64, ties bool) error {
 	for i := 1; i < len(xs); i++ {
 		if xs[i] < xs[i-1] || (!ties && xs[i] == xs[i-1]) {
 			if ties {
-				return refusef(RuleOrder, indexed(field, i), "must not decrease")
+				return refuse(RuleOrder, indexed(field, i), "must not decrease")
 			}
-			return refusef(RuleOrder, indexed(field, i), "must strictly increase")
+			return refuse(RuleOrder, indexed(field, i), "must strictly increase")
 		}
 	}
 	return nil
@@ -103,15 +103,15 @@ func checkOrder(field string, xs []float64, ties bool) error {
 
 // checkNames refuses an empty name and a name given twice.
 func checkNames(field string, names []string) error {
-	seen := make(map[string]struct{}, len(names))
+	seen := make(map[string]int, len(names))
 	for i, name := range names {
 		if name == "" {
 			return refuse(RuleEmpty, indexed(field, i), "must not be empty")
 		}
-		if _, dup := seen[name]; dup {
-			return refusef(RuleDuplicate, indexed(field, i), "repeats %q", name)
+		if j, dup := seen[name]; dup {
+			return refusef(RuleDuplicate, indexed(field, i), "repeats %s", indexed(field, j))
 		}
-		seen[name] = struct{}{}
+		seen[name] = i
 	}
 	return nil
 }
@@ -119,13 +119,13 @@ func checkNames(field string, names []string) error {
 // checkKeys refuses a key given twice; a key may be empty, as a label value
 // may be.
 func checkKeys(field string, keys func(int) string, n int) error {
-	seen := make(map[string]struct{}, n)
+	seen := make(map[string]int, n)
 	for i := range n {
 		key := keys(i)
-		if _, dup := seen[key]; dup {
-			return refusef(RuleDuplicate, indexed(field, i)+".key", "repeats %q", key)
+		if j, dup := seen[key]; dup {
+			return refusef(RuleDuplicate, indexed(field, i)+".key", "repeats %s", indexed(field, j)+".key")
 		}
-		seen[key] = struct{}{}
+		seen[key] = i
 	}
 	return nil
 }
