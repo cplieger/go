@@ -15,7 +15,7 @@ This page covers where to put the key file, how one process holds it and how its
 
 `OpenKeyFile` never creates the key file or a directory. For an existing key file it creates the lock file beside it when that is missing, as [One process holds the file](#one-process-holds-the-file) describes. It writes an existing key file again, with the same bytes and the same mode. A file at 0000, which only a privileged user can read, is written at 0400 instead.
 
-`OpenKeyFile` hands out its keys only once that write is durable, as [Writes that survive a power loss](durability.md#writes-that-survive-a-power-loss) describes. So change the key file only while every process that opens it is stopped. The next open can overwrite a file that anything but sealed writes to the key path while the app runs, with the file it read.
+`OpenKeyFile` hands out its keys only once that write is durable, as [Writes that survive a power loss](durability.md#writes-that-survive-a-power-loss) describes. So change the key file only while every process that opens it is stopped. The next open can overwrite a file anything but sealed writes to the key path while the app runs, with the file that open read.
 
 Where nothing is at the path, it returns a `KeyFile` holding no key. Its `Sealer` answers `ErrNoKey` from every otherwise valid call that needs a key.
 
