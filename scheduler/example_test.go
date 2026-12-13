@@ -44,7 +44,7 @@ func ExampleExclusive() {
 
 func ExampleTryLock() {
 	path := filepath.Join(os.TempDir(), "scheduler_example.lock")
-	defer func() { _ = os.Remove(path) }()
+	defer func() { _ = os.Remove(path); _ = os.Remove(path + ".holder") }()
 
 	lock, ok, _ := scheduler.TryLock(path)
 	fmt.Println("first acquire:", ok)

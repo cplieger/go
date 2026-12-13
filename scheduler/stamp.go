@@ -53,10 +53,9 @@ func NewStamp(path string) *Stamp {
 	return &Stamp{path: path}
 }
 
-// Record replaces the stamp with the current time and ok, through an fsynced
-// temp file renamed over path at mode 0600; a relative path is resolved
-// against the working directory. Single writer by contract: no lock. A failure
-// is an *Error whose Path() answers the stamp's path.
+// Record replaces the stamp with the current time and ok, fsynced and renamed
+// over path at mode 0600 (a relative path resolves against the working
+// directory). Single writer: no lock. A failure is an *Error with Path().
 func (s *Stamp) Record(ok bool) error {
 	outcome := "failed"
 	if ok {
