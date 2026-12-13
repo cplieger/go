@@ -40,12 +40,6 @@ type Credential struct {
 	Kind   CredentialKind
 }
 
-// httpwire's own codes, which the binder answers after a guard admits.
-const (
-	codeNotRun          errcode.Code = "internal_not_run"
-	codeAccountMismatch errcode.Code = "account_mismatch"
-)
-
 // Expect answers the code guard refuses c with on a row whose Access is a,
 // or "" where the guard admits c. The guard's owner writes it from the
 // guard's own policy, so the matrix holds no copy of it. It refuses None and
@@ -245,9 +239,9 @@ func (m *matrix) ranAs(at string, ep *httpwire.Endpoint, c Credential, rec *http
 		m.t.Errorf("%s answered %d %s, want the row to run", at, rec.Code, answerCode(rec))
 	case m.ran == nil || m.ran.row != ep.Name:
 		m.t.Errorf("%s was not served: the guard answered %d without running the row", at, rec.Code)
-	case answerCode(rec) == codeNotRun:
+	case answerCode(rec) == httpwire.CodeInternalNotRun:
 		m.t.Errorf("%s: the binder answered internal_not_run to a request the guard admitted: a principal or scheme the row does not admit, or a code off Guard.Codes", at)
-	case answerCode(rec) == codeAccountMismatch:
+	case answerCode(rec) == httpwire.CodeAccountMismatch:
 		// The binder refused the admitted principal; a refusal of the
 		// matrix's own bodiless request is not the guard's.
 		m.t.Errorf("%s answered %d %s after the guard admitted it, want the row to run", at, rec.Code, answerCode(rec))

@@ -32,11 +32,11 @@ const (
 // The codes the union adds for a row's features.
 var (
 	keyedUnion = []errcode.Code{
-		codeKeyInvalid, codeKeyRequired, codeKeyReused, codeInFlight,
-		codeStoreFull, codeOtherSlot, codeStoreDown, codeOutcome,
+		CodeIdempotencyKeyInvalid, CodeIdempotencyKeyRequired, CodeIdempotencyKeyReused, CodeIdempotencyInFlight,
+		CodeIdempotencyStoreFull, CodeIdempotencyCredentialChanged, CodeStoreUnavailable, CodeOutcomeUnknown,
 	}
-	ifMatchUnion  = []errcode.Code{codeIfMatchReq, codeIfMatchBad, codeStale}
-	everyRowUnion = []errcode.Code{"host_not_allowed", codeInternal, codeNotRun, codeNotFound, codeMethod}
+	ifMatchUnion  = []errcode.Code{CodeIfMatchRequired, CodeIfMatchInvalid, CodeStaleVersion}
+	everyRowUnion = []errcode.Code{CodeHostNotAllowed, CodeInternalError, CodeInternalNotRun, CodeNotFound, CodeMethodNotAllowed}
 )
 
 // Derive runs every table check that needs no binding and returns a copy of
@@ -146,35 +146,35 @@ func unionOf(t *Table, ep *Endpoint, guardCodes func(Access) []errcode.Code) []e
 	u := &codeSet{seen: map[errcode.Code]bool{}}
 	u.add(ownCodes(ep)...)
 	write := isWrite(ep.Method)
-	u.addIf(ep.Request != nil, codeMediaType, codeBadBody, codeBodyTooLarge, codeInvalidBody)
-	u.addIf(ep.Params != nil, codeInvalidPath)
-	u.addIf(len(ep.RequestTypes) > 0, codeMediaType, codeBadBody, codeBodyTooLarge, codeUploadOverCap)
-	u.addIf(ep.Kind == Raw, codeHTTP11)
-	u.addIf(ep.Query != nil, codeBadQuery)
-	u.addIf(ep.Headers != nil, codeBadHeader)
+	u.addIf(ep.Request != nil, CodeUnsupportedMediaType, CodeBadBody, CodeBodyTooLarge, CodeInvalidBody)
+	u.addIf(ep.Params != nil, CodeInvalidPath)
+	u.addIf(len(ep.RequestTypes) > 0, CodeUnsupportedMediaType, CodeBadBody, CodeBodyTooLarge, CodeUploadOverCap)
+	u.addIf(ep.Kind == Raw, CodeHTTP11Required)
+	u.addIf(ep.Query != nil, CodeBadQuery)
+	u.addIf(ep.Headers != nil, CodeBadHeader)
 	u.addIf(ep.IfMatch, ifMatchUnion...)
-	u.addIf(ep.List, codeCursor, codeKeyless)
+	u.addIf(ep.List, CodeCursorInvalid, CodeSealingKeyUnavailable)
 	u.addIf(ep.Keyed, keyedUnion...)
-	u.addIf(!ep.Keyed, codeKeyUnsupported)
-	u.addIf(write, codeWire)
-	u.addIf(write && gateChecksWrites(t), codeCrossOrigin)
+	u.addIf(!ep.Keyed, CodeIdempotencyKeyUnsupported)
+	u.addIf(write, CodeWireMismatch)
+	u.addIf(write && gateChecksWrites(t), CodeCrossOriginRefused)
 	if len(ep.PersonActions) > 0 {
-		u.add(codePerson)
+		u.add(CodePersonRequired)
 		if guardCodes != nil {
 			// PersonGuard.Person may ask either form.
 			u.add(guardCodes(Access{Class: Session, RecentAuth: RecentStepUp})...)
 			u.add(guardCodes(Access{Class: Session, RecentAuth: RecentFullSignIn})...)
 		}
 	}
-	u.addIf(admitsKey(ep.Access.Class), "rate_limited")
-	u.addIf(ep.Held, codeHeld)
-	u.addIf(t.ClientHeader != "", codeUpgrade)
+	u.addIf(admitsKey(ep.Access.Class), CodeRateLimited)
+	u.addIf(ep.Held, CodeHeldLimit)
+	u.addIf(t.ClientHeader != "", CodeUpgradeRequired)
 	if guardCodes != nil {
 		u.add(guardCodes(cloneAccess(ep.Access))...)
 	}
 	u.add(everyRowUnion...)
 	// A Public row reads no account, so it never answers account_mismatch.
-	u.addIf(ep.Access.Class != Public, codeAccountMismatch)
+	u.addIf(ep.Access.Class != Public, CodeAccountMismatch)
 	return u.list
 }
 
@@ -1168,7 +1168,7 @@ func (c *tableChecker) codes(ep *Endpoint, at string) {
 		}
 	}
 	for _, code := range ownCodes(ep) {
-		if code == codeInvalidPath {
+		if code == CodeInvalidPath {
 			c.fail("%s: the row's own code %q is the binder's typed-stage refusal, which a handler never answers", at, code)
 		}
 	}

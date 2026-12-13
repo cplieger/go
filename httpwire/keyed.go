@@ -130,7 +130,7 @@ func (s *keyedRuns) unclaim(hs [32]byte) {
 func (a *API) keyed(w http.ResponseWriter, r *http.Request, ep *Endpoint, d *decoded, run http.HandlerFunc) {
 	fp := fingerprint(ep.Name, d)
 	if r.Context().Err() != nil {
-		a.table.Catalog.WriteError(w, r, &Error{Code: codeNotRun, Message: "the request ended before it was run"})
+		a.table.Catalog.WriteError(w, r, &Error{Code: CodeInternalNotRun, Message: "the request ended before it was run"})
 		return
 	}
 	s := a.idem
@@ -138,7 +138,7 @@ func (a *API) keyed(w http.ResponseWriter, r *http.Request, ep *Endpoint, d *dec
 	k := IdempotencyKey{Credential: p.credential, Row: ep.Name, Key: d.key}
 	cred := credentialSum(p)
 	if !s.admit(cred) {
-		a.table.Catalog.WriteError(w, r, &Error{Code: codeStoreFull, Message: "the server runs no more keyed requests for this credential now"})
+		a.table.Catalog.WriteError(w, r, &Error{Code: CodeIdempotencyStoreFull, Message: "the server runs no more keyed requests for this credential now"})
 		return
 	}
 	defer s.release(cred)
@@ -148,7 +148,7 @@ func (a *API) keyed(w http.ResponseWriter, r *http.Request, ep *Endpoint, d *dec
 	hs, budget := k.Sum(), runBudget(r)
 	end := time.Now().Add(budget)
 	if held, ok := s.claim(hs, end); !ok {
-		a.table.Catalog.WriteError(w, r, &Error{Code: codeInFlight, Message: "the first request with this key is still running", RetryAfter: max(time.Until(held), time.Millisecond)})
+		a.table.Catalog.WriteError(w, r, &Error{Code: CodeIdempotencyInFlight, Message: "the first request with this key is still running", RetryAfter: max(time.Until(held), time.Millisecond)})
 		return
 	}
 	ev := a.lookup(r, ep, k)
@@ -191,14 +191,14 @@ func (a *API) lookup(r *http.Request, ep *Endpoint, k IdempotencyKey) (out looku
 func (a *API) fromLookup(w http.ResponseWriter, r *http.Request, cred, fp [32]byte, ev *lookupResult) {
 	switch {
 	case ev.broke:
-		a.table.Catalog.WriteError(w, r, &Error{Code: codeNotRun, Message: notRunMessage})
+		a.table.Catalog.WriteError(w, r, &Error{Code: CodeInternalNotRun, Message: notRunMessage})
 	case ev.failed:
 		a.table.Catalog.WriteError(w, r, &Error{
-			Code: codeStoreDown, Message: "the server could not read its data store, and nothing ran",
+			Code: CodeStoreUnavailable, Message: "the server could not read its data store, and nothing ran",
 			remediation: "Resend with the same Idempotency-Key.",
 		})
 	case ev.rec.Credential != cred:
-		a.table.Catalog.WriteError(w, r, &Error{Code: codeOtherSlot, Message: "this Idempotency-Key is held under another credential"})
+		a.table.Catalog.WriteError(w, r, &Error{Code: CodeIdempotencyCredentialChanged, Message: "this Idempotency-Key is held under another credential"})
 	case ev.rec.Fingerprint != fp:
 		a.reused(w, r)
 	default:
@@ -207,7 +207,7 @@ func (a *API) fromLookup(w http.ResponseWriter, r *http.Request, cred, fp [32]by
 }
 
 func unknownOutcome() *Error {
-	return &Error{Code: codeOutcome, Message: "the server cannot tell whether the request with this Idempotency-Key ran"}
+	return &Error{Code: CodeOutcomeUnknown, Message: "the server cannot tell whether the request with this Idempotency-Key ran"}
 }
 
 // runClaim runs the typed stage, then the handler, for kr's claim until
@@ -225,7 +225,7 @@ func (a *API) runClaim(w http.ResponseWriter, r *http.Request, kr *keyedRun, end
 	var internal *Error
 	a.runBuffered(buf, kr.r, func(w http.ResponseWriter, r *http.Request) {
 		switch e := a.typed(r, ep, d); {
-		case e != nil && e.Code == codeInternal:
+		case e != nil && e.Code == CodeInternalError:
 			internal = e
 		case e != nil:
 			buf.typed = true
@@ -281,8 +281,8 @@ func (a *API) settle(kr *keyedRun, buf *answerBuffer) settled {
 	case found:
 	case err == nil && kr.tooLarge.Load():
 		a.log().ErrorContext(r.Context(), "httpwire: a Keyed row's answer is larger than MaxAnswer, so its run committed nothing", "row", ep.Name)
-		return settled{err: &Error{Code: codeNotRun, Message: "the answer was too large to keep, so nothing was committed"}}
-	case captured && !buf.typed && ans.Code == codeStoreDown:
+		return settled{err: &Error{Code: CodeInternalNotRun, Message: "the answer was too large to keep, so nothing was committed"}}
+	case captured && !buf.typed && ans.Code == CodeStoreUnavailable:
 		// The handler's first transaction could not begin, so nothing
 		// committed, and a Confirm failing on the same store says no more.
 		return settled{rec: &ans}
@@ -373,5 +373,5 @@ func (a *API) noEffect(code errcode.Code) bool {
 }
 
 func (a *API) reused(w http.ResponseWriter, r *http.Request) {
-	a.table.Catalog.WriteError(w, r, &Error{Code: codeKeyReused, Message: "this Idempotency-Key was sent with a different request"})
+	a.table.Catalog.WriteError(w, r, &Error{Code: CodeIdempotencyKeyReused, Message: "this Idempotency-Key was sent with a different request"})
 }

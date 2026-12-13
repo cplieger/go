@@ -21,81 +21,175 @@ import (
 	"github.com/cplieger/go/textsafe"
 )
 
+// httpwire's codes. NewCatalog holds each with the entry libraryCodes gives
+// it.
 const (
-	codeInternal        = "internal_error"
-	codeNotFound        = "not_found"
-	codeBadBody         = "bad_body"
-	codeMediaType       = "unsupported_media_type"
-	codeWire            = "wire_mismatch"
-	codeCrossOrigin     = "cross_origin_refused"
-	codeAccounts        = "accounts_unavailable"
-	codeIfMatchReq      = "if_match_required"
-	codeIfMatchBad      = "if_match_invalid"
-	codeCursor          = "cursor_invalid"
-	codePerson          = "person_required"
-	codeKeyInvalid      = "idempotency_key_invalid"
-	codeKeyRequired     = "idempotency_key_required"
-	codeKeyReused       = "idempotency_key_reused"
-	codeInFlight        = "idempotency_in_flight"
-	codeUpgrade         = "upgrade_required"
-	codeStoreFull       = "idempotency_store_full"
-	codeBadHeader       = "bad_header"
-	codeBadQuery        = "bad_query"
-	codeOutcome         = "outcome_unknown"
-	codeStale           = "stale_version"
-	codeOtherSlot       = "idempotency_credential_changed"
-	codeNotRun          = "internal_not_run"
-	codeAccountMismatch = "account_mismatch"
-	codeInvalidBody     = "invalid_body"
-	codeStoreDown       = "store_unavailable"
-	codeInvalidPath     = "invalid_path"
-	codeBodyTooLarge    = "body_too_large"
-	codeUploadOverCap   = "upload_over_cap"
-	codeKeyUnsupported  = "idempotency_key_unsupported"
-	codeHeld            = "held_limit"
-	codeMethod          = "method_not_allowed"
-	codeKeyless         = "sealing_key_unavailable"
-	codeHTTP11          = "http11_required"
-	codeUnresolved      = "action_unresolved"
-	internalMessage     = "internal error"
-	notRunMessage       = "the server failed before running the request"
+	// CodeBadBody answers a body the wire stage cannot read as JSON of its
+	// row's shape, or an empty one.
+	CodeBadBody errcode.Code = "bad_body"
+	// CodeBadQuery answers a query its row's types refuse, naming the fields.
+	CodeBadQuery errcode.Code = "bad_query"
+	// CodeBadHeader answers a declared header that is missing, repeated or
+	// off its bound, with no field.
+	CodeBadHeader errcode.Code = "bad_header"
+	// CodeBodyTooLarge answers a body over its row's cap, before any run.
+	CodeBodyTooLarge errcode.Code = "body_too_large"
+	// CodeUploadOverCap answers an upload that passed its cap while the
+	// handler read it, so part of it may have taken effect.
+	CodeUploadOverCap errcode.Code = "upload_over_cap"
+	// CodeUnsupportedMediaType answers a JSON row's body sent as another
+	// media type.
+	CodeUnsupportedMediaType errcode.Code = "unsupported_media_type"
+	// CodeCursorInvalid answers a list cursor that does not open for its
+	// list.
+	CodeCursorInvalid errcode.Code = "cursor_invalid"
+	// CodeIfMatchRequired answers an IfMatch row's write sent with no
+	// If-Match.
+	CodeIfMatchRequired errcode.Code = "if_match_required"
+	// CodeIfMatchInvalid answers an If-Match that is not one quoted tag.
+	CodeIfMatchInvalid errcode.Code = "if_match_invalid"
+	// CodeStaleVersion answers a write whose If-Match tag the row has moved
+	// past.
+	CodeStaleVersion errcode.Code = "stale_version"
+	// CodeWireMismatch answers a write built for another Wire-Version.
+	CodeWireMismatch errcode.Code = "wire_mismatch"
+	// CodeIdempotencyKeyInvalid answers an Idempotency-Key that is not one
+	// quoted string.
+	CodeIdempotencyKeyInvalid errcode.Code = "idempotency_key_invalid"
+	// CodeIdempotencyKeyRequired answers a Keyed row's request with no
+	// Idempotency-Key.
+	CodeIdempotencyKeyRequired errcode.Code = "idempotency_key_required"
+	// CodeIdempotencyKeyUnsupported answers an Idempotency-Key on a row that
+	// is not Keyed.
+	CodeIdempotencyKeyUnsupported errcode.Code = "idempotency_key_unsupported"
+	// CodeIdempotencyKeyReused answers a key resent with a different request.
+	CodeIdempotencyKeyReused errcode.Code = "idempotency_key_reused"
+	// CodeIdempotencyInFlight answers a request whose row and key another
+	// request holds.
+	CodeIdempotencyInFlight errcode.Code = "idempotency_in_flight"
+	// CodeIdempotencyStoreFull answers a Keyed request past the in-flight
+	// caps.
+	CodeIdempotencyStoreFull errcode.Code = "idempotency_store_full"
+	// CodeIdempotencyCredentialChanged answers a key whose record another
+	// credential holds.
+	CodeIdempotencyCredentialChanged errcode.Code = "idempotency_credential_changed" //nolint:gosec // G101: a wire code, not a credential
+	// CodeUpgradeRequired answers a client below the release the table
+	// requires.
+	CodeUpgradeRequired errcode.Code = "upgrade_required"
+	// CodeHeldLimit answers a Held row past its hold's cap, or a Stream row
+	// past its guard's.
+	CodeHeldLimit errcode.Code = "held_limit"
+	// CodePersonRequired answers an API key on an action only a signed-in
+	// session may take.
+	CodePersonRequired errcode.Code = "person_required"
+	// CodeStoreUnavailable is a handler's answer when its data store could
+	// not begin its first transaction.
+	CodeStoreUnavailable errcode.Code = "store_unavailable"
+	// CodeAccountsUnavailable answers while the account store is not open.
+	CodeAccountsUnavailable errcode.Code = "accounts_unavailable"
+	// CodeSealingKeyUnavailable answers a row that seals while the sealing
+	// key has not loaded.
+	CodeSealingKeyUnavailable errcode.Code = "sealing_key_unavailable"
+	// CodeHTTP11Required answers a Raw row reached over a protocol that
+	// cannot carry its answer.
+	CodeHTTP11Required errcode.Code = "http11_required"
+	// CodeOutcomeUnknown answers a Keyed run whose result could not be
+	// settled, so it may have run.
+	CodeOutcomeUnknown errcode.Code = "outcome_unknown"
+	// CodeInternalNotRun answers a server failure before the handler ran.
+	CodeInternalNotRun errcode.Code = "internal_not_run"
+	// CodeAccountMismatch answers a request made as an account other than the
+	// one signed in now.
+	CodeAccountMismatch errcode.Code = "account_mismatch"
+	// CodeInvalidBody answers a body its row's types refuse, naming the
+	// fields; a row listing it may answer it from its handler.
+	CodeInvalidBody errcode.Code = "invalid_body"
+	// CodeInvalidPath answers a path value outside its type.
+	CodeInvalidPath errcode.Code = "invalid_path"
+	// CodeActionUnresolved answers a press on an object whose earlier outside
+	// act has not settled; its detail is an ActionUnresolved.
+	CodeActionUnresolved errcode.Code = "action_unresolved"
+)
+
+// httpserver's codes, which NewCatalog holds with httpserver.CodeSpecs'
+// entries.
+const (
+	// CodeInternalError answers a failure that may follow a handler's act.
+	CodeInternalError errcode.Code = "internal_error"
+	// CodeNotFound answers a path no route serves.
+	CodeNotFound errcode.Code = "not_found"
+	// CodeMethodNotAllowed answers a method the route does not take.
+	CodeMethodNotAllowed errcode.Code = "method_not_allowed"
+	// CodeBadRequest answers httpserver.DecodeBody's refusal.
+	CodeBadRequest errcode.Code = "bad_request"
+	// CodeHostNotAllowed answers a host name outside the server's list.
+	CodeHostNotAllowed errcode.Code = "host_not_allowed"
+	// CodeLoopbackOnly answers a loopback-only route reached from another
+	// host.
+	CodeLoopbackOnly errcode.Code = "loopback_only"
+	// CodeRateLimited answers a request over its rate, an API key's included.
+	CodeRateLimited errcode.Code = "rate_limited"
+	// CodeTooManyAuthFailures answers a client past its failed-credential
+	// limit.
+	CodeTooManyAuthFailures errcode.Code = "too_many_auth_failures"
+	// CodeCrossOriginRefused answers a gate's refusal of a cross-site write.
+	CodeCrossOriginRefused errcode.Code = "cross_origin_refused"
+	// CodeAuthHTTPSRequired answers a credential sent over plain HTTP.
+	CodeAuthHTTPSRequired errcode.Code = "auth_https_required"
+	// CodeForwardedProtoRequired answers a proxied request without one
+	// X-Forwarded-Proto.
+	CodeForwardedProtoRequired errcode.Code = "forwarded_proto_required"
+	// CodeNonCanonicalPath answers a path with an empty, "." or ".." segment.
+	CodeNonCanonicalPath errcode.Code = "non_canonical_path"
+	// CodeTimeout answers a route past its timeout; it may have run.
+	CodeTimeout errcode.Code = "timeout"
+	// CodePreconditionFailed answers a static file request whose If-Match
+	// tag the file has moved past.
+	CodePreconditionFailed errcode.Code = "precondition_failed"
+	// CodeUIUnbuilt answers the web UI's routes in a build without it.
+	CodeUIUnbuilt errcode.Code = "ui_unbuilt"
+)
+
+const (
+	internalMessage = "internal error"
+	notRunMessage   = "the server failed before running the request"
 )
 
 // libraryCodes are the codes httpwire's own layers answer, each with its
 // default remediation. NoEffect marks a code answered without running the
 // row's handler; it describes the attempt, never the key's slot.
 var libraryCodes = map[errcode.Code]errcode.Spec{
-	codeBadBody:         {Status: http.StatusBadRequest, Remediation: "Fix the request body as the fields describe, then resend it.", NoEffect: true},
-	codeBadQuery:        {Status: http.StatusBadRequest, Remediation: "Fix the query parameters as the fields describe, then resend the request.", NoEffect: true},
-	codeBadHeader:       {Status: http.StatusBadRequest, Remediation: "Fix the request headers, then send the request again.", NoEffect: true},
-	codeBodyTooLarge:    {Status: http.StatusRequestEntityTooLarge, Remediation: "Send a smaller request body.", NoEffect: true},
-	codeUploadOverCap:   {Status: http.StatusRequestEntityTooLarge, Remediation: "The body went over its cap while the request ran, so part of it may have taken effect. Read the result, then send a smaller body."},
-	codeMediaType:       {Status: http.StatusUnsupportedMediaType, Remediation: "Send the body as JSON, with Content-Type: application/json.", NoEffect: true},
-	codeCursor:          {Status: http.StatusBadRequest, Remediation: "Read the list again from its first page, without a cursor.", NoEffect: true},
-	codeIfMatchReq:      {Status: http.StatusPreconditionRequired, Remediation: "Read the row, then resend with If-Match set to the tag the read returned.", NoEffect: true},
-	codeIfMatchBad:      {Status: http.StatusBadRequest, Remediation: "Send If-Match as the quoted tag a read of the row returned.", NoEffect: true},
-	codeStale:           {Status: http.StatusPreconditionFailed, Remediation: "Read the row again, reapply the change, and resend with the new tag.", NoEffect: true},
-	codeWire:            {Status: http.StatusConflict, Remediation: "Reload the client: the server's API changed since it loaded.", NoEffect: true},
-	codeKeyInvalid:      {Status: http.StatusBadRequest, Remediation: `Send the key as a quoted string: Idempotency-Key: "<key>".`, NoEffect: true},
-	codeKeyRequired:     {Status: http.StatusBadRequest, Remediation: `Resend with an Idempotency-Key header: Idempotency-Key: "<key>".`, NoEffect: true},
-	codeKeyUnsupported:  {Status: http.StatusBadRequest, Remediation: "Resend without the Idempotency-Key header; this endpoint does not take one.", NoEffect: true},
-	codeKeyReused:       {Status: http.StatusUnprocessableEntity, Remediation: "This key was used for a different request. Correct the request and resend it under its own key, or use a new key only for a different action.", NoEffect: true},
-	codeInFlight:        {Status: http.StatusConflict, Remediation: "Wait, then resend with the same Idempotency-Key to get the first request's answer.", NoEffect: true},
-	codeStoreFull:       {Status: http.StatusServiceUnavailable, Remediation: "Retry after earlier requests on this account finish.", NoEffect: true},
-	"upgrade_required":  {Status: http.StatusBadRequest, Remediation: "Install the client release the message names.", NoEffect: true},
-	codeHeld:            {Status: http.StatusTooManyRequests, Remediation: "Wait for an open request or stream to end, then retry.", NoEffect: true},
-	codePerson:          {Status: http.StatusForbidden, Remediation: "Do this from a signed-in session; an API key cannot.", NoEffect: true},
-	codeStoreDown:       {Status: http.StatusServiceUnavailable, Remediation: "Wait for the server's data store to open, then retry.", NoEffect: true},
-	codeAccounts:        {Status: http.StatusServiceUnavailable, Remediation: "Wait for the server's account store to open, then retry.", NoEffect: true},
-	codeKeyless:         {Status: http.StatusServiceUnavailable, Remediation: "Wait for the server's sealing key to load, then retry.", NoEffect: true},
-	codeHTTP11:          {Status: http.StatusUpgradeRequired, Remediation: "Retry over HTTP/1.1 or HTTP/2.", NoEffect: true},
-	codeOutcome:         {Status: http.StatusBadGateway, Remediation: "The request may have run. Read its result before you send it again."},
-	codeOtherSlot:       {Status: http.StatusConflict, Remediation: "This key's request was made under an earlier sign-in and was answered there. Check whether the action happened before doing it again.", NoEffect: true},
-	codeNotRun:          {Status: http.StatusInternalServerError, Remediation: "The server failed before running the request, and nothing ran. Retry it; if it fails again, report its request id.", NoEffect: true},
-	codeAccountMismatch: {Status: http.StatusConflict, Remediation: "Another account is signed in on this server now; reload, then act again as that account or sign in again.", NoEffect: true},
-	codeInvalidBody:     {Status: http.StatusBadRequest, Remediation: "Fix the fields the error names, then send the request again.", NoEffect: true},
-	codeInvalidPath:     {Status: http.StatusNotFound, Remediation: "Check the path's values; nothing is served at them.", NoEffect: true},
-	codeUnresolved:      {Status: http.StatusConflict, Remediation: "An earlier action on this object has not settled. Read the action the detail names, then act again once it settles.", NoEffect: true},
+	CodeBadBody:                      {Status: http.StatusBadRequest, Remediation: "Fix the request body as the fields describe, then resend it.", NoEffect: true},
+	CodeBadQuery:                     {Status: http.StatusBadRequest, Remediation: "Fix the query parameters as the fields describe, then resend the request.", NoEffect: true},
+	CodeBadHeader:                    {Status: http.StatusBadRequest, Remediation: "Fix the request headers, then send the request again.", NoEffect: true},
+	CodeBodyTooLarge:                 {Status: http.StatusRequestEntityTooLarge, Remediation: "Send a smaller request body.", NoEffect: true},
+	CodeUploadOverCap:                {Status: http.StatusRequestEntityTooLarge, Remediation: "The body went over its cap while the request ran, so part of it may have taken effect. Read the result, then send a smaller body."},
+	CodeUnsupportedMediaType:         {Status: http.StatusUnsupportedMediaType, Remediation: "Send the body as JSON, with Content-Type: application/json.", NoEffect: true},
+	CodeCursorInvalid:                {Status: http.StatusBadRequest, Remediation: "Read the list again from its first page, without a cursor.", NoEffect: true},
+	CodeIfMatchRequired:              {Status: http.StatusPreconditionRequired, Remediation: "Read the row, then resend with If-Match set to the tag the read returned.", NoEffect: true},
+	CodeIfMatchInvalid:               {Status: http.StatusBadRequest, Remediation: "Send If-Match as the quoted tag a read of the row returned.", NoEffect: true},
+	CodeStaleVersion:                 {Status: http.StatusPreconditionFailed, Remediation: "Read the row again, reapply the change, and resend with the new tag.", NoEffect: true},
+	CodeWireMismatch:                 {Status: http.StatusConflict, Remediation: "Reload the client: the server's API changed since it loaded.", NoEffect: true},
+	CodeIdempotencyKeyInvalid:        {Status: http.StatusBadRequest, Remediation: `Send the key as a quoted string: Idempotency-Key: "<key>".`, NoEffect: true},
+	CodeIdempotencyKeyRequired:       {Status: http.StatusBadRequest, Remediation: `Resend with an Idempotency-Key header: Idempotency-Key: "<key>".`, NoEffect: true},
+	CodeIdempotencyKeyUnsupported:    {Status: http.StatusBadRequest, Remediation: "Resend without the Idempotency-Key header; this endpoint does not take one.", NoEffect: true},
+	CodeIdempotencyKeyReused:         {Status: http.StatusUnprocessableEntity, Remediation: "This key was used for a different request. Correct the request and resend it under its own key, or use a new key only for a different action.", NoEffect: true},
+	CodeIdempotencyInFlight:          {Status: http.StatusConflict, Remediation: "Wait, then resend with the same Idempotency-Key to get the first request's answer.", NoEffect: true},
+	CodeIdempotencyStoreFull:         {Status: http.StatusServiceUnavailable, Remediation: "Retry after earlier requests on this account finish.", NoEffect: true},
+	CodeUpgradeRequired:              {Status: http.StatusBadRequest, Remediation: "Install the client release the message names.", NoEffect: true},
+	CodeHeldLimit:                    {Status: http.StatusTooManyRequests, Remediation: "Wait for an open request or stream to end, then retry.", NoEffect: true},
+	CodePersonRequired:               {Status: http.StatusForbidden, Remediation: "Do this from a signed-in session; an API key cannot.", NoEffect: true},
+	CodeStoreUnavailable:             {Status: http.StatusServiceUnavailable, Remediation: "Wait for the server's data store to open, then retry.", NoEffect: true},
+	CodeAccountsUnavailable:          {Status: http.StatusServiceUnavailable, Remediation: "Wait for the server's account store to open, then retry.", NoEffect: true},
+	CodeSealingKeyUnavailable:        {Status: http.StatusServiceUnavailable, Remediation: "Wait for the server's sealing key to load, then retry.", NoEffect: true},
+	CodeHTTP11Required:               {Status: http.StatusUpgradeRequired, Remediation: "Retry over HTTP/1.1 or HTTP/2.", NoEffect: true},
+	CodeOutcomeUnknown:               {Status: http.StatusBadGateway, Remediation: "The request may have run. Read its result before you send it again."},
+	CodeIdempotencyCredentialChanged: {Status: http.StatusConflict, Remediation: "This key's request was made under an earlier sign-in and was answered there. Check whether the action happened before doing it again.", NoEffect: true},
+	CodeInternalNotRun:               {Status: http.StatusInternalServerError, Remediation: "The server failed before running the request, and nothing ran. Retry it; if it fails again, report its request id.", NoEffect: true},
+	CodeAccountMismatch:              {Status: http.StatusConflict, Remediation: "Another account is signed in on this server now; reload, then act again as that account or sign in again.", NoEffect: true},
+	CodeInvalidBody:                  {Status: http.StatusBadRequest, Remediation: "Fix the fields the error names, then send the request again.", NoEffect: true},
+	CodeInvalidPath:                  {Status: http.StatusNotFound, Remediation: "Check the path's values; nothing is served at them.", NoEffect: true},
+	CodeActionUnresolved:             {Status: http.StatusConflict, Remediation: "An earlier action on this object has not settled. Read the action the detail names, then act again once it settles.", NoEffect: true},
 }
 
 // preLookupCodes are httpwire's codes answered before the binder reads an
@@ -104,20 +198,20 @@ var libraryCodes = map[errcode.Code]errcode.Spec{
 // The typed stage, the key-state codes and the codes answering for a run
 // are not, since each reports what a slot or a run established.
 var preLookupCodes = []errcode.Code{
-	codeUpgrade, codeAccountMismatch, codeWire, codeAccounts, codeHeld, codePerson,
-	codeMediaType, codeCursor, codeIfMatchReq, codeIfMatchBad, codeKeyInvalid, codeKeyRequired, codeKeyUnsupported,
-	codeBadBody, codeBodyTooLarge, codeNotRun, codeStoreFull, codeKeyless, codeHTTP11,
+	CodeUpgradeRequired, CodeAccountMismatch, CodeWireMismatch, CodeAccountsUnavailable, CodeHeldLimit, CodePersonRequired,
+	CodeUnsupportedMediaType, CodeCursorInvalid, CodeIfMatchRequired, CodeIfMatchInvalid, CodeIdempotencyKeyInvalid, CodeIdempotencyKeyRequired, CodeIdempotencyKeyUnsupported,
+	CodeBadBody, CodeBodyTooLarge, CodeInternalNotRun, CodeIdempotencyStoreFull, CodeSealingKeyUnavailable, CodeHTTP11Required,
 }
 
 // libraryDelays are the fixed waits of httpwire's retryable 503s: a store
 // or the sealing key reopening takes seconds, and a keyed request's slot
 // frees as an earlier one ends, within a run's budget.
 var libraryDelays = map[errcode.Code]time.Duration{
-	codeStoreDown: 5 * time.Second, codeAccounts: 5 * time.Second, codeKeyless: 5 * time.Second, codeStoreFull: time.Minute,
+	CodeStoreUnavailable: 5 * time.Second, CodeAccountsUnavailable: 5 * time.Second, CodeSealingKeyUnavailable: 5 * time.Second, CodeIdempotencyStoreFull: time.Minute,
 }
 
 // libraryDetails are the detail types of httpwire's codes that carry one.
-var libraryDetails = map[errcode.Code]reflect.Type{codeUnresolved: reflect.TypeFor[ActionUnresolved]()}
+var libraryDetails = map[errcode.Code]reflect.Type{CodeActionUnresolved: reflect.TypeFor[ActionUnresolved]()}
 
 // serverPreLookup classifies every code of httpserver.CodeSpecs: true for
 // a chain code httpserver flags NoEffect, which answers before a handler
@@ -127,10 +221,10 @@ var libraryDetails = map[errcode.Code]reflect.Type{codeUnresolved: reflect.TypeF
 // NoEffect (not_found, method_not_allowed, host_not_allowed,
 // loopback_only), since PreLookup says nothing ran.
 var serverPreLookup = map[errcode.Code]bool{
-	codeCrossOrigin: true, "host_not_allowed": false, "loopback_only": false, codeMethod: false,
-	"not_found": false, "rate_limited": true, "too_many_auth_failures": true,
-	"bad_request": false, "internal_error": false, "precondition_failed": false, "timeout": false, "ui_unbuilt": false,
-	"auth_https_required": true, "forwarded_proto_required": true, "non_canonical_path": true,
+	CodeCrossOriginRefused: true, CodeHostNotAllowed: false, CodeLoopbackOnly: false, CodeMethodNotAllowed: false,
+	CodeNotFound: false, CodeRateLimited: true, CodeTooManyAuthFailures: true,
+	CodeBadRequest: false, CodeInternalError: false, CodePreconditionFailed: false, CodeTimeout: false, CodeUIUnbuilt: false,
+	CodeAuthHTTPSRequired: true, CodeForwardedProtoRequired: true, CodeNonCanonicalPath: true,
 }
 
 // Spec is one code's catalog entry. PreLookup marks a code answered before
@@ -235,9 +329,9 @@ func builtinSpecs() map[errcode.Code]Spec {
 		s.Detail = libraryDetails[code]
 		out[code] = s
 	}
-	internal := out[codeInternal]
+	internal := out[CodeInternalError]
 	internal.Remediation = internalRemediation
-	out[codeInternal] = internal
+	out[CodeInternalError] = internal
 	return out
 }
 
@@ -278,7 +372,7 @@ func checkSpec(code errcode.Code, s Spec) error {
 		return fmt.Errorf("httpwire: code %q is PreLookup without NoEffect, which PreLookup implies", code)
 	case s.Detail != nil && s.Detail.Kind() != reflect.Struct:
 		return fmt.Errorf("httpwire: code %q: detail type %s is not a struct", code, s.Detail)
-	case s.Detail != nil && code == codeInternal:
+	case s.Detail != nil && code == CodeInternalError:
 		return fmt.Errorf("httpwire: code %q carries no detail", code)
 	}
 	if err := checkLine(s.Remediation); err != nil {
@@ -348,9 +442,9 @@ func (c *Catalog) WriteError(w http.ResponseWriter, r *http.Request, e *Error) {
 	switch {
 	case m.mayHaveRun(c, env.Code):
 		logError(r, "httpwire: a row whose handler ran answered a code saying nothing ran, answered internal_error", "code", env.Code)
-		env, status = c.envelope(r, nil, &Error{Code: codeInternal})
+		env, status = c.envelope(r, nil, &Error{Code: CodeInternalError})
 	case m.notRun(r, c, env.Code):
-		env, status = c.envelope(r, nil, &Error{Code: codeNotRun, Message: notRunMessage})
+		env, status = c.envelope(r, nil, &Error{Code: CodeInternalNotRun, Message: notRunMessage})
 	}
 	env.RequestID = requestID(row, h)
 	status = c.fit(r, &env, status)
@@ -402,7 +496,7 @@ func (c *Catalog) fit(r *http.Request, env *Envelope, status int) int {
 		default:
 			logError(r, "httpwire: an error envelope is over MaxEnvelopeBytes without fields, answered internal_error", "code", env.Code, "fields", had)
 			id := env.RequestID
-			*env, status = c.envelope(r, nil, &Error{Code: codeInternal})
+			*env, status = c.envelope(r, nil, &Error{Code: CodeInternalError})
 			env.RequestID = id
 			return status
 		}
@@ -414,27 +508,27 @@ func (c *Catalog) fit(r *http.Request, env *Envelope, status int) int {
 func (c *Catalog) envelope(r *http.Request, ep *Endpoint, e *Error) (env Envelope, status int) {
 	if e == nil {
 		logError(r, "httpwire: a nil *Error was answered")
-		e = &Error{Code: codeInternal}
+		e = &Error{Code: CodeInternalError}
 	}
 	spec, ok := c.Lookup(e.Code)
 	if !ok {
 		logError(r, "httpwire: error code with no catalog row", c.codeAttr(e.Code)...)
-		spec, _ = c.Lookup(codeInternal)
-		e = &Error{Code: codeInternal}
+		spec, _ = c.Lookup(CodeInternalError)
+		e = &Error{Code: CodeInternalError}
 	}
 	detail, problem := c.encodeDetail(e)
 	if problem != "" {
 		logError(r, "httpwire: an error's detail breaks its code's detail type or the detail bounds, answered internal_error", "code", e.Code, "problem", problem)
-		spec, _ = c.Lookup(codeInternal)
-		e = &Error{Code: codeInternal}
+		spec, _ = c.Lookup(CodeInternalError)
+		e = &Error{Code: CodeInternalError}
 	}
 	fields, ok := c.fieldsOf(r, ep, e)
 	if !ok {
-		spec, _ = c.Lookup(codeInternal)
-		e = &Error{Code: codeInternal}
+		spec, _ = c.Lookup(CodeInternalError)
+		e = &Error{Code: CodeInternalError}
 	}
 	env = Envelope{Code: e.Code, Remediation: cmp.Or(e.remediation, spec.Remediation)}
-	if e.Code == codeInternal {
+	if e.Code == CodeInternalError {
 		env.Message = internalMessage
 		return env, spec.Status
 	}

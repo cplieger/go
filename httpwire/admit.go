@@ -32,7 +32,7 @@ func (a *API) admit(ep *Endpoint, next http.Handler) http.Handler {
 		if !eligible(ep.Access, adm.p, adm.scheme) {
 			a.log().ErrorContext(r.Context(), "httpwire: the guard admitted a principal the row does not admit, or by a scheme it does not accept, answered internal_not_run",
 				"row", ep.Name, "kind", adm.p.kind, "scheme", adm.scheme)
-			a.table.Catalog.WriteError(w, r, &Error{Code: codeNotRun})
+			a.table.Catalog.WriteError(w, r, &Error{Code: CodeInternalNotRun})
 			return
 		}
 		s := &scope{api: a, ep: ep, p: adm.p, public: public}
@@ -40,7 +40,7 @@ func (a *API) admit(ep *Endpoint, next http.Handler) http.Handler {
 			hintOf(r).resolve(adm.p.hint)
 			if s.p.owner = a.o.cursorOwner(adm.p); s.p.owner == "" {
 				a.log().ErrorContext(r.Context(), "httpwire: WithCursorOwner answered \"\" for an admitted principal, answered internal_not_run", "row", ep.Name)
-				a.table.Catalog.WriteError(w, r, &Error{Code: codeNotRun})
+				a.table.Catalog.WriteError(w, r, &Error{Code: CodeInternalNotRun})
 				return
 			}
 		}
@@ -50,7 +50,7 @@ func (a *API) admit(ep *Endpoint, next http.Handler) http.Handler {
 			ctx = adm.ctx
 		case holds:
 			a.log().ErrorContext(ctx, "httpwire: the guard admitted a held or streaming row with no context to end it by, answered internal_not_run", "row", ep.Name)
-			a.table.Catalog.WriteError(w, r, &Error{Code: codeNotRun})
+			a.table.Catalog.WriteError(w, r, &Error{Code: CodeInternalNotRun})
 			return
 		}
 		ctx = context.WithValue(ctx, scopeKey{}, s)
@@ -84,11 +84,11 @@ func (a *API) refuse(w http.ResponseWriter, r *http.Request, ep *Endpoint, codes
 	switch {
 	case !slices.Contains(codes, e.Code):
 		a.log().ErrorContext(r.Context(), "httpwire: the guard refused with a code outside Guard.Codes for the row's Access, answered internal_not_run", append([]any{"row", ep.Name}, a.table.Catalog.codeAttr(e.Code)...)...)
-		e = &Error{Code: codeNotRun}
+		e = &Error{Code: CodeInternalNotRun}
 	case spec.Status == http.StatusUnauthorized && adm.challenge == "":
 		// RFC 9110 section 15.5.2: a 401 carries WWW-Authenticate.
 		a.log().ErrorContext(r.Context(), "httpwire: the guard refused with a 401 and no challenge, answered internal_not_run", "row", ep.Name)
-		e = &Error{Code: codeNotRun}
+		e = &Error{Code: CodeInternalNotRun}
 	case adm.challenge != "":
 		w.Header().Set("WWW-Authenticate", adm.challenge)
 	}

@@ -18,12 +18,12 @@ func RequirePerson(ctx context.Context, action string) error {
 	s := scopeOf(ctx)
 	if s == nil {
 		slog.Default().ErrorContext(ctx, "httpwire: RequirePerson called outside a request the binder serves", "action", action)
-		return &Error{Code: codeInternal}
+		return &Error{Code: CodeInternalError}
 	}
 	a, ep := s.api, s.ep
 	if !slices.Contains(ep.PersonActions, action) {
 		a.log().ErrorContext(ctx, "httpwire: RequirePerson called with an action its row does not list in PersonActions", "row", ep.Name, "action", action)
-		return &Error{Code: codeInternal}
+		return &Error{Code: CodeInternalError}
 	}
 	if e := s.person(ctx, action); e != nil {
 		return e
@@ -37,7 +37,7 @@ func (s *scope) person(ctx context.Context, action string) *Error {
 	a, ep := s.api, s.ep
 	var err error
 	if s.p.kind != ShapeSession {
-		err = &Error{Code: codePerson, Message: "this action needs a signed-in session"}
+		err = &Error{Code: CodePersonRequired, Message: "this action needs a signed-in session"}
 	} else if pg, ok := a.o.guard.(PersonGuard); ok {
 		err = pg.Person(ctx, action)
 	}
@@ -48,8 +48,8 @@ func (s *scope) person(ctx context.Context, action string) *Error {
 	switch {
 	case !ok || e == nil || !slices.Contains(ep.Errors, e.Code):
 		a.log().ErrorContext(ctx, "httpwire: RequirePerson got a guard answer outside its row's union", "row", ep.Name, "error_type", errType(err))
-		return &Error{Code: codeInternal}
-	case e.Code == codePerson:
+		return &Error{Code: CodeInternalError}
+	case e.Code == CodePersonRequired:
 		refusal := *e
 		refusal.Reason = action
 		personRefused(ctx, e.Code)

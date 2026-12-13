@@ -19,11 +19,11 @@ const (
 func ifMatch(r *http.Request) (string, *Error) {
 	vs := r.Header.Values(headerIfMatch)
 	if len(vs) == 0 {
-		return "", &Error{Code: codeIfMatchReq, Message: "this write needs If-Match naming the tag a read returned"}
+		return "", &Error{Code: CodeIfMatchRequired, Message: "this write needs If-Match naming the tag a read returned"}
 	}
 	v := vs[0]
 	if len(vs) > 1 || len(v) < 2 || v[0] != '"' || v[len(v)-1] != '"' || !isETagText(v[1:len(v)-1]) {
-		return "", &Error{Code: codeIfMatchBad, Message: "If-Match is not one quoted tag a read returned"}
+		return "", &Error{Code: CodeIfMatchInvalid, Message: "If-Match is not one quoted tag a read returned"}
 	}
 	return v[1 : len(v)-1], nil
 }

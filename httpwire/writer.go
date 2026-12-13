@@ -423,11 +423,11 @@ func (b *cappedBody) Read(p []byte) (int, error) {
 }
 
 func tooLarge(limit int) *Error {
-	return &Error{Code: codeBodyTooLarge, Message: "the body is over " + strconv.Itoa(limit) + " bytes"}
+	return &Error{Code: CodeBodyTooLarge, Message: "the body is over " + strconv.Itoa(limit) + " bytes"}
 }
 
 // overCap is the refusal of a body that passed its cap once the handler
 // read it: the handler ran, so it is never NoEffect.
 func overCap(limit int) *Error {
-	return &Error{Code: codeUploadOverCap, Message: "the body went over " + strconv.Itoa(limit) + " bytes while the request ran"}
+	return &Error{Code: CodeUploadOverCap, Message: "the body went over " + strconv.Itoa(limit) + " bytes while the request ran"}
 }

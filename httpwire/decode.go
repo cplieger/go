@@ -300,10 +300,10 @@ func pastCount(given []string, hi int, set bool) []int {
 func jsonMediaType(r *http.Request) *Error {
 	media, params, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || media != "application/json" || len(r.Header.Values("Content-Type")) != 1 {
-		return &Error{Code: codeMediaType, Message: "the body is not sent as application/json"}
+		return &Error{Code: CodeUnsupportedMediaType, Message: "the body is not sent as application/json"}
 	}
 	if cs, ok := params["charset"]; ok && !strings.EqualFold(cs, "utf-8") {
-		return &Error{Code: codeMediaType, Message: "the body's charset is not utf-8"}
+		return &Error{Code: CodeUnsupportedMediaType, Message: "the body's charset is not utf-8"}
 	}
 	return nil
 }
@@ -321,7 +321,7 @@ func uploadMediaType(r *http.Request, ep *Endpoint) (string, *Error) {
 		}
 	}
 	return "", &Error{
-		Code: codeMediaType, Message: "the body is not sent as one of this request's media types",
+		Code: CodeUnsupportedMediaType, Message: "the body is not sent as one of this request's media types",
 		remediation: "Send the body with a Content-Type of " + strings.Join(ep.RequestTypes, " or ") + ".",
 	}
 }
@@ -331,7 +331,7 @@ func readBody(r *http.Request, limit int) ([]byte, *Error) {
 	b, err := io.ReadAll(io.LimitReader(r.Body, int64(limit)+1))
 	switch {
 	case err != nil:
-		return nil, &Error{Code: codeBadBody, Message: "the body could not be read"}
+		return nil, &Error{Code: CodeBadBody, Message: "the body could not be read"}
 	case len(b) > limit:
 		return nil, tooLarge(limit)
 	}
@@ -361,7 +361,7 @@ func (a *API) decodeBody(ctx context.Context, b []byte, ep *Endpoint) (any, *Err
 		if err != nil {
 			a.log().DebugContext(ctx, "httpwire: a request body did not decode", "row", ep.Name, "error_type", errType(err))
 		}
-		return nil, &Error{Code: codeInvalidBody, Message: "the body does not match this request", Fields: writable(refused)}
+		return nil, &Error{Code: CodeInvalidBody, Message: "the body does not match this request", Fields: writable(refused)}
 	}
 	return v, nil
 }

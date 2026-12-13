@@ -180,18 +180,18 @@ func idempotencyKeyOf(r *http.Request, ep *Endpoint) (string, *Error) {
 	vs, sent := r.Header[headerIdempotencyKey]
 	switch {
 	case !ep.Keyed && sent:
-		return "", &Error{Code: codeKeyUnsupported, Message: "this endpoint takes no Idempotency-Key"}
+		return "", &Error{Code: CodeIdempotencyKeyUnsupported, Message: "this endpoint takes no Idempotency-Key"}
 	case !ep.Keyed:
 		return "", nil
 	case !sent:
-		return "", &Error{Code: codeKeyRequired, Message: "this endpoint needs an Idempotency-Key"}
+		return "", &Error{Code: CodeIdempotencyKeyRequired, Message: "this endpoint needs an Idempotency-Key"}
 	}
 	if len(vs) == 1 {
 		if key, ok := parseSFString(strings.Trim(vs[0], " \t")); ok && isKeyText(key) {
 			return key, nil
 		}
 	}
-	return "", &Error{Code: codeKeyInvalid, Message: "the Idempotency-Key is not one quoted string of 22 to 255 base64url characters"}
+	return "", &Error{Code: CodeIdempotencyKeyInvalid, Message: "the Idempotency-Key is not one quoted string of 22 to 255 base64url characters"}
 }
 
 // isKeyText reports whether key is IdempotencyKeyMin to IdempotencyKeyMax

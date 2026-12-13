@@ -411,7 +411,7 @@ func (a *API) openPage(r *http.Request, ep *Endpoint, d *decoded) *Error {
 	case errors.Is(err, sealed.ErrNoKey):
 		return keyless()
 	case err != nil:
-		return &Error{Code: codeCursor, Message: "the cursor does not open for this list"}
+		return &Error{Code: CodeCursorInvalid, Message: "the cursor does not open for this list"}
 	}
 	d.position, d.backward = pos, dir == backward
 	return nil
@@ -420,7 +420,7 @@ func (a *API) openPage(r *http.Request, ep *Endpoint, d *decoded) *Error {
 // keyless answers a row that needs the sealer's key while it holds none,
 // such as a key file not yet created or already closed.
 func keyless() *Error {
-	return &Error{Code: codeKeyless, Message: "the server's sealing key is not loaded"}
+	return &Error{Code: CodeSealingKeyUnavailable, Message: "the server's sealing key is not loaded"}
 }
 
 // listProblems names how ep misuses Page or List; every list read is a

@@ -137,7 +137,7 @@ func Admitted(ctx context.Context, p Principal, scheme string) Admission {
 // be in the guard's Codes for the row, and a 401 needs a challenge. It
 // panics on a nil e or accounts_unavailable, which only Unknown answers.
 func Refuse(p Principal, e *Error, challenge string) Admission {
-	if e == nil || e.Code == codeAccounts {
+	if e == nil || e.Code == CodeAccountsUnavailable {
 		panic("httpwire: Refuse needs an *Error other than accounts_unavailable")
 	}
 	refusal := *e
@@ -147,7 +147,7 @@ func Refuse(p Principal, e *Error, challenge string) Admission {
 // Unknown answers accounts_unavailable, with the catalog's Retry-After and
 // no Account-Hint: the principal could not be looked up.
 func Unknown() Admission {
-	return Admission{refusal: &Error{Code: codeAccounts, Message: "the account store is unavailable"}, unknown: true}
+	return Admission{refusal: &Error{Code: CodeAccountsUnavailable, Message: "the account store is unavailable"}, unknown: true}
 }
 
 // PrincipalOf answers the principal the request ctx belongs to runs as:

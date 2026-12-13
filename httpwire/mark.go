@@ -100,7 +100,7 @@ func deleteFold(h http.Header, name string) {
 
 // typedStageCodes are the binder's refusals that are not PreLookup: a row
 // may declare bad_query and bad_header for a check of its own.
-var typedStageCodes = []errcode.Code{codeInvalidBody, codeInvalidPath, codeBadQuery, codeBadHeader}
+var typedStageCodes = []errcode.Code{CodeInvalidBody, CodeInvalidPath, CodeBadQuery, CodeBadHeader}
 
 // mayHaveRun reports whether code, answered for an unkeyed row whose
 // handler ran, is one only the binder answers: internal_not_run or a code
@@ -116,7 +116,7 @@ func (m *handlerMark) mayHaveRun(c *Catalog, code errcode.Code) bool {
 	switch {
 	case !m.unkeyed || m.stage != stageRan:
 		return false
-	case code == codeNotRun || c.PreLookup(code):
+	case code == CodeInternalNotRun || c.PreLookup(code):
 		return code != m.person && !slices.Contains(m.own, code)
 	}
 	return slices.Contains(typedStageCodes, code) && !slices.Contains(m.own, code)
@@ -145,7 +145,7 @@ func (m *handlerMark) notRun(r *http.Request, c *Catalog, code errcode.Code) boo
 	switch {
 	case stage == stageRan || stage == stageNone:
 		return false
-	case code == codeInternal:
+	case code == CodeInternalError:
 		return true
 	case stage != stageSlot && !c.PreLookup(code):
 		logError(r, "httpwire: a code the catalog does not flag PreLookup was answered before any slot was read, answered internal_not_run", "code", code)
