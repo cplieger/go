@@ -13,7 +13,7 @@ jsonx is built for Go code that reads integer ids and counts from an API it does
 - Three ready-made policies cover the common stances, each as a field type for your struct.
 - For a custom policy, copy a shipped one and set a field, such as `MinValue` to 1 for positive ids.
 - It never truncates `9.9` to `9` or rounds a large id through `float64`. `Classify` reads `9007199254740993.0` as exactly 9007199254740993.
-- A rejection is a `*ParseError` naming the rule that fired, with the offending value cut to 40 bytes.
+- A rejection is a `*ParseError` naming the rule that fired, and its text never quotes the value.
 - Any input gives a value or an error, never a panic, and allocations do not grow with the input.
 
 Consider `json.Number` from `encoding/json` if a field only ever holds a valid number, bare or quoted. It needs no dependency. Consider [go-viper/mapstructure](https://pkg.go.dev/github.com/go-viper/mapstructure/v2) if you want weak typing on every field of generic map data at once, through its `WeaklyTypedInput` option.
@@ -147,7 +147,7 @@ For a shape you walk yourself, a `Decoder` reads the token stream and refuses th
 
 - `NewDecoder(r, elementBudget)` starts a walk over one JSON value. `Array`, `Map` and `Object` decode a slice, a Go map and a struct-shaped object with `json.Unmarshal`'s null, empty and repeated-key handling, and `Skip` discards an unknown field without building it.
 - `Preflight` rejects a body that repeats an object key, before `json.Unmarshal` can replace or merge the values. It bounds no size or count.
-- `ErrElementBudget`, `ErrArrayCap`, `ErrMapCap` and `ErrDuplicateKey` match with `errors.Is`. Cap, budget and wrong-shape errors never quote document bytes, and an `ErrDuplicateKey` error quotes at most 64 bytes of the repeated key.
+- `ErrElementBudget`, `ErrArrayCap`, `ErrMapCap` and `ErrDuplicateKey` match with `errors.Is`. Cap, budget, wrong-shape and duplicate-key errors never quote document bytes; an `ErrDuplicateKey` error gives the byte where the repeated name starts.
 
 `Unmarshal` reads its counting pass through `encoding/json/jsontext`, so jsonx does not build under `GOEXPERIMENT=nojsonv2`.
 

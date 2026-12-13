@@ -4,7 +4,6 @@ import (
 	"errors"
 	"math"
 	"reflect"
-	"strings"
 	"testing"
 
 	"github.com/cplieger/go/jsonx"
@@ -247,7 +246,7 @@ func TestAcceptOnValuelessGateFailsClosed(t *testing.T) {
 }
 
 // TestParseErrorTaxonomy pins the typed-error surface: Reason values per
-// gate, Facts carried through, and the bounded snippet.
+// gate, and a text naming the gate alone.
 func TestParseErrorTaxonomy(t *testing.T) {
 	t.Parallel()
 	strict := jsonx.Strict()
@@ -282,8 +281,8 @@ func TestParseErrorTaxonomy(t *testing.T) {
 			if perr.Reason != tc.reason {
 				t.Errorf("Reason = %q, want %q", perr.Reason, tc.reason)
 			}
-			if !strings.HasPrefix(perr.Error(), "jsonx: "+string(tc.reason)) {
-				t.Errorf("Error() = %q, want prefix %q", perr.Error(), "jsonx: "+string(tc.reason))
+			if got, want := perr.Error(), "jsonx: "+string(tc.reason); got != want {
+				t.Errorf("Error() = %q, want %q", got, want)
 			}
 		})
 	}
@@ -303,48 +302,5 @@ func TestParseErrorFractionalReason(t *testing.T) {
 	}
 	if !perr.Facts.Fractional || !perr.Facts.FloatForm {
 		t.Errorf("Facts = %+v, want Fractional and FloatForm set", perr.Facts)
-	}
-}
-
-// TestParseErrorSnippetBounded pins the snippet cap: a huge offending
-// token embeds a bounded excerpt, not the whole payload.
-func TestParseErrorSnippetBounded(t *testing.T) {
-	t.Parallel()
-	huge := `"` + strings.Repeat("x", 5000)
-	_, err := jsonx.ParseInt64([]byte(huge), jsonx.Strict())
-	perr, ok := errors.AsType[*jsonx.ParseError](err)
-	if !ok {
-		t.Fatalf("error = %v, want *jsonx.ParseError", err)
-	}
-	if len(perr.Snippet) > 64 {
-		t.Errorf("Snippet length = %d, want bounded (cap + ellipsis)", len(perr.Snippet))
-	}
-	if !strings.HasSuffix(perr.Snippet, "...") {
-		t.Errorf("Snippet = %q, want trailing ellipsis on truncation", perr.Snippet)
-	}
-}
-
-// TestParseErrorSnippetCapBoundary pins the snippet cap's exact boundary:
-// a token of exactly snippetCap bytes embeds whole with no ellipsis, one
-// byte more truncates to the cap plus "...".
-func TestParseErrorSnippetCapBoundary(t *testing.T) {
-	t.Parallel()
-	atCap := `"` + strings.Repeat("x", 39) // 40 bytes, unterminated string
-	_, err := jsonx.ParseInt64([]byte(atCap), jsonx.Strict())
-	perr, ok := errors.AsType[*jsonx.ParseError](err)
-	if !ok {
-		t.Fatalf("error = %v, want *jsonx.ParseError", err)
-	}
-	if perr.Snippet != atCap {
-		t.Errorf("Snippet at cap = %q, want the whole %d-byte token", perr.Snippet, len(atCap))
-	}
-	overCap := atCap + "x"
-	_, err = jsonx.ParseInt64([]byte(overCap), jsonx.Strict())
-	perr, ok = errors.AsType[*jsonx.ParseError](err)
-	if !ok {
-		t.Fatalf("error = %v, want *jsonx.ParseError", err)
-	}
-	if got, want := perr.Snippet, overCap[:40]+"..."; got != want {
-		t.Errorf("Snippet over cap = %q, want %q", got, want)
 	}
 }

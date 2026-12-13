@@ -18,7 +18,7 @@ func ExampleParseInt64() {
 	fmt.Println(err)
 	// Output:
 	// 9
-	// jsonx: float form: "\"9.0\""
+	// jsonx: float form
 }
 
 // ExampleTolerantZeroInt decodes a shape-variant upstream record: the odd
@@ -44,7 +44,7 @@ func ExamplePolicy() {
 
 	_, err := jsonx.ParseInt64([]byte(`0`), p)
 	fmt.Println(err)
-	// Output: jsonx: out of range: "0"
+	// Output: jsonx: out of range
 }
 
 // ExampleClassify shows the escape hatch: a caller that needs a fact no

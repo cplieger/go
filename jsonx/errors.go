@@ -1,7 +1,6 @@
 package jsonx
 
 import (
-	"bytes"
 	"errors"
 	"strconv"
 )
@@ -214,25 +213,10 @@ const (
 	ReasonOutOfRange Reason = "out of range"
 )
 
-// snippetCap bounds the raw-input excerpt embedded in a ParseError so an
-// oversized upstream token cannot balloon error strings or logs.
-const snippetCap = 40
-
-// snippet returns a bounded excerpt of the offending value bytes.
-func snippet(data []byte) string {
-	data = bytes.Trim(data, jsonWhitespace)
-	if len(data) <= snippetCap {
-		return string(data)
-	}
-	return string(data[:snippetCap]) + "..."
-}
-
 // ParseError reports a value rejected by a Policy: which gate fired
-// (Reason), the full syntactic Facts, and a bounded excerpt of the raw
-// input for logs. Match it with errors.As.
+// (Reason) and the full syntactic Facts. It carries no input bytes. Match it
+// with errors.As.
 type ParseError struct {
-	// Snippet is a bounded excerpt of the offending value bytes.
-	Snippet string
 	// Reason names the policy gate that rejected the value.
 	Reason Reason
 	// Facts carries the full classification of the rejected value.
@@ -241,8 +225,7 @@ type ParseError struct {
 
 var _ error = (*ParseError)(nil)
 
-// Error implements error with a stable, greppable shape:
-// `jsonx: <reason>: "<snippet>"`.
+// Error implements error with a stable, greppable shape: `jsonx: <reason>`.
 func (e *ParseError) Error() string {
-	return "jsonx: " + string(e.Reason) + ": " + strconv.Quote(e.Snippet)
+	return "jsonx: " + string(e.Reason)
 }
