@@ -1106,6 +1106,51 @@ func TestWithSlogErrorLog_redactsTheHTTP2GreetingAPeerSent(t *testing.T) {
 	}
 }
 
+// A preface read that fails on the socket quotes net's *net.OpError, which
+// names the server's own bound address beside the peer's.
+func TestWithSlogErrorLog_redactsAPrefaceReadFailure(t *testing.T) {
+	capture := &captureHandler{}
+	swapDefaultLogger(t, slog.New(capture))
+	ts := httptest.NewUnstartedServer(http.NotFoundHandler())
+	ts.Config = httpserver.New(http.NotFoundHandler(), httpserver.WithSlogErrorLog(slog.LevelWarn))
+	ts.EnableHTTP2 = true
+	ts.StartTLS()
+	t.Cleanup(ts.Close)
+	_, port, err := net.SplitHostPort(ts.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := net.Dial("tcp", ts.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn := tls.Client(raw, &tls.Config{InsecureSkipVerify: true, NextProtos: []string{"h2"}})
+	if err := conn.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	// The server sends its SETTINGS frame just before it reads the preface.
+	if _, err := io.ReadFull(conn, make([]byte, 9)); err != nil {
+		t.Fatalf("reading the server's first frame: %v", err)
+	}
+	// A zero linger resets the connection, so the server's preface read fails
+	// with ECONNRESET rather than a clean EOF, which net/http logs only verbosely.
+	if err := raw.(*net.TCPConn).SetLinger(0); err != nil {
+		t.Fatal(err)
+	}
+	addr := raw.LocalAddr().String()
+	_ = raw.Close()
+	var lines []string
+	for deadline := time.Now().Add(10 * time.Second); len(lines) == 0 && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		for _, r := range capture.snapshot() {
+			lines = append(lines, r.Message)
+		}
+	}
+	prefix := "http2: server: error reading preface from client " + addr + ": reason of "
+	if len(lines) != 1 || !strings.HasPrefix(lines[0], prefix) || strings.Contains(lines[0], ":"+port) {
+		t.Errorf("logged %q, want one line starting %q and not naming the server's port %s", lines, prefix, port)
+	}
+}
+
 func TestWithSlogErrorLog_redactsATLSHandshakeReason(t *testing.T) {
 	const proto = "PEER-SECRET-alpn"
 	addr, lines := serveTLSErrorLog(t, func(raw net.Conn) {
@@ -1421,4 +1466,50 @@ func TestMaxHeaderValueCountRefusalIsInvisibleToTheChain(t *testing.T) {
 			t.Errorf("http.DefaultMaxHeaderValueCount = %d, want 500 (docs/server.md names it)", http.DefaultMaxHeaderValueCount)
 		}
 	})
+}
+
+// An accept failure Run returns names the listener and a fixed reason, never
+// the address Listen or ListenTLS bound, and still reaches its cause.
+func TestRun_acceptErrorNamesNoAddress(t *testing.T) {
+	setting := httpserver.ListenSetting{Name: "LISTEN_ADDR", Addr: "127.0.0.1:0"}
+	for _, tc := range []struct {
+		listen func(t *testing.T) (net.Listener, error)
+		name   string
+	}{
+		{name: "Listen", listen: func(t *testing.T) (net.Listener, error) { return httpserver.Listen(t.Context(), setting) }},
+		{name: "ListenTLS", listen: func(t *testing.T) (net.Listener, error) {
+			return httpserver.ListenTLS(t.Context(), setting, newTestCerts(t).Certs)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ln, err := tc.listen(t)
+			if err != nil {
+				t.Fatalf("%s: %v", tc.name, err)
+			}
+			_, port, err := net.SplitHostPort(ln.Addr().String())
+			if err != nil {
+				t.Fatalf("SplitHostPort: %v", err)
+			}
+			if err := ln.Close(); err != nil {
+				t.Fatalf("close listener: %v", err)
+			}
+			runErr := httpserver.Run(context.Background(), httpserver.New(nil), ln)
+			if runErr == nil {
+				t.Fatal("Run = nil, want the closed listener's accept error")
+			}
+			if want := "httpserver: the listener could not accept a connection: its listener was closed"; runErr.Error() != want {
+				t.Errorf("Run = %q, want %q", runErr.Error(), want)
+			}
+			for _, verb := range []string{"%v", "%+v", "%#v", "%q"} {
+				if got := fmt.Sprintf(verb, runErr); strings.Contains(got, port) || strings.Contains(got, "127.0.0.1") {
+					t.Errorf("Run's error under %s = %s, which names the bound address", verb, got)
+				}
+			}
+			var opErr *net.OpError
+			if !errors.Is(runErr, net.ErrClosed) || !errors.As(runErr, &opErr) {
+				t.Errorf("Run's error does not reach its cause: errors.Is(net.ErrClosed) = %t, errors.As(*net.OpError) = %t",
+					errors.Is(runErr, net.ErrClosed), errors.As(runErr, &opErr))
+			}
+		})
+	}
 }

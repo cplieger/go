@@ -50,10 +50,6 @@ func (l *lockedBuffer) String() string {
 // StartFunc and its log written to the answered buffer.
 func leakRig(t *testing.T, r *rig, scan jobhttp.StartFunc[payload, wirefixture.ScanBody]) *lockedBuffer {
 	t.Helper()
-	table, err := wirefixture.Table()
-	if err != nil {
-		t.Fatal(err)
-	}
 	s, err := jobhttp.BindStart(r.ex, wirefixture.StartRow, scanKind, scheduler.TriggerAPI, scan)
 	if err != nil {
 		t.Fatal(err)
@@ -64,7 +60,7 @@ func leakRig(t *testing.T, r *rig, scan jobhttp.StartFunc[payload, wirefixture.S
 	}
 	log := &lockedBuffer{}
 	opts := append(fixtureOptions(t), httpwire.WithLogger(slog.New(slog.NewTextHandler(log, &slog.HandlerOptions{Level: slog.LevelDebug}))))
-	api, err := httpwire.New(table, append(bindings(t, r.ex), s, b), opts...)
+	api, err := httpwire.New(fixtureTable(t, r.ex), []httpwire.Binding{s, b}, opts...)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -93,6 +89,7 @@ func TestErrorsCarryNoCallerText(t *testing.T) {
 			return scheduler.Job[payload]{}, &httpwire.Error{Code: "job_running", Message: "running " + string(b.Target)}
 		}, method: http.MethodPost, target: "/api/scans", body: `{"target":"` + markBody + `"}`},
 		{name: "a history error wrapping cancellation", fail: opHistory, err: cancelled, method: http.MethodGet, target: "/api/jobs/ended/history"},
+		{name: "a kind set's History error", fail: opHistory, err: marked, method: http.MethodGet, target: "/api/jobs/ended/history?kind=scan&kind=batch"},
 		{name: "a get error wrapping cancellation", fail: opGet, err: cancelled, method: http.MethodGet, target: "/api/jobs/nope"},
 	}
 	for _, tc := range cases {
@@ -129,11 +126,12 @@ func TestConfigErrorsCarryNoOperand(t *testing.T) {
 	}
 }
 
-// TestJobAnswersCarryNoPayloadOrKey checks that jobs.list, jobs.get,
-// jobs.history, a start, its resend and jobs.wake answer none of a
-// record's payload, owner credential or idempotency key. One record is
-// written to the store with a key, as a keyed start leaves it, so the
-// answers are read from a record holding every one of them.
+// TestJobAnswersCarryNoPayloadOrKey checks that jobs.list and
+// jobs.history, each with no kind and with a kind set, jobs.get, a start,
+// its resend and jobs.wake answer none of a record's payload, owner
+// credential or idempotency key. One record is written to the store with a
+// key, as a keyed start leaves it, so the answers are read from a record
+// holding every one of them.
 func TestJobAnswersCarryNoPayloadOrKey(t *testing.T) {
 	r := newRig(t, newFaultStore())
 	key := scheduler.Key{Credential: markCred, Row: wirefixture.StartRow, Key: markKey, Window: time.Hour}
@@ -173,6 +171,8 @@ func TestJobAnswersCarryNoPayloadOrKey(t *testing.T) {
 	send(http.MethodPost, "/api/jobs/"+y.ID+"/wake", "", http.StatusOK)
 	send(http.MethodGet, "/api/jobs", "", http.StatusOK)
 	send(http.MethodGet, "/api/jobs/ended/history", "", http.StatusOK)
+	send(http.MethodGet, "/api/jobs?kind=scan&kind=batch", "", http.StatusOK)
+	send(http.MethodGet, "/api/jobs/ended/history?kind=scan&kind=batch", "", http.StatusOK)
 	ids := []string{running.ID, y.ID, string(keyed.ID)}
 	for _, id := range ids {
 		send(http.MethodGet, "/api/jobs/"+id, "", http.StatusOK)

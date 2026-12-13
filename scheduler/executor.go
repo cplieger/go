@@ -90,8 +90,12 @@ type Config[P any] struct {
 
 // Observer is told of each transition, each slot wait and each move of a
 // live count. Each func is optional, is called outside the executor's lock
-// and must return promptly; Transition and SlotWait are called synchronously
-// and in order for one job.
+// and must return promptly. Transition and SlotWait are called from one
+// goroutine Run starts, in the order they happened, through a queue with no
+// bound that never blocks a job or a caller: a call such as Start can return
+// before its transition is observed. A job's end is the last call made for
+// it. Run returns once each is delivered, and neither is called once it has
+// returned. A panic in either ends the process.
 type Observer struct {
 	Transition func(Transition)
 	// SlotWait is the time a job or a batch item waited for a named slot;
@@ -170,14 +174,20 @@ type Executor[P any] struct {
 	restore   chan struct{} // closed and replaced by restoreMovedLocked
 	stop      chan struct{} // closed once Run's context ended
 	kick      chan struct{} // a Live count changed; relayMoves drains it
+	observed  chan struct{} // observations grew; deliver drains it
 	freed     chan struct{} // closed and replaced by freeLocked
 	// idle closes once no record write or key read writeLocked counted is in flight; a
 	// hold and a shutdown wait on it, since those writes run off any job's run.
 	idle     chan struct{}
 	observer Observer
 	live     []*job[P] // admitting, queued and running jobs, in admission order
-	wg       sync.WaitGroup
-	mu       sync.Mutex
+	// observations is each Transition and SlotWait call not yet delivered, in
+	// the order posted. obsMu guards it and is a leaf lock: post holds it
+	// under mu and recMu.
+	observations []func()
+	wg           sync.WaitGroup
+	mu           sync.Mutex
+	obsMu        sync.Mutex
 
 	maxQueued, maxPerOwner int
 	waiting                int
@@ -220,6 +230,7 @@ func NewExecutor[P any](cfg Config[P]) (*Executor[P], error) {
 		restore:     make(chan struct{}),
 		stop:        make(chan struct{}),
 		kick:        make(chan struct{}, 1),
+		observed:    make(chan struct{}, 1),
 		freed:       make(chan struct{}),
 		idle:        make(chan struct{}),
 		observer:    cfg.Observer,
@@ -281,13 +292,13 @@ func checkPhases(phases []Phase) error {
 }
 
 // Run drives the timers, slots and dispatch until ctx ends, then cancels each
-// running job and returns once every one has returned and each record write
-// in flight has landed. A job it cut short ends interrupted unless its end
-// committed or it was committing; a queued job, or one being written, ends
-// interrupted without running. It reads Records.LastEnds first, retrying a
-// failed read after 1, 2, 4, 8 minutes and then every 15; no job runs and no
-// scope wakes before a read answers, and each deadline counts from Run's
-// start meanwhile. A second call errors at once.
+// running job and returns once every one has returned, each record write in
+// flight has landed and each Transition and SlotWait is delivered. A job it cut
+// short ends interrupted unless its end committed or it was committing; a
+// queued job, or one being written, ends interrupted without running. It reads
+// Records.LastEnds first, retrying a failed one after 1, 2, 4, 8 minutes, then
+// every 15; no job runs and no scope wakes before a read answers, and each
+// deadline counts from Run's start meanwhile. A second call errors at once.
 func (e *Executor[P]) Run(ctx context.Context) error {
 	e.mu.Lock()
 	if e.started {
@@ -296,10 +307,13 @@ func (e *Executor[P]) Run(ctx context.Context) error {
 	}
 	e.started = true
 	e.mu.Unlock()
-	stopMoves := make(chan struct{})
-	var relay sync.WaitGroup
+	stopObservers := make(chan struct{})
+	var observers sync.WaitGroup
 	if e.observer.Moved != nil {
-		relay.Go(func() { e.relayMoves(stopMoves) })
+		observers.Go(func() { e.relayMoves(stopObservers) })
+	}
+	if e.observer.Transition != nil || e.observer.SlotWait != nil {
+		observers.Go(func() { e.deliver(stopObservers) })
 	}
 	e.readEnds(ctx, time.Now())
 
@@ -328,9 +342,12 @@ func (e *Executor[P]) Run(ctx context.Context) error {
 	e.mu.Unlock()
 	e.endDequeued(ctx, dequeued)
 	<-idle
+	// Every post comes from a goroutine wg counts or a write idle counts, or
+	// from a Run handle before its job's end is written (write's ending), so
+	// deliver's drain sees each one.
 	e.wg.Wait()
-	close(stopMoves)
-	relay.Wait()
+	close(stopObservers)
+	observers.Wait()
 	return nil
 }
 
@@ -345,8 +362,8 @@ const (
 
 // job is one admitted job. state, cancel, startedAt, stopEnd, stopped,
 // returned, committing, yield, proposal, the counts and w's ownership are
-// guarded by the executor's mu; rec, claimed and unwritten are guarded by
-// recMu once the job runs, which also orders its record writes.
+// guarded by the executor's mu; rec, claimed, unwritten and ending are
+// guarded by recMu once the job runs, which also orders its record writes.
 type job[P any] struct {
 	spec      *KindSpec[P]
 	slot      *slot
@@ -362,7 +379,6 @@ type job[P any] struct {
 	claimed     []bool    // a batch's lines an Item call has taken
 	yield       *yielding // its Yield's wait; nil when it is not yielded
 	proposal    *proposal // its Run.Propose's; nil until it proposes
-	relay       relay
 	j           Job[P]
 	rec         Record
 	done, total int // Run.Progress's counts
@@ -374,6 +390,7 @@ type job[P any] struct {
 	committing  bool // Commit answered true, so Cancel answers ErrCommitting
 	inserted    bool // its admission wrote its record and queued it
 	unwritten   bool // its last record write failed
+	ending      bool // closeEnd began its end, so write changes nothing
 }
 
 // recorder answers a copy of a job's record.
@@ -490,15 +507,14 @@ func (e *Executor[P]) begin(en *job[P]) {
 		return
 	}
 
-	if en.w != nil && e.observer.SlotWait != nil {
-		e.observer.SlotWait(en.spec.Slot, en.class, en.slot.waited(en.w))
+	if en.w != nil {
+		e.postSlotWait(en.spec.Slot, en.class, en.slot.waited(en.w))
 	}
 	now := en.startedAt
 	e.write(en, &Transition{Phase: PhaseStarted, At: now}, func(rec *Record) bool {
 		rec.State, rec.StartedAt, rec.Phase = StateRunning, now, PhaseStarted
 		return true
 	})
-	e.flush(en)
 	for _, q := range covered {
 		e.ended(context.Background(), q, *q.stopEnd)
 	}
@@ -564,14 +580,16 @@ func (e *Executor[P]) coverLocked(en *job[P]) []*job[P] {
 // A job a cancel stopped ends as the cancel said, whatever its Run returned.
 func (e *Executor[P]) finish(en *job[P], end End) {
 	stored, at, kept := e.end(context.Background(), en, e.returnedEnd(en, end))
+	en.recMu.Lock()
+	phase := en.rec.Phase
+	en.recMu.Unlock()
+	// Posted before the slot and scope are freed, so no job they let start
+	// is observed before this end.
+	e.post(en, &Transition{Phase: phase, Result: stored.Result, At: at})
 	e.retire(en, stored.Result, at, kept)
 	if en.w != nil {
 		en.slot.drop(en.w)
 	}
-	en.recMu.Lock()
-	phase := en.rec.Phase
-	en.recMu.Unlock()
-	e.emit(en, &Transition{Phase: phase, Result: stored.Result, At: at})
 	close(en.finished)
 }
 
@@ -637,20 +655,21 @@ func (e *Executor[P]) end(ctx context.Context, en *job[P], end End) (stored End,
 }
 
 // write applies change to en's record and, when change answers true, writes
-// the record and posts tr unless it is nil; the caller flushes after. recMu
-// is released by defer: a panic out of Records.Put on Run's stack must leave
-// it free for finish's closeEnd.
-func (e *Executor[P]) write(en *job[P], tr *Transition, change func(rec *Record) bool) bool {
+// the record and posts tr unless it is nil. recMu is released by defer: a
+// panic out of Records.Put on Run's stack must leave it free for finish's
+// closeEnd.
+func (e *Executor[P]) write(en *job[P], tr *Transition, change func(rec *Record) bool) {
 	en.recMu.Lock()
 	defer en.recMu.Unlock()
-	if !change(&en.rec) {
-		return false
+	// A write from a handle kept past the job's Run must not follow its end:
+	// it would be posted after the end, or never once Run has returned.
+	if en.ending || !change(&en.rec) {
+		return
 	}
 	e.put(en)
 	if tr != nil {
 		e.post(en, tr)
 	}
-	return true
 }
 
 // put writes the job's record after a change and logs a failed write, which
@@ -749,57 +768,74 @@ func (e *Executor[P]) findLocked(id ID) *job[P] {
 	return nil
 }
 
-// relay delivers one job's transitions in order without holding a lock
-// across the Observer: a transition posted while another is being delivered
-// is delivered by that caller after it.
-type relay struct {
-	pending []Transition
-	mu      sync.Mutex
-	busy    bool
-}
-
-// emit posts tr for en and delivers what is pending.
-func (e *Executor[P]) emit(en *job[P], tr *Transition) {
-	e.post(en, tr)
-	e.flush(en)
-}
-
+// post queues tr, a transition of en, for deliver.
 func (e *Executor[P]) post(en *job[P], tr *Transition) {
 	if e.observer.Transition == nil {
 		return
 	}
-	tr.Job, tr.Kind, tr.Scope = en.j.ID, en.j.Kind, en.j.Scope
-	en.relay.mu.Lock()
-	defer en.relay.mu.Unlock()
-	en.relay.pending = append(en.relay.pending, *tr)
+	t := *tr
+	t.Job, t.Kind, t.Scope = en.j.ID, en.j.Kind, en.j.Scope
+	e.observe(func() { e.observer.Transition(t) })
 }
 
-func (e *Executor[P]) flush(en *job[P]) {
-	r := &en.relay
-	r.mu.Lock()
-	if r.busy {
-		r.mu.Unlock()
+// postSlotWait queues a SlotWait call for deliver.
+func (e *Executor[P]) postSlotWait(slot string, c Class, waited time.Duration) {
+	if e.observer.SlotWait == nil {
 		return
 	}
-	r.busy = true
-	delivered := false
-	defer func() {
-		// A Transition panic Run's recover takes must not leave busy set, or
-		// no later flush delivers the job's end.
-		if !delivered {
-			r.mu.Lock()
-			r.busy = false
-			r.mu.Unlock()
-		}
-	}()
-	for len(r.pending) > 0 {
-		tr := r.pending[0]
-		r.pending = r.pending[1:]
-		r.mu.Unlock()
-		e.observer.Transition(tr)
-		r.mu.Lock()
+	e.observe(func() { e.observer.SlotWait(slot, c, waited) })
+}
+
+// postItemWait queues the SlotWait of a batch item's take w unless en's Run
+// returned: posted under mu, it comes before finish posts en's end.
+func (e *Executor[P]) postItemWait(en *job[P], w *waiter) {
+	waited := en.slot.waited(w)
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if !en.returned {
+		e.postSlotWait(en.spec.Slot, Batch, waited)
 	}
-	r.busy = false
-	delivered = true
-	r.mu.Unlock()
+}
+
+// observe queues f and kicks deliver. It never blocks, so it may be called
+// holding any lock.
+func (e *Executor[P]) observe(f func()) {
+	e.obsMu.Lock()
+	e.observations = append(e.observations, f)
+	e.obsMu.Unlock()
+	select {
+	case e.observed <- struct{}{}:
+	default:
+	}
+}
+
+// deliver makes each queued Observer call in order, outside every lock,
+// until stop closes; it then makes the ones still queued and returns.
+func (e *Executor[P]) deliver(stop <-chan struct{}) {
+	for {
+		select {
+		case <-e.observed:
+			e.deliverPending()
+		case <-stop:
+			e.deliverPending()
+			return
+		}
+	}
+}
+
+// deliverPending makes the queued calls, and those queued meanwhile, until
+// none is left.
+func (e *Executor[P]) deliverPending() {
+	for {
+		e.obsMu.Lock()
+		batch := e.observations
+		e.observations = nil
+		e.obsMu.Unlock()
+		if len(batch) == 0 {
+			return
+		}
+		for _, f := range batch {
+			f()
+		}
+	}
 }

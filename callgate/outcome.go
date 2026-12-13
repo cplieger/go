@@ -71,8 +71,9 @@ func unsent(c httpclient.Cause) bool {
 	switch c {
 	case httpclient.CauseDNS, httpclient.CauseRefused, httpclient.CauseTLS:
 		return true
+	default:
+		return false
 	}
-	return false
 }
 
 // Act runs fn, one write, once as a call of class c (Person for a press,

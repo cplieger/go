@@ -60,7 +60,7 @@ func conditionalAPI(t *testing.T, p poster) *httpwire.API {
 	tb := &httpwire.Table{Catalog: newCatalog(t), Prefix: "/api", Endpoints: []httpwire.Endpoint{
 		get, raw("poster.plain", "/plain", "Read the plain poster", "image/png"),
 	}}
-	api, err := httpwire.New(tb, []httpwire.Binding{bindHandler("poster.get", p), bindHandler("poster.plain", p)}, httpwire.WithSchema(doc))
+	api, err := httpwire.New(described(tb), []httpwire.Binding{bindHandler("poster.get", p), bindHandler("poster.plain", p)}, httpwire.WithSchema(doc))
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}

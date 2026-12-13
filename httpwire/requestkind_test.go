@@ -133,7 +133,7 @@ func newRequestKinds(t *testing.T) *requestKindFixture {
 			return readUpload(c)
 		}),
 	}
-	api, err := httpwire.New(requestKindTable(t), bindings,
+	api, err := httpwire.New(described(requestKindTable(t)), bindings,
 		httpwire.WithSchema(doc),
 		httpwire.WithGuard(fixtureGuard{credential: "s:a"}),
 		httpwire.WithCursorOwner(func(httpwire.Principal) string { return "u:a" }),

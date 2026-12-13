@@ -89,7 +89,7 @@ func TestDeriveRefusesOverlapThroughEscapes(t *testing.T) {
 			for _, ep := range rows {
 				addRow(ep)(tb)
 			}
-			if _, err := httpwire.Derive(tb, guardCodes); err == nil || !strings.Contains(err.Error(), "overlap") {
+			if _, err := httpwire.Derive(described(tb), guardCodes); err == nil || !strings.Contains(err.Error(), "overlap") {
 				t.Errorf("Derive = %v, want the two rows refused as overlapping", err)
 			}
 		})

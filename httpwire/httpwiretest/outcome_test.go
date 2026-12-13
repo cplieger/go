@@ -42,7 +42,7 @@ func outcomeAPI(t *testing.T) *httpwire.API {
 	none := func(context.Context, httpwire.Call[httpwire.None, httpwire.None, httpwire.None, httpwire.None]) (httpwire.None, error) {
 		return httpwire.None{}, nil
 	}
-	api, err := httpwire.New(tb, []httpwire.Binding{
+	api, err := httpwire.New(described(tb), []httpwire.Binding{
 		httpwire.Bind("act.unkeyed", func(context.Context, httpwire.Call[httpwire.None, httpwire.None, httpwire.None, httpwire.None]) (httpwire.None, error) {
 			return httpwire.None{}, errLost
 		}), httpwire.Bind("act.keyed", none),

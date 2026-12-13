@@ -277,6 +277,72 @@ func TestBatchLinesAndResult(t *testing.T) {
 			})
 		}
 	})
+
+	t.Run("an item whose own context ended while it waited for the slot runs when Item is called again", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			var first, again error
+			cancels := make(chan context.CancelFunc, 1)
+			k := grab(done)
+			k.Run = func(ctx context.Context, r *scheduler.Run[payload]) scheduler.End {
+				fn := func(context.Context) scheduler.Line { return lineDone }
+				item, cancel := context.WithCancel(ctx)
+				cancels <- cancel
+				first = r.Item(item, 0, fn)
+				again = r.Item(ctx, 0, fn)
+				return scheduler.End{Result: scheduler.ResultOK}
+			}
+			r := newRig(t, scheduler.Config[payload]{Kinds: []scheduler.KindSpec[payload]{k, spec("align", "arr")}})
+			gate := make(chan struct{})
+			r.start(t, api("align", "", "alice", payload{Gate: gate}))
+			synctest.Wait()
+			s := r.start(t, api("grab", "", "alice", payload{N: 1}))
+			cancel := <-cancels
+			synctest.Wait() // item 0 waits for slot arr, which align holds
+			cancel()
+			synctest.Wait()
+			close(gate)
+			synctest.Wait()
+			if !errors.Is(first, context.Canceled) {
+				t.Errorf("Item(0) whose context ended in the slot wait = %v, want context.Canceled", first)
+			}
+			if again != nil {
+				t.Errorf("Item(0) again = %v, want nil", again)
+			}
+			r.wantLines(t, s.Job, lineDone)
+			r.wantEnd(t, s.Job, scheduler.ResultOK)
+		})
+	})
+
+	t.Run("an item a cancel stopped while it waited for the slot frees the slot it is then granted", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			var first error
+			k := grab(done)
+			k.Run = func(ctx context.Context, r *scheduler.Run[payload]) scheduler.End {
+				// Its own context outlives the cancel, so the slot is granted
+				// to the stopped job.
+				first = r.Item(context.WithoutCancel(ctx), 0, func(context.Context) scheduler.Line { return lineDone })
+				return scheduler.End{Result: scheduler.ResultOK}
+			}
+			r := newRig(t, scheduler.Config[payload]{Kinds: []scheduler.KindSpec[payload]{k, spec("align", "arr")}})
+			gate := make(chan struct{})
+			r.start(t, api("align", "a", "alice", payload{Gate: gate}))
+			synctest.Wait()
+			s := r.start(t, api("grab", "", "alice", payload{N: 1}))
+			synctest.Wait()
+			if _, err := r.ex.Cancel(t.Context(), s.Job); err != nil {
+				t.Fatalf("Cancel = %v, want nil", err)
+			}
+			close(gate)
+			synctest.Wait()
+			if !errors.Is(first, context.Canceled) {
+				t.Errorf("Item(0) of the cancelled batch = %v, want context.Canceled", first)
+			}
+			r.wantEnd(t, s.Job, scheduler.ResultCancelled)
+			next := r.start(t, api("align", "b", "alice", payload{}))
+			synctest.Wait()
+			r.wantEnd(t, next.Job, scheduler.ResultOK)
+		})
+	})
 }
 
 // TestDismissSurvivesRunningBatch dismisses a running batch's review line:

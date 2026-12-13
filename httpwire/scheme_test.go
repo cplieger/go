@@ -74,7 +74,7 @@ func newHost(tb *httpwire.Table, doc []byte) (*httpwire.API, error) {
 	none := func(context.Context, httpwire.Call[noP, noQ, noB, noH]) (httpwire.None, error) {
 		return httpwire.None{}, nil
 	}
-	return httpwire.New(tb, []httpwire.Binding{httpwire.Bind("host.enrol", none), httpwire.Bind("host.renew", none)},
+	return httpwire.New(described(tb), []httpwire.Binding{httpwire.Bind("host.enrol", none), httpwire.Bind("host.renew", none)},
 		httpwire.WithSchema(doc), httpwire.WithGuard(fixtureGuard{credential: "host:a"}),
 		httpwire.WithCursorOwner(func(httpwire.Principal) string { return "host:a" }))
 }
@@ -163,7 +163,7 @@ func TestDeriveRefusesSchemes(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			tb := hostTable(t)
 			tc.edit(tb)
-			_, err := httpwire.Derive(tb, guardCodes)
+			_, err := httpwire.Derive(described(tb), guardCodes)
 			if err == nil {
 				t.Fatal("Derive accepted the table")
 			}
@@ -186,7 +186,7 @@ func TestDeriveRefusesASchemeNoRowAccepts(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			tb := fixtureTable(t)
 			tb.Schemes = append(tb.Schemes, extra)
-			if _, err := httpwire.Derive(tb, guardCodes); err == nil || !strings.Contains(err.Error(), "scheme \""+extra.Name+"\" is accepted by no row") {
+			if _, err := httpwire.Derive(described(tb), guardCodes); err == nil || !strings.Contains(err.Error(), "scheme \""+extra.Name+"\" is accepted by no row") {
 				t.Errorf("Derive = %v, want the unused scheme %s refused", err, extra.Name)
 			}
 		})

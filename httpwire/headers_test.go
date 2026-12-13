@@ -189,7 +189,7 @@ func buildHeaderAPI(tb *httpwire.Table, doc []byte, swap map[string]httpwire.Bin
 	for _, name := range slices.Sorted(maps.Keys(binds)) {
 		bs = append(bs, binds[name])
 	}
-	api, err := httpwire.New(tb, bs,
+	api, err := httpwire.New(described(tb), bs,
 		httpwire.WithSchema(doc),
 		httpwire.WithGuard(fixtureGuard{credential: "s:a"}),
 		httpwire.WithCursorOwner(func(httpwire.Principal) string { return "u:a" }),
@@ -469,7 +469,7 @@ func TestUnionOfARowWithHeaders(t *testing.T) {
 	t.Run("a table row", func(t *testing.T) {
 		tb := fixtureTable(t)
 		row(tb, "jobs.all").Headers = reflect.TypeFor[agentHeaders]()
-		got, err := httpwire.Derive(tb, guardCodes)
+		got, err := httpwire.Derive(described(tb), guardCodes)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -655,7 +655,7 @@ func TestCheckHeaders(t *testing.T) {
 			}
 			tb := fixtureTable(t)
 			headers(tc.h)(tb)
-			_, derr := httpwire.Derive(tb, guardCodes)
+			_, derr := httpwire.Derive(described(tb), guardCodes)
 			for i, w := range tc.want {
 				if !strings.Contains(errs[i].Error(), w) {
 					t.Errorf("error %d %q does not hold %q", i, errs[i], w)

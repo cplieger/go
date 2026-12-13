@@ -238,7 +238,7 @@ func TestAdapterDerive(t *testing.T) {
 			tb := fixtureTable(t)
 			mountToasts(tb, toastAdapter())
 			tc.edit(tb, &tb.Adapters[0])
-			_, err := httpwire.Derive(tb, guardCodes)
+			_, err := httpwire.Derive(described(tb), guardCodes)
 			switch {
 			case tc.want == "" && err != nil:
 				t.Errorf("Derive = %v, want the table", err)
@@ -265,14 +265,14 @@ func TestAdapterDerive(t *testing.T) {
 			u := tc.use
 			u.Adapter = toastAdapter()
 			tb.Adapters = []httpwire.AdapterUse{u}
-			d, err := httpwire.Derive(tb, guardCodes)
+			d, err := httpwire.Derive(described(tb), guardCodes)
 			if err != nil {
 				t.Fatalf("Derive: %v", err)
 			}
-			if _, err := httpwire.Derive(d, guardCodes); err == nil || !strings.Contains(err.Error(), tc.want) {
+			if _, err := httpwire.Derive(described(d), guardCodes); err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("Derive of the derived table = %v, want a refusal holding %q", err, tc.want)
 			}
-			if _, err := httpwire.Derive(d, guardCodes); err != nil && strings.Contains(err.Error(), "declared twice") {
+			if _, err := httpwire.Derive(described(d), guardCodes); err != nil && strings.Contains(err.Error(), "declared twice") {
 				t.Errorf("Derive of the derived table folded it again: %v", err)
 			}
 		})
@@ -466,7 +466,7 @@ func TestAdapterEvents(t *testing.T) {
 			} else {
 				mountToasts(tb, a)
 			}
-			d, err := httpwire.Derive(tb, guardCodes)
+			d, err := httpwire.Derive(described(tb), guardCodes)
 			if tc.want != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.want) {
 					t.Errorf("Derive = %v, want a refusal holding %q", err, tc.want)

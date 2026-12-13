@@ -68,7 +68,7 @@ func TestReservedVerbShapes(t *testing.T) {
 			ep := c.ep
 			ep.Name, ep.Path, ep.Summary, ep.Description, ep.Access = "items."+c.verb, "/items", "Go", "Does it.", public
 			tb := &httpwire.Table{Catalog: runningCatalog(t, http.StatusConflict), Endpoints: []httpwire.Endpoint{ep}}
-			_, err := httpwire.Derive(tb, guardCodes)
+			_, err := httpwire.Derive(described(tb), guardCodes)
 			switch {
 			case c.want == "" && err != nil:
 				t.Fatalf("Derive refused the row: %v", err)

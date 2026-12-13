@@ -340,20 +340,18 @@ func readBody(r *http.Request, limit int) ([]byte, *Error) {
 
 const msgEmptyBody = "the body is empty"
 
-// wireJSON refuses a non-empty body that is not one I-JSON value (RFC
-// 7493), the bytes the fingerprint hashes, or answers nil.
+// wireJSON refuses a non-empty body that is not one strict JSON value, UTF-8
+// text with no unpaired surrogate escape naming no member twice, the bytes
+// the fingerprint hashes, or answers nil.
 func wireJSON(b []byte, t reflect.Type) *errcode.Field {
 	f := strictJSON(b, t)
-	if f == nil {
-		f = nonCharacter(b, t)
-	}
 	if f == nil && !jsontext.Value(b).IsValid() {
 		f = &errcode.Field{Code: errcode.FieldMalformed}
 	}
 	return f
 }
 
-// decodeBody reads ep's Request from b, one I-JSON value, held to its Go
+// decodeBody reads ep's Request from b, one strict JSON value, held to its Go
 // types: no unknown field, each required member present, and each type's
 // bound methods. The decoder's own error stays in a DEBUG line, since its
 // text names Go types.
@@ -454,28 +452,6 @@ func strictJSON(b []byte, t reflect.Type) *errcode.Field {
 	return &errcode.Field{Path: pointerPath(dec, se.JSONPointer, t), Code: errcode.FieldMalformed}
 }
 
-// nonCharacter refuses a noncharacter in a member name or a string, literal
-// or escaped, which an I-JSON message must not hold (RFC 7493 section 2.1).
-// b has passed strictJSON.
-func nonCharacter(b []byte, t reflect.Type) *errcode.Field {
-	dec := jsontext.NewDecoder(bytes.NewReader(b))
-	for {
-		tok, err := dec.ReadToken()
-		if err != nil {
-			return nil
-		}
-		if tok.Kind() == '"' && strings.ContainsFunc(tok.String(), isNonCharacter) {
-			return &errcode.Field{Path: pointerPath(dec, dec.StackPointer(), t), Code: errcode.FieldMalformed}
-		}
-	}
-}
-
-// isNonCharacter reports U+FDD0 to U+FDEF and the last two code points of
-// every plane (Unicode section 23.7).
-func isNonCharacter(r rune) bool {
-	return r >= 0xFDD0 && r <= 0xFDEF || r&0xFFFE == 0xFFFE
-}
-
 // readTokens reads dec to its first error, io.EOF after the last value.
 func readTokens(dec *jsontext.Decoder) error {
 	for {
@@ -571,8 +547,9 @@ func hasMembers(t reflect.Type) bool {
 	switch deref(t).Kind() {
 	case reflect.Struct, reflect.Map, reflect.Slice, reflect.Array, reflect.Interface:
 		return true
+	default:
+		return false
 	}
-	return false
 }
 
 // memberType is struct t's member name's type, nil where t names none.
@@ -827,8 +804,9 @@ func kindFits(t reflect.Type, kind jsontext.Kind) bool {
 		return kind == '['
 	case reflect.Map, reflect.Struct:
 		return kind == '{'
+	default:
+		return true
 	}
-	return true
 }
 
 // ownJSON runs t's own JSON decoder on the value when w.own, since
@@ -1138,8 +1116,9 @@ func nilable(t reflect.Type) bool {
 	switch t.Kind() {
 	case reflect.Pointer, reflect.Slice, reflect.Map, reflect.Interface:
 		return true
+	default:
+		return false
 	}
-	return false
 }
 
 // jsonMember is a struct field as encoding/json reads it: its type, quoted
@@ -1321,24 +1300,27 @@ func emptiable(t reflect.Type) bool {
 		return false
 	case reflect.Array:
 		return t.Len() == 0
+	default:
+		return true
 	}
-	return true
 }
 
 func isIntegerKind(t reflect.Type) bool {
 	switch t.Kind() {
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
 		return true
+	default:
+		return false
 	}
-	return false
 }
 
 func isUnsignedKind(t reflect.Type) bool {
 	switch t.Kind() {
 	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
 		return true
+	default:
+		return false
 	}
-	return false
 }
 
 // isDecimalInteger reports s in the one spelling a ",string" integer and an

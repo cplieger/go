@@ -62,7 +62,7 @@ func TestABodiless202(t *testing.T) {
 			ep := row(c.tb, "jobs.start")
 			ep.Name = "jobs.launch"
 			tc.edit(ep)
-			_, err := httpwire.Derive(c.tb, guardCodes)
+			_, err := httpwire.Derive(described(c.tb), guardCodes)
 			if tc.refused != "" {
 				if err == nil || !strings.Contains(err.Error(), `row "jobs.launch": `+tc.refused) {
 					t.Fatalf("Derive = %v, want a refusal holding %q", err, tc.refused)

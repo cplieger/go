@@ -13,14 +13,17 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/textsafe"
 )
 
 const (
 	defaultMaxBody = 64 << 10
 	maxKindName    = 32
 	maxSourceName  = 32
+	maxSummary     = 200
 	minWindow      = time.Minute
 	maxWindow      = 7 * 24 * time.Hour
 	defaultWindow  = 10 * time.Minute
@@ -74,7 +77,9 @@ func derive(t *Table, guardCodes func(Access) []errcode.Code) (*Table, []error) 
 	for _, ep := range refs {
 		c.row(ep)
 	}
+	c.areas(refs)
 	c.patterns(refs)
+	c.wellKnownOnce(refs)
 	c.feedRow(refs)
 	c.usedSchemes(refs)
 	d.Window = cmp.Or(d.Window, defaultWindow)
@@ -177,6 +182,7 @@ func cloneTable(t *Table) *Table {
 	d := *t
 	owners := map[*Owner]*Owner{}
 	d.Endpoints = cloneRows(t.Endpoints, owners)
+	d.Areas = slices.Clone(t.Areas)
 	d.Owners = cloneOwners(t.Owners, owners)
 	d.Adapters = cloneUses(t.Adapters, owners)
 	d.Sources = slices.Clone(t.Sources)
@@ -200,6 +206,7 @@ func cloneUses(in []AdapterUse, owners map[*Owner]*Owner) []AdapterUse {
 		a.Endpoints = cloneRows(a.Endpoints, owners)
 		a.Owners = cloneOwners(a.Owners, owners)
 		a.Bindings, a.Topics, a.Events = slices.Clone(a.Bindings), slices.Clone(a.Topics), slices.Clone(a.Events)
+		a.Areas = slices.Clone(a.Areas)
 		a.Sources, a.Kinds = slices.Clone(a.Sources), slices.Clone(a.Kinds)
 		u.Adapter = &a
 	}
@@ -478,6 +485,7 @@ func (c *tableChecker) shape(ep *Endpoint, at string) {
 		c.fail("%s: method %q is not GET, POST, PUT or DELETE", at, ep.Method)
 	}
 	wildcards, err := pathWildcards(ep.Path)
+	c.wellKnown(ep, at)
 	if err != nil {
 		c.fail("%s: %v", at, err)
 	} else if (len(wildcards) > 0) != (ep.Params != nil) {
@@ -495,8 +503,11 @@ func (c *tableChecker) shape(ep *Endpoint, at string) {
 		c.fail("%s: a GET takes no Request body", at)
 	}
 	c.requestTypes(ep, at)
-	if strings.TrimSpace(ep.Summary) == "" {
+	switch {
+	case strings.TrimSpace(ep.Summary) == "":
 		c.fail("%s: Summary is empty", at)
+	case len(ep.Summary) > maxSummary || !utf8.ValidString(ep.Summary) || strings.ContainsFunc(ep.Summary, textsafe.IsUnsafeSingleLine):
+		c.fail("%s: the summary is not one line of at most %d bytes", at, maxSummary)
 	}
 	if strings.TrimSpace(ep.Description) == "" {
 		c.fail("%s: Description is empty", at)
@@ -1220,7 +1231,7 @@ func (c *tableChecker) patterns(refs []*Endpoint) {
 			continue
 		}
 		for _, other := range done {
-			if other.Method == ep.Method && pathsMeet(other.Path, ep.Path) {
+			if other.Method == ep.Method && pathsMeet(fullPath(c.t.Prefix, other), fullPath(c.t.Prefix, ep)) {
 				c.fail("rows %q and %q: %s and %s overlap, so a request built for one could reach the other", other.Name, ep.Name, pattern(c.t.Prefix, other), pattern(c.t.Prefix, ep))
 			}
 		}
@@ -1276,9 +1287,8 @@ func register(mux *http.ServeMux, prefix string, ep *Endpoint) (err error) {
 	return nil
 }
 
-// pattern is ep's ServeMux pattern: its method and its full path, the
-// table's Prefix then the row's Path.
-func pattern(prefix string, ep *Endpoint) string { return ep.Method + " " + prefix + ep.Path }
+// pattern is ep's ServeMux pattern: its method and its full path.
+func pattern(prefix string, ep *Endpoint) string { return ep.Method + " " + fullPath(prefix, ep) }
 
 func isRowMethod(m string) bool {
 	switch m {
@@ -1296,14 +1306,18 @@ func isRowName(s string) bool {
 	if len(segs) < 2 {
 		return false
 	}
-	for _, seg := range segs {
-		if seg == "" || seg[0] < 'a' || seg[0] > 'z' || seg[len(seg)-1] == '_' || strings.Contains(seg, "__") {
+	return !slices.ContainsFunc(segs, func(seg string) bool { return !isNameSegment(seg) })
+}
+
+// isNameSegment reports whether seg is one segment of a row name, which is
+// also an area's name.
+func isNameSegment(seg string) bool {
+	if seg == "" || seg[0] < 'a' || seg[0] > 'z' || seg[len(seg)-1] == '_' || strings.Contains(seg, "__") {
+		return false
+	}
+	for i := range len(seg) {
+		if b := seg[i]; b != '_' && (b < 'a' || b > 'z') && (b < '0' || b > '9') {
 			return false
-		}
-		for i := range len(seg) {
-			if b := seg[i]; b != '_' && (b < 'a' || b > 'z') && (b < '0' || b > '9') {
-				return false
-			}
 		}
 	}
 	return true

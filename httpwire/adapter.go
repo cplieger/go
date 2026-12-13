@@ -32,6 +32,10 @@ type Adapter struct {
 	Bindings []Binding
 	// Owners are added to the table's Owners.
 	Owners []*Owner
+	// Areas describe the areas of the adapter's rows; Derive adds those a
+	// mounted row is in, an app's own row included. An area has one
+	// describer, so a table listing the adapter does not describe them.
+	Areas []Area
 	// Topics are every stream topic family the adapter grants, through
 	// SessionTopics or any other grant it makes; each Name is unique in a
 	// table across its adapters.

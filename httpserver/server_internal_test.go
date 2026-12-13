@@ -20,10 +20,15 @@ func TestRedactPeerBytes(t *testing.T) {
 		{
 			name: "preface read failure",
 			line: "http2: server: error reading preface from client 192.0.2.1:5000: read tcp 192.0.2.2:443->192.0.2.1:5000: read: connection reset by peer",
-			want: "http2: server: error reading preface from client 192.0.2.1:5000: read tcp 192.0.2.2:443->192.0.2.1:5000: read: connection reset by peer",
+			want: "http2: server: error reading preface from client 192.0.2.1:5000: reason of 70 bytes (redacted)",
 		},
 		{
-			name: "accept failure",
+			name: "preface timeout",
+			line: "http2: server: error reading preface from client 192.0.2.1:5000: timeout waiting for client preface",
+			want: "http2: server: error reading preface from client 192.0.2.1:5000: reason of 34 bytes (redacted)",
+		},
+		{
+			name: "accept failure on a listener Run does not serve",
 			line: "http: Accept error: accept tcp [::]:8080: accept4: too many open files; retrying in 5ms",
 			want: "http: Accept error: accept tcp [::]:8080: accept4: too many open files; retrying in 5ms",
 		},

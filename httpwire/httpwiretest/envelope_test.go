@@ -75,7 +75,7 @@ func slotAPI(t *testing.T) (*httpwire.API, *slotMount) {
 	}
 	m := &slotMount{catalog: c}
 	tb := &httpwire.Table{Catalog: c, Prefix: "/api", Endpoints: []httpwire.Endpoint{put, get}}
-	api, err := httpwire.New(tb, append(scripted(tb, "slot.get"),
+	api, err := httpwire.New(described(tb), append(scripted(tb, "slot.get"),
 		httpwire.Bind("slot.take", func(context.Context, httpwire.Call[httpwire.None, httpwire.None, slot, httpwire.None]) (httpwire.None, error) {
 			return httpwire.None{}, nil
 		}),

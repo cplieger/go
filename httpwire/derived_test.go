@@ -9,7 +9,7 @@ import (
 func TestOnlyDerivesOutputIsDerived(t *testing.T) {
 	derived := func(t *testing.T, tb *httpwire.Table) *httpwire.Table {
 		t.Helper()
-		d, err := httpwire.Derive(tb, guardCodes)
+		d, err := httpwire.Derive(described(tb), guardCodes)
 		if err != nil {
 			t.Fatalf("Derive: %v", err)
 		}

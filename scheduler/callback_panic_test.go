@@ -20,7 +20,7 @@ import (
 type injected string
 
 // faults panics in the nth call the executor makes into app code (Records,
-// Observer, a KindSpec func) on a stack the app recovers: a kind's Run, or a
+// a KindSpec func) on a stack the app recovers: a kind's Run, or a
 // call try makes, as net/http recovers a handler. Calls on the executor's own
 // goroutines are not counted: a panic there ends the process.
 type faults struct {
@@ -61,8 +61,7 @@ func (f *faults) call(name string) {
 
 // pauseRuns makes each call off a caller's stack, a beginning job's record
 // write and a kind's Run included, wait until resumeRuns, so a job that
-// begins at once neither counts a call nor takes its Start's Transition
-// before that Start has answered.
+// begins at once counts no call before its Start has answered.
 func (f *faults) pauseRuns() {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -122,17 +121,6 @@ func (f *faults) run(body func(context.Context, *scheduler.Run[payload]) schedul
 			}
 		}()
 		return body(ctx, r)
-	}
-}
-
-func (f *faults) observer(seen *transitions) scheduler.Observer {
-	record := seen.observer().Transition
-	return scheduler.Observer{
-		Transition: func(tr scheduler.Transition) {
-			record(tr)
-			f.call("Observer.Transition")
-		},
-		SlotWait: func(string, scheduler.Class, time.Duration) { f.call("Observer.SlotWait") },
 	}
 }
 
@@ -242,7 +230,7 @@ func faultRun(t *testing.T, n int) []string {
 	store := memstore.New()
 	ex, err := scheduler.NewExecutor(scheduler.Config[payload]{
 		Kinds: faultKinds(f), Records: faultStore{Store: store, f: f},
-		Observer: f.observer(seen), MaxQueued: 4,
+		Observer: seen.observer(), MaxQueued: 4,
 	})
 	if err != nil {
 		t.Fatalf("NewExecutor = %v, want nil", err)
@@ -392,7 +380,6 @@ func TestCallbackPanicLeavesExecutorUsable(t *testing.T) {
 	for _, want := range []string{
 		"Records.Insert in a call", "Records.Put in a call", "Records.End in a call",
 		"Records.Get in a call", "Records.LastEnds in a call", "Records.Put in Run",
-		"Observer.Transition in a call", "Observer.Transition in Run", "Observer.SlotWait in Run",
 		"KindSpec.Fresh in a call", "KindSpec.Covers in a call", "KindSpec.Items in a call",
 		"KindSpec.Watch in a call",
 	} {

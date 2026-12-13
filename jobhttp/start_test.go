@@ -3,6 +3,7 @@ package jobhttp_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"reflect"
 	"strconv"
@@ -10,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/jobhttp"
 	"github.com/cplieger/go/jobhttp/internal/wirefixture"
@@ -107,11 +109,7 @@ func TestStartAnswersTheAdmittedJobWithoutARead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	table, err := wirefixture.Table()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if r.api, err = httpwire.New(table, append(bindings(t, ex), scan, batch), fixtureOptions(t)...); err != nil {
+	if r.api, err = httpwire.New(fixtureTable(t, ex), []httpwire.Binding{scan, batch}, fixtureOptions(t)...); err != nil {
 		t.Fatal(err)
 	}
 	rec := r.do(http.MethodPost, "/api/scans", `{"target":"a","mode":"block"}`, "")
@@ -189,11 +187,7 @@ func newPlanRig(t *testing.T, fresh func(string) time.Duration) *rig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	table, err := wirefixture.Table()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if r.api, err = httpwire.New(table, append(bindings(t, ex), start, batch), fixtureOptions(t)...); err != nil {
+	if r.api, err = httpwire.New(fixtureTable(t, ex), []httpwire.Binding{start, batch}, fixtureOptions(t)...); err != nil {
 		t.Fatal(err)
 	}
 	return r
@@ -247,11 +241,7 @@ func TestStartDropsTheStartFuncsKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	table, err := wirefixture.Table()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if r.api, err = httpwire.New(table, append(bindings(t, r.ex), keyed, r.starts(t)[1]), fixtureOptions(t)...); err != nil {
+	if r.api, err = httpwire.New(fixtureTable(t, r.ex), []httpwire.Binding{keyed, r.starts(t)[1]}, fixtureOptions(t)...); err != nil {
 		t.Fatal(err)
 	}
 	a := r.start(t, `{"target":"a"}`)
@@ -286,5 +276,37 @@ func TestLostStartAnswerIsTheKindsListedJob(t *testing.T) {
 	ended := decode[httpwire.List[jobhttp.Ended]](t, r.do(http.MethodGet, "/api/jobs/ended/history?kind=scan", "", ""))
 	if len(ended.Items) != 1 || ended.Items[0].ID != started.ID {
 		t.Errorf("jobs.history?kind=scan = %+v, want the started job %s", ended.Items, started.ID)
+	}
+}
+
+// TestStartFuncErrors checks a StartFunc's error answers the code of the
+// scheduler sentinel or error type it carries, with jobhttp's text, and any
+// other error, an *httpwire.Error of the row's union included,
+// internal_error.
+func TestStartFuncErrors(t *testing.T) {
+	cases := []struct {
+		name    string
+		err     error
+		status  int
+		code    errcode.Code
+		message string
+	}{
+		{"a wrapped sentinel", fmt.Errorf("no room: %w", scheduler.ErrQueueFull), http.StatusServiceUnavailable, "queue_full", "the job queue is full"},
+		{"a wrapped RecentError", fmt.Errorf("fresh: %w", &scheduler.RecentError{Until: time.Now().Add(time.Hour)}), http.StatusTooManyRequests, "job_recent", "the job ran recently"},
+		{"an *httpwire.Error of the row's union", &httpwire.Error{Code: "job_running", Message: "running"}, http.StatusInternalServerError, "internal_error", ""},
+		{"an error carrying no sentinel", errors.New("no scan"), http.StatusInternalServerError, "internal_error", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t, newFaultStore())
+			leakRig(t, r, func(context.Context, wirefixture.ScanBody) (scheduler.Job[payload], error) {
+				return scheduler.Job[payload]{}, tc.err
+			})
+			rec := r.do(http.MethodPost, "/api/scans", `{"target":"a"}`, "")
+			env, err := httpwire.DecodeEnvelope(rec.Body.Bytes())
+			if err != nil || rec.Code != tc.status || env.Code != tc.code || tc.message != "" && env.Message != tc.message {
+				t.Errorf("a start whose StartFunc failed with %v = %d %s, want %d %s %q", tc.err, rec.Code, rec.Body, tc.status, tc.code, tc.message)
+			}
+		})
 	}
 }

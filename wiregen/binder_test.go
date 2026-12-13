@@ -38,8 +38,9 @@ func (binderGuard) Admit(r *http.Request, _ string, a httpwire.Access, _ bool) h
 		return httpwire.Admitted(r.Context(), httpwire.Anonymous(), "")
 	case httpwire.Session:
 		return httpwire.Admitted(r.Context(), httpwire.SessionPrincipal("s:fixture", "AAAAAAAAAAAAAAAAAAAAAA", nil), a.Schemes[0])
+	default:
+		return httpwire.Admitted(r.Context(), httpwire.KeyPrincipal("k:fixture", nil), a.Schemes[0])
 	}
-	return httpwire.Admitted(r.Context(), httpwire.KeyPrincipal("k:fixture", nil), a.Schemes[0])
 }
 
 func (binderGuard) Codes(a httpwire.Access) []errcode.Code { return table.GuardCodes(a) }

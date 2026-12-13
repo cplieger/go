@@ -141,6 +141,7 @@ func fixtureTable(t *testing.T) *httpwire.Table {
 		Prefix:       "/api",
 		Catalog:      fixtureCatalog(t),
 		ClientHeader: "Fixture-Version",
+		Areas:        fixtureAreas(),
 		Sources:      []httpwire.FeedSource{{Name: "store", Log: true}, {Name: "accounts", Log: true}, {Name: "live"}},
 		Kinds:        []httpwire.FeedKind{{Name: "jobs", Source: "store"}, {Name: "keys", Source: "accounts"}, {Name: "status", Source: "live"}},
 		Endpoints: []httpwire.Endpoint{
@@ -195,7 +196,7 @@ func row(tb *httpwire.Table, name string) *httpwire.Endpoint {
 }
 
 func TestDeriveAcceptsFixtureTable(t *testing.T) {
-	got, err := httpwire.Derive(fixtureTable(t), guardCodes)
+	got, err := httpwire.Derive(described(fixtureTable(t)), guardCodes)
 	if err != nil {
 		t.Fatalf("Derive: %v", err)
 	}
@@ -210,7 +211,7 @@ func TestDeriveAcceptsFixtureTable(t *testing.T) {
 func TestDeriveKeepsAnExplicitMaxBody(t *testing.T) {
 	tb := fixtureTable(t)
 	tb.MaxBody = 1 << 20
-	got, err := httpwire.Derive(tb, guardCodes)
+	got, err := httpwire.Derive(described(tb), guardCodes)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -221,7 +222,7 @@ func TestDeriveKeepsAnExplicitMaxBody(t *testing.T) {
 
 func TestDeriveLeavesItsInputAlone(t *testing.T) {
 	tb := fixtureTable(t)
-	got, err := httpwire.Derive(tb, guardCodes)
+	got, err := httpwire.Derive(described(tb), guardCodes)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -276,7 +277,7 @@ func TestUnionOfEachRow(t *testing.T) {
 		// A Public row reads no account, so account_mismatch is not in its union.
 		"auth.sso": join([]errcode.Code{"idempotency_key_unsupported", "upgrade_required"}, everyRow[:len(everyRow)-1]),
 	}
-	got, err := httpwire.Derive(fixtureTable(t), guardCodes)
+	got, err := httpwire.Derive(described(fixtureTable(t)), guardCodes)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -380,13 +381,13 @@ func TestUnionHoldsSealingKeyUnavailableOnListRowsOnly(t *testing.T) {
 func TestDeriveRefusesPersonalChangesWithoutOnePerson(t *testing.T) {
 	tb := fixtureTable(t)
 	row(tb, "jobs.all").Personal = true
-	_, err := httpwire.Derive(tb, guardCodes)
+	_, err := httpwire.Derive(described(tb), guardCodes)
 	if err == nil || !strings.Contains(err.Error(), `row "jobs.all"`) || !strings.Contains(err.Error(), "Personal") {
 		t.Errorf("Derive = %v, want a refusal naming jobs.all as Personal", err)
 	}
 	t.Run("OnePerson", func(t *testing.T) {
 		tb.OnePerson = true
-		if _, err := httpwire.Derive(tb, guardCodes); err != nil {
+		if _, err := httpwire.Derive(described(tb), guardCodes); err != nil {
 			t.Errorf("Derive in a OnePerson table = %v, want nil", err)
 		}
 	})
@@ -394,7 +395,7 @@ func TestDeriveRefusesPersonalChangesWithoutOnePerson(t *testing.T) {
 		tb := fixtureTable(t)
 		ep := row(tb, "jobs.get")
 		ep.Personal, ep.Changes = true, nil
-		if _, err := httpwire.Derive(tb, guardCodes); err != nil {
+		if _, err := httpwire.Derive(described(tb), guardCodes); err != nil {
 			t.Errorf("Derive of a Personal row with no Changes = %v, want nil", err)
 		}
 	})
@@ -405,7 +406,7 @@ func TestDeriveListsEveryCaseInOneError(t *testing.T) {
 	row(tb, "jobs.all").Summary = ""
 	row(tb, "jobs.get").Description = ""
 	tb.Kinds = append(tb.Kinds, httpwire.FeedKind{Name: "orphan", Source: "nowhere"})
-	_, err := httpwire.Derive(tb, guardCodes)
+	_, err := httpwire.Derive(described(tb), guardCodes)
 	if err == nil {
 		t.Fatal("Derive accepted three broken rows")
 	}
@@ -449,7 +450,7 @@ func runRefusals(t *testing.T, cases map[string]refusal) {
 		t.Run(name, func(t *testing.T) {
 			tb := fixtureTable(t)
 			c.mutate(tb)
-			_, err := httpwire.Derive(tb, guardCodes)
+			_, err := httpwire.Derive(described(tb), guardCodes)
 			if err == nil {
 				t.Fatal("Derive accepted the table")
 			}
@@ -583,7 +584,7 @@ func TestRowNameGrammar(t *testing.T) {
 				Name: c.name, Method: http.MethodGet, Path: "/x", Summary: "Go", Description: "Redirects.",
 				Kind: httpwire.Redirect, Access: public,
 			}}}
-			_, err := httpwire.Derive(tb, guardCodes)
+			_, err := httpwire.Derive(described(tb), guardCodes)
 			switch {
 			case c.ok && err != nil:
 				t.Fatalf("Derive refused %q: %v", c.name, err)
@@ -643,7 +644,7 @@ func TestDeriveAcceptsSuccessesUnderEachKind(t *testing.T) {
 	row(tb, "live.stream").Successes = []httpwire.Success{{Status: http.StatusNoContent}}
 	row(tb, "auth.sso").Successes = []httpwire.Success{{Status: http.StatusSeeOther}, {Status: http.StatusTemporaryRedirect}}
 	row(tb, "settings.save").Successes = []httpwire.Success{{Status: http.StatusOK, Response: reflect.TypeFor[otherBody]()}}
-	if _, err := httpwire.Derive(tb, guardCodes); err != nil {
+	if _, err := httpwire.Derive(described(tb), guardCodes); err != nil {
 		t.Errorf("Derive = %v, want nil", err)
 	}
 }
@@ -680,7 +681,7 @@ func TestDeriveAcceptsAccessForms(t *testing.T) {
 	addRow(httpwire.Endpoint{Name: "keys.rotate", Method: http.MethodPost, Path: "/kr", Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}, PersonOnly: true, RecentAuth: httpwire.RecentFullSignIn}})(tb)
 	addRow(httpwire.Endpoint{Name: "session.passive", Method: http.MethodGet, Path: "/r", Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}, Passive: true}})(tb)
 	row(tb, "live.stream").Events[0].Readers = httpwire.Access{Class: httpwire.Scoped, Scope: "read"}
-	if _, err := httpwire.Derive(tb, guardCodes); err != nil {
+	if _, err := httpwire.Derive(described(tb), guardCodes); err != nil {
 		t.Errorf("Derive = %v, want nil", err)
 	}
 }
@@ -725,7 +726,7 @@ func TestDeriveAcceptsAKeyedRowOnOneCookieOrHeaderScheme(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			tb := fixtureTable(t)
 			keyedOn(s)(tb)
-			if _, err := httpwire.Derive(tb, guardCodes); err != nil {
+			if _, err := httpwire.Derive(described(tb), guardCodes); err != nil {
 				t.Errorf("Derive = %v, want nil", err)
 			}
 		})
@@ -743,7 +744,7 @@ func TestDeriveAcceptsAKeyedRowWhoseTypesDecodeThemselves(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			tb := fixtureTable(t)
 			edit(row(tb, "jobs.start"))
-			if _, err := httpwire.Derive(tb, guardCodes); err != nil {
+			if _, err := httpwire.Derive(described(tb), guardCodes); err != nil {
 				t.Errorf("Derive = %v, want nil", err)
 			}
 		})
@@ -781,7 +782,7 @@ func TestDeriveFillsEachKeyedRowsWindow(t *testing.T) {
 			tb := fixtureTable(t)
 			tb.Window = tc.table
 			row(tb, "jobs.start").Window = tc.own
-			d, err := httpwire.Derive(tb, guardCodes)
+			d, err := httpwire.Derive(described(tb), guardCodes)
 			if err != nil {
 				t.Fatalf("Derive: %v", err)
 			}
@@ -800,7 +801,7 @@ func TestDeriveAcceptsKeyedBounds(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			tb := fixtureTable(t)
 			row(tb, "jobs.start").Window = w
-			if _, err := httpwire.Derive(tb, guardCodes); err != nil {
+			if _, err := httpwire.Derive(described(tb), guardCodes); err != nil {
 				t.Errorf("Derive = %v, want nil", err)
 			}
 		})
@@ -894,7 +895,7 @@ func TestPersonActionNames(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			tb := fixtureTable(t)
 			tc.mutate(tb)
-			got, err := httpwire.Derive(tb, guardCodes)
+			got, err := httpwire.Derive(described(tb), guardCodes)
 			if tc.refused != nil {
 				if err == nil {
 					t.Fatal("Derive accepted the table")
@@ -940,7 +941,7 @@ func TestDeriveRefusesReasons(t *testing.T) {
 func TestDeriveAcceptsAnOpenReasonSetWithNoList(t *testing.T) {
 	tb := fixtureTable(t)
 	row(tb, "jobs.start").Reasons = map[errcode.Code]httpwire.ReasonSet{"job_running": {Open: true}}
-	got, err := httpwire.Derive(tb, guardCodes)
+	got, err := httpwire.Derive(described(tb), guardCodes)
 	if err != nil {
 		t.Fatalf("Derive = %v, want nil", err)
 	}
@@ -1057,7 +1058,7 @@ func TestOwnerTypeOutsideTypes(t *testing.T) {
 	o := jobOwner()
 	o.Codes = append(o.Codes, httpwire.OwnerCode{Type: incompleteType, Code: "job_running"})
 	row(tb, "jobs.get").Owners = []*httpwire.Owner{o}
-	if _, err := httpwire.Derive(tb, guardCodes); err != nil {
+	if _, err := httpwire.Derive(described(tb), guardCodes); err != nil {
 		t.Errorf("Derive = %v, want a Type entry outside Types accepted", err)
 	}
 }
@@ -1079,7 +1080,7 @@ func TestOwnCodePreLookup(t *testing.T) {
 	})
 	tb := fixtureTable(t)
 	lists("jobs.get", "auth_forbidden")(tb)
-	got, err := httpwire.Derive(tb, guardCodes)
+	got, err := httpwire.Derive(described(tb), guardCodes)
 	if err != nil {
 		t.Fatalf("Derive = %v, want a Session GET row listing auth_forbidden accepted", err)
 	}
@@ -1099,7 +1100,7 @@ func TestDeriveRefusesAnIncomparableSentinel(t *testing.T) {
 	o.Sentinels["ErrList"] = listErr{items: []string{"a"}}
 	o.Codes = append(o.Codes, httpwire.OwnerCode{Err: listErr{items: []string{"a"}}, Code: "job_missing"})
 	row(tb, "jobs.get").Owners = []*httpwire.Owner{o}
-	_, err := httpwire.Derive(tb, guardCodes)
+	_, err := httpwire.Derive(described(tb), guardCodes)
 	if err == nil || !strings.Contains(err.Error(), "Codes[2]") || !strings.Contains(err.Error(), "Sentinels") {
 		t.Errorf("Derive = %v, want Codes[2] refused as no sentinel errors.Is can match", err)
 	}
@@ -1108,7 +1109,7 @@ func TestDeriveRefusesAnIncomparableSentinel(t *testing.T) {
 func TestUnionOfARawRead(t *testing.T) {
 	tb := fixtureTable(t)
 	addRow(httpwire.Endpoint{Name: "files.get", Method: http.MethodGet, Path: "/file", Kind: httpwire.Raw, ContentTypes: []string{"text/csv"}})(tb)
-	got, err := httpwire.Derive(tb, guardCodes)
+	got, err := httpwire.Derive(described(tb), guardCodes)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1124,7 +1125,7 @@ func TestDeriveChecksASharedOwnerOnce(t *testing.T) {
 	o.Codes[0].Err = nil
 	row(tb, "jobs.get").Owners = []*httpwire.Owner{o}
 	row(tb, "jobs.all").Owners = []*httpwire.Owner{o}
-	_, err := httpwire.Derive(tb, guardCodes)
+	_, err := httpwire.Derive(described(tb), guardCodes)
 	if err == nil {
 		t.Fatal("Derive accepted an owner entry with no Err")
 	}
@@ -1169,14 +1170,14 @@ func TestFeedMarker(t *testing.T) {
 	t.Run("one marked Stream is accepted", func(t *testing.T) {
 		tb := fixtureTable(t)
 		row(tb, "live.stream").Feed = true
-		if _, err := httpwire.Derive(tb, guardCodes); err != nil {
+		if _, err := httpwire.Derive(described(tb), guardCodes); err != nil {
 			t.Fatalf("Derive: %v", err)
 		}
 	})
 	t.Run("a Stream named events.stream without the mark is not the feed", func(t *testing.T) {
 		tb := fixtureTable(t)
 		row(tb, "live.stream").Name = "events.stream"
-		got, err := httpwire.Derive(tb, guardCodes)
+		got, err := httpwire.Derive(described(tb), guardCodes)
 		if err != nil {
 			t.Fatalf("Derive: %v", err)
 		}
@@ -1204,7 +1205,7 @@ func TestFeedMarker(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			tb := fixtureTable(t)
 			tc.edit(tb)
-			_, err := httpwire.Derive(tb, guardCodes)
+			_, err := httpwire.Derive(described(tb), guardCodes)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("Derive = %v, want an error naming %q", err, tc.want)
 			}
@@ -1215,7 +1216,7 @@ func TestFeedMarker(t *testing.T) {
 // Derive refuses a row that is not Public when it is given no guard's
 // codes, since its union would lack them: the Guard stays the table's.
 func TestDeriveNeedsGuard(t *testing.T) {
-	_, err := httpwire.Derive(fixtureTable(t), nil)
+	_, err := httpwire.Derive(described(fixtureTable(t)), nil)
 	want := `row "jobs.all" admits a Session class, which needs a guard: pass WithGuard to New, or the guard's Codes to Derive`
 	if err == nil || !strings.Contains(err.Error(), want) {
 		t.Errorf("Derive with no guard = %v, want a refusal holding %q", err, want)
@@ -1226,7 +1227,7 @@ func TestDeriveNeedsGuard(t *testing.T) {
 	tb := fixtureTable(t)
 	tb.Endpoints = []httpwire.Endpoint{*row(tb, "auth.sso")}
 	tb.Sources, tb.Kinds, tb.Schemes = nil, nil, nil
-	if _, err := httpwire.Derive(tb, nil); err != nil {
+	if _, err := httpwire.Derive(described(tb), nil); err != nil {
 		t.Errorf("Derive of a Public-only table with no guard = %v, want the table", err)
 	}
 }
@@ -1267,7 +1268,7 @@ func TestRecentAuthForms(t *testing.T) {
 			tb := fixtureTable(t)
 			tb.Catalog = fixtureCatalog(t, guardSpecs(map[errcode.Code]int{fullSignIn: http.StatusForbidden}))
 			addRow(tc.row)(tb)
-			got, err := httpwire.Derive(tb, codes)
+			got, err := httpwire.Derive(described(tb), codes)
 			if err != nil {
 				t.Fatalf("Derive: %v", err)
 			}
@@ -1281,6 +1282,210 @@ func TestRecentAuthForms(t *testing.T) {
 				if slices.Contains(union, c) {
 					t.Errorf("union %v holds %s", union, c)
 				}
+			}
+		})
+	}
+}
+
+// fixtureAreas describes each area of fixtureTable's rows.
+func fixtureAreas() []httpwire.Area {
+	return []httpwire.Area{
+		{Name: "jobs", Description: "Jobs the app runs."},
+		{Name: "settings", Description: "The app's settings."},
+		{Name: "archive", Description: "Archives of the app's data."},
+		{Name: "events", Description: "Nudges a client waits for."},
+		{Name: "live", Description: "The change stream."},
+		{Name: "auth", Description: "Signing in."},
+	}
+}
+
+func areaNames(areas []httpwire.Area) []string {
+	names := make([]string, len(areas))
+	for i, a := range areas {
+		names[i] = a.Name
+	}
+	return names
+}
+
+// Derive holds Areas to the areas the mounted rows are in, each described
+// once, by the table or by one adapter, whichever source its rows come from.
+func TestAreas(t *testing.T) {
+	toasts := httpwire.Area{Name: "toasts", Description: "Toasts the app shows."}
+	withToasts := func(tb *httpwire.Table, areas ...httpwire.Area) *httpwire.Adapter {
+		a := toastAdapter()
+		a.Areas = areas
+		mountToasts(tb, a)
+		return a
+	}
+	appToast := httpwire.Endpoint{
+		Name: "toasts.delete", Method: http.MethodDelete, Path: "/toasts", Summary: "Delete toasts", Description: "Deletes the toasts.",
+		Access: session,
+	}
+	for name, tc := range map[string]struct {
+		edit func(tb *httpwire.Table)
+		want string   // "" derives
+		got  []string // the derived Areas' names, when it derives
+	}{
+		"every area described once": {edit: func(*httpwire.Table) {}, got: []string{"jobs", "settings", "archive", "events", "live", "auth"}},
+		"a row in an undescribed area": {
+			edit: func(tb *httpwire.Table) {
+				tb.Areas = slices.DeleteFunc(tb.Areas, func(a httpwire.Area) bool { return a.Name == "auth" })
+			},
+			want: `row "auth.sso" is in area "auth", which no Areas entry of the table or its adapters describes`,
+		},
+		"an area no row is in": {
+			edit: func(tb *httpwire.Table) {
+				tb.Areas = append(tb.Areas, httpwire.Area{Name: "ghosts", Description: "Gone."})
+			},
+			want: `Areas describes "ghosts", which no row is in`,
+		},
+		"an area twice": {
+			edit: func(tb *httpwire.Table) {
+				tb.Areas = append(tb.Areas, httpwire.Area{Name: "jobs", Description: "Again."})
+			},
+			want: `area "jobs" is described twice`,
+		},
+		"an empty name": {
+			edit: func(tb *httpwire.Table) { tb.Areas = append(tb.Areas, httpwire.Area{Description: "Nameless."}) },
+			want: `Areas[6] has no name`,
+		},
+		"an empty description": {
+			edit: func(tb *httpwire.Table) { tb.Areas[0].Description = " \n" },
+			want: `area "jobs" has no description`,
+		},
+		"a description that is not UTF-8": {
+			edit: func(tb *httpwire.Table) { tb.Areas[0].Description = "Jobs \xff." },
+			want: `area "jobs": the description is not valid UTF-8`,
+		},
+		"an upper-case name": {
+			edit: func(tb *httpwire.Table) { tb.Areas[0].Name = "Jobs" },
+			want: `area "Jobs": the name is not one row-name segment`,
+		},
+		"a doubled underscore": {
+			edit: func(tb *httpwire.Table) {
+				tb.Areas = append(tb.Areas, httpwire.Area{Name: "job__runs", Description: "Runs."})
+			},
+			want: `area "job__runs": the name is not one row-name segment`,
+		},
+		"a whole row name": {
+			edit: func(tb *httpwire.Table) {
+				tb.Areas = append(tb.Areas, httpwire.Area{Name: "jobs.list", Description: "One row."})
+			},
+			want: `area "jobs.list": the name is not one row-name segment`,
+		},
+		"an adapter area folded for a mounted row": {
+			edit: func(tb *httpwire.Table) { withToasts(tb, toasts) },
+			got:  []string{"jobs", "settings", "archive", "events", "live", "auth", "toasts"},
+		},
+		"an adapter area no mounted row is in is dropped": {
+			edit: func(tb *httpwire.Table) {
+				a := withToasts(tb, toasts)
+				tb.Adapters[0] = httpwire.AdapterUse{Adapter: a, Skip: []string{"toasts.all", "toasts.mark_seen"}}
+			},
+			got: []string{"jobs", "settings", "archive", "events", "live", "auth"},
+		},
+		"an app row in an adapter's area": {
+			edit: func(tb *httpwire.Table) {
+				a := withToasts(tb, toasts)
+				tb.Adapters[0] = httpwire.AdapterUse{Adapter: a, Skip: []string{"toasts.all", "toasts.mark_seen"}}
+				tb.Endpoints = append(tb.Endpoints, appToast)
+			},
+			got: []string{"jobs", "settings", "archive", "events", "live", "auth", "toasts"},
+		},
+		"an adapter row in an app's area": {
+			edit: func(tb *httpwire.Table) {
+				withToasts(tb)
+				tb.Areas = append(tb.Areas, toasts)
+			},
+			got: []string{"jobs", "settings", "archive", "events", "live", "auth", "toasts"},
+		},
+		"an adapter row in an undescribed area": {
+			edit: func(tb *httpwire.Table) { withToasts(tb) },
+			want: `row "toasts.all" (adapter "toasthttp") is in area "toasts", which no Areas entry of the table or its adapters describes`,
+		},
+		"an area described by the table and an adapter": {
+			edit: func(tb *httpwire.Table) {
+				withToasts(tb, toasts)
+				tb.Areas = append(tb.Areas, toasts)
+			},
+			want: `area "toasts" is described by the table and adapter "toasthttp"`,
+		},
+		"an area described by two adapters": {
+			edit: func(tb *httpwire.Table) {
+				withToasts(tb, toasts)
+				tb.Adapters = append(tb.Adapters, httpwire.AdapterUse{Adapter: &httpwire.Adapter{Name: "toastmore", Areas: []httpwire.Area{toasts}}})
+			},
+			want: `area "toasts" is described by adapters "toasthttp" and "toastmore"`,
+		},
+		"an adapter area twice": {
+			edit: func(tb *httpwire.Table) { withToasts(tb, toasts, toasts) },
+			want: `adapter "toasthttp": area "toasts" is described twice`,
+		},
+		"an adapter area off grammar": {
+			edit: func(tb *httpwire.Table) {
+				withToasts(tb, toasts, httpwire.Area{Name: "Toasts", Description: "Toasts."})
+			},
+			want: `adapter "toasthttp": area "Toasts": the name is not one row-name segment`,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tb := fixtureTable(t)
+			tc.edit(tb)
+			got, err := httpwire.Derive(tb, guardCodes)
+			switch {
+			case tc.want != "":
+				if err == nil || !strings.Contains(err.Error(), tc.want) {
+					t.Fatalf("Derive = %v, want an error holding %q", err, tc.want)
+				}
+			case err != nil:
+				t.Fatalf("Derive: %v", err)
+			case !slices.Equal(areaNames(got.Areas), tc.got):
+				t.Errorf("derived Areas = %v, want %v", areaNames(got.Areas), tc.got)
+			}
+		})
+	}
+	t.Run("the input keeps its own Areas", func(t *testing.T) {
+		tb := fixtureTable(t)
+		a := withToasts(tb, toasts)
+		got, err := httpwire.Derive(tb, guardCodes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got.Areas[0].Description = "changed"
+		if len(tb.Areas) != 6 || tb.Areas[0].Description != "Jobs the app runs." || len(a.Areas) != 1 {
+			t.Errorf("Derive or an edit of its result changed the input's Areas: %v, adapter %v", tb.Areas, a.Areas)
+		}
+	})
+}
+
+// Every row has a one-line summary of at most 200 bytes, which every
+// generic viewer and the reference list it under.
+func TestSummaryRequired(t *testing.T) {
+	const tooLong = `row "jobs.all": the summary is not one line of at most 200 bytes`
+	for name, tc := range map[string]struct {
+		summary string
+		want    string // "" derives
+	}{
+		"none":          {"", `row "jobs.all": Summary is empty`},
+		"white space":   {" \t", `row "jobs.all": Summary is empty`},
+		"two lines":     {"List jobs\nand runs", tooLong},
+		"a CR":          {"List jobs\r", tooLong},
+		"201 bytes":     {strings.Repeat("s", 201), tooLong},
+		"200 bytes":     {strings.Repeat("é", 100), ""},
+		"U+200E":        {"List \u200ejobs", tooLong},
+		"U+061C":        {"List \u061cjobs", tooLong},
+		"a C1 control":  {"List \u0085jobs", tooLong},
+		"invalid UTF-8": {"List \xffjobs", tooLong},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tb := fixtureTable(t)
+			row(tb, "jobs.all").Summary = tc.summary
+			_, err := httpwire.Derive(tb, guardCodes)
+			switch {
+			case tc.want == "" && err != nil:
+				t.Fatalf("Derive: %v", err)
+			case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
+				t.Fatalf("Derive = %v, want an error holding %q", err, tc.want)
 			}
 		})
 	}

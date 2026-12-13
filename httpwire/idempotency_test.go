@@ -251,8 +251,8 @@ func buildKeyed(t testing.TB, io httpwire.IdempotencyOptions, edit func(*httpwir
 var withoutStore = &memStore{}
 
 // buildKeyedDoc builds the fixture over doc in place of the committed
-// document.
-func buildKeyedDoc(t testing.TB, io httpwire.IdempotencyOptions, edit func(*httpwire.Table), doc []byte) (*httpwire.API, *keyedFixture, error) {
+// document, binding extra beside the fixture's rows.
+func buildKeyedDoc(t testing.TB, io httpwire.IdempotencyOptions, edit func(*httpwire.Table), doc []byte, extra ...httpwire.Binding) (*httpwire.API, *keyedFixture, error) {
 	t.Helper()
 	tb := keyedTable(t)
 	if edit != nil {
@@ -269,7 +269,7 @@ func buildKeyedDoc(t testing.TB, io httpwire.IdempotencyOptions, edit func(*http
 	}
 	kf := &keyedFixture{store: own, catalog: tb.Catalog, log: &logSink{}, version: httpwire.WireVersion(doc), runs: map[string]int{}, users: map[string]bool{}, hold: noHold}
 	kf.commit, _ = io.Store.(committer)
-	api, err := httpwire.New(tb, kf.bindings(),
+	api, err := httpwire.New(described(tb), append(kf.bindings(), extra...),
 		httpwire.WithSchema(doc),
 		httpwire.WithGuard(fixtureGuard{credential: "s:a"}),
 		httpwire.WithCursorOwner(func(httpwire.Principal) string { return "u:a" }),
@@ -732,7 +732,7 @@ func retryWith[Q any](t *testing.T) *keyedFixture {
 		return keepJSON(ctx, kf.commit, jobAnswer{ID: strconv.Itoa(kf.runsOf("jobs.retry"))}, nil)
 	})
 	kf.retry = &retry
-	kf.api, err = httpwire.New(tb, kf.bindings(), httpwire.WithSchema(doc),
+	kf.api, err = httpwire.New(described(tb), kf.bindings(), httpwire.WithSchema(doc),
 		httpwire.WithGuard(fixtureGuard{credential: "s:a"}),
 		httpwire.WithCursorOwner(func(httpwire.Principal) string { return "u:a" }), httpwire.WithHold(noHold),
 		httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: kf.store}))

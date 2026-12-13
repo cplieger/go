@@ -186,7 +186,7 @@
         ],
         "type": "object"
       },
-      "FieldError": {
+      "EnvelopeField": {
         "additionalProperties": true,
         "properties": {
           "code": {
@@ -199,7 +199,7 @@
             "type": "string"
           },
           "range": {
-            "$ref": "#/components/schemas/FieldRange"
+            "$ref": "#/components/schemas/EnvelopeRange"
           }
         },
         "required": [
@@ -209,7 +209,7 @@
         ],
         "type": "object"
       },
-      "FieldRange": {
+      "EnvelopeRange": {
         "additionalProperties": true,
         "properties": {
           "max": {
@@ -700,7 +700,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -751,10 +751,11 @@
               },
               "invalid_body": {
                 "no_effect": true,
-                "remediation": "Fix the request body as the fields describe, then resend it under a new key.",
+                "remediation": "Fix the fields the error names, then send the request again.",
                 "status": 400
               },
               "job_invalid": {
+                "adapter": "jobhttp",
                 "no_effect": true,
                 "remediation": "Change the request so it asks for a job its kind accepts, then send it again.",
                 "status": 400
@@ -778,7 +779,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -842,7 +843,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -882,7 +883,7 @@
               "auth_forbidden": {
                 "no_effect": true,
                 "pre_lookup": true,
-                "remediation": "Ask for a role that may change jobs.",
+                "remediation": "Ask for a role that may use this request.",
                 "status": 403
               },
               "cross_origin_refused": {
@@ -915,7 +916,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -976,7 +977,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -1039,7 +1040,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -1083,6 +1084,7 @@
                 "status": 409
               },
               "job_running": {
+                "adapter": "jobhttp",
                 "no_effect": true,
                 "remediation": "List the jobs of this kind for the job already queued or running in this scope; start again once it has ended.",
                 "status": 409
@@ -1112,7 +1114,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -1174,7 +1176,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -1237,7 +1239,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -1275,6 +1277,7 @@
             "description": "Too Many Requests: job_recent, rate_limited",
             "x-error-codes": {
               "job_recent": {
+                "adapter": "jobhttp",
                 "no_effect": true,
                 "remediation": "The job ran recently; wait for the Retry-After delay to run it again.",
                 "status": 429
@@ -1305,7 +1308,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -1374,7 +1377,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -1412,11 +1415,13 @@
             "description": "Service Unavailable: queue_full, job_capacity, store_unavailable",
             "x-error-codes": {
               "job_capacity": {
+                "adapter": "jobhttp",
                 "no_effect": true,
                 "remediation": "Wait for older jobs to age out of the record store, then start the job again.",
                 "status": 503
               },
               "queue_full": {
+                "adapter": "jobhttp",
                 "no_effect": true,
                 "remediation": "Wait for the Retry-After delay, then start the job again.",
                 "status": 503
@@ -1445,19 +1450,27 @@
     },
     "/api/jobs": {
       "get": {
-        "description": "Answers the queued and running jobs and the recently ended ones, oldest queued first, one page at a time, with each live job's queue position and progress. With no kind named it answers every kind the caller may read; a named kind the caller may not read answers not_found. A page read after the jobs moved can repeat or skip a job; the change feed's jobs kind says when to read again.",
+        "description": "Answers the queued and running jobs and the recently ended ones, oldest queued first, one page at a time, with each live job's queue position and progress. With no kind named it answers every kind the caller may read; kind, repeated, names a set of kinds, whose order and repeats change nothing, and a set naming a kind the caller may not read is refused whole with auth_forbidden. A page read after the jobs moved can repeat or skip a job; the change feed's jobs kind says when to read again.",
         "operationId": "jobs.list",
         "parameters": [
           {
+            "explode": true,
             "in": "query",
             "name": "kind",
             "required": false,
             "schema": {
-              "maxLength": 64,
-              "type": "string",
-              "x-max-bytes": 64,
-              "x-min-bytes": 1
-            }
+              "items": {
+                "maxLength": 64,
+                "type": "string",
+                "x-max-bytes": 64,
+                "x-min-bytes": 1
+              },
+              "maxItems": 32,
+              "minItems": 1,
+              "type": "array",
+              "uniqueItems": true
+            },
+            "style": "form"
           },
           {
             "in": "query",
@@ -1523,7 +1536,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -1596,7 +1609,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -1649,6 +1662,7 @@
                   "properties": {
                     "code": {
                       "enum": [
+                        "auth_forbidden",
                         "host_not_allowed"
                       ],
                       "type": "string"
@@ -1658,7 +1672,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -1693,8 +1707,14 @@
                 }
               }
             },
-            "description": "Forbidden: host_not_allowed",
+            "description": "Forbidden: auth_forbidden, host_not_allowed",
             "x-error-codes": {
+              "auth_forbidden": {
+                "no_effect": true,
+                "pre_lookup": true,
+                "remediation": "Ask for a role that may use this request.",
+                "status": 403
+              },
               "host_not_allowed": {
                 "no_effect": false,
                 "remediation": "Use one of the server's configured host names.",
@@ -1719,7 +1739,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -1780,7 +1800,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -1841,7 +1861,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -1904,7 +1924,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -1972,7 +1992,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -2031,24 +2051,33 @@
         "summary": "List the live jobs",
         "x-access": {
           "class": "session"
-        }
+        },
+        "x-adapter": "jobhttp"
       }
     },
     "/api/jobs/ended/history": {
       "get": {
-        "description": "Answers the ended jobs newest first, one page at a time, with their phase times and facts. A caller who may read only some kinds' jobs names a kind, else is refused with bad_query; a named kind the caller may not read answers not_found.",
+        "description": "Answers the ended jobs newest first, one page at a time, with their phase times and facts. With no kind named it answers every kind the caller may read; kind, repeated, names a set of kinds, whose order and repeats change nothing, with one cursor and an exact total over the set, and a set naming a kind the caller may not read is refused whole with auth_forbidden.",
         "operationId": "jobs.history",
         "parameters": [
           {
+            "explode": true,
             "in": "query",
             "name": "kind",
             "required": false,
             "schema": {
-              "maxLength": 64,
-              "type": "string",
-              "x-max-bytes": 64,
-              "x-min-bytes": 1
-            }
+              "items": {
+                "maxLength": 64,
+                "type": "string",
+                "x-max-bytes": 64,
+                "x-min-bytes": 1
+              },
+              "maxItems": 32,
+              "minItems": 1,
+              "type": "array",
+              "uniqueItems": true
+            },
+            "style": "form"
           },
           {
             "in": "query",
@@ -2103,8 +2132,8 @@
                   "properties": {
                     "code": {
                       "enum": [
-                        "bad_query",
                         "job_cursor_stale",
+                        "bad_query",
                         "cursor_invalid",
                         "idempotency_key_unsupported"
                       ],
@@ -2115,7 +2144,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -2150,7 +2179,7 @@
                 }
               }
             },
-            "description": "Bad Request: bad_query, job_cursor_stale, cursor_invalid, idempotency_key_unsupported",
+            "description": "Bad Request: job_cursor_stale, bad_query, cursor_invalid, idempotency_key_unsupported",
             "x-error-codes": {
               "bad_query": {
                 "no_effect": true,
@@ -2170,6 +2199,7 @@
                 "status": 400
               },
               "job_cursor_stale": {
+                "adapter": "jobhttp",
                 "no_effect": true,
                 "remediation": "Read the history again from its first page, without a cursor.",
                 "status": 400
@@ -2193,7 +2223,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -2246,6 +2276,7 @@
                   "properties": {
                     "code": {
                       "enum": [
+                        "auth_forbidden",
                         "host_not_allowed"
                       ],
                       "type": "string"
@@ -2255,7 +2286,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -2290,8 +2321,14 @@
                 }
               }
             },
-            "description": "Forbidden: host_not_allowed",
+            "description": "Forbidden: auth_forbidden, host_not_allowed",
             "x-error-codes": {
+              "auth_forbidden": {
+                "no_effect": true,
+                "pre_lookup": true,
+                "remediation": "Ask for a role that may use this request.",
+                "status": 403
+              },
               "host_not_allowed": {
                 "no_effect": false,
                 "remediation": "Use one of the server's configured host names.",
@@ -2316,7 +2353,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -2377,7 +2414,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -2438,7 +2475,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -2501,7 +2538,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -2569,7 +2606,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -2628,7 +2665,8 @@
         "summary": "Page through the ended jobs",
         "x-access": {
           "class": "session"
-        }
+        },
+        "x-adapter": "jobhttp"
       }
     },
     "/api/jobs/{id}": {
@@ -2689,7 +2727,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -2751,7 +2789,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -2813,7 +2851,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -2876,7 +2914,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -2919,6 +2957,7 @@
                 "status": 404
               },
               "job_unknown": {
+                "adapter": "jobhttp",
                 "no_effect": true,
                 "remediation": "List the jobs again; no job has this id.",
                 "status": 404
@@ -2947,7 +2986,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -3008,7 +3047,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -3071,7 +3110,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -3138,7 +3177,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -3191,7 +3230,8 @@
         "summary": "Read one job",
         "x-access": {
           "class": "session"
-        }
+        },
+        "x-adapter": "jobhttp"
       }
     },
     "/api/jobs/{id}/cancel": {
@@ -3274,7 +3314,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -3336,7 +3376,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -3401,7 +3441,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -3441,7 +3481,7 @@
               "auth_forbidden": {
                 "no_effect": true,
                 "pre_lookup": true,
-                "remediation": "Ask for a role that may change jobs.",
+                "remediation": "Ask for a role that may use this request.",
                 "status": 403
               },
               "cross_origin_refused": {
@@ -3456,6 +3496,7 @@
                 "status": 403
               },
               "job_not_owned": {
+                "adapter": "jobhttp",
                 "no_effect": true,
                 "remediation": "Ask an admin, or the job's starter where its kind allows, to act on it.",
                 "status": 403
@@ -3481,7 +3522,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -3524,6 +3565,7 @@
                 "status": 404
               },
               "job_unknown": {
+                "adapter": "jobhttp",
                 "no_effect": true,
                 "remediation": "List the jobs again; no job has this id.",
                 "status": 404
@@ -3552,7 +3594,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -3616,7 +3658,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -3660,11 +3702,13 @@
                 "status": 409
               },
               "job_committing": {
+                "adapter": "jobhttp",
                 "no_effect": true,
                 "remediation": "The job is writing its result and will end shortly; read it after the Retry-After delay.",
                 "status": 409
               },
               "job_not_cancellable": {
+                "adapter": "jobhttp",
                 "no_effect": true,
                 "remediation": "Read the job again; it has ended.",
                 "status": 409
@@ -3694,7 +3738,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -3757,7 +3801,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -3824,7 +3868,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -3880,7 +3924,8 @@
         "x-access": {
           "class": "scoped",
           "scope": "write"
-        }
+        },
+        "x-adapter": "jobhttp"
       }
     },
     "/api/jobs/{id}/lines/{n}/dismiss": {
@@ -3966,7 +4011,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -4028,7 +4073,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -4093,7 +4138,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -4133,7 +4178,7 @@
               "auth_forbidden": {
                 "no_effect": true,
                 "pre_lookup": true,
-                "remediation": "Ask for a role that may change jobs.",
+                "remediation": "Ask for a role that may use this request.",
                 "status": 403
               },
               "cross_origin_refused": {
@@ -4148,6 +4193,7 @@
                 "status": 403
               },
               "job_not_owned": {
+                "adapter": "jobhttp",
                 "no_effect": true,
                 "remediation": "Ask an admin, or the job's starter where its kind allows, to act on it.",
                 "status": 403
@@ -4174,7 +4220,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -4217,11 +4263,13 @@
                 "status": 404
               },
               "job_unknown": {
+                "adapter": "jobhttp",
                 "no_effect": true,
                 "remediation": "List the jobs again; no job has this id.",
                 "status": 404
               },
               "line_unknown": {
+                "adapter": "jobhttp",
                 "no_effect": true,
                 "remediation": "Read the job again; it has no line of this number.",
                 "status": 404
@@ -4250,7 +4298,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -4312,7 +4360,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -4380,7 +4428,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -4443,7 +4491,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -4510,7 +4558,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -4566,7 +4614,8 @@
         "x-access": {
           "class": "scoped",
           "scope": "write"
-        }
+        },
+        "x-adapter": "jobhttp"
       }
     },
     "/api/jobs/{id}/wake": {
@@ -4649,7 +4698,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -4711,7 +4760,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -4776,7 +4825,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -4816,7 +4865,7 @@
               "auth_forbidden": {
                 "no_effect": true,
                 "pre_lookup": true,
-                "remediation": "Ask for a role that may change jobs.",
+                "remediation": "Ask for a role that may use this request.",
                 "status": 403
               },
               "cross_origin_refused": {
@@ -4831,6 +4880,7 @@
                 "status": 403
               },
               "job_not_owned": {
+                "adapter": "jobhttp",
                 "no_effect": true,
                 "remediation": "Ask an admin, or the job's starter where its kind allows, to act on it.",
                 "status": 403
@@ -4856,7 +4906,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -4899,6 +4949,7 @@
                 "status": 404
               },
               "job_unknown": {
+                "adapter": "jobhttp",
                 "no_effect": true,
                 "remediation": "List the jobs again; no job has this id.",
                 "status": 404
@@ -4927,7 +4978,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -4990,7 +5041,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -5034,6 +5085,7 @@
                 "status": 409
               },
               "job_not_yielded": {
+                "adapter": "jobhttp",
                 "no_effect": true,
                 "remediation": "Read the job again; it is queued, running or ended, not waiting to return.",
                 "status": 409
@@ -5063,7 +5115,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -5126,7 +5178,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -5193,7 +5245,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -5249,7 +5301,8 @@
         "x-access": {
           "class": "scoped",
           "scope": "write"
-        }
+        },
+        "x-adapter": "jobhttp"
       }
     },
     "/api/scans": {
@@ -5334,7 +5387,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -5385,10 +5438,11 @@
               },
               "invalid_body": {
                 "no_effect": true,
-                "remediation": "Fix the request body as the fields describe, then resend it under a new key.",
+                "remediation": "Fix the fields the error names, then send the request again.",
                 "status": 400
               },
               "job_invalid": {
+                "adapter": "jobhttp",
                 "no_effect": true,
                 "remediation": "Change the request so it asks for a job its kind accepts, then send it again.",
                 "status": 400
@@ -5412,7 +5466,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -5476,7 +5530,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -5516,7 +5570,7 @@
               "auth_forbidden": {
                 "no_effect": true,
                 "pre_lookup": true,
-                "remediation": "Ask for a role that may change jobs.",
+                "remediation": "Ask for a role that may use this request.",
                 "status": 403
               },
               "cross_origin_refused": {
@@ -5549,7 +5603,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -5610,7 +5664,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -5673,7 +5727,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -5717,6 +5771,7 @@
                 "status": 409
               },
               "job_running": {
+                "adapter": "jobhttp",
                 "no_effect": true,
                 "remediation": "List the jobs of this kind for the job already queued or running in this scope; start again once it has ended.",
                 "status": 409
@@ -5746,7 +5801,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -5808,7 +5863,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -5871,7 +5926,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -5909,6 +5964,7 @@
             "description": "Too Many Requests: job_recent, rate_limited",
             "x-error-codes": {
               "job_recent": {
+                "adapter": "jobhttp",
                 "no_effect": true,
                 "remediation": "The job ran recently; wait for the Retry-After delay to run it again.",
                 "status": 429
@@ -5939,7 +5995,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -6008,7 +6064,7 @@
                     },
                     "fields": {
                       "items": {
-                        "$ref": "#/components/schemas/FieldError"
+                        "$ref": "#/components/schemas/EnvelopeField"
                       },
                       "type": "array"
                     },
@@ -6046,11 +6102,13 @@
             "description": "Service Unavailable: queue_full, job_capacity, store_unavailable",
             "x-error-codes": {
               "job_capacity": {
+                "adapter": "jobhttp",
                 "no_effect": true,
                 "remediation": "Wait for older jobs to age out of the record store, then start the job again.",
                 "status": 503
               },
               "queue_full": {
+                "adapter": "jobhttp",
                 "no_effect": true,
                 "remediation": "Wait for the Retry-After delay, then start the job again.",
                 "status": 503

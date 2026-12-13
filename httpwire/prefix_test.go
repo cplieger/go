@@ -47,7 +47,7 @@ func prefixDoc(t *testing.T) []byte {
 }
 
 func TestRowPathIsUnderPrefix(t *testing.T) {
-	api, err := httpwire.New(prefixTable(), prefixBindings(), httpwire.WithSchema(prefixDoc(t)))
+	api, err := httpwire.New(described(prefixTable()), prefixBindings(), httpwire.WithSchema(prefixDoc(t)))
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -65,7 +65,7 @@ func TestRowPathIsUnderPrefix(t *testing.T) {
 }
 
 func TestDeriveAcceptsAPathUnderPrefix(t *testing.T) {
-	if _, err := httpwire.Derive(prefixTable(), nil); err != nil {
+	if _, err := httpwire.Derive(described(prefixTable()), nil); err != nil {
 		t.Fatalf("Derive: %v", err)
 	}
 }
@@ -81,7 +81,7 @@ func TestDeriveRefusesARowPathOffThePattern(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			tb := prefixTable()
 			tb.Endpoints[0].Path = path
-			_, err := httpwire.Derive(tb, nil)
+			_, err := httpwire.Derive(described(tb), nil)
 			if err == nil || !strings.Contains(err.Error(), `row "notes.read"`) || !strings.Contains(err.Error(), "path") {
 				t.Fatalf("Derive with Path %q = %v, want a refusal of row notes.read's path", path, err)
 			}

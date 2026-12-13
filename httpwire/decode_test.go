@@ -1,6 +1,7 @@
 package httpwire_test
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -171,15 +172,16 @@ type decodeAPI struct {
 	body   *itemBody
 	raw    []byte
 	file   bool
+	answer string
 }
 
 func newDecodeAPI(t *testing.T, doc []byte, opts ...httpwire.Option) *decodeAPI {
 	t.Helper()
 	d := &decodeAPI{}
-	api, err := httpwire.New(decodeTable(), []httpwire.Binding{
+	api, err := httpwire.New(described(decodeTable()), []httpwire.Binding{
 		httpwire.Bind("items.get", func(_ context.Context, c httpwire.Call[itemParams, noQ, noB, noH]) (itemOut, error) {
 			d.params = &c.Params
-			return itemOut{Name: "x"}, nil
+			return itemOut{Name: cmp.Or(d.answer, "x")}, nil
 		}),
 		bindHandler("items.file", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			d.file = true
@@ -468,10 +470,6 @@ func TestBodyUTF8(t *testing.T) {
 		"a byte that is not UTF-8":     {withItem(t, "name", "\"a\xffb\""), []string{"name=malformed"}},
 		"a lone surrogate escape":      {withItem(t, "name", `"\ud800"`), []string{"name=malformed"}},
 		"a surrogate in a member name": {strings.Replace(validItem, "{", `{"\udc00":1,`, 1), nil},
-		"a noncharacter, literal":      {withItem(t, "name", "\"a\xEF\xB7\x90\""), []string{"name=malformed"}},
-		"a noncharacter, escaped":      {withItem(t, "name", `"\uFDD0"`), []string{"name=malformed"}},
-		"a plane's last code point":    {withItem(t, "name", `"\ud83f\udfff"`), []string{"name=malformed"}},
-		"a noncharacter member name":   {strings.Replace(validItem, "{", `{"\uFFFE":1,`, 1), nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			d := newDecodeAPI(t, decodeDoc(t))
@@ -485,6 +483,48 @@ func TestBodyUTF8(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A noncharacter is valid Unicode that encoding/json writes as it is, so a
+// body holding one binds as sent, as httpserver's decoders admit it.
+func TestBodyAdmitsNoncharacters(t *testing.T) {
+	for name, tc := range map[string]struct {
+		body       string
+		name, note string
+	}{
+		"literal U+FDD0":            {withItem(t, "name", "\"a\xEF\xB7\x90\""), "a\uFDD0", ""},
+		"escaped U+FDEF":            {withItem(t, "name", `"\uFDEF"`), "\uFDEF", ""},
+		"escaped U+FFFE and U+FFFF": {withItem(t, "name", `"\uFFFE\uFFFF"`), "\uFFFE\uFFFF", ""},
+		"a plane's last code point": {withItem(t, "name", `"\ud83f\udfff"`), "\U0001FFFF", ""},
+		"in a map key":              {withItem(t, "notes", `{"\uFFFE":"v"}`), "a", "\uFFFE"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := newDecodeAPI(t, decodeDoc(t))
+			rec := serve(d.api, http.MethodPost, "/api/items", tc.body)
+			if rec.Code != http.StatusNoContent || d.body == nil {
+				t.Fatalf("answer %d %q, want 204", rec.Code, rec.Body.String())
+			}
+			if string(d.body.Name) != tc.name || tc.note != "" && d.body.Notes[tc.note] != "v" {
+				t.Errorf("bound name %q notes %v, want %q and key %q", d.body.Name, d.body.Notes, tc.name, tc.note)
+			}
+		})
+	}
+	t.Run("an answer holding one binds when sent back", func(t *testing.T) {
+		d := newDecodeAPI(t, decodeDoc(t))
+		d.answer = "a\uFDD0\uFFFF"
+		rec := serve(d.api, http.MethodGet, "/api/items/book/1", "")
+		var out itemOut
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); rec.Code != http.StatusOK || err != nil || out.Name != d.answer {
+			t.Fatalf("answer %d %q, decoded %q (%v)", rec.Code, rec.Body.String(), out.Name, err)
+		}
+		name, err := json.Marshal(out.Name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rec := serve(d.api, http.MethodPost, "/api/items", withItem(t, "name", string(name))); rec.Code != http.StatusNoContent || d.body == nil || string(d.body.Name) != d.answer {
+			t.Errorf("sent back: answer %d %q, bound %v", rec.Code, rec.Body.String(), d.body)
+		}
+	})
 }
 
 func TestDecodeHandsARawRowItsCheckedBody(t *testing.T) {
@@ -750,7 +790,7 @@ func pathsAPI(t *testing.T) http.Handler {
 			},
 		},
 	}
-	api, err := httpwire.New(tb, []httpwire.Binding{
+	api, err := httpwire.New(described(tb), []httpwire.Binding{
 		httpwire.Bind("paths.put", func(context.Context, httpwire.Call[noP, noQ, pathsBody, noH]) (httpwire.None, error) {
 			return httpwire.None{}, nil
 		}),

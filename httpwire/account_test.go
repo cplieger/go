@@ -73,7 +73,7 @@ func TestDeriveRefusesAccountExpectAsADeclaredHeader(t *testing.T) {
 	}
 	tb := fixtureTable(t)
 	row(tb, "jobs.all").Headers = reflect.TypeFor[expectHeaders]()
-	_, err := httpwire.Derive(tb, guardCodes)
+	_, err := httpwire.Derive(described(tb), guardCodes)
 	if err == nil || !strings.Contains(err.Error(), `Headers field "Account-Expect" names a header httpwire or the platform owns`) {
 		t.Errorf("Derive = %v, want a refusal naming Account-Expect as owned", err)
 	}

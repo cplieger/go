@@ -18,7 +18,7 @@ func TestRegistry_LoggerGetsAFailedScrapeWrite(t *testing.T) {
 	l := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	r := NewRegistry("t", nil, WithLogger(l))
 	r.Handler()(&failWriter{}, httptest.NewRequest(http.MethodGet, "/metrics", http.NoBody))
-	if !strings.Contains(buf.String(), "writing prometheus exposition failed") {
+	if !strings.Contains(buf.String(), eventExpositionWriteFailed) {
 		t.Errorf("registry logger got %q, want the failed-write line", buf.String())
 	}
 }

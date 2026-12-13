@@ -1,9 +1,12 @@
 package httpwire_test
 
 import (
+	"cmp"
 	"encoding/json"
 	"reflect"
+	"regexp"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/cplieger/go/errcode"
@@ -85,3 +88,43 @@ func builtinSpec(code errcode.Code, words string, detail reflect.Type) httpwire.
 	s, _ := builtins.Lookup(code)
 	return httpwire.Spec{Status: s.Status, Remediation: words, NoEffect: s.NoEffect, PreLookup: builtins.PreLookup(code), Detail: detail}
 }
+
+// described sets tb.Areas to one entry per area its own and its mounted
+// adapter rows are in that no adapter describes, keeping each description
+// tb gives, for a test whose subject is not the area rules (TestAreas).
+func described(tb *httpwire.Table) *httpwire.Table {
+	if tb == nil {
+		return nil
+	}
+	rows := slices.Clone(tb.Endpoints)
+	byAdapter := map[string]bool{}
+	for _, u := range tb.Adapters {
+		if u.Adapter == nil {
+			continue
+		}
+		for _, ep := range u.Adapter.Endpoints {
+			if slices.Contains(u.Mount, ep.Name) {
+				rows = append(rows, ep)
+			}
+		}
+		for _, a := range u.Adapter.Areas {
+			byAdapter[a.Name] = true
+		}
+	}
+	given := map[string]string{}
+	for _, a := range tb.Areas {
+		given[a.Name] = a.Description
+	}
+	var areas []httpwire.Area
+	for _, ep := range rows {
+		name, _, _ := strings.Cut(ep.Name, ".")
+		if !areaName.MatchString(name) || byAdapter[name] || slices.ContainsFunc(areas, func(a httpwire.Area) bool { return a.Name == name }) {
+			continue
+		}
+		areas = append(areas, httpwire.Area{Name: name, Description: cmp.Or(given[name], "The "+name+" rows.")})
+	}
+	tb.Areas = areas
+	return tb
+}
+
+var areaName = regexp.MustCompile(`^[a-z](?:[a-z0-9]|_[a-z0-9])*$`)

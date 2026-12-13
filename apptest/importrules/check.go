@@ -312,8 +312,10 @@ func (c *checker) applies(r *Rule, importer string, inModule bool) bool {
 		return (inModule || r.deps) && !match(r.target, importer) && matchAny(r.patterns, importer) == (r.kind == kindNotFrom)
 	case kindOnlyImports:
 		return inModule && match(r.target, importer)
+	default:
+		// A NeverReach rule reads the whole import graph, in reachFrom.
+		return false
 	}
-	return false
 }
 
 // refuses reports whether r, applying to importer, refuses its import of imp.

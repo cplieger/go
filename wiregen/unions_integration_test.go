@@ -226,11 +226,9 @@ for (const body of bodies) {
 	}
 }
 
-// The bounded decoders of the full document's registry type-check, and
-// node runs them.
+// The bounded decoders type-check, and node runs them.
 func TestBoundedDecoders_typeCheck(t *testing.T) {
-	out := runHTTPWireTS(t, fullReg(t), map[string]string{
-		"api-client.ts": transportTS(t),
+	out := runTS(t, boundsReg(), map[string]string{
 		"main.ts": `import { decodeCreate } from "./decoders.gen.js";
 try {
   decodeCreate({ item: null, labels: {}, files: [], shared: { hint: null }, limit: 1, level: "low" });

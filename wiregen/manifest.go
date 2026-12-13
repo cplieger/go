@@ -106,7 +106,10 @@ func (l *pairList) types(engine *astEngine) {
 		if forms.renamed(ti.Name) {
 			l.add(wt, typesFile, inputName(ti.Name))
 		}
-		l.add(wt, decodersFile, decoderName(ti.Name))
+		// A type no answer carries has no decoder to pair.
+		if engine.decoded(ti.Name) {
+			l.add(wt, decodersFile, decoderName(ti.Name))
+		}
 		if l.g.o.arbitraries {
 			l.add(wt, arbitrariesFile, arbName(ti.Name))
 		}

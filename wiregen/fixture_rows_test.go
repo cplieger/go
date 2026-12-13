@@ -71,7 +71,7 @@ func extraRows() []httpwire.Endpoint {
 			Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{table.SchemeSession}, PersonOnly: true, RecentAuth: true},
 		},
 		{
-			Name: "session.signIn", Method: http.MethodPost, Path: "/session", Summary: "Sign in", Description: "Signs in and sets the session cookie.",
+			Name: "session.sign_in", Method: http.MethodPost, Path: "/session", Summary: "Sign in", Description: "Signs in and sets the session cookie.",
 			Request: reflect.TypeFor[table.Registration](), Kind: httpwire.Raw, ContentTypes: []string{"text/plain"},
 			Access: httpwire.Access{Class: httpwire.Public}, SetsCredential: true,
 		},

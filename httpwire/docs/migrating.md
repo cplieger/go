@@ -1,6 +1,6 @@
 # Migrating
 
-## Upgrading to v1.0.0-dev.47
+## Upgrading to v1.0.0-dev.50
 
 This dev tag serves `Keyed` rows, which `New` refused before, lets a row ask a recent full sign-in where it asked a recent step-up of any form, cuts the idempotency store to two calls, holds one claim per row and key with no join or hold, answers a record as the store holds it, with no cross-check or permission check of its own, fingerprints a `Keyed` request's body by its bytes, drops the replay observer and the store registry, publishes only the window in `x-idempotency`, lets a `Keyed` row run without `WithHold`, refuses an in-row person action on a `Keyed` row, runs a `Keyed` request under a request id of its own, holds each reserved row verb to its shape, adds the built-in code `action_unresolved`, runs a held or streaming row only under its admission's own context, moves to sealed v2, sealing cursors and handles under its own derived key, hands a typed detail decoder an integer whose token rounds as `NaN`, and refuses a guard declaring a code only the binder answers.
 
@@ -38,6 +38,38 @@ This dev tag serves `Keyed` rows, which `New` refused before, lets a row ask a r
 ### Stored state
 
 1. A list cursor or a `Seal` handle sealed before the upgrade no longer opens, since httpwire now seals under its own derived key: a cursor answers `cursor_invalid`, so the client reads the list again from its first page, and a handle's `Open` answers `ErrSealed`. After a key rotation every open cursor and handle stops opening the same way, since the derived key holds no previous key.
+
+## Upgrading to v1.0.0-dev.49
+
+This dev tag requires a one-line `Summary` on every row and a description for every row-name area, serves the human API reference and the RFC 9727 API catalog beside the document, links both description rows from every answer, and admits Unicode noncharacters in JSON bodies.
+
+### Source
+
+1. Give every row a `Summary` of one line of at most 200 bytes: `Derive` refuses a row with none, one holding a line break, a control or bidi rune (textsafe's single-line set) or invalid UTF-8, and one over 200 bytes.
+2. Describe every row-name area in `Table.Areas`: `httpwire.Area{Name: "jobs", Description: "..."}`, one per first name segment your rows use, and none for an area no row is in. An adapter library puts its areas in `Adapter.Areas`, and an area it describes keeps the adapter's words for your own rows in it too: do not describe an adapter's area yourself, since `Derive` refuses an area described twice (by the table and an adapter, or by two adapters), naming both. `Derive` keeps an adapter's area when a mounted row of the table is in it and drops it otherwise, and refuses an area a row is in that no describer covers.
+3. Serve the reference: add `httpwire.ReferenceEndpoint(name)` to the table, bind it with `httpwire.ReferenceBinding(name)`, and pass the committed `docs/api-reference.html` to `New` with `httpwire.WithReference(page)`. `New` refuses a page rendered from another document than `WithSchema`'s, so commit both from one generator run, and a page without exactly one `<style>` element; never edit the committed page by hand. Name the rows' paths through `httpwire.DocumentPath` and `httpwire.ReferencePath`.
+4. Drop the `Access` argument of `DocumentEndpoint`: `httpwire.DocumentEndpoint("meta.openapi")`. The row is always `Public`, and `New` refuses a row bound with `DocumentBinding`, `ReferenceBinding` or `APICatalogBinding` whose `Access` is another class.
+5. Serve the API catalog: add `httpwire.APICatalogEndpoint(name)` to the product table, bind it with `httpwire.APICatalogBinding(name)`, and route `httpwire.APICatalogPath` (`/.well-known/api-catalog`) to the API on your root mux beside its `Prefix`, on the HTTPS port only. `New` refuses the catalog row on a table with no row bound with `DocumentBinding` or `ReferenceBinding`.
+6. A row's `Path` may now sit under `/.well-known/` (RFC 8615): it is served at that path, outside the `Prefix`, so route it on your root mux as in step 5. `Derive` refuses such a row that is not `Public`, a suffix that is not one literal segment, and two rows declaring one suffix, naming both. Serve a well-known resource your app or an adapter owns as such a row, never as a handler outside the table.
+
+### Wire
+
+1. httpwire admits Unicode noncharacters in JSON bodies, as httpserver's decoders do (vote 11975): a body holding U+FDD0 to U+FDEF or a code point ending in FFFE or FFFF, literal or escaped, in a member name or a value, binds as sent, where it answered `bad_body` with a `malformed` field. A handler's answer holding one, sent back, binds too. Invalid UTF-8, an unpaired surrogate escape, a repeated member name and an unknown member are still refused. A field whose stored text must hold no noncharacter checks that itself, for example with `unicode.Is(unicode.Noncharacter_Code_Point, r)` over its runes.
+2. The document row's answer carries `X-Content-Type-Options: nosniff`.
+3. Every answer of a table bound with `DocumentBinding` or `ReferenceBinding` carries `Link: </api/openapi.json>; rel="service-desc"; type="application/json", </api/reference>; rel="service-doc"; type="text/html"`, the paths from your `Prefix` and each link only for a bound row, beside any `Link` a handler wrote; drop a `Link` your middleware set for the document.
+
+## Upgrading to v1.0.0-dev.47
+
+This dev tag requires `github.com/cplieger/go/httpserver/v3` v3.0.0-dev.27, the two-port listener, so an app's module graph moves to it: follow httpserver's own "Upgrading to v3.0.0-dev.27" steps as well.
+
+### Source
+
+1. `httpwire.ErrorResponder` is removed: `Catalog.Responder()` now answers `httpserver.ErrorResponder`. A call written `httpserver.ErrorResponder(catalog.Responder())` still compiles; write `catalog.Responder()` instead, and pass it as `GateConfig.Errors` on the listener's gates. Replace any `httpwire.ErrorResponder` you name with `httpserver.ErrorResponder`.
+2. `PlainSpecs` now gives a built-in code its built-in `PreLookup`, so a library's plain set may re-word any built-in code, such as httpserver's host refusal; `NewCatalog` refused such an entry for a code flagged `PreLookup`.
+
+### Wire
+
+1. The catalog gains httpserver's `auth_https_required` (403) and `forwarded_proto_required` (400), both `NoEffect` and `pre_lookup`, which the listener's gates answer before any route; `WIRE_CODES` gains both, so a client generated from the document regenerates.
 
 ## Upgrading to v1.0.0-dev.46
 

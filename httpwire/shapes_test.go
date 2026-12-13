@@ -39,7 +39,7 @@ func TestDeriveRefusesADeepPointerAnswer(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			tb := fixtureTable(t)
 			row(tb, "jobs.get").Response = typ
-			if _, err := httpwire.Derive(tb, guardCodes); err == nil || !strings.Contains(err.Error(), "pointer") {
+			if _, err := httpwire.Derive(described(tb), guardCodes); err == nil || !strings.Contains(err.Error(), "pointer") {
 				t.Errorf("Derive = %v, want a pointer refusal", err)
 			}
 		})
@@ -52,7 +52,7 @@ func TestDeriveRefusesADeepPointerAnswer(t *testing.T) {
 func TestDeriveRefusesAnAmbiguousMember(t *testing.T) {
 	tb := fixtureTable(t)
 	row(tb, "settings.save").Request = reflect.TypeFor[ambiguous]()
-	if _, err := httpwire.Derive(tb, guardCodes); err == nil || !strings.Contains(err.Error(), `"N"`) {
+	if _, err := httpwire.Derive(described(tb), guardCodes); err == nil || !strings.Contains(err.Error(), `"N"`) {
 		t.Errorf("Derive = %v, want the ambiguous member N refused", err)
 	}
 }

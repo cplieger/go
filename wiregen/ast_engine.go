@@ -85,7 +85,10 @@ type fieldInfo struct {
 	// CaseRequired: a union case's copy of a field its Required lists;
 	// presence.go derives its rules.
 	CaseRequired bool
-	Tagged       bool // wire name came from an explicit json tag
+	// Null: an httpwire.Null of the value, whose null is a value in both
+	// directions; presence.go derives its rules.
+	Null   bool
+	Tagged bool // wire name came from an explicit json tag
 }
 
 // wireKind is the one wire form encoding/json gives a value.
@@ -1109,6 +1112,8 @@ func (e *astEngine) applyConst(tag string, fi *fieldInfo) {
 		fi.refuse("the wiregen const tag pins a string or string enum field")
 	case fi.Ptrs > 0:
 		fi.refuse("the wiregen const tag pins a field encoding/json always writes as its value, but a pointer can be null")
+	case fi.Null:
+		fi.refuse("the wiregen const tag pins a field encoding/json always writes as its value, but an httpwire.Null can be null")
 	case fi.Omittable:
 		fi.refuse(constAbsent)
 	case fi.Bounds != nil:
@@ -1255,9 +1260,27 @@ func (e *astEngine) resolveFieldType(t types.Type, depth int) fieldInfo {
 	return fi
 }
 
+// resolveBasic fills fi from a basic type: its kind and TypeScript type,
+// an integer's range, or the refusal of a kind JSON cannot encode.
+func (e *astEngine) resolveBasic(ut *types.Basic, fi *fieldInfo) {
+	fi.Kind, fi.TSType = basicKind(ut)
+	switch fi.Kind {
+	case kindRefused:
+		fi.refuse("a " + ut.Name() + " has no JSON encoding")
+	case kindInt, kindUint:
+		fi.IntRange = e.integerRange(ut.Kind())
+	case kindString, kindNumber, kindBool, kindQuoted, kindBytes, kindTime, kindRaw, kindEnum, kindStruct, kindSlice, kindMap:
+		// basicKind's answer needs nothing more.
+	}
+}
+
 func (e *astEngine) resolveInto(t types.Type, fi *fieldInfo) {
 	if isNamed(types.Unalias(t), "time", "Duration") {
 		fi.refuse("a time.Duration encodes as integer nanoseconds; send int64 milliseconds")
+		return
+	}
+	if n, ok := t.(*types.Named); ok && isNamed(n, httpwirePath, "Null") {
+		e.resolveNull(n, fi)
 		return
 	}
 	switch ut := t.(type) {
@@ -1269,13 +1292,7 @@ func (e *astEngine) resolveInto(t types.Type, fi *fieldInfo) {
 	case *types.Named:
 		e.resolveNamedType(ut, fi)
 	case *types.Basic:
-		fi.Kind, fi.TSType = basicKind(ut)
-		switch fi.Kind {
-		case kindRefused:
-			fi.refuse("a " + ut.Name() + " has no JSON encoding")
-		case kindInt, kindUint:
-			fi.IntRange = e.integerRange(ut.Kind())
-		}
+		e.resolveBasic(ut, fi)
 	case *types.Slice:
 		e.resolveSliceType(ut, fi)
 	case *types.Map:
@@ -1346,6 +1363,19 @@ func (e *astEngine) resolveNamedType(ut *types.Named, fi *fieldInfo) {
 		return
 	}
 	e.applyBounds(ut, fullName, fi)
+}
+
+var httpwirePath = reflect.TypeFor[httpwire.Envelope]().PkgPath()
+
+// resolveNull plans httpwire.Null[T] as T that may also be null, refusing a
+// T that can itself encode as null, which would decode as Valid false.
+func (e *astEngine) resolveNull(ut *types.Named, fi *fieldInfo) {
+	ptrs := fi.Ptrs
+	e.resolveInto(ut.TypeArgs().At(0), fi)
+	if fi.Kind != kindRefused && (fi.Null || fi.Ptrs > ptrs || fi.Kind == kindRaw || fi.nilValue()) {
+		fi.refuse(types.TypeString(ut, nil) + " holds a value encoding/json can write as null, which would read back as Valid false; use a type that is never null")
+	}
+	fi.Null = true
 }
 
 // structOrMap reports whether named type t is a struct or a map, which a
@@ -1429,6 +1459,8 @@ func (e *astEngine) applyBounds(t *types.Named, fullName string, fi *fieldInfo) 
 	}
 	if why := b.misfit(fi); why != "" {
 		fi.refuse(fullName + " " + why)
+	} else if why := setMembersRefusal(t); b.unique && why != "" {
+		fi.refuse(fullName + " " + why)
 	}
 	fi.Bounds = b
 	// A Range on a non-integer leaves IntRange nil; misfit refused it above.
@@ -1456,6 +1488,8 @@ func (fi *fieldInfo) needDecoder(t types.Type) {
 		if why := textOnlyDecoder(t); why != "" {
 			fi.InRefusals = append(fi.InRefusals, why)
 		}
+	case codecPtrText:
+		// A pointer-receiver MarshalText is refused before a decoder is needed.
 	}
 }
 
@@ -1519,6 +1553,8 @@ func (c codec) why() string {
 		return "implements json.Marshaler, so encoding/json writes its MarshalJSON output, whose shape is unchecked"
 	case codecPtrText:
 		return "has a pointer-receiver MarshalText, which encoding/json calls only for addressable values, so one field encodes two ways"
+	case codecPlain:
+		return ""
 	}
 	return ""
 }
@@ -1636,6 +1672,8 @@ func (e *astEngine) integerRange(k types.BasicKind) *[2]int64 {
 			k = types.Int32
 		case types.Uint, types.Uintptr:
 			k = types.Uint32
+		default:
+			// Every other kind keeps its own size.
 		}
 	}
 	return kindRange(k)
@@ -1658,8 +1696,9 @@ func kindRange(k types.BasicKind) *[2]int64 {
 		return &[2]int64{0, 1<<32 - 1}
 	case types.Uint, types.Uint64, types.Uintptr:
 		return &[2]int64{0, math.MaxInt64}
+	default:
+		return &[2]int64{math.MinInt64, math.MaxInt64}
 	}
-	return &[2]int64{math.MinInt64, math.MaxInt64}
 }
 
 // mapRef reports that f references a registered named map by name, its value

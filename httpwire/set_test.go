@@ -179,7 +179,7 @@ func newSetPages(t *testing.T) *setPages {
 			Query: reflect.TypeFor[setQuery](), Response: reflect.TypeFor[httpwire.List[entry]](), Access: session, List: true,
 		}},
 	}
-	api, err := httpwire.New(tb, []httpwire.Binding{
+	api, err := httpwire.New(described(tb), []httpwire.Binding{
 		httpwire.Bind("items.sets", func(_ context.Context, c setCall) (httpwire.List[entry], error) {
 			s.mu.Lock()
 			s.calls = append(s.calls, c.Query)
@@ -279,7 +279,7 @@ func TestSetAnswer(t *testing.T) {
 			Response: reflect.TypeFor[setAnswer](), Access: session,
 		}},
 	}
-	api, err := httpwire.New(tb, []httpwire.Binding{
+	api, err := httpwire.New(described(tb), []httpwire.Binding{
 		httpwire.Bind("items.tags", func(context.Context, httpwire.Call[noP, noQ, noB, noH]) (setAnswer, error) {
 			return given, nil
 		}),

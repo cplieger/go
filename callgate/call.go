@@ -365,6 +365,8 @@ func (g *Gate) learn(ctx context.Context, b *Binding, cfg *Config, err error, la
 		if s != nil {
 			g.save(ctx, s)
 		}
+	case OK, Limited:
+		// OK changes no state, and g.limit above learned Limited.
 	}
 	return kindResult(a.Kind), a, err
 }
@@ -416,6 +418,8 @@ func kindResult(k Kind) string {
 		return "transient"
 	case Deferred:
 		return "deferred"
+	case OK:
+		return resultError
 	}
 	return resultError
 }

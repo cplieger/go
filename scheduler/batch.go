@@ -9,28 +9,21 @@ import (
 // Item runs a batch's item i: it takes the kind's slot in Batch class, runs
 // fn and records the Line fn answers, which must be done, skipped or review.
 // It answers ctx's error once the job is cancelled, ErrUnknownLine for an i
-// outside the batch, and nil, running nothing, for a line already taken. A
-// panic in fn or a line that is not an end ends the batch failed, the line in
-// review, both with run_panicked. A line's facts that are not a JSON object
-// of at most 2 KiB are dropped, the end unchanged. At the job's end CloseEnd
-// closes the lines still open.
+// outside the batch, and nil, running nothing, for a line already taken; it
+// runs nothing once the job's Run returned. A panic in fn or a non-end line
+// ends the batch failed, the line in review, both with run_panicked. Facts
+// that are not a JSON object of at most 2 KiB are dropped, the end unchanged.
+// At the job's end CloseEnd closes the lines still open.
 func (r *Run[P]) Item(ctx context.Context, i int, fn func(ctx context.Context) Line) error {
 	en, e := r.en, r.e
 	if claimed, err := en.claim(i); !claimed {
 		return err
 	}
-	taken := false
-	defer func() {
-		// Also on a panic out of Observer.SlotWait, so a later Item runs the line.
-		if !taken {
-			en.unclaim(i)
-		}
-	}()
 	release, err := e.takeItem(ctx, en)
 	if err != nil {
+		en.unclaim(i)
 		return err
 	}
-	taken = true
 	defer release()
 	ended := false
 	defer func() {
@@ -93,32 +86,23 @@ func (e *Executor[P]) takeItem(ctx context.Context, en *job[P]) (func(), error) 
 	if err != nil {
 		return nil, err
 	}
-	handed := false
-	defer func() {
-		// Also on a panic out of Observer.SlotWait, which Run's recover would
-		// otherwise leave holding the slot for good.
-		if !handed {
-			release()
-		}
-	}()
-	if e.observer.SlotWait != nil {
-		e.observer.SlotWait(en.spec.Slot, Batch, en.slot.waited(w))
-	}
+	e.postItemWait(en, w)
 	if err := e.stoppedErr(ctx, en); err != nil {
+		release()
 		return nil, err
 	}
-	handed = true
 	return release, nil
 }
 
-// stoppedErr answers ctx's error, or context.Canceled once en is stopped.
+// stoppedErr answers ctx's error, or context.Canceled once en is stopped or
+// its Run returned.
 func (e *Executor[P]) stoppedErr(ctx context.Context, en *job[P]) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if en.stopped {
+	if en.stopped || en.returned {
 		return context.Canceled
 	}
 	return nil
@@ -165,6 +149,7 @@ func lineOpen(l Line) bool { return l.State == LineQueued || l.State == LineRunn
 func (e *Executor[P]) closeEnd(en *job[P], end End) (_ End, written bool) {
 	en.recMu.Lock()
 	defer en.recMu.Unlock()
+	en.ending = true
 	closed, end, cut := CloseEnd(en.rec.Lines, end)
 	if cut != (Cut{}) {
 		e.log.Error("job run end cut to its bounds", "job", en.j.ID,

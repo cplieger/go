@@ -201,11 +201,11 @@ func TestLabeledHistogramSeedCountsTowardTheSeriesWarning(t *testing.T) {
 	for i := range cardinalityWarnThreshold - 1 {
 		wait.Observe(1, strconv.Itoa(i))
 	}
-	if strings.Contains(buf.String(), "possible label-cardinality explosion") {
+	if strings.Contains(buf.String(), eventSeriesThresholdReached) {
 		t.Fatalf("the series warning fired below the threshold:\n%s", buf.String())
 	}
 	wait.Seed("one-more")
-	if got := strings.Count(buf.String(), "possible label-cardinality explosion"); got != 1 {
+	if got := strings.Count(buf.String(), eventSeriesThresholdReached); got != 1 {
 		t.Errorf("series warnings after Seed reached the threshold = %d, want 1\nlogs: %s", got, buf.String())
 	}
 }

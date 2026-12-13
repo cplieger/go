@@ -2,7 +2,7 @@
 
 [![Go Reference](https://pkg.go.dev/badge/github.com/cplieger/go/keylock.svg)](https://pkg.go.dev/github.com/cplieger/go/keylock) [![Go version](https://img.shields.io/github/go-mod/go-version/cplieger/go?filename=keylock%2Fgo.mod)](https://github.com/cplieger/go/blob/main/keylock/go.mod)
 
-keylock gives your Go code one lock per key, so work on one file, user or record waits for itself while work on other keys runs.
+keylock gives your Go code one lock per key. Work on one file, user or record waits for itself while work on other keys runs.
 
 It replaces the hand-written map of mutexes behind a mutex. It uses only the standard library and is licensed under Apache-2.0.
 
@@ -11,7 +11,7 @@ It replaces the hand-written map of mutexes behind a mutex. It uses only the sta
 keylock is built for services that serialize work per item, where the set of items is large or unbounded.
 
 - A wait ends when its context does. The caller then gets the context's error and holds nothing, so a cancelled request never takes a lock it gave up on.
-- A key's entry exists only while a caller holds or waits on it, so memory follows the work in flight, not the number of keys ever seen.
+- A key's entry exists only while a caller holds or waits on it. So memory follows the work in flight, not the number of keys ever seen.
 - `LockAll` takes several keys in one fixed order, so two callers naming the same keys in a different order never deadlock.
 - Each unlock function is safe to call twice, so a `defer unlock()` beside an early unlock does not release someone else's lock.
 
@@ -49,7 +49,9 @@ Every caller that takes more than one key must do it through one `LockAll` call.
 
 The function given to `New` must be a strict total order that agrees with `==`. It returns 0 for two keys only when they are the same key. `LockAll` panics when it calls two different keys equal, because it could not order them the same way for every caller.
 
-`Lock` and `LockAll` also panic on a key that cannot be found again or cannot be compared: a floating-point NaN, or an `any` key holding a slice, a map, a function or a struct with such a field. The comparability check descends into a composite key, so a comparable struct whose `any` field holds a slice is refused too. Each panic is this package's own text and renders no part of the key, which matters because the runtime's own panic for `==` on such a value names the dynamic type with its struct tags. They check every key before taking any, so the panic leaves nothing held.
+`Lock` and `LockAll` also panic on a key that cannot be found again or cannot be compared. Such a key is a floating-point NaN, or an `any` key holding a slice, a map, a function or a struct with such a field. The comparability check descends into a composite key, so a comparable struct whose `any` field holds a slice is refused too.
+
+Each panic is this package's own text and renders no part of the key. That matters because the runtime's own panic for `==` on such a value names the dynamic type with its struct tags. `Lock` and `LockAll` check every key before taking any, so the panic leaves nothing held.
 
 ## API
 

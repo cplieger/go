@@ -208,9 +208,13 @@ func TestStartedCarriesTheAnsweredRecord(t *testing.T) {
 			k := p.spec("")
 			k.Fresh = func(string) time.Duration { return time.Hour }
 			r := newRig(t, scheduler.Config[payload]{Kinds: []scheduler.KindSpec[payload]{k}})
-			r.start(t, api("align", "file:1/expect:7", "alice", payload{}))
+			// alice's end opens the scope's Fresh window once bob's job runs:
+			// ended before his Start, it would refuse him.
+			aliceGate := make(chan struct{})
+			r.start(t, api("align", "file:1/expect:7", "alice", payload{Gate: aliceGate}))
 			gate := make(chan struct{})
 			bob := r.start(t, api("align", "file:1/expect:7", "bob", payload{Gate: gate}))
+			close(aliceGate)
 			synctest.Wait()
 			s := r.start(t, api("align", "file:1/expect:7", "bob", payload{}))
 			if s.Job != bob.Job || !s.JoinUntil.IsZero() {

@@ -206,6 +206,8 @@ func (w *boundWalker) walk(t reflect.Type, v any, at string) {
 		if s["additionalProperties"] != nil {
 			w.walk(t.Elem(), s["additionalProperties"], at+"{}")
 		}
+	default:
+		// A scalar has no member schemas to walk.
 	}
 }
 
@@ -340,8 +342,9 @@ func intBounds(t reflect.Type) (lo, hi int64, ok bool) {
 		return -1 << (t.Bits() - 1), 1<<(t.Bits()-1) - 1, true
 	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
 		return 0, math.MaxInt64, true
+	default:
+		return 0, 0, false
 	}
-	return 0, 0, false
 }
 
 // pairMethod calls t's value method name, which answers two ints.

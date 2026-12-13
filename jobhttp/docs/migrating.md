@@ -1,0 +1,26 @@
+# Upgrading
+
+This page lists, newest first, what each release of jobhttp asks you to change. A release not listed here needs no change on your side.
+
+## Upgrading to v1.0.0-dev.19
+
+This dev tag serves the job rows as one `httpwire.Adapter`, reads a set of kinds on `jobs.list` and `jobs.history`, and refuses a set naming a kind the caller may not read with `403 auth_forbidden`. It requires httpwire v1.0.0-dev.48, wiregen/v3 v3.0.0-dev.44, httpserver/v3 v3.0.0-dev.29 and scheduler/v3 v3.0.0-dev.10, whose `Executor.Kinds` lists the kinds a partial reader's history reads; take those releases' own steps first.
+
+### Source
+
+1. Replace `jobhttp.Endpoints(read, write, yields)` and `jobhttp.Bindings(ex, admin, canRead, yields)` with one `jobs, err := jobhttp.Adapter(ex, jobhttp.Access{Read: read, Write: write}, admin, canRead)`, and list it on each table that served the job rows as `httpwire.AdapterUse{Adapter: jobs, Mount: [...], Skip: [...]}`, naming each of `jobhttp.RowList`, `RowGet`, `RowHistory`, `RowCancel`, `RowDismiss` and `RowWake` once. The `yields` parameter is gone: put `jobhttp.RowWake` in `Mount` where `yields` was true, and in `Skip` where it was false.
+2. Drop the job rows from `Table.Endpoints`, their bindings from `httpwire.New` and `jobhttp.CodeSpecs()` from `httpwire.NewCatalog`: the table's fold brings them in, with the owner that maps scheduler's errors to jobhttp's codes. Keep your start rows in `Endpoints` and their `BindStart` bindings in `New`, on a table that lists the adapter, since a start row answers scheduler's refusals through that owner.
+3. Build the adapter in your `go generate` program too, over an executor you build and never run: `Derive` refuses an adapter row with no binding, where `Endpoints` needed no executor.
+4. Make sure the table's catalog holds `auth_forbidden`, flagged `PreLookup` as a guard's codes are. `jobs.list` and `jobs.history` list it in their `Codes` in place of httpwire's `not_found`.
+
+### Wire
+
+1. `kind` on `jobs.list` and `jobs.history` is a set: one `kind` parameter per kind (`?kind=scan&kind=batch`), 1 to 32 distinct kinds; their order and repeats change nothing in the answer or its cursors. Each row answers the jobs of every kind in the set, with one exact `total` over it. A single `kind=scan` reads as before; regenerate a generated client, whose `kind` is now a list.
+2. A set naming a kind the caller may not read is refused whole with `403 auth_forbidden`, before the store is read, where one named kind the caller may not read answered `404 not_found`. A set naming a readable kind beside an unreadable one is refused too, never cut down to its readable kinds. A client that read `not_found` on either row as "this kind is hidden" reads `auth_forbidden`.
+3. A `jobs.history` or `jobs.list` cursor opens with the set of kinds it came from, in any order and with repeats; another set answers `cursor_invalid`.
+4. `jobs.history` with no `kind`, for a caller who may read only some kinds, answers the kinds the executor serves that the caller may read, where it answered `400 bad_query` naming `kind`; one who may read none of them gets an empty page. A client that named every readable kind to page the history can drop the `kind` parameters.
+5. A document records the job rows' provenance: `x-adapter: jobhttp` on each job row and `adapter: jobhttp` on each of jobhttp's `x-error-codes` entries.
+
+### Stored state
+
+None.

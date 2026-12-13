@@ -12,7 +12,7 @@ import (
 func TestABytesRowsUnionHoldsBadBody(t *testing.T) {
 	c := newCase(t)
 	bytesExport(t, c)
-	d, err := httpwire.Derive(c.tb, guardCodes)
+	d, err := httpwire.Derive(described(c.tb), guardCodes)
 	if err != nil {
 		t.Fatal(err)
 	}

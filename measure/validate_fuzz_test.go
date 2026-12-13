@@ -47,9 +47,10 @@ func FuzzLabelNameValidation(f *testing.F) {
 }
 
 // FuzzLabelValueValidation asserts the record-time label-value UTF-8 policy:
-// recording never panics (for correct arity), the stored label value is always
-// valid UTF-8 (invalid input is sanitized with U+FFFD), and a valid value
-// round-trips into the stored series key unchanged.
+// recording never panics (for correct arity, on a label whose values are not
+// declared), the stored label value is always valid UTF-8 (invalid input is
+// sanitized with U+FFFD), and a valid value round-trips into the stored series
+// key unchanged.
 func FuzzLabelValueValidation(f *testing.F) {
 	f.Add("plain")
 	f.Add("héllo")

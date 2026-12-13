@@ -83,10 +83,12 @@ type endpoint struct {
 	Params     Type
 	Query      Type
 	Request    Type
-	// Name is the operationId and the ENDPOINTS key. Its TS name is the
-	// camel join of its dot-separated parts ("notes.read" is notesRead),
-	// which names the function, the <name>Endpoint descriptor and, with its
-	// first letter upper-cased, the Error union and the Args interface.
+	// Name is the operationId and the ENDPOINTS key. Its TS name splits it
+	// on '.' and '_' and joins the parts in camel case ("notes.read" is
+	// notesRead, "session.sign_in" is sessionSignIn). The TS name names the
+	// function, the <name>Endpoint descriptor and, with its first letter
+	// upper-cased, the Error union, the Args interface and the FieldCode
+	// union.
 	Name   string
 	Method string
 	Path   string
@@ -212,11 +214,11 @@ func pascal(name string) string {
 	return strings.ToUpper(name[:1]) + name[1:]
 }
 
-// tsName is e's TS name: its Name's dot-separated parts joined, each after
-// the first with its first letter upper-cased. Derive refuses an empty
-// part.
+// tsName is e's TS name: its Name split on "." and "_", the parts joined,
+// each after the first with its first letter upper-cased. Derive refuses an
+// empty part.
 func (e *endpoint) tsName() string {
-	parts := strings.Split(e.Name, ".")
+	parts := strings.FieldsFunc(e.Name, func(r rune) bool { return r == '.' || r == '_' })
 	for i := 1; i < len(parts); i++ {
 		parts[i] = pascal(parts[i])
 	}
@@ -318,7 +320,7 @@ func claimTSName(e *endpoint, tsNames, taken map[string]string) error {
 // refusing one already taken.
 func (e *endpoint) claimIdents(taken map[string]string) error {
 	fn := e.tsName()
-	ids := []string{descriptorName(fn), codesName(fn), pascal(fn) + "Error", pascal(fn) + "Args"}
+	ids := []string{descriptorName(fn), codesName(fn), pascal(fn) + "Error", pascal(fn) + "FieldCode", pascal(fn) + "Args"}
 	if len(e.reasons) > 0 {
 		ids = append(ids, pascal(fn)+"Reasons")
 	}
@@ -610,6 +612,8 @@ func urlScalar(f *fieldInfo) bool {
 	switch f.Kind {
 	case kindSlice, kindMap, kindStruct, kindRaw, kindBytes, kindRefused:
 		return false
+	case kindString, kindNumber, kindInt, kindUint, kindBool, kindQuoted, kindTime, kindEnum:
+		return true
 	}
 	return true
 }
@@ -746,6 +750,7 @@ func emitEndpoint(w *strings.Builder, e *endpoint, args *endpointArgs, st *clien
 	}
 	w.WriteString("] as const;\n\n")
 	w.WriteString("export type " + errType + " = (typeof " + codes + ")[number];\n\n")
+	w.WriteString("export type " + pascal(fn) + "FieldCode = " + errType + fieldCodeUnion + ";\n\n")
 	emitReasons(w, e, pascal(fn)+"Reasons")
 
 	param := ""
@@ -791,6 +796,16 @@ func emitEndpoint(w *strings.Builder, e *endpoint, args *endpointArgs, st *clien
 	w.WriteString(doc)
 	emitFunction(w, e, args, param, result)
 }
+
+// fieldCodeUnion is httpwire's fixed field codes as a TS union tail, the
+// codes a row's field takes beside its own union's.
+var fieldCodeUnion = func() string {
+	var b strings.Builder
+	for _, c := range httpwire.FieldCodes() {
+		b.WriteString(` | "` + string(c) + `"`)
+	}
+	return b.String()
+}()
 
 // emitFunction writes e's client function, whose parameter list starts with
 // param and whose success type is result.

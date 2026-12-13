@@ -47,3 +47,26 @@ func TestNoCredentialOwnsNoJob(t *testing.T) {
 		t.Errorf("the timer job after the refused cancel = %+v, %v, %v, want it live", rec, ok, err)
 	}
 }
+
+// failingHistory is a Records whose History fails, so a test sees a read.
+type failingHistory struct{ *memrecords.Store }
+
+func (failingHistory) History(context.Context, []scheduler.Kind, scheduler.Page) (scheduler.List[scheduler.Record], error) {
+	return scheduler.List[scheduler.Record]{}, errors.New("history read")
+}
+
+// TestHistoryOfAnExecutorWithNoKinds checks jobs.history with no kind
+// named, over an executor serving no kind, answers an empty page with no
+// store read, even to a caller who may read every kind: Kinds answers nil
+// there, and a nil kind list would read every kind's records.
+func TestHistoryOfAnExecutorWithNoKinds(t *testing.T) {
+	ex, err := scheduler.NewExecutor(scheduler.Config[struct{}]{Records: failingHistory{memrecords.New()}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	everyKind := func(context.Context, string) bool { return true }
+	page, err := history(t.Context(), ex, everyKind, &httpwire.Call[httpwire.None, HistoryQuery, httpwire.None, httpwire.None]{Limit: 10})
+	if err != nil || page.Items == nil || len(page.Items) != 0 || page.Total != 0 {
+		t.Errorf("history over no kinds = %+v, %v, want an empty page with no store read", page, err)
+	}
+}

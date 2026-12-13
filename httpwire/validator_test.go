@@ -201,7 +201,7 @@ func TestDeriveRefusesValuesAndCases(t *testing.T) {
 	t.Run("a plain union passes", func(t *testing.T) {
 		tb := fixtureTable(t)
 		body(member(reflect.TypeFor[plainUnion]()))(tb)
-		if got, err := httpwire.Derive(tb, guardCodes); err != nil || got == nil {
+		if got, err := httpwire.Derive(described(tb), guardCodes); err != nil || got == nil {
 			t.Errorf("Derive = %v, %v; want the table", got, err)
 		}
 	})

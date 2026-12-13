@@ -27,94 +27,43 @@ func TestEndpoints(t *testing.T) {
 		list, keyed        bool
 		changes            []string
 	}
-	wake := row{"jobs.wake", http.MethodPost, "/jobs/{id}/wake", wirefixture.Write, false, false, nil}
-	for _, yields := range []bool{true, false} {
-		eps := jobhttp.Endpoints(wirefixture.Read, wirefixture.Write, yields)
-		want := []row{
-			{"jobs.list", http.MethodGet, "/jobs", wirefixture.Read, true, false, []string{"jobs", "job_counts"}},
-			{"jobs.get", http.MethodGet, "/jobs/{id}", wirefixture.Read, false, false, []string{"jobs", "job_counts"}},
-			{"jobs.history", http.MethodGet, "/jobs/ended/history", wirefixture.Read, true, false, []string{"jobs"}},
-			{"jobs.cancel", http.MethodPost, "/jobs/{id}/cancel", wirefixture.Write, false, false, nil},
-			{"jobs.dismiss", http.MethodPost, "/jobs/{id}/lines/{n}/dismiss", wirefixture.Write, false, false, nil},
-		}
-		if yields {
-			want = append(want, wake)
-		}
-		if len(eps) != len(want) {
-			t.Fatalf("Endpoints(yields %t) answered %d rows, want %d", yields, len(eps), len(want))
-		}
-		byName := map[string]httpwire.Endpoint{}
-		for _, ep := range eps {
-			byName[ep.Name] = ep
-		}
-		for _, w := range want {
-			ep, ok := byName[w.name]
-			switch {
-			case !ok:
-				t.Errorf("Endpoints(yields %t) has no %s row", yields, w.name)
-				continue
-			case ep.Method != w.method || ep.Path != w.path || !reflect.DeepEqual(ep.Access, w.access) || ep.List != w.list || !slices.Equal(ep.Changes, w.changes) || ep.Keyed != w.keyed:
-				t.Errorf("%s = %s %s %+v list %v changes %v keyed %v, want %+v", ep.Name, ep.Method, ep.Path, ep.Access, ep.List, ep.Changes, ep.Keyed, w)
-			}
-			if ep.Summary == "" || ep.Description == "" {
-				t.Errorf("%s has no summary or description", ep.Name)
-			}
-		}
-		if dismiss := byName["jobs.dismiss"]; dismiss.Response != nil {
-			t.Errorf("jobs.dismiss answers %v, want 204 with none", dismiss.Response)
-		}
-		if wake, ok := byName["jobs.wake"]; ok && (wake.Response != reflect.TypeFor[jobhttp.Job]() || wake.Result != "") {
-			t.Errorf("jobs.wake answers %v with result %q, want the Job and no result read", wake.Response, wake.Result)
-		}
-	}
-}
-
-// TestNoYieldingKindMountsNoWakeRow checks a table whose kinds never yield
-// serves the job rows without jobs.wake, and that Bindings' rows and
-// Endpoints' agree on it, since New refuses a binding with no row.
-func TestNoYieldingKindMountsNoWakeRow(t *testing.T) {
-	r := newRig(t, newFaultStore())
-	table, err := wirefixture.Table()
+	a, err := jobhttp.Adapter(executorOf(t, scanSpec(nil)), jobhttp.Access{Read: wirefixture.Read, Write: wirefixture.Write}, isAdmin, canRead)
 	if err != nil {
 		t.Fatal(err)
 	}
-	starts := table.Endpoints[len(jobhttp.Endpoints(wirefixture.Read, wirefixture.Write, true)):]
-	table.Endpoints = append(jobhttp.Endpoints(wirefixture.Read, wirefixture.Write, false), starts...)
-	rows, err := jobhttp.Bindings(r.ex, isAdmin, canRead, false)
-	if err != nil {
-		t.Fatal(err)
+	want := []row{
+		{"jobs.list", http.MethodGet, "/jobs", wirefixture.Read, true, false, []string{"jobs", "job_counts"}},
+		{"jobs.get", http.MethodGet, "/jobs/{id}", wirefixture.Read, false, false, []string{"jobs", "job_counts"}},
+		{"jobs.history", http.MethodGet, "/jobs/ended/history", wirefixture.Read, true, false, []string{"jobs"}},
+		{"jobs.cancel", http.MethodPost, "/jobs/{id}/cancel", wirefixture.Write, false, false, nil},
+		{"jobs.dismiss", http.MethodPost, "/jobs/{id}/lines/{n}/dismiss", wirefixture.Write, false, false, nil},
+		{"jobs.wake", http.MethodPost, "/jobs/{id}/wake", wirefixture.Write, false, false, nil},
 	}
-	if r.api, err = httpwire.New(table, append(rows, r.starts(t)...), fixtureOptions(t)...); err != nil {
-		t.Fatalf("New(the rows with no wake) = %v", err)
+	if len(a.Endpoints) != len(want) {
+		t.Fatalf("the adapter has %d rows, want %d", len(a.Endpoints), len(want))
 	}
-	j := r.start(t, `{"target":"a","mode":"block"}`)
-	if rec := r.do(http.MethodGet, "/api/jobs/"+j.ID, "", ""); rec.Code != http.StatusOK {
-		t.Errorf("jobs.get without a wake row = %d %s, want 200", rec.Code, rec.Body)
+	byName := map[string]httpwire.Endpoint{}
+	for _, ep := range a.Endpoints {
+		byName[ep.Name] = ep
 	}
-	if rec := r.do(http.MethodPost, "/api/jobs/"+j.ID+"/wake", "", ""); rec.Code != http.StatusNotFound || code(t, rec) == "job_unknown" || code(t, rec) == "job_not_yielded" {
-		t.Errorf("POST wake without a wake row = %d %s, want the table's 404 for no row", rec.Code, rec.Body)
+	for _, w := range want {
+		ep, ok := byName[w.name]
+		switch {
+		case !ok:
+			t.Errorf("the adapter has no %s row", w.name)
+			continue
+		case ep.Method != w.method || ep.Path != w.path || !reflect.DeepEqual(ep.Access, w.access) || ep.List != w.list || !slices.Equal(ep.Changes, w.changes) || ep.Keyed != w.keyed:
+			t.Errorf("%s = %s %s %+v list %v changes %v keyed %v, want %+v", ep.Name, ep.Method, ep.Path, ep.Access, ep.List, ep.Changes, ep.Keyed, w)
+		}
+		if ep.Summary == "" || ep.Description == "" {
+			t.Errorf("%s has no summary or description", ep.Name)
+		}
 	}
-	withWake, err := jobhttp.Bindings(r.ex, isAdmin, canRead, true)
-	if err != nil {
-		t.Fatal(err)
+	if dismiss := byName["jobs.dismiss"]; dismiss.Response != nil {
+		t.Errorf("jobs.dismiss answers %v, want 204 with none", dismiss.Response)
 	}
-	if _, err := httpwire.New(table, append(withWake, r.starts(t)...), fixtureOptions(t)...); err == nil {
-		t.Error("New(a wake binding with no wake row) answered no error")
-	}
-}
-
-func TestNewRefusesHalfTheRows(t *testing.T) {
-	r := newRig(t, newFaultStore())
-	table, err := wirefixture.Table()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := httpwire.New(table, r.starts(t), fixtureOptions(t)...); err == nil {
-		t.Error("New(the job rows with no Bindings) answered no error")
-	}
-	table.Endpoints = table.Endpoints[len(jobhttp.Endpoints(wirefixture.Read, wirefixture.Write, true)):]
-	if _, err := httpwire.New(table, append(bindings(t, r.ex), r.starts(t)...), fixtureOptions(t)...); err == nil {
-		t.Error("New(Bindings with no job rows) answered no error")
+	if wake := byName["jobs.wake"]; wake.Response != reflect.TypeFor[jobhttp.Job]() || wake.Result != "" {
+		t.Errorf("jobs.wake answers %v with result %q, want the Job and no result read", wake.Response, wake.Result)
 	}
 }
 
@@ -624,13 +573,6 @@ func TestJobWritesAreTheOwnersOrAnAdmins(t *testing.T) {
 	if rec := r.record(t, batch.ID); rec.Lines[1].State != scheduler.LineSkipped {
 		t.Errorf("line 1 after the admin's dismiss = %+v, want skipped", rec.Lines[1])
 	}
-
-	if _, err := jobhttp.Bindings(r.ex, nil, canRead, true); err == nil {
-		t.Error("Bindings with no admin predicate = nil error, want a refusal")
-	}
-	if _, err := jobhttp.Bindings(r.ex, isAdmin, nil, true); err == nil {
-		t.Error("Bindings with no read check = nil error, want a refusal")
-	}
 }
 
 // TestAdminIsAskedOnlyOfANonStarter checks the admin predicate runs only for
@@ -646,17 +588,7 @@ func TestAdminIsAskedOnlyOfANonStarter(t *testing.T) {
 		asked = append(asked, httpwire.PrincipalOf(ctx).Credential())
 		return isAdmin(ctx)
 	}
-	rows, err := jobhttp.Bindings(r.ex, counting, canRead, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	table, err := wirefixture.Table()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if r.api, err = httpwire.New(table, append(rows, r.starts(t)...), fixtureOptions(t)...); err != nil {
-		t.Fatal(err)
-	}
+	r.api = apiWith(t, r, counting, canRead)
 	askedOf := func() []string {
 		mu.Lock()
 		defer mu.Unlock()
@@ -829,17 +761,120 @@ func TestJobsListAsksReadOncePerKind(t *testing.T) {
 		t.Errorf("jobs.list?kind=scan as the scan reader = %+v, want only the scan %s", l.Items, scan.ID)
 	}
 	mu.Lock()
-	defer mu.Unlock()
 	if want := map[string]int{string(scanKind): 1}; !reflect.DeepEqual(asked, want) {
 		t.Errorf("jobs.list?kind=scan asked read %v, want once for scan %v", asked, want)
+	}
+	mu.Unlock()
+	for _, c := range []struct {
+		path string
+		want map[string]int
+	}{
+		{"/api/jobs/ended/history", map[string]int{"": 1, string(scanKind): 1, string(batchKind): 1}},
+		{"/api/jobs?kind=scan&kind=scan", map[string]int{string(scanKind): 1}},
+		{"/api/jobs/ended/history?kind=scan&kind=scan", map[string]int{string(scanKind): 1}},
+		{"/api/jobs?kind=batch&kind=batch", map[string]int{string(batchKind): 1}},
+		{"/api/jobs/ended/history?kind=batch&kind=batch", map[string]int{string(batchKind): 1}},
+	} {
+		mu.Lock()
+		clear(asked)
+		mu.Unlock()
+		r.do(http.MethodGet, c.path, "", scanReader)
+		mu.Lock()
+		if !reflect.DeepEqual(asked, c.want) {
+			t.Errorf("%s asked read %v, want %v", c.path, asked, c.want)
+		}
+		mu.Unlock()
+	}
+}
+
+// TestHistoryPagesAKindSet pages jobs.history and jobs.list over a set of
+// two kinds: the total counts the set exactly, the next cursor resumes under
+// the same set in any order and with a kind repeated, and it does not open
+// under another set.
+func TestHistoryPagesAKindSet(t *testing.T) {
+	r := newRig(t, newFaultStore())
+	scan := r.start(t, `{"target":"a"}`)
+	eventually(t, "the scan ends", func() bool { return r.state(t, scan.ID) == scheduler.StateEnded })
+	batch := r.startBatch(t, `{"target":"b","mode":"review","items":2}`)
+	eventually(t, "the batch ends", func() bool { return r.state(t, batch.ID) == scheduler.StateEnded })
+	const set = "/api/jobs/ended/history?kind=scan&kind=batch&limit=1"
+	first := decode[httpwire.List[jobhttp.Ended]](t, r.do(http.MethodGet, set, "", ""))
+	if len(first.Items) != 1 || first.Items[0].ID != batch.ID || first.Total != 2 || first.NextCursor == "" {
+		t.Fatalf("%s = %+v, want the batch of 2 with a next cursor", set, first)
+	}
+	next := decode[httpwire.List[jobhttp.Ended]](t, r.do(http.MethodGet, set+"&cursor="+first.NextCursor, "", ""))
+	if len(next.Items) != 1 || next.Items[0].ID != scan.ID || next.Total != 2 || next.Offset != 1 || next.NextCursor != "" {
+		t.Errorf("the set's page 2 = %+v, want the scan at offset 1 of 2", next)
+	}
+	for _, same := range []string{"kind=batch&kind=scan", "kind=scan&kind=batch&kind=scan"} {
+		resent := decode[httpwire.List[jobhttp.Ended]](t, r.do(http.MethodGet, "/api/jobs/ended/history?"+same+"&limit=1&cursor="+first.NextCursor, "", ""))
+		if len(resent.Items) != 1 || resent.Items[0].ID != scan.ID || resent.Total != 2 || resent.Offset != 1 {
+			t.Errorf("the set's cursor under %s = %+v, want the scan at offset 1 of 2", same, resent)
+		}
+	}
+	if rec := r.do(http.MethodGet, "/api/jobs/ended/history?kind=scan&limit=1&cursor="+first.NextCursor, "", ""); rec.Code != http.StatusBadRequest || code(t, rec) != "cursor_invalid" {
+		t.Errorf("the set's cursor under one kind = %d %s, want cursor_invalid", rec.Code, rec.Body)
+	}
+
+	live := decode[httpwire.List[jobhttp.Job]](t, r.do(http.MethodGet, "/api/jobs?kind=scan&kind=batch&limit=1", "", ""))
+	if len(live.Items) != 1 || live.Items[0].ID != scan.ID || live.Total != 2 || live.NextCursor == "" {
+		t.Fatalf("jobs.list?kind=scan&kind=batch&limit=1 = %+v, want the scan of 2 with a next cursor", live)
+	}
+	for _, same := range []string{"kind=scan&kind=batch", "kind=batch&kind=scan", "kind=batch&kind=scan&kind=batch"} {
+		resent := decode[httpwire.List[jobhttp.Job]](t, r.do(http.MethodGet, "/api/jobs?"+same+"&limit=1&cursor="+live.NextCursor, "", ""))
+		if len(resent.Items) != 1 || resent.Items[0].ID != batch.ID || resent.Total != 2 || resent.Offset != 1 {
+			t.Errorf("the list cursor under %s = %+v, want the batch at offset 1 of 2", same, resent)
+		}
+	}
+	if rec := r.do(http.MethodGet, "/api/jobs?kind=batch&limit=1&cursor="+live.NextCursor, "", ""); rec.Code != http.StatusBadRequest || code(t, rec) != "cursor_invalid" {
+		t.Errorf("the list cursor under one kind = %d %s, want cursor_invalid", rec.Code, rec.Body)
+	}
+}
+
+// TestHistoryOfNoReadableKind checks jobs.history with no kind named, for a
+// caller who may read none of the kinds jobhttp serves: an empty page, with
+// no store read, since an empty kind list reads every kind.
+func TestHistoryOfNoReadableKind(t *testing.T) {
+	store := newFaultStore()
+	r := newRig(t, store)
+	r.api = apiWith(t, r, isAdmin, func(ctx context.Context, kind string) bool {
+		return httpwire.PrincipalOf(ctx).Credential() != noReader && canRead(ctx, kind)
+	})
+	scan := r.start(t, `{"target":"a"}`)
+	eventually(t, "the scan ends", func() bool { return r.state(t, scan.ID) == scheduler.StateEnded })
+	store.Fail(opHistory, errDisk)
+	rec := r.do(http.MethodGet, "/api/jobs/ended/history", "", noReader)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("jobs.history as a reader of no kind = %d %s, want 200 with no store read", rec.Code, rec.Body)
+	}
+	if page := decode[httpwire.List[jobhttp.Ended]](t, rec); page.Items == nil || len(page.Items) != 0 || page.Total != 0 || page.NextCursor != "" || page.PrevCursor != "" {
+		t.Errorf("jobs.history as a reader of no kind = %+v, want an empty page", page)
+	}
+	if rec := r.do(http.MethodGet, "/api/jobs/ended/history", "", scanReader); rec.Code != http.StatusServiceUnavailable || code(t, rec) != "store_unavailable" {
+		t.Errorf("jobs.history as the scan reader with the store down = %d %s, want store_unavailable: its readable kinds are read", rec.Code, rec.Body)
+	}
+}
+
+// TestUnreadableKindRefusedBeforeTheStore checks a set naming a kind the
+// caller may not read is refused before either row reads the store: with
+// every store read failing, the answer is still auth_forbidden.
+func TestUnreadableKindRefusedBeforeTheStore(t *testing.T) {
+	store := newFaultStore()
+	r := newRig(t, store)
+	store.Fail(opLive, errDisk)
+	store.Fail(opHistory, errDisk)
+	for _, path := range []string{"/api/jobs?kind=scan&kind=batch", "/api/jobs/ended/history?kind=batch"} {
+		if rec := r.do(http.MethodGet, path, "", scanReader); rec.Code != http.StatusForbidden || code(t, rec) != "auth_forbidden" {
+			t.Errorf("%s with the store down = %d %s, want 403 auth_forbidden", path, rec.Code, rec.Body)
+		}
 	}
 }
 
 // TestReadsByKind checks jobs.list and jobs.history against the read check,
 // each for the full reader alice and the scan reader: no kind named pages
-// every kind the caller may read, except a partial reader's history, which
-// is refused with bad_query naming kind; a named kind the caller may read
-// pages that kind; one it may not read answers 404 not_found.
+// every kind the caller may read; a named set of kinds the caller may read
+// pages those kinds, whatever their order and repeats; a set naming a kind
+// it may not read is refused whole with 403 auth_forbidden.
 func TestReadsByKind(t *testing.T) {
 	r := newRig(t, newFaultStore())
 	scan := r.start(t, `{"target":"a"}`)
@@ -855,20 +890,29 @@ func TestReadsByKind(t *testing.T) {
 		{"list every kind as alice", "/api/jobs", "", http.StatusOK, "", []string{scan.ID, batch.ID}},
 		{"list every kind as the scan reader", "/api/jobs", scanReader, http.StatusOK, "", []string{scan.ID}},
 		{"list a readable kind", "/api/jobs?kind=scan", scanReader, http.StatusOK, "", []string{scan.ID}},
-		{"list an unreadable kind", "/api/jobs?kind=batch", scanReader, http.StatusNotFound, "not_found", nil},
+		{"list a readable kind named twice", "/api/jobs?kind=scan&kind=scan", scanReader, http.StatusOK, "", []string{scan.ID}},
+		{"list two kinds as alice", "/api/jobs?kind=batch&kind=scan", "", http.StatusOK, "", []string{scan.ID, batch.ID}},
+		{"list two kinds in the other order as alice", "/api/jobs?kind=scan&kind=batch", "", http.StatusOK, "", []string{scan.ID, batch.ID}},
+		{"list one of two kinds as alice", "/api/jobs?kind=batch&kind=other", "", http.StatusOK, "", []string{batch.ID}},
+		{"list an unreadable kind", "/api/jobs?kind=batch", scanReader, http.StatusForbidden, "auth_forbidden", nil},
+		{"list only unreadable kinds", "/api/jobs?kind=batch&kind=other", scanReader, http.StatusForbidden, "auth_forbidden", nil},
+		{"list a readable and an unreadable kind", "/api/jobs?kind=scan&kind=batch", scanReader, http.StatusForbidden, "auth_forbidden", nil},
 		{"history of every kind as alice", "/api/jobs/ended/history", "", http.StatusOK, "", []string{batch.ID, scan.ID}},
-		{"history of every kind as the scan reader", "/api/jobs/ended/history", scanReader, http.StatusBadRequest, "bad_query", nil},
+		{"history of every kind as the scan reader", "/api/jobs/ended/history", scanReader, http.StatusOK, "", []string{scan.ID}},
 		{"history of a readable kind", "/api/jobs/ended/history?kind=scan", scanReader, http.StatusOK, "", []string{scan.ID}},
-		{"history of an unreadable kind", "/api/jobs/ended/history?kind=batch", scanReader, http.StatusNotFound, "not_found", nil},
+		{"history of a readable kind named twice", "/api/jobs/ended/history?kind=scan&kind=scan", scanReader, http.StatusOK, "", []string{scan.ID}},
+		{"history of two kinds as alice", "/api/jobs/ended/history?kind=batch&kind=scan", "", http.StatusOK, "", []string{batch.ID, scan.ID}},
+		{"history of two kinds in the other order as alice", "/api/jobs/ended/history?kind=scan&kind=batch&kind=scan", "", http.StatusOK, "", []string{batch.ID, scan.ID}},
+		{"history of one of two kinds as alice", "/api/jobs/ended/history?kind=other&kind=scan", "", http.StatusOK, "", []string{scan.ID}},
+		{"history of an unreadable kind", "/api/jobs/ended/history?kind=batch", scanReader, http.StatusForbidden, "auth_forbidden", nil},
+		{"history of only unreadable kinds", "/api/jobs/ended/history?kind=batch&kind=other", scanReader, http.StatusForbidden, "auth_forbidden", nil},
+		{"history of a readable and an unreadable kind", "/api/jobs/ended/history?kind=scan&kind=batch", scanReader, http.StatusForbidden, "auth_forbidden", nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			rec := r.do(http.MethodGet, c.path, "", c.cred)
 			if c.code != "" {
 				if rec.Code != c.status || code(t, rec) != c.code {
 					t.Errorf("%s = %d %s, want %d %s", c.path, rec.Code, rec.Body, c.status, c.code)
-				}
-				if c.code == "bad_query" && !strings.Contains(rec.Body.String(), `"path":"kind"`) {
-					t.Errorf("%s = %s, want its field naming kind", c.path, rec.Body)
 				}
 				return
 			}

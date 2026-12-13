@@ -40,7 +40,7 @@ func conditionalDoc(t *testing.T) []byte {
 func conditionalAPI(t *testing.T, h http.HandlerFunc) (*httpwire.API, *logSink) {
 	t.Helper()
 	sink := &logSink{}
-	api, err := httpwire.New(conditionalTable(), []httpwire.Binding{
+	api, err := httpwire.New(described(conditionalTable()), []httpwire.Binding{
 		bindHandler("poster.get", h), bindHandler("poster.plain", h),
 	}, httpwire.WithSchema(conditionalDoc(t)), httpwire.WithLogger(slog.New(sink)))
 	if err != nil {
@@ -50,7 +50,7 @@ func conditionalAPI(t *testing.T, h http.HandlerFunc) (*httpwire.API, *logSink) 
 }
 
 func TestDeriveAcceptsContentTypesAndConditional(t *testing.T) {
-	if _, err := httpwire.Derive(conditionalTable(), nil); err != nil {
+	if _, err := httpwire.Derive(described(conditionalTable()), nil); err != nil {
 		t.Fatalf("Derive: %v", err)
 	}
 }

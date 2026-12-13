@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/VictoriaMetrics/metricsql"
 	"github.com/cplieger/go/health/v2"
@@ -39,15 +41,14 @@ type PromQL struct {
 	Codes health.Codes
 }
 
-// CheckPromQL reads dir/promql.yaml and dir/promql_test.yaml and checks
-// them against the registry app.Build returns: every series and label a
-// rule reads is on the page, every selector on a family the page served
-// matches one of its series, and so does each top-level alternative of a
-// =~, every condition selector names listed codes
-// and is filtered before use, every code is decided, the condition family
-// serves app.Read at scrape time, every alert has a firing promtool case,
-// and Released names every alert. Each finding is one t.Errorf; a file or
-// registry the checks cannot read is t.Fatalf.
+// CheckPromQL checks dir/promql.yaml and dir/promql_test.yaml against the
+// registry app.Build returns: each series and label a rule reads is on the
+// page, a matcher on a measure.WithValues label names declared values, by a
+// plain list for a pattern, any other selector matches a served series, both
+// skipping job and instance, condition selectors name listed, filtered codes,
+// every code is decided, the condition family serves app.Read at scrape time,
+// and each alert has a firing promtool case and a Released entry. Each finding
+// is one t.Errorf; an unreadable file or registry is t.Fatalf.
 func CheckPromQL(t testing.TB, dir string, app PromQL) {
 	t.Helper()
 	path := filepath.Join(dir, "promql.yaml")
@@ -187,6 +188,9 @@ func buildInfoPrefix(decls []measure.Declaration) (string, bool) {
 
 // family is one family the page serves, as a selector sees it.
 type family struct {
+	// values are the lists the declaration gives by label, as
+	// measure.Declaration.Values.
+	values  map[string][]string
 	labels  []string
 	bucket  bool
 	summary bool
@@ -215,10 +219,10 @@ func pageOf(decls []measure.Declaration, fams []measure.Family) map[string]famil
 			continue
 		}
 		if d.Kind == measure.KindHistogram {
-			addHistogram(page, d.Name, d.Labels)
+			addHistogram(page, d.Name, family{labels: d.Labels, values: d.Values})
 			continue
 		}
-		page[d.Name] = family{labels: d.Labels}
+		page[d.Name] = family{labels: d.Labels, values: d.Values}
 	}
 	for i := range fams {
 		if !declared[fams[i].Name] {
@@ -246,7 +250,7 @@ func addGathered(page map[string]family, f *measure.Family) {
 	}
 	switch f.Type {
 	case measure.TypeHistogram:
-		addHistogram(page, f.Name, labels)
+		addHistogram(page, f.Name, family{labels: labels})
 	case measure.TypeSummary:
 		page[f.Name] = family{labels: labels, summary: true}
 		page[f.Name+"_sum"] = family{labels: labels}
@@ -256,10 +260,11 @@ func addGathered(page map[string]family, f *measure.Family) {
 	}
 }
 
-func addHistogram(page map[string]family, name string, labels []string) {
-	page[name+"_bucket"] = family{labels: labels, bucket: true}
-	page[name+"_sum"] = family{labels: labels}
-	page[name+"_count"] = family{labels: labels}
+func addHistogram(page map[string]family, name string, f family) {
+	page[name+"_sum"] = f
+	page[name+"_count"] = f
+	f.bucket = true
+	page[name+"_bucket"] = f
 }
 
 // scrapeLabels are the labels the scrape adds to every series.
@@ -364,169 +369,270 @@ func (c *promChecker) selector(alert string, s selector) (f family, out []string
 	return f, out
 }
 
-// values reports a selector no series the Gather served satisfies, every
-// matcher of one of its or-groups at once, job and instance aside, and in
-// a group that matches, each top-level alternative of a =~ that matches
-// nothing. A family with no series is not checked.
+// values checks each matcher on a label whose values the family declares
+// against that list, and reports a selector none of whose or-groups admits
+// a declared value on each such label, or whose admitting groups no series
+// the Gather served satisfies, on every matcher on a label that declares
+// no values, job and instance aside. A family with no series skips the
+// served check.
 func (c *promChecker) values(alert, shown, name string, s selector) []string {
-	served, ok := c.series[name]
-	if !ok {
-		return nil
-	}
+	f := c.page[name]
 	var out []string
-	matched := false
+	open := make([][]metricsql.LabelFilter, 0, len(s.m.LabelFilterss))
 	for _, group := range s.m.LabelFilterss {
-		filters := group[1:]
-		if !slices.ContainsFunc(served, seriesMatcher(filters)) {
-			continue
+		var rest []metricsql.LabelFilter
+		on := map[string][]metricsql.LabelFilter{}
+		for _, lf := range group[1:] {
+			list, ok := f.values[lf.Label]
+			if !ok || slices.Contains(scrapeLabels, lf.Label) {
+				rest = append(rest, lf)
+				continue
+			}
+			out = append(out, declared(alert, shown, name, lf, list)...)
+			on[lf.Label] = append(on[lf.Label], lf)
 		}
-		matched = true
-		for _, dead := range deadAlternatives(served, filters) {
-			out = append(out, fmt.Sprintf("%s: %s matches no series the page served with %s", alert, shown, dead))
+		if admits(f.values, on) {
+			open = append(open, rest)
 		}
 	}
-	if !matched {
-		return []string{fmt.Sprintf("%s: %s matches no series the page served", alert, shown)}
+	if len(open) == 0 {
+		return append(out, fmt.Sprintf("%s: %s matches no value %s declares", alert, shown, name))
+	}
+	served, ok := c.series[name]
+	matches := func(filters []metricsql.LabelFilter) bool { return slices.ContainsFunc(served, seriesMatcher(filters)) }
+	if ok && !slices.ContainsFunc(open, matches) {
+		out = append(out, fmt.Sprintf("%s: %s matches no series the page served", alert, shown))
 	}
 	return out
 }
 
-// deadAlternatives returns each top-level alternative of a positive =~ in
-// filters that, as its own pattern in that matcher's place with the other
-// filters, matches no served series: label="value" for a literal,
-// label=~"pattern" otherwise.
-func deadAlternatives(served []map[string]string, filters []metricsql.LabelFilter) []string {
-	var dead []string
-	for i, lf := range filters {
-		if !lf.IsRegexp || lf.IsNegative {
-			continue
+// admits reports whether, for each label in on, some value values declares
+// for it passes all of that label's matchers, each pattern compiled as
+// Prometheus 3 compiles it. A pattern Prometheus does not parse admits none.
+func admits(values map[string][]string, on map[string][]metricsql.LabelFilter) bool {
+	for label, filters := range on {
+		tests := make([]func(string) bool, 0, len(filters))
+		for _, lf := range filters {
+			equal := func(v string) bool { return v == lf.Value }
+			if lf.IsRegexp {
+				re, err := promRegexp(lf.Value)
+				if err != nil {
+					return false
+				}
+				equal = re.MatchString
+			}
+			tests = append(tests, func(v string) bool { return equal(v) != lf.IsNegative })
 		}
-		for _, a := range topAlternatives(lf.Value) {
-			one := slices.Clone(filters)
-			one[i] = metricsql.LabelFilter{Label: lf.Label, Value: a, IsRegexp: true}
-			if slices.ContainsFunc(served, seriesMatcher(one)) {
-				continue
-			}
-			if regexp.QuoteMeta(a) == a {
-				dead = append(dead, fmt.Sprintf("%s=%q", lf.Label, a))
-			} else {
-				dead = append(dead, fmt.Sprintf("%s=~%q", lf.Label, a))
-			}
+		passes := func(v string) bool {
+			return !slices.ContainsFunc(tests, func(test func(string) bool) bool { return !test(v) })
+		}
+		if !slices.ContainsFunc(values[label], passes) {
+			return false
 		}
 	}
-	return dead
+	return true
 }
 
-// topAlternatives splits a pattern at each | outside a group, a character
-// class, an escape or a \Q...\E quote, after unwrapping one ( or (?: group
-// around the whole pattern. It answers nil for a pattern with an unscoped
-// flag group such as (?i), whose flags reach past a |, for a ) that closes
-// no group of the pattern, which only the anchored form balances, and for a
-// pattern with a single alternative.
-func topAlternatives(pattern string) []string {
-	if plainGroup(pattern, 0) && groupEnd(pattern) == len(pattern)-1 {
-		pattern = strings.TrimPrefix(pattern[1:len(pattern)-1], "?:")
+// declared checks one matcher against list, the values name declares for
+// its label: an = or != value must be on it, and a =~ or !~ pattern must
+// be a plain list of literals, each on it.
+func declared(alert, shown, name string, lf metricsql.LabelFilter, list []string) []string {
+	given := []string{lf.Value}
+	if lf.IsRegexp {
+		var ok bool
+		if given, ok = literals(lf.Value); !ok {
+			return []string{refused(alert, shown, name, lf, list)}
+		}
 	}
 	var out []string
-	start, depth := 0, 0
-	for i := 0; i < len(pattern); i = next(pattern, i) {
-		switch pattern[i] {
-		case '(':
-			if flagGroup(pattern, i) {
-				return nil
-			}
-			depth++
-		case ')':
-			depth--
-			if depth < 0 {
-				return nil
-			}
-		case '|':
-			if depth == 0 {
-				out = append(out, pattern[start:i])
-				start = i + 1
-			}
+	for _, v := range given {
+		if !slices.Contains(list, v) {
+			out = append(out, fmt.Sprintf("%s: %s names %s %q, which %s does not declare; its %s values are %s", alert, shown, lf.Label, v, name, lf.Label, quoted(list)))
 		}
 	}
-	if out == nil {
-		return nil
-	}
-	return append(out, pattern[start:])
+	return out
 }
 
-// plainGroup reports whether pattern[i:] opens a capturing ( or a (?: group.
-func plainGroup(pattern string, i int) bool {
-	return strings.HasPrefix(pattern[i:], "(?:") || strings.HasPrefix(pattern[i:], "(") && !strings.HasPrefix(pattern[i:], "(?")
-}
-
-// flagGroup reports whether pattern[i:] opens an unscoped flag group, (?
-// then flags and a ), which sets its flags for the rest of the enclosing
-// group.
-func flagGroup(pattern string, i int) bool {
-	rest, ok := strings.CutPrefix(pattern[i:], "(?")
-	if !ok {
-		return false
-	}
-	end := strings.IndexAny(rest, ":)")
-	return end > 0 && rest[end] == ')' && strings.Trim(rest[:end], "imsU-") == ""
-}
-
-// groupEnd answers the index of the ) closing the group pattern opens with,
-// or -1.
-func groupEnd(pattern string) int {
-	for i, depth := 0, 0; i < len(pattern); i = next(pattern, i) {
-		switch pattern[i] {
-		case '(':
-			depth++
-		case ')':
-			depth--
-			if depth == 0 {
-				return i
+// refused words the finding on a pattern that is not a plain list, with
+// the declared values the pattern matches as the list to write.
+func refused(alert, shown, name string, lf metricsql.LabelFilter, list []string) string {
+	var hit []string
+	if re, err := promRegexp(lf.Value); err == nil {
+		for _, v := range list {
+			if re.MatchString(v) {
+				hit = append(hit, regexp.QuoteMeta(v))
 			}
 		}
 	}
-	return -1
+	head := fmt.Sprintf("%s: %s matches %s by a pattern that is not a plain list of literals", alert, shown, lf.Label)
+	if hit == nil {
+		return fmt.Sprintf("%s, and it matches none of the values %s declares for it: %s", head, name, quoted(list))
+	}
+	op := "=~"
+	if lf.IsNegative {
+		op = "!~"
+	}
+	return fmt.Sprintf("%s; write the declared values it matches: %s%s%q", head, lf.Label, op, strings.Join(hit, "|"))
 }
 
-// next answers the index after the token at i: past a \Q...\E quote, which
-// runs to the end of the pattern without its \E, past an escape's next
-// byte, and past a whole character class.
-func next(pattern string, i int) int {
-	switch {
-	case strings.HasPrefix(pattern[i:], `\Q`):
-		if end := strings.Index(pattern[i+2:], `\E`); end >= 0 {
-			return i + 2 + end + 2
-		}
-		return len(pattern)
-	case pattern[i] == '\\':
-		return i + 2
-	case pattern[i] == '[':
-		return classEnd(pattern, i) + 1
+func quoted(list []string) string {
+	out := make([]string, len(list))
+	for i, v := range list {
+		out[i] = strconv.Quote(v)
 	}
-	return i + 1
+	return strings.Join(out, ", ")
 }
 
-// classEnd answers the index of the ] closing the class opened at i: the
-// first ] that regexp/syntax accepts as the end of pattern[i:], since a ]
-// before it is a literal, an escape or part of a [:name:] class and leaves
-// the class open.
-func classEnd(pattern string, i int) int {
-	for k := i + 1; k < len(pattern); k++ {
-		if pattern[k] != ']' {
-			continue
+// anchored is pattern anchored at both ends, with "." matching a newline.
+func anchored(pattern string) string {
+	return "^(?s:" + pattern + ")$"
+}
+
+// promFlags are the flags Prometheus 3 parses a matcher's pattern with.
+const promFlags = syntax.Perl | syntax.DotNL
+
+// promRegexp compiles a matcher's pattern as Prometheus 3 does: parsed
+// alone, then anchored (labels.NewFastRegexMatcher in
+// prometheus/model/labels/regexp.go).
+func promRegexp(pattern string) (*regexp.Regexp, error) {
+	parsed, err := syntax.Parse(pattern, promFlags)
+	if err != nil {
+		return nil, err
+	}
+	return regexp.Compile(anchored(parsed.String()))
+}
+
+// literals answers the strings pattern matches when regexp/syntax parses it,
+// as Prometheus 3 does, into only literals, empty matches, classes,
+// concatenations and alternations, with no case folding but the one-rune
+// fold literal the parser writes for a two-rune orbit such as B|b, the same
+// tree as (?i)b. The parser factors fetch|feed into fe(?:tch|ed), so a
+// concatenation is a literal before one other part. A list writes each
+// string in full, so a pattern whose strings hold more bytes than it is not.
+// A rune UTF-8 cannot encode, such as a surrogate, is refused.
+func literals(pattern string) ([]string, bool) {
+	re, err := syntax.Parse(pattern, promFlags)
+	if err != nil {
+		return nil, false
+	}
+	left := len(pattern)
+	return strs(re, "", &left)
+}
+
+// strs answers prefix before each string re matches, in parse order
+// without repeats, or false when re holds another node or its strings
+// hold more bytes than left. Each string is built once, at its leaf, and
+// charged to left there.
+func strs(re *syntax.Regexp, prefix string, left *int) ([]string, bool) {
+	if re.Flags&syntax.FoldCase != 0 {
+		return foldStrs(re, prefix, left)
+	}
+	switch re.Op {
+	case syntax.OpEmptyMatch:
+		return leaf(left, prefix)
+	case syntax.OpLiteral:
+		if !encodable(re.Rune) {
+			return nil, false
 		}
-		if _, err := syntax.Parse(pattern[i:k+1], syntax.Perl); err == nil {
-			return k
+		return leaf(left, prefix+string(re.Rune))
+	case syntax.OpCharClass:
+		return classStrs(re.Rune, prefix, left)
+	case syntax.OpConcat:
+		return concatStrs(re.Sub, prefix, left)
+	case syntax.OpAlternate:
+		return altStrs(re.Sub, prefix, left)
+	default:
+		return nil, false
+	}
+}
+
+// leaf answers s alone, charging its bytes to left, or false once left is
+// spent.
+func leaf(left *int, s string) ([]string, bool) {
+	if *left -= len(s); *left < 0 {
+		return nil, false
+	}
+	return []string{s}, true
+}
+
+// encodable reports whether UTF-8 can encode every rune of rs; it cannot
+// encode a surrogate, which string() turns into U+FFFD.
+func encodable(rs []rune) bool {
+	return !slices.ContainsFunc(rs, func(r rune) bool { return !utf8.ValidRune(r) })
+}
+
+// altStrs answers an alternation's strings without repeats.
+func altStrs(subs []*syntax.Regexp, prefix string, left *int) ([]string, bool) {
+	var out []string
+	seen := map[string]bool{}
+	for _, sub := range subs {
+		alts, ok := strs(sub, prefix, left)
+		if !ok {
+			return nil, false
+		}
+		for _, a := range alts {
+			if seen[a] {
+				continue
+			}
+			seen[a] = true
+			out = append(out, a)
 		}
 	}
-	return len(pattern)
+	return out, true
+}
+
+// foldStrs answers a case-folded node's strings when it is the one-rune
+// literal the parser writes for a two-rune list such as B|b; any other
+// folding is not a list.
+func foldStrs(re *syntax.Regexp, prefix string, left *int) ([]string, bool) {
+	if re.Op != syntax.OpLiteral || len(re.Rune) != 1 {
+		return nil, false
+	}
+	r := re.Rune[0]
+	other := unicode.SimpleFold(r)
+	if other == r || unicode.SimpleFold(other) != r {
+		return nil, false
+	}
+	if *left -= 2*len(prefix) + utf8.RuneLen(r) + utf8.RuneLen(other); *left < 0 {
+		return nil, false
+	}
+	return []string{prefix + string(r), prefix + string(other)}, true
+}
+
+// classStrs answers each rune of a class's ranges, lo-hi pairs as
+// syntax.Regexp.Rune holds them. A class with no ranges matches nothing,
+// which no list does.
+func classStrs(ranges []rune, prefix string, left *int) ([]string, bool) {
+	if len(ranges) == 0 {
+		return nil, false
+	}
+	var out []string
+	for i := 0; i < len(ranges); i += 2 {
+		for r := ranges[i]; r <= ranges[i+1]; r++ {
+			n := utf8.RuneLen(r)
+			if *left -= len(prefix) + n; n < 0 || *left < 0 {
+				return nil, false
+			}
+			out = append(out, prefix+string(r))
+		}
+	}
+	return out, true
+}
+
+// concatStrs answers a concatenation's strings when it is a plain literal
+// before one other part: the literal before each string of that part. The
+// parser merges adjacent literals, so a factored list has this shape.
+func concatStrs(subs []*syntax.Regexp, prefix string, left *int) ([]string, bool) {
+	if len(subs) != 2 || subs[0].Op != syntax.OpLiteral || subs[0].Flags&syntax.FoldCase != 0 || !encodable(subs[0].Rune) {
+		return nil, false
+	}
+	return strs(subs[1], prefix+string(subs[0].Rune), left)
 }
 
 // seriesMatcher returns a test of one label set against filters, with
 // Prometheus semantics: a pattern is anchored at both ends with "." matching
 // a newline, and an absent label is "". A value compiles because
-// metricsql.Parse compiled it inside ^(?:...)$, and an alternative because
-// topAlternatives splits only where regexp/syntax alternates.
+// metricsql.Parse compiled it inside ^(?:...)$.
 func seriesMatcher(filters []metricsql.LabelFilter) func(map[string]string) bool {
 	var tests []func(map[string]string) bool
 	for _, lf := range filters {
@@ -535,7 +641,7 @@ func seriesMatcher(filters []metricsql.LabelFilter) func(map[string]string) bool
 		}
 		equal := func(v string) bool { return v == lf.Value }
 		if lf.IsRegexp {
-			equal = regexp.MustCompile("^(?s:" + lf.Value + ")$").MatchString
+			equal = regexp.MustCompile(anchored(lf.Value)).MatchString
 		}
 		tests = append(tests, func(labels map[string]string) bool { return equal(labels[lf.Label]) != lf.IsNegative })
 	}

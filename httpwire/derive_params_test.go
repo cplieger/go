@@ -183,12 +183,12 @@ func TestDeriveAcceptsEveryBinderFieldType(t *testing.T) {
 	row(tb, "jobs.get").Params = reflect.TypeFor[struct {
 		ID keyList `json:"id"`
 	}]()
-	if _, err := httpwire.Derive(tb, guardCodes); err != nil {
+	if _, err := httpwire.Derive(described(tb), guardCodes); err != nil {
 		t.Fatalf("Derive: %v", err)
 	}
 	tb = fixtureTable(t)
 	row(tb, "jobs.all").Query = reflect.TypeFor[embedsPage]()
-	if _, err := httpwire.Derive(tb, guardCodes); err != nil {
+	if _, err := httpwire.Derive(described(tb), guardCodes); err != nil {
 		t.Errorf("Derive refused a Query embedding a struct: %v", err)
 	}
 }
@@ -228,7 +228,7 @@ func TestRefusalCodeInUnion(t *testing.T) {
 			tb := fixtureTable(t)
 			tb.Catalog = fixtureCatalog(t, someCode)
 			tc.mutate(tb)
-			_, err := httpwire.Derive(tb, guardCodes)
+			_, err := httpwire.Derive(described(tb), guardCodes)
 			switch {
 			case tc.want == "" && err != nil:
 				t.Errorf("Derive: %v", err)
@@ -238,7 +238,7 @@ func TestRefusalCodeInUnion(t *testing.T) {
 		})
 	}
 	t.Run("a Headers type's code, which carries no field", func(t *testing.T) {
-		if _, err := httpwire.Derive(headerTable(t), guardCodes); err != nil {
+		if _, err := httpwire.Derive(described(headerTable(t)), guardCodes); err != nil {
 			t.Fatalf("Derive refused agentHeaders' env_tag, outside every union: %v", err)
 		}
 	})

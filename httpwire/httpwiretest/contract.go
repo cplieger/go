@@ -169,7 +169,9 @@ func (c *checker) reaches(ep *httpwire.Endpoint, r *http.Request) bool {
 	return got == pattern(c.prefix, ep)
 }
 
-func pattern(prefix string, ep *httpwire.Endpoint) string { return ep.Method + " " + prefix + ep.Path }
+func pattern(prefix string, ep *httpwire.Endpoint) string {
+	return ep.Method + " " + wirelink.FullPath(prefix, ep)
+}
 
 // withBody is a copy of r reading body.
 func withBody(r *http.Request, body []byte) *http.Request {

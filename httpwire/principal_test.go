@@ -608,7 +608,7 @@ func TestPrincipalOf(t *testing.T) {
 			got = &p
 			http.Redirect(w, r, "/signed-in", http.StatusFound)
 		}))
-		api, err := httpwire.New(tb, []httpwire.Binding{b}, httpwire.WithSchema([]byte(`{}`)), httpwire.WithClientFloor(httpwire.ClientFloor{
+		api, err := httpwire.New(described(tb), []httpwire.Binding{b}, httpwire.WithSchema([]byte(`{}`)), httpwire.WithClientFloor(httpwire.ClientFloor{
 			Below: func(string) bool { return false }, Message: func(string) string { return "" },
 		}))
 		if err != nil {

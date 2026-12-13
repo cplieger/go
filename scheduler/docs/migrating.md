@@ -2,6 +2,12 @@
 
 This page lists, newest first, what each release of scheduler asks you to change. A release not listed here needs no change on your side.
 
+## Upgrading to v3.0.0-dev.11
+
+`Observer.Transition` and `Observer.SlotWait` now run on one goroutine `Run` starts, in the order the transitions and waits happened, and `Run` returns once each has run. A panic in either ends the process instead of reaching the call that caused the transition. Make this edit:
+
+1. Do not assume an observer has seen a transition when the call that caused it returns: `Start` can answer before the job's `queued` transition is observed. Read the record or `Live()` for the state at that moment, and wait on the observed transition where you must know the observer has it.
+
 ## Upgrading to v3.0.0-dev.7
 
 `Records.History` now reads a set of kinds, so one page and one exact total can span several kinds. Make these edits in order:

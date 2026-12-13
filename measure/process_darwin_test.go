@@ -6,6 +6,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 // TestReadPlatformProcess_darwin reads the live process: the four families
@@ -92,7 +93,7 @@ func TestProcExpected_darwin(t *testing.T) {
 // families macOS serves, so it never reports resident memory as healthy.
 func TestLogProcTransition_darwin(t *testing.T) {
 	buf := captureDebugLogs(t)
-	logProcTransition(procOKAll &^ procOKCPU)
+	logProcTransition(procOKAll&^procOKCPU, time.Time{})
 	out := buf.String()
 	if !strings.Contains(out, "cpu_ok=false") || !strings.Contains(out, "max_vsize_ok=true") {
 		t.Errorf("Warn line %q does not name the macOS families' states", out)

@@ -79,8 +79,9 @@ func declarationProblem(err error) string {
 }
 
 // sanitizeUTF8 returns s, or s with each run of invalid bytes replaced by
-// U+FFFD and true. The text format requires valid UTF-8, and the library
-// repairs and logs degraded input rather than panicking or refusing it.
+// U+FFFD and true. The text format requires valid UTF-8, so the library
+// repairs and logs invalid help text, and an invalid value of a label whose
+// values are not declared, rather than panicking or refusing it.
 func sanitizeUTF8(s string) (string, bool) {
 	if utf8.ValidString(s) {
 		return s, false
@@ -96,7 +97,7 @@ func sanitizeUTF8(s string) (string, bool) {
 func sanitizeHelp(help string) string {
 	san, changed := sanitizeUTF8(help)
 	if changed {
-		slog.Warn("measure: help text contained invalid UTF-8; sanitized with U+FFFD")
+		slog.Warn(eventHelpSanitized)
 	}
 	return san
 }

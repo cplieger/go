@@ -76,6 +76,8 @@ const authSsoCodes = ["idempotency_key_unsupported", "upgrade_required", "host_n
 
 export type AuthSsoError = (typeof authSsoCodes)[number];
 
+export type AuthSsoFieldCode = AuthSsoError | "malformed" | "required" | "unknown" | "enum" | "union" | "range" | "pattern" | "duplicate";
+
 /**
  * Sign in elsewhere
  *
@@ -115,6 +117,8 @@ export interface CoversGetArgs {
 const coversGetCodes = ["invalid_path", "http11_required", "idempotency_key_unsupported", "upgrade_required", "host_not_allowed", "internal_error", "internal_not_run", "not_found", "method_not_allowed"] as const;
 
 export type CoversGetError = (typeof coversGetCodes)[number];
+
+export type CoversGetFieldCode = CoversGetError | "malformed" | "required" | "unknown" | "enum" | "union" | "range" | "pattern" | "duplicate";
 
 function coversGetRequest(args: CoversGetArgs, ifNoneMatch: string): ConditionalSpec<200> | undefined;
 function coversGetRequest(args: CoversGetArgs, ifNoneMatch?: undefined): EndpointSpec<200, "GET"> | undefined;
@@ -173,6 +177,8 @@ const eventsStreamCodes = ["idempotency_key_unsupported", "upgrade_required", "a
 
 export type EventsStreamError = (typeof eventsStreamCodes)[number];
 
+export type EventsStreamFieldCode = EventsStreamError | "malformed" | "required" | "unknown" | "enum" | "union" | "range" | "pattern" | "duplicate";
+
 /**
  * Events
  *
@@ -212,6 +218,8 @@ export interface FilesGetArgs {
 const filesGetCodes = ["invalid_path", "http11_required", "idempotency_key_unsupported", "rate_limited", "upgrade_required", "auth_required", "auth_forbidden", "host_not_allowed", "internal_error", "internal_not_run", "not_found", "method_not_allowed", "account_mismatch"] as const;
 
 export type FilesGetError = (typeof filesGetCodes)[number];
+
+export type FilesGetFieldCode = FilesGetError | "malformed" | "required" | "unknown" | "enum" | "union" | "range" | "pattern" | "duplicate";
 
 /**
  * Read a file
@@ -266,6 +274,8 @@ const jobsStartCodes = ["job_busy", "arr_failure", "unsupported_media_type", "ba
 
 export type JobsStartError = (typeof jobsStartCodes)[number];
 
+export type JobsStartFieldCode = JobsStartError | "malformed" | "required" | "unknown" | "enum" | "union" | "range" | "pattern" | "duplicate";
+
 /**
  * Start a job
  *
@@ -316,6 +326,8 @@ export interface NotesReadArgs {
 const notesReadCodes = ["note_missing", "invalid_path", "idempotency_key_unsupported", "upgrade_required", "auth_required", "host_not_allowed", "internal_error", "internal_not_run", "not_found", "method_not_allowed", "account_mismatch"] as const;
 
 export type NotesReadError = (typeof notesReadCodes)[number];
+
+export type NotesReadFieldCode = NotesReadError | "malformed" | "required" | "unknown" | "enum" | "union" | "range" | "pattern" | "duplicate";
 
 /**
  * Read a note
@@ -369,6 +381,8 @@ export interface UsersRegisterArgs {
 const usersRegisterCodes = ["unsupported_media_type", "bad_body", "body_too_large", "invalid_body", "idempotency_key_unsupported", "wire_mismatch", "cross_origin_refused", "upgrade_required", "host_not_allowed", "internal_error", "internal_not_run", "not_found", "method_not_allowed"] as const;
 
 export type UsersRegisterError = (typeof usersRegisterCodes)[number];
+
+export type UsersRegisterFieldCode = UsersRegisterError | "malformed" | "required" | "unknown" | "enum" | "union" | "range" | "pattern" | "duplicate";
 
 /**
  * Register
@@ -447,7 +461,7 @@ export const ERROR_CODES = {
   "unsupported_media_type": { status: 415, remediation: "Send the body as JSON, with Content-Type: application/json.", noEffect: true, preLookup: true },
   "bad_body": { status: 400, remediation: "Fix the request body as the fields describe, then resend it.", noEffect: true, preLookup: true },
   "body_too_large": { status: 413, remediation: "Send a smaller request body.", noEffect: true, preLookup: true },
-  "invalid_body": { status: 400, remediation: "Fix the request body as the fields describe, then resend it under a new key.", noEffect: true, preLookup: false },
+  "invalid_body": { status: 400, remediation: "Fix the fields the error names, then send the request again.", noEffect: true, preLookup: false },
   "idempotency_key_invalid": { status: 400, remediation: "Send the key as a quoted string: Idempotency-Key: \"<key>\".", noEffect: true, preLookup: true },
   "idempotency_key_required": { status: 400, remediation: "Resend with an Idempotency-Key header: Idempotency-Key: \"<key>\".", noEffect: true, preLookup: true },
   "idempotency_key_reused": { status: 422, remediation: "This key was used for a different request. Correct the request and resend it under its own key, or use a new key only for a different action.", noEffect: true, preLookup: false },
@@ -477,7 +491,7 @@ export const CHANGES = {
 } as const;
 
 /** The wire version of this client's document, which the transport compares with each answer's Wire-Version. */
-export const WIRE_VERSION = "6c4d88b506acb681";
+export const WIRE_VERSION = "f6e1583cabf56392";
 
 /** The change feed's frame format, the feed row's x-feed version, which createFeed checks against its parser's. */
 export const FEED_VERSION = 1;

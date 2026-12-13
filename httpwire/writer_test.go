@@ -243,7 +243,7 @@ func TestDeriveSetsCredential(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			tb := fixtureTable(t)
 			row(tb, c.row).SetsCredential = true
-			_, err := httpwire.Derive(tb, guardCodes)
+			_, err := httpwire.Derive(described(tb), guardCodes)
 			if c.want == nil {
 				if err != nil {
 					t.Fatalf("Derive = %v, want no refusal", err)

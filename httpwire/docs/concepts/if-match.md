@@ -1,0 +1,3 @@
+An `IfMatch` row takes one `If-Match` header holding one quoted tag: missing is `if_match_required` (428), malformed `if_match_invalid`, another tag `stale_version` (412).
+
+A tag is the store's own text, opaque to httpwire: any run of visible ASCII other than `"` (an RFC 9110 section 8.8.3 strong entity-tag's characters, obs-text left out), sent inside `If-Match`'s quotes and answered in a read's `tag` field. httpwire hands an `IfMatch` row's handler the text inside the quotes, and the handler answers `stale_version` unless it equals the store's current tag byte for byte. A tag that an older file puts back after a restore must not match one read before, so the store keeps its revisions increasing across a restore, or puts its own epoch in the tag.

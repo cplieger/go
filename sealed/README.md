@@ -2,13 +2,13 @@
 
 [![Go Reference](https://pkg.go.dev/badge/github.com/cplieger/go/sealed/v2.svg)](https://pkg.go.dev/github.com/cplieger/go/sealed/v2) [![Go version](https://img.shields.io/github/go-mod/go-version/cplieger/go?filename=sealed%2Fgo.mod)](https://github.com/cplieger/go/blob/main/sealed/go.mod)
 
-sealed keeps your Go app's key file and seals its cookies, cursors and stored secrets under it with AES-256-GCM, with key rotation that tells you which stored values to seal again.
+sealed keeps your Go app's key file and seals its cookies, cursors and stored secrets under it with AES-256-GCM. Its key rotation tells you which stored values to seal again.
 
 It replaces the key file and the AES-GCM code each app would otherwise write for itself. It uses the standard library and two modules of this repository, [filesafe](https://github.com/cplieger/go/tree/main/filesafe) and [masked](https://github.com/cplieger/go/tree/main/masked), and is licensed under Apache-2.0.
 
 ## Why use it
 
-sealed is built for Go services that keep secrets in a store or hand out cookies and page cursors, and that must rotate their key without losing either.
+sealed is built for Go services that keep secrets in a store or hand out cookies and page cursors. Those services must rotate their key without losing either.
 
 - One key file per app, written atomically at 0600 in a private directory, and refused when another user could read or replace it.
 - A rotation keeps the previous key for opening, and every open reports `current`, false for a stored value you should seal again.
@@ -26,7 +26,7 @@ go get github.com/cplieger/go/sealed/v2@latest
 
 ## Usage
 
-Open the key file at start, with the longest ttl the app passes to `Seal`, create it at the first start, and hand its `Sealer` to every store:
+Open the key file at start, with the longest ttl the app passes to `Seal`. Create it at the first start, and hand its `Sealer` to every store:
 
 ```go
 const tokenPurpose sealed.Purpose = "example/github-token"
@@ -95,12 +95,14 @@ The key file needs a writable key directory on one host. Windows, AIX and Solari
 
 Each value is sealed for a `Purpose`, bytes you declare once as a constant, and its key is derived from it. Join a purpose's variable parts with an encoding no two part lists share, such as a length before each part.
 
-- `Seal` makes an expiring value for a cookie, URL or cursor, from at most `MaxPayload`, 3,035 bytes. Its value is 4,096 characters, the most a browser keeps for a cookie's name and value together by [section 5.6 of the cookie draft](https://datatracker.ietf.org/doc/html/draft-ietf-httpbis-rfc6265bis-22#section-5.6), so leave room for the name.
+- `Seal` makes an expiring value for a cookie, URL or cursor, from at most `MaxPayload`, 3,035 bytes. Its value is 4,096 characters, the most a browser keeps for a cookie's name and value together by [section 5.6 of the cookie draft](https://datatracker.ietf.org/doc/html/draft-ietf-httpbis-rfc6265bis-22#section-5.6). Leave room for the name.
 - `SealAtRest` makes a value with no expiry for a store, from at most `MaxAtRestPayload`, 64 KiB.
 - `Seal` and `Open` read the clock. A value opens until its ttl, rounded down to the second, so a clock set back lengthens every live value's life.
-- The key file's `Sealer` refuses a `Seal` whose ttl is over the bound `WithLongestTTL` declared, with `ErrLongTTL`, and every `Seal` when none was declared. After a rotation, the retire waits the larger of the bound recorded at the rotation and the running app's, so declare a bound that covers every expiring value sealed on that `Sealer`, by your code and by every library you hand it to. A value a client holds for long, such as a trusted-device cookie, goes on a `Sealer` from `Derive`, which takes no bound.
+- The key file's `Sealer` refuses a `Seal` whose ttl is over the bound `WithLongestTTL` declared, with `ErrLongTTL`, and every `Seal` when none was declared. After a rotation, the retire waits the larger of the bound recorded at the rotation and the running app's. So declare a bound that covers every expiring value sealed on that `Sealer`, by your code and by every library you hand it to. A value a client holds for long, such as a trusted-device cookie, goes on a `Sealer` from `Derive`, which takes no bound.
 
-`Derive` returns a `Sealer` over a key derived by a `Label`, for a library you hand the key file's `Sealer` to. It follows that `Sealer`: it holds no key until the key file has one, takes the new key after `rotate-key`, and holds none once the key file closes, so a library can call it once, before the key exists. It holds no previous key, so a rotation invalidates what it sealed. Keep stored values on the key file's `Sealer`. `MAC` and `VerifyMAC` sign and check bytes under the current or previous key.
+`Derive` returns a `Sealer` over a key derived by a `Label`, for a library you hand the key file's `Sealer` to. It follows that `Sealer`. It holds no key until the key file has one, takes the new key after `rotate-key`, and holds none once the key file closes. So a library can call it once, before the key exists.
+
+The derived `Sealer` holds no previous key, so a rotation invalidates what it sealed. Keep stored values on the key file's `Sealer`. `MAC` and `VerifyMAC` sign and check bytes under the current or previous key.
 
 Seal at most 2^32 values of one purpose under one key. Past that, a repeated nonce can reveal two payloads and let anyone forge that purpose's values. A purpose that could reach the count carries a variable part or moves to a new key first.
 
@@ -109,7 +111,7 @@ Seal at most 2^32 values of one purpose under one key. Past that, a repeated non
 These are deliberate non-goals.
 
 - More than two keys. `rotate-key` makes no new key until the previous one is retired.
-- Key changes in the running app's own code. Only `rotate-key`, with the app stopped, and `RetireKey` change keys, so a retire never leaves the running app holding a key derived from the key it removes.
+- Key changes in the running app's own code. Only `rotate-key`, with the app stopped, and `RetireKey` change keys. So a retire never leaves the running app holding a key derived from the key it removes.
 - Automatic retirement. `RetireKey` checks that nothing needs the previous key, and you decide when to run it.
 - Several processes or hosts on one key file. The lease admits one holder, so a new key has nothing to roll out to.
 - An open that creates the key file. A missing file is a state your app must see.

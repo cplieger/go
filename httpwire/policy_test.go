@@ -33,7 +33,7 @@ func TestPolicyOfIsTheDocumentsPolicy(t *testing.T) {
 			published[op.OperationID] = op.Policy
 		}
 	}
-	d, err := httpwire.Derive(keyedTable(t), guardCodes)
+	d, err := httpwire.Derive(described(keyedTable(t)), guardCodes)
 	if err != nil {
 		t.Fatal(err)
 	}

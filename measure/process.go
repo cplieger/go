@@ -4,7 +4,6 @@ import (
 	"log/slog"
 	"os"
 	"sync"
-	"sync/atomic"
 	"time"
 )
 
@@ -39,14 +38,17 @@ const (
 	procOKDarwin = procOKCPU | procOKOpenFDs | procOKMaxFDs | procOKMaxVirtual
 )
 
-// procDegraded holds the last stored ok-mask. It starts all-ok so the first
+// procDegraded is the process's ok-mask state. It starts all-ok so the first
 // scrape logs only when a read actually failed (never a spurious "recovered").
-var procDegraded = newProcDegradedState()
+var procDegraded = &procState{mask: procOKAll}
 
-func newProcDegradedState() *atomic.Uint32 {
-	var s atomic.Uint32
-	s.Store(procOKAll)
-	return &s
+// procState is the last stored ok-mask and when the current degradation
+// began, zero while every read succeeds. One mutex guards both, so a recovery
+// always reads the start its own degradation stored.
+type procState struct {
+	since time.Time
+	mu    sync.Mutex
+	mask  uint32
 }
 
 // processMetricsData holds one scrape's process readings and start time. A
@@ -99,12 +101,26 @@ func procOKMask(expected uint32, d *processMetricsData) uint32 {
 	return mask
 }
 
-// procDegradedTransition stores the new ok-mask in s and reports whether this
-// call changed it. Callers log only when it returns true, which preserves the
-// one-log-per-transition guarantee while making a widening of the failure set
-// and a partial recovery observable, not just the healthy<->degraded edges.
-func procDegradedTransition(s *atomic.Uint32, mask uint32) bool {
-	return s.Swap(mask) != mask
+// transition stores mask and reports whether this call changed it, and when
+// the degradation it ends or changes began. Callers log only on a change, so
+// a widening of the failure set and a partial recovery are logged once each,
+// not just the healthy<->degraded edges. A change of the failing set keeps
+// the start, so the recovery line's duration spans the whole degradation.
+func (s *procState) transition(mask uint32, now time.Time) (changed bool, began time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.mask == mask {
+		return false, time.Time{}
+	}
+	began = s.since
+	switch {
+	case mask == procOKAll:
+		s.since = time.Time{}
+	case s.mask == procOKAll:
+		s.since = now
+	}
+	s.mask = mask
+	return true, began
 }
 
 // collectProcessMetrics gathers the start time and the readings the platform
@@ -120,20 +136,20 @@ func collectProcessMetrics(d *processMetricsData) {
 	unreadProcess(d)
 	readPlatformProcess(d)
 	mask := procOKMask(procExpected, d)
-	if procDegradedTransition(procDegraded, mask) {
-		logProcTransition(mask)
+	if changed, began := procDegraded.transition(mask, time.Now()); changed {
+		logProcTransition(mask, began)
 	}
 }
 
 // logProcTransition logs a new ok-mask: a Warn naming each expected family's
-// state, or one Info line once every read has recovered.
-func logProcTransition(mask uint32) {
+// state, or one Info line carrying how long since began once every read has
+// recovered.
+func logProcTransition(mask uint32, began time.Time) {
 	if mask == procOKAll {
-		slog.Info("process metric collection recovered; process_* metrics restored")
+		slog.Info(eventProcessRecovered, "duration", since(began))
 		return
 	}
-	slog.Warn("process metric collection partially failed; some process_* metrics will be omitted",
-		procOKAttrs(procExpected, mask)...)
+	slog.Warn(eventProcessDegraded, procOKAttrs(procExpected, mask)...)
 }
 
 // procOKKeys names each ok-mask bit in the degradation Warn line.
@@ -207,13 +223,13 @@ func resolvedProcStartTime() float64 {
 func readOpenFDs(dir string, handles int) int {
 	f, err := os.Open(dir)
 	if err != nil {
-		slog.Debug("measure: opening "+dir+" failed", "error", err)
+		slog.Debug(eventProcessReadFailed, "path", dir, "op", "open", "error_type", errorClass(err))
 		return -1
 	}
 	names, err := f.Readdirnames(-1)
 	_ = f.Close()
 	if err != nil {
-		slog.Debug("measure: reading "+dir+" entries failed", "error", err)
+		slog.Debug(eventProcessReadFailed, "path", dir, "op", "readdir", "error_type", errorClass(err))
 		return -1
 	}
 	return openFDCount(names, handles)

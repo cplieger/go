@@ -3,7 +3,9 @@ package jobhttp
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
+	"reflect"
 	"time"
 
 	"github.com/cplieger/go/errcode"
@@ -26,11 +28,12 @@ const (
 	codeInvalid         errcode.Code = "job_invalid"
 	codeCursorStale     errcode.Code = "job_cursor_stale"
 	codeStoreDown       errcode.Code = "store_unavailable"
-	codeNotFound        errcode.Code = "not_found"
+	// codeForbidden is the app's guard's code, so the app's catalog holds it.
+	codeForbidden errcode.Code = "auth_forbidden"
 )
 
 // CodeSpecs answers the codes the job rows and the start rows answer, as
-// its own set for httpwire.NewCatalog. store_unavailable, which the rows
+// the Adapter's Specs. store_unavailable, which the rows
 // also answer, is httpwire's. job_capacity and queue_full have fixed catalog
 // delays; job_recent and job_committing carry a Retry-After on each answer.
 func CodeSpecs() map[errcode.Code]httpwire.Spec {
@@ -54,52 +57,90 @@ func CodeSpecs() map[errcode.Code]httpwire.Spec {
 // The Retry-After job_committing answers carry.
 const committedRetry = 5 * time.Second
 
-// refusal answers the code a scheduler error is answered with, else
-// errUnnamed.
-func refusal(err error) error { return refusalOr(err, errUnnamed) }
-
-// refusalOr answers the code a scheduler error is answered with, else
-// fallback. A context error answers its bare sentinel: it is the request's
-// own ending.
-func refusalOr(err, fallback error) error {
-	switch {
-	case err == nil:
-		return nil
-	case errors.Is(err, context.Canceled):
-		return context.Canceled
-	case errors.Is(err, context.DeadlineExceeded):
-		return context.DeadlineExceeded
-	case errors.Is(err, scheduler.ErrQueueFull):
-		return &httpwire.Error{Code: codeQueueFull, Message: "the job queue is full"}
-	case errors.Is(err, scheduler.ErrCapacity):
-		return &httpwire.Error{Code: codeCapacity, Message: "the record store has no room for another job"}
-	case errors.Is(err, scheduler.ErrUnknownJob):
-		return &httpwire.Error{Code: codeUnknownJob, Message: "no job has this id"}
-	case errors.Is(err, scheduler.ErrNotCancellable):
-		return &httpwire.Error{Code: codeNotCancellable, Message: "the job has ended"}
-	case errors.Is(err, scheduler.ErrCommitting):
-		return &httpwire.Error{Code: codeCommitting, Message: "the job is committing its result", RetryAfter: committedRetry}
-	case errors.Is(err, scheduler.ErrUnknownLine):
-		return &httpwire.Error{Code: codeUnknownLine, Message: "the job has no line of this number"}
-	case errors.Is(err, scheduler.ErrCursorInvalid):
-		return &httpwire.Error{Code: codeCursorStale, Message: "the cursor's position is no longer in the history"}
-	case errors.Is(err, scheduler.ErrStoreUnavailable):
-		return unavailable()
+// owner maps scheduler's sentinels and error types to the codes the rows
+// answer, each with jobhttp's text in place of the sentinel's. Adapter
+// hands it to each table listing the adapter, which tries it on every row,
+// the app's start rows included, for a code that row lists.
+func owner() *httpwire.Owner {
+	return &httpwire.Owner{
+		Name: "scheduler",
+		Sentinels: map[string]error{
+			"ErrUnknownKind": scheduler.ErrUnknownKind, "ErrScope": scheduler.ErrScope,
+			"ErrTooManyScopes": scheduler.ErrTooManyScopes, "ErrLease": scheduler.ErrLease,
+			"ErrCovered": scheduler.ErrCovered, "ErrYieldTooLong": scheduler.ErrYieldTooLong,
+			"ErrBatchSize": scheduler.ErrBatchSize, "ErrProposed": scheduler.ErrProposed,
+			"ErrQueueFull": scheduler.ErrQueueFull, "ErrCapacity": scheduler.ErrCapacity,
+			"ErrRecent": scheduler.ErrRecent, "ErrUnknownJob": scheduler.ErrUnknownJob,
+			"ErrNotCancellable": scheduler.ErrNotCancellable, "ErrCommitting": scheduler.ErrCommitting,
+			"ErrUnknownLine": scheduler.ErrUnknownLine, "ErrStoreUnavailable": scheduler.ErrStoreUnavailable,
+			"ErrKeyMismatch": scheduler.ErrKeyMismatch, "ErrCursorInvalid": scheduler.ErrCursorInvalid,
+		},
+		Types: map[string]reflect.Type{
+			"CoveredError": reflect.TypeFor[*scheduler.CoveredError](),
+			"RecentError":  reflect.TypeFor[*scheduler.RecentError](),
+			"Error":        reflect.TypeFor[*scheduler.Error](),
+		},
+		Outside: map[string]string{
+			"ErrUnknownKind":   "BindStart refuses a kind its executor does not run, so no start meets it",
+			"ErrTooManyScopes": "Executor.Schedule's, which no row calls",
+			"ErrLease":         "Executor.Schedule's, which no row calls",
+			"ErrCovered":       "Run.Yield's, inside a job's Run",
+			"ErrYieldTooLong":  "Run.Yield's, inside a job's Run",
+			"ErrProposed":      "Run.Propose's, inside a job's Run",
+			"ErrRecent":        "answered through *RecentError, whose Until gives the Retry-After",
+			"ErrKeyMismatch":   "the start rows are unkeyed, so no start reuses a key",
+		},
+		Through: map[string]string{
+			"CoveredError": "Run.Yield's, matched as ErrCovered",
+			"Error":        "a failed operation, answered through its Class's entry",
+		},
+		// A scope outside the grammar or too many items is the body's: its
+		// text is fixed, since the scope holds the body's operands.
+		Codes: []httpwire.OwnerCode{
+			{Err: scheduler.ErrScope, Code: codeInvalid, Answer: said(codeInvalid, "the body asks for a job its kind refuses", 0)},
+			{Err: scheduler.ErrBatchSize, Code: codeInvalid, Answer: said(codeInvalid, "the body asks for a job its kind refuses", 0)},
+			{Err: scheduler.ErrQueueFull, Code: codeQueueFull, Answer: said(codeQueueFull, "the job queue is full", 0)},
+			{Err: scheduler.ErrCapacity, Code: codeCapacity, Answer: said(codeCapacity, "the record store has no room for another job", 0)},
+			{Err: scheduler.ErrUnknownJob, Code: codeUnknownJob, Answer: said(codeUnknownJob, "no job has this id", 0)},
+			{Err: scheduler.ErrNotCancellable, Code: codeNotCancellable, Answer: said(codeNotCancellable, "the job has ended", 0)},
+			{Err: scheduler.ErrCommitting, Code: codeCommitting, Answer: said(codeCommitting, "the job is committing its result", committedRetry)},
+			{Err: scheduler.ErrUnknownLine, Code: codeUnknownLine, Answer: said(codeUnknownLine, "the job has no line of this number", 0)},
+			{Err: scheduler.ErrCursorInvalid, Code: codeCursorStale, Answer: said(codeCursorStale, "the cursor's position is no longer in the history", 0)},
+			{Err: scheduler.ErrStoreUnavailable, Code: codeStoreDown, Answer: said(codeStoreDown, "the job record store is unavailable", 0)},
+			{Type: reflect.TypeFor[*scheduler.RecentError](), Code: codeRecent, Answer: recentAnswer},
+		},
 	}
-	if recent, ok := errors.AsType[*scheduler.RecentError](err); ok {
-		return &httpwire.Error{Code: codeRecent, Message: "the job ran recently", RetryAfter: max(time.Until(recent.Until), time.Second)}
-	}
-	return fallback
 }
 
-// errUnnamed stands for an error no code names. httpwire logs the error a
-// row returns, and a store's or an app's error text can hold a key, a
-// credential, a body operand or a cursor, so none of it is passed on.
+// said answers an OwnerCode's Answer of code with message and retry, the
+// Retry-After the answer carries, 0 for none.
+func said(code errcode.Code, message string, retry time.Duration) func(error, time.Time) *httpwire.Error {
+	return func(error, time.Time) *httpwire.Error {
+		return &httpwire.Error{Code: code, Message: message, RetryAfter: retry}
+	}
+}
+
+// recentAnswer answers a *scheduler.RecentError with a Retry-After at its
+// Until, at least a second ahead.
+func recentAnswer(err error, now time.Time) *httpwire.Error {
+	recent, _ := errors.AsType[*scheduler.RecentError](err) // the entry's Type
+	return &httpwire.Error{Code: codeRecent, Message: "the job ran recently", RetryAfter: max(recent.Until.Sub(now), time.Second)}
+}
+
+// errUnnamed answers a jobs.list position the row sealed that does not
+// parse: a fault no code names.
 var errUnnamed = errors.New("jobhttp: an error no code of the row names")
 
-// storeRefusal answers a failed Records call: its sentinel's code, else
-// store_unavailable, since every other error of the store is a fault of it.
-func storeRefusal(err error) error { return refusalOr(err, unavailable()) }
+// storeRefusal answers a failed Records call as ErrStoreUnavailable, which
+// owner answers store_unavailable once no sentinel the error carries
+// answers a code of the row: every other error of the store is a fault of
+// it. A context error stays as it is, the request's own ending.
+func storeRefusal(err error) error {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+	return fmt.Errorf("%w: %w", scheduler.ErrStoreUnavailable, err)
+}
 
 // running is a start's refusal when the scheduler answered it with another
 // job: one queued or running in its scope, or a proposing kind's job
@@ -108,16 +149,18 @@ func running() *httpwire.Error {
 	return &httpwire.Error{Code: codeRunning, Message: "a job of this scope is already queued or running"}
 }
 
-// startRefusal answers a failed Executor.Start. A scope outside the
-// grammar or too many items is the body's, so it answers job_invalid, with
-// fixed text since the scope holds the body's operands.
-func startRefusal(err error) error {
-	if errors.Is(err, scheduler.ErrScope) || errors.Is(err, scheduler.ErrBatchSize) {
-		return &httpwire.Error{Code: codeInvalid, Message: "the body asks for a job its kind refuses"}
-	}
-	return refusal(err)
-}
+// startFuncError carries a StartFunc's error to owner's entries by
+// errors.Is and errors.As, but never as an *httpwire.Error: the app's text
+// can hold the body's operands.
+type startFuncError struct{ err error }
 
-func unavailable() *httpwire.Error {
-	return &httpwire.Error{Code: codeStoreDown, Message: "the job record store is unavailable"}
+func (startFuncError) Error() string { return "jobhttp: the StartFunc failed" }
+
+func (e startFuncError) Is(target error) bool { return errors.Is(e.err, target) }
+
+func (e startFuncError) As(target any) bool {
+	if _, ok := target.(**httpwire.Error); ok {
+		return false
+	}
+	return errors.As(e.err, target)
 }

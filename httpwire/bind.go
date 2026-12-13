@@ -128,6 +128,8 @@ type Binding struct {
 	nilHandler bool
 	stub       bool // serves any row of its kind, its types unchecked
 	document   bool // New sets handler to WithSchema's bytes
+	reference  bool // New sets handler to WithReference's bytes
+	catalog    bool // New sets handler to the table's API catalog
 }
 
 // decoded is a request's decoded parts, each a value of the binding's type
@@ -233,6 +235,8 @@ func kindBinding(k Kind) bindKind {
 		return bindRaw
 	case Stream:
 		return bindStream
+	case JSON:
+		return bindJSON
 	}
 	return bindJSON
 }
@@ -250,6 +254,23 @@ func bodyOf(ep *Endpoint) reflect.Type {
 	return nil
 }
 
+// descriptionProblem answers why b, bound with DocumentBinding,
+// ReferenceBinding or APICatalogBinding, cannot serve ep, "" when it can
+// or b is none of them.
+func descriptionProblem(ep *Endpoint, b *Binding) string {
+	switch {
+	case !b.document && !b.reference && !b.catalog:
+		return ""
+	case ep.Access.Class != Public:
+		return fmt.Sprintf("row %q serves the API's description, which is Public", ep.Name)
+	case b.document:
+		return documentProblem(ep)
+	case b.reference:
+		return referenceProblem(ep)
+	}
+	return apiCatalogProblem(ep)
+}
+
 func typeName(t reflect.Type) string {
 	if t == nil {
 		return "none (httpwire.None)"
@@ -260,10 +281,8 @@ func typeName(t reflect.Type) string {
 // bindingProblems answers why b cannot serve ep, each naming the row.
 func bindingProblems(ep *Endpoint, b *Binding) []string {
 	at := fmt.Sprintf("row %q", ep.Name)
-	if b.document {
-		if p := documentProblem(ep); p != "" {
-			return []string{p}
-		}
+	if p := descriptionProblem(ep, b); p != "" {
+		return []string{p}
 	}
 	if want := kindBinding(ep.Kind); b.kind != want {
 		return []string{fmt.Sprintf("%s is a %s row, bound with %s; bind it with %s", at, kindNames[ep.Kind], bindNames[b.kind], bindNames[want])}

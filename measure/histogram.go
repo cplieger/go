@@ -93,7 +93,7 @@ func NewHistogram(name, help string, unit Unit, opts ...Option) *Histogram {
 	}
 	h.meta.fill(name, help, KindHistogram, unit, nil, &o)
 	h.meta.buckets = bounds
-	h.err = firstErr(checkMetricName(name), berr, checkOptionFits(name, &o, true, -1),
+	h.err = firstErr(checkMetricName(name), berr, checkValues(name, KindHistogram, nil, &o), checkOptionFits(name, &o, true, -1),
 		checkDeclaration(name, KindHistogram, unit, nil, &o))
 	return h
 }
@@ -159,10 +159,11 @@ type LabeledHistogram struct {
 
 // NewLabeledHistogram creates a labeled histogram with the given label
 // names, its observations in unit. It uses DefaultBuckets unless WithBuckets
-// sets others, and [WithSeed] creates label sets with no observations.
-// Construction through it is mandatory: the zero LabeledHistogram panics on
-// the first record. An invalid declaration, including the reserved "le"
-// label and bad buckets, is captured and surfaces at registration.
+// sets others, and [WithSeed] and [WithValues] create label sets with no
+// observations. Construction through it is mandatory: the zero
+// LabeledHistogram panics on the first record. An invalid declaration,
+// including the reserved "le" label and bad buckets, is captured and
+// surfaces at registration.
 func NewLabeledHistogram(name, help string, unit Unit, labels []string, opts ...Option) *LabeledHistogram {
 	help = sanitizeHelp(help)
 	o := applyOptions(opts)
@@ -180,10 +181,10 @@ func NewLabeledHistogram(name, help string, unit Unit, labels []string, opts ...
 	lh.name = name
 	lh.meta.fill(name, help, KindHistogram, unit, owned, &o)
 	lh.meta.buckets = bounds
-	lh.err = firstErr(err, berr, checkOptionFits(name, &o, true, len(owned)),
+	lh.err = firstErr(err, berr, checkValues(name, KindHistogram, owned, &o), checkOptionFits(name, &o, true, len(owned)),
 		checkDeclaration(name, KindHistogram, unit, owned, &o))
 	if lh.err == nil {
-		for _, set := range o.seeds {
+		for set := range seedSets(lh.meta.values, o.seeds, len(owned)) {
 			lh.Seed(set...)
 		}
 	}
@@ -205,14 +206,15 @@ func (lh *LabeledHistogram) newSeries() *Histogram {
 }
 
 // Observe records a value, in the histogram's unit, for the given label
-// values. It panics on a label-arity mismatch. A histogram carrying a
-// construction error records nothing (one warning on the first drop).
+// values. It panics on a label-arity mismatch or a value outside its label's
+// [WithValues] list. A histogram carrying a construction error records
+// nothing (one warning on the first drop).
 func (lh *LabeledHistogram) Observe(v float64, labelVals ...string) {
 	if lh.err != nil {
 		warnInertOnce(lh.err, &lh.warned)
 		return
 	}
-	key := labelKeyFor(lh.labels, labelVals)
+	key := labelKeyFor(lh.labels, lh.meta.values, labelVals)
 	h, _ := lh.loadOrStore(lh.vals, &key, lh.newSeries)
 	h.Observe(v)
 }
@@ -221,14 +223,15 @@ func (lh *LabeledHistogram) Observe(v float64, labelVals ...string) {
 // so every bucket, _sum and _count serve 0 before the first Observe; [WithSeed]
 // covers the sets known at construction. An existing label set is unchanged.
 // A seeded set counts toward the series warning and Delete removes it. It
-// panics on a label-arity mismatch; a histogram carrying a construction error
-// records nothing (one warning on the first drop).
+// panics on a label-arity mismatch or a value outside its label's
+// [WithValues] list; a histogram carrying a construction error records
+// nothing (one warning on the first drop).
 func (lh *LabeledHistogram) Seed(labelVals ...string) {
 	if lh.err != nil {
 		warnInertOnce(lh.err, &lh.warned)
 		return
 	}
-	key := labelKeyFor(lh.labels, labelVals)
+	key := labelKeyFor(lh.labels, lh.meta.values, labelVals)
 	lh.loadOrStore(lh.vals, &key, lh.newSeries)
 }
 
@@ -240,7 +243,8 @@ func (lh *LabeledHistogram) Reset() {
 }
 
 // Delete removes a single label combination from the histogram.
-// It panics if the number of label values does not match the label count.
+// It panics if the number of label values does not match the label count or
+// a value is outside its label's [WithValues] list.
 // Label values are sanitized to valid UTF-8 the same way recording sanitizes
 // them, so Delete called with the original raw values removes the series
 // recording created. A histogram carrying a construction error has no series,
@@ -249,7 +253,7 @@ func (lh *LabeledHistogram) Delete(labelVals ...string) {
 	if lh.err != nil {
 		return
 	}
-	lh.deleteSeries(lh.vals, lh.labels, labelVals)
+	lh.deleteSeries(lh.vals, lh.labels, lh.meta.values, labelVals)
 }
 
 // Timer measures elapsed time and reports to a Histogram. Build one with
@@ -275,15 +279,17 @@ func (t *Timer) ObserveDuration() time.Duration {
 // NewTimer returns a Timer that, on ObserveDuration, records the elapsed time
 // into this labeled histogram with the given label values. This lets the
 // common per-label latency case use Timer's defer-ObserveDuration ergonomics
-// (plain NewTimer only composes with an unlabeled Histogram).
+// (plain NewTimer only composes with an unlabeled Histogram). It panics, as
+// Observe would, on a label-arity mismatch or a value outside its label's
+// [WithValues] list.
 func (lh *LabeledHistogram) NewTimer(labelVals ...string) *Timer {
-	// Fail fast on arity mismatch at construction (labelKeyFor panics), so a
-	// wrong-arity timer surfaces where it is created rather than inside a
-	// deferred ObserveDuration. A histogram carrying a construction error
-	// skips the check (its label set is not trustworthy enough to judge arity
-	// against); the timer's Observe is then a no-op anyway.
+	// The label check runs here rather than in the deferred ObserveDuration,
+	// so a wrong timer panics where it is created. A histogram carrying a
+	// construction error skips the check (its label set is not trustworthy
+	// enough to judge label values against); the timer's Observe is then a
+	// no-op anyway.
 	if lh.err == nil {
-		_ = labelKeyFor(lh.labels, labelVals)
+		_ = labelKeyFor(lh.labels, lh.meta.values, labelVals)
 	}
 	vals := slices.Clone(labelVals)
 	return &Timer{start: time.Now(), observe: func(s float64) { lh.Observe(s, vals...) }}

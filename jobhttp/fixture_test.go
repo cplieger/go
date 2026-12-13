@@ -18,11 +18,7 @@ import (
 var update = flag.Bool("update", false, "rewrite testdata/openapi.gen.json")
 
 func TestWireFixture(t *testing.T) {
-	table, err := wirefixture.Table()
-	if err != nil {
-		t.Fatal(err)
-	}
-	d, err := httpwire.Derive(table, wirefixture.GuardCodes)
+	d, err := httpwire.Derive(fixtureTable(t, executorOf(t, scanSpec(nil), batchSpec(nil))), wirefixture.GuardCodes)
 	if err != nil {
 		t.Fatal(err)
 	}

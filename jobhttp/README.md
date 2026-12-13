@@ -11,6 +11,7 @@ It is licensed under Apache-2.0.
 jobhttp is built for apps that run long work from a button or an API call and show its progress in a browser.
 
 - A start that finds the same work already queued or running is refused with `409 job_running` instead of queuing a second job. The screen that started it already shows the live jobs, and `jobs.list?kind=` answers that job. A start inside the kind's window after that work ended, or while a proposing kind's ended job still holds its owner's proposal, is refused with `429 job_recent` and a `Retry-After` at the end of that wait.
+- `jobs.list` and `jobs.history` read a set of kinds (`?kind=scan&kind=batch`) as one page with one exact total, and refuse a set naming a kind the caller may not read with `403 auth_forbidden`, so a page never shows "no jobs" for a kind the caller cannot see.
 - A start whose answer was lost needs no key to recover: a scope runs one job at a time, so the kind's `jobs.list` and `jobs.history` show the job it started, or the one that answered it.
 - A batch job's answer counts its lines in each state: queued, running, done, skipped and review.
 - `jobs.list` and `jobs.get` merge the executor's live counts (queue position, progress, a yielded job's wake time) over the stored records, so one read shows both.
@@ -25,40 +26,38 @@ go get github.com/cplieger/go/jobhttp@latest
 
 ## Usage
 
-Append the job rows and your start rows to the table wiregen reads, and their bindings to `httpwire.New`:
+List the job rows' adapter on the table wiregen reads, add your start rows to its `Endpoints`, and pass the start rows' bindings to `httpwire.New`:
 
 ```go
-// yields: whether any of your kinds calls Run.Yield; only then is
-// jobs.wake among the rows.
-const yields = false
-table.Endpoints = append(table.Endpoints, jobhttp.Endpoints(read, write, yields)...)
-table.Endpoints = append(table.Endpoints,
-    jobhttp.Start("scans.start", "/scans", write, reflect.TypeFor[ScanBody]()))
-catalog, err := httpwire.NewCatalog(jobhttp.CodeSpecs(), appCodes)
-if err != nil {
-    return err
-}
-
-scan, err := jobhttp.BindStart(ex, "scans.start", scanKind, scheduler.TriggerAPI, startScan)
-if err != nil {
-    return err
-}
 // isAdmin reports whether the request's caller may cancel, wake or dismiss
 // the lines of any job, and cancel a proposing kind's job. jobhttp asks it
 // only of a caller the job's Owner does not let act, so its false is a
 // refused authorization: record it there. canRead reports whether the
 // caller may read a kind's jobs, and every kind's for ""; a job of a kind it
 // refuses is absent from every row.
-rows, err := jobhttp.Bindings(ex, isAdmin, canRead, yields)
+jobs, err := jobhttp.Adapter(ex, jobhttp.Access{Read: read, Write: write}, isAdmin, canRead)
 if err != nil {
     return err
 }
-api, err := httpwire.New(table, append(rows, scan),
+table.Adapters = append(table.Adapters, httpwire.AdapterUse{
+    Adapter: jobs,
+    Mount:   []string{jobhttp.RowList, jobhttp.RowGet, jobhttp.RowHistory, jobhttp.RowCancel, jobhttp.RowDismiss},
+    // Mount jobs.wake instead when one of your kinds calls Run.Yield.
+    Skip: []string{jobhttp.RowWake},
+})
+table.Endpoints = append(table.Endpoints,
+    jobhttp.Start("scans.start", "/scans", write, reflect.TypeFor[ScanBody]()))
+
+scan, err := jobhttp.BindStart(ex, "scans.start", scanKind, scheduler.TriggerAPI, startScan)
+if err != nil {
+    return err
+}
+api, err := httpwire.New(table, []httpwire.Binding{scan},
     // WithSchema, WithGuard, WithFeed and the rest of your options
 )
 ```
 
-Every row is unkeyed, so the job rows need no idempotency store.
+The table's fold brings in the job rows, their bindings, `CodeSpecs()` and the owner that maps scheduler's errors to those codes, so the app's catalog holds only its own codes and its guard's, `auth_forbidden` among them. A start row answers scheduler's refusals through that owner, so declare it on a table that lists the adapter. Every row is unkeyed, so the job rows need no idempotency store.
 
 The executor's `Observer.Moved` is the one source of the `job_counts` feed kind, whatever store backs the executor. Wire it when you build the executor:
 
@@ -77,7 +76,7 @@ Register `Trigger`, `JobState`, `Result` and `LineState` with `wiregen.StringEnu
 
 ## API
 
-- `Endpoints` declares the job rows and `Bindings` binds them.
+- `Adapter` answers the job rows, their bindings, their codes and scheduler's owner as one `httpwire.Adapter`.
 - `Start` declares a start row and `BindStart` binds it to a kind.
 - `CodeSpecs` declares the codes the rows answer.
 - `Proposal` answers a held proposal, or the `proposal_unknown` refusal, for an app's apply row.
@@ -87,6 +86,7 @@ The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/
 ## Documentation
 
 - [The rows](docs/jobhttp.md) covers the job rows, the start rows, the codes and the feed kinds, for anyone wiring jobhttp into an app or writing its client.
+- [Upgrading](docs/migrating.md) lists what each release asks an app to change.
 
 ## Contributing
 
