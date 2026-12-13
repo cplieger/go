@@ -684,11 +684,21 @@ func TestAccessMatrixExpectSeesPersonActions(t *testing.T) {
 	g := newMatrixGuard()
 	g.want["security.save"][cellOf(t, "the session")] = ""
 	g.want["security.save"][cellOf(t, "a member's session")] = ""
+	// Each call rewrites the actions it was handed in place, so a later call
+	// that sees the rewrite was handed the same backing array.
+	var rewritten atomic.Bool
 	expect := func(row *httpwire.Endpoint, c httpwiretest.Credential) errcode.Code {
-		if len(row.PersonActions) > 0 && c.Kind == httpwiretest.Session && c.Name == "the session" {
-			return codeRecentRequired
+		if slices.Contains(row.PersonActions, "nope") {
+			rewritten.Store(true)
 		}
-		return matrixExpect(row, c)
+		code := matrixExpect(row, c)
+		if len(row.PersonActions) > 0 && c.Kind == httpwiretest.Session && c.Name == "the session" {
+			code = codeRecentRequired
+		}
+		if len(row.PersonActions) > 0 {
+			row.PersonActions[0] = "nope"
+		}
+		return code
 	}
 	r := record(t, func(rt testing.TB) {
 		httpwiretest.AccessMatrix(rt, described(tb), stepUpStaleGuard{g}, matrixCredentials(), expect, matrixOptions(t)...)
@@ -696,11 +706,14 @@ func TestAccessMatrixExpectSeesPersonActions(t *testing.T) {
 	for _, s := range r.failures {
 		t.Errorf("AccessMatrix failed a per-action refusal Expect predicts from the row: %s", s)
 	}
+	if rewritten.Load() {
+		t.Error("an Expect call was handed PersonActions an earlier call rewrote")
+	}
 }
 
 // An Expect that rewrites the row it is handed changes no later cell: the
-// matrix hands it a copy, the Access's Schemes and the PersonActions
-// included.
+// matrix hands it a copy, the Access's Schemes included.
+// TestAccessMatrixExpectSeesPersonActions pins the PersonActions copy.
 func TestAccessMatrixHandsExpectACopy(t *testing.T) {
 	mutating := func(row *httpwire.Endpoint, c httpwiretest.Credential) errcode.Code {
 		code := matrixExpect(row, c)
@@ -708,7 +721,6 @@ func TestAccessMatrixHandsExpectACopy(t *testing.T) {
 		if len(row.Access.Schemes) > 0 {
 			row.Access.Schemes[0] = "nope"
 		}
-		row.PersonActions = append(row.PersonActions[:0], "nope")
 		return code
 	}
 	var seen atomic.Bool

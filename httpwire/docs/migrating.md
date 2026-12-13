@@ -4,7 +4,7 @@
 
 ### Source
 
-1. `httpwiretest.Expect` takes the derived row: `func(row *httpwire.Endpoint, c Credential) errcode.Code`, a copy the matrix owns, where it took `(a httpwire.Access, c Credential)`. Read `row.Access` where you read `a`, and `row.PersonActions` to predict a guard's per-action refusal, such as a step-up on a person-only write that lists actions without `RecentAuth`.
+1. `httpwiretest.Expect` takes the derived row: `func(row *httpwire.Endpoint, c Credential) errcode.Code`, a copy whose `Access` and `PersonActions` the matrix owns, where it took `(a httpwire.Access, c Credential)`. Read `row.Access` where you read `a`, and `row.PersonActions` to predict a guard's per-action refusal, such as a step-up on a person-only write that lists actions without `RecentAuth`.
 
 ### Wire
 
