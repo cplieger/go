@@ -119,8 +119,9 @@ func causeName(err error) (r Reason, name string) {
 		case ssrf.ProxySchemeRefused, ssrf.ProxyInvalidURL, ssrf.ProxyFuncFailed,
 			ssrf.ProxyAuthRequired, ssrf.ProxyFixedHostInvalid:
 			return ReasonProxy, pe.Reason.String()
+		default:
+			return ReasonTransport, pe.Reason.String()
 		}
-		return ReasonTransport, pe.Reason.String()
 	}
 	if se, ok := errors.AsType[*ssrf.Error](err); ok {
 		return ReasonTransport, se.Kind.String()
