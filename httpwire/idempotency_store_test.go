@@ -44,47 +44,30 @@ func replaySum(parts ...string) [32]byte {
 	return sha256.Sum256(b)
 }
 
-func TestSlotHashes(t *testing.T) {
+// A record is keyed by its (row, key) alone and carries its credential's
+// digest (replay-record "The record").
+func TestReplayHashes(t *testing.T) {
 	k := httpwire.IdempotencyKey{Credential: "session:7", Row: "jobs.quick", Key: "k"}
-	if got, want := k.Sum(), replaySum("session:7", "jobs.quick", "k"); got != want {
+	if got, want := k.Sum(), replaySum("jobs.quick", "k"); got != want {
 		t.Errorf("Sum is %x, want %x", got, want)
 	}
-	if got, want := httpwire.HolderSum("jobs.quick", "k"), replaySum("jobs.quick", "k"); got != want {
-		t.Errorf("HolderSum is %x, want %x", got, want)
+	if other := (httpwire.IdempotencyKey{Credential: "key:7", Row: "jobs.quick", Key: "k"}); other.Sum() != k.Sum() {
+		t.Error("one (row, key) under two credentials has two Sums")
 	}
-	if got, want := httpwire.CredentialSum("session:7"), replaySum("session:7"); got != want {
-		t.Errorf("CredentialSum is %x, want %x", got, want)
-	}
-	moved := httpwire.IdempotencyKey{Credential: "session:7j", Row: "obs.quick", Key: "k"}
-	if moved.Sum() == k.Sum() {
-		t.Error("two slots whose parts join to one string share a Sum")
-	}
-	if a, b := (httpwire.IdempotencyKey{Credential: "session:1", Row: "r", Key: "k"}), (httpwire.IdempotencyKey{Credential: "key:1", Row: "r", Key: "k"}); a.Sum() == b.Sum() {
-		t.Error("a session and an API key with one textual id share a slot")
+	if moved := (httpwire.IdempotencyKey{Row: "jobs.quic", Key: "kk"}); moved.Sum() == k.Sum() {
+		t.Error("two (row, key) pairs whose parts join to one string share a Sum")
 	}
 }
 
 // emptyStore is a zero-size store, whose pointers may share an address.
 type emptyStore struct{}
 
-func (*emptyStore) Load(context.Context, httpwire.IdempotencyKey, time.Time) (httpwire.KeptAnswer, bool, error) {
+func (*emptyStore) Load(context.Context, httpwire.IdempotencyKey) (httpwire.KeptAnswer, bool, error) {
 	return httpwire.KeptAnswer{}, false, nil
 }
 
-func (*emptyStore) Holder(context.Context, string, string, time.Time) ([32]byte, bool, error) {
-	return [32]byte{}, false, nil
-}
-
-func (*emptyStore) Confirm(context.Context, httpwire.IdempotencyKey, httpwire.KeptAnswer, bool, time.Time) (httpwire.KeptAnswer, bool, error) {
+func (*emptyStore) Confirm(context.Context, httpwire.IdempotencyKey, httpwire.KeptAnswer, bool) (httpwire.KeptAnswer, bool, error) {
 	return httpwire.KeptAnswer{}, false, nil
-}
-func (*emptyStore) Sweep(context.Context, time.Time) error { return nil }
-func (*emptyStore) Mark(context.Context) (time.Time, error) {
-	return time.Time{}, nil
-}
-
-func (*emptyStore) LatestExpiry(context.Context) (time.Time, bool, error) {
-	return time.Time{}, false, nil
 }
 
 // valueStore is a store passed by value.
@@ -128,12 +111,6 @@ func TestNewBindsOneStorePerAPI(t *testing.T) {
 		refused(t, httpwire.IdempotencyOptions{Store: s, MaxAnswer: 1}, "MaxAnswer")
 		newKeyed(t, httpwire.IdempotencyOptions{Store: s}, nil)
 	})
-	t.Run("a store whose mark fails binds nothing", func(t *testing.T) {
-		s := &faultStore{memStore: newMemStore(), mark: errors.New("disk gone")}
-		refused(t, httpwire.IdempotencyOptions{Store: s}, "disk gone")
-		s.mark = nil
-		newKeyed(t, httpwire.IdempotencyOptions{Store: s}, nil)
-	})
 	t.Run("a table with no Keyed row binds nothing", func(t *testing.T) {
 		s := newMemStore()
 		_, err := httpwire.New(prefixTable(), prefixBindings(), httpwire.WithSchema(prefixDoc(t)), httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: s}))
@@ -141,16 +118,6 @@ func TestNewBindsOneStorePerAPI(t *testing.T) {
 			t.Fatalf("New: %v", err)
 		}
 		newKeyed(t, httpwire.IdempotencyOptions{Store: s}, nil)
-		if len(s.sweeps) != 1 {
-			t.Errorf("the store was swept %d times, want once, by the Keyed table's New", len(s.sweeps))
-		}
-	})
-	t.Run("a failed sweep is logged", func(t *testing.T) {
-		s := &faultStore{memStore: newMemStore(), sweep: errors.New("sweep failed")}
-		kf := newKeyed(t, httpwire.IdempotencyOptions{Store: s}, nil)
-		if !kf.log.has("ERROR", "could not sweep", "error_type=*errors.errorString") {
-			t.Errorf("log %q, want an ERROR line naming the sweep's error", kf.log.all())
-		}
 	})
 }
 
@@ -184,60 +151,9 @@ func TestNewRefusesIdempotencyOptionsOutOfBounds(t *testing.T) {
 	}
 }
 
-// The store's mark ahead of the wall clock is the binder's time: New
-// sweeps by it, every store call and the handler are handed it, and
-// Expires is it plus the run's budget, 2 minutes with no server, plus the
-// row's Window.
-func TestTheBindersTimeNeverRunsBackOverTheMark(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		s := newMemStore()
-		mark := time.Now().Add(time.Hour)
-		s.mark = mark
-		kf := newKeyed(t, httpwire.IdempotencyOptions{Store: s}, nil)
-		if len(s.sweeps) != 1 || !s.sweeps[0].Equal(mark) {
-			t.Errorf("New swept at %v, want once at the mark %v", s.sweeps, mark)
-		}
-		var call httpwire.IdempotencyCall
-		kf.quick = func(ctx context.Context, c httpwire.Call[noP, noQ, jobBody, noH]) (jobAnswer, error) {
-			call, _ = httpwire.Idempotency(ctx)
-			return jobAnswer{ID: c.Body.Kind}, nil
-		}
-		kf.quickJob(testKey("m"))
-		if !s.loadAt.Equal(mark) {
-			t.Errorf("Load was handed %v, want the mark %v", s.loadAt, mark)
-		}
-		if want := mark.Add(2*time.Minute + 10*time.Minute); !call.Now.Equal(mark) || !call.Expires.Equal(want) {
-			t.Errorf("Idempotency answered Now %v and Expires %v, want %v and %v", call.Now, call.Expires, mark, want)
-		}
-		if ans, ok := s.lastConfirm(); !ok || !ans.Expires.Equal(call.Expires) {
-			t.Errorf("Confirm was handed Expires %v, want %v", ans.Expires, call.Expires)
-		}
-		if want := (httpwire.IdempotencyKey{Credential: "s:a", Row: "jobs.quick", Key: strings.Trim(testKey("m"), `"`)}); call.Key != want {
-			t.Errorf("Idempotency answered the slot %+v, want %+v", call.Key, want)
-		}
-	})
-}
-
-func TestTheStoreIsSweptHourly(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		s := newMemStore()
-		kf := newKeyed(t, httpwire.IdempotencyOptions{Store: s}, nil)
-		kf.quickJob(testKey("1"))
-		time.Sleep(59 * time.Minute)
-		kf.quickJob(testKey("2"))
-		if len(s.sweeps) != 1 {
-			t.Errorf("before an hour, %d sweeps, want New's alone", len(s.sweeps))
-		}
-		time.Sleep(time.Minute)
-		kf.quickJob(testKey("3"))
-		if len(s.sweeps) != 2 {
-			t.Errorf("after an hour, %d sweeps, want 2", len(s.sweeps))
-		}
-	})
-}
-
-// A record lives its Window past the run's budget, then is a tombstone
-// until the slot's end, 30 days on, and only then may the key run again.
+// A record lives its Window past the run's budget; at its Expires, by
+// the wall clock, the key runs as new (replay-record "The clock",
+// "Tests" "Expiry").
 func TestWindowBoundsTheKeptAnswer(t *testing.T) {
 	ownWindow := func(tb *httpwire.Table) { tb.Window = 5 * time.Minute; row(tb, "jobs.quick").Window = time.Minute }
 	const budget = 2 * time.Minute
@@ -263,16 +179,8 @@ func TestWindowBoundsTheKeptAnswer(t *testing.T) {
 					t.Errorf("a second before Expires, %d %s after %d runs, want the replay", rec.Code, rec.Body, runs())
 				}
 				time.Sleep(time.Second)
-				if rec := job(); runs() != 1 || codeOf(t, rec) != "idempotency_record_expired" || rec.Code != http.StatusUnprocessableEntity {
-					t.Errorf("at Expires, %d %s after %d runs, want 422 idempotency_record_expired and no run", rec.Code, rec.Body, runs())
-				}
-				time.Sleep(httpwire.SlotGrace - time.Second)
-				if rec := job(); runs() != 1 || codeOf(t, rec) != "idempotency_record_expired" {
-					t.Errorf("a second before the slot's end, %d %s after %d runs, want idempotency_record_expired", rec.Code, rec.Body, runs())
-				}
-				time.Sleep(time.Second)
-				if job(); runs() != 2 {
-					t.Errorf("at the slot's end, %d runs, want a new run", runs())
+				if rec := job(); runs() != 2 || rec.Code >= http.StatusBadRequest {
+					t.Errorf("at Expires, %d %s after %d runs, want a new run", rec.Code, rec.Body, runs())
 				}
 			})
 		})
@@ -315,6 +223,13 @@ func TestStoreRecordsTheKeptAnswer(t *testing.T) {
 		kf.quickJob(testKey("r"))
 		if ans, ok := kf.store.lastConfirm(); !ok || ans.Code != "queue_full" || ans.Status != http.StatusServiceUnavailable {
 			t.Errorf("Confirm was handed %+v, want the refusal with Code queue_full", ans)
+		}
+	})
+	t.Run("the credential's digest", func(t *testing.T) {
+		kf := newKeyed(t, httpwire.IdempotencyOptions{}, nil)
+		kf.quickJob(testKey("c"), asCredential("s:c")...)
+		if ans, ok := kf.store.lastConfirm(); !ok || ans.Credential != replaySum("s:c") {
+			t.Errorf("Confirm was handed Credential %x, want the digest of s:c %x", ans.Credential, replaySum("s:c"))
 		}
 	})
 }
@@ -389,6 +304,7 @@ func TestAnswerCommittedThroughIdempotencyIsReplayed(t *testing.T) {
 			if !kf.store.commit(c, httpwire.KeptAnswer{
 				Fingerprint: c.Fingerprint, Status: http.StatusOK, ContentType: "application/json",
 				Body: []byte("{\"id\":\"tx\",\"pad\":\"\"}\n"), Expires: c.Expires, RunID: httpserver.RequestIDFromContext(ctx),
+				Credential: replaySum(c.Key.Credential),
 			}) {
 				t.Error("the handler's insert failed")
 			}

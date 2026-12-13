@@ -13,36 +13,29 @@ import (
 	"github.com/cplieger/go/errcode"
 )
 
-// IdempotencyKey is the slot a kept answer is held under: the key one
-// credential sent on one row. Credential is the admitted principal's, as
-// the guard gave it; the store keeps it as written, so the guard owes a
-// non-secret id namespaced by its kind (session:, key:), never token or
-// key material.
+// IdempotencyKey is the (row, key) a kept answer is held under, and the
+// credential that sent it. Credential is the admitted principal's, as the
+// guard gave it: a non-secret id namespaced by its kind (session:, key:).
+// A store keys a record by Sum and keeps none of these strings.
 type IdempotencyKey struct {
 	Credential string
 	Row        string
 	Key        string
 }
 
-// replayRevision leads every slot hash, so records of another revision
+// replayRevision leads every replay hash, so records of another revision
 // are never found. Each hash takes a distinct count of parts, which
 // lengthPrefixed keeps apart.
 const replayRevision = "httpwire-replay-2"
 
-// Sum is the slot's digest, which every record, hold and claim is keyed by.
+// Sum is the (row, key) digest a store keys the record by.
 func (k IdempotencyKey) Sum() [32]byte {
-	return replayHash(k.Credential, k.Row, k.Key)
+	return replayHash(k.Row, k.Key)
 }
 
-// HolderSum is the digest of a row's key across credentials, which a
-// store maps to the Sum of the slot holding it.
-func HolderSum(row, key string) [32]byte {
-	return replayHash(row, key)
-}
-
-// CredentialSum is the digest a credential's count of claims is kept
-// under; no record or holder carries it.
-func CredentialSum(cred string) [32]byte {
+// credentialSum is the digest a record and the binder's count carry for
+// cred.
+func credentialSum(cred string) [32]byte {
 	return replayHash(cred)
 }
 
@@ -51,11 +44,10 @@ func replayHash(parts ...string) [32]byte {
 }
 
 // KeptAnswer is a Keyed row's settled answer, frozen once, which a resend
-// with the same key and fingerprint is answered with until Expires. Every
-// value a store answers is owned by the caller.
+// with the same key, credential and fingerprint is answered with until
+// Expires. Every value a store answers is owned by the caller.
 type KeptAnswer struct {
-	// Expires ends the replay; from it until Expires plus SlotGrace the
-	// record is a tombstone, answered idempotency_record_expired.
+	// Expires ends the record: after it the key runs as new.
 	Expires     time.Time
 	ContentType string
 	ETag        string
@@ -73,39 +65,29 @@ type KeptAnswer struct {
 	// a refusal.
 	Status      int
 	Fingerprint [32]byte
+	// Credential is the digest of the credential the first run was
+	// admitted under; an arrival under another answers
+	// idempotency_credential_changed.
+	Credential [32]byte
 	// Unconfirmed marks a record the store holds but will not replay, since
 	// its own state no longer stands behind it: it answers
 	// idempotency_record_stale.
 	Unconfirmed bool
 }
 
-// SlotGrace is how long past its Expires a slot stays held, as a
-// tombstone: the slot's end is Expires plus SlotGrace.
-const SlotGrace = 30 * 24 * time.Hour
-
 // IdempotencyStore keeps settled answers for one serving process, which
-// holds its exclusive lock from before New returns. A store reads no
-// clock: every call is handed the binder's time, by which it judges each
-// slot's end, and every slot-writing transaction raises the store's mark
-// to that time. Every time the binder hands a store, a KeptAnswer's
-// Expires included, is a whole millisecond, and the store answers it
-// unchanged. Every call honours its context's deadline.
+// holds its exclusive lock from before New returns. It keeps one record
+// per IdempotencyKey.Sum and judges each record's Expires by its own wall
+// clock, expiring records itself. Every Expires the binder hands a store
+// is a whole millisecond, and the store answers it unchanged. Every call
+// honours its context's deadline.
 type IdempotencyStore interface {
-	// Load answers slot k's record or tombstone before the slot's end.
-	Load(ctx context.Context, k IdempotencyKey, now time.Time) (KeptAnswer, bool, error)
-	// Holder answers the Sum of the slot holding (row, key) before its end.
-	Holder(ctx context.Context, row, key string, now time.Time) (slot [32]byte, found bool, err error)
-	// Confirm reads slot k in one write transaction: a record there is
-	// answered as committed; with none and insert set, it writes a under
-	// the insert rule and answers it; else it answers not found.
-	Confirm(ctx context.Context, k IdempotencyKey, a KeptAnswer, insert bool, now time.Time) (KeptAnswer, bool, error)
-	// Sweep deletes every entry past its slot's end, and only those.
-	Sweep(ctx context.Context, now time.Time) error
-	// Mark answers the greatest time a slot write was handed.
-	Mark(ctx context.Context) (time.Time, error)
-	// LatestExpiry answers the greatest Expires over every entry, unfiltered
-	// by time; found is false for an empty store.
-	LatestExpiry(ctx context.Context) (latest time.Time, found bool, err error)
+	// Load answers k's record before its Expires.
+	Load(ctx context.Context, k IdempotencyKey) (KeptAnswer, bool, error)
+	// Confirm reads k's record in one write transaction: a record before
+	// its Expires is answered as committed; with none and insert set, it
+	// writes a and answers it; else it answers not found.
+	Confirm(ctx context.Context, k IdempotencyKey, a KeptAnswer, insert bool) (KeptAnswer, bool, error)
 }
 
 // IdempotencyOutcome is what a keyed request met instead of a first run.
@@ -148,18 +130,17 @@ func WithIdempotency(o IdempotencyOptions) Option {
 // IdempotencyCall is what a Keyed row's handler needs to commit its record
 // in its effect's transaction.
 type IdempotencyCall struct {
-	// Expires is the record's, the binder's time at admission plus the
-	// run's budget plus the row's Window.
+	// Expires is the record's: Now plus the run's budget plus the row's
+	// Window.
 	Expires time.Time
-	// Now is the binder's time at admission, by which an insert judges an
-	// entry's end.
+	// Now is the wall time at admission, a whole millisecond.
 	Now         time.Time
 	Key         IdempotencyKey
 	Fingerprint [32]byte
 }
 
-// Idempotency answers, inside a Keyed row's handler, its slot, fingerprint,
-// Expires and the binder's time; ok is false anywhere else.
+// Idempotency answers, inside a Keyed row's handler, its key, fingerprint,
+// Expires and admission time; ok is false anywhere else.
 func Idempotency(ctx context.Context) (c IdempotencyCall, ok bool) {
 	kr, ok := runOf(ctx)
 	if !ok {

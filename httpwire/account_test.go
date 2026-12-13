@@ -59,8 +59,8 @@ func TestTheExpectedAccountCheck(t *testing.T) {
 			if got := rec.Header().Values("Account-Hint"); len(got) != 1 || got[0] != `"`+c.hint+`"` {
 				t.Errorf("Account-Hint = %q, want %q", got, `"`+c.hint+`"`)
 			}
-			if lookups, loads := f.store.counts(); lookups+loads != 0 {
-				t.Errorf("the store was read %d times, want none", lookups+loads)
+			if loads := f.store.loadCount(); loads != 0 {
+				t.Errorf("the store was read %d times, want none", loads)
 			}
 		})
 	}

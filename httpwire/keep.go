@@ -88,8 +88,8 @@ func (b *answerBuffer) Write(p []byte) (int, error) {
 // Flush sends nothing: the answer leaves only after settlement.
 func (*answerBuffer) Flush() {}
 
-// answer is what b holds as a kept answer, with its fingerprint, Expires
-// and run id; ok is false for a failed capture.
+// answer is what b holds as a kept answer, with its fingerprint, Expires,
+// run id and credential digest; ok is false for a failed capture.
 func (b *answerBuffer) answer() (ans KeptAnswer, ok bool) {
 	if b.failed {
 		return KeptAnswer{}, false
@@ -99,6 +99,7 @@ func (b *answerBuffer) answer() (ans KeptAnswer, ok bool) {
 		Status: cmpStatus(b.status), ContentType: h.Get("Content-Type"), ETag: h.Get("ETag"), Location: h.Get("Location"),
 		Body:        bytes.Clone(b.body.Bytes()),
 		Fingerprint: b.run.call.Fingerprint, Expires: b.run.call.Expires, RunID: httpserver.RequestIDFromContext(b.run.r.Context()),
+		Credential: credentialSum(b.run.call.Key.Credential),
 	}
 	if ans.Status < http.StatusBadRequest {
 		return ans, true

@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cplieger/go/httpwire"
 )
@@ -376,5 +377,34 @@ func TestHttpwireFieldErrorIsGone(t *testing.T) {
 		if path, ok := declared[name]; ok {
 			t.Errorf("%s: %s is still declared", path, name)
 		}
+	}
+}
+
+// The store answers two calls and judges each record's Expires by its own
+// clock (replay-record "The store"), so its hold, sweep and mark calls,
+// the holder and credential sums, the binder's clock and the tombstone
+// grace are left to call, and a record carries its credential's digest.
+func TestTheTwoMethodStore(t *testing.T) {
+	st := reflect.TypeFor[httpwire.IdempotencyStore]()
+	var methods []string
+	for m := range st.Methods() {
+		methods = append(methods, m.Name)
+		for in := range m.Type.Ins() {
+			if in == reflect.TypeFor[time.Time]() {
+				t.Errorf("IdempotencyStore.%s still takes a time", m.Name)
+			}
+		}
+	}
+	if !slices.Equal(methods, []string{"Confirm", "Load"}) {
+		t.Errorf("IdempotencyStore has %v, want [Confirm Load]", methods)
+	}
+	declared := packageDecls(t)
+	for _, name := range []string{"HolderSum", "CredentialSum", "SlotGrace", "latest", "keyedRuns.nowLocked", "keyedRuns.now", "keyedRuns.dropHolds", "sweepEvery"} {
+		if path, ok := declared[name]; ok {
+			t.Errorf("%s: %s is still declared", path, name)
+		}
+	}
+	if f, ok := reflect.TypeFor[httpwire.KeptAnswer]().FieldByName("Credential"); !ok || f.Type != reflect.TypeFor[[32]byte]() {
+		t.Error("KeptAnswer has no Credential [32]byte")
 	}
 }

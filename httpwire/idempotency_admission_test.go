@@ -52,18 +52,17 @@ func (g *storeGate) count() int {
 // answers (replay-record "Admission", the lookup).
 func TestALookupTheStoreCannotAnswerRunsNothing(t *testing.T) {
 	for name, tc := range map[string]struct {
-		holder, load error
-		stall        bool
+		load  error
+		stall bool
 	}{
-		"Holder fails":          {holder: errors.New("disk gone")},
 		"Load fails":            {load: errors.New("disk gone")},
 		"Load outlasts its 10s": {stall: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				s := &faultStore{memStore: newMemStore(), holder: tc.holder, load: tc.load}
+				s := &faultStore{memStore: newMemStore(), load: tc.load}
 				if tc.stall {
-					s.setHooks(nil, func(ctx context.Context, _ string) { <-ctx.Done() })
+					s.setHook(func(ctx context.Context, _ string) { <-ctx.Done() })
 				}
 				kf := newKeyed(t, httpwire.IdempotencyOptions{Store: s}, nil)
 				start := time.Now()
@@ -77,8 +76,8 @@ func TestALookupTheStoreCannotAnswerRunsNothing(t *testing.T) {
 				if !kf.log.has("ERROR", "row=jobs.quick") {
 					t.Errorf("log %q, want an ERROR line naming the row", kf.log.all())
 				}
-				s.holder, s.load = nil, nil
-				s.setHooks(nil, nil)
+				s.load = nil
+				s.setHook(nil)
 				if rec := kf.quickJob(testKey("u")); rec.Code != http.StatusOK || kf.runsOf("jobs.quick") != 1 {
 					t.Errorf("once the store answers, %d %s after %d runs, want the key's one run", rec.Code, rec.Body, kf.runsOf("jobs.quick"))
 				}
@@ -92,8 +91,8 @@ func TestALookupTheStoreCannotAnswerRunsNothing(t *testing.T) {
 func TestAWaiterOnAFailedLookupGetsItsAnswer(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		g := newStoreGate("w")
-		s := &faultStore{memStore: newMemStore(), holder: errors.New("disk gone")}
-		s.setHooks(g.at, nil)
+		s := &faultStore{memStore: newMemStore(), load: errors.New("disk gone")}
+		s.setHook(g.at)
 		kf := newKeyed(t, httpwire.IdempotencyOptions{Store: s}, nil)
 		recs := make([]*httptest.ResponseRecorder, 2)
 		var wg sync.WaitGroup
@@ -137,14 +136,13 @@ func TestAKeyHeldUnderAnotherCredential(t *testing.T) {
 			t.Errorf("%d runs, want one", kf.runsOf("jobs.quick"))
 		}
 	})
-	t.Run("a record past Expires", func(t *testing.T) {
+	t.Run("a record past Expires runs as new", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			kf := newKeyed(t, httpwire.IdempotencyOptions{}, nil)
 			kf.quickJob(testKey("r"), a...)
 			time.Sleep(time.Hour)
-			changed(t, kf.quickJob(testKey("r"), b...))
-			if kf.runsOf("jobs.quick") != 1 {
-				t.Errorf("%d runs, want one", kf.runsOf("jobs.quick"))
+			if rec := kf.quickJob(testKey("r"), b...); rec.Code != http.StatusOK || kf.runsOf("jobs.quick") != 2 {
+				t.Errorf("another credential past Expires answered %d %s after %d runs, want its own run", rec.Code, rec.Body, kf.runsOf("jobs.quick"))
 			}
 		})
 	})
@@ -180,7 +178,7 @@ func TestAKeyHeldUnderAnotherCredential(t *testing.T) {
 			kf := newKeyed(t, httpwire.IdempotencyOptions{}, nil)
 			first := kf.quickJob(testKey("l"), a...)
 			g := newStoreGate("l")
-			kf.store.setHooks(g.at, nil)
+			kf.store.setHook(g.at)
 			var other, mine *httptest.ResponseRecorder
 			var wg sync.WaitGroup
 			wg.Go(func() { other = kf.quickJob(testKey("l"), b...) })
@@ -219,29 +217,29 @@ func TestTheReserveAnswersFromTheLookup(t *testing.T) {
 		if rec := kf.quickJob(testKey("done")); rec.Code != http.StatusOK || rec.Body.String() != done.Body.String() {
 			t.Errorf("an existing key at MaxPerCredential answered %d %s, want its replay", rec.Code, rec.Body)
 		}
-		_, loads := kf.store.counts()
+		loads := kf.store.loadCount()
 		if rec := kf.quickJob(testKey("new")); codeOf(t, rec) != "idempotency_store_full" {
 			t.Errorf("a new key at MaxPerCredential answered %d %s, want idempotency_store_full", rec.Code, rec.Body)
 		}
-		if _, l := kf.store.counts(); l != loads+1 {
+		if l := kf.store.loadCount(); l != loads+1 {
 			t.Errorf("a new key at MaxPerCredential made %d Loads, want its lookup's one", l-loads)
 		}
 		block := make(chan struct{})
-		kf.store.setHooks(func(_ context.Context, key string) {
+		kf.store.setHook(func(_ context.Context, key string) {
 			if strings.Contains(key, "spare") {
 				<-block
 			}
-		}, nil)
+		})
 		for i := range 16 {
 			wg.Go(func() { kf.quickJob(testKey("spare" + strconv.Itoa(i))) })
 		}
 		synctest.Wait()
-		lookups, loads := kf.store.counts()
+		loads = kf.store.loadCount()
 		if rec := kf.quickJob(testKey("over")); rec.Code != http.StatusServiceUnavailable || codeOf(t, rec) != "idempotency_store_full" {
 			t.Errorf("past the reserve answered %d %s, want 503 idempotency_store_full", rec.Code, rec.Body)
 		}
-		if h, l := kf.store.counts(); h != lookups || l != loads {
-			t.Errorf("past the reserve made %d Holder and %d Load calls, want none", h-lookups, l-loads)
+		if l := kf.store.loadCount(); l != loads {
+			t.Errorf("past the reserve made %d Load calls, want none", l-loads)
 		}
 		close(block)
 		close(release)
@@ -251,36 +249,6 @@ func TestTheReserveAnswersFromTheLookup(t *testing.T) {
 		}
 		if kf.runsOf("jobs.quick") != 3 {
 			t.Errorf("%d runs, want done's, held's and other's", kf.runsOf("jobs.quick"))
-		}
-	})
-}
-
-// A sweep that commits during a lookup starts it again with a fresh
-// binder time, so no lookup judges an end by a time a sweep passed.
-func TestASweepDuringALookupStartsItAgain(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		kf := newKeyed(t, httpwire.IdempotencyOptions{}, nil)
-		g := newStoreGate("a")
-		kf.store.setHooks(nil, g.at)
-		time.Sleep(time.Hour - time.Second)
-		var wg sync.WaitGroup
-		wg.Go(func() { kf.quickJob(testKey("a")) })
-		synctest.Wait()
-		time.Sleep(time.Second)
-		kf.quickJob(testKey("b"))
-		kf.store.mu.Lock()
-		sweeps := len(kf.store.sweeps)
-		kf.store.mu.Unlock()
-		if sweeps != 2 {
-			t.Fatalf("%d sweeps, want New's and the hourly one", sweeps)
-		}
-		close(g.open)
-		wg.Wait()
-		if g.count() != 2 {
-			t.Errorf("the lookup across the sweep made %d Loads, want 2: it starts again", g.count())
-		}
-		if kf.runsOf("jobs.quick") != 2 {
-			t.Errorf("%d runs, want a and b once each", kf.runsOf("jobs.quick"))
 		}
 	})
 }

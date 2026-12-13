@@ -120,7 +120,7 @@ func TestSettlementHoldsTheSlot(t *testing.T) {
 		}},
 		"an Unconfirmed record":      {edit: committed(func(a *httpwire.KeptAnswer) { a.Unconfirmed, a.Body = true, nil })},
 		"a record another run wrote": {edit: committed(func(a *httpwire.KeptAnswer) { a.RunID = "another-run" })},
-		"an expiry tombstone":        {edit: committed(func(a *httpwire.KeptAnswer) { a.Expires = a.Expires.Add(-httpwire.SlotGrace) })},
+		"a record past its Expires":  {edit: committed(func(a *httpwire.KeptAnswer) { a.Expires = time.Now().Add(-time.Second) })},
 	} {
 		t.Run(name, func(t *testing.T) {
 			kf := newKeyed(t, tc.opts, nil)
@@ -374,9 +374,9 @@ func (s milliStore) commit(c httpwire.IdempotencyCall, a httpwire.KeptAnswer) bo
 	return s.memStore.commit(c, a)
 }
 
-func (s milliStore) Confirm(ctx context.Context, k httpwire.IdempotencyKey, a httpwire.KeptAnswer, insert bool, now time.Time) (httpwire.KeptAnswer, bool, error) {
+func (s milliStore) Confirm(ctx context.Context, k httpwire.IdempotencyKey, a httpwire.KeptAnswer, insert bool) (httpwire.KeptAnswer, bool, error) {
 	a.Expires = a.Expires.Truncate(time.Millisecond)
-	got, found, err := s.memStore.Confirm(ctx, k, a, insert, now)
+	got, found, err := s.memStore.Confirm(ctx, k, a, insert)
 	got.Expires = got.Expires.Truncate(time.Millisecond)
 	return got, found, err
 }

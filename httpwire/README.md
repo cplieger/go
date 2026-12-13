@@ -58,7 +58,7 @@ api, err := httpwire.New(table, []httpwire.Binding{httpwire.Bind("items.get", ge
 - `Bounds`, `IntBound`, `IdempotencyKeyMin`, `IdempotencyKeyMax` and `PersonOnlyDescription` give a generator the library's own wire bounds and texts.
 - `New` and its `With*` options build an `API`, which serves the table. `Guard` admits each request with an `Admission` (`Admitted`, `Refuse`, `Unknown`) naming a `Principal` (`Anonymous`, `SessionPrincipal`, `KeyPrincipal`), which a handler reads with `PrincipalOf`; `ShapeGuard` and `PersonGuard` are a guard's optional parts.
 - `Catalog`, built whole by `NewCatalog` from one `Spec` set per library plus the app's own, `PlainSpecs` lifting a library's plain `errcode.Spec` set into one, `Error` with its `errcode.Field` list, `Upstream`, `Envelope` with its `EnvelopeField` list, `FieldCodes`, `DecodeEnvelope` and `Union` describe refusals. Each wire code is an `errcode.Code`, so `httpservertest.CheckCodeSpecs` finds every code an app answers.
-- `Page`, `Cursor`, `Limit`, `List`, `Seal`, `Open`, `Idempotency`, `IdempotencyStore`, `HolderSum`, `CredentialSum`, `IdempotencyPolicy` and `PolicyOf` serve pages, handles and replays.
+- `Page`, `Cursor`, `Limit`, `List`, `Seal`, `Open`, `Idempotency`, `IdempotencyStore`, `IdempotencyPolicy` and `PolicyOf` serve pages, handles and replays.
 - `WireVersion` and the `Pattern*` constants describe the document.
 - `httpwiretest` holds `Contract`, `WithSameShape`, `AccessMatrix` with its `Credential` kinds, and `Sentinels`.
 - The TypeScript package decodes envelopes and instants and writes a tag's `If-Match` header, and its `./testing` entry holds the fakes and fixtures; [web/README.md](web/README.md) documents it.

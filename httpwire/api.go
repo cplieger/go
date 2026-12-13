@@ -68,13 +68,14 @@ func New(t *Table, bs []Binding, opts ...Option) (*API, error) {
 	if len(c.errs) > 0 {
 		return nil, errors.Join(c.errs...)
 	}
-	mark, err := bindKeyedStore(keyed, &o)
-	if err != nil {
-		return nil, err
+	if keyed {
+		if err := bindStore(o.idem.Store); err != nil {
+			return nil, err
+		}
 	}
 	a := &API{
 		table: d, logger: o.logger, sealer: s, version: WireVersion(o.schema), o: o, mux: http.NewServeMux(),
-		idem: newKeyedRuns(o.idem, lim, mark), cookies: credentialCookies(d.Schemes),
+		idem: newKeyedRuns(o.idem, lim), cookies: credentialCookies(d.Schemes),
 	}
 	for i := range d.Endpoints {
 		ep := &d.Endpoints[i]
@@ -822,15 +823,6 @@ func (c *newChecker) idempotency() (l idemLimits, keyed bool) {
 		c.fail("WithIdempotency: %s", p)
 	}
 	return l, keyed
-}
-
-// bindKeyedStore binds a Keyed table's store, answering its mark; a table
-// with no Keyed row binds nothing.
-func bindKeyedStore(keyed bool, o *options) (time.Time, error) {
-	if !keyed {
-		return time.Time{}, nil
-	}
-	return bindStore(o.idem.Store, time.Now(), cmp.Or(o.logger, slog.Default()))
 }
 
 // principal names the first row that needs WithCursorOwner missing;
