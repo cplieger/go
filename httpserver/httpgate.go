@@ -11,11 +11,11 @@ import (
 // HTTPGate is the HTTP port's gate, mounted and answering as HTTPSGate does,
 // with a direct peer's plain request answered from its headers and parsed
 // length alone: 403 auth_https_required for a write, a body or a credential;
-// on a protocol surface's clean path, the chain for a loopback or private peer
-// that is no default gateway and sends no credential but the surface's own,
-// else the surface's Refuse; and otherwise a 308 to the matched
-// authority-list entry at httpsPort. An error is a wiring error in c or a
-// port outside 1 to 65535.
+// 400 non_canonical_path as CanonicalPaths answers it; on a protocol surface's
+// path, the chain for a loopback or private peer that is no default gateway
+// and sends no credential but the surface's own, else the surface's Refuse;
+// and otherwise a 308 to the matched authority-list entry at httpsPort. An
+// error is a wiring error in c or a port outside 1 to 65535.
 func HTTPGate(c GateConfig, httpsPort int) (Middleware, error) { //nolint:gocritic // hugeParam: read once at construction, and a value keeps the caller's config unshared
 	if httpsPort < 1 || httpsPort > 65535 {
 		return nil, fmt.Errorf("httpserver: HTTPGate: httpsPort %d is outside 1 to 65535", httpsPort)
@@ -35,6 +35,9 @@ func (g *gate) plainDirect(w http.ResponseWriter, r *http.Request, a admitted, h
 		g.refusePlain(w, r, a)
 		return
 	}
+	if refusedNonCanonical(w, r, g.errs) {
+		return
+	}
 	names := g.names()
 	if i, ok := surfaceMatch(g.surfaces, r.URL); ok {
 		s := &g.surfaces[i]
@@ -50,33 +53,19 @@ func (g *gate) plainDirect(w http.ResponseWriter, r *http.Request, a admitted, h
 		g.refusePlain(w, r, a)
 		return
 	}
-	target, ok := redirectTarget(r.URL)
-	if !ok {
-		g.refusePlain(w, r, a)
-		return
-	}
-	w.Header().Set("Location", "https://"+redirectAuthority(a.entry, httpsPort)+target)
+	w.Header().Set("Location", "https://"+redirectAuthority(a.entry, httpsPort)+redirectTarget(r.URL))
 	w.WriteHeader(http.StatusPermanentRedirect)
 }
 
-// redirectTarget is u's path and query, or false for an opaque or asterisk
-// target, whose text appended to the authority could name another host. An
-// absolute target's empty path is "/" (RFC 9112 section 3.2.1).
-func redirectTarget(u *url.URL) (string, bool) {
-	if u.Opaque != "" {
-		return "", false
-	}
+// redirectTarget is u's path and query. plainDirect calls it only on a path
+// refusedNonCanonical passed, which starts with exactly one "/" and so cannot
+// name another host after the authority.
+func redirectTarget(u *url.URL) string {
 	p := u.EscapedPath()
-	if p == "" {
-		p = "/"
-	}
-	if !strings.HasPrefix(p, "/") {
-		return "", false
-	}
 	if u.RawQuery != "" || u.ForceQuery {
 		p += "?" + u.RawQuery
 	}
-	return p, true
+	return p
 }
 
 // redirectAuthority is entry's host at port, the port left out for 443 as an

@@ -1,0 +1,178 @@
+package httpserver_test
+
+import (
+	"bytes"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/httpserver/v3"
+)
+
+// canonicalProbes are raw request lines and whether CanonicalPaths refuses
+// each: every spelling ServeMux would 307 to a cleaned path, every segment
+// that decodes to "." or "..", and none of the legitimate escapes, escaped
+// aliases or authority-form CONNECT targets.
+var canonicalProbes = []struct {
+	method, target string
+	refuse         bool
+}{
+	{"GET", "//healthz", true},
+	{"GET", "/./healthz", true},
+	{"GET", "/x/../healthz", true},
+	{"GET", "/api//tools", true},
+	{"GET", "/api/./tools", true},
+	{"GET", "//api/tools", true},
+	{"GET", "/api/tools//gopls", true},
+	{"POST", "/api/kiro-cli/./rescan", true},
+	{"GET", "/api/sessions//abc", true},
+	{"POST", "/beat//", true},
+	{"POST", "/beat/./abc", true},
+	{"POST", "//beat/abc", true},
+	{"GET", "/static//app.js", true},
+	{"GET", "//heal%74hz", true},
+	{"GET", "/api/%73essions//abc", true},
+	{"POST", "/%62eat//", true},
+	{"GET", "http://probe.test//healthz", true},
+	{"GET", "http://probe.test", true},
+	{"GET", "/api/%2e/tools", true},
+	{"GET", "/%2e%2e/healthz", true},
+	{"GET", "/api/tools/%2e%2e", true},
+	{"GET", "/api/tools/%2E", true},
+	{"GET", "/api/sessions/%2e%2e", true},
+	{"POST", "/beat/%2e%2e", true},
+	{"POST", "/beat/%2E/x", true},
+	{"GET", "/files/%2e%2e", true},
+	{"GET", "/raw/a/%2e%2e/b", true},
+	{"GET", "/raw/a/.%2e/b", true},
+	{"GET", "/raw/a/%2E./b", true},
+	{"GET", "/healthz/", false},
+	{"GET", "/healthz", false},
+	{"GET", "/api/tools/gopls", false},
+	{"POST", "/beat/abc", false},
+	{"GET", "/api/%74ools", false},
+	{"GET", "/heal%74hz", false},
+	{"GET", "/api/sessions/%61bc", false},
+	{"GET", "/api/tools%2F%2Fgopls", false},
+	{"GET", "/files/a%2F%2Fb", false},
+	{"GET", "/files/a%2F..%2Fb", false},
+	{"GET", "/files/https:%2F%2Fexample.com", false},
+	{"GET", "/files/a%3Ab", false},
+	{"GET", "/files/caf%C3%A9", false},
+	{"GET", "/files/a%20b", false},
+	{"GET", "/files/a%7Eb", false},
+	{"GET", "/files/a%2Eb", false},
+	{"GET", "/files/%2e%2e%2e", false},
+	{"GET", "/files/https%3A%2F%2Fexample.com%2F", false},
+	{"GET", "/files/a%25b", false},
+	{"GET", "/files/...", false},
+	{"GET", "/healthz?x=//a/../b", false},
+	{"GET", "/static", false},
+	{"CONNECT", "/api//tools", true},
+	{"CONNECT", "/files/%2e%2e", true},
+	{"CONNECT", "/beat/%2e%2e/x", true},
+	{"CONNECT", "probe.test:443", false},
+}
+
+// canonicalRig is CanonicalPaths below Logging over a mux of the probe's
+// route shapes, on a real listener so each request line arrives as written.
+type canonicalRig struct {
+	metrics chan httpserver.RequestMetric
+	reached atomic.Int32
+	addr    string
+}
+
+func newCanonicalRig(t *testing.T, errs httpserver.ErrorResponder) *canonicalRig {
+	t.Helper()
+	rig := &canonicalRig{metrics: make(chan httpserver.RequestMetric, 8)}
+	mux := http.NewServeMux()
+	for _, p := range []string{
+		"/healthz", "GET /api/sessions/{id}", "/api/tools", "/api/tools/", "POST /api/kiro-cli/rescan",
+		"POST /beat/{id}", "/beat/{$}", "/beat/{id}/{rest...}", "GET /static/", "GET /files/{name}", "GET /raw/{rest...}",
+	} {
+		mux.HandleFunc(p, func(http.ResponseWriter, *http.Request) { rig.reached.Add(1) })
+	}
+	h := httpserver.Chain(mux,
+		httpserver.Logging(
+			httpserver.WithLogger(slog.New(slog.DiscardHandler)),
+			httpserver.WithRecordRouteMetric(func(m httpserver.RequestMetric) { rig.metrics <- m }),
+		),
+		httpserver.CanonicalPaths(errs),
+	)
+	srv := httptest.NewServer(h)
+	t.Cleanup(srv.Close)
+	rig.addr = srv.Listener.Addr().String()
+	return rig
+}
+
+func (g *canonicalRig) send(t *testing.T, method, target string) *gateAnswer {
+	t.Helper()
+	return plainExchange(t, g.addr, method+" "+target+" HTTP/1.1\r\nHost: probe.test\r\nConnection: close", "")
+}
+
+func TestCanonicalPathsRefusesEveryNonCanonicalSpelling(t *testing.T) {
+	rig := newCanonicalRig(t, nil)
+	for _, p := range canonicalProbes {
+		t.Run(p.method+" "+strings.ReplaceAll(p.target, "/", "|"), func(t *testing.T) {
+			before := rig.reached.Load()
+			resp := rig.send(t, p.method, p.target)
+			m := (&gateRig{metrics: rig.metrics}).metric(t)
+			if !p.refuse {
+				if resp.StatusCode == http.StatusBadRequest && bytes.Contains(resp.Body, []byte("non_canonical_path")) {
+					t.Fatalf("refused a request it must pass: %s", resp.Body)
+				}
+				if m.Refusal != "" {
+					t.Errorf("metric refusal %q on a passed request", m.Refusal)
+				}
+				return
+			}
+			if resp.StatusCode != http.StatusBadRequest {
+				t.Fatalf("status %d, want 400", resp.StatusCode)
+			}
+			env := strictEnvelopeFrom(t, resp)
+			want := httpserver.CodeSpecs()["non_canonical_path"]
+			if env.Code != "non_canonical_path" || env.Message != "request path is not canonical" || env.Remediation != want.Remediation || want.Remediation == "" {
+				t.Errorf("envelope %+v, want non_canonical_path with the fixed message and CodeSpecs' remediation", env)
+			}
+			if bytes.Contains(resp.Body, []byte(p.target)) {
+				t.Errorf("the answer echoes the path: %s", resp.Body)
+			}
+			if m.Refusal != "non_canonical_path" {
+				t.Errorf("metric refusal %q, want non_canonical_path", m.Refusal)
+			}
+			if n := rig.reached.Load() - before; n != 0 {
+				t.Errorf("%d requests reached a route", n)
+			}
+		})
+	}
+}
+
+func TestCanonicalPathsWritesThroughItsResponder(t *testing.T) {
+	var got errcode.Code
+	rig := newCanonicalRig(t, func(w http.ResponseWriter, r *http.Request, status int, code errcode.Code, msg string) {
+		got = code
+		w.WriteHeader(status)
+		_, _ = io.WriteString(w, msg)
+	})
+	resp := rig.send(t, http.MethodGet, "//healthz")
+	(&gateRig{metrics: rig.metrics}).metric(t)
+	if resp.StatusCode != http.StatusBadRequest || got != "non_canonical_path" || string(resp.Body) != "request path is not canonical" {
+		t.Errorf("status %d, code %q, body %q; want the 400 written through errs", resp.StatusCode, got, resp.Body)
+	}
+}
+
+func TestCodeSpecsHoldsNonCanonicalPath(t *testing.T) {
+	want := errcode.Spec{
+		Status:      http.StatusBadRequest,
+		Remediation: "Resend the path exactly as the API documents it, with no empty, \".\" or \"..\" segment, written or percent-encoded.",
+		NoEffect:    true,
+	}
+	if got := httpserver.CodeSpecs()["non_canonical_path"]; got != want {
+		t.Errorf("CodeSpecs()[non_canonical_path] = %+v, want %+v", got, want)
+	}
+}

@@ -77,6 +77,9 @@ The remediation is empty here because `has_dependents` is the app's own code, ou
 | `ui_unbuilt` | 503 | no | `SPA` with no bundle |
 | `cross_origin_refused` | 403 | yes | `CrossOrigin` |
 | `precondition_failed` | 412 | yes | `SPA`, `OutagePage`, for an `If-Match` the file does not hold |
+| `auth_https_required` | 403 | yes | the gates |
+| `forwarded_proto_required` | 400 | yes | the gates |
+| `non_canonical_path` | 400 | yes | `CanonicalPaths`, the gates |
 
 `invalid_error_code` is not in the map, because no writer in the package passes a malformed code.
 
@@ -143,7 +146,7 @@ RFC 9110 makes `Allow` mandatory on a 405, as a comma-separated list. The value 
 
 `ServeMux` cleans the escaped path before it picks a pattern, and answers 307 when the result differs. No registered route can intercept that redirect. A browser follows it without the user noticing.
 
-A machine sender that does not follow redirects sees it differently. To `curl -fsS` without `-L`, a 307 is success, so the caller exits 0 having never reached the handler. Nothing is recorded, no job runs, and nothing says the URL was malformed. A route whose only purpose is a side effect uses this function to refuse the non-canonical spelling itself.
+A machine sender that does not follow redirects sees it differently. To `curl -fsS` without `-L`, a 307 is success, so the caller exits 0 having never reached the handler. Nothing is recorded, no job runs, and nothing says the URL was malformed. [`CanonicalPaths`](#canonicalpaths) refuses the non-canonical spelling for every route instead.
 
 The verdict decides whether to refuse. The cleaned path tells you whether the request cleans into the namespace you guard, as `//beat/api` does.
 
@@ -151,4 +154,12 @@ Pass `r.URL.EscapedPath()` to reproduce the mux's decision exactly. The decoded 
 
 `canonical` is the verdict of the cleaning step alone. Two other redirects are outside it. The trailing-slash redirect, from `/tree` to `/tree/` when a `/tree/` subtree is registered, fires on an already-canonical path and depends on the route table. A `CONNECT` request is not cleaned at all.
 
-An empty `p` returns `/` and false. A `p` with no leading slash is rooted before cleaning, so it can never be canonical. The route scope, the refusal's status and body, and any metric for the case stay with your app. The function only reads a string.
+An empty `p` returns `/` and false. A `p` with no leading slash is rooted before cleaning, so it can never be canonical. The function only reads a string.
+
+### CanonicalPaths
+
+`CanonicalPaths(errs)` is the middleware that refuses a non-canonical path on every route, so an app writes no guard of its own. For every request but an authority-form `CONNECT`, which carries no path, it refuses a request when `CanonicalRequestPath(r.URL.EscapedPath())` reports false, which covers every spelling `ServeMux` would redirect and a target that is no path, or when a segment holding a percent escape decodes to `.` or `..`, such as `%2e%2e` or `.%2E`. `ServeMux` matches such a segment as a literal, so `/api/sessions/%2e%2e` would reach `/api/sessions/{id}` with `id` = `..`, while a proxy or a browser resolves it as a dot segment (RFC 3986 section 5.2.4). The answer is 400 `non_canonical_path` with the fixed message `request path is not canonical`, written through `errs` (nil means `WriteError`) and recorded as `RequestMetric.Refusal` under `Logging`. It never echoes the path, which can be as long as the request line.
+
+It refuses nothing else. An escaped alias of a canonical path, such as `/heal%74hz`, is the same URI (RFC 3986 section 6.2.2.2) and reaches its route. An encoded slash stays inside its segment, so `/files/a%2F..%2Fb` reaches `/files/{name}` with `name` = `a/../b`. A check that keys a decision on the path decides after routing, on `r.Pattern`. Before routing, neither spelling agrees with `ServeMux`: `r.URL.Path` reads an encoded slash as a separator the mux does not split on, so `/api/tools%2Fx` reads as under `/api/tools/` while the mux routes it to `/api/{name}`, and `r.URL.EscapedPath()` spells an escaped alias such as `/heal%74hz` differently from its route.
+
+Mount it directly below the `Host` check and above anything that matches on the path, such as a list of exempt paths, so an encoded dot cannot carry a request past that match. The gates run it themselves, so an app on the [two-port listener](listener.md) mounts none. A hand-typed non-canonical path on an SPA or static route, such as `//settings`, gets the 400 too, where `ServeMux` would have redirected to the cleaned path. No link an app emits produces one, and the 400 points at a broken link a redirect would hide. A handler behind it never writes `non_canonical_path`, so the handler's own `CodeSpecs` holds no entry for it.

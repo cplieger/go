@@ -123,10 +123,10 @@ type gate struct {
 // Recoverer. It sets the security headers, HSTS when the request counts as
 // HTTPS and a surface's two headers; refuses a Host off the live authority
 // list with 403 host_not_allowed; answers a trusted proxy's plain request from
-// its headers alone and ending the connection, 403 auth_https_required for a
-// write or a credential and 400 forwarded_proto_required otherwise; and passes
-// the rest to the chain through a cross-origin check. An error is a wiring
-// error in c.
+// its headers alone, closing the connection: 403 auth_https_required for a
+// write or a credential, else 400 forwarded_proto_required; and passes the
+// rest, once CanonicalPaths' rule admits its path, through a cross-origin
+// check to the chain. An error is a wiring error in c.
 func HTTPSGate(c GateConfig) (Middleware, error) { //nolint:gocritic // hugeParam: read once at construction, and a value keeps the caller's config unshared
 	return newGate(&c, gateSpec{name: "HTTPSGate", direct: (*gate).refusePlain})
 }
@@ -235,7 +235,9 @@ func (g *gate) serve(w http.ResponseWriter, r *http.Request, next http.Handler) 
 	a := admitted{next: next, gen: gen, entry: entry, peer: res.Peer}
 	switch {
 	case https:
-		g.pass(w, r, a, true)
+		if !refusedNonCanonical(w, r, g.errs) {
+			g.pass(w, r, a, true)
+		}
 	case res.PeerTrusted:
 		g.trustedPlain(w, r)
 	default:

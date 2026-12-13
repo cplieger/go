@@ -39,14 +39,10 @@ func TestSurfaceMatch(t *testing.T) {
 		{"/torznab/api?t=caps&apikey=k", true},
 		{"/torznabx/api", false},
 		{"/other/api", false},
-		// Both the escaped and the decoded form must be clean (§6.3, R-57).
-		{"/torznab/../api", false},
-		{"/torznab/%2e%2e/api", false},
-		{"/torznab/%2E%2E/api", false},
-		{"/torznab/./api", false},
-		{"/torznab/%2e/api", false},
-		{"/torznab//api", false},
-		{"/torznab/", false},
+		{"/torzn%61b/api", false},
+		{"/torznab%2Fapi", false},
+		{"/torznab/", true},
+		{"/torznab/a%2F..%2Fb", true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.target, func(t *testing.T) {

@@ -4,6 +4,10 @@ This page lists, newest first, what each breaking release of httpserver asks you
 
 ## Upgrading to v3.0.0-dev.30
 
+This release makes two changes that ask for edits: `ParseHostSetting` replaces `ParseHostList`, and `CanonicalPaths` refuses a non-canonical request path in one place.
+
+### The host setting
+
 `ParseHostList` is gone. `ParseHostSetting` takes its place: it parses the host allowlist an operator wrote, fails on an entry no `Host` can match by naming the setting and the entry's position, never its text, and words the refusal from the setting's name. Edits:
 
 1. Replace each `ParseHostList` call, and the wrapper around it (the comma split, the check of the refused indexes, and the warning or start-up error built from them), with one call: `httpserver.ParseHostSetting("ALLOWED_HOSTS", httpserver.SplitHostSetting(os.Getenv("ALLOWED_HOSTS")), opts...)` for an environment variable, or `httpserver.ParseHostSetting("server.allowed_hosts", entries, opts...)` for a setting that already holds a list. Fail start on its error. An app that dropped a bad entry with a warning now refuses to start on it, so say so in your release note.
@@ -13,6 +17,15 @@ This page lists, newest first, what each breaking release of httpserver asks you
 5. If you pass `OpsConfig.Hosts` without `OpsConfig.HostsSetting`, set it, so the ops listener's refusal names the setting.
 
 One change asks for no edit: with `HostsSetting` set and `Errors` nil, the ops listener's `host_not_allowed` remediation reads `Add this request's host name to <HostsSetting>, or use a host name it lists.`, where it read `Use one of the server's configured host names.`
+
+### Canonical paths
+
+`CanonicalPaths(errs)` answers 400 `non_canonical_path` to a request whose path `ServeMux` would redirect to a cleaned spelling, or whose path holds a segment that percent-decodes to `.` or `..`, and both gates run it after the `Host` check. Edits:
+
+1. Delete your app's own canonical-path guard and the `non_canonical_path` entry in its own catalog: httpserver's `CodeSpecs` carries the code. On the gates, mount nothing. Off them, mount `CanonicalPaths` directly below your `Host` check and above anything that matches on the path, such as a list of exempt paths.
+2. If your app answered a non-canonical path with a code of its own, its clients now get 400 `non_canonical_path`, so say so in your release note. knell's 404 `unknown_beat` for a malformed `/beat` URL becomes 400 `non_canonical_path`, and a metric that counted that case reads `RequestMetric.Refusal` instead.
+3. A hand-typed non-canonical path on an SPA or static route, such as `//settings`, now gets the 400 where `ServeMux` answered a redirect to the cleaned path. Say so in your release note too.
+4. If you test `HTTPGate`'s answers, update two of them. A target that is no canonical path, such as `*`, an opaque target, `http://host` with an empty path or `//x`, is now 400 `non_canonical_path`, where it was 403 `auth_https_required` or a 308. A protocol surface's path with a trailing slash, or with an encoded slash such as `/torznab/a%2F..%2Fb`, is now a surface request, since `ServeMux` routes it under the prefix as written.
 
 ## Upgrading to v3.0.0-dev.29
 

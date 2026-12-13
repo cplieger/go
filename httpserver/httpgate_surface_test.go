@@ -126,32 +126,6 @@ func TestHTTPGateSurfaceNeverTakesATrustedPeerOrAWrite(t *testing.T) {
 	})
 }
 
-// A path that is not clean in both its escaped and decoded forms is no
-// surface request: it takes the redirect or the catch-all, never the
-// surface's handler or Refuse, and still carries the surface headers.
-func TestHTTPGateUncleanSurfacePathsTakeTheRedirectOrTheCatchAll(t *testing.T) {
-	rig := newHTTPGateRig(t, httpRigConfig{})
-	for _, p := range []string{"/torznab/../api", "/torznab/%2e%2e/api", "/torznab/%2E%2E/api", "/torznab/./api", "/torznab/%2e/api", "/x/../torznab/api"} {
-		t.Run(p, func(t *testing.T) {
-			if resp := rig.surfaceGet(t, p+"?apikey=k", ""); resp.StatusCode != http.StatusForbidden || errorCode(t, resp) != "auth_https_required" {
-				t.Errorf("with the credential: status %d, want the catch-all 403", resp.StatusCode)
-			} else {
-				wantSurfaceHeaders(t, resp)
-			}
-			rig.metric(t)
-			if resp := rig.surfaceGet(t, p+"?t=caps", ""); resp.StatusCode != http.StatusPermanentRedirect {
-				t.Errorf("without one: status %d, want 308", resp.StatusCode)
-			} else {
-				wantSurfaceHeaders(t, resp)
-			}
-			rig.metric(t)
-			if n, r := rig.reached.Load(), rig.refused.Load(); n != 0 || r != 0 {
-				t.Errorf("%d requests reached the handler and %d Refuse", n, r)
-			}
-		})
-	}
-}
-
 // On the passthrough every surface path form carries the two headers and
 // HSTS, served as on the HTTPS port.
 func TestHTTPGatePassthroughSetsTheSurfaceHeaders(t *testing.T) {
