@@ -461,8 +461,7 @@ func TestAdmitSeesACopy(t *testing.T) {
 type ctxKey struct{}
 
 // The row runs under the admission's context: its values reach the
-// handler, a cancel ends a held and a streaming row, and a nil context
-// keeps the request's.
+// handler, and a cancel ends a held and a streaming row.
 func TestTheRowRunsUnderTheAdmissionsContext(t *testing.T) {
 	t.Run("its values", func(t *testing.T) {
 		g := funcGuard{admit: func(r *http.Request, _ string, _ httpwire.Access, _ bool) httpwire.Admission {
@@ -477,24 +476,6 @@ func TestTheRowRunsUnderTheAdmissionsContext(t *testing.T) {
 		c.mustBuild(t).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/jobs", nil))
 		if got != "guard" {
 			t.Errorf("the handler's context holds %v, want the admission's value", got)
-		}
-	})
-	t.Run("a nil context keeps the request's", func(t *testing.T) {
-		g := funcGuard{admit: func(*http.Request, string, httpwire.Access, bool) httpwire.Admission {
-			return httpwire.Admitted(nil, httpwire.SessionPrincipal("s:1", hintA, nil), "session") //nolint:staticcheck // nil keeps the request's context
-		}}
-		c, _, _ := principalCase(t, g)
-		var got any
-		c.binds["jobs.all"] = httpwire.Bind("jobs.all", func(ctx context.Context, _ httpwire.Call[noP, jobQuery, noB, noH]) ([]job, error) {
-			got = ctx.Value(ctxKey{})
-			return []job{}, nil
-		})
-		r := httptest.NewRequest(http.MethodGet, "/api/jobs", nil)
-		r = r.WithContext(context.WithValue(r.Context(), ctxKey{}, "request"))
-		rec := httptest.NewRecorder()
-		c.mustBuild(t).ServeHTTP(rec, r)
-		if rec.Code != http.StatusOK || got != "request" {
-			t.Errorf("answered %d with %v, want 200 under the request's context", rec.Code, got)
 		}
 	})
 	for name, path := range map[string]string{"a held row": "/api/events/wait", "a streaming row": "/api/stream"} {
@@ -531,6 +512,62 @@ func TestTheRowRunsUnderTheAdmissionsContext(t *testing.T) {
 				<-done
 			case <-time.After(10 * time.Second):
 				t.Fatal("the row did not end when its admission's context was cancelled")
+			}
+		})
+	}
+}
+
+// A nil admission context keeps the request's only on a row that does not
+// hold: a Held or Stream row runs under the hold's context, which the guard
+// ends with the credential, so with none it answers internal_not_run,
+// logged naming the row, and runs nothing (owner 8 Dec).
+func TestAHoldingRowRunsOnlyUnderItsHoldsContext(t *testing.T) {
+	for name, tc := range map[string]struct {
+		path, row string
+		status    int
+		runs      bool
+	}{
+		"a streaming row refuses":       {"/api/stream", "live.stream", http.StatusInternalServerError, false},
+		"a held row refuses":            {"/api/events/wait", "events.wait", http.StatusInternalServerError, false},
+		"a row that does not hold runs": {"/api/jobs", "jobs.all", http.StatusOK, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			g := funcGuard{admit: func(*http.Request, string, httpwire.Access, bool) httpwire.Admission {
+				return httpwire.Admitted(nil, httpwire.SessionPrincipal("s:1", hintA, nil), "session") //nolint:staticcheck // the nil context is the case under test
+			}}
+			c, _, _ := principalCase(t, g)
+			sink := &logSink{}
+			c.opts["logger"] = httpwire.WithLogger(slog.New(sink))
+			var got []any
+			c.binds["jobs.all"] = httpwire.Bind("jobs.all", func(ctx context.Context, _ httpwire.Call[noP, jobQuery, noB, noH]) ([]job, error) {
+				got = append(got, ctx.Value(ctxKey{}))
+				return []job{}, nil
+			})
+			c.binds["events.wait"] = httpwire.Bind("events.wait", func(ctx context.Context, _ httpwire.Call[noP, noQ, noB, noH]) (httpwire.Status[nudge], error) {
+				got = append(got, ctx.Value(ctxKey{}))
+				return httpwire.Answer(http.StatusNoContent, nudge{}), nil
+			})
+			c.binds["live.stream"] = httpwire.BindStream("live.stream", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				got = append(got, r.Context().Value(ctxKey{}))
+				w.Header().Set("Content-Type", "text/event-stream")
+			}))
+			r := httptest.NewRequest(http.MethodGet, tc.path, nil)
+			r = r.WithContext(context.WithValue(r.Context(), ctxKey{}, "request"))
+			rec := httptest.NewRecorder()
+			c.mustBuild(t).ServeHTTP(rec, r)
+			if rec.Code != tc.status {
+				t.Errorf("answered %d %s, want %d", rec.Code, rec.Body, tc.status)
+			}
+			if want := []any{"request"}; tc.runs != slices.Equal(got, want) {
+				t.Errorf("the row ran with %v, want running %v under the request's context", got, tc.runs)
+			}
+			if !tc.runs {
+				if env := envelopeOf(t, rec); env.Code != "internal_not_run" {
+					t.Errorf("answered %q, want internal_not_run", env.Code)
+				}
+				if !sink.has("ERROR", "row="+tc.row) {
+					t.Errorf("logged %v, want an ERROR naming the row", sink.all())
+				}
 			}
 		})
 	}

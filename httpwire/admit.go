@@ -45,8 +45,13 @@ func (a *API) admit(ep *Endpoint, next http.Handler) http.Handler {
 			}
 		}
 		ctx := r.Context()
-		if adm.ctx != nil {
+		switch {
+		case adm.ctx != nil:
 			ctx = adm.ctx
+		case holds:
+			a.log().ErrorContext(ctx, "httpwire: the guard admitted a held or streaming row with no context to end it by, answered internal_not_run", "row", ep.Name)
+			a.table.Catalog.WriteError(w, r, &Error{Code: codeNotRun})
+			return
 		}
 		ctx = context.WithValue(ctx, scopeKey{}, s)
 		if e := s.wholeRow(ctx); e != nil {
@@ -107,7 +112,8 @@ func eligible(a Access, p Principal, scheme string) bool {
 	return slices.Contains(a.Schemes, scheme)
 }
 
-// rowHolds reports whether ep holds its connection past an ordinary answer.
+// rowHolds reports whether ep holds its connection past an ordinary answer,
+// and so runs only under a non-nil admission context.
 func rowHolds(ep *Endpoint) bool { return ep.Held || ep.Kind == Stream }
 
 // bodiless is the copy of r Admit sees: its edits reach no other request,

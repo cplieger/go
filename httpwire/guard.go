@@ -12,8 +12,8 @@ import (
 type Guard interface {
 	// Admit decides one request on one row, before any decoding. r is a
 	// bodiless copy and a a copy of the row's Access; holds is true on a
-	// Held or Stream row, whose admission context should end with the
-	// credential.
+	// Held or Stream row, which runs only under a non-nil admission
+	// context that ends with the credential.
 	Admit(r *http.Request, row string, a Access, holds bool) Admission
 	// Codes are the refusal codes Admit may answer for a row with this
 	// Access; each must be PreLookup in the catalog.
@@ -122,7 +122,8 @@ type Admission struct {
 }
 
 // Admitted admits p by the table Scheme named scheme ("" on a Public row);
-// the row runs under ctx, nil keeping the request's. A non-nil ctx must
+// the row runs under ctx, nil keeping the request's, except that a Held or
+// Stream row given nil answers internal_not_run, logged. A non-nil ctx must
 // derive from the request's context, which carries the row's request id
 // and answer state. A row runs only on a principal of its class, by a
 // scheme its Access names.
