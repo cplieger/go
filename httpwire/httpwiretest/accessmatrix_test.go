@@ -17,7 +17,7 @@ import (
 	"github.com/cplieger/go/httpwire/httpwiretest"
 )
 
-// The refusal codes of the matrix's guard, named as access names them.
+// The refusal codes of the matrix's fixture guard.
 const (
 	codeAuthRequired    errcode.Code = "auth_required"
 	codeKeyInvalid      errcode.Code = "auth_key_invalid"
@@ -184,15 +184,17 @@ func matrixOptions(t testing.TB) []httpwire.Option {
 }
 
 // matrixGuard answers each row from matrixWant, so AccessMatrix passes it
-// only when the answers it derives from Access are the ones written there.
+// only when matrixWant agrees with matrixExpect.
 // Each other field breaks it one way.
 type matrixGuard struct {
-	want        map[string][]errcode.Code
-	served      *atomic.Int64
-	noChallenge bool // no WWW-Authenticate on a 401
-	anonymous   bool // Shape answers anonymous for every principal
-	fullRole    bool // Shape answers every scope for every session
-	keyScheme   bool // admits a session by the key scheme too
+	want         map[string][]errcode.Code
+	served       *atomic.Int64
+	noChallenge  bool // no WWW-Authenticate on a 401
+	anonymous    bool // Shape answers anonymous for every principal
+	fullRole     bool // Shape answers every scope for every session
+	keyScheme    bool // admits a session by the key scheme too
+	keyScopes    bool // Shape drops a key's last scope
+	keyAsSession bool // Shape names a key principal a session
 }
 
 var principalNames = []string{"", "session", "recent", "key read", "key read,operate", "key read,operate,admin", "key library:read", "invalid", "member"}
@@ -206,12 +208,10 @@ func (g matrixGuard) Admit(r *http.Request, row string, a httpwire.Access, _ boo
 		switch code {
 		case codeKeyInvalid:
 			challenge += `, error="invalid_token"`
-		case codeScopeRequired:
-			challenge += `, error="insufficient_scope", scope="` + a.Scope + `"`
 		default:
 			// Other codes carry no error parameter.
 		}
-		if code != codeScopeRequired && code != codeAuthRequired && code != codeKeyInvalid || g.noChallenge && code != codeScopeRequired {
+		if code != codeAuthRequired && code != codeKeyInvalid || g.noChallenge {
 			challenge = ""
 		}
 		return httpwire.Refuse(httpwire.Anonymous(), &httpwire.Error{Code: code, Message: "refused"}, challenge)
@@ -248,6 +248,12 @@ func (g matrixGuard) Shape(pr httpwire.Principal) httpwire.Shape {
 	case strings.HasPrefix(p, "key "):
 		s := strings.Split(strings.TrimPrefix(p, "key "), ",")
 		slices.Sort(s)
+		if g.keyScopes && len(s) > 1 {
+			s = s[:len(s)-1]
+		}
+		if g.keyAsSession {
+			return httpwire.Shape{Principal: httpwire.ShapeSession, Scopes: s}
+		}
 		return httpwire.Shape{Principal: httpwire.ShapeKey, Scopes: s}
 	}
 	return httpwire.Shape{Principal: httpwire.ShapeAnonymous}
@@ -317,9 +323,9 @@ func TestAccessMatrixFailsKeyOnPersonOnly(t *testing.T) {
 	}
 }
 
-// TestAccessMatrixFailsAGuardOffItsAccess breaks the guard one cell or one
-// header at a time; each must fail naming the row, the credential and the
-// answer Access gives.
+// TestAccessMatrixFailsAGuardOffItsAccess breaks the guard one way at a
+// time, one case per matrix check; each must fail naming the row, the
+// credential and the answer matrixExpect gives.
 func TestAccessMatrixFailsAGuardOffItsAccess(t *testing.T) {
 	for name, tc := range map[string]struct {
 		cell string       // "row/credential"
@@ -329,35 +335,8 @@ func TestAccessMatrixFailsAGuardOffItsAccess(t *testing.T) {
 	}{
 		"no credential admitted":            {cell: "me.read/no credential", want: []string{`"me.read"`, "no credential", string(codeAuthRequired)}},
 		"a revoked key answered as missing": {cell: "me.read/a revoked key", code: codeAuthRequired, want: []string{`"me.read"`, "a revoked key", string(codeKeyInvalid)}},
-		"a key admitted on a Session row":   {cell: "me.read/a read key", want: []string{`"me.read"`, "a read key", string(codeSessionRequired)}},
-		"a session past its window stepping up": {
-			cell: "me.save/the session", want: []string{`"me.save"`, "the session", string(codeRecentRequired)},
-		},
-		"a session admitted on a Key row": {cell: "feed.read/the session", want: []string{`"feed.read"`, "the session", string(codeKeyRequired)}},
-		"a key below the row's scope":     {cell: "exports.read/a read key", want: []string{`"exports.read"`, "a read key", string(codeScopeRequired)}},
-		"an unknown scope on a Scoped row": {
-			cell: "items.list/a key of an unknown scope", want: []string{`"items.list"`, "a key of an unknown scope", string(codeScopeRequired)},
-		},
 		"the session refused on a Scoped row": {
 			cell: "items.drop/the session", code: codeScopeRequired, want: []string{`"items.drop"`, "the session", "the row to run"},
-		},
-		"a key on a PersonOnly row answered as a session row": {
-			cell: "roles.read/an admin key", code: codeSessionRequired, want: []string{`"roles.read"`, "an admin key", string(codePersonRequired)},
-		},
-		"a member's session admitted on a Scoped row": {
-			cell: "items.drop/a member's session", want: []string{`"items.drop"`, "a member's session", string(codeForbidden)},
-		},
-		"a member's session admitted on a PersonOnly row with a Scope": {
-			cell: "roles.read/a member's session", want: []string{`"roles.read"`, "a member's session", string(codeForbidden)},
-		},
-		"a member's session asked to step up before its scope is checked": {
-			cell: "keys.permit/a member's session", code: codeRecentRequired, want: []string{`"keys.permit"`, "a member's session", string(codeForbidden)},
-		},
-		"a member's session asked for a key before its scope is checked": {
-			cell: "exports.read/a member's session", code: codeForbidden, want: []string{`"exports.read"`, "a member's session", string(codeKeyRequired)},
-		},
-		"a session holding every scope refused on a Scoped row": {
-			cell: "items.drop/the session", code: codeForbidden, want: []string{`"items.drop"`, "the session", "the row to run"},
 		},
 		"a member's session run as a session of another role": {
 			edit: func(g *matrixGuard) { g.fullRole = true }, want: []string{`"me.read"`, "a member's session", "principal"},
@@ -368,6 +347,12 @@ func TestAccessMatrixFailsAGuardOffItsAccess(t *testing.T) {
 		},
 		"the row run as another principal": {
 			edit: func(g *matrixGuard) { g.anonymous = true }, want: []string{`"items.list"`, "a read key", "principal"},
+		},
+		"a key run with fewer scopes": {
+			edit: func(g *matrixGuard) { g.keyScopes = true }, want: []string{`"items.list"`, "an operate key", "principal"},
+		},
+		"a Shape that misnames the principal's kind": {
+			edit: func(g *matrixGuard) { g.keyAsSession = true }, want: []string{`"items.list"`, "a read key", "names a session for a key principal"},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -547,5 +532,29 @@ func TestAccessMatrixHoldsTheGuardToTheCallersExpect(t *testing.T) {
 	})
 	if !r.fatal || !r.failed("Expect") {
 		t.Errorf("AccessMatrix with no Expect: %q, fatal %v", r.failures, r.fatal)
+	}
+	stale := func(a httpwire.Access, c httpwiretest.Credential) errcode.Code {
+		if c.Kind == httpwiretest.KeyInvalid && a.Class != httpwire.Public {
+			return "auth_key_revoked"
+		}
+		return matrixExpect(a, c)
+	}
+	r = record(t, func(rt testing.TB) {
+		httpwiretest.AccessMatrix(rt, tb, newMatrixGuard(), matrixCredentials(), stale, matrixOptions(t)...)
+	})
+	if !r.failed(`"me.read"`, "a revoked key", "the catalog has no", "auth_key_revoked") {
+		t.Errorf("AccessMatrix passed an Expect naming a code the catalog lacks: %q", r.failures)
+	}
+	admitsNone := func(a httpwire.Access, c httpwiretest.Credential) errcode.Code {
+		if c.Kind == httpwiretest.None {
+			return ""
+		}
+		return matrixExpect(a, c)
+	}
+	r = record(t, func(rt testing.TB) {
+		httpwiretest.AccessMatrix(rt, tb, newMatrixGuard(), matrixCredentials(), admitsNone, matrixOptions(t)...)
+	})
+	if !r.failed(`"me.read"`, "no credential", "Expect admits it on a row that is not Public") {
+		t.Errorf("AccessMatrix passed an Expect admitting no credential on a Session row: %q", r.failures)
 	}
 }

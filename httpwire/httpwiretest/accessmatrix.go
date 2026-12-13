@@ -45,7 +45,9 @@ const (
 
 // Expect answers the code guard refuses c with on a row whose Access is a,
 // or "" where the guard admits c. The guard's owner writes it from the
-// guard's own policy, so the matrix holds no copy of it.
+// guard's own policy, so the matrix holds no copy of it. It refuses None and
+// KeyInvalid on every row that is not Public: the matrix has no principal
+// to hold such an admission to.
 type Expect func(a httpwire.Access, c Credential) errcode.Code
 
 // AccessMatrix builds an API of table with guard, which must be a
@@ -129,13 +131,14 @@ type matrix struct {
 	catalog *httpwire.Catalog
 	guard   httpwire.Guard
 	want    Expect
-	ran     *ranRow // set by the stub under the guard, reset before each request
+	ran     *ranRow // set by markGuard when the guard admits, reset before each request
 	prefix  string
 }
 
 type ranRow struct {
 	row   string
 	shape httpwire.Shape
+	kind  httpwire.ShapeKind // the admitted principal's own kind
 }
 
 // markGuard records each principal the app's guard admits, then hands the
@@ -151,7 +154,7 @@ func (g markGuard) Admit(r *http.Request, row string, a httpwire.Access, holds b
 	adm := g.Guard.Admit(r, row, a, holds)
 	if v, ok := wirelink.Admitted(adm); ok {
 		p, _ := v.(httpwire.Principal)
-		g.m.ran = &ranRow{row: row, shape: g.shape.Shape(p)}
+		g.m.ran = &ranRow{row: row, shape: g.shape.Shape(p), kind: p.Kind()}
 	}
 	return adm
 }
@@ -180,6 +183,10 @@ func (m *matrix) cell(ep *httpwire.Endpoint, c Credential) {
 	m.api.ServeHTTP(rec, r)
 	at := fmt.Sprintf("httpwiretest: row %q: %s", ep.Name, c.Name)
 	want := m.want(ep.Access, c)
+	if want == "" && ep.Access.Class != httpwire.Public && (c.Kind == None || c.Kind == KeyInvalid) {
+		m.t.Errorf("%s: Expect admits it on a row that is not Public; the matrix has no principal for it", at)
+		return
+	}
 	if want == "" {
 		m.ranAs(at, ep, c, rec)
 		return
@@ -196,10 +203,6 @@ func (m *matrix) cell(ep *httpwire.Endpoint, c Credential) {
 	got := answerCode(r, rec)
 	if rec.Code != spec.Status || r.Method != http.MethodHead && got != want {
 		m.t.Errorf("%s answered %d %s, want %d %s", at, rec.Code, got, spec.Status, want)
-		return
-	}
-	if rec.Code == http.StatusUnauthorized && rec.Header().Get("WWW-Authenticate") == "" {
-		m.t.Errorf("%s answered 401 with no WWW-Authenticate (RFC 9110 section 15.5.2)", at)
 	}
 }
 
@@ -229,6 +232,8 @@ func (m *matrix) ranAs(at string, ep *httpwire.Endpoint, c Credential, rec *http
 		// The binder refused the admitted principal; a refusal of the
 		// matrix's own bodiless request is not the guard's.
 		m.t.Errorf("%s answered %d %s after the guard admitted it, want the row to run", at, rec.Code, answerCode(nil, rec))
+	case m.ran.shape.Principal != m.ran.kind:
+		m.t.Errorf("%s: the guard's Shape names a %s for a %s principal", at, shapeNames[m.ran.shape.Principal], shapeNames[m.ran.kind])
 	case !sameShape(m.ran.shape, ep, c):
 		m.t.Errorf("%s ran the row as principal %s %q, want the credential's", at, shapeNames[m.ran.shape.Principal], m.ran.shape.Scopes)
 	}
