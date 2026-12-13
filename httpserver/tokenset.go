@@ -25,12 +25,12 @@ type TokenSet struct {
 	positions []int
 }
 
-// TokenSetRefusals holds the positions NewTokenSet dropped, ascending and
-// zero-based, never their text, and the instant it ran.
+// TokenSetRefusals holds the positions NewTokenSet refused in tokens,
+// ascending and zero-based, never their text, and the instant it ran.
 type TokenSetRefusals struct {
 	// Since is the instant NewTokenSet ran, in UTC, whole seconds.
 	Since time.Time
-	// Positions are the dropped tokens' indexes in tokens.
+	// Positions holds positions in tokens.
 	Positions []int
 }
 

@@ -87,13 +87,33 @@ func TestParseHostSettingRefusalsCarryNoEntryText(t *testing.T) {
 		t.Fatalf("ParseHostSetting = active %v, refused %v; want an active policy refusing position 1", p.Active(), refused.Setting)
 	}
 	for subject, v := range map[string]any{"HostSettingRefusals": refused, "HostPolicy": p} {
-		assertNoPlant(t, subject, renderings(v), cred)
-		var found []string
-		walkStrings(reflect.ValueOf(v), 0, &found)
-		for _, s := range found {
-			if strings.Contains(s, cred) {
-				t.Errorf("a field walk of the %s reaches the planted entry: %q", subject, s)
-			}
+		assertNoPlantReachable(t, subject, v, cred)
+	}
+}
+
+// TestNewTokenSetRefusalsCarryNoTokenText is the same proof over NewTokenSet,
+// whose every entry is a credential.
+func TestNewTokenSetRefusalsCarryNoTokenText(t *testing.T) {
+	cred := plantedCred()
+	set, refused := NewTokenSet([]string{"kept-token", " " + cred})
+	if !slices.Equal(refused.Positions, []int{1}) || set.Len() != 1 {
+		t.Fatalf("NewTokenSet = %d kept, refused %v; want 1 kept, position 1 refused", set.Len(), refused.Positions)
+	}
+	for subject, v := range map[string]any{"TokenSetRefusals": refused, "TokenSet": set} {
+		assertNoPlantReachable(t, subject, v, cred)
+	}
+}
+
+// assertNoPlantReachable fails when a rendering of v, or a string field walk
+// under it, carries the planted entry.
+func assertNoPlantReachable(t *testing.T, subject string, v any, planted string) {
+	t.Helper()
+	assertNoPlant(t, subject, renderings(v), planted)
+	var found []string
+	walkStrings(reflect.ValueOf(v), 0, &found)
+	for _, s := range found {
+		if strings.Contains(s, planted) {
+			t.Errorf("a field walk of the %s reaches the planted entry: %q", subject, s)
 		}
 	}
 }
