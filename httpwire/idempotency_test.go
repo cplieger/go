@@ -294,9 +294,9 @@ func buildKeyedDoc(t testing.TB, io httpwire.IdempotencyOptions, edit func(*http
 }
 
 // policy is a Keyed operation's x-idempotency: the window in seconds, the
-// fixed scope, join and kept members, and extra (result).
+// fixed scope and kept members, and extra (result).
 func policy(windowS int, extra map[string]any) map[string]any {
-	p := map[string]any{"window_s": windowS, "scope": "credential,operation", "concurrent": "join", "kept": "success_and_refusals"}
+	p := map[string]any{"window_s": windowS, "scope": "credential,operation", "kept": "success_and_refusals"}
 	maps.Copy(p, extra)
 	return p
 }
@@ -607,8 +607,8 @@ func TestWhatIsKept(t *testing.T) {
 		runs int
 	}{
 		{"full", "queue_full", 1},
-		{"lost", "outcome_unknown", 1},
-		{"broken", "outcome_unknown", 1},
+		{"lost", "outcome_unknown", 2},
+		{"broken", "outcome_unknown", 2},
 		{"ok", "", 1},
 	} {
 		t.Run(tc.kind, func(t *testing.T) {
@@ -622,11 +622,9 @@ func TestWhatIsKept(t *testing.T) {
 	}
 }
 
-// A JSON row's answer is captured whole within MaxAnswer, so one past it,
-// a refusal of the row's own included, fails the capture: the run answers
-// outcome_unknown and holds the slot.
 // A refusal past MaxAnswer fails the binder's capture, an unknown outcome;
-// a success past it is refused by KeepAnswer, so its run commits nothing.
+// a success past it is refused by KeepAnswer, so its run commits nothing
+// and a resend runs once more.
 func TestAnAnswerPastMaxAnswerIsNeverKept(t *testing.T) {
 	kf := newKeyed(t, httpwire.IdempotencyOptions{MaxAnswer: kib}, nil)
 	fields := make([]errcode.Field, 10)
@@ -648,8 +646,8 @@ func TestAnAnswerPastMaxAnswerIsNeverKept(t *testing.T) {
 			key := testKey(strings.ReplaceAll(name, " ", "_"))
 			first := kf.quickJob(key)
 			again := kf.quickJob(key)
-			if codeOf(t, first) != tc.first || codeOf(t, again) != "outcome_unknown" || kf.runsOf("jobs.quick")-before != 1 {
-				t.Errorf("answered %q, then %q after %d runs, want %q, then outcome_unknown after 1", codeOf(t, first), codeOf(t, again), kf.runsOf("jobs.quick")-before, tc.first)
+			if codeOf(t, first) != tc.first || codeOf(t, again) != tc.first || kf.runsOf("jobs.quick")-before != 2 {
+				t.Errorf("answered %q, then %q after %d runs, want %q twice after 2", codeOf(t, first), codeOf(t, again), kf.runsOf("jobs.quick")-before, tc.first)
 			}
 		})
 	}
@@ -816,8 +814,8 @@ func TestMaxAnswerIsTheLargestBodyKept(t *testing.T) {
 		first := kf.quickJob(testKey("over"))
 		before := kf.runsOf("jobs.quick")
 		again := kf.quickJob(testKey("over"))
-		if codeOf(t, first) != "internal_not_run" || codeOf(t, again) != "outcome_unknown" || kf.runsOf("jobs.quick") != before {
-			t.Errorf("answered %q, then %q after %d more runs, want internal_not_run, then outcome_unknown and no second run", codeOf(t, first), codeOf(t, again), kf.runsOf("jobs.quick")-before)
+		if codeOf(t, first) != "internal_not_run" || codeOf(t, again) != "internal_not_run" || kf.runsOf("jobs.quick") != before+1 {
+			t.Errorf("answered %q, then %q after %d more runs, want internal_not_run twice, the resend run once more", codeOf(t, first), codeOf(t, again), kf.runsOf("jobs.quick")-before)
 		}
 	})
 }

@@ -408,3 +408,24 @@ func TestTheTwoMethodStore(t *testing.T) {
 		t.Error("KeptAnswer has no Credential [32]byte")
 	}
 }
+
+// One claim per (row, key) and a count per request leave no hold, join,
+// wait on a lookup or reserve of lookup-only claims, and the per-credential
+// count is a constant (replay-record "Admission and settlement", "The kept
+// answer"), so nothing publishes how a concurrent duplicate is met.
+func TestOneClaimPerKey(t *testing.T) {
+	declared := packageDecls(t)
+	for _, name := range []string{"OutcomeJoined", "API.join", "API.held", "API.heldRecord", "claimState", "claimHeld", "claimJoin", "claimWait", "spareCred", "spareAll", "keyedRuns.publish", "keyedRuns.endLookup"} {
+		if path, ok := declared[name]; ok {
+			t.Errorf("%s: %s is still declared", path, name)
+		}
+	}
+	for typ, field := range map[reflect.Type]string{
+		reflect.TypeFor[httpwire.IdempotencyOptions](): "MaxPerCredential",
+		reflect.TypeFor[httpwire.IdempotencyPolicy]():  "Concurrent",
+	} {
+		if _, ok := typ.FieldByName(field); ok {
+			t.Errorf("%s still has %s", typ, field)
+		}
+	}
+}

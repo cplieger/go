@@ -110,7 +110,6 @@
         ],
         "summary": "Act keyed",
         "x-idempotency": {
-          "concurrent": "join",
           "kept": "success_and_refusals",
           "scope": "credential,operation",
           "window_s": 600

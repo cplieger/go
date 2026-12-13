@@ -7,9 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"strconv"
 	"strings"
-	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -126,10 +124,8 @@ func TestNewRefusesIdempotencyOptionsOutOfBounds(t *testing.T) {
 		opts httpwire.IdempotencyOptions
 		want string
 	}{
-		"a small MaxAnswer":      {httpwire.IdempotencyOptions{MaxAnswer: kib - 1}, "MaxAnswer"},
-		"a large MaxAnswer":      {httpwire.IdempotencyOptions{MaxAnswer: mib + 1}, "MaxAnswer"},
-		"a negative count":       {httpwire.IdempotencyOptions{MaxPerCredential: -1}, "MaxPerCredential"},
-		"a count past the store": {httpwire.IdempotencyOptions{MaxPerCredential: 10_001}, "MaxPerCredential"},
+		"a small MaxAnswer": {httpwire.IdempotencyOptions{MaxAnswer: kib - 1}, "MaxAnswer"},
+		"a large MaxAnswer": {httpwire.IdempotencyOptions{MaxAnswer: mib + 1}, "MaxAnswer"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, _, err := buildKeyed(t, tc.opts, nil)
@@ -140,8 +136,8 @@ func TestNewRefusesIdempotencyOptionsOutOfBounds(t *testing.T) {
 	}
 	for name, opts := range map[string]httpwire.IdempotencyOptions{
 		"the defaults":    {},
-		"the low bounds":  {MaxAnswer: kib, MaxPerCredential: 1},
-		"the high bounds": {MaxAnswer: mib, MaxPerCredential: 10_000},
+		"the low bounds":  {MaxAnswer: kib},
+		"the high bounds": {MaxAnswer: mib},
 	} {
 		t.Run("accepts "+name, func(t *testing.T) {
 			if _, _, err := buildKeyed(t, opts, nil); err != nil {
@@ -318,49 +314,6 @@ func TestAnswerCommittedThroughIdempotencyIsReplayed(t *testing.T) {
 		}
 		if _, ok := httpwire.Idempotency(t.Context()); ok {
 			t.Error("Idempotency answered true outside a handler")
-		}
-	})
-}
-
-// MaxPerCredential counts a credential's runs in flight; a settled run
-// frees its count, so sequential successes past it run.
-func TestStoreFullAtTheCredentialsRunsInFlight(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		kf := newKeyed(t, httpwire.IdempotencyOptions{MaxPerCredential: 2}, nil)
-		release := make(chan struct{})
-		var mu sync.Mutex
-		gated := true
-		kf.quick = func(_ context.Context, c httpwire.Call[noP, noQ, jobBody, noH]) (jobAnswer, error) {
-			mu.Lock()
-			g := gated
-			mu.Unlock()
-			if g {
-				<-release
-			}
-			return jobAnswer{ID: c.Body.Kind}, nil
-		}
-		a := asCredential("s:a")
-		var wg sync.WaitGroup
-		for i := range 2 {
-			wg.Go(func() { kf.quickJob(testKey("held"+strconv.Itoa(i)), a...) })
-		}
-		synctest.Wait()
-		rec := kf.quickJob(testKey("3"), a...)
-		if rec.Code != http.StatusServiceUnavailable || codeOf(t, rec) != "idempotency_store_full" || rec.Header().Get("Retry-After") != "60" || kf.runsOf("jobs.quick") != 2 {
-			t.Errorf("a third key in flight answered %d %s Retry-After %q after %d runs, want 503 idempotency_store_full, Retry-After 60, no run", rec.Code, rec.Body, rec.Header().Get("Retry-After"), kf.runsOf("jobs.quick"))
-		}
-		mu.Lock()
-		gated = false
-		mu.Unlock()
-		if rec := kf.quickJob(testKey("1"), asCredential("s:b")...); rec.Code != http.StatusOK {
-			t.Errorf("another credential answered %d %s, want its run", rec.Code, rec.Body)
-		}
-		close(release)
-		wg.Wait()
-		for i := range 5 {
-			if rec := kf.quickJob(testKey("seq"+strconv.Itoa(i)), a...); rec.Code != http.StatusOK {
-				t.Errorf("sequential key %d answered %d %s, want its run", i, rec.Code, rec.Body)
-			}
 		}
 	})
 }

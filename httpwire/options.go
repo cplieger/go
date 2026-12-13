@@ -21,8 +21,8 @@ type options struct {
 	floor       *ClientFloor
 	sealer      *sealed.Sealer
 	logger      *slog.Logger
-	schema      []byte
 	idem        IdempotencyOptions
+	schema      []byte
 	keyRateSet  bool
 	schemaSet   bool
 	sealerSet   bool

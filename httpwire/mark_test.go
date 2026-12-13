@@ -9,6 +9,7 @@ import (
 	"testing"
 	"testing/synctest"
 
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
 )
 
@@ -47,8 +48,9 @@ func TestAFaultAfterTheHandlerAnswersInternalError(t *testing.T) {
 	}
 }
 
-// A Keyed row whose Load panics answers internal_not_run, to the arrival
-// and every waiter on its lookup, and releases the claim, so a resend runs.
+// A Keyed row whose Load panics answers internal_not_run and releases the
+// claim, so a resend runs; an arrival during that lookup answers
+// idempotency_in_flight.
 func TestALookupThatPanicsRunsNothing(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		g := newStoreGate("p")
@@ -69,9 +71,9 @@ func TestALookupThatPanicsRunsNothing(t *testing.T) {
 		synctest.Wait()
 		close(g.open)
 		wg.Wait()
-		for i, rec := range recs {
-			if rec.Code != http.StatusInternalServerError || codeOf(t, rec) != "internal_not_run" {
-				t.Errorf("request %d answered %d %s, want 500 internal_not_run", i, rec.Code, rec.Body)
+		for i, want := range []errcode.Code{"internal_not_run", "idempotency_in_flight"} {
+			if codeOf(t, recs[i]) != want {
+				t.Errorf("request %d answered %d %s, want %s", i, recs[i].Code, recs[i].Body, want)
 			}
 		}
 		if kf.runsOf("jobs.quick") != 0 {

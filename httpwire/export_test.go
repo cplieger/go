@@ -73,3 +73,7 @@ func DecodeBodyAs(t reflect.Type, body []byte) (any, []errcode.Field) {
 	v, refused, _ := decodeAs(t, body, false)
 	return v, refused
 }
+
+// SetKeyedCaps sets a's caps on Keyed requests in flight, per credential
+// and overall, before a serves.
+func SetKeyedCaps(a *API, perCred, all int) { a.idem.perCred, a.idem.all = perCred, all }

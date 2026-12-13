@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"github.com/cplieger/go/errcode"
@@ -23,8 +22,8 @@ func TestASuccessWithNoRecordIsAnUnknownOutcome(t *testing.T) {
 	if first.Code != http.StatusBadGateway || codeOf(t, first) != "outcome_unknown" {
 		t.Errorf("the run answered %d %q, want 502 outcome_unknown", first.Code, first.Body)
 	}
-	if codeOf(t, again) != "outcome_unknown" || kf.runsOf("jobs.quick") != 1 {
-		t.Errorf("a resend answered %q after %d runs, want outcome_unknown from the hold after 1", codeOf(t, again), kf.runsOf("jobs.quick"))
+	if codeOf(t, again) != "outcome_unknown" || kf.runsOf("jobs.quick") != 2 {
+		t.Errorf("a resend answered %q after %d runs, want it run once more, committing nothing again", codeOf(t, again), kf.runsOf("jobs.quick"))
 	}
 	if !kf.log.has("ERROR", "handler returned success without a confirmed replay record") {
 		t.Errorf("logs %q lack the success without a record", kf.log.all())
@@ -72,9 +71,11 @@ func TestAKeptRefusalIsConfirmedBeforeItIsSent(t *testing.T) {
 	}
 }
 
-// Each case settles with no record this run wrote, so the leader and every
-// later request on the key answer outcome_unknown and the handler runs once.
-func TestSettlementHoldsTheSlot(t *testing.T) {
+// Each case settles with no record this run wrote, so the run answers
+// outcome_unknown, and a resend is an ordinary arrival: it meets the record
+// the store holds, or runs once more (replay-record "Admission and
+// settlement").
+func TestSettlementWithNoOwnRecordIsAnUnknownOutcome(t *testing.T) {
 	committed := func(edit func(*httpwire.KeptAnswer)) func(*keyedFixture) {
 		return func(kf *keyedFixture) {
 			kf.noCommit = true
@@ -88,39 +89,41 @@ func TestSettlementHoldsTheSlot(t *testing.T) {
 		}
 	}
 	for name, tc := range map[string]struct {
-		opts httpwire.IdempotencyOptions
-		edit func(*keyedFixture)
+		opts  httpwire.IdempotencyOptions
+		edit  func(*keyedFixture)
+		again errcode.Code // what the resend answers, "" for a success
+		runs  int          // the runs after the resend
 	}{
 		"Confirm fails": {opts: httpwire.IdempotencyOptions{Store: &faultStore{memStore: newMemStore(), confirm: errors.New("disk full")}}, edit: func(kf *keyedFixture) {
 			kf.noCommit = true
-		}},
+		}, again: "outcome_unknown", runs: 2},
 		"an error matching no code": {edit: func(kf *keyedFixture) {
 			kf.quick = func(context.Context, httpwire.Call[noP, noQ, jobBody, noH]) (jobAnswer, error) {
 				return jobAnswer{}, errors.New("the queue's file is locked")
 			}
-		}},
+		}, again: "outcome_unknown", runs: 2},
 		"a returned library code": {edit: func(kf *keyedFixture) {
 			kf.quick = func(context.Context, httpwire.Call[noP, noQ, jobBody, noH]) (jobAnswer, error) {
 				return jobAnswer{}, &httpwire.Error{Code: "store_unavailable", Message: "the queue's store did not answer"}
 			}
-		}},
+		}, again: "outcome_unknown", runs: 2},
 		"a panic before commit": {edit: func(kf *keyedFixture) {
 			kf.quick = func(context.Context, httpwire.Call[noP, noQ, jobBody, noH]) (jobAnswer, error) { panic("boom") }
-		}},
+		}, again: "outcome_unknown", runs: 2},
 		"a capture past MaxAnswer": {opts: httpwire.IdempotencyOptions{MaxAnswer: kib}, edit: func(kf *keyedFixture) {
 			kf.noCommit = true
 			padded(kf, 2*kib)
-		}},
+		}, again: "outcome_unknown", runs: 2},
 		"a second KeepAnswer": {edit: func(kf *keyedFixture) {
 			kf.quick = func(ctx context.Context, _ httpwire.Call[noP, noQ, jobBody, noH]) (jobAnswer, error) {
 				httpwire.KeepAnswer(ctx, jobAnswer{ID: "one"}, nil)
 				httpwire.KeepAnswer(ctx, jobAnswer{ID: "two"}, nil)
 				return jobAnswer{ID: "two"}, nil
 			}
-		}},
-		"an Unconfirmed record":      {edit: committed(func(a *httpwire.KeptAnswer) { a.Unconfirmed, a.Body = true, nil })},
-		"a record another run wrote": {edit: committed(func(a *httpwire.KeptAnswer) { a.RunID = "another-run" })},
-		"a record past its Expires":  {edit: committed(func(a *httpwire.KeptAnswer) { a.Expires = time.Now().Add(-time.Second) })},
+		}, again: "outcome_unknown", runs: 2},
+		"an Unconfirmed record":      {edit: committed(func(a *httpwire.KeptAnswer) { a.Unconfirmed, a.Body = true, nil }), again: "idempotency_record_stale", runs: 1},
+		"a record another run wrote": {edit: committed(func(a *httpwire.KeptAnswer) { a.RunID = "another-run" }), again: "", runs: 1},
+		"a record past its Expires":  {edit: committed(func(a *httpwire.KeptAnswer) { a.Expires = time.Now().Add(-time.Second) }), again: "outcome_unknown", runs: 2},
 	} {
 		t.Run(name, func(t *testing.T) {
 			kf := newKeyed(t, tc.opts, nil)
@@ -130,54 +133,44 @@ func TestSettlementHoldsTheSlot(t *testing.T) {
 			if first.Code != http.StatusBadGateway || codeOf(t, first) != "outcome_unknown" || strings.Contains(first.Body.String(), "kept") {
 				t.Errorf("the run answered %d %q, want 502 outcome_unknown with no kept content", first.Code, first.Body)
 			}
-			if codeOf(t, again) != "outcome_unknown" || kf.runsOf("jobs.quick") != 1 {
-				t.Errorf("a resend answered %q after %d runs, want outcome_unknown after 1", codeOf(t, again), kf.runsOf("jobs.quick"))
+			if codeOf(t, again) != tc.again || kf.runsOf("jobs.quick") != tc.runs {
+				t.Errorf("a resend answered %d %q after %d runs, want %q after %d", again.Code, again.Body, kf.runsOf("jobs.quick"), tc.again, tc.runs)
 			}
 		})
 	}
 }
 
-func TestAHeldKeyReplaysTheRecordItsRunCommitted(t *testing.T) {
-	s := &faultStore{memStore: newMemStore(), confirm: errors.New("disk full")}
-	kf := newKeyed(t, httpwire.IdempotencyOptions{Store: s}, nil)
-	kf.quick = func(context.Context, httpwire.Call[noP, noQ, jobBody, noH]) (jobAnswer, error) {
-		return jobAnswer{ID: "one"}, nil
-	}
-	first := kf.quickJob(testKey("r"))
-	s.confirm = nil
-	again := kf.quickJob(testKey("r"))
-	if codeOf(t, first) != "outcome_unknown" {
-		t.Errorf("the run answered %d %q, want outcome_unknown from the failed Confirm", first.Code, first.Body)
-	}
-	if again.Code != http.StatusOK || again.Body.String() != quickOne || kf.runsOf("jobs.quick") != 1 {
-		t.Errorf("a resend answered %d %q after %d runs, want the committed record %q after 1", again.Code, again.Body, kf.runsOf("jobs.quick"), quickOne)
-	}
-}
-
-// With MaxPerCredential 1, a second key runs only once the replay has
-// released the first key's hold.
-func TestAHeldKeysReplayReleasesTheHold(t *testing.T) {
-	s := &faultStore{memStore: newMemStore(), confirm: errors.New("disk full")}
-	kf := newKeyed(t, httpwire.IdempotencyOptions{Store: s, MaxPerCredential: 1}, nil)
-	kf.quickJob(testKey("a"))
-	s.confirm = nil
-	if full := kf.quickJob(testKey("b")); codeOf(t, full) != "idempotency_store_full" {
-		t.Fatalf("a second key under the hold answered %q, want idempotency_store_full", full.Body)
-	}
-	kf.quickJob(testKey("a"))
-	if rec := kf.quickJob(testKey("b")); rec.Code != http.StatusOK || kf.runsOf("jobs.quick") != 2 {
-		t.Errorf("the second key answered %d %q after %d runs, want its run once the hold was released", rec.Code, rec.Body, kf.runsOf("jobs.quick"))
-	}
-}
-
-func TestAHeldKeyWhoseLoadFailsIsAnUnknownOutcome(t *testing.T) {
-	s := &faultStore{memStore: newMemStore(), confirm: errors.New("disk full")}
-	kf := newKeyed(t, httpwire.IdempotencyOptions{Store: s}, nil)
-	kf.quickJob(testKey("u"))
-	s.load = errors.New("disk gone")
-	again := kf.quickJob(testKey("u"))
-	if codeOf(t, again) != "outcome_unknown" || kf.runsOf("jobs.quick") != 1 || !kf.log.has("ERROR", "held key", "error_type=") {
-		t.Errorf("a resend answered %q after %d runs, log %q; want outcome_unknown after 1 and an ERROR line", again.Body, kf.runsOf("jobs.quick"), kf.log.all())
+// A Confirm failing after the handler committed answers outcome_unknown,
+// and the next same-key request replays the record with one effect; while
+// the store fails, a resend's lookup answers store_unavailable and runs
+// nothing (replay-record "Tests" "Settlement").
+func TestAResendAfterAFailedConfirm(t *testing.T) {
+	for name, tc := range map[string]struct {
+		load error
+		want errcode.Code
+	}{
+		"the store reads again": {want: ""},
+		"the store still fails": {load: errors.New("disk gone"), want: "store_unavailable"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := &faultStore{memStore: newMemStore(), confirm: errors.New("disk full")}
+			kf := newKeyed(t, httpwire.IdempotencyOptions{Store: s}, nil)
+			kf.quick = func(context.Context, httpwire.Call[noP, noQ, jobBody, noH]) (jobAnswer, error) {
+				return jobAnswer{ID: "one"}, nil
+			}
+			first := kf.quickJob(testKey("r"))
+			s.confirm, s.load = nil, tc.load
+			again := kf.quickJob(testKey("r"))
+			if codeOf(t, first) != "outcome_unknown" {
+				t.Errorf("the run answered %d %q, want outcome_unknown from the failed Confirm", first.Code, first.Body)
+			}
+			if codeOf(t, again) != tc.want || kf.runsOf("jobs.quick") != 1 {
+				t.Errorf("a resend answered %d %q after %d runs, want %q after 1", again.Code, again.Body, kf.runsOf("jobs.quick"), tc.want)
+			}
+			if tc.want == "" && again.Body.String() != quickOne {
+				t.Errorf("a resend answered %q, want the committed record %q", again.Body, quickOne)
+			}
+		})
 	}
 }
 
@@ -192,31 +185,6 @@ func TestAPanicAfterCommitAnswersTheRecord(t *testing.T) {
 	if first.Code != http.StatusOK || first.Body.String() != quickOne || again.Body.String() != quickOne || kf.runsOf("jobs.quick") != 1 {
 		t.Errorf("the run answered %d %q and a resend %q after %d runs, want the record both times after 1", first.Code, first.Body, again.Body, kf.runsOf("jobs.quick"))
 	}
-}
-
-func TestAWaiterGetsTheLeadersUnknownOutcome(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		kf := newKeyed(t, httpwire.IdempotencyOptions{}, nil)
-		release := make(chan struct{})
-		kf.quick = func(context.Context, httpwire.Call[noP, noQ, jobBody, noH]) (jobAnswer, error) {
-			<-release
-			panic("boom")
-		}
-		answers := make(chan *httptest.ResponseRecorder, 2)
-		for range 2 {
-			go func() { answers <- kf.quickJob(testKey("w")) }()
-			synctest.Wait()
-		}
-		close(release)
-		for range 2 {
-			if rec := <-answers; codeOf(t, rec) != "outcome_unknown" {
-				t.Errorf("answered %d %q, want outcome_unknown", rec.Code, rec.Body)
-			}
-		}
-		if kf.runsOf("jobs.quick") != 1 {
-			t.Errorf("%d runs, want the waiter never to claim again", kf.runsOf("jobs.quick"))
-		}
-	})
 }
 
 func TestAnArrivalWhoseContextEndedRunsNothing(t *testing.T) {
@@ -281,8 +249,9 @@ func TestAReturnedStaleVersionIsKept(t *testing.T) {
 }
 
 // An answer past MaxAnswer commits nothing: KeepAnswer answers
-// ErrAnswerTooLarge, latched whatever the handler returns, and the leader
-// answers internal_not_run while the slot holds.
+// ErrAnswerTooLarge, latched whatever the handler returns, and the run
+// answers internal_not_run; the next same-key request runs (replay-record
+// "Tests" "Overflow").
 func TestAnAnswerPastMaxAnswerCommitsNothing(t *testing.T) {
 	for name, ret := range map[string]func(error) error{
 		"the handler returns the error": func(err error) error { return err },
@@ -309,8 +278,8 @@ func TestAnAnswerPastMaxAnswerCommitsNothing(t *testing.T) {
 			if first.Code != http.StatusInternalServerError || codeOf(t, first) != "internal_not_run" {
 				t.Errorf("the run answered %d %q, want 500 internal_not_run", first.Code, first.Body)
 			}
-			if codeOf(t, again) != "outcome_unknown" || kf.runsOf("jobs.quick") != 1 {
-				t.Errorf("a resend answered %q after %d runs, want outcome_unknown from the hold after 1", codeOf(t, again), kf.runsOf("jobs.quick"))
+			if codeOf(t, again) != "internal_not_run" || kf.runsOf("jobs.quick") != 2 {
+				t.Errorf("a resend answered %q after %d runs, want it run once more", codeOf(t, again), kf.runsOf("jobs.quick"))
 			}
 			if !kf.log.has("ERROR", "MaxAnswer") {
 				t.Errorf("logs %q lack the answer past MaxAnswer", kf.log.all())
@@ -338,8 +307,8 @@ func TestAnEffectfulRefusalIsKeptOnlyAsItsHandlerCommits(t *testing.T) {
 		}
 		first := kf.quickJob(testKey("p"))
 		again := kf.quickJob(testKey("p"))
-		if codeOf(t, first) != "outcome_unknown" || codeOf(t, again) != "outcome_unknown" || kf.runsOf("jobs.quick") != 1 {
-			t.Errorf("the run and a resend answered %q and %q after %d runs, want outcome_unknown twice after 1", first.Body, again.Body, kf.runsOf("jobs.quick"))
+		if codeOf(t, first) != "outcome_unknown" || codeOf(t, again) != "outcome_unknown" || kf.runsOf("jobs.quick") != 2 {
+			t.Errorf("the run and a resend answered %q and %q after %d runs, want outcome_unknown twice, the resend run once more", first.Body, again.Body, kf.runsOf("jobs.quick"))
 		}
 		if ans, ok := kf.store.lastConfirm(); !ok || ans.Code != "job_partial" {
 			t.Errorf("Confirm was handed %+v, want the job_partial refusal", ans)

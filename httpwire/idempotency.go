@@ -96,7 +96,6 @@ type IdempotencyOutcome string
 // The outcomes an Observer is told of.
 const (
 	OutcomeReplayed IdempotencyOutcome = "replayed" // a kept answer was written again
-	OutcomeJoined   IdempotencyOutcome = "joined"   // the request waited for the run in flight and wrote its answer
 	OutcomeReused   IdempotencyOutcome = "reused"   // the key was held for another request
 )
 
@@ -117,9 +116,6 @@ type IdempotencyOptions struct {
 	// MaxAnswer is the largest body kept: 64 KiB when zero, else 1 KiB to
 	// 1 MiB. KeepAnswer refuses a larger one with ErrAnswerTooLarge.
 	MaxAnswer int
-	// MaxPerCredential bounds one credential's runs in flight: 1,000 when
-	// zero, else 1 to 10,000.
-	MaxPerCredential int
 }
 
 // WithIdempotency configures the Keyed rows; without it each default holds.
@@ -152,10 +148,9 @@ func Idempotency(ctx context.Context) (c IdempotencyCall, ok bool) {
 // IdempotencyPolicy is a Keyed row's published policy, its OpenAPI
 // operation's x-idempotency member.
 type IdempotencyPolicy struct {
-	Scope      string `json:"scope"`
-	Concurrent string `json:"concurrent"`
-	Kept       string `json:"kept"`
-	Result     string `json:"result,omitempty"`
+	Scope  string `json:"scope"`
+	Kept   string `json:"kept"`
+	Result string `json:"result,omitempty"`
 	// WindowS is the row's Window in whole seconds, rounded down.
 	WindowS int64 `json:"window_s"`
 }
@@ -168,11 +163,10 @@ func PolicyOf(ep *Endpoint) (p IdempotencyPolicy, ok bool) {
 		return IdempotencyPolicy{}, false
 	}
 	return IdempotencyPolicy{
-		WindowS:    int64(ep.Window / time.Second),
-		Scope:      "credential,operation",
-		Concurrent: "join",
-		Kept:       "success_and_refusals",
-		Result:     ep.Result,
+		WindowS: int64(ep.Window / time.Second),
+		Scope:   "credential,operation",
+		Kept:    "success_and_refusals",
+		Result:  ep.Result,
 	}, true
 }
 
@@ -185,31 +179,22 @@ const (
 	IdempotencyKeyMax = 255
 )
 
-const (
-	headerIdempotencyKey = "Idempotency-Key"
-	// maxEntries bounds the runs in flight across credentials.
-	maxEntries = 10_000
-)
+const headerIdempotencyKey = "Idempotency-Key"
 
 // idemLimits are IdempotencyOptions with each default filled in.
 type idemLimits struct {
 	maxAnswer int
-	perCred   int
 }
 
 // limits checks o against each bound, answering every refusal.
 func (o IdempotencyOptions) limits() (l idemLimits, problems []string) {
-	l = idemLimits{
-		maxAnswer: cmp.Or(o.MaxAnswer, 64<<10),
-		perCred:   cmp.Or(o.MaxPerCredential, 1000),
-	}
+	l = idemLimits{maxAnswer: cmp.Or(o.MaxAnswer, 64<<10)}
 	bound := func(name string, set bool, v, lo, hi int64, unit string) {
 		if set && (v < lo || v > hi) {
 			problems = append(problems, fmt.Sprintf("%s %d is outside %d to %d%s", name, v, lo, hi, unit))
 		}
 	}
 	bound("MaxAnswer", o.MaxAnswer != 0, int64(o.MaxAnswer), 1<<10, 1<<20, " bytes")
-	bound("MaxPerCredential", o.MaxPerCredential != 0, int64(o.MaxPerCredential), 1, maxEntries, "")
 	return l, problems
 }
 

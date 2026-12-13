@@ -131,14 +131,6 @@ func TestBinderLogsNoErrorText(t *testing.T) {
 			kf.quickJob(testKey("c"))
 			return kf.log.all()
 		}, []string{"ERROR", "row=jobs.quick", "error_type=*errors.errorString"}},
-		"a store's failed Load of a held key": {func(t *testing.T) []string {
-			s := &faultStore{memStore: newMemStore(), confirm: errors.New("disk full")}
-			kf := newKeyed(t, httpwire.IdempotencyOptions{Store: s}, nil)
-			kf.quickJob(testKey("h"))
-			s.load = secret
-			kf.quickJob(testKey("h"))
-			return kf.log.all()
-		}, []string{"ERROR", "held key", "error_type=*errors.errorString"}},
 		"a detail that does not encode": {func(t *testing.T) []string {
 			c := newCatalog(t, map[errcode.Code]httpwire.Spec{
 				"arr_leaky": {Status: http.StatusConflict, Remediation: "Retry.", Detail: reflect.TypeFor[leakyDetail]()},

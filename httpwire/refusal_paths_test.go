@@ -206,10 +206,11 @@ func newDriveWith(t *testing.T, edit func(tb *httpwire.Table)) *driveFixture {
 		Message: func(v string) string { return "install a client newer than " + v },
 	})
 	f.store = newMemStore()
-	c.opts["idempotency"] = httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: f.store, MaxPerCredential: 1, MaxAnswer: 1 << 10})
+	c.opts["idempotency"] = httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: f.store, MaxAnswer: 1 << 10})
 	f.log = &logSink{}
 	c.opts["logger"] = httpwire.WithLogger(slog.New(f.log))
 	api := c.mustBuild(t)
+	httpwire.SetKeyedCaps(api, 1, 10_000)
 	f.api = api
 	return f
 }
@@ -431,8 +432,9 @@ func driveRowFeatures(d *drove) {
 	driveKeyed(d)
 }
 
-// driveKeyed draws a Keyed write's codes; a credential runs one request at
-// a time and the store keeps at most 1 KiB of an answer.
+// driveKeyed draws a Keyed write's codes; a credential has one Keyed
+// request in flight at a time and the store keeps at most 1 KiB of an
+// answer.
 func driveKeyed(d *drove) {
 	const row = "jobs.start"
 	d.send(row, "unsupported_media_type", func(tg *rowTarget) {
@@ -488,12 +490,10 @@ func driveKeyed(d *drove) {
 	done := make(chan *httptest.ResponseRecorder)
 	go func() { done <- answer(d.f, claim) }()
 	synctest.Wait()
-	wait := func(extra ...string) func(*rowTarget) {
-		return func(tg *rowTarget) {
-			tg.header = append([]string{"Idempotency-Key", testKey("w"), hCred, "s:wait", hHandler, "block"}, extra...)
-		}
-	}
-	d.send(row, "idempotency_in_flight", wait())
+	// s:wait is at its cap of one, so another credential meets the claim.
+	d.send(row, "idempotency_in_flight", func(tg *rowTarget) {
+		tg.header = []string{"Idempotency-Key", testKey("w"), hCred, "s:inflight", hHandler, "block"}
+	})
 	d.send(row, "idempotency_store_full", func(tg *rowTarget) { tg.header = []string{"Idempotency-Key", testKey("2"), hCred, "s:wait"} })
 	close(d.f.release)
 	if rec := <-done; rec.Code != http.StatusAccepted {

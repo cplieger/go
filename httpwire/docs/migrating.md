@@ -2,16 +2,18 @@
 
 ## Upgrading to v1.0.0-dev.47
 
-This dev tag lets a row ask a recent full sign-in where it asked a recent step-up of any form, and cuts the idempotency store to two calls.
+This dev tag lets a row ask a recent full sign-in where it asked a recent step-up of any form, cuts the idempotency store to two calls, and holds one claim per row and key with no join or hold.
 
 ### Source
 
 1. `Access.RecentAuth` is a `Recency`, where it was a `bool`: write `RecentAuth: httpwire.RecentStepUp` where you wrote `RecentAuth: true`, and `httpwire.RecentFullSignIn` on a row a code step-up must not satisfy, such as rotating a key. A guard reads the form from the `Access` it is handed and answers a session past it with its recent-auth refusal: under access, call `RequireRecentFullAuth` for `RecentFullSignIn` and `RequireRecentAuth` for `RecentStepUp`. `Guard.Codes` answers the refusals of the form it is handed, and a row listing `PersonActions` now holds the guard's codes for both forms, since `PersonGuard.Person` may ask either. `Derive` refuses a `RecentAuth` past `RecentFullSignIn`. `httpwiretest.AccessMatrix` takes a `SessionStepUp` credential, a session that stepped up by a code only, which a `RecentFullSignIn` row refuses with `auth_recent_auth_required`, and `SessionRecent` is now a session that signed in in full recently.
 2. An `IdempotencyStore` of your own implements two calls, `Load(ctx, k)` and `Confirm(ctx, k, a, insert)`, with no time parameter: it keeps one record per `k.Sum()`, judges each record's `Expires` by its own wall clock and expires records itself. Delete its `Holder`, `Sweep`, `Mark` and `LatestExpiry` and their holder index, tombstones and mark. `k.Sum()` now hashes the row and key alone; the record's new `KeptAnswer.Credential` carries the credential's digest, which `KeepAnswer` fills. `HolderSum`, `CredentialSum` and `SlotGrace` are removed: a record ends at its `Expires`, after which the key runs as new.
+3. Delete `IdempotencyOptions.MaxPerCredential`: a credential's `Keyed` requests in flight are capped at 1,000, fixed, beside 10,000 overall, and each is counted until its answer is written. `OutcomeJoined` and `IdempotencyPolicy.Concurrent` are removed.
 
 ### Wire
 
-None.
+1. A request arriving while another on its row and key is looked up or run answers `idempotency_in_flight` at once, its `retry_after_ms` the first request's remaining budget, where it waited for the first run's answer. A resend after `outcome_unknown` replays the record its run committed or runs once more, where the key was held until the run's `Expires`.
+2. `x-idempotency` no longer carries `concurrent`, so every document with a `Keyed` row has a new `Wire-Version`.
 
 ### Stored state
 
