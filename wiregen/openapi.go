@@ -55,7 +55,7 @@ const (
 	schemaArray     = "array"
 	mediaJSON       = "application/json"
 	componentsRef   = "#/components/schemas/"
-	schemeAPIKey    = "apiKey"
+	schemeParam     = "apiKey"
 	schemeHTTP      = "http"
 	schemeMutualTLS = "mutualTLS"
 )

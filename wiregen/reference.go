@@ -346,7 +346,7 @@ func (b *refBuilder) components(root map[string]any) error {
 		if err != nil {
 			return err
 		}
-		if t := str(s, kwType); t != schemeHTTP && t != schemeAPIKey && t != schemeMutualTLS {
+		if t := str(s, kwType); t != schemeHTTP && t != schemeParam && t != schemeMutualTLS {
 			return noRendering(t, pointer("#/components/securitySchemes", name)+"/type")
 		}
 	}

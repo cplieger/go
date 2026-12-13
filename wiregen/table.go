@@ -142,9 +142,9 @@ func schemesByName(schemes []httpwire.Scheme) map[string]httpwire.Scheme {
 func schemeDocument(s httpwire.Scheme) map[string]any {
 	switch s.Kind {
 	case httpwire.SchemeAPIKeyCookie:
-		return map[string]any{kwType: schemeAPIKey, "in": "cookie", kwName: s.Param}
+		return map[string]any{kwType: schemeParam, "in": "cookie", kwName: s.Param}
 	case httpwire.SchemeAPIKeyHeader:
-		return map[string]any{kwType: schemeAPIKey, "in": inHeader, kwName: s.Param}
+		return map[string]any{kwType: schemeParam, "in": inHeader, kwName: s.Param}
 	case httpwire.SchemeBearer:
 		return map[string]any{kwType: schemeHTTP, "scheme": "bearer"}
 	case httpwire.SchemeMutualTLS:
