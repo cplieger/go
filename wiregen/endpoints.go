@@ -595,9 +595,6 @@ func scalarFields(e *endpoint, role string, wt Type, engine *astEngine) ([]argFi
 		} else if f.Kind == kindQuoted && f.Bounds.decimal != nil {
 			arg.check = f.Bounds
 		}
-		if f.Null {
-			return nil, fmt.Errorf("%s is an httpwire.Null; a URL argument is never null", at)
-		}
 		if !urlScalar(scalar) {
 			return nil, fmt.Errorf("%s is %s; a URL argument is a string, number, boolean, enum or time", at, scalar.TSType)
 		}

@@ -7,11 +7,12 @@ import (
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/wiregen/v3"
 	"github.com/cplieger/go/wiregen/v3/testdata/nulls"
+	"github.com/cplieger/go/wiregen/v3/testdata/table"
 )
 
 func nullsReg(t testing.TB) *testRegistry {
 	r := newEndpointRegistry(t, httpwire.Endpoint{
-		Name: "subscribe", Method: "POST", Path: "/api/subscribe",
+		Name: "push.subscribe", Method: "POST", Path: "/api/subscribe",
 		Request: typ[nulls.Subscribe](), Response: typ[nulls.Subscribe](),
 	})
 	r.Types = []wiregen.Type{wiregen.TypeRef[nulls.Subscribe]()}
@@ -89,9 +90,6 @@ func TestNullRefusals(t *testing.T) {
 			r.Types = []wiregen.Type{wiregen.TypeRef[nulls.NullConst]()}
 			return r
 		}, "an httpwire.Null can be null"},
-		"a Null query field": {func(t testing.TB) *testRegistry {
-			return newEndpointRegistry(t, httpwire.Endpoint{Name: "since", Method: "GET", Path: "/api/since", Query: typ[nulls.NullQuery]()})
-		}, "a URL argument is never null"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := tc.r(t).typesFile(t.Context()); err == nil || !strings.Contains(err.Error(), tc.want) {
@@ -99,4 +97,12 @@ func TestNullRefusals(t *testing.T) {
 			}
 		})
 	}
+	// A URL argument is never null: httpwire's Derive refuses a Null query
+	// field, so none reaches Generate.
+	t.Run("a Null query field", func(t *testing.T) {
+		_, err := httpwire.Derive(rowsTable(t, httpwire.Endpoint{Name: "items.since", Method: "GET", Path: "/api/since", Query: typ[nulls.NullQuery]()}), table.GuardCodes)
+		if want := `Query field "since" is httpwire.Null`; err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("Derive = %v, want a refusal %q", err, want)
+		}
+	})
 }

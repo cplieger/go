@@ -13,15 +13,18 @@ import (
 	"github.com/cplieger/go/wiregen/v3/testdata/table"
 )
 
-// rowsCatalog is httpwire's catalog with the codes the row tests list.
+// rowsCatalog is httpwire's catalog with the codes the row tests list and
+// the fixture guard's, which Derive holds to the catalog.
 func rowsCatalog(t testing.TB) *httpwire.Catalog {
 	t.Helper()
 	c, err := httpwire.NewCatalog(map[errcode.Code]httpwire.Spec{
-		"gone":         {Status: http.StatusGone, Remediation: "Read the list again."},
-		"removed":      {Status: http.StatusNotFound, Remediation: "The item was removed; read the list again.", NoEffect: true},
-		"item_unknown": {Status: http.StatusNotFound, Remediation: "Read the item list again."},
-		"job_capacity": {Status: http.StatusTooManyRequests, Remediation: "Wait for a running job to end.", NoEffect: true},
-		"2fa_required": {Status: http.StatusUnauthorized, Remediation: "Enter the code your authenticator shows."},
+		"gone":           {Status: http.StatusGone, Remediation: "Read the list again."},
+		"removed":        {Status: http.StatusNotFound, Remediation: "The item was removed; read the list again.", NoEffect: true},
+		"item_unknown":   {Status: http.StatusNotFound, Remediation: "Read the item list again."},
+		"job_capacity":   {Status: http.StatusTooManyRequests, Remediation: "Wait for a running job to end.", NoEffect: true},
+		"2fa_required":   {Status: http.StatusUnauthorized, Remediation: "Enter the code your authenticator shows."},
+		"auth_required":  {Status: http.StatusUnauthorized, Remediation: "Sign in, then retry.", NoEffect: true, PreLookup: true},
+		"auth_forbidden": {Status: http.StatusForbidden, Remediation: "Use a key with the scope this needs.", NoEffect: true, PreLookup: true},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -38,13 +41,14 @@ func newEndpointRegistry(t testing.TB, rows ...httpwire.Endpoint) *testRegistry 
 	return r
 }
 
-// withRows gives r the derived table of rows at the root, with the
-// fixture's document info, the fixture schemes the rows name and the
-// recording transport. A row with no Access is Public, and one with no
-// Summary or Description takes a placeholder, which Derive requires.
+// withRows gives r the table of rows at the root, derived with the fixture
+// guard's codes, with the fixture's document info, the fixture schemes the
+// rows name and the recording transport. A row with no Access is Public,
+// and one with no Summary or Description takes a placeholder, which Derive
+// requires.
 func withRows(t testing.TB, r *testRegistry, rows ...httpwire.Endpoint) *testRegistry {
 	t.Helper()
-	d, err := httpwire.Derive(rowsTable(t, rows...), nil)
+	d, err := httpwire.Derive(rowsTable(t, rows...), table.GuardCodes)
 	if err != nil {
 		t.Fatalf("Derive: %v", err)
 	}

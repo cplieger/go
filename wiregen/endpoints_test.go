@@ -13,6 +13,7 @@ import (
 	"github.com/cplieger/go/wiregen/v3/testdata/clash"
 	"github.com/cplieger/go/wiregen/v3/testdata/client"
 	"github.com/cplieger/go/wiregen/v3/testdata/crossref"
+	"github.com/cplieger/go/wiregen/v3/testdata/table"
 	"github.com/cplieger/go/wiregen/v3/testdata/unions"
 )
 
@@ -40,7 +41,7 @@ func TestEndpointTSNames(t *testing.T) {
 		wantErr string
 	}{
 		{"a TS global", []httpwire.Endpoint{get("global.this", "/api/x")}, `endpoint name "global.this" gives the TS name "globalThis", which is not a valid, unreserved TS identifier`},
-		{"two names give one TS name", []httpwire.Endpoint{get("a.b.c", "/api/x"), get("a.bC", "/api/y")}, "endpoints a.b.c and a.bC both take the TS name aBC"},
+		{"two names give one TS name", []httpwire.Endpoint{get("a.b_c", "/api/x"), get("a_b.c", "/api/y")}, "endpoints a.b_c and a_b.c both take the TS name aBC"},
 		{"a registered type's name", []httpwire.Endpoint{get("decode.item", "/api/x")}, "endpoint decode.item and type github.com/cplieger/go/wiregen/v3/testdata/client.Item both emit the TS identifier decodeItem"},
 		{"a client binding", []httpwire.Endpoint{get("decode.blob", "/api/x")}, "decodeBlob, which the client module already uses"},
 		{"two names collide on their types", []httpwire.Endpoint{get("x.read", "/api/x"), get("x.read.endpoint", "/api/y")}, "already uses"},
@@ -65,10 +66,10 @@ func TestPathsDifferOnlyInPlaceholders(t *testing.T) {
 // TestEndpointFieldCodes: a row's field code is one of errcode's eight or a
 // code of the row's union, so its client types the closed set; the eight are httpwire's FieldCodes, in their order.
 func TestEndpointFieldCodes(t *testing.T) {
-	e := get("a", "/api/a")
-	e.Errors = []errcode.Code{"gone"}
+	e := get("a.read", "/api/a")
+	e.Codes = []errcode.Code{"gone"}
 	out := mustGen(t, newEndpointRegistry(t, e).clientFile)
-	want := "export type AFieldCode = AError"
+	want := "export type AReadFieldCode = AReadError"
 	for _, c := range httpwire.FieldCodes() {
 		want += ` | "` + string(c) + `"`
 	}
@@ -183,8 +184,11 @@ func TestTSNameSnake(t *testing.T) {
 	}
 	requireGenerateError(t, newEndpointRegistry(t, get("toasts.mark_seen", "/api/a"), get("toasts.mark.seen", "/api/b")),
 		"wiregen: endpoints toasts.mark.seen and toasts.mark_seen both take the TS name toastsMarkSeen; rename one")
-	requireGenerateError(t, newEndpointRegistry(t, get("a.b__c", "/api/a")),
-		`wiregen: endpoint name "a.b__c" has an empty underscore-separated part`)
+	// httpwire's row-name grammar refuses an empty underscore-separated
+	// part, so no such name reaches Generate.
+	if _, err := httpwire.Derive(rowsTable(t, get("a.b__c", "/api/a")), table.GuardCodes); err == nil || !strings.Contains(err.Error(), `row "a.b__c": the name is not "<area>.<verb>"`) {
+		t.Errorf("Derive = %v, want the row-name refusal", err)
+	}
 }
 
 // TestNumberPathArgumentUnchecked: a number's string form is never "", "."

@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"reflect"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -87,18 +86,9 @@ func (g *generator) checkTableRegistry() (map[string]httpwire.Scheme, error) {
 	return schemesByName(g.Table.Schemes), nil
 }
 
-// checkClientHeader refuses a ClientHeader the transport sets or a browser's
-// fetch forbids a script to set: Derive holds a ClientHeader to httpwire's
-// owned headers only, and CheckHeaders reads the Fetch list only through a
-// struct field naming the header.
+// checkClientHeader refuses a ClientHeader the transport sets; Derive
+// refuses one httpwire owns or a browser's fetch forbids a script to set.
 func checkClientHeader(name string) error {
-	if name == "" {
-		return nil
-	}
-	probe := reflect.StructOf([]reflect.StructField{{Name: "V", Type: reflect.TypeFor[bool](), Tag: reflect.StructTag("header:" + strconv.Quote(name))}})
-	if err := httpwire.CheckHeaders(probe, ""); err != nil {
-		return fmt.Errorf("wiregen: the Table's ClientHeader %q: %w", name, err)
-	}
 	if transportSets(name) {
 		return fmt.Errorf("wiregen: the Table's ClientHeader %q is a header the transport sets", name)
 	}
