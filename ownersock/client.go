@@ -47,8 +47,8 @@ func osReason(err error) string {
 
 // Error is a [Client] failure with a stable code and a hint a command-line
 // tool can print as it is. Its cause matches with errors.Is and errors.As.
-// It holds no exported path or cause, so no rendering of the struct, such
-// as json.Marshal or %#v, shows the socket path the caller passed.
+// It holds no exported path or cause, so encoding/json, fmt's verbs and
+// slog's handlers show no socket path the caller passed.
 type Error struct {
 	cause error
 	Code  string

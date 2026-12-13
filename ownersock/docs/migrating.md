@@ -4,11 +4,11 @@ This page lists, newest first, what each release of ownersock asks you to change
 
 ## Upgrading to v1.1.0-dev.8
 
-`Error` no longer exports `Path` or `Err`, so no rendering of an `*Error`, such as `json.Marshal` or `%#v`, shows the socket path. Make these edits:
+`Error` no longer exports `Path` or `Err`, so `encoding/json`, `fmt`'s verbs and `slog`'s handlers show no socket path in an `*Error`. Make these edits:
 
 1. Delete every read of `Error.Path`. Use the path you passed to `Client`.
 2. Replace a read of `Error.Err` with `errors.Is` or `errors.As` on the error, which still reach the cause through `Unwrap`.
-3. Replace an `&ownersock.Error{...}` literal in a test with a real `Client` failure, since the cause field is unexported.
+3. Replace an `&ownersock.Error{...}` literal that sets `Err` or `Path` with a real `Client` failure, since the cause field is unexported. A literal that sets only `Code` and `Hint` still compiles.
 
 ## Upgrading to v1.1.0-dev.7
 

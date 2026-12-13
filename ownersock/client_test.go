@@ -130,12 +130,20 @@ func TestClientConn_aWriteAfterTheRefusalCarriesTheCode(t *testing.T) {
 				Conn:    closedConn{readErr: io.EOF, writeErr: os.NewSyscallError("write", writeErr)},
 				decided: make(chan struct{}),
 			}
-			if _, err := c.Read(make([]byte, 1)); err == nil {
+			_, rerr := c.Read(make([]byte, 1))
+			if rerr == nil {
 				t.Fatal("Read of a closed connection succeeded")
 			}
-			_, err := c.Write([]byte("POST /peer HTTP/1.1\r\n"))
-			if oerr, ok := errors.AsType[*Error](err); !ok || oerr.Code != CodePeerRefused {
-				t.Errorf("Write: %v, want %s", err, CodePeerRefused)
+			_, werr := c.Write([]byte("POST /peer HTTP/1.1\r\n"))
+			for op, err := range map[string]error{"Read": rerr, "Write": werr} {
+				if oerr, ok := errors.AsType[*Error](err); !ok || oerr.Code != CodePeerRefused {
+					t.Errorf("%s: %v, want %s", op, err, CodePeerRefused)
+				}
+				// The peer's close is the refusal's cause, and Unwrap is the
+				// only way to it.
+				if !errors.Is(err, io.EOF) {
+					t.Errorf("%s: errors.Is(%v, io.EOF) = false, want the cause kept", op, err)
+				}
 			}
 		})
 	}
@@ -216,7 +224,7 @@ func TestClient_aPathTooLongToDialCarriesNoCode(t *testing.T) {
 // reaches a message is visible in the test's output.
 const credSock = "api-key-AKIAIOSFODNN7EXAMPLE.sock"
 
-// TestCredentialShapedPath checks the ruling on every code Client answers: no
+// TestCredentialShapedPath checks the ruling on every code a dial answers: no
 // message, hint or rendering of the struct holds the socket path or its
 // name, and the operating system's reason still matches with errors.Is.
 func TestCredentialShapedPath(t *testing.T) {
