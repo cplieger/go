@@ -41,6 +41,7 @@ type Credential struct {
 // httpwire's own codes, which the binder answers after a guard admits.
 const (
 	codeNotRun          errcode.Code = "internal_not_run"
+	codeInternal        errcode.Code = "internal_error"
 	codeAccountMismatch errcode.Code = "account_mismatch"
 )
 
@@ -171,7 +172,7 @@ type personMarkGuard struct {
 // Person records a refusal, the guard's own answer after Admit.
 func (g personMarkGuard) Person(ctx context.Context, action string) error {
 	err := g.PersonGuard.Person(ctx, action)
-	if err != nil && g.m.ran != nil {
+	if err != nil {
 		g.m.ran.person = true
 	}
 	return err
@@ -201,6 +202,10 @@ func (m *matrix) cell(ep *httpwire.Endpoint, c Credential) {
 	}
 	if want == "" {
 		m.ranAs(at, ep, c, rec)
+		return
+	}
+	if want == codeNotRun || want == codeInternal || want == codeAccountMismatch {
+		m.t.Errorf("%s: Expect gives %s, which only the binder answers", at, want)
 		return
 	}
 	spec, ok := m.catalog.Lookup(want)

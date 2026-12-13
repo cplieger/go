@@ -28,6 +28,7 @@ Each case's request carries its own principal, built by the test. A HEAD answer'
 
 - where `expect` gives a code and the answer is not that code at the catalog's status, whether the guard refused it in `Admit` or in its `PersonGuard`'s `Person`, as a step-up is. An answer the binder or the row gives after the guard admitted it fails. A 401 without `WWW-Authenticate` fails here too, as the `internal_not_run` the binder answers it with;
 - where `expect` admits `None` or `KeyInvalid` on a row that is not `Public`;
+- where `expect` gives `internal_not_run`, `internal_error` or `account_mismatch`, codes only the binder answers;
 - where `expect` admits the credential and the guard does not admit it as the credential's principal (anonymous on a `Public` row, else a session or a key holding exactly its scopes, with a `Shape` that names the admitted principal's own kind), or the binder then refuses that principal with `internal_not_run` or `account_mismatch`, or the guard's `Person` refuses it. A refusal of the bodiless request itself passes.
 
 The guard must implement `httpwire.ShapeGuard`, whose `Shape` names each admitted principal. A table `New` refuses, or a nil `expect`, fails at once.

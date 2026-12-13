@@ -560,6 +560,18 @@ func TestAccessMatrixHoldsTheGuardToTheCallersExpect(t *testing.T) {
 	if !r.failed(`"me.read"`, "a revoked key", "Expect admits it on a row that is not Public") {
 		t.Errorf("AccessMatrix passed an Expect admitting a revoked key on a Session row: %q", r.failures)
 	}
+	binders := func(a httpwire.Access, c httpwiretest.Credential) errcode.Code {
+		if c.Kind == httpwiretest.None && a.Class != httpwire.Public {
+			return "internal_not_run"
+		}
+		return matrixExpect(a, c)
+	}
+	r = record(t, func(rt testing.TB) {
+		httpwiretest.AccessMatrix(rt, tb, newMatrixGuard(), matrixCredentials(), binders, matrixOptions(t)...)
+	})
+	if !r.failed(`"me.read"`, "no credential", "only the binder answers", "internal_not_run") {
+		t.Errorf("AccessMatrix passed an Expect naming a code only the binder answers: %q", r.failures)
+	}
 }
 
 // stepUpGuard is matrixGuard as a PersonGuard whose Person asks a
