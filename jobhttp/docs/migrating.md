@@ -2,9 +2,9 @@
 
 This page lists, newest first, what each release of jobhttp asks you to change. A release not listed here needs no change on your side.
 
-## Upgrading to v1.0.0-dev.N
+## Upgrading to v1.0.0-dev.19
 
-This dev tag serves the job rows as one `httpwire.Adapter`, reads a set of kinds on `jobs.list` and `jobs.history`, and refuses a set naming a kind the caller may not read with `403 auth_forbidden`. It requires the httpwire release that adds `Adapter` and scheduler/v3 v3.0.0-dev.7, whose `Records.History` reads a set of kinds; take scheduler's own steps for that release first.
+This dev tag serves the job rows as one `httpwire.Adapter`, reads a set of kinds on `jobs.list` and `jobs.history`, and refuses a set naming a kind the caller may not read with `403 auth_forbidden`. It requires httpwire v1.0.0-dev.48, wiregen/v3 v3.0.0-dev.44, httpserver/v3 v3.0.0-dev.29 and scheduler/v3 v3.0.0-dev.10, whose `Executor.Kinds` lists the kinds a partial reader's history reads; take those releases' own steps first.
 
 ### Source
 
@@ -15,10 +15,11 @@ This dev tag serves the job rows as one `httpwire.Adapter`, reads a set of kinds
 
 ### Wire
 
-1. `kind` on `jobs.list` and `jobs.history` is a set: one `kind` parameter per kind (`?kind=scan&kind=batch`), 1 to 32 kind parameters, repeats counted; their order and repeats change nothing in the answer. Each row answers the jobs of every kind in the set, with one exact `total` over it. A single `kind=scan` reads as before; regenerate a generated client, whose `kind` is now a list.
+1. `kind` on `jobs.list` and `jobs.history` is a set: one `kind` parameter per kind (`?kind=scan&kind=batch`), 1 to 32 distinct kinds; their order and repeats change nothing in the answer or its cursors. Each row answers the jobs of every kind in the set, with one exact `total` over it. A single `kind=scan` reads as before; regenerate a generated client, whose `kind` is now a list.
 2. A set naming a kind the caller may not read is refused whole with `403 auth_forbidden`, before the store is read, where one named kind the caller may not read answered `404 not_found`. A set naming a readable kind beside an unreadable one is refused too, never cut down to its readable kinds. A client that read `not_found` on either row as "this kind is hidden" reads `auth_forbidden`.
-3. A `jobs.history` cursor opens only with the query it came from, its `kind` parameters in the same order; another set, or the same set spelled another way, answers `cursor_invalid`.
-4. A document records the job rows' provenance: `x-adapter: jobhttp` on each job row and `adapter: jobhttp` on each of jobhttp's `x-error-codes` entries.
+3. A `jobs.history` or `jobs.list` cursor opens with the set of kinds it came from, in any order and with repeats; another set answers `cursor_invalid`.
+4. `jobs.history` with no `kind`, for a caller who may read only some kinds, answers the kinds the executor serves that the caller may read, where it answered `400 bad_query` naming `kind`; one who may read none of them gets an empty page. A client that named every readable kind to page the history can drop the `kind` parameters.
+5. A document records the job rows' provenance: `x-adapter: jobhttp` on each job row and `adapter: jobhttp` on each of jobhttp's `x-error-codes` entries.
 
 ### Stored state
 

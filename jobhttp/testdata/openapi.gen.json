@@ -665,7 +665,20 @@
                 }
               }
             },
-            "description": "Accepted"
+            "description": "Accepted",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Location": {
+                "schema": {
+                  "format": "uri-reference",
+                  "type": "string"
+                }
+              }
+            }
           },
           "400": {
             "content": {
@@ -1454,7 +1467,8 @@
               },
               "maxItems": 32,
               "minItems": 1,
-              "type": "array"
+              "type": "array",
+              "uniqueItems": true
             },
             "style": "form"
           },
@@ -1488,7 +1502,20 @@
                 }
               }
             },
-            "description": "OK"
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Location": {
+                "schema": {
+                  "format": "uri-reference",
+                  "type": "string"
+                }
+              }
+            }
           },
           "400": {
             "content": {
@@ -2030,7 +2057,7 @@
     },
     "/api/jobs/ended/history": {
       "get": {
-        "description": "Answers the ended jobs newest first, one page at a time, with their phase times and facts. A caller who may read only some kinds' jobs names kinds, else is refused with bad_query; kind, repeated, names a set of kinds, whose order and repeats change nothing, with one cursor and an exact total over the set, and a set naming a kind the caller may not read is refused whole with auth_forbidden.",
+        "description": "Answers the ended jobs newest first, one page at a time, with their phase times and facts. With no kind named it answers every kind the caller may read; kind, repeated, names a set of kinds, whose order and repeats change nothing, with one cursor and an exact total over the set, and a set naming a kind the caller may not read is refused whole with auth_forbidden.",
         "operationId": "jobs.history",
         "parameters": [
           {
@@ -2047,7 +2074,8 @@
               },
               "maxItems": 32,
               "minItems": 1,
-              "type": "array"
+              "type": "array",
+              "uniqueItems": true
             },
             "style": "form"
           },
@@ -2081,7 +2109,20 @@
                 }
               }
             },
-            "description": "OK"
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Location": {
+                "schema": {
+                  "format": "uri-reference",
+                  "type": "string"
+                }
+              }
+            }
           },
           "400": {
             "content": {
@@ -2091,8 +2132,8 @@
                   "properties": {
                     "code": {
                       "enum": [
-                        "bad_query",
                         "job_cursor_stale",
+                        "bad_query",
                         "cursor_invalid",
                         "idempotency_key_unsupported"
                       ],
@@ -2138,7 +2179,7 @@
                 }
               }
             },
-            "description": "Bad Request: bad_query, job_cursor_stale, cursor_invalid, idempotency_key_unsupported",
+            "description": "Bad Request: job_cursor_stale, bad_query, cursor_invalid, idempotency_key_unsupported",
             "x-error-codes": {
               "bad_query": {
                 "no_effect": true,
@@ -2654,7 +2695,20 @@
                 }
               }
             },
-            "description": "OK"
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Location": {
+                "schema": {
+                  "format": "uri-reference",
+                  "type": "string"
+                }
+              }
+            }
           },
           "400": {
             "content": {
@@ -3228,7 +3282,20 @@
                 }
               }
             },
-            "description": "OK"
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Location": {
+                "schema": {
+                  "format": "uri-reference",
+                  "type": "string"
+                }
+              }
+            }
           },
           "400": {
             "content": {
@@ -3912,7 +3979,20 @@
         ],
         "responses": {
           "204": {
-            "description": "No Content"
+            "description": "No Content",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Location": {
+                "schema": {
+                  "format": "uri-reference",
+                  "type": "string"
+                }
+              }
+            }
           },
           "400": {
             "content": {
@@ -4586,7 +4666,20 @@
                 }
               }
             },
-            "description": "OK"
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Location": {
+                "schema": {
+                  "format": "uri-reference",
+                  "type": "string"
+                }
+              }
+            }
           },
           "400": {
             "content": {
@@ -5259,7 +5352,20 @@
                 }
               }
             },
-            "description": "Accepted"
+            "description": "Accepted",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Location": {
+                "schema": {
+                  "format": "uri-reference",
+                  "type": "string"
+                }
+              }
+            }
           },
           "400": {
             "content": {

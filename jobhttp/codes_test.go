@@ -62,7 +62,7 @@ func TestCodeSpecs(t *testing.T) {
 	for c := range specs {
 		written[c], _ = catalog.Lookup(c)
 	}
-	for _, c := range []errcode.Code{"store_unavailable", "bad_query", "auth_forbidden"} {
+	for _, c := range []errcode.Code{"store_unavailable", "auth_forbidden"} {
 		s, ok := catalog.Lookup(c)
 		if !ok {
 			t.Fatalf("httpwire's catalog has no %s", c)

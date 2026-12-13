@@ -207,12 +207,16 @@ type LineNumber int
 func (LineNumber) Range() (lo, hi int64) { return 0, 499 }
 
 // KindSet is a read's kind filter, sent as one kind parameter per kind,
-// 1 to 32 kind parameters, repeats counted; their order and repeats change
-// nothing in the answer.
+// 1 to 32 distinct kinds. It is a set: httpwire sorts it and drops repeats
+// before the handler, so its order and repeats change nothing in the answer
+// or in the cursor it binds.
 type KindSet []KindName
 
 // Count bounds a KindSet.
 func (KindSet) Count() (lo, hi int) { return 1, 32 }
+
+// Set marks a KindSet a set.
+func (KindSet) Set() bool { return true }
 
 // ListQuery is jobs.list's query.
 type ListQuery struct {

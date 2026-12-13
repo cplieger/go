@@ -385,6 +385,10 @@ func isAdmin(ctx context.Context) bool { return httpwire.PrincipalOf(ctx).Creden
 // kind's jobs only, so not every kind ("").
 const scanReader = "s:dave"
 
+// noReader is a credential TestHistoryOfNoReadableKind's read check lets
+// read no kind.
+const noReader = "s:erin"
+
 func canRead(ctx context.Context, kind string) bool {
 	return httpwire.PrincipalOf(ctx).Credential() != scanReader || kind == string(scanKind)
 }

@@ -769,6 +769,7 @@ func TestJobsListAsksReadOncePerKind(t *testing.T) {
 		path string
 		want map[string]int
 	}{
+		{"/api/jobs/ended/history", map[string]int{"": 1, string(scanKind): 1, string(batchKind): 1}},
 		{"/api/jobs?kind=scan&kind=scan", map[string]int{string(scanKind): 1}},
 		{"/api/jobs/ended/history?kind=scan&kind=scan", map[string]int{string(scanKind): 1}},
 		{"/api/jobs?kind=batch&kind=batch", map[string]int{string(batchKind): 1}},
@@ -786,9 +787,10 @@ func TestJobsListAsksReadOncePerKind(t *testing.T) {
 	}
 }
 
-// TestHistoryPagesAKindSet pages jobs.history over a set of two kinds: the
-// total counts the set exactly, the next cursor resumes under the same set,
-// and it does not open under another set.
+// TestHistoryPagesAKindSet pages jobs.history and jobs.list over a set of
+// two kinds: the total counts the set exactly, the next cursor resumes under
+// the same set in any order and with a kind repeated, and it does not open
+// under another set.
 func TestHistoryPagesAKindSet(t *testing.T) {
 	r := newRig(t, newFaultStore())
 	scan := r.start(t, `{"target":"a"}`)
@@ -804,8 +806,52 @@ func TestHistoryPagesAKindSet(t *testing.T) {
 	if len(next.Items) != 1 || next.Items[0].ID != scan.ID || next.Total != 2 || next.Offset != 1 || next.NextCursor != "" {
 		t.Errorf("the set's page 2 = %+v, want the scan at offset 1 of 2", next)
 	}
+	for _, same := range []string{"kind=batch&kind=scan", "kind=scan&kind=batch&kind=scan"} {
+		resent := decode[httpwire.List[jobhttp.Ended]](t, r.do(http.MethodGet, "/api/jobs/ended/history?"+same+"&limit=1&cursor="+first.NextCursor, "", ""))
+		if len(resent.Items) != 1 || resent.Items[0].ID != scan.ID || resent.Total != 2 || resent.Offset != 1 {
+			t.Errorf("the set's cursor under %s = %+v, want the scan at offset 1 of 2", same, resent)
+		}
+	}
 	if rec := r.do(http.MethodGet, "/api/jobs/ended/history?kind=scan&limit=1&cursor="+first.NextCursor, "", ""); rec.Code != http.StatusBadRequest || code(t, rec) != "cursor_invalid" {
 		t.Errorf("the set's cursor under one kind = %d %s, want cursor_invalid", rec.Code, rec.Body)
+	}
+
+	live := decode[httpwire.List[jobhttp.Job]](t, r.do(http.MethodGet, "/api/jobs?kind=scan&kind=batch&limit=1", "", ""))
+	if len(live.Items) != 1 || live.Items[0].ID != scan.ID || live.Total != 2 || live.NextCursor == "" {
+		t.Fatalf("jobs.list?kind=scan&kind=batch&limit=1 = %+v, want the scan of 2 with a next cursor", live)
+	}
+	for _, same := range []string{"kind=scan&kind=batch", "kind=batch&kind=scan", "kind=batch&kind=scan&kind=batch"} {
+		resent := decode[httpwire.List[jobhttp.Job]](t, r.do(http.MethodGet, "/api/jobs?"+same+"&limit=1&cursor="+live.NextCursor, "", ""))
+		if len(resent.Items) != 1 || resent.Items[0].ID != batch.ID || resent.Total != 2 || resent.Offset != 1 {
+			t.Errorf("the list cursor under %s = %+v, want the batch at offset 1 of 2", same, resent)
+		}
+	}
+	if rec := r.do(http.MethodGet, "/api/jobs?kind=batch&limit=1&cursor="+live.NextCursor, "", ""); rec.Code != http.StatusBadRequest || code(t, rec) != "cursor_invalid" {
+		t.Errorf("the list cursor under one kind = %d %s, want cursor_invalid", rec.Code, rec.Body)
+	}
+}
+
+// TestHistoryOfNoReadableKind checks jobs.history with no kind named, for a
+// caller who may read none of the kinds jobhttp serves: an empty page, with
+// no store read, since an empty kind list reads every kind.
+func TestHistoryOfNoReadableKind(t *testing.T) {
+	store := newFaultStore()
+	r := newRig(t, store)
+	r.api = apiWith(t, r, isAdmin, func(ctx context.Context, kind string) bool {
+		return httpwire.PrincipalOf(ctx).Credential() != noReader && canRead(ctx, kind)
+	})
+	scan := r.start(t, `{"target":"a"}`)
+	eventually(t, "the scan ends", func() bool { return r.state(t, scan.ID) == scheduler.StateEnded })
+	store.Fail(opHistory, errDisk)
+	rec := r.do(http.MethodGet, "/api/jobs/ended/history", "", noReader)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("jobs.history as a reader of no kind = %d %s, want 200 with no store read", rec.Code, rec.Body)
+	}
+	if page := decode[httpwire.List[jobhttp.Ended]](t, rec); page.Items == nil || len(page.Items) != 0 || page.Total != 0 || page.NextCursor != "" || page.PrevCursor != "" {
+		t.Errorf("jobs.history as a reader of no kind = %+v, want an empty page", page)
+	}
+	if rec := r.do(http.MethodGet, "/api/jobs/ended/history", "", scanReader); rec.Code != http.StatusServiceUnavailable || code(t, rec) != "store_unavailable" {
+		t.Errorf("jobs.history as the scan reader with the store down = %d %s, want store_unavailable: its readable kinds are read", rec.Code, rec.Body)
 	}
 }
 
@@ -826,10 +872,9 @@ func TestUnreadableKindRefusedBeforeTheStore(t *testing.T) {
 
 // TestReadsByKind checks jobs.list and jobs.history against the read check,
 // each for the full reader alice and the scan reader: no kind named pages
-// every kind the caller may read, except a partial reader's history, which
-// is refused with bad_query naming kind; a named set of kinds the caller may
-// read pages those kinds, whatever their order and repeats; a set naming a
-// kind it may not read is refused whole with 403 auth_forbidden.
+// every kind the caller may read; a named set of kinds the caller may read
+// pages those kinds, whatever their order and repeats; a set naming a kind
+// it may not read is refused whole with 403 auth_forbidden.
 func TestReadsByKind(t *testing.T) {
 	r := newRig(t, newFaultStore())
 	scan := r.start(t, `{"target":"a"}`)
@@ -853,7 +898,7 @@ func TestReadsByKind(t *testing.T) {
 		{"list only unreadable kinds", "/api/jobs?kind=batch&kind=other", scanReader, http.StatusForbidden, "auth_forbidden", nil},
 		{"list a readable and an unreadable kind", "/api/jobs?kind=scan&kind=batch", scanReader, http.StatusForbidden, "auth_forbidden", nil},
 		{"history of every kind as alice", "/api/jobs/ended/history", "", http.StatusOK, "", []string{batch.ID, scan.ID}},
-		{"history of every kind as the scan reader", "/api/jobs/ended/history", scanReader, http.StatusBadRequest, "bad_query", nil},
+		{"history of every kind as the scan reader", "/api/jobs/ended/history", scanReader, http.StatusOK, "", []string{scan.ID}},
 		{"history of a readable kind", "/api/jobs/ended/history?kind=scan", scanReader, http.StatusOK, "", []string{scan.ID}},
 		{"history of a readable kind named twice", "/api/jobs/ended/history?kind=scan&kind=scan", scanReader, http.StatusOK, "", []string{scan.ID}},
 		{"history of two kinds as alice", "/api/jobs/ended/history?kind=batch&kind=scan", "", http.StatusOK, "", []string{batch.ID, scan.ID}},
@@ -868,9 +913,6 @@ func TestReadsByKind(t *testing.T) {
 			if c.code != "" {
 				if rec.Code != c.status || code(t, rec) != c.code {
 					t.Errorf("%s = %d %s, want %d %s", c.path, rec.Code, rec.Body, c.status, c.code)
-				}
-				if c.code == "bad_query" && !strings.Contains(rec.Body.String(), `"path":"kind"`) {
-					t.Errorf("%s = %s, want its field naming kind", c.path, rec.Body)
 				}
 				return
 			}

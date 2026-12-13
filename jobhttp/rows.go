@@ -50,7 +50,7 @@ func Adapter[P any](e *scheduler.Executor[P], access Access, admin func(ctx cont
 		return nil, errors.New("jobhttp: Adapter needs an executor, an admin predicate and a read check")
 	}
 	return &httpwire.Adapter{
-		Name:      "jobhttp",
+		Name:      adapterName,
 		Endpoints: endpoints(access.Read, access.Write),
 		Bindings:  bindings(e, admin, canRead),
 		Specs:     CodeSpecs(),
@@ -58,10 +58,13 @@ func Adapter[P any](e *scheduler.Executor[P], access Access, admin func(ctx cont
 	}, nil
 }
 
+// adapterName is the adapter's name, which each of its rows carries.
+const adapterName = "jobhttp"
+
 func endpoints(read, write httpwire.Access) []httpwire.Endpoint {
 	return []httpwire.Endpoint{
 		{
-			Name: RowList, Method: http.MethodGet, Path: "/jobs", Access: read, List: true,
+			Name: RowList, Method: http.MethodGet, Path: "/jobs", Access: read, Adapter: adapterName, List: true,
 			Summary:     "List the live jobs",
 			Description: "Answers the queued and running jobs and the recently ended ones, oldest queued first, one page at a time, with each live job's queue position and progress. With no kind named it answers every kind the caller may read; kind, repeated, names a set of kinds, whose order and repeats change nothing, and a set naming a kind the caller may not read is refused whole with auth_forbidden. A page read after the jobs moved can repeat or skip a job; the change feed's jobs kind says when to read again.",
 			Query:       reflect.TypeFor[ListQuery](), Response: reflect.TypeFor[httpwire.List[Job]](),
@@ -69,7 +72,7 @@ func endpoints(read, write httpwire.Access) []httpwire.Endpoint {
 			Changes: []string{ChangeJobs, ChangeJobCounts},
 		},
 		{
-			Name: RowGet, Method: http.MethodGet, Path: "/jobs/{id}", Access: read,
+			Name: RowGet, Method: http.MethodGet, Path: "/jobs/{id}", Access: read, Adapter: adapterName,
 			Summary:     "Read one job",
 			Description: "Answers one job with its batch lines, the times it reached each phase and its end's facts.",
 			Params:      reflect.TypeFor[JobParams](), Response: reflect.TypeFor[Detail](),
@@ -77,29 +80,29 @@ func endpoints(read, write httpwire.Access) []httpwire.Endpoint {
 			Changes: []string{ChangeJobs, ChangeJobCounts},
 		},
 		{
-			Name: RowHistory, Method: http.MethodGet, Path: "/jobs/ended/history", Access: read, List: true,
+			Name: RowHistory, Method: http.MethodGet, Path: "/jobs/ended/history", Access: read, Adapter: adapterName, List: true,
 			Summary:     "Page through the ended jobs",
-			Description: "Answers the ended jobs newest first, one page at a time, with their phase times and facts. A caller who may read only some kinds' jobs names kinds, else is refused with bad_query; kind, repeated, names a set of kinds, whose order and repeats change nothing, with one cursor and an exact total over the set, and a set naming a kind the caller may not read is refused whole with auth_forbidden.",
+			Description: "Answers the ended jobs newest first, one page at a time, with their phase times and facts. With no kind named it answers every kind the caller may read; kind, repeated, names a set of kinds, whose order and repeats change nothing, with one cursor and an exact total over the set, and a set naming a kind the caller may not read is refused whole with auth_forbidden.",
 			Query:       reflect.TypeFor[HistoryQuery](), Response: reflect.TypeFor[httpwire.List[Ended]](),
-			Codes:   []errcode.Code{"bad_query", codeForbidden, codeCursorStale, codeStoreDown},
+			Codes:   []errcode.Code{codeForbidden, codeCursorStale, codeStoreDown},
 			Changes: []string{ChangeJobs},
 		},
 		{
-			Name: RowCancel, Method: http.MethodPost, Path: "/jobs/{id}/cancel", Access: write,
+			Name: RowCancel, Method: http.MethodPost, Path: "/jobs/{id}/cancel", Access: write, Adapter: adapterName,
 			Summary:     "Cancel a job",
 			Description: "Ends a queued job without running it, or stops a running one at the phase it reached; stopping is true while the job has still to return. Only the job's starter or an admin may cancel it, and a scheduled job or a proposing kind's job only an admin; any other caller is refused with job_not_owned.",
 			Params:      reflect.TypeFor[JobParams](), Response: reflect.TypeFor[Stopping](),
 			Codes: []errcode.Code{codeUnknownJob, codeNotOwned, codeNotCancellable, codeCommitting, codeStoreDown},
 		},
 		{
-			Name: RowDismiss, Method: http.MethodPost, Path: "/jobs/{id}/lines/{n}/dismiss", Access: write,
+			Name: RowDismiss, Method: http.MethodPost, Path: "/jobs/{id}/lines/{n}/dismiss", Access: write, Adapter: adapterName,
 			Summary:     "Dismiss a batch line",
 			Description: "Moves a batch line from review to skipped, keeping its reason; a line not in review is left as it is. Only the job's starter or an admin may dismiss its lines, and a scheduled job's only an admin; any other caller is refused with job_not_owned.",
 			Params:      reflect.TypeFor[LineParams](),
 			Codes:       []errcode.Code{codeUnknownJob, codeNotOwned, codeUnknownLine, codeStoreDown},
 		},
 		{
-			Name: RowWake, Method: http.MethodPost, Path: "/jobs/{id}/wake", Access: write,
+			Name: RowWake, Method: http.MethodPost, Path: "/jobs/{id}/wake", Access: write, Adapter: adapterName,
 			Summary:     "Wake a yielded job",
 			Description: "Brings a yielded job's return to its slot forward to now and answers the job; a job that is not yielded is left as it is. Only the job's starter or an admin may wake it, and a scheduled job only an admin; any other caller is refused with job_not_owned.",
 			Params:      reflect.TypeFor[JobParams](), Response: reflect.TypeFor[Job](),
@@ -124,7 +127,7 @@ func bindings[P any](e *scheduler.Executor[P], admin func(ctx context.Context) b
 			return detailOf(&rec, e.Live()), nil
 		}),
 		httpwire.Bind(RowHistory, func(ctx context.Context, c httpwire.Call[httpwire.None, HistoryQuery, httpwire.None, httpwire.None]) (httpwire.List[Ended], error) {
-			return history(ctx, r, read, &c)
+			return history(ctx, e, read, &c)
 		}),
 		httpwire.Bind(RowCancel, func(ctx context.Context, c httpwire.Call[JobParams, httpwire.None, httpwire.None, httpwire.None]) (Stopping, error) {
 			return cancel(ctx, e, &guard{r: r, admin: admin, read: read}, scheduler.ID(c.Params.ID))
@@ -229,9 +232,10 @@ func readableKinds(ctx context.Context, read func(context.Context, string) bool)
 	}
 }
 
-// namedKinds answers set's kinds sorted, each once, nil for an empty set,
-// or errKindHidden when readable refuses one: a set is never cut down to
-// its readable kinds, since an emptied set reads every kind.
+// namedKinds answers set's kinds, nil for an empty set, or errKindHidden
+// when readable refuses one: a set is never cut down to its readable kinds,
+// since an emptied set reads every kind. httpwire hands set over sorted with
+// its repeats dropped, as KindSet's Set marks it.
 func namedKinds(set KindSet, readable func(scheduler.Kind) bool) ([]scheduler.Kind, error) {
 	if len(set) == 0 {
 		return nil, nil
@@ -240,8 +244,6 @@ func namedKinds(set KindSet, readable func(scheduler.Kind) bool) ([]scheduler.Ki
 	for _, k := range set {
 		kinds = append(kinds, scheduler.Kind(k))
 	}
-	slices.Sort(kinds)
-	kinds = slices.Compact(kinds)
 	for _, k := range kinds {
 		if !readable(k) {
 			return nil, errKindHidden
@@ -321,24 +323,31 @@ func dismiss(ctx context.Context, g *guard, id scheduler.ID, n int) error {
 var errKindHidden = &httpwire.Error{Code: codeForbidden, Message: "the caller may not read a kind the query names"}
 
 // history answers one jobs.history page, errKindHidden for a named set
-// holding a kind read refuses. A page of every kind asks read of "": the
-// store counts every kind's records, so a caller who may not read them all
-// is answered bad_query and names kinds. The store's cursor is the sealed
-// position, so httpwire binds it to the row, the query and the owner; a
-// position the store no longer holds answers job_cursor_stale.
-func history(ctx context.Context, r scheduler.Records, read func(context.Context, string) bool, c *httpwire.Call[httpwire.None, HistoryQuery, httpwire.None, httpwire.None]) (httpwire.List[Ended], error) {
+// holding a kind read refuses. With no kind named, a caller read lets read
+// every kind ("") reads every kind, and any other the kinds e serves that
+// read lets it read. A caller who may read none of them, or an e serving no
+// kind, is answered an empty page with no store read, since an empty kind
+// list reads every kind.
+// The store's cursor is the sealed position, so httpwire binds it to the
+// row, the query and the owner; a position the store no longer holds
+// answers job_cursor_stale.
+func history[P any](ctx context.Context, e *scheduler.Executor[P], read func(context.Context, string) bool, c *httpwire.Call[httpwire.None, HistoryQuery, httpwire.None, httpwire.None]) (httpwire.List[Ended], error) {
 	readable := readableKinds(ctx, read)
 	kinds, err := namedKinds(c.Query.Kind, readable)
-	switch {
-	case err != nil:
+	if err != nil {
 		return httpwire.List[Ended]{}, err
-	case kinds == nil && !readable(""):
-		return httpwire.List[Ended]{}, &httpwire.Error{
-			Code: "bad_query", Message: "the caller may read only some kinds' jobs",
-			Fields: []errcode.Field{{Path: "kind", Code: errcode.FieldRequired}},
+	}
+	if kinds == nil {
+		served := e.Kinds()
+		if !readable("") {
+			served = slices.DeleteFunc(served, func(k scheduler.Kind) bool { return !readable(k) })
+			kinds = served
+		}
+		if len(served) == 0 {
+			return httpwire.List[Ended]{Items: []Ended{}}, nil
 		}
 	}
-	l, err := r.History(ctx, kinds, scheduler.Page{Cursor: string(c.Position), Limit: c.Limit, Backward: c.Backward})
+	l, err := e.Records().History(ctx, kinds, scheduler.Page{Cursor: string(c.Position), Limit: c.Limit, Backward: c.Backward})
 	if err != nil {
 		return httpwire.List[Ended]{}, storeRefusal(err)
 	}
