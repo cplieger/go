@@ -85,6 +85,10 @@ func Table(a *httpwire.Adapter) (*httpwire.Table, error) {
 			Adapter: a,
 			Mount:   []string{jobhttp.RowList, jobhttp.RowGet, jobhttp.RowHistory, jobhttp.RowCancel, jobhttp.RowDismiss, jobhttp.RowWake},
 		}},
+		Areas: []httpwire.Area{
+			{Name: "scans", Description: "The fixture's scans, each started as a job."},
+			{Name: "batches", Description: "The fixture's batches, each started as a job with one line per item."},
+		},
 		Sources: []httpwire.FeedSource{{Name: "store", Log: true}, {Name: "live"}},
 		Kinds:   []httpwire.FeedKind{{Name: "jobs", Source: "store"}, {Name: "job_counts", Source: "live"}},
 	}, nil

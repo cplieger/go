@@ -36,7 +36,8 @@ func TestWireFixture(t *testing.T) {
 		},
 		OpenAPI: wiregen.OpenAPIInfo{Title: "jobhttp fixture", Version: "1"},
 	}
-	if err := reg.Generate(t.Context(), wiregen.WithTSDir(dir), wiregen.WithOpenAPIFiles(doc)); err != nil {
+	if err := reg.Generate(t.Context(), wiregen.WithTSDir(dir), wiregen.WithOpenAPIFiles(doc),
+		wiregen.WithReferenceFiles(filepath.Join(dir, "api-reference.html"), filepath.Join(dir, "api-reference.md"))); err != nil {
 		t.Fatalf("Generate: %v", err)
 	}
 	got, err := os.ReadFile(doc)

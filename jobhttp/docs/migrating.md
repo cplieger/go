@@ -2,6 +2,23 @@
 
 This page lists, newest first, what each release of jobhttp asks you to change. A release not listed here needs no change on your side.
 
+## Upgrading to v1.0.0-dev.22
+
+This dev tag describes the job rows' `jobs` area for the API reference. It requires httpwire v1.0.0-dev.49 and wiregen/v3 v3.0.0-dev.48; take those releases' own steps first.
+
+### Source
+
+1. Do not describe the `jobs` area in your `Table.Areas`: the adapter describes it, and `Derive` refuses an area described twice. Describe the areas of your own start rows (`scans` for `scans.start`) there instead.
+2. Regenerate with wiregen's `WithReferenceFiles`: the job rows now carry `tags: [jobs]`, and the reference groups them under the adapter's description.
+
+### Wire
+
+None.
+
+### Stored state
+
+None.
+
 ## Upgrading to v1.0.0-dev.19
 
 This dev tag serves the job rows as one `httpwire.Adapter`, reads a set of kinds on `jobs.list` and `jobs.history`, and refuses a set naming a kind the caller may not read with `403 auth_forbidden`. It requires httpwire v1.0.0-dev.48, wiregen/v3 v3.0.0-dev.44, httpserver/v3 v3.0.0-dev.29 and scheduler/v3 v3.0.0-dev.10, whose `Executor.Kinds` lists the kinds a partial reader's history reads; take those releases' own steps first.

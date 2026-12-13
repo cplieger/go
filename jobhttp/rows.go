@@ -55,11 +55,16 @@ func Adapter[P any](e *scheduler.Executor[P], access Access, admin func(ctx cont
 		Bindings:  bindings(e, admin, canRead),
 		Specs:     CodeSpecs(),
 		Owners:    []*httpwire.Owner{owner()},
+		Areas:     []httpwire.Area{{Name: "jobs", Description: jobsArea}},
 	}, nil
 }
 
 // adapterName is the adapter's name, which each of its rows carries.
 const adapterName = "jobhttp"
+
+// jobsArea describes the jobs area in the API reference.
+const jobsArea = "The scheduler's jobs: the live ones, the ended ones in its history, and the lines of a batch job. " +
+	"A caller sees only the jobs of the kinds it may read, and changes a job only when the job's owner lets it or it is an admin."
 
 func endpoints(read, write httpwire.Access) []httpwire.Endpoint {
 	return []httpwire.Endpoint{
