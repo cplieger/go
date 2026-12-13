@@ -4,7 +4,7 @@ This page lists, newest first, what each breaking release of httpserver asks you
 
 ## Upgrading to v3.0.0-dev.30
 
-This release makes two changes that ask for edits: `ParseHostSetting` replaces `ParseHostList`, and `CanonicalPaths` refuses a non-canonical request path in one place.
+This release makes two changes that ask for edits: `ParseHostSetting` replaces `ParseHostList`, and `CanonicalPaths` refuses a non-canonical request path in one place. A third lets you delete code: `OpenCerts` creates the trust bundle's directory.
 
 ### The host setting
 
@@ -26,6 +26,12 @@ One change asks for no edit: with `HostsSetting` set and `Errors` nil, the ops l
 2. If your app answered a non-canonical path with a code of its own, its clients now get 400 `non_canonical_path`, so say so in your release note. knell's 404 `unknown_beat` for a malformed `/beat` URL becomes 400 `non_canonical_path`, and a metric that counted that case reads `RequestMetric.Refusal` instead.
 3. A hand-typed non-canonical path on an SPA or static route, such as `//settings`, now gets the 400 where `ServeMux` answered a redirect to the cleaned path. Say so in your release note too.
 4. If you test `HTTPGate`'s answers, update two of them. A target that is no canonical path, such as `*`, an opaque target, `http://host` with an empty path or `//x`, is now 400 `non_canonical_path`, where it was 403 `auth_https_required` or a 308. A protocol surface's path with a trailing slash, or with an encoded slash such as `/torznab/a%2F..%2Fb`, is now a surface request, since `ServeMux` routes it under the prefix as written.
+
+### The trust bundle's directory
+
+`OpenCerts` creates the directory of `CertConfig.TrustBundleFile` at 0755 when it is absent, such as `/data/tls-public` for `/data/tls-public/bundle.pem`. It never creates that directory's parent, so a missing parent still fails the start. Edit:
+
+1. Delete your app's own creation of the bundle's directory before `OpenCerts`.
 
 ## Upgrading to v3.0.0-dev.29
 

@@ -38,7 +38,8 @@ if err := httpserver.CheckListenAddrs(https, plain, httpserver.ListenSetting{Nam
 	return cleanup(err)
 }
 
-// 3. Keep the certificates. This binds nothing.
+// 3. Keep the certificates. This binds nothing, and creates Dir and the
+// bundle's directory, so the app makes neither.
 certs, err := httpserver.OpenCerts(ctx, httpserver.CertConfig{
 	Dir: "/config/tls", TrustBundleFile: "/config/tls-public/bundle.pem", FixedName: "myapp.internal", Logger: logger,
 }, authorities)
@@ -90,7 +91,7 @@ Below a gate, `MatchedAuthority(ctx)` answers the entry the request's `Host` mat
 
 `CertConfig.FixedName` is a name of your choice, ASCII letters, digits and hyphens, at most 64 octets, that no public DNS resolves for you. A proxy on another machine sends it as the TLS server name and checks the serving certificate against it.
 
-`CertConfig.TrustBundleFile` is where the public trust bundle is written, as PEM at 0644: the live root's certificate, and while a rotation is staged, the candidate's. It holds no key. Point a proxy and every local client at it: it is what they trust, and they trust every certificate in it. It must not name a key file in `Dir`, or the name a refused key file is moved to, in any letter case.
+`CertConfig.TrustBundleFile` is where the public trust bundle is written, as PEM at 0644: the live root's certificate, and while a rotation is staged, the candidate's. It holds no key. `OpenCerts` creates the bundle's directory at 0755 when it is absent, so an app needs no mkdir of its own, but never that directory's parent: a missing parent fails the start. Point a proxy and every local client at it: it is what they trust, and they trust every certificate in it. It must not name a key file in `Dir`, or the name a refused key file is moved to, in any letter case.
 
 `Certs.RootFingerprint()` and `Certs.ServingFingerprint()` are the SHA-256 of each certificate's DER. A host verb prints both, so the operator can compare the one the browser shows before typing anything past its warning. Pin the root, or trust the bundle, never the serving certificate, whose fingerprint changes at every re-issue.
 
