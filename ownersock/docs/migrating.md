@@ -8,7 +8,7 @@ These changes ship first in `ownersock/v1.1.0-dev.7`, the next dev tag above `ow
 
 1. A failed bind, socket mode change, read of the socket path or removal of a dead socket reads `ownersock: <operation>: <operating system reason>`. For example, `ownersock: binding the socket: permission denied` replaces `ownersock: listen unix <path>: bind: permission denied`.
 2. An error from the listener's `Accept` or `Close`, or from any method of an accepted or dialled connection, is still a `*net.OpError` with the same `Op` and cause, but has no `Source` or `Addr`. So it reads `accept unix: use of closed network connection`, without the path.
-3. An accepted connection keeps `net.Conn`'s methods, `CloseWrite` and `CloseRead`, and no longer has the other methods of `*net.UnixConn`, such as `File` and `ReadMsgUnix`. Code that reached one through an interface assertion stops finding it.
+3. An accepted connection keeps `net.Conn`'s methods and `CloseWrite`, and no longer has the other methods of `*net.UnixConn`, such as `CloseRead`, `File` and `ReadMsgUnix`. Code that reached one through an interface assertion stops finding it.
 
 ## Upgrading to v1.1.0-dev.2
 

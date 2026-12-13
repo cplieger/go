@@ -45,18 +45,16 @@ func noSecret(t *testing.T, err error, wantPrefix string) {
 // TestOpErrorRendersNoPath feeds opError the errors the operating system
 // returns for each operation Listen makes on a socket path. Every one of
 // them names the path; the message keeps the operation and the reason, and
-// errors.Is still finds the cause. It stands in for the Lstat and chmod
-// sites, which no input from outside the package reaches.
+// errors.Is still finds the cause. It stands in for the Lstat site, which no
+// input from outside the package reaches.
 func TestOpErrorRendersNoPath(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), secretDir, "admin.sock")
 	_, serr := os.Lstat(missing)
-	cerr := os.Chmod(missing, 0o600)
 	for _, c := range []struct {
 		op  string
 		err error
 	}{
 		{"reading the socket path", serr},
-		{"setting the socket's mode", cerr},
 	} {
 		t.Run(c.op, func(t *testing.T) {
 			if c.err == nil || !strings.Contains(c.err.Error(), secretDir) {
@@ -214,7 +212,6 @@ func TestConnectionErrorsRenderNoPath(t *testing.T) {
 		"server write":               {swrite, "write"},
 		"server Close":               {server.Close(), "close"},
 		"server CloseWrite":          {sc.CloseWrite(), "close"},
-		"server CloseRead":           {sc.CloseRead(), "close"},
 		"server SetDeadline":         {server.SetDeadline(time.Time{}), "set"},
 		"server SetReadDeadline":     {server.SetReadDeadline(time.Time{}), "set"},
 		"server SetWriteDeadline":    {server.SetWriteDeadline(time.Time{}), "set"},

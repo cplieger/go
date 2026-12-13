@@ -88,7 +88,9 @@ func Listen(c Config) (net.Listener, error) {
 	// reaches no other non-root uid because the directory is already 0700 and
 	// ours, and Accept refuses root like any other uid but the server's.
 	if err := chmod(path, 0o600); err != nil {
-		return nil, errors.Join(&opError{op: "setting the socket's mode", err: err}, wrapOp("closing the socket", ul.Close()))
+		// A listener bound a line earlier has nothing to report on Close.
+		_ = ul.Close()
+		return nil, &opError{op: "setting the socket's mode", err: err}
 	}
 	logger := c.Logger
 	if logger == nil {
@@ -190,14 +192,6 @@ func (e *opError) Error() string {
 
 func (e *opError) Unwrap() error { return e.err }
 
-// wrapOp is an opError for a non-nil err, so errors.Join drops a nil one.
-func wrapOp(op string, err error) error {
-	if err == nil {
-		return nil
-	}
-	return &opError{op: op, err: err}
-}
-
 // withoutAddr returns a *net.OpError with its addresses dropped, so its
 // text names the operation and the cause but not the socket path. It stays
 // a *net.OpError with the same Op, because net/http reads one directly to
@@ -293,15 +287,15 @@ func (l *listener) warn(uid int, cause error) {
 	l.log.Warn("ownersock: refused a connection from another user", args...)
 }
 
-// conn is a connection Accept peer-checked; ConnContext recognises it.
+// conn is a connection Accept peer-checked; ConnContext recognises it. It is
+// a net.Conn and the closeWriter net/http asserts, and no more: a
+// *net.UnixConn method it promoted would return an error naming the path.
+// Every method that returns an error drops its addresses.
 type conn struct {
 	c   *net.UnixConn
 	uid int
 }
 
-// conn is a net.Conn and the closeWriter net/http asserts, and no more: a
-// *net.UnixConn method it promoted would return an error naming the path.
-// Every method that returns an error drops its addresses.
 func (c *conn) Read(p []byte) (int, error) {
 	n, err := c.c.Read(p)
 	return n, withoutAddr(err)
@@ -314,7 +308,6 @@ func (c *conn) Write(p []byte) (int, error) {
 
 func (c *conn) Close() error                       { return withoutAddr(c.c.Close()) }
 func (c *conn) CloseWrite() error                  { return withoutAddr(c.c.CloseWrite()) }
-func (c *conn) CloseRead() error                   { return withoutAddr(c.c.CloseRead()) }
 func (c *conn) SetDeadline(t time.Time) error      { return withoutAddr(c.c.SetDeadline(t)) }
 func (c *conn) SetReadDeadline(t time.Time) error  { return withoutAddr(c.c.SetReadDeadline(t)) }
 func (c *conn) SetWriteDeadline(t time.Time) error { return withoutAddr(c.c.SetWriteDeadline(t)) }

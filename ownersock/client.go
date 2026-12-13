@@ -142,16 +142,7 @@ func (c *clientConn) Read(p []byte) (int, error) {
 	return n, withoutAddr(err)
 }
 
-func (c *clientConn) Close() error                  { return withoutAddr(c.Conn.Close()) }
-func (c *clientConn) SetDeadline(t time.Time) error { return withoutAddr(c.Conn.SetDeadline(t)) }
-func (c *clientConn) SetReadDeadline(t time.Time) error {
-	return withoutAddr(c.Conn.SetReadDeadline(t))
-}
-
-func (c *clientConn) SetWriteDeadline(t time.Time) error {
-	return withoutAddr(c.Conn.SetWriteDeadline(t))
-}
-
+func (c *clientConn) Close() error { return withoutAddr(c.Conn.Close()) }
 func (c *clientConn) Write(p []byte) (int, error) {
 	n, err := c.Conn.Write(p)
 	if err == nil || !closedByPeer(err) && !errors.Is(err, net.ErrClosed) {
