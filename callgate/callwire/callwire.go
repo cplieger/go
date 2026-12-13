@@ -1,13 +1,13 @@
 package callwire
 
 import (
-	"errors"
 	"maps"
 	"net/http"
 	"reflect"
 	"time"
 
 	"github.com/cplieger/go/callgate"
+	"github.com/cplieger/go/callgate/internal/errtree"
 	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
 )
@@ -87,13 +87,14 @@ func outcomeUnknown(error, time.Time) *httpwire.Error {
 	return &httpwire.Error{Code: codeOutcomeUnknown}
 }
 
-// refused answers code with the wait until the refusal's Until and its
-// Service. It sets no Message, since a wrapped client or store error may
-// name paths or operands.
+// refused answers code with the wait until the Until and the Service of
+// the refusal in err whose Code is code, the bare code for a bare sentinel.
+// It sets no Message, since a wrapped client or store error may name paths
+// or operands.
 func refused(code errcode.Code) func(error, time.Time) *httpwire.Error {
 	return func(err error, now time.Time) *httpwire.Error {
 		w := &httpwire.Error{Code: code}
-		re, ok := errors.AsType[*callgate.RefusedError](err)
+		re, ok := errtree.Find(err, func(re *callgate.RefusedError) bool { return re.Code == code })
 		if !ok {
 			return w
 		}

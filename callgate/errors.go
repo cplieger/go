@@ -81,12 +81,9 @@ func (e *RefusedError) Is(target error) bool {
 	return ok && target == s
 }
 
-// cause is err as a refusal carries it: wrapped in hidden when it holds a
-// callgate refusal or sentinel, else err itself.
+// cause is err as a refusal carries it: wrapped in hidden when it matches a
+// callgate sentinel, else err itself.
 func cause(err error) error {
-	if _, ok := errors.AsType[*RefusedError](err); ok {
-		return hidden{err}
-	}
 	for _, s := range refusalSentinels() {
 		if errors.Is(err, s) {
 			return hidden{err}

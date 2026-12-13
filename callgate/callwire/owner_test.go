@@ -52,6 +52,9 @@ func TestRefusal(t *testing.T) {
 			if w.Code != tc.err.Code || w.RetryAfter != tc.retry {
 				t.Errorf("answer = code %q retry %v, want %q retry %v", w.Code, w.RetryAfter, tc.err.Code, tc.retry)
 			}
+			if (w.Upstream == nil) != (tc.service == "") {
+				t.Errorf("answer's Upstream = %+v, want one only for service %q", w.Upstream, tc.service)
+			}
 			rec, env := written(t, nil, w)
 			if env.RetryAfterMS != tc.ms || rec.Header().Get("Retry-After") != tc.header {
 				t.Errorf("retry_after_ms %d Retry-After %q, want %d %q", env.RetryAfterMS, rec.Header().Get("Retry-After"), tc.ms, tc.header)
@@ -165,6 +168,18 @@ func TestGateRefusal(t *testing.T) {
 	})
 }
 
+// TestRefusalJoined: an error joining two refusals answers the earlier Owner
+// entry's code with that refusal's own wait and service.
+func TestRefusalJoined(t *testing.T) {
+	now := time.Now()
+	cooldown := &callgate.RefusedError{Code: callgate.CodeCooldownActive, Until: now.Add(time.Minute)}
+	held := &callgate.RefusedError{Code: callgate.CodeHeld, Service: service, Until: now.Add(5 * time.Minute)}
+	w := answered(t, errors.Join(cooldown, held), now)
+	if w.Code != "upstream_held" || w.RetryAfter != 5*time.Minute || w.Upstream == nil || w.Upstream.Service != service {
+		t.Errorf("errors.Join(cooldown, held) = %+v, want upstream_held retrying after 5m for %q", w, service)
+	}
+}
+
 // TestRefusalAnswersItsOwnCode: a refusal whose cause holds an earlier
 // Owner entry's sentinel answers its own code, the reserve with its wait.
 func TestRefusalAnswersItsOwnCode(t *testing.T) {
@@ -181,39 +196,76 @@ func TestRefusalAnswersItsOwnCode(t *testing.T) {
 			}
 		})
 	})
-	t.Run("store_unavailable", func(t *testing.T) {
-		store := &failingWrites{err: fmt.Errorf("%w: %w", errNoStore, callgate.ErrPaced)}
-		g := gate(t, &callgate.Config{
-			WriteOf:  func(*http.Request) (write, known bool) { return true, true },
-			WriteCap: &callgate.WriteCap{Store: store, Windows: []callgate.WriteWindow{{Limit: 1, Window: time.Hour}}},
+	extras := map[string]error{"ErrOutcomeUnknown": callgate.ErrOutcomeUnknown, "ErrRemoved": callgate.ErrRemoved, "ErrClosed": callgate.ErrClosed, "ErrActionClass": callgate.ErrActionClass}
+	for name, extra := range extras {
+		t.Run("upstream_reserve_holding_"+name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				b := gate(t, &callgate.Config{
+					Budget: func() []callgate.Pool { return []callgate.Pool{{Name: "core", Remaining: 1, Limit: 100}} },
+				}).Bind(t.Context(), masked.Secret{})
+				deferred := &upErr{callgate.Answer{Kind: callgate.Deferred, Pool: "core"}}
+				err := b.Call(t.Context(), callgate.Person, returns(errors.Join(deferred, extra)))
+				if errors.Is(err, extra) {
+					t.Errorf("errors.Is(%v, %s) = true, want the reserve's cause hidden", err, name)
+				}
+				if w := answered(t, err, time.Now()); w.Code != "upstream_reserve" {
+					t.Errorf("a reserve holding %s = %+v, want upstream_reserve", name, w)
+				}
+			})
 		})
-		rt := g.Wrap(roundTripFunc(func(r *http.Request) (*http.Response, error) {
-			t.Error("a write past a failed store was sent")
-			return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Request: r}, nil
-		}))
-		err := g.Bind(t.Context(), masked.Secret{}).Call(t.Context(), callgate.Person, func(ctx context.Context) error {
-			req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://upstream.test/items", http.NoBody)
-			if err != nil {
-				return err
-			}
-			resp, err := rt.RoundTrip(req)
-			if err != nil {
-				return err
-			}
-			return resp.Body.Close()
+	}
+	stores := map[string]*failingWrites{
+		"store_unavailable_reading":    {err: fmt.Errorf("%w: %w", errNoStore, callgate.ErrPaced)},
+		"store_unavailable_committing": {err: fmt.Errorf("%w: %w", errNoStore, callgate.ErrPaced), readable: true},
+	}
+	for name, store := range stores {
+		t.Run(name, func(t *testing.T) {
+			storeRefusal(t, store)
 		})
-		if w := answered(t, err, time.Now()); w.Code != "store_unavailable" {
-			t.Errorf("a store error holding ErrPaced = %+v, want store_unavailable", w)
-		}
-	})
+	}
 }
 
-// failingWrites is a WriteStore whose reads and writes fail with err.
-type failingWrites struct{ err error }
+// storeRefusal: a write past store, whose error holds ErrPaced, is never
+// sent and answers store_unavailable.
+func storeRefusal(t *testing.T, store *failingWrites) {
+	t.Helper()
+	g := gate(t, &callgate.Config{
+		WriteOf:  func(*http.Request) (write, known bool) { return true, true },
+		WriteCap: &callgate.WriteCap{Store: store, Windows: []callgate.WriteWindow{{Limit: 1, Window: time.Hour}}},
+	})
+	rt := g.Wrap(roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		t.Error("a write past a failed store was sent")
+		return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Request: r}, nil
+	}))
+	err := g.Bind(t.Context(), masked.Secret{}).Call(t.Context(), callgate.Person, func(ctx context.Context) error {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://upstream.test/items", http.NoBody)
+		if err != nil {
+			return err
+		}
+		resp, err := rt.RoundTrip(req)
+		if err != nil {
+			return err
+		}
+		return resp.Body.Close()
+	})
+	if w := answered(t, err, time.Now()); w.Code != "store_unavailable" {
+		t.Errorf("a store error holding ErrPaced = %+v, want store_unavailable", w)
+	}
+}
+
+// failingWrites is a WriteStore whose writes fail with err, and its reads
+// too unless readable.
+type failingWrites struct {
+	err      error
+	readable bool
+}
 
 var _ callgate.WriteStore = (*failingWrites)(nil)
 
 func (s *failingWrites) CountSince(context.Context, time.Time) (int, time.Time, error) {
+	if s.readable {
+		return 0, time.Time{}, nil
+	}
 	return 0, time.Time{}, s.err
 }
 func (s *failingWrites) AddWrite(context.Context, time.Time) error    { return s.err }

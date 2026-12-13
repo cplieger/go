@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/cplieger/go/callgate/internal/errtree"
 	"github.com/cplieger/go/httpclient/v2"
 )
 
@@ -38,7 +39,7 @@ func (r Result) Error() error { //nolint:gocritic // hugeParam: r is the Result 
 	case OutcomeOK:
 		return nil
 	case OutcomeUnknown:
-		if re, ok := errors.AsType[*RefusedError](r.Err); ok && re.Code == CodeWriteRedirect {
+		if re, ok := errtree.Find(r.Err, isRedirect); ok {
 			return re
 		}
 		if r.Err == nil {
@@ -50,20 +51,20 @@ func (r Result) Error() error { //nolint:gocritic // hugeParam: r is the Result 
 }
 
 // OutcomeOf decides whether a write that answered err, classified a, ran:
-// nil is OutcomeOK, a gate refusal anywhere in err OutcomeRefused, except
-// write_redirect, which follows a write that may have run, OutcomeUnknown,
-// then an Unsure answer OutcomeUnknown, an answer that refused
-// OutcomeRefused, and a Transient answer by its attribution or cause. It needs no Binding, so a
-// write that crosses no gate builds its own Answer. An answer of no Kind is
-// OutcomeUnknown.
+// nil is OutcomeOK, a write_redirect refusal anywhere in err, which follows
+// a write that may have run, OutcomeUnknown, any other gate refusal
+// OutcomeRefused, then an Unsure answer OutcomeUnknown, an answer that
+// refused OutcomeRefused, and a Transient answer by its attribution or
+// cause. It needs no Binding, so a write that crosses no gate builds its
+// own Answer. An answer of no Kind is OutcomeUnknown.
 func OutcomeOf(err error, a Answer) Outcome {
 	if err == nil {
 		return OutcomeOK
 	}
-	if re, ok := errors.AsType[*RefusedError](err); ok {
-		if re.Code == CodeWriteRedirect {
-			return OutcomeUnknown
-		}
+	if _, ok := errtree.Find(err, isRedirect); ok {
+		return OutcomeUnknown
+	}
+	if _, ok := errors.AsType[*RefusedError](err); ok {
 		return OutcomeRefused
 	}
 	if a.Unsure {
@@ -86,6 +87,8 @@ func OutcomeOf(err error, a Answer) Outcome {
 	}
 	return OutcomeUnknown
 }
+
+func isRedirect(re *RefusedError) bool { return re.Code == CodeWriteRedirect }
 
 // unsent reports a cause that fails before a request byte is written.
 func unsent(c httpclient.Cause) bool {
