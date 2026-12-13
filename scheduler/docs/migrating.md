@@ -2,6 +2,12 @@
 
 This page lists, newest first, what each release of scheduler asks you to change. A release not listed here needs no change on your side.
 
+## Upgrading to v3.0.0-dev.12
+
+`Stamp.Record` now writes a temp file and renames it over the stamp, and refuses a symlink, FIFO, socket or device at the stamp's path with an `*Error` matching `filesafe.ErrSymlinkTarget` or `filesafe.ErrNotRegular`. Make this edit:
+
+1. If a stamp path is a symlink, point the `NewStamp` path at the file itself.
+
 ## Upgrading to v3.0.0-dev.11
 
 `Observer.Transition` and `Observer.SlotWait` now run on one goroutine `Run` starts, in the order the transitions and waits happened, and `Run` returns once each has run. A panic in either ends the process instead of reaching the call that caused the transition. Make this edit:

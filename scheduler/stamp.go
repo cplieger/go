@@ -1,11 +1,15 @@
 package scheduler
 
 import (
+	"context"
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/cplieger/go/filesafe"
 )
 
 // RunRecord is one completed scheduled run: when it completed and whether it
@@ -35,10 +39,10 @@ const (
 // Stamp records when a scheduled run last completed, and whether it
 // succeeded, in a single file. On storage that outlives the process, LastRun
 // passed as LoopOptions.Last keeps RunLoop's schedule across a restart; see
-// ExampleStamp. A record lost or torn by a crash reads as unknown, and unknown
-// reads as no run, so corruption costs one extra startup run and never a
-// skipped schedule. Keep the file where untrusted local users cannot write:
-// it is created following symlinks and replaced in place.
+// ExampleStamp. A torn or lost record reads as no run, so corruption costs one
+// extra startup run and never a skipped schedule. Record refuses a symlink or
+// special file at path and Last follows one: keep the file where untrusted
+// local users cannot write.
 type Stamp struct {
 	path string
 }
@@ -49,16 +53,21 @@ func NewStamp(path string) *Stamp {
 	return &Stamp{path: path}
 }
 
-// Record replaces the stamp with the current time and ok as the last
-// completed run. Single writer by contract: no lock, no fsync. A failure is
-// an *Error whose Path() answers the stamp's path.
+// Record replaces the stamp with the current time and ok, through an fsynced
+// temp file renamed over path at mode 0600; a relative path is resolved
+// against the working directory. Single writer by contract: no lock. A failure
+// is an *Error whose Path() answers the stamp's path.
 func (s *Stamp) Record(ok bool) error {
 	outcome := "failed"
 	if ok {
 		outcome = "ok"
 	}
 	line := time.Now().UTC().Format(time.RFC3339Nano) + " " + outcome + "\n"
-	if err := os.WriteFile(s.path, []byte(line), 0o600); err != nil {
+	abs, err := filepath.Abs(s.path)
+	if err != nil {
+		return pathFault("write stamp file", s.path, err)
+	}
+	if _, err := filesafe.WriteFile(context.Background(), abs, []byte(line), filesafe.WithMode(0o600)); err != nil {
 		return pathFault("write stamp file", s.path, err)
 	}
 	return nil
