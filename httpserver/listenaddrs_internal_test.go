@@ -244,12 +244,12 @@ type visitKey struct {
 	n   int
 }
 
-// fieldStrings collects every string and every number a field-only reflective
+// fieldStrings collects every string and every integer a field-only reflective
 // dump would print, the walk go-spew performs with DisableMethods: it reads
 // unexported fields and calls no method. There is no depth limit, because
 // go-spew's own MaxDepth default is unlimited; seen stops a cycle instead, for
 // a pointer, a map and a slice alike, so a value nested behind an errors.Join is
-// still reached. Numbers and map entries are collected because a port is a
+// still reached. Integers and map entries are collected because a port is a
 // uint16 and a label set is a map, and a dump reads both.
 func fieldStrings(v reflect.Value, seen map[visitKey]bool, out *[]string) {
 	if !v.IsValid() {
@@ -296,6 +296,8 @@ func fieldStrings(v reflect.Value, seen map[visitKey]bool, out *[]string) {
 		}
 	case reflect.Func:
 		*out = append(*out, v.Type().String())
+	default:
+		// A bool, float, complex, chan or unsafe pointer holds no listen address or port.
 	}
 }
 
