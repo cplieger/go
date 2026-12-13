@@ -15,22 +15,22 @@ import (
 
 // mapReg registers the named map fixtures as endpoints' request and
 // response bodies, Settings in both directions.
-func mapReg(t testing.TB) *testRegistry {
-	r := withRows(t, newTestRegistry(), httpwire.Endpoint{
+func mapReg(t testing.TB, extra ...httpwire.Endpoint) *testRegistry {
+	r := withRows(t, newTestRegistry(), append([]httpwire.Endpoint{{
 		Name: "patch.settings", Method: "PATCH", Path: "/api/settings", Request: typ[maps.Settings](), Response: typ[maps.Labels](),
-	}, httpwire.Endpoint{
+	}, {
 		Name: "read.settings", Method: "GET", Path: "/api/settings", Response: typ[maps.Settings](),
-	})
+	}}, extra...)...)
 	r.Types = []wiregen.Type{wiregen.TypeRef[maps.Ranked](), wiregen.TypeRef[maps.Holder](), wiregen.TypeRef[maps.Item]()}
 	return r
 }
 
-// addStream adds a stream row named name carrying events to r's table.
-func addStream(r *testRegistry, name string, events ...httpwire.Event) {
-	r.Table.Endpoints = append(r.Table.Endpoints, httpwire.Endpoint{
-		Name: name, Method: "GET", Path: "/api/" + name, Kind: httpwire.Stream, Events: events,
-		Access: httpwire.Access{Class: httpwire.Public}, Errors: []errcode.Code{"internal_error"},
-	})
+// streamRow is a stream row named name at path carrying events.
+func streamRow(name, path string, events ...httpwire.Event) httpwire.Endpoint {
+	return httpwire.Endpoint{
+		Name: name, Method: "GET", Path: path, Kind: httpwire.Stream, Events: events,
+		Errors: []errcode.Code{"internal_error"},
+	}
 }
 
 // A registered named map type is a type alias of its record shape, with the
@@ -240,8 +240,7 @@ func TestMapType_Refusals(t *testing.T) {
 // A named map serves every role that names a whole body: an event's data
 // and a union case's payload.
 func TestMapType_BodyRoles(t *testing.T) {
-	r := mapReg(t)
-	addStream(r, "events", httpwire.Event{Name: "labels", Data: typ[maps.Labels]()})
+	r := mapReg(t, streamRow("events.stream", "/api/events", httpwire.Event{Name: "labels", Data: typ[maps.Labels]()}))
 	r.Unions = []wiregen.Union{{
 		Type: wiregen.TypeRef[maps.Command](), Tag: "type", Payload: "payload",
 		Cases:        map[string][]string{"create": {}},
@@ -295,8 +294,7 @@ func TestMapType_RoleShape(t *testing.T) {
 	const pkg = "github.com/cplieger/go/wiregen/v3/testdata/maps"
 	query := mapReg(t)
 	query.Table.Endpoints[0].Query = typ[maps.Word]()
-	event := mapReg(t)
-	addStream(event, "events", httpwire.Event{Name: "w", Data: typ[maps.Word]()})
+	event := mapReg(t, streamRow("events.stream", "/api/events", httpwire.Event{Name: "w", Data: typ[maps.Word]()}))
 	for name, tc := range map[string]struct {
 		r    *testRegistry
 		want string
@@ -349,15 +347,12 @@ func TestMapType_BoundedValuePath(t *testing.T) {
 // written as null, and an event of a named map is nullable; a response-only
 // map keyed through UnmarshalText generates.
 func TestMapType_NullByUse(t *testing.T) {
-	r := mapReg(t)
-	public := httpwire.Access{Class: httpwire.Public}
 	internal := []errcode.Code{"internal_error"}
-	r.Table.Endpoints = append(r.Table.Endpoints, httpwire.Endpoint{
-		Name: "listLabels", Method: "GET", Path: "/api/labels", Response: typ[[]maps.Labels](), Access: public, Errors: internal,
+	r := mapReg(t, httpwire.Endpoint{
+		Name: "labels.list", Method: "GET", Path: "/api/labels", Response: typ[[]maps.Labels](), Errors: internal,
 	}, httpwire.Endpoint{
-		Name: "prefixed", Method: "GET", Path: "/api/prefixed", Response: typ[maps.ByPrefixed](), Access: public, Errors: internal,
-	})
-	addStream(r, "stream", httpwire.Event{Name: "labels", Data: typ[maps.Labels]()})
+		Name: "prefixed.read", Method: "GET", Path: "/api/prefixed", Response: typ[maps.ByPrefixed](), Errors: internal,
+	}, streamRow("labels.stream", "/api/stream", httpwire.Event{Name: "labels", Data: typ[maps.Labels]()}))
 	doc := mustGen(t, r.openapiFile)
 	if got := mustJSON(t, operation(t, doc, "get", "/api/labels")["responses"]); !strings.Contains(got, `"schema":{"items":{"anyOf":[{"$ref":"#/components/schemas/Labels"},{"type":"null"}]},"type":["array","null"]}`) {
 		t.Errorf("array response = %s, want a nullable array of nullable Labels items", got)

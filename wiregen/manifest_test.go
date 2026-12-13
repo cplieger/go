@@ -273,7 +273,7 @@ func TestManifest_RefusesAGeneratedFileItDoesNotWrite(t *testing.T) {
 func TestManifest_NoTSDirWritesNone(t *testing.T) {
 	dir := t.TempDir()
 	r := tableRegistry(t, derivedTable(t))
-	if err := r.Generate(t.Context(), wiregen.WithOpenAPIFiles(filepath.Join(dir, "openapi.json")), wiregen.WithRequireJSONTags(false)); err != nil {
+	if err := r.Generate(t.Context(), wiregen.WithOpenAPIFiles(filepath.Join(dir, "openapi.json")), refFiles(dir), wiregen.WithRequireJSONTags(false)); err != nil {
 		t.Fatalf("Generate: %v", err)
 	}
 	if _, err := os.Lstat(filepath.Join(dir, "wiregen-manifest.json")); err == nil {

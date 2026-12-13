@@ -1,9 +1,12 @@
 package wiregen_test
 
 import (
+	"cmp"
 	"net/http"
 	"reflect"
+	"regexp"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/cplieger/go/errcode"
@@ -79,8 +82,43 @@ func rowsTable(t testing.TB, rows ...httpwire.Endpoint) *httpwire.Table {
 		}
 	}
 	schemes := slices.DeleteFunc(table.Table().Schemes, func(s httpwire.Scheme) bool { return !named[s.Name] })
-	return &httpwire.Table{Catalog: rowsCatalog(t), Schemes: schemes, Endpoints: rows}
+	return described(&httpwire.Table{Catalog: rowsCatalog(t), Schemes: schemes, Endpoints: rows})
 }
+
+// described sets tb.Areas to one entry per area its rows and mounted
+// adapter rows are in, keeping a description tb gives and leaving out an
+// area an adapter describes, so a test's edited rows pass Derive's area
+// rules.
+func described(tb *httpwire.Table) *httpwire.Table {
+	rows := slices.Clone(tb.Endpoints)
+	byAdapter := map[string]bool{}
+	for _, u := range tb.Adapters {
+		for _, ep := range u.Adapter.Endpoints {
+			if slices.Contains(u.Mount, ep.Name) {
+				rows = append(rows, ep)
+			}
+		}
+		for _, a := range u.Adapter.Areas {
+			byAdapter[a.Name] = true
+		}
+	}
+	given := map[string]string{}
+	for _, a := range tb.Areas {
+		given[a.Name] = a.Description
+	}
+	var areas []httpwire.Area
+	for _, ep := range rows {
+		name, _, _ := strings.Cut(ep.Name, ".")
+		if !areaName.MatchString(name) || byAdapter[name] || slices.ContainsFunc(areas, func(a httpwire.Area) bool { return a.Name == name }) {
+			continue
+		}
+		areas = append(areas, httpwire.Area{Name: name, Description: cmp.Or(given[name], "The "+name+" rows.")})
+	}
+	tb.Areas = areas
+	return tb
+}
+
+var areaName = regexp.MustCompile(`^[a-z](?:[a-z0-9]|_[a-z0-9])*$`)
 
 // get is a JSON GET row named name at path.
 func get(name, path string) httpwire.Endpoint {

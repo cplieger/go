@@ -16,7 +16,7 @@ const reactiveCopy = "testdata/ts/reactive"
 
 // reactiveCommit is the cplieger/reactive commit reactiveCopy holds, which
 // its COMMIT file records.
-const reactiveCommit = "e194c06a303534b93f9548f5d762e36f46c8a0aa"
+const reactiveCommit = "01449fcb0a302b1ab164939fe2d81221c55c85fa"
 
 // reactiveMain calls the golden client as an app does and holds each result
 // to the narrow type its row declares.
@@ -40,6 +40,8 @@ if (held.ok && "notModified" in held) {
 }
 const file = await filesGet({ name: "a" });
 console.log(file.ok);
+const unloading = await notesRead({ id: "n1" }, { keepalive: true });
+console.log(unloading.ok);
 const direct = await clientRequest(filesGetEndpoint.request({ name: "a" }), filesGetEndpoint.decode);
 if (direct.ok) {
   const status: 200 = direct.status;

@@ -34,7 +34,7 @@ func TestReachedTypesRegistered(t *testing.T) {
 		dir := t.TempDir()
 		r := tableRegistry(t, derivedTable(t, reachedRow(reflect.TypeFor[reached.Report]())))
 		doc := filepath.Join(dir, "openapi.json")
-		if err := r.Generate(t.Context(), wiregen.WithOpenAPIFiles(doc), wiregen.WithTSDir(filepath.Join(dir, "wire"))); err != nil {
+		if err := r.Generate(t.Context(), wiregen.WithOpenAPIFiles(doc), refFiles(dir), wiregen.WithTSDir(filepath.Join(dir, "wire"))); err != nil {
 			t.Fatalf("Generate: %v", err)
 		}
 		ts, err := os.ReadFile(filepath.Join(dir, "wire", "types.gen.ts"))
@@ -79,7 +79,8 @@ func TestReachedTypesRegistered(t *testing.T) {
 	})
 	t.Run("two reached types of one name are refused naming both paths", func(t *testing.T) {
 		r := tableRegistry(t, derivedTable(t, reachedRow(reflect.TypeFor[reached.Clashing]())))
-		err := r.Generate(t.Context(), wiregen.WithOpenAPIFiles(filepath.Join(t.TempDir(), "openapi.json")))
+		dir := t.TempDir()
+		err := r.Generate(t.Context(), wiregen.WithOpenAPIFiles(filepath.Join(dir, "openapi.json")), refFiles(dir))
 		if err == nil {
 			t.Fatal("Generate accepted two reached types named Thing")
 		}

@@ -11,6 +11,8 @@ export interface ClientOpts {
   readonly timeoutMs?: number;
   readonly key?: string;
   readonly expect?: string;
+  /** Sends the request with fetch's keepalive, so it can outlive the page; a body over 64 KiB is refused with nothing sent. */
+  readonly keepalive?: true;
 }
 
 function buildSpec<S>(build: () => S): S | undefined {
@@ -491,7 +493,7 @@ export const CHANGES = {
 } as const;
 
 /** The wire version of this client's document, which the transport compares with each answer's Wire-Version. */
-export const WIRE_VERSION = "f6e1583cabf56392";
+export const WIRE_VERSION = "d78c6434e0f41cd2";
 
 /** The change feed's frame format, the feed row's x-feed version, which createFeed checks against its parser's. */
 export const FEED_VERSION = 1;

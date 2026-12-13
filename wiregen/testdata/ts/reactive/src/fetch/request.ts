@@ -1,3 +1,5 @@
+import { decodeEnvelope, MAX_ENVELOPE_BYTES, type ErrorEnvelope } from "@cplieger/httpwire";
+
 import type { FetchConfig } from "./types.js";
 import { API_TIMEOUT_MS, requestSignal, type AbortSource } from "./timeout.js";
 import type {
@@ -187,9 +189,9 @@ function safeSuffix(path: string): string {
 /**
  * Join a base URL with a relative path: strip a trailing slash from the base,
  * then append the path via {@link safeSuffix}. With no base, the path is
- * returned verbatim.
+ * returned verbatim. @internal
  */
-function joinUrl(baseUrl: string | undefined, path: string): string {
+export function joinUrl(baseUrl: string | undefined, path: string): string {
   if (baseUrl === undefined) {
     return path;
   }
@@ -286,8 +288,8 @@ export function releaseQuietly(cancel: () => Promise<void> | undefined): void {
  *  moment it exceeds the cap, so an untrusted upstream cannot force unbounded
  *  buffering. A null body reads as empty whatever its declared length, since
  *  a HEAD response advertises the GET's length with no body (RFC 9110 §9.3.2).
- *  Over the cap it throws a `RangeError`. @internal */
-export async function readChunks(res: Response, max: number): Promise<Uint8Array<ArrayBuffer>[]> {
+ *  Over the cap it throws a `RangeError`. */
+async function readChunks(res: Response, max: number): Promise<Uint8Array<ArrayBuffer>[]> {
   const body = res.body;
   if (body === null) {
     return [];
@@ -329,15 +331,63 @@ async function readBoundedBlob(res: Response, max: number | undefined): Promise<
   return new Blob(await readChunks(res, max ?? Number.POSITIVE_INFINITY), { type });
 }
 
-/** Parse a non-2xx response body, lifting error / code / request_id fields.
- *  A body that cannot be read rejects, as a 2xx one does. */
-async function parseErrorResponse(res: Response, max: number | undefined): Promise<ApiErr> {
+/** The answer's media type, type and subtype lowercased, parameters dropped. @internal */
+export function mediaType(headers: Headers): string {
+  return (headers.get("Content-Type") ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
+}
+
+/** An error body's bytes; past httpwire's {@link MAX_ENVELOPE_BYTES}, or a smaller `max`, the read
+ *  fails as it arrives. @internal */
+export async function readEnvelope(
+  answer: Response,
+  max = MAX_ENVELOPE_BYTES,
+): Promise<ArrayBuffer> {
+  return new Blob(await readChunks(answer, Math.min(max, MAX_ENVELOPE_BYTES))).arrayBuffer();
+}
+
+/** The error envelope `bytes` hold, or `undefined`. @internal */
+export function envelopeOf(bytes: ArrayBuffer): ErrorEnvelope | undefined {
+  try {
+    return decodeEnvelope(bytes);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Parse a non-2xx response body, lifting error / code / message / request_id fields. From an httpwire API
+ * (`wire`) a code counts only from a JSON envelope httpwire's `decodeEnvelope` accepts, as the
+ * client contract's rules 7 and 8 read one; any other body is `unexpected`. A body that cannot be
+ * read rejects, as a 2xx one does.
+ * https://github.com/cplieger/go/blob/wiregen/v3.0.0-dev.33/wiregen/docs/http-client.md#rule-7
+ * https://github.com/cplieger/go/blob/wiregen/v3.0.0-dev.33/wiregen/docs/http-client.md#rule-8
+ */
+async function parseErrorResponse(
+  res: Response,
+  max: number | undefined,
+  wire: boolean,
+): Promise<ApiErr> {
   const status = statusOf(res);
+  const redirected = res.redirected;
   let error = `HTTP ${status}`;
   let code: string | undefined;
+  let serverMessage: string | undefined;
   let requestId: string | undefined;
   let parsed: unknown;
-  const text = await readBoundedText(res, max);
+  let text: string;
+  if (wire) {
+    if (mediaType(res.headers) !== JSON_CT) {
+      releaseQuietly(() => res.body?.cancel());
+      return unexpectedErr(status, res.headers, redirected);
+    }
+    const bytes = await readEnvelope(res, max);
+    if (envelopeOf(bytes) === undefined) {
+      return unexpectedErr(status, res.headers, redirected);
+    }
+    text = new TextDecoder().decode(bytes);
+  } else {
+    text = await readBoundedText(res, max);
+  }
   try {
     parsed = JSON.parse(text);
     if (isRecord(parsed)) {
@@ -349,6 +399,10 @@ async function parseErrorResponse(res: Response, max: number | undefined): Promi
       if (typeof codeField === "string") {
         code = codeField;
       }
+      const messageField = parsed["message"];
+      if (code !== undefined && typeof messageField === "string") {
+        serverMessage = messageField;
+      }
       const ridField = parsed["request_id"] ?? parsed["requestId"];
       if (typeof ridField === "string") {
         requestId = ridField;
@@ -357,7 +411,38 @@ async function parseErrorResponse(res: Response, max: number | undefined): Promi
   } catch {
     // Non-JSON / empty error body: keep the `HTTP <status>` fallback.
   }
-  return makeErr(status, error, code, requestId, res.headers, parsed);
+  const base = makeErr(status, error, code, requestId, res.headers, parsed);
+  const err = serverMessage === undefined ? base : { ...base, serverMessage };
+  return redirected ? { ...err, redirected: true } : err;
+}
+
+/** {@link parseErrorResponse}, where a body that fails to read keeps the answer's status: the
+ *  server refused before the body was lost. Only the caller's abort makes it a cancel. */
+async function readErrorResponse(
+  res: Response,
+  max: number | undefined,
+  wire: boolean,
+  winner: () => AbortSource | undefined,
+): Promise<ApiErr> {
+  try {
+    return await parseErrorResponse(res, max, wire);
+  } catch {
+    if (winner() === "caller") {
+      return cancelledErr(true);
+    }
+    const status = statusOf(res);
+    if (wire) {
+      return unexpectedErr(status, res.headers, res.redirected);
+    }
+    const err = makeErr(status, `HTTP ${status}`, undefined, undefined, res.headers);
+    return res.redirected ? { ...err, redirected: true } : err;
+  }
+}
+
+/** An answer not from this API, or not one its client contract reads. */
+function unexpectedErr(status: number, headers: Headers, redirected = false): ApiErr {
+  const err = makeErr(status, "answer not from this API", "unexpected", undefined, headers);
+  return redirected ? { ...err, redirected: true } : err;
 }
 
 function logObserverError(e: unknown): void {
@@ -397,6 +482,22 @@ export function makeRequestRaw(cfg: FetchConfig): RequestRawCore {
     method: HttpMethod,
     path: string,
     opts?: AnyRequestOptions<T>,
+  ): Promise<ApiResult<T>> {
+    // Called once the answer is classified, so the hook never runs on an answer still being read.
+    let announce: string | undefined;
+    const result = await attempt(method, path, opts, (v) => {
+      announce = v;
+    });
+    if (announce !== undefined) {
+      callHook("onWireChanged", onWireChanged, announce);
+    }
+    return result;
+  };
+  const attempt = async function attempt<T>(
+    method: HttpMethod,
+    path: string,
+    opts: AnyRequestOptions<T> | undefined,
+    announce: (wireVersion: string) => void,
   ): Promise<ApiResult<T>> {
     const write = method !== "GET" && method !== "HEAD";
     let callerSignal: AbortSignal | undefined;
@@ -514,7 +615,7 @@ export function makeRequestRaw(cfg: FetchConfig): RequestRawCore {
       }
       if (
         wireVersion !== undefined &&
-        !fromApi(res.headers, write, wireVersion, announced, onWireChanged)
+        !fromApi(res.headers, write, wireVersion, announced, announce)
       ) {
         // A write's wire_mismatch under another version is httpwire's refusal before anything ran.
         if (
@@ -523,33 +624,21 @@ export function makeRequestRaw(cfg: FetchConfig): RequestRawCore {
           WIRE_VERSION.test(res.headers.get("Wire-Version") ?? "")
         ) {
           // Read once; the body is consumed either way, so it is never cancelled after.
-          let err: ApiErr;
-          try {
-            err = await parseErrorResponse(res, cfg.maxResponseBytes);
-          } catch (e) {
-            return classifyThrown(e, winner(), true);
-          }
-          return err.code === "wire_mismatch"
+          const err = await readErrorResponse(res, cfg.maxResponseBytes, true, winner);
+          return err.code === "wire_mismatch" || err.status === 0
             ? err
-            : makeErr(
-                statusOf(res),
-                "answer not from this API",
-                "unexpected",
-                undefined,
-                res.headers,
-              );
+            : unexpectedErr(statusOf(res), res.headers);
         }
         releaseQuietly(() => res.body?.cancel());
-        return makeErr(
-          statusOf(res),
-          "answer not from this API",
-          "unexpected",
-          undefined,
-          res.headers,
-        );
+        return unexpectedErr(statusOf(res), res.headers);
       }
       if (!res.ok) {
-        const err = await parseErrorResponse(res, cfg.maxResponseBytes);
+        const err = await readErrorResponse(
+          res,
+          cfg.maxResponseBytes,
+          wireVersion !== undefined,
+          winner,
+        );
         if (err.code !== undefined && authLostCodes.has(err.code)) {
           callHook("onAuthLost", onAuthLost, err.code);
         }

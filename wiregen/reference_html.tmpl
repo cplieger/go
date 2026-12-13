@@ -1,0 +1,192 @@
+{{define "inline"}}{{range .}}{{if eq .Kind "text"}}{{.Text}}{{else if eq .Kind "break"}}
+{{else if eq .Kind "code"}}<code>{{.Text}}</code>{{else if eq .Kind "em"}}<em>{{template "inline" .Children}}</em>{{else if eq .Kind "strong"}}<strong>{{template "inline" .Children}}</strong>{{else if eq .Kind "link"}}<a href="{{.Href}}">{{template "inline" .Children}}</a>{{end}}{{end}}{{end}}
+
+{{- define "blocks"}}{{range .}}{{if eq .Kind "p"}}<p>{{template "inline" .Inline}}</p>
+{{else if eq .Kind "h"}}{{if eq .Level 3}}<h3>{{template "inline" .Inline}}</h3>
+{{else if eq .Level 4}}<h4>{{template "inline" .Inline}}</h4>
+{{else}}<h5>{{template "inline" .Inline}}</h5>
+{{end}}{{else if eq .Kind "ul"}}<ul>
+{{range .Items}}<li>{{template "inline" .}}</li>
+{{end}}</ul>
+{{else if eq .Kind "ol"}}<ol>
+{{range .Items}}<li>{{template "inline" .}}</li>
+{{end}}</ol>
+{{else if eq .Kind "pre"}}<pre><code>{{.Code}}</code></pre>
+{{end}}{{end}}{{end}}
+
+{{- define "facts"}}{{if .}}<dl>
+{{range .}}<dt>{{.Label}}</dt>
+<dd>{{template "inline" .Value}}</dd>
+{{end}}</dl>
+{{end}}{{end}}
+
+{{- define "op"}}<h3 id="{{.Anchor}}"><code>{{.Method}} {{.Path}}</code> {{.Name}}</h3>
+{{if .Summary}}<p>{{.Summary}}</p>
+{{end}}{{template "blocks" .Description}}{{template "facts" .Facts}}
+{{- if .Params}}<table>
+<caption>Parameters of {{.Name}}</caption>
+<thead>
+<tr><th scope="col">Name</th><th scope="col">In</th><th scope="col">Required</th><th scope="col">Type</th><th scope="col">Constraints</th><th scope="col">Description</th></tr>
+</thead>
+<tbody>
+{{range .Params}}<tr><td><code>{{.Name}}</code></td><td>{{.In}}</td><td>{{.Required}}</td><td>{{template "inline" .Type}}</td><td>{{template "inline" .Constraints}}</td><td>{{.Description}}</td></tr>
+{{end}}</tbody>
+</table>
+{{end}}
+{{- if .Answers}}<table>
+<caption>Answers of {{.Name}}</caption>
+<thead>
+<tr><th scope="col">Status</th><th scope="col">Answer</th></tr>
+</thead>
+<tbody>
+{{range .Answers}}<tr><td>{{.Status}}</td><td>{{template "inline" .Body}}</td></tr>
+{{end}}</tbody>
+</table>
+{{end}}
+{{- if .Events}}<table>
+<caption>Events of {{.Name}}</caption>
+<thead>
+<tr><th scope="col">Event</th><th scope="col">Data</th></tr>
+</thead>
+<tbody>
+{{range .Events}}<tr><td><code>{{.Name}}</code></td><td>{{template "inline" .Data}}</td></tr>
+{{end}}</tbody>
+</table>
+{{end}}
+{{- if .Reasons}}<table>
+<caption>Reasons of {{.Name}}</caption>
+<thead>
+<tr><th scope="col">Code</th><th scope="col">Reasons</th></tr>
+</thead>
+<tbody>
+{{range .Reasons}}<tr><td><code>{{.Code}}</code></td><td>{{template "inline" .Reasons}}</td></tr>
+{{end}}</tbody>
+</table>
+{{end}}
+{{- if .Errors}}<table>
+<caption>Errors of {{.Name}}</caption>
+<thead>
+<tr><th scope="col">Status</th><th scope="col">Code</th><th scope="col">No effect</th><th scope="col">Before lookup</th><th scope="col">Adapter</th><th scope="col">Body</th><th scope="col">Remediation</th></tr>
+</thead>
+<tbody>
+{{range .Errors}}<tr><td>{{.Status}}</td><td><code>{{.Code}}</code></td><td>{{.NoEffect}}</td><td>{{.PreLookup}}</td><td>{{if .Adapter}}<code>{{.Adapter}}</code>{{end}}</td><td>{{template "inline" .Body}}</td><td>{{.Remediation}}</td></tr>
+{{end}}</tbody>
+</table>
+{{end}}{{end}}
+
+{{- define "head"}}<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="wire-version" content="{{.WireVersion}}">
+<meta name="generator" content="wiregen">
+<title>{{.Title}} {{.Version}}</title>
+{{end}}
+
+{{- define "body"}}<style>
+:root {
+  color-scheme: light dark;
+  --fg: #1f2328;
+  --bg: #ffffff;
+  --muted: #59636e;
+  --line: #d1d9e0;
+  --code: #f6f8fa;
+  --link: #0757b8;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --fg: #e6edf3;
+    --bg: #0d1117;
+    --muted: #9198a1;
+    --line: #3d444d;
+    --code: #151b23;
+    --link: #58a6ff;
+  }
+}
+body {
+  margin: 0 auto;
+  max-width: 72rem;
+  padding: 0 1rem 3rem;
+  font: 1rem/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  color: var(--fg);
+  background: var(--bg);
+}
+p, li, dd { max-width: 48rem; }
+a { color: var(--link); }
+a:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+h2 { margin-top: 3rem; padding-bottom: 0.3rem; border-bottom: 1px solid var(--line); }
+h3 { margin-top: 2rem; }
+code, pre { font: 0.875rem/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background: var(--code); }
+code { padding: 0.1rem 0.3rem; border-radius: 0.25rem; overflow-wrap: anywhere; }
+pre { padding: 0.75rem; overflow-x: auto; border-radius: 0.375rem; }
+pre code { padding: 0; }
+table { border-collapse: collapse; margin: 1rem 0; display: block; overflow-x: auto; }
+caption { text-align: left; font-weight: 600; padding: 0.25rem 0; }
+th, td { border: 1px solid var(--line); padding: 0.35rem 0.6rem; text-align: left; vertical-align: top; }
+dt { font-weight: 600; }
+dd { margin: 0 0 0.5rem 1.5rem; }
+nav ul { padding-left: 1.25rem; }
+footer { margin-top: 3rem; color: var(--muted); }
+.skip { position: absolute; left: -100rem; }
+.skip:focus { left: 1rem; top: 1rem; padding: 0.5rem; background: var(--bg); }
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the reference</a>
+<header id="top">
+<h1>{{.Title}} {{.Version}}</h1>
+{{template "facts" .Facts}}</header>
+<nav aria-label="Contents">
+<ul>
+{{if .Overview}}<li><a href="#overview">Overview</a></li>
+{{end}}{{if .Concepts}}<li><a href="#concepts">Shared concepts</a>
+<ul>
+{{range .Concepts}}<li><a href="#{{.Anchor}}">{{.Title}}</a></li>
+{{end}}</ul>
+</li>
+{{end}}{{range .Areas}}<li><a href="#{{.Anchor}}">Area <code>{{.Name}}</code></a>
+<ul>
+{{range .Ops}}<li><a href="#{{.Anchor}}"><code>{{.Method}} {{.Path}}</code> {{.Name}}</a></li>
+{{end}}</ul>
+</li>
+{{end}}{{if .Shapes}}<li><a href="#shapes">Shapes</a>
+<ul>
+{{range .Shapes}}<li><a href="#{{.Anchor}}">Shape <code>{{.Name}}</code></a></li>
+{{end}}</ul>
+</li>
+{{end}}</ul>
+</nav>
+<main id="main">
+{{if .Overview}}<section aria-labelledby="overview">
+<h2 id="overview">Overview</h2>
+{{template "blocks" .Overview}}</section>
+{{end}}{{if .Concepts}}<section aria-labelledby="concepts">
+<h2 id="concepts">Shared concepts</h2>
+{{range .Concepts}}<h3 id="{{.Anchor}}">{{.Title}}</h3>
+{{template "blocks" .Body}}{{end}}</section>
+{{end}}{{range .Areas}}<section aria-labelledby="{{.Anchor}}">
+<h2 id="{{.Anchor}}">Area <code>{{.Name}}</code></h2>
+{{template "blocks" .Description}}{{range .Ops}}{{template "op" .}}{{end}}</section>
+{{end}}{{if .Shapes}}<section aria-labelledby="shapes">
+<h2 id="shapes">Shapes</h2>
+{{range .Shapes}}<h3 id="{{.Anchor}}">Shape <code>{{.Name}}</code></h3>
+{{if .Type}}<p>{{template "inline" .Type}}</p>
+{{end}}{{if .Note}}<p>{{.Note}}</p>
+{{end}}{{if .Members}}<table>
+<caption>Members of {{.Name}}</caption>
+<thead>
+<tr><th scope="col">Member</th><th scope="col">Type</th><th scope="col">Required</th><th scope="col">Constraints</th></tr>
+</thead>
+<tbody>
+{{range .Members}}<tr><td><code>{{.Path}}</code></td><td>{{template "inline" .Type}}</td><td>{{.Required}}</td><td>{{template "inline" .Constraints}}</td></tr>
+{{end}}</tbody>
+</table>
+{{end}}{{end}}</section>
+{{end}}</main>
+<footer>
+<p>Generated by wiregen from the OpenAPI document; wire version <code>{{.WireVersion}}</code>.</p>
+</footer>
+</body>
+</html>
+{{end}}

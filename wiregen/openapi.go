@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/httpwire"
 )
 
 // OpenAPIInfo is the OpenAPI document's info object.
@@ -24,28 +25,39 @@ type OpenAPIInfo struct {
 
 // The JSON Schema and OpenAPI vocabulary the document is written in.
 const (
-	kwType        = "type"
-	kwRef         = "$ref"
-	kwConst       = "const"
-	kwRequired    = "required"
-	kwDescription = "description"
-	kwName        = "name"
-	kwSchema      = "schema"
-	kwContent     = "content"
-	kwItems       = "items"
-	kwParameters  = "parameters"
-	kwPattern     = "pattern"
-	kwAddlProps   = "additionalProperties"
-	kwEnum        = "enum"
-	inHeader      = "header"
-	schemaString  = "string"
-	schemaInteger = "integer"
-	schemaBoolean = "boolean"
-	schemaNull    = "null"
-	schemaObject  = "object"
-	schemaArray   = "array"
-	mediaJSON     = "application/json"
-	componentsRef = "#/components/schemas/"
+	kwType          = "type"
+	kwRef           = "$ref"
+	kwConst         = "const"
+	kwRequired      = "required"
+	kwDescription   = "description"
+	kwName          = "name"
+	kwSchema        = "schema"
+	kwContent       = "content"
+	kwItems         = "items"
+	kwParameters    = "parameters"
+	kwPattern       = "pattern"
+	kwAddlProps     = "additionalProperties"
+	kwEnum          = "enum"
+	kwAnyOf         = "anyOf"
+	kwOneOf         = "oneOf"
+	kwDiscrim       = "discriminator"
+	kwFormat        = "format"
+	kwEncoding      = "contentEncoding"
+	kwDefault       = "default"
+	kwMinLength     = "minLength"
+	kwUniqueItems   = "uniqueItems"
+	inHeader        = "header"
+	schemaString    = "string"
+	schemaInteger   = "integer"
+	schemaBoolean   = "boolean"
+	schemaNull      = "null"
+	schemaObject    = "object"
+	schemaArray     = "array"
+	mediaJSON       = "application/json"
+	componentsRef   = "#/components/schemas/"
+	schemeParam     = "apiKey"
+	schemeHTTP      = "http"
+	schemeMutualTLS = "mutualTLS"
 )
 
 // maxBytesKeyword and minBytesKeyword are the schema extensions carrying a
@@ -99,27 +111,22 @@ func (g *generator) renderOpenAPI(engine *astEngine) (string, error) {
 	if len(g.schemeDocs) > 0 {
 		components["securitySchemes"] = g.schemeDocs
 	}
-	paths := map[string]any{}
-	for i := range g.endpoints {
-		e := &g.endpoints[i]
-		item, _ := paths[e.Path].(map[string]any)
-		if item == nil {
-			item = map[string]any{}
-			paths[e.Path] = item
-		}
-		item[strings.ToLower(e.Method)] = b.operation(e)
+	paths, err := b.paths()
+	if err != nil {
+		return "", err
+	}
+	info, err := markdownField("OpenAPIInfo Description", mdInfoDescription, g.OpenAPI.Description)
+	if err != nil {
+		return "", err
 	}
 	doc := map[string]any{
 		"openapi":    "3.1.0",
-		"info":       omitEmpty(map[string]any{"title": g.OpenAPI.Title, "version": g.OpenAPI.Version, kwDescription: g.OpenAPI.Description}),
+		"info":       omitEmpty(map[string]any{"title": g.OpenAPI.Title, "version": g.OpenAPI.Version, kwDescription: info}),
 		"paths":      paths,
 		"components": components,
 	}
-	if g.Table != nil && g.Table.ClientHeader != "" {
-		doc["x-client-floor"] = g.Table.ClientHeader
-	}
-	if topics := tableTopics(g.Table); len(topics) > 0 {
-		doc["x-topics"] = topics
+	if err := tableMembers(doc, g.Table); err != nil {
+		return "", err
 	}
 	var out strings.Builder
 	enc := json.NewEncoder(&out)
@@ -129,6 +136,97 @@ func (g *generator) renderOpenAPI(engine *astEngine) (string, error) {
 		return "", fmt.Errorf("wiregen: encode the OpenAPI document (an extension value JSON cannot encode?): %w", err)
 	}
 	return out.String(), nil
+}
+
+// paths is the document's paths, each operation's description held to the
+// subset.
+func (b *docBuilder) paths() (map[string]any, error) {
+	paths := map[string]any{}
+	for i := range b.g.endpoints {
+		e := &b.g.endpoints[i]
+		item, _ := paths[e.Path].(map[string]any)
+		if item == nil {
+			item = map[string]any{}
+			paths[e.Path] = item
+		}
+		op := b.operation(e)
+		desc, err := markdownField("row "+e.Name+" Description", mdRowDescription, e.Description)
+		if err != nil {
+			return nil, err
+		}
+		if desc != "" {
+			op[kwDescription] = desc
+		}
+		item[strings.ToLower(e.Method)] = op
+	}
+	return paths, nil
+}
+
+// tableMembers adds to doc the root members t gives: its tags, concepts,
+// client floor and topics.
+func tableMembers(doc map[string]any, t *httpwire.Table) error {
+	if t == nil {
+		return nil
+	}
+	var err error
+	if doc["tags"], err = tableTags(t); err != nil {
+		return err
+	}
+	if doc["x-concepts"], err = tableConcepts(t); err != nil {
+		return err
+	}
+	if t.ClientHeader != "" {
+		doc["x-client-floor"] = t.ClientHeader
+	}
+	if topics := tableTopics(t); len(topics) > 0 {
+		doc["x-topics"] = topics
+	}
+	return nil
+}
+
+// markdownField answers a Markdown field's text as the document carries
+// it, CRLF written as LF, once it passes the subset.
+func markdownField(field string, kind mdKind, text string) (string, error) {
+	if text == "" {
+		return "", nil
+	}
+	if _, err := parseMarkdown(field, kind, text); err != nil {
+		return "", err
+	}
+	return strings.ReplaceAll(text, "\r\n", "\n"), nil
+}
+
+// tableTags is one Tag Object per area of t, in name order.
+func tableTags(t *httpwire.Table) ([]any, error) {
+	areas := slices.SortedFunc(slices.Values(t.Areas), func(a, b httpwire.Area) int { return strings.Compare(a.Name, b.Name) })
+	out := make([]any, 0, len(areas))
+	for _, a := range areas {
+		desc, err := markdownField("area "+a.Name+" Description", mdAreaDescription, a.Description)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, map[string]any{"name": a.Name, kwDescription: desc})
+	}
+	return out, nil
+}
+
+// tableConcepts is httpwire's concepts for t, then wiregen's.
+func tableConcepts(t *httpwire.Table) ([]any, error) {
+	theirs := httpwire.Concepts(t)
+	all := make([]concept, 0, len(theirs)+len(wiregenConcepts))
+	for _, c := range theirs {
+		all = append(all, concept{id: c.ID, title: c.Title, body: c.Description})
+	}
+	all = append(all, wiregenConcepts...)
+	out := make([]any, 0, len(all))
+	for _, c := range all {
+		body, err := markdownField("concept "+c.id, mdConceptBody, c.body)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, map[string]any{"id": c.id, "title": c.title, kwDescription: body})
+	}
+	return out, nil
 }
 
 // omitEmpty drops m's empty string members.
@@ -373,8 +471,8 @@ func (b *docBuilder) typeSchemas(ti *typeInfo, d direction) map[string]any {
 		mapping[uc.value] = componentsRef + caseName
 	}
 	out[name] = map[string]any{
-		"oneOf":         refs,
-		"discriminator": map[string]any{"propertyName": ti.Union.tag, "mapping": mapping},
+		kwOneOf:   refs,
+		kwDiscrim: map[string]any{"propertyName": ti.Union.tag, "mapping": mapping},
 	}
 	return out
 }
@@ -447,9 +545,9 @@ func (b *docBuilder) valueSchema(f *fieldInfo, d direction) map[string]any {
 	case kindStruct:
 		return b.ref(f.GoTypeName, d)
 	case kindBytes:
-		return map[string]any{kwType: schemaString, "contentEncoding": "base64"}
+		return map[string]any{kwType: schemaString, kwEncoding: "base64"}
 	case kindTime:
-		return map[string]any{kwType: schemaString, "format": "date-time"}
+		return map[string]any{kwType: schemaString, kwFormat: "date-time"}
 	case kindSlice:
 		s = map[string]any{kwType: schemaArray, kwItems: b.elemSchema(f.Elem, d)}
 	case kindMap:
@@ -482,12 +580,13 @@ func nullable(s map[string]any) map[string]any {
 		out[kwType] = []any{t, schemaNull}
 		return out
 	}
-	return map[string]any{"anyOf": []any{s, map[string]any{kwType: schemaNull}}}
+	return map[string]any{kwAnyOf: []any{s, map[string]any{kwType: schemaNull}}}
 }
 
 // operation renders e's operation object.
 func (b *docBuilder) operation(e *endpoint) map[string]any {
-	op := omitEmpty(map[string]any{"operationId": e.Name, "summary": e.Summary, kwDescription: e.Description})
+	area, _, _ := strings.Cut(e.Name, ".")
+	op := omitEmpty(map[string]any{"operationId": e.Name, "summary": e.Summary, "tags": []string{area}})
 	if params := b.parameters(e); len(params) > 0 {
 		op[kwParameters] = params
 	}
@@ -643,7 +742,7 @@ func statusHeaders() map[string]any {
 }
 
 func locationSchema() map[string]any {
-	return map[string]any{kwType: schemaString, "format": "uri-reference"}
+	return map[string]any{kwType: schemaString, kwFormat: "uri-reference"}
 }
 
 // etagHeader is a Conditional row's 200 header: httpwire logs a 200 without
@@ -698,5 +797,5 @@ func (b *docBuilder) errorSchema(refs []errorRef) map[string]any {
 		cases = append(cases, map[string]any{kwRef: ref})
 		mapping[string(er.Code)] = ref
 	}
-	return map[string]any{"oneOf": cases, "discriminator": map[string]any{"propertyName": "code", "mapping": mapping}}
+	return map[string]any{kwOneOf: cases, kwDiscrim: map[string]any{"propertyName": "code", "mapping": mapping}}
 }

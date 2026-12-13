@@ -764,8 +764,8 @@ func unwrapsTo(err, target error) bool {
 // question of whether this still earns its place. It does, on two measured
 // grounds. The stdlib drain is HTTP/1 only — net/http/internal/http2 has no
 // equivalent — so on an HTTP/2 response, which every transport this package
-// builds negotiates (CloneDefaultTransport keeps ForceAttemptHTTP2), this is the
-// only drain there is. And Drain takes an io.ReadCloser, not an *http.Response,
+// builds negotiates (baseTransport sets ForceAttemptHTTP2), this is the only
+// drain there is. And Drain takes an io.ReadCloser, not an *http.Response,
 // so it also covers a body the stdlib never wraps. Where both apply they
 // compose rather than collide: this drain runs first and, for a body inside the
 // 64 KB budget, reaches EOF, which short-circuits the stdlib's drain entirely.
@@ -1372,8 +1372,8 @@ func RefuseAllRedirects(*http.Request, []*http.Request) error {
 // RedirectPolicy) is a CheckRedirect.
 type CheckRedirect = func(req *http.Request, via []*http.Request) error
 
-// baseTransport is the transport New and a RetryRoundTripper with no base
-// start from: net/http's documented DefaultTransport values, with no proxy.
+// baseTransport is the transport every constructor starts from through
+// [Transport]: net/http's documented DefaultTransport values, with no proxy.
 // It never reads http.DefaultTransport, so another package's replacement,
 // wrapper or change of that global does not reach it.
 func baseTransport() *http.Transport {
@@ -1389,17 +1389,13 @@ func baseTransport() *http.Transport {
 
 // sharedDirect is the transport a RetryRoundTripper with no base sends
 // through; one value, so those round trippers share its pool.
-var sharedDirect = configureTransport(baseTransport(), nil)
+var sharedDirect = Transport()
 
 // New returns an *http.Client with the given timeout, DefaultRedirectPolicy
-// and a transport of its own with net/http's DefaultTransport settings
-// (pooling, dial and keep-alive timeouts, HTTP/2). It never reads
-// http.DefaultTransport, so no change another package makes to that global
-// reaches it. The transport dials every host direct unless opts carry
-// [WithProxy].
+// and a [Transport] of its own built with opts.
 func New(timeout time.Duration, opts ...TransportOption) *http.Client {
 	return &http.Client{
-		Transport:     configureTransport(baseTransport(), opts),
+		Transport:     Transport(opts...),
 		Timeout:       timeout,
 		CheckRedirect: DefaultRedirectPolicy,
 	}

@@ -89,7 +89,7 @@ func boundLogAttr(a slog.Attr) slog.Attr {
 	}
 }
 
-// setRefusal records code as the gate refusal of the request ctx belongs to,
+// setRefusal records code as the refusal of the request ctx belongs to,
 // for its access line and its RequestMetric. It does nothing without Logging
 // or for a skipped request.
 func setRefusal(ctx context.Context, code errcode.Code) {

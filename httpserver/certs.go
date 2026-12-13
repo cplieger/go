@@ -34,7 +34,8 @@ type CertConfig struct {
 	// created at 0700 when absent.
 	Dir string
 	// TrustBundleFile is where the public trust bundle is written, as PEM at
-	// 0644. It never names a key file in Dir.
+	// 0644. Its directory is created at 0755 when absent, but never that
+	// directory's parent. It never names a key file in Dir.
 	TrustBundleFile string
 	// FixedName is the DNS name every serving certificate carries, ASCII LDH
 	// of at most 64 octets.

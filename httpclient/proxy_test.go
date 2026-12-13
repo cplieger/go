@@ -1,9 +1,11 @@
 package httpclient_test
 
 import (
+	"context"
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -11,11 +13,13 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/cplieger/go/httpclient/v2"
 	"github.com/cplieger/go/httpclient/v2/certtest"
+	"github.com/cplieger/go/httpclient/v2/internal/wrapglobal"
 )
 
 // proxyTarget is a host no resolver answers (RFC 6761), so a direct dial
@@ -74,9 +78,7 @@ func transportBuilders(t *testing.T) map[string]func(...httpclient.TransportOpti
 			}
 			return tr
 		},
-		"CloneDefaultTransport": func(opts ...httpclient.TransportOption) *http.Transport {
-			return must(httpclient.CloneDefaultTransport(opts...))
-		},
+		"Transport": httpclient.Transport,
 		"CATransport": func(opts ...httpclient.TransportOption) *http.Transport {
 			return must(httpclient.CATransport(pem, opts...))
 		},
@@ -149,21 +151,62 @@ func TestTransports_WithProxy_dials_through_the_proxy(t *testing.T) {
 	}
 }
 
-func TestNew_ignores_DefaultTransport_Proxy_set_after_import(t *testing.T) {
+// The test changes the global's fields and then replaces the global, both
+// after httpclient's init: a transport built afterwards must not dial through
+// the changed DialContext, reach the changed Proxy or send through the
+// replacement.
+func TestTransports_ignore_DefaultTransport_changed_after_init(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	t.Cleanup(srv.Close)
 	proxy := newRecordingProxy(t)
-	global, ok := http.DefaultTransport.(*http.Transport)
-	if !ok {
-		t.Fatal("http.DefaultTransport is not *http.Transport")
-	}
-	saved := global.Proxy
-	t.Cleanup(func() { global.Proxy = saved })
 	proxyURL, err := url.Parse(proxy.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
+	global, ok := http.DefaultTransport.(*http.Transport)
+	if !ok {
+		t.Fatal("http.DefaultTransport is not *http.Transport")
+	}
+	savedProxy, savedDial := global.Proxy, global.DialContext
+	t.Cleanup(func() {
+		http.DefaultTransport = global
+		global.Proxy, global.DialContext = savedProxy, savedDial
+	})
+	var dials atomic.Int64
 	global.Proxy = http.ProxyURL(proxyURL)
-
-	get(t, httpclient.New(5*time.Second), "https://"+proxyTarget+"/")
+	global.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		dials.Add(1)
+		return savedDial(ctx, network, addr)
+	}
+	wrapper := &wrapglobal.Transport{RoundTripper: global}
+	for _, change := range []string{"fields changed", "replaced"} {
+		if change == "replaced" {
+			http.DefaultTransport = wrapper
+		}
+		for name, build := range transportBuilders(t) {
+			tr := build()
+			t.Run(change+"/"+name, func(t *testing.T) {
+				req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL, http.NoBody)
+				if err != nil {
+					t.Fatal(err)
+				}
+				resp, err := (&http.Client{Transport: tr, Timeout: 5 * time.Second}).Do(req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				resp.Body.Close()
+				if resp.StatusCode != http.StatusOK {
+					t.Errorf("status %d, want 200", resp.StatusCode)
+				}
+				if n := dials.Swap(0); n != 0 {
+					t.Errorf("the global's DialContext ran %d times, want 0", n)
+				}
+				if n := wrapper.Requests.Swap(0); n != 0 {
+					t.Errorf("the replacement carried %d requests, want 0", n)
+				}
+			})
+		}
+	}
 	if hits := proxy.received(); len(hits) != 0 {
 		t.Errorf("proxy set on http.DefaultTransport received %+v, want nothing", hits)
 	}

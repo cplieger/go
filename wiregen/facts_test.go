@@ -2,7 +2,6 @@ package wiregen_test
 
 import (
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/cplieger/go/httpwire"
@@ -36,8 +35,12 @@ func TestReadsHTTPWireFacts(t *testing.T) {
 		}
 	})
 	t.Run("no x-feed on an unmarked events.stream", func(t *testing.T) {
-		if raw := mustGen(t, tableRegistry(t, derivedTable(t, unmarkFeed)).openapiFile); strings.Contains(raw, "x-feed") {
-			t.Error("a table with no Feed row writes x-feed")
+		for path, item := range obj(tableDoc(t, derivedTable(t, unmarkFeed))["paths"]) {
+			for method, op := range obj(item) {
+				if _, has := obj(op)["x-feed"]; has {
+					t.Errorf("%s %s writes x-feed on a table with no Feed row", method, path)
+				}
+			}
 		}
 	})
 	t.Run("a ClientHeader httpwire does not own", func(t *testing.T) {

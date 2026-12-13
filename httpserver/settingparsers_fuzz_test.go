@@ -1,15 +1,13 @@
 package httpserver
 
 import (
-	"strconv"
 	"strings"
 	"testing"
 )
 
 // FuzzSettingParserIndexesOnly holds both setting parsers' refusal channel to
 // indexes over any operator list: every index is a real index into the entries
-// the caller passed, indexes ascend, and the rendering a message embeds carries
-// only digits and separators, so no byte of an entry can reach one.
+// the caller passed, and indexes ascend.
 func FuzzSettingParserIndexesOnly(f *testing.F) {
 	for _, s := range []string{
 		"",
@@ -22,10 +20,7 @@ func FuzzSettingParserIndexesOnly(f *testing.F) {
 		"10.0.0.0/8\nnope\nfe80::1%eth0\n10.0.0.0/33\nfe80::/10%eth0",
 		":80\nhttp://x",
 		"\x00\n\r",
-		// entryPositions takes []int and never sees the entries, so the
-		// signature is what makes an entry's text unreachable. Digit-only
-		// entries are seeded for the parsers' own index arithmetic, not as an
-		// oracle over the rendering.
+		// Digit-only entries are seeded for the parsers' own index arithmetic.
 		"1234\n5678\n9",
 		strings.Repeat("a", 4096),
 	} {
@@ -33,15 +28,15 @@ func FuzzSettingParserIndexesOnly(f *testing.F) {
 	}
 	f.Fuzz(func(t *testing.T, in string) {
 		entries := strings.Split(in, "\n")
-		_, hostIndexes := ParseHostList(entries)
-		checkIndexesOnly(t, "ParseHostList", entries, hostIndexes)
+		_, hostIndexes := ParseHostEntries(entries)
+		checkIndexesOnly(t, "ParseHostEntries", entries, hostIndexes)
 		_, proxyIndexes := ParseCIDRs(entries)
 		checkIndexesOnly(t, "ParseCIDRs", entries, proxyIndexes)
 	})
 }
 
-// checkIndexesOnly holds one parser's refused indexes and their rendering to
-// what makes an entry's text impossible to carry.
+// checkIndexesOnly holds one parser's refused indexes to real, ascending,
+// non-blank positions its parse refuses.
 func checkIndexesOnly(t *testing.T, parser string, entries []string, indexes []int) {
 	t.Helper()
 	prev := -1
@@ -58,9 +53,9 @@ func checkIndexesOnly(t *testing.T, parser string, entries []string, indexes []i
 			t.Fatalf("%s: index %d names a blank entry, which is skipped and never refused", parser, idx)
 		}
 		switch parser {
-		case "ParseHostList":
+		case "ParseHostEntries":
 			if CanonicalHost(s) != "" {
-				t.Fatalf("ParseHostList: index %d names %q, which CanonicalHost accepts", idx, s)
+				t.Fatalf("ParseHostEntries: index %d names %q, which CanonicalHost accepts", idx, s)
 			}
 		case "ParseCIDRs":
 			// The entry is not quoted: a CIDR-shaped entry is the one shape a
@@ -69,13 +64,5 @@ func checkIndexesOnly(t *testing.T, parser string, entries []string, indexes []i
 				t.Fatalf("ParseCIDRs: index %d names an entry parseTrustedPrefix accepts", idx)
 			}
 		}
-	}
-	rendered := entryPositions(indexes)
-	want := make([]string, len(indexes))
-	for i, idx := range indexes {
-		want[i] = strconv.Itoa(idx + 1)
-	}
-	if wantText := strings.Join(want, ", "); rendered != wantText {
-		t.Fatalf("%s: entryPositions(%v) = %q, want exactly %q", parser, indexes, rendered, wantText)
 	}
 }

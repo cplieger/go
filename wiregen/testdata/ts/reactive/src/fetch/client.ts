@@ -1,11 +1,23 @@
-import { decodeEnvelope, MAX_ENVELOPE_BYTES, type ErrorEnvelope } from "@cplieger/httpwire";
+import type { ErrorEnvelope } from "@cplieger/httpwire";
 
+import {
+  ceremony,
+  currentGeneration,
+  fresh,
+  sessionLost,
+  signIn,
+  _resetAccountForTest,
+  type Generation,
+} from "./account.js";
 import { KEY } from "./key.js";
 import {
+  accountHintOf,
   callHook,
+  envelopeOf,
   fromApi,
   isStoppedRedirect,
-  readChunks,
+  mediaType,
+  readEnvelope,
   releaseQuietly,
   sfString,
   WIRE_VERSION,
@@ -140,13 +152,21 @@ export interface ClientOpts {
   readonly key?: string;
   /** The account hint of the answer that filled the view this call acts on, unquoted as `accountHintOf` reads it, `""` signed out, sent as `Account-Expect`. */
   readonly expect?: string;
+  /** Sent with `keepalive`, so the request outlives the page; a body over 64 KiB is `invalid`. */
+  readonly keepalive?: true;
 }
+
+/** The browsers' keepalive budget, the Fetch standard's 64 KiB: a larger body is `invalid` under `keepalive`. */
+const KEEPALIVE_MAX_BYTES = 65_536;
 
 /** The realm's one transport configuration. */
 export interface ClientConfig {
   /** Called once per spec version and other well-formed `Wire-Version` an answer carries. */
   readonly onWireChanged?: (specWire: string, answerWire: string) => void;
-  /** Called with a refusal's code when `authLostCodes` lists it. */
+  /**
+   * Called with a refusal's code when `authLostCodes` lists it, for a request begun since the last
+   * account change; after `accountChanged()` when the session it lost was seen signed in.
+   */
   readonly onAuthLost?: (code: string) => void;
   /** The codes that mean the session is gone (access's `AUTH_LOST_CODES`). */
   readonly authLostCodes?: readonly string[];
@@ -207,6 +227,7 @@ export function configureClient(config: ClientConfig): void {
 export function _resetClientForTest(): void {
   realm = unconfigured();
   configured = false;
+  _resetAccountForTest();
 }
 
 /** Header names a spec's `headers` may not carry: the transport sets or owns each. */
@@ -239,6 +260,7 @@ export interface Prepared {
   readonly codes: ReadonlySet<string>;
   readonly noEffect: ReadonlySet<string>;
   readonly preLookup: ReadonlySet<string>;
+  readonly setsAccount: boolean;
 }
 
 type Fields<K extends string> = Partial<Readonly<Record<K, unknown>>>;
@@ -250,7 +272,8 @@ function ownCopy(v: unknown): Fields<string> | undefined {
     : undefined;
 }
 
-function isStrings(v: unknown): v is readonly string[] {
+/** @internal Whether `v` is an array of strings. */
+export function isStrings(v: unknown): v is readonly string[] {
   return Array.isArray(v) && v.every((s) => typeof s === "string");
 }
 
@@ -310,16 +333,19 @@ function shapeOf(v: unknown): AnswerShape | undefined {
 }
 
 /**
- * @internal Rule 1: build the request `spec` and `opts` describe, or answer `undefined` when it
- * cannot be built or breaks a rule of the contract, so nothing is sent. Reads the spec and the
- * options once, own properties only.
+ * @internal httpwire's client contract, rule 1, in wiregen's "Transport module" section: build
+ * the request `spec` and `opts` describe, or answer `undefined` when it cannot be built or breaks
+ * a rule of the contract, so nothing is sent. Reads the spec and the options once, own properties
+ * only; a throwing getter throws here, and `clientRequest` catches it and sends nothing.
+ * https://github.com/cplieger/go/blob/wiregen/v3.0.0-dev.33/wiregen/docs/http-client.md#rule-1
  */
 export function prepare(
   spec: EndpointSpec | ConditionalSpec,
   opts: ClientOpts | undefined,
 ): Prepared | undefined {
   const s: Fields<keyof ConditionalSpec> | undefined = ownCopy(spec);
-  const o: Fields<keyof ClientOpts> | undefined = opts === undefined ? {} : ownCopy(opts);
+  const o: Fields<keyof ClientOpts> | undefined =
+    opts === undefined ? (Object.create(null) as Fields<keyof ClientOpts>) : ownCopy(opts);
   if (s === undefined || o === undefined) {
     return undefined;
   }
@@ -341,7 +367,7 @@ export function prepare(
   const replay: Fields<"windowMs"> | undefined =
     s.replay === undefined ? undefined : ownCopy(s.replay);
   const rowHeaders = s.headers === undefined ? {} : ownCopy(s.headers);
-  const { signal, timeoutMs, key, expect } = o;
+  const { signal, timeoutMs, key, expect, keepalive } = o;
   if (
     typeof method !== "string" ||
     !METHODS.has(method) ||
@@ -361,7 +387,8 @@ export function prepare(
     (signal !== undefined && !(signal instanceof AbortSignal)) ||
     (timeoutMs !== undefined &&
       !(typeof timeoutMs === "number" && Number.isSafeInteger(timeoutMs) && timeoutMs >= 0)) ||
-    (expect !== undefined && typeof expect !== "string")
+    (expect !== undefined && typeof expect !== "string") ||
+    (keepalive !== undefined && keepalive !== true)
   ) {
     return undefined;
   }
@@ -477,6 +504,9 @@ export function prepare(
     // JSON.stringify threw (a cycle, a BigInt, a throwing toJSON) or Headers refused a name or value.
     return undefined;
   }
+  if (keepalive === true && byteLength(payload) > KEEPALIVE_MAX_BYTES) {
+    return undefined;
+  }
   const init: RequestInit = Object.assign(Object.create(null) as RequestInit, {
     method,
     headers,
@@ -485,6 +515,7 @@ export function prepare(
     cache: "no-store",
     redirect: "manual",
     credentials: "same-origin",
+    ...(keepalive === true && { keepalive }),
   } satisfies RequestInit);
   return {
     url: url.href,
@@ -498,7 +529,16 @@ export function prepare(
     codes: new Set(codes),
     noEffect: new Set(noEffect),
     preLookup: new Set(preLookup),
+    setsAccount: setsAccount === true,
   };
+}
+
+/** The bytes `payload` sends: a JSON text as UTF-8, a Blob's size. */
+function byteLength(payload: BodyInit | null): number {
+  if (typeof payload === "string") {
+    return new TextEncoder().encode(payload).byteLength;
+  }
+  return payload instanceof Blob ? payload.size : 0;
 }
 
 const INVALID = Object.freeze({ ok: false, failure: "invalid", status: 0 } as const);
@@ -506,7 +546,10 @@ const INVALID = Object.freeze({ ok: false, failure: "invalid", status: 0 } as co
 /**
  * Send one request a generated client built, and answer how it went; never throws. An `undefined`
  * spec, a generated builder's answer to arguments it cannot send, is `invalid` and sends nothing.
- * A spec that is or may be a {@link ConditionalSpec} answers {@link NotModified} too.
+ * A spec that is or may be a {@link ConditionalSpec} answers {@link NotModified} too. An answer
+ * begun before an `accountChanged()` in any tab is `cancelled`, unseen by `decode`, except a
+ * write's refusal, which keeps only its status, code and flags. An `authLostCodes` refusal calls
+ * `onAuthLost`, after `accountChanged()` when the lost session was seen signed in.
  */
 export function clientRequest<T, E extends string, S extends number = number>(
   spec: EndpointSpec<S> | undefined,
@@ -524,6 +567,7 @@ export async function clientRequest<T, E extends string>(
   opts?: ClientOpts,
 ): Promise<ClientResult<T, E> | NotModified> {
   const cfg = realm;
+  const generation = currentGeneration();
   let p: Prepared | undefined;
   try {
     p = spec === undefined ? undefined : prepare(spec, opts);
@@ -540,7 +584,66 @@ export async function clientRequest<T, E extends string>(
   if (p.timeoutMs === 0) {
     return noAnswer("timeout", false);
   }
-  const { signal, winner } = requestSignal(p.signal, p.timeoutMs);
+  // A write is never aborted, which could not unsend it: only its answer is refused.
+  const { signal, winner } = requestSignal(
+    p.signal,
+    p.timeoutMs,
+    p.write ? undefined : generation.signal,
+  );
+  const result = await exchange<T, E>(cfg, p, decode, signal, winner, generation);
+  if (!fresh(generation)) {
+    return p.write ? settlement(result) : CANCELLED;
+  }
+  if (p.setsAccount && result.ok) {
+    ceremony(generation, accountHintOf(result.headers) ?? "");
+  }
+  if (
+    !result.ok &&
+    (result.failure === "http" || result.failure === "refused") &&
+    cfg.authLostCodes.has(result.code)
+  ) {
+    sessionLost(generation);
+    callHook("onAuthLost", cfg.onAuthLost, result.code);
+  }
+  return result;
+}
+
+const CANCELLED = Object.freeze({
+  ok: false,
+  failure: "cancelled",
+  status: 0,
+  sent: true,
+} as const);
+
+/**
+ * A write's answer across an account change: a refusal keeps what settles a keyed write (its
+ * status, code and flags) and none of the envelope's text, detail or headers; anything else is
+ * `cancelled`, so a success counts as sent.
+ */
+function settlement<T, E extends string>(r: ClientResult<T, E> | NotModified): ClientResult<T, E> {
+  if (r.ok || (r.failure !== "http" && r.failure !== "refused")) {
+    return CANCELLED;
+  }
+  const kept = {
+    ok: false,
+    status: r.status,
+    envelope: { code: r.code, message: "", remediation: "", request_id: "" },
+    headers: new Headers(),
+  } as const;
+  return r.failure === "http"
+    ? { ...kept, failure: "http", code: r.code, noEffect: r.noEffect, preLookup: r.preLookup }
+    : { ...kept, failure: "refused", code: r.code };
+}
+
+/** The answer to a request `fetch` was called for, read and decoded. */
+async function exchange<T, E extends string>(
+  cfg: Realm,
+  p: Prepared,
+  decode: (value: unknown, status: number) => T,
+  signal: AbortSignal,
+  winner: () => AbortSource | undefined,
+  generation: Generation,
+): Promise<ClientResult<T, E> | NotModified> {
   let res: unknown;
   try {
     res = await (cfg.fetchFn ?? fetch)(p.url, Object.assign(p.init, { signal }));
@@ -560,6 +663,12 @@ export async function clientRequest<T, E extends string>(
     return unexpected(0, answer.headers);
   }
   const { status, headers } = answer;
+  // A write's refusal is still read, for what settles it.
+  const stale = !fresh(generation);
+  if (stale && (!p.write || status < 400)) {
+    release();
+    return CANCELLED;
+  }
   const { wire } = p;
   let announced = cfg.announced.get(wire);
   if (announced === undefined) {
@@ -572,7 +681,16 @@ export async function clientRequest<T, E extends string>(
     ((answerWire: string) => {
       hook(wire, answerWire);
     });
-  if (!fromApi(headers, p.write, wire, announced, onWireChanged)) {
+  // A stale answer announces nothing, so the next current one with its version still does.
+  if (
+    !fromApi(
+      headers,
+      p.write,
+      wire,
+      stale ? new Set() : announced,
+      stale ? undefined : onWireChanged,
+    )
+  ) {
     if (
       p.write &&
       status === 409 &&
@@ -583,6 +701,16 @@ export async function clientRequest<T, E extends string>(
     }
     release();
     return unexpected(status, headers);
+  }
+  const hint = accountHintOf(headers);
+  if (
+    !stale &&
+    !p.setsAccount &&
+    ((hint !== undefined && hint !== "") ||
+      (status < 400 && [...p.codes].some((c) => cfg.authLostCodes.has(c))))
+  ) {
+    // A session names its account; a key names none, but a row that can refuse it admitted it.
+    signIn(generation);
   }
   const decodeFailed = { ok: false, failure: "decode", status, headers } as const;
   if (status === 304) {
@@ -603,7 +731,7 @@ export async function clientRequest<T, E extends string>(
     } catch {
       return readFailed();
     }
-    return refusal(cfg, p, status, headers, bytes);
+    return refusal(p, status, headers, bytes);
   }
   const shape = p.answers.get(status);
   if (
@@ -619,6 +747,10 @@ export async function clientRequest<T, E extends string>(
     body = shape.body === "bytes" ? await answer.blob() : await answer.arrayBuffer();
   } catch {
     return readFailed();
+  }
+  // The decoder is the app's: no body of an earlier account reaches it.
+  if (!fresh(generation)) {
+    return CANCELLED;
   }
   try {
     let data: T;
@@ -639,11 +771,6 @@ export async function clientRequest<T, E extends string>(
   }
 }
 
-/** An error body's bytes; past httpwire's {@link MAX_ENVELOPE_BYTES} the read fails as it arrives. */
-async function readEnvelope(answer: Response): Promise<ArrayBuffer> {
-  return new Blob(await readChunks(answer, MAX_ENVELOPE_BYTES)).arrayBuffer();
-}
-
 /** `cancelled` or `timeout` when an abort source ended a body read, else `undefined`. */
 function abortedRead(
   winner: () => AbortSource | undefined,
@@ -652,15 +779,6 @@ function abortedRead(
   return source === undefined
     ? undefined
     : noAnswer(source === "caller" ? "cancelled" : "timeout", true);
-}
-
-/** The error envelope `bytes` hold, or `undefined`. */
-function envelopeOf(bytes: ArrayBuffer): ErrorEnvelope | undefined {
-  try {
-    return decodeEnvelope(bytes);
-  } catch {
-    return undefined;
-  }
 }
 
 /**
@@ -700,11 +818,13 @@ async function wireMismatch<E extends string>(
 }
 
 /**
- * Rules 7 and 8: a 4xx or 5xx JSON body `decodeEnvelope` accepts is `http` when the row lists its
- * code, `refused` otherwise; any other body is `unexpected`. `onAuthLost` hears only these codes.
+ * httpwire's client contract, rules 7 and 8, in wiregen's "Transport module" section: a 4xx or
+ * 5xx JSON body `decodeEnvelope` accepts is `http` when the row lists its code, `refused`
+ * otherwise; any other body is `unexpected`.
+ * https://github.com/cplieger/go/blob/wiregen/v3.0.0-dev.33/wiregen/docs/http-client.md#rule-7
+ * https://github.com/cplieger/go/blob/wiregen/v3.0.0-dev.33/wiregen/docs/http-client.md#rule-8
  */
 function refusal<E extends string>(
-  cfg: Realm,
   p: Prepared,
   status: number,
   headers: Headers,
@@ -715,9 +835,6 @@ function refusal<E extends string>(
     return unexpected(status, headers);
   }
   const { code } = envelope;
-  if (cfg.authLostCodes.has(code)) {
-    callHook("onAuthLost", cfg.onAuthLost, code);
-  }
   const retry = retryAfter(headers, envelope.retry_after_ms);
   if (!p.codes.has(code)) {
     return { ok: false, failure: "refused", status, code, envelope, headers, ...retry };
@@ -752,10 +869,10 @@ function unexpected(status: number, headers: Headers): ClientResult<never, never
 }
 
 /**
- * The envelope's `retry_after_ms`, else the Retry-After header's delay-seconds or HTTP-date in any
- * of RFC 9110 section 5.6.7's three forms (a past date is 0), else absent.
+ * @internal The envelope's `retry_after_ms`, else the Retry-After header's delay-seconds or
+ * HTTP-date in any of RFC 9110 section 5.6.7's three forms (a past date is 0), else absent.
  */
-function retryAfter(headers: Headers, envelopeMs?: number): { retryAfterMs?: number } {
+export function retryAfter(headers: Headers, envelopeMs?: number): { retryAfterMs?: number } {
   if (envelopeMs !== undefined) {
     return { retryAfterMs: envelopeMs };
   }
@@ -791,11 +908,6 @@ function imfFixdate(v: string): string {
     return `${day}, ${date.trim().padStart(2, "0")} ${mon} ${year} ${time} GMT`;
   }
   return v;
-}
-
-/** The answer's media type, type and subtype lowercased, parameters dropped. */
-function mediaType(headers: Headers): string {
-  return (headers.get("Content-Type") ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
 }
 
 const STRING_TOKEN = /"(?:[^"\\]|\\.)*"/y;

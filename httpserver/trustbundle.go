@@ -3,7 +3,9 @@ package httpserver
 import (
 	"context"
 	"encoding/pem"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,13 +17,15 @@ import (
 
 const (
 	bundleFileMode os.FileMode = 0o644
+	bundleDirMode  os.FileMode = 0o755
 	maxBundleBytes             = 64 << 10
 )
 
-// resolveBundle resolves the bundle path and refuses one naming a key file
-// in dir, or a name a refused key file is moved to, through any spelling,
-// letter case, symlinked parent or second mount of dir. The bundle's own
-// name is not resolved: the write refuses a symlink there.
+// resolveBundle creates the bundle's directory (makeBundleDir), resolves the
+// bundle path and refuses one naming a key file in dir, or a name a refused
+// key file is moved to, through any spelling, letter case, symlinked parent
+// or second mount of dir. The bundle's own name is not resolved: the write
+// refuses a symlink there.
 func resolveBundle(dir, bundle string) (string, error) {
 	dirInfo, err := os.Stat(dir)
 	if err != nil {
@@ -30,6 +34,9 @@ func resolveBundle(dir, bundle string) (string, error) {
 	abs, err := filepath.Abs(bundle)
 	if err != nil {
 		return "", fmt.Errorf("httpserver: CertConfig.TrustBundleFile cannot be resolved: %w", err)
+	}
+	if mkErr := makeBundleDir(filepath.Dir(abs)); mkErr != nil {
+		return "", mkErr
 	}
 	parent, err := filepath.EvalSymlinks(filepath.Dir(abs))
 	var parentInfo os.FileInfo
@@ -48,6 +55,24 @@ func resolveBundle(dir, bundle string) (string, error) {
 		}
 	}
 	return filepath.Join(parent, base), nil
+}
+
+// makeBundleDir creates dir at bundleDirMode when it is absent and its parent
+// exists. os.Mkdir follows no symlink, so a dangling link there is left for
+// resolveBundle to refuse, as is a missing parent.
+func makeBundleDir(dir string) error {
+	err := os.Mkdir(dir, bundleDirMode)
+	switch {
+	case errors.Is(err, fs.ErrExist), errors.Is(err, fs.ErrNotExist):
+		return nil
+	case err == nil:
+		// The umask can narrow the mode, and every client reads the bundle.
+		err = os.Chmod(dir, bundleDirMode)
+	}
+	if err != nil {
+		return fmt.Errorf("httpserver: the directory of CertConfig.TrustBundleFile cannot be created: %w", err)
+	}
+	return nil
 }
 
 // hasPrefixFold counts the prefix in runes, not bytes: a fold can change a

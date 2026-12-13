@@ -11,10 +11,12 @@ Each product port has one gate, mounted directly below `Logging` and `Recoverer`
 1. The transport is resolved. A request counts as HTTPS when its peer is outside the trusted-proxy set and the connection itself is TLS, or when its peer is inside the set and sent exactly one `X-Forwarded-Proto: https`. A trusted proxy's own TLS hop does not count, since it says nothing about how its client connected.
 2. The response headers are set: `SecurityHeaders` from `GateConfig.Security`, then `Strict-Transport-Security` from `GateConfig.HSTS` when the request counts as HTTPS, then, on a protocol surface's path, `Referrer-Policy: no-referrer` and `Cache-Control: private, no-store`. Every answer from here on carries them, refusals included.
 3. The `Host` check. A `Host` the live authority list does not admit is answered 403 `host_not_allowed`.
-4. A request that counts as HTTPS is passed on to the chain. A trusted proxy's request that counts as plain is answered 403 `auth_https_required` when it is a write or carries a credential, and 400 `forwarded_proto_required` otherwise, naming the header the proxy must set. Neither is ever redirected.
-5. On the HTTP port only, a direct client's plain request takes the rest of the order: a method other than `GET` or `HEAD` is 403 `auth_https_required`; so is a request with a body, decided from the length the server parsed, which is -1 for a chunked body; a protocol surface's request is served or refused through the surface's own `Refuse`; any other request carrying a credential is 403 `auth_https_required`; a request whose target is not a path, in asterisk or opaque form, is 403 `auth_https_required`; and the rest get a 308 to the same path and query at the HTTPS port.
+4. A request that counts as HTTPS has its path checked as [`CanonicalPaths`](requests-and-responses.md#canonicalpaths) checks it, and is answered 400 `non_canonical_path` when the check refuses it, or passed on to the chain. A trusted proxy's request that counts as plain is answered 403 `auth_https_required` when it is a write or carries a credential, and 400 `forwarded_proto_required` otherwise, naming the header the proxy must set. Neither is ever redirected.
+5. On the HTTP port only, a direct client's plain request takes the rest of the order: a method other than `GET` or `HEAD` is 403 `auth_https_required`; so is a request with a body, decided from the length the server parsed, which is -1 for a chunked body; a path the `CanonicalPaths` check refuses is 400 `non_canonical_path`, which covers a target that is no path, in asterisk or opaque form; a protocol surface's request is served or refused through the surface's own `Refuse`; any other request carrying a credential is 403 `auth_https_required`; and the rest get a 308 to the same path and query at the HTTPS port.
 
-The 403 and 400 answers of steps 4 and 5 carry `Connection: close`, so the server closes the connection rather than read on through a body nobody will read. On HTTP/2 the server turns it into GOAWAY. A large upload can therefore see the connection close before it reads the status.
+The path check runs on every arm that passes a request on or redirects it, after the `Host` check, so a probe with a foreign `Host` learns nothing about route spellings, and before the surface arm, so a non-canonical path is not sent to the HTTPS port only to be refused there. A hand-typed non-canonical path on an SPA or static route, such as `//settings`, gets the 400 instead of the redirect `ServeMux` would answer.
+
+The `auth_https_required` and `forwarded_proto_required` answers of steps 4 and 5 carry `Connection: close`, so the server closes the connection rather than read on through a body nobody will read. On HTTP/2 the server turns it into GOAWAY. A large upload can therefore see the connection close before it reads the status.
 
 The 308 goes to the authority-list entry the `Host` matched, at the HTTPS port your app passes to `HTTPGate`. It is never built from the raw `Host`, so a page cannot use it to send a browser to a name of its choice, and an owner who types the HTTP address of an IP literal lands on the HTTPS port at the same address. The port is left out when it is 443.
 
@@ -36,7 +38,8 @@ if err := httpserver.CheckListenAddrs(https, plain, httpserver.ListenSetting{Nam
 	return cleanup(err)
 }
 
-// 3. Keep the certificates. This binds nothing.
+// 3. Keep the certificates. This binds nothing, and creates Dir and the
+// bundle's directory, so the app makes neither.
 certs, err := httpserver.OpenCerts(ctx, httpserver.CertConfig{
 	Dir: "/config/tls", TrustBundleFile: "/config/tls-public/bundle.pem", FixedName: "myapp.internal", Logger: logger,
 }, authorities)
@@ -72,7 +75,7 @@ Write one cleanup function and register each step with it as the step succeeds. 
 
 Only these stop a start: a clash between the three addresses, `OpenCerts` refusing (the fixed name, the directory, a key file that does not load or is refused by the checked open), a bind that fails, `ListenOps` refusing its config, and a gate refusing its `GateConfig`. A refused trusted-proxy entry or host-list entry never does. Each is reported by position, and the app raises its condition.
 
-Mount no `SecurityHeaders` and no `CrossOrigin` of your own on a product port. The gates apply both, so each header has one writer, and no middleware below a gate sets one of them again. Mount nothing between the gate and your mux that replaces the request: the gate copies the matched route back to the request `Logging` holds, so the access line and `RequestMetric.Path` name the route, also for a route that panics.
+Mount no `SecurityHeaders`, no `CrossOrigin` and no `CanonicalPaths` of your own on a product port. The gates apply all three, so each header and each refusal has one writer, and no middleware below a gate sets one of them again. Mount nothing between the gate and your mux that replaces the request: the gate copies the matched route back to the request `Logging` holds, so the access line and `RequestMetric.Path` name the route, also for a route that panics.
 
 ## The authority list
 
@@ -80,7 +83,7 @@ Mount no `SecurityHeaders` and no `CrossOrigin` of your own on a product port. T
 
 Five readers take the list from the live certificate generation, so one `Certs.Save` moves all of them at once: the serving certificate's names, the `Host` check, the 308 target, the origins `CrossOrigin` admits and the serving fingerprint. On a host-list save, call `NewAuthorities` with the new lists, then `Certs.Save(authorities, persist)`. `persist` stores the whole new settings or returns an error having stored none of them. When its write can report an error after it took effect, it reads its own destination back before it answers. `Save` publishes only once `persist` returns nil. An error from `persist` or before it changes nothing. An error after it is the serving certificate file's write: the new settings are saved and served, and the next `Save` with the same list, the renewal or the next start rewrites the file.
 
-Below a gate, `MatchedAuthority(ctx)` answers the entry the request's `Host` matched, its host with its port when the entry keeps one, and `CountsAsHTTPS(ctx)` answers the transport decision above. With no gate they answer `""`, false and false. Build any URL a handler sends back, such as a link in an email, from configuration or from `MatchedAuthority`, never from `Host`.
+Below a gate, `MatchedAuthority(ctx)` answers the entry the request's `Host` matched, its host with its port when the entry keeps one, and `CountsAsHTTPS(ctx)` answers the transport decision above. With no gate they answer `""`, false and false. Build any URL a handler sends back, such as a link in an email, from configuration or from `MatchedAuthority`, never from `Host`. A test of a handler that reads `MatchedAuthority` marks its request as gated with `r.WithContext(httpserver.WithTestAuthority(r.Context(), "app.example"))` instead of building a gate; `CountsAsHTTPS` stays false. Production code never calls it, because the gates set the authority themselves, and a production call marks a request no gate checked as gated.
 
 ## Certificates
 
@@ -88,7 +91,7 @@ Below a gate, `MatchedAuthority(ctx)` answers the entry the request's `Host` mat
 
 `CertConfig.FixedName` is a name of your choice, ASCII letters, digits and hyphens, at most 64 octets, that no public DNS resolves for you. A proxy on another machine sends it as the TLS server name and checks the serving certificate against it.
 
-`CertConfig.TrustBundleFile` is where the public trust bundle is written, as PEM at 0644: the live root's certificate, and while a rotation is staged, the candidate's. It holds no key. Point a proxy and every local client at it: it is what they trust, and they trust every certificate in it. It must not name a key file in `Dir`, or the name a refused key file is moved to, in any letter case.
+`CertConfig.TrustBundleFile` is where the public trust bundle is written, as PEM at 0644: the live root's certificate, and while a rotation is staged, the candidate's. It holds no key. `OpenCerts` creates the bundle's directory at 0755 when it is absent, so an app needs no mkdir of its own, but never that directory's parent: a missing parent fails the start. Point a proxy and every local client at it: it is what they trust, and they trust every certificate in it. It must not name a key file in `Dir`, or the name a refused key file is moved to, in any letter case.
 
 `Certs.RootFingerprint()` and `Certs.ServingFingerprint()` are the SHA-256 of each certificate's DER. A host verb prints both, so the operator can compare the one the browser shows before typing anything past its warning. Pin the root, or trust the bundle, never the serving certificate, whose fingerprint changes at every re-issue.
 
@@ -142,7 +145,7 @@ httpserver.ProtocolSurface{
 }
 ```
 
-On the HTTP port, a bodyless `GET` or `HEAD` from a direct client whose path is under `Prefix`, with the escaped and the decoded path both clean, is a surface request. It reaches your routes when the client's address is loopback or private (RFC 1918 or RFC 4193) and is none of the host's default gateways, and the request carries no `Authorization` header, no cookie of yours and no credential parameter but the surface's own. Every other surface request goes to `Refuse` with `auth_https_required`, which is recorded as the request's refusal although `Refuse` answers 200. While the gateway addresses cannot be read, no client is admitted. A path with a dot segment, encoded or not, is no surface request and takes the redirect or the 403.
+On the HTTP port, a bodyless `GET` or `HEAD` from a direct client whose escaped path passes the path check and is under `Prefix` is a surface request. It reaches your routes when the client's address is loopback or private (RFC 1918 or RFC 4193) and is none of the host's default gateways, and the request carries no `Authorization` header, no cookie of yours and no credential parameter but the surface's own. Every other surface request goes to `Refuse` with `auth_https_required`, which is recorded as the request's refusal although `Refuse` answers 200. While the gateway addresses cannot be read, no client is admitted. A path `ServeMux` would clean, such as one with `//`, `.` or `..`, or a segment that percent-decodes to `.` or `..`, is refused 400 `non_canonical_path` before the surface arm, so neither the surface's routes nor its `Refuse` see it. A trailing slash is canonical and stays a surface request. An encoded slash stays inside its segment as `ServeMux` routes it, so `/torznab/a%2F..%2Fb` is a surface request.
 
 `Refuse` must write an error your protocol's clients treat as a failure, never an empty result; pin it with a test of your own. Neither `Refuse` nor the surface's handler may set `Referrer-Policy` or `Cache-Control`: both gates set `no-referrer` and `private, no-store` on every answer under a surface prefix, on every arm. Both gates refuse a `Prefix` that is `/` or not a clean path, escaped or decoded, such as `/torznab/` or `/feed/%2e%2e`.
 
@@ -156,7 +159,7 @@ On Linux the set watches the host's routes and interfaces and re-checks every en
 
 ## Conditions
 
-`ConditionCodes()` returns the codes this package raises, to append to your own `health.Codes` with `slices.Concat`. Your one condition function derives each condition from the facts `Certs.Facts`, `TrustedProxies.Refused` and the `AuthorityRefusals` you kept, every instant already in UTC whole seconds:
+`ConditionCodes()` returns the codes this package raises, to append to your own `health.Codes` with `slices.Concat`. Your one condition function derives each condition from the facts `Certs.Facts`, `TrustedProxies.Refused` and the `AuthorityRefusals` and `HostSettingRefusals` you kept, every instant already in UTC whole seconds:
 
 | Code | From |
 | --- | --- |
@@ -168,12 +171,13 @@ On Linux the set watches the host's routes and interfaces and re-checks every en
 | `trusted_proxies_unverifiable` | `RoutesUnreadable` and `UnreadableSince` |
 | `host_list_refused` | the refused positions and `Since`, ids `public_url.<n>` and `alias.<n>` |
 | `host_list_empty` | `Since`, when the list holds nothing valid |
+| `host_setting_refused` | `HostSettingRefusals`' positions and `Since`, ids `setting.<n>` and `source.<n>` |
 
 Ship an alert on `tls_root_expiring`, and pin the ids with your own `Check` test.
 
 ## The ops listener
 
-Bind the ops listener to loopback, or to a network only your scrapers reach. Its `Host` check is always on: it answers the names in `OpsConfig.Hosts` and a request from the host's own network stack, as `LoopbackRequest` decides one, and refuses every other `Host`, even with `Hosts` empty. [Server and shutdown](server.md#the-ops-listeners-host-check) has the details.
+Bind the ops listener to loopback, or to a network only your scrapers reach. Its `Host` check is always on: it answers the names in `OpsConfig.Hosts` and a request from the host's own network stack, as `LoopbackRequest` decides one, and refuses every other `Host`, even with `Hosts` empty. An entry no `Host` can match is dropped with a Warn line naming its position, and the check stays on. [Server and shutdown](server.md#the-ops-listeners-host-check) has the details.
 
 ## What your documentation tells the operator
 

@@ -2,6 +2,26 @@
 
 Each breaking release of wiregen v3 lists here what to change before upgrading to it, newest first, in three parts: your source, the wire, and stored state.
 
+## Upgrading to v3.0.0-dev.45
+
+This release requires httpwire `v1.0.0-dev.49`, which adds `Table.Areas`, the shared concepts and the reference row.
+
+### Source
+
+- Add `WithReferenceFiles(htmlPath, markdownPath)` to every `Generate` with a `Table`; it is required there, and refused without one. Commit both files beside the document (`docs/api-reference.html`, `docs/api-reference.md`), add them to your CI's regenerate-and-diff, and serve the HTML page with httpwire's `ReferenceEndpoint`, `ReferenceBinding` and `WithReference` ([The API reference](reference.md)).
+- Hold every `Description` (rows, areas, `OpenAPIInfo`) to [the Markdown subset](reference.md#the-markdown-subset): paragraphs, `-` and `1.` lists with blank lines around them, fenced code, `` `code` ``, `_emphasis_`, `**strong**`, `[text](https://…)` and `<https://…>` links, `#` links to the page's anchors, and `#` and `##` headings outside row descriptions, a `##` only under a `#`. `Generate` names each refused construct with its line, column and fix; most fixes are a backslash (`\_`, `\*`, `\<`), the other emphasis style, or angle brackets around a bare URL. It also refuses what would fail markdownlint or html-validate over the pages: a bare URL or e-mail address, a skipped heading level, two sibling headings with one text, a heading ending in punctuation, a paragraph that is only emphasis, a code span with an edge space, an empty link, trailing white space, a heading holding a combining mark (write the composed form), and a title over 70 UTF-16 code units with its version.
+- Keep long prose in `.md` files inside a Go package and embed them (`//go:embed`); a pattern may not climb with `..`. A file with several `#` headings opens with a paragraph (markdownlint MD025).
+- A link to `http-client.md#rule-N` moves to `concepts/client-answers.md#rule-N`; each rule is now a heading `Rule N`.
+- Pin `@cplieger/reactive` 3.0.0-dev.2 or later. The generated `ClientOpts` takes `keepalive?: true`, which sends the request with fetch's `keepalive`, so it can outlive the page, and refuses a body over 64 KiB with nothing sent. A hand-written transport that `@cplieger/reactive/fetch` resolves to honours it the same way ([the transport module](http-client.md#transport-module)).
+
+### Wire
+
+- Each operation carries `tags: [<area>]`, and the document carries a root `tags` list from `Table.Areas` and a root `x-concepts` list of httpwire's and wiregen's shared concepts. Regenerate; `WIRE_VERSION` moves, so deploy the regenerated document, reference and client together.
+
+### Stored state
+
+None. Regenerate every output and commit it.
+
 ## Upgrading to v3.0.0-dev.43
 
 This release builds on httpwire `v1.0.0-dev.46`, which accepts snake-case row names, answers errcode's field facts natively, folds an HTTP adapter's rows, codes and topics into a table, refuses `null` on a request's pointer member, adds `httpwire.Null[T]` and reads a list's `Set()`, and on errcode `v1.0.0-dev.6`, httpserver/v3 `v3.0.0-dev.25` and sse/v3 `v3.0.0-dev.17`.

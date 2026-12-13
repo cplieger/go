@@ -74,8 +74,8 @@ func surfaceProblems(ss []ProtocolSurface, i int, queryParams []string, forHTTP 
 	return out
 }
 
-// decodesClean applies surfaceMatch's decoded-path rule to a prefix, which
-// otherwise matches no request.
+// decodesClean reports whether p's escapes are valid and its decoded form is
+// clean, so a prefix names one clean path in either spelling.
 func decodesClean(p string) bool {
 	d, err := url.PathUnescape(p)
 	return err == nil && path.Clean(d) == d
@@ -87,14 +87,11 @@ func under(p, prefix string) bool {
 	return ok && (rest == "" || rest[0] == '/')
 }
 
-// surfaceMatch returns the surface whose prefix u falls under, for HTTPGate's
-// admission. Both the escaped and the decoded path must be clean: the escaped
-// form alone keeps "%2e%2e" encoded, which the decoded form reads as "..".
+// surfaceMatch returns the surface whose prefix u's escaped path falls under,
+// the path ServeMux routes, for HTTPGate's admission of a path
+// refusedNonCanonical passed.
 func surfaceMatch(ss []ProtocolSurface, u *url.URL) (int, bool) {
 	escaped := u.EscapedPath()
-	if path.Clean(escaped) != escaped || path.Clean(u.Path) != u.Path {
-		return 0, false
-	}
 	for i, s := range ss {
 		if under(escaped, s.Prefix) {
 			return i, true

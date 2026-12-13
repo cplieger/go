@@ -244,7 +244,7 @@ func TestKindsEmit(t *testing.T) {
 		"export const eventsStreamEndpoint = {",
 		"export const authCallbackEndpoint = {\n  name: \"auth.callback\",\n  method: \"GET\",\n  path: \"/api/cb\",\n  codes: authCallbackCodes,\n  statuses: [302],\n",
 		"    if (status !== 302) {\n",
-		"export interface ClientOpts {\n  readonly signal?: globalThis.AbortSignal;\n  readonly timeoutMs?: number;\n  readonly key?: string;\n  readonly expect?: string;\n}\n",
+		"export interface ClientOpts {\n  readonly signal?: globalThis.AbortSignal;\n  readonly timeoutMs?: number;\n  readonly key?: string;\n  readonly expect?: string;\n  /** Sends the request with fetch's keepalive, so it can outlive the page; a body over 64 KiB is refused with nothing sent. */\n  readonly keepalive?: true;\n}\n",
 		"import { clientRequest } from \"@cplieger/reactive/fetch\";\nimport type { ClientResult, EndpointSpec } from \"@cplieger/reactive/fetch\";",
 		"export const ENDPOINTS = {\n  \"auth.callback\": authCallbackEndpoint,\n  \"delete.item\": deleteItemEndpoint,\n  \"events.stream\": eventsStreamEndpoint,\n" +
 			"  \"get.item\": getItemEndpoint,\n  \"list.items\": listItemsEndpoint,\n  \"subs.render\": subsRenderEndpoint,\n} as const;\n",
@@ -351,9 +351,9 @@ func TestSuccessesEmit(t *testing.T) {
 func TestEndpointDocs(t *testing.T) {
 	e := get("get.item", "/api/item")
 	e.Summary = "Read one item."
-	e.Description = "Answers the item.\nA closing */ stays inside."
+	e.Description = "Answers the item.\nA closing `*/` stays inside."
 	out := mustGen(t, newEndpointRegistry(t, e).clientFile)
-	doc := "/**\n * Read one item.\n *\n * Answers the item.\n * A closing *\\/ stays inside.\n */\n"
+	doc := "/**\n * Read one item.\n *\n * Answers the item.\n * A closing `*\\/` stays inside.\n */\n"
 	if n := strings.Count(out, doc); n != 2 {
 		t.Errorf("client has the JSDoc %d times, want 2 (descriptor and function):\n%s", n, out)
 	}

@@ -45,12 +45,13 @@ func Example_table() {
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
 	docPath := filepath.Join(dir, "openapi.gen.json")
+	pages := wiregen.WithReferenceFiles(filepath.Join(dir, "api-reference.html"), filepath.Join(dir, "api-reference.md"))
 	r := wiregen.Registry{
 		Table:   d,
 		OpenAPI: wiregen.OpenAPIInfo{Title: "Host", Version: "1.0.0"},
 	}
 	web := filepath.Join(dir, "web")
-	if err := r.Generate(context.Background(), wiregen.WithTSDir(web), wiregen.WithOpenAPIFiles(docPath)); err != nil {
+	if err := r.Generate(context.Background(), wiregen.WithTSDir(web), wiregen.WithOpenAPIFiles(docPath), pages); err != nil {
 		fmt.Println("generate:", err)
 		return
 	}

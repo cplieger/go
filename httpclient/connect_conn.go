@@ -27,18 +27,11 @@ var connectAnswerTimeout = func() *atomic.Int64 {
 // (golang/go transport.go, dialConn). net/http hands DialContext,
 // GetProxyConnectHeader and OnProxyConnectResponse the same dial context, so
 // its Done channel names the connection the CONNECT runs on. The hooks read
-// t, so a Clone of t sends t's ProxyConnectHeader.
+// t, so a Clone of t sends t's ProxyConnectHeader. t must carry a
+// DialContext, which baseTransport sets.
 func markConnect(t *http.Transport) {
 	p := &connectConns{conns: map[<-chan struct{}]connectEntry{}}
 	dial := t.DialContext
-	//nolint:staticcheck // SA1019: net/http dials through a set Dial when DialContext is nil, so the wrapper keeps it.
-	if d := t.Dial; dial == nil && d != nil {
-		dial = func(_ context.Context, network, addr string) (net.Conn, error) { return d(network, addr) }
-	}
-	if dial == nil {
-		var d net.Dialer
-		dial = d.DialContext
-	}
 	t.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
 		c, err := dial(ctx, network, addr)
 		if err != nil || c == nil || ctx.Done() == nil {

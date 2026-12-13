@@ -2,6 +2,13 @@
 
 This page lists, newest first, what each release of httpcache asks you to change. A release not listed here needs no change on your side.
 
+## Upgrading to v1.2.0-dev.10
+
+These changes ship in `httpcache/v1.2.0-dev.10`.
+
+1. httpcache now requires `github.com/cplieger/go/httpclient/v2` `v2.0.0-dev.11`, where `CloneDefaultTransport(opts...)` is renamed `Transport(opts...)` and returns no error. Where your code calls `CloneDefaultTransport`, the proxy transport you pass as next included, rename the call to `Transport` and delete its error branch.
+2. A `nil` next no longer panics when another package replaced `http.DefaultTransport` before httpcache initialized, and no change to that global reaches it. A transport you passed only to avoid that panic can go.
+
 ## Upgrading to v1.2.0-dev.3
 
 These changes ship in `httpcache/v1.2.0-dev.3`.

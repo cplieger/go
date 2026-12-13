@@ -121,7 +121,7 @@ func FuzzHostPolicyAllows(f *testing.F) {
 	// carries the two letters a Unicode case fold can synthesize.
 	allowed := []string{"webterm.example.com", "kibana.example"}
 	f.Fuzz(func(t *testing.T, host, remoteAddr string, exempt, ipLiterals bool) {
-		p, _ := httpserver.ParseHostList(allowed,
+		p, _ := httpserver.ParseHostEntries(allowed,
 			httpserver.WithLoopbackExempt(exempt), httpserver.WithIPLiteralHosts(ipLiterals))
 
 		req := httptest.NewRequest(http.MethodGet, "http://placeholder/x", http.NoBody)
@@ -196,7 +196,7 @@ func FuzzLoopbackRequest(f *testing.F) {
 			t.Errorf("forwarded headers changed the verdict %v -> %v: host=%q remoteAddr=%q", got, again, host, remoteAddr)
 		}
 
-		p, _ := httpserver.ParseHostList([]string{allowed}, httpserver.WithLoopbackExempt(true))
+		p, _ := httpserver.ParseHostEntries([]string{allowed}, httpserver.WithLoopbackExempt(true))
 		wantAllows := httpserver.CanonicalHost(host) == allowed || got
 		if allows := p.Allows(build()); allows != wantAllows {
 			t.Errorf("exempt HostPolicy.Allows = %v, want %v (allowlist match=%v, LoopbackRequest=%v): host=%q remoteAddr=%q",
@@ -246,7 +246,7 @@ func FuzzLoopbackRequest_ownAddress(f *testing.F) {
 		if httpserver.LoopbackRequest(build(nil)) && !got {
 			t.Errorf("a local address refused a request admitted without one: host=%q remoteAddr=%q local=%q", host, remoteAddr, localIP)
 		}
-		p, _ := httpserver.ParseHostList([]string{allowed}, httpserver.WithLoopbackExempt(true))
+		p, _ := httpserver.ParseHostEntries([]string{allowed}, httpserver.WithLoopbackExempt(true))
 		wantAllows := httpserver.CanonicalHost(host) == allowed || got
 		if allows := p.Allows(build(local)); allows != wantAllows {
 			t.Errorf("exempt HostPolicy.Allows = %v, want %v: host=%q remoteAddr=%q local=%q", allows, wantAllows, host, remoteAddr, localIP)
@@ -420,6 +420,40 @@ func FuzzWireAuthority(f *testing.F) {
 		}
 		if got != want {
 			t.Fatalf("WireAuthority(%q) = %q, want %q", in, got, want)
+		}
+	})
+}
+
+// FuzzParseHostSetting_splitMatchesList holds a comma value split by
+// SplitHostSetting and the same value split raw to one answer, since a list
+// caller and an environment-variable caller must get the same policy, and
+// holds every answer active whatever the entries.
+func FuzzParseHostSetting_splitMatchesList(f *testing.F) {
+	for _, s := range []string{
+		"", ",", "app.example", " app.example ,\u200bops.example\ufeff,,192.0.2.7",
+		"app.example,http://user:pw@x.example/metrics,bad/entry", "[::1]:80, ::1 ,localhost.",
+		"\u00a0\u2028a.example\u200d", "\x00,\r\n", strings.Repeat("a.example,", 64),
+	} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, in string) {
+		fromSplit, splitRefused := httpserver.ParseHostSetting("ALLOWED_HOSTS", httpserver.SplitHostSetting(in))
+		fromList, listRefused := httpserver.ParseHostSetting("ALLOWED_HOSTS", strings.Split(in, ","))
+		if !slices.Equal(splitRefused.Setting, listRefused.Setting) {
+			t.Fatalf("split refused %v, list refused %v; want one answer", splitRefused.Setting, listRefused.Setting)
+		}
+		if !fromSplit.Active() || !fromList.Active() {
+			t.Fatal("ParseHostSetting returned an inactive policy")
+		}
+		if fromSplit.Size() != fromList.Size() {
+			t.Fatalf("Size = %d (split), %d (list)", fromSplit.Size(), fromList.Size())
+		}
+		for e := range strings.SplitSeq(in, ",") {
+			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			req.Host = strings.TrimSpace(e)
+			if fromSplit.Allows(req) != fromList.Allows(req) {
+				t.Fatalf("Host %q: split admits %v, list %v", req.Host, fromSplit.Allows(req), fromList.Allows(req))
+			}
 		}
 	})
 }

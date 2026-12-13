@@ -423,12 +423,12 @@ func doors(t *testing.T) map[string]door {
 	}
 	once := httpclient.TransportConfig{MaxAttempts: -1}
 	return map[string]door{
-		"New client.Do":                   raw("New"),
-		"CloneDefaultTransport client.Do": raw("CloneDefaultTransport"),
-		"CATransport client.Do":           raw("CATransport"),
+		"New client.Do":         raw("New"),
+		"Transport client.Do":   raw("Transport"),
+		"CATransport client.Do": raw("CATransport"),
 		"NewRetry": {typed: true, run: func(t *testing.T, pc proxyCase, target string) error {
 			t.Helper()
-			tr := pc.tune(builders["CloneDefaultTransport"](httpclient.WithProxy(pc.proxyFunc())))
+			tr := pc.tune(builders["Transport"](httpclient.WithProxy(pc.proxyFunc())))
 			client := httpclient.NewRetry(tr, httpclient.DefaultRedirectPolicy, once)
 			client.Timeout = 5 * time.Second
 			return get(t, client, target)

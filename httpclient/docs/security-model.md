@@ -53,13 +53,17 @@ The comparison is with the original request. A POST kept by a 307 and then turne
 
 `CATransport(pem)` builds an `*http.Transport` that trusts only the CA certificates in `pem`. Use it for a known self-hosted endpoint with a private or self-signed certificate. Hosts that chain to a public CA are rejected too.
 
-- It is cloned from `http.DefaultTransport`, so it keeps connection pooling, dial and keep-alive timeouts and HTTP/2. It has no proxy: it dials every host direct unless you pass `WithProxy`, and it never reads `HTTP_PROXY` or `HTTPS_PROXY`.
-- It installs a fresh TLS configuration with TLS 1.2 as the minimum. Verification stays on, and `InsecureSkipVerify` is never set. TLS settings a program changed on `http.DefaultTransport` are not carried over.
+- It is built with net/http's `DefaultTransport` settings, so it keeps connection pooling, dial and keep-alive timeouts and HTTP/2. It never reads `http.DefaultTransport`, so a package that replaces, wraps or changes that global does not change it. It has no proxy: it dials every host direct unless you pass `WithProxy`, and it never reads `HTTP_PROXY` or `HTTPS_PROXY`.
+- It installs a fresh TLS configuration with TLS 1.2 as the minimum. Verification stays on, and `InsecureSkipVerify` is never set.
 - It returns `ErrNoCertsInPEM` when `pem` holds no certificate, so an empty or broken CA file fails at once.
-- You read the PEM bytes yourself, from a file, a secret or an environment variable, so the function does no I/O.
+- It takes PEM bytes and does no I/O. For a CA file, read them with `ReadCAFile`, below.
 - The result is a concrete `*http.Transport` you can tune or pass to `NewRetryRoundTripper`.
 
 ```go
+pemBytes, err := httpclient.ReadCAFile("PLEX_CA_FILE", caPath)
+if err != nil {
+    return err
+}
 tr, err := httpclient.CATransport(pemBytes)
 if err != nil {
     return err
@@ -67,7 +71,17 @@ if err != nil {
 client := httpclient.NewRetry(tr, httpclient.DefaultRedirectPolicy, httpclient.TransportConfig{MaxAttempts: 3})
 ```
 
-`CloneDefaultTransport()` returns a private clone of `http.DefaultTransport`, with no proxy unless you pass `WithProxy`, for you to change, for example to set a per-attempt `ResponseHeaderTimeout` or `MaxIdleConnsPerHost`, without changing every other client in the process. Both functions return an error when `http.DefaultTransport` has been replaced by a type other than `*http.Transport`.
+`Transport()` returns a new transport built the same way, with no proxy unless you pass `WithProxy`, for you to change, for example to set a per-attempt `ResponseHeaderTimeout` or `MaxIdleConnsPerHost`, without changing every other client in the process.
+
+### Reading the CA file
+
+`ReadCAFile(setting, path)` reads the CA file your app's setting names and returns its PEM bytes, for `CATransport` or a client library's CA option. `setting` is the name of that setting, such as an environment variable, and every error names it. A path an operator configured can hold a deployment's secret, so no error shows the path or the file's content, and `errors.As` reaches no `*fs.PathError`. Read the file once at start and fail start on an error.
+
+- The path must be absolute and hold no NUL byte: `<setting>: the CA file path is not a valid absolute path`.
+- It reads at most 1 MiB, more than four times a full public CA bundle: `<setting>: the CA file is larger than 1 MiB`.
+- It reads only a regular file, following symlinks, and refuses a directory, a named pipe or a device without blocking: `<setting>: the CA file is not a regular file`.
+- A missing or unreadable file names the operating system's reason, such as `<setting>: cannot read the CA file: no such file or directory`. `errors.Is` matches `fs.ErrNotExist` or `fs.ErrPermission`.
+- A file holding no certificate is refused at once: `<setting>: the CA file holds no PEM certificate`, matching `ErrNoCertsInPEM`.
 
 ### Test certificates
 

@@ -40,12 +40,14 @@ export interface KeyedAction {
   ): Promise<R | ClientResult<never, never>>;
 }
 
-/** Codes whose `http` result leaves the effect unknown: the key's state, or a handler that may still commit. */
-const MAY_HAVE_RUN_CODES = new Set([
+/**
+ * @internal Codes whose `http` result leaves the effect unknown: the key's state, or a handler
+ * that may still commit.
+ */
+export const MAY_HAVE_RUN_CODES: ReadonlySet<string> = new Set([
   "internal_error",
   "timeout",
   "outcome_unknown",
-  "store_unavailable",
   "idempotency_in_flight",
   "idempotency_key_reused",
   "idempotency_credential_changed",
@@ -67,6 +69,10 @@ export const KEY_ENDED_CODES: ReadonlySet<string> = new Set([
   "idempotency_record_stale",
 ]);
 
+/** @internal httpwire's 409 for a press refused with no effect while an earlier press of the act is
+ *  unresolved (`app-api-layer.md` 4.7). */
+export const UNRESOLVED = "action_unresolved";
+
 const INVALID = Object.freeze({ ok: false, failure: "invalid", status: 0 } as const);
 
 /**
@@ -76,6 +82,14 @@ const INVALID = Object.freeze({ ok: false, failure: "invalid", status: 0 } as co
 function settled(r: ClientResult<unknown, string>, first: boolean): KeyedOutcome | undefined {
   if (r.ok) {
     return "done";
+  }
+  // httpwire's app-api-layer.md 4.7: no copy under the key ran, whether or not the row lists it.
+  if (
+    (r.failure === "http" || r.failure === "refused") &&
+    r.status === 409 &&
+    r.code === UNRESOLVED
+  ) {
+    return "notRun";
   }
   switch (r.failure) {
     case "invalid":

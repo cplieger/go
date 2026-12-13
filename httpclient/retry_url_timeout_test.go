@@ -38,14 +38,11 @@ func stalledTLSOrigin(t *testing.T) string {
 	return ln.Addr().String()
 }
 
-// retryClient is NewRetry over a clone of the default transport whose TLS
-// handshake gives up after 100ms.
+// retryClient is NewRetry over a Transport whose TLS handshake gives up after
+// 100ms.
 func retryClient(t *testing.T, cfg httpclient.TransportConfig) *http.Client {
 	t.Helper()
-	tr, err := httpclient.CloneDefaultTransport()
-	if err != nil {
-		t.Fatal(err)
-	}
+	tr := httpclient.Transport()
 	tr.TLSHandshakeTimeout = 100 * time.Millisecond
 	return httpclient.NewRetry(tr, httpclient.DefaultRedirectPolicy, cfg)
 }

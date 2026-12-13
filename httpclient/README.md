@@ -4,7 +4,7 @@
 
 httpclient makes your Go HTTP calls survive flaky servers, with retries, backoff and Retry-After built in.
 
-It replaces the retry loop, status check and redirect policy you would otherwise write around `net/http`, and it hands back a plain `*http.Client`. At run time it uses the standard library, `golang.org/x/net` and, through it, `golang.org/x/text`, and it is licensed under Apache-2.0.
+It replaces the retry loop, status check and redirect policy you would otherwise write around `net/http`, and it hands back a plain `*http.Client`. At run time it uses the standard library, `golang.org/x/net` and, through it, `golang.org/x/text`, and this repository's [filesafe](https://github.com/cplieger/go/tree/main/filesafe). It is licensed under Apache-2.0.
 
 ## Why use it
 
@@ -76,8 +76,9 @@ if err := httpclient.CheckStatus(resp); err != nil {
 - Classification: `IsTransient`, `Permanent` and `IsPermanent`, `MarkTransient`, `AttemptTimeout` and `IsAttemptTimeout`, `IsRetryableStatus`, `CauseOf` with its `Cause` names, the `Transient` and `RetryAfterHint` interfaces.
 - Status and errors: `CheckStatus`, the `StatusError` type with its `ErrUnauthorized`, `ErrForbidden`, `ErrRateLimited` and `ErrServerError` sentinels, and the `ResponseTooLargeError` type.
 - Redirects: `DefaultRedirectPolicy`, `RefuseAllRedirects` and `RedirectPolicy` with its `RedirectOption` options, the `CheckRedirect` shape they share, and the `RedirectRefusedError` every hard refusal returns, whose `RedirectReason` names the rule.
-- TLS: `CATransport` pins a private CA and returns `ErrNoCertsInPEM` for PEM data holding no certificate, `CloneDefaultTransport`, and the `certtest` package for tests.
-- Proxy: `WithProxy`, the `TransportOption` that `New`, `CloneDefaultTransport` and `CATransport` take, and `ProxyFunc`, which builds its function and refuses a bad value with a `ProxyError` whose `ProxyInput` and `ProxyReason` name the setting and the rule. A failed tunnel returns a `ProxyConnectError`, whose `ProxyConnectReason` names how, and `ProxyConnectErrorOf` reads it from net/http's own error.
+- Transports: `Transport` builds a transport with net/http's `DefaultTransport` settings for you to tune, and never reads `http.DefaultTransport`.
+- TLS: `CATransport` pins a private CA and returns `ErrNoCertsInPEM` for PEM data holding no certificate, `ReadCAFile` reads the CA file a setting names with errors that never show its path, and the `certtest` package for tests.
+- Proxy: `WithProxy`, the `TransportOption` that `New`, `Transport` and `CATransport` take, and `ProxyFunc`, which builds its function and refuses a bad value with a `ProxyError` whose `ProxyInput` and `ProxyReason` name the setting and the rule. A failed tunnel returns a `ProxyConnectError`, whose `ProxyConnectReason` names how, and `ProxyConnectErrorOf` reads it from net/http's own error.
 - Redaction: `LogSafeError`, `RedactSecret`, `RedactSecretString`, `RedactTransportError`.
 - Bodies: `ReadLimitedBody`, `Drain`, `DrainClose`.
 
@@ -107,7 +108,7 @@ In its log lines and error messages, `GetBytes` renders a URL as its scheme and 
 
 ## Outbound proxy
 
-`New`, `CloneDefaultTransport` and `CATransport` build transports that dial every host direct, and so does a `NewRetry` or `NewRetryRoundTripper` given a `nil` base. httpclient never reads `HTTP_PROXY`, `HTTPS_PROXY` or `NO_PROXY`. Your app reads them once at start and passes the result:
+`New`, `Transport` and `CATransport` build transports that dial every host direct, and so does a `NewRetry` or `NewRetryRoundTripper` given a `nil` base. httpclient never reads `HTTP_PROXY`, `HTTPS_PROXY` or `NO_PROXY`. Your app reads them once at start and passes the result:
 
 ```go
 proxy, err := httpclient.ProxyFunc(cfg.HTTPProxy, cfg.HTTPSProxy, cfg.NoProxy)
@@ -149,7 +150,7 @@ The typing works through the `DialContext`, `GetProxyConnectHeader` and `OnProxy
 
 A SOCKS5 proxy's failure after the connection reaches net/http as a `*net.OpError` with `Op` `"socks connect"`, and its reason comes from net/http's text for the failure. The reply codes are RFC 1928's: 01 general failure, 02 not allowed by ruleset, 03 network unreachable, 04 host unreachable, 05 connection refused, 06 TTL expired, 07 command not supported and 08 address type not supported. A proxy that closes or resets the connection mid-handshake reads `proxy_dial_failed` with `CauseReset`, and a handshake that times out reads `proxy_dial_failed` with `CauseTimeout`. A text httpclient does not recognise, such as a reply code above 08 or a malformed answer, reads `proxy_refused`, so a wording a later Go release changes is never retried.
 
-Every transport httpclient builds returns this error for a `CONNECT` answer, even to a `client.Do` on `New`'s client. A failure to reach the proxy, a proxy that closes or stalls before its `CONNECT` answer, or a SOCKS5 proxy's failure after the connection becomes one in `GetBytes`, the retry round tripper, `LogSafeError` and `Do`. `Do` types an attempt error that is the failure itself or a `*url.Error` directly over it. `New` returns a plain net/http `*http.Client`, so its own `Do` returns that failure as net/http's `*net.OpError` with `Op` `"proxyconnect"` or `"socks connect"`. `ProxyConnectErrorOf(err)` reads the reason from either form. A transport you build yourself, with no `OnProxyConnectResponse`, returns a `CONNECT` answer as net/http's untyped error, which carries the proxy's reason phrase. `LogSafeError`, `GetBytes` and the retry round tripper render it as `transport failure`, and `Do` returns it unchanged, as it returns every attempt error but a proxyconnect or socks connect `*net.OpError`. Build a retry round tripper's base with `CloneDefaultTransport` or `CATransport`.
+Every transport httpclient builds returns this error for a `CONNECT` answer, even to a `client.Do` on `New`'s client. A failure to reach the proxy, a proxy that closes or stalls before its `CONNECT` answer, or a SOCKS5 proxy's failure after the connection becomes one in `GetBytes`, the retry round tripper, `LogSafeError` and `Do`. `Do` types an attempt error that is the failure itself or a `*url.Error` directly over it. `New` returns a plain net/http `*http.Client`, so its own `Do` returns that failure as net/http's `*net.OpError` with `Op` `"proxyconnect"` or `"socks connect"`. `ProxyConnectErrorOf(err)` reads the reason from either form. A transport you build yourself, with no `OnProxyConnectResponse`, returns a `CONNECT` answer as net/http's untyped error, which carries the proxy's reason phrase. `LogSafeError`, `GetBytes` and the retry round tripper render it as `transport failure`, and `Do` returns it unchanged, as it returns every attempt error but a proxyconnect or socks connect `*net.OpError`. Build a retry round tripper's base with `Transport` or `CATransport`.
 
 `New` builds its transport with net/http's `DefaultTransport` settings: pooling, 30-second dial and keep-alive timeouts, HTTP/2, and the idle and TLS handshake timeouts. It never reads `http.DefaultTransport`, so a package that replaces, wraps or changes the global, before httpclient is initialized or after, does not change its clients. A retry round tripper with a `nil` base sends through one shared transport built the same way, with no proxy. To proxy its requests, pass it a base built with `WithProxy`.
 

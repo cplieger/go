@@ -150,7 +150,7 @@ func TestSchemesFromRows(t *testing.T) {
 			stub[none, none, none, table.Job]("tls.read"))
 		served := derivedTable(t, table.Unkeyed, moreSchemes)
 		opts := append(productOptions(t), httpwire.WithSchema([]byte(mustGen(t, tableRegistry(t, served).openapiFile))))
-		if _, err := httpwire.New(tbl, bindings, opts...); err != nil {
+		if _, err := httpwire.New(described(tbl), bindings, opts...); err != nil {
 			t.Errorf("New refused the document:\n%v", err)
 		}
 	})

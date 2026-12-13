@@ -1211,7 +1211,7 @@ func TestWithProbeLogLevel_logsEveryProbeStatusAtDebug(t *testing.T) {
 func TestWithProbeLogLevel_refusedHostStillWarns(t *testing.T) {
 	logCap := &captureHandler{}
 	l := slog.New(logCap)
-	policy, invalid := httpserver.ParseHostList([]string{"allowed.example"}, httpserver.WithHostAllowlistLogger(l))
+	policy, invalid := httpserver.ParseHostEntries([]string{"allowed.example"}, httpserver.WithHostAllowlistLogger(l))
 	if len(invalid) != 0 {
 		t.Fatalf("invalid allowlist entries: %v", invalid)
 	}

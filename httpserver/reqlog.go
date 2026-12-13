@@ -289,18 +289,18 @@ func boundLoggedMethod(m string) string {
 }
 
 // RequestMetric is one completed request as a metric hook observes it: the
-// labels, the latency and any gate refusal. Its fields are named because Method
-// and Path are adjacent strings a positional hook could swap unnoticed.
+// labels, the latency and any recorded refusal. Its fields are named because
+// Method and Path are adjacent strings a positional hook could swap unnoticed.
 type RequestMetric struct {
 	// Method is one of the nine standard methods, or "other" for any other.
 	Method string
 	// Path is the matched route template, or the fixed "unmatched" marker
 	// when nothing matched.
 	Path string
-	// Refusal is the code a gate refused the request with, and empty unless
-	// a gate refused it: auth_https_required, host_not_allowed,
-	// cross_origin_refused or forwarded_proto_required, whatever the status,
-	// since a protocol surface's refusal is answered 200.
+	// Refusal is the code a gate or CanonicalPaths refused the request with,
+	// and empty otherwise: auth_https_required, host_not_allowed,
+	// cross_origin_refused, forwarded_proto_required or non_canonical_path,
+	// whatever the status, since a protocol surface's refusal is answered 200.
 	Refusal errcode.Code
 	// Status is the response status actually written.
 	Status int

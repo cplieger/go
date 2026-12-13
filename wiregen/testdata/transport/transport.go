@@ -103,6 +103,13 @@ func Table() *httpwire.Table {
 			{Name: "session", Kind: httpwire.SchemeAPIKeyCookie, Param: "transport_session"},
 			{Name: "key", Kind: httpwire.SchemeBearer},
 		},
+		Areas: []httpwire.Area{
+			{Name: "events", Description: "Waiting for a change."},
+			{Name: "files", Description: "Stored files and their bytes."},
+			{Name: "notes", Description: "Notes, each read by its id."},
+			{Name: "session", Description: "The signed-in session."},
+			{Name: "users", Description: "The users who sign in."},
+		},
 		Endpoints: []httpwire.Endpoint{
 			{
 				Name: "notes.read", Method: http.MethodGet, Path: "/notes/{id}", Summary: "Read a note", Description: "Reads one note.",

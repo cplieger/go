@@ -1,11 +1,13 @@
 package httpserver
 
 import (
+	"cmp"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/netip"
 	"strings"
+	"time"
 
 	"github.com/cplieger/go/errcode"
 )
@@ -130,13 +132,14 @@ func validHostname(host string) bool {
 	return nonNumeric
 }
 
-// HostAllowlistOption configures a HostPolicy built by ParseHostList.
+// HostAllowlistOption configures a HostPolicy built by ParseHostSetting.
 type HostAllowlistOption func(*hostPolicyConfig)
 
 // hostPolicyConfig holds resolved HostPolicy configuration.
 type hostPolicyConfig struct {
 	logger         *slog.Logger
 	responder      ErrorResponder
+	source         *hostSource
 	loopbackExempt bool
 	ipLiteralHosts bool
 	localhost      bool
@@ -180,15 +183,33 @@ func WithIPLiteralHosts(admit bool) HostAllowlistOption {
 }
 
 // WithHostResponder sets the ErrorResponder that writes Middleware's refusal,
-// in place of WriteError: it receives 403, host_not_allowed and "host not
-// allowed", so an application's catalog writes its own remediation. A nil fn
-// keeps WriteError.
+// in place of WriteError's envelope with the setting's remediation: it
+// receives 403, host_not_allowed and "host not allowed", so an application's
+// catalog writes the body, its sentence taken from HostRefusalSpecs. A nil fn
+// keeps the default.
 func WithHostResponder(fn ErrorResponder) HostAllowlistOption {
 	return func(c *hostPolicyConfig) {
 		if fn != nil {
 			c.responder = fn
 		}
 	}
+}
+
+// hostSource is the second place a policy admits hosts from.
+type hostSource struct {
+	place   string
+	entries []string
+}
+
+// WithHostSource admits entries from a second place the operator sets beside
+// the setting, named by place ("the public URL in Settings"). Use it only when
+// the app admits hosts from such a place: the refusal then reads "Add this
+// request's host name to <setting> or <place>, or use a host name they list.",
+// and ParseHostSetting drops a bad entry there and returns its position in
+// HostSettingRefusals.Source. HostRefusalSpecs reads only place. Options are
+// last-wins.
+func WithHostSource(place string, entries []string) HostAllowlistOption {
+	return func(c *hostPolicyConfig) { c.source = &hostSource{place: place, entries: entries} }
 }
 
 // WithHostAllowlistLogger sets the slog.Logger that Middleware and LogRefusal
@@ -212,40 +233,104 @@ func wireAuthority(hostport string) string {
 // localhostName is the name every host on its own loopback answers to.
 const localhostName = "localhost"
 
-// withLocalhost admits the name localhost by itself, beside the allowlist.
-func withLocalhost() HostAllowlistOption {
-	return func(c *hostPolicyConfig) { c.localhost = true }
-}
-
 // HostPolicy is an immutable, canonicalized exact-match Host allowlist. Build
-// one with ParseHostList and apply it with Middleware; the same policy answers
-// the per-request decision through Allows. Every policy ParseHostList returns
-// is active; a nil pointer is inactive (permissive).
+// one with ParseHostSetting and apply it with Middleware; the same policy
+// answers the per-request decision through Allows. Every policy
+// ParseHostSetting returns is active; a nil pointer is inactive (permissive).
 type HostPolicy struct {
 	allowed        map[string]struct{}
 	logger         *slog.Logger
 	responder      ErrorResponder
+	remediation    string // "" keeps CodeSpecs' sentence
 	loopbackExempt bool
 	ipLiteralHosts bool
 	localhost      bool
 	active         bool
 }
 
-// ParseHostList parses allowlist entries, each trimmed and canonicalized by
-// CanonicalHost, into a HostPolicy. invalidIndexes holds the zero-based
-// indexes of refused entries, ascending, never their text; a blank entry is
-// skipped but keeps its index. The policy is active whatever the entries, so
-// an unset or all-malformed list admits only what the options admit
-// (WithIPLiteralHosts, WithLoopbackExempt), never every Host. A caller that
-// must fail loud refuses to start on a non-empty invalidIndexes.
-func ParseHostList(entries []string, opts ...HostAllowlistOption) (policy *HostPolicy, invalidIndexes []int) {
-	c := &hostPolicyConfig{responder: WriteError}
+// HostSettingRefusals holds the positions ParseHostSetting refused in each
+// list, ascending and zero-based, never their text, and the instant it ran:
+// the facts of ConditionCodes' host_setting_refused.
+type HostSettingRefusals struct {
+	// Since is the instant ParseHostSetting ran, in UTC, whole seconds.
+	Since time.Time
+	// Setting holds positions in the setting's entries, Source in WithHostSource's.
+	Setting, Source []int
+}
+
+// ParseHostSetting parses the host allowlist an operator wrote in setting
+// ("ALLOWED_HOSTS"), each entry edge-trimmed as ListenAddr trims and
+// canonicalized by CanonicalHost, into an always-active HostPolicy whose
+// refusal reads "Add this request's host name to <setting>, or use a host name
+// it lists." An entry no Host can match is dropped and its position returned;
+// a blank entry is skipped but keeps its position; an empty list admits only
+// what the options admit. A blank setting keeps CodeSpecs' sentence, and a
+// blank WithHostSource place the setting-only one.
+func ParseHostSetting(setting string, entries []string, opts ...HostAllowlistOption) (*HostPolicy, HostSettingRefusals) {
+	c := hostOptions(opts)
+	refusals := HostSettingRefusals{Since: utcSecond(time.Now())}
+	p := newHostPolicy(c)
+	p.remediation = hostRemediation(setting, c)
+	refusals.Setting = p.admit(entries)
+	if c.source != nil {
+		refusals.Source = p.admit(c.source.entries)
+	}
+	return p, refusals
+}
+
+// SplitHostSetting splits an environment variable's comma-separated host list
+// into ParseHostSetting's entries, each edge-trimmed as ListenAddr trims an
+// address. Every comma ends an entry, blank ones included, so a position
+// ParseHostSetting returns counts the operator's own commas. A caller holding a
+// list passes its entries to ParseHostSetting directly.
+func SplitHostSetting(value string) []string {
+	entries := strings.Split(value, ",")
+	for i, e := range entries {
+		entries[i] = strings.TrimFunc(e, edgeRune)
+	}
+	return entries
+}
+
+// HostRefusalSpecs returns host_not_allowed's errcode.Spec, in CodeSpecs'
+// shape, with the remediation a policy ParseHostSetting builds over setting
+// and opts answers, for an application catalog that writes the refusal
+// (WithHostResponder, OpsConfig.Errors). A blank setting keeps CodeSpecs'
+// sentence.
+func HostRefusalSpecs(setting string, opts ...HostAllowlistOption) map[errcode.Code]errcode.Spec {
+	spec := codeSpecs[hostRefusalCode]
+	spec.Remediation = cmp.Or(hostRemediation(setting, hostOptions(opts)), spec.Remediation)
+	return map[errcode.Code]errcode.Spec{hostRefusalCode: spec}
+}
+
+// hostRemediation is the refusal's sentence for setting and c's source, ""
+// for a blank setting.
+func hostRemediation(setting string, c *hostPolicyConfig) string {
+	switch {
+	case blankName(setting):
+		return ""
+	case c.source == nil || blankName(c.source.place):
+		return "Add this request's host name to " + setting + ", or use a host name it lists."
+	}
+	return "Add this request's host name to " + setting + " or " + c.source.place + ", or use a host name they list."
+}
+
+// blankName reports a setting or place name a refusal cannot be worded from.
+func blankName(name string) bool { return strings.TrimFunc(name, edgeRune) == "" }
+
+// hostOptions resolves opts, skipping a nil one.
+func hostOptions(opts []HostAllowlistOption) *hostPolicyConfig {
+	c := &hostPolicyConfig{}
 	for _, o := range opts {
 		if o != nil {
 			o(c)
 		}
 	}
-	p := &HostPolicy{
+	return c
+}
+
+// newHostPolicy is the active policy c configures, listing no host yet.
+func newHostPolicy(c *hostPolicyConfig) *HostPolicy {
+	return &HostPolicy{
 		allowed:        make(map[string]struct{}),
 		logger:         c.logger,
 		responder:      c.responder,
@@ -254,8 +339,14 @@ func ParseHostList(entries []string, opts ...HostAllowlistOption) (policy *HostP
 		localhost:      c.localhost,
 		active:         true,
 	}
+}
+
+// admit adds each entry CanonicalHost accepts to p's allowlist, before p is
+// shared, and returns the zero-based indexes of the refused ones; a blank
+// entry is skipped.
+func (p *HostPolicy) admit(entries []string) (invalidIndexes []int) {
 	for i, e := range entries {
-		s := strings.TrimSpace(e)
+		s := strings.TrimFunc(e, edgeRune)
 		if s == "" {
 			continue
 		}
@@ -266,18 +357,17 @@ func ParseHostList(entries []string, opts ...HostAllowlistOption) (policy *HostP
 		}
 		p.allowed[key] = struct{}{}
 	}
-	return p, invalidIndexes
+	return invalidIndexes
 }
 
 // Active reports whether the gate is engaged: true for every policy
-// ParseHostList returns, false for a nil one.
+// ParseHostSetting returns, false for a nil one.
 func (p *HostPolicy) Active() bool {
 	return p != nil && p.active
 }
 
-// Size reports the number of valid, canonicalized hosts in the allowlist
-// (excluding the entries ParseHostList reported invalid). A nil policy has size
-// zero.
+// Size reports the number of distinct canonicalized hosts in the allowlist. A
+// nil policy has size zero.
 func (p *HostPolicy) Size() int {
 	if p == nil {
 		return 0
@@ -306,9 +396,9 @@ func (p *HostPolicy) admits(r *http.Request) bool {
 }
 
 // listsHost reports whether p names hostport, canonicalized as canon, by its
-// allowlist, with WithIPLiteralHosts as an IP address, or with withLocalhost
-// as localhost. It leaves out WithLoopbackExempt, which admits by the socket
-// peer rather than a name.
+// allowlist, with WithIPLiteralHosts as an IP address, or, for Authorities'
+// policy, as localhost. It leaves out WithLoopbackExempt, which admits by the
+// socket peer rather than a name.
 func (p *HostPolicy) listsHost(hostport, canon string) bool {
 	_, ok := p.allowed[canon]
 	return ok || p.ipLiteralHosts && ipLiteralHost(hostport, canon) || p.localhost && canon == localhostName
@@ -317,11 +407,11 @@ func (p *HostPolicy) listsHost(hostport, canon string) bool {
 // Middleware returns the allowlist as httpserver middleware. A nil policy
 // returns the next handler unwrapped, the "off" contract RateLimiter and
 // RouteTimeout share. Any other answers a disallowed Host with 403
-// host_not_allowed through its responder (WithHostResponder) before the next
-// handler runs, and logs one Warn with the reason, host, remote and, when the
-// context has one, request_id (see WithHostAllowlistLogger). Put it outermost among
-// request-authorization middleware: a DNS-rebinding request makes Origin and
-// Host agree, so only the exact-Host check breaks it (CWE-346).
+// host_not_allowed through its responder (WithHostResponder), else WriteError's
+// envelope with the policy's remediation, and logs LogRefusal's line. Put it
+// outermost among request-authorization middleware: a DNS-rebinding request
+// makes Origin and Host agree, so only the exact-Host check breaks it
+// (CWE-346).
 func (p *HostPolicy) Middleware() Middleware {
 	if p == nil || !p.active {
 		return func(next http.Handler) http.Handler { return next }
@@ -333,9 +423,21 @@ func (p *HostPolicy) Middleware() Middleware {
 				return
 			}
 			p.LogRefusal(r)
-			p.responder(w, r, http.StatusForbidden, hostRefusalCode, hostRefusalMsg)
+			p.refuse(w, r, p.responder)
 		})
 	}
+}
+
+// refuse answers a refused Host through errs, or, when errs is nil, with
+// WriteError's envelope carrying p's remediation.
+func (p *HostPolicy) refuse(w http.ResponseWriter, r *http.Request, errs ErrorResponder) {
+	if errs != nil {
+		errs(w, r, http.StatusForbidden, hostRefusalCode, hostRefusalMsg)
+		return
+	}
+	body := NewErrorResponse(r, hostRefusalCode, hostRefusalMsg)
+	body.Remediation = cmp.Or(p.remediation, body.Remediation)
+	WriteErrorBody(w, http.StatusForbidden, body)
 }
 
 // LoopbackRequest reports whether r came from this host's own network stack:

@@ -2,6 +2,37 @@
 
 This page lists, newest first, what each breaking release of httpserver asks you to change. Do the edits of every release between your version and the new one, oldest first. The move from v1 is the README's [Moving from v1](../README.md#moving-from-v1) list.
 
+## Upgrading to v3.0.0-dev.31
+
+This release makes two changes that ask for edits: `ParseHostSetting` replaces `ParseHostList`, and `CanonicalPaths` refuses a non-canonical request path in one place. A third lets you delete code: `OpenCerts` creates the trust bundle's directory.
+
+### The host setting
+
+`ParseHostList` is gone. `ParseHostSetting` takes its place: it parses the host allowlist an operator wrote, drops an entry no `Host` can match and returns its position, never its text, in `HostSettingRefusals`, and words the refusal from the setting's name. It never returns an error, and `ListenOps` no longer fails start on a bad `OpsConfig.Hosts` entry. Edits:
+
+1. Replace each `ParseHostList` call, and the wrapper around it (the comma split, the check of the refused indexes, and the warning or start-up error built from them), with one call: `httpserver.ParseHostSetting("ALLOWED_HOSTS", httpserver.SplitHostSetting(os.Getenv("ALLOWED_HOSTS")), opts...)` for an environment variable, or `httpserver.ParseHostSetting("server.allowed_hosts", entries, opts...)` for a setting that already holds a list. Report its second return at start and keep serving: `HostSettingRefusals.Setting` and `Source` hold the dropped entries' zero-based positions, ascending, and `Since` the instant the call ran, for one `host_setting_refused` condition per position, its id `setting.<n>` or `source.<n>` (add `ConditionCodes()` to your codes if you have not), or, in an app with no API, one Warn line naming the setting and the positions. An app that refused to start on a bad entry now starts without it, so say so in your release note.
+2. Delete your own `host_not_allowed` remediation sentence. A policy writing through the default `WriteError` already names the setting. If your `WithHostResponder` or `OpsConfig.Errors` writes from your own catalog, add `httpserver.HostRefusalSpecs("ALLOWED_HOSTS")` to it, for example through `httpwire.PlainSpecs`.
+3. If your app admits hosts from a second place, such as a public URL saved in its Settings, pass those hosts as `httpserver.WithHostSource("the public URL in Settings", hosts)` instead of appending them to the setting's entries, and pass the same option to `HostRefusalSpecs`.
+4. Rewrite any test or log alert that expects `ListenOps` to fail on a bad `OpsConfig.Hosts` entry. It now starts, drops the entry and logs one Warn line, `httpserver: dropped the ops host entries no Host can match; the Host check stays active`, with `setting` naming `HostsSetting` (`OpsConfig.Hosts` when it is blank) and `positions` the zero-based positions.
+5. If you pass `OpsConfig.Hosts` without `OpsConfig.HostsSetting`, set it, so the ops listener's refusal names the setting.
+
+One change asks for no edit: with `HostsSetting` set and `Errors` nil, the ops listener's `host_not_allowed` remediation reads `Add this request's host name to <HostsSetting>, or use a host name it lists.`, where it read `Use one of the server's configured host names.`
+
+### Canonical paths
+
+`CanonicalPaths(errs)` answers 400 `non_canonical_path` to a request whose path `ServeMux` would redirect to a cleaned spelling, or whose path holds a segment that percent-decodes to `.` or `..`, and both gates run it after the `Host` check. Edits:
+
+1. Delete your app's own canonical-path guard and the `non_canonical_path` entry in its own catalog: httpserver's `CodeSpecs` carries the code. On the gates, mount nothing. Off them, mount `CanonicalPaths` directly below your `Host` check and above anything that matches on the path, such as a list of exempt paths.
+2. If your app answered a non-canonical path with a code of its own, its clients now get 400 `non_canonical_path`, so say so in your release note. knell's 404 `unknown_beat` for a malformed `/beat` URL becomes 400 `non_canonical_path`, and a metric that counted that case reads `RequestMetric.Refusal` instead.
+3. A hand-typed non-canonical path on an SPA or static route, such as `//settings`, now gets the 400 where `ServeMux` answered a redirect to the cleaned path. Say so in your release note too.
+4. If you test `HTTPGate`'s answers, update two of them. A target that is no canonical path, such as `*`, an opaque target, `http://host` with an empty path or `//x`, is now 400 `non_canonical_path`, where it was 403 `auth_https_required` or a 308. A protocol surface's path with a trailing slash, or with an encoded slash such as `/torznab/a%2F..%2Fb`, is now a surface request, since `ServeMux` routes it under the prefix as written.
+
+### The trust bundle's directory
+
+`OpenCerts` creates the directory of `CertConfig.TrustBundleFile` at 0755 when it is absent, such as `/data/tls-public` for `/data/tls-public/bundle.pem`. It never creates that directory's parent, so a missing parent still fails the start. Edit:
+
+1. Delete your app's own creation of the bundle's directory before `OpenCerts`.
+
 ## Upgrading to v3.0.0-dev.29
 
 `Run`, and `RunWithOps` for each listener it serves, now keeps the bound address out of an accept or close error. The error reads `httpserver: the listener could not accept a connection: <reason>`, or `the listener of Served <i>` under `RunWithOps`, where it was net's own `accept tcp <address>: ...`. Two edits:

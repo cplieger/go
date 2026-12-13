@@ -3,9 +3,14 @@
 package wiregen_test
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"maps"
+	"net/http"
 	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strconv"
@@ -14,6 +19,8 @@ import (
 
 	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
+	"github.com/cplieger/go/wiregen/v3"
+	"github.com/cplieger/go/wiregen/v3/testdata/hosttable"
 	"github.com/cplieger/go/wiregen/v3/testdata/transport"
 )
 
@@ -468,4 +475,42 @@ func hintText(h *string) string {
 		return "none"
 	}
 	return strconv.Quote(*h)
+}
+
+// TestReferenceServes: the generated page and document start the host
+// table with its reference row, which serves the page's bytes under a
+// policy admitting the page's own stylesheet.
+func TestReferenceServes(t *testing.T) {
+	const row = "host.reference"
+	tbl := func() *httpwire.Table {
+		tb := hosttable.Table()
+		tb.Endpoints = append(tb.Endpoints, httpwire.ReferenceEndpoint(row))
+		return tb
+	}
+	d, err := httpwire.Derive(tbl(), nil)
+	if err != nil {
+		t.Fatalf("Derive: %v", err)
+	}
+	dir := t.TempDir()
+	docPath, pagePath := filepath.Join(dir, "openapi.json"), filepath.Join(dir, "api-reference.html")
+	r := wiregen.Registry{Table: d, OpenAPI: fixtureInfo()}
+	if err := r.Generate(t.Context(), wiregen.WithOpenAPIFiles(docPath), wiregen.WithReferenceFiles(pagePath, filepath.Join(dir, "api-reference.md"))); err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+	doc, _ := os.ReadFile(docPath)
+	page, _ := os.ReadFile(pagePath)
+	api, err := httpwire.New(tbl(), append(hostBindings(), httpwire.ReferenceBinding(row)), httpwire.WithSchema(doc), httpwire.WithReference(page))
+	if err != nil {
+		t.Fatalf("New with the generated document and page: %v", err)
+	}
+	w := answerOf(t, api, "/api"+httpwire.ReferencePath)
+	if w.Code != http.StatusOK || !bytes.Equal(w.Body.Bytes(), page) {
+		t.Fatalf("GET /api%s = %d with %d bytes, want 200 with the page's %d", httpwire.ReferencePath, w.Code, w.Body.Len(), len(page))
+	}
+	_, rest, _ := strings.Cut(string(page), "<style>")
+	style, _, _ := strings.Cut(rest, "</style>")
+	sum := sha256.Sum256([]byte(style))
+	if want := "style-src 'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'"; !strings.Contains(w.Header().Get("Content-Security-Policy"), want) {
+		t.Errorf("Content-Security-Policy %q, want it to admit the page's stylesheet with %q", w.Header().Get("Content-Security-Policy"), want)
+	}
 }

@@ -69,8 +69,8 @@ func (g *generator) declareSchemes(schemes map[string]httpwire.Scheme, reqs []se
 
 // checkTableRegistry refuses a Table Derive did not return, whose rows
 // nothing has checked, events beside the Table, whose stream rows give their
-// own, a run writing no document and a ClientHeader the client cannot send;
-// it answers the Table's schemes by name.
+// own, a run writing no document or no reference and a ClientHeader the
+// client cannot send; it answers the Table's schemes by name.
 func (g *generator) checkTableRegistry() (map[string]httpwire.Scheme, error) {
 	switch {
 	case !g.Table.Derived():
@@ -79,6 +79,8 @@ func (g *generator) checkTableRegistry() (map[string]httpwire.Scheme, error) {
 		return nil, errors.New("wiregen: a Registry with a Table takes its events from the Table's stream rows, but it sets Events")
 	case len(g.o.openAPIFiles) == 0:
 		return nil, errors.New("wiregen: a Table needs WithOpenAPIFiles: the binder starts from the table's document")
+	case g.o.referenceFiles == nil:
+		return nil, errors.New("wiregen: a Table needs WithReferenceFiles: every document is written with its reference")
 	}
 	if err := checkClientHeader(g.Table.ClientHeader); err != nil {
 		return nil, err
@@ -140,13 +142,13 @@ func schemesByName(schemes []httpwire.Scheme) map[string]httpwire.Scheme {
 func schemeDocument(s httpwire.Scheme) map[string]any {
 	switch s.Kind {
 	case httpwire.SchemeAPIKeyCookie:
-		return map[string]any{kwType: "apiKey", "in": "cookie", kwName: s.Param}
+		return map[string]any{kwType: schemeParam, "in": "cookie", kwName: s.Param}
 	case httpwire.SchemeAPIKeyHeader:
-		return map[string]any{kwType: "apiKey", "in": inHeader, kwName: s.Param}
+		return map[string]any{kwType: schemeParam, "in": inHeader, kwName: s.Param}
 	case httpwire.SchemeBearer:
-		return map[string]any{kwType: "http", "scheme": "bearer"}
+		return map[string]any{kwType: schemeHTTP, "scheme": "bearer"}
 	case httpwire.SchemeMutualTLS:
-		return map[string]any{kwType: "mutualTLS"}
+		return map[string]any{kwType: schemeMutualTLS}
 	default:
 		return nil
 	}
@@ -397,7 +399,7 @@ func accountExpectHeader(setsCredential bool) wireHeader {
 	}
 	return wireHeader{
 		name: headerAccountExpect, required: setsCredential,
-		schema: map[string]any{kwType: schemaString, "minLength": 2, kwPattern: httpwire.PatternHeader},
+		schema: map[string]any{kwType: schemaString, kwMinLength: 2, kwPattern: httpwire.PatternHeader},
 		description: "The account the request was built for, as an RFC 9651 String: the Account-Hint of the answer the screen was built from, \"\" signed out. " +
 			when + " A malformed value, or one naming another account, is refused account_mismatch.",
 	}
@@ -410,7 +412,7 @@ func accountExpectHeader(setsCredential bool) wireHeader {
 // floor header.
 func rowHeaders(t *httpwire.Table, row *httpwire.Endpoint, fields []httpwire.HeaderField) []wireHeader {
 	printable := func(lo, hi int) map[string]any {
-		return map[string]any{kwType: schemaString, "minLength": lo, "maxLength": hi, kwPattern: httpwire.PatternHeader}
+		return map[string]any{kwType: schemaString, kwMinLength: lo, "maxLength": hi, kwPattern: httpwire.PatternHeader}
 	}
 	hs := make([]wireHeader, 0, len(fields))
 	for _, f := range fields {

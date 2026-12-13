@@ -224,7 +224,7 @@ func TestLoopbackRequest(t *testing.T) {
 			if exempt {
 				opts = append(opts, httpserver.WithLoopbackExempt(true))
 			}
-			p, invalid := httpserver.ParseHostList([]string{"localhost", "webterm.example.com"}, opts...)
+			p, invalid := httpserver.ParseHostEntries([]string{"localhost", "webterm.example.com"}, opts...)
 			if len(invalid) != 0 {
 				t.Fatalf("unexpected invalid entry indexes: %v", invalid)
 			}
@@ -312,14 +312,14 @@ func TestHostPolicyLocalhostByItself(t *testing.T) {
 // hostPolicy parses entries, failing the test on a refused one.
 func hostPolicy(t *testing.T, entries []string, opts ...httpserver.HostAllowlistOption) *httpserver.HostPolicy {
 	t.Helper()
-	p, invalid := httpserver.ParseHostList(entries, opts...)
+	p, invalid := httpserver.ParseHostEntries(entries, opts...)
 	if len(invalid) > 0 {
-		t.Fatalf("ParseHostList(%q) refused %v", entries, invalid)
+		t.Fatalf("ParseHostEntries(%q) refused %v", entries, invalid)
 	}
 	return p
 }
 
-func TestParseHostList(t *testing.T) {
+func TestParseHostEntries(t *testing.T) {
 	cases := []struct {
 		name        string
 		entries     []string
@@ -357,7 +357,7 @@ func TestParseHostList(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			p, indexes := httpserver.ParseHostList(tc.entries)
+			p, indexes := httpserver.ParseHostEntries(tc.entries)
 			if p.Active() != tc.wantActive {
 				t.Errorf("Active() = %v, want %v", p.Active(), tc.wantActive)
 			}
@@ -400,7 +400,7 @@ func TestHostPolicyMiddleware(t *testing.T) {
 	}
 
 	t.Run("active gate: exact-match, canonicalization, XFH cannot smuggle", func(t *testing.T) {
-		p, invalid := httpserver.ParseHostList([]string{"localhost", "192.168.1.5", "::1", "Webterm.Example.COM."})
+		p, invalid := httpserver.ParseHostEntries([]string{"localhost", "192.168.1.5", "::1", "Webterm.Example.COM."})
 		if len(invalid) != 0 {
 			t.Fatalf("unexpected invalid entry indexes: %v", invalid)
 		}
@@ -434,7 +434,7 @@ func TestHostPolicyMiddleware(t *testing.T) {
 
 	t.Run("a policy from no entry is active and lists nothing", func(t *testing.T) {
 		for name, entries := range map[string][]string{"nil": nil, "all blank": {"", " "}} {
-			p, _ := httpserver.ParseHostList(entries)
+			p, _ := httpserver.ParseHostEntries(entries)
 			h := p.Middleware()(ok)
 			for _, host := range []string{"rebind.example:9848", "192.0.2.7"} {
 				if got, _ := do(h, host, "", ""); got != http.StatusForbidden {
@@ -452,7 +452,7 @@ func TestHostPolicyMiddleware(t *testing.T) {
 	})
 
 	t.Run("all-invalid nonblank list is active and denies all (fail closed)", func(t *testing.T) {
-		p, invalid := httpserver.ParseHostList([]string{"http://x", ":80"})
+		p, invalid := httpserver.ParseHostEntries([]string{"http://x", ":80"})
 		if !p.Active() || p.Size() != 0 {
 			t.Fatalf("want active empty policy, got active=%v size=%d", p.Active(), p.Size())
 		}
@@ -467,7 +467,7 @@ func TestHostPolicyMiddleware(t *testing.T) {
 
 	t.Run("loopback carve-out", func(t *testing.T) {
 		// A browser-facing allowlist with NO loopback entry.
-		p, _ := httpserver.ParseHostList([]string{"webterm.example.com"}, httpserver.WithLoopbackExempt(true))
+		p, _ := httpserver.ParseHostEntries([]string{"webterm.example.com"}, httpserver.WithLoopbackExempt(true))
 		h := p.Middleware()(ok)
 		cases := []struct {
 			name, host, remoteAddr string
@@ -516,7 +516,7 @@ func TestHostPolicyMiddleware(t *testing.T) {
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
-				p, _ := httpserver.ParseHostList([]string{"webterm.example.com"}, tc.opts...)
+				p, _ := httpserver.ParseHostEntries([]string{"webterm.example.com"}, tc.opts...)
 				h := p.Middleware()(ok)
 				// The healthcheck shape: loopback peer AND loopback Host, with
 				// no loopback entry in the allowlist.
@@ -547,7 +547,7 @@ func TestHostPolicyMiddleware_LogsRefusal(t *testing.T) {
 		t.Helper()
 		h := &captureHandler{}
 		opts = append([]httpserver.HostAllowlistOption{httpserver.WithHostAllowlistLogger(slog.New(h))}, opts...)
-		p, invalid := httpserver.ParseHostList([]string{"good.example"}, opts...)
+		p, invalid := httpserver.ParseHostEntries([]string{"good.example"}, opts...)
 		if len(invalid) != 0 {
 			t.Fatalf("unexpected invalid entry indexes: %v", invalid)
 		}
@@ -613,7 +613,7 @@ func TestHostPolicyMiddleware_LogsRefusal(t *testing.T) {
 	t.Run("nil logger means slog.Default", func(t *testing.T) {
 		h := &captureHandler{}
 		swapDefaultLogger(t, slog.New(h))
-		p, _ := httpserver.ParseHostList([]string{"good.example"}, httpserver.WithHostAllowlistLogger(nil))
+		p, _ := httpserver.ParseHostEntries([]string{"good.example"}, httpserver.WithHostAllowlistLogger(nil))
 		serve(p, "bad.example", "203.0.113.9:5000", "")
 		if recs := h.snapshot(); len(recs) != 1 {
 			t.Errorf("got %d records on slog.Default, want 1", len(recs))
@@ -621,7 +621,7 @@ func TestHostPolicyMiddleware_LogsRefusal(t *testing.T) {
 	})
 
 	t.Run("nil logger follows a default installed after parsing", func(t *testing.T) {
-		p, _ := httpserver.ParseHostList([]string{"good.example"})
+		p, _ := httpserver.ParseHostEntries([]string{"good.example"})
 		h := &captureHandler{}
 		swapDefaultLogger(t, slog.New(h))
 		serve(p, "bad.example", "203.0.113.9:5000", "")
@@ -643,7 +643,7 @@ func TestHostPolicyMiddleware_LogsRefusal(t *testing.T) {
 // logger, so a refused probe still shows at Warn.
 func TestHostPolicy_LogRefusal_isMiddlewaresLine(t *testing.T) {
 	logCap := &captureHandler{}
-	policy, _ := httpserver.ParseHostList([]string{"allowed.example"},
+	policy, _ := httpserver.ParseHostEntries([]string{"allowed.example"},
 		httpserver.WithHostAllowlistLogger(slog.New(logCap)))
 	for name, tc := range map[string]struct{ host, reason string }{
 		"not listed": {"evil.example", "host not in allowlist"},
@@ -746,7 +746,7 @@ func TestLoopbackRequestAtTheListenersOwnAddress(t *testing.T) {
 				t.Errorf("LoopbackRequest(Host %q, peer %q, local %v) = %v, want %v", tc.host, tc.remoteAddr, tc.local, got, tc.want)
 			}
 			for _, exempt := range []bool{false, true} {
-				p, _ := httpserver.ParseHostList([]string{"app.example"}, httpserver.WithLoopbackExempt(exempt))
+				p, _ := httpserver.ParseHostEntries([]string{"app.example"}, httpserver.WithLoopbackExempt(exempt))
 				if got, want := p.Allows(atLocal(tc.host, tc.remoteAddr, tc.local)), exempt && tc.want; got != want {
 					t.Errorf("WithLoopbackExempt(%v).Allows(Host %q, peer %q, local %v) = %v, want %v", exempt, tc.host, tc.remoteAddr, tc.local, got, want)
 				}
@@ -767,7 +767,7 @@ func TestHostPolicyAdmitsAClientOfItsOwnBind(t *testing.T) {
 	ln.Close()
 	for _, exempt := range []bool{true, false} {
 		t.Run(fmt.Sprintf("exempt=%v", exempt), func(t *testing.T) {
-			p, _ := httpserver.ParseHostList([]string{"app.example"},
+			p, _ := httpserver.ParseHostEntries([]string{"app.example"},
 				httpserver.WithLoopbackExempt(exempt), httpserver.WithHostAllowlistLogger(discardLogger()))
 			srv := httptest.NewUnstartedServer(p.Middleware()(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				w.WriteHeader(http.StatusNoContent)
@@ -860,7 +860,7 @@ func TestHostPolicyIPLiteralHosts(t *testing.T) {
 		req.RemoteAddr = "203.0.113.9:5000"
 		return req
 	}
-	p, invalid := httpserver.ParseHostList([]string{"app.example"},
+	p, invalid := httpserver.ParseHostEntries([]string{"app.example"},
 		httpserver.WithIPLiteralHosts(true), httpserver.WithHostAllowlistLogger(discardLogger()))
 	if len(invalid) != 0 {
 		t.Fatalf("unexpected invalid entry indexes: %v", invalid)
@@ -908,7 +908,7 @@ func TestHostPolicyIPLiteralHostsOffByDefaultAndLastWins(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			p, _ := httpserver.ParseHostList([]string{"app.example"}, tc.opts...)
+			p, _ := httpserver.ParseHostEntries([]string{"app.example"}, tc.opts...)
 			for _, host := range []string{"192.0.2.7:8080", "[2001:db8::7]:8080", "[fe80::1%eth0]:8080"} {
 				req := httptest.NewRequest(http.MethodGet, "http://placeholder/x", http.NoBody)
 				req.Host = host

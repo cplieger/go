@@ -72,13 +72,18 @@ The remediation is empty here because `has_dependents` is the app's own code, ou
 | `loopback_only` | 403 | no | `LoopbackOnly` |
 | `too_many_auth_failures` | 429 | yes | `FailedAuthRateLimit` |
 | `rate_limited` | 429 | yes | `RateLimiter`, `KeyedRateLimiter` |
-| `host_not_allowed` | 403 | no | `HostPolicy` |
+| `host_not_allowed` | 403 | no | `HostPolicy`, the ops listener, the gates |
 | `timeout` | 503 | no | `RouteTimeout`, whose handler may still commit after the 503 |
 | `ui_unbuilt` | 503 | no | `SPA` with no bundle |
 | `cross_origin_refused` | 403 | yes | `CrossOrigin` |
 | `precondition_failed` | 412 | yes | `SPA`, `OutagePage`, for an `If-Match` the file does not hold |
+| `auth_https_required` | 403 | yes | the gates |
+| `forwarded_proto_required` | 400 | yes | the gates |
+| `non_canonical_path` | 400 | yes | `CanonicalPaths`, the gates |
 
 `invalid_error_code` is not in the map, because no writer in the package passes a malformed code.
+
+`HostRefusalSpecs(setting)` returns `host_not_allowed` in the same shape, with the remediation that names the app's host setting, `Add this request's host name to ALLOWED_HOSTS, or use a host name it lists.`, for a catalog that writes the refusal itself. A `HostPolicy` from `ParseHostSetting`, and the ops listener with `HostsSetting`, answer that sentence when they write the refusal through `WriteError`.
 
 `httpservertest.CheckCodeSpecs(t, dir, specs)` holds a package's spec map to its source. It type-checks the package in `dir`, reading the non-test files `go build` selects for the running platform and its imports through `go list -export`, so the package must compile and the `go` command must be on `PATH`, as it is under `go test`. It fails naming each code written but missing from `specs` and each key nothing writes. A code is any constant expression of string value: a literal, a constant of this package or another, a concatenation or a conversion. It is written when it is passed as an `errcode.Code` argument of `WriteError` or `NewErrorResponse`, of a function or method the package declares, or of a func value such as an `ErrorResponder`, or when it fills an `errcode.Code` field of any struct literal, such as `httpserver.ErrorResponse` or another library's error type, or is listed in an `errcode.Code` slice or array that a struct field holds. The exception is an `errcode.Field` literal. Its `Code`, one of errcode's shared field codes or a code of the app's own error row, travels inside an envelope's `fields`, so the check does not count it as written. An own-row code a field carries counts only where the package also writes it as an envelope's code. Another package's functions do not count, so registering a code in a catalog is not answering it, and neither does a map key or a slice no struct holds, since an app's own spec map or code list would otherwise count as writing every code it holds. A code held in a variable is counted where its constant enters. A constant passed to any function or method the package declares that takes an `errcode.Code` counts as written, a predicate or log helper included, so pass such a helper a variable or type its parameter as a plain string.
 
@@ -141,7 +146,7 @@ RFC 9110 makes `Allow` mandatory on a 405, as a comma-separated list. The value 
 
 `ServeMux` cleans the escaped path before it picks a pattern, and answers 307 when the result differs. No registered route can intercept that redirect. A browser follows it without the user noticing.
 
-A machine sender that does not follow redirects sees it differently. To `curl -fsS` without `-L`, a 307 is success, so the caller exits 0 having never reached the handler. Nothing is recorded, no job runs, and nothing says the URL was malformed. A route whose only purpose is a side effect uses this function to refuse the non-canonical spelling itself.
+A machine sender that does not follow redirects sees it differently. To `curl -fsS` without `-L`, a 307 is success, so the caller exits 0 having never reached the handler. Nothing is recorded, no job runs, and nothing says the URL was malformed. [`CanonicalPaths`](#canonicalpaths) refuses the non-canonical spelling for every route instead.
 
 The verdict decides whether to refuse. The cleaned path tells you whether the request cleans into the namespace you guard, as `//beat/api` does.
 
@@ -149,4 +154,12 @@ Pass `r.URL.EscapedPath()` to reproduce the mux's decision exactly. The decoded 
 
 `canonical` is the verdict of the cleaning step alone. Two other redirects are outside it. The trailing-slash redirect, from `/tree` to `/tree/` when a `/tree/` subtree is registered, fires on an already-canonical path and depends on the route table. A `CONNECT` request is not cleaned at all.
 
-An empty `p` returns `/` and false. A `p` with no leading slash is rooted before cleaning, so it can never be canonical. The route scope, the refusal's status and body, and any metric for the case stay with your app. The function only reads a string.
+An empty `p` returns `/` and false. A `p` with no leading slash is rooted before cleaning, so it can never be canonical. The function only reads a string.
+
+### CanonicalPaths
+
+`CanonicalPaths(errs)` is the middleware that refuses a non-canonical path on every route, so an app writes no guard of its own. For every request but an authority-form `CONNECT`, which carries no path, it refuses a request when `CanonicalRequestPath(r.URL.EscapedPath())` reports false, which covers every spelling `ServeMux` would redirect and a target that is no path, or when a segment holding a percent escape decodes to `.` or `..`, such as `%2e%2e` or `.%2E`. `ServeMux` matches such a segment as a literal, so `/api/sessions/%2e%2e` would reach `/api/sessions/{id}` with `id` = `..`, while a proxy or a browser resolves it as a dot segment (RFC 3986 section 5.2.4). The answer is 400 `non_canonical_path` with the fixed message `request path is not canonical`, written through `errs` (nil means `WriteError`) and recorded as `RequestMetric.Refusal` under `Logging`. It never echoes the path, which can be as long as the request line.
+
+It refuses nothing else. An escaped alias of a canonical path, such as `/heal%74hz`, is the same URI (RFC 3986 section 6.2.2.2) and reaches its route. An encoded slash stays inside its segment, so `/files/a%2F..%2Fb` reaches `/files/{name}` with `name` = `a/../b`. A check that keys a decision on the path decides after routing, on `r.Pattern`. Before routing, neither spelling agrees with `ServeMux`: `r.URL.Path` reads an encoded slash as a separator the mux does not split on, so `/api/tools%2Fx` reads as under `/api/tools/` while the mux routes it to `/api/{name}`, and `r.URL.EscapedPath()` spells an escaped alias such as `/heal%74hz` differently from its route.
+
+Mount it directly below the `Host` check and above anything that matches on the path, such as a list of exempt paths, so an encoded dot cannot carry a request past that match. The gates run it themselves, so an app on the [two-port listener](listener.md) mounts none. A hand-typed non-canonical path on an SPA or static route, such as `//settings`, gets the 400 too, where `ServeMux` would have redirected to the cleaned path. No link an app emits produces one, and the 400 points at a broken link a redirect would hide. A handler behind it never writes `non_canonical_path`, so the handler's own `CodeSpecs` holds no entry for it.

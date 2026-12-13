@@ -1,13 +1,13 @@
 # Migrating
 
-## Upgrading to v1.0.0-dev.52
+## Upgrading to v1.0.0-dev.55
 
 This dev tag serves `Keyed` rows, which `New` refused before, lets a row ask a recent full sign-in where it asked a recent step-up of any form, cuts the idempotency store to two calls, holds one claim per row and key with no join or hold, answers a record as the store holds it, with no cross-check or permission check of its own, fingerprints a `Keyed` request's body by its bytes, drops the replay observer and the store registry, publishes only the window in `x-idempotency`, lets a `Keyed` row run without `WithHold`, refuses an in-row person action on a `Keyed` row, runs a `Keyed` request under a request id of its own, holds each reserved row verb to its shape, adds the built-in code `action_unresolved`, runs a held or streaming row only under its admission's own context, moves to sealed v2, sealing cursors and handles under its own derived key, hands a typed detail decoder an integer whose token rounds as `NaN`, and refuses a guard declaring a code only the binder answers.
 
 ### Source
 
 1. `New` accepts a table with a `Keyed` row, and serves it as `binder.md`'s Idempotency section describes, where it refused one, naming the row.
-2. `Access.RecentAuth` is a `Recency`, where it was a `bool`: write `RecentAuth: httpwire.RecentStepUp` where you wrote `RecentAuth: true`, and `httpwire.RecentFullSignIn` on a row a code step-up must not satisfy, such as rotating a key. A guard reads the form from the `Access` it is handed and answers a session past it with its recent-auth refusal: under access, call `RequireRecentFullAuth` for `RecentFullSignIn` and `RequireRecentAuth` for `RecentStepUp`. `Guard.Codes` answers the refusals of the form it is handed, and a row listing `PersonActions` now holds the guard's codes for both forms, since `PersonGuard.Person` may ask either. `Derive` refuses a `RecentAuth` past `RecentFullSignIn`. `httpwiretest.AccessMatrix` takes a `SessionStepUp` credential, a session that stepped up by a code only, which a `RecentFullSignIn` row refuses with `auth_recent_auth_required`, and `SessionRecent` is now a session that signed in in full recently.
+2. `Access.RecentAuth` is a `Recency`, where it was a `bool`: write `RecentAuth: httpwire.RecentStepUp` where you wrote `RecentAuth: true`, and `httpwire.RecentFullSignIn` on a row a code step-up must not satisfy, such as rotating a key. A guard reads the form from the `Access` it is handed and answers a session past it with its recent-auth refusal: under access, call `RequireRecentFullAuth` for `RecentFullSignIn` and `RequireRecentAuth` for `RecentStepUp`. `Guard.Codes` answers the refusals of the form it is handed, and a row listing `PersonActions` now holds the guard's codes for both forms, since `PersonGuard.Person` may ask either. `Derive` refuses a `RecentAuth` past `RecentFullSignIn`. `httpwiretest.AccessMatrix` takes a `SessionStepUp` credential, a session that stepped up by a code only, and `SessionRecent` is now a session that signed in in full recently: your `Expect` gives `SessionStepUp` the code your guard refuses it with on a `RecentFullSignIn` row.
 3. An `IdempotencyStore` of your own implements two calls, `Load(ctx, k)` and `Confirm(ctx, k, a, insert)`, with no time parameter: it keeps one record per `k.Sum()`, judges each record's `Expires` by its own wall clock and expires records itself. Delete its `Holder`, `Sweep`, `Mark` and `LatestExpiry` and their holder index, tombstones and mark. `k.Sum()` now hashes the row and key alone; the record's new `KeptAnswer.Credential` carries the credential's digest, which `KeepAnswer` fills. `HolderSum`, `CredentialSum` and `SlotGrace` are removed: a record ends at its `Expires`, after which the key runs as new.
 4. Delete `IdempotencyOptions.MaxPerCredential`: a credential's `Keyed` requests in flight are capped at 1,000, fixed, beside 10,000 overall, and each is counted until its answer is written. `OutcomeJoined` and `IdempotencyPolicy.Concurrent` are removed.
 5. `KeptAnswer.Unconfirmed` is removed: a store that holds a record it will not replay deletes it instead, and the key then runs as new.
@@ -40,7 +40,13 @@ This dev tag serves `Keyed` rows, which `New` refused before, lets a row ask a r
 1. No earlier tag served a `Keyed` row, so a store holds no record to move: every record is written under this tag's `IdempotencyKey.Sum`, credential digest and body-bytes fingerprint.
 2. A list cursor or a `Seal` handle sealed before the upgrade no longer opens, since httpwire now seals under its own derived key: a cursor answers `cursor_invalid`, so the client reads the list again from its first page, and a handle's `Open` answers `ErrSealed`. After a key rotation every open cursor and handle stops opening the same way, since the derived key holds no previous key.
 
-## Upgrading to v1.0.0-dev.50
+## Upgrading to v1.0.0-dev.54
+
+### Source
+
+1. `httpwiretest.AccessMatrix` takes an `httpwiretest.Expect` after the credentials: `AccessMatrix(t, table, guard, creds, expect, options...)`. It answers the code your guard refuses a credential with on a row of a given `Access`, or `""` where the guard admits it. The matrix no longer carries its own copy of access's refusal codes. Take the `Expect` your guard's owner ships beside the guard. With a stand-in guard of your own, write its `Expect` beside it from the same policy. The matrix no longer checks a scope refusal's `error="insufficient_scope"` challenge, because which code is a scope refusal is the guard's policy, so check it in the guard's own tests. The matrix now also fails a guard whose `Shape` names a principal kind other than the admitted principal's.
+
+## Upgrading to v1.0.0-dev.51
 
 ### Wire
 

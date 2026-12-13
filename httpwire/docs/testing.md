@@ -22,22 +22,16 @@ Each case's request carries its own principal, built by the test. A HEAD answer'
 
 ## AccessMatrix
 
-`httpwiretest.AccessMatrix(t, table, guard, creds, options...)` holds an app's guard to every row's `Access`. It builds an API of the table with the guard and options, every row bound to a stub, and serves each row once per `Credential` over HTTPS, with each path wildcard filled. Each credential is a `Kind` and an `Apply` that adds it to a request: `None`, `Session` (a session past its recent-authentication window, with the `Scopes` its role grants), `SessionStepUp` (a session that stepped up recently by a code only, with its role's `Scopes`), `SessionRecent` (a session that signed in in full recently, with its role's `Scopes`), `Key` (with the `Scopes` it passes) or `KeyInvalid` (a revoked or expired key). It fails the test, naming the row and the credential, wherever the answer is not the one the row's `Access` gives:
+`httpwiretest.AccessMatrix(t, table, guard, creds, expect, options...)` holds an app's guard to its own policy on every row. It builds an API of the table with the guard and options, every row bound to a stub, and serves each row once per `Credential` over HTTPS, with each path wildcard filled. Each credential is a `Kind` and an `Apply` that adds it to a request: `None`, `Session` (a session past its recent-authentication window, with the `Scopes` its role grants), `SessionStepUp` (a session that stepped up recently by a code only, with its role's `Scopes`), `SessionRecent` (a session that signed in in full recently, with its role's `Scopes`), `Key` (with the `Scopes` it passes) or `KeyInvalid` (a revoked or expired key). A credential's `Scopes` list every scope it passes, those its scopes imply included.
 
-| Credential | Answer |
-| --- | --- |
-| any, on a `Public` row | the row runs, as an anonymous principal |
-| `None` | `auth_required` |
-| `KeyInvalid` | `auth_key_invalid` |
-| `Key` on a `PersonOnly` row | `person_required` |
-| `Key` on a `Session` row | `auth_session_required` |
-| `Key` without the row's `Scope` | `auth_scope_required`, with `error="insufficient_scope"` in `WWW-Authenticate` |
-| any session on a `Key` row | `auth_key_required` |
-| any session without the `Scope` of a `Scoped` row or a `PersonOnly` `Session` row | `auth_forbidden` |
-| `Session` on a `RecentStepUp` row, and `Session` or `SessionStepUp` on a `RecentFullSignIn` row | `auth_recent_auth_required` |
-| any other | the guard admits it as the credential's principal (a session or a key holding exactly its scopes), and the binder does not refuse that account; a refusal of the bodiless request itself passes |
+`expect` is an `httpwiretest.Expect`, `func(a httpwire.Access, c Credential) errcode.Code`: the code the guard refuses `c` with on a row whose `Access` is `a`, or `""` where it admits `c`. The guard's owner writes it from the guard's own policy and ships it beside the guard, so the matrix copies no guard's codes. It refuses `None` and `KeyInvalid` on every row that is not `Public`, since the matrix has no principal to hold such an admission to. The matrix fails the test, naming the row and the credential:
 
-Each refusal must come at the catalog's status, and a 401 must carry `WWW-Authenticate`. A row's `Scope` is checked only where the row names one, a session's before its step-up, and `RecentAuth` steps up sessions only. The guard must implement `httpwire.ShapeGuard`, whose `Shape` names each admitted principal, and a table `New` refuses fails at once. The package's own test serves ten: no credential, a session, a session that stepped up by a code and a session that signed in in full recently, each of whose role grants every scope, a session whose role grants none, keys holding `read`, `read` and `operate`, and every scope, a key of a scope no row names, and a revoked key. A credential's `Scopes` list every scope it passes, those its scopes imply included.
+- where `expect` gives a code and the answer is not that code at the catalog's status, whether the guard refused it in `Admit` or in its `PersonGuard`'s `Person`, as a step-up is. An answer the binder or the row gives after the guard admitted it fails. A 401 without `WWW-Authenticate` fails here too, as the `internal_not_run` the binder answers it with;
+- where `expect` admits `None` or `KeyInvalid` on a row that is not `Public`;
+- where `expect` gives `internal_not_run`, `internal_error` or `account_mismatch`, codes only the binder answers (`account_mismatch` is its `Account-Expect` check after admission);
+- where `expect` admits the credential and the guard does not admit it as the credential's principal (anonymous on a `Public` row, else a session or a key holding exactly its scopes, with a `Shape` that names the admitted principal's own kind), or the binder then refuses that principal with `internal_not_run` or `account_mismatch`, or the guard's `Person` refuses it. A refusal of the bodiless request itself passes.
+
+The guard must implement `httpwire.ShapeGuard`, whose `Shape` names each admitted principal. A table `New` refuses, or a nil `expect`, fails at once.
 
 ## Sentinels
 

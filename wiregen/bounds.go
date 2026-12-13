@@ -236,7 +236,7 @@ func (b *bounds) addKeywords(s map[string]any) {
 		s["minItems"], s["maxItems"] = b.minItems, b.maxItems
 	}
 	if b.unique {
-		s["uniqueItems"] = true
+		s[kwUniqueItems] = true
 	}
 }
 

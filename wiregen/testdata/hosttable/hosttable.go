@@ -65,6 +65,12 @@ func Table() *httpwire.Table {
 	return &httpwire.Table{
 		Catalog: emptyCatalog(),
 		Prefix:  "/api",
+		Areas: []httpwire.Area{
+			{Name: "events", Description: "The host's change stream."},
+			{Name: "host", Description: "The host's own document."},
+			{Name: "runners", Description: "The runners the host holds."},
+			{Name: "status", Description: "The host's status."},
+		},
 		Endpoints: []httpwire.Endpoint{
 			{
 				Name: "status.get", Method: http.MethodGet, Path: "/status", Access: public,
@@ -93,7 +99,7 @@ func Table() *httpwire.Table {
 					{Name: "runner", Data: reflect.TypeFor[Event]()},
 				},
 			},
-			httpwire.DocumentEndpoint(DocumentRow, public),
+			httpwire.DocumentEndpoint(DocumentRow),
 		},
 	}
 }
@@ -103,6 +109,7 @@ func Table() *httpwire.Table {
 func Ops() *httpwire.Table {
 	return &httpwire.Table{
 		Catalog: emptyCatalog(),
+		Areas:   []httpwire.Area{{Name: "ops", Description: "The operations listener's liveness, metrics and document."}},
 		Endpoints: []httpwire.Endpoint{
 			{
 				Name: "ops.health", Method: http.MethodGet, Path: "/healthz", Access: public,
@@ -114,7 +121,7 @@ func Ops() *httpwire.Table {
 				Summary: "Read the metrics", Description: "Answers the process's metrics in the Prometheus text format.",
 				Kind: httpwire.Raw, ContentTypes: []string{"text/plain"},
 			},
-			httpwire.DocumentEndpoint(OpsDocumentRow, public),
+			httpwire.DocumentEndpoint(OpsDocumentRow),
 		},
 	}
 }

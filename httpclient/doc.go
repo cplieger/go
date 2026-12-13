@@ -1,9 +1,10 @@
 // Package httpclient is a resilient outbound-HTTP toolkit: transient-error
 // classification, retries over one jittered exponential backoff loop,
 // Retry-After parsing, status mapping, secret redaction, body helpers,
-// custom-CA TLS transports and redirect allowlists. They live together because
-// they compose into one [net/http.Client]. The revalidation cache that
-// composes with them is the httpcache module (github.com/cplieger/go/httpcache).
+// custom-CA TLS transports with their CA-file read, and redirect
+// allowlists. They live together because they compose into one
+// [net/http.Client]. The revalidation cache that composes with them is the
+// httpcache module (github.com/cplieger/go/httpcache).
 //
 // # Retry doors
 //
@@ -18,8 +19,8 @@
 //     [TransportConfig].
 //
 // [New] and [NewRetry] build clients with a redirect policy in place. [New],
-// [CloneDefaultTransport], [CATransport] and a retry round tripper with no
-// base dial every host direct unless [WithProxy] passes a proxy, which
+// [Transport], [CATransport] and a retry round tripper with no base dial
+// every host direct unless [WithProxy] passes a proxy, which
 // [ProxyFunc] builds from the app's proxy settings; httpclient never reads the
 // environment. An [Observer], set with [WithObserver] or
 // TransportConfig.Observer, receives each door's attempts and outcome.

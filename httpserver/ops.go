@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"reflect"
 	"slices"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -45,7 +44,10 @@ type OpsConfig struct {
 	// outage the app cannot fix and takes the app out of service for someone
 	// else's failure.
 	Readyz http.Handler
-	// Errors writes every refusal; nil is WriteError.
+	// Errors writes every refusal. A nil Errors writes WriteError's envelope
+	// with the Host's policy's remediation (HostsSetting's, or the one
+	// HostPolicy returns); a non-nil one is called as given and takes its
+	// host_not_allowed sentence from HostRefusalSpecs.
 	Errors ErrorResponder
 	// HostPolicy, when set, is called on each request, concurrently, for the
 	// policy its Host is checked against in place of Hosts, even one parsed
@@ -61,11 +63,15 @@ type OpsConfig struct {
 	// Setting names the setting Addr came from ("OPS_LISTEN_ADDR") in errors.
 	Setting string
 	// HostsSetting names the setting Hosts came from ("ALLOWED_HOSTS") in
-	// ListenOps' errors about Hosts; blank is "OpsConfig.Hosts".
+	// ListenOps' Warn line and errors about Hosts and in the refusal's
+	// remediation, as ParseHostSetting does; blank is "OpsConfig.Hosts" in
+	// the Warn line and CodeSpecs' sentence in the refusal.
 	HostsSetting string
 	// Addr is read through ListenAddr; blank opens nothing.
 	Addr string
-	// Hosts are the host names or IP literals answered besides loopback's.
+	// Hosts are the host names or IP literals answered besides loopback's. An
+	// entry no Host can match is dropped, and ListenOps logs its zero-based
+	// position at Warn and starts with the check active.
 	Hosts []string
 }
 
@@ -99,7 +105,7 @@ func ListenOps(ctx context.Context, c OpsConfig) (*Ops, error) { //nolint:gocrit
 	if c.Metrics == nil || c.Healthz == nil || c.Readyz == nil {
 		return nil, errors.New("httpserver: ListenOps needs non-nil Metrics, Healthz and Readyz handlers")
 	}
-	if c.HostPolicy != nil && slices.ContainsFunc(c.Hosts, func(h string) bool { return strings.TrimSpace(h) != "" }) {
+	if c.HostPolicy != nil && slices.ContainsFunc(c.Hosts, func(h string) bool { return !blankName(h) }) {
 		return nil, fmt.Errorf("httpserver: OpsConfig.HostPolicy and OpsConfig.Hosts%s are both set; set one", hostsFrom(c.HostsSetting))
 	}
 	addr := ListenAddr(c.Addr, "")
@@ -112,13 +118,10 @@ func ListenOps(ctx context.Context, c OpsConfig) (*Ops, error) { //nolint:gocrit
 	}
 	var hostCheck Middleware
 	if c.HostPolicy != nil {
-		hostCheck = liveHostCheck(c.HostPolicy, errs, c.Logger)
+		hostCheck = liveHostCheck(c.HostPolicy, c.Errors, c.Logger)
 	} else {
-		hosts, err := opsHostPolicy(c.Hosts, errs, c.Logger)
-		if err != nil {
-			return nil, fmt.Errorf("httpserver: %s: %w", cmp.Or(c.HostsSetting, "OpsConfig.Hosts"), err)
-		}
-		hostCheck = liveHostCheck(func() *HostPolicy { return hosts }, errs, c.Logger)
+		hosts := opsHostPolicy(c.HostsSetting, c.Hosts, c.Logger)
+		hostCheck = liveHostCheck(func() *HostPolicy { return hosts }, c.Errors, c.Logger)
 	}
 	ln, err := Listen(ctx, ListenSetting{Name: c.Setting, Addr: addr})
 	if err != nil {
@@ -182,18 +185,24 @@ func (o *Ops) Addr() net.Addr {
 	return o.ln.Addr()
 }
 
-// opsHostPolicy is the ops listener's host policy parsed from Hosts.
-func opsHostPolicy(hosts []string, errs ErrorResponder, logger *slog.Logger) (*HostPolicy, error) {
-	p, invalidIndexes := ParseHostList(hosts, WithLoopbackExempt(true), WithHostResponder(errs), WithHostAllowlistLogger(logger))
-	if len(invalidIndexes) > 0 {
-		return nil, fmt.Errorf("no Host can match %s %s: give a bare host name or IP address, with no scheme, path or CIDR prefix", entryNoun(invalidIndexes), entryPositions(invalidIndexes))
+// opsHostPolicy is the ops listener's host policy parsed from Hosts, which
+// setting names, logging the dropped entries' positions, since ListenOps
+// returns no refusals.
+func opsHostPolicy(setting string, hosts []string, logger *slog.Logger) *HostPolicy {
+	p, refused := ParseHostSetting(setting, hosts, WithLoopbackExempt(true), WithHostAllowlistLogger(logger))
+	if len(refused.Setting) > 0 {
+		label := setting
+		if blankName(setting) {
+			label = "OpsConfig.Hosts"
+		}
+		orDefault(logger).Warn("httpserver: dropped the ops host entries no Host can match; the Host check stays active", "setting", label, "positions", refused.Setting)
 	}
-	return p, nil
+	return p
 }
 
 // hostsFrom names the setting Hosts came from, when there is one.
 func hostsFrom(setting string) string {
-	if setting == "" {
+	if blankName(setting) {
 		return ""
 	}
 	return fmt.Sprintf(" (from %s)", setting)
@@ -201,7 +210,8 @@ func hostsFrom(setting string) string {
 
 // liveHostCheck checks each request's Host against policy's answer as an
 // active policy, so an answer parsed from no entry still refuses a rebinding
-// Host. A nil answer stands in as a policy that lists nothing and logs to
+// Host, and refuses through errs, or the policy's own envelope when errs is
+// nil. A nil answer stands in as a policy that lists nothing and logs to
 // logger.
 func liveHostCheck(policy func() *HostPolicy, errs ErrorResponder, logger *slog.Logger) Middleware {
 	closed := &HostPolicy{logger: logger}
@@ -213,7 +223,7 @@ func liveHostCheck(policy func() *HostPolicy, errs ErrorResponder, logger *slog.
 				return
 			}
 			p.LogRefusal(r)
-			errs(w, r, http.StatusForbidden, hostRefusalCode, hostRefusalMsg)
+			p.refuse(w, r, errs)
 		})
 	}
 }
@@ -274,11 +284,9 @@ func RunWithOps(ctx context.Context, ops *Ops, served ...Served) error {
 		if !ops.claimed.CompareAndSwap(false, true) {
 			return errors.Join(closeServed(served), errors.New("httpserver: RunWithOps already served this Ops"))
 		}
-		// A parent closes its Done channel before it cancels its children
-		// (context/context.go:562-573), so a goroutine woken by that channel can
-		// win the AfterFunc's once on a context that has already ended: the
-		// listen context is read once more here, the one point where ownership of
-		// the listener passes to this call.
+		// A parent closes Done before it cancels its children (context/context.go:562-573),
+		// so a goroutine woken by it can win the AfterFunc's once on an ended context:
+		// the listen context is reread where ownership of the listener passes here.
 		if !ops.release() || ops.listenErr() != nil {
 			return errors.Join(closeFailure(ops.setting, ops.closeLn()), closeServed(served), ops.closedBeforeServing(ctx))
 		}
@@ -286,12 +294,10 @@ func RunWithOps(ctx context.Context, ops *Ops, served ...Served) error {
 		return nil
 	}
 
-	// Both parents are this package's own. context.WithCancel starts a
-	// propagateCancel goroutine that calls its parent's Done, Err and Value
-	// (context/context.go:523-526), so a caller's context handed to it reaches
-	// the runtime when one of those panics and no recover here can catch it.
-	// Run reads only Done from what it is given, so doneCtx carries everything
-	// either side needs.
+	// Both parents are this package's own: context.WithCancel's propagateCancel
+	// goroutine calls its parent's Done, Err and Value (context/context.go:523-526),
+	// where a caller context's panic escapes every recover here. Run reads only
+	// Done, so doneCtx carries everything either side needs.
 	productCtx, stopProducts := context.WithCancel(doneCtx{done: ctx.Done()})
 	defer stopProducts()
 	opsCtx, stopOps := context.WithCancel(context.Background())
@@ -567,10 +573,9 @@ func (o *Ops) closedBeforeServing(ctx context.Context) error {
 			"setting", o.setting, "reason", reason)
 		return nil
 	}
-	// The cause is read here, inside RunWithOps's own call, and stored as a
-	// value: a func reading it later would run context.Cause on the caller's
-	// context at the time a consumer unwraps this error, in that consumer's
-	// goroutine, which is the one place docs/server.md promises it cannot.
+	// The cause is read inside RunWithOps's own call and stored as a value: a func
+	// reading it later would run context.Cause on the caller's context in the
+	// goroutine that unwraps this error, the one place docs/server.md promises it cannot.
 	cause := o.cause()
 	return &bindError{
 		msg:         fmt.Sprintf("httpserver: %s closed before serving: %s", clean(o.setting), reason),

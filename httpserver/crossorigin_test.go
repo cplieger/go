@@ -272,9 +272,9 @@ func TestCrossOriginEveryWriteWithCookiesChecksCookielessWrite(t *testing.T) {
 // host allowlist.
 func hostsConfig(t *testing.T, hosts []string, opts ...httpserver.HostAllowlistOption) httpserver.CrossOriginConfig {
 	t.Helper()
-	policy, invalid := httpserver.ParseHostList(hosts, opts...)
+	policy, invalid := httpserver.ParseHostEntries(hosts, opts...)
 	if len(invalid) != 0 {
-		t.Fatalf("ParseHostList(%q) refused entries %v", hosts, invalid)
+		t.Fatalf("ParseHostEntries(%q) refused entries %v", hosts, invalid)
 	}
 	return httpserver.CrossOriginConfig{Hosts: policy, EveryWrite: true}
 }
@@ -337,7 +337,7 @@ func TestCrossOriginHostsRefusesOtherOrigin(t *testing.T) {
 }
 
 func TestCrossOriginNoSelfMatchWithoutAListedHost(t *testing.T) {
-	empty, _ := httpserver.ParseHostList([]string{"", " "})
+	empty, _ := httpserver.ParseHostEntries([]string{"", " "})
 	configs := map[string]httpserver.CrossOriginConfig{
 		"nil":             {EveryWrite: true},
 		"listing nothing": {Hosts: empty, EveryWrite: true},

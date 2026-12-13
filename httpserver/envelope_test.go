@@ -137,7 +137,7 @@ func TestHostPolicyRefusalIsEnvelope(t *testing.T) {
 		return rec
 	}
 	t.Run("default answer", func(t *testing.T) {
-		p, _ := httpserver.ParseHostList([]string{"app.example"}, httpserver.WithHostAllowlistLogger(discardLogger()))
+		p, _ := httpserver.ParseHostEntries([]string{"app.example"}, httpserver.WithHostAllowlistLogger(discardLogger()))
 		rec := refused(t, p)
 		if rec.Code != http.StatusForbidden {
 			t.Errorf("status = %d, want 403", rec.Code)
@@ -159,7 +159,7 @@ func TestHostPolicyRefusalIsEnvelope(t *testing.T) {
 			w.WriteHeader(status)
 			_, _ = w.Write([]byte("app body"))
 		}
-		p, _ := httpserver.ParseHostList([]string{"app.example"},
+		p, _ := httpserver.ParseHostEntries([]string{"app.example"},
 			httpserver.WithHostAllowlistLogger(discardLogger()), httpserver.WithHostResponder(responder))
 		rec := refused(t, p)
 		if gotStatus != http.StatusForbidden || gotCode != "host_not_allowed" || gotMsg != "host not allowed" {
@@ -170,7 +170,7 @@ func TestHostPolicyRefusalIsEnvelope(t *testing.T) {
 		}
 	})
 	t.Run("a nil responder keeps the default", func(t *testing.T) {
-		p, _ := httpserver.ParseHostList([]string{"app.example"},
+		p, _ := httpserver.ParseHostEntries([]string{"app.example"},
 			httpserver.WithHostAllowlistLogger(discardLogger()), httpserver.WithHostResponder(nil))
 		if env := strictEnvelope(t, refused(t, p)); env.Code != "host_not_allowed" {
 			t.Errorf("code = %q, want host_not_allowed", env.Code)
@@ -181,7 +181,7 @@ func TestHostPolicyRefusalIsEnvelope(t *testing.T) {
 // TestErrorResponseKeys sends one request to each refusal this package writes
 // and decodes every answer as the v2 envelope.
 func TestErrorResponseKeys(t *testing.T) {
-	hosts, _ := httpserver.ParseHostList([]string{"app.example"}, httpserver.WithHostAllowlistLogger(discardLogger()))
+	hosts, _ := httpserver.ParseHostEntries([]string{"app.example"}, httpserver.WithHostAllowlistLogger(discardLogger()))
 	limited := httpserver.RateLimiter(1, time.Hour)(okHandler())
 	authLimited := httpserver.FailedAuthRateLimit(nil, "")(okHandler())
 	slow := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() })

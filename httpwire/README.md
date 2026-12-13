@@ -14,7 +14,7 @@ httpwire is built for a Go server whose browser client is generated from the sam
 - Every refusal is one error envelope whose code is in the row's declared union, at the catalog's status.
 - A request is guarded before it is decoded, and decoded strictly: unknown fields, a body not sent as `application/json` and a value outside its schema are refused before the handler runs.
 - `If-Match` tags and sealed list cursors that page both ways are built in. A `Keyed` row replays the kept answer of a write resent with the same `Idempotency-Key`.
-- `httpwiretest.Contract` holds every answer to the document, and `httpwiretest.AccessMatrix` holds the guard to every row's `Access`.
+- `httpwiretest.Contract` holds every answer to the document, and `httpwiretest.AccessMatrix` holds the guard to the `Expect` its owner writes, on every row.
 
 Consider [huma](https://github.com/danielgtaylor/huma) if you want the OpenAPI document generated from your handlers at run time across several routers.
 
@@ -61,7 +61,7 @@ api, err := httpwire.New(table, []httpwire.Binding{httpwire.Bind("items.get", ge
 - `Catalog`, built whole by `NewCatalog` from one `Spec` set per library plus the app's own, `PlainSpecs` lifting a library's plain `errcode.Spec` set into one, `Error` with its `errcode.Field` list, `Upstream`, `Envelope` with its `EnvelopeField` list, `FieldCodes`, `DecodeEnvelope` and `Union` describe refusals. Each wire code is an `errcode.Code`, so `httpservertest.CheckCodeSpecs` finds every code an app answers.
 - `Page`, `Cursor`, `Limit`, `List`, `Seal` and `Open` serve pages and handles. `WithIdempotency` with `IdempotencyOptions` and an `IdempotencyStore` (`Load` and `Confirm` over `IdempotencyKey` and `KeptAnswer`) serves `Keyed` rows, whose handler reads its `IdempotencyCall` with `Idempotency` and commits its answer with `KeepAnswer`; `IdempotencyPolicy` and `PolicyOf` give a generator a row's replay window.
 - `WireVersion` and the `Pattern*` constants describe the document.
-- `httpwiretest` holds `Contract`, `WithSameShape`, `AccessMatrix` with its `Credential` kinds, and `Sentinels`.
+- `httpwiretest` holds `Contract`, `WithSameShape`, `AccessMatrix` with its `Credential` kinds and `Expect`, and `Sentinels`.
 - The TypeScript package decodes envelopes and instants and writes a tag's `If-Match` header, and its `./testing` entry holds the fakes and fixtures; [web/README.md](web/README.md) documents it.
 
 The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/httpwire) and [JSR](https://jsr.io/@cplieger/httpwire/doc).

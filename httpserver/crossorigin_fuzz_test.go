@@ -146,7 +146,7 @@ func FuzzCrossOriginAdmitsSelfOriginOnlyOnListedHost(f *testing.F) {
 	} {
 		f.Add(seed[0], seed[1])
 	}
-	policy, _ := httpserver.ParseHostList([]string{"app.example"})
+	policy, _ := httpserver.ParseHostEntries([]string{"app.example"})
 	h := httpserver.CrossOrigin(http.NotFoundHandler(), nil, httpserver.CrossOriginConfig{Hosts: policy, EveryWrite: true})
 	f.Fuzz(func(t *testing.T, host, origin string) {
 		r := httptest.NewRequest(http.MethodPost, "http://app.example/api/thing", http.NoBody)

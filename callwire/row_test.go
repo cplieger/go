@@ -59,6 +59,7 @@ func itemsAPI(t *testing.T, own map[errcode.Code]httpwire.Spec, codes []errcode.
 	table := &httpwire.Table{
 		Prefix: "/api", Catalog: catalog,
 		Schemes: []httpwire.Scheme{{Name: "session", Param: "session", Kind: httpwire.SchemeAPIKeyCookie}},
+		Areas:   []httpwire.Area{{Name: "items", Description: "The items the test writes."}},
 		Endpoints: []httpwire.Endpoint{{
 			Name: "items.write", Method: http.MethodPost, Path: "/items",
 			Summary: "Write an item", Description: "Writes an item.",
