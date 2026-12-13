@@ -4,9 +4,10 @@ import "github.com/cplieger/go/health/v2"
 
 // ConditionCodes returns the condition codes this package's facts raise, a
 // fresh value per call, for an app to append to its own list. The app builds
-// each condition from CertFacts, ProxyRefusals and AuthorityRefusals: a
-// trusted_proxy id is the entry's position, and a host_entry id is
-// public_url.<n> or alias.<n>.
+// each condition from CertFacts, ProxyRefusals, AuthorityRefusals and
+// HostSettingRefusals: a trusted_proxy id is the entry's position, and a
+// host_entry id is public_url.<n> or alias.<n> (host_list_refused), or
+// setting.<n> or source.<n> (host_setting_refused).
 func ConditionCodes() health.Codes {
 	return health.Codes{
 		{
@@ -44,6 +45,10 @@ func ConditionCodes() health.Codes {
 		{
 			Name: "host_list_empty", Level: health.LevelProblem,
 			Meaning: "The host list holds no valid entry, so only IP literals and localhost are admitted.",
+		},
+		{
+			Name: "host_setting_refused", Subject: "host_entry", Level: health.LevelWarning,
+			Meaning: "An allowed-hosts entry is not a bare host name or IP address, so it is left out of the host check.",
 		},
 	}
 }

@@ -245,4 +245,11 @@ func TestListenOpsRefusesHostPolicyBesideHosts(t *testing.T) {
 		o := listenOps(t, c)
 		runOps(t, o)
 	})
+	t.Run("invisible-only Hosts beside HostPolicy", func(t *testing.T) {
+		c := opsConfig("127.0.0.1:0")
+		c.HostPolicy = policy
+		c.Hosts = []string{"\u200b", ""}
+		o := listenOps(t, c)
+		runOps(t, o)
+	})
 }

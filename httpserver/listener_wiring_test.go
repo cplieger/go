@@ -85,6 +85,17 @@ func freeAddr(t *testing.T) string {
 	return addr
 }
 
+// heldAddr is a loopback address a listener holds until the test ends.
+func heldAddr(t *testing.T) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	return ln.Addr().String()
+}
+
 // testSettings are an app's settings on three free loopback ports, its key
 // files in a temporary directory.
 func testSettings(t *testing.T) appSettings {
@@ -111,24 +122,24 @@ func testSettings(t *testing.T) appSettings {
 
 func TestStartFailsAtEachStepAndLeavesNothing(t *testing.T) {
 	for _, tc := range []struct {
-		edit  func(*appSettings)
+		edit  func(*testing.T, *appSettings)
 		name  string
 		bound func(appSettings) []string
 	}{
-		{name: "step 2, two settings on one address", edit: func(s *appSettings) { s.PlainAddr = s.HTTPSAddr }},
-		{name: "step 3, a fixed name OpenCerts refuses", edit: func(s *appSettings) { s.FixedName = "not a name" }},
+		{name: "step 2, two settings on one address", edit: func(_ *testing.T, s *appSettings) { s.PlainAddr = s.HTTPSAddr }},
+		{name: "step 3, a fixed name OpenCerts refuses", edit: func(_ *testing.T, s *appSettings) { s.FixedName = "not a name" }},
 		{
-			name: "step 4, an ops host entry ListenOps refuses", edit: func(s *appSettings) { s.OpsHosts = []string{"bad host"} },
+			name: "step 4, an ops address another socket holds", edit: func(t *testing.T, s *appSettings) { s.OpsAddr = heldAddr(t) },
 			bound: func(s appSettings) []string { return []string{s.HTTPSAddr, s.PlainAddr} },
 		},
 		{
-			name: "step 5, an HSTS policy the gates refuse", edit: func(s *appSettings) { s.HSTSMaxAge = time.Hour },
+			name: "step 5, an HSTS policy the gates refuse", edit: func(_ *testing.T, s *appSettings) { s.HSTSMaxAge = time.Hour },
 			bound: func(s appSettings) []string { return []string{s.HTTPSAddr, s.PlainAddr, s.OpsAddr} },
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := testSettings(t)
-			tc.edit(&s)
+			tc.edit(t, &s)
 			before := libraryGoroutines()
 			app, err := startApp(context.Background(), s)
 			if err == nil {

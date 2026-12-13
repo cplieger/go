@@ -21,11 +21,6 @@ func plantedCredURL() string { return "https://admin:" + plantedCredPassword() +
 // this, so it is asserted on its own and not only inside the whole URL.
 func plantedCredPassword() string { return "hunter2" + "-cred-7f3a91" }
 
-// opsHostRefusalTail is the remediation ParseHostSetting appends. The no-leak
-// tests compare the whole message against it, so a refusal that appended any
-// part of an entry fails even when it still names the position.
-const opsHostRefusalTail = ": give a bare host name or IP address, with no scheme, path or CIDR prefix"
-
 // renderings is every way a caller can print a value, keyed by the verb, so a
 // failure names the rendering that leaked.
 func renderings(v any) map[string]string {
@@ -89,71 +84,60 @@ func assertNoPlant(t *testing.T, subject string, renderings map[string]string, p
 	}
 }
 
-// TestParseHostSettingRefusalCarriesNoEntryText holds ParseHostSetting's
-// refusal to the entry's position. A miswired ALLOWED_HOSTS can hold a
-// credential, so the entry's text must reach no rendering of the error and no
-// field under it.
-func TestParseHostSettingRefusalCarriesNoEntryText(t *testing.T) {
+// TestParseHostSettingRefusalsCarryNoEntryText holds ParseHostSetting's report
+// to the entry's position. A miswired ALLOWED_HOSTS can hold a credential, so
+// the entry's text must reach no rendering of the refusals or the policy and
+// no field under them.
+func TestParseHostSettingRefusalsCarryNoEntryText(t *testing.T) {
 	cred := plantedCred()
-	p, err := ParseHostSetting("ALLOWED_HOSTS", []string{"ops.example", cred})
-	if err == nil {
-		t.Fatalf("ParseHostSetting = %v, nil; want a refusal of an entry no Host can match", p)
+	p, refused := ParseHostSetting("ALLOWED_HOSTS", []string{"ops.example", cred})
+	if !slices.Equal(refused.Setting, []int{1}) || !p.Active() {
+		t.Fatalf("ParseHostSetting = active %v, refused %v; want an active policy refusing position 1", p.Active(), refused.Setting)
 	}
-	if !strings.Contains(err.Error(), "entry 2") {
-		t.Errorf("error %q does not name the rejected entry's one-based position", err)
-	}
-	if want := "httpserver: ALLOWED_HOSTS: no Host can match entry 2" + opsHostRefusalTail; err.Error() != want {
-		t.Errorf("error = %q, want exactly %q; a refusal that adds any part of an entry fails here", err.Error(), want)
-	}
-	assertNoPlant(t, "ParseHostSetting error", errRenderings(err), cred)
-	var found []string
-	walkStrings(reflect.ValueOf(err), 0, &found)
-	for _, s := range found {
-		if strings.Contains(s, cred) {
-			t.Errorf("a field walk of the error reaches the planted entry: %q", s)
+	for subject, v := range map[string]any{"HostSettingRefusals": refused, "HostPolicy": p} {
+		assertNoPlant(t, subject, renderings(v), cred)
+		var found []string
+		walkStrings(reflect.ValueOf(v), 0, &found)
+		for _, s := range found {
+			if strings.Contains(s, cred) {
+				t.Errorf("a field walk of the %s reaches the planted entry: %q", subject, s)
+			}
 		}
 	}
 }
 
-// TestListenOpsRefusalCarriesNoEntryText is the same proof over the whole
-// ListenOps path, where the setting's name is added around the refusal. The
-// planted entry is a URL carrying a password, so the password is asserted on
-// its own as well: a refusal that echoed only the credential part of an entry
-// would still pass a check for the whole URL.
-func TestListenOpsRefusalCarriesNoEntryText(t *testing.T) {
+// TestListenOpsDropWarningCarriesNoEntryText is the same proof over the WARN
+// ListenOps logs for a dropped Hosts entry. The planted entry is a URL carrying
+// a password, so the password is asserted on its own as well: a line that
+// echoed only the credential part of an entry would pass a check for the URL.
+func TestListenOpsDropWarningCarriesNoEntryText(t *testing.T) {
 	credURL, password := plantedCredURL(), plantedCredPassword()
+	logs := &captureMessages{}
+	logger := slog.New(logs)
+	swapDefaultLogger(t, logger)
 	h := http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})
-	o, err := ListenOps(t.Context(), OpsConfig{
+	if _, err := ListenOps(t.Context(), OpsConfig{
 		Metrics:      h,
 		Healthz:      h,
 		Readyz:       h,
 		Addr:         "127.0.0.1:0",
+		Logger:       logger,
 		Setting:      "OPS_LISTEN_ADDR",
 		HostsSetting: "ALLOWED_HOSTS",
 		Hosts:        []string{"ops.example", credURL},
+	}); err != nil {
+		t.Fatalf("ListenOps = %v; want it to start with the bad entry dropped", err)
+	}
+	records := logs.snapshot()
+	if len(records) != 1 {
+		t.Fatalf("ListenOps logged %d lines, want the one WARN naming the dropped entry", len(records))
+	}
+	text := records[0].Message
+	records[0].Attrs(func(a slog.Attr) bool {
+		text += " " + a.String()
+		return true
 	})
-	if err == nil {
-		t.Fatalf("ListenOps = %v, nil; want a refusal of an entry no Host can match", o)
-	}
-	if !strings.HasPrefix(err.Error(), "httpserver: ALLOWED_HOSTS: ") {
-		t.Errorf("error %q does not name the setting the operator fixes", err)
-	}
-	if !strings.Contains(err.Error(), "entry 2") {
-		t.Errorf("error %q does not name the rejected entry's one-based position", err)
-	}
-	if want := "httpserver: ALLOWED_HOSTS: no Host can match entry 2" + opsHostRefusalTail; err.Error() != want {
-		t.Errorf("error = %q, want exactly %q; a refusal that adds any part of an entry fails here", err.Error(), want)
-	}
-	assertNoPlant(t, "ListenOps error", errRenderings(err), credURL, password)
-	var found []string
-	walkStrings(reflect.ValueOf(err), 0, &found)
-	for _, s := range found {
-		for _, p := range []string{credURL, password} {
-			if strings.Contains(s, p) {
-				t.Errorf("a field walk of the error reaches a planted entry: %q", s)
-			}
-		}
-	}
+	assertNoPlant(t, "the drop WARN", map[string]string{"text": text}, credURL, password)
 }
 
 // TestSettingParsersHoldNoRefusedEntry walks what ParseHostEntries returns, every
@@ -197,8 +181,8 @@ func TestSettingParsersHoldNoRefusedEntry(t *testing.T) {
 // caller's return value: a refusal the caller receives must not also be a log
 // line, which ships wherever the app's logs ship. The capture stands in for
 // both the policy's logger and slog.Default, so neither route can carry one.
-// ListenOps and NewTokenSet are driven too, because an attribute added while
-// one of them wraps a refusal would escape a check on the parsers alone.
+// NewTokenSet is driven too, because an attribute added while it wraps a
+// refusal would escape a check on the parsers alone.
 func TestSettingParsersWriteNoLogOnRefusal(t *testing.T) {
 	logs := &captureMessages{}
 	logger := slog.New(logs)
@@ -206,20 +190,8 @@ func TestSettingParsersWriteNoLogOnRefusal(t *testing.T) {
 	cred := plantedCred()
 
 	ParseCIDRs([]string{"10.0.0.1", cred})
-	if p, err := ParseHostSetting("ALLOWED_HOSTS", []string{"ops.example", cred}, WithHostAllowlistLogger(logger)); err == nil {
-		t.Fatalf("ParseHostSetting = %v, nil; want a refusal", p)
-	}
-	h := http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})
-	if o, err := ListenOps(t.Context(), OpsConfig{
-		Metrics:      h,
-		Healthz:      h,
-		Readyz:       h,
-		Addr:         "127.0.0.1:0",
-		Logger:       logger,
-		HostsSetting: "ALLOWED_HOSTS",
-		Hosts:        []string{"ops.example", cred},
-	}); err == nil {
-		t.Fatalf("ListenOps = %v, nil; want a refusal of a malformed host entry", o)
+	if _, refused := ParseHostSetting("ALLOWED_HOSTS", []string{"ops.example", cred}, WithHostAllowlistLogger(logger)); len(refused.Setting) != 1 {
+		t.Fatalf("ParseHostSetting refused %v, want position 1", refused.Setting)
 	}
 	if ts, err := NewTokenSet([]string{cred, cred}); err == nil {
 		t.Fatalf("NewTokenSet = %v, nil; want a refusal of a repeated token", ts)

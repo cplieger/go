@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -425,14 +424,10 @@ func FuzzWireAuthority(f *testing.F) {
 	})
 }
 
-// hostSettingError is the only shape ParseHostSetting's refusal of a list may
-// take: the setting, positions and fixed words, so no byte of an entry fits.
-var hostSettingError = regexp.MustCompile(`^httpserver: ALLOWED_HOSTS: no Host can match entr(y|ies) [0-9]+(, [0-9]+)*: give a bare host name or IP address, with no scheme, path or CIDR prefix$`)
-
 // FuzzParseHostSetting_splitMatchesList holds a comma value split by
 // SplitHostSetting and the same value split raw to one answer, since a list
 // caller and an environment-variable caller must get the same policy, and
-// holds every refusal to hostSettingError.
+// holds every answer active whatever the entries.
 func FuzzParseHostSetting_splitMatchesList(f *testing.F) {
 	for _, s := range []string{
 		"", ",", "app.example", " app.example ,\u200bops.example\ufeff,,192.0.2.7",
@@ -442,16 +437,13 @@ func FuzzParseHostSetting_splitMatchesList(f *testing.F) {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, in string) {
-		fromSplit, errSplit := httpserver.ParseHostSetting("ALLOWED_HOSTS", httpserver.SplitHostSetting(in))
-		fromList, errList := httpserver.ParseHostSetting("ALLOWED_HOSTS", strings.Split(in, ","))
-		if (errSplit == nil) != (errList == nil) || errSplit != nil && errSplit.Error() != errList.Error() {
-			t.Fatalf("split error %v, list error %v; want one answer", errSplit, errList)
+		fromSplit, splitRefused := httpserver.ParseHostSetting("ALLOWED_HOSTS", httpserver.SplitHostSetting(in))
+		fromList, listRefused := httpserver.ParseHostSetting("ALLOWED_HOSTS", strings.Split(in, ","))
+		if !slices.Equal(splitRefused.Setting, listRefused.Setting) {
+			t.Fatalf("split refused %v, list refused %v; want one answer", splitRefused.Setting, listRefused.Setting)
 		}
-		if errSplit != nil {
-			if !hostSettingError.MatchString(errSplit.Error()) {
-				t.Fatalf("error %q is not the fixed setting-and-position text", errSplit)
-			}
-			return
+		if !fromSplit.Active() || !fromList.Active() {
+			t.Fatal("ParseHostSetting returned an inactive policy")
 		}
 		if fromSplit.Size() != fromList.Size() {
 			t.Fatalf("Size = %d (split), %d (list)", fromSplit.Size(), fromList.Size())

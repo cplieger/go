@@ -3,15 +3,15 @@ package httpserver_test
 import (
 	"net/http"
 	"net/http/httptest"
-	"strings"
+	"slices"
 	"testing"
+	"time"
 
 	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpserver/v3"
 )
 
 const (
-	hostEntryTail   = ": give a bare host name or IP address, with no scheme, path or CIDR prefix"
 	settingSentence = "Add this request's host name to ALLOWED_HOSTS, or use a host name it lists."
 	bothSentence    = "Add this request's host name to ALLOWED_HOSTS or the public URL in Settings, or use a host name they list."
 	publicURLPlace  = "the public URL in Settings"
@@ -19,66 +19,53 @@ const (
 
 func hostSetting(t *testing.T, entries []string, opts ...httpserver.HostAllowlistOption) *httpserver.HostPolicy {
 	t.Helper()
-	p, err := httpserver.ParseHostSetting("ALLOWED_HOSTS", entries, append(opts, httpserver.WithHostAllowlistLogger(discardLogger()))...)
-	if err != nil || p == nil {
-		t.Fatalf("ParseHostSetting(%q) = %v, %v; want a policy", entries, p, err)
+	p, refused := httpserver.ParseHostSetting("ALLOWED_HOSTS", entries, append(opts, httpserver.WithHostAllowlistLogger(discardLogger()))...)
+	if len(refused.Setting)+len(refused.Source) > 0 || !p.Active() {
+		t.Fatalf("ParseHostSetting(%q) = active %v, refused %+v; want an active policy refusing nothing", entries, p.Active(), refused)
 	}
 	return p
 }
 
-func TestParseHostSettingRefusesAnEntryNoHostCanMatch(t *testing.T) {
-	cred := "http://user:s3cr3t@scraper.example/metrics"
+func TestParseHostSettingDropsAnEntryNoHostCanMatch(t *testing.T) {
+	const cred = "http://user:s3cr3t@scraper.example/metrics"
 	for name, tc := range map[string]struct {
-		entries []string
-		opts    []httpserver.HostAllowlistOption
-		want    string
+		setting         string
+		entries         []string
+		opts            []httpserver.HostAllowlistOption
+		good            string
+		setting0, from2 []int
 	}{
-		"one entry": {
-			entries: []string{"app.example", cred},
-			want:    "httpserver: ALLOWED_HOSTS: no Host can match entry 2" + hostEntryTail,
+		"one entry":                          {setting: "ALLOWED_HOSTS", entries: []string{"app.example", cred}, good: "app.example", setting0: []int{1}},
+		"blank entries keep their positions": {setting: "ALLOWED_HOSTS", entries: []string{"app.example", "", " \t", "bad/entry", cred}, good: "app.example", setting0: []int{3, 4}},
+		"an entry from the second place": {
+			setting: "ALLOWED_HOSTS", entries: []string{"app.example"}, good: "saved.example", from2: []int{1},
+			opts: []httpserver.HostAllowlistOption{httpserver.WithHostSource(publicURLPlace, []string{"saved.example", cred})},
 		},
-		"blank entries keep their positions": {
-			entries: []string{"app.example", "", " \t", "bad/entry", cred},
-			want:    "httpserver: ALLOWED_HOSTS: no Host can match entries 4, 5" + hostEntryTail,
+		"both places": {
+			setting: "ALLOWED_HOSTS", entries: []string{cred, "app.example"}, good: "app.example", setting0: []int{0}, from2: []int{1},
+			opts: []httpserver.HostAllowlistOption{httpserver.WithHostSource(publicURLPlace, []string{"", cred})},
 		},
-		"an entry from the second place names that place": {
-			entries: []string{"app.example"},
-			opts:    []httpserver.HostAllowlistOption{httpserver.WithHostSource(publicURLPlace, []string{"saved.example", cred})},
-			want:    "httpserver: the public URL in Settings: no Host can match entry 2" + hostEntryTail,
-		},
-		"both places name their own positions": {
-			entries: []string{cred},
-			opts:    []httpserver.HostAllowlistOption{httpserver.WithHostSource(publicURLPlace, []string{"", cred})},
-			want: "httpserver: ALLOWED_HOSTS: no Host can match entry 1" + hostEntryTail + "\n" +
-				"httpserver: the public URL in Settings: no Host can match entry 2" + hostEntryTail,
-		},
+		"blank setting":      {setting: " ", entries: []string{"app.example", cred}, good: "app.example", setting0: []int{1}},
+		"blank source place": {setting: "ALLOWED_HOSTS", entries: []string{"app.example"}, good: "app.example", opts: []httpserver.HostAllowlistOption{httpserver.WithHostSource("", nil)}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			p, err := httpserver.ParseHostSetting("ALLOWED_HOSTS", tc.entries, tc.opts...)
-			if err == nil {
-				t.Fatalf("ParseHostSetting = %v, nil; want a start-up error", p)
+			before := time.Now().UTC().Truncate(time.Second)
+			p, refused := httpserver.ParseHostSetting(tc.setting, tc.entries, tc.opts...)
+			if !p.Active() {
+				t.Fatal("ParseHostSetting returned an inactive policy; a dropped entry must leave the check on")
 			}
-			if p != nil {
-				t.Errorf("ParseHostSetting answered %v beside its error, want nil", p)
+			if !slices.Equal(refused.Setting, tc.setting0) || !slices.Equal(refused.Source, tc.from2) {
+				t.Errorf("refusals = %v and %v, want %v and %v", refused.Setting, refused.Source, tc.setting0, tc.from2)
 			}
-			if err.Error() != tc.want {
-				t.Errorf("error = %q, want exactly %q; any part of an entry added to it fails here", err, tc.want)
+			if refused.Since.Location() != time.UTC || refused.Since.Nanosecond() != 0 || refused.Since.Before(before) || refused.Since.After(time.Now()) {
+				t.Errorf("Since = %v, want this instant in UTC, whole seconds", refused.Since)
 			}
-		})
-	}
-}
-
-func TestParseHostSettingNeedsItsNames(t *testing.T) {
-	for name, tc := range map[string]struct {
-		setting string
-		opts    []httpserver.HostAllowlistOption
-	}{
-		"blank setting":     {setting: " "},
-		"blank source name": {setting: "ALLOWED_HOSTS", opts: []httpserver.HostAllowlistOption{httpserver.WithHostSource("", []string{"a.example"})}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			if p, err := httpserver.ParseHostSetting(tc.setting, []string{"a.example"}, tc.opts...); err == nil {
-				t.Errorf("ParseHostSetting = %v, nil; want an error, since the refusal must name the place to edit", p)
+			for host, want := range map[string]bool{tc.good: true, cred: false, "scraper.example": false, "bad/entry": false} {
+				req := httptest.NewRequest(http.MethodGet, "/", nil)
+				req.Host = host
+				if p.Allows(req) != want {
+					t.Errorf("Allows(Host %q) = %v, want %v", host, !want, want)
+				}
 			}
 		})
 	}
@@ -160,10 +147,10 @@ func TestSplitAndListCallersGetOnePolicy(t *testing.T) {
 			t.Errorf("Host %q: split policy admits %v, list policy %v", host, fromSplit.Allows(req), fromList.Allows(req))
 		}
 	}
-	_, errSplit := httpserver.ParseHostSetting("ALLOWED_HOSTS", httpserver.SplitHostSetting("a.example,,b/c"))
-	_, errList := httpserver.ParseHostSetting("ALLOWED_HOSTS", []string{"a.example", "", "b/c"})
-	if errSplit == nil || errList == nil || errSplit.Error() != errList.Error() || !strings.Contains(errSplit.Error(), "entry 3") {
-		t.Errorf("errors = %v and %v, want one refusal of entry 3", errSplit, errList)
+	_, fromSplitRefused := httpserver.ParseHostSetting("ALLOWED_HOSTS", httpserver.SplitHostSetting("a.example,,b/c"))
+	_, fromListRefused := httpserver.ParseHostSetting("ALLOWED_HOSTS", []string{"a.example", "", "b/c"})
+	if !slices.Equal(fromSplitRefused.Setting, []int{2}) || !slices.Equal(fromListRefused.Setting, []int{2}) {
+		t.Errorf("refusals = %v and %v, want position 2 in both", fromSplitRefused.Setting, fromListRefused.Setting)
 	}
 }
 

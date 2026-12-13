@@ -2,13 +2,12 @@ package httpserver
 
 import (
 	"cmp"
-	"errors"
-	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/netip"
 	"strings"
+	"time"
 
 	"github.com/cplieger/go/errcode"
 )
@@ -206,8 +205,9 @@ type hostSource struct {
 // the setting, named by place ("the public URL in Settings"). Use it only when
 // the app admits hosts from such a place: the refusal then reads "Add this
 // request's host name to <setting> or <place>, or use a host name they list.",
-// and ParseHostSetting refuses a bad entry there by place and position.
-// HostRefusalSpecs reads only place. Options are last-wins.
+// and ParseHostSetting drops a bad entry there and returns its position in
+// HostSettingRefusals.Source. HostRefusalSpecs reads only place. Options are
+// last-wins.
 func WithHostSource(place string, entries []string) HostAllowlistOption {
 	return func(c *hostPolicyConfig) { c.source = &hostSource{place: place, entries: entries} }
 }
@@ -248,41 +248,40 @@ type HostPolicy struct {
 	active         bool
 }
 
-// ParseHostSetting parses the host allowlist an operator wrote in setting
-// ("ALLOWED_HOSTS"), each entry edge-trimmed as ListenAddr trims an address
-// and canonicalized by CanonicalHost, into a HostPolicy whose refusal names
-// setting: "Add this request's host name to <setting>, or use a host name it
-// lists." A blank entry is skipped but keeps its position. An entry no Host
-// can match fails it, with fixed text naming setting and the entry's 1-based
-// position, never its value; so does a blank setting. The policy is active
-// whatever the entries: an empty list admits only what the options admit.
-func ParseHostSetting(setting string, entries []string, opts ...HostAllowlistOption) (*HostPolicy, error) {
-	return parseHostSetting(setting, setting, entries, opts...)
+// HostSettingRefusals holds the positions ParseHostSetting refused in each
+// list, ascending and zero-based, never their text, and the instant it ran:
+// the facts of ConditionCodes' host_setting_refused.
+type HostSettingRefusals struct {
+	// Since is the instant ParseHostSetting ran, in UTC, whole seconds.
+	Since time.Time
+	// Setting holds positions in the setting's entries, Source in WithHostSource's.
+	Setting, Source []int
 }
 
-// parseHostSetting is ParseHostSetting with label naming the list in errors,
-// for ListenOps, whose blank HostsSetting is a field name and words no refusal.
-func parseHostSetting(setting, label string, entries []string, opts ...HostAllowlistOption) (*HostPolicy, error) {
+// ParseHostSetting parses the host allowlist an operator wrote in setting
+// ("ALLOWED_HOSTS"), each entry edge-trimmed as ListenAddr trims and
+// canonicalized by CanonicalHost, into an always-active HostPolicy whose
+// refusal reads "Add this request's host name to <setting>, or use a host name
+// it lists." An entry no Host can match is dropped and its position returned;
+// a blank entry is skipped but keeps its position; an empty list admits only
+// what the options admit. A blank setting keeps CodeSpecs' sentence, and a
+// blank WithHostSource place the setting-only one.
+func ParseHostSetting(setting string, entries []string, opts ...HostAllowlistOption) (*HostPolicy, HostSettingRefusals) {
 	c := hostOptions(opts)
-	if blankName(label) || c.source != nil && blankName(c.source.place) {
-		return nil, errors.New("httpserver: ParseHostSetting needs the setting's name, and WithHostSource the place's name, for its refusal")
-	}
+	refusals := HostSettingRefusals{Since: utcSecond(time.Now())}
 	p := newHostPolicy(c)
 	p.remediation = hostRemediation(setting, c)
-	err := hostEntriesError(label, p.admit(entries))
+	refusals.Setting = p.admit(entries)
 	if c.source != nil {
-		err = errors.Join(err, hostEntriesError(c.source.place, p.admit(c.source.entries)))
+		refusals.Source = p.admit(c.source.entries)
 	}
-	if err != nil {
-		return nil, err
-	}
-	return p, nil
+	return p, refusals
 }
 
 // SplitHostSetting splits an environment variable's comma-separated host list
 // into ParseHostSetting's entries, each edge-trimmed as ListenAddr trims an
 // address. Every comma ends an entry, blank ones included, so a position
-// ParseHostSetting names counts the operator's own commas. A caller holding a
+// ParseHostSetting returns counts the operator's own commas. A caller holding a
 // list passes its entries to ParseHostSetting directly.
 func SplitHostSetting(value string) []string {
 	entries := strings.Split(value, ",")
@@ -317,15 +316,6 @@ func hostRemediation(setting string, c *hostPolicyConfig) string {
 
 // blankName reports a setting or place name a refusal cannot be worded from.
 func blankName(name string) bool { return strings.TrimFunc(name, edgeRune) == "" }
-
-// hostEntriesError is the start-up error for the entries of the list label
-// names that no Host can match, nil when there are none.
-func hostEntriesError(label string, invalidIndexes []int) error {
-	if len(invalidIndexes) == 0 {
-		return nil
-	}
-	return fmt.Errorf("httpserver: %s: no Host can match %s %s: give a bare host name or IP address, with no scheme, path or CIDR prefix", label, entryNoun(invalidIndexes), entryPositions(invalidIndexes))
-}
 
 // hostOptions resolves opts, skipping a nil one.
 func hostOptions(opts []HostAllowlistOption) *hostPolicyConfig {

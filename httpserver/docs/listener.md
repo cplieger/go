@@ -159,7 +159,7 @@ On Linux the set watches the host's routes and interfaces and re-checks every en
 
 ## Conditions
 
-`ConditionCodes()` returns the codes this package raises, to append to your own `health.Codes` with `slices.Concat`. Your one condition function derives each condition from the facts `Certs.Facts`, `TrustedProxies.Refused` and the `AuthorityRefusals` you kept, every instant already in UTC whole seconds:
+`ConditionCodes()` returns the codes this package raises, to append to your own `health.Codes` with `slices.Concat`. Your one condition function derives each condition from the facts `Certs.Facts`, `TrustedProxies.Refused` and the `AuthorityRefusals` and `HostSettingRefusals` you kept, every instant already in UTC whole seconds:
 
 | Code | From |
 | --- | --- |
@@ -171,12 +171,13 @@ On Linux the set watches the host's routes and interfaces and re-checks every en
 | `trusted_proxies_unverifiable` | `RoutesUnreadable` and `UnreadableSince` |
 | `host_list_refused` | the refused positions and `Since`, ids `public_url.<n>` and `alias.<n>` |
 | `host_list_empty` | `Since`, when the list holds nothing valid |
+| `host_setting_refused` | `HostSettingRefusals`' positions and `Since`, ids `setting.<n>` and `source.<n>` |
 
 Ship an alert on `tls_root_expiring`, and pin the ids with your own `Check` test.
 
 ## The ops listener
 
-Bind the ops listener to loopback, or to a network only your scrapers reach. Its `Host` check is always on: it answers the names in `OpsConfig.Hosts` and a request from the host's own network stack, as `LoopbackRequest` decides one, and refuses every other `Host`, even with `Hosts` empty. [Server and shutdown](server.md#the-ops-listeners-host-check) has the details.
+Bind the ops listener to loopback, or to a network only your scrapers reach. Its `Host` check is always on: it answers the names in `OpsConfig.Hosts` and a request from the host's own network stack, as `LoopbackRequest` decides one, and refuses every other `Host`, even with `Hosts` empty. An entry no `Host` can match is dropped with a Warn line naming its position, and the check stays on. [Server and shutdown](server.md#the-ops-listeners-host-check) has the details.
 
 ## What your documentation tells the operator
 

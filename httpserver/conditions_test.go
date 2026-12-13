@@ -30,6 +30,7 @@ var wantCodes = []wantCode{
 	{name: "trusted_proxies_unverifiable", level: health.LevelProblem},
 	{name: "host_list_refused", subject: "host_entry", level: health.LevelWarning},
 	{name: "host_list_empty", level: health.LevelProblem},
+	{name: "host_setting_refused", subject: "host_entry", level: health.LevelWarning},
 }
 
 // condition is the condition an app derives for code name, at the table's
@@ -141,13 +142,29 @@ func TestConditionsFromAuthorityRefusalsPassCheck(t *testing.T) {
 	checkConditions(t, condition(t, "host_list_empty", "", empty.Since))
 }
 
+func TestConditionsFromHostSettingRefusalsPassCheck(t *testing.T) {
+	_, r := ParseHostSetting("ALLOWED_HOSTS", []string{"app.example", "https://bad.example"},
+		WithHostSource("the public URL in Settings", []string{"bad/entry"}))
+	var conds []health.Condition
+	for _, p := range r.Setting {
+		conds = append(conds, condition(t, "host_setting_refused", "setting."+strconv.Itoa(p), r.Since))
+	}
+	for _, p := range r.Source {
+		conds = append(conds, condition(t, "host_setting_refused", "source."+strconv.Itoa(p), r.Since))
+	}
+	if len(conds) != 2 {
+		t.Fatalf("refusals %+v, want one setting and one source position", r)
+	}
+	checkConditions(t, conds...)
+}
+
 // With both positional lists configured under their Subjects, Series seeds
 // each positional code only with its own Subject's ids, and every other code
 // with the one id "".
 func TestConditionCodesSeriesSeedsEachSubjectWithItsOwnIDs(t *testing.T) {
 	configured := map[string][]string{
 		"trusted_proxy": {"0", "1"},
-		"host_entry":    {"public_url.0", "alias.0"},
+		"host_entry":    {"public_url.0", "alias.0", "setting.0", "source.0"},
 	}
 	got := map[string][]string{}
 	for _, s := range ConditionCodes().Series(nil, configured) {
