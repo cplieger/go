@@ -103,10 +103,7 @@ func TestProxyConnect_window_ends_on_dials_sharing_a_context(t *testing.T) {
 		}
 		close(secondRead)
 	})
-	tr, err := httpclient.CloneDefaultTransport(httpclient.WithProxy(http.ProxyURL(&url.URL{Scheme: "http", Host: addr})))
-	if err != nil {
-		t.Fatal(err)
-	}
+	tr := httpclient.Transport(httpclient.WithProxy(http.ProxyURL(&url.URL{Scheme: "http", Host: addr})))
 	trustTarget(tr, srv)
 	type dialed struct {
 		cc  *http.ClientConn

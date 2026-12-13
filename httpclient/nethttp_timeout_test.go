@@ -238,14 +238,11 @@ func TestDo_retriesClientTimeoutAwaitingHeaders(t *testing.T) {
 func TestDo_retriesResponseHeaderTimeout(t *testing.T) {
 	t.Parallel()
 	srv := stallServer(t)
-	base, err := httpclient.CloneDefaultTransport()
-	if err != nil {
-		t.Fatalf("CloneDefaultTransport: %v", err)
-	}
+	base := httpclient.Transport()
 	base.ResponseHeaderTimeout = 30 * time.Millisecond
 	client := &http.Client{Transport: base}
 	attempts := 0
-	_, err = httpclient.Do(t.Context(), func(ctx context.Context) (struct{}, error) {
+	_, err := httpclient.Do(t.Context(), func(ctx context.Context) (struct{}, error) {
 		attempts++
 		req, reqErr := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL, http.NoBody)
 		if reqErr != nil {
@@ -341,10 +338,7 @@ func TestIsTransient_clientTimeoutDuringDial(t *testing.T) {
 func TestRetryRoundTripper_retriesResponseHeaderTimeout(t *testing.T) {
 	t.Parallel()
 	srv := stallServer(t)
-	base, err := httpclient.CloneDefaultTransport()
-	if err != nil {
-		t.Fatalf("CloneDefaultTransport: %v", err)
-	}
+	base := httpclient.Transport()
 	base.ResponseHeaderTimeout = 30 * time.Millisecond
 	attempts := 0
 	rt := httpclient.NewRetryRoundTripper(base, httpclient.TransportConfig{
@@ -375,10 +369,7 @@ func TestRetryRoundTripper_retriesResponseHeaderTimeout(t *testing.T) {
 func TestRetryRoundTripper_callerDeadlineIsNotRetried(t *testing.T) {
 	t.Parallel()
 	srv := stallServer(t)
-	base, err := httpclient.CloneDefaultTransport()
-	if err != nil {
-		t.Fatalf("CloneDefaultTransport: %v", err)
-	}
+	base := httpclient.Transport()
 	retries := 0
 	rt := httpclient.NewRetryRoundTripper(base, httpclient.TransportConfig{
 		MaxAttempts: 3,

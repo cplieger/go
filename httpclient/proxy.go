@@ -10,8 +10,8 @@ import (
 	"golang.org/x/net/http/httpproxy"
 )
 
-// TransportOption configures the transport [New], [CloneDefaultTransport]
-// and [CATransport] build. It is sealed like [DoOption]: only [WithProxy]
+// TransportOption configures the transport [New], [Transport] and
+// [CATransport] build. It is sealed like [DoOption]: only [WithProxy]
 // implements it.
 type TransportOption interface{ applyTransport(*http.Transport) }
 
@@ -25,20 +25,6 @@ func (o proxyOption) applyTransport(t *http.Transport) { t.Proxy = o }
 // builds proxy from an app's proxy settings.
 func WithProxy(proxy func(*http.Request) (*url.URL, error)) TransportOption {
 	return proxyOption(proxy)
-}
-
-// configureTransport clears t's Proxy, which a clone of http.DefaultTransport
-// carries as ProxyFromEnvironment, types its CONNECT failures, then applies
-// opts, skipping nil ones.
-func configureTransport(t *http.Transport, opts []TransportOption) *http.Transport {
-	t.Proxy = nil
-	markConnect(t)
-	for _, o := range opts {
-		if o != nil {
-			o.applyTransport(t)
-		}
-	}
-	return t
 }
 
 // ProxyFunc builds [WithProxy]'s function from the app's HTTP_PROXY,

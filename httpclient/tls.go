@@ -26,41 +26,32 @@ func caCertPool(pem []byte) (*x509.CertPool, error) {
 	return pool, nil
 }
 
-// CloneDefaultTransport returns a private clone of http.DefaultTransport for
-// the caller to tune without reconfiguring every other client in the
-// process. It keeps the pooling, timeouts and HTTP/2 negotiation and clears
-// Proxy, so it dials every host direct unless opts carry [WithProxy]. It
-// returns an error when http.DefaultTransport is not an *http.Transport,
-// because a wrapping RoundTripper has no concrete transport to clone.
-func CloneDefaultTransport(opts ...TransportOption) (*http.Transport, error) {
-	base, ok := http.DefaultTransport.(*http.Transport)
-	if !ok {
-		return nil, errors.New("httpclient: http.DefaultTransport is not *http.Transport")
+// Transport returns a new transport for the caller to tune, with net/http's
+// DefaultTransport settings (pooling, dial and keep-alive timeouts, HTTP/2).
+// It never reads http.DefaultTransport, so no change another package makes to
+// that global reaches it. It dials every host direct unless opts carry
+// [WithProxy]; a nil option is skipped.
+func Transport(opts ...TransportOption) *http.Transport {
+	t := baseTransport()
+	markConnect(t)
+	for _, o := range opts {
+		if o != nil {
+			o.applyTransport(t)
+		}
 	}
-	return configureTransport(base.Clone(), opts), nil
+	return t
 }
 
-// CATransport returns [CloneDefaultTransport]'s transport with opts and a
-// fresh TLS config trusting ONLY the CA certificates in pem, with a TLS 1.2
-// minimum and verification on: no TLS setting of http.DefaultTransport is
-// carried over. A host not chaining to those CAs is rejected, public-CA
-// hosts included. It returns ErrNoCertsInPEM when pem yields no certificate,
-// and CloneDefaultTransport's error otherwise.
+// CATransport returns [Transport]'s transport with opts and a TLS config
+// trusting ONLY the CA certificates in pem, with a TLS 1.2 minimum and
+// verification on. A host not chaining to those CAs is rejected, public-CA
+// hosts included. It returns ErrNoCertsInPEM when pem yields no certificate.
 func CATransport(pem []byte, opts ...TransportOption) (*http.Transport, error) {
 	pool, err := caCertPool(pem)
 	if err != nil {
 		return nil, err
 	}
-	tr, err := CloneDefaultTransport(opts...)
-	if err != nil {
-		return nil, err
-	}
-	// Install a FRESH TLS config rather than inheriting the cloned base's. This
-	// guarantees the documented trust posture — verification on, no inherited
-	// InsecureSkipVerify or accept-all VerifyPeerCertificate/VerifyConnection
-	// hook — regardless of any global mutation of http.DefaultTransport's TLS
-	// config. ForceAttemptHTTP2 (preserved by the clone) keeps HTTP/2 working
-	// without needing to carry NextProtos across.
+	tr := Transport(opts...)
 	tr.TLSClientConfig = &tls.Config{
 		RootCAs:    pool,
 		MinVersion: tls.VersionTLS12,

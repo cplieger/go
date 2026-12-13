@@ -5,11 +5,9 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -69,9 +67,9 @@ func TestCATransport(t *testing.T) {
 		if tr.TLSClientConfig.MinVersion != tls.VersionTLS12 {
 			t.Errorf("MinVersion = %#x, want TLS 1.2 (%#x)", tr.TLSClientConfig.MinVersion, tls.VersionTLS12)
 		}
-		// A bare &http.Transport{} has no idle timeout; http.DefaultTransport's is 90s.
+		// A bare &http.Transport{} has no idle timeout; baseTransport's is 90s.
 		if tr.IdleConnTimeout != 90*time.Second {
-			t.Errorf("IdleConnTimeout = %v; transport was not cloned from http.DefaultTransport", tr.IdleConnTimeout)
+			t.Errorf("IdleConnTimeout = %v; transport was not built from baseTransport", tr.IdleConnTimeout)
 		}
 	})
 
@@ -144,90 +142,16 @@ func FuzzCACertPool(f *testing.F) {
 	})
 }
 
-func TestCATransport_errors_when_DefaultTransport_replaced(t *testing.T) {
-	// Documented contract: if http.DefaultTransport has been replaced by a
-	// wrapping RoundTripper, CATransport returns an error. Swaps the process
-	// global (stubRT is the package-internal RoundTripper from bench_test.go),
-	// so this must NOT run in parallel with the TLS tests that clone it.
-	orig := http.DefaultTransport
-	http.DefaultTransport = &stubRT{}
-	defer func() { http.DefaultTransport = orig }()
-
-	tr, err := CATransport(certtest.SelfSignedCA(t))
-	if tr != nil {
-		t.Errorf("CATransport = %v, want nil transport when DefaultTransport is not *http.Transport", tr)
+// Transport returns a new transport on each call, so tuning one leaves every
+// other client's transport alone.
+func TestTransport_returns_a_new_transport_each_call(t *testing.T) {
+	t.Parallel()
+	a, b := Transport(), Transport()
+	if a == b {
+		t.Fatal("two Transport calls returned the same transport")
 	}
-	if err == nil || !strings.Contains(err.Error(), "not *http.Transport") {
-		t.Errorf("CATransport err = %v, want an error containing 'not *http.Transport'", err)
-	}
-}
-
-// TestCloneDefaultTransport_returns_private_clone pins the clone contract:
-// a distinct *http.Transport that keeps the default's config but whose
-// mutation cannot reconfigure http.DefaultTransport itself.
-func TestCloneDefaultTransport_returns_private_clone(t *testing.T) {
-	tr, err := CloneDefaultTransport()
-	if err != nil {
-		t.Fatalf("CloneDefaultTransport() error: %v", err)
-	}
-	if tr == nil {
-		t.Fatal("CloneDefaultTransport() = nil transport with nil error")
-	}
-	if any(tr) == any(http.DefaultTransport) {
-		t.Fatal("CloneDefaultTransport() returned http.DefaultTransport itself, not a clone")
-	}
-	if tr.IdleConnTimeout != 90*time.Second {
-		t.Errorf("clone IdleConnTimeout = %v, want http.DefaultTransport's 90s", tr.IdleConnTimeout)
-	}
-	tr.ResponseHeaderTimeout = 123 * time.Second
-	if dt := http.DefaultTransport.(*http.Transport); dt.ResponseHeaderTimeout == 123*time.Second {
-		t.Error("mutating the clone reconfigured http.DefaultTransport")
-	}
-}
-
-func TestCloneDefaultTransport_errors_when_DefaultTransport_replaced(t *testing.T) {
-	// Swaps the process global (same caveat as the CATransport variant above):
-	// must NOT run in parallel with tests that read http.DefaultTransport.
-	orig := http.DefaultTransport
-	http.DefaultTransport = &stubRT{}
-	defer func() { http.DefaultTransport = orig }()
-
-	tr, err := CloneDefaultTransport()
-	if tr != nil {
-		t.Errorf("CloneDefaultTransport = %v, want nil transport when DefaultTransport is not *http.Transport", tr)
-	}
-	if err == nil || !strings.Contains(err.Error(), "not *http.Transport") {
-		t.Errorf("CloneDefaultTransport err = %v, want an error containing 'not *http.Transport'", err)
-	}
-}
-
-// CloneDefaultTransport keeps a global transport's deprecated Dial when it
-// sets no DialContext. Not parallel: it replaces http.DefaultTransport.
-func TestCloneDefaultTransport_keeps_a_Dial_only_dialer(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
-	t.Cleanup(srv.Close)
-	var dials atomic.Int64
-	orig := http.DefaultTransport
-	t.Cleanup(func() { http.DefaultTransport = orig })
-	//nolint:staticcheck // SA1019: the deprecated field is the case under test.
-	http.DefaultTransport = &http.Transport{Dial: func(network, addr string) (net.Conn, error) {
-		dials.Add(1)
-		return net.Dial(network, addr)
-	}}
-	tr, err := CloneDefaultTransport()
-	if err != nil {
-		t.Fatal(err)
-	}
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL, http.NoBody)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp, err := (&http.Client{Transport: tr}).Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = resp.Body.Close()
-	if n := dials.Load(); n != 1 {
-		t.Errorf("the Dial function ran %d times, want 1", n)
+	a.ResponseHeaderTimeout = 123 * time.Second
+	if b.ResponseHeaderTimeout != 0 {
+		t.Errorf("tuning one transport set another's ResponseHeaderTimeout to %v", b.ResponseHeaderTimeout)
 	}
 }
