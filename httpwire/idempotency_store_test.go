@@ -168,8 +168,7 @@ func TestStoreRecordsTheKeptAnswer(t *testing.T) {
 		send := func(id string) *httptest.ResponseRecorder {
 			return kf.do(http.MethodPost, "/api/users", `{"name":"ada"}`, testKey("k"), httpserver.HeaderRequestID, id)
 		}
-		const runID = "run-0000000000000001"
-		first := send(runID)
+		first := send("inbound-0000000000000001")
 		ans, ok := kf.store.lastConfirm()
 		if !ok {
 			t.Fatal("no answer reached Confirm")
@@ -178,14 +177,14 @@ func TestStoreRecordsTheKeptAnswer(t *testing.T) {
 			"Status":      {ans.Status, http.StatusCreated},
 			"ContentType": {ans.ContentType, "application/json"},
 			"Code":        {ans.Code, errcode.Code("")},
-			"RunID":       {ans.RunID, runID},
+			"RunID":       {ans.RunID, first.Header().Get(httpserver.HeaderRequestID)},
 			"Body":        {string(ans.Body), first.Body.String()},
 		} {
 			if c[0] != c[1] {
 				t.Errorf("the kept %s is %v, want %v", name, c[0], c[1])
 			}
 		}
-		rec := send("run-0000000000000002")
+		rec := send("inbound-0000000000000002")
 		if rec.Code != http.StatusCreated || rec.Body.String() != first.Body.String() || kf.runsOf("users.register") != 1 {
 			t.Errorf("the replay answered %d %q after %d runs, want 201 with the kept body after 1", rec.Code, rec.Body, kf.runsOf("users.register"))
 		}

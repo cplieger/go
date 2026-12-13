@@ -485,19 +485,19 @@ func TestReplayWritesKeptHeadersAndFreshWireHeaders(t *testing.T) {
 	first := kf.quickJob(testKey("r"), httpserver.HeaderRequestID, id1)
 	replay := kf.quickJob(testKey("r"), httpserver.HeaderRequestID, id2)
 	for name, got := range map[string][2]string{
-		"status":         {strconv.Itoa(replay.Code), strconv.Itoa(http.StatusServiceUnavailable)},
-		"body":           {replay.Body.String(), first.Body.String()},
-		"Content-Type":   {replay.Header().Get("Content-Type"), "application/json"},
-		"nosniff":        {replay.Header().Get("X-Content-Type-Options"), "nosniff"},
-		"Retry-After":    {replay.Header().Get("Retry-After"), "7"},
-		"Wire-Version":   {replay.Header().Get("Wire-Version"), first.Header().Get("Wire-Version")},
-		"X-Request-Id":   {replay.Header().Get(httpserver.HeaderRequestID), id2},
-		"first's header": {first.Header().Get(httpserver.HeaderRequestID), id1},
+		"status":       {strconv.Itoa(replay.Code), strconv.Itoa(http.StatusServiceUnavailable)},
+		"body":         {replay.Body.String(), first.Body.String()},
+		"Content-Type": {replay.Header().Get("Content-Type"), "application/json"},
+		"nosniff":      {replay.Header().Get("X-Content-Type-Options"), "nosniff"},
+		"Retry-After":  {replay.Header().Get("Retry-After"), "7"},
+		"Wire-Version": {replay.Header().Get("Wire-Version"), first.Header().Get("Wire-Version")},
 	} {
 		if got[0] != got[1] {
 			t.Errorf("%s = %q, want %q", name, got[0], got[1])
 		}
 	}
+	freshRunID(t, first.Header().Get(httpserver.HeaderRequestID), id1, id2)
+	freshRunID(t, replay.Header().Get(httpserver.HeaderRequestID), id1, id2, first.Header().Get(httpserver.HeaderRequestID))
 	if kf.runsOf("jobs.quick") != 1 {
 		t.Errorf("%d runs, want the row's own refusal kept and replayed", kf.runsOf("jobs.quick"))
 	}
@@ -512,15 +512,16 @@ func TestReplayWritesKeptHeadersAndFreshWireHeaders(t *testing.T) {
 }
 
 // A replayed refusal keeps the request_id of the run that wrote it, under
-// this request's X-Request-Id, and only for the credential, row and parsed
-// key it was kept under.
+// this run's X-Request-Id, and only for the credential, row and parsed key
+// it was kept under.
 func TestReplayedRefusalKeepsTheFirstRequestID(t *testing.T) {
 	kf := newKeyed(t, httpwire.IdempotencyOptions{}, nil)
 	kf.quick = func(context.Context, httpwire.Call[noP, noQ, jobBody, noH]) (jobAnswer, error) {
 		return jobAnswer{}, &httpwire.Error{Code: "queue_full", Message: "the queue is full"}
 	}
-	first := httpserver.NewRequestID()
-	if got := envelopeOf(t, kf.quickJob(testKey("r"), httpserver.HeaderRequestID, first)).RequestID; got != first {
+	firstRec := kf.quickJob(testKey("r"))
+	first := firstRec.Header().Get(httpserver.HeaderRequestID)
+	if got := envelopeOf(t, firstRec).RequestID; got != first {
 		t.Fatalf("the first run's request_id %q, want its X-Request-Id %q", got, first)
 	}
 	for name, tc := range map[string]struct {
@@ -535,17 +536,15 @@ func TestReplayedRefusalKeepsTheFirstRequestID(t *testing.T) {
 		"another Keyed row":               {"/api/jobs", testKey("r"), nil, false},
 	} {
 		t.Run(name, func(t *testing.T) {
-			id := httpserver.NewRequestID()
-			rec := kf.do(http.MethodPost, tc.target, `{"kind":"a","size":1}`, tc.key, append([]string{httpserver.HeaderRequestID, id}, tc.header...)...)
+			rec := kf.do(http.MethodPost, tc.target, `{"kind":"a","size":1}`, tc.key, tc.header...)
+			id := rec.Header().Get(httpserver.HeaderRequestID)
+			freshRunID(t, id, first)
 			want := id
 			if tc.replayed {
 				want = first
 			}
 			if got := envelopeOf(t, rec).RequestID; got != want {
 				t.Errorf("request_id %q, want %q", got, want)
-			}
-			if got := rec.Header().Get(httpserver.HeaderRequestID); got != id {
-				t.Errorf("X-Request-Id %q, want this request's %q", got, id)
 			}
 		})
 	}

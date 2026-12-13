@@ -113,6 +113,9 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	h, _ := a.mux.Handler(r)
 	if rt, ok := h.(*route); ok && !headToCredential(r, rt) {
+		if rt.ep.Keyed {
+			r, cw.id = a.runID(r, rt.ep, id)
+		}
 		m := markOf(r)
 		m.set(stageWire)
 		m.unkeyed, m.own = !rt.ep.Keyed, rt.own
@@ -142,6 +145,15 @@ func requestIDOf(r *http.Request) (out *http.Request, id string) {
 	if id = r.Header.Get(httpserver.HeaderRequestID); !httpserver.ValidRequestID(id) {
 		id = httpserver.NewRequestID()
 	}
+	return r.WithContext(httpserver.WithRequestID(r.Context(), id)), id
+}
+
+// runID mints a Keyed request's own id before its claim, since a kept body
+// keeps its run's id and an inbound one is the caller's to choose; the
+// INFO line joins it to the inbound id an access log names.
+func (a *API) runID(r *http.Request, ep *Endpoint, inbound string) (out *http.Request, id string) {
+	id = httpserver.NewRequestID()
+	a.log().InfoContext(r.Context(), "httpwire: a Keyed request runs under its own request id", "row", ep.Name, "request_id", id, "inbound_request_id", inbound)
 	return r.WithContext(httpserver.WithRequestID(r.Context(), id)), id
 }
 
