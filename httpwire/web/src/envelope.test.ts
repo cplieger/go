@@ -343,6 +343,33 @@ describe("decodeEnvelope's detail", () => {
     expect(decode(withDetail(pad))).toBeDefined();
     expect(decode(withDetail({ ...pad, e: pad.e + "x" }))).toBeUndefined();
   });
+
+  // An integer-valued number whose token it does not spell reaches the detail as NaN, which every
+  // typed number, integer or string check refuses, as wiregen's client refuses it in a body.
+  const head = `"code":"not_found","message":"No such row.","remediation":"Check the id.","request_id":"req-1"`;
+  it.each([
+    ["an integer past 2^53", "9007199254740993", Number.NaN],
+    ["a fraction that rounds onto an integer", "503.00000000000001", Number.NaN],
+    ["an exponent that rounds onto an integer", "5.0300000000000001e2", Number.NaN],
+    ["an exact integer", "503", 503],
+    ["an exact integer in exponent form", "5.03e2", 503],
+    ["a fraction", "1.5", 1.5],
+  ])("hands the decoder %s (%s) as %s, in an object and an array", (_name, token, want) => {
+    const env = decodeBody(`{${head},"detail":{"n":${token},"l":[${token}]}}`);
+    expect(env?.detail).toStrictEqual({ n: want, l: [want] });
+  });
+
+  it("leaves a mark that a typed integer decoder refuses", () => {
+    // wiregen's emitted checkRange (wiregen/emitters.go).
+    const checkRange = (v: unknown): unknown => {
+      if (!Number.isSafeInteger(v)) {
+        throw new TypeError("expected an integer");
+      }
+      return v;
+    };
+    const detail = decodeBody(`{${head},"detail":{"status":503.00000000000001}}`)?.detail;
+    expect(() => checkRange(detail?.["status"])).toThrow(TypeError);
+  });
 });
 
 describe("SCHEMA_FIELD_CODES", () => {

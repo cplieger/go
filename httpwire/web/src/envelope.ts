@@ -60,7 +60,7 @@ export interface ErrorEnvelope {
   retry_after_ms?: number;
   /** What another service said. Untrusted: show it only as quoted text under the app's own sentence. */
   upstream?: { service: string; status?: number; message: string };
-  /** The code's typed detail, one JSON object of the type the server declares for `code`. Untrusted text, as upstream's is. */
+  /** The code's typed detail, one JSON object of the type the server declares for `code`, an integer whose token rounds held as NaN. Untrusted text, as upstream's is. */
   detail?: Readonly<Record<string, unknown>>;
 }
 
@@ -229,12 +229,14 @@ function detailString(s: string): boolean {
  * string and member name well-formed UTF-16 and one line of at most 512 UTF-8 bytes, every number
  * finite, at most 100 members per object and
  * 100 items per array, nesting at most 8 deep, and JSON.stringify(v) at most MAX_DETAIL_BYTES
- * UTF-8 bytes; else undefined. It walks with its own stack, as wellFormed does.
+ * UTF-8 bytes; else undefined. It walks with its own stack, as wellFormed does. A member or item
+ * holding an integer whose token was rounded is answered as NaN, a value no typed decoder takes.
  */
-function boundDetail(v: unknown): Members | undefined {
+function boundDetail(v: unknown, rounded: Rounded): Members | undefined {
   if (!isObject(v)) {
     return undefined;
   }
+  const marked: object[] = [];
   const stack: [unknown, number][] = [[v, 1]];
   for (let top = stack.pop(); top !== undefined; top = stack.pop()) {
     const [x, depth] = top;
@@ -251,6 +253,9 @@ function boundDetail(v: unknown): Members | undefined {
       if (depth > MAX_DETAIL_DEPTH || entries.length > MAX_FIELDS) {
         return undefined;
       }
+      if (rounded.has(x)) {
+        marked.push(x);
+      }
       for (const [k, item] of entries) {
         if (!detailString(k)) {
           return undefined;
@@ -259,7 +264,18 @@ function boundDetail(v: unknown): Members | undefined {
       }
     }
   }
-  return utf8.encode(JSON.stringify(v)).length <= MAX_DETAIL_BYTES ? v : undefined;
+  if (utf8.encode(JSON.stringify(v)).length > MAX_DETAIL_BYTES) {
+    return undefined;
+  }
+  for (const holder of marked) {
+    const h = holder as Record<string, unknown>;
+    for (const key of rounded.get(holder) ?? []) {
+      if (Number.isInteger(h[key])) {
+        h[key] = Number.NaN;
+      }
+    }
+  }
+  return v;
 }
 
 function decodeUpstream(v: unknown, rounded: Rounded): ErrorEnvelope["upstream"] {
@@ -371,7 +387,7 @@ export function decodeEnvelope(body: BufferSource): ErrorEnvelope | undefined {
     env.upstream = upstream;
   }
   if (Object.hasOwn(v, "detail")) {
-    const detail = boundDetail(v["detail"]);
+    const detail = boundDetail(v["detail"], rounded);
     if (detail === undefined) {
       return undefined;
     }

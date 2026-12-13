@@ -2,7 +2,7 @@
 
 ## Upgrading to v1.0.0-dev.47
 
-This dev tag serves `Keyed` rows, which `New` refused before, lets a row ask a recent full sign-in where it asked a recent step-up of any form, cuts the idempotency store to two calls, holds one claim per row and key with no join or hold, answers a record as the store holds it, with no cross-check or permission check of its own, fingerprints a `Keyed` request's body by its bytes, drops the replay observer and the store registry, publishes only the window in `x-idempotency`, lets a `Keyed` row run without `WithHold`, refuses an in-row person action on a `Keyed` row, runs a `Keyed` request under a request id of its own, holds each reserved row verb to its shape, adds the built-in code `action_unresolved`, runs a held or streaming row only under its admission's own context, and moves to sealed v2, sealing cursors and handles under its own derived key.
+This dev tag serves `Keyed` rows, which `New` refused before, lets a row ask a recent full sign-in where it asked a recent step-up of any form, cuts the idempotency store to two calls, holds one claim per row and key with no join or hold, answers a record as the store holds it, with no cross-check or permission check of its own, fingerprints a `Keyed` request's body by its bytes, drops the replay observer and the store registry, publishes only the window in `x-idempotency`, lets a `Keyed` row run without `WithHold`, refuses an in-row person action on a `Keyed` row, runs a `Keyed` request under a request id of its own, holds each reserved row verb to its shape, adds the built-in code `action_unresolved`, runs a held or streaming row only under its admission's own context, moves to sealed v2, sealing cursors and handles under its own derived key, and hands a typed detail decoder an integer whose token rounds as `NaN`.
 
 ### Source
 
@@ -32,6 +32,7 @@ This dev tag serves `Keyed` rows, which `New` refused before, lets a row ask a r
 6. `idempotency_credential_changed`'s remediation is "This key's request was made under an earlier sign-in and was answered there. Check whether the action happened before doing it again.", and `idempotency_store_full`'s "Retry after earlier requests on this account finish."
 7. A `Keyed` request runs under a fresh request id the binder mints, never its inbound `X-Request-Id` or the one a middleware put in the context: its answer's `X-Request-Id`, its refusal's `request_id` and the kept `RunID` carry the fresh id, and an INFO line names it beside the inbound one. Correlate a `Keyed` write's access line with its answer through that line.
 8. The catalog and `WIRE_CODES` gain `action_unresolved` (409, `no_effect`, detail `action_id` and `since`, `retry_after_ms` when the handler sets the act's remaining bound). A `Keyed` row's handler that answers it keeps it, and a resend under the key replays it.
+9. `decodeEnvelope` answers a number in `detail` whose token rounds onto an integer it does not spell (`9007199254740993`, `503.00000000000001`) as `NaN`, where it kept the rounded value, so a generated detail decoder answers `decode` for it as the client does for such a number in a body. A detail number whose token spells it, and a fraction, are kept.
 
 ### Stored state
 
