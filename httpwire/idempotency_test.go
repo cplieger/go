@@ -668,8 +668,8 @@ func TestFingerprint(t *testing.T) {
 			t.Errorf("observer saw %+v, want one reuse", got)
 		}
 	})
-	t.Run("the same body spelled otherwise", func(t *testing.T) {
-		rec := post("/api/jobs/quick", "{ \"size\" : 1,\n\"kind\":\"\\u0061\" }", testKey("f"))
+	t.Run("the same body", func(t *testing.T) {
+		rec := post("/api/jobs/quick", `{"kind":"a","size":1}`, testKey("f"))
 		if rec.Code != http.StatusOK || rec.Body.String() != first.Body.String() || kf.runsOf("jobs.quick") != 1 {
 			t.Errorf("answer %d %s after %d runs, want the replay", rec.Code, rec.Body, kf.runsOf("jobs.quick"))
 		}
@@ -726,6 +726,26 @@ func TestFingerprint(t *testing.T) {
 			t.Errorf("the first tag again answered %d %q, want the replayed 204", rec.Code, rec.Body)
 		}
 	})
+}
+
+// A Keyed row's fingerprint hashes the body bytes the strict reader
+// passed (replay-record "The fingerprint", SIMP-44), so a resend that
+// spells the same value otherwise is another request.
+func TestFingerprintHashesTheBodyBytes(t *testing.T) {
+	for name, body := range map[string]string{
+		"another member order":    `{"size":1,"kind":"a"}`,
+		"another number spelling": `{"kind":"a","size":1.0e0}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			kf := newKeyed(t, httpwire.IdempotencyOptions{}, nil)
+			if rec := kf.do(http.MethodPost, "/api/jobs/quick", `{"kind":"a","size":1}`, testKey("b")); rec.Code != http.StatusOK {
+				t.Fatalf("first answer %d %s", rec.Code, rec.Body)
+			}
+			if rec := kf.do(http.MethodPost, "/api/jobs/quick", body, testKey("b")); codeOf(t, rec) != "idempotency_key_reused" || kf.runsOf("jobs.quick") != 1 {
+				t.Errorf("answer %d %s after %d runs, want idempotency_key_reused and one run", rec.Code, rec.Body, kf.runsOf("jobs.quick"))
+			}
+		})
+	}
 }
 
 // retryWith serves keyedTable with jobs.retry taking Q.

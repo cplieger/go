@@ -271,19 +271,9 @@ func isAccountHint(s string) bool {
 }
 
 // fingerprint is SHA-256 over the row name and the request as sent: its
-// path values, query and declared headers, its If-Match tag and a JSON
-// body in canonical form, so a body's
-// spelling changes nothing while a value the decoder would merge (an
-// optional member sent as its zero value) does. Each part is
-// length-prefixed.
-func fingerprint(row string, d *decoded) ([32]byte, error) {
-	var body []byte
-	if d.jsonBody != nil {
-		var err error
-		if body, err = canonicalJSON(d.jsonBody); err != nil {
-			return [32]byte{}, err
-		}
-	}
-	parts := append([]string{row, form(d.sent.query), form(d.sent.headers), string(body), d.ifMatch}, d.sent.path...)
-	return sha256.Sum256([]byte(lengthPrefixed(parts...))), nil
+// path values, query and declared headers, its If-Match tag and the JSON
+// body bytes the strict reader passed. Each part is length-prefixed.
+func fingerprint(row string, d *decoded) [32]byte {
+	parts := append([]string{row, form(d.sent.query), form(d.sent.headers), string(d.jsonBody), d.ifMatch}, d.sent.path...)
+	return sha256.Sum256([]byte(lengthPrefixed(parts...)))
 }

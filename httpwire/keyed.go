@@ -163,12 +163,7 @@ func (s *keyedRuns) event(row string, o IdempotencyOutcome) {
 // (row, key) spans the lookup and the run, and an arrival meeting it
 // answers idempotency_in_flight.
 func (a *API) keyed(w http.ResponseWriter, r *http.Request, ep *Endpoint, d *decoded, run http.HandlerFunc) {
-	fp, err := fingerprint(ep.Name, d)
-	if err != nil {
-		a.log().ErrorContext(r.Context(), "httpwire: a Keyed request does not marshal for its fingerprint", "row", ep.Name, "error_type", errType(err))
-		a.table.Catalog.WriteError(w, r, &Error{Code: codeInternal})
-		return
-	}
+	fp := fingerprint(ep.Name, d)
 	if r.Context().Err() != nil {
 		a.table.Catalog.WriteError(w, r, &Error{Code: codeNotRun, Message: "the request ended before it was run"})
 		return

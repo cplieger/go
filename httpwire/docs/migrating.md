@@ -2,7 +2,7 @@
 
 ## Upgrading to v1.0.0-dev.47
 
-This dev tag lets a row ask a recent full sign-in where it asked a recent step-up of any form, cuts the idempotency store to two calls, holds one claim per row and key with no join or hold, and answers a record as the store holds it, with no cross-check or permission check of its own.
+This dev tag lets a row ask a recent full sign-in where it asked a recent step-up of any form, cuts the idempotency store to two calls, holds one claim per row and key with no join or hold, answers a record as the store holds it, with no cross-check or permission check of its own, and fingerprints a `Keyed` request's body by its bytes.
 
 ### Source
 
@@ -18,7 +18,8 @@ This dev tag lets a row ask a recent full sign-in where it asked a recent step-u
 2. `x-idempotency` no longer carries `concurrent`, so every document with a `Keyed` row has a new `Wire-Version`.
 3. `idempotency_record_stale` and `idempotency_record_expired` are removed from the catalog, every `Keyed` row's union and `WIRE_CODES`: a record replays as the store holds it, a kept refusal whose code has left the row's union included, and the store answers no record past its `Expires`. Drop both from any client switch.
 4. A `Keyed` row's handler that returns a guard's code, or any code the catalog flags `PreLookup`, keeps nothing and answers `outcome_unknown`, where the refusal was kept and replayed. A handler's `store_unavailable` answers as written with no record, where it answered `outcome_unknown`, so a resend under the same key runs once the store opens. Settlement answers the record `Confirm` finds even when its `RunID`, fingerprint or `Expires` differ from the run's, where it answered `outcome_unknown`.
-5. `idempotency_credential_changed`'s remediation is "This key's request was made under an earlier sign-in and was answered there. Check whether the action happened before doing it again.", and `idempotency_store_full`'s "Retry after earlier requests on this account finish."
+5. A `Keyed` request's fingerprint hashes its JSON body's bytes as received, where it hashed a canonical form, so a resend under the same key that orders members, spaces or spells a number otherwise answers `idempotency_key_reused`. A client resends the bytes it sent first.
+6. `idempotency_credential_changed`'s remediation is "This key's request was made under an earlier sign-in and was answered there. Check whether the action happened before doing it again.", and `idempotency_store_full`'s "Retry after earlier requests on this account finish."
 
 ### Stored state
 

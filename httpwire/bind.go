@@ -150,7 +150,7 @@ type decoded struct {
 // binder parsed them: the path wildcards' values in path order, and each
 // declared query parameter and header it was given, by name, with its
 // values in request order. The cursor purpose binds these, and the
-// fingerprint binds them beside the decoded body, never the decoded query
+// fingerprint binds them beside the body as received, never the decoded query
 // or headers, whose json.Marshal can drop a field or miss what a type's
 // own decoder read.
 type sent struct {

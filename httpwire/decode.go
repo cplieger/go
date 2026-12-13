@@ -341,7 +341,7 @@ func readBody(r *http.Request, limit int) ([]byte, *Error) {
 const msgEmptyBody = "the body is empty"
 
 // wireJSON refuses a non-empty body that is not one I-JSON value (RFC
-// 7493), the form the fingerprint canonicalizes, or answers nil.
+// 7493), the bytes the fingerprint hashes, or answers nil.
 func wireJSON(b []byte, t reflect.Type) *errcode.Field {
 	f := strictJSON(b, t)
 	if f == nil {

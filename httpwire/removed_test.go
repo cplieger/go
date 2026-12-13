@@ -465,3 +465,14 @@ func TestNoPermissionAtReplay(t *testing.T) {
 		t.Error("KeptAnswer still has Scope")
 	}
 }
+
+// The fingerprint hashes the body bytes as received (replay-record "The
+// fingerprint", SIMP-44), so no canonical form of a body is left to write.
+func TestNoCanonicalBody(t *testing.T) {
+	declared := packageDecls(t)
+	for _, name := range []string{"canonicalJSON", "canonicalValue", "canonicalObject", "canonicalString", "canonicalNumber", "addExponent", "addDigits", "subDigits"} {
+		if path, ok := declared[name]; ok {
+			t.Errorf("%s: %s is still declared", path, name)
+		}
+	}
+}
