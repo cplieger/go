@@ -217,10 +217,6 @@ func TestNewRefusesMissingOptions(t *testing.T) {
 		"a key rate with a typed nil limiter": {func(_ *testing.T, c *apiCase) {
 			c.opts["keyRate"] = httpwire.WithKeyRate((*httpserver.KeyedRateLimiter)(nil))
 		}, []string{"WithKeyRate needs a limiter"}},
-		"no hold": {func(_ *testing.T, c *apiCase) { delete(c.opts, "hold") }, []string{
-			`row "events.wait": a Held row needs WithHold`,
-			`row "jobs.start": a Keyed row needs WithHold`,
-		}},
 		"no client floor": {func(_ *testing.T, c *apiCase) { delete(c.opts, "floor") }, []string{
 			`ClientHeader "Fixture-Version" needs WithClientFloor`,
 		}},
@@ -237,6 +233,33 @@ func TestNewRefusesMissingOptions(t *testing.T) {
 			`row "jobs.list": a row with Changes needs WithFeed`,
 		}},
 	})
+}
+
+// Only a Held row needs WithHold; a Keyed row runs without one (SIMP-11).
+func TestWithHoldIsForHeldRows(t *testing.T) {
+	for name, tc := range map[string]struct {
+		held bool
+		want string
+	}{
+		"a Held row":  {true, `row "events.wait": a Held row needs WithHold`},
+		"a Keyed row": {false, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := newCase(t)
+			delete(c.opts, "hold")
+			row(c.tb, "events.wait").Held = tc.held
+			if !row(c.tb, "jobs.start").Keyed {
+				t.Fatal("the fixture's jobs.start is not Keyed")
+			}
+			_, err := c.build()
+			switch {
+			case tc.want == "" && err != nil:
+				t.Errorf("New refused the table: %v", err)
+			case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
+				t.Errorf("error does not hold %q: %v", tc.want, err)
+			}
+		})
+	}
 }
 
 func fixtureLimiter(t *testing.T) *httpserver.KeyedRateLimiter {

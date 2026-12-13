@@ -92,7 +92,7 @@ func WithKeyRate(l KeyLimiter) Option {
 // code, the catalog flags it PreLookup and it is held_limit or not one of
 // httpwire's own codes, else as internal_not_run, logged. Otherwise the
 // binder calls a non-nil release once, when it finishes the request.
-// httpwire counts no held requests. New requires it for a Held or Keyed row.
+// httpwire counts no held requests. New requires it for a Held row.
 func WithHold(fn func(r *http.Request) (release func(), refusal *Error)) Option {
 	return func(o *options) { o.hold = fn }
 }

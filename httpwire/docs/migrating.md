@@ -2,7 +2,7 @@
 
 ## Upgrading to v1.0.0-dev.47
 
-This dev tag lets a row ask a recent full sign-in where it asked a recent step-up of any form, cuts the idempotency store to two calls, holds one claim per row and key with no join or hold, answers a record as the store holds it, with no cross-check or permission check of its own, fingerprints a `Keyed` request's body by its bytes, drops the replay observer and the store registry, and publishes only the window in `x-idempotency`.
+This dev tag lets a row ask a recent full sign-in where it asked a recent step-up of any form, cuts the idempotency store to two calls, holds one claim per row and key with no join or hold, answers a record as the store holds it, with no cross-check or permission check of its own, fingerprints a `Keyed` request's body by its bytes, drops the replay observer and the store registry, publishes only the window in `x-idempotency`, and lets a `Keyed` row run without `WithHold`.
 
 ### Source
 
@@ -13,6 +13,7 @@ This dev tag lets a row ask a recent full sign-in where it asked a recent step-u
 5. `KeptAnswer.Scope` is removed: a replay checks no permission past the guard, which admits every attempt before the record is looked up, so a store has no scope to keep.
 6. `IdempotencyOptions.Observer`, `IdempotencyEvent`, `IdempotencyOutcome`, `OutcomeReplayed` and `OutcomeReused` are removed: count replays and reused keys from your own logs or metrics. `New` takes any non-nil `IdempotencyOptions.Store`, where it refused a store another `New` was given, a store passed by value and a pointer to a zero-size type; you keep one store per serving process, which holds its exclusive lock.
 7. Delete `Endpoint.Result` from each `Keyed` row: a client reads the write's resource through the row that serves it. `IdempotencyPolicy` keeps `WindowS` only; `Scope`, `Kept` and `Result` are removed.
+8. `New` no longer requires `WithHold` for a `Keyed` row, only for a `Held` row: drop a `WithHold` you passed only because the table has a `Keyed` row.
 
 ### Wire
 

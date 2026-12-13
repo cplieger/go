@@ -881,9 +881,6 @@ func (c *newChecker) rowOptions(ep *Endpoint) {
 	if _, ok := o.guard.(PersonGuard); !ok && o.guard != nil && len(ep.PersonActions) > 0 {
 		c.fail("row %q: a row listing PersonActions needs a Guard implementing PersonGuard", ep.Name)
 	}
-	if ep.Keyed && o.hold == nil {
-		c.fail("row %q: a Keyed row needs WithHold", ep.Name)
-	}
 	if len(ep.Changes) > 0 && o.feed == nil {
 		c.fail("row %q: a row with Changes needs WithFeed, which seeds its Feed-Position", ep.Name)
 	}
