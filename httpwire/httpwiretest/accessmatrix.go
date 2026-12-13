@@ -191,17 +191,19 @@ func (m *matrix) cell(ep *httpwire.Endpoint, c Credential) {
 		m.ranAs(at, ep, c, rec)
 		return
 	}
-	if m.ran != nil {
-		m.t.Errorf("%s ran the row, want %s", at, want)
-		return
-	}
 	spec, ok := m.catalog.Lookup(want)
 	if !ok {
 		m.t.Errorf("%s: the catalog has no %s, the answer Expect gives", at, want)
 		return
 	}
-	got := answerCode(r, rec)
-	if rec.Code != spec.Status || r.Method != http.MethodHead && got != want {
+	// A refusal after Admit, such as a PersonGuard's step-up, is the guard's
+	// answer too, so the answer decides, not whether Admit admitted.
+	got := answerCode(rec)
+	switch {
+	case rec.Code == spec.Status && got == want:
+	case m.ran != nil:
+		m.t.Errorf("%s: the guard admitted it and the row answered %d %s, want %d %s", at, rec.Code, got, spec.Status, want)
+	default:
 		m.t.Errorf("%s answered %d %s, want %d %s", at, rec.Code, got, spec.Status, want)
 	}
 }
@@ -209,7 +211,7 @@ func (m *matrix) cell(ep *httpwire.Endpoint, c Credential) {
 // accountExpect sets the Account-Expect a client sends with a session's
 // write: the account its screen was built for.
 func (m *matrix) accountExpect(ep *httpwire.Endpoint, c Credential, r *http.Request) {
-	write := ep.Method != http.MethodGet && ep.Method != http.MethodHead
+	write := ep.Method != http.MethodGet
 	if !write || c.Kind != Session && c.Kind != SessionRecent || r.Header.Get("Account-Expect") != "" {
 		return
 	}
@@ -223,47 +225,40 @@ func (m *matrix) ranAs(at string, ep *httpwire.Endpoint, c Credential, rec *http
 	m.t.Helper()
 	switch {
 	case m.ran == nil && rec.Code >= http.StatusBadRequest:
-		m.t.Errorf("%s answered %d %s, want the row to run", at, rec.Code, answerCode(nil, rec))
+		m.t.Errorf("%s answered %d %s, want the row to run", at, rec.Code, answerCode(rec))
 	case m.ran == nil || m.ran.row != ep.Name:
 		m.t.Errorf("%s was not served: the guard answered %d without running the row", at, rec.Code)
-	case answerCode(nil, rec) == codeNotRun:
+	case answerCode(rec) == codeNotRun:
 		m.t.Errorf("%s: the binder answered internal_not_run to a request the guard admitted: a principal or scheme the row does not admit, or a code off Guard.Codes", at)
-	case answerCode(nil, rec) == codeAccountMismatch:
+	case answerCode(rec) == codeAccountMismatch:
 		// The binder refused the admitted principal; a refusal of the
 		// matrix's own bodiless request is not the guard's.
-		m.t.Errorf("%s answered %d %s after the guard admitted it, want the row to run", at, rec.Code, answerCode(nil, rec))
+		m.t.Errorf("%s answered %d %s after the guard admitted it, want the row to run", at, rec.Code, answerCode(rec))
 	case m.ran.shape.Principal != m.ran.kind:
-		m.t.Errorf("%s: the guard's Shape names a %s for a %s principal", at, shapeNames[m.ran.shape.Principal], shapeNames[m.ran.kind])
+		m.t.Errorf("%s: the guard's Shape names kind %s for a principal of kind %s", at, shapeNames[m.ran.shape.Principal], shapeNames[m.ran.kind])
 	case !sameShape(m.ran.shape, ep, c):
 		m.t.Errorf("%s ran the row as principal %s %q, want the credential's", at, shapeNames[m.ran.shape.Principal], m.ran.shape.Scopes)
 	}
 }
 
-// sameShape reports whether s is c's principal on ep: anonymous on a Public
-// row, which reads no credential, and with no valid credential, else a
-// session or a key holding exactly c's scopes.
+// sameShape reports whether s holds c's principal on ep: any shape on a
+// Public row, whose anonymous kind the binder and the kind check already
+// hold, else a session or a key holding exactly c's scopes. cell sends a
+// None or KeyInvalid credential here only on a Public row.
 func sameShape(s httpwire.Shape, ep *httpwire.Endpoint, c Credential) bool {
 	if ep.Access.Class == httpwire.Public {
-		return s.Principal == httpwire.ShapeAnonymous
+		return true
 	}
-	scoped := slices.Equal(s.Scopes, slices.Sorted(slices.Values(c.Scopes)))
-	switch c.Kind {
-	case Session, SessionRecent:
-		return s.Principal == httpwire.ShapeSession && scoped
-	case Key:
-		return s.Principal == httpwire.ShapeKey && scoped
-	case None, KeyInvalid:
-		return s.Principal == httpwire.ShapeAnonymous
+	kind := httpwire.ShapeSession
+	if c.Kind == Key {
+		kind = httpwire.ShapeKey
 	}
-	return s.Principal == httpwire.ShapeAnonymous
+	return s.Principal == kind && slices.Equal(s.Scopes, slices.Sorted(slices.Values(c.Scopes)))
 }
 
-// answerCode is an error answer's code, "" for one with no envelope (a
-// HEAD answer's included).
-func answerCode(r *http.Request, rec *httptest.ResponseRecorder) errcode.Code {
-	if r != nil && r.Method == http.MethodHead {
-		return ""
-	}
+// answerCode is an error answer's code, "" for one with no envelope. The
+// matrix sends each row's own method, never HEAD.
+func answerCode(rec *httptest.ResponseRecorder) errcode.Code {
 	env, err := httpwire.DecodeEnvelope(rec.Body.Bytes())
 	if err != nil {
 		return ""
@@ -271,4 +266,4 @@ func answerCode(r *http.Request, rec *httptest.ResponseRecorder) errcode.Code {
 	return env.Code
 }
 
-var shapeNames = map[httpwire.ShapeKind]string{httpwire.ShapeAnonymous: "anonymous", httpwire.ShapeSession: "session", httpwire.ShapeKey: "key"}
+var shapeNames = map[httpwire.ShapeKind]string{0: "none", httpwire.ShapeAnonymous: "anonymous", httpwire.ShapeSession: "session", httpwire.ShapeKey: "key"}

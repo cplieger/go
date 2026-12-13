@@ -352,7 +352,7 @@ func TestAccessMatrixFailsAGuardOffItsAccess(t *testing.T) {
 			edit: func(g *matrixGuard) { g.keyScopes = true }, want: []string{`"items.list"`, "an operate key", "principal"},
 		},
 		"a Shape that misnames the principal's kind": {
-			edit: func(g *matrixGuard) { g.keyAsSession = true }, want: []string{`"items.list"`, "a read key", "names a session for a key principal"},
+			edit: func(g *matrixGuard) { g.keyAsSession = true }, want: []string{`"items.list"`, "a read key", "names kind session for a principal of kind key"},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -546,7 +546,7 @@ func TestAccessMatrixHoldsTheGuardToTheCallersExpect(t *testing.T) {
 		t.Errorf("AccessMatrix passed an Expect naming a code the catalog lacks: %q", r.failures)
 	}
 	admitsNone := func(a httpwire.Access, c httpwiretest.Credential) errcode.Code {
-		if c.Kind == httpwiretest.None {
+		if c.Kind == httpwiretest.None || c.Kind == httpwiretest.KeyInvalid {
 			return ""
 		}
 		return matrixExpect(a, c)
@@ -556,5 +556,39 @@ func TestAccessMatrixHoldsTheGuardToTheCallersExpect(t *testing.T) {
 	})
 	if !r.failed(`"me.read"`, "no credential", "Expect admits it on a row that is not Public") {
 		t.Errorf("AccessMatrix passed an Expect admitting no credential on a Session row: %q", r.failures)
+	}
+	if !r.failed(`"me.read"`, "a revoked key", "Expect admits it on a row that is not Public") {
+		t.Errorf("AccessMatrix passed an Expect admitting a revoked key on a Session row: %q", r.failures)
+	}
+}
+
+// stepUpGuard is matrixGuard as a PersonGuard whose Person asks a
+// recently signed-in session for a full sign-in on any person-only action.
+type stepUpGuard struct{ matrixGuard }
+
+func (stepUpGuard) Person(ctx context.Context, _ string) error {
+	if p, _ := httpwire.PrincipalOf(ctx).Ext().(string); p == "recent" {
+		return &httpwire.Error{Code: codeRecentRequired, Message: "sign in again"}
+	}
+	return nil
+}
+
+// A refusal the guard answers after Admit, a PersonGuard's step-up, passes
+// where Expect names it.
+func TestAccessMatrixPassesAPersonGuardRefusal(t *testing.T) {
+	tb := matrixTable(t)
+	i := slices.IndexFunc(tb.Endpoints, func(ep httpwire.Endpoint) bool { return ep.Name == "security.save" })
+	tb.Endpoints[i].PersonActions = []string{"security_save"}
+	expect := func(a httpwire.Access, c httpwiretest.Credential) errcode.Code {
+		if a.PersonOnly && a.RecentAuth && c.Kind == httpwiretest.SessionRecent {
+			return codeRecentRequired
+		}
+		return matrixExpect(a, c)
+	}
+	r := record(t, func(rt testing.TB) {
+		httpwiretest.AccessMatrix(rt, tb, stepUpGuard{newMatrixGuard()}, matrixCredentials(), expect, matrixOptions(t)...)
+	})
+	for _, s := range r.failures {
+		t.Errorf("AccessMatrix failed a PersonGuard step-up Expect names: %s", s)
 	}
 }
