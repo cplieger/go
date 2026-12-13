@@ -91,7 +91,7 @@ func TestPanicAfterTheAnswerStartedAbortsIt(t *testing.T) {
 	var got any
 	func() {
 		defer func() { got = recover() }()
-		api.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/stream", nil))
+		api.ServeHTTP(rec, gatedRequest(http.MethodGet, "/api/stream", nil))
 	}()
 	if got != http.ErrAbortHandler {
 		t.Errorf("the caller saw %v, want http.ErrAbortHandler so the cut answer reads as cut", got)
@@ -114,7 +114,7 @@ func TestPanicErrAbortHandlerPassesThrough(t *testing.T) {
 	var got any
 	func() {
 		defer func() { got = recover() }()
-		r := httptest.NewRequest(http.MethodPost, "/api/archive", nil)
+		r := gatedRequest(http.MethodPost, "/api/archive", nil)
 		expectSession(r)
 		api.ServeHTTP(rec, r)
 	}()
@@ -167,7 +167,7 @@ func TestARefusalAfterEntryCannotSayNothingRan(t *testing.T) {
 			var got any
 			func() {
 				defer func() { got = recover() }()
-				r := httptest.NewRequest(tc.method, tc.target, nil)
+				r := gatedRequest(tc.method, tc.target, nil)
 				expectSession(r)
 				api.ServeHTTP(rec, r)
 			}()

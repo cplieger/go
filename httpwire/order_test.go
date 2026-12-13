@@ -2,6 +2,7 @@ package httpwire_test
 
 import (
 	"context"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -79,7 +80,27 @@ func request(method, target, body string, header ...string) *http.Request {
 		r.Header.Set("Content-Type", "application/json")
 	}
 	expectSession(r)
-	return r
+	return gated(r)
+}
+
+// gated marks r as passed by a gate, as httpserver's HTTPSGate does, unless
+// it carries the header Ungated, which it then drops.
+func gated(r *http.Request) *http.Request {
+	if r.Header.Get("Ungated") != "" {
+		r.Header.Del("Ungated")
+		return r
+	}
+	return r.WithContext(httpserver.WithTestAuthority(r.Context(), "example.com"))
+}
+
+// gatedRequest is httptest.NewRequest under gated.
+func gatedRequest(method, target string, body io.Reader) *http.Request {
+	return gated(httptest.NewRequest(method, target, body))
+}
+
+// gateHandler passes each request to h as gated does.
+func gateHandler(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { h.ServeHTTP(w, gated(r)) })
 }
 
 func answer(h http.Handler, r *http.Request) *httptest.ResponseRecorder {
@@ -88,12 +109,12 @@ func answer(h http.Handler, r *http.Request) *httptest.ResponseRecorder {
 	return rec
 }
 
-func TestCrossSiteWriteIsRefusedBeforeTheGuard(t *testing.T) {
+func TestUngatedWriteIsRefusedBeforeTheGuard(t *testing.T) {
 	t.Run("a table write row", func(t *testing.T) {
 		o := newOrderCase(t)
-		rec := answer(o.mustBuild(t), request(http.MethodPut, "/api/settings", `{"name":"x"}`, "Cookie", "sid=s1", "Sec-Fetch-Site", "cross-site"))
-		if env := envelopeOf(t, rec); rec.Code != http.StatusForbidden || env.Code != "cross_origin_refused" {
-			t.Errorf("answer %d %s, want 403 cross_origin_refused", rec.Code, env.Code)
+		rec := answer(o.mustBuild(t), request(http.MethodPut, "/api/settings", `{"name":"x"}`, "Ungated", "1"))
+		if env := envelopeOf(t, rec); rec.Code != http.StatusInternalServerError || env.Code != "internal_not_run" {
+			t.Errorf("answer %d %s, want 500 internal_not_run", rec.Code, env.Code)
 		}
 		if len(o.guarded) != 0 || len(o.handled) != 0 {
 			t.Errorf("the guard ran for %v and the handler for %v", o.guarded, o.handled)

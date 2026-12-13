@@ -90,7 +90,7 @@ func ExampleNew() {
 
 	for _, target := range []string{"/api/items/a1", "/api/items/" + strings.Repeat("x", 33)} {
 		rec := httptest.NewRecorder()
-		api.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, target, http.NoBody))
+		api.ServeHTTP(rec, gatedRequest(http.MethodGet, target, http.NoBody))
 		env, _ := httpwire.DecodeEnvelope(rec.Body.Bytes())
 		fmt.Println(rec.Code, env.Code, rec.Header().Get("Wire-Version") != "")
 	}

@@ -33,6 +33,7 @@ export const WIRE_CODES = [
   "invalid_path",
   "loopback_only",
   "method_not_allowed",
+  "non_canonical_path",
   "not_found",
   "outcome_unknown",
   "person_required",

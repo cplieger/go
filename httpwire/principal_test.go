@@ -200,7 +200,7 @@ func TestPublicRowsReadNoAccount(t *testing.T) {
 			if tc.edit != nil {
 				tc.edit(c)
 			}
-			r := httptest.NewRequest(tc.method, tc.path, nil)
+			r := gatedRequest(tc.method, tc.path, nil)
 			expect := hintA
 			if tc.code != "" {
 				expect = hintB
@@ -280,7 +280,7 @@ func TestTheBinderWritesEveryAdmission(t *testing.T) {
 			c, runs, _ := principalCase(t, g)
 			c.opts["logger"] = httpwire.WithLogger(slog.New(&logSink{}))
 			rec := httptest.NewRecorder()
-			c.mustBuild(t).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, tc.path, nil))
+			c.mustBuild(t).ServeHTTP(rec, gatedRequest(http.MethodGet, tc.path, nil))
 			if rec.Code != tc.status {
 				t.Fatalf("status %d, want %d: %s", rec.Code, tc.status, rec.Body)
 			}
@@ -327,7 +327,7 @@ func TestAKeyRefusedOnAPersonOnlyRow(t *testing.T) {
 		ran.Add(1)
 		return httpwire.None{}, nil
 	})
-	r := httptest.NewRequest(http.MethodPut, "/api/settings", strings.NewReader(`{}`))
+	r := gatedRequest(http.MethodPut, "/api/settings", strings.NewReader(`{}`))
 	r.Header.Set("Content-Type", "application/json")
 	r.Header.Set("If-Match", fixtureIfMatch)
 	rec := httptest.NewRecorder()
@@ -344,27 +344,25 @@ func TestAdmitIsCalledOncePerRequestReachingIt(t *testing.T) {
 		build func() *http.Request
 		calls int64
 	}{
-		"a read":       {func() *http.Request { return httptest.NewRequest(http.MethodGet, "/api/jobs", nil) }, 1},
-		"a Public row": {func() *http.Request { return httptest.NewRequest(http.MethodGet, "/api/sso", nil) }, 1},
+		"a read":       {func() *http.Request { return gatedRequest(http.MethodGet, "/api/jobs", nil) }, 1},
+		"a Public row": {func() *http.Request { return gatedRequest(http.MethodGet, "/api/sso", nil) }, 1},
 		"a refused request": {func() *http.Request {
-			r := httptest.NewRequest(http.MethodGet, "/api/jobs", nil)
+			r := gatedRequest(http.MethodGet, "/api/jobs", nil)
 			r.Header.Set("Refuse", "1")
 			return r
 		}, 1},
 		"below the client floor": {func() *http.Request {
-			r := httptest.NewRequest(http.MethodGet, "/api/jobs", nil)
+			r := gatedRequest(http.MethodGet, "/api/jobs", nil)
 			r.Header.Set("Fixture-Version", "0")
 			return r
 		}, 0},
-		"a cross-origin write": {func() *http.Request {
+		"an ungated write": {func() *http.Request {
 			r := httptest.NewRequest(http.MethodPut, "/api/settings", strings.NewReader(`{}`))
 			r.Header.Set("Content-Type", "application/json")
-			r.Header.Set("Cookie", "sid=s1")
-			r.Header.Set("Sec-Fetch-Site", "cross-site")
 			return r
 		}, 0},
-		"no route":       {func() *http.Request { return httptest.NewRequest(http.MethodGet, "/api/nothing", nil) }, 0},
-		"another method": {func() *http.Request { return httptest.NewRequest(http.MethodPut, "/api/jobs", nil) }, 0},
+		"no route":       {func() *http.Request { return gatedRequest(http.MethodGet, "/api/nothing", nil) }, 0},
+		"another method": {func() *http.Request { return gatedRequest(http.MethodPut, "/api/jobs", nil) }, 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var calls atomic.Int64
@@ -408,7 +406,7 @@ func TestAdmitIsToldWhetherTheRowHolds(t *testing.T) {
 	c, _, _ := principalCase(t, g)
 	api := c.mustBuild(t)
 	for _, path := range []string{"/api/jobs", "/api/jobs/x", "/api/sso", "/api/events/wait", "/api/stream"} {
-		r := httptest.NewRequest(http.MethodGet, path, nil)
+		r := gatedRequest(http.MethodGet, path, nil)
 		api.ServeHTTP(httptest.NewRecorder(), r)
 	}
 	want := map[string]bool{"jobs.all": false, "jobs.get": false, "auth.sso": false, "events.wait": true, "live.stream": true}
@@ -442,7 +440,7 @@ func TestAdmitSeesACopy(t *testing.T) {
 	}))
 	api := c.mustBuild(t)
 	for range 2 {
-		r := httptest.NewRequest(http.MethodPost, "/api/archive", strings.NewReader("x"))
+		r := gatedRequest(http.MethodPost, "/api/archive", strings.NewReader("x"))
 		r.Header.Set("Account-Expect", `"`+hintA+`"`)
 		rec := httptest.NewRecorder()
 		api.ServeHTTP(rec, r)
@@ -473,7 +471,7 @@ func TestTheRowRunsUnderTheAdmissionsContext(t *testing.T) {
 			got = ctx.Value(ctxKey{})
 			return []job{}, nil
 		})
-		c.mustBuild(t).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/jobs", nil))
+		c.mustBuild(t).ServeHTTP(httptest.NewRecorder(), gatedRequest(http.MethodGet, "/api/jobs", nil))
 		if got != "guard" {
 			t.Errorf("the handler's context holds %v, want the admission's value", got)
 		}
@@ -503,7 +501,7 @@ func TestTheRowRunsUnderTheAdmissionsContext(t *testing.T) {
 			api := c.mustBuild(t)
 			done := make(chan struct{})
 			go func() {
-				api.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, path, nil))
+				api.ServeHTTP(httptest.NewRecorder(), gatedRequest(http.MethodGet, path, nil))
 				close(done)
 			}()
 			close(revoke)
@@ -551,7 +549,7 @@ func TestAHoldingRowRunsOnlyUnderItsHoldsContext(t *testing.T) {
 				got = append(got, r.Context().Value(ctxKey{}))
 				w.Header().Set("Content-Type", "text/event-stream")
 			}))
-			r := httptest.NewRequest(http.MethodGet, tc.path, nil)
+			r := gatedRequest(http.MethodGet, tc.path, nil)
 			r = r.WithContext(context.WithValue(r.Context(), ctxKey{}, "request"))
 			rec := httptest.NewRecorder()
 			c.mustBuild(t).ServeHTTP(rec, r)
@@ -582,7 +580,7 @@ func TestPrincipalOf(t *testing.T) {
 	t.Run("a session row", func(t *testing.T) {
 		c, _, ran := principalCase(t, g)
 		c.opts["cursorOwner"] = httpwire.WithCursorOwner(func(p httpwire.Principal) string { return "u:" + p.Credential() })
-		c.mustBuild(t).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/jobs", nil))
+		c.mustBuild(t).ServeHTTP(httptest.NewRecorder(), gatedRequest(http.MethodGet, "/api/jobs", nil))
 		p := ran.Load()
 		if p == nil || p.Kind() != httpwire.ShapeSession || p.Credential() != "s:1" || p.Hint() != hintA || p.Owner() != "u:s:1" || p.Ext() != "ext" {
 			t.Errorf("PrincipalOf = %+v, want the admitted session with owner u:s:1", p)
@@ -590,7 +588,7 @@ func TestPrincipalOf(t *testing.T) {
 	})
 	t.Run("a Public row", func(t *testing.T) {
 		c, _, ran := principalCase(t, g)
-		r := httptest.NewRequest(http.MethodGet, "/api/sso", nil)
+		r := gatedRequest(http.MethodGet, "/api/sso", nil)
 		r.AddCookie(&http.Cookie{Name: "sid", Value: "stale"})
 		r.Header.Set("Authorization", "Bearer k")
 		c.mustBuild(t).ServeHTTP(httptest.NewRecorder(), r)
@@ -614,7 +612,7 @@ func TestPrincipalOf(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		api.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/sso", nil))
+		api.ServeHTTP(httptest.NewRecorder(), gatedRequest(http.MethodGet, "/api/sso", nil))
 		if got == nil || got.Kind() != httpwire.ShapeAnonymous {
 			t.Errorf("PrincipalOf = %+v, want Anonymous", got)
 		}
@@ -678,7 +676,7 @@ func TestATwoMethodGuardStandsAlone(t *testing.T) {
 		}
 	}
 	rec := httptest.NewRecorder()
-	api.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/jobs", nil))
+	api.ServeHTTP(rec, gatedRequest(http.MethodGet, "/api/jobs", nil))
 	if rec.Code != http.StatusOK {
 		t.Errorf("answered %d %s, want 200", rec.Code, rec.Body)
 	}
@@ -705,7 +703,7 @@ func TestTheKeyRateChargesTheKeysCredential(t *testing.T) {
 		key    string
 		status int
 	}{{"a", 200}, {"a", 429}, {"b", 200}, {"", 200}, {"", 200}} {
-		r := httptest.NewRequest(http.MethodGet, "/api/jobs/x", nil)
+		r := gatedRequest(http.MethodGet, "/api/jobs/x", nil)
 		r.Header.Set("Key", tc.key)
 		rec := httptest.NewRecorder()
 		api.ServeHTTP(rec, r)
@@ -744,7 +742,7 @@ func TestASealedHandleFollowsTheCredential(t *testing.T) {
 	})
 	api := c.mustBuild(t)
 	for _, as := range []string{"s:1 " + hintA, "s:1 " + hintB, "s:2 " + hintA} {
-		r := httptest.NewRequest(http.MethodGet, "/api/jobs", nil)
+		r := gatedRequest(http.MethodGet, "/api/jobs", nil)
 		r.Header.Set("As", as)
 		api.ServeHTTP(httptest.NewRecorder(), r)
 	}

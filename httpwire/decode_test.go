@@ -548,12 +548,12 @@ func TestDecodeHandsARawRowItsCheckedBody(t *testing.T) {
 // a Raw row that reads its own body takes whatever type it is sent.
 func TestBodyMediaTypeRefusals(t *testing.T) {
 	post := func(api http.Handler, target, body, ct string) *httptest.ResponseRecorder {
-		r := httptest.NewRequest(http.MethodPost, target, strings.NewReader(body))
+		r := gatedRequest(http.MethodPost, target, strings.NewReader(body))
 		if ct != "" {
 			r.Header.Set("Content-Type", ct)
 		}
 		rec := httptest.NewRecorder()
-		api.ServeHTTP(rec, r)
+		api.ServeHTTP(rec, gated(r))
 		return rec
 	}
 	for name, ct := range map[string]string{

@@ -130,7 +130,7 @@ var serverPreLookup = map[errcode.Code]bool{
 	codeCrossOrigin: true, "host_not_allowed": false, "loopback_only": false, codeMethod: false,
 	"not_found": false, "rate_limited": true, "too_many_auth_failures": true,
 	"bad_request": false, "internal_error": false, "precondition_failed": false, "timeout": false, "ui_unbuilt": false,
-	"auth_https_required": true, "forwarded_proto_required": true,
+	"auth_https_required": true, "forwarded_proto_required": true, "non_canonical_path": true,
 }
 
 // Spec is one code's catalog entry. PreLookup marks a code answered before

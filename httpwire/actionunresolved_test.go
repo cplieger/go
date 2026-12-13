@@ -49,7 +49,7 @@ func TestActionUnresolvedAnswers(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			rec := httptest.NewRecorder()
-			newCatalog(t).WriteError(rec, httptest.NewRequest(http.MethodPost, "/api/imports/run", nil), tc.err)
+			newCatalog(t).WriteError(rec, gatedRequest(http.MethodPost, "/api/imports/run", nil), tc.err)
 			env := envelopeOf(t, rec)
 			if rec.Code != tc.status || env.Code != tc.code {
 				t.Fatalf("answered %d %q, want %d %q", rec.Code, env.Code, tc.status, tc.code)

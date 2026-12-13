@@ -157,7 +157,7 @@ func unionOf(t *Table, ep *Endpoint, guardCodes func(Access) []errcode.Code) []e
 	u.addIf(ep.Keyed, keyedUnion...)
 	u.addIf(!ep.Keyed, codeKeyUnsupported)
 	u.addIf(write, codeWire)
-	u.addIf(write && mountsCrossOrigin(t), codeCrossOrigin)
+	u.addIf(write && gateChecksWrites(t), codeCrossOrigin)
 	if len(ep.PersonActions) > 0 {
 		u.add(codePerson)
 		if guardCodes != nil {

@@ -64,7 +64,7 @@ func TestCachePolicy(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			api := cacheAPI(t, cacheHandler(tc.set))
-			r := httptest.NewRequest(http.MethodGet, tc.path, nil)
+			r := gatedRequest(http.MethodGet, tc.path, nil)
 			r.Header.Set("Want", tc.want)
 			if tc.want == "304" {
 				r.Header.Set("If-None-Match", `"v1"`)

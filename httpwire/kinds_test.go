@@ -111,7 +111,7 @@ func TestInformationalStatusPassesThrough(t *testing.T) {
 		w.WriteHeader(http.StatusEarlyHints)
 		w.WriteHeader(http.StatusCreated)
 	})
-	srv := httptest.NewServer(api)
+	srv := httptest.NewServer(gateHandler(api))
 	defer srv.Close()
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+"/api/archive", http.NoBody)
 	if err != nil {
@@ -176,7 +176,7 @@ func rawWriteAPI(t *testing.T, h http.HandlerFunc) (*httpwire.API, *int) {
 
 // exportUpload is a bytes request to the Raw write row.
 func exportUpload(body string) *http.Request {
-	r := httptest.NewRequest(http.MethodPost, "/api/archive", strings.NewReader(body))
+	r := gatedRequest(http.MethodPost, "/api/archive", strings.NewReader(body))
 	expectSession(r)
 	r.Header.Set("Content-Type", "application/octet-stream")
 	return r

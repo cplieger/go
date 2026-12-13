@@ -100,7 +100,7 @@ func TestConditionalRowLogsAnAnswerOffItsRule(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			api, sink := conditionalAPI(t, answers)
-			r := httptest.NewRequest(http.MethodGet, tc.path, nil)
+			r := gatedRequest(http.MethodGet, tc.path, nil)
 			r.Header.Set("Want", tc.want)
 			if tc.ifNoneMatch != "" {
 				r.Header.Set("If-None-Match", tc.ifNoneMatch)

@@ -139,7 +139,7 @@ func TestBinderLogsNoErrorText(t *testing.T) {
 			prev := slog.Default()
 			slog.SetDefault(slog.New(sink))
 			t.Cleanup(func() { slog.SetDefault(prev) })
-			c.WriteError(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil), &httpwire.Error{Code: "arr_leaky", Message: "x", Detail: leakyDetail{}})
+			c.WriteError(httptest.NewRecorder(), gatedRequest(http.MethodGet, "/", nil), &httpwire.Error{Code: "arr_leaky", Message: "x", Detail: leakyDetail{}})
 			return sink.all()
 		}, []string{"ERROR", "code=arr_leaky", "*json.MarshalerError"}},
 		"a body that does not decode": {func(t *testing.T) []string {
@@ -189,7 +189,7 @@ func catalogLines(t *testing.T, c *httpwire.Catalog, e *httpwire.Error) []string
 	slog.SetDefault(slog.New(sink))
 	t.Cleanup(func() { slog.SetDefault(prev) })
 	rec := httptest.NewRecorder()
-	c.WriteError(rec, httptest.NewRequest(http.MethodGet, "/", nil), e)
+	c.WriteError(rec, gatedRequest(http.MethodGet, "/", nil), e)
 	return append(sink.all(), "response "+rec.Body.String())
 }
 

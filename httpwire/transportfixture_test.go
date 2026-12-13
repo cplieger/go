@@ -662,7 +662,7 @@ func sendCase(api http.Handler, c *transportCase, version string, body []byte, b
 	if body == nil && c.Spec.Body != nil {
 		body = c.Spec.Body.Value
 	}
-	r := httptest.NewRequest(q.Method, q.Path, bytes.NewReader(body))
+	r := gatedRequest(q.Method, q.Path, bytes.NewReader(body))
 	for k, v := range q.Headers {
 		if k == "Wire-Version" && c.last().Code != "wire_mismatch" {
 			v = version
@@ -868,11 +868,11 @@ func TestTransportConditionalReadIsTheBinders(t *testing.T) {
 	s := &transportServer{a: &transportAnswer{Kind: "answer", Status: http.StatusOK, Data: json.RawMessage(`"hello"`)}}
 	api, version := transportAPI(t, s)
 	rec := httptest.NewRecorder()
-	api.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/files/f1", nil))
+	api.ServeHTTP(rec, gatedRequest(http.MethodGet, "/api/files/f1", nil))
 	if rec.Code != http.StatusOK || rec.Header().Get("ETag") != transportFileTag {
 		t.Fatalf("GET = %d with ETag %q, want 200 with %s", rec.Code, rec.Header().Get("ETag"), transportFileTag)
 	}
-	r := httptest.NewRequest(http.MethodGet, "/api/files/f1", nil)
+	r := gatedRequest(http.MethodGet, "/api/files/f1", nil)
 	r.Header.Set("If-None-Match", transportFileTag)
 	rec = httptest.NewRecorder()
 	api.ServeHTTP(rec, r)

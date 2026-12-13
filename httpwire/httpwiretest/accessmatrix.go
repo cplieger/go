@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/httpwire/internal/wirelink"
 )
@@ -189,7 +190,7 @@ var wildcard = regexp.MustCompile(`\{[^}]*\}`)
 func (m *matrix) cell(ep *httpwire.Endpoint, c Credential) {
 	m.t.Helper()
 	path := wildcard.ReplaceAllString(wirelink.FullPath(m.prefix, ep), "x")
-	r := c.Apply(httptest.NewRequestWithContext(m.t.Context(), ep.Method, "https://example.com"+path, nil))
+	r := c.Apply(httptest.NewRequestWithContext(httpserver.WithTestAuthority(m.t.Context(), "example.com"), ep.Method, "https://example.com"+path, nil))
 	m.accountExpect(ep, c, r)
 	m.ran = nil
 	rec := httptest.NewRecorder()

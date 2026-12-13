@@ -240,7 +240,7 @@ func TestHeadersDecode(t *testing.T) {
 	})
 	t.Run("a header name in any case", func(t *testing.T) {
 		h := newHeaderAPI(t)
-		srv := httptest.NewServer(h.api)
+		srv := httptest.NewServer(gateHandler(h.api))
 		t.Cleanup(srv.Close)
 		r, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+"/api/agents", nil)
 		if err != nil {

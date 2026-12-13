@@ -3,7 +3,6 @@ package httpwire_test
 import (
 	"context"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
@@ -90,7 +89,7 @@ func TestRequestIDIsTheRequestsOwn(t *testing.T) {
 	})
 	for name, bad := range map[string]string{"a newline": "a\nb", "a space": "a b", "65 bytes": strings.Repeat("a", 65)} {
 		t.Run("an inbound id with "+name+" is replaced", func(t *testing.T) {
-			r := httptest.NewRequest(http.MethodGet, "/api/jobs", nil)
+			r := gatedRequest(http.MethodGet, "/api/jobs", nil)
 			r.Header[httpserver.HeaderRequestID] = []string{bad}
 			rec := answer(api, r)
 			got := rec.Header().Get(httpserver.HeaderRequestID)

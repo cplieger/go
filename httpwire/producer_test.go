@@ -39,7 +39,7 @@ func producerAPI(t *testing.T, edit func(*httpwire.Table), h http.HandlerFunc) (
 // a client receives, and answers its client.
 func serveOver(t *testing.T, api http.Handler) (*httptest.Server, *http.Client) {
 	t.Helper()
-	srv := httptest.NewServer(api)
+	srv := httptest.NewServer(gateHandler(api))
 	srv.Config.ErrorLog = nil
 	t.Cleanup(srv.Close)
 	return srv, srv.Client()
@@ -252,7 +252,7 @@ func TestAHeadWaitsForTheProducer(t *testing.T) {
 		_ = http.NewResponseController(w).Flush()
 		panic("the poster failed after its headers")
 	})
-	srv := httptest.NewServer(api)
+	srv := httptest.NewServer(gateHandler(api))
 	srv.Config.ErrorLog = nil
 	t.Cleanup(srv.Close)
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodHead, srv.URL+"/api/poster", http.NoBody)

@@ -148,7 +148,7 @@ func newRequestKinds(t *testing.T) *requestKindFixture {
 
 // upload sends body as media, with no Content-Length when unannounced.
 func (f *requestKindFixture) upload(target, body, media string, unannounced bool) *httptest.ResponseRecorder {
-	r := httptest.NewRequest(http.MethodPost, target, strings.NewReader(body))
+	r := gatedRequest(http.MethodPost, target, strings.NewReader(body))
 	expectSession(r)
 	if unannounced {
 		r.Body, r.ContentLength = io.NopCloser(io.MultiReader(strings.NewReader(body))), -1

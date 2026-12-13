@@ -86,7 +86,7 @@ func TestRowSchemes(t *testing.T) {
 	}
 	for path, scheme := range map[string]string{"/v1/enrol": "enrol_token", "/v1/renew": "host_cert"} {
 		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, path, http.NoBody)
+		req := gatedRequest(http.MethodPost, path, http.NoBody)
 		expectSession(req)
 		req.Header.Set("Sec-Fetch-Site", "same-origin")
 		req.Header.Set("Scheme", scheme)

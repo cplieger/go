@@ -196,7 +196,7 @@ func TestAnArrivalWhoseContextEndedRunsNothing(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	rec := httptest.NewRecorder()
-	kf.api.ServeHTTP(rec, kf.request(http.MethodPost, "/api/jobs/quick", `{"kind":"a","size":1}`, testKey("e")).WithContext(ctx))
+	kf.api.ServeHTTP(rec, gated(kf.request(http.MethodPost, "/api/jobs/quick", `{"kind":"a","size":1}`, testKey("e")).WithContext(ctx)))
 	if codeOf(t, rec) != "internal_not_run" || kf.runsOf("jobs.quick") != 0 {
 		t.Errorf("answered %q after %d runs, want internal_not_run with no run", codeOf(t, rec), kf.runsOf("jobs.quick"))
 	}

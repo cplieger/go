@@ -199,7 +199,7 @@ func (s *setPages) get(query, cursor string) *httptest.ResponseRecorder {
 	if cursor != "" {
 		target += "&cursor=" + url.QueryEscape(cursor)
 	}
-	r := httptest.NewRequest(http.MethodGet, target, nil)
+	r := gatedRequest(http.MethodGet, target, nil)
 	r.Header.Set("Principal", sessionA)
 	return answer(s.api, r)
 }
@@ -287,7 +287,7 @@ func TestSetAnswer(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	r := httptest.NewRequest(http.MethodGet, "/api/tags", nil)
+	r := gatedRequest(http.MethodGet, "/api/tags", nil)
 	r.Header.Set("Principal", sessionA)
 	res := answer(api, r)
 	want := `{"tags":["a","b"],"order":["b","a","b"],"groups":[{"tags":["a","b"]}],"maybe":["a","b"],"by_name":{"x":["a","b"]},"nums":[10,9]}`

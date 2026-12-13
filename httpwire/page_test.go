@@ -311,7 +311,7 @@ func scanPage[P, Q, H any](keys []uint64, c httpwire.Call[P, Q, noB, H]) (httpwi
 }
 
 func (s *pageStore) get(target, principal string) *httptest.ResponseRecorder {
-	r := httptest.NewRequest(http.MethodGet, target, nil)
+	r := gatedRequest(http.MethodGet, target, nil)
 	if principal != "" {
 		r.Header.Set("Principal", principal)
 	}
@@ -697,7 +697,7 @@ func TestCursorRefusesAnotherPath(t *testing.T) {
 func TestCursorRefusesAnotherHeader(t *testing.T) {
 	s := newPageStore(t, 10)
 	get := func(target, scope string) *httptest.ResponseRecorder {
-		r := httptest.NewRequest(http.MethodGet, target, nil)
+		r := gatedRequest(http.MethodGet, target, nil)
 		r.Header.Set("Principal", sessionA)
 		if scope != "" {
 			r.Header.Set("X-Scope", scope)

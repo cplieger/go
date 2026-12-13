@@ -39,6 +39,8 @@ var serverPreLookupWant = map[errcode.Code]bool{
 	// The listener's gates answer both before any route.
 	"auth_https_required":      true,
 	"forwarded_proto_required": true,
+	// CanonicalPaths answers it before any route (canonicalpaths.go, dev.33).
+	"non_canonical_path": true,
 }
 
 // PreLookup says nothing ran, so it implies NoEffect for every code a new

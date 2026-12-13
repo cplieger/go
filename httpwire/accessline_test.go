@@ -57,11 +57,11 @@ func TestRefusalCodeOnTheAccessLine(t *testing.T) {
 		r    func() *http.Request
 		want string
 	}{
-		"a cross-site write": {func() *http.Request { return exportWrite("Cookie", "sid=s1", "Sec-Fetch-Site", "cross-site") }, "cross_origin_refused"},
-		"a malformed body":   {func() *http.Request { return request(http.MethodPut, "/api/settings", `{`) }, "bad_body"},
-		"a guard refusal":    {func() *http.Request { return request(http.MethodGet, "/api/jobs", "", hGuard, "auth_required") }, "auth_required"},
-		"an unknown path":    {func() *http.Request { return request(http.MethodGet, "/api/nothing/here", "") }, "not_found"},
-		"a 200":              {func() *http.Request { return request(http.MethodGet, "/api/jobs", "") }, ""},
+		"an ungated write": {func() *http.Request { return exportWrite("Ungated", "1") }, "internal_not_run"},
+		"a malformed body": {func() *http.Request { return request(http.MethodPut, "/api/settings", `{`) }, "bad_body"},
+		"a guard refusal":  {func() *http.Request { return request(http.MethodGet, "/api/jobs", "", hGuard, "auth_required") }, "auth_required"},
+		"an unknown path":  {func() *http.Request { return request(http.MethodGet, "/api/nothing/here", "") }, "not_found"},
+		"a 200":            {func() *http.Request { return request(http.MethodGet, "/api/jobs", "") }, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			tc := newCase(t)

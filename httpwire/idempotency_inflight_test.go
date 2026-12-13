@@ -60,7 +60,7 @@ func TestAnArrivalOnAClaimAnswersInFlight_Concurrent(t *testing.T) {
 				first := httptest.NewRecorder()
 				var wg sync.WaitGroup
 				wg.Go(func() {
-					kf.api.ServeHTTP(first, kf.request(http.MethodPost, "/api/jobs/quick", `{"kind":"a","size":1}`, testKey("j")).WithContext(ctx))
+					kf.api.ServeHTTP(first, gated(kf.request(http.MethodPost, "/api/jobs/quick", `{"kind":"a","size":1}`, testKey("j")).WithContext(ctx)))
 				})
 				time.Sleep(20 * time.Second)
 				start := time.Now()
@@ -296,7 +296,7 @@ func TestKeyedHandlerContextEndsAtTheRowDeadline(t *testing.T) {
 				ctx, cancel := tc.ctx(t.Context())
 				defer cancel()
 				rec := httptest.NewRecorder()
-				kf.api.ServeHTTP(rec, kf.request(http.MethodPost, "/api/jobs/quick", `{"kind":"a","size":1}`, testKey("d")).WithContext(ctx))
+				kf.api.ServeHTTP(rec, gated(kf.request(http.MethodPost, "/api/jobs/quick", `{"kind":"a","size":1}`, testKey("d")).WithContext(ctx)))
 				if left != tc.want {
 					t.Errorf("the handler's context ended after %v, want %v", left, tc.want)
 				}
@@ -367,7 +367,7 @@ func TestARunWhoseClientLeftCommitsNothing(t *testing.T) {
 					cancel()
 				}()
 				left := httptest.NewRecorder()
-				kf.api.ServeHTTP(left, kf.request(http.MethodPost, "/api/jobs/quick", `{"kind":"a","size":1}`, testKey("k")).WithContext(ctx))
+				kf.api.ServeHTTP(left, gated(kf.request(http.MethodPost, "/api/jobs/quick", `{"kind":"a","size":1}`, testKey("k")).WithContext(ctx)))
 				if strings.Contains(left.Body.String(), "late") {
 					t.Errorf("the run whose client left answered %q", left.Body)
 				}

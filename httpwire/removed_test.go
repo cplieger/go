@@ -568,3 +568,14 @@ func TestNoRecoveredReflectiveCall(t *testing.T) {
 		}
 	}
 }
+
+// httpserver's gates are the one cross-origin check, so httpwire keeps no
+// origin list and mounts no check of its own.
+func TestOwnCrossOriginCheckIsGone(t *testing.T) {
+	declared := packageDecls(t)
+	for _, name := range []string{"WithOrigins", "mountsCrossOrigin", "credentialCookies"} {
+		if path, ok := declared[name]; ok {
+			t.Errorf("%s: %s is still declared", path, name)
+		}
+	}
+}

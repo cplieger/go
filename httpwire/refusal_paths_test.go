@@ -253,12 +253,17 @@ var driveTargets = map[string]rowTarget{
 var notDriven = map[string]map[errcode.Code]string{
 	"*": {"host_not_allowed": "httpserver's host check answers it in front of the API"},
 	"jobs.start": {
-		"internal_error": "a Keyed row settles every fault after its handler ran as outcome_unknown; the code is every row's",
+		"internal_error":       "a Keyed row settles every fault after its handler ran as outcome_unknown; the code is every row's",
+		"cross_origin_refused": gateAnswers,
 	},
+	"settings.save":  {"cross_origin_refused": gateAnswers},
+	"archive.export": {"cross_origin_refused": gateAnswers},
 	"auth.sso": {
 		"internal_error": "a Public Redirect row's handler writes its own answer and no credential is read; the code is every row's",
 	},
 }
+
+const gateAnswers = "httpserver's gate answers it in front of the API"
 
 // drove records the codes each row answered.
 type drove struct {
@@ -378,7 +383,7 @@ func driveEveryRow(d *drove, ep httpwire.Endpoint) {
 		d.send(ep.Name, "wire_mismatch", header("Wire-Version", "other"))
 	}
 	if write {
-		d.send(ep.Name, "cross_origin_refused", header("Cookie", "sid=s1", "Sec-Fetch-Site", "cross-site"))
+		d.send(ep.Name, "internal_not_run", header("Ungated", "1"))
 	}
 	for _, code := range guardCodes(ep.Access) {
 		d.send(ep.Name, code, header(hGuard, string(code)))

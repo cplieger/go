@@ -174,7 +174,7 @@ func TestHoldReleasesOnce(t *testing.T) {
 			if c.answer != nil {
 				f.answer = c.answer(cancel)
 			}
-			answer(f.api, nudgeRequest(c.body, c.header...).WithContext(ctx))
+			answer(f.api, gated(nudgeRequest(c.body, c.header...).WithContext(ctx)))
 			if f.runs != c.runs || f.releases != c.releases {
 				t.Errorf("%d handler entries and %d releases, want %d and %d", f.runs, f.releases, c.runs, c.releases)
 			}

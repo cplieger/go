@@ -513,7 +513,7 @@ func (fixtureFeed) Position(*http.Request, []string) string { return `store=1;ep
 // request builds a request, with a Principal header unless p is "".
 func request(t testing.TB, method, target, p string) *http.Request {
 	t.Helper()
-	r := httptest.NewRequestWithContext(t.Context(), method, target, nil)
+	r := httptest.NewRequestWithContext(httpserver.WithTestAuthority(t.Context(), "example.com"), method, target, nil)
 	if p != "" {
 		setPrincipal(r, p)
 	}

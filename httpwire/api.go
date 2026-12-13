@@ -14,6 +14,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/cplieger/go/errcode"
@@ -38,10 +39,7 @@ type API struct {
 	// link is the Link field line every answer carries, "" when the table
 	// mounts no description row.
 	link string
-	// cookies are the table's cookie schemes' cookie names, which
-	// CrossOrigin checks a write for.
-	cookies []string
-	o       options
+	o    options
 }
 
 // New checks t against its bindings and options and builds its API. Its
@@ -75,7 +73,7 @@ func New(t *Table, bs []Binding, opts ...Option) (*API, error) {
 	}
 	a := &API{
 		table: d, logger: o.logger, sealer: s, version: WireVersion(o.schema), link: link, o: o, mux: http.NewServeMux(),
-		idem: newKeyedRuns(o.idem, lim), cookies: credentialCookies(d.Schemes),
+		idem: newKeyedRuns(o.idem, lim),
 	}
 	for i := range d.Endpoints {
 		ep := &d.Endpoints[i]
@@ -193,25 +191,54 @@ func (a *API) allowed(r *http.Request) string {
 	return strings.Join(allow, ", ")
 }
 
-// mountsCrossOrigin reports whether the binder mounts httpserver.CrossOrigin
-// on t's writes, and so whether a write row's union holds
-// cross_origin_refused: exactly when t has a SchemeAPIKeyCookie scheme.
-func mountsCrossOrigin(t *Table) bool { return len(credentialCookies(t.Schemes)) > 0 }
-
-// credentialCookies answers the Param of every SchemeAPIKeyCookie scheme,
-// in table order.
-func credentialCookies(schemes []Scheme) []string {
-	var names []string
-	for _, s := range schemes {
-		if s.Kind == SchemeAPIKeyCookie {
-			names = append(names, s.Param)
-		}
-	}
-	return names
+// CredentialNames names the credentials a browser attaches to the table's
+// requests by itself: every SchemeAPIKeyCookie scheme's cookie, in table
+// order, and EveryWrite when the table has a SchemeMutualTLS scheme. An app
+// merges it with its own names into httpserver's GateConfig.CredentialNames,
+// so the gate checks those writes for cross-origin.
+func (a *API) CredentialNames() httpserver.CredentialNames {
+	return credentialNames(a.table)
 }
 
-// rowHandler is ep's handler under the binder's order: the cross-origin
-// check on a write when the table has a cookie scheme, admission, the
+func credentialNames(t *Table) httpserver.CredentialNames {
+	var n httpserver.CredentialNames
+	for _, s := range t.Schemes {
+		switch s.Kind {
+		case SchemeAPIKeyCookie:
+			n.Cookies = append(n.Cookies, s.Param)
+		case SchemeMutualTLS:
+			n.EveryWrite = true
+		}
+	}
+	return n
+}
+
+// gateChecksWrites reports whether the gate checks t's writes for
+// cross-origin, and so whether a write row's union holds
+// cross_origin_refused and the binder refuses an ungated write.
+func gateChecksWrites(t *Table) bool {
+	n := credentialNames(t)
+	return len(n.Cookies) > 0 || n.EveryWrite
+}
+
+// gated answers internal_not_run, logged once for ep, to a write no gate
+// passed, since then nothing checked it for cross-origin.
+func (a *API) gated(ep *Endpoint, next http.Handler) http.Handler {
+	var once sync.Once
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if host, _ := httpserver.MatchedAuthority(r.Context()); host != "" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		once.Do(func() {
+			a.log().ErrorContext(r.Context(), "httpwire: a write reached the API with no HTTPSGate or HTTPGate in front", attrRow, ep.Name, attrCode, codeNotRun)
+		})
+		a.table.Catalog.WriteError(w, r, &Error{Code: codeNotRun, Message: notRunMessage})
+	})
+}
+
+// rowHandler is ep's handler under the binder's order: the gate check on a
+// write when the gate checks the table's writes, admission, the
 // expected account, the key rate, the hold on a Held row, then the wire
 // version on a write, decoding and the handler. So a refused principal is
 // never decoded and a key over its rate costs no decode.
@@ -227,10 +254,8 @@ func (a *API) rowHandler(ep *Endpoint, b *Binding) http.Handler {
 		h = a.keyRate(h)
 	}
 	h = a.admit(ep, a.expected(ep, h))
-	if isWrite(ep.Method) && mountsCrossOrigin(a.table) {
-		h = httpserver.CrossOrigin(h, a.table.Catalog.Responder(), httpserver.CrossOriginConfig{
-			Origins: a.o.origins, CredentialCookies: a.cookies,
-		})
+	if isWrite(ep.Method) && gateChecksWrites(a.table) {
+		h = a.gated(ep, h)
 	}
 	if ep.Kind == Raw {
 		h = a.http11(h)

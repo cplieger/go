@@ -238,12 +238,12 @@ func serve(api http.Handler, method, target, body string) *httptest.ResponseReco
 	if body != "" {
 		rd = strings.NewReader(body)
 	}
-	r := httptest.NewRequest(method, target, rd)
+	r := gatedRequest(method, target, rd)
 	if method != http.MethodGet && method != http.MethodHead {
 		r.Header.Set("Content-Type", "application/json")
 	}
 	rec := httptest.NewRecorder()
-	api.ServeHTTP(rec, r)
+	api.ServeHTTP(rec, gated(r))
 	return rec
 }
 
@@ -254,13 +254,13 @@ func serveSession(api http.Handler, method, target, body string) *httptest.Respo
 	if body != "" {
 		rd = strings.NewReader(body)
 	}
-	r := httptest.NewRequest(method, target, rd)
+	r := gatedRequest(method, target, rd)
 	if method != http.MethodGet && method != http.MethodHead {
 		r.Header.Set("Content-Type", "application/json")
 	}
 	expectSession(r)
 	rec := httptest.NewRecorder()
-	api.ServeHTTP(rec, r)
+	api.ServeHTTP(rec, gated(r))
 	return rec
 }
 

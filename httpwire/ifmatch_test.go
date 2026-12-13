@@ -110,7 +110,7 @@ func newNoteStore(t *testing.T) *noteStore {
 // serveIfMatch answers one request carrying each value as its own If-Match
 // line.
 func serveIfMatch(api http.Handler, method, target, body string, ifMatch ...string) *httptest.ResponseRecorder {
-	r := httptest.NewRequest(method, target, strings.NewReader(body))
+	r := gatedRequest(method, target, strings.NewReader(body))
 	r.Header.Set("Content-Type", "application/json")
 	for _, v := range ifMatch {
 		r.Header.Add("If-Match", v)

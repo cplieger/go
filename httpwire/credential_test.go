@@ -124,7 +124,7 @@ func TestANestedDispatchSetsNoCredential(t *testing.T) {
 		return err
 	})
 	outer := producing(t, setsCredential("archive.export"), "archive.export", func(w http.ResponseWriter, r *http.Request) error {
-		inner.ServeHTTP(httptest.NewRecorder(), request(http.MethodPost, "/api/archive", "").WithContext(r.Context()))
+		inner.ServeHTTP(httptest.NewRecorder(), gated(request(http.MethodPost, "/api/archive", "").WithContext(r.Context())))
 		w.Header().Set("Content-Type", "application/zip")
 		_, err := w.Write([]byte("PK"))
 		return err
