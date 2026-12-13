@@ -139,23 +139,35 @@ func TestRoutingAMatchedWildcardIsTheRow(t *testing.T) {
 
 // A logger or metric outside the API reads the route from the request it
 // holds, so ServeHTTP sets the matched row's pattern on the caller's
-// request, as httpserver's gates do, and leaves the outer pattern on a
-// path no row matches.
+// request, as httpserver's gates do, and "" for any other answer, as
+// http.ServeMux does for its own 404 and 405.
 func TestRoutingSetsTheRowPatternOnTheCallersRequest(t *testing.T) {
-	api := newCase(t).mustBuild(t)
+	c := newCase(t)
+	c.binds["archive.export"] = bindHandler("archive.export", http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		panic(http.ErrAbortHandler)
+	}))
+	api := c.mustBuild(t)
 	for name, tc := range map[string]struct{ method, path, want string }{
-		"a read row":        {http.MethodGet, "/api/jobs/abc", "GET /api/jobs/{id}"},
-		"a write row":       {http.MethodPatch, "/api/settings", "PATCH /api/settings"},
-		"a path no row has": {http.MethodGet, "/api/nothing", "/api/"},
+		"a read row":           {http.MethodGet, "/api/jobs/abc", "GET /api/jobs/{id}"},
+		"a HEAD to a read row": {http.MethodHead, "/api/jobs/abc", "GET /api/jobs/{id}"},
+		"a write row":          {http.MethodPatch, "/api/settings", "PATCH /api/settings"},
+		"a row that aborts":    {http.MethodPost, "/api/archive", "POST /api/archive"},
+		"a path no row has":    {http.MethodGet, "/api/nothing", ""},
+		"a method no row has":  {http.MethodDelete, "/api/settings", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var got string
 			outer := http.NewServeMux()
 			outer.Handle("/api/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				defer func() {
+					got = r.Pattern
+					if v := recover(); v != nil && v != http.ErrAbortHandler {
+						panic(v)
+					}
+				}()
 				api.ServeHTTP(w, r)
-				got = r.Pattern
 			}))
-			serve(outer, tc.method, tc.path, "")
+			serveSession(outer, tc.method, tc.path, "")
 			if got != tc.want {
 				t.Errorf("the caller's r.Pattern = %q, want %q", got, tc.want)
 			}

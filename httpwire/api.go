@@ -102,11 +102,14 @@ type route struct {
 // ServeHTTP answers upgrade_required for a client below the floor, before
 // routing, then a row, or method_not_allowed with Allow when the path is a
 // row's under another method or a HEAD would reach a SetsCredential row,
-// or not_found. Every answer goes through one wireWriter. A row it serves
-// sets r.Pattern to that row's pattern, so a logger or metric holding r
-// records the row's route.
+// or not_found. Every answer goes through one wireWriter. It sets
+// r.Pattern to the row's pattern when a row answers, else to "", as
+// http.ServeMux does, so a logger or metric holding r records the route.
 func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	caller := r
+	// The copies below carry their own Pattern; a logger or metric outside
+	// the API reads the caller's, also when a row panics.
+	caller, pattern := r, ""
+	defer func() { caller.Pattern = pattern }()
 	r, id := requestIDOf(r)
 	r = withMark(r)
 	cw := &wireWriter{w: w, hint: &hintCell{}, version: a.version, link: a.link, id: id}
@@ -123,11 +126,9 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if a.o.floor != nil && a.belowFloor(w, r) {
 		return
 	}
-	h, pattern := a.mux.Handler(r)
+	h, p := a.mux.Handler(r)
 	if rt, ok := h.(*route); ok && !headToCredential(r, rt) {
-		// A logger or metric outside the API reads the route from the
-		// request it holds, not from the copies made above.
-		defer func() { caller.Pattern = pattern }()
+		pattern = p
 		m := markOf(r)
 		m.set(stageWire)
 		m.unkeyed, m.own = !rt.ep.Keyed, rt.own

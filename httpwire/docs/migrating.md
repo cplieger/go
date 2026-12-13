@@ -4,7 +4,8 @@
 
 ### Wire
 
-1. `API.ServeHTTP` sets the request's `Pattern` to the matched row's pattern, such as `GET /api/library/{id}`, so a logger or metric outside the API records the row's route, where it recorded the mount prefix. httpserver's access line and `WithRecordRouteMetric` then label each row by its route. A dashboard or alert keyed on the prefix (`route="/api/"`) moves to the row routes. A path no row matches keeps the outer pattern.
+1. `API.ServeHTTP` sets the request's `Pattern` to the row's pattern when a row answers, such as `GET /api/library/{id}`, and to `""` for any other answer (a 404, a 405 or `upgrade_required`), as `http.ServeMux` does for its own. httpserver's `WithRecordRouteMetric` then records each row's route, and a miss as `unmatched`, where it recorded the mount prefix. The access line does the same under `WithTemplatePathsUnder`, and the default access line still records the request path. Move a dashboard or alert keyed on the prefix (`route="/api/"`) to the row routes. A wrapper between the outer mux and the API that replaces the request, such as `http.StripPrefix` or `httpserver.RouteDeadline`, drops the pattern, so mount the API directly under the outer mux.
+
 ## Upgrading to v1.0.0-dev.49
 
 This dev tag requires a one-line `Summary` on every row and a description for every row-name area, serves the human API reference and the RFC 9727 API catalog beside the document, links both description rows from every answer, and admits Unicode noncharacters in JSON bodies.
