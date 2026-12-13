@@ -285,7 +285,7 @@ func TestAccessMatrixPassesAGuardThatFollowsAccess(t *testing.T) {
 	// AccessMatrix asks the guard once more for a session's hint on a write.
 	probes := 0
 	for _, ep := range tb.Endpoints {
-		if ep.Method != http.MethodGet && ep.Method != http.MethodHead {
+		if ep.Method != http.MethodGet {
 			for _, c := range creds {
 				if c.Kind == httpwiretest.Session || c.Kind == httpwiretest.SessionRecent {
 					probes++
@@ -315,7 +315,7 @@ func TestAccessMatrixFailsKeyOnPersonOnly(t *testing.T) {
 	r := record(t, func(rt testing.TB) {
 		httpwiretest.AccessMatrix(rt, described(tb), g, matrixCredentials(), matrixExpect, matrixOptions(t)...)
 	})
-	if !r.failed(`"security.read"`, "an admin key", string(codePersonRequired)) {
+	if !r.failed(`"security.read"`, "an admin key", "the guard admitted it", string(codePersonRequired)) {
 		t.Errorf("AccessMatrix passed a guard that admits a key on a PersonOnly row: %q", r.failures)
 	}
 	if len(r.failures) != 1 {
@@ -590,5 +590,11 @@ func TestAccessMatrixPassesAPersonGuardRefusal(t *testing.T) {
 	})
 	for _, s := range r.failures {
 		t.Errorf("AccessMatrix failed a PersonGuard step-up Expect names: %s", s)
+	}
+	r = record(t, func(rt testing.TB) {
+		httpwiretest.AccessMatrix(rt, tb, stepUpGuard{newMatrixGuard()}, matrixCredentials(), matrixExpect, matrixOptions(t)...)
+	})
+	if !r.failed(`"security.save"`, "the stepped-up session", "Person refused it", string(codeRecentRequired)) {
+		t.Errorf("AccessMatrix passed a Person refusal where Expect admits: %q", r.failures)
 	}
 }

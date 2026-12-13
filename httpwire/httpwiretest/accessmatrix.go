@@ -1,6 +1,7 @@
 package httpwiretest
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -139,6 +140,8 @@ type ranRow struct {
 	row   string
 	shape httpwire.Shape
 	kind  httpwire.ShapeKind // the admitted principal's own kind
+	// person is set when the guard's Person refused an action the row lists.
+	person bool
 }
 
 // markGuard records each principal the app's guard admits, then hands the
@@ -163,6 +166,15 @@ func (g markGuard) Admit(r *http.Request, row string, a httpwire.Access, holds b
 type personMarkGuard struct {
 	httpwire.PersonGuard
 	markGuard
+}
+
+// Person records a refusal, the guard's own answer after Admit.
+func (g personMarkGuard) Person(ctx context.Context, action string) error {
+	err := g.PersonGuard.Person(ctx, action)
+	if err != nil && g.m.ran != nil {
+		g.m.ran.person = true
+	}
+	return err
 }
 
 func isShapeGuard(g httpwire.Guard) bool {
@@ -196,14 +208,13 @@ func (m *matrix) cell(ep *httpwire.Endpoint, c Credential) {
 		m.t.Errorf("%s: the catalog has no %s, the answer Expect gives", at, want)
 		return
 	}
-	// A refusal after Admit, such as a PersonGuard's step-up, is the guard's
-	// answer too, so the answer decides, not whether Admit admitted.
+	// The guard answers by refusing in Admit or in Person; an answer the
+	// binder or the row gives after the guard admitted is not the guard's.
 	got := answerCode(rec)
 	switch {
-	case rec.Code == spec.Status && got == want:
-	case m.ran != nil:
-		m.t.Errorf("%s: the guard admitted it and the row answered %d %s, want %d %s", at, rec.Code, got, spec.Status, want)
-	default:
+	case m.ran != nil && !m.ran.person:
+		m.t.Errorf("%s: the guard admitted it and the binder or the row answered %d %s, want the guard to refuse with %d %s", at, rec.Code, got, spec.Status, want)
+	case rec.Code != spec.Status || got != want:
 		m.t.Errorf("%s answered %d %s, want %d %s", at, rec.Code, got, spec.Status, want)
 	}
 }
@@ -234,6 +245,8 @@ func (m *matrix) ranAs(at string, ep *httpwire.Endpoint, c Credential, rec *http
 		// The binder refused the admitted principal; a refusal of the
 		// matrix's own bodiless request is not the guard's.
 		m.t.Errorf("%s answered %d %s after the guard admitted it, want the row to run", at, rec.Code, answerCode(rec))
+	case m.ran.person:
+		m.t.Errorf("%s: the guard's Person refused it with %d %s, want the row to run", at, rec.Code, answerCode(rec))
 	case m.ran.shape.Principal != m.ran.kind:
 		m.t.Errorf("%s: the guard's Shape names kind %s for a principal of kind %s", at, shapeNames[m.ran.shape.Principal], shapeNames[m.ran.kind])
 	case !sameShape(m.ran.shape, ep, c):
