@@ -25,7 +25,7 @@ The address is a `net.Listen` address such as `:8080`. `probe.CheckSetting` buil
 - Any other host is kept, because a listener bound to one address answers on no other. An IPv6 host is bracketed.
 - A missing port, a port outside 1 to 65535 or a host that makes no valid URL is a failure, reported before any request. So is a route that does not start with a literal `/`. An escaped slash such as `%2Fready` does not count as the leading `/`. The reason names the part that failed and no value, and `LocalURL` returns the same text as an error.
 
-The probe never uses `HTTP_PROXY`, `HTTPS_PROXY` or `NO_PROXY`, It opens a new connection for every URL, so its first request goes to the listener itself. It then follows up to nine redirects, each within the origin of the URL it started from, and the final response decides health.
+The probe never uses `HTTP_PROXY`, `HTTPS_PROXY` or `NO_PROXY`. It opens a new connection for every URL, so its first request goes to the listener itself. It then follows up to nine redirects, each within the origin of the URL it started from, and the final response decides health.
 
 The origin is the scheme, the host and the port. Any difference in any of the three is another origin, and a redirect there fails with `redirected to another origin` before the probe sends any request to it. Every hop is compared with the URL the probe started from, before the hop limit. So a chain cannot step away one hop at a time, and a tenth redirect to another origin still gets this reason.
 
@@ -37,7 +37,7 @@ Spellings of one origin count as the same:
 
 So `http://Example.test:080/` and `http://example.test/` are one origin. A trailing dot makes another host name, and so does any other difference in the host's bytes. The comparison is of the URLs' origins, not of the addresses a name resolves to, so it does not establish which listener a request reaches.
 
-The probe refuses rather than follows such a redirect, because a health check that leaves its own listener is a misconfiguration. The request it would send carries the path and query the listener chose.
+The probe refuses rather than follows such a redirect, because a health check that leaves its own listener is a misconfiguration. It also refuses because the request it would send carries the path and query the listener chose.
 
 On a same-origin hop the probe drops the fragment from the `Referer` the HTTP client generates. It drops the whole `Referer` when the host is an IPv6 address with a zone, since the zone names an interface of the probing machine. These guarantees hold for the native builds the container runs. A `js/wasm` build sends through the browser's Fetch API. Fetch follows redirects before the probe sees them, and passes on only the status code it parsed.
 

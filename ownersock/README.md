@@ -12,8 +12,8 @@ ownersock is built for Go servers that take admin commands from a command-line t
 
 - Every accepted connection's peer uid, read with `SO_PEERCRED`, must equal the server's effective uid. A connection from another user is closed inside `Accept` before any byte is read or written, so no request from it reaches your HTTP handlers.
 - A second start beside a live server at the same path is refused, and a socket left behind by a crashed process is replaced. A file at the path that is not a socket is refused and left alone. Starts racing on one path take turns through a lease on the lock file `<socket path>.lock`, so one of them wins. `Listen` creates that file at mode 0600 beside the socket and never removes it.
-- The socket's directory must be private. `Listen` creates a missing one at mode 0700, and never changes its mode. It refuses an existing one that grants group or other access, is owned by another user or is a symlink. The socket is bound at mode 0600.
-- A path longer than the 107 bytes Linux's `sun_path` holds is refused before the directory is touched. The error names the path's length and the limit, instead of failing at bind with a bare `invalid argument`.
+- The socket's directory must be private. `Listen` creates a missing one at mode 0700. It refuses an existing one that grants group or other access, is owned by another user or is a symlink, and never changes its mode. The socket is bound at mode 0600.
+- Linux's `sun_path` holds 107 bytes. A longer path is refused before the directory is touched, instead of failing at bind with a bare `invalid argument`. The error names the path's length and the limit.
 - `Client` reports a refused connection, a missing server, a permission error and any other failed dial as four stable codes. Each comes with a hint your command-line tool can print as it is.
 - `Peer` marks a request that arrived on a peer-checked connection. No header or cookie can set the mark, so a handler can tell a socket request from a TCP one.
 
@@ -43,7 +43,12 @@ return httpserver.Run(ctx, srv, ln)
 
 Give the socket a directory of its own, such as `/data/admin/admin.sock` or `/run/myapp-admin/admin.sock`. Never give it the app's data directory or a shared folder such as `/tmp` itself. `Listen` creates a missing directory at mode 0700. Its parent must already exist and be writable by the server's user.
 
-Only root can create a directory in `/run`. So a server that runs as any other user keeps its socket under a directory it owns, such as `/data/admin/admin.sock`. Or its image creates the socket's directory at build time, owned by the server's user at mode 0700. An existing directory that grants group or other access is refused with `filesafe.ErrModeTooOpen` and left unchanged: `Listen` never runs chmod on it.
+Only root can create a directory in `/run`. So a server that runs as any other user does one of two things:
+
+- It keeps its socket under a directory it owns, such as `/data/admin/admin.sock`.
+- Its image creates the socket's directory at build time, owned by the server's user at mode 0700.
+
+An existing directory that grants group or other access is refused with `filesafe.ErrModeTooOpen` and left unchanged: `Listen` never runs chmod on it.
 
 A handler checks the mark before it acts:
 

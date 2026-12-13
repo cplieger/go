@@ -93,7 +93,7 @@ A collector serves values your code reads when Prometheus scrapes, instead of va
 
 ## Read state
 
-A count an app reads from somewhere else says how that read went. Such a source can be an upstream API, a directory or another process's queue. So a page shows the last whole value marked partial instead of a 0. An alert keys on the read instead of on the count.
+A count an app reads from somewhere else, such as an upstream API, a directory or another process's queue, says how that read went. So a page shows the last whole value marked partial, not a 0, and an alert keys on the read instead of on the count.
 
 - `ReadState` has six values, in the order `ReadStates` returns them:
   - `complete` means read whole.

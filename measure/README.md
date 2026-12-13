@@ -221,7 +221,7 @@ A metric that carries a construction error records nothing and never reaches the
 
 Every registry serves the families client_golang's default Go and process collectors serve, by the same names and types. They are the `go_memstats_*` families, `go_gc_duration_seconds` (a summary of recent GC pauses), the GOGC, GOMEMLIMIT and GOMAXPROCS settings, `go_goroutines`, `go_threads` and `go_info`.
 
-On Linux it adds CPU time, resident and virtual memory, file descriptors and network traffic from `/proc` when their reads succeed. On macOS it adds CPU time, open file descriptors and the file descriptor and address space limits, the set client_golang serves there without cgo. Two families are measure's own: `process_gc_pause_seconds_total` and `process_uptime_seconds`. [Process metrics](docs/how-it-works.md#process-metrics) lists them all.
+On Linux the registry adds CPU time, resident and virtual memory, file descriptors and network traffic from `/proc` when their reads succeed. On macOS it adds CPU time, open file descriptors and the file descriptor and address space limits, the set client_golang serves there without cgo. Two families are measure's own: `process_gc_pause_seconds_total` and `process_uptime_seconds`. [Process metrics](docs/how-it-works.md#process-metrics) lists them all.
 
 ## Unsupported by design
 

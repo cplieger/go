@@ -92,7 +92,8 @@ failures := measure.NewLabeledCounter("sync_failures_total", "Sync failures by s
 - A state set's seeds leave out the state label and start every state at 0.
 - A collector's families are never seeded. They serve what the function reads at each scrape, so a series absent by design stays absent for `absent()` and `unless`.
 - A counter, gauge, histogram or state set whose labels all declare their values with `WithValues` seeds every combination of the lists at 0. It takes no `WithSeed`.
-- When only some labels declare their values, each `WithSeed` set holds the values of the other labels, in declared label order. Then measure crosses it with every combination of the lists. Without `WithSeed`, it seeds nothing. On a state set, these rules cover the labels before its state label, and every state starts at 0. A state set with only its state label declares no list, and `WithSeed` adds nothing.
+- When only some labels declare their values, each `WithSeed` set holds the values of the other labels, in declared label order. Then measure crosses it with every combination of the lists. Without `WithSeed`, it seeds nothing.
+- On a state set, both rules above cover the labels before its state label, and every state starts at 0. A state set with only its state label declares no list, and `WithSeed` adds nothing.
 
 `WithSeed` works on `NewLabeledCounter`, `NewLabeledGauge`, `NewLabeledHistogram` and `NewStateSet`. `WithValues` works on the same four, on the labels before a state set's state label. It also works on `NewInfo` and every collector `Desc`, neither of which it seeds.
 

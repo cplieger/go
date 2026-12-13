@@ -51,7 +51,7 @@ The function given to `New` must be a strict total order that agrees with `==`. 
 
 `Lock` and `LockAll` also panic on a key that cannot be found again or cannot be compared. Such a key is a floating-point NaN, or an `any` key holding a slice, a map, a function or a struct with such a field. The comparability check descends into a composite key, so a comparable struct whose `any` field holds a slice is refused too.
 
-Each panic is this package's own text and renders no part of the key. That matters because the runtime's own panic for `==` on such a value names the dynamic type with its struct tags. They check every key before taking any, so the panic leaves nothing held.
+Each panic is this package's own text and renders no part of the key. That matters because the runtime's own panic for `==` on such a value names the dynamic type with its struct tags. `Lock` and `LockAll` check every key before taking any, so the panic leaves nothing held.
 
 ## API
 

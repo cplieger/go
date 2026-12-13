@@ -10,7 +10,7 @@ This page says what sealed protects, what it assumes and where its limits are, f
 - The expiry is inside the ciphertext, so a client holding a cookie or a cursor cannot read when it was made. No value carries a key id, so the values a client holds do not link to a key.
 - The key file is refused when another user could read or replace it, and it is written at 0600 in a private directory.
 - Keys are held in memory as `masked` secrets, so no `fmt` verb, `log/slog` handler or JSON encoder shows one. No field holds a cipher. A `Sealer` from `Derive` keeps the key it derived in a field, as a `masked` secret. A later call replaces it once the parent's key changes, and it is dropped once the parent holds none.
-- Every call derives its purpose and `MAC` keys into new memory, which the module never zeroes. So those bytes stay in memory until the garbage collector reuses it.
+- Every `Sealer` call derives its purpose and `MAC` keys into new memory, which the module never zeroes. So those bytes stay in memory until the garbage collector reuses it.
 - A key-file error names the path and the line number, never a key, a line's text or a purpose.
 - Key ids and MAC tags are not secret. An id is an HKDF output of its key and reveals nothing of it.
 

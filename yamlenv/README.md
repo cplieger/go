@@ -71,10 +71,21 @@ An error your `UnmarshalYAML` returns counts as go-yaml's and is not wrapped in 
 
 go-yaml's text here means a message that starts with `yaml:` or has `: yaml:` inside it. It also means a message that contains any of these:
 
-- `go-yaml load error`, `cannot construct`, `already set in type`, `not found in type` or `as a map key`.
-- `anchor '`, `invalid array: want`, `cannot invoke v3 Node hooks` or `already defined at line`.
-- `merge-key:`, `alias-data`, `event but got` or `that is not allowed in a YAML tag`.
-- `(value:` or `input error:`.
+- `go-yaml load error`
+- `cannot construct`
+- `already set in type`
+- `not found in type`
+- `as a map key`
+- `anchor '`
+- `invalid array: want`
+- `cannot invoke v3 Node hooks`
+- `already defined at line`
+- `merge-key:`
+- `alias-data`
+- `event but got`
+- `that is not allowed in a YAML tag`
+- `(value:`
+- `input error:`
 
 These are go-yaml v4.0.0's error wrappers and the fixed words of its messages, every message that quotes its input among them. The tests of yamlenv fail on any other go-yaml version until the list is checked against it. Your build can still select a newer go-yaml than yamlenv was checked against. That happens through Go's minimal version selection when your module requires go-yaml itself.
 
