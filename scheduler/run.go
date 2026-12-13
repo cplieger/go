@@ -12,7 +12,9 @@ import (
 )
 
 // Run is a running job's handle, passed to its kind's Run func. Its methods
-// are safe for concurrent use.
+// are safe for concurrent use. A handle kept past its job's Run records
+// nothing and tells the Observer nothing once the job's end is written; each
+// method says what it answers once the job's Run has returned.
 type Run[P any] struct {
 	e  *Executor[P]
 	en *job[P]
@@ -28,7 +30,7 @@ func (r *Run[P]) Class() Class { return r.en.class }
 // time, one record write per change. A phase outside the kind's Phases is a
 // programming error: it panics, and the job ends failed with run_panicked.
 // Once the job is cancelled it records nothing, so the record keeps the phase
-// the cancel came in.
+// the cancel came in, and nor once the job's end is written.
 func (r *Run[P]) Reached(p Phase) {
 	n := slices.Index(r.en.spec.Phases, p)
 	if n < 0 {
@@ -43,22 +45,23 @@ func (r *Run[P]) Reached(p Phase) {
 }
 
 // Progress sets the job's done and total counts, which Live answers and a
-// change of which Observer.Moved reports; it writes nothing to the record.
+// change of which Observer.Moved reports; it writes nothing to the record,
+// and does nothing once the job's Run has returned.
 func (r *Run[P]) Progress(done, total int) {
 	r.e.mu.Lock()
 	defer r.e.mu.Unlock()
-	if r.en.done != done || r.en.total != total {
+	if !r.en.returned && (r.en.done != done || r.en.total != total) {
 		r.en.done, r.en.total = done, total
 		r.e.moved()
 	}
 }
 
 // Commit begins the commit step at phase committing, after which Cancel
-// answers ErrCommitting. It answers false when a cancel came first, and the
-// job then commits nothing.
+// answers ErrCommitting. It answers false when a cancel came first or the
+// job's Run has returned, and the job then commits nothing.
 func (r *Run[P]) Commit() bool {
 	r.e.mu.Lock()
-	if r.en.stopped {
+	if r.en.stopped || r.en.returned {
 		r.e.mu.Unlock()
 		return false
 	}

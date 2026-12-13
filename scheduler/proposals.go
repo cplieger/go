@@ -43,7 +43,8 @@ func keyOf[P any](j *Job[P]) proposalKey {
 // Propose holds v as the job's proposal, keyed by its Owner, Kind and Scope,
 // until 15 minutes after the job ends, and names it on the job's record. It
 // answers ErrProposed when the job already proposed and context.Canceled,
-// holding nothing, once a cancel, a Hold(all) or a shutdown stopped the job.
+// holding nothing, once a cancel, a Hold(all) or a shutdown stopped the job
+// or its Run returned.
 // A kind without Proposes panics, and the job ends failed with run_panicked.
 func (r *Run[P]) Propose(v any) (ProposalID, error) {
 	e, en := r.e, r.en
@@ -55,7 +56,7 @@ func (r *Run[P]) Propose(v any) (ProposalID, error) {
 	case en.proposal != nil:
 		e.mu.Unlock()
 		return "", ErrProposed
-	case en.stopped:
+	case en.stopped || en.returned:
 		e.mu.Unlock()
 		return "", context.Canceled
 	}

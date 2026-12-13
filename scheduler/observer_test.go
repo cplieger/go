@@ -312,7 +312,7 @@ func TestObserverHoldsNoLock(t *testing.T) {
 	if len(blocked) != 0 {
 		t.Errorf("calls into the executor from the Observer blocked at %q, want none", blocked)
 	}
-	if n < 5 {
+	if n != 6 {
 		t.Errorf("the Observer was called %d times for the job, want queued, started, fetched, committing, the end and its slot wait", n)
 	}
 }
@@ -705,6 +705,13 @@ func TestObserverToldOfTheEndWhenRunStopsAtOnce(t *testing.T) {
 }
 
 func TestObserverAfterRunReturns(t *testing.T) {
+	t.Run("calls on the executor", testObserverAfterRunReturnsExecutor)
+	t.Run("a Run handle kept past its job's Run", testObserverAfterRunReturnsHandle)
+	t.Run("a Yield in flight when its job's Run returns gives back the slot it retakes", testObserverAfterRunReturnsYield)
+	t.Run("an Item waiting for its slot when its job's Run returns runs nothing", testObserverAfterRunReturnsItem)
+}
+
+func testObserverAfterRunReturnsExecutor(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var calls atomic.Int32
 		obs := scheduler.Observer{
@@ -747,6 +754,216 @@ func TestObserverAfterRunReturns(t *testing.T) {
 			t.Errorf("%d Observer calls queued after Run returned, want 0", n)
 		}
 	})
+}
+
+func testObserverAfterRunReturnsHandle(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var mu sync.Mutex
+		var calls []string
+		add := func(s string) {
+			mu.Lock()
+			defer mu.Unlock()
+			calls = append(calls, s)
+		}
+		told := func() []string {
+			mu.Lock()
+			defer mu.Unlock()
+			return slices.Clone(calls)
+		}
+		obs := scheduler.Observer{
+			Transition: func(tr scheduler.Transition) { add(fmt.Sprintf("%s %s %s", tr.Kind, tr.Phase, tr.Result)) },
+			SlotWait:   func(string, scheduler.Class, time.Duration) { add("wait") },
+			Moved:      func() { add("moved") },
+		}
+		handles := make(chan *scheduler.Run[payload], 1)
+		keep := spec("keep", "passes")
+		keep.Proposes = true
+		keep.Phases = []scheduler.Phase{"fetched"}
+		keep.Run = func(_ context.Context, run *scheduler.Run[payload]) scheduler.End {
+			handles <- run
+			return scheduler.End{Result: scheduler.ResultOK}
+		}
+		r, stop := (&rig{store: memstore.New(), log: &runLog{}}).openUntil(t, scheduler.Config[payload]{
+			Kinds: []scheduler.KindSpec[payload]{keep, spec("next", "passes")}, Observer: obs,
+		})
+		s := r.start(t, api("keep", "", "alice", payload{}))
+		run := <-handles
+		time.Sleep(2 * time.Second) // past Moved's trailing call
+		synctest.Wait()
+		ended := told()
+		misuse := func(when string) {
+			run.Reached("fetched")
+			run.Progress(1, 2)
+			if run.Commit() {
+				t.Errorf("Commit %s = true, want false", when)
+			}
+			if _, err := run.Propose("v"); !errors.Is(err, context.Canceled) {
+				t.Errorf("Propose %s = %v, want context.Canceled", when, err)
+			}
+			t0 := time.Now()
+			if err := run.Yield(t.Context(), time.Now().Add(time.Minute)); !errors.Is(err, context.Canceled) || time.Since(t0) != 0 {
+				t.Errorf("Yield %s = %v after %v, want context.Canceled at once", when, err, time.Since(t0))
+			}
+			time.Sleep(2 * time.Second)
+			synctest.Wait()
+		}
+
+		misuse("after the job's Run returned")
+		if got := told(); !slices.Equal(got, ended) {
+			t.Errorf("observed %q after the job's Run returned, want only %q, ending with its end", got, ended)
+		}
+		if rec := r.rec(t, s.Job); rec.Phase != scheduler.PhaseStarted {
+			t.Errorf("record phase %q after the kept handle's calls, want %q", rec.Phase, scheduler.PhaseStarted)
+		}
+		next := r.start(t, api("next", "", "alice", payload{}))
+		synctest.Wait()
+		r.wantEnd(t, next.Job, scheduler.ResultOK)
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+
+		stop()
+		before := told()
+		misuse("after the executor's Run returned")
+		if got := told(); !slices.Equal(got, before) {
+			t.Errorf("observed %q after the executor's Run returned, want none", got[len(before):])
+		}
+		if n := r.ex.Undelivered(); n != 0 {
+			t.Errorf("%d Observer calls queued after the executor's Run returned, want 0", n)
+		}
+	})
+}
+
+func testObserverAfterRunReturnsYield(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := &orderLog{kind: "nap"}
+		yielded := make(chan error, 1)
+		ret := make(chan struct{})
+		nap := spec("nap", "passes")
+		nap.Run = func(ctx context.Context, run *scheduler.Run[payload]) scheduler.End {
+			go func() { yielded <- run.Yield(context.WithoutCancel(ctx), time.Now().Add(time.Minute)) }()
+			<-ret
+			return scheduler.End{Result: scheduler.ResultOK}
+		}
+		r := newRig(t, scheduler.Config[payload]{Kinds: []scheduler.KindSpec[payload]{nap, spec("next", "passes")}, Observer: l.observer()})
+		s := r.start(t, api("nap", "", "alice", payload{}))
+		synctest.Wait()
+		close(ret)
+		synctest.Wait()
+		r.wantEnd(t, s.Job, scheduler.ResultOK)
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		if err := <-yielded; !errors.Is(err, context.Canceled) {
+			t.Errorf("Yield whose job's Run returned meanwhile = %v, want context.Canceled", err)
+		}
+		next := r.start(t, api("next", "", "alice", payload{}))
+		synctest.Wait()
+		r.wantEnd(t, next.Job, scheduler.ResultOK)
+		want := []string{"nap queued ", "wait Interactive 0s", "nap started ", "nap started ok", "wait Interactive 0s"}
+		if got := l.list(); !slices.Equal(got, want) {
+			t.Errorf("observed %q, want %q: no slot wait for the yield once its job ended", got, want)
+		}
+	})
+}
+
+func testObserverAfterRunReturnsItem(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := &orderLog{kind: "grab"}
+		var ran atomic.Bool
+		item := make(chan error, 1)
+		ret := make(chan struct{})
+		k := grab(done)
+		k.Slot = "passes"
+		k.Run = func(ctx context.Context, run *scheduler.Run[payload]) scheduler.End {
+			go func() {
+				item <- run.Item(context.WithoutCancel(ctx), 0, func(context.Context) scheduler.Line {
+					ran.Store(true)
+					return scheduler.Line{State: scheduler.LineDone}
+				})
+			}()
+			<-ret
+			return scheduler.End{Result: scheduler.ResultOK}
+		}
+		r := newRig(t, scheduler.Config[payload]{Kinds: []scheduler.KindSpec[payload]{k, spec("hold", "passes")}, Observer: l.observer()})
+		gate := make(chan struct{})
+		r.start(t, api("hold", "", "alice", payload{Gate: gate}))
+		synctest.Wait()
+		s := r.start(t, api("grab", "", "alice", payload{N: 1}))
+		synctest.Wait()
+		close(ret)
+		synctest.Wait()
+		r.wantEnd(t, s.Job, scheduler.ResultPartial)
+		close(gate)
+		synctest.Wait()
+		if err := <-item; !errors.Is(err, context.Canceled) {
+			t.Errorf("Item whose job's Run returned while it waited = %v, want context.Canceled", err)
+		}
+		if ran.Load() {
+			t.Error("the item's fn ran after its job's Run returned, want it never run")
+		}
+		r.wantLines(t, s.Job, line(scheduler.LineReview, scheduler.ReasonNotRun))
+		want := []string{"wait Interactive 0s", "grab queued ", "grab started ", "grab started partial"}
+		if got := l.list(); !slices.Equal(got, want) {
+			t.Errorf("observed %q, want %q: no slot wait for the item once its job ended", got, want)
+		}
+	})
+}
+
+// TestObserverToldOfAnEndBeforeTheNextJobInItsSlot hands a slot from a
+// running job to one queued behind it, on the real clock and over many
+// executors, since nothing the test controls sits between the first job's
+// end and the slot's handoff.
+func TestObserverToldOfAnEndBeforeTheNextJobInItsSlot(t *testing.T) {
+	for i := range 1000 {
+		var mu sync.Mutex
+		var calls []string
+		ends := 0
+		bothEnded := make(chan struct{})
+		obs := scheduler.Observer{
+			Transition: func(tr scheduler.Transition) {
+				mu.Lock()
+				defer mu.Unlock()
+				calls = append(calls, fmt.Sprintf("%s %s %s", tr.Job, tr.Phase, tr.Result))
+				if tr.Result != "" {
+					ends++
+					if ends == 2 {
+						close(bothEnded)
+					}
+				}
+			},
+			SlotWait: func(string, scheduler.Class, time.Duration) {
+				mu.Lock()
+				defer mu.Unlock()
+				calls = append(calls, "wait")
+			},
+		}
+		r, stop := (&rig{store: memstore.New(), log: &runLog{}}).openUntil(t, scheduler.Config[payload]{
+			Kinds: []scheduler.KindSpec[payload]{spec("scan", "passes")}, Observer: obs,
+		})
+		gate := make(chan struct{})
+		a := r.start(t, api("scan", "a", "alice", payload{Gate: gate}))
+		b := r.start(t, api("scan", "b", "alice", payload{}))
+		close(gate)
+		select {
+		case <-bothEnded:
+		case <-time.After(30 * time.Second):
+			t.Fatalf("executor %d: both ends not observed within 30 seconds", i)
+		}
+		stop()
+		mu.Lock()
+		got := slices.Clone(calls)
+		mu.Unlock()
+		aEnd := slices.Index(got, fmt.Sprintf("%s started ok", a.Job))
+		bStarted := slices.Index(got, fmt.Sprintf("%s started ", b.Job))
+		waits := 0
+		for _, c := range got[:max(aEnd, 0)] {
+			if c == "wait" {
+				waits++
+			}
+		}
+		if aEnd < 0 || bStarted < aEnd || waits != 1 {
+			t.Fatalf("executor %d observed %q, want the first job's end before the second's slot wait and started", i, got)
+		}
+	}
 }
 
 func TestSlowObserverDelaysNoCaller(t *testing.T) {

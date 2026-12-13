@@ -455,9 +455,10 @@ func (e *Executor[P]) ended(ctx context.Context, en *job[P], end End) {
 		}
 	}()
 	stored, at, _ := e.end(ctx, en, end)
+	// Posted before unlive re-arms a stand-in's scope, as finish does.
+	e.post(en, &Transition{Phase: en.rec.Phase, Result: stored.Result, At: at})
 	e.unlive(en, at)
 	gone = true
-	e.post(en, &Transition{Phase: en.rec.Phase, Result: stored.Result, At: at})
 }
 
 // unlive takes a job that never ran, ended at at, out of the live jobs and

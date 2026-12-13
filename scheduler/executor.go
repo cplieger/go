@@ -93,8 +93,9 @@ type Config[P any] struct {
 // and must return promptly. Transition and SlotWait are called from one
 // goroutine Run starts, in the order they happened, through a queue with no
 // bound that never blocks a job or a caller: a call such as Start can return
-// before its transition is observed. Run returns once each is delivered, and
-// neither is called once it has returned. A panic in either ends the process.
+// before its transition is observed. A job's end is the last call made for
+// it. Run returns once each is delivered, and neither is called once it has
+// returned. A panic in either ends the process.
 type Observer struct {
 	Transition func(Transition)
 	// SlotWait is the time a job or a batch item waited for a named slot;
@@ -341,8 +342,9 @@ func (e *Executor[P]) Run(ctx context.Context) error {
 	e.mu.Unlock()
 	e.endDequeued(ctx, dequeued)
 	<-idle
-	// Every post comes from a goroutine wg counts or a write idle counts, so
-	// deliver's drain after stopObservers sees each one.
+	// Every post comes from a goroutine wg counts or a write idle counts, or
+	// from a Run handle before its job's end is written (write's ending), so
+	// deliver's drain sees each one.
 	e.wg.Wait()
 	close(stopObservers)
 	observers.Wait()
@@ -360,8 +362,8 @@ const (
 
 // job is one admitted job. state, cancel, startedAt, stopEnd, stopped,
 // returned, committing, yield, proposal, the counts and w's ownership are
-// guarded by the executor's mu; rec, claimed and unwritten are guarded by
-// recMu once the job runs, which also orders its record writes.
+// guarded by the executor's mu; rec, claimed, unwritten and ending are
+// guarded by recMu once the job runs, which also orders its record writes.
 type job[P any] struct {
 	spec      *KindSpec[P]
 	slot      *slot
@@ -388,6 +390,7 @@ type job[P any] struct {
 	committing  bool // Commit answered true, so Cancel answers ErrCommitting
 	inserted    bool // its admission wrote its record and queued it
 	unwritten   bool // its last record write failed
+	ending      bool // closeEnd began its end, so write changes nothing
 }
 
 // recorder answers a copy of a job's record.
@@ -577,14 +580,16 @@ func (e *Executor[P]) coverLocked(en *job[P]) []*job[P] {
 // A job a cancel stopped ends as the cancel said, whatever its Run returned.
 func (e *Executor[P]) finish(en *job[P], end End) {
 	stored, at, kept := e.end(context.Background(), en, e.returnedEnd(en, end))
+	en.recMu.Lock()
+	phase := en.rec.Phase
+	en.recMu.Unlock()
+	// Posted before the slot and scope are freed, so no job they let start
+	// is observed before this end.
+	e.post(en, &Transition{Phase: phase, Result: stored.Result, At: at})
 	e.retire(en, stored.Result, at, kept)
 	if en.w != nil {
 		en.slot.drop(en.w)
 	}
-	en.recMu.Lock()
-	phase := en.rec.Phase
-	en.recMu.Unlock()
-	e.post(en, &Transition{Phase: phase, Result: stored.Result, At: at})
 	close(en.finished)
 }
 
@@ -656,7 +661,9 @@ func (e *Executor[P]) end(ctx context.Context, en *job[P], end End) (stored End,
 func (e *Executor[P]) write(en *job[P], tr *Transition, change func(rec *Record) bool) {
 	en.recMu.Lock()
 	defer en.recMu.Unlock()
-	if !change(&en.rec) {
+	// A write from a handle kept past the job's Run must not follow its end:
+	// it would be posted after the end, or never once Run has returned.
+	if en.ending || !change(&en.rec) {
 		return
 	}
 	e.put(en)
@@ -777,6 +784,17 @@ func (e *Executor[P]) postSlotWait(slot string, c Class, waited time.Duration) {
 		return
 	}
 	e.observe(func() { e.observer.SlotWait(slot, c, waited) })
+}
+
+// postWaited queues the SlotWait of en's take w in class c unless en's Run
+// returned: posted under mu, it comes before finish posts en's end.
+func (e *Executor[P]) postWaited(en *job[P], c Class, w *waiter) {
+	waited := en.slot.waited(w)
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if !en.returned {
+		e.postSlotWait(en.spec.Slot, c, waited)
+	}
 }
 
 // observe queues f and kicks deliver. It never blocks, so it may be called
