@@ -11,6 +11,7 @@ import (
 	"github.com/cplieger/go/callgate"
 	"github.com/cplieger/go/callgate/callwire"
 	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/masked"
 )
@@ -79,9 +80,11 @@ func itemsAPI(t *testing.T, own map[errcode.Code]httpwire.Spec, codes []errcode.
 }
 
 // post sends POST /api/items to api, built for account as a session's
-// write must be.
+// write must be, under a test authority: the table's cookie scheme makes
+// httpwire refuse a write no gate marked.
 func post(api http.Handler) *httptest.ResponseRecorder {
-	req := httptest.NewRequest(http.MethodPost, "/api/items", http.NoBody)
+	ctx := httpserver.WithTestAuthority(context.Background(), "example.com")
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/items", http.NoBody)
 	req.Header.Set("Account-Expect", `"`+account+`"`)
 	rec := httptest.NewRecorder()
 	api.ServeHTTP(rec, req)
