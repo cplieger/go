@@ -15,7 +15,7 @@ import (
 
 // nonCanonicalTargets are paths CanonicalPaths refuses that would otherwise
 // reach the rigs' routes, cleaned by a redirect or matched as written.
-var nonCanonicalTargets = []string{"//items/1", "/items/./1", "/x/../items/1", "/items/%2e%2e", "/items/%2E"}
+var nonCanonicalTargets = []string{"//items/1", "/items/./1", "/x/../items/1", "/items/%2e%2e", "/items/%2E", "/items/a%2Fb", "/items/a%5Cb"}
 
 // wantNonCanonical checks the gates' 400 non_canonical_path, recorded as the
 // request's refusal, with no redirect and no echo of the path.

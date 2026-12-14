@@ -13,14 +13,14 @@ const (
 	msgNonCanonicalPath = "request path is not canonical"
 )
 
-// CanonicalPaths answers 400 non_canonical_path, a fixed message through errs
-// (nil: WriteError) recorded as the request's refusal, to every request but an
-// authority-form CONNECT whose escaped path CanonicalRequestPath reports
-// non-canonical or holds a segment that percent-decodes to ".", ".." or a
-// string holding "/" or "\". So a path wildcard's value is one segment, or for
-// {rest...} one per real "/"; "%252F" decodes once to "%2F" and passes. Mount
-// it below the Host check and above anything matching on the path; the gates
-// run it themselves. The 400 replaces ServeMux's cleaning redirect on an SPA.
+// CanonicalPaths refuses, for every request but an authority-form CONNECT,
+// one whose escaped path CanonicalRequestPath reports non-canonical or holds
+// a segment percent-decoding to ".", ".." or a string holding "/" or "\":
+// 400 non_canonical_path, a fixed message through errs (nil: WriteError),
+// recorded as the request's refusal, in place of any cleaning redirect. So a
+// wildcard's value is one segment and {rest...} splits only at real slashes;
+// "%252F" decodes once to "%2F" and passes. Mount it below the Host check and
+// above any path match; the gates run it themselves.
 func CanonicalPaths(errs ErrorResponder) Middleware {
 	if errs == nil {
 		errs = WriteError
@@ -72,9 +72,9 @@ func canonicalPath(escaped string) bool {
 	return true
 }
 
-// escapesSeparator reports whether seg holds "%2F" or "%5C" in either case.
-// url.URL.EscapedPath escapes a raw "\" to "%5C", and a "%25" escape is no
-// "%", so "%252F" holds neither.
+// escapesSeparator reports whether seg holds %2F or %5C, either case.
+// EscapedPath writes a raw "\" as %5C. In "%252F" the escape is %25 and
+// "2F" is literal, so it passes.
 func escapesSeparator(seg string) bool {
 	for i := 0; i+2 < len(seg); i++ {
 		if seg[i] != '%' {

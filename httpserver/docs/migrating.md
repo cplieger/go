@@ -6,10 +6,11 @@ This page lists, newest first, what each breaking release of httpserver asks you
 
 `CanonicalPaths`, and both gates with it, also answers 400 `non_canonical_path` to a path with a segment that percent-decodes to a string holding `/` or `\`, such as `/files/a%2Fb`, `/files/a%2fb`, `/files/..%2F..%2Fx` or `/files/a%5Cb`. A path wildcard's value can no longer hold a separator the request did not send as a real `/`. A double-encoded `%252F` decodes once to `%2F` and still passes. Edits:
 
-1. If a route of yours takes a value holding `/` or `\` in one segment, such as `@scope%2Fname` in `/{name}`, move that value into a `{rest...}` wildcard, which takes real slashes, or into a query or body field. Ship the move to every client before you take this release.
+1. If a route of yours takes a value holding `/` or `\` in one segment, such as `@scope%2Fname` in `/{name}`, move that value. A `{rest...}` wildcard takes it with real slashes, and a query or body field takes it encoded. Ship the move to every client before you take this release.
 2. If your clients could send such a path, say in your release note that it now answers 400 `non_canonical_path` where it reached a handler.
-3. If you test the gates' answers, a protocol surface's path with an encoded slash, such as `/torznab/a%2F..%2Fb`, is now 400 `non_canonical_path` where it was a surface request, and a plain request's encoded slash is now that 400 where `HTTPGate` answered a 308.
-4. Regenerate any document rendered from `CodeSpecs`, such as an OpenAPI document. The `non_canonical_path` remediation now reads `Resend the path exactly as the API documents it, with no empty, "." or ".." segment, written or percent-encoded, and no percent-encoded "/" or "\" inside a segment.`
+3. If you test the gates' answers, two answers change. A protocol surface's path with an encoded slash, such as `/torznab/a%2F..%2Fb`, is now 400 `non_canonical_path` where it was a surface request. A plain request's encoded slash is now that 400 where `HTTPGate` answered a 308.
+4. Both gates now refuse a `ProtocolSurface` `Prefix` holding an encoded `/` or `\`, such as `/torznab%2Fx`, because every request under it would be answered 400. If one of yours does, give it a clean path.
+5. Regenerate any document rendered from `CodeSpecs`, such as an OpenAPI document. The `non_canonical_path` remediation now reads `Resend the path exactly as the API documents it, with no empty, "." or ".." segment, written or percent-encoded, and no percent-encoded "/" or "\" inside a segment.`
 
 ## Upgrading to v3.0.0-dev.39
 
