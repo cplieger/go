@@ -45,12 +45,13 @@ type Config struct {
 	Path string
 }
 
-// Test seams, read by each Listen.
+// Test seams, read by each Listen or Client.
 var (
-	peerUID   = socketPeerUID
-	now       = time.Now
-	probeDial = (&net.Dialer{}).DialContext
-	chmod     = os.Chmod
+	peerUID    = socketPeerUID
+	now        = time.Now
+	probeDial  = (&net.Dialer{}).DialContext
+	clientDial = (&net.Dialer{}).DialContext
+	chmod      = os.Chmod
 )
 
 // Listen creates c.Path's directory at 0700 if missing or proves an existing
@@ -71,11 +72,11 @@ func Listen(c Config) (net.Listener, error) {
 		return nil, errBadPath
 	}
 	if _, err := filesafe.EnsurePrivateDir(dir); err != nil {
-		return nil, fmt.Errorf("ownersock: socket directory: %w", err)
+		return nil, newFileError("socket directory", err)
 	}
 	lease, err := filesafe.AcquireLease(context.Background(), path+".lock")
 	if err != nil {
-		return nil, fmt.Errorf("ownersock: socket lock: %w", err)
+		return nil, newFileError("socket lock", err)
 	}
 	ul, err := bind(path)
 	// The lock file holds no data, and closing the descriptor drops the flock
@@ -90,7 +91,7 @@ func Listen(c Config) (net.Listener, error) {
 	if err := chmod(path, 0o600); err != nil {
 		// A listener bound a line earlier has nothing to report on Close.
 		_ = ul.Close()
-		return nil, &opError{op: "setting the socket's mode", err: err}
+		return nil, newOpError("setting the socket's mode", err)
 	}
 	logger := c.Logger
 	if logger == nil {
@@ -137,7 +138,7 @@ func bind(path string) (*net.UnixListener, error) {
 func listenUnix(path string) (*net.UnixListener, error) {
 	ul, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
 	if err != nil {
-		return nil, &opError{op: "binding the socket", err: err}
+		return nil, newOpError("binding the socket", err)
 	}
 	return ul, nil
 }
@@ -152,7 +153,7 @@ func removeDeadSocket(path string) error {
 		return nil
 	}
 	if err != nil {
-		return &opError{op: "reading the socket path", err: err}
+		return newOpError("reading the socket path", err)
 	}
 	if fi.Mode().Type() != fs.ModeSocket {
 		return fmt.Errorf("ownersock: the socket path is a %s, not a socket; refusing to replace it", fileKind(fi.Mode()))
@@ -167,17 +168,17 @@ func removeDeadSocket(path string) error {
 	case errors.Is(err, syscall.ENOENT):
 		return nil
 	case !errors.Is(err, syscall.ECONNREFUSED):
-		return &opError{op: "probing the socket", err: err}
+		return newOpError("probing the socket", err)
 	}
 	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return &opError{op: "removing a dead socket", err: err}
+		return newOpError("removing a dead socket", err)
 	}
 	return nil
 }
 
 // opError is a failed operation on the socket path. Its message renders the
-// operation and the operating system's reason, never the path or the cause's
-// own text, which names it; the cause stays matchable with errors.Is.
+// operation and the operating system's reason; the cause stays matchable
+// with errors.Is.
 type opError struct {
 	err error
 	op  string
@@ -192,6 +193,15 @@ func (e *opError) Error() string {
 
 func (e *opError) Unwrap() error { return e.err }
 
+// newOpError drops the path from a *fs.PathError or *net.OpError cause, so
+// the error errors.As reaches renders no path either.
+func newOpError(op string, err error) *opError {
+	if pe, ok := err.(*fs.PathError); ok { //nolint:errorlint // os returns the *fs.PathError itself, and only that shape names the path
+		return &opError{op: op, err: &fs.PathError{Op: pe.Op, Err: pe.Err}}
+	}
+	return &opError{op: op, err: withoutAddr(err)}
+}
+
 // withoutAddr returns a *net.OpError with its addresses dropped, so its
 // text names the operation and the cause but not the socket path. It stays
 // a *net.OpError with the same Op, because net/http reads one directly to
@@ -203,6 +213,59 @@ func withoutAddr(err error) error {
 		return err
 	}
 	return &net.OpError{Op: oe.Op, Net: oe.Net, Err: oe.Err}
+}
+
+// fileError is a filesafe refusal of the socket directory or its lock file.
+// Its message is filesafe's own, which TestListenRefusalsRenderNoPath holds
+// path-free, and it unwraps to filesafe's tree with the paths dropped, so
+// errors.Is still matches filesafe's sentinels and the errno.
+type fileError struct {
+	msg  string
+	errs []error
+}
+
+func newFileError(op string, err error) *fileError {
+	return &fileError{msg: "ownersock: " + op + ": " + err.Error(), errs: dropPaths(err)}
+}
+
+func (e *fileError) Error() string { return e.msg }
+
+func (e *fileError) Unwrap() []error { return e.errs }
+
+// dropPaths returns err with each path-naming error in its tree replaced by
+// a copy without the path, and each error that wraps one by what it wraps.
+// A filesafe *NameError renders no path but unwraps to the *fs.PathError
+// that names it, so errors.As would reach it.
+func dropPaths(err error) []error {
+	switch e := err.(type) { //nolint:errorlint // each case is the one node that names the path, rebuilt without it
+	case *fs.PathError:
+		return []error{&fs.PathError{Op: e.Op, Err: e.Err}}
+	case *os.LinkError:
+		return []error{&os.LinkError{Op: e.Op, Err: e.Err}}
+	}
+	if !namesPath(err) {
+		return []error{err}
+	}
+	var errs []error
+	switch u := err.(type) { //nolint:errorlint // descends one node at a time, as errors.As does
+	case interface{ Unwrap() error }:
+		errs = dropPaths(u.Unwrap())
+	case interface{ Unwrap() []error }:
+		for _, e := range u.Unwrap() {
+			errs = append(errs, dropPaths(e)...)
+		}
+	}
+	return errs
+}
+
+// namesPath reports whether err's tree holds one of the two shapes filesafe
+// wraps whose own text names a path: an *fs.PathError or an *os.LinkError.
+func namesPath(err error) bool {
+	if _, ok := errors.AsType[*fs.PathError](err); ok {
+		return true
+	}
+	_, ok := errors.AsType[*os.LinkError](err)
+	return ok
 }
 
 func fileKind(m fs.FileMode) string {
