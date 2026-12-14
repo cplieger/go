@@ -19,7 +19,7 @@ var engine = []string{".", "./internal/..."}
 // importRules are the module's import rules. Each counts test files too, so
 // no engine test reaches for an HTTP or access type either.
 func importRules() []importrules.Rule {
-	rules := make([]importrules.Rule, 0, 10)
+	rules := make([]importrules.Rule, 0, 9)
 	for _, m := range []string{
 		"github.com/cplieger/go/httpwire/...",
 		"github.com/cplieger/go/httpserver/...",
@@ -30,12 +30,10 @@ func importRules() []importrules.Rule {
 			Because("the engine serves no HTTP and reads no access type; toasthttp and toastaccess do"))
 	}
 	return append(rules,
-		importrules.OnlyFrom("./toasthttp/...", "./toastaccess/...", "./toasttest/...").
-			Because("only the adapters and the harness build on the rows"),
+		importrules.OnlyFrom("./toasthttp/...", "./toasttest/...").
+			Because("only the harness builds on the rows; the follower never does"),
 		importrules.OnlyFrom("./toastaccess/...", "./toasthttp/...", "./toasttest/...").
 			Because("only the adapters and the harness build on the follower"),
-		importrules.NotFrom("./toasthttp/...", "./toastaccess/...").
-			Because("the rows build on the follower, never the follower on the rows"),
 		importrules.OnlyFrom("github.com/cplieger/go/wiregen/...").
 			Because("the TypeScript generator is a build tool, never linked into an app"),
 		importrules.NotFrom("github.com/cplieger/bolttable/boltwire/...", engine...).
