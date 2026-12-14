@@ -108,12 +108,13 @@ func (c *Command) Start() error {
 }
 
 // Wait waits for the child, then stops what is left of its group: SIGTERM,
-// then SIGKILL once the grace since the context's SIGTERM, or since the exit,
-// has passed. It returns within two graces of the exit or of the context's
-// SIGTERM. The error is the child's own, wrapped by the context's error only
-// when its SIGTERM reached the group, or exec.ErrWaitDelay after a clean exit
-// when a process that left the group held a copied pipe past the stop; it
-// matches ErrGroupSurvived whenever the group outlived the stop.
+// then SIGKILL one grace after the context's SIGTERM or the exit. It returns
+// within two graces of that instant, except that it never returns while a
+// Read from Stdin or a Write to Stdout or Stderr is still running. The error
+// is the child's own, wrapped by the context's error only when its SIGTERM
+// reached the group, or exec.ErrWaitDelay after a clean exit when a process
+// the stop did not end held a copied pipe. It matches ErrGroupSurvived
+// whenever the group outlived the stop.
 func (c *Command) Wait() error {
 	if c.cmd.Process == nil || c.cmd.ProcessState != nil {
 		// Not started, or waited: os/exec's error, and no group of ours to
@@ -183,8 +184,9 @@ func (c *Command) stopGroup() bool {
 }
 
 // drain waits for the copies, at most one grace and not past last, then
-// closes the Command's pipe ends. It runs after stopGroup, so only a process
-// that left the group can still hold a pipe; that answers exec.ErrWaitDelay.
+// closes the Command's pipe ends. It runs after stopGroup, so a pipe still
+// held then is held by a process the stop did not end, one that left the group
+// or one that survived it; that answers exec.ErrWaitDelay.
 func (c *Command) drain(last time.Time) error {
 	if cap(c.copies) == 0 {
 		return nil
@@ -203,9 +205,16 @@ func (c *Command) drain(last time.Time) error {
 			left--
 			err = cmp.Or(err, copyErr)
 		case <-deadline.C:
-			// A copy error from here on comes from this close.
-			late = true
-			closeFiles(c.pipeEnds)
+			// A survived group's stop leaves last already past, so the timer
+			// races copies that finished in time; those are not late.
+			for ; left > 0 && len(c.copies) > 0; left-- {
+				err = cmp.Or(err, <-c.copies)
+			}
+			if left > 0 {
+				// A copy error from here on comes from this close.
+				late = true
+				closeFiles(c.pipeEnds)
+			}
 		}
 	}
 	if late {

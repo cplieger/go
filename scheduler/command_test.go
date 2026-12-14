@@ -1,8 +1,10 @@
 package scheduler
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -294,6 +296,38 @@ func TestCommandGroupThatOutlivesTheStopIsAnError(t *testing.T) {
 				t.Errorf("Wait's message = %q, want %q", got, tc.msg)
 			}
 			tc.check(t, errors.Unwrap(err))
+		})
+	}
+}
+
+func TestCommandSurvivedGroupKeepsFinishedCopies(t *testing.T) {
+	t.Parallel()
+	// The survived stop leaves the drain's deadline already past, so each run
+	// races the deadline against a copy that finished at the exit.
+	for i := range 20 {
+		t.Run(fmt.Sprint("run ", i), func(t *testing.T) {
+			t.Parallel()
+			var out bytes.Buffer
+			c := NewCommandRunner(200*time.Millisecond)(t.Context(), "sh", "-c", "echo out; read _")
+			c.Stdout = &out
+			c, release := startHeldLeader(t, c)
+			member := joinZombie(t, c)
+			release()
+
+			err := c.Wait()
+			member.reap(t)
+			if !errors.Is(err, ErrGroupSurvived) {
+				t.Fatalf("Wait = %v, want it to match ErrGroupSurvived", err)
+			}
+			if got := err.Error(); got != "scheduler: process group survived its stop" {
+				t.Errorf("Wait's message = %q, want only ErrGroupSurvived's", got)
+			}
+			if rest := errors.Unwrap(err); rest != nil {
+				t.Errorf("errors.Unwrap = %v, want nil: the child exited cleanly and its copy finished", rest)
+			}
+			if got := out.String(); got != "out\n" {
+				t.Errorf("Stdout = %q, want %q", got, "out\n")
+			}
 		})
 	}
 }
