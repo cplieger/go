@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -24,8 +25,8 @@ const maxKeyFileLen = 512
 // new file into its place, which leaves a lock on the replaced inode.
 const lockSuffix = ".lock"
 
-// errClosed is the cause Close gives a waiting Create's lease wait and the
-// class of every write's answer once Close began, so context.Cause tells
+// errClosed is the cause Close gives a waiting Create's lease wait and
+// every write's answer once Close began, so context.Cause tells
 // Close apart from the caller's own deadline.
 var errClosed = fmt.Errorf("sealed: %w", fs.ErrClosed)
 
@@ -178,7 +179,7 @@ func WithLongestTTL(d time.Duration) KeyFileOption {
 // caller that keeps running hands its stores a nil *Sealer, holding no key.
 func OpenKeyFile(ctx context.Context, path string, opts ...KeyFileOption) (*KeyFile, error) {
 	if err := filesafe.ValidatePath(path); err != nil {
-		return nil, keyFileAt(path).err(nil, "", err)
+		return nil, keyFileAt(path).err(nil, pathRefusal(path), err)
 	}
 	path = filepath.Clean(path)
 	if platformRefusal != "" {
@@ -195,6 +196,18 @@ func OpenKeyFile(ctx context.Context, path string, opts ...KeyFileOption) (*KeyF
 		return nil, err
 	}
 	return &KeyFile{path: path, st: st}, nil
+}
+
+// pathRefusal says, in sealed's own words, why filesafe.ValidatePath refused
+// path, "" where its reason says it all.
+func pathRefusal(path string) string {
+	switch {
+	case strings.ContainsRune(path, 0):
+		return "contains a NUL byte"
+	case path != "" && !filepath.IsAbs(path):
+		return "not absolute"
+	}
+	return ""
 }
 
 // open is OpenKeyFile's sequence after the platform check. It leaves st
@@ -995,6 +1008,6 @@ func (f *KeyFile) closingBegun() bool {
 	}
 }
 
-func (f *KeyFile) closedErr() error { return keyFileAt(f.path).err(errClosed, "", nil) }
+func (f *KeyFile) closedErr() error { return keyFileAt(f.path).err(nil, "", errClosed) }
 
 func (f *KeyFile) lockPath() string { return f.path + lockSuffix }

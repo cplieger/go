@@ -332,6 +332,9 @@ func checkErr(t *testing.T, err error, path string, is, isNot []error) {
 	if strings.Contains(err.Error(), path) {
 		t.Errorf("%q names the path %s", err, path)
 	}
+	if strings.Contains(err.Error(), os.TempDir()) {
+		t.Errorf("%q names a path under %s", err, os.TempDir())
+	}
 	if hexRun.MatchString(err.Error()) {
 		t.Errorf("%q holds a hex run of 32 or more", err)
 	}
@@ -540,12 +543,13 @@ func TestUnsafeKeyFile(t *testing.T) {
 		make func(t *testing.T, dir string) string
 		is   error
 		says string
+		dir  bool // the key directory is refused, not the key file
 	}{
-		{"mode 0640", modeFile(0o640), ErrUnsafeKeyFile, "mode 0640"},
-		{"mode 0604", modeFile(0o604), ErrUnsafeKeyFile, "mode 0604"},
-		{"mode 0700", modeFile(0o700), ErrUnsafeKeyFile, "mode 0700"},
-		{"mode 04600", modeFile(0o600 | os.ModeSetuid), ErrUnsafeKeyFile, "mode 04600"},
-		{"mode 01600", modeFile(0o600 | os.ModeSticky), ErrUnsafeKeyFile, "mode 01600"},
+		{"mode 0640", modeFile(0o640), ErrUnsafeKeyFile, "mode 0640", false},
+		{"mode 0604", modeFile(0o604), ErrUnsafeKeyFile, "mode 0604", false},
+		{"mode 0700", modeFile(0o700), ErrUnsafeKeyFile, "mode 0700", false},
+		{"mode 04600", modeFile(0o600 | os.ModeSetuid), ErrUnsafeKeyFile, "mode 04600", false},
+		{"mode 01600", modeFile(0o600 | os.ModeSticky), ErrUnsafeKeyFile, "mode 01600", false},
 		{"symlink", func(t *testing.T, dir string) string {
 			real := writeKeyFile(t, dir, text, 0o600)
 			link := filepath.Join(dir, "link.key")
@@ -553,14 +557,14 @@ func TestUnsafeKeyFile(t *testing.T) {
 				t.Fatal(err)
 			}
 			return link
-		}, filesafe.ErrSymlinkTarget, ""},
+		}, filesafe.ErrSymlinkTarget, "", false},
 		{"FIFO", func(t *testing.T, dir string) string {
 			path := filepath.Join(dir, "sealing.key")
 			if err := mkfifo(path); err != nil {
 				t.Fatal(err)
 			}
 			return path
-		}, filesafe.ErrNotRegular, ""},
+		}, filesafe.ErrNotRegular, "", false},
 		{"directory 0755", func(t *testing.T, dir string) string {
 			keys := filepath.Join(dir, "keys")
 			if err := os.Mkdir(keys, 0o700); err != nil {
@@ -571,7 +575,7 @@ func TestUnsafeKeyFile(t *testing.T) {
 				t.Fatal(err)
 			}
 			return path
-		}, filesafe.ErrModeTooOpen, ""},
+		}, filesafe.ErrModeTooOpen, "", true},
 		{"directory a symlink", func(t *testing.T, dir string) string {
 			keys := filepath.Join(dir, "keys")
 			if err := os.Mkdir(keys, 0o700); err != nil {
@@ -583,12 +587,12 @@ func TestUnsafeKeyFile(t *testing.T) {
 				t.Fatal(err)
 			}
 			return filepath.Join(link, "sealing.key")
-		}, filesafe.ErrSymlinkTarget, ""},
+		}, filesafe.ErrSymlinkTarget, "", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := tc.make(t, privateDir(t))
 			refused := path
-			if strings.HasPrefix(tc.name, "directory ") {
+			if tc.dir {
 				refused = filepath.Dir(path)
 			}
 			f, err := OpenKeyFile(t.Context(), path)

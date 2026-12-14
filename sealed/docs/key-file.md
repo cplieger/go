@@ -90,7 +90,7 @@ Three failures around a write answer differently:
 - The write returned an error, before its rename, such as `ENOSPC` or `EACCES` while making the new file, or at the rename. The call answers `ErrNotDurable` wrapping that error. A `Create` or key change with no unproven write answers an error before the rename bare, since the key file is as it was.
 - filesafe could not report the write durable, because the directory sync after the rename failed. The call answers `ErrNotDurable` alone. The sync's own error, such as `EIO`, is not in it, and sealed writes no log line for it.
 
-An error from a done context wraps the context's error. Every key-file failure is a `*sealed.Error`, whose message shows no path, key or line. Log the path's setting beside it, or read `Path()`.
+An error from a done context wraps the context's error. Only a file operation's failure holds a `*sealed.Error`, whose `Path()` returns the path. No error shows a path, key or line's text.
 
 ## Filesystems and hosts
 

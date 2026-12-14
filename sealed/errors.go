@@ -5,7 +5,6 @@ import (
 	"errors"
 	"io"
 	"io/fs"
-	"os"
 	"syscall"
 
 	"github.com/cplieger/go/filesafe"
@@ -156,15 +155,16 @@ const (
 // text, so it is safe to log as is; log the setting that named the path
 // beside it.
 type Error struct {
-	Class  error   // the failure's sentinel, such as ErrUnsafeKeyFile; nil for an I/O failure with none
+	Class  error   // the failure's sentinel, such as ErrUnsafeKeyFile; nil where it has none
 	cause  *cause  // behind Unwrap, so no rendering of this struct carries it
 	path   *string // behind Path(), so no rendering of this struct carries it
 	File   string  // "key file", "lock file", "key directory" or "rotation directory"
 	detail string
 }
 
-// Path returns the path of the file the failure concerns. It is the
-// caller's own setting and is never in the message.
+// Path returns the path of the file the failure concerns, as File says: the
+// key file setting, its directory, its lock file or a file in its rotation
+// directory. It is never in the message.
 func (e *Error) Path() string {
 	if e.path == nil {
 		return ""
@@ -177,8 +177,8 @@ func (e *Error) Error() string {
 	if e.Class != nil {
 		msg = e.Class.Error()
 	}
-	// A class's text names the key file, or the KeyFile, already.
-	if e.Class == nil || e.File != fileKey {
+	// A class's text names the key file already.
+	if e.File != "" && (e.Class == nil || e.File != fileKey) {
 		msg += ": " + e.File
 	}
 	if e.detail != "" {
@@ -272,7 +272,6 @@ var laterReasons = []struct {
 	err    error
 	reason string
 }{
-	{os.ErrDeadlineExceeded, "deadline exceeded"},
 	{context.Canceled, "canceled"},
 	{context.DeadlineExceeded, "context deadline exceeded"},
 	{io.ErrUnexpectedEOF, "cut short during the read"},

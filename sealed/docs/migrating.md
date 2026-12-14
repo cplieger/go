@@ -9,17 +9,17 @@ Key-file errors no longer hold a path in their text. Each is a `*sealed.Error` w
 1. Where the app logs or shows a key-file error, log its own setting's name beside it, such as `KEY_PATH`, or read `Path()` when an operator needs the path.
 2. Update any test or alert that matches an error's text. The new texts, where `<reason>` is the operating system's, such as `permission denied`, or a fixed phrase such as `mode grants group or other access`:
    - `sealed: key file not private: mode 0644, want 0600 or narrower`, `sealed: key file not private: owned by uid <n>, not the effective uid <n>` and `sealed: key file not private: its owner could not be read`.
-   - `sealed: key file not private: <reason>`, and `sealed: key file not private: key directory: <reason>`, `lock file: <reason>` or `rotation directory: <reason>` for the other files.
+   - `sealed: key file not private: <reason>`, and `sealed: key file not private: key directory: <reason>`, `lock file: <reason>` or `rotation directory: <reason>` for the other files. A refused copy reads `sealed: key file not private: rotation directory: copy <name>: <detail or reason>`.
    - `sealed: not a key file this release reads: line <n>: <what is wrong>`, and `sealed: not a key file this release reads: file too large`.
    - `sealed: key file in use: lock file: lease held by another holder`.
    - `sealed: key file changed: missing`, `sealed: key file changed: not a file this KeyFile installed or wrote`, `sealed: key file changed: lock file: not the lock file this KeyFile locked`, `sealed: key file changed: key directory: missing: <reason>`, `sealed: key file changed: key directory: gone: <reason>` and `sealed: key file changed: key directory: not the key directory this KeyFile opened`.
    - `sealed: key file write not durable`, alone or followed by `: <reason>`, `: holds a write of another call this KeyFile did not install`, `: holds a write this KeyFile did not install`, `: key directory: parent directory not synced` or `: rotation directory: <record or copy>`.
-   - `sealed: key file exists`, and `sealed: key file changed: sealed: key file exists` for a `Create` retried over another file.
-   - `sealed: key file copy does not match: rotation directory: copy <name>: <what is wrong>`, such as `missing` or `differs from the key file`.
-   - `sealed: key file: <reason>`, `sealed: lock file: <reason>`, `sealed: key directory: <reason>` and `sealed: rotation directory: record: <reason>` for a failure with no sentinel, such as `sealed: key file: read-only file system`. A file cut short or changed during its read answers `sealed: key file: cut short during the read` or `sealed: key file: changed during the read`.
-   - `sealed: file already closed` for a call that `Close` overtook, and `sealed: key file: empty path` or `sealed: key file: unsafe path` for a path `OpenKeyFile` refuses.
+   - `sealed: key file exists`, followed by `: <a key-file error>` when the file at the path is refused, such as a symlink. A `Create` retried over another file adds the prefix `sealed: key file changed: `.
+   - `sealed: key file copy does not match: rotation directory: copy <name>: <what is wrong>`, such as `missing` or `differs from the key file`, and `sealed: key file copy does not match: sealed: not a key file this release reads: rotation directory: copy <name>: line <n>: <what is wrong>` for a copy that is not a key file.
+   - `sealed: key file: <reason>`, `sealed: lock file: <reason>`, `sealed: key directory: <reason>`, `sealed: rotation directory: <reason>`, `sealed: rotation directory: record: <reason>` and `sealed: rotation directory: copy <name>: <reason>` for a failure with no sentinel, such as `sealed: key file: read-only file system`. A file cut short or changed during its read answers `sealed: key file: cut short during the read` or `sealed: key file: changed during the read`.
+   - `sealed: key file: file already closed` for a call that `Close` overtook, and `sealed: key file: empty path`, `sealed: key file: not absolute: unsafe path` or `sealed: key file: contains a NUL byte: unsafe path` for a path `OpenKeyFile` refuses.
    - On Windows, AIX and Solaris, `sealed: key file not private: <why this system is refused>: file modes are not supported on this platform`.
-3. A refused or missing key directory now hands back the directory's path from `Path()`, and a lock file's failure the lock file's path. Before, the text of some of these named the key file's path.
+3. For a key directory or lock file failure, `Path()` returns that file's path, not the key file's.
 
 ## Upgrading to v2.0.0-dev.2
 

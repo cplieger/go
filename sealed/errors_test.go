@@ -132,6 +132,24 @@ func TestErrorPathFree(t *testing.T) {
 			path, "",
 			"sealed: key file exists: sealed: key file not private: a symlink",
 		},
+		{
+			"a relative path", openErr(t, "keys/sealing.key"),
+			[]error{filesafe.ErrUnsafePath},
+			"keys/sealing.key", "",
+			"sealed: key file: not absolute: unsafe path",
+		},
+		{
+			"a path holding a NUL byte", openErr(t, path+"\x00"),
+			[]error{filesafe.ErrUnsafePath},
+			path + "\x00", "",
+			"sealed: key file: contains a NUL byte: unsafe path",
+		},
+		{
+			"a call Close overtook", (&KeyFile{path: path}).closedErr(),
+			[]error{errClosed, fs.ErrClosed},
+			path, "",
+			"sealed: key file: file already closed",
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, want := range tc.is {
@@ -154,8 +172,19 @@ func TestErrorPathFree(t *testing.T) {
 				t.Errorf("errors.As *fs.PathError = %v, %v; want Path %s", pe, ok, tc.osPath)
 			}
 			checkRenderings(t, tc.err, "/run/secrets")
+			checkRenderings(t, tc.err, tc.path)
 		})
 	}
+}
+
+// openErr is OpenKeyFile's refusal of path.
+func openErr(t *testing.T, path string) error {
+	t.Helper()
+	f, err := OpenKeyFile(t.Context(), path)
+	if f != nil || err == nil {
+		t.Fatalf("OpenKeyFile(%q) = %v, %v; want a refusal", path, f, err)
+	}
+	return err
 }
 
 // checkRenderings checks that no fmt verb, encoding/json or slog handler
@@ -188,7 +217,7 @@ func checkRenderings(t *testing.T, err error, secret string) {
 // reason this package cannot name renders no cause text.
 func TestErrorZero(t *testing.T) {
 	var e Error
-	if got := e.Error(); got != "sealed: " {
+	if got := e.Error(); got != "sealed" {
 		t.Errorf("zero Error() = %q", got)
 	}
 	if e.Path() != "" || len(e.Unwrap()) != 0 {

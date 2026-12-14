@@ -12,8 +12,10 @@
 // keys change only through [RunRotateKey], run with the app stopped, and
 // [RetireKey], from the running app (docs/rotation.md).
 //
-// Every key file failure is an [*Error]: its message names the file it
-// concerns, never its path, which [Error.Path] returns.
+// A failed file operation answers an error that errors.As reaches an
+// [*Error] in: its message names the file it concerns, never its path, which
+// [Error.Path] returns. A refusal of the key file's state, such as
+// [ErrNoKey], is the sentinel alone.
 //
 // The formats of the key file and of sealed values are in docs/format.md.
 package sealed
