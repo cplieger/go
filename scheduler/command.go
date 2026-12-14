@@ -22,8 +22,7 @@ const groupPollInterval = 50 * time.Millisecond
 // ErrGroupSurvived is matched by Wait's error whenever the child's process
 // group is still there one grace after its SIGKILL, whatever ended the child:
 // a clean exit, a failed exit or a cancel. errors.Unwrap on that error returns
-// the error Wait would have returned had the group gone, nil when there was
-// none.
+// the error it wraps, the one Wait describes, nil when there is none.
 var ErrGroupSurvived = errors.New("scheduler: process group survived its stop")
 
 // Command is one child process a CommandRunner built. The child leads its own
