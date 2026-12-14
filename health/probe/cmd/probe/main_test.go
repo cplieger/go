@@ -240,11 +240,7 @@ func childGORACE() string {
 // The command's doc comment publishes three exit codes, and consumer images
 // depend on the usage one specifically: a Docker HEALTHCHECK treats any
 // non-zero status as unhealthy, so 2 is what tells an operator the arguments
-// are wrong rather than the service. It had no test at the library, and every
-// consumer that wanted it asserted it locally instead — docker-caddy carried a
-// Dockerfile assertion for exactly this until the argument path there became
-// unreachable, at which point the deletion was right and the contract was left
-// unpinned everywhere.
+// are wrong rather than the service.
 func TestMain_noURLsIsAUsageError(t *testing.T) {
 	code, out := runMain(t)
 	if code != 2 {

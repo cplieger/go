@@ -10,9 +10,9 @@ import (
 	"unicode/utf8"
 )
 
-// TestNewCounter_InvalidNameErrorsAtRegister pins the v4 name-validation
-// shape: an invalid metric name no longer panics at construction — it is
-// captured into the metric and surfaces as the Register error.
+// TestNewCounter_InvalidNameErrorsAtRegister pins name validation: an invalid
+// metric name never panics at construction; it is captured into the metric and
+// surfaces as the Register error.
 func TestNewCounter_InvalidNameErrorsAtRegister(t *testing.T) {
 	invalid := []string{
 		"",

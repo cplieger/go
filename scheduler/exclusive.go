@@ -89,8 +89,7 @@ func (o Outcome) String() string {
 // retiring, so a relentless trigger source cannot pin a single holder
 // re-acquiring and rerunning indefinitely. Demand still pending at the cap
 // stays recorded in the counter file and is satisfied by the next run to
-// acquire the lock. The value mirrors docker-renovate-scheduler's
-// maxCoalescedReruns, the consumer policy this packaging is derived from.
+// acquire the lock.
 const maxCoalescedReruns = 8
 
 // ExclusiveOption configures NewExclusive.

@@ -43,7 +43,7 @@ func TestEvent_WireNamesAreTheShippedContract(t *testing.T) {
 
 // TestPayload_EmptyStructFramesAsEmptyObject pins the argless-daemon frame:
 // an empty payload struct encodes as {} and decodes from it, the exact frame
-// rsync- and fclones-shaped clients send today.
+// a client with no arguments sends.
 func TestPayload_EmptyStructFramesAsEmptyObject(t *testing.T) {
 	t.Parallel()
 	raw, err := json.Marshal(struct{}{})
