@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
+	"io/fs"
 	"testing"
 
 	"github.com/cplieger/go/httpwire"
@@ -24,6 +24,7 @@ func TestStoreRefusalCarriesNoStoreText(t *testing.T) {
 		also  error
 	}{
 		{"a store fault", fmt.Errorf("open %s: %w", mark, errDisk), scheduler.ErrStoreUnavailable, errDisk},
+		{"a store path error", fmt.Errorf("get: %w", &fs.PathError{Op: "open", Path: mark, Err: fs.ErrPermission}), scheduler.ErrStoreUnavailable, fs.ErrPermission},
 		{"a sentinel the store wraps", fmt.Errorf("get %s: %w", mark, scheduler.ErrUnknownJob), scheduler.ErrStoreUnavailable, scheduler.ErrUnknownJob},
 		{"a decorated cancellation", fmt.Errorf("history at %s: %w", mark, context.Canceled), context.Canceled, nil},
 		{"a decorated deadline", fmt.Errorf("history at %s: %w", mark, context.DeadlineExceeded), context.DeadlineExceeded, nil},
@@ -31,8 +32,11 @@ func TestStoreRefusalCarriesNoStoreText(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			got := storeRefusal(tc.err)
-			if strings.Contains(got.Error(), mark) || strings.Contains(fmt.Sprintf("%+v", got), mark) {
-				t.Errorf("storeRefusal(%q) renders %q, which carries the store's text", tc.err, got)
+			if got.Error() != tc.class.Error() {
+				t.Errorf("storeRefusal(%q) renders %q, want only its class %q", tc.err, got, tc.class)
+			}
+			if _, ok := errors.AsType[*fs.PathError](got); ok {
+				t.Errorf("storeRefusal(%q) hands back the store's *fs.PathError", tc.err)
 			}
 			if !errors.Is(got, tc.class) {
 				t.Errorf("storeRefusal(%q) = %v, want errors.Is %v", tc.err, got, tc.class)
