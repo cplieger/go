@@ -72,7 +72,7 @@ func TestEnumsByType(t *testing.T) {
 	t.Run("a same-named type from another package is not the registered one", func(t *testing.T) {
 		r := enumsReg([]wiregen.EnumRef{wiregen.StringEnum[a.Outcome]()}, wiregen.TypeRef[a.Thing](), wiregen.TypeRef[b.Report]())
 		err := generateErr(t, r)
-		want := enumsPkg + "/b.Report.Thing: " + enumsPkg + "/b.Thing and " + enumsPkg + "/a.Thing both take the generated name Thing"
+		want := "type " + enumsPkg + "/a.Thing and type " + enumsPkg + "/b.Thing both emit the TS identifier Thing; rename one of the Go types, or give one a TSNames entry"
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("err = %v, want it to contain %q", err, want)
 		}
@@ -85,8 +85,8 @@ func TestEnumsByType(t *testing.T) {
 		}
 	})
 	t.Run("an enum and a type sharing a name are refused", func(t *testing.T) {
-		r := enumsReg([]wiregen.EnumRef{wiregen.StringEnum[enums.Empty]()}, wiregen.Type{PkgPath: enumsPkg + "/a", Name: "Empty"})
-		want := "type " + enumsPkg + "/a.Empty and enum " + enumsPkg + ".Empty both emit the TS identifier Empty"
+		r := enumsReg([]wiregen.EnumRef{wiregen.StringEnum[enums.Thing]()}, wiregen.TypeRef[a.Thing]())
+		want := "type " + enumsPkg + "/a.Thing and enum " + enumsPkg + ".Thing both emit the TS identifier Thing"
 		if err := generateErr(t, r); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("err = %v, want the shared name refused", err)
 		}

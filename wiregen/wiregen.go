@@ -81,8 +81,9 @@ type Registry struct {
 	// [TypeRef], to the TS name its type, decoder, arbitrary, OpenAPI
 	// component and decoder error paths take in place of its Go name, so two
 	// packages' same-named types can both generate. A key no registered or
-	// reached type or enum matches is refused, as is a name that is no
-	// identifier or that TypeScript reserves.
+	// reached type or enum matches is refused, as is a name no Go type could
+	// take (no identifier, or the blank _) and, when TS files are written,
+	// one TypeScript reserves.
 	TSNames map[Type]string
 	// OpenAPI is the document's info and security schemes, read when
 	// [WithOpenAPIFiles] names an output.
@@ -181,19 +182,17 @@ func WithReferenceFiles(htmlPath, markdownPath string) Option {
 // generator is one Generate call's state: the registry, cloned so nothing the
 // caller holds is written, the resolved options, and the derived tables.
 type generator struct {
-	// typeNames and enums map each registered TS name to its package; enums
-	// also holds the members the engine discovered.
-	typeNames map[string]string
-	enums     map[string]enumDef
+	// names is the TS name of every registered and reached type and enum, by
+	// its Type; enums also holds each enum's members, which the engine
+	// discovers.
+	names map[Type]string
+	enums map[Type]enumDef
 	// typeRoles names the first role an endpoint, event, union or
 	// the error envelope gives each type, listed in Types or not, for the errors
 	// that refuse it.
-	typeRoles map[string]string
-	// spellings spells each registered type and enum whose TS name is not
-	// its declared name, an instantiation or a TSNames entry, by TS name.
-	spellings map[string]typeSpelling
-	// renames is TSNames keyed by each type's Go spelling.
-	renames map[string]string
+	typeRoles map[Type]string
+	// renames is TSNames, each key as typeSpelling.key spells it.
+	renames map[Type]string
 	// streamEvents holds each table stream row's own events; nil without a
 	// Table, when every stream lists every event.
 	streamEvents map[string][]Event
@@ -212,19 +211,14 @@ type generator struct {
 	// client holds; buildGenFiles sets it before rendering any file.
 	wireVersion string
 	Registry
-	// goNames maps every registered type's and enum's TS name to its Go
-	// spelling; the engine claims a reached type's name in it.
-	goNames map[string]string
-	o       options
+	o options
 }
 
-// enumDef is one registered enum's package and wire members, in declaration
-// order; consts are the Go constants on the wire, a repeated value's
-// included.
+// enumDef is one registered enum's wire members, in declaration order;
+// consts are the Go constants on the wire, a repeated value's included.
 type enumDef struct {
-	pkgPath string
-	values  []string
-	consts  []string
+	values []string
+	consts []string
 }
 
 func newGenerator(r *Registry, opts []Option) (*generator, error) {
@@ -291,65 +285,60 @@ func (g *generator) validate() error {
 	return g.validateOpenAPI()
 }
 
-// typeNames and enums share one space of TS names, which nameTypes keeps
-// to one Go type each.
+// registerNames names every registered type and enum, Types first.
 func (g *generator) registerNames() error {
 	if err := g.readTSNames(); err != nil {
 		return err
 	}
-	if err := g.nameTypes(); err != nil {
+	if err := g.keyTypes(); err != nil {
 		return err
 	}
 	if err := g.registerTypes(); err != nil {
 		return err
 	}
-	seen := g.goNames
-	g.enums = make(map[string]enumDef, len(g.Enums))
+	g.enums = make(map[Type]enumDef, len(g.Enums))
 	for _, ref := range g.Enums {
-		wt := Type{PkgPath: ref.Type.PkgPath, Name: g.enumName(ref.Type)}
-		if role, ok := g.typeRoles[wt.Name]; ok {
-			return fmt.Errorf("wiregen: %s %s is an enum; it must be %s", role, g.goName(wt), roleShape(role))
+		wt := ref.Type.named()
+		if role, ok := g.typeRoles[wt]; ok {
+			return fmt.Errorf("wiregen: %s %s is an enum; it must be %s", role, goName(wt), roleShape(role))
 		}
-		if err := g.registerName(seen, "enum", wt); err != nil {
+		if err := g.registerName("enum", wt); err != nil {
 			return err
 		}
-		g.enums[wt.Name] = enumDef{pkgPath: wt.PkgPath}
+		g.enums[wt] = enumDef{}
 	}
 	return nil
 }
 
-// registerTypes fills typeNames from Types, then appends each type the
-// endpoints, events, unions and the error envelope name that Types lacks, and
-// records each referenced type's first role, filling goNames for the enums
-// to share.
+// registerTypes names each type in Types, then appends each type the
+// endpoints, events, unions and the error envelope name that Types lacks,
+// and records each referenced type's first role.
 func (g *generator) registerTypes() error {
-	g.typeNames = make(map[string]string, len(g.Types))
-	g.typeRoles = map[string]string{}
-	seen := make(map[string]string, len(g.Types)+len(g.Enums))
-	g.goNames = seen
-	for _, wt := range g.Types {
-		if err := g.registerName(seen, "type", wt); err != nil {
+	g.names = make(map[Type]string, len(g.Types)+len(g.Enums))
+	g.typeRoles = map[Type]string{}
+	for i, wt := range g.Types {
+		if err := g.registerName("type", wt); err != nil {
 			return err
 		}
-		g.typeNames[wt.Name] = wt.PkgPath
+		g.Types[i] = wt.named()
 	}
 	for _, ref := range g.referencedTypes() {
-		if ref.wt == (Type{}) {
+		wt := ref.wt.named()
+		if wt == (Type{}) {
 			continue
 		}
-		if _, ok := g.typeNames[ref.wt.Name]; ok {
+		if _, ok := g.names[wt]; ok {
 			// Listed in Types too: the first role still names it in a refusal.
-			if _, has := g.typeRoles[ref.wt.Name]; !has {
-				g.typeRoles[ref.wt.Name] = ref.role
+			if _, has := g.typeRoles[wt]; !has {
+				g.typeRoles[wt] = ref.role
 			}
 			continue
 		}
-		if err := g.registerName(seen, ref.role, ref.wt); err != nil {
+		if err := g.registerName(ref.role, wt); err != nil {
 			return err
 		}
-		g.typeNames[ref.wt.Name] = ref.wt.PkgPath
-		g.typeRoles[ref.wt.Name] = ref.role
-		g.Types = append(g.Types, ref.wt)
+		g.typeRoles[wt] = ref.role
+		g.Types = append(g.Types, wt)
 	}
 	return nil
 }
@@ -439,21 +428,26 @@ func (g *generator) validateEvents() error {
 	return nil
 }
 
-// registerName records wt, keyed by its TS name, in seen, and rejects a type
-// with no package or name, a type registered twice, or, when TS files are
-// written, a TS name TypeScript reserves. nameTypes has refused two Go types
-// taking one TS name, so a repeat is one type.
-func (g *generator) registerName(seen map[string]string, role string, wt Type) error {
+// registerName names wt, and rejects a type with no package or name, a type
+// registered twice, or, when TS files are written, a TS name TypeScript
+// reserves. claimTypeIdents refuses two types taking one TS name.
+func (g *generator) registerName(role string, wt Type) error {
 	if wt.PkgPath == "" || wt.Name == "" {
 		return fmt.Errorf("wiregen: a registered %s %+v names no package-level type; register a named type", role, wt)
 	}
-	if g.o.tsDir != "" && tsReservedWords[wt.Name] {
-		return fmt.Errorf("wiregen: %s takes the TS name %s, which TypeScript reserves; rename the Go type or give it a TSNames entry", g.goName(wt), wt.Name)
+	wt = wt.named()
+	sp, err := spellingOfType(wt)
+	if err != nil {
+		return err
 	}
-	if _, dup := seen[wt.Name]; dup {
-		return fmt.Errorf("wiregen: %s is registered twice", g.goName(wt))
+	name := g.nameOf(&sp)
+	if g.o.tsDir != "" && tsReservedWords[name] {
+		return fmt.Errorf("wiregen: %s takes the TS name %s, which TypeScript reserves; rename the Go type or give it a TSNames entry", goName(wt), name)
 	}
-	seen[wt.Name] = g.goName(wt)
+	if _, dup := g.names[wt]; dup {
+		return fmt.Errorf("wiregen: %s is registered twice", goName(wt))
+	}
+	g.names[wt] = name
 	return nil
 }
 
@@ -487,10 +481,8 @@ func (r *Registry) render(ctx context.Context, opts []Option) (*generator, []gen
 	if namesErr := g.checkTSNames(); namesErr != nil {
 		return nil, nil, namesErr
 	}
-	if g.o.tsDir != "" {
-		if claimErr := g.claimTypeIdents(engine, g.taken); claimErr != nil {
-			return nil, nil, claimErr
-		}
+	if claimErr := g.claimTypeIdents(engine, g.taken); claimErr != nil {
+		return nil, nil, claimErr
 	}
 	args, err := g.validateEndpointTypes(engine)
 	if err != nil {

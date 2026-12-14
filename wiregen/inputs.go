@@ -10,35 +10,36 @@ import "strings"
 // its request form under its own name, as the OpenAPI components are named.
 type inputs struct {
 	engine  *astEngine
-	used    map[string]map[direction]bool
-	differs map[string]bool
+	used    map[Type]map[direction]bool
+	differs map[Type]bool
 }
 
 func newInputs(engine *astEngine) *inputs {
-	in := &inputs{engine: engine, used: engine.usedDirections(), differs: map[string]bool{}}
+	in := &inputs{engine: engine, used: engine.usedDirections(), differs: map[Type]bool{}}
 	for changed := true; changed; {
 		changed = false
 		for _, ti := range engine.types {
-			if in.differs[ti.Name] || !in.used[ti.Name][dirRequest] {
+			if in.differs[ti.Type] || !in.used[ti.Type][dirRequest] {
 				continue
 			}
 			if in.decl(ti, true) != in.decl(ti, false) {
-				in.differs[ti.Name], changed = true, true
+				in.differs[ti.Type], changed = true, true
 			}
 		}
 	}
 	return in
 }
 
-// renamed reports whether type name's request form is emitted as
+// renamed reports whether type wt's request form is emitted as
 // <name>Input beside its response form.
-func (in *inputs) renamed(name string) bool {
-	return in.differs[name] && in.used[name][dirResponse]
+func (in *inputs) renamed(wt Type) bool {
+	return in.differs[wt] && in.used[wt][dirResponse]
 }
 
-// name is the TS type a request sends for registered type name.
-func (in *inputs) name(name string) string {
-	if in.renamed(name) {
+// name is the TS type a request sends for registered type wt.
+func (in *inputs) name(wt Type) string {
+	name := in.engine.gen.names[wt]
+	if in.renamed(wt) {
 		return inputName(name)
 	}
 	return name
@@ -46,26 +47,26 @@ func (in *inputs) name(name string) string {
 
 func inputName(name string) string { return name + "Input" }
 
-// decoded reports whether type name gets a decoder: an answer, the error
+// decoded reports whether type wt gets a decoder: an answer, the error
 // envelope among them, carries it.
-func (e *astEngine) decoded(name string) bool {
-	return name == e.gen.errorEnvelope.Name || e.requestForms().used[name][dirResponse]
+func (e *astEngine) decoded(wt Type) bool {
+	return wt == e.gen.errorEnvelope.named() || e.requestForms().used[wt][dirResponse]
 }
 
-// bodyType is the TS type of a request body of registered type name; a
+// bodyType is the TS type of a request body of registered type wt; a
 // named map body may be null, which encoding/json decodes to a nil map.
-func (in *inputs) bodyType(name string) string {
-	if ti := in.engine.byName[name]; ti != nil && ti.Map != nil {
-		return in.name(name) + " | null"
+func (in *inputs) bodyType(wt Type) string {
+	if ti := in.engine.byType[wt]; ti != nil && ti.Map != nil {
+		return in.name(wt) + " | null"
 	}
-	return in.name(name)
+	return in.name(wt)
 }
 
 // tsType is f's TS type in a request, without its own null.
 func (in *inputs) tsType(f *fieldInfo) string {
 	switch {
 	case f.Kind == kindStruct || f.mapRef():
-		return in.name(f.GoTypeName)
+		return in.name(f.Ref)
 	case f.Kind == kindSlice:
 		ts := in.elem(f.Elem)
 		if strings.HasSuffix(ts, " | null") {
@@ -122,10 +123,10 @@ func (in *inputs) decl(ti *typeInfo, request bool) string {
 // written in its request form alone.
 func (in *inputs) emitForms(w *strings.Builder, ti *typeInfo) {
 	switch {
-	case in.renamed(ti.Name):
+	case in.renamed(ti.Type):
 		emitDecl(w, ti, ti.Name, nil)
 		emitDecl(w, ti, inputName(ti.Name), in)
-	case in.differs[ti.Name]:
+	case in.differs[ti.Type]:
 		emitDecl(w, ti, ti.Name, in)
 	default:
 		emitDecl(w, ti, ti.Name, nil)

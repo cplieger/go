@@ -379,7 +379,7 @@ type endpointArgs struct {
 	body string // the body's TS type; "" when the endpoint takes none
 	// request is a JSON body's registered type, whose send check request()
 	// calls when checkBody.
-	request string
+	request Type
 	// bodyTypes are a bytes body's media types; with more than one, the
 	// caller names the one it sends as bodyType.
 	bodyTypes []string
@@ -487,9 +487,10 @@ func (g *generator) resolveArgs(e *endpoint, engine *astEngine) (*endpointArgs, 
 	}
 	if e.Request != (Type{}) {
 		forms := engine.requestForms()
-		args.body, args.request = forms.name(e.Request.Name), e.Request.Name
-		args.bodyNull = forms.bodyType(e.Request.Name) != args.body
-		args.checkBody = newSendChecks(engine).typeChecked(e.Request.Name)
+		req := e.Request.named()
+		args.body, args.request = forms.name(req), req
+		args.bodyNull = forms.bodyType(req) != args.body
+		args.checkBody = newSendChecks(engine).typeChecked(req)
 	}
 	if len(e.RequestTypes) > 0 {
 		args.body, args.bodyTypes = tsBlob, e.RequestTypes
@@ -578,10 +579,10 @@ func (a *endpointArgs) members() []argMember {
 // TS, a field whose wire name is no TS identifier, which the client's
 // arguments spell.
 func scalarFields(e *endpoint, role string, wt Type, engine *astEngine) ([]argField, error) {
-	ti := engine.byName[wt.Name] // a plain struct: checkURLArguments refused the rest
-	label := engine.gen.declaration(wt).Name
-	if sp, ok := engine.gen.spellings[wt.Name]; ok && len(sp.args) > 0 {
-		label = sp.text()
+	ti := engine.byType[wt.named()] // a plain struct: checkURLArguments refused the rest
+	label := wt.Name
+	if strings.Contains(wt.Name, "[") {
+		label = goName(wt)
 	}
 	fields := make([]argField, 0, len(ti.Fields))
 	for i := range ti.Fields {
@@ -654,8 +655,8 @@ func (g *generator) generateClient(w *strings.Builder, args map[string]*endpoint
 
 	details := g.errorDetails()
 	for _, d := range details {
-		st.used.decoderRef(decoderName(d.detail.Name))
-		st.used.typeRef(d.detail.Name)
+		st.used.decoderRef(decoderName(g.nameOfType(d.detail)))
+		st.used.typeRef(g.nameOfType(d.detail))
 	}
 	w.WriteString(headerComment)
 	g.emitClientImports(w, st)
@@ -708,7 +709,7 @@ func (g *generator) generateClient(w *strings.Builder, args map[string]*endpoint
 		w.WriteString("}\n\n")
 	}
 	if len(details) > 0 {
-		emitDetailNarrowing(w, details, st.withDetail)
+		g.emitDetailNarrowing(w, details, st.withDetail)
 	}
 	if st.noDetail {
 		w.WriteString(noDetailFunc)
@@ -1306,12 +1307,11 @@ type successBody struct {
 // jsonBody returns the success body that decodes s's Response as JSON, an
 // array of it when s.Array is set, or the value undefined when it is zero.
 func jsonBody(s success, st *clientState) successBody {
-	t := s.Response
-	if t == (Type{}) {
+	if s.Response == (Type{}) {
 		return successBody{tsType: tsUndefined, call: tsUndefined}
 	}
-	tn := t.Name
-	dec := decoderName(t.Name)
+	tn := st.checks.engine.gen.nameOfType(s.Response)
+	dec := decoderName(tn)
 	st.used.typeRef(tn)
 	st.used.decoderRef(dec)
 	if s.Array {
@@ -1445,11 +1445,11 @@ var detailIdents = []string{"ErrorDetails", "DetailArm", "Detailed", "withDetail
 // ERROR_CODES entry's decoder and answers decode when it does not hold or
 // the code declares no detail, only when a client function calls it, as
 // noUnusedLocals refuses it unused.
-func emitDetailNarrowing(w *strings.Builder, details []errorRef, withDetail bool) {
+func (g *generator) emitDetailNarrowing(w *strings.Builder, details []errorRef, withDetail bool) {
 	w.WriteString("/** Each error code's typed detail, for the codes that declare one. */\n")
 	w.WriteString("export interface ErrorDetails {\n")
 	for _, d := range details {
-		w.WriteString("  readonly " + tsQuotedKey(string(d.Code)) + ": " + d.detail.Name + ";\n")
+		w.WriteString("  readonly " + tsQuotedKey(string(d.Code)) + ": " + g.nameOfType(d.detail) + ";\n")
 	}
 	w.WriteString("}\n\n")
 	w.WriteString("type DetailArm<R, C> = C extends keyof ErrorDetails\n")

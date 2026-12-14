@@ -8,6 +8,8 @@ import (
 	"github.com/cplieger/go/wiregen/v3/testdata/enums/a"
 	"github.com/cplieger/go/wiregen/v3/testdata/enums/b"
 	"github.com/cplieger/go/wiregen/v3/testdata/generics"
+	"github.com/cplieger/go/wiregen/v3/testdata/table"
+	"github.com/cplieger/go/wiregen/v3/testdata/unions"
 )
 
 // requireContains fails t for every want out lacks.
@@ -176,6 +178,16 @@ func TestTSNamesRefusals(t *testing.T) {
 			want: "TSNames names " + enumsPkg + "/a.Outcome twice",
 		},
 		{
+			name:  "a malformed instantiation key",
+			names: map[wiregen.Type]string{{PkgPath: enumsPkg + "/a", Name: "List["}: "Z"},
+			want:  enumsPkg + "/a.List[ names no instantiation of a generic type, in TSNames",
+		},
+		{
+			name:  "the blank identifier",
+			names: map[wiregen.Type]string{wiregen.TypeRef[a.Outcome](): "_"},
+			want:  `TSNames gives ` + enumsPkg + `/a.Outcome the name "_", which is not an identifier a Go type could be named`,
+		},
+		{
 			name:  "a rename onto another registered name",
 			names: map[wiregen.Type]string{wiregen.TypeRef[a.Outcome](): "Thing"},
 			want:  "type " + enumsPkg + "/a.Thing and enum " + enumsPkg + "/a.Outcome both emit the TS identifier Thing",
@@ -191,4 +203,48 @@ func TestTSNamesRefusals(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A reached type renamed onto a registered type's name in its own package
+// is its own type, refused for sharing that TS name.
+func TestTSNamesReachedOntoRegistered(t *testing.T) {
+	r := enumsReg(nil, wiregen.TypeRef[b.Report]())
+	r.TSNames = map[wiregen.Type]string{wiregen.TypeRef[b.Thing](): "Report"}
+	want := "type " + enumsPkg + "/b.Report and type " + enumsPkg + "/b.Thing both emit the TS identifier Report"
+	if err := generateErr(t, r); err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("err = %v, want it to contain %q", err, want)
+	}
+}
+
+// The OpenAPI component refusal names the TSNames remedy, since the bad
+// name can come from an entry.
+func TestTSNamesOpenAPIComponentName(t *testing.T) {
+	r := enumsReg(nil, wiregen.TypeRef[a.Thing]())
+	r.TSNames = map[wiregen.Type]string{wiregen.TypeRef[a.Thing](): "Maß"}
+	r.OpenAPI = wiregen.OpenAPIInfo{Title: "t", Version: "1"}
+	_, err := r.openapiFile(t.Context())
+	want := `OpenAPI component name "Maß", of type ` + enumsPkg + `/a.Thing, holds a character outside`
+	if err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "or give it a TSNames entry") {
+		t.Errorf("err = %v, want it to contain %q and the TSNames remedy", err, want)
+	}
+}
+
+// A hand-written payload type names its Go type, which a TSNames entry
+// renames in the generated files only.
+func TestTSNamesPayloadType(t *testing.T) {
+	r := newTestRegistry()
+	r.Types = []wiregen.Type{wiregen.TypeRef[unions.CreateChat](), wiregen.TypeRef[unions.Rename]()}
+	u := commandUnion()
+	u.PayloadTypes["rename"] = wiregen.Type{PkgPath: unionsPkg, Name: "Rename"}
+	r.Unions = []wiregen.Union{u}
+	r.TSNames = map[wiregen.Type]string{wiregen.TypeRef[unions.Rename](): "ChatRename"}
+	requireContains(t, "decoders", mustGen(t, r.decodersFile), "export const decodeChatRename: Decoder<ChatRename>", "decodeChatRename(")
+}
+
+// A URL-argument refusal names the struct's Go type, which a TSNames entry
+// leaves as it is.
+func TestTSNamesURLArgumentLabel(t *testing.T) {
+	r := tableRegistry(t, derivedTable(t, withSpelledQuery))
+	r.TSNames = map[wiregen.Type]string{wiregen.TypeRef[table.SpelledQuery](): "Sorting"}
+	requireGenerateError(t, r, `endpoint notes.sorted Query field SpelledQuery.SortBy has wire name "sort-by"`)
 }

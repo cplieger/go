@@ -36,20 +36,19 @@ func (g *generator) generateTypes(w *strings.Builder, engine *astEngine) {
 // emitEnumTypes writes the `export type X = "a" | "b";` string-union aliases,
 // then ENUM_VALUES listing each one's values, sorted by name.
 func (g *generator) emitEnumTypes(w *strings.Builder) {
-	enumNames := enumNamesSlice(g.enums)
-	for _, name := range enumNames {
-		def := g.enums[name]
-		w.WriteString("export type " + name + " = ")
-		writeQuoted(w, def.values, " | ")
+	enums := g.sortedEnums()
+	for _, wt := range enums {
+		w.WriteString("export type " + g.names[wt] + " = ")
+		writeQuoted(w, g.enums[wt].values, " | ")
 		w.WriteString(";\n\n")
 	}
-	if len(enumNames) == 0 {
+	if len(enums) == 0 {
 		return
 	}
 	w.WriteString("export const " + enumValuesIdent + " = {\n")
-	for _, name := range enumNames {
-		w.WriteString("  " + tsLiteralKey(name) + ": [")
-		writeQuoted(w, g.enums[name].values, ", ")
+	for _, wt := range enums {
+		w.WriteString("  " + tsLiteralKey(g.names[wt]) + ": [")
+		writeQuoted(w, g.enums[wt].values, ", ")
 		w.WriteString("],\n")
 	}
 	w.WriteString("} as const;\n\n")
@@ -148,12 +147,12 @@ func (g *generator) decoderBodies(engine *astEngine) (string, *usedIdents) {
 	var bodies strings.Builder
 	used := newUsedIdents()
 	for _, ti := range engine.types {
-		if ti.Union == nil && engine.decoded(ti.Name) {
+		if ti.Union == nil && engine.decoded(ti.Type) {
 			g.emitDecoder(&bodies, ti, used)
 		}
 	}
 	for _, ti := range engine.types {
-		if ti.Union != nil && engine.decoded(ti.Name) {
+		if ti.Union != nil && engine.decoded(ti.Type) {
 			g.emitUnionDecoder(&bodies, ti, used)
 		}
 	}
@@ -186,8 +185,8 @@ func (g *generator) emitTypeImports(w *strings.Builder, used *usedIdents, engine
 	for _, ti := range engine.types {
 		candidateNames = append(candidateNames, ti.Name)
 	}
-	for name := range g.enums {
-		candidateNames = append(candidateNames, name)
+	for wt := range g.enums {
+		candidateNames = append(candidateNames, g.names[wt])
 	}
 	usedSet := map[string]bool{}
 	for _, n := range candidateNames {
@@ -208,15 +207,14 @@ func (g *generator) emitTypeImports(w *strings.Builder, used *usedIdents, engine
 // enums the emitted decoders reference (deduped), then a trailing blank line.
 func (g *generator) emitEnumConsts(w *strings.Builder, used *usedIdents) {
 	emitted := map[string]bool{}
-	for _, name := range enumNamesSlice(g.enums) {
-		constN := enumConstName(name)
-		if emitted[constN] || !emitsEnumConst(used, name) {
+	for _, wt := range g.sortedEnums() {
+		constN := enumConstName(g.names[wt])
+		if emitted[constN] || !emitsEnumConst(used, g.names[wt]) {
 			continue
 		}
 		emitted[constN] = true
-		def := g.enums[name]
 		w.WriteString("const " + constN + " = [")
-		writeQuoted(w, def.values, ", ")
+		writeQuoted(w, g.enums[wt].values, ", ")
 		w.WriteString("] as const;\n")
 	}
 	if len(emitted) > 0 {
@@ -340,10 +338,10 @@ func (g *generator) reqDecode(f *fieldInfo, path string, used *usedIdents) strin
 		return g.collectionDecode(f, wn, path, used)
 	case kindEnum:
 		used.helper("reqOneOf")
-		used.enumUse(f.GoTypeName)
-		return "reqOneOf(o, \"" + wn + "\", " + enumConstName(f.GoTypeName) + at
+		used.enumUse(f.RefName)
+		return "reqOneOf(o, \"" + wn + "\", " + enumConstName(f.RefName) + at
 	case kindStruct:
-		return decoderName(f.GoTypeName) + "(" + wholeRead(f, wn, path, used) + ")"
+		return decoderName(f.RefName) + "(" + wholeRead(f, wn, path, used) + ")"
 	case kindRefused, kindString, kindNumber, kindInt, kindUint, kindBool, kindQuoted, kindTime:
 		// A primitive reads through its helper below.
 	}
@@ -373,10 +371,10 @@ func (g *generator) collectionDecode(f *fieldInfo, wn, path string, used *usedId
 	if f.mapRef() {
 		if f.refusesNull() || f.nullable() {
 			used.helper("asObject")
-			return decoderName(f.GoTypeName) + "(asObject(" + ownRead(wn, used) + ", \"" + path + "." + wn + "\"))"
+			return decoderName(f.RefName) + "(asObject(" + ownRead(wn, used) + ", \"" + path + "." + wn + "\"))"
 		}
 		// The named map's own decoder reads null as empty.
-		return decoderName(f.GoTypeName) + "(" + wholeRead(f, wn, path, used) + ")"
+		return decoderName(f.RefName) + "(" + wholeRead(f, wn, path, used) + ")"
 	}
 	read := ownRead(wn, used)
 	helper, empty := helperDecodeArray, "[]"
@@ -433,7 +431,7 @@ func (g *generator) elemDecode(elem *fieldInfo, wn, path string, used *usedIdent
 	switch elem.Kind {
 	case kindSlice, kindMap:
 		if elem.mapRef() {
-			return decoderName(elem.GoTypeName)
+			return decoderName(elem.RefName)
 		}
 		helper, empty := helperDecodeArray, "[]"
 		if elem.Kind == kindMap {
@@ -447,12 +445,12 @@ func (g *generator) elemDecode(elem *fieldInfo, wn, path string, used *usedIdent
 		}
 		return "(v) => v === null ? " + empty + " : " + decode
 	case kindStruct:
-		return decoderName(elem.GoTypeName)
+		return decoderName(elem.RefName)
 	case kindEnum:
-		constName := enumConstName(elem.GoTypeName)
-		used.enumUse(elem.GoTypeName)
-		used.typeRef(elem.GoTypeName)
-		return "(v) => { const s = v as string; if (!" + constName + ".includes(s as never)) throw new globalThis.TypeError(\"invalid enum value: \" + s); return s as " + elem.GoTypeName + "; }"
+		constName := enumConstName(elem.RefName)
+		used.enumUse(elem.RefName)
+		used.typeRef(elem.RefName)
+		return "(v) => { const s = v as string; if (!" + constName + ".includes(s as never)) throw new globalThis.TypeError(\"invalid enum value: \" + s); return s as " + elem.RefName + "; }"
 	case kindBytes:
 		check := "if (typeof v !== \"string\") throw new globalThis.TypeError(\"expected string\"); return v; }"
 		if elem.nullable() {
@@ -522,8 +520,8 @@ func (g *generator) emitArbTypeImports(w *strings.Builder, engine *astEngine) {
 	for _, ti := range engine.types {
 		names[ti.Name] = true
 	}
-	for name := range g.enums {
-		names[name] = true
+	for wt := range g.enums {
+		names[g.names[wt]] = true
 	}
 	sorted := slices.Sorted(maps.Keys(names))
 	if len(sorted) > 0 {
@@ -537,9 +535,9 @@ func (g *generator) emitArbTypeImports(w *strings.Builder, engine *astEngine) {
 // membership check accepts, from the same members the check was emitted from.
 func (g *generator) emitEnumArbitraries(w *strings.Builder) {
 	emitted := 0
-	for _, tn := range enumNamesSlice(g.enums) {
+	for _, wt := range g.sortedEnums() {
 		emitted++
-		def := g.enums[tn]
+		tn, def := g.names[wt], g.enums[wt]
 		w.WriteString("export const " + arbName(tn) + ": fc.Arbitrary<" + tn + "> = ")
 		w.WriteString("fc.constantFrom(")
 		for i, v := range def.values {
@@ -577,7 +575,7 @@ func (g *generator) emitTypeArbitraries(w *strings.Builder, engine *astEngine) {
 	tied := false
 	for _, ti := range engine.types {
 		model.WriteString("  " + tsLiteralKey(ti.Name) + ": " + g.arbForType(ti, reaches) + ",\n")
-		tied = tied || len(edges[ti.Name]) > 0
+		tied = tied || len(edges[ti.Type]) > 0
 	}
 	// The callback names tie only when an arbitrary calls it, so a consumer's
 	// noUnusedParameters accepts a registry with no reference between types.
@@ -598,12 +596,12 @@ func (g *generator) emitTypeArbitraries(w *strings.Builder, engine *astEngine) {
 // arbForType renders one registered type's arbitrary: a oneof over the cases
 // for a union, otherwise a record over the fields. A type that can reach
 // itself is a depth-capped oneof of its leaf records and its full ones.
-func (g *generator) arbForType(ti *typeInfo, reaches map[string]map[string]bool) string {
+func (g *generator) arbForType(ti *typeInfo, reaches map[Type]map[Type]bool) string {
 	var recursive func(*fieldInfo) bool
-	if reaches[ti.Name][ti.Name] {
+	if reaches[ti.Type][ti.Type] {
 		recursive = func(f *fieldInfo) bool {
 			for _, ref := range g.arbRefs(f) {
-				if ref == ti.Name || reaches[ref][ti.Name] {
+				if ref == ti.Type || reaches[ref][ti.Type] {
 					return true
 				}
 			}
@@ -681,12 +679,12 @@ func arbLeafEnd(f *fieldInfo) string {
 }
 
 // arbRefs lists the registered types a field's arbitrary ties to.
-func (g *generator) arbRefs(f *fieldInfo) []string {
+func (g *generator) arbRefs(f *fieldInfo) []Type {
 	switch {
 	case f == nil:
 		return nil
 	case f.Kind == kindStruct || f.mapRef():
-		return []string{f.GoTypeName}
+		return []Type{f.Ref}
 	case f.Kind == kindSlice || f.Kind == kindMap:
 		return g.arbRefs(f.Elem)
 	}
@@ -705,28 +703,28 @@ func (g *generator) arbForMap(ti *typeInfo, recursive bool) string {
 
 // arbReachability answers, for every registered type, which registered types
 // its arbitrary can reach through ties, unions included.
-func arbReachability(engine *astEngine, edges map[string][]string) map[string]map[string]bool {
-	reaches := make(map[string]map[string]bool, len(edges))
+func arbReachability(engine *astEngine, edges map[Type][]Type) map[Type]map[Type]bool {
+	reaches := make(map[Type]map[Type]bool, len(edges))
 	for _, ti := range engine.types {
-		reaches[ti.Name] = reachableFrom(edges[ti.Name], edges)
+		reaches[ti.Type] = reachableFrom(edges[ti.Type], edges)
 	}
 	return reaches
 }
 
 // arbEdges maps each registered type to the types its arbitrary ties to.
-func (g *generator) arbEdges(engine *astEngine) map[string][]string {
-	edges := make(map[string][]string, len(engine.types))
+func (g *generator) arbEdges(engine *astEngine) map[Type][]Type {
+	edges := make(map[Type][]Type, len(engine.types))
 	for _, ti := range engine.types {
 		for _, f := range ti.graphFields() {
-			edges[ti.Name] = append(edges[ti.Name], g.arbRefs(f)...)
+			edges[ti.Type] = append(edges[ti.Type], g.arbRefs(f)...)
 		}
 	}
 	return edges
 }
 
 // reachableFrom is the set of nodes reachable from start over edges.
-func reachableFrom(start []string, edges map[string][]string) map[string]bool {
-	seen := map[string]bool{}
+func reachableFrom(start []Type, edges map[Type][]Type) map[Type]bool {
+	seen := map[Type]bool{}
 	stack := slices.Clone(start)
 	for len(stack) > 0 {
 		n := stack[len(stack)-1]
@@ -773,7 +771,7 @@ func (g *generator) arbElemValue(f *fieldInfo) string {
 		return arb + g.arbElemExpr(f.Elem) + ", " + arbArrayConstraintsFor(f.Bounds) + ")"
 	case kindMap:
 		if f.mapRef() {
-			return "tie(\"" + f.GoTypeName + "\")"
+			return "tie(\"" + f.RefName + "\")"
 		}
 		keys := "fc.string()"
 		if r := f.KeyRange; r != nil {
@@ -782,9 +780,9 @@ func (g *generator) arbElemValue(f *fieldInfo) string {
 		}
 		return "fc.dictionary(" + keys + ", " + g.arbElemExpr(f.Elem) + ", " + arbRecordConstraints + ")"
 	case kindStruct:
-		return "tie(\"" + f.GoTypeName + "\")"
+		return "tie(\"" + f.RefName + "\")"
 	case kindEnum:
-		return arbName(f.GoTypeName)
+		return arbName(f.RefName)
 	case kindBytes:
 		return arbBase64
 	case kindRaw:
@@ -865,8 +863,8 @@ func (g *generator) emitArbitraryTable(w *strings.Builder, engine *astEngine) {
 	for _, ti := range engine.types {
 		rows[ti.Name] = true
 	}
-	for name := range g.enums {
-		rows[name] = true
+	for wt := range g.enums {
+		rows[g.names[wt]] = true
 	}
 	w.WriteString("export const ARBITRARY_BY_TYPE: globalThis.Record<string, fc.Arbitrary<unknown>> = {\n")
 	for _, name := range slices.Sorted(maps.Keys(rows)) {
@@ -886,8 +884,8 @@ func (g *generator) generateEvents(w *strings.Builder) {
 	decoders := map[string]bool{}
 	types := map[string]bool{}
 	for _, ev := range events {
-		decoders[decoderName(ev.Data.Name)] = true
-		types[ev.Data.Name] = true
+		decoders[decoderName(g.nameOfType(ev.Data))] = true
+		types[g.nameOfType(ev.Data)] = true
 	}
 	w.WriteString("import { " + strings.Join(slices.Sorted(maps.Keys(decoders)), ", ") + " } from \"" + moduleImport(decodersFile) + "\";\n")
 	w.WriteString("import type { " + strings.Join(slices.Sorted(maps.Keys(types)), ", ") + " } from \"" + moduleImport(typesFile) + "\";\n")
@@ -895,14 +893,14 @@ func (g *generator) generateEvents(w *strings.Builder) {
 
 	w.WriteString("export type EventFrame =")
 	for _, ev := range events {
-		w.WriteString("\n  | { readonly event: \"" + tsStringLiteral(ev.Name) + "\"; readonly data: " + ev.Data.Name + " }")
+		w.WriteString("\n  | { readonly event: \"" + tsStringLiteral(ev.Name) + "\"; readonly data: " + g.nameOfType(ev.Data) + " }")
 	}
 	w.WriteString(";\n\n")
 	w.WriteString("export type EventName = EventFrame[\"event\"];\n\n")
 
 	w.WriteString("export const EVENT_DECODERS: { readonly [K in EventName]: Decoder<globalThis.Extract<EventFrame, { readonly event: K }>[\"data\"]> } = {\n")
 	for _, ev := range events {
-		w.WriteString("  " + tsLiteralKey(ev.Name) + ": " + decoderName(ev.Data.Name) + ",\n")
+		w.WriteString("  " + tsLiteralKey(ev.Name) + ": " + decoderName(g.nameOfType(ev.Data)) + ",\n")
 	}
 	w.WriteString("};\n\n")
 
@@ -910,7 +908,7 @@ func (g *generator) generateEvents(w *strings.Builder) {
 	w.WriteString("  switch (event) {\n")
 	for _, ev := range events {
 		lit := "\"" + tsStringLiteral(ev.Name) + "\""
-		w.WriteString("    case " + lit + ":\n      return { event: " + lit + ", data: " + decoderName(ev.Data.Name) + "(data) };\n")
+		w.WriteString("    case " + lit + ":\n      return { event: " + lit + ", data: " + decoderName(g.nameOfType(ev.Data)) + "(data) };\n")
 	}
 	w.WriteString("    default:\n      throw new globalThis.TypeError(`unknown event ${globalThis.JSON.stringify(event)}`);\n")
 	w.WriteString("  }\n")

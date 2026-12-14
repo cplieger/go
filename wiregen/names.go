@@ -1,6 +1,7 @@
 package wiregen
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -229,8 +230,12 @@ func jsString(s string) string {
 	return strings.TrimSuffix(b.String(), "\n")
 }
 
-func enumNamesSlice(m map[string]enumDef) []string {
-	return slices.Sorted(maps.Keys(m))
+// sortedEnums lists the registered enums by TS name, then by Go name among
+// two claimTypeIdents refuses for sharing one.
+func (g *generator) sortedEnums() []Type {
+	return slices.SortedFunc(maps.Keys(g.enums), func(a, b Type) int {
+		return cmp.Or(strings.Compare(g.names[a], g.names[b]), compareTypes(a, b))
+	})
 }
 
 // validatorsExports are the names the validators module exports, which the
@@ -275,27 +280,35 @@ func (g *generator) claimIdents() (map[string]string, error) {
 	return c.taken, errors.Join(c.errs...)
 }
 
-// claimTypeIdents joins taken with the identifiers of the types the TS
-// files carry and of every enum.
+// claimTypeIdents joins taken with the TS names of the planned types and of
+// every enum, refusing two types or enums taking one, and, when TS files are
+// written, with the identifiers the TS files derive from them.
 func (g *generator) claimTypeIdents(engine *astEngine, taken map[string]string) error {
 	c := identClaims{taken: taken}
-	arbs := g.o.arbitraries
-	for _, ti := range slices.SortedFunc(slices.Values(engine.types), func(a, b *typeInfo) int { return strings.Compare(a.Name, b.Name) }) {
-		label := g.typeLabel(ti.Name)
+	ts, arbs := g.o.tsDir != "", g.o.arbitraries
+	for _, ti := range engine.types {
+		label := typeLabel(ti.Type)
 		c.claim(label, ti.Name)
-		if engine.decoded(ti.Name) {
+		if !ts {
+			continue
+		}
+		if engine.decoded(ti.Type) {
 			c.claim(label, decoderName(ti.Name))
 		}
-		if engine.requestForms().renamed(ti.Name) {
+		if engine.requestForms().renamed(ti.Type) {
 			c.claim("the request form of "+label, inputName(ti.Name))
 		}
 		if arbs {
 			c.claim("the arbitrary of "+label, arbName(ti.Name))
 		}
 	}
-	for _, name := range enumNamesSlice(g.enums) {
-		label := g.enumLabel(name)
-		c.claim(label, name, enumConstName(name))
+	for _, wt := range g.sortedEnums() {
+		label, name := enumLabel(wt), g.names[wt]
+		c.claim(label, name)
+		if !ts {
+			continue
+		}
+		c.claim(label, enumConstName(name))
 		if arbs {
 			c.claim("the arbitrary of "+label, arbName(name))
 		}

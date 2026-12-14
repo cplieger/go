@@ -198,11 +198,18 @@ func (g *generator) eachType(fn func(*Type)) {
 	}
 }
 
-// nameOf is the TS name s generates under, which every table keys it by: its
-// TSNames entry, else its declared name joined by '_' with each type
-// argument's TS name (docs/type-mapping.md "Generic types").
+// key is the Type s names, the key every table holds it by: its package and
+// declared name, an instantiation's with its type arguments as text spells
+// them.
+func (s *typeSpelling) key() Type {
+	return Type{PkgPath: s.pkg, Name: strings.TrimPrefix(s.text(), s.pkg+".")}
+}
+
+// nameOf is the TS name s generates under: its TSNames entry, else its
+// declared name joined by '_' with each type argument's TS name
+// (docs/type-mapping.md "Generic types").
 func (g *generator) nameOf(s *typeSpelling) string {
-	if name, ok := g.renames[s.text()]; ok {
+	if name, ok := g.renames[s.key()]; ok {
 		return name
 	}
 	parts := make([]string, 0, 1+len(s.args))
@@ -213,17 +220,12 @@ func (g *generator) nameOf(s *typeSpelling) string {
 	return strings.Join(parts, "_")
 }
 
-// enumName is the TS name of the enum wt registers.
-func (g *generator) enumName(wt Type) string {
-	return g.nameOf(&typeSpelling{pkg: wt.PkgPath, name: wt.Name})
-}
-
-// readTSNames keys Registry.TSNames by Go spelling into renames, refusing a
-// key naming no package-level type, a type named twice, and a name a
-// registered Go type could not take: one that is no identifier or, when TS
-// files are written, one TypeScript reserves.
+// readTSNames reads Registry.TSNames into renames, refusing a key naming no
+// package-level type, a type named twice, and a name no Go type could take:
+// one that is no identifier, the blank identifier or, when TS files are
+// written, one TypeScript reserves.
 func (g *generator) readTSNames() error {
-	g.renames = make(map[string]string, len(g.TSNames))
+	g.renames = make(map[Type]string, len(g.TSNames))
 	keys := slices.SortedFunc(maps.Keys(g.TSNames), func(a, b Type) int {
 		return cmp.Or(strings.Compare(a.PkgPath, b.PkgPath), strings.Compare(a.Name, b.Name))
 	})
@@ -233,75 +235,40 @@ func (g *generator) readTSNames() error {
 		}
 		sp, err := spellingOfType(wt)
 		if err != nil {
-			return err
+			return fmt.Errorf("%w, in TSNames", err)
 		}
-		full, name := sp.text(), g.TSNames[wt]
-		switch _, dup := g.renames[full]; {
+		k, name := sp.key(), g.TSNames[wt]
+		switch _, dup := g.renames[k]; {
 		case dup:
-			return fmt.Errorf("wiregen: TSNames names %s twice", full)
-		case !token.IsIdentifier(name):
-			return fmt.Errorf("wiregen: TSNames gives %s the name %q, which is not an identifier", full, name)
+			return fmt.Errorf("wiregen: TSNames names %s twice", goName(k))
+		case name == "_" || !token.IsIdentifier(name):
+			return fmt.Errorf("wiregen: TSNames gives %s the name %q, which is not an identifier a Go type could be named", goName(k), name)
 		case g.o.tsDir != "" && tsReservedWords[name]:
-			return fmt.Errorf("wiregen: TSNames gives %s the name %q, which TypeScript reserves", full, name)
+			return fmt.Errorf("wiregen: TSNames gives %s the name %q, which TypeScript reserves", goName(k), name)
 		}
-		g.renames[full] = name
+		g.renames[k] = name
 	}
 	return nil
 }
 
-// nameTypes renames every type the registry names outside Enums to its TS
-// name, records the Go spelling of each type and enum whose TS name is not
-// its declared one, and refuses two types or enums taking one TS name.
+// keyTypes rewrites every type the registry names outside Enums to its key,
+// keeping its reflect type for the checks that call its methods.
 // registerName refuses a Type with no package or name, so one is skipped.
-func (g *generator) nameTypes() error {
-	g.spellings = map[string]typeSpelling{}
-	c := typeClaims{g: g, held: map[string]typeClaim{}}
+func (g *generator) keyTypes() error {
+	var err error
 	g.eachType(func(wt *Type) {
-		if c.err != nil || wt.PkgPath == "" || wt.Name == "" {
+		if err != nil || wt.PkgPath == "" || wt.Name == "" {
 			return
 		}
-		sp, err := spellingOfType(*wt)
-		if err != nil {
-			c.err = err
+		sp, spErr := spellingOfType(*wt)
+		if spErr != nil {
+			err = spErr
 			return
 		}
-		wt.Name = c.claim("type", &sp)
+		k := sp.key()
+		wt.PkgPath, wt.Name = k.PkgPath, k.Name
 	})
-	for _, ref := range g.Enums {
-		if ref.Type.PkgPath != "" && ref.Type.Name != "" {
-			c.claim("enum", &typeSpelling{pkg: ref.Type.PkgPath, name: ref.Type.Name})
-		}
-	}
-	return c.err
-}
-
-// typeClaims holds each TS name nameTypes gave, and the first refusal.
-type typeClaims struct {
-	err  error
-	g    *generator
-	held map[string]typeClaim
-}
-
-// typeClaim is the type or enum holding a TS name, by kind and Go spelling.
-type typeClaim struct {
-	kind string
-	text string
-}
-
-// claim gives sp its TS name, refusing a name another Go type holds.
-func (c *typeClaims) claim(kind string, sp *typeSpelling) string {
-	name := c.g.nameOf(sp)
-	if prev, taken := c.held[name]; taken {
-		if c.err == nil && prev.text != sp.text() {
-			c.err = identCollision(prev.kind+" "+prev.text, kind+" "+sp.text(), name)
-		}
-		return name
-	}
-	c.held[name] = typeClaim{kind: kind, text: sp.text()}
-	if name != sp.name || len(sp.args) > 0 {
-		c.g.spellings[name] = *sp
-	}
-	return name
+	return err
 }
 
 // spellingOfType reads wt as the declared type or the instantiation it names.
@@ -316,79 +283,56 @@ func spellingOfType(wt Type) (typeSpelling, error) {
 // checkTSNames refuses a TSNames key that names no type or enum the run
 // registered, listed or reached.
 func (g *generator) checkTSNames() error {
-	registered := make(map[string]bool, len(g.typeNames)+len(g.enums))
-	for name, pkg := range g.typeNames {
-		registered[g.goName(Type{PkgPath: pkg, Name: name})] = true
-	}
-	for name, def := range g.enums {
-		registered[g.goName(Type{PkgPath: def.pkgPath, Name: name})] = true
-	}
-	for _, full := range slices.Sorted(maps.Keys(g.renames)) {
-		if !registered[full] {
-			return fmt.Errorf("wiregen: TSNames renames %s, which is not a registered type or enum", full)
+	for _, k := range slices.SortedFunc(maps.Keys(g.renames), compareTypes) {
+		if _, ok := g.names[k]; !ok {
+			return fmt.Errorf("wiregen: TSNames renames %s, which is not a registered type or enum", goName(k))
 		}
 	}
 	return nil
 }
 
-// isRegisteredType reports whether s is the registered type its TS name
-// keys: a declared type is never an instantiation or a renamed type sharing
-// its name.
-func (g *generator) isRegisteredType(s *typeSpelling) bool {
-	name := g.nameOf(s)
-	pkg, ok := g.typeNames[name]
-	if sp, spelled := g.spellings[name]; spelled {
-		return ok && sp.text() == s.text()
-	}
-	return ok && len(s.args) == 0 && pkg == s.pkg
+// compareTypes orders Types by their Go spelling.
+func compareTypes(a, b Type) int { return strings.Compare(goName(a), goName(b)) }
+
+// isType reports whether wt is a registered or reached struct or named map.
+func (g *generator) isType(wt Type) bool {
+	_, named := g.names[wt]
+	_, enum := g.enums[wt]
+	return named && !enum
 }
 
-// registeredEnum is the TS name of the registered enum t is, if it is one.
-func (g *generator) registeredEnum(t *types.Named) (string, bool) {
-	sp, ok := spellingOf(t)
-	if !ok || len(sp.args) > 0 {
-		return "", false
-	}
-	name := g.nameOf(&sp)
-	def, ok := g.enums[name]
-	return name, ok && g.goName(Type{PkgPath: def.pkgPath, Name: name}) == sp.text()
-}
-
-// namedRef is the name a value of named type t is keyed by, its Go spelling
-// for an error, and whether it is a registered type.
-func (g *generator) namedRef(t *types.Named) (name, full string, registered bool) {
+// namedRef is the Type a value of named type t names, its TS name, its Go
+// spelling for an error, and whether it is a registered type.
+func (g *generator) namedRef(t *types.Named) (ref Type, name, full string, registered bool) {
 	sp, ok := spellingOf(t)
 	if !ok {
-		return "", types.TypeString(t, nil), false
+		return Type{}, "", types.TypeString(t, nil), false
 	}
-	return g.nameOf(&sp), sp.text(), g.isRegisteredType(&sp)
+	ref = sp.key()
+	return ref, g.nameOf(&sp), sp.text(), g.isType(ref)
 }
 
-// goName spells registered type or enum wt, keyed by its TS name, in Go for
-// an error: an instantiation with its type arguments, else importpath.Name.
-func (g *generator) goName(wt Type) string {
-	if sp, ok := g.spellings[wt.Name]; ok {
-		return sp.text()
-	}
+// declaredName is the name of the declaration wt is or instantiates.
+func declaredName(wt Type) string {
+	name, _, _ := strings.Cut(wt.Name, "[")
+	return name
+}
+
+// nameOfType is the TS name of registered type or enum wt.
+func (g *generator) nameOfType(wt Type) string { return g.names[wt.named()] }
+
+// goName spells wt in Go for an error: importpath.Name, an instantiation
+// with its type arguments.
+func goName(wt Type) string {
 	return wt.PkgPath + "." + wt.Name
 }
 
-func (g *generator) typeLabel(name string) string {
-	return "type " + g.goName(Type{PkgPath: g.typeNames[name], Name: name})
+func typeLabel(wt Type) string {
+	return "type " + goName(wt)
 }
 
-func (g *generator) enumLabel(name string) string {
-	return "enum " + g.goName(Type{PkgPath: g.enums[name].pkgPath, Name: name})
-}
-
-// declaration is the Go type declaration registered type or enum wt, keyed
-// by its TS name, reads its fields from: an instantiation's origin, else
-// the type its TS name stands for.
-func (g *generator) declaration(wt Type) Type {
-	if sp, ok := g.spellings[wt.Name]; ok {
-		return Type{PkgPath: sp.pkg, Name: sp.name}
-	}
-	return wt
+func enumLabel(wt Type) string {
+	return "enum " + goName(wt)
 }
 
 // instantiate builds the instantiation sp spells from the loaded packages,

@@ -641,13 +641,13 @@ func TestGenerate_UnknownTypeErrors(t *testing.T) {
 	}
 }
 
-// TestGenerate_RejectsDuplicateTypeNames pins the bare-name keying: the same
-// type registered twice and two same-named types from different packages are
-// both configuration errors, each with its own remedy in the message.
+// TestGenerate_RejectsDuplicateTypeNames: the same type registered twice
+// and two same-named types from different packages with no TSNames entry
+// are both configuration errors, each with its own remedy in the message.
 func TestGenerate_RejectsDuplicateTypeNames(t *testing.T) {
 	const (
 		crossrefPkg = "github.com/cplieger/go/wiregen/v3/testdata/crossref"
-		depPkg      = crossrefPkg + "/dep"
+		clientPkg   = "github.com/cplieger/go/wiregen/v3/testdata/client"
 	)
 	cases := []struct {
 		name    string
@@ -665,10 +665,10 @@ func TestGenerate_RejectsDuplicateTypeNames(t *testing.T) {
 		{
 			name: "one_name_from_two_packages",
 			types: []wiregen.Type{
-				{PkgPath: crossrefPkg, Name: "Color"},
-				{PkgPath: depPkg, Name: "Color"},
+				{PkgPath: crossrefPkg, Name: "Item"},
+				{PkgPath: clientPkg, Name: "Item"},
 			},
-			wantErr: "type " + crossrefPkg + ".Color and type " + depPkg + ".Color both emit the TS identifier Color",
+			wantErr: "type " + clientPkg + ".Item and type " + crossrefPkg + ".Item both emit the TS identifier Item",
 		},
 	}
 	for _, tc := range cases {

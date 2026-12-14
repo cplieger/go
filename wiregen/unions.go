@@ -68,21 +68,21 @@ type unionCase struct {
 func (e *astEngine) resolveUnions() error {
 	var errs []error
 	for _, u := range e.gen.Unions {
-		ti := e.byName[u.Type.Name]
+		ti := e.byType[u.Type.named()]
 		if ti.Map != nil {
-			errs = append(errs, fmt.Errorf("wiregen: union %s: a union type is a struct, not a map", e.gen.goName(u.Type)))
+			errs = append(errs, fmt.Errorf("wiregen: union %s: a union type is a struct, not a map", goName(u.Type)))
 			continue
 		}
 		if ti.Union != nil {
-			errs = append(errs, fmt.Errorf("wiregen: union %s is declared twice", e.gen.goName(u.Type)))
+			errs = append(errs, fmt.Errorf("wiregen: union %s is declared twice", goName(u.Type)))
 			continue
 		}
 		ui, err := e.resolveUnion(&u, ti)
 		if err == nil {
-			err = e.gen.checkCases(&u)
+			err = checkCases(&u)
 		}
 		if err != nil {
-			errs = append(errs, fmt.Errorf("wiregen: union %s: %w", e.gen.goName(u.Type), err))
+			errs = append(errs, fmt.Errorf("wiregen: union %s: %w", goName(u.Type), err))
 			continue
 		}
 		ti.Union = ui
@@ -205,25 +205,25 @@ func (ui *unionInfo) requiredInEveryCase(ti *typeInfo, name string) bool {
 // Required entry can close a cycle of them, since Go refuses a struct that
 // holds itself by value.
 func (e *astEngine) rankEnds() error {
-	ended := map[string]bool{}
+	ended := map[Type]bool{}
 	for {
-		var next []string
+		var next []Type
 		for _, ti := range e.types {
-			if !ended[ti.Name] && e.endsWith(ti, ended) {
-				next = append(next, ti.Name)
+			if !ended[ti.Type] && e.endsWith(ti, ended) {
+				next = append(next, ti.Type)
 			}
 		}
 		if len(next) == 0 {
 			break
 		}
-		for _, name := range next {
-			ended[name] = true
+		for _, wt := range next {
+			ended[wt] = true
 		}
 	}
 	var errs []error
 	for _, u := range e.gen.Unions {
-		if !ended[u.Type.Name] {
-			errs = append(errs, fmt.Errorf("wiregen: union %s: every case requires a field no finite value fills", e.gen.goName(u.Type)))
+		if !ended[u.Type.named()] {
+			errs = append(errs, fmt.Errorf("wiregen: union %s: every case requires a field no finite value fills", goName(u.Type)))
 		}
 	}
 	return errors.Join(errs...)
@@ -231,7 +231,7 @@ func (e *astEngine) rankEnds() error {
 
 // endsWith reports whether ti's value can end given the types in ended,
 // setting a union's end to its first case that can.
-func (*astEngine) endsWith(ti *typeInfo, ended map[string]bool) bool {
+func (*astEngine) endsWith(ti *typeInfo, ended map[Type]bool) bool {
 	if ti.Union == nil {
 		fields := make([]*fieldInfo, 0, len(ti.Fields))
 		for i := range ti.Fields {
@@ -250,9 +250,9 @@ func (*astEngine) endsWith(ti *typeInfo, ended map[string]bool) bool {
 
 // tiesEnded reports whether every required struct field of fields that
 // cannot be null names a type in ended.
-func tiesEnded(fields []*fieldInfo, ended map[string]bool) bool {
+func tiesEnded(fields []*fieldInfo, ended map[Type]bool) bool {
 	for _, f := range fields {
-		if f.Kind == kindStruct && !f.optional() && !f.nullable() && !ended[f.GoTypeName] {
+		if f.Kind == kindStruct && !f.optional() && !f.nullable() && !ended[f.Ref] {
 			return false
 		}
 	}
@@ -316,8 +316,10 @@ func payloadField(u *Union, ti *typeInfo, values []string) (*fieldInfo, error) {
 // and omit options, with pt's shape, one more pointer level and RawNull.
 func (e *astEngine) typedPayload(raw *fieldInfo, pt Type) *fieldInfo {
 	f := *raw
-	f.Kind, f.TSType, f.GoTypeName = kindStruct, pt.Name, pt.Name
-	if ti := e.byName[pt.Name]; ti != nil && ti.Map != nil {
+	ref := pt.named()
+	name := e.gen.names[ref]
+	f.Kind, f.TSType, f.Ref, f.RefName = kindStruct, name, ref, name
+	if ti := e.byType[ref]; ti != nil && ti.Map != nil {
 		// A registered named map is referenced as one, its Elem nil.
 		f.Kind = kindMap
 	}
@@ -373,9 +375,9 @@ func (e *astEngine) caseValues(u *Union, ti *typeInfo) ([]string, error) {
 	if tag.Kind != kindEnum {
 		return values, nil
 	}
-	members := e.gen.enums[tag.GoTypeName].values
+	members := e.gen.enums[tag.Ref].values
 	if !slices.Equal(slices.Sorted(slices.Values(members)), values) {
-		return nil, fmt.Errorf("cases %v must be exactly the members of tag enum %s, %v", values, tag.GoTypeName, members)
+		return nil, fmt.Errorf("cases %v must be exactly the members of tag enum %s, %v", values, tag.RefName, members)
 	}
 	return members, nil
 }
@@ -556,7 +558,7 @@ func (g *generator) arbForUnion(ti *typeInfo, recursive func(*fieldInfo) bool) s
 // same tag, the same case values, each case's fields its struct's JSON
 // members besides the payload, and each payload type the type of that
 // struct's payload member.
-func (g *generator) checkCases(u *Union) error {
+func checkCases(u *Union) error {
 	if u.Type.rt == nil {
 		return errors.New("its Type names no Go type to call Cases on; name it with TypeRef or TypeOf")
 	}
@@ -575,7 +577,7 @@ func (g *generator) checkCases(u *Union) error {
 		return fmt.Errorf("its Union lists the cases %v, but its Cases method lists %v", want, got)
 	}
 	for _, v := range want {
-		if err := g.checkCase(u, v, cases[v]); err != nil {
+		if err := checkCase(u, v, cases[v]); err != nil {
 			return err
 		}
 	}
@@ -587,7 +589,7 @@ func (g *generator) checkCases(u *Union) error {
 // union type's is (its omit option and pointer depth) unless u.Required
 // lists it for v, which ct must then require, and the payload member typed
 // as u.PayloadTypes gives it.
-func (g *generator) checkCase(u *Union, v string, ct reflect.Type) error {
+func checkCase(u *Union, v string, ct reflect.Type) error {
 	if ct == nil || ct.Kind() != reflect.Struct {
 		return fmt.Errorf("case %q is %v in its Cases method, which is no struct", v, ct)
 	}
@@ -610,7 +612,7 @@ func (g *generator) checkCase(u *Union, v string, ct reflect.Type) error {
 		return fmt.Errorf("case %q has no PayloadTypes entry, but %v carries the payload %q", v, ct, u.Payload)
 	case pt != (Type{}) && !carries:
 		return fmt.Errorf("case %q has the payload type %s, but %v carries no %q", v, pt.Name, ct, u.Payload)
-	case pt != (Type{}) && !g.samePayload(TypeOf(payload.t), u.PayloadTypes[v]):
+	case pt != (Type{}) && !samePayload(TypeOf(payload.t), u.PayloadTypes[v]):
 		return fmt.Errorf("case %q has the payload type %s, but %v carries %q as %v", v, pt.Name, ct, u.Payload, payload.t)
 	}
 	return nil
@@ -669,14 +671,14 @@ func pointerDepth(t reflect.Type) int {
 }
 
 // samePayload reports whether a case struct's payload member type got is
-// want: by Go type when want carries one, else by package and TS name, which
-// Generate renamed want to.
-func (g *generator) samePayload(got, want Type) bool {
+// want: by Go type when want carries one, else by the key Generate
+// rewrote want to.
+func samePayload(got, want Type) bool {
 	if want.rt != nil {
 		return got.rt == want.rt
 	}
 	sp, err := spellingOfType(got)
-	return err == nil && sp.pkg == want.PkgPath && g.nameOf(&sp) == want.Name
+	return err == nil && sp.key() == want.named()
 }
 
 // jsonMembers maps each JSON member encoding/json reads from struct t to

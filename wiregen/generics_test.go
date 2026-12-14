@@ -337,12 +337,12 @@ func TestGenerics_Refusals(t *testing.T) {
 		{
 			"a field instance whose argument is another package's namesake",
 			[]wiregen.Type{wiregen.TypeRef[generics.Peer](), wiregen.TypeRef[generics.List[generics.Peer]](), wiregen.TypeRef[generics.HasOtherPeers]()},
-			[]string{inst("List["+genericsPkg+"/other.Peer]") + " and " + inst("List["+genericsPkg+".Peer]") + " both take the generated name List_Peer"},
+			[]string{"type " + inst("List["+genericsPkg+".Peer]") + " and type " + inst("List["+genericsPkg+"/other.Peer]") + " both emit the TS identifier List_Peer"},
 		},
 		{
 			"a field instance whose derived name a declared type holds",
 			[]wiregen.Type{wiregen.TypeRef[generics.Peer](), wiregen.TypeRef[generics.List_Peer](), wiregen.TypeRef[generics.HasPeerList]()},
-			[]string{inst("List["+genericsPkg+".Peer]") + " and " + inst("List_Peer") + " both take the generated name List_Peer"},
+			[]string{"type " + inst("List["+genericsPkg+".Peer]") + " and type " + inst("List_Peer") + " both emit the TS identifier List_Peer"},
 		},
 		{
 			"the generic declaration itself",
@@ -379,9 +379,9 @@ func TestGenerics_Refusals(t *testing.T) {
 	}
 	t.Run("a derived name taken by an enum", func(t *testing.T) {
 		r := newTestRegistry()
-		r.Enums = []wiregen.EnumRef{wiregen.StringEnum[generics.Pair_int_int]()}
-		r.Types = []wiregen.Type{wiregen.TypeRef[generics.Pair[int, int]]()}
-		requireGenerateError(t, r, "type "+inst("Pair[int,int]")+" and enum "+inst("Pair_int_int")+" both emit the TS identifier Pair_int_int")
+		r.Enums = []wiregen.EnumRef{wiregen.StringEnum[generics.Pair_bool_bool]()}
+		r.Types = []wiregen.Type{wiregen.TypeRef[generics.Pair[bool, bool]]()}
+		requireGenerateError(t, r, "type "+inst("Pair[bool,bool]")+" and enum "+inst("Pair_bool_bool")+" both emit the TS identifier Pair_bool_bool")
 	})
 }
 

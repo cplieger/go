@@ -61,7 +61,7 @@ func (g *generator) emitTableMaps(w *strings.Builder) {
 			entry := "{ status: " + strconv.Itoa(spec.Status) + ", remediation: " + tsQuote(spec.Remediation) +
 				", noEffect: " + strconv.FormatBool(noEffect) + ", preLookup: " + strconv.FormatBool(preLookup)
 			if er.detail != (Type{}) {
-				entry += ", detail: " + decoderName(er.detail.Name)
+				entry += ", detail: " + decoderName(g.nameOfType(er.detail))
 			}
 			entries = append(entries, entry+" }")
 		}

@@ -20,11 +20,8 @@ func crossrefRegistry() *testRegistry {
 	return r
 }
 
-// Regression: slice/map elements that are registered structs or enums must
-// resolve to the element decoder, not the identity cast. The bug keyed the
-// element lookup by full importpath.Type while r.typeNames/r.enums are keyed by
-// short name, so every []Struct / map[string]Struct / []Enum silently emitted
-// `(v) => v as unknown`.
+// Slice and map elements that are registered structs or enums resolve to the
+// element decoder, never the identity cast `(v) => v as unknown`.
 func TestDecoders_SliceMapElementCrossRef(t *testing.T) {
 	out := mustGen(t, crossrefRegistry().decodersFile)
 	if strings.Contains(out, wiregenIdentityCast) {
