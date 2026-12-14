@@ -4,7 +4,7 @@
 
 scheduler lets your Go container run its job on an interval or an outside trigger, with no overlapping runs and a clean shutdown. For an app with many kinds of job, its executor runs every job on one set of timers, slots and records.
 
-It replaces the interval parsing, ticker loop, lock-file handling and graceful child-process shutdown you would otherwise write in each job runner's `main`, and the queue, cancel and deadline code an app with jobs would otherwise write for itself. Its dependencies at run time are the sibling [health](https://github.com/cplieger/go/tree/main/health) and [filesafe](https://github.com/cplieger/go/tree/main/filesafe) modules. Its locks work on Unix systems only because they use `flock(2)`, and is licensed under Apache-2.0.
+It replaces the interval parsing, ticker loop, lock-file handling and graceful child-process shutdown you would otherwise write in each job runner's `main`, and the queue, cancel and deadline code an app with jobs would otherwise write for itself. Its dependencies at run time are the sibling [health](https://github.com/cplieger/go/tree/main/health) and [slogx](https://github.com/cplieger/go/tree/main/slogx) modules. It works on Unix systems only because its locks use `flock(2)`, and is licensed under Apache-2.0.
 
 ## Why use it
 

@@ -2,8 +2,6 @@ package scheduler
 
 import (
 	"bytes"
-	"errors"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -11,8 +9,6 @@ import (
 	"sync"
 	"syscall"
 	"testing"
-
-	"github.com/cplieger/go/filesafe"
 )
 
 func TestSlotFileFirstUseIsEmpty(t *testing.T) {
@@ -165,103 +161,5 @@ func TestSlotFileGarbageReachesParserVerbatim(t *testing.T) {
 	}
 	if !bytes.Equal(before, garbage) {
 		t.Errorf("before = %q, want the garbage bytes", before)
-	}
-}
-
-func TestSlotFileRefusesASymlinkAtPath(t *testing.T) {
-	t.Parallel()
-	dir := filepath.Join(t.TempDir(), "tok3n-abc123")
-	if err := os.Mkdir(dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	target := filepath.Join(dir, "target")
-	if err := os.WriteFile(target, []byte("keep"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(dir, ".slot")
-	if err := os.Symlink(target, path); err != nil {
-		t.Fatal(err)
-	}
-
-	_, err := NewSlotFile(path).Mutate(func([]byte) []byte { return []byte("over") })
-	if err == nil {
-		t.Fatal("Mutate writing through a symlink err = nil, want a refusal")
-	}
-	wantPathError(t, err, path, filesafe.ErrSymlinkTarget)
-	if raw, rerr := os.ReadFile(target); rerr != nil || string(raw) != "keep" {
-		t.Errorf("symlink target after Mutate = (%q, %v), want it untouched", raw, rerr)
-	}
-}
-
-func TestSlotFileRefusesASymlinkAtItsLockFile(t *testing.T) {
-	t.Parallel()
-	dir := filepath.Join(t.TempDir(), "tok3n-abc123")
-	if err := os.Mkdir(dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(dir, ".slot")
-	if err := os.Symlink(filepath.Join(dir, "elsewhere"), path+".lock"); err != nil {
-		t.Fatal(err)
-	}
-
-	_, err := NewSlotFile(path).Mutate(func([]byte) []byte { return []byte("x") })
-	if err == nil {
-		t.Fatal("Mutate with a symlinked lock file err = nil, want a refusal")
-	}
-	wantPathError(t, err, path, filesafe.ErrSymlinkTarget)
-	if _, serr := os.Lstat(path); !errors.Is(serr, fs.ErrNotExist) {
-		t.Errorf("slot after a refused lease: lstat err = %v, want nothing written", serr)
-	}
-}
-
-func TestSlotFileWritesPrivateFiles(t *testing.T) {
-	t.Parallel()
-	path := filepath.Join(t.TempDir(), ".slot")
-	if _, err := NewSlotFile(path).Mutate(func([]byte) []byte { return []byte("1\n") }); err != nil {
-		t.Fatalf("Mutate err = %v", err)
-	}
-	for _, p := range []string{path, path + ".lock"} {
-		fi, err := os.Lstat(p)
-		if err != nil {
-			t.Errorf("lstat %s: %v", filepath.Base(p), err)
-			continue
-		}
-		if !fi.Mode().IsRegular() || fi.Mode().Perm() != 0o600 {
-			t.Errorf("%s mode = %v, want a regular file at 0600", filepath.Base(p), fi.Mode())
-		}
-	}
-}
-
-// TestSlotFileOversizeReadsEmptyAndHeals pins the read cap: a file past 64 KiB
-// reaches fn as the zero value, and fn's answer replaces it.
-func TestSlotFileOversizeReadsEmptyAndHeals(t *testing.T) {
-	t.Parallel()
-	path := filepath.Join(t.TempDir(), ".slot")
-	if err := os.WriteFile(path, bytes.Repeat([]byte("9"), 1<<16+1), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	before, err := NewSlotFile(path).Mutate(func(cur []byte) []byte {
-		if len(cur) != 0 {
-			t.Errorf("fn saw %d bytes, want none for an oversize slot", len(cur))
-		}
-		return []byte("1\n")
-	})
-	if err != nil || len(before) != 0 {
-		t.Fatalf("Mutate = (%d bytes, %v), want (0 bytes, nil)", len(before), err)
-	}
-	if raw, rerr := os.ReadFile(path); rerr != nil || string(raw) != "1\n" {
-		t.Errorf("slot after healing = (%q, %v), want (1\\n, nil)", raw, rerr)
-	}
-}
-
-func TestSlotFileRefusesAnOversizePayload(t *testing.T) {
-	t.Parallel()
-	path := filepath.Join(t.TempDir(), ".slot")
-	_, err := NewSlotFile(path).Mutate(func([]byte) []byte { return bytes.Repeat([]byte("9"), 1<<16+1) })
-	if !errors.Is(err, filesafe.ErrFileTooLarge) {
-		t.Fatalf("Mutate(oversize payload) err = %v, want filesafe.ErrFileTooLarge", err)
-	}
-	if _, serr := os.Lstat(path); !errors.Is(serr, fs.ErrNotExist) {
-		t.Errorf("slot after a refused write: lstat err = %v, want nothing written", serr)
 	}
 }

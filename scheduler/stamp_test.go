@@ -9,8 +9,6 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
-
-	"github.com/cplieger/go/filesafe"
 )
 
 func stampPath(t *testing.T) string {
@@ -164,70 +162,6 @@ func TestStampRecordError(t *testing.T) {
 		t.Fatal("Record into a missing directory = nil, want an error")
 	}
 	wantPathError(t, err, path, fs.ErrNotExist)
-}
-
-// TestStampRecordRefusesASymlinkAtPath pins that Record never writes through
-// a link planted at the stamp's path: it fails with filesafe's symlink class,
-// and the link and its target keep what they held.
-func TestStampRecordRefusesASymlinkAtPath(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	target := filepath.Join(dir, "elsewhere")
-	const victim = "not a stamp\n"
-	if err := os.WriteFile(target, []byte(victim), 0o600); err != nil {
-		t.Fatalf("seeding the link target: %v", err)
-	}
-	path := filepath.Join(dir, "tok3n-abc123")
-	if err := os.Symlink(target, path); err != nil {
-		t.Fatalf("planting the link: %v", err)
-	}
-
-	err := NewStamp(path).Record(true)
-	if err == nil {
-		t.Fatal("Record over a symlink = nil, want a refusal")
-	}
-	wantPathError(t, err, path, filesafe.ErrSymlinkTarget)
-	if got, rerr := os.ReadFile(target); rerr != nil || string(got) != victim {
-		t.Errorf("link target after Record = %q, %v; want %q untouched", got, rerr, victim)
-	}
-	if fi, lerr := os.Lstat(path); lerr != nil || fi.Mode()&fs.ModeSymlink == 0 {
-		t.Errorf("Lstat(path) after Record = %v, %v; want the link left in place", fi, lerr)
-	}
-}
-
-// TestStampRecordMode pins the stamp's mode: 0600 on a fresh file.
-func TestStampRecordMode(t *testing.T) {
-	t.Parallel()
-	path := stampPath(t)
-	if err := NewStamp(path).Record(true); err != nil {
-		t.Fatalf("Record = %v, want nil", err)
-	}
-	fi, err := os.Lstat(path)
-	if err != nil {
-		t.Fatalf("Lstat(stamp) = %v", err)
-	}
-	if !fi.Mode().IsRegular() || fi.Mode().Perm() != 0o600 {
-		t.Errorf("stamp mode = %v, want a regular file at 0600", fi.Mode())
-	}
-}
-
-// TestStampRecordRelativePath pins that a relative stamp path names a file
-// under the working directory, for Record and Last alike. t.Chdir rules out
-// t.Parallel.
-func TestStampRecordRelativePath(t *testing.T) {
-	dir := t.TempDir()
-	t.Chdir(dir)
-
-	s := NewStamp("last-run")
-	if err := s.Record(false); err != nil {
-		t.Fatalf("Record(relative) = %v, want nil", err)
-	}
-	if _, err := os.Stat(filepath.Join(dir, "last-run")); err != nil {
-		t.Errorf("stamp under the working directory: %v", err)
-	}
-	if rec, known := s.Last(); !known || rec.OK {
-		t.Errorf("Last(relative) = %+v, %v; want the failed record", rec, known)
-	}
 }
 
 // wantPolicyPanic fails the test unless v is the fixed FailurePolicy panic,

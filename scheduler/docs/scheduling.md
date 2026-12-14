@@ -65,7 +65,7 @@ Your job records each completed scheduled pass and its result with `stamp.Record
 
 `LastRun` answers the zero time when no run qualifies, and a missing, torn or unreadable record qualifies under neither policy, so a damaged file costs one extra startup run and never a skipped schedule. Without a persisted volume, the file is lost on every recreate, and every recreated container runs the job at start. A record dated after now, from a restored volume or a stepped clock, answers now, so it delays the schedule by at most one cadence.
 
-`LastRun` panics on a `FailurePolicy` other than these two. `Record` writes a temp file beside the stamp, fsyncs it and renames it over the stamp at mode 0600, so a crash leaves the old record or the new one, never a torn one. A crash before the rename can leave the temp behind, named `.atomicfile-<digits>.tmp`; `filesafe.CleanupStaleTemps` removes it. `Record` refuses a symlink, FIFO, socket or device at the stamp's path rather than writing through it, while `Last` and `LastRun` follow a symlink. Keep the stamp file where untrusted local users cannot write.
+`LastRun` panics on a `FailurePolicy` other than these two. Keep the stamp file where untrusted local users cannot write, because it is created following symlinks.
 
 ## Subprocesses
 

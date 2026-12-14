@@ -682,7 +682,7 @@ func TestExclusiveReportsPostRunQueueError(t *testing.T) {
 	out, err := e.Run(func() error {
 		runs++
 		gateOpen.Store(false) // shutdown lands during the pass: no rerun probe
-		if rmErr := os.Remove(counter); rmErr != nil && !errors.Is(rmErr, fs.ErrNotExist) {
+		if rmErr := os.Remove(counter); rmErr != nil {
 			t.Errorf("removing the counter file: %v", rmErr)
 		}
 		if mkErr := os.Mkdir(counter, 0o750); mkErr != nil {

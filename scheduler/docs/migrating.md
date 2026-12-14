@@ -4,16 +4,6 @@ This page lists, newest first, what each release of scheduler asks you to change
 
 ## Upgrading to v3.0.0-dev.12
 
-`Stamp.Record` now writes a temp file and renames it over the stamp, and refuses a symlink, FIFO, socket or device at the stamp's path with an `*Error` matching `filesafe.ErrSymlinkTarget` or `filesafe.ErrNotRegular`. Make this edit:
-
-1. If a stamp path is a symlink, point the `NewStamp` path at the file itself.
-
-`TryLock`, `SlotFile` and `Exclusive` now lock through filesafe's lease. `TryLock` creates its lock file at 0600 and refuses one that is a symlink, is not a regular file, is owned by another user or grants group or other access. The holder timestamp moves to `<path>.holder`, and a `SlotFile` locks `<path>.lock` beside its slot and replaces the slot with a temp file and a rename. Make these edits in order:
-
-1. Stop every process of the old release that shares a lock or slot file before the new one starts: the old `SlotFile` locks the slot itself and the new one its `.lock` file, so the two do not exclude each other.
-2. A lock file an earlier release created is 0644, which the new `TryLock` refuses with an `*Error` matching `filesafe.ErrModeTooOpen`. On storage that outlives the container, run `chmod 600` on it, or delete it while no process runs. This covers `cycle.lock` in an `Exclusive` directory.
-3. Point a lock or slot path that is a symlink at the file itself, and run the process as the user that owns its lock files.
-
 The executor's `job panicked` ERROR line now carries `slogx.PanicAttrs`'s attributes in place of `frames`: `panic_type`, the panic value's Go type, and `stack`, one string with a function name and a file position per frame. The file position is the full source path a build records, so build with `-trimpath` where the build machine's paths must not reach a log. Make this edit:
 
 1. Change a log query or alert that reads `frames` on `job panicked` to read `stack`.
