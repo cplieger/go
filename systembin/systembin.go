@@ -15,7 +15,8 @@ import (
 	"strings"
 )
 
-// ErrNotFound reports a name with a path separator, or one with no regular executable file in the directories.
+// ErrNotFound reports a name with a path separator, or one with no regular executable file in the directories. Its
+// text never holds the name, which the caller already has and which may be a path.
 var ErrNotFound = errors.New("systembin: not an image-baked binary")
 
 // systemDirs is searched in order. Both entries because an image need not be usrmerged; /usr/local/bin is left out
@@ -26,7 +27,7 @@ var systemDirs = []string{"/usr/bin", "/bin"}
 // is followed to judge its target, and the returned path keeps the link's name.
 func Path(name string) (string, error) {
 	if name == "" || strings.ContainsRune(name, '/') || strings.ContainsRune(name, filepath.Separator) {
-		return "", fmt.Errorf("%w: %q is not a bare binary name", ErrNotFound, name)
+		return "", fmt.Errorf("%w: the name is not a bare binary name", ErrNotFound)
 	}
 	for _, dir := range systemDirs {
 		candidate := filepath.Join(dir, name)
@@ -35,7 +36,7 @@ func Path(name string) (string, error) {
 			return candidate, nil
 		}
 	}
-	return "", fmt.Errorf("%w: %q: no regular executable in %s", ErrNotFound, name, strings.Join(systemDirs, ", "))
+	return "", fmt.Errorf("%w: no regular executable of that name in %s", ErrNotFound, strings.Join(systemDirs, ", "))
 }
 
 // Has reports whether [Path] finds name, so a presence check and the spawn it guards ask about the same file.
