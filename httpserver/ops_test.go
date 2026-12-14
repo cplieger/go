@@ -261,7 +261,7 @@ func TestListenOpsDropsABadHostsEntry(t *testing.T) {
 			c := opsConfig("127.0.0.1:0")
 			c.Logger = slog.New(logs)
 			c.HostsSetting = tc.setting
-			c.Hosts = []string{"ops.example", "", bad, "bad/entry"}
+			c.Hosts = []string{bad, "ops.example", "", "bad/entry"}
 			o := listenOps(t, c)
 			var warns []slog.Record
 			for _, r := range logs.snapshot() {
@@ -273,8 +273,8 @@ func TestListenOpsDropsABadHostsEntry(t *testing.T) {
 				t.Fatalf("ListenOps logged %d WARN lines at start, want one naming the dropped entries", len(warns))
 			}
 			a := attrsOf(warns[0])
-			if a["setting"] != tc.label || fmt.Sprint(a["positions"]) != "[2 3]" {
-				t.Errorf("WARN attrs = %v, want setting %q and positions [2 3]", a, tc.label)
+			if a["setting"] != tc.label || fmt.Sprint(a["positions"]) != "[1 4]" {
+				t.Errorf("WARN attrs = %v, want setting %q and positions [1 4], counting from 1", a, tc.label)
 			}
 			text := warns[0].Message + fmt.Sprint(a)
 			for _, part := range []string{bad, "user:pw", "scraper.example", "bad/entry"} {

@@ -212,9 +212,9 @@ func (t *TrustedProxies) checkLocked(byNetwork bool) []int {
 	t.live.Store(&trustSnapshot{refusals: r, live: live, gateways: gws, readable: readable})
 	if byNetwork && prev != nil && !slices.Equal(prev.refusals.Positions, positions) {
 		if len(positions) > 0 {
-			orDefault(t.logger).Warn("httpserver: a network change refused a trusted proxy entry, so no proxy is trusted", "positions", positions)
+			orDefault(t.logger).Warn("httpserver: a network change refused a trusted proxy entry, so no proxy is trusted", "positions", loggedPositions(positions))
 		} else {
-			orDefault(t.logger).Warn("httpserver: a network change restored the trusted proxy set", "positions", prev.refusals.Positions)
+			orDefault(t.logger).Warn("httpserver: a network change restored the trusted proxy set", "positions", loggedPositions(prev.refusals.Positions))
 		}
 	}
 	return positions

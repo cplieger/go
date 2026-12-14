@@ -108,3 +108,13 @@ func (h *logAttrs) refused() errcode.Code {
 	defer h.mu.Unlock()
 	return h.refusal
 }
+
+// loggedPositions renders a refusals value's zero-based positions as the
+// positions an operator reads in a log line, counting from 1.
+func loggedPositions(positions []int) []int {
+	out := make([]int, len(positions))
+	for i, p := range positions {
+		out[i] = p + 1
+	}
+	return out
+}

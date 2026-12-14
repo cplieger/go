@@ -70,8 +70,8 @@ type OpsConfig struct {
 	// Addr is read through ListenAddr; blank opens nothing.
 	Addr string
 	// Hosts are the host names or IP literals answered besides loopback's. An
-	// entry no Host can match is dropped, and ListenOps logs its zero-based
-	// position at Warn and starts with the check active.
+	// entry no Host can match is dropped, and ListenOps logs its position,
+	// counting from 1, at Warn and starts with the check active.
 	Hosts []string
 }
 
@@ -186,8 +186,8 @@ func (o *Ops) Addr() net.Addr {
 }
 
 // opsHostPolicy is the ops listener's host policy parsed from Hosts, which
-// setting names, logging the dropped entries' positions, since ListenOps
-// returns no refusals.
+// setting names, logging the dropped entries' positions counting from 1,
+// since ListenOps returns no refusals.
 func opsHostPolicy(setting string, hosts []string, logger *slog.Logger) *HostPolicy {
 	p, refused := ParseHostSetting(setting, hosts, WithLoopbackExempt(true), WithHostAllowlistLogger(logger))
 	if len(refused.Setting) > 0 {
@@ -195,7 +195,7 @@ func opsHostPolicy(setting string, hosts []string, logger *slog.Logger) *HostPol
 		if blankName(setting) {
 			label = "OpsConfig.Hosts"
 		}
-		orDefault(logger).Warn("httpserver: dropped the ops host entries no Host can match; the Host check stays active", "setting", label, "positions", refused.Setting)
+		orDefault(logger).Warn("httpserver: dropped the ops host entries no Host can match; the Host check stays active", "setting", label, "positions", loggedPositions(refused.Setting))
 	}
 	return p
 }

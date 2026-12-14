@@ -10,7 +10,7 @@ All three count from zero, as a Go index does: `ParseHostSetting` returns indexe
 
 An index addresses the slice you passed and nothing else. If you filtered, reordered or deduplicated entries before parsing, keep your own map back to the line the operator wrote. The parser cannot recover a field that never reached it.
 
-Add one when you write a position for a person to read, so `b` above reads as entry 3. The Warn line `ListenOps` logs for a dropped `OpsConfig.Hosts` entry carries the zero-based indexes in its `positions` attribute, as the trusted-proxy Warn lines do.
+Add one when you write a position for a person to read, so `b` above reads as entry 3. The Warn line `ListenOps` logs for a dropped `OpsConfig.Hosts` entry and the trusted-proxy Warn lines already do: their `positions` attribute counts from 1, while the values these functions return stay zero-based.
 
 The guarantee covers these three functions and nothing else this package writes:
 

@@ -155,7 +155,7 @@ The HTTP port's allowance for a surface holds only where each client's source ad
 
 `NewTrustedProxies(ctx, entries, logger)` builds the trusted-proxy set from your stored entries and returns the positions it refused. An entry names one address, so a range such as `10.0.0.0/8` is refused, and an entry equal to one of the host's default gateway addresses is refused too, since with Docker's port publishing every client can arrive from the gateway. While any entry is refused, or the gateways cannot be read, no proxy is trusted. List only proxies on the same host.
 
-On Linux the set watches the host's routes and interfaces and re-checks every entry on each change, so an entry a network change makes equal to a gateway is refused while it is, and the set is restored once it is not. Off Linux it trusts no proxy. `TrustedProxies.Replace(entries)` swaps in a saved set and returns its refused positions; its error, after `Close`, means nothing was saved to it. `Live()` and `Refused()` answer the current set and refusals.
+On Linux the set watches the host's routes and interfaces and re-checks every entry on each change, so an entry a network change makes equal to a gateway is refused while it is, and the set is restored once it is not. A network change that refuses or restores an entry logs a Warn line whose `positions` attribute counts from 1, while `Refused().Positions` stays zero-based. Off Linux it trusts no proxy. `TrustedProxies.Replace(entries)` swaps in a saved set and returns its refused positions; its error, after `Close`, means nothing was saved to it. `Live()` and `Refused()` answer the current set and refusals.
 
 ## Conditions
 
@@ -177,7 +177,7 @@ Ship an alert on `tls_root_expiring`, and pin the ids with your own `Check` test
 
 ## The ops listener
 
-Bind the ops listener to loopback, or to a network only your scrapers reach. Its `Host` check is always on: it answers the names in `OpsConfig.Hosts` and a request from the host's own network stack, as `LoopbackRequest` decides one, and refuses every other `Host`, even with `Hosts` empty. An entry no `Host` can match is dropped with a Warn line naming its position, and the check stays on. [Server and shutdown](server.md#the-ops-listeners-host-check) has the details.
+Bind the ops listener to loopback, or to a network only your scrapers reach. Its `Host` check is always on: it answers the names in `OpsConfig.Hosts` and a request from the host's own network stack, as `LoopbackRequest` decides one, and refuses every other `Host`, even with `Hosts` empty. An entry no `Host` can match is dropped with a Warn line naming its position, counting from 1, and the check stays on. [Server and shutdown](server.md#the-ops-listeners-host-check) has the details.
 
 ## What your documentation tells the operator
 

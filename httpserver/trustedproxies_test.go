@@ -397,9 +397,9 @@ func TestRouteWatchReReadsOnEveryGroup(t *testing.T) {
 				t.Errorf("Live() = %v after the gateway moved, want %v", live, want)
 			}
 			logs := f.logs.String()
-			if !strings.Contains(logs, "level=WARN msg=\"httpserver: a network change refused a trusted proxy entry, so no proxy is trusted\" positions=[0]") ||
-				!strings.Contains(logs, "level=WARN msg=\"httpserver: a network change restored the trusted proxy set\" positions=[0]") {
-				t.Errorf("logs = %q, want the refusal and the restore, each naming position 0", logs)
+			if !strings.Contains(logs, "level=WARN msg=\"httpserver: a network change refused a trusted proxy entry, so no proxy is trusted\" positions=[1]") ||
+				!strings.Contains(logs, "level=WARN msg=\"httpserver: a network change restored the trusted proxy set\" positions=[1]") {
+				t.Errorf("logs = %q, want the refusal and the restore, each naming the first entry as position 1", logs)
 			}
 		})
 	}
