@@ -84,30 +84,30 @@ type pairList struct {
 	pairs      []manifestPair
 }
 
-func (l *pairList) symbol(wt Type) goSymbol {
-	decl := l.g.declaration(wt)
-	return goSymbol{Package: decl.PkgPath, Name: decl.Name}
+// symbol is the Go declaration wt is or instantiates.
+func symbol(wt Type) goSymbol {
+	return goSymbol{Package: wt.PkgPath, Name: declaredName(wt)}
 }
 
 func (l *pairList) add(wt Type, file, export string) {
-	l.pairs = append(l.pairs, manifestPair{Go: l.symbol(wt), TS: tsExport{File: file, Export: export}})
+	l.pairs = append(l.pairs, manifestPair{Go: symbol(wt), TS: tsExport{File: file, Export: export}})
 }
 
 func (l *pairList) addToAggregate(wt Type, file, export string) {
 	ts := tsExport{File: file, Export: export}
-	l.aggregates[ts] = append(l.aggregates[ts], l.symbol(wt))
+	l.aggregates[ts] = append(l.aggregates[ts], symbol(wt))
 }
 
 func (l *pairList) types(engine *astEngine) {
 	forms := engine.requestForms()
 	for _, ti := range engine.types {
-		wt := Type{PkgPath: l.g.typeNames[ti.Name], Name: ti.Name}
+		wt := ti.Type
 		l.add(wt, typesFile, ti.Name)
-		if forms.renamed(ti.Name) {
+		if forms.renamed(wt) {
 			l.add(wt, typesFile, inputName(ti.Name))
 		}
 		// A type no answer carries has no decoder to pair.
-		if engine.decoded(ti.Name) {
+		if engine.decoded(wt) {
 			l.add(wt, decodersFile, decoderName(ti.Name))
 		}
 		if l.g.o.arbitraries {
@@ -117,14 +117,15 @@ func (l *pairList) types(engine *astEngine) {
 }
 
 func (l *pairList) enums() {
-	for name, def := range l.g.enums {
-		for _, goName := range append([]string{name}, def.consts...) {
-			wt := Type{PkgPath: def.pkgPath, Name: goName}
-			l.add(wt, typesFile, name)
-			l.addToAggregate(wt, typesFile, enumValuesIdent)
+	for wt, def := range l.g.enums {
+		name := l.g.names[wt]
+		for _, c := range append([]string{wt.Name}, def.consts...) {
+			sym := Type{PkgPath: wt.PkgPath, Name: c}
+			l.add(sym, typesFile, name)
+			l.addToAggregate(sym, typesFile, enumValuesIdent)
 		}
 		if l.g.o.arbitraries {
-			l.add(Type{PkgPath: def.pkgPath, Name: name}, arbitrariesFile, arbName(name))
+			l.add(wt, arbitrariesFile, arbName(name))
 		}
 	}
 }

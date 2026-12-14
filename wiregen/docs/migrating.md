@@ -1,6 +1,14 @@
 # Migrating
 
-Each breaking release of wiregen v3 lists here what to change before upgrading to it, newest first, in three parts: your source, the wire, and stored state.
+Each breaking release of wiregen v3 lists here what to change before upgrading to it, newest first, in three parts: your source, the wire, and stored state. An additive release lists what it lets you do.
+
+## Upgrading to v3.0.0-dev.50
+
+This release is additive: a registry with no `TSNames` generates the same files.
+
+### Source
+
+- To register two packages' types or enums of one Go name, such as `forges.Kind` and `subject.Kind`, register both and give one a `TSNames` entry keyed by its `TypeRef`: `TSNames: map[wiregen.Type]string{wiregen.TypeRef[forges.Kind](): "ForgeKind"}`. Its TypeScript type, decoder, member list, arbitrary, OpenAPI component and decoder error path all take the new name.
 
 ## Upgrading to v3.0.0-dev.48
 

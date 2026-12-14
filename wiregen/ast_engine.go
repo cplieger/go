@@ -9,7 +9,6 @@ import (
 	"go/constant"
 	"go/token"
 	"go/types"
-	"maps"
 	"math"
 	"os"
 	"reflect"
@@ -30,7 +29,9 @@ type typeInfo struct {
 	// Map is set for a named map type (type X map[K]V): the plan of
 	// map[K]V as an inline map field, its Elem the plan of V. Such a type has
 	// no Fields; a field of type X references it by name (fieldInfo.mapRef).
-	Map    *fieldInfo
+	Map *fieldInfo
+	// Type is the registered type ti plans, and Name its TS name.
+	Type   Type
 	Name   string
 	Doc    string
 	Fields []fieldInfo
@@ -63,8 +64,10 @@ type fieldInfo struct {
 	TSType   string
 	Doc      string // JSDoc for the field
 	Const    string // the one value a wiregen const tag pins; "" for none
-	// GoTypeName keys the registered struct or enum a value names.
-	GoTypeName string
+	// Ref is the registered struct, named map or enum a value names, and
+	// RefName its TS name.
+	Ref     Type
+	RefName string
 	// InRefusals are why encoding/json cannot decode this field, which
 	// refuse it only in a type a request carries.
 	InRefusals []string
@@ -120,7 +123,7 @@ func (fi *fieldInfo) refuse(reason string) {
 
 // astEngine loads Go packages and resolves type information from source.
 type astEngine struct {
-	byName map[string]*typeInfo
+	byType map[Type]*typeInfo
 	pkgs   map[string]*packages.Package
 	// expanding holds the named slices and scalars being planned inline, so
 	// one that reaches itself is refused rather than expanded without end.
@@ -134,7 +137,7 @@ type astEngine struct {
 	// sizes is the target's, from the loaded packages: int, uint and
 	// uintptr are 32 or 64 bits by GOARCH.
 	sizes types.Sizes
-	// types are every registered and reached type, by TS name.
+	// types are every registered and reached type, sorted by TS name.
 	types    []*typeInfo
 	refusals []string
 }
@@ -148,7 +151,7 @@ func (e *astEngine) requestForms() *inputs {
 }
 
 func newASTEngine(ctx context.Context, g *generator) (*astEngine, error) {
-	e := &astEngine{gen: g, byName: make(map[string]*typeInfo), expanding: make(map[string]bool)}
+	e := &astEngine{gen: g, byType: make(map[Type]*typeInfo), expanding: make(map[string]bool)}
 
 	pkgPaths := g.rootPackages()
 	if len(pkgPaths) == 0 {
@@ -203,9 +206,10 @@ func newASTEngine(ctx context.Context, g *generator) (*astEngine, error) {
 			len(e.refusals), strings.Join(e.refusals, "\n  "))
 	}
 
-	// Sort by TS name for deterministic output.
-	slices.SortStableFunc(e.types, func(a, b *typeInfo) int {
-		return cmp.Compare(a.Name, b.Name)
+	// Sort by TS name for deterministic output, and by Go name among two
+	// types claimTypeIdents refuses for sharing one.
+	slices.SortFunc(e.types, func(a, b *typeInfo) int {
+		return cmp.Or(cmp.Compare(a.Name, b.Name), compareTypes(a.Type, b.Type))
 	})
 	return e, nil
 }
@@ -219,7 +223,7 @@ func (e *astEngine) resolvePending() error {
 		if err != nil {
 			return err
 		}
-		e.byName[wt.Name] = ti
+		e.byType[wt] = ti
 		e.types = append(e.types, ti)
 	}
 	return nil
@@ -229,7 +233,7 @@ func (e *astEngine) resolvePending() error {
 // a request carries: an endpoint's Request, Params or Query type, or one they
 // reach.
 func (e *astEngine) refuseUndecodable() {
-	used := map[string]map[direction]bool{}
+	used := map[Type]map[direction]bool{}
 	for i := range e.gen.endpoints {
 		ep := &e.gen.endpoints[i]
 		for _, wt := range []Type{ep.Request, ep.Params, ep.Query} {
@@ -237,8 +241,8 @@ func (e *astEngine) refuseUndecodable() {
 		}
 	}
 	for _, ti := range e.types {
-		if used[ti.Name][dirRequest] {
-			e.refusals = append(e.refusals, ti.inRefusals(e.gen.goName(Type{PkgPath: e.gen.typeNames[ti.Name], Name: ti.Name}))...)
+		if used[ti.Type][dirRequest] {
+			e.refusals = append(e.refusals, ti.inRefusals(goName(ti.Type))...)
 		}
 	}
 }
@@ -250,9 +254,9 @@ func (e *astEngine) refuseUndecodable() {
 // The envelope itself gets no component: each error response carries its
 // schema inline. The walk visits every field of each form it emits, so
 // every $ref resolves.
-func (e *astEngine) usedDirections() map[string]map[direction]bool {
-	used := map[string]map[direction]bool{}
-	params := map[string]bool{}
+func (e *astEngine) usedDirections() map[Type]map[direction]bool {
+	used := map[Type]map[direction]bool{}
+	params := map[Type]bool{}
 	for i := range e.gen.endpoints {
 		ep := &e.gen.endpoints[i]
 		e.reach(used, ep.Request, dirRequest)
@@ -262,14 +266,14 @@ func (e *astEngine) usedDirections() map[string]map[direction]bool {
 		for _, er := range ep.Errors {
 			e.reach(used, er.detail, dirResponse)
 		}
-		params[ep.Params.Name], params[ep.Query.Name] = true, true
+		params[ep.Params.named()], params[ep.Query.named()] = true, true
 	}
 	for _, ev := range e.gen.Events {
 		e.reach(used, ev.Data, dirResponse)
 	}
 	e.reachFields(used, e.gen.errorEnvelope, dirResponse)
 	for _, wt := range e.gen.Types {
-		if len(used[wt.Name]) == 0 && !params[wt.Name] && wt != e.gen.errorEnvelope {
+		if len(used[wt]) == 0 && !params[wt] && wt != e.gen.errorEnvelope.named() {
 			e.reach(used, wt, dirResponse)
 		}
 	}
@@ -300,27 +304,28 @@ func (ti *typeInfo) inRefusals(name string) []string {
 
 // reach records in used that wt, and every registered type its fields reach,
 // crosses in direction d.
-func (e *astEngine) reach(used map[string]map[direction]bool, wt Type, d direction) {
-	if wt == (Type{}) || used[wt.Name][d] {
+func (e *astEngine) reach(used map[Type]map[direction]bool, wt Type, d direction) {
+	wt = wt.named()
+	if wt == (Type{}) || used[wt][d] {
 		return
 	}
-	if used[wt.Name] == nil {
-		used[wt.Name] = map[direction]bool{}
+	if used[wt] == nil {
+		used[wt] = map[direction]bool{}
 	}
-	used[wt.Name][d] = true
+	used[wt][d] = true
 	e.reachFields(used, wt, d)
 }
 
 // reachFields records in used every registered type wt's fields reach, in
 // direction d.
-func (e *astEngine) reachFields(used map[string]map[direction]bool, wt Type, d direction) {
+func (e *astEngine) reachFields(used map[Type]map[direction]bool, wt Type, d direction) {
 	if wt == (Type{}) {
 		return
 	}
-	for _, top := range e.byName[wt.Name].graphFields() {
+	for _, top := range e.byType[wt.named()].graphFields() {
 		for f := top; f != nil; f = f.Elem {
 			if f.Kind == kindStruct || f.mapRef() {
-				e.reach(used, Type{PkgPath: e.gen.typeNames[f.GoTypeName], Name: f.GoTypeName}, d)
+				e.reach(used, f.Ref, d)
 			}
 		}
 	}
@@ -351,10 +356,10 @@ func (g *generator) rootPackages() []string {
 			addArgs(&sp.args[i])
 		}
 	}
-	for _, name := range slices.Sorted(maps.Keys(g.instances)) {
-		sp := g.instances[name]
-		add(sp.pkg)
-		addArgs(&sp)
+	for _, wt := range g.Types {
+		if sp, generic, err := parseInstance(wt); generic && err == nil {
+			addArgs(&sp)
+		}
 	}
 	return paths
 }
@@ -579,7 +584,7 @@ func (g *generator) discoverEnums(allPkgs map[string]*packages.Package) error {
 			errs = append(errs, fmt.Errorf("wiregen: enum %s.%s: %w", ref.Type.PkgPath, ref.Type.Name, err))
 			continue
 		}
-		g.enums[ref.Type.Name] = enumDef{pkgPath: ref.Type.PkgPath, values: values, consts: consts}
+		g.enums[ref.Type.named()] = enumDef{values: values, consts: consts}
 	}
 	return errors.Join(errs...)
 }
@@ -727,9 +732,9 @@ func wireName(ref EnumRef, c *types.Const) (name string, member bool, err error)
 // event, union or the error envelope names is refused under that role, with no
 // hint a role cannot use.
 func (e *astEngine) lookupType(pkg *packages.Package, wt Type) (t types.Type, st *types.Struct, mp *types.Named, err error) {
-	role, named := e.gen.typeRoles[wt.Name]
-	full := e.gen.goName(wt)
-	if sp, generic := e.gen.instances[wt.Name]; generic {
+	role, named := e.gen.typeRoles[wt]
+	full := goName(wt)
+	if sp, generic, _ := parseInstance(wt); generic {
 		if t, err = e.instantiate(&sp); err != nil {
 			if named {
 				return nil, nil, nil, fmt.Errorf("wiregen: %s %s: %w", role, full, err)
@@ -793,17 +798,17 @@ func (e *astEngine) resolveType(wt Type, allPkgs map[string]*packages.Package) (
 		return nil, err
 	}
 
-	ti := &typeInfo{Name: wt.Name}
-	decl, full := e.gen.declaration(wt), e.gen.goName(wt)
+	ti := &typeInfo{Type: wt, Name: e.gen.names[wt]}
+	full := goName(wt)
 
-	ti.Doc = commentToJSDoc(typeDoc(pkg, decl.Name))
+	ti.Doc = commentToJSDoc(typeDoc(pkg, declaredName(wt)))
 	// A type with a marshaler is refused for it below, and is written as
 	// its marshaler's output, so only a plain one is checked here.
 	if why := textOnlyDecoder(t); why != "" && marshalCodec(t) == codecPlain {
 		ti.InRefusals = append(ti.InRefusals, why)
 	}
 
-	switch c, role := marshalCodec(t), e.gen.typeRoles[wt.Name]; {
+	switch c, role := marshalCodec(t), e.gen.typeRoles[wt]; {
 	case c != codecPlain && role != "":
 		e.refusals = append(e.refusals, full+": is the "+role+", but "+c.why()+"; drop the method")
 	case c != codecPlain:
@@ -855,7 +860,7 @@ func (e *astEngine) checkURLArguments() error {
 			if a.wt == (Type{}) {
 				continue
 			}
-			switch ti := e.byName[a.wt.Name]; {
+			switch ti := e.byType[a.wt.named()]; {
 			case ti.Union != nil:
 				return fmt.Errorf("wiregen: endpoint %s %s type %s is a union; URL arguments are a plain struct's fields", ep.Name, a.role, a.wt.Name)
 			case ti.Map != nil:
@@ -1118,8 +1123,8 @@ func (e *astEngine) applyConst(tag string, fi *fieldInfo) {
 		fi.refuse(constAbsent)
 	case fi.Bounds != nil:
 		fi.refuse("the wiregen const tag pins one value, which leaves its bounds nothing to check; drop one")
-	case fi.Kind == kindEnum && !slices.Contains(e.gen.enums[fi.GoTypeName].values, v):
-		fi.refuse(fmt.Sprintf("the wiregen const %q is no member of enum %s", v, fi.GoTypeName))
+	case fi.Kind == kindEnum && !slices.Contains(e.gen.enums[fi.Ref].values, v):
+		fi.refuse(fmt.Sprintf("the wiregen const %q is no member of enum %s", v, fi.Ref.Name))
 	default:
 		fi.Const, fi.TSType = v, "\""+tsStringLiteral(v)+"\""
 	}
@@ -1318,7 +1323,7 @@ func (e *astEngine) resolveNamedType(ut *types.Named, fi *fieldInfo) {
 	if ut.Obj().Pkg() != nil {
 		pkgPath = ut.Obj().Pkg().Path()
 	}
-	key, fullName, registered := e.gen.namedRef(ut)
+	ref, key, fullName, registered := e.gen.namedRef(ut)
 
 	if declaresPattern(ut) {
 		fi.refuse(fullName + " " + patternRefusal)
@@ -1327,8 +1332,8 @@ func (e *astEngine) resolveNamedType(ut *types.Named, fi *fieldInfo) {
 	if stdlibWireType(pkgPath, name, fi) {
 		return
 	}
-	if en, ok := e.gen.enums[name]; ok && en.pkgPath == pkgPath {
-		fi.Kind, fi.TSType, fi.GoTypeName = kindEnum, name, name
+	if _, ok := e.gen.enums[ref]; ok {
+		fi.Kind, fi.TSType, fi.Ref, fi.RefName = kindEnum, key, ref, key
 		fi.needDecoder(ut)
 		return
 	}
@@ -1343,10 +1348,10 @@ func (e *astEngine) resolveNamedType(ut *types.Named, fi *fieldInfo) {
 			fi.refuse(why)
 			return
 		}
-		key, fullName, registered = e.gen.namedRef(ut)
+		ref, key, fullName, registered = e.gen.namedRef(ut)
 	}
 	if registered {
-		referenceRegistered(ut, key, fullName, codec, fi)
+		referenceRegistered(ut, ref, key, fullName, codec, fi)
 		return
 	}
 	switch codec {
@@ -1390,29 +1395,20 @@ func structOrMap(t *types.Named) bool {
 
 // registerReached registers the struct or named map ut a field reaches as if
 // Types listed it, so resolvePending resolves it; it returns why it cannot:
-// its generated name is another type's, or TypeScript reserves it.
+// no TS name spells it, or TypeScript reserves its name.
 func (e *astEngine) registerReached(ut *types.Named) string {
 	g := e.gen
 	sp, ok := spellingOf(ut)
 	if !ok {
 		return types.TypeString(ut, nil) + " has a type argument no generated name can spell; declare a named type for it"
 	}
-	name := sp.wireName()
-	if prev, taken := g.bareNames[name]; taken {
-		other := prev + "." + name
-		if inst, generic := g.instances[name]; generic {
-			other = inst.text()
-		}
-		return sp.text() + " and " + other + " both take the generated name " + name + "; rename one of the Go types"
-	}
+	name := g.nameOf(&sp)
 	if g.o.tsDir != "" && tsReservedWords[name] {
-		return sp.text() + " takes the TS name " + name + ", which TypeScript reserves; rename the Go type"
+		return sp.text() + " takes the TS name " + name + ", which TypeScript reserves; rename the Go type or give it a TSNames entry"
 	}
-	if len(sp.args) > 0 {
-		g.instances[name] = sp
-	}
-	g.bareNames[name], g.typeNames[name] = sp.pkg, sp.pkg
-	g.Types = append(g.Types, Type{PkgPath: sp.pkg, Name: name})
+	wt := sp.key()
+	g.names[wt] = name
+	g.Types = append(g.Types, wt)
 	return ""
 }
 
@@ -1436,14 +1432,14 @@ func (e *astEngine) resolveInline(ut *types.Named, fullName string, fi *fieldInf
 // A registered named map is referenced by name, as a registered struct is,
 // and keeps a map's null rules: Elem stays nil and the value's plan lives on
 // the registered type.
-func referenceRegistered(ut *types.Named, name, fullName string, codec codec, fi *fieldInfo) {
+func referenceRegistered(ut *types.Named, ref Type, name, fullName string, codec codec, fi *fieldInfo) {
 	switch _, isMap := ut.Underlying().(*types.Map); {
 	case codec != codecPlain:
 		fi.refuse(fullName + " is registered, but " + codec.why())
 	case isMap:
-		fi.Kind, fi.TSType, fi.GoTypeName = kindMap, name, name
+		fi.Kind, fi.TSType, fi.Ref, fi.RefName = kindMap, name, ref, name
 	default:
-		fi.Kind, fi.TSType, fi.GoTypeName = kindStruct, name, name
+		fi.Kind, fi.TSType, fi.Ref, fi.RefName = kindStruct, name, ref, name
 	}
 }
 

@@ -124,11 +124,11 @@ type Num[T int | float64] struct {
 	V T `json:"v"`
 }
 
-// Pair_int_int is an enum spelled as Pair[int, int]'s derived name.
-type Pair_int_int string
+// Pair_bool_bool is an enum spelled as Pair[bool, bool]'s derived name.
+type Pair_bool_bool string
 
-// PairIntIntX is Pair_int_int's one value.
-const PairIntIntX Pair_int_int = "x"
+// PairBoolBoolX is Pair_bool_bool's one value.
+const PairBoolBoolX Pair_bool_bool = "x"
 
 // Slot holds a T encoding/json always writes, as null when nil, beside
 // one omitempty drops, under a kind its const tag pins.
@@ -143,9 +143,9 @@ func (Status) Values() []string {
 	return []string{string(StatusUp), string(StatusDown)}
 }
 
-// Values lists Pair_int_int's members.
-func (Pair_int_int) Values() []string {
-	return []string{string(PairIntIntX)}
+// Values lists Pair_bool_bool's members.
+func (Pair_bool_bool) Values() []string {
+	return []string{string(PairBoolBoolX)}
 }
 
 // Keyed is a generic union tagged by its key.

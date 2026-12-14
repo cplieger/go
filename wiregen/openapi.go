@@ -91,12 +91,12 @@ func (g *generator) validateOpenAPI() error {
 
 // docBuilder renders one OpenAPI document. differs holds the registered
 // types whose request schema differs from their response schema, and used
-// the directions each type's component is emitted in, by Go name.
+// the directions each type's component is emitted in.
 type docBuilder struct {
 	g       *generator
 	engine  *astEngine
-	differs map[string]bool
-	used    map[string]map[direction]bool
+	differs map[Type]bool
+	used    map[Type]map[direction]bool
 }
 
 func (g *generator) renderOpenAPI(engine *astEngine) (string, error) {
@@ -241,11 +241,11 @@ func omitEmpty(m map[string]any) map[string]any {
 
 // differingTypes returns the types whose two schemas differ: by their own
 // fields, or through a type they reference.
-func (b *docBuilder) differingTypes() map[string]bool {
-	differs := map[string]bool{}
+func (b *docBuilder) differingTypes() map[Type]bool {
+	differs := map[Type]bool{}
 	for _, ti := range b.engine.types {
 		if !reflect.DeepEqual(b.typeSchemas(ti, dirResponse), b.typeSchemas(ti, dirRequest)) {
-			differs[ti.Name] = true
+			differs[ti.Type] = true
 		}
 	}
 	b.spreadDiffers(differs)
@@ -254,19 +254,19 @@ func (b *docBuilder) differingTypes() map[string]bool {
 
 // spreadDiffers marks every type that references a differing one, until
 // none is left to mark.
-func (b *docBuilder) spreadDiffers(differs map[string]bool) {
+func (b *docBuilder) spreadDiffers(differs map[Type]bool) {
 	for changed := true; changed; {
 		changed = false
 		for _, ti := range b.engine.types {
-			if !differs[ti.Name] && ti.refsAny(differs) {
-				differs[ti.Name], changed = true, true
+			if !differs[ti.Type] && ti.refsAny(differs) {
+				differs[ti.Type], changed = true, true
 			}
 		}
 	}
 }
 
 // refsAny reports whether any of ti's fields references a type in set.
-func (ti *typeInfo) refsAny(set map[string]bool) bool {
+func (ti *typeInfo) refsAny(set map[Type]bool) bool {
 	for _, f := range ti.graphFields() {
 		if refsAny(f, set) {
 			return true
@@ -276,16 +276,16 @@ func (ti *typeInfo) refsAny(set map[string]bool) bool {
 }
 
 // refsAny reports whether f's schema references a type in set.
-func refsAny(f *fieldInfo, set map[string]bool) bool {
+func refsAny(f *fieldInfo, set map[Type]bool) bool {
 	switch {
 	case f == nil:
 		return false
 	case f.mapRef():
-		return set[f.GoTypeName]
+		return set[f.Ref]
 	case f.Kind == kindSlice || f.Kind == kindMap:
 		return refsAny(f.Elem, set)
 	case f.Kind == kindStruct:
-		return set[f.GoTypeName]
+		return set[f.Ref]
 	}
 	return false
 }
@@ -294,16 +294,16 @@ func refsAny(f *fieldInfo, set map[string]bool) bool {
 // name.
 func (b *docBuilder) componentSchemas() (map[string]any, error) {
 	c := components{schemas: map[string]any{}, owner: map[string]string{}}
-	for _, name := range enumNamesSlice(b.g.enums) {
-		values := b.g.enums[name].values
-		if err := c.add(name, b.g.enumLabel(name), map[string]any{kwType: schemaString, kwEnum: slices.Clone(values)}); err != nil {
+	for _, wt := range b.g.sortedEnums() {
+		values := b.g.enums[wt].values
+		if err := c.add(b.g.names[wt], enumLabel(wt), map[string]any{kwType: schemaString, kwEnum: slices.Clone(values)}); err != nil {
 			return nil, err
 		}
 	}
 	for _, ti := range b.engine.types {
-		for _, d := range b.componentDirections(ti.Name) {
+		for _, d := range b.componentDirections(ti.Type) {
 			for name, s := range b.typeSchemas(ti, d) {
-				if err := c.add(name, b.g.typeLabel(ti.Name), s); err != nil {
+				if err := c.add(name, typeLabel(ti.Type), s); err != nil {
 					return nil, err
 				}
 			}
@@ -359,7 +359,7 @@ func detailed(refs []errorRef) bool {
 
 // variantName is code's envelope component: the envelope with code fixed.
 func (b *docBuilder) variantName(code errcode.Code) string {
-	return b.g.errorEnvelope.Name + "." + string(code)
+	return b.g.names[b.g.errorEnvelope.named()] + "." + string(code)
 }
 
 // envelopeSchema is the envelope's schema with code's schema codeSchema and
@@ -367,10 +367,10 @@ func (b *docBuilder) variantName(code errcode.Code) string {
 // httpwire answers internal_error for a detail on a code that declares none,
 // and the open answer would otherwise admit one as an unknown member.
 func (b *docBuilder) envelopeSchema(codeSchema map[string]any, detail Type) map[string]any {
-	env := b.engine.byName[b.g.errorEnvelope.Name]
+	env := b.engine.byType[b.g.errorEnvelope.named()]
 	override := map[string]any{"code": codeSchema, "detail": map[string]any{kwEnum: []any{}}}
 	if detail != (Type{}) {
-		override["detail"] = b.ref(detail.Name, dirResponse)
+		override["detail"] = b.ref(detail.named(), dirResponse)
 	}
 	fields := make([]*fieldInfo, 0, len(env.Fields))
 	for i := range env.Fields {
@@ -390,25 +390,25 @@ type components struct {
 // or one another type or enum already took.
 func (c *components) add(name, who string, schema any) error {
 	if !isComponentNamePart(name) {
-		return fmt.Errorf("wiregen: OpenAPI component name %q, of %s, holds a character outside ASCII letters, digits, '.', '-' and '_' (https://spec.openapis.org/oas/v3.1.0#components-object); rename the Go type", name, who)
+		return fmt.Errorf("wiregen: OpenAPI component name %q, of %s, holds a character outside ASCII letters, digits, '.', '-' and '_' (https://spec.openapis.org/oas/v3.1.0#components-object); rename the Go type or give it a TSNames entry", name, who)
 	}
 	if prev, dup := c.owner[name]; dup {
-		return fmt.Errorf("wiregen: OpenAPI component %s is named by both %s and %s; rename one of the Go types", name, prev, who)
+		return fmt.Errorf("wiregen: OpenAPI component %s is named by both %s and %s; rename one of the Go types, or give one a TSNames entry", name, prev, who)
 	}
 	c.owner[name] = who
 	c.schemas[name] = schema
 	return nil
 }
 
-// componentDirections returns the forms of type name the document carries:
+// componentDirections returns the forms of type wt the document carries:
 // none when it is used in neither direction, one when its schemas agree,
 // else each direction it is used in.
-func (b *docBuilder) componentDirections(name string) []direction {
-	used := b.used[name]
+func (b *docBuilder) componentDirections(wt Type) []direction {
+	used := b.used[wt]
 	switch {
 	case len(used) == 0:
 		return nil
-	case !b.differs[name]:
+	case !b.differs[wt]:
 		return []direction{dirResponse}
 	}
 	var dirs []direction
@@ -420,33 +420,35 @@ func (b *docBuilder) componentDirections(name string) []direction {
 	return dirs
 }
 
-// componentName is the component of registered type goName in direction d:
-// its name, suffixed Input for the request form of a type that crosses both
+// componentName is the component of registered type wt in direction d: its
+// TS name, suffixed Input for the request form of a type that crosses both
 // ways with forms that differ.
-func (b *docBuilder) componentName(goName string, d direction) string {
-	if d == dirRequest && b.differs[goName] && b.used[goName][dirResponse] {
-		return goName + "Input"
+func (b *docBuilder) componentName(wt Type, d direction) string {
+	name := b.g.names[wt]
+	if d == dirRequest && b.differs[wt] && b.used[wt][dirResponse] {
+		return name + "Input"
 	}
-	return goName
+	return name
 }
 
-func (b *docBuilder) ref(goName string, d direction) map[string]any {
-	return map[string]any{kwRef: componentsRef + b.componentName(goName, d)}
+func (b *docBuilder) ref(wt Type, d direction) map[string]any {
+	return map[string]any{kwRef: componentsRef + b.componentName(wt, d)}
 }
 
-// bodyRef is the schema of a body of type goName: its ref, admitting null
-// for a named map, which encoding/json writes as null when nil. A struct body
-// is never null, and a field or element of a map type gets its null from
+// bodyRef is the schema of a body of type wt: its ref, admitting null for a
+// named map, which encoding/json writes as null when nil. A struct body is
+// never null, and a field or element of a map type gets its null from
 // fieldSchema and elemSchema.
-func (b *docBuilder) bodyRef(goName string, d direction) map[string]any {
-	if ti := b.engine.byName[goName]; ti != nil && ti.Map != nil {
-		return nullable(b.ref(goName, d))
+func (b *docBuilder) bodyRef(wt Type, d direction) map[string]any {
+	wt = wt.named()
+	if ti := b.engine.byType[wt]; ti != nil && ti.Map != nil {
+		return nullable(b.ref(wt, d))
 	}
-	return b.ref(goName, d)
+	return b.ref(wt, d)
 }
 
 func (b *docBuilder) typeSchemas(ti *typeInfo, d direction) map[string]any {
-	name := b.componentName(ti.Name, d)
+	name := b.componentName(ti.Type, d)
 	if ti.Map != nil {
 		// A named map's component is an object of the value's schema. It
 		// admits no null, as a struct's does not: a body, field or element of
@@ -541,9 +543,9 @@ func (b *docBuilder) valueSchema(f *fieldInfo, d direction) map[string]any {
 	case kindRaw:
 		return map[string]any{}
 	case kindEnum:
-		return map[string]any{kwRef: componentsRef + f.GoTypeName}
+		return map[string]any{kwRef: componentsRef + f.RefName}
 	case kindStruct:
-		return b.ref(f.GoTypeName, d)
+		return b.ref(f.Ref, d)
 	case kindBytes:
 		return map[string]any{kwType: schemaString, kwEncoding: "base64"}
 	case kindTime:
@@ -552,7 +554,7 @@ func (b *docBuilder) valueSchema(f *fieldInfo, d direction) map[string]any {
 		s = map[string]any{kwType: schemaArray, kwItems: b.elemSchema(f.Elem, d)}
 	case kindMap:
 		if f.mapRef() {
-			return b.ref(f.GoTypeName, d)
+			return b.ref(f.Ref, d)
 		}
 		s = map[string]any{kwType: schemaObject, kwAddlProps: b.elemSchema(f.Elem, d)}
 		if r := f.KeyRange; r != nil {
@@ -593,7 +595,7 @@ func (b *docBuilder) operation(e *endpoint) map[string]any {
 	if e.Request != (Type{}) {
 		op["requestBody"] = map[string]any{
 			kwRequired: true,
-			kwContent:  map[string]any{mediaJSON: map[string]any{kwSchema: b.bodyRef(e.Request.Name, dirRequest)}},
+			kwContent:  map[string]any{mediaJSON: map[string]any{kwSchema: b.bodyRef(e.Request, dirRequest)}},
 		}
 	}
 	if len(e.RequestTypes) > 0 {
@@ -636,13 +638,13 @@ func securityValue(reqs []securityRequirement) []any {
 func (b *docBuilder) parameters(e *endpoint) []any {
 	var out []any
 	if e.Params != (Type{}) {
-		ti := b.engine.byName[e.Params.Name]
+		ti := b.engine.byType[e.Params.named()]
 		for _, name := range pathParams(e.Path) {
 			out = append(out, map[string]any{kwName: name, "in": "path", kwRequired: true, kwSchema: b.urlSchema(ti.field(name))})
 		}
 	}
 	if e.Query != (Type{}) {
-		ti := b.engine.byName[e.Query.Name]
+		ti := b.engine.byType[e.Query.named()]
 		for i := range ti.Fields {
 			f := &ti.Fields[i]
 			p := map[string]any{kwName: f.WireName, "in": "query", kwRequired: !f.optionalIn(), kwSchema: b.urlSchema(f)}
@@ -698,7 +700,7 @@ func (b *docBuilder) successResponse(e *endpoint, s success, primary bool) map[s
 		if evs := b.g.eventsOf(e); len(evs) > 0 {
 			events := map[string]any{}
 			for _, ev := range evs {
-				events[ev.Name] = b.bodyRef(ev.Data.Name, dirResponse)
+				events[ev.Name] = b.bodyRef(ev.Data, dirResponse)
 			}
 			media["x-events"] = events
 		}
@@ -715,7 +717,7 @@ func (b *docBuilder) addJSONBody(resp map[string]any, s success) {
 	if s.Response == (Type{}) {
 		return
 	}
-	schema := b.bodyRef(s.Response.Name, dirResponse)
+	schema := b.bodyRef(s.Response, dirResponse)
 	if s.Array {
 		items := schema
 		if s.NullElem {

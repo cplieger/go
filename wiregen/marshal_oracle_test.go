@@ -78,7 +78,7 @@ func TestMarshalOracle(t *testing.T) {
 	for _, s := range oracleSpecimens {
 		st := reflect.TypeOf(s).Elem()
 		t.Run(st.Name(), func(t *testing.T) {
-			ti := engine.byName[st.Name()]
+			ti := engine.byType[Type{PkgPath: st.PkgPath(), Name: st.Name()}]
 			if ti == nil {
 				t.Fatalf("engine resolved no typeInfo for %s", st.Name())
 			}

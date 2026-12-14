@@ -7,6 +7,8 @@ import (
 	"github.com/cplieger/go/wiregen/v3/testdata/unions"
 )
 
+const unionsPkg = "github.com/cplieger/go/wiregen/v3/testdata/unions"
+
 // TestUnionCasesRefusals: a Union is held to its type's Cases, the one
 // source httpwire's binder reads, so a union the document states and the
 // binder decodes differently is refused at generation.
@@ -43,6 +45,11 @@ func TestUnionCasesRefusals(t *testing.T) {
 			u.PayloadTypes["rename"] = wiregen.TypeRef[unions.CreateChat]()
 			return u
 		}, `case "rename" has the payload type CreateChat, but unions.commandRename carries "payload" as *unions.Rename`},
+		{"a same-named payload type of another package", func() wiregen.Union {
+			u := commandUnion()
+			u.PayloadTypes["rename"] = wiregen.Type{PkgPath: unionsPkg + "/other", Name: "Rename"}
+			return u
+		}, `case "rename" has the payload type Rename, but unions.commandRename carries "payload" as *unions.Rename`},
 		{"no payload type where the case carries one", func() wiregen.Union {
 			u := commandUnion()
 			u.PayloadTypes["rename"] = wiregen.Type{}

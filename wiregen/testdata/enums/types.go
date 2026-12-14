@@ -90,3 +90,9 @@ func (Level) Values() []string { return []string{"low", "high"} }
 
 // Values lists Clash's one wire name, which both constants encode as.
 func (Clash) Values() []string { return []string{"same"} }
+
+// Thing is a string enum sharing its name with the struct a.Thing.
+type Thing string
+
+// Values lists Thing's member.
+func (Thing) Values() []string { return []string{"t"} }

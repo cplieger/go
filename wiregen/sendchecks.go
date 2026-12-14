@@ -12,12 +12,12 @@ import (
 // system holds every other request value to its shape.
 type sendChecks struct {
 	engine  *astEngine
-	reaches map[string]bool // a registered type's name: whether it reaches a checked value
-	used    []string        // the types whose check request() calls, in first-call order
+	reaches map[Type]bool // whether a registered type reaches a checked value
+	used    []Type        // the types whose check request() calls, in first-call order
 }
 
 func newSendChecks(engine *astEngine) *sendChecks {
-	return &sendChecks{engine: engine, reaches: map[string]bool{}}
+	return &sendChecks{engine: engine, reaches: map[Type]bool{}}
 }
 
 // checked reports whether f holds a value a send check reads.
@@ -25,12 +25,12 @@ func (c *sendChecks) checked(f *fieldInfo) bool { return holds(f, c.typeChecked)
 
 // holds reports whether f holds a checked value, asking ref of a registered
 // type it names.
-func holds(f *fieldInfo, ref func(string) bool) bool {
+func holds(f *fieldInfo, ref func(Type) bool) bool {
 	switch {
 	case f.Kind == kindQuoted:
 		return f.Bounds.decimal != nil
 	case f.Kind == kindStruct || f.mapRef():
-		return ref(f.GoTypeName)
+		return ref(f.Ref)
 	case f.Kind == kindSlice:
 		return holds(f.Elem, ref)
 	case f.Kind == kindMap:
@@ -39,39 +39,39 @@ func holds(f *fieldInfo, ref func(string) bool) bool {
 	return false
 }
 
-// typeChecked reports whether registered type name reaches a checked value,
+// typeChecked reports whether registered type wt reaches a checked value,
 // through any cycle of registered types.
-func (c *sendChecks) typeChecked(name string) bool {
-	if r, ok := c.reaches[name]; ok {
+func (c *sendChecks) typeChecked(wt Type) bool {
+	if r, ok := c.reaches[wt]; ok {
 		return r
 	}
-	seen := map[string]bool{}
-	var walk func(string) bool
-	walk = func(n string) bool {
+	seen := map[Type]bool{}
+	var walk func(Type) bool
+	walk = func(n Type) bool {
 		if seen[n] {
 			return false
 		}
 		seen[n] = true
-		ti := c.engine.byName[n]
+		ti := c.engine.byType[n]
 		if ti == nil {
 			return false
 		}
 		return slices.ContainsFunc(ti.graphFields(), func(f *fieldInfo) bool { return holds(f, walk) })
 	}
-	c.reaches[name] = walk(name)
-	return c.reaches[name]
+	c.reaches[wt] = walk(wt)
+	return c.reaches[wt]
 }
 
-// call is the statement checking registered type name's value expr, or ""
+// call is the statement checking registered type wt's value expr, or ""
 // when the type holds no checked value.
-func (c *sendChecks) call(name, expr string) string {
-	if !c.typeChecked(name) {
+func (c *sendChecks) call(wt Type, expr string) string {
+	if !c.typeChecked(wt) {
 		return ""
 	}
-	if !slices.Contains(c.used, name) {
-		c.used = append(c.used, name)
+	if !slices.Contains(c.used, wt) {
+		c.used = append(c.used, wt)
 	}
-	return sendCheckName(name) + "(" + expr + ");"
+	return sendCheckName(c.engine.gen.names[wt]) + "(" + expr + ");"
 }
 
 // sendCheckName is the client's private check of a registered type: Go
@@ -82,11 +82,11 @@ func sendCheckName(name string) string { return "$check" + name }
 // request() bodies have recorded theirs.
 func (c *sendChecks) emit(w *strings.Builder, used *usedIdents) {
 	for i := 0; i < len(c.used); i++ { //nolint:intrange // c.used grows as an emitted check calls another type's
-		name := c.used[i]
-		ti := c.engine.byName[name]
-		ts := c.engine.requestForms().name(name)
+		wt := c.used[i]
+		ti := c.engine.byType[wt]
+		ts := c.engine.requestForms().name(wt)
 		used.typeRef(ts)
-		w.WriteString("function " + sendCheckName(name) + "(v: " + ts + "): void {\n")
+		w.WriteString("function " + sendCheckName(ti.Name) + "(v: " + ts + "): void {\n")
 		switch {
 		case ti.Map != nil:
 			c.value(w, ti.Map, "v", 1, used)
@@ -143,7 +143,7 @@ func (c *sendChecks) value(w *strings.Builder, f *fieldInfo, expr string, d int,
 	case f.Kind == kindQuoted:
 		w.WriteString(inner + f.Bounds.validatorCheck(x, "\"$\"", used) + ";\n")
 	case f.Kind == kindStruct || f.mapRef():
-		w.WriteString(inner + c.call(f.GoTypeName, x) + "\n")
+		w.WriteString(inner + c.call(f.Ref, x) + "\n")
 	case f.Kind == kindSlice:
 		e := "e" + strconv.Itoa(d)
 		w.WriteString(inner + "for (const " + e + " of " + x + ") {\n")

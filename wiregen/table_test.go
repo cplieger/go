@@ -900,10 +900,10 @@ func TestHTTPWireTypesTakeBareNames(t *testing.T) {
 		typ  wiregen.Type
 		want string
 	}{
-		{name: "an app Envelope", typ: wiregen.TypeRef[namesakes.Envelope](), want: `name "Envelope" is registered from two packages`},
-		{name: "an app EnvelopeField", typ: wiregen.TypeRef[namesakes.EnvelopeField](), want: "github.com/cplieger/go/httpwire.EnvelopeField and github.com/cplieger/go/wiregen/v3/testdata/namesakes.EnvelopeField both take the generated name EnvelopeField"},
-		{name: "an app Upstream", typ: wiregen.TypeRef[namesakes.Upstream](), want: "github.com/cplieger/go/httpwire.Upstream and github.com/cplieger/go/wiregen/v3/testdata/namesakes.Upstream both take the generated name Upstream"},
-		{name: "an app List of the same element", typ: wiregen.TypeRef[generics.List[table.Note]](), want: "both take the name List_Note"},
+		{name: "an app Envelope", typ: wiregen.TypeRef[namesakes.Envelope](), want: "type github.com/cplieger/go/httpwire.Envelope and type github.com/cplieger/go/wiregen/v3/testdata/namesakes.Envelope both emit the TS identifier Envelope"},
+		{name: "an app EnvelopeField", typ: wiregen.TypeRef[namesakes.EnvelopeField](), want: "type github.com/cplieger/go/httpwire.EnvelopeField and type github.com/cplieger/go/wiregen/v3/testdata/namesakes.EnvelopeField both emit the TS identifier EnvelopeField"},
+		{name: "an app Upstream", typ: wiregen.TypeRef[namesakes.Upstream](), want: "type github.com/cplieger/go/httpwire.Upstream and type github.com/cplieger/go/wiregen/v3/testdata/namesakes.Upstream both emit the TS identifier Upstream"},
+		{name: "an app List of the same element", typ: wiregen.TypeRef[generics.List[table.Note]](), want: "type github.com/cplieger/go/httpwire.List[github.com/cplieger/go/wiregen/v3/testdata/table.Note] and type github.com/cplieger/go/wiregen/v3/testdata/generics.List[github.com/cplieger/go/wiregen/v3/testdata/table.Note] both emit the TS identifier List_Note"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := tableRegistry(t, derivedTable(t, withRowsNamed("notes.list")))
