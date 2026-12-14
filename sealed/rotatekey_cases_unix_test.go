@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/filesafe"
+	"github.com/cplieger/go/filesafe/filesafetest"
 )
 
 // treeState records the key directory of the key file at path and every
@@ -163,10 +164,10 @@ func stopOnce(t *testing.T, kind stopKind, cancel context.CancelFunc, match func
 			return filesafe.WriteFileInRoot(ctx, root, name, data, opts...)
 		}
 		fired = true
-		renameErr := &filesafe.WriteError{Phase: filesafe.PhaseRename, Err: syscall.EIO}
+		renameErr := filesafetest.WriteError(filesafe.PhaseRename, syscall.EIO)
 		switch kind {
 		case stopRefused:
-			return filesafe.Result{}, &filesafe.WriteError{Phase: filesafe.PhaseTempWrite, Err: syscall.EIO}
+			return filesafe.Result{}, filesafetest.WriteError(filesafe.PhaseTempWrite, syscall.EIO)
 		case stopRenameLost:
 			return filesafe.Result{}, renameErr
 		default:
