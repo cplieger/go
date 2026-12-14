@@ -177,12 +177,5 @@ func (e startFuncError) Is(target error) bool { return errors.Is(e.err, target) 
 
 func (e startFuncError) As(target any) bool {
 	t, ok := target.(**scheduler.RecentError)
-	if !ok {
-		return false
-	}
-	r, found := errors.AsType[*scheduler.RecentError](e.err)
-	if found {
-		*t = r
-	}
-	return found
+	return ok && errors.As(e.err, t)
 }

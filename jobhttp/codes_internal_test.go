@@ -81,4 +81,7 @@ func TestStartFuncErrorHandsBackOnlyRecentError(t *testing.T) {
 	if !errors.Is(err, fs.ErrNotExist) {
 		t.Error("errors.Is lost a sentinel the StartFunc's error carries")
 	}
+	if _, ok := errors.AsType[*scheduler.RecentError](startFuncError{errors.New("no scan")}); ok {
+		t.Error("errors.As found a RecentError the StartFunc's error does not carry")
+	}
 }
