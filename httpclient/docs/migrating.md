@@ -2,6 +2,13 @@
 
 This page lists, newest first, what each release of httpclient asks you to change. A release not listed here needs no change on your side.
 
+## Upgrading to v2.0.0-dev.14
+
+These changes ship in `httpclient/v2.0.0-dev.14`.
+
+1. `WithDialContext(dial)` is a new `TransportOption` that sets the transport's dialer. `New`, `Transport` and `CATransport` wrap it, so a proxy's close or stall before its `CONNECT` answer is still `proxy_dial_failed`. Code that assigned `DialContext` on a built transport, which turned that typing off, should pass its dialer with `WithDialContext`, or wrap and call the `DialContext` the builder returned.
+2. A request deadline or `Client.Timeout` shorter than the 59-second `CONNECT` bound still ends on a bare `context.DeadlineExceeded` that names no proxy, as the README's [Outbound proxy](../README.md#outbound-proxy) section says. A test that wants the typed stall in less time shortens the connection's deadline in a dialer passed with `WithDialContext`.
+
 ## Upgrading to v2.0.0-dev.12
 
 These changes ship in `httpclient/v2.0.0-dev.12`.
@@ -15,7 +22,7 @@ These changes ship in `httpclient/v2.0.0-dev.11`.
 
 1. `CloneDefaultTransport(opts...)` is now `Transport(opts...)`, which returns only the transport: rename the call and delete its error branch. `Transport` is built with net/http's `DefaultTransport` settings, like `New`, and never reads `http.DefaultTransport`, so a change another package makes to that global no longer reaches it.
 2. `CATransport` no longer returns an error when another package replaced or wrapped `http.DefaultTransport`. Its only error is `ErrNoCertsInPEM`.
-3. A test that replaced or changed `http.DefaultTransport` to reach the transport `CloneDefaultTransport` returned no longer reaches `Transport`'s. Pass the test's own transport where the code under test takes one, pass a proxy with `WithProxy`, or set the field on the transport `Transport` returns.
+3. A test that replaced or changed `http.DefaultTransport` to reach the transport `CloneDefaultTransport` returned no longer reaches `Transport`'s. Pass the test's own transport where the code under test takes one, pass a proxy with `WithProxy` and, from v2.0.0-dev.14, a dialer with `WithDialContext`, or set the field on the transport `Transport` returns. Setting `DialContext` keeps the `CONNECT` typing only when the new dialer wraps and calls the one `Transport` returned; replacing it turns the typing off.
 
 ## Upgrading to v2.0.0-dev.8
 
@@ -25,7 +32,7 @@ These changes ship in `httpclient/v2.0.0-dev.8`.
 2. `IsTransient` now accepts a SOCKS5 reply 01, 03, 04, 05 or 06, which reads `proxy_unavailable`, where it read `CauseUnknown` and refused it. Code that relied on `IsTransient` refusing those replies should check the reason.
 3. A proxy that closes the connection or stops answering before the tunnel is up is now `proxy_dial_failed`, where it read as the target's reset or an unknown cause before. This covers an `http://` or `https://` proxy after the `CONNECT` on a transport httpclient builds, and a SOCKS5 proxy mid-handshake. A close reads `CauseReset` and a timeout `CauseTimeout`, both accepted by `IsTransient`. A SOCKS5 proxy that closed the connection cleanly read `CauseUnknown` and was refused, and is now retried. An unanswered `CONNECT` fails after 59 seconds as a `CauseTimeout`, where net/http's minute returned a bare `context.DeadlineExceeded`. An `https://` proxy that closes the connection during its TLS handshake, which read `CauseUnknown` and was refused on every transport, now reads `CauseReset` and is retried. Code that matched `io.EOF` or `io.ErrUnexpectedEOF` on these failures should call `ProxyConnectErrorOf` and switch on the reason.
 4. `ProxyConnectReason()` returns `ProxyConnectReason`; compare against the constants (`ProxyAuthRequired`, `ProxyRefused`, `ProxyUnavailable`, `ProxyDialFailed`, `ProxyLookupFailed`, `ProxyTLSFailed`), and call `.String()` where you used the string. The text of `Error()` and of `LogSafeError` is unchanged.
-5. The builders now set the transport's `DialContext` wrapper and `GetProxyConnectHeader`, beside `OnProxyConnectResponse`, to see the `CONNECT`. Replacing `DialContext` or `GetProxyConnectHeader` on a built transport turns off the typing of a close or stall before the `CONNECT` answer, and its 59-second bound. Replacing `OnProxyConnectResponse` turns off only the typing of a `CONNECT` answer. A `Clone` of a built transport sends the original's `ProxyConnectHeader`: set the header on the transport the builder returned.
+5. The builders now set the transport's `DialContext` wrapper and `GetProxyConnectHeader`, beside `OnProxyConnectResponse`, to see the `CONNECT`. A `DialContext` that wraps and calls the built one keeps that typing, as does a dialer passed with `WithDialContext` from v2.0.0-dev.14. Replacing `DialContext` or `GetProxyConnectHeader` on a built transport turns off the typing of a close or stall before the `CONNECT` answer, and its 59-second bound. Replacing `OnProxyConnectResponse` turns off only the typing of a `CONNECT` answer. A `Clone` of a built transport sends the original's `ProxyConnectHeader`: set the header on the transport the builder returned.
 6. `New`, `NewRetryRoundTripper` with a `nil` base and a zero `RetryRoundTripper` no longer panic when another package replaced `http.DefaultTransport` with a type other than `*http.Transport` before httpclient was initialized. Their transport is built with net/http's `DefaultTransport` settings and never carries a change another package made to that global, before httpclient was initialized or after. Code that set a field on `http.DefaultTransport` for `New`'s clients to inherit should set it on the transport `New` returns, `client.Transport.(*http.Transport)`.
 
 ## Upgrading to v2.0.0-dev.7
