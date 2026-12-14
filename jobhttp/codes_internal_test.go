@@ -65,3 +65,20 @@ func TestStoreRefusalHidesAWrappedAnswer(t *testing.T) {
 		t.Error("storeRefusal let a wrapped *httpwire.Error through")
 	}
 }
+
+// TestStartFuncErrorHandsBackOnlyRecentError checks that errors.As finds
+// through a StartFunc's error only the *scheduler.RecentError a start row
+// answers, never another error whose text can carry the caller's operands.
+func TestStartFuncErrorHandsBackOnlyRecentError(t *testing.T) {
+	recent := &scheduler.RecentError{}
+	err := startFuncError{fmt.Errorf("scan: %w", errors.Join(recent, &fs.PathError{Op: "open", Path: "/srv/storemarker", Err: fs.ErrNotExist}))}
+	if got, ok := errors.AsType[*scheduler.RecentError](err); !ok || got != recent {
+		t.Errorf("errors.As found %v, %v, want the StartFunc's RecentError", got, ok)
+	}
+	if _, ok := errors.AsType[*fs.PathError](err); ok {
+		t.Error("errors.As hands back the StartFunc's *fs.PathError")
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		t.Error("errors.Is lost a sentinel the StartFunc's error carries")
+	}
+}

@@ -166,8 +166,9 @@ func running() *httpwire.Error {
 }
 
 // startFuncError carries a StartFunc's error to owner's entries by
-// errors.Is and errors.As, but never as an *httpwire.Error: the app's text
-// can hold the body's operands.
+// errors.Is, and by errors.As to the *scheduler.RecentError a start row
+// answers only: the app's text can hold the body's operands, so no other
+// error it wraps, an *httpwire.Error included, is handed back out.
 type startFuncError struct{ err error }
 
 func (startFuncError) Error() string { return "jobhttp: the StartFunc failed" }
@@ -175,8 +176,13 @@ func (startFuncError) Error() string { return "jobhttp: the StartFunc failed" }
 func (e startFuncError) Is(target error) bool { return errors.Is(e.err, target) }
 
 func (e startFuncError) As(target any) bool {
-	if _, ok := target.(**httpwire.Error); ok {
+	t, ok := target.(**scheduler.RecentError)
+	if !ok {
 		return false
 	}
-	return errors.As(e.err, target)
+	r, found := errors.AsType[*scheduler.RecentError](e.err)
+	if found {
+		*t = r
+	}
+	return found
 }
