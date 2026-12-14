@@ -142,14 +142,15 @@ func TestSchemesFromRows(t *testing.T) {
 		}
 	}
 	t.Run("New starts on the document", func(t *testing.T) {
-		tbl := servedTable()
+		tbl := table.Table()
 		moreSchemes(tbl)
-		bindings := append(productBindings(),
+		p := newProduct()
+		bindings := append(p.bindings(),
 			stub[none, none, none, table.Job]("peers.read"),
 			stub[none, none, none, table.Job]("peers.keyed"),
 			stub[none, none, none, table.Job]("tls.read"))
-		served := derivedTable(t, table.Unkeyed, moreSchemes)
-		opts := append(productOptions(t), httpwire.WithSchema([]byte(mustGen(t, tableRegistry(t, served).openapiFile))))
+		served := derivedTable(t, moreSchemes)
+		opts := append(p.options(t), httpwire.WithSchema([]byte(mustGen(t, tableRegistry(t, served).openapiFile))))
 		if _, err := httpwire.New(described(tbl), bindings, opts...); err != nil {
 			t.Errorf("New refused the document:\n%v", err)
 		}

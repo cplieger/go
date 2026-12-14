@@ -620,16 +620,11 @@ func (b *refBuilder) idempotency(op *refOp, m map[string]any, at string) error {
 	if !ok {
 		return nil
 	}
-	p, err := object(v, at+"/x-idempotency", "concurrent", "kept", "result", "scope", "window_s")
+	p, err := object(v, at+"/x-idempotency", "window_s")
 	if err != nil {
 		return err
 	}
 	runs := []refInline{b.conceptRef("idempotency", "Idempotency-Key"), text(" required; window "), code(literal(p["window_s"])), text(" seconds")}
-	for _, k := range []string{"scope", "concurrent", "kept", "result"} {
-		if s := str(p, k); s != "" {
-			runs = append(runs, text("; "+k+" "), code(s))
-		}
-	}
 	op.Facts = append(op.Facts, refFact{"Idempotency", runs})
 	return nil
 }

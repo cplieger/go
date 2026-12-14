@@ -109,6 +109,12 @@ func TestReferenceCompleteness(t *testing.T) {
 			refAt(d, append(jobs, "responses", "400", "x-error-codes", "bad_body")...)["retry"] = true
 		}, `"retry" at #/paths/~1api~1jobs/post/responses/400/x-error-codes/bad_body`},
 		{"access class", func(d map[string]any) { refAt(d, append(jobs, "x-access")...)["class"] = "admin" }, `"admin" at #/paths/~1api~1jobs/post/x-access/class`},
+		{"idempotency scope", func(d map[string]any) {
+			refAt(d, append(jobs, "x-idempotency")...)["scope"] = "credential,operation"
+		}, `"scope" at #/paths/~1api~1jobs/post/x-idempotency`},
+		{"idempotency concurrent", func(d map[string]any) {
+			refAt(d, append(jobs, "x-idempotency")...)["concurrent"] = "joined"
+		}, `"concurrent" at #/paths/~1api~1jobs/post/x-idempotency`},
 		{"parameter member", func(d map[string]any) {
 			refAt(d, append(jobs, "parameters", "Idempotency-Key")...)["examples"] = []any{}
 		}, `"examples" at #/paths/~1api~1jobs/post/parameters/0`},

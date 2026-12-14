@@ -592,7 +592,7 @@ func TestRefPropertyName(t *testing.T) {
 // they must agree; TestDirectionalObjects holds which form is closed).
 func TestClosedObjects(t *testing.T) {
 	docs := map[string]string{
-		"table":          string(generatedDoc(t, servedTable(), table.GuardCodes)),
+		"table":          string(generatedDoc(t, table.Table(), table.GuardCodes)),
 		"generics":       mustGen(t, genericsReg(t).openapiFile),
 		"generic-embed":  mustGen(t, embedReg().openapiFile),
 		"union-required": mustGen(t, checkedReg().openapiFile),
@@ -620,8 +620,9 @@ func TestClosedObjects(t *testing.T) {
 		{"an unknown member", `{"name":"a","extra":1}`, false},
 		{"a member spelt in another case", `{"Name":"a"}`, false},
 	}
-	doc := generatedDoc(t, servedTable(), table.GuardCodes)
-	api, err := httpwire.New(servedTable(), productBindings(), append(productOptions(t), httpwire.WithSchema(doc))...)
+	doc := generatedDoc(t, table.Table(), table.GuardCodes)
+	p := newProduct()
+	api, err := httpwire.New(table.Table(), p.bindings(), append(p.options(t), httpwire.WithSchema(doc))...)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}

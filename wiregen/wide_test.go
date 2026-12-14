@@ -327,12 +327,13 @@ func TestEnvelopePerStatus(t *testing.T) {
 			})
 		}
 	}
-	tbl := servedTable()
-	api, err := httpwire.New(tbl, productBindings(), append(productOptions(t), httpwire.WithSchema(generatedDoc(t, tbl, table.GuardCodes)))...)
+	tbl := table.Table()
+	p := newProduct()
+	api, err := httpwire.New(tbl, p.bindings(), append(p.options(t), httpwire.WithSchema(generatedDoc(t, tbl, table.GuardCodes)))...)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	served := tableDoc(t, derive(t, servedTable()))
+	served := tableDoc(t, derive(t, table.Table()))
 	var bodies []string
 	answers := []struct{ name, method, path, body string }{
 		{"an unknown member", http.MethodPost, "/api/users", `{"bogus":1}`},

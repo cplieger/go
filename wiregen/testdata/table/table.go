@@ -5,8 +5,6 @@ package table
 import (
 	"net/http"
 	"reflect"
-	"slices"
-	"strings"
 
 	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
@@ -231,23 +229,4 @@ func Table() *httpwire.Table {
 			},
 		},
 	}
-}
-
-// Unkeyed drops t's Keyed rows, leaving the table httpwire's first train-1
-// tag starts: its New refuses a Keyed row. It drops the schemes only those
-// rows named and the areas only they were in too, since the document
-// declares only the schemes rows accept and Derive refuses an area no row
-// is in.
-func Unkeyed(t *httpwire.Table) {
-	t.Endpoints = slices.DeleteFunc(t.Endpoints, func(ep httpwire.Endpoint) bool { return ep.Keyed })
-	named, areas := map[string]bool{}, map[string]bool{}
-	for _, ep := range t.Endpoints {
-		for _, s := range ep.Access.Schemes {
-			named[s] = true
-		}
-		area, _, _ := strings.Cut(ep.Name, ".")
-		areas[area] = true
-	}
-	t.Schemes = slices.DeleteFunc(t.Schemes, func(s httpwire.Scheme) bool { return !named[s.Name] })
-	t.Areas = slices.DeleteFunc(t.Areas, func(a httpwire.Area) bool { return !areas[a.Name] })
 }

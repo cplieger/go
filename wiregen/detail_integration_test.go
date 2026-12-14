@@ -57,7 +57,7 @@ console.log("ERROR_CODES detail", ERROR_CODES.arr_failure.detail.name, ERROR_COD
 // whose text rounds to a safe integer reaches the decoder already rounded.
 func TestErrorDetailRoundTrip(t *testing.T) {
 	served := func() *httpwire.Table {
-		tbl := servedTable()
+		tbl := table.Table()
 		detailCodes(t, tbl, "notes.read")
 		return tbl
 	}
@@ -75,15 +75,17 @@ func TestErrorDetailRoundTrip(t *testing.T) {
 	read := httpwire.Bind("notes.read", func(_ context.Context, c httpwire.Call[table.NoteParams, none, none, none]) (table.Note, error) {
 		return table.Note{}, raised[string(c.Params.ID)]
 	})
+	p := newProduct()
 	bindings := []httpwire.Binding{
 		read,
+		p.startJob(),
 		stub[none, none, table.Registration, httpwire.Status[table.User]]("users.register"),
 		httpwire.BindProducer("covers.get", notFound),
 		httpwire.BindProducer("auth.sso", notFound),
 		httpwire.BindProducer("files.get", notFound),
 		httpwire.BindStream("events.stream", http.NotFoundHandler()),
 	}
-	opts := append(productOptions(t), httpwire.WithSchema(generatedDoc(t, served(), table.GuardCodes)))
+	opts := append(p.options(t), httpwire.WithSchema(generatedDoc(t, served(), table.GuardCodes)))
 	api, err := httpwire.New(served(), bindings, opts...)
 	if err != nil {
 		t.Fatalf("New: %v", err)
@@ -136,8 +138,9 @@ func TestErrorDetailRoundTrip(t *testing.T) {
 	forge("unknown", "plain", `"code":"arr_down"`, `"code":"arr_unheard"`)
 	forge("plain-detail", "plain", `"code":"arr_down"`, `"code":"arr_down","detail":{"app":"sonarr"}`)
 	forge("unsafe", "failure", `"status":503`, `"status":9007199254740993`)
+	forge("unsafe-fraction", "failure", `"status":503`, `"status":503.00000000000001`)
 	forge("register", "wrong", `"code":"internal_error"`, `"code":"internal_error","detail":{"app":"sonarr"}`)
-	ids := []string{"failure", "timeout", "lost", "bare", "plain", "wrong", "forged", "failure-as-lost", "lost-as-timeout", "unknown", "plain-detail", "unsafe"}
+	ids := []string{"failure", "timeout", "lost", "bare", "plain", "wrong", "forged", "failure-as-lost", "lost-as-timeout", "unknown", "plain-detail", "unsafe", "unsafe-fraction"}
 	byPath := map[string]answer{"/api/users": answers["register"]}
 	for _, id := range ids {
 		byPath["/api/notes/"+id] = answers[id]
@@ -174,6 +177,7 @@ func TestErrorDetailRoundTrip(t *testing.T) {
 		"unknown refused arr_unheard",
 		"plain-detail decode ",
 		"unsafe decode ",
+		"unsafe-fraction decode ",
 		"register decode ",
 		"ERROR_CODES detail " + decoder("arr_failure") + " " + decoder("arr_timeout") + " " + decoder("job_lost") + " false",
 	}, "\n") + "\n"

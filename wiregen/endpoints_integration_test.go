@@ -898,15 +898,16 @@ func TestQueryStringsThroughBinder(t *testing.T) {
 		}
 		return httpwire.List[table.Note]{Items: []table.Note{note}, NextCursor: next, Total: 2}, nil
 	})
-	bindings := append(productBindings(), list)
+	p := newProduct()
+	bindings := append(p.bindings(), list)
 	var key [32]byte
 	key[0] = 1
 	served := func() *httpwire.Table {
-		tbl := servedTable()
+		tbl := table.Table()
 		withRowsNamed("notes.list")(tbl)
 		return tbl
 	}
-	opts := append(productOptions(t), httpwire.WithSchema(generatedDoc(t, served(), table.GuardCodes)), httpwire.WithSealer(sealed.New(key)))
+	opts := append(p.options(t), httpwire.WithSchema(generatedDoc(t, served(), table.GuardCodes)), httpwire.WithSealer(sealed.New(key)))
 	api, err := httpwire.New(served(), bindings, opts...)
 	if err != nil {
 		t.Fatalf("New: %v", err)

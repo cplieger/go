@@ -58,3 +58,19 @@ func (s *memStore) Confirm(_ context.Context, k httpwire.IdempotencyKey, a httpw
 	a.Body = bytes.Clone(a.Body)
 	return a, true, nil
 }
+
+// keep commits a Keyed handler's success resp to s, as the handler's effect
+// transaction would; httpwire answers outcome_unknown for a success no
+// record holds.
+func (s *memStore) keep(ctx context.Context, resp any) error {
+	c, ok := httpwire.Idempotency(ctx)
+	if !ok {
+		return nil
+	}
+	ans, kept, err := httpwire.KeepAnswer(ctx, resp, nil)
+	if err != nil || !kept {
+		return err
+	}
+	_, _, err = s.Confirm(ctx, c.Key, ans, true)
+	return err
+}
