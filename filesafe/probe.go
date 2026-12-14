@@ -139,7 +139,7 @@ func ProbeWritable(ctx context.Context, dir string, opts ...WriteOption) (ProbeR
 	}
 	clean := filepath.Clean(dir)
 	if mode, enforce, create := c.parentDirs(); create {
-		if _, mkErr := mkdirAllAbs(clean, mode, enforce, c.logger); mkErr != nil {
+		if _, mkErr := mkdirAllAbs(clean, mode, enforce, c); mkErr != nil {
 			return ProbeResult{Dir: clean, Phase: ProbePhaseMkdir, Err: probeErr(clean, ProbePhaseMkdir, mkErr)}, nil
 		}
 	}
@@ -161,7 +161,7 @@ func ProbeWritable(ctx context.Context, dir string, opts ...WriteOption) (ProbeR
 // Everything else, the WithMode rule included, is ProbeWritable's. The
 // caller owns root and keeps it open; a nil root returns ErrUnsafePath.
 func ProbeWritableInRoot(ctx context.Context, root *os.Root, name string, opts ...WriteOption) (ProbeResult, error) {
-	c := buildWriteCfg(opts)
+	c := buildRootWriteCfg(opts)
 	if root == nil {
 		return ProbeResult{}, fmt.Errorf("%w: nil root", ErrUnsafePath)
 	}
@@ -189,7 +189,7 @@ func ProbeWritableInRoot(ctx context.Context, root *os.Root, name string, opts .
 // first failure is reported; a secondary teardown failure goes to Debug.
 func probeInRoot(root *os.Root, dir string, c *cfg) ProbeResult {
 	if mode, enforce, create := c.parentDirs(); create {
-		if _, mkErr := mkdirAllInRoot(root, dir, mode, enforce, false, c.logger); mkErr != nil {
+		if _, mkErr := mkdirAllInRoot(root, dir, mode, enforce, false, c); mkErr != nil {
 			return ProbeResult{Dir: filepath.Join(root.Name(), dir), Phase: ProbePhaseMkdir, Err: mkErr}
 		}
 	}

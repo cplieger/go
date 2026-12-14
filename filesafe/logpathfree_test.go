@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -73,6 +74,27 @@ func assertLogLine(t *testing.T, h *captureHandler, level slog.Level, msg string
 	}
 	if !found {
 		t.Errorf("no %v record %q captured", level, msg)
+	}
+}
+
+// secretShapedPath returns a path under a fresh temp directory whose levels
+// below it end in secretPath's, none of them created yet.
+func secretShapedPath(t *testing.T) string {
+	t.Helper()
+	return filepath.Join(t.TempDir(), "run", "secrets", "tok3n-abc123", "state.json")
+}
+
+// refuteNameAttr fails when any record h captured carries one of keys, the
+// attributes that would name an absolute-path call's own argument.
+func refuteNameAttr(t *testing.T, h *captureHandler, keys ...string) {
+	t.Helper()
+	for _, r := range h.Records() {
+		r.Attrs(func(a slog.Attr) bool {
+			if slices.Contains(keys, a.Key) {
+				t.Errorf("log record %q carries %s=%v, want no name from the caller's path", r.Message, a.Key, a.Value)
+			}
+			return true
+		})
 	}
 }
 

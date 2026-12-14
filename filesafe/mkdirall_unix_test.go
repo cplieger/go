@@ -5,7 +5,6 @@ package filesafe
 import (
 	"errors"
 	"io/fs"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -126,7 +125,7 @@ func TestMkdirAllAbs_SyncsALevelARacingWriterCreated(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(dir, "a"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	dirSyncFailed, err := mkdirBelowExisting(base, rel, 0o777, false, slog.Default())
+	dirSyncFailed, err := mkdirBelowExisting(base, rel, 0o777, false, buildWriteCfg(nil))
 	if err != nil || dirSyncFailed {
 		t.Fatalf("mkdirBelowExisting() = %v, %v; want false, nil", dirSyncFailed, err)
 	}

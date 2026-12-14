@@ -16,6 +16,10 @@ type cfg struct {
 	modeSet        bool
 	recursive      bool
 	repairOwnedDir bool
+	// logNames lets a log line carry the operation's names, set only where
+	// they are relative to a root the caller opened: the absolute-path
+	// family's names are pieces of the caller's own path.
+	logNames bool
 }
 
 // WriteOption configures an atomic write (WriteFile, WriteReader,
@@ -192,6 +196,21 @@ func buildWriteCfg(opts []WriteOption) *cfg {
 		}
 	}
 	return c.withDefaults()
+}
+
+// buildRootWriteCfg is buildWriteCfg for the *InRoot entry points.
+func buildRootWriteCfg(opts []WriteOption) *cfg {
+	c := buildWriteCfg(opts)
+	c.logNames = true
+	return c
+}
+
+// nameArgs returns args led by key and name when c.logNames allows the name.
+func (c *cfg) nameArgs(key, name string, args ...any) []any {
+	if !c.logNames {
+		return args
+	}
+	return append([]any{key, name}, args...)
 }
 
 func buildSweepCfg(opts []SweepOption) *cfg {

@@ -36,7 +36,7 @@ func commitTempInRoot(_ context.Context, root *os.Root, _ *os.File, tmpName, nam
 	}
 	if syncErr := fsyncRootDir(root, dir); syncErr != nil {
 		c.logger.Warn("filesafe: parent-directory fsync failed; write is not durable",
-			"path", name, "reason", osReason(syncErr))
+			c.nameArgs("path", name, "reason", osReason(syncErr))...)
 		return false, nil
 	}
 	return true, nil

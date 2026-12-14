@@ -69,7 +69,8 @@ func commitTempInRoot(ctx context.Context, root *os.Root, tmp *os.File, tmpName,
 	}
 	durable = publishDurable(tmp, name, c)
 	if clErr := tmp.Close(); clErr != nil {
-		c.logger.Debug("filesafe: published file close failed", "path", name, "reason", osReason(clErr))
+		c.logger.Debug("filesafe: published file close failed",
+			c.nameArgs("path", name, "reason", osReason(clErr))...)
 	}
 	return durable, nil
 }
@@ -128,19 +129,19 @@ func replaceBusy(err error) bool {
 func publishDurable(f *os.File, name string, c *cfg) bool {
 	if err := f.Sync(); err != nil {
 		c.logger.Warn("filesafe: flush after the rename failed; write is not durable",
-			"path", name, "reason", osReason(err))
+			c.nameArgs("path", name, "reason", osReason(err))...)
 		return false
 	}
 	fsName, serial, err := volumeFilesystem(f)
 	if err != nil {
 		c.logger.Warn("filesafe: filesystem query failed; write is not durable",
-			"path", name, "reason", osReason(err))
+			c.nameArgs("path", name, "reason", osReason(err))...)
 		return false
 	}
 	remote, err := volumeRemote(f)
 	if err != nil {
 		c.logger.Warn("filesafe: device query failed; write is not durable",
-			"path", name, "reason", osReason(err))
+			c.nameArgs("path", name, "reason", osReason(err))...)
 		return false
 	}
 	if durableOn(fsName, remote) {
@@ -148,7 +149,7 @@ func publishDurable(f *os.File, name string, c *cfg) bool {
 	}
 	if _, logged := nonDurableVolumes.LoadOrStore(serial, struct{}{}); !logged {
 		c.logger.Info("filesafe: writes on this volume report Durable=false",
-			"path", name, "filesystem", fsName, "remote", remote)
+			c.nameArgs("path", name, "filesystem", fsName, "remote", remote)...)
 	}
 	return false
 }

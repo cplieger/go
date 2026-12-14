@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -46,7 +45,7 @@ func openParentRoot(ctx context.Context, path string, c *cfg) (root *os.Root, ba
 	}
 	dir := filepath.Dir(cleanPath)
 	if mode, enforce, create := c.parentDirs(); create {
-		failed, mkErr := mkdirAllAbs(dir, mode, enforce, c.logger)
+		failed, mkErr := mkdirAllAbs(dir, mode, enforce, c)
 		if mkErr != nil {
 			return nil, "", false, &NameError{name: new(dir), Detail: "create parent directory", cause: holdCause(mkErr)}
 		}
@@ -65,19 +64,19 @@ func openParentRoot(ctx context.Context, path string, c *cfg) (root *os.Root, ba
 // escaping symlink is refused rather than followed. os.MkdirAll would not
 // say which levels are new, which the parent fsyncs need
 // (mkdirBelowExisting).
-func mkdirAllAbs(dir string, mode os.FileMode, enforce bool, logger *slog.Logger) (dirSyncFailed bool, err error) {
+func mkdirAllAbs(dir string, mode os.FileMode, enforce bool, c *cfg) (dirSyncFailed bool, err error) {
 	base, rel, err := deepestExistingDir(dir)
 	if err != nil {
 		return false, err
 	}
-	return mkdirBelowExisting(base, rel, mode, enforce, logger)
+	return mkdirBelowExisting(base, rel, mode, enforce, c)
 }
 
 // mkdirBelowExisting creates rel inside base, every level of which was
 // absent at the caller's stat, so a level that now exists is a racing
 // writer's and is synced into its parent too. dirSyncFailed is
 // mkdirAllInRoot's durable, inverted.
-func mkdirBelowExisting(base, rel string, mode os.FileMode, enforce bool, logger *slog.Logger) (dirSyncFailed bool, err error) {
+func mkdirBelowExisting(base, rel string, mode os.FileMode, enforce bool, c *cfg) (dirSyncFailed bool, err error) {
 	if rel == "." {
 		return false, nil
 	}
@@ -86,7 +85,7 @@ func mkdirBelowExisting(base, rel string, mode os.FileMode, enforce bool, logger
 		return false, callerPath(base, err)
 	}
 	defer root.Close()
-	durable, err := mkdirAllInRoot(root, rel, mode, enforce, true, logger)
+	durable, err := mkdirAllInRoot(root, rel, mode, enforce, true, c)
 	return !durable, err
 }
 
@@ -452,10 +451,7 @@ func (p *PendingFile) closeOwnedRoot() {
 		return
 	}
 	p.ownRoot = false
-	if err := p.root.Close(); err != nil {
-		p.cfg.logger.Debug("filesafe: pending parent root close failed",
-			"reason", osReason(err))
-	}
+	p.root.Close()
 }
 
 // Commit runs the durability barrier (WithMaxBytes size check, WithMode

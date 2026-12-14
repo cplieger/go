@@ -22,21 +22,42 @@ func closedTempInRoot(t *testing.T, root *os.Root, name string) *os.File {
 }
 
 // A flush failing after the rename, and the close after it, log the
-// root-relative name, never the root's path or the error naming the file.
+// root-relative name (none for the absolute-path family, whose name is the
+// caller's base name), never the root's path or the error naming the file.
 func TestLogPathFree_PublishFailureLines(t *testing.T) {
 	t.Parallel()
-	root, _ := canaryRoot(t)
-	tmp := closedTempInRoot(t, root, "tmp")
-	h := &captureHandler{}
-	durable, err := commitTempInRoot(t.Context(), root, tmp, "tmp", "f", ".", &cfg{logger: slog.New(h)})
-	if err != nil {
-		t.Fatalf("commitTempInRoot = %v, want nil once the rename succeeded", err)
+	for _, tc := range []struct {
+		build  func([]WriteOption) *cfg
+		name   string
+		target string
+		inRoot bool
+	}{
+		{name: "in_root", build: buildRootWriteCfg, target: "f", inRoot: true},
+		{name: "absolute", build: buildWriteCfg, target: "state.json"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			root, _ := canaryRoot(t)
+			tmp := closedTempInRoot(t, root, "tmp")
+			h := &captureHandler{}
+			c := tc.build([]WriteOption{WithLogger(slog.New(h))})
+			durable, err := commitTempInRoot(t.Context(), root, tmp, "tmp", tc.target, ".", c)
+			if err != nil {
+				t.Fatalf("commitTempInRoot = %v, want nil once the rename succeeded", err)
+			}
+			if durable {
+				t.Error("durable = true, want false after a failed flush")
+			}
+			var want []string
+			if tc.inRoot {
+				want = []string{"path=f"}
+			} else {
+				refuteNameAttr(t, h, "path")
+			}
+			assertLogLine(t, h, slog.LevelWarn, "filesafe: flush after the rename failed; write is not durable", want...)
+			assertLogLine(t, h, slog.LevelDebug, "filesafe: published file close failed", want...)
+		})
 	}
-	if durable {
-		t.Error("durable = true, want false after a failed flush")
-	}
-	assertLogLine(t, h, slog.LevelWarn, "filesafe: flush after the rename failed; write is not durable", "path=f")
-	assertLogLine(t, h, slog.LevelDebug, "filesafe: published file close failed", "path=f")
 }
 
 // A temp whose replace failed and whose close then fails logs the temp's
@@ -46,28 +67,43 @@ func TestLogPathFree_FailedReplaceTempClose(t *testing.T) {
 	root, _ := canaryRoot(t)
 	tmp := closedTempInRoot(t, root, "tmp")
 	h := &captureHandler{}
-	if _, err := commitTempInRoot(t.Context(), root, tmp, "absent", "f", ".", &cfg{logger: slog.New(h)}); err == nil {
+	if _, err := commitTempInRoot(t.Context(), root, tmp, "absent", "f", ".", buildRootWriteCfg([]WriteOption{WithLogger(slog.New(h))})); err == nil {
 		t.Fatal("commitTempInRoot(absent temp) = nil, want the rename's error")
 	}
 	assertLogLine(t, h, slog.LevelDebug, "filesafe: temp file close failed", "path=absent")
 }
 
-// The once-per-volume Info logs the write's name, never the root's path.
-// Serial: it clears nonDurableVolumes, which the parallel tests share. A
-// missing share skips off CI and fails on it.
+// The once-per-volume Info logs WriteFileInRoot's name and no name for
+// WriteFile, never the root's path. Serial: it clears nonDurableVolumes,
+// which the parallel tests share. A missing share skips off CI and fails on
+// it.
 func TestLogPathFree_NonDurableVolumeInfo(t *testing.T) {
-	dir := canaryDir(t)
-	share := loopbackShare(t, dir)
-	nonDurableVolumes.Clear()
-	h := &captureHandler{}
-	res, err := WriteFile(t.Context(), filepath.Join(share, "f"), []byte("x"), WithLogger(slog.New(h)))
-	if err != nil {
-		t.Fatalf("WriteFile over the share = %v, want nil", err)
-	}
-	if res.Durable {
-		t.Error("Durable = true over an SMB share, want false")
-	}
-	assertLogLine(t, h, slog.LevelInfo, "filesafe: writes on this volume report Durable=false", "path=f", "remote=true")
+	const msg = "filesafe: writes on this volume report Durable=false"
+	share := loopbackShare(t, canaryDir(t))
+	t.Run("WriteFileInRoot", func(t *testing.T) {
+		root, err := os.OpenRoot(share)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer root.Close()
+		nonDurableVolumes.Clear()
+		h := &captureHandler{}
+		res, err := WriteFileInRoot(t.Context(), root, "f", []byte("x"), WithLogger(slog.New(h)))
+		if err != nil || res.Durable {
+			t.Fatalf("WriteFileInRoot over the share = %+v, %v; want Durable=false, nil", res, err)
+		}
+		assertLogLine(t, h, slog.LevelInfo, msg, "path=f", "remote=true")
+	})
+	t.Run("WriteFile", func(t *testing.T) {
+		nonDurableVolumes.Clear()
+		h := &captureHandler{}
+		res, err := WriteFile(t.Context(), filepath.Join(share, "state.json"), []byte("x"), WithLogger(slog.New(h)))
+		if err != nil || res.Durable {
+			t.Fatalf("WriteFile over the share = %+v, %v; want Durable=false, nil", res, err)
+		}
+		refuteNameAttr(t, h, "path")
+		assertLogLine(t, h, slog.LevelInfo, msg, "remote=true")
+	})
 }
 
 // SyncDir's no-sync Info carries no path, since only the caller's argument

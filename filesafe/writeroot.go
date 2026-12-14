@@ -140,7 +140,7 @@ var fsyncRootDir = func(root *os.Root, dir string) error {
 // every descendant. Pre-existing directories are left as found, and their
 // parents are synced too when syncExisting (a caller that saw them absent).
 // durable is false when such a parent could not be fsynced.
-func mkdirAllInRoot(root *os.Root, dir string, mode os.FileMode, enforce, syncExisting bool, logger *slog.Logger) (durable bool, err error) {
+func mkdirAllInRoot(root *os.Root, dir string, mode os.FileMode, enforce, syncExisting bool, c *cfg) (durable bool, err error) {
 	if dir == "." {
 		return true, nil
 	}
@@ -156,8 +156,8 @@ func mkdirAllInRoot(root *os.Root, dir string, mode os.FileMode, enforce, syncEx
 			continue
 		}
 		if syncErr := syncCreatedDirParent(root, filepath.Dir(prefix)); syncErr != nil {
-			logger.Warn("filesafe: fsync of a created directory's parent failed; write is not durable",
-				"dir", prefix, "reason", osReason(syncErr))
+			c.logger.Warn("filesafe: fsync of a created directory's parent failed; write is not durable",
+				c.nameArgs("dir", prefix, "reason", osReason(syncErr))...)
 			durable = false
 		}
 	}
@@ -274,7 +274,7 @@ func openTempForRoot(ctx context.Context, root *os.Root, name string, c *cfg) (s
 	dir := filepath.Dir(cleanName)
 	dirSyncFailed := false
 	if mode, enforce, create := c.parentDirs(); create {
-		durable, mkErr := mkdirAllInRoot(root, dir, mode, enforce, false, c.logger)
+		durable, mkErr := mkdirAllInRoot(root, dir, mode, enforce, false, c)
 		if mkErr != nil {
 			return stagedTemp{}, &NameError{name: new(dir), Detail: "create parent directory", cause: holdCause(mkErr)}
 		}
@@ -344,7 +344,7 @@ func WriteFileInRoot(ctx context.Context, root *os.Root, name string, data []byt
 	if root == nil {
 		return Result{}, fmt.Errorf("%w: nil root", ErrUnsafePath)
 	}
-	c := buildWriteCfg(opts)
+	c := buildRootWriteCfg(opts)
 	if err := checkWriteCap(int64(len(data)), c.maxBytes); err != nil {
 		return Result{}, err
 	}
@@ -363,7 +363,7 @@ func WriteReaderInRoot(ctx context.Context, root *os.Root, name string, r io.Rea
 	if r == nil {
 		return Result{}, fmt.Errorf("%w: nil reader", ErrInvalidArgument)
 	}
-	c := buildWriteCfg(opts)
+	c := buildRootWriteCfg(opts)
 	return writeAtomicInRoot(ctx, root, name, c, copyReader(ctx, r, c.maxBytes))
 }
 
@@ -374,5 +374,5 @@ func WriteReaderInRoot(ctx context.Context, root *os.Root, name string, r io.Rea
 // Result.Path is root's directory joined with the cleaned relative name. A
 // nil root returns ErrUnsafePath.
 func NewPendingFileInRoot(ctx context.Context, root *os.Root, name string, opts ...WriteOption) (*PendingFile, error) {
-	return newPendingFromRoot(ctx, root, name, false, buildWriteCfg(opts))
+	return newPendingFromRoot(ctx, root, name, false, buildRootWriteCfg(opts))
 }

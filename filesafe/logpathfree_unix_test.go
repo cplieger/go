@@ -16,53 +16,123 @@ import (
 // root takes, naming secretPath.
 var canaryErr = &fs.PathError{Op: "sync", Path: secretPath, Err: syscall.EIO}
 
+// commitPending commits p, failing t when it could not be created or
+// committed.
+func commitPending(t *testing.T, p *PendingFile, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatalf("new PendingFile = %v, want nil", err)
+	}
+	if _, err := p.Commit(t.Context()); err != nil {
+		t.Fatalf("Commit = %v, want nil", err)
+	}
+}
+
+// logForm is one entry point a log-line test drives: the *InRoot forms log
+// the caller's root-relative name, the absolute-path forms no name at all.
+type logForm struct {
+	name   string
+	inRoot bool
+	run    func(t *testing.T, opts ...WriteOption)
+}
+
+// assertNamedLine runs form and checks its msg record: the *InRoot forms must
+// carry named, the absolute-path forms no attribute under key.
+func assertNamedLine(t *testing.T, form logForm, level slog.Level, msg, key, named string, want ...string) {
+	t.Helper()
+	h := &captureHandler{}
+	form.run(t, WithLogger(slog.New(h)))
+	if form.inRoot {
+		want = append(want, key+"="+named)
+	} else {
+		refuteNameAttr(t, h, key)
+	}
+	assertLogLine(t, h, level, msg, want...)
+}
+
 // A parent-directory fsync failing after the rename logs the root-relative
-// name and the operating system's reason, never the root's path or the
-// error's. Serial: the fsyncRootDir seam is package state.
+// name (none on the absolute-path forms) and the operating system's reason,
+// never the root's path or the error's. Serial: the fsyncRootDir seam is
+// package state.
 func TestLogPathFree_CommitDirSyncWarn(t *testing.T) {
 	stubFsyncRootDir(t, canaryErr)
-	const msg = "filesafe: parent-directory fsync failed; write is not durable"
-	t.Run("WriteFileInRoot", func(t *testing.T) {
-		root, _ := canaryRoot(t)
-		h := &captureHandler{}
-		if _, err := WriteFileInRoot(t.Context(), root, "f", []byte("x"), WithLogger(slog.New(h))); err != nil {
-			t.Fatalf("WriteFileInRoot = %v, want nil", err)
-		}
-		assertLogLine(t, h, slog.LevelWarn, msg, "path=f", `reason="input/output error"`)
-	})
-	t.Run("WriteFile", func(t *testing.T) {
-		h := &captureHandler{}
-		path := filepath.Join(canaryDir(t), "f")
-		if _, err := WriteFile(t.Context(), path, []byte("x"), WithLogger(slog.New(h))); err != nil {
-			t.Fatalf("WriteFile = %v, want nil", err)
-		}
-		assertLogLine(t, h, slog.LevelWarn, msg, "path=f", `reason="input/output error"`)
-	})
+	data := []byte("x")
+	for _, form := range []logForm{
+		{name: "WriteFileInRoot", inRoot: true, run: func(t *testing.T, opts ...WriteOption) {
+			root, _ := canaryRoot(t)
+			if _, err := WriteFileInRoot(t.Context(), root, "f", data, opts...); err != nil {
+				t.Fatalf("WriteFileInRoot = %v, want nil", err)
+			}
+		}},
+		{name: "NewPendingFileInRoot", inRoot: true, run: func(t *testing.T, opts ...WriteOption) {
+			root, _ := canaryRoot(t)
+			p, err := NewPendingFileInRoot(t.Context(), root, "f", opts...)
+			commitPending(t, p, err)
+		}},
+		{name: "WriteFile", run: func(t *testing.T, opts ...WriteOption) {
+			if _, err := WriteFile(t.Context(), filepath.Join(canaryDir(t), "state.json"), data, opts...); err != nil {
+				t.Fatalf("WriteFile = %v, want nil", err)
+			}
+		}},
+		{name: "NewPendingFile", run: func(t *testing.T, opts ...WriteOption) {
+			p, err := NewPendingFile(t.Context(), filepath.Join(canaryDir(t), "state.json"), opts...)
+			commitPending(t, p, err)
+		}},
+	} {
+		t.Run(form.name, func(t *testing.T) {
+			assertNamedLine(t, form, slog.LevelWarn, "filesafe: parent-directory fsync failed; write is not durable",
+				"path", "f", `reason="input/output error"`)
+		})
+	}
 }
 
 // A created directory's parent failing its fsync logs the directory's
-// root-relative name and the reason. Serial: the fsyncRootDir seam is package
-// state.
+// root-relative name (none on the absolute-path forms, whose created levels
+// are the caller's own path) and the reason. Serial: the fsyncRootDir seam is
+// package state.
 func TestLogPathFree_CreatedDirParentSyncWarn(t *testing.T) {
 	stubFsyncRootDir(t, canaryErr)
-	const msg = "filesafe: fsync of a created directory's parent failed; write is not durable"
-	t.Run("WriteFileInRoot", func(t *testing.T) {
-		root, _ := canaryRoot(t)
-		h := &captureHandler{}
-		name := filepath.Join("sub", "f")
-		if _, err := WriteFileInRoot(t.Context(), root, name, []byte("x"), WithMkdirAll(true), WithLogger(slog.New(h))); err != nil {
-			t.Fatalf("WriteFileInRoot = %v, want nil", err)
-		}
-		assertLogLine(t, h, slog.LevelWarn, msg, "dir=sub", `reason="input/output error"`)
-	})
-	t.Run("WriteFile", func(t *testing.T) {
-		h := &captureHandler{}
-		path := filepath.Join(canaryDir(t), "sub", "f")
-		if _, err := WriteFile(t.Context(), path, []byte("x"), WithMkdirAll(true), WithLogger(slog.New(h))); err != nil {
-			t.Fatalf("WriteFile = %v, want nil", err)
-		}
-		assertLogLine(t, h, slog.LevelWarn, msg, "dir=sub", `reason="input/output error"`)
-	})
+	data := []byte("x")
+	mkdir := WithMkdirAll(true)
+	for _, form := range []logForm{
+		{name: "WriteFileInRoot", inRoot: true, run: func(t *testing.T, opts ...WriteOption) {
+			root, _ := canaryRoot(t)
+			if _, err := WriteFileInRoot(t.Context(), root, filepath.Join("sub", "f"), data, append(opts, mkdir)...); err != nil {
+				t.Fatalf("WriteFileInRoot = %v, want nil", err)
+			}
+		}},
+		{name: "NewPendingFileInRoot", inRoot: true, run: func(t *testing.T, opts ...WriteOption) {
+			root, _ := canaryRoot(t)
+			p, err := NewPendingFileInRoot(t.Context(), root, filepath.Join("sub", "f"), append(opts, mkdir)...)
+			commitPending(t, p, err)
+		}},
+		{name: "ProbeWritableInRoot", inRoot: true, run: func(t *testing.T, opts ...WriteOption) {
+			root, _ := canaryRoot(t)
+			if res, err := ProbeWritableInRoot(t.Context(), root, "sub", append(opts, mkdir)...); err != nil || !res.OK() {
+				t.Fatalf("ProbeWritableInRoot = %+v, %v; want OK, nil", res, err)
+			}
+		}},
+		{name: "WriteFile", run: func(t *testing.T, opts ...WriteOption) {
+			if _, err := WriteFile(t.Context(), secretShapedPath(t), data, append(opts, mkdir)...); err != nil {
+				t.Fatalf("WriteFile = %v, want nil", err)
+			}
+		}},
+		{name: "NewPendingFile", run: func(t *testing.T, opts ...WriteOption) {
+			p, err := NewPendingFile(t.Context(), secretShapedPath(t), append(opts, mkdir)...)
+			commitPending(t, p, err)
+		}},
+		{name: "ProbeWritable", run: func(t *testing.T, opts ...WriteOption) {
+			dir := filepath.Dir(secretShapedPath(t))
+			if res, err := ProbeWritable(t.Context(), dir, append(opts, mkdir)...); err != nil || !res.OK() {
+				t.Fatalf("ProbeWritable = %+v, %v; want OK, nil", res, err)
+			}
+		}},
+	} {
+		t.Run(form.name, func(t *testing.T) {
+			assertNamedLine(t, form, slog.LevelWarn, "filesafe: fsync of a created directory's parent failed; write is not durable",
+				"dir", "sub", `reason="input/output error"`)
+		})
+	}
 }
 
 // EnsurePrivateDir takes only an absolute path, so its repair Warns carry no

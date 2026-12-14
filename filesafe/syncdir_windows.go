@@ -45,8 +45,7 @@ func syncDirInRoot(root *os.Root, clean string, logger *slog.Logger) (bool, erro
 }
 
 // noDirSync logs, once per call, that this platform flushes no directory, so
-// a caller reading Durable can find the reason in its own log. args name the
-// directory only by its root-relative name.
+// a caller reading Durable can find the reason in its own log.
 func noDirSync(logger *slog.Logger, args ...any) {
 	logger.Info("filesafe: no directory sync on this platform, so the directory was not flushed", args...)
 }
