@@ -21,8 +21,9 @@ const groupPollInterval = 50 * time.Millisecond
 
 // ErrGroupSurvived is matched by Wait's error whenever the child's process
 // group is still there one grace after its SIGKILL, whatever ended the child:
-// a clean exit, a failed exit or a cancel. errors.Unwrap on that error answers
-// the rest of Wait's error, as Wait describes it.
+// a clean exit, a failed exit or a cancel. errors.Unwrap on that error returns
+// the error Wait would have returned had the group gone, nil when there was
+// none.
 var ErrGroupSurvived = errors.New("scheduler: process group survived its stop")
 
 // Command is one child process a CommandRunner built. The child leads its own
@@ -109,12 +110,11 @@ func (c *Command) Start() error {
 
 // Wait reaps the child, then stops the rest of its group: SIGTERM, then SIGKILL
 // one grace after the context's SIGTERM or the exit. It returns within two
-// graces of that, never while a copy is in your Read or Write. The error is the
-// child's, wrapped by the context's only when its SIGTERM reached the group.
-// After a clean exit it is the error your Read or Write gave a copy, or
-// exec.ErrWaitDelay when a process the stop did not end, or your Read or Write,
-// kept a copy running one grace after the stop; unread output is dropped. If
-// the group survived, it matches ErrGroupSurvived and unwraps to the rest.
+// graces of that, except while a copy is in your Read or Write. Its error is
+// what [exec.Cmd.Wait] returns for the child and its copied streams, joined
+// with the context's error only when the context's SIGTERM reached a live
+// group. When the group outlived its SIGKILL, that error is wrapped in one
+// that matches ErrGroupSurvived.
 func (c *Command) Wait() error {
 	if c.cmd.Process == nil || c.cmd.ProcessState != nil {
 		// Not started, or waited: os/exec's error, and no group of ours to
