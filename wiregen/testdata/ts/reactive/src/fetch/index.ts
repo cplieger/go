@@ -21,6 +21,8 @@ export type {
 export { accountHintOf } from "./request.js";
 export { accountChanged, onAccountChanged } from "./account.js";
 
+export { parseRetryAfter, RETRY_AFTER_CAP_MS } from "./retry-after.js";
+
 export { API_TIMEOUT_MS, withTimeout } from "./timeout.js";
 
 export type {

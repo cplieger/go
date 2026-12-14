@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/cplieger/go/errcode"
@@ -133,4 +134,40 @@ func detailedStatus(d *httpwire.Table, ep *httpwire.Endpoint, status int) bool {
 		_, ok := d.Catalog.Detail(c)
 		return ok && spec.Status == status
 	})
+}
+
+// TestActionUnresolvedDetail: a row listing httpwire's action_unresolved
+// answers it at 409 with the catalog's detail type, which the client
+// decodes by that type's decoder.
+func TestActionUnresolvedDetail(t *testing.T) {
+	d := derivedTable(t, func(tbl *httpwire.Table) {
+		for i := range tbl.Endpoints {
+			if ep := &tbl.Endpoints[i]; ep.Name == "jobs.start" {
+				ep.Codes = append(ep.Codes, httpwire.CodeActionUnresolved)
+			}
+		}
+	})
+	typ, ok := d.Catalog.Detail(httpwire.CodeActionUnresolved)
+	if !ok {
+		t.Fatalf("the catalog declares no detail for %s", httpwire.CodeActionUnresolved)
+	}
+	doc := tableDoc(t, d)
+	variant := obj(obj(obj(doc["components"])["schemas"])["Envelope."+string(httpwire.CodeActionUnresolved)])
+	if got := obj(obj(variant["properties"])["detail"])["$ref"]; got != "#/components/schemas/"+typ.Name() {
+		t.Errorf("Envelope.%s.detail = %v, want a $ref to %s", httpwire.CodeActionUnresolved, got, typ.Name())
+	}
+	conflict := obj(obj(obj(obj(obj(obj(obj(doc["paths"])["/api/jobs"])["post"])["responses"])["409"])["content"])["application/json"])["schema"]
+	if got := obj(obj(conflict)["discriminator"])["mapping"]; obj(got)[string(httpwire.CodeActionUnresolved)] == nil {
+		t.Errorf("jobs.start's 409 maps %v, want %s among them", got, httpwire.CodeActionUnresolved)
+	}
+	entry := `  "` + string(httpwire.CodeActionUnresolved) + `": {`
+	for line := range strings.Lines(mustGen(t, tableRegistry(t, d).clientFile)) {
+		if strings.HasPrefix(line, entry) {
+			if want := "detail: decode" + typ.Name() + " },\n"; !strings.HasSuffix(line, want) {
+				t.Errorf("ERROR_CODES entry %q, want it to end %q", line, want)
+			}
+			return
+		}
+	}
+	t.Errorf("ERROR_CODES has no %s entry", httpwire.CodeActionUnresolved)
 }

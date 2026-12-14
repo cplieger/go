@@ -495,6 +495,10 @@ var classText = map[string]string{
 	classNames[httpwire.Key]: "an API key", classNames[httpwire.Scoped]: "an API key",
 }
 
+var recencyText = map[string]string{
+	recencyNames[httpwire.RecentStepUp]: ", after a recent step-up", recencyNames[httpwire.RecentFullSignIn]: ", after a recent full sign-in",
+}
+
 func (*refBuilder) access(op *refOp, m map[string]any, at string) error {
 	a, err := object(m["x-access"], at+"/x-access", "class", "passive", "person_only", "recent_auth", "scope")
 	if err != nil {
@@ -508,8 +512,15 @@ func (*refBuilder) access(op *refOp, m map[string]any, at string) error {
 	if s := str(a, "scope"); s != "" {
 		runs = append(runs, text(" with scope "), code(s))
 	}
+	if v, ok := a["recent_auth"]; ok {
+		s, _ := v.(string)
+		phrase, ok := recencyText[s]
+		if !ok {
+			return noRendering(fmt.Sprint(v), at+"/x-access/recent_auth")
+		}
+		runs = append(runs, text(phrase))
+	}
 	for _, f := range []struct{ key, text string }{
-		{"recent_auth", ", authenticated recently"},
 		{"person_only", ", a person's own session and never an API key"},
 		{"passive", ", not counted as session activity"},
 	} {
@@ -620,16 +631,11 @@ func (b *refBuilder) idempotency(op *refOp, m map[string]any, at string) error {
 	if !ok {
 		return nil
 	}
-	p, err := object(v, at+"/x-idempotency", "concurrent", "kept", "result", "scope", "window_s")
+	p, err := object(v, at+"/x-idempotency", "window_s")
 	if err != nil {
 		return err
 	}
 	runs := []refInline{b.conceptRef("idempotency", "Idempotency-Key"), text(" required; window "), code(literal(p["window_s"])), text(" seconds")}
-	for _, k := range []string{"scope", "concurrent", "kept", "result"} {
-		if s := str(p, k); s != "" {
-			runs = append(runs, text("; "+k+" "), code(s))
-		}
-	}
 	op.Facts = append(op.Facts, refFact{"Idempotency", runs})
 	return nil
 }

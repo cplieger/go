@@ -9,8 +9,7 @@ import (
 )
 
 // The expected values here come from httpwire.PolicyOf, the policy New
-// holds a Keyed operation's x-idempotency to, and httpwire's docs/wire.md,
-// which fixes the scope as "credential,operation".
+// holds a Keyed operation's x-idempotency to.
 
 func TestIdempotencyPolicy(t *testing.T) {
 	d := derivedTable(t, withRowsNamed("notes.list", "jobs.import", "notes.import"))
@@ -30,22 +29,16 @@ func TestIdempotencyPolicy(t *testing.T) {
 			if jsonOf(t, got) != jsonOf(t, decodeJSON(t, jsonOf(t, p))) {
 				t.Errorf("x-idempotency = %s, want PolicyOf's %s", jsonOf(t, got), jsonOf(t, p))
 			}
-			if scope := obj(got)["scope"]; scope != "credential,operation" {
-				t.Errorf("scope = %v, want credential,operation", scope)
-			}
 		})
 	}
 	t.Run("the fixture's windows and bounds", func(t *testing.T) {
-		for name, want := range map[string]map[string]any{
-			"jobs.start":   {"window_s": float64(600)},
-			"jobs.import":  {"window_s": float64(86400)},
-			"notes.import": {"window_s": float64(600), "result": "notes.list"},
+		for name, want := range map[string]string{
+			"jobs.start":   `{"window_s":600}`,
+			"jobs.import":  `{"window_s":86400}`,
+			"notes.import": `{"window_s":600}`,
 		} {
-			p := obj(operationOf(doc, rowNamed(t, d, name))["x-idempotency"])
-			for k, v := range want {
-				if p[k] != v {
-					t.Errorf("%s x-idempotency[%s] = %v, want %v", name, k, p[k], v)
-				}
+			if got := jsonOf(t, operationOf(doc, rowNamed(t, d, name))["x-idempotency"]); got != want {
+				t.Errorf("%s x-idempotency = %s, want %s", name, got, want)
 			}
 		}
 		if keyed != 3 {

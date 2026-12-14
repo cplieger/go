@@ -272,7 +272,7 @@ export interface JobsStartArgs {
   readonly body: JobStart;
 }
 
-const jobsStartCodes = ["job_busy", "arr_failure", "unsupported_media_type", "bad_body", "body_too_large", "invalid_body", "idempotency_key_invalid", "idempotency_key_required", "idempotency_key_reused", "idempotency_in_flight", "idempotency_store_full", "idempotency_record_expired", "idempotency_record_stale", "idempotency_credential_changed", "store_unavailable", "outcome_unknown", "wire_mismatch", "cross_origin_refused", "rate_limited", "upgrade_required", "auth_required", "auth_forbidden", "host_not_allowed", "internal_error", "internal_not_run", "not_found", "method_not_allowed", "account_mismatch"] as const;
+const jobsStartCodes = ["job_running", "arr_failure", "unsupported_media_type", "bad_body", "body_too_large", "invalid_body", "idempotency_key_invalid", "idempotency_key_required", "idempotency_key_reused", "idempotency_in_flight", "idempotency_store_full", "idempotency_credential_changed", "store_unavailable", "outcome_unknown", "wire_mismatch", "cross_origin_refused", "rate_limited", "upgrade_required", "auth_required", "auth_forbidden", "host_not_allowed", "internal_error", "internal_not_run", "not_found", "method_not_allowed", "account_mismatch"] as const;
 
 export type JobsStartError = (typeof jobsStartCodes)[number];
 
@@ -299,7 +299,7 @@ export const jobsStartEndpoint = {
       body: { kind: "json", value: args.body },
       answers: { 202: { body: "json" } },
       codes: jobsStartCodes,
-      noEffect: ["job_busy", "arr_failure", "unsupported_media_type", "bad_body", "body_too_large", "invalid_body", "idempotency_key_invalid", "idempotency_key_required", "idempotency_key_reused", "idempotency_in_flight", "idempotency_store_full", "idempotency_record_expired", "idempotency_record_stale", "idempotency_credential_changed", "store_unavailable", "wire_mismatch", "cross_origin_refused", "rate_limited", "upgrade_required", "auth_required", "auth_forbidden", "internal_not_run", "account_mismatch"],
+      noEffect: ["job_running", "arr_failure", "unsupported_media_type", "bad_body", "body_too_large", "invalid_body", "idempotency_key_invalid", "idempotency_key_required", "idempotency_key_reused", "idempotency_in_flight", "idempotency_store_full", "idempotency_credential_changed", "store_unavailable", "wire_mismatch", "cross_origin_refused", "rate_limited", "upgrade_required", "auth_required", "auth_forbidden", "internal_not_run", "account_mismatch"],
       preLookup: ["unsupported_media_type", "bad_body", "body_too_large", "idempotency_key_invalid", "idempotency_key_required", "idempotency_store_full", "wire_mismatch", "cross_origin_refused", "rate_limited", "upgrade_required", "auth_required", "auth_forbidden", "internal_not_run", "account_mismatch"],
       replay: { windowMs: 600000 },
     };
@@ -458,7 +458,7 @@ export const ERROR_CODES = {
   "account_mismatch": { status: 409, remediation: "Another account is signed in on this server now; reload, then act again as that account or sign in again.", noEffect: true, preLookup: true },
   "rate_limited": { status: 429, remediation: "Wait for the Retry-After delay, then retry.", noEffect: true, preLookup: true },
   "auth_forbidden": { status: 403, remediation: "Use a key with the scope this needs.", noEffect: true, preLookup: true },
-  "job_busy": { status: 409, remediation: "Wait for the running job to end, then start again.", noEffect: true, preLookup: false },
+  "job_running": { status: 409, remediation: "Wait for the running job to end, then start again.", noEffect: true, preLookup: false },
   "arr_failure": { status: 502, remediation: "Check the media server the detail names, then retry.", noEffect: true, preLookup: false, detail: decodeArrFailure },
   "unsupported_media_type": { status: 415, remediation: "Send the body as JSON, with Content-Type: application/json.", noEffect: true, preLookup: true },
   "bad_body": { status: 400, remediation: "Fix the request body as the fields describe, then resend it.", noEffect: true, preLookup: true },
@@ -468,10 +468,8 @@ export const ERROR_CODES = {
   "idempotency_key_required": { status: 400, remediation: "Resend with an Idempotency-Key header: Idempotency-Key: \"<key>\".", noEffect: true, preLookup: true },
   "idempotency_key_reused": { status: 422, remediation: "This key was used for a different request. Correct the request and resend it under its own key, or use a new key only for a different action.", noEffect: true, preLookup: false },
   "idempotency_in_flight": { status: 409, remediation: "Wait, then resend with the same Idempotency-Key to get the first request's answer.", noEffect: true, preLookup: false },
-  "idempotency_store_full": { status: 503, remediation: "Wait for earlier keyed requests to expire, then retry.", noEffect: true, preLookup: true },
-  "idempotency_record_expired": { status: 422, remediation: "This request's answer is no longer kept, and it may have completed. Read the outcome first; use a new key only for a new action.", noEffect: true, preLookup: false },
-  "idempotency_record_stale": { status: 422, remediation: "The first request may have completed. Read the outcome first; never resend it under a new key.", noEffect: true, preLookup: false },
-  "idempotency_credential_changed": { status: 409, remediation: "This key belongs to another sign-in; read the outcome before acting again.", noEffect: true, preLookup: false },
+  "idempotency_store_full": { status: 503, remediation: "Retry after earlier requests on this account finish.", noEffect: true, preLookup: true },
+  "idempotency_credential_changed": { status: 409, remediation: "This key's request was made under an earlier sign-in and was answered there. Check whether the action happened before doing it again.", noEffect: true, preLookup: false },
   "store_unavailable": { status: 503, remediation: "Wait for the server's data store to open, then retry.", noEffect: true, preLookup: false },
   "outcome_unknown": { status: 502, remediation: "The request may have run. Read its result before you send it again.", noEffect: false, preLookup: false },
   "wire_mismatch": { status: 409, remediation: "Reload the client: the server's API changed since it loaded.", noEffect: true, preLookup: true },
@@ -493,7 +491,7 @@ export const CHANGES = {
 } as const;
 
 /** The wire version of this client's document, which the transport compares with each answer's Wire-Version. */
-export const WIRE_VERSION = "d78c6434e0f41cd2";
+export const WIRE_VERSION = "472b6a905f143dd8";
 
 /** The change feed's frame format, the feed row's x-feed version, which createFeed checks against its parser's. */
 export const FEED_VERSION = 1;

@@ -84,7 +84,7 @@ func TestSuccessesFirstIsPrimary(t *testing.T) {
 	}{
 		{
 			"no successes and no body answers 204", "delete", "/api/item",
-			httpwire.Endpoint{Name: "delete.item", Method: "DELETE", Path: "/api/item"},
+			httpwire.Endpoint{Name: "items.delete", Method: "DELETE", Path: "/api/item"},
 			[]string{"204"},
 		},
 		{
@@ -121,7 +121,7 @@ func TestSuccessesFirstIsPrimary(t *testing.T) {
 // allows. The document's 202 has no content and the client reads it as a
 // none answer, as it reads a 204.
 func TestBodilessAccepted(t *testing.T) {
-	e := httpwire.Endpoint{Name: "exports.start", Method: "POST", Path: "/api/exports", Status: 202}
+	e := httpwire.Endpoint{Name: "exports.begin", Method: "POST", Path: "/api/exports", Status: 202}
 	if got := responseStatuses(t, e, "post", "/api/exports"); !slices.Equal(got, []string{"202"}) {
 		t.Fatalf("responses = %v, want [202]", got)
 	}

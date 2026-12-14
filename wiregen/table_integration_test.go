@@ -200,13 +200,13 @@ func transportRegistries(t *testing.T) map[string]struct {
 		reg   *testRegistry
 		files map[string]string
 	}{
-		"recording": {tableRegistry(t, derivedTable(t, withRowsNamed("notes.remove"))), map[string]string{"api-client.ts": transportTS(t), "serve.ts": recordingServe}},
-		"fetch":     {tableRegistry(t, derivedTable(t, withRowsNamed("notes.remove"))), map[string]string{"fetch-client.ts": fetchTS(t), "serve.ts": fetchServe}},
+		"recording": {tableRegistry(t, derivedTable(t, withRowsNamed("notes.delete"))), map[string]string{"api-client.ts": transportTS(t), "serve.ts": recordingServe}},
+		"fetch":     {tableRegistry(t, derivedTable(t, withRowsNamed("notes.delete"))), map[string]string{"fetch-client.ts": fetchTS(t), "serve.ts": fetchServe}},
 	}
 }
 
 const authorityMain = `
-import { coversGet, notesRead, notesReadEndpoint, notesRemove, notesRemoveEndpoint } from "./client.gen.js";
+import { coversGet, notesRead, notesReadEndpoint, notesDelete, notesDeleteEndpoint } from "./client.gen.js";
 
 const other = "fedcba9876543210";
 const note = { id: "n1", text: "t", tag: "0123456789abcdef.1" };
@@ -217,22 +217,22 @@ const unlisted = { code: "not_listed", message: "No.", remediation: "Ask an admi
 const malformed = { ...missing, retry_after_ms: -1 };
 const read = () => notesRead({ id: "n1" });
 const cover = () => coversGet({ id: "a" }, "\"v1\"");
-const write = () => notesRemove({ id: "n1" });
+const write = () => notesDelete({ id: "n1" });
 // A spec its caller edits while the request is out: the answer is judged by
 // what was dispatched.
-const held = { ...notesRemoveEndpoint.request({ id: "n1" })! };
+const held = { ...notesDeleteEndpoint.request({ id: "n1" })! };
 let inFlight = { wire: "" };
 const writeEdited = () => {
-  const spec = { ...notesRemoveEndpoint.request({ id: "n1" })! };
+  const spec = { ...notesDeleteEndpoint.request({ id: "n1" })! };
   inFlight = spec;
-  return dispatch<undefined, string>(spec, notesRemoveEndpoint.decode);
+  return dispatch<undefined, string>(spec, notesDeleteEndpoint.decode);
 };
 // Another generated client's spec, which goes and is judged under its own wire.
-const writeAs = (wire: string) => () => dispatch<undefined, string>({ ...notesRemoveEndpoint.request({ id: "n1" })!, wire }, notesRemoveEndpoint.decode);
+const writeAs = (wire: string) => () => dispatch<undefined, string>({ ...notesDeleteEndpoint.request({ id: "n1" })!, wire }, notesDeleteEndpoint.decode);
 const heldRead = { ...notesReadEndpoint.request({ id: "n1" })! };
 const edited = held as { method: string };
 const editedRead = heldRead as unknown as { ifNoneMatch?: string };
-const writeHeld = () => dispatch<undefined, string>(held, notesRemoveEndpoint.decode);
+const writeHeld = () => dispatch<undefined, string>(held, notesDeleteEndpoint.decode);
 const readHeld = () => dispatch<unknown, string>(heldRead, notesReadEndpoint.decode);
 const envelopeShaped = { code: "note_missing", message: "No such note.", remediation: "Pick another note.", request_id: "req-4" };
 const cases: [string, () => Promise<{ ok: boolean; status: number; failure?: string; code?: string }>, Served][] = [

@@ -23,6 +23,7 @@ import {
   sfString,
   WIRE_VERSION,
 } from "./request.js";
+import { parseRetryAfter } from "./retry-after.js";
 import { API_TIMEOUT_MS, requestSignal, type AbortSource } from "./timeout.js";
 
 /** What a declared success status's body is. A `types` entry carries no parameters. */
@@ -812,7 +813,7 @@ async function wireMismatch<E extends string>(
     preLookup: true,
     envelope,
     headers,
-    ...retryAfter(headers, envelope.retry_after_ms),
+    ...retryOf(headers, envelope.retry_after_ms),
     ...liftedOf(envelope),
   };
 }
@@ -835,7 +836,7 @@ function refusal<E extends string>(
     return unexpected(status, headers);
   }
   const { code } = envelope;
-  const retry = retryAfter(headers, envelope.retry_after_ms);
+  const retry = retryOf(headers, envelope.retry_after_ms);
   if (!p.codes.has(code)) {
     return { ok: false, failure: "refused", status, code, envelope, headers, ...retry };
   }
@@ -861,53 +862,17 @@ function liftedOf(envelope: ErrorEnvelope): Pick<ErrorEnvelope, "upstream" | "de
 }
 
 function truncated(status: number, headers: Headers): ClientResult<never, never> {
-  return { ok: false, failure: "truncated", status, headers, ...retryAfter(headers) };
+  return { ok: false, failure: "truncated", status, headers, ...retryOf(headers) };
 }
 
 function unexpected(status: number, headers: Headers): ClientResult<never, never> {
-  return { ok: false, failure: "unexpected", status, headers, ...retryAfter(headers) };
+  return { ok: false, failure: "unexpected", status, headers, ...retryOf(headers) };
 }
 
-/**
- * @internal The envelope's `retry_after_ms`, else the Retry-After header's delay-seconds or
- * HTTP-date in any of RFC 9110 section 5.6.7's three forms (a past date is 0), else absent.
- */
-export function retryAfter(headers: Headers, envelopeMs?: number): { retryAfterMs?: number } {
-  if (envelopeMs !== undefined) {
-    return { retryAfterMs: envelopeMs };
-  }
-  const v = headers.get("Retry-After") ?? "";
-  if (/^\d+$/.test(v)) {
-    return { retryAfterMs: Math.min(Number(v) * 1000, Number.MAX_SAFE_INTEGER) };
-  }
-  const imf = imfFixdate(v);
-  const at = Date.parse(imf);
-  // toUTCString writes IMF-fixdate (ECMA-262 Date.prototype.toUTCString), so only a real date round-trips.
-  return !Number.isNaN(at) && new Date(at).toUTCString() === imf
-    ? { retryAfterMs: Math.max(0, at - Date.now()) }
-    : {};
-}
-
-const RFC850_DATE =
-  /^(Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day, (\d{2})-([A-Z][a-z]{2})-(\d{2}) (\d{2}:\d{2}:\d{2}) GMT$/;
-const ASCTIME_DATE = /^([A-Z][a-z]{2}) ([A-Z][a-z]{2}) (\d{2}| \d) (\d{2}:\d{2}:\d{2}) (\d{4})$/;
-
-/** `v` rewritten as IMF-fixdate when it is an RFC 850 or asctime date, else `v`. */
-function imfFixdate(v: string): string {
-  const rfc850 = RFC850_DATE.exec(v);
-  if (rfc850 !== null) {
-    const [, day = "", date = "", mon = "", yy = "", time = ""] = rfc850;
-    // RFC 9110 section 5.6.7: a two-digit year over 50 years on is the latest past year with those digits.
-    const now = new Date().getUTCFullYear();
-    const year = now - (now % 100) + Number(yy);
-    return `${day.slice(0, 3)}, ${date} ${mon} ${String(year > now + 50 ? year - 100 : year)} ${time} GMT`;
-  }
-  const asctime = ASCTIME_DATE.exec(v);
-  if (asctime !== null) {
-    const [, day = "", mon = "", date = "", time = "", year = ""] = asctime;
-    return `${day}, ${date.trim().padStart(2, "0")} ${mon} ${year} ${time} GMT`;
-  }
-  return v;
+/** @internal The envelope's `retry_after_ms`, else the Retry-After header's {@link parseRetryAfter}, else absent. */
+export function retryOf(headers: Headers, envelopeMs?: number): { retryAfterMs?: number } {
+  const retryAfterMs = envelopeMs ?? parseRetryAfter(headers.get("Retry-After"));
+  return retryAfterMs === undefined ? {} : { retryAfterMs };
 }
 
 const STRING_TOKEN = /"(?:[^"\\]|\\.)*"/y;

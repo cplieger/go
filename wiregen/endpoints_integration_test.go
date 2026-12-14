@@ -17,7 +17,7 @@ import (
 
 	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
-	"github.com/cplieger/go/sealed"
+	"github.com/cplieger/go/sealed/v2"
 	"github.com/cplieger/go/wiregen/v3"
 	"github.com/cplieger/go/wiregen/v3/testdata/client"
 	"github.com/cplieger/go/wiregen/v3/testdata/table"
@@ -35,7 +35,7 @@ func transportTS(t *testing.T) string {
 
 var clientMain = `import { json, marked, recorded, recordedOpts, respondWith, type StorableSpec } from "./api-client.js";
 import {
-  adminUsers, deleteItem, ENDPOINTS, eventsStreamEndpoint, getItem, listHolders, listItems, oidcCallbackEndpoint, itemsPoster,
+  adminUsers, itemsDelete, ENDPOINTS, eventsStreamEndpoint, getItem, listHolders, listItems, oidcCallbackEndpoint, itemsPoster,
   startJob, startJobEndpoint, itemsThumbnail, usersRegister, waitEvents,
 } from "./client.gen.js";
 import type { StartJobError } from "./client.gen.js";
@@ -95,10 +95,10 @@ respondWith(() => marked(json({ status: 429, body: { code: "job_capacity", messa
 log("startJob.429.malformed", await startJob({ body: { item: "a" } }));
 
 respondWith(() => marked({ status: 204 }));
-log("deleteItem", await deleteItem({ id: "x" }));
-log("deleteItem.spec", owned(last()));
+log("itemsDelete", await itemsDelete({ id: "x" }));
+log("itemsDelete.spec", owned(last()));
 respondWith(() => marked({ status: 204, body: "x" }));
-log("deleteItem.body", await deleteItem({ id: "x" }));
+log("itemsDelete.body", await itemsDelete({ id: "x" }));
 log("adminUsers.spec", (await adminUsers({ key: 7 }), last().path));
 
 respondWith(() => marked({ status: 200, body: "jpeg", headers: [["Content-Type", "image/jpeg"]] }));
@@ -157,7 +157,7 @@ func clientRegistry(t testing.TB) *testRegistry {
 			Name: "start.job", Method: "POST", Path: "/api/jobs", Request: typ[client.StartRequest](), Status: 202, Response: typ[client.Job](),
 			Codes: []errcode.Code{"job_capacity"},
 		},
-		httpwire.Endpoint{Name: "delete.item", Method: "DELETE", Path: "/api/items/{id}", Params: params},
+		httpwire.Endpoint{Name: "items.delete", Method: "DELETE", Path: "/api/items/{id}", Params: params},
 		httpwire.Endpoint{Name: "admin.users", Method: "GET", Path: "/api/users", Query: typ[client.RequiredQuery](), Response: typ[[]client.Item]()},
 		httpwire.Endpoint{Name: "items.poster", Method: "GET", Path: "/api/items/{id}/poster", Kind: httpwire.Raw, Params: params, ContentTypes: []string{"image/jpeg"}},
 		httpwire.Endpoint{
@@ -207,9 +207,9 @@ func TestClientAgainstTransport(t *testing.T) {
 		`startJob.429.code "job_capacity"`,
 		`startJob.409 {"ok":false,"failure":"refused","status":409,"code":"not_listed","envelope":{"code":"not_listed","message":"no","remediation":"Ask an admin.","request_id":"req-2"},"headers":{}}`,
 		`startJob.429.malformed {"ok":false,"failure":"unexpected","status":429,"headers":{}}`,
-		`deleteItem {"ok":true,"status":204,"headers":{}}`,
-		`deleteItem.spec {"method":"DELETE","path":"/api/items/x","operation":"delete.item","route":"DELETE /api/items/{id}","answers":{"204":{"body":"none"}}` + flags("delete.item") + `}`,
-		`deleteItem.body {"ok":false,"failure":"decode","status":204,"headers":{}}`,
+		`itemsDelete {"ok":true,"status":204,"headers":{}}`,
+		`itemsDelete.spec {"method":"DELETE","path":"/api/items/x","operation":"items.delete","route":"DELETE /api/items/{id}","answers":{"204":{"body":"none"}}` + flags("items.delete") + `}`,
+		`itemsDelete.body {"ok":false,"failure":"decode","status":204,"headers":{}}`,
 		`adminUsers.spec "/api/users?key=7"`,
 		`poster ["image/jpeg","jpeg"]`,
 		`poster.spec {"method":"GET","path":"/api/items/r1/poster","operation":"items.poster","route":"GET /api/items/{id}/poster","answers":{"200":{"body":"bytes","types":["image/jpeg"]}}` + flags("items.poster") + `}`,
@@ -224,7 +224,7 @@ func TestClientAgainstTransport(t *testing.T) {
 		`getItem.201 {"ok":false,"failure":"decode","status":201,"headers":{}}`,
 		`events.spec {"method":"GET","path":"/api/events","operation":"events.stream","route":"GET /api/events","answers":{"200":{"body":"bytes","types":["text/event-stream"]}}` + flags("events.stream") + `}`,
 		`oidc.spec {"method":"GET","path":"/api/oidc/callback","operation":"oidc.callback","route":"GET /api/oidc/callback","answers":{}` + flags("oidc.callback") + `}`,
-		`rows [["admin.users",[200]],["delete.item",[204]],["events.stream",[200]],["get.item",[200]],["items.poster",[200]],["items.thumbnail",[200,204]],` +
+		`rows [["admin.users",[200]],["events.stream",[200]],["get.item",[200]],["items.delete",[204]],["items.poster",[200]],["items.thumbnail",[200,204]],` +
 			`["list.holders",[200]],["list.items",[200]],["oidc.callback",[302]],["start.job",[202]],["users.register",[201,200]],["wait.events",[200,204]]]`,
 		`frame {"event":"position","data":{"rev":3}}`,
 		`frame.unknown "unknown event \"nope\""`,
@@ -383,7 +383,7 @@ func TestUnsafePathArguments(t *testing.T) {
 
 const specShapeMain = `import {
   archiveExportEndpoint, authSsoEndpoint, coversGetEndpoint, eventsStreamEndpoint, filesGetEndpoint, jobsStartEndpoint,
-  keysRotateEndpoint, notesListEndpoint, notesReadEndpoint, notesRecentEndpoint, notesRemoveEndpoint, notesSaveEndpoint,
+  keysRotateEndpoint, notesListEndpoint, notesReadEndpoint, notesRecentEndpoint, notesDeleteEndpoint, notesSaveEndpoint,
   usersRegisterEndpoint,
 } from "./client.gen.js";
 
@@ -391,7 +391,7 @@ console.log(JSON.stringify({
   "notes.list": notesListEndpoint.request({ limit: 2 }),
   "notes.read": notesReadEndpoint.request({ id: "n/1" }),
   "notes.save": notesSaveEndpoint.request({ id: "n1", body: { text: "t" }, ifMatch: "0000000000000000.1" }),
-  "notes.remove": notesRemoveEndpoint.request({ id: "n1" }),
+  "notes.delete": notesDeleteEndpoint.request({ id: "n1" }),
   "notes.recent": notesRecentEndpoint.request(),
   "jobs.start": jobsStartEndpoint.request({ body: { kind: "x" } }),
   "users.register": usersRegisterEndpoint.request({ body: { name: "n" } }),
@@ -415,7 +415,7 @@ console.log(JSON.stringify({
 // SetsCredential. Only owned and removed members are checked, so a member a
 // later contract adds fails none.
 func TestEndpointSpecShape(t *testing.T) {
-	d := derivedTable(t, withRowsNamed("notes.list", "notes.save", "notes.remove", "notes.recent", "archive.export", "keys.rotate"))
+	d := derivedTable(t, withRowsNamed("notes.list", "notes.save", "notes.delete", "notes.recent", "archive.export", "keys.rotate"))
 	r := tableRegistry(t, d)
 	out := runHTTPWireTS(t, r, map[string]string{"api-client.ts": transportTS(t), "main.ts": specShapeMain})
 	var got map[string]map[string]any
@@ -449,7 +449,7 @@ func TestEndpointSpecShape(t *testing.T) {
 		"notes.list":     `{"method": "GET", "path": "/api/notes?limit=2", "answers": ` + json200 + `}`,
 		"notes.read":     `{"method": "GET", "path": "/api/notes/n%2F1", "answers": ` + json200 + `}`,
 		"notes.save":     `{"method": "PUT", "path": "/api/notes/n1", "headers": {"If-Match": "\"0000000000000000.1\""}, "body": {"kind": "json", "value": {"text": "t"}}, "answers": ` + json200 + `}`,
-		"notes.remove":   `{"method": "DELETE", "path": "/api/notes/n1", "answers": {"204": {"body": "none"}}}`,
+		"notes.delete":   `{"method": "DELETE", "path": "/api/notes/n1", "answers": {"204": {"body": "none"}}}`,
 		"notes.recent":   `{"method": "GET", "path": "/api/recent", "answers": {"200": {"body": "json"}, "204": {"body": "none"}}}`,
 		"jobs.start":     `{"method": "POST", "path": "/api/jobs", "body": {"kind": "json", "value": {"kind": "x"}}, "answers": {"202": {"body": "json"}}}`,
 		"users.register": `{"method": "POST", "path": "/api/users", "body": {"kind": "json", "value": {"name": "n"}}, "answers": {"201": {"body": "json"}, "200": {"body": "json"}}}`,
@@ -480,13 +480,13 @@ func TestEndpointSpecShape(t *testing.T) {
 		// The projection is what lets a later contract member land without
 		// editing every case: a spec carrying one more member still matches.
 		var rec recordingT
-		spec := maps.Clone(got["notes.remove"])
+		spec := maps.Clone(got["notes.delete"])
 		spec["later"] = 1
 		var w map[string]any
-		if err := json.Unmarshal([]byte(want["notes.remove"]), &w); err != nil {
+		if err := json.Unmarshal([]byte(want["notes.delete"]), &w); err != nil {
 			t.Fatal(err)
 		}
-		w["operation"], w["route"], w["codes"], w["noEffect"], w["preLookup"] = "notes.remove", route["notes.remove"], codes["notes.remove"], noEffect["notes.remove"], preLookup["notes.remove"]
+		w["operation"], w["route"], w["codes"], w["noEffect"], w["preLookup"] = "notes.delete", route["notes.delete"], codes["notes.delete"], noEffect["notes.delete"], preLookup["notes.delete"]
 		checkSpecMembers(&rec, spec, w)
 		if len(rec.errs) > 0 {
 			t.Errorf("an added member failed the projection: %v", rec.errs)
@@ -498,10 +498,10 @@ func TestEndpointSpecShape(t *testing.T) {
 		}
 	})
 	t.Run("jobs.start's no-effect code", func(t *testing.T) {
-		// Pins the derivation to a non-empty list: the fixture's own job_busy
+		// Pins the derivation to a non-empty list: the fixture's own job_running
 		// is NoEffect in its catalog.
-		if !slices.Contains(noEffect["jobs.start"], any("job_busy")) {
-			t.Errorf("jobs.start noEffect = %v, want job_busy among them", noEffect["jobs.start"])
+		if !slices.Contains(noEffect["jobs.start"], any("job_running")) {
+			t.Errorf("jobs.start noEffect = %v, want job_running among them", noEffect["jobs.start"])
 		}
 	})
 }
@@ -574,7 +574,7 @@ func (r *recordingT) Errorf(format string, args ...any) {
 // row, answers its declared 2xx literals with data, which a direct call
 // infers from the descriptor's answers.
 const resultNarrowingMain = `import { clientRequest, type NotModified, type StorableSpec } from "./api-client.js";
-import { coversGet, coversGetEndpoint, notesRemoveEndpoint, usersRegister, usersRegisterEndpoint } from "./client.gen.js";
+import { coversGet, coversGetEndpoint, notesDeleteEndpoint, usersRegister, usersRegisterEndpoint } from "./client.gen.js";
 
 export async function run(maybe: string | undefined): Promise<void> {
   const tagged = await coversGet({ id: "a" }, "\"v1\"");
@@ -622,7 +622,7 @@ export async function run(maybe: string | undefined): Promise<void> {
     const status: 201 | 200 = inferred.status;
     void status;
   }
-  const removal = notesRemoveEndpoint.request({ id: "a" });
+  const removal = notesDeleteEndpoint.request({ id: "a" });
   if (removal !== undefined) {
     const method: "DELETE" = removal.method;
     const answered: keyof typeof removal.answers = 204;
@@ -663,7 +663,7 @@ export async function run(maybe: string | undefined): Promise<void> {
 // direct clientRequest call infers from the descriptor without being told.
 func TestResultNarrowing(t *testing.T) {
 	newReg := func() *testRegistry {
-		r := tableRegistry(t, derivedTable(t, withRowsNamed("notes.remove")))
+		r := tableRegistry(t, derivedTable(t, withRowsNamed("notes.delete")))
 		return r
 	}
 	t.Run("narrows", func(t *testing.T) {
@@ -675,7 +675,7 @@ func TestResultNarrowing(t *testing.T) {
 	// The fetch transport declares the same overloads, so the client and
 	// the stored specs type-check against it too.
 	t.Run("narrows through the fetch transport", func(t *testing.T) {
-		r := tableRegistry(t, derivedTable(t, withRowsNamed("notes.remove")))
+		r := tableRegistry(t, derivedTable(t, withRowsNamed("notes.delete")))
 		main := strings.ReplaceAll(resultNarrowingMain, "./api-client.js", "./fetch-client.js")
 		dir := httpwireProject(t, r, map[string]string{"fetch-client.ts": fetchTS(t), "main.ts": main})
 		if out, err := tsc(t, dir, "-p", "tsconfig.json", "--noEmit"); err != nil {
@@ -716,8 +716,8 @@ import { coversGetEndpoint } from "./client.gen.js";
 const r = await clientRequest(coversGetEndpoint.request({ id: "a" }), coversGetEndpoint.decode);
 export const held = r.ok && r.status === 304;
 `,
-		"no 304 on a write": `import { notesRemove } from "./client.gen.js";
-const r = await notesRemove({ id: "a" });
+		"no 304 on a write": `import { notesDelete } from "./client.gen.js";
+const r = await notesDelete({ id: "a" });
 export const held = r.ok && r.status === 304;
 `,
 		"no status outside the row's": `import { usersRegister } from "./client.gen.js";
@@ -729,8 +729,8 @@ import { usersRegisterEndpoint } from "./client.gen.js";
 const r = await clientRequest(usersRegisterEndpoint.request({ body: { name: "n" } }), usersRegisterEndpoint.decode);
 export const other = r.ok && r.status === 204;
 `,
-		"no method but the row's": `import { notesRemoveEndpoint } from "./client.gen.js";
-const s = notesRemoveEndpoint.request({ id: "a" });
+		"no method but the row's": `import { notesDeleteEndpoint } from "./client.gen.js";
+const s = notesDeleteEndpoint.request({ id: "a" });
 export const other = s !== undefined && s.method === "GET";
 `,
 	}
@@ -763,7 +763,7 @@ func conditionalShapes(t *testing.T) *testRegistry {
 	row := func(name, path string) httpwire.Endpoint {
 		return httpwire.Endpoint{Name: name, Method: http.MethodGet, Path: path, Kind: httpwire.Raw, ContentTypes: []string{"image/png"}, Conditional: true}
 	}
-	read, list := row("cover.read", "/api/cover/{id}"), row("cover.list", "/api/covers")
+	read, list := row("cover.read", "/api/cover/{id}"), row("cover.all", "/api/covers")
 	read.Params, list.Query = typ[client.ItemParams](), typ[client.ListQuery]()
 	return newEndpointRegistry(t, read, list, row("cover.latest", "/api/latest"))
 }
@@ -777,20 +777,20 @@ func conditionalShapes(t *testing.T) *testRegistry {
 func TestConditionalArgShapes(t *testing.T) {
 	main := `import { recorded, respondWith, useWire } from "./api-client.js";
 import type { ConditionalSpec, EndpointSpec } from "./api-client.js";
-import { coverLatest, coverLatestEndpoint, coverList, coverListEndpoint, coverRead, coverReadEndpoint, WIRE_VERSION } from "./client.gen.js";
+import { coverLatest, coverLatestEndpoint, coverAll, coverAllEndpoint, coverRead, coverReadEndpoint, WIRE_VERSION } from "./client.gen.js";
 
 const etag = "\"v1\"";
 const maybe = (): string | undefined => etag;
 export const tagged: (ConditionalSpec<200> | undefined)[] = [
   coverReadEndpoint.request({ id: "a" }, etag),
-  coverListEndpoint.request(undefined, etag),
-  coverListEndpoint.request({ limit: 1 }, etag),
+  coverAllEndpoint.request(undefined, etag),
+  coverAllEndpoint.request({ limit: 1 }, etag),
   coverLatestEndpoint.request(undefined, etag),
 ];
 export const plain: (EndpointSpec<200, "GET"> | undefined)[] = [
   coverReadEndpoint.request({ id: "a" }),
-  coverListEndpoint.request(),
-  coverListEndpoint.request({ limit: 1 }),
+  coverAllEndpoint.request(),
+  coverAllEndpoint.request({ limit: 1 }),
   coverLatestEndpoint.request(),
   coverLatestEndpoint.request(undefined, undefined),
 ];
@@ -800,10 +800,10 @@ respondWith(() => ({ status: 304, headers: [["Wire-Version", WIRE_VERSION]] }));
 const calls: [string, () => Promise<{ readonly ok: boolean; readonly status: number }>][] = [
   ["read", () => coverRead({ id: "a" }, etag)],
   ["read untagged", () => coverRead({ id: "a" })],
-  ["list", () => coverList(undefined, etag)],
-  ["list untagged", () => coverList()],
-  ["list args", () => coverList({ limit: 2 }, maybe())],
-  ["list none", () => coverList(undefined, undefined)],
+  ["list", () => coverAll(undefined, etag)],
+  ["list untagged", () => coverAll()],
+  ["list args", () => coverAll({ limit: 2 }, maybe())],
+  ["list none", () => coverAll(undefined, undefined)],
   ["latest", () => coverLatest(undefined, etag)],
   ["latest untagged", () => coverLatest()],
   ["latest opts", () => coverLatest(undefined, maybe(), {})],
@@ -837,11 +837,11 @@ export const r = coverLatest("\"v1\"");
 		"a validator in an empty row's request slot": {`import { coverLatestEndpoint } from "./client.gen.js";
 export const s = coverLatestEndpoint.request("\"v1\"");
 `, "TS2769"},
-		"a validator in an all-optional row's slot": {`import { coverList } from "./client.gen.js";
-export const r = coverList("\"v1\"");
+		"a validator in an all-optional row's slot": {`import { coverAll } from "./client.gen.js";
+export const r = coverAll("\"v1\"");
 `, "TS2559"},
-		"no 304 on an untagged all-optional call": {`import { coverList } from "./client.gen.js";
-const r = await coverList();
+		"no 304 on an untagged all-optional call": {`import { coverAll } from "./client.gen.js";
+const r = await coverAll();
 export const held = r.ok && r.status === 304;
 `, "TS2367"},
 		"no 304 on an untagged empty call": {`import { coverLatest } from "./client.gen.js";
@@ -898,15 +898,16 @@ func TestQueryStringsThroughBinder(t *testing.T) {
 		}
 		return httpwire.List[table.Note]{Items: []table.Note{note}, NextCursor: next, Total: 2}, nil
 	})
-	bindings := append(productBindings(), list)
+	p := newProduct()
+	bindings := append(p.bindings(), list)
 	var key [32]byte
 	key[0] = 1
 	served := func() *httpwire.Table {
-		tbl := servedTable()
+		tbl := table.Table()
 		withRowsNamed("notes.list")(tbl)
 		return tbl
 	}
-	opts := append(productOptions(t), httpwire.WithSchema(generatedDoc(t, served(), table.GuardCodes)), httpwire.WithSealer(sealed.New(key)))
+	opts := append(p.options(t), httpwire.WithSchema(generatedDoc(t, served(), table.GuardCodes)), httpwire.WithSealer(sealed.New(key)))
 	api, err := httpwire.New(served(), bindings, opts...)
 	if err != nil {
 		t.Fatalf("New: %v", err)
@@ -979,15 +980,15 @@ func positionOf(labels []string) string {
 }
 
 const pointerElementsMain = `import { json, marked, respondWith } from "./api-client.js";
-import { itemsList } from "./client.gen.js";
+import { itemsAll } from "./client.gen.js";
 
-const r = await itemsList();
+const r = await itemsAll();
 if (r.ok) {
   const admitsNull: null extends (typeof r.data)[number] ? true : false = true;
   console.log(JSON.stringify([admitsNull, r.data]));
 }
 respondWith(() => marked(json({ status: 200, body: null })));
-const empty = await itemsList();
+const empty = await itemsAll();
 console.log(JSON.stringify(empty.ok && empty.data));
 `
 
@@ -995,7 +996,7 @@ console.log(JSON.stringify(empty.ok && empty.data));
 // as null, so a []*Item success types, decodes and documents its elements
 // as Item or null, and a nil slice (null) still reads as [].
 func TestPointerElementSuccess(t *testing.T) {
-	r := newEndpointRegistry(t, httpwire.Endpoint{Name: "items.list", Method: http.MethodGet, Path: "/api/items", Response: typ[[]*client.Item]()})
+	r := newEndpointRegistry(t, httpwire.Endpoint{Name: "items.all", Method: http.MethodGet, Path: "/api/items", Response: typ[[]*client.Item]()})
 	t.Run("schema", func(t *testing.T) {
 		resp := operation(t, mustGen(t, r.openapiFile), "get", "/api/items")["responses"].(map[string]any)["200"].(map[string]any)
 		schema := resp["content"].(map[string]any)["application/json"].(map[string]any)["schema"].(map[string]any)

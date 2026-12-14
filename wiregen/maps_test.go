@@ -17,7 +17,7 @@ import (
 // response bodies, Settings in both directions.
 func mapReg(t testing.TB, extra ...httpwire.Endpoint) *testRegistry {
 	r := withRows(t, newTestRegistry(), append([]httpwire.Endpoint{{
-		Name: "patch.settings", Method: "PATCH", Path: "/api/settings", Request: typ[maps.Settings](), Response: typ[maps.Labels](),
+		Name: "patch.settings", Method: "POST", Path: "/api/settings", Request: typ[maps.Settings](), Response: typ[maps.Labels](),
 	}, {
 		Name: "read.settings", Method: "GET", Path: "/api/settings", Response: typ[maps.Settings](),
 	}}, extra...)...)
@@ -82,7 +82,7 @@ func TestMapType_OpenAPI(t *testing.T) {
 	}
 	// A body adds the null a nil map is written as; so does a field that is
 	// always written, and an omitempty one, never null, does not.
-	op := operation(t, doc, "patch", "/api/settings")
+	op := operation(t, doc, "post", "/api/settings")
 	if got := mustJSON(t, op["responses"]); !strings.Contains(got, `"schema":{"anyOf":[{"$ref":"#/components/schemas/Labels"},{"type":"null"}]}`) {
 		t.Errorf("response = %s, want a nullable Labels body", got)
 	}
@@ -261,7 +261,7 @@ func TestMapType_BodyRoles(t *testing.T) {
 // A named map whose value reads differently by direction has a request form
 // whose values are the value type's request form.
 func TestMapType_RequestForm(t *testing.T) {
-	r := withRows(t, newTestRegistry(), httpwire.Endpoint{Name: "opts.put", Method: "PUT", Path: "/api/opts", Request: typ[maps.Opts](), Response: typ[maps.Opts]()})
+	r := withRows(t, newTestRegistry(), httpwire.Endpoint{Name: "opts.put", Method: "POST", Path: "/api/opts", Request: typ[maps.Opts](), Response: typ[maps.Opts]()})
 	r.Types = []wiregen.Type{wiregen.TypeRef[maps.Opt]()}
 	doc := mustGen(t, r.openapiFile)
 	if got := mustJSON(t, component(t, doc, "OptsInput")); !strings.Contains(got, `"additionalProperties":{"$ref":"#/components/schemas/OptInput"}`) {
@@ -349,7 +349,7 @@ func TestMapType_BoundedValuePath(t *testing.T) {
 func TestMapType_NullByUse(t *testing.T) {
 	internal := []errcode.Code{"internal_error"}
 	r := mapReg(t, httpwire.Endpoint{
-		Name: "labels.list", Method: "GET", Path: "/api/labels", Response: typ[[]maps.Labels](), Errors: internal,
+		Name: "labels.all", Method: "GET", Path: "/api/labels", Response: typ[[]maps.Labels](), Errors: internal,
 	}, httpwire.Endpoint{
 		Name: "prefixed.read", Method: "GET", Path: "/api/prefixed", Response: typ[maps.ByPrefixed](), Errors: internal,
 	}, streamRow("labels.stream", "/api/stream", httpwire.Event{Name: "labels", Data: typ[maps.Labels]()}))

@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/wiregen/v3"
 	"github.com/cplieger/go/wiregen/v3/testdata/openapi"
@@ -40,8 +41,8 @@ func fullReg(t testing.TB, extra ...httpwire.Endpoint) *testRegistry {
 		{
 			Name: "create.item", Method: "POST", Path: "/api/items", Request: typ[openapi.Create](), Status: 202, Response: typ[openapi.Item](),
 		},
-		{Name: "delete.item", Method: "DELETE", Path: "/api/items/{id}", Params: params},
-		{Name: "items.retime", Method: "PUT", Path: "/api/items/{id}/timing", Params: params, Request: typ[openapi.Retime](), Response: typ[openapi.Stamped]()},
+		{Name: "items.delete", Method: "DELETE", Path: "/api/items/{id}", Params: params},
+		{Name: "items.retime", Method: "POST", Path: "/api/items/{id}/timing", Params: params, Request: typ[openapi.Retime](), Response: typ[openapi.Stamped]()},
 		{Name: "items.poster", Method: "GET", Path: "/api/items/{id}/poster", Kind: httpwire.Raw, Params: params, ContentTypes: []string{"image/jpeg"}},
 		{Name: "events.stream", Method: "GET", Path: "/api/events", Kind: httpwire.Stream, Events: tick},
 		{Name: "sign.in", Method: "GET", Path: "/api/sign-in", Kind: httpwire.Redirect, Status: 303},
@@ -382,7 +383,7 @@ func TestOpenAPIOperations(t *testing.T) {
 	for _, tc := range []struct {
 		name, method, path, key, want string
 	}{
-		{"path and header parameters", "put", "/api/items/{id}/timing", "parameters", `[{"in":"path","name":"id","required":true,"schema":{"maximum":9007199254740991,"minimum":-9007199254740991,"type":"integer"}},{"in":"header","name":"Wire-Version","required":false,"schema":{"maxLength":16,"minLength":16,"pattern":"^[\\x20-\\x7E]*$","type":"string"}},{"description":"The account the request was built for, as an RFC 9651 String: the Account-Hint of the answer the screen was built from, \"\" signed out. Required on a write by a signed-in session; a write with no principal may omit it. A request authenticated by anything but a session must omit it. A malformed value, or one naming another account, is refused account_mismatch.","in":"header","name":"Account-Expect","required":false,"schema":{"minLength":2,"pattern":"^[\\x20-\\x7E]*$","type":"string"}}]`},
+		{"path and header parameters", "post", "/api/items/{id}/timing", "parameters", `[{"in":"path","name":"id","required":true,"schema":{"maximum":9007199254740991,"minimum":-9007199254740991,"type":"integer"}},{"in":"header","name":"Wire-Version","required":false,"schema":{"maxLength":16,"minLength":16,"pattern":"^[\\x20-\\x7E]*$","type":"string"}},{"description":"The account the request was built for, as an RFC 9651 String: the Account-Hint of the answer the screen was built from, \"\" signed out. Required on a write by a signed-in session; a write with no principal may omit it. A request authenticated by anything but a session must omit it. A malformed value, or one naming another account, is refused account_mismatch.","in":"header","name":"Account-Expect","required":false,"schema":{"minLength":2,"pattern":"^[\\x20-\\x7E]*$","type":"string"}}]`},
 		{"query parameters", "get", "/api/items", "parameters", `[{"in":"query","name":"limit","required":false,"schema":{"maximum":500,"minimum":1,"type":"integer"}},{"in":"query","name":"cursor","required":true,"schema":{"maxLength":64,"type":"string","x-max-bytes":64}}]`},
 		{"path parameter", "get", "/api/items/{id}", "parameters", `[{"in":"path","name":"id","required":true,"schema":{"maximum":9007199254740991,"minimum":-9007199254740991,"type":"integer"}}]`},
 		{"request body", "post", "/api/items", "requestBody", `{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/Create"}}},"required":true}`},
@@ -529,7 +530,7 @@ func TestGenerateAtomicPass(t *testing.T) {
 // parameters-only type.
 func TestOpenAPIRefsResolve(t *testing.T) {
 	probe := fullReg(t, httpwire.Endpoint{
-		Name: "put.inner", Method: "PUT", Path: "/api/inner/{id}", Params: typ[openapi.ItemParams](), Request: typ[openapi.Inner](), Response: typ[openapi.Item](),
+		Name: "put.inner", Method: "POST", Path: "/api/inner/{id}", Params: typ[openapi.ItemParams](), Request: typ[openapi.Inner](), Response: typ[openapi.Item](),
 	})
 	probe.Types = append(probe.Types, wiregen.TypeRef[openapi.Wrapper]())
 	for name, r := range map[string]*testRegistry{"full": fullReg(t), "unreached": probe} {
@@ -591,7 +592,7 @@ func TestRefPropertyName(t *testing.T) {
 // they must agree; TestDirectionalObjects holds which form is closed).
 func TestClosedObjects(t *testing.T) {
 	docs := map[string]string{
-		"table":          string(generatedDoc(t, servedTable(), table.GuardCodes)),
+		"table":          string(generatedDoc(t, table.Table(), table.GuardCodes)),
 		"generics":       mustGen(t, genericsReg(t).openapiFile),
 		"generic-embed":  mustGen(t, embedReg().openapiFile),
 		"union-required": mustGen(t, checkedReg().openapiFile),
@@ -619,13 +620,15 @@ func TestClosedObjects(t *testing.T) {
 		{"an unknown member", `{"name":"a","extra":1}`, false},
 		{"a member spelt in another case", `{"Name":"a"}`, false},
 	}
-	doc := generatedDoc(t, servedTable(), table.GuardCodes)
-	api, err := httpwire.New(servedTable(), productBindings(), append(productOptions(t), httpwire.WithSchema(doc))...)
+	doc := generatedDoc(t, table.Table(), table.GuardCodes)
+	p := newProduct()
+	api, err := httpwire.New(table.Table(), p.bindings(), append(p.options(t), httpwire.WithSchema(doc))...)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
 	for _, c := range bodies {
 		req := httptest.NewRequest(http.MethodPost, "/api/users", strings.NewReader(c.body))
+		req = req.WithContext(httpserver.WithTestAuthority(req.Context(), "example.com"))
 		req.Header.Set("Content-Type", "application/json")
 		rec := httptest.NewRecorder()
 		api.ServeHTTP(rec, req)

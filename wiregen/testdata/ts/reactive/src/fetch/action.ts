@@ -24,9 +24,9 @@ export interface KeyedAction {
   readonly firstSentAt: number | undefined;
   /**
    * Whether `send` would send: nothing in flight, no answer yet whose code ends the key
-   * (`idempotency_credential_changed`, `account_mismatch`, `idempotency_record_expired`,
-   * `idempotency_record_stale`), and either no copy sent or the outcome `mayHaveRun` within
-   * `windowMs` of the first send, where the server replays rather than runs.
+   * (`idempotency_credential_changed`, `account_mismatch`), and either no copy sent or the
+   * outcome `mayHaveRun` within `windowMs` of the first send, where the server replays rather
+   * than runs.
    */
   canSend(): boolean;
   /**
@@ -51,8 +51,6 @@ export const MAY_HAVE_RUN_CODES: ReadonlySet<string> = new Set([
   "idempotency_in_flight",
   "idempotency_key_reused",
   "idempotency_credential_changed",
-  "idempotency_record_expired",
-  "idempotency_record_stale",
 ]);
 
 /** httpwire's own codes: one its catalog does not flag NoEffect may come from a handler that ran. */
@@ -60,13 +58,11 @@ const LIBRARY_CODES: ReadonlySet<string> = new Set(WIRE_CODES);
 
 /**
  * @internal Codes a resend under the same key only meets again: the key belongs to another sign-in,
- * another account is signed in, or the server holds no answer for the key.
+ * or another account is signed in.
  */
 export const KEY_ENDED_CODES: ReadonlySet<string> = new Set([
   "idempotency_credential_changed",
   "account_mismatch",
-  "idempotency_record_expired",
-  "idempotency_record_stale",
 ]);
 
 /** @internal httpwire's 409 for a press refused with no effect while an earlier press of the act is

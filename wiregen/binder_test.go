@@ -3,8 +3,11 @@ package wiregen_test
 import (
 	"context"
 	"net/http"
+	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/cplieger/go/errcode"
@@ -56,10 +59,28 @@ func notFound(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// productBindings binds every row of servedTable.
-func productBindings() []httpwire.Binding {
+// product serves the fixture table: jobs.start's runs, which runs counts,
+// commit to store, the store its options hand New.
+type product struct {
+	store *memStore
+	runs  atomic.Int32
+}
+
+func newProduct() *product { return &product{store: newMemStore()} }
+
+// startJob binds jobs.start to a handler committing its job to p.store.
+func (p *product) startJob() httpwire.Binding {
+	return httpwire.Bind("jobs.start", func(ctx context.Context, _ httpwire.Call[none, none, table.JobStart, none]) (table.Job, error) {
+		job := table.Job{ID: "j" + strconv.Itoa(int(p.runs.Add(1)))}
+		return job, p.store.keep(ctx, job)
+	})
+}
+
+// bindings binds every row of table.Table.
+func (p *product) bindings() []httpwire.Binding {
 	return []httpwire.Binding{
 		stub[table.NoteParams, none, none, table.Note]("notes.read"),
+		p.startJob(),
 		stub[none, none, table.Registration, httpwire.Status[table.User]]("users.register"),
 		httpwire.BindProducer("covers.get", notFound),
 		httpwire.BindProducer("auth.sso", notFound),
@@ -68,36 +89,29 @@ func productBindings() []httpwire.Binding {
 	}
 }
 
-// queryTable is servedTable with a list whose query takes a page and a
+// queryTable is the fixture table with a list whose query takes a page and a
 // label list, a save that needs If-Match and an audit taking row headers,
 // for the binder's query and header checks; queryBindings binds it.
 func queryTable() *httpwire.Table {
-	tbl := servedTable()
-	withRowsNamed("notes.list", "notes.audit", "notes.save", "notes.attach", "covers.put")(tbl)
+	tbl := table.Table()
+	withRowsNamed("notes.list", "notes.audit", "notes.save", "notes.attach", "covers.save")(tbl)
 	return tbl
 }
 
-func queryBindings() []httpwire.Binding {
-	return append(productBindings(),
+func queryBindings(p *product) []httpwire.Binding {
+	return append(p.bindings(),
 		stub[none, table.NotesQuery, none, httpwire.List[table.Note]]("notes.list"),
 		httpwire.Bind("notes.audit", func(context.Context, httpwire.Call[table.NoteParams, none, none, table.AuditHeaders]) (table.Note, error) {
 			return table.Note{}, nil
 		}),
 		stub[table.NoteParams, none, table.NoteBody, table.Note]("notes.save"),
 		stub[table.NoteParams, none, none, table.Note]("notes.attach"),
-		stub[table.NoteParams, none, none, none]("covers.put"))
+		stub[table.NoteParams, none, none, none]("covers.save"))
 }
 
-// servedTable is the fixture table New starts at the pinned httpwire.
-func servedTable() *httpwire.Table {
-	tbl := table.Table()
-	table.Unkeyed(tbl)
-	return tbl
-}
-
-// productOptions are the options New requires of the fixture table, the
-// document aside.
-func productOptions(t *testing.T) []httpwire.Option {
+// options are the options New requires of the fixture table, the document
+// aside.
+func (p *product) options(t *testing.T) []httpwire.Option {
 	t.Helper()
 	l, err := httpserver.NewKeyedRateLimiter(httpserver.KeyedRate{})
 	if err != nil {
@@ -108,8 +122,7 @@ func productOptions(t *testing.T) []httpwire.Option {
 		httpwire.WithCursorOwner(func(httpwire.Principal) string { return "fixture" }),
 		httpwire.WithKeyRate(l),
 		httpwire.WithFeed(binderFeed{}),
-		httpwire.WithHold(func(*http.Request) (func(), *httpwire.Error) { return nil, nil }),
-		httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: newMemStore()}),
+		httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: p.store}),
 		httpwire.WithClientFloor(httpwire.ClientFloor{
 			Below:   func(string) bool { return false },
 			Message: func(string) string { return "Install the current client." },
@@ -154,8 +167,9 @@ func TestDocumentStartsBinder(t *testing.T) {
 		if flagged == 0 {
 			t.Error("no served row's union carries the guard's PreLookup auth_required")
 		}
-		opts := append(productOptions(t), httpwire.WithSchema(doc))
-		if _, err := httpwire.New(queryTable(), queryBindings(), opts...); err != nil {
+		p := newProduct()
+		opts := append(p.options(t), httpwire.WithSchema(doc))
+		if _, err := httpwire.New(queryTable(), queryBindings(p), opts...); err != nil {
 			t.Fatalf("New refused the generated document:\n%v", err)
 		}
 	})
@@ -176,18 +190,34 @@ func operationIDs(t *testing.T, doc []byte) []string {
 	return ids
 }
 
-// TestNewRefusesKeyedRow pins why the startup tests run servedTable: the
-// pinned httpwire's New refuses a table with a Keyed row (its api.go
-// idempotency check), naming the row.
-func TestNewRefusesKeyedRow(t *testing.T) {
-	bindings := append(productBindings(),
-		stub[none, none, table.JobStart, table.Job]("jobs.start"),
-		stub[none, none, table.JobStart, table.Job]("jobs.import"),
-		stub[none, none, table.NoteBody, table.Note]("notes.import"))
-	opts := append(productOptions(t), httpwire.WithSchema(generatedDoc(t, table.Table(), table.GuardCodes)))
-	_, err := httpwire.New(table.Table(), bindings, opts...)
-	if want := `row "jobs.start" is Keyed: this v1.0.0 dev tag serves no Keyed row`; err == nil || !strings.Contains(err.Error(), want) {
-		t.Errorf("New(a table with Keyed rows) = %v, want an error containing %q", err, want)
+// TestNewServesKeyedRow: a resend under the same key replays the answer
+// the handler committed and runs the handler once.
+func TestNewServesKeyedRow(t *testing.T) {
+	p := newProduct()
+	doc := generatedDoc(t, table.Table(), table.GuardCodes)
+	api, err := httpwire.New(table.Table(), p.bindings(), append(p.options(t), httpwire.WithSchema(doc))...)
+	if err != nil {
+		t.Fatalf("New refused the Keyed row:\n%v", err)
+	}
+	key := `"` + strings.Repeat("k", httpwire.IdempotencyKeyMin) + `"`
+	var bodies []string
+	for range 2 {
+		req := httptest.NewRequestWithContext(httpserver.WithTestAuthority(t.Context(), "example.com"), http.MethodPost, "/api/jobs", strings.NewReader(`{"kind":"scan"}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Idempotency-Key", key)
+		req.Header.Set("Wire-Version", httpwire.WireVersion(doc))
+		rec := httptest.NewRecorder()
+		api.ServeHTTP(rec, req)
+		if rec.Code != http.StatusAccepted {
+			t.Fatalf("POST /api/jobs = %d %s, want 202", rec.Code, rec.Body)
+		}
+		bodies = append(bodies, rec.Body.String())
+	}
+	if bodies[0] != bodies[1] {
+		t.Errorf("the resend answered %s, want the kept %s", bodies[1], bodies[0])
+	}
+	if n := p.runs.Load(); n != 1 {
+		t.Errorf("the handler ran %d times, want once", n)
 	}
 }
 
@@ -195,7 +225,7 @@ func TestTablesGenerateApart(t *testing.T) {
 	product := generatedDoc(t, table.Table(), table.GuardCodes)
 	host := generatedDoc(t, hosttable.Table(), nil)
 	t.Run("each document holds only its table's rows", func(t *testing.T) {
-		if got, want := operationIDs(t, host), []string{"events.stream", hosttable.DocumentRow, "runners.delete", "runners.list", "status.get"}; !slices.Equal(got, want) {
+		if got, want := operationIDs(t, host), []string{"events.stream", hosttable.DocumentRow, "runners.all", "runners.delete", "status.get"}; !slices.Equal(got, want) {
 			t.Errorf("the host document's operations = %v, want %v", got, want)
 		}
 		var rows []string

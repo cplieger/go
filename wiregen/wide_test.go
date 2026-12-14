@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/wiregen/v3"
 	"github.com/cplieger/go/wiregen/v3/testdata/table"
@@ -327,24 +328,34 @@ func TestEnvelopePerStatus(t *testing.T) {
 			})
 		}
 	}
-	tbl := servedTable()
-	api, err := httpwire.New(tbl, productBindings(), append(productOptions(t), httpwire.WithSchema(generatedDoc(t, tbl, table.GuardCodes)))...)
+	tbl := table.Table()
+	p := newProduct()
+	api, err := httpwire.New(tbl, p.bindings(), append(p.options(t), httpwire.WithSchema(generatedDoc(t, tbl, table.GuardCodes)))...)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	served := tableDoc(t, derive(t, servedTable()))
+	served := tableDoc(t, derive(t, table.Table()))
 	var bodies []string
-	answers := []struct{ name, method, path, body string }{
-		{"an unknown member", http.MethodPost, "/api/users", `{"bogus":1}`},
-		{"a method the path does not take", http.MethodPatch, "/api/users", `{}`},
+	answers := []struct {
+		name, method, path, body, code string
+		status                         int
+	}{
+		{"an unknown member", http.MethodPost, "/api/users", `{"bogus":1}`, "invalid_body", http.StatusBadRequest},
+		{"a method the path does not take", http.MethodPatch, "/api/users", `{}`, "", 0},
 	}
 	for _, a := range answers {
-		w := send(t, api, a.method, a.path, a.body)
+		req := httptest.NewRequestWithContext(httpserver.WithTestAuthority(t.Context(), "example.com"), a.method, a.path, strings.NewReader(a.body))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		api.ServeHTTP(w, req)
 		var env struct {
 			Code string `json:"code"`
 		}
 		if err := json.Unmarshal(w.Body.Bytes(), &env); err != nil {
 			t.Fatalf("%s answered %d %s", a.name, w.Code, w.Body)
+		}
+		if a.code != "" && (w.Code != a.status || env.Code != a.code) {
+			t.Errorf("%s answered %d %s, want %d %s", a.name, w.Code, w.Body, a.status, a.code)
 		}
 		t.Run("the binder's answer to "+a.name+" is in its status's enum", func(t *testing.T) {
 			register := operationOf(served, &httpwire.Endpoint{Name: "users.register", Method: http.MethodPost})
@@ -492,11 +503,7 @@ func TestIntegerKeys(t *testing.T) {
 	}
 	for i, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			method := http.MethodPost
-			if c.row == "slotsPutEndpoint" {
-				method = http.MethodPut
-			}
-			w := send(t, api, method, c.path, c.body)
+			w := send(t, api, http.MethodPost, c.path, c.body)
 			if got := w.Code == http.StatusOK; got != c.ok {
 				t.Errorf("the binder answered %d %s, want ok %v", w.Code, w.Body, c.ok)
 			}

@@ -149,7 +149,7 @@ func Table() *httpwire.Table {
 				Request: reflect.TypeFor[Tally](), Response: reflect.TypeFor[Tally](),
 			},
 			{
-				Name: "slots.put", Method: http.MethodPut, Path: "/slots", Access: public,
+				Name: "slots.put", Method: http.MethodPost, Path: "/slots", Access: public,
 				Summary: "Save the slots", Description: "Saves the slots and answers them.",
 				Request: reflect.TypeFor[Slots](), Response: reflect.TypeFor[Slots](),
 			},

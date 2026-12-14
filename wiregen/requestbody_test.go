@@ -13,7 +13,7 @@ import (
 // the Request's component; a required body with one content entry per
 // RequestTypes media type and the empty schema, since any bytes pass.
 func TestRequestBodyKinds(t *testing.T) {
-	d := derivedTable(t, withRowsNamed("notes.remove", "notes.save", "notes.attach", "covers.put"))
+	d := derivedTable(t, withRowsNamed("notes.delete", "notes.save", "notes.attach", "covers.save"))
 	doc := tableDoc(t, d)
 	bytesBody := func(types ...string) map[string]any {
 		content := map[string]any{}
@@ -26,10 +26,10 @@ func TestRequestBodyKinds(t *testing.T) {
 		row  string
 		want map[string]any // nil: no requestBody
 	}{
-		{row: "notes.remove"},
+		{row: "notes.delete"},
 		{row: "notes.read"},
 		{row: "notes.attach", want: bytesBody("image/png", "image/jpeg")},
-		{row: "covers.put", want: bytesBody("image/webp")},
+		{row: "covers.save", want: bytesBody("image/webp")},
 	} {
 		t.Run(c.row, func(t *testing.T) {
 			op := operationOf(doc, rowNamed(t, d, c.row))

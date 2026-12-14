@@ -2,6 +2,29 @@
 
 Each breaking release of wiregen v3 lists here what to change before upgrading to it, newest first, in three parts: your source, the wire, and stored state. An additive release lists what it lets you do.
 
+## Upgrading to v3.0.0-dev.54
+
+This release requires httpwire `v1.0.0-dev.56`, which serves `Keyed` rows, and httpserver/v3 `v3.0.0-dev.37` and filesafe `v1.3.0-dev.5`. Take httpwire's own steps, "Upgrading to v1.0.0-dev.56" in its `docs/migrating.md`, first.
+
+### Source
+
+1. Fix the table where `Derive` names it before you regenerate: `Generate` reads only the table `Derive` answers, so a row on a reserved verb of another shape, a `PATCH` row, `PersonActions` on a `Keyed` row that is not `PersonOnly` or a `RecentAuth` past `RecentFullSignIn` stops it as it stops `Derive`.
+2. Rename your imports of each renamed row: a row's operation id and every TypeScript name the client writes for it follow its name. For example, `items.drop` renamed to `items.delete` turns `itemsDrop`, `itemsDropEndpoint`, `ItemsDropArgs` and `ItemsDropError` into `itemsDelete`, `itemsDeleteEndpoint`, `ItemsDeleteArgs` and `ItemsDeleteError`.
+3. Drop `idempotency_record_stale` and `idempotency_record_expired` from any switch over a row's `codes` or `ERROR_CODES`, since the generated client no longer lists them.
+
+### Wire
+
+1. `x-access.recent_auth` is `"step_up"` or `"full_sign_in"`, the row's `Access.RecentAuth`, where it was `true`. The API reference says "after a recent step-up" or "after a recent full sign-in" where it said "authenticated recently".
+2. `x-idempotency` carries `window_s` only: `scope`, `concurrent`, `kept` and `result` are gone from it and from the reference's Idempotency line.
+3. `idempotency_record_stale` and `idempotency_record_expired` leave every `Keyed` row's union, `x-error-codes` entry, `ERROR_CODES` entry and reference row.
+4. A row that lists `action_unresolved` carries it at 409 with its detail `ActionUnresolved` (`action_id`, `since`), which the client decodes with `decodeActionUnresolved`.
+5. The shared concepts (`x-concepts`, and the reference's concept sections) carry httpwire's new text on idempotency, the envelope and the request id, and `idempotency_credential_changed` and `idempotency_store_full` carry new remediations. Every document's `WIRE_VERSION` moves, so deploy the regenerated document, reference and client together.
+6. On a table with a `SchemeMutualTLS` scheme, every write row's union now holds `cross_origin_refused`, which httpserver's gate answers. A cookie table's write rows hold it as before.
+
+### Stored state
+
+None. Regenerate every output and commit it.
+
 ## Upgrading to v3.0.0-dev.50
 
 This release is additive: a registry with no `TSNames` generates the same files.

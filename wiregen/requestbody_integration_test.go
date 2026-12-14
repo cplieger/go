@@ -10,18 +10,18 @@ import (
 
 // bodyMain calls a row of each request kind, after a prelude that defines
 // lastBody() over one transport, and prints what each request sent.
-const bodyMain = `import { coversPut, notesAttach, notesRemove, notesSave } from "./client.gen.ts";
+const bodyMain = `import { coversSave, notesAttach, notesDelete, notesSave } from "./client.gen.ts";
 const bytes = [137, 80, 78, 71, 0, 255];
 const blob = new Blob([new Uint8Array(bytes)], { type: "text/plain" });
-await notesRemove({ id: "n1" });
+await notesDelete({ id: "n1" });
 console.log("none", await lastBody());
 await notesSave({ id: "n1", body: { text: "t" }, ifMatch: "0123456789abcdef.1" });
 console.log("json", await lastBody());
 await notesAttach({ id: "n1", body: blob, bodyType: "image/jpeg" });
 console.log("bytes of two types", await lastBody());
-await coversPut({ id: "n1", body: blob });
+await coversSave({ id: "n1", body: blob, ifMatch: "0123456789abcdef.1" });
 console.log("bytes of one type", await lastBody());
-await coversPut({ id: "n1", body: new Blob([]) });
+await coversSave({ id: "n1", body: new Blob([]), ifMatch: "0123456789abcdef.1" });
 console.log("an empty blob", await lastBody());
 `
 
@@ -76,7 +76,7 @@ func TestRequestBodySent(t *testing.T) {
 		"bytes of one type image/webp [137,80,78,71,0,255]",
 		"an empty blob image/webp []",
 	}
-	rows := withRowsNamed("notes.remove", "notes.save", "notes.attach", "covers.put")
+	rows := withRowsNamed("notes.delete", "notes.save", "notes.attach", "covers.save")
 	for _, transport := range transportFiles {
 		t.Run(transport, func(t *testing.T) {
 			_, out := transportClient(t, tableRegistry(t, derivedTable(t, rows)), transport, bodyPreludes[transport]+bodyMain)
@@ -86,10 +86,10 @@ func TestRequestBodySent(t *testing.T) {
 		})
 	}
 	for _, c := range []struct{ name, call, want string }{
-		{"a body that is no Blob", `coversPut({ id: "n1", body: "png" })`, "Blob"},
+		{"a body that is no Blob", `coversSave({ id: "n1", body: "png", ifMatch: "0123456789abcdef.1" })`, "Blob"},
 		{"a bodyType outside the list", `notesAttach({ id: "n1", body: new Blob([]), bodyType: "image/webp" })`, "image/webp"},
 		{"no bodyType on a row of several", `notesAttach({ id: "n1", body: new Blob([]) })`, "bodyType"},
-		{"a bodyType on a row of one", `coversPut({ id: "n1", body: new Blob([]), bodyType: "image/webp" })`, "bodyType"},
+		{"a bodyType on a row of one", `coversSave({ id: "n1", body: new Blob([]), bodyType: "image/webp", ifMatch: "0123456789abcdef.1" })`, "bodyType"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			tscRefuses(t, httpwireProject(t, tableRegistry(t, derivedTable(t, rows)), map[string]string{

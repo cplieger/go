@@ -47,7 +47,7 @@ func TestPatternMethodRefused(t *testing.T) {
 // integer-keyed map and a Keyed row's header parameters.
 func patternsReg(t testing.TB) *testRegistry {
 	r := newEndpointRegistry(t, httpwire.Endpoint{
-		Name: "items.save", Method: "POST", Path: "/api/save", Keyed: true,
+		Name: "items.change", Method: "POST", Path: "/api/save", Keyed: true,
 		Access:  httpwire.Access{Class: httpwire.Session, Schemes: []string{table.SchemeSession}},
 		Request: typ[patterns.Quoted](), Response: typ[patterns.Keyed](),
 	})

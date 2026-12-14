@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "@cplieger/httpwire": "1.0.0-dev.46",
+    "@cplieger/httpwire": "1.0.0-dev.56",
     "@typescript/native": "npm:typescript@7.0.2",
     "html-validate": "11.28.0",
     "markdownlint-cli2": "0.24.2"

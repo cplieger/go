@@ -5,8 +5,6 @@ package table
 import (
 	"net/http"
 	"reflect"
-	"slices"
-	"strings"
 
 	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
@@ -130,7 +128,7 @@ type ArrFailure struct {
 // Remediations of the fixture's own codes.
 const (
 	NoteMissingRemediation = "Read the note list again; this note is gone."
-	JobBusyRemediation     = "Wait for the running job to end, then start again."
+	JobRunningRemediation  = "Wait for the running job to end, then start again."
 	ArrFailureRemediation  = "Check the media server the detail names, then retry."
 )
 
@@ -149,7 +147,7 @@ func Catalog(extra ...map[errcode.Code]httpwire.Spec) *httpwire.Catalog {
 	// guard answers it before a Keyed row's slot is read.
 	c, err := httpwire.NewCatalog(append([]map[errcode.Code]httpwire.Spec{{
 		"note_missing":   {Status: http.StatusNotFound, Remediation: NoteMissingRemediation},
-		"job_busy":       {Status: http.StatusConflict, Remediation: JobBusyRemediation, NoEffect: true},
+		"job_running":    {Status: http.StatusConflict, Remediation: JobRunningRemediation, NoEffect: true},
 		"auth_required":  {Status: http.StatusUnauthorized, Remediation: "Sign in, then retry.", NoEffect: true, PreLookup: true},
 		"auth_forbidden": {Status: http.StatusForbidden, Remediation: "Use a key with the scope this needs.", NoEffect: true, PreLookup: true},
 		"arr_failure":    {Status: http.StatusBadGateway, Remediation: ArrFailureRemediation, NoEffect: true, Detail: reflect.TypeFor[ArrFailure]()},
@@ -201,7 +199,7 @@ func Table() *httpwire.Table {
 			{
 				Name: "jobs.start", Method: http.MethodPost, Path: "/jobs", Summary: "Start a job", Description: "Starts a job.",
 				Request: reflect.TypeFor[JobStart](), Response: reflect.TypeFor[Job](), Status: http.StatusAccepted,
-				Access: httpwire.Access{Class: httpwire.Scoped, Scope: "operate", Schemes: []string{SchemeKey}}, Codes: []errcode.Code{"job_busy", "arr_failure"}, Keyed: true,
+				Access: httpwire.Access{Class: httpwire.Scoped, Scope: "operate", Schemes: []string{SchemeKey}}, Codes: []errcode.Code{"job_running", "arr_failure"}, Keyed: true,
 			},
 			{
 				Name: "users.register", Method: http.MethodPost, Path: "/users", Summary: "Register", Description: "Registers a user, or answers the one already registered.",
@@ -231,23 +229,4 @@ func Table() *httpwire.Table {
 			},
 		},
 	}
-}
-
-// Unkeyed drops t's Keyed rows, leaving the table httpwire's first train-1
-// tag starts: its New refuses a Keyed row. It drops the schemes only those
-// rows named and the areas only they were in too, since the document
-// declares only the schemes rows accept and Derive refuses an area no row
-// is in.
-func Unkeyed(t *httpwire.Table) {
-	t.Endpoints = slices.DeleteFunc(t.Endpoints, func(ep httpwire.Endpoint) bool { return ep.Keyed })
-	named, areas := map[string]bool{}, map[string]bool{}
-	for _, ep := range t.Endpoints {
-		for _, s := range ep.Access.Schemes {
-			named[s] = true
-		}
-		area, _, _ := strings.Cut(ep.Name, ".")
-		areas[area] = true
-	}
-	t.Schemes = slices.DeleteFunc(t.Schemes, func(s httpwire.Scheme) bool { return !named[s.Name] })
-	t.Areas = slices.DeleteFunc(t.Areas, func(a httpwire.Area) bool { return !areas[a.Name] })
 }

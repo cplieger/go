@@ -19,7 +19,7 @@ func TestRequestForms(t *testing.T) {
 	bodies := []struct{ row, method, path, ts, json string }{
 		{"itemsPutEndpoint", http.MethodPost, "/api/items", `{ name: "a", tags: null }`, `{"name":"a","tags":null}`},
 		{"ordersPlaceEndpoint", http.MethodPost, "/api/orders", `{ note: "n", tag: { label: "x" } }`, `{"note":"n","tag":{"label":"x"}}`},
-		{"slotsPutEndpoint", http.MethodPut, "/api/slots", `null`, `null`},
+		{"slotsPutEndpoint", http.MethodPost, "/api/slots", `null`, `null`},
 	}
 	r := wideRegistry(t)
 	doc := mustGen(t, r.openapiFile)

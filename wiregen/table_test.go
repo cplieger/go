@@ -358,9 +358,9 @@ func TestTableErrorCodesEntries(t *testing.T) {
 		}
 	}
 	start := operationOf(doc, &d.Endpoints[slices.IndexFunc(d.Endpoints, func(e httpwire.Endpoint) bool { return e.Name == "jobs.start" })])
-	entry := obj(obj(obj(start["responses"])["409"])["x-error-codes"])["job_busy"]
-	if want := map[string]any{"status": float64(409), "no_effect": true, "remediation": table.JobBusyRemediation}; !reflect.DeepEqual(entry, want) {
-		t.Errorf("jobs.start 409 job_busy = %v, want %v", entry, want)
+	entry := obj(obj(obj(start["responses"])["409"])["x-error-codes"])["job_running"]
+	if want := map[string]any{"status": float64(409), "no_effect": true, "remediation": table.JobRunningRemediation}; !reflect.DeepEqual(entry, want) {
+		t.Errorf("jobs.start 409 job_running = %v, want %v", entry, want)
 	}
 	// The guard's code is the fixture's PreLookup one (table.Catalog).
 	entry = obj(obj(obj(start["responses"])["401"])["x-error-codes"])["auth_required"]
@@ -1049,7 +1049,7 @@ func withSpelledQuery(tbl *httpwire.Table) {
 // principal (api.go), so the document declares it on each write, required
 // on a SetsCredential write, stating when httpwire reads it, and on no read.
 func TestAccountExpectParam(t *testing.T) {
-	d := derivedTable(t, withRowsNamed("notes.remove", "session.sign_in", "session.ticket"))
+	d := derivedTable(t, withRowsNamed("notes.delete", "session.sign_in", "session.ticket"))
 	doc := tableDoc(t, d)
 	for _, ep := range tableRows(d) {
 		p := headerParam(operationOf(doc, &ep), "Account-Expect")
