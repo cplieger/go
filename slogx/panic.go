@@ -3,6 +3,7 @@ package slogx
 import (
 	"fmt"
 	"log/slog"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -17,8 +18,8 @@ const panicSkip = 3
 
 // PanicAttrs returns what a recovery logs about a recovered value: its Go type
 // under "panic_type", and under "stack" the frames from the caller outwards,
-// each a function name and a file position. Call it directly from the deferred
-// function that recovered.
+// each a package-qualified function name and its file's base name and line.
+// Call it directly from the deferred function that recovered.
 //
 // It never renders the value, an operand the code was handed that can hold a
 // credential, and the stack carries none of the argument words debug.Stack
@@ -44,7 +45,7 @@ func panicStack() string {
 		if f.Function != "" {
 			b.WriteString(f.Function)
 			b.WriteString("\n\t")
-			b.WriteString(f.File)
+			b.WriteString(filepath.Base(f.File))
 			b.WriteByte(':')
 			b.WriteString(strconv.Itoa(f.Line))
 			b.WriteByte('\n')

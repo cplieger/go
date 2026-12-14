@@ -3,6 +3,7 @@ package slogx_test
 import (
 	"fmt"
 	"log/slog"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -83,6 +84,31 @@ func TestPanicAttrs_stackCarriesNoArgumentWords(t *testing.T) {
 	}
 	if strings.Contains(stack, "slogx.PanicAttrs") {
 		t.Errorf("stack holds the helper's own frames:\n%s", stack)
+	}
+}
+
+func TestPanicAttrs_stackNamesFilesByBaseName(t *testing.T) {
+	var stack string
+	for _, a := range recoverAttrs("boom") {
+		if a.Key == "stack" {
+			stack = a.Value.String()
+		}
+	}
+	if !strings.Contains(stack, "github.com/cplieger/go/slogx_test.recoverAttrs\n\tpanic_test.go:") {
+		t.Errorf("caller frame lacks its package path or base file name:\n%s", stack)
+	}
+	for line := range strings.Lines(stack) {
+		pos, ok := strings.CutPrefix(strings.TrimSuffix(line, "\n"), "\t")
+		if !ok {
+			continue
+		}
+		file, num, found := strings.Cut(pos, ":")
+		if !found || strings.ContainsAny(file, `/\`) {
+			t.Errorf("frame position %q is not a base file name", pos)
+		}
+		if _, err := strconv.Atoi(num); err != nil {
+			t.Errorf("frame position %q has no line number", pos)
+		}
 	}
 }
 
