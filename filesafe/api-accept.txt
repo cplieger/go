@@ -1,0 +1,10 @@
+# The error types held the refused name, and WriteError its cause, in
+# exported fields, which any rendering of the struct printed, though an
+# error must not carry a path (access's app security standard, rule
+# 10.2). The name is read through Name(), the cause through Unwrap.
+github.com/cplieger/go/filesafe: ModeNotStoredError.Name: removed
+github.com/cplieger/go/filesafe: ModeTooOpenError.Name: removed
+github.com/cplieger/go/filesafe: NotDirectoryError.Name: removed
+github.com/cplieger/go/filesafe: NotOwnedError.Name: removed
+github.com/cplieger/go/filesafe: NotRegularError.Name: removed
+github.com/cplieger/go/filesafe: WriteError.Err: removed

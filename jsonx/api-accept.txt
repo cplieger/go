@@ -1,0 +1,4 @@
+# ParseError.Snippet held an excerpt of the rejected request bytes,
+# which any rendering of the struct printed, though an error must not
+# carry untrusted input (access's app security standard, rule 10.2).
+github.com/cplieger/go/jsonx: ParseError.Snippet: removed
