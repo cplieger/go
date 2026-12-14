@@ -2,7 +2,7 @@
 
 This page lists, newest first, what each breaking release of httpserver asks you to change. Do the edits of every release between your version and the new one, oldest first. The move from v1 is the README's [Moving from v1](../README.md#moving-from-v1) list.
 
-## Upgrading to v3.0.0-dev.38
+## Upgrading to v3.0.0-dev.39
 
 `not_found`, `loopback_only` and `host_not_allowed` now carry `NoEffect` in `CodeSpecs()` and `HostRefusalSpecs`, since httpserver writes each before any handler of yours runs. `method_not_allowed` and `bad_request` stay without it, because `MethodNotAllowed`, `RequireMethod` and `DecodeBody` run inside your handler, which may already have acted. httpserver now requires `github.com/cplieger/go/filesafe` `v1.3.0-dev.5`. Edits:
 
