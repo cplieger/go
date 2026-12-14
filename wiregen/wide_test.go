@@ -336,9 +336,12 @@ func TestEnvelopePerStatus(t *testing.T) {
 	}
 	served := tableDoc(t, derive(t, table.Table()))
 	var bodies []string
-	answers := []struct{ name, method, path, body, code string }{
-		{"an unknown member", http.MethodPost, "/api/users", `{"bogus":1}`, "invalid_body"},
-		{"a method the path does not take", http.MethodPatch, "/api/users", `{}`, ""},
+	answers := []struct {
+		name, method, path, body, code string
+		status                         int
+	}{
+		{"an unknown member", http.MethodPost, "/api/users", `{"bogus":1}`, "invalid_body", http.StatusBadRequest},
+		{"a method the path does not take", http.MethodPatch, "/api/users", `{}`, "", 0},
 	}
 	for _, a := range answers {
 		req := httptest.NewRequestWithContext(httpserver.WithTestAuthority(t.Context(), "example.com"), a.method, a.path, strings.NewReader(a.body))
@@ -351,8 +354,8 @@ func TestEnvelopePerStatus(t *testing.T) {
 		if err := json.Unmarshal(w.Body.Bytes(), &env); err != nil {
 			t.Fatalf("%s answered %d %s", a.name, w.Code, w.Body)
 		}
-		if a.code != "" && env.Code != a.code {
-			t.Errorf("%s answered %d %s, want code %s", a.name, w.Code, w.Body, a.code)
+		if a.code != "" && (w.Code != a.status || env.Code != a.code) {
+			t.Errorf("%s answered %d %s, want %d %s", a.name, w.Code, w.Body, a.status, a.code)
 		}
 		t.Run("the binder's answer to "+a.name+" is in its status's enum", func(t *testing.T) {
 			register := operationOf(served, &httpwire.Endpoint{Name: "users.register", Method: http.MethodPost})
