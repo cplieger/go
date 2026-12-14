@@ -5,35 +5,52 @@ package kirocli_test
 import (
 	"errors"
 	"io/fs"
+	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 
 	"github.com/cplieger/go/kirocli"
 )
 
+// refused asserts a refusal that is not fs.ErrNotExist and names no path below dir.
+func refused(t *testing.T, dir string) {
+	t.Helper()
+	_, err := kirocli.ReadSessionRecord(t.Context(), dir)
+	if err == nil || errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("ReadSessionRecord = %v, want a refusal that is not fs.ErrNotExist", err)
+	}
+	if strings.Contains(err.Error(), dir) {
+		t.Errorf("error %q holds the path", err)
+	}
+}
+
 func TestReadSessionRecord_links(t *testing.T) {
-	t.Run("follows a link to a regular file", func(t *testing.T) {
+	t.Run("refuses a link to a regular file", func(t *testing.T) {
 		dir, target := t.TempDir(), t.TempDir()
 		writeRecord(t, target, `{"id":"sess_abc"}`)
 		if err := os.Symlink(filepath.Join(target, kirocli.SessionRecordName), filepath.Join(dir, kirocli.SessionRecordName)); err != nil {
 			t.Fatal(err)
 		}
-		rec, err := kirocli.ReadSessionRecord(dir)
-		if err != nil || rec.ID.String() != "sess_abc" {
-			t.Errorf("ReadSessionRecord(link) = %q, %v; want sess_abc", rec.ID, err)
-		}
+		refused(t, dir)
 	})
-	t.Run("a link to nothing does not match fs.ErrNotExist", func(t *testing.T) {
+	t.Run("refuses a link to nothing", func(t *testing.T) {
 		dir := t.TempDir()
 		if err := os.Symlink(filepath.Join(dir, "gone"), filepath.Join(dir, kirocli.SessionRecordName)); err != nil {
 			t.Fatal(err)
 		}
-		_, err := kirocli.ReadSessionRecord(dir)
-		if err == nil || errors.Is(err, fs.ErrNotExist) {
-			t.Errorf("ReadSessionRecord(dangling) = %v, want an error that is not fs.ErrNotExist", err)
+		refused(t, dir)
+	})
+	t.Run("refuses a linked session directory", func(t *testing.T) {
+		target := t.TempDir()
+		writeRecord(t, target, `{"id":"sess_abc"}`)
+		dir := filepath.Join(t.TempDir(), "sess_abc")
+		if err := os.Symlink(target, dir); err != nil {
+			t.Fatal(err)
 		}
+		refused(t, dir)
 	})
 }
 
@@ -42,8 +59,20 @@ func TestReadSessionRecord_refusesFIFOWithoutBlocking(t *testing.T) {
 	if err := syscall.Mkfifo(filepath.Join(dir, kirocli.SessionRecordName), 0o600); err != nil {
 		t.Skipf("mkfifo: %v", err)
 	}
-	_, err := kirocli.ReadSessionRecord(dir)
-	if err == nil || errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("ReadSessionRecord(fifo) = %v, want a not-regular error", err)
+	refused(t, dir)
+}
+
+func TestReadSessionRecord_refusesSocket(t *testing.T) {
+	// A short directory keeps the socket path under the sun_path limit.
+	dir, err := os.MkdirTemp("/tmp", "kc")
+	if err != nil {
+		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	l, err := net.Listen("unix", filepath.Join(dir, kirocli.SessionRecordName))
+	if err != nil {
+		t.Skipf("listen: %v", err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+	refused(t, dir)
 }

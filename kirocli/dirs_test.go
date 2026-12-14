@@ -1,8 +1,11 @@
 package kirocli_test
 
 import (
+	"errors"
+	"io/fs"
+	"os"
 	"path/filepath"
-	"slices"
+	"strings"
 	"testing"
 
 	"github.com/cplieger/go/kirocli"
@@ -42,26 +45,75 @@ func TestEnv_DataDir(t *testing.T) {
 	}
 }
 
-func TestEnv_RuntimeRoots(t *testing.T) {
+// install lays out prefix/bin/kiro-cli and returns the binary's path.
+func install(t *testing.T, prefix string) string {
+	t.Helper()
+	bin := filepath.Join(mkdir(t, prefix, "bin"), "kiro-cli")
+	if err := os.WriteFile(bin, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return bin
+}
+
+func TestEnv_RuntimeRoot(t *testing.T) {
 	home, rt := abs(t, "home"), abs(t, "rt")
 	dataRuntime := filepath.Join(home, ".local", "share", "kiro-cli", "runtime")
+	bare := t.TempDir()
+	bareBin := install(t, bare)
+	withLib := t.TempDir()
+	withLibBin := install(t, withLib)
+	lib := mkdir(t, withLib, "lib", "kiro-cli")
+	libFile := t.TempDir()
+	libFileBin := install(t, libFile)
+	mkdir(t, libFile, "lib")
+	if err := os.WriteFile(filepath.Join(libFile, "lib", "kiro-cli"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	tests := map[string]struct {
-		env  kirocli.Env
-		want []string
+		env    kirocli.Env
+		binary string
+		want   string
 	}{
-		"both roots in order":       {kirocli.Env{Home: home, RuntimeDir: rt}, []string{rt, dataRuntime}},
-		"no KIRO_RUNTIME_DIR":       {kirocli.Env{Home: home}, []string{dataRuntime}},
-		"relative KIRO_RUNTIME_DIR": {kirocli.Env{Home: home, RuntimeDir: "relative"}, []string{dataRuntime}},
-		"no data dir":               {kirocli.Env{RuntimeDir: rt}, []string{rt}},
-		"nothing resolves":          {kirocli.Env{}, nil},
+		"KIRO_RUNTIME_DIR over a prefix lib":       {kirocli.Env{Home: home, RuntimeDir: rt}, withLibBin, rt},
+		"KIRO_RUNTIME_DIR without a data dir":      {kirocli.Env{RuntimeDir: rt}, bareBin, rt},
+		"prefix lib over the data dir":             {kirocli.Env{Home: home}, withLibBin, lib},
+		"relative KIRO_RUNTIME_DIR is ignored":     {kirocli.Env{Home: home, RuntimeDir: "relative"}, withLibBin, lib},
+		"data dir without a prefix lib":            {kirocli.Env{Home: home}, bareBin, dataRuntime},
+		"data dir when prefix lib is not a folder": {kirocli.Env{Home: home}, libFileBin, dataRuntime},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
-			if got := tt.env.RuntimeRoots(); !slices.Equal(got, tt.want) {
-				t.Errorf("RuntimeRoots() = %q, want %q", got, tt.want)
+			got, err := tt.env.RuntimeRoot(tt.binary)
+			if err != nil || got != tt.want {
+				t.Errorf("RuntimeRoot() = %q, %v; want %q", got, err, tt.want)
 			}
 		})
 	}
+	refuse := map[string]struct {
+		env    kirocli.Env
+		binary string
+	}{
+		"relative binary":    {kirocli.Env{Home: home, RuntimeDir: rt}, "kiro-cli"},
+		"no data dir":        {kirocli.Env{}, bareBin},
+		"binary not present": {kirocli.Env{Home: home}, filepath.Join(bare, "absent-bin", "kiro-cli")},
+	}
+	for name, tt := range refuse {
+		t.Run("refuses "+name, func(t *testing.T) {
+			got, err := tt.env.RuntimeRoot(tt.binary)
+			if err == nil {
+				t.Fatalf("RuntimeRoot() = %q, want an error", got)
+			}
+			if strings.Contains(err.Error(), "absent-bin") {
+				t.Errorf("error %q holds the path", err)
+			}
+		})
+	}
+	t.Run("a missing binary matches fs.ErrNotExist", func(t *testing.T) {
+		_, err := kirocli.Env{Home: home}.RuntimeRoot(filepath.Join(bare, "absent-bin", "kiro-cli"))
+		if !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("RuntimeRoot(missing) = %v, want fs.ErrNotExist", err)
+		}
+	})
 }
 
 func TestEnvFromOS(t *testing.T) {

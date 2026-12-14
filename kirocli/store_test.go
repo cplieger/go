@@ -60,15 +60,14 @@ func TestSessionDirs(t *testing.T) {
 			t.Errorf("SessionDirs = %q, %v; want %q", got, err, []string{a, b})
 		}
 	})
-	t.Run("counts an entry that is not a directory", func(t *testing.T) {
+	t.Run("skips an entry that is not a directory", func(t *testing.T) {
 		store := t.TempDir()
-		p := filepath.Join(mkdir(t, store, "bucket"), liveID)
-		if err := os.WriteFile(p, nil, 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(mkdir(t, store, "bucket"), liveID), nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
 		got, err := kirocli.SessionDirs(store, id)
-		if err != nil || !slices.Equal(got, []string{p}) {
-			t.Errorf("SessionDirs = %q, %v; want %q", got, err, []string{p})
+		if err != nil || len(got) != 0 {
+			t.Errorf("SessionDirs = %q, %v; want none", got, err)
 		}
 	})
 	t.Run("skips the cli directory and files in the store", func(t *testing.T) {

@@ -1,5 +1,4 @@
-// Package kirocli reads kiro-cli's on-disk session store and finds its data and runtime directories, using only the
-// standard library.
+// Package kirocli reads kiro-cli's on-disk session store and finds its data and runtime directories.
 //
 // A session id comes from a file or a request, so it is untrusted until [ParseSessionID] admits it. A [SessionID] is
 // the only form of an id any function here joins into a path, and its zero value is refused, so no unchecked id
@@ -12,9 +11,9 @@
 //	<kiro home>/sessions/cli/
 //
 // where a bucket is one directory per workspace and cli holds sidecar files. [SessionDirs] finds a session in every
-// bucket and [ReadSessionRecord] reads its record as kiro-cli loads it.
+// bucket and [ReadSessionRecord] reads its record as kiro-cli loads it, refusing a link where kiro-cli does.
 //
-// [Env] resolves kiro-cli's data directory and its runtime roots on Linux, in the order kiro-cli tries them.
+// [Env] resolves kiro-cli's data directory and its runtime root on Linux, in the order kiro-cli tries them.
 //
 // Every error carries a fixed reason and at most an errno, never a path or an id, so a log line cannot leak either.
 package kirocli

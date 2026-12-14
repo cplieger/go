@@ -1,12 +1,13 @@
 package kirocli
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
-	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
+
+	"github.com/cplieger/go/filesafe"
 )
 
 // MaxSessionRecordBytes bounds a session.json read. A real one is a few KiB to tens of KiB, most of it steering
@@ -14,12 +15,13 @@ import (
 const MaxSessionRecordBytes = 1 << 20
 
 var (
-	errRecordNotObject  = errors.New("kirocli: session record is not a JSON object")
-	errRecordID         = errors.New("kirocli: session record names no session id")
-	errRecordMember     = errors.New("kirocli: session record member has the wrong type")
-	errRecordDangling   = errors.New("kirocli: session record is a link to nothing")
-	errRecordNotRegular = errors.New("kirocli: session record is not a regular file")
-	errRecordTooLarge   = errors.New("kirocli: session record is too large")
+	errRecordNotObject   = errors.New("kirocli: session record is not a JSON object")
+	errRecordID          = errors.New("kirocli: session record names no session id")
+	errRecordLink        = errors.New("kirocli: session record is a link")
+	errRecordNotRegular  = errors.New("kirocli: session record is not a regular file")
+	errRecordTooLarge    = errors.New("kirocli: session record is too large")
+	errSessionDirNotAbs  = errors.New("kirocli: session directory is not an absolute path")
+	errSessionDirNotReal = errors.New("kirocli: session directory is a link or not a directory")
 )
 
 // SessionRecord is what a reader of the session store takes from a session.json.
@@ -31,95 +33,85 @@ type SessionRecord struct {
 }
 
 // DecodeSessionRecord decodes a session.json the way kiro-cli reads it: exact member names with no case folding, and
-// the last of duplicate members wins. "id" must pass [ParseSessionID]. Any other member may be absent or null, and a
-// present member of the wrong type is an error.
+// the last of duplicate members wins. "id" must be a string that passes [ParseSessionID]. Every other field is left
+// zero when its member is absent, null or of another type, so a change to one member costs a reader only that field.
 func DecodeSessionRecord(data []byte) (SessionRecord, error) {
 	var top map[string]json.RawMessage
-	if json.Unmarshal(data, &top) != nil {
+	if json.Unmarshal(data, &top) != nil || top == nil {
 		return SessionRecord{}, errRecordNotObject
 	}
-	var raw string
-	if member(top, "id", &raw) != nil {
-		return SessionRecord{}, errRecordID
-	}
-	id, err := ParseSessionID(raw)
+	id, err := ParseSessionID(value[string](top, "id"))
 	if err != nil {
 		return SessionRecord{}, errRecordID
 	}
-	rec := SessionRecord{ID: id}
-	workflow, err := object(top, "_meta", "kiro", "workflow")
+	workflow := top
+	for _, key := range []string{"_meta", "kiro", "workflow"} {
+		workflow = value[map[string]json.RawMessage](workflow, key)
+	}
+	return SessionRecord{
+		ID:             id,
+		Title:          value[string](top, "title"),
+		WorkflowID:     value[string](workflow, "workflowId"),
+		WorkspacePaths: value[[]string](top, "workspacePaths"),
+	}, nil
+}
+
+// value decodes obj[key] as a T, or returns T's zero value when the member is absent, null or of another type.
+func value[T any](obj map[string]json.RawMessage, key string) T {
+	var v T
+	if raw, ok := obj[key]; ok && json.Unmarshal(raw, &v) != nil {
+		var zero T
+		return zero
+	}
+	return v
+}
+
+// ReadSessionRecord reads sessionDir's session.json the way kiro-cli loads it, then [DecodeSessionRecord]. sessionDir
+// must be an absolute path to a real directory, not a link; session.json must be a regular file, not a link, of at
+// most [MaxSessionRecordBytes]. A FIFO in its place does not block the read. A missing directory or record matches
+// fs.ErrNotExist, and a link to nothing does not. Errors carry a fixed reason and at most an errno, never the path.
+func ReadSessionRecord(ctx context.Context, sessionDir string) (SessionRecord, error) {
+	if !filepath.IsAbs(sessionDir) {
+		return SessionRecord{}, errSessionDirNotAbs
+	}
+	fi, err := os.Lstat(sessionDir)
 	if err != nil {
-		return SessionRecord{}, err
+		return SessionRecord{}, fail("session directory unreadable", err)
 	}
-	for _, err := range []error{
-		member(top, "title", &rec.Title),
-		member(top, "workspacePaths", &rec.WorkspacePaths),
-		member(workflow, "workflowId", &rec.WorkflowID),
-	} {
-		if err != nil {
-			return SessionRecord{}, err
-		}
+	if !fi.IsDir() {
+		return SessionRecord{}, errSessionDirNotReal
 	}
-	return rec, nil
-}
-
-// object follows path through nested objects; nil when a member on it is absent or null.
-func object(obj map[string]json.RawMessage, path ...string) (map[string]json.RawMessage, error) {
-	for _, key := range path {
-		var next map[string]json.RawMessage
-		if err := member(obj, key, &next); err != nil || next == nil {
-			return nil, err
-		}
-		obj = next
-	}
-	return obj, nil
-}
-
-// member decodes obj[key] into dst, leaving dst alone when the member is absent or null.
-func member(obj map[string]json.RawMessage, key string, dst any) error {
-	raw, ok := obj[key]
-	if !ok {
-		return nil
-	}
-	if json.Unmarshal(raw, dst) != nil {
-		return errRecordMember
-	}
-	return nil
-}
-
-// ReadSessionRecord reads sessionDir's session.json the way kiro-cli loads it: links followed, a regular file only,
-// at most [MaxSessionRecordBytes], then [DecodeSessionRecord]. A missing record matches fs.ErrNotExist and a link to
-// nothing does not. Errors carry a fixed reason and at most an errno, never the path.
-func ReadSessionRecord(sessionDir string) (SessionRecord, error) {
-	data, err := readRecord(filepath.Join(sessionDir, SessionRecordName))
+	data, err := readRecord(ctx, filepath.Join(sessionDir, SessionRecordName))
 	if err != nil {
 		return SessionRecord{}, err
 	}
 	return DecodeSessionRecord(data)
 }
 
-func readRecord(path string) ([]byte, error) {
-	f, err := openRecord(path)
+func readRecord(ctx context.Context, path string) ([]byte, error) {
+	f, _, err := filesafe.OpenRegularNoFollow(path)
 	if err != nil {
-		if _, lerr := os.Lstat(path); errors.Is(err, fs.ErrNotExist) && lerr == nil {
-			return nil, errRecordDangling
-		}
-		return nil, fail("session record unopenable", err)
+		return nil, recordError(ctx, "session record unopenable", err)
 	}
 	defer func() { _ = f.Close() }() // read-only
-	fi, err := f.Stat()
+	data, err := filesafe.ReadBoundedFile(ctx, f, MaxSessionRecordBytes)
 	if err != nil {
-		return nil, fail("session record unreadable", err)
-	}
-	if !fi.Mode().IsRegular() {
-		return nil, errRecordNotRegular
-	}
-	data, err := io.ReadAll(io.LimitReader(f, MaxSessionRecordBytes+1))
-	if err != nil {
-		return nil, fail("session record unreadable", err)
-	}
-	if len(data) > MaxSessionRecordBytes {
-		return nil, errRecordTooLarge
+		return nil, recordError(ctx, "session record unreadable", err)
 	}
 	return data, nil
+}
+
+// recordError maps a filesafe refusal to a fixed reason, since filesafe's errors render the path.
+func recordError(ctx context.Context, reason string, err error) error {
+	switch {
+	case errors.Is(err, filesafe.ErrSymlinkTarget):
+		return errRecordLink
+	case errors.Is(err, filesafe.ErrNotRegular):
+		return errRecordNotRegular
+	case errors.Is(err, filesafe.ErrFileTooLarge):
+		return errRecordTooLarge
+	case ctx.Err() != nil && errors.Is(err, ctx.Err()):
+		return ctx.Err()
+	}
+	return fail(reason, err)
 }

@@ -31,9 +31,10 @@ func SessionDir(bucketDir string, id SessionID) (string, error) {
 	return filepath.Join(bucketDir, id.s), nil
 }
 
-// SessionDirs returns sessionsDir/<bucket>/id for every bucket holding an entry named id, in bucket name order. A
-// bucket is a real directory, not a link, other than [CLIDirName]; an entry Lstat cannot read is passed over. It
-// refuses the zero id, and its only other error is the store's listing.
+// SessionDirs returns sessionsDir/<bucket>/id for every bucket holding a directory named id, in bucket name order, as
+// kiro-cli finds a session. A bucket and a session directory are each a real directory, not a link, and [CLIDirName]
+// is not a bucket; an entry Lstat cannot read is passed over. It refuses the zero id, and its only other error is the
+// store's listing.
 func SessionDirs(sessionsDir string, id SessionID) ([]string, error) {
 	if id == (SessionID{}) {
 		return nil, errZeroSessionID
@@ -48,7 +49,7 @@ func SessionDirs(sessionsDir string, id SessionID) ([]string, error) {
 			continue
 		}
 		p := filepath.Join(sessionsDir, b.Name(), id.s)
-		if _, err := os.Lstat(p); err == nil {
+		if fi, err := os.Lstat(p); err == nil && fi.IsDir() {
 			out = append(out, p)
 		}
 	}

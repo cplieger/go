@@ -8,8 +8,9 @@ import (
 // SessionIDPrefix starts every session id kiro-cli writes, so a directory name without it is not a session.
 const SessionIDPrefix = "sess_"
 
-// maxSessionIDBytes bounds a whole id, prefix included. 255 is NAME_MAX, the longest single directory entry, and an
-// id names a directory in the session store.
+// maxSessionIDBytes bounds a whole id, prefix included, at NAME_MAX, so an id is always one valid directory entry name
+// in the session store. A name built from an id plus a suffix, such as a sidecar file, can pass NAME_MAX for an id
+// near the bound.
 const maxSessionIDBytes = 255
 
 var errInvalidSessionID = errors.New("kirocli: not a session id")

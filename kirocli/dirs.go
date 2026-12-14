@@ -1,8 +1,14 @@
 package kirocli
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+)
+
+var (
+	errBinaryNotAbs = errors.New("kirocli: kiro-cli binary path is not absolute")
+	errNoDataDir    = errors.New("kirocli: kiro-cli data directory is unresolved")
 )
 
 // Env holds the environment kiro-cli resolves its data and runtime directories from.
@@ -34,16 +40,32 @@ func (e Env) DataDir() (dir string, ok bool) {
 	return "", false
 }
 
-// RuntimeRoots returns every directory kiro-cli may unpack a version's runtime into, in the order it tries them:
-// RuntimeDir when absolute (kiro-cli ignores a relative one), then the data directory's runtime/, which kiro-cli
-// falls back to when it cannot write the first. A reader looks in each, since either may hold the runtime.
-func (e Env) RuntimeRoots() []string {
-	var roots []string
+// RuntimeRoot returns the root kiro-cli unpacks a version's runtime into, the first of: RuntimeDir when absolute
+// (kiro-cli ignores a relative one); lib/kiro-cli under the prefix of binary, the absolute path of the kiro-cli that
+// runs, when that is a directory; the data directory's runtime/. The prefix is the parent of the directory holding
+// binary once its links are resolved, as kiro-cli finds its own executable.
+//
+// When kiro-cli cannot write the root it picked, it unpacks into the data directory itself instead, with node and
+// kas/ at its top; RuntimeRoot does not report that fallback.
+func (e Env) RuntimeRoot(binary string) (string, error) {
+	if !filepath.IsAbs(binary) {
+		return "", errBinaryNotAbs
+	}
 	if filepath.IsAbs(e.RuntimeDir) {
-		roots = append(roots, filepath.Clean(e.RuntimeDir))
+		return filepath.Clean(e.RuntimeDir), nil
 	}
-	if data, ok := e.DataDir(); ok {
-		roots = append(roots, filepath.Join(data, "runtime"))
+	exe, err := filepath.EvalSymlinks(binary)
+	if err != nil {
+		return "", fail("kiro-cli binary unresolvable", err)
 	}
-	return roots
+	lib := filepath.Join(filepath.Dir(filepath.Dir(exe)), "lib", "kiro-cli")
+	// kiro-cli takes any failure to stat lib as "not a directory".
+	if fi, err := os.Stat(lib); err == nil && fi.IsDir() {
+		return lib, nil
+	}
+	data, ok := e.DataDir()
+	if !ok {
+		return "", errNoDataDir
+	}
+	return filepath.Join(data, "runtime"), nil
 }

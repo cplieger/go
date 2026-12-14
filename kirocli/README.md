@@ -4,16 +4,16 @@
 
 kirocli lets your Go app read kiro-cli's session store and find kiro-cli's data and runtime directories, with one session id check that every path passes through.
 
-It replaces the hand-written id check, store walk and directory lookup an app writes when it sits beside kiro-cli. It uses only the standard library and is licensed under Apache-2.0.
+It replaces the hand-written id check, store walk and directory lookup an app writes when it sits beside kiro-cli. Its only dependency is the sibling `filesafe` module, and it is licensed under Apache-2.0.
 
 ## Why use it
 
 kirocli is built for code that turns a session id from outside into a path in kiro-cli's store.
 
-- `ParseSessionID` is the only way to build a `SessionID`, and every function that builds a path takes one.
+- `ParseSessionID` is the only way to build a `SessionID`, and every function that joins an id into a path takes one.
 - It admits `sess_` and then one or more of `A-Z`, `a-z`, `0-9`, `-` and `_`, at most 255 bytes, the longest name a directory entry can have. So `sess_../..` never becomes a path.
-- `ReadSessionRecord` reads a `session.json` as kiro-cli loads it, and on Unix a FIFO in its place does not block the read.
-- `Env.RuntimeRoots` returns every runtime directory kiro-cli may use, in the order it tries them, so a reader misses neither.
+- `ReadSessionRecord` reads a `session.json` as kiro-cli loads it. It refuses a link, and a FIFO does not block it.
+- `Env.RuntimeRoot` picks the runtime directory in the order kiro-cli tries them, `lib/kiro-cli` beside the binary included.
 - Every error carries a fixed reason and at most an errno, never a path or an id.
 
 Consider `os.ReadDir` and `encoding/json` alone if your app only lists the store and never joins an id it received into a path.
@@ -39,7 +39,7 @@ if err != nil {
     return err
 }
 for _, dir := range dirs {
-    rec, err := kirocli.ReadSessionRecord(dir)
+    rec, err := kirocli.ReadSessionRecord(ctx, dir)
     if err != nil {
         continue
     }
@@ -47,13 +47,14 @@ for _, dir := range dirs {
 }
 ```
 
-Find kiro-cli's runtime directories from the process environment:
+Find the runtime directory of the kiro-cli at an absolute `binary` path, from the process environment:
 
 ```go
-for _, root := range kirocli.EnvFromOS().RuntimeRoots() {
-    entries, err := os.ReadDir(root)
-    // ...
+root, err := kirocli.EnvFromOS().RuntimeRoot(binary)
+if err != nil {
+    return err
 }
+entries, err := os.ReadDir(root)
 ```
 
 `ExampleParseSessionID` on pkg.go.dev is runnable, and `go test` keeps it true.
@@ -63,18 +64,18 @@ for _, root := range kirocli.EnvFromOS().RuntimeRoots() {
 - `SessionID` is a checked id, built only by `ParseSessionID`. Its zero value is refused everywhere.
 - `SessionIDPrefix` is `sess_`, for a cheap name filter before the check.
 - `SessionsDirName`, `CLIDirName`, `WorkflowsDirName`, `SessionRecordName` and `RunStateName` name the store's layout.
-- `SessionDir` returns a session's directory in one bucket, and `SessionDirs` finds it in every bucket, `cli` excluded.
+- `SessionDir` returns a session's directory in one bucket, and `SessionDirs` finds it in every bucket, `cli` and links excluded.
 - `SessionRecord` holds a record's `ID`, `Title`, `WorkflowID` and `WorkspacePaths`.
-- `DecodeSessionRecord` decodes a record and checks its `id`. `ReadSessionRecord` reads one, at most `MaxSessionRecordBytes`, and a missing record matches `fs.ErrNotExist`.
+- `DecodeSessionRecord` decodes a record and checks its `id`, leaving any other field zero when its member has another type. `ReadSessionRecord` reads one from an absolute session directory, at most `MaxSessionRecordBytes`, and a missing record matches `fs.ErrNotExist`.
 - `Env` holds `HOME`, `XDG_DATA_HOME` and `KIRO_RUNTIME_DIR`, and `EnvFromOS` reads them.
 - `Env.DataDir` returns `$XDG_DATA_HOME/kiro-cli` when that is absolute, else `$HOME/.local/share/kiro-cli`, as kiro-cli does.
-- `Env.RuntimeRoots` returns an absolute `KIRO_RUNTIME_DIR`, then the data directory's `runtime`.
+- `Env.RuntimeRoot` returns an absolute `KIRO_RUNTIME_DIR`, else `lib/kiro-cli` under the binary's prefix when that is a directory, else the data directory's `runtime`.
 
 The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/kirocli).
 
 ## Unsupported by design
 
-kirocli builds no path from a workflow id, because a workflow id has no check here yet. It names the layout, so your code can find run state in a directory it listed. It does not check a bucket name, because a bucket name comes from listing the store, never from outside. It resolves the Linux layout only, since kiro-cli's macOS and Windows directories differ. It does not launch kiro-cli or read its release files.
+kirocli builds no path from a workflow id, because a workflow id has no check here yet. It names the layout, so your code can find run state in a directory it listed. It does not check a bucket name, because a bucket name comes from listing the store, never from outside. It resolves the Linux layout only, since kiro-cli's macOS and Windows directories differ. It does not report the data directory kiro-cli unpacks into when it cannot write the runtime directory. It does not launch kiro-cli or read its release files.
 
 ## Contributing
 
