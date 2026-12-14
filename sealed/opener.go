@@ -19,7 +19,8 @@ const readTries = 3
 // OpenKeyFileReadOnly read it: the current key and, during a rotation, the
 // previous one. It has the open half of a Sealer, with the same answers, so
 // a store that only opens takes either through one interface, and it seals
-// nothing. The zero Opener and a nil *Opener hold no key: every call
+// nothing. An Opener OpenKeyFileReadOnly returns always holds the file's
+// current key. The zero Opener and a nil *Opener hold no key: every call
 // answers ErrNoKey. An Opener is safe for concurrent use, and no printer
 // shows its keys.
 type Opener struct {
@@ -30,10 +31,10 @@ type Opener struct {
 // for a process that only opens values while another holds the file. It
 // takes no lease and writes nothing: no lock file, no key file, no
 // directory. It answers ErrNoKey where no file is, and refuses a key file,
-// key directory or lock file as OpenKeyFile does, with the same errors. A
-// missing lock file is no refusal, and a writer's rename during the read
-// is read again. Its Opener keeps the keys it read: a
-// key the file gains later is not in it, so open again after a rotation.
+// key directory or lock file as OpenKeyFile does, with the same errors, but
+// a missing lock file passes. A file renamed into place during the read is
+// read up to three times, then answers an error matching filesafe.ErrRaced.
+// Its Opener keeps the keys it read, so open again after a rotation.
 func OpenKeyFileReadOnly(ctx context.Context, path string) (*Opener, error) {
 	path, err := keyPath(path)
 	if err != nil {
@@ -77,7 +78,7 @@ func checkLockFile(root *os.Root, path string) error {
 	case errors.Is(err, fs.ErrNotExist):
 		return nil
 	case err != nil:
-		return unlessGone(path, err, leaseErr(lockPath, err))
+		return leaseErr(lockPath, err)
 	}
 	if refusal := lockFileRefusal(fi); refusal != nil {
 		return pathErr(lockFileAt(lockPath), refusal)

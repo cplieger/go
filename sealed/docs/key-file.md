@@ -46,9 +46,9 @@ A `KeyFile` that holds a key holds an exclusive lease on the lock file, from `Op
 
 A process that only opens values while the app holds the file, such as a git credential helper, opens it with `OpenKeyFileReadOnly`. It reads the file once, takes no lease and writes nothing, not even a lock file. Where no key file is, it answers `ErrNoKey`. It refuses an unsafe key file, key directory or lock file with the errors `OpenKeyFile` gives. A missing lock file passes, because only the process that takes the lease needs one.
 
-Its `Opener` has the `Sealer`'s `Open` and `OpenAtRest`, under the keys the file held at the read. Open the file again after a rotation. The `Opener` cannot seal. `admin retire-key` waits out the longest ttl of the processes that hold the lease, from their `WithLongestTTL`, so a value sealed elsewhere could outlive the key a retire removes.
+Its `Opener` has the `Sealer`'s `Open` and `OpenAtRest`, under the keys the file held at the read. An `Opener` it returns always holds the file's current key, so a store that only opens checks that the `Opener` is not nil. Open the file again after a rotation. The `Opener` cannot seal. `admin retire-key` waits out the longest ttl of the processes that hold the lease, from their `WithLongestTTL`, so a value sealed elsewhere could outlive the key a retire removes.
 
-A read during a rotation finds the old file or the new one whole, since every write renames a new file into place. A read that finds the file replaced between its check and its open reads it again, up to three times.
+A read during a rotation finds the old file or the new one whole, since every write renames a new file into place. A read that finds the file replaced between its check and its open reads it again, up to three times. If the third read still finds it replaced, the open fails with an error matching `filesafe.ErrRaced`. Open it again.
 
 ## Rotating keys
 

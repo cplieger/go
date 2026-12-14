@@ -282,9 +282,10 @@ func openRing(ctx context.Context, root *os.Root, path string) (r *ring, at os.F
 	return r, at, nil
 }
 
-// readRing checks the key directory again, since a lease wait has no
-// bound, and that root is still the directory it names, then reads the key
-// file through root. A nil ring with no error is a key file gone.
+// readRing checks the key directory again, since it may have changed after
+// the caller's first look (OpenKeyFile waits for the lease in between), and
+// that root is still the directory it names, then reads the key file
+// through root. A nil ring with no error is a key file gone.
 func readRing(ctx context.Context, root *os.Root, path string) (*ring, keyBytes, error) {
 	dir := filepath.Dir(path)
 	if err := checkPrivateDir(dir); err != nil {
