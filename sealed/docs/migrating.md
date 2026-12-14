@@ -4,7 +4,7 @@ This page lists, newest first, what each release of sealed changed in its answer
 
 ## Upgrading to v2.0.0-dev.6
 
-Key-file errors no longer hold a path in their text. Each is a `*sealed.Error` whose message is the class, the file and the operating system's reason, with the path behind `Path()`. `errors.Is` and `errors.As` match as before, so code that branches on errors needs no change.
+Key-file errors no longer hold a path in their text. Each is a `*sealed.Error` whose message is the class, the file and the operating system's reason, with the path behind `Path()`. `errors.Is` and `errors.As` match as before, so error-matching code needs no change.
 
 1. Where the app logs or shows a key-file error, log its own setting's name beside it, such as `KEY_PATH`, or read `Path()` when an operator needs the path.
 2. Update any test or alert that matches an error's text. The new texts, where `<reason>` is the operating system's, such as `permission denied`, or a fixed phrase such as `mode grants group or other access`:
@@ -19,7 +19,7 @@ Key-file errors no longer hold a path in their text. Each is a `*sealed.Error` w
    - `sealed: key file: <reason>`, `sealed: lock file: <reason>`, `sealed: key directory: <reason>`, `sealed: rotation directory: <reason>`, `sealed: rotation directory: record: <reason>` and `sealed: rotation directory: copy <name>: <reason>` for a failure with no sentinel, such as `sealed: key file: read-only file system`. A file cut short or changed during its read answers `sealed: key file: cut short during the read` or `sealed: key file: changed during the read`.
    - `sealed: key file: file already closed` for a call that `Close` overtook, and `sealed: key file: empty path`, `sealed: key file: not absolute: unsafe path` or `sealed: key file: contains a NUL byte: unsafe path` for a path `OpenKeyFile` refuses.
    - On Windows, AIX and Solaris, `sealed: key file not private: <why this system is refused>: file modes are not supported on this platform`.
-3. For a key directory or lock file failure, `Path()` returns that file's path, not the key file's.
+3. For a key directory, lock file, rotation directory, record or copy failure, `Path()` returns its path, not the key file's.
 
 ## Upgrading to v2.0.0-dev.2
 
