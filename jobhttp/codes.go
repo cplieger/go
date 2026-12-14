@@ -3,7 +3,6 @@ package jobhttp
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/http"
 	"reflect"
 	"time"
@@ -134,12 +133,35 @@ var errUnnamed = errors.New("jobhttp: an error no code of the row names")
 // storeRefusal answers a failed Records call as ErrStoreUnavailable, which
 // owner answers store_unavailable once no sentinel the error carries
 // answers a code of the row: every other error of the store is a fault of
-// it. A context error stays as it is, the request's own ending.
+// it. An exact context error stays as it is, the request's own ending; a
+// decorated one keeps only its class. The answer never renders the store's
+// text, which can name its file.
 func storeRefusal(err error) error {
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+	switch {
+	case err == context.Canceled, err == context.DeadlineExceeded: //nolint:errorlint // only the bare sentinel passes through
 		return err
+	case errors.Is(err, context.Canceled):
+		return storeError{class: context.Canceled, err: err}
+	case errors.Is(err, context.DeadlineExceeded):
+		return storeError{class: context.DeadlineExceeded, err: err}
 	}
-	return fmt.Errorf("%w: %w", scheduler.ErrStoreUnavailable, err)
+	return storeError{class: scheduler.ErrStoreUnavailable, err: err}
+}
+
+// storeError carries a store's error to owner's entries by errors.Is and
+// errors.As under its class, never as an *httpwire.Error, and renders only
+// the class.
+type storeError struct{ class, err error }
+
+func (e storeError) Error() string { return e.class.Error() }
+
+func (e storeError) Is(target error) bool { return target == e.class || errors.Is(e.err, target) } //nolint:errorlint // class is a sentinel
+
+func (e storeError) As(target any) bool {
+	if _, ok := target.(**httpwire.Error); ok {
+		return false
+	}
+	return errors.As(e.err, target)
 }
 
 // running is a start's refusal when the scheduler answered it with another
