@@ -2,6 +2,12 @@
 
 This page lists, newest first, what each breaking release of webbundle asks you to change. Do the edits of every release between your version and the new one, oldest first.
 
+## Upgrading to v1.0.0-dev.55
+
+`Build` refuses an element of the mark, a tile, the maskable or monochrome art, or a shortcut's icon that sets one property both as an attribute and inside its `style` attribute, such as `fill="currentColor"` beside `style="fill:none"`. The PNGs and the SVG tab icon could draw such an element differently.
+
+1. If `Build` fails with `sets <property> both as an attribute and in its style`, open the named file and element, keep the `style` declaration (the value a browser shows), and delete the matching attribute.
+
 ## Upgrading to v1.0.0-dev.54
 
 The tab's SVG icon is now the `any` tile in vector form, `assets/icon-any-<hash>.svg`, so it reads on a dark tab strip; the mark no longer ships as `assets/<mark name>-<hash>.svg`.
