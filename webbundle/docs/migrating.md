@@ -2,6 +2,12 @@
 
 This page lists, newest first, what each breaking release of webbundle asks you to change. Do the edits of every release between your version and the new one, oldest first.
 
+## Upgrading to v1.0.0-dev.54
+
+The tab's SVG icon is now the `any` tile in vector form, `assets/icon-any-<hash>.svg`, so it reads on a dark tab strip; the mark no longer ships as `assets/<mark name>-<hash>.svg`.
+
+1. Search your app's code, tests and service worker for the mark's served file name, such as `/assets/mark-`, and drop each use: `Build` writes the tab SVG's URL into every shell's head. A test that reads the tab icon reads the `rel="icon"` `type="image/svg+xml"` link instead.
+
 ## Upgrading to v1.0.0-dev.45
 
 `Build` now draws every icon from one SVG mark, writes the manifest from Go fields, writes the head block into every shell and can open the service worker entry with `CP_BUILD`. `Config.Brand`, `Config.ThemeColor` and `Config.Manifest` are required on every build. `Config.Icon`, `Config.IconPNGs`, `IconPNG`, `IconPurpose`, `PurposeAny`, `PurposeMaskable` and `PurposeMonochrome` are gone, and `Config.Manifest` is a struct instead of a file name, so a bundle program that sets any of them stops compiling until these edits are done, in this order:

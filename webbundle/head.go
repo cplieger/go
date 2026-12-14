@@ -46,8 +46,8 @@ func headBlock(theme *ThemeColor, icons *iconSet) []html.Token {
 		meta(html.Attribute{Key: nameAttr, Val: metaThemeColor}, html.Attribute{Key: mediaAttr, Val: "(prefers-color-scheme: light)"}, html.Attribute{Key: contentAttr, Val: theme.Light.Shell}),
 		meta(html.Attribute{Key: nameAttr, Val: metaThemeColor}, html.Attribute{Key: mediaAttr, Val: "(prefers-color-scheme: dark)"}, html.Attribute{Key: contentAttr, Val: theme.Dark.Shell}),
 		meta(html.Attribute{Key: nameAttr, Val: metaStatusBarStyle}, html.Attribute{Key: contentAttr, Val: "default"}),
-		link(html.Attribute{Key: relAttr, Val: relIcon}, html.Attribute{Key: hrefAttr, Val: icons.mark}, html.Attribute{Key: typeAttr, Val: "image/svg+xml"}),
-		link(html.Attribute{Key: relAttr, Val: relIcon}, html.Attribute{Key: hrefAttr, Val: icons.tab}, sizes(tabIcon), html.Attribute{Key: typeAttr, Val: "image/png"}),
+		link(html.Attribute{Key: relAttr, Val: relIcon}, html.Attribute{Key: hrefAttr, Val: icons.tabSVG}, html.Attribute{Key: typeAttr, Val: "image/svg+xml"}),
+		link(html.Attribute{Key: relAttr, Val: relIcon}, html.Attribute{Key: hrefAttr, Val: icons.tabPNG}, sizes(tabIcon), html.Attribute{Key: typeAttr, Val: "image/png"}),
 		link(html.Attribute{Key: relAttr, Val: relTouchIcon}, html.Attribute{Key: hrefAttr, Val: icons.touch}, sizes(touchIcon)),
 		link(html.Attribute{Key: relAttr, Val: relManifest}, html.Attribute{Key: hrefAttr, Val: icons.manifest}),
 	}

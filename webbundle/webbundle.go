@@ -36,8 +36,8 @@ type Config struct {
 	Packages       []string // npm packages a bundle may include; nil is ["@cplieger/*"]
 }
 
-// Brand is the app's mark and the fill behind it. Every icon PNG is drawn
-// from it; docs/icons.md gives each composition.
+// Brand is the app's mark and the fill behind it. Every icon is drawn from
+// it; docs/icons.md gives each composition.
 type Brand struct {
 	Mark       string // required: an SVG under Src, one shape drawn in currentColor
 	Tile       string // optional: an SVG under Src drawn full-bleed in place of the generated tile

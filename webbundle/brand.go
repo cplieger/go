@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"image/color"
 	"io"
+	"iter"
 	"math"
 	"os"
 	"path"
@@ -32,9 +33,11 @@ const (
 // outside the file, so an icon drawn from one would not be the art as shown.
 var refusedSVGElements = []string{"text", "filter", "mask", "clipPath", "image", "foreignObject", "style"}
 
+const fillProperty = "fill"
+
 // paintProperties are the colour properties a single-colour mark may set
 // only to currentColor or none.
-var paintProperties = []string{"fill", "stroke", "color", "stop-color"}
+var paintProperties = []string{fillProperty, "stroke", "color", "stop-color"}
 
 // checkSVG checks the SVG body read from file for field before anything is
 // drawn: the size cap, the root and its view box, the refused elements,
@@ -153,21 +156,27 @@ func checkSVGAttr(elem string, a xml.Attr, mark bool) error {
 	return nil
 }
 
-// checkStyle reads a style attribute as oksvg does (icon_cursor.go
-// PushState): split on ';', each part at its first ':', both sides trimmed,
-// the name compared case-insensitively, a part with no ':' ignored.
 func checkStyle(elem, style string, mark bool) error {
-	for decl := range strings.SplitSeq(style, ";") {
-		name, value, ok := strings.Cut(decl, ":")
-		if !ok {
-			continue
-		}
-		name, value = strings.ToLower(strings.TrimSpace(name)), strings.TrimSpace(value)
+	for name, value := range styleDeclarations(style) {
 		if err := checkPaint(name, value, mark); err != nil {
 			return fmt.Errorf("<%s> style declaration %q %w", elem, name+":"+value, err)
 		}
 	}
 	return nil
+}
+
+// styleDeclarations reads a style attribute as oksvg does (icon_cursor.go
+// PushState): split on ';', each part at its first ':', both sides trimmed,
+// the name lower-cased, a part with no ':' ignored.
+func styleDeclarations(style string) iter.Seq2[string, string] {
+	return func(yield func(string, string) bool) {
+		for decl := range strings.SplitSeq(style, ";") {
+			name, value, ok := strings.Cut(decl, ":")
+			if ok && !yield(strings.ToLower(strings.TrimSpace(name)), strings.TrimSpace(value)) {
+				return
+			}
+		}
+	}
 }
 
 // checkPaint checks one property's value: currentColor spelled exactly, no

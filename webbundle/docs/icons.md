@@ -36,23 +36,23 @@ Each composition is drawn on a square canvas of the output size. "Fit" scales th
 | `maskable` | 192, 512 | `Fill` full-bleed, the mark fit inside the square inscribed in the centred circle of radius 40% (a box of 56.57% of the side, the [safe zone](https://www.w3.org/TR/appmanifest/#icon-masks)), in the ink colour | the manifest, `"purpose": "maskable"` |
 | `monochrome` | 96, 192, 512 | the mark fit inside a box of 80% of the side on transparency, every pixel white with its alpha kept | 192 and 512 in the manifest, `"purpose": "monochrome"`; 96 is the notification badge |
 | shortcut | 192 | the `any` composition with the shortcut's ui icon in place of the mark | the shortcut's `icons` |
-| the mark | SVG | the mark's bytes unchanged | the tab's `rel="icon"` `type="image/svg+xml"` |
+| `any` as SVG | a view box of 100 | the `any` composition in vector form: a `Fill` rectangle full-bleed, then the mark's root as a nested `<svg>` in the centred 70% box, keeping its view box, with `color` set to the ink | the tab's `rel="icon"` `type="image/svg+xml"` |
 
 - **The ink colour** is black or white, whichever has the higher [WCAG contrast ratio](https://www.w3.org/TR/WCAG21/#dfn-contrast-ratio) with `Fill`, white on a tie. It is the rule CSS [`contrast-color()`](https://drafts.csswg.org/css-color-5/#contrast-color) applies and ui's `--cp-on-brand` uses, and either choice clears 4.5:1 for any `Fill`.
 - **One colour**: the mark is drawn once into an alpha mask and the ink is painted through it, so a shape with no `fill` and one in `currentColor` draw the same.
 - **Opacity**: every `any`, `maskable` and shortcut PNG is opaque, so iOS never shows the 180 px `apple-touch-icon` on a black square.
-- **The tab icon** is the 32 px tile and the SVG mark as drawn. The mark holds no `style`, so it has no dark variant: draw one that reads on light and dark tab strips.
-- **File names**: `assets/icon-any-192-<hash>.png`, `assets/icon-maskable-512-<hash>.png`, `assets/icon-monochrome-96-<hash>.png`, `assets/shortcut-search-192-<hash>.png`, and the mark under its own file's name, such as `assets/mark-<hash>.svg`. Each URL `Build` writes escapes a character a URL reads otherwise, so `brand/mark#1.svg` is linked as `/assets/mark%231-<hash>.svg`. Two builds of one input with one Go, oksvg and rasterx version on one CPU architecture write the same bytes; an amd64 and an arm64 build can draw an edge pixel differently, because Go fuses floating-point multiply-adds on arm64, so each architecture's tree has its own icon and manifest hashes and `CP_BUILD` id.
+- **The tab icon** is the `any` tile twice, as the 32 px PNG and as an SVG, so it reads on a light or dark tab strip in every browser: a favicon is loaded as an image, which no page colour reaches, so a bare mark in `currentColor` would draw black. In the SVG, the mark's `currentColor` is the ink, and a mark whose root sets no `fill` gains `fill="currentColor"`, so a shape with no `fill` is drawn in the ink as in the PNG. Its elements are copied in the SVG namespace, and its root's own `x`, `y`, `width`, `height` and `preserveAspectRatio` are dropped. With `Brand.Tile` set, the tile is nested full-bleed over the `Fill` rectangle instead.
+- **File names**: `assets/icon-any-192-<hash>.png`, `assets/icon-maskable-512-<hash>.png`, `assets/icon-monochrome-96-<hash>.png`, `assets/shortcut-search-192-<hash>.png` and `assets/icon-any-<hash>.svg`. No brand SVG ships as a file of its own. Each URL `Build` writes escapes a character a URL reads otherwise. Two builds of one input with one Go, oksvg and rasterx version on one CPU architecture write the same bytes; an amd64 and an arm64 build can draw an edge pixel differently, because Go fuses floating-point multiply-adds on arm64, so each architecture's tree has its own icon and manifest hashes and `CP_BUILD` id.
 
 `Build` writes no `apple-touch-icon` at 120, 152 or 167 px, no startup image, no `favicon.ico` (`httpserver.SPA` answers it with an empty 204), no `mask-icon`, no `msapplication-*` element or `browserconfig.xml`, no 256 or 384 px icon, and no icon listed as `"any maskable"`: art drawn for the safe zone looks small unmasked, and art drawn to the edge loses its edges under a mask.
 
 ### Overrides
 
-- `Brand.Tile` replaces the `any` composition: the SVG is fit full-bleed over `Fill` and drawn as written, its `currentColor` read as the ink.
+- `Brand.Tile` replaces the `any` composition, in the PNGs and the tab SVG: the SVG is fit full-bleed over `Fill` and drawn as written, its `currentColor` read as the ink.
 - `Brand.Maskable` replaces the `maskable` composition the same way. Keep its art inside the safe zone yourself.
 - `Brand.Monochrome` replaces the silhouette: it is fit inside the same 80% box and only its alpha is kept, so its colours never reach the PNG.
 
-An override is drawn, not shipped, and may hold any colour.
+An override is drawn, not shipped as a file of its own, and may hold any colour.
 
 ## The SVG rules
 
@@ -81,7 +81,7 @@ A shortcut's `Icon` names a `@cplieger/ui` icon, such as `"search"`: the file `n
 <meta name="theme-color" media="(prefers-color-scheme: light)" content="<ThemeColor.Light.Shell>"/>
 <meta name="theme-color" media="(prefers-color-scheme: dark)" content="<ThemeColor.Dark.Shell>"/>
 <meta name="apple-mobile-web-app-status-bar-style" content="default"/>
-<link rel="icon" href="/assets/mark-<hash>.svg" type="image/svg+xml"/>
+<link rel="icon" href="/assets/icon-any-<hash>.svg" type="image/svg+xml"/>
 <link rel="icon" href="/assets/icon-any-32-<hash>.png" sizes="32x32" type="image/png"/>
 <link rel="apple-touch-icon" href="/assets/icon-any-180-<hash>.png" sizes="180x180"/>
 <link rel="manifest" href="/assets/manifest-<hash>.webmanifest"/>

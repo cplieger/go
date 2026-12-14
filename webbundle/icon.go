@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"image"
 	"net/url"
-	"path"
 	"strings"
 )
 
@@ -24,9 +23,9 @@ const uiIcons = "node_modules/@cplieger/ui/icons/svg/"
 // iconSet is what writeIcons wrote: the served URLs the shells link and
 // CP_BUILD names, and every file under Src it shipped or drew from.
 type iconSet struct {
-	mark, tab, touch, manifest string
-	icon, badge                string
-	files                      []string
+	tabSVG, tabPNG, touch, manifest string
+	icon, badge                     string
+	files                           []string
 }
 
 // composition draws one output of the icon set at a size.
@@ -69,20 +68,24 @@ func (br *brandArt) monochromeIcon(size int) (image.Image, error) {
 	return composeMonochrome(br.mark, size, monochromeBox)
 }
 
-// writeIcons draws the icon set, the mark and the shortcut icons into t as
-// hashed files under assets/, then writes the manifest listing them.
+// writeIcons draws the icon set, the tab SVG and the shortcut icons into t
+// as hashed files under assets/, then writes the manifest listing them.
 func (b *build) writeIcons(t *tree) (iconSet, error) {
 	br := &b.brand
 	urls, err := br.writePNGs(t)
 	if err != nil {
 		return iconSet{}, err
 	}
-	mark, err := writeHashedFile(t, br.mark.file, br.mark.body)
+	tab, err := br.tabSVG()
+	if err != nil {
+		return iconSet{}, err
+	}
+	tabSVG, err := t.writeHashed("icon-any", ".svg", tab)
 	if err != nil {
 		return iconSet{}, err
 	}
 	set := iconSet{
-		mark: servedURL(mark), tab: urls["icon-any-32"], touch: urls["icon-any-180"],
+		tabSVG: servedURL(tabSVG), tabPNG: urls["icon-any-32"], touch: urls["icon-any-180"],
 		icon: urls["icon-any-192"], badge: urls["icon-monochrome-96"], files: br.files(),
 	}
 	shortcutIcons := map[string]string{}
@@ -185,13 +188,6 @@ func writeIcon(t *tree, stem string, size int, draw composition) (string, error)
 		return "", err
 	}
 	return t.writeHashed(stem, ".png", body)
-}
-
-// writeHashedFile writes body, the bytes of the file at p under Src, into t
-// as a hashed asset named after it.
-func writeHashedFile(t *tree, p string, body []byte) (string, error) {
-	ext := path.Ext(p)
-	return t.writeHashed(strings.TrimSuffix(path.Base(p), ext), ext, body)
 }
 
 // servedURL is the root URL a browser requests the file at p, a slash path
