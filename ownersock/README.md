@@ -80,7 +80,7 @@ Closing the listener removes the socket file and leaves the lock file in place.
 - `ConnContext` is the `http.Server.ConnContext` that marks a peer-checked connection, and `Peer` reads the mark and the peer's uid.
 - `Client` returns an `*http.Client` that dials the socket. Its errors match `*Error`, whose `Code` is `CodePeerRefused` (`admin_peer_refused`), `CodeUnavailable` (`admin_unavailable`), `CodeDenied` (`admin_denied`) or `CodeDialFailed` (`admin_dial_failed`), and whose `Hint` says what to do. The four codes are stable strings, so a command-line tool may map them to its own sentences instead of printing the hint.
 - No error message or hint names the socket path, and `Error` holds no exported path or cause: the caller passed the path to `Client` or `Config.Path`.
-- A listener or connection error that is a `*net.OpError` keeps that type, its `Op` and its cause for `net/http`, and drops every address that holds the path.
+- A `*net.OpError` from the listener or a connection keeps its type, `Op` and cause for `net/http`, and drops every address. So does the dial's below an `Error`.
 
 The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/ownersock).
 

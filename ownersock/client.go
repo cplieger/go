@@ -56,7 +56,7 @@ type Error struct {
 }
 
 // Error renders the code, the hint and the operating system's reason for
-// the cause, never the cause's own text, which names the socket path.
+// the cause, never the cause's own text.
 func (e *Error) Error() string {
 	msg := "ownersock: " + e.Code
 	if e.Hint != "" {
@@ -79,14 +79,15 @@ func (e *Error) Unwrap() error { return e.cause }
 // the dial failed any other way ([CodeDialFailed]). It sets no timeout:
 // the caller bounds a call with its request's context or Client's Timeout.
 func Client(path string) *http.Client {
+	dial := clientDial
 	return &http.Client{Transport: &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			if err := checkPathLen(path); err != nil {
 				return nil, err
 			}
-			c, err := (&net.Dialer{}).DialContext(ctx, "unix", path)
+			c, err := dial(ctx, "unix", path)
 			if err != nil {
-				return nil, dialError(err)
+				return nil, dialError(withoutAddr(err))
 			}
 			return &clientConn{Conn: c, decided: make(chan struct{})}, nil
 		},
@@ -127,7 +128,7 @@ func (c *clientConn) Read(p []byte) (int, error) {
 	if n > 0 || err != nil {
 		c.once.Do(func() {
 			if n == 0 && closedByPeer(err) {
-				c.refusal = &Error{Code: CodePeerRefused, Hint: deniedHint, cause: err}
+				c.refusal = &Error{Code: CodePeerRefused, Hint: deniedHint, cause: withoutAddr(err)}
 			}
 			close(c.decided)
 		})

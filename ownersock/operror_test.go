@@ -2,7 +2,9 @@ package ownersock
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"net"
 	"os"
@@ -30,16 +32,44 @@ func realDialFailure(addr string, cause error) error {
 	return &net.OpError{Op: "dial", Net: "unix", Addr: &net.UnixAddr{Name: addr, Net: "unix"}, Err: cause}
 }
 
-// noSecret fails when err's text holds the socket directory's name.
+// noSecret fails when any error in err's tree, each one a target errors.As
+// can reach, renders the socket directory's name through Error(), %+v, %#v
+// or encoding/json.
 func noSecret(t *testing.T, err error, wantPrefix string) {
 	t.Helper()
-	msg := err.Error()
-	if strings.Contains(msg, secretDir) {
-		t.Errorf("error %q renders the socket path", msg)
+	for _, e := range errTree(err) {
+		js, jerr := json.Marshal(e)
+		if jerr != nil {
+			t.Errorf("json.Marshal(%T): %v", e, jerr)
+		}
+		for verb, text := range map[string]string{
+			"Error()": e.Error(), "%+v": fmt.Sprintf("%+v", e), "%#v": fmt.Sprintf("%#v", e), "json": string(js),
+		} {
+			if strings.Contains(text, secretDir) {
+				t.Errorf("%s of the %T in the error's tree renders the socket path: %s", verb, e, text)
+			}
+		}
 	}
-	if wantPrefix != "" && !strings.HasPrefix(msg, wantPrefix) {
+	if msg := err.Error(); wantPrefix != "" && !strings.HasPrefix(msg, wantPrefix) {
 		t.Errorf("error %q, want it to start with %q", msg, wantPrefix)
 	}
+}
+
+// errTree is err and every error below it, in the order errors.As walks.
+func errTree(err error) []error {
+	if err == nil {
+		return nil
+	}
+	errs := []error{err}
+	switch u := err.(type) { //nolint:errorlint // walks the tree errors.As walks, one node at a time
+	case interface{ Unwrap() error }:
+		errs = append(errs, errTree(u.Unwrap())...)
+	case interface{ Unwrap() []error }:
+		for _, e := range u.Unwrap() {
+			errs = append(errs, errTree(e)...)
+		}
+	}
+	return errs
 }
 
 // TestOpErrorRendersNoPath feeds opError the error Lstat returns for a
@@ -51,7 +81,8 @@ func TestOpErrorRendersNoPath(t *testing.T) {
 	if serr == nil || !strings.Contains(serr.Error(), secretDir) {
 		t.Fatalf("Lstat's error %v does not name the path; the case proves nothing", serr)
 	}
-	err := &opError{op: "reading the socket path", err: serr}
+	err := newOpError("reading the socket path", serr)
+	noSecret(t, err, "")
 	if want := "ownersock: reading the socket path: " + syscall.ENOENT.Error(); err.Error() != want {
 		t.Errorf("Error() = %q, want %q", err.Error(), want)
 	}
@@ -240,6 +271,7 @@ func TestListenChmodRefusal(t *testing.T) {
 	if !errors.Is(err, syscall.EPERM) {
 		t.Fatalf("Listen: %v, want the chmod's EPERM", err)
 	}
+	noSecret(t, err, "")
 	if got, want := err.Error(), "ownersock: setting the socket's mode: "+syscall.EPERM.Error(); got != want {
 		t.Errorf("Listen: %q, want exactly %q", got, want)
 	}

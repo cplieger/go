@@ -4,6 +4,7 @@ package ownersock
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -273,4 +274,72 @@ func TestCredentialShapedPath(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestClientFailuresRenderNoPath drives every Client failure class on a path
+// that names a secret, through the real dialer where the class can be
+// reached as root and the dial seam where it cannot. noSecret checks every
+// error in the tree, so the *net.OpError the dialer returns is covered too.
+func TestClientFailuresRenderNoPath(t *testing.T) {
+	seam := func(t *testing.T, errno syscall.Errno) {
+		t.Helper()
+		old := clientDial
+		clientDial = func(_ context.Context, _, addr string) (net.Conn, error) {
+			return nil, realDialFailure(addr, os.NewSyscallError("connect", errno))
+		}
+		t.Cleanup(func() { clientDial = old })
+	}
+	for _, tc := range []struct {
+		setup func(t *testing.T, dir, path string)
+		name  string
+		code  string
+		cause error
+	}{
+		{name: "nothing at the path", code: CodeUnavailable, cause: syscall.ENOENT},
+		{
+			name: "a dead server's socket", code: CodeUnavailable, cause: syscall.ECONNREFUSED,
+			setup: deadSocket,
+		},
+		{
+			name: "denied", code: CodeDenied, cause: syscall.EACCES,
+			setup: func(t *testing.T, _, _ string) { seam(t, syscall.EACCES) },
+		},
+		{
+			name: "any other dial failure", code: CodeDialFailed, cause: syscall.EMFILE,
+			setup: func(t *testing.T, _, _ string) { seam(t, syscall.EMFILE) },
+		},
+		{
+			name: "a refused peer", code: CodePeerRefused, cause: nil,
+			setup: func(t *testing.T, _, path string) {
+				withPeerUID(t, func(*net.UnixConn) (int, error) { return otherUID(), nil })
+				serve(t, listens(t, path, nil))
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir, path := secretSock(t)
+			if tc.setup != nil {
+				tc.setup(t, dir, path)
+			}
+			_, err := get(t, path)
+			if oerr := asError(t, err); oerr.Code != tc.code {
+				t.Errorf("Code = %q, want %q", oerr.Code, tc.code)
+			}
+			if tc.cause != nil && !errors.Is(err, tc.cause) {
+				t.Errorf("errors.Is(%v, %v) = false, want the cause kept", err, tc.cause)
+			}
+			if oe, ok := errors.AsType[*net.OpError](err); tc.cause != nil && (!ok || oe.Op != "dial" || oe.Net != "unix") {
+				t.Errorf("errors.As finds %#v, want the dial's *net.OpError with Op and Net kept", oe)
+			}
+			noSecret(t, err, "")
+		})
+	}
+	t.Run("a path too long to dial", func(t *testing.T) {
+		path := filepath.Join(shortRoot(t), secretDir, strings.Repeat("p", 200))
+		_, err := get(t, path)
+		if err == nil {
+			t.Fatal("a request on a 200-byte path succeeded")
+		}
+		noSecret(t, err, "")
+	})
 }
