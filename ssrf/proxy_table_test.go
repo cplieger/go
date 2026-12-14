@@ -33,7 +33,8 @@ type sharedProxyTable struct {
 		SSRF   string `json:"ssrf"`
 		Status int    `json:"status"`
 	} `json:"connect_answers"`
-	DialFailures []struct {
+	Unretryable5xx []int `json:"unretryable_5xx"`
+	DialFailures   []struct {
 		Fixture string `json:"fixture"`
 		Scheme  string `json:"scheme"`
 		SSRF    string `json:"ssrf"`
@@ -99,13 +100,7 @@ func TestSharedProxyTable_connectAnswers(t *testing.T) {
 	for _, row := range loadSharedProxyTable(t).ConnectAnswers {
 		t.Run(strconv.Itoa(row.Status), func(t *testing.T) {
 			t.Parallel()
-			client, server := net.Pipe()
-			defer client.Close()
-			go func() {
-				defer server.Close()
-				_, _ = fmt.Fprintf(server, "HTTP/1.1 %d Answer\r\n\r\n", row.Status)
-			}()
-			got, _ := httpConnectReply(client)
+			got := connectReplyTo(row.Status)
 			want := ProxyReason(0)
 			if row.SSRF != "" {
 				var ok bool
@@ -117,6 +112,40 @@ func TestSharedProxyTable_connectAnswers(t *testing.T) {
 				t.Errorf("CONNECT %d = %v, want %v", row.Status, got, want)
 			}
 		})
+	}
+}
+
+// connectReplyTo is httpConnectReply's reason for a CONNECT answer of status.
+func connectReplyTo(status int) ProxyReason {
+	client, server := net.Pipe()
+	defer client.Close()
+	go func() {
+		defer server.Close()
+		_, _ = fmt.Fprintf(server, "HTTP/1.1 %d Answer\r\n\r\n", status)
+	}()
+	got, _ := httpConnectReply(client)
+	return got
+}
+
+// A 5xx CONNECT answer is refused exactly when the table lists it as one
+// httpclient.IsRetryableStatus never retries, and unavailable otherwise.
+func TestSharedProxyTable_unretryable5xx(t *testing.T) {
+	t.Parallel()
+	refused := map[int]bool{}
+	for _, status := range loadSharedProxyTable(t).Unretryable5xx {
+		if status < 500 || status > 599 || refused[status] {
+			t.Fatalf("unretryable_5xx holds %d, want distinct codes in 500-599", status)
+		}
+		refused[status] = true
+	}
+	for status := 500; status <= 599; status++ {
+		want := ProxyUnavailable
+		if refused[status] {
+			want = ProxyRefused
+		}
+		if got := connectReplyTo(status); got != want {
+			t.Errorf("CONNECT %d = %v, want %v", status, got, want)
+		}
 	}
 }
 

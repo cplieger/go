@@ -16,8 +16,11 @@
     {"status": 204, "httpclient": "proxy_refused", "ssrf": "", "cause": "unknown", "transient": false, "note": "net/http opens a tunnel on 200 alone, ssrf on any 2xx"},
     {"status": 500, "httpclient": "proxy_unavailable", "ssrf": "unavailable", "cause": "unknown", "transient": true},
     {"status": 502, "httpclient": "proxy_unavailable", "ssrf": "unavailable", "cause": "unknown", "transient": true},
-    {"status": 503, "httpclient": "proxy_unavailable", "ssrf": "unavailable", "cause": "unknown", "transient": true}
+    {"status": 503, "httpclient": "proxy_unavailable", "ssrf": "unavailable", "cause": "unknown", "transient": true},
+    {"status": 501, "httpclient": "proxy_unavailable", "ssrf": "refused", "cause": "unknown", "transient": true, "note": "httpclient types every 5xx CONNECT answer proxy_unavailable; ssrf refuses the unretryable_5xx set"},
+    {"status": 511, "httpclient": "proxy_unavailable", "ssrf": "refused", "cause": "unknown", "transient": true, "note": "httpclient types every 5xx CONNECT answer proxy_unavailable; ssrf refuses the unretryable_5xx set"}
   ],
+  "unretryable_5xx": [501, 505, 506, 508, 510, 511],
   "dial_failures": [
     {"fixture": "closed_port", "scheme": "http", "httpclient": "proxy_dial_failed", "ssrf": "dial_failed", "cause": "refused", "transient": true},
     {"fixture": "closed_port", "scheme": "socks5", "httpclient": "proxy_dial_failed", "ssrf": "dial_failed", "cause": "refused", "transient": true},

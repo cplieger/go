@@ -674,11 +674,12 @@ func TestWithProxy_answerReasons(t *testing.T) {
 	}
 	cases := map[string]answer{
 		"connect 500": {status: 500, want: ProxyUnavailable},
-		"connect 501": {status: 501, want: ProxyUnavailable},
+		"connect 501": {status: 501, want: ProxyRefused},
 		"connect 502": {status: 502, want: ProxyUnavailable},
 		"connect 503": {status: 503, want: ProxyUnavailable},
 		"connect 504": {status: 504, want: ProxyUnavailable},
 		"connect 599": {status: 599, want: ProxyUnavailable},
+		"connect 511": {status: 511, want: ProxyRefused},
 		"connect 302": {status: 302, want: ProxyRefused},
 		"connect 400": {status: 400, want: ProxyRefused},
 		"connect 403": {status: 403, want: ProxyRefused},
