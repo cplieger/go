@@ -56,6 +56,7 @@ Nothing here imports a cplieger repository outside this one.
 | [`toast`](toast) | Decides what a person using your Go app gets told, in the app and as a browser push, from a table of kinds your app raises inside its own store transactions. |
 | [`filesafe`](filesafe) | Writes files from Go so that a crash or a power loss leaves the complete old content or the complete new content, never a partial file. |
 | [`keylock`](keylock) | Gives your Go code one lock per key, so work on one file, user or record waits for itself while work on other keys runs. |
+| [`kirocli`](kirocli) | Lets your Go app read kiro-cli's session store and find kiro-cli's data and runtime directories, with one session id check that every path passes through. |
 
 ### Code generation
 
