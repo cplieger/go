@@ -1097,7 +1097,7 @@ func TestLeaseAnswers(t *testing.T) {
 		{"symlink", func(p string) error {
 			return fmt.Errorf("%w: %s: %w", filesafe.ErrSymlinkTarget, p, syscall.ELOOP)
 		}, []error{ErrUnsafeKeyFile, filesafe.ErrSymlinkTarget}, []error{ErrKeyFileInUse}},
-		{"not regular", func(p string) error {
+		{"not regular", func(string) error {
 			return fmt.Errorf("%w (type %s)", filesafe.ErrNotRegular, fs.ModeDir)
 		}, []error{ErrUnsafeKeyFile, filesafe.ErrNotRegular}, []error{ErrKeyFileInUse}},
 		{"not owned", func(p string) error {
@@ -1203,7 +1203,7 @@ func TestLeaseAnswers(t *testing.T) {
 		{"lease held", func(ctx context.Context, p string) error {
 			return fmt.Errorf("%w: %s: %w", filesafe.ErrLeaseHeld, p, ctx.Err())
 		}},
-		{"not regular", func(_ context.Context, p string) error {
+		{"not regular", func(context.Context, string) error {
 			return fmt.Errorf("%w (type %s)", filesafe.ErrNotRegular, fs.ModeDir)
 		}},
 		{"lock file replaced", func(ctx context.Context, p string) error {
