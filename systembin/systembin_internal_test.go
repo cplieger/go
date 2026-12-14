@@ -161,7 +161,7 @@ func TestPath_MissNamesTheDirectories(t *testing.T) {
 	if !errors.Is(err, ErrNotFound) {
 		t.Fatalf("Path(tar) = %v, want ErrNotFound", err)
 	}
-	for _, want := range []string{`"tar"`, first, second} {
+	for _, want := range []string{first, second} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("Path(tar) error %q does not name %s", err, want)
 		}
@@ -215,5 +215,17 @@ func TestSearchPath_IsTheDirectorySet(t *testing.T) {
 func TestSystemDirs_ProductionSetIsTheImageContract(t *testing.T) {
 	if want := []string{"/usr/bin", "/bin"}; !slices.Equal(systemDirs, want) {
 		t.Errorf("systemDirs = %q, want %q", systemDirs, want)
+	}
+}
+
+// TestErrorHoldsNoName: a refusal's text never repeats the caller's name, which
+// may be a path.
+func TestErrorHoldsNoName(t *testing.T) {
+	withDirs(t, t.TempDir())
+	for _, name := range []string{"/etc/secret-dir/tool", "absent-tool-name"} {
+		_, err := Path(name)
+		if !errors.Is(err, ErrNotFound) || strings.Contains(err.Error(), name) {
+			t.Errorf("Path(%q) error = %v, want ErrNotFound without the name", name, err)
+		}
 	}
 }
