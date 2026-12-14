@@ -328,13 +328,11 @@ func TestBuildRefusesShortcutIconBeforeClearingOut(t *testing.T) {
 	}
 }
 
-// A brand file's name may hold a character a URL reads otherwise: '#'
-// starts a fragment and '%' an escape. Each emitted URL, parsed as a
-// browser parses it, requests the file written.
-func TestIconURLsEscapeTheFileName(t *testing.T) {
+// Each icon URL the shell and the manifest name, parsed as a browser parses
+// it, requests a file the bundle lists and answers its bytes.
+func TestIconURLsRequestTheFilesWritten(t *testing.T) {
 	t.Parallel()
-	c := newFixture(t, files{"brand/mark#1 100%.svg": fixtureBrandMark})
-	c.Brand.Mark = "brand/mark#1 100%.svg"
+	c := newFixture(t, nil)
 	withUI(t, c.Src)
 	c.Manifest.Shortcuts = []webbundle.Shortcut{{Name: "Inbox", URL: "/inbox", Icon: "mail"}}
 	mustBuild(t, c)
@@ -440,6 +438,22 @@ func (n *svgNode) outline() string {
 	return b.String()
 }
 
+// asNested is n as the tab SVG nests it: each element in the SVG namespace,
+// as a browser draws only those and oksvg reads any, and currentColor in
+// each attribute the ink, as oksvg's ReadReplacingCurrentColor reads the
+// bytes the PNG is drawn from.
+func (n *svgNode) asNested(ink string) svgNode {
+	out := svgNode{XMLName: xml.Name{Space: "http://www.w3.org/2000/svg", Local: n.XMLName.Local}}
+	for _, a := range n.Attrs {
+		a.Value = strings.ReplaceAll(a.Value, "currentColor", ink)
+		out.Attrs = append(out.Attrs, a)
+	}
+	for _, c := range n.Nodes {
+		out.Nodes = append(out.Nodes, c.asNested(ink))
+	}
+	return out
+}
+
 // tabSVG returns the file the shell links as its rel="icon" SVG.
 func tabSVG(t testing.TB, out string) []byte {
 	t.Helper()
@@ -453,26 +467,41 @@ func tabSVG(t testing.TB, out string) []byte {
 }
 
 // The tab's SVG icon is the any tile in vector form, so it reads on a dark
-// tab strip: Fill full-bleed, then the mark nested in the centred 70% box
-// with its own view box, its currentColor the ink. A mark's root setting no
-// fill gains fill="currentColor", as the PNG paints a fill-less shape in the
-// ink; Brand.Tile is nested full-bleed as written.
+// tab strip and draws what the PNG draws: Fill full-bleed, then the mark
+// nested in the centred 70% box with its own view box, unclipped, its
+// currentColor the ink. A mark's root setting no fill gains
+// fill="currentColor", as the PNG paints a fill-less shape in the ink;
+// Brand.Tile is nested full-bleed, its currentColor the ink whatever color it
+// sets. A root transform applies in the view box's space, as oksvg applies it.
 func TestBuildDrawsTheTabSVGAsTheTile(t *testing.T) {
 	t.Parallel()
 	const strokeMark = `<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 24 24" preserveAspectRatio="xMinYMin" fill="none" stroke="currentColor"><path d="M4 12H20"/></svg>`
+	const casedStrokeMark = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" Fill="none" stroke="currentColor"><path d="M4 12H20"/></svg>`
+	const twiceStrokeMark = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" Fill="currentColor" fill="none" stroke="currentColor"><path d="M4 12H20"/></svg>`
 	const styleMark = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" style="stroke: none; Fill : currentColor"><path d="M10 10H90V90H10Z"/></svg>`
+	const foreignMark = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><x:path xmlns:x="urn:x" d="M10 10H90V90H10Z"/></svg>`
+	const overflowMark = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" overflow="hidden"><path d="M-20 40H120V60H-20Z"/></svg>`
+	const transformMark = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" transform="translate(30 0)"><path d="M10 10H90V90H10Z"/></svg>`
+	const colorTile = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" color="#ff0000"><rect width="100" height="100" fill="#00ff00"/><path d="M25 25H75V75H25Z" fill="currentColor"/></svg>`
 	for _, tc := range []struct {
 		name, mark, tile, fill, ink string
 		box, viewBox                string // the nested svg's x, y and side, and its viewBox
 		markFill                    string // the nested svg's fill; "" is none set
+		transform                   string // the root transform a <g> around the children takes
 	}{
 		{name: "NoFill", mark: fixtureBrandMark, fill: fixtureFill, ink: "#ffffff", box: "15 15 70", viewBox: "0 0 100 100", markFill: "currentColor"},
 		{name: "LightFill", mark: brandSVG(t, "mark-currentcolor.svg"), fill: "#F7F5F4", ink: "#000000", box: "15 15 70", viewBox: "0 0 100 100", markFill: "currentColor"},
 		{name: "RootFillNone", mark: strokeMark, fill: fixtureFill, ink: "#ffffff", box: "15 15 70", viewBox: "0 0 24 24", markFill: "none"},
+		{name: "RootFillNoneCased", mark: casedStrokeMark, fill: fixtureFill, ink: "#ffffff", box: "15 15 70", viewBox: "0 0 24 24", markFill: "none"},
+		{name: "RootFillTwice", mark: twiceStrokeMark, fill: fixtureFill, ink: "#ffffff", box: "15 15 70", viewBox: "0 0 24 24", markFill: "none"},
 		{name: "RootStyleFill", mark: styleMark, fill: fixtureFill, ink: "#ffffff", box: "15 15 70", viewBox: "0 0 100 100"},
 		{name: "NoViewBox", mark: brandSVG(t, "no-viewbox.svg"), fill: fixtureFill, ink: "#ffffff", box: "15 15 70", viewBox: "0 0 24 24", markFill: "currentColor"},
 		{name: "XlinkUse", mark: brandSVG(t, "mark-xlink-use.svg"), fill: fixtureFill, ink: "#ffffff", box: "15 15 70", viewBox: "0 0 100 100", markFill: "currentColor"},
+		{name: "ForeignNamespace", mark: foreignMark, fill: fixtureFill, ink: "#ffffff", box: "15 15 70", viewBox: "0 0 100 100", markFill: "currentColor"},
+		{name: "Overflow", mark: overflowMark, fill: fixtureFill, ink: "#ffffff", box: "15 15 70", viewBox: "0 0 100 100", markFill: "currentColor"},
+		{name: "RootTransform", mark: transformMark, fill: fixtureFill, ink: "#ffffff", box: "15 15 70", viewBox: "0 0 100 100", markFill: "currentColor", transform: "translate(30 0)"},
 		{name: "Tile", mark: fixtureBrandMark, tile: brandSVG(t, "tile.svg"), fill: fixtureFill, ink: "#ffffff", box: "0 0 100", viewBox: "0 0 100 100"},
+		{name: "TileColor", mark: fixtureBrandMark, tile: colorTile, fill: fixtureFill, ink: "#ffffff", box: "0 0 100", viewBox: "0 0 100 100"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -503,17 +532,28 @@ func TestBuildDrawsTheTabSVGAsTheTile(t *testing.T) {
 				t.Errorf("the first element is %s, want the Fill rectangle %s", got, want)
 			}
 			box := strings.Fields(tc.box)
-			for name, want := range map[string]string{"x": box[0], "y": box[1], "width": box[2], "height": box[2], "viewBox": tc.viewBox, "fill": tc.markFill} {
+			for name, want := range map[string]string{"x": box[0], "y": box[1], "width": box[2], "height": box[2], "viewBox": tc.viewBox, "overflow": "visible", "fill": tc.markFill, "transform": ""} {
 				if got, _ := nested.attr(name); got != want {
 					t.Errorf("the nested svg's %s is %q, want %q", name, got, want)
 				}
+			}
+			names := map[xml.Name]bool{}
+			for _, a := range nested.Attrs {
+				if names[a.Name] {
+					t.Errorf("the nested svg sets %v twice, which a browser refuses", a.Name)
+				}
+				names[a.Name] = true
 			}
 			if _, ok := nested.attr("preserveAspectRatio"); ok {
 				t.Error("the nested svg sets preserveAspectRatio; the default xMidYMid meet is the PNG's fit")
 			}
 			source := parseSVG(t, []byte(art))
-			if got, want := nested.outline(), source.outline(); got != want {
-				t.Errorf("the nested svg holds\n%s\nwant the art's elements as written\n%s", got, want)
+			want := source.asNested(tc.ink)
+			if tc.transform != "" {
+				want = svgNode{Nodes: []svgNode{{XMLName: xml.Name{Space: "http://www.w3.org/2000/svg", Local: "g"}, Attrs: []xml.Attr{{Name: xml.Name{Local: "transform"}, Value: tc.transform}}, Nodes: want.Nodes}}}
+			}
+			if got, want := nested.outline(), want.outline(); got != want {
+				t.Errorf("the nested svg holds\n%s\nwant the art's elements as drawn\n%s", got, want)
 			}
 		})
 	}

@@ -33,7 +33,10 @@ const (
 // outside the file, so an icon drawn from one would not be the art as shown.
 var refusedSVGElements = []string{"text", "filter", "mask", "clipPath", "image", "foreignObject", "style"}
 
-const fillProperty = "fill"
+const (
+	fillProperty = "fill"
+	styleAttr    = "style"
+)
 
 // paintProperties are the colour properties a single-colour mark may set
 // only to currentColor or none.
@@ -146,7 +149,7 @@ func checkSVGAttr(elem string, a xml.Attr, mark bool) error {
 		if !strings.HasPrefix(a.Value, "#") {
 			return fmt.Errorf("<%s> references %q; only a same-document #id is drawn", elem, a.Value)
 		}
-	case strings.EqualFold(a.Name.Local, "style"):
+	case strings.EqualFold(a.Name.Local, styleAttr):
 		return checkStyle(elem, a.Value, mark)
 	default:
 		if err := checkPaint(a.Name.Local, strings.TrimSpace(a.Value), mark); err != nil {
@@ -166,8 +169,8 @@ func checkStyle(elem, style string, mark bool) error {
 }
 
 // styleDeclarations reads a style attribute as oksvg does (icon_cursor.go
-// PushState): split on ';', each part at its first ':', both sides trimmed,
-// the name lower-cased, a part with no ':' ignored.
+// PushState): split on ';', each part's name before its first ':', trimmed
+// and lower-cased, a part with no ':' ignored.
 func styleDeclarations(style string) iter.Seq2[string, string] {
 	return func(yield func(string, string) bool) {
 		for decl := range strings.SplitSeq(style, ";") {
