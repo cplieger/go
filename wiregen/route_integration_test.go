@@ -17,7 +17,7 @@ import (
 const routeMain = `import { ENDPOINTS, filesGetEndpoint, notesListEndpoint, notesReadEndpoint, sessionSignInEndpoint } from "./client.gen.ts";
 
 const args: Record<string, unknown> = {
-  "notes.read": { id: "n1" }, "notes.save": { id: "n1", body: { text: "t" }, ifMatch: "0123456789abcdef.1" }, "notes.remove": { id: "n1" },
+  "notes.read": { id: "n1" }, "notes.save": { id: "n1", body: { text: "t" }, ifMatch: "0123456789abcdef.1" }, "notes.delete": { id: "n1" },
   "notes.list": { limit: 2 }, "covers.get": { id: "c1" }, "files.get": { name: "a.txt" },
   "jobs.start": { body: { kind: "x" } }, "jobs.import": { body: { kind: "x" } }, "notes.import": { body: { text: "t" } },
   "users.register": { body: { name: "n" } }, "session.sign_in": { body: { name: "n" } },
@@ -83,7 +83,7 @@ const sends = (): number => sent;
 // answers invalid with nothing sent otherwise (WHATWG URL's path parser
 // for the dot segments).
 func TestSpecRoute(t *testing.T) {
-	d := derivedTable(t, withRowsNamed("notes.list", "notes.save", "notes.remove", "notes.recent", "jobs.import", "notes.import",
+	d := derivedTable(t, withRowsNamed("notes.list", "notes.save", "notes.delete", "notes.recent", "jobs.import", "notes.import",
 		"archive.export", "keys.rotate", "session.sign_in", "session.callback", "session.ticket"))
 	doc := tableDoc(t, d)
 	want := map[string]any{}

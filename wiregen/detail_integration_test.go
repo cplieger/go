@@ -192,7 +192,7 @@ func TestDetailOnlyOffFunctions(t *testing.T) {
 			ep := &tbl.Endpoints[i]
 			switch ep.Name {
 			case "jobs.start":
-				ep.Codes = []errcode.Code{"job_busy"}
+				ep.Codes = []errcode.Code{"job_running"}
 			case "auth.sso", "events.stream":
 				ep.Codes = append(ep.Codes, "arr_failure")
 			}

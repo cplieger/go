@@ -53,7 +53,7 @@ func TestSetList(t *testing.T) {
 		}
 	})
 	t.Run("query parameter", func(t *testing.T) {
-		e := get("genres.list", "/api/genres")
+		e := get("genres.all", "/api/genres")
 		e.Query = typ[client.GenreSetQuery]()
 		q := newEndpointRegistry(t, e)
 		q.Enums = []wiregen.EnumRef{wiregen.StringEnum[client.Genre]()}

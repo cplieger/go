@@ -4,7 +4,6 @@ import (
 	"context"
 	"net/http"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/cplieger/go/errcode"
@@ -73,7 +72,7 @@ func productBindings() []httpwire.Binding {
 // for the binder's query and header checks; queryBindings binds it.
 func queryTable() *httpwire.Table {
 	tbl := servedTable()
-	withRowsNamed("notes.list", "notes.audit", "notes.save", "notes.attach", "covers.put")(tbl)
+	withRowsNamed("notes.list", "notes.audit", "notes.save", "notes.attach", "covers.save")(tbl)
 	return tbl
 }
 
@@ -85,7 +84,7 @@ func queryBindings() []httpwire.Binding {
 		}),
 		stub[table.NoteParams, none, table.NoteBody, table.Note]("notes.save"),
 		stub[table.NoteParams, none, none, table.Note]("notes.attach"),
-		stub[table.NoteParams, none, none, none]("covers.put"))
+		stub[table.NoteParams, none, none, none]("covers.save"))
 }
 
 // servedTable is the fixture table New starts at the pinned httpwire.
@@ -176,26 +175,11 @@ func operationIDs(t *testing.T, doc []byte) []string {
 	return ids
 }
 
-// TestNewRefusesKeyedRow pins why the startup tests run servedTable: the
-// pinned httpwire's New refuses a table with a Keyed row (its api.go
-// idempotency check), naming the row.
-func TestNewRefusesKeyedRow(t *testing.T) {
-	bindings := append(productBindings(),
-		stub[none, none, table.JobStart, table.Job]("jobs.start"),
-		stub[none, none, table.JobStart, table.Job]("jobs.import"),
-		stub[none, none, table.NoteBody, table.Note]("notes.import"))
-	opts := append(productOptions(t), httpwire.WithSchema(generatedDoc(t, table.Table(), table.GuardCodes)))
-	_, err := httpwire.New(table.Table(), bindings, opts...)
-	if want := `row "jobs.start" is Keyed: this v1.0.0 dev tag serves no Keyed row`; err == nil || !strings.Contains(err.Error(), want) {
-		t.Errorf("New(a table with Keyed rows) = %v, want an error containing %q", err, want)
-	}
-}
-
 func TestTablesGenerateApart(t *testing.T) {
 	product := generatedDoc(t, table.Table(), table.GuardCodes)
 	host := generatedDoc(t, hosttable.Table(), nil)
 	t.Run("each document holds only its table's rows", func(t *testing.T) {
-		if got, want := operationIDs(t, host), []string{"events.stream", hosttable.DocumentRow, "runners.delete", "runners.list", "status.get"}; !slices.Equal(got, want) {
+		if got, want := operationIDs(t, host), []string{"events.stream", hosttable.DocumentRow, "runners.all", "runners.delete", "status.get"}; !slices.Equal(got, want) {
 			t.Errorf("the host document's operations = %v, want %v", got, want)
 		}
 		var rows []string

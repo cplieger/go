@@ -12,7 +12,7 @@ import (
 // document's WIRE_VERSION as wire, so a transport sends and judges a write
 // under the version of the client that built it.
 func TestEverySpecCarriesWire(t *testing.T) {
-	r := tableRegistry(t, derivedTable(t, withRowsNamed("notes.save", "notes.remove", "notes.audit", "session.ticket")))
+	r := tableRegistry(t, derivedTable(t, withRowsNamed("notes.save", "notes.delete", "notes.audit", "session.ticket")))
 	src := mustGen(t, r.clientFile)
 	routes := strings.Count(src, "route: \"")
 	if routes == 0 {

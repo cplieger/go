@@ -7,12 +7,12 @@ import (
 	"testing"
 )
 
-const specBuildMain = `import { WIRE_VERSION, notesAudit, notesAuditEndpoint, notesRemoveEndpoint } from "./client.gen.js";
+const specBuildMain = `import { WIRE_VERSION, notesAudit, notesAuditEndpoint, notesDeleteEndpoint } from "./client.gen.js";
 import { marked, recorded, respondWith, sentHeaders, useWire } from "./api-client.js";
 
 useWire(WIRE_VERSION);
 respondWith(() => marked({ status: 204 }));
-console.log("wire", notesAuditEndpoint.request({ id: "n1", fixtureAs: "ann" })?.wire === WIRE_VERSION, notesRemoveEndpoint.request({ id: "n1" })?.wire === WIRE_VERSION);
+console.log("wire", notesAuditEndpoint.request({ id: "n1", fixtureAs: "ann" })?.wire === WIRE_VERSION, notesDeleteEndpoint.request({ id: "n1" })?.wire === WIRE_VERSION);
 const throwing = {
   id: "n1",
   get fixtureAs(): string {
@@ -37,7 +37,7 @@ for (const v of ["李", "é", "a\u007f", "a\u0000", "a\tb", " a", "a ", "a b", "
 // outside Latin-1, sends the rest as bytes the binder decodes otherwise and
 // strips an edge space.
 func TestSpecBuild(t *testing.T) {
-	r := tableRegistry(t, derivedTable(t, withRowsNamed("notes.audit", "notes.remove")))
+	r := tableRegistry(t, derivedTable(t, withRowsNamed("notes.audit", "notes.delete")))
 	out := runHTTPWireTS(t, r, map[string]string{"api-client.ts": transportTS(t), "main.ts": specBuildMain})
 	want := strings.Join([]string{
 		"wire true true",

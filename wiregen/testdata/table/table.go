@@ -130,7 +130,7 @@ type ArrFailure struct {
 // Remediations of the fixture's own codes.
 const (
 	NoteMissingRemediation = "Read the note list again; this note is gone."
-	JobBusyRemediation     = "Wait for the running job to end, then start again."
+	JobRunningRemediation  = "Wait for the running job to end, then start again."
 	ArrFailureRemediation  = "Check the media server the detail names, then retry."
 )
 
@@ -149,7 +149,7 @@ func Catalog(extra ...map[errcode.Code]httpwire.Spec) *httpwire.Catalog {
 	// guard answers it before a Keyed row's slot is read.
 	c, err := httpwire.NewCatalog(append([]map[errcode.Code]httpwire.Spec{{
 		"note_missing":   {Status: http.StatusNotFound, Remediation: NoteMissingRemediation},
-		"job_busy":       {Status: http.StatusConflict, Remediation: JobBusyRemediation, NoEffect: true},
+		"job_running":    {Status: http.StatusConflict, Remediation: JobRunningRemediation, NoEffect: true},
 		"auth_required":  {Status: http.StatusUnauthorized, Remediation: "Sign in, then retry.", NoEffect: true, PreLookup: true},
 		"auth_forbidden": {Status: http.StatusForbidden, Remediation: "Use a key with the scope this needs.", NoEffect: true, PreLookup: true},
 		"arr_failure":    {Status: http.StatusBadGateway, Remediation: ArrFailureRemediation, NoEffect: true, Detail: reflect.TypeFor[ArrFailure]()},
@@ -201,7 +201,7 @@ func Table() *httpwire.Table {
 			{
 				Name: "jobs.start", Method: http.MethodPost, Path: "/jobs", Summary: "Start a job", Description: "Starts a job.",
 				Request: reflect.TypeFor[JobStart](), Response: reflect.TypeFor[Job](), Status: http.StatusAccepted,
-				Access: httpwire.Access{Class: httpwire.Scoped, Scope: "operate", Schemes: []string{SchemeKey}}, Codes: []errcode.Code{"job_busy", "arr_failure"}, Keyed: true,
+				Access: httpwire.Access{Class: httpwire.Scoped, Scope: "operate", Schemes: []string{SchemeKey}}, Codes: []errcode.Code{"job_running", "arr_failure"}, Keyed: true,
 			},
 			{
 				Name: "users.register", Method: http.MethodPost, Path: "/users", Summary: "Register", Description: "Registers a user, or answers the one already registered.",

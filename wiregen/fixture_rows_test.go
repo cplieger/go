@@ -37,7 +37,7 @@ func extraRows() []httpwire.Endpoint {
 			},
 		},
 		{
-			Name: "notes.remove", Method: http.MethodDelete, Path: "/notes/{id}", Summary: "Remove a note", Description: "Removes a note.",
+			Name: "notes.delete", Method: http.MethodDelete, Path: "/notes/{id}", Summary: "Remove a note", Description: "Removes a note.",
 			Params: reflect.TypeFor[table.NoteParams](), Access: fixtureSession,
 		},
 		{
@@ -45,8 +45,8 @@ func extraRows() []httpwire.Endpoint {
 			Params: reflect.TypeFor[table.NoteParams](), RequestTypes: []string{"image/png", "image/jpeg"}, Response: reflect.TypeFor[table.Note](), Access: fixtureSession,
 		},
 		{
-			Name: "covers.put", Method: http.MethodPut, Path: "/covers/{id}", Summary: "Replace a cover", Description: "Stores a note's cover as a WebP image.",
-			Params: reflect.TypeFor[table.NoteParams](), RequestTypes: []string{"image/webp"}, Access: fixtureSession,
+			Name: "covers.save", Method: http.MethodPut, Path: "/covers/{id}", Summary: "Replace a cover", Description: "Stores a note's cover as a WebP image.",
+			Params: reflect.TypeFor[table.NoteParams](), RequestTypes: []string{"image/webp"}, Access: fixtureSession, IfMatch: true,
 		},
 		{
 			Name: "notes.recent", Method: http.MethodGet, Path: "/recent", Summary: "Recent notes", Description: "Lists the latest notes, or none.",

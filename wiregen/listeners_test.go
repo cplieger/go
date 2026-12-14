@@ -16,7 +16,7 @@ import (
 func hostBindings() []httpwire.Binding {
 	return []httpwire.Binding{
 		stub[none, none, none, hosttable.Status]("status.get"),
-		stub[none, none, none, hosttable.RunnerList]("runners.list"),
+		stub[none, none, none, hosttable.RunnerList]("runners.all"),
 		httpwire.BindProducer("runners.delete", notFound),
 		httpwire.BindStream("events.stream", http.NotFoundHandler()),
 		httpwire.DocumentBinding(hosttable.DocumentRow),
@@ -64,7 +64,7 @@ func TestTwoListeners(t *testing.T) {
 		}
 	})
 	t.Run("the host document holds only the host rows, under its prefix", func(t *testing.T) {
-		want := []string{"events.stream", hosttable.DocumentRow, "runners.delete", "runners.list", "status.get"}
+		want := []string{"events.stream", hosttable.DocumentRow, "runners.all", "runners.delete", "status.get"}
 		if got := operationIDs(t, hostDoc); !slices.Equal(got, want) {
 			t.Errorf("the host document's operations = %v, want %v", got, want)
 		}

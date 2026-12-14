@@ -492,11 +492,7 @@ func TestIntegerKeys(t *testing.T) {
 	}
 	for i, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			method := http.MethodPost
-			if c.row == "slotsPutEndpoint" {
-				method = http.MethodPut
-			}
-			w := send(t, api, method, c.path, c.body)
+			w := send(t, api, http.MethodPost, c.path, c.body)
 			if got := w.Code == http.StatusOK; got != c.ok {
 				t.Errorf("the binder answered %d %s, want ok %v", w.Code, w.Body, c.ok)
 			}

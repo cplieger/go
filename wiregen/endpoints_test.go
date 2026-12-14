@@ -59,7 +59,7 @@ func TestEndpointTSNames(t *testing.T) {
 func TestPathsDifferOnlyInPlaceholders(t *testing.T) {
 	read := get("items.read", "/api/{id}")
 	read.Params = typ[client.ItemParams]()
-	drop := httpwire.Endpoint{Name: "items.drop", Method: http.MethodDelete, Path: "/api/{other}", Params: typ[client.OtherParams]()}
+	drop := httpwire.Endpoint{Name: "items.delete", Method: http.MethodDelete, Path: "/api/{other}", Params: typ[client.OtherParams]()}
 	requireGenerateError(t, newEndpointRegistry(t, read, drop), "paths /api/{other} and /api/{id} differ only in placeholder names")
 }
 
@@ -214,7 +214,7 @@ func TestKindsEmit(t *testing.T) {
 	r := newEndpointRegistry(t,
 		httpwire.Endpoint{Name: "get.item", Method: "GET", Path: "/api/item", Response: item},
 		httpwire.Endpoint{Name: "list.items", Method: "GET", Path: "/api/items", Response: typ[[]client.Item]()},
-		httpwire.Endpoint{Name: "delete.item", Method: "DELETE", Path: "/api/item"},
+		httpwire.Endpoint{Name: "items.delete", Method: "DELETE", Path: "/api/item"},
 		httpwire.Endpoint{Name: "subs.render", Method: "POST", Path: "/api/render", Kind: httpwire.Raw, ContentTypes: []string{"text/vtt"}},
 		httpwire.Endpoint{Name: "events.stream", Method: "GET", Path: "/api/events", Kind: httpwire.Stream},
 		httpwire.Endpoint{Name: "auth.callback", Method: "GET", Path: "/api/cb", Kind: httpwire.Redirect},
@@ -232,7 +232,7 @@ func TestKindsEmit(t *testing.T) {
 		"  decode: (_v: unknown, status: number): undefined => {\n" +
 			"    if (status !== 204) {\n      throw new globalThis.TypeError(`$: expected status 204, got ${status}`);\n    }\n" +
 			"    return undefined;\n  },\n",
-		"globalThis.Promise<ClientResult<undefined, DeleteItemError, 204>>",
+		"globalThis.Promise<ClientResult<undefined, ItemsDeleteError, 204>>",
 		"      answers: { 200: { body: \"bytes\", types: [\"text/vtt\"] } },\n",
 		"      answers: { 204: { body: \"none\" } },\n",
 		"      answers: { 200: { body: \"json\" } },\n",
@@ -246,8 +246,8 @@ func TestKindsEmit(t *testing.T) {
 		"    if (status !== 302) {\n",
 		"export interface ClientOpts {\n  readonly signal?: globalThis.AbortSignal;\n  readonly timeoutMs?: number;\n  readonly key?: string;\n  readonly expect?: string;\n  /** Sends the request with fetch's keepalive, so it can outlive the page; a body over 64 KiB is refused with nothing sent. */\n  readonly keepalive?: true;\n}\n",
 		"import { clientRequest } from \"@cplieger/reactive/fetch\";\nimport type { ClientResult, EndpointSpec } from \"@cplieger/reactive/fetch\";",
-		"export const ENDPOINTS = {\n  \"auth.callback\": authCallbackEndpoint,\n  \"delete.item\": deleteItemEndpoint,\n  \"events.stream\": eventsStreamEndpoint,\n" +
-			"  \"get.item\": getItemEndpoint,\n  \"list.items\": listItemsEndpoint,\n  \"subs.render\": subsRenderEndpoint,\n} as const;\n",
+		"export const ENDPOINTS = {\n  \"auth.callback\": authCallbackEndpoint,\n  \"events.stream\": eventsStreamEndpoint,\n  \"get.item\": getItemEndpoint,\n" +
+			"  \"items.delete\": itemsDeleteEndpoint,\n  \"list.items\": listItemsEndpoint,\n  \"subs.render\": subsRenderEndpoint,\n} as const;\n",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("client missing %q:\n%s", want, out)
@@ -363,7 +363,7 @@ func TestEndpointDocs(t *testing.T) {
 // generated without being listed in Types, as is the table's error envelope.
 func TestEndpointTypesJoinRegistry(t *testing.T) {
 	rows := []httpwire.Endpoint{
-		{Name: "jobs.start", Method: "POST", Path: "/api/jobs", Request: typ[client.StartRequest](), Response: typ[client.Job]()},
+		{Name: "jobs.run", Method: "POST", Path: "/api/jobs", Request: typ[client.StartRequest](), Response: typ[client.Job]()},
 		{Name: "events.stream", Method: "GET", Path: "/api/events", Kind: httpwire.Stream, Events: []httpwire.Event{{Name: "tick", Data: typ[client.Tick]()}}},
 	}
 	r := newEndpointRegistry(t, rows...)
@@ -386,7 +386,7 @@ func TestEndpointTypesJoinRegistry(t *testing.T) {
 	})
 	t.Run("named only by a later success", func(t *testing.T) {
 		r := newEndpointRegistry(t, httpwire.Endpoint{
-			Name: "jobs.start", Method: "POST", Path: "/api/jobs", Status: http.StatusAccepted,
+			Name: "jobs.run", Method: "POST", Path: "/api/jobs", Status: http.StatusAccepted,
 			Successes: []httpwire.Success{{Status: http.StatusOK, Response: typ[client.Job]()}},
 		})
 		if types := mustGen(t, r.typesFile); !strings.Contains(types, "export interface Job {") {

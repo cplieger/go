@@ -67,16 +67,16 @@ func runClient(t *testing.T, r *testRegistry, main string) []string {
 func TestDescriptorDecodeTakesStatus(t *testing.T) {
 	r := newEndpointRegistry(t,
 		httpwire.Endpoint{Name: "read.note", Method: "GET", Path: "/api/notes/{id}", Params: typ[client.ItemParams](), Response: typ[client.Item]()},
-		httpwire.Endpoint{Name: "drop.note", Method: "DELETE", Path: "/api/notes"},
+		httpwire.Endpoint{Name: "notes.delete", Method: "DELETE", Path: "/api/notes"},
 		httpwire.Endpoint{Name: "note.feed", Method: "GET", Path: "/api/feed", Kind: httpwire.Stream},
 		httpwire.Endpoint{Name: "note.image", Method: "GET", Path: "/api/image", Kind: httpwire.Raw, ContentTypes: []string{"image/png"}},
 	)
-	main := `import { dropNoteEndpoint, noteFeedEndpoint, noteImageEndpoint, readNoteEndpoint } from "./client.gen.ts";
+	main := `import { notesDeleteEndpoint, noteFeedEndpoint, noteImageEndpoint, readNoteEndpoint } from "./client.gen.ts";
 const tries: [string, (v: unknown, status: number) => unknown, unknown, number][] = [
   ["read 200", readNoteEndpoint.decode, { id: "1", name: "n" }, 200],
   ["read 201", readNoteEndpoint.decode, { id: "1", name: "n" }, 201],
-  ["drop 204", dropNoteEndpoint.decode, undefined, 204],
-  ["drop 200", dropNoteEndpoint.decode, undefined, 200],
+  ["drop 204", notesDeleteEndpoint.decode, undefined, 204],
+  ["drop 200", notesDeleteEndpoint.decode, undefined, 200],
   ["feed 200", noteFeedEndpoint.decode, undefined, 200],
   ["feed 204", noteFeedEndpoint.decode, undefined, 204],
   ["image 200", noteImageEndpoint.decode, new Blob(["x"]), 200],
