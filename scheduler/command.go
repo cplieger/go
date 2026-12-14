@@ -1,9 +1,12 @@
 package scheduler
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"syscall"
@@ -38,8 +41,11 @@ type Command struct {
 	stopped time.Time
 	cmd     *exec.Cmd
 	ctxErr  func() error
+	copies  chan error
 
 	Env []string
+	// pipeEnds are the Command's own ends of the pipes it copies through.
+	pipeEnds []*os.File
 
 	grace time.Duration
 }
@@ -52,8 +58,8 @@ type CommandRunner func(ctx context.Context, name string, args ...string) *Comma
 // its own process group. When the context ends while the child runs, the
 // whole group gets SIGTERM, then SIGKILL once grace has passed. After the
 // child exits, Wait stops whatever is left in the group the same way, so a
-// background grandchild cannot outlive its job. A non-positive grace uses
-// DefaultGrace.
+// background grandchild that stays in the group cannot outlive its job. A
+// non-positive grace uses DefaultGrace.
 func NewCommandRunner(grace time.Duration) CommandRunner {
 	if grace <= 0 {
 		grace = DefaultGrace
@@ -65,8 +71,8 @@ func NewCommandRunner(grace time.Duration) CommandRunner {
 		c := &Command{cmd: cmd, ctxErr: ctx.Err, grace: grace}
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 		cmd.Cancel = c.cancel
-		// os/exec still kills a leader that outlives the grace and closes the
-		// pipes a leftover holds; the group SIGKILL is Wait's.
+		// os/exec SIGKILLs a leader that ignores the cancel's SIGTERM; Wait's
+		// group stop runs only once the leader is reaped.
 		cmd.WaitDelay = grace
 		return c
 	}
@@ -74,17 +80,40 @@ func NewCommandRunner(grace time.Duration) CommandRunner {
 
 // Start starts the child in a new process group whose id is its pid.
 func (c *Command) Start() error {
-	c.cmd.Stdin, c.cmd.Stdout, c.cmd.Stderr, c.cmd.Env = c.Stdin, c.Stdout, c.Stderr, c.Env
-	return c.cmd.Start()
+	var p pipes
+	// The child holds its own copies of its ends once it started.
+	defer func() { closeFiles(p.childEnds) }()
+	var err error
+	c.cmd.Env = c.Env
+	if c.cmd.Stdin, err = p.in(c.Stdin); err == nil {
+		if c.cmd.Stdout, err = p.out(c.Stdout); err == nil {
+			c.cmd.Stderr = c.cmd.Stdout
+			if !sameWriter(c.Stderr, c.Stdout) {
+				c.cmd.Stderr, err = p.out(c.Stderr)
+			}
+		}
+	}
+	if err == nil {
+		err = c.cmd.Start()
+	}
+	if err != nil {
+		closeFiles(p.parentEnds)
+		return err
+	}
+	c.pipeEnds, c.copies = p.parentEnds, make(chan error, len(p.copies))
+	for _, copyStream := range p.copies {
+		go func() { c.copies <- copyStream() }()
+	}
+	return nil
 }
 
 // Wait waits for the child, then stops what is left of its group: SIGTERM,
 // then SIGKILL once the grace since the context's SIGTERM, or since the exit,
 // has passed. It returns within two graces of the exit or of the context's
-// SIGTERM; a leftover holding a pipe the Command copies adds one grace when
-// the context did not end first. The error is the child's own, joined with the
-// context's error only when its SIGTERM reached the group, and it matches
-// ErrGroupSurvived whenever the group outlived the stop.
+// SIGTERM. The error is the child's own, wrapped by the context's error only
+// when its SIGTERM reached the group, or exec.ErrWaitDelay after a clean exit
+// when a process that left the group held a copied pipe past the stop; it
+// matches ErrGroupSurvived whenever the group outlived the stop.
 func (c *Command) Wait() error {
 	if c.cmd.Process == nil || c.cmd.ProcessState != nil {
 		// Not started, or waited: os/exec's error, and no group of ours to
@@ -92,10 +121,18 @@ func (c *Command) Wait() error {
 		return c.cmd.Wait()
 	}
 	err := c.cmd.Wait()
+	from := time.Now()
 	if ctxErr := c.ctxErr(); !c.stopped.IsZero() && !errors.Is(err, ctxErr) {
-		err = errors.Join(err, ctxErr)
+		err = fmt.Errorf("%w: %w", ctxErr, err)
 	}
-	if !c.stopGroup() {
+	if !c.stopped.IsZero() {
+		from = c.stopped
+	}
+	gone := c.stopGroup()
+	if copyErr := c.drain(from.Add(2 * c.grace)); err == nil {
+		err = copyErr
+	}
+	if !gone {
 		return &groupSurvivedError{cause: holdCause(err)}
 	}
 	return err
@@ -128,7 +165,8 @@ func (c *Command) cancel() error {
 
 // stopGroup stops what is left of the reaped child's group and reports whether
 // the group is gone. The id still names this group: a process group id is not
-// reused while any member lives, and a member that died is no member.
+// reused while any member remains, a zombie included until it is reaped, and
+// the stop ends at the first ESRCH.
 func (c *Command) stopGroup() bool {
 	pgid := c.cmd.Process.Pid
 	killAt := c.stopped.Add(c.grace)
@@ -142,6 +180,38 @@ func (c *Command) stopGroup() bool {
 		return true
 	}
 	return awaitGroupGone(pgid, time.Now().Add(c.grace))
+}
+
+// drain waits for the copies, at most one grace and not past last, then
+// closes the Command's pipe ends. It runs after stopGroup, so only a process
+// that left the group can still hold a pipe; that answers exec.ErrWaitDelay.
+func (c *Command) drain(last time.Time) error {
+	if cap(c.copies) == 0 {
+		return nil
+	}
+	defer closeFiles(c.pipeEnds)
+	if by := time.Now().Add(c.grace); by.Before(last) {
+		last = by
+	}
+	deadline := time.NewTimer(time.Until(last))
+	defer deadline.Stop()
+	var err error
+	late := false
+	for left := cap(c.copies); left > 0; {
+		select {
+		case copyErr := <-c.copies:
+			left--
+			err = cmp.Or(err, copyErr)
+		case <-deadline.C:
+			// A copy error from here on comes from this close.
+			late = true
+			closeFiles(c.pipeEnds)
+		}
+	}
+	if late {
+		return exec.ErrWaitDelay
+	}
+	return err
 }
 
 // awaitGroupGone polls the group until it is gone or until has passed, and
@@ -163,11 +233,89 @@ func awaitGroupGone(pgid int, until time.Time) bool {
 
 func groupGone(err error) bool { return errors.Is(err, syscall.ESRCH) }
 
+// pipes collects the pipes a Command copies a stream through, so the group
+// stop can run before the copies are drained: os/exec's own copies would
+// make exec.Cmd.Wait wait for them first.
+type pipes struct {
+	childEnds  []*os.File
+	parentEnds []*os.File
+	copies     []func() error
+}
+
+// in answers what the child reads for r: r itself when it is nil or an
+// *os.File, the read end of a pipe the Command copies r into otherwise.
+func (p *pipes) in(r io.Reader) (io.Reader, error) {
+	if _, ok := r.(*os.File); ok || r == nil {
+		return r, nil
+	}
+	pr, pw, err := os.Pipe()
+	if err != nil {
+		return nil, err
+	}
+	p.childEnds, p.parentEnds = append(p.childEnds, pr), append(p.parentEnds, pw)
+	p.copies = append(p.copies, func() error {
+		_, err := io.Copy(pw, r)
+		if pathErr, ok := errors.AsType[*fs.PathError](err); ok && pathErr.Op == "write" && errors.Is(err, syscall.EPIPE) {
+			// The child need not read all of its input.
+			err = nil
+		}
+		if closeErr := pw.Close(); err == nil {
+			err = closeErr
+		}
+		return err
+	})
+	return pr, nil
+}
+
+// out answers where the child writes for w: w itself when it is nil or an
+// *os.File, the write end of a pipe the Command copies into w otherwise.
+func (p *pipes) out(w io.Writer) (io.Writer, error) {
+	if _, ok := w.(*os.File); ok || w == nil {
+		return w, nil
+	}
+	pr, pw, err := os.Pipe()
+	if err != nil {
+		return nil, err
+	}
+	p.childEnds, p.parentEnds = append(p.childEnds, pw), append(p.parentEnds, pr)
+	p.copies = append(p.copies, func() error {
+		_, err := io.Copy(w, pr)
+		// A writer that failed must not leave the child blocked on a full pipe.
+		_ = pr.Close()
+		return err
+	})
+	return pw, nil
+}
+
+// sameWriter reports whether a and b are one writer, so Stdout and Stderr
+// share one pipe and one copy, as os/exec does. Comparing two values of one
+// uncomparable type panics, and such values are not the same writer.
+func sameWriter(a, b io.Writer) (same bool) {
+	defer func() {
+		if recover() != nil {
+			same = false
+		}
+	}()
+	return a == b
+}
+
+func closeFiles(files []*os.File) {
+	for _, f := range files {
+		_ = f.Close()
+	}
+}
+
 // groupSurvivedError is Wait's error for a group that outlived its stop. It
-// holds the child's error behind Unwrap and renders only ErrGroupSurvived.
+// holds the child's error behind Unwrap and renders ErrGroupSurvived, then
+// that error when there is one.
 type groupSurvivedError struct{ cause *cause }
 
-func (*groupSurvivedError) Error() string { return ErrGroupSurvived.Error() }
+func (e *groupSurvivedError) Error() string {
+	if err := causeOf(e.cause); err != nil {
+		return ErrGroupSurvived.Error() + ": " + err.Error()
+	}
+	return ErrGroupSurvived.Error()
+}
 
 func (e *groupSurvivedError) Unwrap() error { return causeOf(e.cause) }
 

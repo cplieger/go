@@ -71,16 +71,16 @@ Your job records each completed scheduled pass and its result with `stamp.Record
 
 `NewCommandRunner(grace)` returns a `CommandRunner` that builds a `*Command` for a context and an argument vector. Set `Stdin`, `Stdout`, `Stderr` and `Env` on it as you would on an `exec.Cmd`, then call `Run`, or `Start` and `Wait`, and read the exit code with `ExitCode`. A non-positive grace uses `DefaultGrace`, which is 5 seconds.
 
-The child always starts in its own process group, so a signal sent to your process's group does not reach it. Every process it forks, as a package manager or a shell pipeline does, is in the child's group. When the context ends while the child runs, the whole group gets SIGTERM, and SIGKILL once `grace` has passed.
+The child always starts in its own process group, so a signal sent to your process's group does not reach it. Every process it forks, as a package manager or a shell pipeline does, is in the child's group unless it starts a session or group of its own, which neither stop reaches. When the context ends while the child runs, the whole group gets SIGTERM, and SIGKILL once `grace` has passed.
 
 After the child exits, `Wait` stops whatever is left in the group the same way: SIGTERM, then SIGKILL after `grace`, counted from the cancel's SIGTERM when there was one. `Wait` returns once the group is gone, or one more `grace` after the SIGKILL.
 
 A group that is already gone when it is signalled is not an error. The stop costs nothing when the child leaves no process behind, up to one `grace` for a leftover that ignores SIGTERM, and up to two for a group that never empties. So `Wait` returns within two graces of the child's exit or of the context's SIGTERM.
 
-`Wait` returns the child's own error, as `exec.Cmd.Wait` reports it. It matches the context's error, as `errors.Is(err, context.DeadlineExceeded)` tests it, only when the context's SIGTERM reached a live group. A deadline that passes while `Wait` stops the leftovers of a child that exited in time is not in the error. Leftovers that die are not an error, so a clean exit whose leftovers were stopped returns nil.
+`Wait` returns the child's own error, as `exec.Cmd.Wait` reports it. The context's error wraps it, so `errors.Is(err, context.DeadlineExceeded)` matches, only when the context's SIGTERM reached a live group. A deadline that passes while `Wait` stops the leftovers of a child that exited in time is not in the error. Leftovers that die are not an error, so a clean exit whose leftovers were stopped returns nil.
 
 When the group is still there at the end, as with a member your user cannot signal or a zombie no one reaps, the error matches `ErrGroupSurvived`. It does whether the child exited cleanly, failed or was cancelled. `errors.Unwrap` on it returns the rest of `Wait`'s error, nil for a clean exit.
 
-The `Command` copies any `Stdin`, `Stdout` or `Stderr` that is not an `*os.File` through a pipe. A leftover that holds such a pipe open makes `Wait` wait `grace` for it before the stop starts, and a clean exit then returns `exec.ErrWaitDelay`. That adds one `grace` to the bound when the context did not end first, so `Wait` never blocks longer than three graces after the child exits.
+The `Command` copies any `Stdin`, `Stdout` or `Stderr` that is not an `*os.File` through a pipe. `Wait` stops the group before it waits for those copies, so a leftover in the group that held a pipe costs no extra time. A process that left the group can still hold a pipe open. `Wait` then waits up to one `grace` for the copies, inside the same two-grace bound, closes the pipes and returns `exec.ErrWaitDelay` when the child's own result was clean.
 
-Pass an `*os.File` such as `os.Stdout` where the child forks a long-lived process. The runner needs process groups, which every system the package builds on has, so the package does not build on Windows.
+Pass an `*os.File` such as `os.Stdout` where the child starts a long-lived process outside its group, such as a daemon. The runner needs process groups, which every system the package builds on has, so the package does not build on Windows.

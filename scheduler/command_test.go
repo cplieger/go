@@ -13,23 +13,6 @@ import (
 	"time"
 )
 
-func TestNewCommandRunnerConstruction(t *testing.T) {
-	t.Parallel()
-	c := NewCommandRunner(9*time.Second)(t.Context(), "echo", "hi", "there")
-	if c.cmd.WaitDelay != 9*time.Second || c.grace != 9*time.Second {
-		t.Errorf("WaitDelay = %s, grace = %s, want 9s for both", c.cmd.WaitDelay, c.grace)
-	}
-	if c.cmd.Cancel == nil {
-		t.Error("Cancel is nil, want the group SIGTERM")
-	}
-	if c.cmd.SysProcAttr == nil || !c.cmd.SysProcAttr.Setpgid {
-		t.Error("Setpgid is not set, want the child to lead its own process group")
-	}
-	if args := c.cmd.Args; len(args) != 3 || args[1] != "hi" || args[2] != "there" {
-		t.Errorf("Args = %v, want the verbatim [echo hi there]", args)
-	}
-}
-
 func TestNewCommandRunnerDefaultGrace(t *testing.T) {
 	t.Parallel()
 	c := NewCommandRunner(0)(t.Context(), "echo")
@@ -70,6 +53,60 @@ func TestNewCommandRunnerCancelSendsSIGTERM(t *testing.T) {
 	if !errors.Is(err, context.Canceled) {
 		t.Errorf("Wait = %v, want it to match context.Canceled", err)
 	}
+}
+
+func TestCommandCancelKillsATermIgnoringLeader(t *testing.T) {
+	t.Parallel()
+	const grace = 300 * time.Millisecond
+	ctx, cancel := context.WithCancel(t.Context())
+	ready := filepath.Join(t.TempDir(), "ready")
+	// The sleep outlasts the bound, so only os/exec's SIGKILL after the grace
+	// ends the leader in time.
+	c := startLeader(t, NewCommandRunner(grace)(ctx, "sh", "-c", `trap '' TERM; : > "$1"; exec sleep 5`, "sh", ready))
+	waitForFile(t, ready)
+	start := time.Now()
+	cancel()
+
+	err := c.Wait()
+	elapsed := time.Since(start)
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("Wait = %v, want it to match context.Canceled", err)
+	}
+	if ws, ok := c.cmd.ProcessState.Sys().(syscall.WaitStatus); !ok || !ws.Signaled() || ws.Signal() != syscall.SIGKILL {
+		t.Errorf("leader status = %v, want killed by SIGKILL", c.cmd.ProcessState)
+	}
+	if bound := 2*grace + 600*time.Millisecond; elapsed < grace || elapsed > bound {
+		t.Errorf("Wait took %s, want between %s and %s", elapsed, grace, bound)
+	}
+}
+
+func TestCommandWaitWithoutAStartOrTwiceSignalsNothing(t *testing.T) {
+	t.Parallel()
+	t.Run("a Command never started", func(t *testing.T) {
+		t.Parallel()
+		if err := NewCommandRunner(DefaultGrace)(t.Context(), "true").Wait(); err == nil {
+			t.Error("Wait before Start = nil, want an error")
+		}
+	})
+	t.Run("a Command already waited", func(t *testing.T) {
+		t.Parallel()
+		// The zombie keeps the group, so a second stop would take two graces
+		// and answer ErrGroupSurvived again.
+		c, release := startHeldLeader(t, NewCommandRunner(200*time.Millisecond)(t.Context(), "sh", "-c", "read _"))
+		member := joinZombie(t, c)
+		release()
+		if err := c.Wait(); !errors.Is(err, ErrGroupSurvived) {
+			t.Fatalf("Wait = %v, want it to match ErrGroupSurvived", err)
+		}
+		start := time.Now()
+		if err := c.Wait(); err == nil || errors.Is(err, ErrGroupSurvived) {
+			t.Errorf("a second Wait = %v, want os/exec's error and not ErrGroupSurvived", err)
+		}
+		member.reap(t)
+		if elapsed := time.Since(start); elapsed > time.Second {
+			t.Errorf("a second Wait took %s, want it to answer at once", elapsed)
+		}
+	})
 }
 
 func TestCommandLeadsItsOwnProcessGroup(t *testing.T) {
@@ -199,10 +236,12 @@ func TestCommandGroupThatOutlivesTheStopIsAnError(t *testing.T) {
 		check  func(t *testing.T, rest error)
 		name   string
 		script string
+		msg    string
 		cancel bool
 	}{
 		{
 			name: "after a clean exit the rest is nil", script: "read _",
+			msg: "scheduler: process group survived its stop",
 			check: func(t *testing.T, rest error) {
 				if rest != nil {
 					t.Errorf("errors.Unwrap = %v, want nil for a clean exit", rest)
@@ -211,6 +250,7 @@ func TestCommandGroupThatOutlivesTheStopIsAnError(t *testing.T) {
 		},
 		{
 			name: "after a failed exit the exit error is kept", script: "read _; exit 3",
+			msg: "scheduler: process group survived its stop: exit status 3",
 			check: func(t *testing.T, rest error) {
 				if exitErr, ok := errors.AsType[*exec.ExitError](rest); !ok || exitErr.ExitCode() != 3 {
 					t.Errorf("errors.Unwrap = %v, want an *exec.ExitError with code 3", rest)
@@ -219,6 +259,7 @@ func TestCommandGroupThatOutlivesTheStopIsAnError(t *testing.T) {
 		},
 		{
 			name: "after a cancel the context error is kept", script: "read _", cancel: true,
+			msg: "scheduler: process group survived its stop: context canceled: signal: terminated",
 			check: func(t *testing.T, rest error) {
 				if !errors.Is(rest, context.Canceled) {
 					t.Errorf("errors.Unwrap = %v, want it to match context.Canceled", rest)
@@ -249,16 +290,20 @@ func TestCommandGroupThatOutlivesTheStopIsAnError(t *testing.T) {
 			if !errors.Is(err, ErrGroupSurvived) {
 				t.Fatalf("Wait = %v, want it to match ErrGroupSurvived", err)
 			}
+			if got := err.Error(); got != tc.msg {
+				t.Errorf("Wait's message = %q, want %q", got, tc.msg)
+			}
 			tc.check(t, errors.Unwrap(err))
 		})
 	}
 }
 
-func TestCommandCopiedPipeAddsOneGrace(t *testing.T) {
+func TestCommandStopsTheGroupBeforeTheCopiesDrain(t *testing.T) {
 	t.Parallel()
-	const grace = 300 * time.Millisecond
+	const grace = 2 * time.Second
 	var out strings.Builder
-	c := NewCommandRunner(grace)(t.Context(), "sh", "-c", "sleep 30 & read _")
+	// The background sleep holds the copied stdout until the group stop ends it.
+	c := NewCommandRunner(grace)(t.Context(), "sh", "-c", "echo before; sleep 30 & read _; echo after")
 	c.Stdout = &out
 	c, release := startHeldLeader(t, c)
 	start := time.Now()
@@ -266,12 +311,96 @@ func TestCommandCopiedPipeAddsOneGrace(t *testing.T) {
 
 	err := c.Wait()
 	elapsed := time.Since(start)
-	if !errors.Is(err, exec.ErrWaitDelay) {
-		t.Errorf("Wait = %v, want it to match exec.ErrWaitDelay", err)
+	if err != nil {
+		t.Errorf("Wait = %v, want nil: the stop ended the pipe's last holder", err)
 	}
-	if bound := 3*grace + 600*time.Millisecond; elapsed < grace || elapsed > bound {
+	if elapsed > grace {
+		t.Errorf("Wait took %s, want it under one grace %s", elapsed, grace)
+	}
+	if got := out.String(); got != "before\nafter\n" {
+		t.Errorf("Stdout = %q, want all the child wrote", got)
+	}
+}
+
+func TestCommandHolderThatLeftTheGroupIsAWaitDelay(t *testing.T) {
+	t.Parallel()
+	const grace = time.Second
+	var out strings.Builder
+	pidFile := filepath.Join(t.TempDir(), "holder")
+	// setsid runs in the background child, which leads no group, so it does
+	// not fork and $! is the escaped holder's pid.
+	c := NewCommandRunner(grace)(t.Context(), "sh", "-c",
+		`setsid sleep 30 & echo $! > "$1.tmp"; mv "$1.tmp" "$1"; echo before; read _`, "sh", pidFile)
+	c.Stdout = &out
+	c, release := startHeldLeader(t, c)
+	holder := readPid(t, pidFile)
+	t.Cleanup(func() { _ = syscall.Kill(holder, syscall.SIGKILL) })
+	start := time.Now()
+	release()
+
+	err := c.Wait()
+	elapsed := time.Since(start)
+	if !errors.Is(err, exec.ErrWaitDelay) || errors.Is(err, ErrGroupSurvived) {
+		t.Errorf("Wait = %v, want exec.ErrWaitDelay and not ErrGroupSurvived", err)
+	}
+	// The group is gone at the exit, so the drain alone waits, for one grace.
+	if bound := grace + 600*time.Millisecond; elapsed < grace || elapsed > bound {
 		t.Errorf("Wait took %s, want between %s and %s", elapsed, grace, bound)
 	}
+	if got := out.String(); got != "before\n" {
+		t.Errorf("Stdout = %q, want what the child wrote before it exited", got)
+	}
+}
+
+func TestCommandCopiesItsStreams(t *testing.T) {
+	t.Parallel()
+	t.Run("one writer for both outputs keeps their order", func(t *testing.T) {
+		t.Parallel()
+		var out strings.Builder
+		c := NewCommandRunner(DefaultGrace)(t.Context(), "sh", "-c", "cat; echo err >&2; echo out")
+		c.Stdin, c.Stdout, c.Stderr = strings.NewReader("in\n"), &out, &out
+		if err := c.Run(); err != nil {
+			t.Fatalf("Run = %v, want nil", err)
+		}
+		if got := out.String(); got != "in\nerr\nout\n" {
+			t.Errorf("output = %q, want %q", got, "in\nerr\nout\n")
+		}
+	})
+	t.Run("two writers each get their own output", func(t *testing.T) {
+		t.Parallel()
+		var stdout, stderr strings.Builder
+		c := NewCommandRunner(DefaultGrace)(t.Context(), "sh", "-c", "echo out; echo err >&2")
+		c.Stdout, c.Stderr = &stdout, &stderr
+		if err := c.Run(); err != nil {
+			t.Fatalf("Run = %v, want nil", err)
+		}
+		if stdout.String() != "out\n" || stderr.String() != "err\n" {
+			t.Errorf("Stdout = %q, Stderr = %q, want \"out\\n\" and \"err\\n\"", stdout.String(), stderr.String())
+		}
+	})
+	t.Run("a writer that fails gets its error and does not hold the child", func(t *testing.T) {
+		t.Parallel()
+		c := NewCommandRunner(DefaultGrace)(t.Context(), "sh", "-c", "echo out; head -c 1048576 /dev/zero; exit 0")
+		c.Stdout = failingWriter{}
+		done := make(chan error, 1)
+		go func() { done <- c.Run() }()
+		select {
+		case err := <-done:
+			if !errors.Is(err, errWrite) {
+				t.Errorf("Run = %v, want it to match the writer's error", err)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("Run still blocked 10s on: the child is stuck on a pipe no one reads")
+		}
+	})
+	t.Run("input the child does not read is no error", func(t *testing.T) {
+		t.Parallel()
+		c := NewCommandRunner(DefaultGrace)(t.Context(), "true")
+		c.Stdin = strings.NewReader(strings.Repeat("x", 1<<20))
+		if err := c.Run(); err != nil {
+			t.Errorf("Run = %v, want nil", err)
+		}
+	})
 }
 
 func TestCommandCancelAfterExitIsNotAStop(t *testing.T) {
@@ -309,6 +438,12 @@ func TestCommandDeadlineDuringTheSweepIsNotATimeout(t *testing.T) {
 		t.Errorf("ctx.Err() = %v after Wait, want the deadline to have passed during the sweep", ctx.Err())
 	}
 }
+
+var errWrite = errors.New("write refused")
+
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, errWrite }
 
 // groupMember is a process the test binary starts in a Command's group, so
 // the test reaps it itself and no assertion depends on an init reaping orphans.
