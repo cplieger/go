@@ -314,14 +314,19 @@ var classNames = map[httpwire.Class]string{
 	httpwire.Public: "public", httpwire.Session: "session", httpwire.Key: "key", httpwire.Scoped: "scoped",
 }
 
+var recencyNames = map[httpwire.Recency]string{httpwire.RecentStepUp: "step_up", httpwire.RecentFullSignIn: "full_sign_in"}
+
 // accessValue is an Access as the document's x-access object: its class,
-// and its scope and each flag only when set.
+// and its scope, its recency form and each flag only when set.
 func accessValue(a httpwire.Access) map[string]any {
 	m := map[string]any{"class": classNames[a.Class]}
 	if a.Scope != "" {
 		m["scope"] = a.Scope
 	}
-	for name, set := range map[string]bool{"recent_auth": a.RecentAuth != 0, "person_only": a.PersonOnly, "passive": a.Passive} {
+	if a.RecentAuth != 0 {
+		m["recent_auth"] = recencyNames[a.RecentAuth]
+	}
+	for name, set := range map[string]bool{"person_only": a.PersonOnly, "passive": a.Passive} {
 		if set {
 			m[name] = true
 		}

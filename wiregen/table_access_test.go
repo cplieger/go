@@ -212,6 +212,7 @@ func TestAccessExtension(t *testing.T) {
 	d := derivedTable(t, func(tbl *httpwire.Table) {
 		tbl.Endpoints = append(tbl.Endpoints,
 			jobRow("flags.recent", "/flags/recent", httpwire.Access{Class: s, RecentAuth: httpwire.RecentStepUp}),
+			jobRow("flags.full", "/flags/full", httpwire.Access{Class: s, RecentAuth: httpwire.RecentFullSignIn}),
 			jobRow("flags.passive", "/flags/passive", httpwire.Access{Class: s, Passive: true}),
 			jobRow("flags.person", "/flags/person", httpwire.Access{Class: s, PersonOnly: true}),
 			jobRow("flags.scope", "/flags/scope", httpwire.Access{Class: httpwire.Key, Scope: "read"}))
@@ -221,7 +222,8 @@ func TestAccessExtension(t *testing.T) {
 		"notes.read":     `{"class":"session"}`,
 		"users.register": `{"class":"public"}`,
 		"jobs.start":     `{"class":"scoped","scope":"operate"}`,
-		"flags.recent":   `{"class":"session","recent_auth":true}`,
+		"flags.recent":   `{"class":"session","recent_auth":"step_up"}`,
+		"flags.full":     `{"class":"session","recent_auth":"full_sign_in"}`,
 		"flags.passive":  `{"class":"session","passive":true}`,
 		"flags.person":   `{"class":"session","person_only":true}`,
 		"flags.scope":    `{"class":"key","scope":"read"}`,
