@@ -27,7 +27,7 @@ type loadConfig struct {
 
 // strictDuration mimics a consumer config type whose UnmarshalYAML rejects
 // anything time.ParseDuration cannot read, with an app-owned, value-withheld
-// error vocabulary (the subflux Duration contract). Against raw pre-expansion
+// error vocabulary. Against raw pre-expansion
 // bytes it fails on a literal ${VAR}, which is exactly the probe artifact
 // Load's unknown-key filtering must ignore.
 type strictDuration struct {
