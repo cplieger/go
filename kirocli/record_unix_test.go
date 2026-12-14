@@ -15,14 +15,14 @@ import (
 	"github.com/cplieger/go/kirocli"
 )
 
-// refused asserts a refusal that is not fs.ErrNotExist and names no path below dir.
+// refused asserts a refusal that is not fs.ErrNotExist and names no path below the cleaned dir.
 func refused(t *testing.T, dir string) {
 	t.Helper()
 	_, err := kirocli.ReadSessionRecord(t.Context(), dir)
 	if err == nil || errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("ReadSessionRecord = %v, want a refusal that is not fs.ErrNotExist", err)
 	}
-	if strings.Contains(err.Error(), dir) {
+	if strings.Contains(err.Error(), filepath.Clean(dir)) {
 		t.Errorf("error %q holds the path", err)
 	}
 }
@@ -51,8 +51,13 @@ func TestReadSessionRecord_links(t *testing.T) {
 			t.Fatal(err)
 		}
 		// The kernel follows a link before a trailing "/" or "/.", so each spelling must be refused too.
-		for _, suffix := range []string{"", "/", "/.", "/./"} {
-			t.Run("suffix "+suffix, func(t *testing.T) { refused(t, dir+suffix) })
+		for _, tc := range []struct{ name, suffix string }{
+			{"bare", ""},
+			{"trailing slash", "/"},
+			{"trailing dot", "/."},
+			{"trailing dot slash", "/./"},
+		} {
+			t.Run(tc.name, func(t *testing.T) { refused(t, dir+tc.suffix) })
 		}
 	})
 }
