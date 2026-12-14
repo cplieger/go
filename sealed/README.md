@@ -72,6 +72,7 @@ The package examples on pkg.go.dev show a first start, a rotation and its retire
 ## API
 
 - Key file: `OpenKeyFile` with `KeyFileOption` and `WithLongestTTL`, and on `KeyFile`, `Sealer`, `Create`, `LongestTTL` and `Close`.
+- Reading the key file from a second process: `OpenKeyFileReadOnly`, and on `Opener`, `Open` and `OpenAtRest`.
 - Key changes: `RunRotateKey` with `RotateInput`, and `RetireKey` with `RetireInput`, `RetireReport`, `RetireRefusalError` and `HolderCount`.
 - Re-seal hooks: `ResealHook`, `ResealInput`, `ResealPending` and `PendingCount`.
 - Sealers: `New` and `NewEphemeral`, and on `Sealer`, `Seal`, `Open`, `SealAtRest`, `OpenAtRest` and `KeyIDs`, with the `Purpose` and `KeyIDs` types.
@@ -87,6 +88,8 @@ The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/
 Put the key file in a directory only your app's user can enter, and pass its absolute path. `Create` makes that directory, one level, at 0700, and needs its parent to be readable by the app's user. An open never makes the key file or a directory.
 
 One process holds the key file at a time, from `OpenKeyFile` to `Close`, through a lease on a lock file beside it. A second one waits until its context ends, then gets `ErrKeyFileInUse`. So `rotate-key` holds the key file while the app is stopped, and `RetireKey` runs in the serving process. Close the `KeyFile` last at shutdown.
+
+A second process that only opens values uses `OpenKeyFileReadOnly`. It takes no lease, writes nothing and cannot seal, as [The key file](docs/key-file.md#a-second-process-that-only-opens-values) explains.
 
 Copy the key file to a protected backup after `Create`. `rotate-key` and `RetireKey` keep their own checked copies in a rotation directory beside the key file. Keep an off-host copy of each while an archive needs its keys. Restore one only while the app is stopped, in the steps [Durability and backups](docs/durability.md) gives. Losing every copy of a key loses every value sealed under it, exports included.
 
@@ -114,7 +117,7 @@ These are deliberate non-goals.
 - More than two keys. `rotate-key` makes no new key until the previous one is retired.
 - Key changes in the running app's own code. Only `rotate-key`, with the app stopped, and `RetireKey` change keys. So a retire never leaves the running app holding a key derived from the key it removes.
 - Automatic retirement. `RetireKey` checks that nothing needs the previous key, and you decide when to run it.
-- Several processes or hosts on one key file. The lease admits one holder, so a new key has nothing to roll out to.
+- Several processes or hosts sealing under one key file. The lease admits one holder, so a new key has nothing to roll out to.
 - An open that creates the key file. A missing file is a state your app must see.
 - Importing a key. Restoring is copying the file back, so no call installs a wrong or stolen key unseen.
 - Key files on Windows. Its access rules are ACLs, which the standard library cannot check.

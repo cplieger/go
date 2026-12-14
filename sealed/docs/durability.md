@@ -10,7 +10,7 @@ Every `OpenKeyFile` that finds a key file writes it again before it hands out a 
 
 When that write fails or cannot be reported durable, the open answers `ErrNotDurable` and holds no key and no lease. It leaves the same bytes at the path, on a new inode where the rename landed. Retry the open once the disk is fixed.
 
-So the app's user must be able to write in the key directory at every start. The lock file's creation already needs that at the first one. On a read-only filesystem or in a read-only key directory, every open of an existing key file fails, with no key.
+So the app's user must be able to write in the key directory at every start. The lock file's creation already needs that at the first one. On a read-only filesystem or in a read-only key directory, every `OpenKeyFile` of an existing key file fails, with no key. `OpenKeyFileReadOnly` writes nothing, so it still opens the file.
 
 A `Create`, or a key change of `rotate-key` or `RetireKey`, can have no unproven write and err before the rename. An example is `ENOSPC` while writing the new file. The call then leaves the key file and the `KeyFile` as they were, and answers that error. Retry once the cause is fixed.
 

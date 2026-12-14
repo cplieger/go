@@ -17,7 +17,8 @@ import (
 // godoc: "on a system with no file owners or modes it wraps
 // filesafe.ErrModeUnsupported"; filesafe's README: on Windows every mode and
 // EnsurePrivateDir answer ErrModeUnsupported). A valid key file and a
-// missing one are both refused, before anything is read or created.
+// missing one are both refused, by OpenKeyFileReadOnly too, before
+// anything is read or created.
 func TestKeyFileUnsupported(t *testing.T) {
 	dir := t.TempDir()
 	valid := filepath.Join(dir, "sealing.key")
@@ -32,6 +33,10 @@ func TestKeyFileUnsupported(t *testing.T) {
 			f, err := OpenKeyFile(t.Context(), tc.path)
 			if f != nil || !errors.Is(err, ErrUnsafeKeyFile) || !errors.Is(err, filesafe.ErrModeUnsupported) {
 				t.Errorf("OpenKeyFile = a KeyFile %v, %v; want none, ErrUnsafeKeyFile and ErrModeUnsupported", f != nil, err)
+			}
+			o, err := OpenKeyFileReadOnly(t.Context(), tc.path)
+			if o != nil || !errors.Is(err, ErrUnsafeKeyFile) || !errors.Is(err, filesafe.ErrModeUnsupported) {
+				t.Errorf("OpenKeyFileReadOnly = an Opener %v, %v; want none, ErrUnsafeKeyFile and ErrModeUnsupported", o != nil, err)
 			}
 			if _, err := os.Lstat(tc.path + lockSuffix); !errors.Is(err, fs.ErrNotExist) {
 				t.Errorf("Lstat(the lock file) = %v; want none made", err)

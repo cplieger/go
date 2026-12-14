@@ -62,9 +62,10 @@ func TestForeignKeyDir(t *testing.T) {
 		checkForeignClosed(t, closed)
 	}
 	refused := []error{ErrUnsafeKeyFile, filesafe.ErrNotOwned, fs.ErrPermission}
-	t.Run("OpenKeyFile", func(t *testing.T) {
-		f, err := OpenKeyFile(t.Context(), filepath.Join(closed, "sealing.key"))
-		checkRefusal(t, f, err, closed, refused, nil)
+	t.Run("open", func(t *testing.T) {
+		bothOpens(t, func(t *testing.T, open openFunc) {
+			checkErr(t, open(t.Context(), filepath.Join(closed, "sealing.key")), closed, refused, nil)
+		})
 	})
 	t.Run("Create", func(t *testing.T) {
 		dir := filepath.Join(base, "later")
@@ -87,19 +88,20 @@ func TestForeignKeyDir(t *testing.T) {
 		checkNoKey(t, f.Sealer())
 	})
 	t.Run("own directory it cannot search", func(t *testing.T) {
-		// Under /tmp: the child inherits root's TMPDIR, which may be closed
-		// to it, and cannot write its root-owned working directory.
-		dir, err := os.MkdirTemp("/tmp", "sealed-own-")
-		if err != nil {
-			t.Fatalf("MkdirTemp: %v", err)
-		}
-		t.Cleanup(func() { _ = os.Chmod(dir, 0o700); _ = os.RemoveAll(dir) })
-		path := writeKeyFile(t, dir, "sealed-key/v1\n", 0o600)
-		if err := os.Chmod(dir, 0o600); err != nil {
-			t.Fatalf("chmod %s: %v", dir, err)
-		}
-		f, err := OpenKeyFile(t.Context(), path)
-		checkRefusal(t, f, err, path, []error{fs.ErrPermission}, []error{ErrUnsafeKeyFile, filesafe.ErrNotOwned})
+		bothOpens(t, func(t *testing.T, open openFunc) {
+			// Under /tmp: the child inherits root's TMPDIR, which may be closed
+			// to it, and cannot write its root-owned working directory.
+			dir, err := os.MkdirTemp("/tmp", "sealed-own-")
+			if err != nil {
+				t.Fatalf("MkdirTemp: %v", err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(dir, 0o700); _ = os.RemoveAll(dir) })
+			path := writeKeyFile(t, dir, "sealed-key/v1\n", 0o600)
+			if err := os.Chmod(dir, 0o600); err != nil {
+				t.Fatalf("chmod %s: %v", dir, err)
+			}
+			checkErr(t, open(t.Context(), path), path, []error{fs.ErrPermission}, []error{ErrUnsafeKeyFile, filesafe.ErrNotOwned})
+		})
 	})
 }
 
@@ -232,13 +234,15 @@ func TestForeignKeyFile(t *testing.T) {
 		}
 		checkNoLease(t, path)
 	})
-	t.Run("OpenKeyFile", func(t *testing.T) {
-		f, err := OpenKeyFile(t.Context(), path)
-		checkRefusal(t, f, err, path, refused, []error{ErrKeyFileFormat})
-		if !strings.Contains(err.Error(), owned) {
-			t.Errorf("%q does not say %q", err, owned)
-		}
-		checkNoLease(t, path)
+	t.Run("open", func(t *testing.T) {
+		bothOpens(t, func(t *testing.T, open openFunc) {
+			err := open(t.Context(), path)
+			checkErr(t, err, path, refused, []error{ErrKeyFileFormat})
+			if !strings.Contains(err.Error(), owned) {
+				t.Errorf("%q does not say %q", err, owned)
+			}
+			checkNoLease(t, path)
+		})
 	})
 }
 
@@ -275,7 +279,8 @@ func TestLinkFixture(t *testing.T) {
 // (open(2) EACCES on a new name in it) holding a key file and its lock
 // file: OpenKeyFile cannot write the key file again, so it answers
 // ErrNotDurable matching fs.ErrPermission, with no key and no lease, and
-// the key file is left as it was. Root writes there whatever the mode, so a
+// the key file is left as it was, while OpenKeyFileReadOnly, which writes
+// nothing, opens it. Root writes there whatever the mode, so a
 // root suite runs it as nobody (runAsNobody).
 func TestReadOnlyKeyDir(t *testing.T) {
 	child := os.Getenv(nobodyChild) != ""
@@ -328,6 +333,9 @@ func TestReadOnlyKeyDir(t *testing.T) {
 	checkNoLease(t, path)
 	if after, err := os.Lstat(path); err != nil || !os.SameFile(before, after) {
 		t.Errorf("Lstat(the key file) = %v; want the same file", err)
+	}
+	if got, want := openReadOnly(t, path).s.KeyIDs(), lineIDs(readKeyLines(t, path)); got != want {
+		t.Errorf("OpenKeyFileReadOnly KeyIDs = %+v, want the file's %+v", got, want)
 	}
 }
 
