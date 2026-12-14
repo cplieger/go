@@ -35,7 +35,7 @@ func Path(name string) (string, error) {
 			return candidate, nil
 		}
 	}
-	return "", fmt.Errorf("%w: %q is in none of %s", ErrNotFound, name, strings.Join(systemDirs, ", "))
+	return "", fmt.Errorf("%w: %q: no regular executable in %s", ErrNotFound, name, strings.Join(systemDirs, ", "))
 }
 
 // Has reports whether [Path] finds name, so a presence check and the spawn it guards ask about the same file.

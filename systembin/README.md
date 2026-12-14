@@ -63,7 +63,7 @@ if !systembin.Has("zstd") {
 - `Path(name)` returns the absolute path of the first regular file with an execute bit named `name` in `/usr/bin`, then `/bin`.
 - `Has(name)` reports whether `Path` finds `name`.
 - `SearchPath()` returns the directories as a `PATH` value, `/usr/bin:/bin`.
-- `ErrNotFound` is the error `Command` and `Path` wrap when they refuse a name. The message names the binary and the directories.
+- `ErrNotFound` is the error `Command` and `Path` wrap when they refuse a name. A miss names the binary and the directories searched, and a name that is not bare is refused as such, without a search.
 
 The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/systembin).
 

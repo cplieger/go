@@ -23,5 +23,7 @@ func ExampleCommand() {
 	}
 	cmd.Env = []string{"PATH=" + systembin.SearchPath()}
 	cmd.Stdout = os.Stdout
-	_ = cmd.Run()
+	if err := cmd.Run(); err != nil {
+		fmt.Println(err)
+	}
 }
