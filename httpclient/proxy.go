@@ -36,7 +36,10 @@ func (o dialOption) applyTransport(t *http.Transport) { t.DialContext = o }
 // WithDialContext sets the transport's [http.Transport.DialContext] to dial,
 // which opens every connection, a proxy's included. The builder wraps dial
 // to type a proxy's close or stall before its CONNECT answer, so that typing
-// and its 59-second bound still hold. A nil dial keeps the default dialer.
+// and its 59-second bound still hold. The bound is the connection's deadline,
+// set when the CONNECT is sent and cleared at its answer, so a deadline dial
+// sets once is replaced; a conn that caps every deadline set on it types the
+// stall sooner. A nil dial keeps the default dialer.
 func WithDialContext(dial func(ctx context.Context, network, addr string) (net.Conn, error)) TransportOption {
 	if dial == nil {
 		return nil

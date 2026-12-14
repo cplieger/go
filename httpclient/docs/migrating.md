@@ -7,7 +7,7 @@ This page lists, newest first, what each release of httpclient asks you to chang
 These changes ship in `httpclient/v2.0.0-dev.14`.
 
 1. `WithDialContext(dial)` is a new `TransportOption` that sets the transport's dialer. `New`, `Transport` and `CATransport` wrap it, so a proxy's close or stall before its `CONNECT` answer is still `proxy_dial_failed`. Code that assigned `DialContext` on a built transport, which turned that typing off, should pass its dialer with `WithDialContext`, or wrap and call the `DialContext` the builder returned.
-2. A request deadline or `Client.Timeout` shorter than the 59-second `CONNECT` bound still ends on a bare `context.DeadlineExceeded` that names no proxy, as the README's [Outbound proxy](../README.md#outbound-proxy) section says. A test that wants the typed stall in less time shortens the connection's deadline in a dialer passed with `WithDialContext`.
+2. A request deadline shorter than the 59-second `CONNECT` bound still ends on a bare `context.DeadlineExceeded` that names no proxy and that `IsTransient` refuses. A `Client.Timeout` shorter than the bound ends on net/http's timeout error, which `errors.Is` reads as `context.DeadlineExceeded` but which is not that sentinel, and which `IsTransient` accepts as one attempt's bound. Neither is a `*ProxyConnectError`, as the README's [Outbound proxy](../README.md#outbound-proxy) section says. The transport sets the connection's deadline to the 59-second bound when it sends the `CONNECT` and clears it at the answer, so a deadline a dialer sets once is replaced. A test that wants the typed stall in less time passes with `WithDialContext` a dialer whose connection caps every deadline set on it.
 
 ## Upgrading to v2.0.0-dev.12
 
