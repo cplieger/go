@@ -3,6 +3,7 @@ module github.com/cplieger/go/toast
 go 1.27.5
 
 require (
+	github.com/cplieger/go/apptest v1.0.0-dev.9
 	github.com/cplieger/go/callgate v1.0.0-dev.26
 	github.com/cplieger/go/errcode v1.0.0-dev.6
 	github.com/cplieger/go/health/v2 v2.1.0-dev.6

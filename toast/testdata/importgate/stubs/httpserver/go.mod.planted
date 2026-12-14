@@ -1,0 +1,3 @@
+module github.com/cplieger/go/httpserver/v3
+
+go 1.27
