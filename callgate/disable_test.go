@@ -100,6 +100,30 @@ func TestDisableCauseSurvivesRestart(t *testing.T) {
 	})
 }
 
+// TestStoredReasonOutsideSet: a stored record whose Reason is 0 or outside
+// the constants still disables its credential, and State words it plainly.
+func TestStoredReasonOutsideSet(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		text   string
+		reason callgate.DisableReason
+		status int
+	}{
+		{name: "zero", reason: 0, status: 0, text: "the credential was disabled"},
+		{name: "unknown", reason: 9, status: http.StatusUnauthorized, text: "the credential was disabled: answered 401"},
+	} {
+		inBubble(t, tc.name, func(t *testing.T) {
+			st := newStore()
+			st.recs[service] = []callgate.Record{{At: time.Now(), Fingerprint: "fp:key-a", Reason: tc.reason, Status: tc.status}}
+			g := newGate(t, st)
+			g.Bind(t.Context(), secret("key-a"))
+			if s := g.State(); s.Code != callgate.StateCredentialDisabled || s.Disable != tc.reason || s.Status != tc.status || s.Reason != tc.text {
+				t.Errorf("State = %+v, want credential_disabled with Disable %v, Status %d and Reason %q", s, tc.reason, tc.status, tc.text)
+			}
+		})
+	}
+}
+
 // TestStateStatusOutsideDisable: a credential's wait carries the status of
 // the refusal that started it, and no other state carries a status or a
 // disable reason.
