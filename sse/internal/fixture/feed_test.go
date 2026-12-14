@@ -454,7 +454,10 @@ func TestFeedChurnBumps(t *testing.T) {
 	id := newFeedSession(t, base)
 	ff, _ := openFeed(t, base, id, nil)
 	nextFrame(t, ff, "listening")
-	feedControl(t, base, id, "churn", `{"source":"live","kinds":["queue"],"everyMs":5,"forMs":100}`, nil)
+	// The span leaves a loaded host room for the three bumps read below: a
+	// ticker drops the ticks its reader is late for, so a short span can end
+	// first.
+	feedControl(t, base, id, "churn", `{"source":"live","kinds":["queue"],"everyMs":5,"forMs":1000}`, nil)
 	for want := uint64(8); want <= 10; want++ {
 		c, err := feedwire.DecodeChanged([]byte(nextFrame(t, ff, "changed").Data))
 		if err != nil || c.Source != "live" || c.Rev != want {
