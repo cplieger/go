@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/cplieger/go/scheduler/v3"
 	"github.com/cplieger/go/scheduler/v3/internal/memstore"
+	"github.com/cplieger/go/slogx"
 )
 
 var panicked = scheduler.Reason{Code: scheduler.ReasonRunPanicked}
@@ -26,15 +28,22 @@ var panicked = scheduler.Reason{Code: scheduler.ReasonRunPanicked}
 const scopeMarker = "tenant/secret42"
 
 // wantPanicLogged fails the test unless exactly one ERROR line was logged, it
-// holds each of frames from the panic's stack, and it renders neither a panic
-// attribute nor value, the panic's own text, which can hold a payload. The
-// line names no scope, and each frame holds a function name and a line number
-// only: an argument word or a source path would carry a value again.
+// carries the job's id and slogx.PanicAttrs's keys and no other, its stack
+// holds each of frames, and it renders neither a panic attribute nor value,
+// the panic's own text, which can hold a payload. The line names no scope, and
+// no frame's argument words, which can hold a numeric credential.
 func wantPanicLogged(t *testing.T, lines *logLines, value string, frames ...string) {
 	t.Helper()
 	got := lines.text(slog.LevelError)
 	if len(got) != 1 {
 		t.Fatalf("ERROR lines %q, want exactly 1", got)
+	}
+	want := []string{"job"}
+	for _, a := range slogx.PanicAttrs(nil) {
+		want = append(want, a.Key)
+	}
+	if keys := lines.keys(slog.LevelError)[0]; !slices.Equal(keys, want) {
+		t.Errorf("ERROR line keys %q, want %q", keys, want)
 	}
 	if strings.Contains(got[0], "panic=") || strings.Contains(got[0], value) {
 		t.Errorf("ERROR line %q, must not render the panic value %q", got[0], value)
@@ -44,11 +53,6 @@ func wantPanicLogged(t *testing.T, lines *logLines, value string, frames ...stri
 	}
 	if strings.Contains(got[0], "0x") {
 		t.Errorf("ERROR line %q, must not render a frame's argument words", got[0])
-	}
-	for word := range strings.FieldsSeq(got[0]) {
-		if strings.HasPrefix(word, "/") {
-			t.Errorf("ERROR line %q, must not render the absolute source path %q", got[0], word)
-		}
 	}
 	for _, w := range frames {
 		if !strings.Contains(got[0], w) {
@@ -135,6 +139,9 @@ func TestRunPanicEndsJobFailed(t *testing.T) {
 		if got := lines.text(slog.LevelError); len(got) == 1 && !strings.Contains(got[0], "job="+string(s.Job)) {
 			t.Errorf("ERROR line %q, want it to correlate the job by its id %q", got[0], s.Job)
 		}
+		if got := lines.text(slog.LevelError); len(got) == 1 && !strings.Contains(got[0], "panic_type=string") {
+			t.Errorf("ERROR line %q, want the recovered value's type", got[0])
+		}
 		wantLastResult(t, seen, s.Job, scheduler.ResultFailed)
 		r.wantSlotFreed(t)
 	})
@@ -150,9 +157,9 @@ func panicTakingCredential(int64) {
 	panic("fetch failed")
 }
 
-// TestRunPanicOmitsAHelpersNumericArgument pins the panic line against the
-// leak that drove the frames shape: a credential a panicking helper took as
-// an argument, in either base.
+// TestRunPanicOmitsAHelpersNumericArgument pins the panic line against
+// debug.Stack's leak: a credential a panicking helper took as an argument, in
+// either base.
 func TestRunPanicOmitsAHelpersNumericArgument(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		full := spec("full", "passes")

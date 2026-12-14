@@ -50,7 +50,7 @@ func wantHeadBlock(t testing.TB, b httpserver.Bundle) []string {
 		`<meta name="theme-color" media="(prefers-color-scheme: light)" content="` + fixtureLightShell + `">`,
 		`<meta name="theme-color" media="(prefers-color-scheme: dark)" content="` + fixtureDarkShell + `">`,
 		`<meta name="apple-mobile-web-app-status-bar-style" content="default">`,
-		`<link rel="icon" href="` + one("logo", ".svg") + `" type="image/svg+xml">`,
+		`<link rel="icon" href="` + one("icon-any", ".svg") + `" type="image/svg+xml">`,
 		`<link rel="icon" href="` + one("icon-any-32", ".png") + `" sizes="32x32" type="image/png">`,
 		`<link rel="apple-touch-icon" href="` + one("icon-any-180", ".png") + `" sizes="180x180">`,
 		`<link rel="manifest" href="` + one("manifest", ".webmanifest") + `">`,

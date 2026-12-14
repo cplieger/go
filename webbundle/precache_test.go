@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"maps"
+	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -235,6 +236,33 @@ func TestBuildEscapesCPBuild(t *testing.T) {
 	}
 	if v.Name != name {
 		t.Errorf("name = %q, want %q", v.Name, name)
+	}
+}
+
+// A style's image keeps its file name under assets/, where a '%' reads as an
+// escape; each precache URL, parsed as a browser parses it, requests the
+// file written.
+func TestBuildEscapesThePrecacheURLs(t *testing.T) {
+	t.Parallel()
+	c := precacheFixture(t, files{
+		"src/app.css":  ".fixture-app { background: url(\"./100%.svg\"); }\n",
+		"src/100%.svg": fixtureBrandMark,
+	})
+	mustBuild(t, c)
+	b := readBundle(t, c.Out)
+	if len(listed(b, regexp.MustCompile(`^assets/100%-`))) != 1 {
+		t.Fatalf("the fixture wrote no assets/100%%-<hash> file: %q", slices.Sorted(maps.Keys(b.Files)))
+	}
+	_, v := readCPBuild(t, c.Out)
+	for _, raw := range v.Precache {
+		u, err := url.Parse(raw)
+		if err != nil || u.Fragment != "" || u.RawQuery != "" {
+			t.Errorf("precache URL %q parses as %+v (%v); want a path alone", raw, u, err)
+			continue
+		}
+		if _, ok := b.Files[strings.TrimPrefix(u.Path, "/")]; !ok {
+			t.Errorf("precache URL %q requests %q, which %s does not list", raw, u.Path, httpserver.BundlePath)
+		}
 	}
 }
 

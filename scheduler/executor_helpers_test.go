@@ -350,6 +350,25 @@ func (l *logLines) text(level slog.Level) []string {
 	return out
 }
 
+// keys answers each line logged at level as its attributes' keys, in order.
+func (l *logLines) keys(level slog.Level) [][]string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var out [][]string
+	for _, r := range l.recs {
+		if r.Level != level {
+			continue
+		}
+		var keys []string
+		r.Attrs(func(a slog.Attr) bool {
+			keys = append(keys, a.Key)
+			return true
+		})
+		out = append(out, keys)
+	}
+	return out
+}
+
 // transitions keeps each Transition the Observer is told of.
 type transitions struct {
 	all []scheduler.Transition
