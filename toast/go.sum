@@ -1,5 +1,5 @@
-github.com/cplieger/go/callgate v1.0.0-dev.24 h1:T7m/Xm9YOqBPKZXdYVnbR8ZuH6oGPqts5dB3GLS6Bik=
-github.com/cplieger/go/callgate v1.0.0-dev.24/go.mod h1:OV7VJgV1HHNzRevOnnuMR46P1SyXSbQmmLW6zFL2iVw=
+github.com/cplieger/go/callgate v1.0.0-dev.25 h1:No6VHuhV8geumTzSZX8/Z8OB44xYafKoz3O/bcQ+XWg=
+github.com/cplieger/go/callgate v1.0.0-dev.25/go.mod h1:6k9rfUKBtaXXBkM6Lwqw/Eh5uSlO1gKDioYbQk21QfY=
 github.com/cplieger/go/errcode v1.0.0-dev.6 h1:YK5stXyInNNgEnwFKswcOSZVjgh+aPznsSq0kqmwqYs=
 github.com/cplieger/go/errcode v1.0.0-dev.6/go.mod h1:kyOTv+X5E9WRY3yS184oHZSnwU0g2m83IScx8a1mqMw=
 github.com/cplieger/go/filesafe v1.3.0-dev.3 h1:f9FlaM+haJGPsuY/9AkonNx7TibmtazUk1yKtOg4NQo=
