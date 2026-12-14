@@ -134,4 +134,4 @@ A foreground fetch runs under the first request's deadline, or 30 seconds when t
 | Debug | `fetch failed` and `fetch not started`, because the app's upstream client already logs its failures and a line per request would flood while the upstream is down |
 | Error | `Fetch panicked`, with the stack. The panic is recovered and answered as a failed fetch |
 
-Each line starts with `imagecache:` and names the key's `Space` and `File`, or the file name, never the `ID`.
+Each line starts with `imagecache:` and names the key's `Space` and `File`, or the file name, never the `ID`. A key part or an image's declared type is cut to 64 bytes, and its control characters and newlines become spaces. A failure's `reason` is the operating system's own, such as `connection refused`, or else one of `panic`, `canceled`, `timeout`, `dns`, `tls`, `eof`, `decode` and `other`. It never carries the error's text, which can name the upstream URL.

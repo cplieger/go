@@ -6,14 +6,19 @@ import (
 	"container/list"
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/binary"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"maps"
+	"net"
 	"net/http"
+	"os"
 	"slices"
 	"syscall"
 	"time"
@@ -22,24 +27,50 @@ import (
 	"github.com/cplieger/go/textsafe"
 )
 
-// osReason returns the operating system's own reason for err, "" when err
-// holds none. A syscall.Errno's text is a fixed table entry, so it names no
-// path, unlike the *fs.PathError or *os.LinkError around it.
-func osReason(err error) string {
+// logReason names err for a log line: the operating system's own reason when
+// err holds one, else a fixed class word, never err's text, which can carry
+// a path, a URL or a host. A syscall.Errno's text is a fixed table entry, so
+// it names no path, unlike the *fs.PathError or *os.LinkError around it.
+func logReason(err error) string {
 	if errno, ok := errors.AsType[syscall.Errno](err); ok {
 		return errno.Error()
 	}
-	return ""
+	var netErr net.Error
+	switch {
+	case errors.Is(err, errFetchPanic):
+		return "panic"
+	case errors.Is(err, context.Canceled):
+		return "canceled"
+	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, os.ErrDeadlineExceeded),
+		errors.As(err, &netErr) && netErr.Timeout():
+		return "timeout"
+	case holds[*net.DNSError](err):
+		return "dns"
+	case holds[tls.AlertError](err), holds[tls.RecordHeaderError](err), holds[*tls.ECHRejectionError](err),
+		holds[*tls.CertificateVerificationError](err), holds[x509.UnknownAuthorityError](err),
+		holds[x509.HostnameError](err), holds[x509.CertificateInvalidError](err):
+		return "tls"
+	case errors.Is(err, io.ErrUnexpectedEOF), errors.Is(err, io.EOF):
+		return "eof"
+	case holds[*json.SyntaxError](err), holds[*json.UnmarshalTypeError](err):
+		return "decode"
+	}
+	return "other"
 }
 
-// keyPartForLog bounds and sanitises a key part a log line carries: a part
-// is caller-supplied, up to maxPart bytes, and can hold anything.
-func keyPartForLog(part string) string {
-	return textsafe.SanitizeSingleLineBounded(part, maxLoggedPart)
+func holds[T error](err error) bool {
+	_, ok := errors.AsType[T](err)
+	return ok
+}
+
+// forLog bounds and sanitises a caller-supplied string a log line carries, a
+// key part or an image's declared type, which can hold anything.
+func forLog(s string) string {
+	return textsafe.SanitizeSingleLineBounded(s, maxLoggedPart)
 }
 
 const (
-	// maxLoggedPart bounds a key part in a log line, the cap httpserver uses
+	// maxLoggedPart bounds a caller-supplied string in a log line, the cap httpserver uses
 	// for a configured value quoted in a message.
 	maxLoggedPart = 64
 
@@ -239,7 +270,7 @@ func (c *Cache) scan(ents []fs.DirEntry) []*entry {
 		case errors.Is(err, errNotKept):
 			bad = append(bad, de.Name())
 		case err != nil:
-			c.log().Warn("imagecache: cache file not read", "file", de.Name(), "reason", osReason(err))
+			c.log().Warn("imagecache: cache file not read", "file", de.Name(), "reason", logReason(err))
 			c.mu.Lock()
 			c.orphans[de.Name()] = struct{}{}
 			c.mu.Unlock()
@@ -303,7 +334,7 @@ func (c *Cache) store(fl *flight, img Image, at time.Time) {
 	size := int64(len(file))
 	if size > c.maxBytes {
 		c.log().Warn("imagecache: image larger than MaxBytes not kept",
-			"space", keyPartForLog(fl.key.Space), "file", keyPartForLog(fl.key.File), "size", len(img.Data))
+			"space", forLog(fl.key.Space), "file", forLog(fl.key.File), "size", len(img.Data))
 		return
 	}
 	c.writeMu.Lock()
@@ -316,7 +347,7 @@ func (c *Cache) store(fl *flight, img Image, at time.Time) {
 	}
 	if _, err := filesafe.WriteFileInRoot(context.Background(), c.root, fl.name, file); err != nil {
 		c.log().Warn("imagecache: write failed",
-			"space", keyPartForLog(fl.key.Space), "file", keyPartForLog(fl.key.File), "reason", osReason(err))
+			"space", forLog(fl.key.Space), "file", forLog(fl.key.File), "reason", logReason(err))
 		return
 	}
 	e := &entry{key: fl.key, name: fl.name, etag: etagOf(h.sum), fetched: at, size: size}
@@ -388,7 +419,7 @@ func (c *Cache) removeFiles(names []string) error {
 // failures only a log line reports.
 func (c *Cache) dropFiles(names []string) {
 	if err := c.removeFiles(names); err != nil {
-		c.log().Warn("imagecache: remove failed", "count", len(names), "reason", osReason(err))
+		c.log().Warn("imagecache: remove failed", "count", len(names), "reason", logReason(err))
 	}
 }
 

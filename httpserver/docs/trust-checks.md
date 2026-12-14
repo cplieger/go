@@ -191,7 +191,7 @@ A container runtime, a tunnel or a router can relay a remote client under its ow
 - an address of a non-loopback interface
 - inside the connected subnet of an interface that carries no default route of the peer's family.
 
-The check reads Linux's `/proc/net/route` and `/proc/net/ipv6_route` and the host's interfaces on every call, so a network connected after start counts. A missing IPv6 route file reads as no IPv6 routes. Any other failed read, as on a host without these files, answers true, so the caller fails closed and logs one Warn line per source, `httpserver: forwarder check could not read the host's network`. An invalid address and a nil check also answer true. The peer's zone is dropped, and an IPv4-mapped address compares as IPv4.
+The check reads Linux's `/proc/net/route` and `/proc/net/ipv6_route` and the host's interfaces on every call, so a network connected after start counts. A missing IPv6 route file reads as no IPv6 routes. Any other failed read, as on a host without these files, answers true, so the caller fails closed and logs one Warn line per source, `httpserver: forwarder check could not read the host's network`. Its `reason` is the operating system's own, `malformed` for a route table that does not parse, or `other`. An invalid address and a nil check also answer true. The peer's zone is dropped, and an IPv4-mapped address compares as IPv4.
 
 - `WithRouteFiles(ipv4, ipv6)` reads the route tables from other paths, in the same formats.
 - `WithInterfaceAddrs(read)` replaces the read of the interfaces, each an `InterfaceAddrs` of name, prefixes and loopback flag.

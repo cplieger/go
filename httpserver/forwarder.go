@@ -133,18 +133,24 @@ func (c *ForwarderCheck) IsForwarder(peer netip.Addr) bool {
 func (c *ForwarderCheck) warnOnce(warned *atomic.Bool, source string, err error) {
 	if warned.CompareAndSwap(false, true) {
 		orDefault(c.logger).Warn("httpserver: forwarder check could not read the host's network, so every peer counts as a forwarder",
-			"source", source, "reason", osReason(err))
+			"source", source, "reason", readReason(err))
 	}
 }
 
-// osReason is the operating system's own reason for err, "" when err holds
-// none: a syscall.Errno's text names no path, unlike the *fs.PathError
-// around it.
-func osReason(err error) string {
+// errMalformedRoutes marks a route table that does not parse.
+var errMalformedRoutes = errors.New("malformed route table")
+
+// readReason names err for the failed-read line: the operating system's own
+// reason when err holds one, else a fixed class word, never err's text. A
+// syscall.Errno's text names no path, unlike the *fs.PathError around it.
+func readReason(err error) string {
 	if errno, ok := errors.AsType[syscall.Errno](err); ok {
 		return errno.Error()
 	}
-	return ""
+	if errors.Is(err, errMalformedRoutes) {
+		return "malformed"
+	}
+	return "other"
 }
 
 // onInterface reports that peer is an address of a non-loopback interface,
@@ -191,10 +197,10 @@ func (c *ForwarderCheck) readRoutes() (routeTable, error) {
 func parseRouteTable(v4, v6 []byte) (routeTable, error) {
 	var t routeTable
 	if err := parseIPv4Routes(v4, &t); err != nil {
-		return routeTable{}, fmt.Errorf("ipv4 route table: %w", err)
+		return routeTable{}, fmt.Errorf("%w: ipv4: %w", errMalformedRoutes, err)
 	}
 	if err := parseIPv6Routes(v6, &t); err != nil {
-		return routeTable{}, fmt.Errorf("ipv6 route table: %w", err)
+		return routeTable{}, fmt.Errorf("%w: ipv6: %w", errMalformedRoutes, err)
 	}
 	return t, nil
 }
