@@ -2,6 +2,13 @@
 
 This page lists, newest first, what each breaking release of callgate changed and the edits an app makes for it. Do the edits of every release between your version and the new one, oldest first.
 
+## Upgrading to v1.0.0-dev.28
+
+A disable record says why the gate turned the credential off as a typed value: `Record.Reason` is a `DisableReason`, `DisableRefused` or `DisableRepeated`, in place of English text, and `Record.Status` is the HTTP status of the answer that turned it off, 0 when it had none. `State` carries both as `Disable` and `Status`, and `State.Status` also gives the refused answer's status during a `credential_wait`. Make these edits in order:
+
+1. In your `DisableStore`, keep `Reason` and `Status` as their own fields: `PutDisable` stores both and `Disables` returns both. A record your store kept as text before this release may come back with `Reason` 0: it still disables its credential, its `State.Disable` reads 0 and `State.Reason` reads "the credential was disabled", until a passing `Probe` or `Forget` deletes it.
+2. Where the app matched `State.Reason`'s text, switch on `State.Disable` and `State.Status`. `Reason` stays the row's display text and keeps its wording.
+
 ## Upgrading to v1.0.0-dev.22
 
 A malformed `Config.Destinations` entry no longer fails start: `ParseDestinations` drops it and names its position. The callwire module is now callgate's package `github.com/cplieger/go/callgate/callwire`, and callgate's go.mod requires httpwire v1.0.0-dev.51, which lists httpserver; a program that imports only callgate still links neither. Make these edits in order:

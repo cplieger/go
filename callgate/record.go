@@ -21,7 +21,7 @@ const recordTimeout = 10 * time.Second
 // a restart before the save loses it.
 type disableSave struct {
 	credential masked.Secret
-	reason     string
+	cause      disableCause
 	key        [32]byte
 	failed     bool // the write failed, so State says "(not stored)"
 }
@@ -60,12 +60,12 @@ func (g *Gate) unlockRecords() {
 // disable keeps b's credential off at once and returns the save its record
 // needs, nil when it is stored or pending already; g.mu is held, and the
 // caller runs save after unlocking.
-func (g *Gate) disable(b *Binding, c *credState, reason string) *disableSave {
-	c.failures, c.authUntil = 0, time.Time{}
+func (g *Gate) disable(b *Binding, c *credState, cause disableCause) *disableSave {
+	c.failures, c.authUntil, c.waitStatus = 0, time.Time{}, 0
 	if c.disabled || g.unstored[b.key] != nil {
 		return nil
 	}
-	s := &disableSave{key: b.key, credential: b.credential, reason: reason}
+	s := &disableSave{key: b.key, credential: b.credential, cause: cause}
 	g.unstored[b.key] = s
 	return s
 }
@@ -123,7 +123,7 @@ func (g *Gate) put(ctx context.Context, st DisableStore, logger *slog.Logger, s 
 		}
 		logger.WarnContext(ctx, "callgate: past 64 disable records the oldest was dropped, and its credential is no longer refused", "gate", g.name, "age", now.Sub(r.At))
 	}
-	return st.PutDisable(ctx, g.storeName, Record{At: now, Fingerprint: fp, Reason: s.reason})
+	return st.PutDisable(ctx, g.storeName, Record{At: now, Fingerprint: fp, Reason: s.cause.reason, Status: s.cause.status})
 }
 
 // saved applies the end of s's write: a stored record is mirrored, a failed
@@ -133,7 +133,7 @@ func (g *Gate) saved(ctx context.Context, s *disableSave, err error) {
 		if g.unstored[s.key] == s {
 			delete(g.unstored, s.key)
 		}
-		g.setDisabled(s.key, true, s.reason)
+		g.setDisabled(s.key, true, s.cause)
 		if c := g.lookup(s.key); c != nil {
 			c.checked = true
 		}
@@ -197,7 +197,7 @@ func (b *Binding) checkRecord(ctx context.Context) error {
 	defer g.mu.Unlock()
 	c := g.credential(b.key)
 	if len(found) > 0 {
-		c.disabled, c.reason = true, found[0].Reason
+		c.disabled, c.cause = true, disableCause{found[0].Reason, found[0].Status}
 	}
 	c.checked = true
 	g.publish(time.Now())
@@ -299,7 +299,7 @@ func (g *Gate) clearMemory(key [32]byte) bool {
 	if c := g.lookup(key); c != nil && c.disabled {
 		dropped = true
 	}
-	g.setDisabled(key, false, "")
+	g.setDisabled(key, false, disableCause{})
 	return dropped
 }
 

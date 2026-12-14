@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -255,11 +256,36 @@ type Hasher interface {
 	Verify(ctx context.Context, fingerprint string, credential masked.Secret) (bool, error)
 }
 
-// Record is a disabled credential: its fingerprint, never the credential.
+// Record is a disabled credential: its fingerprint, never the credential,
+// why the gate turned it off, and Status, the HTTP status of the answer that
+// did, 0 when that answer had none.
 type Record struct {
 	At          time.Time
 	Fingerprint string
-	Reason      string
+	Reason      DisableReason
+	Status      int
+}
+
+// DisableReason is why the gate turned a credential off. A DisableStore
+// keeps the value, so the set only grows and a value never changes meaning.
+type DisableReason int
+
+// The disable reasons.
+const (
+	DisableRefused  DisableReason = iota + 1 // one refusal the classifier attributed to the credential
+	DisableRepeated                          // three refusals in a row the classifier did not attribute
+)
+
+// String is r's snake_case name, or DisableReason(n) for a value outside the
+// set.
+func (r DisableReason) String() string {
+	switch r {
+	case DisableRefused:
+		return "refused"
+	case DisableRepeated:
+		return "repeated"
+	}
+	return "DisableReason(" + strconv.Itoa(int(r)) + ")"
 }
 
 // WriteStore keeps the write cap's counted writes. Each gate calls it one
