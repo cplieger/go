@@ -31,19 +31,21 @@ func caCertPool(pem []byte) (*x509.CertPool, error) {
 	return pool, nil
 }
 
-// Transport returns a new transport for the caller to tune, with net/http's
-// DefaultTransport settings (pooling, dial and keep-alive timeouts, HTTP/2).
-// It never reads http.DefaultTransport, so no change another package makes to
-// that global reaches it. It dials every host direct unless opts carry
-// [WithProxy]; a nil option is skipped.
+// Transport returns a new transport with net/http's DefaultTransport
+// settings, never read from http.DefaultTransport, dialing direct unless opts
+// carry [WithProxy]; a nil option is skipped. Its CONNECT typing survives
+// [WithDialContext] or a DialContext delegating to the returned one, not a
+// replaced DialContext or CONNECT hook. A request deadline under the 59-second
+// bound ends untyped: net/http dials apart from the request's context.
 func Transport(opts ...TransportOption) *http.Transport {
 	t := baseTransport()
-	markConnect(t)
 	for _, o := range opts {
 		if o != nil {
 			o.applyTransport(t)
 		}
 	}
+	// After the options, so a WithDialContext dialer sits under the typing.
+	markConnect(t)
 	return t
 }
 

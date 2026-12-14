@@ -198,3 +198,86 @@ func TestProxyConnectError_https_proxy_closes_in_TLS_handshake(t *testing.T) {
 		})
 	}
 }
+
+// cappedConn caps every deadline set on it at 200ms from the call.
+type cappedConn struct{ net.Conn }
+
+func (c cappedConn) SetDeadline(d time.Time) error {
+	if limit := time.Now().Add(200 * time.Millisecond); d.After(limit) {
+		d = limit
+	}
+	return c.Conn.SetDeadline(d)
+}
+
+func cappedDial(ctx context.Context, network, addr string) (net.Conn, error) {
+	var d net.Dialer
+	c, err := d.DialContext(ctx, network, addr)
+	if err != nil {
+		return nil, err
+	}
+	return cappedConn{c}, nil
+}
+
+func silentConnectProxy(t *testing.T) httpclient.TransportOption {
+	t.Helper()
+	addr, _ := connectProxyThen(t, false, func(rw io.ReadWriter) { _, _ = io.Copy(io.Discard, rw) })
+	return httpclient.WithProxy(http.ProxyURL(&url.URL{Scheme: "http", Host: addr}))
+}
+
+func checkConnectStallTyped(t *testing.T, err error) {
+	t.Helper()
+	pce, ok := httpclient.ProxyConnectErrorOf(err)
+	if !ok {
+		t.Fatalf("error = %q, want a *ProxyConnectError", httpclient.LogSafeError(err))
+	}
+	if got := pce.ProxyConnectReason(); got != httpclient.ProxyDialFailed {
+		t.Errorf("reason = %s, want %s", got, httpclient.ProxyDialFailed)
+	}
+	if !pce.Timeout() {
+		t.Error("Timeout() = false, want true")
+	}
+}
+
+// A dialer passed through WithDialContext sits under the CONNECT typing: its
+// conn shortens the answer bound, and the stall it cuts short is a typed
+// proxy_dial_failed timeout before the client's 10-second timeout.
+func TestWithDialContext_dialer_keeps_CONNECT_typing(t *testing.T) {
+	t.Parallel()
+	proxy := silentConnectProxy(t)
+	for name, build := range transportBuilders(t) {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			tr := build(proxy, httpclient.WithDialContext(cappedDial))
+			checkConnectStallTyped(t, get(t, &http.Client{Transport: tr, Timeout: 10 * time.Second}, "https://"+proxyTarget+"/"))
+		})
+	}
+}
+
+// A DialContext that wraps and delegates to the built one keeps the typing
+// and its bound. Not parallel: it shortens the package-wide bound.
+func TestProxyConnect_delegating_DialContext_keeps_typing(t *testing.T) {
+	httpclient.SetConnectAnswerTimeout(t, 200*time.Millisecond)
+	proxy := silentConnectProxy(t)
+	for name, build := range transportBuilders(t) {
+		t.Run(name, func(t *testing.T) {
+			tr := build(proxy)
+			built := tr.DialContext
+			var dialed atomic.Bool
+			tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+				dialed.Store(true)
+				return built(ctx, network, addr)
+			}
+			checkConnectStallTyped(t, get(t, &http.Client{Transport: tr, Timeout: 10 * time.Second}, "https://"+proxyTarget+"/"))
+			if !dialed.Load() {
+				t.Error("the wrapping DialContext was never called")
+			}
+		})
+	}
+}
+
+func TestWithDialContext_nil_is_skipped(t *testing.T) {
+	t.Parallel()
+	if o := httpclient.WithDialContext(nil); o != nil {
+		t.Errorf("WithDialContext(nil) = %v, want a nil option", o)
+	}
+}

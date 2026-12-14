@@ -28,7 +28,7 @@ var connectAnswerTimeout = func() *atomic.Int64 {
 // GetProxyConnectHeader and OnProxyConnectResponse the same dial context, so
 // its Done channel names the connection the CONNECT runs on. The hooks read
 // t, so a Clone of t sends t's ProxyConnectHeader. t must carry a
-// DialContext, which baseTransport sets.
+// DialContext: baseTransport sets one and WithDialContext never sets nil.
 func markConnect(t *http.Transport) {
 	p := &connectConns{conns: map[<-chan struct{}]connectEntry{}}
 	dial := t.DialContext

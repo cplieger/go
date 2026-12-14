@@ -1,6 +1,8 @@
 package httpclient
 
 import (
+	"context"
+	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -11,8 +13,8 @@ import (
 )
 
 // TransportOption configures the transport [New], [Transport] and
-// [CATransport] build. It is sealed like [DoOption]: only [WithProxy]
-// implements it.
+// [CATransport] build. It is sealed like [DoOption]: only [WithProxy] and
+// [WithDialContext] implement it.
 type TransportOption interface{ applyTransport(*http.Transport) }
 
 type proxyOption func(*http.Request) (*url.URL, error)
@@ -25,6 +27,24 @@ func (o proxyOption) applyTransport(t *http.Transport) { t.Proxy = o }
 // builds proxy from an app's proxy settings.
 func WithProxy(proxy func(*http.Request) (*url.URL, error)) TransportOption {
 	return proxyOption(proxy)
+}
+
+type dialOption func(ctx context.Context, network, addr string) (net.Conn, error)
+
+func (o dialOption) applyTransport(t *http.Transport) { t.DialContext = o }
+
+// WithDialContext sets the transport's [http.Transport.DialContext] to dial,
+// which opens every connection, a proxy's included. The builder wraps dial
+// to type a proxy's close or stall before its CONNECT answer, so that typing
+// and its 59-second bound still hold. The bound is the connection's deadline,
+// set when the CONNECT is sent and cleared at its answer, so a deadline dial
+// sets once is replaced; a conn that caps every deadline set on it types the
+// stall sooner. A nil dial keeps the default dialer.
+func WithDialContext(dial func(ctx context.Context, network, addr string) (net.Conn, error)) TransportOption {
+	if dial == nil {
+		return nil
+	}
+	return dialOption(dial)
 }
 
 // ProxyFunc builds [WithProxy]'s function from the app's HTTP_PROXY,
