@@ -2,7 +2,7 @@
 
 This page lists, newest first, what each release of scheduler asks you to change. A release not listed here needs no change on your side.
 
-## Upgrading to v3.0.0-dev.13
+## Upgrading to v3.0.0-dev.14
 
 `CommandRunner` now returns a `*scheduler.Command` in place of an `*exec.Cmd`. The child always leads its own process group, and the `Command` stops that whole group, SIGTERM then SIGKILL after the grace, when the context ends and again after the child exits. Make these edits in order:
 
