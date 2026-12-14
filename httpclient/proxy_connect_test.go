@@ -38,6 +38,7 @@ const (
 type proxyTable struct {
 	Reasons        []reasonRow        `json:"reasons"`
 	ConnectAnswers []connectAnswerRow `json:"connect_answers"`
+	Unretryable5xx []int              `json:"unretryable_5xx"`
 	DialFailures   []dialFailureRow   `json:"dial_failures"`
 	SOCKSReplies   []socksReplyRow    `json:"socks_replies"`
 	ProxyURLs      []proxyURLRow      `json:"proxy_urls"`
@@ -165,6 +166,28 @@ func TestProxyTable_reasons_are_ssrf_labels_and_all_exercised(t *testing.T) {
 	for name := range declared {
 		if !used[name] {
 			t.Errorf("no fixture row produces reason %q", name)
+		}
+	}
+}
+
+// unretryable_5xx, the CONNECT answers ssrf refuses, is exactly the 5xx codes
+// IsRetryableStatus never retries.
+func TestProxyTable_unretryable_5xx_is_IsRetryableStatus(t *testing.T) {
+	listed := map[int]bool{}
+	for _, status := range loadProxyTable(t).Unretryable5xx {
+		if listed[status] {
+			t.Errorf("unretryable_5xx lists %d twice", status)
+		}
+		listed[status] = true
+	}
+	for status := range listed {
+		if status < 500 || status > 599 {
+			t.Errorf("unretryable_5xx lists %d, outside 500-599", status)
+		}
+	}
+	for status := 500; status <= 599; status++ {
+		if got, want := httpclient.IsRetryableStatus(status), !listed[status]; got != want {
+			t.Errorf("IsRetryableStatus(%d) = %v, unretryable_5xx says %v", status, got, want)
 		}
 	}
 }

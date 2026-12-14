@@ -2,6 +2,11 @@
 
 This page lists, newest first, what each release of ssrf asks you to change. A release not listed here needs no change on your side.
 
+## Upgrading to `v2.0.0-dev.12`
+
+1. A `CONNECT` answer of 501, 505, 506, 508, 510 or 511 now fails with `ProxyRefused` in place of `ProxyUnavailable`, because a retry gets the same answer. These are the 5xx codes `httpclient.IsRetryableStatus` never retries. Code that retries or reports `ProxyUnavailable` no longer sees them, and handles them as it handles a 403.
+2. These failures log `ssrf proxy failed` with the `reason` label `refused` at `Warn`, where they logged `unavailable` at `Debug`. Every other 5xx and every SOCKS5 reply keep their reason.
+
 ## Upgrading to `v2.0.0-dev.9`
 
 1. `WithFixedHosts` also accepts an entry with a leading dot, such as `.notify.windows.com`, which names every host under that suffix and never the suffix itself. This is an additive option shape: a list with no such entry behaves as before, so there is nothing to change.

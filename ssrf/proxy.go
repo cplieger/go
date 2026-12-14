@@ -114,7 +114,8 @@ const (
 	// ones sent.
 	ProxyAuthRequired
 	// ProxyRefused means the proxy refused the tunnel: a CONNECT answer
-	// other than 2xx, 407 or 5xx, or any other SOCKS5 failure reply.
+	// other than 2xx, 407 or a retryable 5xx, or any other SOCKS5 failure
+	// reply. A CONNECT 501, 505, 506, 508, 510 or 511 is refused.
 	ProxyRefused
 	// ProxyClosed means the proxy closed the connection before the tunnel
 	// opened.
@@ -126,9 +127,9 @@ const (
 	// dot, is not a host name the address check accepts.
 	ProxyFixedHostInvalid
 	// ProxyUnavailable means the proxy failed on its side, usually because it
-	// could not reach the target: a CONNECT answer with a 5xx status, or a
-	// SOCKS5 general failure, network or host unreachable, connection refused
-	// or TTL expired reply.
+	// could not reach the target: a CONNECT answer with a 5xx status other
+	// than ProxyRefused's six, or a SOCKS5 general failure, network or host
+	// unreachable, connection refused or TTL expired reply.
 	ProxyUnavailable
 )
 
@@ -668,7 +669,7 @@ func httpConnectRequest(pt *proxyTarget, target tunnelTarget, port uint16) []byt
 
 // httpConnectReply reads the proxy's answer to a CONNECT through a bounded
 // reader. Any status but 2xx is a failure (RFC 9110 section 9.3.6), and a 5xx
-// is a failure on the proxy's side.
+// is a failure on the proxy's side unless retrying cannot change it.
 func httpConnectReply(conn net.Conn) (ProxyReason, error) {
 	lr := &io.LimitedReader{R: conn, N: maxConnectResponse}
 	br := bufio.NewReader(lr)
@@ -688,7 +689,7 @@ func httpConnectReply(conn net.Conn) (ProxyReason, error) {
 		return ProxyBadResponse, nil
 	case status == http.StatusProxyAuthRequired:
 		return ProxyAuthRequired, nil
-	case status/100 == 5:
+	case status/100 == 5 && !unretryable5xx(status):
 		return ProxyUnavailable, nil
 	case status/100 != 2:
 		return ProxyRefused, nil
@@ -698,6 +699,20 @@ func httpConnectReply(conn net.Conn) (ProxyReason, error) {
 		return ProxyBadResponse, nil
 	}
 	return 0, nil
+}
+
+// unretryable5xx reports a 5xx whose definition settles it: RFC 9110
+// sections 15.6.2 and 15.6.6, RFC 2295 section 8.1, RFC 5842 section 7.2,
+// RFC 2774 section 7, RFC 6585 section 6. httpclient's testdata
+// ssrf_proxy_table.json pins it to httpclient.IsRetryableStatus.
+func unretryable5xx(status int) bool {
+	switch status {
+	case http.StatusNotImplemented, http.StatusHTTPVersionNotSupported,
+		http.StatusVariantAlsoNegotiates, http.StatusLoopDetected,
+		http.StatusNotExtended, http.StatusNetworkAuthenticationRequired:
+		return true
+	}
+	return false
 }
 
 // readReason classifies a failed read of the proxy's answer. A parse error is

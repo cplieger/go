@@ -18,6 +18,7 @@
     {"status": 502, "httpclient": "proxy_unavailable", "ssrf": "unavailable", "cause": "unknown", "transient": true},
     {"status": 503, "httpclient": "proxy_unavailable", "ssrf": "unavailable", "cause": "unknown", "transient": true}
   ],
+  "unretryable_5xx": [501, 505, 506, 508, 510, 511],
   "dial_failures": [
     {"fixture": "closed_port", "scheme": "http", "httpclient": "proxy_dial_failed", "ssrf": "dial_failed", "cause": "refused", "transient": true},
     {"fixture": "closed_port", "scheme": "socks5", "httpclient": "proxy_dial_failed", "ssrf": "dial_failed", "cause": "refused", "transient": true},
