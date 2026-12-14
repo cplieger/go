@@ -321,7 +321,7 @@ func accessValue(a httpwire.Access) map[string]any {
 	if a.Scope != "" {
 		m["scope"] = a.Scope
 	}
-	for name, set := range map[string]bool{"recent_auth": a.RecentAuth, "person_only": a.PersonOnly, "passive": a.Passive} {
+	for name, set := range map[string]bool{"recent_auth": a.RecentAuth != 0, "person_only": a.PersonOnly, "passive": a.Passive} {
 		if set {
 			m[name] = true
 		}

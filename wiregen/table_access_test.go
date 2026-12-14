@@ -54,7 +54,7 @@ func noFormatterRows(tbl *httpwire.Table) {
 	for i := range tbl.Endpoints {
 		ep := &tbl.Endpoints[i]
 		ep.Keyed, ep.IfMatch = false, false
-		ep.Window, ep.Result = 0, ""
+		ep.Window = 0
 	}
 }
 
@@ -210,7 +210,7 @@ func TestAccessExtension(t *testing.T) {
 	s := httpwire.Session
 	d := derivedTable(t, func(tbl *httpwire.Table) {
 		tbl.Endpoints = append(tbl.Endpoints,
-			jobRow("flags.recent", "/flags/recent", httpwire.Access{Class: s, RecentAuth: true}),
+			jobRow("flags.recent", "/flags/recent", httpwire.Access{Class: s, RecentAuth: httpwire.RecentStepUp}),
 			jobRow("flags.passive", "/flags/passive", httpwire.Access{Class: s, Passive: true}),
 			jobRow("flags.person", "/flags/person", httpwire.Access{Class: s, PersonOnly: true}),
 			jobRow("flags.scope", "/flags/scope", httpwire.Access{Class: httpwire.Key, Scope: "read"}))

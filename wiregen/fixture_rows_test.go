@@ -59,7 +59,7 @@ func extraRows() []httpwire.Endpoint {
 		},
 		{
 			Name: "notes.import", Method: http.MethodPost, Path: "/notes/import", Summary: "Import notes", Description: "Imports notes, which the list then shows.",
-			Request: reflect.TypeFor[table.NoteBody](), Response: reflect.TypeFor[table.Note](), Access: fixtureSession, Keyed: true, Result: "notes.list",
+			Request: reflect.TypeFor[table.NoteBody](), Response: reflect.TypeFor[table.Note](), Access: fixtureSession, Keyed: true,
 		},
 		{
 			Name: "archive.export", Method: http.MethodGet, Path: "/archive", Summary: "Export", Description: "Exports an archive.",
@@ -68,7 +68,7 @@ func extraRows() []httpwire.Endpoint {
 		{
 			Name: "keys.rotate", Method: http.MethodPost, Path: "/keys/rotate", Summary: "Rotate the key", Description: "Rotates the API key and answers it once.",
 			Response: reflect.TypeFor[table.KeySecret](), ShownOnce: true, PersonActions: []string{"key_rotate"},
-			Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{table.SchemeSession}, PersonOnly: true, RecentAuth: true},
+			Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{table.SchemeSession}, PersonOnly: true, RecentAuth: httpwire.RecentFullSignIn},
 		},
 		{
 			Name: "session.sign_in", Method: http.MethodPost, Path: "/session", Summary: "Sign in", Description: "Signs in and sets the session cookie.",
