@@ -143,7 +143,7 @@ func TestKeyFileRefusesAnotherOwner(t *testing.T) {
 			if !errors.Is(err, filesafe.ErrNotOwned) {
 				t.Fatalf("checkKeyFile: %v, want ErrNotOwned", err)
 			}
-			var ne *filesafe.NotOwnedError
+			var ne *keyOwnerError
 			if !errors.As(err, &ne) || ne.Owner != tc.owner || ne.EUID != euid || ne.Name != rootFileName {
 				t.Errorf("checkKeyFile = %#v, want owner %d, euid %d, name %s", ne, tc.owner, euid, rootFileName)
 			}

@@ -113,7 +113,7 @@ func frameRead(r *measure.Read) (*Read, error) {
 func checkRead(prefix string, r measure.Read) (measure.ReadState, *time.Time, error) {
 	state := cmp.Or(r.State, measure.ReadUnread)
 	if !slices.Contains(measure.ReadStates(), string(state)) {
-		return "", nil, refusef(RuleRead, prefix+"state", "must be one of the six read states, not %q", r.State)
+		return "", nil, refuse(RuleRead, prefix+"state", "must be one of the six read states")
 	}
 	if state == measure.ReadComplete && r.Reason != "" {
 		return "", nil, refuse(RuleRead, prefix+"reason", "must be empty on a complete read")

@@ -157,7 +157,7 @@ func TestCheckSyncDirTarget_RefusesARemainingReparseDirectory(t *testing.T) {
 			t.Fatalf("checkSyncDirTarget(a reparse directory) = %v, want ErrNotDirectory", err)
 		}
 		nd, ok := errors.AsType[*NotDirectoryError](err)
-		if !ok || nd.Name != name {
+		if !ok || nd.Name() != name {
 			t.Errorf("errors.As *NotDirectoryError = %v (ok %v), want one naming %q", nd, ok, name)
 		}
 	})

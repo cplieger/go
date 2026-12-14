@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/cplieger/go/callgate/internal/errtree"
 	"github.com/cplieger/go/httpclient/v2"
 )
 
@@ -28,21 +29,42 @@ type Result struct {
 	Outcome Outcome
 }
 
+// Error is r's error for a handler to return: nil for OutcomeOK; for
+// OutcomeUnknown, r.Err wrapped with ErrOutcomeUnknown, or the write_redirect
+// refusal alone when r.Err holds one, so it keeps its own code past a refused
+// re-read Settle joined; for any other outcome, r.Err. A write handler
+// returns Settle(ctx, r, reread).Error().
+func (r Result) Error() error { //nolint:gocritic // hugeParam: r is the Result Act returned, and a value receiver lets Settle(...).Error() chain
+	switch r.Outcome {
+	case OutcomeOK:
+		return nil
+	case OutcomeUnknown:
+		if re, ok := errtree.Find(r.Err, isRedirect); ok {
+			return re
+		}
+		if r.Err == nil {
+			return ErrOutcomeUnknown
+		}
+		return fmt.Errorf("%w: %w", ErrOutcomeUnknown, r.Err)
+	}
+	return r.Err
+}
+
 // OutcomeOf decides whether a write that answered err, classified a, ran:
-// nil is OutcomeOK, a gate refusal anywhere in err OutcomeRefused, except
-// write_redirect, which follows a write that may have run, OutcomeUnknown,
-// then an Unsure answer OutcomeUnknown, an answer that refused
-// OutcomeRefused, and a Transient answer by its attribution or cause. It needs no Binding, so a
-// write that crosses no gate builds its own Answer. An answer of no Kind is
-// OutcomeUnknown.
+// nil is OutcomeOK, a write_redirect refusal anywhere in err, which follows
+// a write that may have run, OutcomeUnknown, any other gate refusal
+// OutcomeRefused, then an Unsure answer OutcomeUnknown, an answer that
+// refused OutcomeRefused, and a Transient answer by its attribution or
+// cause. It needs no Binding, so a write that crosses no gate builds its
+// own Answer. An answer of no Kind is OutcomeUnknown.
 func OutcomeOf(err error, a Answer) Outcome {
 	if err == nil {
 		return OutcomeOK
 	}
-	if re, ok := errors.AsType[*RefusedError](err); ok {
-		if re.Code == CodeWriteRedirect {
-			return OutcomeUnknown
-		}
+	if _, ok := errtree.Find(err, isRedirect); ok {
+		return OutcomeUnknown
+	}
+	if _, ok := errors.AsType[*RefusedError](err); ok {
 		return OutcomeRefused
 	}
 	if a.Unsure {
@@ -66,6 +88,8 @@ func OutcomeOf(err error, a Answer) Outcome {
 	return OutcomeUnknown
 }
 
+func isRedirect(re *RefusedError) bool { return re.Code == CodeWriteRedirect }
+
 // unsent reports a cause that fails before a request byte is written.
 func unsent(c httpclient.Cause) bool {
 	switch c {
@@ -77,14 +101,13 @@ func unsent(c httpclient.Cause) bool {
 }
 
 // Act runs fn, one write, once as a call of class c (Person for a press,
-// Background for the app's own loop) and answers whether it ran; Call's
-// admission, slots and learning apply. A ctx cancelled before the send sends
-// nothing; fn then runs on ctx's values and deadline without its cancel.
+// Background for the app's own loop) and answers whether it ran (docs/actions.md);
+// Call's admission, slots and learning apply. A ctx cancelled before the send
+// sends nothing; fn then runs on ctx's values and deadline without its cancel.
 // Act sees only the attempts fn sends through this gate's Wrap or Admit, and
 // tells a write by Config.WriteOf or the Attempt's fact, which must be known
 // for every attempt that may write. Like Call's, fn must not call its own
-// gate. Held answers OutcomeRefused with ErrActionClass. The outcome rules are
-// in docs/actions.md.
+// gate. Held answers OutcomeRefused with ErrActionClass.
 func (b *Binding) Act(ctx context.Context, c Class, fn func(context.Context) error) Result {
 	if c == Held {
 		return Result{Outcome: OutcomeRefused, Err: ErrActionClass}

@@ -70,6 +70,14 @@ func TestUnionCasesRefusals(t *testing.T) {
 		{"a Cases promoted through an embedded pointer", func() wiregen.Union {
 			return wiregen.Union{Type: wiregen.TypeRef[unions.Promoted](), Tag: "kind", Cases: map[string][]string{"a": {}}}
 		}, "unions.Promoted: has no Cases() (tag string, cases map[string]reflect.Type)"},
+		// Refused even though calling it on the zero value would not
+		// panic: Generate decides from the type, never by calling it.
+		{"a pointer-receiver Cases promoted through an embedded pointer", func() wiregen.Union {
+			return wiregen.Union{Type: wiregen.TypeRef[unions.PromotedPointerCases](), Tag: "kind", Cases: map[string][]string{"a": {}}}
+		}, "unions.PromotedPointerCases: has no Cases() (tag string, cases map[string]reflect.Type)"},
+		{"a Cases promoted through an embedded interface", func() wiregen.Union {
+			return wiregen.Union{Type: wiregen.TypeRef[unions.PromotedInterfaceCases](), Tag: "kind", Cases: map[string][]string{"a": {}}}
+		}, "unions.PromotedInterfaceCases: has no Cases() (tag string, cases map[string]reflect.Type)"},
 	} {
 		t.Run(tc.name+" is refused", func(t *testing.T) {
 			r := newTestRegistry()

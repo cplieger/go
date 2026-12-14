@@ -10,13 +10,14 @@ import (
 )
 
 // reactiveCopy is a frozen copy of @cplieger/reactive's /fetch sources, the
-// transport the generated client imports, at reactiveCommit, until that
-// transport ships on npm and testdata/ts pins it.
+// transport the generated client imports, at reactiveCommit, beside a
+// package.json cut down to the published name, type, side effects, peer
+// range and /fetch export.
 const reactiveCopy = "testdata/ts/reactive"
 
 // reactiveCommit is the cplieger/reactive commit reactiveCopy holds, which
 // its COMMIT file records.
-const reactiveCommit = "01449fcb0a302b1ab164939fe2d81221c55c85fa"
+const reactiveCommit = "062d77a579c92000b097a4e204565cbc78b60031"
 
 // reactiveMain calls the golden client as an app does and holds each result
 // to the narrow type its row declares.

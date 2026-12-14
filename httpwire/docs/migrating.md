@@ -1,6 +1,6 @@
 # Migrating
 
-## Upgrading to v1.0.0-dev.55
+## Upgrading to v1.0.0-dev.56
 
 This dev tag serves `Keyed` rows, which `New` refused before, lets a row ask a recent full sign-in where it asked a recent step-up of any form, cuts the idempotency store to two calls, holds one claim per row and key with no join or hold, answers a record as the store holds it, with no cross-check or permission check of its own, fingerprints a `Keyed` request's body by its bytes, drops the replay observer and the store registry, publishes only the window in `x-idempotency`, lets a `Keyed` row run without `WithHold`, refuses an in-row person action on a `Keyed` row, runs a `Keyed` request under a request id of its own, holds each reserved row verb to its shape, adds the built-in code `action_unresolved`, runs a held or streaming row only under its admission's own context, moves to sealed v2, sealing cursors and handles under its own derived key, hands a typed detail decoder an integer whose token rounds as `NaN`, refuses a guard declaring a code only the binder answers, leaves the cross-origin check to httpserver's gates, exports every built-in code as a constant, and drops `IdempotencyKey.Credential`.
 
@@ -22,7 +22,7 @@ This dev tag serves `Keyed` rows, which `New` refused before, lets a row ask a r
 14. Move to `github.com/cplieger/go/sealed/v2` in the same change, following sealed's own `docs/migrating.md` from v2.0.0-dev.1: httpwire requires it, and `WithSealer` takes a v2 `*sealed.Sealer`. Keep passing the key file's `Sealer()`: httpwire seals every cursor and handle under that sealer's `Derive("httpwire/v1")`, never the sealer itself, so leave httpwire's 24-hour cursors and your handles' ttls out of the key file's `WithLongestTTL` bound.
 15. Declare each bound method and `Refusal` on the wire type's value, or on a type it embeds by value: `Derive` decides from the type alone, never by calling it, so a method reached only through an embedded interface, or a pointer-receiver method reached through an embedded pointer, now counts as none. A `Refusal` reached that way is refused, naming the type, where an embedded interface's panicked inside `Derive` and an embedded pointer's pointer-receiver method was taken.
 16. Drop from your guard's `Codes` `internal_error` and every code of httpwire's own but `person_required` and `accounts_unavailable`, such as `internal_not_run` or `account_mismatch`: the binder answers those itself, and `New` now refuses a guard declaring one, naming the code, where it accepted any code the catalog flags `PreLookup`. `httpwiretest.AccessMatrix` fails an `Expect` giving one of the same codes, `bad_body` included, where it failed only `internal_not_run`, `internal_error` and `account_mismatch`.
-17. Take this tag in the same change that moves your product port onto httpserver's `HTTPSGate` and `HTTPGate`. `WithOrigins` is removed, and httpwire mounts no cross-origin check: build each port's `GateConfig.CredentialNames` from `api.CredentialNames()` of every table it serves, merged with your own names, and drop your `WithOrigins` option. A write row of a table with a cookie or mutual-TLS scheme reached with no gate in front answers `internal_not_run`, logged at Error once per row; a test of such a row marks its request gated with `httpserver.WithTestAuthority(ctx, host)`, and `httpwiretest.Contract` fails a write case of such a table whose request is not marked. httpwire requires httpserver/v3 v3.0.0-dev.33.
+17. Take this tag in the same change that moves your product port onto httpserver's `HTTPSGate` and `HTTPGate`. `WithOrigins` is removed, and httpwire mounts no cross-origin check: build each port's `GateConfig.CredentialNames` from `api.CredentialNames()` of every table it serves, merged with your own names, and drop your `WithOrigins` option. A write row of a table with a cookie or mutual-TLS scheme reached with no gate in front answers `internal_not_run`, logged at Error once per row; a test of such a row marks its request gated with `httpserver.WithTestAuthority(ctx, host)`, and `httpwiretest.Contract` fails a write case of such a table whose request is not marked. `httpwiretest.AccessMatrix` marks each request it serves that way, where it sent `Sec-Fetch-Site: same-origin` with each write. httpwire requires httpserver/v3 v3.0.0-dev.33.
 18. Name a built-in code by its exported `errcode.Code` constant where you wrote its string: `httpwire.CodeNotFound` for `"not_found"`, `httpwire.CodeBadQuery`, `httpwire.CodeActionUnresolved` and so on, one `Code` constant for each of httpwire's and httpserver's codes the catalog holds from its start, named after the code in Go case (`CodeHTTP11Required`, `CodeUIUnbuilt`). A misspelt name then fails the build where a misspelt string failed only `Derive`. The strings still answer the same, so this step is optional.
 19. `IdempotencyKey.Credential` is removed, since the binder never read it: drop `Credential:` from any `IdempotencyKey` literal. `IdempotencyKey` holds the row and key, and `Sum` is unchanged.
 
@@ -43,6 +43,16 @@ This dev tag serves `Keyed` rows, which `New` refused before, lets a row ask a r
 
 1. No earlier tag served a `Keyed` row, so a store holds no record to move: every record is written under this tag's `IdempotencyKey.Sum`, credential digest and body-bytes fingerprint.
 2. A list cursor or a `Seal` handle sealed before the upgrade no longer opens, since httpwire now seals under its own derived key: a cursor answers `cursor_invalid`, so the client reads the list again from its first page, and a handle's `Open` answers `ErrSealed`. After a key rotation every open cursor and handle stops opening the same way, since the derived key holds no previous key.
+
+## Upgrading to v1.0.0-dev.55
+
+### Source
+
+1. `httpwiretest.Expect` takes the derived row: `func(row *httpwire.Endpoint, c Credential) errcode.Code`, a copy whose `Access` and `PersonActions` the matrix owns, where it took `(a httpwire.Access, c Credential)`. Read `row.Access` where you read `a`, and `row.PersonActions` to predict a guard's per-action refusal, such as a step-up on a person-only write that lists actions without `RecentAuth`.
+
+### Wire
+
+1. `AccessMatrix` sends `Sec-Fetch-Site: same-origin` with every write, so a write whose credential carries a cookie scheme's cookie reaches the guard, where it answered `cross_origin_refused`.
 
 ## Upgrading to v1.0.0-dev.54
 

@@ -43,7 +43,7 @@ type attempts struct {
 
 // callOf is the attempts of a call admitted under cfg on g with b.
 func callOf(g *Gate, b *Binding, cfg *Config, act bool) *attempts {
-	return &attempts{g: g, b: b, act: act, classify: cfg.Classify, poolOf: cfg.PoolOf, dests: cfg.dests}
+	return &attempts{g: g, b: b, act: act, classify: cfg.Classify, poolOf: cfg.PoolOf, dests: cfg.Destinations.list}
 }
 
 // released reports n a call whose binding was released, false for none.
@@ -350,7 +350,7 @@ func (g *Gate) learn(ctx context.Context, b *Binding, cfg *Config, err error, la
 	}
 	switch a.Kind {
 	case Deferred:
-		return "deferred", a, &RefusedError{Code: CodeReserve, Service: cfg.Service, Until: reserveEnd(cfg, a.Pool), Err: err}
+		return "deferred", a, &RefusedError{Code: CodeReserve, Service: cfg.Service, Until: reserveEnd(cfg, a.Pool), Err: cause(err)}
 	case Refused, Transient:
 		var s *disableSave
 		g.mu.Lock()

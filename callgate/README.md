@@ -4,7 +4,7 @@
 
 callgate gives your Go app one gate per upstream service, which every call to that service passes. The gate refuses calls while a rate limit holds, naming when it ends, stops sending a refused credential and tells you whether a failed write may have run.
 
-It replaces the backoff, pause and disable rules each client otherwise writes for itself. It depends on the [httpclient](https://github.com/cplieger/go/tree/main/httpclient), [masked](https://github.com/cplieger/go/tree/main/masked) and [errcode](https://github.com/cplieger/go/tree/main/errcode) modules and is licensed under Apache-2.0.
+It replaces the backoff, pause and disable rules each client otherwise writes for itself. It depends on the [httpclient](https://github.com/cplieger/go/tree/main/httpclient), [masked](https://github.com/cplieger/go/tree/main/masked), [urlform](https://github.com/cplieger/go/tree/main/urlform) and [errcode](https://github.com/cplieger/go/tree/main/errcode) modules, and only its callwire package imports [httpwire](https://github.com/cplieger/go/tree/main/httpwire). It is licensed under Apache-2.0.
 
 ## Why use it
 
@@ -27,11 +27,13 @@ go get github.com/cplieger/go/callgate@latest
 ## Usage
 
 ```go
+dests, refused := callgate.ParseDestinations([]string{"http://sonarr:8989/api/v3/"})
+serveCondition(refused) // the positions of the entries it dropped
 gate, err := callgate.New(callgate.Config{
     Service:      "sonarr",
-    Destinations: []string{"http://sonarr:8989/api/v3/"}, // where the key may be sent
-    Classify:     classify,                               // reads your client's errors as callgate.Answer values
-    Disables:     store,                                  // keeps the refused-credential records across restarts
+    Destinations: dests,    // where the key may be sent
+    Classify:     classify, // reads your client's errors as callgate.Answer values
+    Disables:     store,    // keeps the refused-credential records across restarts
 })
 if err != nil {
     return err
@@ -50,17 +52,17 @@ client, err := github.New(conn, forgeapi.WithAttemptObserver(gate.Wrap), forgeap
 
 A hook that hands the gate no `*http.Request` calls `Admit` before each attempt, `Admitted.Headers` when its headers arrive and `Admitted.Done` after it. [A client library's attempt hook](docs/actions.md#a-client-librarys-attempt-hook) has all three.
 
-The package examples on pkg.go.dev show a held service, a write's outcome and its re-read, and the per-item cooldown, and `go test` keeps them true. callwire's examples show a refusal's wire answer.
+The package examples on pkg.go.dev show a held service, a write's outcome and its re-read, and the per-item cooldown, and `go test` keeps them true. The callwire package's examples show a refusal's wire answer and the codes its Adapter declares.
 
 ## API
 
-- Gates: `New` with its `Config`, `Bind`, `Binding.Call`, `Probe`, `Forget`, `State` and `Reconfigure`.
+- Gates: `New` with its `Config`, `ParseDestinations` for its `Destinations`, `Bind`, `Binding.Call`, `Probe`, `Forget`, `State` and `Reconfigure`.
 - Attempts: `Wrap` for each attempt, which the holds, the write cap and the time cap read, and `Admit` with its `Attempt`, `Admitted.Headers` and `Admitted.Done` for each attempt a client library's own hook reports.
 - Gate sets: `Set` with `Add`, `Get`, `Remove`, `Forget` and `Close`, `ForgetRecord` for a key no set holds, and `InGroup` for one App's gates.
 - Writes: `Binding.Act`, `OutcomeOf`, `Settle`, and `Cooldowns` with `Clear` and `ClearAll`.
 - Reads: `Cache` with its options, `Forget` and `ForgetAll`, `Checker` and `ReadSource` for an item's open check.
-- Errors: `*RefusedError` with its `Code` and `Until`; the sentinels its `Err` wraps, `ErrReleased`, `ErrRemoved`, `ErrClosed`, `ErrWriteRedirect`, `ErrDestinationRefused` and `ErrWriteUnclassified`; and `ErrActionClass`.
-- The companion [callwire](https://github.com/cplieger/go/tree/main/callwire) module answers a refusal through httpwire, so an app that serves no API never requires httpwire or httpserver.
+- Errors: `*RefusedError` with its `Code` and `Until`, which `errors.Is` matches against its code's sentinel: `ErrHeld`, `ErrCooling`, `ErrCredentialWait`, `ErrCredentialDisabled`, `ErrReserve`, `ErrPaced`, `ErrWriteCapReached`, `ErrCooldownActive`, `ErrStoreUnavailable`, `ErrWriteRedirect`, `ErrDestinationRefused`, `ErrWriteUnclassified` and `ErrReleased`, or for `gate_removed` the `ErrRemoved` or `ErrClosed` its `Err` wraps; `Result.Error`, which wraps a write that may have run with `ErrOutcomeUnknown`; and `ErrActionClass`.
+- HTTP answers: the [callwire](https://pkg.go.dev/github.com/cplieger/go/callgate/callwire) package's `Adapter` and `Owner` answer a refusal through httpwire, as [Refusal codes](docs/codes.md#answering-a-refusal) shows. A program that imports only callgate links neither httpwire nor httpserver, though its module graph lists them.
 
 The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/callgate).
 
@@ -85,7 +87,7 @@ An app may adopt both from this tag; what it finds while adopting the second lis
 
 Your classifier reads each error as a `Kind`: `OK`, `Refused`, `Limited`, `Transient` or `Deferred`. The gate names no status, so a 403 can mean a refused key on one upstream and a missing permission on another. A refusal attributed to the credential disables it at once, and three in a row otherwise. A success resets the count. A hold lasts until the end the upstream states, however far out, so a weekly quota holds its pool for the rest of the week; holds live in memory only, so a restart clears a wrong one. `State()` gives the worst state for the service's row and, in `Pools`, each pool's hold and `Config.Budget` figures, so a page shows which pool is held and until when.
 
-`Config.Destinations` is where the credential is approved to go, each entry a scheme, host, port and path. A gate you send through `Wrap`, over your own adapter on `httpclient`, sets at least one; with none, `Wrap` refuses every attempt `destination_refused`. A gate fed only through `Admit` leaves it empty: it never sees a URL. An entry ending in `/` is a subtree: it admits its own path and every path below it at a `/`, so `https://ghe.example/api/v3/` admits `/api/v3/repos/x` and never `/api/v3x`. Any other entry is that exact path alone, such as `https://ghe.example/api/graphql`. An origin with no path is the subtree `/`. `Wrap` refuses every attempt inside no entry with `destination_refused`, inside a call or not, the first send and each redirect net/http would follow alike, so a key in a header of your client's own, such as `X-Api-Key`, never reaches another host or another path on the same host. A path with a `.` or `..` segment is inside none. A redirect into any entry is followed, except a write's redirect with a method change: that one is refused `write_redirect`, as [Writes are sent once](#writes-are-sent-once) describes. Give the upstream's base URL as the origin it answers on: an `http` address its server moves to `https` is refused too. `New` refuses an entry that is not an absolute `http` or `https` URL, or that carries userinfo, a query or a fragment. A gate whose upstream's address is set at run time changes its entries with `Reconfigure`, which keeps the gate's holds and pacing; a call already admitted is judged by the entries it was admitted under until it ends. On a redirect net/http strips userinfo from the `Referer` it sets, but keeps the query, so a client whose URL carries a credential in its query deletes `Referer` in its own `CheckRedirect`; callgate does not edit headers. [Classifying GitHub answers](docs/github.md#destinations) gives a forge's entries.
+`Config.Destinations` is where the credential is approved to go, built by `ParseDestinations` from entries that are each a scheme, host, port and path. A scheme and host match an entry's under ASCII case folding only, so a host with letters outside ASCII matches only an entry that spells them with the same bytes. A gate you send through `Wrap`, over your own adapter on `httpclient`, sets at least one; with none, `Wrap` refuses every attempt `destination_refused`. A gate fed only through `Admit` leaves it empty: it never sees a URL. An entry ending in `/` is a subtree: it admits its own path and every path below it at a `/`, so `https://ghe.example/api/v3/` admits `/api/v3/repos/x` and never `/api/v3x`. Any other entry is that exact path alone, such as `https://ghe.example/api/graphql`. An origin with no path is the subtree `/`. `Wrap` refuses every attempt inside no entry with `destination_refused`, inside a call or not, the first send and each redirect net/http would follow alike, so a key in a header of your client's own, such as `X-Api-Key`, never reaches another host or another path on the same host. A path with a `.` or `..` segment is inside none. A redirect into any entry is followed, except a write's redirect with a method change: that one is refused `write_redirect`, as [Writes are sent once](#writes-are-sent-once) describes. Give the upstream's base URL as the origin it answers on: an `http` address its server moves to `https` is refused too. `ParseDestinations` drops an entry that is not an absolute `http` or `https` URL with a host, or that carries userinfo, a query, a fragment or a dot segment, and returns its zero-based position, never its text, for the app to serve as the setting's condition. A broken entry never fails start: `New`, `Set.Add` and `Reconfigure` take only what it kept, and the dropped entry's attempts answer `destination_refused`. A gate whose upstream's address is set at run time changes its entries with `Reconfigure`, which keeps the gate's holds and pacing; a call already admitted is judged by the entries it was admitted under until it ends. On a redirect net/http strips userinfo from the `Referer` it sets, but keeps the query, so a client whose URL carries a credential in its query deletes `Referer` in its own `CheckRedirect`; callgate does not edit headers. [Classifying GitHub answers](docs/github.md#destinations) gives a forge's entries.
 
 [How the gate admits and learns](docs/admission-and-learning.md) has the full order, and [Classifying GitHub answers](docs/github.md) gives the GitHub table.
 

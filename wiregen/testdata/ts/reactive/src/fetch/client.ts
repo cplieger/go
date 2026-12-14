@@ -18,6 +18,7 @@ import {
   isStoppedRedirect,
   mediaType,
   readEnvelope,
+  KEEPALIVE_MAX_BYTES,
   releaseQuietly,
   sfString,
   WIRE_VERSION,
@@ -152,12 +153,11 @@ export interface ClientOpts {
   readonly key?: string;
   /** The account hint of the answer that filled the view this call acts on, unquoted as `accountHintOf` reads it, `""` signed out, sent as `Account-Expect`. */
   readonly expect?: string;
-  /** Sent with `keepalive`, so the request outlives the page; a body over 64 KiB is `invalid`. */
+  /** Sent with `keepalive`, so the request outlives the page; a body over 64 KiB is `invalid`.
+   *  The browser counts every keepalive body still in flight against the limit, and fails a
+   *  request past it as `network` with `sent: true`. */
   readonly keepalive?: true;
 }
-
-/** The browsers' keepalive budget, the Fetch standard's 64 KiB: a larger body is `invalid` under `keepalive`. */
-const KEEPALIVE_MAX_BYTES = 65_536;
 
 /** The realm's one transport configuration. */
 export interface ClientConfig {

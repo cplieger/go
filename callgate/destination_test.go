@@ -15,73 +15,125 @@ import (
 	"github.com/cplieger/go/httpclient/v2"
 )
 
-// TestNewRefusesBadDestination holds New, Set.Add and Reconfigure to
-// refusing an entry, first or not, that is not an absolute http or https
-// URL, or that carries userinfo, a query, a fragment or a dot segment,
-// naming the field and never its value.
-func TestNewRefusesBadDestination(t *testing.T) {
-	var sets [][]string
-	for _, dest := range []string{
-		"",
-		"/api/v3",
-		"upstream.test/api",
-		"ftp://upstream.test/",
-		"http:opaque",
-		"http:///api",
-		"http://user:hunter2@upstream.test/",
-		"http://upstream.test/?hunter2",
-		"http://upstream.test/?",
-		"http://upstream.test/#hunter2",
-		"http://upstream.test/api/../hunter2",
-		"http://upstream.test/api/./v3",
-		"http://upstream.test/api/%2e%2e/hunter2",
-		"http://upstream.test/%zz",
-	} {
-		sets = append(sets, []string{dest}, []string{"http://upstream.test/", dest})
-	}
-	for _, dests := range sets {
-		t.Run(strings.NewReplacer("/", "_").Replace(fmt.Sprint(len(dests), dests)), func(t *testing.T) {
-			bad := func(c *callgate.Config) { c.Destinations = dests }
-			check := func(op string, err error) {
-				t.Helper()
-				if err == nil {
-					t.Fatalf("%s accepted Destinations %q", op, dests)
-				}
-				if !strings.Contains(err.Error(), "Config.Destinations") {
-					t.Errorf("%s: %v, want it to name Config.Destinations", op, err)
-				}
-				if strings.Contains(err.Error(), "hunter2") {
-					t.Errorf("%s: %v, want the value kept out", op, err)
-				}
+// badDestinations are entries ParseDestinations drops: not an absolute http
+// or https URL, or carrying userinfo, a query, a fragment or a dot segment.
+var badDestinations = []string{
+	"",
+	"/api/v3",
+	"upstream.test/api",
+	"ftp://upstream.test/",
+	"http:opaque",
+	"http:///api",
+	"http://user:hunter2@upstream.test/",
+	"http://upstream.test/?hunter2",
+	"http://upstream.test/?",
+	"http://upstream.test/#hunter2",
+	"http://upstream.test/api/../hunter2",
+	"http://upstream.test/api/./v3",
+	"http://upstream.test/api/%2e%2e/hunter2",
+	"http://upstream.test/%zz",
+}
+
+// TestParseDestinations holds ParseDestinations to dropping each bad entry,
+// first or not, naming its zero-based position, and to keeping every other
+// entry in order.
+func TestParseDestinations(t *testing.T) {
+	const good = "http://upstream.test/"
+	for _, dest := range badDestinations {
+		name := strings.NewReplacer("/", "_").Replace(dest)
+		t.Run("alone_"+name, func(t *testing.T) {
+			if _, refused := callgate.ParseDestinations([]string{dest}); !slices.Equal(refused, []int{0}) {
+				t.Errorf("refused = %v, want [0]", refused)
 			}
-			_, err := callgate.New(config(newStore(), bad))
-			check("New", err)
-			var s callgate.Set
-			_, err = s.Add("user:1", config(newStore(), bad))
-			check("Add", err)
-			st := newStore()
-			g := newGate(t, st)
-			check("Reconfigure", g.Reconfigure(config(st, bad)))
+		})
+		t.Run("behind_good_"+name, func(t *testing.T) {
+			d, refused := callgate.ParseDestinations([]string{good, dest})
+			if !slices.Equal(refused, []int{1}) {
+				t.Errorf("refused = %v, want [1]", refused)
+			}
+			kept(t, d, good)
 		})
 	}
 	for _, dest := range []string{"http://upstream.test", "https://api.github.com/", "https://GHE.example:8443/api/v3/", "https://ghe.example/api/graphql"} {
 		t.Run("good_"+strings.NewReplacer("/", "_").Replace(dest), func(t *testing.T) {
-			if _, err := callgate.New(config(newStore(), func(c *callgate.Config) { c.Destinations = []string{dest} })); err != nil {
-				t.Errorf("New refused Destinations %q: %v", dest, err)
+			d, refused := callgate.ParseDestinations([]string{dest})
+			if refused != nil {
+				t.Errorf("refused = %v, want nil", refused)
+			}
+			kept(t, d, dest)
+		})
+	}
+	t.Run("mixed", func(t *testing.T) {
+		d, refused := callgate.ParseDestinations([]string{"ftp://upstream.test/", good, "http://upstream.test/?q", "https://dl.test/files/"})
+		if !slices.Equal(refused, []int{0, 2}) {
+			t.Errorf("refused = %v, want [0 2]", refused)
+		}
+		kept(t, d, good)
+		kept(t, d, "https://dl.test/files/a.zip")
+	})
+	for name, entries := range map[string][]string{"nil": nil, "empty": {}} {
+		t.Run(name, func(t *testing.T) {
+			if _, refused := callgate.ParseDestinations(entries); refused != nil {
+				t.Errorf("refused = %v, want nil", refused)
 			}
 		})
 	}
 }
 
+// kept fails t unless a gate over d sends a GET to u through Wrap.
+func kept(t *testing.T, d callgate.Destinations, u string) {
+	t.Helper()
+	g := newGate(t, newStore(), func(c *callgate.Config) { c.Destinations = d })
+	if err := to(t.Context(), &http.Client{Transport: g.Wrap(&upstream{})}, http.MethodGet, u, "read"); err != nil {
+		t.Errorf("a GET to %s: %v, want it sent", u, err)
+	}
+}
+
+// TestRefusedDestinationNeverFailsStart holds New, Set.Add and Reconfigure
+// to building over Destinations whose only entry ParseDestinations dropped,
+// and Wrap to refusing that entry's URL destination_refused, sent nowhere.
+func TestRefusedDestinationNeverFailsStart(t *testing.T) {
+	const bad = "http://upstream.test/?hunter2"
+	d, refused := callgate.ParseDestinations([]string{bad})
+	if !slices.Equal(refused, []int{0}) {
+		t.Fatalf("refused = %v, want [0]", refused)
+	}
+	dropped := func(c *callgate.Config) { c.Destinations = d }
+	t.Run("builds", func(t *testing.T) {
+		if _, err := callgate.New(config(newStore(), dropped)); err != nil {
+			t.Errorf("New: %v", err)
+		}
+		var s callgate.Set
+		if _, err := s.Add("user:1", config(newStore(), dropped)); err != nil {
+			t.Errorf("Add: %v", err)
+		}
+		st := newStore()
+		if err := newGate(t, st).Reconfigure(config(st, dropped)); err != nil {
+			t.Errorf("Reconfigure: %v", err)
+		}
+	})
+	t.Run("wrap_refuses_dropped_entry", func(t *testing.T) {
+		up := &upstream{}
+		err := to(t.Context(), &http.Client{Transport: newGate(t, newStore(), dropped).Wrap(up)}, http.MethodGet, bad, "read")
+		refusal(t, err, "destination_refused")
+		if !errors.Is(err, callgate.ErrDestinationRefused) {
+			t.Errorf("err = %v, want it to match ErrDestinationRefused", err)
+		}
+		if n := len(up.sends()); n != 0 {
+			t.Errorf("upstream saw %d attempts, want 0", n)
+		}
+	})
+}
+
 // prefixed is a Config edit setting Destinations to the subtree
 // http://upstream.test/api/v3/.
-func prefixed(c *callgate.Config) { c.Destinations = []string{"http://upstream.test/api/v3/"} }
+func prefixed(c *callgate.Config) { c.Destinations = destinations("http://upstream.test/api/v3/") }
 
 // forge is a Config edit setting Destinations as a forge's: the REST subtree
 // /api/v3/, the exact GraphQL endpoint /api/graphql, and the subtree /files/
 // on a second host.
 func forge(c *callgate.Config) {
-	c.Destinations = []string{"http://upstream.test/api/v3/", "http://upstream.test/api/graphql", "https://dl.test/files/"}
+	c.Destinations = destinations("http://upstream.test/api/v3/", "http://upstream.test/api/graphql", "https://dl.test/files/")
 }
 
 // TestWrapRefusesFirstSendOutsideDestination holds Wrap to refusing an
@@ -306,7 +358,7 @@ func TestWrapDestinationEntries(t *testing.T) {
 		inBubble(t, "exact_alone_"+strings.NewReplacer("/", "_").Replace(u), func(t *testing.T) {
 			var s callgate.Set
 			g, b := add(t, &s, newStore(), "user:1", []func(*callgate.Config){func(c *callgate.Config) {
-				c.Destinations = []string{"http://upstream.test/api/graphql"}
+				c.Destinations = destinations("http://upstream.test/api/graphql")
 			}})
 			up := &redirector{from: "/never"}
 			client := &http.Client{Transport: g.Wrap(up)}
@@ -332,6 +384,69 @@ func TestWrapDestinationEntries(t *testing.T) {
 	})
 }
 
+// TestWrapDestinationOriginFoldsASCII holds Wrap to matching an attempt's
+// scheme and host against an entry's under ASCII case folding only: a scheme
+// or host differing in ASCII case is sent, and a host whose U+0130 or U+212A a
+// Unicode fold reads as "i" or "k" is refused destination_refused, whichever
+// side carries the rune.
+func TestWrapDestinationOriginFoldsASCII(t *testing.T) {
+	for _, c := range []struct {
+		name, entry, u string
+		sent           bool
+	}{
+		{"ascii_case", "https://kiro.test/", "https://KIRO.test/a", true},
+		{"dotted_capital_i_attempt", "https://kiro.test/", "https://k\u0130ro.test/a", false},
+		{"kelvin_attempt", "https://kiro.test/", "https://\u212Airo.test/a", false},
+		{"kelvin_entry", "https://\u212Airo.test/", "https://kiro.test/a", false},
+	} {
+		inBubble(t, c.name, func(t *testing.T) {
+			var s callgate.Set
+			g, b := add(t, &s, newStore(), "user:1", []func(*callgate.Config){func(cfg *callgate.Config) {
+				cfg.Destinations = destinations(c.entry)
+			}})
+			up := &redirector{from: "/never"}
+			client := &http.Client{Transport: g.Wrap(up)}
+			err := b.Call(t.Context(), callgate.Person, func(ctx context.Context) error { return to(ctx, client, http.MethodGet, c.u, "read") })
+			if c.sent {
+				if err != nil {
+					t.Fatalf("an attempt inside the entry: %v", err)
+				}
+				return
+			}
+			refusal(t, err, "destination_refused")
+			if n := len(up.sends()); n != 0 {
+				t.Errorf("the upstream was sent %v, want nothing", up.sends())
+			}
+		})
+	}
+	inBubble(t, "scheme_ascii_case", func(t *testing.T) {
+		var s callgate.Set
+		g, b := add(t, &s, newStore(), "user:1", []func(*callgate.Config){func(cfg *callgate.Config) {
+			cfg.Destinations = destinations("https://kiro.test/")
+		}})
+		up := &redirector{from: "/never"}
+		client := &http.Client{Transport: g.Wrap(up)}
+		if err := b.Call(t.Context(), callgate.Person, func(ctx context.Context) error {
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://kiro.test/a", http.NoBody)
+			if err != nil {
+				return err
+			}
+			req.URL.Scheme = "HTTPS"
+			resp, err := client.Do(req)
+			if err != nil {
+				return err
+			}
+			_ = resp.Body.Close()
+			return httpclient.CheckStatus(resp)
+		}); err != nil {
+			t.Fatalf("an attempt whose scheme differs in ASCII case: %v", err)
+		}
+		if n := len(up.sends()); n != 1 {
+			t.Errorf("the upstream was sent %v, want one attempt", up.sends())
+		}
+	})
+}
+
 // TestDestinationsReconfigured holds a call to the Destinations of the
 // Config it was admitted under: a Reconfigure that drops its host while fn
 // runs leaves the call's later attempts sent, and the next call, and an
@@ -343,7 +458,7 @@ func TestDestinationsReconfigured(t *testing.T) {
 		b := g.Bind(t.Context(), secret("key"))
 		up := &redirector{from: "/never"}
 		client := &http.Client{Transport: g.Wrap(up)}
-		moved := func(c *callgate.Config) { c.Destinations = []string{"http://moved.test/"} }
+		moved := func(c *callgate.Config) { c.Destinations = destinations("http://moved.test/") }
 		err := b.Call(t.Context(), callgate.Person, func(ctx context.Context) error {
 			if err := to(ctx, client, http.MethodGet, "http://upstream.test/a", "read"); err != nil {
 				return err
@@ -375,7 +490,7 @@ func TestDestinationsReconfigured(t *testing.T) {
 // Reconfigure, and to calling with no Wrap, while Wrap over such a gate
 // refuses every attempt destination_refused and sends nothing.
 func TestNoDestinations(t *testing.T) {
-	none := func(c *callgate.Config) { c.Destinations = nil }
+	none := func(c *callgate.Config) { c.Destinations = callgate.Destinations{} }
 	t.Run("hook_fed_gate_builds", func(t *testing.T) {
 		g, err := callgate.New(config(newStore(), none))
 		if err != nil {

@@ -131,19 +131,19 @@ func ParseInt64(data []byte, p Policy) (int64, error) {
 	facts := Classify(data)
 	if facts.Shape != ShapeNumber && facts.Shape != ShapeNumericString {
 		d, r := p.shapeGate(facts.Shape)
-		return resolve(d, r, data, facts)
+		return resolve(d, r, facts)
 	}
 	if facts.Padded && p.PaddedString != Accept {
-		return resolve(p.PaddedString, ReasonPaddedString, data, facts)
+		return resolve(p.PaddedString, ReasonPaddedString, facts)
 	}
 	if facts.FloatForm && p.FloatForm != Accept {
-		return resolve(p.FloatForm, ReasonFloatForm, data, facts)
+		return resolve(p.FloatForm, ReasonFloatForm, facts)
 	}
 	if facts.Fractional {
-		return resolve(p.Fractional, ReasonFractional, data, facts)
+		return resolve(p.Fractional, ReasonFractional, facts)
 	}
 	if facts.Overflow || facts.Value < p.MinValue || facts.Value > p.MaxValue {
-		return resolve(p.OutOfRange, ReasonOutOfRange, data, facts)
+		return resolve(p.OutOfRange, ReasonOutOfRange, facts)
 	}
 	return facts.Value, nil
 }
@@ -170,9 +170,9 @@ func (p Policy) shapeGate(s Shape) (Disposition, Reason) {
 // resolve maps a non-Accept disposition to its outcome: Zero tolerates as
 // 0, anything else (Reject, or a meaningless Accept - see Disposition)
 // rejects with a typed error.
-func resolve(d Disposition, r Reason, data []byte, facts Facts) (int64, error) {
+func resolve(d Disposition, r Reason, facts Facts) (int64, error) {
 	if d == Zero {
 		return 0, nil
 	}
-	return 0, &ParseError{Snippet: snippet(data), Reason: r, Facts: facts}
+	return 0, &ParseError{Reason: r, Facts: facts}
 }

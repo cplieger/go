@@ -77,7 +77,7 @@ func checkSyncDirTarget(name string, stat func(string) (os.FileInfo, error)) (os
 		return nil, err
 	}
 	if fi.Mode()&os.ModeSymlink != 0 {
-		return nil, &NameError{Name: name, Class: ErrSymlinkTarget}
+		return nil, &NameError{name: new(name), Class: ErrSymlinkTarget}
 	}
 	if err := reparseRefusal(name, fi); err != nil {
 		return nil, err

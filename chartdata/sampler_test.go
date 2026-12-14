@@ -1365,29 +1365,34 @@ func TestNewSamplerRefusesABadConfiguration(t *testing.T) {
 		cfg    chartdata.Sampling
 		tracks []*chartdata.Track
 		want   string
+		leak   string // a value the caller set, which the error must not repeat
 	}{
-		{"noRegistry", with(func(c *chartdata.Sampling) { c.Registry = nil }), nil, "Registry is nil"},
-		{"everyBelowASecond", with(func(c *chartdata.Sampling) { c.Every = 999 * time.Millisecond }), nil, "below 1s"},
-		{"keepBelowEvery", with(func(c *chartdata.Sampling) { c.Keep = 30 * time.Second }), nil, "Keep 30s is below Every"},
-		{"pastMaxPoints", with(func(c *chartdata.Sampling) { c.Every, c.Keep = time.Second, 10_001*time.Second }), nil, "10001 steps"},
-		{"partStepPastMaxPoints", with(func(c *chartdata.Sampling) { c.Every, c.Keep = time.Second, 10_000*time.Second+1 }), nil, "10001 steps"},
-		{"nilTrack", ok, []*chartdata.Track{nil}, "track 0: is nil"},
-		{"nilTrackOption", ok, []*chartdata.Track{chartdata.Sampled(depth, nil)}, "nil TrackOption"},
-		{"trackTwice", ok, []*chartdata.Track{twice, twice}, "track 1: is given twice"},
-		{"nilDeclaration", ok, []*chartdata.Track{chartdata.Sampled(nil)}, "declaration is nil"},
-		{"byUnknownLabel", ok, []*chartdata.Track{chartdata.Sampled(depth, chartdata.By("host"))}, `By("host") names no label`},
-		{"histogramAsValue", ok, []*chartdata.Track{chartdata.Sampled(wait)}, "AsQuantile or AsBins"},
-		{"gaugeAsQuantile", ok, []*chartdata.Track{chartdata.Sampled(depth, chartdata.AsQuantile(0.5))}, "not a histogram"},
-		{"quantileAboveOne", ok, []*chartdata.Track{chartdata.Sampled(wait, chartdata.AsQuantile(1.5))}, "not from 0 to 1"},
-		{"quantileNaN", ok, []*chartdata.Track{chartdata.Sampled(wait, chartdata.AsQuantile(nan))}, "not from 0 to 1"},
-		{"binsPastKeep", ok, []*chartdata.Track{chartdata.Sampled(wait, chartdata.AsBins(2*time.Hour))}, "not from Every"},
-		{"binsBelowEvery", ok, []*chartdata.Track{chartdata.Sampled(wait, chartdata.AsBins(time.Second))}, "not from Every"},
-		{"binsBoundPastMaxMagnitude", ok, []*chartdata.Track{chartdata.Sampled(huge, chartdata.AsBins(time.Hour))}, "bucket bound beyond"},
+		{"noRegistry", with(func(c *chartdata.Sampling) { c.Registry = nil }), nil, "Registry is nil", ""},
+		{"everyBelowASecond", with(func(c *chartdata.Sampling) { c.Every = 999 * time.Millisecond }), nil, "below MinEvery, 1s", "999ms"},
+		{"keepBelowEvery", with(func(c *chartdata.Sampling) { c.Keep = 30 * time.Second }), nil, "Keep is below Sampling.Every", "30s"},
+		{"pastMaxPoints", with(func(c *chartdata.Sampling) { c.Every, c.Keep = time.Second, 10_001*time.Second }), nil, "than MaxPoints, 10000", "10001"},
+		{"partStepPastMaxPoints", with(func(c *chartdata.Sampling) { c.Every, c.Keep = time.Second, 10_000*time.Second+1 }), nil, "than MaxPoints, 10000", "10001"},
+		{"nilTrack", ok, []*chartdata.Track{nil}, "track 0: is nil", ""},
+		{"nilTrackOption", ok, []*chartdata.Track{chartdata.Sampled(depth, nil)}, "nil TrackOption", ""},
+		{"trackTwice", ok, []*chartdata.Track{twice, twice}, "track 1: is given twice", ""},
+		{"nilDeclaration", ok, []*chartdata.Track{chartdata.Sampled(nil)}, "declaration is nil", ""},
+		{"byUnknownLabel", ok, []*chartdata.Track{chartdata.Sampled(depth, chartdata.By("host"))}, "By names no label of the declaration", "host"},
+		{"histogramAsValue", ok, []*chartdata.Track{chartdata.Sampled(wait)}, "AsQuantile or AsBins", ""},
+		{"gaugeAsQuantile", ok, []*chartdata.Track{chartdata.Sampled(depth, chartdata.AsQuantile(0.5))}, "not a histogram", ""},
+		{"quantileAboveOne", ok, []*chartdata.Track{chartdata.Sampled(wait, chartdata.AsQuantile(1.5))}, "not from 0 to 1", "1.5"},
+		{"quantileNaN", ok, []*chartdata.Track{chartdata.Sampled(wait, chartdata.AsQuantile(nan))}, "not from 0 to 1", ""},
+		{"binsPastKeep", ok, []*chartdata.Track{chartdata.Sampled(wait, chartdata.AsBins(2*time.Hour))}, "not from Sampling.Every to Sampling.Keep", "2h"},
+		{"binsBelowEvery", ok, []*chartdata.Track{chartdata.Sampled(wait, chartdata.AsBins(time.Second))}, "not from Sampling.Every to Sampling.Keep", "1s"},
+		{"binsBoundPastMaxMagnitude", ok, []*chartdata.Track{chartdata.Sampled(huge, chartdata.AsBins(time.Hour))}, "bucket bound beyond", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			if _, err := chartdata.NewSampler(tc.cfg, tc.tracks...); err == nil || !strings.Contains(err.Error(), tc.want) {
+			_, err := chartdata.NewSampler(tc.cfg, tc.tracks...)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("NewSampler = %v, want an error containing %q", err, tc.want)
+			}
+			if tc.leak != "" && err != nil && strings.Contains(err.Error(), tc.leak) {
+				t.Errorf("NewSampler = %v, which repeats the caller's %q", err, tc.leak)
 			}
 		})
 	}
@@ -1414,17 +1419,22 @@ func TestSamplerReadsRefuseWhatTheTrackCannotGive(t *testing.T) {
 		name string
 		read func() error
 		want string
+		leak string
 	}{
-		{"seriesOfBins", func() error { _, err := s.Series(bins, time.Hour); return err }, "read with Bins"},
-		{"binsOfValue", func() error { _, err := s.Bins(value); return err }, "only an AsBins track"},
-		{"spanPastKeep", func() error { _, err := s.Series(value, 2*time.Hour); return err }, "not from Every"},
-		{"spanBelowEvery", func() error { _, err := s.Series(value, time.Second); return err }, "not from Every"},
-		{"anotherTrack", func() error { _, err := s.Series(chartdata.Sampled(depth), time.Hour); return err }, "not one this sampler holds"},
+		{"seriesOfBins", func() error { _, err := s.Series(bins, time.Hour); return err }, "read with Bins", ""},
+		{"binsOfValue", func() error { _, err := s.Bins(value); return err }, "only an AsBins track", ""},
+		{"spanPastKeep", func() error { _, err := s.Series(value, 2*time.Hour); return err }, "not from Sampling.Every to Sampling.Keep", "2h"},
+		{"spanBelowEvery", func() error { _, err := s.Series(value, time.Second); return err }, "not from Sampling.Every to Sampling.Keep", "1s"},
+		{"anotherTrack", func() error { _, err := s.Series(chartdata.Sampled(depth), time.Hour); return err }, "not one this sampler holds", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			if err := tc.read(); err == nil || !strings.Contains(err.Error(), tc.want) {
+			err := tc.read()
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("read = %v, want an error containing %q", err, tc.want)
+			}
+			if tc.leak != "" && err != nil && strings.Contains(err.Error(), tc.leak) {
+				t.Errorf("read = %v, which repeats the caller's %q", err, tc.leak)
 			}
 		})
 	}

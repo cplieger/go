@@ -77,34 +77,36 @@ func (d *keyDir) readBack(ctx context.Context, name string, intended [sha256.Siz
 // nothing. A file that cannot be read has no content to name it for, so its
 // sibling is a random name no entry holds.
 func (d *keyDir) moveAside(name string, b []byte, readable bool, intended, found [sha256.Size]byte, loaded bool, werr error) error {
-	rr := &RootRefusalError{Intended: intended, File: name, kind: refusalMovedAside}
+	rr := &RootRefusalError{Intended: intended, file: new(name), kind: refusalMovedAside}
 	var mverr error
 	switch {
 	case loaded:
-		rr.File, rr.Found = "", found
-		rr.Sibling = name + ".refused-" + hex.EncodeToString(found[:])
+		rr.file, rr.Found = nil, found
+		rr.sibling = new(name + ".refused-" + hex.EncodeToString(found[:]))
 	case readable:
 		sum := sha256.Sum256(b)
-		rr.Sibling = name + ".refused-unloadable-" + hex.EncodeToString(sum[:])
+		rr.sibling = new(name + ".refused-unloadable-" + hex.EncodeToString(sum[:]))
 	default:
-		rr.Sibling, mverr = d.freeSibling(name + ".refused-unreadable-")
+		var sibling string
+		sibling, mverr = d.freeSibling(name + ".refused-unreadable-")
+		rr.sibling = &sibling
 	}
 	log := orDefault(d.logger)
 	if mverr == nil {
-		mverr = renameAside(d.root, name, rr.Sibling)
+		mverr = renameAside(d.root, name, rr.Sibling())
 		// A rename error does not prove the move failed; the name decides.
 		if _, err := d.root.Lstat(name); errors.Is(err, fs.ErrNotExist) {
 			_, serr := filesafe.SyncDirInRoot(d.root, ".")
-			rr.Err = errors.Join(werr, serr)
+			rr.cause = holdCause(errors.Join(werr, serr))
 			log.Warn("httpserver: a key file found after a commit write was moved aside",
-				"file", name, "sibling", rr.Sibling, "intended", hex.EncodeToString(intended[:]), "found", foundValue(rr), "error", rr.Err)
+				"file", name, "sibling", rr.Sibling(), "intended", hex.EncodeToString(intended[:]), "found", foundValue(rr), "error", rr.Unwrap())
 			return rr
 		}
 	}
-	rr.kind, rr.Sibling = refusalNotMoved, ""
-	rr.Err = errors.Join(werr, mverr)
+	rr.kind, rr.sibling = refusalNotMoved, nil
+	rr.cause = holdCause(errors.Join(werr, mverr))
 	log.Warn("httpserver: a key file found after a commit write could not be moved aside",
-		"file", name, "intended", hex.EncodeToString(intended[:]), "found", foundValue(rr), "error", rr.Err)
+		"file", name, "intended", hex.EncodeToString(intended[:]), "found", foundValue(rr), "error", rr.Unwrap())
 	return rr
 }
 
@@ -128,7 +130,7 @@ func (d *keyDir) freeSibling(prefix string) (string, error) {
 // foundValue is the found fingerprint, or "unloadable" for a file that does
 // not load.
 func foundValue(rr *RootRefusalError) string {
-	if rr.File != "" {
+	if rr.file != nil {
 		return "unloadable"
 	}
 	return hex.EncodeToString(rr.Found[:])

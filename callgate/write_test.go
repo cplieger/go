@@ -3,6 +3,7 @@ package callgate_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -293,6 +294,16 @@ func TestWriteCapStoreErrors(t *testing.T) {
 		ws.fail(nil, nil, nil)
 		if err := write(t, b, rt); err != nil {
 			t.Errorf("after the store recovered: %v; want the write sent", err)
+		}
+	})
+	inBubble(t, "store_error_holding_a_sentinel", func(t *testing.T) {
+		ws := &writeStore{}
+		b, rt, _ := capped(t, ws, callgate.WriteWindow{Limit: 1, Window: time.Hour})
+		ws.fail(nil, fmt.Errorf("%w: %w", errBusy, callgate.ErrPaced), nil)
+		err := write(t, b, rt)
+		refusal(t, err, "store_unavailable")
+		if !errors.Is(err, callgate.ErrStoreUnavailable) || !errors.Is(err, errBusy) || errors.Is(err, callgate.ErrPaced) {
+			t.Errorf("err = %v, want it to match ErrStoreUnavailable and the store's error, never the ErrPaced inside it", err)
 		}
 	})
 }

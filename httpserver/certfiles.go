@@ -46,6 +46,23 @@ func (e *keyModeError) Error() string {
 	return fmt.Sprintf("httpserver: key file %s has mode %#o, want %#o", e.Name, modeBits(e.Mode), modeBits(keyFileMode))
 }
 
+// keyOwnerError is a key file owned by another uid, or whose owner the
+// platform does not report.
+type keyOwnerError struct {
+	Name  string
+	Owner int64
+	EUID  int64
+}
+
+func (e *keyOwnerError) Error() string {
+	if e.Owner < 0 {
+		return fmt.Sprintf("httpserver: key file %s has an owner that could not be determined", e.Name)
+	}
+	return fmt.Sprintf("httpserver: key file %s is owned by uid %d, want the effective uid %d", e.Name, e.Owner, e.EUID)
+}
+
+func (*keyOwnerError) Unwrap() error { return filesafe.ErrNotOwned }
+
 // modeBits is m's permission, setuid, setgid and sticky bits in their
 // chmod(2) octal form.
 func modeBits(m os.FileMode) uint32 {
@@ -66,7 +83,7 @@ func modeBits(m os.FileMode) uint32 {
 // owned by euid and at exactly 0600.
 func checkKeyFile(name string, fi os.FileInfo, euid int) error {
 	if owner := fileOwner(fi); owner < 0 || owner != int64(euid) {
-		return &filesafe.NotOwnedError{Name: name, Owner: owner, EUID: int64(euid)}
+		return &keyOwnerError{Name: name, Owner: owner, EUID: int64(euid)}
 	}
 	if modeBits(fi.Mode()) != modeBits(keyFileMode) {
 		return &keyModeError{Name: name, Mode: fi.Mode()}

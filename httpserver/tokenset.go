@@ -3,8 +3,8 @@ package httpserver
 import (
 	"crypto/sha256"
 	"crypto/subtle"
-	"errors"
-	"fmt"
+	"strings"
+	"time"
 )
 
 // MaxTokenBytes bounds a token TokenSet holds or matches. A presented value
@@ -15,86 +15,61 @@ const MaxTokenBytes = 512
 // count its calls to pin that Match never exits early.
 var compareDigest = subtle.ConstantTimeCompare
 
-// TokenSet matches a presented credential against several configured secrets
-// in constant time and reports which one matched. It is the multi-secret
-// form of StaticTokenVerifier, for an endpoint whose callers each hold their
-// own secret. Build it with NewTokenSet. The zero value matches nothing. It
-// is safe for concurrent use.
+// TokenSet matches a presented credential against several configured tokens
+// in constant time and reports which one matched. It is the multi-token form
+// of StaticTokenVerifier, for an endpoint whose callers each hold their own
+// token. Build it with NewTokenSet. The zero value matches nothing. It is
+// safe for concurrent use.
 type TokenSet struct {
-	digests [][sha256.Size]byte
+	digests   [][sha256.Size]byte
+	positions []int
 }
 
-// The reasons a TokenSetError carries, matched with errors.Is.
-var (
-	ErrNoTokens      = errors.New("no tokens configured")
-	ErrTokenEmpty    = errors.New("token is empty")
-	ErrTokenTooLong  = errors.New("token is longer than MaxTokenBytes")
-	ErrTokenRepeated = errors.New("token repeats an earlier token")
-)
-
-// TokenSetError is NewTokenSet's refusal. It names positions only, never a
-// byte of any secret, so a caller can map Index to its own configuration
-// line without the message quoting a token. Index and First are zero-based
-// indexes into configured, while Error counts the tokens it names from one,
-// as the operator who wrote the list does.
-type TokenSetError struct {
-	// Err is one of ErrNoTokens, ErrTokenEmpty, ErrTokenTooLong and
-	// ErrTokenRepeated.
-	Err error
-	// Index is the refused token's zero-based index in configured; -1 for
-	// ErrNoTokens.
-	Index int
-	// First is the earlier index a repeated token equals; -1 otherwise.
-	First int
+// TokenSetRefusals holds the positions NewTokenSet refused in tokens,
+// ascending and zero-based, never their text, and the instant it ran.
+type TokenSetRefusals struct {
+	// Since is the instant NewTokenSet ran, in UTC, whole seconds.
+	Since time.Time
+	// Positions holds positions in tokens.
+	Positions []int
 }
 
-func (e *TokenSetError) Error() string {
-	switch {
-	case e.Index < 0:
-		return "httpserver: " + e.Err.Error()
-	case e.First >= 0:
-		return fmt.Sprintf("httpserver: token %d: %v (token %d)", e.Index+1, e.Err, e.First+1)
-	}
-	return fmt.Sprintf("httpserver: token %d: %v", e.Index+1, e.Err)
-}
-
-func (e *TokenSetError) Unwrap() error { return e.Err }
-
-// NewTokenSet keeps the SHA-256 digest of each configured secret, in order,
-// so Match's index is the secret's position in configured. It refuses no
-// secret at all, an empty secret, one longer than MaxTokenBytes, and one
-// given twice, which would make the index ambiguous, with a *TokenSetError.
-func NewTokenSet(configured []string) (TokenSet, error) {
-	if len(configured) == 0 {
-		return TokenSet{}, &TokenSetError{Err: ErrNoTokens, Index: -1, First: -1}
-	}
-	digests := make([][sha256.Size]byte, 0, len(configured))
-	seen := make(map[[sha256.Size]byte]int, len(configured))
-	for i, secret := range configured {
-		switch {
-		case secret == "":
-			return TokenSet{}, &TokenSetError{Err: ErrTokenEmpty, Index: i, First: -1}
-		case len(secret) > MaxTokenBytes:
-			return TokenSet{}, &TokenSetError{Err: ErrTokenTooLong, Index: i, First: -1}
+// NewTokenSet keeps the SHA-256 digest of each token it can match, and Match
+// answers that token's index in tokens. It drops, and returns the index of, an
+// empty token, one longer than MaxTokenBytes, one with whitespace at an edge
+// (dropped, never trimmed), one CheckFieldValue refuses, and a repeat of an
+// earlier token, which would make the index ambiguous. A dropped token refuses
+// only its holder. A set left with no token refuses every value.
+func NewTokenSet(tokens []string) (TokenSet, TokenSetRefusals) {
+	refusals := TokenSetRefusals{Since: utcSecond(time.Now())}
+	var set TokenSet
+	seen := make(map[[sha256.Size]byte]struct{}, len(tokens))
+	for i, token := range tokens {
+		d := sha256.Sum256([]byte(token))
+		if _, dup := seen[d]; dup || !matchableToken(token) {
+			refusals.Positions = append(refusals.Positions, i)
+			continue
 		}
-		d := sha256.Sum256([]byte(secret))
-		if first, dup := seen[d]; dup {
-			return TokenSet{}, &TokenSetError{Err: ErrTokenRepeated, Index: i, First: first}
-		}
-		seen[d] = i
-		digests = append(digests, d)
+		seen[d] = struct{}{}
+		set.digests = append(set.digests, d)
+		set.positions = append(set.positions, i)
 	}
-	return TokenSet{digests: digests}, nil
+	return set, refusals
 }
 
-// Len reports how many secrets the set holds.
+func matchableToken(token string) bool {
+	return token != "" && len(token) <= MaxTokenBytes &&
+		CheckFieldValue(token) == nil && strings.TrimSpace(token) == token
+}
+
+// Len reports how many tokens the set holds.
 func (s TokenSet) Len() int { return len(s.digests) }
 
-// Match reports the position of the configured secret presented equals. A
-// value longer than MaxTokenBytes answers (-1, false) without being hashed;
-// any other is hashed once and compared with every configured digest, with no
-// early exit, so the time taken depends only on the number of secrets. No
-// match, and the zero TokenSet, answer (-1, false).
+// Match reports the index in NewTokenSet's tokens of the token presented
+// equals. A value longer than MaxTokenBytes answers (-1, false) without being
+// hashed; any other is hashed once and compared with every kept digest, with
+// no early exit, so the time taken depends only on the number of tokens. No
+// match, and a TokenSet holding no token, answer (-1, false).
 func (s TokenSet) Match(presented string) (index int, ok bool) {
 	if len(presented) > MaxTokenBytes || len(s.digests) == 0 {
 		return -1, false
@@ -103,7 +78,7 @@ func (s TokenSet) Match(presented string) (index int, ok bool) {
 	found, at := 0, 0
 	for i := range s.digests {
 		eq := compareDigest(s.digests[i][:], p[:])
-		at = subtle.ConstantTimeSelect(eq, i, at)
+		at = subtle.ConstantTimeSelect(eq, s.positions[i], at)
 		found |= eq
 	}
 	if found == 0 {

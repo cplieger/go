@@ -35,5 +35,5 @@
 // [CodeUnavailable], [CodeDenied] or [CodeDialFailed] and a hint a
 // command-line tool can print. The codes are stable strings a command-line
 // tool may map to its own sentences. No message or hint names the socket
-// path, which [Error.Path] carries and the caller passed.
+// path, which the caller passed.
 package ownersock

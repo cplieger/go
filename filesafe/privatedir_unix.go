@@ -127,7 +127,7 @@ func checkPrivateDirInRoot(root *os.Root, clean string) error {
 	case err != nil:
 		return rootDirRefusal(root, clean, err)
 	case before.Mode()&os.ModeSymlink != 0:
-		return &NameError{Name: clean, Class: ErrSymlinkTarget}
+		return &NameError{name: new(clean), Class: ErrSymlinkTarget}
 	case !before.IsDir():
 		return notDirectory(clean, before.Mode())
 	}
@@ -146,7 +146,7 @@ func checkPrivateDirInRoot(root *os.Root, clean string) error {
 		case lerr != nil:
 			return rootDirRefusal(root, clean, err)
 		case !os.SameFile(before, now):
-			return &NameError{Name: clean, Class: ErrRaced, Err: err}
+			return &NameError{name: new(clean), Class: ErrRaced, cause: holdCause(err)}
 		}
 		return foreignDirErr(err, now, clean)
 	}
@@ -156,7 +156,7 @@ func checkPrivateDirInRoot(root *os.Root, clean string) error {
 		return err
 	}
 	if !os.SameFile(before, fi) {
-		return &NameError{Name: clean, Class: ErrRaced}
+		return &NameError{name: new(clean), Class: ErrRaced}
 	}
 	return nil
 }
@@ -175,7 +175,7 @@ func checkPrivateDirHandle(f *os.File, dir string) (os.FileInfo, error) {
 // grants group or other access.
 func privateModeErr(fi os.FileInfo, dir string) error {
 	if m := chmodBits(fi.Mode()); m&0o077 != 0 {
-		return &ModeTooOpenError{Name: dir, Mode: m}
+		return &ModeTooOpenError{name: new(dir), Mode: m}
 	}
 	return nil
 }
@@ -196,16 +196,16 @@ func syncParent(dir string, created bool) error {
 	}
 	if errors.Is(err, fs.ErrPermission) {
 		return &NameError{
-			Name:   parent,
+			name:   new(parent),
 			Detail: "the parent is not readable by the effective uid, so it cannot be synced (" + how + "; left in place)",
-			Err:    err,
+			cause:  holdCause(err),
 		}
 	}
 	return &NameError{
-		Name:   parent,
+		name:   new(parent),
 		Class:  ErrParentNotSynced,
 		Detail: how + "; left in place",
-		Err:    err,
+		cause:  holdCause(err),
 	}
 }
 
@@ -249,9 +249,9 @@ func occupantRefusal(err error, dir string, lstat func() (os.FileInfo, error)) e
 	case fi.IsDir():
 		return foreignDirErr(err, fi, dir)
 	case fi.Mode()&os.ModeSymlink != 0:
-		return &NameError{Name: dir, Class: ErrSymlinkTarget, Err: err}
+		return &NameError{name: new(dir), Class: ErrSymlinkTarget, cause: holdCause(err)}
 	default:
-		return &NameError{Name: dir, Class: notDirectory(dir, fi.Mode()), Err: err}
+		return &NameError{name: new(dir), Class: notDirectory(dir, fi.Mode()), cause: holdCause(err)}
 	}
 }
 
@@ -263,7 +263,7 @@ func foreignDirErr(err error, fi os.FileInfo, name string) error {
 		return err
 	}
 	if oerr := ownerErr(fi, name); oerr != nil {
-		return &NameError{Name: name, Class: oerr, Err: err}
+		return &NameError{name: new(name), Class: oerr, cause: holdCause(err)}
 	}
 	return err
 }
@@ -310,10 +310,10 @@ func ownerErr(fi os.FileInfo, name string) error {
 	euid := uidOf(os.Geteuid())
 	st, ok := fi.Sys().(*syscall.Stat_t)
 	if !ok {
-		return &NotOwnedError{Name: name, Owner: -1, EUID: euid}
+		return &NotOwnedError{name: new(name), Owner: -1, EUID: euid}
 	}
 	if int64(st.Uid) != euid {
-		return &NotOwnedError{Name: name, Owner: int64(st.Uid), EUID: euid}
+		return &NotOwnedError{name: new(name), Owner: int64(st.Uid), EUID: euid}
 	}
 	return nil
 }

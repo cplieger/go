@@ -38,7 +38,7 @@ func TestWritePhase_String(t *testing.T) {
 func TestWriteError_Unwrap_PreservesChain(t *testing.T) {
 	t.Parallel()
 	sentinel := errors.New("underlying io failure")
-	we := &WriteError{Phase: PhaseTempWrite, Err: sentinel}
+	we := &WriteError{Phase: PhaseTempWrite, cause: holdCause(sentinel)}
 	if !errors.Is(we, sentinel) {
 		t.Errorf("errors.Is(WriteError, sentinel) = false, want true")
 	}
@@ -72,7 +72,7 @@ func TestErrFileBusy_MatchesThroughWriteError(t *testing.T) {
 	cause := errors.New("sharing violation")
 	err := error(&WriteError{
 		Phase: PhaseRename,
-		Err:   fmt.Errorf("%w: %d attempts: %w", ErrFileBusy, 7, cause),
+		cause: holdCause(fmt.Errorf("%w: %d attempts: %w", ErrFileBusy, 7, cause)),
 	})
 	t.Run("sentinel", func(t *testing.T) {
 		t.Parallel()
@@ -132,7 +132,7 @@ func TestWriteError_Error_FormatsPhaseAndTheOSReason(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			we := &WriteError{Phase: PhaseRename, Err: tt.err}
+			we := &WriteError{Phase: PhaseRename, cause: holdCause(tt.err)}
 			if got := we.Error(); got != tt.want {
 				t.Errorf("WriteError.Error() = %q, want %q", got, tt.want)
 			}
@@ -143,7 +143,7 @@ func TestWriteError_Error_FormatsPhaseAndTheOSReason(t *testing.T) {
 func TestNameOSErr_WrapsATreeHoldingANamedRefusalWhole(t *testing.T) {
 	t.Parallel()
 	const secret = "/run/secrets/tok3n-abc123/state.json"
-	refusal := &NameError{Name: "state.json", Class: ErrModeNotStored}
+	refusal := &NameError{name: new("state.json"), Class: ErrModeNotStored}
 	pe := &fs.PathError{Op: "remove", Path: secret, Err: syscall.ENOTEMPTY}
 	tests := []struct {
 		in   error
@@ -169,7 +169,7 @@ func TestNameOSErr_WrapsATreeHoldingANamedRefusalWhole(t *testing.T) {
 	}
 	t.Run("own_named_error_passes", func(t *testing.T) {
 		t.Parallel()
-		named := &NameError{Name: "state.json", Detail: "remove the level", Err: pe}
+		named := &NameError{name: new("state.json"), Detail: "remove the level", cause: holdCause(pe)}
 		if got := nameOSErr("entry", "detail", named); got != named {
 			t.Errorf("nameOSErr(*NameError) = %v, want the same value back", got)
 		}

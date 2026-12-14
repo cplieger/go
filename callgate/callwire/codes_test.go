@@ -7,25 +7,24 @@ import (
 	"maps"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/callwire"
+	"github.com/cplieger/go/callgate/callwire"
 	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
 )
 
-// notOnWire are the codes callgate writes that CodeSpecs leaves out: the
-// server's own store_unavailable, and the faults in the app's code that
-// Refusal leaves to the handler's error.
+// notOnWire are the codes callgate writes that the Adapter's Specs leave
+// out: the server's own store_unavailable, and the faults in the app's code
+// that Owner leaves to internal_error.
 var notOnWire = []string{"binding_released", "gate_removed", "store_unavailable", "write_unclassified"}
 
 func TestCodeSpecs(t *testing.T) {
-	specs := callwire.CodeSpecs()
+	specs := callwire.Adapter().Specs
 	type spec struct {
 		status   int
 		noEffect bool
@@ -43,12 +42,12 @@ func TestCodeSpecs(t *testing.T) {
 		"destination_refused":          {http.StatusBadGateway, true},
 	}
 	if len(specs) != len(want) {
-		t.Errorf("CodeSpecs holds %d codes, want %d: %v", len(specs), len(want), specs)
+		t.Errorf("Specs holds %d codes, want %d: %v", len(specs), len(want), specs)
 	}
 	for code, w := range want {
 		s, ok := specs[code]
 		if !ok {
-			t.Errorf("CodeSpecs lacks %s", code)
+			t.Errorf("Specs lacks %s", code)
 			continue
 		}
 		if s.Status != w.status || s.NoEffect != w.noEffect || s.PreLookup || s.Remediation == "" {
@@ -56,17 +55,18 @@ func TestCodeSpecs(t *testing.T) {
 		}
 	}
 	specs["upstream_held"] = httpwire.Spec{Status: 1}
-	if again := callwire.CodeSpecs(); again["upstream_held"].Status != http.StatusServiceUnavailable {
-		t.Error("CodeSpecs returned its own map, not a copy")
+	if again := callwire.Adapter().Specs; again["upstream_held"].Status != http.StatusServiceUnavailable {
+		t.Error("Adapter shares its Specs map, not a copy")
 	}
 }
 
 func TestCodeSpecsBuildACatalog(t *testing.T) {
-	c, err := httpwire.NewCatalog(callwire.CodeSpecs())
+	specs := callwire.Adapter().Specs
+	c, err := httpwire.NewCatalog(specs)
 	if err != nil {
-		t.Fatalf("NewCatalog(CodeSpecs()): %v", err)
+		t.Fatalf("NewCatalog(Adapter().Specs): %v", err)
 	}
-	for code, want := range callwire.CodeSpecs() {
+	for code, want := range specs {
 		if got, ok := c.Lookup(code); !ok || got.Status != want.Status || got.NoEffect != want.NoEffect || got.Remediation != want.Remediation {
 			t.Errorf("Lookup(%s) = %+v, %t, want %+v", code, got, ok, want)
 		}
@@ -76,7 +76,8 @@ func TestCodeSpecsBuildACatalog(t *testing.T) {
 // TestCodeSpecsMatchGateWriters reads callgate's own source, which cannot
 // name an errcode.Code in an httpwire slot for httpservertest.CheckCodeSpecs to find:
 // every refusal is built from a declared errcode.Code constant, every
-// constant is written somewhere, and CodeSpecs holds each one but notOnWire.
+// constant is written somewhere, and the Adapter's Specs hold each one but
+// notOnWire.
 func TestCodeSpecsMatchGateWriters(t *testing.T) {
 	declared, used, stray := scanGate(t)
 	for _, s := range stray {
@@ -89,26 +90,41 @@ func TestCodeSpecsMatchGateWriters(t *testing.T) {
 	}
 	values := slices.Sorted(maps.Values(declared))
 	var wire []string
-	for code := range callwire.CodeSpecs() {
+	for code := range callwire.Adapter().Specs {
 		wire = append(wire, string(code))
 	}
 	wire = slices.Sorted(slices.Values(append(wire, notOnWire...)))
 	if !slices.Equal(values, wire) {
-		t.Errorf("callgate's codes %v, want CodeSpecs and %v: %v", values, notOnWire, wire)
+		t.Errorf("callgate's codes %v, want Specs and %v: %v", values, notOnWire, wire)
 	}
 }
 
-// scanGate parses the non-test files of the callgate module this one
-// builds against and answers its errcode.Code constants by name, which of
-// them a refusal writes, and the position of each refusal whose code the
-// scan cannot tie to a constant.
+// TestOwnerMatchesSpecs: every code the Adapter declares has an Owner entry,
+// and every entry's code is declared there but httpwire's outcome_unknown
+// and the server's store_unavailable.
+func TestOwnerMatchesSpecs(t *testing.T) {
+	specs := callwire.Adapter().Specs
+	answered := map[errcode.Code]bool{}
+	for _, oc := range callwire.Owner().Codes {
+		answered[oc.Code] = true
+		if _, ok := specs[oc.Code]; !ok && oc.Code != "outcome_unknown" && oc.Code != "store_unavailable" {
+			t.Errorf("Owner answers %s, which Specs do not declare", oc.Code)
+		}
+	}
+	for code := range specs {
+		if !answered[code] {
+			t.Errorf("Specs declare %s, which no Owner entry answers", code)
+		}
+	}
+}
+
+// scanGate parses the non-test files of callgate's root package and
+// answers its errcode.Code constants by name, which of them a refusal
+// writes, and the position of each refusal whose code the scan cannot tie
+// to a constant.
 func scanGate(t *testing.T) (declared map[string]string, used map[string]bool, stray []string) {
 	t.Helper()
-	dir, err := exec.CommandContext(t.Context(), "go", "list", "-m", "-f", "{{.Dir}}", "github.com/cplieger/go/callgate").Output()
-	if err != nil {
-		t.Fatalf("go list -m callgate: %v", err)
-	}
-	names, err := filepath.Glob(filepath.Join(strings.TrimSpace(string(dir)), "*.go"))
+	names, err := filepath.Glob(filepath.Join("..", "*.go"))
 	if err != nil {
 		t.Fatal(err)
 	}

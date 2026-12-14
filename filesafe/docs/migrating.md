@@ -2,6 +2,14 @@
 
 This page lists, newest first, what each release of filesafe asks you to change. A release not listed here needs no change on your side.
 
+## Upgrading to v1.3.0-dev.4
+
+The refused name moved off every filesafe error type's exported `Name` field: `NameError`, `WriteError`, `NotRegularError`, `ModeTooOpenError`, `NotDirectoryError`, `NotOwnedError` and `ModeNotStoredError`. The cause moved off the exported `Err` field of `NameError` and `WriteError`, because the `*fs.PathError` or `*os.LinkError` it holds names the path. `json.Marshal`, `%#v` and a copied struct of these errors no longer render the path. Their other fields stay.
+
+1. Read `e.Name()` where you read `e.Name`, or `filesafe.FailedName(err)` for any of them.
+2. Read the cause of a `NameError` or `WriteError` with `errors.As` or `errors.Is` on the error, or `errors.Unwrap(we)` for a `WriteError`, where you read `e.Err`.
+3. Stop building these types outside filesafe; a composite literal setting `Name` or `Err` no longer compiles. A refusal of your own wraps the sentinel instead, such as `fmt.Errorf("%w: <your reason>", filesafe.ErrNotRegular)`, or is your own error type. A test fake of a failed write, such as `&filesafe.WriteError{Phase: filesafe.PhaseRename, Err: syscall.EIO}`, becomes `filesafetest.WriteError(filesafe.PhaseRename, syscall.EIO)` from `github.com/cplieger/go/filesafe/filesafetest`.
+
 ## Upgrading to v1.3.0-dev.1
 
 These changes ship first in `filesafe/v1.3.0-dev.1`, the next dev tag above the highest stable tag, `filesafe/v1.2.0`.

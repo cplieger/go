@@ -30,10 +30,7 @@ func replayRename(t *testing.T, dir string, install []byte, errno syscall.Errno)
 		if install != nil {
 			putFile(t, dir, name, install, 0o600)
 		}
-		return &filesafe.WriteError{
-			Phase: filesafe.PhaseRename, Name: name,
-			Err: &os.LinkError{Op: "rename", Old: "tmp", New: name, Err: errno},
-		}
+		return writeFailure(filesafe.PhaseRename, &os.LinkError{Op: "rename", Old: "tmp", New: name, Err: errno})
 	}
 }
 
@@ -96,7 +93,7 @@ func TestCommitBeforeTheRenameReturnsUnchanged(t *testing.T) {
 	p, _ := encodedRoot(t)
 	prevWrite := writeKeyFile
 	t.Cleanup(func() { writeKeyFile = prevWrite })
-	want := &filesafe.WriteError{Phase: filesafe.PhaseTempSync, Err: syscall.EIO}
+	want := writeFailure(filesafe.PhaseTempSync, syscall.EIO)
 	writeKeyFile = func(_ context.Context, _ *os.Root, name string, _ []byte) error {
 		putFile(t, dir, name, other, 0o600)
 		return want
@@ -144,18 +141,18 @@ func TestCommitFindingAnotherFileMovesItAside(t *testing.T) {
 				}
 				fp := fingerprint(found.cert.Raw)
 				sibling = candidateFileName + ".refused-" + hex.EncodeToString(fp[:])
-				if rr.Found != fp || rr.File != "" {
-					t.Errorf("Found %x File %q, want the surprise's fingerprint and no file", rr.Found, rr.File)
+				if rr.Found != fp || rr.File() != "" {
+					t.Errorf("Found %x File %q, want the surprise's fingerprint and no file", rr.Found, rr.File())
 				}
-			} else if rr.File != candidateFileName || rr.Found != ([sha256.Size]byte{}) {
-				t.Errorf("File %q Found %x, want the file named and no fingerprint", rr.File, rr.Found)
+			} else if rr.File() != candidateFileName || rr.Found != ([sha256.Size]byte{}) {
+				t.Errorf("File %q Found %x, want the file named and no fingerprint", rr.File(), rr.Found)
 			}
-			if rr.Sibling != sibling {
-				t.Errorf("Sibling %q, want %q", rr.Sibling, sibling)
+			if rr.Sibling() != sibling {
+				t.Errorf("Sibling %q, want %q", rr.Sibling(), sibling)
 			}
 			var we *filesafe.WriteError
 			if !errors.As(err, &we) || we.Phase != filesafe.PhaseRename {
-				t.Errorf("Unwrap does not reach the rename's *filesafe.WriteError: %v", rr.Err)
+				t.Errorf("Unwrap does not reach the rename's *filesafe.WriteError: %v", err)
 			}
 			if got, rerr := os.ReadFile(filepath.Join(dir, sibling)); rerr != nil || !bytes.Equal(got, tc.found) {
 				t.Errorf("sibling bytes changed or missing: %v", rerr)
@@ -181,7 +178,7 @@ func TestCommitMovingTheSameCertificateTwiceLosesNothing(t *testing.T) {
 		if !errors.As(d.commit(t.Context(), candidateFileName, p, nil), &rr) {
 			t.Fatal("commit did not refuse")
 		}
-		sibling = rr.Sibling
+		sibling = rr.Sibling()
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -210,10 +207,10 @@ func TestCommitWhoseMoveFailsCarriesBothErrors(t *testing.T) {
 		t.Fatalf("commit: %v, want a *RootRefusalError", err)
 	}
 	if !errors.Is(err, syscall.EIO) || !errors.Is(err, moveErr) {
-		t.Errorf("refusal %v does not carry both errors", rr.Err)
+		t.Errorf("refusal %v does not carry both errors", err)
 	}
-	if rr.Sibling != "" {
-		t.Errorf("Sibling %q, want none: the move did not take", rr.Sibling)
+	if rr.Sibling() != "" {
+		t.Errorf("Sibling %q, want none: the move did not take", rr.Sibling())
 	}
 	if !strings.Contains(err.Error(), "remove it") {
 		t.Errorf("message %q does not say to remove the file", err)
@@ -238,10 +235,10 @@ func TestCommitMovingTwoUnreadableFilesKeepsBoth(t *testing.T) {
 		if !errors.As(d.commit(t.Context(), candidateFileName, p, nil), &rr) {
 			t.Fatal("commit did not refuse")
 		}
-		if !unreadableSibling.MatchString(rr.Sibling) || rr.File != candidateFileName {
-			t.Fatalf("Sibling %q File %q, want a random unreadable sibling and the file named", rr.Sibling, rr.File)
+		if !unreadableSibling.MatchString(rr.Sibling()) || rr.File() != candidateFileName {
+			t.Fatalf("Sibling %q File %q, want a random unreadable sibling and the file named", rr.Sibling(), rr.File())
 		}
-		moved[rr.Sibling] = over
+		moved[rr.Sibling()] = over
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -303,8 +300,8 @@ var (
 func TestCommitUnreadableFileTakesASecondDraw(t *testing.T) {
 	c := commitUnreadableAmongTaken(t, 1)
 	want := candidateFileName + ".refused-unreadable-" + unreadableDraws[1]
-	if c.rr.Sibling != want || c.atName != nil {
-		t.Errorf("Sibling %q, name holds %d bytes; want the move to %q", c.rr.Sibling, len(c.atName), want)
+	if c.rr.Sibling() != want || c.atName != nil {
+		t.Errorf("Sibling %q, name holds %d bytes; want the move to %q", c.rr.Sibling(), len(c.atName), want)
 	}
 	if got, _ := os.ReadFile(filepath.Join(c.dir, want)); !bytes.Equal(got, c.over) {
 		t.Error("the second draw does not hold the moved file")
@@ -313,10 +310,17 @@ func TestCommitUnreadableFileTakesASecondDraw(t *testing.T) {
 
 func TestCommitUnreadableFileStaysWhenBothDrawsAreTaken(t *testing.T) {
 	c := commitUnreadableAmongTaken(t, 2)
-	if c.rr.Sibling != "" || !bytes.Equal(c.atName, c.over) {
-		t.Errorf("Sibling %q, name holds %d bytes; want the file left at its name", c.rr.Sibling, len(c.atName))
+	if c.rr.Sibling() != "" || !bytes.Equal(c.atName, c.over) {
+		t.Errorf("Sibling %q, name holds %d bytes; want the file left at its name", c.rr.Sibling(), len(c.atName))
 	}
 	if !errors.Is(c.err, fs.ErrExist) || !errors.Is(c.err, syscall.EIO) {
-		t.Errorf("refusal %v does not carry the taken name and the rename error", c.rr.Err)
+		t.Errorf("refusal %v does not carry the taken name and the rename error", c.err)
 	}
+}
+
+// writeFailure fakes a failed key file write at phase over cause. It joins
+// the two because only that compiles against filesafe dev.3 and the next
+// tag; switch to filesafetest.WriteError at the bump.
+func writeFailure(phase filesafe.WritePhase, cause error) error {
+	return errors.Join(&filesafe.WriteError{Phase: phase}, cause)
 }

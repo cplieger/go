@@ -1,81 +1,94 @@
 package httpserver_test
 
 import (
-	"errors"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cplieger/go/httpserver/v3"
 )
 
-func TestNewTokenSet_refuses(t *testing.T) {
+func TestNewTokenSet_dropsBadEntries(t *testing.T) {
 	secret := "s3cr3t-token-value"
+	oversized := secret + strings.Repeat("x", httpserver.MaxTokenBytes+1-len(secret))
 	cases := []struct {
-		name      string
-		in        []string
-		want      error
-		wantIndex int
-		wantFirst int
+		name    string
+		in      []string
+		refused []int
+		kept    []int
 	}{
-		{"none", nil, httpserver.ErrNoTokens, -1, -1},
-		{"an empty token", []string{secret, ""}, httpserver.ErrTokenEmpty, 1, -1},
-		{"a token one byte over the bound", []string{secret + strings.Repeat("x", httpserver.MaxTokenBytes+1-len(secret))}, httpserver.ErrTokenTooLong, 0, -1},
-		{"a repeated token", []string{secret, "second-token", secret}, httpserver.ErrTokenRepeated, 2, 0},
+		{"none", nil, nil, nil},
+		{"all good", []string{secret, "second-token"}, nil, []int{0, 1}},
+		{"an empty token", []string{secret, ""}, []int{1}, []int{0}},
+		{"a token one byte over the bound", []string{oversized, secret}, []int{0}, []int{1}},
+		{"a repeated token keeps the first", []string{secret, "second-token", secret}, []int{2}, []int{0, 1}},
+		{"a leading space", []string{" " + secret}, []int{0}, nil},
+		{"a trailing tab", []string{secret + "\t"}, []int{0}, nil},
+		{"a leading no-break space", []string{"\u00a0" + secret}, []int{0}, nil},
+		{"a trailing line feed", []string{secret, secret + "\n"}, []int{1}, []int{0}},
+		{"an interior control byte", []string{"s3cr3t\x00value"}, []int{0}, nil},
+		{"invalid UTF-8", []string{"s3cr3t\xffvalue"}, []int{0}, nil},
+		{"an invisible rune", []string{"s3cr3t\u200bvalue"}, []int{0}, nil},
+		{"several, ascending", []string{"", secret, " " + secret, oversized, secret}, []int{0, 2, 3, 4}, []int{1}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := httpserver.NewTokenSet(tc.in)
-			var te *httpserver.TokenSetError
-			if !errors.As(err, &te) || !errors.Is(err, tc.want) {
-				t.Fatalf("error = %v, want a *TokenSetError matching %v", err, tc.want)
+			set, refused := httpserver.NewTokenSet(tc.in)
+			if !slices.Equal(refused.Positions, tc.refused) {
+				t.Errorf("Positions = %v, want %v", refused.Positions, tc.refused)
 			}
-			if te.Index != tc.wantIndex || te.First != tc.wantFirst {
-				t.Errorf("Index, First = %d, %d, want %d, %d", te.Index, te.First, tc.wantIndex, tc.wantFirst)
+			if set.Len() != len(tc.kept) {
+				t.Errorf("Len = %d, want %d", set.Len(), len(tc.kept))
 			}
-			if strings.Contains(err.Error(), "s3cr3t") {
-				t.Errorf("error %q quotes the secret", err)
+			for _, i := range tc.kept {
+				if index, ok := set.Match(tc.in[i]); !ok || index != i {
+					t.Errorf("Match(token %d) = (%d, %v), want (%d, true); a kept token answers its configured position", i, index, ok, i)
+				}
+			}
+			if s := fmt.Sprintf("%#v", refused); strings.Contains(s, "s3cr3t") {
+				t.Errorf("refusals %s quote a token", s)
 			}
 		})
 	}
 }
 
-// TestTokenSetError_messageCountsFromOne pins the split between the typed
-// surface and the sentence: Index and First are indexes into configured, while
-// the message names the token the operator wrote first as token 1.
-func TestTokenSetError_messageCountsFromOne(t *testing.T) {
-	secret := "s3cr3t-token-value"
-	cases := []struct {
-		name      string
-		in        []string
-		want      string
-		wantIndex int
-	}{
-		{"the first token", []string{""}, "httpserver: token 1: token is empty", 0},
-		{"a later token", []string{secret, ""}, "httpserver: token 2: token is empty", 1},
-		{"a repeat names both tokens", []string{secret, "second-token", secret}, "httpserver: token 3: token repeats an earlier token (token 1)", 2},
-		{"no tokens has no position to name", nil, "httpserver: no tokens configured", -1},
+func TestNewTokenSet_sinceIsUTCWholeSeconds(t *testing.T) {
+	before := time.Now().UTC().Truncate(time.Second)
+	_, refused := httpserver.NewTokenSet([]string{""})
+	after := time.Now()
+	if refused.Since.Location() != time.UTC {
+		t.Errorf("Since location = %v, want UTC", refused.Since.Location())
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			_, err := httpserver.NewTokenSet(tc.in)
-			var te *httpserver.TokenSetError
-			if !errors.As(err, &te) {
-				t.Fatalf("error = %v, want a *TokenSetError", err)
-			}
-			if err.Error() != tc.want {
-				t.Errorf("Error() = %q, want %q", err.Error(), tc.want)
-			}
-			if te.Index != tc.wantIndex {
-				t.Errorf("Index = %d, want %d; the field stays a zero-based index into configured", te.Index, tc.wantIndex)
-			}
-		})
+	if refused.Since.Nanosecond() != 0 {
+		t.Errorf("Since = %v, want whole seconds", refused.Since)
+	}
+	if refused.Since.Before(before) || refused.Since.After(after) {
+		t.Errorf("Since = %v, want within [%v, %v]", refused.Since, before, after)
+	}
+}
+
+// TestNewTokenSet_emptyResultRefusesEverySender pins the fail direction: a
+// list whose every entry was dropped must not admit a sender presenting one of
+// the dropped values, or presenting nothing.
+func TestNewTokenSet_emptyResultRefusesEverySender(t *testing.T) {
+	in := []string{"", " padded-token", "padded-token\n"}
+	set, refused := httpserver.NewTokenSet(in)
+	if !slices.Equal(refused.Positions, []int{0, 1, 2}) {
+		t.Errorf("Positions = %v, want [0 1 2]", refused.Positions)
+	}
+	for _, presented := range append(in, "padded-token") {
+		if index, ok := set.Match(presented); ok || index != -1 {
+			t.Errorf("Match(%q) = (%d, %v), want (-1, false)", presented, index, ok)
+		}
 	}
 }
 
 func TestTokenSet_Match(t *testing.T) {
-	set, err := httpserver.NewTokenSet([]string{"alpha-token", "bravo-token", strings.Repeat("c", httpserver.MaxTokenBytes)})
-	if err != nil {
-		t.Fatal(err)
+	set, refused := httpserver.NewTokenSet([]string{"alpha-token", "bravo-token", strings.Repeat("c", httpserver.MaxTokenBytes)})
+	if refused.Positions != nil {
+		t.Fatalf("Positions = %v, want none", refused.Positions)
 	}
 	cases := []struct {
 		name      string
@@ -112,10 +125,7 @@ func TestTokenSet_zeroMatchesNothing(t *testing.T) {
 }
 
 func TestTokenSet_comparesEveryDigest(t *testing.T) {
-	set, err := httpserver.NewTokenSet([]string{"alpha-token", "bravo-token", "charlie-token", "delta-token"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	set, _ := httpserver.NewTokenSet([]string{"alpha-token", "", "bravo-token", "charlie-token", "delta-token"})
 	calls, restore := httpserver.CountDigestCompares()
 	t.Cleanup(restore)
 	for _, presented := range []string{"alpha-token", "delta-token", "no-such-token"} {
@@ -136,21 +146,50 @@ func FuzzTokenSet_matchesOnlyItsOwn(f *testing.F) {
 	for _, seed := range []string{"", "alpha-token", "alpha-tokem", "bravo", strings.Repeat("z", httpserver.MaxTokenBytes+1)} {
 		f.Add(seed)
 	}
-	configured := []string{"alpha-token", "bravo-token"}
-	set, err := httpserver.NewTokenSet(configured)
-	if err != nil {
-		f.Fatal(err)
-	}
+	configured := []string{"alpha-token", "", "bravo-token"}
+	set, _ := httpserver.NewTokenSet(configured)
 	f.Fuzz(func(t *testing.T, presented string) {
 		index, ok := set.Match(presented)
 		want := -1
 		for i, c := range configured {
-			if c == presented {
+			if c != "" && c == presented {
 				want = i
 			}
 		}
 		if ok != (want >= 0) || index != want {
 			t.Fatalf("Match(%q) = (%d, %v), want index %d", presented, index, ok, want)
+		}
+	})
+}
+
+// FuzzNewTokenSet_keepsEveryOtherEntry holds the drop to the fail direction:
+// every kept entry matches at its own position, and a refused one matches
+// nothing or an earlier position. TestNewTokenSet_dropsBadEntries owns which
+// entries are refused.
+func FuzzNewTokenSet_keepsEveryOtherEntry(f *testing.F) {
+	f.Add("alpha-token", "bravo-token", "alpha-token")
+	f.Add("", " lead", "trail\t")
+	f.Add("ok", "a\x00b", "\u200b")
+	f.Add(strings.Repeat("z", httpserver.MaxTokenBytes+1), "z", "\xff")
+	f.Add("\u00a0x", "x\u2003", "x")
+	f.Fuzz(func(t *testing.T, a, b, c string) {
+		in := []string{a, b, c}
+		set, refused := httpserver.NewTokenSet(in)
+		if !slices.IsSorted(refused.Positions) {
+			t.Fatalf("Positions = %v, want ascending", refused.Positions)
+		}
+		if set.Len()+len(refused.Positions) != len(in) {
+			t.Fatalf("Len %d + %d refused, want %d entries", set.Len(), len(refused.Positions), len(in))
+		}
+		for i, tok := range in {
+			index, ok := set.Match(tok)
+			if slices.Contains(refused.Positions, i) {
+				if ok && index >= i {
+					t.Fatalf("refused entry %d %q Match = (%d, true), want no match or an index below %d", i, tok, index, i)
+				}
+			} else if !ok || index != i {
+				t.Fatalf("kept entry %d Match = (%d, %v), want (%d, true)", i, index, ok, i)
+			}
 		}
 	})
 }

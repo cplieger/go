@@ -51,7 +51,7 @@ The rules apply at any depth of slices and maps.
 
 ## Enums
 
-An enum is registered by its type, and its members are what the type's `Values() []string` lists, in that order. httpwire's binder reads the same method, so the document, the client and the server's check share one list. `Generate` calls `Values` on the value receiver through the `Type` that `StringEnum`, `TextEnum`, `TypeRef` or `TypeOf` gives, and refuses an enum whose type has no such method, whose `Values` lists nothing or lists a member twice, or whose `Type` is spelled by hand and so carries no Go type to call it on.
+An enum is registered by its type, and its members are what the type's `Values() []string` lists, in that order. httpwire's binder reads the same method, so the document, the client and the server's check share one list. `Generate` calls `Values` on the value receiver through the `Type` that `StringEnum`, `TextEnum`, `TypeRef` or `TypeOf` gives, and refuses an enum whose type has no such method, whose `Values` lists nothing or lists a member twice, or whose `Type` is spelled by hand and so carries no Go type to call it on. A `Values` the type reaches through an embedded pointer or interface, which its zero value holds nil, counts as none. `Generate` decides this from the type by the Go spec's selector rule, before it calls the method. The method declared at the shallowest embedding depth wins, and a method declared twice at that depth counts as none.
 
 ```go
 type Status string
@@ -136,7 +136,7 @@ wiregen.Union{
 }
 ```
 
-The union's type also names its cases in `Cases() (tag string, cases map[string]reflect.Type)` on the value receiver, the method httpwire's binder reads: its tag member and, for each tag value, the struct whose JSON members that case takes besides the tag. `Generate` holds the `Union` to it and refuses a mismatch: another tag, other case values, a case whose listed fields are not its struct's members (the payload aside), a payload type other than the type its struct gives the payload member, or a `Union` on a type with no `Cases`. Each case struct's member must be present as the union type's member of that name is, with the same omit option and pointer depth, unless `Required` lists it for that case: then the case struct requires it, with no omit option and no pointer, since that is the presence the binder checks.
+The union's type also names its cases in `Cases() (tag string, cases map[string]reflect.Type)` on the value receiver, the method httpwire's binder reads: its tag member and, for each tag value, the struct whose JSON members that case takes besides the tag. `Generate` holds the `Union` to it and refuses a mismatch: another tag, other case values, a case whose listed fields are not its struct's members (the payload aside), a payload type other than the type its struct gives the payload member, or a `Union` on a type with no `Cases`. A `Cases` reached through an embedded pointer or interface counts as none, by the same rule as an enum's `Values`. Each case struct's member must be present as the union type's member of that name is, with the same omit option and pointer depth, unless `Required` lists it for that case: then the case struct requires it, with no omit option and no pointer, since that is the presence the binder checks.
 
 ```go
 type timingShift struct {

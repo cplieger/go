@@ -63,12 +63,12 @@ func positionedCases() []positionedCase {
 		},
 		{
 			"a repeated map key whose name starts at byte 7", unmarshal(`{"a":1,"a":2}`, new(any), jsonx.Limits{}),
-			jsonx.ErrDuplicateKey, 7, `jsonx: duplicate object key: "a"`,
+			jsonx.ErrDuplicateKey, 7, "jsonx: duplicate object key: the member name starting at byte 7",
 		},
 		{
 			"a repeated struct field whose name starts at byte 10",
 			unmarshal(`{"Name":1,"name":2}`, new(nameField), jsonx.Limits{}),
-			jsonx.ErrDuplicateKey, 10, `jsonx: duplicate object key: "name"`,
+			jsonx.ErrDuplicateKey, 10, "jsonx: duplicate object key: the member name starting at byte 10",
 		},
 		{
 			"trailing data starting at byte 8", unmarshal(`{"a":1} x`, new(any), jsonx.Limits{}),
@@ -85,7 +85,7 @@ func positionedCases() []positionedCase {
 		},
 		{
 			"a Preflight repeated key whose name starts at byte 8", preflight(`{"a":1, "A":2}`),
-			jsonx.ErrDuplicateKey, 8, `jsonx: duplicate object key: "A"`,
+			jsonx.ErrDuplicateKey, 8, "jsonx: duplicate object key: the member name starting at byte 8",
 		},
 		{
 			"Preflight garbage starting at byte 3", preflight(`{} x`),

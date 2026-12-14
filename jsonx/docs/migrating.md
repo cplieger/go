@@ -2,6 +2,19 @@
 
 What each release asks you to change. A release not listed here needs no change on your side.
 
+## Upgrading to v1.2.0-dev.8
+
+### Stop reading ParseError.Snippet
+
+`ParseError.Snippet` is gone, so an app that logs a rejection no longer logs the request's bytes. `ParseError.Error()` now reads `jsonx: <reason>`, such as `jsonx: float form`, and a duplicate-key error reads `jsonx: duplicate object key: the member name starting at byte <offset>` and never gives the key. Every other error text is unchanged. If your code reads the field, you will see this at build time:
+
+```
+perr.Snippet undefined (type *jsonx.ParseError has no field or method Snippet)
+```
+
+1. Delete the read. `Reason` and `Facts` say what was rejected; `errors.AsType[*jsonx.OffsetError](err)` gives a duplicate key's `Offset`.
+2. Update any test that matches the old text of these two errors.
+
 ## Upgrading to v1.2.0-dev.6
 
 ### Delete RefuseNoncharacters from your Limits

@@ -217,7 +217,7 @@ func (b *bounder) name(key string, start int) error {
 		seen = f.plan.canon(key)
 	}
 	if _, dup := f.seen[seen]; dup {
-		return &OffsetError{Err: ErrDuplicateKey, Offset: start, detail: fmt.Sprintf(": %q", keySnippet(key))}
+		return &OffsetError{Err: ErrDuplicateKey, Offset: start, detail: fmt.Sprintf(": the member name starting at byte %d", start)}
 	}
 	if f.seen == nil {
 		f.seen = make(map[string]struct{})

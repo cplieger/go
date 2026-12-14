@@ -4,5 +4,8 @@
   "sideEffects": false,
   "exports": {
     "./fetch": "./src/fetch/index.ts"
+  },
+  "peerDependencies": {
+    "@cplieger/httpwire": "^1.0.0-dev.20"
   }
 }

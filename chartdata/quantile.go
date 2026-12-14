@@ -55,17 +55,17 @@ func Quantile(edges, counts []float64, q float64) (float64, bool) {
 
 func checkQuantile(edges, counts []float64, q float64) {
 	if !(q >= 0 && q <= 1) {
-		panic(fmt.Sprintf("chartdata: Quantile q %v is not from 0 to 1", q))
+		panic("chartdata: Quantile q is not from 0 to 1")
 	}
 	if len(counts) != len(edges)+1 {
 		panic(fmt.Sprintf("chartdata: Quantile takes one more count than edges, not %d counts for %d edges", len(counts), len(edges)))
 	}
 	for i, e := range edges {
 		if math.IsNaN(e) || math.IsInf(e, 0) {
-			panic(fmt.Sprintf("chartdata: Quantile edges[%d] %v is not finite", i, e))
+			panic(fmt.Sprintf("chartdata: Quantile edges[%d] is not finite", i))
 		}
 		if i > 0 && e <= edges[i-1] {
-			panic(fmt.Sprintf("chartdata: Quantile edges[%d] %v does not strictly increase", i, e))
+			panic(fmt.Sprintf("chartdata: Quantile edges[%d] does not strictly increase", i))
 		}
 	}
 }

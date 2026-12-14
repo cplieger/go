@@ -80,9 +80,13 @@ func classifyStatus(err error) callgate.Answer {
 // A rate-limit answer holds the whole service until its Retry-After passes,
 // so the next call is refused before anything is sent.
 func ExampleBinding_Call() {
+	dests, refused := callgate.ParseDestinations([]string{"http://indexer.test/api/"})
+	if refused != nil {
+		fmt.Println("refused entries:", refused)
+	}
 	gate, err := callgate.New(callgate.Config{
 		Service:      "indexer",
-		Destinations: []string{"http://indexer.test/api/"},
+		Destinations: dests,
 		Classify:     classifyStatus,
 		Disables:     &memStore{recs: map[string][]callgate.Record{}},
 	})

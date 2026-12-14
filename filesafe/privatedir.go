@@ -51,7 +51,7 @@ func EnforceMode(f *os.File, want os.FileMode) (os.FileMode, error) {
 	}
 	stored, asked := chmodBits(fi.Mode()), chmodBits(want)
 	if stored != asked {
-		return stored, &ModeNotStoredError{Name: filepath.Clean(f.Name()), Requested: asked, Stored: stored}
+		return stored, &ModeNotStoredError{name: new(filepath.Clean(f.Name())), Requested: asked, Stored: stored}
 	}
 	return stored, nil
 }

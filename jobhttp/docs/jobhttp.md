@@ -4,7 +4,7 @@ jobhttp declares a `scheduler.Executor`'s jobs as `httpwire` rows. This page cov
 
 ## The adapter
 
-`Adapter(e, Access{Read: read, Write: write}, admin, canRead)` answers the job rows as one `httpwire.Adapter`: every row with its binding, `CodeSpecs()` as its codes, and one owner mapping scheduler's sentinels and error types to those codes. It grants no stream topic, so it declares none. The rows read the `scheduler.Records` the executor was configured with, through `e.Records()`. `admin` reports whether the request's caller may act on any job (see the ownership rule below), and `canRead` whether it may read a kind's jobs (see the read rule below). `Adapter` refuses a nil executor and a nil one of either.
+`Adapter(e, Access{Read: read, Write: write}, admin, canRead)` answers the job rows as one `httpwire.Adapter`: every row with its binding, `CodeSpecs()` as its codes, and one owner mapping scheduler's sentinels and error types to those codes. It grants no stream topic, so it declares none. It describes the `jobs` area its rows sit in, so the table describes only the areas of its own start rows. The rows read the `scheduler.Records` the executor was configured with, through `e.Records()`. `admin` reports whether the request's caller may act on any job (see the ownership rule below), and `canRead` whether it may read a kind's jobs (see the read rule below). `Adapter` refuses a nil executor and a nil one of either.
 
 List the adapter on each table that serves the job rows, the product table and the admin table alike, as an `httpwire.AdapterUse` whose `Mount` and `Skip` name every row once:
 

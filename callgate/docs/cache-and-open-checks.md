@@ -61,4 +61,4 @@ item, err := checks.Check(ctx, id)
 - `Check(ctx, key)` joins a running check of the key or starts one, and answers its result. A caller that leaves never ends a check another caller joined.
 - `ReadSource(ctx, deadline, b, read)` reads one source as a `Person` call through `b`. The deadline bounds the read itself, so a read past it is learned as `Transient`, while the wait for a slot is bounded by `ctx`. It answers the row and whether the item was found, the read's error, or the gate's refusal. When `ctx` ended it answers `ctx`'s error, and a deadline not above 0 is an error with no read.
 
-The app stores a found row, or the item's removal, in one write under the item's lock, refused as superseded when the stored row moved while the check read. It builds the check's wire answer itself: the callwire module maps only a gate's refusal.
+The app stores a found row, or the item's removal, in one write under the item's lock, refused as superseded when the stored row moved while the check read. It builds the check's wire answer itself: the callwire package maps only a gate's refusal.

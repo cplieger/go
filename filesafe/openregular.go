@@ -118,7 +118,7 @@ func OpenRegularInRootNoFollow(root *os.Root, name string) (*os.File, os.FileInf
 		return nil, nil, nameOSErr(clean, "stat the name", err)
 	}
 	if before.Mode()&os.ModeSymlink != 0 {
-		return nil, nil, &NameError{Name: clean, Class: ErrSymlinkTarget}
+		return nil, nil, &NameError{name: new(clean), Class: ErrSymlinkTarget}
 	}
 	if !before.Mode().IsRegular() {
 		return nil, nil, notRegular(clean, before.Mode())
@@ -152,10 +152,10 @@ func OpenRegularInRootNoFollow(root *os.Root, name string) (*os.File, os.FileInf
 // inspected, and a retry can cure it.
 func confirmRegularOpen(before, fi os.FileInfo, clean string) error {
 	if !fi.Mode().IsRegular() {
-		return &NameError{Name: clean, Class: ErrRaced, Detail: "the opened file is not a regular file"}
+		return &NameError{name: new(clean), Class: ErrRaced, Detail: "the opened file is not a regular file"}
 	}
 	if !os.SameFile(before, fi) {
-		return &NameError{Name: clean, Class: ErrRaced, Detail: "the file at the name was replaced"}
+		return &NameError{name: new(clean), Class: ErrRaced, Detail: "the file at the name was replaced"}
 	}
 	return nil
 }

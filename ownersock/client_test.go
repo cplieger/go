@@ -4,7 +4,9 @@ package ownersock
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -30,8 +32,8 @@ func asError(t *testing.T, err error) *Error {
 func wantUnavailable(t *testing.T, err error, path string, cause syscall.Errno) {
 	t.Helper()
 	oerr := asError(t, err)
-	if oerr.Code != CodeUnavailable || oerr.Path != path {
-		t.Errorf("Code, Path = %q, %q; want %q, %q", oerr.Code, oerr.Path, CodeUnavailable, path)
+	if oerr.Code != CodeUnavailable {
+		t.Errorf("Code = %q, want %q", oerr.Code, CodeUnavailable)
 	}
 	for _, want := range []string{"running", "in-process"} {
 		if !strings.Contains(oerr.Hint, want) {
@@ -66,10 +68,10 @@ func TestClient_reportsARefusedPeer(t *testing.T) {
 	s := serve(t, listens(t, path, nil))
 	_, err := get(t, path)
 	oerr := asError(t, err)
-	if oerr.Code != CodePeerRefused || oerr.Path != path {
-		t.Errorf("Code, Path = %q, %q; want %q, %q", oerr.Code, oerr.Path, CodePeerRefused, path)
+	if oerr.Code != CodePeerRefused {
+		t.Errorf("Code = %q, want %q", oerr.Code, CodePeerRefused)
 	}
-	denied := asError(t, dialError(path, os.NewSyscallError("connect", syscall.EACCES)))
+	denied := asError(t, dialError(os.NewSyscallError("connect", syscall.EACCES)))
 	if oerr.Hint != denied.Hint || !strings.Contains(oerr.Hint, runAsTheServersUser) {
 		t.Errorf("hint %q, want admin_denied's %q", oerr.Hint, denied.Hint)
 	}
@@ -126,15 +128,22 @@ func TestClientConn_aWriteAfterTheRefusalCarriesTheCode(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			c := &clientConn{
 				Conn:    closedConn{readErr: io.EOF, writeErr: os.NewSyscallError("write", writeErr)},
-				path:    "/run/app/admin.sock",
 				decided: make(chan struct{}),
 			}
-			if _, err := c.Read(make([]byte, 1)); err == nil {
+			_, rerr := c.Read(make([]byte, 1))
+			if rerr == nil {
 				t.Fatal("Read of a closed connection succeeded")
 			}
-			_, err := c.Write([]byte("POST /peer HTTP/1.1\r\n"))
-			if oerr, ok := errors.AsType[*Error](err); !ok || oerr.Code != CodePeerRefused {
-				t.Errorf("Write: %v, want %s", err, CodePeerRefused)
+			_, werr := c.Write([]byte("POST /peer HTTP/1.1\r\n"))
+			for op, err := range map[string]error{"Read": rerr, "Write": werr} {
+				if oerr, ok := errors.AsType[*Error](err); !ok || oerr.Code != CodePeerRefused {
+					t.Errorf("%s: %v, want %s", op, err, CodePeerRefused)
+				}
+				// The peer's close is the refusal's cause, and Unwrap is the
+				// only way to it.
+				if !errors.Is(err, io.EOF) {
+					t.Errorf("%s: errors.Is(%v, io.EOF) = false, want the cause kept", op, err)
+				}
 			}
 		})
 	}
@@ -157,10 +166,10 @@ func TestDialError_classifies(t *testing.T) {
 		return &net.OpError{Op: "dial", Net: "unix", Err: os.NewSyscallError("connect", errno)}
 	}
 	t.Run("EACCES is admin_denied", func(t *testing.T) {
-		err := dialError(path, dial(syscall.EACCES))
+		err := dialError(dial(syscall.EACCES))
 		oerr := asError(t, err)
-		if oerr.Code != CodeDenied || oerr.Path != path {
-			t.Errorf("Code, Path = %q, %q; want %q, %q", oerr.Code, oerr.Path, CodeDenied, path)
+		if oerr.Code != CodeDenied {
+			t.Errorf("Code = %q, want %q", oerr.Code, CodeDenied)
 		}
 		if !strings.Contains(oerr.Hint, runAsTheServersUser) {
 			t.Errorf("hint %q, want it to carry %q", oerr.Hint, runAsTheServersUser)
@@ -173,16 +182,16 @@ func TestDialError_classifies(t *testing.T) {
 		}
 	})
 	t.Run("ENOENT is admin_unavailable", func(t *testing.T) {
-		wantUnavailable(t, dialError(path, dial(syscall.ENOENT)), path, syscall.ENOENT)
+		wantUnavailable(t, dialError(dial(syscall.ENOENT)), path, syscall.ENOENT)
 	})
 	t.Run("ECONNREFUSED is admin_unavailable", func(t *testing.T) {
-		wantUnavailable(t, dialError(path, dial(syscall.ECONNREFUSED)), path, syscall.ECONNREFUSED)
+		wantUnavailable(t, dialError(dial(syscall.ECONNREFUSED)), path, syscall.ECONNREFUSED)
 	})
 	t.Run("any other error is admin_dial_failed", func(t *testing.T) {
-		err := dialError(path, dial(syscall.EMFILE))
+		err := dialError(dial(syscall.EMFILE))
 		oerr := asError(t, err)
-		if oerr.Code != CodeDialFailed || oerr.Path != path {
-			t.Errorf("Code, Path = %q, %q; want %q, %q", oerr.Code, oerr.Path, CodeDialFailed, path)
+		if oerr.Code != CodeDialFailed {
+			t.Errorf("Code = %q, want %q", oerr.Code, CodeDialFailed)
 		}
 		if !errors.Is(err, syscall.EMFILE) {
 			t.Errorf("error %v does not match EMFILE", err)
@@ -215,13 +224,15 @@ func TestClient_aPathTooLongToDialCarriesNoCode(t *testing.T) {
 // reaches a message is visible in the test's output.
 const credSock = "api-key-AKIAIOSFODNN7EXAMPLE.sock"
 
-// TestCredentialShapedPath checks the ruling on every code Client answers: no
-// message or hint holds the socket path or its name, Error.Path holds the
-// path whole, and the operating system's reason still matches with errors.Is.
+// TestCredentialShapedPath checks the ruling on every code a dial answers: no
+// message, hint, JSON or fmt rendering of the struct holds the socket path
+// or its name, and the operating system's reason still matches with
+// errors.Is.
 func TestCredentialShapedPath(t *testing.T) {
 	path := filepath.Join(shortRoot(t), credSock)
+	// The dialer's own error names the address it dialled, as net's does.
 	dial := func(errno syscall.Errno) error {
-		return &net.OpError{Op: "dial", Net: "unix", Err: os.NewSyscallError("connect", errno)}
+		return &net.OpError{Op: "dial", Net: "unix", Addr: &net.UnixAddr{Name: path, Net: "unix"}, Err: os.NewSyscallError("connect", errno)}
 	}
 	for _, tc := range []struct {
 		name  string
@@ -233,10 +244,21 @@ func TestCredentialShapedPath(t *testing.T) {
 		{name: "dial failed", errno: syscall.EMFILE, code: CodeDialFailed},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			err := dialError(path, dial(tc.errno))
+			err := dialError(dial(tc.errno))
 			oerr := asError(t, err)
-			if oerr.Code != tc.code || oerr.Path != path {
-				t.Errorf("Code, Path = %q, %q; want %q, %q", oerr.Code, oerr.Path, tc.code, path)
+			if oerr.Code != tc.code {
+				t.Errorf("Code = %q, want %q", oerr.Code, tc.code)
+			}
+			// json and fmt's verbs must leave the path out too, not only
+			// Error(): a caller may marshal or %#v an error it logs.
+			js, jerr := json.Marshal(oerr)
+			if jerr != nil {
+				t.Fatalf("json.Marshal: %v", jerr)
+			}
+			for name, text := range map[string]string{"json": string(js), "%#v": fmt.Sprintf("%#v", oerr), "%+v": fmt.Sprintf("%+v", *oerr)} {
+				if strings.Contains(text, credSock) {
+					t.Errorf("%s of the error %s names the socket", name, text)
+				}
 			}
 			for _, leak := range []string{path, credSock} {
 				if strings.Contains(err.Error(), leak) {

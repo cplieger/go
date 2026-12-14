@@ -2,12 +2,28 @@
 
 This page lists, newest first, what each release of ownersock asks you to change. A release not listed here needs no change on your side.
 
+## Upgrading to v1.1.0-dev.8
+
+`Error` no longer exports `Path` or `Err`, so `encoding/json`, `fmt`'s verbs and `slog`'s handlers show no socket path in an `*Error`. Make these edits:
+
+1. Delete every read of `Error.Path`. Use the path you passed to `Client`.
+2. Replace a read of `Error.Err` with `errors.Is` or `errors.As` on the error, which still reach the cause through `Unwrap`.
+3. Replace an `&ownersock.Error{...}` literal that sets `Err` or `Path` with a real `Client` failure, since the cause field is unexported. A literal that sets only `Code` and `Hint` still compiles.
+
+## Upgrading to v1.1.0-dev.7
+
+These changes ship first in `ownersock/v1.1.0-dev.7`, the next dev tag above `ownersock/v1.1.0-dev.6`. None of them names the socket path any more. Match each cause with `errors.Is`, and update a test or a log query that matches the old text.
+
+1. A failed bind, socket mode change, read of the socket path or removal of a dead socket reads `ownersock: <operation>: <operating system reason>`. For example, `ownersock: binding the socket: permission denied` replaces `ownersock: listen unix <path>: bind: permission denied`.
+2. An error from the listener's `Accept` or `Close`, or from a method of an accepted or dialled connection, that was a `*net.OpError` is still one, with the same `Op` and cause. It carries no address that names the path. For example, an `Accept` on a closed listener reads `accept unix: use of closed network connection`.
+3. An accepted connection keeps `net.Conn`'s methods and `CloseWrite`, and no longer has the other methods of `*net.UnixConn`, such as `CloseRead`, `File` and `ReadMsgUnix`. Code that reached one through an interface assertion stops finding it.
+
 ## Upgrading to v1.1.0-dev.2
 
 These changes ship first in `ownersock/v1.1.0-dev.2`, the next dev tag above `ownersock/v1.1.0-dev.1`.
 
 1. A `Client` dial can fail for a reason other than a denied, missing or refused socket. It now returns an `*Error` with the new code `CodeDialFailed` (`admin_dial_failed`) and a hint. It used to return a wrapped error with no code. Give a switch over `Code` a fourth arm.
-2. No `*Error` message or hint names the socket path. Read `Error.Path` for it. The message is `ownersock: <code>: <hint>`, followed by the operating system's reason when the cause holds one, and no longer renders the cause's own text. Match the cause with `errors.Is`, and update a test or a monitor that matches the old text.
+2. No `*Error` message or hint names the socket path. The message is `ownersock: <code>: <hint>`, followed by the operating system's reason when the cause holds one, and no longer renders the cause's own text. Match the cause with `errors.Is`, and update a test or a monitor that matches the old text.
 3. `Listen`'s refusals no longer name the path. Each of these reads as fixed text:
    - A path that is not absolute and clean.
    - A live server at the path.

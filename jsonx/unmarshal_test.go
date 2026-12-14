@@ -656,21 +656,6 @@ func TestLimitErrorsCarryNoDocumentBytes(t *testing.T) {
 	}
 }
 
-// TestADuplicateKeyErrorIsBounded pins that the one error quoting a key keeps
-// the bounded snippet the Decoder's duplicate-key error already promises.
-func TestADuplicateKeyErrorIsBounded(t *testing.T) {
-	t.Parallel()
-	key := strings.Repeat("k", 4096)
-	body := `{"` + key + `":1,"` + strings.ToUpper(key) + `":2}`
-	err := jsonx.Unmarshal([]byte(body), new(struct{}), generous())
-	if !errors.Is(err, jsonx.ErrDuplicateKey) {
-		t.Fatalf("Unmarshal = %v, want ErrDuplicateKey", err)
-	}
-	if n := strings.Count(err.Error(), "K"); n > 64 {
-		t.Errorf("error renders %d key bytes, want at most the 64-byte snippet", n)
-	}
-}
-
 func TestLimitErrorMessageNamesTheBound(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

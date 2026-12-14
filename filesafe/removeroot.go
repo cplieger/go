@@ -153,7 +153,7 @@ func racedOpen(root *os.Root, name string, before os.FileInfo, err error) error 
 		}
 	}
 	if changed {
-		return &NameError{Name: name, Class: ErrRaced, Err: err}
+		return &NameError{name: new(name), Class: ErrRaced, cause: holdCause(err)}
 	}
 	return err
 }
@@ -167,7 +167,7 @@ func pinDirInRoot(root *os.Root, dir string) (*os.Root, error) {
 	// cannot be redirected — the open handle IS the pin.
 	current, err := root.OpenRoot(".")
 	if err != nil {
-		return nil, &NameError{Name: ".", Detail: "open the caller's root", Err: err}
+		return nil, &NameError{name: new("."), Detail: "open the caller's root", cause: holdCause(err)}
 	}
 	if dir == "." {
 		return current, nil
@@ -191,19 +191,19 @@ func pinDirInRoot(root *os.Root, dir string) (*os.Root, error) {
 func pinChildInRoot(parent *os.Root, name string) (*os.Root, error) {
 	fi, err := parent.Lstat(name)
 	if err != nil {
-		return nil, &NameError{Name: name, Detail: "inspect a path component of the name", Err: err}
+		return nil, &NameError{name: new(name), Detail: "inspect a path component of the name", cause: holdCause(err)}
 	}
 	if fi.Mode()&os.ModeSymlink != 0 {
 		// os.Root would otherwise follow it.
 		return nil, &NameError{
-			Name:   name,
+			name:   new(name),
 			Class:  ErrSymlinkTarget,
 			Detail: "a path component of the name (mode " + fi.Mode().String() + ")",
 		}
 	}
 	if !fi.IsDir() {
 		return nil, &NameError{
-			Name:   name,
+			name:   new(name),
 			Class:  notDirectory(name, fi.Mode()),
 			Detail: "a path component of the name",
 		}
@@ -220,20 +220,20 @@ func pinChildInRoot(parent *os.Root, name string) (*os.Root, error) {
 	next, err := parent.OpenRoot(childDirOpenName(name))
 	if err != nil {
 		return nil, &NameError{
-			Name:   name,
+			name:   new(name),
 			Detail: "open a path component of the name",
-			Err:    racedOpen(parent, name, fi, callerPath(name, err)),
+			cause:  holdCause(racedOpen(parent, name, fi, callerPath(name, err))),
 		}
 	}
 	opened, err := next.Stat(".")
 	if err != nil {
 		_ = next.Close()
-		return nil, &NameError{Name: name, Detail: confirmComponent, Err: err}
+		return nil, &NameError{name: new(name), Detail: confirmComponent, cause: holdCause(err)}
 	}
 	if !os.SameFile(fi, opened) {
 		_ = next.Close()
 		return nil, &NameError{
-			Name:   name,
+			name:   new(name),
 			Class:  ErrRaced,
 			Detail: componentChanged,
 		}
@@ -256,25 +256,25 @@ func confirmChildEntry(parent *os.Root, name string, fi os.FileInfo) error {
 	switch {
 	case err != nil:
 		if !nameStoppedResolving(err) {
-			return &NameError{Name: name, Detail: confirmComponent, Err: err}
+			return &NameError{name: new(name), Detail: confirmComponent, cause: holdCause(err)}
 		}
 		return &NameError{
-			Name:   name,
+			name:   new(name),
 			Class:  ErrRaced,
 			Detail: componentChanged,
-			Err:    err,
+			cause:  holdCause(err),
 		}
 	case now.Mode()&os.ModeSymlink != 0:
 		return &NameError{
-			Name:   name,
+			name:   new(name),
 			Class:  ErrSymlinkTarget,
 			Detail: "a path component of the name became a symlink while it was being opened",
 			// ErrRaced too: a planted link is a refusal a retry can cure.
-			Err: ErrRaced,
+			cause: holdCause(ErrRaced),
 		}
 	case !os.SameFile(fi, now):
 		return &NameError{
-			Name:   name,
+			name:   new(name),
 			Class:  ErrRaced,
 			Detail: componentChanged,
 		}
@@ -300,11 +300,11 @@ func confirmChildNoFollow(parent *os.Root, name string, fi os.FileInfo) error {
 	defer func() { _ = d.Close() }()
 	opened, err := d.Stat()
 	if err != nil {
-		return &NameError{Name: name, Detail: confirmComponent, Err: err}
+		return &NameError{name: new(name), Detail: confirmComponent, cause: holdCause(err)}
 	}
 	if !os.SameFile(fi, opened) {
 		return &NameError{
-			Name:   name,
+			name:   new(name),
 			Class:  ErrRaced,
 			Detail: componentChanged,
 		}
@@ -319,17 +319,17 @@ func confirmChildNoFollow(parent *os.Root, name string, fi os.FileInfo) error {
 func childNoFollowRefusal(parent *os.Root, name string, fi os.FileInfo, err error) error {
 	if now, lerr := parent.Lstat(name); lerr == nil && now.Mode()&os.ModeSymlink != 0 {
 		return &NameError{
-			Name:   name,
+			name:   new(name),
 			Class:  ErrSymlinkTarget,
 			Detail: "a path component of the name became a symlink while it was being opened",
 			// ErrRaced too: a waiting caller retries a planted link, unlike
 			// one the caller's own name points at.
-			Err: fmt.Errorf("%w: %w", ErrRaced, err),
+			cause: holdCause(fmt.Errorf("%w: %w", ErrRaced, err)),
 		}
 	}
 	return &NameError{
-		Name:   name,
+		name:   new(name),
 		Detail: "open a path component of the name",
-		Err:    racedOpen(parent, name, fi, err),
+		cause:  holdCause(racedOpen(parent, name, fi, err)),
 	}
 }

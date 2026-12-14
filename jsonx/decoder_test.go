@@ -503,30 +503,6 @@ func TestPreflightRejectsTrailingData(t *testing.T) {
 	}
 }
 
-// TestPreflightBoundsKeySnippet pins that an oversized untrusted key cannot
-// balloon the error string, and that the rendered message stays single-line
-// even when the key carries control bytes.
-func TestPreflightBoundsKeySnippet(t *testing.T) {
-	t.Parallel()
-	long := strings.Repeat("k", 5000)
-	err := jsonx.Preflight(strings.NewReader(`{"` + long + `":1,"` + long + `":2}`))
-	if !errors.Is(err, jsonx.ErrDuplicateKey) {
-		t.Fatalf("Preflight(oversized duplicate key) = %v, want ErrDuplicateKey", err)
-	}
-	if len(err.Error()) > 200 {
-		t.Errorf("error string is %d bytes, want the key snippet bounded: %q", len(err.Error()), err.Error())
-	}
-
-	withControl := `{"a\nb":1,"a\nb":2}`
-	err = jsonx.Preflight(strings.NewReader(withControl))
-	if !errors.Is(err, jsonx.ErrDuplicateKey) {
-		t.Fatalf("Preflight(%q) = %v, want ErrDuplicateKey", withControl, err)
-	}
-	if strings.ContainsAny(err.Error(), "\n\r") {
-		t.Errorf("error string carries a raw newline: %q", err.Error())
-	}
-}
-
 // TestMapEntryCapRejects pins the per-map cardinality cap: it trips on the
 // entry that would exceed it (not one early, not one late), names the map via
 // what, and an at-cap map decodes cleanly.

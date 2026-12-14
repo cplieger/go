@@ -131,3 +131,22 @@ func TestZeroCacheHoldsNothing(t *testing.T) {
 		t.Errorf("zero Cache State after a read = %+v, want nothing held or hit", st)
 	}
 }
+
+func TestNoStoreFoldsASCIIOnly(t *testing.T) {
+	for _, tc := range []struct {
+		name, value string
+		want        bool
+	}{
+		{"lowercase", "no-store", true},
+		{"another case in a list", "max-age=0, No-Store ", true},
+		{"spelled with U+017F", "no-\u017ftore", false},
+		{"followed by U+00A0", "no-store\u00a0", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := http.Header{"Cache-Control": {tc.value}}
+			if got := noStore(h); got != tc.want {
+				t.Errorf("noStore(Cache-Control: %q) = %v, want %v", tc.value, got, tc.want)
+			}
+		})
+	}
+}

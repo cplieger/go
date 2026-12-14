@@ -66,7 +66,7 @@ func commitTempInRoot(ctx context.Context, root *os.Root, tmp *os.File, tmpName,
 			c.logger.Debug("filesafe: temp file close failed", "path", tmpName, "error", clErr)
 		}
 		removeTempInRoot(root, tmpName, c.logger)
-		return false, &WriteError{Phase: PhaseRename, Name: destName(root, name), Err: rnErr}
+		return false, &WriteError{Phase: PhaseRename, name: new(destName(root, name)), cause: holdCause(rnErr)}
 	}
 	durable = publishDurable(root, tmp, name, c)
 	if clErr := tmp.Close(); clErr != nil {
@@ -87,10 +87,10 @@ func renameWithRetry(ctx context.Context, root *os.Root, tmpName, name string) e
 		}
 		if attempt == len(renameRetryDelays) {
 			return &NameError{
-				Name:   name,
+				name:   new(name),
 				Class:  ErrFileBusy,
 				Detail: strconv.Itoa(attempt+1) + " attempts",
-				Err:    err,
+				cause:  holdCause(err),
 			}
 		}
 		t := time.NewTimer(renameRetryDelays[attempt])
@@ -98,10 +98,10 @@ func renameWithRetry(ctx context.Context, root *os.Root, tmpName, name string) e
 		case <-ctx.Done():
 			t.Stop()
 			return &NameError{
-				Name:   name,
+				name:   new(name),
 				Class:  ErrFileBusy,
 				Detail: "the wait for the target ended",
-				Err:    errors.Join(ctx.Err(), err),
+				cause:  holdCause(errors.Join(ctx.Err(), err)),
 			}
 		case <-t.C:
 		}
@@ -204,7 +204,7 @@ func volumeRemote(f *os.File) (bool, error) {
 // so it fails before a temp exists instead of after the whole retry bound.
 func refuseReadOnlyTarget(name string, mode fs.FileMode) error {
 	if mode.Perm()&0o200 == 0 {
-		return &NameError{Name: name, Detail: "the target has the read-only attribute", Err: fs.ErrPermission}
+		return &NameError{name: new(name), Detail: "the target has the read-only attribute", cause: holdCause(fs.ErrPermission)}
 	}
 	return nil
 }

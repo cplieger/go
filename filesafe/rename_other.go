@@ -13,7 +13,7 @@ import (
 // in place, so a close failure fails the write as PhaseTempClose.
 func closeTempBeforeRename(tmp *os.File, dest string) error {
 	if err := tmp.Close(); err != nil {
-		return &WriteError{Phase: PhaseTempClose, Name: dest, Err: err}
+		return &WriteError{Phase: PhaseTempClose, name: new(dest), cause: holdCause(err)}
 	}
 	return nil
 }
@@ -33,7 +33,7 @@ func commitTempInRoot(_ context.Context, root *os.Root, _ *os.File, tmpName, nam
 		if syncErr := fsyncRootDir(root, dir); syncErr != nil {
 			c.logger.Debug("filesafe: directory fsync after a failed rename", "reason", osReason(syncErr))
 		}
-		return false, &WriteError{Phase: PhaseRename, Name: destName(root, name), Err: rnErr}
+		return false, &WriteError{Phase: PhaseRename, name: new(destName(root, name)), cause: holdCause(rnErr)}
 	}
 	if syncErr := fsyncRootDir(root, dir); syncErr != nil {
 		c.logger.Warn("filesafe: parent-directory fsync failed; write is not durable",

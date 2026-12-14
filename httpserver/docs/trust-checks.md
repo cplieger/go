@@ -4,13 +4,13 @@ This page is for a developer deciding what a request may claim about itself. It 
 
 ## What a refused setting entry tells you
 
-Three functions on this page read a list an operator wrote: `ParseHostSetting` takes `ALLOWED_HOSTS` or another host setting, and `ListenOps` runs it on `OpsConfig.Hosts`, `ParseCIDRs` takes `TRUSTED_PROXIES`, and `NewTokenSet` takes a credential list. Each one refuses an entry by saying where it sits in the list, never by any part of its text. A miswired setting can hold a credential, and a message that quotes the entry copies that secret into every log the message reaches. Where the entry sits is enough to act on, because you read the entry in your own configuration.
+Three functions on this page read a list an operator wrote: `ParseHostSetting` takes `ALLOWED_HOSTS` or another host setting, and `ListenOps` runs it on `OpsConfig.Hosts`, `ParseCIDRs` takes `TRUSTED_PROXIES`, and `NewTokenSet` takes a credential list. Each one reports a refused entry by where it sits in the list, never by any part of its text. A miswired setting can hold a credential, and a message that quotes the entry copies that secret into every log the message reaches. Where the entry sits is enough to act on, because you read the entry in your own configuration.
 
-All three count from zero, as a Go index does: `ParseHostSetting` returns indexes into each slice you passed in `HostSettingRefusals`, `ParseCIDRs` returns indexes into the slice you passed, and `NewTokenSet` reports `TokenSetError.Index`. Every element takes an index, blank or not, so in the list `a,,b` the entry `b` is index 2 and position 3, provided you kept the empty fields and their order, as `SplitHostSetting` does.
+All three count from zero, as a Go index does: `ParseHostSetting` returns indexes into each slice you passed in `HostSettingRefusals`, `ParseCIDRs` returns indexes into the slice you passed, and `NewTokenSet` returns indexes into the slice you passed in `TokenSetRefusals`. Every element takes an index, blank or not, so in the list `a,,b` the entry `b` is index 2, provided you kept the empty fields and their order, as `SplitHostSetting` does.
 
 An index addresses the slice you passed and nothing else. If you filtered, reordered or deduplicated entries before parsing, keep your own map back to the line the operator wrote. The parser cannot recover a field that never reached it.
 
-Add one when you write a position for a person to read, as `TokenSetError.Error` does when it names token 1. The Warn line `ListenOps` logs for a dropped `OpsConfig.Hosts` entry carries the zero-based indexes in its `positions` attribute, as the trusted-proxy Warn lines do.
+Add one when you write a position for a person to read, so `b` above reads as entry 3. The Warn line `ListenOps` logs for a dropped `OpsConfig.Hosts` entry carries the zero-based indexes in its `positions` attribute, as the trusted-proxy Warn lines do.
 
 The guarantee covers these three functions and nothing else this package writes:
 
@@ -46,7 +46,7 @@ The answer is a `ClientResolution`:
 | `Forwarded` | `IP` came from `X-Forwarded-For` sent by a trusted peer. When false, `IP` is the peer |
 | `UntrustedForwarding` | A peer outside the trusted set sent a `Forwarded`, `X-Forwarded-For` or `X-Real-IP` holding at least one non-empty entry, which was ignored |
 | `IgnoredPublic` | One of those ignored headers named a public address, as `go/ssrf`'s `IsPublicAddr` judges one: globally routable unicast, so private (RFC 1918, RFC 4193), shared (RFC 6598), loopback, link-local and documentation addresses are not public |
-| `ForwardedHTTPS` | A trusted peer sent exactly one `X-Forwarded-Proto` field holding the one token `https`, any case. A list such as `https, http`, a repeated field, an empty value or an untrusted peer reads as plain, and `Forwarded: proto=` is not read. A listed proxy must overwrite the client's field, as Caddy does, not append to it |
+| `ForwardedHTTPS` | A trusted peer sent exactly one `X-Forwarded-Proto` field holding the one token `https`, in any ASCII case. A list such as `https, http`, a repeated field, an empty value or an untrusted peer reads as plain, and `Forwarded: proto=` is not read. A listed proxy must overwrite the client's field, as Caddy does, not append to it |
 
 Use it to decide whether a request is local. A trusted proxy that forwarded nothing answers its own address with `Forwarded` false, so a check on `IP` alone would take the proxy for a local client. `PeerTrusted` tells that proxy apart from a direct client, so read another header a proxy sets, such as `X-Forwarded-Proto`, only when it is true. `UntrustedForwarding` points to a proxy you have not listed, and `IgnoredPublic` to a public client behind it.
 
@@ -134,7 +134,7 @@ api := httpserver.CrossOrigin(apiMux, nil, httpserver.CrossOriginConfig{
 It checks a request only when both of these hold:
 
 - its method is anything but `GET`, `HEAD`, `OPTIONS` or `TRACE`
-- `EveryWrite` is true, or it carries a cookie that `CredentialCookies` names. The name matches in any case on every `Cookie` line as sent, split at `;` and at `,`, so a line that the net/http cookie parser drops still counts, as does a line an intermediary folded with a comma.
+- `EveryWrite` is true, or it carries a cookie that `CredentialCookies` names. The name matches in any ASCII case on every `Cookie` line as sent, split at `;` and at `,`, so a line that the net/http cookie parser drops still counts, as does a line an intermediary folded with a comma.
 
 A checked request passes in three cases:
 
@@ -236,11 +236,15 @@ This checks one shared secret, not user identities. Per-user credentials, passwo
 
 ## Several static credentials
 
-`NewTokenSet(configured)` builds a `TokenSet` from secrets your operator configures, one per caller, for an endpoint where each caller holds its own. `Match(presented)` reports the position of the secret that matched, so your app can tell which caller it is, and is safe for concurrent use.
+`NewTokenSet(tokens)` builds a `TokenSet` from secrets your operator configures, one per caller, for an endpoint where each caller holds its own. `Match(presented)` reports the index in `tokens` of the secret that matched, so your app can tell which caller it is, and is safe for concurrent use.
 
-Each secret is hashed with SHA-256 once, at construction. `Match` hashes the presented value once and compares it with every configured digest, with no early exit, so the time taken depends only on how many secrets the set holds. A presented value longer than `MaxTokenBytes` (512) answers no match without being hashed. The zero `TokenSet` matches nothing.
+Each secret is hashed with SHA-256 once, at construction. `Match` hashes the presented value once and compares it with every kept digest, with no early exit, so the time taken depends only on how many secrets the set holds. A presented value longer than `MaxTokenBytes` (512) answers no match without being hashed. The zero `TokenSet` matches nothing.
 
-`NewTokenSet` refuses an empty list, an empty secret, one longer than `MaxTokenBytes` and one given twice, because a repeated secret would make the position ambiguous. The refusal is a `*TokenSetError`. Its `Err` is `ErrNoTokens`, `ErrTokenEmpty`, `ErrTokenTooLong` or `ErrTokenRepeated`, which `errors.Is` matches. `Index` is the refused secret's zero-based index in `configured`, and `First` the earlier index a repeated secret equals. The message counts from one. The first secret reads `httpserver: token 1: token is empty`. The error names positions only and never quotes a secret, so you can log it as it is.
+`NewTokenSet` never fails. A credential list only restricts who gets in, so a bad entry is dropped and refuses only the caller who holds it, and the set keeps every other secret.
+
+It drops an empty secret, one longer than `MaxTokenBytes`, one with whitespace at either edge, one `CheckFieldValue` refuses, and a repeat of an earlier secret, which would make the index ambiguous. The first of a repeated pair is kept. A secret with edge whitespace is dropped, never trimmed, because the client must send it byte for byte. A set left with no secret, an empty list included, refuses every value.
+
+The second return, `TokenSetRefusals`, holds each dropped secret's zero-based index in `Positions`, ascending, and the instant the call ran in `Since`, in UTC to the second. It never holds a secret. Report it at start, as a condition naming each position or, in an app with no API, one Warn line naming the setting and the positions, and keep serving.
 
 ## A value that must travel in a header
 

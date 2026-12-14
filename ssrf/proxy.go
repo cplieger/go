@@ -81,7 +81,7 @@ func canonicalFixedHosts(hosts []string) ([]string, bool) {
 		if err != nil || canonicalHostError(strings.TrimPrefix(name, ".")) != nil {
 			return nil, true
 		}
-		out = append(out, strings.ToLower(name))
+		out = append(out, urlform.FoldHostASCII(name))
 	}
 	return out, false
 }
@@ -478,7 +478,7 @@ func (p *proxyDialer) fixedName(host string) string {
 			}
 		} else if len(name) > len(f) && urlform.EqualASCIIFold(name[len(name)-len(f):], f) &&
 			canonicalHostError(name) == nil {
-			return strings.ToLower(name)
+			return urlform.FoldHostASCII(name)
 		}
 	}
 	return ""

@@ -94,7 +94,7 @@ Every error matches with `errors.Is` or `errors.As`.
 
 Each refusal that found something worth naming arrives as a typed error carrying what the check read, so a caller can report it with `errors.As` instead of parsing the message or looking at the path again, by which time it may have changed. Each unwraps to its sentinel, so `errors.Is` still matches.
 
-No message holds the path, the root-relative name or the path component it refused, and none holds the wrapped operating-system error's own text, which names the path too. A message carries this package's words plus, when the cause is a `syscall.Errno`, that errno's text, such as `no space left on device`. The refused name sits on the error's `Name` field, and `FailedName(err)` reads it from any of them in one call.
+No message holds the path, the root-relative name or the path component it refused, and none holds the wrapped operating-system error's own text, which names the path too. A message carries this package's words plus, when the cause is a `syscall.Errno`, that errno's text, such as `no space left on device`. The refused name is behind the error's `Name()` method and the cause behind `Unwrap`, so `json.Marshal` and `%#v` of the error leave both out too, and `FailedName(err)` reads the name from any of them in one call.
 
 An operating-system failure a public call hands back arrives inside a `*NameError` for the same reason, carrying the operation this package was performing and that errno's text. The cause stays in the chain, so `errors.Is(err, fs.ErrPermission)`, `errors.As(err, &errno)` and `errors.As(err, &pathError)` reach it, the last with the path you named. A configured path is operator-chosen text that can carry a deployment's own secret name, and the caller already holds the path it passed.
 
@@ -102,25 +102,25 @@ An operating-system failure a public call hands back arrives inside a `*NameErro
 if _, err := filesafe.WriteFile(ctx, path, data); err != nil {
 	var we *filesafe.WriteError
 	if errors.As(err, &we) {
-		slog.Error("write failed", "phase", we.Phase, "path", we.Name, "reason", err)
+		slog.Error("write failed", "phase", we.Phase, "path", we.Name(), "reason", err)
 	}
 	return err
 }
 ```
 
-| Sentinel | Typed error | Fields |
+| Sentinel | Typed error | Accessors |
 | --- | --- | --- |
-| any of the sentinels above | `*NameError` | `Name`, the path, root-relative name or path component refused, `Class`, the sentinel or typed error that refused it, `Detail`, this package's own fixed reason, and `Err`, the cause |
-| `ErrNotRegular` | `*NotRegularError` | `Name`, and `Mode`, whose `Type()` names what was there |
-| `ErrNotDirectory` | `*NotDirectoryError` | `Name`, and `Mode`, the full mode of what was there. `Type()` names a special file and is 0 for a regular file, which has no type bits. For `OpenParentInRoot`, `Name` is the ancestor component. |
-| `ErrNotOwned` | `*NotOwnedError` | `Name`, `Owner`, the uid that owns it or -1 when that could not be read, and `EUID`, the effective uid it was compared with |
-| `ErrModeTooOpen` | `*ModeTooOpenError` | `Name`, and `Mode`, the permission bits plus setuid, setgid and sticky the check read |
-| `ErrModeNotStored` | `*ModeNotStoredError` | `Name`, `Requested` and `Stored`, in the same bits |
+| any of the sentinels above | `*NameError` | `Name()`, the path, root-relative name or path component refused, `Class`, the sentinel or typed error that refused it, `Detail`, this package's own fixed reason, and `Err`, the cause |
+| `ErrNotRegular` | `*NotRegularError` | `Name()`, and `Mode`, whose `Type()` names what was there |
+| `ErrNotDirectory` | `*NotDirectoryError` | `Name()`, and `Mode`, the full mode of what was there. `Type()` names a special file and is 0 for a regular file, which has no type bits. For `OpenParentInRoot`, `Name()` is the ancestor component. |
+| `ErrNotOwned` | `*NotOwnedError` | `Name()`, `Owner`, the uid that owns it or -1 when that could not be read, and `EUID`, the effective uid it was compared with |
+| `ErrModeTooOpen` | `*ModeTooOpenError` | `Name()`, and `Mode`, the permission bits plus setuid, setgid and sticky the check read |
+| `ErrModeNotStored` | `*ModeNotStoredError` | `Name()`, `Requested` and `Stored`, in the same bits |
 | `ErrFileTooLarge` | `*FileTooLargeError` | `Limit`, the cap, and `Size`, how large the content was found or would have grown. For a file read or committed, `Size` is a lower bound on its full size. For a rejected write or truncate, it is the size the content would have reached. |
 
-A failure inside the write itself is a `*WriteError{Err, Name, Phase}`, where `Name` is the destination the write targeted, the value `Result.Path` would have carried. `Phase` is one of `PhaseTempCreate`, `PhaseTempWrite`, `PhaseTempChmod`, `PhaseTempSync`, `PhaseTempClose` or `PhaseRename`. `PhaseTempCreate` covers opening the target's directory, so a missing parent without `WithMkdirMode` or `WithMkdirAll(true)` surfaces there, as well as creating the temp file. `PhaseTempChmod` occurs only under `WithMode`. On Windows the temp stays open until after the rename, so `PhaseTempClose` does not occur there, and `PhaseRename` includes the retry of a busy target. A failed directory sync after the rename has no phase, because `Result.Durable` reports it, and neither has the flush that replaces it on Windows.
+A failure inside the write itself is a `*WriteError` with the field `Phase`, whose cause `errors.As` reaches and whose `Name()` is the destination the write targeted, the value `Result.Path` would have carried. `Phase` is one of `PhaseTempCreate`, `PhaseTempWrite`, `PhaseTempChmod`, `PhaseTempSync`, `PhaseTempClose` or `PhaseRename`. `PhaseTempCreate` covers opening the target's directory, so a missing parent without `WithMkdirMode` or `WithMkdirAll(true)` surfaces there, as well as creating the temp file. `PhaseTempChmod` occurs only under `WithMode`. On Windows the temp stays open until after the rename, so `PhaseTempClose` does not occur there, and `PhaseRename` includes the retry of a busy target. A failed directory sync after the rename has no phase, because `Result.Durable` reports it, and neither has the flush that replaces it on Windows.
 
-Failures before the write starts keep their own types. Path and symlink failures use the values in the table. On Windows a target with the read-only attribute is refused before the temp file is created, with a `*NameError` matching `fs.ErrPermission`. Context failures wrap `context.Canceled` or `context.DeadlineExceeded`. A `WithMkdirMode` or `WithMkdirAll` directory creation failure is a `*NameError` carrying the directory on `Name` and wrapping the underlying `os` error.
+Failures before the write starts keep their own types. Path and symlink failures use the values in the table. On Windows a target with the read-only attribute is refused before the temp file is created, with a `*NameError` matching `fs.ErrPermission`. Context failures wrap `context.Canceled` or `context.DeadlineExceeded`. A `WithMkdirMode` or `WithMkdirAll` directory creation failure is a `*NameError` whose `Name()` is the directory, wrapping the underlying `os` error.
 
 Two failures after the data is staged keep their own types as well, so a caller that only checks for a `*WriteError` misses them. The barrier that runs on the staged temp file before the rename checks the context again, and a `PendingFile.Commit` whose context is already done fails there wrapping `context.Canceled` or `context.DeadlineExceeded`. The same barrier checks a `WithMaxBytes` cap against the staged file's own size, so content written straight to the `*os.File` a `PendingFile` embeds fails with `ErrFileTooLarge` and a `*FileTooLargeError`. Neither publishes, and both leave the temp file to be removed.
 

@@ -549,7 +549,7 @@ func TestProbeErr(t *testing.T) {
 	t.Parallel()
 	const dir = "/run/secrets/tok3n-abc123"
 	cause := &fs.PathError{Op: "openat", Path: dir + "/.x.tmp", Err: syscall.EACCES}
-	we := &WriteError{Phase: PhaseTempCreate, Name: dir + "/x", Err: cause}
+	we := &WriteError{Phase: PhaseTempCreate, name: new(dir + "/x"), cause: holdCause(cause)}
 	got := probeErr(dir, ProbePhaseCreate, we)
 	if want := "filesafe: create probe file: permission denied"; got.Error() != want {
 		t.Errorf("probeErr(...).Error() = %q, want %q", got.Error(), want)

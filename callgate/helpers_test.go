@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -177,11 +178,20 @@ func secret(s string) masked.Secret { return masked.NewSecret(s) }
 
 // config is a gate's Config over st, edited by each mod.
 func config(st *store, mods ...func(*callgate.Config)) callgate.Config {
-	cfg := callgate.Config{Service: service, Destinations: []string{"http://upstream.test/"}, Classify: classify, Disables: st}
+	cfg := callgate.Config{Service: service, Destinations: destinations("http://upstream.test/"), Classify: classify, Disables: st}
 	for _, m := range mods {
 		m(&cfg)
 	}
 	return cfg
+}
+
+// destinations is entries parsed, every one of them a valid fixture.
+func destinations(entries ...string) callgate.Destinations {
+	d, refused := callgate.ParseDestinations(entries)
+	if refused != nil {
+		panic(fmt.Sprintf("fixture destinations %q refused at %v", entries, refused))
+	}
+	return d
 }
 
 func newGate(t *testing.T, st *store, mods ...func(*callgate.Config)) *callgate.Gate {

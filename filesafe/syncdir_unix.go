@@ -44,17 +44,17 @@ func syncDirRefusal(name string, before os.FileInfo, lstat func(string) (os.File
 		return racedName(name, occupantGone, err)
 	case now.Mode()&os.ModeSymlink != 0:
 		return &NameError{
-			Name:   name,
+			name:   new(name),
 			Class:  ErrSymlinkTarget,
 			Detail: occupantPlanted,
-			Err:    errors.Join(ErrRaced, err),
+			cause:  holdCause(errors.Join(ErrRaced, err)),
 		}
 	case !now.IsDir():
 		return &NameError{
-			Name:   name,
+			name:   new(name),
 			Class:  notDirectory(name, now.Mode()),
 			Detail: occupantPlanted,
-			Err:    errors.Join(ErrRaced, err),
+			cause:  holdCause(errors.Join(ErrRaced, err)),
 		}
 	case !os.SameFile(before, now):
 		return racedName(name, occupantReplaced, err)
@@ -71,7 +71,7 @@ func syncDirRefusal(name string, before os.FileInfo, lstat func(string) (os.File
 // racedName is a refusal earned by a name that changed while it was being
 // opened, keeping the open's own error as the cause.
 func racedName(name, detail string, err error) error {
-	return &NameError{Name: name, Class: ErrRaced, Detail: detail, Err: err}
+	return &NameError{name: new(name), Class: ErrRaced, Detail: detail, cause: holdCause(err)}
 }
 
 // syncDirPath flushes the absolute clean directory through a descriptor the

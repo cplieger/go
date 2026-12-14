@@ -8,7 +8,6 @@ import (
 	"io"
 	"strings"
 	"unicode"
-	"unicode/utf8"
 )
 
 // Sentinel errors, matched with errors.Is through the wrapped errors the
@@ -29,7 +28,8 @@ var (
 	// ErrDuplicateKey reports an object repeating a key, under Preflight's
 	// case-insensitive rule or Unmarshal's per-destination one. Its
 	// *OffsetError's Offset is the opening quote of the repeated member's
-	// name, and the text carries a bounded, quoted snippet of the key.
+	// name, which the text also gives, and the error carries no document
+	// bytes, the key included.
 	ErrDuplicateKey = errors.New("jsonx: duplicate object key")
 )
 
@@ -41,14 +41,6 @@ var (
 // value is the standard library's and a later Go may move it; they promise
 // only that their walks accept exactly the depth json.Unmarshal does, which
 // TestPreflightDepthMatchesUnmarshal pins.
-
-// maxKeySnippet bounds the untrusted key text a duplicate-key error renders,
-// so an oversized upstream key cannot balloon an error string or a log line.
-// The key is rendered with %q, which escapes controls and newlines, so the
-// message stays single-line; it is still document text, so a caller whose
-// member names can carry a secret logs the bare sentinel instead
-// (docs/capped-decoding.md "Errors").
-const maxKeySnippet = 64
 
 // Decoder walks one JSON value as a token stream, charging every decoded
 // array element and map entry against an aggregate budget. It is not safe for
@@ -435,7 +427,7 @@ func (d *Decoder) preflightObject() error {
 		}
 		folded := foldKey(key)
 		if _, dup := seen[folded]; dup {
-			return &OffsetError{Err: ErrDuplicateKey, Offset: start, detail: fmt.Sprintf(": %q", keySnippet(key))}
+			return &OffsetError{Err: ErrDuplicateKey, Offset: start, detail: fmt.Sprintf(": the member name starting at byte %d", start)}
 		}
 		seen[folded] = struct{}{}
 		if err := d.preflightValue(); err != nil {
@@ -488,17 +480,4 @@ func foldKey(key string) string {
 		b.WriteRune(c)
 	}
 	return b.String()
-}
-
-// keySnippet truncates an untrusted key to maxKeySnippet bytes on a rune
-// boundary, so the error text stays bounded and valid UTF-8.
-func keySnippet(key string) string {
-	if len(key) <= maxKeySnippet {
-		return key
-	}
-	cut := maxKeySnippet
-	for cut > 0 && !utf8.RuneStart(key[cut]) {
-		cut--
-	}
-	return key[:cut]
 }

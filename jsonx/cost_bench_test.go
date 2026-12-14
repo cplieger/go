@@ -105,10 +105,10 @@ func TestParseCostIsSizeIndependent(t *testing.T) {
 	}
 }
 
-// TestErrorSnippetStaysBounded pins the documented 40-byte snippet cap. An error
-// string that embedded the whole rejected token would reintroduce, through the
+// TestErrorStringStaysBounded pins that a rejection's text does not grow with
+// the rejected token. One that embedded it would reintroduce, through the
 // library's own diagnostics, the amplification the library exists to stop.
-func TestErrorSnippetStaysBounded(t *testing.T) {
+func TestErrorStringStaysBounded(t *testing.T) {
 	p := Strict()
 	for _, n := range []int{64, 4096, 65536} {
 		_, err := ParseInt64([]byte(strings.Repeat("9", n)), p)

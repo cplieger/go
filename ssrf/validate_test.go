@@ -143,6 +143,7 @@ func TestIsPublicHost(t *testing.T) {
 		{"localhost double trailing dot", "localhost..", false},
 		{"loopback", "127.0.0.1", false},
 		{"loopback trailing whitespace", "127.0.0.1 ", false},
+		{"public domain led by U+00A0", "\u00a0example.com", false},
 		{"private", "192.168.1.1", false},
 		{"bare hostname", "internal", false},
 		{"empty", "", false},

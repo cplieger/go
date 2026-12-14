@@ -1,10 +1,13 @@
 package filesafe
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"syscall"
 	"testing"
@@ -39,60 +42,60 @@ func TestTypedErrors_RenderNoNameAndFailedNameGivesItBack(t *testing.T) {
 	}{
 		{
 			name: "NameError",
-			err:  &NameError{Name: secretPath, Class: ErrUnsafePath, Detail: "not absolute"},
+			err:  &NameError{name: new(secretPath), Class: ErrUnsafePath, Detail: "not absolute"},
 			want: "filesafe: unsafe path: not absolute",
 		},
 		{
 			name: "NameError_with_an_errno",
 			err: &NameError{
-				Name:  secretPath,
+				name:  new(secretPath),
 				Class: ErrSymlinkTarget,
-				Err:   &fs.PathError{Op: "open", Path: secretPath, Err: syscall.ELOOP},
+				cause: holdCause(&fs.PathError{Op: "open", Path: secretPath, Err: syscall.ELOOP}),
 			},
 			want: "filesafe: target is a symlink: too many levels of symbolic links",
 		},
 		{
 			name: "NameError_without_a_class",
-			err:  &NameError{Name: secretPath, Detail: "create parent directory", Err: syscall.ENOSPC},
+			err:  &NameError{name: new(secretPath), Detail: "create parent directory", cause: holdCause(syscall.ENOSPC)},
 			want: "filesafe: create parent directory: no space left on device",
 		},
 		{
 			name: "WriteError",
 			err: &WriteError{
 				Phase: PhaseRename,
-				Name:  secretPath,
-				Err:   &os.LinkError{Op: "rename", Old: secretPath, New: secretPath, Err: syscall.EROFS},
+				name:  new(secretPath),
+				cause: holdCause(&os.LinkError{Op: "rename", Old: secretPath, New: secretPath, Err: syscall.EROFS}),
 			},
 			want: "filesafe: rename to final path: read-only file system",
 		},
 		{
 			name: "NotRegularError",
-			err:  &NotRegularError{Name: secretPath, Mode: os.ModeNamedPipe | 0o600},
+			err:  &NotRegularError{name: new(secretPath), Mode: os.ModeNamedPipe | 0o600},
 			want: "filesafe: not a regular file (type p---------)",
 		},
 		{
 			name: "ModeTooOpenError",
-			err:  &ModeTooOpenError{Name: secretPath, Mode: 0o755},
+			err:  &ModeTooOpenError{name: new(secretPath), Mode: 0o755},
 			want: "filesafe: mode grants group or other access (mode 0755)",
 		},
 		{
 			name: "NotDirectoryError",
-			err:  &NotDirectoryError{Name: secretPath, Mode: 0o600},
+			err:  &NotDirectoryError{name: new(secretPath), Mode: 0o600},
 			want: "filesafe: not a directory (type regular file)",
 		},
 		{
 			name: "NotOwnedError",
-			err:  &NotOwnedError{Name: secretPath, Owner: 1000, EUID: 0},
+			err:  &NotOwnedError{name: new(secretPath), Owner: 1000, EUID: 0},
 			want: "filesafe: not owned by the effective uid: owned by uid 1000, want the effective uid 0; its owner could replace the checked path",
 		},
 		{
 			name: "NotOwnedError_undetermined",
-			err:  &NotOwnedError{Name: secretPath, Owner: -1, EUID: 0},
+			err:  &NotOwnedError{name: new(secretPath), Owner: -1, EUID: 0},
 			want: "filesafe: not owned by the effective uid: ownership could not be determined",
 		},
 		{
 			name: "ModeNotStoredError",
-			err:  &ModeNotStoredError{Name: secretPath, Requested: 0o600, Stored: 0o644},
+			err:  &ModeNotStoredError{name: new(secretPath), Requested: 0o600, Stored: 0o644},
 			want: "filesafe: filesystem did not store the requested mode: asked for 0600, filesystem stored 0644",
 		},
 	}
@@ -105,6 +108,58 @@ func TestTypedErrors_RenderNoNameAndFailedNameGivesItBack(t *testing.T) {
 			assertPathFree(t, "Error()", tt.err.Error())
 			if name, ok := FailedName(tt.err); !ok || name != secretPath {
 				t.Errorf("FailedName() = (%q, %v), want (%q, true)", name, ok, secretPath)
+			}
+		})
+	}
+}
+
+// assertRendersNoPath fails when json.Marshal or any fmt verb of err, of a
+// copy of it or of a copy in an unexported field holds any part of
+// secretPath: each can walk the struct, the last without calling Format.
+func assertRendersNoPath(t *testing.T, err error) {
+	t.Helper()
+	b, mErr := json.Marshal(err)
+	if mErr != nil {
+		t.Fatalf("json.Marshal: %v", mErr)
+	}
+	assertPathFree(t, "json.Marshal", string(b))
+	cp := reflect.ValueOf(err).Elem().Interface()
+	nested := struct{ held any }{cp}
+	for _, verb := range []string{"%s", "%q", "%v", "%+v", "%#v"} {
+		assertPathFree(t, verb, fmt.Sprintf(verb, err))
+		assertPathFree(t, verb+" of a copy", fmt.Sprintf(verb, cp))
+		assertPathFree(t, verb+" of a nested copy", fmt.Sprintf(verb, nested))
+	}
+}
+
+// No default rendering of a refusal holds its name or its cause, though
+// each cause here is a path error naming secretPath.
+func TestTypedErrors_MarshalAndGoSyntaxHoldNoName(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		err  error
+		name string
+	}{
+		{name: "NameError", err: &NameError{
+			name: new(secretPath), Class: ErrUnsafePath,
+			cause: holdCause(&fs.PathError{Op: "open", Path: secretPath, Err: syscall.ENOSPC}),
+		}},
+		{name: "WriteError", err: &WriteError{
+			Phase: PhaseRename, name: new(secretPath),
+			cause: holdCause(&os.LinkError{Op: "rename", Old: secretPath, New: secretPath, Err: syscall.EROFS}),
+		}},
+		{name: "NotRegularError", err: &NotRegularError{name: new(secretPath), Mode: os.ModeNamedPipe}},
+		{name: "ModeTooOpenError", err: &ModeTooOpenError{name: new(secretPath), Mode: 0o755}},
+		{name: "NotDirectoryError", err: &NotDirectoryError{name: new(secretPath), Mode: 0o600}},
+		{name: "NotOwnedError", err: &NotOwnedError{name: new(secretPath), Owner: 1000, EUID: 0}},
+		{name: "ModeNotStoredError", err: &ModeNotStoredError{name: new(secretPath), Requested: 0o600, Stored: 0o644}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			assertRendersNoPath(t, tt.err)
+			if got := tt.err.(interface{ Name() string }).Name(); got != secretPath {
+				t.Errorf("Name() = %q, want %q", got, secretPath)
 			}
 		})
 	}
@@ -137,9 +192,9 @@ func TestFailedName_NoNameInTheChain(t *testing.T) {
 func TestFailedName_ReachesAWrappedName(t *testing.T) {
 	t.Parallel()
 	wrapped := &NameError{
-		Name:   secretPath,
+		name:   new(secretPath),
 		Detail: "open a path component of the name",
-		Err:    &NameError{Name: "tok3n-abc123", Class: ErrRaced},
+		cause:  holdCause(&NameError{name: new("tok3n-abc123"), Class: ErrRaced}),
 	}
 	if name, ok := FailedName(error(wrapped)); !ok || name != secretPath {
 		t.Errorf("FailedName() = (%q, %v), want (%q, true)", name, ok, secretPath)
@@ -150,7 +205,7 @@ func TestFailedName_ReachesAWrappedName(t *testing.T) {
 func TestNameError_UnwrapKeepsTheClassAndTheCause(t *testing.T) {
 	t.Parallel()
 	cause := &fs.PathError{Op: "open", Path: secretPath, Err: syscall.EACCES}
-	err := error(&NameError{Name: secretPath, Class: ErrNotOwned, Err: cause})
+	err := error(&NameError{name: new(secretPath), Class: ErrNotOwned, cause: holdCause(cause)})
 	t.Run("class", func(t *testing.T) {
 		t.Parallel()
 		if !errors.Is(err, ErrNotOwned) {
@@ -191,8 +246,8 @@ func TestWrite_RelativePathRefusalCarriesTheName(t *testing.T) {
 	if !ok {
 		t.Fatalf("WriteFile(relative) = %v, want a *NameError", err)
 	}
-	if ne.Name != rel {
-		t.Errorf("NameError.Name = %q, want %q", ne.Name, rel)
+	if ne.Name() != rel {
+		t.Errorf("NameError.Name = %q, want %q", ne.Name(), rel)
 	}
 	if want := "filesafe: unsafe path: not absolute"; err.Error() != want {
 		t.Errorf("message = %q, want %q", err.Error(), want)
@@ -234,8 +289,8 @@ func TestWriteFile_MissingParentNamesNoPath(t *testing.T) {
 	if !ok {
 		t.Fatalf("WriteFile(missing parent) = %v, want a *WriteError", err)
 	}
-	if we.Phase != PhaseTempCreate || we.Name != dest {
-		t.Errorf("WriteError = {Phase: %v, Name: %q}, want {%v, %q}", we.Phase, we.Name, PhaseTempCreate, dest)
+	if we.Phase != PhaseTempCreate || we.Name() != dest {
+		t.Errorf("WriteError = {Phase: %v, Name: %q}, want {%v, %q}", we.Phase, we.Name(), PhaseTempCreate, dest)
 	}
 	if want := "filesafe: create temp file: " + syscall.ENOENT.Error(); err.Error() != want {
 		t.Errorf("message = %q, want %q", err.Error(), want)
@@ -267,8 +322,8 @@ func TestWriteFile_RenameFailureKeepsTheCauseReachable(t *testing.T) {
 	if !ok {
 		t.Fatalf("WriteFile with a refused rename = %v, want a *WriteError", err)
 	}
-	if we.Phase != PhaseRename || we.Name != dest {
-		t.Errorf("WriteError = {Phase: %v, Name: %q}, want {%v, %q}", we.Phase, we.Name, PhaseRename, dest)
+	if we.Phase != PhaseRename || we.Name() != dest {
+		t.Errorf("WriteError = {Phase: %v, Name: %q}, want {%v, %q}", we.Phase, we.Name(), PhaseRename, dest)
 	}
 	if want := "filesafe: rename to final path: " + syscall.EACCES.Error(); err.Error() != want {
 		t.Errorf("message = %q, want %q", err.Error(), want)

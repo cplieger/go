@@ -59,16 +59,12 @@ type Config struct {
 	// Service names the upstream in the code grammar ("sonarr", "github").
 	// Required.
 	Service string
-	// Destinations are where the credential may go, each an absolute http
-	// or https URL with no userinfo, query, fragment or dot segment. An
-	// entry ending in "/" is a subtree ("https://ghe.example/api/v3/" admits
-	// /api/v3/repos/x, never /api/v3x), any other its exact path, a bare
-	// origin "/". Wrap refuses an attempt, first send or redirect, inside
-	// none, destination_refused, judged by the Config its call was admitted
-	// under. Empty is a gate fed only through Admit, and Wrap over it
-	// refuses every attempt.
-	Destinations []string
-	dests        []destination
+	// Destinations are where the credential may go, built by
+	// ParseDestinations. Wrap refuses an attempt, first send or redirect,
+	// inside none, destination_refused, judged by the Config its call was
+	// admitted under. The zero value is a gate fed only through Admit, and
+	// Wrap over it refuses every attempt.
+	Destinations Destinations
 	// Spacing is the gap between Background starts; 0 is none.
 	Spacing time.Duration
 }
@@ -84,11 +80,6 @@ func (c *Config) validate() error {
 	case !isCode(c.Service):
 		return fmt.Errorf("callgate: Config.Service %q is not one or more lowercase letters, digits and underscores", c.Service)
 	}
-	for i, raw := range c.Destinations {
-		if _, ok := parseDestination(raw); !ok {
-			return fmt.Errorf("callgate: Config.Destinations[%d] is not an absolute http or https URL with a host and no userinfo, query, fragment or dot segment", i)
-		}
-	}
 	if err := c.TimeCap.validate(); err != nil {
 		return err
 	}
@@ -99,11 +90,6 @@ func (c *Config) validate() error {
 // editing its Config afterwards changes no live gate.
 func (c *Config) owned() Config {
 	out := *c
-	out.Destinations = slices.Clone(c.Destinations)
-	out.dests = make([]destination, len(c.Destinations))
-	for i, raw := range c.Destinations {
-		out.dests[i], _ = parseDestination(raw)
-	}
 	if c.TimeCap != nil {
 		t := *c.TimeCap
 		t.PoolCap = maps.Clone(t.PoolCap)
@@ -115,6 +101,30 @@ func (c *Config) owned() Config {
 		out.WriteCap = &w
 	}
 	return out
+}
+
+// Destinations is the entries ParseDestinations kept. A value is never
+// changed once built, so every Config copy shares it.
+type Destinations struct {
+	list []destination
+}
+
+// ParseDestinations keeps, in order, each entry that is an absolute http or
+// https URL with a host and no userinfo, query, fragment or dot segment, and
+// returns the zero-based ascending positions of the rest, never their text,
+// nil when it keeps every entry. A kept entry ending in "/" is a subtree
+// ("https://ghe.example/api/v3/" admits /api/v3/repos/x, never /api/v3x), any
+// other its exact path, a bare origin "/".
+func ParseDestinations(entries []string) (kept Destinations, refused []int) {
+	for i, raw := range entries {
+		dest, ok := parseDestination(raw)
+		if !ok {
+			refused = append(refused, i)
+			continue
+		}
+		kept.list = append(kept.list, dest)
+	}
+	return kept, refused
 }
 
 // destination is one Destinations entry: an origin and an escaped path, a
@@ -223,12 +233,11 @@ type WriteWindow struct {
 // DisableStore keeps a gate's refused-credential records, one per refused
 // credential, under the gate's store name: its Service, or Service "/" key
 // for a gate of a Set, so gates of any Service can share one store. Each gate
-// calls it one call at a time and never under its state lock; a store shared
-// by several gates is called by each of them at once, so it must be safe for
-// concurrent use. It must not call the gate. Each method, its Hasher's
-// included, must return once its ctx ends: Gate.Bind's wait is bounded by
-// ctx only through them. It serves one process, as bbolt's file lock
-// already enforces.
+// calls it one call at a time, never under its state lock; gates sharing a
+// store call it at once, so it must be safe for concurrent use. It must not
+// call the gate. Each method, its Hasher's included, must return once its ctx
+// ends: Gate.Bind's wait is bounded by ctx only through them. It serves one
+// process, as bbolt's file lock already enforces.
 type DisableStore interface {
 	// Disables returns gate's records, none when it has none.
 	Disables(ctx context.Context, gate string) ([]Record, error)

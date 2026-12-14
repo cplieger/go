@@ -19,14 +19,14 @@ func NewCalendarFrame(d measure.Declared, zone string, start time.Time, values [
 		return CalendarFrame{}, err
 	}
 	if browserRefuses(zone) {
-		return CalendarFrame{}, refusef(RuleShape, "zone", "must be an IANA zone name a browser takes, not %q", zone)
+		return CalendarFrame{}, refuse(RuleShape, "zone", "must be an IANA zone name a browser takes")
 	}
 	loc, err := time.LoadLocation(zone)
 	if err != nil {
-		return CalendarFrame{}, refusef(RuleShape, "zone", "names no zone this process can load, %q: %v", zone, err)
+		return CalendarFrame{}, refuse(RuleShape, "zone", "names no zone this process can load")
 	}
 	if start.In(loc).Day() == start.Add(-time.Nanosecond).In(loc).Day() {
-		return CalendarFrame{}, refusef(RuleShape, "start", "must be the first instant of a day in %s", zone)
+		return CalendarFrame{}, refuse(RuleShape, "start", "must be the first instant of a day in the zone")
 	}
 	decl, o, err := begin(d, opts, optMarks|optOpen, len(values))
 	if err != nil {

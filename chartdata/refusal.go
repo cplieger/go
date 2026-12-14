@@ -46,7 +46,9 @@ type RefusalError struct {
 	Rule Rule
 	// Field is the path of the field at fault, such as "series[2].values".
 	Field string
-	// Reason says what is wrong with it.
+	// Reason says what is wrong with it. It names positions, counts, limits
+	// and the library's own identifiers, never a name, key or other text the
+	// caller passed, so a refusal is safe to log.
 	Reason string
 }
 

@@ -539,8 +539,8 @@ func TestOpenRegularInRootNoFollow(t *testing.T) {
 		if !nre.Mode.IsDir() {
 			t.Errorf("NotRegularError.Mode = %s, want a directory mode", nre.Mode)
 		}
-		if nre.Name != "sub" {
-			t.Errorf("NotRegularError.Name = %q, want %q", nre.Name, "sub")
+		if nre.Name() != "sub" {
+			t.Errorf("NotRegularError.Name = %q, want %q", nre.Name(), "sub")
 		}
 	})
 

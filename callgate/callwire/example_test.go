@@ -1,6 +1,7 @@
 package callwire_test
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
@@ -9,23 +10,29 @@ import (
 	"time"
 
 	"github.com/cplieger/go/callgate"
-	"github.com/cplieger/go/callwire"
+	"github.com/cplieger/go/callgate/callwire"
 	"github.com/cplieger/go/httpwire"
 )
 
-func ExampleRefusal() {
-	catalog, err := httpwire.NewCatalog(callwire.CodeSpecs())
+func ExampleOwner() {
+	catalog, err := httpwire.NewCatalog(callwire.Adapter().Specs)
 	if err != nil {
 		fmt.Println(err)
 		return
 	}
 	now := time.Date(2026, 11, 17, 10, 0, 0, 0, time.UTC)
-	held := callgate.Result{Outcome: callgate.OutcomeRefused, Err: &callgate.RefusedError{
+	held := &callgate.RefusedError{
 		Code:    callgate.CodeHeld,
 		Service: "github",
 		Until:   now.Add(90*time.Second + 400*time.Microsecond),
-	}}
-	w, _ := callwire.Refusal(held, now)
+	}
+	var w *httpwire.Error
+	for _, oc := range callwire.Owner().Codes {
+		if errors.Is(held, oc.Err) {
+			w = oc.Answer(held, now)
+			break
+		}
+	}
 	rec := httptest.NewRecorder()
 	catalog.WriteError(rec, httptest.NewRequest(http.MethodGet, "/", http.NoBody), w)
 	env, err := httpwire.DecodeEnvelope(rec.Body.Bytes())
@@ -37,8 +44,8 @@ func ExampleRefusal() {
 	// Output: 503 91 90001 upstream_held github
 }
 
-func ExampleCodeSpecs() {
-	specs := callwire.CodeSpecs()
+func ExampleAdapter() {
+	specs := callwire.Adapter().Specs
 	for _, c := range slices.Sorted(maps.Keys(specs)) {
 		fmt.Println(c, specs[c].Status)
 	}

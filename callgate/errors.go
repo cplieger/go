@@ -2,6 +2,8 @@ package callgate
 
 import (
 	"errors"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/cplieger/go/errcode"
@@ -46,10 +48,10 @@ type RefusedError struct {
 	// Until is when the refusal's cause ends, zero when it names none.
 	Until time.Time
 	// Err is the cause behind the refusal: the client's own error for
-	// upstream_reserve, the store's for store_unavailable, and the sentinel
-	// for binding_released (ErrReleased), gate_removed (ErrRemoved or
-	// ErrClosed), write_redirect, destination_refused and
-	// write_unclassified.
+	// upstream_reserve, the store's for store_unavailable, and ErrRemoved or
+	// ErrClosed for gate_removed. errors.Is matches every other code through
+	// Is, which knows its sentinel. A cause holding a callgate refusal hides
+	// it from errors.Is, so the refusal answers its own code.
 	Err     error
 	Code    errcode.Code
 	Service string
@@ -72,7 +74,84 @@ func (e *RefusedError) Error() string {
 
 func (e *RefusedError) Unwrap() error { return e.Err }
 
+// Is reports whether target is the sentinel of e's Code, so
+// errors.Is(err, ErrHeld) holds for an upstream_held refusal.
+func (e *RefusedError) Is(target error) bool {
+	s, ok := codeSentinel[e.Code]
+	return ok && target == s
+}
+
+// cause is err as a refusal carries it: wrapped in hidden when it matches a
+// callgate sentinel, else err itself.
+func cause(err error) error {
+	for _, s := range refusalSentinels() {
+		if errors.Is(err, s) {
+			return hidden{err}
+		}
+	}
+	return err
+}
+
+// hidden is a cause whose callgate refusal errors.Is must not reach: the
+// first Owner entry a handler's error matches answers, so an inner sentinel
+// earlier in Owner's order would answer in place of the outer code. Its
+// text and every other error it wraps stay reachable.
+type hidden struct{ err error }
+
+func (h hidden) Error() string { return h.err.Error() }
+
+func (h hidden) Is(target error) bool {
+	return !slices.Contains(refusalSentinels(), target) && errors.Is(h.err, target)
+}
+
+func (h hidden) As(target any) bool { return errors.As(h.err, target) }
+
+// refusalSentinels is every callgate sentinel a refusal can match.
+func refusalSentinels() []error {
+	return append(slices.Collect(maps.Values(codeSentinel)), ErrRemoved, ErrClosed, ErrOutcomeUnknown, ErrActionClass)
+}
+
+// codeSentinel names the one sentinel of each code; gate_removed has two,
+// ErrRemoved and ErrClosed, which its Err carries.
+var codeSentinel = map[errcode.Code]error{
+	CodeHeld:               ErrHeld,
+	CodeCooling:            ErrCooling,
+	CodeCredentialWait:     ErrCredentialWait,
+	CodeCredentialDisabled: ErrCredentialDisabled,
+	CodeReserve:            ErrReserve,
+	CodePaced:              ErrPaced,
+	CodeWriteCapReached:    ErrWriteCapReached,
+	CodeCooldownActive:     ErrCooldownActive,
+	CodeStoreUnavailable:   ErrStoreUnavailable,
+	CodeWriteUnclassified:  ErrWriteUnclassified,
+	CodeWriteRedirect:      ErrWriteRedirect,
+	CodeDestinationRefused: ErrDestinationRefused,
+	CodeBindingReleased:    ErrReleased,
+}
+
 var (
+	// ErrHeld is what an upstream_held refusal matches.
+	ErrHeld = errors.New("callgate: the upstream asked for a pause")
+	// ErrCooling is what an upstream_cooling refusal matches.
+	ErrCooling = errors.New("callgate: the upstream is cooling down after failures")
+	// ErrCredentialWait is what an upstream_credential_wait refusal matches.
+	ErrCredentialWait = errors.New("callgate: the refused credential waits before its next try")
+	// ErrCredentialDisabled is what an upstream_credential_disabled refusal
+	// matches.
+	ErrCredentialDisabled = errors.New("callgate: the credential is disabled")
+	// ErrReserve is what an upstream_reserve refusal matches.
+	ErrReserve = errors.New("callgate: the client held the call at its budget reserve")
+	// ErrPaced is what an upstream_paced refusal matches.
+	ErrPaced = errors.New("callgate: the response-time allowance is spent")
+	// ErrWriteCapReached is what a write_cap_reached refusal matches.
+	ErrWriteCapReached = errors.New("callgate: the write cap is reached")
+	// ErrCooldownActive is what a cooldown_active refusal matches.
+	ErrCooldownActive = errors.New("callgate: the item is inside its cooldown")
+	// ErrStoreUnavailable is what a store_unavailable refusal matches.
+	ErrStoreUnavailable = errors.New("callgate: the write cap's store failed")
+	// ErrOutcomeUnknown is what Result.Error wraps for a write that may have
+	// run.
+	ErrOutcomeUnknown = errors.New("callgate: the write may have run")
 	// ErrReleased is what a binding_released refusal wraps.
 	ErrReleased = errors.New("callgate: the binding was released")
 	// ErrActionClass answers Act with Held.

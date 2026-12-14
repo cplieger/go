@@ -42,13 +42,12 @@ A field added to `Policy` after 1.0 gives, at its zero value, the outcome every 
 
 ## Errors
 
-A rejection returns a `*ParseError`. Match it with `errors.As`, or with `errors.AsType`. It carries three fields:
+A rejection returns a `*ParseError`. Match it with `errors.As`, or with `errors.AsType`. It carries two fields:
 
 - `Reason`, a constant naming the rule that fired, such as `ReasonFloatForm` or `ReasonOutOfRange`. There is one per policy field.
 - `Facts`, the full classification of the rejected value.
-- `Snippet`, the first 40 bytes of the offending value, followed by `...` when it is longer.
 
-`Error()` has a stable shape, `jsonx: <reason>: "<snippet>"`, for example `jsonx: float form: "\"9.0\""`.
+`Error()` has a stable shape, `jsonx: <reason>`, for example `jsonx: float form`, and never quotes the value.
 
 ## The field types
 

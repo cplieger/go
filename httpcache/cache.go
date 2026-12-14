@@ -451,12 +451,34 @@ func validFieldValue(value string) bool {
 func noStore(h http.Header) bool {
 	for _, value := range h.Values("Cache-Control") {
 		for directive := range strings.SplitSeq(value, ",") {
-			if strings.EqualFold(strings.TrimSpace(directive), "no-store") {
+			if equalASCIIFold(strings.Trim(directive, " \t"), "no-store") {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+// equalASCIIFold reports whether s and t are equal when only A-Z fold to a-z.
+// A directive name is an ASCII token (RFC 9110 section 5.6.2), and
+// strings.EqualFold would read U+017F as 's'.
+func equalASCIIFold(s, t string) bool {
+	if len(s) != len(t) {
+		return false
+	}
+	for i := range len(s) {
+		if lowerASCII(s[i]) != lowerASCII(t[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func lowerASCII(c byte) byte {
+	if 'A' <= c && c <= 'Z' {
+		return c + ('a' - 'A')
+	}
+	return c
 }
 
 // isValidator reports whether name is If-None-Match or If-Modified-Since, however

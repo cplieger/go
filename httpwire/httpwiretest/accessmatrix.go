@@ -40,20 +40,23 @@ type Credential struct {
 	Kind   CredentialKind
 }
 
-// Expect answers the code guard refuses c with on a row whose Access is a,
-// or "" where the guard admits c. The guard's owner writes it from the
-// guard's own policy, so the matrix holds no copy of it. It refuses None and
-// KeyInvalid on every row that is not Public: the matrix has no principal
-// to hold such an admission to.
-type Expect func(a httpwire.Access, c Credential) errcode.Code
+// Expect answers the code guard refuses c with on row, or "" where the
+// guard admits c. It gets the derived row, its Access and PersonActions
+// among them. The guard's owner writes it from the
+// guard's own policy, so the matrix holds no copy of it. It refuses None
+// and KeyInvalid on every row that is not Public: the matrix has no
+// principal to hold such an admission to.
+type Expect func(row *httpwire.Endpoint, c Credential) errcode.Code
 
 // AccessMatrix builds an API of table with guard, which must be a
 // ShapeGuard, and opts, each row bound to a stub (an adapter's rows
 // included, on copies of its adapters), and serves each row once
 // per credential over HTTPS. It fails t, naming the row and the credential,
-// wherever the answer is not the code expect gives for the row's Access,
+// wherever the answer is not the code expect gives for the row,
 // or the guard does not admit the credential's principal where expect
-// admits it, or the binder then refuses that principal. A table New
+// admits it, or the binder then refuses that principal. Each request is
+// marked as passed by httpserver's gate (httpserver.WithTestAuthority), so
+// a cookie or mutual-TLS table's write reaches the guard. A table New
 // refuses fails t at once.
 func AccessMatrix(t testing.TB, table *httpwire.Table, guard httpwire.Guard, creds []Credential, expect Expect, opts ...httpwire.Option) {
 	t.Helper()
@@ -183,14 +186,17 @@ var wildcard = regexp.MustCompile(`\{[^}]*\}`)
 // cell serves ep once as c and checks the answer.
 func (m *matrix) cell(ep *httpwire.Endpoint, c Credential) {
 	m.t.Helper()
-	path := wildcard.ReplaceAllString(wirelink.FullPath(m.prefix, ep), "x")
-	r := c.Apply(httptest.NewRequestWithContext(httpserver.WithTestAuthority(m.t.Context(), "example.com"), ep.Method, "https://example.com"+path, nil))
-	m.accountExpect(ep, c, r)
+	r := m.request(ep, c)
 	m.ran = nil
 	rec := httptest.NewRecorder()
 	m.api.ServeHTTP(rec, r)
 	at := fmt.Sprintf("httpwiretest: row %q: %s", ep.Name, c.Name)
-	want := m.want(ep.Access, c)
+	// A copy, so an Expect cannot rewrite the row later cells serve: the
+	// Access, its Schemes included, reaches the guard again.
+	row := *ep
+	row.Access.Schemes = slices.Clone(ep.Access.Schemes)
+	row.PersonActions = slices.Clone(ep.PersonActions)
+	want := m.want(&row, c)
 	if want == "" && ep.Access.Class != httpwire.Public && (c.Kind == None || c.Kind == KeyInvalid) {
 		m.t.Errorf("%s: Expect admits it on a row that is not Public; the matrix has no principal for it", at)
 		return
@@ -217,6 +223,16 @@ func (m *matrix) cell(ep *httpwire.Endpoint, c Credential) {
 	case rec.Code != spec.Status || got != want:
 		m.t.Errorf("%s answered %d %s, want %d %s", at, rec.Code, got, spec.Status, want)
 	}
+}
+
+// request is the request cell serves ep with as c: marked as passed by
+// httpserver's gate, so a write of a cookie or mutual-TLS table reaches
+// the guard, and a session's write names its account.
+func (m *matrix) request(ep *httpwire.Endpoint, c Credential) *http.Request {
+	path := wildcard.ReplaceAllString(wirelink.FullPath(m.prefix, ep), "x")
+	r := c.Apply(httptest.NewRequestWithContext(httpserver.WithTestAuthority(m.t.Context(), "example.com"), ep.Method, "https://example.com"+path, nil))
+	m.accountExpect(ep, c, r)
+	return r
 }
 
 // accountExpect sets the Account-Expect a client sends with a session's

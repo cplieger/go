@@ -558,7 +558,7 @@ func assertNotOwned(t *testing.T, call string, err error, name string) {
 	if !ok {
 		t.Fatalf("%s = %v, want a *NotOwnedError", call, err)
 	}
-	if no.Name != name || no.Owner != 0 || no.EUID != uidOf(os.Geteuid()) {
+	if no.Name() != name || no.Owner != 0 || no.EUID != uidOf(os.Geteuid()) {
 		t.Errorf("%s: NotOwnedError = %+v, want {Name: %s, Owner: 0, EUID: %d}", call, *no, name, uidOf(os.Geteuid()))
 	}
 }
@@ -642,7 +642,7 @@ func TestModeNotStoredError_CarriesBothModesEnforceModeCompared(t *testing.T) {
 	if !ok {
 		t.Fatalf("EnforceMode = %v, want a *ModeNotStoredError", err)
 	}
-	if mn.Name != path || mn.Requested != os.ModeSetgid|0o600 || mn.Stored != 0o600 || stored != 0o600 {
+	if mn.Name() != path || mn.Requested != os.ModeSetgid|0o600 || mn.Stored != 0o600 || stored != 0o600 {
 		t.Errorf("ModeNotStoredError = %+v, stored %v; want {Name: %s, Requested: setgid 0600, Stored: 0600}", *mn, stored, path)
 	}
 	want := "filesafe: filesystem did not store the requested mode: asked for 02600, filesystem stored 0600"

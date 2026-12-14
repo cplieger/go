@@ -50,6 +50,7 @@ var (
 	peerUID   = socketPeerUID
 	now       = time.Now
 	probeDial = (&net.Dialer{}).DialContext
+	chmod     = os.Chmod
 )
 
 // Listen creates c.Path's directory at 0700 if missing or proves an existing
@@ -86,8 +87,10 @@ func Listen(c Config) (net.Listener, error) {
 	// The socket is born with the umask's mode; the window before this chmod
 	// reaches no other non-root uid because the directory is already 0700 and
 	// ours, and Accept refuses root like any other uid but the server's.
-	if err := os.Chmod(path, 0o600); err != nil {
-		return nil, errors.Join(fmt.Errorf("ownersock: chmod socket: %w", err), ul.Close())
+	if err := chmod(path, 0o600); err != nil {
+		// A listener bound a line earlier has nothing to report on Close.
+		_ = ul.Close()
+		return nil, &opError{op: "setting the socket's mode", err: err}
 	}
 	logger := c.Logger
 	if logger == nil {
@@ -134,7 +137,7 @@ func bind(path string) (*net.UnixListener, error) {
 func listenUnix(path string) (*net.UnixListener, error) {
 	ul, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
 	if err != nil {
-		return nil, fmt.Errorf("ownersock: %w", err)
+		return nil, &opError{op: "binding the socket", err: err}
 	}
 	return ul, nil
 }
@@ -149,7 +152,7 @@ func removeDeadSocket(path string) error {
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("ownersock: %w", err)
+		return &opError{op: "reading the socket path", err: err}
 	}
 	if fi.Mode().Type() != fs.ModeSocket {
 		return fmt.Errorf("ownersock: the socket path is a %s, not a socket; refusing to replace it", fileKind(fi.Mode()))
@@ -164,28 +167,43 @@ func removeDeadSocket(path string) error {
 	case errors.Is(err, syscall.ENOENT):
 		return nil
 	case !errors.Is(err, syscall.ECONNREFUSED):
-		return &probeError{err: err}
+		return &opError{op: "probing the socket", err: err}
 	}
 	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("ownersock: removing a dead socket: %w", err)
+		return &opError{op: "removing a dead socket", err: err}
 	}
 	return nil
 }
 
-// probeError is the failure of the dial that asks whether a socket left at
-// the path still has a server behind it. Its message renders the operating
-// system's reason and never the path or the dial error's own text, which
-// names it; the cause stays matchable with errors.Is.
-type probeError struct{ err error }
-
-func (e *probeError) Error() string {
-	if reason := osReason(e.err); reason != "" {
-		return "ownersock: probing the socket: " + reason
-	}
-	return "ownersock: probing the socket failed"
+// opError is a failed operation on the socket path. Its message renders the
+// operation and the operating system's reason, never the path or the cause's
+// own text, which names it; the cause stays matchable with errors.Is.
+type opError struct {
+	err error
+	op  string
 }
 
-func (e *probeError) Unwrap() error { return e.err }
+func (e *opError) Error() string {
+	if reason := osReason(e.err); reason != "" {
+		return "ownersock: " + e.op + ": " + reason
+	}
+	return "ownersock: " + e.op + " failed"
+}
+
+func (e *opError) Unwrap() error { return e.err }
+
+// withoutAddr returns a *net.OpError with its addresses dropped, so its
+// text names the operation and the cause but not the socket path. It stays
+// a *net.OpError with the same Op, because net/http reads one directly to
+// tell a peer's reset from a malformed request and to retry a temporary
+// Accept; every other error, io.EOF included, is returned as it is.
+func withoutAddr(err error) error {
+	oe, ok := err.(*net.OpError) //nolint:errorlint // net returns the *net.OpError itself, and only that shape names an address
+	if !ok {
+		return err
+	}
+	return &net.OpError{Op: oe.Op, Net: oe.Net, Err: oe.Err}
+}
 
 func fileKind(m fs.FileMode) string {
 	switch m.Type() {
@@ -218,11 +236,11 @@ func (l *listener) Accept() (net.Conn, error) {
 	for {
 		c, err := l.ul.AcceptUnix()
 		if err != nil {
-			return nil, err
+			return nil, withoutAddr(err)
 		}
 		uid, err := l.peerUID(c)
 		if err == nil && uid == l.uid {
-			return &conn{UnixConn: c, uid: uid}, nil
+			return &conn{c: c, uid: uid}, nil
 		}
 		if err != nil {
 			uid = -1
@@ -234,7 +252,7 @@ func (l *listener) Accept() (net.Conn, error) {
 }
 
 // Close stops the listener and removes the socket file.
-func (l *listener) Close() error { return l.ul.Close() }
+func (l *listener) Close() error { return withoutAddr(l.ul.Close()) }
 
 // Addr is the socket's address.
 func (l *listener) Addr() net.Addr { return l.ul.Addr() }
@@ -269,11 +287,32 @@ func (l *listener) warn(uid int, cause error) {
 	l.log.Warn("ownersock: refused a connection from another user", args...)
 }
 
-// conn is a connection Accept peer-checked; ConnContext recognises it.
+// conn is a connection Accept peer-checked; ConnContext recognises it. It is
+// a net.Conn and the closeWriter net/http asserts, and no more: a
+// *net.UnixConn method it promoted would return an error naming the path.
+// Every method that returns an error drops its addresses.
 type conn struct {
-	*net.UnixConn
+	c   *net.UnixConn
 	uid int
 }
+
+func (c *conn) Read(p []byte) (int, error) {
+	n, err := c.c.Read(p)
+	return n, withoutAddr(err)
+}
+
+func (c *conn) Write(p []byte) (int, error) {
+	n, err := c.c.Write(p)
+	return n, withoutAddr(err)
+}
+
+func (c *conn) Close() error                       { return withoutAddr(c.c.Close()) }
+func (c *conn) CloseWrite() error                  { return withoutAddr(c.c.CloseWrite()) }
+func (c *conn) SetDeadline(t time.Time) error      { return withoutAddr(c.c.SetDeadline(t)) }
+func (c *conn) SetReadDeadline(t time.Time) error  { return withoutAddr(c.c.SetReadDeadline(t)) }
+func (c *conn) SetWriteDeadline(t time.Time) error { return withoutAddr(c.c.SetWriteDeadline(t)) }
+func (c *conn) LocalAddr() net.Addr                { return c.c.LocalAddr() }
+func (c *conn) RemoteAddr() net.Addr               { return c.c.RemoteAddr() }
 
 type peerKey struct{}
 

@@ -74,7 +74,7 @@ func ResolveClient(r *http.Request, trusted ...netip.Prefix) ClientResolution {
 // only a trusted peer's request reaches it.
 func forwardedHTTPS(h http.Header) bool {
 	v := h.Values("X-Forwarded-Proto")
-	return len(v) == 1 && strings.EqualFold(strings.TrimSpace(v[0]), "https")
+	return len(v) == 1 && equalASCIIFold(strings.Trim(v[0], " \t"), "https")
 }
 
 // ClientIP returns ResolveClient's IP as text, for a log line or a rate-limit

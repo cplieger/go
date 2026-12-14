@@ -338,6 +338,17 @@ func TestDeferredAnswersReserve(t *testing.T) {
 		}).Bind(t.Context(), secret("key-a"))
 		refusedUntil(t, b.Call(t.Context(), callgate.Background, returns(wrapped())), "upstream_reserve", time.Time{})
 	})
+	inBubble(t, "cause_holding_a_sentinel", func(t *testing.T) {
+		b := newGate(t, newStore()).Bind(t.Context(), secret("key-a"))
+		err := b.Call(t.Context(), callgate.Background, returns(errors.Join(deferred, clientErr, callgate.ErrHeld)))
+		refusal(t, err, "upstream_reserve")
+		if !errors.Is(err, callgate.ErrReserve) || !errors.Is(err, clientErr) || errors.Is(err, callgate.ErrHeld) {
+			t.Errorf("err = %v, want it to match ErrReserve and the client's error, never the ErrHeld inside it", err)
+		}
+		if _, ok := errors.AsType[*upErr](err); !ok {
+			t.Errorf("err = %v, want the client's error still found by errors.As", err)
+		}
+	})
 }
 
 // poolRow is the part of a PoolState a test compares.

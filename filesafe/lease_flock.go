@@ -202,7 +202,7 @@ func (a leaseAttempt) stat() (os.FileInfo, error) {
 	fi, err := a.dir.Lstat(a.base)
 	switch {
 	case errors.Is(err, syscall.ELOOP):
-		return nil, &NameError{Name: a.name, Class: ErrSymlinkTarget, Err: err}
+		return nil, &NameError{name: new(a.name), Class: ErrSymlinkTarget, cause: holdCause(err)}
 	case err != nil:
 		return nil, a.leafErr(err)
 	case fi.Mode()&os.ModeSymlink != 0:
@@ -267,7 +267,7 @@ func (a leaseAttempt) openRefusal(err error, before os.FileInfo) error {
 		return notRegular(a.name, fi.Mode())
 	}
 	if oerr := ownerErr(fi, a.name); oerr != nil {
-		return &NameError{Name: a.name, Class: oerr, Err: err}
+		return &NameError{name: new(a.name), Class: oerr, cause: holdCause(err)}
 	}
 	return a.leafErr(err)
 }
@@ -278,9 +278,9 @@ func (a leaseAttempt) openRefusal(err error, before os.FileInfo) error {
 // waiting form retries instead of stopping on what is evidence of a race.
 func (a leaseAttempt) symlinkRefusal(err error, before os.FileInfo) error {
 	if before.Mode()&os.ModeSymlink != 0 {
-		return &NameError{Name: a.name, Class: ErrSymlinkTarget, Err: err}
+		return &NameError{name: new(a.name), Class: ErrSymlinkTarget, cause: holdCause(err)}
 	}
-	return &NameError{Name: a.name, Class: ErrSymlinkTarget, Err: fmt.Errorf("%w: %w", ErrRaced, err)}
+	return &NameError{name: new(a.name), Class: ErrSymlinkTarget, cause: holdCause(fmt.Errorf("%w: %w", ErrRaced, err))}
 }
 
 // replaced reports ErrRaced when base no longer holds the file the attempt
@@ -311,7 +311,7 @@ func (a leaseAttempt) leafErr(err error) error {
 func (a leaseAttempt) create() (*os.File, bool, error) {
 	f, tmp, err := a.createTemp()
 	if err != nil {
-		return nil, false, &NameError{Name: a.name, Detail: "create the lock file", Err: err}
+		return nil, false, &NameError{name: new(a.name), Detail: "create the lock file", cause: holdCause(err)}
 	}
 	defer func() { _ = a.dir.Remove(tmp) }()
 	if _, err = enforceMode(f, lockFileMode); err != nil {
@@ -435,7 +435,7 @@ func (a leaseAttempt) sameAtName(fi os.FileInfo) error {
 
 // raced names a refusal a retry can cure, keeping cause matchable.
 func (a leaseAttempt) raced(what string, cause error) error {
-	return &NameError{Name: a.name, Class: ErrRaced, Detail: what, Err: cause}
+	return &NameError{name: new(a.name), Class: ErrRaced, Detail: what, cause: holdCause(cause)}
 }
 
 // flockNonBlocking takes flock(2) with LOCK_NB, retrying EINTR. A lock held
@@ -456,9 +456,9 @@ func flockNonBlocking(f *os.File, name string, shared bool) error {
 			return errLeaseBusy
 		default:
 			return &NameError{
-				Name:   name,
+				name:   new(name),
 				Detail: "flock the lock file",
-				Err:    &fs.PathError{Op: "flock", Path: name, Err: err},
+				cause:  holdCause(&fs.PathError{Op: "flock", Path: name, Err: err}),
 			}
 		}
 	}

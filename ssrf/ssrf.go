@@ -504,7 +504,7 @@ func normalizeHostForValidation(host string) (string, *Error) {
 	// space anyway (it is not a legal host byte), so this is a compatibility
 	// affordance for a padded but otherwise well-formed host, not a security
 	// measure. Interior whitespace is left for that gate to refuse.
-	host = strings.TrimSpace(host)
+	host = strings.Trim(host, " \t\n\v\f\r")
 
 	// A single trailing dot is the root label, and RFC 1034 presentation syntax
 	// admits it: "example.com." and "example.com" name the same node, and WHATWG

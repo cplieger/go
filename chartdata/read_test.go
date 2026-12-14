@@ -158,7 +158,7 @@ func TestFrameReadRefusals(t *testing.T) {
 	beforeYear0 := time.Date(-1, 12, 31, 0, 0, 0, 0, time.UTC)
 	farZone := readAt.In(time.FixedZone("", 24*3600))
 	runRefusals(t, []refusalCase{
-		{name: "frameUnknownState", rule: chartdata.RuleRead, field: "read.state", build: frame(whole.Cut("stale", ""))},
+		{name: "frameUnknownState", rule: chartdata.RuleRead, field: "read.state", build: frame(whole.Cut(callerText, ""))},
 		{name: "frameCompleteWithReason", rule: chartdata.RuleRead, field: "read.reason", build: frame(whole.Cut(measure.ReadComplete, "rate_limited"))},
 		{name: "frameReasonUppercase", rule: chartdata.RuleRead, field: "read.reason", build: frame(whole.Cut(measure.ReadPartial, "Rate_limited"))},
 		{name: "frameReasonDash", rule: chartdata.RuleRead, field: "read.reason", build: frame(whole.Cut(measure.ReadPartial, "rate-limited"))},
