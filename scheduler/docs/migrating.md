@@ -2,6 +2,16 @@
 
 This page lists, newest first, what each release of scheduler asks you to change. A release not listed here needs no change on your side.
 
+## Upgrading to v3.0.0-dev.13
+
+`CommandRunner` now returns a `*scheduler.Command` in place of an `*exec.Cmd`. The child always leads its own process group, and the `Command` stops that whole group, SIGTERM then SIGKILL after the grace, when the context ends and again after the child exits. Make these edits in order:
+
+1. Change `*exec.Cmd` to `*scheduler.Command` in every signature and test fake that holds a `CommandRunner`'s result. A fake builds its `Command` with `scheduler.NewCommandRunner(scheduler.DefaultGrace)(ctx, name, args...)` in place of `exec.CommandContext`.
+2. Replace an `.Output()` call with a `bytes.Buffer` set as `Stdout` and a `Run`, and `cmd.ProcessState.ExitCode()` with `cmd.ExitCode()`. `Command` keeps only `Stdin`, `Stdout`, `Stderr` and `Env`, with `Start`, `Wait`, `Run` and `ExitCode`.
+3. Delete any wrapper that sets `SysProcAttr.Setpgid` or replaces `Cancel` with a signal to the process group, and any group stop of your own after `Wait`. The `Command` does both.
+4. Read a timeout from `Wait`'s error with `errors.Is(err, context.DeadlineExceeded)` instead of reading `ctx.Err()` after `Wait`. The context can end while `Wait` stops leftovers of a child that exited in time, and the error names it only when the context stopped the child. `Wait` returns within two graces of the child's exit or of the context's SIGTERM, and within three after an exit the context did not cause when a leftover holds a pipe the `Command` copies, so budget a run's shutdown for that.
+5. Treat an error matching `scheduler.ErrGroupSurvived` as a process group that outlived its stop. It matches whatever ended the child, a clean exit, a failed exit or a cancel, so check it before you classify the exit. `errors.Unwrap` on it returns the rest of `Wait`'s error, nil for a clean exit, so you can still classify the exit.
+
 ## Upgrading to v3.0.0-dev.12
 
 The executor's `job panicked` ERROR line now carries `slogx.PanicAttrs`'s attributes in place of `frames`: `panic_type`, the panic value's Go type, and `stack`, one string with a function name and a file position per frame. The file position is the full source path a build records, so build with `-trimpath` where the build machine's paths must not reach a log. Make this edit:
