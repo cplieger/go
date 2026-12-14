@@ -88,6 +88,24 @@ func TestCheckSVG(t *testing.T) {
 			})
 		}
 	})
+	// oksvg applies an element's attributes and style declarations in
+	// attribute order, while a browser gives style precedence, so a property
+	// set both ways draws one way in the PNGs and another in the SVG.
+	t.Run("RefusesAPropertySetTwice", func(t *testing.T) {
+		t.Parallel()
+		for _, tc := range []struct{ file, what string }{
+			{"both-fill.svg", "<path> sets fill"},
+			{"both-stroke.svg", "<path> sets stroke"},
+		} {
+			t.Run(tc.file, func(t *testing.T) {
+				t.Parallel()
+				for _, mark := range []bool{true, false} {
+					err := checkSVG("Brand.Tile", "brand/"+tc.file, readBrand(t, tc.file), mark)
+					assertSVGError(t, err, []string{"Brand.Tile", tc.file, tc.what, "both as an attribute and in its style"})
+				}
+			})
+		}
+	})
 	t.Run("NotSVGFile", func(t *testing.T) {
 		t.Parallel()
 		err := checkSVG("Brand.Mark", "brand/mark.png", readBrand(t, "mark.svg"), true)

@@ -140,6 +140,31 @@ func checkSVGElement(se xml.StartElement, mark bool) error {
 			return err
 		}
 	}
+	return checkSetOnce(se)
+}
+
+// checkSetOnce refuses a property set both as an attribute and in the style
+// attribute: oksvg applies them in attribute order, last one winning, while a
+// browser ranks a presentation attribute below every style declaration
+// (https://www.w3.org/TR/SVG2/styling.html#PresentationAttributes), so the
+// PNGs and the SVG tab icon would draw the element differently.
+func checkSetOnce(se xml.StartElement) error {
+	attrs := map[string]bool{}
+	for _, a := range se.Attr {
+		if a.Name.Space == "" && !strings.EqualFold(a.Name.Local, styleAttr) {
+			attrs[strings.ToLower(a.Name.Local)] = true
+		}
+	}
+	for _, a := range se.Attr {
+		if !strings.EqualFold(a.Name.Local, styleAttr) {
+			continue
+		}
+		for name := range styleDeclarations(a.Value) {
+			if attrs[name] {
+				return fmt.Errorf("<%s> sets %s both as an attribute and in its style; set it once", se.Name.Local, name)
+			}
+		}
+	}
 	return nil
 }
 
