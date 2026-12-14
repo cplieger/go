@@ -66,14 +66,17 @@ func value[T any](obj map[string]json.RawMessage, key string) T {
 	return v
 }
 
-// ReadSessionRecord reads sessionDir's session.json the way kiro-cli loads it, then [DecodeSessionRecord]. sessionDir
-// must be an absolute path to a real directory, not a link; session.json must be a regular file, not a link, of at
-// most [MaxSessionRecordBytes]. A FIFO in its place does not block the read. A missing directory or record matches
+// ReadSessionRecord reads sessionDir's session.json, then [DecodeSessionRecord]. sessionDir must be an absolute path
+// to a real directory, not a link; session.json must be a regular file, not a link, of at most
+// [MaxSessionRecordBytes]. A FIFO in its place does not block the read. The directories above sessionDir are not
+// checked: [SessionDirs] skips a linked bucket, while kiro-cli also refuses one. A missing directory or record matches
 // fs.ErrNotExist, and a link to nothing does not. Errors carry a fixed reason and at most an errno, never the path.
 func ReadSessionRecord(ctx context.Context, sessionDir string) (SessionRecord, error) {
 	if !filepath.IsAbs(sessionDir) {
 		return SessionRecord{}, errSessionDirNotAbs
 	}
+	// Lstat follows a link before a trailing "/" or "/.", so the path is cleaned first.
+	sessionDir = filepath.Clean(sessionDir)
 	fi, err := os.Lstat(sessionDir)
 	if err != nil {
 		return SessionRecord{}, fail("session directory unreadable", err)

@@ -12,7 +12,7 @@ kirocli is built for code that turns a session id from outside into a path in ki
 
 - `ParseSessionID` is the only way to build a `SessionID`, and every function that joins an id into a path takes one.
 - It admits `sess_` and then one or more of `A-Z`, `a-z`, `0-9`, `-` and `_`, at most 255 bytes, the longest name a directory entry can have. So `sess_../..` never becomes a path.
-- `ReadSessionRecord` reads a `session.json` as kiro-cli loads it. It refuses a link, and a FIFO does not block it.
+- `ReadSessionRecord` refuses a linked session directory and a linked or non-regular `session.json`, without blocking on a FIFO. `SessionDirs`, not it, checks the bucket.
 - `Env.RuntimeRoot` picks the runtime directory in the order kiro-cli tries them, `lib/kiro-cli` beside the binary included.
 - Every error carries a fixed reason and at most an errno, never a path or an id.
 

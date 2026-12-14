@@ -50,7 +50,10 @@ func TestReadSessionRecord_links(t *testing.T) {
 		if err := os.Symlink(target, dir); err != nil {
 			t.Fatal(err)
 		}
-		refused(t, dir)
+		// The kernel follows a link before a trailing "/" or "/.", so each spelling must be refused too.
+		for _, suffix := range []string{"", "/", "/.", "/./"} {
+			t.Run("suffix "+suffix, func(t *testing.T) { refused(t, dir+suffix) })
+		}
 	})
 }
 
