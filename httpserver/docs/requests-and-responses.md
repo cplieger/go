@@ -66,13 +66,13 @@ The remediation is empty here because `has_dependents` is the app's own code, ou
 | Code | Status | `NoEffect` | Answered by |
 | --- | --- | --- | --- |
 | `internal_error` | 500 | no | `Recoverer`, with the message `internal error` |
-| `not_found` | 404 | no | `NotFound`, `SPA`, `OutagePage`, the ops listener |
-| `method_not_allowed` | 405 | no | `MethodNotAllowed`, `RequireMethod`, `SPA`, `OutagePage`, the ops listener |
-| `bad_request` | 400 | no | `DecodeBody` |
-| `loopback_only` | 403 | no | `LoopbackOnly` |
+| `not_found` | 404 | yes | `NotFound`, `SPA`, `OutagePage`, the ops listener |
+| `method_not_allowed` | 405 | no | `MethodNotAllowed`, `RequireMethod`, `SPA`, `OutagePage`, the ops listener; the helpers run inside a handler that may already have acted |
+| `bad_request` | 400 | no | `DecodeBody`, inside a handler that may already have acted |
+| `loopback_only` | 403 | yes | `LoopbackOnly` |
 | `too_many_auth_failures` | 429 | yes | `FailedAuthRateLimit` |
 | `rate_limited` | 429 | yes | `RateLimiter`, `KeyedRateLimiter` |
-| `host_not_allowed` | 403 | no | `HostPolicy`, the ops listener, the gates |
+| `host_not_allowed` | 403 | yes | `HostPolicy`, the ops listener, the gates |
 | `timeout` | 503 | no | `RouteTimeout`, whose handler may still commit after the 503 |
 | `ui_unbuilt` | 503 | no | `SPA` with no bundle |
 | `cross_origin_refused` | 403 | yes | `CrossOrigin` |

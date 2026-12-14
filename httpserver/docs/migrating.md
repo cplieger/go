@@ -2,6 +2,13 @@
 
 This page lists, newest first, what each breaking release of httpserver asks you to change. Do the edits of every release between your version and the new one, oldest first. The move from v1 is the README's [Moving from v1](../README.md#moving-from-v1) list.
 
+## Upgrading to v3.0.0-dev.39
+
+`not_found`, `loopback_only` and `host_not_allowed` now carry `NoEffect` in `CodeSpecs()` and `HostRefusalSpecs`, since httpserver writes each before any handler of yours runs. `method_not_allowed` and `bad_request` stay without it, because `MethodNotAllowed`, `RequireMethod` and `DecodeBody` run inside your handler, which may already have acted. httpserver now requires `github.com/cplieger/go/filesafe` `v1.3.0-dev.5`. Edits:
+
+1. If a test or golden of yours pins `NoEffect` false for one of the three codes, such as a wire-codes golden built from `CodeSpecs()`, set it true and regenerate it.
+2. If your own catalog redeclares one of the three codes with `NoEffect` false, set it true, or take the spec from `CodeSpecs()` or `HostRefusalSpecs` instead.
+
 ## Upgrading to v3.0.0-dev.34
 
 `RootRefusalError` keeps the key file names and the failure underneath out of its exported fields, so `json.Marshal` no longer renders them or the path the failure names. Its fingerprint fields stay. A key file owned by another uid fails with httpserver's own error, no longer a `*filesafe.NotOwnedError`; it reads `httpserver: key file <name> is owned by uid <owner>, want the effective uid <euid>`. Edits:

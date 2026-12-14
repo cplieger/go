@@ -99,7 +99,8 @@ func allowValue(allowed []string) string {
 // not support: the Allow header set to allowed (see SetAllow) and the standard
 // method_not_allowed error response. It serves a route that permits several
 // methods, from a route registered to refuse one or a method switch's default
-// branch.
+// branch. method_not_allowed carries no NoEffect: the calling handler may
+// already have acted.
 func MethodNotAllowed(w http.ResponseWriter, r *http.Request, allowed ...string) {
 	SetAllow(w, allowed...)
 	WriteError(w, r, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
@@ -108,7 +109,8 @@ func MethodNotAllowed(w http.ResponseWriter, r *http.Request, allowed ...string)
 // RequireMethod reports whether the request method equals method. On a
 // mismatch it writes the 405 via MethodNotAllowed, naming method alone, and
 // returns false. A route that permits several methods refuses the rest with
-// MethodNotAllowed instead, so its Allow header names the whole set.
+// MethodNotAllowed instead, so its Allow header names the whole set. Its 405
+// carries no NoEffect, for MethodNotAllowed's reason.
 func RequireMethod(w http.ResponseWriter, r *http.Request, method string) bool {
 	if r.Method != method {
 		MethodNotAllowed(w, r, method)
@@ -166,7 +168,8 @@ func pointsAtStruct(v any) bool {
 // DecodeBody is DecodeJSONInto at MaxJSONBody with a coded 400: on any
 // failure, an oversized body, an empty one and an unknown member included, it
 // writes a 400 error response (code "bad_request") carrying errMsg and returns
-// false; on success it returns true.
+// false; on success it returns true. bad_request carries no NoEffect: the
+// calling handler may already have acted before it decodes.
 func DecodeBody(w http.ResponseWriter, r *http.Request, v any, errMsg string) bool {
 	if err := DecodeJSONInto(w, r, v, MaxJSONBody); err != nil {
 		WriteError(w, r, http.StatusBadRequest, "bad_request", errMsg)
