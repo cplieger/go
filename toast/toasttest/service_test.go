@@ -25,8 +25,6 @@ import (
 	"github.com/cplieger/go/toast/toasttest/testdata"
 )
 
-var _ testhook.Beat = (*health.Loop)(nil)
-
 var serviceStart = time.Date(2026, time.December, 17, 9, 0, 0, 0, time.UTC)
 
 // flakyStore is a MemStore whose Update or View fails while its flag is set.

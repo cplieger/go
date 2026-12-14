@@ -2,10 +2,12 @@ package toasttest
 
 import (
 	"context"
+	"log/slog"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/cplieger/go/health/v2"
 	"github.com/cplieger/go/toast"
 	"github.com/cplieger/go/toast/internal/testhook"
 	"github.com/cplieger/go/toast/toasttest/testdata"
@@ -35,7 +37,10 @@ type harnessOptions struct {
 	// newSender, when set, builds the senders in place of the FakeSender's,
 	// for toasttest's own end-to-end cases against pushtest.
 	newSender func(webpush.Config) (testhook.Sender, error)
-	config    []func(*toast.Config)
+	// addLoop, when set, registers the loops in place of idleLoop, for
+	// toasttest's own cases that count beats.
+	addLoop func(string, health.Lease) (testhook.Beat, error)
+	config  []func(*toast.Config)
 }
 
 // WithSender makes the Harness send through f, so a test scripts its
@@ -79,7 +84,11 @@ func NewHarness(t *testing.T, table *toast.Table, clock *Clock, store toast.Stor
 	if o.newSender != nil {
 		newSender = o.newSender
 	}
-	d, err := testhook.New(h.config(table, &o), testhook.Hooks{Clock: clock.m, NewSender: newSender})
+	addLoop := idleLoop
+	if o.addLoop != nil {
+		addLoop = o.addLoop
+	}
+	d, err := testhook.New(h.config(table, &o), testhook.Hooks{Clock: clock.m, NewSender: newSender, AddLoop: addLoop})
 	if err != nil {
 		t.Fatalf("NewHarness: %v", err)
 	}
@@ -116,7 +125,7 @@ func (h *Harness) config(table *toast.Table, o *harnessOptions) toast.Config {
 		Members:      func(context.Context, string) ([]string, error) { return nil, nil },
 		FilterValues: testdata.NewOwners().FilterValues,
 		Head:         func(context.Context) (uint64, error) { return h.head.Load(), nil },
-		AddLoop:      idleLoop,
+		Loops:        h.loops(),
 	}
 	for _, fn := range o.config {
 		fn(&cfg)
@@ -174,9 +183,20 @@ func (h *Harness) subscriptionOf(endpoint string) string {
 	return id
 }
 
-// idleLoop is the Harness's Config.AddLoop: it answers a Beat whose C
+// loops answers a Loops that never runs, for Config.Loops: the Harness
+// registers the loops through idleLoop instead.
+func (h *Harness) loops() *health.Loops {
+	h.t.Helper()
+	l, err := health.NewLoops(health.NewStatus(health.WithLogger(slog.New(slog.DiscardHandler))), health.LoopsOptions{Logger: slog.New(slog.DiscardHandler)})
+	if err != nil {
+		h.t.Fatalf("NewHarness: %v", err)
+	}
+	return l
+}
+
+// idleLoop is the Harness's loop registration: it answers a lease whose C
 // never fires, since the Harness runs no goroutine.
-func idleLoop(string, toast.Lease) (toast.Beat, error) {
+func idleLoop(string, health.Lease) (testhook.Beat, error) {
 	return &fakeBeat{c: make(chan time.Time)}, nil
 }
 

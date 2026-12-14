@@ -5,16 +5,28 @@ package testhook
 
 import (
 	"context"
+	"time"
 
+	"github.com/cplieger/go/health/v2"
 	"github.com/cplieger/go/toast/internal/clock"
 	"github.com/cplieger/go/webpush"
 )
 
-// Hooks replace what production reads from the wall clock and webpush.
+// Hooks replace what production reads from the wall clock, webpush and
+// Config.Loops.
 type Hooks struct {
 	Clock clock.Clock
 	// NewSender builds the sender over one key pair in place of webpush.New.
 	NewSender func(webpush.Config) (Sender, error)
+	// AddLoop registers one loop in place of Config.Loops.Add, so a test
+	// drives or counts its beats. nil calls Config.Loops.Add.
+	AddLoop func(id string, l health.Lease) (Beat, error)
+}
+
+// Beat is the part of *health.Loop toast's loops call.
+type Beat interface {
+	C() <-chan time.Time
+	Beat()
 }
 
 // Sender is the part of *webpush.Sender toast calls.
