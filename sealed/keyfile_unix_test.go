@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -297,8 +298,7 @@ func stubGeteuid(t *testing.T, euid int) {
 }
 
 // checkRefusal checks that OpenKeyFile answered no KeyFile and an error
-// matching each of is and none of isNot, naming name and holding no hex
-// run a key line's id or key would leave.
+// matching each of is and none of isNot, as checkErr checks it.
 func checkRefusal(t *testing.T, f *KeyFile, err error, name string, is, isNot []error) {
 	t.Helper()
 	if f != nil {
@@ -308,9 +308,10 @@ func checkRefusal(t *testing.T, f *KeyFile, err error, name string, is, isNot []
 	checkErr(t, err, name, is, isNot)
 }
 
-// checkErr checks that err matches each of is and none of isNot, names
-// name and holds no hex run a key line's id or key would leave.
-func checkErr(t *testing.T, err error, name string, is, isNot []error) {
+// checkErr checks that err matches each of is and none of isNot, holds an
+// *Error whose Path is path, and that its text holds neither path nor a hex
+// run a key line's id or key would leave.
+func checkErr(t *testing.T, err error, path string, is, isNot []error) {
 	t.Helper()
 	if err == nil {
 		t.Fatal("nil error")
@@ -325,8 +326,11 @@ func checkErr(t *testing.T, err error, name string, is, isNot []error) {
 			t.Errorf("%v matches %v", err, not)
 		}
 	}
-	if msg := err.Error(); !strings.Contains(msg, name) {
-		t.Errorf("%q does not name %s", msg, name)
+	if !slices.Contains(errorPaths(err), path) {
+		t.Errorf("%v holds the paths %q, want %s", err, errorPaths(err), path)
+	}
+	if strings.Contains(err.Error(), path) {
+		t.Errorf("%q names the path %s", err, path)
 	}
 	if hexRun.MatchString(err.Error()) {
 		t.Errorf("%q holds a hex run of 32 or more", err)
@@ -488,7 +492,7 @@ func TestOpenKeyFileMissing(t *testing.T) {
 				return err
 			})
 			f, err := open(t, t.Context(), path)
-			checkRefusal(t, f, err, path, []error{ErrKeyFileChanged, tc.is}, []error{ErrUnsafeKeyFile})
+			checkRefusal(t, f, err, dir, []error{ErrKeyFileChanged, tc.is}, []error{ErrUnsafeKeyFile})
 			if _, err := os.Lstat(dir); !errors.Is(err, tc.is) {
 				t.Errorf("Lstat(the directory) = %v; want it not made again", err)
 			}
@@ -524,8 +528,8 @@ func TestOpenKeyFileMissing(t *testing.T) {
 // sticky), filesafe.OpenRegularNoFollow (a final symlink, anything not a
 // regular file, a FIFO without blocking: open(2) O_NOFOLLOW, O_NONBLOCK) and
 // filesafe.CheckPrivateDir (a directory with group or other access, or a
-// symlink). Each names the key file, and the lease taken for the read is
-// given back; a 0400 file is within 0600 and opens.
+// symlink). Each holds the refused file's path, and the lease taken for the
+// read is given back; a 0400 file is within 0600 and opens.
 func TestUnsafeKeyFile(t *testing.T) {
 	text := keyFileText(t, "one key")
 	modeFile := func(mode os.FileMode) func(t *testing.T, dir string) string {
@@ -583,8 +587,12 @@ func TestUnsafeKeyFile(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := tc.make(t, privateDir(t))
+			refused := path
+			if strings.HasPrefix(tc.name, "directory ") {
+				refused = filepath.Dir(path)
+			}
 			f, err := OpenKeyFile(t.Context(), path)
-			checkRefusal(t, f, err, path, []error{ErrUnsafeKeyFile, tc.is}, []error{ErrKeyFileFormat})
+			checkRefusal(t, f, err, refused, []error{ErrUnsafeKeyFile, tc.is}, []error{ErrKeyFileFormat})
 			if err != nil && !strings.Contains(err.Error(), tc.says) {
 				t.Errorf("%q does not say %q", err, tc.says)
 			}
@@ -700,7 +708,7 @@ func TestLstatRefused(t *testing.T) {
 		return filesafe.CheckPrivateDir(d)
 	})
 	f, err := OpenKeyFile(t.Context(), path)
-	checkRefusal(t, f, err, path, []error{ErrUnsafeKeyFile, filesafe.ErrModeTooOpen, fs.ErrPermission}, nil)
+	checkRefusal(t, f, err, dir, []error{ErrUnsafeKeyFile, filesafe.ErrModeTooOpen, fs.ErrPermission}, nil)
 	checkNoLease(t, path)
 }
 
@@ -763,7 +771,7 @@ func TestOwnerUIDs(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			stubGeteuid(t, tc.euid)
-			err := ownerModeErr("sealing.key", statInfo{st: &syscall.Stat_t{Uid: tc.uid, Mode: 0o600}})
+			err := ownerModeErr(keyFileAt("sealing.key"), statInfo{st: &syscall.Stat_t{Uid: tc.uid, Mode: 0o600}}, nil)
 			switch {
 			case tc.says == "" && err != nil:
 				t.Errorf("ownerModeErr = %v, want nil for the effective uid's file", err)

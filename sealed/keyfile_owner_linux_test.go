@@ -63,9 +63,8 @@ func TestForeignKeyDir(t *testing.T) {
 	}
 	refused := []error{ErrUnsafeKeyFile, filesafe.ErrNotOwned, fs.ErrPermission}
 	t.Run("OpenKeyFile", func(t *testing.T) {
-		path := filepath.Join(closed, "sealing.key")
-		f, err := OpenKeyFile(t.Context(), path)
-		checkRefusal(t, f, err, path, refused, nil)
+		f, err := OpenKeyFile(t.Context(), filepath.Join(closed, "sealing.key"))
+		checkRefusal(t, f, err, closed, refused, nil)
 	})
 	t.Run("Create", func(t *testing.T) {
 		dir := filepath.Join(base, "later")

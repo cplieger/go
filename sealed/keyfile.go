@@ -25,12 +25,12 @@ const maxKeyFileLen = 512
 const lockSuffix = ".lock"
 
 // errClosed is the cause Close gives a waiting Create's lease wait and the
-// answer of every write once Close began, so context.Cause tells Close
-// apart from the caller's own deadline.
+// class of every write's answer once Close began, so context.Cause tells
+// Close apart from the caller's own deadline.
 var errClosed = fmt.Errorf("sealed: %w", fs.ErrClosed)
 
 // errNoPath is every write's answer on the zero KeyFile.
-var errNoPath = fmt.Errorf("sealed: key file path: %w", filesafe.ErrEmptyPath)
+var errNoPath error = keyFileAt("").err(nil, "", filesafe.ErrEmptyPath)
 
 // errRotationPending is rotate's answer while the KeyFile holds a previous
 // key.
@@ -178,7 +178,7 @@ func WithLongestTTL(d time.Duration) KeyFileOption {
 // caller that keeps running hands its stores a nil *Sealer, holding no key.
 func OpenKeyFile(ctx context.Context, path string, opts ...KeyFileOption) (*KeyFile, error) {
 	if err := filesafe.ValidatePath(path); err != nil {
-		return nil, fmt.Errorf("sealed: key file path: %w", err)
+		return nil, keyFileAt(path).err(nil, "", err)
 	}
 	path = filepath.Clean(path)
 	if platformRefusal != "" {
@@ -209,7 +209,7 @@ func (st *fileState) open(ctx context.Context, path string) error {
 	}
 	dir := filepath.Dir(path)
 	if err := checkPrivateDir(dir); err != nil {
-		return unlessGone(path, err, pathErr(path, err))
+		return unlessGone(path, err, pathErr(keyDirAt(dir), err))
 	}
 	root, err := os.OpenRoot(dir)
 	if err != nil {
@@ -241,12 +241,12 @@ func (st *fileState) open(ctx context.Context, path string) error {
 func openRing(ctx context.Context, root *os.Root, path string) (r *ring, at os.FileInfo, err error) {
 	dir := filepath.Dir(path)
 	if err = checkPrivateDir(dir); err != nil {
-		return nil, nil, unlessGone(path, err, pathErr(path, err))
+		return nil, nil, unlessGone(path, err, pathErr(keyDirAt(dir), err))
 	}
 	if err = checkPinned(root, dir); err != nil {
 		return nil, nil, unlessGone(path, err, err)
 	}
-	b := readKeyBytes(ctx, root, path)
+	b := readKeyBytes(ctx, root, keyFileAt(path))
 	if b.absent() {
 		return nil, nil, nil
 	}
@@ -266,7 +266,7 @@ func lstatErr(path string, err error) error {
 	if derr := dirRefusal(filepath.Dir(path), err); derr != nil {
 		return derr
 	}
-	return pathErr(path, err)
+	return pathErr(keyFileAt(path), err)
 }
 
 // unlessGone answers keyDirGone's verdict, nil for a missing key file, for
@@ -295,9 +295,9 @@ func keyDirGone(path string, err error) error {
 	case derr == nil:
 		return nil
 	case noDir(derr):
-		return fmt.Errorf("%w: %s: its directory is gone: %w", ErrKeyFileChanged, path, err)
+		return keyDirAt(dir).err(ErrKeyFileChanged, "gone", err)
 	}
-	return pathErr(dir, derr)
+	return pathErr(keyDirAt(dir), derr)
 }
 
 // rootErr maps err, os.OpenRoot's error for the key directory dir: the
@@ -306,9 +306,9 @@ func keyDirGone(path string, err error) error {
 // (os.newRoot's "not a directory", no errno), else the open's error.
 func rootErr(dir string, err error) error {
 	if derr := checkPrivateDir(dir); refused(derr) {
-		return pathErr(dir, derr)
+		return pathErr(keyDirAt(dir), derr)
 	}
-	return pathErr(dir, err)
+	return pathErr(keyDirAt(dir), err)
 }
 
 // noDir reports whether err, a lookup's error, says the path names no
@@ -330,25 +330,26 @@ func noDir(err error) bool {
 // directory. A lookup that finds nothing answers its error (noDir), any
 // other failed step its own.
 func checkPinned(root *os.Root, dir string) error {
+	at := keyDirAt(dir)
 	fi, err := os.Lstat(dir)
 	if err != nil {
-		return pathErr(dir, err)
+		return pathErr(at, err)
 	}
 	if fi.Mode()&fs.ModeSymlink != 0 {
-		return pathErr(dir, filesafe.ErrSymlinkTarget)
+		return pathErr(at, filesafe.ErrSymlinkTarget)
 	}
 	pinned, err := root.Stat(".")
 	if err != nil {
-		return pathErr(dir, err)
+		return pathErr(at, err)
 	}
 	if !os.SameFile(fi, pinned) {
 		if derr := checkPrivateDir(dir); refused(derr) {
-			return pathErr(dir, derr)
+			return pathErr(at, derr)
 		}
-		return fmt.Errorf("%w: %s: %w", ErrKeyFileChanged, dir, errOtherDir)
+		return at.err(ErrKeyFileChanged, "", errOtherDir)
 	}
 	if err := filesafe.CheckPrivateDirInRoot(root, "."); err != nil {
-		return pathErr(dir, err)
+		return pathErr(at, err)
 	}
 	return nil
 }
@@ -361,7 +362,7 @@ func movedErr(path string, err error) error {
 	case errors.Is(err, errOtherDir):
 		return err
 	case noDir(err):
-		return fmt.Errorf("%w: %s: missing: %w", ErrKeyFileChanged, path, err)
+		return keyDirAt(filepath.Dir(path)).err(ErrKeyFileChanged, "missing", err)
 	}
 	return nil
 }
@@ -375,48 +376,48 @@ type keyBytes struct {
 	err     error
 	refused error
 	fi      os.FileInfo
-	path    string
+	at      place
 	data    []byte
 }
 
 // readKeyBytes is the read sequence of every open and write, for the key
-// file at path, through root, path's directory: the file opened without
+// file at names, through root, that file's directory: the file opened without
 // following a final symlink, the open descriptor's owner and mode, then at
 // most maxKeyFileLen bytes of that descriptor, as many as its fstat
 // reported. A missing file is an error matching fs.ErrNotExist.
-func readKeyBytes(ctx context.Context, root *os.Root, path string) keyBytes {
-	return readBytes(ctx, root, path, maxKeyFileLen)
+func readKeyBytes(ctx context.Context, root *os.Root, at place) keyBytes {
+	return readBytes(ctx, root, at, maxKeyFileLen)
 }
 
 // readBytes is readKeyBytes for a file of at most limit bytes.
-func readBytes(ctx context.Context, root *os.Root, path string, limit int64) keyBytes {
-	b := keyBytes{path: path}
-	name := filepath.Base(path)
+func readBytes(ctx context.Context, root *os.Root, at place, limit int64) keyBytes {
+	b := keyBytes{at: at}
+	name := filepath.Base(at.path)
 	f, fi, err := openRegularInRoot(root, name)
 	if errors.Is(err, fs.ErrPermission) {
 		b.fi, _ = root.Lstat(name) // a failed Lstat leaves nil, which shows nothing
-		b.err = unreadableErr(path, b.fi, err)
+		b.err = unreadableErr(at, b.fi, err)
 		return b
 	}
 	if err != nil {
-		b.err = pathErr(path, err)
+		b.err = pathErr(at, err)
 		return b
 	}
 	defer func() { _ = f.Close() }() // opened read-only: a failed close loses nothing
 	b.fi = fi
-	b.refused = ownerModeErr(path, fi)
+	b.refused = ownerModeErr(at, fi, nil)
 	data, err := filesafe.ReadBoundedFile(ctx, f, limit)
 	switch {
 	case errors.Is(err, filesafe.ErrFileTooLarge):
-		b.err = fmt.Errorf("%w: %s: %w", ErrKeyFileFormat, path, err)
+		b.err = at.err(ErrKeyFileFormat, "", err)
 	case err != nil:
-		b.err = pathErr(path, err)
+		b.err = pathErr(at, err)
 	case int64(len(data)) < fi.Size():
 		// A file cut short after the open: what was read may itself parse,
 		// a key file whose previous key is gone.
-		b.err = fmt.Errorf("sealed: %s: %w", path, io.ErrUnexpectedEOF)
+		b.err = at.err(nil, "", io.ErrUnexpectedEOF)
 	case int64(len(data)) > fi.Size():
-		b.err = fmt.Errorf("sealed: %s: changed during the read", path)
+		b.err = at.err(nil, "changed during the read", nil)
 	default:
 		b.data = data
 	}
@@ -438,7 +439,7 @@ func (b *keyBytes) ring() (*ring, error) {
 	case b.err != nil:
 		return nil, b.err
 	}
-	return parseKeyFile(b.path, b.data)
+	return parseKeyFile(b.at, b.data)
 }
 
 // other reports whether err, why b holds no ring, shows a file other than
@@ -451,7 +452,7 @@ func (b *keyBytes) other(err error, w *pendingWrite) bool {
 	case !sameFile(b.fi, w.at):
 		return true
 	case b.refused != nil && b.err == nil:
-		r, perr := parseKeyFile(b.path, b.data)
+		r, perr := parseKeyFile(b.at, b.data)
 		return perr != nil || r.ids() != w.ring.ids()
 	}
 	return errors.Is(err, ErrKeyFileFormat) || errors.Is(err, filesafe.ErrSymlinkTarget) || errors.Is(err, filesafe.ErrNotRegular)
@@ -481,13 +482,13 @@ func publish(ctx context.Context, root *os.Root, path string, data []byte, mode 
 	var we *filesafe.WriteError
 	switch {
 	case errors.As(err, &we) && we.Phase == filesafe.PhaseRename:
-		err = fmt.Errorf("%w: %s: %w", ErrNotDurable, path, err)
+		err = keyFileAt(path).err(ErrNotDurable, "", err)
 	case err != nil && again:
-		return false, nil, fmt.Errorf("%w: %s: %w", ErrNotDurable, path, err)
+		return false, nil, keyFileAt(path).err(ErrNotDurable, "", err)
 	case err != nil:
-		return false, nil, fmt.Errorf("sealed: %s: %w", path, err)
+		return false, nil, keyFileAt(path).err(nil, "", err)
 	case !res.Durable:
-		err = fmt.Errorf("%w: %s", ErrNotDurable, path)
+		err = keyFileAt(path).err(ErrNotDurable, "", nil)
 	}
 	at, _ = lstatInRoot(root, name) // a failed Lstat leaves nil: unknown
 	if err == nil {
@@ -506,12 +507,12 @@ func publish(ctx context.Context, root *os.Root, path string, data []byte, mode 
 // (dirRefusal).
 func leaseErr(lockPath string, err error) error {
 	if errors.Is(err, filesafe.ErrLeaseHeld) {
-		return fmt.Errorf("%w: %s: %w", ErrKeyFileInUse, lockPath, err)
+		return lockFileAt(lockPath).err(ErrKeyFileInUse, "", err)
 	}
 	if derr := dirRefusal(filepath.Dir(lockPath), err); derr != nil {
 		return derr
 	}
-	return pathErr(lockPath, err)
+	return pathErr(lockFileAt(lockPath), err)
 }
 
 // dirRefusal is the key directory dir's refusal, wrapping err, when err
@@ -526,16 +527,16 @@ func dirRefusal(dir string, err error) error {
 	if derr == nil || errors.Is(derr, fs.ErrNotExist) {
 		return nil
 	}
-	return pathErr(dir, fmt.Errorf("%w: %w", derr, err))
+	return pathErr(keyDirAt(dir), fmt.Errorf("%w: %w", derr, err))
 }
 
-// pathErr wraps err with name, as ErrUnsafeKeyFile when it is one of
+// pathErr is the *Error for err at p, ErrUnsafeKeyFile when err is one of
 // filesafe's refusals.
-func pathErr(name string, err error) error {
+func pathErr(p place, err error) error {
 	if refused(err) {
-		return fmt.Errorf("%w: %s: %w", ErrUnsafeKeyFile, name, err)
+		return p.err(ErrUnsafeKeyFile, "", err)
 	}
-	return fmt.Errorf("sealed: %s: %w", name, err)
+	return p.err(nil, "", err)
 }
 
 // refused reports whether err is one of filesafe's refusals.
@@ -551,9 +552,9 @@ func refused(err error) bool {
 // dirErr maps an EnsurePrivateDir error for dir, a key or rotation
 // directory: a failed parent sync leaves the directory's entry where a
 // power loss can take it, with every file in it.
-func dirErr(dir string, err error) error {
+func dirErr(dir place, err error) error {
 	if errors.Is(err, filesafe.ErrParentNotSynced) {
-		return fmt.Errorf("%w: %s: %w", ErrNotDurable, dir, err)
+		return dir.err(ErrNotDurable, "", err)
 	}
 	return pathErr(dir, err)
 }
@@ -566,7 +567,7 @@ func releaseLease(l *filesafe.Lease) { _ = l.Close() }
 // unsupportedErr refuses a key file on a system without file owners, modes
 // or flock(2), where no check can keep another user out.
 func unsupportedErr(path string) error {
-	return fmt.Errorf("%w: %s: %s: %w", ErrUnsafeKeyFile, path, platformRefusal, filesafe.ErrModeUnsupported)
+	return keyFileAt(path).err(ErrUnsafeKeyFile, platformRefusal, filesafe.ErrModeUnsupported)
 }
 
 // Sealer returns the Sealer of f's keys. It reads them at each call, so it
@@ -627,7 +628,7 @@ func (f *KeyFile) Close() error {
 		return nil
 	}
 	if err := lease.Close(); err != nil {
-		return fmt.Errorf("sealed: %s: %w", f.lockPath(), err)
+		return lockFileAt(f.lockPath()).err(nil, "", err)
 	}
 	return nil
 }
@@ -664,7 +665,7 @@ func (f *KeyFile) create(ctx context.Context) error {
 	}
 	st := f.st
 	if st.src.load() != nil {
-		return fmt.Errorf("%w: %s", ErrKeyExists, f.path)
+		return keyFileAt(f.path).err(ErrKeyExists, "", nil)
 	}
 	if st.src.lease != nil {
 		if done, err := f.createAgain(ctx); done {
@@ -673,17 +674,17 @@ func (f *KeyFile) create(ctx context.Context) error {
 	}
 	dir := filepath.Dir(f.path)
 	if _, err := ensurePrivateDir(dir, quietFS); err != nil {
-		return f.unlessClosing(dirErr(dir, err))
+		return f.unlessClosing(dirErr(keyDirAt(dir), err))
 	}
 	if err := f.takeKeyDir(ctx, dir); err != nil {
 		return f.unlessClosing(err)
 	}
-	b := readKeyBytes(ctx, st.root, f.path)
+	b := readKeyBytes(ctx, st.root, keyFileAt(f.path))
 	if !b.absent() {
 		if _, err := b.ring(); err != nil {
 			return f.unlessClosing(fmt.Errorf("%w: %w", ErrKeyExists, err))
 		}
-		return f.unlessClosing(fmt.Errorf("%w: %s", ErrKeyExists, f.path))
+		return f.unlessClosing(keyFileAt(f.path).err(ErrKeyExists, "", nil))
 	}
 	return f.writeNew(ctx)
 }
@@ -714,7 +715,7 @@ func (f *KeyFile) createAgain(ctx context.Context) (done bool, err error) {
 		return true, f.write(ctx, opCreate, r, &b)
 	case rerr == nil:
 		st.pending = pendingWrite{}
-		return true, f.unlessClosing(fmt.Errorf("%w: %w: %s", ErrKeyFileChanged, ErrKeyExists, f.path))
+		return true, f.unlessClosing(fmt.Errorf("%w: %w", ErrKeyFileChanged, keyFileAt(f.path).err(ErrKeyExists, "", nil)))
 	case b.other(rerr, &st.pending):
 		st.pending = pendingWrite{}
 		return true, f.unlessClosing(fmt.Errorf("%w: %w: %w", ErrKeyFileChanged, ErrKeyExists, rerr))
@@ -742,7 +743,7 @@ func (f *KeyFile) takeKeyDir(ctx context.Context, dir string) error {
 	lease, err := f.takeLease(ctx)
 	if err == nil {
 		if err = checkPrivateDir(dir); err != nil {
-			err = pathErr(dir, err)
+			err = pathErr(keyDirAt(dir), err)
 		} else {
 			err = checkPinned(root, dir)
 		}
@@ -813,9 +814,9 @@ func (f *KeyFile) look(ctx context.Context) (b keyBytes, lost bool, err error) {
 	st := f.st
 	dir := filepath.Dir(f.path)
 	covered, cerr := leaseCovers(st.src.lease)
-	b = readKeyBytes(ctx, st.root, f.path)
+	b = readKeyBytes(ctx, st.root, keyFileAt(f.path))
 	if derr := checkPrivateDir(dir); derr != nil && !noDir(derr) {
-		return keyBytes{}, false, pathErr(dir, derr)
+		return keyBytes{}, false, pathErr(keyDirAt(dir), derr)
 	}
 	perr := checkPinned(st.root, dir)
 	merr := movedErr(f.path, perr)
@@ -828,7 +829,7 @@ func (f *KeyFile) look(ctx context.Context) (b keyBytes, lost bool, err error) {
 	case perr != nil:
 		return keyBytes{}, false, perr
 	case cerr != nil:
-		return keyBytes{}, false, fmt.Errorf("sealed: %s: %w", f.lockPath(), cerr)
+		return keyBytes{}, false, lockFileAt(f.lockPath()).err(nil, "", cerr)
 	}
 	return b, !covered, nil
 }
@@ -897,7 +898,7 @@ func (f *KeyFile) rewrite(ctx context.Context, op writeOp, next func(*ring) (*ri
 	}
 	if st.pending.set() {
 		if st.pending.op != op {
-			return f.unlessClosing(fmt.Errorf("%w: %s: holds a write of another call this KeyFile did not install", ErrNotDurable, f.path))
+			return f.unlessClosing(keyFileAt(f.path).err(ErrNotDurable, "holds a write of another call this KeyFile did not install", nil))
 		}
 		r, _ := b.ring() // checkInstalled has shown b holds the pending ring
 		return f.write(ctx, op, r, &b)
@@ -918,13 +919,13 @@ func (f *KeyFile) checkInstalled(b *keyBytes, lost bool, installed *ring) error 
 	st := f.st
 	if lost {
 		st.pending = pendingWrite{}
-		return fmt.Errorf("%w: %s: not the lock file this KeyFile locked", ErrKeyFileChanged, f.lockPath())
+		return lockFileAt(f.lockPath()).err(ErrKeyFileChanged, "not the lock file this KeyFile locked", nil)
 	}
 	r, err := b.ring()
 	switch {
 	case b.absent():
 		st.pending = pendingWrite{}
-		return fmt.Errorf("%w: %s: missing", ErrKeyFileChanged, f.path)
+		return keyFileAt(f.path).err(ErrKeyFileChanged, "missing", nil)
 	case st.pending.holds(r, b.fi):
 		return nil
 	case err == nil && r.ids() == installed.ids() && sameFile(b.fi, st.installed):
@@ -932,7 +933,7 @@ func (f *KeyFile) checkInstalled(b *keyBytes, lost bool, installed *ring) error 
 		return nil
 	case err == nil:
 		st.pending = pendingWrite{}
-		return fmt.Errorf("%w: %s: not a file this KeyFile installed or wrote", ErrKeyFileChanged, f.path)
+		return keyFileAt(f.path).err(ErrKeyFileChanged, "not a file this KeyFile installed or wrote", nil)
 	case b.other(err, &st.pending):
 		st.pending = pendingWrite{}
 	}
@@ -994,6 +995,6 @@ func (f *KeyFile) closingBegun() bool {
 	}
 }
 
-func (f *KeyFile) closedErr() error { return fmt.Errorf("%w: %s", errClosed, f.path) }
+func (f *KeyFile) closedErr() error { return keyFileAt(f.path).err(errClosed, "", nil) }
 
 func (f *KeyFile) lockPath() string { return f.path + lockSuffix }

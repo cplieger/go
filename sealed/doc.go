@@ -12,5 +12,8 @@
 // keys change only through [RunRotateKey], run with the app stopped, and
 // [RetireKey], from the running app (docs/rotation.md).
 //
+// Every key file failure is an [*Error]: its message names the file it
+// concerns, never its path, which [Error.Path] returns.
+//
 // The formats of the key file and of sealed values are in docs/format.md.
 package sealed

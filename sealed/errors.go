@@ -1,6 +1,15 @@
 package sealed
 
-import "errors"
+import (
+	"context"
+	"errors"
+	"io"
+	"io/fs"
+	"os"
+	"syscall"
+
+	"github.com/cplieger/go/filesafe"
+)
 
 // ErrNoKey is the answer of every otherwise valid Sealer call that needs a
 // key from a Sealer holding none, and of RunRotateKey and RetireKey on a
@@ -133,3 +142,166 @@ var ErrRetireWait = errors.New("sealed: longest ttl not passed since the rotatio
 // rotation record's hooks and not the counts, or the other way round;
 // RetireRefusalError.Pending names each such holder.
 var ErrValuesPending = errors.New("sealed: values still need the previous key")
+
+// The files an Error concerns, its File.
+const (
+	fileKey      = "key file"
+	fileLock     = "lock file"
+	fileKeyDir   = "key directory"
+	fileRotation = "rotation directory"
+)
+
+// Error is a key file operation that failed. Its message holds the class,
+// the file it concerns and a reason, never a path or a foreign error's own
+// text, so it is safe to log as is; log the setting that named the path
+// beside it.
+type Error struct {
+	Class  error   // the failure's sentinel, such as ErrUnsafeKeyFile; nil for an I/O failure with none
+	cause  *cause  // behind Unwrap, so no rendering of this struct carries it
+	path   *string // behind Path(), so no rendering of this struct carries it
+	File   string  // "key file", "lock file", "key directory" or "rotation directory"
+	detail string
+}
+
+// Path returns the path of the file the failure concerns. It is the
+// caller's own setting and is never in the message.
+func (e *Error) Path() string {
+	if e.path == nil {
+		return ""
+	}
+	return *e.path
+}
+
+func (e *Error) Error() string {
+	msg := "sealed"
+	if e.Class != nil {
+		msg = e.Class.Error()
+	}
+	// A class's text names the key file, or the KeyFile, already.
+	if e.Class == nil || e.File != fileKey {
+		msg += ": " + e.File
+	}
+	if e.detail != "" {
+		msg += ": " + e.detail
+	}
+	if reason := reasonOf(causeOf(e.cause)); reason != "" {
+		msg += ": " + reason
+	}
+	return msg
+}
+
+// Unwrap returns the class and the cause, so errors.Is matches the class and
+// the cause's sentinels, and errors.As reaches the *fs.PathError.
+func (e *Error) Unwrap() []error {
+	out := make([]error, 0, 2)
+	if e.Class != nil {
+		out = append(out, e.Class)
+	}
+	if err := causeOf(e.cause); err != nil {
+		out = append(out, err)
+	}
+	return out
+}
+
+// cause holds a failed operation's cause behind a pointer. fmt renders an
+// interface field's contents, so a cause kept in the error struct itself
+// reaches %#v on the pointer, %+v on the dereferenced value and a slog
+// handler given either; behind this holder each renders an address.
+type cause struct{ err error }
+
+func causeOf(c *cause) error {
+	if c == nil {
+		return nil
+	}
+	return c.err
+}
+
+// place is a file an Error concerns: its kind, its path and, inside the
+// rotation directory, its name there ("record", "copy before-<id>"), which
+// opens the detail.
+type place struct {
+	file string
+	item string
+	path string
+}
+
+func keyFileAt(path string) place  { return place{file: fileKey, path: path} }
+func lockFileAt(path string) place { return place{file: fileLock, path: path} }
+func keyDirAt(path string) place   { return place{file: fileKeyDir, path: path} }
+
+// err is the *Error for a failure at p: class, sealed's own detail, and the
+// cause, either of the last two empty.
+func (p place) err(class error, detail string, err error) *Error {
+	switch {
+	case p.item != "" && detail != "":
+		detail = p.item + ": " + detail
+	case p.item != "":
+		detail = p.item
+	}
+	e := &Error{Class: class, File: p.file, path: &p.path, detail: detail}
+	if err != nil {
+		e.cause = &cause{err: err}
+	}
+	return e
+}
+
+// reasons are fixed phrases for the causes whose class an errno beside them
+// would hide: filesafe's verdicts on what a path names come first.
+var reasons = []struct {
+	err    error
+	reason string
+}{
+	{filesafe.ErrSymlinkTarget, "a symlink"},
+	{filesafe.ErrNotRegular, "not a regular file"},
+	{filesafe.ErrNotDirectory, "not a directory"},
+	{filesafe.ErrNotOwned, "not owned by the effective uid"},
+	{filesafe.ErrModeTooOpen, "mode grants group or other access"},
+	{filesafe.ErrModeNotStored, "the filesystem did not store the mode"},
+	{filesafe.ErrModeUnsupported, "file modes are not supported on this platform"},
+	{filesafe.ErrLeaseHeld, "lease held by another holder"},
+	{filesafe.ErrParentNotSynced, "parent directory not synced"},
+	{filesafe.ErrFileTooLarge, "file too large"},
+	{filesafe.ErrRaced, "changed between the check and the open"},
+	{filesafe.ErrEmptyPath, "empty path"},
+	{filesafe.ErrUnsafePath, "unsafe path"},
+	{errOtherDir, "not the key directory this KeyFile opened"},
+}
+
+// laterReasons are fixed phrases for the causes an errno names better.
+var laterReasons = []struct {
+	err    error
+	reason string
+}{
+	{os.ErrDeadlineExceeded, "deadline exceeded"},
+	{context.Canceled, "canceled"},
+	{context.DeadlineExceeded, "context deadline exceeded"},
+	{io.ErrUnexpectedEOF, "cut short during the read"},
+	{fs.ErrNotExist, "not found"},
+	{fs.ErrPermission, "permission denied"},
+	{fs.ErrExist, "already exists"},
+	{fs.ErrClosed, "file already closed"},
+}
+
+// reasonOf is the reason a message renders for err: a fixed phrase where
+// reasons has one, else the operating system's own, whose syscall.Errno
+// text is a fixed table entry, else a phrase from laterReasons, else "". A
+// foreign error's text can hold a path, so it never reaches a message.
+func reasonOf(err error) string {
+	if err == nil {
+		return ""
+	}
+	for _, r := range reasons {
+		if errors.Is(err, r.err) {
+			return r.reason
+		}
+	}
+	if errno, ok := errors.AsType[syscall.Errno](err); ok {
+		return errno.Error()
+	}
+	for _, r := range laterReasons {
+		if errors.Is(err, r.err) {
+			return r.reason
+		}
+	}
+	return ""
+}

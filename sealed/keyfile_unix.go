@@ -16,45 +16,46 @@ const platformRefusal = ""
 // geteuid is a seam: an unprivileged test cannot make another user's file.
 var geteuid = os.Geteuid
 
-// ownerModeErr refuses a key file whose open descriptor's fstat, fi, shows
-// another owner than the effective uid, or a mode bit outside 0600: group
-// or other access, owner execute, setuid, setgid or sticky (inode(7)).
-func ownerModeErr(path string, fi fs.FileInfo) error {
+// ownerModeErr refuses a key file at p whose fstat, fi, shows another owner
+// than the effective uid, or a mode bit outside 0600: group or other
+// access, owner execute, setuid, setgid or sticky (inode(7)). The refusal
+// wraps cause, where not nil.
+func ownerModeErr(p place, fi fs.FileInfo, cause error) error {
 	st, ok := fi.Sys().(*syscall.Stat_t)
 	if !ok {
-		return fmt.Errorf("%w: %s: its owner could not be read", ErrUnsafeKeyFile, path)
+		return p.err(ErrUnsafeKeyFile, "its owner could not be read", cause)
 	}
-	if err := ownerErr(path, st.Uid); err != nil {
-		return err
+	if detail := ownerDetail(st.Uid); detail != "" {
+		return p.err(ErrUnsafeKeyFile, detail, cause)
 	}
 	if perm := st.Mode & 0o7777; perm&^0o600 != 0 {
-		return fmt.Errorf("%w: %s: mode %#o, want 0600 or narrower", ErrUnsafeKeyFile, path, perm)
+		return p.err(ErrUnsafeKeyFile, fmt.Sprintf("mode %#o, want 0600 or narrower", perm), cause)
 	}
 	return nil
 }
 
-// ownerErr refuses the key file at path when its owner, uid, is not the
-// effective uid.
-func ownerErr(path string, uid uint32) error {
+// ownerDetail says why a key file owned by uid is refused, "" when uid is
+// the effective uid.
+func ownerDetail(uid uint32) string {
 	// uid_t is unsigned 32 bits (stat(2)), Stat_t.Uid's type on every system
 	// here; os.Geteuid's int holds a uid of 2^31 or more negative on a
 	// 32-bit build, which the conversion undoes.
 	if euid := uint32(geteuid()); uid != euid { //nolint:gosec // G115: the wrap is the point, as above
-		return fmt.Errorf("%w: %s: owned by uid %d, not the effective uid %d", ErrUnsafeKeyFile, path, uid, euid)
+		return fmt.Sprintf("owned by uid %d, not the effective uid %d", uid, euid)
 	}
-	return nil
+	return ""
 }
 
-// unreadableErr maps err, a refused open of the key file at path matching
+// unreadableErr maps err, a refused open of the key file at p matching
 // fs.ErrPermission (open(2): EACCES), with fi its Lstat, or nil. A regular
 // file whose owner or mode the checks refuse is refused as a readable one
 // is, wrapping err too; the open's error of any other is mapped as any
 // other.
-func unreadableErr(path string, fi fs.FileInfo, err error) error {
+func unreadableErr(p place, fi fs.FileInfo, err error) error {
 	if fi != nil && fi.Mode().IsRegular() {
-		if oerr := ownerModeErr(path, fi); oerr != nil {
-			return fmt.Errorf("%w: %w", oerr, err)
+		if oerr := ownerModeErr(p, fi, err); oerr != nil {
+			return oerr
 		}
 	}
-	return pathErr(path, err)
+	return pathErr(p, err)
 }

@@ -243,6 +243,7 @@ func (f *KeyFile) openRotationDir(create bool) (*rotationDir, error) {
 		return nil, err
 	}
 	path := f.path + rotationSuffix
+	at := place{file: fileRotation, path: path}
 	name := filepath.Base(path)
 	err := checkPrivateDirInRoot(st.root, name)
 	if noDir(err) {
@@ -250,20 +251,20 @@ func (f *KeyFile) openRotationDir(create bool) (*rotationDir, error) {
 			return nil, nil
 		}
 		if _, merr := ensurePrivateDir(path, quietFS); merr != nil {
-			return nil, dirErr(path, merr)
+			return nil, dirErr(at, merr)
 		}
 		err = checkPrivateDirInRoot(st.root, name)
 	}
 	if err != nil {
-		return nil, pathErr(path, err)
+		return nil, pathErr(at, err)
 	}
 	root, err := st.root.OpenRoot(name)
 	if err != nil {
-		return nil, pathErr(path, err)
+		return nil, pathErr(at, err)
 	}
 	if err := checkOpened(st.root, root, name); err != nil {
 		_ = root.Close() // a directory opened read-only: its close loses nothing
-		return nil, pathErr(path, err)
+		return nil, pathErr(at, err)
 	}
 	return &rotationDir{root: root, path: path}, nil
 }
@@ -281,7 +282,7 @@ func checkOpened(keyDir, opened *os.Root, name string) error {
 		return err
 	}
 	if !os.SameFile(at, got) {
-		return fmt.Errorf("%w: %s", filesafe.ErrRaced, name)
+		return filesafe.ErrRaced
 	}
 	return nil
 }
@@ -291,7 +292,7 @@ func (d *rotationDir) Close() { _ = d.root.Close() } // opened read-only: its cl
 // readRecord returns d's record; found is false where none is. A record
 // this release does not read answers errRecordFormat.
 func (d *rotationDir) readRecord(ctx context.Context) (r record, found bool, err error) {
-	b := readBytes(ctx, d.root, d.join(recordName), int64(maxRecordLen))
+	b := readBytes(ctx, d.root, d.at(recordName), int64(maxRecordLen))
 	switch {
 	case b.absent():
 		return record{}, false, nil
@@ -317,9 +318,9 @@ func (d *rotationDir) write(ctx context.Context, name string, data []byte) error
 	res, err := writeFileInRoot(ctx, d.root, name, data, filesafe.WithMode(0o600), quietFS)
 	switch {
 	case err != nil:
-		return pathErr(d.join(name), err)
+		return pathErr(d.at(name), err)
 	case !res.Durable:
-		return fmt.Errorf("%w: %s", ErrNotDurable, d.join(name))
+		return d.at(name).err(ErrNotDurable, "", nil)
 	}
 	return nil
 }
@@ -332,16 +333,16 @@ func (d *rotationDir) takeCopy(ctx context.Context, name string, data []byte, wa
 	_, lerr := d.root.Lstat(name)
 	switch {
 	case lerr == nil:
-		return fmt.Errorf("%w: %s: already present", ErrCopyMismatch, name)
+		return d.at(name).err(ErrCopyMismatch, "already present", nil)
 	case !noDir(lerr):
-		return pathErr(d.join(name), lerr)
+		return pathErr(d.at(name), lerr)
 	}
 	if err := d.write(ctx, name, data); err != nil {
 		return err
 	}
 	found, err := d.checkCopy(ctx, name, want, data)
 	if err == nil && !found {
-		err = fmt.Errorf("%w: %s: missing after its write", ErrCopyMismatch, name)
+		err = d.at(name).err(ErrCopyMismatch, "missing after its write", nil)
 	}
 	return err
 }
@@ -355,10 +356,10 @@ func (d *rotationDir) checkCopy(ctx context.Context, name string, want KeyIDs, d
 		return found, err
 	}
 	if got := c.ring.ids(); got != want {
-		return true, fmt.Errorf("%w: %s: holds %+v, want %+v", ErrCopyMismatch, name, got, want)
+		return true, d.at(name).err(ErrCopyMismatch, fmt.Sprintf("holds %+v, want %+v", got, want), nil)
 	}
 	if data != nil && !bytes.Equal(c.data, data) {
-		return true, fmt.Errorf("%w: %s: differs from the key file", ErrCopyMismatch, name)
+		return true, d.at(name).err(ErrCopyMismatch, "differs from the key file", nil)
 	}
 	return true, nil
 }
@@ -372,9 +373,9 @@ func (d *rotationDir) openCopy(ctx context.Context, name string, want KeyIDs) (*
 	case err != nil:
 		return nil, err
 	case !found:
-		return nil, fmt.Errorf("%w: %s: missing", ErrCopyMismatch, name)
+		return nil, d.at(name).err(ErrCopyMismatch, "missing", nil)
 	case c.ring.ids() != want:
-		return nil, fmt.Errorf("%w: %s: holds %+v, want %+v", ErrCopyMismatch, name, c.ring.ids(), want)
+		return nil, d.at(name).err(ErrCopyMismatch, fmt.Sprintf("holds %+v, want %+v", c.ring.ids(), want), nil)
 	}
 	src := new(keySource)
 	src.ring.Store(c.ring)
@@ -392,7 +393,7 @@ type keyCopy struct {
 // (ErrUnsafeKeyFile), and one that is not a key file this release reads is
 // ErrCopyMismatch.
 func (d *rotationDir) readCopy(ctx context.Context, name string) (c keyCopy, found bool, err error) {
-	b := readKeyBytes(ctx, d.root, d.join(name))
+	b := readKeyBytes(ctx, d.root, d.at(name))
 	if b.absent() {
 		return keyCopy{}, false, nil
 	}
@@ -406,8 +407,14 @@ func (d *rotationDir) readCopy(ctx context.Context, name string) (c keyCopy, fou
 	return keyCopy{ring: r, data: b.data}, true, nil
 }
 
-// join returns the path of name in d, for errors.
-func (d *rotationDir) join(name string) string { return filepath.Join(d.path, name) }
+// at is the place of the record or copy at name in d.
+func (d *rotationDir) at(name string) place {
+	item := "copy " + name
+	if name == recordName {
+		item = name
+	}
+	return place{file: fileRotation, item: item, path: filepath.Join(d.path, name)}
+}
 
 // keyFileBytes returns the bytes of the file f installed and its key IDs,
 // read under f's lease and checked as a write checks them.
@@ -426,7 +433,7 @@ func (f *KeyFile) keyFileBytes(ctx context.Context) ([]byte, KeyIDs, error) {
 	case installed == nil:
 		return nil, KeyIDs{}, ErrNoKey
 	case st.pending.set():
-		return nil, KeyIDs{}, fmt.Errorf("%w: %s: holds a write this KeyFile did not install", ErrNotDurable, f.path)
+		return nil, KeyIDs{}, keyFileAt(f.path).err(ErrNotDurable, "holds a write this KeyFile did not install", nil)
 	}
 	b, lost, err := f.look(ctx)
 	if err == nil {

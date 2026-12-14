@@ -84,7 +84,7 @@ stderr holds a refusal:
 - A line per fact the command computed (key ids, hook names, counts, a value's reference, a copy's name).
 - A last line `fix: <fix>` with the fix below.
 
-Neither stream holds a key, a sealed value, a value's plaintext, the key file's path or an error's own text. That text can carry the path or a holder's detail. A reference is printed in Go's quoted form, with every byte outside printable ASCII escaped. Neither verb writes a log line. `rotate-key` reports on its two streams, and `RetireKey` returns its report or refusal to the admin verb that calls it, which logs it.
+Neither stream holds a key, a sealed value, a value's plaintext, the key file's path or an error's own text. That text can carry a holder's detail. A reference is printed in Go's quoted form, with every byte outside printable ASCII escaped. Neither verb writes a log line. `rotate-key` reports on its two streams, and `RetireKey` returns its report or refusal to the admin verb that calls it, which logs it.
 
 | Error | Fix |
 | --- | --- |

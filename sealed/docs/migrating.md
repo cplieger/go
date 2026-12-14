@@ -2,6 +2,25 @@
 
 This page lists, newest first, what each release of sealed changed in its answers and what an app does about it. It is for a developer moving an app to a newer release. Every release reads the key files earlier releases wrote and opens the values they sealed, as [Versioning](format.md#versioning) promises. So no upgrade migrates a key or a value.
 
+## Upgrading to v2.0.0-dev.6
+
+Key-file errors no longer hold a path in their text. Each is a `*sealed.Error` whose message is the class, the file and the operating system's reason, with the path behind `Path()`. `errors.Is` and `errors.As` match as before, so code that branches on errors needs no change.
+
+1. Where the app logs or shows a key-file error, log its own setting's name beside it, such as `KEY_PATH`, or read `Path()` when an operator needs the path.
+2. Update any test or alert that matches an error's text. The new texts, where `<reason>` is the operating system's, such as `permission denied`, or a fixed phrase such as `mode grants group or other access`:
+   - `sealed: key file not private: mode 0644, want 0600 or narrower`, `sealed: key file not private: owned by uid <n>, not the effective uid <n>` and `sealed: key file not private: its owner could not be read`.
+   - `sealed: key file not private: <reason>`, and `sealed: key file not private: key directory: <reason>`, `lock file: <reason>` or `rotation directory: <reason>` for the other files.
+   - `sealed: not a key file this release reads: line <n>: <what is wrong>`, and `sealed: not a key file this release reads: file too large`.
+   - `sealed: key file in use: lock file: lease held by another holder`.
+   - `sealed: key file changed: missing`, `sealed: key file changed: not a file this KeyFile installed or wrote`, `sealed: key file changed: lock file: not the lock file this KeyFile locked`, `sealed: key file changed: key directory: missing: <reason>`, `sealed: key file changed: key directory: gone: <reason>` and `sealed: key file changed: key directory: not the key directory this KeyFile opened`.
+   - `sealed: key file write not durable`, alone or followed by `: <reason>`, `: holds a write of another call this KeyFile did not install`, `: holds a write this KeyFile did not install`, `: key directory: parent directory not synced` or `: rotation directory: <record or copy>`.
+   - `sealed: key file exists`, and `sealed: key file changed: sealed: key file exists` for a `Create` retried over another file.
+   - `sealed: key file copy does not match: rotation directory: copy <name>: <what is wrong>`, such as `missing` or `differs from the key file`.
+   - `sealed: key file: <reason>`, `sealed: lock file: <reason>`, `sealed: key directory: <reason>` and `sealed: rotation directory: record: <reason>` for a failure with no sentinel, such as `sealed: key file: read-only file system`. A file cut short or changed during its read answers `sealed: key file: cut short during the read` or `sealed: key file: changed during the read`.
+   - `sealed: file already closed` for a call that `Close` overtook, and `sealed: key file: empty path` or `sealed: key file: unsafe path` for a path `OpenKeyFile` refuses.
+   - On Windows, AIX and Solaris, `sealed: key file not private: <why this system is refused>: file modes are not supported on this platform`.
+3. A refused or missing key directory now hands back the directory's path from `Path()`, and a lock file's failure the lock file's path. Before, the text of some of these named the key file's path.
+
 ## Upgrading to v2.0.0-dev.2
 
 `Sealer.Subkey` is replaced by `Sealer.Derive`, which returns a `Sealer` that follows its parent's key instead of a copy of one derived key.

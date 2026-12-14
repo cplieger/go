@@ -34,7 +34,7 @@ const tokenPurpose sealed.Purpose = "example/github-token"
 // cfg is your app's own settings: an absolute path, and the longest ttl it seals with
 keys, err := sealed.OpenKeyFile(ctx, cfg.KeyPath, sealed.WithLongestTTL(cfg.SessionTTL))
 if err != nil {
-	return err // ErrUnsafeKeyFile, ErrKeyFileFormat, ErrKeyFileInUse: a key outage, never a new key
+	return fmt.Errorf("KEY_PATH: %w", err) // ErrUnsafeKeyFile, ErrKeyFileFormat, ErrKeyFileInUse: a key outage, never a new key
 }
 defer keys.Close() // last, after the stores that use its Sealer
 
@@ -77,6 +77,7 @@ The package examples on pkg.go.dev show a first start, a rotation and its retire
 - Sealers: `New` and `NewEphemeral`, and on `Sealer`, `Seal`, `Open`, `SealAtRest`, `OpenAtRest` and `KeyIDs`, with the `Purpose` and `KeyIDs` types.
 - Derived keys: `Derive`, `MAC` and `VerifyMAC` on `Sealer`, by `Label`.
 - Sizes: `MaxPayload`, `MaxAtRestPayload`, `ExpiringLen` and `AtRestLen`.
+- Key-file errors: `Error` and its `Path()`.
 - Errors for `errors.Is`: `ErrNoKey`, `ErrInvalid`, `ErrExpired`, `ErrTooLarge`, `ErrShortTTL`, `ErrLongTTL`, `ErrKeyExists`, `ErrKeyFileChanged`, `ErrNotDurable`, `ErrKeyFileInUse`, `ErrKeyFileFormat` and `ErrUnsafeKeyFile`. For the key changes: `ErrMisuse`, `ErrUnopenable`, `ErrRotationUnknown`, `ErrRetireUnfinished`, `ErrCopyMismatch`, `ErrResealIncomplete`, `ErrNoRotation`, `ErrRotationIncomplete`, `ErrRetireWait` and `ErrValuesPending`.
 
 The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/sealed/v2).

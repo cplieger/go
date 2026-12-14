@@ -733,7 +733,7 @@ func TestRacedRead(t *testing.T) {
 			return nil, fmt.Errorf("%w: %w", raced, context.DeadlineExceeded)
 		})
 		f, err := OpenKeyFile(t.Context(), path)
-		checkRefusal(t, f, err, path, []error{filesafe.ErrRaced}, []error{ErrKeyFileChanged, ErrKeyFileInUse})
+		checkRefusal(t, f, err, path+lockSuffix, []error{filesafe.ErrRaced}, []error{ErrKeyFileChanged, ErrKeyFileInUse})
 	})
 	t.Run("Create", func(t *testing.T) {
 		path := filepath.Join(privateDir(t), "sealing.key")

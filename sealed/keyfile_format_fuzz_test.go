@@ -22,7 +22,7 @@ func FuzzParseKeyFile_canonical(f *testing.F) {
 		f.Add([]byte(c.text))
 	}
 	f.Fuzz(func(t *testing.T, data []byte) {
-		r, err := parseKeyFile(testKeyPath, data)
+		r, err := parseKeyFile(keyFileAt(testKeyPath), data)
 		if err != nil {
 			if r != nil || !errors.Is(err, ErrKeyFileFormat) || hexRun.MatchString(err.Error()) {
 				t.Fatalf("refused with a ring %v and %q; want no ring, ErrKeyFileFormat and no hex run", r != nil, err)

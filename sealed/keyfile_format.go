@@ -31,12 +31,12 @@ func encodeKeyFile(r *ring) []byte {
 	return b
 }
 
-// parseKeyFile returns the ring of the key file data read from path, or
-// ErrKeyFileFormat naming path and the line it refused, never that line's
-// text, which can hold a key.
-func parseKeyFile(path string, data []byte) (*ring, error) {
+// parseKeyFile returns the ring of the key file data read from at, or
+// ErrKeyFileFormat naming the line it refused, never that line's text,
+// which can hold a key.
+func parseKeyFile(at place, data []byte) (*ring, error) {
 	refuse := func(line int, reason string) error {
-		return fmt.Errorf("%w: %s: line %d: %s", ErrKeyFileFormat, path, line, reason)
+		return at.err(ErrKeyFileFormat, fmt.Sprintf("line %d: %s", line, reason), nil)
 	}
 	lines := bytes.Split(data, lf)
 	if !bytes.Equal(lines[0], []byte(versionLine)) {

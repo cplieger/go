@@ -94,8 +94,7 @@ func rotateHooks(in RotateInput, args []string) ([]namedHook, error) {
 
 // rotateStopError ends a run: its exit code, the sentinel behind it, and the
 // facts the command computed, which stderr prints in place of err's text,
-// since sealed's errors carry the key file's path and a hook's is the
-// holder's own.
+// since a hook's is the holder's own.
 type rotateStopError struct {
 	err   error
 	facts []string

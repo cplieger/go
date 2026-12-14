@@ -627,7 +627,7 @@ func TestKeyFileChanged(t *testing.T) {
 				return filesafe.CheckPrivateDir(d)
 			})
 			write := map[string]func(context.Context) error{"rotate": a.rotate, "retire": a.retire}[name]
-			checkErr(t, write(t.Context()), path+": missing", []error{ErrKeyFileChanged}, []error{ErrUnsafeKeyFile})
+			checkErr(t, write(t.Context()), dir, []error{ErrKeyFileChanged}, []error{ErrUnsafeKeyFile})
 			if _, err := os.Lstat(dir); !errors.Is(err, fs.ErrNotExist) {
 				t.Errorf("Lstat(the key directory) = %v, want fs.ErrNotExist", err)
 			}
@@ -968,22 +968,21 @@ func TestKeyDirWidenedInLeaseWait(t *testing.T) {
 		name  string
 		put   func(name string) error
 		top   func(dir string) string
-		named func(dir, path string) string
 		is    []error
 		isNot error
 	}{
 		{
-			"moved away", nil, func(dir string) string { return dir }, func(_, path string) string { return path },
+			"moved away", nil, func(dir string) string { return dir },
 			[]error{ErrKeyFileChanged, fs.ErrNotExist},
 			ErrUnsafeKeyFile,
 		},
 		{
-			"replaced by a regular file", writeEmpty, func(dir string) string { return dir }, func(dir, _ string) string { return dir },
+			"replaced by a regular file", writeEmpty, func(dir string) string { return dir },
 			[]error{ErrUnsafeKeyFile, filesafe.ErrNotDirectory},
 			ErrKeyFileChanged,
 		},
 		{
-			"under a regular file in its parent's place", writeEmpty, filepath.Dir, func(_, path string) string { return path },
+			"under a regular file in its parent's place", writeEmpty, filepath.Dir,
 			[]error{ErrKeyFileChanged, syscall.ENOTDIR},
 			ErrUnsafeKeyFile,
 		},
@@ -1044,7 +1043,7 @@ func TestKeyDirWidenedInLeaseWait(t *testing.T) {
 			top := tc.top(dir)
 			during(t, top)
 			f, err := OpenKeyFile(t.Context(), path)
-			checkRefusal(t, f, err, tc.named(dir, path), tc.is, []error{tc.isNot, ErrKeyFileInUse})
+			checkRefusal(t, f, err, dir, tc.is, []error{tc.isNot, ErrKeyFileInUse})
 			checkMoved(t, dir, top, "sealing.key")
 		})
 		t.Run("OpenKeyFile with the directory "+tc.name+" after the lease", func(t *testing.T) {
@@ -1053,7 +1052,7 @@ func TestKeyDirWidenedInLeaseWait(t *testing.T) {
 			top := tc.top(dir)
 			afterLease(t, top)
 			f, err := OpenKeyFile(t.Context(), path)
-			checkRefusal(t, f, err, tc.named(dir, path), tc.is, []error{tc.isNot, ErrKeyFileInUse})
+			checkRefusal(t, f, err, dir, tc.is, []error{tc.isNot, ErrKeyFileInUse})
 			checkMoved(t, dir, top, "sealing.key", "sealing.key"+lockSuffix)
 			checkNoLease(t, filepath.Join(top+".away", strings.TrimPrefix(path, top)))
 		})
@@ -1062,7 +1061,7 @@ func TestKeyDirWidenedInLeaseWait(t *testing.T) {
 			f := openKeyless(t, path)
 			top := tc.top(dir)
 			afterLease(t, top)
-			checkErr(t, f.Create(t.Context()), tc.named(dir, path), tc.is, []error{tc.isNot, ErrKeyExists, ErrKeyFileInUse})
+			checkErr(t, f.Create(t.Context()), dir, tc.is, []error{tc.isNot, ErrKeyExists, ErrKeyFileInUse})
 			if f.st.src.lease != nil {
 				t.Error("the KeyFile holds the lease")
 			}
@@ -1084,7 +1083,7 @@ func TestKeyDirWidenedInLeaseWait(t *testing.T) {
 				return err
 			})
 			f, err := OpenKeyFile(t.Context(), path)
-			checkRefusal(t, f, err, tc.named(dir, path), tc.is, []error{tc.isNot, ErrKeyFileInUse})
+			checkRefusal(t, f, err, dir, tc.is, []error{tc.isNot, ErrKeyFileInUse})
 			checkMoved(t, dir, top, "sealing.key")
 		})
 		t.Run("Create with the directory "+tc.name+" during the wait", func(t *testing.T) {
@@ -1092,7 +1091,7 @@ func TestKeyDirWidenedInLeaseWait(t *testing.T) {
 			f := openKeyless(t, path)
 			top := tc.top(dir)
 			during(t, top)
-			checkErr(t, f.Create(t.Context()), tc.named(dir, path), tc.is, []error{tc.isNot, ErrKeyExists, ErrKeyFileInUse})
+			checkErr(t, f.Create(t.Context()), dir, tc.is, []error{tc.isNot, ErrKeyExists, ErrKeyFileInUse})
 			if f.st.src.lease != nil {
 				t.Error("the KeyFile holds the lease")
 			}
@@ -1108,7 +1107,7 @@ func TestKeyDirWidenedInLeaseWait(t *testing.T) {
 				move(t, top)
 				return res, err
 			})
-			checkErr(t, f.Create(t.Context()), tc.named(dir, path), tc.is, []error{tc.isNot, ErrKeyExists, ErrKeyFileInUse})
+			checkErr(t, f.Create(t.Context()), dir, tc.is, []error{tc.isNot, ErrKeyExists, ErrKeyFileInUse})
 			if f.st.src.lease != nil {
 				t.Error("the KeyFile holds the lease")
 			}
@@ -1231,8 +1230,6 @@ func TestKeyDirMoved(t *testing.T) {
 		}
 		return is, not
 	}
-	namesPath := func(_, path string) string { return path }
-	namesDir := func(dir, _ string) string { return dir }
 	// dirState is statePath of a directory and of each of its entries.
 	type dirState struct {
 		entries map[string]pathState
@@ -1273,19 +1270,18 @@ func TestKeyDirMoved(t *testing.T) {
 	// Each row moves top, the key directory or its parent, and puts
 	// something in its place.
 	aways := []struct {
-		name  string
-		move  func(t *testing.T, dir string)
-		back  func(t *testing.T, dir string)
-		named func(dir, path string) string
-		top   func(dir string) string
-		is    []error
+		name string
+		move func(t *testing.T, dir string)
+		back func(t *testing.T, dir string)
+		top  func(dir string) string
+		is   []error
 	}{
-		{"no directory", moveAway, moveBack, namesPath, self, gone},
-		{"an empty directory", emptyDir, emptyDirBack, namesDir, self, other},
-		{"a directory holding a lock file", lockDir, lockDirBack, namesDir, self, other},
-		{"a directory open to group", openDir, emptyDirBack, namesDir, self, open},
-		{"a regular file", fileAt, fileAtBack, namesDir, self, refused},
-		{"a regular file in its parent's place", fileAt, fileAtBack, namesPath, filepath.Dir, notDir},
+		{"no directory", moveAway, moveBack, self, gone},
+		{"an empty directory", emptyDir, emptyDirBack, self, other},
+		{"a directory holding a lock file", lockDir, lockDirBack, self, other},
+		{"a directory open to group", openDir, emptyDirBack, self, open},
+		{"a regular file", fileAt, fileAtBack, self, refused},
+		{"a regular file in its parent's place", fileAt, fileAtBack, filepath.Dir, notDir},
 	}
 	for _, away := range aways {
 		t.Run("retire and rotate after rotate, with the path naming "+away.name, func(t *testing.T) {
@@ -1308,7 +1304,7 @@ func TestKeyDirMoved(t *testing.T) {
 				write func(context.Context) error
 			}{{"retire", f.retire}, {"rotate", f.rotate}} {
 				t.Run(w.name, func(t *testing.T) {
-					checkErr(t, w.write(t.Context()), away.named(dir, path), is, isNot)
+					checkErr(t, w.write(t.Context()), dir, is, isNot)
 				})
 			}
 			checkUnchanged(t, moved, before)
@@ -1336,7 +1332,7 @@ func TestKeyDirMoved(t *testing.T) {
 		if err := os.Chmod(moved, 0o640); err != nil {
 			t.Fatal(err)
 		}
-		checkErr(t, f.retire(t.Context()), path, []error{ErrKeyFileChanged}, []error{ErrNotDurable})
+		checkErr(t, f.retire(t.Context()), dir, []error{ErrKeyFileChanged}, []error{ErrNotDurable})
 		checkLeaseHeld(t, moved)
 		if err := os.Chmod(moved, 0o600); err != nil {
 			t.Fatal(err)
@@ -1348,17 +1344,16 @@ func TestKeyDirMoved(t *testing.T) {
 	// moved directory can be renamed back: os.Rename refuses a directory at
 	// the target, and mv(1) without -T moves the directory into it.
 	for _, away := range []struct {
-		name  string
-		move  func(t *testing.T, dir string) (restore func())
-		back  func(t *testing.T, dir string)
-		named func(dir, path string) string
-		top   func(dir string) string
-		is    []error
+		name string
+		move func(t *testing.T, dir string) (restore func())
+		back func(t *testing.T, dir string)
+		top  func(dir string) string
+		is   []error
 	}{
 		{"no directory", func(t *testing.T, dir string) func() {
 			moveAway(t, dir)
 			return func() {}
-		}, moveBack, namesPath, self, gone},
+		}, moveBack, self, gone},
 		// A read of the moved file that refuses its mode cannot show it
 		// gone, as on the unmoved path (the Create godoc), so the KeyFile
 		// keeps its write.
@@ -1373,27 +1368,27 @@ func TestKeyDirMoved(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-		}, moveBack, namesPath, self, gone},
+		}, moveBack, self, gone},
 		{"an empty directory", func(t *testing.T, dir string) func() {
 			emptyDir(t, dir)
 			return func() {}
-		}, emptyDirBack, namesDir, self, other},
+		}, emptyDirBack, self, other},
 		{"a directory holding a lock file", func(t *testing.T, dir string) func() {
 			lockDir(t, dir)
 			return func() {}
-		}, lockDirBack, namesDir, self, other},
+		}, lockDirBack, self, other},
 		{"a directory open to group", func(t *testing.T, dir string) func() {
 			openDir(t, dir)
 			return func() {}
-		}, emptyDirBack, namesDir, self, open},
+		}, emptyDirBack, self, open},
 		{"a regular file", func(t *testing.T, dir string) func() {
 			fileAt(t, dir)
 			return func() {}
-		}, fileAtBack, namesDir, self, refused},
+		}, fileAtBack, self, refused},
 		{"a regular file in its parent's place", func(t *testing.T, dir string) func() {
 			fileAt(t, dir)
 			return func() {}
-		}, fileAtBack, namesPath, filepath.Dir, notDir},
+		}, fileAtBack, filepath.Dir, notDir},
 	} {
 		t.Run("Create retried with the path naming "+away.name, func(t *testing.T) {
 			dir := keyDir(t)
@@ -1409,7 +1404,7 @@ func TestKeyDirMoved(t *testing.T) {
 			restore := away.move(t, top)
 			before, atTop := statePath(t, moved), stateDir(t, top)
 			is, isNot := answers(away.is)
-			checkErr(t, f.Create(t.Context()), away.named(dir, path), is, isNot)
+			checkErr(t, f.Create(t.Context()), dir, is, isNot)
 			checkUnchanged(t, moved, before)
 			checkNothingMade(t, top, atTop)
 			checkNoKey(t, f.Sealer())
@@ -1441,7 +1436,7 @@ func TestKeyDirMoved(t *testing.T) {
 			t.Fatalf("put the installed file back: %v", err)
 		}
 		moveAway(t, dir)
-		checkErr(t, f.retire(t.Context()), path, []error{ErrKeyFileChanged}, []error{ErrNotDurable})
+		checkErr(t, f.retire(t.Context()), dir, []error{ErrKeyFileChanged}, []error{ErrNotDurable})
 		moveBack(t, dir)
 		before := statePath(t, path)
 		w := logWrites(t)
@@ -1498,7 +1493,7 @@ func TestKeyDirMoved(t *testing.T) {
 			*on = false
 			moveAway(t, dir)
 			gone.change(t, moved)
-			checkErr(t, f.Create(t.Context()), path, []error{ErrKeyFileChanged}, []error{ErrKeyExists, ErrNotDurable})
+			checkErr(t, f.Create(t.Context()), dir, []error{ErrKeyFileChanged}, []error{ErrKeyExists, ErrNotDurable})
 			if _, err := os.Lstat(dir); !errors.Is(err, fs.ErrNotExist) {
 				t.Errorf("Lstat(the key path's directory) = %v; want none made", err)
 			}
@@ -1525,7 +1520,7 @@ func TestKeyDirMoved(t *testing.T) {
 				away.move(t, top)
 				gone.change(t, moved)
 				is, isNot := answers(away.is)
-				checkErr(t, f.retire(t.Context()), away.named(dir, path), is, isNot)
+				checkErr(t, f.retire(t.Context()), dir, is, isNot)
 				if _, err := filesafe.WriteFile(t.Context(), moved, []byte(written), filesafe.WithMode(0o600)); err != nil {
 					t.Fatalf("put a copy of the written file back: %v", err)
 				}
@@ -2022,10 +2017,8 @@ func TestNotDurable(t *testing.T) {
 		*on = false
 		uninstalled := lineIDs(readKeyLines(t, path))
 		before := statePath(t, path)
-		for _, try := range []string{"first", "second"} {
-			if err := f.retire(t.Context()); !errors.Is(err, ErrNotDurable) || !strings.Contains(fmt.Sprint(err), path) {
-				t.Errorf("%s retire = %v, want ErrNotDurable naming %s", try, err, path)
-			}
+		for range 2 {
+			checkErr(t, f.retire(t.Context()), path, []error{ErrNotDurable}, nil)
 		}
 		checkUnchanged(t, path, before)
 		checkSeals(t, f.Sealer(), ids)
@@ -2575,7 +2568,7 @@ func TestCreateDirNotDurable(t *testing.T) {
 		if err := os.RemoveAll(dir); err != nil {
 			t.Fatal(err)
 		}
-		checkErr(t, f.Create(t.Context()), path, []error{ErrKeyFileChanged}, []error{ErrKeyExists, ErrNotDurable})
+		checkErr(t, f.Create(t.Context()), dir, []error{ErrKeyFileChanged}, []error{ErrKeyExists, ErrNotDurable})
 		if _, err := os.Lstat(dir); !errors.Is(err, fs.ErrNotExist) {
 			t.Errorf("Lstat(the key directory) = %v; want none made", err)
 		}

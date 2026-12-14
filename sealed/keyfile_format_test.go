@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -105,7 +106,7 @@ func TestKeyFileGrammar(t *testing.T) {
 			keys[i] = v.key(t, name)
 		}
 		t.Run(kf.Name+" parse", func(t *testing.T) {
-			r, err := parseKeyFile(testKeyPath, []byte(kf.Text))
+			r, err := parseKeyFile(keyFileAt(testKeyPath), []byte(kf.Text))
 			if err != nil {
 				t.Fatalf("parseKeyFile: %v", err)
 			}
@@ -129,13 +130,16 @@ func TestKeyFileGrammar(t *testing.T) {
 	}
 	for _, c := range keyFileRefusals(t, v) {
 		t.Run(c.name, func(t *testing.T) {
-			r, err := parseKeyFile(testKeyPath, []byte(c.text))
+			r, err := parseKeyFile(keyFileAt(testKeyPath), []byte(c.text))
 			if r != nil || !errors.Is(err, ErrKeyFileFormat) {
 				t.Fatalf("parseKeyFile = a ring %v, %v; want no ring, ErrKeyFileFormat", r != nil, err)
 			}
 			msg := err.Error()
-			if want := fmt.Sprintf("%s: line %d: ", testKeyPath, c.line); !strings.Contains(msg, want) {
-				t.Errorf("%q does not name %q", msg, want)
+			if want := fmt.Sprintf("%s: line %d: ", ErrKeyFileFormat, c.line); !strings.HasPrefix(msg, want) {
+				t.Errorf("%q does not start %q", msg, want)
+			}
+			if got := errorPaths(err); !slices.Equal(got, []string{testKeyPath}) || strings.Contains(msg, testKeyPath) {
+				t.Errorf("%q holds the paths %q, want %s behind Path alone", msg, got, testKeyPath)
 			}
 			if !strings.Contains(msg, c.says) {
 				t.Errorf("%q does not say %q", msg, c.says)
