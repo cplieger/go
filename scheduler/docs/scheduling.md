@@ -69,6 +69,20 @@ Your job records each completed scheduled pass and its result with `stamp.Record
 
 ## Subprocesses
 
-`NewCommandRunner(grace)` returns a `CommandRunner` that builds context-cancellable commands. When the context is cancelled, the child gets SIGTERM instead of the SIGKILL that `os/exec` sends by default, and SIGKILL follows only after `grace`. A non-positive grace uses `DefaultGrace`, which is 5 seconds. Set `Stdout` and `Stderr` on the returned command before you run it.
+`NewCommandRunner(grace)` returns a `CommandRunner` that builds a `*Command` for a context and an argument vector. Set `Stdin`, `Stdout`, `Stderr` and `Env` on it as you would on an `exec.Cmd`, then call `Run`, or `Start` and `Wait`, and read the exit code with `ExitCode`. A non-positive grace uses `DefaultGrace`, which is 5 seconds.
 
-Both signals reach the child only, never the processes it forked. If your child forks, as a package manager or a shell pipeline does, set `SysProcAttr.Setpgid` on the returned command and replace its `Cancel` with a signal to the process group.
+The child always starts in its own process group, so a signal sent to your process's group does not reach it. Every process it forks, as a package manager or a shell pipeline does, is in the child's group unless it starts a session or group of its own, which neither stop reaches. When the context ends while the child runs, the whole group gets SIGTERM, and SIGKILL once `grace` has passed.
+
+After the child exits, `Wait` stops whatever is left in the group the same way: SIGTERM, then SIGKILL after `grace`, counted from the cancel's SIGTERM when there was one. `Wait` returns once the group is gone, or one more `grace` after the SIGKILL.
+
+A group that is already gone when it is signalled is not an error. The stop costs nothing when the child leaves no process behind, up to one `grace` for a leftover that ignores SIGTERM, and up to two for a group that never empties. So `Wait` returns within two graces of the child's exit or of the context's SIGTERM. The one exception is a copy inside your own reader or writer. `Wait` waits until a `Read` from a copied `Stdin` or a `Write` to a copied `Stdout` or `Stderr` returns.
+
+`Wait`'s error is the one [`exec.Cmd.Wait`](https://pkg.go.dev/os/exec#Cmd.Wait) returns for the child and its copied streams, with two additions. The first is the context's error, joined to it only when the context's SIGTERM reached a live group, so `errors.Is(err, context.DeadlineExceeded)` matches then. A deadline that passes while `Wait` stops the leftovers of a child that exited in time is not in the error, and leftovers that die are not an error.
+
+The second is `ErrGroupSurvived`. A group can still be there one `grace` after its SIGKILL, as with a member your user cannot signal or a zombie no one reaps. `Wait` then wraps its error in one that matches `ErrGroupSurvived`, whatever ended the child. `errors.Unwrap` on it returns the error it wraps, nil when there is none, so you can still classify the exit.
+
+The `Command` copies any `Stdin`, `Stdout` or `Stderr` that is not an `*os.File` through a pipe, as `exec.Cmd` does. `Wait` stops the group before it waits for those copies, so a leftover in the group that held a pipe costs no extra time.
+
+A copy can still be running after the stop. A process the stop did not end, one that left the group or a member that survived the stop, can hold its pipe. Or your reader or writer can still be in a `Read` or `Write`. `Wait` then waits up to one `grace` for the copies, inside the same two-grace bound, closes the pipes and drops what was left in them. It reports that copy as `exec.Cmd.Wait` reports one still running when its `WaitDelay` ends, for example with `exec.ErrWaitDelay` after a clean exit.
+
+Pass an `*os.File` such as `os.Stdout` where the child starts a long-lived process outside its group, such as a daemon. The runner needs process groups, which every system the package builds on has, so the package does not build on Windows.

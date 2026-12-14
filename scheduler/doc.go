@@ -4,7 +4,8 @@
 // ParseInterval reads a *_INTERVAL value, RunLoop runs a job on a Cadence from
 // the last run's end, Stamp keeps that end across a restart, TryLock and
 // Exclusive guard overlap across processes, and NewCommandRunner builds
-// subprocesses that shut down gracefully. The package needs syscall.Flock, so
+// subprocesses whose whole process group it stops on cancel and after the
+// child exits. The package needs syscall.Flock and process groups, so
 // it is Unix-only, and so is any import that reaches it, memrecords included;
 // the trigger subpackage is an in-process alternative that builds anywhere.
 //

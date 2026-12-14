@@ -2,6 +2,17 @@
 
 This page lists, newest first, what each release of scheduler asks you to change. A release not listed here needs no change on your side.
 
+## Upgrading to v3.0.0-dev.14
+
+`CommandRunner` now returns a `*scheduler.Command` in place of an `*exec.Cmd`. The child always leads its own process group, and the `Command` stops that whole group, SIGTERM then SIGKILL after the grace, when the context ends and again after the child exits. Make these edits in order:
+
+1. Change `*exec.Cmd` to `*scheduler.Command` in every signature and test fake that holds a `CommandRunner`'s result. A fake builds its `Command` with `scheduler.NewCommandRunner(scheduler.DefaultGrace)(ctx, name, args...)` in place of `exec.CommandContext`.
+2. Replace an `.Output()` call with a `bytes.Buffer` set as `Stdout` and a `Run`, and `cmd.ProcessState.ExitCode()` with `cmd.ExitCode()`. `Command` keeps only `Stdin`, `Stdout`, `Stderr` and `Env`, with `Start`, `Wait`, `Run` and `ExitCode`.
+3. Delete any wrapper that sets `SysProcAttr.Setpgid` or replaces `Cancel` with a signal to the process group, and any group stop of your own after `Wait`. The `Command` does both.
+4. Read a timeout from `Wait`'s error with `errors.Is(err, context.DeadlineExceeded)` instead of reading `ctx.Err()` after `Wait`. `Wait`'s error is the one [`exec.Cmd.Wait`](https://pkg.go.dev/os/exec#Cmd.Wait) returns for the child and its copied streams. The context's error is joined to it only when the context's SIGTERM reached a live group. A context that ends while `Wait` stops leftovers of a child that exited in time is not in it.
+5. Budget a run's shutdown for two graces after the child's exit or the context's SIGTERM. The one exception is a copy inside your own reader or writer. `Wait` waits until a `Read` from a copied `Stdin` or a `Write` to a copied `Stdout` or `Stderr` returns.
+6. Treat an error matching `scheduler.ErrGroupSurvived` as a process group that outlived its SIGKILL. It matches whatever ended the child, a clean exit, a failed exit or a cancel, so check it before you classify the exit. `errors.Unwrap` on it returns the error it wraps, the one step 4 describes, nil when there is none, so you can still classify the exit.
+
 ## Upgrading to v3.0.0-dev.12
 
 The executor's `job panicked` ERROR line now carries `slogx.PanicAttrs`'s attributes in place of `frames`: `panic_type`, the panic value's Go type, and `stack`, one string with a function name and a file position per frame. The file position is the full source path a build records, so build with `-trimpath` where the build machine's paths must not reach a log. Make this edit:
