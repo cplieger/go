@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/wiregen/v3"
 	"github.com/cplieger/go/wiregen/v3/testdata/table"
@@ -335,17 +336,23 @@ func TestEnvelopePerStatus(t *testing.T) {
 	}
 	served := tableDoc(t, derive(t, table.Table()))
 	var bodies []string
-	answers := []struct{ name, method, path, body string }{
-		{"an unknown member", http.MethodPost, "/api/users", `{"bogus":1}`},
-		{"a method the path does not take", http.MethodPatch, "/api/users", `{}`},
+	answers := []struct{ name, method, path, body, code string }{
+		{"an unknown member", http.MethodPost, "/api/users", `{"bogus":1}`, "invalid_body"},
+		{"a method the path does not take", http.MethodPatch, "/api/users", `{}`, ""},
 	}
 	for _, a := range answers {
-		w := send(t, api, a.method, a.path, a.body)
+		req := httptest.NewRequestWithContext(httpserver.WithTestAuthority(t.Context(), "example.com"), a.method, a.path, strings.NewReader(a.body))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		api.ServeHTTP(w, req)
 		var env struct {
 			Code string `json:"code"`
 		}
 		if err := json.Unmarshal(w.Body.Bytes(), &env); err != nil {
 			t.Fatalf("%s answered %d %s", a.name, w.Code, w.Body)
+		}
+		if a.code != "" && env.Code != a.code {
+			t.Errorf("%s answered %d %s, want code %s", a.name, w.Code, w.Body, a.code)
 		}
 		t.Run("the binder's answer to "+a.name+" is in its status's enum", func(t *testing.T) {
 			register := operationOf(served, &httpwire.Endpoint{Name: "users.register", Method: http.MethodPost})

@@ -11,8 +11,7 @@ import (
 
 // memStore is an in-memory IdempotencyStore for the fixture's Keyed rows:
 // one record per IdempotencyKey.Sum, live until its Expires by the store's
-// own wall clock, with Body copied in and out. New binds one store for the
-// process's life, so every New takes its own.
+// own wall clock, with Body copied in and out.
 type memStore struct {
 	records map[[32]byte]httpwire.KeptAnswer
 	mu      sync.Mutex
