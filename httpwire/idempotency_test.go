@@ -372,7 +372,7 @@ func TestIdempotencyKeyParse(t *testing.T) {
 			kf.mu.Lock()
 			got := kf.keys[len(kf.keys)-1]
 			kf.mu.Unlock()
-			if got != (httpwire.IdempotencyKey{Credential: "s:a", Row: "jobs.quick", Key: tc.key}) {
+			if got != (httpwire.IdempotencyKey{Row: "jobs.quick", Key: tc.key}) {
 				t.Errorf("Idempotency in the handler = %+v, want key %q", got, tc.key)
 			}
 		})

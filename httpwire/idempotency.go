@@ -13,15 +13,11 @@ import (
 	"github.com/cplieger/go/errcode"
 )
 
-// IdempotencyKey is the (row, key) a kept answer is held under, and the
-// credential that sent it. Credential is the admitted principal's, as the
-// guard gave it: a non-secret id for the store's own use, which the binder
-// never compares (it compares KeptAnswer.Credential). A store keys a record
-// by Sum and keeps none of these strings.
+// IdempotencyKey is the (row, key) a kept answer is held under. A store
+// keys a record by Sum and keeps neither string.
 type IdempotencyKey struct {
-	Credential string
-	Row        string
-	Key        string
+	Row string
+	Key string
 }
 
 // replayRevision leads every replay hash, so records of another revision

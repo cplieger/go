@@ -408,6 +408,13 @@ func TestTheTwoMethodStore(t *testing.T) {
 	if f, ok := reflect.TypeFor[httpwire.KeptAnswer]().FieldByName("Credential"); !ok || f.Type != reflect.TypeFor[[32]byte]() {
 		t.Error("KeptAnswer has no Credential [32]byte")
 	}
+	var fields []string
+	for f := range reflect.TypeFor[httpwire.IdempotencyKey]().Fields() {
+		fields = append(fields, f.Name)
+	}
+	if !slices.Equal(fields, []string{"Row", "Key"}) {
+		t.Errorf("IdempotencyKey has %v, want [Row Key]", fields)
+	}
 }
 
 // One claim per (row, key) and a count per request leave no hold, join,

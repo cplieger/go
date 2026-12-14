@@ -135,7 +135,7 @@ func (a *API) keyed(w http.ResponseWriter, r *http.Request, ep *Endpoint, d *dec
 	}
 	s := a.idem
 	p := PrincipalOf(r.Context())
-	k := IdempotencyKey{Credential: p.credential, Row: ep.Name, Key: d.key}
+	k := IdempotencyKey{Row: ep.Name, Key: d.key}
 	cred := credentialSum(p)
 	if !s.admit(cred) {
 		a.table.Catalog.WriteError(w, r, &Error{Code: CodeIdempotencyStoreFull, Message: "the server runs no more keyed requests for this credential now"})

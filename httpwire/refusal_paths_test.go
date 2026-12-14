@@ -459,10 +459,10 @@ func driveKeyed(d *drove) {
 	})
 
 	seeded := func(key string, a httpwire.KeptAnswer) func(*rowTarget) {
-		d.f.store.put(httpwire.IdempotencyKey{Credential: "s:seeded", Row: row, Key: strings.Trim(testKey(key), `"`)}, a)
+		d.f.store.put(httpwire.IdempotencyKey{Row: row, Key: strings.Trim(testKey(key), `"`)}, a)
 		return func(tg *rowTarget) { tg.header = []string{"Idempotency-Key", testKey(key), hCred, "s:seeded"} }
 	}
-	seeded("other", httpwire.KeptAnswer{Status: http.StatusAccepted, Expires: time.Now().Add(time.Hour)})
+	seeded("other", httpwire.KeptAnswer{Status: http.StatusAccepted, Expires: time.Now().Add(time.Hour), Credential: sessionSum("s:seeded")})
 	d.send(row, "idempotency_credential_changed", func(tg *rowTarget) {
 		tg.header = []string{"Idempotency-Key", testKey("other"), hCred, "s:another"}
 	})

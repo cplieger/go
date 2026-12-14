@@ -49,12 +49,9 @@ func sessionSum(cred string) [32]byte { return replaySum("credential", "session"
 // A record is keyed by its (row, key) alone and carries its credential's
 // digest (replay-record "The record").
 func TestReplayHashes(t *testing.T) {
-	k := httpwire.IdempotencyKey{Credential: "session:7", Row: "jobs.quick", Key: "k"}
+	k := httpwire.IdempotencyKey{Row: "jobs.quick", Key: "k"}
 	if got, want := k.Sum(), replaySum("jobs.quick", "k"); got != want {
 		t.Errorf("Sum is %x, want %x", got, want)
-	}
-	if other := (httpwire.IdempotencyKey{Credential: "key:7", Row: "jobs.quick", Key: "k"}); other.Sum() != k.Sum() {
-		t.Error("one (row, key) under two credentials has two Sums")
 	}
 	if moved := (httpwire.IdempotencyKey{Row: "jobs.quic", Key: "kk"}); moved.Sum() == k.Sum() {
 		t.Error("two (row, key) pairs whose parts join to one string share a Sum")
@@ -216,7 +213,7 @@ func TestStoreRecordsTheKeptAnswer(t *testing.T) {
 // the row's union included: the binder checks a record against nothing but
 // its credential and fingerprint (replay-record "Tests", "Frozen bytes").
 func TestARecordReplaysAsCommitted(t *testing.T) {
-	slot := httpwire.IdempotencyKey{Credential: "s:a", Row: "jobs.quick", Key: strings.Trim(testKey("s"), `"`)}
+	slot := httpwire.IdempotencyKey{Row: "jobs.quick", Key: strings.Trim(testKey("s"), `"`)}
 	for name, ans := range map[string]httpwire.KeptAnswer{
 		"a success":                         {Status: http.StatusOK, ContentType: "application/json", Body: []byte(`{"id":"kept"}`)},
 		"a refusal outside the row's union": {Status: http.StatusConflict, Code: "gone_code", ContentType: "application/json", Body: []byte(`{"code":"gone_code"}`)},
@@ -225,7 +222,7 @@ func TestARecordReplaysAsCommitted(t *testing.T) {
 			kf := newKeyed(t, httpwire.IdempotencyOptions{}, nil)
 			kf.quickJob(testKey("probe"))
 			c, _ := kf.store.lastConfirm()
-			ans.Expires, ans.Fingerprint = time.Now().Add(time.Hour), c.Fingerprint
+			ans.Expires, ans.Fingerprint, ans.Credential = time.Now().Add(time.Hour), c.Fingerprint, c.Credential
 			kf.store.put(slot, ans)
 			if rec := kf.quickJob(testKey("s")); rec.Code != ans.Status || rec.Body.String() != string(ans.Body) || kf.runsOf("jobs.quick") != 1 {
 				t.Errorf("answered %d %s after %d runs, want %d %s replayed and only the probe run", rec.Code, rec.Body, kf.runsOf("jobs.quick"), ans.Status, ans.Body)
@@ -264,7 +261,7 @@ func TestAnswerCommittedThroughIdempotencyIsReplayed(t *testing.T) {
 			if !kf.store.commit(c, httpwire.KeptAnswer{
 				Fingerprint: c.Fingerprint, Status: http.StatusOK, ContentType: "application/json",
 				Body: []byte("{\"id\":\"tx\",\"pad\":\"\"}\n"), Expires: c.Expires, RunID: httpserver.RequestIDFromContext(ctx),
-				Credential: sessionSum(c.Key.Credential),
+				Credential: sessionSum(httpwire.PrincipalOf(ctx).Credential()),
 			}) {
 				t.Error("the handler's insert failed")
 			}
