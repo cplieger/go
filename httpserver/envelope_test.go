@@ -70,17 +70,18 @@ func TestCodeSpecsDeclaredValues(t *testing.T) {
 		{code: "internal_error", status: 500},
 		{code: "method_not_allowed", status: 405},
 		{code: "bad_request", status: 400},
-		{code: "loopback_only", status: 403},
+		{code: "loopback_only", status: 403, noEffect: true},
 		{code: "too_many_auth_failures", status: 429, noEffect: true},
 		{code: "rate_limited", status: 429, noEffect: true},
-		{code: "host_not_allowed", status: 403, remediation: "Use one of the server's configured host names."},
+		{code: "host_not_allowed", status: 403, noEffect: true, remediation: "Use one of the server's configured host names."},
 		{code: "timeout", status: 503, remediation: "Retry the request; it may have run."},
-		{code: "not_found", status: 404},
+		{code: "not_found", status: 404, noEffect: true},
 		{code: "ui_unbuilt", status: 503},
 		{code: "cross_origin_refused", status: 403, noEffect: true},
 		{code: "precondition_failed", status: 412, noEffect: true},
 		{code: "auth_https_required", status: 403, noEffect: true},
 		{code: "forwarded_proto_required", status: 400, noEffect: true},
+		{code: "non_canonical_path", status: 400, noEffect: true},
 	}
 	for _, tc := range cases {
 		t.Run(string(tc.code), func(t *testing.T) {
