@@ -265,3 +265,42 @@ func TestForwarderCheck_failedReadLogsNoPath(t *testing.T) {
 		t.Errorf("log line = %q, want the reason and no part of the route file's path", line)
 	}
 }
+
+// A failed read that holds no operating system reason logs a fixed class
+// word, never an empty reason or the error's text.
+func TestForwarderCheck_failedReadNamesClass(t *testing.T) {
+	cases := []struct {
+		name, route, want string
+		ifaceErr          error
+	}{
+		{name: "malformed route table", route: "Iface\tDestination\nnot a route row\n", want: `reason=malformed`},
+		{name: "interfaces", route: "Iface\n", ifaceErr: errors.New("read https://tok3n-abc123@host.example"), want: `reason=other`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			route := filepath.Join(dir, "route")
+			if err := os.WriteFile(route, []byte(tc.route), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			h := &captureHandler{}
+			c := httpserver.NewForwarderCheck(
+				httpserver.WithRouteFiles(route, filepath.Join(dir, "ipv6_route")),
+				httpserver.WithInterfaceAddrs(func() ([]httpserver.InterfaceAddrs, error) { return nil, tc.ifaceErr }),
+				httpserver.WithForwarderLogger(slog.New(h)),
+			)
+			c.IsForwarder(netip.MustParseAddr("192.168.1.50"))
+			recs := h.snapshot()
+			if len(recs) != 1 {
+				t.Fatalf("log lines = %d, want 1", len(recs))
+			}
+			var buf bytes.Buffer
+			if err := slog.NewTextHandler(&buf, nil).Handle(t.Context(), recs[0]); err != nil {
+				t.Fatal(err)
+			}
+			if line := buf.String(); !strings.HasSuffix(line, tc.want+"\n") || strings.Contains(line, "tok3n-abc123") {
+				t.Errorf("log line = %q, want it to end in %s and hold no error text", line, tc.want)
+			}
+		})
+	}
+}

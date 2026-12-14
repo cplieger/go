@@ -132,21 +132,21 @@ func (c *Cache) run(ctx context.Context, fl *flight) {
 
 func (c *Cache) fetchChecked(ctx context.Context, k Key) (Image, result) {
 	if err := c.sem.Acquire(ctx, 1); err != nil {
-		c.log().Debug("imagecache: fetch not started", "space", k.Space, "file", k.File, "err", err)
+		c.log().Debug("imagecache: fetch not started", "space", forLog(k.Space), "file", forLog(k.File), "reason", logReason(err))
 		return Image{}, resUnavailable
 	}
 	img, found, err := c.call(ctx, k)
 	c.sem.Release(1)
 	switch {
 	case err != nil:
-		c.log().Debug("imagecache: fetch failed", "space", k.Space, "file", k.File, "reason", osReason(err))
+		c.log().Debug("imagecache: fetch failed", "space", forLog(k.Space), "file", forLog(k.File), "reason", logReason(err))
 		return Image{}, resUnavailable
 	case !found:
 		return Image{}, resNotFound
 	}
 	if why := c.check(img); why != "" {
-		c.log().Warn("imagecache: image dropped", "space", k.Space, "file", k.File, "reason", why,
-			"type", img.Type, "sniffed", http.DetectContentType(img.Data), "size", len(img.Data))
+		c.log().Warn("imagecache: image dropped", "space", forLog(k.Space), "file", forLog(k.File), "reason", why,
+			"type", forLog(img.Type), "sniffed", http.DetectContentType(img.Data), "size", len(img.Data))
 		return Image{}, resUnavailable
 	}
 	return img, resImage
@@ -157,7 +157,7 @@ func (c *Cache) fetchChecked(ctx context.Context, k Key) (Image, result) {
 func (c *Cache) call(ctx context.Context, k Key) (img Image, found bool, err error) {
 	defer func() {
 		if p := recover(); p != nil {
-			c.log().Error("imagecache: Fetch panicked", "space", k.Space, "file", k.File,
+			c.log().Error("imagecache: Fetch panicked", "space", forLog(k.Space), "file", forLog(k.File),
 				"panic_type", fmt.Sprintf("%T", p), "stack", panicstack.Render())
 			img, found, err = Image{}, false, errFetchPanic
 		}
