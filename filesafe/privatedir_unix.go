@@ -53,7 +53,7 @@ func ensurePrivateDir(clean string, c *cfg) (PrivateDirResult, error) {
 	}
 	var res PrivateDirResult
 	if created {
-		res, err = enforceCreatedDir(f, fi, clean, c)
+		res, err = enforceCreatedDir(f, fi, c)
 	} else {
 		res, err = verifyFoundDir(f, fi, clean, c)
 	}
@@ -68,7 +68,7 @@ func ensurePrivateDir(clean string, c *cfg) (PrivateDirResult, error) {
 
 // enforceCreatedDir sets 0700 on a directory this call created, repairing a
 // mode the filesystem widened.
-func enforceCreatedDir(f *os.File, fi os.FileInfo, clean string, c *cfg) (PrivateDirResult, error) {
+func enforceCreatedDir(f *os.File, fi os.FileInfo, c *cfg) (PrivateDirResult, error) {
 	stored, err := EnforceMode(f, privateDirMode)
 	if err != nil {
 		return PrivateDirResult{}, err
@@ -77,7 +77,7 @@ func enforceCreatedDir(f *os.File, fi os.FileInfo, clean string, c *cfg) (Privat
 	repaired := found != privateDirMode
 	if repaired {
 		c.logger.Warn("filesafe: created directory did not keep the requested mode; repaired",
-			"dir", clean, "requested", privateDirMode.String(), "stored", found.String())
+			"requested", privateDirMode.String(), "stored", found.String())
 	}
 	return PrivateDirResult{Mode: stored, Created: true, Repaired: repaired}, nil
 }
@@ -102,7 +102,7 @@ func verifyFoundDir(f *os.File, fi os.FileInfo, clean string, c *cfg) (PrivateDi
 		return PrivateDirResult{}, err
 	}
 	c.logger.Warn("filesafe: pre-existing directory was not private; repaired",
-		"dir", clean, "requested", privateDirMode.String(), "found", found.String())
+		"requested", privateDirMode.String(), "found", found.String())
 	return PrivateDirResult{Mode: stored, Repaired: true}, nil
 }
 

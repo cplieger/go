@@ -1,6 +1,7 @@
 package httpserver_test
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -237,5 +238,30 @@ func TestForwarderCheck_nilLoggerFollowsALaterDefault(t *testing.T) {
 	}
 	if got := attrsOf(recs[0])["source"]; got != "route table" {
 		t.Errorf("source = %v, want %q", got, "route table")
+	}
+}
+
+// A route file that cannot be read logs the operating system's reason,
+// never the read error naming the configured file's path.
+func TestForwarderCheck_failedReadLogsNoPath(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "tok3n-abc123")
+	h := &captureHandler{}
+	c := httpserver.NewForwarderCheck(
+		httpserver.WithRouteFiles(filepath.Join(dir, "route"), filepath.Join(dir, "ipv6_route")),
+		httpserver.WithForwarderLogger(slog.New(h)),
+	)
+	if !c.IsForwarder(netip.MustParseAddr("192.168.1.50")) {
+		t.Error("IsForwarder = false, want true")
+	}
+	recs := h.snapshot()
+	if len(recs) != 1 {
+		t.Fatalf("log lines = %d, want 1", len(recs))
+	}
+	var buf bytes.Buffer
+	if err := slog.NewTextHandler(&buf, nil).Handle(t.Context(), recs[0]); err != nil {
+		t.Fatal(err)
+	}
+	if line := buf.String(); strings.Contains(line, "tok3n-abc123") || !strings.Contains(line, `reason="no such file or directory"`) {
+		t.Errorf("log line = %q, want the reason and no part of the route file's path", line)
 	}
 }

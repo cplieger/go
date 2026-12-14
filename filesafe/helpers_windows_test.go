@@ -41,6 +41,24 @@ func symlinkOrSkip(t *testing.T, oldname, newname string) {
 	}
 }
 
+// loopbackShare returns dir's path through the loopback administrative share
+// of its drive. A missing share skips off CI and fails on it.
+func loopbackShare(t *testing.T, dir string) string {
+	t.Helper()
+	vol := filepath.VolumeName(dir)
+	if len(vol) != 2 || vol[1] != ':' {
+		t.Fatalf("TempDir %q is not on a drive letter", dir)
+	}
+	unc := `\\localhost\` + vol[:1] + `$` + dir[len(vol):]
+	if _, err := os.Stat(unc); err != nil {
+		if os.Getenv("CI") == "" {
+			t.Skipf("loopback administrative share unreachable: %v", err)
+		}
+		t.Fatalf("Stat(%q) = %v, want the runner's loopback administrative share", unc, err)
+	}
+	return unc
+}
+
 // volumeInfo returns the filesystem name and flags of the volume holding dir,
 // from GetVolumeInformationByHandleW
 // (https://learn.microsoft.com/windows/win32/api/fileapi/nf-fileapi-getvolumeinformationbyhandlew).

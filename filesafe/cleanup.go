@@ -88,7 +88,7 @@ func reapStaleTemp(dir string, e os.DirEntry, cutoff time.Time, logger *slog.Log
 		if errors.Is(statErr, fs.ErrNotExist) {
 			return false, false
 		}
-		logger.Debug("filesafe.CleanupStaleTemps: stat failed", "name", name, "error", statErr)
+		logger.Debug("filesafe.CleanupStaleTemps: stat failed", "name", name, "reason", osReason(statErr))
 		return false, true
 	}
 	if !info.Mode().IsRegular() || info.ModTime().After(cutoff) {
@@ -98,7 +98,7 @@ func reapStaleTemp(dir string, e os.DirEntry, cutoff time.Time, logger *slog.Log
 		if errors.Is(rmErr, fs.ErrNotExist) {
 			return false, false
 		}
-		logger.Debug("filesafe.CleanupStaleTemps: remove failed", "path", full, "error", rmErr)
+		logger.Debug("filesafe.CleanupStaleTemps: remove failed", "name", name, "reason", osReason(rmErr))
 		return false, true
 	}
 	return true, false
@@ -248,7 +248,7 @@ func (s *ambientSweep) reapTree(root *os.Root, dir string) error {
 			if rel == "." {
 				return callerPath(dir, walkErr)
 			}
-			s.logger.Debug("filesafe.CleanupStaleTemps: skipping unreadable path", "path", path, "error", walkErr)
+			s.logger.Debug("filesafe.CleanupStaleTemps: skipping unreadable path", "path", filepath.FromSlash(rel), "reason", osReason(walkErr))
 			s.result.Unreadable++
 			return nil
 		}

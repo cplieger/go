@@ -48,7 +48,7 @@ func main() {
 		log.Fatal(err)
 	}
 	if !res.Durable {
-		log.Printf("%s is written but not yet durable", res.Path)
+		log.Print("state.json is written but not yet durable")
 	}
 
 	// A credential: staged owner-only, published at exactly 0600 or not at all.

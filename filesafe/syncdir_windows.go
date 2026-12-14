@@ -3,7 +3,6 @@ package filesafe
 import (
 	"log/slog"
 	"os"
-	"path/filepath"
 	"syscall"
 )
 
@@ -31,7 +30,7 @@ func syncDirPath(clean string, logger *slog.Logger) (bool, error) {
 	if _, err := checkSyncDirTarget(clean, os.Lstat); err != nil {
 		return false, err
 	}
-	noDirSync(clean, logger)
+	noDirSync(logger)
 	return false, nil
 }
 
@@ -41,13 +40,13 @@ func syncDirInRoot(root *os.Root, clean string, logger *slog.Logger) (bool, erro
 	if _, err := checkSyncDirTarget(clean, root.Lstat); err != nil {
 		return false, err
 	}
-	noDirSync(filepath.Join(root.Name(), clean), logger)
+	noDirSync(logger, "dir", clean)
 	return false, nil
 }
 
 // noDirSync logs, once per call, that this platform flushes no directory, so
-// a caller reading Durable can find the reason in its own log.
-func noDirSync(path string, logger *slog.Logger) {
-	logger.Info("filesafe: no directory sync on this platform, so the directory was not flushed",
-		"dir", path)
+// a caller reading Durable can find the reason in its own log. args name the
+// directory only by its root-relative name.
+func noDirSync(logger *slog.Logger, args ...any) {
+	logger.Info("filesafe: no directory sync on this platform, so the directory was not flushed", args...)
 }

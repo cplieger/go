@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"syscall"
 )
 
 // The Linux route files ForwarderCheck reads by default.
@@ -132,8 +133,18 @@ func (c *ForwarderCheck) IsForwarder(peer netip.Addr) bool {
 func (c *ForwarderCheck) warnOnce(warned *atomic.Bool, source string, err error) {
 	if warned.CompareAndSwap(false, true) {
 		orDefault(c.logger).Warn("httpserver: forwarder check could not read the host's network, so every peer counts as a forwarder",
-			"source", source, "error", err)
+			"source", source, "reason", osReason(err))
 	}
+}
+
+// osReason is the operating system's own reason for err, "" when err holds
+// none: a syscall.Errno's text names no path, unlike the *fs.PathError
+// around it, which names the route file an operator configured.
+func osReason(err error) string {
+	if errno, ok := errors.AsType[syscall.Errno](err); ok {
+		return errno.Error()
+	}
+	return ""
 }
 
 // onInterface reports that peer is an address of a non-loopback interface,

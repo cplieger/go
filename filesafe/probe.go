@@ -246,7 +246,7 @@ func (r *ProbeResult) recordTeardown(phase ProbePhase, err error, c *cfg) {
 		return
 	}
 	c.logger.Debug("filesafe: writability probe teardown failed",
-		"dir", r.Dir, "name", r.Name, "phase", phase.String(), "error", err)
+		"name", r.Name, "phase", phase.String(), "reason", osReason(err))
 }
 
 // probeErr is the one form ProbeResult.Err takes: the phase's own words over

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"path/filepath"
 	"strconv"
 	"sync"
 	"syscall"
@@ -63,15 +62,14 @@ func closeTempBeforeRename(*os.File, string) error { return nil }
 func commitTempInRoot(ctx context.Context, root *os.Root, tmp *os.File, tmpName, name, _ string, c *cfg) (durable bool, err error) {
 	if rnErr := renameWithRetry(ctx, root, tmpName, name); rnErr != nil {
 		if clErr := tmp.Close(); clErr != nil {
-			c.logger.Debug("filesafe: temp file close failed", "path", tmpName, "error", clErr)
+			c.logger.Debug("filesafe: temp file close failed", "path", tmpName, "reason", osReason(clErr))
 		}
 		removeTempInRoot(root, tmpName, c.logger)
 		return false, &WriteError{Phase: PhaseRename, name: new(destName(root, name)), cause: holdCause(rnErr)}
 	}
-	durable = publishDurable(root, tmp, name, c)
+	durable = publishDurable(tmp, name, c)
 	if clErr := tmp.Close(); clErr != nil {
-		c.logger.Debug("filesafe: published file close failed",
-			"root", filepath.Clean(root.Name()), "path", name, "error", clErr)
+		c.logger.Debug("filesafe: published file close failed", "path", name, "reason", osReason(clErr))
 	}
 	return durable, nil
 }
@@ -127,22 +125,22 @@ func replaceBusy(err error) bool {
 // whether the write is durable. A failed flush or volume query is logged at
 // Warn; a volume durableOn refuses is logged at Info once per volume, since
 // every write there reports the same.
-func publishDurable(root *os.Root, f *os.File, name string, c *cfg) bool {
+func publishDurable(f *os.File, name string, c *cfg) bool {
 	if err := f.Sync(); err != nil {
 		c.logger.Warn("filesafe: flush after the rename failed; write is not durable",
-			"root", filepath.Clean(root.Name()), "path", name, "error", err)
+			"path", name, "reason", osReason(err))
 		return false
 	}
 	fsName, serial, err := volumeFilesystem(f)
 	if err != nil {
 		c.logger.Warn("filesafe: filesystem query failed; write is not durable",
-			"root", filepath.Clean(root.Name()), "path", name, "error", err)
+			"path", name, "reason", osReason(err))
 		return false
 	}
 	remote, err := volumeRemote(f)
 	if err != nil {
 		c.logger.Warn("filesafe: device query failed; write is not durable",
-			"root", filepath.Clean(root.Name()), "path", name, "error", err)
+			"path", name, "reason", osReason(err))
 		return false
 	}
 	if durableOn(fsName, remote) {
@@ -150,7 +148,7 @@ func publishDurable(root *os.Root, f *os.File, name string, c *cfg) bool {
 	}
 	if _, logged := nonDurableVolumes.LoadOrStore(serial, struct{}{}); !logged {
 		c.logger.Info("filesafe: writes on this volume report Durable=false",
-			"root", filepath.Clean(root.Name()), "filesystem", fsName, "remote", remote)
+			"path", name, "filesystem", fsName, "remote", remote)
 	}
 	return false
 }

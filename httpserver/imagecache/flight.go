@@ -139,7 +139,7 @@ func (c *Cache) fetchChecked(ctx context.Context, k Key) (Image, result) {
 	c.sem.Release(1)
 	switch {
 	case err != nil:
-		c.log().Debug("imagecache: fetch failed", "space", k.Space, "file", k.File, "err", err)
+		c.log().Debug("imagecache: fetch failed", "space", k.Space, "file", k.File, "reason", osReason(err))
 		return Image{}, resUnavailable
 	case !found:
 		return Image{}, resNotFound

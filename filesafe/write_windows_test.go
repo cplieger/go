@@ -230,21 +230,11 @@ func TestFilesafeReaderDoesNotBlockWrite(t *testing.T) {
 // of a local NTFS directory. The share reports the server volume's NTFS, but
 // what an SMB flush persists depends on the server, so the write must report
 // Durable false from the remote check, with no Warn from a failed flush or
-// query. A missing share skips off CI and fails on it.
+// query.
 func TestRemoteVolumeNotDurable(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	vol := filepath.VolumeName(dir)
-	if len(vol) != 2 || vol[1] != ':' {
-		t.Fatalf("TempDir %q is not on a drive letter", dir)
-	}
-	unc := `\\localhost\` + vol[:1] + `$` + dir[len(vol):]
-	if _, err := os.Stat(unc); err != nil {
-		if os.Getenv("CI") == "" {
-			t.Skipf("loopback administrative share unreachable: %v", err)
-		}
-		t.Fatalf("Stat(%q) = %v, want the runner's loopback administrative share", unc, err)
-	}
+	unc := loopbackShare(t, dir)
 	if fsName, _ := volumeInfo(t, unc); fsName != "NTFS" {
 		t.Fatalf("share %q reports filesystem %q; the test needs NTFS to isolate the remote check", unc, fsName)
 	}

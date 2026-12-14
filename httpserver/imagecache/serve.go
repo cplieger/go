@@ -85,24 +85,24 @@ func (c *Cache) serveFile(w http.ResponseWriter, r *http.Request, e *entry) bool
 	f, err := c.root.Open(e.name)
 	if err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
-			c.log().Warn("imagecache: open failed", "file", e.name, "err", err)
+			c.log().Warn("imagecache: open failed", "file", e.name, "reason", osReason(err))
 		}
 		return false
 	}
 	defer f.Close()
 	st, err := f.Stat()
 	if err != nil {
-		c.log().Warn("imagecache: stat failed", "file", e.name, "err", err)
+		c.log().Warn("imagecache: stat failed", "file", e.name, "reason", osReason(err))
 		return false
 	}
 	buf := make([]byte, min(st.Size(), headerCap))
 	if _, err = io.ReadFull(f, buf); err != nil {
-		c.log().Warn("imagecache: read failed", "file", e.name, "err", err)
+		c.log().Warn("imagecache: read failed", "file", e.name, "reason", osReason(err))
 		return false
 	}
 	h, hlen, err := parseHeader(buf, st.Size())
 	if err != nil {
-		c.log().Warn("imagecache: cache file unreadable", "file", e.name, "err", err)
+		c.log().Warn("imagecache: cache file unreadable", "file", e.name)
 		return false
 	}
 	send(w, r, h.typ, etagOf(h.sum), h.n, io.NewSectionReader(f, int64(hlen), h.n))

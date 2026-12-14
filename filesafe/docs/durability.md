@@ -102,7 +102,7 @@ An operating-system failure a public call hands back arrives inside a `*NameErro
 if _, err := filesafe.WriteFile(ctx, path, data); err != nil {
 	var we *filesafe.WriteError
 	if errors.As(err, &we) {
-		slog.Error("write failed", "phase", we.Phase, "path", we.Name(), "reason", err)
+		slog.Error("write failed", "phase", we.Phase, "error", err)
 	}
 	return err
 }

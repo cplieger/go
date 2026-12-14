@@ -454,7 +454,7 @@ func (p *PendingFile) closeOwnedRoot() {
 	p.ownRoot = false
 	if err := p.root.Close(); err != nil {
 		p.cfg.logger.Debug("filesafe: pending parent root close failed",
-			"path", p.path, "error", err)
+			"reason", osReason(err))
 	}
 }
 
@@ -526,7 +526,7 @@ func (p *PendingFile) Cleanup() error {
 	}
 	if clErr := p.File.Close(); clErr != nil {
 		p.cfg.logger.Debug("filesafe: pending file close during cleanup failed",
-			"path", p.Name(), "error", clErr)
+			"path", p.tmpName, "reason", osReason(clErr))
 	}
 	if err := p.root.Remove(p.tmpName); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		p.state = pendingCleanupFailed
