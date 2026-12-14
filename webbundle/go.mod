@@ -3,7 +3,7 @@ module github.com/cplieger/go/webbundle
 go 1.27.5
 
 require (
-	github.com/cplieger/go/httpserver/v3 v3.0.0-dev.34
+	github.com/cplieger/go/httpserver/v3 v3.0.0-dev.37
 	github.com/evanw/esbuild v0.28.2
 	github.com/srwiley/oksvg v0.1.0
 	github.com/srwiley/rasterx v0.0.0-20261128054241-78f2104be592
