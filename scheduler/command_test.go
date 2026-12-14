@@ -369,6 +369,17 @@ func TestCommandHolderThatLeftTheGroupIsAWaitDelay(t *testing.T) {
 	c, release := startHeldLeader(t, c)
 	holder := readPid(t, pidFile)
 	t.Cleanup(func() { _ = syscall.Kill(holder, syscall.SIGKILL) })
+	// The shell writes $! right after its fork, before the background child
+	// calls setsid, so the holder can still be in the group here. Releasing
+	// then lets the exit stop kill it with the group.
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		if pgid, err := syscall.Getpgid(holder); err == nil && pgid == holder {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("holder %d never left the group", holder)
+		}
+	}
 	start := time.Now()
 	release()
 
