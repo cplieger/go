@@ -4,7 +4,7 @@ Each breaking release of wiregen v3 lists here what to change before upgrading t
 
 ## Upgrading to v3.0.0-dev.53
 
-This release requires httpwire `v1.0.0-dev.56`, which serves `Keyed` rows, and httpserver/v3 `v3.0.0-dev.37` and filesafe `v1.3.0-dev.4`. Take httpwire's own steps, "Upgrading to v1.0.0-dev.56" in its `docs/migrating.md`, first.
+This release requires httpwire `v1.0.0-dev.56`, which serves `Keyed` rows, and httpserver/v3 `v3.0.0-dev.37` and filesafe `v1.3.0-dev.5`. Take httpwire's own steps, "Upgrading to v1.0.0-dev.56" in its `docs/migrating.md`, first.
 
 ### Source
 
