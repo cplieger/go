@@ -4,33 +4,76 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"io"
+	"strconv"
 )
 
-// refusalKind names a RootRefusalError; its text is the refusal's whole message.
-type refusalKind int
+// RootRefusalReason names which refusal a [RootRefusalError] is, so an app
+// words it for its operator by switching on [RootRefusalError.Reason] rather
+// than matching its text. The set only grows: a release may add a reason, and
+// never removes or renumbers one, so an exhaustive switch learns of a new one
+// at the bump.
+type RootRefusalReason int
 
+// The reasons a root refusal carries.
 const (
-	refusalRootUnreadable       refusalKind = iota + 1 // the root file does not load
-	refusalCandidateWithoutRoot                        // a candidate root file with no root file
-	refusalCandidateUnreadable                         // state row 1
-	refusalNotRoot                                     // rows 2 and 3: no candidate, x is not R
-	refusalNotStaged                                   // row 4: x is not C
-	refusalRootNotLive                                 // row 5: R is not G
-	refusalNoProcedure                                 // row 6
-	refusalMovedAside                                  // a commit write's fourth state, moved
-	refusalNotMoved                                    // the same, the move did not take
+	// RootFileUnreadable: the root file does not load.
+	RootFileUnreadable RootRefusalReason = iota + 1
+	// RootCandidateWithoutRoot: a candidate root file sits with no root file
+	// beside it.
+	RootCandidateWithoutRoot
+	// RootCandidateUnreadable: the candidate root file does not load.
+	RootCandidateUnreadable
+	// RootFingerprintUnknown: no candidate root is staged, and the fingerprint
+	// given is not the live root's.
+	RootFingerprintUnknown
+	// RootFingerprintNotStaged: the fingerprint given is not the staged
+	// candidate root's.
+	RootFingerprintNotStaged
+	// RootFileNotLive: the root file and the live generation name different
+	// roots.
+	RootFileNotLive
+	// RootStatesDisagree: the root file, the live generation and the
+	// candidate root all disagree.
+	RootStatesDisagree
+	// RootKeyFileMovedAside: a commit found an unexpected key file and moved
+	// it aside, to the name [RootRefusalError.Sibling] gives.
+	RootKeyFileMovedAside
+	// RootKeyFileNotMoved: a commit found an unexpected key file and could not
+	// move it aside, so it is removed by hand before the next call or start.
+	RootKeyFileNotMoved
 )
 
-var refusalText = map[refusalKind]string{
-	refusalRootUnreadable:       "httpserver: the root file does not load",
-	refusalCandidateWithoutRoot: "httpserver: a candidate root file has no root file beside it",
-	refusalCandidateUnreadable:  "httpserver: the candidate root file does not load",
-	refusalNotRoot:              "httpserver: no candidate root is staged and the fingerprint is not the live root's",
-	refusalNotStaged:            "httpserver: the fingerprint is not the staged candidate root's",
-	refusalRootNotLive:          "httpserver: the root file and the live generation name different roots",
-	refusalNoProcedure:          "httpserver: the root file, the live generation and the candidate root disagree",
-	refusalMovedAside:           "httpserver: a commit write found an unexpected key file and moved it aside",
-	refusalNotMoved:             "httpserver: a commit write found an unexpected key file and could not move it aside; remove it by hand before the next call or start",
+var rootRefusalNames = [...]string{
+	RootFileUnreadable:       "root_file_unreadable",
+	RootCandidateWithoutRoot: "candidate_without_root",
+	RootCandidateUnreadable:  "candidate_unreadable",
+	RootFingerprintUnknown:   "fingerprint_unknown",
+	RootFingerprintNotStaged: "fingerprint_not_staged",
+	RootFileNotLive:          "root_file_not_live",
+	RootStatesDisagree:       "states_disagree",
+	RootKeyFileMovedAside:    "key_file_moved_aside",
+	RootKeyFileNotMoved:      "key_file_not_moved",
+}
+
+// String returns the reason's fixed snake_case name, for a log field, or
+// RootRefusalReason(n) for a value outside the constants.
+func (r RootRefusalReason) String() string {
+	if r >= RootFileUnreadable && int(r) < len(rootRefusalNames) {
+		return rootRefusalNames[r]
+	}
+	return "RootRefusalReason(" + strconv.Itoa(int(r)) + ")"
+}
+
+var rootRefusalText = map[RootRefusalReason]string{
+	RootFileUnreadable:       "httpserver: the root file does not load",
+	RootCandidateWithoutRoot: "httpserver: a candidate root file has no root file beside it",
+	RootCandidateUnreadable:  "httpserver: the candidate root file does not load",
+	RootFingerprintUnknown:   "httpserver: no candidate root is staged and the fingerprint is not the live root's",
+	RootFingerprintNotStaged: "httpserver: the fingerprint is not the staged candidate root's",
+	RootFileNotLive:          "httpserver: the root file and the live generation name different roots",
+	RootStatesDisagree:       "httpserver: the root file, the live generation and the candidate root disagree",
+	RootKeyFileMovedAside:    "httpserver: a commit write found an unexpected key file and moved it aside",
+	RootKeyFileNotMoved:      "httpserver: a commit write found an unexpected key file and could not move it aside; remove it by hand before the next call or start",
 }
 
 // RootRefusalError is a refusal by OpenCerts, Certs.StageRoot or Certs.ActivateRoot
@@ -59,13 +102,17 @@ type RootRefusalError struct {
 	// Intended is the fingerprint a commit write meant to install.
 	Intended [sha256.Size]byte
 	// Found is the fingerprint a commit write's read-back found instead.
-	Found [sha256.Size]byte
-	kind  refusalKind
+	Found  [sha256.Size]byte
+	reason RootRefusalReason
 }
+
+// Reason is which refusal this is. Every RootRefusalError that OpenCerts,
+// Certs.StageRoot and Certs.ActivateRoot return carries one of the constants.
+func (e *RootRefusalError) Reason() RootRefusalReason { return e.reason }
 
 // Error is the refusal's fixed text.
 func (e *RootRefusalError) Error() string {
-	if s, ok := refusalText[e.kind]; ok {
+	if s, ok := rootRefusalText[e.reason]; ok {
 		return s
 	}
 	return "httpserver: root refused"

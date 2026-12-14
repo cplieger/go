@@ -104,7 +104,19 @@ Nothing replaces the root on its own. Two host-only verbs, run against the servi
 1. `Certs.StageRoot()` creates a successor, writes it as `root.candidate.pem`, adds it to the trust bundle and returns its fingerprint. The live root keeps signing. Between the two phases, the operator gets every client and proxy to trust the bundle as it now is.
 2. `Certs.ActivateRoot(candidate)` makes that candidate the live root: it writes it over `root.pem`, serves a certificate it signed from the next connection, removes the candidate file and leaves only the new root in the bundle. Given the live root's fingerprint, it finishes an earlier activation that stopped partway.
 
-A refusal from either, and from `OpenCerts`, is a `*RootRefusalError`, read with `errors.As`. Its message is fixed text naming the refusal, with no path and no fingerprint at any `fmt` verb, and the host verb prints the fingerprints from its fields and the file names from its `File` and `Sibling` methods, and `errors.As` reaches the failure underneath. The operator keeps a copy of `root.pem`, taken at the first start and after every activation. When `root.pem` is gone beside a staged candidate, `OpenCerts` refuses to start: either restore the copy, or rename the candidate to `root.pem`, which makes it the root and costs every client a re-pin.
+A refusal from either, and from `OpenCerts`, is a `*RootRefusalError`, read with `errors.As`. Its message is fixed text naming the refusal, with no path and no fingerprint at any `fmt` verb, and the host verb prints the fingerprints from its fields and the file names from its `File` and `Sibling` methods, and `errors.As` reaches the failure underneath. Its `Reason()` says which refusal it is, so the host verb words each one for the operator by switching on it, and logs its `String()` as the reason field, never `Error()`'s text. The set only grows:
+
+| `Reason()` | `String()` | Meaning |
+| --- | --- | --- |
+| `RootFileUnreadable` | `root_file_unreadable` | `root.pem` does not load |
+| `RootCandidateWithoutRoot` | `candidate_without_root` | a candidate root file sits with no `root.pem` beside it |
+| `RootCandidateUnreadable` | `candidate_unreadable` | the candidate root file does not load |
+| `RootFingerprintUnknown` | `fingerprint_unknown` | no candidate is staged, and the fingerprint given is not the live root's |
+| `RootFingerprintNotStaged` | `fingerprint_not_staged` | the fingerprint given is not the staged candidate's |
+| `RootFileNotLive` | `root_file_not_live` | `root.pem` and the live generation name different roots |
+| `RootStatesDisagree` | `states_disagree` | `root.pem`, the live generation and the candidate all disagree |
+| `RootKeyFileMovedAside` | `key_file_moved_aside` | a commit found an unexpected key file and moved it aside, named by `Sibling` |
+| `RootKeyFileNotMoved` | `key_file_not_moved` | the same, but the move did not take: remove the file by hand before the next call or start | The operator keeps a copy of `root.pem`, taken at the first start and after every activation. When `root.pem` is gone beside a staged candidate, `OpenCerts` refuses to start: either restore the copy, or rename the candidate to `root.pem`, which makes it the root and costs every client a re-pin.
 
 When a commit write reports an error and its read-back finds another file, the store moves that file aside as `<name>.refused-<fingerprint>`, as `<name>.refused-unloadable-<hash>` when it does not load, or as `<name>.refused-unreadable-<random>` when it cannot be read at all, and refuses with the new name in the refusal's `Sibling`; the host verb prints it in every form, and an app that lists the private directory for the operator lists all three. A move never replaces an earlier unreadable file. The library never reads a `.refused-` file again. The operator inspects and removes it.
 

@@ -43,13 +43,13 @@ func TestRootRefusalErrorFormatsNoOperatorValue(t *testing.T) {
 		leaks = append(leaks, hex.EncodeToString(f[:]), colonHex(f), strings.ToUpper(hex.EncodeToString(f[:])))
 	}
 	seen := map[string]bool{}
-	for k := refusalRootUnreadable; k <= refusalNotMoved; k++ {
+	for k := RootFileUnreadable; k <= RootKeyFileNotMoved; k++ {
 		rr := full
-		rr.kind = k
+		rr.reason = k
 		t.Run(fmt.Sprint(int(k)), func(t *testing.T) {
 			text := rr.Error()
 			if text == "" || !strings.HasPrefix(text, "httpserver: ") || seen[text] {
-				t.Errorf("Error() = %q, want a distinct httpserver message per kind", text)
+				t.Errorf("Error() = %q, want a distinct httpserver message per reason", text)
 			}
 			seen[text] = true
 			for _, verb := range []string{"%v", "%s", "%q", "%+v", "%#v", "%x", "%d"} {
@@ -91,7 +91,7 @@ func TestRootRefusalErrorOverARealRefusalRendersNoPath(t *testing.T) {
 		t.Fatal("SyncDir(missing) = nil, want an error")
 	}
 	sibling := rootFileName + ".refused-unreadable-secretname"
-	rr := &RootRefusalError{cause: holdCause(cause), file: new(rootFileName), sibling: new(sibling), kind: refusalMovedAside}
+	rr := &RootRefusalError{cause: holdCause(cause), file: new(rootFileName), sibling: new(sibling), reason: RootKeyFileMovedAside}
 	b, err := json.Marshal(rr)
 	if err != nil {
 		t.Fatal(err)
@@ -111,5 +111,37 @@ func TestRootRefusalErrorOverARealRefusalRendersNoPath(t *testing.T) {
 	}
 	if _, ok := errors.AsType[*fs.PathError](rr); !ok {
 		t.Error("errors.As does not reach the cause's *fs.PathError")
+	}
+}
+
+// TestRootRefusalReasonNames pins each reason's String, the value an app logs
+// as its reason field: snake_case, distinct, and set for every constant.
+func TestRootRefusalReasonNames(t *testing.T) {
+	want := map[RootRefusalReason]string{
+		RootFileUnreadable:       "root_file_unreadable",
+		RootCandidateWithoutRoot: "candidate_without_root",
+		RootCandidateUnreadable:  "candidate_unreadable",
+		RootFingerprintUnknown:   "fingerprint_unknown",
+		RootFingerprintNotStaged: "fingerprint_not_staged",
+		RootFileNotLive:          "root_file_not_live",
+		RootStatesDisagree:       "states_disagree",
+		RootKeyFileMovedAside:    "key_file_moved_aside",
+		RootKeyFileNotMoved:      "key_file_not_moved",
+	}
+	for r := RootFileUnreadable; r <= RootKeyFileNotMoved; r++ {
+		if got := r.String(); got != want[r] {
+			t.Errorf("RootRefusalReason(%d).String() = %q, want %q", int(r), got, want[r])
+		}
+		if _, ok := rootRefusalText[r]; !ok {
+			t.Errorf("%v has no Error text", r)
+		}
+	}
+	if len(want) != int(RootKeyFileNotMoved) {
+		t.Errorf("the test names %d reasons, the constants run to %d", len(want), int(RootKeyFileNotMoved))
+	}
+	for _, r := range []RootRefusalReason{0, RootKeyFileNotMoved + 1} {
+		if got, want := r.String(), fmt.Sprintf("RootRefusalReason(%d)", int(r)); got != want {
+			t.Errorf("String() of a value outside the constants = %q, want %q", got, want)
+		}
 	}
 }
