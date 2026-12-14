@@ -75,7 +75,7 @@ The child always starts in its own process group, so a signal sent to your proce
 
 After the child exits, `Wait` stops whatever is left in the group the same way: SIGTERM, then SIGKILL after `grace`, counted from the cancel's SIGTERM when there was one. `Wait` returns once the group is gone, or one more `grace` after the SIGKILL.
 
-A group that is already gone when it is signalled is not an error. The stop costs nothing when the child leaves no process behind, up to one `grace` for a leftover that ignores SIGTERM, and up to two for a group that never empties. So `Wait` returns within two graces of the child's exit or of the context's SIGTERM. The one exception is a copy inside your own reader or writer: `Wait` waits until a `Read` from a copied `Stdin` or a `Write` to a copied `Stdout` or `Stderr` returns.
+A group that is already gone when it is signalled is not an error. The stop costs nothing when the child leaves no process behind, up to one `grace` for a leftover that ignores SIGTERM, and up to two for a group that never empties. So `Wait` returns within two graces of the child's exit or of the context's SIGTERM. The one exception is a copy inside your own reader or writer. `Wait` waits until a `Read` from a copied `Stdin` or a `Write` to a copied `Stdout` or `Stderr` returns.
 
 `Wait`'s error is the one [`exec.Cmd.Wait`](https://pkg.go.dev/os/exec#Cmd.Wait) returns for the child and its copied streams, with two additions. The first is the context's error, joined to it only when the context's SIGTERM reached a live group, so `errors.Is(err, context.DeadlineExceeded)` matches then. A deadline that passes while `Wait` stops the leftovers of a child that exited in time is not in the error, and leftovers that die are not an error.
 
