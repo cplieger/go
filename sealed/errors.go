@@ -162,9 +162,10 @@ type Error struct {
 	detail string
 }
 
-// Path returns the path of the file the failure concerns, as File says: the
-// key file setting, its directory, its lock file or a file in its rotation
-// directory. It is never in the message.
+// Path returns the path of the file the failure concerns: the key file
+// setting, its directory, its lock file, the rotation directory (the key
+// file's path plus ".rotation") or a file in that directory. It is never in
+// the message.
 func (e *Error) Path() string {
 	if e.path == nil {
 		return ""
