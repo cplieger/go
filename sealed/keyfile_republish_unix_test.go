@@ -19,6 +19,7 @@ import (
 	"testing/synctest"
 
 	"github.com/cplieger/go/filesafe"
+	"github.com/cplieger/go/filesafe/filesafetest"
 )
 
 // writeLog records each write the writeFile seam passes to filesafe's
@@ -84,7 +85,7 @@ func renameFails(t *testing.T, path string, took bool) *bool {
 				return filesafe.Result{}, err
 			}
 		}
-		return filesafe.Result{}, &filesafe.WriteError{Phase: filesafe.PhaseRename, Err: syscall.EIO}
+		return filesafe.Result{}, filesafetest.WriteError(filesafe.PhaseRename, syscall.EIO)
 	})
 	return &on
 }
@@ -186,13 +187,13 @@ func TestOpenRepublishFails(t *testing.T) {
 			return res, err
 		}, []error{ErrNotDurable}},
 		{"a read-only filesystem", func(_ context.Context, _ *os.Root, name string, _ []byte, _ ...filesafe.WriteOption) (filesafe.Result, error) {
-			return filesafe.Result{}, &filesafe.WriteError{Phase: filesafe.PhaseTempCreate, Err: openRefused(name, syscall.EROFS)}
+			return filesafe.Result{}, filesafetest.WriteError(filesafe.PhaseTempCreate, openRefused(name, syscall.EROFS))
 		}, []error{ErrNotDurable, syscall.EROFS}},
 		{"its write failing", func(context.Context, *os.Root, string, []byte, ...filesafe.WriteOption) (filesafe.Result, error) {
-			return filesafe.Result{}, &filesafe.WriteError{Phase: filesafe.PhaseTempWrite, Err: syscall.ENOSPC}
+			return filesafe.Result{}, filesafetest.WriteError(filesafe.PhaseTempWrite, syscall.ENOSPC)
 		}, []error{ErrNotDurable, syscall.ENOSPC}},
 		{"its rename failing", func(context.Context, *os.Root, string, []byte, ...filesafe.WriteOption) (filesafe.Result, error) {
-			return filesafe.Result{}, &filesafe.WriteError{Phase: filesafe.PhaseRename, Err: syscall.EIO}
+			return filesafe.Result{}, filesafetest.WriteError(filesafe.PhaseRename, syscall.EIO)
 		}, []error{ErrNotDurable, syscall.EIO}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -457,7 +458,7 @@ func TestKilledBeforeDirSync(t *testing.T) {
 	failing := true
 	stubWriteFile(t, func(ctx context.Context, root *os.Root, name string, data []byte, opts ...filesafe.WriteOption) (filesafe.Result, error) {
 		if failing {
-			return filesafe.Result{}, &filesafe.WriteError{Phase: filesafe.PhaseTempWrite, Err: syscall.ENOSPC}
+			return filesafe.Result{}, filesafetest.WriteError(filesafe.PhaseTempWrite, syscall.ENOSPC)
 		}
 		return filesafe.WriteFileInRoot(ctx, root, name, data, opts...)
 	})
@@ -924,7 +925,7 @@ func TestPreRenameFailure(t *testing.T) {
 			failing := true
 			stubWriteFile(t, func(ctx context.Context, root *os.Root, name string, data []byte, opts ...filesafe.WriteOption) (filesafe.Result, error) {
 				if failing {
-					return filesafe.Result{}, &filesafe.WriteError{Phase: filesafe.PhaseTempWrite, Err: syscall.ENOSPC}
+					return filesafe.Result{}, filesafetest.WriteError(filesafe.PhaseTempWrite, syscall.ENOSPC)
 				}
 				return filesafe.WriteFileInRoot(ctx, root, name, data, opts...)
 			})

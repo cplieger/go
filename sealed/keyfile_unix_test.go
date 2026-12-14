@@ -1098,7 +1098,7 @@ func TestLeaseAnswers(t *testing.T) {
 			return fmt.Errorf("%w: %s: %w", filesafe.ErrSymlinkTarget, p, syscall.ELOOP)
 		}, []error{ErrUnsafeKeyFile, filesafe.ErrSymlinkTarget}, []error{ErrKeyFileInUse}},
 		{"not regular", func(p string) error {
-			return &filesafe.NotRegularError{Name: p, Mode: fs.ModeDir | 0o700}
+			return fmt.Errorf("%w (type %s)", filesafe.ErrNotRegular, fs.ModeDir)
 		}, []error{ErrUnsafeKeyFile, filesafe.ErrNotRegular}, []error{ErrKeyFileInUse}},
 		{"not owned", func(p string) error {
 			return fmt.Errorf("%w: %s: owned by uid 0, want the effective uid 1000", filesafe.ErrNotOwned, p)
@@ -1169,7 +1169,7 @@ func TestLeaseAnswers(t *testing.T) {
 			})
 			stubCheckPrivateDir(t, func(d string) error {
 				if taken && d == dir {
-					return fmt.Errorf("%w: %w", &filesafe.NotOwnedError{Name: d, Owner: -1, EUID: int64(os.Geteuid())},
+					return fmt.Errorf("%w: ownership could not be determined: %w", filesafe.ErrNotOwned,
 						&fs.PathError{Op: "open", Path: d, Err: syscall.EACCES})
 				}
 				return filesafe.CheckPrivateDir(d)
@@ -1204,7 +1204,7 @@ func TestLeaseAnswers(t *testing.T) {
 			return fmt.Errorf("%w: %s: %w", filesafe.ErrLeaseHeld, p, ctx.Err())
 		}},
 		{"not regular", func(_ context.Context, p string) error {
-			return &filesafe.NotRegularError{Name: p, Mode: fs.ModeDir | 0o700}
+			return fmt.Errorf("%w (type %s)", filesafe.ErrNotRegular, fs.ModeDir)
 		}},
 		{"lock file replaced", func(ctx context.Context, p string) error {
 			return fmt.Errorf("%w: %w", fmt.Errorf("%w: %s", filesafe.ErrRaced, p), ctx.Err())

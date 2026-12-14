@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/filesafe"
+	"github.com/cplieger/go/filesafe/filesafetest"
 )
 
 // pathState is what is at a path: its bytes, or its link target, and its
@@ -679,7 +680,7 @@ func TestKeyDirWidened(t *testing.T) {
 			foreign := true
 			stubCheckPrivateDir(t, func(d string) error {
 				if foreign && d == dir {
-					return &filesafe.NotOwnedError{Name: d, Owner: int64(os.Geteuid()) + 1, EUID: int64(os.Geteuid())}
+					return fmt.Errorf("%w: owned by uid %d, want the effective uid %d", filesafe.ErrNotOwned, os.Geteuid()+1, os.Geteuid())
 				}
 				return filesafe.CheckPrivateDir(d)
 			})
@@ -2118,7 +2119,7 @@ func TestNotDurable(t *testing.T) {
 			})
 			stubCheckPrivateDir(t, func(d string) error {
 				if foreign && d == dir {
-					return fmt.Errorf("%w: %w", &filesafe.NotOwnedError{Name: d, Owner: -1, EUID: int64(os.Geteuid())},
+					return fmt.Errorf("%w: ownership could not be determined: %w", filesafe.ErrNotOwned,
 						&fs.PathError{Op: "open", Path: d, Err: syscall.EACCES})
 				}
 				return filesafe.CheckPrivateDir(d)
@@ -2211,7 +2212,7 @@ func TestNotDurable(t *testing.T) {
 			failing := true
 			stubWriteFile(t, func(ctx context.Context, root *os.Root, name string, data []byte, opts ...filesafe.WriteOption) (filesafe.Result, error) {
 				if failing && name == filepath.Base(path) {
-					return filesafe.Result{}, &filesafe.WriteError{Phase: filesafe.PhaseTempWrite, Err: syscall.ENOSPC}
+					return filesafe.Result{}, filesafetest.WriteError(filesafe.PhaseTempWrite, syscall.ENOSPC)
 				}
 				return filesafe.WriteFileInRoot(ctx, root, name, data, opts...)
 			})
@@ -2678,7 +2679,7 @@ func TestCreateDirNotDurable(t *testing.T) {
 		})
 		stubCheckPrivateDir(t, func(d string) error {
 			if foreign && d == dir {
-				return fmt.Errorf("%w: %w", &filesafe.NotOwnedError{Name: d, Owner: -1, EUID: int64(os.Geteuid())},
+				return fmt.Errorf("%w: ownership could not be determined: %w", filesafe.ErrNotOwned,
 					&fs.PathError{Op: "open", Path: d, Err: syscall.EACCES})
 			}
 			return filesafe.CheckPrivateDir(d)

@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/go/filesafe"
+	"github.com/cplieger/go/filesafe/filesafetest"
 )
 
 // errorPaths returns the Path of every *Error in err's tree, in Unwrap
@@ -103,7 +104,7 @@ func TestErrorPathFree(t *testing.T) {
 			"sealed: key file: permission denied",
 		},
 		{
-			"a read-only filesystem", keyFileAt(path).err(nil, "", &filesafe.WriteError{Name: path, Phase: filesafe.PhaseTempCreate, Err: pathErrOf("open", path+".tmp", syscall.EROFS)}),
+			"a read-only filesystem", keyFileAt(path).err(nil, "", filesafetest.WriteError(filesafe.PhaseTempCreate, pathErrOf("open", path+".tmp", syscall.EROFS))),
 			[]error{syscall.EROFS},
 			path, path + ".tmp",
 			"sealed: key file: read-only file system",
