@@ -1,69 +1,146 @@
 package toast_test
 
 import (
-	"encoding/json"
+	"fmt"
+	"io/fs"
 	"os"
-	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/cplieger/go/apptest/importrules"
 )
 
-// covered are the modules toast and its tests may not link or require, so an
-// app that adopts toast never inherits an HTTP server, its wire tables or
-// its event stream; toasthttp holds everything that needs them.
-var covered = []string{
-	"github.com/cplieger/go/httpwire",
-	"github.com/cplieger/go/httpserver",
-	"github.com/cplieger/go/sse",
-}
+// engine is the root package and every internal package: toast's own
+// domain, which an app links whether or not it serves toast's rows.
+var engine = []string{".", "./internal/..."}
 
-func isCovered(path string) bool {
-	for _, c := range covered {
-		if path == c || strings.HasPrefix(path, c+"/") {
-			return true
-		}
+// importRules are the module's import rules. Each counts test files too, so
+// no engine test reaches for an HTTP or access type either.
+func importRules() []importrules.Rule {
+	rules := make([]importrules.Rule, 0, 9)
+	for _, m := range []string{
+		"github.com/cplieger/go/httpwire/...",
+		"github.com/cplieger/go/httpserver/...",
+		"github.com/cplieger/go/sse/...",
+		"github.com/cplieger/access/...",
+	} {
+		rules = append(rules, importrules.NotFrom(m, engine...).
+			Because("the engine serves no HTTP and reads no access type; toasthttp and toastaccess do"))
 	}
-	return false
+	return append(rules,
+		importrules.OnlyFrom("./toasthttp/...", "./toasttest/...").
+			Because("only the harness builds on the rows; the follower never does"),
+		importrules.OnlyFrom("./toastaccess/...", "./toasthttp/...", "./toasttest/...").
+			Because("only the adapters and the harness build on the follower"),
+		importrules.OnlyFrom("github.com/cplieger/go/wiregen/...").
+			Because("the TypeScript generator is a build tool, never linked into an app"),
+		importrules.NotFrom("github.com/cplieger/bolttable/boltwire/...", engine...).
+			Because("the engine takes bolttable's tables, never its HTTP rows"),
+		importrules.NotFrom("github.com/cplieger/bolttable/v2/boltwire/...", engine...).
+			Because("the engine takes bolttable's tables, never its HTTP rows"),
+	)
 }
 
-// goStandalone runs go with GOWORK=off, so the build list is the one a
-// consumer gets and never a workspace's.
-func goStandalone(t *testing.T, args ...string) []byte {
+func TestImportRules(t *testing.T) {
+	importrules.Check(t, importRules())
+}
+
+// recorder is a testing.TB that keeps what importrules.Check reports, so a
+// fixture's violations are the test's data and not its failure.
+type recorder struct {
+	testing.TB
+	fatal  string
+	errors []string
+}
+
+func (*recorder) Helper() {}
+
+func (r *recorder) Errorf(format string, args ...any) {
+	r.errors = append(r.errors, fmt.Sprintf(format, args...))
+}
+
+// Fatalf stops the goroutine as testing.T's does, since Check reads on
+// after a Fatalf it expects never to return.
+func (r *recorder) Fatalf(format string, args ...any) {
+	r.fatal = fmt.Sprintf(format, args...)
+	runtime.Goexit()
+}
+
+// plantGate builds the fixture module for one case: testdata/importgate's
+// skeleton with the files of cases/<name> on top, none for "", beside the
+// stub modules its go.mod replaces. The go.mod files are stored as
+// go.mod.planted, since a directory holding a go.mod is left out of the
+// module's zip.
+func plantGate(t *testing.T, name string) string {
 	t.Helper()
-	cmd := exec.CommandContext(t.Context(), "go", args...)
-	cmd.Env = append(os.Environ(), "GOWORK=off")
-	out, err := cmd.Output()
+	dir := t.TempDir()
+	root := filepath.Join(dir, "toast")
+	gate := filepath.Join("testdata", "importgate")
+	for _, c := range []struct{ from, to string }{
+		{filepath.Join(gate, "base"), root},
+		{filepath.Join(gate, "stubs"), filepath.Join(dir, "stubs")},
+	} {
+		if err := os.CopyFS(c.to, os.DirFS(c.from)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if name != "" {
+		if err := os.CopyFS(root, os.DirFS(filepath.Join(gate, "cases", name))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.Name() != "go.mod.planted" {
+			return err
+		}
+		return os.Rename(path, filepath.Join(filepath.Dir(path), "go.mod"))
+	})
 	if err != nil {
-		t.Fatalf("go %s: %v", strings.Join(args, " "), err)
+		t.Fatal(err)
 	}
-	return out
+	return root
 }
 
-func TestRootLinksNoCoveredModule(t *testing.T) {
-	out := goStandalone(t, "list", "-deps", "-test", "./...")
-	listed := 0
-	for dep := range strings.FieldsSeq(string(out)) {
-		listed++
-		if isCovered(dep) {
-			t.Errorf("the toast module depends on %s", dep)
-		}
+func TestImportGateFindsViolations(t *testing.T) {
+	tests := []struct {
+		name string
+		want []string // each finding's start, before its rule's label
+	}{
+		{"", nil},
+		{"engine_httpwire", []string{"internal/ledger imports github.com/cplieger/go/httpwire"}},
+		{"engine_httpserver", []string{". imports github.com/cplieger/go/httpserver/v3"}},
+		{"engine_test_sse", []string{"internal/store imports github.com/cplieger/go/sse/v3"}},
+		{"engine_access", []string{". imports github.com/cplieger/access"}},
+		{"engine_toasthttp", []string{"internal/store imports toasthttp"}},
+		{"engine_toastaccess", []string{". imports toastaccess"}},
+		{"toastaccess_toasthttp", []string{"toastaccess imports toasthttp"}},
+		{"wiregen", []string{"toasthttp imports github.com/cplieger/go/wiregen/v3"}},
+		{"engine_boltwire", []string{"internal/ledger imports github.com/cplieger/bolttable/boltwire"}},
+		{"engine_v2_boltwire", []string{"internal/store imports github.com/cplieger/bolttable/v2/boltwire"}},
 	}
-	if listed == 0 {
-		t.Fatal("go list answered no package; the check read nothing")
-	}
-}
-
-func TestModuleRequiresNoCoveredModule(t *testing.T) {
-	var mod struct{ Require []struct{ Path string } }
-	if err := json.Unmarshal(goStandalone(t, "mod", "edit", "-json"), &mod); err != nil {
-		t.Fatalf("go mod edit -json: %v", err)
-	}
-	if len(mod.Require) == 0 {
-		t.Fatal("go.mod lists no requirement; the check read nothing")
-	}
-	for _, r := range mod.Require {
-		if isCovered(r.Path) {
-			t.Errorf("toast's go.mod requires %s", r.Path)
-		}
+	for _, tt := range tests {
+		t.Run("case="+tt.name, func(t *testing.T) {
+			t.Chdir(plantGate(t, tt.name))
+			r := &recorder{TB: t}
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				importrules.Check(r, importRules())
+			}()
+			<-done
+			if r.fatal != "" {
+				t.Fatalf("Check stopped: %s", r.fatal)
+			}
+			if len(r.errors) != len(tt.want) {
+				t.Fatalf("Check reported %q, want %d findings starting %q", r.errors, len(tt.want), tt.want)
+			}
+			for i, w := range tt.want {
+				if !strings.HasPrefix(r.errors[i], w+" (") {
+					t.Errorf("finding %d = %q, want it to start %q", i, r.errors[i], w)
+				}
+			}
+		})
 	}
 }

@@ -33,9 +33,9 @@ func tableWith(t *testing.T, kind string, fn func(k *toast.Kind)) *toast.Table {
 	return nil
 }
 
-// recordLoops makes the Harness's AddLoop record into r.
-func recordLoops(r *loopRecord) func(*toast.Config) {
-	return func(cfg *toast.Config) { cfg.AddLoop = r.add }
+// recordLoops makes the Harness register its loops into r.
+func recordLoops(r *loopRecord) HarnessOption {
+	return func(o *harnessOptions) { o.addLoop = r.add }
 }
 
 // calendarBeat answers the toast_calendar lease r recorded.
@@ -69,7 +69,7 @@ func (r *rig) listed() []string {
 func TestCalendar(t *testing.T) {
 	t.Run("the Harness's pass beats once a minute and reads no C", func(t *testing.T) {
 		loops := &loopRecord{}
-		r := newRig(t, WithConfig(recordLoops(loops)))
+		r := newRig(t, recordLoops(loops))
 		b := calendarBeat(t, loops)
 		if n := b.beats.Load(); n != 1 {
 			t.Fatalf("beats after the start pass = %d, want 1", n)
@@ -92,7 +92,7 @@ func TestCalendar(t *testing.T) {
 		f := &FakeSender{}
 		loops := &loopRecord{}
 		h := &Harness{t: t, store: store, clock: clk}
-		d, err := testhook.New(h.config(testdata.Table(), &harnessOptions{sender: f, config: []func(*toast.Config){recordLoops(loops)}}), testhook.Hooks{Clock: clk.m, NewSender: f.newSender(clk.Now, h.subscriptionOf)})
+		d, err := testhook.New(h.config(testdata.Table(), &harnessOptions{sender: f}), testhook.Hooks{Clock: clk.m, NewSender: f.newSender(clk.Now, h.subscriptionOf), AddLoop: loops.add})
 		if err != nil {
 			t.Fatalf("testhook.New: %v", err)
 		}
@@ -116,7 +116,7 @@ func TestCalendar(t *testing.T) {
 		f := &FakeSender{}
 		h := &Harness{t: t, store: store, clock: clk}
 		cfg := h.config(testdata.Table(), &harnessOptions{sender: f, config: []func(*toast.Config){func(cfg *toast.Config) { cfg.Logger = slog.New(logs) }}})
-		d, err := testhook.New(cfg, testhook.Hooks{Clock: clk.m, NewSender: f.newSender(clk.Now, h.subscriptionOf)})
+		d, err := testhook.New(cfg, testhook.Hooks{Clock: clk.m, NewSender: f.newSender(clk.Now, h.subscriptionOf), AddLoop: idleLoop})
 		if err != nil {
 			t.Fatalf("testhook.New: %v", err)
 		}

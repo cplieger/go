@@ -23,7 +23,7 @@ const capKind = "capped"
 const capPrefix = "toast:capped:"
 
 // calendarLoop runs the calendar pass once a minute, at once at start, and
-// beats at the end of each pass. It never reads its Beat's C: the
+// beats at the end of each pass. It never reads its lease's C: the
 // scheduler's wait is the loop's, so the lease reads stale only when a pass
 // stalls.
 func (s *Service) calendarLoop(ctx context.Context) {

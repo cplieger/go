@@ -110,7 +110,7 @@ func (s *Service) deliveryLoop(ctx context.Context) {
 
 // awaitDelivery waits for a wake or next, beating on the lease's C, and
 // reports false once ctx ends.
-func (s *Service) awaitDelivery(ctx context.Context, b Beat, next time.Time) bool {
+func (s *Service) awaitDelivery(ctx context.Context, b beat, next time.Time) bool {
 	var timer <-chan time.Time
 	if !next.IsZero() {
 		t := s.clock.NewTimer(next.Sub(s.clock.Now()))
@@ -183,7 +183,7 @@ func (s *Service) storeWorks(ctx context.Context, now time.Time) {
 
 // sender sends the deliveries the loop hands off, one at a time, and wakes
 // the loop after each so it arms for the time the answer stored.
-func (s *Service) sender(ctx context.Context, b Beat) {
+func (s *Service) sender(ctx context.Context, b beat) {
 	for {
 		select {
 		case <-ctx.Done():
@@ -228,7 +228,7 @@ func init() {
 		if !ok {
 			return nil, fmt.Errorf("%w: testhook.New takes a toast.Config, got %T", ErrConfig, cfg)
 		}
-		s, err := newService(&c, h.Clock, h.NewSender)
+		s, err := newService(&c, h)
 		if err != nil {
 			return nil, err
 		}

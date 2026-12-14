@@ -21,10 +21,9 @@ import (
 	"github.com/cplieger/go/measure/v3"
 	"github.com/cplieger/go/sealed/v2"
 	"github.com/cplieger/go/toast"
+	"github.com/cplieger/go/toast/internal/testhook"
 	"github.com/cplieger/go/toast/toasttest/testdata"
 )
-
-var _ toast.Beat = (*health.Loop)(nil)
 
 var serviceStart = time.Date(2026, time.December, 17, 9, 0, 0, 0, time.UTC)
 
@@ -117,16 +116,16 @@ func serverKey(t *testing.T, s toast.Store) (toast.ServerKeyRow, bool) {
 	return row, found
 }
 
-// loopRecord is an AddLoop that records each loop and answers the
+// loopRecord is a testhook AddLoop that records each loop and answers the
 // Harness's idle Beat.
 type loopRecord struct {
 	ids    []string
-	leases []toast.Lease
+	leases []health.Lease
 	beats  []*fakeBeat
 	mu     sync.Mutex
 }
 
-func (r *loopRecord) add(id string, l toast.Lease) (toast.Beat, error) {
+func (r *loopRecord) add(id string, l health.Lease) (testhook.Beat, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	b, err := idleLoop(id, l)
@@ -136,8 +135,21 @@ func (r *loopRecord) add(id string, l toast.Lease) (toast.Beat, error) {
 	return b, err
 }
 
-// baseConfig is a Config New accepts, with an AddLoop that records into r.
-func baseConfig(r *loopRecord) toast.Config {
+// newLoops answers a health.Loops over a Status of its own.
+func newLoops(t *testing.T) (*health.Loops, *health.Status) {
+	t.Helper()
+	status := health.NewStatus(health.WithLogger(slog.New(slog.DiscardHandler)))
+	loops, err := health.NewLoops(status, health.LoopsOptions{Logger: slog.New(slog.DiscardHandler)})
+	if err != nil {
+		t.Fatalf("NewLoops: %v", err)
+	}
+	return loops, status
+}
+
+// baseConfig is a Config New accepts, adding its loops to a Loops of its own.
+func baseConfig(t *testing.T) toast.Config {
+	t.Helper()
+	loops, _ := newLoops(t)
 	return toast.Config{
 		Table:        testdata.Table(),
 		Store:        NewMemStore(0, NewClock(serviceStart).Now),
@@ -148,38 +160,64 @@ func baseConfig(r *loopRecord) toast.Config {
 		Members:      func(context.Context, string) ([]string, error) { return nil, nil },
 		FilterValues: testdata.NewOwners().FilterValues,
 		Head:         func(context.Context) (uint64, error) { return 0, nil },
-		AddLoop:      r.add,
+		Loops:        loops,
 	}
 }
 
-func TestLoops(t *testing.T) {
-	t.Run("New adds the six loops in order with their leases", func(t *testing.T) {
-		r := &loopRecord{}
-		if _, err := toast.New(baseConfig(r)); err != nil {
+// toastLoops are the ids of the loops New adds, in the order it adds them.
+var toastLoops = []string{"toast_delivery", "toast_sender_1", "toast_sender_2", "toast_sender_3", "toast_sender_4", "toast_calendar"}
+
+func TestNewAddsLoops(t *testing.T) {
+	t.Run("each loop is in Config.Loops", func(t *testing.T) {
+		cfg := baseConfig(t)
+		if _, err := toast.New(cfg); err != nil {
 			t.Fatalf("New: %v", err)
 		}
-		wantIDs := []string{"toast_delivery", "toast_sender_1", "toast_sender_2", "toast_sender_3", "toast_sender_4", "toast_calendar"}
-		if !slices.Equal(r.ids, wantIDs) {
-			t.Errorf("AddLoop ids = %v, want %v", r.ids, wantIDs)
+		lease := health.Lease{Interval: time.Second, Cycles: 2}
+		for _, id := range toastLoops {
+			if _, err := cfg.Loops.Add(id, lease); err == nil || !strings.Contains(err.Error(), "twice") {
+				t.Errorf("Add(%s) after New = %v, want health's refusal of a second Add", id, err)
+			}
 		}
-		sender := toast.Lease{Interval: 5 * time.Second, Timeout: 15 * time.Second, Cycles: 2, Attempts: 1}
-		wantLeases := []toast.Lease{
+		if _, err := cfg.Loops.Add("toast_other", lease); err != nil {
+			t.Errorf("Add(toast_other) after New = %v, want nil", err)
+		}
+	})
+	t.Run("each loop gets its lease", func(t *testing.T) {
+		r := &loopRecord{}
+		if _, err := testhook.New(baseConfig(t), testhook.Hooks{Clock: NewClock(serviceStart).m, AddLoop: r.add}); err != nil {
+			t.Fatalf("testhook.New: %v", err)
+		}
+		if !slices.Equal(r.ids, toastLoops) {
+			t.Errorf("loop ids = %v, want %v", r.ids, toastLoops)
+		}
+		sender := health.Lease{Interval: 5 * time.Second, Timeout: 15 * time.Second, Cycles: 2, Attempts: 1}
+		wantLeases := []health.Lease{
 			{Interval: 5 * time.Second, Timeout: 30 * time.Second, Cycles: 2, Attempts: 1},
 			sender, sender, sender, sender,
 			{Interval: time.Minute, Timeout: 30 * time.Second, Cycles: 2, Attempts: 1},
 		}
 		if !slices.Equal(r.leases, wantLeases) {
-			t.Errorf("AddLoop leases = %v, want %v", r.leases, wantLeases)
+			t.Errorf("loop leases = %v, want %v", r.leases, wantLeases)
 		}
 	})
-	t.Run("an AddLoop error makes New answer ErrConfig", func(t *testing.T) {
-		r := &loopRecord{}
-		cfg := baseConfig(r)
-		cfg.AddLoop = func(id string, l toast.Lease) (toast.Beat, error) {
-			if id == "toast_sender_3" {
-				return nil, errors.New("health: Add after Run")
+	t.Run("a New that fails on its config adds no loop", func(t *testing.T) {
+		cfg := baseConfig(t)
+		cfg.Table = nil
+		if _, err := toast.New(cfg); !errors.Is(err, toast.ErrConfig) {
+			t.Fatalf("New with a nil Table = %v, want ErrConfig", err)
+		}
+		lease := health.Lease{Interval: time.Second, Cycles: 2}
+		for _, id := range toastLoops {
+			if _, err := cfg.Loops.Add(id, lease); err != nil {
+				t.Errorf("Add(%s) after a failed New = %v, want nil", id, err)
 			}
-			return r.add(id, l)
+		}
+	})
+	t.Run("an Add error makes New answer ErrConfig naming the loop", func(t *testing.T) {
+		cfg := baseConfig(t)
+		if _, err := cfg.Loops.Add("toast_sender_3", health.Lease{Interval: time.Second, Cycles: 2}); err != nil {
+			t.Fatalf("Add: %v", err)
 		}
 		_, err := toast.New(cfg)
 		if !errors.Is(err, toast.ErrConfig) || !strings.Contains(err.Error(), "toast_sender_3") {
@@ -188,34 +226,52 @@ func TestLoops(t *testing.T) {
 	})
 }
 
+func TestNewAfterRunRefused(t *testing.T) {
+	cfg := baseConfig(t)
+	loops, status := newLoops(t)
+	cfg.Loops = loops
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- loops.Run(ctx) }()
+	defer func() {
+		cancel()
+		<-done
+	}()
+	eventually(t, "Loops.Run's first Set", status.Healthy)
+	_, err := toast.New(cfg)
+	if !errors.Is(err, toast.ErrConfig) || !strings.Contains(err.Error(), "after Run") {
+		t.Errorf("New after Loops.Run = %v, want ErrConfig with health's after-Run refusal", err)
+	}
+}
+
 func TestNewConfig(t *testing.T) {
 	t.Run("every missing field is reported at once", func(t *testing.T) {
 		_, err := toast.New(toast.Config{})
 		if !errors.Is(err, toast.ErrConfig) {
 			t.Fatalf("New(zero) = %v, want ErrConfig", err)
 		}
-		for _, field := range []string{"Table", "Store", "Sealer", "Authorize", "Active", "Head", "AddLoop", "Contact"} {
+		for _, field := range []string{"Table", "Store", "Sealer", "Authorize", "Active", "Head", "Loops", "Contact"} {
 			if !strings.Contains(err.Error(), field) {
 				t.Errorf("New(zero) = %q, missing %s", err, field)
 			}
 		}
 	})
 	t.Run("a table with filters needs FilterValues", func(t *testing.T) {
-		cfg := baseConfig(&loopRecord{})
+		cfg := baseConfig(t)
 		cfg.FilterValues = nil
 		if _, err := toast.New(cfg); !errors.Is(err, toast.ErrConfig) || !strings.Contains(err.Error(), "FilterValues") {
 			t.Errorf("New = %v, want ErrConfig naming FilterValues", err)
 		}
 	})
 	t.Run("a table with a Role kind needs Members", func(t *testing.T) {
-		cfg := baseConfig(&loopRecord{})
+		cfg := baseConfig(t)
 		cfg.Members = nil
 		if _, err := toast.New(cfg); !errors.Is(err, toast.ErrConfig) || !strings.Contains(err.Error(), "Members") {
 			t.Errorf("New = %v, want ErrConfig naming Members", err)
 		}
 	})
 	t.Run("a table CheckTable refuses", func(t *testing.T) {
-		cfg := baseConfig(&loopRecord{})
+		cfg := baseConfig(t)
 		cfg.Table.Presets = nil
 		if _, err := toast.New(cfg); !errors.Is(err, toast.ErrConfig) {
 			t.Errorf("New = %v, want ErrConfig", err)
@@ -228,7 +284,7 @@ func TestNewConfig(t *testing.T) {
 // answers ErrConfig instead of a key open that retries forever.
 func TestNewRefusesFIPSOnly(t *testing.T) {
 	if os.Getenv("TOAST_FIPS_CHILD") == "1" {
-		_, err := toast.New(baseConfig(&loopRecord{}))
+		_, err := toast.New(baseConfig(t))
 		msg := "<nil>"
 		if err != nil {
 			msg = err.Error()
@@ -275,7 +331,7 @@ func TestNewRefusesFIPSOnly(t *testing.T) {
 func TestOnChangeAndRun(t *testing.T) {
 	newService := func(t *testing.T) *toast.Service {
 		t.Helper()
-		s, err := toast.New(baseConfig(&loopRecord{}))
+		s, err := toast.New(baseConfig(t))
 		if err != nil {
 			t.Fatalf("New: %v", err)
 		}

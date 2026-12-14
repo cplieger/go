@@ -15,9 +15,11 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/cplieger/go/health/v2"
 	"github.com/cplieger/go/sealed/v2"
 	"github.com/cplieger/go/toast/internal/clock"
 	"github.com/cplieger/go/toast/internal/policy"
+	"github.com/cplieger/go/toast/internal/testhook"
 	"github.com/cplieger/go/webpush"
 )
 
@@ -30,25 +32,6 @@ type Principal struct {
 	Session string // the access session id, "" for a key or the sender
 	Device  string // the app's words for the session's user agent, such as "Firefox on Linux"
 	Key     bool   // an API key: its scopes are the app's to judge in Authorize
-}
-
-// Beat is one goroutine's freshness lease; *health.Loop satisfies it. The
-// delivery loop and the senders select on C() in every wait and beat after
-// each pass; the calendar loop beats at the end of each pass and never
-// reads C().
-type Beat interface {
-	C() <-chan time.Time
-	Beat()
-}
-
-// Lease is one of toast's loops' freshness lease, with the figures toast
-// fills in; the app copies the four fields into health.Lease for
-// (*health.Loops).Add.
-type Lease struct {
-	Interval time.Duration
-	Timeout  time.Duration
-	Cycles   int
-	Attempts int
 }
 
 // PushConfig is what toast passes to webpush.
@@ -86,11 +69,11 @@ type Config struct {
 	FilterValues func(ctx context.Context, p Principal, filter string) ([]FilterValue, error)
 	// Head reads the security log's head Seq. An error counts as behind.
 	Head func(ctx context.Context) (uint64, error)
-	// AddLoop registers one of toast's loops with the app's health owner,
-	// as a closure over (*health.Loops).Add. New calls it once per loop,
-	// with ids toast_delivery, toast_sender_1 to toast_sender_4 and
-	// toast_calendar, so the app builds the Service before its Loops.Run.
-	AddLoop func(id string, l Lease) (Beat, error)
+	// Loops is the app's health owner. New adds toast's loops to it, ids
+	// toast_delivery, toast_sender_1 to toast_sender_4 and toast_calendar,
+	// each with its own lease, so the app calls New before Loops.Run, which
+	// refuses a later Add.
+	Loops *health.Loops
 	// Zone answers the app's zone, for a person with no tz. The calendar
 	// loop calls it at each pass; nil, or a nil answer, is UTC.
 	Zone  func() *time.Location
@@ -116,11 +99,14 @@ const (
 )
 
 var (
-	deliveryLease = Lease{Interval: 5 * time.Second, Timeout: 30 * time.Second, Cycles: 2, Attempts: 1}
+	deliveryLease = health.Lease{Interval: 5 * time.Second, Timeout: 30 * time.Second, Cycles: 2, Attempts: 1}
 	// senderLease's Timeout is the 10 s send bound plus margin.
-	senderLease   = Lease{Interval: 5 * time.Second, Timeout: 15 * time.Second, Cycles: 2, Attempts: 1}
-	calendarLease = Lease{Interval: time.Minute, Timeout: 30 * time.Second, Cycles: 2, Attempts: 1}
+	senderLease   = health.Lease{Interval: 5 * time.Second, Timeout: 15 * time.Second, Cycles: 2, Attempts: 1}
+	calendarLease = health.Lease{Interval: time.Minute, Timeout: 30 * time.Second, Cycles: 2, Attempts: 1}
 )
+
+// beat is one loop's lease: a *health.Loop, or testhook's stand-in.
+type beat = testhook.Beat
 
 // Service is one app's toast domain. Its methods are safe for concurrent use.
 type Service struct {
@@ -153,21 +139,23 @@ type Service struct {
 	ready      atomic.Bool
 }
 
-// loopBeats are the leases AddLoop answered, one per loop.
+// loopBeats are the leases Config.Loops answered, one per loop.
 type loopBeats struct {
-	delivery Beat
-	calendar Beat
-	senders  [senders]Beat
+	delivery beat
+	calendar beat
+	senders  [senders]beat
 }
 
-// New checks cfg, CheckTable included, registers toast's six loops through
-// cfg.AddLoop, and returns a Service that has not started. It answers every
-// configuration error at once, joined and wrapping ErrConfig, an AddLoop
-// error among them, and a Push that webpush.New refuses, as in every process
-// under GODEBUG=fips140=only; it reads nothing from the store, so it never
-// fails for a store, key or network reason.
+// New checks cfg, CheckTable included, adds toast's six loops to
+// cfg.Loops, and returns a Service that has not started. It answers every
+// configuration error at once, joined and wrapping ErrConfig, a Push that
+// webpush.New refuses among them, as in every process under
+// GODEBUG=fips140=only. A New that fails on any of those leaves cfg.Loops
+// untouched; once the rest of cfg passes, a refused Loops.Add (a second New
+// on one Loops, or New after Loops.Run) is its error. It reads nothing from
+// the store, so it never fails for a store, key or network reason.
 func New(cfg Config) (*Service, error) { //nolint:gocritic // hugeParam: an app passes Config as a literal, once
-	return newService(&cfg, clock.Wall, newWebpush)
+	return newService(&cfg, testhook.Hooks{Clock: clock.Wall, NewSender: newWebpush})
 }
 
 // newWebpush is the production sender: webpush.New, with no typed nil in
@@ -180,11 +168,16 @@ func newWebpush(cfg webpush.Config) (pushSender, error) {
 	return s, nil
 }
 
-func newService(cfg *Config, clk clock.Clock, newSender func(webpush.Config) (pushSender, error)) (*Service, error) {
+func newService(cfg *Config, h testhook.Hooks) (*Service, error) {
 	errs := checkConfig(cfg)
-	s := &Service{cfg: *cfg, clock: clk, newSender: newSender}
-	if cfg.AddLoop != nil {
-		errs = append(errs, s.addLoops()...)
+	s := &Service{cfg: *cfg, clock: h.Clock, newSender: h.NewSender}
+	// Loops has no Remove, so a New that fails here must add nothing to it.
+	if len(errs) == 0 {
+		add := h.AddLoop
+		if add == nil {
+			add = func(id string, l health.Lease) (beat, error) { return cfg.Loops.Add(id, l) }
+		}
+		errs = s.addLoops(add)
 	}
 	if len(errs) > 0 {
 		return nil, fmt.Errorf("%w: %w", ErrConfig, errors.Join(errs...))
@@ -207,7 +200,7 @@ func checkConfig(cfg *Config) []error {
 		{"Authorize", cfg.Authorize == nil},
 		{"Active", cfg.Active == nil},
 		{"Head", cfg.Head == nil},
-		{"AddLoop", cfg.AddLoop == nil},
+		{"Loops", cfg.Loops == nil},
 	} {
 		if f.nil {
 			errs = append(errs, fmt.Errorf("toast: Config.%s is nil", f.name))
@@ -244,12 +237,12 @@ func checkPushConfig(p PushConfig) error {
 	return nil
 }
 
-func (s *Service) addLoops() []error {
+func (s *Service) addLoops(addLoop func(string, health.Lease) (beat, error)) []error {
 	var errs []error
-	add := func(id string, l Lease) Beat {
-		b, err := s.cfg.AddLoop(id, l)
+	add := func(id string, l health.Lease) beat {
+		b, err := addLoop(id, l)
 		if err != nil {
-			errs = append(errs, fmt.Errorf("toast: AddLoop(%s): %w", id, err))
+			errs = append(errs, fmt.Errorf("toast: Config.Loops: %w", err))
 		}
 		return b
 	}
