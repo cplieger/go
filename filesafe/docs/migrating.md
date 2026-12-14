@@ -9,6 +9,7 @@ The refused name moved off every filesafe error type's exported `Name` field: `N
 1. Read `e.Name()` where you read `e.Name`, or `filesafe.FailedName(err)` for any of them.
 2. Read the cause of a `NameError` or `WriteError` with `errors.As` or `errors.Is` on the error, or `errors.Unwrap(we)` for a `WriteError`, where you read `e.Err`.
 3. Stop building these types outside filesafe; a composite literal setting `Name` or `Err` no longer compiles. A refusal of your own wraps the sentinel instead, such as `fmt.Errorf("%w: <your reason>", filesafe.ErrNotRegular)`, or is your own error type. A test fake of a failed write, such as `&filesafe.WriteError{Phase: filesafe.PhaseRename, Err: syscall.EIO}`, becomes `filesafetest.WriteError(filesafe.PhaseRename, syscall.EIO)` from `github.com/cplieger/go/filesafe/filesafetest`.
+4. Move `github.com/cplieger/go/httpserver/v3` to `v3.0.0-dev.34` or later in the same change. At `v3.0.0-dev.33` or earlier its `certfiles.go` builds a `filesafe.NotOwnedError` with the `Name` field, so a module that takes this filesafe with an older httpserver fails to compile with `unknown field Name in struct literal of type filesafe.NotOwnedError`. The error names the httpserver file, not yours.
 
 ## Upgrading to v1.3.0-dev.1
 
