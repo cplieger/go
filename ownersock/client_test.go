@@ -334,6 +334,20 @@ func TestClientFailuresRenderNoPath(t *testing.T) {
 			noSecret(t, err, "")
 		})
 	}
+	// The end-to-end refused peer's first read is usually io.EOF, which names
+	// no address; a reset names the path.
+	t.Run("a refused peer's reset", func(t *testing.T) {
+		_, path := secretSock(t)
+		cc := &clientConn{Conn: resetConn{addr: path}, decided: make(chan struct{})}
+		_, err := cc.Read(make([]byte, 1))
+		if oerr := asError(t, err); oerr.Code != CodePeerRefused {
+			t.Errorf("Code = %q, want %q", oerr.Code, CodePeerRefused)
+		}
+		if !errors.Is(err, syscall.ECONNRESET) {
+			t.Errorf("errors.Is(%v, ECONNRESET) = false, want the cause kept", err)
+		}
+		noSecret(t, err, "")
+	})
 	t.Run("a path too long to dial", func(t *testing.T) {
 		path := filepath.Join(shortRoot(t), secretDir, strings.Repeat("p", 200))
 		_, err := get(t, path)
@@ -342,4 +356,18 @@ func TestClientFailuresRenderNoPath(t *testing.T) {
 		}
 		noSecret(t, err, "")
 	})
+}
+
+// resetConn is a connection whose peer reset it, failing Read with the
+// *net.OpError the standard library returns, which names addr.
+type resetConn struct {
+	net.Conn
+	addr string
+}
+
+func (c resetConn) Read([]byte) (int, error) {
+	return 0, &net.OpError{
+		Op: "read", Net: "unix", Addr: &net.UnixAddr{Name: c.addr, Net: "unix"},
+		Err: os.NewSyscallError("read", syscall.ECONNRESET),
+	}
 }

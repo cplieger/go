@@ -13,6 +13,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/cplieger/go/filesafe"
 )
 
 // secretDir is a socket directory whose name looks like a credential, so a
@@ -145,6 +147,36 @@ func TestListenRefusalsRenderNoPath(t *testing.T) {
 			t.Fatalf("Listen: %v, want the removal's ENOTEMPTY", err)
 		}
 		noSecret(t, err, "ownersock: removing a dead socket")
+	})
+	// filesafe renders no path, but its *NameError unwraps to the
+	// *fs.PathError that names one.
+	t.Run("a socket directory that is a file", func(t *testing.T) {
+		dir, path := secretSock(t)
+		if err := os.WriteFile(dir, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := Listen(Config{Path: path})
+		if !errors.Is(err, filesafe.ErrNotDirectory) {
+			t.Fatalf("Listen: %v, want filesafe.ErrNotDirectory", err)
+		}
+		noSecret(t, err, "ownersock: socket directory: ")
+	})
+	t.Run("a lock file that is a symlink", func(t *testing.T) {
+		dir, path := secretSock(t)
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(filepath.Join(dir, "elsewhere"), path+".lock"); err != nil {
+			t.Fatal(err)
+		}
+		_, err := Listen(Config{Path: path})
+		if !errors.Is(err, filesafe.ErrSymlinkTarget) || !errors.Is(err, syscall.ELOOP) {
+			t.Fatalf("Listen: %v, want filesafe.ErrSymlinkTarget and the open's ELOOP", err)
+		}
+		if _, ok := errors.AsType[*fs.PathError](err); !ok {
+			t.Errorf("errors.As finds no *fs.PathError in %v, want a copy without the path", err)
+		}
+		noSecret(t, err, "ownersock: socket lock: ")
 	})
 }
 

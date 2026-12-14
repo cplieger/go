@@ -72,11 +72,11 @@ func Listen(c Config) (net.Listener, error) {
 		return nil, errBadPath
 	}
 	if _, err := filesafe.EnsurePrivateDir(dir); err != nil {
-		return nil, fmt.Errorf("ownersock: socket directory: %w", err)
+		return nil, newFileError("socket directory", err)
 	}
 	lease, err := filesafe.AcquireLease(context.Background(), path+".lock")
 	if err != nil {
-		return nil, fmt.Errorf("ownersock: socket lock: %w", err)
+		return nil, newFileError("socket lock", err)
 	}
 	ul, err := bind(path)
 	// The lock file holds no data, and closing the descriptor drops the flock
@@ -213,6 +213,59 @@ func withoutAddr(err error) error {
 		return err
 	}
 	return &net.OpError{Op: oe.Op, Net: oe.Net, Err: oe.Err}
+}
+
+// fileError is a filesafe refusal of the socket directory or its lock file.
+// Its message is filesafe's own, which TestListenRefusalsRenderNoPath holds
+// path-free, and it unwraps to filesafe's tree with the paths dropped, so
+// errors.Is still matches filesafe's sentinels and the errno.
+type fileError struct {
+	msg  string
+	errs []error
+}
+
+func newFileError(op string, err error) *fileError {
+	return &fileError{msg: "ownersock: " + op + ": " + err.Error(), errs: dropPaths(err)}
+}
+
+func (e *fileError) Error() string { return e.msg }
+
+func (e *fileError) Unwrap() []error { return e.errs }
+
+// dropPaths returns err with each path-naming error in its tree replaced by
+// a copy without the path, and each error that wraps one by what it wraps.
+// A filesafe *NameError renders no path but unwraps to the *fs.PathError
+// that names it, so errors.As would reach it.
+func dropPaths(err error) []error {
+	switch e := err.(type) { //nolint:errorlint // each case is the one node that names the path, rebuilt without it
+	case *fs.PathError:
+		return []error{&fs.PathError{Op: e.Op, Err: e.Err}}
+	case *os.LinkError:
+		return []error{&os.LinkError{Op: e.Op, Err: e.Err}}
+	}
+	if !namesPath(err) {
+		return []error{err}
+	}
+	var errs []error
+	switch u := err.(type) { //nolint:errorlint // descends one node at a time, as errors.As does
+	case interface{ Unwrap() error }:
+		errs = dropPaths(u.Unwrap())
+	case interface{ Unwrap() []error }:
+		for _, e := range u.Unwrap() {
+			errs = append(errs, dropPaths(e)...)
+		}
+	}
+	return errs
+}
+
+// namesPath reports whether err's tree holds one of the two shapes filesafe
+// wraps whose own text names a path: an *fs.PathError or an *os.LinkError.
+func namesPath(err error) bool {
+	if _, ok := errors.AsType[*fs.PathError](err); ok {
+		return true
+	}
+	_, ok := errors.AsType[*os.LinkError](err)
+	return ok
 }
 
 func fileKind(m fs.FileMode) string {
