@@ -7,6 +7,8 @@ import (
 	"io/fs"
 	"os"
 	"syscall"
+
+	"github.com/cplieger/go/filesafe"
 )
 
 // platformRefusal is empty: these systems have file owners, modes and the
@@ -58,4 +60,24 @@ func unreadableErr(p place, fi fs.FileInfo, err error) error {
 		}
 	}
 	return pathErr(p, err)
+}
+
+// lockFileRefusal is filesafe's refusal of the lock file whose Lstat is fi,
+// as AcquireLease gives it, nil where it gives none: a symlink, not a
+// regular file, another owner than the effective uid, or group or other
+// access.
+func lockFileRefusal(fi fs.FileInfo) error {
+	switch {
+	case fi.Mode()&fs.ModeSymlink != 0:
+		return filesafe.ErrSymlinkTarget
+	case !fi.Mode().IsRegular():
+		return filesafe.ErrNotRegular
+	}
+	if st, ok := fi.Sys().(*syscall.Stat_t); !ok || ownerDetail(st.Uid) != "" {
+		return filesafe.ErrNotOwned
+	}
+	if fi.Mode().Perm()&0o077 != 0 {
+		return filesafe.ErrModeTooOpen
+	}
+	return nil
 }

@@ -7,9 +7,37 @@ import (
 	"go/parser"
 	"go/token"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"testing"
 )
+
+// valueOpener is the open half of a Sealer, the interface a store that
+// only opens values reads through.
+type valueOpener interface {
+	Open(purpose Purpose, value string) (payload []byte, current bool, err error)
+	OpenAtRest(purpose Purpose, value string) (payload []byte, current bool, err error)
+}
+
+var (
+	_ valueOpener = (*Sealer)(nil)
+	_ valueOpener = (*Opener)(nil)
+)
+
+// TestOpenerMethods checks that an Opener's methods are exactly the open
+// half of a Sealer, Open and OpenAtRest (valueOpener holds their
+// signatures), so no Seal, SealAtRest, Derive or MAC reaches a process
+// that only reads the key file.
+func TestOpenerMethods(t *testing.T) {
+	typ := reflect.TypeFor[*Opener]()
+	var names []string
+	for m := range typ.Methods() {
+		names = append(names, m.Name)
+	}
+	if want := []string{"Open", "OpenAtRest"}; !slices.Equal(names, want) {
+		t.Errorf("Opener's methods = %v, want %v", names, want)
+	}
+}
 
 // TestNoExportedKeyChange reads the package's exported API as go doc
 // builds it (go/doc over this build's non-test files) and checks that

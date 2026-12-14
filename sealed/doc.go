@@ -10,7 +10,9 @@
 //
 // A KeyFile holding a key holds the file's lease until [KeyFile.Close]. Its
 // keys change only through [RunRotateKey], run with the app stopped, and
-// [RetireKey], from the running app (docs/rotation.md).
+// [RetireKey], from the running app (docs/rotation.md). A process that only
+// opens values while the app holds the file reads it with
+// [OpenKeyFileReadOnly], whose [Opener] seals nothing.
 //
 // A failed file operation answers an error that errors.As reaches an
 // [*Error] in: its message names the file it concerns, never its path, which

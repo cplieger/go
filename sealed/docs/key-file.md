@@ -8,7 +8,7 @@ This page covers where to put the key file, how one process holds it and how its
 - Put the file in a directory only the app's user can enter, owned by that user, with no group or other access. `Create` makes a missing directory, one level, at 0700. It also syncs the directory's entry into its parent. So the app's user must be able to read the parent at the start that creates the file.
 - Pass the directory itself, not a symlink to it. A key directory that is a symlink is refused with `ErrUnsafeKeyFile`. A symlink higher up the path is followed when the `KeyFile` opens the directory.
 - The file is written at 0600, owned by the app's effective user. An open accepts a mode with no permission bit outside 0600, such as 0600 or 0400. It refuses any other bit, another user's file, a symlink and anything that is not a regular file. Any other bit means group or other access, owner execute, setuid, setgid or sticky.
-- The app's user must be able to write in the directory at every start, on a writable filesystem. The lock file, every open of an existing key file and every rotation write there. A read-only key directory refuses every open of an existing key file, with no key.
+- The app's user must be able to write in the directory at every start, on a writable filesystem. The lock file, every open of an existing key file and every rotation write there. A read-only key directory refuses every `OpenKeyFile` of an existing key file, with no key.
 - Keep the directory for the key file alone. A `Create` checks that nothing is at the path just before it writes. Only another writer running as the app's user could put a file there in between.
 
 ## Opening and creating
@@ -34,13 +34,21 @@ Beside the key file, the module keeps an empty lock file, the key file's name wi
 A `KeyFile` that holds a key holds an exclusive lease on the lock file, from `OpenKeyFile` or `Create` until `Close`. While the key directory and its lock file stay in place, a second `KeyFile` on the same path waits for the lease. In the same process or another, it waits until its context ends, then answers `ErrKeyFileInUse`. So:
 
 - Open each key file once per process, and share the `*KeyFile` it returns. A copy of the `KeyFile` value is unsupported, and `go vet` reports one.
-- Change keys only through `rotate-key`, with the app stopped, and the app's `admin retire-key`. A second process that opens the file waits, then is refused.
+- Change keys only through `rotate-key`, with the app stopped, and the app's `admin retire-key`. A second process that opens the file with `OpenKeyFile` waits, then is refused.
 - When an old and a new instance overlap during a restart, the new one waits for the lease within the context it passes to `OpenKeyFile`. The wait ends when the old process exits. It then checks the key directory again, since the directory can change during the wait.
 - The lease is taken through the lock file's path. Suppose a process holds the key file or waits for it, and the key directory or its lock file is swapped. An opener can then take the lease on another directory's lock file, while its reads and writes go only to the directory it opened. Two `KeyFile`s can then hold the same key file.
 - A retire by one of them can remove the key the other seals under. The opener's write of the file it read can undo a rotation the other completed, or overwrite a key file restored in the meantime.
 - While any process holds the key file or waits for it, keep the key directory, every directory above it and the lock file in place.
 - Close the `KeyFile` last at shutdown, after the stores that use its `Sealer`. `Close` never waits on another holder, and a `Create` still waiting for another holder's lease stops at once with an error matching `fs.ErrClosed`.
 - `Close` waits for a key file write by `Create`, `rotate-key` or `RetireKey` whose filesystem step is running, until filesafe returns. Examples are the key directory's check or sync, the read and the write. Such a call that has not begun its write then answers an error matching `fs.ErrClosed` and writes nothing. After `Close`, the `Sealer` holds no key, as after an open where nothing is at the path.
+
+### A second process that only opens values
+
+A process that only opens values while the app holds the file, such as a git credential helper, opens it with `OpenKeyFileReadOnly`. It reads the file once, takes no lease and writes nothing, not even a lock file. Where no key file is, it answers `ErrNoKey`. It refuses an unsafe key file, key directory or lock file with the errors `OpenKeyFile` gives. A missing lock file passes, because only the process that takes the lease needs one.
+
+Its `Opener` has the `Sealer`'s `Open` and `OpenAtRest`, under the keys the file held at the read. An `Opener` it returns always holds the file's current key, so a store that only opens checks that the `Opener` is not nil. Open the file again after a rotation. The `Opener` cannot seal. `admin retire-key` waits out the longest ttl of the processes that hold the lease, from their `WithLongestTTL`, so a value sealed elsewhere could outlive the key a retire removes.
+
+A read during a rotation finds the old file or the new one whole, since every write renames a new file into place. A read that finds the file replaced between its check and its open reads it again, up to three times. If the third read still finds it replaced, the open fails with an error matching `filesafe.ErrRaced`. Open it again.
 
 ## Rotating keys
 
@@ -70,7 +78,7 @@ The errors `rotate-key` and `RetireKey` add are in [What it prints](rotation.md#
 
 | Error | When | What to do |
 | --- | --- | --- |
-| `ErrNoKey` | An otherwise valid call needs a key, and no key file exists yet or the `KeyFile` is closed | Call `Create` at a first start, or show the missing-key state |
+| `ErrNoKey` | An otherwise valid call needs a key, and no key file exists yet or the `KeyFile` is closed. `OpenKeyFileReadOnly` found no key file | Call `Create` at a first start, or show the missing-key state |
 | `ErrLongTTL` | A `Seal` on the key file's `Sealer` with a ttl over the bound `WithLongestTTL` declared, or any `Seal` when none was | Raise the bound in the app's configuration to cover that ttl, or seal the value on a `Sealer` from `Derive` |
 | `ErrUnsafeKeyFile` | Another user could read or replace the key file, its directory or its lock file. One the app's user cannot open also matches `fs.ErrPermission` | Fix the owner and mode, or remove the symlink. After a change of the app's user id, give the files to the new user |
 | `ErrKeyFileFormat` | Not a key file this release reads, or over 512 bytes | Restore the key file from a backup, or run the release that wrote it |
@@ -100,7 +108,7 @@ An error from a done context wraps the context's error. Only a file operation's 
   - An NFS mount with `local_lock=flock` or `local_lock=all`.
   - An NFS mount with `nolock`.
 - An NFS server exported with `async` may lose a key file it reported written, as exports(5) warns.
-- On a read-only filesystem, `OpenKeyFile` of an existing key file fails with the filesystem's error, `EROFS`, because the lock file is opened for writing. In a directory the app's user cannot write, it fails with an error matching `fs.ErrPermission`. Where no lock file is there yet, that is the lock file's creation error. Else it is `ErrNotDurable`, because it writes the key file again.
+- On a read-only filesystem, `OpenKeyFile` of an existing key file fails with the filesystem's error, `EROFS`, because the lock file is opened for writing. In a directory the app's user cannot write, it fails with an error matching `fs.ErrPermission`. Where no lock file is there yet, that is the lock file's creation error. Else it is `ErrNotDurable`, because it writes the key file again. `OpenKeyFileReadOnly` opens the key file in both cases.
 - On NFS, a rename whose reply the server lost may have taken effect, as rename(2) warns. The call answers `ErrNotDurable`. The `KeyFile` and the next open treat the file at the path as described in [Writes that survive a power loss](durability.md#writes-that-survive-a-power-loss).
 - On an NFS `hard` mount whose server is down, a running sync, read or write holds `Close` until the server answers.
 

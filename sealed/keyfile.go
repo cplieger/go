@@ -178,12 +178,9 @@ func WithLongestTTL(d time.Duration) KeyFileOption {
 // keys only once that write is durable (ErrNotDurable). On any error a
 // caller that keeps running hands its stores a nil *Sealer, holding no key.
 func OpenKeyFile(ctx context.Context, path string, opts ...KeyFileOption) (*KeyFile, error) {
-	if err := filesafe.ValidatePath(path); err != nil {
-		return nil, keyFileAt(path).err(nil, pathRefusal(path), err)
-	}
-	path = filepath.Clean(path)
-	if platformRefusal != "" {
-		return nil, unsupportedErr(path)
+	path, err := keyPath(path)
+	if err != nil {
+		return nil, err
 	}
 	var cfg keyFileConfig
 	for _, o := range opts {
@@ -196,6 +193,19 @@ func OpenKeyFile(ctx context.Context, path string, opts ...KeyFileOption) (*KeyF
 		return nil, err
 	}
 	return &KeyFile{path: path, st: st}, nil
+}
+
+// keyPath returns path cleaned, or the refusal of a path that is not
+// absolute, or of a system where no key file is safe.
+func keyPath(path string) (string, error) {
+	if err := filesafe.ValidatePath(path); err != nil {
+		return "", keyFileAt(path).err(nil, pathRefusal(path), err)
+	}
+	path = filepath.Clean(path)
+	if platformRefusal != "" {
+		return "", unsupportedErr(path)
+	}
+	return path, nil
 }
 
 // pathRefusal says, in sealed's own words, why filesafe.ValidatePath refused
@@ -214,19 +224,9 @@ func pathRefusal(path string) string {
 // keyless, with no lease, where nothing is at path, or nothing is there by
 // the step that looks: a keyless KeyFile never holds the lease.
 func (st *fileState) open(ctx context.Context, path string) error {
-	if _, err := lstatPath(path); err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil
-		}
-		return lstatErr(path, err)
-	}
-	dir := filepath.Dir(path)
-	if err := checkPrivateDir(dir); err != nil {
-		return unlessGone(path, err, pathErr(keyDirAt(dir), err))
-	}
-	root, err := os.OpenRoot(dir)
-	if err != nil {
-		return unlessGone(path, err, rootErr(dir, err))
+	root, err := openKeyDir(path)
+	if err != nil || root == nil {
+		return err
 	}
 	lockPath := path + lockSuffix
 	lease, err := acquireLease(ctx, lockPath)
@@ -245,31 +245,61 @@ func (st *fileState) open(ctx context.Context, path string) error {
 	return nil
 }
 
-// openRing is open's steps under the lease: the key directory checked
-// again, since a lease wait has no bound, then the key file read and
-// written again. No sync of the file found can prove it durable (fsync(2)
-// reports a writeback error only to the descriptors open when it was
-// recorded), so a new write's verdict does. A nil ring with no error is a
-// key file gone; at is what Lstat found after the write.
-func openRing(ctx context.Context, root *os.Root, path string) (r *ring, at os.FileInfo, err error) {
+// openKeyDir is the first look of both opens at path: the key file's
+// Lstat, then its directory checked and opened. A nil root with no error
+// is nothing at path.
+func openKeyDir(path string) (*os.Root, error) {
+	if _, err := lstatPath(path); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, lstatErr(path, err)
+	}
 	dir := filepath.Dir(path)
-	if err = checkPrivateDir(dir); err != nil {
-		return nil, nil, unlessGone(path, err, pathErr(keyDirAt(dir), err))
+	if err := checkPrivateDir(dir); err != nil {
+		return nil, unlessGone(path, err, pathErr(keyDirAt(dir), err))
 	}
-	if err = checkPinned(root, dir); err != nil {
-		return nil, nil, unlessGone(path, err, err)
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, unlessGone(path, err, rootErr(dir, err))
 	}
-	b := readKeyBytes(ctx, root, keyFileAt(path))
-	if b.absent() {
-		return nil, nil, nil
-	}
-	if r, err = b.ring(); err != nil {
+	return root, nil
+}
+
+// openRing is open's steps under the lease: the key file read (readRing),
+// then written again. No sync of the file found can prove it durable
+// (fsync(2) reports a writeback error only to the descriptors open when it
+// was recorded), so a new write's verdict does. A nil ring with no error
+// is a key file gone; at is what Lstat found after the write.
+func openRing(ctx context.Context, root *os.Root, path string) (r *ring, at os.FileInfo, err error) {
+	r, b, err := readRing(ctx, root, path)
+	if err != nil || r == nil {
 		return nil, nil, err
 	}
 	if _, at, err = publish(ctx, root, path, b.data, b.mode(), true); err != nil {
 		return nil, nil, err
 	}
 	return r, at, nil
+}
+
+// readRing checks the key directory again, since it may have changed after
+// the caller's first look (OpenKeyFile waits for the lease in between), and
+// that root is still the directory it names, then reads the key file
+// through root. A nil ring with no error is a key file gone.
+func readRing(ctx context.Context, root *os.Root, path string) (*ring, keyBytes, error) {
+	dir := filepath.Dir(path)
+	if err := checkPrivateDir(dir); err != nil {
+		return nil, keyBytes{}, unlessGone(path, err, pathErr(keyDirAt(dir), err))
+	}
+	if err := checkPinned(root, dir); err != nil {
+		return nil, keyBytes{}, unlessGone(path, err, err)
+	}
+	b := readKeyBytes(ctx, root, keyFileAt(path))
+	if b.absent() {
+		return nil, b, nil
+	}
+	r, err := b.ring()
+	return r, b, err
 }
 
 // lstatErr maps the error of the first Lstat of path, which is not
@@ -290,7 +320,7 @@ func unlessGone(path string, err, mapped error) error {
 	if !noDir(err) {
 		return mapped
 	}
-	if _, lerr := os.Lstat(path); !noDir(lerr) {
+	if _, lerr := os.Lstat(path); !noDir(lerr) { // #nosec G703 -- the caller's own key path, absolute and cleaned (keyPath); a second look, no open
 		return mapped
 	}
 	return keyDirGone(path, err)
@@ -344,7 +374,7 @@ func noDir(err error) bool {
 // other failed step its own.
 func checkPinned(root *os.Root, dir string) error {
 	at := keyDirAt(dir)
-	fi, err := os.Lstat(dir)
+	fi, err := os.Lstat(dir) // #nosec G703 -- the key path's own directory (keyPath); its identity is checked against root below
 	if err != nil {
 		return pathErr(at, err)
 	}

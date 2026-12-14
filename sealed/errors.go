@@ -13,7 +13,8 @@ import (
 // ErrNoKey is the answer of every otherwise valid Sealer call that needs a
 // key from a Sealer holding none, and of RunRotateKey and RetireKey on a
 // KeyFile holding none. A KeyFile opened where no file exists holds none
-// until Create, and a closed KeyFile's Sealer holds none.
+// until Create, and a closed KeyFile's Sealer holds none. It is also
+// OpenKeyFileReadOnly's answer where no key file is.
 var ErrNoKey = errors.New("sealed: no key")
 
 // ErrInvalid is the answer for a value or MAC tag that does not
@@ -48,9 +49,9 @@ var ErrKeyExists = errors.New("sealed: key file exists")
 // a missing file, a file they neither installed nor wrote, or another lock
 // file; of a Create retry over another file; and of every call while the
 // path names no key directory (wrapping the lookup's error) or another
-// private one, before or during its write, OpenKeyFile's once its first
-// look found the key file. Nothing is installed: decide which file is
-// right, then restart or reopen.
+// private one, before or during its write, OpenKeyFile's and
+// OpenKeyFileReadOnly's once their first look found the key file. Nothing
+// is installed: decide which file is right, then restart or reopen.
 var ErrKeyFileChanged = errors.New("sealed: key file changed")
 
 // ErrNotDurable is the answer of a write filesafe could not report durable

@@ -70,7 +70,7 @@ func TestNilKeyFileSealer(t *testing.T) {
 // TestOpenKeyFilePath checks that OpenKeyFile refuses, before anything else
 // on every system, a path filesafe.ValidatePath refuses (its godoc: empty
 // is ErrEmptyPath; relative or holding a NUL is ErrUnsafePath), answering
-// no KeyFile.
+// no KeyFile, and that OpenKeyFileReadOnly refuses it in the same words.
 func TestOpenKeyFilePath(t *testing.T) {
 	for _, tc := range []struct {
 		name, path string
@@ -84,6 +84,10 @@ func TestOpenKeyFilePath(t *testing.T) {
 			f, err := OpenKeyFile(t.Context(), tc.path)
 			if f != nil || !errors.Is(err, tc.want) {
 				t.Errorf("OpenKeyFile(%q) = a KeyFile %v, %v; want none, %v", tc.path, f != nil, err, tc.want)
+			}
+			o, roErr := OpenKeyFileReadOnly(t.Context(), tc.path)
+			if o != nil || roErr == nil || err == nil || roErr.Error() != err.Error() {
+				t.Errorf("OpenKeyFileReadOnly(%q) = an Opener %v, %v; want none, %v", tc.path, o != nil, roErr, err)
 			}
 		})
 	}
