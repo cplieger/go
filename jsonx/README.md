@@ -82,6 +82,7 @@ The runnable examples on pkg.go.dev show each case, and `go test` keeps them tru
 - Facts: `Facts` with its `Shape` and the `Shape*` constants, and `WasString` for a value that arrived quoted.
 - Errors: `*ParseError`, with one `Reason` constant per rule.
 - Bounded whole-value decode: `Unmarshal(data, v, lim)` with `Limits`, `DefaultLimits()`, `LimitError` with its `Kind` constants, `OffsetError` and `ConfigError`.
+- Interoperability bound: `MaxSafeInteger`, 2^53-1, the largest integer every JSON reader keeps exactly (RFC 7493 section 2.2).
 - Capped decoding: `Decoder` from `NewDecoder` with `Next` for a paginated budget, its helpers `Array`, `Map`, `Object` and `Skip`, the token walk `Open`, `More`, `Key`, `Decode`, `Close`, `End` and `Elements`, and `Preflight`.
 
 Every result is an `int64`. For an `int32` or a non-negative id, set the policy's `MinValue` and `MaxValue`, then convert. The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/jsonx).
