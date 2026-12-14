@@ -53,7 +53,7 @@ Its message is `ssrf proxy <host>:<port>: <reason>` with the proxy's host and po
 | `ProxyTLSFailed` | `tls_failed` | The TLS handshake with an `https://` proxy failed, an untrusted certificate included. Pass its CA with `WithProxyTLS` |
 | `ProxyTimeout` | `timeout` | The proxy handshake outlived its share of the dial's deadline or 10 seconds |
 | `ProxyAuthRequired` | `auth_required` | The proxy asked for credentials or refused the ones sent |
-| `ProxyRefused` | `refused` | The proxy refused the tunnel, with a 403 or another status outside 2xx and 407, a 501, 505, 506, 508, 510 or 511, or a SOCKS5 failure reply that `ProxyUnavailable` does not list |
+| `ProxyRefused` | `refused` | The proxy refused the tunnel, with a 403 or another status outside 2xx, 407 and 5xx, with a 501, 505, 506, 508, 510 or 511, or with a SOCKS5 failure reply that `ProxyUnavailable` does not list |
 | `ProxyClosed` | `closed` | The proxy closed the connection before the tunnel opened |
 | `ProxyBadResponse` | `bad_response` | The proxy's answer was malformed, over 16 KiB, or followed by data before the client spoke |
 | `ProxyFixedHostInvalid` | `fixed_host_invalid` | A `WithFixedHosts` entry, less any leading dot, is not a host name the host check accepts |
