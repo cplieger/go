@@ -201,6 +201,19 @@ func TestNewAddsLoops(t *testing.T) {
 			t.Errorf("loop leases = %v, want %v", r.leases, wantLeases)
 		}
 	})
+	t.Run("a New that fails on its config adds no loop", func(t *testing.T) {
+		cfg := baseConfig(t)
+		cfg.Table = nil
+		if _, err := toast.New(cfg); !errors.Is(err, toast.ErrConfig) {
+			t.Fatalf("New with a nil Table = %v, want ErrConfig", err)
+		}
+		lease := health.Lease{Interval: time.Second, Cycles: 2}
+		for _, id := range toastLoops {
+			if _, err := cfg.Loops.Add(id, lease); err != nil {
+				t.Errorf("Add(%s) after a failed New = %v, want nil", id, err)
+			}
+		}
+	})
 	t.Run("an Add error makes New answer ErrConfig naming the loop", func(t *testing.T) {
 		cfg := baseConfig(t)
 		if _, err := cfg.Loops.Add("toast_sender_3", health.Lease{Interval: time.Second, Cycles: 2}); err != nil {

@@ -148,11 +148,12 @@ type loopBeats struct {
 
 // New checks cfg, CheckTable included, adds toast's six loops to
 // cfg.Loops, and returns a Service that has not started. It answers every
-// configuration error at once, joined and wrapping ErrConfig, a refused
-// Loops.Add among them (a second New on one Loops, or New after Loops.Run),
-// and a Push that webpush.New refuses, as in every process
-// under GODEBUG=fips140=only; it reads nothing from the store, so it never
-// fails for a store, key or network reason.
+// configuration error at once, joined and wrapping ErrConfig, a Push that
+// webpush.New refuses among them, as in every process under
+// GODEBUG=fips140=only. A New that fails on any of those leaves cfg.Loops
+// untouched; once the rest of cfg passes, a refused Loops.Add (a second New
+// on one Loops, or New after Loops.Run) is its error. It reads nothing from
+// the store, so it never fails for a store, key or network reason.
 func New(cfg Config) (*Service, error) { //nolint:gocritic // hugeParam: an app passes Config as a literal, once
 	return newService(&cfg, testhook.Hooks{Clock: clock.Wall, NewSender: newWebpush})
 }
@@ -170,18 +171,13 @@ func newWebpush(cfg webpush.Config) (pushSender, error) {
 func newService(cfg *Config, h testhook.Hooks) (*Service, error) {
 	errs := checkConfig(cfg)
 	s := &Service{cfg: *cfg, clock: h.Clock, newSender: h.NewSender}
-	if cfg.Loops != nil {
+	// Loops has no Remove, so a New that fails here must add nothing to it.
+	if len(errs) == 0 {
 		add := h.AddLoop
 		if add == nil {
-			add = func(id string, l health.Lease) (beat, error) {
-				lp, err := cfg.Loops.Add(id, l)
-				if err != nil {
-					return nil, err
-				}
-				return lp, nil
-			}
+			add = func(id string, l health.Lease) (beat, error) { return cfg.Loops.Add(id, l) }
 		}
-		errs = append(errs, s.addLoops(add)...)
+		errs = s.addLoops(add)
 	}
 	if len(errs) > 0 {
 		return nil, fmt.Errorf("%w: %w", ErrConfig, errors.Join(errs...))
