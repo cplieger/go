@@ -22,8 +22,7 @@ const groupPollInterval = 50 * time.Millisecond
 // ErrGroupSurvived is matched by Wait's error whenever the child's process
 // group is still there one grace after its SIGKILL, whatever ended the child:
 // a clean exit, a failed exit or a cancel. errors.Unwrap on that error answers
-// the rest of Wait's error: nil for a clean exit whose copies all finished,
-// exec.ErrWaitDelay for a clean exit whose copy outlived the stop.
+// the rest of Wait's error, as Wait describes it.
 var ErrGroupSurvived = errors.New("scheduler: process group survived its stop")
 
 // Command is one child process a CommandRunner built. The child leads its own
@@ -108,14 +107,14 @@ func (c *Command) Start() error {
 	return nil
 }
 
-// Wait waits for the child, then stops what is left of its group: SIGTERM,
-// then SIGKILL one grace after the context's SIGTERM or the exit. It returns
-// within two graces of that, but never while a copy is inside your Read or
-// Write. The error is the child's, wrapped by the context's error only when
-// its SIGTERM reached the group. After a clean exit it is exec.ErrWaitDelay
-// when a copy still ran one grace after the stop, waiting on a process the
-// stop did not end or on your Read or Write; unread output is dropped. If the
-// group outlived the stop, it matches ErrGroupSurvived and unwraps to the rest.
+// Wait reaps the child, then stops the rest of its group: SIGTERM, then SIGKILL
+// one grace after the context's SIGTERM or the exit. It returns within two
+// graces of that, never while a copy is in your Read or Write. The error is the
+// child's, wrapped by the context's only when its SIGTERM reached the group.
+// After a clean exit it is the error your Read or Write gave a copy, or
+// exec.ErrWaitDelay when a process the stop did not end, or your Read or Write,
+// kept a copy running one grace after the stop; unread output is dropped. If
+// the group survived, it matches ErrGroupSurvived and unwraps to the rest.
 func (c *Command) Wait() error {
 	if c.cmd.Process == nil || c.cmd.ProcessState != nil {
 		// Not started, or waited: os/exec's error, and no group of ours to
