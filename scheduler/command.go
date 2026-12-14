@@ -22,7 +22,8 @@ const groupPollInterval = 50 * time.Millisecond
 // ErrGroupSurvived is matched by Wait's error whenever the child's process
 // group is still there one grace after its SIGKILL, whatever ended the child:
 // a clean exit, a failed exit or a cancel. errors.Unwrap on that error answers
-// the rest of Wait's error, nil for a clean exit.
+// the rest of Wait's error: nil for a clean exit whose copies all finished,
+// exec.ErrWaitDelay for a clean exit whose copy outlived the stop.
 var ErrGroupSurvived = errors.New("scheduler: process group survived its stop")
 
 // Command is one child process a CommandRunner built. The child leads its own
@@ -109,12 +110,12 @@ func (c *Command) Start() error {
 
 // Wait waits for the child, then stops what is left of its group: SIGTERM,
 // then SIGKILL one grace after the context's SIGTERM or the exit. It returns
-// within two graces of that instant, except that it never returns while a
-// Read from Stdin or a Write to Stdout or Stderr is still running. The error
-// is the child's own, wrapped by the context's error only when its SIGTERM
-// reached the group, or exec.ErrWaitDelay after a clean exit when a process
-// the stop did not end held a copied pipe. It matches ErrGroupSurvived
-// whenever the group outlived the stop.
+// within two graces of that, but never while a copy is inside your Read or
+// Write. The error is the child's, wrapped by the context's error only when
+// its SIGTERM reached the group. After a clean exit it is exec.ErrWaitDelay
+// when a copy still ran one grace after the stop, waiting on a process the
+// stop did not end or on your Read or Write; unread output is dropped. If the
+// group outlived the stop, it matches ErrGroupSurvived and unwraps to the rest.
 func (c *Command) Wait() error {
 	if c.cmd.Process == nil || c.cmd.ProcessState != nil {
 		// Not started, or waited: os/exec's error, and no group of ours to
@@ -184,9 +185,10 @@ func (c *Command) stopGroup() bool {
 }
 
 // drain waits for the copies, at most one grace and not past last, then
-// closes the Command's pipe ends. It runs after stopGroup, so a pipe still
-// held then is held by a process the stop did not end, one that left the group
-// or one that survived it; that answers exec.ErrWaitDelay.
+// closes the Command's pipe ends. It runs after stopGroup, so a copy still
+// running then waits on a process the stop did not end, one that left the
+// group or one that survived it, or on the caller's reader or writer; that
+// answers exec.ErrWaitDelay.
 func (c *Command) drain(last time.Time) error {
 	if cap(c.copies) == 0 {
 		return nil
@@ -315,8 +317,8 @@ func closeFiles(files []*os.File) {
 }
 
 // groupSurvivedError is Wait's error for a group that outlived its stop. It
-// holds the child's error behind Unwrap and renders ErrGroupSurvived, then
-// that error when there is one.
+// holds the rest of Wait's error behind Unwrap and renders ErrGroupSurvived,
+// then that error when there is one.
 type groupSurvivedError struct{ cause *cause }
 
 func (e *groupSurvivedError) Error() string {
