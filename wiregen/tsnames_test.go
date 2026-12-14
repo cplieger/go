@@ -8,6 +8,8 @@ import (
 	"github.com/cplieger/go/wiregen/v3/testdata/enums/a"
 	"github.com/cplieger/go/wiregen/v3/testdata/enums/b"
 	"github.com/cplieger/go/wiregen/v3/testdata/generics"
+	dotted "github.com/cplieger/go/wiregen/v3/testdata/generics/dotted.v2"
+	"github.com/cplieger/go/wiregen/v3/testdata/literal"
 	"github.com/cplieger/go/wiregen/v3/testdata/table"
 	"github.com/cplieger/go/wiregen/v3/testdata/unions"
 )
@@ -247,4 +249,49 @@ func TestTSNamesURLArgumentLabel(t *testing.T) {
 	r := tableRegistry(t, derivedTable(t, withSpelledQuery))
 	r.TSNames = map[wiregen.Type]string{wiregen.TypeRef[table.SpelledQuery](): "Sorting"}
 	requireGenerateError(t, r, `endpoint notes.sorted Query field SpelledQuery.SortBy has wire name "sort-by"`)
+}
+
+// An instantiation over a dotted package path takes its TSNames entry: the
+// registry slot and the entry name one key.
+func TestTSNamesDottedInstance(t *testing.T) {
+	r := newTestRegistry()
+	r.Types = []wiregen.Type{wiregen.TypeRef[dotted.Peer](), wiregen.TypeRef[generics.List[dotted.Peer]]()}
+	r.TSNames = map[wiregen.Type]string{wiregen.TypeRef[generics.List[dotted.Peer]](): "DottedList"}
+	requireContains(t, "types", mustGen(t, r.typesFile), "export interface DottedList {")
+}
+
+// A refusal about a renamed enum names the Go type the user wrote, never
+// the TS name.
+func TestTSNamesRefusalsNameTheGoType(t *testing.T) {
+	r := newTestRegistry()
+	r.Enums = []wiregen.EnumRef{wiregen.StringEnum[literal.Kind]()}
+	r.Types = []wiregen.Type{wiregen.TypeRef[literal.NotMember]()}
+	r.TSNames = map[wiregen.Type]string{wiregen.TypeRef[literal.Kind](): "LitKind"}
+	err := generateErr(t, r)
+	if err == nil || !strings.Contains(err.Error(), "no member of enum Kind") || strings.Contains(err.Error(), "LitKind") {
+		t.Errorf("err = %v, want it to name enum Kind and not LitKind", err)
+	}
+}
+
+// Two enums sharing a TS name are refused naming both in Go-name order,
+// whatever order they are listed in.
+func TestTSNamesCollisionOrder(t *testing.T) {
+	want := "enum " + enumsPkg + "/a.Outcome and enum " + enumsPkg + "/b.Outcome both emit the TS identifier Outcome"
+	for range 20 {
+		r := enumsReg([]wiregen.EnumRef{wiregen.StringEnum[b.Outcome](), wiregen.StringEnum[a.Outcome]()})
+		if err := generateErr(t, r); err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("err = %v, want it to contain %q", err, want)
+		}
+	}
+}
+
+// A run writing only the OpenAPI document and the reference refuses two
+// types that share a TS name, as a TS run does.
+func TestTSNamesCollisionWithoutTS(t *testing.T) {
+	r := tableRegistry(t, derivedTable(t, withRowsNamed("notes.list")))
+	r.Types = []wiregen.Type{wiregen.TypeRef[a.Thing](), wiregen.TypeRef[b.Report]()}
+	want := "type " + enumsPkg + "/a.Thing and type " + enumsPkg + "/b.Thing both emit the TS identifier Thing"
+	if err := r.Generate(t.Context(), r.opts...); err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("err = %v, want it to contain %q", err, want)
+	}
 }

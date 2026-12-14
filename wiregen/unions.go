@@ -377,7 +377,7 @@ func (e *astEngine) caseValues(u *Union, ti *typeInfo) ([]string, error) {
 	}
 	members := e.gen.enums[tag.Ref].values
 	if !slices.Equal(slices.Sorted(slices.Values(members)), values) {
-		return nil, fmt.Errorf("cases %v must be exactly the members of tag enum %s, %v", values, tag.RefName, members)
+		return nil, fmt.Errorf("cases %v must be exactly the members of tag enum %s, %v", values, tag.Ref.Name, members)
 	}
 	return members, nil
 }

@@ -112,7 +112,7 @@ func writeDoc(w *strings.Builder, doc, indent string) {
 type usedIdents struct {
 	helpers  map[string]bool // validators-contract helpers called
 	types    map[string]bool // TS type / enum-type names referenced
-	enums    map[string]bool // Go enum names whose const value array is referenced
+	enums    map[string]bool // TS enum names whose const value array is referenced
 	decoders map[string]bool // generated decoder functions referenced (client emission)
 }
 
@@ -127,7 +127,7 @@ func newUsedIdents() *usedIdents {
 
 func (u *usedIdents) helper(name string)     { u.helpers[name] = true }
 func (u *usedIdents) typeRef(tsName string)  { u.types[tsName] = true }
-func (u *usedIdents) enumUse(goName string)  { u.enums[goName] = true }
+func (u *usedIdents) enumUse(name string)    { u.enums[name] = true }
 func (u *usedIdents) decoderRef(name string) { u.decoders[name] = true }
 
 func (g *generator) generateDecoders(w *strings.Builder, engine *astEngine) {

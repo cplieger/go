@@ -1124,7 +1124,7 @@ func (e *astEngine) applyConst(tag string, fi *fieldInfo) {
 	case fi.Bounds != nil:
 		fi.refuse("the wiregen const tag pins one value, which leaves its bounds nothing to check; drop one")
 	case fi.Kind == kindEnum && !slices.Contains(e.gen.enums[fi.Ref].values, v):
-		fi.refuse(fmt.Sprintf("the wiregen const %q is no member of enum %s", v, fi.RefName))
+		fi.refuse(fmt.Sprintf("the wiregen const %q is no member of enum %s", v, fi.Ref.Name))
 	default:
 		fi.Const, fi.TSType = v, "\""+tsStringLiteral(v)+"\""
 	}
