@@ -103,22 +103,23 @@ for {
   - A goroutine with several phases, such as a connection's read phase and its reconnect backoff, registers one loop, and every phase beats. Two loops that hand liveness to each other inside one goroutine are that goroutine's one loop. One parked while the other runs could never fail.
   - A wait that cannot select, such as a blocking network read, wakes on a read deadline of `Interval` or on the connection's keepalive. It beats on that wake.
   - A loop may wait for a dependency before its first pass, such as a scan that starts once an upstream answers. It starts its goroutine at boot and waits in a `select` on the dependency's signal, the context and `C`. An upstream that stays down keeps it turning and healthy, so an upstream problem never fails `/healthz`.
+- A library that registers several loops on the app's `Loops` uses `AddAll`, one `LoopSpec` per loop. It registers every loop or none, and returns them in spec order. A refused batch leaves the `Loops` as it was, so an app that keeps running without that library never reads stalled for a loop it does not run. `Add` is `AddAll` of one spec, with the same refusals. `AddAll` of zero specs registers nothing.
 - A loop's lease counts from `Run`'s start until its first `Beat`. `Add` refuses a lease no longer than its `Interval`, which would read a turning loop as stale between its beats. The owner's tick only sets how late a stall is read.
 - A verdict the service already keeps moves into `Loops` by its kind:
   - A level verdict is true or false now, and false by itself when its cause fails (a supervisor's last ping). It goes in `LoopsOptions.Also` as a `Signal`, which `Loops` ANDs into every `Set`.
   - A per-pass beat is a `Set(true)` after each pass (a sweeper's committed pass). It becomes a loop. Register it with a lease longer than its longest pass interval, call `Beat` where it called `Set(true)`, and never read its `C`. Folded into `Also`, the stored value would stay true after the passes stop, and a stalled sweeper would read healthy for ever.
 - After `BeginDrain` every healthy `Set` the owner makes is dropped, so a shutdown never reads healthy. Call `BeginDrain` before ending `Run`'s context. Once `Run` returns, every loop's `C` stops ticking, so a loop also selects on that context.
-- `NewLoops`, `Add` and `Run` answer an error for a call the API does not allow:
+- `NewLoops`, `Add`, `AddAll` and `Run` answer an error for a call the API does not allow:
   - A nil Status, a negative tick or a nil `Also` entry.
-  - A loop id outside `a-z`, `0-9` and `_`, or taken twice.
+  - A loop id outside `a-z`, `0-9` and `_`, taken twice, or repeated within one `AddAll`.
   - A lease `Add` refuses.
-  - An `Add` after `Run` began, or a second `Run`.
+  - An `Add` or `AddAll` after `Run` began, or a second `Run`.
 
 `Loops` logs a loop's lease running out and its return through `LoopsOptions.Logger`, or `slog.Default()` at the time of each line. Its events are part of the module's API: an alert may key on them, so a rename waits for a major release.
 
 | `msg` | Level | Attributes |
 | --- | --- | --- |
-| `health.loop.stalled` | Warn | `loop_id`, the id `Add` took, and `code=loop_stalled` |
+| `health.loop.stalled` | Warn | `loop_id`, the id `Add` or `AddAll` took, and `code=loop_stalled` |
 | `health.loop.resumed` | Info | `loop_id`, and `duration`, from the tick that first read the loop stale to the tick that read its beat |
 
 `loop_id` is the service's constant loop name, never a setting's value. The Status logs its own changes of verdict as well, as [Logging](#logging) says.
