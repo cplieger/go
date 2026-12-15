@@ -171,7 +171,7 @@ func newWebpush(cfg webpush.Config) (pushSender, error) {
 func newService(cfg *Config, h testhook.Hooks) (*Service, error) {
 	errs := checkConfig(cfg)
 	s := &Service{cfg: *cfg, clock: h.Clock, newSender: h.NewSender}
-	// Loops has no Remove, so a New that fails here must add nothing to it.
+	// Loops has no Remove, so New adds no loop until the rest of cfg passes.
 	if len(errs) == 0 {
 		add := h.AddLoop
 		if add == nil {
