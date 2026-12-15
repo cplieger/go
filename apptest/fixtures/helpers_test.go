@@ -24,7 +24,7 @@ type recorder struct {
 	mu       sync.Mutex
 }
 
-func (r *recorder) Helper() {}
+func (*recorder) Helper() {}
 
 func (r *recorder) Cleanup(f func()) { r.cleanups = append(r.cleanups, f) }
 
