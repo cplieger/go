@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -54,11 +56,15 @@ func TestRecoverer_panicValueStaysOutOfTheLog(t *testing.T) {
 	}
 }
 
-// TestRecoverer_stackCarriesNoArgumentWords pins the other half of rule 10.2
-// here: debug.Stack prints each frame's argument words, which can hold a
-// pointer, a length or a value's leading bytes, so the rendered stack carries
-// positions only. A hex word is the observable signature of those arguments.
-func TestRecoverer_stackCarriesNoArgumentWords(t *testing.T) {
+// TestRecoverer_stackNamesFramesByBaseName pins what the logged stack holds:
+// each frame's function and its file's base name and line, never a build
+// path, and none of the argument words debug.Stack prints, which can hold a
+// pointer, a length or a value's leading bytes. A hex word is their signature.
+func TestRecoverer_stackNamesFramesByBaseName(t *testing.T) {
+	_, self, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("runtime.Caller found no caller")
+	}
 	logCap := &captureHandler{}
 	panicky := http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		panic(fmt.Errorf("dial %s", credentialURL))
@@ -75,8 +81,25 @@ func TestRecoverer_stackCarriesNoArgumentWords(t *testing.T) {
 	if !ok || stack == "" {
 		t.Fatalf("stack attr = %v, want a non-empty string", attrsOf(recs[0])["stack"])
 	}
-	if !strings.Contains(stack, "httpserver") {
-		t.Errorf("stack names no httpserver frame, so it is not this panic's stack:\n%s", stack)
+	for _, want := range []string{
+		"(*recoverConfig).recoverPanic\n\tmiddleware.go:",
+		"TestRecoverer_stackNamesFramesByBaseName.func1\n\tpanicredact_test.go:",
+	} {
+		if !strings.Contains(stack, want) {
+			t.Errorf("stack lacks %q:\n%s", want, stack)
+		}
+	}
+	for line := range strings.Lines(stack) {
+		file, isFile := strings.CutPrefix(strings.TrimSuffix(line, "\n"), "\t")
+		if i := strings.LastIndexByte(file, ':'); isFile && i >= 0 {
+			file = file[:i]
+		}
+		if isFile && file != filepath.Base(file) {
+			t.Errorf("stack frame file %q is not a base name:\n%s", file, stack)
+		}
+	}
+	if strings.Contains(stack, filepath.Dir(self)) {
+		t.Errorf("stack holds the module's checkout path %s:\n%s", filepath.Dir(self), stack)
 	}
 	if strings.Contains(stack, "0x") {
 		t.Errorf("stack carries argument words:\n%s", stack)

@@ -24,7 +24,7 @@ The usual stack is `Chain(mux, Logging(), Recoverer(), SecurityHeaders())`. Logg
 
 `Recoverer(opts...)` recovers a panic from a downstream handler. It logs the panic at `Error` with the request id, calls any `WithPanicHook` callback, then writes a 500.
 
-The line carries `panic_type`, the panic value's Go type, and a `stack` of function names, files and lines. Neither the value nor the stack's argument words reach it, because a panic value is caller data and a stack's words are the arguments it was called with. The hook receives the value and the raw `debug.Stack()`, so what a hook writes is the hook's own to redact.
+The line carries `panic_type`, the panic value's Go type, and a `stack` naming each frame's function and its file's base name and line, never a build path. Neither the value nor the stack's argument words reach it, because a panic value is caller data and a stack's words are the arguments it was called with. The hook receives the value and the raw `debug.Stack()`, so what a hook writes is the hook's own to redact.
 
 The 500 goes through the configured `ErrorResponder`. The default is `WriteError`, which sends the code `internal_error` with the message `internal error`. Pass `WithRecoverResponder` to render the 500 on another content type, and `WithRecoverLogger` to log somewhere other than `slog.Default()`.
 
