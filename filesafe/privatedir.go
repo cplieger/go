@@ -84,14 +84,11 @@ func octalMode(m os.FileMode) string {
 }
 
 // EnsurePrivateDir creates the one absolute directory level dir at 0700 if
-// absent, proves from an open handle that it is a directory the effective uid
-// owns with no group or other access by mode or access-control list, then
-// fsyncs dir's parent; the verdict holds at one point in time
-// (docs/file-modes.md). A directory this call created has its inherited
-// access-control entries dropped, so its first check passes; a grant on a
-// directory it found is refused, never removed. Refusals (errors.Is):
-// ErrModeTooOpen unless WithRepairOwnedDir repairs the mode, ErrEmptyPath, ErrUnsafePath,
-// ErrSymlinkTarget, ErrNotDirectory, ErrNotOwned, ErrModeNotStored,
+// absent, proves it private from an open handle as CheckPrivateDir does, then
+// fsyncs dir's parent (docs/file-modes.md). A directory it created has its
+// inherited access-control entries dropped; a grant on one it found is
+// refused, never removed. Refusals are CheckPrivateDir's, ErrModeTooOpen
+// unless WithRepairOwnedDir repairs the mode, ErrModeNotStored,
 // fs.ErrPermission for an unreadable parent, and ErrParentNotSynced, the one
 // worth a retry. On Windows a valid dir returns ErrModeUnsupported.
 func EnsurePrivateDir(dir string, opts ...PrivateDirOption) (PrivateDirResult, error) {
@@ -105,14 +102,13 @@ func EnsurePrivateDir(dir string, opts ...PrivateDirOption) (PrivateDirResult, e
 }
 
 // CheckPrivateDir proves from an open handle that the absolute dir is a
-// directory, not a symlink, owned by the effective uid with no group or other
-// access by mode, and no access-control entry granting another principal more
-// than the metadata reads (a list it cannot read or decode is refused):
-// EnsurePrivateDir's verdict, reached without creating, changing or
-// syncing anything. A missing dir matches fs.ErrNotExist, an unsearchable
-// parent fs.ErrPermission; refusals are EnsurePrivateDir's (ErrEmptyPath,
-// ErrUnsafePath, ErrSymlinkTarget, ErrNotDirectory, ErrNotOwned,
-// ErrModeTooOpen). On Windows a valid dir returns ErrModeUnsupported.
+// directory, not a symlink, owned by the effective uid, with no group or other
+// mode bit and no access-control entry granting another principal more than
+// the metadata reads, creating, changing and syncing nothing. A missing dir
+// matches fs.ErrNotExist, an unsearchable parent fs.ErrPermission. Refusals
+// (errors.Is): ErrEmptyPath, ErrUnsafePath, ErrSymlinkTarget,
+// ErrNotDirectory, ErrNotOwned and ErrModeTooOpen, an unreadable list
+// included. On Windows a valid dir returns ErrModeUnsupported.
 func CheckPrivateDir(dir string) error {
 	clean, err := validateAbsClean(dir)
 	if err != nil {

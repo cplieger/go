@@ -106,8 +106,7 @@ func stageTempMode(f *os.File, dest string, c *cfg) error {
 		_, err := setDataMode(f, c.mode)
 		return err
 	case c.modeSet:
-		_, _, err := enforcePrivateCreate(f, dest, 0o600, false, enforceMode)
-		return err
+		return enforcePrivateTemp(f, dest)
 	}
 	return nil
 }

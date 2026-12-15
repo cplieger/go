@@ -117,6 +117,13 @@ func enforcePrivateCreate(
 	return stored, dropped, nil
 }
 
+// enforcePrivateTemp makes a new WithMode staging temp owner-only before any
+// data goes into it.
+func enforcePrivateTemp(f *os.File, dest string) error {
+	_, _, err := enforcePrivateCreate(f, dest, 0o600, false, enforceMode)
+	return err
+}
+
 // verifyFoundDir is the verdict on an owned directory this call did not
 // create: private as found, or its mode repaired under WithRepairOwnedDir. An
 // access-control grant is never removed, only refused.

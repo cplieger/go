@@ -98,19 +98,14 @@ func WithRecursive(recursive bool) SweepOption {
 	return sweepOption(func(c *cfg) { c.recursive = recursive })
 }
 
-// WithMode makes mode a guarantee: the staging file is created, has its
-// inherited access-control entries dropped and is proved owner-only (as
-// CheckPrivateFile judges) before any data is written, or the write fails
-// matching ErrModeTooOpen; the final file is proved to hold mode, or the write
-// fails matching ErrModeNotStored. Last call wins.
-//
-// Without it the file is ordinary: created like os.Create (0666 through the
-// umask and inherited ACLs) and never chmod'ed or checked. Pass it for any
-// file whose readers must be restricted. A zero mode would publish a file
-// nobody but root can read, so a write or probe given WithMode(0) returns
-// ErrInvalidArgument before creating anything, on every platform. On Windows
-// a write or probe given a nonzero mode returns ErrModeUnsupported before
-// creating anything.
+// WithMode makes mode a guarantee for a key or other restricted file: the
+// staging file has its inherited access-control entries dropped and is proved
+// owner-only, as CheckPrivateFile judges, before any data is written (else
+// ErrModeTooOpen), and the final file is proved to hold mode (else
+// ErrModeNotStored). Without it a file is created like os.Create and never
+// chmod'ed. WithMode(0) returns ErrInvalidArgument before creating anything;
+// on Windows a nonzero mode returns ErrModeUnsupported. It and WithDataMode
+// replace each other; the last call wins.
 func WithMode(mode os.FileMode) WriteOption {
 	return writeOption(func(c *cfg) {
 		c.mode, c.modeSet, c.dataMode = mode, true, false
@@ -119,13 +114,12 @@ func WithMode(mode os.FileMode) WriteOption {
 
 // WithDataMode writes a data file at mode without proving it: the staging
 // file is created at mode, keeps its inherited access-control entries and is
-// chmod'ed to mode again before the rename. A mode the filesystem did not
-// store is not an error. Result.Reach then reports who besides the owner can
-// reach the published file, as CheckDataFile does, so a write given it fails
-// only where a write without it would. A zero mode returns ErrInvalidArgument
-// before creating anything, on every platform; on Windows a nonzero mode
-// returns ErrModeUnsupported before creating anything. It and WithMode
-// replace each other; the last call wins.
+// chmod'ed to mode again before the rename, and a mode the filesystem did not
+// store is no error. Result.Reach reports who besides the owner can reach the
+// published file, as CheckDataFile does. WithDataMode(0) returns
+// ErrInvalidArgument before creating anything; on Windows a nonzero mode
+// returns ErrModeUnsupported. It and WithMode replace each other; the last
+// call wins.
 func WithDataMode(mode os.FileMode) WriteOption {
 	return writeOption(func(c *cfg) {
 		c.mode, c.modeSet, c.dataMode = mode, true, true

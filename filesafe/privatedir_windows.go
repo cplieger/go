@@ -19,13 +19,11 @@ func checkPrivateDirInRoot(_ *os.Root, clean string) error {
 	return &NameError{name: new(clean), Class: ErrModeUnsupported, Detail: "CheckPrivateDirInRoot"}
 }
 
-// enforcePrivateCreate is unreachable on Windows, where every mode option is
+// enforcePrivateTemp is unreachable on Windows, where every mode option is
 // refused before a file is created; it sets the mode as asked.
-func enforcePrivateCreate(
-	f *os.File, _ string, want os.FileMode, _ bool, enforce func(*os.File, os.FileMode) (os.FileMode, error),
-) (stored os.FileMode, dropped bool, err error) {
-	stored, err = enforce(f, want)
-	return stored, false, err
+func enforcePrivateTemp(f *os.File, _ string) error {
+	_, err := enforceMode(f, 0o600)
+	return err
 }
 
 // The data forms refuse for the reason ensurePrivateDir does: no owner to
