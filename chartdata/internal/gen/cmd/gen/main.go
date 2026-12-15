@@ -8,7 +8,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 
@@ -70,7 +72,10 @@ func run(ctx context.Context, dir string) error {
 // isChartdata refuses dir unless its go.mod declares the chartdata module.
 func isChartdata(dir string) error {
 	data, err := os.ReadFile(filepath.Join(dir, "go.mod"))
-	if err == nil && modfile.ModulePath(data) == chartdataModule {
+	switch {
+	case err != nil && !errors.Is(err, fs.ErrNotExist):
+		return err
+	case err == nil && modfile.ModulePath(data) == chartdataModule:
 		return nil
 	}
 	return fmt.Errorf("%s is not the %s module; run from chartdata/internal/gen", dir, chartdataModule)

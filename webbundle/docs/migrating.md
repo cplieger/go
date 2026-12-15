@@ -1,6 +1,12 @@
 # Upgrading
 
-This page lists, newest first, what each breaking release of webbundle asks you to change. Do the edits of every release between your version and the new one, oldest first.
+This page lists, newest first, what each breaking release of webbundle asks you to change. Do the edits of every release between your version and the new one, oldest first. To see the sections added between your tag and a newer one, run `git diff webbundle/<your tag>..webbundle/<new tag> -- webbundle/docs/migrating.md`.
+
+## A refused source folder names its reason
+
+`Build` and `BuildStyle` say why `Config.Src` or `Stylesheet.Src` is refused, where every refusal read `is not a directory`. A folder that does not exist reads `webbundle: Config.Src does not exist`. One that cannot be read gives the operating-system reason, such as `webbundle: Config.Src: permission denied`, and `errors.Is` matches the `fs` sentinel and the `syscall` errno. `is not a directory` now means the path is a file. A `Forbid` or `Allow` item that is a path under `Src` also fails the build when `node_modules/<its first segment>` cannot be read, naming that path and the reason, where `Build` took it as no package.
+
+1. Search your bundle program and its tests for a match on `Src is not a directory`. Where it means a missing folder, match `Src does not exist` instead; where it means one that cannot be read, use `errors.Is` against the `fs` sentinel or `syscall` errno you need.
 
 ## Upgrading to v1.0.0-dev.60
 

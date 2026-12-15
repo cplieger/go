@@ -173,13 +173,16 @@ func (h *Harness) step() {
 // subscriptionOf answers the id of the stored subscription at endpoint.
 func (h *Harness) subscriptionOf(endpoint string) string {
 	var id string
-	_ = h.store.View(context.Background(), func(tx toast.Tx) error {
+	err := h.store.View(context.Background(), func(tx toast.Tx) error {
 		r, ok, err := tx.SubscriptionByEndpoint(endpoint)
 		if ok {
 			id = r.ID
 		}
 		return err
 	})
+	if err != nil {
+		h.t.Errorf("Harness: SubscriptionByEndpoint: %v", err)
+	}
 	return id
 }
 
