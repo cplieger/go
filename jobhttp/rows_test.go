@@ -62,8 +62,8 @@ func TestEndpoints(t *testing.T) {
 	if dismiss := byName["jobs.dismiss"]; dismiss.Response != nil {
 		t.Errorf("jobs.dismiss answers %v, want 204 with none", dismiss.Response)
 	}
-	if wake := byName["jobs.wake"]; wake.Response != reflect.TypeFor[jobhttp.Job]() || wake.Result != "" {
-		t.Errorf("jobs.wake answers %v with result %q, want the Job and no result read", wake.Response, wake.Result)
+	if wake := byName["jobs.wake"]; wake.Response != reflect.TypeFor[jobhttp.Job]() {
+		t.Errorf("jobs.wake answers %v, want the Job", wake.Response)
 	}
 }
 

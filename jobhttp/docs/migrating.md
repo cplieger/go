@@ -1,6 +1,22 @@
 # Upgrading
 
-This page lists, newest first, what each release of jobhttp asks you to change. A release not listed here needs no change on your side.
+This page lists, newest first, the steps each change to jobhttp asks of you. To see the steps between two pins, run `git diff jobhttp/v1.0.0-dev.<old>..jobhttp/v1.0.0-dev.<new> -- jobhttp/docs/migrating.md`.
+
+## Built on httpwire v1.0.0-dev.56 and wiregen v3.0.0-dev.54
+
+This change builds on httpwire v1.0.0-dev.56 and wiregen/v3 v3.0.0-dev.54; take those releases' own steps first.
+
+### Source
+
+1. `jobs.cancel`, `jobs.dismiss`, `jobs.wake` and each start row are write rows, so httpwire's step 17 applies to them: serve them behind httpserver's `HTTPSGate` or `HTTPGate`, and build each port's `GateConfig.CredentialNames`, a `func() httpserver.CredentialNames`, from `api.CredentialNames()` of every table it serves, merged with your own names. On a table with a cookie or mutual-TLS scheme, one reached with no gate in front answers `internal_not_run`, and a test that serves them in process marks each request with `httpserver.WithTestAuthority`.
+
+### Wire
+
+1. Regenerate your document, client and reference with wiregen. The job rows' entries change by httpwire's shared concept text on the envelope, the request id and paging. On a table with a `SchemeMutualTLS` scheme, every write row's union now holds `cross_origin_refused`, which httpserver's gate answers; `jobs.cancel`, `jobs.dismiss`, `jobs.wake` and each start row are among them. The document's wire version moves with these changes.
+
+### Stored state
+
+1. A `jobs.list` or `jobs.history` cursor sealed before the upgrade answers `cursor_invalid`, and the client reads the list again from its first page. After a key rotation every open cursor answers `cursor_invalid` the same way.
 
 ## Upgrading to v1.0.0-dev.22
 
