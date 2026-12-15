@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"os"
+	"os/exec"
 	"slices"
 	"strings"
 	"sync"
@@ -546,6 +548,36 @@ func (r *rig) restartOn(store toast.Store, f *FakeSender) *rig {
 		}
 	}
 	return &rig{t: r.t, h: h, store: r.store, clock: r.clock, log: r.log, reg: reg, svc: h.Service()}
+}
+
+// lookupFailTx fails every subscription read by endpoint, which in a View
+// only the Harness's push lookup makes.
+type lookupFailTx struct{ toast.Tx }
+
+func (lookupFailTx) SubscriptionByEndpoint(string) (toast.SubscriptionRow, bool, error) {
+	return toast.SubscriptionRow{}, false, errReadDown
+}
+
+// TestHarnessFailsAFailedPushLookup re-runs itself, since the Harness
+// fails the *testing.T it holds: the child's push lookup cannot read the
+// store, and the child must fail naming it.
+func TestHarnessFailsAFailedPushLookup(t *testing.T) {
+	if os.Getenv("TOAST_LOOKUP_CHILD") == "1" {
+		r, _, _ := newPushRig(t)
+		f := &FakeSender{}
+		r2 := r.restartOn(&txStore{MemStore: r.store, view: func(tx toast.Tx) toast.Tx { return lookupFailTx{tx} }}, f)
+		r2.raise(password("acc:1"))
+		if n := len(f.Sent()); n != 1 {
+			t.Fatalf("pushes = %d, want 1", n)
+		}
+		return
+	}
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestHarnessFailsAFailedPushLookup$", "-test.count=1")
+	cmd.Env = append(os.Environ(), "TOAST_LOOKUP_CHILD=1")
+	out, err := cmd.CombinedOutput()
+	if want := "Harness: read the subscription of a push: " + errReadDown.Error(); err == nil || !strings.Contains(string(out), want) {
+		t.Errorf("child = %v, want it failed with %q:\n%s", err, want, out)
+	}
 }
 
 func TestSendRetriesAfterAStoreError(t *testing.T) {

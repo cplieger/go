@@ -170,7 +170,8 @@ func (h *Harness) step() {
 	}
 }
 
-// subscriptionOf answers the id of the stored subscription at endpoint.
+// subscriptionOf answers the id of the stored subscription at endpoint,
+// failing t when the store cannot be read.
 func (h *Harness) subscriptionOf(endpoint string) string {
 	var id string
 	err := h.store.View(context.Background(), func(tx toast.Tx) error {
@@ -181,7 +182,7 @@ func (h *Harness) subscriptionOf(endpoint string) string {
 		return err
 	})
 	if err != nil {
-		h.t.Errorf("Harness: SubscriptionByEndpoint: %v", err)
+		h.t.Errorf("Harness: read the subscription of a push: %v", err)
 	}
 	return id
 }

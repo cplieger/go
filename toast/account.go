@@ -237,20 +237,23 @@ func (s *Service) Reset(txn Txn, epoch string, head uint64) error {
 
 // VerifyProof answers the installation id when header is a proof of an
 // installation of account under the current epoch, for a route that tags
-// the installation an account-wide end keeps; "" and false otherwise. It
-// only reads.
-func (s *Service) VerifyProof(ctx context.Context, account, header string) (installation string, ok bool) {
-	proof, err := ParseProof(header)
-	if err != nil {
-		return "", false
+// the installation an account-wide end keeps. It answers "" and nil for a
+// header that is no such proof: malformed, unknown, wrong or of another
+// epoch; a stopped installation still proves. It answers "" and the
+// store's error when the read fails. It only reads.
+func (s *Service) VerifyProof(ctx context.Context, account, header string) (installation string, err error) {
+	proof, perr := ParseProof(header)
+	if perr != nil {
+		return "", nil //nolint:nilerr // a malformed header proves no installation
 	}
+	var proven bool
 	err = s.cfg.Store.View(ctx, func(tx Tx) error {
 		_, refused, txErr := s.proveIn(tx, account, &proof, false)
-		ok = txErr == nil && refused != Unknown
+		proven = refused != Unknown
 		return txErr
 	})
-	if err != nil || !ok {
-		return "", false
+	if err != nil || !proven {
+		return "", err
 	}
-	return proof.Installation, true
+	return proof.Installation, nil
 }
