@@ -8,11 +8,11 @@ This dev tag builds on httpwire v1.0.0-dev.56 and wiregen/v3 v3.0.0-dev.54; take
 
 ### Source
 
-1. Serve the job rows and your start rows behind httpserver's `HTTPSGate` or `HTTPGate`, with `api.CredentialNames()` in the port's `GateConfig.CredentialNames`: httpwire no longer checks a write's origin itself, so on a table with a cookie or mutual-TLS scheme `jobs.cancel`, `jobs.dismiss`, `jobs.wake` and each start row reached with no gate in front answer `internal_not_run`. A test that serves those rows in process marks each request with `httpserver.WithTestAuthority`.
+1. `jobs.cancel`, `jobs.dismiss`, `jobs.wake` and each start row are write rows, so httpwire's step 17 applies to them: serve them behind httpserver's `HTTPSGate` or `HTTPGate`. On a table with a cookie or mutual-TLS scheme, one reached with no gate in front answers `internal_not_run`, and a test that serves them in process marks each request with `httpserver.WithTestAuthority`.
 
 ### Wire
 
-1. Regenerate your document, client and reference with wiregen: the job rows' entries change only by httpwire's shared concept text on the envelope, the request id and paging, and the document's wire version moves with it.
+1. Regenerate your document, client and reference with wiregen. The job rows' entries change by httpwire's shared concept text on the envelope, the request id and paging. On a table with a mutual-TLS scheme, `jobs.cancel`, `jobs.dismiss`, `jobs.wake` and each start row also gain `cross_origin_refused`. The document's wire version moves with these changes.
 
 ### Stored state
 
