@@ -343,39 +343,6 @@ func TestWriteFile_RenameFailureKeepsTheCauseReachable(t *testing.T) {
 	}
 }
 
-// osReason reads the errno out of whatever wraps it and answers "" for an
-// error the operating system did not give.
-func TestOsReason_ErrnoOnly(t *testing.T) {
-	t.Parallel()
-	tests := []struct {
-		err  error
-		name string
-		want string
-	}{
-		{name: "bare_errno", err: syscall.ENOSPC, want: syscall.ENOSPC.Error()},
-		{
-			name: "path_error",
-			err:  &fs.PathError{Op: "open", Path: secretPath, Err: syscall.EACCES},
-			want: syscall.EACCES.Error(),
-		},
-		{
-			name: "link_error",
-			err:  &os.LinkError{Op: "rename", Old: secretPath, New: secretPath, Err: syscall.EXDEV},
-			want: syscall.EXDEV.Error(),
-		},
-		{name: "no_errno", err: errors.New("disk gone"), want: ""},
-		{name: "nil", err: nil, want: ""},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			if got := osReason(tt.err); got != tt.want {
-				t.Errorf("osReason(%v) = %q, want %q", tt.err, got, tt.want)
-			}
-		})
-	}
-}
-
 // A missing credential-shaped directory is refused through the typed surface
 // on both SyncDir forms: the message carries the operation and the operating
 // system's reason, FailedName gives the name back, and the native cause stays

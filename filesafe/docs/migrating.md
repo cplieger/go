@@ -1,6 +1,6 @@
 # Upgrading
 
-This page lists, newest first, what each release of filesafe asks you to change. A release not listed here needs no change on your side.
+This page lists, newest first, each change of filesafe that asks you to edit your code, and the edits. To find the steps between your pin and the new one, run `git diff filesafe/<your version>..filesafe/<new version> -- filesafe/docs/migrating.md` in a clone of cplieger/go, such as `git diff filesafe/v1.3.0-dev.1..filesafe/v1.3.0-dev.4 -- filesafe/docs/migrating.md`, and do the edits it adds oldest first. A release whose diff adds no step needs no change on your side.
 
 ## Upgrading to v1.3.0-dev.4
 

@@ -11,6 +11,8 @@ import (
 	"syscall"
 	"time"
 	"unsafe"
+
+	"github.com/cplieger/go/filesafe/internal/osreason"
 )
 
 // Win32 codes for a replace refused by another handle; syscall names only
@@ -62,7 +64,7 @@ func closeTempBeforeRename(*os.File, string) error { return nil }
 func commitTempInRoot(ctx context.Context, root *os.Root, tmp *os.File, tmpName, name, _ string, c *cfg) (durable bool, err error) {
 	if rnErr := renameWithRetry(ctx, root, tmpName, name); rnErr != nil {
 		if clErr := tmp.Close(); clErr != nil {
-			c.logger.Debug("filesafe: temp file close failed", "path", tmpName, "reason", osReason(clErr))
+			c.logger.Debug("filesafe: temp file close failed", "path", tmpName, "reason", osreason.Reason(clErr))
 		}
 		removeTempInRoot(root, tmpName, c.logger)
 		return false, &WriteError{Phase: PhaseRename, name: new(destName(root, name)), cause: holdCause(rnErr)}
@@ -70,7 +72,7 @@ func commitTempInRoot(ctx context.Context, root *os.Root, tmp *os.File, tmpName,
 	durable = publishDurable(tmp, name, c)
 	if clErr := tmp.Close(); clErr != nil {
 		c.logger.Debug("filesafe: published file close failed",
-			c.nameArgs("path", name, "reason", osReason(clErr))...)
+			c.nameArgs("path", name, "reason", osreason.Reason(clErr))...)
 	}
 	return durable, nil
 }
@@ -129,19 +131,19 @@ func replaceBusy(err error) bool {
 func publishDurable(f *os.File, name string, c *cfg) bool {
 	if err := f.Sync(); err != nil {
 		c.logger.Warn("filesafe: flush after the rename failed; write is not durable",
-			c.nameArgs("path", name, "reason", osReason(err))...)
+			c.nameArgs("path", name, "reason", osreason.Reason(err))...)
 		return false
 	}
 	fsName, serial, err := volumeFilesystem(f)
 	if err != nil {
 		c.logger.Warn("filesafe: filesystem query failed; write is not durable",
-			c.nameArgs("path", name, "reason", osReason(err))...)
+			c.nameArgs("path", name, "reason", osreason.Reason(err))...)
 		return false
 	}
 	remote, err := volumeRemote(f)
 	if err != nil {
 		c.logger.Warn("filesafe: device query failed; write is not durable",
-			c.nameArgs("path", name, "reason", osReason(err))...)
+			c.nameArgs("path", name, "reason", osreason.Reason(err))...)
 		return false
 	}
 	if durableOn(fsName, remote) {

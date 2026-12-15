@@ -6,6 +6,8 @@ import (
 	"context"
 	"io/fs"
 	"os"
+
+	"github.com/cplieger/go/filesafe/internal/osreason"
 )
 
 // closeTempBeforeRename closes the synced temp while the old target is still
@@ -30,13 +32,13 @@ func commitTempInRoot(_ context.Context, root *os.Root, _ *os.File, tmpName, nam
 		// persists an entry a crash would bring back.
 		removeTempInRoot(root, tmpName, c.logger)
 		if syncErr := fsyncRootDir(root, dir); syncErr != nil {
-			c.logger.Debug("filesafe: directory fsync after a failed rename", "reason", osReason(syncErr))
+			c.logger.Debug("filesafe: directory fsync after a failed rename", "reason", osreason.Reason(syncErr))
 		}
 		return false, &WriteError{Phase: PhaseRename, name: new(destName(root, name)), cause: holdCause(rnErr)}
 	}
 	if syncErr := fsyncRootDir(root, dir); syncErr != nil {
 		c.logger.Warn("filesafe: parent-directory fsync failed; write is not durable",
-			c.nameArgs("path", name, "reason", osReason(syncErr))...)
+			c.nameArgs("path", name, "reason", osreason.Reason(syncErr))...)
 		return false, nil
 	}
 	return true, nil

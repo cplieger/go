@@ -1,8 +1,14 @@
 # Upgrading
 
-This page lists, newest first, what each breaking release of httpserver asks you to change. Do the edits of every release between your version and the new one, oldest first. The move from v1 is the README's [Moving from v1](../README.md#moving-from-v1) list.
+This page lists, newest first, what each breaking change of httpserver changed and the edits a consumer makes for it. To find the steps between your pin and the new one, run `git diff httpserver/<your version>..httpserver/<new version> -- httpserver/docs/migrating.md` in a clone of cplieger/go, such as `git diff httpserver/v3.0.0-dev.39..httpserver/v3.0.0-dev.42 -- httpserver/docs/migrating.md`, and do the edits it adds oldest first. The move from v1 is the README's [Moving from v1](../README.md#moving-from-v1) list.
 
-## Upgrading to v3.0.0-dev.42
+## A panic line's stack reads one frame per line
+
+The `stack` field of every panic line, from `Recoverer`, its panic hook's and its responder's failures, the four `Logging` hooks and imagecache's `Fetch`, now reads one `function file:line` line per frame, such as `example.com/app.(*Store).Put store.go:42`, with no `runtime` frame. Each frame used to take a function line and a tab-indented `file:line` line. The shape comes from `slogx.PanicAttrs` in `github.com/cplieger/go/slogx` `v1.2.0-dev.6`, which httpserver now requires. Your build now selects that slogx, so every other `slogx.PanicAttrs` line in it, callgate's and your own included, takes the same shape. One edit:
+
+1. If a log query, alert or test of yours reads the stack line by line, read the new shape. The raw `debug.Stack()` a `WithPanicHook` callback receives is unchanged.
+
+## CanonicalPaths refuses an encoded slash or backslash inside a segment
 
 `CanonicalPaths`, and both gates with it, also answers 400 `non_canonical_path` to a path with a segment that percent-decodes to a string holding `/` or `\`, such as `/files/a%2Fb`, `/files/a%2fb`, `/files/..%2F..%2Fx` or `/files/a%5Cb`. A path wildcard's value can no longer hold a separator the request did not send as a real `/`. A double-encoded `%252F` decodes once to `%2F` and still passes. Edits:
 

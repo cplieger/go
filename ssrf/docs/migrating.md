@@ -1,6 +1,6 @@
 # Upgrading
 
-This page lists, newest first, what each release of ssrf asks you to change. A release not listed here needs no change on your side.
+This page lists, newest first, each change of ssrf that asks you to edit your code, and the edits. To find the steps between your pin and the new one, run `git diff ssrf/<your version>..ssrf/<new version> -- ssrf/docs/migrating.md` in a clone of cplieger/go, such as `git diff ssrf/v2.0.0-dev.9..ssrf/v2.0.0-dev.12 -- ssrf/docs/migrating.md`, and do the edits it adds oldest first. A release whose diff adds no step needs no change on your side.
 
 ## Upgrading to `v2.0.0-dev.12`
 
@@ -21,7 +21,7 @@ A proxy that failed on its side, usually because it could not reach the destinat
 
 Every other answer outside 2xx, such as 403 or 404, and every other SOCKS5 failure reply stay `ProxyRefused`. A 407 stays `ProxyAuthRequired`.
 
-## Upgrading to `ssrf/v2`
+## Refusals keep the caller's operands out of their text
 
 These changes remove the exported fields `Error.Host` and `Error.Err`, so Go's import-compatibility rule puts them on a new module path. Change every import of `github.com/cplieger/go/ssrf` to `github.com/cplieger/go/ssrf/v2`. The previous line stays available at `ssrf/v1.1.0` and receives no further releases.
 

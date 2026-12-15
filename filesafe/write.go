@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"syscall"
+
+	"github.com/cplieger/go/filesafe/internal/osreason"
 )
 
 // Result reports the outcome of an atomic write that reached its final path.
@@ -522,7 +524,7 @@ func (p *PendingFile) Cleanup() error {
 	}
 	if clErr := p.File.Close(); clErr != nil {
 		p.cfg.logger.Debug("filesafe: pending file close during cleanup failed",
-			"path", p.tmpName, "reason", osReason(clErr))
+			"path", p.tmpName, "reason", osreason.Reason(clErr))
 	}
 	if err := p.root.Remove(p.tmpName); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		p.state = pendingCleanupFailed

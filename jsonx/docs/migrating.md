@@ -1,6 +1,6 @@
 # Upgrading
 
-What each release asks you to change. A release not listed here needs no change on your side.
+This page lists, newest first, each change of jsonx that asks you to edit your code, and the edits. To find the steps between your pin and the new one, run `git diff jsonx/<your version>..jsonx/<new version> -- jsonx/docs/migrating.md` in a clone of cplieger/go, such as `git diff jsonx/v1.2.0-dev.6..jsonx/v1.2.0-dev.8 -- jsonx/docs/migrating.md`, and do the edits it adds oldest first. A release whose diff adds no step needs no change on your side.
 
 ## Upgrading to v1.2.0-dev.8
 
@@ -43,7 +43,7 @@ if oe, ok := errors.AsType[*jsonx.OffsetError](err); ok {
 
 Nothing breaks. `errors.Is` still matches each sentinel, and the error text is unchanged byte for byte. The text and `Offset` give the same number for `ErrMalformed`. For `ErrInvalidUTF8`, `Offset` is the string's opening quote, while the text gives a byte at or before it. For `ErrUnknownField`, `Offset` is where the member's name starts, while the text gives where it ends. A trailing-data refusal from `Preflight` or `Decoder.End` now also matches `errors.Is(err, jsonx.ErrTrailingData)`, which it did not before. A read failure after the value still does not match it.
 
-## v1.2.0
+## Unmarshal decodes a whole value within Limits
 
 ### jsonx no longer builds under GOEXPERIMENT=nojsonv2
 

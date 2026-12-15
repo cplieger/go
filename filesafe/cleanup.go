@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/cplieger/go/filesafe/internal/osreason"
 )
 
 // tempPrefix and tempSuffix bound the single temp-name shape used for every
@@ -88,7 +90,7 @@ func reapStaleTemp(dir string, e os.DirEntry, cutoff time.Time, logger *slog.Log
 		if errors.Is(statErr, fs.ErrNotExist) {
 			return false, false
 		}
-		logger.Debug("filesafe.CleanupStaleTemps: stat failed", "name", name, "reason", osReason(statErr))
+		logger.Debug("filesafe.CleanupStaleTemps: stat failed", "name", name, "reason", osreason.Reason(statErr))
 		return false, true
 	}
 	if !info.Mode().IsRegular() || info.ModTime().After(cutoff) {
@@ -98,7 +100,7 @@ func reapStaleTemp(dir string, e os.DirEntry, cutoff time.Time, logger *slog.Log
 		if errors.Is(rmErr, fs.ErrNotExist) {
 			return false, false
 		}
-		logger.Debug("filesafe.CleanupStaleTemps: remove failed", "name", name, "reason", osReason(rmErr))
+		logger.Debug("filesafe.CleanupStaleTemps: remove failed", "name", name, "reason", osreason.Reason(rmErr))
 		return false, true
 	}
 	return true, false
@@ -248,7 +250,7 @@ func (s *ambientSweep) reapTree(root *os.Root, dir string) error {
 			if rel == "." {
 				return callerPath(dir, walkErr)
 			}
-			s.logger.Debug("filesafe.CleanupStaleTemps: skipping unreadable path", "path", filepath.FromSlash(rel), "reason", osReason(walkErr))
+			s.logger.Debug("filesafe.CleanupStaleTemps: skipping unreadable path", "path", filepath.FromSlash(rel), "reason", osreason.Reason(walkErr))
 			s.result.Unreadable++
 			return nil
 		}
