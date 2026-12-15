@@ -11,9 +11,9 @@ import (
 )
 
 // TestFaultDottedKeysProperty decodes a fault under two map keys drawn from
-// dots, a member's name and the characters a Field escapes. encoding/json's dotted Field may not say where a
-// key ends, so its path is the document's or stops at a map, never a wrong
-// key; v2's pointer always gives the document's.
+// dots, a member's name and the characters a Field escapes. encoding/json's
+// dotted Field may not say where a key ends, so its path is the document's or
+// stops at a map, never a wrong key; v2's pointer always gives the document's.
 func TestFaultDottedKeysProperty(t *testing.T) {
 	rt := reflect.TypeFor[splitRoot]()
 	rapid.Check(t, func(t *rapid.T) {
