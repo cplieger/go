@@ -2,6 +2,7 @@ package envx
 
 import (
 	"errors"
+	"log/slog"
 	"strings"
 
 	"github.com/cplieger/go/masked"
@@ -32,15 +33,10 @@ const (
 	SecretSourceFile SecretSource = "file"
 )
 
-// SecretWithSource is Secret, also reporting the channel that answered and
-// whether KEY is present, empty included, on an error too, so a caller can
-// warn that a KEY it also set was ignored for KEY_FILE:
-//
-//	v, src, keySet, err := envx.SecretWithSource("PFX_PASSWORD")
-//	if src == envx.SecretSourceFile && keySet { /* warn */ }
-//
-// Absence is SecretSourceNone with a *MissingError, never a zero value alone.
-func SecretWithSource(key Key) (value masked.Secret, source SecretSource, keySet bool, err error) {
+// SecretWithSource is Secret, also reporting the channel that answered, on an
+// error too. Absence is SecretSourceNone with a *MissingError, never a zero
+// value alone.
+func SecretWithSource(key Key) (value masked.Secret, source SecretSource, err error) {
 	return Source{}.SecretWithSource(key)
 }
 
@@ -56,53 +52,72 @@ func SecretFilePath(key Key) (path string, ok bool, err error) {
 
 // Secret is the package-level [Secret] over s.
 func (s Source) Secret(key Key) (masked.Secret, error) {
-	v, _, _, err := s.SecretWithSource(key)
+	v, _, err := s.SecretWithSource(key)
 	return v, err
 }
 
 // SecretWithSource is the package-level [SecretWithSource] over s.
-func (s Source) SecretWithSource(key Key) (value masked.Secret, source SecretSource, keySet bool, err error) {
-	v, keySet := s.lookup(key)
-	path, ok, err := s.SecretFilePath(key)
-	if err != nil {
-		return masked.Secret{}, SecretSourceFile, keySet, err
+func (s Source) SecretWithSource(key Key) (value masked.Secret, source SecretSource, err error) {
+	v, _ := s.lookup(key)
+	path, ok := s.lookup(secretFileKey(key))
+	if v != "" && path != "" {
+		warnKeyIgnored(key)
 	}
 	if !ok {
 		if v == "" {
-			return masked.Secret{}, SecretSourceNone, keySet, &MissingError{Key: key}
+			return masked.Secret{}, SecretSourceNone, &MissingError{Key: key}
 		}
-		return masked.NewSecret(v), SecretSourceEnv, keySet, nil
+		return masked.NewSecret(v), SecretSourceEnv, nil
+	}
+	if err := checkSecretFilePath(key, path); err != nil {
+		return masked.Secret{}, SecretSourceFile, err
 	}
 	data, err := s.readSecretFile(key, path)
 	if err != nil {
-		return masked.Secret{}, SecretSourceFile, keySet, err
+		return masked.Secret{}, SecretSourceFile, err
 	}
 	content := string(data)
 	// Blankness is judged on the trimmed content; the value keeps every byte
 	// but one trailing line ending.
 	if strings.TrimSpace(content) == "" {
-		return masked.Secret{}, SecretSourceFile, keySet, secretFileError(key, ErrBlankSecretFile, "secret file is blank")
+		return masked.Secret{}, SecretSourceFile, secretFileError(key, ErrBlankSecretFile, "secret file is blank")
 	}
-	return masked.NewSecret(trimTrailingLineEnding(content)), SecretSourceFile, keySet, nil
+	return masked.NewSecret(trimTrailingLineEnding(content)), SecretSourceFile, nil
+}
+
+// warnKeyIgnored logs that a set KEY is ignored for the set KEY_FILE beside
+// it, naming both variables and never a value.
+func warnKeyIgnored(key Key) {
+	slog.Warn("envx.secret.key_ignored", "key", string(key), "file_key", string(secretFileKey(key)))
 }
 
 // SecretFilePath is the package-level [SecretFilePath] over s.
 func (s Source) SecretFilePath(key Key) (path string, ok bool, err error) {
 	key.validate() // before the lookup, which would judge KEY_FILE's name instead
 	path, ok = s.lookup(secretFileKey(key))
-	// The path is judged as written: IsCanonical refuses any spelling Clean
-	// would rewrite and HasDotDot a ".." component, while two dots inside a
-	// name, as in key..v2, pass, so the checked and the opened bytes agree.
-	switch {
-	case !ok:
+	if !ok {
 		return "", false, nil
-	case strings.TrimSpace(path) == "":
-		return "", false, secretFileError(key, ErrBlankSecretFilePath, "secret file path is blank")
-	case !pathinside.IsCanonical(path) || pathinside.HasDotDot(path):
-		return "", false, secretFileError(key, ErrSecretFilePathRejected,
-			`secret file path rejected (must be clean and contain no ".." path component)`)
+	}
+	if err := checkSecretFilePath(key, path); err != nil {
+		return "", false, err
 	}
 	return path, true, nil
+}
+
+// checkSecretFilePath applies the checks a present KEY_FILE's path must pass
+// before it is opened. The path is judged as written: IsCanonical refuses any
+// spelling Clean would rewrite and HasDotDot a ".." component, while two dots
+// inside a name, as in key..v2, pass, so the checked and the opened bytes
+// agree.
+func checkSecretFilePath(key Key, path string) error {
+	switch {
+	case strings.TrimSpace(path) == "":
+		return secretFileError(key, ErrBlankSecretFilePath, "secret file path is blank")
+	case !pathinside.IsCanonical(path) || pathinside.HasDotDot(path):
+		return secretFileError(key, ErrSecretFilePathRejected,
+			`secret file path rejected (must be clean and contain no ".." path component)`)
+	}
+	return nil
 }
 
 // trimTrailingLineEnding removes at most one trailing "\n" or "\r\n", the line

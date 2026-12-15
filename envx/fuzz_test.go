@@ -221,6 +221,7 @@ func FuzzDuration(f *testing.F) {
 // error of the opener's. The last prefixes the fuzzed value with a marker no
 // envx message contains, as a name the path rule accepts on every platform.
 func FuzzSecretPath(f *testing.F) {
+	silenceWarns(f)
 	for _, s := range []string{"", "token", "dir", "/run/secrets/token", "../etc/passwd", "a/../../b", "//x", "x/", " ", "   ", "\t\n", "\u00a0"} {
 		f.Add(s)
 	}
@@ -231,7 +232,7 @@ func FuzzSecretPath(f *testing.F) {
 	resolve := func(path string) (SecretSource, []string, error) {
 		o := &fakeOpener{files: files}
 		env := map[string]string{"ENVX_FUZZ_SEC": "from-env", "ENVX_FUZZ_SEC_FILE": path}
-		_, src, _, err := Source{Lookup: mapLookup(env), Open: o.Open}.SecretWithSource("ENVX_FUZZ_SEC")
+		_, src, err := Source{Lookup: mapLookup(env), Open: o.Open}.SecretWithSource("ENVX_FUZZ_SEC")
 		return src, o.names, err
 	}
 	// The marker must name a file the path rule accepts on every platform, or the

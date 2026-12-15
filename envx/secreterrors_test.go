@@ -136,7 +136,7 @@ func injectedSecret(o *fakeOpener) (masked.Secret, SecretSource, error) {
 		o.files = fstest.MapFS{canaryFile: {Data: []byte("s3cret\n")}}
 	}
 	env := map[string]string{"ENVX_OS": "canary-env-value", "ENVX_OS_FILE": canaryFile}
-	v, src, _, err := Source{Lookup: mapLookup(env), Open: o.Open}.SecretWithSource("ENVX_OS")
+	v, src, err := Source{Lookup: mapLookup(env), Open: o.Open}.SecretWithSource("ENVX_OS")
 	return v, src, err
 }
 

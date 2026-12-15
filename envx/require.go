@@ -132,8 +132,9 @@ func reasonsIn(err error) []error {
 }
 
 // Secret returns a required secret as a [masked.Secret], which no printer
-// shows; call Reveal where it is sent. A present KEY_FILE wins: the secret is
-// the file it names, read through one handle, capped at 1 MiB, minus one
+// shows; call Reveal where it is sent. A present KEY_FILE wins, and a set KEY
+// beside a set KEY_FILE logs envx.secret.key_ignored once at WARN through
+// slog's default logger, naming both variables. The secret is the file it names, read through one handle, capped at 1 MiB, minus one
 // trailing line ending; a blank KEY_FILE is ErrBlankSecretFilePath, a blank
 // file ErrBlankSecretFile. Otherwise it is KEY as set, and an unset or empty
 // KEY is a *MissingError, the only absence; every error returns the zero
