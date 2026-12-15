@@ -1,6 +1,6 @@
 # Upgrading
 
-This page lists, newest first, the steps each change to textsafe asks of you. To see the steps between two pins, run `git diff textsafe/<old>..textsafe/<new> -- textsafe/docs/migrating.md`.
+This page lists, newest first, the steps each change to textsafe asks of you. To see the steps between two pins, run `git diff textsafe/<old>..textsafe/<new> -- textsafe/docs/migrating.md` in a clone of cplieger/go. A change not listed asks nothing of you, and no release up to v1.1.1 asked for an edit.
 
 ## BearerCredential and IsToken68 added
 
