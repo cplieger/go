@@ -2,6 +2,19 @@
 
 This page lists, newest first, each change of scheduler that asks you to make an edit, and the edit. A section is named by its change, not by a release. To read the steps between the version you pin and the one you move to, run `git diff scheduler/<old tag>..scheduler/<new tag> -- scheduler/docs/migrating.md` in a clone of cplieger/go; a change not listed asks nothing of you.
 
+## Errno reasons read Go's own text and panic stacks list base names
+
+The operating system's reason in an `*Error` message, a `*trigger.Error` message and a log line's `reason` is now Go's own text for the errno, read through `slogx.Reason`. On Linux, every errno scheduler named before reads the same. An errno it did not name read `operating system error` and now reads Go's text: `no such device or address` for ENXIO, for example, and `errno N` with N in decimal for a number Go has no name for either.
+
+On other systems some named errnos now read the system's own wording in place of the Linux text. On macOS, ETIMEDOUT reads `operation timed out`, EBUSY `resource busy`, EDQUOT `disc quota exceeded`, ENODEV `operation not supported by device`, EXDEV `cross-device link`, ENOTCONN `socket is not connected` and EOPNOTSUPP `operation not supported on socket`. On FreeBSD, OpenBSD, NetBSD and DragonFly BSD, EBUSY reads `device busy`, and ENODEV, EXDEV and ENOTCONN read as on macOS. ETIMEDOUT reads `operation timed out` there except on NetBSD, and EDQUOT reads `disc quota exceeded` except on OpenBSD. ENOTSUP reads `not supported` on OpenBSD and NetBSD. For trigger on Windows, ENOENT and ENOTDIR read the system's message, and a number Go has no name for reads `winapi error #N`.
+
+The `stack` attribute of the `job panicked` line, from slogx v1.2.0-dev.6's `PanicAttrs`, is now one `function file:line` line per frame. The file is its base name only, and frames of the Go runtime are left out.
+
+Make these edits:
+
+1. Change a log query, alert or test that matches `operating system error` to match the errno's own text, or `errno N`, N being the number in decimal. On macOS, a BSD or Windows, also change one that matches the old Linux text of an errno listed above to match its new text.
+2. Change a log query that matches a directory prefix in `stack` to match the file's base name.
+
 ## Upgrading to v3.0.0-dev.14
 
 `CommandRunner` now returns a `*scheduler.Command` in place of an `*exec.Cmd`. The child always leads its own process group, and the `Command` stops that whole group, SIGTERM then SIGKILL after the grace, when the context ends and again after the child exits. Make these edits in order:

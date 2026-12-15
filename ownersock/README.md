@@ -4,7 +4,7 @@
 
 ownersock gives your Go app an admin socket that only processes running as the app's own user can reach. It serves HTTP over a unix socket, checked by the kernel's peer credentials on every connection.
 
-It replaces the unix-socket listener, stale-socket cleanup and permission checks you would otherwise write for a local admin command such as `docker exec app app reset-password`. It runs on Linux, containers included. It uses the standard library plus this repository's `filesafe`, and is licensed under Apache-2.0.
+It replaces the unix-socket listener, stale-socket cleanup and permission checks you would otherwise write for a local admin command such as `docker exec app app reset-password`. It runs on Linux, containers included. It uses the standard library plus this repository's `filesafe` and `slogx`, and is licensed under Apache-2.0.
 
 ## Why use it
 

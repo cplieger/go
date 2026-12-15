@@ -9,11 +9,12 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"sync"
+	"strconv"
 	"syscall"
 	"time"
 
 	"github.com/cplieger/go/filesafe"
+	"github.com/cplieger/go/slogx"
 )
 
 // errBadPath and errLiveServer are Listen's refusals that need no detail;
@@ -33,6 +34,12 @@ const probeTimeout = 2 * time.Second
 
 // warnEvery is how long a refused uid's WARN line silences the next ones.
 const warnEvery = time.Minute
+
+// warnUIDs is how many refused uids keep a window of their own. Only the
+// server's uid and root reach a socket in a 0700 directory, so a host refuses
+// one or two; the cap bounds the map against a root peer that connects under
+// uid after uid, whose refusals then share one overflow line.
+const warnUIDs = 16
 
 // Config describes the admin socket [Listen] binds.
 type Config struct {
@@ -97,13 +104,14 @@ func Listen(c Config) (net.Listener, error) {
 	if logger == nil {
 		logger = slog.Default()
 	}
+	warns := slogx.NewLimited(warnEvery, warnUIDs)
+	warns.Now = now
 	return &listener{
 		ul:      ul,
 		uid:     os.Geteuid(),
 		peerUID: peerUID,
-		now:     now,
 		log:     logger,
-		warned:  map[int]time.Time{},
+		warns:   warns,
 	}, nil
 }
 
@@ -185,7 +193,7 @@ type opError struct {
 }
 
 func (e *opError) Error() string {
-	if reason := osReason(e.err); reason != "" {
+	if reason := slogx.Reason(e.err); reason != "" {
 		return "ownersock: " + e.op + ": " + reason
 	}
 	return "ownersock: " + e.op + " failed"
@@ -286,11 +294,9 @@ func fileKind(m fs.FileMode) string {
 type listener struct {
 	ul      *net.UnixListener
 	peerUID func(*net.UnixConn) (int, error)
-	now     func() time.Time
 	log     *slog.Logger
-	warned  map[int]time.Time // guarded by mu
+	warns   *slogx.Limited
 	uid     int
-	mu      sync.Mutex
 }
 
 // Accept returns the next connection whose peer is the server's uid. A
@@ -320,34 +326,19 @@ func (l *listener) Close() error { return withoutAddr(l.ul.Close()) }
 // Addr is the socket's address.
 func (l *listener) Addr() net.Addr { return l.ul.Addr() }
 
-// warn logs a refusal unless the same uid was logged within warnEvery.
-// Entries older than that are dropped here, so the map holds only the uids
-// refused in the last minute.
+// warn logs a refusal through warns, at most once per uid a minute (see
+// warnUIDs for the cap).
 func (l *listener) warn(uid int, cause error) {
-	t := l.now()
-	l.mu.Lock()
-	for u, at := range l.warned {
-		if t.Sub(at) >= warnEvery {
-			delete(l.warned, u)
-		}
-	}
-	_, seen := l.warned[uid]
-	if !seen {
-		l.warned[uid] = t
-	}
-	l.mu.Unlock()
-	if seen {
-		return
-	}
 	args := []any{"uid", uid, "server_uid", l.uid}
 	if cause != nil {
-		reason := osReason(cause)
+		reason := slogx.Reason(cause)
 		if reason == "" {
 			reason = "the peer's uid could not be read"
 		}
 		args = append(args, "reason", reason)
 	}
-	l.log.Warn("ownersock: refused a connection from another user", args...)
+	l.warns.Log(context.Background(), l.log, slog.LevelWarn, strconv.Itoa(uid),
+		"ownersock: refused a connection from another user", args...)
 }
 
 // conn is a connection Accept peer-checked; ConnContext recognises it. It is

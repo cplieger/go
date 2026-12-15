@@ -5,9 +5,9 @@ import (
 	"errors"
 	"io"
 	"io/fs"
-	"syscall"
 
 	"github.com/cplieger/go/filesafe"
+	"github.com/cplieger/go/slogx"
 )
 
 // ErrNoKey is the answer of every otherwise valid Sealer call that needs a
@@ -284,9 +284,8 @@ var laterReasons = []struct {
 }
 
 // reasonOf is the reason a message renders for err: a fixed phrase where
-// reasons has one, else the operating system's own, whose syscall.Errno
-// text is a fixed table entry, else a phrase from laterReasons, else "". A
-// foreign error's text can hold a path, so it never reaches a message.
+// reasons has one, else slogx.Reason's, else a phrase from laterReasons, else
+// "". A foreign error's text can hold a path, so it never reaches a message.
 func reasonOf(err error) string {
 	if err == nil {
 		return ""
@@ -296,8 +295,8 @@ func reasonOf(err error) string {
 			return r.reason
 		}
 	}
-	if errno, ok := errors.AsType[syscall.Errno](err); ok {
-		return errno.Error()
+	if reason := slogx.Reason(err); reason != "" {
+		return reason
 	}
 	for _, r := range laterReasons {
 		if errors.Is(err, r.err) {

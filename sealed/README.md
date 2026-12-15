@@ -4,7 +4,7 @@
 
 sealed keeps your Go app's key file and seals its cookies, cursors and stored secrets under it with AES-256-GCM. Its key rotation tells you which stored values to seal again.
 
-It replaces the key file and the AES-GCM code each app would otherwise write for itself. It uses the standard library and two modules of this repository, [filesafe](https://github.com/cplieger/go/tree/main/filesafe) and [masked](https://github.com/cplieger/go/tree/main/masked), and is licensed under Apache-2.0.
+It replaces the key file and the AES-GCM code each app would otherwise write for itself. It uses the standard library and three modules of this repository, [filesafe](https://github.com/cplieger/go/tree/main/filesafe), [masked](https://github.com/cplieger/go/tree/main/masked) and [slogx](https://github.com/cplieger/go/tree/main/slogx), and is licensed under Apache-2.0.
 
 ## Why use it
 

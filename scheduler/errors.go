@@ -5,8 +5,9 @@ import (
 	"errors"
 	"io/fs"
 	"os"
-	"syscall"
 	"time"
+
+	"github.com/cplieger/go/slogx"
 )
 
 // The executor's errors.
@@ -138,74 +139,6 @@ func (e *Error) Unwrap() []error {
 	return out
 }
 
-// osReason returns the operating system's own reason for err, "" when err
-// holds none. A syscall.Errno's text is a fixed table entry, so it names no
-// path, unlike the *fs.PathError or *os.LinkError around it.
-func osReason(err error) string {
-	errno, ok := errors.AsType[syscall.Errno](err)
-	if !ok {
-		return ""
-	}
-	return errnoReason(errno)
-}
-
-// errnoReasons is this package's own text for each errno it names.
-// syscall.Errno.Error() formats an unlisted number into its text, which a
-// caller choosing the number then publishes, so the reason is read here
-// rather than from it.
-var errnoReasons = map[syscall.Errno]string{
-	syscall.EACCES:       "permission denied",
-	syscall.EPERM:        "operation not permitted",
-	syscall.ENOENT:       "no such file or directory",
-	syscall.EEXIST:       "file exists",
-	syscall.ENOTDIR:      "not a directory",
-	syscall.EISDIR:       "is a directory",
-	syscall.ENOSPC:       "no space left on device",
-	syscall.EROFS:        "read-only file system",
-	syscall.EIO:          "input/output error",
-	syscall.EMFILE:       "too many open files",
-	syscall.ENFILE:       "too many open files in system",
-	syscall.EAGAIN:       "resource temporarily unavailable",
-	syscall.EINTR:        "interrupted system call",
-	syscall.EPIPE:        "broken pipe",
-	syscall.ECONNREFUSED: "connection refused",
-	syscall.ECONNRESET:   "connection reset by peer",
-	syscall.EADDRINUSE:   "address already in use",
-	syscall.ENOTEMPTY:    "directory not empty",
-	syscall.ETIMEDOUT:    "connection timed out",
-	syscall.EBADF:        "bad file descriptor",
-	syscall.EBUSY:        "device or resource busy",
-	syscall.EINVAL:       "invalid argument",
-	syscall.ENOMEM:       "cannot allocate memory",
-	syscall.ELOOP:        "too many levels of symbolic links",
-	syscall.ENAMETOOLONG: "file name too long",
-	syscall.EDQUOT:       "disk quota exceeded",
-	syscall.ENODEV:       "no such device",
-	syscall.EXDEV:        "invalid cross-device link",
-	syscall.ENOSYS:       "function not implemented",
-	syscall.EMSGSIZE:     "message too long",
-	syscall.ENETUNREACH:  "network is unreachable",
-	syscall.EHOSTUNREACH: "no route to host",
-	syscall.ENOTCONN:     "transport endpoint is not connected",
-	syscall.ESPIPE:       "illegal seek",
-	syscall.EOPNOTSUPP:   "operation not supported",
-	syscall.EFBIG:        "file too large",
-	syscall.EMLINK:       "too many links",
-}
-
-// errnoReason is this package's own text for errno, a fixed fallback for one
-// it does not name.
-func errnoReason(errno syscall.Errno) string {
-	if reason, ok := errnoReasons[errno]; ok {
-		return reason
-	}
-	// ENOTSUP holds EOPNOTSUPP's value on Linux, so it cannot be a second key.
-	if errno == syscall.ENOTSUP {
-		return "operation not supported"
-	}
-	return "operating system error"
-}
-
 // logReason is the reason a log line carries for err: reasonOf's where this
 // package can name one, and a fixed phrase otherwise, so the attribute is
 // never blank.
@@ -221,7 +154,7 @@ func logReason(err error) string {
 // name, else "". A foreign error's text can hold a path or a caller's value,
 // so it never reaches a message.
 func reasonOf(err error) string {
-	if reason := osReason(err); reason != "" {
+	if reason := slogx.Reason(err); reason != "" {
 		return reason
 	}
 	switch {

@@ -6,8 +6,9 @@ import (
 	"io/fs"
 	"math"
 	"os"
-	"syscall"
 	"time"
+
+	"github.com/cplieger/go/slogx"
 )
 
 // RunProbe is the healthcheck side of WithMarker, run as the service's own
@@ -160,7 +161,7 @@ func (f freshness) reason() string {
 	case markerAbsent:
 		return "unhealthy: marker absent"
 	case markerUnreadable:
-		if reason := osReason(f.err); reason != "" {
+		if reason := slogx.Reason(f.err); reason != "" {
 			return "unhealthy: marker stat failed: " + reason
 		}
 		return "unhealthy: marker stat failed"
@@ -203,14 +204,4 @@ func inspect(path string, opts ...ProbeOption) freshness {
 		return freshness{state: markerAbsent}
 	}
 	return freshness{state: markerUnreadable, err: statErr}
-}
-
-// osReason returns the operating system's own reason for err, "" when err
-// holds none. A syscall.Errno's text is a fixed table entry, so it names no
-// path, unlike the *fs.PathError or *os.LinkError around it.
-func osReason(err error) string {
-	if errno, ok := errors.AsType[syscall.Errno](err); ok {
-		return errno.Error()
-	}
-	return ""
 }
