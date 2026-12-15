@@ -50,39 +50,64 @@ func SecretFilePath(key Key) (path string, ok bool, err error) {
 	return Source{}.SecretFilePath(key)
 }
 
+// OptionalSecret is Secret for a secret a deployment may leave out: KEY and
+// KEY_FILE both unset or empty is (zero, false, nil), and every other outcome
+// is Secret's with ok true on success, so a KEY_FILE naming a missing or
+// unreadable file is still an error.
+func OptionalSecret(key Key) (value masked.Secret, ok bool, err error) {
+	return Source{}.OptionalSecret(key)
+}
+
 // Secret is the package-level [Secret] over s.
 func (s Source) Secret(key Key) (masked.Secret, error) {
-	v, _, err := s.SecretWithSource(key)
+	v, _, _, err := s.readSecret(key, true)
 	return v, err
+}
+
+// OptionalSecret is the package-level [OptionalSecret] over s.
+func (s Source) OptionalSecret(key Key) (value masked.Secret, ok bool, err error) {
+	v, _, found, err := s.readSecret(key, false)
+	return v, found, err
 }
 
 // SecretWithSource is the package-level [SecretWithSource] over s.
 func (s Source) SecretWithSource(key Key) (value masked.Secret, source SecretSource, err error) {
+	v, src, _, err := s.readSecret(key, true)
+	return v, src, err
+}
+
+// readSecret is every secret call's one resolution, reading KEY and then
+// KEY_FILE once each. Under required, a present KEY_FILE decides, empty
+// included, and absence is a *MissingError; otherwise both variables unset or
+// empty is found false with a nil error.
+func (s Source) readSecret(key Key, required bool) (value masked.Secret, source SecretSource, found bool, err error) {
 	v, _ := s.lookup(key)
-	path, ok := s.lookup(secretFileKey(key))
+	path, pathSet := s.lookup(secretFileKey(key))
 	if v != "" && path != "" {
 		warnKeyIgnored(key)
 	}
-	if !ok {
-		if v == "" {
-			return masked.Secret{}, SecretSourceNone, &MissingError{Key: key}
-		}
-		return masked.NewSecret(v), SecretSourceEnv, nil
+	switch {
+	case v == "" && !pathSet && required:
+		return masked.Secret{}, SecretSourceNone, false, &MissingError{Key: key}
+	case v == "" && path == "" && !required:
+		return masked.Secret{}, SecretSourceNone, false, nil
+	case !pathSet:
+		return masked.NewSecret(v), SecretSourceEnv, true, nil
 	}
 	if err := checkSecretFilePath(key, path); err != nil {
-		return masked.Secret{}, SecretSourceFile, err
+		return masked.Secret{}, SecretSourceFile, false, err
 	}
 	data, err := s.readSecretFile(key, path)
 	if err != nil {
-		return masked.Secret{}, SecretSourceFile, err
+		return masked.Secret{}, SecretSourceFile, false, err
 	}
 	content := string(data)
 	// Blankness is judged on the trimmed content; the value keeps every byte
 	// but one trailing line ending.
 	if strings.TrimSpace(content) == "" {
-		return masked.Secret{}, SecretSourceFile, secretFileError(key, ErrBlankSecretFile, "secret file is blank")
+		return masked.Secret{}, SecretSourceFile, false, secretFileError(key, ErrBlankSecretFile, "secret file is blank")
 	}
-	return masked.NewSecret(trimTrailingLineEnding(content)), SecretSourceFile, nil
+	return masked.NewSecret(trimTrailingLineEnding(content)), SecretSourceFile, true, nil
 }
 
 // warnKeyIgnored logs that a set KEY is ignored for the set KEY_FILE beside

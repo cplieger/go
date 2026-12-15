@@ -426,6 +426,8 @@ func TestSecret_calls_log_only_an_ignored_KEY(t *testing.T) {
 		"Source.Secret":           {func(k Key) { _, _ = Source{}.Secret(k) }, true},
 		"Source.SecretWithSource": {func(k Key) { _, _, _ = Source{}.SecretWithSource(k) }, true},
 		"Source.SecretFilePath":   {func(k Key) { _, _, _ = Source{}.SecretFilePath(k) }, false},
+		"OptionalSecret":          {func(k Key) { _, _, _ = OptionalSecret(k) }, true},
+		"Source.OptionalSecret":   {func(k Key) { _, _, _ = Source{}.OptionalSecret(k) }, true},
 	}
 	for state, apply := range secretStates(t) {
 		for name, c := range calls {

@@ -1,0 +1,116 @@
+package envx
+
+import (
+	"errors"
+	"io/fs"
+	"testing"
+	"testing/fstest"
+)
+
+// TestOptionalSecret_outcomes pins OptionalSecret's three answers: KEY and
+// KEY_FILE both unset or empty is (zero, false, nil); a set secret is
+// (value, true, nil); and a KEY_FILE that is set but unusable is still an
+// error, so a configured mount that fails never reads as "none".
+func TestOptionalSecret_outcomes(t *testing.T) {
+	const key Key = "ENVX_OPT"
+	type want struct {
+		err   error
+		value string
+		ok    bool
+	}
+	absent := want{}
+	cases := []struct {
+		name    string
+		env     map[string]string
+		openErr error
+		want    want
+	}{
+		{name: "both unset", env: map[string]string{}, want: absent},
+		{name: "KEY empty", env: map[string]string{"ENVX_OPT": ""}, want: absent},
+		{name: "KEY_FILE empty", env: map[string]string{"ENVX_OPT_FILE": ""}, want: absent},
+		{name: "both empty", env: map[string]string{"ENVX_OPT": "", "ENVX_OPT_FILE": ""}, want: absent},
+		{name: "KEY set", env: map[string]string{"ENVX_OPT": "from-env"}, want: want{value: "from-env", ok: true}},
+		{name: "KEY_FILE names a secret", env: map[string]string{"ENVX_OPT_FILE": "token"}, want: want{value: "s3cret", ok: true}},
+		{name: "KEY_FILE names a missing file", env: map[string]string{"ENVX_OPT_FILE": "nope"}, want: want{err: ErrSecretFileUnreadable}},
+		{name: "KEY_FILE refused by the opener", env: map[string]string{"ENVX_OPT_FILE": "token"}, openErr: fs.ErrPermission, want: want{err: ErrSecretFileUnreadable}},
+		{name: "KEY_FILE a space", env: map[string]string{"ENVX_OPT_FILE": " "}, want: want{err: ErrBlankSecretFilePath}},
+		{name: "KEY set, KEY_FILE empty", env: map[string]string{"ENVX_OPT": "from-env", "ENVX_OPT_FILE": ""}, want: want{err: ErrBlankSecretFilePath}},
+		{name: "KEY_FILE a rejected path", env: map[string]string{"ENVX_OPT_FILE": "../token"}, want: want{err: ErrSecretFilePathRejected}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			o := &fakeOpener{files: fstest.MapFS{"token": {Data: []byte("s3cret\n")}}}
+			if tc.openErr != nil {
+				o.openErr = func(string) error { return tc.openErr }
+			}
+			v, ok, err := Source{Lookup: mapLookup(tc.env), Open: o.Open}.OptionalSecret(key)
+			assertSecretErr(t, err, tc.want.err)
+			if v.Reveal() != tc.want.value || ok != tc.want.ok {
+				t.Errorf("OptionalSecret = (%q, %v), want (%q, %v)", v.Reveal(), ok, tc.want.value, tc.want.ok)
+			}
+		})
+	}
+}
+
+// TestOptionalSecret_reads_the_process pins the package-level form over the
+// process environment and the real filesystem: unset is absent, a file is
+// read, and a KEY_FILE naming a file that does not exist is an error.
+func TestOptionalSecret_reads_the_process(t *testing.T) {
+	const key Key = "ENVX_OPT_PROC"
+	t.Run("unset", func(t *testing.T) {
+		unsetEnv(t, string(key))
+		unsetEnv(t, string(key)+"_FILE")
+		v, ok, err := OptionalSecret(key)
+		if err != nil || ok || !v.IsZero() {
+			t.Errorf("OptionalSecret = (%q, %v, %v), want (zero, false, nil)", v.Reveal(), ok, err)
+		}
+	})
+	t.Run("a file", func(t *testing.T) {
+		unsetEnv(t, string(key))
+		t.Setenv(string(key)+"_FILE", writeSecretFile(t, t.TempDir(), "secret", "from-file\n"))
+		v, ok, err := OptionalSecret(key)
+		if err != nil || !ok || v.Reveal() != "from-file" {
+			t.Errorf("OptionalSecret = (%q, %v, %v), want (%q, true, nil)", v.Reveal(), ok, err, "from-file")
+		}
+	})
+	t.Run("a missing file", func(t *testing.T) {
+		unsetEnv(t, string(key))
+		t.Setenv(string(key)+"_FILE", t.TempDir()+"/nope")
+		v, ok, err := OptionalSecret(key)
+		assertSecretErr(t, err, ErrSecretFileUnreadable)
+		if !errors.Is(err, fs.ErrNotExist) || ok || !v.IsZero() {
+			t.Errorf("OptionalSecret = (%q, %v, %v), want (zero, false, fs.ErrNotExist)", v.Reveal(), ok, err)
+		}
+	})
+}
+
+// TestOptionalSecret_agrees_with_Secret pins "every other outcome is
+// Secret's": in each state but absence, OptionalSecret answers Secret's value
+// and error, with ok true exactly when Secret succeeds.
+func TestOptionalSecret_agrees_with_Secret(t *testing.T) {
+	const key Key = "ENVX_OPT_AGREE"
+	for state, apply := range secretStates(t) {
+		t.Run(state, func(t *testing.T) {
+			apply(t, key)
+			want, wantErr := Secret(key)
+			got, ok, err := OptionalSecret(key)
+			if _, missing := errors.AsType[*MissingError](wantErr); missing {
+				if err != nil || ok || !got.IsZero() {
+					t.Errorf("OptionalSecret = (%q, %v, %v), want (zero, false, nil) where Secret is a *MissingError", got.Reveal(), ok, err)
+				}
+				return
+			}
+			if got.Reveal() != want.Reveal() || ok != (wantErr == nil) {
+				t.Errorf("OptionalSecret = (%q, %v), Secret = (%q, %v)", got.Reveal(), ok, want.Reveal(), wantErr)
+			}
+			if (err == nil) != (wantErr == nil) || err != nil && err.Error() != wantErr.Error() {
+				t.Errorf("OptionalSecret err = %v, Secret err = %v", err, wantErr)
+			}
+			for _, target := range permittedCauses {
+				if errors.Is(err, target) != errors.Is(wantErr, target) {
+					t.Errorf("OptionalSecret err = %v, Secret err = %v; they disagree on errors.Is %v", err, wantErr, target)
+				}
+			}
+		})
+	}
+}

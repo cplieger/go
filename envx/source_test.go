@@ -106,22 +106,27 @@ func TestSource_secret_calls_agree_with_the_package_level(t *testing.T) {
 	type answer struct {
 		value, source, err, class string
 		path, pathErr, pathClass  string
-		pathOK                    bool
+		opt, optErr, optClass     string
+		pathOK, optOK             bool
 	}
-	answerOf := func(sws func(Key) (masked.Secret, SecretSource, error), sfp func(Key) (string, bool, error)) answer {
+	answerOf := func(sws func(Key) (masked.Secret, SecretSource, error), sfp func(Key) (string, bool, error),
+		opt func(Key) (masked.Secret, bool, error),
+	) answer {
 		v, src, err := sws(key)
 		path, ok, pathErr := sfp(key)
+		o, optOK, optErr := opt(key)
 		return answer{
 			value: v.Reveal(), source: string(src), err: errText(err), class: classOf(err),
 			path: path, pathOK: ok, pathErr: errText(pathErr), pathClass: classOf(pathErr),
+			opt: o.Reveal(), optOK: optOK, optErr: errText(optErr), optClass: classOf(optErr),
 		}
 	}
 	for state, apply := range secretStates(t) {
 		for name, src := range sources {
 			t.Run(state+": "+name, func(t *testing.T) {
 				apply(t, key)
-				want := answerOf(SecretWithSource, SecretFilePath)
-				if got := answerOf(src.SecretWithSource, src.SecretFilePath); got != want {
+				want := answerOf(SecretWithSource, SecretFilePath, OptionalSecret)
+				if got := answerOf(src.SecretWithSource, src.SecretFilePath, src.OptionalSecret); got != want {
 					t.Errorf("Source = %+v, package level = %+v", got, want)
 				}
 			})
@@ -405,6 +410,7 @@ func TestSource_secret_calls_read_each_variable_once(t *testing.T) {
 		"Secret":           {call: func(s Source) { _, _ = s.Secret(key) }, readsKey: true},
 		"SecretWithSource": {call: func(s Source) { _, _, _ = s.SecretWithSource(key) }, readsKey: true},
 		"SecretFilePath":   {call: func(s Source) { _, _, _ = s.SecretFilePath(key) }},
+		"OptionalSecret":   {call: func(s Source) { _, _, _ = s.OptionalSecret(key) }, readsKey: true},
 	}
 	for state, env := range states {
 		for name, c := range calls {
