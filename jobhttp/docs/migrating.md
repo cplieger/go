@@ -2,6 +2,14 @@
 
 This page lists, newest first, the steps each change to jobhttp asks of you. To see the steps between two pins, run `git diff jobhttp/v1.0.0-dev.<old>..jobhttp/v1.0.0-dev.<new> -- jobhttp/docs/migrating.md`.
 
+## Built on httpserver v3.0.0-dev.43
+
+This change requires httpserver/v3 `v3.0.0-dev.43`; take httpwire's steps for "NoEffect and PreLookup on httpserver's pre-handler refusals" first.
+
+### Wire
+
+1. Regenerate your document, client and reference with wiregen. Every job row's `host_not_allowed` entry gains `no_effect` and `pre_lookup`, and its `not_found` entry `no_effect`, so the document's wire version moves.
+
 ## Built on httpwire v1.0.0-dev.56 and wiregen v3.0.0-dev.54
 
 This change builds on httpwire v1.0.0-dev.56 and wiregen/v3 v3.0.0-dev.54; take those releases' own steps first.

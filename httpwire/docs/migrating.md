@@ -1,5 +1,20 @@
 # Migrating
 
+This page lists, newest first, the steps each change to httpwire asks of you. To see the steps between two pins, run `git diff httpwire/v1.0.0-dev.<old>..httpwire/v1.0.0-dev.<new> -- httpwire/docs/migrating.md`.
+
+## NoEffect and PreLookup on httpserver's pre-handler refusals
+
+This change requires httpserver/v3 `v3.0.0-dev.43`, which flags `not_found`, `loopback_only` and `host_not_allowed` `NoEffect` and refuses an encoded `/` (`%2F`) in a path segment. Take httpserver's own steps first.
+
+### Source
+
+1. A guard may declare `host_not_allowed` and `loopback_only` in its `Codes`: the catalog now flags both `PreLookup`, since httpserver answers them before any handler runs. A handler that answers either on a row that is not `Keyed` answers `internal_error`, logged, unless the row lists the code in `Codes`, as for any `PreLookup` code.
+2. `not_found` is `NoEffect` and stays outside `PreLookup`, because a handler answers it for its own lookup miss: a handler's `not_found` answers 404 as before, on every row.
+
+### Wire
+
+1. `host_not_allowed` and `loopback_only` carry `no_effect` and `pre_lookup`, and `not_found` carries `no_effect`, in every row's `x-error-codes` and in the envelope's `no_effect`. A client that resends on `no_effect` now resends those three. Every document's `Wire-Version` moves with them: regenerate the document and the client.
+
 ## Upgrading to v1.0.0-dev.56
 
 This dev tag serves `Keyed` rows, which `New` refused before, lets a row ask a recent full sign-in where it asked a recent step-up of any form, cuts the idempotency store to two calls, holds one claim per row and key with no join or hold, answers a record as the store holds it, with no cross-check or permission check of its own, fingerprints a `Keyed` request's body by its bytes, drops the replay observer and the store registry, publishes only the window in `x-idempotency`, lets a `Keyed` row run without `WithHold`, refuses an in-row person action on a `Keyed` row, runs a `Keyed` request under a request id of its own, holds each reserved row verb to its shape, adds the built-in code `action_unresolved`, runs a held or streaming row only under its admission's own context, moves to sealed v2, sealing cursors and handles under its own derived key, hands a typed detail decoder an integer whose token rounds as `NaN`, refuses a guard declaring a code only the binder answers, leaves the cross-origin check to httpserver's gates, exports every built-in code as a constant, and drops `IdempotencyKey.Credential`.
@@ -256,7 +271,7 @@ Make the source edits first, then regenerate the document and the generated clie
 
 None.
 
-## Upgrading to v1.0.0-dev.16
+## Strict request reading and per-row security schemes
 
 This dev tag reads requests more strictly, owns more of each answer and serves a smaller API than v1.0.0-dev.15 and earlier dev tags:
 

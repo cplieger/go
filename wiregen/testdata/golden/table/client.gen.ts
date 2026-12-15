@@ -100,8 +100,8 @@ export const authSsoEndpoint = {
       wire: WIRE_VERSION,
       answers: {},
       codes: authSsoCodes,
-      noEffect: ["idempotency_key_unsupported", "upgrade_required", "internal_not_run"],
-      preLookup: ["idempotency_key_unsupported", "upgrade_required", "internal_not_run"],
+      noEffect: ["idempotency_key_unsupported", "upgrade_required", "host_not_allowed", "internal_not_run", "not_found"],
+      preLookup: ["idempotency_key_unsupported", "upgrade_required", "host_not_allowed", "internal_not_run"],
     };
   },
   decode: (_v: unknown, status: number): undefined => {
@@ -139,8 +139,8 @@ function coversGetRequest(args: CoversGetArgs, ifNoneMatch?: string): Conditiona
     answers: { 200: { body: "bytes", types: ["image/jpeg", "image/png"] } },
     ...(ifNoneMatch === undefined ? {} : { ifNoneMatch }),
     codes: coversGetCodes,
-    noEffect: ["invalid_path", "http11_required", "idempotency_key_unsupported", "upgrade_required", "internal_not_run"],
-    preLookup: ["http11_required", "idempotency_key_unsupported", "upgrade_required", "internal_not_run"],
+    noEffect: ["invalid_path", "http11_required", "idempotency_key_unsupported", "upgrade_required", "host_not_allowed", "internal_not_run", "not_found"],
+    preLookup: ["http11_required", "idempotency_key_unsupported", "upgrade_required", "host_not_allowed", "internal_not_run"],
   };
 }
 
@@ -201,8 +201,8 @@ export const eventsStreamEndpoint = {
       wire: WIRE_VERSION,
       answers: { 200: { body: "bytes", types: ["text/event-stream"] } },
       codes: eventsStreamCodes,
-      noEffect: ["idempotency_key_unsupported", "upgrade_required", "auth_required", "internal_not_run", "account_mismatch"],
-      preLookup: ["idempotency_key_unsupported", "upgrade_required", "auth_required", "internal_not_run", "account_mismatch"],
+      noEffect: ["idempotency_key_unsupported", "upgrade_required", "auth_required", "host_not_allowed", "internal_not_run", "not_found", "account_mismatch"],
+      preLookup: ["idempotency_key_unsupported", "upgrade_required", "auth_required", "host_not_allowed", "internal_not_run", "account_mismatch"],
     };
   },
   decode: (_v: unknown, status: number): undefined => {
@@ -247,8 +247,8 @@ export const filesGetEndpoint = {
       wire: WIRE_VERSION,
       answers: { 200: { body: "bytes", types: ["application/octet-stream"] } },
       codes: filesGetCodes,
-      noEffect: ["invalid_path", "http11_required", "idempotency_key_unsupported", "rate_limited", "upgrade_required", "auth_required", "auth_forbidden", "internal_not_run", "account_mismatch"],
-      preLookup: ["http11_required", "idempotency_key_unsupported", "rate_limited", "upgrade_required", "auth_required", "auth_forbidden", "internal_not_run", "account_mismatch"],
+      noEffect: ["invalid_path", "http11_required", "idempotency_key_unsupported", "rate_limited", "upgrade_required", "auth_required", "auth_forbidden", "host_not_allowed", "internal_not_run", "not_found", "account_mismatch"],
+      preLookup: ["http11_required", "idempotency_key_unsupported", "rate_limited", "upgrade_required", "auth_required", "auth_forbidden", "host_not_allowed", "internal_not_run", "account_mismatch"],
     };
   },
   decode: (v: unknown, status: number): globalThis.Blob => {
@@ -299,8 +299,8 @@ export const jobsStartEndpoint = {
       body: { kind: "json", value: args.body },
       answers: { 202: { body: "json" } },
       codes: jobsStartCodes,
-      noEffect: ["job_running", "arr_failure", "unsupported_media_type", "bad_body", "body_too_large", "invalid_body", "idempotency_key_invalid", "idempotency_key_required", "idempotency_key_reused", "idempotency_in_flight", "idempotency_store_full", "idempotency_credential_changed", "store_unavailable", "wire_mismatch", "cross_origin_refused", "rate_limited", "upgrade_required", "auth_required", "auth_forbidden", "internal_not_run", "account_mismatch"],
-      preLookup: ["unsupported_media_type", "bad_body", "body_too_large", "idempotency_key_invalid", "idempotency_key_required", "idempotency_store_full", "wire_mismatch", "cross_origin_refused", "rate_limited", "upgrade_required", "auth_required", "auth_forbidden", "internal_not_run", "account_mismatch"],
+      noEffect: ["job_running", "arr_failure", "unsupported_media_type", "bad_body", "body_too_large", "invalid_body", "idempotency_key_invalid", "idempotency_key_required", "idempotency_key_reused", "idempotency_in_flight", "idempotency_store_full", "idempotency_credential_changed", "store_unavailable", "wire_mismatch", "cross_origin_refused", "rate_limited", "upgrade_required", "auth_required", "auth_forbidden", "host_not_allowed", "internal_not_run", "not_found", "account_mismatch"],
+      preLookup: ["unsupported_media_type", "bad_body", "body_too_large", "idempotency_key_invalid", "idempotency_key_required", "idempotency_store_full", "wire_mismatch", "cross_origin_refused", "rate_limited", "upgrade_required", "auth_required", "auth_forbidden", "host_not_allowed", "internal_not_run", "account_mismatch"],
       replay: { windowMs: 600000 },
     };
   },
@@ -355,8 +355,8 @@ export const notesReadEndpoint = {
       wire: WIRE_VERSION,
       answers: { 200: { body: "json" } },
       codes: notesReadCodes,
-      noEffect: ["invalid_path", "idempotency_key_unsupported", "upgrade_required", "auth_required", "internal_not_run", "account_mismatch"],
-      preLookup: ["idempotency_key_unsupported", "upgrade_required", "auth_required", "internal_not_run", "account_mismatch"],
+      noEffect: ["invalid_path", "idempotency_key_unsupported", "upgrade_required", "auth_required", "host_not_allowed", "internal_not_run", "not_found", "account_mismatch"],
+      preLookup: ["idempotency_key_unsupported", "upgrade_required", "auth_required", "host_not_allowed", "internal_not_run", "account_mismatch"],
     };
   },
   decode: (v: unknown, status: number): Note => {
@@ -407,8 +407,8 @@ export const usersRegisterEndpoint = {
       body: { kind: "json", value: args.body },
       answers: { 201: { body: "json" }, 200: { body: "json" } },
       codes: usersRegisterCodes,
-      noEffect: ["unsupported_media_type", "bad_body", "body_too_large", "invalid_body", "idempotency_key_unsupported", "wire_mismatch", "cross_origin_refused", "upgrade_required", "internal_not_run"],
-      preLookup: ["unsupported_media_type", "bad_body", "body_too_large", "idempotency_key_unsupported", "wire_mismatch", "cross_origin_refused", "upgrade_required", "internal_not_run"],
+      noEffect: ["unsupported_media_type", "bad_body", "body_too_large", "invalid_body", "idempotency_key_unsupported", "wire_mismatch", "cross_origin_refused", "upgrade_required", "host_not_allowed", "internal_not_run", "not_found"],
+      preLookup: ["unsupported_media_type", "bad_body", "body_too_large", "idempotency_key_unsupported", "wire_mismatch", "cross_origin_refused", "upgrade_required", "host_not_allowed", "internal_not_run"],
     };
   },
   decode: (v: unknown, status: number): User => {
@@ -447,10 +447,10 @@ export const ENDPOINTS = {
 export const ERROR_CODES = {
   "idempotency_key_unsupported": { status: 400, remediation: "Resend without the Idempotency-Key header; this endpoint does not take one.", noEffect: true, preLookup: true },
   "upgrade_required": { status: 400, remediation: "Install the client release the message names.", noEffect: true, preLookup: true },
-  "host_not_allowed": { status: 403, remediation: "Use one of the server's configured host names.", noEffect: false, preLookup: false },
+  "host_not_allowed": { status: 403, remediation: "Use one of the server's configured host names.", noEffect: true, preLookup: true },
   "internal_error": { status: 500, remediation: "The request may have run: check its result before sending it again; if it fails again, report its request id.", noEffect: false, preLookup: false },
   "internal_not_run": { status: 500, remediation: "The server failed before running the request, and nothing ran. Retry it; if it fails again, report its request id.", noEffect: true, preLookup: true },
-  "not_found": { status: 404, remediation: "Check the path; nothing is served at it.", noEffect: false, preLookup: false },
+  "not_found": { status: 404, remediation: "Check the path; nothing is served at it.", noEffect: true, preLookup: false },
   "method_not_allowed": { status: 405, remediation: "Resend with a method the Allow header lists.", noEffect: false, preLookup: false },
   "invalid_path": { status: 404, remediation: "Check the path's values; nothing is served at them.", noEffect: true, preLookup: false },
   "http11_required": { status: 426, remediation: "Retry over HTTP/1.1 or HTTP/2.", noEffect: true, preLookup: true },
@@ -491,7 +491,7 @@ export const CHANGES = {
 } as const;
 
 /** The wire version of this client's document, which the transport compares with each answer's Wire-Version. */
-export const WIRE_VERSION = "472b6a905f143dd8";
+export const WIRE_VERSION = "dfb0fc8e091b8bb5";
 
 /** The change feed's frame format, the feed row's x-feed version, which createFeed checks against its parser's. */
 export const FEED_VERSION = 1;

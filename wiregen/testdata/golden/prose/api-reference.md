@@ -1,6 +1,6 @@
 # Fixture 1.0.0
 
-Wire version\: `99caf2f496afded4`
+Wire version\: `b0358f741c9f95d7`
 
 Client version header\: `Fixture-Version`
 
@@ -211,8 +211,8 @@ Errors of auth.sso
 | --- | --- | --- | --- | --- | --- | --- |
 | 400 | `idempotency_key_unsupported` | yes | yes | | [the error envelope](#the-error-envelope) | Resend without the Idempotency-Key header; this endpoint does not take one. |
 | 400 | `upgrade_required` | yes | yes | | [the error envelope](#the-error-envelope) | Install the client release the message names. |
-| 403 | `host_not_allowed` | no | no | | [the error envelope](#the-error-envelope) | Use one of the server's configured host names. |
-| 404 | `not_found` | no | no | | [the error envelope](#the-error-envelope) | Check the path; nothing is served at it. |
+| 403 | `host_not_allowed` | yes | yes | | [the error envelope](#the-error-envelope) | Use one of the server's configured host names. |
+| 404 | `not_found` | yes | no | | [the error envelope](#the-error-envelope) | Check the path; nothing is served at it. |
 | 405 | `method_not_allowed` | no | no | | [the error envelope](#the-error-envelope) | Resend with a method the Allow header lists. |
 | 500 | `internal_error` | no | no | | [the error envelope](#the-error-envelope) | The request may have run\: check its result before sending it again; if it fails again, report its request id. |
 | 500 | `internal_not_run` | yes | yes | | [the error envelope](#the-error-envelope) | The server failed before running the request, and nothing ran. Retry it; if it fails again, report its request id. |
@@ -250,9 +250,9 @@ Errors of covers.get
 | --- | --- | --- | --- | --- | --- | --- |
 | 400 | `idempotency_key_unsupported` | yes | yes | | [the error envelope](#the-error-envelope) | Resend without the Idempotency-Key header; this endpoint does not take one. |
 | 400 | `upgrade_required` | yes | yes | | [the error envelope](#the-error-envelope) | Install the client release the message names. |
-| 403 | `host_not_allowed` | no | no | | [the error envelope](#the-error-envelope) | Use one of the server's configured host names. |
+| 403 | `host_not_allowed` | yes | yes | | [the error envelope](#the-error-envelope) | Use one of the server's configured host names. |
 | 404 | `invalid_path` | yes | no | | [the error envelope](#the-error-envelope) | Check the path's values; nothing is served at them. |
-| 404 | `not_found` | no | no | | [the error envelope](#the-error-envelope) | Check the path; nothing is served at it. |
+| 404 | `not_found` | yes | no | | [the error envelope](#the-error-envelope) | Check the path; nothing is served at it. |
 | 405 | `method_not_allowed` | no | no | | [the error envelope](#the-error-envelope) | Resend with a method the Allow header lists. |
 | 426 | `http11_required` | yes | yes | | [the error envelope](#the-error-envelope) | Retry over HTTP/1.1 or HTTP/2. |
 | 500 | `internal_error` | no | no | | [the error envelope](#the-error-envelope) | The request may have run\: check its result before sending it again; if it fails again, report its request id. |
@@ -301,8 +301,8 @@ Errors of events.stream
 | 400 | `idempotency_key_unsupported` | yes | yes | | [the error envelope](#the-error-envelope) | Resend without the Idempotency-Key header; this endpoint does not take one. |
 | 400 | `upgrade_required` | yes | yes | | [the error envelope](#the-error-envelope) | Install the client release the message names. |
 | 401 | `auth_required` | yes | yes | | [the error envelope](#the-error-envelope) | Sign in, then retry. |
-| 403 | `host_not_allowed` | no | no | | [the error envelope](#the-error-envelope) | Use one of the server's configured host names. |
-| 404 | `not_found` | no | no | | [the error envelope](#the-error-envelope) | Check the path; nothing is served at it. |
+| 403 | `host_not_allowed` | yes | yes | | [the error envelope](#the-error-envelope) | Use one of the server's configured host names. |
+| 404 | `not_found` | yes | no | | [the error envelope](#the-error-envelope) | Check the path; nothing is served at it. |
 | 405 | `method_not_allowed` | no | no | | [the error envelope](#the-error-envelope) | Resend with a method the Allow header lists. |
 | 409 | `account_mismatch` | yes | yes | | [the error envelope](#the-error-envelope) | Another account is signed in on this server now; reload, then act again as that account or sign in again. |
 | 500 | `internal_error` | no | no | | [the error envelope](#the-error-envelope) | The request may have run\: check its result before sending it again; if it fails again, report its request id. |
@@ -343,9 +343,9 @@ Errors of files.get
 | 400 | `upgrade_required` | yes | yes | | [the error envelope](#the-error-envelope) | Install the client release the message names. |
 | 401 | `auth_required` | yes | yes | | [the error envelope](#the-error-envelope) | Sign in, then retry. |
 | 403 | `auth_forbidden` | yes | yes | | [the error envelope](#the-error-envelope) | Use a key with the scope this needs. |
-| 403 | `host_not_allowed` | no | no | | [the error envelope](#the-error-envelope) | Use one of the server's configured host names. |
+| 403 | `host_not_allowed` | yes | yes | | [the error envelope](#the-error-envelope) | Use one of the server's configured host names. |
 | 404 | `invalid_path` | yes | no | | [the error envelope](#the-error-envelope) | Check the path's values; nothing is served at them. |
-| 404 | `not_found` | no | no | | [the error envelope](#the-error-envelope) | Check the path; nothing is served at it. |
+| 404 | `not_found` | yes | no | | [the error envelope](#the-error-envelope) | Check the path; nothing is served at it. |
 | 405 | `method_not_allowed` | no | no | | [the error envelope](#the-error-envelope) | Resend with a method the Allow header lists. |
 | 409 | `account_mismatch` | yes | yes | | [the error envelope](#the-error-envelope) | Another account is signed in on this server now; reload, then act again as that account or sign in again. |
 | 426 | `http11_required` | yes | yes | | [the error envelope](#the-error-envelope) | Retry over HTTP/1.1 or HTTP/2. |
@@ -402,8 +402,8 @@ Errors of jobs.start
 | 401 | `auth_required` | yes | yes | | [the error envelope](#the-error-envelope) | Sign in, then retry. |
 | 403 | `auth_forbidden` | yes | yes | | [the error envelope](#the-error-envelope) | Use a key with the scope this needs. |
 | 403 | `cross_origin_refused` | yes | yes | | [the error envelope](#the-error-envelope) | Send the request from a page served by this server's own origin. |
-| 403 | `host_not_allowed` | no | no | | [the error envelope](#the-error-envelope) | Use one of the server's configured host names. |
-| 404 | `not_found` | no | no | | [the error envelope](#the-error-envelope) | Check the path; nothing is served at it. |
+| 403 | `host_not_allowed` | yes | yes | | [the error envelope](#the-error-envelope) | Use one of the server's configured host names. |
+| 404 | `not_found` | yes | no | | [the error envelope](#the-error-envelope) | Check the path; nothing is served at it. |
 | 405 | `method_not_allowed` | no | no | | [the error envelope](#the-error-envelope) | Resend with a method the Allow header lists. |
 | 409 | `account_mismatch` | yes | yes | | [the error envelope](#the-error-envelope) | Another account is signed in on this server now; reload, then act again as that account or sign in again. |
 | 409 | `idempotency_credential_changed` | yes | no | | [the error envelope](#the-error-envelope) | This key's request was made under an earlier sign-in and was answered there. Check whether the action happened before doing it again. |
@@ -469,9 +469,9 @@ Errors of notes.read
 | 400 | `idempotency_key_unsupported` | yes | yes | | [the error envelope](#the-error-envelope) | Resend without the Idempotency-Key header; this endpoint does not take one. |
 | 400 | `upgrade_required` | yes | yes | | [the error envelope](#the-error-envelope) | Install the client release the message names. |
 | 401 | `auth_required` | yes | yes | | [the error envelope](#the-error-envelope) | Sign in, then retry. |
-| 403 | `host_not_allowed` | no | no | | [the error envelope](#the-error-envelope) | Use one of the server's configured host names. |
+| 403 | `host_not_allowed` | yes | yes | | [the error envelope](#the-error-envelope) | Use one of the server's configured host names. |
 | 404 | `invalid_path` | yes | no | | [the error envelope](#the-error-envelope) | Check the path's values; nothing is served at them. |
-| 404 | `not_found` | no | no | | [the error envelope](#the-error-envelope) | Check the path; nothing is served at it. |
+| 404 | `not_found` | yes | no | | [the error envelope](#the-error-envelope) | Check the path; nothing is served at it. |
 | 404 | `note_missing` | no | no | | [the error envelope](#the-error-envelope) | Read the note list again; this note is gone. |
 | 405 | `method_not_allowed` | no | no | | [the error envelope](#the-error-envelope) | Resend with a method the Allow header lists. |
 | 409 | `account_mismatch` | yes | yes | | [the error envelope](#the-error-envelope) | Another account is signed in on this server now; reload, then act again as that account or sign in again. |
@@ -516,8 +516,8 @@ Errors of users.register
 | 400 | `invalid_body` | yes | no | | [the error envelope](#the-error-envelope) | Fix the fields the error names, then send the request again. |
 | 400 | `upgrade_required` | yes | yes | | [the error envelope](#the-error-envelope) | Install the client release the message names. |
 | 403 | `cross_origin_refused` | yes | yes | | [the error envelope](#the-error-envelope) | Send the request from a page served by this server's own origin. |
-| 403 | `host_not_allowed` | no | no | | [the error envelope](#the-error-envelope) | Use one of the server's configured host names. |
-| 404 | `not_found` | no | no | | [the error envelope](#the-error-envelope) | Check the path; nothing is served at it. |
+| 403 | `host_not_allowed` | yes | yes | | [the error envelope](#the-error-envelope) | Use one of the server's configured host names. |
+| 404 | `not_found` | yes | no | | [the error envelope](#the-error-envelope) | Check the path; nothing is served at it. |
 | 405 | `method_not_allowed` | no | no | | [the error envelope](#the-error-envelope) | Resend with a method the Allow header lists. |
 | 409 | `wire_mismatch` | yes | yes | | [the error envelope](#the-error-envelope) | Reload the client\: the server's API changed since it loaded. |
 | 413 | `body_too_large` | yes | yes | | [the error envelope](#the-error-envelope) | Send a smaller request body. |
@@ -679,4 +679,4 @@ Members of User
 | `id` | string | yes | |
 | `name` | string | yes | |
 
-Generated by wiregen from the OpenAPI document; wire version `99caf2f496afded4`.
+Generated by wiregen from the OpenAPI document; wire version `b0358f741c9f95d7`.

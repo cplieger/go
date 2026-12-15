@@ -893,7 +893,8 @@
                 "status": 403
               },
               "host_not_allowed": {
-                "no_effect": false,
+                "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Use one of the server's configured host names.",
                 "status": 403
               }
@@ -954,7 +955,7 @@
             "description": "Not Found: not_found",
             "x-error-codes": {
               "not_found": {
-                "no_effect": false,
+                "no_effect": true,
                 "remediation": "Check the path; nothing is served at it.",
                 "status": 404
               }
@@ -1719,7 +1720,8 @@
                 "status": 403
               },
               "host_not_allowed": {
-                "no_effect": false,
+                "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Use one of the server's configured host names.",
                 "status": 403
               }
@@ -1780,7 +1782,7 @@
             "description": "Not Found: not_found",
             "x-error-codes": {
               "not_found": {
-                "no_effect": false,
+                "no_effect": true,
                 "remediation": "Check the path; nothing is served at it.",
                 "status": 404
               }
@@ -2336,7 +2338,8 @@
                 "status": 403
               },
               "host_not_allowed": {
-                "no_effect": false,
+                "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Use one of the server's configured host names.",
                 "status": 403
               }
@@ -2397,7 +2400,7 @@
             "description": "Not Found: not_found",
             "x-error-codes": {
               "not_found": {
-                "no_effect": false,
+                "no_effect": true,
                 "remediation": "Check the path; nothing is served at it.",
                 "status": 404
               }
@@ -2898,7 +2901,8 @@
             "description": "Forbidden: host_not_allowed",
             "x-error-codes": {
               "host_not_allowed": {
-                "no_effect": false,
+                "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Use one of the server's configured host names.",
                 "status": 403
               }
@@ -2972,7 +2976,7 @@
                 "status": 404
               },
               "not_found": {
-                "no_effect": false,
+                "no_effect": true,
                 "remediation": "Check the path; nothing is served at it.",
                 "status": 404
               }
@@ -3503,7 +3507,8 @@
                 "status": 403
               },
               "host_not_allowed": {
-                "no_effect": false,
+                "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Use one of the server's configured host names.",
                 "status": 403
               },
@@ -3583,7 +3588,7 @@
                 "status": 404
               },
               "not_found": {
-                "no_effect": false,
+                "no_effect": true,
                 "remediation": "Check the path; nothing is served at it.",
                 "status": 404
               }
@@ -4203,7 +4208,8 @@
                 "status": 403
               },
               "host_not_allowed": {
-                "no_effect": false,
+                "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Use one of the server's configured host names.",
                 "status": 403
               },
@@ -4290,7 +4296,7 @@
                 "status": 404
               },
               "not_found": {
-                "no_effect": false,
+                "no_effect": true,
                 "remediation": "Check the path; nothing is served at it.",
                 "status": 404
               }
@@ -4893,7 +4899,8 @@
                 "status": 403
               },
               "host_not_allowed": {
-                "no_effect": false,
+                "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Use one of the server's configured host names.",
                 "status": 403
               },
@@ -4973,7 +4980,7 @@
                 "status": 404
               },
               "not_found": {
-                "no_effect": false,
+                "no_effect": true,
                 "remediation": "Check the path; nothing is served at it.",
                 "status": 404
               }
@@ -5601,7 +5608,8 @@
                 "status": 403
               },
               "host_not_allowed": {
-                "no_effect": false,
+                "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Use one of the server's configured host names.",
                 "status": 403
               }
@@ -5662,7 +5670,7 @@
             "description": "Not Found: not_found",
             "x-error-codes": {
               "not_found": {
-                "no_effect": false,
+                "no_effect": true,
                 "remediation": "Check the path; nothing is served at it.",
                 "status": 404
               }

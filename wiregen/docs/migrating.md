@@ -1,6 +1,14 @@
 # Migrating
 
-Each breaking release of wiregen v3 lists here what to change before upgrading to it, newest first, in three parts: your source, the wire, and stored state. An additive release lists what it lets you do.
+Each breaking release of wiregen v3 lists here what to change before upgrading to it, newest first, in three parts: your source, the wire, and stored state. An additive release lists what it lets you do. To see the steps between two pins, run `git diff wiregen/v3.0.0-dev.<old>..wiregen/v3.0.0-dev.<new> -- wiregen/docs/migrating.md`.
+
+## NoEffect and PreLookup on httpserver's pre-handler refusals
+
+This change requires httpserver/v3 `v3.0.0-dev.43`. Take httpwire's own steps for this change, "NoEffect and PreLookup on httpserver's pre-handler refusals" in its `docs/migrating.md`, first.
+
+### Wire
+
+1. Regenerate your document, client and reference. Every row's `host_not_allowed` entry gains `no_effect` and `pre_lookup`, and its `not_found` entry `no_effect`; each generated endpoint's `noEffect` and `preLookup` lists name them, and `WIRE_VERSION` moves.
 
 ## Upgrading to v3.0.0-dev.54
 

@@ -15,18 +15,17 @@ import (
 )
 
 // Each httpserver code is PreLookup exactly when httpserver flags it
-// NoEffect and every httpserver writer of it answers before a handler runs
-// (httpserver v2.0.0-dev.15): the router
-// (ops.go, outage.go), the chain's middleware (hostallowlist.go,
+// NoEffect and every httpserver writer of it answers before a handler runs:
+// the router (ops.go, outage.go), the chain's middleware (hostallowlist.go,
 // loopbackonly.go, ratelimit.go, keyedrate.go, crossorigin.go). A code a
-// handler or a writer after it answers is not: recovery's internal_error
-// (middleware.go:186), RouteTimeout's timeout (middleware.go:567),
-// DecodeBody's bad_request (prelude.go:232, called inside a handler) and the
-// SPA handler's own answers (spa.go:261, 321).
+// handler or a writer after it answers is not: recovery's internal_error,
+// RouteTimeout's timeout, DecodeBody's bad_request (called inside a
+// handler) and the SPA handler's own answers (spa.go). Nor is not_found,
+// though NoEffect: a handler answers its own lookup miss with it.
 var serverPreLookupWant = map[errcode.Code]bool{
 	"cross_origin_refused":   true,
-	"host_not_allowed":       false,
-	"loopback_only":          false,
+	"host_not_allowed":       true,
+	"loopback_only":          true,
 	"method_not_allowed":     false,
 	"not_found":              false,
 	"rate_limited":           true,
@@ -343,5 +342,17 @@ func TestReadRowGuardCode(t *testing.T) {
 				t.Errorf("an ERROR line logged = %v, want %v: %v", logged, !tc.listed, sink.all())
 			}
 		})
+	}
+}
+
+// not_found stays a code a handler answers: an unkeyed write's handler
+// that finds no such item answers 404 not_found, never internal_error.
+func TestAWritesHandlerAnswersNotFound(t *testing.T) {
+	kf := newKeyed(t, httpwire.IdempotencyOptions{}, func(tb *httpwire.Table) { row(tb, "jobs.quick").Keyed = false })
+	kf.quick = func(context.Context, httpwire.Call[noP, noQ, jobBody, noH]) (jobAnswer, error) {
+		return jobAnswer{}, &httpwire.Error{Code: httpwire.CodeNotFound, Message: "no such job"}
+	}
+	if rec := kf.quickJob(""); rec.Code != http.StatusNotFound || string(codeOf(t, rec)) != "not_found" || kf.runsOf("jobs.quick") != 1 {
+		t.Errorf("answered %d %s after %d runs, want 404 not_found after one", rec.Code, rec.Body, kf.runsOf("jobs.quick"))
 	}
 }
