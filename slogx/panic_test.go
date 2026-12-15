@@ -87,27 +87,31 @@ func TestPanicAttrs_stackCarriesNoArgumentWords(t *testing.T) {
 	}
 }
 
-func TestPanicAttrs_stackNamesFilesByBaseName(t *testing.T) {
+func TestPanicAttrs_stackIsOneLinePerFrameFromTheCaller(t *testing.T) {
 	var stack string
 	for _, a := range recoverAttrs("boom") {
 		if a.Key == "stack" {
 			stack = a.Value.String()
 		}
 	}
-	if !strings.Contains(stack, "github.com/cplieger/go/slogx_test.recoverAttrs\n\tpanic_test.go:") {
-		t.Errorf("caller frame lacks its package path or base file name:\n%s", stack)
+	lines := strings.Split(stack, "\n")
+	if !strings.HasPrefix(lines[0], "github.com/cplieger/go/slogx_test.recoverAttrs.func1 panic_test.go:") {
+		t.Errorf("first frame %q, want PanicAttrs's caller with its package path and base file name", lines[0])
 	}
-	for line := range strings.Lines(stack) {
-		pos, ok := strings.CutPrefix(strings.TrimSuffix(line, "\n"), "\t")
-		if !ok {
-			continue
-		}
+	if len(lines) < 2 || !strings.HasPrefix(lines[1], "github.com/cplieger/go/slogx_test.recoverAttrs panic_test.go:") {
+		t.Errorf("frames after the caller skip the panicking function:\n%s", stack)
+	}
+	for _, line := range lines {
+		fn, pos, ok := strings.Cut(line, " ")
 		file, num, found := strings.Cut(pos, ":")
-		if !found || strings.ContainsAny(file, `/\`) {
-			t.Errorf("frame position %q is not a base file name", pos)
+		if !ok || !found || strings.ContainsAny(file, `/\`) {
+			t.Errorf("frame %q is not a function and a base file name", line)
 		}
 		if _, err := strconv.Atoi(num); err != nil {
-			t.Errorf("frame position %q has no line number", pos)
+			t.Errorf("frame %q has no line number", line)
+		}
+		if strings.HasPrefix(fn, "runtime.") {
+			t.Errorf("frame %q is the runtime's", line)
 		}
 	}
 }

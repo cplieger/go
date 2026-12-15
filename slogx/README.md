@@ -67,6 +67,14 @@ When you build your own handler options, add `UTCTime` to get UTC timestamps:
 h := slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{ReplaceAttr: slogx.UTCTime})
 ```
 
+A line that would repeat on every request, such as a refused connection, goes through one `Limited` that lives as long as the server. Log the errno text of an OS error with `Reason`, never the error itself:
+
+```go
+var refusals = slogx.NewLimited(time.Minute, 1024)
+
+refusals.Log(ctx, logger, slog.LevelWarn, strconv.Itoa(uid), "refused a connection", "uid", uid, "reason", slogx.Reason(err))
+```
+
 The examples for `ParseLevel`, `ParseFormat` and `capture.New` on pkg.go.dev run as tests.
 
 ## API
@@ -76,7 +84,10 @@ The examples for `ParseLevel`, `ParseFormat` and `capture.New` on pkg.go.dev run
 - `Format` is `Text`, the logfmt default, or `JSON`. Any other value makes `NewHandler` and `Setup` panic, and `ParseFormat` returns only those two.
 - `ParseLevel(raw, def)` and `ParseFormat(raw, def)` trim the input and ignore case. An empty string returns `(def, true)` and an unrecognized value `(def, false)`. `ParseLevel` maps `warning` to `warn`, so `warning+1` parses like `warn+1`.
 - `UTCTime(groups, attr)` is the `ReplaceAttr` that renders a record's time in UTC. It rewrites every top-level `time` attribute holding a `time.Time`, yours included, and a `time` attribute inside a group keeps its own time zone.
-- `PanicAttrs(v)` returns the two attributes to log about a recovered value. `panic_type` is its Go type. `stack` holds the frames from your caller outwards, each a package-qualified function name and its file's base name and line, such as `panic.go:42`. It never renders the value, and the stack carries none of the argument words `debug.Stack` prints. Call it directly from the deferred function that recovered.
+- `PanicAttrs(v)` returns the two attributes to log about a recovered value. `panic_type` is its Go type. `stack` reads one `function file:line` line per frame, as `Frames` renders it, starting at your deferred function. It never renders the value. Call it directly from the deferred function that recovered.
+- `Frames(skip)` returns the calling goroutine's frames, one `function file:line` line each, such as `example.com/app/store.(*DB).Put db.go:42`. Files are base names, and no line carries argument words or a `runtime` frame. `skip` counts the way `runtime.Callers` does, from your call, so 1 starts at the function that calls `Frames`.
+- `Reason(err)` returns the text of the first `syscall.Errno` in err's tree, such as `no such file or directory`, or an empty string. It never returns err's own text, which can hold a path or a host. On Unix an errno Go has no name for reads `errno N`, with N in decimal.
+- `NewLimited(every, maxKeys)` returns a `Limited`, whose `Log(ctx, logger, level, key, msg, args...)` writes a repeating line once per key per window at your level. The key's next line carries `suppressed=<n>`. The key is never logged. Past `maxKeys` keys, new keys share one overflow window, so the map holds at most `maxKeys` keys of the length you pass. A count from the overflow window spans many keys and reads `suppressed=<n> overflow=true`. The `Limited` godoc covers which line carries it and the test clock.
 - The `capture` types are covered below.
 
 The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/slogx). Releases follow semantic versioning.

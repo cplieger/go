@@ -16,8 +16,14 @@
 //   - UTCTime is the exported ReplaceAttr that renders timestamps in UTC, for
 //     consumers that build their own slog.HandlerOptions.
 //   - PanicAttrs returns what a recovery logs about a recovered value: its Go
-//     type and the stack from the caller outwards with base file names, never
-//     the value itself and none of the argument words debug.Stack prints.
+//     type and the stack from the caller outwards as Frames renders it, never
+//     the value itself.
+//   - Frames renders the calling goroutine's frames one "function file:line"
+//     line each, with base file names, no argument words and no runtime frames.
+//   - Reason returns the operating system's errno text from an error's tree,
+//     never the error's own text, for a log line's reason.
+//   - Limited logs a repeating line at most once per window for each key and
+//     counts the rest, under a cap on how many keys it holds.
 //
 // The capture subpackage is the matching test-support recorder: a slog.Handler
 // that records emitted log records so tests can assert on them.
