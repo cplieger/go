@@ -120,6 +120,20 @@ func TestBuildForbidNamingTheEntrysOwnDirectory(t *testing.T) {
 	})
 }
 
+// A Src whose node_modules is a file installs no package, so a Forbid item
+// naming a path under Src is that path.
+func TestBuildForbidWithNodeModulesAFile(t *testing.T) {
+	t.Parallel()
+	c := newFixture(t, files{"src/app.ts": "import { PAGES } from \"../pages.gen\";\nconsole.log(PAGES.library);\n"})
+	nm := filepath.Join(c.Src, "node_modules")
+	if err := os.RemoveAll(nm); err != nil {
+		t.Fatal(err)
+	}
+	writeFiles(t, c.Src, files{"node_modules": "x\n"})
+	c.Entries[2].Forbid = []string{"src"}
+	mustBuild(t, c)
+}
+
 // Each case reaches a file beside Src, outside it, whose marker must not
 // ship: a script import, a url(), an @import, and a symlink inside an
 // allowed package whose target leaves Src.
