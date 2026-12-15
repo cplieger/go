@@ -130,9 +130,10 @@ func keepable(c *Catalog, ep *Endpoint, ans *KeptAnswer, typed bool) bool {
 }
 
 // handlerLibraryCodes are the library codes a handler decides itself and
-// that are kept: an IfMatch row's handler finds the tag stale, and a
-// handler finds an earlier act unresolved, before any effect.
-var handlerLibraryCodes = []errcode.Code{CodeStaleVersion, CodeActionUnresolved}
+// that are kept: an IfMatch row's handler finds the tag stale, a handler
+// finds no such item, and a handler finds an earlier act unresolved, each
+// before any effect.
+var handlerLibraryCodes = []errcode.Code{CodeStaleVersion, CodeNotFound, CodeActionUnresolved}
 
 var serverCodes = httpserver.CodeSpecs()
 

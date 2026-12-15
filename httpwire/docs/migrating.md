@@ -2,6 +2,12 @@
 
 This page lists, newest first, the steps each change to httpwire asks of you. To see the steps between two pins, run `git diff httpwire/v1.0.0-dev.<old>..httpwire/v1.0.0-dev.<new> -- httpwire/docs/migrating.md`.
 
+## A Keyed handler's not_found is kept
+
+### Wire
+
+1. A `Keyed` row whose handler answers `not_found` now answers 404 `not_found` and replays it to a resend, where it answered 502 `outcome_unknown`. The binder keeps it as it keeps `stale_version`, since `not_found` is `NoEffect`: the handler commits nothing for it.
+
 ## NoEffect and PreLookup on httpserver's pre-handler refusals
 
 This change requires httpserver/v3 `v3.0.0-dev.43`, which flags `not_found`, `loopback_only` and `host_not_allowed` `NoEffect` and refuses an encoded `/` (`%2F`) in a path segment. Take httpserver's own steps first.
