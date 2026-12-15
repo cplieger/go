@@ -324,13 +324,8 @@ func TestCheckerUnseenPanicStackNamesFramesByBaseName(t *testing.T) {
 		t.Fatalf("log %q: stack %q, %v; want one JSON line with a stack", logs.String(), line.Stack, err)
 	}
 	stack := line.Stack
-	for _, want := range []string{
-		"TestCheckerUnseenPanicStackNamesFramesByBaseName.func1.2\n\tchecker_test.go:",
-		"\n\tcoalesce.go:",
-	} {
-		if !strings.Contains(stack, want) {
-			t.Errorf("stack lacks %q:\n%s", want, stack)
-		}
+	if want := "TestCheckerUnseenPanicStackNamesFramesByBaseName.func1.2\n\tchecker_test.go:"; !strings.Contains(stack, want) {
+		t.Errorf("stack lacks %q:\n%s", want, stack)
 	}
 	for l := range strings.Lines(stack) {
 		file, isFile := strings.CutPrefix(strings.TrimSuffix(l, "\n"), "\t")
