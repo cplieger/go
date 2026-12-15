@@ -57,6 +57,7 @@ func TestReplayServesEachAnswerExactly(t *testing.T) {
 			Body:   gzipBody(t), Status: 200,
 		},
 		"POST /Sessions/Logout": {Status: 204},
+		"GET /cached":           {Header: http.Header{"ETag": {`"v1"`}}, Status: 304},
 		"GET /missing": {
 			Header: http.Header{"content-type": {"text/html"}, "via": {"1.1 proxy"}, "x-plex-protocol": {"1.0"}},
 			Body:   []byte("<html>not here</html>"), Status: 404,
@@ -232,6 +233,9 @@ func TestNewReplayRefuses(t *testing.T) {
 		{"status 0", map[string]fixtures.Answer{"GET /x": {}}},
 		{"a framing header", map[string]fixtures.Answer{"GET /x": {Header: http.Header{"Content-Length": {"2"}}, Status: 200}}},
 		{"a 304 with a body", map[string]fixtures.Answer{"GET /x": {Body: []byte("x"), Status: 304}}},
+		{"Content-Type on a 304", map[string]fixtures.Answer{"GET /x": {Header: http.Header{"Content-Type": {"text/plain"}}, Status: 304}}},
+		{"content-type on a 304", map[string]fixtures.Answer{"GET /x": {Header: http.Header{"content-type": {"text/plain"}}, Status: 304}}},
+		{"a header value that is not UTF-8", map[string]fixtures.Answer{"GET /x": {Header: http.Header{"Server": {"proxy\xff"}}, Status: 200}}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

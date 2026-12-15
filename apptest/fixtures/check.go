@@ -15,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"unicode/utf16"
+	"unicode/utf8"
 )
 
 // Policy is one upstream's rules for its committed answers. It must name
@@ -112,8 +114,11 @@ func compile(p *Policy) (*rules, error) {
 	}
 	r := &rules{p: *p}
 	for i, m := range p.Markers {
-		if m == "" {
+		switch {
+		case m == "":
 			return nil, fmt.Errorf("marker %d is empty", i+1)
+		case !utf8.ValidString(m):
+			return nil, fmt.Errorf("marker %d is not UTF-8", i+1)
 		}
 		// QuoteMeta and (?i) keep offsets exact; strings.ToLower can change a
 		// text's byte length.
@@ -182,7 +187,7 @@ func (r *rules) check(name string, b []byte) []Finding {
 			got = append(got, r.hits([]byte(v), partHeader, i+1, false)...)
 		}
 	}
-	got = append(got, r.hits(a.Body, partBodyAt, 0, true)...)
+	got = append(got, r.bodyHits(a.Body)...)
 	got = append(got, r.fields(&a)...)
 	slices.SortStableFunc(got, func(x, y found) int {
 		return cmp.Or(cmp.Compare(x.part, y.part), cmp.Compare(x.pos, y.pos), cmp.Compare(x.rule, y.rule))
@@ -236,6 +241,64 @@ func (r *rules) hits(text []byte, part, pos int, at bool) []found {
 	return out
 }
 
+// bodyHits runs the markers and shapes over the body. A JSON body is read
+// with its string escapes undone, since an escape such as \/ or \u0030
+// hides the character it stands for from a pattern; each hit's offset is
+// mapped back to the body byte its first character came from.
+func (r *rules) bodyHits(body []byte) []found {
+	if !json.Valid(body) {
+		return r.hits(body, partBodyAt, 0, true)
+	}
+	text, from := unescape(body)
+	out := r.hits(text, partBodyAt, 0, true)
+	for i := range out {
+		out[i].pos = from[out[i].pos]
+	}
+	return out
+}
+
+// unescape returns a valid JSON body with each string escape replaced by
+// the UTF-8 it decodes to, and for each byte of that text the offset in
+// body of the byte or escape it came from. Valid JSON holds a backslash
+// only as the start of an escape inside a string.
+func unescape(body []byte) (text []byte, from []int) {
+	text, from = make([]byte, 0, len(body)), make([]int, 0, len(body))
+	for i := 0; i < len(body); {
+		if body[i] != '\\' {
+			text, from = append(text, body[i]), append(from, i)
+			i++
+			continue
+		}
+		n := escapeLen(body[i:])
+		var s string
+		// The body is valid JSON, so the quoted escape decodes.
+		_ = json.Unmarshal(append(append([]byte{'"'}, body[i:i+n]...), '"'), &s)
+		text = append(text, s...)
+		for range len(s) {
+			from = append(from, i)
+		}
+		i += n
+	}
+	return text, from
+}
+
+// escapeLen returns the length of the escape b starts with: a \u pair that
+// encodes one character above U+FFFF is read whole (RFC 8259 7).
+func escapeLen(b []byte) int {
+	if b[1] != 'u' {
+		return 2
+	}
+	if len(b) >= 12 && b[6] == '\\' && b[7] == 'u' && utf16.DecodeRune(hex4(b[2:6]), hex4(b[8:12])) != utf8.RuneError {
+		return 12
+	}
+	return 6
+}
+
+func hex4(b []byte) rune {
+	v, _ := strconv.ParseUint(string(b), 16, 16)
+	return rune(v)
+}
+
 // blank replaces each match of cut with spaces of the same length, so an
 // offset past it still points into the uncut text.
 func blank(text []byte, cut *regexp.Regexp) []byte {
@@ -252,9 +315,10 @@ func blank(text []byte, cut *regexp.Regexp) []byte {
 }
 
 // fields holds every Fields member of a JSON body to its placeholder form;
-// a body its Content-Type calls JSON must be JSON for that check to run.
+// a body its Content-Type calls JSON must be empty or JSON for that check
+// to run.
 func (r *rules) fields(a *Answer) []found {
-	if len(r.p.Fields) == 0 {
+	if len(r.p.Fields) == 0 || len(a.Body) == 0 {
 		return nil
 	}
 	if !json.Valid(a.Body) {
@@ -273,7 +337,7 @@ func (r *rules) fields(a *Answer) []found {
 
 func jsonTyped(h http.Header) bool {
 	for name, values := range h {
-		if http.CanonicalHeaderKey(name) != "Content-Type" || len(values) == 0 {
+		if http.CanonicalHeaderKey(name) != contentType || len(values) == 0 {
 			continue
 		}
 		mt, _, err := mime.ParseMediaType(values[0])

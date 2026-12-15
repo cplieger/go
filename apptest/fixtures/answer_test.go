@@ -160,6 +160,8 @@ var refusals = []struct {
 	{"Content-Length", base(`"headers": {"content-length": ["12"]}`), "header 1 is a framing header the server writes"},
 	{"Transfer-Encoding", base(`"headers": {"Transfer-Encoding": ["chunked"]}`), "header 1 is a framing header the server writes"},
 	{"a header with no value", base(`"headers": {"X-Note": []}`), "header 1 has no value"},
+	{"Content-Type on a 304", withStatus("304", `"headers": {"Content-Type": ["synthetic-secret-value"]}`), "header 1 is Content-Type, which status 304 does not send"},
+	{"content-type on a 304", withStatus("304", `"headers": {"ETag": ["\"v1\""], "content-type": ["synthetic-secret-value"]}`), "header 1 is Content-Type, which status 304 does not send"},
 	{"a header name repeated in another case", base(`"headers": {"X-Note": ["a"], "x-note": ["b"]}`), "header 2 repeats header 1 in another case"},
 	{"a body object without base64", base(`"body": {"synthetic-secret-value": "aGk="}`), "body is neither a string nor a base64 object"},
 	{"a body object with a second member", base(`"body": {"base64": "aGk=", "note": "synthetic-secret-value"}`), "body is neither a string nor a base64 object"},
@@ -213,6 +215,40 @@ func TestDecodeErrorsCarryNoFixtureBytes(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestEncodeRefusesWhatTheFileCannotHold(t *testing.T) {
+	const notUTF8 = "synthetic-secret-value\xff"
+	tests := []struct {
+		name   string
+		header http.Header
+		source string
+		want   string
+		status int
+	}{
+		{"a source that is not UTF-8", nil, notUTF8, "source is not UTF-8", 200},
+		{"a header value that is not UTF-8", http.Header{"Server": {"ok", notUTF8}}, "Example upstream 1.0", "header 1 has a value that is not UTF-8", 200},
+		{"Content-Type on a 304", http.Header{"Content-Type": {"text/plain"}}, "Example upstream 1.0", "header 1 is Content-Type, which status 304 does not send", 304},
+		{"content-type on a 304", http.Header{"content-type": {"text/plain"}}, "Example upstream 1.0", "header 1 is Content-Type, which status 304 does not send", 304},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			a := fixtures.Answer{Header: tt.header, Source: tt.source, Read: "2026-12-08", Request: "GET /x", Status: tt.status}
+			b, err := fixtures.Encode(a)
+			if err == nil {
+				t.Fatalf("Encode accepted %s and wrote %s", tt.name, b)
+			}
+			if err.Error() != tt.want {
+				t.Errorf("error = %q, want %q", err, tt.want)
+			}
+		})
+	}
+	t.Run("a request that is not UTF-8", func(t *testing.T) {
+		a := fixtures.Answer{Source: "Example upstream 1.0", Read: "2026-12-08", Request: notUTF8, Status: 200}
+		if _, err := fixtures.Encode(a); err == nil || err.Error() != "request is not UTF-8" {
+			t.Errorf("error = %v, want %q", err, "request is not UTF-8")
+		}
+	})
 }
 
 func TestDecodeAdmitsAnAnswerWithNoHeaderAndNoBody(t *testing.T) {

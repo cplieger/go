@@ -13,7 +13,7 @@ The [shared rules](https://github.com/cplieger/.github/blob/main/CONTRIBUTING.md
 
 apptest is one module holding `alertrules`, `fixtures` and `importrules`. Go links only the packages a test imports, and all three are test-only, so no consumer needs to be without any one.
 
-A consumer importing only `fixtures` compiles `fixtures` (904 lines) and the standard library: `GOWORK=off go list -deps ./fixtures` lists no package from another module, so `alertrules`'s metricsql and yaml and `importrules` are never built for it, and a split would keep no code out of its build. The module graph still records the `go.mod` of each requirement. A part gets its own module only once a consumer must be without it, which goes to an issue first.
+A consumer importing only `fixtures` compiles `fixtures` (989 lines) and the standard library: `GOWORK=off go list -deps ./fixtures` lists no package from another module, so `alertrules`'s metricsql and yaml and `importrules` are never built for it, and a split would keep no code out of its build. The module graph still records the `go.mod` of each requirement. A part gets its own module only once a consumer must be without it, which goes to an issue first.
 
 These repos take apptest, read from each repository's default branch in December 2026:
 

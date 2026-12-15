@@ -127,7 +127,7 @@ func write(w http.ResponseWriter, a *Answer) {
 	for name, values := range a.Header {
 		h[name] = slices.Clone(values)
 	}
-	for _, name := range []string{"Content-Type", "Date"} {
+	for _, name := range []string{contentType, "Date"} {
 		if _, ok := h[name]; !ok {
 			h[name] = nil
 		}

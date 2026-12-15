@@ -22,12 +22,16 @@ func policy() fixtures.Policy {
 		Source:  regexp.MustCompile(`^Example upstream 1\.0\b`),
 		Fields:  map[string]*regexp.Regexp{"ServerName": regexp.MustCompile(`^server-test$`)},
 		Markers: []string{"X-Api-Key", "token="},
-		Shapes: []fixtures.Shape{{
-			Name:        "an unscrubbed id",
-			Pattern:     regexp.MustCompile(`(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`),
-			Placeholder: regexp.MustCompile(`^00000000-0000-0000-0000-0000000000[0-9a-f]{2}$`),
-			Cut:         regexp.MustCompile(`"traceId":"[0-9a-f-]+"`),
-		}},
+		Shapes: []fixtures.Shape{
+			{
+				Name:        "an unscrubbed id",
+				Pattern:     regexp.MustCompile(`(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`),
+				Placeholder: regexp.MustCompile(`^00000000-0000-0000-0000-0000000000[0-9a-f]{2}$`),
+				Cut:         regexp.MustCompile(`"traceId":"[0-9a-f-]+"`),
+			},
+			{Name: "a URL", Pattern: regexp.MustCompile(`https?://`)},
+			{Name: "a 40-hex key", Pattern: regexp.MustCompile(`\b[0-9a-f]{40}\b`)},
+		},
 		Headers: []string{"Content-Type", "Server"},
 	}
 }
@@ -55,6 +59,11 @@ func TestCheckRefusesEachCredentialShape(t *testing.T) {
 	textBody := `{"note":"send x-api-key here"}`
 	mixedBody := `{"note":"send X-API-KEY here"}`
 	binary := "\xff\xfe token=synthetic"
+	urlBody := `{"url":"https://example.invalid"}`
+	escapedURL := `{"url":"https:\/\/example.invalid\/x"}`
+	escapedHex := `{"value":"0123456789abcdef\u00300123456789abcdef0123456"}`
+	escapedName := `{"X\u002dApi-Key":"synthetic"}`
+	escapeFirst := `{"note":"a\/b https://example.invalid"}`
 	tests := []struct {
 		name string
 		file []byte
@@ -101,6 +110,31 @@ func TestCheckRefusesEachCredentialShape(t *testing.T) {
 			[]fixtures.Finding{{"a.json", at(idBody, rawID), "an unscrubbed id"}},
 		},
 		{
+			"a shape with no placeholder and no cut",
+			answerFile(t, jsonType, urlBody),
+			[]fixtures.Finding{{"a.json", at(urlBody, "https"), "a URL"}},
+		},
+		{
+			"a URL behind escaped slashes",
+			answerFile(t, jsonType, escapedURL),
+			[]fixtures.Finding{{"a.json", at(escapedURL, "https"), "a URL"}},
+		},
+		{
+			"a hex key holding an escaped digit",
+			answerFile(t, jsonType, escapedHex),
+			[]fixtures.Finding{{"a.json", at(escapedHex, "0123"), "a 40-hex key"}},
+		},
+		{
+			"a marker escaped in a member name",
+			answerFile(t, jsonType, escapedName),
+			[]fixtures.Finding{{"a.json", at(escapedName, "X"), "marker X-Api-Key"}},
+		},
+		{
+			"an unescaped credential after an escape, found once",
+			answerFile(t, jsonType, escapeFirst),
+			[]fixtures.Finding{{"a.json", at(escapeFirst, "https"), "a URL"}},
+		},
+		{
 			"a field holding another string",
 			answerFile(t, jsonType, `{"ServerName":"real-host"}`),
 			[]fixtures.Finding{{"a.json", "body byte 14", "field ServerName is not its placeholder"}},
@@ -143,6 +177,17 @@ func TestCheckRefusesEachCredentialShape(t *testing.T) {
 			}
 		})
 	}
+	t.Run("a marker holding an escaped character above U+FFFF", func(t *testing.T) {
+		body := `{"note":"send \ud83d\udd11key here"}`
+		fsys := fstest.MapFS{"a.json": {Data: answerFile(t, jsonType, body)}}
+		got, err := fixtures.Scan(fsys, fixtures.Policy{Markers: []string{"\U0001F511key"}})
+		if err != nil {
+			t.Fatalf("Scan: %v", err)
+		}
+		if want := []fixtures.Finding{{"a.json", at(body, `\ud83d`), "marker \U0001F511key"}}; !slices.Equal(got, want) {
+			t.Errorf("findings = %v, want %v", got, want)
+		}
+	})
 }
 
 func TestCheckAdmitsDeclaredPlaceholders(t *testing.T) {
@@ -156,6 +201,7 @@ func TestCheckAdmitsDeclaredPlaceholders(t *testing.T) {
 		{"a shape match inside cut text", answerFile(t, jsonType, `{"traceId":"`+rawID+`"}`)},
 		{"an allowlisted header in another case", answerFile(t, map[string][]string{"content-type": {"text/plain"}, "SERVER": {"x"}}, nil)},
 		{"a field name only in a string", answerFile(t, jsonType, `{"note":"ServerName"}`)},
+		{"an empty body typed JSON", []byte(withStatus("204", `"headers": {"Content-Type": ["application/json"]}`))},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -164,6 +210,18 @@ func TestCheckAdmitsDeclaredPlaceholders(t *testing.T) {
 			}
 		})
 	}
+	t.Run("any header when the policy lists none", func(t *testing.T) {
+		p := policy()
+		p.Headers = nil
+		fsys := fstest.MapFS{"a.json": {Data: answerFile(t, map[string][]string{"X-Note": {"a"}}, nil)}}
+		got, err := fixtures.Scan(fsys, p)
+		if err != nil {
+			t.Fatalf("Scan: %v", err)
+		}
+		if len(got) != 0 {
+			t.Errorf("findings = %v, want none", got)
+		}
+	})
 }
 
 func TestFindingsCarryNoFixtureBytes(t *testing.T) {
@@ -221,6 +279,7 @@ func TestCheckFailsOnAnEmptyTreeAndAnInvalidPolicy(t *testing.T) {
 		{"a tree of directories only", fstest.MapFS{"sub": {Mode: os.ModeDir}}, policy()},
 		{"no marker and no shape", tree, fixtures.Policy{Headers: []string{"Content-Type"}}},
 		{"an empty marker", tree, fixtures.Policy{Markers: []string{"token=", ""}}},
+		{"a marker that is not UTF-8", tree, fixtures.Policy{Markers: []string{"token\xff"}}},
 		{"a shape with no pattern", tree, shape(fixtures.Shape{Name: "a key"})},
 		{"a shape with no name", tree, shape(fixtures.Shape{Pattern: pattern})},
 		{"a shape matching the empty string", tree, shape(fixtures.Shape{Name: "a key", Pattern: regexp.MustCompile(`[0-9a-f]*`)})},

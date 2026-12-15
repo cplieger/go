@@ -37,6 +37,8 @@ type file struct { //nolint:govet // fieldalignment: the member order is the ord
 	Body    json.RawMessage `json:"body,omitempty"`
 }
 
+const contentType = "Content-Type"
+
 var members = []string{"source", "read", "request", "status", "headers", "body"}
 
 var errBody = errors.New("body is neither a string nor a base64 object")
@@ -66,7 +68,8 @@ func Decode(b []byte) (Answer, error) {
 }
 
 // Encode returns a's file form, which Decode reads back as a. It refuses an
-// answer Decode would refuse.
+// answer Decode would refuse and one the file cannot hold: a source,
+// request or header value that is not UTF-8.
 func Encode(a Answer) ([]byte, error) { //nolint:gocritic // hugeParam: a test builds an Answer inline, and a value leaves the caller's unchanged
 	if err := validate(&a); err != nil {
 		return nil, err
@@ -262,6 +265,10 @@ func validate(a *Answer) error {
 		return errors.New("read is not a date in 2006-01-02 form")
 	case a.Request == "":
 		return errors.New("request is required")
+	case !utf8.ValidString(a.Source):
+		return errors.New("source is not UTF-8")
+	case !utf8.ValidString(a.Request):
+		return errors.New("request is not UTF-8")
 	}
 	return servable(a)
 }
@@ -282,20 +289,34 @@ func servable(a *Answer) error {
 		return errors.New("body is not allowed with status 204 or 304")
 	}
 	names := headerNames(a.Header)
-	for i, name := range names {
-		n := i + 1
-		switch {
-		case !isToken(name):
-			return fmt.Errorf("header %d has a name that is not a token", n)
-		case isFraming(name):
-			return fmt.Errorf("header %d is a framing header the server writes", n)
-		case len(a.Header[name]) == 0:
-			return fmt.Errorf("header %d has no value", n)
-		case slices.ContainsFunc(a.Header[name], hasControl):
-			return fmt.Errorf("header %d has a value holding a control character", n)
-		case i > 0 && http.CanonicalHeaderKey(names[i-1]) == http.CanonicalHeaderKey(name):
-			return fmt.Errorf("header %d repeats header %d in another case", n, i)
+	for i := range names {
+		if err := servableHeader(a, names, i); err != nil {
+			return err
 		}
+	}
+	return nil
+}
+
+// servableHeader holds a's header names[i]; its error numbers it from 1.
+// net/http drops Content-Type from a 304 by its canonical key
+// (suppressedHeaders304), so a 304 may carry none in any case.
+func servableHeader(a *Answer, names []string, i int) error {
+	name, values, n := names[i], a.Header[names[i]], i+1
+	switch {
+	case !isToken(name):
+		return fmt.Errorf("header %d has a name that is not a token", n)
+	case isFraming(name):
+		return fmt.Errorf("header %d is a framing header the server writes", n)
+	case len(values) == 0:
+		return fmt.Errorf("header %d has no value", n)
+	case slices.ContainsFunc(values, hasControl):
+		return fmt.Errorf("header %d has a value holding a control character", n)
+	case slices.ContainsFunc(values, func(v string) bool { return !utf8.ValidString(v) }):
+		return fmt.Errorf("header %d has a value that is not UTF-8", n)
+	case a.Status == http.StatusNotModified && http.CanonicalHeaderKey(name) == contentType:
+		return fmt.Errorf("header %d is Content-Type, which status 304 does not send", n)
+	case i > 0 && http.CanonicalHeaderKey(names[i-1]) == http.CanonicalHeaderKey(name):
+		return fmt.Errorf("header %d repeats header %d in another case", n, i)
 	}
 	return nil
 }
