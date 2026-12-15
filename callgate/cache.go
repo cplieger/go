@@ -2,7 +2,6 @@ package callgate
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
 	"sync"
 	"time"
@@ -81,7 +80,7 @@ func NewCache[T any](found func(T) bool, opts ...CacheOption) *Cache[T] {
 		o.logger = slog.Default()
 	}
 	unseen := func(ctx context.Context, key string, p *coalesce.PanicError) {
-		o.logger.ErrorContext(ctx, "callgate: a cache fetch panicked after every caller left", "key", key, "panic_type", fmt.Sprintf("%T", p.Value), "stack", string(p.Stack))
+		o.logger.LogAttrs(ctx, slog.LevelError, "callgate: a cache fetch panicked after every caller left", append([]slog.Attr{slog.Any("key", key)}, p.Attrs...)...)
 	}
 	c := &Cache[T]{found: found, entries: map[string]*entry[T]{}, opts: o}
 	c.flights = coalesce.New[string, T](unseen, c.set)

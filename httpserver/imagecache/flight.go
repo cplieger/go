@@ -3,11 +3,11 @@ package imagecache
 import (
 	"context"
 	"errors"
-	"fmt"
+	"log/slog"
 	"net/http"
 	"time"
 
-	"github.com/cplieger/go/httpserver/v3/internal/panicstack"
+	"github.com/cplieger/go/slogx"
 )
 
 // budget bounds a fetch whose request carries no deadline, as the upstream
@@ -157,8 +157,8 @@ func (c *Cache) fetchChecked(ctx context.Context, k Key) (Image, result) {
 func (c *Cache) call(ctx context.Context, k Key) (img Image, found bool, err error) {
 	defer func() {
 		if p := recover(); p != nil {
-			c.log().Error("imagecache: Fetch panicked", "space", forLog(k.Space), "file", forLog(k.File),
-				"panic_type", fmt.Sprintf("%T", p), "stack", panicstack.Render())
+			c.log().LogAttrs(context.Background(), slog.LevelError, "imagecache: Fetch panicked",
+				append([]slog.Attr{slog.String("space", forLog(k.Space)), slog.String("file", forLog(k.File))}, slogx.PanicAttrs(p)...)...)
 			img, found, err = Image{}, false, errFetchPanic
 		}
 	}()

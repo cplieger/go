@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"fmt"
 	"log/slog"
 	"net/http"
 	"net/netip"
@@ -14,7 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/cplieger/go/errcode"
-	"github.com/cplieger/go/httpserver/v3/internal/panicstack"
+	"github.com/cplieger/go/slogx"
 )
 
 // HeaderRequestID is the canonical request-id header. Logging reads it
@@ -507,11 +506,8 @@ func (c *logConfig) emitAccessLog(rec *StatusRecorder, r *http.Request, path, id
 func (c *logConfig) safeLoggedPath(r *http.Request, id string) (path string) {
 	defer func() {
 		if v := recover(); v != nil {
-			orDefault(c.logger).Error("httpserver: path transform failed",
-				"panic_type", fmt.Sprintf("%T", v),
-				"stack", panicstack.Render(),
-				"request_id", id,
-			)
+			orDefault(c.logger).LogAttrs(context.Background(), slog.LevelError, "httpserver: path transform failed",
+				append(slogx.PanicAttrs(v), slog.String("request_id", id))...)
 			path = redactedPathFallback
 		}
 	}()
@@ -535,13 +531,12 @@ func (c *logConfig) resolvePathValue(r *http.Request) string {
 func (c *logConfig) safeClientIP(r *http.Request, id, path string) (ip string, ok bool) {
 	defer func() {
 		if v := recover(); v != nil {
-			orDefault(c.logger).Error("httpserver: client_ip resolver failed",
-				"panic_type", fmt.Sprintf("%T", v),
-				"stack", panicstack.Render(),
-				"request_id", id,
-				"method", boundLoggedMethod(r.Method),
-				"path", path,
-			)
+			orDefault(c.logger).LogAttrs(context.Background(), slog.LevelError, "httpserver: client_ip resolver failed",
+				append(slogx.PanicAttrs(v),
+					slog.String("request_id", id),
+					slog.String("method", boundLoggedMethod(r.Method)),
+					slog.String("path", path),
+				)...)
 			ip, ok = "", false
 		}
 	}()
@@ -557,14 +552,13 @@ func (c *logConfig) safeClientIP(r *http.Request, id, path string) (ip string, o
 func (c *logConfig) safeLogLevel(r *http.Request, status int, id, path string) (lvl slog.Level) {
 	defer func() {
 		if v := recover(); v != nil {
-			orDefault(c.logger).Error("httpserver: log level hook failed",
-				"panic_type", fmt.Sprintf("%T", v),
-				"stack", panicstack.Render(),
-				"request_id", id,
-				"method", boundLoggedMethod(r.Method),
-				"path", path,
-				"status", status,
-			)
+			orDefault(c.logger).LogAttrs(context.Background(), slog.LevelError, "httpserver: log level hook failed",
+				append(slogx.PanicAttrs(v),
+					slog.String("request_id", id),
+					slog.String("method", boundLoggedMethod(r.Method)),
+					slog.String("path", path),
+					slog.Int("status", status),
+				)...)
 			lvl = slog.LevelInfo
 		}
 	}()
@@ -579,15 +573,14 @@ func (c *logConfig) safeLogLevel(r *http.Request, status int, id, path string) (
 func (c *logConfig) safeRecordMetric(r *http.Request, path string, status int, d time.Duration, id string, refusal errcode.Code) {
 	defer func() {
 		if v := recover(); v != nil {
-			orDefault(c.logger).Error("httpserver: metric hook failed",
-				"panic_type", fmt.Sprintf("%T", v),
-				"stack", panicstack.Render(),
-				"request_id", id,
-				"method", boundLoggedMethod(r.Method),
-				"path", path,
-				"status", status,
-				"duration_ms", d.Milliseconds(),
-			)
+			orDefault(c.logger).LogAttrs(context.Background(), slog.LevelError, "httpserver: metric hook failed",
+				append(slogx.PanicAttrs(v),
+					slog.String("request_id", id),
+					slog.String("method", boundLoggedMethod(r.Method)),
+					slog.String("path", path),
+					slog.Int("status", status),
+					slog.Int64("duration_ms", d.Milliseconds()),
+				)...)
 		}
 	}()
 	// The labels are derived HERE rather than by the app, which is the point

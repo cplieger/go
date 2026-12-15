@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net/http"
 	"runtime/debug"
@@ -12,7 +11,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/cplieger/go/httpserver/v3/internal/panicstack"
+	"github.com/cplieger/go/slogx"
 )
 
 // Middleware is the standard net/http decorator shape: it wraps an http.Handler
@@ -133,11 +132,8 @@ func (c *recoverConfig) recoverPanic(w http.ResponseWriter, committed committedR
 		panic(v)
 	}
 	requestID := RequestIDFromContext(r.Context())
-	orDefault(c.logger).Error("httpserver: recovered from panic",
-		"panic_type", fmt.Sprintf("%T", v),
-		"stack", panicstack.Render(),
-		"request_id", requestID,
-	)
+	orDefault(c.logger).LogAttrs(context.Background(), slog.LevelError, "httpserver: recovered from panic",
+		append(slogx.PanicAttrs(v), slog.String("request_id", requestID))...)
 	if c.hook != nil {
 		c.fireHook(v, debug.Stack(), requestID)
 	}
@@ -158,7 +154,8 @@ func (c *recoverConfig) recoverPanic(w http.ResponseWriter, committed committedR
 func (c *recoverConfig) fireHook(v any, stack []byte, requestID string) {
 	defer func() {
 		if hv := recover(); hv != nil {
-			orDefault(c.logger).Error("httpserver: panic hook failed", "panic_type", fmt.Sprintf("%T", hv), "stack", panicstack.Render(), "request_id", requestID)
+			orDefault(c.logger).LogAttrs(context.Background(), slog.LevelError, "httpserver: panic hook failed",
+				append(slogx.PanicAttrs(hv), slog.String("request_id", requestID))...)
 		}
 	}()
 	c.hook(v, stack)
@@ -171,7 +168,8 @@ func (c *recoverConfig) fireHook(v any, stack []byte, requestID string) {
 func (c *recoverConfig) writeRecoverResponse(w http.ResponseWriter, r *http.Request, committed committedResponse, requestID string) {
 	defer func() {
 		if rv := recover(); rv != nil {
-			orDefault(c.logger).Error("httpserver: recover responder failed", "panic_type", fmt.Sprintf("%T", rv), "stack", panicstack.Render(), "request_id", requestID)
+			orDefault(c.logger).LogAttrs(context.Background(), slog.LevelError, "httpserver: recover responder failed",
+				append(slogx.PanicAttrs(rv), slog.String("request_id", requestID))...)
 			if !committed.Wrote() {
 				WriteError(w, r, http.StatusInternalServerError, "internal_error", internalErrorMsg)
 			}

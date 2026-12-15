@@ -4,7 +4,7 @@
 
 callgate gives your Go app one gate per upstream service, which every call to that service passes. The gate refuses calls while a rate limit holds, naming when it ends, stops sending a refused credential and tells you whether a failed write may have run.
 
-It replaces the backoff, pause and disable rules each client otherwise writes for itself. It depends on the [httpclient](https://github.com/cplieger/go/tree/main/httpclient), [masked](https://github.com/cplieger/go/tree/main/masked), [urlform](https://github.com/cplieger/go/tree/main/urlform) and [errcode](https://github.com/cplieger/go/tree/main/errcode) modules, and only its callwire package imports [httpwire](https://github.com/cplieger/go/tree/main/httpwire). It is licensed under Apache-2.0.
+It replaces the backoff, pause and disable rules each client otherwise writes for itself. It depends on the [httpclient](https://github.com/cplieger/go/tree/main/httpclient), [masked](https://github.com/cplieger/go/tree/main/masked), [slogx](https://github.com/cplieger/go/tree/main/slogx), [urlform](https://github.com/cplieger/go/tree/main/urlform) and [errcode](https://github.com/cplieger/go/tree/main/errcode) modules, and only its callwire package imports [httpwire](https://github.com/cplieger/go/tree/main/httpwire). It is licensed under Apache-2.0.
 
 ## Why use it
 

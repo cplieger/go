@@ -158,7 +158,7 @@ type outcome struct {
 	panicked any
 	err      error
 	got      []int
-	stack    []byte
+	stack    string
 }
 
 func callRecovering(ctx context.Context, c *Cache[[]int], fn func(context.Context) ([]int, error)) (o outcome) {
@@ -169,7 +169,7 @@ func callRecovering(ctx context.Context, c *Cache[[]int], fn func(context.Contex
 		}
 		o.panicked = r
 		if p, ok := r.(*coalesce.PanicError); ok {
-			o.panicked, o.stack = p.Value, p.Stack
+			o.panicked, o.stack = p.Value, p.Stack()
 		}
 	}()
 	o.got, o.err = c.GetOrFetch(ctx, "k", fn)
@@ -182,7 +182,7 @@ func (o outcome) String() string {
 
 func (o outcome) matches(want outcome) bool {
 	if want.panicked != nil {
-		return o.panicked == want.panicked && bytes.Contains(o.stack, []byte("TestFlightLifecycle")) && o.err == nil
+		return o.panicked == want.panicked && strings.Contains(o.stack, "TestFlightLifecycle") && o.err == nil
 	}
 	return o.panicked == nil && errors.Is(o.err, want.err) && slices.Equal(o.got, want.got)
 }
