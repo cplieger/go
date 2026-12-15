@@ -2,6 +2,7 @@ package webbundle
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -45,6 +46,7 @@ func TestOsErr(t *testing.T) {
 		"LinkError":    {linkErr, fs.ErrNotExist, syscall.ENOENT.Error()},
 		"SyscallError": {os.NewSyscallError("getwd", syscall.EACCES), fs.ErrPermission, syscall.EACCES.Error()},
 		"NoErrno":      {&fs.PathError{Op: "openat", Path: missing, Err: fs.ErrInvalid}, fs.ErrInvalid, fs.ErrInvalid.Error()},
+		"Wrapped":      {fmt.Errorf("x: %w", &fs.PathError{Op: "openat", Path: missing, Err: fs.ErrInvalid}), fs.ErrInvalid, fs.ErrInvalid.Error()},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -63,8 +65,6 @@ func TestOsErr(t *testing.T) {
 	})
 }
 
-// esbuild writes a file it cannot read or write into a message's text by its
-// absolute path.
 func TestMessagesNameNoAbsolutePath(t *testing.T) {
 	t.Parallel()
 	src, out := filepath.FromSlash("/w/static-src"), filepath.FromSlash("/w/static")
@@ -133,7 +133,7 @@ func TestTreeWriteNamesNoAbsolutePath(t *testing.T) {
 	}
 	err = tr.write("assets/app.js", []byte("x"))
 	noPathError(t, err, fs.ErrExist)
-	if err == nil || !strings.HasPrefix(err.Error(), "webbundle: assets: ") || strings.Contains(err.Error(), out) {
+	if err == nil || !strings.HasPrefix(err.Error(), "webbundle: Config.Out assets: ") || strings.Contains(err.Error(), out) {
 		t.Errorf("write = %v, want an error naming assets in the tree and no absolute path", err)
 	}
 }

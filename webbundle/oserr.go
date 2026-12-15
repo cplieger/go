@@ -17,14 +17,13 @@ func osErr(err error) error {
 		return errno
 	}
 	for {
-		switch e := err.(type) {
-		case *fs.PathError:
+		if e, ok := errors.AsType[*fs.PathError](err); ok {
 			err = e.Err
-		case *os.LinkError:
+		} else if e, ok := errors.AsType[*os.LinkError](err); ok {
 			err = e.Err
-		case *os.SyscallError:
+		} else if e, ok := errors.AsType[*os.SyscallError](err); ok {
 			err = e.Err
-		default:
+		} else {
 			return err
 		}
 	}

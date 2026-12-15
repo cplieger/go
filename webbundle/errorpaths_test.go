@@ -66,7 +66,7 @@ func TestBuildErrorsNameNoAbsolutePath(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		edit   func(t *testing.T, c *webbundle.Config)
-		unix   bool // the errno is one only Linux and macOS give
+		unix   bool // Windows gives another errno
 		target error
 		want   []string
 	}{
@@ -97,6 +97,10 @@ func TestBuildErrorsNameNoAbsolutePath(t *testing.T) {
 				writeFiles(t, filepath.Dir(c.Src), files{"file": "x\n"})
 				c.Out = filepath.Join(file, "out")
 			},
+		},
+		{
+			name: "OutNameTooLong", unix: true, target: syscall.ENAMETOOLONG, want: []string{"webbundle: Config.Out: "},
+			edit: func(_ *testing.T, c *webbundle.Config) { c.Out = filepath.Join(filepath.Dir(c.Src), long, "out") },
 		},
 		{
 			name: "PackageWithoutPackageJSON", target: fs.ErrNotExist, want: []string{"node_modules/@cplieger/fixture-a/package.json"},

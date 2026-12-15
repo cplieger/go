@@ -158,7 +158,7 @@ func Build(c Config) (Result, error) { //nolint:gocritic // hugeParam: read once
 		// The read-back of a written bundle.json can fail, and SPA must not
 		// serve a tree that failed.
 		if rerr := t.root.Remove(httpserver.BundlePath); rerr != nil && !errors.Is(rerr, fs.ErrNotExist) {
-			err = errors.Join(err, fmt.Errorf("webbundle: %s: %w", httpserver.BundlePath, osErr(rerr)))
+			err = errors.Join(err, fmt.Errorf("webbundle: Config.Out %s: %w", httpserver.BundlePath, osErr(rerr)))
 		}
 	}
 	if cerr := t.root.Close(); cerr != nil {

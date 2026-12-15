@@ -144,7 +144,7 @@ func treeErr(name string, err error) error {
 	if err == nil {
 		return nil
 	}
-	return fmt.Errorf("webbundle: %s: %w", name, osErr(err))
+	return fmt.Errorf("webbundle: Config.Out %s: %w", name, osErr(err))
 }
 
 // writeHashed writes body as assets/<stem>-<hash><ext>, the hash being the

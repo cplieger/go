@@ -237,8 +237,10 @@ func entryOutputs(m *metafile, opts *api.BuildOptions, style bool) (map[string]s
 }
 
 // messages joins esbuild's msgs, naming a path under src by its path there
-// and one under out, "" for none, as Config.Out/<path>: esbuild writes a
-// file it cannot read or write into a message's text by its absolute path.
+// and one under out, "" for none, as Config.Out/<path>: esbuild names a
+// missing input and an output it cannot write by absolute path
+// (internal/bundler/bundler.go "Cannot read file: %s", pkg/api/api_impl.go
+// "Failed to write to output file").
 func messages(msgs []api.Message, src, out string) string {
 	sep := string(filepath.Separator)
 	pairs := []string{src + sep, ""}
