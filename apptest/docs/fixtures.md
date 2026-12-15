@@ -30,8 +30,10 @@ Each recorded answer is one JSON file, UTF-8, holding one object:
 | `read` | Required. The date the answer was read, as `2006-01-02`. |
 | `request` | Required. What was asked and with which kind of credential, never the credential itself. |
 | `status` | Required. The response status, 200 to 599. |
-| `headers` | The response headers, each name to its list of values, names in the case they arrived. `Content-Type` is a header like any other and is optional. |
-| `body` | The body bytes. A body that is valid UTF-8, such as JSON, HTML or XML, is a JSON string, so it stays readable. Any other body, such as a gzip, zip or rar file, is `{"base64": "..."}` in standard padded base64. A missing body is an empty one. |
+| `headers` | The response headers, each name to its list of values, in the case they arrived. `Content-Type` is optional, like any other header. |
+| `body` | The body bytes, as a JSON string or a `base64` object. A missing body is an empty one. |
+
+A body that is valid UTF-8, such as JSON, HTML or XML, is a JSON string, so it stays readable. Any other body, such as a gzip, zip or rar file, is `{"base64": "..."}` in standard padded base64.
 
 `Encode` writes this form with the members in the order above, two-space indentation and a trailing newline. `Decode` reads it back, and `Load` reads one file from an `fs.FS`, failing the test with the file's name and the reason.
 
@@ -39,13 +41,15 @@ Each recorded answer is one JSON file, UTF-8, holding one object:
 
 `Decode` refuses a file that:
 
-- is not valid UTF-8, is not a JSON object or holds a second value after it;
-- holds a member outside the six above, spelt in another case, or holding the wrong type;
-- repeats a member in any object, since only the last value would be read and checked while the first stays committed;
-- lacks `source`, `read` or `request`, or holds an empty one, or a `read` that is not a real date in `2006-01-02` form;
-- holds a status outside 200 to 599, or a body with status 204 or 304, which HTTP never sends;
-- holds a header name that is not an HTTP token, a header with no value, a value holding a control character other than a tab, the same name twice in different cases, or `Content-Length` or `Transfer-Encoding`, which the replay server writes from the bytes it sends;
-- holds `Content-Type`, in any case, with status 304, since Go's server drops it from a 304;
+- is not valid UTF-8, is not a JSON object or holds a second value after it
+- holds a member outside the six above, spelt in another case, or holding the wrong type
+- repeats a member in any object, since only the last value would be read and checked while the first stays committed
+- lacks `source`, `read` or `request`, or holds an empty one, or a `read` that is not a real date in `2006-01-02` form
+- holds a status outside 200 to 599, or a body with status 204 or 304, which HTTP never sends
+- holds a header name that is not an HTTP token, or the same name twice in different cases
+- holds a header with no value, or a value holding a control character other than a tab
+- holds `Content-Length` or `Transfer-Encoding`, which the replay server writes from the bytes it sends
+- holds `Content-Type`, in any case, with status 304, since Go's server drops it from a 304
 - holds a body that is neither a string nor an object whose only member is `base64`, or base64 that is not strict standard base64.
 
 Its error names the member, the header's number or the byte offset where it failed, never a value from the file, so a refused file that holds a credential does not print it.
@@ -69,14 +73,16 @@ func TestSystemInfo(t *testing.T) {
 
 The server writes each answer exactly:
 
-- its status;
-- each header under the name as recorded, so a lowercase name goes out lowercase;
-- no `Date` header and no sniffed `Content-Type` unless the answer carries one, and never a `Content-Type` on a 304;
+- its status
+- each header under the name as recorded, so a lowercase name goes out lowercase
+- no `Date` header and no sniffed `Content-Type` unless the answer carries one, and never a `Content-Type` on a 304
 - the body bytes as they are, with no compression added or removed.
 
-The server adds only the framing headers, `Content-Length` or `Transfer-Encoding`. A request no route answers gets a 404 with no header and no body. `Requests` returns every request in arrival order with its method, URI, headers and body, and `Misses` returns those no route answered. A replay keeps at most `MaxRequestBody` bytes (1 MiB) of a request body: a longer request gets a 413 and counts as a miss, and so does a request whose body cannot be read, which gets a 400.
+The server adds only the framing headers, `Content-Length` or `Transfer-Encoding`. A request no route answers gets a 404 with no header and no body.
 
-An answer built in code needs only a status: the provenance members are required in a file, not in a replay. `NewReplay` and `ReplayAll` fail the test on a malformed route or on an answer whose status, headers or body `Encode` would refuse.
+`Requests` returns every request in arrival order with its method, URI, headers and body, and `Misses` returns those no route answered. A replay keeps at most `MaxRequestBody` bytes (1 MiB) of a request body. A longer request gets a 413 and counts as a miss. A request whose body cannot be read gets a 400 and counts as a miss too.
+
+An answer built in code needs only a status, because the provenance members are required in a file and not in a replay. `NewReplay` and `ReplayAll` fail the test on a malformed route or on an answer whose status, headers or body `Encode` would refuse.
 
 ## Checking committed answers
 
@@ -84,13 +90,15 @@ An answer built in code needs only a status: the provenance members are required
 
 | Field | Refuses |
 | --- | --- |
-| `Markers` | a credential name, such as a header or parameter the upstream sends a credential under, anywhere in the source, the request, a header name or value, or the body, in any case |
-| `Shapes` | a match of a `Shape`'s `Pattern` in any of those parts, unless the match also matches its `Placeholder`. Text matching `Cut`, such as a random trace id, is blanked before the pattern runs |
-| `Fields` | a member of a JSON body, at any depth, whose value is not a string matching its placeholder form. A body whose `Content-Type` is `application/json` or ends `+json` must be empty or JSON for this check to run |
+| `Markers` | a credential name, such as the header or parameter a credential travels under, in any part of the answer and in any case |
+| `Shapes` | a match of a `Shape`'s `Pattern` in any part, unless the match also matches its `Placeholder` |
+| `Fields` | a member of a JSON body, at any depth, whose value is not a string matching its placeholder form |
 | `Headers` | a header whose name, compared canonically, is not in the list. A nil list admits any header |
 | `Source` | a source that does not match the pattern, when one is set |
 
-A JSON body is read with its string escapes undone, so `https:\/\/` reads as `https://`, `\u0030` as `0` and a member name as its decoded text; a marker or shape cannot hide behind the body's own escapes. JSON held inside a string keeps its own escapes after that one pass, so a policy for such a body adds a shape for the escaped form, such as `https?:\\/\\/`. Any other body is read as its bytes.
+`Markers` and `Shapes` read every part of an answer, that is the source, the request, each header name and value, and the body. Text matching a shape's `Cut`, such as a random trace id, is blanked before its pattern runs. With `Fields` set, a body whose `Content-Type` is `application/json` or ends `+json` must be empty or JSON, or it is a `body` finding.
+
+A JSON body is read with its string escapes undone, so `https:\/\/` reads as `https://`, `\u0030` as `0` and a member name as its decoded text. A marker or shape cannot hide behind the body's own escapes. JSON held inside a string keeps its own escapes after that one pass, so a policy for such a body adds a shape for the escaped form, such as `https?:\\/\\/`. Any other body is read as its bytes.
 
 A policy must name at least one marker or shape, so a check that refuses nothing cannot pass for the wrong reason. A nil pattern, an empty marker or one that is not UTF-8, a shape with no name or one whose pattern matches the empty string also fail the test.
 
@@ -125,7 +133,7 @@ fixtures.Policy{
 }
 ```
 
-`Scan` returns the same findings as values, for a recorder that checks answers in memory before it writes them (`fstest.MapFS` holds them as a tree).
+`Scan` returns the same findings as values, for a recorder that checks answers in memory before it writes them. A recorder can hold those answers as a tree in an `fstest.MapFS`.
 
 ### What a finding looks like
 
@@ -139,10 +147,12 @@ fixtures: answers/session.json: request: marker api_key
 fixtures: answers/stale.json: file: not an answer: read is required
 ```
 
-The file is named relative to the checked root. The place is `file`, `source`, `request`, `header N`, `body` or `body byte N`. A header is named by its number among the answer's header names sorted canonically, counting from 1, because the name itself is recorded content. A body offset counts bytes of the body itself, so it points into a base64 body's bytes too; in a JSON body it points at the first character of the match, or at the backslash of the escape that wrote it. The rule names only what the policy spells: the marker, the shape's name or the field name. No finding quotes recorded text.
+The file is named relative to the checked root. The place is `file`, `source`, `request`, `header N`, `body` or `body byte N`. A header is named by its number among the answer's header names sorted canonically, counting from 1, because the name itself is recorded content. The rule names only what the policy spells, that is the marker, the shape's name or the field name. No finding quotes recorded text.
+
+A body offset counts bytes of the body itself, so it points into a base64 body's bytes too. In a JSON body it points at the first character of the match, or at the backslash of the escape that wrote it. A zero-width match at the end of the body, such as `\b` after a final `true`, points one past its last byte.
 
 A file that is not a regular file, such as a symlink, is a `file` finding. An empty tree, an invalid policy or a tree the walk cannot read stops the test with `t.Fatalf`, and those errors carry no absolute path.
 
 ## What it does not do
 
-The package does not record answers or scrub them: the client that records owns that pipeline, because the fields it scrubs and the values it puts in their place are its upstream's. It does not route like an upstream either: a fake that matches path templates or GraphQL operations stays with its client and serves `Answer` values. The check does not open a compressed or archived body, so a recorder scrubs a body before it compresses it.
+The package does not record answers or scrub them. The client that records owns that pipeline, because the fields it scrubs and the values it puts in their place are its upstream's. It does not route like an upstream either. A fake that matches path templates or GraphQL operations stays with its client and serves `Answer` values. The check does not open a compressed or archived body, so a recorder scrubs a body before it compresses it.

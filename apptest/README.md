@@ -2,18 +2,18 @@
 
 [![Go Reference](https://pkg.go.dev/badge/github.com/cplieger/go/apptest.svg)](https://pkg.go.dev/github.com/cplieger/go/apptest) [![Go version](https://img.shields.io/github/go-mod/go-version/cplieger/go?filename=apptest%2Fgo.mod)](https://github.com/cplieger/go/blob/main/apptest/go.mod)
 
-apptest checks your Go app or library from its own tests: that its packages import only what your import rules allow, that the alert rules it ships still read the metrics, condition codes and log lines the app writes, and that the upstream answers your client's tests replay hold no credential.
+apptest checks your Go app or library from its own tests. It holds package imports to your rules and checks shipped alert rules against the metrics and logs the app writes. For a client of an upstream service, it replays recorded answers and checks them for credentials.
 
 Only test code imports it, so none of its dependencies reach your binary. It is licensed under Apache-2.0.
 
 ## Why use it
 
-apptest is built for Go apps that ship Prometheus and Loki alert rules or keep package boundaries that the compiler does not hold, and for Go clients that test against answers recorded from their upstream.
+It is built for Go apps that ship Prometheus and Loki alert rules or guard package boundaries, and for Go clients tested against recorded upstream answers.
 
-- `importrules` reads `go list -deps` for each build you name and parses the imports of every source file whatever its build tags, so a file for another OS or behind a tag cannot hide an import. A rule whose package was renamed fails instead of passing forever.
-- `alertrules.CheckPromQL` builds your registry as your app does and checks every series, label and grouping label a rule reads against what the page serves. A value on a label your code declares with `WithValues` is checked against that list. Each other selector must match a series your test served. Both checks skip `job` and `instance`, which the scrape sets, and the condition family has its own. It holds condition rules to your `health.Codes` list and checks that the condition family serves your condition read at scrape time.
-- `alertrules.CheckLogQL` runs each LogQL pipeline over the log lines your own handler renders, so a renamed message, field or level fails the test that wrote the line.
-- `fixtures` gives recorded upstream answers one file format whose body is any bytes, with the response headers and the source and date each answer was read. Its replay server writes each answer's status, headers and body exactly, and `fixtures.Check` refuses a committed answer holding a credential name or shape your policy lists.
+- `importrules` parses every source file's imports whatever its build tags, so a file for another OS cannot hide one. A rule naming a missing package fails.
+- `alertrules.CheckPromQL` builds your registry as your app does and checks every series, label and label value a rule reads against the page it serves, condition codes included.
+- `alertrules.CheckLogQL` runs each LogQL pipeline over the log lines your handler renders, so a renamed message, field or level fails the test.
+- `fixtures` keeps each recorded answer in one file with its headers, source and date, whatever its body bytes. It replays answers exactly and refuses a committed credential your policy describes.
 - Each finding is one test error naming the rule, and every finding is reported, not only the first.
 
 ## Install
@@ -122,7 +122,7 @@ fixtures: session.json: request: marker api_key
 - `alertrules.CheckPromQL` checks a PromQL rule file and its promtool cases against a `PromQL` value.
 - `alertrules.CheckLogQL` checks a LogQL rule file against a `LogQL` value.
 - `alertrules.Matches` reports whether an alert's pipeline selects a line, and `alertrules.Load` returns a rule file's alerting rules.
-- `fixtures.Answer` is one recorded answer; `fixtures.Decode`, `fixtures.Encode` and `fixtures.Load` read and write its file form.
+- `fixtures.Answer` is one recorded answer, and `fixtures.Decode`, `fixtures.Encode` and `fixtures.Load` read and write its file form.
 - `fixtures.NewReplay` and `fixtures.ReplayAll` return a `Replay`, an `http.Handler` whose `Server`, `Requests` and `Misses` serve answers and keep each `Request`.
 - `fixtures.Check` and `fixtures.Scan` hold every answer under a root to a `Policy` of markers, `Shape` values, fields and allowed headers, reporting each `Finding`.
 
@@ -130,7 +130,7 @@ The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/
 
 ## Unsupported by design
 
-apptest checks imports, not calls or syntax trees, it does not evaluate alert rules, and it does not record or scrub upstream answers: `promtool test rules` runs the PromQL cases in CI, and LogQL has no offline rule runner. The [non-goals](docs/non-goals.md) page lists what it leaves out and why.
+apptest checks imports, not calls or syntax trees. It does not evaluate alert rules, because `promtool test rules` runs the PromQL cases in CI and LogQL has no offline rule runner. It does not record or scrub upstream answers, which belong to the client that records them. The [non-goals](docs/non-goals.md) page lists what it leaves out and why.
 
 ## Documentation
 

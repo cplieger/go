@@ -244,7 +244,8 @@ func (r *rules) hits(text []byte, part, pos int, at bool) []found {
 // bodyHits runs the markers and shapes over the body. A JSON body is read
 // with its string escapes undone, since an escape such as \/ or \u0030
 // hides the character it stands for from a pattern; each hit's offset is
-// mapped back to the body byte its first character came from.
+// mapped back to the body byte its first character came from, or to
+// len(body) for a zero-width match at the end.
 func (r *rules) bodyHits(body []byte) []found {
 	if !json.Valid(body) {
 		return r.hits(body, partBodyAt, 0, true)
