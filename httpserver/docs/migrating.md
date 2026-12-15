@@ -1,8 +1,8 @@
 # Upgrading
 
-This page lists, newest first, what each breaking release of httpserver asks you to change. Do the edits of every release between your version and the new one, oldest first. The move from v1 is the README's [Moving from v1](../README.md#moving-from-v1) list.
+This page lists, newest first, what each breaking change of httpserver changed and the edits a consumer makes for it. To find the steps between your pin and the new one, run `git diff httpserver/<your version>..httpserver/<new version> -- httpserver/docs/migrating.md` in a clone of cplieger/go, such as `git diff httpserver/v3.0.0-dev.39..httpserver/v3.0.0-dev.42 -- httpserver/docs/migrating.md`, and do the edits it adds oldest first. The move from v1 is the README's [Moving from v1](../README.md#moving-from-v1) list.
 
-## Upgrading to v3.0.0-dev.42
+## CanonicalPaths refuses an encoded slash or backslash inside a segment
 
 `CanonicalPaths`, and both gates with it, also answers 400 `non_canonical_path` to a path with a segment that percent-decodes to a string holding `/` or `\`, such as `/files/a%2Fb`, `/files/a%2fb`, `/files/..%2F..%2Fx` or `/files/a%5Cb`. A path wildcard's value can no longer hold a separator the request did not send as a real `/`. A double-encoded `%252F` decodes once to `%2F` and still passes. Edits:
 
