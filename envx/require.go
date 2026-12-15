@@ -177,9 +177,9 @@ func reasonsIn(err error) []error {
 // ErrBlankSecret; visible content comes back verbatim, padding included. Every
 // error returns the zero Secret and ends with its fix, naming variables, never
 // the path or the content. KEY and KEY_FILE are read once each, before any
-// open ([Source.Lookup]).
-func Secret(key Key) (masked.Secret, error) {
-	return Source{}.Secret(key)
+// open ([Source.Lookup]). [FileOnly] reads KEY_FILE alone.
+func Secret(key Key, opts ...SecretOption) (masked.Secret, error) {
+	return Source{}.Secret(key, opts...)
 }
 
 // secretStatHook, when set by a test, runs after the Stat and before the size

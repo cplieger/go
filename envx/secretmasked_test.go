@@ -16,7 +16,7 @@ import (
 func TestSecretAnswersMasked(t *testing.T) {
 	const text = "envx-masked-s3cret"
 	getters := map[string]func(Key) (masked.Secret, error){
-		"Secret": Secret,
+		"Secret": func(k Key) (masked.Secret, error) { return Secret(k) },
 		"SecretWithSource": func(k Key) (masked.Secret, error) {
 			v, _, err := SecretWithSource(k)
 			return v, err

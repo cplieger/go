@@ -125,8 +125,8 @@ func TestSource_secret_calls_agree_with_the_package_level(t *testing.T) {
 		for name, src := range sources {
 			t.Run(state+": "+name, func(t *testing.T) {
 				apply(t, key)
-				want := answerOf(SecretWithSource, SecretFilePath, OptionalSecret)
-				if got := answerOf(src.SecretWithSource, src.SecretFilePath, src.OptionalSecret); got != want {
+				want := answerOf(SecretWithSource, SecretFilePath, func(k Key) (masked.Secret, bool, error) { return OptionalSecret(k) })
+				if got := answerOf(src.SecretWithSource, src.SecretFilePath, func(k Key) (masked.Secret, bool, error) { return src.OptionalSecret(k) }); got != want {
 					t.Errorf("Source = %+v, package level = %+v", got, want)
 				}
 			})

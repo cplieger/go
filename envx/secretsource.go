@@ -67,41 +67,72 @@ func SecretFilePath(key Key) (path string, ok bool, err error) {
 // OptionalSecret is Secret for a secret a deployment may leave out: KEY and
 // KEY_FILE both unset or empty is (zero, false, nil), and every other outcome
 // is Secret's with ok true on success, so a KEY_FILE naming a missing or
-// unreadable file is still an error.
-func OptionalSecret(key Key) (value masked.Secret, ok bool, err error) {
-	return Source{}.OptionalSecret(key)
+// unreadable file is still an error. It takes Secret's options.
+func OptionalSecret(key Key, opts ...SecretOption) (value masked.Secret, ok bool, err error) {
+	return Source{}.OptionalSecret(key, opts...)
+}
+
+// SecretOption changes how Secret and OptionalSecret read a secret. The zero
+// SecretOption changes nothing.
+type SecretOption struct {
+	fileOnly bool
+}
+
+// FileOnly reads the secret from KEY_FILE alone, for a secret that must not
+// sit in the environment, where docker inspect and every child process see
+// it. A set KEY fails the call with an error naming KEY and telling the
+// operator to use KEY_FILE, since an operator who set it believes it is in
+// effect; an unset KEY_FILE is a *MissingError whose Key is KEY_FILE.
+func FileOnly() SecretOption {
+	return SecretOption{fileOnly: true}
+}
+
+// newSecretRead is key's read under opts.
+func newSecretRead(key Key, opts []SecretOption) secretRead {
+	r := secretRead{key: key}
+	for _, o := range opts {
+		r.fileOnly = r.fileOnly || o.fileOnly
+	}
+	return r
 }
 
 // Secret is the package-level [Secret] over s.
-func (s Source) Secret(key Key) (masked.Secret, error) {
-	v, _, _, err := s.readSecret(key, true)
+func (s Source) Secret(key Key, opts ...SecretOption) (masked.Secret, error) {
+	v, _, _, err := s.readSecret(newSecretRead(key, opts), true)
 	return v, err
 }
 
 // OptionalSecret is the package-level [OptionalSecret] over s.
-func (s Source) OptionalSecret(key Key) (value masked.Secret, ok bool, err error) {
-	v, _, found, err := s.readSecret(key, false)
+func (s Source) OptionalSecret(key Key, opts ...SecretOption) (value masked.Secret, ok bool, err error) {
+	v, _, found, err := s.readSecret(newSecretRead(key, opts), false)
 	return v, found, err
 }
 
 // SecretWithSource is the package-level [SecretWithSource] over s.
 func (s Source) SecretWithSource(key Key) (value masked.Secret, source SecretSource, err error) {
-	v, src, _, err := s.readSecret(key, true)
+	v, src, _, err := s.readSecret(secretRead{key: key}, true)
 	return v, src, err
 }
 
 // readSecret is every secret call's one resolution, reading KEY and then
 // KEY_FILE once each. Under required, a present KEY_FILE decides, empty
 // included, and absence is a *MissingError; otherwise both variables unset or
-// empty is found false with a nil error.
-func (s Source) readSecret(key Key, required bool) (value masked.Secret, source SecretSource, found bool, err error) {
-	r := secretRead{key: key}
+// empty is found false with a nil error. A fileOnly read refuses a set KEY
+// before anything else.
+func (s Source) readSecret(r secretRead, required bool) (value masked.Secret, source SecretSource, found bool, err error) {
+	key := r.key
 	v, _ := s.lookup(key)
 	path, pathSet := s.lookup(r.fileKey())
-	if v != "" && path != "" {
+	switch {
+	case r.fileOnly && v != "":
+		return masked.Secret{}, SecretSourceNone, false, errors.New("secret from " + string(r.fileKey()) + ": " + string(key) +
+			" is set, but this secret is read from " + string(r.fileKey()) + " only; unset " + string(key) + " and use " + string(r.fileKey()))
+	case v != "" && path != "":
 		warnKeyIgnored(key)
 	}
 	switch {
+	case r.fileOnly && !pathSet && required:
+		return masked.Secret{}, SecretSourceNone, false, &MissingError{Key: r.fileKey(), fix: "set " + string(r.fileKey())}
 	case v == "" && !pathSet && required:
 		return masked.Secret{}, SecretSourceNone, false, &MissingError{Key: key, fix: "set " + string(key) + " or " + string(r.fileKey())}
 	case v == "" && path == "" && !required:
