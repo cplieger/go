@@ -39,7 +39,7 @@ type ref struct {
 func (b *build) readShell(name string) (shell, error) {
 	body, err := os.ReadFile(filepath.Join(b.src, name))
 	if err != nil {
-		return shell{}, fmt.Errorf("webbundle: shell %s: %w", name, err)
+		return shell{}, fmt.Errorf("webbundle: shell %s: %w", name, osErr(err))
 	}
 	if bad := httpserver.CheckShell(body); bad != nil {
 		return shell{}, fmt.Errorf("webbundle: shell %s %w", name, bad)
