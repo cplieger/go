@@ -111,7 +111,8 @@ func (l *Loops) Add(id string, lease Lease) (*Loop, error) {
 // loops in spec order. It refuses the whole batch, registering nothing, when a
 // spec breaks LoopSpec's rules, an id repeats within specs or is already
 // taken, or Run has begun. Zero specs register nothing and return no loops,
-// and are still refused once Run has begun.
+// and are still refused once Run has begun. The after-Run refusal names no
+// loop, since it refuses the batch as a whole.
 func (l *Loops) AddAll(specs ...LoopSpec) ([]*Loop, error) {
 	leases := make([]time.Duration, len(specs))
 	for i, sp := range specs {
