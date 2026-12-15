@@ -2,7 +2,7 @@
 
 This page lists, newest first, what each release of jobhttp asks you to change. A release not listed here needs no change on your side.
 
-## Upgrading to v1.0.0-dev.27
+## Upgrading to v1.0.0-dev.28
 
 This dev tag builds on httpwire v1.0.0-dev.56 and wiregen/v3 v3.0.0-dev.54; take those releases' own steps first.
 
