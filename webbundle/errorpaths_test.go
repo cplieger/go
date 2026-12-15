@@ -139,8 +139,30 @@ func TestBuildErrorsNameNoAbsolutePath(t *testing.T) {
 			},
 		},
 		{
-			name: "SrcMissing", want: []string{"webbundle: Config.Src is not a directory"},
+			name: "SrcMissing", want: []string{"webbundle: Config.Src does not exist"},
 			edit: func(_ *testing.T, c *webbundle.Config) { c.Src = filepath.Join(filepath.Dir(c.Src), "gone") },
+		},
+		{
+			name: "SrcNameTooLong", unix: true, target: syscall.ENAMETOOLONG, want: []string{"webbundle: Config.Src: "},
+			edit: func(_ *testing.T, c *webbundle.Config) { c.Src = filepath.Join(filepath.Dir(c.Src), long, "src") },
+		},
+		{
+			name: "SrcLinkLoop", unix: true, target: syscall.ELOOP, want: []string{"webbundle: Config.Src: "},
+			edit: func(t *testing.T, c *webbundle.Config) {
+				symlink(t, filepath.Dir(c.Src), "loop", "loop")
+				c.Src = filepath.Join(filepath.Dir(c.Src), "loop")
+			},
+		},
+		{
+			name: "SrcIsFile", want: []string{"webbundle: Config.Src is not a directory"},
+			edit: func(_ *testing.T, c *webbundle.Config) { c.Src = filepath.Join(c.Src, "index.html") },
+		},
+		{
+			name: "ForbidItemPackageLinkLoop", unix: true, target: syscall.ELOOP, want: []string{`Forbid item "src" node_modules/src: `},
+			edit: func(t *testing.T, c *webbundle.Config) {
+				symlink(t, c.Src, "src", "node_modules/src")
+				c.Entries[2].Forbid = []string{"src"}
+			},
 		},
 		{
 			name: "OutIsSrc", want: []string{"webbundle: Config.Out and Config.Src overlap"},
@@ -180,6 +202,9 @@ func TestBuildErrorsNameNoAbsolutePath(t *testing.T) {
 func TestBuildStyleErrorsNameNoAbsolutePath(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
+	writeFiles(t, root, files{"file": "x\n"})
 	_, err := webbundle.BuildStyle(webbundle.Stylesheet{Src: filepath.Join(root, "gone"), Path: "a.css"})
+	pathFree(t, err, nil, root, "webbundle: Stylesheet.Src does not exist")
+	_, err = webbundle.BuildStyle(webbundle.Stylesheet{Src: filepath.Join(root, "file"), Path: "a.css"})
 	pathFree(t, err, nil, root, "webbundle: Stylesheet.Src is not a directory")
 }

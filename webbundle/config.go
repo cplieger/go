@@ -123,7 +123,13 @@ func srcDir(field, name string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("webbundle: %s: %w", field, osErr(err))
 	}
-	if info, serr := os.Stat(abs); serr != nil || !info.IsDir() {
+	info, err := os.Stat(abs)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return "", fmt.Errorf("webbundle: %s does not exist", field)
+	case err != nil:
+		return "", fmt.Errorf("webbundle: %s: %w", field, osErr(err))
+	case !info.IsDir():
 		return "", fmt.Errorf("webbundle: %s is not a directory", field)
 	}
 	resolved, err := filepath.EvalSymlinks(abs)

@@ -86,7 +86,11 @@ func keepFile(out string, entries []fs.DirEntry) (string, error) {
 		if !strings.EqualFold(e.Name(), gitignore) {
 			continue
 		}
-		if alias, lerr := os.Lstat(filepath.Join(out, e.Name())); lerr == nil && os.SameFile(info, alias) {
+		alias, lerr := os.Lstat(filepath.Join(out, e.Name()))
+		if lerr != nil {
+			return "", fmt.Errorf("webbundle: Config.Out %s: %w", e.Name(), osErr(lerr))
+		}
+		if os.SameFile(info, alias) {
 			return e.Name(), nil
 		}
 	}

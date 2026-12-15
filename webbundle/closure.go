@@ -409,7 +409,14 @@ func (b *build) srcItem(text, clean string) (it closureItem, found bool, err err
 	case !found:
 		return closureItem{}, false, nil
 	}
-	if first, _, _ := strings.Cut(clean, "/"); !explicit && b.installed(first) {
+	if explicit {
+		return closureItem{text: text, dir: dir}, true, nil
+	}
+	first, _, _ := strings.Cut(clean, "/")
+	switch installed, err := b.installed(first); {
+	case err != nil:
+		return closureItem{}, false, fmt.Errorf("node_modules/%s: %w", first, err)
+	case installed:
 		return closureItem{}, false, fmt.Errorf("is both a path under Src and the package %s; write %q for the path", first, "./"+clean)
 	}
 	return closureItem{text: text, dir: dir}, true, nil
@@ -455,9 +462,16 @@ func (b *build) srcPath(name string) (dir string, found bool, err error) {
 	return rel, true, nil
 }
 
-func (b *build) installed(pkg string) bool {
+// installed reports whether node_modules/<pkg> exists under Src.
+func (b *build) installed(pkg string) (bool, error) {
 	_, err := os.Stat(filepath.Join(b.src, "node_modules", pkg))
-	return err == nil
+	switch {
+	case errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR):
+		return false, nil
+	case err != nil:
+		return false, osErr(err)
+	}
+	return true, nil
 }
 
 // importKind is how an entry's build resolves an import: a script's import
