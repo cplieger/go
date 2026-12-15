@@ -1007,7 +1007,9 @@ func SafeRedirectPolicy(
 // RedirectPolicy returns an http.Client CheckRedirect function that validates
 // each redirect target URL against this policy's allowed schemes and the SSRF
 // host rules. next, if non-nil, is called after validation passes, so callers
-// can chain their own redirect logic.
+// can chain their own redirect logic. Every hop it follows is sent without a
+// Referer header, since net/http fills it with the previous URL, path and
+// query included, or forwards the caller's own.
 func (p URLPolicy) RedirectPolicy(
 	next func(req *http.Request, via []*http.Request) error,
 ) func(req *http.Request, via []*http.Request) error {
@@ -1029,8 +1031,13 @@ func (p URLPolicy) RedirectPolicy(
 			return e
 		}
 		if next != nil {
-			return next(req, via)
+			if err := next(req, via); err != nil {
+				return err
+			}
 		}
+		// net/http set Referer before calling CheckRedirect (net/http/client.go,
+		// Client.do); deleting it after next means no hook puts it back.
+		req.Header.Del("Referer")
 		return nil
 	}
 }

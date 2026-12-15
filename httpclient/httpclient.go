@@ -1175,7 +1175,9 @@ func originKeyOf(u *url.URL) (originKey, bool) {
 // hop. With none of those permissions every redirect is refused. The hop cap
 // is WithMaxHops. Every hard refusal is a [*RedirectRefusedError];
 // WithPreserveMethod(true) instead answers http.ErrUseLastResponse for a hop
-// that would change the method.
+// that would change the method. Every hop it follows, same origin included,
+// is sent without a Referer header, since net/http fills it with the previous
+// URL, path and query included, or forwards the caller's own.
 func RedirectPolicy(opts ...RedirectOption) CheckRedirect {
 	cfg := redirectCfg{}
 	for _, o := range opts {
@@ -1215,12 +1217,20 @@ type resolvedRedirect struct {
 	preserveMethod bool
 }
 
-// check implements the CheckRedirect contract for a resolved policy: it caps
-// hops, refuses a target that is neither allowlisted nor (with sameHost or
-// sameOrigin) the original request's host or origin, refuses a scheme
-// downgrade, and (with preserveMethod) refuses a
-// method-changing hop.
+// check implements the CheckRedirect contract for a resolved policy: it
+// judges the hop and deletes Referer from a hop it follows.
 func (rp *resolvedRedirect) check(req *http.Request, via []*http.Request) error {
+	if err := rp.judge(req, via); err != nil {
+		return err
+	}
+	dropReferer(req)
+	return nil
+}
+
+// judge caps hops, refuses a target that is neither allowlisted nor (with
+// sameHost or sameOrigin) the original request's host or origin, refuses a
+// scheme downgrade, and (with preserveMethod) refuses a method-changing hop.
+func (rp *resolvedRedirect) judge(req *http.Request, via []*http.Request) error {
 	// net/http calls CheckRedirect with every request sent so far in via, so
 	// len(via) is the number of the hop being judged.
 	if len(via) > rp.maxHops {
@@ -1294,6 +1304,12 @@ func (rp *resolvedRedirect) targetAllowed(target, origURL *url.URL) bool {
 	return rp.sameHost && onOrigHost
 }
 
+// dropReferer deletes the Referer header net/http set on req, a hop it is
+// about to send, before CheckRedirect ran (net/http/client.go, Client.do).
+func dropReferer(req *http.Request) {
+	req.Header.Del("Referer")
+}
+
 // isSchemeDowngrade reports whether redirecting from scheme `from` to scheme
 // `to` drops transport security (https -> http), folding ASCII case only. A
 // same-scheme redirect and an http->https upgrade are not downgrades.
@@ -1348,10 +1364,12 @@ var defaultRedirectPolicy = RedirectPolicy(WithSameHost(true))
 // across a redirect, so it would leak) and an http->https upgrade is allowed.
 // It delegates to RedirectPolicy(WithSameHost(true)), with one addition: a
 // call with an empty via chain (which net/http never produces — via always
-// carries at least the original request) is allowed rather than refused. Use
-// RedirectPolicy for a custom allowlist or a higher hop cap (WithMaxHops).
+// carries at least the original request) is allowed rather than refused, and
+// sent without a Referer header as every followed hop is. Use RedirectPolicy
+// for a custom allowlist or a higher hop cap (WithMaxHops).
 func DefaultRedirectPolicy(req *http.Request, via []*http.Request) error {
 	if len(via) == 0 {
+		dropReferer(req)
 		return nil
 	}
 	return defaultRedirectPolicy(req, via)
