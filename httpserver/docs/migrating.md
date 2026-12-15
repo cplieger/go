@@ -4,7 +4,7 @@ This page lists, newest first, what each breaking change of httpserver changed a
 
 ## A panic line's stack reads one frame per line
 
-The `stack` field of every panic line, from `Recoverer`, its panic hook's and its responder's failures, the four `Logging` hooks and imagecache's `Fetch`, now reads one `function file:line` line per frame, such as `example.com/app.(*Store).Put store.go:42`, with no `runtime` frame. Each frame used to take a function line and a tab-indented `file:line` line. The shape comes from `slogx.PanicAttrs` in `github.com/cplieger/go/slogx` `v1.2.0-dev.6`, which httpserver now requires. One edit:
+The `stack` field of every panic line, from `Recoverer`, its panic hook's and its responder's failures, the four `Logging` hooks and imagecache's `Fetch`, now reads one `function file:line` line per frame, such as `example.com/app.(*Store).Put store.go:42`, with no `runtime` frame. Each frame used to take a function line and a tab-indented `file:line` line. The shape comes from `slogx.PanicAttrs` in `github.com/cplieger/go/slogx` `v1.2.0-dev.6`, which httpserver now requires. Your build now selects that slogx, so every other `slogx.PanicAttrs` line in it, callgate's and your own included, takes the same shape. One edit:
 
 1. If a log query, alert or test of yours reads the stack line by line, read the new shape. The raw `debug.Stack()` a `WithPanicHook` callback receives is unchanged.
 

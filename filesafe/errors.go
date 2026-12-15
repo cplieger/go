@@ -294,11 +294,11 @@ type WriteError struct {
 	Phase WritePhase
 }
 
-// Error renders "filesafe: <phase>: <reason>", where reason is the operating
-// system's own (osreason.Reason). It renders neither the name nor the cause's own
-// text, which in most phases is an *fs.PathError's or *os.LinkError's and
-// names the path. A zero WriteError renders "no cause" and a cause carrying no
-// errno "no operating system reason".
+// Error renders "filesafe: <phase>: <reason>", where reason is the text of the
+// first syscall.Errno in the cause's tree. It renders neither the name nor the
+// cause's own text, which in most phases is an *fs.PathError's or
+// *os.LinkError's and names the path. A zero WriteError renders "no cause" and
+// a cause carrying no errno "no operating system reason".
 func (e *WriteError) Error() string {
 	msg := "filesafe: " + e.Phase.String()
 	cause := e.cause.unwrap()

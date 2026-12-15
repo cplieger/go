@@ -1,6 +1,5 @@
 // Package osreason is filesafe's copy of slogx.Reason, kept because filesafe
-// imports no other module of this repository. Being internal, code outside
-// the module cannot import it.
+// imports no other module of this repository.
 package osreason
 
 import (
