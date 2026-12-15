@@ -1386,11 +1386,11 @@ func refuseProtocols(ctx context.Context, tr *http.Transport, logger *slog.Logge
 // SafeTransport returns an *http.Transport hardened against SSRF and DNS
 // rebinding; set a proxy with [WithProxy], since Proxy and the registered
 // "http" and "https" protocols hold the [WithURLPolicy] check. Its dials read
-// its Protocols and, under WithProxy, TLS fields, and Clone drops the check:
-// call SafeTransport again. Its HTTP2 PING window closes a silent connection
-// 13 s after its last frame: only a request whose deadline is above 13 s fails
-// with client connection lost before its header timeout, so a retry dials a
-// new connection. Lowering ResponseHeaderTimeout means lowering HTTP2's timeouts.
+// its Protocols and, under WithProxy, TLS fields, and a Clone skips the check
+// on a reused HTTP/2 connection: call SafeTransport again. Its HTTP2 PING
+// closes a silent connection 13 s after its last frame, before the 15 s header
+// timeout, so a request whose deadline is above 13 s fails fast and a retry
+// dials anew. Lowering ResponseHeaderTimeout means lowering HTTP2's timeouts.
 func SafeTransport(opts ...TransportOption) *http.Transport {
 	cfg := transportConfig{
 		policy: isPublicAddr,
