@@ -2,6 +2,7 @@ package kirocli
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 )
@@ -21,7 +22,12 @@ const (
 	RunStateName = "workflow-state.json"
 )
 
-var errZeroSessionID = errors.New("kirocli: zero session id")
+var (
+	errZeroSessionID = errors.New("kirocli: zero session id")
+	errLinkedBucket  = errors.New("kirocli: session bucket is a link")
+	errLinkedSession = errors.New("kirocli: session entry is a link")
+	errSessionNotDir = errors.New("kirocli: session entry is not a directory")
+)
 
 // SessionDir returns bucketDir/id, the session's directory in one bucket. It refuses the zero id.
 func SessionDir(bucketDir string, id SessionID) (string, error) {
@@ -32,9 +38,9 @@ func SessionDir(bucketDir string, id SessionID) (string, error) {
 }
 
 // SessionDirs returns sessionsDir/<bucket>/id for every bucket holding a directory named id, in bucket name order, as
-// kiro-cli finds a session. A bucket and a session directory are each a real directory, not a link, and [CLIDirName]
-// is not a bucket; an entry Lstat cannot read is passed over. It refuses the zero id, and its only other error is the
-// store's listing.
+// kiro-cli finds a session. A store entry that is neither a directory nor a link, [CLIDirName], and a bucket where
+// Lstat finds nothing at id are skipped. Anything else returns an error and no list: a linked bucket, a link or another
+// non-directory at id, or a failure to list the store or Lstat id. It refuses the zero id.
 func SessionDirs(sessionsDir string, id SessionID) ([]string, error) {
 	if id == (SessionID{}) {
 		return nil, errZeroSessionID
@@ -45,11 +51,26 @@ func SessionDirs(sessionsDir string, id SessionID) ([]string, error) {
 	}
 	var out []string
 	for _, b := range buckets {
-		if !b.IsDir() || b.Name() == CLIDirName {
+		if b.Name() == CLIDirName {
+			continue
+		}
+		if b.Type()&fs.ModeSymlink != 0 {
+			return nil, errLinkedBucket
+		}
+		if !b.IsDir() {
 			continue
 		}
 		p := filepath.Join(sessionsDir, b.Name(), id.s)
-		if fi, err := os.Lstat(p); err == nil && fi.IsDir() {
+		fi, err := os.Lstat(p)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+		case err != nil:
+			return nil, fail("session entry unreadable", err)
+		case fi.Mode()&fs.ModeSymlink != 0:
+			return nil, errLinkedSession
+		case !fi.IsDir():
+			return nil, errSessionNotDir
+		default:
 			out = append(out, p)
 		}
 	}

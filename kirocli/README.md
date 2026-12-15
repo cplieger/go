@@ -62,13 +62,13 @@ entries, err := os.ReadDir(root)
 ## API
 
 - `SessionID` is a checked id, built only by `ParseSessionID`. Its zero value is refused everywhere.
-- `SessionIDPrefix` is `sess_`, for a cheap name filter before the check.
+- `SessionIDPrefix` is `sess_`, a cheap name filter before the check.
 - `SessionsDirName`, `CLIDirName`, `WorkflowsDirName`, `SessionRecordName` and `RunStateName` name the store's layout.
-- `SessionDir` returns a session's directory in one bucket, and `SessionDirs` finds it in every bucket, `cli` and links excluded.
+- `SessionDir` returns a session's directory in one bucket. `SessionDirs` finds it in every bucket but `cli`, failing on a link, non-directory or unreadable path.
 - `SessionRecord` holds a record's `ID`, `Title`, `WorkflowID` and `WorkspacePaths`.
 - `DecodeSessionRecord` decodes a record and checks its `id`, leaving any other field zero when its member has another type. `ReadSessionRecord` reads one from an absolute session directory, at most `MaxSessionRecordBytes`, and a missing record matches `fs.ErrNotExist`.
 - `Env` holds `HOME`, `XDG_DATA_HOME` and `KIRO_RUNTIME_DIR`, and `EnvFromOS` reads them.
-- `Env.DataDir` returns `$XDG_DATA_HOME/kiro-cli` when that is absolute, else `$HOME/.local/share/kiro-cli`, as kiro-cli does.
+- `Env.DataDir` returns `$XDG_DATA_HOME/kiro-cli` when that is absolute, else `$HOME/.local/share/kiro-cli`.
 - `Env.RuntimeRoot` returns an absolute `KIRO_RUNTIME_DIR`, else `lib/kiro-cli` under the binary's prefix when that is a directory, else the data directory's `runtime`.
 
 The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/kirocli).

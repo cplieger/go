@@ -32,6 +32,19 @@ func mkdir(t *testing.T, parts ...string) string {
 	return p
 }
 
+// requireDoubt checks that SessionDirs returns an error naming neither the store nor the id, and no list.
+func requireDoubt(t *testing.T, store string, id kirocli.SessionID) error {
+	t.Helper()
+	got, err := kirocli.SessionDirs(store, id)
+	if err == nil || got != nil {
+		t.Fatalf("SessionDirs = %q, %v; want an error and no list", got, err)
+	}
+	if msg := err.Error(); strings.Contains(msg, store) || strings.Contains(msg, id.String()) {
+		t.Errorf("error %q holds the path or the id", msg)
+	}
+	return err
+}
+
 func TestSessionDir(t *testing.T) {
 	t.Run("joins the id below the bucket", func(t *testing.T) {
 		bucket := filepath.Join("home", ".kiro", kirocli.SessionsDirName, "1eb541da4f91b9f3")
@@ -60,15 +73,21 @@ func TestSessionDirs(t *testing.T) {
 			t.Errorf("SessionDirs = %q, %v; want %q", got, err, []string{a, b})
 		}
 	})
-	t.Run("skips an entry that is not a directory", func(t *testing.T) {
+	t.Run("skips a bucket without the session", func(t *testing.T) {
 		store := t.TempDir()
-		if err := os.WriteFile(filepath.Join(mkdir(t, store, "bucket"), liveID), nil, 0o600); err != nil {
-			t.Fatal(err)
-		}
+		mkdir(t, store, "bucket")
 		got, err := kirocli.SessionDirs(store, id)
-		if err != nil || len(got) != 0 {
+		if err != nil || got != nil {
 			t.Errorf("SessionDirs = %q, %v; want none", got, err)
 		}
+	})
+	t.Run("reports a file at the session path", func(t *testing.T) {
+		store := t.TempDir()
+		mkdir(t, store, "a-bucket", liveID)
+		if err := os.WriteFile(filepath.Join(mkdir(t, store, "b-bucket"), liveID), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		requireDoubt(t, store, id)
 	})
 	t.Run("skips the cli directory and files in the store", func(t *testing.T) {
 		store := t.TempDir()

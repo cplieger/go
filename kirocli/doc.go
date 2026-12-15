@@ -11,8 +11,9 @@
 //	<kiro home>/sessions/cli/
 //
 // where a bucket is one directory per workspace and cli holds sidecar files. [SessionDirs] finds a session in every
-// bucket, skipping a linked bucket or session directory. [ReadSessionRecord] reads a session's record, refusing a
-// linked session directory and a linked or non-regular session.json; it does not check the bucket.
+// bucket and returns an error for anything it cannot confirm absent, a link included. [ReadSessionRecord] reads a
+// session's record, refusing a linked session directory and a linked or non-regular session.json; it does not check
+// the bucket.
 //
 // [Env] resolves kiro-cli's data directory and its runtime root on Linux, in the order kiro-cli tries them.
 //
