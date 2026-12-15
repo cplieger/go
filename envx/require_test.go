@@ -194,7 +194,7 @@ func TestSecret_failure_classes_are_nameable(t *testing.T) {
 		},
 		"blank content keeps its own sentinel": {
 			path: blank,
-			want: ErrBlankSecretFile,
+			want: ErrBlankSecret,
 		},
 		"an absent file is an OS failure": {
 			path: filepath.Join(dir, "nope"),

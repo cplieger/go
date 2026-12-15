@@ -1,0 +1,86 @@
+package envx
+
+import (
+	"strconv"
+	"testing"
+	"testing/fstest"
+)
+
+// invisibleValues are values with no visible character, one per class the
+// refusal covers: whitespace, format characters (Unicode Cf, a byte-order mark
+// among them) and variation selectors, alone and mixed.
+var invisibleValues = map[string]string{
+	"a space":                       " ",
+	"a tab and a newline":           "\t\n",
+	"a no-break space":              "\u00a0",
+	"an ideographic space":          "\u3000",
+	"a byte-order mark":             "\ufeff",
+	"a zero-width space":            "\u200b",
+	"a zero-width joiner":           "\u200d",
+	"a soft hyphen":                 "\u00ad",
+	"a variation selector":          "\ufe0f",
+	"a supplementary variation sel": "\U000E0100",
+	"a BOM, a selector and a space": "\ufeff\ufe0e ",
+}
+
+// TestSecret_invisible_value_is_refused_on_both_channels pins that a secret
+// with no visible character is ErrBlankSecret whether it arrives in KEY or in
+// the file KEY_FILE names, through Secret and OptionalSecret alike.
+func TestSecret_invisible_value_is_refused_on_both_channels(t *testing.T) {
+	const key Key = "ENVX_BLANK"
+	for name, value := range invisibleValues {
+		channels := map[string]Source{
+			"KEY": {Lookup: mapLookup(map[string]string{"ENVX_BLANK": value})},
+			"KEY_FILE": {
+				Lookup: mapLookup(map[string]string{"ENVX_BLANK_FILE": "token"}),
+				Open:   (&fakeOpener{files: fstest.MapFS{"token": {Data: []byte(value)}}}).Open,
+			},
+		}
+		for channel, src := range channels {
+			t.Run(channel+": "+name, func(t *testing.T) {
+				v, err := src.Secret(key)
+				assertSecretErr(t, err, ErrBlankSecret)
+				if !v.IsZero() {
+					t.Errorf("Secret = %q, want the zero Secret", v.Reveal())
+				}
+				ov, ok, oerr := src.OptionalSecret(key)
+				assertSecretErr(t, oerr, ErrBlankSecret)
+				if ok || !ov.IsZero() {
+					t.Errorf("OptionalSecret = (%q, %v), want (zero, false)", ov.Reveal(), ok)
+				}
+			})
+		}
+	}
+}
+
+// TestSecret_visible_value_is_returned_verbatim pins that a value with one
+// visible character keeps every byte on KEY, padding and invisible characters
+// included, and on the file channel loses only one trailing line ending.
+func TestSecret_visible_value_is_returned_verbatim(t *testing.T) {
+	const key Key = "ENVX_PAD"
+	for _, value := range []string{" tok ", "\ttok\t", "\ufefftok", "tok\u200b", "\u00a0x\u00a0", "x\ufe0f", "  .  "} {
+		t.Run("KEY: "+strconv.Quote(value), func(t *testing.T) {
+			v, err := Source{Lookup: mapLookup(map[string]string{"ENVX_PAD": value})}.Secret(key)
+			if err != nil || v.Reveal() != value {
+				t.Errorf("Secret = (%q, %v), want (%q, nil)", v.Reveal(), err, value)
+			}
+		})
+		t.Run("KEY_FILE: "+strconv.Quote(value), func(t *testing.T) {
+			o := &fakeOpener{files: fstest.MapFS{"token": {Data: []byte(value + "\n")}}}
+			v, err := Source{Lookup: mapLookup(map[string]string{"ENVX_PAD_FILE": "token"}), Open: o.Open}.Secret(key)
+			if err != nil || v.Reveal() != value {
+				t.Errorf("Secret = (%q, %v), want (%q, nil)", v.Reveal(), err, value)
+			}
+		})
+	}
+}
+
+// TestSecret_blank_KEY_error_names_its_fix pins the refusal's text: it names
+// KEY and the fix by variable, never the value.
+func TestSecret_blank_KEY_error_names_its_fix(t *testing.T) {
+	_, err := Source{Lookup: mapLookup(map[string]string{"ENVX_BLANK": "\ufeff"})}.Secret("ENVX_BLANK")
+	want := "secret ENVX_BLANK: secret is blank (no visible character); set ENVX_BLANK to the secret, or ENVX_BLANK_FILE to its file's path"
+	if err == nil || err.Error() != want {
+		t.Errorf("err = %v, want %q", err, want)
+	}
+}

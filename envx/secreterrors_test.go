@@ -58,7 +58,7 @@ func TestSecret_errors_never_carry_the_KEY_FILE_path(t *testing.T) {
 		},
 		"a blank file": {
 			path: func(t *testing.T) string { return writeSecretFile(t, dir, "canary-blank", " \n") },
-			want: ErrBlankSecretFile,
+			want: ErrBlankSecret,
 		},
 	}
 	if fifo := filepath.Join(dir, "canary-fifo"); mkfifoForTest(fifo) == nil {
@@ -426,7 +426,7 @@ func TestSecret_injected_Open_closes_every_file_it_opened(t *testing.T) {
 	}
 	for name, want := range map[string]error{
 		"token": nil,
-		"blank": ErrBlankSecretFile,
+		"blank": ErrBlankSecret,
 		"big":   ErrSecretFileTooLarge,
 		"dir":   ErrSecretFileUnreadable,
 	} {

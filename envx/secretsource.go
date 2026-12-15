@@ -4,16 +4,30 @@ import (
 	"errors"
 	"log/slog"
 	"strings"
+	"unicode"
 
 	"github.com/cplieger/go/masked"
 	"github.com/cplieger/go/pathinside"
 )
 
-// ErrBlankSecretFile is returned by the secret calls when KEY_FILE names a
-// readable file that is empty or whitespace only: a broken mount, not a
-// secret. It is not a *MissingError, so a caller's default never hides a mount
-// the operator did configure.
-var ErrBlankSecretFile = errors.New("envx: secret file is blank")
+// ErrBlankSecret is returned by the secret calls when KEY, or the file
+// KEY_FILE names, holds no visible character: only whitespace, format
+// characters such as a byte-order mark, and variation selectors. Such a value
+// is a broken mount or a paste nobody can type, not a secret. It is not a
+// *MissingError, so a caller's default never hides a value the operator did
+// set.
+var ErrBlankSecret = errors.New("envx: secret is blank")
+
+// invisible reports whether s holds no visible character. Visible content is
+// returned as set, padding included, so a caller can still judge it.
+func invisible(s string) bool {
+	for _, c := range s {
+		if !unicode.IsSpace(c) && !unicode.Is(unicode.Cf, c) && !unicode.Is(unicode.Variation_Selector, c) {
+			return false
+		}
+	}
+	return true
+}
 
 // secretFileKey names key's companion path variable.
 func secretFileKey(key Key) Key {
@@ -92,6 +106,9 @@ func (s Source) readSecret(key Key, required bool) (value masked.Secret, source 
 		return masked.Secret{}, SecretSourceNone, false, &MissingError{Key: key, fix: "set " + string(key) + " or " + string(r.fileKey())}
 	case v == "" && path == "" && !required:
 		return masked.Secret{}, SecretSourceNone, false, nil
+	case !pathSet && invisible(v):
+		return masked.Secret{}, SecretSourceEnv, false, r.failKey(ErrBlankSecret, "secret is blank (no visible character)",
+			"set "+string(key)+" to the secret, or "+string(r.fileKey())+" to its file's path")
 	case !pathSet:
 		return masked.NewSecret(v), SecretSourceEnv, true, nil
 	}
@@ -103,10 +120,9 @@ func (s Source) readSecret(key Key, required bool) (value masked.Secret, source 
 		return masked.Secret{}, SecretSourceFile, false, err
 	}
 	content := string(data)
-	// Blankness is judged on the trimmed content; the value keeps every byte
-	// but one trailing line ending.
-	if strings.TrimSpace(content) == "" {
-		return masked.Secret{}, SecretSourceFile, false, r.fail(ErrBlankSecretFile, "secret file is blank", r.pointFile("a file holding the secret"))
+	if invisible(content) {
+		return masked.Secret{}, SecretSourceFile, false, r.fail(ErrBlankSecret, "secret file is blank (no visible character)",
+			r.pointFile("a file holding the secret"))
 	}
 	return masked.NewSecret(trimTrailingLineEnding(content)), SecretSourceFile, true, nil
 }

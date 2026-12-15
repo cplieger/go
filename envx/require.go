@@ -47,7 +47,7 @@ const MaxSecretFileBytes = 1 << 20
 
 // The failure classes of a present KEY_FILE, matched with errors.Is. Every
 // error the secret calls return for one wraps exactly one of them or
-// ErrBlankSecretFile, so a caller can say why the file failed without matching
+// ErrBlankSecret, so a caller can say why the file failed without matching
 // error text.
 var (
 	// ErrBlankSecretFilePath means KEY_FILE was present but empty or
@@ -119,6 +119,12 @@ func (r secretRead) fail(class error, detail, fix string, reasons ...error) erro
 	}
 }
 
+// failKey reports r's KEY holding a value envx refuses, as fail does for
+// KEY_FILE, never with the value.
+func (r secretRead) failKey(class error, detail, fix string) error {
+	return &classifiedError{class: class, msg: "secret " + string(r.key) + ": " + detail + "; " + fix}
+}
+
 // pointFile is the fix for a KEY_FILE naming a file envx cannot use.
 func (r secretRead) pointFile(file string) string {
 	return "point " + string(r.fileKey()) + " at " + file
@@ -165,11 +171,13 @@ func reasonsIn(err error) []error {
 // beside a set KEY_FILE logs envx.secret.key_ignored once at WARN through
 // slog's default logger, naming both variables. The secret is the file it
 // names, read through one handle, capped at MaxSecretFileBytes, minus one
-// trailing line ending; a blank KEY_FILE is ErrBlankSecretFilePath, a blank
-// file ErrBlankSecretFile. Otherwise it is KEY as set, and an unset or empty
-// KEY is a *MissingError, the only absence; every error returns the zero
-// Secret, so check the error first. Errors never name the path or the content.
-// KEY and KEY_FILE are read once each, before any open ([Source.Lookup]).
+// trailing line ending; a blank KEY_FILE is ErrBlankSecretFilePath. Otherwise
+// it is KEY as set, and an unset or empty KEY is a *MissingError, the only
+// absence. A value with no visible character, from either channel, is
+// ErrBlankSecret; visible content comes back verbatim, padding included. Every
+// error returns the zero Secret and ends with its fix, naming variables, never
+// the path or the content. KEY and KEY_FILE are read once each, before any
+// open ([Source.Lookup]).
 func Secret(key Key) (masked.Secret, error) {
 	return Source{}.Secret(key)
 }

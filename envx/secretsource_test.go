@@ -147,8 +147,8 @@ func TestSecretWithSource_resolves_every_KEY_FILE_state(t *testing.T) {
 		{name: "KEY_FILE a tab and a newline", c: secretCase{keyFile: present("\t\n")}, want: blankPath},
 		{name: "KEY_FILE a no-break space", c: secretCase{keyFile: present("\u00a0")}, want: blankPath},
 		{name: "KEY_FILE names a secret", c: secretCase{file: content("from-file\n")}, want: want{value: "from-file", source: SecretSourceFile}},
-		{name: "KEY_FILE names an empty file", c: secretCase{file: content("")}, want: want{source: SecretSourceFile, err: ErrBlankSecretFile}},
-		{name: "KEY_FILE names a whitespace file", c: secretCase{file: content(" \n\t")}, want: want{source: SecretSourceFile, err: ErrBlankSecretFile}},
+		{name: "KEY_FILE names an empty file", c: secretCase{file: content("")}, want: want{source: SecretSourceFile, err: ErrBlankSecret}},
+		{name: "KEY_FILE names a whitespace file", c: secretCase{file: content(" \n\t")}, want: want{source: SecretSourceFile, err: ErrBlankSecret}},
 	}
 	check := func(t *testing.T, got resolved, w want) {
 		t.Helper()
@@ -329,7 +329,7 @@ func TestSecretWithSource_trailing_CR_is_kept_by_two_spellings(t *testing.T) {
 	}
 }
 
-// ErrBlankSecretFile exists: a caller with an explicit opt-in for running without a
+// ErrBlankSecret exists: a caller with an explicit opt-in for running without a
 // secret has to apply that policy identically to both channels, and it can only do so if
 // "the file you mounted is blank" is distinguishable from "the file is unusable" WITHOUT
 // matching this package's error text.
@@ -339,7 +339,7 @@ func TestSecretWithSource_blank_file_is_a_distinct_sentinel(t *testing.T) {
 	t.Setenv("ENVX_SWS_FILE", p)
 
 	_, src, err := SecretWithSource("ENVX_SWS")
-	assertSecretErr(t, err, ErrBlankSecretFile)
+	assertSecretErr(t, err, ErrBlankSecret)
 	if src != SecretSourceFile {
 		t.Errorf("source = %q, want %q even on the error path", src, SecretSourceFile)
 	}
@@ -404,6 +404,7 @@ func secretStates(t *testing.T) map[string]func(t *testing.T, key Key) {
 		"an absent file":     set(present("from-env"), present(filepath.Join(dir, "nope"))),
 		"a directory":        set(present("from-env"), present(dir)),
 		"a blank file":       set(present("from-env"), present(blank)),
+		"a blank KEY":        set(present(" \ufeff"), envVar{}),
 		"a file over 1 MiB":  set(present("from-env"), present(big)),
 		"KEY_FILE alone set": set(envVar{}, present(readable)),
 	}
@@ -482,12 +483,12 @@ func TestSecret_missing_names_KEY(t *testing.T) {
 	}
 }
 
-// TestSecret_KEY_channel_keeps_every_byte pins that KEY is the secret as set:
-// nothing is trimmed, so a whitespace-only KEY is a value, not absence, and a
-// caller that refuses edge whitespace sees the bytes it must judge.
+// TestSecret_KEY_channel_keeps_every_byte pins that a visible KEY is the
+// secret as set: nothing is trimmed, so a caller that refuses edge whitespace
+// sees the bytes it must judge.
 func TestSecret_KEY_channel_keeps_every_byte(t *testing.T) {
 	const key Key = "ENVX_RAW"
-	for _, value := range []string{"   ", "\t", " tok ", "tok\n", "\ntok", "tok\r\n"} {
+	for _, value := range []string{" tok ", "\ttok", "tok\n", "\ntok", "tok\r\n", "\ufefftok"} {
 		for _, mode := range secretModes {
 			t.Run(mode+": "+strconv.Quote(value), func(t *testing.T) {
 				got := resolveIn(t, mode, key, secretCase{key: present(value)})
