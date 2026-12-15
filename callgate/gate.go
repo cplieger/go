@@ -40,12 +40,11 @@ type Gate struct {
 	records chan struct{} // the records lock: see lockRecords
 	// unstored is each refusal kept off in memory while its record is
 	// written, and after a failed write until Probe or Forget clears it.
-	unstored  map[[32]byte]*disableSave
-	logger    *slog.Logger
-	ends      *time.Timer          // fires at published.Until, which is a change too
-	group     *group               // nil outside a group
-	holds     map[string]time.Time // by pool; "" holds the whole service
-	published State
+	unstored map[[32]byte]*disableSave
+	logger   *slog.Logger
+	ends     *time.Timer          // fires at published.Until, which is a change too
+	group    *group               // nil outside a group
+	holds    map[string]time.Time // by pool; "" holds the whole service
 	// name keys the log lines and the observer's calls: Service, or the key
 	// for a gate of a Set.
 	name string
@@ -61,6 +60,7 @@ type Gate struct {
 	// cool is the Transient cooldown: its end, its step on the curve, the
 	// failures inside the window and the last one's cause.
 	cool        cooling
+	published   State
 	holdStep    int // the whole-service curve's step
 	classifying int
 	// obs is read-held while an observer runs, so leaving the Set waits
@@ -75,14 +75,15 @@ type Gate struct {
 }
 
 // credState is one credential's memory; disabled mirrors a stored record
-// whose fingerprint matches it, and reason is that record's Reason.
+// whose fingerprint matches it, and cause is that record's.
 type credState struct {
-	authUntil time.Time
-	reason    string
-	failures  int
-	key       [32]byte
-	checked   bool // Bind or a call compared it with the stored records
-	disabled  bool
+	authUntil  time.Time
+	cause      disableCause
+	failures   int
+	waitStatus int // the status of the refusal that started authUntil
+	key        [32]byte
+	checked    bool // Bind or a call compared it with the stored records
+	disabled   bool
 }
 
 // Binding is one credential bound to a gate.
@@ -122,6 +123,8 @@ type State struct {
 	Until  time.Time
 	Health Health
 	Code   StateCode
+	// Reason is the row's display text, never something to match: switch
+	// on Code, Disable and Status.
 	Reason string
 	// Group names the group whose hold this is, empty for the gate's own.
 	Group string
@@ -130,6 +133,13 @@ type State struct {
 	Pools []PoolState
 	// rest is the row of a pool with no hold or cap of its own.
 	rest PoolState
+	// Disable is why a credential_disabled credential went off, zero in
+	// every other state.
+	Disable DisableReason
+	// Status is the HTTP status of the answer that turned a
+	// credential_disabled credential off, or of the refusal that started a
+	// credential_wait; 0 in every other state, or when that answer had none.
+	Status int
 }
 
 // PoolState is one pool's row: what holds it, coded as State is (held, or
@@ -319,11 +329,11 @@ func (g *Gate) lookup(key [32]byte) *credState {
 	return nil
 }
 
-// setDisabled makes key's mirror match a stored record with reason, or
-// none when off.
-func (g *Gate) setDisabled(key [32]byte, on bool, reason string) {
+// setDisabled makes key's mirror match a stored record with cause, or none
+// when off.
+func (g *Gate) setDisabled(key [32]byte, on bool, cause disableCause) {
 	if c := g.lookup(key); c != nil {
-		c.disabled, c.reason = on, reason
+		c.disabled, c.cause = on, cause
 	}
 }
 
@@ -381,17 +391,17 @@ func (g *Gate) summaryAt(now time.Time) State {
 	latest := g.lookup(g.latest)
 	switch s := g.unstored[g.latest]; {
 	case s != nil:
-		reason := "the credential was " + s.reason
+		reason := s.cause.text()
 		if s.failed {
 			reason += " (not stored)"
 		}
-		return State{Health: HealthDisabled, Code: StateCredentialDisabled, Reason: reason}
+		return State{Health: HealthDisabled, Code: StateCredentialDisabled, Reason: reason, Disable: s.cause.reason, Status: s.cause.status}
 	case latest != nil && latest.disabled:
-		return State{Health: HealthDisabled, Code: StateCredentialDisabled, Reason: "the credential was " + latest.reason}
+		return State{Health: HealthDisabled, Code: StateCredentialDisabled, Reason: latest.cause.text(), Disable: latest.cause.reason, Status: latest.cause.status}
 	case g.cool.until.After(now):
 		return State{Health: HealthDegraded, Code: StateUnreachable, Until: g.cool.until, Reason: g.cool.reason(g.cfg.Service)}
 	case latest != nil && latest.authUntil.After(now):
-		return State{Health: HealthDegraded, Code: StateCredentialWait, Until: latest.authUntil, Reason: "the credential was refused; retrying after a wait"}
+		return State{Health: HealthDegraded, Code: StateCredentialWait, Until: latest.authUntil, Reason: "the credential was refused; retrying after a wait", Status: latest.waitStatus}
 	}
 	pool, until := g.latestHold(now)
 	if gu := g.groupHold(now); !gu.IsZero() && !gu.Before(until) {
@@ -414,7 +424,7 @@ func (g *Gate) summaryAt(now time.Time) State {
 // and unlock delivers it.
 func (g *Gate) publish(now time.Time) {
 	s := g.stateAt(now)
-	if old := g.published; samePool(stateRow(&s), stateRow(&old)) && samePool(s.rest, old.rest) && slices.EqualFunc(s.Pools, old.Pools, samePool) {
+	if sameState(&s, &g.published) {
 		return
 	}
 	g.published = s
@@ -432,6 +442,12 @@ func (g *Gate) publish(now time.Time) {
 		}
 	}
 	g.armEnd(next.Sub(now))
+}
+
+// sameState reports whether two states the gate built read alike, so
+// publish queues only a change.
+func sameState(a, b *State) bool {
+	return samePool(stateRow(a), stateRow(b)) && a.Disable == b.Disable && a.Status == b.Status && samePool(a.rest, b.rest) && slices.EqualFunc(a.Pools, b.Pools, samePool)
 }
 
 // stateRow is s's summary as a row, for samePool.

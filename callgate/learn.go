@@ -257,21 +257,37 @@ func (g *Gate) refused(b *Binding, a Answer) *disableSave {
 	var s *disableSave
 	switch {
 	case a.Attributed:
-		s = g.disable(b, c, refusalReason("refused", a))
+		s = g.disable(b, c, disableCause{DisableRefused, a.Status})
 	case n < maxAuthFailures:
-		c.failures, c.authUntil = n, now.Add(authCooldowns[n-1])
+		c.failures, c.authUntil, c.waitStatus = n, now.Add(authCooldowns[n-1]), a.Status
 	default:
-		s = g.disable(b, c, refusalReason("refused "+strconv.Itoa(maxAuthFailures)+" times", a))
+		s = g.disable(b, c, disableCause{DisableRepeated, a.Status})
 	}
 	g.publish(now)
 	return s
 }
 
-// refusalReason is a record's Reason, built from the answer's status alone:
-// the upstream's text never reaches the record.
-func refusalReason(what string, a Answer) string {
-	if a.Status != 0 {
-		what += ": answered " + strconv.Itoa(a.Status)
+// disableCause is why a credential went off and the status of the answer
+// that turned it off: a Record's Reason and Status. The upstream's text never
+// reaches it.
+type disableCause struct {
+	reason DisableReason
+	status int
+}
+
+// text is c as State.Reason words it.
+func (c disableCause) text() string {
+	var what string
+	switch c.reason {
+	case DisableRefused:
+		what = "the credential was refused"
+	case DisableRepeated:
+		what = "the credential was refused " + strconv.Itoa(maxAuthFailures) + " times"
+	default:
+		what = "the credential was disabled"
+	}
+	if c.status != 0 {
+		what += ": answered " + strconv.Itoa(c.status)
 	}
 	return what
 }

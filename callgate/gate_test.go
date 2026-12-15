@@ -352,15 +352,16 @@ func TestRefusalLadder(t *testing.T) {
 	})
 	inBubble(t, "reason_names_cause", func(t *testing.T) {
 		st := newStore()
-		b := newGate(t, st).Bind(t.Context(), secret("key-a"))
+		g := newGate(t, st)
+		b := g.Bind(t.Context(), secret("key-a"))
 		body := &upErr{msg: `401 {"error":"bad key key-a in header"}`, a: callgate.Answer{Kind: callgate.Refused, Attributed: true, Status: http.StatusUnauthorized}}
 		_ = b.Call(t.Context(), callgate.Person, returns(body))
 		rec, _ := st.record(t)
-		if !strings.Contains(rec.Reason, "401") {
-			t.Errorf("reason %q names no status", rec.Reason)
+		if rec.Reason != callgate.DisableRefused || rec.Status != http.StatusUnauthorized {
+			t.Errorf("record = %v %d, want refused 401", rec.Reason, rec.Status)
 		}
-		if strings.Contains(rec.Reason, "key-a") || strings.Contains(rec.Reason, "header") || len(rec.Reason) > 256 {
-			t.Errorf("reason %q carries the upstream's text or passes 256 bytes", rec.Reason)
+		if s := g.State(); s.Reason != "the credential was refused: answered 401" {
+			t.Errorf("State reason = %q, want the gate's own wording, not the upstream's text", s.Reason)
 		}
 	})
 }

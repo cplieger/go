@@ -2,6 +2,7 @@ package callgate_test
 
 import (
 	"context"
+	"net/http"
 	"runtime"
 	"slices"
 	"strings"
@@ -39,7 +40,7 @@ func (o *observed) got() []callgate.StateCode {
 func TestBindReportsStoredDisable(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		st := newStore()
-		st.recs[service] = []callgate.Record{{At: time.Now(), Fingerprint: "fp:key-x", Reason: "refused"}}
+		st.recs[service] = []callgate.Record{{At: time.Now(), Fingerprint: "fp:key-x", Reason: callgate.DisableRefused, Status: http.StatusUnauthorized}}
 		var obs observed
 		g := newGate(t, st, obs.observe)
 		g.Bind(t.Context(), secret("key-x"))
@@ -90,7 +91,7 @@ func TestBindStoreReadFails(t *testing.T) {
 func TestBindCanceledContext(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		st := newStore()
-		st.recs[service] = []callgate.Record{{At: time.Now(), Fingerprint: "fp:key-x", Reason: "refused"}}
+		st.recs[service] = []callgate.Record{{At: time.Now(), Fingerprint: "fp:key-x", Reason: callgate.DisableRefused, Status: http.StatusUnauthorized}}
 		logs, buf := logTo()
 		g := newGate(t, st, logs)
 		ctx, cancel := context.WithCancel(t.Context())
@@ -163,7 +164,7 @@ func TestBindReplacedCredential(t *testing.T) {
 // goroutine, whether it passes, fails on the store or meets an ended ctx.
 func TestBindStartsNoGoroutine(t *testing.T) {
 	st := newStore()
-	st.recs[service] = []callgate.Record{{At: time.Now(), Fingerprint: "fp:key-x", Reason: "refused"}}
+	st.recs[service] = []callgate.Record{{At: time.Now(), Fingerprint: "fp:key-x", Reason: callgate.DisableRefused, Status: http.StatusUnauthorized}}
 	failing := newStore()
 	failing.fault(&failing.readErr, errBusy)
 	logs, _ := logTo()
@@ -188,8 +189,8 @@ func TestBindStoredDisabledReplacement(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		st := newStore()
 		st.recs[service] = []callgate.Record{
-			{At: time.Now(), Fingerprint: "fp:key-x", Reason: "refused"},
-			{At: time.Now(), Fingerprint: "fp:key-y", Reason: "refused"},
+			{At: time.Now(), Fingerprint: "fp:key-x", Reason: callgate.DisableRefused, Status: http.StatusUnauthorized},
+			{At: time.Now(), Fingerprint: "fp:key-y", Reason: callgate.DisableRefused, Status: http.StatusUnauthorized},
 		}
 		var obs observed
 		g := newGate(t, st, obs.observe)
