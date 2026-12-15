@@ -13,7 +13,7 @@ The [shared rules](https://github.com/cplieger/.github/blob/main/CONTRIBUTING.md
 
 apptest is one module holding `alertrules`, `fixtures` and `importrules`. Go links only the packages a test imports, and all three are test-only, so no consumer needs to be without any one.
 
-A consumer importing only `fixtures` compiles its 992 lines and the standard library. `GOWORK=off go list -deps ./fixtures` lists no other package outside the standard library, so `alertrules`, its metricsql and yaml modules and `importrules` are never built for it.
+A consumer importing only `fixtures` compiles its 992 lines and the standard library. `GOWORK=off go list -deps ./fixtures` lists no other package outside the standard library, so `alertrules`, `importrules` and their dependencies outside the standard library are never built for it.
 
 A split would keep no code out of that build. The module graph still records each requirement's `go.mod`. A part gets its own module only once a consumer must be without it, and that starts as an issue.
 
