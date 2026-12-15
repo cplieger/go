@@ -7,12 +7,9 @@
 // A Key that is not a valid variable name panics on first use (see [Key]).
 // [String] takes no fallback; compose one with cmp.Or.
 //
-// Require errors on a missing mandatory variable; Secret also reads a
-// Docker-style KEY_FILE secret file, refuses a blank KEY_FILE and a secret
-// with no visible character, names each failure with a sentinel and its fix
-// and never the path, and returns a masked.Secret. OptionalSecret reads a
-// secret that may be absent, and FileOnly reads KEY_FILE alone. A set KEY
-// ignored for KEY_FILE logs one Warn naming both variables.
+// Require errors on a missing variable; Secret also reads a KEY_FILE secret
+// file and returns a masked.Secret, OptionalSecret one that may be absent;
+// errors name a sentinel and the fix, never the path. FileOnly refuses KEY.
 // BoolStrict, IntStrict and DurationStrict return (value, ok, error) and
 // never log; their errors name the variable and the accepted form, never the
 // value. A Source carries every getter and secret call over an injected

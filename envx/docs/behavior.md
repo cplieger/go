@@ -99,7 +99,7 @@ What stays observable is the class, the standard reasons and each `syscall.Errno
 
 ### Optional secrets
 
-`OptionalSecret(key)` returns `(masked.Secret, bool, error)` for a secret a deployment may leave out. `KEY` and `KEY_FILE` both unset or empty is `(zero, false, nil)`; that is the only absence. Every other outcome is `Secret`'s, with `true` on success. So a `KEY_FILE` naming a missing or unreadable file is still an error, a blank `KEY_FILE` beside a set `KEY` is `ErrBlankSecretFilePath`, and a secret with no visible character is `ErrBlankSecret`.
+`OptionalSecret(key)` returns `(masked.Secret, bool, error)` for a secret a deployment may leave out. `KEY` and `KEY_FILE` both unset or empty is `(zero, false, nil)`; that is the only absence. Every other outcome is `Secret`'s, with `true` on success. So a `KEY_FILE` naming a missing or unreadable file is still an error, a whitespace-only `KEY_FILE`, or an empty one beside a set `KEY`, is `ErrBlankSecretFilePath`, and a secret with no visible character is `ErrBlankSecret`.
 
 ### File-only secrets
 

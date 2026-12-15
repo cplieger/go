@@ -166,18 +166,14 @@ func reasonsIn(err error) []error {
 	return reasons
 }
 
-// Secret returns a required secret as a [masked.Secret], which no printer
-// shows; call Reveal where it is sent. A present KEY_FILE wins, and a set KEY
-// beside a set KEY_FILE logs envx.secret.key_ignored once at WARN through
-// slog's default logger, naming both variables. The secret is the file it
-// names, read through one handle, capped at MaxSecretFileBytes, minus one
-// trailing line ending; a blank KEY_FILE is ErrBlankSecretFilePath. Otherwise
-// it is KEY as set, and an unset or empty KEY is a *MissingError, the only
-// absence. A value with no visible character, from either channel, is
-// ErrBlankSecret; visible content comes back verbatim, padding included. Every
-// error returns the zero Secret and ends with its fix, naming variables, never
-// the path or the content. KEY and KEY_FILE are read once each, before any
-// open ([Source.Lookup]). [FileOnly] reads KEY_FILE alone.
+// Secret returns a required secret as a [masked.Secret]; call Reveal where it
+// is sent. A present KEY_FILE wins: the secret is the file it names, capped at
+// MaxSecretFileBytes, minus one trailing line ending, and a set KEY beside it
+// logs envx.secret.key_ignored at WARN. Otherwise it is KEY as set; both unset
+// or empty is a *MissingError, the only absence. A blank KEY_FILE is
+// ErrBlankSecretFilePath and a value with no visible character ErrBlankSecret.
+// Errors return the zero Secret and end with their fix, never naming the path
+// or the content. [FileOnly] reads KEY_FILE alone.
 func Secret(key Key, opts ...SecretOption) (masked.Secret, error) {
 	return Source{}.Secret(key, opts...)
 }

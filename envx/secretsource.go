@@ -120,42 +120,53 @@ func (s Source) SecretWithSource(key Key) (value masked.Secret, source SecretSou
 // empty is found false with a nil error. A fileOnly read refuses a set KEY
 // before anything else.
 func (s Source) readSecret(r secretRead, required bool) (value masked.Secret, source SecretSource, found bool, err error) {
-	key := r.key
-	v, _ := s.lookup(key)
+	v, _ := s.lookup(r.key)
 	path, pathSet := s.lookup(r.fileKey())
-	switch {
-	case r.fileOnly && v != "":
-		return masked.Secret{}, SecretSourceNone, false, errors.New("secret from " + string(r.fileKey()) + ": " + string(key) +
-			" is set, but this secret is read from " + string(r.fileKey()) + " only; unset " + string(key) + " and use " + string(r.fileKey()))
-	case v != "" && path != "":
-		warnKeyIgnored(key)
+	if r.fileOnly && v != "" {
+		return masked.Secret{}, SecretSourceNone, false, errors.New("secret from " + string(r.fileKey()) + ": " + string(r.key) +
+			" is set, but this secret is read from " + string(r.fileKey()) + " only; unset " + string(r.key) + " and use " + string(r.fileKey()))
+	}
+	if v != "" && path != "" {
+		warnKeyIgnored(r.key)
 	}
 	switch {
-	case r.fileOnly && !pathSet && required:
-		return masked.Secret{}, SecretSourceNone, false, &MissingError{Key: r.fileKey(), fix: "set " + string(r.fileKey())}
-	case v == "" && !pathSet && required:
-		return masked.Secret{}, SecretSourceNone, false, &MissingError{Key: key, fix: "set " + string(key) + " or " + string(r.fileKey())}
-	case v == "" && path == "" && !required:
+	case !required && v == "" && path == "":
 		return masked.Secret{}, SecretSourceNone, false, nil
-	case !pathSet && invisible(v):
-		return masked.Secret{}, SecretSourceEnv, false, r.failKey(ErrBlankSecret, "secret is blank (no visible character)",
-			"set "+string(key)+" to the secret, or "+string(r.fileKey())+" to its file's path")
 	case !pathSet:
-		return masked.NewSecret(v), SecretSourceEnv, true, nil
+		return r.fromEnv(v)
 	}
+	value, err = s.fromFile(r, path)
+	return value, SecretSourceFile, err == nil, err
+}
+
+// fromEnv answers r from KEY's value v, KEY_FILE being absent.
+func (r secretRead) fromEnv(v string) (masked.Secret, SecretSource, bool, error) {
+	switch {
+	case r.fileOnly:
+		return masked.Secret{}, SecretSourceNone, false, &MissingError{Key: r.fileKey(), fix: "set " + string(r.fileKey())}
+	case v == "":
+		return masked.Secret{}, SecretSourceNone, false, &MissingError{Key: r.key, fix: "set " + string(r.key) + " or " + string(r.fileKey())}
+	case invisible(v):
+		return masked.Secret{}, SecretSourceEnv, false, r.failKey(ErrBlankSecret, "secret is blank (no visible character)",
+			"set "+string(r.key)+" to the secret, or "+string(r.fileKey())+" to its file's path")
+	}
+	return masked.NewSecret(v), SecretSourceEnv, true, nil
+}
+
+// fromFile answers r from the file KEY_FILE names at path.
+func (s Source) fromFile(r secretRead, path string) (masked.Secret, error) {
 	if err := r.checkPath(path); err != nil {
-		return masked.Secret{}, SecretSourceFile, false, err
+		return masked.Secret{}, err
 	}
 	data, err := s.readSecretFile(r, path)
 	if err != nil {
-		return masked.Secret{}, SecretSourceFile, false, err
+		return masked.Secret{}, err
 	}
 	content := string(data)
 	if invisible(content) {
-		return masked.Secret{}, SecretSourceFile, false, r.fail(ErrBlankSecret, "secret file is blank (no visible character)",
-			r.pointFile("a file holding the secret"))
+		return masked.Secret{}, r.fail(ErrBlankSecret, "secret file is blank (no visible character)", r.pointFile("a file holding the secret"))
 	}
-	return masked.NewSecret(trimTrailingLineEnding(content)), SecretSourceFile, true, nil
+	return masked.NewSecret(trimTrailingLineEnding(content)), nil
 }
 
 // warnKeyIgnored logs that a set KEY is ignored for the set KEY_FILE beside
