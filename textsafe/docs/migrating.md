@@ -1,0 +1,7 @@
+# Upgrading
+
+This page lists, newest first, the steps each change to textsafe asks of you. To see the steps between two pins, run `git diff textsafe/<old>..textsafe/<new> -- textsafe/docs/migrating.md`.
+
+## BearerCredential and IsToken68 added
+
+This change adds two functions and changes nothing that exists, so no edit is needed. `BearerCredential(h http.Header) (string, bool)` reads the one bearer credential a request presents, and `IsToken68(s string) bool` checks a configured token against the alphabet that reader accepts. A server that reads `Authorization` itself can delete its reader and call `BearerCredential`; [Reading a bearer credential](bearer.md) gives the grammar.
