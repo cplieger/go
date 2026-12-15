@@ -20,20 +20,19 @@ import (
 	"net/http"
 	"os"
 	"slices"
-	"syscall"
 	"time"
 
 	"github.com/cplieger/go/filesafe"
+	"github.com/cplieger/go/slogx"
 	"github.com/cplieger/go/textsafe"
 )
 
-// logReason names err for a log line: the operating system's own reason when
-// err holds one, else a fixed class word, never err's text, which can carry
-// a path, a URL or a host. A syscall.Errno's text is a fixed table entry, so
-// it names no path, unlike the *fs.PathError or *os.LinkError around it.
+// logReason names err for a log line: the operating system's own reason
+// (slogx.Reason) when err holds one, else a fixed class word, never err's
+// text, which can carry a path, a URL or a host.
 func logReason(err error) string {
-	if errno, ok := errors.AsType[syscall.Errno](err); ok {
-		return errno.Error()
+	if reason := slogx.Reason(err); reason != "" {
+		return reason
 	}
 	var netErr net.Error
 	switch {
