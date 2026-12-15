@@ -17,8 +17,12 @@
     {"status": 500, "httpclient": "proxy_unavailable", "ssrf": "unavailable", "cause": "unknown", "transient": true},
     {"status": 502, "httpclient": "proxy_unavailable", "ssrf": "unavailable", "cause": "unknown", "transient": true},
     {"status": 503, "httpclient": "proxy_unavailable", "ssrf": "unavailable", "cause": "unknown", "transient": true},
-    {"status": 501, "httpclient": "proxy_unavailable", "ssrf": "refused", "cause": "unknown", "transient": true, "note": "httpclient types every 5xx CONNECT answer proxy_unavailable; ssrf refuses the unretryable_5xx set"},
-    {"status": 511, "httpclient": "proxy_unavailable", "ssrf": "refused", "cause": "unknown", "transient": true, "note": "httpclient types every 5xx CONNECT answer proxy_unavailable; ssrf refuses the unretryable_5xx set"}
+    {"status": 501, "httpclient": "proxy_refused", "ssrf": "refused", "cause": "unknown", "transient": false},
+    {"status": 505, "httpclient": "proxy_refused", "ssrf": "refused", "cause": "unknown", "transient": false},
+    {"status": 506, "httpclient": "proxy_refused", "ssrf": "refused", "cause": "unknown", "transient": false},
+    {"status": 508, "httpclient": "proxy_refused", "ssrf": "refused", "cause": "unknown", "transient": false},
+    {"status": 510, "httpclient": "proxy_refused", "ssrf": "refused", "cause": "unknown", "transient": false},
+    {"status": 511, "httpclient": "proxy_refused", "ssrf": "refused", "cause": "unknown", "transient": false}
   ],
   "unretryable_5xx": [501, 505, 506, 508, 510, 511],
   "dial_failures": [
