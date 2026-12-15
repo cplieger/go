@@ -1,18 +1,16 @@
 package textsafe
 
-import (
-	"net/http"
-	"strings"
-)
+import "strings"
 
-// BearerCredential returns the bearer credential h presents and true, or ""
-// and false. True needs exactly one Authorization line (RFC 6750 section 2),
-// the scheme Bearer in any ASCII case (RFC 9110 section 11.1), one or more
-// spaces and never a tab (RFC 6750 section 2.1), then a credential
-// [IsToken68] accepts and nothing else. The credential is never logged or
-// wrapped.
-func BearerCredential(h http.Header) (string, bool) {
-	lines := h.Values("Authorization")
+// BearerCredential returns the bearer credential header h presents and true,
+// or "" and false. It reads only the canonical key Authorization, which an
+// http.Header holds; a hand-built map must use that key. True needs exactly
+// one Authorization line (RFC 9110 section 5.3: it is not a list field), the
+// scheme Bearer in any ASCII case (RFC 9110 section 11.1), one or more spaces
+// and never a tab (RFC 6750 section 2.1), then a credential [IsToken68]
+// accepts and nothing else. The credential is never logged or wrapped.
+func BearerCredential(h map[string][]string) (string, bool) {
+	lines := h["Authorization"]
 	if len(lines) != 1 {
 		return "", false
 	}

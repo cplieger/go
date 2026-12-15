@@ -71,7 +71,7 @@ The package has 16 runnable examples on pkg.go.dev, and `go test` keeps them tru
 - `CapBytes` keeps the head and `CapBytesTail` keeps the tail, both cut on a rune boundary.
 - `IsUnsafeMultiLine`, `IsUnsafeSingleLine`, `IsUnsafeNonASCII` and `IsBidiControl` classify one rune, for a policy of your own.
 - `Untrusted`, created with `NewUntrusted` or by decoding, has `Raw` and `SingleLine`, plus the `LogValue`, `String`, `Format`, `MarshalText` and `UnmarshalText` methods that slog, `fmt` and encoders call.
-- `BearerCredential` returns the one bearer credential a request header presents, and `IsToken68` reports whether a string is a token68, the alphabet that reader accepts, for a config check.
+- `BearerCredential` returns the one bearer credential a request header presents. It takes the header as a `map[string][]string`, so `r.Header` passes as it is and textsafe links no `net/http`. `IsToken68` reports whether a string is a token68, the alphabet that reader accepts, for a config check.
 
 The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/textsafe).
 

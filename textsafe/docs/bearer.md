@@ -18,13 +18,13 @@ if !ok {
 
 It returns the credential as the header holds it and never logs it, wraps it or puts it in an error. Keep it out of your own logs too.
 
-It takes the whole header rather than one line, so a caller cannot hand it only the first `Authorization` line.
+It takes the whole header, as a `map[string][]string`, rather than one line, so a caller cannot hand it only the first `Authorization` line. `r.Header` and a `textproto.MIMEHeader` pass as they are. It reads only the canonical key `Authorization`, the one an `http.Header` stores, so a map you build by hand must use that key. textsafe does not import `net/http`, so a program that uses only its sanitizers links no HTTP stack.
 
 ## What it accepts
 
 True needs all of these, and anything else answers false:
 
-- Exactly one `Authorization` line. RFC 6750 section 2 allows one authentication method per request, so a second line, even an identical one or a `Basic` line, never picks the credential.
+- Exactly one `Authorization` line. RFC 9110 section 5.3 lets a sender repeat a field line only for a comma-separated list field, and credentials are not one, so a second line, even an identical one or a `Basic` line, never picks the credential.
 - The scheme `Bearer` in any ASCII case, so `bearer` and `BEARER` match (RFC 9110 section 11.1). A scheme with a non-ASCII look-alike letter does not.
 - One or more spaces after the scheme, the `1*SP` of RFC 6750 section 2.1. A tab is not a space there, so a tab after the scheme answers false.
 - A credential that `IsToken68` accepts, with nothing after it. An empty credential, a trailing space, a second credential, a comma list and the `key=value` auth-param form all answer false.

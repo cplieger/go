@@ -34,8 +34,8 @@
 //
 // The HTTP authentication grammar is RFC 9110 section 11's. [IsToken68]
 // checks a token68 credential, and [BearerCredential] reads the one bearer
-// credential a request presents under RFC 6750 section 2.1, refusing every
-// other shape.
+// credential a request header presents under RFC 6750 section 2.1, refusing
+// every other shape. The package does not import net/http.
 //
 // It is not an HTML sanitizer and does not normalize Unicode. docs/policy.md,
 // docs/capping.md, docs/untrusted.md, docs/non-goals.md and docs/bearer.md

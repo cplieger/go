@@ -22,7 +22,7 @@ func TestBearerCredential(t *testing.T) {
 		{"mixed-case scheme", []string{"bEaReR abc"}, "abc", true},
 		{"every token68 character", []string{"Bearer AZaz09-._~+/=="}, "AZaz09-._~+/==", true},
 
-		// RFC 6750 section 2: one method per request, so a repeated line is refused.
+		// RFC 9110 section 5.3: Authorization is not a list field, so a repeated line is refused.
 		{"two identical lines", []string{"Bearer abc", "Bearer abc"}, "", false},
 		{"two different lines", []string{"Bearer abc", "Bearer def"}, "", false},
 		{"bearer line beside an empty line", []string{"Bearer abc", ""}, "", false},
