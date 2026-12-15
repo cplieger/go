@@ -2,6 +2,12 @@
 
 This page lists, newest first, each change of scheduler that asks you to make an edit, and the edit. A section is named by its change, not by a release. To read the steps between the version you pin and the one you move to, run `git diff scheduler/<old tag>..scheduler/<new tag> -- scheduler/docs/migrating.md` in a clone of cplieger/go; a change not listed asks nothing of you.
 
+## Upgrading to v3.0.0-dev.15
+
+The operating system's reason in an `*Error` message, a `*trigger.Error` message and a log line's `reason` is now Go's own text for the errno, read through `slogx.Reason`. Every errno scheduler named before reads the same. An errno it did not name read `operating system error` and now reads Go's text: `no such device or address` for ENXIO, for example, and `errno N` with N in decimal for a number Go has no name for either. Make this edit:
+
+1. Change a log query, alert or test that matches `operating system error` to match the errno's own text, or `errno ` followed by the number.
+
 ## Upgrading to v3.0.0-dev.14
 
 `CommandRunner` now returns a `*scheduler.Command` in place of an `*exec.Cmd`. The child always leads its own process group, and the `Command` stops that whole group, SIGTERM then SIGKILL after the grace, when the context ends and again after the child exits. Make these edits in order:

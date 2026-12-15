@@ -9,6 +9,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/cplieger/go/slogx"
 )
 
 // The codes an [*Error] from [Client] carries: stable strings a
@@ -35,16 +37,6 @@ const (
 	dialFailedHint = "the admin socket could not be dialled; check the path and whether the app is running"
 )
 
-// osReason returns the operating system's own reason for err, "" when err
-// holds none. A syscall.Errno's text is a fixed table entry, so it names no
-// path, unlike the *net.OpError or *os.SyscallError around it.
-func osReason(err error) string {
-	if errno, ok := errors.AsType[syscall.Errno](err); ok {
-		return errno.Error()
-	}
-	return ""
-}
-
 // Error is a [Client] failure with a stable code and a hint a command-line
 // tool can print as it is. Its cause matches with errors.Is and errors.As.
 // It holds no exported path or cause, so encoding/json, fmt's verbs and
@@ -62,7 +54,7 @@ func (e *Error) Error() string {
 	if e.Hint != "" {
 		msg += ": " + e.Hint
 	}
-	if reason := osReason(e.cause); reason != "" {
+	if reason := slogx.Reason(e.cause); reason != "" {
 		msg += ": " + reason
 	}
 	return msg

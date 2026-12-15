@@ -8,8 +8,9 @@ import (
 	"maps"
 	"slices"
 	"strconv"
-	"syscall"
 	"time"
+
+	"github.com/cplieger/go/slogx"
 )
 
 // RotateInput is what the rotate-key command runs on.
@@ -184,8 +185,8 @@ func rotateFix(err error) (name, fix string) {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return "stopped", again
 	}
-	if errno, ok := errors.AsType[syscall.Errno](err); ok {
-		return "I/O error: " + errno.Error(), again
+	if reason := slogx.Reason(err); reason != "" {
+		return "I/O error: " + reason, again
 	}
 	return "I/O error", again
 }

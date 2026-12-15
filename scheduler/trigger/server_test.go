@@ -972,10 +972,10 @@ func TestSocketFailures_LogTheReasonAndNoPath(t *testing.T) {
 	})
 }
 
-// TestAcceptFailureOmitsAnUnknownErrnoNumber pins the accept warning's reason
-// for an errno this package does not name: a listener choosing the number must
-// not get it published. Not parallel: captures the process-global slog default.
-func TestAcceptFailureOmitsAnUnknownErrnoNumber(t *testing.T) {
+// TestAcceptFailureLogsAnUnknownErrnoAsGosText pins the accept warning's reason
+// for an errno Go does not name. Not parallel: captures the process-global slog
+// default.
+func TestAcceptFailureLogsAnUnknownErrnoAsGosText(t *testing.T) {
 	rec := captureLogs(t)
 
 	ln := &fakeListener{results: make(chan acceptResult, 1)}
@@ -1007,10 +1007,7 @@ func TestAcceptFailureOmitsAnUnknownErrnoNumber(t *testing.T) {
 		}
 		return true
 	})
-	if want := "operating system error"; reason != want {
+	if want := "errno 7654321"; reason != want {
 		t.Errorf("accept warning reason = %q, want %q", reason, want)
-	}
-	if strings.Contains(reason, "7654321") {
-		t.Errorf("accept warning reason = %q, must not render the listener's errno number", reason)
 	}
 }

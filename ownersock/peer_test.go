@@ -165,6 +165,9 @@ func TestAccept_warnsOncePerUIDAMinute(t *testing.T) {
 	if n := warnLines(logs.String(), first); n != 2 {
 		t.Errorf("61 seconds after the first: %d WARN lines, want 2", n)
 	}
+	if !strings.Contains(logs.String(), " uid="+first+" server_uid="+strconv.Itoa(os.Geteuid())+" suppressed=3") {
+		t.Errorf("the second line for the first uid does not count the 3 refusals held back; logs: %s", logs)
+	}
 }
 
 func TestAccept_nilLoggerWarnsOnTheDefault(t *testing.T) {

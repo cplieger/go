@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/cplieger/go/slogx"
 )
 
 // MarkerPath returns the marker path for the service app: /dev/shm/<app>.healthy.
@@ -134,7 +136,7 @@ func markerReason(err error) string {
 			return own.Error()
 		}
 	}
-	return osReason(err)
+	return slogx.Reason(err)
 }
 
 // markerWritable returns why a write could not refresh the marker at path, or
