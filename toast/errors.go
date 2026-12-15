@@ -14,7 +14,8 @@ var (
 	ErrConfig = errors.New("toast: invalid config")
 	// ErrStarting answers before Ready, while the key is not open, and for a
 	// rebind more than 10 s behind the security-log reader. When a failed
-	// store or head read caused it, it wraps that error.
+	// read, or a failed reopen of the key pair, caused it, it wraps that
+	// error.
 	ErrStarting = errors.New("toast: not ready")
 	// ErrNotFound answers a row that is not the caller's, was pruned, is not
 	// readable now, or belongs to an ended grant, without saying which.

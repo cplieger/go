@@ -238,8 +238,9 @@ func (s *Service) Reset(txn Txn, epoch string, head uint64) error {
 // VerifyProof answers the installation id when header is a proof of an
 // installation of account under the current epoch, for a route that tags
 // the installation an account-wide end keeps. It answers "" and nil for a
-// header that is no such proof, malformed, unknown or refused, and "" and
-// the store's error when the read fails. It only reads.
+// header that is no such proof: malformed, unknown, wrong or of another
+// epoch; a stopped installation still proves. It answers "" and the
+// store's error when the read fails. It only reads.
 func (s *Service) VerifyProof(ctx context.Context, account, header string) (installation string, err error) {
 	proof, perr := ParseProof(header)
 	if perr != nil {

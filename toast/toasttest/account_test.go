@@ -357,6 +357,13 @@ func TestVerifyProof(t *testing.T) {
 			}
 		})
 	}
+	stopped := r.subscribe(testdata.Session(alice), subscribeReq(newDevice(t, 2)))
+	if err := r.svc.Stop(t.Context(), testdata.Session(alice), r.proof(c), stopped.ID, func(context.Context) error { return nil }); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+	if id, err := r.svc.VerifyProof(t.Context(), alice, stopped.Proof); err != nil || id != stopped.Installation {
+		t.Errorf("VerifyProof of a stopped installation = %q, %v; want its installation", id, err)
+	}
 	r.commit(func(s *toast.Service, txn toast.Txn) error {
 		return s.Advance(txn, toast.Cursor{Seq: 5, Epoch: "epoch-2"})
 	})
