@@ -362,7 +362,7 @@ func (a leaseAttempt) confirm(f *os.File, before os.FileInfo) (os.FileInfo, erro
 	if err := ownerErr(fi, a.name); err != nil {
 		return nil, err
 	}
-	return fi, privateModeErr(fi, a.name)
+	return fi, privateModeErr(fi, a.name, privateDirTooOpen)
 }
 
 // lock takes the flock. Contention is reported about the caller's name only

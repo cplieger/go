@@ -53,7 +53,7 @@ func ensurePrivateDir(clean string, c *cfg) (PrivateDirResult, error) {
 	}
 	var res PrivateDirResult
 	if created {
-		res, err = enforceCreatedDir(f, fi, c)
+		res, err = enforceCreatedDir(f, fi, clean, c)
 	} else {
 		res, err = verifyFoundDir(f, fi, clean, c)
 	}
@@ -67,27 +67,66 @@ func ensurePrivateDir(clean string, c *cfg) (PrivateDirResult, error) {
 }
 
 // enforceCreatedDir sets 0700 on a directory this call created, repairing a
-// mode the filesystem widened.
-func enforceCreatedDir(f *os.File, fi os.FileInfo, c *cfg) (PrivateDirResult, error) {
-	stored, err := EnforceMode(f, privateDirMode)
+// mode the filesystem widened and dropping the access-control entries it
+// inherited, then judges it as CheckPrivateDir would.
+func enforceCreatedDir(f *os.File, fi os.FileInfo, clean string, c *cfg) (PrivateDirResult, error) {
+	stored, dropped, err := enforcePrivateCreate(f, clean, privateDirMode, true, EnforceMode)
 	if err != nil {
 		return PrivateDirResult{}, err
 	}
 	found := chmodBits(fi.Mode())
-	repaired := found != privateDirMode
-	if repaired {
+	widened := found != privateDirMode
+	if widened {
 		c.logger.Warn("filesafe: created directory did not keep the requested mode; repaired",
 			"requested", privateDirMode.String(), "stored", found.String())
 	}
-	return PrivateDirResult{Mode: stored, Created: true, Repaired: repaired}, nil
+	if dropped {
+		c.logger.Warn("filesafe: created directory inherited access-control entries; dropped")
+	}
+	return PrivateDirResult{Mode: stored, Created: true, Repaired: widened || dropped}, nil
+}
+
+// enforcePrivateCreate makes the object f is open on, which this package just
+// created as key material, owner-only: enforce sets want, the inherited
+// access-control entries are dropped, want is set again so an NFSv4 list is
+// recomputed from it, and the object is judged. It reports the stored mode
+// and whether entries were dropped.
+func enforcePrivateCreate(
+	f *os.File, name string, want os.FileMode, dir bool, enforce func(*os.File, os.FileMode) (os.FileMode, error),
+) (stored os.FileMode, dropped bool, err error) {
+	stored, err = enforce(f, want)
+	if err != nil {
+		return 0, false, err
+	}
+	dropped, err = dropInheritedACL(f, dir)
+	if err != nil {
+		return 0, false, aclRefusal(name, "the inherited access-control entries could not be dropped", err)
+	}
+	if dropped {
+		if stored, err = enforce(f, want); err != nil {
+			return 0, false, err
+		}
+	}
+	fi, err := f.Stat()
+	if err != nil {
+		return 0, false, err
+	}
+	if err := privateACLErr(f, fi, name); err != nil {
+		return 0, false, err
+	}
+	return stored, dropped, nil
 }
 
 // verifyFoundDir is the verdict on an owned directory this call did not
-// create: private as found, or repaired under WithRepairOwnedDir.
+// create: private as found, or its mode repaired under WithRepairOwnedDir. An
+// access-control grant is never removed, only refused.
 func verifyFoundDir(f *os.File, fi os.FileInfo, clean string, c *cfg) (PrivateDirResult, error) {
 	found := chmodBits(fi.Mode())
-	modeErr := privateModeErr(fi, clean)
+	modeErr := privateModeErr(fi, clean, privateDirTooOpen)
 	if modeErr == nil {
+		if err := privateACLErr(f, fi, clean); err != nil {
+			return PrivateDirResult{}, err
+		}
 		return PrivateDirResult{Mode: found}, nil
 	}
 	// statOwnedDir already proved this directory is ours, which is what makes
@@ -99,6 +138,15 @@ func verifyFoundDir(f *os.File, fi os.FileInfo, clean string, c *cfg) (PrivateDi
 	}
 	stored, err := EnforceMode(f, privateDirMode)
 	if err != nil {
+		return PrivateDirResult{}, err
+	}
+	// Under NFSv4 the chmod recomputed group@ and everyone@, so the list is
+	// judged as it stands now.
+	now, err := f.Stat()
+	if err != nil {
+		return PrivateDirResult{}, err
+	}
+	if err := privateACLErr(f, now, clean); err != nil {
 		return PrivateDirResult{}, err
 	}
 	c.logger.Warn("filesafe: pre-existing directory was not private; repaired",
@@ -168,16 +216,54 @@ func checkPrivateDirHandle(f *os.File, dir string) (os.FileInfo, error) {
 	if err != nil {
 		return nil, err
 	}
-	return fi, privateModeErr(fi, dir)
+	return fi, privateAccessErr(f, fi, dir, privateDirTooOpen)
 }
 
-// privateModeErr is the one producer of *ModeTooOpenError, returned when fi
-// grants group or other access.
-func privateModeErr(fi os.FileInfo, dir string) error {
-	if m := chmodBits(fi.Mode()); m&0o077 != 0 {
-		return &ModeTooOpenError{name: new(dir), Mode: m}
+// The mode bits a private directory and a private file refuse: a folder may
+// carry setgid or sticky, a key file nothing beyond its owner's read and
+// write.
+const (
+	privateDirTooOpen  os.FileMode = 0o077
+	privateFileTooOpen             = ^os.FileMode(0o600)
+)
+
+// privateAccessErr refuses fi's object unless neither its mode, by tooOpen,
+// nor its access-control list grants another principal access.
+func privateAccessErr(f *os.File, fi os.FileInfo, name string, tooOpen os.FileMode) error {
+	if err := privateModeErr(fi, name, tooOpen); err != nil {
+		return err
+	}
+	return privateACLErr(f, fi, name)
+}
+
+// privateModeErr returns a *ModeTooOpenError when fi's mode carries a bit of
+// tooOpen.
+func privateModeErr(fi os.FileInfo, name string, tooOpen os.FileMode) error {
+	if m := chmodBits(fi.Mode()); m&tooOpen != 0 {
+		return &ModeTooOpenError{name: new(name), Mode: m}
 	}
 	return nil
+}
+
+// privateACLErr returns a *ModeTooOpenError when the list on f's object grants
+// a principal other than the owner more than the trivial metadata reads, and
+// refuses a list it cannot read or decode, since key material must be shown
+// owner-only.
+func privateACLErr(f *os.File, fi os.FileInfo, name string) error {
+	classes, err := fileACLReach(f, fi, os.Geteuid())
+	switch {
+	case err != nil:
+		return aclRefusal(name, "the access-control list could not be evaluated", err)
+	case classes != 0:
+		return &ModeTooOpenError{name: new(name), Mode: chmodBits(fi.Mode()), Principals: classes}
+	}
+	return nil
+}
+
+// aclRefusal is ErrModeTooOpen for a list that could not be read, decoded or
+// rewritten, holding the cause, whose rendering keeps only its errno.
+func aclRefusal(name, detail string, err error) error {
+	return &NameError{name: new(name), Class: ErrModeTooOpen, Detail: detail, cause: holdCause(err)}
 }
 
 // syncParent fsyncs dir's parent. A failure leaves dir in place, created or

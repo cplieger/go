@@ -76,7 +76,12 @@ func TestTypedErrors_RenderNoNameAndFailedNameGivesItBack(t *testing.T) {
 		{
 			name: "ModeTooOpenError",
 			err:  &ModeTooOpenError{name: new(secretPath), Mode: 0o755},
-			want: "filesafe: mode grants group or other access (mode 0755)",
+			want: "filesafe: wider access than a private file or directory allows (mode 0755)",
+		},
+		{
+			name: "ModeTooOpenError_acl",
+			err:  &ModeTooOpenError{name: new(secretPath), Mode: 0o700, Principals: PrincipalNamedUser | PrincipalEveryone},
+			want: "filesafe: wider access than a private file or directory allows (mode 0700; access-control list grants named user, everyone; remove the grant)",
 		},
 		{
 			name: "NotDirectoryError",
@@ -150,6 +155,7 @@ func TestTypedErrors_MarshalAndGoSyntaxHoldNoName(t *testing.T) {
 		}},
 		{name: "NotRegularError", err: &NotRegularError{name: new(secretPath), Mode: os.ModeNamedPipe}},
 		{name: "ModeTooOpenError", err: &ModeTooOpenError{name: new(secretPath), Mode: 0o755}},
+		{name: "ModeTooOpenError_acl", err: &ModeTooOpenError{name: new(secretPath), Mode: 0o700, Principals: PrincipalNamedGroup}},
 		{name: "NotDirectoryError", err: &NotDirectoryError{name: new(secretPath), Mode: 0o600}},
 		{name: "NotOwnedError", err: &NotOwnedError{name: new(secretPath), Owner: 1000, EUID: 0}},
 		{name: "ModeNotStoredError", err: &ModeNotStoredError{name: new(secretPath), Requested: 0o600, Stored: 0o644}},

@@ -13,9 +13,10 @@ import (
 // non-trivial list creates one, so an object with none is described by its
 // mode.
 const (
-	xattrPOSIXACL = "system.posix_acl_access"
-	xattrNFS4ACL  = "system.nfs4_acl"     // the nfs client
-	xattrNFS4XDR  = "system.nfs4_acl_xdr" // OpenZFS on Linux
+	xattrPOSIXACL        = "system.posix_acl_access"
+	xattrPOSIXDefaultACL = "system.posix_acl_default"
+	xattrNFS4ACL         = "system.nfs4_acl"     // the nfs client
+	xattrNFS4XDR         = "system.nfs4_acl_xdr" // OpenZFS on Linux
 )
 
 // aclWant is the access a question asks about, in each dialect's own bits.
@@ -167,8 +168,11 @@ const (
 	nfs4TypeAudit uint32 = 2
 	nfs4TypeAlarm uint32 = 3
 
-	nfs4FlagIdentifierGroup uint32 = 0x0040
-	nfs4FlagInheritOnly     uint32 = 0x0008
+	nfs4FlagFileInherit      uint32 = 0x0001
+	nfs4FlagDirectoryInherit uint32 = 0x0002
+	nfs4FlagInheritOnly      uint32 = 0x0008
+	nfs4FlagIdentifierGroup  uint32 = 0x0040
+	nfs4FlagInherited        uint32 = 0x0080
 
 	// The only discriminator that makes an entry's id a special principal.
 	nfs4WhoIsSpecial uint32 = 1
@@ -523,12 +527,14 @@ type posixEntry struct {
 	perm uint16
 }
 
-// parseNFS4ACL returns the principals an ALLOW entry grants any bit of
-// want.nfs4 to, other than owner@. DENY can only subtract and AUDIT and ALARM
-// grant nothing; an unknown type or discriminator is refused, since skipping
-// it could drop a principal. An INHERIT_ONLY entry does not apply to the
-// object itself.
-func parseNFS4ACL(blob []byte, stat *syscall.Stat_t, want aclWant) ([]principal, error) {
+// nfs4Entry is one decoded NFSv4 entry.
+type nfs4Entry struct {
+	aceType, flag, special, mask, id uint32
+}
+
+// decodeNFS4ACL refuses any shape but a header and exactly the entries its
+// count names, since a short read would under-report principals.
+func decodeNFS4ACL(blob []byte) ([]nfs4Entry, error) {
 	if len(blob) < nfs4HeaderSize {
 		return nil, fmt.Errorf("%d bytes is shorter than the %d byte header", len(blob), nfs4HeaderSize)
 	}
@@ -540,43 +546,208 @@ func parseNFS4ACL(blob []byte, stat *syscall.Stat_t, want aclWant) ([]principal,
 	if need := int(count) * nfs4ACESize; len(body) != need {
 		return nil, fmt.Errorf("%d entries need %d bytes of body, got %d", count, need, len(body))
 	}
-
-	var out []principal
+	out := make([]nfs4Entry, 0, count)
 	for i := range int(count) {
 		raw := body[i*nfs4ACESize : (i+1)*nfs4ACESize]
-		aceType := binary.BigEndian.Uint32(raw[0:4])
-		flag := binary.BigEndian.Uint32(raw[4:8])
-		special := binary.BigEndian.Uint32(raw[8:12])
-		mask := binary.BigEndian.Uint32(raw[12:16])
-		id := binary.BigEndian.Uint32(raw[16:20])
+		out = append(out, nfs4Entry{
+			aceType: binary.BigEndian.Uint32(raw[0:4]),
+			flag:    binary.BigEndian.Uint32(raw[4:8]),
+			special: binary.BigEndian.Uint32(raw[8:12]),
+			mask:    binary.BigEndian.Uint32(raw[12:16]),
+			id:      binary.BigEndian.Uint32(raw[16:20]),
+		})
+	}
+	return out, nil
+}
 
-		switch aceType {
+// parseNFS4ACL returns the principals an ALLOW entry grants any bit of
+// want.nfs4 to, other than owner@. DENY can only subtract and AUDIT and ALARM
+// grant nothing; an unknown type or discriminator is refused, since skipping
+// it could drop a principal. An INHERIT_ONLY entry does not apply to the
+// object itself.
+func parseNFS4ACL(blob []byte, stat *syscall.Stat_t, want aclWant) ([]principal, error) {
+	entries, err := decodeNFS4ACL(blob)
+	if err != nil {
+		return nil, err
+	}
+	var out []principal
+	for i, e := range entries {
+		switch e.aceType {
 		case nfs4TypeAllow:
 		case nfs4TypeDeny, nfs4TypeAudit, nfs4TypeAlarm:
 			continue
 		default:
-			return nil, fmt.Errorf("entry %d carries unknown type %d", i, aceType)
+			return nil, fmt.Errorf("entry %d carries unknown type %d", i, e.aceType)
 		}
-		if flag&nfs4FlagInheritOnly != 0 || mask&want.nfs4 == 0 {
+		if e.flag&nfs4FlagInheritOnly != 0 || e.mask&want.nfs4 == 0 {
 			continue
 		}
 		switch {
-		case special == 0:
+		case e.special == 0:
 			kind := principalUser
-			if flag&nfs4FlagIdentifierGroup != 0 {
+			if e.flag&nfs4FlagIdentifierGroup != 0 {
 				kind = principalGroup
 			}
-			out = append(out, principal{kind: kind, id: int(id)})
-		case special != nfs4WhoIsSpecial:
-			return nil, fmt.Errorf("entry %d carries unknown whoIsSpecial %d", i, special)
-		case id == nfs4WhoOwner:
-		case id == nfs4WhoGroup:
+			out = append(out, principal{kind: kind, id: int(e.id)})
+		case e.special != nfs4WhoIsSpecial:
+			return nil, fmt.Errorf("entry %d carries unknown whoIsSpecial %d", i, e.special)
+		case e.id == nfs4WhoOwner:
+		case e.id == nfs4WhoGroup:
 			out = append(out, principal{kind: principalOwningGroup, id: int(stat.Gid)})
-		case id == nfs4WhoEveryone:
+		case e.id == nfs4WhoEveryone:
 			out = append(out, principal{kind: principalEveryone})
 		default:
-			return nil, fmt.Errorf("entry %d names unknown special principal %d", i, id)
+			return nil, fmt.Errorf("entry %d names unknown special principal %d", i, e.id)
 		}
 	}
 	return out, nil
+}
+
+// fsetxattrFn and fremovexattrFn are replaced in tests, which record what a
+// drop writes without a filesystem that serves the list.
+var (
+	fsetxattrFn    = fsetxattr
+	fremovexattrFn = fremovexattr
+)
+
+// fsetxattr is fsetxattr(2), which package syscall does not export.
+func fsetxattr(fd int, attr string, value []byte) error {
+	name, err := syscall.BytePtrFromString(attr)
+	if err != nil {
+		return err
+	}
+	var buf unsafe.Pointer
+	if len(value) > 0 {
+		buf = unsafe.Pointer(&value[0])
+	}
+	_, _, errno := syscall.Syscall6(syscall.SYS_FSETXATTR, uintptr(fd),
+		uintptr(unsafe.Pointer(name)), uintptr(buf), uintptr(len(value)), 0, 0)
+	if errno != 0 {
+		return errno
+	}
+	return nil
+}
+
+// fremovexattr is fremovexattr(2), which package syscall does not export.
+func fremovexattr(fd int, attr string) error {
+	name, err := syscall.BytePtrFromString(attr)
+	if err != nil {
+		return err
+	}
+	_, _, errno := syscall.Syscall(syscall.SYS_FREMOVEXATTR, uintptr(fd), uintptr(unsafe.Pointer(name)), 0)
+	if errno != 0 {
+		return errno
+	}
+	return nil
+}
+
+// dropInheritedACL leaves the object f is open on, which this package just
+// created, with no list beyond what its mode describes, and reports whether it
+// changed one. A POSIX.1e access list, and on a directory a default list, is
+// removed: neither is stored unless it names more than the mode. An NFSv4 list
+// holding a named principal or an inheritable or inherited entry is replaced
+// by the trivial owner@, group@ and everyone@ list; the caller's next fchmod
+// recomputes those three from the mode (measured on OpenZFS). A list that
+// cannot be read or decoded is an error wrapping errACLUnreadable.
+func dropInheritedACL(f *os.File, dir bool) (bool, error) {
+	dialect, blob, err := readACLFile(f)
+	if err != nil {
+		return false, err
+	}
+	dropped := false
+	err = withFD(f, func(fd int) error {
+		if dir {
+			removed, rerr := removeACLAttr(fd, xattrPOSIXDefaultACL)
+			if rerr != nil {
+				return rerr
+			}
+			dropped = removed
+		}
+		switch {
+		case dialect == nil:
+			return nil
+		case dialect.xattr == xattrPOSIXACL:
+			removed, rerr := removeACLAttr(fd, xattrPOSIXACL)
+			dropped = dropped || removed
+			return rerr
+		}
+		trivial, reset, derr := nfs4TrivialList(blob)
+		if derr != nil {
+			return fmt.Errorf("%w: %s: %w", errACLUnreadable, dialect.xattr, derr)
+		}
+		if !reset {
+			return nil
+		}
+		dropped = true
+		return fsetxattrFn(fd, dialect.xattr, trivial)
+	})
+	return dropped, err
+}
+
+// removeACLAttr removes attr from fd and reports whether it was there. The
+// size probe comes first because Linux answers success to removing a POSIX.1e
+// list the object does not hold.
+func removeACLAttr(fd int, attr string) (bool, error) {
+	n, err := fgetxattrFn(fd, attr, nil)
+	switch {
+	case errors.Is(err, syscall.ENODATA), errors.Is(err, syscall.ENOTSUP), errors.Is(err, syscall.EOPNOTSUPP):
+		return false, nil
+	case err != nil:
+		return false, err
+	case n <= 0:
+		return false, nil
+	}
+	if err := fremovexattrFn(fd, attr); err != nil && !errors.Is(err, syscall.ENODATA) {
+		return false, err
+	}
+	return true, nil
+}
+
+// nfs4TrivialList returns the trivial list for blob's object, owner@ keeping
+// the access it has, and whether blob holds more than that: a named principal,
+// an entry other than ALLOW, or an inheritable or inherited entry.
+func nfs4TrivialList(blob []byte) (list []byte, reset bool, err error) {
+	entries, err := decodeNFS4ACL(blob)
+	if err != nil {
+		return nil, false, err
+	}
+	const inheritance = nfs4FlagFileInherit | nfs4FlagDirectoryInherit | nfs4FlagInheritOnly | nfs4FlagInherited
+	var ownerMask uint32
+	for _, e := range entries {
+		if e.aceType != nfs4TypeAllow || e.special != nfs4WhoIsSpecial || e.flag&inheritance != 0 {
+			reset = true
+			continue
+		}
+		if e.id == nfs4WhoOwner {
+			ownerMask |= e.mask
+		}
+	}
+	if !reset {
+		return nil, false, nil
+	}
+	list = binary.BigEndian.AppendUint32(nil, 0)
+	list = binary.BigEndian.AppendUint32(list, 3)
+	for _, e := range []nfs4Entry{
+		{aceType: nfs4TypeAllow, special: nfs4WhoIsSpecial, mask: ownerMask, id: nfs4WhoOwner},
+		{aceType: nfs4TypeAllow, flag: nfs4FlagIdentifierGroup, special: nfs4WhoIsSpecial, mask: nfs4TrivialMask, id: nfs4WhoGroup},
+		{aceType: nfs4TypeAllow, special: nfs4WhoIsSpecial, mask: nfs4TrivialMask, id: nfs4WhoEveryone},
+	} {
+		for _, field := range []uint32{e.aceType, e.flag, e.special, e.mask, e.id} {
+			list = binary.BigEndian.AppendUint32(list, field)
+		}
+	}
+	return list, true, nil
+}
+
+// withFD runs fn on f's descriptor.
+func withFD(f *os.File, fn func(fd int) error) error {
+	conn, err := f.SyscallConn()
+	if err != nil {
+		return err
+	}
+	var fnErr error
+	if err := conn.Control(func(fd uintptr) { fnErr = fn(int(fd)) }); err != nil {
+		return err
+	}
+	return fnErr
 }

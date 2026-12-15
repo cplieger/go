@@ -43,8 +43,8 @@ var (
 	ErrRaced = errors.New("filesafe: path changed between the check and the open")
 	// ErrNotRegular is returned when a name resolves to something other than a
 	// regular file, which ReadBounded, ReadBoundedInRoot, the OpenRegular
-	// functions, RemoveFileInRoot, every write entry point and the lease
-	// functions refuse. Match with errors.Is; for the mode, errors.As a
+	// functions, RemoveFileInRoot, every write entry point, CheckPrivateFile
+	// and the lease functions refuse. Match with errors.Is; for the mode, errors.As a
 	// *NotRegularError.
 	ErrNotRegular = errors.New("filesafe: not a regular file")
 	// ErrNotDirectory is returned by EnsurePrivateDir and the CheckPrivateDir
@@ -53,18 +53,23 @@ var (
 	// directory nor a symlink. Match with errors.Is; for the mode, errors.As
 	// a *NotDirectoryError.
 	ErrNotDirectory = errors.New("filesafe: not a directory")
-	// ErrNotOwned is returned by EnsurePrivateDir, the CheckPrivateDir pair and
-	// the lease functions when the directory's or lock file's owner is not the
+	// ErrNotOwned is returned by EnsurePrivateDir, the CheckPrivateDir pair,
+	// CheckPrivateFile and the lease functions when the object's owner is not the
 	// effective uid or could not be determined, wrapping the permission error
 	// when that owner's mode refused the lookup or open. Match with errors.Is;
 	// for the uids, errors.As a *NotOwnedError.
 	ErrNotOwned = errors.New("filesafe: not owned by the effective uid")
-	// ErrModeTooOpen is returned when a pre-existing directory or lock file
-	// grants group or other access: by EnsurePrivateDir unless
-	// WithRepairOwnedDir repairs it, and by the CheckPrivateDir pair and the
-	// lease functions, which never repair. Match with errors.Is; for the mode,
-	// errors.As a *ModeTooOpenError.
-	ErrModeTooOpen = errors.New("filesafe: mode grants group or other access")
+	// ErrModeTooOpen is returned when a private directory, key file or lock
+	// file grants wider access than its owner's: a directory's group or other
+	// mode bits, a key file's bits beyond 0600, or an access-control entry
+	// granting another principal more than the metadata reads. EnsurePrivateDir
+	// returns it unless WithRepairOwnedDir repairs the mode (a grant in the list
+	// is never removed), and CheckPrivateFile, the CheckPrivateDir pair, the
+	// lease functions and a write under WithMode, which never repair, return
+	// it too. A list that could not be read or decoded is the same refusal.
+	// Match with errors.Is; for the mode and the principals, errors.As a
+	// *ModeTooOpenError.
+	ErrModeTooOpen = errors.New("filesafe: wider access than a private file or directory allows")
 	// ErrLeaseHeld is returned by TryLease and TrySharedLease while another
 	// holder has the lease, and by AcquireLease and AcquireSharedLease when ctx
 	// ended while it did, wrapping the context's error. Match with errors.Is.
@@ -384,18 +389,27 @@ func notRegular(name string, mode os.FileMode) error {
 	return &NotRegularError{name: new(name), Mode: mode}
 }
 
-// ModeTooOpenError reports that a directory or lock file grants group or
-// other access, and carries the mode that decided it, so a caller describing
-// the refusal never stats the path again. It unwraps to ErrModeTooOpen.
+// ModeTooOpenError reports that a private directory, key file or lock file
+// grants wider access than its owner's, and carries what decided it, so a
+// caller describing the refusal never stats the path again. It unwraps to
+// ErrModeTooOpen.
 type ModeTooOpenError struct {
 	name *string
 	// Mode is what the check read from the open handle: the permission bits
 	// plus setuid, setgid and sticky.
 	Mode os.FileMode
+	// Principals is the classes of principal the object's access-control list
+	// grants access to, and zero when the mode decided.
+	Principals PrincipalClass
 }
 
-// Error renders the verdict and the mode found, in chmod(1) octal.
+// Error renders the verdict and the mode found, in chmod(1) octal, and for a
+// list grant the classes it names and the fix.
 func (e *ModeTooOpenError) Error() string {
+	if e.Principals != 0 {
+		return fmt.Sprintf("%s (mode %s; access-control list grants %s; remove the grant)",
+			ErrModeTooOpen.Error(), octalMode(e.Mode), e.Principals)
+	}
 	return fmt.Sprintf("%s (mode %s)", ErrModeTooOpen.Error(), octalMode(e.Mode))
 }
 

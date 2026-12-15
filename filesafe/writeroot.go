@@ -68,8 +68,8 @@ func randomTempName() string {
 // createTempInRoot creates an exclusive temp in dir (relative to root),
 // retrying a name collision as os.CreateTemp does; a failure, an escaping dir
 // included, is a PhaseTempCreate WriteError naming dest. Under WithMode the
-// temp is created 0o600 and proved owner-only before any data goes into it;
-// without it the temp is created 0o666 like os.Create and its mode is never
+// temp is created 0o600, its inherited access-control entries are dropped, and
+// it is proved owner-only before any data goes into it; without it the temp is created 0o666 like os.Create and its mode is never
 // checked.
 func createTempInRoot(root *os.Root, dir, dest string, c *cfg) (*os.File, string, error) {
 	perm := os.FileMode(0o666)
@@ -83,7 +83,7 @@ func createTempInRoot(root *os.Root, dir, dest string, c *cfg) (*os.File, string
 			if !c.modeSet {
 				return f, name, nil
 			}
-			if _, mErr := enforceMode(f, 0o600); mErr != nil {
+			if _, _, mErr := enforcePrivateCreate(f, dest, 0o600, false, enforceMode); mErr != nil {
 				f.Close()
 				_ = root.Remove(name)
 				return nil, "", &WriteError{Phase: PhaseTempCreate, name: new(dest), cause: holdCause(mErr)}

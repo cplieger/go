@@ -97,9 +97,11 @@ func WithRecursive(recursive bool) SweepOption {
 	return sweepOption(func(c *cfg) { c.recursive = recursive })
 }
 
-// WithMode makes mode a guarantee: the staging file is created and proved
-// owner-only before any data is written, and the final file is proved to
-// hold mode, or the write fails matching ErrModeNotStored. Last call wins.
+// WithMode makes mode a guarantee: the staging file is created, has its
+// inherited access-control entries dropped and is proved owner-only (as
+// CheckPrivateFile judges) before any data is written, or the write fails
+// matching ErrModeTooOpen; the final file is proved to hold mode, or the write
+// fails matching ErrModeNotStored. Last call wins.
 //
 // Without it the file is ordinary: created like os.Create (0666 through the
 // umask and inherited ACLs) and never chmod'ed or checked. Pass it for any

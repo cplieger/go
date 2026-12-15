@@ -109,6 +109,18 @@ func TestModeOptionsRefuse(t *testing.T) {
 		}
 	})
 
+	t.Run("CheckPrivateFile", func(t *testing.T) {
+		t.Parallel()
+		f, err := os.Create(filepath.Join(t.TempDir(), "key"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		if err := CheckPrivateFile(f); !errors.Is(err, ErrModeUnsupported) {
+			t.Fatalf("CheckPrivateFile = %v, want ErrModeUnsupported", err)
+		}
+	})
+
 	t.Run("CheckPrivateDirInRoot", func(t *testing.T) {
 		t.Parallel()
 		root, err := os.OpenRoot(t.TempDir())

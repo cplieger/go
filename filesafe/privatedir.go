@@ -20,11 +20,11 @@ type PrivateDirResult struct {
 	// Created reports whether THIS call created the directory, one no other
 	// writer has ever held a name to, so a widened mode is always repaired.
 	Created bool
-	// Repaired reports whether this call chmod'ed the directory to 0700: a
-	// Created directory whose stored mode was not what was asked (an
-	// inheritable ACL widening a fresh 0700 directory), which is always
-	// repaired, or, under WithRepairOwnedDir, a pre-existing owned directory
-	// that granted group or other access.
+	// Repaired reports whether this call made the directory private: a
+	// Created directory whose stored mode was not what was asked or that
+	// inherited access-control entries (both always repaired, the entries
+	// dropped), or, under WithRepairOwnedDir, a pre-existing owned directory
+	// whose mode granted group or other access.
 	Repaired bool
 }
 
@@ -85,9 +85,12 @@ func octalMode(m os.FileMode) string {
 
 // EnsurePrivateDir creates the one absolute directory level dir at 0700 if
 // absent, proves from an open handle that it is a directory the effective uid
-// owns with no group or other access, then fsyncs dir's parent; the verdict
-// holds at one point in time (docs/file-modes.md). Refusals (errors.Is):
-// ErrModeTooOpen unless WithRepairOwnedDir, ErrEmptyPath, ErrUnsafePath,
+// owns with no group or other access by mode or access-control list, then
+// fsyncs dir's parent; the verdict holds at one point in time
+// (docs/file-modes.md). A directory this call created has its inherited
+// access-control entries dropped, so its first check passes; a grant on a
+// directory it found is refused, never removed. Refusals (errors.Is):
+// ErrModeTooOpen unless WithRepairOwnedDir repairs the mode, ErrEmptyPath, ErrUnsafePath,
 // ErrSymlinkTarget, ErrNotDirectory, ErrNotOwned, ErrModeNotStored,
 // fs.ErrPermission for an unreadable parent, and ErrParentNotSynced, the one
 // worth a retry. On Windows a valid dir returns ErrModeUnsupported.
@@ -103,7 +106,9 @@ func EnsurePrivateDir(dir string, opts ...PrivateDirOption) (PrivateDirResult, e
 
 // CheckPrivateDir proves from an open handle that the absolute dir is a
 // directory, not a symlink, owned by the effective uid with no group or other
-// access: EnsurePrivateDir's verdict, reached without creating, changing or
+// access by mode, and no access-control entry granting another principal more
+// than the metadata reads (a list it cannot read or decode is refused):
+// EnsurePrivateDir's verdict, reached without creating, changing or
 // syncing anything. A missing dir matches fs.ErrNotExist, an unsearchable
 // parent fs.ErrPermission; refusals are EnsurePrivateDir's (ErrEmptyPath,
 // ErrUnsafePath, ErrSymlinkTarget, ErrNotDirectory, ErrNotOwned,
