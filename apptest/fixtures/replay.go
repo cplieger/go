@@ -1,0 +1,181 @@
+package fixtures
+
+import (
+	"bytes"
+	"errors"
+	"io"
+	"maps"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+)
+
+// MaxRequestBody is the most request body a Replay keeps; a longer request
+// is answered 413 and kept as a miss.
+const MaxRequestBody = 1 << 20
+
+// Replay answers requests with recorded answers and keeps each request. It
+// is safe for concurrent use.
+type Replay struct {
+	all      *Answer
+	routes   map[string]Answer
+	requests []Request
+	misses   []Request
+	mu       sync.Mutex
+}
+
+// Request is one request a Replay received.
+type Request struct {
+	Header http.Header
+	Method string
+	URI    string // the request URI, path and query, as r.URL.RequestURI returns it
+	Body   []byte
+}
+
+// Route returns the request's route, "METHOD URI".
+func (r Request) Route() string { return r.Method + " " + r.URI }
+
+// NewReplay returns a Replay answering a request whose route, "METHOD
+// RequestURI", is a key of routes with that answer; any other request is
+// answered 404 with no header and no body and kept as a miss. A malformed
+// key, or an answer Encode would refuse for its status, headers or body,
+// fails t.
+func NewReplay(t testing.TB, routes map[string]Answer) *Replay {
+	t.Helper()
+	p := &Replay{routes: make(map[string]Answer, len(routes))}
+	for _, route := range slices.Sorted(maps.Keys(routes)) {
+		if err := checkRoute(route); err != nil {
+			t.Fatalf("fixtures: route %q: %v", route, err)
+		}
+		a := routes[route]
+		if err := servable(&a); err != nil {
+			t.Fatalf("fixtures: route %q: %v", route, err)
+		}
+		p.routes[route] = cloneAnswer(&a)
+	}
+	return p
+}
+
+// ReplayAll returns a Replay answering every request with a. An answer
+// Encode would refuse for its status, headers or body fails t.
+func ReplayAll(t testing.TB, a Answer) *Replay { //nolint:gocritic // hugeParam: a test builds an Answer inline, and a value leaves the caller's unchanged
+	t.Helper()
+	if err := servable(&a); err != nil {
+		t.Fatalf("fixtures: %v", err)
+	}
+	a = cloneAnswer(&a)
+	return &Replay{all: &a}
+}
+
+func checkRoute(route string) error {
+	method, uri, ok := strings.Cut(route, " ")
+	switch {
+	case !ok || !isToken(method):
+		return errors.New("is not METHOD URI")
+	case !strings.HasPrefix(uri, "/") || strings.ContainsFunc(uri, func(r rune) bool { return r <= ' ' || r == 0x7f }):
+		return errors.New("has a URI that is not a path and query")
+	}
+	return nil
+}
+
+// ServeHTTP writes the request's answer: its status, exactly its headers
+// and its body; the server adds only the framing headers. A request whose
+// body cannot be read is answered 400 and kept as a miss.
+func (p *Replay) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	body, err := io.ReadAll(io.LimitReader(r.Body, MaxRequestBody+1))
+	req := Request{Header: r.Header.Clone(), Method: r.Method, URI: r.URL.RequestURI(), Body: body}
+	a, ok := p.answer(req.Route())
+	switch {
+	case err != nil:
+		a, ok = Answer{Status: http.StatusBadRequest}, false
+	case len(body) > MaxRequestBody:
+		req.Body = body[:MaxRequestBody]
+		a, ok = Answer{Status: http.StatusRequestEntityTooLarge}, false
+	case !ok:
+		a = Answer{Status: http.StatusNotFound}
+	}
+	p.keep(req, ok)
+	write(w, &a)
+}
+
+func (p *Replay) answer(route string) (Answer, bool) {
+	if p.all != nil {
+		return *p.all, true
+	}
+	a, ok := p.routes[route]
+	return a, ok
+}
+
+func (p *Replay) keep(req Request, answered bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.requests = append(p.requests, req)
+	if !answered {
+		p.misses = append(p.misses, req)
+	}
+}
+
+// write assigns each header by its recorded name, since Header.Set would
+// canonicalize it. net/http adds Date, and a sniffed Content-Type, unless
+// the canonical key is present; a nil value keeps the key and writes no
+// line.
+func write(w http.ResponseWriter, a *Answer) {
+	h := w.Header()
+	for name, values := range a.Header {
+		h[name] = slices.Clone(values)
+	}
+	for _, name := range []string{"Content-Type", "Date"} {
+		if _, ok := h[name]; !ok {
+			h[name] = nil
+		}
+	}
+	w.WriteHeader(a.Status)
+	_, _ = w.Write(a.Body)
+}
+
+// Server serves p on an httptest server closed at t's cleanup, where each
+// miss fails t naming its route.
+func (p *Replay) Server(t testing.TB) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(p)
+	t.Cleanup(func() {
+		srv.Close()
+		for _, m := range p.Misses() {
+			t.Errorf("fixtures: no recorded answer for %s", m.Route())
+		}
+	})
+	return srv
+}
+
+// Requests returns every request served, answered or not, in arrival
+// order.
+func (p *Replay) Requests() []Request {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return cloneRequests(p.requests)
+}
+
+// Misses returns the requests no route answered, in arrival order.
+func (p *Replay) Misses() []Request {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return cloneRequests(p.misses)
+}
+
+func cloneRequests(rs []Request) []Request {
+	out := make([]Request, len(rs))
+	for i, r := range rs {
+		r.Header, r.Body = r.Header.Clone(), bytes.Clone(r.Body)
+		out[i] = r
+	}
+	return out
+}
+
+func cloneAnswer(a *Answer) Answer {
+	c := *a
+	c.Header, c.Body = a.Header.Clone(), bytes.Clone(a.Body)
+	return c
+}

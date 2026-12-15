@@ -1,0 +1,143 @@
+# Recorded answers
+
+This page describes the `fixtures` package, for a developer whose upstream client tests against answers recorded from the real upstream, or who is reading a failure. It covers the answer file format, the replay server and the check that no committed answer carries a credential.
+
+## The answer file
+
+Each recorded answer is one JSON file, UTF-8, holding one object:
+
+```json
+{
+  "source": "Example upstream 1.0, the library scan recording",
+  "read": "2026-12-08",
+  "request": "GET /System/Info with an administrator API key",
+  "status": 200,
+  "headers": {
+    "Content-Type": [
+      "application/json; charset=utf-8"
+    ],
+    "x-upstream-protocol": [
+      "1.0"
+    ]
+  },
+  "body": "{\"Version\":\"1.0\"}"
+}
+```
+
+| Member | Holds |
+| --- | --- |
+| `source` | Required. What answered: the upstream, its version and the recording the answer was cut from. |
+| `read` | Required. The date the answer was read, as `2006-01-02`. |
+| `request` | Required. What was asked and with which kind of credential, never the credential itself. |
+| `status` | Required. The response status, 200 to 599. |
+| `headers` | The response headers, each name to its list of values, names in the case they arrived. `Content-Type` is a header like any other and is optional. |
+| `body` | The body bytes. A body that is valid UTF-8, such as JSON, HTML or XML, is a JSON string, so it stays readable. Any other body, such as a gzip, zip or rar file, is `{"base64": "..."}` in standard padded base64. A missing body is an empty one. |
+
+`Encode` writes this form with the members in the order above, two-space indentation and a trailing newline. `Decode` reads it back, and `Load` reads one file from an `fs.FS`, failing the test with the file's name and the reason.
+
+### What Decode refuses
+
+`Decode` refuses a file that:
+
+- is not valid UTF-8, is not a JSON object or holds a second value after it;
+- holds a member outside the six above, spelt in another case, or holding the wrong type;
+- repeats a member in any object, since only the last value would be read and checked while the first stays committed;
+- lacks `source`, `read` or `request`, or holds an empty one, or a `read` that is not a real date in `2006-01-02` form;
+- holds a status outside 200 to 599, or a body with status 204 or 304, which HTTP never sends;
+- holds a header name that is not an HTTP token, a header with no value, a value holding a control character other than a tab, the same name twice in different cases, or `Content-Length` or `Transfer-Encoding`, which the replay server writes from the bytes it sends;
+- holds a body that is neither a string nor an object whose only member is `base64`, or base64 that is not strict standard base64.
+
+Its error names the member, the header's number or the byte offset where it failed, never a value from the file, so a refused file that holds a credential does not print it.
+
+## Replaying answers
+
+`NewReplay` takes a map from a route, `"METHOD URI"` such as `"GET /Items?limit=1"`, to the answer for it. A request matches on its method and its request URI, the path and query as it arrived. `ReplayAll` answers every request with one answer. `Server` starts an `httptest` server for the replay, closes it at the test's cleanup and fails the test for each request no route answered.
+
+```go
+func TestSystemInfo(t *testing.T) {
+	answers := os.DirFS("testdata/answers")
+	p := fixtures.NewReplay(t, map[string]fixtures.Answer{
+		"GET /System/Info": fixtures.Load(t, answers, "system-info.json"),
+	})
+	srv := p.Server(t)
+	// point the client under test at srv.URL, then read p.Requests()
+}
+```
+
+The server writes each answer exactly:
+
+- its status;
+- each header under the name as recorded, so a lowercase name goes out lowercase;
+- no `Date` header and no sniffed `Content-Type` unless the answer carries one;
+- the body bytes as they are, with no compression added or removed.
+
+The server adds only the framing headers, `Content-Length` or `Transfer-Encoding`. A request no route answers gets a 404 with no header and no body. `Requests` returns every request in arrival order with its method, URI, headers and body, and `Misses` returns those no route answered. A replay keeps at most `MaxRequestBody` bytes (1 MiB) of a request body: a longer request gets a 413 and counts as a miss, and so does a request whose body cannot be read, which gets a 400.
+
+An answer built in code needs only a status: the provenance members are required in a file, not in a replay. `NewReplay` and `ReplayAll` fail the test on a malformed route or on an answer whose status, headers or body `Decode` would refuse.
+
+## Checking committed answers
+
+`Check` decodes every file under the root of an `fs.FS` as an answer and holds each one to a `Policy`, the upstream's rules passed in as data:
+
+| Field | Refuses |
+| --- | --- |
+| `Markers` | a credential name, such as a header or parameter the upstream sends a credential under, anywhere in the source, the request, a header name or value, or the body, in any case |
+| `Shapes` | a match of a `Shape`'s `Pattern` in any of those parts, unless the match also matches its `Placeholder`. Text matching `Cut`, such as a random trace id, is blanked before the pattern runs |
+| `Fields` | a member of a JSON body, at any depth, whose value is not a string matching its placeholder form. A body whose `Content-Type` is `application/json` or ends `+json` must be JSON for this check to run |
+| `Headers` | a header whose name, compared canonically, is not in the list. A nil list admits any header |
+| `Source` | a source that does not match the pattern, when one is set |
+
+A policy must name at least one marker or shape, so a check that refuses nothing cannot pass for the wrong reason. A nil pattern, an empty marker, a shape with no name or one whose pattern matches the empty string also fail the test.
+
+A client that scrubs ids to placeholders below 0x1000 and sends its key in a header might pass:
+
+```go
+func TestRecordedAnswers(t *testing.T) {
+	fixtures.Check(t, os.DirFS("testdata/answers"), fixtures.Policy{
+		Source:  regexp.MustCompile(`^Example upstream 1\.0\b`),
+		Markers: []string{"x-example-token", "api_key", "authorization"},
+		Shapes: []fixtures.Shape{{
+			Name:        "an unscrubbed id",
+			Pattern:     regexp.MustCompile(`(?i)[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}`),
+			Placeholder: regexp.MustCompile(`(?i)^0{8}-?0{4}-?0{4}-?0{4}-?0{9}[0-9a-f]{3}$`),
+			Cut:         regexp.MustCompile(`(?i)"traceId":"[0-9a-f-]+"`),
+		}},
+		Fields:  map[string]*regexp.Regexp{"ServerName": regexp.MustCompile(`^server-test$`)},
+		Headers: []string{"Content-Type", "Server"},
+	})
+}
+```
+
+A client whose answers carry URLs and 40-character hex keys lists those as shapes with no placeholder:
+
+```go
+fixtures.Policy{
+	Shapes: []fixtures.Shape{
+		{Name: "a URL", Pattern: regexp.MustCompile(`https?://`)},
+		{Name: "a 40-hex key", Pattern: regexp.MustCompile(`\b[0-9a-f]{40}\b`)},
+	},
+	Headers: []string{"Content-Type", "X-Application-Version"},
+}
+```
+
+`Scan` returns the same findings as values, for a recorder that checks answers in memory before it writes them (`fstest.MapFS` holds them as a tree).
+
+### What a finding looks like
+
+Each finding is one test error, sorted by file and by place in the file:
+
+```text
+fixtures: answers/items.json: header 2: a header outside the allowlist
+fixtures: answers/items.json: body byte 812: an unscrubbed id
+fixtures: answers/items.json: body byte 1040: field ServerName is not its placeholder
+fixtures: answers/session.json: request: marker api_key
+fixtures: answers/stale.json: file: not an answer: read is required
+```
+
+The file is named relative to the checked root. The place is `file`, `source`, `request`, `header N`, `body` or `body byte N`. A header is named by its number among the answer's header names sorted canonically, counting from 1, because the name itself is recorded content. A body offset counts bytes of the decoded body, so it points into a base64 body's bytes too. The rule names only what the policy spells: the marker, the shape's name or the field name. No finding quotes recorded text.
+
+A file that is not a regular file, such as a symlink, is a `file` finding. An empty tree, an invalid policy or a tree the walk cannot read stops the test with `t.Fatalf`, and those errors carry no absolute path.
+
+## What it does not do
+
+The package does not record answers or scrub them: the client that records owns that pipeline, because the fields it scrubs and the values it puts in their place are its upstream's. It does not route like an upstream either: a fake that matches path templates or GraphQL operations stays with its client and serves `Answer` values. The check does not open a compressed or archived body, so a recorder scrubs a body before it compresses it.

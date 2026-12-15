@@ -1,0 +1,343 @@
+package fixtures
+
+import (
+	"bytes"
+	"cmp"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+// Answer is one recorded HTTP answer and where it came from. A test may
+// also build one in code for a replay.
+type Answer struct {
+	Header  http.Header // the response headers as recorded, names in the case they arrived
+	Source  string      // what answered: the upstream, its version, the recording it was cut from
+	Read    string      // the date the answer was read, in time.DateOnly form
+	Request string      // what was asked and with which kind of credential, never the credential
+	Body    []byte      // the response body, any bytes
+	Status  int         // the response status, 200 to 599
+}
+
+// file is an answer's file form.
+type file struct { //nolint:govet // fieldalignment: the member order is the order Encode writes
+	Source  string          `json:"source"`
+	Read    string          `json:"read"`
+	Request string          `json:"request"`
+	Status  int             `json:"status"`
+	Headers http.Header     `json:"headers,omitempty"`
+	Body    json.RawMessage `json:"body,omitempty"`
+}
+
+var members = []string{"source", "read", "request", "status", "headers", "body"}
+
+var errBody = errors.New("body is neither a string nor a base64 object")
+
+// Decode returns the answer a file holds. Its error names the field or byte
+// offset that failed, never a value.
+func Decode(b []byte) (Answer, error) {
+	if err := strict(b); err != nil {
+		return Answer{}, err
+	}
+	var f file
+	if err := json.Unmarshal(b, &f); err != nil {
+		return Answer{}, typeError(err)
+	}
+	body, err := decodeBody(f.Body)
+	if err != nil {
+		return Answer{}, err
+	}
+	a := Answer{Source: f.Source, Read: f.Read, Request: f.Request, Status: f.Status, Body: body}
+	if len(f.Headers) > 0 {
+		a.Header = f.Headers
+	}
+	if err := validate(&a); err != nil {
+		return Answer{}, err
+	}
+	return a, nil
+}
+
+// Encode returns a's file form, which Decode reads back as a. It refuses an
+// answer Decode would refuse.
+func Encode(a Answer) ([]byte, error) { //nolint:gocritic // hugeParam: a test builds an Answer inline, and a value leaves the caller's unchanged
+	if err := validate(&a); err != nil {
+		return nil, err
+	}
+	f := file{Source: a.Source, Read: a.Read, Request: a.Request, Status: a.Status, Headers: a.Header}
+	if len(a.Body) > 0 {
+		var v any = map[string]string{"base64": base64.StdEncoding.EncodeToString(a.Body)}
+		if utf8.Valid(a.Body) {
+			v = string(a.Body)
+		}
+		raw, err := marshal(v, "")
+		if err != nil {
+			return nil, err
+		}
+		f.Body = raw
+	}
+	return marshal(f, "  ")
+}
+
+// marshal leaves <, > and & as they are, so an HTML or XML body stays
+// readable in its file.
+func marshal(v any, indent string) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", indent)
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+// strict refuses what encoding/json accepts but an answer file must not
+// hold. A repeated member matters most: Unmarshal keeps its last value, so
+// the check would never read the first one, which is still committed.
+func strict(b []byte) error {
+	if !utf8.Valid(b) {
+		return fmt.Errorf("not UTF-8 at byte %d", invalidUTF8(b))
+	}
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.UseNumber()
+	tok, err := dec.Token()
+	if err != nil {
+		return syntaxError(err)
+	}
+	if tok != json.Delim('{') {
+		return errors.New("not a JSON object")
+	}
+	if err := object(dec, b, true); err != nil {
+		return err
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		if err != nil {
+			return syntaxError(err)
+		}
+		return errors.New("more than one JSON value")
+	}
+	return nil
+}
+
+// object reads an object's members after its '{' and its '}', refusing a
+// member that repeats; top also refuses one outside the answer's members.
+func object(dec *json.Decoder, b []byte, top bool) error {
+	seen := map[string]bool{}
+	for dec.More() {
+		if err := member(dec, b, seen, top); err != nil {
+			return err
+		}
+	}
+	_, err := dec.Token()
+	return syntaxError(err)
+}
+
+func member(dec *json.Decoder, b []byte, seen map[string]bool, top bool) error {
+	at := next(b, dec.InputOffset(), ",")
+	tok, err := dec.Token()
+	if err != nil {
+		return syntaxError(err)
+	}
+	key, _ := tok.(string)
+	switch {
+	case top && !slices.Contains(members, key):
+		return fmt.Errorf("an unknown member at byte %d", at)
+	case seen[key]:
+		return fmt.Errorf("a member repeats at byte %d", at)
+	}
+	seen[key] = true
+	return value(dec, b)
+}
+
+func value(dec *json.Decoder, b []byte) error {
+	tok, err := dec.Token()
+	if err != nil {
+		return syntaxError(err)
+	}
+	switch tok {
+	case json.Delim('{'):
+		return object(dec, b, false)
+	case json.Delim('['):
+		return array(dec, b)
+	}
+	return nil
+}
+
+func array(dec *json.Decoder, b []byte) error {
+	for dec.More() {
+		if err := value(dec, b); err != nil {
+			return err
+		}
+	}
+	_, err := dec.Token()
+	return syntaxError(err)
+}
+
+// next returns the offset of the first byte at or after off that is neither
+// JSON whitespace nor in skip.
+func next(b []byte, off int64, skip string) int64 {
+	for off < int64(len(b)) && strings.IndexByte(" \t\r\n"+skip, b[off]) >= 0 {
+		off++
+	}
+	return off
+}
+
+func invalidUTF8(b []byte) int {
+	for i := 0; i < len(b); {
+		r, n := utf8.DecodeRune(b[i:])
+		if r == utf8.RuneError && n == 1 {
+			return i
+		}
+		i += n
+	}
+	return len(b)
+}
+
+// syntaxError and typeError drop encoding/json's text, which quotes the
+// character or the member name it stopped at.
+func syntaxError(err error) error {
+	if se, ok := errors.AsType[*json.SyntaxError](err); ok {
+		return fmt.Errorf("not JSON at byte %d", se.Offset)
+	}
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
+		return errors.New("not JSON: the file ends early")
+	}
+	return errors.New("not JSON")
+}
+
+func typeError(err error) error {
+	if te, ok := errors.AsType[*json.UnmarshalTypeError](err); ok {
+		if field, _, _ := strings.Cut(te.Field, "."); slices.Contains(members, field) {
+			return fmt.Errorf("%s has the wrong type at byte %d", field, te.Offset)
+		}
+		return fmt.Errorf("a member has the wrong type at byte %d", te.Offset)
+	}
+	return errors.New("not an answer")
+}
+
+func decodeBody(raw json.RawMessage) ([]byte, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	if bytes.Equal(raw, []byte("null")) {
+		return nil, errBody
+	}
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		if s == "" {
+			return nil, nil
+		}
+		return []byte(s), nil
+	}
+	var o map[string]string
+	if json.Unmarshal(raw, &o) != nil || len(o) != 1 || o["base64"] == "" {
+		return nil, errBody
+	}
+	b, err := base64.StdEncoding.Strict().DecodeString(o["base64"])
+	if err != nil {
+		return nil, errors.New("body is not strict standard base64")
+	}
+	return b, nil
+}
+
+// validate holds an answer to the file format.
+func validate(a *Answer) error {
+	switch {
+	case a.Source == "":
+		return errors.New("source is required")
+	case a.Read == "":
+		return errors.New("read is required")
+	case !isDate(a.Read):
+		return errors.New("read is not a date in 2006-01-02 form")
+	case a.Request == "":
+		return errors.New("request is required")
+	}
+	return servable(a)
+}
+
+func isDate(s string) bool {
+	d, err := time.Parse(time.DateOnly, s)
+	return err == nil && d.Format(time.DateOnly) == s
+}
+
+// servable holds the parts of an answer a replay writes: a status a final
+// answer can carry, headers it can write exactly, and no body where HTTP
+// sends none (RFC 9110 15.3.5, 15.4.5).
+func servable(a *Answer) error {
+	if a.Status < 200 || a.Status > 599 {
+		return errors.New("status is outside 200 to 599")
+	}
+	if len(a.Body) > 0 && (a.Status == http.StatusNoContent || a.Status == http.StatusNotModified) {
+		return errors.New("body is not allowed with status 204 or 304")
+	}
+	names := headerNames(a.Header)
+	for i, name := range names {
+		n := i + 1
+		switch {
+		case !isToken(name):
+			return fmt.Errorf("header %d has a name that is not a token", n)
+		case isFraming(name):
+			return fmt.Errorf("header %d is a framing header the server writes", n)
+		case len(a.Header[name]) == 0:
+			return fmt.Errorf("header %d has no value", n)
+		case slices.ContainsFunc(a.Header[name], hasControl):
+			return fmt.Errorf("header %d has a value holding a control character", n)
+		case i > 0 && http.CanonicalHeaderKey(names[i-1]) == http.CanonicalHeaderKey(name):
+			return fmt.Errorf("header %d repeats header %d in another case", n, i)
+		}
+	}
+	return nil
+}
+
+// headerNames returns h's names sorted canonically, so "header N" names
+// the same header in Decode's errors and in a check's findings.
+func headerNames(h http.Header) []string {
+	return slices.SortedFunc(maps.Keys(h), func(a, b string) int {
+		return cmp.Or(cmp.Compare(http.CanonicalHeaderKey(a), http.CanonicalHeaderKey(b)), cmp.Compare(a, b))
+	})
+}
+
+// isToken reports whether s is an RFC 9110 5.6.2 token.
+func isToken(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := range len(s) {
+		if !isTchar(s[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func isTchar(c byte) bool {
+	switch {
+	case 'a' <= c && c <= 'z', 'A' <= c && c <= 'Z', '0' <= c && c <= '9':
+		return true
+	}
+	return strings.IndexByte("!#$%&'*+-.^_`|~", c) >= 0
+}
+
+// isFraming reports a header the server derives from the bytes it writes
+// (RFC 9112 6); a recorded one would contradict the replayed body.
+func isFraming(name string) bool {
+	c := http.CanonicalHeaderKey(name)
+	return c == "Content-Length" || c == "Transfer-Encoding"
+}
+
+// hasControl reports a byte RFC 9110 5.5 bars from a field value: a control
+// character other than HTAB, or DEL.
+func hasControl(v string) bool {
+	return strings.ContainsFunc(v, func(r rune) bool { return r < 0x20 && r != '\t' || r == 0x7f })
+}

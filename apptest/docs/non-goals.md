@@ -11,3 +11,6 @@ This page lists what apptest leaves out on purpose and why, for a developer deci
 | Evaluating alert rules | `promtool test rules` runs PromQL cases in CI. LogQL has no offline rule runner, and an app that evaluates its state rules over timed lines keeps its own test |
 | A LogQL parser beyond the subset the rule files use | Loki's parser comes only with the whole Loki module. An expression outside the subset fails the check, so nothing passes unread |
 | A binary runner that starts the app | apptest checks rule files and imports from the app's own tests; starting the built binary belongs to an outside-in test harness |
+| Recording live answers and scrubbing them | The fields a recorder scrubs and the values it puts in their place belong to one upstream, so the client that records owns that pipeline and writes `fixtures.Answer` files |
+| Fakes of an upstream's routing (path templates, GraphQL operations) | Each fake follows its own upstream and stays with its client, serving `fixtures.Answer` values |
+| Looking inside compressed or archived bodies | The recorder scrubs a body before it compresses it; unpacking every archive format would make the check depend on each one |
