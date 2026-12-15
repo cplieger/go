@@ -174,6 +174,18 @@ func ExampleLease_Duration() {
 
 // An app's derive tests hold every condition to its code with Check, and its
 // metrics collector reads the seeded series from Series.
+func ExampleDataReachWide() {
+	library := health.Codes{health.DataReachWide()}
+	codes := append(library, health.DataReachWide())
+	c := health.Condition{Code: "data_reach_wide", ID: "data_dir:folder", Level: health.LevelWarning, Since: time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)}
+	c.Facts.SetText("path_kind", "folder")
+	c.Facts.SetText("grant", "other")
+
+	fmt.Println(codes.Validate(), codes.Check(c), codes.Names())
+	// Output:
+	// <nil> <nil> [data_reach_wide]
+}
+
 func ExampleCodes_Series() {
 	codes := health.Codes{
 		{Name: "store_full", Level: health.LevelProblem, Urgent: true, Meaning: "The store refuses writes."},

@@ -90,13 +90,33 @@ A `Code` declares:
 - `Facts`: one `FactSpec` per fact, with its `Kind` and its `Meaning`. A text fact may add a closed `Values` set. `Optional` marks a fact that can have no value yet, and `Reading` marks a fact whose value moves while the condition stands.
 - `Meaning`: one sentence for the API reference, not for the UI.
 
-A library that owns codes exports them as a `health.Codes` of its own, and your app appends it to its list with `slices.Concat`.
+A library that owns codes exports them as a `health.Codes` of its own, and your app appends it to its list with `slices.Concat`. A shared code such as `health.DataReachWide()` can then sit in both lists. `Validate` admits the repeat when it is equal to the earlier code in every field, facts and `Values` included, and `Names` and `Series` read it once.
+
+## The shared data_reach_wide code
+
+`health.DataReachWide()` is the one code for a data path that principals other than its owner can reach, or whose reach cannot be proven. Every library derives it for its own data paths and every app for its own data folders, so one status page never shows two kinds for this fault. Each call returns a fresh `Code`, so changing one answer leaves the next unchanged.
+
+It has the subject `path` and the level `warning`. It is not urgent and keeps no `seen`. It never blocks a start or an open, because whether the reach is acceptable is the operator's call. Its two text facts have closed `Values`, and neither is a reading, so a change in reach is a new state of the condition:
+
+- `path_kind` is the kind of data path: `folder` (an app's data folder), `directory` (a store's private directory), `lock` (its lock file), `data` (its data file) or `export` (an export folder).
+- `grant` is the widest grant beyond the owner. It is `group` or `other` for mode bits, `acl_user`, `acl_group` or `acl_everyone` for an access-control entry, or `unproven` when the reach cannot be established, for any path kind.
+
+Neither fact holds a path or a principal's name. The `id` tells one path from another, and it is a fixed name you choose, never a filesystem path. It is 1 to 128 bytes of lowercase ASCII letters, digits, `.`, `_`, `:` and `-`, so `/` is refused. Use `data_dir:folder` for an app's data folder, or `store:<name>:<path_kind>` for each path of a named store:
+
+```go
+var Codes = slices.Concat(store.Codes(), health.Codes{health.DataReachWide()})
+
+c := health.Condition{Code: "data_reach_wide", ID: "data_dir:folder", Level: health.LevelWarning, Since: since}
+c.Facts.SetText("path_kind", "folder")
+c.Facts.SetText("grant", "other")
+```
 
 ## Testing derived conditions
 
 Call `Validate` once in a test. It checks the list itself and returns every problem joined. It wants:
 
-- Names that are unique and match `^[a-z][a-z0-9]*(_[a-z0-9]+)*$`, so `http_5xx` passes and `5xx_http`, `store__full` and `store-full` fail.
+- Names that match `^[a-z][a-z0-9]*(_[a-z0-9]+)*$`, so `http_5xx` passes and `5xx_http`, `store__full` and `store-full` fail.
+- Unique names. A repeat passes only when it is equal to the earlier code in every field, and the error for an unequal one names both positions.
 - A level of `problem` or `warning`.
 - A `Meaning` on every code and fact.
 - A known fact kind, with the unit suffix of that kind.
@@ -114,6 +134,7 @@ Run every condition your derive tests produce through `Check`. It refuses:
 
 - An unknown code.
 - An `id` set on a code with no subject, or missing on one with a subject.
+- A `data_reach_wide` id outside its grammar of 1 to 128 bytes of `[a-z0-9._:-]`.
 - A level other than the code's.
 - A zero `since`, or a `seen` on a code that keeps none.
 - A `since` or `seen` not in UTC with whole seconds.
@@ -121,7 +142,7 @@ Run every condition your derive tests produce through `Check`. It refuses:
 - An instant fact that is not an RFC 3339 string in UTC.
 - A text outside its `Values`.
 
-Its errors name the code and the fact, never a fact's value. A production derive function does not call `Check`: a mismatch is a programming fault your tests catch.
+Its errors name the code and the fact, never an `id` or a fact's value. A production derive function does not call `Check`: a mismatch is a programming fault your tests catch.
 
 `health/testdata/conditions.golden.json` holds a list of codes and the conditions built from them, including one whose code the list does not hold. A client test can read the same bytes from the directory `go list -m -f '{{.Dir}}' github.com/cplieger/go/health/v2` prints. Such a test shows that a client meeting a code it does not know still shows a visible problem.
 
