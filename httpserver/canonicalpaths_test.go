@@ -16,8 +16,9 @@ import (
 
 // canonicalProbes are raw request lines and whether CanonicalPaths refuses
 // each: every spelling ServeMux would 307 to a cleaned path, every segment
-// that decodes to "." or "..", and none of the legitimate escapes, escaped
-// aliases or authority-form CONNECT targets.
+// that decodes to "." or ".." or holds "/" or "\" once decoded, and none of
+// the legitimate escapes, escaped aliases, double-encoded separators or
+// authority-form CONNECT targets.
 var canonicalProbes = []struct {
 	method, target string
 	refuse         bool
@@ -51,6 +52,19 @@ var canonicalProbes = []struct {
 	{"GET", "/raw/a/%2e%2e/b", true},
 	{"GET", "/raw/a/.%2e/b", true},
 	{"GET", "/raw/a/%2E./b", true},
+	{"GET", "/files/..%2F..%2Fx", true},
+	{"GET", "/files/a%2Fb", true},
+	{"GET", "/files/a%2fb", true},
+	{"GET", "/files/a%5Cb", true},
+	{"GET", "/files/a%5cb", true},
+	{"GET", `/files/a\b`, true},
+	{"GET", "/files/%2F", true},
+	{"GET", "/files/a%2F%2Fb", true},
+	{"GET", "/files/https:%2F%2Fexample.com", true},
+	{"GET", "/files/https%3A%2F%2Fexample.com%2F", true},
+	{"GET", "/api/tools%2F%2Fgopls", true},
+	{"GET", "/raw/a/b%2Fc", true},
+	{"GET", "/api/sessions/a%5C..%5Cb", true},
 	{"GET", "/healthz/", false},
 	{"GET", "/healthz", false},
 	{"GET", "/api/tools/gopls", false},
@@ -58,24 +72,24 @@ var canonicalProbes = []struct {
 	{"GET", "/api/%74ools", false},
 	{"GET", "/heal%74hz", false},
 	{"GET", "/api/sessions/%61bc", false},
-	{"GET", "/api/tools%2F%2Fgopls", false},
-	{"GET", "/files/a%2F%2Fb", false},
-	{"GET", "/files/a%2F..%2Fb", false},
-	{"GET", "/files/https:%2F%2Fexample.com", false},
 	{"GET", "/files/a%3Ab", false},
 	{"GET", "/files/caf%C3%A9", false},
 	{"GET", "/files/a%20b", false},
 	{"GET", "/files/a%7Eb", false},
 	{"GET", "/files/a%2Eb", false},
 	{"GET", "/files/%2e%2e%2e", false},
-	{"GET", "/files/https%3A%2F%2Fexample.com%2F", false},
 	{"GET", "/files/a%25b", false},
+	{"GET", "/files/%252F", false},
+	{"GET", "/files/a%252Fb", false},
+	{"GET", "/files/a%255Cb", false},
+	{"GET", "/raw/a/b/c", false},
 	{"GET", "/files/...", false},
 	{"GET", "/healthz?x=//a/../b", false},
 	{"GET", "/static", false},
 	{"CONNECT", "/api//tools", true},
 	{"CONNECT", "/files/%2e%2e", true},
 	{"CONNECT", "/beat/%2e%2e/x", true},
+	{"CONNECT", "/files/a%2Fb", true},
 	{"CONNECT", "probe.test:443", false},
 }
 
@@ -169,7 +183,7 @@ func TestCanonicalPathsWritesThroughItsResponder(t *testing.T) {
 func TestCodeSpecsHoldsNonCanonicalPath(t *testing.T) {
 	want := errcode.Spec{
 		Status:      http.StatusBadRequest,
-		Remediation: "Resend the path exactly as the API documents it, with no empty, \".\" or \"..\" segment, written or percent-encoded.",
+		Remediation: "Resend the path exactly as the API documents it, with no empty, \".\" or \"..\" segment, written or percent-encoded, and no percent-encoded \"/\" or \"\\\" inside a segment.",
 		NoEffect:    true,
 	}
 	if got := httpserver.CodeSpecs()["non_canonical_path"]; got != want {

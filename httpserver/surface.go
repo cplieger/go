@@ -45,15 +45,8 @@ func checkSurfaces(gate string, ss []ProtocolSurface, queryParams []string, forH
 func surfaceProblems(ss []ProtocolSurface, i int, queryParams []string, forHTTP bool) []string {
 	s := ss[i]
 	var out []string
-	switch {
-	case s.Prefix == "":
-		out = append(out, "has an empty Prefix")
-	case !strings.HasPrefix(s.Prefix, "/"):
-		out = append(out, fmt.Sprintf("Prefix %q does not start with /", s.Prefix))
-	case s.Prefix == "/":
-		out = append(out, `Prefix "/" matches no path`)
-	case path.Clean(s.Prefix) != s.Prefix || !decodesClean(s.Prefix):
-		out = append(out, fmt.Sprintf("Prefix %q is not a clean path, escaped or decoded", s.Prefix))
+	if p := prefixProblem(s.Prefix); p != "" {
+		out = append(out, p)
 	}
 	for j, o := range ss[:i] {
 		if s.Prefix != "" && o.Prefix != "" && (under(s.Prefix, o.Prefix) || under(o.Prefix, s.Prefix)) {
@@ -72,6 +65,24 @@ func surfaceProblems(ss []ProtocolSurface, i int, queryParams []string, forHTTP 
 		}
 	}
 	return out
+}
+
+// prefixProblem names what is wrong with a surface's prefix p, or "" when
+// nothing is.
+func prefixProblem(p string) string {
+	switch {
+	case p == "":
+		return "has an empty Prefix"
+	case !strings.HasPrefix(p, "/"):
+		return fmt.Sprintf("Prefix %q does not start with /", p)
+	case p == "/":
+		return `Prefix "/" matches no path`
+	case path.Clean(p) != p || !decodesClean(p):
+		return fmt.Sprintf("Prefix %q is not a clean path, escaped or decoded", p)
+	case escapesSeparator(p):
+		return fmt.Sprintf(`Prefix %q holds an encoded "/" or "\"`, p)
+	}
+	return ""
 }
 
 // decodesClean reports whether p's escapes are valid and its decoded form is
