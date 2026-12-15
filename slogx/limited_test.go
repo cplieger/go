@@ -105,26 +105,67 @@ func TestLimitedLog(t *testing.T) {
 		l.Log(ctx, logger, slog.LevelWarn, "c", "refused", "uid", "c")
 		l.Log(ctx, logger, slog.LevelWarn, "b", "refused", "uid", "b")
 		clock.step(window)
+		l.Log(ctx, logger, slog.LevelWarn, "a", "refused", "uid", "a")
 		l.Log(ctx, logger, slog.LevelWarn, "d", "refused", "uid", "d")
-		l.Log(ctx, logger, slog.LevelWarn, "e", "refused", "uid", "e")
 		wantLines(t, buf,
 			`level=WARN msg=refused uid=a`,
 			`level=WARN msg=refused uid=b`,
-			`level=WARN msg=refused uid=d`,
-			`level=WARN msg=refused uid=e suppressed=2`)
+			`level=WARN msg=refused uid=a`,
+			`level=WARN msg=refused uid=d suppressed=2 overflow=true`)
 	})
-	t.Run("an ended key's count moves to the overflow window at the cap", func(t *testing.T) {
+	t.Run("an ended key's count shows on the line that takes its slot", func(t *testing.T) {
 		l, clock, logger, buf := newLimited(1, nil)
 		for range 3 {
 			l.Log(ctx, logger, slog.LevelWarn, "a", "refused", "uid", "a")
 		}
 		clock.step(window)
 		l.Log(ctx, logger, slog.LevelWarn, "b", "refused", "uid", "b")
+		clock.step(window)
+		l.Log(ctx, logger, slog.LevelWarn, "a", "refused", "uid", "a")
+		wantLines(t, buf,
+			`level=WARN msg=refused uid=a`,
+			`level=WARN msg=refused uid=b suppressed=2 overflow=true`,
+			`level=WARN msg=refused uid=a`)
+	})
+	t.Run("a moved count waits for the open overflow window's next line", func(t *testing.T) {
+		l, clock, logger, buf := newLimited(1, nil)
+		l.Log(ctx, logger, slog.LevelWarn, "a", "refused", "uid", "a")
+		clock.step(window / 2)
+		l.Log(ctx, logger, slog.LevelWarn, "b", "refused", "uid", "b")
+		l.Log(ctx, logger, slog.LevelWarn, "a", "refused", "uid", "a")
+		clock.step(window / 2)
 		l.Log(ctx, logger, slog.LevelWarn, "c", "refused", "uid", "c")
+		clock.step(window / 2)
+		l.Log(ctx, logger, slog.LevelWarn, "d", "refused", "uid", "d")
 		wantLines(t, buf,
 			`level=WARN msg=refused uid=a`,
 			`level=WARN msg=refused uid=b`,
-			`level=WARN msg=refused uid=c suppressed=2`)
+			`level=WARN msg=refused uid=c`,
+			`level=WARN msg=refused uid=d suppressed=1 overflow=true`)
+	})
+	t.Run("a sweep frees the first window to end", func(t *testing.T) {
+		l, clock, logger, buf := newLimited(2, nil)
+		l.Log(ctx, logger, slog.LevelWarn, "a", "refused", "uid", "a")
+		clock.step(50 * time.Second)
+		l.Log(ctx, logger, slog.LevelWarn, "x", "refused", "uid", "x")
+		clock.step(5 * time.Second)
+		l.Log(ctx, logger, slog.LevelWarn, "b", "refused", "uid", "b")
+		clock.step(6 * time.Second)
+		l.Log(ctx, logger, slog.LevelWarn, "c", "refused", "uid", "c")
+		wantLines(t, buf,
+			`level=WARN msg=refused uid=a`,
+			`level=WARN msg=refused uid=x`,
+			`level=WARN msg=refused uid=b`,
+			`level=WARN msg=refused uid=c`)
+	})
+	t.Run("a clock that starts at the zero Time still counts", func(t *testing.T) {
+		l, clock, logger, buf := newLimited(8, nil)
+		clock.now = time.Time{}
+		l.Log(ctx, logger, slog.LevelWarn, "k", "refused")
+		l.Log(ctx, logger, slog.LevelWarn, "k", "refused")
+		clock.step(window)
+		l.Log(ctx, logger, slog.LevelWarn, "k", "refused")
+		wantLines(t, buf, `level=WARN msg=refused`, `level=WARN msg=refused suppressed=1`)
 	})
 	t.Run("an ended key keeps its count below the cap", func(t *testing.T) {
 		l, clock, logger, buf := newLimited(2, nil)

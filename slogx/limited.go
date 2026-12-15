@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -27,10 +28,12 @@ type Limited struct {
 	mu        sync.Mutex
 }
 
-// window is one key's open window. A zero start is a window never opened.
+// window is one key's window. opened is false until the window's first line,
+// so a clock that reads the zero Time still opens one.
 type window struct {
 	start      time.Time
 	suppressed int
+	opened     bool
 }
 
 // NewLimited returns a Limited whose windows last every and whose map holds
@@ -56,15 +59,18 @@ func NewLimited(every time.Duration, maxKeys int) *Limited {
 //
 // Once the map holds maxKeys keys, every new key shares one overflow window.
 // An overflow line is the caller's own line, from whichever key opened the
-// overflow window, and its suppressed count spans every key counted there. At
-// the cap, a key whose window has ended gives up its slot to a new key and
-// moves any count it holds to the overflow window, so no occurrence goes
-// uncounted.
+// overflow window. At the cap, a key whose window has ended gives up its slot
+// to a new key and moves any count it holds to the overflow window. The
+// overflow window's count spans many keys, so the line that reports it carries
+// suppressed=<n> overflow=true. That line is the next overflow line, or, once
+// the overflow window has ended, the line of the next key to take a slot,
+// whichever comes first. A key that logged through the overflow window can log
+// once more on its own when a slot frees before that window ends.
 func (l *Limited) Log(ctx context.Context, logger *slog.Logger, level slog.Level, key, msg string, args ...any) {
 	if !logger.Enabled(ctx, level) {
 		return
 	}
-	ok, n := l.admit(key)
+	ok, n, overflow := l.admit(key)
 	if !ok {
 		return
 	}
@@ -72,13 +78,17 @@ func (l *Limited) Log(ctx context.Context, logger *slog.Logger, level slog.Level
 		// Clip makes append copy, so the caller's backing array is never
 		// written.
 		args = append(slices.Clip(args), "suppressed", n)
+		if overflow {
+			args = append(args, "overflow", true)
+		}
 	}
 	logger.Log(ctx, level, msg, args...)
 }
 
 // admit reports whether an occurrence of key logs now and, when it does, how
-// many occurrences its window held back.
-func (l *Limited) admit(key string) (ok bool, suppressed int) {
+// many occurrences it reports held back and whether that count is the
+// overflow window's.
+func (l *Limited) admit(key string) (ok bool, suppressed int, overflow bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	// Read under the lock, so the times compared never run backwards.
@@ -87,25 +97,33 @@ func (l *Limited) admit(key string) (ok bool, suppressed int) {
 		clock = time.Now
 	}
 	now := clock()
-	w := l.keys[key]
-	if w == nil {
-		w = l.slot(key, now)
+	if w := l.keys[key]; w != nil {
+		ok, suppressed = w.admit(now, l.every)
+		return ok, suppressed, false
 	}
-	return w.admit(now, l.every)
+	if !l.claim(key, now) {
+		ok, suppressed = l.overflow.admit(now, l.every)
+		return ok, suppressed, true
+	}
+	// A new key's window holds nothing back, so its line reports the overflow
+	// window's count unless that window is still open to report it.
+	if l.overflow.due(now, l.every) {
+		suppressed, l.overflow.suppressed = l.overflow.suppressed, 0
+	}
+	return true, suppressed, true
 }
 
-// slot returns a new window for key, or the overflow window when every slot
-// holds an open window.
-func (l *Limited) slot(key string, now time.Time) *window {
+// claim opens a window for key and reports whether it found a slot for it.
+func (l *Limited) claim(key string, now time.Time) bool {
 	if len(l.keys) >= l.maxKeys && !now.Before(l.nextSweep) {
 		l.sweep(now)
 	}
 	if len(l.keys) >= l.maxKeys {
-		return &l.overflow
+		return false
 	}
-	w := &window{}
-	l.keys[key] = w
-	return w
+	// Clone, so a key cut from a larger string does not keep that string.
+	l.keys[strings.Clone(key)] = &window{start: now, opened: true}
+	return true
 }
 
 // sweep frees every key whose window has ended, moving its count to the
@@ -113,21 +131,26 @@ func (l *Limited) slot(key string, now time.Time) *window {
 func (l *Limited) sweep(now time.Time) {
 	l.nextSweep = time.Time{}
 	for k, w := range l.keys {
-		end := w.start.Add(l.every)
-		if !now.Before(end) {
+		if w.due(now, l.every) {
 			l.overflow.suppressed += w.suppressed
 			delete(l.keys, k)
-		} else if l.nextSweep.IsZero() || end.Before(l.nextSweep) {
+		} else if end := w.start.Add(l.every); l.nextSweep.IsZero() || end.Before(l.nextSweep) {
 			l.nextSweep = end
 		}
 	}
 }
 
+// due reports whether w's next occurrence logs: w was never opened or its
+// window has ended.
+func (w *window) due(now time.Time, every time.Duration) bool {
+	return !w.opened || now.Sub(w.start) >= every
+}
+
 func (w *window) admit(now time.Time, every time.Duration) (ok bool, suppressed int) {
-	if !w.start.IsZero() && now.Sub(w.start) < every {
+	if !w.due(now, every) {
 		w.suppressed++
 		return false, 0
 	}
-	suppressed, w.start, w.suppressed = w.suppressed, now, 0
+	suppressed, w.start, w.suppressed, w.opened = w.suppressed, now, 0, true
 	return true, suppressed
 }

@@ -32,7 +32,9 @@ func (t *tally) WithGroup(string) slog.Handler { return t }
 
 // FuzzLimited_countsEveryOccurrence drives one Limited with a sequence of
 // keys and clock steps. Every occurrence is either a line, a count a line
-// reported, or a count still held, and the map never passes its cap.
+// reported, or a count still held, and the map never passes its cap. Once
+// every window has ended, a new key's line reports what the overflow window
+// held.
 func FuzzLimited_countsEveryOccurrence(f *testing.F) {
 	f.Add([]byte{0, 0, 0, 0x40, 0})
 	f.Add([]byte{0, 1, 2, 3, 4, 5, 0x60, 6, 7, 0x40, 0})
@@ -58,6 +60,19 @@ func FuzzLimited_countsEveryOccurrence(f *testing.F) {
 		if got := out.lines + out.suppressed + held; got != len(ops) {
 			t.Errorf("%d lines + %d reported + %d held = %d, want %d occurrences",
 				out.lines, out.suppressed, held, got, len(ops))
+		}
+		now = now.Add(time.Minute)
+		l.Log(t.Context(), logger, slog.LevelWarn, "new", "m")
+		if l.overflow.suppressed != 0 {
+			t.Errorf("a new key after every window ended left %d in the overflow window", l.overflow.suppressed)
+		}
+		held = 0
+		for _, w := range l.keys {
+			held += w.suppressed
+		}
+		if got := out.lines + out.suppressed + held; got != len(ops)+1 {
+			t.Errorf("after a new key, %d lines + %d reported + %d held = %d, want %d occurrences",
+				out.lines, out.suppressed, held, got, len(ops)+1)
 		}
 	})
 }
