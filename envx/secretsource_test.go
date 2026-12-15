@@ -386,7 +386,7 @@ func secretStates(t *testing.T) map[string]func(t *testing.T, key Key) {
 	dir := t.TempDir()
 	readable := writeSecretFile(t, dir, "token", "s3cret\n")
 	blank := writeSecretFile(t, dir, "blank", " \n")
-	big := writeSecretFile(t, dir, "big", strings.Repeat("s", maxSecretFileSize+1))
+	big := writeSecretFile(t, dir, "big", strings.Repeat("s", MaxSecretFileBytes+1))
 	set := func(k, f envVar) func(*testing.T, Key) {
 		return func(t *testing.T, key Key) {
 			k.apply(t, key)
@@ -474,7 +474,7 @@ func TestSecret_missing_names_KEY(t *testing.T) {
 				if miss.Key != key {
 					t.Errorf("MissingError.Key = %q, want %q", miss.Key, key)
 				}
-				if want := "required environment variable is missing: ENVX_ABSENT"; got.err.Error() != want {
+				if want := "required environment variable is missing: ENVX_ABSENT; set ENVX_ABSENT or ENVX_ABSENT_FILE"; got.err.Error() != want {
 					t.Errorf("Error() = %q, want %q", got.err, want)
 				}
 			})

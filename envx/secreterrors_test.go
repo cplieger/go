@@ -52,7 +52,7 @@ func TestSecret_errors_never_carry_the_KEY_FILE_path(t *testing.T) {
 		},
 		"a file over the size limit": {
 			path: func(t *testing.T) string {
-				return writeSecretFile(t, dir, "canary-big", strings.Repeat("s", maxSecretFileSize+1))
+				return writeSecretFile(t, dir, "canary-big", strings.Repeat("s", MaxSecretFileBytes+1))
 			},
 			want: ErrSecretFileTooLarge,
 		},
@@ -90,7 +90,7 @@ func TestSecret_errors_never_carry_the_KEY_FILE_path(t *testing.T) {
 func TestSecret_grown_file_error_carries_no_path(t *testing.T) {
 	path := writeSecretFile(t, t.TempDir(), "canary-grows", "small")
 	secretStatHook = func() {
-		if err := os.WriteFile(path, make([]byte, maxSecretFileSize+1), 0o600); err != nil {
+		if err := os.WriteFile(path, make([]byte, MaxSecretFileBytes+1), 0o600); err != nil {
 			t.Error(err)
 		}
 	}
@@ -250,7 +250,8 @@ func TestSecret_OS_refusal_names_the_step_and_the_bare_reason(t *testing.T) {
 			if tc.text != "" {
 				texts = append(texts, tc.text)
 			}
-			want := "secret ENVX_OS from ENVX_OS_FILE: secret file could not be read: " + tc.step + ": " + strings.Join(texts, ", ")
+			want := "secret ENVX_OS from ENVX_OS_FILE: secret file could not be read: " + tc.step + ": " + strings.Join(texts, ", ") +
+				"; point ENVX_OS_FILE at a readable regular file"
 			if err == nil || err.Error() != want {
 				t.Errorf("err = %v, want %q", err, want)
 			}
@@ -379,7 +380,7 @@ func TestSecret_close_failure_discards_the_content(t *testing.T) {
 			if !v.IsZero() || src != SecretSourceFile {
 				t.Errorf("(value zero, source) = (%v, %q), want (true, %q)", v.IsZero(), src, SecretSourceFile)
 			}
-			if err == nil || !strings.HasSuffix(err.Error(), "secret file could not be read: "+tc.want) {
+			if err == nil || !strings.HasSuffix(err.Error(), "secret file could not be read: "+tc.want+"; point ENVX_OS_FILE at a readable regular file") {
 				t.Errorf("err = %v, want it to end %q", err, tc.want)
 			}
 			if tc.want != "close: unrecognized reason" && errors.Is(err, fs.ErrClosed) {
@@ -407,7 +408,7 @@ func TestSecret_OS_refusal_from_the_real_filesystem(t *testing.T) {
 		t.Errorf("err = %v, want errors.Is fs.ErrNotExist", err)
 	}
 	const prefix = "secret ENVX_OS from ENVX_OS_FILE: secret file could not be read: open: "
-	if err == nil || !strings.HasPrefix(err.Error(), prefix) || strings.HasSuffix(err.Error(), "unrecognized reason") {
+	if err == nil || !strings.HasPrefix(err.Error(), prefix) || strings.Contains(err.Error(), "unrecognized reason") {
 		t.Errorf("err = %v, want %q then the platform's reason", err, prefix)
 	}
 	assertErrorOmits(t, err, "canary-")
@@ -420,7 +421,7 @@ func TestSecret_injected_Open_closes_every_file_it_opened(t *testing.T) {
 	files := fstest.MapFS{
 		"token": {Data: []byte("s3cret\n")},
 		"blank": {Data: []byte(" \n")},
-		"big":   {Data: make([]byte, maxSecretFileSize+1)},
+		"big":   {Data: make([]byte, MaxSecretFileBytes+1)},
 		"dir/x": {Data: []byte("x")},
 	}
 	for name, want := range map[string]error{

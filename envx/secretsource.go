@@ -81,23 +81,24 @@ func (s Source) SecretWithSource(key Key) (value masked.Secret, source SecretSou
 // included, and absence is a *MissingError; otherwise both variables unset or
 // empty is found false with a nil error.
 func (s Source) readSecret(key Key, required bool) (value masked.Secret, source SecretSource, found bool, err error) {
+	r := secretRead{key: key}
 	v, _ := s.lookup(key)
-	path, pathSet := s.lookup(secretFileKey(key))
+	path, pathSet := s.lookup(r.fileKey())
 	if v != "" && path != "" {
 		warnKeyIgnored(key)
 	}
 	switch {
 	case v == "" && !pathSet && required:
-		return masked.Secret{}, SecretSourceNone, false, &MissingError{Key: key}
+		return masked.Secret{}, SecretSourceNone, false, &MissingError{Key: key, fix: "set " + string(key) + " or " + string(r.fileKey())}
 	case v == "" && path == "" && !required:
 		return masked.Secret{}, SecretSourceNone, false, nil
 	case !pathSet:
 		return masked.NewSecret(v), SecretSourceEnv, true, nil
 	}
-	if err := checkSecretFilePath(key, path); err != nil {
+	if err := r.checkPath(path); err != nil {
 		return masked.Secret{}, SecretSourceFile, false, err
 	}
-	data, err := s.readSecretFile(key, path)
+	data, err := s.readSecretFile(r, path)
 	if err != nil {
 		return masked.Secret{}, SecretSourceFile, false, err
 	}
@@ -105,7 +106,7 @@ func (s Source) readSecret(key Key, required bool) (value masked.Secret, source 
 	// Blankness is judged on the trimmed content; the value keeps every byte
 	// but one trailing line ending.
 	if strings.TrimSpace(content) == "" {
-		return masked.Secret{}, SecretSourceFile, false, secretFileError(key, ErrBlankSecretFile, "secret file is blank")
+		return masked.Secret{}, SecretSourceFile, false, r.fail(ErrBlankSecretFile, "secret file is blank", r.pointFile("a file holding the secret"))
 	}
 	return masked.NewSecret(trimTrailingLineEnding(content)), SecretSourceFile, true, nil
 }
@@ -123,24 +124,28 @@ func (s Source) SecretFilePath(key Key) (path string, ok bool, err error) {
 	if !ok {
 		return "", false, nil
 	}
-	if err := checkSecretFilePath(key, path); err != nil {
+	if err := (secretRead{key: key, fileOnly: true}).checkPath(path); err != nil {
 		return "", false, err
 	}
 	return path, true, nil
 }
 
-// checkSecretFilePath applies the checks a present KEY_FILE's path must pass
-// before it is opened. The path is judged as written: IsCanonical refuses any
-// spelling Clean would rewrite and HasDotDot a ".." component, while two dots
-// inside a name, as in key..v2, pass, so the checked and the opened bytes
-// agree.
-func checkSecretFilePath(key Key, path string) error {
+// checkPath applies the checks a present KEY_FILE's path must pass before it
+// is opened. The path is judged as written: IsCanonical refuses any spelling
+// Clean would rewrite and HasDotDot a ".." component, while two dots inside a
+// name, as in key..v2, pass, so the checked and the opened bytes agree.
+func (r secretRead) checkPath(path string) error {
 	switch {
 	case strings.TrimSpace(path) == "":
-		return secretFileError(key, ErrBlankSecretFilePath, "secret file path is blank")
+		fix := "set " + string(r.fileKey()) + " to the secret file's path"
+		if !r.fileOnly {
+			fix += ", or unset it to use " + string(r.key)
+		}
+		return r.fail(ErrBlankSecretFilePath, "secret file path is blank", fix)
 	case !pathinside.IsCanonical(path) || pathinside.HasDotDot(path):
-		return secretFileError(key, ErrSecretFilePathRejected,
-			`secret file path rejected (must be clean and contain no ".." path component)`)
+		return r.fail(ErrSecretFilePathRejected,
+			`secret file path rejected (must be clean and contain no ".." path component)`,
+			"set "+string(r.fileKey())+" to a clean path")
 	}
 	return nil
 }
