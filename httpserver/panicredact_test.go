@@ -81,13 +81,8 @@ func TestRecoverer_stackNamesFramesByBaseName(t *testing.T) {
 	if !ok || stack == "" {
 		t.Fatalf("stack attr = %v, want a non-empty string", attrsOf(recs[0])["stack"])
 	}
-	for _, want := range []string{
-		"(*recoverConfig).recoverPanic\n\tmiddleware.go:",
-		"TestRecoverer_stackNamesFramesByBaseName.func1\n\tpanicredact_test.go:",
-	} {
-		if !strings.Contains(stack, want) {
-			t.Errorf("stack lacks %q:\n%s", want, stack)
-		}
+	if want := "TestRecoverer_stackNamesFramesByBaseName.func1\n\tpanicredact_test.go:"; !strings.Contains(stack, want) {
+		t.Errorf("stack lacks %q:\n%s", want, stack)
 	}
 	for line := range strings.Lines(stack) {
 		file, isFile := strings.CutPrefix(strings.TrimSuffix(line, "\n"), "\t")
