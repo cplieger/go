@@ -201,9 +201,9 @@ func (c *Certs) start(ctx context.Context, a *Authorities) error {
 	st := c.dir.readState(ctx)
 	switch {
 	case st.rootErr != nil:
-		return &RootRefusalError{file: new(rootFileName), cause: holdCause(st.rootErr), kind: refusalRootUnreadable}
+		return &RootRefusalError{file: new(rootFileName), cause: holdCause(st.rootErr), reason: RootFileUnreadable}
 	case st.rootAbsent && st.candidate != candidateAbsent:
-		return &RootRefusalError{file: new(candidateFileName), kind: refusalCandidateWithoutRoot}
+		return &RootRefusalError{file: new(candidateFileName), reason: RootCandidateWithoutRoot}
 	case st.rootAbsent:
 		r, err := newRoot(c.rand, now, c.fixedName)
 		if err != nil {
