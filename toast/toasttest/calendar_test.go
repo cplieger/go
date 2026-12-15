@@ -35,7 +35,7 @@ func tableWith(t *testing.T, kind string, fn func(k *toast.Kind)) *toast.Table {
 
 // recordLoops makes the Harness register its loops into r.
 func recordLoops(r *loopRecord) HarnessOption {
-	return func(o *harnessOptions) { o.addLoop = r.add }
+	return func(o *harnessOptions) { o.addLoops = r.add }
 }
 
 // calendarBeat answers the toast_calendar lease r recorded.
@@ -92,7 +92,7 @@ func TestCalendar(t *testing.T) {
 		f := &FakeSender{}
 		loops := &loopRecord{}
 		h := &Harness{t: t, store: store, clock: clk}
-		d, err := testhook.New(h.config(testdata.Table(), &harnessOptions{sender: f}), testhook.Hooks{Clock: clk.m, NewSender: f.newSender(clk.Now, h.subscriptionOf), AddLoop: loops.add})
+		d, err := testhook.New(h.config(testdata.Table(), &harnessOptions{sender: f}), testhook.Hooks{Clock: clk.m, NewSender: f.newSender(clk.Now, h.subscriptionOf), AddLoops: loops.add})
 		if err != nil {
 			t.Fatalf("testhook.New: %v", err)
 		}
@@ -116,7 +116,7 @@ func TestCalendar(t *testing.T) {
 		f := &FakeSender{}
 		h := &Harness{t: t, store: store, clock: clk}
 		cfg := h.config(testdata.Table(), &harnessOptions{sender: f, config: []func(*toast.Config){func(cfg *toast.Config) { cfg.Logger = slog.New(logs) }}})
-		d, err := testhook.New(cfg, testhook.Hooks{Clock: clk.m, NewSender: f.newSender(clk.Now, h.subscriptionOf), AddLoop: idleLoop})
+		d, err := testhook.New(cfg, testhook.Hooks{Clock: clk.m, NewSender: f.newSender(clk.Now, h.subscriptionOf), AddLoops: idleLoops})
 		if err != nil {
 			t.Fatalf("testhook.New: %v", err)
 		}

@@ -37,10 +37,10 @@ type harnessOptions struct {
 	// newSender, when set, builds the senders in place of the FakeSender's,
 	// for toasttest's own end-to-end cases against pushtest.
 	newSender func(webpush.Config) (testhook.Sender, error)
-	// addLoop, when set, registers the loops in place of idleLoop, for
+	// addLoops, when set, registers the loops in place of idleLoops, for
 	// toasttest's own cases that count beats.
-	addLoop func(string, health.Lease) (testhook.Beat, error)
-	config  []func(*toast.Config)
+	addLoops func([]health.LoopSpec) ([]testhook.Beat, error)
+	config   []func(*toast.Config)
 }
 
 // WithSender makes the Harness send through f, so a test scripts its
@@ -84,11 +84,11 @@ func NewHarness(t *testing.T, table *toast.Table, clock *Clock, store toast.Stor
 	if o.newSender != nil {
 		newSender = o.newSender
 	}
-	addLoop := idleLoop
-	if o.addLoop != nil {
-		addLoop = o.addLoop
+	addLoops := idleLoops
+	if o.addLoops != nil {
+		addLoops = o.addLoops
 	}
-	d, err := testhook.New(h.config(table, &o), testhook.Hooks{Clock: clock.m, NewSender: newSender, AddLoop: addLoop})
+	d, err := testhook.New(h.config(table, &o), testhook.Hooks{Clock: clock.m, NewSender: newSender, AddLoops: addLoops})
 	if err != nil {
 		t.Fatalf("NewHarness: %v", err)
 	}
@@ -184,7 +184,7 @@ func (h *Harness) subscriptionOf(endpoint string) string {
 }
 
 // loops answers a Loops that never runs, for Config.Loops: the Harness
-// registers the loops through idleLoop instead.
+// registers the loops through idleLoops instead.
 func (h *Harness) loops() *health.Loops {
 	h.t.Helper()
 	l, err := health.NewLoops(health.NewStatus(health.WithLogger(slog.New(slog.DiscardHandler))), health.LoopsOptions{Logger: slog.New(slog.DiscardHandler)})
@@ -194,10 +194,14 @@ func (h *Harness) loops() *health.Loops {
 	return l
 }
 
-// idleLoop is the Harness's loop registration: it answers a lease whose C
-// never fires, since the Harness runs no goroutine.
-func idleLoop(string, health.Lease) (testhook.Beat, error) {
-	return &fakeBeat{c: make(chan time.Time)}, nil
+// idleLoops answers one Beat per spec, whose C never fires, since the
+// Harness runs no goroutine.
+func idleLoops(specs []health.LoopSpec) ([]testhook.Beat, error) {
+	beats := make([]testhook.Beat, len(specs))
+	for i := range specs {
+		beats[i] = &fakeBeat{c: make(chan time.Time)}
+	}
+	return beats, nil
 }
 
 type fakeBeat struct {
