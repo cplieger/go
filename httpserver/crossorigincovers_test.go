@@ -49,6 +49,7 @@ func TestCrossOriginCoversBelowAGate(t *testing.T) {
 		{"the gate names only query parameters", httpserver.CredentialNames{QueryParams: []string{"apikey"}}, sid, "false"},
 		{"the gate checks cookies, the table every write", sid, everyWrite, "false"},
 		{"the gate checks every write", everyWrite, httpserver.CredentialNames{Cookies: []string{"sid"}, EveryWrite: true}, "true"},
+		{"the gate checks every write, the table only a cookie", everyWrite, sid, "true"},
 		{"the table names no cookie and no EveryWrite", httpserver.CredentialNames{}, httpserver.CredentialNames{QueryParams: []string{"apikey"}}, "true"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -74,6 +75,20 @@ func TestCrossOriginCoversFollowsTheSaves(t *testing.T) {
 	}
 	if got := rig.covers(t); got != "true" {
 		t.Errorf("after the Save: CrossOriginCovers = %s, want true", got)
+	}
+}
+
+func TestCrossOriginCoversKeepsTheNamesItWasBuiltFrom(t *testing.T) {
+	cookies := []string{"sid"}
+	n := namesOf(cookies, false)
+	sid := coversRig(t, n, httpserver.CredentialNames{Cookies: []string{"sid"}})
+	tok := coversRig(t, n, httpserver.CredentialNames{Cookies: []string{"tok"}})
+	cookies[0] = "tok"
+	if got := sid.covers(t); got != "true" {
+		t.Errorf("CrossOriginCovers(sid) after the caller's overwrite = %s, want true", got)
+	}
+	if got := tok.covers(t); got != "false" {
+		t.Errorf("CrossOriginCovers(tok) before a Save = %s, want false", got)
 	}
 }
 
@@ -130,8 +145,13 @@ func TestWithTestAuthorityCovering(t *testing.T) {
 		r := request(t, func(r *http.Request) *http.Request {
 			return r.WithContext(httpserver.WithTestAuthorityCovering(r.Context(), "app.example", httpserver.CredentialNames{EveryWrite: true}))
 		})
-		if !httpserver.CrossOriginCovers(r, httpserver.CredentialNames{Cookies: []string{"sid"}, EveryWrite: true}) {
-			t.Error("CrossOriginCovers = false, want true")
+		for _, n := range []httpserver.CredentialNames{
+			{Cookies: []string{"sid"}, EveryWrite: true},
+			{Cookies: []string{"other"}},
+		} {
+			if !httpserver.CrossOriginCovers(r, n) {
+				t.Errorf("CrossOriginCovers(%v) = false, want true", n)
+			}
 		}
 	})
 }

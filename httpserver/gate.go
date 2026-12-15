@@ -70,8 +70,10 @@ type crossOriginCover struct {
 	everyWrite bool
 }
 
-// covers reports whether every write n counts as credentialed is one c
-// checks, a cookie name matched case-insensitively as CrossOrigin matches it.
+// covers reports whether c's mounted check covers n: every cookie n names,
+// matched with an ASCII case fold as CrossOrigin matches it, and, when
+// n.EveryWrite is set, every write. A cover with everyWrite covers every n.
+// Query parameters take no part in the check.
 func (c crossOriginCover) covers(n CredentialNames) bool {
 	if c.everyWrite {
 		return true
