@@ -608,7 +608,7 @@ func TestBuildFailureWhileClearingLeavesNoBundle(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	buildRefused(t, c, "clear Config.Out")
+	buildPathFree(t, c, fs.ErrPermission, "webbundle: clear Config.Out assets: ")
 	unbuilt(t, c.Out)
 }
 

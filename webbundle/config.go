@@ -70,19 +70,19 @@ func newBuild(c *Config) (*build, error) {
 	}
 	out, err := filepath.Abs(c.Out)
 	if err != nil {
-		return nil, fmt.Errorf("webbundle: Config.Out: %w", err)
+		return nil, fmt.Errorf("webbundle: Config.Out: %w", osErr(err))
 	}
 	if info, lerr := os.Lstat(out); lerr == nil && !info.IsDir() {
-		return nil, fmt.Errorf("webbundle: Config.Out %q is not a directory", c.Out)
+		return nil, errors.New("webbundle: Config.Out is not a directory")
 	}
 	if out, err = resolveExisting(out); err != nil {
-		return nil, fmt.Errorf("webbundle: Config.Out: %w", err)
+		return nil, fmt.Errorf("webbundle: Config.Out: %w", osErr(err))
 	}
 	if filepath.Dir(out) == out {
-		return nil, fmt.Errorf("webbundle: Config.Out %q is the root of its volume; Build clears Out, so it is a directory of its own", c.Out)
+		return nil, errors.New("webbundle: Config.Out is the root of its volume; Build clears Out, so it is a directory of its own")
 	}
 	if overlap(src, out) {
-		return nil, fmt.Errorf("webbundle: Config.Out %q and Config.Src %q overlap; Build clears Out, so it sits beside Src", c.Out, c.Src)
+		return nil, errors.New("webbundle: Config.Out and Config.Src overlap; Build clears Out, so it sits beside Src")
 	}
 	b := &build{
 		src:        src,
@@ -121,14 +121,14 @@ func newBuild(c *Config) (*build, error) {
 func srcDir(field, name string) (string, error) {
 	abs, err := filepath.Abs(name)
 	if err != nil {
-		return "", fmt.Errorf("webbundle: %s: %w", field, err)
+		return "", fmt.Errorf("webbundle: %s: %w", field, osErr(err))
 	}
 	if info, serr := os.Stat(abs); serr != nil || !info.IsDir() {
-		return "", fmt.Errorf("webbundle: %s %q is not a directory", field, name)
+		return "", fmt.Errorf("webbundle: %s is not a directory", field)
 	}
 	resolved, err := filepath.EvalSymlinks(abs)
 	if err != nil {
-		return "", fmt.Errorf("webbundle: %s: %w", field, err)
+		return "", fmt.Errorf("webbundle: %s: %w", field, osErr(err))
 	}
 	return resolved, nil
 }
@@ -397,17 +397,17 @@ func (b *build) srcFile(what, name string) (string, error) {
 	case errors.Is(err, fs.ErrNotExist):
 		return "", fmt.Errorf("webbundle: %s %s does not exist under Src", what, name)
 	case err != nil:
-		return "", fmt.Errorf("webbundle: %s %s: %w", what, name, err)
+		return "", fmt.Errorf("webbundle: %s %s: %w", what, name, osErr(err))
 	case !info.Mode().IsRegular():
 		return "", fmt.Errorf("webbundle: %s %s is not a regular file", what, name)
 	}
 	resolved, err := filepath.EvalSymlinks(full)
 	if err != nil {
-		return "", fmt.Errorf("webbundle: %s %s: %w", what, name, err)
+		return "", fmt.Errorf("webbundle: %s %s: %w", what, name, osErr(err))
 	}
 	rel, err := filepath.Rel(b.src, resolved)
 	if err != nil || !filepath.IsLocal(rel) {
-		return "", fmt.Errorf("webbundle: %s %s is a link to %s, outside Src", what, name, resolved)
+		return "", fmt.Errorf("webbundle: %s %s is a link to %s, outside Src", what, name, fromDir(b.src, resolved))
 	}
 	return filepath.ToSlash(rel), nil
 }

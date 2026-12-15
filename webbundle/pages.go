@@ -203,7 +203,7 @@ func (b *build) checkPageFiles() error {
 		case errors.Is(err, fs.ErrNotExist):
 			return fmt.Errorf("webbundle: %s is missing under Src; run go generate", f.name)
 		case err != nil:
-			return fmt.Errorf("webbundle: %s: %w", f.name, err)
+			return fmt.Errorf("webbundle: %s: %w", f.name, osErr(err))
 		case !bytes.Equal(got, f.want):
 			return fmt.Errorf("webbundle: %s is stale for Config.Pages and Config.APIPrefix; run go generate", f.name)
 		}
