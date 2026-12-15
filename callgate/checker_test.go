@@ -3,9 +3,12 @@ package callgate_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -277,6 +280,72 @@ func TestCheckerUnseenPanicLogged(t *testing.T) {
 	}
 	if strings.Contains(got, "source parse failed") {
 		t.Errorf("log %q holds the panic's value", got)
+	}
+}
+
+// TestCheckerUnseenPanicStackNamesFramesByBaseName: the logged stack names
+// each frame's function and its file's base name and line, never a build
+// path, and holds none of the argument words debug.Stack prints, which can
+// hold a pointer, a length or a value's leading bytes. A hex word is their
+// signature.
+func TestCheckerUnseenPanicStackNamesFramesByBaseName(t *testing.T) {
+	_, self, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("runtime.Caller found no caller")
+	}
+	var logs bytes.Buffer
+	var mu sync.Mutex
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		l := slog.New(slog.NewJSONHandler(writerFunc(func(p []byte) (int, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			return logs.Write(p)
+		}), nil))
+		c := callgate.NewChecker(func(ctx context.Context, key string) (string, error) {
+			<-release
+			panic("source parse failed")
+		}, callgate.WithCheckerLogger(l))
+		ctx, leave := context.WithCancel(t.Context())
+		var wg sync.WaitGroup
+		wg.Go(func() { _, _ = checkRecovering(ctx, c) })
+		synctest.Wait()
+		leave()
+		wg.Wait()
+		close(release)
+		synctest.Wait()
+	})
+	mu.Lock()
+	defer mu.Unlock()
+	var line struct {
+		Stack string `json:"stack"`
+	}
+	if err := json.Unmarshal(logs.Bytes(), &line); err != nil || line.Stack == "" {
+		t.Fatalf("log %q: stack %q, %v; want one JSON line with a stack", logs.String(), line.Stack, err)
+	}
+	stack := line.Stack
+	for _, want := range []string{
+		"TestCheckerUnseenPanicStackNamesFramesByBaseName.func1.2\n\tchecker_test.go:",
+		"\n\tcoalesce.go:",
+	} {
+		if !strings.Contains(stack, want) {
+			t.Errorf("stack lacks %q:\n%s", want, stack)
+		}
+	}
+	for l := range strings.Lines(stack) {
+		file, isFile := strings.CutPrefix(strings.TrimSuffix(l, "\n"), "\t")
+		if i := strings.LastIndexByte(file, ':'); isFile && i >= 0 {
+			file = file[:i]
+		}
+		if isFile && file != filepath.Base(file) {
+			t.Errorf("stack frame file %q is not a base name:\n%s", file, stack)
+		}
+	}
+	if strings.Contains(stack, filepath.Dir(self)) {
+		t.Errorf("stack holds the module's checkout path %s:\n%s", filepath.Dir(self), stack)
+	}
+	if strings.Contains(stack, "0x") {
+		t.Errorf("stack carries argument words:\n%s", stack)
 	}
 }
 

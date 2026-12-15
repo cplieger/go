@@ -6,8 +6,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"runtime/debug"
+	"log/slog"
 	"sync"
+
+	"github.com/cplieger/go/slogx"
 )
 
 // Group runs at most one fn per key for the callers waiting on it; New
@@ -33,14 +35,25 @@ type run[V any] struct {
 	waiters  int
 }
 
-// PanicError is fn's panic value and the run goroutine's stack, which every
-// waiting caller re-panics with.
+// PanicError is fn's panic value and slogx.PanicAttrs of it, taken in the
+// run goroutine's recovering defer, which every waiting caller re-panics
+// with. Attrs is what a log line about the panic carries.
 type PanicError struct {
 	Value any
-	Stack []byte
+	Attrs []slog.Attr
 }
 
-func (p *PanicError) Error() string { return fmt.Sprintf("%v\n\n%s", p.Value, p.Stack) }
+func (p *PanicError) Error() string { return fmt.Sprintf("%v\n\n%s", p.Value, p.Stack()) }
+
+// Stack is the "stack" attribute of Attrs: the run goroutine's frames.
+func (p *PanicError) Stack() string {
+	for _, a := range p.Attrs {
+		if a.Key == "stack" {
+			return a.Value.String()
+		}
+	}
+	return ""
+}
 
 var (
 	// ErrClosed answers a Do after Close.
@@ -123,7 +136,7 @@ func (g *Group[K, V]) run(ctx context.Context, key K, r *run[V], fn func(context
 		var p *PanicError
 		if !returned {
 			if rec := recover(); rec != nil {
-				p = &PanicError{Value: rec, Stack: debug.Stack()}
+				p = &PanicError{Value: rec, Attrs: slogx.PanicAttrs(rec)}
 			} else {
 				err = ErrExited
 			}
