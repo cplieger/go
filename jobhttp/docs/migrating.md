@@ -2,6 +2,22 @@
 
 This page lists, newest first, what each release of jobhttp asks you to change. A release not listed here needs no change on your side.
 
+## Upgrading to v1.0.0-dev.27
+
+This dev tag builds on httpwire v1.0.0-dev.56 and wiregen/v3 v3.0.0-dev.54; take those releases' own steps first.
+
+### Source
+
+1. Serve the job rows and your start rows behind httpserver's `HTTPSGate` or `HTTPGate`, with `api.CredentialNames()` in the port's `GateConfig.CredentialNames`: httpwire no longer checks a write's origin itself, so on a table with a cookie or mutual-TLS scheme `jobs.cancel`, `jobs.dismiss`, `jobs.wake` and each start row reached with no gate in front answer `internal_not_run`. A test that serves those rows in process marks each request with `httpserver.WithTestAuthority`.
+
+### Wire
+
+1. Regenerate your document, client and reference with wiregen: the job rows' entries change only by httpwire's shared concept text on the envelope, the request id and paging, and the document's wire version moves with it.
+
+### Stored state
+
+1. A `jobs.list` or `jobs.history` cursor sealed before the upgrade answers `cursor_invalid`, and the client reads the list again from its first page. After a key rotation every open cursor answers `cursor_invalid` the same way.
+
 ## Upgrading to v1.0.0-dev.22
 
 This dev tag describes the job rows' `jobs` area for the API reference. It requires httpwire v1.0.0-dev.49 and wiregen/v3 v3.0.0-dev.48; take those releases' own steps first.
