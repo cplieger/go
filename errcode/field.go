@@ -4,6 +4,8 @@ import (
 	"slices"
 	"strconv"
 	"unicode/utf8"
+
+	"github.com/cplieger/go/jsonx"
 )
 
 // The field codes every holder shares. A field may also carry a code of its
@@ -36,10 +38,6 @@ const (
 	RangeItems      RangeUnit = "items"
 )
 
-// maxSafe is the largest integer a JavaScript number holds exactly, 2^53 - 1,
-// so a bound past it would reach a browser client changed.
-const maxSafe = 1<<53 - 1
-
 // maxElement is the most bytes one bracketed path element may hold.
 const maxElement = 128
 
@@ -57,7 +55,7 @@ func (r Range) Valid() bool {
 		return false
 	}
 	for _, b := range [2]*int64{r.Min, r.Max} {
-		if b != nil && (*b > maxSafe || *b < -maxSafe) {
+		if b != nil && (*b > jsonx.MaxSafeInteger || *b < -jsonx.MaxSafeInteger) {
 			return false
 		}
 	}
