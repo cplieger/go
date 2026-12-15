@@ -90,11 +90,19 @@ func TestEnv_RuntimeRoot(t *testing.T) {
 			}
 		})
 	}
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rel, err := filepath.Rel(wd, withLibBin)
+	if err != nil {
+		t.Fatal(err)
+	}
 	refuse := map[string]struct {
 		env    kirocli.Env
 		binary string
 	}{
-		"relative binary":    {kirocli.Env{Home: home}, "kiro-cli"},
+		"relative binary":    {kirocli.Env{Home: home}, rel},
 		"empty binary":       {kirocli.Env{Home: home}, ""},
 		"no data dir":        {kirocli.Env{}, bareBin},
 		"binary not present": {kirocli.Env{Home: home}, filepath.Join(bare, "absent-bin", "kiro-cli")},

@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -25,7 +26,9 @@ func TestSessionDirs_reportsLinkedSessionDir(t *testing.T) {
 	if err := os.Symlink(target, filepath.Join(mkdir(t, store, "bucket"), liveID)); err != nil {
 		t.Fatal(err)
 	}
-	requireDoubt(t, store, mustID(t, liveID))
+	if err := requireDoubt(t, store, mustID(t, liveID)); !strings.Contains(err.Error(), "link") {
+		t.Errorf("SessionDirs(linked session) = %v, want a link error", err)
+	}
 }
 
 func TestSessionDirs_reportsLinkLoop(t *testing.T) {
@@ -34,7 +37,9 @@ func TestSessionDirs_reportsLinkLoop(t *testing.T) {
 	if err := os.Symlink(loop, loop); err != nil {
 		t.Fatal(err)
 	}
-	requireDoubt(t, store, mustID(t, liveID))
+	if err := requireDoubt(t, store, mustID(t, liveID)); !strings.Contains(err.Error(), "link") {
+		t.Errorf("SessionDirs(link loop) = %v, want a link error", err)
+	}
 }
 
 func TestSessionDirs_reportsUnreadableBucket(t *testing.T) {

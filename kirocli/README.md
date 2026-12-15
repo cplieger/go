@@ -64,7 +64,7 @@ entries, err := os.ReadDir(root)
 - `SessionID` is a checked id, built only by `ParseSessionID`. Its zero value is refused everywhere.
 - `SessionIDPrefix` is `sess_`, a cheap name filter before the check.
 - `SessionsDirName`, `CLIDirName`, `WorkflowsDirName`, `SessionRecordName` and `RunStateName` name the store's layout.
-- `SessionDir` returns a session's directory in one bucket. `SessionDirs` finds it in every bucket but `cli`, failing on a link, non-directory or unreadable path.
+- `SessionDir` locates a session in one bucket. `SessionDirs` searches every bucket but `cli`, failing on a link or a non-directory or unreadable session path.
 - `SessionRecord` holds a record's `ID`, `Title`, `WorkflowID` and `WorkspacePaths`.
 - `DecodeSessionRecord` decodes a record and checks its `id`, leaving any other field zero when its member has another type. `ReadSessionRecord` reads one from an absolute session directory, at most `MaxSessionRecordBytes`, and a missing record matches `fs.ErrNotExist`.
 - `Env` holds `HOME`, `XDG_DATA_HOME` and `KIRO_RUNTIME_DIR`, and `EnvFromOS` reads them.
