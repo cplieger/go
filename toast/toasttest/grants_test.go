@@ -309,12 +309,13 @@ func TestSubscribe(t *testing.T) {
 			t.Errorf("Rebind before Ready = %v, want ErrStarting", err)
 		}
 	})
-	t.Run("a head that cannot be read answers ErrStarting", func(t *testing.T) {
+	t.Run("a head that cannot be read answers ErrStarting with its error", func(t *testing.T) {
+		unreadable := errors.New("log unreadable")
 		r := newGrantRig(t, WithConfig(func(cfg *toast.Config) {
-			cfg.Head = func(context.Context) (uint64, error) { return 0, errors.New("log unreadable") }
+			cfg.Head = func(context.Context) (uint64, error) { return 0, unreadable }
 		}))
-		if _, err := r.svc.Subscribe(t.Context(), testdata.Session(alice), subscribeReq(newDevice(t, 1))); !errors.Is(err, toast.ErrStarting) {
-			t.Errorf("Subscribe with no head = %v, want ErrStarting", err)
+		if _, err := r.svc.Subscribe(t.Context(), testdata.Session(alice), subscribeReq(newDevice(t, 1))); !errors.Is(err, toast.ErrStarting) || !errors.Is(err, unreadable) {
+			t.Errorf("Subscribe with no head = %v, want ErrStarting wrapping the head's error", err)
 		}
 	})
 	t.Run("tz seeds a preference row with none and leaves a set one", func(t *testing.T) {
@@ -375,8 +376,8 @@ func testPress(t *testing.T) {
 	if !same(row, want) {
 		t.Errorf("subscription = %+v, want %+v", row, want)
 	}
-	if got, ok := r.svc.VerifyProof(t.Context(), alice, c.Proof); !ok || got != c.Installation {
-		t.Errorf("VerifyProof of the created proof = %q, %v; want the installation", got, ok)
+	if got, err := r.svc.VerifyProof(t.Context(), alice, c.Proof); err != nil || got != c.Installation {
+		t.Errorf("VerifyProof of the created proof = %q, %v; want the installation", got, err)
 	}
 	r.noProofLogged(c.Proof)
 }
@@ -832,14 +833,15 @@ func TestRebind(t *testing.T) {
 		}
 	})
 	t.Run("a head that cannot be read counts as behind", func(t *testing.T) {
+		unreadable := errors.New("log unreadable")
 		r := newGrantRig(t, WithConfig(func(cfg *toast.Config) {
-			cfg.Head = func(context.Context) (uint64, error) { return 0, errors.New("log unreadable") }
+			cfg.Head = func(context.Context) (uint64, error) { return 0, unreadable }
 		}))
 		_, _, err := r.rebindAsync(func() (toast.Rebound, error) {
 			return r.svc.Rebind(t.Context(), testdata.Session(alice), &toast.Proof{Installation: strings.Repeat("a", 32)}, "id", toast.RebindRequest{Lang: "en"})
 		}, nil)
-		if !errors.Is(err, toast.ErrStarting) {
-			t.Errorf("Rebind with no head = %v, want ErrStarting", err)
+		if !errors.Is(err, toast.ErrStarting) || !errors.Is(err, unreadable) {
+			t.Errorf("Rebind with no head = %v, want ErrStarting wrapping the head's error", err)
 		}
 	})
 }
@@ -959,5 +961,17 @@ func TestKeyInfo(t *testing.T) {
 	want := toast.KeyInfo{PublicKey: base64.RawURLEncoding.EncodeToString(row.Public), KeyID: row.KeyID, AccountsEpoch: "epoch-1"}
 	if err != nil || k != want {
 		t.Errorf("Key = %+v, %v; want %+v", k, err, want)
+	}
+}
+
+func TestKeyWrapsAFailedRead(t *testing.T) {
+	r := newGrantRig(t)
+	store := &failViewStore{MemStore: r.store}
+	r2 := r.restartOn(store, &FakeSender{})
+	store.fail.Store(true)
+	_, err := r2.svc.Key(t.Context())
+	store.fail.Store(false)
+	if !errors.Is(err, toast.ErrStarting) || !errors.Is(err, errReadDown) {
+		t.Errorf("Key with the store's reads down = %v, want ErrStarting wrapping the read's error", err)
 	}
 }

@@ -42,10 +42,10 @@ var (
 // Subscribe is a press: it makes a new installation, issues its proof once
 // and writes the subscription, or moves the stored row of an exact repeat
 // to the new installation. p must be a session over HTTPS, which the
-// HTTP layer checks before the call. It answers ErrStarting before Ready or
-// while the head cannot be read, ErrPushHost, an errcode.FieldErrors,
-// ErrLimit at the 21st live grant, or *RateLimitError past 10 subscribes an
-// hour, and writes nothing then.
+// HTTP layer checks before the call. It answers ErrStarting before Ready,
+// ErrStarting wrapping the read's error while the head cannot be read,
+// ErrPushHost, an errcode.FieldErrors, ErrLimit at the 21st live grant, or
+// *RateLimitError past 10 subscribes an hour, and writes nothing then.
 func (s *Service) Subscribe(ctx context.Context, p Principal, req SubscribeRequest) (Created, error) { //nolint:gocritic // hugeParam: the request is a decoded body, passed once
 	w, err := s.admit(ctx, p, &req)
 	if err != nil {
@@ -368,7 +368,7 @@ func (w *subscribing) place(tx Tx, stored *SubscriptionRow, found bool, inst str
 	row.Binding, row.RenewedBy, row.Device, row.RenewedAt = binding, w.session, w.device, w.now
 	head, err := w.headNow()
 	if err != nil {
-		return SubscriptionRow{}, ErrStarting
+		return SubscriptionRow{}, fmt.Errorf("%w: %w", ErrStarting, err)
 	}
 	row.CreatedSeq, row.EndSeq = head, 0
 	err = tx.PutSubscription(row)

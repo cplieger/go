@@ -340,8 +340,8 @@ func testReset(t *testing.T) {
 func TestVerifyProof(t *testing.T) {
 	r := newGrantRig(t)
 	c := r.subscribe(testdata.Session(alice), subscribeReq(newDevice(t, 1)))
-	if id, ok := r.svc.VerifyProof(t.Context(), alice, c.Proof); !ok || id != c.Installation {
-		t.Errorf("VerifyProof = %q, %v; want the installation", id, ok)
+	if id, err := r.svc.VerifyProof(t.Context(), alice, c.Proof); err != nil || id != c.Installation {
+		t.Errorf("VerifyProof = %q, %v; want the installation", id, err)
 	}
 	wrong := []byte(c.Proof)
 	wrong[len(wrong)-2] ^= 1
@@ -352,18 +352,31 @@ func TestVerifyProof(t *testing.T) {
 		"another account": {bob, c.Proof},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if id, ok := r.svc.VerifyProof(t.Context(), c.account, c.header); ok || id != "" {
-				t.Errorf("VerifyProof = %q, %v; want none", id, ok)
+			if id, err := r.svc.VerifyProof(t.Context(), c.account, c.header); err != nil || id != "" {
+				t.Errorf("VerifyProof = %q, %v; want none", id, err)
 			}
 		})
 	}
 	r.commit(func(s *toast.Service, txn toast.Txn) error {
 		return s.Advance(txn, toast.Cursor{Seq: 5, Epoch: "epoch-2"})
 	})
-	if id, ok := r.svc.VerifyProof(t.Context(), alice, c.Proof); ok || id != "" {
-		t.Errorf("VerifyProof under another epoch = %q, %v; want none", id, ok)
+	if id, err := r.svc.VerifyProof(t.Context(), alice, c.Proof); err != nil || id != "" {
+		t.Errorf("VerifyProof under another epoch = %q, %v; want none", id, err)
 	}
 	if _, found := r.installation(c.Installation); !found {
 		t.Error("VerifyProof deleted the other epoch's installation; it only reads")
+	}
+}
+
+func TestVerifyProofReturnsAFailedRead(t *testing.T) {
+	r := newGrantRig(t)
+	c := r.subscribe(testdata.Session(alice), subscribeReq(newDevice(t, 1)))
+	store := &failViewStore{MemStore: r.store}
+	r2 := r.restartOn(store, &FakeSender{})
+	store.fail.Store(true)
+	id, err := r2.svc.VerifyProof(t.Context(), alice, c.Proof)
+	store.fail.Store(false)
+	if !errors.Is(err, errReadDown) || id != "" {
+		t.Errorf("VerifyProof with the store's reads down = %q, %v; want the read's error", id, err)
 	}
 }

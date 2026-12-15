@@ -110,7 +110,7 @@ go func() { errs <- svc.Run(ctx) }()
 - `Discontinue` ends every grant and moves both to the head, for a log that lost continuity.
 - `Reset` deletes every person's rows and makes a new push key pair, for a replaced accounts store.
 
-`VerifyProof` checks an `Installation-Proof` header against an account's installations and answers the installation it proves.
+`VerifyProof` checks an `Installation-Proof` header against an account's installations and answers the installation it proves. A header that proves none answers `""` with a nil error; a failed store read answers its error, so treat a non-nil error as a failed read, never as a refused proof.
 
 Call `MarkReady` once your first accounts-epoch comparison has committed. An app with no account events calls it once at start. Until then the reads, subscribes and rebinds answer `ErrStarting`, and no push is sent.
 
