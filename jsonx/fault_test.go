@@ -30,6 +30,7 @@ type faultDoc struct {
 	Any    any                  `json:"any"`
 	ByName map[string]faultItem `json:"by_name"`
 	Times  map[string]time.Time `json:"times"`
+	Codes  map[int]string       `json:"codes"`
 	Ptr    *faultItem           `json:"ptr"`
 	Name   string               `json:"name"`
 	Items  []faultItem          `json:"items"`
@@ -37,9 +38,35 @@ type faultDoc struct {
 	Fixed  [2]int               `json:"fixed"`
 	// N shares faultOwn's inner member name, which a Field relative to
 	// faultOwn's decode must not resolve to.
-	N    int  `json:"n"`
-	Flag bool `json:"flag"`
+	N    int         `json:"n"`
+	Num  json.Number `json:"num"`
+	Raw  []byte      `json:"raw"`
+	Flag bool        `json:"flag"`
 }
+
+// Named roots, which encoding/json names in UnmarshalTypeError.Struct.
+type (
+	faultItems  []faultItem
+	faultByName map[string]faultItem
+)
+
+// Declared names holding a dot, which encoding/json's Field cannot tell
+// from a nesting; dotMap's a then b reaches the same int as its a.b.
+type (
+	dotOnly struct {
+		AB int `json:"a.b"`
+	}
+	dotStruct struct {
+		A struct {
+			X int `json:"x"`
+		} `json:"a"`
+		AB int `json:"a.b"`
+	}
+	dotMap struct {
+		A  map[string]int `json:"a"`
+		AB int            `json:"a.b"`
+	}
+)
 
 var faultDocType = reflect.TypeFor[faultDoc]()
 
@@ -64,8 +91,10 @@ func mustFault(t *testing.T, err error) *jsonx.DecodeFault {
 
 func TestFaultPaths(t *testing.T) {
 	cases := []struct {
-		err             error
-		class           error
+		err   error
+		class error
+		// dst is the type decoded into, faultDoc where nil.
+		dst             reflect.Type
 		name, path      string
 		named           string
 		want, got       string
@@ -80,6 +109,17 @@ func TestFaultPaths(t *testing.T) {
 		{name: "v1 member-less map takes the dotted rest as one key", err: v1Err(`{"items":[{"tags":{"a.b":"x"}}]}`), class: jsonx.ErrWrongKind, path: "items[0].tags[*]", named: "items[0].tags[a.b]", want: "number", got: "string"},
 		{name: "v1 self-decoding values take the dotted rest as one key", err: v1Err(`{"times":{"a.b.c":5}}`), class: jsonx.ErrWrongKind, path: "times[*]", named: "times[a.b.c]", got: "number"},
 		{name: "v1 dotted key under struct values", err: v1Err(`{"by_name":{"a.n":{"n":"x"}}}`), class: jsonx.ErrWrongKind, path: "by_name[*].n", named: "by_name[a.n].n", want: "number", got: "string"},
+		{name: "v1 key with / and ~ is unescaped", err: v1Err(`{"items":[{"tags":{"a/b":"x"}}]}`), class: jsonx.ErrWrongKind, path: "items[0].tags[*]", named: "items[0].tags[a/b]", want: "number", got: "string"},
+		{name: "v1 key with ~ is unescaped", err: v1Err(`{"by_name":{"a~1":{"n":"x"}}}`), class: jsonx.ErrWrongKind, path: "by_name[*].n", named: "by_name[a~1].n", want: "number", got: "string"},
+		{name: "v1 named slice root", err: json.Unmarshal([]byte(`[{"n":"x"}]`), new(faultItems)), dst: reflect.TypeFor[faultItems](), class: jsonx.ErrWrongKind, path: "[0].n", named: "[0].n", want: "number", got: "string"},
+		{name: "v1 named map root", err: json.Unmarshal([]byte(`{"k":{"n":"x"}}`), new(faultByName)), dst: reflect.TypeFor[faultByName](), class: jsonx.ErrWrongKind, path: "[*].n", named: "[k].n", want: "number", got: "string"},
+		{name: "v1 dotted declared name", err: json.Unmarshal([]byte(`{"a.b":"x"}`), new(dotOnly)), dst: reflect.TypeFor[dotOnly](), class: jsonx.ErrWrongKind, path: "a.b", named: "a.b", want: "number", got: "string"},
+		{name: "v1 dotted declared name beside a struct a", err: json.Unmarshal([]byte(`{"a.b":"x"}`), new(dotStruct)), dst: reflect.TypeFor[dotStruct](), class: jsonx.ErrWrongKind, path: "a.b", named: "a.b", want: "number", got: "string"},
+		{name: "v1 dotted declared name beside a map a has no path", err: json.Unmarshal([]byte(`{"a.b":"x"}`), new(dotMap)), dst: reflect.TypeFor[dotMap](), class: jsonx.ErrWrongKind, want: "number", got: "string"},
+		{name: "v2 dotted declared name", err: jsonv2.Unmarshal([]byte(`{"a.b":"x"}`), new(dotMap)), dst: reflect.TypeFor[dotMap](), class: jsonx.ErrWrongKind, path: "a.b", named: "a.b", want: "number", got: "string"},
+		{name: "v1 map key error stops at the map", err: v1Err(`{"codes":{"x":"a"}}`), class: jsonx.ErrWrongKind, path: "codes", named: "codes", want: "number", got: "number"},
+		{name: "v1 json.Number takes no one kind", err: v1Err(`{"num":"nope"}`), class: jsonx.ErrWrongKind, got: "string"},
+		{name: "v1 []byte takes no one kind", err: v1Err(`{"raw":1}`), class: jsonx.ErrWrongKind, path: "raw", named: "raw", got: "number"},
 		{name: "v1 inside a self-decoding type has no path", err: v1Err(`{"own":{"n":"x"}}`), class: jsonx.ErrWrongKind, want: "number", got: "string"},
 		{name: "v1 top level", err: v1Err(`[1]`), class: jsonx.ErrWrongKind, want: "object", got: "array"},
 		{name: "v1 fraction for an int", err: v1Err(`{"items":[{"n":1.5}]}`), class: jsonx.ErrWrongKind, path: "items[0].n", named: "items[0].n", want: "number", got: "number"},
@@ -88,6 +128,8 @@ func TestFaultPaths(t *testing.T) {
 		{name: "v2 pointer key is unescaped", err: v2Err(`{"times":{"a/b~c":"nope"}}`), class: jsonx.ErrWrongKind, path: "times[*]", named: "times[a/b~c]", got: "string"},
 		{name: "v2 member", err: v2Err(`{"flag":"x"}`), class: jsonx.ErrWrongKind, path: "flag", named: "flag", want: "boolean", got: "string", offset: 8, hasOffsetChecks: true},
 		{name: "v2 unknown member ends the path", err: v2Err(`{"ptr":{"zz":1}}`, jsonv2.RejectUnknownMembers(true)), class: jsonx.ErrUnknownField, path: "ptr", named: "ptr"},
+		{name: "v2 case-variant unknown member at the top", err: v2Err(`{"NAME":"a"}`, jsonv2.RejectUnknownMembers(true)), class: jsonx.ErrUnknownField},
+		{name: "v2 case-variant unknown member is placed at its object", err: v2Err(`{"ptr":{"N":1}}`, jsonv2.RejectUnknownMembers(true)), class: jsonx.ErrUnknownField, path: "ptr", named: "ptr"},
 		{name: "jsontext duplicate", err: v2Err(`{"items":[{"n":1,"n":2}]}`), class: jsonx.ErrDuplicateKey, path: "items[0].n", named: "items[0].n"},
 		{name: "jsontext under an interface ends the path", err: v2Err(`{"any":{"x":{"a":1,"a":2}}}`), class: jsonx.ErrDuplicateKey, path: "any", named: "any"},
 		{name: "jsontext under an undeclared member has no path", err: v2Err(`{"extra":{"a":1,"a":2}}`), class: jsonx.ErrDuplicateKey},
@@ -99,7 +141,14 @@ func TestFaultPaths(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			f := mustFault(t, c.err)
+			dst := c.dst
+			if dst == nil {
+				dst = faultDocType
+			}
+			f, ok := jsonx.Fault(c.err, dst)
+			if !ok {
+				t.Fatalf("Fault(%v) = false, want a DecodeFault", c.err)
+			}
 			if !errors.Is(f, c.class) || f.Class != c.class {
 				t.Errorf("Class = %v, want %v", f.Class, c.class)
 			}
@@ -129,6 +178,8 @@ func TestFaultError(t *testing.T) {
 		{"map key as [*]", v2Err(`{"times":{"k":"nope"}}`), "jsonx: value does not fit its Go type at byte 14 in times[*]"},
 		{"equal kinds are left out", v1Err(`{"items":[{"n":1.5}]}`), "jsonx: value does not fit its Go type at byte 18 in items[0].n"},
 		{"no path", v1Err(`{"name":`), "jsonx: malformed JSON at byte 8"},
+		{"no want for json.Number", v1Err(`{"num":"nope"}`), "jsonx: value does not fit its Go type at byte 0"},
+		{"no want for []byte", v1Err(`{"raw":1}`), "jsonx: value does not fit its Go type at byte 8 in raw"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -218,7 +269,7 @@ type deepMap map[string]deepMap
 // TestFaultDottedWalkIsPolynomial: a Field of many dots under maps of maps
 // has exponentially many key splits, none reaching the error's type.
 func TestFaultDottedWalkIsPolynomial(t *testing.T) {
-	te := &json.UnmarshalTypeError{Field: strings.Repeat("a.", 60) + "n", Type: reflect.TypeFor[int](), Value: "string"}
+	te := &json.UnmarshalTypeError{Field: strings.Repeat("a.", 60) + "n", Struct: "deepMap", Type: reflect.TypeFor[int](), Value: "string"}
 	f, ok := jsonx.Fault(te, reflect.TypeFor[deepMap]())
 	if !ok || f.Path(nil) != "" {
 		t.Errorf("Fault = %v, %v, want an unplaced fault", f, ok)

@@ -206,7 +206,9 @@ It reads these errors, outermost first, through `errors.AsType`, so a wrapped er
 | `*OffsetError` | its sentinel | none | its `Offset` |
 | `*LimitError` | `ErrLimit` | none | its `Offset` |
 
-`ErrWrongKind` is the class of a value its Go type refuses: a JSON kind the type does not take, such as a string for an `int`, or a value of the right kind it cannot hold, such as `1.5` for an `int` or a string a `time.Time` cannot parse. `Want` and `Got` then name the JSON kind the type takes and the kind the document sent, each `string`, `number`, `object`, `array`, `boolean` or `null`. Either is empty where it is not known, such as `Want` for a type that decodes its own JSON. They are equal when the kind fits and the value does not.
+The class for one document can depend on the decoder: `Unmarshal` reports invalid UTF-8 and trailing data as `ErrInvalidUTF8` and `ErrTrailingData`, while `encoding/json/v2` reports both as `ErrMalformed`, because `jsontext` exports neither cause.
+
+`ErrWrongKind` is the class of a value its Go type refuses: a JSON kind the type does not take, such as a string for an `int`, or a value of the right kind it cannot hold, such as `1.5` for an `int` or a string a `time.Time` cannot parse. `Want` and `Got` then name the JSON kind the type takes and the kind the document sent, each `string`, `number`, `object`, `array`, `boolean` or `null`. Either is empty where it is not known, such as `Want` for a type that decodes its own JSON, or for a type that takes more than one kind: a `json.Number` takes a number or a numeric string, and a `[]byte` takes base64 text or an array of numbers. They are equal when the kind fits and the value does not.
 
 `Error()` reads `<class> at byte <offset>[ in <path>][: want <kind>, got <kind>]`, such as `jsonx: value does not fit its Go type at byte 32 in items[0].tags[*]: want number, got string`. It gives the kinds only when both are known and differ.
 
@@ -217,16 +219,19 @@ It reads these errors, outermost first, through `errors.AsType`, so a wrapped er
 - A struct member renders by its declared JSON name, dot-joined, so a member sent as `NAME` that fills the field `name` renders `name`.
 - An array or slice index renders as `[n]`.
 - A map element renders as `[*]`, because its key is document text. Pass a hook, `func(key string) (string, bool)`, to name a key you are allowed to show: it is given each key in turn and answers the text to write between the brackets, or false to end the path before that element.
-- The path ends at the first token `dst` does not declare: an unknown member, anything under an interface such as `any`, and anything inside a type that decodes its own JSON. An `encoding/json` error raised inside such a type's own decode names a field relative to that type, so it gets no path.
+- The path ends at the first token `dst` does not declare: anything under an interface such as `any`, and anything inside a type that decodes its own JSON. An unknown member's path is the object holding it, so a member sent as `Hosts` where only `hosts` is declared, refused by `encoding/json/v2`'s case-sensitive match, is placed at its object and never at `hosts`.
+- `encoding/json` names in `Struct` the type a field is relative to. `Fault` places its error only when `Struct` names `dst`'s type, because an error raised inside a type's own decode names a field relative to that type. The check compares bare type names, so an inner type sharing `dst`'s name can give a path from the wrong root.
 - The path is empty when the failure is at the top-level value or cannot be placed.
 
-`encoding/json` joins `Field` with dots and writes an index as digits, so a map key holding a dot splits across tokens. Under a map of values with no members, such as `map[string]int` or `map[string]time.Time`, the rest of the field is the one key. Under a map of structs, the key is the one split of the tokens whose remainder walks to the Go type the error names. Where no split or more than one does, the path ends before the key, so a hook is never handed a wrong key. `encoding/json/v2` and `jsontext` name each token exactly, so their paths need no split.
+`encoding/json` joins `Field` with dots, writes `~` and `/` in each name as `~0` and `~1`, and writes an index as digits. `Fault` undoes the escapes, so a hook is handed a key as the document sent it, such as `a/b`. A map key or a declared name holding a dot splits across tokens, so `Fault` tries each run of tokens as one key or one declared name and keeps the run whose remainder walks to the Go type the error names. Under a map of values with no members, such as `map[string]int` or `map[string]time.Time`, that is the rest of the field as one key. Where more than one run does, such as a field `a.b` beside a map field `a`, the path ends before them, so a hook is never handed a wrong key. `encoding/json/v2` and `jsontext` name each token exactly, so their paths need no split.
 
 ### A time.Time that does not parse
 
-`encoding/json` reports a string a `time.Time` cannot parse as a bare `*time.ParseError`, with no field and no offset, so `Fault` answers false for it and you keep your own handling of that case. `encoding/json/v2` wraps the same failure in a `*json.SemanticError` with its pointer, so `Fault` gives it a path and the class `ErrWrongKind`. jsonx's `Unmarshal` decodes through `encoding/json`, so its time failures are the bare kind.
+`encoding/json` returns the error of a type's own JSON or text decode method bare, with no field and no offset, so `Fault` answers false for it and you keep your own handling of that case. A `time.Time` that does not parse is the common instance: its `*time.ParseError` comes back bare, and so does a `netip.Addr`'s error. `encoding/json/v2` wraps the same failure in a `*json.SemanticError` with its pointer, so `Fault` gives it a path and the class `ErrWrongKind`. jsonx's `Unmarshal` decodes through `encoding/json`, so its failures of this kind are bare.
 
-A `*time.ParseError`'s own text quotes the value, which is why `Fault` never renders the error it wraps.
+Such an error's own text can quote the value, as a `*time.ParseError`'s does, which is why `Fault` never renders the error it wraps and your fallback must not quote it either.
+
+`encoding/json` also reports a string a `json.Number` refuses with no field and offset 0, so its `DecodeFault` has the class `ErrWrongKind` and no path.
 
 ## API
 

@@ -9,7 +9,7 @@ This page lists, newest first, each change of jsonx that asks you to edit your c
 1. Where you log or forward the failure, call `jsonx.Fault(err, reflect.TypeFor[T]())` with the type you decoded into, and log `f.Class`, `f.Offset` and `f.Path(nil)`, or `f.Error()`. Keep your own fallback for a false answer, which must not quote `err`.
 2. Where you named map keys in the path, pass `Path` a hook that answers the text for a key, or false to end the path there. Without a hook a key renders as `[*]`.
 3. Delete your own kind-word, field-path and pointer-path helpers.
-4. If you decode with `encoding/json` or `Unmarshal` and placed a `time.Time` that does not parse, keep that handling: `Fault` answers false for encoding/json's bare `*time.ParseError`. [A time.Time that does not parse](capped-decoding.md#a-timetime-that-does-not-parse) says why.
+4. If you decode with `encoding/json` or `Unmarshal` and placed a failure of a type with its own JSON or text decode method, such as a `time.Time` that does not parse, keep that handling: `encoding/json` returns that method's error bare, with no field, so `Fault` answers false. [A time.Time that does not parse](capped-decoding.md#a-timetime-that-does-not-parse) says why.
 
 ## Upgrading to v1.2.0-dev.8
 
