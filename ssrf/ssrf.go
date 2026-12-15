@@ -1007,39 +1007,57 @@ func SafeRedirectPolicy(
 // RedirectPolicy returns an http.Client CheckRedirect function that validates
 // each redirect target URL against this policy's allowed schemes and the SSRF
 // host rules. next, if non-nil, is called after validation passes, so callers
-// can chain their own redirect logic. Every hop it follows is sent without a
-// Referer header, since net/http fills it with the previous URL, path and
-// query included, or forwards the caller's own.
+// can chain their own redirect logic; when next answers nil the hop is
+// validated again, since next may rewrite req.URL, and a refusal then is the
+// same [*Error] the first check gives. next's own error is returned as it is.
+// Every hop it follows is sent without a Referer header, since net/http fills
+// it with the previous URL, path and query included, or forwards the caller's
+// own; it is deleted after next, so next cannot put it back.
 func (p URLPolicy) RedirectPolicy(
 	next func(req *http.Request, via []*http.Request) error,
 ) func(req *http.Request, via []*http.Request) error {
 	return func(req *http.Request, via []*http.Request) error {
-		ctx := req.Context()
-		if len(via) >= maxRedirects {
-			orDefault(p.logger).Log(ctx, slog.LevelWarn, "ssrf redirect blocked",
-				"reason", "too_many_redirects", "hops", len(via))
-			return ssrfErr(KindTooManyRedirects, "", fmt.Sprintf("stopped after %d redirects", maxRedirects), nil)
-		}
-		if verr := classifyURL(req.URL, p.allowedSchemes); verr != nil {
-			// The inner Kind is propagated so a caller inspecting
-			// errors.As(&ssrf.Error).Kind sees the real reason (bad scheme,
-			// empty host, non-public IP, ...) rather than a blanket value.
-			kind := verr.Kind
-			orDefault(p.logger).Log(ctx, slog.LevelWarn, "ssrf redirect blocked", "reason", reasonLabel(kind))
-			e := ssrfErr(kind, req.URL.Hostname(), "redirect blocked (SSRF): "+verr.Msg, verr)
-			e.value = verr.value
-			return e
+		if err := p.judgeRedirect(req, via); err != nil {
+			return err
 		}
 		if next != nil {
 			if err := next(req, via); err != nil {
 				return err
 			}
+			if err := p.judgeRedirect(req, via); err != nil {
+				return err
+			}
 		}
 		// net/http set Referer before calling CheckRedirect (net/http/client.go,
-		// Client.do); deleting it after next means no hook puts it back.
+		// Client.do).
 		req.Header.Del("Referer")
 		return nil
 	}
+}
+
+// judgeRedirect caps hops and validates req's target, logging a refusal.
+func (p URLPolicy) judgeRedirect(req *http.Request, via []*http.Request) error {
+	ctx := req.Context()
+	if len(via) >= maxRedirects {
+		orDefault(p.logger).Log(ctx, slog.LevelWarn, "ssrf redirect blocked",
+			"reason", "too_many_redirects", "hops", len(via))
+		return ssrfErr(KindTooManyRedirects, "", fmt.Sprintf("stopped after %d redirects", maxRedirects), nil)
+	}
+	if req.URL == nil {
+		orDefault(p.logger).Log(ctx, slog.LevelWarn, "ssrf redirect blocked", "reason", reasonLabel(KindInvalidURL))
+		return ssrfErr(KindInvalidURL, "", "redirect blocked (SSRF): no URL", nil)
+	}
+	if verr := classifyURL(req.URL, p.allowedSchemes); verr != nil {
+		// The inner Kind is propagated so a caller inspecting
+		// errors.As(&ssrf.Error).Kind sees the real reason (bad scheme,
+		// empty host, non-public IP, ...) rather than a blanket value.
+		kind := verr.Kind
+		orDefault(p.logger).Log(ctx, slog.LevelWarn, "ssrf redirect blocked", "reason", reasonLabel(kind))
+		e := ssrfErr(kind, req.URL.Hostname(), "redirect blocked (SSRF): "+verr.Msg, verr)
+		e.value = verr.value
+		return e
+	}
+	return nil
 }
 
 // checkAllowedPort verifies portStr is one of the permitted ports. stage

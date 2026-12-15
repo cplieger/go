@@ -857,6 +857,7 @@ func ReadLimitedBody(body io.ReadCloser, limit int64) ([]byte, error) {
 
 // redirectCfg holds internal configuration for the redirect policy.
 type redirectCfg struct {
+	next            CheckRedirect
 	allowedHosts    []string
 	allowedSuffixes []string
 	schemes         []string
@@ -907,6 +908,16 @@ func WithMaxHops(n int) RedirectOption {
 // policy does not judge the scheme. The last call wins.
 func WithSchemes(schemes ...string) RedirectOption {
 	return redirectOptionFunc(func(c *redirectCfg) { c.schemes, c.schemesSet = schemes, true })
+}
+
+// WithNext runs next, the caller's own redirect hook, on every hop the policy
+// allows. When next answers nil the policy judges the hop again, since next
+// may rewrite req.URL, and a refusal then is the same [*RedirectRefusedError]
+// the first check gives. A first-check refusal skips next, next's own error is
+// returned as it is, and Referer is deleted after next, so next cannot put it
+// back. It grants no target. A nil next means no hook; the last call wins.
+func WithNext(next CheckRedirect) RedirectOption {
+	return redirectOptionFunc(func(c *redirectCfg) { c.next = next })
 }
 
 // WithSameHost permits a redirect whose target host equals the original
@@ -1192,7 +1203,8 @@ func originKeyOf(u *url.URL) (originKey, bool) {
 // original origin under WithSameOrigin) and never https->http, so a custom
 // auth header, which Go forwards across a redirect, never rides a cleartext
 // hop. With none of those permissions every redirect is refused. The hop cap
-// is WithMaxHops; WithSchemes limits the schemes. Every hard refusal is a [*RedirectRefusedError];
+// is WithMaxHops; WithSchemes limits the schemes; WithNext adds the caller's
+// hook. Every hard refusal is a [*RedirectRefusedError];
 // WithPreserveMethod(true) instead answers http.ErrUseLastResponse for a hop
 // that would change the method. Every hop it follows, same origin included,
 // is sent without a Referer header, since net/http fills it with the previous
@@ -1215,6 +1227,7 @@ func RedirectPolicy(opts ...RedirectOption) CheckRedirect {
 	}
 	rp := &resolvedRedirect{
 		schemes:        schemesOf(cfg.schemes, cfg.schemesSet),
+		next:           cfg.next,
 		allowedHosts:   hostKeysOf(cfg.allowedHosts),
 		suffixes:       normalizeSuffixes(cfg.allowedSuffixes),
 		maxHops:        maxHops,
@@ -1229,6 +1242,7 @@ func RedirectPolicy(opts ...RedirectOption) CheckRedirect {
 // its options into one of these once and returns its check method as the
 // http.Client CheckRedirect.
 type resolvedRedirect struct {
+	next CheckRedirect
 	// schemes is nil when the policy does not judge the scheme.
 	schemes        []string
 	allowedHosts   []hostKey
@@ -1240,10 +1254,19 @@ type resolvedRedirect struct {
 }
 
 // check implements the CheckRedirect contract for a resolved policy: it
-// judges the hop and deletes Referer from a hop it follows.
+// judges the hop, runs next and judges again, then deletes Referer from a hop
+// it follows.
 func (rp *resolvedRedirect) check(req *http.Request, via []*http.Request) error {
 	if err := rp.judge(req, via); err != nil {
 		return err
+	}
+	if rp.next != nil {
+		if err := rp.next(req, via); err != nil {
+			return err
+		}
+		if err := rp.judge(req, via); err != nil {
+			return err
+		}
 	}
 	dropReferer(req)
 	return nil
