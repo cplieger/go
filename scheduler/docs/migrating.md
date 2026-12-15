@@ -12,7 +12,7 @@ The `stack` attribute of the `job panicked` line, from slogx v1.2.0-dev.6's `Pan
 
 Make these edits:
 
-1. Change a log query, alert or test that matches `operating system error` to match the errno's own text, or `errno ` followed by the number. On macOS, a BSD or Windows, also change one that matches the old Linux text of an errno listed above to match its new text.
+1. Change a log query, alert or test that matches `operating system error` to match the errno's own text, or `errno N`, N being the number in decimal. On macOS, a BSD or Windows, also change one that matches the old Linux text of an errno listed above to match its new text.
 2. Change a log query that matches a directory prefix in `stack` to match the file's base name.
 
 ## Upgrading to v3.0.0-dev.14
