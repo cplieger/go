@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+
+	"github.com/cplieger/go/filesafe/internal/osreason"
 )
 
 // validateRootName checks that name is a non-empty, relative, null-byte-free
@@ -157,7 +159,7 @@ func mkdirAllInRoot(root *os.Root, dir string, mode os.FileMode, enforce, syncEx
 		}
 		if syncErr := syncCreatedDirParent(root, filepath.Dir(prefix)); syncErr != nil {
 			c.logger.Warn("filesafe: fsync of a created directory's parent failed; write is not durable",
-				c.nameArgs("dir", prefix, "reason", osReason(syncErr))...)
+				c.nameArgs("dir", prefix, "reason", osreason.Reason(syncErr))...)
 			durable = false
 		}
 	}
@@ -224,7 +226,7 @@ func enforceDirMode(root *os.Root, dir string, mode os.FileMode) error {
 // removal fails for a reason other than the file already being gone.
 func removeTempInRoot(root *os.Root, tmpName string, logger *slog.Logger) {
 	if rmErr := root.Remove(tmpName); rmErr != nil && !errors.Is(rmErr, fs.ErrNotExist) {
-		logger.Debug("filesafe: temp file cleanup failed", "path", tmpName, "reason", osReason(rmErr))
+		logger.Debug("filesafe: temp file cleanup failed", "path", tmpName, "reason", osreason.Reason(rmErr))
 	}
 }
 

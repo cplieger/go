@@ -8,6 +8,8 @@ import (
 	"log/slog"
 	"os"
 	"time"
+
+	"github.com/cplieger/go/filesafe/internal/osreason"
 )
 
 // SweepResult is the per-outcome accounting of one stale-temp sweep, returned by
@@ -118,7 +120,7 @@ func (s *rootSweep) visit(rel string, d fs.DirEntry, walkErr error) error {
 			return walkErr
 		}
 		s.logger.Debug("filesafe.CleanupStaleTempsInRoot: skipping unreadable path",
-			"path", rel, "reason", osReason(walkErr))
+			"path", rel, "reason", osreason.Reason(walkErr))
 		s.result.Unreadable++
 		return nil
 	}
@@ -180,14 +182,14 @@ func reapStaleTempInRoot(root *os.Root, rel, base string, cutoff time.Time, logg
 			return false, false
 		}
 		logger.Debug("filesafe.CleanupStaleTempsInRoot: could not pin the parent directory",
-			"path", rel, "reason", osReason(pinErr))
+			"path", rel, "reason", osreason.Reason(pinErr))
 		return false, true
 	}
 	defer func() { _ = parent.Close() }()
 
 	info, statErr := parent.Lstat(name)
 	if statErr != nil {
-		logger.Debug("filesafe.CleanupStaleTempsInRoot: stat failed", "path", rel, "reason", osReason(statErr))
+		logger.Debug("filesafe.CleanupStaleTempsInRoot: stat failed", "path", rel, "reason", osreason.Reason(statErr))
 		if errors.Is(statErr, fs.ErrNotExist) {
 			// Vanished between the readdir and the Lstat: a co-mounting reaper, or
 			// the write it belonged to completing its rename. Benign, as below.
@@ -204,7 +206,7 @@ func reapStaleTempInRoot(root *os.Root, rel, base string, cutoff time.Time, logg
 		if errors.Is(rmErr, fs.ErrNotExist) {
 			return false, false
 		}
-		logger.Debug("filesafe.CleanupStaleTempsInRoot: remove failed", "path", rel, "reason", osReason(rmErr))
+		logger.Debug("filesafe.CleanupStaleTempsInRoot: remove failed", "path", rel, "reason", osreason.Reason(rmErr))
 		return false, true
 	}
 	return true, false

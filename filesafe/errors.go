@@ -6,7 +6,8 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"syscall"
+
+	"github.com/cplieger/go/filesafe/internal/osreason"
 )
 
 var (
@@ -99,16 +100,6 @@ var (
 	// ErrInvalidArgument on every platform. Match with errors.Is.
 	ErrModeUnsupported = errors.New("filesafe: file modes are not supported on this platform")
 )
-
-// osReason returns the operating system's own reason for err, "" when err
-// holds none. A syscall.Errno's text is a fixed table entry, so it names no
-// path, unlike the *fs.PathError or *os.LinkError around it.
-func osReason(err error) string {
-	if errno, ok := errors.AsType[syscall.Errno](err); ok {
-		return errno.Error()
-	}
-	return ""
-}
 
 // pathBearing reports whether err's chain holds one of the standard
 // library's three path-rendering shapes, whose own text names the file the
@@ -208,7 +199,7 @@ func (e *NameError) Error() string {
 	if e.Detail != "" {
 		msg += ": " + e.Detail
 	}
-	if reason := osReason(e.cause.unwrap()); reason != "" {
+	if reason := osreason.Reason(e.cause.unwrap()); reason != "" {
 		msg += ": " + reason
 	}
 	return msg
@@ -304,7 +295,7 @@ type WriteError struct {
 }
 
 // Error renders "filesafe: <phase>: <reason>", where reason is the operating
-// system's own (osReason). It renders neither the name nor the cause's own
+// system's own (osreason.Reason). It renders neither the name nor the cause's own
 // text, which in most phases is an *fs.PathError's or *os.LinkError's and
 // names the path. A zero WriteError renders "no cause" and a cause carrying no
 // errno "no operating system reason".
@@ -314,10 +305,10 @@ func (e *WriteError) Error() string {
 	switch {
 	case cause == nil:
 		return msg + ": no cause"
-	case osReason(cause) == "":
+	case osreason.Reason(cause) == "":
 		return msg + ": no operating system reason"
 	}
-	return msg + ": " + osReason(cause)
+	return msg + ": " + osreason.Reason(cause)
 }
 
 // Format writes Error at every verb, for a copy too, as NameError's does.

@@ -7,6 +7,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+
+	"github.com/cplieger/go/filesafe/internal/osreason"
 )
 
 // ProbePhase identifies which step of a writability probe failed, in the
@@ -246,7 +248,7 @@ func (r *ProbeResult) recordTeardown(phase ProbePhase, err error, c *cfg) {
 		return
 	}
 	c.logger.Debug("filesafe: writability probe teardown failed",
-		"name", r.Name, "phase", phase.String(), "reason", osReason(err))
+		"name", r.Name, "phase", phase.String(), "reason", osreason.Reason(err))
 }
 
 // probeErr is the one form ProbeResult.Err takes: the phase's own words over
