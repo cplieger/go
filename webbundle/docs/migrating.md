@@ -2,7 +2,7 @@
 
 This page lists, newest first, what each breaking release of webbundle asks you to change. Do the edits of every release between your version and the new one, oldest first.
 
-## Upgrading to v1.0.0-dev.59
+## Upgrading to v1.0.0-dev.60
 
 `Build` and `BuildStyle` errors no longer hold an absolute path. A file is named by its path under `Src` or `Out`, a link leaving `Src` by its path from `Src` (`../outside.css`), and an operating-system failure by its reason alone, such as `webbundle: Config.Brand.Mark brand/mark.svg: permission denied`. `Config.Src`, `Config.Out` and `Stylesheet.Src` are named by field, without their value. `errors.As` no longer reaches an `*fs.PathError`, `*os.LinkError` or `*os.SyscallError`; `errors.Is` still matches `fs.ErrNotExist`, `fs.ErrPermission` and the `syscall` errno.
 
