@@ -81,6 +81,16 @@ func checkDataFileHandle(f *os.File, fi os.FileInfo, name string) (*Reach, error
 	return dataReach(f, fi, ReachFile, true), nil
 }
 
+// stagedReach is a WithDataMode write's reach on its staged temp; stored is
+// false when the filesystem did not store the mode the write set.
+func stagedReach(f *os.File, stored bool) (*Reach, error) {
+	fi, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	return dataReach(f, fi, ReachFile, stored), nil
+}
+
 // dataReach reports who besides the owner can reach the object f is open on
 // and fi describes, as kind, or as ReachUnproven when shown is false or the
 // list or filesystem cannot show it. It never refuses: data reach is the

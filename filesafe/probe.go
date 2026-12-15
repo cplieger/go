@@ -125,8 +125,9 @@ func (r ProbeResult) Writable() bool {
 // could not start (empty dir, done ctx, a refused mode option). dir may be
 // relative; a missing dir fails at ProbePhaseCreate unless WithMkdirMode or
 // WithMkdirAll creates it, through the same chain a write uses. WithMode
-// makes it prove an owner-only staging file; on Windows either mode option
-// with a nonzero mode returns ErrModeUnsupported. ctx is checked once, a
+// makes it prove an owner-only staging file and WithDataMode stage it at its
+// mode, reporting no reach; on Windows a mode option with a nonzero mode
+// returns ErrModeUnsupported. ctx is checked once, a
 // started probe always cleans up, and CleanupStaleTemps reclaims a leftover.
 func ProbeWritable(ctx context.Context, dir string, opts ...WriteOption) (ProbeResult, error) {
 	c := buildWriteCfg(opts)

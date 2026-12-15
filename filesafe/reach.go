@@ -41,7 +41,8 @@ const (
 	// decoded (a string-principal NFSv4 list, or a read the kernel or a
 	// seccomp filter refused), its filesystem reports modes it does not
 	// enforce (FAT, exFAT, SMB), the 0700 set on a directory EnsureDataDir
-	// created was not stored, or the filesystem query did not answer.
+	// created or the mode a WithDataMode write set was not stored, or the
+	// filesystem query did not answer.
 	// Principals then holds the classes that could be shown.
 	ReachUnproven
 )

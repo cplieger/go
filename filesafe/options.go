@@ -14,6 +14,7 @@ type cfg struct {
 	mkdirAll       bool
 	mkdirModeSet   bool
 	modeSet        bool
+	dataMode       bool
 	recursive      bool
 	repairOwnedDir bool
 	// logNames lets a log line carry the operation's names, set only where
@@ -112,8 +113,22 @@ func WithRecursive(recursive bool) SweepOption {
 // creating anything.
 func WithMode(mode os.FileMode) WriteOption {
 	return writeOption(func(c *cfg) {
-		c.mode = mode
-		c.modeSet = true
+		c.mode, c.modeSet, c.dataMode = mode, true, false
+	})
+}
+
+// WithDataMode writes a data file at mode without proving it: the staging
+// file is created at mode, keeps its inherited access-control entries and is
+// chmod'ed to mode again before the rename. A mode the filesystem did not
+// store is not an error. Result.Reach then reports who besides the owner can
+// reach the published file, as CheckDataFile does, so a write given it fails
+// only where a write without it would. A zero mode returns ErrInvalidArgument
+// before creating anything, on every platform; on Windows a nonzero mode
+// returns ErrModeUnsupported before creating anything. It and WithMode
+// replace each other; the last call wins.
+func WithDataMode(mode os.FileMode) WriteOption {
+	return writeOption(func(c *cfg) {
+		c.mode, c.modeSet, c.dataMode = mode, true, true
 	})
 }
 
@@ -157,11 +172,14 @@ func (c *cfg) parentDirs() (mode os.FileMode, enforce, create bool) {
 	}
 }
 
-// writeOptionsErr refuses a zero WithMode or WithMkdirMode, then the two
-// mode options where the platform cannot honor them; it runs before an
-// operation creates anything.
+// writeOptionsErr refuses a zero WithMode, WithDataMode or WithMkdirMode,
+// then the mode options where the platform cannot honor them; it runs before
+// an operation creates anything.
 func (c *cfg) writeOptionsErr() error {
 	if c.modeSet && c.mode == 0 {
+		if c.dataMode {
+			return fmt.Errorf("%w: WithDataMode(0)", ErrInvalidArgument)
+		}
 		return fmt.Errorf("%w: WithMode(0)", ErrInvalidArgument)
 	}
 	if c.mkdirModeSet && c.mkdirMode == 0 {
@@ -171,7 +189,7 @@ func (c *cfg) writeOptionsErr() error {
 		return nil
 	}
 	if err := modesSupported(); err != nil {
-		return fmt.Errorf("%w: WithMode or WithMkdirMode given", err)
+		return fmt.Errorf("%w: WithMode, WithDataMode or WithMkdirMode given", err)
 	}
 	return nil
 }
