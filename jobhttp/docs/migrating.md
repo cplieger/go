@@ -1,10 +1,10 @@
 # Upgrading
 
-This page lists, newest first, what each release of jobhttp asks you to change. A release not listed here needs no change on your side.
+This page lists, newest first, the steps each change to jobhttp asks of you. To see the steps between two pins, run `git diff jobhttp/v1.0.0-dev.<old>..jobhttp/v1.0.0-dev.<new> -- jobhttp/docs/migrating.md`.
 
-## Upgrading to v1.0.0-dev.29
+## Built on httpwire v1.0.0-dev.56 and wiregen v3.0.0-dev.54
 
-This dev tag builds on httpwire v1.0.0-dev.56 and wiregen/v3 v3.0.0-dev.54; take those releases' own steps first.
+This change builds on httpwire v1.0.0-dev.56 and wiregen/v3 v3.0.0-dev.54; take those releases' own steps first.
 
 ### Source
 
