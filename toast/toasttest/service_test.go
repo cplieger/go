@@ -216,31 +216,24 @@ func TestNewAddsLoops(t *testing.T) {
 			}
 		}
 	})
-	t.Run("an Add error makes New answer ErrConfig naming the loop", func(t *testing.T) {
-		cfg := baseConfig(t)
-		if _, err := cfg.Loops.Add("toast_sender_3", health.Lease{Interval: time.Second, Cycles: 2}); err != nil {
-			t.Fatalf("Add: %v", err)
-		}
-		_, err := toast.New(cfg)
-		if !errors.Is(err, toast.ErrConfig) || !strings.Contains(err.Error(), "toast_sender_3") {
-			t.Errorf("New = %v, want ErrConfig naming toast_sender_3", err)
-		}
-	})
 }
 
 func TestNewRefusedLeavesLoops(t *testing.T) {
 	lease := health.Lease{Interval: time.Second, Cycles: 2}
 	t.Run("an id already taken", func(t *testing.T) {
 		cfg := baseConfig(t)
-		if _, err := cfg.Loops.Add("toast_calendar", lease); err != nil {
+		const taken = "toast_sender_3"
+		if _, err := cfg.Loops.Add(taken, lease); err != nil {
 			t.Fatalf("Add: %v", err)
 		}
-		if _, err := toast.New(cfg); !errors.Is(err, toast.ErrConfig) || !strings.Contains(err.Error(), "toast_calendar") {
-			t.Fatalf("New = %v, want ErrConfig naming toast_calendar", err)
+		if _, err := toast.New(cfg); !errors.Is(err, toast.ErrConfig) || !strings.Contains(err.Error(), taken) {
+			t.Fatalf("New = %v, want ErrConfig naming %s", err, taken)
 		}
 		others := make([]health.LoopSpec, 0, len(toastLoops)-1)
-		for _, id := range toastLoops[:len(toastLoops)-1] {
-			others = append(others, health.LoopSpec{ID: id, Lease: lease})
+		for _, id := range toastLoops {
+			if id != taken {
+				others = append(others, health.LoopSpec{ID: id, Lease: lease})
+			}
 		}
 		if _, err := cfg.Loops.AddAll(others...); err != nil {
 			t.Errorf("AddAll of toast's other ids after a refused New = %v, want nil", err)

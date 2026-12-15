@@ -194,8 +194,8 @@ func (h *Harness) loops() *health.Loops {
 	return l
 }
 
-// idleLoops is the Harness's loop registration: it answers leases whose C
-// never fires, since the Harness runs no goroutine.
+// idleLoops answers one Beat per spec, whose C never fires, since the
+// Harness runs no goroutine.
 func idleLoops(specs []health.LoopSpec) ([]testhook.Beat, error) {
 	beats := make([]testhook.Beat, len(specs))
 	for i := range specs {
