@@ -114,17 +114,6 @@ type principal struct {
 	kind principalKind
 }
 
-func (p principal) String() string {
-	switch p.kind {
-	case principalUser:
-		return fmt.Sprintf("uid %d", p.id)
-	case principalGroup, principalOwningGroup:
-		return fmt.Sprintf("gid %d", p.id)
-	default:
-		return "everyone"
-	}
-}
-
 // class is the PrincipalClass p belongs to.
 func (p principal) class() PrincipalClass {
 	switch p.kind {
