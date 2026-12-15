@@ -310,7 +310,7 @@ func TestLeaseInRoot_RefusesTheWrongLockFile(t *testing.T) {
 					t.Errorf("errors.As *NotRegularError = %v (ok %v), want a directory mode", nr, ok)
 				}
 			})
-			t.Run("a wide mode", func(t *testing.T) {
+			t.Run("a wide mode is leased", func(t *testing.T) {
 				dir := t.TempDir()
 				path := filepath.Join(dir, "app.lock")
 				seedLockFile(t, path)
@@ -319,8 +319,10 @@ func TestLeaseInRoot_RefusesTheWrongLockFile(t *testing.T) {
 				}
 				root := mustOpenRoot(t, dir)
 				l, err := form.take(t.Context(), root, "app.lock")
-				closeIfLease(l)
-				assertModeTooOpen(t, err, path, "app.lock", 0o644)
+				if err != nil {
+					t.Fatalf("err = %v, want a lease: the lock file is data", err)
+				}
+				_ = l.Close()
 			})
 		})
 	}
@@ -880,20 +882,29 @@ func TestLeaseInRoot_LockFileVanishingBeforeTheOpenIsRaced(t *testing.T) {
 // contract of the typed errors: Name is the name as the caller supplied it,
 // cleaned, so a nested lock file is not reported as its last element.
 func TestLeaseInRoot_TypedRefusalsCarryTheNameTheCallerPassed(t *testing.T) {
-	t.Run("a wide mode", func(t *testing.T) {
+	t.Run("another owner", func(t *testing.T) {
+		if os.Geteuid() != 0 {
+			t.Skip("needs root to chown the lock file to another uid")
+		}
 		dir := t.TempDir()
 		if err := os.Mkdir(filepath.Join(dir, "tenant"), 0o700); err != nil {
 			t.Fatalf("mkdir: %v", err)
 		}
 		path := filepath.Join(dir, "tenant", "app.lock")
 		seedLockFile(t, path)
-		if err := os.Chmod(path, 0o644); err != nil {
-			t.Fatalf("chmod: %v", err)
+		if err := os.Chown(path, nobodyUID, nobodyUID); err != nil {
+			t.Fatalf("chown: %v", err)
 		}
 		root := mustOpenRoot(t, dir)
 		l, err := TryLeaseInRoot(root, "tenant/app.lock")
 		closeIfLease(l)
-		assertModeTooOpen(t, err, path, filepath.Join("tenant", "app.lock"), 0o644)
+		no, ok := errors.AsType[*NotOwnedError](err)
+		if !ok {
+			t.Fatalf("err = %v, want a *NotOwnedError", err)
+		}
+		if want := filepath.Join("tenant", "app.lock"); no.Name() != want {
+			t.Errorf("NotOwnedError.Name = %q, want %q", no.Name(), want)
+		}
 	})
 
 	t.Run("a directory", func(t *testing.T) {
@@ -987,9 +998,9 @@ func TestSharedLeaseInRoot_MissingLockFileOpensNoLeaf(t *testing.T) {
 }
 
 // TestLeaseInRoot_RegularFileSubstitutedInTheOpenWindowIsRaced pins the order
-// of the post-open checks: a 0644 regular file moved onto the name is not the
-// file the attempt inspected, so the answer is the race a retry cures and not
-// a mode verdict about a file the caller never named.
+// of the post-open checks: a regular file moved onto the name is not the file
+// the attempt inspected, so the answer is the race a retry cures and not a
+// lease on a file the caller never named.
 func TestLeaseInRoot_RegularFileSubstitutedInTheOpenWindowIsRaced(t *testing.T) {
 	dir := t.TempDir()
 	appPath := filepath.Join(dir, "app.lock")
@@ -997,9 +1008,6 @@ func TestLeaseInRoot_RegularFileSubstitutedInTheOpenWindowIsRaced(t *testing.T) 
 	other := filepath.Join(dir, "other.lock")
 	if err := os.WriteFile(other, nil, 0o600); err != nil {
 		t.Fatalf("seed the replacement: %v", err)
-	}
-	if err := os.Chmod(other, 0o644); err != nil {
-		t.Fatalf("widen the replacement: %v", err)
 	}
 	root := mustOpenRoot(t, dir)
 	stubLeaseOpenHook(t, once(func() {
@@ -1012,9 +1020,6 @@ func TestLeaseInRoot_RegularFileSubstitutedInTheOpenWindowIsRaced(t *testing.T) 
 	closeIfLease(l)
 	if !errors.Is(err, ErrRaced) {
 		t.Errorf("TryLeaseInRoot = %v, want ErrRaced", err)
-	}
-	if errors.Is(err, ErrModeTooOpen) {
-		t.Errorf("err = %v, want no ErrModeTooOpen: 0644 belongs to a file the caller never named", err)
 	}
 }
 

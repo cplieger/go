@@ -62,14 +62,13 @@ var (
 	// when that owner's mode refused the lookup or open. Match with errors.Is;
 	// for the uids, errors.As a *NotOwnedError.
 	ErrNotOwned = errors.New("filesafe: not owned by the effective uid")
-	// ErrModeTooOpen is returned when a private directory, key file or lock
-	// file grants wider access than its owner's: a directory's group or other
+	// ErrModeTooOpen is returned when a private directory or key file grants
+	// wider access than its owner's: a directory's group or other
 	// mode bits, a key file's bits beyond 0600, or an access-control entry
 	// granting another principal more than the metadata reads. EnsurePrivateDir
 	// returns it unless WithRepairOwnedDir repairs the mode (a grant in the list
-	// is never removed), and CheckPrivateFile, the CheckPrivateDir pair, the
-	// lease functions and a write under WithMode, which never repair, return
-	// it too. A list that could not be read or decoded is the same refusal.
+	// is never removed), and CheckPrivateFile, the CheckPrivateDir pair and a
+	// write under WithMode, which never repair, return it too. A list that could not be read or decoded is the same refusal.
 	// Match with errors.Is; for the mode and the principals, errors.As a
 	// *ModeTooOpenError.
 	ErrModeTooOpen = errors.New("filesafe: wider access than a private file or directory allows")
@@ -80,8 +79,8 @@ var (
 	// ErrModeNotStored is returned when the mode read back after a chmod does
 	// not match what was requested, a mount property rather than a permission
 	// error: by EnforceMode, a write or probe under WithMode or WithMkdirMode,
-	// EnsurePrivateDir and a lease creating its lock file. Match with
-	// errors.Is; for both modes, errors.As a *ModeNotStoredError.
+	// and EnsurePrivateDir. Match with errors.Is; for both modes, errors.As a
+	// *ModeNotStoredError.
 	ErrModeNotStored = errors.New("filesafe: filesystem did not store the requested mode")
 	// ErrParentNotSynced is returned by EnsurePrivateDir and EnsureDataDir
 	// when dir's parent could not be fsynced; unlike their other errors, a

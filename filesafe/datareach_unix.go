@@ -66,6 +66,12 @@ func checkDataFile(f *os.File, name string) (*Reach, error) {
 	if err != nil {
 		return nil, err
 	}
+	return checkDataFileHandle(f, fi, name)
+}
+
+// checkDataFileHandle judges the file f is open on and fi describes as a data
+// file, naming a refusal name. The lease runs its lock file through it.
+func checkDataFileHandle(f *os.File, fi os.FileInfo, name string) (*Reach, error) {
 	if !fi.Mode().IsRegular() {
 		return nil, notRegular(name, fi.Mode())
 	}

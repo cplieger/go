@@ -76,8 +76,10 @@ type Lease struct {
 // once ctx is done, and a ctx done at the call returns ctx.Err(). A wait ctx
 // ends wraps ctx.Err() in ErrLeaseHeld, or in ErrRaced when the lock file
 // was last found replaced. It refuses a bad path, a symlink
-// (ErrSymlinkTarget), ErrNotRegular, ErrNotOwned, ErrModeTooOpen and, for a
-// created file lacking 0600, ErrModeNotStored.
+// (ErrSymlinkTarget), ErrNotRegular and ErrNotOwned, which are what
+// CheckDataFile refuses: the lock file is data, so a wider mode or an
+// access-control grant on it, and a 0600 the filesystem did not store on a
+// created one, never refuse (docs/leases.md).
 func AcquireLease(ctx context.Context, path string) (*Lease, error) {
 	t, err := pathLeaseTarget(path)
 	if err != nil {
