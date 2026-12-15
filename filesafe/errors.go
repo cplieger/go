@@ -29,8 +29,9 @@ var (
 	ErrFileTooLarge = errors.New("filesafe: file too large")
 	// ErrSymlinkTarget is returned when the target path is a symlink, which
 	// every write entry point, OpenRegularNoFollow, OpenRegularInRootNoFollow,
-	// EnsurePrivateDir, the CheckPrivateDir pair and the lease functions refuse,
-	// and by OpenParentInRoot (so RemoveFileInRoot) for a symlinked ancestor.
+	// EnsurePrivateDir, the CheckPrivateDir pair, CheckDataDir, EnsureDataDir
+	// and the lease functions refuse, and by OpenParentInRoot (so
+	// RemoveFileInRoot) for a symlinked ancestor.
 	ErrSymlinkTarget = errors.New("filesafe: target is a symlink")
 	// ErrRaced is returned when a name changed between a check and the open
 	// after it: by OpenRegularInRootNoFollow, CheckPrivateDirInRoot,
@@ -43,18 +44,20 @@ var (
 	ErrRaced = errors.New("filesafe: path changed between the check and the open")
 	// ErrNotRegular is returned when a name resolves to something other than a
 	// regular file, which ReadBounded, ReadBoundedInRoot, the OpenRegular
-	// functions, RemoveFileInRoot, every write entry point, CheckPrivateFile
-	// and the lease functions refuse. Match with errors.Is; for the mode, errors.As a
-	// *NotRegularError.
+	// functions, RemoveFileInRoot, every write entry point, CheckPrivateFile,
+	// CheckDataFile and the lease functions refuse. Match with errors.Is; for
+	// the mode, errors.As a *NotRegularError.
 	ErrNotRegular = errors.New("filesafe: not a regular file")
-	// ErrNotDirectory is returned by EnsurePrivateDir and the CheckPrivateDir
-	// pair when the name is occupied by something other than a directory, and
+	// ErrNotDirectory is returned by EnsurePrivateDir, the CheckPrivateDir
+	// pair, CheckDataDir and EnsureDataDir when the name is occupied by
+	// something other than a directory, and
 	// by OpenParentInRoot for an ancestor of the name that is neither a
 	// directory nor a symlink. Match with errors.Is; for the mode, errors.As
 	// a *NotDirectoryError.
 	ErrNotDirectory = errors.New("filesafe: not a directory")
 	// ErrNotOwned is returned by EnsurePrivateDir, the CheckPrivateDir pair,
-	// CheckPrivateFile and the lease functions when the object's owner is not the
+	// CheckPrivateFile, the data forms (CheckDataDir, EnsureDataDir and
+	// CheckDataFile) and the lease functions when the object's owner is not the
 	// effective uid or could not be determined, wrapping the permission error
 	// when that owner's mode refused the lookup or open. Match with errors.Is;
 	// for the uids, errors.As a *NotOwnedError.
@@ -80,9 +83,9 @@ var (
 	// EnsurePrivateDir and a lease creating its lock file. Match with
 	// errors.Is; for both modes, errors.As a *ModeNotStoredError.
 	ErrModeNotStored = errors.New("filesafe: filesystem did not store the requested mode")
-	// ErrParentNotSynced is returned by EnsurePrivateDir when dir's parent
-	// could not be fsynced; unlike its other errors, a retry is safe
-	// (PrivateDirResult). Match with errors.Is.
+	// ErrParentNotSynced is returned by EnsurePrivateDir and EnsureDataDir
+	// when dir's parent could not be fsynced; unlike their other errors, a
+	// retry is safe (PrivateDirResult). Match with errors.Is.
 	ErrParentNotSynced = errors.New("filesafe: parent directory not synced")
 	// ErrAborted is returned by PendingFile.Commit when the pending file was
 	// already aborted by a prior Cleanup or Close.
@@ -96,9 +99,10 @@ var (
 	// Windows reports the same way. Match with errors.Is.
 	ErrFileBusy = errors.New("filesafe: target in use or access denied")
 	// ErrModeUnsupported is returned on Windows by EnforceMode,
-	// EnsurePrivateDir, the CheckPrivateDir pair, the lease functions and any
-	// write or probe given a nonzero WithMode or WithMkdirMode, before anything
-	// is created: Go's chmod there only sets the read-only attribute. The four
+	// EnsurePrivateDir, the CheckPrivateDir pair, CheckPrivateFile, the data
+	// forms, the lease functions and any write or probe given a nonzero
+	// WithMode or WithMkdirMode, before anything is created: Go's chmod there
+	// only sets the read-only attribute. The four
 	// *InRoot lease forms return it on macOS and the BSDs too, where package
 	// syscall has no openat(2) to refuse a symlink at the lock file's name; it
 	// wraps errors.ErrUnsupported in both cases. A zero mode is

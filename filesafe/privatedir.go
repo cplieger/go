@@ -56,8 +56,8 @@ func EnforceMode(f *os.File, want os.FileMode) (os.FileMode, error) {
 	return stored, nil
 }
 
-// enforceMode is the write path's EnforceMode. It is a package var so tests
-// can stand in for a filesystem that refuses a mode.
+// enforceMode is EnforceMode for the write path and EnsureDataDir. It is a
+// package var so tests can stand in for a filesystem that refuses a mode.
 var enforceMode = EnforceMode
 
 // chmodBits reduces a mode to the bits chmod(2) can set, dropping the type
@@ -135,4 +135,38 @@ func CheckPrivateDirInRoot(root *os.Root, name string) error {
 		return err
 	}
 	return nameOSErr(clean, "check the private directory", checkPrivateDirInRoot(root, clean))
+}
+
+// CheckDataDir proves from an open handle that the absolute dir is a
+// directory, not a symlink, owned by the effective uid, and reports who else
+// can reach it by mode or access-control list: nil for the owner alone, a
+// *Reach of Kind ReachDir naming the classes, or Kind ReachUnproven when that
+// could not be shown. Reach is the operator's call and never refuses.
+// Refusals (errors.Is): ErrEmptyPath, ErrUnsafePath, ErrSymlinkTarget,
+// ErrNotDirectory and ErrNotOwned; a missing dir matches fs.ErrNotExist. On
+// Windows a valid dir returns ErrModeUnsupported.
+func CheckDataDir(dir string) (*Reach, error) {
+	clean, err := validateAbsClean(dir)
+	if err != nil {
+		return nil, err
+	}
+	reach, err := checkDataDir(clean)
+	return reach, nameOSErr(clean, "check the data directory", err)
+}
+
+// EnsureDataDir creates the one absolute directory level dir at 0700 if
+// absent, proves it is a directory the effective uid owns, fsyncs its parent
+// and reports its reach as CheckDataDir does. It keeps the access-control
+// entries a created directory inherits and never changes one it found; a
+// created directory whose 0700 was not stored reports ReachUnproven.
+// Refusals are CheckDataDir's, fs.ErrPermission for an unreadable parent, and
+// ErrParentNotSynced, the one worth a retry. On Windows a valid dir returns
+// ErrModeUnsupported.
+func EnsureDataDir(dir string) (*Reach, error) {
+	clean, err := validateAbsClean(dir)
+	if err != nil {
+		return nil, err
+	}
+	reach, err := ensureDataDir(clean)
+	return reach, nameOSErr(clean, "ensure the data directory", err)
 }

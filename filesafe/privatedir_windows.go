@@ -27,3 +27,13 @@ func enforcePrivateCreate(
 	stored, err = enforce(f, want)
 	return stored, false, err
 }
+
+// The data forms refuse for the reason ensurePrivateDir does: no owner to
+// prove and no mode to report.
+func checkDataDir(clean string) (*Reach, error) {
+	return nil, &NameError{name: new(clean), Class: ErrModeUnsupported, Detail: "CheckDataDir"}
+}
+
+func ensureDataDir(clean string) (*Reach, error) {
+	return nil, &NameError{name: new(clean), Class: ErrModeUnsupported, Detail: "EnsureDataDir"}
+}

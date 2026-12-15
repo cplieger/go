@@ -121,6 +121,36 @@ func TestModeOptionsRefuse(t *testing.T) {
 		}
 	})
 
+	t.Run("CheckDataDir", func(t *testing.T) {
+		t.Parallel()
+		if reach, err := CheckDataDir(t.TempDir()); !errors.Is(err, ErrModeUnsupported) || reach != nil {
+			t.Fatalf("CheckDataDir = (%v, %v), want (nil, ErrModeUnsupported)", reach, err)
+		}
+	})
+
+	t.Run("EnsureDataDir", func(t *testing.T) {
+		t.Parallel()
+		dir := filepath.Join(t.TempDir(), "data")
+		if reach, err := EnsureDataDir(dir); !errors.Is(err, ErrModeUnsupported) || reach != nil {
+			t.Fatalf("EnsureDataDir = (%v, %v), want (nil, ErrModeUnsupported)", reach, err)
+		}
+		if _, statErr := os.Lstat(dir); !errors.Is(statErr, fs.ErrNotExist) {
+			t.Errorf("Lstat(data) = %v, want fs.ErrNotExist (nothing created)", statErr)
+		}
+	})
+
+	t.Run("CheckDataFile", func(t *testing.T) {
+		t.Parallel()
+		f, err := os.Create(filepath.Join(t.TempDir(), "data"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		if reach, err := CheckDataFile(f); !errors.Is(err, ErrModeUnsupported) || reach != nil {
+			t.Fatalf("CheckDataFile = (%v, %v), want (nil, ErrModeUnsupported)", reach, err)
+		}
+	})
+
 	t.Run("CheckPrivateDirInRoot", func(t *testing.T) {
 		t.Parallel()
 		root, err := os.OpenRoot(t.TempDir())

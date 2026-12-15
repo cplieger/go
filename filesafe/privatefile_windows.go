@@ -7,3 +7,8 @@ import "os"
 func checkPrivateFile(_ *os.File, name string) error {
 	return &NameError{name: new(name), Class: ErrModeUnsupported, Detail: "CheckPrivateFile"}
 }
+
+// checkDataFile refuses for the reason checkPrivateFile does.
+func checkDataFile(_ *os.File, name string) (*Reach, error) {
+	return nil, &NameError{name: new(name), Class: ErrModeUnsupported, Detail: "CheckDataFile"}
+}

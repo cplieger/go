@@ -19,6 +19,12 @@ func TestReachString(t *testing.T) {
 				PrincipalOwningGroup | PrincipalEveryone | PrincipalModeBits},
 			want: "file reachable by named user, named group, owning group, everyone, mode bits",
 		},
+		"an unproven reach": {got: Reach{Kind: ReachUnproven}, want: "reach unproven"},
+		"an unproven reach with the mode bits shown": {
+			got:  Reach{Kind: ReachUnproven, Principals: PrincipalModeBits},
+			want: "reach unproven; reachable at least by mode bits",
+		},
+		"the unproven kind":    {got: ReachUnproven, want: "unproven"},
 		"no class":             {got: PrincipalClass(0), want: "none"},
 		"a bit no class names": {got: PrincipalEveryone | PrincipalClass(0x80), want: "everyone, PrincipalClass(0x80)"},
 		"the zero kind":        {got: ReachKind(0), want: "ReachKind(0)"},

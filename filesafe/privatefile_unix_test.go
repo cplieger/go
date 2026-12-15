@@ -11,14 +11,13 @@ import (
 	"testing"
 )
 
-// openFileAt creates a file at mode exactly and opens it read-only.
+// openFileAt creates a file, opens it read-only and then sets mode exactly,
+// so a mode without the owner's read bit still yields a descriptor when the
+// test runs unprivileged.
 func openFileAt(t *testing.T, mode os.FileMode) (*os.File, string) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "key")
 	if err := os.WriteFile(path, []byte("k"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(path, mode); err != nil {
 		t.Fatal(err)
 	}
 	f, err := os.Open(path)
@@ -26,6 +25,9 @@ func openFileAt(t *testing.T, mode os.FileMode) (*os.File, string) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = f.Close() })
+	if err := os.Chmod(path, mode); err != nil {
+		t.Fatal(err)
+	}
 	return f, path
 }
 

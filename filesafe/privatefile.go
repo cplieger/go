@@ -20,3 +20,18 @@ func CheckPrivateFile(f *os.File) error {
 	name := filepath.Clean(f.Name())
 	return nameOSErr(name, "check the private file", checkPrivateFile(f, name))
 }
+
+// CheckDataFile proves from the open handle f that it is a regular file the
+// effective uid owns, and reports who else can reach it as CheckDataDir does:
+// nil for the owner alone, a *Reach of Kind ReachFile naming the classes, or
+// Kind ReachUnproven. Reach never refuses. Refusals (errors.Is):
+// ErrUnsafePath for a nil f, ErrNotRegular and ErrNotOwned. On Windows it
+// returns ErrModeUnsupported.
+func CheckDataFile(f *os.File) (*Reach, error) {
+	if f == nil {
+		return nil, fmt.Errorf("%w: nil file", ErrUnsafePath)
+	}
+	name := filepath.Clean(f.Name())
+	reach, err := checkDataFile(f, name)
+	return reach, nameOSErr(name, "check the data file", err)
+}
