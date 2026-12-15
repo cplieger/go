@@ -10,8 +10,8 @@ Only test code imports it, so none of its dependencies reach your binary. It is 
 
 It is built for Go apps that ship Prometheus and Loki alert rules or guard package boundaries, and for Go clients tested against recorded upstream answers.
 
-- `importrules` parses every source file's imports whatever its build tags, so a file for another OS cannot hide one. A rule naming a missing package fails.
-- `alertrules.CheckPromQL` builds your registry as your app does and checks every series, label and label value a rule reads against the page it serves, condition codes included.
+- `importrules` parses every source file's imports whatever its build tags, so a file for another OS cannot hide one. An importer pattern that matches nothing fails.
+- `alertrules.CheckPromQL` builds your registry as your app does and checks the series, labels and declared label values a rule reads, `job` and `instance` aside, condition codes included.
 - `alertrules.CheckLogQL` runs each LogQL pipeline over the log lines your handler renders, so a renamed message, field or level fails the test.
 - `fixtures` keeps each recorded answer in one file with its headers, source and date, whatever its body bytes. It replays answers exactly and refuses a committed credential your policy describes.
 - Each finding is one test error naming the rule, and every finding is reported, not only the first.
