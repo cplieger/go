@@ -250,6 +250,7 @@ type transportConfig struct {
 	allowedPorts      map[uint16]struct{}
 	proxy             func(*http.Request) (*url.URL, error)
 	proxyTLS          *tls.Config
+	urlPolicy         *URLPolicy
 	fixedHosts        []string
 	fixedHostsInvalid bool
 	policyIsCustom    bool
@@ -294,10 +295,10 @@ func WithResolver(r Resolver) TransportOption {
 	}
 }
 
-// WithLogger sets the logger the transport writes its dial and Control
-// refusals to, so a caller running one transport per peer can attribute each
-// line. A nil logger is ignored; with none, each line goes to slog.Default as
-// it is written. The redirect policies take their logger from
+// WithLogger sets the logger the transport writes its dial, Control and
+// [WithURLPolicy] refusals to, so a caller running one transport per peer can
+// attribute each line. A nil logger is ignored; with none, each line goes to
+// slog.Default as it is written. The redirect policies take their logger from
 // URLPolicy.WithLogger.
 func WithLogger(l *slog.Logger) TransportOption {
 	return func(c *transportConfig) {
@@ -336,6 +337,19 @@ func WithAllowedPorts(ports ...uint16) TransportOption {
 			m[p] = struct{}{}
 		}
 		c.allowedPorts = m
+	}
+}
+
+// WithURLPolicy makes the transport judge every request's URL against p, the
+// first request and each redirect hop included, before a proxy is chosen, a
+// pooled connection is taken or a dial starts, so a refused scheme or host
+// opens no connection and reaches no [WithProxy] function. A refusal is an
+// [*Error] of the Kind p.Validate gives that URL, its Msg prefixed "request
+// blocked (SSRF): ", and is logged on the transport's [WithLogger] logger,
+// never p's. Later calls replace p. Without the option no URL is judged.
+func WithURLPolicy(p URLPolicy) TransportOption {
+	return func(c *transportConfig) {
+		c.urlPolicy = &p
 	}
 }
 
@@ -764,21 +778,21 @@ var reasonLabels = map[ErrorKind]string{
 
 // String returns the Kind's snake_case reason label, or "blocked" for a value
 // outside the constants. It is the "reason" the redirect policy, the
-// address-policy refusals and the Protocols refusal log for this Kind. The
-// transport's structural refusals and its disallowed-port refusal log finer
-// labels of their own ("port_not_allowed" for KindBadPort, and
-// "disallowed_network" and "unparseable_ip" for KindNonPublicIP, among
-// others), so a transport line's reason can be finer than String for the Kind
-// the call returns.
+// [WithURLPolicy] check, the address-policy refusals and the Protocols refusal
+// log for this Kind. The transport's structural refusals and its
+// disallowed-port refusal log finer labels of their own ("port_not_allowed"
+// for KindBadPort, and "disallowed_network" and "unparseable_ip" for
+// KindNonPublicIP, among others), so a transport line's reason can be finer
+// than String for the Kind the call returns.
 func (k ErrorKind) String() string { return reasonLabel(k) }
 
 // reasonLabel maps an ErrorKind to the bounded "reason" label logged by the
-// redirect policy (which re-validates each hop with [classifyURL], so every
-// validation Kind reaches it), the address-policy refusals ([safeControl],
-// [safeDialContext]) and [refuseProtocols]. TestReasonLabel_exhaustive keeps
-// [reasonLabels] complete; a missing Kind logs "blocked". The structural
-// refusals and checkAllowedPort log finer inline labels of their own. A label
-// never carries a host or address.
+// redirect policy and the [WithURLPolicy] check (each validates with
+// [classifyURL], so every validation Kind reaches them), the address-policy
+// refusals ([safeControl], [safeDialContext]) and [refuseProtocols].
+// TestReasonLabel_exhaustive keeps [reasonLabels] complete; a missing Kind
+// logs "blocked". The structural refusals and checkAllowedPort log finer
+// inline labels of their own. A label never carries a host or address.
 func reasonLabel(kind ErrorKind) string {
 	if label, ok := reasonLabels[kind]; ok {
 		return label
@@ -1048,16 +1062,33 @@ func (p URLPolicy) judgeRedirect(req *http.Request, via []*http.Request) error {
 		return ssrfErr(KindInvalidURL, "", "redirect blocked (SSRF): no URL", nil)
 	}
 	if verr := classifyURL(req.URL, p.allowedSchemes); verr != nil {
-		// The inner Kind is propagated so a caller inspecting
-		// errors.As(&ssrf.Error).Kind sees the real reason (bad scheme,
-		// empty host, non-public IP, ...) rather than a blanket value.
-		kind := verr.Kind
-		orDefault(p.logger).Log(ctx, slog.LevelWarn, "ssrf redirect blocked", "reason", reasonLabel(kind))
-		e := ssrfErr(kind, req.URL.Hostname(), "redirect blocked (SSRF): "+verr.Msg, verr)
-		e.value = verr.value
-		return e
+		orDefault(p.logger).Log(ctx, slog.LevelWarn, "ssrf redirect blocked", "reason", reasonLabel(verr.Kind))
+		return refusedURL("redirect", req.URL, verr)
 	}
 	return nil
+}
+
+// refusedURL is verr, the verdict [classifyURL] gave u, as the refusal of the
+// named stage ("redirect" or "request"). It keeps verr's Kind, so a caller's
+// errors.As sees the real reason rather than a blanket value.
+func refusedURL(stage string, u *url.URL, verr *Error) *Error {
+	e := ssrfErr(verr.Kind, u.Hostname(), stage+" blocked (SSRF): "+verr.Msg, verr)
+	e.value = verr.value
+	return e
+}
+
+// judgeRequest is the Proxy hook [WithURLPolicy] installs. net/http calls
+// Proxy for every request before it takes a pooled connection or dials
+// (net/http/transport.go, connectMethodForRequest), so a refusal here sends
+// nothing. It names no proxy: a WithProxy choice is made in the dial.
+func judgeRequest(p URLPolicy, logger *slog.Logger) func(*http.Request) (*url.URL, error) {
+	return func(req *http.Request) (*url.URL, error) {
+		if verr := classifyURL(req.URL, p.allowedSchemes); verr != nil {
+			orDefault(logger).Log(req.Context(), slog.LevelWarn, "ssrf request blocked", "reason", reasonLabel(verr.Kind))
+			return nil, refusedURL("request", req.URL, verr)
+		}
+		return nil, nil
+	}
 }
 
 // checkAllowedPort verifies portStr is one of the permitted ports. stage
@@ -1332,8 +1363,10 @@ func refuseProtocols(ctx context.Context, tr *http.Transport, logger *slog.Logge
 }
 
 // SafeTransport returns an *http.Transport hardened against SSRF and DNS
-// rebinding, Proxy nil, set by the With options. Its dials read its Protocols
-// and, under [WithProxy], its TLS fields: call SafeTransport again, not Clone.
+// rebinding. Its Proxy is nil, or under [WithURLPolicy] that option's check,
+// which must stay: a proxy is set with [WithProxy]. Its dials read its
+// Protocols and, under WithProxy, its TLS fields: call SafeTransport again,
+// not Clone.
 //
 // Its HTTP2 PING window closes a silent connection 13 s after its last frame:
 // only a request whose deadline is above 13 s fails with client connection
@@ -1376,6 +1409,9 @@ func SafeTransport(opts ...TransportOption) *http.Transport {
 		},
 	}
 	logger := cfg.logger
+	if cfg.urlPolicy != nil {
+		tr.Proxy = judgeRequest(*cfg.urlPolicy, logger)
+	}
 	tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
 		if err := refuseProtocols(ctx, tr, logger); err != nil {
 			return nil, err
