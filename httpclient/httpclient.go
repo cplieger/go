@@ -1197,18 +1197,14 @@ func originKeyOf(u *url.URL) (originKey, bool) {
 	return o, true
 }
 
-// RedirectPolicy returns a [CheckRedirect] configured with the given options;
-// a nil option is skipped. A redirect is followed only to an allowed target (a WithAllowedHosts
-// entry, a WithAllowedSuffixes match, the original host under WithSameHost, the
-// original origin under WithSameOrigin) and never https->http, so a custom
-// auth header, which Go forwards across a redirect, never rides a cleartext
-// hop. With none of those permissions every redirect is refused. The hop cap
-// is WithMaxHops; WithSchemes limits the schemes; WithNext adds the caller's
-// hook. Every hard refusal is a [*RedirectRefusedError];
-// WithPreserveMethod(true) instead answers http.ErrUseLastResponse for a hop
-// that would change the method. Every hop it follows, same origin included,
-// is sent without a Referer header, since net/http fills it with the previous
-// URL, path and query included, or forwards the caller's own.
+// RedirectPolicy returns a [CheckRedirect] built from opts, nil ones skipped.
+// It follows a redirect only to an allowed target (a WithAllowedHosts entry,
+// a WithAllowedSuffixes match, the original host under WithSameHost or origin
+// under WithSameOrigin) and never https->http, so an auth header Go forwards
+// never rides a cleartext hop; with no permission every redirect is refused.
+// WithMaxHops caps hops, WithSchemes limits schemes, WithNext adds a hook. A
+// hard refusal is a [*RedirectRefusedError]; WithPreserveMethod(true) answers
+// http.ErrUseLastResponse for a method change. No followed hop carries a Referer.
 func RedirectPolicy(opts ...RedirectOption) CheckRedirect {
 	cfg := redirectCfg{}
 	for _, o := range opts {
@@ -1426,11 +1422,9 @@ var defaultRedirectPolicy = RedirectPolicy(WithSameHost(true))
 // https->http scheme downgrade (which would forward a custom auth header onto a
 // cleartext hop). A cross-host redirect is refused (Go forwards a custom header
 // across a redirect, so it would leak) and an http->https upgrade is allowed.
-// It delegates to RedirectPolicy(WithSameHost(true)), with one addition: a
-// call with an empty via chain (which net/http never produces — via always
-// carries at least the original request) is allowed rather than refused, and
-// sent without a Referer header as every followed hop is. Use RedirectPolicy
-// for a custom allowlist or a higher hop cap (WithMaxHops).
+// It is RedirectPolicy(WithSameHost(true)), except that an empty via chain,
+// which net/http never produces, is allowed. No followed hop carries a Referer.
+// Use RedirectPolicy for a custom allowlist or a higher hop cap (WithMaxHops).
 func DefaultRedirectPolicy(req *http.Request, via []*http.Request) error {
 	if len(via) == 0 {
 		dropReferer(req)

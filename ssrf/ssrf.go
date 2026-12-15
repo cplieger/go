@@ -340,13 +340,13 @@ func WithAllowedPorts(ports ...uint16) TransportOption {
 	}
 }
 
-// WithURLPolicy makes the transport judge every request's URL against p, the
-// first request and each redirect hop included, before a proxy is chosen, a
-// pooled connection is taken or a dial starts, so a refused scheme or host
+// WithURLPolicy makes the transport judge every http and https request's URL
+// against p, redirect hops and reused HTTP/2 connections included, before a
+// proxy is chosen, a connection is taken or a dial starts, so a refused URL
 // opens no connection and reaches no [WithProxy] function. A refusal is an
-// [*Error] of the Kind p.Validate gives that URL, its Msg prefixed "request
-// blocked (SSRF): ", and is logged on the transport's [WithLogger] logger,
-// never p's. Later calls replace p. Without the option no URL is judged.
+// [*Error] of the Kind p.Validate gives, its Msg prefixed "request blocked
+// (SSRF): ", logged on the transport's [WithLogger] logger, never p's. net/http
+// refuses any other scheme with its own error. Later calls replace p.
 func WithURLPolicy(p URLPolicy) TransportOption {
 	return func(c *transportConfig) {
 		c.urlPolicy = &p
@@ -1024,9 +1024,7 @@ func SafeRedirectPolicy(
 // can chain their own redirect logic; when next answers nil the hop is
 // validated again, since next may rewrite req.URL, and a refusal then is the
 // same [*Error] the first check gives. next's own error is returned as it is.
-// Every hop it follows is sent without a Referer header, since net/http fills
-// it with the previous URL, path and query included, or forwards the caller's
-// own; it is deleted after next, so next cannot put it back.
+// Every hop it follows is sent without a Referer header, deleted after next.
 func (p URLPolicy) RedirectPolicy(
 	next func(req *http.Request, via []*http.Request) error,
 ) func(req *http.Request, via []*http.Request) error {
@@ -1077,18 +1075,41 @@ func refusedURL(stage string, u *url.URL, verr *Error) *Error {
 	return e
 }
 
-// judgeRequest is the Proxy hook [WithURLPolicy] installs. net/http calls
-// Proxy for every request before it takes a pooled connection or dials
-// (net/http/transport.go, connectMethodForRequest), so a refusal here sends
-// nothing. It names no proxy: a WithProxy choice is made in the dial.
-func judgeRequest(p URLPolicy, logger *slog.Logger) func(*http.Request) (*url.URL, error) {
-	return func(req *http.Request) (*url.URL, error) {
-		if verr := classifyURL(req.URL, p.allowedSchemes); verr != nil {
-			orDefault(logger).Log(req.Context(), slog.LevelWarn, "ssrf request blocked", "reason", reasonLabel(verr.Kind))
-			return nil, refusedURL("request", req.URL, verr)
+// urlJudge is the check [WithURLPolicy] installs, registered as the
+// Transport's "http" and "https" protocol and set as its Proxy. RoundTrip asks
+// a registered protocol first, before the HTTP/2 cached-connection lookup
+// (net/http/transport.go, alternateRoundTripper), so a request that reuses an
+// HTTP/2 connection is judged too; Proxy covers what skips it, an HTTP/1-only
+// https request and [http.Transport.NewClientConn].
+type urlJudge struct {
+	logger *slog.Logger
+	policy URLPolicy
+}
+
+// RoundTrip refuses a request the policy refuses and hands any other back to
+// the Transport with [http.ErrSkipAltProtocol]. The Transport returns a
+// refusal as it is, so the body is closed here.
+func (j *urlJudge) RoundTrip(req *http.Request) (*http.Response, error) {
+	if err := j.judge(req); err != nil {
+		if req.Body != nil {
+			_ = req.Body.Close()
 		}
-		return nil, nil
+		return nil, err
 	}
+	return nil, http.ErrSkipAltProtocol
+}
+
+// proxy names no proxy: a WithProxy choice is made in the dial.
+func (j *urlJudge) proxy(req *http.Request) (*url.URL, error) {
+	return nil, j.judge(req)
+}
+
+func (j *urlJudge) judge(req *http.Request) error {
+	if verr := classifyURL(req.URL, j.policy.allowedSchemes); verr != nil {
+		orDefault(j.logger).Log(req.Context(), slog.LevelWarn, "ssrf request blocked", "reason", reasonLabel(verr.Kind))
+		return refusedURL("request", req.URL, verr)
+	}
+	return nil
 }
 
 // checkAllowedPort verifies portStr is one of the permitted ports. stage
@@ -1363,15 +1384,13 @@ func refuseProtocols(ctx context.Context, tr *http.Transport, logger *slog.Logge
 }
 
 // SafeTransport returns an *http.Transport hardened against SSRF and DNS
-// rebinding. Its Proxy is nil, or under [WithURLPolicy] that option's check,
-// which must stay: a proxy is set with [WithProxy]. Its dials read its
-// Protocols and, under WithProxy, its TLS fields: call SafeTransport again,
-// not Clone.
-//
-// Its HTTP2 PING window closes a silent connection 13 s after its last frame:
-// only a request whose deadline is above 13 s fails with client connection
-// lost before its header timeout, so a retry dials a new connection. Lowering
-// ResponseHeaderTimeout means lowering HTTP2's timeouts.
+// rebinding; set a proxy with [WithProxy], since Proxy and the registered
+// "http" and "https" protocols hold the [WithURLPolicy] check. Its dials read
+// its Protocols and, under WithProxy, TLS fields, and Clone drops the check:
+// call SafeTransport again. Its HTTP2 PING window closes a silent connection
+// 13 s after its last frame: only a request whose deadline is above 13 s fails
+// with client connection lost before its header timeout, so a retry dials a
+// new connection. Lowering ResponseHeaderTimeout means lowering HTTP2's timeouts.
 func SafeTransport(opts ...TransportOption) *http.Transport {
 	cfg := transportConfig{
 		policy: isPublicAddr,
@@ -1410,7 +1429,13 @@ func SafeTransport(opts ...TransportOption) *http.Transport {
 	}
 	logger := cfg.logger
 	if cfg.urlPolicy != nil {
-		tr.Proxy = judgeRequest(*cfg.urlPolicy, logger)
+		// Registered before first use: the HTTP/2 setup that runs then
+		// leaves an existing "https" protocol in place and still enables h2
+		// (net/http/http2.go, configureHTTP2), which the h2 reuse test pins.
+		j := &urlJudge{logger: logger, policy: *cfg.urlPolicy}
+		tr.RegisterProtocol("https", j)
+		tr.RegisterProtocol("http", j)
+		tr.Proxy = j.proxy
 	}
 	tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
 		if err := refuseProtocols(ctx, tr, logger); err != nil {

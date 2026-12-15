@@ -39,7 +39,7 @@ With no allowed host, no suffix, no `WithSameHost(true)` and no `WithSameOrigin(
 
 `WithSchemes(schemes...)` limits the schemes a followed hop may use, matched without regard to ASCII case, and refuses a hop to any other scheme with `RedirectScheme`. It grants no target: a hop still has to pass the allowlist, `WithSameHost` or `WithSameOrigin`. The downgrade rule still holds when both `https` and `http` are listed. An empty entry matches nothing, so `WithSchemes()` with no scheme refuses every hop. Without the option the policy does not judge the scheme, and net/http's own transport sends `http` and `https` only.
 
-`WithMaxHops` is the policy's only hop cap, 5 by default, and `WithSchemes` leaves it as it is. A client that followed up to 10 hops passes `WithMaxHops(10)`. A policy you chain behind another, such as ssrf's `URLPolicy.RedirectPolicy`, counts the same hops with its own cap, so the lower of the two stops the chain.
+`WithMaxHops` is the policy's only hop cap, 5 by default, and `WithSchemes` leaves it as it is. `WithMaxHops(n)` follows n redirects and refuses the next one. net/http's own default, like a wrapper that refuses a hop at `len(via) >= 10`, follows 9, which `WithMaxHops(9)` matches. A policy you chain behind another, such as ssrf's `URLPolicy.RedirectPolicy`, which also follows 9, counts the same hops with its own cap, so the lower of the two stops the chain.
 
 ### Your own hook
 

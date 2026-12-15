@@ -9,7 +9,7 @@ This page lists, newest first, each change of httpclient that asks you to edit y
 ## Redirect policies limit the schemes with WithSchemes
 
 1. `WithSchemes(schemes...)` is a new `RedirectOption` that refuses a hop to a scheme it does not list, with the new reason `RedirectScheme`. A wrapper that refused every scheme but `https` before calling the policy passes `WithSchemes("https")` and drops its check. A `switch` over `RedirectReason` adds `RedirectScheme`.
-2. `WithMaxHops` stays the only hop cap, 5 by default. A wrapper that capped the chain at 10 passes `WithMaxHops(10)` when it moves onto the policy.
+2. `WithMaxHops` stays the only hop cap, 5 by default. `WithMaxHops(n)` follows n redirects and refuses the next one. A wrapper that refused a hop at `len(via) >= 10`, net/http's own default, followed 9, so it passes `WithMaxHops(9)` when it moves onto the policy.
 
 ## Redirect policies run your hook with WithNext
 

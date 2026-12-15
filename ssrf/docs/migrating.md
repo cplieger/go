@@ -12,8 +12,9 @@ This page lists, newest first, each change of ssrf that asks you to edit your co
 
 ## SafeTransport checks every request's URL with WithURLPolicy
 
-1. `WithURLPolicy(policy)` is a new `TransportOption` that checks every request's URL against the policy, the first request included, before a proxy is asked or a connection opened. A round tripper that called `policy.Validate` before handing the request to the transport goes: pass `ssrf.WithURLPolicy(policy)` to `SafeTransport` instead. A refusal is an `*ssrf.Error` of the URL's own `Kind`, logged as `ssrf request blocked`.
-2. Under the option the transport's `Proxy` field holds the check. Code that sets `Proxy` on such a transport removes the check: name a proxy with `WithProxy`.
+1. `WithURLPolicy(policy)` is a new `TransportOption` that checks the URL of every `http` and `https` request against the policy, the first request, each redirect hop and a request that reuses an HTTP/2 connection included, before a proxy is asked or a connection opened. A round tripper that called `policy.Validate` before handing the request to the transport goes: pass `ssrf.WithURLPolicy(policy)` to `SafeTransport` instead. A refusal is an `*ssrf.Error` of the URL's own `Kind`, logged as `ssrf request blocked`.
+2. A URL whose scheme is neither `http` nor `https` never reaches the check. net/http refuses it with its own `unsupported protocol scheme` error, which is not an `*ssrf.Error`, and opens no connection. Code that reads that refusal with `errors.As` keeps its own scheme check in front of the transport, or treats net/http's error as a refusal.
+3. Under the option the transport's `Proxy` field and its registered `http` and `https` protocols hold the check. Code that sets `Proxy` on such a transport removes part of the check: name a proxy with `WithProxy`. `RegisterProtocol` for `http` or `https` on such a transport panics, and a `Clone` of it skips the check on a reused HTTP/2 connection: call `SafeTransport` again instead.
 
 ## Upgrading to `v2.0.0-dev.12`
 
