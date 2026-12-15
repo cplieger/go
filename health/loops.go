@@ -116,7 +116,7 @@ func (l *Loops) AddAll(specs ...LoopSpec) ([]*Loop, error) {
 	leases := make([]time.Duration, len(specs))
 	for i, sp := range specs {
 		if !validLoopID(sp.ID) {
-			return nil, errors.New("health: a loop id outside a-z, 0-9 and _")
+			return nil, fmt.Errorf("health: loop id %q outside a-z, 0-9 and _", sp.ID)
 		}
 		d := sp.Lease.Duration()
 		switch {
