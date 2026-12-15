@@ -132,7 +132,7 @@ Keep the probe's `-timeout` below Docker's `--timeout`, so the probe can write i
 - The verdict: `Status` from `NewStatus`, with the `WithLogger` and `WithMarker` options (`StatusOption`), and the `Set`, `BeginDrain`, `Healthy` and `Fresh` methods. `Signal` is the one-method interface a check reads, and `SignalFunc` adapts a function to it.
 - The endpoint: `CheckHandler` with `Check`.
 - The marker side: `MarkerPath`, `RunProbe` and its `WithMaxAge` option (`ProbeOption`), with `Lease` to build the deadline.
-- Several loops: `Loops` from `NewLoops` with `LoopsOptions`, its `Add`, `Run` and `Lease` methods, and `Loop` with `C`, `Beat` and `Healthy`.
+- Several loops: `Loops` from `NewLoops` with `LoopsOptions`, its `Add`, `AddAll` (taking `LoopSpec`), `Run` and `Lease` methods, and `Loop` with `C`, `Beat` and `Healthy`.
 - Conditions: `Condition` with `Level` and `Facts` (`SetNumber`, `SetText` taking a `Text`, `SetInstant`, `Number`, `Text`, `Instant`). The code list `Codes` of `Code` and `FactSpec` with `FactKind`, and its `Names`, `Validate`, `Check` and `Series` methods. `Level` and `FactKind` each with `Values` for registering it as a wiregen enum. `Series`, one sample of the `<prefix>_condition{code, id}` family.
 - The HTTP probe package: `probe.CheckSetting` for one named setting, `probe.Check` and `probe.Run` for a list of URLs, with `probe.DefaultTimeout`, `probe.LocalURL` and the `probe/cmd/probe` binary. A failure line names the setting, or the URL's position for `probe.Check`, and one reason. The reason never holds the address, the route or the text the answering server wrote.
 
