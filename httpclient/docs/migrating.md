@@ -2,9 +2,7 @@
 
 This page lists, newest first, what each release of httpclient asks you to change. A release not listed here needs no change on your side.
 
-## Upgrading to v2.0.0-dev.16
-
-These changes ship in `httpclient/v2.0.0-dev.16`.
+## A CONNECT 5xx that a retry cannot change is refused
 
 1. A proxy's `CONNECT` answer of 501, 505, 506, 508, 510 or 511 is now `proxy_refused`, and `IsTransient` refuses it, where it was `proxy_unavailable` and retried. These are the 5xx codes `IsRetryableStatus` refuses, whose answer repeats, so a retry could never succeed. Every other 5xx is still `proxy_unavailable` and retried. ssrf's `ProxyRefused` already answers the same six, so the two libraries agree. Code that retried on `proxy_unavailable` and counted on those six reaching it should treat them as refusals.
 
