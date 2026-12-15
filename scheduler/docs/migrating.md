@@ -4,9 +4,16 @@ This page lists, newest first, each change of scheduler that asks you to make an
 
 ## Upgrading to v3.0.0-dev.15
 
-The operating system's reason in an `*Error` message, a `*trigger.Error` message and a log line's `reason` is now Go's own text for the errno, read through `slogx.Reason`. Every errno scheduler named before reads the same. An errno it did not name read `operating system error` and now reads Go's text: `no such device or address` for ENXIO, for example, and `errno N` with N in decimal for a number Go has no name for either. Make this edit:
+The operating system's reason in an `*Error` message, a `*trigger.Error` message and a log line's `reason` is now Go's own text for the errno, read through `slogx.Reason`. On Linux, every errno scheduler named before reads the same. An errno it did not name read `operating system error` and now reads Go's text: `no such device or address` for ENXIO, for example, and `errno N` with N in decimal for a number Go has no name for either.
 
-1. Change a log query, alert or test that matches `operating system error` to match the errno's own text, or `errno ` followed by the number.
+On other systems some named errnos now read the system's own wording in place of the Linux text. On macOS, ETIMEDOUT reads `operation timed out`, EBUSY `resource busy`, EDQUOT `disc quota exceeded`, ENODEV `operation not supported by device`, EXDEV `cross-device link`, ENOTCONN `socket is not connected` and EOPNOTSUPP `operation not supported on socket`. On FreeBSD, OpenBSD, NetBSD and DragonFly BSD, EBUSY reads `device busy`, and ENODEV, EXDEV and ENOTCONN read as on macOS. ETIMEDOUT reads `operation timed out` there except on NetBSD, and EDQUOT reads `disc quota exceeded` except on OpenBSD. ENOTSUP reads `not supported` on OpenBSD and NetBSD. For trigger on Windows, ENOENT and ENOTDIR read the system's message, and a number Go has no name for reads `winapi error #N`.
+
+The `stack` attribute of the `job panicked` line, from slogx v1.2.0-dev.6's `PanicAttrs`, is now one `function file:line` line per frame. The file is its base name only, and frames of the Go runtime are left out.
+
+Make these edits:
+
+1. Change a log query, alert or test that matches `operating system error` to match the errno's own text, or `errno ` followed by the number. On macOS, a BSD or Windows, also change one that matches the old Linux text of an errno listed above to match its new text.
+2. Change a log query that matches a directory prefix in `stack` to match the file's base name.
 
 ## Upgrading to v3.0.0-dev.14
 

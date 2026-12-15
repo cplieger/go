@@ -24,8 +24,9 @@
 // next one, so no request from another user reaches an HTTP handler. The
 // listener logs one WARN per refused uid a minute through slogx.Limited: the
 // next line for that uid carries suppressed=<n>, and past 16 uids in a minute
-// the others share one line. Listen itself fails on Windows, which lacks the
-// private directory check, and on AIX and Solaris, which lack the lease.
+// the others share one line, the next of which carries suppressed=<n>
+// overflow=true. Listen itself fails on Windows, which lacks the private
+// directory check, and on AIX and Solaris, which lack the lease.
 //
 // Set [ConnContext] as the http.Server's ConnContext, and [Peer] reports
 // whether a request arrived on a connection this package's listener accepted

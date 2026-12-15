@@ -326,7 +326,8 @@ func (l *listener) Close() error { return withoutAddr(l.ul.Close()) }
 // Addr is the socket's address.
 func (l *listener) Addr() net.Addr { return l.ul.Addr() }
 
-// warn logs a refusal unless the same uid was logged within warnEvery.
+// warn logs a refusal through warns, at most once per uid a minute (see
+// warnUIDs for the cap).
 func (l *listener) warn(uid int, cause error) {
 	args := []any{"uid", uid, "server_uid", l.uid}
 	if cause != nil {
