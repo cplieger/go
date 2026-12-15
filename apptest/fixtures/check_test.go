@@ -177,6 +177,33 @@ func TestCheckRefusesEachCredentialShape(t *testing.T) {
 			}
 		})
 	}
+	t.Run("a zero-width shape match at the end of a JSON body", func(t *testing.T) {
+		fsys := fstest.MapFS{"a.json": {Data: answerFile(t, jsonType, "true")}}
+		got, err := fixtures.Scan(fsys, fixtures.Policy{Shapes: []fixtures.Shape{{Name: "a word end", Pattern: regexp.MustCompile(`\b\z`)}}})
+		if err != nil {
+			t.Fatalf("Scan: %v", err)
+		}
+		var body []fixtures.Finding
+		for _, f := range got {
+			if strings.HasPrefix(f.Where, "body") {
+				body = append(body, f)
+			}
+		}
+		if want := []fixtures.Finding{{"a.json", "body byte 4", "a word end"}}; !slices.Equal(body, want) {
+			t.Errorf("body findings = %v, want %v", body, want)
+		}
+	})
+	t.Run("a URL in JSON held in a string, by its escaped form", func(t *testing.T) {
+		body := `{"data":"{\"u\":\"https:\\/\\/example.invalid\\/x\"}"}`
+		fsys := fstest.MapFS{"a.json": {Data: answerFile(t, jsonType, body)}}
+		got, err := fixtures.Scan(fsys, fixtures.Policy{Shapes: []fixtures.Shape{{Name: "an escaped URL", Pattern: regexp.MustCompile(`https?:\\/\\/`)}}})
+		if err != nil {
+			t.Fatalf("Scan: %v", err)
+		}
+		if want := []fixtures.Finding{{"a.json", at(body, "https"), "an escaped URL"}}; !slices.Equal(got, want) {
+			t.Errorf("findings = %v, want %v", got, want)
+		}
+	})
 	t.Run("a marker holding an escaped character above U+FFFF", func(t *testing.T) {
 		body := `{"note":"send \ud83d\udd11key here"}`
 		fsys := fstest.MapFS{"a.json": {Data: answerFile(t, jsonType, body)}}

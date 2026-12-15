@@ -90,7 +90,7 @@ An answer built in code needs only a status: the provenance members are required
 | `Headers` | a header whose name, compared canonically, is not in the list. A nil list admits any header |
 | `Source` | a source that does not match the pattern, when one is set |
 
-A JSON body is read with its string escapes undone, so `https:\/\/` reads as `https://`, `\u0030` as `0` and a member name as its decoded text; a marker or shape cannot hide behind an escape. Any other body is read as its bytes.
+A JSON body is read with its string escapes undone, so `https:\/\/` reads as `https://`, `\u0030` as `0` and a member name as its decoded text; a marker or shape cannot hide behind the body's own escapes. JSON held inside a string keeps its own escapes after that one pass, so a policy for such a body adds a shape for the escaped form, such as `https?:\\/\\/`. Any other body is read as its bytes.
 
 A policy must name at least one marker or shape, so a check that refuses nothing cannot pass for the wrong reason. A nil pattern, an empty marker or one that is not UTF-8, a shape with no name or one whose pattern matches the empty string also fail the test.
 

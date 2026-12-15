@@ -259,8 +259,10 @@ func (r *rules) bodyHits(body []byte) []found {
 
 // unescape returns a valid JSON body with each string escape replaced by
 // the UTF-8 it decodes to, and for each byte of that text the offset in
-// body of the byte or escape it came from. Valid JSON holds a backslash
-// only as the start of an escape inside a string.
+// body of the byte or escape it came from, plus one entry, len(body), for
+// the end of the text, where a zero-width match such as \b can fall.
+// Valid JSON holds a backslash only as the start of an escape inside a
+// string.
 func unescape(body []byte) (text []byte, from []int) {
 	text, from = make([]byte, 0, len(body)), make([]int, 0, len(body))
 	for i := 0; i < len(body); {
@@ -279,7 +281,7 @@ func unescape(body []byte) (text []byte, from []int) {
 		}
 		i += n
 	}
-	return text, from
+	return text, append(from, len(body))
 }
 
 // escapeLen returns the length of the escape b starts with: a \u pair that
