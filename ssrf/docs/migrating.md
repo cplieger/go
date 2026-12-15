@@ -2,6 +2,19 @@
 
 This page lists, newest first, each change of ssrf that asks you to edit your code, and the edits. To find the steps between your pin and the new one, run `git diff ssrf/<your version>..ssrf/<new version> -- ssrf/docs/migrating.md` in a clone of cplieger/go, such as `git diff ssrf/v2.0.0-dev.9..ssrf/v2.0.0-dev.12 -- ssrf/docs/migrating.md`, and do the edits it adds oldest first. A release whose diff adds no step needs no change on your side.
 
+## Followed redirect hops carry no Referer
+
+1. `SafeRedirectPolicy` and `URLPolicy.RedirectPolicy` delete the `Referer` header from each hop they follow, after your `next` function runs. net/http filled it with the previous URL, path and query included. A server that read `Referer` on a redirected request no longer receives it, and a `next` that set it no longer sends it. Code that deleted it in its own `next` can drop that line.
+
+## Redirect policies check a hop again after next
+
+1. When your `next` function answers nil, `SafeRedirectPolicy` and `URLPolicy.RedirectPolicy` check the hop again. A `next` that rewrites `req.URL` to a target the policy refuses now gets an `*ssrf.Error` of that target's `Kind`, where the request was sent before. A `next` that leaves `req.URL` nil gets `KindInvalidURL`. A `next` that never rewrites the URL sees no difference.
+
+## SafeTransport checks every request's URL with WithURLPolicy
+
+1. `WithURLPolicy(policy)` is a new `TransportOption` that checks every request's URL against the policy, the first request included, before a proxy is asked or a connection opened. A round tripper that called `policy.Validate` before handing the request to the transport goes: pass `ssrf.WithURLPolicy(policy)` to `SafeTransport` instead. A refusal is an `*ssrf.Error` of the URL's own `Kind`, logged as `ssrf request blocked`.
+2. Under the option the transport's `Proxy` field holds the check. Code that sets `Proxy` on such a transport removes the check: name a proxy with `WithProxy`.
+
 ## Upgrading to `v2.0.0-dev.12`
 
 1. A `CONNECT` answer of 501, 505, 506, 508, 510 or 511 now fails with `ProxyRefused` in place of `ProxyUnavailable`, because a retry gets the same answer. These are the 5xx codes `httpclient.IsRetryableStatus` never retries. Code that retries or reports `ProxyUnavailable` no longer sees them, and handles them as it handles a 403.
