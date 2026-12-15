@@ -1,6 +1,6 @@
 # Upgrading
 
-This page lists, newest first, what each release of sealed changed in its answers and what an app does about it. It is for a developer moving an app to a newer release. Every release reads the key files earlier releases wrote and opens the values they sealed, as [Versioning](format.md#versioning) promises. So no upgrade migrates a key or a value.
+This page lists, newest first, each change of sealed that asks you to make an edit, and the edit. A section is named by its change, not by a release. To read the steps between the version you pin and the one you move to, run `git diff sealed/<old tag>..sealed/<new tag> -- sealed/docs/migrating.md` in a clone of cplieger/go; a change not listed asks nothing of you. Every release reads the key files earlier releases wrote and opens the values they sealed, as [Versioning](format.md#versioning) promises, so no upgrade migrates a key or a value.
 
 ## Upgrading to v2.0.0-dev.6
 

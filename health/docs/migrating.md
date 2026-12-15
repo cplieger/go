@@ -1,6 +1,16 @@
 # Upgrading
 
-This page lists, newest first, what each release of health asks you to change. A release not listed here needs no change on your side.
+This page lists, newest first, each change of health that asks you to make an edit, and the edit. A section is named by its change, not by a release. To read the steps between the version you pin and the one you move to, run `git diff health/<old tag>..health/<new tag> -- health/docs/migrating.md` in a clone of cplieger/go; a change not listed asks nothing of you.
+
+## Loops.Add words its refusals anew, beside AddAll
+
+`Add` is now `AddAll` of one spec, so its refusals read as `AddAll`'s. A test or a match that reads the old text no longer matches. Update each to the new text:
+
+- `health: Add with a loop id outside a-z, 0-9 and _` becomes `health: loop id "<id>" outside a-z, 0-9 and _`.
+- `health: Add <id> with a lease whose Duration is not positive` becomes `health: loop <id> with a lease whose Duration is not positive`.
+- `health: Add <id> with a lease no longer than its Interval` becomes `health: loop <id> with a lease no longer than its Interval`.
+- `health: Add <id> after Run began` becomes `health: a loop registered after Run began`. It names no loop, because it refuses the whole batch.
+- `health: Add <id> twice` becomes `health: loop <id> registered twice`.
 
 ## Upgrading to v2.1.0-dev.1
 

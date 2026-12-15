@@ -1,6 +1,6 @@
 # Upgrading
 
-This page lists, newest first, what each release of measure asks you to change. A release not listed here needs no change on your side.
+This page lists, newest first, each change of measure that asks you to make an edit, and the edit. A section is named by its change, not by a release. To read the steps between the version you pin and the one you move to, run `git diff measure/<old tag>..measure/<new tag> -- measure/docs/migrating.md` in a clone of cplieger/go; a change not listed asks nothing of you.
 
 ## Upgrading to v3.0.0-dev.4
 

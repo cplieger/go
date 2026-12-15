@@ -1,6 +1,6 @@
 # Upgrading
 
-This page lists, newest first, each release of envx that asks an app for an edit, what it changed and the edit. Do the edits of every release between your version and the new one, oldest first.
+This page lists, newest first, each change of envx that asks you to make an edit, and the edit. A section is named by its change, not by a release. To read the steps between the version you pin and the one you move to, run `git diff envx/<old tag>..envx/<new tag> -- envx/docs/migrating.md` in a clone of cplieger/go; a change not listed asks nothing of you. Do the edits of every section between your version and the new one, oldest first.
 
 ## Upgrading to v3.0.0-dev.13
 
