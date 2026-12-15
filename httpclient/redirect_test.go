@@ -1301,6 +1301,7 @@ func TestRedirectReason_String(t *testing.T) {
 		httpclient.RedirectOtherOrigin: "other_origin",
 		httpclient.RedirectDowngrade:   "downgrade",
 		httpclient.RedirectTooMany:     "too_many",
+		httpclient.RedirectScheme:      "scheme",
 		0:                              "RedirectReason(0)",
 		-1:                             "RedirectReason(-1)",
 		99:                             "RedirectReason(99)",

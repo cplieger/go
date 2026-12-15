@@ -859,7 +859,9 @@ func ReadLimitedBody(body io.ReadCloser, limit int64) ([]byte, error) {
 type redirectCfg struct {
 	allowedHosts    []string
 	allowedSuffixes []string
+	schemes         []string
 	maxHops         int
+	schemesSet      bool
 	sameHost        bool
 	sameOrigin      bool
 	preserveMethod  bool
@@ -890,9 +892,21 @@ func WithAllowedSuffixes(suffixes ...string) RedirectOption {
 }
 
 // WithMaxHops makes the policy follow at most n redirects in one request and
-// refuse the next with [RedirectTooMany]. n <= 0 means the default, 5.
+// refuse the next with [RedirectTooMany]. n <= 0 means the default, 5. It is
+// the policy's only hop cap: no other option, [WithSchemes] included, changes
+// it.
 func WithMaxHops(n int) RedirectOption {
 	return redirectOptionFunc(func(c *redirectCfg) { c.maxHops = n })
+}
+
+// WithSchemes limits the schemes a followed hop may use to the listed ones,
+// matched without regard to ASCII case; a hop to any other scheme is refused
+// with [RedirectScheme]. An empty entry matches nothing, so a call listing no
+// scheme refuses every hop. It grants no target and leaves the downgrade rule
+// and the hop cap ([WithMaxHops], default 5) as they are. Without it the
+// policy does not judge the scheme. The last call wins.
+func WithSchemes(schemes ...string) RedirectOption {
+	return redirectOptionFunc(func(c *redirectCfg) { c.schemes, c.schemesSet = schemes, true })
 }
 
 // WithSameHost permits a redirect whose target host equals the original
@@ -968,6 +982,8 @@ const (
 	RedirectDowngrade
 	// RedirectTooMany means the hop would exceed the policy's hop cap.
 	RedirectTooMany
+	// RedirectScheme means the hop's scheme is not one [WithSchemes] lists.
+	RedirectScheme
 )
 
 var redirectReasonNames = [...]string{
@@ -975,6 +991,7 @@ var redirectReasonNames = [...]string{
 	RedirectOtherOrigin: "other_origin",
 	RedirectDowngrade:   "downgrade",
 	RedirectTooMany:     "too_many",
+	RedirectScheme:      "scheme",
 }
 
 // String returns the reason's snake_case name, as [Cause.String] does, or
@@ -987,7 +1004,7 @@ func (r RedirectReason) String() string {
 }
 
 // RedirectRefusedError is a shipped redirect policy's hard refusal of one hop:
-// the hop cap, target permission and downgrade checks of a policy
+// the hop cap, scheme, target permission and downgrade checks of a policy
 // [RedirectPolicy] builds and of [DefaultRedirectPolicy] answer one, so a
 // caller tells them apart with [errors.As] and Reason alone.
 // [RefuseAllRedirects] and a [WithPreserveMethod] refusal answer
@@ -1031,6 +1048,8 @@ func (e *RedirectRefusedError) Error() string {
 		return "too many redirects"
 	case RedirectDowngrade:
 		return "refusing scheme downgrade"
+	case RedirectScheme:
+		return "refusing redirect to a scheme not allowed"
 	default:
 		return "refusing redirect to a target not allowed"
 	}
@@ -1173,7 +1192,7 @@ func originKeyOf(u *url.URL) (originKey, bool) {
 // original origin under WithSameOrigin) and never https->http, so a custom
 // auth header, which Go forwards across a redirect, never rides a cleartext
 // hop. With none of those permissions every redirect is refused. The hop cap
-// is WithMaxHops. Every hard refusal is a [*RedirectRefusedError];
+// is WithMaxHops; WithSchemes limits the schemes. Every hard refusal is a [*RedirectRefusedError];
 // WithPreserveMethod(true) instead answers http.ErrUseLastResponse for a hop
 // that would change the method. Every hop it follows, same origin included,
 // is sent without a Referer header, since net/http fills it with the previous
@@ -1195,6 +1214,7 @@ func RedirectPolicy(opts ...RedirectOption) CheckRedirect {
 		maxHops = redirectCap
 	}
 	rp := &resolvedRedirect{
+		schemes:        schemesOf(cfg.schemes, cfg.schemesSet),
 		allowedHosts:   hostKeysOf(cfg.allowedHosts),
 		suffixes:       normalizeSuffixes(cfg.allowedSuffixes),
 		maxHops:        maxHops,
@@ -1209,6 +1229,8 @@ func RedirectPolicy(opts ...RedirectOption) CheckRedirect {
 // its options into one of these once and returns its check method as the
 // http.Client CheckRedirect.
 type resolvedRedirect struct {
+	// schemes is nil when the policy does not judge the scheme.
+	schemes        []string
 	allowedHosts   []hostKey
 	suffixes       []string
 	maxHops        int
@@ -1227,14 +1249,18 @@ func (rp *resolvedRedirect) check(req *http.Request, via []*http.Request) error 
 	return nil
 }
 
-// judge caps hops, refuses a target that is neither allowlisted nor (with
-// sameHost or sameOrigin) the original request's host or origin, refuses a
-// scheme downgrade, and (with preserveMethod) refuses a method-changing hop.
+// judge caps hops, refuses a scheme WithSchemes did not list, refuses a
+// target that is neither allowlisted nor (with sameHost or sameOrigin) the
+// original request's host or origin, refuses a scheme downgrade, and (with
+// preserveMethod) refuses a method-changing hop.
 func (rp *resolvedRedirect) judge(req *http.Request, via []*http.Request) error {
 	// net/http calls CheckRedirect with every request sent so far in via, so
 	// len(via) is the number of the hop being judged.
 	if len(via) > rp.maxHops {
 		return refuseHop(req, RedirectTooMany)
+	}
+	if rp.schemes != nil && (req.URL == nil || !slices.Contains(rp.schemes, asciiLower(req.URL.Scheme))) {
+		return refuseHop(req, RedirectScheme)
 	}
 	// via[0] is the original request; net/http always populates its URL, but
 	// guard against a nil URL so the policy degrades gracefully rather than
@@ -1332,6 +1358,21 @@ func normalizeSuffixes(suffixes []string) []string {
 			continue
 		}
 		out = append(out, asciiLower(s))
+	}
+	return out
+}
+
+// schemesOf lowercases the listed schemes, dropping empty entries; a set
+// option always yields a non-nil slice, so listing none refuses every hop.
+func schemesOf(schemes []string, set bool) []string {
+	if !set {
+		return nil
+	}
+	out := make([]string, 0, len(schemes))
+	for _, s := range schemes {
+		if s != "" {
+			out = append(out, asciiLower(s))
+		}
 	}
 	return out
 }
