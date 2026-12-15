@@ -33,8 +33,8 @@ func DataReachWide() Code {
 	}
 }
 
-// reachID reports whether a non-empty id is at most maxReachID bytes of
-// [a-z0-9._:-].
+// reachID reports whether id is at most maxReachID bytes of [a-z0-9._:-].
+// The subject rule in Check refuses the empty id.
 func reachID(id string) bool {
 	if len(id) > maxReachID {
 		return false
