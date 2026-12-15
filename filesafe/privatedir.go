@@ -56,8 +56,9 @@ func EnforceMode(f *os.File, want os.FileMode) (os.FileMode, error) {
 	return stored, nil
 }
 
-// enforceMode is EnforceMode for the write path and EnsureDataDir. It is a
-// package var so tests can stand in for a filesystem that refuses a mode.
+// enforceMode is EnforceMode for the write path, EnsureDataDir and
+// EnsurePrivateDir's create. It is a package var so tests can stand in for a
+// filesystem that refuses a mode.
 var enforceMode = EnforceMode
 
 // chmodBits reduces a mode to the bits chmod(2) can set, dropping the type

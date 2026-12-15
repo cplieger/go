@@ -642,12 +642,12 @@ func fremovexattr(fd int, attr string) error {
 }
 
 // dropInheritedACL leaves the object f is open on, which this package just
-// created, with no list beyond what its mode describes, and reports whether it
-// changed one. A POSIX.1e access list, and on a directory a default list, is
-// removed: neither is stored unless it names more than the mode. An NFSv4 list
-// holding a named principal or an inheritable or inherited entry is replaced
-// by the trivial owner@, group@ and everyone@ list; the caller's next fchmod
-// recomputes those three from the mode (measured on OpenZFS). A list that
+// created, with no list beyond its mode, and reports whether it changed one.
+// A POSIX.1e access list, and on a directory a default list, is removed:
+// neither is stored unless it names more than the mode. An NFSv4 list with a
+// named principal or an inheritable or inherited entry becomes the trivial
+// owner@, group@ and everyone@ list, which the caller's next fchmod recomputes
+// from the mode (measured on OpenZFS with aclmode=passthrough). A list that
 // cannot be read or decoded is an error wrapping errACLUnreadable.
 func dropInheritedACL(f *os.File, dir bool) (bool, error) {
 	dialect, blob, err := readACLFile(f)
@@ -705,7 +705,10 @@ func removeACLAttr(fd int, attr string) (bool, error) {
 
 // nfs4TrivialList returns the trivial list for blob's object, owner@ keeping
 // the access it has, and whether blob holds more than that: a named principal,
-// an entry other than ALLOW, or an inheritable or inherited entry.
+// an entry other than ALLOW, or an inheritable or inherited entry. The access
+// owner@ has counts inherited entries, since a create under an inheriting
+// parent may hold only those, and skips inherit-only ones, which grant
+// nothing on the object.
 func nfs4TrivialList(blob []byte) (list []byte, reset bool, err error) {
 	entries, err := decodeNFS4ACL(blob)
 	if err != nil {
@@ -714,12 +717,12 @@ func nfs4TrivialList(blob []byte) (list []byte, reset bool, err error) {
 	const inheritance = nfs4FlagFileInherit | nfs4FlagDirectoryInherit | nfs4FlagInheritOnly | nfs4FlagInherited
 	var ownerMask uint32
 	for _, e := range entries {
-		if e.aceType != nfs4TypeAllow || e.special != nfs4WhoIsSpecial || e.flag&inheritance != 0 {
-			reset = true
-			continue
-		}
-		if e.id == nfs4WhoOwner {
+		allow := e.aceType == nfs4TypeAllow && e.special == nfs4WhoIsSpecial
+		if allow && e.id == nfs4WhoOwner && e.flag&nfs4FlagInheritOnly == 0 {
 			ownerMask |= e.mask
+		}
+		if !allow || e.flag&inheritance != 0 {
+			reset = true
 		}
 	}
 	if !reset {

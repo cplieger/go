@@ -70,7 +70,7 @@ func ensurePrivateDir(clean string, c *cfg) (PrivateDirResult, error) {
 // mode the filesystem widened and dropping the access-control entries it
 // inherited, then judges it as CheckPrivateDir would.
 func enforceCreatedDir(f *os.File, fi os.FileInfo, clean string, c *cfg) (PrivateDirResult, error) {
-	stored, dropped, err := enforcePrivateCreate(f, clean, privateDirMode, true, EnforceMode)
+	stored, dropped, err := enforcePrivateCreate(f, clean, privateDirMode, true)
 	if err != nil {
 		return PrivateDirResult{}, err
 	}
@@ -87,25 +87,18 @@ func enforceCreatedDir(f *os.File, fi os.FileInfo, clean string, c *cfg) (Privat
 }
 
 // enforcePrivateCreate makes the object f is open on, which this package just
-// created as key material, owner-only: enforce sets want, the inherited
-// access-control entries are dropped, want is set again so an NFSv4 list is
-// recomputed from it, and the object is judged. It reports the stored mode
-// and whether entries were dropped.
-func enforcePrivateCreate(
-	f *os.File, name string, want os.FileMode, dir bool, enforce func(*os.File, os.FileMode) (os.FileMode, error),
-) (stored os.FileMode, dropped bool, err error) {
-	stored, err = enforce(f, want)
-	if err != nil {
-		return 0, false, err
-	}
+// created as key material, owner-only: the inherited access-control entries
+// are dropped, want is set, which recomputes an NFSv4 list from it, and the
+// object is judged. The drop comes first because OpenZFS aclmode=restricted
+// refuses a chmod while the list holds more than a mode (zfsprops(7)). It
+// reports the stored mode and whether entries were dropped.
+func enforcePrivateCreate(f *os.File, name string, want os.FileMode, dir bool) (stored os.FileMode, dropped bool, err error) {
 	dropped, err = dropInheritedACL(f, dir)
 	if err != nil {
 		return 0, false, aclRefusal(name, "the inherited access-control entries could not be dropped", err)
 	}
-	if dropped {
-		if stored, err = enforce(f, want); err != nil {
-			return 0, false, err
-		}
+	if stored, err = enforceMode(f, want); err != nil {
+		return 0, false, err
 	}
 	fi, err := f.Stat()
 	if err != nil {
@@ -120,7 +113,7 @@ func enforcePrivateCreate(
 // enforcePrivateTemp makes a new WithMode staging temp owner-only before any
 // data goes into it.
 func enforcePrivateTemp(f *os.File, dest string) error {
-	_, _, err := enforcePrivateCreate(f, dest, 0o600, false, enforceMode)
+	_, _, err := enforcePrivateCreate(f, dest, 0o600, false)
 	return err
 }
 

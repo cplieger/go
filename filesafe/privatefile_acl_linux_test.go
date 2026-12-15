@@ -2,6 +2,7 @@ package filesafe
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -210,6 +211,15 @@ func TestDropInheritedACL(t *testing.T) {
 			wantDropped: true,
 			wantSet:     buildNFS4List([5]uint32{nfs4TypeAllow, 0, nfs4WhoIsSpecial, ownerMask, nfs4WhoOwner}, zfsGroupTrivial, zfsEveryoneTrivial),
 		},
+		"an inherited owner@ beside an inherit-only one": {
+			lists: map[string][]byte{xattrNFS4XDR: buildNFS4List(
+				[5]uint32{nfs4TypeAllow, nfs4FlagFileInherit | nfs4FlagDirectoryInherit | nfs4FlagInheritOnly, nfs4WhoIsSpecial, 0x7, nfs4WhoOwner},
+				[5]uint32{nfs4TypeAllow, nfs4FlagInherited, nfs4WhoIsSpecial, ownerMask, nfs4WhoOwner},
+				strangerInherited, zfsGroupTrivial, zfsEveryoneTrivial,
+			)},
+			wantDropped: true,
+			wantSet:     buildNFS4List([5]uint32{nfs4TypeAllow, 0, nfs4WhoIsSpecial, ownerMask, nfs4WhoOwner}, zfsGroupTrivial, zfsEveryoneTrivial),
+		},
 		"an inheritable NFSv4 entry on a directory": {
 			lists:       map[string][]byte{xattrNFS4XDR: buildNFS4List(zfsOwnerFull, strangerInheritRWX, zfsGroupTrivial, zfsEveryoneTrivial)},
 			dir:         true,
@@ -313,6 +323,66 @@ func TestPrivateCreate_FailsWhenTheListCannotBeDropped(t *testing.T) {
 		if mt, ok := errors.AsType[*ModeTooOpenError](err); !ok || mt.Principals != PrincipalNamedUser {
 			t.Errorf("WriteFile = %v, want the judge's *ModeTooOpenError naming the named user", err)
 		}
+	})
+}
+
+// restrictedNFS4 stands in for OpenZFS with aclmode=restricted serving list:
+// a drop's write replaces the list, and enforceMode fails with EPERM while
+// the list holds more than a mode. It returns the list as it now stands.
+func restrictedNFS4(t *testing.T, list []byte) func() []byte {
+	t.Helper()
+	fakeXattrs(t, func(fd int, name string, dest []byte) (int, error) {
+		return serveMany(map[string][]byte{xattrNFS4XDR: list})(fd, name, dest)
+	})
+	fsetxattrFn = func(_ int, attr string, value []byte) error {
+		if attr == xattrNFS4XDR {
+			list = slices.Clone(value)
+		}
+		return nil
+	}
+	orig := enforceMode
+	t.Cleanup(func() { enforceMode = orig })
+	enforceMode = func(f *os.File, want os.FileMode) (os.FileMode, error) {
+		if _, reset, err := nfs4TrivialList(list); err != nil || reset {
+			return 0, &fs.PathError{Op: "chmod", Path: f.Name(), Err: syscall.EPERM}
+		}
+		return orig(f, want)
+	}
+	return func() []byte { return list }
+}
+
+// A created key folder or WithMode temp drops what it inherited before its
+// chmod, so a filesystem that refuses a chmod over an inherited list still
+// ends it owner-only, owner@ keeping the access it inherited.
+func TestPrivateCreate_DropsBeforeTheChmod(t *testing.T) {
+	ownerMask := uint32(0x001e01ff)
+	inherited := buildNFS4List(
+		[5]uint32{nfs4TypeAllow, nfs4FlagInherited, nfs4WhoIsSpecial, ownerMask, nfs4WhoOwner},
+		strangerInherited,
+		[5]uint32{nfs4TypeAllow, nfs4FlagIdentifierGroup | nfs4FlagInherited, nfs4WhoIsSpecial, nfs4TrivialMask, nfs4WhoGroup},
+		[5]uint32{nfs4TypeAllow, nfs4FlagInherited, nfs4WhoIsSpecial, nfs4TrivialMask, nfs4WhoEveryone},
+	)
+	want := buildNFS4List([5]uint32{nfs4TypeAllow, 0, nfs4WhoIsSpecial, ownerMask, nfs4WhoOwner}, zfsGroupTrivial, zfsEveryoneTrivial)
+	t.Run("EnsurePrivateDir", func(t *testing.T) {
+		list := restrictedNFS4(t, inherited)
+		res, err := EnsurePrivateDir(filepath.Join(t.TempDir(), "keys"))
+		if err != nil || !res.Repaired || res.Mode != privateDirMode {
+			t.Fatalf("EnsurePrivateDir = %+v, %v; want Repaired at 0700 and nil", res, err)
+		}
+		if got := list(); string(got) != string(want) {
+			t.Errorf("list = %x, want %x", got, want)
+		}
+	})
+	t.Run("WriteFile under WithMode", func(t *testing.T) {
+		list := restrictedNFS4(t, inherited)
+		path := filepath.Join(t.TempDir(), "key")
+		if _, err := WriteFile(t.Context(), path, []byte("k"), WithMode(0o600)); err != nil {
+			t.Fatalf("WriteFile = %v, want nil", err)
+		}
+		if got := list(); string(got) != string(want) {
+			t.Errorf("list = %x, want %x", got, want)
+		}
+		assertCheckPrivateFile(t, path)
 	})
 }
 

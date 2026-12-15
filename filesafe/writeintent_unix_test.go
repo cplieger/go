@@ -7,9 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -28,6 +30,16 @@ func stubEnforceMode(t *testing.T) func() []os.FileMode {
 		return stored, &ModeNotStoredError{name: new(f.Name()), Requested: want, Stored: stored}
 	}
 	return func() []os.FileMode { return asked }
+}
+
+// stubChmodErrno makes enforceMode fail as an fchmod refused with errno.
+func stubChmodErrno(t *testing.T, errno syscall.Errno) {
+	t.Helper()
+	orig := enforceMode
+	t.Cleanup(func() { enforceMode = orig })
+	enforceMode = func(f *os.File, _ os.FileMode) (os.FileMode, error) {
+		return 0, &fs.PathError{Op: "chmod", Path: f.Name(), Err: errno}
+	}
 }
 
 func TestWriteFile_WithoutWithMode_TheUmaskDecidesTheMode(t *testing.T) {

@@ -549,6 +549,42 @@ func TestAcquireLease_LeasesACreatedLockFileWhoseModeWasNotStored(t *testing.T) 
 	}
 }
 
+// EPERM on the chmod of the created lock file is a filesystem refusing the
+// mode, which is leased like a mode not stored.
+func TestAcquireLease_LeasesACreatedLockFileWhoseChmodGotEPERM(t *testing.T) {
+	for _, form := range exclusiveLeaseForms {
+		t.Run(form.name, func(t *testing.T) {
+			stubChmodErrno(t, syscall.EPERM)
+			dir := t.TempDir()
+			l, err := form.take(t.Context(), filepath.Join(dir, "app.lock"))
+			if err != nil {
+				t.Fatalf("err = %v, want a lease", err)
+			}
+			if err := l.Close(); err != nil {
+				t.Fatalf("Close: %v", err)
+			}
+			assertNoTempLeak(t, dir)
+		})
+	}
+}
+
+func TestAcquireLease_RefusesAnotherChmodFailure(t *testing.T) {
+	for _, form := range exclusiveLeaseForms {
+		t.Run(form.name, func(t *testing.T) {
+			stubChmodErrno(t, syscall.EIO)
+			dir := t.TempDir()
+			l, err := form.take(t.Context(), filepath.Join(dir, "app.lock"))
+			if !errors.Is(err, syscall.EIO) {
+				if l != nil {
+					_ = l.Close()
+				}
+				t.Fatalf("err = %v, want EIO", err)
+			}
+			assertNoTempLeak(t, dir)
+		})
+	}
+}
+
 func TestAcquireLease_RefusesAForeignOwner(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Skip("needs root to chown the lock file to another uid")

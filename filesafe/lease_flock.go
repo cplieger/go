@@ -314,11 +314,9 @@ func (a leaseAttempt) create() (*os.File, bool, error) {
 		return nil, false, &NameError{name: new(a.name), Detail: "create the lock file", cause: holdCause(err)}
 	}
 	defer func() { _ = a.dir.Remove(tmp) }()
-	if _, err = enforceMode(f, lockFileMode); err != nil {
-		if _, notStored := errors.AsType[*ModeNotStoredError](err); !notStored {
-			_ = f.Close()
-			return nil, false, a.leafErr(err)
-		}
+	if _, err = setDataMode(f, lockFileMode); err != nil {
+		_ = f.Close()
+		return nil, false, a.leafErr(err)
 	}
 	if err = a.dir.Link(tmp, a.base); err != nil {
 		_ = f.Close()

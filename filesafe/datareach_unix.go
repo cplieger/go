@@ -3,7 +3,6 @@
 package filesafe
 
 import (
-	"errors"
 	"os"
 )
 
@@ -43,11 +42,8 @@ func ensureDataDir(clean string) (*Reach, error) {
 	}
 	shown := true
 	if created {
-		if _, merr := enforceMode(f, privateDirMode); merr != nil {
-			if _, notStored := errors.AsType[*ModeNotStoredError](merr); !notStored {
-				return nil, merr
-			}
-			shown = false
+		if shown, err = setDataMode(f, privateDirMode); err != nil {
+			return nil, err
 		}
 		if fi, err = f.Stat(); err != nil {
 			return nil, err

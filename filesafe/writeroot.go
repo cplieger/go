@@ -111,11 +111,14 @@ func stageTempMode(f *os.File, dest string, c *cfg) error {
 	return nil
 }
 
-// setDataMode chmods f to mode and reports whether the filesystem stored it;
-// a mode not stored is no error, any other failure is.
+// setDataMode chmods f, which the caller just created, to mode and reports
+// whether the filesystem stored it; a mode not stored is no error, any other
+// failure is. EPERM counts as not stored: on an object the caller owns it is
+// OpenZFS aclmode=restricted refusing a chmod over an inherited list
+// (zfsprops(7)).
 func setDataMode(f *os.File, mode os.FileMode) (stored bool, err error) {
 	if _, err = enforceMode(f, mode); err != nil {
-		if _, notStored := errors.AsType[*ModeNotStoredError](err); notStored {
+		if _, notStored := errors.AsType[*ModeNotStoredError](err); notStored || errors.Is(err, syscall.EPERM) {
 			return false, nil
 		}
 		return false, err

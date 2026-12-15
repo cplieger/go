@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -146,14 +147,24 @@ func TestEnsureDataDir_ReportsAModeNotStoredAsUnproven(t *testing.T) {
 	}
 }
 
-func TestEnsureDataDir_ReturnsAnotherChmodFailure(t *testing.T) {
-	orig := enforceMode
-	t.Cleanup(func() { enforceMode = orig })
-	enforceMode = func(*os.File, os.FileMode) (os.FileMode, error) { return 0, fs.ErrPermission }
+// EPERM on the chmod of a directory this call created is a filesystem
+// refusing the mode, so it is reported like a mode not stored.
+func TestEnsureDataDir_ReportsAChmodEPERMAsUnproven(t *testing.T) {
+	stubChmodErrno(t, syscall.EPERM)
 
 	reach, err := EnsureDataDir(filepath.Join(t.TempDir(), "data"))
-	if !errors.Is(err, fs.ErrPermission) || reach != nil {
-		t.Fatalf("EnsureDataDir = (%v, %v), want (nil, fs.ErrPermission)", reach, err)
+	if err != nil {
+		t.Fatalf("EnsureDataDir = %v, want nil", err)
+	}
+	assertReach(t, reach, &Reach{Kind: ReachUnproven})
+}
+
+func TestEnsureDataDir_ReturnsAnotherChmodFailure(t *testing.T) {
+	stubChmodErrno(t, syscall.EIO)
+
+	reach, err := EnsureDataDir(filepath.Join(t.TempDir(), "data"))
+	if !errors.Is(err, syscall.EIO) || reach != nil {
+		t.Fatalf("EnsureDataDir = (%v, %v), want (nil, EIO)", reach, err)
 	}
 }
 

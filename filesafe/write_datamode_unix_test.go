@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 )
 
@@ -106,8 +107,52 @@ func TestWithDataMode_PublishesAModeNotStoredAsUnproven(t *testing.T) {
 	}
 }
 
-// A chmod the filesystem refuses outright still fails the write, at whichever
-// of the two chmods it happens, and leaves no temp and the old target.
+// failChmodAt makes the at-th enforceMode call fail as an fchmod refused with
+// errno; every other call is the real one.
+func failChmodAt(t *testing.T, at int, errno syscall.Errno) {
+	t.Helper()
+	orig := enforceMode
+	t.Cleanup(func() { enforceMode = orig })
+	calls := 0
+	enforceMode = func(f *os.File, want os.FileMode) (os.FileMode, error) {
+		calls++
+		if calls == at {
+			return 0, &fs.PathError{Op: "chmod", Path: f.Name(), Err: errno}
+		}
+		return orig(f, want)
+	}
+}
+
+// EPERM on either chmod of the staged temp is a filesystem refusing the mode,
+// so the data is published; the reach is unproven when the chmod before the
+// rename was the one refused.
+func TestWithDataMode_PublishesAChmodEPERM(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		failAt int
+		want   *Reach
+	}{
+		{"at create", 1, &Reach{Kind: ReachFile, Principals: PrincipalModeBits}},
+		{"before the rename", 2, &Reach{Kind: ReachUnproven, Principals: PrincipalModeBits}},
+	} {
+		for _, form := range writeForms() {
+			t.Run(tc.name+" "+form.name, func(t *testing.T) {
+				withUmask(t, 0o022)
+				failChmodAt(t, tc.failAt, syscall.EPERM)
+				root, dir := openTestRoot(t)
+				res, err := form.write(t.Context(), root, dir, "data", []byte("payload"), WithDataMode(0o644))
+				if err != nil {
+					t.Fatalf("%s = %v, want nil", form.name, err)
+				}
+				assertReach(t, res.Reach, tc.want)
+				assertContent(t, filepath.Join(dir, "data"), "payload")
+			})
+		}
+	}
+}
+
+// Any other chmod failure still fails the write, at whichever of the two
+// chmods it happens, and leaves no temp and the old target.
 func TestWithDataMode_FailsOnAChmodError(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -119,24 +164,15 @@ func TestWithDataMode_FailsOnAChmodError(t *testing.T) {
 	} {
 		for _, form := range writeForms() {
 			t.Run(tc.name+" "+form.name, func(t *testing.T) {
-				orig := enforceMode
-				t.Cleanup(func() { enforceMode = orig })
-				calls := 0
-				enforceMode = func(f *os.File, want os.FileMode) (os.FileMode, error) {
-					calls++
-					if calls == tc.failAt {
-						return 0, fs.ErrPermission
-					}
-					return orig(f, want)
-				}
+				failChmodAt(t, tc.failAt, syscall.EIO)
 				root, dir := openTestRoot(t)
 				target := filepath.Join(dir, "data")
 				if err := os.WriteFile(target, []byte("old"), 0o600); err != nil {
 					t.Fatal(err)
 				}
 				_, err := form.write(t.Context(), root, dir, "data", []byte("new"), WithDataMode(0o644))
-				if !errors.Is(err, fs.ErrPermission) {
-					t.Fatalf("%s = %v, want fs.ErrPermission", form.name, err)
+				if !errors.Is(err, syscall.EIO) {
+					t.Fatalf("%s = %v, want EIO", form.name, err)
 				}
 				if we, ok := errors.AsType[*WriteError](err); !ok || we.Phase != tc.phase {
 					t.Errorf("err = %v, want a *WriteError at %v", err, tc.phase)
@@ -169,7 +205,7 @@ func TestWithDataMode_RefusesASymlinkTarget(t *testing.T) {
 }
 
 // A probe stands in for a WithDataMode write: a mode the filesystem did not
-// store passes, a chmod it refuses fails at create.
+// store passes, any other chmod failure fails at create.
 func TestProbeWritable_WithDataMode(t *testing.T) {
 	t.Run("mode not stored", func(t *testing.T) {
 		stubEnforceMode(t)
@@ -179,16 +215,14 @@ func TestProbeWritable_WithDataMode(t *testing.T) {
 		}
 	})
 	t.Run("chmod refused", func(t *testing.T) {
-		orig := enforceMode
-		t.Cleanup(func() { enforceMode = orig })
-		enforceMode = func(*os.File, os.FileMode) (os.FileMode, error) { return 0, fs.ErrPermission }
+		stubChmodErrno(t, syscall.EIO)
 		dir := t.TempDir()
 		res, err := ProbeWritable(t.Context(), dir, WithDataMode(0o644))
 		if err != nil {
 			t.Fatalf("ProbeWritable = %v, want a result", err)
 		}
-		if res.Phase != ProbePhaseCreate || !errors.Is(res.Err, fs.ErrPermission) {
-			t.Errorf("ProbeWritable = %+v, want ProbePhaseCreate over fs.ErrPermission", res)
+		if res.Phase != ProbePhaseCreate || !errors.Is(res.Err, syscall.EIO) {
+			t.Errorf("ProbeWritable = %+v, want ProbePhaseCreate over EIO", res)
 		}
 		assertNoTempLeak(t, dir)
 	})
