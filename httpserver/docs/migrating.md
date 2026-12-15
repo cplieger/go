@@ -2,7 +2,7 @@
 
 This page lists, newest first, what each breaking release of httpserver asks you to change. Do the edits of every release between your version and the new one, oldest first. The move from v1 is the README's [Moving from v1](../README.md#moving-from-v1) list.
 
-## Upgrading to v3.0.0-dev.41
+## Upgrading to v3.0.0-dev.42
 
 `CanonicalPaths`, and both gates with it, also answers 400 `non_canonical_path` to a path with a segment that percent-decodes to a string holding `/` or `\`, such as `/files/a%2Fb`, `/files/a%2fb`, `/files/..%2F..%2Fx` or `/files/a%5Cb`. A path wildcard's value can no longer hold a separator the request did not send as a real `/`. A double-encoded `%252F` decodes once to `%2F` and still passes. Edits:
 
