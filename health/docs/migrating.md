@@ -1,6 +1,6 @@
 # Upgrading
 
-This page lists, newest first, what each release of health asks you to change. A release not listed here needs no change on your side.
+This page lists, newest first, each change of health that asks you to make an edit, and the edit. A section is named by its change, not by a release. To read the steps between the version you pin and the one you move to, run `git diff health/<old tag>..health/<new tag> -- health/docs/migrating.md` in a clone of cplieger/go; a change not listed asks nothing of you.
 
 ## Upgrading to v2.1.0-dev.1
 

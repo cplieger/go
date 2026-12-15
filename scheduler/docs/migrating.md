@@ -1,6 +1,6 @@
 # Upgrading
 
-This page lists, newest first, what each release of scheduler asks you to change. A release not listed here needs no change on your side.
+This page lists, newest first, each change of scheduler that asks you to make an edit, and the edit. A section is named by its change, not by a release. To read the steps between the version you pin and the one you move to, run `git diff scheduler/<old tag>..scheduler/<new tag> -- scheduler/docs/migrating.md` in a clone of cplieger/go; a change not listed asks nothing of you.
 
 ## Upgrading to v3.0.0-dev.14
 
@@ -49,9 +49,9 @@ The executor's `job panicked` ERROR line now carries `slogx.PanicAttrs`'s attrib
 
 Two further changes ask for no edit. `Run` dispatches no job of any kind admitted before that read answers, so a job started before `Run` runs only after the read. And `Daily(hour, minute, loc)` is new, a cadence at a wall-clock time in `loc` for both `Schedule` and `RunLoop`: its `==` compares the location pointer, and each `time.LoadLocation` call answers a new one, so load each zone once, or a `Schedule` with another copy of the zone counts as a cadence change.
 
-## Upgrading to v3.0.0
+## The module moves to scheduler/v3 and its errors carry no path
 
-This page is the upgrade record for the release. Work through the whole list below before you move. The release notes name the steps that stop a build, and the rest change the shape of log lines and what a call answers.
+These are the edits to move from scheduler/v2. Work through the whole list before you move. The release notes name the steps that stop a build, and the rest change the shape of log lines and what a call answers.
 
 1. The module path is now `github.com/cplieger/go/scheduler/v3`. Run `go get github.com/cplieger/go/scheduler/v3@latest`, then change every import from `/v2` to `/v3`, the `trigger` and `schedulertest` packages included. The module stays in the same directory of the repository, so no other path changes.
 2. `WithRedactedValue` is removed with no replacement. Delete every call, whether it passed `true` or `false`. The option defaulted to `false` in `scheduler/v2.0.0`, so that release echoed the raw interval value in its fallback warning by default, not only for a caller who asked for it. `ParseInterval` warnings never log the supplied value now, the clamp warning included, which names the field and the bound it applied. Your warning lines change shape even if you never called the option.
