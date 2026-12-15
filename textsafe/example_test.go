@@ -3,6 +3,7 @@ package textsafe_test
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
 
 	"github.com/cplieger/go/textsafe"
 )
@@ -175,4 +176,38 @@ func ExampleBudget() {
 	attr, cut := b.Result()
 	fmt.Printf("%q %v %d\n", attr, cut, len(attr))
 	// Output: "SubsPlease, Erai-raws..." true 24
+}
+
+// ExampleBearerCredential reads the token a request presents: any ASCII case
+// of the scheme and several spaces pass, a tab after the scheme and a second
+// Authorization line are refused.
+func ExampleBearerCredential() {
+	h := http.Header{}
+	show := func() {
+		token, ok := textsafe.BearerCredential(h)
+		fmt.Printf("%q %v\n", token, ok)
+	}
+	h.Set("Authorization", "bearer  abc.DEF-123")
+	show()
+
+	h.Set("Authorization", "Bearer\tabc")
+	show()
+
+	h.Set("Authorization", "Bearer abc")
+	h.Add("Authorization", "Bearer abc")
+	show()
+	// Output:
+	// "abc.DEF-123" true
+	// "" false
+	// "" false
+}
+
+// ExampleIsToken68 checks configured tokens at startup: padding is allowed
+// only at the end, and a space or quote is refused.
+func ExampleIsToken68() {
+	fmt.Println(textsafe.IsToken68("sk_live-9f2+/a=="), textsafe.IsToken68("a=b"))
+	fmt.Println(textsafe.IsToken68("two words"), textsafe.IsToken68(`"quoted"`))
+	// Output:
+	// true false
+	// false false
 }

@@ -2,7 +2,7 @@
 
 [![Go Reference](https://pkg.go.dev/badge/github.com/cplieger/go/textsafe.svg)](https://pkg.go.dev/github.com/cplieger/go/textsafe) [![Go version](https://img.shields.io/github/go-mod/go-version/cplieger/go?filename=textsafe%2Fgo.mod)](https://github.com/cplieger/go/blob/main/textsafe/go.mod)
 
-textsafe keeps untrusted text from forging your Go log lines, starting terminal escapes or reordering what a reader sees in a JSON document or report.
+textsafe keeps untrusted text from forging your Go log lines, starting terminal escapes or reordering what a reader sees in a JSON document or report. It also reads the bearer credential of an untrusted HTTP request by the RFC 6750 grammar.
 
 It replaces the `strings.Map` over control characters you would otherwise write at each log call, JSON writer and report renderer with one policy they all share. It uses only the standard library and is licensed under Apache-2.0.
 
@@ -16,6 +16,7 @@ textsafe is built for Go code that logs or re-emits text it did not write, such 
 - Caps cut on a rune boundary, and `SanitizeCapped`, `SanitizeSingleLineCapped` and `Budget` bound the sanitizer's work too.
 - An `Untrusted` value emits its sanitized form whenever slog, an encoder or a `fmt` verb writes it, as a field, a slice element or a map key. The exceptions are `%#v`, which prints an ASCII-escaped constructor call, and `%T`, `%p` and a `%w` on a non-error, which `fmt` prints without calling its methods. It stores no raw unsafe rune for such a reflection-based printer to find.
 - `Sanitize`, `SanitizeSingleLine` and `Untrusted` in slog and in `fmt`'s `%v` and `%s` do not allocate for clean text.
+- `BearerCredential` reads one bearer credential from a request's `Authorization` header and refuses every other shape, such as a second line or a tab after the scheme, so every server applies the same grammar.
 
 Consider [`strconv.Quote`](https://pkg.go.dev/strconv#Quote) or `%q` if you want each control shown as an escape such as `\u202e`. Consider [bluemonday](https://github.com/microcosm-cc/bluemonday) for user content in HTML, which it sanitizes against an allowlist.
 
@@ -59,7 +60,7 @@ if ep.Title.Raw() == stored.Title { /* matching stays raw */ }
 
 Tag text that does not come from a decoder with `textsafe.NewUntrusted(s)`. If your program saves a struct and reads it back, store `Raw` in a plain `string` field, because `json.Marshal` writes a tagged field in its sanitized form.
 
-The package has 14 runnable examples on pkg.go.dev, and `go test` keeps them true. [Bounding sanitized text](docs/capping.md) covers hard size limits and bounding the sanitizer's work.
+The package has 16 runnable examples on pkg.go.dev, and `go test` keeps them true. [Bounding sanitized text](docs/capping.md) covers hard size limits and bounding the sanitizer's work.
 
 ## API
 
@@ -70,6 +71,7 @@ The package has 14 runnable examples on pkg.go.dev, and `go test` keeps them tru
 - `CapBytes` keeps the head and `CapBytesTail` keeps the tail, both cut on a rune boundary.
 - `IsUnsafeMultiLine`, `IsUnsafeSingleLine`, `IsUnsafeNonASCII` and `IsBidiControl` classify one rune, for a policy of your own.
 - `Untrusted`, created with `NewUntrusted` or by decoding, has `Raw` and `SingleLine`, plus the `LogValue`, `String`, `Format`, `MarshalText` and `UnmarshalText` methods that slog, `fmt` and encoders call.
+- `BearerCredential` returns the one bearer credential a request header presents. It takes the header as a `map[string][]string`, so `r.Header` passes as it is and textsafe links no `net/http`. `IsToken68` reports whether a string is a token68, the alphabet that reader accepts, for a config check.
 
 The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/textsafe).
 
@@ -89,6 +91,21 @@ reason, cut := textsafe.RedactSingleLineCapped(body, 200, "...", apiKey)
 
 [Bounding sanitized text](docs/capping.md#redacting-a-known-secret) explains why each step is needed.
 
+## Read a bearer credential
+
+Read the token a request presents with `BearerCredential`, and check a token the operator configures with `IsToken68` at startup, so a token the reader would never accept fails loudly instead of as a 401:
+
+```go
+token, ok := textsafe.BearerCredential(r.Header)
+if !ok {
+    w.Header().Set("WWW-Authenticate", "Bearer")
+    http.Error(w, "unauthorized", http.StatusUnauthorized)
+    return
+}
+```
+
+[Reading a bearer credential](docs/bearer.md) gives the exact grammar and what each rule refuses.
+
 ## Unsupported by design
 
 textsafe does no HTML or XSS sanitizing, Unicode normalization or case folding. It leaves zero-width and look-alike runes alone, and its sanitizers always replace with a space and never remove a rune. [Unsupported by design](docs/non-goals.md) gives the reason for each and what to use instead.
@@ -98,7 +115,9 @@ textsafe does no HTML or XSS sanitizing, Unicode normalization or case folding. 
 - [The rune policy](docs/policy.md) lists every rune textsafe replaces, and shows how to build a custom policy from the predicates.
 - [Bounding sanitized text](docs/capping.md) covers the byte caps, the marker and truncation rules, the work budget and the redaction order.
 - [The Untrusted type](docs/untrusted.md) explains what the type does at each sink and the two rules for using it.
+- [Reading a bearer credential](docs/bearer.md) gives the grammar `BearerCredential` and `IsToken68` accept, and how to check a configured token.
 - [Unsupported by design](docs/non-goals.md) lists the features left out on purpose, with the reasons.
+- [Upgrading](docs/migrating.md) lists what each change asks an app to do.
 
 ## Contributing
 
