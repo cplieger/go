@@ -132,12 +132,12 @@ func TestHTTPGateRefusesATargetThatIsNoPath(t *testing.T) {
 	}
 }
 
-// A surface path ServeMux would clean, or one holding an encoded dot segment,
-// is refused before the surface arm, so neither the surface's handler nor its
-// Refuse sees it.
+// A surface path ServeMux would clean, or one holding an encoded dot segment
+// or an encoded separator, is refused before the surface arm, so neither the
+// surface's handler nor its Refuse sees it.
 func TestHTTPGateRefusesANonCanonicalSurfacePath(t *testing.T) {
 	rig := newHTTPGateRig(t, httpRigConfig{})
-	for _, p := range []string{"/torznab/../api", "/torznab/%2e%2e/api", "/torznab/%2E%2E/api", "/torznab/./api", "/torznab/%2e/api", "/x/../torznab/api", "/torznab//api"} {
+	for _, p := range []string{"/torznab/../api", "/torznab/%2e%2e/api", "/torznab/%2E%2E/api", "/torznab/./api", "/torznab/%2e/api", "/x/../torznab/api", "/torznab//api", "/torznab/a%2F..%2Fb", "/torznab/%2F%2Fx", "/torznab/a%5Cb"} {
 		t.Run(caseName(p), func(t *testing.T) {
 			for _, query := range []string{"?apikey=k", "?t=caps"} {
 				resp := rig.surfaceGet(t, p+query, "")
@@ -151,12 +151,12 @@ func TestHTTPGateRefusesANonCanonicalSurfacePath(t *testing.T) {
 	}
 }
 
-// A canonical path under a prefix is a surface request however its decoded
-// form reads, since ServeMux routes it under the prefix as written: a
-// trailing slash, and an encoded slash beside dots inside one segment.
+// A canonical path under a prefix is a surface request as ServeMux routes it
+// under the prefix as written: a double-encoded slash decodes once to "%2F",
+// which is no separator.
 func TestHTTPGateServesACanonicalSurfacePathAsWritten(t *testing.T) {
 	rig := newHTTPGateRig(t, httpRigConfig{})
-	for _, p := range []string{"/torznab/a%2F..%2Fb", "/torznab/%2F%2Fx"} {
+	for _, p := range []string{"/torznab/a%252F..%252Fb", "/torznab/%252F%252Fx"} {
 		t.Run(caseName(p), func(t *testing.T) {
 			before := rig.reached.Load()
 			resp := rig.surfaceGet(t, p+"?apikey=k", "")

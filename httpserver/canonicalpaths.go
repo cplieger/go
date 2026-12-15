@@ -13,14 +13,14 @@ const (
 	msgNonCanonicalPath = "request path is not canonical"
 )
 
-// CanonicalPaths refuses, for every request but an authority-form CONNECT, one
-// whose escaped path is not the one CanonicalRequestPath returns or holds a
-// segment that percent-decodes to "." or "..": 400 non_canonical_path with a
-// fixed message through errs (nil: WriteError), recorded as the request's
-// refusal. Mount it directly below the Host check and above anything that
-// matches on the path; the gates run it themselves. A non-canonical path on an
-// SPA or static mount gets the 400 too, where ServeMux would have redirected
-// to the cleaned path.
+// CanonicalPaths answers 400 non_canonical_path, a fixed message through errs
+// (nil: WriteError) recorded as the request's refusal, to every request but an
+// authority-form CONNECT whose escaped path CanonicalRequestPath reports
+// non-canonical or holds a segment that percent-decodes to ".", ".." or a
+// string holding "/" or "\". So a path wildcard's value is one segment, or for
+// {rest...} one per real "/"; "%252F" decodes once to "%2F" and passes. Mount
+// it below the Host check and above anything matching on the path; the gates
+// run it themselves. The 400 replaces ServeMux's cleaning redirect on an SPA.
 func CanonicalPaths(errs ErrorResponder) Middleware {
 	if errs == nil {
 		errs = WriteError
@@ -53,12 +53,16 @@ var encodedDots = [...]string{"%2e", "%2e%2e", ".%2e", "%2e."}
 
 // canonicalPath reports whether ServeMux routes escaped as written, with no
 // cleaning redirect, and no segment of it decodes to a dot segment, which the
-// mux matches as a literal segment and RFC 3986 section 5.2.4 removes.
+// mux matches as a literal segment and RFC 3986 section 5.2.4 removes, or to a
+// string holding a separator, which the mux hands a wildcard as one value.
 func canonicalPath(escaped string) bool {
 	if _, ok := CanonicalRequestPath(escaped); !ok {
 		return false
 	}
 	for seg := range strings.SplitSeq(escaped, "/") {
+		if escapesSeparator(seg) {
+			return false
+		}
 		for _, d := range encodedDots {
 			if equalASCIIFold(seg, d) {
 				return false
@@ -66,4 +70,19 @@ func canonicalPath(escaped string) bool {
 		}
 	}
 	return true
+}
+
+// escapesSeparator reports whether seg holds "%2F" or "%5C" in either case.
+// url.URL.EscapedPath escapes a raw "\" to "%5C", and a "%25" escape is no
+// "%", so "%252F" holds neither.
+func escapesSeparator(seg string) bool {
+	for i := 0; i+2 < len(seg); i++ {
+		if seg[i] != '%' {
+			continue
+		}
+		if e := seg[i+1 : i+3]; equalASCIIFold(e, "2f") || equalASCIIFold(e, "5c") {
+			return true
+		}
+	}
+	return false
 }

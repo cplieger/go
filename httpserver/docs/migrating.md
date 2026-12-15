@@ -2,6 +2,15 @@
 
 This page lists, newest first, what each breaking release of httpserver asks you to change. Do the edits of every release between your version and the new one, oldest first. The move from v1 is the README's [Moving from v1](../README.md#moving-from-v1) list.
 
+## Upgrading to v3.0.0-dev.41
+
+`CanonicalPaths`, and both gates with it, also answers 400 `non_canonical_path` to a path with a segment that percent-decodes to a string holding `/` or `\`, such as `/files/a%2Fb`, `/files/a%2fb`, `/files/..%2F..%2Fx` or `/files/a%5Cb`. A path wildcard's value can no longer hold a separator the request did not send as a real `/`. A double-encoded `%252F` decodes once to `%2F` and still passes. Edits:
+
+1. If a route of yours takes a value holding `/` or `\` in one segment, such as `@scope%2Fname` in `/{name}`, move that value into a `{rest...}` wildcard, which takes real slashes, or into a query or body field. Ship the move to every client before you take this release.
+2. If your clients could send such a path, say in your release note that it now answers 400 `non_canonical_path` where it reached a handler.
+3. If you test the gates' answers, a protocol surface's path with an encoded slash, such as `/torznab/a%2F..%2Fb`, is now 400 `non_canonical_path` where it was a surface request, and a plain request's encoded slash is now that 400 where `HTTPGate` answered a 308.
+4. Regenerate any document rendered from `CodeSpecs`, such as an OpenAPI document. The `non_canonical_path` remediation now reads `Resend the path exactly as the API documents it, with no empty, "." or ".." segment, written or percent-encoded, and no percent-encoded "/" or "\" inside a segment.`
+
 ## Upgrading to v3.0.0-dev.39
 
 `not_found`, `loopback_only` and `host_not_allowed` now carry `NoEffect` in `CodeSpecs()` and `HostRefusalSpecs`, since httpserver writes each before any handler of yours runs. `method_not_allowed` and `bad_request` stay without it, because `MethodNotAllowed`, `RequireMethod` and `DecodeBody` run inside your handler, which may already have acted. httpserver now requires `github.com/cplieger/go/filesafe` `v1.3.0-dev.5`. Edits:

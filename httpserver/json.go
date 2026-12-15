@@ -89,7 +89,7 @@ var codeSpecs = map[errcode.Code]errcode.Spec{
 	"cross_origin_refused":   {Status: http.StatusForbidden, Remediation: "Send the request from a page served by this server's own origin.", NoEffect: true},
 	"precondition_failed":    {Status: http.StatusPreconditionFailed, Remediation: "Fetch the file again without If-Match; it has changed since its entity tag was read.", NoEffect: true},
 	"auth_https_required":    {Status: http.StatusForbidden, Remediation: "Resend the request over HTTPS.", NoEffect: true},
-	"non_canonical_path":     {Status: http.StatusBadRequest, Remediation: "Resend the path exactly as the API documents it, with no empty, \".\" or \"..\" segment, written or percent-encoded.", NoEffect: true},
+	"non_canonical_path":     {Status: http.StatusBadRequest, Remediation: "Resend the path exactly as the API documents it, with no empty, \".\" or \"..\" segment, written or percent-encoded, and no percent-encoded \"/\" or \"\\\" inside a segment.", NoEffect: true},
 	"forwarded_proto_required": {
 		Status:      http.StatusBadRequest,
 		Remediation: "Set the proxy to replace X-Forwarded-Proto with the scheme its client used, as exactly one field, and to take credentials only over its client's HTTPS.",

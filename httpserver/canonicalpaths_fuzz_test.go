@@ -16,8 +16,8 @@ import (
 // server does and holds CanonicalPaths to the rule computed independently:
 // refuse every request but an authority-form CONNECT (no path) whose escaped
 // path ServeMux would clean, or one of whose segments url.PathUnescape
-// decodes to "." or "..". A refusal is the fixed 400 and never carries the
-// path; a pass reaches the handler.
+// decodes to "." or ".." or to a string holding "/" or "\". A refusal is the
+// fixed 400 and never carries the path; a pass reaches the handler.
 func FuzzCanonicalPaths_refusesExactlyTheRule(f *testing.F) {
 	for _, p := range canonicalProbes {
 		f.Add(p.method == http.MethodConnect, p.target)
@@ -25,6 +25,12 @@ func FuzzCanonicalPaths_refusesExactlyTheRule(f *testing.F) {
 	f.Add(false, "/a/%2E%2e/b")
 	f.Add(false, "/%2e%2e%2e")
 	f.Add(false, "/a%2e")
+	f.Add(false, "/files/..%2F..%2Fx")
+	f.Add(false, "/files/a%2Fb")
+	f.Add(false, "/files/a%5Cb")
+	f.Add(false, "/files/a%2fb")
+	f.Add(false, "/files/%252F")
+	f.Add(true, "/files/a%2Fb")
 	f.Fuzz(func(t *testing.T, connect bool, target string) {
 		method := http.MethodGet
 		if connect {
@@ -62,7 +68,7 @@ func refusedByTheRule(escaped string) bool {
 		return true
 	}
 	for seg := range strings.SplitSeq(escaped, "/") {
-		if d, err := url.PathUnescape(seg); err == nil && strings.Contains(seg, "%") && (d == "." || d == "..") {
+		if d, err := url.PathUnescape(seg); err == nil && strings.Contains(seg, "%") && (d == "." || d == ".." || strings.ContainsAny(d, `/\`)) {
 			return true
 		}
 	}

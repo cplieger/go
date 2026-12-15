@@ -253,7 +253,7 @@ func TestHTTPGateRedirectsToTheMatchedEntry(t *testing.T) {
 	for _, tc := range []struct{ name, target, want string }{
 		{name: "an absolute target", target: "http://app.example/items/1?q=1", want: "https://app.example:8443/items/1?q=1"},
 		{name: "an empty query", target: "/items/1?", want: "https://app.example:8443/items/1?"},
-		{name: "an escaped path", target: "/items/a%2Fb", want: "https://app.example:8443/items/a%2Fb"},
+		{name: "an escaped path", target: "/items/a%3Ab", want: "https://app.example:8443/items/a%3Ab"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			resp := plainExchange(t, rig.addr, "GET "+tc.target+" HTTP/1.1\r\nHost: app.example", "")
