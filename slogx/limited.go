@@ -1,6 +1,7 @@
 package slogx
 
 import (
+	"container/list"
 	"context"
 	"log/slog"
 	"slices"
@@ -19,19 +20,21 @@ type Limited struct {
 	Now func() time.Time
 
 	keys map[string]*window
-	// nextSweep is no later than the end of any window in keys, so a sweep
-	// before it would free nothing.
-	nextSweep time.Time
-	overflow  window
-	every     time.Duration
-	maxKeys   int
-	mu        sync.Mutex
+	// order holds the keys in keys by window start, oldest first, so the
+	// windows that have ended are at its front.
+	order    *list.List
+	overflow window
+	every    time.Duration
+	maxKeys  int
+	mu       sync.Mutex
 }
 
 // window is one key's window. opened is false until the window's first line,
-// so a clock that reads the zero Time still opens one.
+// so a clock that reads the zero Time still opens one. elem is the key's
+// element in Limited.order, nil for the overflow window.
 type window struct {
 	start      time.Time
+	elem       *list.Element
 	suppressed int
 	opened     bool
 }
@@ -46,7 +49,7 @@ func NewLimited(every time.Duration, maxKeys int) *Limited {
 	if maxKeys <= 0 {
 		panic("slogx: invalid Limited key cap " + strconv.Itoa(maxKeys))
 	}
-	return &Limited{keys: make(map[string]*window), every: every, maxKeys: maxKeys}
+	return &Limited{keys: make(map[string]*window), order: list.New(), every: every, maxKeys: maxKeys}
 }
 
 // Log writes msg with args at level through logger for the first occurrence
@@ -99,6 +102,9 @@ func (l *Limited) admit(key string) (ok bool, suppressed int, overflow bool) {
 	now := clock()
 	if w := l.keys[key]; w != nil {
 		ok, suppressed = w.admit(now, l.every)
+		if ok {
+			l.order.MoveToBack(w.elem)
+		}
 		return ok, suppressed, false
 	}
 	if !l.claim(key, now) {
@@ -115,28 +121,31 @@ func (l *Limited) admit(key string) (ok bool, suppressed int, overflow bool) {
 
 // claim opens a window for key and reports whether it found a slot for it.
 func (l *Limited) claim(key string, now time.Time) bool {
-	if len(l.keys) >= l.maxKeys && !now.Before(l.nextSweep) {
+	if len(l.keys) >= l.maxKeys {
 		l.sweep(now)
 	}
 	if len(l.keys) >= l.maxKeys {
 		return false
 	}
 	// Clone, so a key cut from a larger string does not keep that string.
-	l.keys[strings.Clone(key)] = &window{start: now, opened: true}
+	key = strings.Clone(key)
+	l.keys[key] = &window{start: now, elem: l.order.PushBack(key), opened: true}
 	return true
 }
 
 // sweep frees every key whose window has ended, moving its count to the
-// overflow window.
+// overflow window. It stops at the first window still open, since every
+// window after it opened no earlier.
 func (l *Limited) sweep(now time.Time) {
-	l.nextSweep = time.Time{}
-	for k, w := range l.keys {
-		if w.due(now, l.every) {
-			l.overflow.suppressed += w.suppressed
-			delete(l.keys, k)
-		} else if end := w.start.Add(l.every); l.nextSweep.IsZero() || end.Before(l.nextSweep) {
-			l.nextSweep = end
+	for e := l.order.Front(); e != nil; e = l.order.Front() {
+		k, _ := e.Value.(string)
+		w := l.keys[k]
+		if !w.due(now, l.every) {
+			return
 		}
+		l.overflow.suppressed += w.suppressed
+		delete(l.keys, k)
+		l.order.Remove(e)
 	}
 }
 

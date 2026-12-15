@@ -52,6 +52,7 @@ func FuzzLimited_countsEveryOccurrence(f *testing.F) {
 			if len(l.keys) > maxKeys {
 				t.Fatalf("the map holds %d keys, over its cap of %d", len(l.keys), maxKeys)
 			}
+			checkOrder(t, l)
 		}
 		held := l.overflow.suppressed
 		for _, w := range l.keys {
@@ -75,4 +76,25 @@ func FuzzLimited_countsEveryOccurrence(f *testing.F) {
 				out.lines, out.suppressed, held, got, len(ops)+1)
 		}
 	})
+}
+
+// checkOrder fails t unless l.order holds exactly the keys in l.keys, each
+// window's element is its key's, and the windows run oldest first.
+func checkOrder(t *testing.T, l *Limited) {
+	t.Helper()
+	if l.order.Len() != len(l.keys) {
+		t.Fatalf("the order list holds %d keys, the map %d", l.order.Len(), len(l.keys))
+	}
+	var last time.Time
+	for e := l.order.Front(); e != nil; e = e.Next() {
+		k, _ := e.Value.(string)
+		w := l.keys[k]
+		if w == nil || w.elem != e {
+			t.Fatalf("the order list holds %q, which the map does not point back to", k)
+		}
+		if w.start.Before(last) {
+			t.Fatalf("%q opened at %v, before the window ahead of it at %v", k, w.start, last)
+		}
+		last = w.start
+	}
 }
