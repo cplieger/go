@@ -1582,9 +1582,9 @@ func RedactSecretString(s string, secret Secret) string {
 // its cause. It keeps [Permanent], [MarkTransient], [AttemptTimeout], the retry
 // steps, [ErrMaxElapsed] and each join branch (rejoined with errors.Join), and
 // drops any other wrapper above a *url.Error: reduce before you wrap. An error
-// quoting the remote end becomes a fixed class that still unwraps to it, a
-// failed proxy tunnel its *[ProxyConnectError], and any other error, nil too,
-// stays as is; a chain over eight *url.Error deep becomes "request failed".
+// quoting the remote end becomes a fixed class errors.Is and errors.As see
+// through, a failed proxy tunnel its *[ProxyConnectError], and any other error,
+// nil too, stays as is; a chain over eight *url.Error deep is "request failed".
 func LogSafeError(err error) error {
 	if err == nil {
 		return nil
@@ -1973,6 +1973,9 @@ func operandClass(err error) string {
 	if class := stdlibOperandClass(err); class != "" {
 		return class
 	}
+	if copiedTimeout(err) {
+		return classTimeout
+	}
 	t := reflect.TypeOf(err)
 	if t == errorStringType {
 		return plainOperandClass(err.Error())
@@ -2019,6 +2022,23 @@ func stdlibOperandClass(err error) string {
 	}
 	return ""
 }
+
+// copiedTimeout reports whether err is a [net.Error] timeout that unwraps to
+// nothing and renders none of fixedTransportTexts. net/http's timeout error is
+// one: when Client.Timeout fires before a body read's own error comes back, it
+// copies that error's text, a peer's malformed trailer line included, and
+// hides the error. Its type is unexported, so its behaviour names it. None of
+// this package's own types is a net.Error.
+func copiedTimeout(err error) bool {
+	switch err.(type) {
+	case interface{ Unwrap() error }, interface{ Unwrap() []error }:
+		return false
+	}
+	netErr, ok := err.(net.Error)
+	return ok && netErr.Timeout() && !renderedFixed(err)
+}
+
+const classTimeout = "request timed out"
 
 // classBadRequestURL is the class of a refusal that quotes the request URL
 // back: net/url's escape and host errors, and net/http's parse text.
