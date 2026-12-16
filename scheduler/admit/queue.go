@@ -43,7 +43,8 @@ const (
 // payload that shares memory with the caller's, through a pointer, a slice or
 // a map, shows its later contents and is the caller's to guard.
 type View[J any] struct {
-	// Err is why a Failed job failed: the error its done function received.
+	// Err is why a Failed job failed: the error its body returned or its
+	// done function received, ErrTimeout, or a fixed error after a panic.
 	Err       error
 	QueuedAt  time.Time
 	StartedAt time.Time
@@ -115,8 +116,8 @@ type Config[J any] struct {
 type entry[J any] struct {
 	deadline time.Time               // when Timeout ends Run's job; zero with none
 	returned time.Time               // when Run's body returned or panicked
-	ctx      context.Context         // a running job's context
-	cancel   context.CancelCauseFunc // ends ctx
+	ctx      context.Context         // a running job's context; nil once ended
+	cancel   context.CancelCauseFunc // ends ctx; nil once ended
 	settled  chan struct{}           // non-nil while reserved; closed when published or released
 	done     chan struct{}           // made at Publish; closed when the job ends
 	view     View[J]
@@ -128,19 +129,18 @@ func (e *entry[J]) reserved() bool { return e.settled != nil }
 // ended reports whether e has reached a final state.
 func (e *entry[J]) ended() bool { return e.view.State > Running }
 
-// expired reports whether e's deadline has passed by the time the stop at
-// at reaches it: a tie goes to the deadline.
-func (e *entry[J]) expired(at time.Time) bool {
-	return !e.deadline.IsZero() && !at.Before(e.deadline)
-}
-
-// stopAt is the time a stop is judged at: when the body returned, once it
-// has, else now.
-func (e *entry[J]) stopAt() time.Time {
-	if !e.returned.IsZero() {
-		return e.returned
+// timedOut reports whether Timeout won e: by the body's return or panic
+// stamp once there is one, so a timely end stays timely however late the
+// lock is taken, else by the clock, so a tie goes to the deadline even
+// before its timer ends the job's context.
+func (e *entry[J]) timedOut() bool {
+	switch {
+	case e.deadline.IsZero():
+		return false
+	case !e.returned.IsZero():
+		return !e.returned.Before(e.deadline)
 	}
-	return time.Now()
+	return !time.Now().Before(e.deadline)
 }
 
 // phase is where a queue is in Run's life.
@@ -156,8 +156,7 @@ const (
 type Queue[J any] struct {
 	running  map[ID]*entry[J]
 	active   *entry[J]       // the job Run serves
-	runCtx   context.Context // Run's, for its jobs' values
-	runDone  <-chan struct{} // runCtx.Done(), read once by Run
+	runDone  <-chan struct{} // Run's ctx.Done(), read once by Run
 	shut     chan struct{}   // closed at shutdown
 	wake     chan struct{}   // tells Run's worker the run order changed
 	pending  []*entry[J]     // reserved and published queued jobs, oldest first
@@ -170,6 +169,7 @@ type Queue[J any] struct {
 	mu       sync.Mutex
 	phase    phase
 	draining bool // a call is delivering notes
+	watching bool // Run's watcher is alive
 	unwatch  bool // Run tells its watcher to stop
 }
 
@@ -250,6 +250,8 @@ func (q *Queue[J]) reserveLocked(j J) (e *entry[J], joined bool, err error) {
 		return e, true, nil
 	case err != nil:
 		return nil, false, err
+	case q.cfg.NewID != nil && q.holdsLocked(id):
+		panic("admit: Config.NewID answered an id the queue still holds")
 	}
 	e = &entry[J]{
 		view:    View[J]{ID: id, Job: j, State: Queued, QueuedAt: time.Now()},
@@ -276,17 +278,14 @@ func (q *Queue[J]) fullLocked(j J) bool {
 func (q *Queue[J]) exempt(j J) bool { return q.cfg.Exempt != nil && q.cfg.Exempt(j) }
 
 // newIDLocked answers the next id. Only a Config.NewID can answer one the
-// queue holds: the default counter repeats only after 2^64 ids.
+// queue holds, which reserveLocked refuses: the default counter repeats
+// only after 2^64 ids.
 func (q *Queue[J]) newIDLocked() ID {
 	if q.cfg.NewID == nil {
 		q.seq++
 		return ID(q.start + "-" + strconv.FormatUint(q.seq, 10))
 	}
-	id := q.cfg.NewID()
-	if q.holdsLocked(id) {
-		panic("admit: Config.NewID answered an id the queue still holds")
-	}
-	return id
+	return q.cfg.NewID()
 }
 
 // Publish makes the reserved job id runnable and answers its view. An id that
@@ -393,16 +392,23 @@ func (q *Queue[J]) Cancel(id ID) bool {
 	return true
 }
 
-// stopLocked is the one place a running job's stop is decided: it records
-// cause and ends the job's context, unless a cause is recorded already (the
-// first wins) or the job's deadline has passed by now, which wins over any
-// stop seen at or after it.
+// stopLocked is the one place a running job's stop is decided. It ends the
+// job's context and records cause only when that cancel is what ended it:
+// a cause recorded first wins, and so does the deadline once it has come,
+// even before its timer ends the context, so the body and the job's view
+// always agree on the winner.
 func (q *Queue[J]) stopLocked(e *entry[J], cause Cause) {
-	if e.view.Cause != 0 || e.expired(e.stopAt()) {
+	if e.view.Cause != 0 || e.ctx == nil {
 		return
 	}
-	e.view.Cause = cause
+	if e.timedOut() {
+		e.cancel(ErrTimeout)
+		return
+	}
 	e.cancel(context.Canceled)
+	if !errors.Is(context.Cause(e.ctx), ErrTimeout) {
+		e.view.Cause = cause
+	}
 }
 
 // Wait blocks until the job id ends and answers its last view. When ctx ends
@@ -421,8 +427,12 @@ func (q *Queue[J]) Wait(ctx context.Context, id ID) (View[J], error) {
 	select {
 	case <-e.done:
 	case <-ctx.Done():
-		if !q.endedNow(e) {
-			return View[J]{}, ctx.Err()
+		select {
+		case <-e.done:
+		default:
+			if q.cfg.Run == nil || !q.endedNow(e) {
+				return View[J]{}, ctx.Err()
+			}
 		}
 	}
 	q.mu.Lock()
@@ -430,8 +440,8 @@ func (q *Queue[J]) Wait(ctx context.Context, id ID) (View[J], error) {
 	return e.view, nil // e has ended: nothing changes it now
 }
 
-// endedNow looks once more, as every call does, and reports whether e has
-// ended: a shutdown that ends it wins over a ctx that ended first.
+// endedNow observes shutdown, as every call does, and reports whether e
+// has ended: a shutdown that ends it wins over a ctx that ended first.
 func (q *Queue[J]) endedNow(e *entry[J]) bool {
 	q.mu.Lock()
 	n := len(q.notes)
@@ -446,9 +456,8 @@ func (q *Queue[J]) endedNow(e *entry[J]) bool {
 // when a Cancel came first, whatever err is, else Failed on a non-nil err,
 // else Done; a later call does nothing. It takes only the queue's own lock
 // and calls nothing of the caller's but Moved, so a caller that sets no Moved
-// may call it while it holds a lock of its own. An id that is not a published
-// queued job is ErrUnknownJob. A queue with Config.Run refuses Take: Run
-// orders it.
+// may call it under a lock of its own. An unknown id is ErrUnknownJob. A
+// queue with Config.Run refuses Take.
 func (q *Queue[J]) Take(id ID) (ctx context.Context, done func(err error), err error) {
 	if q.cfg.Run != nil {
 		return nil, nil, errors.New("admit: Take on a queue with Config.Run")
@@ -466,7 +475,7 @@ func (q *Queue[J]) Take(id ID) (ctx context.Context, done func(err error), err e
 	q.startLocked(e)
 	handedOver := false
 	defer func() {
-		if !handedOver { // Moved panicked on the Running view: no caller holds done
+		if !handedOver { // a Moved panic while Take delivered: no caller holds done
 			q.mu.Lock()
 			q.finishLocked(e, errTakePanicked)
 			q.mu.Unlock()
@@ -481,8 +490,8 @@ func (q *Queue[J]) Take(id ID) (ctx context.Context, done func(err error), err e
 	}, nil
 }
 
-// errTakePanicked is the Err of a job whose Running view Moved panicked on
-// inside Take, so no caller holds its done function.
+// errTakePanicked is the Err of a job whose Take ended on a Moved panic, so
+// no caller holds its done function.
 var errTakePanicked = errors.New("admit: Config.Moved panicked in Take")
 
 // startLocked marks the published queued e running; e.ctx is set.
@@ -494,24 +503,27 @@ func (q *Queue[J]) startLocked(e *entry[J]) {
 	q.noteLocked(e)
 }
 
-// finishLocked ends the running e once and ends its context: Cancelled once
-// a cause is recorded, Failed with ErrTimeout when its deadline had passed
-// by the time its body returned, Failed on err, else Done.
+// finishLocked ends the running e once and ends its context with the same
+// winner: Cancelled once a cause is recorded, Failed with ErrTimeout when
+// Timeout won, Failed on err, else Done.
 func (q *Queue[J]) finishLocked(e *entry[J], err error) {
 	if e.ended() {
 		return
 	}
+	stop := context.Canceled
 	switch {
 	case e.view.Cause != 0:
 		q.endLocked(e, Cancelled, nil)
-	case e.expired(e.stopAt()):
+	case e.timedOut():
+		stop = ErrTimeout
 		q.endLocked(e, Failed, ErrTimeout)
 	case err != nil:
 		q.endLocked(e, Failed, err)
 	default:
 		q.endLocked(e, Done, nil)
 	}
-	e.cancel(context.Canceled)
+	e.cancel(stop)
+	e.ctx, e.cancel = nil, nil
 	if q.active == e {
 		q.active = nil
 	}

@@ -132,7 +132,7 @@ func TestRunRefusesAMisuse(t *testing.T) {
 	})
 }
 
-// TestRunServesInReservationOrder pins ballot 7.1 point 2A: a job published
+// TestRunServesInReservationOrder pins the run order: a job published
 // before an earlier reservation waits behind it.
 func TestRunServesInReservationOrder(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -174,7 +174,7 @@ func TestRunServesInReservationOrder(t *testing.T) {
 	})
 }
 
-// TestTimeout pins ballot point 4A and 6A: a job that outlives Timeout ends
+// TestTimeout pins Timeout: a job that outlives it ends
 // Failed with ErrTimeout, a body's own deadline error is kept, a cancel
 // before the deadline wins, and one at or after it does not.
 func TestTimeout(t *testing.T) {
@@ -415,7 +415,7 @@ func TestBodyPanic(t *testing.T) {
 	}
 }
 
-// TestMovedPanicUnwindsOnlyTheDeliveringCall pins ballot point 1A: a Moved
+// TestMovedPanicUnwindsOnlyTheDeliveringCall pins delivery: a Moved
 // panic reaches the call that delivered the view, a call that queued no
 // view is never unwound, and a later job still runs.
 func TestMovedPanicUnwindsOnlyTheDeliveringCall(t *testing.T) {
@@ -468,7 +468,7 @@ func TestMovedPanicUnwindsOnlyTheDeliveringCall(t *testing.T) {
 	})
 }
 
-// TestRunReturnsAfterItsViewsAreDelivered pins the 1A barrier: a Moved still
+// TestRunReturnsAfterItsViewsAreDelivered pins Run's exit: a Moved still
 // delivering when the body ends holds Run until every view is out.
 func TestRunReturnsAfterItsViewsAreDelivered(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
