@@ -33,9 +33,9 @@ Both accessors hand back text your own caller supplied, the URL or host it asked
 | `KindInvalidHost` | The string is not a canonical host at all |
 | `KindProtocolsRefused` | The transport's `Protocols` enable unencrypted HTTP/2 without HTTP/1, under which `net/http` pools `http://` and `https://` connections together. Turn HTTP/1 on or unencrypted HTTP/2 off |
 
-A `Kind`'s `String` is the `reason` label the redirect, address-policy and `Protocols` refusal log lines carry. The transport's structural refusals and its disallowed-port refusal log finer labels of their own, such as `port_not_allowed` for `KindBadPort`.
+A `Kind`'s `String` is the `reason` label the redirect, `WithURLPolicy` request, address-policy and `Protocols` refusal log lines carry. The transport's structural refusals and its disallowed-port refusal log finer labels of their own, such as `port_not_allowed` for `KindBadPort`.
 
-When a redirect is refused because its target failed a check, the policy returns the target's own `Kind`, such as `KindBadScheme`, rather than one value for every refused redirect.
+When a redirect is refused because its target failed a check, the policy returns the target's own `Kind`, such as `KindBadScheme`, rather than one value for every refused redirect. So does a request the transport refuses under `WithURLPolicy`, and a hop your `next` function rewrote to a refused target.
 
 ## Proxy failures
 

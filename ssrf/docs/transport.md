@@ -13,7 +13,7 @@ Both checks also enforce the allowed ports. The DNS lookup has a 5-second timeou
 
 The addresses are dialed in order and share the dial's time as `net.Dialer` shares it for a name. Each gets the time left divided by the addresses left, and at least 2 seconds while that much is left. So a blackholed first address, such as a stale IPv6 route, leaves time for the next one.
 
-Every connection, TLS and HTTP/2 included, goes through this dial path. The transport's `Proxy` field stays nil, so it ignores `HTTP_PROXY` and `HTTPS_PROXY`. It connects to the destination itself, or through the proxy you name with `WithProxy`, as [Connecting through a proxy](proxy.md) describes.
+Every connection, TLS and HTTP/2 included, goes through this dial path. The transport reads no proxy settings, so it ignores `HTTP_PROXY` and `HTTPS_PROXY`: its `Proxy` field is nil, or under `WithURLPolicy` holds that option's check, which names no proxy. It connects to the destination itself, or through the proxy you name with `WithProxy`, as [Connecting through a proxy](proxy.md) describes.
 
 Each dial first reads the transport's `Protocols`. While they enable unencrypted HTTP/2 (`SetUnencryptedHTTP2`) and not HTTP/1, every dial is refused with `KindProtocolsRefused`. That holds for a direct dial and a proxied one, and the refusal comes before the port check and before a `WithProxy` function is asked. Under that set, Go 1.27.5's HTTP/2 pool keys connections by host and port alone, whatever the scheme. An `https://` request would reuse a prior-knowledge `h2c` connection dialed for `http://` and travel unencrypted, without a TLS dial. Turn HTTP/1 on or unencrypted HTTP/2 off.
 
@@ -29,12 +29,21 @@ Each dial first reads the transport's `Protocols`. While they enable unencrypted
 | `WithProxy(func(*http.Request) (*url.URL, error))` | Sends each new connection through the proxy the function names, or directly when it answers nil, and sets `DialTLSContext` |
 | `WithProxyTLS(*tls.Config)` | Replaces the TLS configuration for an `https://` proxy, copied when the option is applied |
 | `WithFixedHosts(...string)` | Lists hosts a proxy tunnel names instead of a checked address, `.example.com` covering every host under it. A later call replaces the list |
+| `WithURLPolicy(URLPolicy)` | Checks the URL of every `http` and `https` request against the policy, the first request, each redirect hop and each reused connection included, before a connection is chosen or opened. A later call replaces the policy |
 
 A nil policy, resolver, dialer, logger, proxy function or proxy TLS configuration is ignored, and the default stays. A refusal by your own address policy reports `KindPolicyDenied`, and a refusal by the default policy reports `KindNonPublicIP`.
 
 A resolver answer that is a zero `netip.Addr` or carries an IPv6 zone such as `%eth0` is refused with `KindNonPublicIP` before any policy sees it. That is because a zone would drop out of every range check and out of the address a SOCKS5 proxy is sent.
 
 `SafeTransport` copies the dialer you passed to `WithDialer` when it builds the transport, so ssrf never changes yours. A change you make to it afterwards reaches no dial, direct or through a proxy. On the copy it always installs its own `ControlContext` hook, in place of yours, and clears `Control`, which `net.Dialer` ignores once `ControlContext` is set.
+
+## Checking every request's URL
+
+The address checks run when a connection is dialed, so on their own they let a request with a refused scheme, `localhost` or a bare name reach the dial, and a request that reuses a pooled connection skips them. `WithURLPolicy(policy)` checks each `http` and `https` request's URL with the rules of `policy.Validate` first. The option registers the check as the transport's `http` and `https` protocol, which `RoundTrip` asks before it looks for a cached HTTP/2 connection, takes a pooled connection or dials, so a request that reuses an HTTP/2 connection is checked too. It also sets the check as the transport's `Proxy` field, which net/http calls for a request that must use HTTP/1 and for `NewClientConn`. So a refused URL opens no connection and never reaches a `WithProxy` function or a proxy. `NewClientConn` checks the address it connects to, and the requests you then send on that `ClientConn` go to that address without a check.
+
+A URL whose scheme is neither `http` nor `https` never reaches the check: net/http refuses it with its own `unsupported protocol scheme` error, not an `*ssrf.Error`, and opens no connection. An `https` URL with an empty host is refused with `KindEmptyHost`. An `http` one gets `KindBadScheme` under the HTTPS-only default, because the scheme is judged before the host, and `KindEmptyHost` when the policy allows `http`.
+
+A refusal is an `*ssrf.Error` with the `Kind` that `policy.Validate` gives the URL, such as `KindBadScheme`, and a `Msg` that starts with `request blocked (SSRF):`. It is logged as `ssrf request blocked` on the transport's `WithLogger` logger, not on the policy's. Leave `Proxy` and the registered protocols in place on the transport `SafeTransport` returns, because they hold the check, and name a proxy with `WithProxy`. `RegisterProtocol` for `http` or `https` panics on that transport, because the check already holds both schemes. Use the same `URLPolicy` for the transport and the client's `CheckRedirect`.
 
 ## Through a proxy
 
@@ -59,9 +68,9 @@ No option allows every port. When your peer sits on a port you cannot know in ad
 | HTTP/2 PING (`HTTP2.SendPingTimeout`) | sent after 10 seconds with no frame read |
 | HTTP/2 PING timeout (`HTTP2.PingTimeout`) | 3 seconds, then the connection closes |
 
-`SafeTransport` returns a plain `*http.Transport`, so you can change any of these fields on the value it returns. Leave `DialContext`, and `DialTLSContext` under `WithProxy`, in place, because they carry both checks. A wrapper that calls them keeps the checks.
+`SafeTransport` returns a plain `*http.Transport`, so you can change any of these fields on the value it returns. Leave `DialContext`, `DialTLSContext` under `WithProxy`, and `Proxy` and the `http` and `https` protocols under `WithURLPolicy` in place, because they carry the checks. A wrapper that calls them keeps the checks.
 
-Those dials read the transport they were built for, its `Protocols` and, under `WithProxy`, its TLS settings. A clone's dials would keep reading the original transport, so `Clone` is unsupported. Call `SafeTransport` again with the same options instead.
+Those dials read the transport they were built for, its `Protocols` and, under `WithProxy`, its TLS settings. A clone's dials would keep reading the original transport, and a clone gets no registered protocols, so under `WithURLPolicy` it skips the check on a reused HTTP/2 connection. `Clone` is unsupported. Call `SafeTransport` again with the same options instead.
 
 Under `WithProxy`, `DialTLSContext` runs the checked dial itself and never calls the transport's `DialContext`. A wrapper around `DialContext` therefore sees `http://` connections only. Wrap `DialTLSContext` too to see `https://` ones.
 
@@ -73,7 +82,11 @@ Some servers answer a PING with `GOAWAY` and the code `ENHANCE_YOUR_CALM`, meani
 
 ## Redirect policies
 
-`SafeRedirectPolicy(next)` and `URLPolicy.RedirectPolicy(next)` are `CheckRedirect` functions. They check each hop's URL against the policy's schemes and the host rules on [Host validation](host-validation.md), and stop after 10 redirects with `KindTooManyRedirects`. `SafeRedirectPolicy` allows HTTPS only. If you passed a `next` function, they call it when a hop passes, so you can add your own redirect logic.
+`SafeRedirectPolicy(next)` and `URLPolicy.RedirectPolicy(next)` are `CheckRedirect` functions. They check each hop's URL against the policy's schemes and the host rules on [Host validation](host-validation.md), and follow 9 redirects, refusing the 10th with `KindTooManyRedirects`, as net/http's own default does. `SafeRedirectPolicy` allows HTTPS only. If you passed a `next` function, they call it when a hop passes, so you can add your own redirect logic. When `next` answers nil they check the hop again, because `next` can rewrite `req.URL`, and refuse a rewritten target with the same `*ssrf.Error` the first check gives. A `next` that leaves `req.URL` nil gets `KindInvalidURL`.
+
+net/http gives each hop a `Referer` header holding the previous URL, path and query included, or keeps the one you set. Both policies delete it from each hop they follow, after `next` runs, so `next` cannot put it back.
+
+The stop at the 10th redirect is ssrf's own. A `next` with a hop cap of its own, such as httpclient's `RedirectPolicy`, counts the same hops, so the lower cap stops the chain.
 
 A hop the policy itself refuses returns an `*ssrf.Error` that carries the hop's own `Kind`, such as `KindBadScheme`. So `errors.As` on the client's error reports the real reason. A hop that `next` refuses returns `next`'s own error, such as httpclient's `*RedirectRefusedError`.
 
@@ -87,7 +100,7 @@ Schemes are a `URLPolicy` setting and never a transport option. Use one `URLPoli
 
 The validation functions do not log. `ValidateURL`, `URLPolicy.Validate` and `IsPublicHost` return their verdict and nothing else. The returned `*Error` carries `Kind` and `Msg`, with the refused host, the refused value and the cause behind `Host()`, `Value()` and `Unwrap()`. So you already hold everything a log line could say, and you decide whether to record it, at your level, through your logger.
 
-The transport logs, because you cannot see its refusals otherwise. The dial path, the `ControlContext` hook and the redirect policies run inside `net/http`, where a refusal can be retried or wrapped before it reaches you. Each refusal emits one `Warn` line, `ssrf dial blocked`, `ssrf control blocked` or `ssrf redirect blocked`.
+The transport logs, because you cannot see its refusals otherwise. The dial path, the `ControlContext` hook and the redirect policies run inside `net/http`, where a refusal can be retried or wrapped before it reaches you. Each refusal emits one `Warn` line, `ssrf dial blocked`, `ssrf control blocked`, `ssrf request blocked` (under `WithURLPolicy`) or `ssrf redirect blocked`.
 
 A proxy failure emits one `ssrf proxy failed` line. It is `Debug` for `lookup_failed`, `dial_failed`, `timeout` and `closed`, which are network faults. It is also `Debug` for `unavailable`, a failure on the proxy's side after which the next address is tried. Every other proxy reason logs at `Warn`.
 

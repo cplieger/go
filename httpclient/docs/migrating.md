@@ -2,6 +2,19 @@
 
 This page lists, newest first, each change of httpclient that asks you to edit your code, and the edits. To find the steps between your pin and the new one, run `git diff httpclient/<your version>..httpclient/<new version> -- httpclient/docs/migrating.md` in a clone of cplieger/go, such as `git diff httpclient/v2.0.0-dev.12..httpclient/v2.0.0-dev.14 -- httpclient/docs/migrating.md`, and do the edits it adds oldest first. A release whose diff adds no step needs no change on your side.
 
+## Followed redirect hops carry no Referer
+
+1. `DefaultRedirectPolicy` and every `RedirectPolicy` delete the `Referer` header from each hop they follow, same origin included, a `Referer` you set on the request as well. net/http filled it with the previous URL, path and query included. A server that read `Referer` on a redirected request no longer receives it. Code that deleted it in its own `CheckRedirect` around a shipped policy can drop that line.
+
+## Redirect policies limit the schemes with WithSchemes
+
+1. `WithSchemes(schemes...)` is a new `RedirectOption` that refuses a hop to a scheme it does not list, with the new reason `RedirectScheme`. A wrapper that refused every scheme but `https` before calling the policy passes `WithSchemes("https")` and drops its check. A `switch` over `RedirectReason` adds `RedirectScheme`.
+2. `WithMaxHops` stays the only hop cap, 5 by default. `WithMaxHops(n)` follows n redirects and refuses the next one. A wrapper that refused a hop at `len(via) >= 10`, net/http's own default, followed 9, so it passes `WithMaxHops(9)` when it moves onto the policy.
+
+## Redirect policies run your hook with WithNext
+
+1. `WithNext(next)` is a new `RedirectOption` that runs your own `CheckRedirect` on each hop the policy allows and then judges the hop again, so a hook that rewrites `req.URL` cannot send the request where the policy refuses. A wrapper that ran the policy, then its hook, then the policy again becomes `RedirectPolicy(opts..., WithNext(next))`. A hop the second check refuses fails with the same `*RedirectRefusedError` as the first.
+
 ## Upgrading to v2.0.0-dev.14
 
 These changes ship in `httpclient/v2.0.0-dev.14`.
