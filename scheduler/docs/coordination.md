@@ -14,7 +14,7 @@ With `TryLock` alone, a trigger that arrives mid-run is refused. `Exclusive` que
 
 ## Run coalescing across processes
 
-`Exclusive` runs at most one cycle at a time per app instance, across every entry point. Entry points include the daemon's tick and a subcommand that an operator or an external scheduler runs with `docker exec`. A request that arrives during a run does not wait. It records a rerun request in a counter file and returns at once, and the active runner runs the queued request when its current run finishes.
+`Exclusive` runs at most one cycle at a time per app instance, across every entry point. Entry points include the daemon's tick and a subcommand that an operator or an external scheduler runs with `docker exec`. A request that arrives during a run does not wait. It records a rerun request in a counter file and returns at once, and the active runner runs the queued request when its current run finishes. A request checks the lock and records itself under the counter file's lock, which the runner also holds for its last check before it releases the cycle lock, so a recorded request is never left behind a released lock.
 
 The queue holds 1 request by default, set with `WithQueueCapacity`. Requests beyond it are discarded, because the queued rerun already starts after they arrived.
 
@@ -42,11 +42,10 @@ default:
 }
 ```
 
-`OutcomeQueued` and `OutcomeDiscarded` are success for the requesting process, so it can log and exit 0. `Run` also answers `OutcomeQueued` when it takes the lock on its second look and finds that the holder which just released it has already run its request. The outcome stays meaningful beside an error:
+`OutcomeQueued` and `OutcomeDiscarded` are success for the requesting process, so it can log and exit 0. The outcome stays meaningful beside an error:
 
 - `OutcomeRan` or `OutcomeRanQueued` with an error means the job ran. The error joins the job's own errors across reruns and any lock or queue failure met from acquiring the lock through the last queue check, so a job that succeeded can still come back with a queue file's `*Error`.
 - `OutcomeNone` with an error means the lock or queue file failed, and nothing ran or queued.
-- `OutcomeQueued` with an error means the request was recorded but the check after it failed. The queued request still stands.
 
 A lock, queue or slot file failure is an `*Error`. Its message names the operation and the operating system's reason, never the file's path, and `errors.Is(err, fs.ErrNotExist)` still matches the cause. A `TryLock`, `SlotFile.Mutate` or `Stamp.Record` failure keeps the `*fs.PathError` whole, for `errors.As`, since its path is the one you passed. An `Exclusive` failure names its file, `cycle.lock` or `cycle.queued`, in the operation and keeps only the errno, since Exclusive built that path itself.
 
@@ -59,7 +58,7 @@ The directory must exist. Both files stay in it for good, because deleting a loc
 Three rules are deliberate. A deferred request stays in the counter for the next run. Only a crash or an I/O failure that tears the counter write can drop it, and the next scheduled run then covers that demand.
 
 - A failed run does not stop queued demand. Each queued request is owed a run, succeed or fail, up to the rerun cap below.
-- `WithGate(func() bool)` puts your shutdown signal, usually a check of the shutdown context's `Err`, in front of every run start. A closed gate makes a first run return `OutcomeGated`, and queued demand behind it is deferred. A run in flight is never interrupted. The gate is checked right before each new run starts, after any wait for the counter file, and requests still queue while it is closed. A start it refuses leaves its request queued.
+- `WithGate(func() bool)` puts your shutdown signal, usually a check of the shutdown context's `Err`, in front of every run start. A closed gate makes a first run return `OutcomeGated`, and queued demand behind it is deferred. A run in flight is never interrupted. The gate is checked as each run start is decided, inside the counter file's lock and after any wait for it, so it must return at once and must not call the `Exclusive`. Requests still queue while it is closed.
 - One holder runs at most 8 queued reruns per acquisition. Past that cap it stops and defers the rest, so a constant stream of triggers cannot hold one runner forever.
 
 ## Log lines

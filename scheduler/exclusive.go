@@ -23,11 +23,10 @@ const (
 
 // Outcome reports what an Exclusive.Run or RunOrSkip call did with the
 // request. It stays meaningful alongside a non-nil error: check the error
-// first, then the outcome — OutcomeRan with an error means the job ran and
-// failed, OutcomeNone with an error means an infrastructure failure prevented
-// the request from running or queueing at all, and OutcomeQueued with an
-// error means the request WAS recorded but the post-enqueue re-probe failed
-// (the queued demand still stands; a current or next runner consumes it).
+// first, then the outcome — OutcomeRan with an error means the job ran, and
+// the error joins its failures with any lock or counter failure met around
+// it; OutcomeNone with an error means an infrastructure failure prevented the
+// request from running or queueing at all.
 type Outcome int
 
 const (
@@ -37,16 +36,13 @@ const (
 	OutcomeNone Outcome = iota
 	// OutcomeRan means this call acquired the cycle lock and ran the job.
 	OutcomeRan
-	// OutcomeRanQueued means this call ran at least one queued rerun request:
-	// on top of its own run, or after its re-probe found its own request
-	// already run.
+	// OutcomeRanQueued means this call ran the job and then executed at least
+	// one queued rerun request on top of it.
 	OutcomeRanQueued
 	// OutcomeQueued means a cycle was already in flight, so this request was
 	// queued; the active runner executes it when the current run finishes (or,
-	// if that runner retires at its rerun cap, the next run to acquire the
-	// lock satisfies it). It is also the answer of a Run that wins the lock on
-	// its re-probe and finds that the runner which just released it has
-	// already run its request.
+	// if that runner retires at its rerun cap or a closed gate, the next run
+	// to acquire the lock satisfies it).
 	OutcomeQueued
 	// OutcomeDiscarded means a cycle was in flight and the rerun queue was
 	// already full; the request was dropped because the queued rerun(s)
@@ -56,9 +52,8 @@ const (
 	// mode (RunOrSkip): the tick was dropped without queueing.
 	OutcomeSkipped
 	// OutcomeGated means the run gate (WithGate) was closed when the runner
-	// was about to start the job: nothing ran, and the queue keeps the demand
-	// it held (a request this call had already queued on the re-probe path
-	// stays queued; the next run satisfies it).
+	// was about to start the job: nothing ran, and the queue counter was left
+	// untouched.
 	OutcomeGated
 )
 
@@ -88,9 +83,8 @@ func (o Outcome) String() string {
 }
 
 // maxCoalescedReruns caps how many queued rerun requests one holder executes
-// per acquisition (across its consume loops and post-release handoffs) before
-// retiring, so a relentless trigger source cannot pin a single holder
-// re-acquiring and rerunning indefinitely. Demand still pending at the cap
+// per acquisition before retiring, so a relentless trigger source cannot pin
+// a single holder rerunning indefinitely. Demand still pending at the cap
 // stays recorded in the counter file and is satisfied by the next run to
 // acquire the lock.
 const maxCoalescedReruns = 8
@@ -102,26 +96,20 @@ type ExclusiveOption func(*Exclusive)
 // running (the default is 1, the single-slot coalescing model: one queued
 // rerun satisfies all demand that arrived before it starts). Each queued
 // request is consumed by exactly one rerun, so a capacity of n allows up to n
-// back-to-back reruns to accumulate. A value below 1 is treated as 1.
+// back-to-back reruns to accumulate. A value below 1 is treated as 1, and the
+// last option wins.
 func WithQueueCapacity(n int) ExclusiveOption {
-	return func(e *Exclusive) {
-		if n >= 1 {
-			e.capacity = n
-		}
-	}
+	return func(e *Exclusive) { e.capacity = max(n, 1) }
 }
 
-// WithGate installs a pre-run gate consulted every time the runner is about
-// to START the job: on acquisition, before each queued rerun, and before each
-// post-release handoff. It is consulted after the counter step that comes
-// before each start, which can wait on another process, so a gate that
-// closes during that wait still stops the start, and the request the step
-// took stays queued. A false return stops runs from starting — an initial
-// run is skipped (OutcomeGated) and queued demand is deferred to the next run
-// — while the in-flight run is never interrupted. Wire it to the composition
-// root's shutdown signal (typically the shutdown context's Err) so a
-// stop request is never followed by a fresh run. Requests are still recorded
-// while the gate is closed: the gate decides what runs, not what queues.
+// WithGate installs a pre-run gate consulted each time the runner is about
+// to START the job: on acquisition and before each queued rerun. It runs
+// inside the counter file's transaction, after any wait for that file, so it
+// must return at once and must not call the Exclusive. A false return skips
+// an initial run (OutcomeGated) and defers queued demand to the next run; a
+// run in flight is never interrupted. Wire it to the shutdown signal
+// (typically the shutdown context's Err). Requests are still recorded while
+// the gate is closed: the gate decides what runs, not what queues.
 func WithGate(gate func() bool) ExclusiveOption {
 	return func(e *Exclusive) { e.gate = gate }
 }
@@ -194,53 +182,13 @@ func (e *Exclusive) tryLock() (*Lock, bool, error) {
 
 // Run executes job under the cycle lock, queueing the request when a run is
 // already in flight — queue mode, for a demand-driven caller whose request must
-// be satisfied by a run that starts after it arrived. Each Outcome constant
-// documents when it is returned; Queued and Discarded are success for the
-// requesting process, so log-and-exit-0 is the intended behavior. The error is
-// the job's own, joined across reruns, or the infrastructure error that stopped
-// the request being recorded. A failed run does not stop queued demand: every
-// queued request is owed a run, succeed or fail, bounded by the rerun cap. A
-// panic in job or the gate releases the cycle lock and then propagates; every
-// request not yet run stays queued for the next run.
+// be met by a run that starts after it arrived. Queued and Discarded are
+// success for the requester (log and exit 0). The error joins the job's own
+// across reruns with any lock or counter failure. Every queued request is owed
+// a run, succeed or fail, up to the rerun cap. A panic in job or the gate
+// releases the cycle lock and propagates; requests not yet run stay queued.
 func (e *Exclusive) Run(job func() error) (Outcome, error) {
-	lock, ok, err := e.tryLock()
-	if err != nil {
-		return OutcomeNone, err
-	}
-	if ok {
-		return e.runHolding(lock, startFresh, job)
-	}
-
-	before, err := e.mutateQueue(func(n int) int {
-		if n >= e.queueCapacity() {
-			return n
-		}
-		return n + 1
-	})
-	if err != nil {
-		return OutcomeNone, err
-	}
-	if before >= e.queueCapacity() {
-		e.log().Info("cycle lock busy; rerun already queued; discarding request",
-			"pending", before, "capacity", e.queueCapacity())
-		return OutcomeDiscarded, nil
-	}
-
-	// Re-probe: the runner may have finished between the failed TryLock and
-	// the enqueue, in which case nobody is left to consume the request until
-	// the next tick. Taking the lock now turns this requester into the runner
-	// serving its own demand; a busy lock means an active runner whose
-	// end-of-job consume loop (or post-release re-check) picks the request up.
-	relock, ok, err := e.tryLock()
-	if err != nil {
-		return OutcomeQueued, err
-	}
-	if !ok {
-		e.log().Info("cycle lock busy; queued rerun request",
-			"pending", before+1, "capacity", e.queueCapacity())
-		return OutcomeQueued, nil
-	}
-	return e.runHolding(relock, startReprobe, job)
+	return e.run(job, true)
 }
 
 // RunOrSkip executes job under the cycle lock, skipping when a run is already in
@@ -250,15 +198,7 @@ func (e *Exclusive) Run(job func() error) (Outcome, error) {
 // its interval) and returns OutcomeSkipped. When the lock is free it behaves
 // exactly like Run's acquired path, queued reruns and panics included.
 func (e *Exclusive) RunOrSkip(job func() error) (Outcome, error) {
-	lock, ok, err := e.tryLock()
-	if err != nil {
-		return OutcomeNone, err
-	}
-	if !ok {
-		e.log().Warn("cycle lock busy; skipping tick")
-		return OutcomeSkipped, nil
-	}
-	return e.runHolding(lock, startFresh, job)
+	return e.run(job, false)
 }
 
 // Pending reports the number of currently queued rerun requests. It is
@@ -267,194 +207,175 @@ func (e *Exclusive) Pending() (int, error) {
 	return e.mutateQueue(func(n int) int { return n })
 }
 
-// startKind names the counter step that comes before a start of the job,
-// which depends on how the holder came to start it.
-type startKind int
+// run is Run in queue mode and RunOrSkip otherwise: acquire, then the held
+// runs.
+func (e *Exclusive) run(job func() error, queue bool) (Outcome, error) {
+	lock, out, err := e.acquire(queue)
+	if lock == nil {
+		return out, err
+	}
+	out, runErr := e.runHolding(lock, job)
+	return out, errors.Join(err, runErr)
+}
 
-const (
-	// startFresh: the lock was free on first probe. Any pre-existing queued
-	// count is demand orphaned by a crash or a lost post-release race, which the
-	// run about to start satisfies, so it is cleared with a warning.
-	startFresh startKind = iota
-	// startReprobe: the requester enqueued, then won the lock on the re-probe.
-	// It takes one entry silently: the run about to start IS that request. An
-	// empty counter means the runner that released the lock already ran it.
-	startReprobe
-	// startHandoff: the runner released, noticed a request that slipped in
-	// behind its final consume check, and re-acquired. Consumed as a live rerun.
-	startHandoff
-	// startRerun: the holder takes the next queued request after a run in the
-	// same held stretch.
-	startRerun
-)
+// entry is acquire's decision, made inside the counter transaction and acted
+// on after it, so no line is logged while the counter file is locked.
+type entry struct {
+	lock    *Lock
+	lockErr error
+	out     Outcome
+	count   int // the counter the decision read; -1 without one
+	decided bool
+}
 
-// runHolding drives the holder side: held stretches (see holdCycle), each
-// followed by the post-release re-check that closes the
-// enqueue-after-final-check race. lock must be held; runHolding releases it.
-// A shared rerun budget spans the whole call, so an exhausted budget retires
-// the holder rather than re-acquiring, deferring the remaining demand to the
-// next run. Errors are joined; the Outcome reflects what actually ran.
-func (e *Exclusive) runHolding(lock *Lock, kind startKind, job func() error) (Outcome, error) {
+// acquire takes the cycle lock, or settles a request the busy lock refuses:
+// queued in queue mode while there is room, discarded when the queue is
+// full, skipped in skip mode. It decides inside a counter transaction, which
+// a holder also takes for its last check and its release (see next), so a
+// request recorded behind a busy lock is always seen by the run in flight.
+// Taking the lock clears the counter, which the run about to start satisfies.
+// Without a usable counter the decision rests on the lock alone: a run can
+// start, a request cannot be recorded. A nil lock comes with its Outcome.
+func (e *Exclusive) acquire(queue bool) (*Lock, Outcome, error) {
+	var d entry
+	_, err := e.mutateQueue(func(n int) int { return e.decide(&d, queue, n) })
+	if !d.decided {
+		e.decide(&d, queue, -1)
+	}
+	switch {
+	case d.lockErr != nil:
+		return nil, OutcomeNone, errors.Join(err, d.lockErr)
+	case d.lock != nil:
+		if d.count > 0 && err == nil {
+			e.log().Warn("stale queued-run marker cleared at startup",
+				"pending", d.count)
+		}
+		return d.lock, OutcomeRan, err
+	case d.out == OutcomeQueued && err != nil:
+		return nil, OutcomeNone, err
+	}
+	switch d.out {
+	case OutcomeQueued:
+		e.log().Info("cycle lock busy; queued rerun request",
+			"pending", d.count+1, "capacity", e.queueCapacity())
+	case OutcomeDiscarded:
+		e.log().Info("cycle lock busy; rerun already queued; discarding request",
+			"pending", d.count, "capacity", e.queueCapacity())
+	case OutcomeSkipped:
+		e.log().Warn("cycle lock busy; skipping tick")
+	case OutcomeGated:
+		e.log().Info("cycle gate closed; skipping run")
+	}
+	return nil, d.out, err
+}
+
+// decide is acquire's decision on counter n, or on the lock alone when n is
+// negative, and answers the counter to store. A lock it takes is released
+// again unless the run goes ahead, also when the gate panics.
+func (e *Exclusive) decide(d *entry, queue bool, n int) int {
+	d.decided, d.count = true, n
+	l, ok, err := e.tryLock()
+	switch {
+	case err != nil:
+		d.lockErr = err
+	case ok:
+		defer func() {
+			if d.lock == nil {
+				l.Unlock()
+			}
+		}()
+		if !e.gateOpen() {
+			d.out = OutcomeGated
+			return n
+		}
+		d.lock = l
+		return 0
+	case !queue:
+		d.out = OutcomeSkipped
+	case n < 0:
+		// No counter to record the request in: OutcomeNone.
+	case n >= e.queueCapacity():
+		d.out = OutcomeDiscarded
+	default:
+		d.out = OutcomeQueued
+		return n + 1
+	}
+	return n
+}
+
+// holding is the cycle lock a runner holds, released once.
+type holding struct{ lock *Lock }
+
+func (h *holding) release() {
+	if h.lock != nil {
+		h.lock.Unlock()
+		h.lock = nil
+	}
+}
+
+// runHolding runs job under lock, then one queued rerun at a time while the
+// gate is open and the rerun budget lasts, each taken in the transaction that
+// would otherwise release the lock (see next). It releases the lock, also
+// when the job or the gate panics. Errors are joined; the Outcome reflects
+// what actually ran.
+func (e *Exclusive) runHolding(lock *Lock, job func() error) (Outcome, error) {
+	h := &holding{lock: lock}
+	defer h.release()
+	outcome := OutcomeRan
 	var errs []error
-	st := &runState{budget: maxCoalescedReruns}
-	for {
-		gated, holdErr := e.holdCycle(lock, kind, job, st)
-		if holdErr != nil {
-			errs = append(errs, holdErr)
+	for attempt := 1; ; attempt++ {
+		if err := job(); err != nil {
+			errs = append(errs, err)
 		}
-		if gated && st.runs == 0 {
-			e.log().Info("cycle gate closed; skipping run")
-			return OutcomeGated, errors.Join(errs...)
-		}
-
-		relock, again, reErr := e.reacquireForPending(st)
-		if reErr != nil {
-			errs = append(errs, reErr)
+		again, err := e.next(h, attempt <= maxCoalescedReruns)
+		if err != nil {
+			errs = append(errs, err)
 		}
 		if !again {
-			break
+			return outcome, errors.Join(errs...)
 		}
-		lock, kind = relock, startHandoff
-	}
-	return st.outcome(), errors.Join(errs...)
-}
-
-// runState carries one Run/RunOrSkip call's holder-side accounting: the
-// remaining rerun budget and the starts of the job.
-type runState struct {
-	budget int
-	runs   int
-}
-
-// attempt is the 1-based ordinal of the queued rerun that was just charged
-// against the budget, for log attribution, and 0 before any.
-func (st *runState) attempt() int { return maxCoalescedReruns - st.budget }
-
-// outcome answers what the call's starts add up to. A call with no start
-// re-probed onto a request the previous runner had already run.
-func (st *runState) outcome() Outcome {
-	switch {
-	case st.attempt() > 0:
-		return OutcomeRanQueued
-	case st.runs > 0:
-		return OutcomeRan
-	default:
-		return OutcomeQueued
+		outcome = OutcomeRanQueued
+		e.log().Info("running queued cycle request", "attempt", attempt)
 	}
 }
 
-// reacquireForPending is runHolding's post-release re-check: a request
-// enqueued between the consume loop's last empty read and the Unlock would
-// otherwise sit until the next tick, so if demand is pending and the lock is
-// still free, the holder takes it back for a handoff stretch. A busy lock
-// means another runner owns the demand now. Two conditions retire the
-// holder instead, deferring the demand — it stays in the counter file and the
-// next run to take the lock satisfies it — each logged exactly once, here:
-// the gate closed, or the rerun budget ran out.
-func (e *Exclusive) reacquireForPending(st *runState) (relock *Lock, again bool, err error) {
-	pending, err := e.Pending()
-	if err != nil || pending == 0 {
-		return nil, false, err
-	}
-	switch {
-	case !e.gateOpen():
-		e.log().Info("cycle gate closed; deferring queued demand",
-			"pending", pending)
-	case st.budget <= 0:
-		e.log().Warn("rerun cap reached; deferring queued demand",
-			"pending", pending, "cap", maxCoalescedReruns)
-	default:
-		l, ok, lockErr := e.tryLock()
-		if lockErr != nil {
-			return nil, false, lockErr
+// next ends a run inside one counter transaction: with a request queued, an
+// open gate and rerun budget left it takes the request, and otherwise it
+// releases the cycle lock. A requester checks the lock and records its
+// request inside the same transaction (see acquire), so it either lands
+// before this check or finds the lock free. Demand left at a closed gate or
+// at the budget is logged once and waits for the next run. A counter
+// failure releases the lock and ends the call.
+func (e *Exclusive) next(h *holding, mayRerun bool) (again bool, err error) {
+	var deferred int
+	var gated bool
+	_, err = e.mutateQueue(func(n int) int {
+		switch {
+		case n == 0:
+		case !mayRerun:
+			deferred = n
+		case !e.gateOpen():
+			deferred, gated = n, true
+		default:
+			again = true
+			return n - 1
 		}
-		if !ok {
-			return nil, false, nil
-		}
-		return l, true, nil
-	}
-	return nil, false, nil
-}
-
-// holdCycle performs one held stretch and releases lock, also when the job
-// or the gate panics. It starts the job as kind, then once per queued
-// rerun, for as long as claim lets each start. gated reports that the gate
-// refused the stretch's last start.
-func (e *Exclusive) holdCycle(lock *Lock, kind startKind, job func() error, st *runState) (gated bool, err error) {
-	defer lock.Unlock()
-	var errs []error
-	for ; ; kind = startRerun {
-		start, closed, claimErr := e.claim(kind, st)
-		if claimErr != nil {
-			errs = append(errs, claimErr)
-		}
-		if !start {
-			return closed, errors.Join(errs...)
-		}
-		if jobErr := job(); jobErr != nil {
-			errs = append(errs, jobErr)
-		}
-	}
-}
-
-// claim runs the counter step for a start of kind, then decides whether the
-// job starts. The step can wait on another process for the counter file, so
-// the gate is consulted only after it; a gate that refuses or panics gives
-// back what the step took. A re-probe, handoff or rerun that finds the
-// counter empty starts nothing, since no demand is left, and a handoff or
-// rerun past the budget does not touch the counter. A failed step is
-// returned and takes nothing: a fresh, re-probe or handoff start still goes
-// ahead, since its lock was won for demand, and a rerun ends the stretch.
-func (e *Exclusive) claim(kind startKind, st *runState) (start, gated bool, err error) {
-	queued := kind == startHandoff || kind == startRerun
-	if queued && st.budget <= 0 {
-		return false, false, nil
-	}
-	var took int
-	if kind == startFresh {
-		took, err = e.mutateQueue(func(int) int { return 0 })
-	} else {
-		took, err = e.mutateQueue(func(n int) int { return max(n-1, 0) })
-		took = min(took, 1)
-	}
-	switch {
-	case err != nil && kind == startRerun:
-		return false, false, err
-	case err != nil:
-		took = 0 // the step may have left the counter as it was
-	case kind != startFresh && took == 0:
-		return false, false, nil
-	}
-	defer func() {
-		if !start {
-			err = errors.Join(err, e.giveBack(took))
-		}
-	}()
-	if !e.gateOpen() {
-		return false, true, err
-	}
-	switch {
-	case queued:
-		st.budget--
-		e.log().Info("running queued cycle request", "attempt", st.attempt())
-	case kind == startFresh && took > 0:
-		e.log().Warn("stale queued-run marker cleared at startup",
-			"pending", took)
-	}
-	st.runs++
-	return true, false, err
-}
-
-// giveBack returns n requests that a refused start took to the counter,
-// without raising it past the queue capacity.
-func (e *Exclusive) giveBack(n int) error {
-	if n == 0 {
-		return nil
-	}
-	_, err := e.mutateQueue(func(cur int) int {
-		return max(cur, min(cur+n, e.queueCapacity()))
+		h.release()
+		return n
 	})
-	return err
+	if err != nil {
+		h.release()
+		return false, err
+	}
+	switch {
+	case gated:
+		e.log().Info("cycle gate closed; deferring queued demand",
+			"pending", deferred)
+	case deferred > 0:
+		e.log().Warn("rerun cap reached; deferring queued demand",
+			"pending", deferred, "cap", maxCoalescedReruns)
+	}
+	return again, nil
 }
 
 // mutateQueue applies fn to the queued-request counter and returns the count
@@ -476,11 +397,13 @@ func (e *Exclusive) mutateQueue(fn func(int) int) (before int, err error) {
 	return parseCount(string(raw)), derivedFault(err, ExclusiveQueueName)
 }
 
-// parseCount interprets the queue counter's content, treating anything
-// unreadable (empty file, torn write, garbage) as zero.
+// parseCount interprets the queue counter's content: a count and its
+// newline, as mutateQueue writes it. Anything else (empty file, torn write,
+// garbage) reads as zero.
 func parseCount(raw string) int {
-	n, err := strconv.Atoi(strings.TrimSpace(raw))
-	if err != nil || n < 0 {
+	digits, whole := strings.CutSuffix(raw, "\n")
+	n, err := strconv.Atoi(digits)
+	if !whole || err != nil || n < 0 {
 		return 0
 	}
 	return n
