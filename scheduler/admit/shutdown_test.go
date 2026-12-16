@@ -212,6 +212,84 @@ func TestBodyPanicThroughTouch(t *testing.T) {
 	})
 }
 
+// lockHold holds a queue's lock from inside its second NewID call, made by
+// the Reserve that hold starts, until open. Its cleanup opens the gate and
+// joins that Reserve, so a failing test leaves no goroutine behind.
+type lockHold struct {
+	n        int
+	entered  chan struct{} // the holding Reserve is in NewID
+	gate     chan struct{}
+	open     func()
+	reserved chan error    // the holding Reserve's answer
+	left     chan struct{} // closed once the holding Reserve returned
+}
+
+func newLockHold(t *testing.T) *lockHold {
+	h := &lockHold{entered: make(chan struct{}), gate: make(chan struct{}), reserved: make(chan error, 1), left: make(chan struct{})}
+	h.open = sync.OnceFunc(func() { close(h.gate) })
+	t.Cleanup(func() {
+		h.open()
+		select {
+		case <-h.left:
+		case <-time.After(10 * time.Second):
+			t.Error("the holding Reserve did not return once the gate opened")
+		}
+	})
+	return h
+}
+
+// newID is the queue's Config.NewID.
+func (h *lockHold) newID() admit.ID {
+	h.n++
+	if h.n == 2 {
+		close(h.entered)
+		<-h.gate
+	}
+	return admit.ID("id-" + strconv.Itoa(h.n))
+}
+
+// hold starts the holding Reserve and waits until it holds the lock. The
+// queue must have made its first NewID call already.
+func (h *lockHold) hold(t *testing.T, q *admit.Queue[string]) {
+	t.Helper()
+	go func() {
+		defer close(h.left)
+		_, _, _, err := q.Reserve("held")
+		h.reserved <- err
+	}()
+	select {
+	case <-h.entered:
+	case <-h.left:
+		t.Fatal("the holding Reserve returned before it reached NewID")
+	case <-time.After(10 * time.Second):
+		t.Fatal("the holding Reserve did not reach NewID")
+	}
+}
+
+// within fails the test unless c is ready within ten seconds.
+func within[T any](t *testing.T, c <-chan T, what string) T {
+	t.Helper()
+	select {
+	case v := <-c:
+		return v
+	case <-time.After(10 * time.Second):
+		t.Fatal(what)
+		panic("unreachable")
+	}
+}
+
+// waitWithin is wait bounded by ten seconds.
+func waitWithin(t *testing.T, q *admit.Queue[string], id admit.ID) admit.View[string] {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	v, err := q.Wait(ctx, id)
+	if err != nil {
+		t.Fatalf("Wait(%s): %v", id, err)
+	}
+	return v
+}
+
 // TestTheBodysEndStopsBeforeTheLock pins the body's end as its own stop,
 // made before the queue's lock: a body that returns while another call
 // holds that lock keeps its result, even when Run's context ends before
@@ -219,49 +297,44 @@ func TestBodyPanicThroughTouch(t *testing.T) {
 // on a goroutine blocked on a mutex.
 func TestTheBodysEndStopsBeforeTheLock(t *testing.T) {
 	release := make(chan struct{})
+	endBody := sync.OnceFunc(func() { close(release) })
 	bodyCtx := make(chan context.Context, 1)
-	inNewID, gate := make(chan struct{}), make(chan struct{})
-	openGate, endBody := sync.OnceFunc(func() { close(gate) }), sync.OnceFunc(func() { close(release) })
-	t.Cleanup(func() { openGate(); endBody() }) // a failure leaves no goroutine holding the lock
-	n := 0
+	h := newLockHold(t)
 	q := newQueue(t, admit.Config[string]{Finished: 1, Run: func(ctx context.Context, _ admit.ID, _ string) error {
 		bodyCtx <- ctx
 		<-release
 		return nil
-	}, NewID: func() admit.ID {
-		n++
-		if n == 2 { // the second Reserve holds the queue's lock here
-			close(inNewID)
-			<-gate
-		}
-		return admit.ID("id-" + strconv.Itoa(n))
-	}})
+	}, NewID: h.newID})
 	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	ran := running(ctx, q)
-	job := enqueue(t, q, "job")
-	body := <-bodyCtx
-	reserved := make(chan error, 1)
+	ran, left := make(chan error, 1), make(chan struct{})
 	go func() {
-		_, _, _, err := q.Reserve("held")
-		reserved <- err
+		defer close(left)
+		ran <- q.Run(ctx)
 	}()
-	<-inNewID
+	t.Cleanup(func() {
+		cancel()
+		h.open()
+		endBody()
+		select {
+		case <-left:
+		case <-time.After(10 * time.Second):
+			t.Error("Run did not return")
+		}
+	})
+	job := enqueue(t, q, "job")
+	body := within(t, bodyCtx, "the body did not start")
+	h.hold(t, q)
 	endBody()
-	select {
-	case <-body.Done():
-	case <-time.After(10 * time.Second):
-		t.Fatal("the body's end did not stop its context while the queue's lock was held")
-	}
+	within(t, body.Done(), "the body's end did not stop its context while the queue's lock was held")
 	cancel()
-	openGate()
-	if err := <-reserved; !errors.Is(err, admit.ErrShuttingDown) {
+	h.open()
+	if err := within(t, h.reserved, "the holding Reserve did not return"); !errors.Is(err, admit.ErrShuttingDown) {
 		t.Errorf("Reserve = %v, want ErrShuttingDown", err)
 	}
-	if v := wait(t, q, job.ID); v.State != admit.Done || v.Cause != 0 || v.Err != nil {
+	if v := waitWithin(t, q, job.ID); v.State != admit.Done || v.Cause != 0 || v.Err != nil {
 		t.Errorf("job ended %s cause %d %v, want done: its end came before the shutdown", stateName(v.State), v.Cause, v.Err)
 	}
-	if err := <-ran; err != nil {
+	if err := within(t, ran, "Run did not return"); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -270,33 +343,23 @@ func TestTheBodysEndStopsBeforeTheLock(t *testing.T) {
 // made before the queue's lock: a Cancel that gets the lock after done was
 // called finds the job already stopped, and the job keeps done's result.
 func TestTakesDoneStopsBeforeTheLock(t *testing.T) {
-	inNewID, gate := make(chan struct{}), make(chan struct{})
-	openGate := sync.OnceFunc(func() { close(gate) })
-	t.Cleanup(openGate) // a failure leaves no goroutine holding the lock
-	n := 0
-	q := newQueue(t, admit.Config[string]{Finished: 1, NewID: func() admit.ID {
-		n++
-		if n == 2 { // the second Reserve holds the queue's lock here
-			close(inNewID)
-			<-gate
-		}
-		return admit.ID("id-" + strconv.Itoa(n))
-	}})
+	h := newLockHold(t)
+	q := newQueue(t, admit.Config[string]{Finished: 1, NewID: h.newID})
 	job := enqueue(t, q, "job")
 	ctx, done := take(t, q, job.ID)
-	go func() { _, _, _, _ = q.Reserve("held") }()
-	<-inNewID
-	go done(nil)
-	select {
-	case <-ctx.Done():
-	case <-time.After(10 * time.Second):
-		t.Fatal("done did not stop the job's context while the queue's lock was held")
-	}
+	h.hold(t, q)
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		done(nil)
+	}()
+	within(t, ctx.Done(), "done did not stop the job's context while the queue's lock was held")
 	cancelled := make(chan bool, 1)
 	go func() { cancelled <- q.Cancel(job.ID) }()
-	openGate()
-	<-cancelled
-	if v := wait(t, q, job.ID); v.State != admit.Done || v.Cause != 0 {
+	h.open()
+	within(t, cancelled, "Cancel did not return once the gate opened")
+	within(t, finished, "done did not return once the gate opened")
+	if v := waitWithin(t, q, job.ID); v.State != admit.Done || v.Cause != 0 {
 		t.Errorf("job ended %s cause %d, want done: done came before the Cancel", stateName(v.State), v.Cause)
 	}
 }
@@ -305,41 +368,28 @@ func TestTakesDoneStopsBeforeTheLock(t *testing.T) {
 // while the first is still on its way to the queue's lock, the second
 // returns at once and the job keeps the first call's error.
 func TestTakesFirstDoneCounts(t *testing.T) {
-	inNewID, gate := make(chan struct{}), make(chan struct{})
-	openGate := sync.OnceFunc(func() { close(gate) })
-	t.Cleanup(openGate) // a failure leaves no goroutine holding the lock
-	n := 0
-	q := newQueue(t, admit.Config[string]{Finished: 1, NewID: func() admit.ID {
-		n++
-		if n == 2 { // the second Reserve holds the queue's lock here
-			close(inNewID)
-			<-gate
-		}
-		return admit.ID("id-" + strconv.Itoa(n))
-	}})
+	h := newLockHold(t)
+	q := newQueue(t, admit.Config[string]{Finished: 1, NewID: h.newID})
 	job := enqueue(t, q, "job")
 	ctx, done := take(t, q, job.ID)
-	go func() { _, _, _, _ = q.Reserve("held") }()
-	<-inNewID
+	h.hold(t, q)
 	first := errors.New("first")
-	go done(first)
-	select { // the first call has claimed the job and stopped its context
-	case <-ctx.Done():
-	case <-time.After(10 * time.Second):
-		t.Fatal("the first done call did not stop the job's context while the queue's lock was held")
-	}
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		done(first)
+	}()
+	// The first call has claimed the job and stopped its context.
+	within(t, ctx.Done(), "the first done call did not stop the job's context while the queue's lock was held")
 	second := make(chan struct{})
 	go func() {
+		defer close(second)
 		done(nil)
-		close(second)
 	}()
-	select {
-	case <-second:
-	case <-time.After(10 * time.Second):
-		t.Fatal("a second done call waited for the queue's lock")
-	}
-	openGate()
-	if v := wait(t, q, job.ID); v.State != admit.Failed || !errors.Is(v.Err, first) {
+	within(t, second, "a second done call waited for the queue's lock")
+	h.open()
+	within(t, finished, "the first done call did not return once the gate opened")
+	if v := waitWithin(t, q, job.ID); v.State != admit.Failed || !errors.Is(v.Err, first) {
 		t.Errorf("job ended %s %v, want failed with the first done call's error", stateName(v.State), v.Err)
 	}
 }

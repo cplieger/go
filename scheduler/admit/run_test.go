@@ -652,10 +652,12 @@ func TestSnapshotAndTouch(t *testing.T) {
 // running and calls in flight; run it with -race.
 func TestShutdownRacesEveryCall(t *testing.T) {
 	for range 50 {
-		started := make(chan struct{})
+		started, exit := make(chan struct{}), make(chan struct{})
 		q := newQueue(t, admit.Config[string]{Finished: 8, Run: func(ctx context.Context, _ admit.ID, j string) error {
-			if j == "body" {
+			if j == "body" { // runs until every call and the shutdown are done
 				close(started)
+				<-exit
+				return nil
 			}
 			<-ctx.Done()
 			return nil
@@ -699,8 +701,12 @@ func TestShutdownRacesEveryCall(t *testing.T) {
 		inFlight.Wait() // every goroutine is past its first round before shutdown
 		cancel()
 		wg.Wait()
+		close(exit)
 		if err := <-ran; err != nil {
 			t.Fatal(err)
+		}
+		if v := wait(t, q, body.ID); v.State != admit.Cancelled || (v.Cause != admit.CauseCaller && v.Cause != admit.CauseShutdown) {
+			t.Fatalf("body ended %s cause %d, want cancelled by the Cancel or the shutdown", stateName(v.State), v.Cause)
 		}
 	}
 }
