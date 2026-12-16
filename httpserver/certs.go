@@ -176,7 +176,7 @@ func openCerts(ctx context.Context, cfg CertConfig, a *Authorities, o certOption
 	}
 	root, err := os.OpenRoot(cfg.Dir)
 	if err != nil {
-		return nil, err
+		return nil, fsError("httpserver: CertConfig.Dir does not open", err)
 	}
 	logger := orDefault(cfg.Logger)
 	c := &Certs{

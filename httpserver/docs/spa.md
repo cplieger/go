@@ -48,7 +48,14 @@ func routes(api http.Handler, errs httpserver.ErrorResponder) (http.Handler, err
 | `Errors` | The `ErrorResponder` every refusal goes through. Nil is `WriteError` |
 | `Logger` | Where the unbuilt warning goes. Nil is `slog.Default()` |
 
-`SPA` reads the manifest and every shell once, at start. Its error names the manifest entry, shell, `CSPAdd` value or page it refuses. The bundle is embedded at build time, so an error is a build defect, and the app fails its start on it.
+`SPA` reads the manifest and every shell once, at start. Its error names what it refuses by its place, counted from 1, and never by its value.
+
+- A listed file is numbered among all the manifest's `files` keys in sorted order.
+- An entry is numbered in `entries`, and a page in `Pages`.
+- A shell is named by the page that names it, such as "page 7's shell".
+- A refused `CSPAdd` directive is numbered among the keys in sorted order, and a refused source in its directive's list.
+
+A file that does not read keeps its errno or `io/fs` class when it has one, which `errors.Is` reads, and never its path. The bundle is embedded at build time, so an error is a build defect, and the app fails its start on it.
 
 ## The manifest
 
@@ -118,7 +125,7 @@ A `Page` has a `Name`, the route's name in the browser router, a `Pattern` and a
 - more than 256 pages or more than 8 distinct shells
 - a name that is empty, repeated, or not an ASCII identifier
 - a pattern that is not a valid `http.ServeMux` pattern, or names a method or a host
-- two patterns that `ServeMux` calls conflicting, because each matches a path the other does and neither is more specific, such as `/a/{x}` beside `/{y}/b` or one pattern twice. The error names both pages.
+- two patterns that `ServeMux` calls conflicting, because each matches a path the other does and neither is more specific, such as `/a/{x}` beside `/{y}/b` or one pattern twice. The error names both pages by their places in the table.
 - a shell that is not an `.html` file name at the bundle's root.
 
 `NewPageMatcher(pages, apiPrefix)` builds the matcher `SPA` uses. It refuses what `CheckPages` refuses, an `apiPrefix` that is not a clean literal path with no trailing slash, and a page whose pattern's literal part is at or under `apiPrefix`. `Match(target)` takes the escaped path and query as the client sent them. It answers a `PageMatch` holding the page's `Name` and its wildcard `Params`, or a `Redirect`.
@@ -135,7 +142,7 @@ default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; f
 
 `CSPAdd` may add `blob:` or `data:` to `img-src`, `font-src` and `media-src`, which then starts from `'self'`, and nothing else. `SPA` refuses another directive, another source, an empty list, and a source the directive already holds. `SPAPolicy(add)` returns the policy `SPA` writes for an addition, and the same refusal.
 
-Because the policy allows no inline script or style, `SPA` refuses at start a shell holding an inline `<script>` or `<style>` element, a `style` attribute, or an `on…` event-handler attribute such as `onload` or `onclick`, whose inline code the policy would also block. It also refuses a shell that ends inside a `<script>`, because a browser never runs a script that the end of the page closed.
+Because the policy allows no inline script or style, `SPA` refuses at start a shell holding an inline `<script>` or `<style>` element, a `style` attribute, or an `on…` event-handler attribute such as `onload` or `onclick`, whose inline code the policy would also block. It also refuses a shell that ends inside a `<script>`, because a browser never runs a script that the end of the page closed. `CheckShell`'s error names the element and the attribute it refuses, and `SPA` puts the shell's page in front, such as `httpserver: page 7's shell holds the event-handler attribute "onclick" on <button>`.
 
 The shell is read once, through `html.Parse` from `golang.org/x/net/html`, which implements the HTML5 tree-building algorithm, with scripting on. Only an element in the tree it builds counts. A tag inside a comment, inside the text of a `<title>`, `<textarea>`, `<noscript>` or `<script>`, or inside another attribute's value is no element, so `<!-- <button onclick="x"> -->`, `title="onclick"` and `data-on` pass. An element inside `<svg>` or `<math>` counts, including an `<svg>` `<script>` or `<style>`. Attribute names are matched case-insensitively. A `<script>` whose `type` is not a script type, such as `application/json` or `text/template`, is a data block that never runs, and it passes. The error names the shell, the element and the attribute. `CheckShell(body)` is that check, for a bundler to run before it writes a shell; its error names the element and the attribute, and the bundler adds the shell's name.
 

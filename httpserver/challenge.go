@@ -2,6 +2,7 @@ package httpserver
 
 import (
 	"net/http"
+	"strconv"
 	"strings"
 )
 
@@ -29,13 +30,13 @@ type Challenge struct {
 // first.
 func (c Challenge) String() string {
 	if !isToken(c.Scheme) {
-		panic("httpserver: challenge scheme " + quoteForPanic(c.Scheme) + " is not an HTTP token")
+		panic("httpserver: challenge Scheme is not an HTTP token")
 	}
 	var b strings.Builder
 	b.WriteString(c.Scheme)
 	for i, p := range c.Params {
 		if !isToken(p.Name) {
-			panic("httpserver: challenge param name " + quoteForPanic(p.Name) + " is not an HTTP token")
+			panic("httpserver: challenge Params[" + strconv.Itoa(i) + "].Name is not an HTTP token")
 		}
 		if err := checkQuotable(p.Value); err != nil {
 			panic("httpserver: challenge param " + p.Name + ": " + err.Error())
@@ -72,24 +73,6 @@ func checkQuotable(v string) error {
 		return &FieldValueError{Err: fe.Err, Offset: fe.Offset - 1}
 	}
 	return err
-}
-
-// quoteForPanic shows a programmer's bad scheme or name in a panic, escaped
-// so a control byte cannot reach the log raw.
-func quoteForPanic(s string) string {
-	var b strings.Builder
-	b.WriteByte('"')
-	for _, r := range s {
-		if r < ' ' || r == 0x7f || r == '"' || r == '\\' {
-			b.WriteString(`\x`)
-			b.WriteByte("0123456789abcdef"[r>>4&0xf])
-			b.WriteByte("0123456789abcdef"[r&0xf])
-			continue
-		}
-		b.WriteRune(r)
-	}
-	b.WriteByte('"')
-	return b.String()
 }
 
 // SetChallenge replaces h's WWW-Authenticate field with one line per

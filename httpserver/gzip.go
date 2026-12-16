@@ -60,10 +60,10 @@ func WithGzipSkip(skip func(*http.Request) bool) GzipOption {
 // neither form, or one holding a wildcard.
 func WithGzipTypes(types ...string) GzipOption {
 	set := make([]string, 0, len(types))
-	for _, t := range types {
+	for i, t := range types {
 		norm, ok := gzipTypeEntry(t)
 		if !ok {
-			panic(fmt.Sprintf("httpserver: WithGzipTypes entry %q is neither a type/subtype nor a +suffix", t))
+			panic(fmt.Sprintf("httpserver: WithGzipTypes types[%d] is neither a type/subtype nor a +suffix", i))
 		}
 		set = append(set, norm)
 	}

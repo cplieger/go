@@ -50,7 +50,7 @@ func surfaceProblems(ss []ProtocolSurface, i int, queryParams []string, forHTTP 
 	}
 	for j, o := range ss[:i] {
 		if s.Prefix != "" && o.Prefix != "" && (under(s.Prefix, o.Prefix) || under(o.Prefix, s.Prefix)) {
-			out = append(out, fmt.Sprintf("Prefix %q overlaps Surfaces[%d]'s %q", s.Prefix, j, o.Prefix))
+			out = append(out, fmt.Sprintf("Prefix overlaps Surfaces[%d]'s", j))
 		}
 	}
 	if !forHTTP {
@@ -59,9 +59,9 @@ func surfaceProblems(ss []ProtocolSurface, i int, queryParams []string, forHTTP 
 	if s.Refuse == nil {
 		out = append(out, "has a nil Refuse")
 	}
-	for _, c := range s.Credentials {
+	for k, c := range s.Credentials {
 		if !slices.Contains(queryParams, c) {
-			out = append(out, fmt.Sprintf("credential %q is not in CredentialNames.QueryParams", c))
+			out = append(out, fmt.Sprintf("Credentials[%d] is not in CredentialNames.QueryParams", k))
 		}
 	}
 	return out
@@ -74,13 +74,13 @@ func prefixProblem(p string) string {
 	case p == "":
 		return "has an empty Prefix"
 	case !strings.HasPrefix(p, "/"):
-		return fmt.Sprintf("Prefix %q does not start with /", p)
+		return "Prefix does not start with /"
 	case p == "/":
 		return `Prefix "/" matches no path`
 	case path.Clean(p) != p || !decodesClean(p):
-		return fmt.Sprintf("Prefix %q is not a clean path, escaped or decoded", p)
+		return "Prefix is not a clean path, escaped or decoded"
 	case escapesSeparator(p):
-		return fmt.Sprintf(`Prefix %q holds an encoded "/" or "\"`, p)
+		return `Prefix holds an encoded "/" or "\"`
 	}
 	return ""
 }

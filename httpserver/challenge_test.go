@@ -42,11 +42,11 @@ func TestChallenge_StringPanicsOnProgramErrors(t *testing.T) {
 		in   httpserver.Challenge
 		want string
 	}{
-		{"an empty scheme", httpserver.Challenge{}, "scheme"},
-		{"a scheme with a space", httpserver.Challenge{Scheme: "Bear er"}, "scheme"},
-		{"a scheme with an LF", httpserver.Challenge{Scheme: "Bear\ner"}, "scheme"},
-		{"a param name with a CR", httpserver.Challenge{Scheme: "Bearer", Params: []httpserver.AuthParam{{Name: "re\ralm", Value: "x"}}}, "param name"},
-		{"a param name with a quote", httpserver.Challenge{Scheme: "Bearer", Params: []httpserver.AuthParam{{Name: `re"alm`, Value: "x"}}}, "param name"},
+		{"an empty scheme", httpserver.Challenge{}, "Scheme"},
+		{"a scheme with a space", httpserver.Challenge{Scheme: "Bear er"}, "Scheme"},
+		{"a scheme with an LF", httpserver.Challenge{Scheme: "Bear\ner"}, "Scheme"},
+		{"a param name with a CR", httpserver.Challenge{Scheme: "Bearer", Params: []httpserver.AuthParam{{Name: "re\ralm", Value: "x"}}}, "Params[0].Name"},
+		{"a param name with a quote", httpserver.Challenge{Scheme: "Bearer", Params: []httpserver.AuthParam{{Name: `re"alm`, Value: "x"}}}, "Params[0].Name"},
 		{"a value with a CR", httpserver.Challenge{Scheme: "Bearer", Params: []httpserver.AuthParam{{Name: "realm", Value: "a\rb"}}}, "control"},
 		{"a value with an invisible rune", httpserver.Challenge{Scheme: "Bearer", Params: []httpserver.AuthParam{{Name: "realm", Value: "a\u200bb"}}}, "invisible"},
 	}

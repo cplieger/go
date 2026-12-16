@@ -3,7 +3,6 @@ package httpserver
 import (
 	"container/heap"
 	"errors"
-	"fmt"
 	"math"
 	"net/http"
 	"strconv"
@@ -91,13 +90,13 @@ func NewKeyedRateLimiter(c KeyedRate) (*KeyedRateLimiter, error) {
 	}
 	var errs []error
 	if c.Burst < 1 || c.Burst > 10_000 {
-		errs = append(errs, fmt.Errorf("KeyedRate.Burst %d is outside 1 to 10000", c.Burst))
+		errs = append(errs, errors.New("KeyedRate.Burst is outside 1 to 10000"))
 	}
 	if c.Interval < time.Millisecond || c.Interval > time.Hour {
-		errs = append(errs, fmt.Errorf("KeyedRate.Interval %v is outside 1ms to 1h", c.Interval))
+		errs = append(errs, errors.New("KeyedRate.Interval is outside 1ms to 1h"))
 	}
 	if c.MaxKeys < 16 || c.MaxKeys > 1_000_000 {
-		errs = append(errs, fmt.Errorf("KeyedRate.MaxKeys %d is outside 16 to 1000000", c.MaxKeys))
+		errs = append(errs, errors.New("KeyedRate.MaxKeys is outside 16 to 1000000"))
 	}
 	if err := errors.Join(errs...); err != nil {
 		return nil, err
