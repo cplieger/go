@@ -161,10 +161,11 @@ func requestIDOf(r *http.Request) (out *http.Request, id string) {
 
 // runID mints a Keyed request's own id before its claim, since a kept body
 // keeps its run's id and an inbound one is the caller's to choose; the
-// INFO line joins it to the inbound id an access log names.
+// INFO line joins it to the inbound id an access log names, which it
+// carries only as the attribute client_request_id, never in its message.
 func (a *API) runID(r *http.Request, ep *Endpoint, inbound string) (out *http.Request, id string) {
 	id = httpserver.NewRequestID()
-	a.log().InfoContext(r.Context(), "httpwire: a Keyed request runs under its own request id", "row", ep.Name, "request_id", id, "inbound_request_id", inbound)
+	a.log().InfoContext(r.Context(), "httpwire: a Keyed request runs under its own request id", "row", ep.Name, "request_id", id, "client_request_id", inbound)
 	return r.WithContext(httpserver.WithRequestID(r.Context(), id)), id
 }
 

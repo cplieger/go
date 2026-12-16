@@ -2,6 +2,12 @@
 
 This page lists, newest first, the steps each change to httpwire asks of you. To see the steps between two pins, run `git diff httpwire/v1.0.0-dev.<old>..httpwire/v1.0.0-dev.<new> -- httpwire/docs/migrating.md`.
 
+## A Keyed run's log line names the client's id client_request_id
+
+### Operations
+
+1. The INFO line a `Keyed` request logs, "httpwire: a Keyed request runs under its own request id", names the inbound id the access log shows as `client_request_id`, in place of `inbound_request_id`. Update any log query that joins a `Keyed` write's access line to its run by that attribute.
+
 ## The binder reads every member encoding/json writes
 
 ### Wire

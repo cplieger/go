@@ -1,7 +1,9 @@
 package httpwire_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
@@ -43,7 +45,7 @@ func TestAKeyedRunMintsItsRequestID(t *testing.T) {
 		if ans, ok := kf.store.lastConfirm(); !ok || ans.RunID != run {
 			t.Errorf("the kept RunID %q (confirmed %v), want the answer's X-Request-Id %q", ans.RunID, ok, run)
 		}
-		if !kf.log.has("INFO", "row=users.register", "request_id="+run, "inbound_request_id="+inbound) {
+		if !kf.log.has("INFO", "row=users.register", "request_id="+run, "client_request_id="+inbound) {
 			t.Errorf("log %q, want an INFO line naming the run's id beside the inbound one", kf.log.all())
 		}
 		again := send()
@@ -101,6 +103,68 @@ func TestAKeyedRunMintsItsRequestID(t *testing.T) {
 		rec := kf.do(http.MethodGet, "/api/users", "", "", httpserver.HeaderRequestID, inbound)
 		if got := rec.Header().Get(httpserver.HeaderRequestID); got != inbound {
 			t.Errorf("answered %d with X-Request-Id %q, want the inbound %q", rec.Code, got, inbound)
+		}
+	})
+}
+
+// hostileRequestID is an X-Request-Id built to break a log line: newlines,
+// quotes and a forged record, padded past 4 KiB.
+var hostileRequestID = "id\n\"forged\":\"yes\"}\r\n{\"level\":\"ERROR\",\"msg\":\"forged\"" + strings.Repeat(`"q`, 2048)
+
+// A hostile X-Request-Id is never imported, since httpserver takes an
+// inbound id only of 1 to 64 letters, digits, '-' and '_': a Keyed run's
+// access line stays one JSON record naming a server-minted id, which
+// httpwire's INFO line carries as client_request_id beside the run's own,
+// and no line carries the hostile text; the auditor's context holds a
+// server-minted id too.
+func TestAHostileRequestIDIsNeverImported(t *testing.T) {
+	if len(hostileRequestID) < 4096 || httpserver.ValidRequestID(hostileRequestID) {
+		t.Fatalf("the fixture id (%d bytes) is not hostile", len(hostileRequestID))
+	}
+	t.Run("a Keyed run", func(t *testing.T) {
+		kf := newKeyed(t, httpwire.IdempotencyOptions{}, nil)
+		var buf bytes.Buffer
+		logged := httpserver.Logging(httpserver.WithLogger(slog.New(slog.NewJSONHandler(&buf, nil))))(kf.api)
+		rec := httptest.NewRecorder()
+		logged.ServeHTTP(rec, kf.request(http.MethodPost, "/api/users", `{"name":"ada"}`, testKey("h"), httpserver.HeaderRequestID, hostileRequestID))
+		run := rec.Header().Get(httpserver.HeaderRequestID)
+		freshRunID(t, run, hostileRequestID)
+		var access string
+		for l := range bytes.Lines(buf.Bytes()) {
+			var m map[string]any
+			if err := json.Unmarshal(l, &m); err != nil {
+				t.Fatalf("a log line is no JSON record (%v): %q", err, l)
+			}
+			if id, ok := m["request_id"].(string); ok && m["status"] != nil {
+				access = id
+			}
+		}
+		freshRunID(t, access, hostileRequestID, run)
+		if !kf.log.has("INFO", "row=users.register", "request_id="+run, "client_request_id="+access) {
+			t.Errorf("log %q, want the run's id beside the access line's %s as client_request_id", kf.log.all(), access)
+		}
+		for _, l := range append(kf.log.all(), buf.String()) {
+			if strings.Contains(l, "forged") || strings.Contains(l, `"q"q`) {
+				t.Errorf("a log line carries the hostile id: %.200q", l)
+			}
+		}
+	})
+	t.Run("the auditor", func(t *testing.T) {
+		c, calls, rec := auditCase(t, session, notOwned)
+		var seen []string
+		c.opts["guard"] = httpwire.WithGuard(auditingGuard{calls: calls, rec: rec, hook: func(r *http.Request, _ *httpwire.Error) {
+			seen = append(seen, httpserver.RequestIDFromContext(r.Context()))
+		}})
+		row(c.tb, "archive.export").RequestTypes = []string{"application/zip"}
+		r := parsedBefore(request(http.MethodPost, "/api/archive", "PK", "Content-Type", "application/zip",
+			"Cookie", "sid=s1", "Scheme", "session", httpserver.HeaderRequestID, hostileRequestID))
+		c.mustBuild(t).ServeHTTP(rec, r)
+		if rec.Code != http.StatusForbidden || len(seen) != 1 {
+			t.Fatalf("answered %d; the auditor saw %d requests, want a 403 handed once", rec.Code, len(seen))
+		}
+		freshRunID(t, seen[0], hostileRequestID)
+		if got := rec.Header().Get(httpserver.HeaderRequestID); got != seen[0] {
+			t.Errorf("the answer's X-Request-Id %q, want the auditor's %q", got, seen[0])
 		}
 	})
 }
