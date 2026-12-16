@@ -1,5 +1,11 @@
 /** The header every answer carries the API's wire version in; a write naming another answers `wire_mismatch`. */
 export const WIRE_VERSION_HEADER = "Wire-Version";
+/**
+ * The header a client sends as `?1` on a read it starts on its own, such as the change feed's
+ * re-read or catch-up, so the server counts it as a poll, not the person's activity; any other
+ * value counts as activity. No row lists it: it is the wire's own, like `Wire-Version`.
+ */
+export const PASSIVE_HEADER = "Wire-Passive";
 /** The header a keyed write sends its key in, as an RFC 9651 String. */
 export const IDEMPOTENCY_HEADER = "Idempotency-Key";
 /**

@@ -2,6 +2,17 @@
 
 This page lists, newest first, the steps each change to httpwire asks of you. To see the steps between two pins, run `git diff httpwire/v1.0.0-dev.<old>..httpwire/v1.0.0-dev.<new> -- httpwire/docs/migrating.md`.
 
+## Wire-Passive marks a read the client starts on its own
+
+### Table
+
+1. `Derive` refuses a row `Headers` field, a header scheme's `Param` and a `ClientHeader` naming `Wire-Passive` (`httpwire.HeaderPassive`): it is the wire's own header, like `Wire-Version`. Rename such a header.
+
+### Wire
+
+1. Every document's concepts name `Wire-Passive: ?1`, the mark a client sends on a read it starts on its own (the change feed's re-read or catch-up), so every document's `Wire-Version` moves: regenerate the document and the client. The binder neither reads nor strips the header; a guard that tracks a person's activity reads it, and counts any other value as activity.
+2. TypeScript: `PASSIVE_HEADER` from `@cplieger/httpwire` names the header.
+
 ## Derive refuses a path segment the gates refuse
 
 ### Table

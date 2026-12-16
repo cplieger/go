@@ -2,6 +2,14 @@
 
 Each breaking release of wiregen v3 lists here what to change before upgrading to it, newest first, in three parts: your source, the wire, and stored state. An additive release lists what it lets you do. To see the steps between two pins, run `git diff wiregen/v3.0.0-dev.<old>..wiregen/v3.0.0-dev.<new> -- wiregen/docs/migrating.md`.
 
+## The document names Wire-Passive
+
+Take httpwire's own steps for this change, "Wire-Passive marks a read the client starts on its own" in its `docs/migrating.md`, first.
+
+### Wire
+
+1. Regenerate your document, client and reference. httpwire's concepts in them name `Wire-Passive`, so `WIRE_VERSION` moves.
+
 ## A path argument holding / or \ is refused locally
 
 ### Client

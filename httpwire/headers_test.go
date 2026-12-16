@@ -531,15 +531,15 @@ func TestDeriveRefusesHeaders(t *testing.T) {
 		"Headers not a struct": {headers(reflect.TypeFor[string]()), []string{`row "jobs.all": Headers string is not a struct`}},
 		"Headers is None":      {headers(reflect.TypeFor[httpwire.None]()), []string{`row "jobs.all": Headers is httpwire.None`}},
 	}
-	// RFC 9110 sections 7.6.1 and 8, httputil's hop-by-hop list, and the
-	// headers the binder reads itself.
+	// RFC 9110 sections 7.6.1 and 8, httputil's hop-by-hop list, the
+	// headers the binder reads itself, and Wire-Passive, the app's.
 	for tag, canonical := range map[string]string{
 		"Content-Type": "Content-Type", "content-length": "Content-Length", "Idempotency-Key": "Idempotency-Key", "If-Match": "If-Match",
 		"if-none-match": "If-None-Match",
 		"Authorization": "Authorization", "Cookie": "Cookie", "Host": "Host", "Connection": "Connection", "Keep-Alive": "Keep-Alive",
 		"Proxy-Connection": "Proxy-Connection", "Proxy-Authenticate": "Proxy-Authenticate", "Proxy-Authorization": "Proxy-Authorization",
 		"TE": "Te", "Trailer": "Trailer", "Transfer-Encoding": "Transfer-Encoding", "Upgrade": "Upgrade", "Wire-Version": "Wire-Version",
-		"X-Request-ID": "X-Request-Id",
+		"X-Request-ID": "X-Request-Id", "wire-passive": "Wire-Passive",
 	} {
 		cases["the owned header "+tag] = refusal{
 			headers(oneHeader(text, `header:"`+tag+`"`)),

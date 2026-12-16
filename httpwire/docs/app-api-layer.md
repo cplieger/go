@@ -264,7 +264,7 @@ A person action is declared in one of two ways:
 
 A person-only row, and each socket row, MUST say why in its `Description` ([security standard rule 4.1][std]). For key transport, see [security standard rule 3.2][std].
 
-The app's guard decides each request and writes nothing: its `Admit` returns an admission built by `Admitted`, `Refuse` or `Unknown`, and its `Codes` name every code it can refuse with for a row's `Access`, so the binder writes every answer and each row's union lists those codes. For a `SchemeBearer` scheme the guard reads the credential with `textsafe.BearerCredential(r.Header)`.
+The app's guard decides each request and writes nothing: its `Admit` returns an admission built by `Admitted`, `Refuse` or `Unknown`, and its `Codes` name every code it can refuse with for a row's `Access`, so the binder writes every answer and each row's union lists those codes. For a `SchemeBearer` scheme the guard reads the credential with `textsafe.BearerCredential(r.Header)`. A guard that tracks a person's activity reads [`httpwire.HeaderPassive`][HeaderPassive] too: `Wire-Passive: ?1` marks a read the client started on its own, such as the change feed's re-read or catch-up, which is a poll and not the person's activity, and any other value counts as activity. No row lists the header, and the binder neither reads nor strips it.
 
 - API: [`httpwire.Access`][Access] with `Class`, `Scope`, `PersonOnly` and `RecentAuth` (`RecentStepUp` or `RecentFullSignIn`), the classes [`httpwire.Public`, `Session`, `Key` and `Scoped`][Class], [`Endpoint.PersonActions`][Endpoint.PersonActions], [`httpwire.RequirePerson`][RequirePerson], which answers `person_required` (403) to a key and the guard's step-up refusal to a session that is not recent. The guard is a [`httpwire.Guard`][Guard] with `Admit` and `Codes`; its principals are [`httpwire.Anonymous`, `SessionPrincipal` and `KeyPrincipal`][Principal]. Each row names its own actions as strings, such as `"secret_retarget"`, and a row listing one needs a guard implementing [`httpwire.PersonGuard`][PersonGuard], which the binder asks before a `PersonOnly` row's handler runs. `Derive` refuses a name outside the error-code grammar or longer than 64 bytes, a name listed twice, any `PersonActions` on a `Public` or `GET` row, and any on a `Keyed` row that is not `PersonOnly`.
 
@@ -608,6 +608,7 @@ An unkeyed write whose store commit is unknown answers `outcome_unknown` through
 [Call]: https://pkg.go.dev/github.com/cplieger/go/httpwire#Call
 [Owner]: https://pkg.go.dev/github.com/cplieger/go/httpwire#Owner
 [OwnerCode]: https://pkg.go.dev/github.com/cplieger/go/httpwire#OwnerCode
+[HeaderPassive]: https://pkg.go.dev/github.com/cplieger/go/httpwire#HeaderPassive
 [Union]: https://pkg.go.dev/github.com/cplieger/go/httpwire#Union
 [Error]: https://pkg.go.dev/github.com/cplieger/go/httpwire#Error
 [Catalog]: https://pkg.go.dev/github.com/cplieger/go/httpwire#Catalog

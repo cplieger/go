@@ -3,6 +3,7 @@ import tagsFile from "../testdata/tags.json?raw";
 import {
   IDEMPOTENCY_HEADER,
   ifMatchHeader,
+  PASSIVE_HEADER,
   REQUEST_ID_HEADER,
   WIRE_VERSION_HEADER,
 } from "./headers.js";
@@ -16,6 +17,7 @@ describe("the header names", () => {
     expect(WIRE_VERSION_HEADER).toBe("Wire-Version");
     expect(IDEMPOTENCY_HEADER).toBe("Idempotency-Key");
     expect(REQUEST_ID_HEADER).toBe("X-Request-Id");
+    expect(PASSIVE_HEADER).toBe("Wire-Passive");
   });
 });
 

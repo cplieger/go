@@ -2,6 +2,12 @@
 
 This page lists, newest first, the steps each change to jobhttp asks of you. To see the steps between two pins, run `git diff jobhttp/v1.0.0-dev.<old>..jobhttp/v1.0.0-dev.<new> -- jobhttp/docs/migrating.md`.
 
+## The document names Wire-Passive
+
+### Wire
+
+1. Regenerate your document, client and reference with wiregen. httpwire's concepts in them name `Wire-Passive`, so the document's wire version moves.
+
 ## Every row lists non_canonical_path
 
 ### Wire

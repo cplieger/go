@@ -750,3 +750,41 @@ func TestASealedHandleFollowsTheCredential(t *testing.T) {
 		t.Errorf("opened %v, want %v (the same credential under a new hint, then another credential)", opened, want)
 	}
 }
+
+// Wire-Passive is the wire's own header: the binder neither reads nor strips
+// it, so the Guard reads it as sent, and the request is answered as one
+// without it. A header scheme or a ClientHeader naming it is refused.
+func TestWirePassiveReachesTheGuardAsSent(t *testing.T) {
+	var seen atomic.Pointer[[]string]
+	g := funcGuard{admit: func(r *http.Request, _ string, _ httpwire.Access, _ bool) httpwire.Admission {
+		v := r.Header.Values(httpwire.HeaderPassive)
+		seen.Store(&v)
+		return httpwire.Admitted(r.Context(), httpwire.SessionPrincipal("s:1", hintA, nil), "session")
+	}}
+	c, runs, _ := principalCase(t, g)
+	api := c.mustBuild(t)
+	answer := func(passive string) (int, string) {
+		r := gatedRequest(http.MethodGet, "/api/jobs/one", nil)
+		if passive != "" {
+			r.Header.Set(httpwire.HeaderPassive, passive)
+		}
+		rec := httptest.NewRecorder()
+		api.ServeHTTP(rec, r)
+		return rec.Code, rec.Body.String()
+	}
+	plainCode, plainBody := answer("")
+	code, body := answer("?1")
+	if got := seen.Load(); got == nil || !slices.Equal(*got, []string{"?1"}) {
+		t.Errorf("the Guard read Wire-Passive as %v, want [?1]", got)
+	}
+	if code != plainCode || body != plainBody || runs.Load() != 2 {
+		t.Errorf("a passive read answered %d %s with %d runs, want %d %s as without the header, twice", code, body, runs.Load(), plainCode, plainBody)
+	}
+	runRefusals(t, map[string]refusal{
+		"a header scheme": {func(tb *httpwire.Table) {
+			tb.Schemes = append(tb.Schemes, httpwire.Scheme{Name: "agent", Kind: httpwire.SchemeAPIKeyHeader, Param: "wire-passive"})
+			row(tb, "jobs.get").Access.Schemes = append(row(tb, "jobs.get").Access.Schemes, "agent")
+		}, []string{`scheme "agent"`, `Param "Wire-Passive" is a header httpwire or the platform owns`}},
+		"the ClientHeader": {func(tb *httpwire.Table) { tb.ClientHeader = httpwire.HeaderPassive }, []string{`ClientHeader "Wire-Passive" names a header httpwire or the platform owns`}},
+	})
+}

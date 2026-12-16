@@ -298,7 +298,9 @@ export function createFeed<R extends Record<string, unknown>>(o: FeedOptions<R>)
     }
   }
 
-  function stale(sub: Sub): void {
+  // Every read the feed starts on its own is passive; only watch's first read and reread() pass
+  // false.
+  function stale(sub: Sub, passive = true): void {
     endWait(sub);
     // A replaced read left running could still commit rows the new one does not vouch for.
     sub.read?.controller.abort();
@@ -314,7 +316,7 @@ export function createFeed<R extends Record<string, unknown>>(o: FeedOptions<R>)
     };
     let read: PromiseLike<unknown>;
     try {
-      read = sub.sink.read(seed, r.controller.signal);
+      read = sub.sink.read(seed, r.controller.signal, { passive });
     } catch {
       // A throw is a failed read, whatever it seeded.
       read = Promise.reject(new Error("feed: sink.read threw"));
@@ -803,14 +805,14 @@ export function createFeed<R extends Record<string, unknown>>(o: FeedOptions<R>)
         stopped: false,
       };
       src.subs.add(sub);
-      stale(sub);
+      stale(sub, false);
       return {
         stop: () => {
           stop(sub);
         },
         reread: () => {
           if (!sub.stopped && sub.read === null) {
-            stale(sub);
+            stale(sub, false);
           }
         },
       };

@@ -12,14 +12,25 @@ import (
 	"github.com/cplieger/go/httpserver/v3"
 )
 
-// ownedHeaders are the request headers no Headers field may name, in
-// canonical form: the connection-specific ones (RFC 9110 section 7.6.1,
-// and net/http/httputil's hop-by-hop list), the body's framing and type,
-// the credentials, and the ones the binder reads itself.
+// HeaderPassive is the request header a client sends as ?1 on a read it
+// starts on its own, such as the change feed's re-read after a changed
+// frame or its catch-up, so an app that tracks a person's activity counts
+// the read as a poll. Any other value counts as activity. It is the wire's
+// own header, like Wire-Version: no row lists it, Derive refuses a Headers
+// field, a header scheme or a ClientHeader naming it, and the binder
+// neither reads nor strips it, so the app's Guard reads it from the request.
+const HeaderPassive = "Wire-Passive"
+
+// ownedHeaders are the request headers no Headers field, header scheme or
+// ClientHeader may name, in canonical form: the connection-specific ones
+// (RFC 9110 section 7.6.1, and net/http/httputil's hop-by-hop list), the
+// body's framing and type, the credentials, the ones the binder reads
+// itself, and HeaderPassive, which it leaves to the app.
 var ownedHeaders = []string{
 	"Connection", "Proxy-Connection", "Keep-Alive", "Proxy-Authenticate", "Proxy-Authorization", "Te", "Trailer",
 	"Transfer-Encoding", "Upgrade", "Content-Type", "Content-Length", "Host", headerAuthorization, "Cookie",
 	"Idempotency-Key", "If-Match", "If-None-Match", headerWireVersion, headerAccountExpect, textproto.CanonicalMIMEHeaderKey(httpserver.HeaderRequestID),
+	HeaderPassive,
 }
 
 // fetchForbidden are the Fetch standard's forbidden request-header names
