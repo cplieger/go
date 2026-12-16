@@ -192,6 +192,28 @@ func TestProxyTable_unretryable_5xx_is_IsRetryableStatus(t *testing.T) {
 	}
 }
 
+// Every 5xx CONNECT answer reaches New's client as proxy_refused, not
+// transient, exactly when unretryable_5xx lists it, and as proxy_unavailable,
+// transient, otherwise.
+func TestProxyConnectError_every_5xx_CONNECT_answer(t *testing.T) {
+	refused := map[int]bool{}
+	for _, status := range loadProxyTable(t).Unretryable5xx {
+		refused[status] = true
+	}
+	d := doors(t)["New client.Do"]
+	for status := 500; status <= 599; status++ {
+		t.Run(strconv.Itoa(status), func(t *testing.T) {
+			t.Parallel()
+			row := connectAnswerRow{Status: status, HTTPClient: "proxy_unavailable", Cause: "unknown", Transient: true}
+			if refused[status] {
+				row.HTTPClient, row.Transient = "proxy_refused", false
+			}
+			pc := connectCase(t, row)
+			checkProxyFailure(t, d.run(t, pc, "https://"+proxyTarget+"/"), pc, true)
+		})
+	}
+}
+
 // rawProxy is a loopback listener that runs serve on each connection it
 // accepts, for up to 10 seconds.
 func rawProxy(t *testing.T, serve func(net.Conn)) string {
