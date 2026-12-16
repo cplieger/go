@@ -38,8 +38,7 @@ func (ip IP) bucket(bits int) netip.Addr {
 // Attempt.
 type Account struct {
 	// digest is the SHA-256 of a flag byte naming the key's kind and the
-	// key bytes, so every key has one size whatever the name's length, and
-	// keys of two kinds never meet.
+	// key bytes, so every key has one size whatever the name's length.
 	digest [sha256.Size]byte
 	// user marks UserKey's keys, the only ones a Device counts on.
 	user bool
@@ -63,9 +62,8 @@ func NameKey(canonical string) Account {
 }
 
 // RawNameKey returns the key of raw, a name that failed the caller's
-// normalization, from its first 256 bytes. No raw key equals any other kind
-// of key, so a refused name still counts on an account of its own. No
-// Device counts on a RawNameKey.
+// normalization, from its first 256 bytes, so a refused name still counts on
+// an account of its own. No Device counts on a RawNameKey.
 func RawNameKey(raw string) Account {
 	raw = raw[:min(len(raw), maxRawNameKey)]
 	return Account{digest: sha256.Sum256(append([]byte{flagRaw}, raw...))}
@@ -73,16 +71,16 @@ func RawNameKey(raw string) Account {
 
 // IdentityKey returns the key of an identity an issuer names by subject, for
 // an attempt counted on an OIDC identity rather than on a user. The pair is
-// length-prefixed, so no two pairs share a key, and no identity's key equals
-// any other kind of key. No Device counts on an IdentityKey.
+// length-prefixed, so no two pairs share a key. No Device counts on an
+// IdentityKey.
 func IdentityKey(issuer, subject string) Account {
 	key := binary.AppendUvarint([]byte{flagIdentity}, uint64(len(issuer)))
 	key = append(append(key, issuer...), subject...)
 	return Account{digest: sha256.Sum256(key)}
 }
 
-// The flag byte that opens an Account's digest input, so no two kinds of
-// key collide.
+// The flag byte that opens an Account's digest input: each kind of key has
+// its own, so keys of two kinds never share a digest input.
 const (
 	flagCanonical byte = iota
 	flagRaw

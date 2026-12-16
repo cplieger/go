@@ -70,7 +70,7 @@ var (
 	ErrConfigInvalid = errors.New("ratelimit: invalid config")
 )
 
-// RefusedError is a refused Attempt or Request. Dimension is "ip",
+// RefusedError is a refused Attempt, CheckIP or Request. Dimension is "ip",
 // "account", "device" or "request", whichever waits longest, and RetryAfter
 // is exactly how long until that key's oldest live entry ages out. A caller
 // may refuse with a dimension of its own and the same RetryAfter rule, such

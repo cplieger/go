@@ -487,7 +487,12 @@ func TestAccountKeys(t *testing.T) {
 				t.Errorf("UserKey(%d) has the digest of the name key of its own bytes", id)
 			}
 		}
-		if UserKey(1) == UserKey(2) {
+		// Issuer "" frames as one zero byte, so this identity's payload is user 1's eight bytes.
+		identity := IdentityKey("", string(binary.BigEndian.AppendUint64(nil, 1)[1:]))
+		if UserKey(1).digest == identity.digest {
+			t.Error("a user ID has the digest of an identity key with the same payload")
+		}
+		if UserKey(1) == UserKey(2) || UserKey(1) == UserKey(1+1<<32) {
 			t.Error("two user IDs share a key")
 		}
 	})

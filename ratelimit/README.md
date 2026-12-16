@@ -45,8 +45,9 @@ if err := limiter.CheckIP(client); err != nil {
     tooMany(w, err) // the 429 answer below
     return
 }
-account := ratelimit.NameKey(canonicalName) // no user holds the name
-if user, found := users.ByName(canonicalName); found {
+user, found := users.ByName(canonicalName) // read the user once
+account := ratelimit.NameKey(canonicalName)  // no user holds the name
+if found {
     account = ratelimit.UserKey(user.ID)
 }
 r, err := limiter.Attempt(ratelimit.Attempt{IP: client, Account: account})
@@ -59,7 +60,7 @@ if err != nil {
     http.Error(w, "internal error", http.StatusInternalServerError)
     return
 }
-if !passwordMatches {
+if !found || !user.PasswordMatches(password) { // the same user the key names
     r.Fail()
     return
 }
@@ -70,7 +71,7 @@ r.Succeed()
 
 `Cancel` takes an attempt back without counting it, for a refusal before any secret was checked. `Request` counts a call on a route that needs no sign-in.
 
-ratelimit logs nothing. Past `MaxEntries` keys, a new key drops the key used longest ago. A dropped key still at its limit reaches `Config.Evicted` as an `Eviction`, once per dimension after each `Prune` and at stop. Log it as a warning, since a spray of keys is wider than the limiter remembers. Keep `Evicted` quick, because it runs on the limiter's own goroutine.
+ratelimit logs nothing. Past `MaxEntries` keys, a new key drops the key used longest ago. After each `Prune` and at stop, `Config.Evicted` gets one `Eviction` per dimension that dropped keys still at their limit, with their count. Log it as a warning, since a spray of keys is wider than the limiter remembers. Keep `Evicted` quick, because it runs on the limiter's own goroutine.
 
 `Example` on pkg.go.dev is runnable, and `go test` keeps it true.
 
@@ -88,7 +89,7 @@ The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/
 
 ## Unsupported by design
 
-The windows live in memory and start over when the app restarts, and two replicas of an app count apart. ratelimit does not issue or verify device cookies. Your app signs them with its own key and passes the verified `Device`. It does not normalize names, since what counts as one account is your app's rule. Past `MaxEntries` keys, a new key is never refused for capacity. It takes the place of the key used longest ago, so bound a spray across many keys elsewhere on the route.
+The windows live in memory and start over when the app restarts, and two replicas of an app count apart. ratelimit does not issue or verify device cookies. Your app signs each one for a user ID, checks that binding, and passes the `Device` only for that user. It does not normalize names, since what counts as one account is your app's rule. Past `MaxEntries` keys, a new key replaces the one used longest ago and is never refused, so bound a spray across many keys elsewhere on the route.
 
 ## Contributing
 

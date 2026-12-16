@@ -5,7 +5,6 @@ package ratelimit
 // with a UserKey. The zero Device is none.
 type Device [16]byte
 
-// deviceKey is the device dimension's key: one device of one user.
 type deviceKey struct {
 	acct Account
 	id   Device

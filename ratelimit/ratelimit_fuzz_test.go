@@ -44,7 +44,7 @@ func FuzzIPKey(f *testing.F) {
 // identity's key is its issuer and subject pair, never their concatenation,
 // and two user IDs share a key only when they are one.
 func FuzzAccountKeys(f *testing.F) {
-	for _, s := range []string{"admin", "ＡｄＭｉＮ", "a b", "", "\x00", "日本語", strings.Repeat("é", 300), strings.Repeat("a", 257) + " "} {
+	for _, s := range []string{"admin", "ＡｄＭｉＮ", "a b", "", "\x00", "日本語", strings.Repeat("é", 300), strings.Repeat("a", 257) + " ", strings.Repeat("a", 255) + "é"} {
 		f.Add(s, s, int64(len(s)), int64(1))
 	}
 	f.Add("https://a.example", "bc", int64(0), int64(-1))
@@ -55,7 +55,7 @@ func FuzzAccountKeys(f *testing.F) {
 		if k := UserKey(u); k == NameKey(a) || k == RawNameKey(a) || k == IdentityKey(a, b) || k.isZero() {
 			t.Fatalf("UserKey(%d) shares a key with another kind for %q, %q, or is the zero Account", u, a, b)
 		}
-		if RawNameKey(a) != RawNameKey(a[:min(len(a), maxRawNameKey)]) {
+		if RawNameKey(a) != RawNameKey(a[:min(len(a), 256)]) {
 			t.Fatalf("RawNameKey(%q) depends on bytes past 256", a)
 		}
 		if NameKey(a) == RawNameKey(b) || NameKey(a+b) == IdentityKey(a, b) || RawNameKey(a+b) == IdentityKey(a, b) {

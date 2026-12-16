@@ -70,8 +70,8 @@ func (r *Reservation) removeIP() {
 	}
 }
 
-// Trusted reports whether the attempt named a Device and an Account, so it
-// counts in that device's bucket.
+// Trusted reports whether the attempt counts in its device's bucket: it
+// named a Device and a UserKey Account.
 func (r *Reservation) Trusted() bool { return r.trusted }
 
 // settle runs f under the limiter's lock unless r is already settled.
