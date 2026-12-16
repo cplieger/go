@@ -49,11 +49,8 @@
       "name": "item"
     },
     {
-      "params": {
-        "id": "a/b"
-      },
       "path": "/library/a%2Fb",
-      "name": "item"
+      "refused": true
     },
     {
       "params": {
@@ -71,59 +68,50 @@
     },
     {
       "path": "/library/x/../a",
-      "redirect": "/library/a",
+      "refused": true,
       "serverOnly": true
     },
     {
       "path": "/library/x/../a?q=1",
-      "redirect": "/library/a?q=1",
+      "refused": true,
       "serverOnly": true
     },
     {
       "path": "/library/./a",
-      "redirect": "/library/a",
+      "refused": true,
       "serverOnly": true
     },
     {
       "path": "/library/.",
-      "redirect": "/library",
+      "refused": true,
       "serverOnly": true
     },
     {
-      "params": {
-        "id": ".."
-      },
       "path": "/library/%2e%2e",
-      "name": "item",
+      "refused": true,
       "serverOnly": true
     },
     {
-      "params": {
-        "id": ".."
-      },
       "path": "/library/%2E%2e",
-      "name": "item",
+      "refused": true,
       "serverOnly": true
     },
     {
-      "params": {
-        "id": ".."
-      },
       "path": "/library/.%2e",
-      "name": "item",
+      "refused": true,
       "serverOnly": true
     },
     {
       "path": "//library",
-      "redirect": "/library"
+      "refused": true
     },
     {
       "path": "//library?q=1",
-      "redirect": "/library?q=1"
+      "refused": true
     },
     {
       "path": "/library//a",
-      "redirect": "/library/a"
+      "refused": true
     },
     {
       "path": "/docs",
@@ -166,19 +154,16 @@
       "name": "settings"
     },
     {
-      "params": {
-        "part": "a/b/c"
-      },
       "path": "/settings/a%2Fb/c",
-      "name": "settings"
+      "refused": true
     },
     {
       "path": "/settings/a//b",
-      "redirect": "/settings/a/b"
+      "refused": true
     },
     {
       "path": "/settings/a/../b",
-      "redirect": "/settings/b",
+      "refused": true,
       "serverOnly": true
     },
     {
@@ -195,6 +180,7 @@
     },
     {
       "path": "/api/../library",
+      "refused": true,
       "serverOnly": true
     },
     {

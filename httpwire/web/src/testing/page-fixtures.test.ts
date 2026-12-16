@@ -22,9 +22,9 @@ describe("PAGE_FIXTURES", () => {
     },
   );
 
-  it.each(cases)("$table $path answers a page, a redirect or no page", (c) => {
+  it.each(cases)("$table $path answers a page, a redirect, a refusal or no page", (c) => {
     expect(c.params !== undefined).toBe(c.name !== undefined);
-    expect(c.name !== undefined && c.redirect !== undefined).toBe(false);
+    expect([c.name, c.redirect, c.refused].filter((v) => v !== undefined).length).toBeLessThan(2);
   });
 
   it("names only pages of its table", () => {

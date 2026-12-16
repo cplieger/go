@@ -2,6 +2,12 @@
 
 This page lists, newest first, the steps each change to httpwire asks of you. To see the steps between two pins, run `git diff httpwire/v1.0.0-dev.<old>..httpwire/v1.0.0-dev.<new> -- httpwire/docs/migrating.md`.
 
+## Page fixtures record the gates' path refusals
+
+### Testing
+
+1. A `PageCase` in `PAGE_FIXTURES` (`@cplieger/httpwire/testing`) may carry `refused: true`: the listener's gates answer 400 `non_canonical_path` before any page matches, so the case has no `name`, `params` or `redirect`. A router test built on the fixtures expects no page and no redirect for it. The cases that moved to `refused` are a path segment holding an encoded `/` (`/library/a%2Fb`, which matched `item` with `id` `a/b`), an encoded dot segment (`/library/%2e%2e`, which matched `item` with `id` `..`), and a path ServeMux would clean (`//library`, `/library//a`, `/library/x/../a`, which redirected).
+
 ## A Keyed handler's lookup miss and own field checks are kept
 
 ### Wire

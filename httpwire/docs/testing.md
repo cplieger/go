@@ -42,7 +42,7 @@ The guard must implement `httpwire.ShapeGuard`, whose `Shape` names each admitte
 The `@cplieger/httpwire/testing` entry holds what a client's tests need, described in [web/README.md](../web/README.md):
 
 - `ENVELOPE_FIXTURES`, the envelopes both decoders accept or refuse;
-- `PAGE_FIXTURES`, three page tables with the answer `httpserver.PageMatcher` gives for each path, which a client-side router is held to;
+- `PAGE_FIXTURES`, three page tables with the answer a listener gives for each path, which a client-side router is held to: the gates' 400 `non_canonical_path` (`refused`) for a path `httpserver.CanonicalPaths` refuses, else the match `httpserver.PageMatcher` gives;
 - `TRANSPORT_FIXTURE` and `serveTransportCase`, which serve each case's exchanges so a transport can be called with the case's spec and its requests and result compared;
 - `createFakeServer`, which answers a generated endpoint list by the rules `Contract` checks.
 
