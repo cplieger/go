@@ -83,14 +83,15 @@ func request(method, target, body string, header ...string) *http.Request {
 	return gated(r)
 }
 
-// gated marks r as passed by a gate, as httpserver's HTTPSGate does, unless
-// it carries the header Ungated, which it then drops.
+// gated marks r as passed by a gate whose cross-origin check covers every
+// write, as httpserver's HTTPSGate does for any table's names, unless it
+// carries the header Ungated, which it then drops.
 func gated(r *http.Request) *http.Request {
 	if r.Header.Get("Ungated") != "" {
 		r.Header.Del("Ungated")
 		return r
 	}
-	return r.WithContext(httpserver.WithTestAuthority(r.Context(), "example.com"))
+	return r.WithContext(httpserver.WithTestAuthorityCovering(r.Context(), "example.com", httpserver.CredentialNames{EveryWrite: true}))
 }
 
 // gatedRequest is httptest.NewRequest under gated.

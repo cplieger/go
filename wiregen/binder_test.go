@@ -202,7 +202,7 @@ func TestNewServesKeyedRow(t *testing.T) {
 	key := `"` + strings.Repeat("k", httpwire.IdempotencyKeyMin) + `"`
 	var bodies []string
 	for range 2 {
-		req := httptest.NewRequestWithContext(httpserver.WithTestAuthority(t.Context(), "example.com"), http.MethodPost, "/api/jobs", strings.NewReader(`{"kind":"scan"}`))
+		req := httptest.NewRequestWithContext(httpserver.WithTestAuthorityCovering(t.Context(), "example.com", httpserver.CredentialNames{EveryWrite: true}), http.MethodPost, "/api/jobs", strings.NewReader(`{"kind":"scan"}`))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Idempotency-Key", key)
 		req.Header.Set("Wire-Version", httpwire.WireVersion(doc))

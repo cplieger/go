@@ -344,7 +344,7 @@ func TestEnvelopePerStatus(t *testing.T) {
 		{"a method the path does not take", http.MethodPatch, "/api/users", `{}`, "", 0},
 	}
 	for _, a := range answers {
-		req := httptest.NewRequestWithContext(httpserver.WithTestAuthority(t.Context(), "example.com"), a.method, a.path, strings.NewReader(a.body))
+		req := httptest.NewRequestWithContext(httpserver.WithTestAuthorityCovering(t.Context(), "example.com", httpserver.CredentialNames{EveryWrite: true}), a.method, a.path, strings.NewReader(a.body))
 		req.Header.Set("Content-Type", "application/json")
 		w := httptest.NewRecorder()
 		api.ServeHTTP(w, req)

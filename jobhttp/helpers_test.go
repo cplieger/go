@@ -297,7 +297,7 @@ func request(method, target, body, cred string) *http.Request {
 		req.Header.Set("X-Credential", cred)
 	}
 	req.Header.Set("Account-Expect", `"`+fixtureHint+`"`)
-	return req.WithContext(httpserver.WithTestAuthority(req.Context(), "example.com"))
+	return req.WithContext(httpserver.WithTestAuthorityCovering(req.Context(), "example.com", httpserver.CredentialNames{EveryWrite: true}))
 }
 
 func (r *rig) do(method, target, body, cred string) *httptest.ResponseRecorder {

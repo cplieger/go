@@ -628,7 +628,7 @@ func TestClosedObjects(t *testing.T) {
 	}
 	for _, c := range bodies {
 		req := httptest.NewRequest(http.MethodPost, "/api/users", strings.NewReader(c.body))
-		req = req.WithContext(httpserver.WithTestAuthority(req.Context(), "example.com"))
+		req = req.WithContext(httpserver.WithTestAuthorityCovering(req.Context(), "example.com", httpserver.CredentialNames{EveryWrite: true}))
 		req.Header.Set("Content-Type", "application/json")
 		rec := httptest.NewRecorder()
 		api.ServeHTTP(rec, req)

@@ -220,20 +220,43 @@ func gateChecksWrites(t *Table) bool {
 	return len(n.Cookies) > 0 || n.EveryWrite
 }
 
-// gated answers internal_not_run, logged once for ep, to a write no gate
-// passed, since then nothing checked it for cross-origin.
+// gated answers internal_not_run to a write the gate did not check for
+// cross-origin over every credential the table names: one no gate passed,
+// or one whose gate's GateConfig.CredentialNames leave a name out. Each
+// case is logged once for ep, the second naming the first credential the
+// gate does not cover.
 func (a *API) gated(ep *Endpoint, next http.Handler) http.Handler {
-	var once sync.Once
+	names := a.table.CredentialNames()
+	var ungated, uncovered sync.Once
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if host, _ := httpserver.MatchedAuthority(r.Context()); host != "" {
+		if httpserver.CrossOriginCovers(r, names) {
 			next.ServeHTTP(w, r)
 			return
 		}
-		once.Do(func() {
-			a.log().ErrorContext(r.Context(), "httpwire: a write reached the API with no HTTPSGate or HTTPGate in front", attrRow, ep.Name, attrCode, CodeInternalNotRun)
-		})
+		if _, ok := httpserver.MatchedAuthority(r.Context()); !ok {
+			ungated.Do(func() {
+				a.log().ErrorContext(r.Context(), "httpwire: a write reached the API with no HTTPSGate or HTTPGate in front", attrRow, ep.Name, attrCode, CodeInternalNotRun)
+			})
+		} else {
+			uncovered.Do(func() {
+				a.log().ErrorContext(r.Context(), "httpwire: a write's gate does not check it for cross-origin over every credential the table names; build GateConfig.CredentialNames from Table.CredentialNames",
+					attrRow, ep.Name, attrCode, CodeInternalNotRun, "credential", uncoveredCredential(r, names))
+			})
+		}
 		a.table.Catalog.WriteError(w, r, &Error{Code: CodeInternalNotRun, Message: notRunMessage})
 	})
+}
+
+// uncoveredCredential names the first of names that the gate that matched r
+// does not cover: a cookie by its name, else every write, which a mutual-TLS
+// scheme asks for.
+func uncoveredCredential(r *http.Request, names httpserver.CredentialNames) string {
+	for _, c := range names.Cookies {
+		if !httpserver.CrossOriginCovers(r, httpserver.CredentialNames{Cookies: []string{c}}) {
+			return "cookie " + c
+		}
+	}
+	return "every write"
 }
 
 // rowHandler is ep's handler under the binder's order: the gate check on a

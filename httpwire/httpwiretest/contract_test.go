@@ -178,7 +178,7 @@ func TestContractFailsACaseItCannotCheck(t *testing.T) {
 			[]string{`row "probe.item"`, "does not reach"},
 		},
 		"no request":             {httpwiretest.Case{Row: "probe.get"}, []string{`row "probe.get"`, "no Request"}},
-		"a write no gate passed": {ungated(t, runJob(t, `"_____________________k2"`)), []string{`row "jobs.run"`, "WithTestAuthority"}},
+		"a write no gate passed": {ungated(t, runJob(t, `"_____________________k2"`)), []string{`row "jobs.run"`, "WithTestAuthorityCovering"}},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {

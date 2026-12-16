@@ -2,6 +2,16 @@
 
 This page lists, newest first, the steps each change to httpwire asks of you. To see the steps between two pins, run `git diff httpwire/v1.0.0-dev.<old>..httpwire/v1.0.0-dev.<new> -- httpwire/docs/migrating.md`.
 
+## A write's gate must check the table's credential names
+
+### Source
+
+1. On a table with a cookie or mutual-TLS scheme, a write passes only below a gate whose cross-origin check covers every name `Table.CredentialNames` answers (`httpserver.CrossOriginCovers`), not below any gate. A gate whose `GateConfig.CredentialNames` leaves one out answers `internal_not_run`, logged once per row with the uncovered credential: build each port's names from `table.CredentialNames()` of every table it serves, merged with your own.
+
+### Testing
+
+1. Mark a test's write as gated with `httpserver.WithTestAuthorityCovering(ctx, host, table.CredentialNames())`, in place of `httpserver.WithTestAuthority(ctx, host)`, which now answers `internal_not_run` on such a table. `httpwiretest.Contract` fails a write case not marked that way, and `httpwiretest.AccessMatrix` marks its requests that way itself.
+
 ## Wire-Passive marks a read the client starts on its own
 
 ### Table

@@ -137,6 +137,49 @@ func TestWriteNeedsTheGate(t *testing.T) {
 	}
 }
 
+// A write whose gate matched but whose cross-origin check leaves out a
+// credential the table names answers internal_not_run, logged once per row
+// with the uncovered credential, and runs under a gate covering the table's
+// own names.
+func TestWriteNeedsAGateCoveringTheTable(t *testing.T) {
+	for name, c := range map[string]struct {
+		schemes []httpwire.Scheme
+		short   httpserver.CredentialNames
+		want    string
+	}{
+		"a cookie table":     {gateTables["a cookie table"].schemes, httpserver.CredentialNames{Cookies: []string{"other"}}, "credential=cookie sid"},
+		"a mutual-TLS table": {gateTables["a mutual-TLS table"].schemes, httpserver.CredentialNames{Cookies: []string{"sid"}}, "credential=every write"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tc := gateCase(t, c.schemes)
+			sink := &logSink{}
+			tc.opts["logger"] = httpwire.WithLogger(slog.New(sink))
+			api := tc.mustBuild(t)
+			under := func(names httpserver.CredentialNames) *http.Request {
+				r := exportWrite("Ungated", "1")
+				return r.WithContext(httpserver.WithTestAuthorityCovering(r.Context(), "example.com", names))
+			}
+			for range 2 {
+				if rec := answer(api, under(c.short)); rec.Code != http.StatusInternalServerError || envelopeOf(t, rec).Code != "internal_not_run" {
+					t.Fatalf("a write under a gate short of the table's names answered %d %q, want 500 internal_not_run", rec.Code, rec.Body.String())
+				}
+			}
+			if rec := answer(api, under(tc.tb.CredentialNames())); rec.Code != http.StatusOK {
+				t.Errorf("a write under a gate covering the table's names answered %d %q, want 200", rec.Code, rec.Body.String())
+			}
+			var logged []string
+			for _, line := range sink.all() {
+				if strings.HasPrefix(line, "ERROR") && strings.Contains(line, "archive.export") {
+					logged = append(logged, line)
+				}
+			}
+			if len(logged) != 1 || !strings.Contains(logged[0], c.want) {
+				t.Errorf("logged %q for archive.export, want one line holding %s", logged, c.want)
+			}
+		})
+	}
+}
+
 // gateCase is the fixture with schemes in place of its session cookie.
 func gateCase(t *testing.T, schemes []httpwire.Scheme) *apiCase {
 	t.Helper()

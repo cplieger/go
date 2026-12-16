@@ -106,7 +106,8 @@ type checker struct {
 	mux     *http.ServeMux
 	table   *httpwire.Table
 	order   []*httpwire.Endpoint
-	// gateChecked is whether the binder refuses a write no gate passed.
+	// gateChecked is whether the binder refuses a write no gate covering
+	// the table's credential names passed.
 	gateChecked bool
 }
 
@@ -157,8 +158,8 @@ func (c *checker) admit(cs Case) (ep *httpwire.Endpoint, body []byte, ok bool) {
 		return nil, nil, false
 	}
 	if c.gateChecked && ep.Method != http.MethodGet && ep.Method != http.MethodHead {
-		if host, _ := httpserver.MatchedAuthority(cs.Request.Context()); host == "" {
-			c.t.Errorf("httpwiretest: row %q: the case's write passed no gate, so it answers internal_not_run and no handler runs; build its request under httpserver.WithTestAuthority(ctx, host)", cs.Row)
+		if !httpserver.CrossOriginCovers(cs.Request, c.table.CredentialNames()) {
+			c.t.Errorf("httpwiretest: row %q: the case's write passed no gate covering the table's credential names, so it answers internal_not_run and no handler runs; build its request under httpserver.WithTestAuthorityCovering(ctx, host, table.CredentialNames())", cs.Row)
 			return nil, nil, false
 		}
 	}
