@@ -312,8 +312,8 @@ func snakeCase(s string) bool {
 // set exactly when the code has a Subject and is then a ValidID, Level is the
 // code's, Since is set and Seen zero unless Code.Seen, both UTC whole seconds,
 // and the facts are exactly the declared ones (an Optional one may be
-// absent), each of its kind and inside its Values. It returns every problem joined, naming the code and the fact,
-// never an ID or a value. An app's derive tests run each condition through it.
+// absent), each of its kind and inside its Values. It returns every problem
+// joined, naming the code and the fact, never an ID or a value.
 func (cs Codes) Check(c Condition) error { //nolint:gocritic // hugeParam: a value lets a test check a condition literal inline
 	i := slices.IndexFunc(cs, func(code Code) bool { return code.Name == c.Code })
 	if i < 0 {
