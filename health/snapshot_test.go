@@ -5,7 +5,6 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
-	"path/filepath"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -207,100 +206,6 @@ func (w *blockingWriter) Write(p []byte) (int, error) {
 	return w.buf.Write(p)
 }
 
-// TestBeginDrainVerdictPassesABlockedLogWrite pins that a log write that
-// blocks holds no lock a write of the verdict needs: while Set(true)'s line
-// is stuck in the writer, BeginDrain turns the verdict unhealthy and the
-// handler says so. BeginDrain itself returns once its own line is written.
-// Once the writer resumes, the lines come in the order of the changes.
-func TestBeginDrainVerdictPassesABlockedLogWrite(t *testing.T) {
-	w := &blockingWriter{entered: make(chan struct{}), release: make(chan struct{})}
-	st := NewStatus(WithLogger(slog.New(slog.NewJSONHandler(w, nil))))
-	var wg sync.WaitGroup
-	release := sync.OnceFunc(func() { close(w.release) })
-	t.Cleanup(func() {
-		release()
-		wg.Wait()
-	})
-	wg.Go(func() { st.Set(true) })
-	select {
-	case <-w.entered:
-	case <-time.After(10 * time.Second):
-		t.Fatal("Set(true) wrote no line")
-	}
-	wg.Go(st.BeginDrain)
-	deadline := time.Now().Add(10 * time.Second)
-	for st.Healthy() {
-		if time.Now().After(deadline) {
-			t.Fatal("BeginDrain did not turn the verdict unhealthy while a log write blocked")
-		}
-		time.Sleep(time.Millisecond)
-	}
-	if code, _ := reasons(t, CheckHandler(Check{Signal: st, Reason: "draining"})); code != http.StatusServiceUnavailable {
-		t.Errorf("CheckHandler during the blocked write = %d, want 503", code)
-	}
-	release()
-	wg.Wait()
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	got := records(t, &w.buf)
-	if len(got) != 2 || got[0]["healthy"] != true || got[1]["healthy"] != false || got[1]["draining"] != true {
-		t.Errorf("lines %v, want healthy=true, then healthy=false draining=true", got)
-	}
-}
-
-// panicOnce is a slog.Handler that panics on its first record and keeps the
-// rest.
-type panicOnce struct {
-	recs *[]slog.Record
-	mu   *sync.Mutex
-	hit  *bool
-}
-
-func (h panicOnce) Enabled(context.Context, slog.Level) bool { return true }
-
-func (h panicOnce) Handle(_ context.Context, r slog.Record) error {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if !*h.hit {
-		*h.hit = true
-		panic("handler")
-	}
-	*h.recs = append(*h.recs, r)
-	return nil
-}
-
-func (h panicOnce) WithAttrs([]slog.Attr) slog.Handler { return h }
-func (h panicOnce) WithGroup(string) slog.Handler      { return h }
-
-// TestFlushKeepsLinesPastARecoveredPanic pins that a handler's panic, once
-// the app recovers it, loses only the line being written: a Set that queued
-// a marker warning and its change of verdict in one batch keeps the change,
-// and the next write delivers it first, before its own lines.
-func TestFlushKeepsLinesPastARecoveredPanic(t *testing.T) {
-	var recs []slog.Record
-	h := panicOnce{recs: &recs, mu: &sync.Mutex{}, hit: new(bool)}
-	path := filepath.Join(t.TempDir(), "app.healthy")
-	st := NewStatus(WithLogger(slog.New(h)), WithMarker(path))
-	blockMarker(t, path)
-	func() {
-		defer func() {
-			if recover() == nil {
-				t.Error("Set(true) did not panic through the handler")
-			}
-		}()
-		st.Set(true)
-	}()
-	st.Set(false)
-	var got []string
-	for _, r := range recs {
-		got = append(got, r.Message)
-	}
-	want := []string{"health state changed", "failed to remove health marker", "health state changed"}
-	if !slices.Equal(got, want) {
-		t.Errorf("messages %q, want %q: the change Set(true) queued, then Set(false)'s marker warning and change", got, want)
-	}
-}
-
 // TestLoopsSetsTheVerdictBeforeItLogs pins that the owner publishes a tick's
 // verdict before it writes that tick's stall lines, so a log write that
 // blocks never holds an unhealthy verdict back.
@@ -389,35 +294,6 @@ func waitClosed(t *testing.T, ch <-chan struct{}, what string) {
 	case <-time.After(10 * time.Second):
 		t.Fatal(what)
 	}
-}
-
-// TestSetReturnsOnceItsOwnLineIsWritten pins that a write that logs waits
-// for its own lines only: once Set(true)'s line is written it returns, while
-// BeginDrain's later line is still held in the writer.
-func TestSetReturnsOnceItsOwnLineIsWritten(t *testing.T) {
-	w := newGatedWriter(1, 2)
-	st := NewStatus(WithLogger(slog.New(slog.NewJSONHandler(w, nil))))
-	var wg sync.WaitGroup
-	t.Cleanup(wg.Wait) // after the gates open: cleanups run last first
-	w.open(t)
-	setDone := make(chan struct{})
-	wg.Go(func() {
-		st.Set(true)
-		close(setDone)
-	})
-	waitClosed(t, w.entered[1], "Set(true) wrote no line")
-	wg.Go(st.BeginDrain)
-	deadline := time.Now().Add(10 * time.Second)
-	for st.Healthy() {
-		if time.Now().After(deadline) {
-			t.Fatal("BeginDrain did not turn the verdict unhealthy")
-		}
-		time.Sleep(time.Millisecond)
-	}
-	close(w.gates[1])
-	waitClosed(t, w.entered[2], "BeginDrain's line was never written")
-	waitClosed(t, setDone, "Set(true) did not return while BeginDrain's later line was held")
-	close(w.gates[2])
 }
 
 // TestLoopsLogsPastABlockedStatusLogger pins that the owner's loop events

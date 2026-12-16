@@ -31,9 +31,11 @@ func since(t time.Time) time.Duration { return now().Sub(t).Round(time.Milliseco
 // Set records a verdict, BeginDrain makes it unhealthy for good, and Healthy
 // and Fresh read it without blocking on a write. With WithMarker, every write
 // is mirrored to a marker file for RunProbe. It logs each change of verdict:
-// Info when it turns healthy, Warn when it turns unhealthy. Lines are written
-// after the write's lock is released, in the order of the changes, so a log
-// write that blocks delays no reader and no other write's verdict.
+// Info when it turns healthy, Warn when it turns unhealthy. Each call writes
+// its own lines after it releases the write's lock, each stamped with the
+// time of its change, so a log write that blocks delays only the call that
+// writes it. Lines of calls that overlap can reach the log out of order;
+// their times keep the order of the changes.
 //
 // The zero Status is ready to use, with no marker and slog.Default. A Status
 // is safe for concurrent use and must not be copied after first use.
@@ -44,24 +46,11 @@ type Status struct {
 	mirror *marker
 	// verdict is read without mu, so a reader never waits on a writer.
 	verdict atomic.Pointer[verdict]
-	// logged wakes the callers waiting for their lines. pending holds the
-	// lines writes queued under mu, in order; queued and written count the
-	// lines ever queued and ever written. One caller at a time (writing)
-	// writes the head line outside mu.
-	logged   sync.Cond
-	pending  []logLine
-	queued   uint64
-	written  uint64
+	// lines holds the lines the call under mu notes; locked hands them to
+	// that call, which writes them once mu is released.
+	lines    []slog.Record
 	mu       sync.Mutex
 	draining bool
-	writing  bool
-}
-
-// logLine is one line a write queued while it held mu.
-type logLine struct {
-	msg   string
-	attrs []any
-	level slog.Level
 }
 
 var _ Signal = (*Status)(nil)
@@ -88,8 +77,7 @@ func NewStatus(opts ...StatusOption) *Status {
 	}
 	s.unhealthySince = now()
 	if s.mirror != nil {
-		s.mirror.open()
-		s.flushTo(s.queued)
+		s.emit(s.locked(s.mirror.open))
 	}
 	return s
 }
@@ -98,9 +86,7 @@ func NewStatus(opts ...StatusOption) *Status {
 type StatusOption func(*Status)
 
 // WithLogger sets the logger a Status reports to. A nil logger, like none,
-// means slog.Default at the time of each line. Its handler must not wait
-// for a write on the same Status that logs, such as BeginDrain from inside
-// Handle: that write waits for the line Handle is writing.
+// means slog.Default at the time of each line.
 func WithLogger(l *slog.Logger) StatusOption {
 	return func(s *Status) { s.logger = l }
 }
@@ -136,12 +122,12 @@ func (s *Status) log() *slog.Logger {
 // writes it under the same lock, so the file follows the order of the calls.
 // A Set that logs returns once its own log calls finish.
 func (s *Status) Set(ok bool) {
-	s.flushTo(s.record(ok))
+	s.emit(s.record(ok))
 }
 
-// record is Set without its log calls: it records ok and returns the mark
-// flushTo waits for.
-func (s *Status) record(ok bool) uint64 {
+// record is Set without its log calls: it records ok and returns the lines
+// for the caller to write.
+func (s *Status) record(ok bool) []slog.Record {
 	return s.locked(func() { s.set(ok) })
 }
 
@@ -155,22 +141,22 @@ func (s *Status) set(ok bool) {
 		next.at = now()
 	}
 	s.verdict.Store(next)
-	if s.mirror != nil {
-		s.mirror.write(ok)
-	}
 	if wasHealthy := prev.isHealthy(); wasHealthy != ok {
 		s.logChange(ok)
+	}
+	if s.mirror != nil {
+		s.mirror.write(ok)
 	}
 }
 
 // BeginDrain makes the verdict unhealthy at once and for good: every later
 // healthy Set is dropped. Call it when shutdown begins, before waiting for
 // work in flight, so work that finishes during the drain cannot report the
-// service healthy. It is safe to call more than once. The verdict and the
-// marker change before BeginDrain writes its line, so a log write that blocks
-// delays the call's return but not what readers see.
+// service healthy. It is safe to call more than once. The verdict changes
+// and the marker removal is tried before BeginDrain writes its line, so a log
+// write that blocks delays the call's return but not what readers see.
 func (s *Status) BeginDrain() {
-	s.flushTo(s.locked(s.drain))
+	s.emit(s.locked(s.drain))
 }
 
 func (s *Status) drain() {
@@ -178,29 +164,26 @@ func (s *Status) drain() {
 	wasHealthy := s.verdict.Load().isHealthy()
 	if wasHealthy {
 		s.verdict.Store(&verdict{})
+		s.logChange(false, "draining", true)
 	}
 	if s.mirror != nil {
 		s.mirror.write(false)
 	}
-	if wasHealthy {
-		s.logChange(false, "draining", true)
-	}
 }
 
-// locked runs f under mu and returns the count of lines queued once f
-// returns, the mark flushTo waits for: zero when f queued none.
-func (s *Status) locked(f func()) uint64 {
+// locked runs f under mu and returns the lines f noted, for the caller to
+// write once mu is released. A panic in f drops them with the lock.
+func (s *Status) locked(f func()) []slog.Record {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	before := s.queued
+	defer func() {
+		s.lines = nil
+		s.mu.Unlock()
+	}()
 	f()
-	if s.queued == before {
-		return 0
-	}
-	return s.queued
+	return s.lines
 }
 
-// logChange queues the line for a change of verdict. The healthy line
+// logChange notes the line for a change of verdict. The healthy line
 // carries how long the service was unhealthy, which a zero Status that never
 // ran NewStatus cannot know before its first write. Caller holds mu.
 func (s *Status) logChange(healthy bool, attrs ...any) {
@@ -216,51 +199,24 @@ func (s *Status) logChange(healthy bool, attrs ...any) {
 	s.note(slog.LevelInfo, "health state changed", attrs...)
 }
 
-// note queues a line for flush, with its attributes read now. Caller holds
-// mu, or is NewStatus before the Status is shared.
+// note keeps a line for the call in progress, stamped now, with its
+// attributes read now. Caller holds mu.
 func (s *Status) note(level slog.Level, msg string, attrs ...any) {
-	s.pending = append(s.pending, logLine{msg: msg, attrs: attrs, level: level})
-	s.queued++
+	r := slog.NewRecord(time.Now(), level, msg, 0)
+	r.Add(attrs...)
+	s.lines = append(s.lines, r)
 }
 
-// flushTo returns once the first mark lines ever queued are written,
-// writing the head line itself whenever no other caller is, so lines go out
-// one at a time in queue order and mu is never held during a write. A caller
-// whose lines another wrote returns without writing a later one. A zero mark
-// returns at once. A handler panic ends the write in progress, counts its
-// line as written and leaves the later lines queued for the next caller.
-func (s *Status) flushTo(mark uint64) {
-	s.mu.Lock()
-	if s.logged.L == nil {
-		s.logged.L = &s.mu
-	}
-	for s.written < mark {
-		if s.writing {
-			s.logged.Wait()
-			continue
+// emit writes lines in order, each through the logger in effect when it is
+// written, as Logger.Log would: a level the handler does not enable is
+// skipped.
+func (s *Status) emit(lines []slog.Record) {
+	ctx := context.Background()
+	for i := range lines {
+		if h := s.log().Handler(); h.Enabled(ctx, lines[i].Level) {
+			_ = h.Handle(ctx, lines[i])
 		}
-		ln := s.pending[0]
-		s.pending[0] = logLine{}
-		s.pending = s.pending[1:]
-		s.writing = true
-		s.mu.Unlock()
-		s.emit(ln)
-		s.mu.Lock()
 	}
-	s.mu.Unlock()
-}
-
-// emit writes ln outside mu, then marks it written and wakes the waiting
-// callers, on a panic too.
-func (s *Status) emit(ln logLine) {
-	defer func() {
-		s.mu.Lock()
-		s.written++
-		s.writing = false
-		s.logged.Broadcast()
-		s.mu.Unlock()
-	}()
-	s.log().Log(context.Background(), ln.level, ln.msg, ln.attrs...)
 }
 
 // Healthy reports the verdict. It reads memory only, never the marker. A nil

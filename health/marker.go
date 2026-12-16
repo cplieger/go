@@ -38,9 +38,8 @@ const (
 )
 
 // marker mirrors a Status's verdict to a file. Only the Status's writers use
-// it, under the Status's mu, or NewStatus before the Status is shared, so it
-// has no lock of its own. Its lines go to note, which queues them for the
-// Status to write once mu is released.
+// it, under the Status's mu, so it has no lock of its own. Its lines go to
+// note, which keeps them for the calling write to log once mu is released.
 type marker struct {
 	degradedSince  time.Time
 	failSince      time.Time

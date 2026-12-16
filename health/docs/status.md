@@ -28,7 +28,7 @@ The handler answers 200 while every check is healthy, and 503 otherwise, listing
 {"status":"unhealthy","reasons":["the store is not writable"]}
 ```
 
-Each response loads the state of this package's own signals once each: a `*Status`'s verdict, the verdict behind the `Signal` that `Fresh` returns, and a `*Loop`'s last beat. Then it reads the clock once. So a Status and its `Fresh` answer from one verdict, and every lease is measured at one time. Two different Status values are loaded one after the other, not at one instant. Any other signal, including a type of yours that embeds a `*Status`, is read through its own `Healthy`, once per check.
+Each response loads the state of this package's own signals once each: a `*Status`'s verdict, the verdict behind the `Signal` that `Fresh` returns, and a `*Loop`'s last beat. Then it reads the clock once. So a Status and its `Fresh` answer from one verdict, and every lease is measured at one time. Two different Status or Loop values are loaded one after the other, not at one instant. Any other signal, including a type of yours that embeds a `*Status`, is read through its own `Healthy`, once per check.
 
 Both carry `Content-Type: application/json`, `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`, and no timestamp: the `Date` header carries the time. Registered as `GET /healthz`, the route also answers `HEAD`, and 405 to every other method. A nil `Signal` is unhealthy, and an empty `Reason` reads as "the app reports itself unhealthy".
 
@@ -45,7 +45,7 @@ st.BeginDrain()
 // wait for work in flight; a Set(true) from it is dropped
 ```
 
-`BeginDrain` makes the verdict unhealthy at once and for good. After it, a healthy `Set` is dropped and an unhealthy one still lands. One lock covers the drain check and the write, so shutdown wins a race with a completion. Calling it twice is safe. With a marker, `BeginDrain` also removes the file.
+`BeginDrain` makes the verdict unhealthy at once and for good. After it, a healthy `Set` is dropped and an unhealthy one still lands. One lock covers the drain check and the write, so shutdown wins a race with a completion. Calling it twice is safe. With a marker, `BeginDrain` also tries to remove the file; a removal that fails is logged, as the [marker file](file-marker.md) page describes.
 
 ## A work loop that stops
 
@@ -153,4 +153,4 @@ A `Set` that repeats the verdict logs no change line, and neither does a first `
 
 Lines go to the logger passed with `NewStatus(health.WithLogger(l))`, or to `slog.Default()` at the time of each line. The marker's own lines are on the [marker file](file-marker.md) page.
 
-The Status writes its lines after it releases its lock, in the order of the changes, and a call that logs returns once its own log calls finish. `BeginDrain` changes the verdict and tries the marker removal before it writes its line. A log write that blocks, such as a full container log pipe, delays the return of the calls whose lines wait behind it, but not `BeginDrain`'s verdict, another write's verdict or a reader. A logger's handler must not wait for a write on the same Status that logs, since that write waits for the line the handler is writing.
+Each call writes its own lines after it releases the Status's lock, and returns once they are written. Each line carries the time of its change. `BeginDrain` changes the verdict and tries the marker removal before it writes its line. A log write that blocks, such as a full container log pipe, delays only the call that writes it: not `BeginDrain`'s verdict, another call's verdict or lines, or a reader. So when calls overlap, their lines can reach the log out of order, and their times still keep the order of the changes. A handler that panics ends its own call's remaining lines, and the panic reaches that call.
