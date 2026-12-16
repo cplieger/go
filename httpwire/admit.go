@@ -127,7 +127,8 @@ func (a *API) schemeAttr(scheme string) []any {
 }
 
 // bodiless is the copy of r Admit, the hold and the RefusalAuditor see:
-// its edits reach no other request, and it has no body or trailer.
+// its header, URL and form edits reach no other request, its TLS state is
+// the connection's and read only, and it has no body or trailer.
 func bodiless(r *http.Request) *http.Request {
 	c := r.Clone(r.Context())
 	c.Body, c.GetBody, c.ContentLength, c.Trailer = http.NoBody, nil, 0, nil

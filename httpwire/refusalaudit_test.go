@@ -33,7 +33,8 @@ type refusalCall struct {
 	kind    httpwire.ShapeKind
 	seen    []string // seenCredentials of the request it was handed
 	body    bool     // the request still had a body or a trailer to read
-	tls     bool     // the request kept its TLS state
+	query   bool     // the request still had a query
+	tls     bool     // the request kept its TLS state and certificate
 	sent    bool     // the answer's status had gone out when it was called
 }
 
@@ -74,7 +75,8 @@ func (g auditingGuard) Person(context.Context, string) error {
 func (g auditingGuard) Refused(r *http.Request, row string, e *httpwire.Error) {
 	*g.calls = append(*g.calls, refusalCall{
 		row: row, code: e.Code, message: e.Message, kind: httpwire.PrincipalOf(r.Context()).Kind(), seen: seenCredentials(r),
-		body: r.Body != nil && r.Body != http.NoBody || r.Trailer != nil, tls: r.TLS != nil, sent: g.rec.sent,
+		body: r.Body != nil && r.Body != http.NoBody || r.Trailer != nil, query: r.URL.RawQuery != "" || strings.Contains(r.RequestURI, "?"),
+		tls: r.TLS != nil && len(r.TLS.PeerCertificates) == 1, sent: g.rec.sent,
 	})
 	// The auditor's edits reach neither the answer nor the refusal.
 	e.Message = "edited by the auditor"
@@ -154,7 +156,9 @@ func TestARowsOwnRefusalReachesTheAuditor(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			c, calls, rec := auditCase(t, tc.access, notOwned)
-			r := parsedBefore(request(http.MethodPost, "/api/archive", tc.body, tc.header...))
+			// An upload row, so the handler's own request carries the body.
+			row(c.tb, "archive.export").RequestTypes = []string{"application/zip"}
+			r := parsedBefore(request(http.MethodPost, "/api/archive", tc.body, append([]string{"Content-Type", "application/zip"}, tc.header...)...))
 			r.Trailer = http.Header{"Checksum": nil}
 			if tc.tls {
 				r = withClientCertificate(r)
@@ -251,16 +255,25 @@ func TestABoundRowsRefusalReachesTheAuditor(t *testing.T) {
 		status int
 		want   []refusalCall
 	}{
-		"a code of the row":        {codeNotOwned, http.StatusForbidden, []refusalCall{{row: "jobs.get", code: codeNotOwned, kind: httpwire.ShapeSession}}},
-		"a code outside its union": {"auth_recent_auth_required", http.StatusInternalServerError, nil},
+		"a code of the row":                 {codeNotOwned, http.StatusForbidden, []refusalCall{{row: "jobs.get", code: codeNotOwned, kind: httpwire.ShapeSession}}},
+		"a code outside its union":          {"auth_recent_auth_required", http.StatusInternalServerError, nil},
+		"a code of a row read with a query": {codeNotOwned, http.StatusForbidden, []refusalCall{{row: "jobs.all", code: codeNotOwned, kind: httpwire.ShapeSession}}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c, calls, rec := auditCase(t, session, notOwned)
 			row(c.tb, "jobs.get").Codes = []errcode.Code{codeNotOwned}
+			row(c.tb, "jobs.all").Codes = []errcode.Code{codeNotOwned}
 			c.binds["jobs.get"] = httpwire.Bind("jobs.get", func(context.Context, httpwire.Call[jobParams, noQ, noB, noH]) (job, error) {
 				return job{}, &httpwire.Error{Code: tc.code}
 			})
-			c.mustBuild(t).ServeHTTP(rec, request(http.MethodGet, "/api/jobs/one", "", "Cookie", "sid=s1"))
+			c.binds["jobs.all"] = httpwire.Bind("jobs.all", func(context.Context, httpwire.Call[noP, jobQuery, noB, noH]) ([]job, error) {
+				return nil, &httpwire.Error{Code: tc.code}
+			})
+			target := "/api/jobs/one"
+			if tc.want != nil && tc.want[0].row == "jobs.all" {
+				target = "/api/jobs?state=t1-secret"
+			}
+			c.mustBuild(t).ServeHTTP(rec, request(http.MethodGet, target, "", "Cookie", "sid=s1"))
 			if rec.Code != tc.status || !slices.EqualFunc(*calls, tc.want, equalCall) {
 				t.Errorf("answered %d %s; Refused saw %+v, want %+v", rec.Code, rec.Body, *calls, tc.want)
 			}
@@ -397,6 +410,18 @@ func TestAKeyedRunHandsTheRefusalItSends(t *testing.T) {
 			t.Errorf("answered %d %s; Refused saw %+v, want %+v", rec.Code, rec.Body, *calls, want)
 		}
 	})
+	t.Run("a refusal committed, then another returned", func(t *testing.T) {
+		c, calls, rec := keyedAudit(t, func(ctx context.Context, store committer) error {
+			_ = keepRefusal(ctx, store, first)
+			return second
+		})
+		api := c.mustBuild(t)
+		api.ServeHTTP(rec, startJob(api, "e"))
+		want := []refusalCall{{row: "jobs.start", code: codeNotOwned, message: "first", kind: httpwire.ShapeSession}}
+		if rec.Code != http.StatusForbidden || envelopeOf(t, rec.ResponseRecorder).Message != "first" || !slices.EqualFunc(*calls, want, equalCall) {
+			t.Errorf("answered %d %s; Refused saw %+v, want the committed refusal %+v", rec.Code, rec.Body, *calls, want)
+		}
+	})
 	t.Run("a kept refusal and its replay", func(t *testing.T) {
 		c, calls, _ := keyedAudit(t, func(ctx context.Context, store committer) error { return keepRefusal(ctx, store, first) })
 		api := c.mustBuild(t)
@@ -423,14 +448,16 @@ func TestAKeyedRunHandsTheRefusalItSends(t *testing.T) {
 	})
 	t.Run("an auditor calling KeepAnswer", func(t *testing.T) {
 		c, calls, rec := keyedAudit(t, func(context.Context, committer) error { return first })
-		var keptByAuditor bool
+		var keptByAuditor, returned, keyed bool
 		c.opts["guard"] = httpwire.WithGuard(auditingGuard{calls: calls, rec: rec, hook: func(r *http.Request, e *httpwire.Error) {
+			_, keyed = httpwire.Idempotency(r.Context())
 			_, keptByAuditor, _ = httpwire.KeepAnswer(r.Context(), nil, e)
+			returned = true
 		}})
 		api := c.mustBuild(t)
 		api.ServeHTTP(rec, startJob(api, "d"))
-		if rec.Code != http.StatusForbidden || len(*calls) != 1 || keptByAuditor {
-			t.Errorf("answered %d %s; Refused saw %+v; the auditor's KeepAnswer kept %v, want false", rec.Code, rec.Body, *calls, keptByAuditor)
+		if rec.Code != http.StatusForbidden || len(*calls) != 1 || !returned || keptByAuditor || keyed {
+			t.Errorf("answered %d %s; Refused saw %+v; KeepAnswer returned %v and kept %v, Idempotency ok %v, want true, false, false", rec.Code, rec.Body, *calls, returned, keptByAuditor, keyed)
 		}
 	})
 }
@@ -458,7 +485,7 @@ func TestTheAuditorsCopyIsItsOwn(t *testing.T) {
 // trailer seen, before the answer's status went out.
 func equalCall(got, want refusalCall) bool {
 	return got.row == want.row && got.code == want.code && got.kind == want.kind && got.tls == want.tls &&
-		(want.message == "" || got.message == want.message) && len(got.seen) == 0 && !got.body && !got.sent
+		(want.message == "" || got.message == want.message) && len(got.seen) == 0 && !got.body && !got.query && !got.sent
 }
 
 // withClientCertificate is r over TLS with a client certificate, as a

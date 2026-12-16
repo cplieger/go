@@ -416,7 +416,10 @@ func checkLine(s string) error {
 // writer, found through w or r's mark (pass the row's request behind a
 // writer with no Unwrap), judges the stage and names the request id: a code
 // saying nothing ran after an unkeyed handler ran answers internal_error,
-// and a refusal on a started answer aborts it. r may be nil.
+// and a refusal on a started answer aborts it. A writer with no Unwrap
+// passes what WriteError writes on to the row's writer, which hands a 401
+// or 403 to the guard's RefusalAuditor when it sends that status. r may be
+// nil.
 func (c *Catalog) WriteError(w http.ResponseWriter, r *http.Request, e *Error) {
 	aw := rowWriter(w)
 	if m := markOf(r); aw == nil && m != nil {

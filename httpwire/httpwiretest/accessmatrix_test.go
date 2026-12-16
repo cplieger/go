@@ -7,6 +7,7 @@ import (
 	"os"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -778,13 +779,14 @@ func (g schemeWatchGuard) Admit(r *http.Request, row string, a httpwire.Access, 
 	return g.matrixGuard.Admit(r, row, a, holds)
 }
 
-// refusalCount is a RefusalAuditor counting each code it is handed.
+// refusalCount is a RefusalAuditor recording each row, code and principal
+// kind it is handed.
 type refusalCount struct {
-	codes *[]errcode.Code
+	codes *[]string
 }
 
-func (c refusalCount) Refused(_ *http.Request, _ string, e *httpwire.Error) {
-	*c.codes = append(*c.codes, e.Code)
+func (c refusalCount) Refused(r *http.Request, row string, e *httpwire.Error) {
+	*c.codes = append(*c.codes, row+" "+string(e.Code)+" "+strconv.Itoa(int(httpwire.PrincipalOf(r.Context()).Kind())))
 }
 
 type auditMatrixGuard struct {
@@ -806,7 +808,7 @@ func TestAccessMatrixKeepsTheRefusalAuditor(t *testing.T) {
 			tb := matrixTable(t)
 			i := slices.IndexFunc(tb.Endpoints, func(ep httpwire.Endpoint) bool { return ep.Name == "items.all" })
 			tb.Endpoints[i].Held = true
-			var codes []errcode.Code
+			var codes []string
 			var g httpwire.Guard = auditMatrixGuard{matrixGuard: newMatrixGuard(), refusalCount: refusalCount{&codes}}
 			if person {
 				j := slices.IndexFunc(tb.Endpoints, func(ep httpwire.Endpoint) bool { return ep.Name == "security.edit" })
@@ -821,8 +823,13 @@ func TestAccessMatrixKeepsTheRefusalAuditor(t *testing.T) {
 			record(t, func(rt testing.TB) {
 				httpwiretest.AccessMatrix(rt, described(tb), g, cells, matrixExpect, append(matrixOptions(t), hold)...)
 			})
-			if len(codes) == 0 || slices.ContainsFunc(codes, func(c errcode.Code) bool { return c != codeForbidden }) {
-				t.Errorf("Refused was handed %v, want only the hold's %s", codes, codeForbidden)
+			// The hold refuses both sessions on items.all: one call per
+			// cell, naming the row and the session principal. A Person
+			// refusal on security.edit, with a PersonGuard, is the guard's
+			// own and reaches no call.
+			call := "items.all " + string(codeForbidden) + " " + strconv.Itoa(int(httpwire.ShapeSession))
+			if !slices.Equal(codes, []string{call, call}) {
+				t.Errorf("Refused was handed %q, want %q twice", codes, call)
 			}
 		})
 	}

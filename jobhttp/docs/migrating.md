@@ -8,7 +8,7 @@ Take httpwire's own steps for this change, "A guard records the refusals it did 
 
 ### Source
 
-1. `jobs.cancel`, `jobs.wake` and `jobs.dismiss` answer `403 job_not_owned` as before, and the binder now hands it to the app's guard's `RefusalAuditor`. If the admin predicate passed to `Adapter` logs a denial as `job_not_owned`, remove that log call once the guard's `Refused` is wired, or the refusal is recorded twice; the rows still call the predicate once per request that the owner test does not settle.
+1. `jobs.cancel`, `jobs.wake` and `jobs.dismiss` answer `403 job_not_owned` as before, and the binder now hands it to the app's guard's `RefusalAuditor`. If the admin predicate passed to `Adapter` logs a denial as `job_not_owned`, remove that log call once the guard's `Refused` is wired, or the refusal is recorded twice; the rows still call the predicate after a successful job lookup, when the owner test does not settle the request.
 
 ## A write's gate must check the table's credential names
 

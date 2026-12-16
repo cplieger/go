@@ -183,14 +183,19 @@ func (m *handlerMark) owed(r *http.Request, status int, code errcode.Code, e *Er
 	return &owedRefusal{auditor: ra, api: s.api, r: auditRequest(s, r), e: auditCopy(e), row: s.ep.Name, status: status}
 }
 
-// auditRequest is r as the auditor reads it: a handler's request, bodiless,
-// under the admitted scope. Its context reaches neither the run's
-// KeepAnswer nor the row's writer, since the auditor is no handler.
+// auditRequest is r as the auditor reads it: a handler's request with no
+// body, trailer or query, under the admitted scope. The row's name stands
+// for the target, and a query is no credential's carrier, so none rides
+// along. Its context reaches neither the run's KeepAnswer nor the row's
+// writer, since the auditor is no handler.
 func auditRequest(s *scope, r *http.Request) *http.Request {
 	ctx := context.WithValue(r.Context(), scopeKey{}, s)
 	ctx = context.WithValue(ctx, idemCallKey{}, (*keyedRun)(nil))
 	ctx = context.WithValue(ctx, markKey{}, (*handlerMark)(nil))
-	return bodiless(s.api.strip(r.WithContext(ctx)))
+	c := bodiless(s.api.strip(r.WithContext(ctx)))
+	c.URL.RawQuery, c.URL.ForceQuery = "", false
+	c.RequestURI = c.URL.RequestURI()
+	return c
 }
 
 // auditCopy is a copy of e the auditor may edit: its Fields, their Range

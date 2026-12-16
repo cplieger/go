@@ -60,16 +60,16 @@ type PersonGuard interface {
 // admission and are the request log's and the guard's own.
 type RefusalAuditor interface {
 	// Refused records e, the refusal about to answer r on row. r is the
-	// handler's request with no body or trailer: no Cookie, Authorization
-	// or Proxy-Authorization and no table scheme's header (a SchemeNone
-	// credential travels in no header), its TLS state kept. Its context is
-	// the handler's, holding the admitted principal (PrincipalOf answers
-	// Anonymous() on a Public row), but it reaches neither KeepAnswer nor
-	// the row's writer. e is a copy the auditor may edit, its Detail shared
-	// and read only. Record e's code, the row and the principal, never
-	// e's Message, field paths or Upstream as written: they can hold what
-	// the request or another service sent. A panic in Refused is logged by
-	// its type and the answer still goes out.
+	// handler's request with no body, trailer or query: no Cookie,
+	// Authorization or Proxy-Authorization and no table scheme's header (a
+	// SchemeNone credential travels in no header), its TLS state kept. Its
+	// context is the handler's, holding the admitted principal
+	// (PrincipalOf answers Anonymous() on a Public row), but it reaches
+	// neither KeepAnswer nor the row's writer. e is a copy the auditor may
+	// edit, its Detail shared and read only. Record e's code, the row and
+	// the principal, never e's Message, field paths or Upstream as written:
+	// they can hold what the request or another service sent. A panic in
+	// Refused is logged by its type and the answer still goes out.
 	Refused(r *http.Request, row string, e *Error)
 }
 
