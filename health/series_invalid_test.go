@@ -6,18 +6,6 @@ import (
 	"testing"
 )
 
-// resetWarnedInvalid clears Series' process-wide warn memory for the test.
-func resetWarnedInvalid(t *testing.T) {
-	t.Helper()
-	forget := func() {
-		warnedInvalid.Lock()
-		warnedInvalid.codes = make(map[string]bool)
-		warnedInvalid.Unlock()
-	}
-	forget()
-	t.Cleanup(forget)
-}
-
 // invalidWarns counts the health.series.invalid_id records naming code.
 func invalidWarns(out, code string) int {
 	return strings.Count(out, "level=WARN msg=health.series.invalid_id code="+code+"\n")
@@ -36,7 +24,6 @@ var invalidCodes = Codes{
 //
 // Not parallel: captureLogs swaps the process-wide slog default.
 func TestSeriesInvalidID(t *testing.T) {
-	resetWarnedInvalid(t)
 	buf := captureLogs(t)
 	configured := map[string][]string{"connection": {"github", "Owner/tok3n-one"}, "source": {"jellyfin"}}
 	active := []Condition{{Code: "source_failing", ID: "Owner/tok3n-two"}, {Code: "store_full"}}
@@ -66,26 +53,22 @@ func TestSeriesInvalidID(t *testing.T) {
 	}
 }
 
-// TestSeriesInvalidIDWarnsOncePerFault pins the warn memory: a fault that
-// persists across calls warns once, and warns again only after a call in
-// which the code had no invalid id.
+// TestSeriesInvalidIDWarnsOncePerCall pins the WARN's cadence: one record
+// for each code per call, however many of its ids are invalid, and one again
+// on the next call while the fault lasts.
 //
 // Not parallel: captureLogs swaps the process-wide slog default.
-func TestSeriesInvalidIDWarnsOncePerFault(t *testing.T) {
-	resetWarnedInvalid(t)
+func TestSeriesInvalidIDWarnsOncePerCall(t *testing.T) {
 	buf := captureLogs(t)
-	bad := map[string][]string{"connection": {"Owner/tok3n"}}
-	good := map[string][]string{"connection": {"github"}}
+	configured := map[string][]string{"connection": {"Owner/tok3n-one", "Owner/tok3n-two"}}
+	active := []Condition{{Code: "connection_failing", ID: "Owner/tok3n-three"}}
 
-	for range 3 {
-		invalidCodes.Series(nil, bad)
-	}
+	invalidCodes.Series(active, configured)
 	if n := invalidWarns(buf.String(), "connection_failing"); n != 1 {
-		t.Fatalf("after 3 faulty calls: %d WARNs, want 1:\n%s", n, buf)
+		t.Fatalf("after one call with three invalid ids: %d WARNs, want 1:\n%s", n, buf)
 	}
-	invalidCodes.Series(nil, good)
-	invalidCodes.Series(nil, bad)
+	invalidCodes.Series(active, configured)
 	if n := invalidWarns(buf.String(), "connection_failing"); n != 2 {
-		t.Errorf("after the fault cleared and came back: %d WARNs, want 2:\n%s", n, buf)
+		t.Errorf("after a second call: %d WARNs, want 2:\n%s", n, buf)
 	}
 }

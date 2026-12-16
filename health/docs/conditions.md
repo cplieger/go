@@ -96,7 +96,7 @@ A library that owns codes exports them as a `health.Codes` of its own, and your 
 
 Every condition id is 1 to 128 bytes of lowercase ASCII letters, digits, `.`, `_`, `:` and `-`, and the empty id is never one. `health.ValidID(id)` reports whether `id` is one. An id is a fixed name, such as `github` or `data_dir:folder`, never a path or a user's value. When a setting names the ids your conditions carry, check each one with `ValidID` where the setting is read, and refuse the setting with its fix named, so a bad id fails start instead of reaching a condition.
 
-`Series` emits an id outside the grammar that reaches it anyway as the id `invalid`, so never name an instance `invalid`: its series would be set by another instance's bad id. It logs `health.series.invalid_id` at WARN, naming the code and never the id, when a code first has such an id, and again only after the fault has cleared, so a fault that lasts warns once rather than on every scrape.
+`Series` emits an id outside the grammar that reaches it anyway as the id `invalid` and logs a WARN, as [The metric family](#the-metric-family) states. So never name an instance `invalid`: its series would be set by another instance's bad id.
 
 ## The shared data_reach_wide code
 
