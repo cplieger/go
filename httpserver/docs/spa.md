@@ -207,29 +207,26 @@ page, err := httpserver.OutagePage(httpserver.OutageConfig{
 	Title:     "myapp cannot start",
 	App:       "myapp",
 	APIPrefix: "/api",
-	Files:     []httpserver.OutageFile{{Name: "ACCOUNTS_PATH, /config/accounts.db", Class: httpserver.OutageDamaged}},
+	Files:     []httpserver.OutageFile{{Setting: "ACCOUNTS_PATH", Class: httpserver.OutageDamaged}},
 	Notice:    "Sign-in is off until the accounts file opens.",
-	Commands: []httpserver.OutageCommand{{
-		Run:  "docker exec myapp myapp accounts restore <archive>",
-		Note: "Restores the accounts file from an export archive.",
-	}},
 })
 ```
+
+The page goes to any browser, before anyone signs in, so it names each file by its setting alone. In the log line that reports the failure which chose the outage page, log the setting, the file's path, its class and the commands that recover it, such as `docker exec myapp myapp accounts restore <archive>`, and keep credentials and the raw error text out of it. The page's closing line sends the operator to the server log.
 
 | Field | Meaning |
 | --- | --- |
 | `Assets` | The bundle. Its style entry styles the page when built |
 | `Style` | The style entry's logical name, such as `app.css`. Empty is unstyled |
-| `Title` | The page's title and heading. Required |
-| `App` | The app's name, written into the class sentences. Required |
+| `Title` | The page's title and heading, constant public text. Required |
+| `App` | The product's public name, written into the class sentences. Required |
 | `APIPrefix` | The API's path prefix. Required |
-| `Files` | Each file that cannot open, as a `Name` and a `Class`. Each `Name` is required |
-| `Notice` | One line drawn above the commands. Empty draws none |
-| `Commands` | The commands that recover the files, in order. Each is a `Run`, the command line as run in the container and required, and a `Note` drawn under it. An empty `Note` draws none |
-| `Restart` | The closing line names a container restart instead of a reload |
+| `Files` | Each file that cannot open, as a `Setting` and a `Class`. Each `Setting` is required: the name of the setting that names the file, such as `ACCOUNTS_PATH`, an upper-case letter and then upper-case letters, digits or `_`, at most 128 bytes |
+| `Notice` | One line of constant public text drawn under the files, such as what is off until the files open. Empty draws none |
+| `Restart` | The closing line offers a container restart beside the recovery steps |
 | `Errors` | Answers under `APIPrefix` and for a refused method. Nil is `WriteError` |
 
-The page writes each file's `Name` and the one sentence of its `OutageClass`, never an error's text. An error can carry a path, a key id or bytes someone wrote into the file, so it belongs in the log. The classes are a closed set, and any other value is refused at construction:
+The page writes each file's `Setting` and the one sentence of its `OutageClass`, never a path or an error's text. An error can carry a path, a key id or bytes someone wrote into the file, so it belongs in the log. The classes are a closed set, and any other value is refused at construction:
 
 | Class | Sentence |
 | --- | --- |
@@ -241,8 +238,8 @@ The page writes each file's `Name` and the one sentence of its `OutageClass`, ne
 | `OutageUnwritable` | The file cannot be written. Free space on its disk. |
 | `OutageUpgradeBlocked` | The file needs an upgrade step or a fix that this version of _App_ cannot apply. |
 
-The closing line is "Reload this page once the command finishes.", since a repair runs in the serving process. With `Restart` it is "Run the command above or restart the container, then reload this page." Each file's `Name`, the `Notice`, and each command's `Run` and `Note` go through `go/textsafe`'s single-line sanitizer, which turns control characters, line breaks, bidi controls and the Unicode line and paragraph separators into spaces. Each is then cut at 512 bytes, with `...` marking the cut. A `Notice` or `Note` left with nothing but spaces draws none.
+The closing line is "The steps that recover the files are in the server log. Reload this page once they are done.", since a repair runs in the serving process. With `Restart` it is "The steps that recover the files are in the server log. Follow them or restart the container, then reload this page." The `Notice` goes through `go/textsafe`'s single-line sanitizer, which turns control characters, line breaks, bidi controls and the Unicode line and paragraph separators into spaces. It is then cut at 512 bytes, with `...` marking the cut. A `Notice` left with nothing but spaces draws none.
 
 The page is rendered once, through `html/template`, with no script and no inline style. Every `GET` or `HEAD` outside `APIPrefix` answers it with 503, `Cache-Control: no-store`, `text/html` and `SPA`'s default policy. The exception is a file the manifest lists under `assets/`, or a stable entry, which answers exactly as `SPA` serves it, so the stylesheet and the fonts and icons it loads arrive. A path at or under `APIPrefix` answers `not_found`, since the API answers its own outage, and another method answers `method_not_allowed` with `Allow: GET, HEAD`. Both refusals carry `Cache-Control: no-store`, as `SPA`'s do.
 
-`OutagePage` refuses an empty or blank `Title` or `App`, an `APIPrefix` that is not a clean path, a file `Name` or command `Run` left with nothing but spaces after cleaning, a class outside the seven, a manifest `ReadBundle` refuses, and, with a built bundle, a `Style` naming no style entry.
+`OutagePage` refuses an empty or blank `Title` or `App`, an `APIPrefix` that is not a clean path, a file whose `Setting` is not a setting name, a class outside the seven, a manifest `ReadBundle` refuses, and, with a built bundle, a `Style` naming no style entry. A refusal names a file by its position, such as `outage file 2`, and quotes no value: not a `Setting`, a class or a `Style`.
