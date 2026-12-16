@@ -2,11 +2,17 @@
 
 This page lists, newest first, the steps each change to httpwire asks of you. To see the steps between two pins, run `git diff httpwire/v1.0.0-dev.<old>..httpwire/v1.0.0-dev.<new> -- httpwire/docs/migrating.md`.
 
+## Derive refuses a path segment the gates refuse
+
+### Table
+
+1. `Derive` refuses a `Prefix` or row `Path` with a literal segment that is, or percent-decodes to, `.` or `..`, or that holds `%2F` or `%5C`: httpserver's `CanonicalPaths` answers every request to such a path `400 non_canonical_path`, so the row was never served. Rename the segment. The error names the row and the rule, not the segment.
+
 ## Every row lists non_canonical_path
 
 ### Wire
 
-1. Every row's union, and so its `x-error-codes` and a generated client's codes, gains `non_canonical_path` (400, `NoEffect`, `PreLookup`), which httpserver's `CanonicalPaths` answers in front of every route. Every document's `Wire-Version` moves: regenerate the document and the client.
+1. Every row's union, and so its `x-error-codes` and a generated client's codes, gains `non_canonical_path` (400, `NoEffect`, `PreLookup`), which httpserver's `CanonicalPaths` answers in front of every route. Every document's `Wire-Version` moves: regenerate the document and the client. The gates write that answer without `Wire-Version`, so a generated client reads it as `unexpected`.
 
 ## A table answers its credential names
 

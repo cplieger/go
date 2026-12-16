@@ -437,6 +437,56 @@ func TestDeriveListsEveryCaseInOneError(t *testing.T) {
 	}
 }
 
+// The refusal of a segment the listener's gates refuse names the row and the
+// rule, never the segment's bytes.
+const (
+	gatesRule       = `httpserver's CanonicalPaths refuses (".", "..", either written or percent-encoded, or a percent-encoded "/" or "\")`
+	pathGatesRule   = "path has a segment " + gatesRule + ", so the row could never be served"
+	prefixGatesRule = "the Prefix has a segment " + gatesRule + ", so no row under it could be served"
+)
+
+// Derive refuses a segment the listener's gates refuse wherever a route is
+// built from text: the Prefix, an app row's path, a mounted adapter row's
+// path and a /.well-known/ suffix. Its error never holds the segment, and a
+// percent-encoded "%" before "2F" is literal text the gates pass.
+func TestDeriveRefusesSegmentsTheGatesRefuse(t *testing.T) {
+	for name, tc := range map[string]struct {
+		edit func(*httpwire.Table)
+		want string
+	}{
+		"prefix":  {func(tb *httpwire.Table) { tb.Prefix = "/v%2F1" }, prefixGatesRule},
+		"app row": {edit("jobs.all", func(e *httpwire.Endpoint) { e.Path = "/jobs/v%2F1" }), `row "jobs.all": ` + pathGatesRule},
+		"adapter row": {func(tb *httpwire.Table) {
+			a := toastAdapter()
+			a.Endpoints[0].Path = "/toasts/v%2F1"
+			mountToasts(tb, a)
+		}, `row "toasts.all" (adapter "toasthttp"): ` + pathGatesRule},
+		"well-known suffix": {addRow(httpwire.Endpoint{
+			Name: "meta.dots", Method: http.MethodGet, Path: "/.well-known/v%2F1", Access: httpwire.Access{Class: httpwire.Public},
+		}), `row "meta.dots": ` + pathGatesRule},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tb := fixtureTable(t)
+			tc.edit(tb)
+			_, err := httpwire.Derive(described(tb), guardCodes)
+			if err == nil {
+				t.Fatal("Derive accepted the table")
+			}
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("error %q does not hold %q", err, tc.want)
+			}
+			if strings.Contains(err.Error(), "v%2F1") {
+				t.Errorf("error %q names the refused segment", err)
+			}
+		})
+	}
+	tb := fixtureTable(t)
+	row(tb, "jobs.all").Path = "/jobs%252Fall"
+	if _, err := httpwire.Derive(described(tb), guardCodes); err != nil {
+		t.Errorf("Derive refused a path whose %%25 escapes the %%: %v", err)
+	}
+}
+
 func TestDeriveRefusesNilTable(t *testing.T) {
 	if _, err := httpwire.Derive(nil, guardCodes); err == nil {
 		t.Error("Derive(nil) = nil error")
@@ -489,10 +539,16 @@ func TestDeriveRefusesTableShape(t *testing.T) {
 		"relative prefix":       {func(tb *httpwire.Table) { tb.Prefix = "api" }, []string{"Prefix"}},
 		"prefix trailing slash": {func(tb *httpwire.Table) { tb.Prefix = "/api/" }, []string{"Prefix"}},
 		"prefix wildcard":       {func(tb *httpwire.Table) { tb.Prefix = "/{v}" }, []string{"Prefix"}},
-		"negative MaxBody":      {func(tb *httpwire.Table) { tb.MaxBody = -1 }, []string{"MaxBody"}},
-		"window under minute":   {func(tb *httpwire.Table) { tb.Window = 59 * time.Second }, []string{"the table's Window"}},
-		"window over 7 days":    {func(tb *httpwire.Table) { tb.Window = 7*24*time.Hour + time.Second }, []string{"the table's Window"}},
-		"client header token":   {func(tb *httpwire.Table) { tb.ClientHeader = "Fixture Version" }, []string{"ClientHeader"}},
+		// httpserver's CanonicalPaths refuses these segments in front of
+		// every route, so no row under such a Prefix could be served.
+		"prefix encoded slash":       {func(tb *httpwire.Table) { tb.Prefix = "/a%2Fb" }, []string{prefixGatesRule}},
+		"prefix encoded backslash":   {func(tb *httpwire.Table) { tb.Prefix = "/a%5cb" }, []string{prefixGatesRule}},
+		"prefix dot segment":         {func(tb *httpwire.Table) { tb.Prefix = "/api/." }, []string{prefixGatesRule}},
+		"prefix encoded dot segment": {func(tb *httpwire.Table) { tb.Prefix = "/%2E%2e" }, []string{prefixGatesRule}},
+		"negative MaxBody":           {func(tb *httpwire.Table) { tb.MaxBody = -1 }, []string{"MaxBody"}},
+		"window under minute":        {func(tb *httpwire.Table) { tb.Window = 59 * time.Second }, []string{"the table's Window"}},
+		"window over 7 days":         {func(tb *httpwire.Table) { tb.Window = 7*24*time.Hour + time.Second }, []string{"the table's Window"}},
+		"client header token":        {func(tb *httpwire.Table) { tb.ClientHeader = "Fixture Version" }, []string{"ClientHeader"}},
 		// A generated client can never send a header a browser's fetch
 		// forbids (https://fetch.spec.whatwg.org/#forbidden-request-header).
 		"client header Origin": {func(tb *httpwire.Table) { tb.ClientHeader = "origin" }, []string{
@@ -556,6 +612,13 @@ func TestDeriveRefusesNamesMethodsAndPaths(t *testing.T) {
 		"rest wildcard":        {edit("jobs.get", func(e *httpwire.Endpoint) { e.Path = "/jobs/{id...}" }), []string{`row "jobs.get"`, "path"}},
 		"wildcard twice":       {edit("jobs.get", func(e *httpwire.Endpoint) { e.Path = "/{id}/jobs/{id}" }), []string{`row "jobs.get"`, "path"}},
 		"bad escape":           {edit("jobs.all", func(e *httpwire.Endpoint) { e.Path = "/jobs%2" }), []string{`row "jobs.all"`, "path"}},
+		// httpserver's CanonicalPaths refuses these segments in front of
+		// every route, so the row could never be served.
+		"encoded slash":       {edit("jobs.all", func(e *httpwire.Endpoint) { e.Path = "/jobs/a%2Fb" }), []string{`row "jobs.all": ` + pathGatesRule}},
+		"encoded backslash":   {edit("jobs.all", func(e *httpwire.Endpoint) { e.Path = "/jobs/a%5Cb" }), []string{`row "jobs.all": ` + pathGatesRule}},
+		"dot segment":         {edit("jobs.all", func(e *httpwire.Endpoint) { e.Path = "/jobs/../all" }), []string{`row "jobs.all": ` + pathGatesRule}},
+		"single dot segment":  {edit("jobs.all", func(e *httpwire.Endpoint) { e.Path = "/jobs/." }), []string{`row "jobs.all": ` + pathGatesRule}},
+		"encoded dot segment": {edit("jobs.all", func(e *httpwire.Endpoint) { e.Path = "/jobs/.%2e" }), []string{`row "jobs.all": ` + pathGatesRule}},
 		"one method and pattern": {
 			edit("jobs.get", func(e *httpwire.Endpoint) { e.Path, e.Params = "/jobs", nil }), []string{`"jobs.get"`, `"jobs.all"`},
 		},

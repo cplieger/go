@@ -283,8 +283,11 @@ func (c *tableChecker) table() {
 	if t.Catalog == nil {
 		c.fail("the table has no Catalog")
 	}
-	if !validPrefix(t.Prefix) {
+	switch {
+	case !validPrefix(t.Prefix):
 		c.fail("Prefix %q is neither empty nor a path of literal segments with no trailing slash", t.Prefix)
+	case gatesRefusePath(t.Prefix):
+		c.fail("the Prefix has a segment %s, so no row under it could be served", gatesRule)
 	}
 	if t.MaxBody < 0 {
 		c.fail("the table's MaxBody is negative: %d", t.MaxBody)
@@ -1220,7 +1223,7 @@ func (c *tableChecker) reasons(ep *Endpoint, at string) {
 // together (one method and pattern, or two patterns neither more specific)
 // are refused here, naming both.
 func (c *tableChecker) patterns(refs []*Endpoint) {
-	if !validPrefix(c.t.Prefix) {
+	if !validPrefix(c.t.Prefix) || gatesRefusePath(c.t.Prefix) {
 		return
 	}
 	mux := http.NewServeMux()
@@ -1384,6 +1387,26 @@ func isLiteralSegment(seg string) bool {
 	return true
 }
 
+// gatesRule names the segments httpserver's CanonicalPaths refuses in front
+// of every route. A refusal names the rule, never the segment's bytes.
+const gatesRule = `httpserver's CanonicalPaths refuses (".", "..", either written or percent-encoded, or a percent-encoded "/" or "\")`
+
+// gatesRefuse reports whether the listener's gates refuse a request whose
+// path holds the literal segment seg: one that is, or percent-decodes once
+// to, "." or "..", or that decodes to a string holding "/" or "\". So
+// "%252F", which decodes to the text "%2F", passes, as it does at the gates.
+func gatesRefuse(seg string) bool {
+	v, err := url.PathUnescape(seg)
+	return err != nil || v == "." || v == ".." || strings.ContainsAny(v, `/\`)
+}
+
+// gatesRefusePath reports whether the gates refuse a segment of the rooted
+// path p.
+func gatesRefusePath(p string) bool {
+	rest, _ := strings.CutPrefix(p, "/")
+	return p != "" && slices.ContainsFunc(strings.Split(rest, "/"), gatesRefuse)
+}
+
 func isHex(b byte) bool { return b >= '0' && b <= '9' || b >= 'a' && b <= 'f' || b >= 'A' && b <= 'F' }
 
 // pathWildcards checks that path is "/" then one or more segments, each a
@@ -1400,6 +1423,9 @@ func pathWildcards(path string) ([]string, error) {
 		if !wild {
 			if !isLiteralSegment(seg) {
 				return nil, fmt.Errorf("path %q has segment %q, which is empty or not a literal of URL path characters", path, seg)
+			}
+			if gatesRefuse(seg) {
+				return nil, errors.New("path has a segment " + gatesRule + ", so the row could never be served")
 			}
 			continue
 		}
