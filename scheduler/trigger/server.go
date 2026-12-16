@@ -84,8 +84,7 @@ func (s *Server[P]) Serve(ctx context.Context, ln net.Listener) error {
 	stop := context.AfterFunc(ctx, func() { _ = ln.Close() })
 	defer stop()
 	s.serve(ln)
-	// Read before the drain, so a ctx that ends while handlers finish does
-	// not turn a listener closed first into a clean return.
+	// Read before the drain: a ctx ending during it keeps a closed ln an error.
 	ctxEnded := ctx.Err() != nil
 	s.handlers.Wait()
 	if ctxEnded {
@@ -138,10 +137,8 @@ func (s *Server[P]) serve(ln net.Listener) {
 				return
 			}
 			s.log().Warn("trigger socket accept failed", "reason", socketReason(err))
-			// A persistent accept error (e.g. fd exhaustion) must not
-			// hot-spin: pace retries so the log gets one warn per second, not
-			// a flood. Shutdown still exits promptly: ln.Close() makes the
-			// next Accept return net.ErrClosed after at most this pause.
+			// Pace a persistent accept error, such as fd exhaustion, to one
+			// warning a second; ln.Close still ends the loop within the pause.
 			time.Sleep(time.Second)
 			continue
 		}
@@ -189,11 +186,8 @@ func (s *Server[P]) handle(conn net.Conn) {
 	_ = conn.SetReadDeadline(time.Now().Add(requestReadTimeout))
 	payload, returned, err := decodeRequest[P](conn)
 	if !returned || err != nil {
-		// A bare io.EOF means nothing was sent: a second start's liveness probe
-		// (ownersock.Listen dials a contested path) and a client killed before
-		// its write both connect and close without writing. Nothing was lost, so
-		// it is not a rejection. A request cut short is a frame that fails to
-		// decode, so it keeps the warning and the answer.
+		// io.EOF means nothing was sent, as from ownersock.Listen's liveness
+		// probe: no request was lost, so it is not a rejection.
 		if errors.Is(err, io.EOF) {
 			s.log().Debug("trigger connection closed without sending a request")
 			return
@@ -234,10 +228,8 @@ func relayEvents[P any](l *slog.Logger, conn net.Conn, j *Job[P]) {
 			started = nil // block this case from now on; wait for the result
 		case out := <-j.Result():
 			if started != nil {
-				// Both channels can be ready in one select round (a fast
-				// run), so drain the start signal first: the wire order the
-				// protocol documents (queued -> started -> done) must hold
-				// for a run that actually started.
+				// Both can be ready in one round: send started first, so a
+				// run that started keeps the order queued, started, done.
 				select {
 				case <-started:
 					writeEvent(l, conn, Event{Kind: EventStarted})
