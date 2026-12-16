@@ -15,7 +15,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpserver/v3"
+	"github.com/cplieger/go/httpwire"
 )
 
 // The page fixtures are a listener's answers over fixed page tables: the
@@ -134,23 +136,41 @@ func matchedFixture(t *testing.T, tb pageSet) pageFixture {
 			t.Fatalf("%s: path %q listed twice", tb.name, p)
 		}
 		seen[p] = true
-		c := pageCase{Path: p, ServerOnly: dotSegment(p), Refused: gatesRefuse(p)}
-		if got, ok := m.Match(p); ok && !c.Refused {
-			c.Name, c.Params, c.Redirect = got.Name, got.Params, got.Redirect
-		}
-		f.Cases = append(f.Cases, c)
+		f.Cases = append(f.Cases, pageAnswer(t, m, p))
 	}
 	return f
 }
 
-// gatesRefuse reports whether httpserver.CanonicalPaths refuses target before
-// any page matches. The request is built from the raw target, since a decoded
-// URL.Path loses the RawPath that holds a %2F.
-func gatesRefuse(target string) bool {
+// pageAnswer runs target through httpserver.CanonicalPaths and, past it, the
+// page matcher, in a listener's order. The request is built from the raw
+// target, since a decoded URL.Path loses the RawPath that holds a %2F. The
+// gate either passes the request on or answers 400 non_canonical_path; any
+// other answer fails the test, so a fixture never records another refusal as
+// the gates' one.
+func pageAnswer(t *testing.T, m *httpserver.PageMatcher, target string) pageCase {
+	t.Helper()
+	c := pageCase{Path: target, ServerOnly: dotSegment(target)}
 	reached := false
-	h := httpserver.CanonicalPaths(nil)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true }))
+	refusal := ""
+	errs := func(_ http.ResponseWriter, _ *http.Request, status int, code errcode.Code, _ string) {
+		refusal = fmt.Sprintf("%d %s", status, code)
+	}
+	h := httpserver.CanonicalPaths(errs)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		reached = true
+		if got, ok := m.Match(target); ok {
+			c.Name, c.Params, c.Redirect = got.Name, got.Params, got.Redirect
+		}
+	}))
 	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, target, nil))
-	return !reached
+	want := fmt.Sprintf("%d %s", http.StatusBadRequest, httpwire.CodeNonCanonicalPath)
+	switch {
+	case reached && refusal == "":
+	case !reached && refusal == want:
+		c.Refused = true
+	default:
+		t.Fatalf("%s: CanonicalPaths reached the handler: %t, answered %q; want the handler or %q", target, reached, refusal, want)
+	}
+	return c
 }
 
 func encodePageFixture(t *testing.T, f pageFixture) []byte {
@@ -265,7 +285,7 @@ func TestPageFixtures(t *testing.T) {
 			continue
 		}
 		if !bytes.Equal(got, encodePageFixture(t, f)) {
-			t.Errorf("%s differs from PageMatcher's answers; %s", path, pagesRegen)
+			t.Errorf("%s differs from CanonicalPaths' and PageMatcher's answers; %s", path, pagesRegen)
 		}
 	}
 	for name := range want {
