@@ -66,8 +66,9 @@ var (
 	ErrUnknownJob = errors.New("admit: unknown job")
 	// ErrShuttingDown refuses a job once [Queue.Run]'s context has ended.
 	ErrShuttingDown = errors.New("admit: queue is shutting down")
-	// ErrTimeout is the Err of a job [Queue.Run] ended at Config.Timeout. It
-	// wraps context.DeadlineExceeded; a body's own error is kept as returned.
+	// ErrTimeout is the Err of a job [Queue.Run] ran whose deadline ended its
+	// context first. It wraps context.DeadlineExceeded; a body's own error is
+	// kept as returned.
 	ErrTimeout = fmt.Errorf("admit: job outlived Config.Timeout: %w", context.DeadlineExceeded)
 )
 
@@ -75,8 +76,8 @@ var (
 // panic, from its body or from Config.Moved.
 var errRunPanicked = errors.New("admit: Run ended on a panic")
 
-// The causes a running job's context ends with, besides ErrTimeout at its
-// deadline. Each wraps context.Canceled.
+// The other causes a running job's context can record, besides ErrTimeout.
+// Each wraps context.Canceled.
 var (
 	errCancelled = fmt.Errorf("admit: job cancelled: %w", context.Canceled)
 	errShutdown  = fmt.Errorf("admit: queue shut down: %w", context.Canceled)
@@ -121,14 +122,14 @@ type Config[J any] struct {
 	// keeps none, so only a Wait that found the job before it ended gets its
 	// end.
 	Finished int
-	// Timeout is how long Run lets a job run, counted from its StartedAt.
-	// Then the job's context ends with context.DeadlineExceeded and the cause
-	// ErrTimeout, unless another stop ended it first. The first stop to end
-	// the job's context wins, even if that stop checked the clock before the
-	// deadline and reached the context after it; a stop that checks the clock
-	// at or after the deadline never ends the context itself. When the
-	// deadline wins, the job ends Failed with ErrTimeout, after the body
-	// returns or panics if it started. 0 sets none.
+	// Timeout sets a deadline for each job Run starts, counted from its
+	// StartedAt. The first stop to end the job's context wins, even if that
+	// stop checked the clock before the deadline and reached the context after
+	// it; a stop that checks the clock at or after the deadline never ends the
+	// context itself. When the deadline wins, the context ends with
+	// context.DeadlineExceeded and the cause ErrTimeout, and the job ends
+	// Failed with ErrTimeout, after the body returns or panics if it started.
+	// 0 sets none.
 	Timeout time.Duration
 }
 
@@ -160,8 +161,9 @@ type halt struct {
 	cancel   context.CancelCauseFunc // ends the job context and releases its timer
 }
 
-// newHalt answers a job's context under base, which ends at deadline unless
-// it is zero, and its stop record.
+// newHalt answers a job's context under base and its stop record. A
+// nonzero deadline gives the context a timer that ends it with the cause
+// ErrTimeout.
 func newHalt(base context.Context, deadline time.Time) (context.Context, *halt) {
 	ctx, cancel := context.WithCancelCause(base)
 	h := &halt{deadline: deadline, cancel: cancel}
@@ -195,9 +197,9 @@ func (h *halt) stopped() bool {
 	return true
 }
 
-// stop answers false when stopped reports true. Otherwise it ends the job's
-// context with cause and reports whether the context kept that cause, as
-// another stop may reach it first. It takes no queue lock. Callers make one
+// stop answers false when stopped reports true. Otherwise it submits cause
+// to the job's context and reports whether the context recorded that cause,
+// as another stop may reach it first. It takes no queue lock. Callers make one
 // call per cause at a time, since two at once could both answer true.
 func (h *halt) stop(cause error) bool {
 	if h.stopped() {

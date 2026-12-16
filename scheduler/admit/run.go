@@ -152,9 +152,9 @@ func (q *Queue[J]) startRunLocked(base context.Context, e *entry[J]) context.Con
 // serve runs e's body under ctx and ends e. Its last look under the lock
 // before the body is the start commitment: a stop that has reached e by
 // then, its deadline included, skips the body. A stop just after it reaches
-// the body through ctx. The worker tries e's own stop, the body's return or
-// panic, before it takes the queue's lock, so waiting on that lock never
-// turns a timely end into a timeout. A panic out of the body takes
+// the body through ctx. When the body returns or panics, the worker tries
+// e's own stop before it takes the queue's lock, so waiting on that lock
+// never turns a timely end into a timeout. A panic out of the body takes
 // abandon's path, and the panic goes on.
 func (q *Queue[J]) serve(ctx context.Context, e *entry[J]) {
 	q.mu.Lock()
@@ -187,10 +187,10 @@ func (q *Queue[J]) serve(ctx context.Context, e *entry[J]) {
 // abandon runs when Run unwinds on a panic, so the queue never waits on a
 // worker that is gone. It stops the running job before it applies shutdown,
 // and ends it as its first stop decides, Failed with a fixed error when
-// that is its own end. A body panic has already stopped the job as it left
-// the body; a Moved panic on the worker is judged here, so a Cancel or a
-// shutdown seen while it unwound can come first. Then it shuts the queue
-// down. The watcher delivers the views that leaves; Run's
+// that is its own end. On a body panic, serve has already tried the job's
+// own stop as it left the body; a Moved panic on the worker is judged here,
+// so a Cancel or a shutdown seen while it unwound can come first. Then it
+// shuts the queue down. The watcher delivers the views that leaves; Run's
 // own panic wins over any it catches.
 func (q *Queue[J]) abandon() {
 	q.mu.Lock()

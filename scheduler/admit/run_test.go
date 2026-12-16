@@ -186,9 +186,9 @@ func TestRunServesInReservationOrder(t *testing.T) {
 	})
 }
 
-// TestTimeout pins Timeout: a job that outlives it ends
-// Failed with ErrTimeout, a body's own deadline error is kept, a cancel
-// before the deadline wins, and one at or after it does not.
+// TestTimeout pins Timeout with one stop at a time: a job that outlives it
+// ends Failed with ErrTimeout, a body's own deadline error is kept, a lone
+// cancel just before the deadline wins, and one at the deadline does not.
 func TestTimeout(t *testing.T) {
 	for _, tc := range []struct {
 		act   func(q *admit.Queue[string], id admit.ID, b *bodies)

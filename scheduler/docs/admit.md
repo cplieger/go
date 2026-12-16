@@ -58,10 +58,10 @@ q, err := admit.New(admit.Config[syncJob]{
 
 - The first stop decides how the job ends. The deadline ends it `Failed` with `ErrTimeout`. A `Cancel` ends it `Cancelled` with `CauseCaller`, and the shutdown ends it `Cancelled` with `CauseShutdown`. When the body's end comes first, the job keeps the body's own result. A later stop changes nothing, and a later `Cancel` still answers true while the job runs.
 - The first stop to end the job's context wins, even if that stop checked the clock before the deadline and reached the context after it. A stop that checks the clock at or after the deadline never ends the context itself. It waits for the context to end, and the stop that ended it decides.
-- The worker tries to end the job's context with the body's return or panic before it takes the queue's lock, so waiting on a busy queue never turns a timely end into a timeout.
+- When the body returns or panics, the worker tries to end the job's context before it takes the queue's lock to finish the job, so waiting on a busy queue never turns a timely end into a timeout.
 - The job's context names the same stop. For the deadline, `ctx.Err()` is `context.DeadlineExceeded` and `context.Cause` is `ErrTimeout`. For any other stop, `ctx.Err()` is `context.Canceled`, and the cause wraps it.
 - `ErrTimeout` wraps `context.DeadlineExceeded`. A body's own error is kept as it returned it, so `errors.Is(v.Err, admit.ErrTimeout)` tells the queue's timeout from an upstream deadline, unless the body itself returns an error that matches `ErrTimeout`.
-- The deadline counts from `StartedAt`. When it wins, it ends the job's context but does not force the body to return. The job stays `Running` until the body returns or panics, then ends `Failed` with `ErrTimeout`.
+- The deadline counts from `StartedAt`. When it wins, it ends the job's context but does not force the body to return. The job ends `Failed` with `ErrTimeout` after the body returns or panics, if it started, and stays `Running` until then.
 - The queue looks at a job one last time before its body starts. A job stopped by then, its deadline included, never runs. A stop just after that look reaches the body through its context.
 
 When `ctx` ends, the queue shuts down at once, even if no call is made:
