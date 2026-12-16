@@ -45,6 +45,16 @@ func TestRequiredEnumWithUnnamedZero(t *testing.T) {
 	}
 }
 
+// An instantiation of a generic enum resolves through its origin, as the
+// binder reads its Values.
+func TestAGenericEnumGenerates(t *testing.T) {
+	r := enumsReg([]wiregen.EnumRef{wiregen.StringEnum[enums.Code[int]]()}, wiregen.TypeRef[enums.Coded]())
+	out := mustGen(t, r.typesFile)
+	if !strings.Contains(out, `= "a" | "b";`) {
+		t.Errorf("types miss Code[int]'s members:\n%s", out)
+	}
+}
+
 func TestEnumsByType(t *testing.T) {
 	t.Run("two packages' same-named enums with no TSNames entry are refused", func(t *testing.T) {
 		r := enumsReg([]wiregen.EnumRef{wiregen.StringEnum[a.Outcome](), wiregen.StringEnum[b.Outcome]()})

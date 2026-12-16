@@ -180,7 +180,7 @@ func newASTEngine(ctx context.Context, g *generator) (*astEngine, error) {
 	}
 	allPkgs := indexPackages(pkgs)
 	e.pkgs = allPkgs
-	if err := g.discoverEnums(allPkgs); err != nil {
+	if err := e.discoverEnums(); err != nil {
 		return nil, err
 	}
 
@@ -576,10 +576,11 @@ func indexPackages(pkgs []*packages.Package) map[string]*packages.Package {
 // discoverEnums fills each registered enum's members from its Values and
 // its constants from its own package, reporting every enum it cannot
 // resolve.
-func (g *generator) discoverEnums(allPkgs map[string]*packages.Package) error {
+func (e *astEngine) discoverEnums() error {
+	g := e.gen
 	var errs []error
 	for _, ref := range g.Enums {
-		values, consts, err := enumMembers(ref, allPkgs[ref.Type.PkgPath])
+		values, consts, err := e.enumMembers(ref)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("wiregen: enum %s.%s: %w", ref.Type.PkgPath, ref.Type.Name, err))
 			continue
@@ -613,24 +614,41 @@ func enumValues(wt Type) ([]string, error) {
 }
 
 // enumMembers returns ref's members, its Values, and the Go constants of
-// exactly ref's type in pkg whose wire names, each its value or the name
-// ref.Wire gives it, are among them, in declaration order.
-func enumMembers(ref EnumRef, pkg *packages.Package) (values, consts []string, err error) {
+// exactly ref's type in its package whose wire names, each its value or
+// the name ref.Wire gives it, are among them, in declaration order.
+func (e *astEngine) enumMembers(ref EnumRef) (values, consts []string, err error) {
+	pkg := e.pkgs[ref.Type.PkgPath]
 	if pkg == nil || pkg.Types == nil {
 		return nil, nil, errors.New("package not loaded")
 	}
-	tn, ok := pkg.Types.Scope().Lookup(ref.Type.Name).(*types.TypeName)
-	if !ok {
-		return nil, nil, errors.New("no such type")
+	t, err := e.enumType(pkg, ref.Type)
+	if err != nil {
+		return nil, nil, err
 	}
-	if kindErr := checkEnumKind(ref, tn.Type()); kindErr != nil {
+	if kindErr := checkEnumKind(ref, t); kindErr != nil {
 		return nil, nil, kindErr
 	}
 	if values, err = enumValues(ref.Type); err != nil {
 		return nil, nil, err
 	}
-	consts, err = memberNames(ref, typedConsts(pkg, tn.Type()), values)
+	consts, err = memberNames(ref, typedConsts(pkg, t), values)
 	return values, consts, err
+}
+
+// enumType is the type wt names in pkg: a declared type, or an
+// instantiation built from its generic origin, as the binder reads it.
+func (e *astEngine) enumType(pkg *packages.Package, wt Type) (types.Type, error) {
+	if sp, generic, err := parseInstance(wt); generic {
+		if err != nil {
+			return nil, err
+		}
+		return e.instantiate(&sp)
+	}
+	tn, ok := pkg.Types.Scope().Lookup(wt.Name).(*types.TypeName)
+	if !ok {
+		return nil, errors.New("no such type")
+	}
+	return tn.Type(), nil
 }
 
 // checkEnumKind rejects an enum type whose kind ref cannot name: a string
