@@ -232,7 +232,9 @@ func (st *fileState) open(ctx context.Context, path string) error {
 	lease, err := acquireLease(ctx, lockPath)
 	if err != nil {
 		_ = root.Close()
-		return unlessGone(path, err, leaseErr(lockPath, err))
+		// err is the lock step's, which can name the lock file, so the
+		// directory check gets it reduced.
+		return unlessGone(path, reduce(err), leaseErr(lockPath, err))
 	}
 	r, at, err := openRing(ctx, root, path)
 	if err != nil || r == nil {
@@ -330,7 +332,9 @@ func unlessGone(path string, err, mapped error) error {
 // name on the way to it is missing or not a directory (noDir): nil where it
 // is a private directory, ErrKeyFileChanged wrapping err where its path
 // names nothing, else the check's error, so only a verified directory
-// shows a key file absent.
+// shows a key file absent. err is the caller's to reduce: the key file's
+// lookups and the directory's open and checks pass it whole, and the lease
+// step passes the lock file's reduced.
 func keyDirGone(path string, err error) error {
 	dir := filepath.Dir(path)
 	derr := checkPrivateDir(dir)
@@ -522,16 +526,22 @@ func (b *keyBytes) mode() os.FileMode {
 func publish(ctx context.Context, root *os.Root, path string, data []byte, mode os.FileMode, again bool) (written bool, at os.FileInfo, err error) {
 	name := filepath.Base(path)
 	res, err := writeFileInRoot(ctx, root, name, data, filesafe.WithMode(mode), quietFS)
+	// A *WriteError is the staging's or the rename's, whose causes name the
+	// temporary file; a check of the key file before them names only it.
+	w := keyFileAt(path)
 	var we *filesafe.WriteError
+	if errors.As(err, &we) {
+		w = keyWriteAt(path)
+	}
 	switch {
-	case errors.As(err, &we) && we.Phase == filesafe.PhaseRename:
-		err = keyFileAt(path).err(ErrNotDurable, "", err)
+	case we != nil && we.Phase == filesafe.PhaseRename:
+		err = w.err(ErrNotDurable, "", err)
 	case err != nil && again:
-		return false, nil, keyFileAt(path).err(ErrNotDurable, "", err)
+		return false, nil, w.err(ErrNotDurable, "", err)
 	case err != nil:
-		return false, nil, keyFileAt(path).err(nil, "", err)
+		return false, nil, w.err(nil, "", err)
 	case !res.Durable:
-		err = keyFileAt(path).err(ErrNotDurable, "", nil)
+		err = w.err(ErrNotDurable, "", nil)
 	}
 	at, _ = lstatInRoot(root, name) // a failed Lstat leaves nil: unknown
 	if err == nil {
@@ -552,8 +562,8 @@ func leaseErr(lockPath string, err error) error {
 	if errors.Is(err, filesafe.ErrLeaseHeld) {
 		return lockFileAt(lockPath).err(ErrKeyFileInUse, "", err)
 	}
-	if derr := dirRefusal(filepath.Dir(lockPath), err); derr != nil {
-		return derr
+	if derr := dirRefusal(filepath.Dir(lockPath), reduce(err)); derr != nil {
+		return derr // the key directory's, so err, the lock file's, is reduced first
 	}
 	return pathErr(lockFileAt(lockPath), err)
 }
@@ -594,8 +604,12 @@ func refused(err error) bool {
 
 // dirErr maps an EnsurePrivateDir error for dir, a key or rotation
 // directory: a failed parent sync leaves the directory's entry where a
-// power loss can take it, with every file in it.
+// power loss can take it, with every file in it. A cause that names another
+// path, dir's parent, names one the caller never passed, so it is reduced.
 func dirErr(dir place, err error) error {
+	if !namesOnly(err, dir.path) {
+		err = reduce(err)
+	}
 	if errors.Is(err, filesafe.ErrParentNotSynced) {
 		return dir.err(ErrNotDurable, "", err)
 	}
