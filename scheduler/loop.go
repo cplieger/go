@@ -11,8 +11,8 @@ import (
 // Jitter and Scheduled are optional.
 type LoopOptions struct {
 	// Last is when the last run that counts ended, zero for none: pass
-	// Stamp.LastRun so a restart keeps the schedule, or time.Now() to wait for
-	// the cadence's next instant after now. RunLoop does not cap a future Last.
+	// Stamp.LastRun so a restart keeps the schedule, or time.Now() to count
+	// the first wake from now. RunLoop does not cap a future Last.
 	Last time.Time
 	// Scheduled, when set, is called with the time the job will run each time
 	// RunLoop arms its timer, on RunLoop's goroutine after the arm, so a
@@ -68,20 +68,26 @@ func RunLoop(ctx context.Context, job func(ctx context.Context), opts LoopOption
 	}
 }
 
-// JitteredDelay returns a delay drawn uniformly from
-// [interval−fraction×interval, interval+fraction×interval), RunLoop's jitter.
-// A fraction that is not positive (NaN included) or a non-positive interval
-// returns interval; a fraction of 1 or more uses [0, 2×interval). The band's
-// top is cut at the largest Duration.
+// JitteredDelay returns a delay drawn uniformly from the whole nanoseconds in
+// [interval−spread, interval+spread), RunLoop's jitter, where spread is
+// fraction×interval truncated to a whole nanosecond. A fraction that is not
+// positive (NaN included), a non-positive interval or a spread that truncates
+// to zero returns interval; a fraction of 1 or more uses [0, 2×interval). A
+// band that would pass the largest Duration ends there, exclusive.
 func JitteredDelay(interval time.Duration, fraction float64) time.Duration {
+	lo, span := jitterBand(interval, fraction)
+	// #nosec G404 -- scheduling jitter, not a security-sensitive value.
+	return lo + rand.N(span)
+}
+
+// jitterBand is JitteredDelay's band [lo, lo+span), span at least 1.
+func jitterBand(interval time.Duration, fraction float64) (lo, span time.Duration) {
 	if !(fraction > 0) || interval <= 0 {
-		return interval
+		return interval, 1
 	}
 	spread := interval
 	if f := fraction * float64(interval); f < float64(interval) {
 		spread = time.Duration(f)
 	}
-	span := max(spread+min(spread, math.MaxInt64-interval), 1)
-	// #nosec G404 -- scheduling jitter, not a security-sensitive value.
-	return interval - spread + rand.N(span)
+	return interval - spread, max(spread+min(spread, math.MaxInt64-interval), 1)
 }

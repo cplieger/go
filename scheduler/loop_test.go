@@ -328,22 +328,36 @@ func TestJitteredDelayClampsFractionAboveOne(t *testing.T) {
 	})
 }
 
-// TestJitteredDelayCutsTheBandAtTheLargestDuration pins the arithmetic at the
-// top of the range: an interval whose doubled spread overflows still draws
-// from a band of its own, cut at the largest Duration, not from one point.
-func TestJitteredDelayCutsTheBandAtTheLargestDuration(t *testing.T) {
+// TestJitterBand pins the band's arithmetic in whole nanoseconds, at the top
+// of the range included: an interval whose doubled spread overflows keeps a
+// band of its own, cut at the largest Duration, not one point.
+func TestJitterBand(t *testing.T) {
 	t.Parallel()
-	for _, interval := range []time.Duration{200 * 365 * 24 * time.Hour, math.MaxInt64} {
-		seen := map[time.Duration]bool{}
-		for range 8 {
-			got := JitteredDelay(interval, 1)
-			if got < 0 {
-				t.Fatalf("JitteredDelay(%d, 1) = %d, want within [0, MaxInt64)", interval, got)
+	const top = time.Duration(math.MaxInt64)
+	years200 := 200 * 365 * 24 * time.Hour
+	for _, tc := range []struct {
+		name             string
+		interval         time.Duration
+		fraction         float64
+		wantLo, wantSpan time.Duration
+	}{
+		{"ten percent of an hour", time.Hour, 0.1, 54 * time.Minute, 12 * time.Minute},
+		{"a spread truncated to one nanosecond", 10, 0.15, 9, 2},
+		{"a spread truncated to zero", 10, 0.01, 10, 1},
+		{"no jitter", time.Hour, 0, time.Hour, 1},
+		{"200 years, fraction 1", years200, 1, 0, top},
+		{"the largest interval, fraction 1", top, 1, 0, top},
+		{"the largest interval, fraction 0.5", top, 0.5, top - 1<<62, 1 << 62},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			lo, span := jitterBand(tc.interval, tc.fraction)
+			if lo != tc.wantLo || span != tc.wantSpan {
+				t.Errorf("jitterBand(%d, %v) = [%d, +%d), want [%d, +%d)", tc.interval, tc.fraction, lo, span, tc.wantLo, tc.wantSpan)
 			}
-			seen[got] = true
-		}
-		if len(seen) < 2 {
-			t.Errorf("JitteredDelay(%d, 1) drew %d distinct values in 8 draws, want a band", interval, len(seen))
-		}
+			if got := JitteredDelay(tc.interval, tc.fraction); got < lo || got-lo >= span {
+				t.Errorf("JitteredDelay(%d, %v) = %d, want within [%d, +%d)", tc.interval, tc.fraction, got, lo, span)
+			}
+		})
 	}
 }
