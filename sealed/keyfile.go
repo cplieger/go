@@ -232,7 +232,8 @@ func (st *fileState) open(ctx context.Context, path string) error {
 	lease, err := acquireLease(ctx, lockPath)
 	if err != nil {
 		_ = root.Close()
-		// err names the lock file, so the directory check gets it reduced.
+		// err is the lock step's, which can name the lock file, so the
+		// directory check gets it reduced.
 		return unlessGone(path, reduce(err), leaseErr(lockPath, err))
 	}
 	r, at, err := openRing(ctx, root, path)

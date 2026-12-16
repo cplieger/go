@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"os"
 	"slices"
 	"strings"
 	"syscall"
@@ -278,13 +279,13 @@ var kept = []error{
 // reduce cuts err, a cause that can name a path sealed derived, to the
 // sentinels of kept it matches and each distinct syscall.Errno in it, in the
 // order errors.Is visits them, so errors.Is still matches each while neither
-// errors.As nor filesafe.FailedName reaches the path (security.md "Secrets").
-// A nil err, or one matching none, is nil.
+// errors.As nor filesafe.FailedName reaches the path. A nil err, or one
+// matching none, is nil.
 func reduce(err error) error {
 	if err == nil {
 		return nil
 	}
-	var r reduced
+	var r []error
 	for _, s := range kept {
 		if errors.Is(err, s) {
 			r = append(r, s)
@@ -296,7 +297,7 @@ func reduce(err error) error {
 	if len(r) == 0 {
 		return nil
 	}
-	return r
+	return &reduced{errs: r}
 }
 
 // errnos appends to seen each syscall.Errno in err's tree that seen does
@@ -306,56 +307,69 @@ func errnos(err error, seen []syscall.Errno) []syscall.Errno {
 	if errno, ok := err.(syscall.Errno); ok && !slices.Contains(seen, errno) {
 		seen = append(seen, errno)
 	}
-	switch u := err.(type) {
-	case interface{ Unwrap() []error }:
-		for _, c := range u.Unwrap() {
-			seen = errnos(c, seen)
-		}
-	case interface{ Unwrap() error }:
-		if c := u.Unwrap(); c != nil {
-			seen = errnos(c, seen)
-		}
+	for _, c := range children(err) {
+		seen = errnos(c, seen)
 	}
 	return seen
 }
 
 // namesOnly reports whether own is the one path a caller can read out of
-// err's tree, through an *fs.PathError or filesafe.FailedName.
+// err's tree, through an *fs.PathError, an *os.LinkError or
+// filesafe.FailedName.
 func namesOnly(err error, own string) bool {
-	if name, ok := filesafe.FailedName(err); ok && name != own {
-		return false
-	}
-	if pe, ok := err.(*fs.PathError); ok && pe.Path != own {
-		return false
-	}
-	switch u := err.(type) {
-	case interface{ Unwrap() []error }:
-		for _, c := range u.Unwrap() {
-			if !namesOnly(c, own) {
-				return false
-			}
-		}
-	case interface{ Unwrap() error }:
-		if c := u.Unwrap(); c != nil {
-			return namesOnly(c, own)
+	for _, name := range namesIn(err, nil) {
+		if name != own {
+			return false
 		}
 	}
 	return true
 }
 
-// reduced is a cause cut to its sentinels and errno, each a fixed text.
-type reduced []error
+// namesIn appends to names every path err's tree hands back, in the order
+// errors.As visits it.
+func namesIn(err error, names []string) []string {
+	if name, ok := filesafe.FailedName(err); ok {
+		names = append(names, name)
+	}
+	switch e := err.(type) {
+	case *fs.PathError:
+		names = append(names, e.Path)
+	case *os.LinkError:
+		names = append(names, e.Old, e.New)
+	}
+	for _, c := range children(err) {
+		names = namesIn(c, names)
+	}
+	return names
+}
 
-func (r reduced) Error() string {
-	texts := make([]string, len(r))
-	for i, err := range r {
+// children is what err unwraps to.
+func children(err error) []error {
+	switch u := err.(type) {
+	case interface{ Unwrap() []error }:
+		return u.Unwrap()
+	case interface{ Unwrap() error }:
+		if c := u.Unwrap(); c != nil {
+			return []error{c}
+		}
+	}
+	return nil
+}
+
+// reduced is a cause cut to its sentinels and errnos, each a fixed text. Its
+// list is unexported and Unwrap hands back a copy, so no caller can change a
+// later match.
+type reduced struct{ errs []error }
+
+func (r *reduced) Error() string {
+	texts := make([]string, len(r.errs))
+	for i, err := range r.errs {
 		texts[i] = err.Error()
 	}
 	return strings.Join(texts, ": ")
 }
 
-// Unwrap returns a copy, so a caller that edits it changes no later match.
-func (r reduced) Unwrap() []error { return slices.Clone(r) }
+func (r *reduced) Unwrap() []error { return slices.Clone(r.errs) }
 
 // reasons are fixed phrases for the causes whose class an errno beside them
 // would hide: filesafe's verdicts on what a path names come first.

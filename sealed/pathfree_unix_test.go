@@ -16,7 +16,7 @@ import (
 )
 
 // TestDerivedPathsUnreachable is the canary for the path-free rule on the
-// paths sealed derives from the key file's (security.md "Secrets"): a real
+// paths sealed derives from the key file's: a real
 // failure at the lock file, the rotation directory, the record in it and a
 // write's temporary file each answers an *Error that matches its class and
 // errno through errors.Is, while no *fs.PathError, *os.LinkError or
@@ -132,6 +132,30 @@ func TestKeyWriteCheckKeepsOwnPath(t *testing.T) {
 	}
 	if pe, ok := errors.AsType[*fs.PathError](err); !ok || pe.Path != path {
 		t.Errorf("errors.As *fs.PathError = %v, %v; want Path %s", pe, ok, path)
+	}
+}
+
+// TestKeyDirGoneKeepsOwnCause checks that a key directory found gone keeps
+// the caller's own step error behind errors.As: only the lease step's is
+// reduced before it gets here.
+func TestKeyDirGoneKeepsOwnCause(t *testing.T) {
+	dir := filepath.Join(privateDir(t), "keys")
+	path := filepath.Join(dir, "sealing.key")
+	step := &fs.PathError{Op: "openat", Path: dir, Err: syscall.ENOENT}
+	err := keyDirGone(path, step)
+	if !errors.Is(err, ErrKeyFileChanged) {
+		t.Errorf("%v does not match ErrKeyFileChanged", err)
+	}
+	if pe, ok := errors.AsType[*fs.PathError](err); !ok || pe != step {
+		t.Errorf("errors.As *fs.PathError = %v, %v; want the step's own %v", pe, ok, step)
+	}
+}
+
+// TestErrorHasNoPath checks that *Error answers no Path, so no path accessor
+// comes back unnoticed.
+func TestErrorHasNoPath(t *testing.T) {
+	if _, ok := any(&Error{}).(interface{ Path() string }); ok {
+		t.Error("*Error has a Path method")
 	}
 }
 

@@ -50,9 +50,9 @@ func reachablePaths(err error) []string {
 }
 
 // checkOwnPaths fails when a caller can read out of err a path other than
-// one of own, the key file's path and its directory, which the caller passed
-// (security.md "Secrets": a derived path's OS error is reduced to its class
-// and errno before it is wrapped).
+// one of own, the key file's path and its directory, which the caller passed:
+// an OS error at a path sealed derived is reduced to its sentinels and errnos
+// before it is wrapped.
 func checkOwnPaths(t *testing.T, err error, own ...string) {
 	t.Helper()
 	for _, p := range reachablePaths(err) {
@@ -125,6 +125,12 @@ func TestErrorPathFree(t *testing.T) {
 			[]error{fs.ErrPermission, syscall.EACCES},
 			"",
 			"sealed: key directory: permission denied",
+		},
+		{
+			"a key directory cause that links another name", dirErr(keyDirAt(dir), &os.LinkError{Op: "rename", Old: dir + ".tmp", New: dir, Err: syscall.EXDEV}),
+			[]error{syscall.EXDEV},
+			"",
+			"sealed: key directory: invalid cross-device link",
 		},
 		{
 			"the key directory refused", dirErr(keyDirAt(dir), pathErrOf("mkdir", dir, syscall.EACCES)),
