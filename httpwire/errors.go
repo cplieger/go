@@ -42,9 +42,10 @@ type OwnerCode struct {
 	Err  error
 	Type reflect.Type
 	// Answer, when set, builds the answer from the matched error and the
-	// time of the answer; its Code must be the entry's. Nil answers the bare
-	// code, with the fields of an errcode.FieldErrors a Type entry's matched
-	// value is or wraps.
+	// time of the answer; its Code must be the entry's. Nil answers the code
+	// with the sentinel's own text as its message for an Err entry, and with
+	// no message but the fields of an errcode.FieldErrors the matched value
+	// is or wraps for a Type entry.
 	Answer func(err error, now time.Time) *Error
 	Code   errcode.Code
 }
