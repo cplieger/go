@@ -1,5 +1,5 @@
-github.com/cplieger/go/apptest v1.0.0-dev.15 h1:Za0bp+VhuZtm/3EaOe0M7dVCM8H/quWw1l99miI0H34=
-github.com/cplieger/go/apptest v1.0.0-dev.15/go.mod h1:LvCFepna0A290suIKM5OSvdH+GFEqp+uZML6hlC3vto=
+github.com/cplieger/go/apptest v1.0.0-dev.16 h1:ucQ5LMzyjAnOACp15ctKdE8T0HspXNc2Iw6YRlRTzSw=
+github.com/cplieger/go/apptest v1.0.0-dev.16/go.mod h1:MCLH6Zjkz/xsQyvgfFb+zprvi8WK+tBD5W0n2FTQ5Sg=
 github.com/cplieger/go/callgate v1.0.0-dev.36 h1:htSMi72dMa+t3q5xICtJDJtJ9MgOi1Hdjj9kpcc6EOM=
 github.com/cplieger/go/callgate v1.0.0-dev.36/go.mod h1:X8Tpw6ZlUXZxZyMjSSDw78SUfRP0Jb5d991ouzW+oqE=
 github.com/cplieger/go/errcode v1.0.0-dev.7 h1:/nhIvtRO7/Zz/hk/9Gx6+gfNIBbUJWJAyIhVTZwxsCQ=
@@ -18,8 +18,8 @@ github.com/cplieger/go/measure/v3 v3.0.0-dev.5 h1:prlAr69pR34fRAbHKcAGIki1Cf2Bot
 github.com/cplieger/go/measure/v3 v3.0.0-dev.5/go.mod h1:eaRTrJbcxUd/CtwKxNTVoJ4c3O30mNc/wJmQsSNGUmA=
 github.com/cplieger/go/scheduler/v3 v3.0.0-dev.13 h1:juSd7NzwhJTIgwz5Dz4IP70e0ZizcSlQUhic6Y7CxVw=
 github.com/cplieger/go/scheduler/v3 v3.0.0-dev.13/go.mod h1:jNReiAmMLBkD7p7wBWH4MQmpThf89jnBFevuhH1hItU=
-github.com/cplieger/go/sealed/v2 v2.0.0-dev.9 h1:fMT3Xy4W/7cwHEDG2sSUuedLJB/1oBh7rNRPHgnD8Zk=
-github.com/cplieger/go/sealed/v2 v2.0.0-dev.9/go.mod h1:X6BCu90ZVGuT+hcnDiBRRora3+wdvZ3Bg+p36GJ4O7c=
+github.com/cplieger/go/sealed/v2 v2.0.0-dev.10 h1:UrerydAp9B9MDjR0yD2WpW4xEkQR8UYgkhpeTxzw6/Y=
+github.com/cplieger/go/sealed/v2 v2.0.0-dev.10/go.mod h1:NQHG4MKnex4bN2QMbMDOQQ3GpUQ9yF20/0xTmYI++i8=
 github.com/cplieger/go/slogx v1.2.0-dev.6 h1:jFf+qUR2DMFA66+a6NdW0Rk8CHffNWJOAHZeeC7K25M=
 github.com/cplieger/go/slogx v1.2.0-dev.6/go.mod h1:r0VpGqAAjjlX2zGtTlXxeA5LAku/UX0sKonsSUmTlYs=
 github.com/cplieger/go/ssrf/v2 v2.0.0-dev.10 h1:nJAFIIDp5w1DNR15DWwzf5YtQcp8Q84RoPxRkHXg75Q=

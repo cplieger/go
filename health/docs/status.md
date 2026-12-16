@@ -28,6 +28,8 @@ The handler answers 200 while every check is healthy, and 503 otherwise, listing
 {"status":"unhealthy","reasons":["the store is not writable"]}
 ```
 
+Each response loads the state of this package's own signals once each: a `*Status`'s verdict, the verdict behind the `Signal` that `Fresh` returns, and a `*Loop`'s last beat. Then it reads the clock once. So a Status and its `Fresh` answer from one verdict, and every lease is measured at one time. Two different Status or Loop values are loaded one after the other, not at one instant. Any other signal, including a type of yours that embeds a `*Status`, is read through its own `Healthy`, once per check.
+
 Both carry `Content-Type: application/json`, `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`, and no timestamp: the `Date` header carries the time. Registered as `GET /healthz`, the route also answers `HEAD`, and 405 to every other method. A nil `Signal` is unhealthy, and an empty `Reason` reads as "the app reports itself unhealthy".
 
 Write each reason where you wire the check, never from an error's text. The endpoint answers without authentication, and error text can carry paths, hosts or tokens.
@@ -43,7 +45,7 @@ st.BeginDrain()
 // wait for work in flight; a Set(true) from it is dropped
 ```
 
-`BeginDrain` makes the verdict unhealthy at once and for good. After it, a healthy `Set` is dropped and an unhealthy one still lands. One lock covers the drain check and the write, so shutdown wins a race with a completion. Calling it twice is safe. With a marker, `BeginDrain` also removes the file.
+`BeginDrain` makes the verdict unhealthy at once and for good. After it, a healthy `Set` is dropped and an unhealthy one still lands. One lock covers the drain check and the write, so shutdown wins a race with a completion. Calling it twice is safe. With a marker, `BeginDrain` also tries to remove the file unless the marker stays in degraded mode; a removal that fails is logged, once per distinct error in a run of failures, as the [marker file](file-marker.md) page describes.
 
 ## A work loop that stops
 
@@ -115,7 +117,7 @@ for {
   - A lease `Add` refuses.
   - An `Add` or `AddAll` after `Run` began, or a second `Run`.
 
-`Loops` logs a loop's lease running out and its return through `LoopsOptions.Logger`, or `slog.Default()` at the time of each line. Its events are part of the module's API: an alert may key on them, so a rename waits for a major release.
+`Loops` logs a loop's lease running out and its return through `LoopsOptions.Logger`, or `slog.Default()` at the time of each line. It writes them after it sets the Status on that tick, so a log write that blocks never holds that tick's verdict back. It does hold back the owner's next tick, and `Run`'s return after its context ends, until the write returns. Its events are part of the module's API: an alert may key on them, so a rename waits for a major release.
 
 | `msg` | Level | Attributes |
 | --- | --- | --- |
@@ -147,6 +149,12 @@ The Status logs one line for each change of verdict, with the message `health st
 | Turned unhealthy | Warn | `healthy=false` |
 | `BeginDrain` on a healthy verdict | Warn | `healthy=false draining=true` |
 
-A `Set` that repeats the verdict logs nothing, and so does a first `Set(false)`, because a Status starts unhealthy. A lease that lapses under `Fresh` changes no recorded verdict, so it logs nothing either: `/healthz` names it. The first healthy line after start carries how long the service took to turn healthy. A zero `Status` that never ran `NewStatus` has no start time, so its first healthy line has no `duration`.
+A `Set` that repeats the verdict logs no change line, and neither does a first `Set(false)`, because a Status starts unhealthy. The marker's own failure and recovery lines can still appear. A lease that lapses under `Fresh` changes no recorded verdict, so it logs nothing either: `/healthz` names it. The first healthy line after start carries how long the service took to turn healthy. A zero `Status` that never ran `NewStatus` has no start time, so its first healthy line has no `duration`.
 
 Lines go to the logger passed with `NewStatus(health.WithLogger(l))`, or to `slog.Default()` at the time of each line. The marker's own lines are on the [marker file](file-marker.md) page.
+
+Each call hands its own lines to the logger's handler after it releases the Status's lock, and returns once those handler calls return. Each line carries the time of its change and, with `AddSource`, a source inside this package. `BeginDrain` changes the verdict, and tries the marker removal unless the marker stays in degraded mode, before it writes its line.
+
+A log write that blocks, such as a full container log pipe, holds back no reader and no verdict another goroutine records. The verdict of the call that writes the line has already landed. That goroutine itself waits for the write, so a loop that sets its verdict on every tick records nothing new until the write returns. A handler or pipe that two calls share can delay both, after their verdicts have landed.
+
+So when calls overlap, their lines can reach the log out of order. Each line's time is read under the lock, at its change. A handler that writes the record's time therefore keeps the order of the changes, unless two times tie or the wall clock steps back. The default logger before `slog.SetDefault` stamps a line when it writes it instead. A handler that panics ends its own call's remaining lines, and the panic reaches that call.
