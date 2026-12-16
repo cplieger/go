@@ -246,8 +246,10 @@ func TestShutdown(t *testing.T) {
 		b := newBodies("run", "queued")
 		b.stubborn["run"] = true
 		s := &sink{}
-		q := newQueue(t, admit.Config[string]{Run: b.run, Moved: s.moved, Finished: 4,
-			Coalesce: func(queued string, _ bool, arriving string) bool { return queued == arriving }})
+		q := newQueue(t, admit.Config[string]{
+			Run: b.run, Moved: s.moved, Finished: 4,
+			Coalesce: func(queued string, _ bool, arriving string) bool { return queued == arriving },
+		})
 		ctx, cancel := context.WithCancel(t.Context())
 		ran := running(ctx, q)
 		run := enqueue(t, q, "run")
@@ -660,7 +662,8 @@ func TestShutdownRacesEveryCall(t *testing.T) {
 		}, Moved: func(admit.View[string]) {}})
 		ctx, cancel := context.WithCancel(t.Context())
 		ran := running(ctx, q)
-		if _, _, err := q.Enqueue("body"); err != nil {
+		body, _, err := q.Enqueue("body")
+		if err != nil {
 			t.Fatal(err)
 		}
 		<-started
@@ -686,6 +689,9 @@ func TestShutdownRacesEveryCall(t *testing.T) {
 					q.Snapshot()
 					if i == 0 {
 						inFlight.Done()
+					}
+					if i == 10 {
+						q.Cancel(body.ID) // the running body, while the others still call
 					}
 				}
 			})

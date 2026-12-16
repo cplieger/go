@@ -122,7 +122,7 @@ func (q *Queue[J]) next(base context.Context) (*entry[J], context.Context) {
 		}
 		if len(q.pending) > 0 && !q.pending[0].reserved() {
 			e := q.pending[0]
-			ctx := q.startRunLocked(e, base)
+			ctx := q.startRunLocked(base, e)
 			q.releaseWorker(n)
 			return e, ctx
 		}
@@ -135,9 +135,9 @@ func (q *Queue[J]) next(base context.Context) (*entry[J], context.Context) {
 }
 
 // startRunLocked starts e and answers its context: base carries Run's
-// values and never ends, so only e's stops end it, and its one deadline,
-// fixed now, ends both the context and the job.
-func (q *Queue[J]) startRunLocked(e *entry[J], base context.Context) context.Context {
+// values and never ends, so only e's stops end it, and its one deadline is
+// fixed now.
+func (q *Queue[J]) startRunLocked(base context.Context, e *entry[J]) context.Context {
 	q.startLocked(e)
 	var deadline time.Time
 	if q.cfg.Timeout > 0 {
@@ -160,7 +160,8 @@ func (q *Queue[J]) serve(ctx context.Context, e *entry[J]) {
 	q.mu.Lock()
 	n := len(q.notes)
 	q.observeLocked()
-	if e.halt.stopped() {
+	h := e.halt // finishLocked drops e.halt; the worker alone finishes e
+	if h.stopped() {
 		q.finishLocked(e, nil)
 		q.releaseWorker(n)
 		return
@@ -169,13 +170,13 @@ func (q *Queue[J]) serve(ctx context.Context, e *entry[J]) {
 	returned := false
 	defer func() {
 		if !returned {
-			e.halt.stop(errEnded)
+			h.stop(errEnded)
 			q.abandon()
 		}
 	}()
 	err := q.cfg.Run(ctx, e.view.ID, e.view.Job)
 	returned = true
-	e.halt.stop(errEnded)
+	h.stop(errEnded)
 	q.mu.Lock()
 	n = len(q.notes)
 	q.observeLocked()
@@ -184,10 +185,12 @@ func (q *Queue[J]) serve(ctx context.Context, e *entry[J]) {
 }
 
 // abandon runs when Run unwinds on a panic, so the queue never waits on a
-// worker that is gone. It stops the running job first, so a shutdown seen
-// after the panic never takes its place, and ends it as its first stop
-// decides, Failed with a fixed error when that is its own end. Then it
-// shuts the queue down. The watcher delivers the views that leaves; Run's
+// worker that is gone. It stops the running job before it applies shutdown,
+// and ends it as its first stop decides, Failed with a fixed error when
+// that is its own end. A body panic has already stopped the job as it left
+// the body; a Moved panic on the worker is judged here, so a Cancel or a
+// shutdown seen while it unwound can come first. Then it shuts the queue
+// down. The watcher delivers the views that leaves; Run's
 // own panic wins over any it catches.
 func (q *Queue[J]) abandon() {
 	q.mu.Lock()

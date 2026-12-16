@@ -58,28 +58,28 @@ q, err := admit.New(admit.Config[syncJob]{
 
 - The first stop decides how the job ends. The deadline ends it `Failed` with `ErrTimeout`. A `Cancel` ends it `Cancelled` with `CauseCaller`, and the shutdown ends it `Cancelled` with `CauseShutdown`. When the body's end comes first, the job keeps the body's own result. A later stop changes nothing, and a later `Cancel` still answers true while the job runs.
 - A stop that comes at or after the deadline never wins: the deadline is first, so a tie goes to it.
-- The body's end counts the moment the body returns or panics, before the queue records it. So a busy queue never turns a timely end into a timeout.
+- Each stop counts when it reaches the job's context. The worker makes the body's end reach it as soon as the body returns or panics, before it takes the queue's lock, so a busy queue never turns a timely end into a timeout.
 - The job's context names the same stop. For the deadline, `ctx.Err()` is `context.DeadlineExceeded` and `context.Cause` is `ErrTimeout`. For any other stop, `ctx.Err()` is `context.Canceled`, and the cause wraps it.
-- `ErrTimeout` wraps `context.DeadlineExceeded`. A body's own error is kept as it returned it, so `errors.Is(v.Err, admit.ErrTimeout)` tells the queue's timeout from an upstream deadline, unless the body itself returns `ErrTimeout`.
+- `ErrTimeout` wraps `context.DeadlineExceeded`. A body's own error is kept as it returned it, so `errors.Is(v.Err, admit.ErrTimeout)` tells the queue's timeout from an upstream deadline, unless the body itself returns an error that matches `ErrTimeout`.
 - The deadline counts from `StartedAt` and ends the job's context, but it does not force the body to return: the job stays `Running` until the body does.
 - The queue looks at a job one last time before its body starts. A job stopped by then, its deadline included, never runs. A stop just after that look reaches the body through its context.
 
 When `ctx` ends, the queue shuts down at once, even if no call is made:
 
-1. `Reserve` and `Enqueue` refuse with `ErrShuttingDown`. An `Enqueue` waiting on a reservation it joined answers the same.
+1. `Reserve` and `Enqueue` refuse new jobs with `ErrShuttingDown`. An `Enqueue` waiting on a reservation it joined answers the same.
 2. The running job is stopped. When the shutdown is its first stop, `CauseShutdown` is recorded and the job's context ends. It stays `Running` until its body returns.
-3. Every published queued job ends `Cancelled` with `CauseShutdown`, and its `Wait` returns.
+3. Every published job still queued ends `Cancelled` with `CauseShutdown`, and its `Wait` returns.
 4. A reservation stays. Its `Publish` answers the job ended `Cancelled` with `CauseShutdown`, and `Release` drops it.
 
-`Run` returns nil once the running body has returned and every view queued so far has gone to `Config.Moved`. A second `Run`, or one on a queue with no `Config.Run`, returns an error. A panic in a body, or in a `Moved` that `Run`'s own worker or watcher calls, ends the running job, shuts the queue down and leaves through `Run`. The queue stays shut down after that: a job queued then ends `Cancelled` with `CauseShutdown`, as at a normal shutdown.
+`Run` returns nil once the running body has returned and every view queued so far has gone to `Config.Moved`. A second `Run`, or one on a queue with no `Config.Run`, returns an error. A panic in a body, or in a `Moved` that `Run`'s worker calls, ends the running job, shuts the queue down and leaves through `Run`. A panic in a `Moved` that `Run`'s watcher calls comes during a shutdown already under way. It leaves through `Run` once the worker stops, unless the worker's own panic leaves first. Neither panic can end a body that ignores its context. The queue stays shut down after that: a job queued then ends `Cancelled` with `CauseShutdown`, as at a normal shutdown.
 
 ## Watching jobs
 
 `Config.Moved` gets a published job's view at each change of state, and again at each `Touch`. It runs outside the queue's lock, one view at a time, in the order of the changes.
 
 - The call that queues a view and finds no delivery running delivers every queued view, its own and those of calls made meanwhile. So a call can return before another goroutine delivers its view. Any call can be the one that applies shutdown. The views shutdown queues then go out from a delivery already running, or else from that call, so `Wait`, `Cancel` or `Snapshot` can run `Moved` too, or else from `Run`'s watcher.
-- `Moved` may call `Publish`, `Release`, `Cancel`, `Touch`, `Wait`'s lookup or `Snapshot`. It must never call `Enqueue`, which can wait on another job's reservation, or `Reserve`, whose wait channel it must not wait on. It must never wait for a job to end, and never call `Run` or wait for it.
-- A panic in `Moved` unwinds the call that delivered the view, never a call that only queued one. When an app's call delivered it, that call unwinds and `Run` goes on. When `Run`'s worker delivered it, the panic shuts the queue down and leaves through `Run`. The views left go out at the next call that queues a view. At shutdown, `Run`'s own watcher delivers them, tries each once past a panic, and `Run` raises the first panic after its worker stops. `Moved` must not call `runtime.Goexit`, as `t.FailNow` does: the views still queued behind it are then dropped.
+- `Moved` may call `Publish`, `Release`, `Cancel`, `Touch` or `Snapshot`, and `Wait` only for a job that has ended or with a context that has ended, so it returns at once. It must never call `Enqueue` or `Reserve`: both can make it wait on another job's reservation. It must never wait for a job to end, and never call `Run` or wait for it.
+- A panic in `Moved` unwinds the call that delivered the view, never a call that only queued one. When an app's call delivered it, that call unwinds and `Run` goes on. When `Run`'s worker delivered it, the panic shuts the queue down and leaves through `Run`. The views left go out at the next call that queues a view. At shutdown, `Run`'s own watcher delivers them, tries each once past a panic, and `Run` raises the first panic after its worker stops. `Moved` must not call `runtime.Goexit`, as `t.FailNow` does. If it does on the watcher, `Run` can return with views still queued, which only a later call that queues a view delivers.
 - `Run` returns once its worker has stopped and, in one look under the lock, no view is queued and no delivery runs. A view queued later, such as by a `Publish` of a reservation after `Run` returned, goes out from that call, or from a delivery already running when it was queued. So an app that closes its view sink when `Run` returns first waits for every goroutine that publishes or releases its reservations.
 
 `Touch(id)` re-sends a queued or running job's view after the app changed its own payload. An ended job, a reservation or an unknown id is a no-op. `Snapshot` answers the job `Run` is running, or with none the oldest queued job; every published queued job in run order; and the ended jobs kept, newest first.

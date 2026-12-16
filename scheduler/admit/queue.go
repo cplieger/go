@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -88,15 +89,15 @@ var (
 // lock: each must answer at once and never call the queue.
 type Config[J any] struct {
 	// Run is the body [Queue.Run] calls for each job, one at a time, under a
-	// context that ends at the job's first stop: Cancel, Run's shutdown or
-	// Timeout. nil for a caller that starts jobs with Take.
+	// context that ends at the job's first stop: Cancel, Run's shutdown,
+	// Timeout, or the body's own return or panic. nil for a caller that
+	// starts jobs with Take.
 	Run func(ctx context.Context, id ID, j J) error
 	// Moved gets a published job's view at each change of state and at each
 	// Touch, outside the queue's lock, one view at a time in the order of the
 	// changes (docs/admit.md, "Watching jobs"). It may call the queue, but
-	// never Enqueue, which can wait on another job's reservation, or Reserve,
-	// whose wait channel it must not wait on; never Run; and it never waits
-	// for a job or for Run.
+	// never Enqueue or Reserve, which can make it wait on another job's
+	// reservation, and never Run; it never waits for a job or for Run.
 	Moved func(v View[J])
 	// Coalesce says whether an arriving job joins a queued one, which
 	// reserved says is not yet published. It is never asked about a running
@@ -122,9 +123,9 @@ type Config[J any] struct {
 	Finished int
 	// Timeout is how long Run lets a job run, counted from its StartedAt.
 	// Then the job's context ends with context.DeadlineExceeded and the cause
-	// ErrTimeout, unless another stop came first, and the job ends Failed with
-	// ErrTimeout once its body returns: the deadline does not force a return.
-	// 0 sets none.
+	// ErrTimeout, unless another stop came first. A body not yet started is
+	// skipped; a running one must return on its own, and the job ends Failed
+	// with ErrTimeout once it does. 0 sets none.
 	Timeout time.Duration
 }
 
@@ -144,8 +145,11 @@ func (e *entry[J]) ended() bool { return e.view.State > Running }
 
 // halt is a running job's stop record. The job's context is the record:
 // the first stop to reach it ends it, under the context's own lock, and its
-// cause names that stop for good. Cancel's effect, the context's Err and
-// Cause, and the job's end all read that one cause.
+// cause names that stop for good. A stop is judged when it reaches the
+// context, not when its caller started: a stop delayed past the deadline
+// that still reaches the context before the deadline's timer wins. The
+// context's Err and Cause, Cancel's effect and the job's end all follow
+// that one stop.
 type halt struct {
 	deadline time.Time               // zero with no Timeout
 	done     <-chan struct{}         // the job context's Done
@@ -173,8 +177,9 @@ func newHalt(base context.Context, deadline time.Time) (context.Context, *halt) 
 
 // stopped reports whether a stop has ended the job's context. Once the
 // deadline has come, the deadline is that stop: stopped waits for its own
-// timer to end the context, which is due, and reports true. So a stop that
-// arrives at or after the deadline never wins, and a tie goes to it.
+// timer to end the context, and reports true. The timer is due by then, or
+// due within the scheduling delay its setup met. So a stop that arrives at
+// or after the deadline never wins, and a tie goes to it.
 func (h *halt) stopped() bool {
 	select {
 	case <-h.done:
@@ -428,7 +433,8 @@ func (q *Queue[J]) enqueueOnce(j J) (v View[J], joined bool, wait <-chan struct{
 // shutdown, a Cancel, or its own end (its body returning or panicking, or
 // its done function). When this Cancel is first, it records CauseCaller and
 // ends the job's context, and the job ends Cancelled whatever its body or
-// done function returns. When it comes later, it changes nothing.
+// done function returns. When it comes later, it changes nothing about the
+// job.
 func (q *Queue[J]) Cancel(id ID) bool {
 	q.mu.Lock()
 	defer q.release(len(q.notes))
@@ -491,12 +497,15 @@ func (q *Queue[J]) endedNow(e *entry[J]) bool {
 }
 
 // Take marks the published queued job id running, for a caller that orders
-// the queue itself, and hands over its context. done ends the job: Cancelled
-// when a Cancel came first, whatever err is, else Failed on a non-nil err,
-// else Done; a later call does nothing. It takes only the queue's own lock
-// and calls nothing of the caller's but Moved, so a caller that sets no Moved
-// may call it under a lock of its own. An unknown id is ErrUnknownJob. A
-// queue with Config.Run refuses Take.
+// the queue itself, and hands over its context. The caller must then call
+// done once the job's work ends. done ends the job: Cancelled when a Cancel
+// came first, whatever err is, else Failed on a non-nil err, else Done. Only
+// the first done call counts, even when two run at once; a later one does
+// nothing. When Moved panics on the job's Running view, Take ends the job
+// Failed itself and the panic goes on, with no done handed over. Take takes
+// only the queue's own lock and calls nothing of the caller's but Moved, so
+// a caller that sets no Moved may call it under a lock of its own. An
+// unknown id is ErrUnknownJob. A queue with Config.Run refuses Take.
 func (q *Queue[J]) Take(id ID) (ctx context.Context, done func(err error), err error) {
 	if q.cfg.Run != nil {
 		return nil, nil, errors.New("admit: Take on a queue with Config.Run")
@@ -523,7 +532,11 @@ func (q *Queue[J]) Take(id ID) (ctx context.Context, done func(err error), err e
 	}()
 	q.release(n)
 	handedOver = true
+	var claimed atomic.Bool
 	return ctx, func(err error) {
+		if !claimed.CompareAndSwap(false, true) {
+			return
+		}
 		h.stop(errEnded)
 		q.mu.Lock()
 		defer q.release(len(q.notes))
@@ -535,7 +548,8 @@ func (q *Queue[J]) Take(id ID) (ctx context.Context, done func(err error), err e
 // no caller holds its done function.
 var errTakePanicked = errors.New("admit: Config.Moved panicked in Take")
 
-// startLocked marks the published queued e running; e.halt is set.
+// startLocked marks the published queued e running. Its caller sets e.halt
+// in the same critical section.
 func (q *Queue[J]) startLocked(e *entry[J]) {
 	q.removePendingLocked(e)
 	e.view.State = Running
@@ -566,6 +580,7 @@ func (q *Queue[J]) finishLocked(e *entry[J], err error) {
 		}
 	}
 	e.halt.cancel(nil) // releases the context; a stop has already ended it
+	e.halt = nil       // an ended job kept for Wait or Snapshot holds no context
 	if q.active == e {
 		q.active = nil
 	}
@@ -624,8 +639,8 @@ func (q *Queue[J]) Snapshot() (active *View[J], queued, finished []View[J]) {
 		v := queued[0]
 		active = &v
 	}
-	for i := len(q.finished) - 1; i >= 0; i-- {
-		finished = append(finished, q.finished[i].view)
+	for _, e := range slices.Backward(q.finished) {
+		finished = append(finished, e.view)
 	}
 	return active, queued, finished
 }

@@ -3,6 +3,7 @@ package admit_test
 import (
 	"context"
 	"errors"
+	"runtime"
 	"slices"
 	"strconv"
 	"sync"
@@ -10,6 +11,7 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+	"weak"
 
 	"github.com/cplieger/go/scheduler/v3/admit"
 )
@@ -178,6 +180,7 @@ func TestBodyPanicThroughTouch(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		errAgain := errors.New("again")
 		var runningViews atomic.Int32
+		var again atomic.Bool
 		var q *admit.Queue[string]
 		q = newQueue(t, admit.Config[string]{Finished: 2, Run: func(_ context.Context, id admit.ID, _ string) error {
 			q.Touch(id)
@@ -188,6 +191,7 @@ func TestBodyPanicThroughTouch(t *testing.T) {
 			case v.State == admit.Running && runningViews.Add(1) == 2: // the Touch
 				panic(errBoom)
 			case v.State == admit.Failed:
+				again.Store(true)
 				panic(errAgain)
 			}
 		}})
@@ -202,6 +206,9 @@ func TestBodyPanicThroughTouch(t *testing.T) {
 		if v := wait(t, q, queued.ID); v.State != admit.Cancelled || v.Cause != admit.CauseShutdown {
 			t.Errorf("queued ended %s cause %d, want cancelled by shutdown", stateName(v.State), v.Cause)
 		}
+		if !again.Load() {
+			t.Error("Moved never got the job's Failed view, so the second panic was not tried")
+		}
 	})
 }
 
@@ -214,6 +221,8 @@ func TestTheBodysEndStopsBeforeTheLock(t *testing.T) {
 	release := make(chan struct{})
 	bodyCtx := make(chan context.Context, 1)
 	inNewID, gate := make(chan struct{}), make(chan struct{})
+	openGate, endBody := sync.OnceFunc(func() { close(gate) }), sync.OnceFunc(func() { close(release) })
+	t.Cleanup(func() { openGate(); endBody() }) // a failure leaves no goroutine holding the lock
 	n := 0
 	q := newQueue(t, admit.Config[string]{Finished: 1, Run: func(ctx context.Context, _ admit.ID, _ string) error {
 		bodyCtx <- ctx
@@ -238,14 +247,14 @@ func TestTheBodysEndStopsBeforeTheLock(t *testing.T) {
 		reserved <- err
 	}()
 	<-inNewID
-	close(release)
+	endBody()
 	select {
 	case <-body.Done():
 	case <-time.After(10 * time.Second):
 		t.Fatal("the body's end did not stop its context while the queue's lock was held")
 	}
 	cancel()
-	close(gate)
+	openGate()
 	if err := <-reserved; !errors.Is(err, admit.ErrShuttingDown) {
 		t.Errorf("Reserve = %v, want ErrShuttingDown", err)
 	}
@@ -262,6 +271,8 @@ func TestTheBodysEndStopsBeforeTheLock(t *testing.T) {
 // called finds the job already stopped, and the job keeps done's result.
 func TestTakesDoneStopsBeforeTheLock(t *testing.T) {
 	inNewID, gate := make(chan struct{}), make(chan struct{})
+	openGate := sync.OnceFunc(func() { close(gate) })
+	t.Cleanup(openGate) // a failure leaves no goroutine holding the lock
 	n := 0
 	q := newQueue(t, admit.Config[string]{Finished: 1, NewID: func() admit.ID {
 		n++
@@ -283,9 +294,85 @@ func TestTakesDoneStopsBeforeTheLock(t *testing.T) {
 	}
 	cancelled := make(chan bool, 1)
 	go func() { cancelled <- q.Cancel(job.ID) }()
-	close(gate)
+	openGate()
 	<-cancelled
 	if v := wait(t, q, job.ID); v.State != admit.Done || v.Cause != 0 {
 		t.Errorf("job ended %s cause %d, want done: done came before the Cancel", stateName(v.State), v.Cause)
 	}
+}
+
+// TestTakesFirstDoneCounts pins done's claim: when a second done call runs
+// while the first is still on its way to the queue's lock, the second
+// returns at once and the job keeps the first call's error.
+func TestTakesFirstDoneCounts(t *testing.T) {
+	inNewID, gate := make(chan struct{}), make(chan struct{})
+	openGate := sync.OnceFunc(func() { close(gate) })
+	t.Cleanup(openGate) // a failure leaves no goroutine holding the lock
+	n := 0
+	q := newQueue(t, admit.Config[string]{Finished: 1, NewID: func() admit.ID {
+		n++
+		if n == 2 { // the second Reserve holds the queue's lock here
+			close(inNewID)
+			<-gate
+		}
+		return admit.ID("id-" + strconv.Itoa(n))
+	}})
+	job := enqueue(t, q, "job")
+	ctx, done := take(t, q, job.ID)
+	go func() { _, _, _, _ = q.Reserve("held") }()
+	<-inNewID
+	first := errors.New("first")
+	go done(first)
+	select { // the first call has claimed the job and stopped its context
+	case <-ctx.Done():
+	case <-time.After(10 * time.Second):
+		t.Fatal("the first done call did not stop the job's context while the queue's lock was held")
+	}
+	second := make(chan struct{})
+	go func() {
+		done(nil)
+		close(second)
+	}()
+	select {
+	case <-second:
+	case <-time.After(10 * time.Second):
+		t.Fatal("a second done call waited for the queue's lock")
+	}
+	openGate()
+	if v := wait(t, q, job.ID); v.State != admit.Failed || !errors.Is(v.Err, first) {
+		t.Errorf("job ended %s %v, want failed with the first done call's error", stateName(v.State), v.Err)
+	}
+}
+
+// TestAnEndedJobHoldsNoContext pins that an ended job kept for Wait and
+// Snapshot drops its context, so the values of Run's context are freed once
+// Run has returned.
+func TestAnEndedJobHoldsNoContext(t *testing.T) {
+	q := newQueue(t, admit.Config[string]{Finished: 1, Run: func(context.Context, admit.ID, string) error { return nil }})
+	v := enqueue(t, q, "job")
+	held := runOnce(t, q, v.ID)
+	runtime.GC()
+	if held.Value() != nil {
+		t.Error("a value of Run's context is still reachable through the ended job")
+	}
+	if _, _, finished := q.Snapshot(); len(finished) != 1 { // q stays live past the check
+		t.Errorf("finished %d jobs, want 1", len(finished))
+	}
+}
+
+type valueKey struct{}
+
+// runOnce runs q under a context that carries a value until the job id
+// ends, and answers a weak pointer to that value.
+func runOnce(t *testing.T, q *admit.Queue[string], id admit.ID) weak.Pointer[[64]byte] {
+	t.Helper()
+	val := new([64]byte)
+	ctx, cancel := context.WithCancel(context.WithValue(t.Context(), valueKey{}, val))
+	ran := running(ctx, q)
+	wait(t, q, id)
+	cancel()
+	if err := <-ran; err != nil {
+		t.Fatal(err)
+	}
+	return weak.Make(val)
 }
