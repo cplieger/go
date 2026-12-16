@@ -149,12 +149,13 @@ check := health.Check{Signal: ex.Fresh("refresh", ""), Reason: "the refresh has 
 - Run coalescing: `Exclusive` with `WithLogger`, `WithQueueCapacity` and `WithGate`, `Outcome`, and `SlotFile`.
 - Subprocesses: `CommandRunner`, `NewCommandRunner`, `Command`, `ErrGroupSurvived` and `DefaultGrace`.
 - Package `trigger`: `Queue`, `Job` with its `Result`, `Execute`, `Server` and its blocking `Serve`, `Submit`, `Event` with its `EventKind`, `Error`, `PanicError` and their error values.
+- Package `admit`: `Queue` with `New` and its `Config`, `Reserve`, `Publish`, `Release`, `Enqueue`, `Cancel`, `Wait` and `Take`, `View` with its `ID`, `State` and `Cause`, and the error values. The [admission queue guide](docs/admit.md) walks through it.
 - Executor: `NewExecutor`, `Config`, `KindSpec`, `Executor` with `Run`, `Start`, `Cancel`, `Kind`, `Kinds`, `Records`, `CredentialEnded`, `Schedule`, `Unschedule`, `Fresh`, `Deadline`, `Wake`, `Proposal`, `Hold` and `Live` with its `LiveJob`, the job handle `Run`, and `Observer` with its `Transition`.
 - Jobs and their records: `Job`, `Kind`, `Phase`, `Trigger`, `Class`, `End`, `Result`, `Reason`, `Line`, `LineState`, `ID`, `ProposalID`, `DigestScope`, the `Records` interface with `Record`, `PhaseAt`, `LastEnd`, `ScheduledScope` and `Key`, `CloseEnd` with its `Cut`, and the error values.
 - Cadence and deadlines: `Cadence` with `Scheduled`, `Daily`, `TriggerOnly`, `Retry`, `Every`, and `Next` and `Anchor` for a timer or deadline of your own, and `Watch` with `NewWatch`.
 - Package `schedulertest`: `Records`, the contract test a `Records` implementation runs, and `EndIn`, the contract of its own-commit end.
 
-The full reference is on pkg.go.dev for [scheduler](https://pkg.go.dev/github.com/cplieger/go/scheduler/v3), [trigger](https://pkg.go.dev/github.com/cplieger/go/scheduler/v3/trigger) and [schedulertest](https://pkg.go.dev/github.com/cplieger/go/scheduler/v3/schedulertest).
+The full reference is on pkg.go.dev for [scheduler](https://pkg.go.dev/github.com/cplieger/go/scheduler/v3), [trigger](https://pkg.go.dev/github.com/cplieger/go/scheduler/v3/trigger), [admit](https://pkg.go.dev/github.com/cplieger/go/scheduler/v3/admit) and [schedulertest](https://pkg.go.dev/github.com/cplieger/go/scheduler/v3/schedulertest).
 
 ## Unsupported by design
 
@@ -177,6 +178,7 @@ These are deliberate non-goals, which keep the library small.
 - [Scheduling a job](docs/scheduling.md) covers every interval value, the run loop, restart-aware startup runs and subprocess shutdown.
 - [Overlap guard and run coalescing](docs/coordination.md) covers `TryLock`, `Exclusive` and `SlotFile`, for a job that starts from more than one process.
 - [Trigger broker](docs/trigger.md) covers the `trigger` package, for a daemon that runs every job itself.
+- [Job admission queue](docs/admit.md) covers the `admit` package, for an app that runs its own jobs from one in-memory queue.
 - [The job executor](docs/executor.md) covers `Executor`, for an app with many kinds of job and a record of each.
 - [App jobs](docs/app-jobs.md) covers how a cplieger app starts, admits, records and shows its background work over its API, for the maintainer of an app built on the executor.
 - [Upgrading](docs/migrating.md) lists what each release asks you to change.

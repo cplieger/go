@@ -1,0 +1,44 @@
+# Job admission queue
+
+This page covers the `admit` package, an in-memory queue for an app that runs its own jobs. It is for developers who need a job held back while they write the state the job will read.
+
+## How it works
+
+A job moves through three calls:
+
+1. `Reserve` reserves the job. Nothing runs it or sees it yet.
+2. The app commits what the job reads, such as a manifest entry or a database row.
+3. `Publish` makes the job runnable, or `Release` drops it without trace when the commit failed.
+
+`Enqueue` is `Reserve` and `Publish` in one call, for a job with nothing to commit first.
+
+The app then starts each published job with `Take`, in the order it chooses. `Take` marks the job running and hands over its context, and the `done` function it returns ends the job with the body's error. An app may hold several taken jobs at once.
+
+The payload is a type parameter, and the queue never logs it or puts it in an error. Nothing is stored. After a restart, the queue starts empty, and the app's own durable state decides what to queue again.
+
+## Joining a queued job
+
+`Config.Coalesce` decides whether an arriving job joins a job already queued, instead of queueing a second one. It is asked only about queued jobs, never a running one, and its `reserved` argument says whether the queued job is still unpublished.
+
+- A join of a published job answers that job's id with `joined` true.
+- A join of a reserved job answers that job's id with a `wait` channel. The channel closes when that job is published or released, and the caller then calls `Reserve` again. `Enqueue` does that wait itself.
+
+```go
+q, err := admit.New(admit.Config[syncJob]{
+	// A sync of a scope joins the queued sync of the same scope, even
+	// while that one is still reserved.
+	Coalesce: func(queued syncJob, _ bool, arriving syncJob) bool {
+		return queued.Scope == arriving.Scope
+	},
+})
+```
+
+## Bounds and cancel
+
+- `MaxQueued` caps the queued jobs, reservations included, and refuses one more with `ErrQueueFull`. A job `Exempt` marks is neither counted nor refused. A taken job is no longer queued. Zero sets no cap, for an app that bounds its queue itself.
+- `Cancel` drops a queued job, or cancels a taken job's context after recording `CauseCaller`. A cancelled taken job ends `Cancelled` whatever its `done` receives. A reservation is not found.
+- Every call takes only the queue's own lock and calls nothing of the app's but `Config.Coalesce`, `Config.Exempt` and `Config.NewID`, so an app may call the queue while it holds a lock of its own. Those three run under the queue's lock: each must answer at once and never call the queue. `NewID` must never answer an id the queue still holds: the queue panics on one. The default id is unique within one queue, and across queues only when they start in distinct milliseconds.
+
+## Waiting for a job
+
+`Wait` blocks until a job ends. A job that has already ended wins over a done context. An id never published, or ended and no longer kept, is `ErrUnknownJob`. `Config.Finished` sets how many ended jobs it keeps.
