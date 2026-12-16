@@ -2,6 +2,13 @@
 
 This page lists, newest first, what each breaking change of httpserver changed and the edits a consumer makes for it. To find the steps between your pin and the new one, run `git diff httpserver/<your version>..httpserver/<new version> -- httpserver/docs/migrating.md` in a clone of cplieger/go, such as `git diff httpserver/v3.0.0-dev.39..httpserver/v3.0.0-dev.42 -- httpserver/docs/migrating.md`, and do the edits it adds oldest first. The move from v1 is the README's [Moving from v1](../README.md#moving-from-v1) list.
 
+## CanonicalPaths judges the path as the request spells it
+
+`CanonicalPaths`, and both gates with it, now answers 400 `non_canonical_path` to a path holding a byte Go would escape, such as `{`, `}`, `|`, `^`, a backtick, `"`, `<`, `>`, `#` or a non-ASCII byte, sent without percent-encoding. A raw `[` or `]` still passes. Go routes such a path rebuilt from its decoded form, so `/files/a%2Fb{` reached a route as `/files/a/b%7B`, past the encoded-slash refusal. The same bytes percent-encoded, such as `/files/a%7Bb`, still pass. Edits:
+
+1. If a client of yours sends one of those bytes raw in a path, have it percent-encode the byte. Browsers encode most of them, but some leave `|` or `^` raw, so percent-encode those in the links your pages and your web manifest's shortcuts emit.
+2. Regenerate any document rendered from `CodeSpecs`, such as an OpenAPI document. The `non_canonical_path` remediation now reads `Resend the path exactly as the API documents it, with no empty, "." or ".." segment, written or percent-encoded, no percent-encoded "/" or "\" inside a segment, and every byte but a letter, a digit and -._~!$&'()*+,;=:@ percent-encoded.`
+
 ## CrossOriginCovers tells a handler which writes the gate's cross-origin check covered
 
 `CrossOriginCovers(r, names)` answers true when the gate that matched `r` ran it through a `CrossOrigin` check over every cookie in `names` and, when `names.EveryWrite` is set, over every write. `MatchedAuthority` says only that a gate matched: a gate whose `GateConfig.CredentialNames` has no cookie and no `EveryWrite` mounts no check, and one that leaves out a table's cookie does not check that cookie's writes. `WithTestAuthorityCovering(ctx, host, names)` is `WithTestAuthority` below a gate whose check covers `names`. This change needs no edit from an app that already builds each gate's `GateConfig.CredentialNames` from the `CredentialNames()` of every table it serves. Edits:

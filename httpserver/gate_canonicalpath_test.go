@@ -2,8 +2,8 @@ package httpserver_test
 
 import (
 	"bufio"
-	"bytes"
 	"crypto/tls"
+	"encoding/json"
 	"io"
 	"net/http"
 	"strings"
@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/httpserver/v3"
 )
 
 // nonCanonicalTargets are paths CanonicalPaths refuses that would otherwise
@@ -19,16 +20,39 @@ var nonCanonicalTargets = []string{"//items/1", "/items/./1", "/x/../items/1", "
 
 // wantNonCanonical checks the gates' 400 non_canonical_path, recorded as the
 // request's refusal, with no redirect and no echo of the path.
-func wantNonCanonical(t *testing.T, resp *gateAnswer, refusal errcode.Code, target string) {
+func wantNonCanonical(t *testing.T, resp *gateAnswer, refusal errcode.Code) {
 	t.Helper()
 	if resp.StatusCode != http.StatusBadRequest || errorCode(t, resp) != "non_canonical_path" || resp.Header.Get("Location") != "" {
 		t.Fatalf("status %d Location %q body %s, want 400 non_canonical_path", resp.StatusCode, resp.Header.Get("Location"), resp.Body)
 	}
-	if bytes.Contains(resp.Body, []byte(target)) {
-		t.Errorf("the answer echoes the path: %s", resp.Body)
-	}
+	wantFixedRefusal(t, resp.Body)
 	if refusal != "non_canonical_path" {
 		t.Errorf("metric refusal %q, want non_canonical_path", refusal)
+	}
+}
+
+// wantFixedRefusal fails unless body is the non_canonical_path envelope with its fixed code, message and
+// remediation and a request_id the server generated, so no field can echo the path. Comparing whole fields keeps a
+// path that happens to occur in the fixed text, such as "*", from reading as an echo.
+func wantFixedRefusal(t *testing.T, body []byte) {
+	t.Helper()
+	var env map[string]string
+	if err := json.Unmarshal(body, &env); err != nil {
+		t.Fatalf("decode the envelope %s: %v", body, err)
+	}
+	want := map[string]string{"code": "non_canonical_path", "message": "request path is not canonical", "remediation": httpserver.CodeSpecs()["non_canonical_path"].Remediation}
+	for k, v := range env {
+		switch {
+		case k == "request_id":
+			if v == "" {
+				t.Error("request_id is empty")
+			}
+		case want[k] != v:
+			t.Errorf("envelope %s = %q, want %q", k, v, want[k])
+		}
+	}
+	if len(env) != len(want)+1 {
+		t.Errorf("envelope %s has fields beyond code, message, remediation and request_id", body)
 	}
 }
 
@@ -64,7 +88,7 @@ func TestHTTPSGateRefusesANonCanonicalPathAfterTheHostCheck(t *testing.T) {
 			req := rig.request(t, http.MethodGet, target)
 			req.Header.Set("X-Forwarded-Proto", "https")
 			resp := rig.do(t, req)
-			wantNonCanonical(t, resp, rig.metric(t).Refusal, target)
+			wantNonCanonical(t, resp, rig.metric(t).Refusal)
 			wantBaseline(t, resp)
 			if resp.Header.Get("Strict-Transport-Security") == "" {
 				t.Error("the refusal of a request that counts as HTTPS carries no HSTS")
@@ -90,7 +114,7 @@ func TestHTTPSGateRefusesANonCanonicalPathAfterTheHostCheck(t *testing.T) {
 	}
 	t.Run("an origin-form CONNECT is judged", func(t *testing.T) {
 		resp := tlsExchange(t, rig, "CONNECT //items/1 HTTP/1.1\r\nHost: app.example\r\nX-Forwarded-Proto: https")
-		wantNonCanonical(t, resp, rig.metric(t).Refusal, "//items/1")
+		wantNonCanonical(t, resp, rig.metric(t).Refusal)
 	})
 	t.Run("an authority-form CONNECT is passed on", func(t *testing.T) {
 		resp := tlsExchange(t, rig, "CONNECT app.example:443 HTTP/1.1\r\nHost: app.example\r\nX-Forwarded-Proto: https")
@@ -105,7 +129,7 @@ func TestHTTPGateRefusesANonCanonicalPathBeforeTheRedirect(t *testing.T) {
 	for _, target := range nonCanonicalTargets {
 		t.Run(caseName(target), func(t *testing.T) {
 			resp := plainExchange(t, rig.addr, "GET "+target+" HTTP/1.1\r\nHost: app.example", "")
-			wantNonCanonical(t, resp, rig.metric(t).Refusal, target)
+			wantNonCanonical(t, resp, rig.metric(t).Refusal)
 			wantBaseline(t, resp)
 
 			resp = plainExchange(t, rig.addr, "POST "+target+" HTTP/1.1\r\nHost: app.example\r\nContent-Length: 100000", "part")
@@ -120,6 +144,26 @@ func TestHTTPGateRefusesANonCanonicalPathBeforeTheRedirect(t *testing.T) {
 	}
 }
 
+// Both gates judge the path as the request line spells it: an encoded "/" or
+// "\" beside a byte RFC 3986 keeps out of a path, which makes Go rebuild the
+// escaped path with a real "/", is refused, and so is such a byte alone, on a
+// route's path and on a protocol surface's.
+func TestGatesJudgeThePathAsTheRequestSpellsIt(t *testing.T) {
+	secure := newHTTPSGateRig(t, gateRigConfig{publicURLs: []string{"https://app.example"}, trusted: []string{"127.0.0.1"}})
+	plain := newHTTPGateRig(t, httpRigConfig{publicURLs: []string{"https://app.example"}})
+	for _, target := range []string{"/items/a%2Fb{", "/items/a%5Cb|", "/items/1^", "/torznab/a%2F..%2Fb{", "/torznab/a%2Fb`"} {
+		t.Run(caseName(target), func(t *testing.T) {
+			resp := tlsExchange(t, secure, "GET "+target+" HTTP/1.1\r\nHost: app.example\r\nX-Forwarded-Proto: https")
+			wantNonCanonical(t, resp, secure.metric(t).Refusal)
+			resp = plainExchange(t, plain.addr, "GET "+target+"?t=caps HTTP/1.1\r\nHost: app.example", "")
+			wantNonCanonical(t, resp, plain.metric(t).Refusal)
+			if n, r := secure.reached.Load()+plain.reached.Load(), plain.refused.Load(); n != 0 || r != 0 {
+				t.Errorf("%d requests reached a route and %d a surface's Refuse", n, r)
+			}
+		})
+	}
+}
+
 // A target with no rooted canonical path is refused, so a Location is only
 // ever built from a canonical path, which cannot name another host.
 func TestHTTPGateRefusesATargetThatIsNoPath(t *testing.T) {
@@ -127,7 +171,7 @@ func TestHTTPGateRefusesATargetThatIsNoPath(t *testing.T) {
 	for _, target := range []string{"x:@evil.example/p", "a:b", "*", "http://app.example", "http://app.example//evil.example/p", "//evil.example/p"} {
 		t.Run(caseName(target), func(t *testing.T) {
 			resp := plainExchange(t, rig.addr, "GET "+target+" HTTP/1.1\r\nHost: app.example", "")
-			wantNonCanonical(t, resp, rig.metric(t).Refusal, target)
+			wantNonCanonical(t, resp, rig.metric(t).Refusal)
 		})
 	}
 }
@@ -141,7 +185,7 @@ func TestHTTPGateRefusesANonCanonicalSurfacePath(t *testing.T) {
 		t.Run(caseName(p), func(t *testing.T) {
 			for _, query := range []string{"?apikey=k", "?t=caps"} {
 				resp := rig.surfaceGet(t, p+query, "")
-				wantNonCanonical(t, resp, rig.metric(t).Refusal, p)
+				wantNonCanonical(t, resp, rig.metric(t).Refusal)
 				wantSurfaceHeaders(t, resp)
 			}
 			if n, r := rig.reached.Load(), rig.refused.Load(); n != 0 || r != 0 {
