@@ -56,6 +56,11 @@ type (
 	holdsPointerTextMap struct {
 		M map[string]pointerText `json:"m"`
 	}
+	// holdsPointerTextNull holds one inside a Null, whose V encoding/json
+	// writes by value.
+	holdsPointerTextNull struct {
+		V httpwire.Null[pointerText] `json:"v"`
+	}
 	// dropped carries a refused type only in fields encoding/json skips:
 	// a "-" field and a member of a type with its own form.
 	dropped struct {
@@ -190,6 +195,7 @@ func TestDeriveRefusesAnAnswerEncodingJSONWritesTwoWays(t *testing.T) {
 	}{
 		"a member by value":    {reflect.TypeFor[holdsPointerText](), true},
 		"a map value":          {reflect.TypeFor[holdsPointerTextMap](), true},
+		"a Null's value":       {reflect.TypeFor[holdsPointerTextNull](), true},
 		"the answer itself":    {reflect.TypeFor[pointerText](), true},
 		"a pointer and a list": {reflect.TypeFor[holdsPointerTextPointer](), false},
 	} {
@@ -281,5 +287,75 @@ func TestDeriveChecksANullsType(t *testing.T) {
 	ps := httpwire.RequestTypeProblems(reflect.TypeFor[holdsNilPtr]())
 	if !slices.ContainsFunc(ps, func(p string) bool { return strings.Contains(p, "noValues has Values listing no value") }) {
 		t.Errorf("RequestTypeProblems = %q, want the Null's T refused", ps)
+	}
+}
+
+type (
+	// holdsNilSets holds a set of at least one tag behind pointers, which
+	// encoding/json writes and reads as null when nil.
+	holdsNilSets struct {
+		P *tagSet   `json:"p"`
+		L []*tagSet `json:"l"`
+	}
+	// readKey is a map key encoding/json reads through UnmarshalText, which
+	// reads "k1" and "K1" as one key and refuses a text without the k.
+	readKey int
+	// listedKey is a string map key read through UnmarshalText, whose
+	// Values still list its texts.
+	listedKey   string
+	keyedByText struct {
+		R map[readKey]int   `json:"r"`
+		L map[listedKey]int `json:"l"`
+	}
+	// holdsNullSet holds a set inside a Null.
+	holdsNullSet struct {
+		S httpwire.Null[tagSet] `json:"s"`
+	}
+)
+
+func (k *readKey) UnmarshalText(b []byte) error {
+	s, ok := strings.CutPrefix(strings.ToLower(string(b)), "k")
+	if !ok {
+		return errors.New("no k")
+	}
+	n, err := strconv.Atoi(s)
+	*k = readKey(n)
+	return err
+}
+
+func (listedKey) Values() []string { return []string{"a", "b"} }
+
+func (k *listedKey) UnmarshalText(b []byte) error { *k = listedKey(b); return nil }
+
+// A nil pointer is null, and no rule of the type it points to applies: a
+// set of at least one item may be a nil pointer.
+func TestANilPointerHoldsNoCount(t *testing.T) {
+	if got := refusedCodes(httpwire.CheckAnswerAs(reflect.TypeFor[holdsNilSets](), []byte(`{"p":null,"l":[null]}`))); len(got) != 0 {
+		t.Errorf("the answer check refuses nil pointers to a counted set: %v", got)
+	}
+	if got := refusedCodes(httpwire.CheckBodyAs(reflect.TypeFor[holdsNilSets](), []byte(`{"l":[null]}`))); len(got) != 0 {
+		t.Errorf("the binder refuses a nil pointer to a counted set: %v", got)
+	}
+}
+
+// A map key encoding/json reads through UnmarshalText is held to its type
+// as any text of it is: its Values, its reader, and the key the reader
+// makes, which two texts may share.
+func TestAKeyReadThroughUnmarshalTextIsHeldToItsType(t *testing.T) {
+	got := refusedCodes(httpwire.CheckBodyAs(reflect.TypeFor[keyedByText](), []byte(`{"r":{"K1":1,"k1":2,"x":3},"l":{"a":1,"c":2}}`)))
+	want := []string{"l[c]=enum", "r[k1]=malformed", "r[x]=malformed"}
+	if !slices.Equal(got, want) {
+		t.Errorf("refused %v, want %v", got, want)
+	}
+}
+
+// The binder sorts a set inside a Null, as it sorts any set it decodes.
+func TestTheBinderSortsASetInsideANull(t *testing.T) {
+	v, refused := httpwire.DecodeBodyAs(reflect.TypeFor[holdsNullSet](), []byte(`{"s":["b","a"]}`))
+	if len(refused) != 0 {
+		t.Fatalf("refused %v", refusedCodes(refused))
+	}
+	if got := v.(holdsNullSet).S; !got.Valid || !slices.Equal(got.V, tagSet{"a", "b"}) {
+		t.Errorf("decoded %+v, want the set sorted", got)
 	}
 }

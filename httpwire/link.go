@@ -31,12 +31,7 @@ func init() {
 		if len(body) == 0 {
 			return []string{fmt.Sprintf("at %q: the body is empty", at)}
 		}
-		refused := []errcode.Field{}
-		if f := wireJSON(body, t); f != nil {
-			refused = append(refused, *f)
-		} else {
-			_, refused, _ = decodeAs(t, body, SideWrite)
-		}
+		refused := answerRefusals(t, body)
 		out := make([]string, len(refused))
 		for i, f := range refused {
 			path := at
@@ -65,4 +60,14 @@ func init() {
 			a.scripts[row] = h
 		}
 	}
+}
+
+// answerRefusals is what the answer check refuses in body, an answer of
+// type t: JSON encoding/json does not write, else what its walk refuses.
+func answerRefusals(t reflect.Type, body []byte) []errcode.Field {
+	if f := wireJSON(body, t); f != nil {
+		return []errcode.Field{*f}
+	}
+	_, refused, _ := decodeAs(t, body, SideWrite)
+	return refused
 }

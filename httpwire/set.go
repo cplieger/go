@@ -164,7 +164,9 @@ func (s *setSorter) holdsSet(t reflect.Type) bool {
 	}
 	s.reaches[t] = false
 	r := false
-	if codecsOf(t).Read == CodecKind {
+	if _, null := nullElem(t); null || codecsOf(t).Read == CodecKind {
+		// Null[T]'s reader decodes T as the binder does, so T's sets are
+		// its V's.
 		r = isSet(t) || slices.ContainsFunc(reached(t, SideRead), s.holdsSet)
 	}
 	s.reaches[t] = r

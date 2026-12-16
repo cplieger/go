@@ -136,6 +136,26 @@ func ClassifyJSON(pkgPath, name string, has func(m JSONMethod) (onValue, onPoint
 	return JSONCodecs{Read: pick(jsonReads, false), Write: write, WriteNeedsAddress: write != pick(jsonWrites, true)}
 }
 
+// ClassifyJSONKey answers the codecs of a map key type, from has as for
+// ClassifyJSON, its kind a string when str. encoding/json writes a string
+// key as itself and any other through AppendText or MarshalText on the
+// value, which is never addressable, else by its kind (an integer's
+// decimal); it reads any key through UnmarshalText first, else by its
+// kind. The JSON methods never carry a key. CodecKind on a key that is no
+// string and no integer is one encoding/json cannot carry.
+func ClassifyJSONKey(str bool, has func(m JSONMethod) (onValue, onPointer bool)) JSONCodecs {
+	var c JSONCodecs
+	if a, _ := has(MethodAppendText); !str && a {
+		c.Write = CodecText
+	} else if m, _ := has(MethodMarshalText); !str && m {
+		c.Write = CodecText
+	}
+	if v, p := has(MethodUnmarshalText); v || p {
+		c.Read = CodecText
+	}
+	return c
+}
+
 // JSONMember is a member of a struct as encoding/json reads and writes it.
 type JSONMember struct {
 	// Name is the member's JSON name, and Path the field's index at each
@@ -369,12 +389,22 @@ func codecsOf(t reflect.Type) JSONCodecs {
 			return c
 		}
 	}
-	c := ClassifyJSON(t.PkgPath(), t.Name(), func(m JSONMethod) (onValue, onPointer bool) {
-		i := jsonMethodTypes[m]
-		return t.Implements(i), reflect.PointerTo(t).Implements(i)
-	})
+	c := ClassifyJSON(t.PkgPath(), t.Name(), methodsOf(t))
 	codecs.Store(t, c)
 	return c
+}
+
+// keyCodecsOf is how encoding/json writes and reads a map key of type t.
+func keyCodecsOf(t reflect.Type) JSONCodecs {
+	return ClassifyJSONKey(t.Kind() == reflect.String, methodsOf(t))
+}
+
+// methodsOf reports whether t's value, and a pointer to it, has a method.
+func methodsOf(t reflect.Type) func(m JSONMethod) (onValue, onPointer bool) {
+	return func(m JSONMethod) (onValue, onPointer bool) {
+		i := jsonMethodTypes[m]
+		return t.Implements(i), reflect.PointerTo(t).Implements(i)
+	}
 }
 
 // quotableKind reports whether encoding/json's ",string" option applies to

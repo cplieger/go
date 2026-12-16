@@ -55,10 +55,7 @@ func CheckBodyAs(t reflect.Type, body []byte) []errcode.Field {
 
 // CheckAnswerAs answers the refusals the answer check finds in body, held
 // to the form encoding/json writes for type t.
-func CheckAnswerAs(t reflect.Type, body []byte) []errcode.Field {
-	_, refused, _ := decodeAs(t, body, SideWrite)
-	return refused
-}
+func CheckAnswerAs(t reflect.Type, body []byte) []errcode.Field { return answerRefusals(t, body) }
 
 // RequestTypeProblems answers every reason Derive refuses t as a request
 // part's type.

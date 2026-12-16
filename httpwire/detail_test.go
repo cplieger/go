@@ -243,3 +243,21 @@ func TestDetailBounds(t *testing.T) {
 		})
 	}
 }
+
+// setDetail holds a set and a Null, which a detail writes as an answer.
+type setDetail struct {
+	Tags tagSet                `json:"tags"`
+	Note httpwire.Null[string] `json:"note"`
+}
+
+// A detail is written as an answer is: each set sorted, each item once,
+// and a Null that is not Valid as null.
+func TestADetailIsWrittenAsAnAnswer(t *testing.T) {
+	c := newCatalog(t, map[errcode.Code]httpwire.Spec{
+		"arr_tagged": {Status: http.StatusConflict, Remediation: "Retry.", Detail: reflect.TypeFor[setDetail]()},
+	})
+	rec, env := writeOne(t, c, requestWithID(t, "req-1"), &httpwire.Error{Code: "arr_tagged", Message: "x", Detail: setDetail{Tags: tagSet{"b", "a", "b"}}})
+	if rec.Code != http.StatusConflict || !jsonSame(t, env.Detail, []byte(`{"tags":["a","b"],"note":null}`)) {
+		t.Errorf("= %d, detail %s; want 409 with the set sorted once", rec.Code, env.Detail)
+	}
+}

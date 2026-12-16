@@ -753,9 +753,9 @@ func (w *boundWalk) value(t reflect.Type, path string) {
 	}
 	if kind == 'n' && t.Kind() == reflect.Pointer {
 		// encoding/json writes a nil pointer as null and reads null into
-		// one as nil, calling no method of the type it points to.
+		// one as nil, holding nothing it points to, so no rule of that
+		// type applies: not its reader, nor a Count's least items.
 		w.skip()
-		w.null(deref(t), path)
 		return
 	}
 	t = deref(t)
@@ -872,31 +872,42 @@ func (w *boundWalk) text(t reflect.Type, kind jsontext.Kind, path string) {
 		return
 	}
 	tok := w.read()
-	b, bounded := methodOf[byteBound](t)
-	e, listed := methodOf[enumerated](t)
-	text := w.codec(t) == CodecText
-	if w.err != nil || !bounded && !listed && !text {
-		return
-	}
-	s := tok.String()
-	if bounded {
-		if lo, hi := b.Bytes(); len(s) < lo || len(s) > hi {
-			w.addRange(path, span(int64(lo), int64(hi), errcode.RangeBytes))
-			return
-		}
-	}
-	if listed && !slices.Contains(e.Values(), s) {
-		w.add(path, errcode.FieldEnum)
-		return
-	}
 	// A text type that reads its own text is held to that reader on both
 	// sides, as ownJSON holds a JSON form.
-	if !text || codecsOf(t).Read != CodecText {
-		return
+	reads := w.codec(t) == CodecText && codecsOf(t).Read == CodecText
+	if w.err == nil && (reads || textRuled(t)) {
+		w.textRules(t, tok.String(), path, reads)
 	}
-	if u, ok := reflect.TypeAssert[encoding.TextUnmarshaler](reflect.New(t)); ok && u.UnmarshalText([]byte(s)) != nil {
+}
+
+// textRuled reports whether t declares Bytes or Values, the rules a text
+// of t is held to.
+func textRuled(t reflect.Type) bool {
+	return hasMethod[byteBound](t) || hasMethod[enumerated](t)
+}
+
+// textRules holds s, a text of type t, to t's Bytes and Values, then, when
+// reads, to t's UnmarshalText, answering the value that reads and true.
+func (w *boundWalk) textRules(t reflect.Type, s, path string, reads bool) (any, bool) {
+	if b, ok := methodOf[byteBound](t); ok {
+		if lo, hi := b.Bytes(); len(s) < lo || len(s) > hi {
+			w.addRange(path, span(int64(lo), int64(hi), errcode.RangeBytes))
+			return nil, false
+		}
+	}
+	if e, ok := methodOf[enumerated](t); ok && !slices.Contains(e.Values(), s) {
+		w.add(path, errcode.FieldEnum)
+		return nil, false
+	}
+	if !reads {
+		return nil, false
+	}
+	v := reflect.New(t)
+	if u, ok := reflect.TypeAssert[encoding.TextUnmarshaler](v); ok && u.UnmarshalText([]byte(s)) != nil {
 		w.add(path, errcode.FieldMalformed)
+		return nil, false
 	}
+	return v.Elem().Interface(), true
 }
 
 // bytes holds a byte slice's JSON string to base64 text, the form
@@ -1203,21 +1214,21 @@ type jsonMember struct {
 }
 
 // mapMembers walks a map's members: each key held to the key type, then
-// each value to the element type, refusing an integer key naming the same
-// integer as an earlier one ("0" and "-0"), which encoding/json would merge
-// into one entry, losing a value.
+// each value to the element type, refusing a key that reads as the same
+// key as an earlier one ("0" and "-0", or two texts one UnmarshalText reads
+// alike), which encoding/json would merge into one entry, losing a value.
 func (w *boundWalk) mapMembers(t reflect.Type, path string) {
 	w.read()
 	start, base := len(w.fields), len(w.segs)
-	var ints map[string][]string
+	var same map[any][]string
 	for w.more() {
 		k := w.read().String()
 		at, s := elementPath(path, k), len(w.fields)
-		if n, ok := w.mapKey(t.Key(), k, at); ok {
-			if ints == nil {
-				ints = map[string][]string{}
+		if key, ok := w.mapKey(t.Key(), k, at); ok {
+			if same == nil {
+				same = map[any][]string{}
 			}
-			ints[n] = append(ints[n], k)
+			same[key] = append(same[key], k)
 		}
 		w.segs = append(w.segs, segment{key: k, start: s, end: len(w.fields)})
 		s = len(w.fields)
@@ -1225,7 +1236,7 @@ func (w *boundWalk) mapMembers(t reflect.Type, path string) {
 		w.segs = append(w.segs, segment{key: k, group: 1, start: s, end: len(w.fields)})
 	}
 	w.read()
-	for _, keys := range ints {
+	for _, keys := range same {
 		slices.Sort(keys)
 		for _, k := range slices.Compact(keys)[1:] {
 			s := len(w.fields)
@@ -1236,40 +1247,29 @@ func (w *boundWalk) mapMembers(t reflect.Type, path string) {
 	w.inOrder(start, base)
 }
 
-// mapKey holds k, a key of a map keyed by kt, to kt: an integer key
-// answers its integer, true, once it names one.
-func (w *boundWalk) mapKey(kt reflect.Type, k, at string) (string, bool) {
+// mapKey holds k, a key of a map keyed by kt, to kt as encoding/json
+// carries the key on the walk's side (ClassifyJSONKey): a text or string
+// key to kt's text rules, read back through UnmarshalText when kt reads its
+// key that way, and an integer key to a decimal in kt's range. It answers
+// the key encoding/json reads, true, when one text may read as another's.
+func (w *boundWalk) mapKey(kt reflect.Type, k, at string) (any, bool) {
+	c := keyCodecsOf(kt)
+	text := c.On(w.side) == CodecText
 	switch {
-	case textKey(kt, w.side):
-		return "", false
-	case isIntegerKind(kt) || isUnsignedKind(kt):
-	case kt.Kind() == reflect.String:
-		if e, ok := methodOf[enumerated](kt); ok && !slices.Contains(e.Values(), k) {
-			w.add(at, errcode.FieldEnum)
-		}
-		return "", false
-	default:
-		return "", false
+	case text || kt.Kind() == reflect.String:
+		key, read := w.textRules(kt, k, at, text && c.Read == CodecText)
+		return key, read && w.side == SideRead
+	case !isIntegerKind(kt) && !isUnsignedKind(kt):
+		return nil, false
 	}
 	n, ok := new(big.Int).SetString(k, 10)
 	lo, hi := kindBounds(kt)
 	if !ok || !isDecimalInteger(k) || n.Cmp(lo) < 0 || n.Cmp(hi) > 0 {
 		w.add(at, errcode.FieldMalformed)
-		return "", false
+		return nil, false
 	}
 	w.integerText(kt, k, at)
 	return n.String(), true
-}
-
-// textKey reports whether encoding/json carries a map key of type kt on
-// side through a text method, whose text the walk does not read: it
-// writes a string key as itself and any other through AppendText or
-// MarshalText, and reads any key through UnmarshalText first.
-func textKey(kt reflect.Type, side Side) bool {
-	if side == SideRead {
-		return reflect.PointerTo(kt).Implements(jsonMethodTypes[MethodUnmarshalText])
-	}
-	return kt.Kind() != reflect.String && (kt.Implements(jsonMethodTypes[MethodAppendText]) || kt.Implements(jsonMethodTypes[MethodMarshalText]))
 }
 
 // jsonMembers is struct t's members by name, as SelectJSON selects them,

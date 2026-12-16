@@ -11,6 +11,8 @@ This page lists, newest first, the steps each change to httpwire asks of you. To
 3. `Derive` and `NewCatalog` refuse an answer or error detail type that holds a type whose marshal method is on the pointer receiver alone as a member, an array item or a map value that is no pointer, and an answer of such a type by value: `encoding/json` calls that method only for an addressable value, so it writes the value two ways. Declare the method on the value receiver, or hold a pointer.
 4. `Derive` refuses a union whose case gives a member a `,string` option the union type does not, which reads or writes that member in another form. Give both the same option.
 5. `Derive` checks only the types `encoding/json` carries: the type of a `json:"-"` field, and the members of a type with its own form on that side, are no longer held to the row's rules.
+6. A map key is held to its type as `encoding/json` carries a key: a key its type reads through `UnmarshalText` is read through that method and held to the type's `Bytes` and `Values`, as a string key is, and two keys that read as one key answer `invalid_body`. A request with a key that reader refuses, a key outside those bounds, or two keys it reads alike, which the binder passed, is now refused.
+7. A `null` pointer item or map value is no longer held to the rules of the type it points to: a nil pointer to a list with a `Count` of at least one item passes, as `encoding/json` reads and writes it.
 
 ## A Keyed run's log line names the client's id client_request_id
 
