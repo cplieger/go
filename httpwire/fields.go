@@ -75,32 +75,6 @@ func methodOf[I any](t reflect.Type) (I, bool) {
 	return m, true
 }
 
-// JSONMember is a JSON member the binder reads from a struct: its field's
-// type, whether the binder takes it absent by its tag (omitzero, or
-// omitempty on a kind omitempty empties, which a struct never is), and
-// whether a ",string" option carries it inside a JSON string. A request
-// may also leave out a pointer member.
-type JSONMember struct {
-	Type      reflect.Type
-	Omittable bool
-	Quoted    bool
-}
-
-// JSONMembers answers struct t's JSON members by name, as the binder and
-// encoding/json read them: the shallowest field of a name wins, a tagged
-// one over untagged ones at its depth, and a name two fields share at its
-// shallowest depth is no member. It answers nil when t is no struct.
-func JSONMembers(t reflect.Type) map[string]JSONMember {
-	if t == nil || t.Kind() != reflect.Struct {
-		return nil
-	}
-	out := map[string]JSONMember{}
-	for name, m := range jsonMembers(t) {
-		out[name] = JSONMember{Type: m.t, Omittable: m.omittable, Quoted: m.quoted}
-	}
-	return out
-}
-
 // EnumValues answers the values the binder reads from t's Values(), and
 // false when it reads none: t is a pointer, has no Values on its value
 // receiver, or reaches it through an embedded pointer or interface.
@@ -537,8 +511,8 @@ func refusalProblems(t reflect.Type, seen map[reflect.Type]bool) []string {
 	return typeProblems(t, seen, func(t reflect.Type) []string {
 		var out []string
 		for _, p := range []string{
-			refusalProblem(t), typeRangeProblem(t), typeSizeProblem(t), setProblem(t), ambiguousProblem(t), valuesProblem(t), unionProblem(t),
-			ownJSONProblem(t),
+			refusalProblem(t), typeRangeProblem(t), typeSizeProblem(t), setProblem(t), ambiguousProblem(t), decodeProblem(t), valuesProblem(t),
+			unionProblem(t), ownJSONProblem(t),
 		} {
 			if p != "" {
 				out = append(out, p)
@@ -553,7 +527,7 @@ func refusalProblems(t reflect.Type, seen map[reflect.Type]bool) []string {
 func answerRangeProblems(t reflect.Type, seen map[reflect.Type]bool) []string {
 	return typeProblems(t, seen, func(t reflect.Type) []string {
 		var out []string
-		for _, p := range []string{typeRangeProblem(t), typeSizeProblem(t), setProblem(t), valuesProblem(t), unionProblem(t)} {
+		for _, p := range []string{typeRangeProblem(t), typeSizeProblem(t), setProblem(t), decodeProblem(t), valuesProblem(t), unionProblem(t)} {
 			if p != "" {
 				out = append(out, p)
 			}

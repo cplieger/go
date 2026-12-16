@@ -43,10 +43,11 @@ func parseText(v reflect.Value, text string) *errcode.Field {
 	case reflect.String:
 		v.SetString(text)
 	case reflect.Bool:
-		if text != "true" && text != "false" {
+		b, ok := parseJSONBool(text)
+		if !ok {
 			return &errcode.Field{Code: errcode.FieldMalformed}
 		}
-		v.SetBool(text == "true")
+		v.SetBool(b)
 	default:
 		return setInt(v, text)
 	}
@@ -754,6 +755,8 @@ func (w *boundWalk) value(t reflect.Type, path string) {
 		w.null(t, path)
 	case isTextType(t):
 		w.text(t, kind, path)
+	case t == jsonNumberType:
+		w.number(kind, path)
 	case !kindFits(t, kind):
 		w.add(path, errcode.FieldMalformed)
 		w.skip()
@@ -832,6 +835,8 @@ func (w *boundWalk) null(t reflect.Type, path string) {
 
 func (w *boundWalk) text(t reflect.Type, kind jsontext.Kind, path string) {
 	if kind != '"' {
+		// encoding/json reads a text type from a JSON string alone.
+		w.add(path, errcode.FieldMalformed)
 		w.skip()
 		return
 	}
@@ -1038,31 +1043,38 @@ func (w *boundWalk) register(f jsonMember, at string) {
 	}
 }
 
-// absent refuses f left out unless it is optional; a request's pointer
-// member is omit-only.
+// absent refuses f left out unless a request may leave it out, or the walk
+// is open and an answer may.
 func (w *boundWalk) absent(f jsonMember, at string) {
 	w.register(f, at)
-	if !f.omittable && (w.open || !f.pointer) {
+	optional := f.RequestOptional()
+	if w.open {
+		optional = f.AnswerOptional()
+	}
+	if !optional {
 		w.add(at, errcode.FieldRequired)
 	}
 }
 
-// member walks f's value, a ",string" integer read as its number, after
+// member walks f's value, a ",string" one read inside its string, after
 // refusing a null f does not take. A request's pointer member is
 // omit-only, since encoding/json reads its null as absent, except a *Null,
 // whose null and absence mean the same; a member whose type decodes itself
 // is handed its null.
 func (w *boundWalk) member(f jsonMember, at string) {
 	w.register(f, at)
-	kind := w.peek()
+	kind, quoted := w.peek(), f.ReadQuoted
+	if w.open {
+		quoted = f.Quoted
+	}
 	switch {
-	case kind == 'n' && f.pointer && !w.open && !isNull(deref(f.t)):
+	case kind == 'n' && f.Pointer && !w.open && !isNull(deref(f.t)):
 		w.add(at, errcode.FieldMalformed)
 		w.skip()
 	case kind == 'n' && !nilable(f.t) && !ownsJSON(f.t):
 		w.add(at, errcode.FieldRequired)
 		w.skip()
-	case kind == 'n' || !f.quoted:
+	case kind == 'n' || !quoted:
 		w.value(f.t, at)
 	default:
 		w.quoted(f, at)
@@ -1070,33 +1082,31 @@ func (w *boundWalk) member(f jsonMember, at string) {
 }
 
 // quoted walks a ",string" member's value inside its JSON string, as
-// encoding/json reads it: a string's own JSON text, or an integer's
-// decimal digits.
+// encoding/json reads it: a string's own JSON string literal, an integer's
+// decimal digits, a float's or json.Number's JSON number, or true or false.
 func (w *boundWalk) quoted(f jsonMember, at string) {
-	ft := deref(f.t)
-	isString, isInt := ft.Kind() == reflect.String, isIntegerKind(ft) || isUnsignedKind(ft)
-	if !isString && !isInt {
-		w.value(f.t, at)
-		return
-	}
 	if w.peek() != '"' {
 		w.add(at, errcode.FieldMalformed)
 		w.skip()
 		return
 	}
 	s := w.read().String()
-	text := []byte(s)
-	if isString {
-		var inner string
-		err := json.Unmarshal(text, &inner)
+	text, ok := []byte(s), false
+	switch ft := deref(f.t); {
+	case ft.Kind() == reflect.String && ft != jsonNumberType:
+		inner, err := jsontext.AppendUnquote(nil, text)
 		if err == nil {
 			text, err = jsontext.AppendQuote(nil, inner)
 		}
-		if err != nil {
-			w.add(at, errcode.FieldMalformed)
-			return
-		}
-	} else if !isDecimalInteger(s) {
+		ok = err == nil
+	case isIntegerKind(ft) || isUnsignedKind(ft):
+		ok = isDecimalInteger(s)
+	case ft.Kind() == reflect.Bool:
+		_, ok = parseJSONBool(s)
+	default:
+		ok = isJSONNumber(s)
+	}
+	if !ok {
 		w.add(at, errcode.FieldMalformed)
 		return
 	}
@@ -1119,15 +1129,10 @@ func nilable(t reflect.Type) bool {
 	}
 }
 
-// jsonMember is a struct field as encoding/json reads it: its type, quoted
-// for a ",string" option, whose number travels inside a JSON string,
-// omittable under omitzero, or omitempty on a kind it empties, and pointer
-// for a pointer field, which a request may leave out.
+// jsonMember is a JSON member the walk reads, with its field's type.
 type jsonMember struct {
-	t         reflect.Type
-	quoted    bool
-	omittable bool
-	pointer   bool
+	t reflect.Type
+	JSONMember
 }
 
 // mapMembers walks a map's members: each key held to the key type, then
@@ -1187,95 +1192,61 @@ func (w *boundWalk) mapKey(kt reflect.Type, k, at string) (string, bool) {
 	return n.String(), true
 }
 
-// jsonMembers is struct t's fields by JSON name, as encoding/json reads
-// them: the shallowest field of a name wins, a tagged one over untagged
-// ones at its depth, and a name two fields share at its shallowest depth is
-// no member at all.
+// jsonMembers is struct t's members by name, as SelectJSON selects them,
+// each with its field's type.
 func jsonMembers(t reflect.Type) map[string]jsonMember {
-	out, _ := jsonFields(t)
+	members, _ := SelectJSON(t, reflectFields)
+	out := make(map[string]jsonMember, len(members))
+	for _, m := range members {
+		out[m.Name] = jsonMember{t.FieldByIndex(m.Path).Type, m}
+	}
 	return out
 }
 
-// jsonCandidate is a field naming a JSON member at one embedding depth.
-type jsonCandidate struct {
-	m      jsonMember
-	tagged bool
-}
+// jsonNumberType is json.Number, a string type encoding/json writes as a
+// JSON number, and under ",string" as a quoted one.
+var jsonNumberType = reflect.TypeFor[json.Number]()
 
-// jsonFields is jsonMembers' members and the names it drops as ambiguous.
-func jsonFields(t reflect.Type) (out map[string]jsonMember, ambiguous []string) {
-	out = map[string]jsonMember{}
-	decided, visited := map[string]bool{}, map[reflect.Type]bool{}
-	for level := []reflect.Type{t}; len(level) > 0; {
-		found, next := levelFields(level, visited)
-		for _, n := range slices.Sorted(maps.Keys(found)) {
-			if decided[n] {
-				continue
-			}
-			decided[n] = true
-			if m, ok := dominant(found[n]); ok {
-				out[n] = m
-			} else {
-				ambiguous = append(ambiguous, n)
-			}
-		}
-		level = next
+// number walks a json.Number's value, which encoding/json writes as a JSON
+// number.
+func (w *boundWalk) number(kind jsontext.Kind, path string) {
+	if kind != '0' {
+		w.add(path, errcode.FieldMalformed)
 	}
-	return out, ambiguous
+	w.skip()
 }
 
-// levelFields is the members one embedding depth's structs name, and the
-// structs they embed untagged, the next depth; a struct an earlier depth
-// read is read again at none.
-func levelFields(level []reflect.Type, visited map[reflect.Type]bool) (map[string][]jsonCandidate, []reflect.Type) {
-	found := map[string][]jsonCandidate{}
-	var next []reflect.Type
-	for _, lt := range level {
-		if visited[lt] {
-			continue
-		}
-		for f := range lt.Fields() {
-			tag := f.Tag.Get("json")
-			name, opts, _ := strings.Cut(tag, ",")
-			ft := f.Type
-			if f.Anonymous && name == "" && ft.Kind() == reflect.Pointer {
-				ft = ft.Elem()
-			}
-			switch {
-			case tag == "-":
-			case f.Anonymous && name == "" && ft.Kind() == reflect.Struct:
-				next = append(next, ft)
-			case f.IsExported():
-				n := cmp.Or(name, f.Name)
-				found[n] = append(found[n], jsonCandidate{memberOf(f.Type, opts), name != ""})
+// decodeProblem names a field of struct t encoding/json cannot read back
+// as it writes it: an exported field of t or of a struct it flattens with
+// no json name and the embed option on a type that is no struct, which the
+// default Go 1.27 build reads as the struct's unknown members (a map or a
+// jsontext.Value) or refuses, and a member that is a tagged embedded
+// pointer to an unexported struct, which decoding cannot allocate. A type
+// that decodes itself is left to its decoder.
+func decodeProblem(t reflect.Type) string {
+	if t.Kind() != reflect.Struct || ownsJSON(t) {
+		return ""
+	}
+	var problem string
+	members, _ := SelectJSON(t, func(s reflect.Type) []JSONField[reflect.Type] {
+		fs := reflectFields(s)
+		for _, f := range fs {
+			name, opts, _ := strings.Cut(f.Tag.Get("json"), ",")
+			if problem == "" && f.Exported && f.Struct == nil && name == "" && hasOption(opts, "embed") {
+				problem = fmt.Sprintf("type %s has field %s with the embed option on a type that is no struct, which encoding/json versions read differently; drop the option", s, f.Name)
 			}
 		}
+		return fs
+	})
+	if problem != "" {
+		return problem
 	}
-	for _, lt := range level {
-		visited[lt] = true
+	for _, m := range members {
+		if f := t.FieldByIndex(m.Path); f.Anonymous && !f.IsExported() && f.Type.Kind() == reflect.Pointer {
+			return fmt.Sprintf("type %s has member %q, the embedded pointer to unexported %s, which encoding/json cannot allocate to decode into; export the type or embed it by value", t, m.Name, f.Type.Elem())
+		}
 	}
-	return found, next
-}
-
-// memberOf is a field of type t under the json tag options opts.
-func memberOf(t reflect.Type, opts string) jsonMember {
-	return jsonMember{
-		t: t, quoted: hasOption(opts, "string"), pointer: t.Kind() == reflect.Pointer,
-		omittable: hasOption(opts, "omitzero") || hasOption(opts, "omitempty") && emptiable(t),
-	}
-}
-
-// dominant is the one tagged candidate, else the only one; false when
-// encoding/json drops the name.
-func dominant(cs []jsonCandidate) (jsonMember, bool) {
-	tagged := slices.DeleteFunc(slices.Clone(cs), func(c jsonCandidate) bool { return !c.tagged })
-	switch {
-	case len(tagged) == 1:
-		return tagged[0].m, true
-	case len(cs) == 1:
-		return cs[0].m, true
-	}
-	return jsonMember{}, false
+	return ""
 }
 
 // ambiguousProblem names the JSON members struct t drops as ambiguous,
@@ -1284,23 +1255,10 @@ func ambiguousProblem(t reflect.Type) string {
 	if t.Kind() != reflect.Struct {
 		return ""
 	}
-	if _, names := jsonFields(t); len(names) > 0 {
+	if _, names := SelectJSON(t, reflectFields); len(names) > 0 {
 		return fmt.Sprintf("type %s has JSON members %q that two embedded fields name at one depth, which encoding/json drops; name each once", t, names)
 	}
 	return ""
-}
-
-// emptiable reports whether omitempty leaves out t's empty value: never a
-// struct's, and an array's only at length zero.
-func emptiable(t reflect.Type) bool {
-	switch t.Kind() {
-	case reflect.Struct:
-		return false
-	case reflect.Array:
-		return t.Len() == 0
-	default:
-		return true
-	}
 }
 
 func isIntegerKind(t reflect.Type) bool {
@@ -1320,6 +1278,26 @@ func isUnsignedKind(t reflect.Type) bool {
 		return false
 	}
 }
+
+// parseJSONBool reads s, JSON's true or false.
+func parseJSONBool(s string) (v, ok bool) {
+	switch s {
+	case "true":
+		return true, true
+	case "false":
+		return false, true
+	default:
+		return false, false
+	}
+}
+
+// isJSONNumber reports whether s is one JSON number and nothing else, which
+// starts with a minus or a digit and ends with a digit.
+func isJSONNumber(s string) bool {
+	return s != "" && (s[0] == '-' || isDigit(s[0])) && isDigit(s[len(s)-1]) && jsontext.Value(s).IsValid()
+}
+
+func isDigit(c byte) bool { return c >= '0' && c <= '9' }
 
 // isDecimalInteger reports s in the one spelling a ",string" integer and an
 // integer map key take.
