@@ -9,7 +9,7 @@ This page lists, newest first, the toast changes that need an edit in an app and
 1. Replace `id, ok := svc.VerifyProof(ctx, account, header)` with `id, err := svc.VerifyProof(ctx, account, header)`.
 2. Treat a non-nil `err` as a failed store read: fail the request as you would any other store error. Test `id != ""` where you tested `ok`.
 
-## Upgrading to v1.0.0-dev.16
+## `Config.Loops` replaces `Config.AddLoop`
 
 These changes ship in `toast/v1.0.0-dev.16`.
 
