@@ -14,7 +14,9 @@ With `TryLock` alone, a trigger that arrives mid-run is refused. `Exclusive` que
 
 ## Run coalescing across processes
 
-`Exclusive` runs at most one cycle at a time per app instance, across every entry point. Entry points include the daemon's tick and a subcommand that an operator or an external scheduler runs with `docker exec`. A request that arrives during a run does not wait. It records a rerun request in a counter file and returns at once, and the active runner runs the queued request when its current run finishes. A request checks the lock and records itself under the counter file's lock, which the runner also holds for its last check before it releases the cycle lock, so a recorded request is never left behind a released lock.
+`Exclusive` runs at most one cycle at a time per app instance, across every entry point. Entry points include the daemon's tick and a subcommand that an operator or an external scheduler runs with `docker exec`. A request that arrives during a run does not wait. It records a rerun request in a counter file and returns at once, and the active runner runs the queued request when its current run finishes.
+
+A request checks the lock and records itself under the counter file's lock. The runner holds that lock too for its last check and its release, so a request either reaches that check or finds the lock free and runs.
 
 The queue holds 1 request by default, set with `WithQueueCapacity`. Requests beyond it are discarded, because the queued rerun already starts after they arrived.
 
@@ -71,7 +73,7 @@ Three rules are deliberate. A deferred request stays in the counter for the next
 | `cycle lock busy; rerun already queued; discarding request` | INFO | `Run` found the queue full and discarded the request |
 | `cycle lock busy; skipping tick` | WARN | `RunOrSkip` found a run in flight |
 | `running queued cycle request` | INFO | A holder starts a queued rerun. The `attempt` attribute counts from 1 |
-| `stale queued-run marker cleared at startup` | WARN | A fresh holder found a counter left by a crash |
+| `stale queued-run marker cleared at startup` | WARN | A fresh holder found requests left by a crash, the rerun cap or a closed gate. Its run covers them |
 | `rerun cap reached; deferring queued demand` | WARN | A holder ran 8 reruns and left the rest queued |
 | `cycle gate closed; skipping run` | INFO | The gate was closed when a run was about to start |
 | `cycle gate closed; deferring queued demand` | INFO | The gate closed with requests still queued |
