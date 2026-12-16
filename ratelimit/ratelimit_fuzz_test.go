@@ -74,6 +74,10 @@ func FuzzWindowModel(f *testing.F) {
 		{2, 9, 3, 0, 3, 0, 3, 1, 25, 0, 0, 0, 0, 1},
 		{4, 59, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 120, 1, 7, 0, 60, 1, 1, 0},
 		{1, 99, 200, 1, 150, 0, 0, 1, 0, 0, 10, 1, 199, 0},
+		// A 3-slot 10 s window filled at 0, 2 and 4 s; at 10 s the first
+		// ages out and the second is cancelled; refilled, the next refusal
+		// waits 4 s for the one at 4 s.
+		{2, 9, 0, 0, 2, 0, 2, 0, 6, 1, 0, 0, 0, 0},
 	} {
 		f.Add(seed)
 	}
@@ -129,28 +133,29 @@ func FuzzWindowModel(f *testing.F) {
 // bucket: the tokens grow by elapsed/every since the last take, capped at
 // burst, and a take needs one whole token. The model counts in nanoseconds
 // of credit, every nanoseconds to a token, so it is exact. The script's
-// first two bytes pick every and burst; each later byte is one step's gap.
+// first two bytes pick every (1 to 1000 ns) and the third burst; each later
+// pair of bytes is one step's gap (0 to 3 every).
 func FuzzBucketModel(f *testing.F) {
 	for _, seed := range [][]byte{
 		{0, 0, 0, 0, 0},
-		{9, 2, 0, 0, 0, 10, 5, 5, 30, 0, 0},
-		{99, 7, 0, 0, 0, 0, 0, 0, 0, 0, 250, 0, 0, 1, 100, 99},
-		{3, 0, 4, 3, 2, 1, 0, 8, 8, 8},
+		{0, 9, 2, 0, 0, 0, 0, 0, 10, 0, 5, 0, 5, 0, 30},
+		{3, 231, 7, 0, 0, 0, 0, 0, 0, 0, 0, 11, 184, 0, 0, 1, 44},
+		{1, 44, 0, 1, 45, 1, 44, 0, 255, 0, 0, 1, 2},
 	} {
 		f.Add(seed)
 	}
 	f.Fuzz(func(t *testing.T, script []byte) {
-		if len(script) < 2 {
+		if len(script) < 3 {
 			return
 		}
-		every := time.Duration(1 + int(script[0])%100)
-		burst := 1 + int(script[1])%8
+		every := time.Duration(1 + int(binary.BigEndian.Uint16(script))%1000)
+		burst := 1 + int(script[2])%8
 		b := NewBucket(every, burst)
 		ceiling := time.Duration(burst) * every
 		credit := ceiling
 		now := t0
-		for i, g := range script[2:] {
-			gap := time.Duration(int(g) % int(3*every+1))
+		for i := 3; i+1 < len(script); i += 2 {
+			gap := time.Duration(int(binary.BigEndian.Uint16(script[i:])) % int(3*every+1))
 			now = now.Add(gap)
 			credit = min(credit+gap, ceiling)
 			want := credit >= every
@@ -158,7 +163,7 @@ func FuzzBucketModel(f *testing.F) {
 				credit -= every
 			}
 			if got := b.Take(now); got != want {
-				t.Fatalf("step %d: Take = %v, want %v (credit %v of %v)", i, got, want, credit, ceiling)
+				t.Fatalf("step %d: Take = %v, want %v (credit %v of %v)", (i-3)/2, got, want, credit, ceiling)
 			}
 		}
 	})

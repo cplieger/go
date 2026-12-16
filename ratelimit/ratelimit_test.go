@@ -376,9 +376,12 @@ func TestSucceedKeepsPendingAttempts(t *testing.T) {
 	t.Parallel()
 	cookie := newDevice()
 	for name, attempt := range map[string]func(ip string) Attempt{
-		"account": func(ip string) Attempt { return Attempt{IP: ipOf(ip), Account: AccountKey("alice")} },
-		"device":  func(ip string) Attempt { return Attempt{IP: ipOf(ip), Account: AccountKey("alice"), Device: cookie} },
+		"account":        func(ip string) Attempt { return Attempt{IP: ipOf(ip), Account: AccountKey("alice")} },
+		"device":         func(ip string) Attempt { return Attempt{IP: ipOf(ip), Account: AccountKey("alice"), Device: cookie} },
+		"account/omitip": func(string) Attempt { return Attempt{Account: AccountKey("alice"), OmitIP: true} },
+		"device/omitip":  func(string) Attempt { return Attempt{Account: AccountKey("alice"), Device: cookie, OmitIP: true} },
 	} {
+		dim, _, _ := strings.Cut(name, "/")
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			cfg := DefaultConfig()
@@ -391,9 +394,9 @@ func TestSucceedKeepsPendingAttempts(t *testing.T) {
 			// Left: pending alone, so two more fit and the next is refused.
 			admit(t, l, attempt("192.0.2.4")).Fail()
 			admit(t, l, attempt("192.0.2.5")).Fail()
-			refuseIn(t, l, attempt("192.0.2.6"), name)
+			refuseIn(t, l, attempt("192.0.2.6"), dim)
 			pending.Fail()
-			refuseIn(t, l, attempt("192.0.2.7"), name)
+			refuseIn(t, l, attempt("192.0.2.7"), dim)
 		})
 	}
 }
@@ -1244,12 +1247,18 @@ func TestEvicted(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			for tick := range 2 {
+			// The second tick reports two: b, left at its limit by the
+			// first round, is evicted by a's return, then a by b's.
+			wants := [][]Eviction{
+				{{Dimension: "account", Keys: 1}},
+				{{Dimension: "account", Keys: 1}, {Dimension: "account", Keys: 2}},
+			}
+			for tick, want := range wants {
 				evictAtLimit(t, l)
 				time.Sleep(time.Minute)
 				synctest.Wait()
-				if got, want := len(rec.all()), tick+1; got != want {
-					t.Fatalf("%d reports after %d Prune ticks, want %d", got, tick+1, want)
+				if got := rec.all(); !slices.Equal(got, want) {
+					t.Fatalf("reports after %d Prune ticks = %+v, want %+v", tick+1, got, want)
 				}
 			}
 			if err := l.Shutdown(t.Context()); err != nil {

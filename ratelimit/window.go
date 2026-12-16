@@ -6,9 +6,10 @@ import (
 )
 
 // entry is one counted failure or request; id names the reservation that
-// made it, so Succeed and Cancel remove exactly their own. pending is true
-// until its reservation is settled, so a Succeed that forgives an account's
-// failures leaves the attempts still being checked counted.
+// made it, so Succeed and Cancel remove exactly their own. pending marks an
+// account or device entry whose reservation is not settled yet, so the
+// forgiveness of a Succeed keeps the slots of other outstanding
+// reservations.
 type entry struct {
 	at      time.Time
 	id      uint64

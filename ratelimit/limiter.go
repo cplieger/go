@@ -17,11 +17,13 @@ type Rate struct {
 
 // Config configures a Limiter. Start from DefaultConfig.
 type Config struct {
-	// Evicted receives each Eviction on the prune goroutine, every Prune and
-	// once more as Shutdown stops it, after the Limiter's locks are released,
-	// so a slow Evicted never stalls admission. Shutdown waits for it, so it
-	// must return promptly and never call that Limiter's Shutdown. nil drops
-	// the reports. The Limiter logs nothing itself.
+	// Evicted receives the Evictions on the prune goroutine, one per
+	// dimension with keys to report, after each Prune and once more when the
+	// goroutine stops (Shutdown, or the end of New's ctx). It runs after the
+	// Limiter's locks are released, so a slow Evicted never stalls admission,
+	// but Shutdown waits for it, so it must return promptly and never call
+	// that Limiter's Shutdown. nil drops the reports. The Limiter logs
+	// nothing itself.
 	Evicted func(Eviction)
 	// IP bounds failed attempts per IP key.
 	IP Rate
@@ -239,10 +241,11 @@ func (l *Limiter) reserve(r *Reservation) error {
 	}
 	l.lastID++
 	r.id = l.lastID
-	e := entry{at: now, id: r.id, pending: true}
+	e := entry{at: now, id: r.id}
 	if !r.ipOmitted {
 		l.ip.add(r.ip, e)
 	}
+	e.pending = true
 	switch {
 	case r.trusted:
 		l.device.add(r.device, e)

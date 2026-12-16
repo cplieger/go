@@ -45,7 +45,7 @@ func TestBucket(t *testing.T) {
 	})
 	t.Run("the largest span refuses a second take", func(t *testing.T) {
 		t.Parallel()
-		b := NewBucket(time.Duration(math.MaxInt64/2+1), 1)
+		b := NewBucket(time.Duration(math.MaxInt64), 1)
 		if !b.Take(t0) || b.Take(t0) {
 			t.Error("a one-token bucket of the largest every did not give exactly one take")
 		}
