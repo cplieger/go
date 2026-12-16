@@ -1,0 +1,291 @@
+package admit_test
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strconv"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/cplieger/go/scheduler/v3/admit"
+)
+
+// TestAdmissionLooksAgainAfterTheCallbacks pins the last look of Reserve:
+// Run's context ending inside Coalesce, Exempt or NewID refuses the job
+// with ErrShuttingDown and reserves nothing.
+func TestAdmissionLooksAgainAfterTheCallbacks(t *testing.T) {
+	for _, hook := range []string{"Coalesce", "Exempt", "NewID"} {
+		t.Run(hook, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				n := 0
+				c := admit.Config[string]{Run: newBodies().run, MaxQueued: 4}
+				end := func(j string) {
+					if j == "late" {
+						cancel()
+					}
+				}
+				switch hook {
+				case "Coalesce":
+					c.Coalesce = func(_ string, _ bool, arriving string) bool { end(arriving); return false }
+				case "Exempt":
+					c.Exempt = func(j string) bool { end(j); return false }
+				case "NewID":
+					c.NewID = func() admit.ID {
+						n++
+						if n == 2 {
+							cancel()
+						}
+						return admit.ID("id-" + strconv.Itoa(n))
+					}
+				}
+				q := newQueue(t, c)
+				held := reserve(t, q, "held") // the worker waits behind it; Coalesce is asked about it
+				ran := running(ctx, q)
+				synctest.Wait()
+				if id, _, _, err := q.Reserve("late"); !errors.Is(err, admit.ErrShuttingDown) || id != "" {
+					t.Errorf("Reserve whose %s ended Run's context = %q, %v; want ErrShuttingDown", hook, id, err)
+				}
+				q.Release(held)
+				if err := <-ran; err != nil {
+					t.Fatal(err)
+				}
+				if active, queued, _ := q.Snapshot(); active != nil || len(queued) != 0 {
+					t.Errorf("Snapshot = %v %v, want nothing queued", active, queued)
+				}
+			})
+		})
+	}
+}
+
+// TestWaitAppliesShutdownItself pins Wait's first look: a Wait that comes
+// right after Run's context ends, before Run's watcher, applies shutdown
+// itself, so a queued job that shutdown ends, with none kept, is unknown.
+// The Wait and the watcher race; the case runs in fresh bubbles.
+func TestWaitAppliesShutdownItself(t *testing.T) {
+	for range 32 {
+		synctest.Test(t, func(t *testing.T) {
+			b := newBodies("run")
+			q := newQueue(t, admit.Config[string]{Run: b.run})
+			ctx, cancel := context.WithCancel(t.Context())
+			ran := running(ctx, q)
+			enqueue(t, q, "run")
+			<-b.started
+			queued := enqueue(t, q, "queued")
+			cancel()
+			if v, err := q.Wait(t.Context(), queued.ID); !errors.Is(err, admit.ErrUnknownJob) {
+				t.Errorf("Wait on a job shutdown ended, none kept = %s, %v; want ErrUnknownJob", stateName(v.State), err)
+			}
+			if err := <-ran; err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+// TestADrainerHeldAcrossShutdown pins delivery ownership at shutdown: while
+// an app's call is held in Moved, shutdown's views wait for it, no second
+// delivery runs beside it, and Run returns only once that call has
+// delivered them.
+func TestADrainerHeldAcrossShutdown(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b := newBodies("run")
+		gate := make(chan struct{})
+		var mu sync.Mutex
+		var got []string
+		inMoved, most := 0, 0
+		q := newQueue(t, admit.Config[string]{Run: b.run, Moved: func(v admit.View[string]) {
+			mu.Lock()
+			inMoved++
+			most = max(most, inMoved)
+			got = append(got, v.Job+" "+stateName(v.State))
+			n := len(got)
+			mu.Unlock()
+			if n == 4 { // queued's Touch view
+				<-gate
+			}
+			mu.Lock()
+			inMoved--
+			mu.Unlock()
+		}})
+		ctx, cancel := context.WithCancel(t.Context())
+		ran := running(ctx, q)
+		enqueue(t, q, "run")
+		<-b.started
+		queued := enqueue(t, q, "queued")
+		touched := make(chan struct{})
+		go func() {
+			q.Touch(queued.ID)
+			close(touched)
+		}()
+		synctest.Wait()
+		cancel()
+		synctest.Wait()
+		select {
+		case err := <-ran:
+			t.Fatalf("Run returned %v while an app's call held a delivery", err)
+		default:
+		}
+		close(gate)
+		<-touched
+		if err := <-ran; err != nil {
+			t.Fatal(err)
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		want := []string{"run queued", "run running", "queued queued", "queued queued", "queued cancelled", "run cancelled"}
+		if !slices.Equal(got, want) {
+			t.Errorf("views %v, want %v", got, want)
+		}
+		if most != 1 {
+			t.Errorf("%d deliveries ran at once, want one", most)
+		}
+	})
+}
+
+// TestTakeHandoffCancelThenPanic pins Take's cleanup after a Moved that
+// cancels the job and then panics: the Cancel came first, so the job ends
+// Cancelled with CauseCaller.
+func TestTakeHandoffCancelThenPanic(t *testing.T) {
+	var q *admit.Queue[string]
+	q = newQueue(t, admit.Config[string]{Finished: 1, Moved: func(v admit.View[string]) {
+		if v.State == admit.Running {
+			if !q.Cancel(v.ID) {
+				t.Error("Cancel inside Moved did not find the job")
+			}
+			panic(errBoom)
+		}
+	}})
+	v := enqueue(t, q, "job")
+	if p := recoverPanic(func() { _, _, _ = q.Take(v.ID) }); p != errBoom {
+		t.Fatalf("Take panicked with %v, want Moved's panic", p)
+	}
+	if got := wait(t, q, v.ID); got.State != admit.Cancelled || got.Cause != admit.CauseCaller || got.Err != nil {
+		t.Errorf("job ended %s cause %d %v, want cancelled by the caller", stateName(got.State), got.Cause, got.Err)
+	}
+}
+
+// TestBodyPanicThroughTouch pins the body-panic path for a Moved panic
+// raised through the body's own Touch, under a Run context with no Done: the
+// job ends Failed, the queue shuts down, and Run raises that first panic
+// even when Moved panics again on the job's end.
+func TestBodyPanicThroughTouch(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		errAgain := errors.New("again")
+		var runningViews atomic.Int32
+		var q *admit.Queue[string]
+		q = newQueue(t, admit.Config[string]{Finished: 2, Run: func(_ context.Context, id admit.ID, _ string) error {
+			q.Touch(id)
+			return nil
+		}, Moved: func(v admit.View[string]) {
+			switch {
+			case v.Job != "job":
+			case v.State == admit.Running && runningViews.Add(1) == 2: // the Touch
+				panic(errBoom)
+			case v.State == admit.Failed:
+				panic(errAgain)
+			}
+		}})
+		job := enqueue(t, q, "job")
+		queued := enqueue(t, q, "queued")
+		if p := recoverPanic(func() { _ = q.Run(context.Background()) }); p != errBoom {
+			t.Fatalf("Run panicked with %v, want the first Moved panic", p)
+		}
+		if v := wait(t, q, job.ID); v.State != admit.Failed || v.Err == nil || errors.Is(v.Err, admit.ErrTimeout) {
+			t.Errorf("job ended %s %v, want failed with the fixed panic error", stateName(v.State), v.Err)
+		}
+		if v := wait(t, q, queued.ID); v.State != admit.Cancelled || v.Cause != admit.CauseShutdown {
+			t.Errorf("queued ended %s cause %d, want cancelled by shutdown", stateName(v.State), v.Cause)
+		}
+	})
+}
+
+// TestTheBodysEndStopsBeforeTheLock pins the body's end as its own stop,
+// made before the queue's lock: a body that returns while another call
+// holds that lock keeps its result, even when Run's context ends before
+// the worker gets the lock. It uses the real clock: synctest cannot wait
+// on a goroutine blocked on a mutex.
+func TestTheBodysEndStopsBeforeTheLock(t *testing.T) {
+	release := make(chan struct{})
+	bodyCtx := make(chan context.Context, 1)
+	inNewID, gate := make(chan struct{}), make(chan struct{})
+	n := 0
+	q := newQueue(t, admit.Config[string]{Finished: 1, Run: func(ctx context.Context, _ admit.ID, _ string) error {
+		bodyCtx <- ctx
+		<-release
+		return nil
+	}, NewID: func() admit.ID {
+		n++
+		if n == 2 { // the second Reserve holds the queue's lock here
+			close(inNewID)
+			<-gate
+		}
+		return admit.ID("id-" + strconv.Itoa(n))
+	}})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	ran := running(ctx, q)
+	job := enqueue(t, q, "job")
+	body := <-bodyCtx
+	reserved := make(chan error, 1)
+	go func() {
+		_, _, _, err := q.Reserve("held")
+		reserved <- err
+	}()
+	<-inNewID
+	close(release)
+	select {
+	case <-body.Done():
+	case <-time.After(10 * time.Second):
+		t.Fatal("the body's end did not stop its context while the queue's lock was held")
+	}
+	cancel()
+	close(gate)
+	if err := <-reserved; !errors.Is(err, admit.ErrShuttingDown) {
+		t.Errorf("Reserve = %v, want ErrShuttingDown", err)
+	}
+	if v := wait(t, q, job.ID); v.State != admit.Done || v.Cause != 0 || v.Err != nil {
+		t.Errorf("job ended %s cause %d %v, want done: its end came before the shutdown", stateName(v.State), v.Cause, v.Err)
+	}
+	if err := <-ran; err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestTakesDoneStopsBeforeTheLock pins done as the taken job's own stop,
+// made before the queue's lock: a Cancel that gets the lock after done was
+// called finds the job already stopped, and the job keeps done's result.
+func TestTakesDoneStopsBeforeTheLock(t *testing.T) {
+	inNewID, gate := make(chan struct{}), make(chan struct{})
+	n := 0
+	q := newQueue(t, admit.Config[string]{Finished: 1, NewID: func() admit.ID {
+		n++
+		if n == 2 { // the second Reserve holds the queue's lock here
+			close(inNewID)
+			<-gate
+		}
+		return admit.ID("id-" + strconv.Itoa(n))
+	}})
+	job := enqueue(t, q, "job")
+	ctx, done := take(t, q, job.ID)
+	go func() { _, _, _, _ = q.Reserve("held") }()
+	<-inNewID
+	go done(nil)
+	select {
+	case <-ctx.Done():
+	case <-time.After(10 * time.Second):
+		t.Fatal("done did not stop the job's context while the queue's lock was held")
+	}
+	cancelled := make(chan bool, 1)
+	go func() { cancelled <- q.Cancel(job.ID) }()
+	close(gate)
+	<-cancelled
+	if v := wait(t, q, job.ID); v.State != admit.Done || v.Cause != 0 {
+		t.Errorf("job ended %s cause %d, want done: done came before the Cancel", stateName(v.State), v.Cause)
+	}
+}

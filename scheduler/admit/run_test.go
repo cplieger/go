@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -81,6 +82,17 @@ func (s *sink) states(j string) []string {
 		if v.Job == j {
 			out = append(out, stateName(v.State))
 		}
+	}
+	return out
+}
+
+// sequence answers every view the sink got, as "job state", in order.
+func (s *sink) sequence() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]string, 0, len(s.views))
+	for _, v := range s.views {
+		out = append(out, v.Job+" "+stateName(v.State))
 	}
 	return out
 }
@@ -550,23 +562,30 @@ func TestADoneThatCallsTheQueue(t *testing.T) {
 		b := newBodies("job")
 		q := newQueue(t, admit.Config[string]{Run: b.run})
 		ctx, cancel := context.WithCancel(t.Context())
-		ran := running(callingCtx{Context: ctx, q: q}, q)
+		c := &callingCtx{Context: ctx, q: q}
+		ran := running(c, q)
 		enqueue(t, q, "job")
 		<-b.started
 		cancel()
 		if err := <-ran; err != nil {
 			t.Fatal(err)
 		}
+		if n := c.calls.Load(); n != 1 {
+			t.Errorf("Run called Done %d times, want once", n)
+		}
 	})
 }
 
-// callingCtx is a context whose Done calls the queue first.
+// callingCtx is a context whose Done calls the queue first, and counts its
+// calls.
 type callingCtx struct {
 	context.Context
-	q *admit.Queue[string]
+	q     *admit.Queue[string]
+	calls atomic.Int32
 }
 
-func (c callingCtx) Done() <-chan struct{} {
+func (c *callingCtx) Done() <-chan struct{} {
+	c.calls.Add(1)
 	c.q.Snapshot()
 	return c.Context.Done()
 }
@@ -620,40 +639,58 @@ func TestSnapshotAndTouch(t *testing.T) {
 		if _, _, finished := q.Snapshot(); len(finished) != 2 || finished[0].ID != bv.ID || finished[1].ID != a.ID {
 			t.Errorf("finished %v, want b then a, newest first", finished)
 		}
-		if got, want := s.states("a"), []string{"queued", "running", "running", "done"}; !slices.Equal(got, want) {
-			t.Errorf("a's views %v, want %v", got, want)
-		}
-		if got, want := s.states("b"), []string{"queued", "queued", "cancelled"}; !slices.Equal(got, want) {
-			t.Errorf("b's views %v, want %v", got, want)
+		want := []string{"a queued", "b queued", "a running", "a running", "b queued", "a done", "b cancelled"}
+		if got := s.sequence(); !slices.Equal(got, want) {
+			t.Errorf("views %v, want %v", got, want)
 		}
 	})
 }
 
-// TestShutdownRacesEveryCall runs every call while ctx ends; run it with
-// -race.
+// TestShutdownRacesEveryCall runs every call while ctx ends, with a body
+// running and calls in flight; run it with -race.
 func TestShutdownRacesEveryCall(t *testing.T) {
 	for range 50 {
-		q := newQueue(t, admit.Config[string]{Finished: 8, Run: func(ctx context.Context, _ admit.ID, _ string) error {
+		started := make(chan struct{})
+		q := newQueue(t, admit.Config[string]{Finished: 8, Run: func(ctx context.Context, _ admit.ID, j string) error {
+			if j == "body" {
+				close(started)
+			}
 			<-ctx.Done()
 			return nil
 		}, Moved: func(admit.View[string]) {}})
 		ctx, cancel := context.WithCancel(t.Context())
 		ran := running(ctx, q)
-		var wg sync.WaitGroup
+		if _, _, err := q.Enqueue("body"); err != nil {
+			t.Fatal(err)
+		}
+		<-started
+		var wg, inFlight sync.WaitGroup
+		inFlight.Add(4)
 		for range 4 {
 			wg.Go(func() {
-				for range 20 {
+				for i := range 20 {
 					if id, _, _, err := q.Reserve("r"); err == nil {
 						q.Publish(id)
+						q.Touch(id)
 						q.Cancel(id)
 						wctx, wcancel := context.WithTimeout(t.Context(), time.Millisecond)
 						_, _ = q.Wait(wctx, id)
 						wcancel()
 					}
+					if id, _, _, err := q.Reserve("dropped"); err == nil {
+						q.Release(id)
+					}
+					if v, _, err := q.Enqueue("e"); err == nil {
+						q.Cancel(v.ID)
+					}
 					q.Snapshot()
+					if i == 0 {
+						inFlight.Done()
+					}
 				}
 			})
 		}
+		inFlight.Wait() // every goroutine is past its first round before shutdown
 		cancel()
 		wg.Wait()
 		if err := <-ran; err != nil {

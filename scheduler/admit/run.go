@@ -12,9 +12,10 @@ import (
 // ctx ends it shuts the queue down (docs/admit.md, "Running jobs with Run")
 // and returns nil once the running body has returned and every view queued
 // so far has gone to Moved; with a ctx that never ends it never returns. A
-// queue with no Config.Run, or a second Run, is refused. A panic in a body
-// or in Moved ends the running job, shuts the queue down and leaves through
-// Run once those views are delivered.
+// queue with no Config.Run, or a second Run, is refused. A panic in a body,
+// or in a Moved that Run's worker calls, ends the running job, shuts the
+// queue down and leaves through Run once those views are delivered; a Moved
+// panic Run's watcher catches leaves through Run once the worker stops.
 func (q *Queue[J]) Run(ctx context.Context) error {
 	if q.cfg.Run == nil {
 		return errors.New("admit: Run on a queue with no Config.Run")
@@ -50,8 +51,8 @@ func (q *Queue[J]) Run(ctx context.Context) error {
 		}
 	}()
 	base := context.WithoutCancel(ctx)
-	for e := q.next(base); e != nil; e = q.next(base) {
-		q.serve(e)
+	for e, jctx := q.next(base); e != nil; e, jctx = q.next(base) {
+		q.serve(jctx, e)
 	}
 	returned = true
 	return nil
@@ -71,17 +72,18 @@ func (q *Queue[J]) observeLocked() {
 }
 
 // shutdownLocked is the only code that applies shutdown: it refuses new
-// jobs, stops the running job with CauseShutdown and ends every published
-// queued job Cancelled with that cause, in run order. Reservations stay: a
-// later Publish ends its job at once. It wakes the worker and the watcher.
+// jobs, stops the running job, recording CauseShutdown when that stop is
+// its first, and ends every published queued job Cancelled with that
+// cause, in run order. Reservations stay: a later Publish ends its job at
+// once. It wakes the worker and the watcher.
 func (q *Queue[J]) shutdownLocked() {
 	if q.phase == stopped {
 		return
 	}
 	q.phase = stopped
 	close(q.shut)
-	if e := q.active; e != nil {
-		q.stopLocked(e, CauseShutdown)
+	if e := q.active; e != nil && e.halt.stop(errShutdown) {
+		e.view.Cause = CauseShutdown
 	}
 	kept := q.pending[:0]
 	for _, e := range q.pending {
@@ -106,22 +108,23 @@ func (q *Queue[J]) signalLocked() {
 }
 
 // next waits until the job at the head of the run order is published and
-// starts it under base, or answers nil once the queue has stopped. Pick and
-// start are one step, so no Cancel or shutdown falls between them.
-func (q *Queue[J]) next(base context.Context) *entry[J] {
+// starts it under base, answering it and its context, or answers nil once
+// the queue has stopped. Pick and start are one step, so no Cancel or
+// shutdown falls between them.
+func (q *Queue[J]) next(base context.Context) (*entry[J], context.Context) {
 	for {
 		q.mu.Lock()
 		n := len(q.notes)
 		q.observeLocked()
 		if q.phase == stopped {
 			q.releaseWorker(n)
-			return nil
+			return nil, nil
 		}
 		if len(q.pending) > 0 && !q.pending[0].reserved() {
 			e := q.pending[0]
-			q.startRunLocked(e, base)
+			ctx := q.startRunLocked(e, base)
 			q.releaseWorker(n)
-			return e
+			return e, ctx
 		}
 		q.mu.Unlock()
 		select {
@@ -131,35 +134,33 @@ func (q *Queue[J]) next(base context.Context) *entry[J] {
 	}
 }
 
-// startRunLocked starts e under its own context: base carries Run's values
-// and never ends, so only the queue ends it, with one deadline fixed now
-// that serves both the context and the outcome.
-func (q *Queue[J]) startRunLocked(e *entry[J], base context.Context) {
-	ctx, cancel := context.WithCancelCause(base)
-	e.ctx, e.cancel = ctx, cancel
+// startRunLocked starts e and answers its context: base carries Run's
+// values and never ends, so only e's stops end it, and its one deadline,
+// fixed now, ends both the context and the job.
+func (q *Queue[J]) startRunLocked(e *entry[J], base context.Context) context.Context {
 	q.startLocked(e)
-	q.active = e
+	var deadline time.Time
 	if q.cfg.Timeout > 0 {
-		e.deadline = e.view.StartedAt.Add(q.cfg.Timeout)
-		var stopTimer context.CancelFunc
-		e.ctx, stopTimer = context.WithDeadlineCause(ctx, e.deadline, ErrTimeout)
-		e.cancel = func(cause error) {
-			cancel(cause)
-			stopTimer()
-		}
+		deadline = e.view.StartedAt.Add(q.cfg.Timeout)
 	}
+	ctx, h := newHalt(base, deadline)
+	e.halt = h
+	q.active = e
+	return ctx
 }
 
-// serve runs e's body and ends e. Its last look under the lock before the
-// body is the start commitment: a cause, or a deadline the clock has
-// reached, even with its timer still pending, skips the body. A cancel can still land after it, before
-// the body's first step. A panic out of the body takes abandon's path, and
-// the panic goes on.
-func (q *Queue[J]) serve(e *entry[J]) {
+// serve runs e's body under ctx and ends e. Its last look under the lock
+// before the body is the start commitment: a stop that has reached e by
+// then, its deadline included, skips the body. A stop just after it reaches
+// the body through ctx. The body's return or panic is e's own stop, made
+// before the queue's lock, so contention on that lock never turns a timely
+// end into a timeout. A panic out of the body takes abandon's path, and the
+// panic goes on.
+func (q *Queue[J]) serve(ctx context.Context, e *entry[J]) {
 	q.mu.Lock()
 	n := len(q.notes)
 	q.observeLocked()
-	if e.view.Cause != 0 || e.timedOut() {
+	if e.halt.stopped() {
 		q.finishLocked(e, nil)
 		q.releaseWorker(n)
 		return
@@ -168,37 +169,30 @@ func (q *Queue[J]) serve(e *entry[J]) {
 	returned := false
 	defer func() {
 		if !returned {
-			q.stampPanic(e)
+			e.halt.stop(errEnded)
 			q.abandon()
 		}
 	}()
-	err := q.cfg.Run(e.ctx, e.view.ID, e.view.Job)
-	at := time.Now() // before the lock: contention never turns a timely end into a timeout
+	err := q.cfg.Run(ctx, e.view.ID, e.view.Job)
 	returned = true
+	e.halt.stop(errEnded)
 	q.mu.Lock()
 	n = len(q.notes)
-	e.returned = at
-	q.observeLocked() // a shutdown that raced the body's end records its cause first
+	q.observeLocked()
 	q.finishLocked(e, err)
 	q.releaseWorker(n)
 }
 
-// stampPanic records when e's body panicked, which classifies its timeout.
-func (q *Queue[J]) stampPanic(e *entry[J]) {
-	at := time.Now()
-	q.mu.Lock()
-	e.returned = at
-	q.mu.Unlock()
-}
-
 // abandon runs when Run unwinds on a panic, so the queue never waits on a
-// worker that is gone: it ends the running job (Cancelled once a cause is
-// recorded, else Failed) and shuts the queue down. The watcher delivers the
-// views that leaves; Run's own panic wins over any it catches.
+// worker that is gone. It stops the running job first, so a shutdown seen
+// after the panic never takes its place, and ends it as its first stop
+// decides, Failed with a fixed error when that is its own end. Then it
+// shuts the queue down. The watcher delivers the views that leaves; Run's
+// own panic wins over any it catches.
 func (q *Queue[J]) abandon() {
 	q.mu.Lock()
-	q.observeLocked()
 	if e := q.active; e != nil {
+		e.halt.stop(errEnded)
 		q.finishLocked(e, errRunPanicked)
 	}
 	q.shutdownLocked()

@@ -12,125 +12,167 @@ import (
 	"github.com/cplieger/go/scheduler/v3/admit"
 )
 
-// TestStopAndDeadlineAgree pins one winner for a stop that meets Timeout:
-// the job's context and its view name the same one, before, at and after
-// the deadline, for a Cancel and for a shutdown, while the body is held.
-func TestStopAndDeadlineAgree(t *testing.T) {
-	for _, tc := range []struct {
-		name     string
-		after    time.Duration
-		shutdown bool
-		state    admit.State
-		cause    admit.Cause
-		ctxCause error
-	}{
-		{name: "cancel before", after: time.Minute - time.Nanosecond, state: admit.Cancelled, cause: admit.CauseCaller, ctxCause: context.Canceled},
-		{name: "cancel at", after: time.Minute, state: admit.Failed, ctxCause: admit.ErrTimeout},
-		{name: "cancel after", after: time.Minute + time.Second, state: admit.Failed, ctxCause: admit.ErrTimeout},
-		{name: "shutdown before", after: time.Minute - time.Nanosecond, shutdown: true, state: admit.Cancelled, cause: admit.CauseShutdown, ctxCause: context.Canceled},
-		{name: "shutdown at", after: time.Minute, shutdown: true, state: admit.Failed, ctxCause: admit.ErrTimeout},
-		{name: "shutdown after", after: time.Minute + time.Second, shutdown: true, state: admit.Failed, ctxCause: admit.ErrTimeout},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				b := newBodies("job")
-				b.stubborn["job"] = true
-				q := newQueue(t, admit.Config[string]{Run: b.run, Timeout: time.Minute, Finished: 1})
-				ctx, cancel := context.WithCancel(t.Context())
-				defer cancel()
-				ran := running(ctx, q)
-				v := enqueue(t, q, "job")
-				<-b.started
-				time.Sleep(tc.after)
-				if tc.shutdown {
-					cancel()
-					synctest.Wait()
-				} else {
-					q.Cancel(v.ID)
+// stop is one way a running job's first stop can come.
+type stop int
+
+const (
+	byCancel   stop = iota // Queue.Cancel
+	byShutdown             // the end of Run's context
+	byReturn               // the body returns nil
+	byPanic                // the body panics
+)
+
+func (s stop) String() string {
+	return [...]string{"cancel", "shutdown", "return", "panic"}[s]
+}
+
+// ended is what a job's end looks like from its view and from the context
+// its body got.
+type ended struct {
+	ctxErr   error // the body's ctx.Err() after the job ended
+	err      error // the view's Err, matched with errors.Is
+	state    admit.State
+	cause    admit.Cause
+	timeout  bool // context.Cause of the body's context is ErrTimeout
+	panicked bool // the view's Err is the queue's fixed error after a panic
+}
+
+// at is when a stop comes, against a one-minute Timeout.
+var at = map[string]time.Duration{
+	"before": time.Minute - time.Nanosecond,
+	"at":     time.Minute,
+	"after":  time.Minute + time.Second,
+}
+
+// TestFirstStopWins pins one winner for every stop that meets Timeout,
+// before, at and after the deadline: Cancel's answer, the context's Err and
+// Cause, and the job's view all name it. At the deadline, the stop and the
+// deadline's own timer are ready at one instant and either can run first;
+// the case runs in fresh bubbles until both orders have run, and each must
+// give the deadline the tie.
+func TestFirstStopWins(t *testing.T) {
+	timedOut := ended{ctxErr: context.DeadlineExceeded, timeout: true, state: admit.Failed, err: admit.ErrTimeout}
+	own := map[stop]ended{
+		byCancel:   {ctxErr: context.Canceled, state: admit.Cancelled, cause: admit.CauseCaller},
+		byShutdown: {ctxErr: context.Canceled, state: admit.Cancelled, cause: admit.CauseShutdown},
+		byReturn:   {ctxErr: context.Canceled, state: admit.Done},
+		byPanic:    {ctxErr: context.Canceled, state: admit.Failed, panicked: true},
+	}
+	for _, s := range []stop{byCancel, byShutdown, byReturn, byPanic} {
+		for _, when := range []string{"before", "at", "after"} {
+			want := timedOut
+			if when == "before" {
+				want = own[s]
+			}
+			t.Run(s.String()+" "+when, func(t *testing.T) {
+				seen := map[bool]bool{} // whether the stop found the timer still pending
+				for range 64 {
+					seen[firstStop(t, s, at[when], want)] = true
+					if when != "at" || len(seen) == 2 {
+						return
+					}
 				}
-				synctest.Wait() // a deadline that won ends the context through its own timer
-				jctx := b.ctx("job")
-				if got := context.Cause(jctx); got != tc.ctxCause {
-					t.Errorf("the held body's context cause = %v, want %v", got, tc.ctxCause)
-				}
-				wantErr := context.Canceled
-				if tc.ctxCause == admit.ErrTimeout {
-					wantErr = context.DeadlineExceeded
-				}
-				if got := jctx.Err(); got != wantErr {
-					t.Errorf("the held body's ctx.Err() = %v, want %v", got, wantErr)
-				}
-				b.release["job"] <- nil
-				got := wait(t, q, v.ID)
-				if got.State != tc.state || got.Cause != tc.cause {
-					t.Errorf("ended %s cause %d, want %s cause %d", stateName(got.State), got.Cause, stateName(tc.state), tc.cause)
-				}
-				if (tc.ctxCause == admit.ErrTimeout) != errors.Is(got.Err, admit.ErrTimeout) {
-					t.Errorf("view Err %v disagrees with the context cause %v", got.Err, tc.ctxCause)
-				}
-				cancel()
-				if err := <-ran; err != nil {
-					t.Fatal(err)
-				}
+				t.Errorf("only one order of the stop and the deadline's timer ran in 64 tries: %v", seen)
 			})
-		})
+		}
 	}
 }
 
-// TestTimeoutAtTheHandoff pins the start boundary: a job whose deadline
-// passes while its Running view is delivered never starts its body.
-func TestTimeoutAtTheHandoff(t *testing.T) {
+// firstStop runs one job under a one-minute Timeout, stops it with s once
+// it has run for after, and checks its end against want. It answers whether
+// the deadline's timer had not yet ended the job's context when s came.
+func firstStop(t *testing.T, s stop, after time.Duration, want ended) (pending bool) {
+	t.Helper()
 	synctest.Test(t, func(t *testing.T) {
-		b := newBodies("job")
-		q := newQueue(t, admit.Config[string]{Run: b.run, Timeout: time.Minute, Finished: 1, Moved: func(v admit.View[string]) {
-			if v.State == admit.Running {
-				time.Sleep(time.Minute)
+		release := make(chan bool, 1) // true panics
+		jctx := make(chan context.Context, 1)
+		q := newQueue(t, admit.Config[string]{Timeout: time.Minute, Finished: 1, Run: func(ctx context.Context, _ admit.ID, _ string) error {
+			jctx <- ctx
+			if <-release {
+				panic(errBoom)
 			}
+			return nil
 		}})
-		v := enqueue(t, q, "job") // queued before Run, so Run's worker delivers the Running view
 		ctx, cancel := context.WithCancel(t.Context())
-		ran := running(ctx, q)
-		if got := wait(t, q, v.ID); got.State != admit.Failed || !errors.Is(got.Err, admit.ErrTimeout) {
-			t.Errorf("ended %s %v, want failed with ErrTimeout", stateName(got.State), got.Err)
+		defer cancel()
+		ran := make(chan any, 1)
+		go func() { ran <- recoverPanic(func() { _ = q.Run(ctx) }) }()
+		v := enqueue(t, q, "job")
+		body := <-jctx
+		time.Sleep(after)
+		pending = body.Err() == nil
+		switch s {
+		case byCancel:
+			if !q.Cancel(v.ID) {
+				t.Error("Cancel did not find the running job")
+			}
+			release <- false
+		case byShutdown:
+			cancel()
+			synctest.Wait()
+			release <- false
+		case byReturn:
+			release <- false
+		case byPanic:
+			release <- true
 		}
-		select {
-		case <-b.started:
-			t.Error("the body started after its deadline passed")
-		default:
+		got := wait(t, q, v.ID)
+		if got.State != want.state || got.Cause != want.cause {
+			t.Errorf("ended %s cause %d, want %s cause %d", stateName(got.State), got.Cause, stateName(want.state), want.cause)
+		}
+		switch {
+		case want.panicked:
+			if got.Err == nil || errors.Is(got.Err, admit.ErrTimeout) || errors.Is(got.Err, context.Canceled) {
+				t.Errorf("view Err = %v, want the queue's fixed panic error", got.Err)
+			}
+		case !errors.Is(got.Err, want.err) || (want.err == nil) != (got.Err == nil):
+			t.Errorf("view Err = %v, want %v", got.Err, want.err)
+		}
+		if err := body.Err(); err != want.ctxErr {
+			t.Errorf("the body's ctx.Err() = %v, want %v", err, want.ctxErr)
+		}
+		cause := context.Cause(body)
+		if (cause == admit.ErrTimeout) != want.timeout || !errors.Is(cause, want.ctxErr) {
+			t.Errorf("the body's context.Cause = %v, want ErrTimeout %v, wrapping %v", cause, want.timeout, want.ctxErr)
+		}
+		if s == byCancel && q.Cancel(v.ID) {
+			t.Error("Cancel found the job after it ended")
 		}
 		cancel()
-		if err := <-ran; err != nil {
-			t.Fatal(err)
+		if p := <-ran; (p != nil) != (s == byPanic) {
+			t.Errorf("Run panicked with %v", p)
 		}
 	})
+	return pending
 }
 
-// TestBodyPanicAroundTheDeadline pins how a body panic ends its job: Failed
-// with the fixed error before the deadline, Failed with ErrTimeout at it.
-func TestBodyPanicAroundTheDeadline(t *testing.T) {
-	for _, tc := range []struct {
-		name    string
-		after   time.Duration
-		timeout bool
-	}{
-		{name: "before", after: time.Minute - time.Nanosecond},
-		{name: "at", after: time.Minute, timeout: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				q := newQueue(t, admit.Config[string]{Finished: 1, Timeout: time.Minute, Run: func(context.Context, admit.ID, string) error {
-					time.Sleep(tc.after)
-					panic(errBoom)
-				}})
-				v := enqueue(t, q, "job")
-				if p := recoverPanic(func() { _ = q.Run(t.Context()) }); p != errBoom {
-					t.Fatalf("Run panicked with %v, want the body's panic", p)
+// TestTimeoutAtTheHandoff pins the start boundary: a job whose deadline
+// comes while its Running view is delivered never starts its body, in
+// either order of that delivery's end and the deadline's timer.
+func TestTimeoutAtTheHandoff(t *testing.T) {
+	for range 16 {
+		synctest.Test(t, func(t *testing.T) {
+			b := newBodies("job")
+			q := newQueue(t, admit.Config[string]{Run: b.run, Timeout: time.Minute, Finished: 1, Moved: func(v admit.View[string]) {
+				if v.State == admit.Running {
+					time.Sleep(time.Minute)
 				}
-				got := wait(t, q, v.ID)
-				if got.State != admit.Failed || got.Err == nil || errors.Is(got.Err, admit.ErrTimeout) != tc.timeout {
-					t.Errorf("ended %s %v, want failed, timeout %v", stateName(got.State), got.Err, tc.timeout)
-				}
-			})
+			}})
+			v := enqueue(t, q, "job") // queued before Run, so Run's worker delivers the Running view
+			ctx, cancel := context.WithCancel(t.Context())
+			ran := running(ctx, q)
+			if got := wait(t, q, v.ID); got.State != admit.Failed || !errors.Is(got.Err, admit.ErrTimeout) || got.Cause != 0 {
+				t.Errorf("ended %s cause %d %v, want failed with ErrTimeout", stateName(got.State), got.Cause, got.Err)
+			}
+			select {
+			case <-b.started:
+				t.Error("the body started after its deadline came")
+			default:
+			}
+			cancel()
+			if err := <-ran; err != nil {
+				t.Fatal(err)
+			}
 		})
 	}
 }
