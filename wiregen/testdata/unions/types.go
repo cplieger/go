@@ -259,6 +259,25 @@ type Presence struct {
 	Note *string `json:"note,omitempty"`
 }
 
+// PresenceStruct is a union whose struct member is optional by omitzero,
+// while its case says omitempty, which leaves no struct out.
+type PresenceStruct struct {
+	Kind string `json:"kind"`
+	When Stamp  `json:"when,omitzero"`
+}
+
+// Stamp is a struct member of PresenceStruct.
+type Stamp struct {
+	At int64 `json:"at"`
+}
+
+// PresenceQuoted is a union whose number travels inside a JSON string,
+// while its case sends it bare.
+type PresenceQuoted struct {
+	Kind string `json:"kind"`
+	N    int32  `json:"n,omitempty,string"`
+}
+
 // PresencePointer is Presence with a case whose note is no pointer.
 type PresencePointer struct {
 	Kind string  `json:"kind"`

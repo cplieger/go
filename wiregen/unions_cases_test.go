@@ -69,6 +69,15 @@ func TestUnionCasesRefusals(t *testing.T) {
 				Cases: map[string][]string{"b": {"name", "note"}, "c": {"name", "note"}},
 			}
 		}, `case "b" member "note" is *string in unions.PresencePointer but string in unions.presencePointer`},
+		// encoding/json and the binder read omitempty as leaving out no
+		// struct, so the case requires the member omitzero lets the union
+		// leave out.
+		{"a struct member omitempty in its case and omitzero in the union", func() wiregen.Union {
+			return wiregen.Union{Type: wiregen.TypeRef[unions.PresenceStruct](), Tag: "kind", Cases: map[string][]string{"a": {"when"}}}
+		}, `case "a" member "when" is optional in unions.PresenceStruct but required in unions.presenceStruct`},
+		{"a case member unquoted where the union's is quoted", func() wiregen.Union {
+			return wiregen.Union{Type: wiregen.TypeRef[unions.PresenceQuoted](), Tag: "kind", Cases: map[string][]string{"a": {"n"}}}
+		}, `case "a" member "n" is quoted by ,string in unions.PresenceQuoted but unquoted in unions.presenceQuoted`},
 		{"a Required member optional in its case struct", func() wiregen.Union {
 			u := checkedUnion()
 			u.Required["unchanged"] = []string{"stored"}
