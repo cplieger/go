@@ -208,10 +208,12 @@ func (l *Loops) Run(ctx context.Context) error {
 	}
 }
 
-// set reads every loop and Also signal, sets the Status, and then logs each
-// loop that stalled or resumed since the last read, so a log write that
-// blocks never holds the verdict back. stalled[i] is when loop i was first
-// read stale, zero while it holds its lease.
+// set reads every loop and Also signal, records the Status's verdict, logs
+// each loop that stalled or resumed since the last read, and then writes the
+// Status's own lines, so a log write that blocks never holds the verdict
+// back and a blocked Status logger never holds the loop events back.
+// stalled[i] is when loop i was first read stale, zero while it holds its
+// lease.
 func (l *Loops) set(loops []*Loop, stalled []time.Time) {
 	ok := true
 	var events []loopEvent
@@ -232,7 +234,7 @@ func (l *Loops) set(loops []*Loop, stalled []time.Time) {
 			ok = false
 		}
 	}
-	l.status.Set(ok)
+	mark := l.status.record(ok)
 	for _, e := range events {
 		if e.resumed {
 			l.log().Info(eventLoopResumed, "loop_id", e.id, "duration", e.after)
@@ -240,6 +242,7 @@ func (l *Loops) set(loops []*Loop, stalled []time.Time) {
 			l.log().Warn(eventLoopStalled, "loop_id", e.id, "code", codeLoopStalled)
 		}
 	}
+	l.status.flushTo(mark)
 }
 
 // loopEvent is a loop's stall, or its resume after a stall that lasted after.

@@ -36,16 +36,11 @@ type body struct {
 
 // CheckHandler returns a handler that answers 200 {"status":"ok"} while every
 // check is healthy, and 503 {"status":"unhealthy","reasons":[...]} listing the
-// Reason of each failing check in order. It sets Content-Type:
-// application/json, Cache-Control: no-store and X-Content-Type-Options:
-// nosniff, and reads each Signal on every request. One response reads one
-// snapshot of this package's own signals, a *Status, the Signal Fresh returns
-// and a *Loop: it loads each one's state once, then reads the clock once, so
-// a Status and its Fresh answer from one verdict and every lease is measured
-// at one time. Any other Signal, one that embeds a *Status included, is read
-// through its Healthy. With no checks it answers 200. Register it as
-// "GET /healthz": an http.ServeMux then also answers HEAD, and 405 to every
-// other method.
+// Reason of each failing check in order, with Content-Type: application/json,
+// Cache-Control: no-store and X-Content-Type-Options: nosniff. It reads every
+// Signal on each request; a Status and its Fresh answer from one verdict
+// (docs/status.md, "Serving it"). With no checks it answers 200. Register it as
+// "GET /healthz": an http.ServeMux then also answers HEAD, and 405 to the rest.
 func CheckHandler(checks ...Check) http.Handler {
 	checks = slices.Clone(checks)
 	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
