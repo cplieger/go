@@ -106,104 +106,154 @@ func TestConstructionErrorsNameValuesByPlace(t *testing.T) {
 		want  string
 		class error // errors.Is reaches it; nil for none
 	}{
-		{"the manifest does not read", func() error {
-			return readBundle(readFailFS{tree: spaTree(), fail: httpserver.BundlePath, err: secretPathErr})
+		{
+			"the manifest does not read", func() error {
+				return readBundle(readFailFS{tree: spaTree(), fail: httpserver.BundlePath, err: secretPathErr})
+			},
+			"httpserver: bundle.json does not read" + denied, fs.ErrPermission,
 		},
-			"httpserver: bundle.json does not read" + denied, fs.ErrPermission},
-		{"the manifest read fails with text and no class", func() error {
-			return readBundle(readFailFS{tree: spaTree(), fail: httpserver.BundlePath, err: errors.New("/run/secrets/" + canary + ": driver text")})
+		{
+			"the manifest read fails with text and no class", func() error {
+				return readBundle(readFailFS{tree: spaTree(), fail: httpserver.BundlePath, err: errors.New("/run/secrets/" + canary + ": driver text")})
+			},
+			"httpserver: bundle.json does not read", nil,
 		},
-			"httpserver: bundle.json does not read", nil},
-		{"the manifest has an unknown key", func() error {
-			return readBundle(fstest.MapFS{httpserver.BundlePath: {Data: []byte(`{"files":{},"` + canary + `":1}`)}})
+		{
+			"the manifest has an unknown key", func() error {
+				return readBundle(fstest.MapFS{httpserver.BundlePath: {Data: []byte(`{"files":{},"` + canary + `":1}`)}})
+			},
+			"httpserver: bundle.json does not decode as a manifest", nil,
 		},
-			"httpserver: bundle.json does not decode as a manifest", nil},
-		{"a listed path with a dot segment", func() error {
-			return readBundle(manifestTree(t, fstest.MapFS{"assets/." + canary + ".js": js}, map[string]string{"assets/." + canary + ".js": jsHash}, nil))
+		{
+			"a listed path with a dot segment", func() error {
+				return readBundle(manifestTree(t, fstest.MapFS{"assets/." + canary + ".js": js}, map[string]string{"assets/." + canary + ".js": jsHash}, nil))
+			},
+			"httpserver: bundle.json file 1 in path order: a segment starts with a dot", nil,
 		},
-			"httpserver: bundle.json file 1 in path order: a segment starts with a dot", nil},
 		{"a hash that is not SHA-256 hex, after a valid file", func() error {
 			return readBundle(manifestTree(t, fstest.MapFS{asset: js, "assets/a.js": js}, map[string]string{"assets/a.js": jsHash, asset: canary}, nil))
 		}, "httpserver: bundle.json file 2 in path order: its hash is not a lowercase hex SHA-256", nil},
-		{"a listed file that is absent", func() error { return readBundle(manifestTree(t, nil, map[string]string{asset: jsHash}, nil)) },
-			"httpserver: bundle.json file 1 in path order does not stat: " + fs.ErrNotExist.Error(), fs.ErrNotExist},
-		{"a listed directory", func() error {
-			return readBundle(manifestTree(t, fstest.MapFS{asset + "/x.js": js}, map[string]string{asset: jsHash}, nil))
+		{
+			"a listed file that is absent", func() error { return readBundle(manifestTree(t, nil, map[string]string{asset: jsHash}, nil)) },
+			"httpserver: bundle.json file 1 in path order does not stat: " + fs.ErrNotExist.Error(), fs.ErrNotExist,
 		},
-			"httpserver: bundle.json file 1 in path order is not a regular file", nil},
-		{"an entry of an unknown kind", func() error {
-			return readBundle(manifestTree(t, fstest.MapFS{asset: js}, map[string]string{asset: jsHash}, []httpserver.BundleEntry{{Name: canary, Kind: canary, Path: asset}}))
+		{
+			"a listed directory", func() error {
+				return readBundle(manifestTree(t, fstest.MapFS{asset + "/x.js": js}, map[string]string{asset: jsHash}, nil))
+			},
+			"httpserver: bundle.json file 1 in path order is not a regular file", nil,
 		},
-			"httpserver: bundle.json entry 1: its kind is not module, classic or style", nil},
+		{
+			"an entry of an unknown kind", func() error {
+				return readBundle(manifestTree(t, fstest.MapFS{asset: js}, map[string]string{asset: jsHash}, []httpserver.BundleEntry{{Name: canary, Kind: canary, Path: asset}}))
+			},
+			"httpserver: bundle.json entry 1: its kind is not module, classic or style", nil,
+		},
 		{"two entries with one logical path", func() error {
 			return readBundle(manifestTree(t, fstest.MapFS{asset: js}, map[string]string{asset: jsHash}, []httpserver.BundleEntry{
 				{Name: canary, Kind: httpserver.BundleModule, Path: asset}, {Name: canary, Kind: httpserver.BundleClassic, Path: asset},
 			}))
 		}, "httpserver: bundle.json entry 2 builds the same logical path as entry 1", nil},
-		{"a stable entry under assets", func() error {
-			return readBundle(manifestTree(t, fstest.MapFS{asset: js}, map[string]string{asset: jsHash}, []httpserver.BundleEntry{{Name: canary, Kind: httpserver.BundleClassic, Path: asset, Stable: true}}))
+		{
+			"a stable entry under assets", func() error {
+				return readBundle(manifestTree(t, fstest.MapFS{asset: js}, map[string]string{asset: jsHash}, []httpserver.BundleEntry{{Name: canary, Kind: httpserver.BundleClassic, Path: asset, Stable: true}}))
+			},
+			"httpserver: bundle.json entry 1 is stable, so its path must be one .js file at the root", nil,
 		},
-			"httpserver: bundle.json entry 1 is stable, so its path must be one .js file at the root", nil},
-		{"an entry outside assets", func() error {
-			return readBundle(manifestTree(t, fstest.MapFS{"licenses/" + canary + ".js": js}, map[string]string{"licenses/" + canary + ".js": jsHash}, []httpserver.BundleEntry{{Name: canary, Kind: httpserver.BundleModule, Path: "licenses/" + canary + ".js"}}))
+		{
+			"an entry outside assets", func() error {
+				return readBundle(manifestTree(t, fstest.MapFS{"licenses/" + canary + ".js": js}, map[string]string{"licenses/" + canary + ".js": jsHash}, []httpserver.BundleEntry{{Name: canary, Kind: httpserver.BundleModule, Path: "licenses/" + canary + ".js"}}))
+			},
+			"httpserver: bundle.json entry 1 is not stable, so its path must be under assets/", nil,
 		},
-			"httpserver: bundle.json entry 1 is not stable, so its path must be under assets/", nil},
-		{"an entry at an unlisted path", func() error {
-			return readBundle(manifestTree(t, nil, map[string]string{}, []httpserver.BundleEntry{{Name: canary, Kind: httpserver.BundleModule, Path: asset}}))
+		{
+			"an entry at an unlisted path", func() error {
+				return readBundle(manifestTree(t, nil, map[string]string{}, []httpserver.BundleEntry{{Name: canary, Kind: httpserver.BundleModule, Path: asset}}))
+			},
+			"httpserver: bundle.json entry 1's path is not a file the manifest lists", nil,
 		},
-			"httpserver: bundle.json entry 1's path is not a file the manifest lists", nil},
-		{"a page name that is no identifier", func() error { return pages(httpserver.Page{Name: canary + "-x", Pattern: "/a"}) },
-			"httpserver: page 1's name is not an ASCII identifier", nil},
-		{"a page name used twice", func() error {
-			return pages(httpserver.Page{Name: canary, Pattern: "/a"}, httpserver.Page{Name: canary, Pattern: "/b"})
+		{
+			"a page name that is no identifier", func() error { return pages(httpserver.Page{Name: canary + "-x", Pattern: "/a"}) },
+			"httpserver: page 1's name is not an ASCII identifier", nil,
 		},
-			"httpserver: page 2's name is page 1's too", nil},
-		{"a shell in a folder", func() error { return pages(httpserver.Page{Name: "a", Pattern: "/a", Shell: canary + "/x.html"}) },
-			"httpserver: page 1's shell is not an .html file name at the bundle's root", nil},
-		{"a pattern with a method", func() error { return pages(httpserver.Page{Name: "a", Pattern: "GET /" + canary}) },
-			"httpserver: page 1's pattern is not a path with no method and no host", nil},
-		{"a pattern ServeMux refuses", func() error { return pages(httpserver.Page{Name: "a", Pattern: "/" + canary + "/{"}) },
-			"httpserver: page 1's pattern is not a valid ServeMux pattern", nil},
-		{"two conflicting patterns", func() error {
-			return pages(httpserver.Page{Name: "a", Pattern: "/" + canary + "/{x}"}, httpserver.Page{Name: "b", Pattern: "/{y}/" + canary})
+		{
+			"a page name used twice", func() error {
+				return pages(httpserver.Page{Name: canary, Pattern: "/a"}, httpserver.Page{Name: canary, Pattern: "/b"})
+			},
+			"httpserver: page 2's name is page 1's too", nil,
 		},
-			"httpserver: page 2's pattern conflicts with page 1's: both match some path and neither is more specific", nil},
-		{"an API prefix that is not clean", func() error { _, err := httpserver.NewPageMatcher(nil, "/"+canary+"/"); return err },
-			`httpserver: the API prefix is not a clean path such as "/api"`, nil},
+		{
+			"a shell in a folder", func() error { return pages(httpserver.Page{Name: "a", Pattern: "/a", Shell: canary + "/x.html"}) },
+			"httpserver: page 1's shell is not an .html file name at the bundle's root", nil,
+		},
+		{
+			"a pattern with a method", func() error { return pages(httpserver.Page{Name: "a", Pattern: "GET /" + canary}) },
+			"httpserver: page 1's pattern is not a path with no method and no host", nil,
+		},
+		{
+			"a pattern ServeMux refuses", func() error { return pages(httpserver.Page{Name: "a", Pattern: "/" + canary + "/{"}) },
+			"httpserver: page 1's pattern is not a valid ServeMux pattern", nil,
+		},
+		{
+			"two conflicting patterns", func() error {
+				return pages(httpserver.Page{Name: "a", Pattern: "/" + canary + "/{x}"}, httpserver.Page{Name: "b", Pattern: "/{y}/" + canary})
+			},
+			"httpserver: page 2's pattern conflicts with page 1's: both match some path and neither is more specific", nil,
+		},
+		{
+			"an API prefix that is not clean", func() error { _, err := httpserver.NewPageMatcher(nil, "/"+canary+"/"); return err },
+			`httpserver: the API prefix is not a clean path such as "/api"`, nil,
+		},
 		{"a page under the API prefix", func() error {
 			_, err := httpserver.NewPageMatcher([]httpserver.Page{{Name: "a", Pattern: "/" + canary + "/x"}}, "/"+canary)
 			return err
 		}, "httpserver: page 1's pattern is at or under the API prefix", nil},
-		{"a page shell the manifest does not list", func() error {
-			return spaWith(spaTree(), []httpserver.Page{{Name: "a", Pattern: "/a", Shell: canary + ".html"}})
+		{
+			"a page shell the manifest does not list", func() error {
+				return spaWith(spaTree(), []httpserver.Page{{Name: "a", Pattern: "/a", Shell: canary + ".html"}})
+			},
+			"httpserver: bundle.json does not list page 1's shell", nil,
 		},
-			"httpserver: bundle.json does not list page 1's shell", nil},
-		{"a page shell that does not read", func() error { return spaWith(readFailFS{tree: spaTree(), fail: "login.html", err: secretPathErr}, nil) },
-			"httpserver: page 7's shell does not read" + denied, fs.ErrPermission},
-		{"an asset that does not read", func() error { return spaWith(readFailFS{tree: spaTree(), fail: moduleAsset, err: secretPathErr}, nil) },
-			"httpserver: bundle.json file " + listedPlace(moduleAsset) + " in path order does not read" + denied, fs.ErrPermission},
-		{"a notice that does not read", func() error { return spaWith(readFailFS{tree: spaTree(), fail: noticeFile, err: secretPathErr}, nil) },
-			"httpserver: bundle.json file " + listedPlace(noticeFile) + " in path order does not read" + denied, fs.ErrPermission},
-		{"a CSPAdd directive outside the set, after a valid one", func() error { return policy(map[string][]string{"img-src": {"data:"}, "x-" + canary: {"data:"}}) },
-			"httpserver: CSPAdd key 2 in sorted order extends a directive other than img-src, media-src, font-src", nil},
-		{"a CSPAdd source outside the set, after a valid one", func() error {
-			return policy(map[string][]string{"img-src": {"blob:", "https://" + canary + ".example"}})
+		{
+			"a page shell that does not read", func() error { return spaWith(readFailFS{tree: spaTree(), fail: "login.html", err: secretPathErr}, nil) },
+			"httpserver: page 7's shell does not read" + denied, fs.ErrPermission,
 		},
-			"httpserver: CSPAdd gives img-src, as its source 2, a source other than blob: and data:", nil},
+		{
+			"an asset that does not read", func() error { return spaWith(readFailFS{tree: spaTree(), fail: moduleAsset, err: secretPathErr}, nil) },
+			"httpserver: bundle.json file " + listedPlace(moduleAsset) + " in path order does not read" + denied, fs.ErrPermission,
+		},
+		{
+			"a notice that does not read", func() error { return spaWith(readFailFS{tree: spaTree(), fail: noticeFile, err: secretPathErr}, nil) },
+			"httpserver: bundle.json file " + listedPlace(noticeFile) + " in path order does not read" + denied, fs.ErrPermission,
+		},
+		{
+			"a CSPAdd directive outside the set, after a valid one", func() error { return policy(map[string][]string{"img-src": {"data:"}, "x-" + canary: {"data:"}}) },
+			"httpserver: CSPAdd key 2 in sorted order extends a directive other than img-src, media-src, font-src", nil,
+		},
+		{
+			"a CSPAdd source outside the set, after a valid one", func() error {
+				return policy(map[string][]string{"img-src": {"blob:", "https://" + canary + ".example"}})
+			},
+			"httpserver: CSPAdd gives img-src, as its source 2, a source other than blob: and data:", nil,
+		},
 		{"a static tag for no file, after a valid one", func() error {
 			return static(etagTestFS(), tags(map[string]string{"assets/app-1.js": `"aaaa"`, "assets/z-" + canary + ".js": `"aaaa"`}))
 		}, "httpserver: WithStaticETags entry 2 in path order names no file in the tree", nil},
 		{"a static tag that is weak, after a valid one", func() error {
 			return static(etagTestFS(), tags(map[string]string{"index.html": `"aaaa"`, "licenses/app.txt": `W/"` + canary + `"`}))
 		}, "httpserver: WithStaticETags entry 2 in path order: its tag is not a quoted strong entity-tag", nil},
-		{"a static file that does not read", func() error {
-			return static(readFailFS{tree: etagTestFS(), fail: "assets/app-1.js", err: secretPathErr})
+		{
+			"a static file that does not read", func() error {
+				return static(readFailFS{tree: etagTestFS(), fail: "assets/app-1.js", err: secretPathErr})
+			},
+			"httpserver: StaticHandler cannot read a file in its tree" + denied, fs.ErrPermission,
 		},
-			"httpserver: StaticHandler cannot read a file in its tree" + denied, fs.ErrPermission},
-		{"a static directory that does not list", func() error {
-			return static(readFailFS{tree: etagTestFS(), fail: "assets", err: secretPathErr, open: true})
+		{
+			"a static directory that does not list", func() error {
+				return static(readFailFS{tree: etagTestFS(), fail: "assets", err: secretPathErr, open: true})
+			},
+			"httpserver: StaticHandler cannot list its tree" + denied, fs.ErrPermission,
 		},
-			"httpserver: StaticHandler cannot list its tree" + denied, fs.ErrPermission},
 		{"an outage Style with no entry", func() error {
 			c := outageConfig(t)
 			c.Style = canary + ".css"

@@ -47,18 +47,8 @@ var (
 // names a refused directive by its place among add's keys in sorted order and
 // a refused source by its place in its list, both from 1.
 func SPAPolicy(add map[string][]string) (string, error) {
-	for i, d := range slices.Sorted(maps.Keys(add)) {
-		if !slices.Contains(cspAddable, d) {
-			return "", fmt.Errorf("httpserver: CSPAdd key %d in sorted order extends a directive other than %s", i+1, strings.Join(cspAddable, ", "))
-		}
-		if len(add[d]) == 0 {
-			return "", fmt.Errorf("httpserver: CSPAdd gives %s no source", d)
-		}
-		for k, src := range add[d] {
-			if !slices.Contains(cspAddableSources, src) {
-				return "", fmt.Errorf("httpserver: CSPAdd gives %s, as its source %d, a source other than %s", d, k+1, strings.Join(cspAddableSources, " and "))
-			}
-		}
+	if err := checkCSPAdd(add); err != nil {
+		return "", err
 	}
 	directives := make([]string, 0, len(spaDirectives)+1)
 	for _, d := range spaDirectives {
@@ -76,6 +66,25 @@ func SPAPolicy(add map[string][]string) (string, error) {
 		directives = append(directives, v)
 	}
 	return strings.Join(directives, "; "), nil
+}
+
+// checkCSPAdd refuses a directive outside cspAddable, an empty list and a
+// source outside cspAddableSources, by the places SPAPolicy documents.
+func checkCSPAdd(add map[string][]string) error {
+	for i, d := range slices.Sorted(maps.Keys(add)) {
+		if !slices.Contains(cspAddable, d) {
+			return fmt.Errorf("httpserver: CSPAdd key %d in sorted order extends a directive other than %s", i+1, strings.Join(cspAddable, ", "))
+		}
+		if len(add[d]) == 0 {
+			return fmt.Errorf("httpserver: CSPAdd gives %s no source", d)
+		}
+		for k, src := range add[d] {
+			if !slices.Contains(cspAddableSources, src) {
+				return fmt.Errorf("httpserver: CSPAdd gives %s, as its source %d, a source other than %s", d, k+1, strings.Join(cspAddableSources, " and "))
+			}
+		}
+	}
+	return nil
 }
 
 // cspDirective writes name with base and the sorted extra sources.
