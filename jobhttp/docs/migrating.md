@@ -38,7 +38,7 @@ This change builds on httpwire v1.0.0-dev.56 and wiregen/v3 v3.0.0-dev.54; take 
 
 ### Source
 
-1. `jobs.cancel`, `jobs.dismiss`, `jobs.wake` and each start row are write rows, so httpwire's step 17 applies to them: serve them behind httpserver's `HTTPSGate` or `HTTPGate`, and build each port's `GateConfig.CredentialNames`, a `func() httpserver.CredentialNames`, from the credential names of every table it serves, merged with your own names (`table.CredentialNames()`; at an httpwire pin before its change "A table answers its credential names", `api.CredentialNames()`). On a table with a cookie or mutual-TLS scheme, one reached with no gate in front answers `internal_not_run`, and a test that serves them in process marks each request with `httpserver.WithTestAuthority`.
+1. `jobs.cancel`, `jobs.dismiss`, `jobs.wake` and each start row are write rows, so httpwire's step 17 applies to them: serve them behind httpserver's `HTTPSGate` or `HTTPGate`, and build each port's `GateConfig.CredentialNames`, a `func() httpserver.CredentialNames`, from the credential names of every table it serves, merged with your own names (`table.CredentialNames()`; at an httpwire pin before its change "A table answers its credential names", `api.CredentialNames()`). On a table with a cookie or mutual-TLS scheme, one reached with no gate in front answers `internal_not_run`, and a test that serves them in process marks each request with `httpserver.WithTestAuthority` (from the change "A write's gate must check the table's credential names" on, `httpserver.WithTestAuthorityCovering`).
 
 ### Wire
 

@@ -1,6 +1,6 @@
 # Upgrading
 
-This page lists, newest first, what each release of sse asks you to change. A release not listed here needs no change on your side.
+This page lists, newest first, what each release of sse asks you to change. A release not listed here needs no change on your side. To see the steps between two pins, run `git diff sse/v3.0.0-dev.<old>..sse/v3.0.0-dev.<new> -- sse/docs/migrating.md`.
 
 ## A feed marks the reads it starts on its own passive
 
