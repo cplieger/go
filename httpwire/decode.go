@@ -471,19 +471,16 @@ func pointerPath(dec *jsontext.Decoder, p jsontext.Pointer, t reflect.Type) stri
 	})
 }
 
-// jsonErrorPath is where encoding/json's refusal of a t points, as a field
-// path (typedPath); its Field joins the tokens with ".", a digit token past
-// the first an index where t does not say.
+// jsonErrorPath is where encoding/json's refusal of a t points, as the field
+// path jsonx.Fault renders: declared members only, and a map key written
+// where errcode's grammar takes it as an element, else the path ends at the
+// map, as elementPath does.
 func jsonErrorPath(err error, t reflect.Type) string {
-	te, ok := errors.AsType[*json.UnmarshalTypeError](err)
-	if !ok || te.Field == "" {
+	f, ok := jsonx.Fault(err, t)
+	if !ok {
 		return ""
 	}
-	tokens := strings.Split(te.Field, ".")
-	return typedPath(t, tokens, func(level int) bool {
-		_, notIndex := strconv.Atoi(tokens[level])
-		return notIndex == nil && level > 0
-	})
+	return f.Path(func(key string) (string, bool) { return key, elementPath("a", key) != "a" })
 }
 
 // typedPath joins tokens, a path into a value of type t, as a field path: a
