@@ -37,8 +37,8 @@ type CertConfig struct {
 	// 0644. Its directory is created at 0755 when absent, but never that
 	// directory's parent. It never names a key file in Dir.
 	TrustBundleFile string
-	// FixedName is the DNS name every serving certificate carries, ASCII LDH
-	// of at most 64 octets.
+	// FixedName is the DNS name every serving certificate carries, at most
+	// 64 bytes; docs/listener.md gives its grammar.
 	FixedName string
 }
 
