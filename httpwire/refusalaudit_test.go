@@ -6,8 +6,10 @@ import (
 	"crypto/x509"
 	"errors"
 	"log/slog"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -31,10 +33,9 @@ type refusalCall struct {
 	code    errcode.Code
 	message string
 	kind    httpwire.ShapeKind
-	seen    []string // seenCredentials of the request it was handed
-	body    bool     // the request still had a body or a trailer to read
-	query   bool     // the request still had a query
-	tls     bool     // the request kept its TLS state and certificate
+	method  string
+	remote  string
+	extra   []string // beyondProjection of the request it was handed
 	sent    bool     // the answer's status had gone out when it was called
 }
 
@@ -74,9 +75,8 @@ func (g auditingGuard) Person(context.Context, string) error {
 
 func (g auditingGuard) Refused(r *http.Request, row string, e *httpwire.Error) {
 	*g.calls = append(*g.calls, refusalCall{
-		row: row, code: e.Code, message: e.Message, kind: httpwire.PrincipalOf(r.Context()).Kind(), seen: seenCredentials(r),
-		body: r.Body != nil && r.Body != http.NoBody || r.Trailer != nil, query: r.URL.RawQuery != "" || strings.Contains(r.RequestURI, "?"),
-		tls: r.TLS != nil && len(r.TLS.PeerCertificates) == 1, sent: g.rec.sent,
+		row: row, code: e.Code, message: e.Message, kind: httpwire.PrincipalOf(r.Context()).Kind(),
+		method: r.Method, remote: r.RemoteAddr, extra: beyondProjection(r), sent: g.rec.sent,
 	})
 	// The auditor's edits reach neither the answer nor the refusal.
 	e.Message = "edited by the auditor"
@@ -165,7 +165,7 @@ func TestARowsOwnRefusalReachesTheAuditor(t *testing.T) {
 			}
 			c.mustBuild(t).ServeHTTP(rec, r)
 			env := envelopeOf(t, rec.ResponseRecorder)
-			want := []refusalCall{{row: "archive.export", code: codeNotOwned, message: "another caller started the job", kind: tc.kind, tls: tc.tls}}
+			want := []refusalCall{{row: "archive.export", code: codeNotOwned, message: "another caller started the job", kind: tc.kind}}
 			if rec.Code != http.StatusForbidden || !slices.EqualFunc(*calls, want, equalCall) {
 				t.Fatalf("answered %d %s; Refused saw %+v, want %+v", rec.Code, rec.Body, *calls, want)
 			}
@@ -173,6 +173,31 @@ func TestARowsOwnRefusalReachesTheAuditor(t *testing.T) {
 				t.Errorf("the answer %+v carries the auditor's edits", env)
 			}
 		})
+	}
+}
+
+// The auditor's request is built from the method, the client's address
+// and the handler's context only: a request carrying a credential in
+// every other part, its path and its escaped spelling, its query,
+// userinfo, host, any header, its TLS state, a parsed form, a trailer and
+// a client redirect's response, hands it none of them.
+func TestTheAuditorReadsOnlyTheProjectedRequest(t *testing.T) {
+	c, calls, rec := auditCase(t, session, notOwned)
+	row(c.tb, "jobs.get").Codes = []errcode.Code{codeNotOwned}
+	c.binds["jobs.get"] = httpwire.Bind("jobs.get", func(context.Context, httpwire.Call[jobParams, noQ, noB, noH]) (job, error) {
+		return job{}, &httpwire.Error{Code: codeNotOwned}
+	})
+	r := request(http.MethodGet, "http://u:pw@ticket.example/api/jobs/t1%2Dsecret?token=t2", "",
+		"Cookie", "sid=s1", "Referer", "https://ticket.example/enrol?token=t3", "X-Enrolment-Key", "k9")
+	r.MultipartForm = &multipart.Form{Value: map[string][]string{"token": {"t4"}}}
+	r.Trailer = http.Header{"Checksum": {"t5"}}
+	r.Response = &http.Response{Header: http.Header{"Set-Cookie": {"sid=t6"}}}
+	r = withClientCertificate(r)
+	r.TLS.ServerName = "ticket.example"
+	c.mustBuild(t).ServeHTTP(rec, r)
+	want := []refusalCall{{row: "jobs.get", code: codeNotOwned, kind: httpwire.ShapeSession}}
+	if rec.Code != http.StatusForbidden || !slices.EqualFunc(*calls, want, equalCall) {
+		t.Fatalf("answered %d %s; Refused saw %+v, want %+v", rec.Code, rec.Body, *calls, want)
 	}
 }
 
@@ -480,12 +505,43 @@ func TestTheAuditorsCopyIsItsOwn(t *testing.T) {
 	}
 }
 
-// equalCall compares a call with the one wanted: its row, code, principal,
-// TLS state and, when wanted, message, with no credential, body or
-// trailer seen, before the answer's status went out.
+// equalCall compares a call with the one wanted: its row, code, principal
+// and, when wanted, message, on a request holding the method and the
+// client's address and nothing beyond the projection, before the answer's
+// status went out.
 func equalCall(got, want refusalCall) bool {
-	return got.row == want.row && got.code == want.code && got.kind == want.kind && got.tls == want.tls &&
-		(want.message == "" || got.message == want.message) && len(got.seen) == 0 && !got.body && !got.query && !got.sent
+	return got.row == want.row && got.code == want.code && got.kind == want.kind &&
+		(want.message == "" || got.message == want.message) && got.method != "" && got.remote == remoteAddr &&
+		len(got.extra) == 0 && !got.sent
+}
+
+// remoteAddr is httptest.NewRequest's client address.
+const remoteAddr = "192.0.2.1:1234"
+
+// beyondProjection names each part of r the auditor's request must not
+// have: anything but its method, its client address and its context.
+func beyondProjection(r *http.Request) []string {
+	var extra []string
+	for name, set := range map[string]bool{
+		"URL":        r.URL == nil || *r.URL != url.URL{},
+		"RequestURI": r.RequestURI != "",
+		"Host":       r.Host != "",
+		"Header":     len(r.Header) != 0,
+		"TLS":        r.TLS != nil,
+		"Body":       r.Body != http.NoBody || r.GetBody != nil || r.ContentLength != 0 || r.TransferEncoding != nil,
+		"Trailer":    r.Trailer != nil,
+		"Form":       r.Form != nil || r.PostForm != nil || r.MultipartForm != nil,
+		"Pattern":    r.Pattern != "" || r.PathValue("id") != "",
+		"Response":   r.Response != nil,
+		"Proto":      r.Proto != "" || r.ProtoMajor != 0 || r.ProtoMinor != 0,
+		"Close":      r.Close,
+	} {
+		if set {
+			extra = append(extra, name)
+		}
+	}
+	slices.Sort(extra)
+	return extra
 }
 
 // withClientCertificate is r over TLS with a client certificate, as a

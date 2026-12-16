@@ -3,6 +3,7 @@ package httpwire
 import (
 	"context"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -76,11 +77,12 @@ func markSlot(r *http.Request) { markOf(r).set(stageSlot) }
 // lookup may still run.
 func markRan(r *http.Request) { markOf(r).set(stageRan) }
 
-// strip answers a copy of r with no credential a handler could read: no
-// Cookie line, no Authorization or Proxy-Authorization, no table scheme's
-// header, and no form or replayable body a middleware left, so identity
-// comes only from PrincipalOf. Every cookie goes, not only the schemes':
-// apps on one host share cookies across ports (RFC 6265 section 8.5).
+// strip answers a copy of r without the credentials the platform and the
+// table's schemes carry: no Cookie line, no Authorization or
+// Proxy-Authorization, no table scheme's header, and no form or replayable
+// body a middleware left, so identity comes only from PrincipalOf. Every
+// cookie goes, not only the schemes': apps on one host share cookies
+// across ports (RFC 6265 section 8.5).
 func (a *API) strip(r *http.Request) *http.Request {
 	r = r.Clone(r.Context())
 	for _, name := range []string{"Cookie", headerAuthorization, "Proxy-Authorization"} {
@@ -157,7 +159,7 @@ func (m *handlerMark) admit(s *scope) {
 type owedRefusal struct {
 	auditor RefusalAuditor
 	api     *API
-	r       *http.Request // stripped, bodiless, under the admitted scope
+	r       *http.Request // auditRequest's projection
 	e       *Error        // the auditor's own copy
 	row     string
 	status  int
@@ -183,19 +185,19 @@ func (m *handlerMark) owed(r *http.Request, status int, code errcode.Code, e *Er
 	return &owedRefusal{auditor: ra, api: s.api, r: auditRequest(s, r), e: auditCopy(e), row: s.ep.Name, status: status}
 }
 
-// auditRequest is r as the auditor reads it: a handler's request with no
-// body, trailer or query, under the admitted scope. The row's name stands
-// for the target, and a query is no credential's carrier, so none rides
-// along. Its context reaches neither the run's KeepAnswer nor the row's
-// writer, since the auditor is no handler.
+// auditRequest is the request the auditor reads, built from three of r's
+// parts only: its method, the client's socket address and the handler's
+// context under the admitted scope. The row's name stands for the target,
+// so no URL, host, header, TLS state, body, trailer or form rides along,
+// and a credential r carries in any of them never reaches the auditor.
+// Its context reaches neither the run's KeepAnswer nor the row's writer,
+// since the auditor is no handler.
 func auditRequest(s *scope, r *http.Request) *http.Request {
 	ctx := context.WithValue(r.Context(), scopeKey{}, s)
 	ctx = context.WithValue(ctx, idemCallKey{}, (*keyedRun)(nil))
 	ctx = context.WithValue(ctx, markKey{}, (*handlerMark)(nil))
-	c := bodiless(s.api.strip(r.WithContext(ctx)))
-	c.URL.RawQuery, c.URL.ForceQuery = "", false
-	c.RequestURI = c.URL.RequestURI()
-	return c
+	c := &http.Request{Method: r.Method, URL: &url.URL{}, Header: http.Header{}, Body: http.NoBody, RemoteAddr: r.RemoteAddr}
+	return c.WithContext(ctx)
 }
 
 // auditCopy is a copy of e the auditor may edit: its Fields, their Range
