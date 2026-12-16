@@ -445,6 +445,7 @@ func ownJSONProblem(t reflect.Type) string {
 		has  bool
 	}{
 		{"Values", hasMethod[enumerated](t)},
+		{"Cases", hasMethod[unioned](t)},
 		{"Range", hasMethod[ranged](t)},
 		{"Bytes", hasMethod[byteBound](t)},
 		{"Count", hasMethod[counted](t)},

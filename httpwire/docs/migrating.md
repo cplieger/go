@@ -2,6 +2,12 @@
 
 This page lists, newest first, the steps each change to httpwire asks of you. To see the steps between two pins, run `git diff httpwire/v1.0.0-dev.<old>..httpwire/v1.0.0-dev.<new> -- httpwire/docs/migrating.md`.
 
+## Derive refuses Cases on a type that decodes its own JSON
+
+### Table
+
+1. `Derive` refuses a request type that declares `Cases` and decodes its own JSON with `UnmarshalJSON`, as it already refuses `Values`, `Range`, `Bytes` and `Count` there: the binder hands such a type to its decoder and never checks a case, so the generated client published cases the server did not hold it to. Check the cases in `UnmarshalJSON` and drop `Cases`, or drop `UnmarshalJSON` and let the binder check them.
+
 ## A guard records the refusals it did not decide
 
 Decided by vote 13412, amended by vote 14367.
