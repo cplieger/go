@@ -90,15 +90,26 @@ func derivedFault(err error, name string) error {
 	return &Error{Class: se.Class, Op: se.Op + " " + name, cause: holdCause(osCause(causeOf(se.cause)))}
 }
 
+// startFault is the *Error for a Command that did not start, its cause
+// reduced by osCause. The context's own error is returned as it is.
+func startFault(err error) error {
+	if err == context.Canceled || err == context.DeadlineExceeded {
+		return err
+	}
+	return &Error{Op: "start command", cause: holdCause(osCause(err))}
+}
+
 // osCause reduces an operating-system error to its syscall.Errno, else to
-// what its *fs.PathError or *os.SyscallError wraps, so no path survives in
-// it.
+// what its *fs.PathError, *os.LinkError or *os.SyscallError wraps, so no path
+// survives in it.
 func osCause(err error) error {
 	if errno, ok := errors.AsType[syscall.Errno](err); ok {
 		return errno
 	}
 	for {
 		if e, ok := errors.AsType[*fs.PathError](err); ok {
+			err = e.Err
+		} else if e, ok := errors.AsType[*os.LinkError](err); ok {
 			err = e.Err
 		} else if e, ok := errors.AsType[*os.SyscallError](err); ok {
 			err = e.Err

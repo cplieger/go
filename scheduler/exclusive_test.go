@@ -428,6 +428,18 @@ func TestExclusiveRunOrSkipFree(t *testing.T) {
 	}
 }
 
+// TestExclusiveRunOrSkipMissingDirOmitsPath pins the lock failure of skip
+// mode: the error names the lock file, keeps the errno and drops the path.
+func TestExclusiveRunOrSkipMissingDirOmitsPath(t *testing.T) {
+	t.Parallel()
+	e := NewExclusive(filepath.Join(t.TempDir(), "tok3n-abc123", "gone"), WithLogger(silentLogger()))
+	out, err := e.RunOrSkip(failIfRun(t))
+	if err == nil {
+		t.Fatalf("RunOrSkip in a missing directory = (%s, nil), want an error", out)
+	}
+	wantDerivedError(t, err, ExclusiveLockName, syscall.ENOENT, fs.ErrNotExist)
+}
+
 func TestExclusiveRunOrSkipDrainsQueue(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()

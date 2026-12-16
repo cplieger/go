@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -622,4 +623,36 @@ func readPid(t *testing.T, path string) int {
 		t.Fatalf("pid file %s = %q, %v", path, b, err)
 	}
 	return pid
+}
+
+// TestCommandStartErrorOmitsTheResolvedPath runs a script found through PATH
+// whose interpreter is missing, so execve fails on the path os/exec resolved,
+// which the caller never passed: the error keeps the errno and drops the path.
+func TestCommandStartErrorOmitsTheResolvedPath(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "tok3n-abc123")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	script := "#!" + filepath.Join(dir, "no-such-interpreter") + "\n"
+	if err := os.WriteFile(filepath.Join(dir, "runme"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+
+	err := NewCommandRunner(DefaultGrace)(t.Context(), "runme").Start()
+	if err == nil {
+		t.Fatal("Start = nil, want the missing interpreter's error")
+	}
+	if strings.Contains(err.Error(), "tok3n-abc123") {
+		t.Errorf("Start = %q, must not render the resolved path", err)
+	}
+	if _, ok := errors.AsType[*Error](err); !ok {
+		t.Errorf("Start = %v, want an *Error", err)
+	}
+	if pe, ok := errors.AsType[*fs.PathError](err); ok {
+		t.Errorf("errors.As reached %#v, want no *fs.PathError", pe)
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("errors.Is(%v, fs.ErrNotExist) = false, want the errno kept", err)
+	}
 }
