@@ -6,7 +6,7 @@ This page covers the `admit` package, an in-memory queue for an app that runs it
 
 A job moves through three calls:
 
-1. `Reserve` reserves the job. Nothing runs it or sees it yet.
+1. `Reserve` reserves the job. Only `Config.Coalesce` sees it: `Take`, `Wait` and `Cancel` do not, and nothing runs it.
 2. The app commits what the job reads, such as a manifest entry or a database row.
 3. `Publish` makes the job runnable, or `Release` drops it without trace when the commit failed.
 
@@ -37,8 +37,14 @@ q, err := admit.New(admit.Config[syncJob]{
 
 - `MaxQueued` caps the queued jobs, reservations included, and refuses one more with `ErrQueueFull`. A job `Exempt` marks is neither counted nor refused. A taken job is no longer queued. Zero sets no cap, for an app that bounds its queue itself.
 - `Cancel` drops a queued job, or cancels a taken job's context after recording `CauseCaller`. A cancelled taken job ends `Cancelled` whatever its `done` receives. A reservation is not found.
-- Every call takes only the queue's own lock and calls nothing of the app's but `Config.Coalesce`, `Config.Exempt` and `Config.NewID`, so an app may call the queue while it holds a lock of its own. Those three run under the queue's lock: each must answer at once and never call the queue. `NewID` must never answer an id the queue still holds: the queue panics on one. The default id is unique within one queue, and across queues only when they start in distinct milliseconds.
+
+## Locks and callbacks
+
+- `Take`, `Publish`, `Release` and `Cancel` call nothing of the app's, so an app may call them while it holds a lock of its own.
+- `Reserve` and `Enqueue` call `Config.Coalesce`, `Config.Exempt` and `Config.NewID` under the queue's lock. Each must answer at once, take no lock the app holds around its queue calls, and never call the queue.
+- `Enqueue` can wait for a reserved job it joins, and `Wait` waits for a job to end. Never call either while holding a lock that the app needs to publish, release or end that job.
+- `NewID` must never repeat an id over the queue's life, since a late call with an old id would act on the new job. The queue panics on an id it still holds. The default id is unique within one queue, and across queues only when they start in distinct milliseconds.
 
 ## Waiting for a job
 
-`Wait` blocks until a job ends. A job that has already ended wins over a done context. An id never published, or ended and no longer kept, is `ErrUnknownJob`. `Config.Finished` sets how many ended jobs it keeps.
+`Wait` blocks until a job ends, or answers `ctx.Err()` when its context ends first. A job that has already ended wins over a done context. An id never published, or ended and no longer kept, is `ErrUnknownJob`. `Config.Finished` sets how many ended jobs are kept, the newest. With zero, only a `Wait` that found the job before it ended gets its end.

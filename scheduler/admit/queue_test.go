@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/cplieger/go/scheduler/v3/admit"
 )
@@ -130,8 +131,8 @@ func TestReserveJoinsByTheCallersRule(t *testing.T) {
 		q := newQueue(t, admit.Config[string]{Coalesce: executor})
 		v, _, _ := q.Enqueue("sync")
 		take(t, q, v.ID)
-		if got, joined, _ := q.Enqueue("sync"); joined || got.ID == v.ID {
-			t.Errorf("Enqueue = %q joined %v, want a new job beside the running one", got.ID, joined)
+		if got, joined, err := q.Enqueue("sync"); err != nil || joined || got.ID == "" || got.ID == v.ID {
+			t.Errorf("Enqueue = %q joined %v %v, want a new job beside the running one", got.ID, joined, err)
 		}
 	})
 	t.Run("toolbelt never joins a reserved job", func(t *testing.T) {
@@ -160,10 +161,19 @@ func TestReserveJoinsByTheCallersRule(t *testing.T) {
 			} else {
 				q.Release(held)
 			}
-			<-wait
-			id, joined, _, _ = q.Reserve("sync")
-			if want := end == "published"; joined != want || (want && id != held) {
-				t.Errorf("Reserve after %s = %q joined %v", end, id, joined)
+			select {
+			case <-wait:
+			default:
+				t.Fatalf("wait still open after the reservation was %s", end)
+			}
+			id, joined, _, err = q.Reserve("sync")
+			switch {
+			case err != nil:
+				t.Errorf("Reserve after %s: %v", end, err)
+			case end == "published" && (!joined || id != held):
+				t.Errorf("Reserve after publish = %q joined %v, want %q joined", id, joined, held)
+			case end == "released" && (joined || id == "" || id == held):
+				t.Errorf("Reserve after release = %q joined %v, want a new reservation", id, joined)
 			}
 		})
 	}
@@ -248,32 +258,45 @@ func TestMaxQueuedCountsReservationsAndSkipsExemptJobs(t *testing.T) {
 }
 
 func TestCancel(t *testing.T) {
-	q := newQueue(t, admit.Config[string]{Finished: 4})
-	run, _, _ := q.Enqueue("running")
-	queued, _, _ := q.Enqueue("queued")
-	ctx, done := take(t, q, run.ID)
-	if !q.Cancel(queued.ID) || !q.Cancel(run.ID) {
-		t.Fatal("Cancel did not find a queued or running job")
-	}
-	if ctx.Err() == nil {
-		t.Error("the running job's context did not end at Cancel")
-	}
-	if v, err := q.Wait(t.Context(), queued.ID); err != nil || v.State != admit.Cancelled || v.Cause != admit.CauseCaller {
-		t.Errorf("queued job ended %s cause %d (%v), want cancelled by the caller", stateName(v.State), v.Cause, err)
-	}
-	if _, _, err := q.Take(queued.ID); !errors.Is(err, admit.ErrUnknownJob) {
-		t.Errorf("Take of a cancelled job = %v, want ErrUnknownJob", err)
-	}
-	if !q.Cancel(run.ID) {
-		t.Error("a second Cancel of a job still running did not find it")
-	}
-	done(nil) // a body that ignores its cancel still ends Cancelled
-	if v, err := q.Wait(t.Context(), run.ID); err != nil || v.State != admit.Cancelled || v.Cause != admit.CauseCaller || v.Err != nil {
-		t.Errorf("running job ended %s cause %d err %v (%v), want cancelled by the caller", stateName(v.State), v.Cause, v.Err, err)
-	}
-	if q.Cancel(run.ID) || q.Cancel("never") {
-		t.Error("Cancel found an ended or unknown job")
-	}
+	synctest.Test(t, func(t *testing.T) {
+		q := newQueue(t, admit.Config[string]{Finished: 4})
+		run, _, _ := q.Enqueue("running")
+		queued, _, _ := q.Enqueue("queued")
+		ctx, done := take(t, q, run.ID)
+		if !q.Cancel(queued.ID) || !q.Cancel(run.ID) {
+			t.Fatal("Cancel did not find a queued or running job")
+		}
+		if ctx.Err() == nil {
+			t.Error("the running job's context did not end at Cancel")
+		}
+		if v, err := q.Wait(t.Context(), queued.ID); err != nil || v.State != admit.Cancelled || v.Cause != admit.CauseCaller {
+			t.Errorf("queued job ended %s cause %d (%v), want cancelled by the caller", stateName(v.State), v.Cause, err)
+		}
+		if _, _, err := q.Take(queued.ID); !errors.Is(err, admit.ErrUnknownJob) {
+			t.Errorf("Take of a cancelled job = %v, want ErrUnknownJob", err)
+		}
+		if !q.Cancel(run.ID) {
+			t.Error("a second Cancel of a job still running did not find it")
+		}
+		waited := make(chan admit.View[string], 1)
+		go func() {
+			v, _ := q.Wait(t.Context(), run.ID)
+			waited <- v
+		}()
+		synctest.Wait()
+		select {
+		case v := <-waited:
+			t.Fatalf("Wait returned %s before done ended the cancelled job", stateName(v.State))
+		default:
+		}
+		done(errors.New("stopped on cancel")) // the body's own error does not survive the cancel
+		if v := <-waited; v.State != admit.Cancelled || v.Cause != admit.CauseCaller || v.Err != nil {
+			t.Errorf("running job ended %s cause %d err %v, want cancelled by the caller with no error", stateName(v.State), v.Cause, v.Err)
+		}
+		if q.Cancel(run.ID) || q.Cancel("never") {
+			t.Error("Cancel found an ended or unknown job")
+		}
+	})
 }
 
 func TestTake(t *testing.T) {
@@ -308,31 +331,44 @@ func TestTake(t *testing.T) {
 
 func TestWait(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		q := newQueue(t, admit.Config[string]{Finished: 1})
+		q := newQueue(t, admit.Config[string]{Finished: 2})
 		a, _, _ := q.Enqueue("a")
+		b, _, _ := q.Enqueue("b")
+		c, _, _ := q.Enqueue("c")
 		waited := make(chan admit.View[string], 1)
 		go func() {
 			got, _ := q.Wait(t.Context(), a.ID)
 			waited <- got
 		}()
-		ended, cancel := context.WithCancel(t.Context())
-		cancel()
-		if _, err := q.Wait(ended, a.ID); !errors.Is(err, context.Canceled) {
-			t.Errorf("Wait with a done ctx on a live job = %v, want context.Canceled", err)
-		}
-		_, done := take(t, q, a.ID)
+		ctx, cancel := context.WithCancel(t.Context())
+		gaveUp := make(chan error, 1)
+		go func() {
+			_, err := q.Wait(ctx, a.ID)
+			gaveUp <- err
+		}()
 		synctest.Wait()
-		done(nil)
-		if got := <-waited; got.State != admit.Done {
-			t.Errorf("a waiter blocked before the end got %s, want done", stateName(got.State))
+		cancel() // a waiter parked on a live job leaves when its ctx ends
+		if err := <-gaveUp; !errors.Is(err, context.Canceled) {
+			t.Errorf("Wait whose ctx ended while the job was live = %v, want context.Canceled", err)
 		}
-		if v, err := q.Wait(ended, a.ID); err != nil || v.State != admit.Done {
+		_, doneA := take(t, q, a.ID)
+		_, doneB := take(t, q, b.ID)
+		doneB(nil) // b ends before a: retention follows the end order
+		doneA(nil)
+		if got := <-waited; got.State != admit.Done || got.ID != a.ID {
+			t.Errorf("a waiter blocked before the end got %s %s, want a done", got.ID, stateName(got.State))
+		}
+		if v, err := q.Wait(ctx, a.ID); err != nil || v.State != admit.Done {
 			t.Errorf("Wait with a done ctx on an ended job = %s %v, want done", stateName(v.State), err)
 		}
-		b, _, _ := q.Enqueue("b")
-		q.Cancel(b.ID)
-		if _, err := q.Wait(t.Context(), a.ID); !errors.Is(err, admit.ErrUnknownJob) {
-			t.Errorf("Wait on a job past Finished = %v, want ErrUnknownJob", err)
+		q.Cancel(c.ID) // a third end evicts the oldest end, b
+		if _, err := q.Wait(t.Context(), b.ID); !errors.Is(err, admit.ErrUnknownJob) {
+			t.Errorf("Wait on the oldest end past Finished = %v, want ErrUnknownJob", err)
+		}
+		for _, id := range []admit.ID{a.ID, c.ID} {
+			if _, err := q.Wait(t.Context(), id); err != nil {
+				t.Errorf("Wait on %s, among the last two ends = %v, want its view", id, err)
+			}
 		}
 		if _, err := q.Wait(t.Context(), "never"); !errors.Is(err, admit.ErrUnknownJob) {
 			t.Errorf("Wait on an unknown id = %v, want ErrUnknownJob", err)
@@ -360,27 +396,75 @@ func TestWaitWithNoFinishedKept(t *testing.T) {
 	})
 }
 
+// reservePanics reports whether reserve panicked.
+func reservePanics(reserve func()) (panicked bool) {
+	defer func() { panicked = recover() != nil }()
+	reserve()
+	return false
+}
+
 func TestNewIDMustNotRepeatAHeldID(t *testing.T) {
-	q := newQueue(t, admit.Config[string]{NewID: func() admit.ID { return "same" }})
-	q.Reserve("a")
-	defer func() {
-		if recover() == nil {
-			t.Error("a repeated id did not panic")
+	next := admit.ID("")
+	q := newQueue(t, admit.Config[string]{Finished: 1, NewID: func() admit.ID { return next }})
+	held := map[string]admit.ID{}
+	for _, state := range []string{"reserved", "queued", "running", "ended"} {
+		next = admit.ID(state)
+		switch state {
+		case "reserved":
+			q.Reserve(state)
+		case "queued":
+			q.Enqueue(state)
+		case "running":
+			q.Enqueue(state)
+			take(t, q, next)
+		case "ended":
+			q.Enqueue(state)
+			_, done := take(t, q, next)
+			done(nil)
 		}
-	}()
-	q.Reserve("b")
+		held[state] = next
+	}
+	for state, id := range held {
+		next = id
+		if !reservePanics(func() { q.Reserve("again") }) {
+			t.Errorf("Reserve with the id of a %s job did not panic", state)
+		}
+		if !reservePanics(func() { q.Enqueue("again") }) {
+			t.Errorf("Enqueue with the id of a %s job did not panic", state)
+		}
+	}
+	next = "fresh" // the queue still answers after the panics, holding nothing new
+	if v, _, err := q.Enqueue("fresh"); err != nil || v.ID != "fresh" {
+		t.Errorf("Enqueue after the panics = %q %v, want the fresh job", v.ID, err)
+	}
+	if !q.Cancel(held["queued"]) {
+		t.Error("the queued job was lost to a refused id")
+	}
 }
 
 func TestIDs(t *testing.T) {
 	q := newQueue(t, admit.Config[string]{})
-	a, _, _ := q.Enqueue("a")
-	b, _, _ := q.Enqueue("b")
-	if a.ID == "" || a.ID == b.ID {
-		t.Errorf("default ids %q and %q", a.ID, b.ID)
+	a, _, errA := q.Enqueue("a")
+	b, _, errB := q.Enqueue("b")
+	if errA != nil || errB != nil || a.ID == "" || b.ID == "" || a.ID == b.ID {
+		t.Errorf("default ids %q and %q (%v, %v), want two distinct ids", a.ID, b.ID, errA, errB)
 	}
 	n := 0
 	q = newQueue(t, admit.Config[string]{NewID: func() admit.ID { n++; return admit.ID("tj-" + string(rune('0'+n))) }})
 	if v, _, _ := q.Enqueue("a"); v.ID != "tj-1" {
 		t.Errorf("custom id %q, want tj-1", v.ID)
 	}
+}
+
+func TestDefaultIDsDifferAcrossQueuesStartedInDistinctMilliseconds(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		first := newQueue(t, admit.Config[string]{})
+		time.Sleep(time.Millisecond)
+		second := newQueue(t, admit.Config[string]{})
+		a, _, _ := first.Enqueue("a")
+		b, _, _ := second.Enqueue("a")
+		if a.ID == b.ID {
+			t.Errorf("queues a millisecond apart answered the same first id %q", a.ID)
+		}
+	})
 }

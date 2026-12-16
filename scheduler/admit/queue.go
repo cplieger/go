@@ -69,27 +69,31 @@ type Config[J any] struct {
 	// Exempt marks a job MaxQueued neither counts nor refuses. nil exempts
 	// none.
 	Exempt func(j J) bool
-	// NewID names each reserved job, and must never answer an id the queue
-	// still holds, which panics. nil answers the queue's start time in
-	// milliseconds and a counter, as "1765843200000-7": unique within one
-	// queue, and across queues only when they start in distinct
-	// milliseconds.
+	// NewID names each reserved job. It must never repeat an id over the
+	// queue's life, since a late Cancel, Take or Wait with an old id would
+	// act on the new job; an id the queue still holds panics. nil answers
+	// the queue's start time in milliseconds and a counter, as
+	// "1765843200000-7": unique within one queue, and across queues only
+	// when they start in distinct milliseconds.
 	NewID func() ID
 	// MaxQueued caps the queued jobs, reserved ones included; 0 sets no cap,
 	// for a caller that bounds its queue itself.
 	MaxQueued int
-	// Finished is how many ended jobs Wait keeps.
+	// Finished is how many ended jobs Wait keeps, newest kept; 0 keeps
+	// none, so only a Wait that found the job before it ended gets its end.
 	Finished int
 }
 
 // entry is one job the queue holds.
 type entry[J any] struct {
-	cancel   context.CancelFunc // a running job's context
-	settled  chan struct{}      // closed when the reservation is published or released
-	done     chan struct{}      // closed when the job ends
-	view     View[J]
-	reserved bool
+	cancel  context.CancelFunc // a running job's context
+	settled chan struct{}      // non-nil while reserved; closed when published or released
+	done    chan struct{}      // made at Publish; closed when the job ends
+	view    View[J]
 }
+
+// reserved reports whether e is a reservation not yet published.
+func (e *entry[J]) reserved() bool { return e.settled != nil }
 
 // ended reports whether e has reached a final state.
 func (e *entry[J]) ended() bool { return e.view.State > Running }
@@ -120,8 +124,8 @@ func New[J any](c Config[J]) (*Queue[J], error) {
 	}, nil
 }
 
-// Reserve reserves j. The job is not runnable and not seen by Take, Wait or
-// Cancel until Publish. When j joins a
+// Reserve reserves j. Coalesce sees the reservation, but Take, Wait and
+// Cancel do not until Publish. When j joins a
 // published queued job, Reserve answers that job's id with joined true and
 // reserves nothing. When it joins a reserved one, it answers that id with
 // joined false and wait, closed once that job is published or released;
@@ -130,54 +134,37 @@ func New[J any](c Config[J]) (*Queue[J], error) {
 func (q *Queue[J]) Reserve(j J) (id ID, joined bool, wait <-chan struct{}, err error) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	e, how, err := q.reserveLocked(j)
-	if err != nil {
+	e, joinedQueued, err := q.reserveLocked(j)
+	switch {
+	case err != nil:
 		return "", false, nil, err
-	}
-	switch how {
-	case joinedPublished:
-		return e.view.ID, true, nil, nil
-	case joinedReserved:
+	case !joinedQueued:
+		return e.view.ID, false, nil, nil
+	case e.reserved():
 		return e.view.ID, false, e.settled, nil
 	}
-	return e.view.ID, false, nil, nil
+	return e.view.ID, true, nil, nil
 }
 
-// How a Reserve placed its job.
-const (
-	reservedNew = iota
-	joinedPublished
-	joinedReserved
-)
-
-// reserveLocked answers the queued job j joins, or j's new reservation.
-func (q *Queue[J]) reserveLocked(j J) (*entry[J], int, error) {
+// reserveLocked answers the queued job j joins with joined true, or j's new
+// reservation.
+func (q *Queue[J]) reserveLocked(j J) (e *entry[J], joined bool, err error) {
 	if q.cfg.Coalesce != nil {
 		for _, p := range q.pending {
-			if !q.cfg.Coalesce(p.view.Job, p.reserved, j) {
-				continue
+			if q.cfg.Coalesce(p.view.Job, p.reserved(), j) {
+				return p, true, nil
 			}
-			if p.reserved {
-				return p, joinedReserved, nil
-			}
-			return p, joinedPublished, nil
 		}
 	}
 	if q.fullLocked(j) {
-		return nil, 0, ErrQueueFull
+		return nil, false, ErrQueueFull
 	}
-	id := q.newIDLocked()
-	if q.holdsLocked(id) {
-		panic("admit: Config.NewID answered an id the queue still holds")
-	}
-	e := &entry[J]{
-		view:     View[J]{ID: id, Job: j, State: Queued, QueuedAt: time.Now()},
-		reserved: true,
-		settled:  make(chan struct{}),
-		done:     make(chan struct{}),
+	e = &entry[J]{
+		view:    View[J]{ID: q.newIDLocked(), Job: j, State: Queued, QueuedAt: time.Now()},
+		settled: make(chan struct{}),
 	}
 	q.pending = append(q.pending, e)
-	return e, reservedNew, nil
+	return e, false, nil
 }
 
 // fullLocked reports whether MaxQueued refuses j.
@@ -196,12 +183,18 @@ func (q *Queue[J]) fullLocked(j J) bool {
 
 func (q *Queue[J]) exempt(j J) bool { return q.cfg.Exempt != nil && q.cfg.Exempt(j) }
 
+// newIDLocked answers the next id. Only a Config.NewID can answer one the
+// queue holds: the default counter never repeats.
 func (q *Queue[J]) newIDLocked() ID {
-	if q.cfg.NewID != nil {
-		return q.cfg.NewID()
+	if q.cfg.NewID == nil {
+		q.seq++
+		return ID(q.start + "-" + strconv.FormatUint(q.seq, 10))
 	}
-	q.seq++
-	return ID(q.start + "-" + strconv.FormatUint(q.seq, 10))
+	id := q.cfg.NewID()
+	if q.holdsLocked(id) {
+		panic("admit: Config.NewID answered an id the queue still holds")
+	}
+	return id
 }
 
 // Publish makes the reserved job id runnable and answers its view. An id that
@@ -218,8 +211,9 @@ func (q *Queue[J]) Publish(id ID) View[J] {
 }
 
 func (q *Queue[J]) publishLocked(e *entry[J]) {
-	e.reserved = false
 	close(e.settled)
+	e.settled = nil
+	e.done = make(chan struct{})
 }
 
 // Release drops the reserved job id without trace. Any other id is a no-op.
@@ -229,6 +223,7 @@ func (q *Queue[J]) Release(id ID) {
 	if e := q.reservedLocked(id); e != nil {
 		q.removePendingLocked(e)
 		close(e.settled)
+		e.settled = nil
 	}
 }
 
@@ -250,13 +245,13 @@ func (q *Queue[J]) Enqueue(j J) (v View[J], joined bool, err error) {
 func (q *Queue[J]) enqueueOnce(j J) (v View[J], joined bool, wait <-chan struct{}, err error) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	e, how, err := q.reserveLocked(j)
+	e, joinedQueued, err := q.reserveLocked(j)
 	switch {
 	case err != nil:
 		return View[J]{}, false, nil, err
-	case how == joinedReserved:
+	case joinedQueued && e.reserved():
 		return View[J]{}, false, e.settled, nil
-	case how == joinedPublished:
+	case joinedQueued:
 		return e.view, true, nil, nil
 	}
 	q.publishLocked(e)
@@ -356,8 +351,8 @@ func (q *Queue[J]) finishLocked(e *entry[J], err error) {
 	e.cancel = nil
 }
 
-// endLocked ends e in state, keeps it among the finished jobs and wakes its
-// waiters.
+// endLocked ends e in state, keeps it among the last Config.Finished ended
+// jobs, if any are kept, and wakes its waiters.
 func (q *Queue[J]) endLocked(e *entry[J], state State, err error) {
 	e.view.State = state
 	e.view.Err = err
@@ -376,7 +371,7 @@ func (q *Queue[J]) endLocked(e *entry[J], state State, err error) {
 // reservedLocked answers the reserved job id, or nil.
 func (q *Queue[J]) reservedLocked(id ID) *entry[J] {
 	for _, e := range q.pending {
-		if e.view.ID == id && e.reserved {
+		if e.view.ID == id && e.reserved() {
 			return e
 		}
 	}
@@ -386,7 +381,7 @@ func (q *Queue[J]) reservedLocked(id ID) *entry[J] {
 // publishedLocked answers the published queued job id, or nil.
 func (q *Queue[J]) publishedLocked(id ID) *entry[J] {
 	for _, e := range q.pending {
-		if e.view.ID == id && !e.reserved {
+		if e.view.ID == id && !e.reserved() {
 			return e
 		}
 	}
