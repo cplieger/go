@@ -13,7 +13,7 @@ httpclient is built for Go code that must keep working when a remote API fails f
 - `Do` retries a typed operation, `GetBytes` fetches a capped body, and a retrying `http.RoundTripper` fits an existing `*http.Client`.
 - Each decides which network errors and status codes to retry. `GetBytes` and the transport honor `Retry-After` up to 60 seconds.
 - `GetBytes` logs carry only the URL's scheme and host, never its username, password, path or query, and its errors carry none of it.
-- The default redirect policy keeps custom auth headers on the host you called. No shipped policy follows an `https` to `http` hop.
+- The default redirect policy keeps custom auth headers on the host you called. No shipped policy follows an `https` to `http` hop, and none sends a followed hop the `Referer` header that would carry the previous URL.
 - `GetBytes` fails on a body over its 10 MB default cap instead of cutting it.
 
 To serve repeated GETs from memory when the server answers `304 Not Modified`, add the [httpcache](https://github.com/cplieger/go/tree/main/httpcache) module's transport to the same client.
@@ -75,9 +75,9 @@ if err := httpclient.CheckStatus(resp); err != nil {
 - Backoff and Retry-After: `JitteredBackoff`, `SafeDouble`, `SleepCtx`, `ParseRetryAfter` with its 60-second `RetryAfterCap`, and `ParseRetryAfterResponse`, which keeps the raw value.
 - Classification: `IsTransient`, `Permanent` and `IsPermanent`, `MarkTransient`, `AttemptTimeout` and `IsAttemptTimeout`, `IsRetryableStatus`, `CauseOf` with its `Cause` names, the `Transient` and `RetryAfterHint` interfaces.
 - Status and errors: `CheckStatus`, the `StatusError` type with its `ErrUnauthorized`, `ErrForbidden`, `ErrRateLimited` and `ErrServerError` sentinels, and the `ResponseTooLargeError` type.
-- Redirects: `DefaultRedirectPolicy`, `RefuseAllRedirects` and `RedirectPolicy` with its `RedirectOption` options, the `CheckRedirect` shape they share, and the `RedirectRefusedError` every hard refusal returns, whose `RedirectReason` names the rule.
+- Redirects: `DefaultRedirectPolicy`, `RefuseAllRedirects` and `RedirectPolicy` with its `RedirectOption` options, `WithSchemes` and `WithNext` among them, the `CheckRedirect` shape they share, and the `RedirectRefusedError` every hard refusal returns, whose `RedirectReason` names the rule.
 - Transports: `Transport` builds a transport with net/http's `DefaultTransport` settings for you to tune, and never reads `http.DefaultTransport`.
-- TLS: `CATransport` pins a private CA and returns `ErrNoCertsInPEM` for PEM data holding no certificate, `ReadCAFile` reads the CA file a setting names with errors that never show its path, and the `certtest` package for tests.
+- TLS: `CATransport` pins a private CA and returns `ErrNoCertsInPEM` for PEM data holding no certificate. `CertPool` builds the same roots for the `RootCAs` of a `tls.Config` of your own. `ReadCAFile` reads the CA file a setting names, with errors that never show its path. The `certtest` package makes CA certificates for tests.
 - Proxy and dialer: `WithProxy` and `WithDialContext`, the `TransportOption`s that `New`, `Transport` and `CATransport` take, and `ProxyFunc`, which builds its function and refuses a bad value with a `ProxyError` whose `ProxyInput` and `ProxyReason` name the setting and the rule. A failed tunnel returns a `ProxyConnectError`, whose `ProxyConnectReason` names how, and `ProxyConnectErrorOf` reads it from net/http's own error.
 - Redaction: `LogSafeError`, `RedactSecret`, `RedactSecretString`, `RedactTransportError`.
 - Bodies: `ReadLimitedBody`, `Drain`, `DrainClose`.
@@ -101,6 +101,8 @@ A context deadline is the total budget and is never retried. A per-attempt timeo
 ## Credentials in logs and redirects
 
 Go forwards custom headers such as `X-Api-Key` across a redirect. `DefaultRedirectPolicy` follows same-host hops only, and every shipped policy refuses an `https` to `http` downgrade. Same host is not same origin: another port on that host can be another service. For a client whose key must reach only the service you configured, use `RedirectPolicy(WithSameOrigin(true))`, which follows only the original scheme, host and port. Host names match without regard to ASCII case; an IP address matches by value, and its IPv6 zone must match exactly. A `RedirectPolicy` allowlist follows the other hosts you name, never with a downgrade. `RefuseAllRedirects` follows none and hands the 3xx back to you, which `CheckStatus` reports as an error.
+
+net/http also gives each hop a `Referer` header holding the previous URL, path and query included, so a token in that path or query would reach the next server. Every shipped policy deletes `Referer` from each hop it follows, same origin included, a header you set yourself as well. `WithSchemes("https")` limits the schemes a hop may use, and a hop to another scheme is refused with the `RedirectScheme` reason. `WithNext(hook)` runs your own `CheckRedirect` inside the policy and then judges the hop again, so a hook that rewrites the URL cannot send the request where the policy refuses. Only `WithMaxHops` changes the hop cap, 5 by default.
 
 In its log lines and error messages, `GetBytes` renders a URL as its scheme and host alone, and `WithLabel` names the call. It reduces transport errors to their cause, so their text carries no raw URL. `RedactSecretString` takes the secret as the `Secret` type, so swapping the two arguments does not compile.
 

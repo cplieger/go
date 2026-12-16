@@ -4,7 +4,7 @@
 
 sealed keeps your Go app's key file and seals its cookies, cursors and stored secrets under it with AES-256-GCM. Its key rotation tells you which stored values to seal again.
 
-It replaces the key file and the AES-GCM code each app would otherwise write for itself. It uses the standard library and two modules of this repository, [filesafe](https://github.com/cplieger/go/tree/main/filesafe) and [masked](https://github.com/cplieger/go/tree/main/masked), and is licensed under Apache-2.0.
+It replaces the key file and the AES-GCM code each app would otherwise write for itself. It uses the standard library and three modules of this repository, [filesafe](https://github.com/cplieger/go/tree/main/filesafe), [masked](https://github.com/cplieger/go/tree/main/masked) and [slogx](https://github.com/cplieger/go/tree/main/slogx), and is licensed under Apache-2.0.
 
 ## Why use it
 
@@ -78,7 +78,7 @@ The package examples on pkg.go.dev show a first start, a rotation and its retire
 - Sealers: `New` and `NewEphemeral`, and on `Sealer`, `Seal`, `Open`, `SealAtRest`, `OpenAtRest` and `KeyIDs`, with the `Purpose` and `KeyIDs` types.
 - Derived keys: `Derive`, `MAC` and `VerifyMAC` on `Sealer`, by `Label`.
 - Sizes: `MaxPayload`, `MaxAtRestPayload`, `ExpiringLen` and `AtRestLen`.
-- Key-file errors: `Error` and its `Path()`.
+- Key-file errors: `Error`, with its `Class` and `File`.
 - Errors for `errors.Is`: `ErrNoKey`, `ErrInvalid`, `ErrExpired`, `ErrTooLarge`, `ErrShortTTL`, `ErrLongTTL`, `ErrKeyExists`, `ErrKeyFileChanged`, `ErrNotDurable`, `ErrKeyFileInUse`, `ErrKeyFileFormat` and `ErrUnsafeKeyFile`. For the key changes: `ErrMisuse`, `ErrUnopenable`, `ErrRotationUnknown`, `ErrRetireUnfinished`, `ErrCopyMismatch`, `ErrResealIncomplete`, `ErrNoRotation`, `ErrRotationIncomplete`, `ErrRetireWait` and `ErrValuesPending`.
 
 The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/sealed/v2).

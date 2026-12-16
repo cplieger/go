@@ -109,3 +109,30 @@ func ExampleEnsurePrivateDir_refusals() {
 	// symlink: true
 	// group/other access: true
 }
+
+func ExampleCheckDataDir() {
+	base, _ := os.MkdirTemp("", "example")
+	defer os.RemoveAll(base)
+
+	// Reach on a data directory is a warning for the operator, never a refusal.
+	shared := filepath.Join(base, "media")
+	_ = os.Mkdir(shared, 0o755)
+	_ = os.Chmod(shared, 0o755)
+	reach, err := filesafe.CheckDataDir(shared)
+	if err != nil {
+		fmt.Println("refused:", err)
+		return
+	}
+	if reach != nil {
+		fmt.Println("warning:", reach)
+	}
+
+	// A symlink at the name is still a refusal.
+	link := filepath.Join(base, "link")
+	_ = os.Symlink(shared, link)
+	_, err = filesafe.CheckDataDir(link)
+	fmt.Println("symlink:", errors.Is(err, filesafe.ErrSymlinkTarget))
+	// Output:
+	// warning: directory reachable by mode bits
+	// symlink: true
+}

@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -361,10 +362,7 @@ func TestOpenCertsCreationWriteThatFoundAnotherRoot(t *testing.T) {
 	otherFP := fingerprint(other.cert.Raw)
 	replayRootWrite(t, f.keys, func([]byte) []byte { return otherBytes }, syscall.EIO)
 	_, err := f.open(t)
-	rr, ok := errors.AsType[*RootRefusalError](err)
-	if !ok {
-		t.Fatalf("OpenCerts: %v, want a *RootRefusalError", err)
-	}
+	rr := refusal(t, err, RootKeyFileMovedAside)
 	if rr.Intended == ([sha256.Size]byte{}) || rr.Intended == otherFP {
 		t.Errorf("Intended %x, want the minted root's fingerprint", rr.Intended)
 	}
@@ -406,8 +404,7 @@ func TestOpenCertsRefusesAnUnusableRootFile(t *testing.T) {
 			}
 			putFile(t, f.keys, rootFileName, tc.b, tc.mode)
 			_, err := f.open(t)
-			rr, ok := errors.AsType[*RootRefusalError](err)
-			if !ok || rr.File() != rootFileName {
+			if rr := refusal(t, err, RootFileUnreadable); rr.File() != rootFileName {
 				t.Fatalf("OpenCerts: %v, want a refusal naming %s", err, rootFileName)
 			}
 			if !bytes.Equal(f.read(t, rootFileName), tc.b) {
@@ -427,8 +424,12 @@ func TestOpenCertsRefusesACandidateWithoutARoot(t *testing.T) {
 	}
 	_, cand := encodedRoot(t)
 	putFile(t, f.keys, candidateFileName, cand, 0o600)
-	if _, err := f.open(t); err == nil {
+	_, err := f.open(t)
+	if err == nil {
 		t.Fatal("OpenCerts created a root beside a staged candidate")
+	}
+	if rr := refusal(t, fmt.Errorf("start: %w", err), RootCandidateWithoutRoot); rr.File() != candidateFileName {
+		t.Errorf("File() = %q, want %q", rr.File(), candidateFileName)
 	}
 	if f.exists(rootFileName) {
 		t.Error("a root file was created")

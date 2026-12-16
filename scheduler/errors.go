@@ -5,8 +5,11 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"os/exec"
 	"syscall"
 	"time"
+
+	"github.com/cplieger/go/slogx"
 )
 
 // The executor's errors.
@@ -70,9 +73,51 @@ func storeFault(op string, err error) error {
 	return &Error{Class: ErrStoreUnavailable, Op: op, cause: holdCause(err)}
 }
 
-// pathFault is the *Error for a file operation that failed on path.
-func pathFault(op, path string, err error) *Error {
-	return &Error{Op: op, path: &path, cause: holdCause(err)}
+// fileFault is the *Error for a file operation that failed on the path the
+// caller passed. The cause stays whole: the path it names is the caller's own.
+func fileFault(op string, err error) *Error {
+	return &Error{Op: op, cause: holdCause(err)}
+}
+
+// derivedFault re-makes err, a fileFault on a file this package derived, so
+// that Op names the file by name and the cause is reduced to its errno:
+// errors.As then never reaches the derived path, while errors.Is still
+// matches the errno and the fs sentinels. Any other error is returned as is.
+func derivedFault(err error, name string) error {
+	se, ok := errors.AsType[*Error](err)
+	if !ok {
+		return err
+	}
+	return &Error{Class: se.Class, Op: se.Op + " " + name, cause: holdCause(osCause(causeOf(se.cause)))}
+}
+
+// startFault is the *Error for a Command that did not start, its cause
+// reduced by osCause. The context's own error is returned as it is.
+func startFault(err error) error {
+	if err == context.Canceled || err == context.DeadlineExceeded {
+		return err
+	}
+	return &Error{Op: "start command", cause: holdCause(osCause(err))}
+}
+
+// osCause reduces an operating-system error to its syscall.Errno, else to
+// what its *fs.PathError, *os.LinkError or *os.SyscallError wraps, so no path
+// survives in it.
+func osCause(err error) error {
+	if errno, ok := errors.AsType[syscall.Errno](err); ok {
+		return errno
+	}
+	for {
+		if e, ok := errors.AsType[*fs.PathError](err); ok {
+			err = e.Err
+		} else if e, ok := errors.AsType[*os.LinkError](err); ok {
+			err = e.Err
+		} else if e, ok := errors.AsType[*os.SyscallError](err); ok {
+			err = e.Err
+		} else {
+			return err
+		}
+	}
 }
 
 // CoveredError is Yield's answer when a job whose kind covers the yielded one
@@ -99,19 +144,9 @@ func (*RecentError) Is(target error) bool { return target == ErrRecent }
 // and a classified reason, never a path, a caller's value or a foreign
 // error's own text, so it is safe to log as is.
 type Error struct {
-	Class error   // the failure's class, such as ErrStoreUnavailable, where it has one
-	cause *cause  // the cause, behind Unwrap, so no rendering of this struct carries it
-	path  *string // behind Path(), so no rendering of this struct carries it
-	Op    string  // the fixed operation, such as "open lock file"
-}
-
-// Path returns the file path the failed operation used, "" for a failure that
-// names none. The path is the caller's own text and must not be logged.
-func (e *Error) Path() string {
-	if e.path == nil {
-		return ""
-	}
-	return *e.path
+	Class error  // the failure's class, such as ErrStoreUnavailable, where it has one
+	cause *cause // the cause, behind Unwrap, so no rendering of this struct carries it
+	Op    string // the fixed operation, such as "open lock file"
 }
 
 func (e *Error) Error() string {
@@ -126,7 +161,8 @@ func (e *Error) Error() string {
 }
 
 // Unwrap returns the class and the cause, so errors.Is matches the class and
-// the cause's sentinels, and errors.As reaches the *fs.PathError.
+// the cause's sentinels. Where the cause is kept whole for a file the caller
+// named, errors.As reaches its *fs.PathError.
 func (e *Error) Unwrap() []error {
 	out := make([]error, 0, 2)
 	if e.Class != nil {
@@ -136,74 +172,6 @@ func (e *Error) Unwrap() []error {
 		out = append(out, err)
 	}
 	return out
-}
-
-// osReason returns the operating system's own reason for err, "" when err
-// holds none. A syscall.Errno's text is a fixed table entry, so it names no
-// path, unlike the *fs.PathError or *os.LinkError around it.
-func osReason(err error) string {
-	errno, ok := errors.AsType[syscall.Errno](err)
-	if !ok {
-		return ""
-	}
-	return errnoReason(errno)
-}
-
-// errnoReasons is this package's own text for each errno it names.
-// syscall.Errno.Error() formats an unlisted number into its text, which a
-// caller choosing the number then publishes, so the reason is read here
-// rather than from it.
-var errnoReasons = map[syscall.Errno]string{
-	syscall.EACCES:       "permission denied",
-	syscall.EPERM:        "operation not permitted",
-	syscall.ENOENT:       "no such file or directory",
-	syscall.EEXIST:       "file exists",
-	syscall.ENOTDIR:      "not a directory",
-	syscall.EISDIR:       "is a directory",
-	syscall.ENOSPC:       "no space left on device",
-	syscall.EROFS:        "read-only file system",
-	syscall.EIO:          "input/output error",
-	syscall.EMFILE:       "too many open files",
-	syscall.ENFILE:       "too many open files in system",
-	syscall.EAGAIN:       "resource temporarily unavailable",
-	syscall.EINTR:        "interrupted system call",
-	syscall.EPIPE:        "broken pipe",
-	syscall.ECONNREFUSED: "connection refused",
-	syscall.ECONNRESET:   "connection reset by peer",
-	syscall.EADDRINUSE:   "address already in use",
-	syscall.ENOTEMPTY:    "directory not empty",
-	syscall.ETIMEDOUT:    "connection timed out",
-	syscall.EBADF:        "bad file descriptor",
-	syscall.EBUSY:        "device or resource busy",
-	syscall.EINVAL:       "invalid argument",
-	syscall.ENOMEM:       "cannot allocate memory",
-	syscall.ELOOP:        "too many levels of symbolic links",
-	syscall.ENAMETOOLONG: "file name too long",
-	syscall.EDQUOT:       "disk quota exceeded",
-	syscall.ENODEV:       "no such device",
-	syscall.EXDEV:        "invalid cross-device link",
-	syscall.ENOSYS:       "function not implemented",
-	syscall.EMSGSIZE:     "message too long",
-	syscall.ENETUNREACH:  "network is unreachable",
-	syscall.EHOSTUNREACH: "no route to host",
-	syscall.ENOTCONN:     "transport endpoint is not connected",
-	syscall.ESPIPE:       "illegal seek",
-	syscall.EOPNOTSUPP:   "operation not supported",
-	syscall.EFBIG:        "file too large",
-	syscall.EMLINK:       "too many links",
-}
-
-// errnoReason is this package's own text for errno, a fixed fallback for one
-// it does not name.
-func errnoReason(errno syscall.Errno) string {
-	if reason, ok := errnoReasons[errno]; ok {
-		return reason
-	}
-	// ENOTSUP holds EOPNOTSUPP's value on Linux, so it cannot be a second key.
-	if errno == syscall.ENOTSUP {
-		return "operation not supported"
-	}
-	return "operating system error"
 }
 
 // logReason is the reason a log line carries for err: reasonOf's where this
@@ -221,7 +189,7 @@ func logReason(err error) string {
 // name, else "". A foreign error's text can hold a path or a caller's value,
 // so it never reaches a message.
 func reasonOf(err error) string {
-	if reason := osReason(err); reason != "" {
+	if reason := slogx.Reason(err); reason != "" {
 		return reason
 	}
 	switch {
@@ -231,6 +199,10 @@ func reasonOf(err error) string {
 		return "canceled"
 	case errors.Is(err, context.DeadlineExceeded):
 		return "context deadline exceeded"
+	case errors.Is(err, exec.ErrNotFound):
+		return "executable not found"
+	case errors.Is(err, exec.ErrDot):
+		return "executable found only through a relative PATH entry"
 	case errors.Is(err, fs.ErrNotExist):
 		return "not found"
 	case errors.Is(err, fs.ErrPermission):

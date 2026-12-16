@@ -51,7 +51,7 @@ func NewStamp(path string) *Stamp {
 
 // Record replaces the stamp with the current time and ok as the last
 // completed run. Single writer by contract: no lock, no fsync. A failure is
-// an *Error whose Path() answers the stamp's path.
+// an *Error; its message names no path.
 func (s *Stamp) Record(ok bool) error {
 	outcome := "failed"
 	if ok {
@@ -59,14 +59,18 @@ func (s *Stamp) Record(ok bool) error {
 	}
 	line := time.Now().UTC().Format(time.RFC3339Nano) + " " + outcome + "\n"
 	if err := os.WriteFile(s.path, []byte(line), 0o600); err != nil {
-		return pathFault("write stamp file", s.path, err)
+		return fileFault("write stamp file", err)
 	}
 	return nil
 }
 
+// stampMaxBytes bounds a stamp record; a longer file is not one Record
+// wrote, so its prefix is never parsed.
+const stampMaxBytes = 96
+
 // Last reads the most recent record. known is false when no run was ever
-// recorded, or the record is unreadable, torn or malformed — all of which
-// LastRun answers as no run.
+// recorded, or the record is unreadable, torn, malformed or longer than a
+// record, all of which LastRun answers as no run.
 func (s *Stamp) Last() (rec RunRecord, known bool) {
 	f, err := os.Open(s.path) // #nosec G304 -- caller-supplied trusted stamp path
 	if err != nil {
@@ -74,9 +78,9 @@ func (s *Stamp) Last() (rec RunRecord, known bool) {
 	}
 	defer func() { _ = f.Close() }()
 
-	buf := make([]byte, 96)
+	buf := make([]byte, stampMaxBytes+1)
 	n, rerr := f.ReadAt(buf, 0)
-	if rerr != nil && !errors.Is(rerr, io.EOF) {
+	if (rerr != nil && !errors.Is(rerr, io.EOF)) || n > stampMaxBytes {
 		return RunRecord{}, false
 	}
 	fields := strings.Fields(string(buf[:n]))

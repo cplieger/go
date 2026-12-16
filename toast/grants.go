@@ -29,14 +29,18 @@ type KeyInfo struct {
 }
 
 // Key answers the VAPID public key, as the current sender's PublicKey()
-// writes it, and the accounts epoch; ErrStarting before Ready or while the
-// key pair cannot be opened or made.
+// writes it, and the accounts epoch. It answers ErrStarting before Ready or
+// while the key is not open, and ErrStarting wrapping the cause when the
+// stored pair cannot be read or opened again.
 func (s *Service) Key(ctx context.Context) (KeyInfo, error) {
 	if !s.Ready() {
 		return KeyInfo{}, ErrStarting
 	}
 	k, err := s.syncKey(ctx)
-	if err != nil || k == nil {
+	switch {
+	case err != nil:
+		return KeyInfo{}, fmt.Errorf("%w: %w", ErrStarting, err)
+	case k == nil:
 		return KeyInfo{}, ErrStarting
 	}
 	var c Cursor
@@ -145,7 +149,8 @@ type Grant struct {
 
 // Rebind renews subscription id's grant under p's session and records its
 // language and Hide names, after waiting up to 10 s for the revocation
-// checkpoint to reach the log's head; ErrStarting past that. A subscription
+// checkpoint to reach the log's head; ErrStarting past that, wrapping the
+// head read's error when the last read failed. A subscription
 // that is not the proven installation's, or whose grant ended, answers
 // ErrNotFound.
 func (s *Service) Rebind(ctx context.Context, p Principal, proof *Proof, id string, req RebindRequest) (Rebound, error) {
@@ -189,17 +194,21 @@ func (s *Service) Rebind(ctx context.Context, p Principal, proof *Proof, id stri
 }
 
 // awaitCheckpoint waits until the revocation checkpoint reaches the head,
-// for at most rebindWait; ErrStarting past that. A head that cannot be read
-// counts as behind, and a missing checkpoint as 0.
+// for at most rebindWait; ErrStarting past that, wrapping the last head
+// read's error. A head that cannot be read counts as behind, and a missing
+// checkpoint as 0.
 func (s *Service) awaitCheckpoint(ctx context.Context) error {
 	deadline := s.clock.Now().Add(rebindWait)
 	for {
-		caught, err := s.caughtUp(ctx)
+		caught, headErr, err := s.caughtUp(ctx)
 		if err != nil || caught {
 			return err
 		}
 		left := deadline.Sub(s.clock.Now())
-		if left <= 0 {
+		switch {
+		case left <= 0 && headErr != nil:
+			return fmt.Errorf("%w: %w", ErrStarting, headErr)
+		case left <= 0:
 			return ErrStarting
 		}
 		t := s.clock.NewTimer(min(left, rebindPoll))
@@ -212,17 +221,19 @@ func (s *Service) awaitCheckpoint(ctx context.Context) error {
 	}
 }
 
-func (s *Service) caughtUp(ctx context.Context) (bool, error) {
-	head, err := s.cfg.Head(ctx)
-	if err != nil {
-		return false, nil //nolint:nilerr // a head that cannot be read counts as behind
+// caughtUp reports whether the checkpoint has reached the head; headErr is
+// a failed head read, which reads as behind, and err a failed store read.
+func (s *Service) caughtUp(ctx context.Context) (caught bool, headErr, err error) {
+	head, headErr := s.cfg.Head(ctx)
+	if headErr != nil {
+		return false, headErr, nil
 	}
 	var cp uint64
 	err = s.cfg.Store.View(ctx, func(tx Tx) (txErr error) {
 		cp, _, txErr = tx.Checkpoint()
 		return txErr
 	})
-	return err == nil && cp >= head, err
+	return err == nil && cp >= head, nil, err
 }
 
 // Grants answers p's account's live grants, newest renewal first.

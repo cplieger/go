@@ -409,7 +409,14 @@ func (b *build) srcItem(text, clean string) (it closureItem, found bool, err err
 	case !found:
 		return closureItem{}, false, nil
 	}
-	if first, _, _ := strings.Cut(clean, "/"); !explicit && b.installed(first) {
+	if explicit {
+		return closureItem{text: text, dir: dir}, true, nil
+	}
+	first, _, _ := strings.Cut(clean, "/")
+	switch installed, err := b.installed(first); {
+	case err != nil:
+		return closureItem{}, false, fmt.Errorf("node_modules/%s: %w", first, err)
+	case installed:
 		return closureItem{}, false, fmt.Errorf("is both a path under Src and the package %s; write %q for the path", first, "./"+clean)
 	}
 	return closureItem{text: text, dir: dir}, true, nil
@@ -442,11 +449,11 @@ func (b *build) srcPath(name string) (dir string, found bool, err error) {
 		return "", false, nil
 	}
 	if err != nil {
-		return "", false, err
+		return "", false, osErr(err)
 	}
 	rel, err := filepath.Rel(b.src, resolved)
 	if err != nil || !filepath.IsLocal(rel) {
-		return "", false, fmt.Errorf("is a link to %s, outside Src", resolved)
+		return "", false, fmt.Errorf("is a link to %s, outside Src", fromDir(b.src, resolved))
 	}
 	rel = filepath.ToSlash(rel)
 	if slices.Contains(strings.Split(rel, "/"), "node_modules") {
@@ -455,9 +462,16 @@ func (b *build) srcPath(name string) (dir string, found bool, err error) {
 	return rel, true, nil
 }
 
-func (b *build) installed(pkg string) bool {
+// installed reports whether node_modules/<pkg> exists under Src.
+func (b *build) installed(pkg string) (bool, error) {
 	_, err := os.Stat(filepath.Join(b.src, "node_modules", pkg))
-	return err == nil
+	switch {
+	case errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR):
+		return false, nil
+	case err != nil:
+		return false, osErr(err)
+	}
+	return true, nil
 }
 
 // importKind is how an entry's build resolves an import: a script's import
@@ -489,7 +503,7 @@ func (b *build) resolveItems(items []pendingFile) error {
 		})
 	}}}
 	if r := api.Build(opts); len(r.Errors) > 0 {
-		return fmt.Errorf("webbundle: resolving the Forbid and Allow items: %s", messages(r.Errors))
+		return fmt.Errorf("webbundle: resolving the Forbid and Allow items: %s", messages(r.Errors, b.src, ""))
 	}
 	for i, it := range items {
 		file, err := b.packageFile(it.item.pkg, &results[i])
@@ -503,14 +517,14 @@ func (b *build) resolveItems(items []pendingFile) error {
 
 func (b *build) packageFile(pkg string, r *api.ResolveResult) (string, error) {
 	if len(r.Errors) > 0 {
-		return "", fmt.Errorf("resolves to no file: %s", messages(r.Errors))
+		return "", fmt.Errorf("resolves to no file: %s", messages(r.Errors, b.src, ""))
 	}
 	if r.Path == "" || r.Namespace != "file" {
 		return "", fmt.Errorf("resolves to %q in esbuild's %q namespace, not a file", r.Path, r.Namespace)
 	}
 	rel, err := filepath.Rel(b.src, r.Path)
 	if err != nil || !filepath.IsLocal(rel) {
-		return "", fmt.Errorf("resolves to %s, outside Src", r.Path)
+		return "", fmt.Errorf("resolves to %s, outside Src", fromDir(b.src, r.Path))
 	}
 	rel = filepath.ToSlash(rel)
 	got, root := packageOf(rel)

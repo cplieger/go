@@ -43,6 +43,8 @@ No `ParseInterval` warning renders the value it was given. The interval field ca
 
 `JitteredDelay(interval, fraction)` is the jitter calculation on its own, for code and tests that need the same spread.
 
+For a timer of your own on a `Cadence`, `Cadence.Next(from, done, jitter)` computes the next wake with the executor's arithmetic. Pass `done` true for a startup or settings-change base, and false after an end whose work was not done, which takes the `Retry` wait. A `TriggerOnly` cadence has no wake, so arm a timer only when `Every` reports one. For a deadline, add your lease to `Cadence.Anchor(at)`, the instant it counts from.
+
 ## Restart-aware startup runs
 
 A loop with no `Last` runs the job as soon as the container starts. A container that is recreated often, such as one that tracks a fast-moving upstream image, then repeats work the previous container finished minutes earlier. `Stamp` records when a scheduled run last completed, in a file on a persisted volume, and `LastRun` answers that time for `LoopOptions.Last`, so the startup run happens only when it is due and later runs keep the previous container's schedule:
@@ -69,7 +71,7 @@ Your job records each completed scheduled pass and its result with `stamp.Record
 
 ## Subprocesses
 
-`NewCommandRunner(grace)` returns a `CommandRunner` that builds a `*Command` for a context and an argument vector. Set `Stdin`, `Stdout`, `Stderr` and `Env` on it as you would on an `exec.Cmd`, then call `Run`, or `Start` and `Wait`, and read the exit code with `ExitCode`. A non-positive grace uses `DefaultGrace`, which is 5 seconds.
+`NewCommandRunner(grace)` returns a `CommandRunner` that builds a `*Command` for a context and an argument vector. Set `Stdin`, `Stdout`, `Stderr` and `Env` on it as you would on an `exec.Cmd`, then call `Run`, or `Start` and `Wait`, and read the exit code with `ExitCode`. A non-positive grace uses `DefaultGrace`, which is 5 seconds. A `Start` that fails answers an `*Error` whose message and cause name no path: the cause is the errno, or os/exec's `*exec.Error`, which `errors.Is` matches to `exec.ErrNotFound` for a command not found and to `exec.ErrDot` for one found only through a relative `PATH` entry. The context's own end is answered as it is.
 
 The child always starts in its own process group, so a signal sent to your process's group does not reach it. Every process it forks, as a package manager or a shell pipeline does, is in the child's group unless it starts a session or group of its own, which neither stop reaches. When the context ends while the child runs, the whole group gets SIGTERM, and SIGKILL once `grace` has passed.
 

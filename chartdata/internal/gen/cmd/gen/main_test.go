@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"syscall"
 	"testing"
 
 	"github.com/cplieger/go/chartdata/v2"
@@ -166,4 +167,13 @@ func TestRunFindsTheModuleByItsGoMod(t *testing.T) {
 			}
 		})
 	}
+	t.Run("a go.mod that cannot be read", func(t *testing.T) {
+		dir := t.TempDir()
+		if err := os.Mkdir(filepath.Join(dir, "go.mod"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := run(t.Context(), dir); !errors.Is(err, syscall.EISDIR) {
+			t.Errorf("run = %v, want the read's EISDIR", err)
+		}
+	})
 }

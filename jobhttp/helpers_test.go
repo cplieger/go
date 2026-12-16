@@ -243,7 +243,6 @@ func fixtureOptions(t *testing.T) []httpwire.Option {
 		httpwire.WithGuard(fixtureGuard{}),
 		httpwire.WithKeyRate(limiter),
 		httpwire.WithCursorOwner(func(p httpwire.Principal) string { return p.Credential() }),
-		httpwire.WithHold(func(*http.Request) (func(), *httpwire.Error) { return nil, nil }),
 		httpwire.WithFeed(fixedFeed{}),
 	}
 }
@@ -283,7 +282,9 @@ func (fixedFeed) Position(*http.Request, []string) string { return `store=1;epoc
 // readOnly is a credential the fixture guard grants only the read access.
 const readOnly = "r:carol"
 
-// request builds a request as the fixture's principal cred ("" is alice).
+// request builds a request as the fixture's principal cred ("" is alice),
+// marked as passed by httpserver's gate: a write to the fixture's cookie
+// table reached with no gate answers internal_not_run.
 func request(method, target, body, cred string) *http.Request {
 	var req *http.Request
 	if body != "" {
@@ -296,7 +297,7 @@ func request(method, target, body, cred string) *http.Request {
 		req.Header.Set("X-Credential", cred)
 	}
 	req.Header.Set("Account-Expect", `"`+fixtureHint+`"`)
-	return req
+	return req.WithContext(httpserver.WithTestAuthority(req.Context(), "example.com"))
 }
 
 func (r *rig) do(method, target, body, cred string) *httptest.ResponseRecorder {

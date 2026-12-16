@@ -39,9 +39,9 @@ func (c *Certs) StageRoot() (candidate [sha256.Size]byte, err error) {
 	staged := st.candidate == candidateLoads && st.candFP != st.rootFP
 	switch {
 	case st.rootFP != g && staged:
-		return candidate, &RootRefusalError{RootFile: st.rootFP, Live: g, kind: refusalNoProcedure}
+		return candidate, &RootRefusalError{RootFile: st.rootFP, Live: g, reason: RootStatesDisagree}
 	case st.rootFP != g:
-		return candidate, &RootRefusalError{RootFile: st.rootFP, Live: g, kind: refusalRootNotLive}
+		return candidate, &RootRefusalError{RootFile: st.rootFP, Live: g, reason: RootFileNotLive}
 	}
 	switch {
 	case staged:
@@ -83,15 +83,15 @@ func (c *Certs) ActivateRoot(candidate [sha256.Size]byte) error {
 	staged := st.candidate == candidateLoads && st.candFP != st.rootFP
 	switch {
 	case st.rootFP != g && staged:
-		return &RootRefusalError{RootFile: st.rootFP, Live: g, Candidate: st.candFP, Given: candidate, kind: refusalNoProcedure}
+		return &RootRefusalError{RootFile: st.rootFP, Live: g, Candidate: st.candFP, Given: candidate, reason: RootStatesDisagree}
 	case staged && candidate != st.candFP:
-		return &RootRefusalError{Candidate: st.candFP, Given: candidate, kind: refusalNotStaged}
+		return &RootRefusalError{Candidate: st.candFP, Given: candidate, reason: RootFingerprintNotStaged}
 	case staged:
 		return c.activate(ctx, &st, st.cand)
 	case candidate != st.rootFP && st.rootFP != g:
-		return &RootRefusalError{RootFile: st.rootFP, Live: g, Given: candidate, kind: refusalRootNotLive}
+		return &RootRefusalError{RootFile: st.rootFP, Live: g, Given: candidate, reason: RootFileNotLive}
 	case candidate != st.rootFP:
-		return &RootRefusalError{RootFile: st.rootFP, Given: candidate, kind: refusalNotRoot}
+		return &RootRefusalError{RootFile: st.rootFP, Given: candidate, reason: RootFingerprintUnknown}
 	case st.rootFP != g:
 		return c.activate(ctx, &st, st.root)
 	}
@@ -105,14 +105,14 @@ func (c *Certs) rotationState(ctx context.Context) (rootState, [sha256.Size]byte
 	g := fingerprint(c.gen.Load().root.cert.Raw)
 	switch {
 	case st.rootAbsent || st.rootErr != nil:
-		return st, g, &RootRefusalError{file: new(rootFileName), cause: holdCause(st.rootErr), kind: refusalRootUnreadable}
+		return st, g, &RootRefusalError{file: new(rootFileName), cause: holdCause(st.rootErr), reason: RootFileUnreadable}
 	case st.candidate == candidateUnreadable:
 		c.factsMu.Lock()
 		if c.facts.candidateInvalid.IsZero() {
 			c.facts.candidateInvalid = utcSecond(c.clock.now())
 		}
 		c.factsMu.Unlock()
-		return st, g, &RootRefusalError{file: new(candidateFileName), cause: holdCause(st.candErr), kind: refusalCandidateUnreadable}
+		return st, g, &RootRefusalError{file: new(candidateFileName), cause: holdCause(st.candErr), reason: RootCandidateUnreadable}
 	}
 	c.factsMu.Lock()
 	c.facts.candidateInvalid = time.Time{}

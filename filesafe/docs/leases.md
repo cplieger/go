@@ -12,13 +12,13 @@ The kernel ties the lock to the open file, so it drops it when the holder closes
 
 ## The lock file
 
-Name the lock file after what it guards, `<path>.lock`, in the same directory. The exclusive forms create it at 0600, owned by the process's user, when it is missing. They create no directory, so a missing parent is an error matching `fs.ErrNotExist`. They make the file under a temporary name in the same directory, set its mode, and only then link it to its path, so no other process can open it there before its mode is 0600. A filesystem without hard links cannot create one that way, but a lock file made there beforehand at 0600 works. A crash between the create and the link leaves a temp file that `CleanupStaleTemps` reclaims. The shared forms never create it: a missing file is an error matching `fs.ErrNotExist`, which a reader can take to mean no exclusive holder has run yet.
+Name the lock file after what it guards, `<path>.lock`, in the same directory. The exclusive forms create it at 0600, owned by the process's user, when it is missing. They create no directory, so a missing parent is an error matching `fs.ErrNotExist`. They make the file under a temporary name in the same directory, set its mode, and only then link it to its path, so no other process can open it there before its mode is set. A filesystem that stores another mode does not stop the lease, since the lock file is data, as below. A filesystem without hard links cannot create one that way, but a lock file made there beforehand works. A crash between the create and the link leaves a temp file that `CleanupStaleTemps` reclaims. The shared forms never create it: a missing file is an error matching `fs.ErrNotExist`, which a reader can take to mean no exclusive holder has run yet.
 
-Exclusive creation requires the other writers in that directory to leave staging entries alone. The temporary name is created exclusively and carries a random suffix. Nothing stops a writer that can create entries in the same directory from replacing that entry before the link. The mode would then be proved on this process's own file while the link publishes the replacement, and the cleanup would unlink it. The attempt names that staging entry twice more, to link it to the lock file's path and then to remove it, so the requirement covers the whole attempt and not only the moment of creation.
+Exclusive creation requires the other writers in that directory to leave staging entries alone. The temporary name is created exclusively and carries a random suffix. Nothing stops a writer that can create entries in the same directory from replacing that entry before the link. The mode would then be set on this process's own file while the link publishes the replacement, and the cleanup would unlink it. The attempt names that staging entry twice more, to link it to the lock file's path and then to remove it, so the requirement covers the whole attempt and not only the moment of creation.
 
-So keep the lock file's directory writable only by the users of its lease, which is what makes the owner and mode checks meaningful too. A caller that must tolerate hostile writers in that directory stages its lock file in a directory it controls on the same filesystem, then links it from that directory's own descriptor. The absolute-path forms need more than a cooperative directory. They pin no ancestor and resolve the whole path again on each step, so every directory above the lock file has to be stable as well.
+So keep the lock file's directory writable only by the users of its lease, which is what makes the owner check meaningful too. A caller that must tolerate hostile writers in that directory stages its lock file in a directory it controls on the same filesystem, then links it from that directory's own descriptor. The absolute-path forms need more than a cooperative directory. They pin no ancestor and resolve the whole path again on each step, so every directory above the lock file has to be stable as well.
 
-On a filesystem whose inherited ACL widens new files, keep that directory unreadable by other users as well. The staging file holds 0600 only once the attempt has proved its mode. Until then another user who can list the directory can open the widened file and take a `flock` on the inode the link publishes. That published lock file is 0600, so no check refuses it, and your own attempts report `ErrLeaseHeld` for as long as the other descriptor lives.
+The lock file is data, judged as `CheckDataFile` judges a file: its reach is never refused, and the lease discards it. Another user who can open the lock file can take a `flock` on it and hold the lease against you, and your own attempts then report `ErrLeaseHeld` for as long as that descriptor lives. Who may do that is the operator's call: keep the lock file and its directory closed to other users when nobody else should hold the lease, and check the lock file with `CheckDataFile` yourself to raise its reach as a warning. On a filesystem whose inherited ACL widens new files, a created lock file carries what it inherits.
 
 Never remove a lock file, even after `Close`. A holder that waited on the removed file would lock it while a newcomer locks the new one, and both would believe they hold the lease. `Covers` tells a holder whether the file it locked is still at its path.
 
@@ -26,11 +26,11 @@ Before it locks, every form refuses, from the open descriptor:
 
 - a symlink at the path, with `ErrSymlinkTarget`, without touching the file it points to;
 - a directory, FIFO, socket or device, with `ErrNotRegular` (a `*NotRegularError`);
-- a file another user owns, with `ErrNotOwned` (a `*NotOwnedError`), since its owner could swap it;
-- a file with group or other access, with `ErrModeTooOpen` (a `*ModeTooOpenError`), since another user who can open it could hold the lease against you;
-- a created file whose 0600 the filesystem did not store, with `ErrModeNotStored` (a `*ModeNotStoredError`), which never reaches its path.
+- a file another user owns, with `ErrNotOwned` (a `*NotOwnedError`), since its owner could swap it.
 
-Each of those errors carries the lock file's path, or its root-relative name as you passed it, cleaned, on the error rather than in the message. Read it with `filesafe.FailedName(err)`, or with `errors.As` and the typed error's `Name()` method. One refusal names something else. `ErrModeNotStored` on a lock file the attempt created names the staging file, because that file is the one whose mode the filesystem did not store. [Durability and errors](durability.md#errors) explains why no message holds a name.
+A wider mode, an access-control grant, a list that cannot be read and a created file whose 0600 the filesystem did not store are all leased.
+
+Each of those errors carries the lock file's path, or its root-relative name as you passed it, cleaned, on the error rather than in the message. Read it with `filesafe.FailedName(err)`, or with `errors.As` and the typed error's `Name()` method. [Durability and errors](durability.md#errors) explains why no message holds a name.
 
 Only the final component is checked, and the absolute-path forms pin no ancestor. They resolve the whole path again on each step, so an ancestor repointed between two steps carries the rest of the sequence with it. The directory requirements above are what keep those refusals meaningful.
 
@@ -51,7 +51,7 @@ One attempt runs these steps in order, and each one is its own moment.
 1. Pin the lock file's parent, component by component, refusing a symlink at any of them.
 2. Read what is at the lock file's name through that pinned parent, with `lstat`. This step reads metadata and opens nothing.
 3. Open that name on the pinned parent's descriptor, or create the file under a staging name and link it there.
-4. Check the open descriptor's type, owner and mode, and that it still holds the file step 2 read.
+4. Check that the open descriptor still holds the file step 2 read, then its type and owner.
 5. Take the `flock` on that descriptor. The lock belongs to the open file, not to the name.
 6. Read the name again through the pinned parent, and a second time through your own root, and confirm both reach the locked file.
 
@@ -105,7 +105,7 @@ A lease gives no access to its lock file's content. Keep your data in its own fi
 
 The exclusive forms open the lock file for writing, because NFS and SMB emulate `flock` with byte-range locks, and an exclusive one needs a file opened for writing ([flock(2)](https://man7.org/linux/man-pages/man2/flock.2.html), "NFS details" and "CIFS details"). A directory cannot be opened for writing, which is why a lease never locks one. The shared forms open it read-only, which a shared byte-range lock allows. Nobody reads or writes the lock file, so SMB's mandatory locks touch nothing.
 
-Every form checks the lock file's owner and mode on every filesystem, so a mount must report them. An SMB mount without Unix extensions needs `file_mode=0600` or stricter and `uid=` set to the process's user, or every form fails with `ErrModeNotStored`, `ErrModeTooOpen` or `ErrNotOwned`. A root process on a `root_squash` NFS export fails with `ErrNotOwned`.
+Every form checks the lock file's owner on every filesystem, so a mount must report it. An SMB mount without Unix extensions needs `uid=` set to the process's user, or every form fails with `ErrNotOwned`. A root process on a `root_squash` NFS export fails with `ErrNotOwned`.
 
 A lease is meant for processes on one host. Across hosts it excludes only where the mount carries locks to the server. These mounts keep it on one client, so two hosts would not exclude each other:
 
@@ -120,8 +120,8 @@ The four `*InRoot` forms run on Linux only. They need `openat(2)` to refuse a sy
 
 ## What a lease guarantees
 
-One statement to hand a caller. While you hold a lease on `<path>.lock`, no other holder on this host holds an exclusive lease on the file your call locked. That file is the regular file, owned by your user and with no group or other access, that `<path>.lock` named at the instant the lease was taken. The attempt confirmed it was still at that name, through the directory it had pinned, before it returned.
+One statement to hand a caller. While you hold a lease on `<path>.lock`, no other holder on this host holds an exclusive lease on the file your call locked. That file is the regular file, owned by your user, that `<path>.lock` named at the instant the lease was taken. The attempt confirmed it was still at that name, through the directory it had pinned, before it returned.
 
 That confirmation is a match on the lookup it completed, not a statement that the name denoted the locked file for the whole call. A lookup walks a name one component at a time, so a directory moved aside during the walk, with the locked file restored at the final component inside the moved directory, still matches. To infer more than the match itself, keep the ancestors stable, or name a single basename inside a parent you pinned yourself with `OpenParentInRoot`, where no ancestor is left to move.
 
-The guarantee covers that file and that instant, and `Covers` re-reads the name whenever you need the answer again. It requires the other writers in the lock file's directory to leave the lock file and the staging entries alone, so that directory must be writable only by the users of the lease. On a filesystem whose inherited ACL widens new files, that directory must be unreadable by other users too. The staging file holds 0600 only once the attempt has proved its mode.
+The guarantee covers that file and that instant, and `Covers` re-reads the name whenever you need the answer again. It requires the other writers in the lock file's directory to leave the lock file and the staging entries alone, so that directory must be writable only by the users of the lease. Anyone who can open the lock file can hold the lease too, so keep it closed to everyone who should not.

@@ -39,7 +39,7 @@ func (b *build) writeBuildID(t *tree, paths []string, icons *iconSet) error {
 	err := fs.WalkDir(t.root.FS(), ".", func(p string, d fs.DirEntry, err error) error {
 		switch {
 		case err != nil:
-			return err
+			return fmt.Errorf("%s: %w", p, osErr(err))
 		case d.IsDir() && p+"/" == licensesDir:
 			return fs.SkipDir
 		case d.IsDir() || p == t.keep || p == worker:
@@ -47,7 +47,7 @@ func (b *build) writeBuildID(t *tree, paths []string, icons *iconSet) error {
 		}
 		body, err := fs.ReadFile(t.root.FS(), p)
 		if err != nil {
-			return err
+			return fmt.Errorf("%s: %w", p, osErr(err))
 		}
 		sum := sha256.Sum256(body)
 		lines = append(lines, p+" "+hex.EncodeToString(sum[:])+"\n")
@@ -72,7 +72,7 @@ func (b *build) writeBuildID(t *tree, paths []string, icons *iconSet) error {
 	}
 	body, err := t.root.ReadFile(worker)
 	if err != nil {
-		return fmt.Errorf("webbundle: %w", err)
+		return treeErr(worker, err)
 	}
 	var directive []byte
 	if bytes.HasPrefix(body, []byte(useStrict)) {

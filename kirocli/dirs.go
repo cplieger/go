@@ -48,11 +48,11 @@ func (e Env) DataDir() (dir string, ok bool) {
 // When kiro-cli cannot write the root it picked, it unpacks into the data directory itself instead, with node and
 // kas/ at its top; RuntimeRoot does not report that fallback.
 func (e Env) RuntimeRoot(binary string) (string, error) {
-	if !filepath.IsAbs(binary) {
-		return "", errBinaryNotAbs
-	}
 	if filepath.IsAbs(e.RuntimeDir) {
 		return filepath.Clean(e.RuntimeDir), nil
+	}
+	if !filepath.IsAbs(binary) {
+		return "", errBinaryNotAbs
 	}
 	exe, err := filepath.EvalSymlinks(binary)
 	if err != nil {

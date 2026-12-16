@@ -90,13 +90,39 @@ A `Code` declares:
 - `Facts`: one `FactSpec` per fact, with its `Kind` and its `Meaning`. A text fact may add a closed `Values` set. `Optional` marks a fact that can have no value yet, and `Reading` marks a fact whose value moves while the condition stands.
 - `Meaning`: one sentence for the API reference, not for the UI.
 
-A library that owns codes exports them as a `health.Codes` of its own, and your app appends it to its list with `slices.Concat`.
+A library that owns codes exports them as a `health.Codes` of its own, and your app appends it to its list with `slices.Concat`. A shared code such as `health.DataReachWide()` can then sit in both lists. `Validate` admits the repeat when it is equal to the earlier code in every field, facts and `Values` included, and `Names` and `Series` read it once.
+
+## Condition ids
+
+Every condition id is 1 to 128 bytes of lowercase ASCII letters, digits, `.`, `_`, `:` and `-`, and the empty id is never one. `health.ValidID(id)` reports whether `id` is one. An id is a fixed name, such as `github` or `data_dir:folder`, never a path or a user's value. When a setting names the ids your conditions carry, check each one with `ValidID` where the setting is read, and refuse the setting with its fix named, so a bad id fails start instead of reaching a condition.
+
+`Series` emits an id outside the grammar that reaches it anyway as the id `invalid` and logs a WARN, as [The metric family](#the-metric-family) states. So never name an instance `invalid`: its series would be set by another instance's bad id.
+
+## The shared data_reach_wide code
+
+`health.DataReachWide()` is the one code for a data path that principals other than its owner can reach, or whose reach cannot be proven. Every library derives it for its own data paths and every app for its own data folders, so one status page never shows two kinds for this fault. Each call returns a fresh `Code`, so changing one answer leaves the next unchanged.
+
+It has the subject `path` and the level `warning`. It is not urgent and keeps no `seen`. It never blocks a start or an open, because whether the reach is acceptable is the operator's call. Its two text facts have closed `Values`, and neither is a reading, so a change in reach is a new state of the condition:
+
+- `path_kind` is the kind of data path: `folder` (an app's data folder), `directory` (a store's private directory), `lock` (its lock file), `data` (its data file) or `export` (an export folder).
+- `grant` is the widest grant beyond the owner. It is `group` or `other` for mode bits, `acl_user`, `acl_group` or `acl_everyone` for an access-control entry, or `unproven` when the reach cannot be established, for any path kind.
+
+Neither fact holds a path or a principal's name. The `id` tells one path from another, and it is a fixed name you choose, never a filesystem path. Like every condition id it passes `ValidID` (see [Condition ids](#condition-ids)), so `/` is refused. Use `data_dir:folder` for an app's data folder, or `store:<name>:<path_kind>` for each path of a named store:
+
+```go
+var Codes = slices.Concat(store.Codes(), health.Codes{health.DataReachWide()})
+
+c := health.Condition{Code: "data_reach_wide", ID: "data_dir:folder", Level: health.LevelWarning, Since: since}
+c.Facts.SetText("path_kind", "folder")
+c.Facts.SetText("grant", "other")
+```
 
 ## Testing derived conditions
 
 Call `Validate` once in a test. It checks the list itself and returns every problem joined. It wants:
 
-- Names that are unique and match `^[a-z][a-z0-9]*(_[a-z0-9]+)*$`, so `http_5xx` passes and `5xx_http`, `store__full` and `store-full` fail.
+- Names that match `^[a-z][a-z0-9]*(_[a-z0-9]+)*$`, so `http_5xx` passes and `5xx_http`, `store__full` and `store-full` fail.
+- Unique names. A repeat passes only when it is equal to the earlier code in every field, and the error for an unequal one names both positions.
 - A level of `problem` or `warning`.
 - A `Meaning` on every code and fact.
 - A known fact kind, with the unit suffix of that kind.
@@ -114,6 +140,7 @@ Run every condition your derive tests produce through `Check`. It refuses:
 
 - An unknown code.
 - An `id` set on a code with no subject, or missing on one with a subject.
+- An `id` that is not a `ValidID`, on a code with a subject. A code with no subject takes no `id`, so its empty `id` is the one Check expects.
 - A level other than the code's.
 - A zero `since`, or a `seen` on a code that keeps none.
 - A `since` or `seen` not in UTC with whole seconds.
@@ -121,7 +148,7 @@ Run every condition your derive tests produce through `Check`. It refuses:
 - An instant fact that is not an RFC 3339 string in UTC.
 - A text outside its `Values`.
 
-Its errors name the code and the fact, never a fact's value. A production derive function does not call `Check`: a mismatch is a programming fault your tests catch.
+Its errors name the code and the fact, never an `id` or a fact's value. A production derive function does not call `Check`: a mismatch is a programming fault your tests catch.
 
 `health/testdata/conditions.golden.json` holds a list of codes and the conditions built from them, including one whose code the list does not hold. A client test can read the same bytes from the directory `go list -m -f '{{.Dir}}' github.com/cplieger/go/health/v2` prints. Such a test shows that a client meeting a code it does not know still shows a visible problem.
 
@@ -129,10 +156,11 @@ Its errors name the code and the fact, never a fact's value. A production derive
 
 `Series` turns the derived conditions into the series of `<prefix>_condition{code, id}`, every code seeded at 0:
 
-- A code with no subject yields one series with `id=""`.
-- A code with a subject yields one series per id your read lists as configured for that subject. So a configured item's series sits at 0, and disappears when the item goes.
+- A code with no subject yields one series with `id=""`, whatever `id` an active condition of it carries.
+- A code with a subject yields one series per id your read lists as configured for that subject. So a configured item's series sits at 0, and disappears when the item goes. With no configured id and no active condition, the code yields no series.
 - An active condition is emitted at 1, even when its id is not configured.
 - A condition whose code is not in the list is dropped.
+- On a code with a subject, an id that is not a `ValidID`, configured or active, is emitted as the id `invalid`, and the call logs `health.series.invalid_id` at WARN once for each code that had one, with the attribute `code` and never the id. `Check` in your tests catches such an id in a derived condition, and `ValidID` at your setting's read catches it in a configured one.
 
 The result is sorted by code, then id, with one entry per pair. Prometheus drops a label whose value is empty, so a code with no subject shows no `id` label on the page.
 

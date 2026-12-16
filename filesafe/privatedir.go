@@ -20,11 +20,11 @@ type PrivateDirResult struct {
 	// Created reports whether THIS call created the directory, one no other
 	// writer has ever held a name to, so a widened mode is always repaired.
 	Created bool
-	// Repaired reports whether this call chmod'ed the directory to 0700: a
-	// Created directory whose stored mode was not what was asked (an
-	// inheritable ACL widening a fresh 0700 directory), which is always
-	// repaired, or, under WithRepairOwnedDir, a pre-existing owned directory
-	// that granted group or other access.
+	// Repaired reports whether this call made the directory private: a
+	// Created directory whose stored mode was not what was asked or that
+	// inherited access-control entries (both always repaired, the entries
+	// dropped), or, under WithRepairOwnedDir, a pre-existing owned directory
+	// whose mode granted group or other access.
 	Repaired bool
 }
 
@@ -56,8 +56,9 @@ func EnforceMode(f *os.File, want os.FileMode) (os.FileMode, error) {
 	return stored, nil
 }
 
-// enforceMode is the write path's EnforceMode. It is a package var so tests
-// can stand in for a filesystem that refuses a mode.
+// enforceMode is EnforceMode for the write path, EnsureDataDir and
+// EnsurePrivateDir's create. It is a package var so tests can stand in for a
+// filesystem that refuses a mode.
 var enforceMode = EnforceMode
 
 // chmodBits reduces a mode to the bits chmod(2) can set, dropping the type
@@ -84,11 +85,11 @@ func octalMode(m os.FileMode) string {
 }
 
 // EnsurePrivateDir creates the one absolute directory level dir at 0700 if
-// absent, proves from an open handle that it is a directory the effective uid
-// owns with no group or other access, then fsyncs dir's parent; the verdict
-// holds at one point in time (docs/file-modes.md). Refusals (errors.Is):
-// ErrModeTooOpen unless WithRepairOwnedDir, ErrEmptyPath, ErrUnsafePath,
-// ErrSymlinkTarget, ErrNotDirectory, ErrNotOwned, ErrModeNotStored,
+// absent, proves it private from an open handle as CheckPrivateDir does, then
+// fsyncs dir's parent (docs/file-modes.md). A directory it created has its
+// inherited access-control entries dropped; a grant on one it found is
+// refused, never removed. Refusals are CheckPrivateDir's, ErrModeTooOpen
+// unless WithRepairOwnedDir repairs the mode, ErrModeNotStored,
 // fs.ErrPermission for an unreadable parent, and ErrParentNotSynced, the one
 // worth a retry. On Windows a valid dir returns ErrModeUnsupported.
 func EnsurePrivateDir(dir string, opts ...PrivateDirOption) (PrivateDirResult, error) {
@@ -102,12 +103,13 @@ func EnsurePrivateDir(dir string, opts ...PrivateDirOption) (PrivateDirResult, e
 }
 
 // CheckPrivateDir proves from an open handle that the absolute dir is a
-// directory, not a symlink, owned by the effective uid with no group or other
-// access: EnsurePrivateDir's verdict, reached without creating, changing or
-// syncing anything. A missing dir matches fs.ErrNotExist, an unsearchable
-// parent fs.ErrPermission; refusals are EnsurePrivateDir's (ErrEmptyPath,
-// ErrUnsafePath, ErrSymlinkTarget, ErrNotDirectory, ErrNotOwned,
-// ErrModeTooOpen). On Windows a valid dir returns ErrModeUnsupported.
+// directory, not a symlink, owned by the effective uid, with no group or other
+// mode bit and no access-control entry granting another principal more than
+// the metadata reads, creating, changing and syncing nothing. A missing dir
+// matches fs.ErrNotExist, an unsearchable parent fs.ErrPermission. Refusals
+// (errors.Is): ErrEmptyPath, ErrUnsafePath, ErrSymlinkTarget,
+// ErrNotDirectory, ErrNotOwned and ErrModeTooOpen, an unreadable list
+// included. On Windows a valid dir returns ErrModeUnsupported.
 func CheckPrivateDir(dir string) error {
 	clean, err := validateAbsClean(dir)
 	if err != nil {
@@ -130,4 +132,38 @@ func CheckPrivateDirInRoot(root *os.Root, name string) error {
 		return err
 	}
 	return nameOSErr(clean, "check the private directory", checkPrivateDirInRoot(root, clean))
+}
+
+// CheckDataDir proves from an open handle that the absolute dir is a
+// directory, not a symlink, owned by the effective uid, and reports who else
+// can reach it by mode or access-control list: nil for the owner alone, a
+// *Reach of Kind ReachDir naming the classes, or Kind ReachUnproven when that
+// could not be shown. Reach is the operator's call and never refuses.
+// Refusals (errors.Is): ErrEmptyPath, ErrUnsafePath, ErrSymlinkTarget,
+// ErrNotDirectory and ErrNotOwned; a missing dir matches fs.ErrNotExist. On
+// Windows a valid dir returns ErrModeUnsupported.
+func CheckDataDir(dir string) (*Reach, error) {
+	clean, err := validateAbsClean(dir)
+	if err != nil {
+		return nil, err
+	}
+	reach, err := checkDataDir(clean)
+	return reach, nameOSErr(clean, "check the data directory", err)
+}
+
+// EnsureDataDir creates the one absolute directory level dir at 0700 if
+// absent, proves it is a directory the effective uid owns, fsyncs its parent
+// and reports its reach as CheckDataDir does. It keeps the access-control
+// entries a created directory inherits and never changes one it found; a
+// created directory whose 0700 was not stored reports ReachUnproven.
+// Refusals are CheckDataDir's, fs.ErrPermission for an unreadable parent, and
+// ErrParentNotSynced, the one worth a retry. On Windows a valid dir returns
+// ErrModeUnsupported.
+func EnsureDataDir(dir string) (*Reach, error) {
+	clean, err := validateAbsClean(dir)
+	if err != nil {
+		return nil, err
+	}
+	reach, err := ensureDataDir(clean)
+	return reach, nameOSErr(clean, "ensure the data directory", err)
 }

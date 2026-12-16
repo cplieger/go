@@ -12,7 +12,7 @@ Normalization, such as NFC or NFKC, changes the identity of text, and a display-
 
 ## Case folding and case mapping
 
-Folding does not preserve identity: U+212A, the Kelvin sign, folds to ASCII `K`. Its answers also move with the toolchain's Unicode tables. Go 1.27 folds U+0390 and U+1FD3 together, where Go 1.26 kept them apart. A display-safety policy must not decide what two strings mean. Match on raw bytes, or canonicalize explicitly with an ASCII-only fold or a `strings.ToLower` result used as the key.
+Folding does not preserve identity: U+212A, the Kelvin sign, folds to ASCII `K`. Its answers also move with the toolchain's Unicode tables. Go 1.27 folds U+0390 and U+1FD3 together, where Go 1.26 kept them apart. A display-safety policy must not decide what two strings mean. Match on raw bytes, or canonicalize explicitly with an ASCII-only fold or a `strings.ToLower` result used as the key. `BearerCredential` matches only the fixed scheme name `Bearer`, in ASCII case as RFC 9110 section 11.1 asks, and exports no fold.
 
 ## Zero-width and look-alike runes
 

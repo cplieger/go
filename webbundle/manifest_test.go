@@ -151,6 +151,7 @@ func TestBuildRefusesBrandAndManifest(t *testing.T) {
 	mark := func(name, fixture string, want ...string) row {
 		return row{name: name, extra: files{"brand/x.svg": brandSVG(t, fixture)}, edit: func(c *webbundle.Config) { c.Brand.Mark = "brand/x.svg" }, want: append([]string{"Config.Brand.Mark", "brand/x.svg"}, want...)}
 	}
+	const badEscape = `holds a "%" that two hex digits do not follow`
 	shortcut := func(name string, s webbundle.Shortcut, want ...string) row {
 		return row{name: name, edit: func(c *webbundle.Config) {
 			c.Manifest.Shortcuts = []webbundle.Shortcut{{Name: "Inbox", URL: "/inbox", Icon: "mail"}, s}
@@ -229,13 +230,20 @@ func TestBuildRefusesBrandAndManifest(t *testing.T) {
 		shortcut("ShortcutName46Runes", with(func(s *webbundle.Shortcut) { s.Name = repeat(46) }), "Config.Manifest.Shortcuts[1].Name", "45"),
 		shortcut("ShortcutNameControl", with(func(s *webbundle.Shortcut) { s.Name = "Sent\x1f" }), "Config.Manifest.Shortcuts[1].Name", "U+001F"),
 		shortcut("ShortcutURLEmpty", with(func(s *webbundle.Shortcut) { s.URL = "" }), "Config.Manifest.Shortcuts[1].URL"),
-		shortcut("ShortcutURLOtherHost", with(func(s *webbundle.Shortcut) { s.URL = "//x" }), "Config.Manifest.Shortcuts[1].URL", `"//x"`),
-		shortcut("ShortcutURLBackslash", with(func(s *webbundle.Shortcut) { s.URL = `/\x` }), "Config.Manifest.Shortcuts[1].URL", `"/\\x"`),
-		shortcut("ShortcutURLRelative", with(func(s *webbundle.Shortcut) { s.URL = "x" }), "Config.Manifest.Shortcuts[1].URL", `"x"`),
-		shortcut("ShortcutURLAbsolute", with(func(s *webbundle.Shortcut) { s.URL = "https://example.com/" }), "Config.Manifest.Shortcuts[1].URL", `"https://example.com/"`),
-		shortcut("ShortcutURLDotSegment", with(func(s *webbundle.Shortcut) { s.URL = "/a/../b" }), "Config.Manifest.Shortcuts[1].URL", `"/a/../b"`, "dot segment"),
+		shortcut("ShortcutURLOtherHost", with(func(s *webbundle.Shortcut) { s.URL = "//x" }), "Config.Manifest.Shortcuts[1].URL", "root-relative"),
+		shortcut("ShortcutURLBackslash", with(func(s *webbundle.Shortcut) { s.URL = `/\x` }), "Config.Manifest.Shortcuts[1].URL", "root-relative"),
+		shortcut("ShortcutURLRelative", with(func(s *webbundle.Shortcut) { s.URL = "x" }), "Config.Manifest.Shortcuts[1].URL", "root-relative"),
+		shortcut("ShortcutURLAbsolute", with(func(s *webbundle.Shortcut) { s.URL = "https://example.com/" }), "Config.Manifest.Shortcuts[1].URL", "root-relative"),
+		shortcut("ShortcutURLDotSegment", with(func(s *webbundle.Shortcut) { s.URL = "/a/../b" }), "Config.Manifest.Shortcuts[1].URL", "dot segment"),
 		shortcut("ShortcutURLEncodedDotSegment", with(func(s *webbundle.Shortcut) { s.URL = "/a/%2E%2e/b" }), "Config.Manifest.Shortcuts[1].URL", "dot segment"),
+		shortcut("ShortcutURLBadEscape", with(func(s *webbundle.Shortcut) { s.URL = "/a%zz" }), "Config.Manifest.Shortcuts[1].URL", badEscape),
+		shortcut("ShortcutURLBadQueryEscape", with(func(s *webbundle.Shortcut) { s.URL = "/a?q=%zz" }), "Config.Manifest.Shortcuts[1].URL", badEscape),
+		shortcut("ShortcutURLShortQueryEscape", with(func(s *webbundle.Shortcut) { s.URL = "/a?q=%7" }), "Config.Manifest.Shortcuts[1].URL", badEscape),
+		shortcut("ShortcutURLBadFragmentEscape", with(func(s *webbundle.Shortcut) { s.URL = "/a#%zz" }), "Config.Manifest.Shortcuts[1].URL", badEscape),
+		// JSON writes the byte 0xff as U+FFFD, three bytes of another URL.
+		shortcut("ShortcutURLNotUTF8", with(func(s *webbundle.Shortcut) { s.URL = "/a\xffb" }), "Config.Manifest.Shortcuts[1].URL", "not valid UTF-8"),
 		shortcut("ShortcutURL513Bytes", with(func(s *webbundle.Shortcut) { s.URL = "/" + repeat(512) }), "Config.Manifest.Shortcuts[1].URL", "512"),
+		shortcut("ShortcutURL514BytesEncoded", with(func(s *webbundle.Shortcut) { s.URL = "/" + repeat(510) + "|" }), "Config.Manifest.Shortcuts[1].URL", "514 bytes as written to the manifest"),
 		shortcut("ShortcutURLControl", with(func(s *webbundle.Shortcut) { s.URL = "/sent\u0085" }), "Config.Manifest.Shortcuts[1].URL", "U+0085"),
 		shortcut("ShortcutIconEmpty", with(func(s *webbundle.Shortcut) { s.Icon = "" }), "Config.Manifest.Shortcuts[1].Icon"),
 		shortcut("ShortcutIconUpperCase", with(func(s *webbundle.Shortcut) { s.Icon = "Library" }), "Config.Manifest.Shortcuts[1].Icon", `"Library"`),
@@ -304,4 +312,74 @@ func TestBuildTakesColouredOverrides(t *testing.T) {
 	if _, err := webbundle.Build(c); err != nil {
 		t.Errorf("Build refused two-colour overrides: %v", err)
 	}
+}
+
+// TestBuildWritesShortcutURLsPathEncoded holds httpserver.CanonicalPaths'
+// rule: a raw '|' or '^' in a shortcut's path is written %7C and %5E, and
+// an escape, the query and the fragment are written as given.
+func TestBuildWritesShortcutURLsPathEncoded(t *testing.T) {
+	t.Parallel()
+	// A manifest holds at most 3 shortcuts, so the cases go in two builds.
+	for _, cases := range [][]struct{ url, want string }{
+		{
+			{"/a|b^c", "/a%7Cb%5Ec"},
+			{"/a%7Cb%5Ec%41", "/a%7Cb%5Ec%41"},
+			{"/a|b?q=x|y^z#f|g", "/a%7Cb?q=x|y^z#f|g"},
+		},
+		{
+			{"/a%7C|b", "/a%7C%7Cb"},
+			{"/a^b#f^g", "/a%5Eb#f^g"},
+			{"/" + repeat(508) + "|", "/" + repeat(508) + "%7C"},
+		},
+	} {
+		c := newFixture(t, nil)
+		withUI(t, c.Src)
+		for _, tc := range cases {
+			c.Manifest.Shortcuts = append(c.Manifest.Shortcuts, webbundle.Shortcut{Name: "Inbox", URL: tc.url, Icon: "mail"})
+		}
+		mustBuild(t, c)
+		manifests := listed(readBundle(t, c.Out), stemmed("manifest", ".webmanifest"))
+		if len(manifests) != 1 {
+			t.Fatalf("listed manifests %q, want one", manifests)
+		}
+		var m struct{ Shortcuts []struct{ URL string } }
+		if err := json.Unmarshal(readFile(t, c.Out, manifests[0]), &m); err != nil {
+			t.Fatal(err)
+		}
+		if len(m.Shortcuts) != len(cases) {
+			t.Fatalf("the manifest has %d shortcuts, want %d", len(m.Shortcuts), len(cases))
+		}
+		for i, tc := range cases {
+			if got := m.Shortcuts[i].URL; got != tc.want {
+				t.Errorf("shortcut URL %q is written %q, want %q", tc.url, got, tc.want)
+			}
+		}
+	}
+}
+
+// TestBuildRefusesAShortcutURLWithoutEchoingIt holds that a refused
+// shortcut URL's error names the field and a fixed reason, not the URL.
+func TestBuildRefusesAShortcutURLWithoutEchoingIt(t *testing.T) {
+	t.Parallel()
+	for _, u := range []string{"//evil.example", `/\evil`, "evil", "https://evil.example/", "/a/../evil", "/evil%zz", "/evil?q=%zz", "/evil#%zz", "/evil\xff", "/evil" + strings.Repeat("|", 200)} {
+		c := newFixture(t, nil)
+		withUI(t, c.Src)
+		c.Manifest.Shortcuts = []webbundle.Shortcut{{Name: "Inbox", URL: u, Icon: "mail"}}
+		_, err := webbundle.Build(c)
+		if err == nil {
+			t.Fatalf("Build took the shortcut URL %q", u)
+		}
+		if msg := err.Error(); !strings.Contains(msg, "Config.Manifest.Shortcuts[0].URL") || strings.Contains(msg, "evil") || strings.Contains(msg, "%zz") {
+			t.Errorf("the error for %q is %q, want the field and no part of the URL", u, msg)
+		}
+	}
+}
+
+// A dot segment counts in the path only: a fragment or query may hold one.
+func TestBuildTakesADotSegmentPastThePath(t *testing.T) {
+	t.Parallel()
+	c := newFixture(t, nil)
+	withUI(t, c.Src)
+	c.Manifest.Shortcuts = []webbundle.Shortcut{{Name: "Inbox", URL: "/a?p=/../b", Icon: "mail"}, {Name: "Feed", URL: "/a#/../b", Icon: "mail"}}
+	mustBuild(t, c)
 }

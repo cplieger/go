@@ -18,6 +18,8 @@ Every shipped policy refuses an `https` to `http` downgrade, even to an allowed 
 
 `CheckRedirect` is a type alias for the `http.Client.CheckRedirect` function shape, and every shipped policy is one.
 
+net/http sets a `Referer` header on each hop it follows, holding the previous URL with its path and query, or keeps the one you set on the request. A path or query can carry a token, such as a webhook URL's. `DefaultRedirectPolicy` and every `RedirectPolicy` delete `Referer` from each hop they follow, same origin included, before net/http sends it. A program gains nothing from sending it. `RefuseAllRedirects` follows no hop, so it sends none.
+
 ### RedirectPolicy options
 
 | Option | Default | Effect |
@@ -28,8 +30,20 @@ Every shipped policy refuses an `https` to `http` downgrade, even to an allowed 
 | `WithSameOrigin(bool)` | false | Also allows the original request's own origin: its scheme, host and port |
 | `WithMaxHops(n)` | 5 | Redirects followed in one request. The next one is refused |
 | `WithPreserveMethod(bool)` | false | Refuses a hop that would change the request method |
+| `WithSchemes(schemes...)` | not judged | Schemes a hop may use. A hop to any other scheme is refused |
+| `WithNext(next)` | none | Your own `CheckRedirect`, run on each hop the policy allows, which the policy then judges again |
 
 With no allowed host, no suffix, no `WithSameHost(true)` and no `WithSameOrigin(true)`, the policy refuses every redirect. Host names compare without regard to ASCII case. An IP address compares by value, so `[2001:db8::a]` and `[2001:db8:0::a]` are one host, and its IPv6 zone compares exactly, so `[fe80::1%25eth0]` and `[fe80::1%25ETH0]` are two hosts. A suffix matches a host name only, never an IP address. A later option overrides an earlier one, so appending `WithSameHost(false)` turns the permission back off.
+
+### Schemes and the hop cap
+
+`WithSchemes(schemes...)` limits the schemes a followed hop may use, matched without regard to ASCII case, and refuses a hop to any other scheme with `RedirectScheme`. It grants no target: a hop still has to pass the allowlist, `WithSameHost` or `WithSameOrigin`. The downgrade rule still holds when both `https` and `http` are listed. An empty entry matches nothing, so `WithSchemes()` with no scheme refuses every hop. Without the option the policy does not judge the scheme, and net/http's own transport sends `http` and `https` only.
+
+`WithMaxHops` is the policy's only hop cap, 5 by default, and `WithSchemes` leaves it as it is. `WithMaxHops(n)` follows n redirects and refuses the next one. net/http's own default, like a wrapper that refuses a hop at `len(via) >= 10`, follows 9, which `WithMaxHops(9)` matches. A policy you chain behind another, such as ssrf's `URLPolicy.RedirectPolicy`, which also follows 9, counts the same hops with its own cap, so the lower of the two stops the chain.
+
+### Your own hook
+
+`WithNext(next)` runs `next` on each hop the policy allows. When `next` answers nil the policy judges the hop again, because `next` can rewrite `req.URL` and net/http then sends the request, with your custom headers, to wherever it points. A hop the second check refuses fails with the same `*RedirectRefusedError` the first check gives. A hop the first check refuses never reaches `next`. An error `next` returns, `http.ErrUseLastResponse` included, is returned as it is. `Referer` is deleted after `next` runs, so `next` cannot put it back. `next` grants no target, so a policy with no permission refuses every hop before `next` sees it. A nil `next` means no hook.
 
 ### Same origin
 
@@ -39,7 +53,7 @@ With `WithSameOrigin(true)`, the origin alone decides a hop to the original host
 
 ### Refusals
 
-Every hard refusal from a shipped policy, by the hop cap, the target permission or the downgrade rule, is a `*RedirectRefusedError`, inside the `*url.Error` that `http.Client` returns. Its `Reason` names the rule: `RedirectNotAllowed`, `RedirectOtherOrigin`, `RedirectDowngrade` or `RedirectTooMany`. Use `errors.As` and `Reason` to tell them apart, not the error text. Its `Origin` field holds the target's scheme, host and port, never its userinfo, path or query, and only when the peer's own `Location` header carried that authority. net/http resolves a relative `Location` against the request it was given (`net/http/client.go`, `Client.do`), so for `Location: /next` the authority is the one the caller itself asked for: `Origin` is empty there, and `ResolvedOrigin()` answers the origin net/http resolved. A request with no response of its own, one you hand a policy directly, counts as inherited too, because it carries no provenance to read. The redirecting server chose what `Origin` holds, so it is peer-controlled text: the error text names the rule only, such as `refusing scheme downgrade`, and never the origin, and a line that records `Origin`, or that serializes the whole error, records text an upstream chose. The origin is escaped as in a URL, so an IPv6 zone reads `%25` and `url.Parse` reads it back. This error is never transient, so `Do` does not retry it. `RefuseAllRedirects` and a `WithPreserveMethod(true)` refusal return `http.ErrUseLastResponse` instead, so you get the 3xx itself with a nil error.
+Every hard refusal from a shipped policy, by the hop cap, the scheme list, the target permission or the downgrade rule, is a `*RedirectRefusedError`, inside the `*url.Error` that `http.Client` returns. Its `Reason` names the rule: `RedirectNotAllowed`, `RedirectOtherOrigin`, `RedirectDowngrade`, `RedirectTooMany` or `RedirectScheme`. Use `errors.As` and `Reason` to tell them apart, not the error text. Its `Origin` field holds the target's scheme, host and port, never its userinfo, path or query, and only when the peer's own `Location` header carried that authority. net/http resolves a relative `Location` against the request it was given (`net/http/client.go`, `Client.do`), so for `Location: /next` the authority is the one the caller itself asked for: `Origin` is empty there, and `ResolvedOrigin()` answers the origin net/http resolved. A request with no response of its own, one you hand a policy directly, counts as inherited too, because it carries no provenance to read. The redirecting server chose what `Origin` holds, so it is peer-controlled text: the error text names the rule only, such as `refusing scheme downgrade`, and never the origin, and a line that records `Origin`, or that serializes the whole error, records text an upstream chose. The origin is escaped as in a URL, so an IPv6 zone reads `%25` and `url.Parse` reads it back. This error is never transient, so `Do` does not retry it. `RefuseAllRedirects` and a `WithPreserveMethod(true)` refusal return `http.ErrUseLastResponse` instead, so you get the 3xx itself with a nil error.
 
 ### Keeping the request method
 
@@ -47,7 +61,7 @@ net/http turns a POST, PUT, PATCH or DELETE into a GET across a 301, 302 or 303 
 
 `WithPreserveMethod(true)` refuses such a hop instead. It returns `http.ErrUseLastResponse`, so you get the 3xx with a nil error, and `CheckStatus` reports it as an error, the same pairing `RefuseAllRedirects` uses. The request is never re-sent with the original method.
 
-The comparison is with the original request. A POST kept by a 307 and then turned into a GET by a 302 is refused at the second hop. A hop chain with no original request fails closed. The hop cap, the allowlist and the downgrade refusal are checked first and return hard errors. The option only narrows a policy, so with no allowlist, no `WithSameHost(true)` and no `WithSameOrigin(true)` it still refuses everything.
+The comparison is with the original request. A POST kept by a 307 and then turned into a GET by a 302 is refused at the second hop. A hop chain with no original request fails closed. The hop cap, the scheme list, the allowlist and the downgrade refusal are checked first and return hard errors. The option only narrows a policy, so with no allowlist, no `WithSameHost(true)` and no `WithSameOrigin(true)` it still refuses everything.
 
 ## Trusting only your own CA
 
@@ -70,6 +84,8 @@ if err != nil {
 }
 client := httpclient.NewRetry(tr, httpclient.DefaultRedirectPolicy, httpclient.TransportConfig{MaxAttempts: 3})
 ```
+
+`CertPool(pem)` returns the pool `CATransport` trusts. Each call builds a fresh pool from the certificates in `pem` that parse, skips a block that does not, and adds no other anchor. With none it returns a nil pool and `ErrNoCertsInPEM`. Check that error before you set `RootCAs`, because a nil `RootCAs` trusts the system roots. Use it when you build a `tls.Config` of your own, for example to present a client certificate, and keep TLS 1.2 as the minimum and verification on, as `CATransport` does.
 
 `Transport()` returns a new transport built the same way, with no proxy unless you pass `WithProxy`, for you to change, for example to set a per-attempt `ResponseHeaderTimeout` or `MaxIdleConnsPerHost`, without changing every other client in the process.
 

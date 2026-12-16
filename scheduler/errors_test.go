@@ -228,7 +228,7 @@ type putFails struct {
 
 func (s *putFails) Put(context.Context, scheduler.Record) error { return s.err }
 
-func TestUnknownErrnoOmitsItsNumber(t *testing.T) {
+func TestUnknownErrnoLogsGosText(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		lines := &logLines{}
 		inner := memstore.New()
@@ -249,11 +249,8 @@ func TestUnknownErrnoOmitsItsNumber(t *testing.T) {
 			t.Fatalf("ERROR lines = %q, want one reporting the record the store refused", lines.text(slog.LevelError))
 		}
 		for _, l := range wrote {
-			if !strings.Contains(l, "reason=operating system error") {
-				t.Errorf("ERROR line %q, want reason=%q for an errno this package does not name", l, "operating system error")
-			}
-			if strings.Contains(l, "7654321") {
-				t.Errorf("ERROR line %q, must not render the store's errno number", l)
+			if !strings.Contains(l, "reason=errno 7654321") {
+				t.Errorf("ERROR line %q, want reason=%q for an errno Go does not name", l, "errno 7654321")
 			}
 		}
 	})

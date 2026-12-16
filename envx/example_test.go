@@ -68,5 +68,5 @@ func ExampleSource_Secret() {
 	fmt.Println(err)
 	// Output:
 	// true
-	// secret AUTH_TOKEN from AUTH_TOKEN_FILE: secret file path is blank
+	// secret AUTH_TOKEN from AUTH_TOKEN_FILE: secret file path is blank; set AUTH_TOKEN_FILE to the secret file's path, or unset it to use AUTH_TOKEN
 }

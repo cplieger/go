@@ -1,6 +1,34 @@
 # Upgrading
 
-This page lists, newest first, what each release of scheduler asks you to change. A release not listed here needs no change on your side.
+This page lists, newest first, each change of scheduler that asks you to make an edit, and the edit. A section is named by its change, not by a release. To read the steps between the version you pin and the one you move to, run `git diff scheduler/<old tag>..scheduler/<new tag> -- scheduler/docs/migrating.md` in a clone of cplieger/go; a change not listed asks nothing of you.
+
+## SlotFile refuses a payload past 64 KiB and gives its function a copy
+
+`SlotFile.Mutate` now hands its function its own copy of the bytes, so an edit made in place and returned is written. Before, that edit compared equal to the bytes read and was dropped. A payload holds at most 64 KiB: a file past the cap fails the read and a return past it fails the write, both with an `*Error` matching `syscall.EFBIG`, and the file stays as it was. Before, the read kept only the first 64 KiB of the file and the write stored the whole return. `ReadHolder` and `Stamp.Last` likewise answer unknown for a file longer than the line they write, where they used to parse its start. Make these edits:
+
+1. Before upgrading, stop every process that uses a slot whose file is over 64 KiB, and rewrite that file in the payload format you move to.
+2. Where your function can return more than 64 KiB, keep the payload under the cap, for example by storing the data in a file of its own and keeping its name in the slot.
+
+## Errors answer no path
+
+`scheduler.Error` and `trigger.Error` no longer have a `Path()` method. A `TryLock`, `SlotFile.Mutate` or `Stamp.Record` failure still wraps the operating system's error whole, so `errors.As` to the `*fs.PathError` reaches the path you passed. An `Exclusive` failure on its lock or queue file now names the file in its message, as in `scheduler: open lock file cycle.lock: no such file or directory`, and its cause is the errno alone: `errors.Is(err, fs.ErrNotExist)` and `errors.Is(err, syscall.ENOENT)` still match, and `errors.As` finds no `*fs.PathError`. A `trigger.Submit` failure still wraps the `*net.OpError`, whose address is the socket path you passed. Make these edits:
+
+1. Replace each call to `Path()` on a `*scheduler.Error` or a `*trigger.Error` with the path you passed to the call that failed. For an `Exclusive`, that is `filepath.Join(dir, scheduler.ExclusiveLockName)` or `filepath.Join(dir, scheduler.ExclusiveQueueName)`.
+2. Change a test that matches an `Exclusive` file error's whole text to the new text, which names the file after the operation.
+3. Where you match a `Command.Start` failure with `errors.As` to an `*fs.PathError`, match `errors.Is` against the errno or `fs.ErrNotExist` instead. `Start` now answers an `*Error` with the operation `start command` whose cause is the errno, since the path `os/exec` found through `PATH` is not one you passed. A command not found still matches `exec.ErrNotFound` with `errors.Is`, one found only through a relative `PATH` entry still matches `exec.ErrDot`, and the context's own end is still its error.
+
+## Errno reasons read Go's own text and panic stacks list base names
+
+The operating system's reason in an `*Error` message, a `*trigger.Error` message and a log line's `reason` is now Go's own text for the errno, read through `slogx.Reason`. On Linux, every errno scheduler named before reads the same. An errno it did not name read `operating system error` and now reads Go's text: `no such device or address` for ENXIO, for example, and `errno N` with N in decimal for a number Go has no name for either.
+
+On other systems some named errnos now read the system's own wording in place of the Linux text. On macOS, ETIMEDOUT reads `operation timed out`, EBUSY `resource busy`, EDQUOT `disc quota exceeded`, ENODEV `operation not supported by device`, EXDEV `cross-device link`, ENOTCONN `socket is not connected` and EOPNOTSUPP `operation not supported on socket`. On FreeBSD, OpenBSD, NetBSD and DragonFly BSD, EBUSY reads `device busy`, and ENODEV, EXDEV and ENOTCONN read as on macOS. ETIMEDOUT reads `operation timed out` there except on NetBSD, and EDQUOT reads `disc quota exceeded` except on OpenBSD. ENOTSUP reads `not supported` on OpenBSD and NetBSD. For trigger on Windows, ENOENT and ENOTDIR read the system's message, and a number Go has no name for reads `winapi error #N`.
+
+The `stack` attribute of the `job panicked` line, from slogx v1.2.0-dev.6's `PanicAttrs`, is now one `function file:line` line per frame. The file is its base name only, and frames of the Go runtime are left out.
+
+Make these edits:
+
+1. Change a log query, alert or test that matches `operating system error` to match the errno's own text, or `errno N`, N being the number in decimal. On macOS, a BSD or Windows, also change one that matches the old Linux text of an errno listed above to match its new text.
+2. Change a log query that matches a directory prefix in `stack` to match the file's base name.
 
 ## Upgrading to v3.0.0-dev.14
 
@@ -49,14 +77,14 @@ The executor's `job panicked` ERROR line now carries `slogx.PanicAttrs`'s attrib
 
 Two further changes ask for no edit. `Run` dispatches no job of any kind admitted before that read answers, so a job started before `Run` runs only after the read. And `Daily(hour, minute, loc)` is new, a cadence at a wall-clock time in `loc` for both `Schedule` and `RunLoop`: its `==` compares the location pointer, and each `time.LoadLocation` call answers a new one, so load each zone once, or a `Schedule` with another copy of the zone counts as a cadence change.
 
-## Upgrading to v3.0.0
+## The module moves to scheduler/v3 and its errors carry no path
 
-This page is the upgrade record for the release. Work through the whole list below before you move. The release notes name the steps that stop a build, and the rest change the shape of log lines and what a call answers.
+These are the edits to move from scheduler/v2. Work through the whole list before you move. The release notes name the steps that stop a build, and the rest change the shape of log lines and what a call answers.
 
 1. The module path is now `github.com/cplieger/go/scheduler/v3`. Run `go get github.com/cplieger/go/scheduler/v3@latest`, then change every import from `/v2` to `/v3`, the `trigger` and `schedulertest` packages included. The module stays in the same directory of the repository, so no other path changes.
 2. `WithRedactedValue` is removed with no replacement. Delete every call, whether it passed `true` or `false`. The option defaulted to `false` in `scheduler/v2.0.0`, so that release echoed the raw interval value in its fallback warning by default, not only for a caller who asked for it. `ParseInterval` warnings never log the supplied value now, the clamp warning included, which names the field and the bound it applied. Your warning lines change shape even if you never called the option.
-3. A `TryLock`, `SlotFile.Mutate`, `Stamp.Record` or `Exclusive` run that fails on a file operation returns an `*Error`. Its message names the operation and the operating system's reason, never the file's path. Read the path with `Error.Path()`. It is a method because a field would render itself in a JSON log record. `errors.Is` and `errors.As` still reach the cause.
-4. A `trigger.Submit` that fails on the socket transport returns a `*trigger.Error` whose message names no socket path. `errors.Is` against `ErrUnreachable`, `ErrSend` and `ErrConnectionLost` still matches, and `Error.Path()` answers the socket path. It is a method because a field would render itself in a JSON log record.
+3. A `TryLock`, `SlotFile.Mutate`, `Stamp.Record` or `Exclusive` run that fails on a file operation returns an `*Error`. Its message names the operation and the operating system's reason, never the file's path. Read the path with `Error.Path()`, until the change "Errors answer no path" removes it. It is a method because a field would render itself in a JSON log record. `errors.Is` and `errors.As` still reach the cause.
+4. A `trigger.Submit` that fails on the socket transport returns a `*trigger.Error` whose message names no socket path. `errors.Is` against `ErrUnreachable`, `ErrSend` and `ErrConnectionLost` still matches, and `Error.Path()` answers the socket path, until the change "Errors answer no path" removes it. It is a method because a field would render itself in a JSON log record.
 5. When a run panics under `trigger.Execute`, `Execute` now panics with a `*trigger.PanicError` whose message is fixed. A caller that recovers reads the run's own panic value with `PanicError.Value()`. It is a method because a field would render itself in a JSON log record.
 6. The executor's `job panicked` ERROR line no longer carries the panic value or the raw stack. It carries the job's id and a `frames` attribute, one entry per frame. Each entry holds a function name, a file name and a line number. Frame argument words are gone, because a numeric credential passed to a helper appeared there in hexadecimal.
 7. `Exclusive`'s log lines no longer carry `dir`. Tell instances apart with `slog.With` on the logger you inject.

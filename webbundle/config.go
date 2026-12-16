@@ -70,19 +70,19 @@ func newBuild(c *Config) (*build, error) {
 	}
 	out, err := filepath.Abs(c.Out)
 	if err != nil {
-		return nil, fmt.Errorf("webbundle: Config.Out: %w", err)
+		return nil, fmt.Errorf("webbundle: Config.Out: %w", osErr(err))
 	}
 	if info, lerr := os.Lstat(out); lerr == nil && !info.IsDir() {
-		return nil, fmt.Errorf("webbundle: Config.Out %q is not a directory", c.Out)
+		return nil, errors.New("webbundle: Config.Out is not a directory")
 	}
 	if out, err = resolveExisting(out); err != nil {
-		return nil, fmt.Errorf("webbundle: Config.Out: %w", err)
+		return nil, fmt.Errorf("webbundle: Config.Out: %w", osErr(err))
 	}
 	if filepath.Dir(out) == out {
-		return nil, fmt.Errorf("webbundle: Config.Out %q is the root of its volume; Build clears Out, so it is a directory of its own", c.Out)
+		return nil, errors.New("webbundle: Config.Out is the root of its volume; Build clears Out, so it is a directory of its own")
 	}
 	if overlap(src, out) {
-		return nil, fmt.Errorf("webbundle: Config.Out %q and Config.Src %q overlap; Build clears Out, so it sits beside Src", c.Out, c.Src)
+		return nil, errors.New("webbundle: Config.Out and Config.Src overlap; Build clears Out, so it sits beside Src")
 	}
 	b := &build{
 		src:        src,
@@ -121,14 +121,20 @@ func newBuild(c *Config) (*build, error) {
 func srcDir(field, name string) (string, error) {
 	abs, err := filepath.Abs(name)
 	if err != nil {
-		return "", fmt.Errorf("webbundle: %s: %w", field, err)
+		return "", fmt.Errorf("webbundle: %s: %w", field, osErr(err))
 	}
-	if info, serr := os.Stat(abs); serr != nil || !info.IsDir() {
-		return "", fmt.Errorf("webbundle: %s %q is not a directory", field, name)
+	info, err := os.Stat(abs)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return "", fmt.Errorf("webbundle: %s does not exist", field)
+	case err != nil:
+		return "", fmt.Errorf("webbundle: %s: %w", field, osErr(err))
+	case !info.IsDir():
+		return "", fmt.Errorf("webbundle: %s is not a directory", field)
 	}
 	resolved, err := filepath.EvalSymlinks(abs)
 	if err != nil {
-		return "", fmt.Errorf("webbundle: %s: %w", field, err)
+		return "", fmt.Errorf("webbundle: %s: %w", field, osErr(err))
 	}
 	return resolved, nil
 }
@@ -231,7 +237,7 @@ func (b *build) checkEntries(entries []Entry) error {
 func checkPrecache(entries []Entry) error {
 	for _, e := range entries {
 		if e.Precache && e.URL != precacheURL {
-			return fmt.Errorf("webbundle: %s entry %q at URL %q has Precache; the precache entry is a classic entry at URL %q, the URL ui's controller registers", e.Kind, e.Name, e.URL, precacheURL)
+			return fmt.Errorf("webbundle: %s entry %q has Precache; the precache entry is a classic entry at URL %q, the URL ui's controller registers", e.Kind, e.Name, precacheURL)
 		}
 	}
 	return nil
@@ -245,21 +251,21 @@ func checkPrecache(entries []Entry) error {
 func checkEntryURLs(entries []Entry) error {
 	taken := map[string]string{}
 	for _, e := range entries {
-		taken[strings.ToLower(logicalPath(&e))] = fmt.Sprintf("%s entry %q", e.Kind, e.Name)
+		taken[strings.ToLower(logicalPath(&e))] = fmt.Sprintf("the logical path of %s entry %q", e.Kind, e.Name)
 	}
 	for _, e := range entries {
 		if e.URL == "" {
 			continue
 		}
 		if e.Kind != Classic {
-			return fmt.Errorf("webbundle: %s entry %q has URL %q; only a classic entry, a script with its whole closure, is written at a URL of its own", e.Kind, e.Name, e.URL)
+			return fmt.Errorf("webbundle: %s entry %q has a URL; only a classic entry, a script with its whole closure, is written at a URL of its own", e.Kind, e.Name)
 		}
 		if !rootScriptURL(e.URL) {
-			return fmt.Errorf("webbundle: classic entry %q has URL %q; a URL is \"/<file>.js\" at the root, the file name of ASCII letters, digits, '-', '.', '_' and '~', not starting with '.'", e.Name, e.URL)
+			return fmt.Errorf("webbundle: classic entry %q has a URL that is not \"/<file>.js\" at the root, the file name of ASCII letters, digits, '-', '.', '_' and '~', not starting with '.'", e.Name)
 		}
 		key := strings.ToLower(e.URL)
 		if other, ok := taken[key]; ok && key != strings.ToLower(logicalPath(&e)) {
-			return fmt.Errorf("webbundle: classic entry %q has URL %q, which is also %s", e.Name, e.URL, other)
+			return fmt.Errorf("webbundle: classic entry %q has a URL that is, ignoring case, %s", e.Name, other)
 		}
 		taken[key] = fmt.Sprintf("the URL of classic entry %q", e.Name)
 	}
@@ -397,17 +403,17 @@ func (b *build) srcFile(what, name string) (string, error) {
 	case errors.Is(err, fs.ErrNotExist):
 		return "", fmt.Errorf("webbundle: %s %s does not exist under Src", what, name)
 	case err != nil:
-		return "", fmt.Errorf("webbundle: %s %s: %w", what, name, err)
+		return "", fmt.Errorf("webbundle: %s %s: %w", what, name, osErr(err))
 	case !info.Mode().IsRegular():
 		return "", fmt.Errorf("webbundle: %s %s is not a regular file", what, name)
 	}
 	resolved, err := filepath.EvalSymlinks(full)
 	if err != nil {
-		return "", fmt.Errorf("webbundle: %s %s: %w", what, name, err)
+		return "", fmt.Errorf("webbundle: %s %s: %w", what, name, osErr(err))
 	}
 	rel, err := filepath.Rel(b.src, resolved)
 	if err != nil || !filepath.IsLocal(rel) {
-		return "", fmt.Errorf("webbundle: %s %s is a link to %s, outside Src", what, name, resolved)
+		return "", fmt.Errorf("webbundle: %s %s is a link to %s, outside Src", what, name, fromDir(b.src, resolved))
 	}
 	return filepath.ToSlash(rel), nil
 }

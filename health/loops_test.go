@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -84,6 +85,7 @@ func TestLoopsAddMisuse(t *testing.T) {
 			if err == nil || lp != nil {
 				t.Errorf("Add = %v, %v; want nil and an error", lp, err)
 			}
+			sameRefusal(t, err, newLoops(t), LoopSpec{ID: c.id, Lease: c.lease})
 		})
 	}
 	t.Run("id taken", func(t *testing.T) {
@@ -91,9 +93,11 @@ func TestLoopsAddMisuse(t *testing.T) {
 		if _, err := l.Add("sweep_2", ok); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := l.Add("sweep_2", ok); err == nil {
+		_, err := l.Add("sweep_2", ok)
+		if err == nil {
 			t.Error("a second Add of one id was accepted")
 		}
+		sameRefusal(t, err, l, LoopSpec{ID: "sweep_2", Lease: ok})
 	})
 	t.Run("after Run and a second Run", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
@@ -106,8 +110,13 @@ func TestLoopsAddMisuse(t *testing.T) {
 			done := make(chan error, 1)
 			go func() { done <- l.Run(ctx) }()
 			synctest.Wait()
-			if _, err := l.Add("late", ok); err == nil {
+			_, err = l.Add("late", ok)
+			if err == nil {
 				t.Error("an Add after Run was accepted")
+			}
+			sameRefusal(t, err, l, LoopSpec{ID: "late", Lease: ok})
+			if _, err := l.AddAll(); err == nil {
+				t.Error("an AddAll of zero specs after Run was accepted")
 			}
 			if err := l.Run(ctx); err == nil || errors.Is(err, context.Canceled) {
 				t.Errorf("second Run = %v, want its refusal", err)
@@ -124,6 +133,94 @@ func TestLoopsAddMisuse(t *testing.T) {
 			}
 		})
 	})
+}
+
+// sameRefusal checks that AddAll of the one spec on l refuses it with Add's
+// error, addErr.
+func sameRefusal(t *testing.T, addErr error, l *Loops, sp LoopSpec) {
+	t.Helper()
+	loops, err := l.AddAll(sp)
+	if err == nil || loops != nil {
+		t.Errorf("AddAll = %v, %v; want nil and an error", loops, err)
+		return
+	}
+	if addErr == nil || err.Error() != addErr.Error() {
+		t.Errorf("AddAll refused with %q, Add with %v; want the same error", err, addErr)
+	}
+}
+
+func TestLoopsAddAll(t *testing.T) {
+	l, err := NewLoops(NewStatus(WithLogger(discard)), LoopsOptions{Logger: discard})
+	if err != nil {
+		t.Fatal(err)
+	}
+	none, err := l.AddAll()
+	if err != nil || len(none) != 0 {
+		t.Errorf("AddAll() = %v, %v; want no loops and no error", none, err)
+	}
+	first, err := l.Add("first", Lease{Interval: time.Second, Cycles: 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	loops, err := l.AddAll(
+		LoopSpec{ID: "sync", Lease: Lease{Interval: time.Second, Cycles: 3}},
+		LoopSpec{ID: "import", Lease: Lease{Interval: time.Second, Floor: time.Minute}},
+		LoopSpec{ID: "sweep", Lease: Lease{Interval: 2 * time.Second, Cycles: 2}},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []struct {
+		id    string
+		lease time.Duration
+	}{{"sync", 3 * time.Second}, {"import", time.Minute}, {"sweep", 4 * time.Second}}
+	if len(loops) != len(want) {
+		t.Fatalf("AddAll returned %d loops, want %d", len(loops), len(want))
+	}
+	for i, w := range want {
+		if loops[i].id != w.id || loops[i].lease != w.lease {
+			t.Errorf("loop %d = %s with lease %v, want %s with %v", i, loops[i].id, loops[i].lease, w.id, w.lease)
+		}
+	}
+	if got := append([]*Loop{first}, loops...); !slices.Equal(l.loops, got) {
+		t.Errorf("registered loops = %v, want Add's then AddAll's in spec order", l.loops)
+	}
+}
+
+func TestLoopsAddAllRefusesTheWholeBatch(t *testing.T) {
+	ok := Lease{Interval: time.Second, Cycles: 3}
+	cases := []struct {
+		name  string
+		specs []LoopSpec
+	}{
+		{name: "an id already taken", specs: []LoopSpec{{ID: "a", Lease: ok}, {ID: "held", Lease: ok}, {ID: "b", Lease: ok}}},
+		{name: "an id repeated in the batch", specs: []LoopSpec{{ID: "a", Lease: ok}, {ID: "b", Lease: ok}, {ID: "a", Lease: ok}}},
+		{name: "an id outside the grammar", specs: []LoopSpec{{ID: "a", Lease: ok}, {ID: "Bad-id", Lease: ok}, {ID: "b", Lease: ok}}},
+		{name: "a lease Add refuses", specs: []LoopSpec{{ID: "a", Lease: ok}, {ID: "b", Lease: ok}, {ID: "c"}}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			l, err := NewLoops(NewStatus(WithLogger(discard)), LoopsOptions{Logger: discard})
+			if err != nil {
+				t.Fatal(err)
+			}
+			held, err := l.Add("held", ok)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if loops, err := l.AddAll(c.specs...); err == nil || loops != nil {
+				t.Errorf("AddAll = %v, %v; want nil and an error", loops, err)
+			}
+			if len(l.loops) != 1 || l.loops[0] != held || len(l.ids) != 1 {
+				t.Errorf("after the refusal: loops %v, ids %v; want only held", l.loops, l.ids)
+			}
+			for _, id := range []string{"a", "b"} {
+				if _, err := l.Add(id, ok); err != nil {
+					t.Errorf("Add(%s) after the refused batch = %v, want it free", id, err)
+				}
+			}
+		})
+	}
 }
 
 func TestLoopsVerdict(t *testing.T) {
@@ -349,8 +446,15 @@ func TestLoopsRunKeepsABeatFromItsStart(t *testing.T) {
 		return t0
 	}
 	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	go func() { _ = l.Run(ctx) }()
+	ran := make(chan struct{})
+	go func() {
+		_ = l.Run(ctx)
+		close(ran)
+	}()
+	t.Cleanup(func() { // before useClock's restores now: cleanups run last first
+		cancel()
+		waitClosed(t, ran, "Run did not return after its context ended")
+	})
 	for deadline := time.Now().Add(5 * time.Second); !st.Healthy() && time.Now().Before(deadline); {
 		time.Sleep(time.Millisecond)
 	}

@@ -62,12 +62,8 @@ func TestSubmit_DaemonUnreachable(t *testing.T) {
 	if err != nil && strings.Contains(err.Error(), sock) {
 		t.Errorf("Submit() error = %q, must not render the socket path", err)
 	}
-	te, ok := errors.AsType[*Error](err)
-	if !ok {
+	if _, ok := errors.AsType[*Error](err); !ok {
 		t.Fatalf("Submit() error %v is not an *Error", err)
-	}
-	if te.Path() != sock {
-		t.Errorf("Error.Path() = %q, want %q", te.Path(), sock)
 	}
 	if _, ok := errors.AsType[*net.OpError](err); !ok {
 		t.Errorf("Submit() error %v, want the *net.OpError cause reachable", err)
@@ -80,10 +76,7 @@ func TestSubmit_DaemonUnreachable(t *testing.T) {
 // TestAwaitDone_StreamHandling pins what the client does with a stream that
 // ends before the done event: the daemon died or was stopped mid-run, so
 // awaitDone returns ErrConnectionLost and the trigger reports a failed job
-// instead of a false success. It also pins the read-event arm's diagnostic,
-// the arm the dial arm's TestSubmit_DaemonUnreachable does not reach: the
-// socket is reachable through Error.Path() and no part of the message
-// renders it.
+// instead of a false success, as an *Error.
 func TestAwaitDone_StreamHandling(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -101,20 +94,12 @@ func TestAwaitDone_StreamHandling(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			sock := testSocketPath(t)
-			_, err := awaitDone(t.Context(), sock, json.NewDecoder(strings.NewReader(tt.stream)), nil)
+			_, err := awaitDone(t.Context(), json.NewDecoder(strings.NewReader(tt.stream)), nil)
 			if !errors.Is(err, ErrConnectionLost) {
 				t.Errorf("awaitDone(%q) error = %v, want %v", tt.stream, err, ErrConnectionLost)
 			}
-			if err != nil && strings.Contains(err.Error(), sock) {
-				t.Errorf("awaitDone(%q) error = %q, must not render the socket path", tt.stream, err)
-			}
-			te, ok := errors.AsType[*Error](err)
-			if !ok {
+			if _, ok := errors.AsType[*Error](err); !ok {
 				t.Fatalf("awaitDone(%q) error %v is not an *Error", tt.stream, err)
-			}
-			if te.Path() != sock {
-				t.Errorf("awaitDone(%q) Error.Path() = %q, want %q", tt.stream, te.Path(), sock)
 			}
 		})
 	}
@@ -131,7 +116,7 @@ func TestAwaitDone_UnknownEventIsNotLogged(t *testing.T) {
 	const marker = "tenant42-marker"
 	stream := `{"event":"queued"}` + "\n" + `{"event":"` + marker + `"}` + "\n" + `{"event":"done","ok":true}` + "\n"
 
-	final, err := awaitDone(t.Context(), "", json.NewDecoder(strings.NewReader(stream)), nil)
+	final, err := awaitDone(t.Context(), json.NewDecoder(strings.NewReader(stream)), nil)
 	if err != nil {
 		t.Fatalf("awaitDone(%q) error = %v, want nil", stream, err)
 	}
@@ -285,9 +270,10 @@ func TestSubmit_CancelledSendReportsTheCancellation(t *testing.T) {
 }
 
 // TestErrorRendersNoPath pins where the socket path sits, not only what the
-// message says: the operand behind Path() and the cause behind Unwrap, so no
-// rendering of the struct reaches either. The cause is a real DialContext
-// failure, the one Submit classifies, whose *net.OpError carries the address.
+// message says: the cause behind Unwrap, so no rendering of the struct
+// reaches it. The cause is a real DialContext failure, the one Submit
+// classifies, whose *net.OpError carries the address the caller passed and
+// stays whole.
 func TestErrorRendersNoPath(t *testing.T) {
 	t.Parallel()
 	const sock = "/run/scheduler/tok3n-abc123/trigger.sock"
@@ -295,7 +281,7 @@ func TestErrorRendersNoPath(t *testing.T) {
 	if dialErr == nil {
 		t.Fatalf("dial %q succeeded, want the failure Submit classifies", sock)
 	}
-	err := classify(t.Context(), ErrUnreachable, "dial", sock, dialErr)
+	err := classify(t.Context(), ErrUnreachable, "dial", dialErr)
 	te, ok := errors.AsType[*Error](err)
 	if !ok {
 		t.Fatalf("classify answered %v, want an *Error", err)
@@ -311,9 +297,6 @@ func TestErrorRendersNoPath(t *testing.T) {
 	slog.New(slog.NewJSONHandler(&buf, nil)).Error("submit failed", "err", *te)
 	if strings.Contains(buf.String(), sock) {
 		t.Errorf("log record %s, must not render the socket path", buf.String())
-	}
-	if te.Path() != sock {
-		t.Errorf("Error.Path() = %q, want %q", te.Path(), sock)
 	}
 	if oe, ok := errors.AsType[*net.OpError](err); !ok || oe != dialErr {
 		t.Errorf("errors.As to *net.OpError = (%v, %v), want the dial failure classify was given", oe, ok)

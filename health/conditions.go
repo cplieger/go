@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -203,12 +204,14 @@ type Code struct {
 // tests, its metric series, its API's code row and its client's enum read.
 type Codes []Code
 
-// Names returns the code names in list order. An app with a generated client
-// returns it from its code type's Values method.
+// Names returns the code names in list order, a repeated name once. An app
+// with a generated client returns it from its code type's Values method.
 func (cs Codes) Names() []string {
 	names := make([]string, 0, len(cs))
 	for _, c := range cs {
-		names = append(names, c.Name)
+		if !slices.Contains(names, c.Name) {
+			names = append(names, c.Name)
+		}
 	}
 	return names
 }
@@ -222,23 +225,24 @@ var unitSuffixes = map[string]FactKind{
 	"_at":    FactInstant,
 }
 
-// Validate checks the list itself: names unique and snake case, a known
-// Level and a Meaning on every code, and on every fact a snake-case name
-// unique in its code, a known Kind, the unit suffix of that kind, a Meaning,
-// and Values only on a text fact. It returns every problem joined, each
-// naming the code's position and name; nil means the list is valid.
+// Validate checks the list itself: snake-case names, unique except a repeat
+// equal in every field to the earlier code, a known Level and a Meaning on
+// every code, and on every fact a snake-case name unique in its code, a known
+// Kind, that kind's unit suffix, a Meaning, and Values only on a text fact.
+// It returns every problem joined, each naming the code's position and name.
 func (cs Codes) Validate() error {
 	var errs []error
-	seen := make(map[string]bool, len(cs))
+	first := make(map[string]int, len(cs))
 	for i, c := range cs {
 		at := fmt.Sprintf("health: codes[%d] %q", i, c.Name)
 		if !snakeCase(c.Name) {
 			errs = append(errs, fmt.Errorf("%s: name is not snake case", at))
 		}
-		if seen[c.Name] {
-			errs = append(errs, fmt.Errorf("%s: name repeats an earlier code", at))
+		if j, ok := first[c.Name]; !ok {
+			first[c.Name] = i
+		} else if !reflect.DeepEqual(cs[j], c) {
+			errs = append(errs, fmt.Errorf("%s: name repeats an earlier code, codes[%d], with different fields", at, j))
 		}
-		seen[c.Name] = true
 		if c.Level != LevelProblem && c.Level != LevelWarning {
 			errs = append(errs, fmt.Errorf("%s: level is neither problem nor warning", at))
 		}
@@ -304,13 +308,12 @@ func snakeCase(s string) bool {
 	return true
 }
 
-// Check holds one derived condition to its code: the code is in the list,
-// ID is set exactly when the code has a Subject, Level is the code's, Since
-// is set and Seen is zero unless the code sets Code.Seen, both in UTC with
-// whole seconds, and the facts are exactly the declared ones (an Optional one
-// may be absent), each of its kind and a text fact inside its Values. It
-// returns every problem joined, naming the code and the fact, never a value.
-// An app's derive tests run every condition they produce through Check.
+// Check holds one derived condition to its code: the code is listed, ID is
+// set exactly when the code has a Subject and is then a ValidID, Level is the
+// code's, Since is set and Seen zero unless Code.Seen, both UTC whole seconds,
+// and the facts are exactly the declared ones (an Optional one may be
+// absent), each of its kind and inside its Values. It returns every problem joined, naming the code and the fact,
+// never an ID or a value. An app's derive tests run each condition through it.
 func (cs Codes) Check(c Condition) error { //nolint:gocritic // hugeParam: a value lets a test check a condition literal inline
 	i := slices.IndexFunc(cs, func(code Code) bool { return code.Name == c.Code })
 	if i < 0 {
@@ -319,8 +322,11 @@ func (cs Codes) Check(c Condition) error { //nolint:gocritic // hugeParam: a val
 	code := cs[i]
 	at := fmt.Sprintf("health: condition %q", c.Code)
 	var errs []error
-	if (code.Subject == "") != (c.ID == "") {
+	switch {
+	case (code.Subject == "") != (c.ID == ""):
 		errs = append(errs, fmt.Errorf("%s: id must be set exactly when the code has a subject", at))
+	case c.ID != "" && !ValidID(c.ID):
+		errs = append(errs, fmt.Errorf("%s: id is not %s", at, idGrammar))
 	}
 	if c.Level != code.Level {
 		errs = append(errs, fmt.Errorf("%s: level is not the code's level %s", at, code.Level))

@@ -83,7 +83,7 @@ if err != nil {
 ```
 
 - `New` checks the whole configuration and answers every problem at once, wrapping `ErrConfig`. It reads nothing from the store, so it never fails for a store, key or network reason.
-- `New` adds toast's six loops to `Loops`: `toast_delivery`, `toast_sender_1` to `toast_sender_4` and `toast_calendar`. Each comes with its own freshness lease, so your app restates none. `Loops.Add` refuses a loop once `Loops.Run` has begun, or an id added twice, so `New` answers `ErrConfig` when it runs after `Loops.Run` or twice on one `Loops`. A `New` that fails on any other configuration error adds no loop, so a fixed configuration's `New` on the same `Loops` succeeds.
+- `New` adds toast's six loops to `Loops`: `toast_delivery`, `toast_sender_1` to `toast_sender_4` and `toast_calendar`. Each comes with its own freshness lease, so your app restates none. `New` adds them in one `Loops.AddAll`, which refuses every loop once `Loops.Run` has begun or when one id is already taken, so `New` answers `ErrConfig` when it runs after `Loops.Run` or twice on one `Loops`. A `New` that fails for any reason leaves `Loops` untouched, so after a configuration error a fixed configuration's `New` on the same `Loops` succeeds.
 - Set `Muted` when your app lets a person mute an item, `FilterValues` when your table declares filters, and `Members` when it declares a `RuleRole` kind.
 - A function in `Config` may run on toast's goroutines or on the caller's, and `Members` runs inside the caller's transaction. None may block on the network or open a write transaction on your app's store.
 - `Push.Contact` is an `https:` or `mailto:` address push services can reach you at. `Push.Proxy` picks the outbound proxy for each push. Build it from your validated `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY`. `New` answers `ErrConfig` for a `Contact` webpush refuses, and in a process started with `GODEBUG=fips140=only`, where webpush cannot encrypt a push. Do not set `GODEBUG=http2debug=1` or `2`: net/http then logs each push's `Authorization` header and endpoint. webpush's [Limits](https://github.com/cplieger/go/tree/main/webpush#limits) section owns both.
@@ -110,7 +110,7 @@ go func() { errs <- svc.Run(ctx) }()
 - `Discontinue` ends every grant and moves both to the head, for a log that lost continuity.
 - `Reset` deletes every person's rows and makes a new push key pair, for a replaced accounts store.
 
-`VerifyProof` checks an `Installation-Proof` header against an account's installations and answers the installation it proves.
+`VerifyProof` checks an `Installation-Proof` header against an account's installations and answers the installation it proves. A header that proves none answers `""` with a nil error; a failed store read answers its error, so treat a non-nil error as a failed read, never as a refused proof.
 
 Call `MarkReady` once your first accounts-epoch comparison has committed. An app with no account events calls it once at start. Until then the reads, subscribes and rebinds answer `ErrStarting`, and no push is sent.
 

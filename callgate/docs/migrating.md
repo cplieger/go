@@ -1,6 +1,13 @@
 # Upgrading
 
-This page lists, newest first, what each breaking release of callgate changed and the edits an app makes for it. Do the edits of every release between your version and the new one, oldest first.
+This page lists, newest first, what each breaking change of callgate changed and the edits an app makes for it. To find the steps between your pin and the new one, run `git diff callgate/<your version>..callgate/<new version> -- callgate/docs/migrating.md` in a clone of cplieger/go, such as `git diff callgate/v1.0.0-dev.22..callgate/v1.0.0-dev.29 -- callgate/docs/migrating.md`, and do the edits it adds oldest first.
+
+## Upgrading to v1.0.0-dev.29
+
+A disable record says why the gate turned the credential off as a typed value: `Record.Reason` is a `DisableReason`, `DisableRefused` or `DisableRepeated`, in place of English text, and `Record.Status` is the HTTP status of the answer that turned it off, 0 when it had none. `State` carries both as `Disable` and `Status`, and `State.Status` also gives the refused answer's status during a `credential_wait`. Make these edits in order:
+
+1. In your `DisableStore`, keep `Reason` and `Status` as their own fields: `PutDisable` stores both and `Disables` returns both. Convert the records your store wrote before this release: keep `Fingerprint` and `At`, and set `Reason` to 0 or `DisableRefused` and `Status` to 0. A store that fails to decode an old record makes `Disables` fail, which refuses the gate's calls `upstream_credential_wait` and fails `Probe` and `Forget`. A converted record with `Reason` 0 still disables its credential, with `State.Disable` 0 and `State.Reason` "the credential was disabled", until a passing `Probe` or `Forget` deletes it.
+2. Where the app matched `State.Reason`'s text, switch on `State.Disable` and `State.Status`. `Reason` stays the row's display text and keeps its wording.
 
 ## Upgrading to v1.0.0-dev.22
 

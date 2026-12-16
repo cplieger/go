@@ -78,7 +78,12 @@ func NewCommandRunner(grace time.Duration) CommandRunner {
 	}
 }
 
-// Start starts the child in a new process group whose id is its pid.
+// Start starts the child in a new process group whose id is its pid. A
+// failure other than the context's own end is an *Error naming no path,
+// since the path os/exec resolved through PATH is not yours. Its cause is the
+// errno, or os/exec's *exec.Error naming the executable as you passed it, so
+// errors.Is matches exec.ErrNotFound for a command not found and exec.ErrDot
+// for one found only through a relative PATH entry.
 func (c *Command) Start() error {
 	var p pipes
 	// The child holds its own copies of its ends once it started.
@@ -98,7 +103,7 @@ func (c *Command) Start() error {
 	}
 	if err != nil {
 		closeFiles(p.parentEnds)
-		return err
+		return startFault(err)
 	}
 	c.pipeEnds, c.copies = p.parentEnds, make(chan error, len(p.copies))
 	for _, copyStream := range p.copies {

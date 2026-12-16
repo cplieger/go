@@ -45,15 +45,8 @@ func checkSurfaces(gate string, ss []ProtocolSurface, queryParams []string, forH
 func surfaceProblems(ss []ProtocolSurface, i int, queryParams []string, forHTTP bool) []string {
 	s := ss[i]
 	var out []string
-	switch {
-	case s.Prefix == "":
-		out = append(out, "has an empty Prefix")
-	case !strings.HasPrefix(s.Prefix, "/"):
-		out = append(out, fmt.Sprintf("Prefix %q does not start with /", s.Prefix))
-	case s.Prefix == "/":
-		out = append(out, `Prefix "/" matches no path`)
-	case path.Clean(s.Prefix) != s.Prefix || !decodesClean(s.Prefix):
-		out = append(out, fmt.Sprintf("Prefix %q is not a clean path, escaped or decoded", s.Prefix))
+	if p := prefixProblem(s.Prefix); p != "" {
+		out = append(out, p)
 	}
 	for j, o := range ss[:i] {
 		if s.Prefix != "" && o.Prefix != "" && (under(s.Prefix, o.Prefix) || under(o.Prefix, s.Prefix)) {
@@ -72,6 +65,24 @@ func surfaceProblems(ss []ProtocolSurface, i int, queryParams []string, forHTTP 
 		}
 	}
 	return out
+}
+
+// prefixProblem names what is wrong with a surface's prefix p, or "" when
+// nothing is.
+func prefixProblem(p string) string {
+	switch {
+	case p == "":
+		return "has an empty Prefix"
+	case !strings.HasPrefix(p, "/"):
+		return fmt.Sprintf("Prefix %q does not start with /", p)
+	case p == "/":
+		return `Prefix "/" matches no path`
+	case path.Clean(p) != p || !decodesClean(p):
+		return fmt.Sprintf("Prefix %q is not a clean path, escaped or decoded", p)
+	case escapesSeparator(p):
+		return fmt.Sprintf(`Prefix %q holds an encoded "/" or "\"`, p)
+	}
+	return ""
 }
 
 // decodesClean reports whether p's escapes are valid and its decoded form is
@@ -100,15 +111,18 @@ func surfaceMatch(ss []ProtocolSurface, u *url.URL) (int, bool) {
 	return 0, false
 }
 
-// surfaceHeaderMatch reports whether any of u's escaped, decoded and cleaned
-// path forms falls under a surface prefix. It is wider than surfaceMatch on
-// purpose, since the headers it decides fail wide and admission fails closed.
+// surfaceHeaderMatch reports whether any of u's spelled, escaped, decoded and
+// cleaned path forms falls under a surface prefix, as configured or decoded.
+// It is wider than surfaceMatch on purpose, since the headers it decides fail
+// wide and admission fails closed. It runs before any refusal, so a path Go
+// rebuilt, or one spelling an escape in another case, still gets the headers.
 func surfaceHeaderMatch(ss []ProtocolSurface, u *url.URL) bool {
 	escaped := u.EscapedPath()
-	forms := [...]string{escaped, u.Path, path.Clean(escaped), path.Clean(u.Path)}
+	forms := [...]string{escaped, u.RawPath, u.Path, path.Clean(escaped), path.Clean(u.RawPath), path.Clean(u.Path)}
 	for _, s := range ss {
+		decoded, _ := url.PathUnescape(s.Prefix) // checkSurfaces refused a prefix whose escapes are invalid
 		for _, f := range forms {
-			if under(f, s.Prefix) {
+			if under(f, s.Prefix) || under(f, decoded) {
 				return true
 			}
 		}

@@ -14,6 +14,7 @@ type cfg struct {
 	mkdirAll       bool
 	mkdirModeSet   bool
 	modeSet        bool
+	dataMode       bool
 	recursive      bool
 	repairOwnedDir bool
 	// logNames lets a log line carry the operation's names, set only where
@@ -97,21 +98,31 @@ func WithRecursive(recursive bool) SweepOption {
 	return sweepOption(func(c *cfg) { c.recursive = recursive })
 }
 
-// WithMode makes mode a guarantee: the staging file is created and proved
-// owner-only before any data is written, and the final file is proved to
-// hold mode, or the write fails matching ErrModeNotStored. Last call wins.
-//
-// Without it the file is ordinary: created like os.Create (0666 through the
-// umask and inherited ACLs) and never chmod'ed or checked. Pass it for any
-// file whose readers must be restricted. A zero mode would publish a file
-// nobody but root can read, so a write or probe given WithMode(0) returns
-// ErrInvalidArgument before creating anything, on every platform. On Windows
-// a write or probe given a nonzero mode returns ErrModeUnsupported before
-// creating anything.
+// WithMode makes mode a guarantee for a key or other restricted file: the
+// staging file has its inherited access-control entries dropped and is proved
+// owner-only, as CheckPrivateFile judges, before any data is written (else
+// ErrModeTooOpen), and the final file is proved to hold mode (else
+// ErrModeNotStored). Without it a file is created like os.Create and never
+// chmod'ed. WithMode(0) returns ErrInvalidArgument before creating anything;
+// on Windows a nonzero mode returns ErrModeUnsupported. It and WithDataMode
+// replace each other; the last call wins.
 func WithMode(mode os.FileMode) WriteOption {
 	return writeOption(func(c *cfg) {
-		c.mode = mode
-		c.modeSet = true
+		c.mode, c.modeSet, c.dataMode = mode, true, false
+	})
+}
+
+// WithDataMode writes a data file at mode without proving it: the staging
+// file is created at mode, keeps its inherited access-control entries and is
+// chmod'ed to mode again before the rename, and a mode the filesystem did not
+// store is no error. Result.Reach reports who besides the owner can reach the
+// published file, as CheckDataFile does. WithDataMode(0) returns
+// ErrInvalidArgument before creating anything; on Windows a nonzero mode
+// returns ErrModeUnsupported. It and WithMode replace each other; the last
+// call wins.
+func WithDataMode(mode os.FileMode) WriteOption {
+	return writeOption(func(c *cfg) {
+		c.mode, c.modeSet, c.dataMode = mode, true, true
 	})
 }
 
@@ -155,11 +166,14 @@ func (c *cfg) parentDirs() (mode os.FileMode, enforce, create bool) {
 	}
 }
 
-// writeOptionsErr refuses a zero WithMode or WithMkdirMode, then the two
-// mode options where the platform cannot honor them; it runs before an
-// operation creates anything.
+// writeOptionsErr refuses a zero WithMode, WithDataMode or WithMkdirMode,
+// then the mode options where the platform cannot honor them; it runs before
+// an operation creates anything.
 func (c *cfg) writeOptionsErr() error {
 	if c.modeSet && c.mode == 0 {
+		if c.dataMode {
+			return fmt.Errorf("%w: WithDataMode(0)", ErrInvalidArgument)
+		}
 		return fmt.Errorf("%w: WithMode(0)", ErrInvalidArgument)
 	}
 	if c.mkdirModeSet && c.mkdirMode == 0 {
@@ -169,7 +183,7 @@ func (c *cfg) writeOptionsErr() error {
 		return nil
 	}
 	if err := modesSupported(); err != nil {
-		return fmt.Errorf("%w: WithMode or WithMkdirMode given", err)
+		return fmt.Errorf("%w: WithMode, WithDataMode or WithMkdirMode given", err)
 	}
 	return nil
 }

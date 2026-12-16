@@ -1,12 +1,13 @@
 package coalesce
 
 import (
-	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"runtime"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -395,13 +396,13 @@ func TestDoPanic(t *testing.T) {
 						}
 						continue
 					}
-					if r.panicked == nil || r.panicked.Value != "fetch failed" || !bytes.Contains(r.panicked.Stack, []byte("TestDoPanic")) {
+					if r.panicked == nil || r.panicked.Value != "fetch failed" || !strings.Contains(r.panicked.Stack(), "TestDoPanic") {
 						t.Errorf("waiting caller %d = %+v; want a re-panic with fn's value and stack", i, r)
 					}
 				}
 				if n := o.count(); n != tc.orphans {
 					t.Errorf("orphan hook called %d times, want %d", n, tc.orphans)
-				} else if n > 0 && (o.keys[0] != "k" || o.panics[0].Value != "fetch failed" || !bytes.Contains(o.panics[0].Stack, []byte("TestDoPanic"))) {
+				} else if n > 0 && (o.keys[0] != "k" || o.panics[0].Value != "fetch failed" || !strings.Contains(o.panics[0].Stack(), "TestDoPanic")) {
 					t.Errorf("orphan hook got key %q, panic %v; want k and fn's panic with its stack", o.keys[0], o.panics[0].Value)
 				}
 				if n := runs.Load(); n != 1 {
@@ -416,8 +417,8 @@ func TestDoPanic(t *testing.T) {
 }
 
 func TestPanicErrorText(t *testing.T) {
-	p := &PanicError{Value: "fetch failed", Stack: []byte("goroutine 7")}
-	if s := p.Error(); !bytes.Contains([]byte(s), []byte("fetch failed")) || !bytes.Contains([]byte(s), []byte("goroutine 7")) {
+	p := &PanicError{Value: "fetch failed", Attrs: []slog.Attr{slog.String("panic_type", "string"), slog.String("stack", "main.f\n\tf.go:7\n")}}
+	if s := p.Error(); s != "fetch failed\n\nmain.f\n\tf.go:7\n" {
 		t.Errorf("Error() = %q; want the panic value and the stack", s)
 	}
 }

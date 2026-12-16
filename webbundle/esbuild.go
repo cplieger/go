@@ -125,13 +125,38 @@ func (r *built) entryFile(p string) (name string, body []byte, ok bool) {
 	return name, r.outputs[i].contents, true
 }
 
+// unlinkable are the characters esbuild writes unescaped in the URL of an
+// output it links, a chunk's import or an asset's url(), and a browser
+// sends as written, while httpserver.CanonicalPaths refuses them in a path.
+const unlinkable = "|^"
+
+// unlinked returns the first chunk or asset whose name holds one of
+// unlinkable, or "" for none. The file of an entry r.opts builds is no such link: Build
+// names it by the entry's name, an identifier, and BuildStyle only returns
+// its bytes. A dynamic import's chunk, which the metafile also gives an
+// entry point, is one.
+func (r *built) unlinked() string {
+	own := map[string]bool{}
+	for _, ep := range r.opts.EntryPointsAdvanced {
+		if name, ok := r.entries[path.Clean(ep.InputPath)]; ok {
+			own[name] = true
+		}
+	}
+	for _, o := range r.outputs {
+		if !own[o.path] && strings.ContainsAny(o.path, unlinkable) {
+			return o.path
+		}
+	}
+	return ""
+}
+
 // runBuild runs opts; style says whether its entries are stylesheets, since
 // a script build that emits CSS (a script importing a stylesheet) would ship
 // a file no shell links.
 func runBuild(opts *api.BuildOptions, what string, style bool) (built, error) {
 	r := api.Build(*opts)
 	if len(r.Errors) > 0 {
-		return built{}, fmt.Errorf("webbundle: %s: %s", what, messages(r.Errors))
+		return built{}, fmt.Errorf("webbundle: %s: %s", what, messages(r.Errors, opts.AbsWorkingDir, opts.Outdir))
 	}
 	b := built{opts: opts}
 	if err := json.Unmarshal([]byte(r.Metafile), &b.meta); err != nil {
@@ -140,7 +165,7 @@ func runBuild(opts *api.BuildOptions, what string, style bool) (built, error) {
 	for _, f := range r.OutputFiles {
 		rel, err := filepath.Rel(opts.Outdir, f.Path)
 		if err != nil || !filepath.IsLocal(rel) {
-			return built{}, fmt.Errorf("webbundle: %s: esbuild wrote %s, outside the tree", what, f.Path)
+			return built{}, fmt.Errorf("webbundle: %s: esbuild wrote %s, outside the tree", what, fromDir(opts.Outdir, f.Path))
 		}
 		rel = filepath.ToSlash(rel)
 		if !style && path.Ext(rel) == cssExt {
@@ -152,6 +177,9 @@ func runBuild(opts *api.BuildOptions, what string, style bool) (built, error) {
 	if b.entries, err = entryOutputs(&b.meta, opts, style); err != nil {
 		return built{}, fmt.Errorf("webbundle: %s: %w", what, err)
 	}
+	if p := b.unlinked(); p != "" {
+		return built{}, fmt.Errorf("webbundle: %s: esbuild wrote %s, whose name holds a '|' or '^': esbuild links it unescaped and httpserver.CanonicalPaths refuses that request path, so rename its source file", what, p)
+	}
 	if b.scripts, b.hollow, err = readOutputs(&b.meta, opts); err != nil {
 		return built{}, fmt.Errorf("webbundle: %s: %w", what, err)
 	}
@@ -162,7 +190,10 @@ func runBuild(opts *api.BuildOptions, what string, style bool) (built, error) {
 // tree.
 func treePath(opts *api.BuildOptions, out string) (string, error) {
 	rel, err := filepath.Rel(opts.Outdir, filepath.Join(opts.AbsWorkingDir, filepath.FromSlash(out)))
-	return filepath.ToSlash(rel), err
+	if err != nil {
+		return "", fmt.Errorf("esbuild's metafile names %s, on another volume than the tree", out)
+	}
+	return filepath.ToSlash(rel), nil
 }
 
 // readOutputs reads what each script output holds, and names in hollow
@@ -233,14 +264,36 @@ func entryOutputs(m *metafile, opts *api.BuildOptions, style bool) (map[string]s
 	return entries, nil
 }
 
-func messages(msgs []api.Message) string {
+// messages joins esbuild's msgs, naming a path under src by its path there
+// and one under out, "" for none, as Config.Out/<path>: esbuild names a
+// missing input and an output it cannot write by absolute path
+// (internal/bundler/bundler.go "Cannot read file: %s", pkg/api/api_impl.go
+// "Failed to write to output file").
+func messages(msgs []api.Message, src, out string) string {
+	sep := string(filepath.Separator)
+	pairs := []string{src + sep, ""}
+	if out != "" {
+		pairs = append(pairs, out+sep, "Config.Out/")
+	}
+	// The bare directories go after every dir+sep form, the longer first, so
+	// Src /w/a never rewrites part of Out /w/a-out.
+	bare := [][2]string{{src, "Src"}, {out, "Config.Out"}}
+	if len(out) > len(src) {
+		bare[0], bare[1] = bare[1], bare[0]
+	}
+	for _, b := range bare {
+		if b[0] != "" {
+			pairs = append(pairs, b[0], b[1])
+		}
+	}
+	scrub := strings.NewReplacer(pairs...)
 	lines := make([]string, 0, len(msgs))
 	for _, m := range msgs {
 		if l := m.Location; l != nil {
-			lines = append(lines, fmt.Sprintf("%s:%d:%d: %s", l.File, l.Line, l.Column+1, m.Text))
+			lines = append(lines, scrub.Replace(fmt.Sprintf("%s:%d:%d: %s", l.File, l.Line, l.Column+1, m.Text)))
 			continue
 		}
-		lines = append(lines, m.Text)
+		lines = append(lines, scrub.Replace(m.Text))
 	}
 	return strings.Join(lines, "; ")
 }

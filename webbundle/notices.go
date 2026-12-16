@@ -104,7 +104,7 @@ func writePackageNotices(t *tree, src string, pkgs packageRoots, written map[str
 	var index []string
 	for _, name := range slices.Sorted(maps.Keys(pkgs)) {
 		for _, root := range slices.Sorted(maps.Keys(pkgs[name])) {
-			version, notices, err := readNotices(name, filepath.Join(src, filepath.FromSlash(root)), pkgs[name][root])
+			version, notices, err := readNotices(name, src, root, pkgs[name][root])
 			if err != nil {
 				return nil, err
 			}
@@ -126,7 +126,7 @@ func ownNotices(src string, own map[string]bool) ([]notice, error) {
 	}
 	root, err := os.OpenRoot(src)
 	if err != nil {
-		return nil, fmt.Errorf("webbundle: notices under Src: %w", err)
+		return nil, fmt.Errorf("webbundle: notices under Src: %w", osErr(err))
 	}
 	defer root.Close()
 	dirs := noticeDirs{root: root, read: map[string][]notice{}}
@@ -158,7 +158,7 @@ func (n *noticeDirs) onPath(f string) (bool, error) {
 		found, ok := n.read[d]
 		if !ok {
 			var err error
-			if found, err = dirNotices(n.root, d); err != nil {
+			if found, err = dirNotices(n.root, ".", d); err != nil {
 				return false, err
 			}
 			n.read[d] = found
@@ -193,21 +193,22 @@ func writeVersionNotices(t *tree, dir string, notices []notice, written map[stri
 	return nil
 }
 
-// readNotices reads the version of the package name rooted at dir and the
-// notice files in each of dirs, refusing a package whose root has none.
-func readNotices(name, dir string, dirs map[string]bool) (string, []notice, error) {
-	root, err := os.OpenRoot(dir)
+// readNotices reads the version of the package name rooted at at, a slash
+// path under src, and the notice files in each of dirs, refusing a package
+// whose root has none.
+func readNotices(name, src, at string, dirs map[string]bool) (string, []notice, error) {
+	root, err := os.OpenRoot(filepath.Join(src, filepath.FromSlash(at)))
 	if err != nil {
-		return "", nil, fmt.Errorf("webbundle: notices of %s: %w", name, err)
+		return "", nil, fmt.Errorf("webbundle: notices of %s: %s: %w", name, at, osErr(err))
 	}
 	defer root.Close()
-	version, err := packageVersion(root, name)
+	version, err := packageVersion(root, name, at)
 	if err != nil {
 		return "", nil, err
 	}
 	var notices []notice
 	for _, d := range slices.Sorted(maps.Keys(dirs)) {
-		found, err := dirNotices(root, d)
+		found, err := dirNotices(root, at, d)
 		if err != nil {
 			return "", nil, fmt.Errorf("webbundle: notices of %s: %w", name, err)
 		}
@@ -219,11 +220,12 @@ func readNotices(name, dir string, dirs map[string]bool) (string, []notice, erro
 	return version, notices, nil
 }
 
-// dirNotices reads the notice files in dir, a slash path inside root.
-func dirNotices(root *os.Root, dir string) ([]notice, error) {
+// dirNotices reads the notice files in dir, a slash path inside root, whose
+// own path under Src is at; an error names its file by its path under Src.
+func dirNotices(root *os.Root, at, dir string) ([]notice, error) {
 	entries, err := fs.ReadDir(root.FS(), dir)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%s: %w", path.Join(at, dir), osErr(err))
 	}
 	var notices []notice
 	for _, e := range entries {
@@ -235,24 +237,24 @@ func dirNotices(root *os.Root, dir string) ([]notice, error) {
 		// it inside the package.
 		info, err := root.Stat(p)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%s: %w", path.Join(at, p), osErr(err))
 		}
 		if !info.Mode().IsRegular() {
 			continue
 		}
 		body, err := root.ReadFile(p)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%s: %w", path.Join(at, p), osErr(err))
 		}
 		notices = append(notices, notice{name: p, body: body})
 	}
 	return notices, nil
 }
 
-func packageVersion(root *os.Root, name string) (string, error) {
+func packageVersion(root *os.Root, name, at string) (string, error) {
 	raw, err := root.ReadFile("package.json")
 	if err != nil {
-		return "", fmt.Errorf("webbundle: bundled package %s: %w", name, err)
+		return "", fmt.Errorf("webbundle: bundled package %s: %s: %w", name, path.Join(at, "package.json"), osErr(err))
 	}
 	var pkg struct {
 		Version string `json:"version"`

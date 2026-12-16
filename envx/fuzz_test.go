@@ -6,12 +6,10 @@ import (
 	"log/slog"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
 	"time"
-	"unicode/utf8"
 )
 
 // silenceWarns installs a discard logger for fuzz iterations; the fuzz
@@ -38,17 +36,14 @@ func assertStrictErrorFixed(t *testing.T, err error, key Key, reasons ...string)
 }
 
 // FuzzKeyValidation checks Key's grammar against a regexp oracle: a getter
-// panics on exactly the strings [A-Za-z_][A-Za-z0-9_]* rejects. String is the
-// probe because it has no parse and no Warn. The panic message is checked as
-// properties, since it is capped at keyEchoMax: exact below the cap, and above
-// it bounded, a well-formed Go literal, valid UTF-8 and a true prefix of the key.
+// panics on exactly the strings [A-Za-z_][A-Za-z0-9_]* rejects, with the
+// message wantKeyPanic builds from the oracle, so no key ever reaches it.
+// String is the probe because it has no parse and no Warn.
 func FuzzKeyValidation(f *testing.F) {
 	for _, s := range []string{
 		"", "A", "_", "APP_PORT", "127.0.0.1:7681", "1PORT", "APP-KEY",
 		"app key", ":8080", "6h", "${APP}", "🚀", "a\x00b", "line\n", " PAD ",
-		// Over-cap keys whose quoted form a byte cut would break: a run of
-		// escapes (each byte renders as "\xNN", so the cap lands mid-escape),
-		// and multi-byte runes straddling the cap in all three widths.
+		// Long keys and multi-byte runes at a breaking byte.
 		strings.Repeat("\xff", 20),
 		strings.Repeat("a", 58) + "\u00e9" + "!",
 		strings.Repeat("a", 59) + "\u0c0b" + "!",
@@ -63,52 +58,19 @@ func FuzzKeyValidation(f *testing.F) {
 			r := recover()
 			if oracle.MatchString(s) {
 				if r != nil {
-					t.Fatalf("String(%q) panicked on a valid name: %v", s, r)
+					t.Fatalf("String of a valid %d-byte name panicked (%T)", len(s), r)
 				}
 				return
 			}
 			if r == nil {
-				t.Fatalf("String(%q) did not panic on an invalid name", s)
+				t.Fatalf("String of an invalid %d-byte key did not panic", len(s))
 			}
 			msg, ok := r.(string)
 			if !ok {
-				t.Fatalf("panic value = %v (%T), want a string message", r, r)
+				t.Fatalf("panic value is a %T, want a string message", r)
 			}
-			const prefix, suffix = "envx: ", " is not an environment variable name"
-			echoed, cut := strings.CutPrefix(msg, prefix)
-			if !cut {
-				t.Fatalf("panic %q does not start with %q", msg, prefix)
-			}
-			echoed, cut = strings.CutSuffix(echoed, suffix)
-			if !cut {
-				t.Fatalf("panic %q does not end with %q", msg, suffix)
-			}
-			if len(echoed) > keyEchoMax {
-				t.Fatalf("echoed name %q is %d bytes, want at most %d", echoed, len(echoed), keyEchoMax)
-			}
-			if !utf8.ValidString(echoed) {
-				t.Fatalf("echoed name %q is not valid UTF-8; the cap split a rune", echoed)
-			}
-			unquoted, err := strconv.Unquote(echoed)
-			if err != nil {
-				t.Fatalf("echoed name %q is not a Go quoted string: %v; the cap split an escape", echoed, err)
-			}
-			// Under the cap the message names the key EXACTLY, the contract a
-			// caller reads to find the offending literal.
-			if full := strconv.Quote(s); len(full) <= keyEchoMax {
-				if echoed != full {
-					t.Fatalf("echoed name %q, want the exact quote %q", echoed, full)
-				}
-				return
-			}
-			// Over the cap it names a marked prefix of the key, never something
-			// the key does not start with.
-			head, marked := strings.CutSuffix(unquoted, "...")
-			if !marked {
-				t.Fatalf("echoed name %q is truncated but carries no ellipsis", echoed)
-			}
-			if !strings.HasPrefix(s, head) {
-				t.Fatalf("echoed name %q unquotes to %q, which is not a prefix of the key %q", echoed, head, s)
+			if want := wantKeyPanic(Key(s)); msg != want {
+				t.Fatalf("String of an invalid %d-byte key panicked with a %d-byte message, want %q", len(s), len(msg), want)
 			}
 		}()
 		_ = String(Key(s))
@@ -221,6 +183,7 @@ func FuzzDuration(f *testing.F) {
 // error of the opener's. The last prefixes the fuzzed value with a marker no
 // envx message contains, as a name the path rule accepts on every platform.
 func FuzzSecretPath(f *testing.F) {
+	silenceWarns(f)
 	for _, s := range []string{"", "token", "dir", "/run/secrets/token", "../etc/passwd", "a/../../b", "//x", "x/", " ", "   ", "\t\n", "\u00a0"} {
 		f.Add(s)
 	}
@@ -231,7 +194,7 @@ func FuzzSecretPath(f *testing.F) {
 	resolve := func(path string) (SecretSource, []string, error) {
 		o := &fakeOpener{files: files}
 		env := map[string]string{"ENVX_FUZZ_SEC": "from-env", "ENVX_FUZZ_SEC_FILE": path}
-		_, src, _, err := Source{Lookup: mapLookup(env), Open: o.Open}.SecretWithSource("ENVX_FUZZ_SEC")
+		_, src, err := Source{Lookup: mapLookup(env), Open: o.Open}.SecretWithSource("ENVX_FUZZ_SEC")
 		return src, o.names, err
 	}
 	// The marker must name a file the path rule accepts on every platform, or the

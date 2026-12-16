@@ -69,10 +69,10 @@ type Config struct {
 	FilterValues func(ctx context.Context, p Principal, filter string) ([]FilterValue, error)
 	// Head reads the security log's head Seq. An error counts as behind.
 	Head func(ctx context.Context) (uint64, error)
-	// Loops is the app's health owner. New adds toast's loops to it, ids
-	// toast_delivery, toast_sender_1 to toast_sender_4 and toast_calendar,
-	// each with its own lease, so the app calls New before Loops.Run, which
-	// refuses a later Add.
+	// Loops is the app's health owner. New adds toast's loops to it in one
+	// AddAll, ids toast_delivery, toast_sender_1 to toast_sender_4 and
+	// toast_calendar, each with its own lease, so the app calls New before
+	// Loops.Run, which refuses a later AddAll.
 	Loops *health.Loops
 	// Zone answers the app's zone, for a person with no tz. The calendar
 	// loop calls it at each pass; nil, or a nil answer, is UTC.
@@ -146,14 +146,14 @@ type loopBeats struct {
 	senders  [senders]beat
 }
 
-// New checks cfg, CheckTable included, adds toast's six loops to
-// cfg.Loops, and returns a Service that has not started. It answers every
-// configuration error at once, joined and wrapping ErrConfig, a Push that
-// webpush.New refuses among them, as in every process under
-// GODEBUG=fips140=only. A New that fails on any of those leaves cfg.Loops
-// untouched; once the rest of cfg passes, a refused Loops.Add (a second New
-// on one Loops, or New after Loops.Run) is its error. It reads nothing from
-// the store, so it never fails for a store, key or network reason.
+// New checks cfg, CheckTable included, adds toast's six loops to cfg.Loops,
+// and returns a Service that has not started. It answers every configuration
+// error at once, joined and wrapping ErrConfig, a Push that webpush.New
+// refuses among them, as in every process under GODEBUG=fips140=only. Once
+// the rest of cfg passes, a refused Loops.AddAll (an id already taken, as by
+// a second New on one Loops, or New after Loops.Run) is its error. A failed
+// New leaves cfg.Loops untouched. It reads nothing from the store, so it
+// never fails for a store, key or network reason.
 func New(cfg Config) (*Service, error) { //nolint:gocritic // hugeParam: an app passes Config as a literal, once
 	return newService(&cfg, testhook.Hooks{Clock: clock.Wall, NewSender: newWebpush})
 }
@@ -171,13 +171,22 @@ func newWebpush(cfg webpush.Config) (pushSender, error) {
 func newService(cfg *Config, h testhook.Hooks) (*Service, error) {
 	errs := checkConfig(cfg)
 	s := &Service{cfg: *cfg, clock: h.Clock, newSender: h.NewSender}
-	// Loops has no Remove, so a New that fails here must add nothing to it.
+	// Loops has no Remove, so New adds no loop until the rest of cfg passes.
 	if len(errs) == 0 {
-		add := h.AddLoop
+		add := h.AddLoops
 		if add == nil {
-			add = func(id string, l health.Lease) (beat, error) { return cfg.Loops.Add(id, l) }
+			add = func(specs []health.LoopSpec) ([]beat, error) {
+				loops, err := cfg.Loops.AddAll(specs...)
+				beats := make([]beat, len(loops))
+				for i, l := range loops {
+					beats[i] = l
+				}
+				return beats, err
+			}
 		}
-		errs = s.addLoops(add)
+		if err := s.addLoops(add); err != nil {
+			errs = append(errs, err)
+		}
 	}
 	if len(errs) > 0 {
 		return nil, fmt.Errorf("%w: %w", ErrConfig, errors.Join(errs...))
@@ -237,21 +246,21 @@ func checkPushConfig(p PushConfig) error {
 	return nil
 }
 
-func (s *Service) addLoops(addLoop func(string, health.Lease) (beat, error)) []error {
-	var errs []error
-	add := func(id string, l health.Lease) beat {
-		b, err := addLoop(id, l)
-		if err != nil {
-			errs = append(errs, fmt.Errorf("toast: Config.Loops: %w", err))
-		}
-		return b
+func (s *Service) addLoops(addAll func([]health.LoopSpec) ([]beat, error)) error {
+	specs := make([]health.LoopSpec, 0, senders+2)
+	specs = append(specs, health.LoopSpec{ID: loopDelivery, Lease: deliveryLease})
+	for i := range senders {
+		specs = append(specs, health.LoopSpec{ID: fmt.Sprintf("toast_sender_%d", i+1), Lease: senderLease})
 	}
-	s.beats.delivery = add(loopDelivery, deliveryLease)
-	for i := range s.beats.senders {
-		s.beats.senders[i] = add(fmt.Sprintf("toast_sender_%d", i+1), senderLease)
+	specs = append(specs, health.LoopSpec{ID: loopCalendar, Lease: calendarLease})
+	beats, err := addAll(specs)
+	if err != nil {
+		return fmt.Errorf("toast: Config.Loops: %w", err)
 	}
-	s.beats.calendar = add(loopCalendar, calendarLease)
-	return errs
+	s.beats.delivery = beats[0]
+	copy(s.beats.senders[:], beats[1:1+senders])
+	s.beats.calendar = beats[1+senders]
+	return nil
 }
 
 // OnChange registers the one function the delivery loop calls, once per

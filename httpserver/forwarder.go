@@ -16,7 +16,8 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
-	"syscall"
+
+	"github.com/cplieger/go/slogx"
 )
 
 // The Linux route files ForwarderCheck reads by default.
@@ -141,11 +142,11 @@ func (c *ForwarderCheck) warnOnce(warned *atomic.Bool, source string, err error)
 var errMalformedRoutes = errors.New("malformed route table")
 
 // readReason names err for the failed-read line: the operating system's own
-// reason when err holds one, else a fixed class word, never err's text. A
-// syscall.Errno's text names no path, unlike the *fs.PathError around it.
+// reason (slogx.Reason) when err holds one, else a fixed class word, never
+// err's text.
 func readReason(err error) string {
-	if errno, ok := errors.AsType[syscall.Errno](err); ok {
-		return errno.Error()
+	if reason := slogx.Reason(err); reason != "" {
+		return reason
 	}
 	if errors.Is(err, errMalformedRoutes) {
 		return "malformed"

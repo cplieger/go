@@ -76,6 +76,7 @@ func TestEnv_RuntimeRoot(t *testing.T) {
 	}{
 		"KIRO_RUNTIME_DIR over a prefix lib":       {kirocli.Env{Home: home, RuntimeDir: rt}, withLibBin, rt},
 		"KIRO_RUNTIME_DIR without a data dir":      {kirocli.Env{RuntimeDir: rt}, bareBin, rt},
+		"KIRO_RUNTIME_DIR without a binary":        {kirocli.Env{RuntimeDir: rt}, "", rt},
 		"prefix lib over the data dir":             {kirocli.Env{Home: home}, withLibBin, lib},
 		"relative KIRO_RUNTIME_DIR is ignored":     {kirocli.Env{Home: home, RuntimeDir: "relative"}, withLibBin, lib},
 		"data dir without a prefix lib":            {kirocli.Env{Home: home}, bareBin, dataRuntime},
@@ -89,11 +90,20 @@ func TestEnv_RuntimeRoot(t *testing.T) {
 			}
 		})
 	}
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rel, err := filepath.Rel(wd, withLibBin)
+	if err != nil {
+		t.Fatal(err)
+	}
 	refuse := map[string]struct {
 		env    kirocli.Env
 		binary string
 	}{
-		"relative binary":    {kirocli.Env{Home: home, RuntimeDir: rt}, "kiro-cli"},
+		"relative binary":    {kirocli.Env{Home: home}, rel},
+		"empty binary":       {kirocli.Env{Home: home}, ""},
 		"no data dir":        {kirocli.Env{}, bareBin},
 		"binary not present": {kirocli.Env{Home: home}, filepath.Join(bare, "absent-bin", "kiro-cli")},
 	}

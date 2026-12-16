@@ -44,11 +44,11 @@ default:
 
 `OutcomeQueued` and `OutcomeDiscarded` are success for the requesting process, so it can log and exit 0. The outcome stays meaningful beside an error:
 
-- `OutcomeRan` with an error means the job ran and failed. Job errors are joined across reruns.
+- `OutcomeRan` or `OutcomeRanQueued` with an error means the job ran. The error joins the job's own errors across reruns and any lock or queue failure met from acquiring the lock through the last queue check, so a job that succeeded can still come back with a queue file's `*Error`.
 - `OutcomeNone` with an error means the lock or queue file failed, and nothing ran or queued.
 - `OutcomeQueued` with an error means the request was recorded but the check after it failed. The queued request still stands.
 
-A lock, queue or slot file failure is an `*Error`. Its message names the operation and the operating system's reason, never the file's path, which `Error.Path()` answers. `errors.Is(err, fs.ErrNotExist)` and `errors.As` to the `*fs.PathError` still match the cause.
+A lock, queue or slot file failure is an `*Error`. Its message names the operation and the operating system's reason, never the file's path, and `errors.Is(err, fs.ErrNotExist)` still matches the cause. A `TryLock`, `SlotFile.Mutate` or `Stamp.Record` failure keeps the `*fs.PathError` whole, for `errors.As`, since its path is the one you passed. An `Exclusive` failure names its file, `cycle.lock` or `cycle.queued`, in the operation and keeps only the errno, since Exclusive built that path itself.
 
 The lock is a `flock(2)` on `cycle.lock` in the directory, so the kernel releases it when the holding process dies. A crashed run never blocks the scheduler, and a queue counter left by a crash is cleared at the next acquisition. `Pending` reports the queued request count, and `ReadHolder` on `ExclusiveLockName` reports when the current cycle started.
 
@@ -81,4 +81,4 @@ Three rules are deliberate. A deferred request stays in the counter for the next
 
 The counter under the queue is exported as `SlotFile`. It stores one payload of bytes, shared across processes through one file, and changes it by read-modify-write transactions under a short exclusive `flock` on the file itself. Build on it when your coalescing state needs more than a count.
 
-`SlotFile` owns only the transaction. It creates the file on first use, takes a blocking lock, skips the write when the bytes are unchanged and never deletes a live slot. What the bytes mean, how concurrent requests merge and when a request counts as served are your policy. Your parser must read torn or unreadable bytes as the zero value, because a crash mid-write can tear the slot.
+`SlotFile` owns only the transaction. It creates the file on first use, takes a blocking lock, skips the write when the bytes are unchanged and never deletes a live slot. Your function gets its own copy of the bytes, so it may edit them in place and return them. A payload holds at most 64 KiB: a larger file or a larger return fails the transaction with an `*Error` matching `syscall.EFBIG`, with no `*fs.PathError` behind it, and leaves the file's bytes as they were. A first use that fails this way still leaves the new empty file. What the bytes mean, how concurrent requests merge and when a request counts as served are your policy. Your parser must read torn or unreadable bytes as the zero value, because a crash mid-write can tear the slot.

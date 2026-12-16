@@ -116,8 +116,8 @@ func serverKey(t *testing.T, s toast.Store) (toast.ServerKeyRow, bool) {
 	return row, found
 }
 
-// loopRecord is a testhook AddLoop that records each loop and answers the
-// Harness's idle Beat.
+// loopRecord is a testhook AddLoops that records each loop and answers the
+// Harness's idle Beats.
 type loopRecord struct {
 	ids    []string
 	leases []health.Lease
@@ -125,14 +125,16 @@ type loopRecord struct {
 	mu     sync.Mutex
 }
 
-func (r *loopRecord) add(id string, l health.Lease) (testhook.Beat, error) {
+func (r *loopRecord) add(specs []health.LoopSpec) ([]testhook.Beat, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	b, err := idleLoop(id, l)
-	r.ids = append(r.ids, id)
-	r.leases = append(r.leases, l)
-	r.beats = append(r.beats, b.(*fakeBeat))
-	return b, err
+	beats, err := idleLoops(specs)
+	for i, sp := range specs {
+		r.ids = append(r.ids, sp.ID)
+		r.leases = append(r.leases, sp.Lease)
+		r.beats = append(r.beats, beats[i].(*fakeBeat))
+	}
+	return beats, err
 }
 
 // newLoops answers a health.Loops over a Status of its own.
@@ -185,7 +187,7 @@ func TestNewAddsLoops(t *testing.T) {
 	})
 	t.Run("each loop gets its lease", func(t *testing.T) {
 		r := &loopRecord{}
-		if _, err := testhook.New(baseConfig(t), testhook.Hooks{Clock: NewClock(serviceStart).m, AddLoop: r.add}); err != nil {
+		if _, err := testhook.New(baseConfig(t), testhook.Hooks{Clock: NewClock(serviceStart).m, AddLoops: r.add}); err != nil {
 			t.Fatalf("testhook.New: %v", err)
 		}
 		if !slices.Equal(r.ids, toastLoops) {
@@ -214,34 +216,46 @@ func TestNewAddsLoops(t *testing.T) {
 			}
 		}
 	})
-	t.Run("an Add error makes New answer ErrConfig naming the loop", func(t *testing.T) {
-		cfg := baseConfig(t)
-		if _, err := cfg.Loops.Add("toast_sender_3", health.Lease{Interval: time.Second, Cycles: 2}); err != nil {
-			t.Fatalf("Add: %v", err)
-		}
-		_, err := toast.New(cfg)
-		if !errors.Is(err, toast.ErrConfig) || !strings.Contains(err.Error(), "toast_sender_3") {
-			t.Errorf("New = %v, want ErrConfig naming toast_sender_3", err)
-		}
-	})
 }
 
-func TestNewAfterRunRefused(t *testing.T) {
-	cfg := baseConfig(t)
-	loops, status := newLoops(t)
-	cfg.Loops = loops
-	ctx, cancel := context.WithCancel(t.Context())
-	done := make(chan error, 1)
-	go func() { done <- loops.Run(ctx) }()
-	defer func() {
-		cancel()
-		<-done
-	}()
-	eventually(t, "Loops.Run's first Set", status.Healthy)
-	_, err := toast.New(cfg)
-	if !errors.Is(err, toast.ErrConfig) || !strings.Contains(err.Error(), "after Run") {
-		t.Errorf("New after Loops.Run = %v, want ErrConfig with health's after-Run refusal", err)
-	}
+func TestNewRefusedLeavesLoops(t *testing.T) {
+	lease := health.Lease{Interval: time.Second, Cycles: 2}
+	t.Run("an id already taken", func(t *testing.T) {
+		cfg := baseConfig(t)
+		const taken = "toast_sender_3"
+		if _, err := cfg.Loops.Add(taken, lease); err != nil {
+			t.Fatalf("Add: %v", err)
+		}
+		if _, err := toast.New(cfg); !errors.Is(err, toast.ErrConfig) || !strings.Contains(err.Error(), taken) {
+			t.Fatalf("New = %v, want ErrConfig naming %s", err, taken)
+		}
+		others := make([]health.LoopSpec, 0, len(toastLoops)-1)
+		for _, id := range toastLoops {
+			if id != taken {
+				others = append(others, health.LoopSpec{ID: id, Lease: lease})
+			}
+		}
+		if _, err := cfg.Loops.AddAll(others...); err != nil {
+			t.Errorf("AddAll of toast's other ids after a refused New = %v, want nil", err)
+		}
+	})
+	t.Run("Run has begun", func(t *testing.T) {
+		cfg := baseConfig(t)
+		loops, status := newLoops(t)
+		cfg.Loops = loops
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan error, 1)
+		go func() { done <- loops.Run(ctx) }()
+		defer func() {
+			cancel()
+			<-done
+		}()
+		eventually(t, "Loops.Run's first Set", status.Healthy)
+		_, err := toast.New(cfg)
+		if !errors.Is(err, toast.ErrConfig) || strings.Count(err.Error(), "after Run") != 1 {
+			t.Errorf("New after Loops.Run = %v, want ErrConfig with health's after-Run refusal once", err)
+		}
+	})
 }
 
 func TestNewConfig(t *testing.T) {

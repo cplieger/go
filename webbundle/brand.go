@@ -284,7 +284,7 @@ func (b *build) readSVG(field, name string, mark bool) (svgArt, error) {
 	}
 	body, err := os.ReadFile(filepath.Join(b.src, filepath.FromSlash(p)))
 	if err != nil {
-		return svgArt{}, fmt.Errorf("webbundle: %s %s: %w", field, p, err)
+		return svgArt{}, fmt.Errorf("webbundle: %s %s: %w", field, p, osErr(err))
 	}
 	if err := checkSVG(field, p, body, mark); err != nil {
 		return svgArt{}, err

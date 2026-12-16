@@ -34,11 +34,11 @@ type tree struct {
 // listing removed files.
 func newTree(out string) (*tree, error) {
 	if err := os.MkdirAll(out, 0o755); err != nil {
-		return nil, fmt.Errorf("webbundle: %w", err)
+		return nil, fmt.Errorf("webbundle: Config.Out: %w", osErr(err))
 	}
 	entries, err := os.ReadDir(out)
 	if err != nil {
-		return nil, fmt.Errorf("webbundle: %w", err)
+		return nil, fmt.Errorf("webbundle: Config.Out: %w", osErr(err))
 	}
 	keep, err := keepFile(out, entries)
 	if err != nil {
@@ -48,19 +48,19 @@ func newTree(out string) (*tree, error) {
 		return nil, cerr
 	}
 	if rerr := os.RemoveAll(filepath.Join(out, httpserver.BundlePath)); rerr != nil {
-		return nil, fmt.Errorf("webbundle: clear Config.Out: %w", rerr)
+		return nil, fmt.Errorf("webbundle: clear Config.Out %s: %w", httpserver.BundlePath, osErr(rerr))
 	}
 	for _, e := range entries {
 		if e.Name() == keep {
 			continue
 		}
 		if rerr := os.RemoveAll(filepath.Join(out, e.Name())); rerr != nil {
-			return nil, fmt.Errorf("webbundle: clear Config.Out: %w", rerr)
+			return nil, fmt.Errorf("webbundle: clear Config.Out %s: %w", e.Name(), osErr(rerr))
 		}
 	}
 	root, err := os.OpenRoot(out)
 	if err != nil {
-		return nil, fmt.Errorf("webbundle: %w", err)
+		return nil, fmt.Errorf("webbundle: Config.Out: %w", osErr(err))
 	}
 	return &tree{root: root, dir: out, keep: keep}, nil
 }
@@ -76,9 +76,9 @@ func keepFile(out string, entries []fs.DirEntry) (string, error) {
 	case errors.Is(err, fs.ErrNotExist):
 		return "", nil
 	case err != nil:
-		return "", fmt.Errorf("webbundle: %w", err)
+		return "", fmt.Errorf("webbundle: Config.Out %s: %w", gitignore, osErr(err))
 	case !info.Mode().IsRegular():
-		return "", fmt.Errorf("webbundle: %s is not a regular file", p)
+		return "", fmt.Errorf("webbundle: Config.Out %s is not a regular file", gitignore)
 	case slices.ContainsFunc(entries, func(e fs.DirEntry) bool { return e.Name() == gitignore }):
 		return gitignore, nil
 	}
@@ -86,7 +86,11 @@ func keepFile(out string, entries []fs.DirEntry) (string, error) {
 		if !strings.EqualFold(e.Name(), gitignore) {
 			continue
 		}
-		if alias, lerr := os.Lstat(filepath.Join(out, e.Name())); lerr == nil && os.SameFile(info, alias) {
+		alias, lerr := os.Lstat(filepath.Join(out, e.Name()))
+		if lerr != nil {
+			return "", fmt.Errorf("webbundle: Config.Out %s: %w", e.Name(), osErr(lerr))
+		}
+		if os.SameFile(info, alias) {
 			return e.Name(), nil
 		}
 	}
@@ -98,27 +102,27 @@ func keepFile(out string, entries []fs.DirEntry) (string, error) {
 func checkClearable(out string) error {
 	top, err := os.Stat(out)
 	if err != nil {
-		return fmt.Errorf("webbundle: %w", err)
+		return fmt.Errorf("webbundle: Config.Out: %w", osErr(err))
 	}
 	return filepath.WalkDir(out, func(p string, d fs.DirEntry, err error) error {
+		rel := fromDir(out, p)
 		if err != nil {
-			return fmt.Errorf("webbundle: %w", err)
+			return fmt.Errorf("webbundle: Config.Out %s: %w", rel, osErr(err))
 		}
-		rel, _ := filepath.Rel(out, p)
 		var info fs.FileInfo
 		switch {
 		case p != out && strings.EqualFold(d.Name(), ".git"):
-			return fmt.Errorf("webbundle: Config.Out %s holds %s, a Git checkout; Build clears Out, so it is a directory of its own", out, filepath.ToSlash(rel))
+			return fmt.Errorf("webbundle: Config.Out holds %s, a Git checkout; Build clears Out, so it is a directory of its own", rel)
 		case !d.IsDir():
 			if strings.EqualFold(filepath.Ext(p), ".go") {
-				return fmt.Errorf("webbundle: Config.Out %s holds %s, a .go file; Build clears Out, so it is a directory of its own", out, filepath.ToSlash(rel))
+				return fmt.Errorf("webbundle: Config.Out holds %s, a .go file; Build clears Out, so it is a directory of its own", rel)
 			}
 		default:
 			if info, err = d.Info(); err != nil {
-				return fmt.Errorf("webbundle: %w", err)
+				return fmt.Errorf("webbundle: Config.Out %s: %w", rel, osErr(err))
 			}
 			if !sameDevice(top, info) {
-				return fmt.Errorf("webbundle: Config.Out %s holds %s, a mount point; Build clears Out, so it holds none", out, filepath.ToSlash(rel))
+				return fmt.Errorf("webbundle: Config.Out holds %s, a mount point; Build clears Out, so it holds none", rel)
 			}
 		}
 		return nil
@@ -129,13 +133,22 @@ func checkClearable(out string) error {
 func (t *tree) write(name string, body []byte) error {
 	if dir := path.Dir(name); dir != "." {
 		if err := t.root.MkdirAll(dir, 0o755); err != nil {
-			return fmt.Errorf("webbundle: %w", err)
+			return treeErr(dir, err)
 		}
 	}
 	if err := t.root.WriteFile(name, body, 0o644); err != nil {
-		return fmt.Errorf("webbundle: %w", err)
+		return treeErr(name, err)
 	}
 	return nil
+}
+
+// treeErr names the file of err, a call's error about name in the tree,
+// reduced by osErr; a nil err stays nil.
+func treeErr(name string, err error) error {
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("webbundle: Config.Out %s: %w", name, osErr(err))
 }
 
 // writeHashed writes body as assets/<stem>-<hash><ext>, the hash being the
@@ -166,14 +179,14 @@ func (t *tree) manifest(entries []httpserver.BundleEntry) ([]string, error) {
 	types := httpserver.ContentTypes()
 	err := fs.WalkDir(t.root.FS(), ".", func(name string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || name == t.keep {
-			return err
+			return treeErr(name, err)
 		}
 		if !strings.HasPrefix(name, licensesDir) && types[path.Ext(name)] == "" {
 			return fmt.Errorf("webbundle: the build wrote %s, whose extension httpserver does not serve", name)
 		}
 		body, err := fs.ReadFile(t.root.FS(), name)
 		if err != nil {
-			return err
+			return treeErr(name, err)
 		}
 		if total += int64(len(body)); total > maxOutput {
 			return fmt.Errorf("webbundle: the build writes more than %d MiB", maxOutput>>20)

@@ -165,6 +165,38 @@ func TestAccept_warnsOncePerUIDAMinute(t *testing.T) {
 	if n := warnLines(logs.String(), first); n != 2 {
 		t.Errorf("61 seconds after the first: %d WARN lines, want 2", n)
 	}
+	if !strings.Contains(logs.String(), " uid="+first+" server_uid="+strconv.Itoa(os.Geteuid())+" suppressed=3") {
+		t.Errorf("the second line for the first uid does not count the 3 refusals held back; logs: %s", logs)
+	}
+}
+
+func TestAccept_sixteenUIDsKeepWindowsOfTheirOwn(t *testing.T) {
+	const own = 16 // the package doc's cap: past 16 uids in a minute the others share one line
+	withClock(t)
+	var uid atomic.Int64
+	withPeerUID(t, func(*net.UnixConn) (int, error) { return int(uid.Load()), nil })
+	logs := &syncBuffer{}
+	_, path := sockPaths(t)
+	serve(t, listens(t, path, slog.New(slog.NewTextHandler(logs, nil))))
+
+	for i := range own {
+		uid.Store(int64(otherUID() + i))
+		refusedBeforeAnyByte(t, path)
+	}
+	if n := strings.Count(logs.String(), "level=WARN"); n != own {
+		t.Fatalf("%d distinct uids at one instant: %d WARN lines, want %d; logs: %s", own, n, own, logs)
+	}
+	opener, shared := strconv.Itoa(otherUID()+own), strconv.Itoa(otherUID()+own+1)
+	uid.Store(int64(otherUID() + own))
+	refusedBeforeAnyByte(t, path)
+	if n := warnLines(logs.String(), opener); n != 1 {
+		t.Errorf("the uid past the cap: %d WARN lines, want the overflow window's 1", n)
+	}
+	uid.Store(int64(otherUID() + own + 1))
+	refusedBeforeAnyByte(t, path)
+	if n := warnLines(logs.String(), shared); n != 0 {
+		t.Errorf("a second uid past the cap: %d WARN lines, want 0 within the overflow window; logs: %s", n, logs)
+	}
 }
 
 func TestAccept_nilLoggerWarnsOnTheDefault(t *testing.T) {

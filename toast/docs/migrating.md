@@ -1,14 +1,21 @@
 # Upgrading
 
-This page lists, newest first, what each breaking release of toast changed and the edits an app makes for it. Do the edits of every release between your version and the new one, oldest first.
+This page lists, newest first, the toast changes that need an edit in an app and the edits to make. To see the steps between two pins, run `git diff toast/<old tag>..toast/<new tag> -- toast/docs/migrating.md`, and do them oldest first.
 
-## Upgrading to v1.0.0-dev.15
+## VerifyProof returns an error in place of a bool
 
-These changes ship in `toast/v1.0.0-dev.15`.
+`VerifyProof` now answers `(installation string, err error)`. A header that proves no installation answers `""` and a nil error, as `false` did; a store read that fails answers `""` and its error, where it used to answer `false`.
+
+1. Replace `id, ok := svc.VerifyProof(ctx, account, header)` with `id, err := svc.VerifyProof(ctx, account, header)`.
+2. Treat a non-nil `err` as a failed store read: fail the request as you would any other store error. Test `id != ""` where you tested `ok`.
+
+## `Config.Loops` replaces `Config.AddLoop`
+
+These changes ship in `toast/v1.0.0-dev.16`.
 
 1. `Config.AddLoop` is gone. Set `Config.Loops` to your `*health.Loops` (`github.com/cplieger/go/health/v2`) instead, and delete the `AddLoop` closure that copied toast's lease into `health.Lease`. `New` adds toast's six loops to `Loops` itself, with the same ids and leases as before.
 2. `toast.Beat` and `toast.Lease` are gone. Code that named them was the `AddLoop` closure; use `*health.Loop` and `health.Lease` where you still need the types.
-3. Call `New` before `Loops.Run`, as before. A refused add now reads `toast: Config.Loops: health: Add <id> after Run began` (or `twice`, for a second `New` on one `Loops`) in place of `toast: AddLoop(<id>): <your error>`, still wrapping `ErrConfig`. A missing `Loops` reads `toast: Config.Loops is nil`. Update a test that matches the old text.
+3. Call `New` before `Loops.Run`, as before. A refused add now reads `toast: Config.Loops:` followed by health's refusal, in place of `toast: AddLoop(<id>): <your error>`, still wrapping `ErrConfig`. A missing `Loops` reads `toast: Config.Loops is nil`. Update a test that matches the old text.
 
 ## Moving from github.com/cplieger/toast
 

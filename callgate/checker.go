@@ -3,7 +3,6 @@ package callgate
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"time"
 
@@ -43,7 +42,7 @@ func NewChecker[K comparable, R any](check func(ctx context.Context, key K) (R, 
 		o.logger = slog.Default()
 	}
 	unseen := func(ctx context.Context, key K, p *coalesce.PanicError) {
-		o.logger.ErrorContext(ctx, "callgate: a check panicked after every caller left", "key", key, "panic_type", fmt.Sprintf("%T", p.Value), "stack", string(p.Stack))
+		o.logger.LogAttrs(ctx, slog.LevelError, "callgate: a check panicked after every caller left", append([]slog.Attr{slog.Any("key", key)}, p.Attrs...)...)
 	}
 	return &Checker[K, R]{check: check, runs: coalesce.New[K, R](unseen, nil)}
 }

@@ -87,11 +87,16 @@ func stopAfterCommit(t *testing.T, c *Certs) (r, g [sha256.Size]byte) {
 	return cand, g
 }
 
-func refusal(t *testing.T, err error) *RootRefusalError {
+// refusal is err's *RootRefusalError, read with errors.As as an app reads it,
+// failing the test unless its Reason is want.
+func refusal(t *testing.T, err error, want RootRefusalReason) *RootRefusalError {
 	t.Helper()
 	rr, ok := errors.AsType[*RootRefusalError](err)
 	if !ok {
 		t.Fatalf("error %v, want a *RootRefusalError", err)
+	}
+	if got := rr.Reason(); got != want {
+		t.Errorf("Reason() = %v, want %v", got, want)
 	}
 	return rr
 }
@@ -195,7 +200,7 @@ func TestRotationRefusesAnUnloadableCandidate(t *testing.T) {
 		c := f.mustOpen(t)
 		putFile(t, f.keys, candidateFileName, []byte("corrupt"), 0o600)
 		before := snapshot(t, f)
-		if _, err := c.StageRoot(); refusal(t, err).File() != candidateFileName {
+		if _, err := c.StageRoot(); refusal(t, err, RootCandidateUnreadable).File() != candidateFileName {
 			t.Errorf("StageRoot: %v, want a refusal naming %s", err, candidateFileName)
 		}
 		sameFiles(t, f, before)
@@ -209,10 +214,10 @@ func TestRotationRefusesAnUnloadableCandidate(t *testing.T) {
 		}
 		putFile(t, f.keys, candidateFileName, []byte("corrupt"), 0o600)
 		before := snapshot(t, f)
-		if _, err := c.StageRoot(); refusal(t, err).File() != candidateFileName {
+		if _, err := c.StageRoot(); refusal(t, err, RootCandidateUnreadable).File() != candidateFileName {
 			t.Errorf("StageRoot: %v, want a refusal naming the file", err)
 		}
-		if err := c.ActivateRoot(cand); refusal(t, err).File() != candidateFileName {
+		if err := c.ActivateRoot(cand); refusal(t, err, RootCandidateUnreadable).File() != candidateFileName {
 			t.Errorf("ActivateRoot: %v, want a refusal naming the file", err)
 		}
 		sameFiles(t, f, before)
@@ -273,7 +278,7 @@ func TestStageRootInRow5Refuses(t *testing.T) {
 	r, g := stopAfterCommit(t, c)
 	before := snapshot(t, f)
 	_, err := c.StageRoot()
-	if rr := refusal(t, err); rr.RootFile != r || rr.Live != g {
+	if rr := refusal(t, err, RootFileNotLive); rr.RootFile != r || rr.Live != g {
 		t.Errorf("refusal carries R %x and G %x, want %x and %x", rr.RootFile, rr.Live, r, g)
 	}
 	sameFiles(t, f, before)
@@ -323,7 +328,7 @@ func TestStageRootCommitWriteReadBack(t *testing.T) {
 			bundle := f.read(t, "../bundle.pem")
 			replayWrite(t, f.keys, candidateFileName, func([]byte) []byte { return tc.install }, syscall.EIO)
 			_, err := c.StageRoot()
-			rr := refusal(t, err)
+			rr := refusal(t, err, RootKeyFileMovedAside)
 			if rr.Intended == ([sha256.Size]byte{}) || rr.Found != tc.found || rr.Sibling() == "" {
 				t.Errorf("refusal Intended %x Found %x Sibling %q", rr.Intended, rr.Found, rr.Sibling())
 			}
@@ -350,7 +355,7 @@ func TestStageRootCommitWriteReadBack(t *testing.T) {
 		renameAside = func(*os.Root, string, string) error { return syscall.EXDEV }
 		replayWrite(t, f.keys, candidateFileName, func([]byte) []byte { return otherBytes }, syscall.EIO)
 		_, err := c.StageRoot()
-		refusal(t, err)
+		refusal(t, err, RootKeyFileNotMoved)
 		if !errors.Is(err, syscall.EIO) || !errors.Is(err, syscall.EXDEV) {
 			t.Errorf("StageRoot: %v, want both errors", err)
 		}
@@ -502,7 +507,7 @@ func TestActivateRootRefusesAFingerprintNotStaged(t *testing.T) {
 
 	t.Run("no candidate staged", func(t *testing.T) {
 		before := snapshot(t, f)
-		rr := refusal(t, c.ActivateRoot(stranger))
+		rr := refusal(t, c.ActivateRoot(stranger), RootFingerprintUnknown)
 		if rr.RootFile != r || rr.Given != stranger {
 			t.Errorf("refusal carries R %x and x %x", rr.RootFile, rr.Given)
 		}
@@ -515,7 +520,7 @@ func TestActivateRootRefusesAFingerprintNotStaged(t *testing.T) {
 	for name, x := range map[string][sha256.Size]byte{"the live root": r, "neither": stranger} {
 		t.Run(name+" while a candidate is staged", func(t *testing.T) {
 			before := snapshot(t, f)
-			rr := refusal(t, c.ActivateRoot(x))
+			rr := refusal(t, c.ActivateRoot(x), RootFingerprintNotStaged)
 			if rr.Candidate != cand || rr.Given != x {
 				t.Errorf("refusal carries C %x and x %x", rr.Candidate, rr.Given)
 			}
@@ -532,7 +537,7 @@ func TestActivateRootInRow5Repairs(t *testing.T) {
 	c := f.mustOpen(t)
 	r, _ := stopAfterCommit(t, c)
 	stranger := sha256.Sum256([]byte("stranger"))
-	if rr := refusal(t, c.ActivateRoot(stranger)); rr.RootFile != r || rr.Given != stranger {
+	if rr := refusal(t, c.ActivateRoot(stranger), RootFileNotLive); rr.RootFile != r || rr.Given != stranger {
 		t.Errorf("refusal carries R %x and x %x", rr.RootFile, rr.Given)
 	}
 	if err := c.ActivateRoot(r); err != nil {
@@ -555,11 +560,11 @@ func TestRotationInRow6Refuses(t *testing.T) {
 	second, secondBytes := encodedRoot(t)
 	putFile(t, f.keys, candidateFileName, secondBytes, 0o600)
 	before := snapshot(t, f)
-	if _, err := c.StageRoot(); refusal(t, err).Live != g {
+	if _, err := c.StageRoot(); refusal(t, err, RootStatesDisagree).Live != g {
 		t.Errorf("StageRoot: %v, want a refusal carrying G", err)
 	}
 	c2 := fingerprint(second.cert.Raw)
-	rr := refusal(t, c.ActivateRoot(c2))
+	rr := refusal(t, c.ActivateRoot(c2), RootStatesDisagree)
 	if rr.RootFile != r || rr.Live != g || rr.Candidate != c2 || rr.Given != c2 {
 		t.Errorf("refusal R %x G %x C %x x %x", rr.RootFile, rr.Live, rr.Candidate, rr.Given)
 	}
@@ -641,7 +646,7 @@ func TestActivateRootCommitWriteReadBack(t *testing.T) {
 		r := c.RootFingerprint()
 		third, thirdBytes := encodedRoot(t)
 		replayRootWrite(t, f.keys, func([]byte) []byte { return thirdBytes }, syscall.EIO)
-		rr := refusal(t, c.ActivateRoot(cand))
+		rr := refusal(t, c.ActivateRoot(cand), RootKeyFileMovedAside)
 		found := fingerprint(third.cert.Raw)
 		if rr.RootFile != r || rr.Intended != cand || rr.Found != found {
 			t.Errorf("refusal R %x Intended %x Found %x", rr.RootFile, rr.Intended, rr.Found)
@@ -652,7 +657,7 @@ func TestActivateRootCommitWriteReadBack(t *testing.T) {
 		if c.RootFingerprint() != r {
 			t.Error("the live generation changed")
 		}
-		if err := c.ActivateRoot(cand); refusal(t, err).File() != rootFileName {
+		if err := c.ActivateRoot(cand); refusal(t, err, RootFileUnreadable).File() != rootFileName {
 			t.Errorf("a second ActivateRoot: %v, want a refusal naming the root file", err)
 		}
 		if err := c.Close(); err != nil {

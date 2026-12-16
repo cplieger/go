@@ -109,7 +109,7 @@ func (s *Service) sendDelivery(ctx context.Context, d *DeliveryRow) error {
 		return nil //nolint:nilerr // a shutdown leaves the delivery pending, resumed at the next start
 	}
 	ctx = context.WithoutCancel(ctx)
-	caught, err := s.caughtUp(ctx)
+	caught, _, err := s.caughtUp(ctx)
 	if err != nil || !caught {
 		return err
 	}

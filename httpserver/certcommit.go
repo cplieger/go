@@ -77,7 +77,7 @@ func (d *keyDir) readBack(ctx context.Context, name string, intended [sha256.Siz
 // nothing. A file that cannot be read has no content to name it for, so its
 // sibling is a random name no entry holds.
 func (d *keyDir) moveAside(name string, b []byte, readable bool, intended, found [sha256.Size]byte, loaded bool, werr error) error {
-	rr := &RootRefusalError{Intended: intended, file: new(name), kind: refusalMovedAside}
+	rr := &RootRefusalError{Intended: intended, file: new(name), reason: RootKeyFileMovedAside}
 	var mverr error
 	switch {
 	case loaded:
@@ -103,7 +103,7 @@ func (d *keyDir) moveAside(name string, b []byte, readable bool, intended, found
 			return rr
 		}
 	}
-	rr.kind, rr.sibling = refusalNotMoved, nil
+	rr.reason, rr.sibling = RootKeyFileNotMoved, nil
 	rr.cause = holdCause(errors.Join(werr, mverr))
 	log.Warn("httpserver: a key file found after a commit write could not be moved aside",
 		"file", name, "intended", hex.EncodeToString(intended[:]), "found", foundValue(rr), "error", rr.Unwrap())

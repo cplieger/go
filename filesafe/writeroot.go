@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+
+	"github.com/cplieger/go/filesafe/internal/osreason"
 )
 
 // validateRootName checks that name is a non-empty, relative, null-byte-free
@@ -66,22 +68,23 @@ func randomTempName() string {
 // createTempInRoot creates an exclusive temp in dir (relative to root),
 // retrying a name collision as os.CreateTemp does; a failure, an escaping dir
 // included, is a PhaseTempCreate WriteError naming dest. Under WithMode the
-// temp is created 0o600 and proved owner-only before any data goes into it;
-// without it the temp is created 0o666 like os.Create and its mode is never
-// checked.
+// temp is created 0o600, its inherited access-control entries are dropped,
+// and it is proved owner-only before any data goes into it. Under
+// WithDataMode it is created and chmod'ed at the mode, which is not proved.
+// Without either it is created 0o666 like os.Create and never chmod'ed.
 func createTempInRoot(root *os.Root, dir, dest string, c *cfg) (*os.File, string, error) {
 	perm := os.FileMode(0o666)
-	if c.modeSet {
+	switch {
+	case c.dataMode:
+		perm = c.mode
+	case c.modeSet:
 		perm = 0o600
 	}
 	for try := 0; ; try++ {
 		name := filepath.Join(dir, randomTempName())
 		f, err := root.OpenFile(name, os.O_RDWR|os.O_CREATE|os.O_EXCL, perm)
 		if err == nil {
-			if !c.modeSet {
-				return f, name, nil
-			}
-			if _, mErr := enforceMode(f, 0o600); mErr != nil {
+			if mErr := stageTempMode(f, dest, c); mErr != nil {
 				f.Close()
 				_ = root.Remove(name)
 				return nil, "", &WriteError{Phase: PhaseTempCreate, name: new(dest), cause: holdCause(mErr)}
@@ -93,6 +96,34 @@ func createTempInRoot(root *os.Root, dir, dest string, c *cfg) (*os.File, string
 		}
 		return nil, "", &WriteError{Phase: PhaseTempCreate, name: new(dest), cause: holdCause(err)}
 	}
+}
+
+// stageTempMode sets a new temp's mode before any data goes into it, as
+// createTempInRoot describes.
+func stageTempMode(f *os.File, dest string, c *cfg) error {
+	switch {
+	case c.dataMode:
+		_, err := setDataMode(f, c.mode)
+		return err
+	case c.modeSet:
+		return enforcePrivateTemp(f, dest)
+	}
+	return nil
+}
+
+// setDataMode chmods f, which the caller just created, to mode and reports
+// whether the filesystem stored it; a mode not stored is no error, any other
+// failure is. EPERM counts as not stored: on an object the caller owns it is
+// OpenZFS aclmode=restricted refusing a chmod over an inherited list
+// (zfsprops(7)).
+func setDataMode(f *os.File, mode os.FileMode) (stored bool, err error) {
+	if _, err = enforceMode(f, mode); err != nil {
+		if _, notStored := errors.AsType[*ModeNotStoredError](err); notStored || errors.Is(err, syscall.EPERM) {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
 }
 
 // checkWriteTargetInRoot refuses a target an atomic write must not replace:
@@ -157,7 +188,7 @@ func mkdirAllInRoot(root *os.Root, dir string, mode os.FileMode, enforce, syncEx
 		}
 		if syncErr := syncCreatedDirParent(root, filepath.Dir(prefix)); syncErr != nil {
 			c.logger.Warn("filesafe: fsync of a created directory's parent failed; write is not durable",
-				c.nameArgs("dir", prefix, "reason", osReason(syncErr))...)
+				c.nameArgs("dir", prefix, "reason", osreason.Reason(syncErr))...)
 			durable = false
 		}
 	}
@@ -224,7 +255,7 @@ func enforceDirMode(root *os.Root, dir string, mode os.FileMode) error {
 // removal fails for a reason other than the file already being gone.
 func removeTempInRoot(root *os.Root, tmpName string, logger *slog.Logger) {
 	if rmErr := root.Remove(tmpName); rmErr != nil && !errors.Is(rmErr, fs.ErrNotExist) {
-		logger.Debug("filesafe: temp file cleanup failed", "path", tmpName, "reason", osReason(rmErr))
+		logger.Debug("filesafe: temp file cleanup failed", "path", tmpName, "reason", osreason.Reason(rmErr))
 	}
 }
 
@@ -323,7 +354,8 @@ func writeAtomicInRoot(ctx context.Context, root *os.Root, name string, c *cfg, 
 		st.file.Close()
 		return Result{}, &WriteError{Phase: PhaseTempWrite, name: new(st.dest), cause: holdCause(wErr)}
 	}
-	if fErr := finalizeTempFile(ctx, st.file, st.dest, c); fErr != nil {
+	reach, fErr := finalizeTempFile(ctx, st.file, st.dest, c)
+	if fErr != nil {
 		return Result{}, fErr
 	}
 	committed = true
@@ -331,7 +363,7 @@ func writeAtomicInRoot(ctx context.Context, root *os.Root, name string, c *cfg, 
 	if cErr != nil {
 		return Result{}, cErr
 	}
-	return Result{Path: st.dest, Durable: durable && !st.dirSyncFailed}, nil
+	return Result{Path: st.dest, Reach: reach, Durable: durable && !st.dirSyncFailed}, nil
 }
 
 // WriteFileInRoot is WriteFile for name, a path relative to root: every

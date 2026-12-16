@@ -6,7 +6,8 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"syscall"
+
+	"github.com/cplieger/go/filesafe/internal/osreason"
 )
 
 var (
@@ -17,8 +18,8 @@ var (
 	// taking one refuses nil with an error matching it.
 	ErrUnsafePath = errors.New("filesafe: unsafe path")
 	// ErrInvalidArgument is returned for an argument no call could mean: a
-	// non-positive sweep maxAge, a negative read maxBytes, WithMode(0) or
-	// WithMkdirMode(0), and a nil reader or walk function. Nothing is created
+	// non-positive sweep maxAge, a negative read maxBytes, WithMode(0),
+	// WithDataMode(0) or WithMkdirMode(0), and a nil reader or walk function. Nothing is created
 	// or removed first. Match with errors.Is.
 	ErrInvalidArgument = errors.New("filesafe: invalid argument")
 	// ErrFileTooLarge is returned when a file exceeds the ReadBounded /
@@ -28,8 +29,9 @@ var (
 	ErrFileTooLarge = errors.New("filesafe: file too large")
 	// ErrSymlinkTarget is returned when the target path is a symlink, which
 	// every write entry point, OpenRegularNoFollow, OpenRegularInRootNoFollow,
-	// EnsurePrivateDir, the CheckPrivateDir pair and the lease functions refuse,
-	// and by OpenParentInRoot (so RemoveFileInRoot) for a symlinked ancestor.
+	// EnsurePrivateDir, the CheckPrivateDir pair, CheckDataDir, EnsureDataDir
+	// and the lease functions refuse, and by OpenParentInRoot (so
+	// RemoveFileInRoot) for a symlinked ancestor.
 	ErrSymlinkTarget = errors.New("filesafe: target is a symlink")
 	// ErrRaced is returned when a name changed between a check and the open
 	// after it: by OpenRegularInRootNoFollow, CheckPrivateDirInRoot,
@@ -42,28 +44,33 @@ var (
 	ErrRaced = errors.New("filesafe: path changed between the check and the open")
 	// ErrNotRegular is returned when a name resolves to something other than a
 	// regular file, which ReadBounded, ReadBoundedInRoot, the OpenRegular
-	// functions, RemoveFileInRoot, every write entry point and the lease
-	// functions refuse. Match with errors.Is; for the mode, errors.As a
-	// *NotRegularError.
+	// functions, RemoveFileInRoot, every write entry point, CheckPrivateFile,
+	// CheckDataFile and the lease functions refuse. Match with errors.Is; for
+	// the mode, errors.As a *NotRegularError.
 	ErrNotRegular = errors.New("filesafe: not a regular file")
-	// ErrNotDirectory is returned by EnsurePrivateDir and the CheckPrivateDir
-	// pair when the name is occupied by something other than a directory, and
+	// ErrNotDirectory is returned by EnsurePrivateDir, the CheckPrivateDir
+	// pair, CheckDataDir and EnsureDataDir when the name is occupied by
+	// something other than a directory, and
 	// by OpenParentInRoot for an ancestor of the name that is neither a
 	// directory nor a symlink. Match with errors.Is; for the mode, errors.As
 	// a *NotDirectoryError.
 	ErrNotDirectory = errors.New("filesafe: not a directory")
-	// ErrNotOwned is returned by EnsurePrivateDir, the CheckPrivateDir pair and
-	// the lease functions when the directory's or lock file's owner is not the
+	// ErrNotOwned is returned by EnsurePrivateDir, the CheckPrivateDir pair,
+	// CheckPrivateFile, the data forms (CheckDataDir, EnsureDataDir and
+	// CheckDataFile) and the lease functions when the object's owner is not the
 	// effective uid or could not be determined, wrapping the permission error
 	// when that owner's mode refused the lookup or open. Match with errors.Is;
 	// for the uids, errors.As a *NotOwnedError.
 	ErrNotOwned = errors.New("filesafe: not owned by the effective uid")
-	// ErrModeTooOpen is returned when a pre-existing directory or lock file
-	// grants group or other access: by EnsurePrivateDir unless
-	// WithRepairOwnedDir repairs it, and by the CheckPrivateDir pair and the
-	// lease functions, which never repair. Match with errors.Is; for the mode,
-	// errors.As a *ModeTooOpenError.
-	ErrModeTooOpen = errors.New("filesafe: mode grants group or other access")
+	// ErrModeTooOpen is returned when a private directory or key file grants
+	// wider access than its owner's: a directory's group or other mode bits, a
+	// key file's bits beyond 0600, an access-control entry granting another
+	// principal more than the metadata reads, or a list that could not be read
+	// or decoded. EnsurePrivateDir returns it unless WithRepairOwnedDir repairs
+	// the mode; CheckPrivateFile, the CheckPrivateDir pair and a write under
+	// WithMode return it too. Match with errors.Is; for the mode and the
+	// principals, errors.As a *ModeTooOpenError.
+	ErrModeTooOpen = errors.New("filesafe: wider access than a private file or directory allows")
 	// ErrLeaseHeld is returned by TryLease and TrySharedLease while another
 	// holder has the lease, and by AcquireLease and AcquireSharedLease when ctx
 	// ended while it did, wrapping the context's error. Match with errors.Is.
@@ -71,12 +78,12 @@ var (
 	// ErrModeNotStored is returned when the mode read back after a chmod does
 	// not match what was requested, a mount property rather than a permission
 	// error: by EnforceMode, a write or probe under WithMode or WithMkdirMode,
-	// EnsurePrivateDir and a lease creating its lock file. Match with
-	// errors.Is; for both modes, errors.As a *ModeNotStoredError.
+	// and EnsurePrivateDir. Match with errors.Is; for both modes, errors.As a
+	// *ModeNotStoredError.
 	ErrModeNotStored = errors.New("filesafe: filesystem did not store the requested mode")
-	// ErrParentNotSynced is returned by EnsurePrivateDir when dir's parent
-	// could not be fsynced; unlike its other errors, a retry is safe
-	// (PrivateDirResult). Match with errors.Is.
+	// ErrParentNotSynced is returned by EnsurePrivateDir and EnsureDataDir
+	// when dir's parent could not be fsynced; unlike their other errors, a
+	// retry is safe (PrivateDirResult). Match with errors.Is.
 	ErrParentNotSynced = errors.New("filesafe: parent directory not synced")
 	// ErrAborted is returned by PendingFile.Commit when the pending file was
 	// already aborted by a prior Cleanup or Close.
@@ -89,26 +96,15 @@ var (
 	// ERROR_ACCESS_DENIED is either such a handle or an ACL refusal, which
 	// Windows reports the same way. Match with errors.Is.
 	ErrFileBusy = errors.New("filesafe: target in use or access denied")
-	// ErrModeUnsupported is returned on Windows by EnforceMode,
-	// EnsurePrivateDir, the CheckPrivateDir pair, the lease functions and any
-	// write or probe given a nonzero WithMode or WithMkdirMode, before anything
-	// is created: Go's chmod there only sets the read-only attribute. The four
-	// *InRoot lease forms return it on macOS and the BSDs too, where package
-	// syscall has no openat(2) to refuse a symlink at the lock file's name; it
-	// wraps errors.ErrUnsupported in both cases. A zero mode is
-	// ErrInvalidArgument on every platform. Match with errors.Is.
+	// ErrModeUnsupported is returned on Windows, where Go's chmod only sets the
+	// read-only attribute, by EnforceMode, EnsurePrivateDir, the CheckPrivateDir
+	// pair, CheckPrivateFile, the data forms, the lease functions and any write
+	// or probe given a nonzero WithMode, WithDataMode or WithMkdirMode, before
+	// anything is created. The *InRoot lease forms return it on macOS and the
+	// BSDs too, where package syscall has no openat(2); it wraps
+	// errors.ErrUnsupported in both cases. Match with errors.Is.
 	ErrModeUnsupported = errors.New("filesafe: file modes are not supported on this platform")
 )
-
-// osReason returns the operating system's own reason for err, "" when err
-// holds none. A syscall.Errno's text is a fixed table entry, so it names no
-// path, unlike the *fs.PathError or *os.LinkError around it.
-func osReason(err error) string {
-	if errno, ok := errors.AsType[syscall.Errno](err); ok {
-		return errno.Error()
-	}
-	return ""
-}
 
 // pathBearing reports whether err's chain holds one of the standard
 // library's three path-rendering shapes, whose own text names the file the
@@ -208,7 +204,7 @@ func (e *NameError) Error() string {
 	if e.Detail != "" {
 		msg += ": " + e.Detail
 	}
-	if reason := osReason(e.cause.unwrap()); reason != "" {
+	if reason := osreason.Reason(e.cause.unwrap()); reason != "" {
 		msg += ": " + reason
 	}
 	return msg
@@ -250,8 +246,8 @@ const (
 	PhaseTempCreate WritePhase = iota + 1
 	// PhaseTempWrite indicates failure writing to the temp file.
 	PhaseTempWrite
-	// PhaseTempChmod indicates failure enforcing WithMode's final mode on the
-	// written temp file; it occurs only under WithMode.
+	// PhaseTempChmod indicates failure setting WithMode's or WithDataMode's
+	// final mode on the written temp file; it occurs only under those options.
 	PhaseTempChmod
 	// PhaseTempSync indicates failure syncing the temp file.
 	PhaseTempSync
@@ -303,21 +299,21 @@ type WriteError struct {
 	Phase WritePhase
 }
 
-// Error renders "filesafe: <phase>: <reason>", where reason is the operating
-// system's own (osReason). It renders neither the name nor the cause's own
-// text, which in most phases is an *fs.PathError's or *os.LinkError's and
-// names the path. A zero WriteError renders "no cause" and a cause carrying no
-// errno "no operating system reason".
+// Error renders "filesafe: <phase>: <reason>", where reason is the text of the
+// first syscall.Errno in the cause's tree. It renders neither the name nor the
+// cause's own text, which in most phases is an *fs.PathError's or
+// *os.LinkError's and names the path. A zero WriteError renders "no cause" and
+// a cause carrying no errno "no operating system reason".
 func (e *WriteError) Error() string {
 	msg := "filesafe: " + e.Phase.String()
 	cause := e.cause.unwrap()
 	switch {
 	case cause == nil:
 		return msg + ": no cause"
-	case osReason(cause) == "":
+	case osreason.Reason(cause) == "":
 		return msg + ": no operating system reason"
 	}
-	return msg + ": " + osReason(cause)
+	return msg + ": " + osreason.Reason(cause)
 }
 
 // Format writes Error at every verb, for a copy too, as NameError's does.
@@ -393,18 +389,27 @@ func notRegular(name string, mode os.FileMode) error {
 	return &NotRegularError{name: new(name), Mode: mode}
 }
 
-// ModeTooOpenError reports that a directory or lock file grants group or
-// other access, and carries the mode that decided it, so a caller describing
-// the refusal never stats the path again. It unwraps to ErrModeTooOpen.
+// ModeTooOpenError reports that a private directory or key file grants wider
+// access than its owner's, and carries what decided it, so a caller
+// describing the refusal never stats the path again. It unwraps to
+// ErrModeTooOpen.
 type ModeTooOpenError struct {
 	name *string
 	// Mode is what the check read from the open handle: the permission bits
 	// plus setuid, setgid and sticky.
 	Mode os.FileMode
+	// Principals is the classes of principal the object's access-control list
+	// grants access to, and zero when the mode decided.
+	Principals PrincipalClass
 }
 
-// Error renders the verdict and the mode found, in chmod(1) octal.
+// Error renders the verdict and the mode found, in chmod(1) octal, and for a
+// list grant the classes it names and the fix.
 func (e *ModeTooOpenError) Error() string {
+	if e.Principals != 0 {
+		return fmt.Sprintf("%s (mode %s; access-control list grants %s; remove the grant)",
+			ErrModeTooOpen.Error(), octalMode(e.Mode), e.Principals)
+	}
 	return fmt.Sprintf("%s (mode %s)", ErrModeTooOpen.Error(), octalMode(e.Mode))
 }
 
@@ -451,9 +456,9 @@ func notDirectory(name string, mode os.FileMode) error {
 	return &NotDirectoryError{name: new(name), Mode: mode}
 }
 
-// NotOwnedError reports that a directory or lock file is not owned by the
-// effective uid, and carries both uids the check compared. It unwraps to
-// ErrNotOwned.
+// NotOwnedError reports that a directory, a key or data file, or a lock file
+// is not owned by the effective uid, and carries both uids the check
+// compared. It unwraps to ErrNotOwned.
 type NotOwnedError struct {
 	name *string
 	// Owner is the uid that owns Name, or -1 when it could not be determined.

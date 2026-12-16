@@ -3,6 +3,7 @@ package callgate_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -245,7 +246,7 @@ func TestCheckerUnseenPanicLogged(t *testing.T) {
 	var mu sync.Mutex
 	synctest.Test(t, func(t *testing.T) {
 		release := make(chan struct{})
-		l := slog.New(slog.NewTextHandler(writerFunc(func(p []byte) (int, error) {
+		l := slog.New(slog.NewJSONHandler(writerFunc(func(p []byte) (int, error) {
 			mu.Lock()
 			defer mu.Unlock()
 			return logs.Write(p)
@@ -270,10 +271,21 @@ func TestCheckerUnseenPanicLogged(t *testing.T) {
 	mu.Lock()
 	defer mu.Unlock()
 	got := logs.String()
-	for _, want := range []string{"level=ERROR", "after every caller left", "key=entry-1", "panic_type=string", "TestCheckerUnseenPanicLogged"} {
-		if !strings.Contains(got, want) {
-			t.Errorf("log %q lacks %q", got, want)
-		}
+	var rec struct {
+		Level     string `json:"level"`
+		Msg       string `json:"msg"`
+		Key       string `json:"key"`
+		PanicType string `json:"panic_type"`
+		Stack     string `json:"stack"`
+	}
+	if err := json.Unmarshal(logs.Bytes(), &rec); err != nil {
+		t.Fatalf("log %q is not one JSON record: %v", got, err)
+	}
+	if rec.Level != "ERROR" || !strings.Contains(rec.Msg, "after every caller left") || rec.Key != "entry-1" || rec.PanicType != "string" {
+		t.Errorf("log record %+v; want level ERROR, the after-every-caller-left message, key entry-1, panic_type string", rec)
+	}
+	if !strings.Contains(rec.Stack, "TestCheckerUnseenPanicLogged") {
+		t.Errorf("stack %q does not name the panicking check", rec.Stack)
 	}
 	if strings.Contains(got, "source parse failed") {
 		t.Errorf("log %q holds the panic's value", got)

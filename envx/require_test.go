@@ -108,7 +108,7 @@ func TestSecret(t *testing.T) {
 	})
 	t.Run("oversized file rejected", func(t *testing.T) {
 		p := filepath.Join(t.TempDir(), "big")
-		if err := os.WriteFile(p, make([]byte, maxSecretFileSize+1), 0o600); err != nil {
+		if err := os.WriteFile(p, make([]byte, MaxSecretFileBytes+1), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		t.Setenv("ENVX_TEST_SEC_FILE", p)
@@ -142,7 +142,7 @@ func TestSecret(t *testing.T) {
 // the value arriving whole is what says neither one is off by a byte.
 func TestSecret_file_exactly_at_the_size_limit_is_read_whole(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "atlimit")
-	secret := strings.Repeat("s", maxSecretFileSize)
+	secret := strings.Repeat("s", MaxSecretFileBytes)
 	if err := os.WriteFile(p, []byte(secret), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -151,10 +151,10 @@ func TestSecret_file_exactly_at_the_size_limit_is_read_whole(t *testing.T) {
 
 	got, err := Secret("ENVX_TEST_SEC")
 	if err != nil {
-		t.Fatalf("Secret() for a %d byte file = %v, want the content: the limit is a ceiling, not an exclusive bound", maxSecretFileSize, err)
+		t.Fatalf("Secret() for a %d byte file = %v, want the content: the limit is a ceiling, not an exclusive bound", MaxSecretFileBytes, err)
 	}
-	if len(got.Reveal()) != maxSecretFileSize {
-		t.Errorf("Secret() returned %d bytes, want %d", len(got.Reveal()), maxSecretFileSize)
+	if len(got.Reveal()) != MaxSecretFileBytes {
+		t.Errorf("Secret() returned %d bytes, want %d", len(got.Reveal()), MaxSecretFileBytes)
 	}
 	if got.Reveal() != secret {
 		t.Errorf("Secret() returned %d bytes differing from the file content, want it read whole and unaltered", len(got.Reveal()))
@@ -168,7 +168,7 @@ func TestSecret_file_exactly_at_the_size_limit_is_read_whole(t *testing.T) {
 func TestSecret_failure_classes_are_nameable(t *testing.T) {
 	dir := t.TempDir()
 	big := filepath.Join(dir, "big")
-	if err := os.WriteFile(big, make([]byte, maxSecretFileSize+1), 0o600); err != nil {
+	if err := os.WriteFile(big, make([]byte, MaxSecretFileBytes+1), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	blank := filepath.Join(dir, "blank")
@@ -190,11 +190,11 @@ func TestSecret_failure_classes_are_nameable(t *testing.T) {
 		"an oversized file is its own class": {
 			path: big,
 			want: ErrSecretFileTooLarge,
-			text: fmt.Sprintf("secret file is %d bytes, exceeds %d byte limit", maxSecretFileSize+1, maxSecretFileSize),
+			text: fmt.Sprintf("secret file is %d bytes, exceeds %d byte limit", MaxSecretFileBytes+1, MaxSecretFileBytes),
 		},
 		"blank content keeps its own sentinel": {
 			path: blank,
-			want: ErrBlankSecretFile,
+			want: ErrBlankSecret,
 		},
 		"an absent file is an OS failure": {
 			path: filepath.Join(dir, "nope"),
@@ -325,7 +325,7 @@ func TestSecret_stream_longer_than_its_stat_size(t *testing.T) {
 		t.Fatal(err)
 	}
 	secretStatHook = func() {
-		if err := os.WriteFile(path, make([]byte, maxSecretFileSize+1), 0o600); err != nil {
+		if err := os.WriteFile(path, make([]byte, MaxSecretFileBytes+1), 0o600); err != nil {
 			t.Error(err)
 		}
 	}
@@ -343,7 +343,7 @@ func TestSecret_stream_longer_than_its_stat_size(t *testing.T) {
 	if !v.IsZero() {
 		t.Errorf("value = %q, want empty", v)
 	}
-	if want := fmt.Sprintf("secret file grew past the %d byte limit during read", maxSecretFileSize); !strings.Contains(err.Error(), want) {
+	if want := fmt.Sprintf("secret file grew past the %d byte limit during read", MaxSecretFileBytes); !strings.Contains(err.Error(), want) {
 		t.Errorf("Secret() = %q, want it to still contain %q verbatim", err, want)
 	}
 }
@@ -355,7 +355,11 @@ func TestSecret_non_regular_file_is_refused_at_once(t *testing.T) {
 	dir := t.TempDir()
 	fifo := filepath.Join(dir, "pipe")
 	paths := map[string]string{"directory": dir}
-	if err := mkfifoForTest(fifo); err == nil {
+	made, err := mkfifoForTest(fifo)
+	if err != nil {
+		t.Fatalf("mkfifo: %v", err)
+	}
+	if made {
 		paths["FIFO with no writer"] = fifo
 	}
 	if _, err := os.Stat("/dev/null"); err == nil {

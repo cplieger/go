@@ -70,7 +70,7 @@ var secretClasses = []error{
 	ErrSecretFileTooLarge,
 	ErrSecretFileGrew,
 	ErrSecretFileUnreadable,
-	ErrBlankSecretFile,
+	ErrBlankSecret,
 }
 
 // assertSecretErr checks err against want: nil, errMissing, or one class,

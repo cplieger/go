@@ -59,7 +59,44 @@ type GateConfig struct {
 type gateRequest struct {
 	next  http.Handler
 	entry string
+	cover crossOriginCover
 	https bool
+}
+
+// crossOriginCover is what the cross-origin check a request ran through
+// checks: its credential cookies, or every write. The zero value is no check.
+type crossOriginCover struct {
+	cookies    []string
+	everyWrite bool
+}
+
+// covers reports whether c's mounted check covers n: every cookie n names,
+// matched with an ASCII case fold as CrossOrigin matches it, and, when
+// n.EveryWrite is set, every write. A cover with everyWrite covers every n.
+// Query parameters take no part in the check.
+func (c crossOriginCover) covers(n CredentialNames) bool {
+	if c.everyWrite {
+		return true
+	}
+	if n.EveryWrite {
+		return false
+	}
+	for _, name := range n.Cookies {
+		if !slices.ContainsFunc(c.cookies, func(have string) bool { return equalASCIIFold(have, name) }) {
+			return false
+		}
+	}
+	return true
+}
+
+// covering records cover on the request's gateRequest before serving next.
+func covering(cover crossOriginCover, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if v, ok := r.Context().Value(gateKey{}).(*gateRequest); ok {
+			v.cover = cover
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 type gateKey struct{}
@@ -75,11 +112,33 @@ func MatchedAuthority(ctx context.Context) (string, bool) {
 }
 
 // WithTestAuthority returns a context under which MatchedAuthority answers
-// host and true, as below a gate; CountsAsHTTPS stays false. It is for tests:
-// production never needs it, because the gates set the authority, and a
-// production caller that uses it marks an ungated request as gated.
+// host and true, as below a gate with no cross-origin check; CountsAsHTTPS
+// stays false. It is for tests: production never needs it, because the gates
+// set the authority, and a production caller that uses it marks an ungated
+// request as gated.
 func WithTestAuthority(ctx context.Context, host string) context.Context {
 	return context.WithValue(ctx, gateKey{}, &gateRequest{entry: host})
+}
+
+// WithTestAuthorityCovering is WithTestAuthority below a gate whose
+// cross-origin check covers names, so CrossOriginCovers answers true for
+// names and any CredentialNames they cover. It is for tests, as
+// WithTestAuthority is.
+func WithTestAuthorityCovering(ctx context.Context, host string, names CredentialNames) context.Context {
+	cover := crossOriginCover{cookies: slices.Clone(names.Cookies), everyWrite: names.EveryWrite}
+	return context.WithValue(ctx, gateKey{}, &gateRequest{entry: host, cover: cover})
+}
+
+// CrossOriginCovers reports whether the gate that matched r ran it through a
+// cross-origin check over every cookie in names, matched case-insensitively,
+// and, when names.EveryWrite is set, over every write. A gate checks the
+// names its GateConfig.CredentialNames answered for the live Certs
+// generation; a gate whose names have no cookie and no EveryWrite runs no
+// check. Outside a gate it is false; below one, names with no cookie and no
+// EveryWrite are always covered.
+func CrossOriginCovers(r *http.Request, names CredentialNames) bool {
+	v, ok := r.Context().Value(gateKey{}).(*gateRequest)
+	return ok && v.cover.covers(names)
 }
 
 // CountsAsHTTPS reports whether the gate counted the request as HTTPS: its own
@@ -207,13 +266,14 @@ func (g *gate) build(a *Authorities) (http.Handler, error) {
 	if len(n.Cookies) == 0 && !n.EveryWrite {
 		return gateChain, nil
 	}
+	cover := crossOriginCover{cookies: slices.Clone(n.Cookies), everyWrite: n.EveryWrite}
 	origins := a.originList()
-	return CrossOrigin(gateChain, g.refuse, CrossOriginConfig{
+	return covering(cover, CrossOrigin(gateChain, g.refuse, CrossOriginConfig{
 		Origins:           func() []string { return origins },
 		Hosts:             a.hostPolicy(),
-		CredentialCookies: n.Cookies,
-		EveryWrite:        n.EveryWrite,
-	}), nil
+		CredentialCookies: cover.cookies,
+		EveryWrite:        cover.everyWrite,
+	})), nil
 }
 
 // serve runs below the gate's SecurityHeaders step. The transport is decided

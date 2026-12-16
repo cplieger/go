@@ -76,7 +76,12 @@ func TestTypedErrors_RenderNoNameAndFailedNameGivesItBack(t *testing.T) {
 		{
 			name: "ModeTooOpenError",
 			err:  &ModeTooOpenError{name: new(secretPath), Mode: 0o755},
-			want: "filesafe: mode grants group or other access (mode 0755)",
+			want: "filesafe: wider access than a private file or directory allows (mode 0755)",
+		},
+		{
+			name: "ModeTooOpenError_acl",
+			err:  &ModeTooOpenError{name: new(secretPath), Mode: 0o700, Principals: PrincipalNamedUser | PrincipalEveryone},
+			want: "filesafe: wider access than a private file or directory allows (mode 0700; access-control list grants named user, everyone; remove the grant)",
 		},
 		{
 			name: "NotDirectoryError",
@@ -150,6 +155,7 @@ func TestTypedErrors_MarshalAndGoSyntaxHoldNoName(t *testing.T) {
 		}},
 		{name: "NotRegularError", err: &NotRegularError{name: new(secretPath), Mode: os.ModeNamedPipe}},
 		{name: "ModeTooOpenError", err: &ModeTooOpenError{name: new(secretPath), Mode: 0o755}},
+		{name: "ModeTooOpenError_acl", err: &ModeTooOpenError{name: new(secretPath), Mode: 0o700, Principals: PrincipalNamedGroup}},
 		{name: "NotDirectoryError", err: &NotDirectoryError{name: new(secretPath), Mode: 0o600}},
 		{name: "NotOwnedError", err: &NotOwnedError{name: new(secretPath), Owner: 1000, EUID: 0}},
 		{name: "ModeNotStoredError", err: &ModeNotStoredError{name: new(secretPath), Requested: 0o600, Stored: 0o644}},
@@ -340,39 +346,6 @@ func TestWriteFile_RenameFailureKeepsTheCauseReachable(t *testing.T) {
 	}
 	if name, ok := FailedName(err); !ok || name != dest {
 		t.Errorf("FailedName() = (%q, %v), want (%q, true)", name, ok, dest)
-	}
-}
-
-// osReason reads the errno out of whatever wraps it and answers "" for an
-// error the operating system did not give.
-func TestOsReason_ErrnoOnly(t *testing.T) {
-	t.Parallel()
-	tests := []struct {
-		err  error
-		name string
-		want string
-	}{
-		{name: "bare_errno", err: syscall.ENOSPC, want: syscall.ENOSPC.Error()},
-		{
-			name: "path_error",
-			err:  &fs.PathError{Op: "open", Path: secretPath, Err: syscall.EACCES},
-			want: syscall.EACCES.Error(),
-		},
-		{
-			name: "link_error",
-			err:  &os.LinkError{Op: "rename", Old: secretPath, New: secretPath, Err: syscall.EXDEV},
-			want: syscall.EXDEV.Error(),
-		},
-		{name: "no_errno", err: errors.New("disk gone"), want: ""},
-		{name: "nil", err: nil, want: ""},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			if got := osReason(tt.err); got != tt.want {
-				t.Errorf("osReason(%v) = %q, want %q", tt.err, got, tt.want)
-			}
-		})
 	}
 }
 

@@ -4,7 +4,7 @@
 
 health gives a Go service one health verdict, kept in memory, served at `GET /healthz`, and checked by the same binary when Docker asks. It needs no shell, curl or wget in the image.
 
-It replaces the `curl` call a `HEALTHCHECK` usually runs. For an image that wraps a server you did not write, its `probe` package ships a static binary that checks that server's HTTP endpoint instead. The module uses only the standard library at run time and is licensed under Apache-2.0.
+It replaces the `curl` call a `HEALTHCHECK` usually runs. For an image that wraps a server you did not write, its `probe` package ships a static binary that checks that server's HTTP endpoint instead. The module uses the standard library and this repository's slogx at run time, and its probe binary uses only the standard library. It is licensed under Apache-2.0.
 
 ## Why use it
 
@@ -132,8 +132,8 @@ Keep the probe's `-timeout` below Docker's `--timeout`, so the probe can write i
 - The verdict: `Status` from `NewStatus`, with the `WithLogger` and `WithMarker` options (`StatusOption`), and the `Set`, `BeginDrain`, `Healthy` and `Fresh` methods. `Signal` is the one-method interface a check reads, and `SignalFunc` adapts a function to it.
 - The endpoint: `CheckHandler` with `Check`.
 - The marker side: `MarkerPath`, `RunProbe` and its `WithMaxAge` option (`ProbeOption`), with `Lease` to build the deadline.
-- Several loops: `Loops` from `NewLoops` with `LoopsOptions`, its `Add`, `Run` and `Lease` methods, and `Loop` with `C`, `Beat` and `Healthy`.
-- Conditions: `Condition` with `Level` and `Facts` (`SetNumber`, `SetText` taking a `Text`, `SetInstant`, `Number`, `Text`, `Instant`). The code list `Codes` of `Code` and `FactSpec` with `FactKind`, and its `Names`, `Validate`, `Check` and `Series` methods. `Level` and `FactKind` each with `Values` for registering it as a wiregen enum. `Series`, one sample of the `<prefix>_condition{code, id}` family.
+- Several loops: `Loops` from `NewLoops` with `LoopsOptions`, its `Add`, `AddAll` (taking `LoopSpec`), `Run` and `Lease` methods, and `Loop` with `C`, `Beat` and `Healthy`.
+- Conditions: `Condition` with `Level` and `Facts` (`SetNumber`, `SetText` taking a `Text`, `SetInstant`, `Number`, `Text`, `Instant`). The code list `Codes` of `Code` and `FactSpec` with `FactKind`, and its `Names`, `Validate`, `Check` and `Series` methods. `ValidID`, the one grammar of a condition id. `DataReachWide`, the shared code for a data path that reaches beyond its owner, or whose reach cannot be proven. `Level` and `FactKind` each with `Values` for registering it as a wiregen enum. `Series`, one sample of the `<prefix>_condition{code, id}` family.
 - The HTTP probe package: `probe.CheckSetting` for one named setting, `probe.Check` and `probe.Run` for a list of URLs, with `probe.DefaultTimeout`, `probe.LocalURL` and the `probe/cmd/probe` binary. A failure line names the setting, or the URL's position for `probe.Check`, and one reason. The reason never holds the address, the route or the text the answering server wrote.
 
   The one value the server picks is a validated status code from 300 to 599. By design, a native build of the probe refuses any informational (`1xx`) response and any redirect to another scheme, host or port. It speaks HTTP/1.1 only and makes one attempt per URL, leaving retries to the orchestrator. The [HTTP probe](docs/http-probe.md) page lists the reasons and the rule for your own setting label.

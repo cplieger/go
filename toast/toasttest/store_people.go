@@ -672,17 +672,18 @@ func accountRows(e *env, account, n string) {
 func held(e *env, account, n string) map[string]bool {
 	out := map[string]bool{}
 	e.view(func(tx toast.Tx) error {
-		_, out["toast"], _ = tx.Toast("toast-" + n)
-		ds, _ := tx.DeliveriesOf("toast-" + n)
-		out["delivery"] = len(ds) > 0
-		_, out["window"], _ = tx.Window("window-" + n)
-		_, out["installation"], _ = tx.Installation("inst-" + n)
-		_, out["subscription"], _ = tx.Subscription("sub-" + n)
-		_, out["preferences"], _ = tx.Preferences(account)
-		_, out["condition"], _ = tx.Condition(kindA, "job:"+n)
-		marks, _, _ := tx.Forgotten("", 10)
-		out["mark"] = slices.Contains(marks, account)
-		return nil
+		var errs [8]error
+		_, out["toast"], errs[0] = tx.Toast("toast-" + n)
+		ds, err := tx.DeliveriesOf("toast-" + n)
+		out["delivery"], errs[1] = len(ds) > 0, err
+		_, out["window"], errs[2] = tx.Window("window-" + n)
+		_, out["installation"], errs[3] = tx.Installation("inst-" + n)
+		_, out["subscription"], errs[4] = tx.Subscription("sub-" + n)
+		_, out["preferences"], errs[5] = tx.Preferences(account)
+		_, out["condition"], errs[6] = tx.Condition(kindA, "job:"+n)
+		marks, _, err := tx.Forgotten("", 10)
+		out["mark"], errs[7] = slices.Contains(marks, account), err
+		return errors.Join(errs[:]...)
 	})
 	return out
 }
@@ -726,17 +727,20 @@ func deletePeople(e *env) {
 		}
 	}
 	e.view(func(tx toast.Tx) error {
-		_, keyFound, _ := tx.ServerKey()
-		c, cursorFound, _ := tx.Cursor()
-		cp, _, err := tx.Checkpoint()
+		_, keyFound, kerr := tx.ServerKey()
+		c, cursorFound, cerr := tx.Cursor()
+		cp, _, perr := tx.Checkpoint()
+		clears, lerr := tx.Clears()
+		if err := errors.Join(kerr, cerr, perr, lerr); err != nil {
+			return err
+		}
 		if !keyFound || !cursorFound || c.Seq != 7 || cp != 7 {
 			e.t.Errorf("DeletePeople took the grants' group: key %v, cursor %+v (%v), checkpoint %d", keyFound, c, cursorFound, cp)
 		}
-		clears, _ := tx.Clears()
 		if len(clears) != 0 {
 			e.t.Errorf("DeletePeople reported clears %+v, want none", clears)
 		}
-		return err
+		return nil
 	})
 	if got := e.store.Changed(); len(got) != 0 {
 		e.t.Errorf("Changed after DeletePeople = %v, want none", got)

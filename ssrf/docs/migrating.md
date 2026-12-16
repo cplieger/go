@@ -1,6 +1,20 @@
 # Upgrading
 
-This page lists, newest first, what each release of ssrf asks you to change. A release not listed here needs no change on your side.
+This page lists, newest first, each change of ssrf that asks you to edit your code, and the edits. To find the steps between your pin and the new one, run `git diff ssrf/<your version>..ssrf/<new version> -- ssrf/docs/migrating.md` in a clone of cplieger/go, such as `git diff ssrf/v2.0.0-dev.9..ssrf/v2.0.0-dev.12 -- ssrf/docs/migrating.md`, and do the edits it adds oldest first. A release whose diff adds no step needs no change on your side.
+
+## Followed redirect hops carry no Referer
+
+1. `SafeRedirectPolicy` and `URLPolicy.RedirectPolicy` delete the `Referer` header from each hop they follow, after your `next` function runs. net/http filled it with the previous URL, path and query included. A server that read `Referer` on a redirected request no longer receives it, and a `next` that set it no longer sends it. Code that deleted it in its own `next` can drop that line.
+
+## Redirect policies check a hop again after next
+
+1. When your `next` function answers nil, `SafeRedirectPolicy` and `URLPolicy.RedirectPolicy` check the hop again. A `next` that rewrites `req.URL` to a target the policy refuses now gets an `*ssrf.Error` of that target's `Kind`, where the request was sent before. A `next` that leaves `req.URL` nil gets `KindInvalidURL`. A `next` that never rewrites the URL sees no difference.
+
+## SafeTransport checks every request's URL with WithURLPolicy
+
+1. `WithURLPolicy(policy)` is a new `TransportOption` that checks the URL of every `http` and `https` request against the policy, the first request, each redirect hop and a request that reuses an HTTP/2 connection included, before a proxy is asked or a connection opened. A round tripper that called `policy.Validate` before handing the request to the transport goes: pass `ssrf.WithURLPolicy(policy)` to `SafeTransport` instead. A refusal is an `*ssrf.Error` of the URL's own `Kind`, logged as `ssrf request blocked`.
+2. A URL whose scheme is neither `http` nor `https` never reaches the check. net/http refuses it with its own `unsupported protocol scheme` error, which is not an `*ssrf.Error`, and opens no connection. Code that reads that refusal with `errors.As` keeps its own scheme check in front of the transport, or treats net/http's error as a refusal.
+3. Under the option the transport's `Proxy` field and its registered `http` and `https` protocols hold the check. Code that sets `Proxy` on such a transport removes part of the check: name a proxy with `WithProxy`. `RegisterProtocol` for `http` or `https` on such a transport panics, and a `Clone` of it skips the check on a reused HTTP/2 connection: call `SafeTransport` again instead.
 
 ## Upgrading to `v2.0.0-dev.12`
 
@@ -21,7 +35,7 @@ A proxy that failed on its side, usually because it could not reach the destinat
 
 Every other answer outside 2xx, such as 403 or 404, and every other SOCKS5 failure reply stay `ProxyRefused`. A 407 stays `ProxyAuthRequired`.
 
-## Upgrading to `ssrf/v2`
+## Refusals keep the caller's operands out of their text
 
 These changes remove the exported fields `Error.Host` and `Error.Err`, so Go's import-compatibility rule puts them on a new module path. Change every import of `github.com/cplieger/go/ssrf` to `github.com/cplieger/go/ssrf/v2`. The previous line stays available at `ssrf/v1.1.0` and receives no further releases.
 

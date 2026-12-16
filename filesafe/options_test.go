@@ -17,8 +17,8 @@ import (
 func TestBuildCfg_Defaults(t *testing.T) {
 	t.Parallel()
 	c := buildWriteCfg(nil)
-	if c.modeSet || c.mode != 0 {
-		t.Errorf("default mode = %o, modeSet = %v; want 0 and false (no mode requested)", c.mode, c.modeSet)
+	if c.modeSet || c.mode != 0 || c.dataMode {
+		t.Errorf("default mode = %o, modeSet = %v, dataMode = %v; want 0, false and false (no mode requested)", c.mode, c.modeSet, c.dataMode)
 	}
 	if c.logger == nil {
 		t.Error("logger is nil, want slog.Default()")
@@ -49,6 +49,12 @@ func TestOptions_Threading(t *testing.T) {
 		t.Parallel()
 		if c := buildWriteCfg([]WriteOption{WithMode(0)}); c.mode != 0 || !c.modeSet {
 			t.Errorf("WithMode(0): mode = %o, modeSet = %v; want 0 and true (an explicit 0000)", c.mode, c.modeSet)
+		}
+	})
+	t.Run("WithDataMode", func(t *testing.T) {
+		t.Parallel()
+		if c := buildWriteCfg([]WriteOption{WithDataMode(0o644)}); c.mode != 0o644 || !c.modeSet || !c.dataMode {
+			t.Errorf("WithDataMode(0o644): mode = %o, modeSet = %v, dataMode = %v; want 0644, true and true", c.mode, c.modeSet, c.dataMode)
 		}
 	})
 	t.Run("WithMkdirMode", func(t *testing.T) {
@@ -103,6 +109,12 @@ func TestOptions_OrderLastWins(t *testing.T) {
 	if c.mkdirMode != 0o700 || !c.mkdirModeSet {
 		t.Errorf("mkdirMode = %o, mkdirModeSet = %v; want 0700 and true", c.mkdirMode, c.mkdirModeSet)
 	}
+	if c := buildWriteCfg([]WriteOption{WithMode(0o600), WithDataMode(0o644)}); c.mode != 0o644 || !c.dataMode {
+		t.Errorf("WithMode then WithDataMode: mode = %o, dataMode = %v; want 0644 and true", c.mode, c.dataMode)
+	}
+	if c := buildWriteCfg([]WriteOption{WithDataMode(0o644), WithMode(0o600)}); c.mode != 0o600 || c.dataMode {
+		t.Errorf("WithDataMode then WithMode: mode = %o, dataMode = %v; want 0600 and false", c.mode, c.dataMode)
+	}
 }
 
 // TestOptions_LoggerAppliesToEveryFamily pins that WithLogger is the one
@@ -128,6 +140,7 @@ func TestOptions_ZeroModesRefused(t *testing.T) {
 	t.Parallel()
 	for name, opts := range map[string][]WriteOption{
 		"WithMode(0)":                    {WithMode(0)},
+		"WithDataMode(0)":                {WithDataMode(0)},
 		"WithMkdirMode(0)":               {WithMkdirMode(0)},
 		"WithMkdirAll then mkdir mode 0": {WithMkdirAll(true), WithMkdirMode(0)},
 	} {
@@ -182,6 +195,21 @@ func TestOptions_ZeroModesRefused(t *testing.T) {
 	}
 	if c := buildWriteCfg([]WriteOption{WithMkdirMode(0), WithMkdirAll(true)}); c.writeOptionsErr() != nil {
 		t.Errorf("WithMkdirMode(0) then WithMkdirAll(true) = %v, want the later option to replace the zero mode", c.writeOptionsErr())
+	}
+}
+
+// TestOptions_ZeroModeNamesItsOption pins that the refusal names the option
+// the caller passed, since WithMode and WithDataMode share one field.
+func TestOptions_ZeroModeNamesItsOption(t *testing.T) {
+	t.Parallel()
+	for name, opt := range map[string]WriteOption{"WithMode(0)": WithMode(0), "WithDataMode(0)": WithDataMode(0)} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			err := buildWriteCfg([]WriteOption{opt}).writeOptionsErr()
+			if err == nil || !strings.Contains(err.Error(), name) {
+				t.Errorf("writeOptionsErr = %v, want it to name %s", err, name)
+			}
+		})
 	}
 }
 

@@ -85,35 +85,72 @@ func NewLoops(status *Status, o LoopsOptions) (*Loops, error) {
 	}, nil
 }
 
-// Add registers a loop under id before Run. id is the loop's constant name,
-// logged as loop_id: one or more bytes from a-z, 0-9 and _, the grammar of an
-// errcode.Code, and unique in l. lease is the loop's deadline: its Duration
-// must be longer than its Interval, the beat tick C delivers, or a turning
-// loop would read stale between beats. Add refuses otherwise, or once Run
-// has begun.
+// LoopSpec is one loop for Loops.AddAll.
+type LoopSpec struct {
+	// ID is the loop's constant name, logged as loop_id: one or more bytes
+	// from a-z, 0-9 and _, the grammar of an errcode.Code, and unique in the
+	// Loops.
+	ID string
+	// Lease is the loop's deadline. Its Duration must be longer than its
+	// Interval, the beat tick C delivers, or a turning loop would read stale
+	// between beats.
+	Lease Lease
+}
+
+// Add registers one loop before Run. It is AddAll of one LoopSpec, with the
+// same refusals.
 func (l *Loops) Add(id string, lease Lease) (*Loop, error) {
-	if !validLoopID(id) {
-		return nil, errors.New("health: Add with a loop id outside a-z, 0-9 and _")
+	loops, err := l.AddAll(LoopSpec{ID: id, Lease: lease})
+	if err != nil {
+		return nil, err
 	}
-	d := lease.Duration()
-	switch {
-	case d <= 0:
-		return nil, fmt.Errorf("health: Add %s with a lease whose Duration is not positive", id)
-	case d <= lease.Interval:
-		return nil, fmt.Errorf("health: Add %s with a lease no longer than its Interval", id)
+	return loops[0], nil
+}
+
+// AddAll registers every spec's loop before Run, all or none, and returns the
+// loops in spec order. It refuses the whole batch, registering nothing, when a
+// spec breaks LoopSpec's rules, an id repeats within specs or is already
+// taken, or Run has begun. Zero specs register nothing and return no loops,
+// and are still refused once Run has begun. The after-Run refusal names no
+// loop, since it refuses the batch as a whole.
+func (l *Loops) AddAll(specs ...LoopSpec) ([]*Loop, error) {
+	leases := make([]time.Duration, len(specs))
+	for i, sp := range specs {
+		if !validLoopID(sp.ID) {
+			return nil, fmt.Errorf("health: loop id %q outside a-z, 0-9 and _", sp.ID)
+		}
+		d := sp.Lease.Duration()
+		switch {
+		case d <= 0:
+			return nil, fmt.Errorf("health: loop %s with a lease whose Duration is not positive", sp.ID)
+		case d <= sp.Lease.Interval:
+			return nil, fmt.Errorf("health: loop %s with a lease no longer than its Interval", sp.ID)
+		}
+		leases[i] = d
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.run {
-		return nil, fmt.Errorf("health: Add %s after Run began", id)
+		return nil, errors.New("health: a loop registered after Run began")
 	}
-	if _, taken := l.ids[id]; taken {
-		return nil, fmt.Errorf("health: Add %s twice", id)
+	batch := make(map[string]struct{}, len(specs))
+	for _, sp := range specs {
+		_, taken := l.ids[sp.ID]
+		_, repeated := batch[sp.ID]
+		if taken || repeated {
+			return nil, fmt.Errorf("health: loop %s registered twice", sp.ID)
+		}
+		batch[sp.ID] = struct{}{}
 	}
-	l.ids[id] = struct{}{}
-	lp := &Loop{id: id, lease: d, ticker: time.NewTicker(lease.Interval)}
-	l.loops = append(l.loops, lp)
-	return lp, nil
+	// Tickers start only once nothing can refuse the batch, so a refusal
+	// leaves none running.
+	loops := make([]*Loop, len(specs))
+	for i, sp := range specs {
+		l.ids[sp.ID] = struct{}{}
+		loops[i] = &Loop{id: sp.ID, lease: leases[i], ticker: time.NewTicker(sp.Lease.Interval)}
+	}
+	l.loops = append(l.loops, loops...)
+	return loops, nil
 }
 
 // validLoopID reports whether id is in errcode.Code's grammar, checked here
@@ -171,19 +208,22 @@ func (l *Loops) Run(ctx context.Context) error {
 	}
 }
 
-// set reads every loop and Also signal, logs each loop that stalled or
-// resumed since the last read, and sets the Status. stalled[i] is when loop
-// i was first read stale, zero while it holds its lease.
+// set reads every loop and Also signal, records the Status's verdict, logs
+// each loop that stalled or resumed since the last read, and then writes the
+// Status's own lines, so a log write that blocks never holds this tick's
+// verdict back. stalled[i] is when loop i was first read stale, zero while it holds
+// its lease.
 func (l *Loops) set(loops []*Loop, stalled []time.Time) {
 	ok := true
+	var events []loopEvent
 	for i, lp := range loops {
 		healthy := lp.Healthy()
 		switch {
 		case !healthy && stalled[i].IsZero():
 			stalled[i] = now()
-			l.log().Warn(eventLoopStalled, "loop_id", lp.id, "code", codeLoopStalled)
+			events = append(events, loopEvent{id: lp.id})
 		case healthy && !stalled[i].IsZero():
-			l.log().Info(eventLoopResumed, "loop_id", lp.id, "duration", since(stalled[i]))
+			events = append(events, loopEvent{id: lp.id, resumed: true, after: since(stalled[i])})
 			stalled[i] = time.Time{}
 		}
 		ok = ok && healthy
@@ -193,7 +233,22 @@ func (l *Loops) set(loops []*Loop, stalled []time.Time) {
 			ok = false
 		}
 	}
-	l.status.Set(ok)
+	lines := l.status.record(ok)
+	for _, e := range events {
+		if e.resumed {
+			l.log().Info(eventLoopResumed, "loop_id", e.id, "duration", e.after)
+		} else {
+			l.log().Warn(eventLoopStalled, "loop_id", e.id, "code", codeLoopStalled)
+		}
+	}
+	l.status.emit(lines)
+}
+
+// loopEvent is a loop's stall, or its resume after a stall that lasted after.
+type loopEvent struct {
+	id      string
+	after   time.Duration
+	resumed bool
 }
 
 func (l *Loops) log() *slog.Logger {
@@ -210,9 +265,9 @@ func (l *Loops) Lease() Lease {
 	return Lease{Interval: l.tick, Cycles: loopsLeaseCycles}
 }
 
-// Loop is one loop Loops.Add registered. It is a Signal: list it in a Check
-// with a reason that names the loop. The zero Loop is not usable and reads
-// unhealthy; use the one Add returns.
+// Loop is one loop Loops.Add or Loops.AddAll registered. It is a Signal: list
+// it in a Check with a reason that names the loop. The zero Loop is not usable
+// and reads unhealthy; use the one Add or AddAll returns.
 type Loop struct {
 	ticker *time.Ticker
 	last   atomic.Pointer[time.Time]
@@ -260,4 +315,10 @@ func (lp *Loop) Healthy() bool {
 	}
 	last := lp.last.Load()
 	return last != nil && lp.lease > 0 && !stale(now().Sub(*last), lp.lease)
+}
+
+// heldAt reports whether lp, whose last beat was last, holds its lease at
+// the time at.
+func (lp *Loop) heldAt(last *time.Time, at time.Time) bool {
+	return lp != nil && last != nil && lp.lease > 0 && !stale(at.Sub(*last), lp.lease)
 }

@@ -32,7 +32,7 @@ Every file answers its `Content-Type` from one fixed table, keyed by extension, 
 
 A file with any other extension answers `application/octet-stream`. The table never reads `mime.TypeByExtension`, which consults the host's registry and can answer `application/javascript` for `.js` on Windows, and never sniffs the body, which could answer `text/html` for a stray file.
 
-From Go 1.27, `net/http` answers 404 instead of 301 where `http.FileServer` would redirect a path whose escaped form holds `%2F`, such as `/sub%2Fdir` or `/sub%2Findex.html`. `StaticHandler` inherits this. Serving a file through an escaped slash, as in `/sub%2Fdir/leaf.txt`, still answers 200.
+From Go 1.27, `net/http` answers 404 instead of 301 where `http.FileServer` would redirect a path whose escaped form holds `%2F`, such as `/sub%2Fdir` or `/sub%2Findex.html`. `StaticHandler` inherits this. Serving a file through an escaped slash, as in `/sub%2Fdir/leaf.txt`, still answers 200. Behind the gates or [`CanonicalPaths`](requests-and-responses.md#canonicalpaths), a path holding `%2F` never reaches `StaticHandler`: it is answered 400 `non_canonical_path`.
 
 ## Cache policy
 

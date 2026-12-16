@@ -3,6 +3,7 @@ package callgate
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -158,7 +159,7 @@ type outcome struct {
 	panicked any
 	err      error
 	got      []int
-	stack    []byte
+	stack    string
 }
 
 func callRecovering(ctx context.Context, c *Cache[[]int], fn func(context.Context) ([]int, error)) (o outcome) {
@@ -169,7 +170,7 @@ func callRecovering(ctx context.Context, c *Cache[[]int], fn func(context.Contex
 		}
 		o.panicked = r
 		if p, ok := r.(*coalesce.PanicError); ok {
-			o.panicked, o.stack = p.Value, p.Stack
+			o.panicked, o.stack = p.Value, p.Stack()
 		}
 	}()
 	o.got, o.err = c.GetOrFetch(ctx, "k", fn)
@@ -182,7 +183,7 @@ func (o outcome) String() string {
 
 func (o outcome) matches(want outcome) bool {
 	if want.panicked != nil {
-		return o.panicked == want.panicked && bytes.Contains(o.stack, []byte("TestFlightLifecycle")) && o.err == nil
+		return o.panicked == want.panicked && strings.Contains(o.stack, "TestFlightLifecycle") && o.err == nil
 	}
 	return o.panicked == nil && errors.Is(o.err, want.err) && slices.Equal(o.got, want.got)
 }
@@ -252,7 +253,7 @@ func TestFlightLifecycle(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			logs := &lockedBuffer{}
 			synctest.Test(t, func(t *testing.T) {
-				c := NewCache(NonEmpty[int], WithCacheLogger(slog.New(slog.NewTextHandler(logs, nil))))
+				c := NewCache(NonEmpty[int], WithCacheLogger(slog.New(slog.NewJSONHandler(logs, nil))))
 				release := make(chan struct{})
 				var runs atomic.Int32
 				fn := func(ctx context.Context) ([]int, error) {
@@ -297,8 +298,17 @@ func TestFlightLifecycle(t *testing.T) {
 				if got := strings.Contains(logged, "callgate: a cache fetch panicked after every caller left"); got != tc.allLeave {
 					t.Errorf("unseen-panic log line written = %v; want %v (log %q)", got, tc.allLeave, logged)
 				}
-				if tc.allLeave && (!strings.Contains(logged, "panic_type=string") || !strings.Contains(logged, "TestFlightLifecycle") || strings.Contains(logged, "fetch failed")) {
-					t.Errorf("unseen-panic log = %q; want the panic value's type and the fetch's stack, never the value", logged)
+				if tc.allLeave {
+					var rec struct {
+						PanicType string `json:"panic_type"`
+						Stack     string `json:"stack"`
+					}
+					if err := json.Unmarshal([]byte(logged), &rec); err != nil {
+						t.Fatalf("log %q is not one JSON record: %v", logged, err)
+					}
+					if rec.PanicType != "string" || !strings.Contains(rec.Stack, "TestFlightLifecycle") || strings.Contains(logged, "fetch failed") {
+						t.Errorf("unseen-panic log = %q; want panic_type string and a stack naming the fetch, never the value", logged)
+					}
 				}
 				if !first.matches(tc.first) {
 					t.Errorf("first caller = %v; want %v", first, tc.first)

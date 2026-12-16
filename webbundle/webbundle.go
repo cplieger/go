@@ -71,7 +71,7 @@ type Manifest struct {
 // Shortcut is one jump-list, Dock-menu, launcher or long-press entry.
 type Shortcut struct {
 	Name string // required: 1 to 45 runes
-	URL  string // required: a root-relative path, at most 512 bytes
+	URL  string // required: a root-relative URL, at most 512 bytes once a raw '|' or '^' of its path is written %7C or %5E
 	Icon string // required: a @cplieger/ui icon name, such as "library"
 }
 
@@ -157,12 +157,15 @@ func Build(c Config) (Result, error) { //nolint:gocritic // hugeParam: read once
 	if err != nil {
 		// The read-back of a written bundle.json can fail, and SPA must not
 		// serve a tree that failed.
-		if rerr := t.root.Remove(httpserver.BundlePath); !errors.Is(rerr, fs.ErrNotExist) {
-			err = errors.Join(err, rerr)
+		if rerr := t.root.Remove(httpserver.BundlePath); rerr != nil && !errors.Is(rerr, fs.ErrNotExist) {
+			err = errors.Join(err, fmt.Errorf("webbundle: Config.Out %s: %w", httpserver.BundlePath, osErr(rerr)))
 		}
 	}
-	if werr := errors.Join(err, t.root.Close()); werr != nil {
-		return Result{}, werr
+	if cerr := t.root.Close(); cerr != nil {
+		err = errors.Join(err, fmt.Errorf("webbundle: Config.Out: %w", osErr(cerr)))
+	}
+	if err != nil {
+		return Result{}, err
 	}
 	return r, nil
 }

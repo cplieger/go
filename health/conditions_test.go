@@ -112,7 +112,7 @@ func TestValidateRefusals(t *testing.T) {
 		codes health.Codes
 		want  string
 	}{
-		{"duplicate code", code(func(c *health.Code) { c.Name = "first" }), `codes[1] "first": name repeats an earlier code`},
+		{"duplicate code", code(func(c *health.Code) { c.Name = "first" }), `codes[1] "first": name repeats an earlier code, codes[0], with different fields`},
 		{"level outside the two", code(func(c *health.Code) { c.Level = "urgent" }), `codes[1] "c": level is neither problem nor warning`},
 		{"level empty", code(func(c *health.Code) { c.Level = "" }), "level is neither problem nor warning"},
 		{"code meaning empty", code(func(c *health.Code) { c.Meaning = "" }), `codes[1] "c": meaning is empty`},
@@ -179,6 +179,10 @@ func TestNamesKeepsListOrder(t *testing.T) {
 	want := []string{"store_full", "connection_failing", "export_failed"}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Errorf("Names() = %v, want %v", got, want)
+	}
+	repeated := append(slices.Clone(testCodes), testCodes[0])
+	if got := repeated.Names(); strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Errorf("Names() with a repeat = %v, want %v", got, want)
 	}
 	if got := health.Codes(nil).Names(); got == nil || len(got) != 0 {
 		t.Errorf("Codes(nil).Names() = %#v, want an empty slice", got)

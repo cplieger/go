@@ -2,6 +2,8 @@ package toasttest
 
 import (
 	"context"
+	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -52,6 +54,21 @@ func (s *txStore) In(txn toast.Txn) (toast.Tx, error) {
 	}
 	tx, err := s.MemStore.In(txn)
 	return wrapWith(s.update, tx), err
+}
+
+var errReadDown = errors.New("store reads down")
+
+// failViewStore fails every View while fail is set.
+type failViewStore struct {
+	*MemStore
+	fail atomic.Bool
+}
+
+func (s *failViewStore) View(ctx context.Context, fn func(toast.Tx) error) error {
+	if s.fail.Load() {
+		return errReadDown
+	}
+	return s.MemStore.View(ctx, fn)
 }
 
 // zoneTx reads every condition's material times back in another zone, as a

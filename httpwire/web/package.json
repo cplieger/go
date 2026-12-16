@@ -65,7 +65,7 @@
     "@vitest/browser-playwright": "5.1.2",
     "@vitest/coverage-v8": "5.1.2",
     "eslint": "10.17.0",
-    "knip": "6.55.0",
+    "knip": "6.56.0",
     "playwright": "1.66.0",
     "prettier": "3.10.2",
     "typescript": "npm:@typescript/typescript6@6.0.2",
@@ -74,7 +74,7 @@
   },
   "overrides": {
     "qs": "^6.17.2",
-    "minimatch": "^11.0.12",
+    "minimatch": "^11.0.13",
     "@typescript-eslint/typescript-estree": {
       "@typescript/native": "$@typescript/native"
     }

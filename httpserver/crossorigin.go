@@ -5,6 +5,8 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+
+	"github.com/cplieger/go/errcode"
 )
 
 // CrossOriginConfig names the writes CrossOrigin checks and the origins a
@@ -33,6 +35,8 @@ type CrossOriginConfig struct {
 	EveryWrite bool
 }
 
+const codeCrossOriginRefused errcode.Code = "cross_origin_refused"
+
 // CrossOrigin serves next, refusing a write it checks that does not prove it
 // came from the app's own origin. It checks only a request whose method is not
 // GET, HEAD, OPTIONS or TRACE and that carries one of cfg.CredentialCookies,
@@ -60,7 +64,7 @@ func CrossOrigin(next http.Handler, errs ErrorResponder, cfg CrossOriginConfig) 
 			next.ServeHTTP(w, r)
 			return
 		}
-		errs(w, r, http.StatusForbidden, "cross_origin_refused", "cross-origin request refused")
+		errs(w, r, http.StatusForbidden, codeCrossOriginRefused, "cross-origin request refused")
 	})
 }
 
