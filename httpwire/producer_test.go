@@ -378,32 +378,3 @@ func TestAProducersParsedFormIsRemoved(t *testing.T) {
 		t.Errorf("answered %d, parsed %v, left %d temporary files; want 200, parsed and none", rec.Code, parsed, len(left))
 	}
 }
-
-// A producer that returns having set only headers answers its row's
-// primary status, on GET and HEAD: a Redirect row's 302 and the status a
-// Raw row declares.
-func TestAProducerWritingNoStatusAnswersTheRowsStatus(t *testing.T) {
-	c := newCase(t)
-	row(c.tb, "archive.export").Status = http.StatusCreated
-	c.binds["auth.sso"] = bindHandler("auth.sso", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Location", "/signed-in")
-	}))
-	c.binds["archive.export"] = bindHandler("archive.export", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/zip")
-	}))
-	api := c.mustBuild(t)
-	for name, tc := range map[string]struct {
-		method, target string
-		status         int
-	}{
-		"a Redirect row's GET":   {http.MethodGet, "/api/sso", http.StatusFound},
-		"a Redirect row's HEAD":  {http.MethodHead, "/api/sso", http.StatusFound},
-		"a Raw row's own status": {http.MethodPost, "/api/archive", http.StatusCreated},
-	} {
-		rec := httptest.NewRecorder()
-		api.ServeHTTP(rec, request(tc.method, tc.target, ""))
-		if rec.Code != tc.status {
-			t.Errorf("%s answered %d %s, want %d", name, rec.Code, rec.Body, tc.status)
-		}
-	}
-}

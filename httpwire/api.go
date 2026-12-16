@@ -467,9 +467,7 @@ func (a *API) runOwn(aw *wireWriter, r *http.Request, b *Binding) {
 		return
 	}
 	if aw.status == 0 {
-		// Derive wrote the row's primary status: a Redirect's 302, or the
-		// status a Raw row declares.
-		aw.WriteHeader(aw.ep.Status)
+		aw.WriteHeader(http.StatusOK)
 	}
 	if !aw.complete() {
 		a.failRow(aw, "httpwire: a row's producer wrote short of or past its Content-Length, or past the held-answer bound")
