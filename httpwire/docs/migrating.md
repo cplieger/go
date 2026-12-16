@@ -8,7 +8,7 @@ Decided by vote 13227 (ruling 15144).
 
 ### Source
 
-1. On a table with a cookie or mutual-TLS scheme, a write passes only below a gate whose cross-origin check covers every name `Table.CredentialNames` answers (`httpserver.CrossOriginCovers`), not below any gate. The binder answers `internal_not_run` to a write below a gate whose `GateConfig.CredentialNames` leaves one out, as it does to one with no gate in front, and logs each of the two cases once per row, the first naming the uncovered credential: build each port's names from `table.CredentialNames()` of every table it serves, merged with your own.
+1. On a table with a cookie or mutual-TLS scheme, a write passes only below a gate whose cross-origin check covers every name `Table.CredentialNames` answers (`httpserver.CrossOriginCovers`), not below any gate. The binder answers `internal_not_run` to a write below a gate whose check does not cover them (its `GateConfig.CredentialNames` miss a cookie of the table, or do not set `EveryWrite` where the table needs it; `EveryWrite` covers every table), as it does to one with no gate in front, and logs each case once per row, the short gate's line naming the uncovered credential: build each port's names from `table.CredentialNames()` of every table it serves, merged with your own.
 
 ### Testing
 
@@ -31,7 +31,7 @@ Decided by vote R-1 (ruling 15305).
 
 ### Table
 
-1. `Derive` refuses a `Prefix` or row `Path` with a literal segment that is, or percent-decodes to, `.` or `..`, or that holds `%2F` or `%5C`: httpserver's `CanonicalPaths` answers every request to such a path `400 non_canonical_path`, so the row was never served. Rename the segment. The error names the row and the rule, not the segment.
+1. `Derive` refuses a `Prefix` or row `Path` with a literal segment that is, or percent-decodes to, `.` or `..`, or that holds a `\`, `%2F` or `%5C`: httpserver's `CanonicalPaths` answers every request that spells such a path as declared `400 non_canonical_path`. Rename the segment. The error names the row and the rule, not the segment.
 
 ## Every row lists non_canonical_path
 
@@ -41,7 +41,7 @@ Decided by vote R-1 (ruling 15305).
 
 ## A table answers its credential names
 
-Decided by vote 15311.
+Decided by the credential-names vote of 15 Dec (A 13/13), asked for in 15311.
 
 ### Source
 
