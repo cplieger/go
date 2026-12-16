@@ -59,12 +59,8 @@ func ExampleOutagePage() {
 		Title:     "myapp cannot start",
 		App:       "myapp",
 		APIPrefix: "/api",
-		Files:     []httpserver.OutageFile{{Name: "ACCOUNTS_PATH, /config/accounts.db", Class: httpserver.OutageNewer}},
+		Files:     []httpserver.OutageFile{{Setting: "ACCOUNTS_PATH", Class: httpserver.OutageNewer}},
 		Notice:    "Sign-in is off until the accounts file opens.",
-		Commands: []httpserver.OutageCommand{{
-			Run:  "docker exec myapp myapp accounts restore <archive>",
-			Note: "Restores the accounts file from an export archive.",
-		}},
 	})
 	if err != nil {
 		panic(err)
@@ -75,12 +71,12 @@ func ExampleOutagePage() {
 
 	_, err = httpserver.OutagePage(httpserver.OutageConfig{
 		Title: "myapp cannot start", App: "myapp", APIPrefix: "/api",
-		Files: []httpserver.OutageFile{{Name: "DATA_PATH", Class: "corrupt"}},
+		Files: []httpserver.OutageFile{{Setting: "DATA_PATH", Class: "corrupt"}},
 	})
 	fmt.Println(err)
 	// Output:
 	// 503 no-store
-	// httpserver: outage file "DATA_PATH" has class "corrupt"; want damaged, format, newer, unreadable, key, unwritable or upgrade_blocked
+	// httpserver: outage file 1 has no outage class; want damaged, format, newer, unreadable, key, unwritable or upgrade_blocked
 }
 
 func ExampleKeyedRateLimiter_Middleware() {

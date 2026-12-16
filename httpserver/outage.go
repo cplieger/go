@@ -16,23 +16,23 @@ import (
 
 // OutageConfig configures OutagePage.
 type OutageConfig struct {
-	Assets    fs.FS           // the bundle; its style entry styles the page when built
-	Errors    ErrorResponder  // answers under APIPrefix and for a refused method; nil is WriteError
-	Style     string          // the style entry's logical name ("app.css"); "" is unstyled
-	Title     string          // required: "seadex-scout cannot start"
-	App       string          // required: the app's name, written into the class sentences
-	APIPrefix string          // required: the API's path prefix ("/api"); the page answers nothing at or under it
-	Notice    string          // one line drawn above the commands; "" draws none
-	Files     []OutageFile    // each file that cannot open
-	Commands  []OutageCommand // the commands that recover the files, in order
-	Restart   bool            // the closing line names a container restart instead of a reload
+	Assets    fs.FS          // the bundle; its style entry styles the page when built
+	Errors    ErrorResponder // answers under APIPrefix and for a refused method; nil is WriteError
+	Style     string         // the style entry's logical name ("app.css"); "" is unstyled
+	Title     string         // required: constant public text, "seadex-scout cannot start"
+	App       string         // required: the product's public name, written into the class sentences
+	APIPrefix string         // required: the API's path prefix ("/api"); the page answers nothing at or under it
+	Notice    string         // constant public text drawn under the files; "" draws none
+	Files     []OutageFile   // each file that cannot open
+	Restart   bool           // the closing line offers a container restart beside the recovery steps
 }
 
-// OutageFile is one file that cannot open. The page writes Name and the
-// class's sentence; the error that classed it belongs in the log.
+// OutageFile is one file that cannot open. The page writes Setting and the
+// class's sentence; the file's path and the steps that recover it belong in
+// the server log.
 type OutageFile struct {
-	Name  string      // required: the file's setting and path as the person knows it ("ACCOUNTS_PATH, /config/accounts.db")
-	Class OutageClass // why it cannot open
+	Setting string      // required: the setting that names the file ("ACCOUNTS_PATH"): an upper-case letter, then upper-case letters, digits or _, 1 to 128 bytes
+	Class   OutageClass // why it cannot open
 }
 
 // OutageClass is why a file cannot open, from a closed set: OutagePage
@@ -50,13 +50,6 @@ const (
 	OutageUpgradeBlocked OutageClass = "upgrade_blocked" // "The file needs an upgrade step or a fix that this version of <app> cannot apply."
 )
 
-// OutageCommand is one command line that recovers the files, as run in the
-// container, and the note the page draws under it.
-type OutageCommand struct {
-	Run  string // required: "docker exec seadex-scout seadex-scout accounts restore <archive>"
-	Note string // "" draws none
-}
-
 // outageSentence is each class's sentence, OutageConfig.App written in place
 // of <app>.
 var outageSentence = map[OutageClass]string{
@@ -70,10 +63,12 @@ var outageSentence = map[OutageClass]string{
 }
 
 const (
-	outageReload  = "Reload this page once the command finishes."
-	outageRestart = "Run the command above or restart the container, then reload this page."
-	// maxOutageLine bounds each line the page draws from OutageConfig, in bytes.
+	outageReload  = "The steps that recover the files are in the server log. Reload this page once they are done."
+	outageRestart = "The steps that recover the files are in the server log. Follow them or restart the container, then reload this page."
+	// maxOutageLine bounds the Notice line the page draws, in bytes.
 	maxOutageLine = 512
+	// maxOutageSetting bounds a file's Setting, in bytes.
+	maxOutageSetting = 128
 )
 
 var outageTemplate = template.Must(template.New("outage").Parse(`<!doctype html>
@@ -91,17 +86,10 @@ var outageTemplate = template.Must(template.New("outage").Parse(`<!doctype html>
 <section class="cp-panel cp-stack">
 <h1>{{.Title}}</h1>
 {{- range .Files}}
-<p><code class="cp-mono">{{.Name}}</code><br>{{.Sentence}}</p>
+<p><code class="cp-mono">{{.Setting}}</code><br>{{.Sentence}}</p>
 {{- end}}
 {{- with .Notice}}
 <p>{{.}}</p>
-{{- end}}
-{{- if .Commands}}
-<ul class="cp-stack">
-{{- range .Commands}}
-<li><code class="cp-mono">{{.Run}}</code>{{with .Note}}<br>{{.}}{{end}}</li>
-{{- end}}
-</ul>
 {{- end}}
 <p>{{.Closing}}</p>
 </section>
@@ -110,22 +98,20 @@ var outageTemplate = template.Must(template.New("outage").Parse(`<!doctype html>
 </html>
 `))
 
-type outageFileView struct{ Name, Sentence string }
+type outageFileView struct{ Setting, Sentence string }
 
 type outageView struct {
 	Title, Style, Notice, Closing string
 	Files                         []outageFileView
-	Commands                      []OutageCommand
 }
 
 // OutagePage serves the static page an app shows while a file it needs cannot
 // open: every GET or HEAD outside APIPrefix answers 503, no-store, under
-// SPAPolicy's default policy, with the title, the closing line and each file's
-// class sentence as given, and each file's Name, the Notice and each command's
-// Run and Note cleaned through textsafe. A listed asset or stable entry
-// answers as SPA serves it; a path at or under APIPrefix answers not_found and
-// another method method_not_allowed, through Errors, no-store. The error names
-// the refused field (a blank Title or App too), class or bundle.
+// SPAPolicy's default policy, with the title, each file's Setting and class
+// sentence, the Notice, and a closing line that points to the server log. The
+// page goes to any browser, so it names no path and no command. A listed asset
+// or stable entry answers as SPA serves it; other refusals go through Errors.
+// A refusal of a file or of Style names it by position or field, never by value.
 func OutagePage(c OutageConfig) (http.Handler, error) { //nolint:gocritic // hugeParam: read once at construction, and a value keeps the caller's config unshared
 	if strings.TrimSpace(c.Title) == "" || strings.TrimSpace(c.App) == "" {
 		return nil, errors.New("httpserver: an outage page needs a Title and an App")
@@ -165,33 +151,37 @@ func OutagePage(c OutageConfig) (http.Handler, error) { //nolint:gocritic // hug
 	return p, nil
 }
 
-// newOutageView is the page's text for c: Notice, each file Name and each
-// command Run and Note go through outageLine; Title and App are drawn as given.
+// newOutageView is the page's text for c.
 func newOutageView(c OutageConfig) (outageView, error) { //nolint:gocritic // hugeParam: OutagePage's config, read once
 	v := outageView{Title: c.Title, Notice: outageLine(c.Notice), Closing: outageReload}
 	if c.Restart {
 		v.Closing = outageRestart
 	}
 	for i, f := range c.Files {
-		name := outageLine(f.Name)
-		if name == "" {
-			return outageView{}, fmt.Errorf("httpserver: outage file %d has no Name", i+1)
+		if !settingName(f.Setting) {
+			return outageView{}, fmt.Errorf("httpserver: outage file %d needs a Setting such as ACCOUNTS_PATH: an upper-case letter, then upper-case letters, digits or _, 1 to 128 bytes", i+1)
 		}
 		sentence, ok := outageSentence[f.Class]
 		if !ok {
-			return outageView{}, fmt.Errorf("httpserver: outage file %q has class %q; want damaged, format, newer, unreadable, key, unwritable or upgrade_blocked",
-				name, textsafe.SanitizeSingleLineBounded(string(f.Class), maxErrorValue))
+			return outageView{}, fmt.Errorf("httpserver: outage file %d has no outage class; want damaged, format, newer, unreadable, key, unwritable or upgrade_blocked", i+1)
 		}
-		v.Files = append(v.Files, outageFileView{Name: name, Sentence: strings.ReplaceAll(sentence, "<app>", c.App)})
-	}
-	for i, cmd := range c.Commands {
-		run := outageLine(cmd.Run)
-		if run == "" {
-			return outageView{}, fmt.Errorf("httpserver: outage command %d has no Run", i+1)
-		}
-		v.Commands = append(v.Commands, OutageCommand{Run: run, Note: outageLine(cmd.Note)})
+		v.Files = append(v.Files, outageFileView{Setting: f.Setting, Sentence: strings.ReplaceAll(sentence, "<app>", c.App)})
 	}
 	return v, nil
+}
+
+// settingName reports whether s is a setting name: an upper-case ASCII letter,
+// then upper-case letters, digits or _, at most maxOutageSetting bytes.
+func settingName(s string) bool {
+	if s == "" || len(s) > maxOutageSetting || s[0] < 'A' || s[0] > 'Z' {
+		return false
+	}
+	for i := 1; i < len(s); i++ {
+		if b := s[i]; (b < 'A' || b > 'Z') && (b < '0' || b > '9') && b != '_' {
+			return false
+		}
+	}
+	return true
 }
 
 // outageLine is s as the page draws it: one line through textsafe, cut at
@@ -217,7 +207,7 @@ func outageStyle(b Bundle, style string) (string, error) {
 			}
 		}
 	}
-	return "", fmt.Errorf("httpserver: %s builds no style entry %q for the outage page", BundlePath, style)
+	return "", fmt.Errorf("httpserver: OutageConfig.Style names no style entry %s builds", BundlePath)
 }
 
 type outagePage struct {
