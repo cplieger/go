@@ -221,6 +221,8 @@ func TestDeriveWritesTheDefaultStatus(t *testing.T) {
 		"settings.save":  http.StatusNoContent,
 		"auth.sso":       http.StatusFound,
 		"jobs.start":     http.StatusAccepted,
+		"live.stream":    http.StatusOK,
+		"events.wait":    http.StatusOK,
 	} {
 		if st := row(got, name).Status; st != want {
 			t.Errorf("%s: Status = %d, want %d", name, st, want)
