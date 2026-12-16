@@ -259,7 +259,7 @@ func TestConstructionErrorsNameValuesByPlace(t *testing.T) {
 			c.Style = canary + ".css"
 			_, err := httpserver.OutagePage(c)
 			return err
-		}, "httpserver: OutageConfig.Style must name a style entry bundle.json lists", nil},
+		}, "httpserver: OutageConfig.Style names no style entry bundle.json builds", nil},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

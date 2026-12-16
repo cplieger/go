@@ -12,7 +12,7 @@ import (
 // refusal text behind. outage_test.go checks the list's documented order.
 func TestOutageRefusalListsEveryClass(t *testing.T) {
 	t.Parallel()
-	_, err := newOutageView(OutageConfig{Files: []OutageFile{{Name: "DATA_PATH", Class: "corrupt"}}})
+	_, err := newOutageView(OutageConfig{Files: []OutageFile{{Setting: "DATA_PATH", Class: "corrupt"}}})
 	if err == nil {
 		t.Fatal("newOutageView accepted the class \"corrupt\"")
 	}
