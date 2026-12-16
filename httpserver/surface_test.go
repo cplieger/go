@@ -74,6 +74,9 @@ func TestSurfaceHeaderMatch(t *testing.T) {
 		{"/torznabx/api", false},
 		{"/other", false},
 		{"/torznab/../other", true},
+		// A path Go rebuilds from its decoded form, which the gate refuses after the headers are set.
+		{"/torznab/a%2Fb|", true},
+		{"/torznab/a|b", true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.target, func(t *testing.T) {
@@ -81,6 +84,13 @@ func TestSurfaceHeaderMatch(t *testing.T) {
 				t.Errorf("surfaceHeaderMatch(%q) = %v, want %v", tc.target, got, tc.want)
 			}
 		})
+	}
+	// An escaped prefix matches its escape in either case and its decoded spelling.
+	escaped := []ProtocolSurface{{Prefix: "/tor%7Ance"}}
+	for target, want := range map[string]bool{"/tor%7Ance/api": true, "/tor%7ance/api": true, "/torznce/api": true, "/tor%7ance|/api": false, "/tor%7b/api": false} {
+		if got := surfaceHeaderMatch(escaped, mustURL(t, target)); got != want {
+			t.Errorf("surfaceHeaderMatch(%q) under /tor%%7Ance = %v, want %v", target, got, want)
+		}
 	}
 }
 
