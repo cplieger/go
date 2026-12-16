@@ -62,34 +62,59 @@ func TestTryLockOpenError(t *testing.T) {
 	wantPathError(t, err, path, fs.ErrNotExist)
 }
 
-// wantPathError fails the test unless err's message omits path while
-// errors.As reaches it on *Error.Path() and errors.Is still matches cause.
+// wantPathError fails the test unless err is an *Error whose message omits
+// path while its cause stays whole: errors.As reaches the *fs.PathError
+// naming path, the caller's own, and errors.Is matches cause.
 func wantPathError(t *testing.T, err error, path string, cause error) {
 	t.Helper()
 	if strings.Contains(err.Error(), "tok3n-abc123") {
 		t.Errorf("error = %q, must not render the path", err)
 	}
-	se, ok := errors.AsType[*Error](err)
-	if !ok {
+	if _, ok := errors.AsType[*Error](err); !ok {
 		t.Fatalf("error %v is not an *Error", err)
 	}
-	if se.Path() != path {
-		t.Errorf("Error.Path() = %q, want %q", se.Path(), path)
+	if pe, ok := errors.AsType[*fs.PathError](err); !ok || pe.Path != path {
+		t.Errorf("errors.As to *fs.PathError = (%v, %v), want the cause naming %q", pe, ok, path)
 	}
 	if !errors.Is(err, cause) {
 		t.Errorf("errors.Is(%v, %v) = false, want the cause kept", err, cause)
 	}
 }
 
+// wantDerivedError fails the test unless err is an *Error on a file this
+// package derived: its message names the file by name and holds no other part
+// of its path, errors.As reaches no *fs.PathError, and errors.Is still
+// matches errno and each of its fs sentinels.
+func wantDerivedError(t *testing.T, err error, name string, errno syscall.Errno, sentinels ...error) {
+	t.Helper()
+	if strings.Contains(err.Error(), "tok3n-abc123") {
+		t.Errorf("error = %q, must not render the path", err)
+	}
+	if !strings.Contains(err.Error(), name) {
+		t.Errorf("error = %q, want it to name the file %s", err, name)
+	}
+	if _, ok := errors.AsType[*Error](err); !ok {
+		t.Fatalf("error %v is not an *Error", err)
+	}
+	if pe, ok := errors.AsType[*fs.PathError](err); ok {
+		t.Errorf("errors.As reached %#v, want no *fs.PathError on a derived path", pe)
+	}
+	for _, target := range append([]error{errno}, sentinels...) {
+		if !errors.Is(err, target) {
+			t.Errorf("errors.Is(%v, %v) = false, want the errno kept", err, target)
+		}
+	}
+}
+
 // TestErrorRendersNoPath pins where the path sits, not only what the message
-// says: the operand behind Path() and the cause behind Unwrap, so no rendering
-// of the struct reaches either. The cause is the one os.OpenFile answers with
-// at lock.go's call site, whose own exported Path field holds that operand.
+// says: the cause behind Unwrap, so no rendering of the struct reaches it. The
+// cause is the one os.OpenFile answers with at lock.go's call site, whose own
+// exported Path field holds the caller's path.
 func TestErrorRendersNoPath(t *testing.T) {
 	t.Parallel()
 	const path = "/srv/state/tok3n-abc123/.lock"
 	cause := &fs.PathError{Op: "open", Path: path, Err: syscall.ENOENT}
-	err := pathFault("open lock file", path, cause)
+	err := fileFault("open lock file", cause)
 
 	if got := fmt.Sprintf("%#v", err); strings.Contains(got, path) {
 		t.Errorf("%%#v of the error = %s, must not render the path", got)
@@ -101,9 +126,6 @@ func TestErrorRendersNoPath(t *testing.T) {
 	slog.New(slog.NewJSONHandler(&buf, nil)).Error("lock not taken", "err", *err)
 	if strings.Contains(buf.String(), path) {
 		t.Errorf("log record %s, must not render the path", buf.String())
-	}
-	if err.Path() != path {
-		t.Errorf("Error.Path() = %q, want %q", err.Path(), path)
 	}
 	if pe, ok := errors.AsType[*fs.PathError](err); !ok || pe != cause {
 		t.Errorf("errors.As to *fs.PathError = (%v, %v), want the cause the call site passed", pe, ok)

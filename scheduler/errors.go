@@ -5,6 +5,8 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"os/exec"
+	"syscall"
 	"time"
 
 	"github.com/cplieger/go/slogx"
@@ -71,9 +73,51 @@ func storeFault(op string, err error) error {
 	return &Error{Class: ErrStoreUnavailable, Op: op, cause: holdCause(err)}
 }
 
-// pathFault is the *Error for a file operation that failed on path.
-func pathFault(op, path string, err error) *Error {
-	return &Error{Op: op, path: &path, cause: holdCause(err)}
+// fileFault is the *Error for a file operation that failed on the path the
+// caller passed. The cause stays whole: the path it names is the caller's own.
+func fileFault(op string, err error) *Error {
+	return &Error{Op: op, cause: holdCause(err)}
+}
+
+// derivedFault re-makes err, a fileFault on a file this package derived, so
+// that Op names the file by name and the cause is reduced to its errno:
+// errors.As then never reaches the derived path, while errors.Is still
+// matches the errno and the fs sentinels. Any other error is returned as is.
+func derivedFault(err error, name string) error {
+	se, ok := errors.AsType[*Error](err)
+	if !ok {
+		return err
+	}
+	return &Error{Class: se.Class, Op: se.Op + " " + name, cause: holdCause(osCause(causeOf(se.cause)))}
+}
+
+// startFault is the *Error for a Command that did not start, its cause
+// reduced by osCause. The context's own error is returned as it is.
+func startFault(err error) error {
+	if err == context.Canceled || err == context.DeadlineExceeded {
+		return err
+	}
+	return &Error{Op: "start command", cause: holdCause(osCause(err))}
+}
+
+// osCause reduces an operating-system error to its syscall.Errno, else to
+// what its *fs.PathError, *os.LinkError or *os.SyscallError wraps, so no path
+// survives in it.
+func osCause(err error) error {
+	if errno, ok := errors.AsType[syscall.Errno](err); ok {
+		return errno
+	}
+	for {
+		if e, ok := errors.AsType[*fs.PathError](err); ok {
+			err = e.Err
+		} else if e, ok := errors.AsType[*os.LinkError](err); ok {
+			err = e.Err
+		} else if e, ok := errors.AsType[*os.SyscallError](err); ok {
+			err = e.Err
+		} else {
+			return err
+		}
+	}
 }
 
 // CoveredError is Yield's answer when a job whose kind covers the yielded one
@@ -100,19 +144,9 @@ func (*RecentError) Is(target error) bool { return target == ErrRecent }
 // and a classified reason, never a path, a caller's value or a foreign
 // error's own text, so it is safe to log as is.
 type Error struct {
-	Class error   // the failure's class, such as ErrStoreUnavailable, where it has one
-	cause *cause  // the cause, behind Unwrap, so no rendering of this struct carries it
-	path  *string // behind Path(), so no rendering of this struct carries it
-	Op    string  // the fixed operation, such as "open lock file"
-}
-
-// Path returns the file path the failed operation used, "" for a failure that
-// names none. The path is the caller's own text and must not be logged.
-func (e *Error) Path() string {
-	if e.path == nil {
-		return ""
-	}
-	return *e.path
+	Class error  // the failure's class, such as ErrStoreUnavailable, where it has one
+	cause *cause // the cause, behind Unwrap, so no rendering of this struct carries it
+	Op    string // the fixed operation, such as "open lock file"
 }
 
 func (e *Error) Error() string {
@@ -127,7 +161,8 @@ func (e *Error) Error() string {
 }
 
 // Unwrap returns the class and the cause, so errors.Is matches the class and
-// the cause's sentinels, and errors.As reaches the *fs.PathError.
+// the cause's sentinels. Where the cause is kept whole for a file the caller
+// named, errors.As reaches its *fs.PathError.
 func (e *Error) Unwrap() []error {
 	out := make([]error, 0, 2)
 	if e.Class != nil {
@@ -164,6 +199,10 @@ func reasonOf(err error) string {
 		return "canceled"
 	case errors.Is(err, context.DeadlineExceeded):
 		return "context deadline exceeded"
+	case errors.Is(err, exec.ErrNotFound):
+		return "executable not found"
+	case errors.Is(err, exec.ErrDot):
+		return "executable found only through a relative PATH entry"
 	case errors.Is(err, fs.ErrNotExist):
 		return "not found"
 	case errors.Is(err, fs.ErrPermission):

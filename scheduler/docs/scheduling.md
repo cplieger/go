@@ -71,7 +71,7 @@ Your job records each completed scheduled pass and its result with `stamp.Record
 
 ## Subprocesses
 
-`NewCommandRunner(grace)` returns a `CommandRunner` that builds a `*Command` for a context and an argument vector. Set `Stdin`, `Stdout`, `Stderr` and `Env` on it as you would on an `exec.Cmd`, then call `Run`, or `Start` and `Wait`, and read the exit code with `ExitCode`. A non-positive grace uses `DefaultGrace`, which is 5 seconds.
+`NewCommandRunner(grace)` returns a `CommandRunner` that builds a `*Command` for a context and an argument vector. Set `Stdin`, `Stdout`, `Stderr` and `Env` on it as you would on an `exec.Cmd`, then call `Run`, or `Start` and `Wait`, and read the exit code with `ExitCode`. A non-positive grace uses `DefaultGrace`, which is 5 seconds. A `Start` that fails answers an `*Error` whose message and cause name no path: the cause is the errno, or os/exec's `*exec.Error`, which `errors.Is` matches to `exec.ErrNotFound` for a command not found and to `exec.ErrDot` for one found only through a relative `PATH` entry. The context's own end is answered as it is.
 
 The child always starts in its own process group, so a signal sent to your process's group does not reach it. Every process it forks, as a package manager or a shell pipeline does, is in the child's group unless it starts a session or group of its own, which neither stop reaches. When the context ends while the child runs, the whole group gets SIGTERM, and SIGKILL once `grace` has passed.
 

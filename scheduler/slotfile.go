@@ -36,32 +36,32 @@ func NewSlotFile(path string) *SlotFile {
 // file untouched, so a read is a Mutate whose fn returns its argument, and a
 // nil return clears the slot. The lock is BLOCKING and fn runs under it, so
 // keep fn small and non-blocking. before stays meaningful beside a non-nil
-// error when the failure happened after the read. A failure is an *Error
-// whose Path() answers the slot's path.
+// error when the failure happened after the read. A failure is an *Error;
+// its message names no path.
 func (s *SlotFile) Mutate(fn func(before []byte) []byte) (before []byte, err error) {
 	f, err := os.OpenFile(s.path, os.O_CREATE|os.O_RDWR, 0o644) // #nosec G304 -- caller-supplied trusted slot path
 	if err != nil {
-		return nil, pathFault("open slot file", s.path, err)
+		return nil, fileFault("open slot file", err)
 	}
 	defer func() { _ = f.Close() }()
 	if lockErr := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); lockErr != nil {
-		return nil, pathFault("lock slot file", s.path, lockErr)
+		return nil, fileFault("lock slot file", lockErr)
 	}
 	defer func() { _ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN) }()
 
 	before, err = io.ReadAll(io.LimitReader(f, slotFileMaxBytes))
 	if err != nil {
-		return nil, pathFault("read slot file", s.path, err)
+		return nil, fileFault("read slot file", err)
 	}
 	after := fn(before)
 	if bytes.Equal(before, after) {
 		return before, nil
 	}
 	if truncErr := f.Truncate(0); truncErr != nil {
-		return before, pathFault("truncate slot file", s.path, truncErr)
+		return before, fileFault("truncate slot file", truncErr)
 	}
 	if _, writeErr := f.WriteAt(after, 0); writeErr != nil {
-		return before, pathFault("write slot file", s.path, writeErr)
+		return before, fileFault("write slot file", writeErr)
 	}
 	return before, nil
 }

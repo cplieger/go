@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -622,4 +623,70 @@ func readPid(t *testing.T, path string) int {
 		t.Fatalf("pid file %s = %q, %v", path, b, err)
 	}
 	return pid
+}
+
+// TestCommandStartErrorOmitsTheResolvedPath runs a script found through PATH
+// whose interpreter is missing, so execve fails on the path os/exec resolved,
+// which the caller never passed: the error keeps the errno and drops the path.
+func TestCommandStartErrorOmitsTheResolvedPath(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "tok3n-abc123")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	script := "#!" + filepath.Join(dir, "no-such-interpreter") + "\n"
+	if err := os.WriteFile(filepath.Join(dir, "runme"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+
+	err := NewCommandRunner(DefaultGrace)(t.Context(), "runme").Start()
+	if err == nil {
+		t.Fatal("Start = nil, want the missing interpreter's error")
+	}
+	if strings.Contains(err.Error(), "tok3n-abc123") {
+		t.Errorf("Start = %q, must not render the resolved path", err)
+	}
+	if _, ok := errors.AsType[*Error](err); !ok {
+		t.Errorf("Start = %v, want an *Error", err)
+	}
+	if pe, ok := errors.AsType[*fs.PathError](err); ok {
+		t.Errorf("errors.As reached %#v, want no *fs.PathError", pe)
+	}
+	if !errors.Is(err, fs.ErrNotExist) || !errors.Is(err, syscall.ENOENT) {
+		t.Errorf("errors.Is(%v, fs.ErrNotExist and syscall.ENOENT) = false, want the errno kept", err)
+	}
+}
+
+// TestCommandStartLookupErrors pins Start's answer when os/exec's lookup
+// fails: an *Error whose message names the reason and not the command, and
+// whose cause matches os/exec's sentinel.
+func TestCommandStartLookupErrors(t *testing.T) {
+	for _, tc := range []struct {
+		name, path string
+		want       error
+		msg        string
+	}{
+		{"not found", "", exec.ErrNotFound, "scheduler: start command: executable not found"},
+		{"relative PATH entry", ".", exec.ErrDot, "scheduler: start command: executable found only through a relative PATH entry"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, "tok3n-cmd"), []byte("#!/bin/sh\n"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			t.Chdir(dir)
+			if tc.path == "" {
+				tc.path = t.TempDir()
+			}
+			t.Setenv("PATH", tc.path)
+
+			err := NewCommandRunner(DefaultGrace)(t.Context(), "tok3n-cmd").Start()
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("Start = %v, want errors.Is %v", err, tc.want)
+			}
+			if _, ok := errors.AsType[*Error](err); !ok || err.Error() != tc.msg {
+				t.Errorf("Start = %q (an *Error: %t), want %q", err, ok, tc.msg)
+			}
+		})
+	}
 }
