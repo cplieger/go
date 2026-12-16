@@ -820,13 +820,21 @@ func TestAccessMatrixKeepsTheRefusalAuditor(t *testing.T) {
 			})
 			creds := matrixCredentials()
 			cells := []httpwiretest.Credential{creds[cellOf(t, "the session")], creds[cellOf(t, "the stepped-up session")]}
-			record(t, func(rt testing.TB) {
+			r := record(t, func(rt testing.TB) {
 				httpwiretest.AccessMatrix(rt, described(tb), g, cells, matrixExpect, append(matrixOptions(t), hold)...)
 			})
-			// The hold refuses both sessions on items.all: one call per
-			// cell, naming the row and the session principal. A Person
-			// refusal on security.edit, with a PersonGuard, is the guard's
-			// own and reaches no call.
+			// The hold refuses both sessions on items.all after the guard
+			// admitted them, which the matrix does not fail: one call per
+			// cell, naming the row and the session principal. With a
+			// PersonGuard, its step-up of the recent session on
+			// security.edit is the guard's own: the matrix fails it, as
+			// matrixExpect admits that cell, and it reaches no call.
+			if !person && len(r.failures) != 0 {
+				t.Errorf("matrix failures %q, want none", r.failures)
+			}
+			if person && (len(r.failures) != 1 || !r.failed(`"security.edit"`, "the stepped-up session", "Person refused it", string(codeRecentRequired))) {
+				t.Errorf("matrix failures %q, want only the step-up of security.edit", r.failures)
+			}
 			call := "items.all " + string(codeForbidden) + " " + strconv.Itoa(int(httpwire.ShapeSession))
 			if !slices.Equal(codes, []string{call, call}) {
 				t.Errorf("Refused was handed %q, want %q twice", codes, call)
