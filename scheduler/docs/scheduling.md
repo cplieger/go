@@ -43,6 +43,8 @@ No `ParseInterval` warning renders the value it was given. The interval field ca
 
 `JitteredDelay(interval, fraction)` is the jitter calculation on its own, for code and tests that need the same spread.
 
+For a timer of your own on a `Cadence`, `Cadence.Next(from, done, jitter)` computes the next wake with the executor's arithmetic. Pass `done` true for a startup or settings-change base, and false after an end whose work was not done, which takes the `Retry` wait. A `TriggerOnly` cadence has no wake, so arm a timer only when `Every` reports one. For a deadline, add your lease to `Cadence.Anchor(at)`, the instant it counts from.
+
 ## Restart-aware startup runs
 
 A loop with no `Last` runs the job as soon as the container starts. A container that is recreated often, such as one that tracks a fast-moving upstream image, then repeats work the previous container finished minutes earlier. `Stamp` records when a scheduled run last completed, in a file on a persisted volume, and `LastRun` answers that time for `LoopOptions.Last`, so the startup run happens only when it is due and later runs keep the previous container's schedule:

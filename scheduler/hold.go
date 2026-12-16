@@ -149,7 +149,7 @@ func (e *Executor[P]) recountLocked(now time.Time) {
 	e.countFrom = now
 	for _, t := range e.scheduled {
 		t.watch = NewWatch(t.lease)
-		t.watch.from(t.cadence.anchor(now))
+		t.watch.from(t.cadence.Anchor(now))
 	}
 }
 
