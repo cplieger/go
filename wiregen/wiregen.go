@@ -363,7 +363,7 @@ func (g *generator) referencedTypes() []typeReference {
 		}{{roleParams, e.Params}, {roleQuery, e.Query}, {"Request", e.Request}} {
 			refs = append(refs, typeReference{role: "endpoint " + e.Name + " " + f.role + " type", wt: f.wt})
 		}
-		for _, s := range e.successes() {
+		for _, s := range e.Successes {
 			refs = append(refs, typeReference{role: fmt.Sprintf("endpoint %s success %d Response type", e.Name, s.Status), wt: s.Response})
 		}
 		for _, er := range e.Errors {

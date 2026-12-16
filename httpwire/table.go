@@ -81,7 +81,7 @@ type Endpoint struct {
 
 	Access Access
 	// Status is the primary success status. Zero is 200, 204 for a JSON row
-	// with no Response, and 302 for a Redirect.
+	// with no Response, and 302 for a Redirect, which Derive writes.
 	Status int
 	// MaxBody is the request body cap when not the table's; zero is the
 	// table's.

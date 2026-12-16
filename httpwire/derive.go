@@ -40,8 +40,8 @@ var (
 )
 
 // Derive runs every table check that needs no binding and returns a copy of
-// t with each listed adapter folded in, each row's Errors filled and
-// MaxBody defaulted. Its error lists every refusal at once, each naming its
+// t with each listed adapter folded in, each row's Errors filled and its
+// Status and MaxBody defaulted. Its error lists every refusal at once, each naming its
 // row, owner, adapter, source or kind. guardCodes answers the guard's codes
 // for an Access; nil is no guard, which only a table of Public rows takes.
 func Derive(t *Table, guardCodes func(Access) []errcode.Code) (*Table, error) {
@@ -401,6 +401,7 @@ func (c *tableChecker) names(refs []*Endpoint) {
 
 func (c *tableChecker) row(ep *Endpoint) {
 	at := rowAt(ep)
+	ep.Status = primaryStatus(ep)
 	c.shape(ep, at)
 	c.textParts(ep, at)
 	c.kindAndStatus(ep, at)

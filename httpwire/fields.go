@@ -75,6 +75,34 @@ func methodOf[I any](t reflect.Type) (I, bool) {
 	return m, true
 }
 
+// EnumValues answers the values the binder reads from t's Values(), and
+// false when it reads none: t is a pointer, has no Values on its value
+// receiver, or reaches it through an embedded pointer or interface.
+func EnumValues(t reflect.Type) ([]string, bool) {
+	if t == nil {
+		return nil, false
+	}
+	e, ok := methodOf[enumerated](t)
+	if !ok {
+		return nil, false
+	}
+	return slices.Clone(e.Values()), true
+}
+
+// UnionCases answers the tag and cases the binder reads from t's Cases(),
+// and ok false when it reads none, by EnumValues' rule.
+func UnionCases(t reflect.Type) (tag string, cases map[string]reflect.Type, ok bool) {
+	if t == nil {
+		return "", nil, false
+	}
+	u, ok := methodOf[unioned](t)
+	if !ok {
+		return "", nil, false
+	}
+	tag, cases = u.Cases()
+	return tag, maps.Clone(cases), true
+}
+
 // embedsIndirect reports whether struct t embeds a pointer or an interface,
 // directly or through embedded structs; without one, every method t's value
 // has is reached through values.

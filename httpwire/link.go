@@ -20,10 +20,6 @@ func init() {
 		ep, _ := v.(*Endpoint)
 		return fullPath(prefix, ep)
 	}
-	wirelink.Primary = func(v any) int {
-		ep, _ := v.(*Endpoint)
-		return primaryStatus(ep)
-	}
 	wirelink.OwnerProblems = func(v any) []error {
 		o, _ := v.(*Owner)
 		c := &tableChecker{t: &Table{}, owners: map[*Owner]bool{}}

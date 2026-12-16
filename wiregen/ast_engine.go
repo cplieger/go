@@ -595,11 +595,10 @@ func enumValues(wt Type) ([]string, error) {
 	if wt.rt == nil {
 		return nil, errors.New("its Type names no Go type to call Values on; name it with TypeRef or TypeOf")
 	}
-	e, ok := valueMethod[interface{ Values() []string }](wt.rt)
+	values, ok := httpwire.EnumValues(wt.rt)
 	if !ok {
 		return nil, errors.New("has no Values() []string on the value receiver listing its members, which the document, the client and httpwire's binder read")
 	}
-	values := e.Values()
 	if len(values) == 0 {
 		return nil, errors.New("has Values listing no member")
 	}
@@ -610,7 +609,7 @@ func enumValues(wt Type) ([]string, error) {
 		}
 		seen[v] = true
 	}
-	return slices.Clone(values), nil
+	return values, nil
 }
 
 // enumMembers returns ref's members, its Values, and the Go constants of

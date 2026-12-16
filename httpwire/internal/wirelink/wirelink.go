@@ -24,8 +24,6 @@ var (
 	// FullPath answers the path an *httpwire.Endpoint is served at under a
 	// table's Prefix.
 	FullPath func(prefix string, ep any) string
-	// Primary answers an *httpwire.Endpoint's primary success status.
-	Primary func(ep any) int
 	// OwnerProblems answers every refusal Derive makes of an *httpwire.Owner
 	// on its own, the catalog check aside.
 	OwnerProblems func(owner any) []error

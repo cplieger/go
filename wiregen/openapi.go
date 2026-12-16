@@ -607,7 +607,7 @@ func (b *docBuilder) operation(e *endpoint) map[string]any {
 		op["requestBody"] = map[string]any{kwRequired: true, kwContent: content}
 	}
 	responses := map[string]any{}
-	for i, s := range e.successes() {
+	for i, s := range e.Successes {
 		responses[strconv.Itoa(s.Status)] = b.successResponse(e, s, i == 0)
 	}
 	if e.conditional {

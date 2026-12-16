@@ -105,10 +105,8 @@ type endpoint struct {
 	// satisfy one of them. nil: public.
 	Security []securityRequirement
 	// Successes are the success responses it answers, each status once, the
-	// first the primary, which the client's decode tries first. No Successes,
-	// or a zero first Status, is the kind's default: 200, 204 for
-	// endpointJSON with no Response, 302 for endpointRedirect. Only
-	// endpointJSON sets Response or Array; a 204 never has one, and a 202
+	// first the primary, which the client's decode tries first, at the
+	// status Derive gives the row. Only endpointJSON sets Response or Array; a 204 never has one, and a 202
 	// may go without one for work not done when it answers.
 	// An endpointRaw or endpointEventStream endpoint's later ones are a
 	// bodiless 204, an endpointEventStream's first is 200, and an
@@ -143,31 +141,6 @@ type endpoint struct {
 // A nil list emits []. An empty requirement makes the operation's security
 // optional.
 type securityRequirement map[string][]string
-
-// successes returns e's success responses, the primary first with its
-// status resolved to the kind's default when zero.
-func (e *endpoint) successes() []success {
-	var primary success
-	if len(e.Successes) > 0 {
-		primary = e.Successes[0]
-	}
-	if primary.Status == 0 {
-		switch {
-		case e.Kind == endpointRedirect:
-			primary.Status = http.StatusFound
-		case e.Kind == endpointJSON && primary.Response == (Type{}):
-			primary.Status = http.StatusNoContent
-		default:
-			primary.Status = http.StatusOK
-		}
-	}
-	out := make([]success, 0, max(1, len(e.Successes)))
-	out = append(out, primary)
-	if len(e.Successes) > 1 {
-		out = append(out, e.Successes[1:]...)
-	}
-	return out
-}
 
 // Event is one named frame of an event-stream endpoint, whose data is a JSON
 // Data.
@@ -346,15 +319,9 @@ func (e *endpoint) hasFunction() bool {
 	return (e.Kind == endpointJSON || e.Kind == endpointRaw) && !navigated
 }
 
-// isRedirectStatus reports whether st is a status an endpointRedirect endpoint
-// answers.
-func isRedirectStatus(st int) bool {
-	switch st {
-	case http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther, http.StatusTemporaryRedirect, http.StatusPermanentRedirect:
-		return true
-	}
-	return false
-}
+// is2xx reports whether st is a 2xx, the one class beside a redirect row's
+// 3xx that Derive lets a success status take.
+func is2xx(st int) bool { return st >= 200 && st <= 299 }
 
 func isAlnum(c byte) bool {
 	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
@@ -768,7 +735,7 @@ func emitEndpoint(w *strings.Builder, e *endpoint, args *endpointArgs, st *clien
 	w.WriteString("  method: \"" + e.Method + "\",\n")
 	w.WriteString("  path: \"" + e.Path + "\",\n")
 	w.WriteString("  codes: " + codes + ",\n")
-	w.WriteString("  statuses: " + statusList(e.successes()) + ",\n")
+	w.WriteString("  statuses: " + statusList(e.Successes) + ",\n")
 	st.spec = true
 	statuses := answerStatuses(e)
 	spec := tsEndpointSpec + "<" + statuses + ", \"" + e.Method + "\">"
@@ -922,8 +889,8 @@ func joinParams(a, b string) string {
 // its success result, which a direct clientRequest call infers from answers.
 func answerStatuses(e *endpoint) string {
 	var statuses []string
-	for _, s := range e.successes() {
-		if !isRedirectStatus(s.Status) {
+	for _, s := range e.Successes {
+		if is2xx(s.Status) {
 			statuses = append(statuses, strconv.Itoa(s.Status))
 		}
 	}
@@ -1110,10 +1077,10 @@ func flaggedList(e *endpoint, flag string) string {
 // A redirect row's statuses stay out: the transport refuses a spec answering
 // outside 2xx, and only a navigation follows one.
 func answersLiteral(e *endpoint) string {
-	successes := e.successes()
+	successes := e.Successes
 	parts := make([]string, 0, len(successes))
 	for i, s := range successes {
-		if isRedirectStatus(s.Status) {
+		if !is2xx(s.Status) {
 			continue
 		}
 		shape := `{ body: "none" }`
@@ -1285,7 +1252,7 @@ func pathExpr(path string, args *endpointArgs, st *clientState) string {
 // endpointResult returns e's success type and its descriptor's decode, which
 // takes the answer's status and decodes the body that status declares.
 func endpointResult(e *endpoint, st *clientState) (tsType, decode string) {
-	successes := e.successes()
+	successes := e.Successes
 	bodies := make([]successBody, len(successes))
 	for i, s := range successes {
 		if e.Kind == endpointRaw && i == 0 {

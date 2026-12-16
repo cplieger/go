@@ -219,7 +219,7 @@ func (c *checker) check(ep *httpwire.Endpoint, r *http.Request, a answer) {
 	switch {
 	case declared && r.Method != http.MethodHead:
 		success(ep, st, resp, a)
-		if ep.List && st == wirelink.Primary(ep) {
+		if ep.List && st == ep.Status {
 			if p := wirelink.PageProblem(r, a.rec.Body.Bytes()); p != "" {
 				a.fail("the page breaks a page rule: %s", p)
 			}
@@ -335,7 +335,7 @@ func isEntityTag(s string) bool {
 // successes are ep's success statuses, each to its Response type (nil for
 // none).
 func successes(ep *httpwire.Endpoint) map[int]reflect.Type {
-	out := map[int]reflect.Type{wirelink.Primary(ep): ep.Response}
+	out := map[int]reflect.Type{ep.Status: ep.Response}
 	for _, s := range ep.Successes {
 		out[s.Status] = s.Response
 	}
@@ -358,7 +358,7 @@ func success(ep *httpwire.Endpoint, status int, resp reflect.Type, a answer) {
 		if a.rec.Header().Get("Location") == "" {
 			a.fail("a redirect with no Location")
 		}
-	case ep.Kind == httpwire.Raw && status == wirelink.Primary(ep):
+	case ep.Kind == httpwire.Raw && status == ep.Status:
 		mediaIn(a, ep.ContentTypes)
 	case ep.Kind == httpwire.Raw || resp == nil:
 		if len(body) != 0 {
