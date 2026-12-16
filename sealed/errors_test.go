@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -48,21 +49,15 @@ func reachablePaths(err error) []string {
 	return out
 }
 
-// derivedPath reports whether p is a path sealed derives from the key file's
-// own: the lock file, the rotation directory or a file in it, or a write's
-// temporary file.
-func derivedPath(p string) bool {
-	return strings.Contains(p, lockSuffix) || strings.Contains(p, rotationSuffix) || strings.Contains(p, ".atomicfile-")
-}
-
-// checkNoDerivedPath fails when a caller can read a derived path out of err
+// checkOwnPaths fails when a caller can read out of err a path other than
+// one of own, the key file's path and its directory, which the caller passed
 // (security.md "Secrets": a derived path's OS error is reduced to its class
 // and errno before it is wrapped).
-func checkNoDerivedPath(t *testing.T, err error) {
+func checkOwnPaths(t *testing.T, err error, own ...string) {
 	t.Helper()
 	for _, p := range reachablePaths(err) {
-		if derivedPath(p) {
-			t.Errorf("%v reaches the derived path %q", err, p)
+		if !slices.Contains(own, p) {
+			t.Errorf("%v reaches the path %q, want only %q", err, p, own)
 		}
 	}
 }
@@ -80,6 +75,7 @@ func TestErrorPathFree(t *testing.T) {
 	const dir = "/run/secrets/tenant-7f3a/keys"
 	const path = dir + "/sealing.key"
 	const lockPath = path + lockSuffix
+	const relPath = "keys/sealing.key" // the one row's caller passes a relative path
 	pathErrOf := func(op, name string, errno syscall.Errno) error {
 		return &fs.PathError{Op: op, Path: name, Err: errno}
 	}
@@ -121,8 +117,20 @@ func TestErrorPathFree(t *testing.T) {
 		{
 			"the key directory's parent not synced", dirErr(keyDirAt(dir), fmt.Errorf("%w: %w", filesafe.ErrParentNotSynced, pathErrOf("sync", "/run/secrets/tenant-7f3a", syscall.EIO))),
 			[]error{ErrNotDurable, filesafe.ErrParentNotSynced, syscall.EIO},
-			"/run/secrets/tenant-7f3a",
+			"",
 			"sealed: key file write not durable: key directory: parent directory not synced",
+		},
+		{
+			"the key directory's parent unreadable", dirErr(keyDirAt(dir), pathErrOf("open", "/run/secrets/tenant-7f3a", syscall.EACCES)),
+			[]error{fs.ErrPermission, syscall.EACCES},
+			"",
+			"sealed: key directory: permission denied",
+		},
+		{
+			"the key directory refused", dirErr(keyDirAt(dir), pathErrOf("mkdir", dir, syscall.EACCES)),
+			[]error{fs.ErrPermission, syscall.EACCES},
+			dir,
+			"sealed: key directory: permission denied",
 		},
 		{
 			"the key file unreadable", pathErr(keyFileAt(path), pathErrOf("open", path, syscall.EACCES)),
@@ -161,7 +169,7 @@ func TestErrorPathFree(t *testing.T) {
 			"sealed: key file exists: sealed: key file not private: a symlink",
 		},
 		{
-			"a relative path", openErr(t, "keys/sealing.key"),
+			"a relative path", openErr(t, relPath),
 			[]error{filesafe.ErrUnsafePath},
 			"",
 			"sealed: key file: not absolute: unsafe path",
@@ -173,7 +181,7 @@ func TestErrorPathFree(t *testing.T) {
 			"sealed: key file: contains a NUL byte: unsafe path",
 		},
 		{
-			"the lock file refused for permission", leaseErr(lockPath, pathErrOf("open", lockPath, syscall.EACCES)),
+			"the lock file refused for permission", pathErr(lockFileAt(lockPath), pathErrOf("open", lockPath, syscall.EACCES)),
 			[]error{fs.ErrPermission, syscall.EACCES},
 			"",
 			"sealed: lock file: permission denied",
@@ -209,7 +217,7 @@ func TestErrorPathFree(t *testing.T) {
 			if _, ok := errors.AsType[*Error](tc.err); !ok {
 				t.Errorf("errors.As *Error found none in %v", tc.err)
 			}
-			checkNoDerivedPath(t, tc.err)
+			checkOwnPaths(t, tc.err, path, dir, relPath)
 			pe, ok := errors.AsType[*fs.PathError](tc.err)
 			switch {
 			case tc.osPath == "" && ok:
@@ -220,6 +228,34 @@ func TestErrorPathFree(t *testing.T) {
 			checkRenderings(t, tc.err, "/run/secrets")
 			checkRenderings(t, tc.err, "sealing.key")
 		})
+	}
+}
+
+// TestReduceKeepsEveryErrno checks that a reduced cause joining two
+// failures, a directory check's and a lookup's, matches both errnos, and
+// that editing the list its Unwrap returns changes no later match.
+func TestReduceKeepsEveryErrno(t *testing.T) {
+	err := reduce(fmt.Errorf("%w: %w",
+		&fs.PathError{Op: "stat", Path: "/run/secrets/tenant-7f3a/keys", Err: syscall.ENOTDIR},
+		&fs.PathError{Op: "open", Path: "/run/secrets/tenant-7f3a/keys/sealing.key.lock", Err: syscall.EACCES}))
+	for _, want := range []error{fs.ErrPermission, syscall.ENOTDIR, syscall.EACCES} {
+		if !errors.Is(err, want) {
+			t.Errorf("%v does not match %v", err, want)
+		}
+	}
+	if paths := reachablePaths(err); len(paths) != 0 {
+		t.Errorf("%v reaches the paths %q, want none", err, paths)
+	}
+	u, ok := err.(interface{ Unwrap() []error })
+	if !ok {
+		t.Fatalf("%T has no Unwrap() []error", err)
+	}
+	clear(u.Unwrap())
+	if !errors.Is(err, syscall.EACCES) {
+		t.Errorf("%v no longer matches EACCES once its Unwrap list is cleared", err)
+	}
+	if got, want := err.Error(), "permission denied: not a directory: permission denied"; got != want {
+		t.Errorf("Error() = %q, want %q", got, want)
 	}
 }
 

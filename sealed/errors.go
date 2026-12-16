@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -156,8 +157,9 @@ const (
 // Error is a key file operation that failed. Its message holds the class,
 // the file it concerns and a reason, never a path or a foreign error's own
 // text, so it is safe to log as is; log the setting that named the path
-// beside it, and File, which names the file each derived path is a fixed
-// function of (docs/key-file.md).
+// beside it, and File, which names the file that failed; the lock file and
+// the rotation directory sit at fixed paths beside the key file
+// (docs/key-file.md).
 type Error struct {
 	Class  error  // the failure's sentinel, such as ErrUnsafeKeyFile; nil where it has none
 	cause  *cause // behind Unwrap, so no rendering of this struct carries it
@@ -187,8 +189,8 @@ func (e *Error) Error() string {
 // the cause's sentinels and errno. errors.As reaches the operating system's
 // error only where it names the caller's own path, the key file's or its
 // directory's: a cause naming a path sealed derived, the lock file, the
-// rotation directory and its files or a write's temporary file, is reduced
-// to its sentinels and errno (reduce).
+// rotation directory and its files, a write's temporary file or the key
+// directory's parent, is reduced to its sentinels and errno (reduce).
 func (e *Error) Unwrap() []error {
 	out := make([]error, 0, 2)
 	if e.Class != nil {
@@ -274,9 +276,10 @@ var kept = []error{
 }
 
 // reduce cuts err, a cause that can name a path sealed derived, to the
-// sentinels of kept it matches and its first syscall.Errno, so errors.Is
-// still matches each while neither errors.As nor filesafe.FailedName reaches
-// the path (security.md "Secrets"). A nil err, or one matching none, is nil.
+// sentinels of kept it matches and each distinct syscall.Errno in it, in the
+// order errors.Is visits them, so errors.Is still matches each while neither
+// errors.As nor filesafe.FailedName reaches the path (security.md "Secrets").
+// A nil err, or one matching none, is nil.
 func reduce(err error) error {
 	if err == nil {
 		return nil
@@ -287,13 +290,57 @@ func reduce(err error) error {
 			r = append(r, s)
 		}
 	}
-	if errno, ok := errors.AsType[syscall.Errno](err); ok {
+	for _, errno := range errnos(err, nil) {
 		r = append(r, errno)
 	}
 	if len(r) == 0 {
 		return nil
 	}
 	return r
+}
+
+// errnos appends to seen each syscall.Errno in err's tree that seen does
+// not hold yet, in the order errors.Is visits the tree: a cause that joins
+// two failures, such as a directory check's beside a lookup's, keeps both.
+func errnos(err error, seen []syscall.Errno) []syscall.Errno {
+	if errno, ok := err.(syscall.Errno); ok && !slices.Contains(seen, errno) {
+		seen = append(seen, errno)
+	}
+	switch u := err.(type) {
+	case interface{ Unwrap() []error }:
+		for _, c := range u.Unwrap() {
+			seen = errnos(c, seen)
+		}
+	case interface{ Unwrap() error }:
+		if c := u.Unwrap(); c != nil {
+			seen = errnos(c, seen)
+		}
+	}
+	return seen
+}
+
+// namesOnly reports whether own is the one path a caller can read out of
+// err's tree, through an *fs.PathError or filesafe.FailedName.
+func namesOnly(err error, own string) bool {
+	if name, ok := filesafe.FailedName(err); ok && name != own {
+		return false
+	}
+	if pe, ok := err.(*fs.PathError); ok && pe.Path != own {
+		return false
+	}
+	switch u := err.(type) {
+	case interface{ Unwrap() []error }:
+		for _, c := range u.Unwrap() {
+			if !namesOnly(c, own) {
+				return false
+			}
+		}
+	case interface{ Unwrap() error }:
+		if c := u.Unwrap(); c != nil {
+			return namesOnly(c, own)
+		}
+	}
+	return true
 }
 
 // reduced is a cause cut to its sentinels and errno, each a fixed text.
@@ -307,7 +354,8 @@ func (r reduced) Error() string {
 	return strings.Join(texts, ": ")
 }
 
-func (r reduced) Unwrap() []error { return r }
+// Unwrap returns a copy, so a caller that edits it changes no later match.
+func (r reduced) Unwrap() []error { return slices.Clone(r) }
 
 // reasons are fixed phrases for the causes whose class an errno beside them
 // would hide: filesafe's verdicts on what a path names come first.

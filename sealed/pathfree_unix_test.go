@@ -24,8 +24,9 @@ import (
 // key directory.
 func TestDerivedPathsUnreachable(t *testing.T) {
 	for name, tc := range map[string]struct {
-		run func(t *testing.T, path string) error
-		is  []error
+		run  func(t *testing.T, path string) error
+		file string
+		is   []error
 	}{
 		"a lock file that is a directory": {
 			run: func(t *testing.T, path string) error {
@@ -37,7 +38,8 @@ func TestDerivedPathsUnreachable(t *testing.T) {
 				}
 				return err
 			},
-			is: []error{ErrUnsafeKeyFile, filesafe.ErrNotRegular},
+			file: fileLock,
+			is:   []error{ErrUnsafeKeyFile, filesafe.ErrNotRegular},
 		},
 		"a rotation directory that is a file": {
 			run: func(t *testing.T, path string) error {
@@ -48,7 +50,8 @@ func TestDerivedPathsUnreachable(t *testing.T) {
 				_, err := f.openRotationDir(true)
 				return err
 			},
-			is: []error{ErrUnsafeKeyFile, filesafe.ErrNotDirectory},
+			file: fileRotation,
+			is:   []error{ErrUnsafeKeyFile, filesafe.ErrNotDirectory},
 		},
 		"a rotation record that is a directory": {
 			run: func(t *testing.T, path string) error {
@@ -62,7 +65,8 @@ func TestDerivedPathsUnreachable(t *testing.T) {
 				_, _, err = d.readRecord(t.Context())
 				return err
 			},
-			is: []error{ErrUnsafeKeyFile, filesafe.ErrNotRegular},
+			file: fileRotation,
+			is:   []error{ErrUnsafeKeyFile, filesafe.ErrNotRegular},
 		},
 		"a write whose temporary file fails": {
 			run: func(t *testing.T, path string) error {
@@ -73,7 +77,8 @@ func TestDerivedPathsUnreachable(t *testing.T) {
 				})
 				return f.Create(t.Context())
 			},
-			is: []error{syscall.EROFS},
+			file: fileKey,
+			is:   []error{syscall.EROFS},
 		},
 		"a rename that fails": {
 			run: func(t *testing.T, path string) error {
@@ -84,7 +89,8 @@ func TestDerivedPathsUnreachable(t *testing.T) {
 				})
 				return f.Create(t.Context())
 			},
-			is: []error{ErrNotDurable, syscall.EIO},
+			file: fileKey,
+			is:   []error{ErrNotDurable, syscall.EIO},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -98,14 +104,34 @@ func TestDerivedPathsUnreachable(t *testing.T) {
 					t.Errorf("%v does not match %v", err, want)
 				}
 			}
-			if _, ok := errors.AsType[*Error](err); !ok {
-				t.Errorf("%v holds no *Error", err)
+			if e, ok := errors.AsType[*Error](err); !ok || e.File != tc.file {
+				t.Errorf("%v: errors.As *Error = %v, %v; want File %q", err, e, ok, tc.file)
 			}
 			if paths := reachablePaths(err); len(paths) != 0 {
 				t.Errorf("%v reaches the paths %q, want none", err, paths)
 			}
 			checkRenderings(t, err, dir)
+			checkRenderings(t, err, ".atomicfile-")
+			checkRenderings(t, err, lockSuffix)
 		})
+	}
+}
+
+// TestKeyWriteCheckKeepsOwnPath checks the other side of the rule: a write
+// that fails on its check of the key file itself, before any temporary file,
+// keeps the caller's own path behind errors.As.
+func TestKeyWriteCheckKeepsOwnPath(t *testing.T) {
+	path := filepath.Join(privateDir(t), "sealing.key")
+	f := openKeyless(t, path)
+	stubWriteFile(t, func(context.Context, *os.Root, string, []byte, ...filesafe.WriteOption) (filesafe.Result, error) {
+		return filesafe.Result{}, &fs.PathError{Op: "lstat", Path: path, Err: syscall.EACCES}
+	})
+	err := f.Create(t.Context())
+	if !errors.Is(err, syscall.EACCES) {
+		t.Errorf("%v does not match EACCES", err)
+	}
+	if pe, ok := errors.AsType[*fs.PathError](err); !ok || pe.Path != path {
+		t.Errorf("errors.As *fs.PathError = %v, %v; want Path %s", pe, ok, path)
 	}
 }
 

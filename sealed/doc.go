@@ -16,8 +16,8 @@
 //
 // A failed file operation answers an error that errors.As reaches an
 // [*Error] in: its message names the file it concerns, never its path. Log
-// the setting that named the key file beside it; each other file's path is a
-// fixed function of that one (docs/key-file.md). A refusal of the key file's
+// the setting that named the key file beside it; the lock file and the
+// rotation directory sit at fixed paths beside it (docs/key-file.md). A refusal of the key file's
 // state, such as [ErrNoKey], is the sentinel alone.
 //
 // The formats of the key file and of sealed values are in docs/format.md.

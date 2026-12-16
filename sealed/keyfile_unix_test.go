@@ -329,7 +329,11 @@ func checkErr(t *testing.T, err error, path string, is, isNot []error) {
 	if _, ok := errors.AsType[*Error](err); !ok {
 		t.Errorf("%v holds no *Error", err)
 	}
-	checkNoDerivedPath(t, err)
+	// The key file and its directory as the caller passed them, and as the
+	// directory's os.Root names them. path is the key file or its directory,
+	// and every test names its key file sealing.key.
+	checkOwnPaths(t, err, path, filepath.Dir(path), filepath.Join(path, "sealing.key"),
+		filepath.Base(path), "sealing.key", ".")
 	if strings.Contains(err.Error(), path) {
 		t.Errorf("%q names the path %s", err, path)
 	}
