@@ -1,7 +1,7 @@
 github.com/cplieger/go/apptest v1.0.0-dev.16 h1:ucQ5LMzyjAnOACp15ctKdE8T0HspXNc2Iw6YRlRTzSw=
 github.com/cplieger/go/apptest v1.0.0-dev.16/go.mod h1:MCLH6Zjkz/xsQyvgfFb+zprvi8WK+tBD5W0n2FTQ5Sg=
-github.com/cplieger/go/callgate v1.0.0-dev.39 h1:wDtsBGvLvtvVq62nePJ2IIY0+UrhHrT96CUI6tf6QFU=
-github.com/cplieger/go/callgate v1.0.0-dev.39/go.mod h1:vCsrDrPHkEPyRklJKs7+FmhvfYCeoKjMnxIcvAyEovw=
+github.com/cplieger/go/callgate v1.0.0-dev.40 h1:9PLiMRY4PdAeMHVoLl9rdPyLYa5FjWKTg62TqoeIZgM=
+github.com/cplieger/go/callgate v1.0.0-dev.40/go.mod h1:Furu9ZM8CfPZSO0TMe4JwvPO/SNpkmN8LuNbk6lQ5yY=
 github.com/cplieger/go/errcode v1.0.0-dev.7 h1:/nhIvtRO7/Zz/hk/9Gx6+gfNIBbUJWJAyIhVTZwxsCQ=
 github.com/cplieger/go/errcode v1.0.0-dev.7/go.mod h1:zFCfyGs+OPGcg8vbiRoETfrn1gdaMsbCm4krm9XC73A=
 github.com/cplieger/go/filesafe v1.3.0-dev.5 h1:QbaG1BTH7+CpITbz/fHmRzRzR/qBxdHjlWYlhnVlMQE=
