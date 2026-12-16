@@ -169,15 +169,11 @@ func WithLoopbackExempt(exempt bool) HostAllowlistOption {
 	return func(c *hostPolicyConfig) { c.loopbackExempt = exempt }
 }
 
-// WithDirectHosts selects whether a Host that reaches the listener directly,
-// not by a configured name, passes beside the allowlist: an IP address (IPv4
-// or IPv6, bracketed IPv6 optionally with a zone as netip.ParseAddr reads one)
-// or the name localhost, with a port wherever CanonicalHost takes one. It adds
-// no entry, so Size counts only the names listed. It is safe because DNS
-// rebinding needs the attacker's name in Host, and neither an address nor
-// localhost names the attacker's domain; any other name stays under the
-// exact-match list. False, the default, is the same as leaving it out, and
-// options are last-wins.
+// WithDirectHosts selects whether a Host that is an IP address (IPv4, or
+// bracketed IPv6 optionally with a zone as netip.ParseAddr reads one) or the
+// name localhost passes beside the allowlist, with a port wherever
+// CanonicalHost takes one. It adds no entry to Size. False, the default, is the
+// same as leaving it out, and options are last-wins.
 func WithDirectHosts(admit bool) HostAllowlistOption {
 	return func(c *hostPolicyConfig) { c.directHosts = admit }
 }
@@ -375,8 +371,8 @@ func (p *HostPolicy) Size() int {
 
 // Allows reports whether the request is admitted. A nil policy admits every
 // request. Any other admits a request only when its Host is in the allowlist,
-// when WithDirectHosts was set and the Host is an IP address or localhost,
-// or, when WithLoopbackExempt was set, when the request is local by
+// when WithDirectHosts is on and the Host is an IP address or localhost,
+// or, when WithLoopbackExempt is on, when the request is local by
 // LoopbackRequest's rule. r.Host is the only host value consulted;
 // X-Forwarded-Host is client-controlled and ignored. A malformed Host, a bare
 // IPv6 address included, never matches.

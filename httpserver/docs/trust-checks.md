@@ -97,7 +97,7 @@ Matching is exact and purely textual. There is no name resolution, because resol
 
 Every policy `ParseHostSetting` returns checks, whatever its entries. A nil or all-blank list admits no name, so it answers only what its options admit, such as an IP literal or `localhost` with `WithDirectHosts`. Only a nil `*HostPolicy` lets every request pass.
 
-On the [two-port listener](listener.md), the product ports' policy comes from `NewAuthorities`: it admits every host the authority list names and, by themselves, every IP literal and `localhost`, as `WithDirectHosts` does, and no option turns that off.
+On the [two-port listener](listener.md), the product ports' policy comes from `NewAuthorities`: it admits every host the authority list names and, by themselves, every IP literal and `localhost`, as `WithDirectHosts` does, and no option turns that off. The product gates still refuse a zoned IPv6 `Host`.
 
 ### The loopback exemption
 
@@ -110,7 +110,9 @@ A rebinding attack cannot reach it, because the attack's `Host` is the attacker'
 
 ### Direct hosts
 
-`WithDirectHosts(true)` admits any request whose `Host`, with the port cut, is an IP address or the name `localhost`, beside the names you list. These are the names a client uses to reach the service directly rather than by a configured name. That keeps a service reachable by address, such as `http://192.0.2.10:8080` from the LAN, or as `http://localhost:8080` from its own host, without an entry. The option adds no entry, so `Size()` counts only the names you list. It reads:
+`WithDirectHosts(true)` admits any request whose `Host`, with the port cut, is an IP address or the name `localhost`, beside the names you list. These are the names a client uses to reach the service directly rather than by a configured name.
+
+That keeps a service reachable by address, such as `http://192.0.2.10:8080` from the LAN, or as `http://localhost:8080` from its own host, without an entry. The option adds no entry, so `Size()` counts only the names you list. It reads:
 
 - an IPv4 address, in any form `CanonicalHost` accepts, such as `192.0.2.10:8080` or `192.0.2.10.`
 - an IPv6 address in brackets, such as `[2001:db8::10]:8080`

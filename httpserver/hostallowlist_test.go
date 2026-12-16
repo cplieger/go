@@ -796,11 +796,8 @@ func ownNonLoopbackIPv4(t *testing.T) net.IP {
 	return nil
 }
 
-// WithDirectHosts admits a Host that is an IP address or localhost beside the
-// allowlist: IPv4 or IPv6, bracketed IPv6 optionally with a zone as net/netip
-// parses one, and a port wherever CanonicalHost takes one. Any other name stays
-// under the allowlist, so a rebound page, whose Host is the attacker's name, is
-// refused, and Size counts only the listed name.
+// A rebound page, whose Host is the attacker's name, stays refused under
+// WithDirectHosts.
 func TestHostPolicyDirectHosts(t *testing.T) {
 	cases := []struct {
 		name, host string
@@ -819,6 +816,7 @@ func TestHostPolicyDirectHosts(t *testing.T) {
 		{"listed name still passes", "app.example:8080", true},
 		{"localhost", "localhost", true},
 		{"localhost with a port", "localhost:8080", true},
+		{"localhost in capitals with a trailing dot", "LOCALHOST.", true},
 		{"localhost in capitals with a trailing dot and a port", "LOCALHOST.:8080", true},
 
 		{"name refused", "attacker.evil", false},
@@ -826,6 +824,8 @@ func TestHostPolicyDirectHosts(t *testing.T) {
 		{"ip-shaped name refused", "192.0.2.7.attacker.evil", false},
 		{"a name under localhost refused", "app.localhost", false},
 		{"a name ending in localhost refused", "xlocalhost", false},
+		{"localhost with two trailing dots refused", "localhost..", false},
+		{"localhost with a non-ASCII s refused", "localho\u017ft", false},
 		{"a name starting with localhost refused", "localhost.attacker.evil:8080", false},
 		{"bracketed localhost refused", "[localhost]:8080", false},
 		{"localhost with a bad port refused", "localhost:garbage", false},

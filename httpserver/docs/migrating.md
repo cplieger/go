@@ -4,10 +4,11 @@ This page lists, newest first, what each breaking change of httpserver changed a
 
 ## WithDirectHosts replaces WithIPLiteralHosts
 
-`WithDirectHosts(true)` admits a `Host` that is an IP address, as `WithIPLiteralHosts(true)` did, and also the name `localhost`. These are the names a client uses to reach a listener directly rather than by a configured name, and the product ports' policy from `NewAuthorities` already admitted both. `WithIPLiteralHosts` is gone. A policy that set it now admits `localhost` too, and `Size()` does not count it. Edits:
+`WithDirectHosts(true)` admits a `Host` that is an IP address, as `WithIPLiteralHosts(true)` did, and also the name `localhost`. These are the names a client uses to reach a listener directly rather than by a configured name, and the product ports' policy from `NewAuthorities` already admitted both. `WithIPLiteralHosts` is gone, and a policy that turned it on now admits `localhost` too. One edit:
 
 1. Rename every `WithIPLiteralHosts(...)` call to `WithDirectHosts(...)`.
-2. If you list `localhost` in a host setting, or add it to the list in code, beside the option, drop that entry. The option admits it.
+
+A `localhost` entry you list beside an option that is always on is now redundant, and you can drop it.
 
 ## CanonicalPaths judges the path as the request spells it
 
