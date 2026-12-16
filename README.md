@@ -24,6 +24,7 @@ Nothing here imports a cplieger repository outside this one.
 | [`pathinside`](pathinside) | Catches path traversal in Go by checking that an untrusted path stays inside its root, and that a path from a config file was written without `..`. |
 | [`keyenc`](keyenc) | Joins untrusted strings into one cache, dedupe or map key with no separator collisions, and builds the same key byte for byte in Go and TypeScript. |
 | [`secretscan`](secretscan) | Tells your Go code whether a string someone is about to post or send looks like a credential, and names the gitleaks rule that matched, with a cost that grows with the string's length up to a 64 KiB bound. |
+| [`ratelimit`](ratelimit) | Caps how many wrong passwords your Go app checks per client, per account and per signed-in device, and how often one client calls a route that needs no sign-in, so a guessing attack runs out of tries first. |
 
 ### HTTP
 
