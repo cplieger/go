@@ -53,6 +53,7 @@ func (a *API) admit(ep *Endpoint, next http.Handler) http.Handler {
 			a.table.Catalog.WriteError(w, r, &Error{Code: CodeInternalNotRun})
 			return
 		}
+		markOf(r).admit(s)
 		ctx = context.WithValue(ctx, scopeKey{}, s)
 		if e := s.wholeRow(ctx); e != nil {
 			a.table.Catalog.WriteError(w, r, e)

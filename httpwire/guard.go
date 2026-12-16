@@ -45,6 +45,25 @@ type PersonGuard interface {
 	Person(ctx context.Context, action string) error
 }
 
+// RefusalAuditor is the optional part of a Guard that records a 401 or 403
+// the guard did not decide itself: the app's own answer about the caller,
+// never an upstream's (an upstream's refusal answers neither status). The
+// binder calls Refused once, synchronously, before it writes the answer,
+// for every answer whose code's Spec status is 401 or 403 that neither
+// Admit nor PersonGuard.Person produced: a binding's own *Error, such as a
+// job another caller owns, and the binder's person_required for a key. It
+// runs only after admission, since the gates' and Admit's refusals are the
+// request log's and the guard's own. A replay of a kept refusal answers the
+// same request again and is not handed again.
+type RefusalAuditor interface {
+	// Refused records e, the refusal about to answer r on row. r carries
+	// no credential: no Cookie, Authorization or Proxy-Authorization and
+	// no table scheme's header, as a handler's request; its context holds
+	// the admitted principal, PrincipalOf answering Anonymous() on a
+	// Public row. e is a copy of the refusal.
+	Refused(r *http.Request, row string, e *Error)
+}
+
 // Shape is a principal's kind and the scopes it holds: the unit every
 // principal of one view shares.
 type Shape struct {

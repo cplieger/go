@@ -450,6 +450,7 @@ func (c *Catalog) WriteError(w http.ResponseWriter, r *http.Request, e *Error) {
 	}
 	env.RequestID = requestID(row, h)
 	status = c.fit(r, &env, status)
+	m.audit(r, status, env.Code, e)
 	logCode(row, env.Code)
 	noteCode(w, env.Code)
 	if h.Get(httpserver.HeaderRequestID) != env.RequestID {

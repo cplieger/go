@@ -2,6 +2,19 @@
 
 This page lists, newest first, the steps each change to httpwire asks of you. To see the steps between two pins, run `git diff httpwire/v1.0.0-dev.<old>..httpwire/v1.0.0-dev.<new> -- httpwire/docs/migrating.md`.
 
+## A guard records the refusals it did not decide
+
+Decided by vote 13412, amended by vote 14367.
+
+### Source
+
+1. An app with its own guard adds `Refused(r *http.Request, row string, e *httpwire.Error)`, making it an `httpwire.RefusalAuditor`, and records each refusal there as it records its `Admit` and `Person` refusals. The binder hands it every 401 or 403 after admission that the guard did not decide, once, before the answer is written; `r` carries no credential and `PrincipalOf(r.Context())` is the admitted principal. An app on access/fleet's guard has nothing to wire: that guard implements it.
+2. Drop any security-log call an app put in a binding or predicate for the same refusal, such as jobhttp's admin test, or the refusal is recorded twice.
+
+### Testing
+
+1. `httpwiretest.AccessMatrix` hands the guard's `Refused` what the binder would, so a guard counting its calls sees the matrix's refusals.
+
 ## A write's gate must check the table's credential names
 
 Decided by vote 13227 (ruling 15144).

@@ -25,13 +25,18 @@ const (
 // installs before any check, so every derived request shares it.
 type handlerMark struct {
 	writer *wireWriter // the request's one writer
+	// admitted is the scope the request runs under once admitted, for the
+	// guard's RefusalAuditor.
+	admitted *scope
 	// person is the code RequirePerson refused with, which the row's
-	// handler answers before any effect.
-	person  errcode.Code
-	own     []errcode.Code // the routed row's handler and owner codes
-	mu      sync.Mutex
-	stage   markStage
-	unkeyed bool // the routed row is one the binder does not key
+	// handler answers before any effect; guardPerson is that code when the
+	// guard's PersonGuard decided it.
+	person, guardPerson errcode.Code
+	own                 []errcode.Code // the routed row's handler and owner codes
+	mu                  sync.Mutex
+	stage               markStage
+	unkeyed             bool // the routed row is one the binder does not key
+	audited             bool // the RefusalAuditor had the request's refusal
 }
 
 type markKey struct{}
@@ -122,13 +127,53 @@ func (m *handlerMark) mayHaveRun(c *Catalog, code errcode.Code) bool {
 	return slices.Contains(typedStageCodes, code) && !slices.Contains(m.own, code)
 }
 
-// personRefused records the code RequirePerson refused ctx's request with.
-func personRefused(ctx context.Context, code errcode.Code) {
+// personRefused records the code RequirePerson refused ctx's request with,
+// byGuard when the guard's PersonGuard decided it.
+func personRefused(ctx context.Context, code errcode.Code, byGuard bool) {
 	if m := markIn(ctx); m != nil {
 		m.mu.Lock()
 		m.person = code
+		if byGuard {
+			m.guardPerson = code
+		}
 		m.mu.Unlock()
 	}
+}
+
+// admit records the scope r's request runs under from admission on.
+func (m *handlerMark) admit(s *scope) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	m.admitted = s
+	m.mu.Unlock()
+}
+
+// audit hands the guard's RefusalAuditor e, about to answer r with
+// status and code, once per request: a 401 or 403 after admission that the
+// guard's PersonGuard did not decide (Admit's refusals come before
+// admission), and only when the answer is e's own code. r goes stripped of
+// its credentials and body, under the admitted scope.
+func (m *handlerMark) audit(r *http.Request, status int, code errcode.Code, e *Error) {
+	if m == nil || e == nil || code != e.Code || status != http.StatusUnauthorized && status != http.StatusForbidden {
+		return
+	}
+	m.mu.Lock()
+	s := m.admitted
+	skip := s == nil || m.audited || m.guardPerson != "" && e.Code == m.guardPerson
+	m.audited = m.audited || !skip
+	m.mu.Unlock()
+	if skip {
+		return
+	}
+	ra, ok := s.api.o.guard.(RefusalAuditor)
+	if !ok {
+		return
+	}
+	refusal := *e
+	refusal.Fields = slices.Clone(e.Fields)
+	ra.Refused(bodiless(s.api.strip(r.WithContext(context.WithValue(r.Context(), scopeKey{}, s)))), s.ep.Name, &refusal)
 }
 
 // notRun reports whether code, about to be written for r through c, must

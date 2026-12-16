@@ -36,10 +36,11 @@ func RequirePerson(ctx context.Context, action string) error {
 func (s *scope) person(ctx context.Context, action string) *Error {
 	a, ep := s.api, s.ep
 	var err error
+	byGuard := false
 	if s.p.kind != ShapeSession {
 		err = &Error{Code: CodePersonRequired, Message: "this action needs a signed-in session"}
 	} else if pg, ok := a.o.guard.(PersonGuard); ok {
-		err = pg.Person(ctx, action)
+		err, byGuard = pg.Person(ctx, action), true
 	}
 	if err == nil {
 		return nil
@@ -52,9 +53,9 @@ func (s *scope) person(ctx context.Context, action string) *Error {
 	case e.Code == CodePersonRequired:
 		refusal := *e
 		refusal.Reason = action
-		personRefused(ctx, e.Code)
+		personRefused(ctx, e.Code, byGuard)
 		return &refusal
 	}
-	personRefused(ctx, e.Code)
+	personRefused(ctx, e.Code, byGuard)
 	return e
 }

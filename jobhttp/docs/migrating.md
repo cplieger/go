@@ -2,6 +2,14 @@
 
 This page lists, newest first, the steps each change to jobhttp asks of you. To see the steps between two pins, run `git diff jobhttp/v1.0.0-dev.<old>..jobhttp/v1.0.0-dev.<new> -- jobhttp/docs/migrating.md`.
 
+## The guard records job_not_owned
+
+Take httpwire's own steps for this change, "A guard records the refusals it did not decide" in its `docs/migrating.md`, first (vote 13412, amended by vote 14367).
+
+### Source
+
+1. `jobs.cancel`, `jobs.wake` and `jobs.dismiss` answer `403 job_not_owned` as before, and the binder now hands it to the app's guard's `RefusalAuditor`. Remove any security-log call from the admin predicate passed to `Adapter`, which the rows still call once per request.
+
 ## A write's gate must check the table's credential names
 
 Take httpwire's own steps for this change, "A write's gate must check the table's credential names" in its `docs/migrating.md`, first (vote 13227, ruling 15144).

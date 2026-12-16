@@ -86,10 +86,7 @@ func AccessMatrix(t testing.TB, table *httpwire.Table, guard httpwire.Guard, cre
 	}
 	sg, _ := guard.(httpwire.ShapeGuard)
 	mg := markGuard{Guard: guard, shape: sg, m: m}
-	var marked httpwire.Guard = mg
-	if pg, ok := guard.(httpwire.PersonGuard); ok {
-		marked = personMarkGuard{PersonGuard: pg, markGuard: mg}
-	}
+	marked := markedGuard(guard, mg)
 	api, err := httpwire.New(stubAdapters(table), bs, append(slices.Clone(opts), httpwire.WithGuard(marked))...)
 	if err != nil {
 		t.Fatalf("httpwiretest: AccessMatrix: New: %v", err)
@@ -175,6 +172,35 @@ func (g personMarkGuard) Person(ctx context.Context, action string) error {
 		g.m.ran.person = true
 	}
 	return err
+}
+
+// auditMarkGuard is markGuard over a guard that is a RefusalAuditor too.
+type auditMarkGuard struct {
+	httpwire.RefusalAuditor
+	markGuard
+}
+
+// personAuditMarkGuard is personMarkGuard over a guard that is a
+// RefusalAuditor too.
+type personAuditMarkGuard struct {
+	httpwire.RefusalAuditor
+	personMarkGuard
+}
+
+// markedGuard answers mg with the optional parts guard has, so the binder
+// hands a PersonGuard and a RefusalAuditor what it would in production.
+func markedGuard(guard httpwire.Guard, mg markGuard) httpwire.Guard {
+	pg, person := guard.(httpwire.PersonGuard)
+	ra, audit := guard.(httpwire.RefusalAuditor)
+	switch {
+	case person && audit:
+		return personAuditMarkGuard{RefusalAuditor: ra, personMarkGuard: personMarkGuard{pg, mg}}
+	case person:
+		return personMarkGuard{PersonGuard: pg, markGuard: mg}
+	case audit:
+		return auditMarkGuard{RefusalAuditor: ra, markGuard: mg}
+	}
+	return mg
 }
 
 func isShapeGuard(g httpwire.Guard) bool {

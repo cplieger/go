@@ -306,6 +306,14 @@ The app's `HTTPSGate` and `HTTPGate` are the one cross-origin check, under [secu
 
 - API: [`httpwire.Table.CredentialNames`][CredentialNames] answers every cookie scheme's `Param` as `Cookies` and `EveryWrite` when the table has a mutual-TLS scheme; go/httpserver's [`GateConfig`][GateConfig] takes it as `CredentialNames`, and [`HTTPSGate`][HTTPSGate] and `HTTPGate` apply it. The refusal is `cross_origin_refused` (403).
 
+### 5.5 Record every refusal of the caller through the guard
+
+An app's guard MUST implement `httpwire.RefusalAuditor` and record each refusal it is handed, as it records the refusals of its own `Admit` and `Person`. The binder hands it every 401 or 403 answered after admission that the guard did not decide itself: a binding's own refusal, such as jobhttp's `job_not_owned`, and the binder's `person_required` for a key. It hands each once, before the answer is written, with the row's name, a copy of the refusal and a request that carries no credential, whose `PrincipalOf` is the admitted principal (`Anonymous()` on a `Public` row). The gates' refusals before admission stay in the request log ([security standard rule 10.5][std]), and a replay of a kept refusal is not handed again. access/fleet's guard implements it over its audit, so an app on that guard records these refusals with nothing to wire; an app with its own guard adds the one method.
+
+The guard already records who was refused at the door, so a refusal decided past it lands in the same record. An option the app had to remember would leave every app that forgot it unrecorded, with no error.
+
+- API: [`httpwire.RefusalAuditor`][RefusalAuditor] with `Refused(r, row, e)`, an optional part of the [`httpwire.Guard`][Guard] beside [`httpwire.PersonGuard`][PersonGuard].
+
 ## 6. Host-only acts
 
 ### 6.1 Serve host-only acts as a second table on the admin socket
@@ -524,6 +532,7 @@ An unkeyed write whose store commit is unknown answers `outcome_unknown` through
 - The app serves the HTTPS port and the HTTP port. Each trusted-proxy entry is one address only the proxy sends from, never a range or a gateway, and never loopback in an app that runs jobs or commands for a person; an entry equal to the app's default gateway, compared unmapped, is refused at each save, and at start or after an interface change makes the whole setting broken, so no proxy is trusted. On the HTTP port a credential counts only from a trusted peer with one `X-Forwarded-Proto: https` field, save a protocol surface's own credential from a direct private or loopback peer (8.2), any other credential is refused, a `GET` or `HEAD` from a direct peer with no body, no `Authorization`, none of the app's cookies and no credential query parameter is redirected with 308 to the matched authority-list entry at the HTTPS port, a request from a trusted peer that counts as plain gets 400 naming the `X-Forwarded-Proto` fix, no answer to a plain request carries HSTS, a plain write gets 403 `auth_https_required`, every other request is refused, and the app's documentation describes both proxy setups and the break-glass fingerprint check (5.2).
 - A third party's return, other than access's sign-on callback, is a `Public` `GET` landing plus a same-origin `POST` (5.3).
 - Each port's `GateConfig.CredentialNames` holds `table.CredentialNames()` of every table it serves, merged with the app's own names, so the gates check every cookie or mutual-TLS write for cross-origin (5.4).
+- The app's guard implements `RefusalAuditor` and records every 401 or 403 it is handed (5.5).
 - Host-only acts are rows of a socket table, account verbs run as `account.OutOfBand`, the socket API is built before `Listen`, served through `httpserver.Run` with `ownersock.ConnContext` and finite timeouts, kept private, and refuses a request with no verified peer (6.1, 6.2).
 - No row writes a reconciler's object, and secret responses follow the standard (7).
 - Everything the UI does is a row with its real principal, the only surfaces outside the tables are those 8.1 lists, and each offline command says why it is offline (8.1).
@@ -628,6 +637,7 @@ An unkeyed write whose store commit is unknown answers `outcome_unknown` through
 [Class]: https://pkg.go.dev/github.com/cplieger/go/httpwire#Class
 [Guard]: https://pkg.go.dev/github.com/cplieger/go/httpwire#Guard
 [PersonGuard]: https://pkg.go.dev/github.com/cplieger/go/httpwire#PersonGuard
+[RefusalAuditor]: https://pkg.go.dev/github.com/cplieger/go/httpwire#RefusalAuditor
 [Principal]: https://pkg.go.dev/github.com/cplieger/go/httpwire#Principal
 [PrincipalOf]: https://pkg.go.dev/github.com/cplieger/go/httpwire#PrincipalOf
 [RequirePerson]: https://pkg.go.dev/github.com/cplieger/go/httpwire#RequirePerson
