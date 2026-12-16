@@ -1,41 +1,34 @@
 package feedwire
 
 import (
-	"go/parser"
-	"go/token"
-	"os"
-	"strconv"
+	"os/exec"
 	"strings"
 	"testing"
 )
 
-// TestStdlibAndJSONXOnly keeps the package importable by both halves' build trees with
-// no module edge: every import of a non-test file is a standard library path
-// or jsonx, which requires no module.
-func TestStdlibAndJSONXOnly(t *testing.T) {
-	entries, err := os.ReadDir(".")
+// TestBuildsOnStdlibAndJSONX keeps the package's build to the standard library
+// and jsonx, the module that holds the largest integer a JSON reader keeps
+// exactly. wiregen imports feedwire for the feed's names and limits, so a
+// generator that emits a feed client links no server code. The check reads
+// the whole production package graph, so a dependency jsonx gains fails it.
+func TestBuildsOnStdlibAndJSONX(t *testing.T) {
+	out, err := exec.CommandContext(t.Context(), "go", "list", "-deps",
+		"-f", "{{if not .Standard}}{{.ImportPath}}{{end}}", ".").Output()
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("go list -deps: %v", err)
 	}
-	files := 0
-	for _, e := range entries {
-		name := e.Name()
-		if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
-			continue
-		}
-		files++
-		f, err := parser.ParseFile(token.NewFileSet(), name, nil, parser.ImportsOnly)
-		if err != nil {
-			t.Fatalf("parse %s: %v", name, err)
-		}
-		for _, imp := range f.Imports {
-			path, _ := strconv.Unquote(imp.Path.Value)
-			if first, _, _ := strings.Cut(path, "/"); strings.Contains(first, ".") && path != "github.com/cplieger/go/jsonx" {
-				t.Errorf("%s imports %s, outside the standard library", name, path)
-			}
+	allowed := map[string]bool{
+		"github.com/cplieger/go/jsonx":           true,
+		"github.com/cplieger/go/sse/v3/feedwire": true,
+	}
+	seen := 0
+	for dep := range strings.FieldsSeq(string(out)) {
+		seen++
+		if !allowed[dep] {
+			t.Errorf("the feedwire package depends on %s", dep)
 		}
 	}
-	if files == 0 {
-		t.Fatal("no non-test Go file found")
+	if seen == 0 {
+		t.Fatal("go list -deps named no package; the check read nothing")
 	}
 }
