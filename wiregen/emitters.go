@@ -5,6 +5,8 @@ import (
 	"maps"
 	"slices"
 	"strings"
+
+	"github.com/cplieger/go/jsonx"
 )
 
 const (
@@ -806,10 +808,6 @@ func arbArrayConstraintsFor(b *bounds) string {
 	return fmt.Sprintf(`{ minLength: %d, maxLength: %d, size: "small", depthIdentifier: %q }`, b.minItems, hi, arbDepthIdentifier)
 }
 
-// maxSafeInteger is JavaScript's Number.MAX_SAFE_INTEGER, the widest bound
-// fc.integer takes.
-const maxSafeInteger = 1<<53 - 1
-
 // arbBoundedPrim is the arbitrary of a primitive within b, so a drawn value
 // passes the bound checks the decoder emits.
 func arbBoundedPrim(tsType string, b *bounds) string {
@@ -817,7 +815,8 @@ func arbBoundedPrim(tsType string, b *bounds) string {
 		if !b.hasRange {
 			return arbPrim(tsType)
 		}
-		lo, hi := max(b.min, -maxSafeInteger), min(b.max, maxSafeInteger)
+		// fc.integer takes no bound past Number.MAX_SAFE_INTEGER.
+		lo, hi := max(b.min, -jsonx.MaxSafeInteger), min(b.max, jsonx.MaxSafeInteger)
 		return fmt.Sprintf("fc.integer({ min: %d, max: %d })", lo, hi)
 	}
 	expr := arbString

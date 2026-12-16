@@ -7,11 +7,13 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+
+	"github.com/cplieger/go/jsonx"
 )
 
 // MaxOffset is the largest offset ever emitted or accepted: the JavaScript
 // exact-integer bound, so a peer holding offsets as Number never rounds one.
-const MaxOffset uint64 = 1<<53 - 1
+const MaxOffset uint64 = jsonx.MaxSafeInteger
 
 // epochLen is the epoch's width: 8 random bytes as lowercase hex.
 const epochLen = 16

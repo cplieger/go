@@ -23,6 +23,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/jsonx"
 )
 
 // parseText sets v, of a type inBinderSet admits, from text in its one
@@ -101,10 +102,10 @@ func rangeField(r *errcode.Range) *errcode.Field {
 // a JS reader cannot hold it exactly; nil when both are.
 func span(lo, hi int64, of errcode.RangeUnit) *errcode.Range {
 	r := &errcode.Range{Of: of}
-	if lo >= -maxSafeInteger && lo <= maxSafeInteger {
+	if lo >= -jsonx.MaxSafeInteger && lo <= jsonx.MaxSafeInteger {
 		r.Min = &lo
 	}
-	if hi >= -maxSafeInteger && hi <= maxSafeInteger {
+	if hi >= -jsonx.MaxSafeInteger && hi <= jsonx.MaxSafeInteger {
 		r.Max = &hi
 	}
 	if r.Min == nil && r.Max == nil {

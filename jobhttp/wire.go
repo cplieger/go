@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/httpwire"
+	"github.com/cplieger/go/jsonx"
 	"github.com/cplieger/go/scheduler/v3"
 )
 
@@ -178,15 +179,12 @@ type PhaseAt struct {
 // integer a JavaScript number holds exactly.
 type Count int64
 
-// maxCount is Count's upper end.
-const maxCount = 1<<53 - 1
-
 // Range bounds a Count.
-func (Count) Range() (lo, hi int64) { return 0, maxCount }
+func (Count) Range() (lo, hi int64) { return 0, jsonx.MaxSafeInteger }
 
 // countOf answers n as a Count, clamped into its Range: Run.Progress takes
 // any int.
-func countOf(n int) Count { return Count(min(max(int64(n), 0), maxCount)) }
+func countOf(n int) Count { return Count(min(max(int64(n), 0), jsonx.MaxSafeInteger)) }
 
 // KindName is a kind filter, at most 64 bytes.
 type KindName string

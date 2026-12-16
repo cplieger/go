@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/jsonx"
 )
 
 // The envelope's bounds, shared by the writer and both decoders: string
@@ -19,7 +20,6 @@ const (
 	maxReason          = 64
 	maxFields          = 100
 	maxUpstreamMessage = 512
-	maxSafeInteger     = 1<<53 - 1 // the largest integer a JS number holds exactly
 )
 
 // MaxEnvelopeBytes is the most bytes an error body takes, the TypeScript
@@ -144,7 +144,7 @@ func DecodeEnvelope(body []byte) (Envelope, error) {
 		note("fields", err)
 	}
 	if raw, ok := top["retry_after_ms"]; ok {
-		env.RetryAfterMS, err = decodeInteger(raw, 0, maxSafeInteger)
+		env.RetryAfterMS, err = decodeInteger(raw, 0, jsonx.MaxSafeInteger)
 		note("retry_after_ms", err)
 	}
 	if raw, ok := top["upstream"]; ok {
@@ -231,7 +231,7 @@ func decodeRange(raw json.RawMessage, code errcode.Code) (*EnvelopeRange, error)
 		if !ok {
 			continue
 		}
-		n, err := decodeInteger(v, -maxSafeInteger, maxSafeInteger)
+		n, err := decodeInteger(v, -jsonx.MaxSafeInteger, jsonx.MaxSafeInteger)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", b.name, err)
 		}

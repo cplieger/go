@@ -25,9 +25,6 @@ const maxFrameBytes = 64 << 10
 // maxKinds bounds the kinds of one changed frame and of one listening frame.
 const maxKinds = 64
 
-// maxSafeInteger is 2^53 - 1, the largest integer a browser number holds exactly.
-const maxSafeInteger = 1<<53 - 1
-
 // Changed is the data of a changed frame: one commit of Source at Rev, naming
 // the kinds it touched.
 type Changed struct {

@@ -9,9 +9,10 @@ import (
 	"testing"
 )
 
-// TestStdlibOnly keeps the package importable by both halves' build trees with
-// no module edge: every import of a non-test file is a standard library path.
-func TestStdlibOnly(t *testing.T) {
+// TestStdlibAndJSONXOnly keeps the package importable by both halves' build trees with
+// no module edge: every import of a non-test file is a standard library path
+// or jsonx, which requires no module.
+func TestStdlibAndJSONXOnly(t *testing.T) {
 	entries, err := os.ReadDir(".")
 	if err != nil {
 		t.Fatal(err)
@@ -29,7 +30,7 @@ func TestStdlibOnly(t *testing.T) {
 		}
 		for _, imp := range f.Imports {
 			path, _ := strconv.Unquote(imp.Path.Value)
-			if first, _, _ := strings.Cut(path, "/"); strings.Contains(first, ".") {
+			if first, _, _ := strings.Cut(path, "/"); strings.Contains(first, ".") && path != "github.com/cplieger/go/jsonx" {
 				t.Errorf("%s imports %s, outside the standard library", name, path)
 			}
 		}

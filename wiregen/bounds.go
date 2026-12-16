@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/cplieger/go/httpwire"
+	"github.com/cplieger/go/jsonx"
 )
 
 // bounds are the limits a field type declares through its bound methods.
@@ -194,7 +195,7 @@ func (b *bounds) set(name string, vals []constant.Value) string {
 		if lo < 0 || lo > hi || hi < 1 {
 			return fmt.Sprintf("%s %d to %d is not 0 <= lo <= hi with hi >= 1", name, lo, hi)
 		}
-		if hi > maxSafeInteger {
+		if hi > jsonx.MaxSafeInteger {
 			return fmt.Sprintf("%s ends at %d, past 2^53 - 1, the largest integer a TypeScript number holds exactly", name, hi)
 		}
 		if name == methodBytes {
@@ -312,7 +313,7 @@ func (fi *fieldInfo) refuseWide() {
 	if fi.Kind != kindInt && fi.Kind != kindUint {
 		return
 	}
-	if c := fi.checkedBounds(); c.min < -maxSafeInteger || c.max > maxSafeInteger {
+	if c := fi.checkedBounds(); c.min < -jsonx.MaxSafeInteger || c.max > jsonx.MaxSafeInteger {
 		fi.refuse(wideRefusal)
 	}
 }

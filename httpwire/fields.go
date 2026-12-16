@@ -11,6 +11,8 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+
+	"github.com/cplieger/go/jsonx"
 )
 
 // The bound methods wiregen reads from source, each on the value receiver
@@ -197,7 +199,7 @@ func unsafeRangeProblem(field string, t reflect.Type) string {
 	if !ok {
 		return ""
 	}
-	if lo, hi := r.Range(); lo < -maxSafeInteger || hi > maxSafeInteger {
+	if lo, hi := r.Range(); lo < -jsonx.MaxSafeInteger || hi > jsonx.MaxSafeInteger {
 		return fmt.Sprintf("%s is %s, whose Range %d to %d passes the ±(2^53 - 1) a JavaScript number holds exactly; declare a string type", field, t, lo, hi)
 	}
 	return ""
