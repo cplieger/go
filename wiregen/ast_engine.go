@@ -332,7 +332,8 @@ func (e *astEngine) reachFields(used map[Type]map[direction]bool, wt Type, d dir
 }
 
 // rootPackages returns the packages of every registered type and enum, in
-// first-registration order, then those an instantiation names.
+// first-registration order, then those an instantiation's arguments name,
+// a type's or an enum's.
 func (g *generator) rootPackages() []string {
 	var paths []string
 	seen := map[string]bool{}
@@ -356,7 +357,11 @@ func (g *generator) rootPackages() []string {
 			addArgs(&sp.args[i])
 		}
 	}
-	for _, wt := range g.Types {
+	instances := slices.Clone(g.Types)
+	for _, ref := range g.Enums {
+		instances = append(instances, ref.Type)
+	}
+	for _, wt := range instances {
 		if sp, generic, err := parseInstance(wt); generic && err == nil {
 			addArgs(&sp)
 		}
@@ -636,7 +641,8 @@ func (e *astEngine) enumMembers(ref EnumRef) (values, consts []string, err error
 }
 
 // enumType is the type wt names in pkg: a declared type, or an
-// instantiation built from its generic origin, as the binder reads it.
+// instantiation built from its generic origin and its arguments, each
+// from its own package, whose kind and constants Generate checks.
 func (e *astEngine) enumType(pkg *packages.Package, wt Type) (types.Type, error) {
 	if sp, generic, err := parseInstance(wt); generic {
 		if err != nil {

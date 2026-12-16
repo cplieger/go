@@ -10,6 +10,7 @@ import (
 	"github.com/cplieger/go/wiregen/v3/testdata/enums/a"
 	"github.com/cplieger/go/wiregen/v3/testdata/enums/b"
 	"github.com/cplieger/go/wiregen/v3/testdata/enums/owner"
+	peer "github.com/cplieger/go/wiregen/v3/testdata/enums/peer.v1"
 )
 
 const enumsPkg = "github.com/cplieger/go/wiregen/v3/testdata/enums"
@@ -49,10 +50,38 @@ func TestRequiredEnumWithUnnamedZero(t *testing.T) {
 // binder reads its Values.
 func TestAGenericEnumGenerates(t *testing.T) {
 	r := enumsReg([]wiregen.EnumRef{wiregen.StringEnum[enums.Code[int]]()}, wiregen.TypeRef[enums.Coded]())
-	out := mustGen(t, r.typesFile)
-	if !strings.Contains(out, `= "a" | "b";`) {
-		t.Errorf("types miss Code[int]'s members:\n%s", out)
+	types := mustGen(t, r.typesFile)
+	for _, want := range []string{`export type Code_int = "a" | "b";`, "c: Code_int;"} {
+		if !strings.Contains(types, want) {
+			t.Errorf("types missing %q:\n%s", want, types)
+		}
 	}
+	dec := mustGen(t, r.decodersFile)
+	if want := `const CODE_INTS = ["a", "b"] as const;`; !strings.Contains(dec, want) {
+		t.Errorf("decoders missing %q:\n%s", want, dec)
+	}
+}
+
+// A generic enum's type argument may come from a package only the enum
+// names, which is loaded for it, and from an import path whose last
+// element has a dot, which reflect spells %2e: the enum is keyed as the
+// fields that name it are.
+func TestAGenericEnumOfAnotherPackagesArgument(t *testing.T) {
+	ref := wiregen.StringEnum[enums.Code[peer.Peer]]()
+	t.Run("loaded through the enum alone", func(t *testing.T) {
+		types := mustGen(t, enumsReg([]wiregen.EnumRef{ref}, wiregen.TypeRef[enums.Coded]()).typesFile)
+		if want := `export type Code_Peer = "a" | "b";`; !strings.Contains(types, want) {
+			t.Errorf("types missing %q:\n%s", want, types)
+		}
+	})
+	t.Run("named by a field", func(t *testing.T) {
+		types := mustGen(t, enumsReg([]wiregen.EnumRef{ref}, wiregen.TypeRef[peer.Holder]()).typesFile)
+		for _, want := range []string{`export type Code_Peer = "a" | "b";`, "c: Code_Peer;"} {
+			if !strings.Contains(types, want) {
+				t.Errorf("types missing %q:\n%s", want, types)
+			}
+		}
+	})
 }
 
 func TestEnumsByType(t *testing.T) {
