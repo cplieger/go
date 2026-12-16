@@ -2,6 +2,12 @@
 
 This page lists, newest first, each change of envx that asks you to make an edit, and the edit. A section is named by its change, not by a release. To read the steps between the version you pin and the one you move to, run `git diff envx/<old tag>..envx/<new tag> -- envx/docs/migrating.md` in a clone of cplieger/go; a change not listed asks nothing of you. Do the edits of every section between your version and the new one, oldest first.
 
+## Optional secrets fail closed on an empty variable
+
+`OptionalSecret` read `KEY` and `KEY_FILE` set to the empty string as an absent secret, so compose's `AUTH_PASSWORD_FILE: ${UNSET}` started an app with the secret's feature off. Only both variables unset are absent now. An empty `KEY_FILE` is `ErrBlankSecretFilePath`, and an empty `KEY` with `KEY_FILE` unset is `ErrBlankSecret`, with or without `FileOnly()`. `Secret` and `SecretWithSource` are unchanged. Make this edit:
+
+1. Where a deployment sets an optional secret's `KEY` or `KEY_FILE` to empty to leave it out, unset the variable instead: delete its compose line, or leave it out of the env file.
+
 ## Optional and file-only secrets, blank values refused
 
 To read the steps between the version you pin and the one you move to, run `git diff envx/<old tag>..envx/<new tag> -- envx/docs/migrating.md` in a clone of cplieger/go.
@@ -11,7 +17,7 @@ envx now writes the warning that a set `KEY` was ignored for `KEY_FILE`, as the 
 1. Rename every `envx.ErrBlankSecretFile` to `envx.ErrBlankSecret`. It also matches a `KEY` with no visible character, and a file holding only whitespace, format characters such as a byte-order mark, or variation selectors.
 2. Take three values from `SecretWithSource`, where it returned four: drop `keySet`, and delete your own warning that `KEY` was ignored for `KEY_FILE`, since envx logs it.
 3. Check each deployment for a secret `KEY` set to only spaces, tabs or other invisible characters. Such a value now fails start with `ErrBlankSecret`, where it was returned as the secret. Set the real secret, or unset the variable where the secret is optional and read it with `OptionalSecret`.
-4. Where your app refuses an inline `KEY` itself, because the secret must not sit in the environment, delete that check and pass `envx.FileOnly()` to `Secret` or `OptionalSecret`. A set `KEY` then fails start with an error telling the operator to use `KEY_FILE`.
+4. Where your app reads the secret through `Secret` or `OptionalSecret` and refuses an inline `KEY` itself, because the secret must not sit in the environment, delete that check and pass `envx.FileOnly()`. A set `KEY` then fails start with an error telling the operator to use `KEY_FILE`. An app that reads `KEY_FILE` itself through `SecretFilePath` keeps its own check.
 5. Change a test that matches a secret error's whole text to the new text, which ends with the fix.
 
 ## Upgrading to v3.0.0-dev.13

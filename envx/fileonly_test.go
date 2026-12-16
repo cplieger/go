@@ -112,7 +112,9 @@ func TestFileOnly_reads_KEY_FILE(t *testing.T) {
 
 // TestFileOnly_absent_KEY_FILE pins absence under FileOnly: Secret answers a
 // *MissingError whose Key and text name KEY_FILE alone, and OptionalSecret
-// answers (zero, false, nil) for KEY_FILE unset or empty.
+// answers (zero, false, nil) only for both variables unset: an empty KEY_FILE
+// is ErrBlankSecretFilePath and an empty KEY beside an unset KEY_FILE
+// ErrBlankSecret, so an app that refused any set KEY keeps that refusal.
 func TestFileOnly_absent_KEY_FILE(t *testing.T) {
 	src := Source{Lookup: mapLookup(map[string]string{})}
 	_, err := src.Secret("ENVX_FO", FileOnly())
@@ -126,10 +128,20 @@ func TestFileOnly_absent_KEY_FILE(t *testing.T) {
 	if want := "required environment variable is missing: ENVX_FO_FILE; set ENVX_FO_FILE"; err.Error() != want {
 		t.Errorf("Error() = %q, want %q", err, want)
 	}
-	for name, env := range map[string]map[string]string{"unset": {}, "empty": {"ENVX_FO_FILE": ""}} {
+	v, found, err := Source{Lookup: mapLookup(map[string]string{})}.OptionalSecret("ENVX_FO", FileOnly())
+	if err != nil || found || !v.IsZero() {
+		t.Errorf("OptionalSecret with both unset = (%q, %v, %v), want (zero, false, nil)", v.Reveal(), found, err)
+	}
+	_, found, err = Source{Lookup: mapLookup(map[string]string{"ENVX_FO": ""})}.OptionalSecret("ENVX_FO", FileOnly())
+	assertSecretErr(t, err, ErrBlankSecret)
+	if want := "secret from ENVX_FO_FILE: ENVX_FO is set but empty, and this secret is read from ENVX_FO_FILE only; unset ENVX_FO to leave the secret out, or set ENVX_FO_FILE to the secret file's path"; err == nil || err.Error() != want || found {
+		t.Errorf("OptionalSecret with KEY empty = (%v, %v), want %q", found, err, want)
+	}
+	for name, env := range map[string]map[string]string{"empty": {"ENVX_FO_FILE": ""}, "empty, KEY empty": {"ENVX_FO": "", "ENVX_FO_FILE": ""}} {
 		v, found, err := Source{Lookup: mapLookup(env)}.OptionalSecret("ENVX_FO", FileOnly())
-		if err != nil || found || !v.IsZero() {
-			t.Errorf("OptionalSecret with KEY_FILE %s = (%q, %v, %v), want (zero, false, nil)", name, v.Reveal(), found, err)
+		assertSecretErr(t, err, ErrBlankSecretFilePath)
+		if found || !v.IsZero() {
+			t.Errorf("OptionalSecret with KEY_FILE %s = (%q, %v), want (zero, false)", name, v.Reveal(), found)
 		}
 	}
 }

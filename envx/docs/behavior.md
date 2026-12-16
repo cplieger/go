@@ -99,7 +99,9 @@ What stays observable is the class, the standard reasons and each `syscall.Errno
 
 ### Optional secrets
 
-`OptionalSecret(key)` returns `(masked.Secret, bool, error)` for a secret a deployment may leave out. `KEY` and `KEY_FILE` both unset or empty is `(zero, false, nil)`; that is the only absence. Every other outcome is `Secret`'s, with `true` on success. So a `KEY_FILE` naming a missing or unreadable file is still an error, a whitespace-only `KEY_FILE`, or an empty one beside a set `KEY`, is `ErrBlankSecretFilePath`, and a secret with no visible character is `ErrBlankSecret`.
+`OptionalSecret(key)` returns `(masked.Secret, bool, error)` for a secret a deployment may leave out. `KEY` and `KEY_FILE` both unset is `(zero, false, nil)`; that is the only absence. Every other outcome is `Secret`'s, with `true` on success. So a `KEY_FILE` naming a missing or unreadable file is still an error, and a secret with no visible character is `ErrBlankSecret`.
+
+A variable that is set but empty is an error here, unlike everywhere else in envx. Compose sets `AUTH_PASSWORD_FILE: ${UNSET}` to the empty string when `UNSET` is undefined, and reading that as absent would start the app with the secret's feature turned off, such as authentication. So an empty or whitespace-only `KEY_FILE` is `ErrBlankSecretFilePath`, and an empty `KEY` with `KEY_FILE` unset is `ErrBlankSecret`; a set `KEY_FILE` still wins over an empty `KEY`. `FileOnly()` reads the same absence, so an app that refused any set `KEY` itself keeps that refusal when it moves to `FileOnly()`. To leave the secret out, unset both variables.
 
 ### File-only secrets
 
@@ -109,7 +111,7 @@ What stays observable is the class, the standard reasons and each `syscall.Errno
 key, err := envx.Secret("GITHUB_APP_PRIVATE_KEY", envx.FileOnly())
 ```
 
-A set `KEY` fails the call before anything is opened, since an operator who set it believes it is in effect: `secret from KEY_FILE: KEY is set, but this secret is read from KEY_FILE only; unset KEY and use KEY_FILE`. An unset `KEY_FILE` is a `*MissingError` whose `Key` is `KEY_FILE` (`required environment variable is missing: KEY_FILE; set KEY_FILE`), and `OptionalSecret` answers `(zero, false, nil)` for it. Every other error names `KEY_FILE` alone: its message opens `secret from KEY_FILE:`, and a blank `KEY_FILE`'s fix drops `or unset it to use KEY`. The zero `SecretOption` changes nothing.
+A set `KEY` fails the call before anything is opened, since an operator who set it believes it is in effect: `secret from KEY_FILE: KEY is set, but this secret is read from KEY_FILE only; unset KEY and use KEY_FILE`. An unset `KEY_FILE` is a `*MissingError` whose `Key` is `KEY_FILE` (`required environment variable is missing: KEY_FILE; set KEY_FILE`), and `OptionalSecret` answers `(zero, false, nil)` for it. An empty `KEY_FILE` is `ErrBlankSecretFilePath` for both, and `OptionalSecret` answers `ErrBlankSecret` for an empty `KEY` beside an unset `KEY_FILE`. Every other error names `KEY_FILE` alone: its message opens `secret from KEY_FILE:`, and a blank `KEY_FILE`'s fix drops `or unset it to use KEY`. The zero `SecretOption` changes nothing.
 
 `SecretFilePath` returns the path `KEY_FILE` names, for an app that reads the file itself, such as on every use to follow a rotated secret. It applies the blank and path checks above with the same error values, opens nothing, and returns `("", false, nil)` when `KEY_FILE` is absent. It reads `KEY_FILE` alone, so its errors name `KEY_FILE` alone, as a file-only read's do.
 
