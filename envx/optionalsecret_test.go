@@ -3,6 +3,7 @@ package envx
 import (
 	"errors"
 	"io/fs"
+	"path/filepath"
 	"testing"
 	"testing/fstest"
 )
@@ -75,7 +76,7 @@ func TestOptionalSecret_reads_the_process(t *testing.T) {
 	})
 	t.Run("a missing file", func(t *testing.T) {
 		unsetEnv(t, string(key))
-		t.Setenv(string(key)+"_FILE", t.TempDir()+"/nope")
+		t.Setenv(string(key)+"_FILE", filepath.Join(t.TempDir(), "nope"))
 		v, ok, err := OptionalSecret(key)
 		assertSecretErr(t, err, ErrSecretFileUnreadable)
 		if !errors.Is(err, fs.ErrNotExist) || ok || !v.IsZero() {

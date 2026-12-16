@@ -1,6 +1,8 @@
 package envx
 
 import (
+	"errors"
+	"io"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -17,10 +19,17 @@ type fixCase struct {
 // ENVX_FIX, each with its fix by variable name.
 func fixCases() map[string]fixCase {
 	const pointAt = "point ENVX_FIX_FILE at "
+	// grow serves a file that never stops growing, up to twice the cap, so a
+	// read without the cap fails the test instead of exhausting memory.
+	served := 0
 	grow := func(_ string, p []byte) (int, error) {
+		if served >= 2*(MaxSecretFileBytes+1) {
+			return 0, io.EOF
+		}
 		for i := range p {
 			p[i] = 's'
 		}
+		served += len(p)
 		return len(p), nil
 	}
 	return map[string]fixCase{
@@ -102,5 +111,40 @@ func assertNamesKEYFILEAlone(t *testing.T, text string, key Key) {
 func TestMaxSecretFileBytes_is_the_documented_ceiling(t *testing.T) {
 	if MaxSecretFileBytes != 1<<20 {
 		t.Errorf("MaxSecretFileBytes = %d, want %d (1 MiB)", MaxSecretFileBytes, 1<<20)
+	}
+}
+
+// TestSecret_file_read_stops_at_the_cap pins that a secret file is read for
+// at most MaxSecretFileBytes+1 bytes, however much it holds, and not at all
+// when its stat already shows it over the cap.
+func TestSecret_file_read_stops_at_the_cap(t *testing.T) {
+	for name, file := range map[string]struct {
+		path string
+		want error
+		most int
+	}{
+		"a file that grows":           {path: "canary-token", want: ErrSecretFileGrew, most: MaxSecretFileBytes + 1},
+		"a file over the cap at stat": {path: "canary-big", want: ErrSecretFileTooLarge, most: 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			read := 0
+			o := &fakeOpener{files: fixFiles(), read: func(_ string, p []byte) (int, error) {
+				if read >= 4*(MaxSecretFileBytes+1) {
+					return 0, io.EOF
+				}
+				for i := range p {
+					p[i] = 's'
+				}
+				read += len(p)
+				return len(p), nil
+			}}
+			_, err := Source{Lookup: mapLookup(map[string]string{"ENVX_CAP_FILE": file.path}), Open: o.Open}.Secret("ENVX_CAP")
+			if !errors.Is(err, file.want) {
+				t.Fatalf("err = %v, want %v", err, file.want)
+			}
+			if read > file.most {
+				t.Errorf("read %d bytes, want at most %d", read, file.most)
+			}
+		})
 	}
 }

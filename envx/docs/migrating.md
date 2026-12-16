@@ -6,12 +6,13 @@ This page lists, newest first, each change of envx that asks you to make an edit
 
 To read the steps between the version you pin and the one you move to, run `git diff envx/<old tag>..envx/<new tag> -- envx/docs/migrating.md` in a clone of cplieger/go.
 
-envx now writes the warning that a set `KEY` was ignored for `KEY_FILE`, as the event `envx.secret.key_ignored`, and refuses a secret with no visible character from either channel. Each secret error now ends with its fix by variable name, such as `; set API_KEY or API_KEY_FILE`, so a test that matches a secret error's whole text matches the new one. New, with no edit needed: `OptionalSecret`, the `FileOnly()` option and `MaxSecretFileBytes`. Make these edits in order:
+envx now writes the warning that a set `KEY` was ignored for `KEY_FILE`, as the event `envx.secret.key_ignored`, and refuses a secret with no visible character from either channel. Each secret error now ends with its fix by variable name, such as `; set API_KEY or API_KEY_FILE`. New, with no edit needed: `OptionalSecret`, the `FileOnly()` option and `MaxSecretFileBytes`. Make these edits in order:
 
 1. Rename every `envx.ErrBlankSecretFile` to `envx.ErrBlankSecret`. It also matches a `KEY` with no visible character, and a file holding only whitespace, format characters such as a byte-order mark, or variation selectors.
 2. Take three values from `SecretWithSource`, where it returned four: drop `keySet`, and delete your own warning that `KEY` was ignored for `KEY_FILE`, since envx logs it.
 3. Check each deployment for a secret `KEY` set to only spaces, tabs or other invisible characters. Such a value now fails start with `ErrBlankSecret`, where it was returned as the secret. Set the real secret, or unset the variable where the secret is optional and read it with `OptionalSecret`.
 4. Where your app refuses an inline `KEY` itself, because the secret must not sit in the environment, delete that check and pass `envx.FileOnly()` to `Secret` or `OptionalSecret`. A set `KEY` then fails start with an error telling the operator to use `KEY_FILE`.
+5. Change a test that matches a secret error's whole text to the new text, which ends with the fix.
 
 ## Upgrading to v3.0.0-dev.13
 

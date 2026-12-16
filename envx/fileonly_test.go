@@ -70,6 +70,27 @@ func TestFileOnly_refuses_a_set_KEY(t *testing.T) {
 	}
 }
 
+// TestFileOnly_package_calls_refuse_a_set_KEY pins that the package-level
+// calls pass their options on: through the process environment, a set KEY
+// fails a file-only read beside a readable KEY_FILE.
+func TestFileOnly_package_calls_refuse_a_set_KEY(t *testing.T) {
+	const want = "secret from ENVX_FOP_FILE: ENVX_FOP is set, but this secret is read from ENVX_FOP_FILE only; unset ENVX_FOP and use ENVX_FOP_FILE"
+	captureWarns(t)
+	t.Setenv("ENVX_FOP", "canary-env")
+	t.Setenv("ENVX_FOP_FILE", writeSecretFile(t, t.TempDir(), "secret", "s3cret\n"))
+	for call, get := range fileOnlyCalls(Source{}) {
+		t.Run(call, func(t *testing.T) {
+			v, ok, err := get("ENVX_FOP")
+			if err == nil || err.Error() != want {
+				t.Fatalf("err = %v, want %q", err, want)
+			}
+			if ok || !v.IsZero() {
+				t.Errorf("answer = (%q, %v), want (zero, false)", v.Reveal(), ok)
+			}
+		})
+	}
+}
+
 // TestFileOnly_reads_KEY_FILE pins that a file-only read with KEY unset or
 // empty answers the file KEY_FILE names, through the package-level calls and
 // a Source.

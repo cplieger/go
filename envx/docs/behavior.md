@@ -148,7 +148,7 @@ envx logs two events, through `slog.Default()`. Each message is the event name, 
 | Event | Level | Fields | When |
 | --- | --- | --- | --- |
 | `envx.value.malformed` | WARN | `key`, `reason`, `fallback` | `Bool`, `Int` or `Duration` read a malformed value and returned the default |
-| `envx.secret.key_ignored` | WARN | `key`, `file_key` | A secret call found `KEY` and `KEY_FILE` both set and read the file, once per call |
+| `envx.secret.key_ignored` | WARN | `key`, `file_key` | A secret call found `KEY` and `KEY_FILE` both set and reads the file instead, once per call |
 
 ## State
 

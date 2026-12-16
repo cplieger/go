@@ -169,9 +169,10 @@ func reasonsIn(err error) []error {
 // Secret returns a required secret as a [masked.Secret]; call Reveal where it
 // is sent. A present KEY_FILE wins: the secret is the file it names, capped at
 // MaxSecretFileBytes, minus one trailing line ending, and a set KEY beside it
-// logs envx.secret.key_ignored at WARN. Otherwise it is KEY as set; both unset
-// or empty is a *MissingError, the only absence. A blank KEY_FILE is
-// ErrBlankSecretFilePath and a value with no visible character ErrBlankSecret.
+// logs envx.secret.key_ignored at WARN. With KEY_FILE unset it is KEY as set,
+// and an unset or empty KEY is a *MissingError, the only absence. A present
+// but blank KEY_FILE is ErrBlankSecretFilePath, and a value with no visible
+// character ErrBlankSecret.
 // Errors return the zero Secret and end with their fix, never naming the path
 // or the content. [FileOnly] reads KEY_FILE alone.
 func Secret(key Key, opts ...SecretOption) (masked.Secret, error) {
@@ -189,18 +190,18 @@ func (s Source) openSecretFile(path string) (fs.File, error) {
 	}
 	// Non-blocking, so a FIFO with no writer cannot hang the open; symlinks are
 	// followed, so a Kubernetes secret's ..data link still reaches its file.
-	// SecretFilePath refused any path Clean would rewrite, so Clean is a no-op
+	// checkPath refused any path Clean would rewrite, so Clean is a no-op
 	// backstop that gosec does not count as a G703 sanitizer, hence the nosec.
-	f, err := os.OpenFile(filepath.Clean(path), os.O_RDONLY|openFlagNonblock, 0) // #nosec G703 -- SecretFilePath refuses a non-canonical path or a ".." component, so no traversal is reachable
+	f, err := os.OpenFile(filepath.Clean(path), os.O_RDONLY|openFlagNonblock, 0) // #nosec G703 -- checkPath refuses a non-canonical path or a ".." component, so no traversal is reachable
 	if err != nil {
 		return nil, err
 	}
 	return f, nil
 }
 
-// readSecretFile reads r's secret file at path, which SecretFilePath has
-// checked, through one handle, so the path cannot be swapped between the
-// check and the read. The content is returned only once the file has closed
+// readSecretFile reads r's secret file at path, which checkPath has passed,
+// through one handle, so the file whose type and size are checked is the one
+// read. The content is returned only once the file has closed
 // cleanly, since an opener may report a failed read only when it closes.
 func (s Source) readSecretFile(r secretRead, path string) (data []byte, err error) {
 	f, err := s.openSecretFile(path)

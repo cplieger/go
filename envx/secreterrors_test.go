@@ -61,12 +61,6 @@ func TestSecret_errors_never_carry_the_KEY_FILE_path(t *testing.T) {
 			want: ErrBlankSecret,
 		},
 	}
-	if fifo := filepath.Join(dir, "canary-fifo"); mkfifoForTest(fifo) == nil {
-		cases["a FIFO"] = struct {
-			path func(t *testing.T) string
-			want error
-		}{path: func(*testing.T) string { return fifo }, want: ErrSecretFileUnreadable}
-	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv(string(key), "canary-env-value")

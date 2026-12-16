@@ -82,7 +82,8 @@ type SecretOption struct {
 // sit in the environment, where docker inspect and every child process see
 // it. A set KEY fails the call with an error naming KEY and telling the
 // operator to use KEY_FILE, since an operator who set it believes it is in
-// effect; an unset KEY_FILE is a *MissingError whose Key is KEY_FILE.
+// effect. An unset KEY_FILE is, from Secret, a *MissingError whose Key is
+// KEY_FILE, and from OptionalSecret, absence.
 func FileOnly() SecretOption {
 	return SecretOption{fileOnly: true}
 }

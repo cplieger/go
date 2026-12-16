@@ -355,7 +355,11 @@ func TestSecret_non_regular_file_is_refused_at_once(t *testing.T) {
 	dir := t.TempDir()
 	fifo := filepath.Join(dir, "pipe")
 	paths := map[string]string{"directory": dir}
-	if err := mkfifoForTest(fifo); err == nil {
+	made, err := mkfifoForTest(fifo)
+	if err != nil {
+		t.Fatalf("mkfifo: %v", err)
+	}
+	if made {
 		paths["FIFO with no writer"] = fifo
 	}
 	if _, err := os.Stat("/dev/null"); err == nil {
