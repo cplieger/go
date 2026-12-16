@@ -12,11 +12,11 @@ import (
 
 // ErrBlankSecret is returned by the secret calls when KEY, or the file
 // KEY_FILE names, holds no visible character: only whitespace, format
-// characters such as a byte-order mark, and variation selectors, and by
-// OptionalSecret for a KEY set but empty beside an unset KEY_FILE. Such a value is a broken mount, an
-// unset interpolation or a paste nobody can type, not a secret. It is not a
-// *MissingError, so a caller's default never hides a value the operator did
-// set.
+// characters such as a byte-order mark, and variation selectors. OptionalSecret
+// also returns it for a KEY set but empty beside an unset KEY_FILE. Such a
+// value is a broken mount, an unset interpolation or a paste nobody can type,
+// not a secret. It is not a *MissingError, so a caller's default never hides a
+// value the operator did set.
 var ErrBlankSecret = errors.New("envx: secret is blank")
 
 // invisible reports whether s holds no visible character. Visible content is
@@ -71,8 +71,9 @@ func SecretFilePath(key Key) (path string, ok bool, err error) {
 // unreadable file is still an error. A variable that is set but empty fails
 // closed, with FileOnly too: an empty KEY_FILE is ErrBlankSecretFilePath, and
 // an empty KEY beside an unset KEY_FILE ErrBlankSecret, so a compose
-// ${UNSET} never turns the secret off. A set KEY_FILE still wins over KEY. It
-// takes Secret's options.
+// ${UNSET} never turns the secret off. A set KEY_FILE still wins over KEY, an
+// empty one included, so with FileOnly too KEY= beside a readable KEY_FILE
+// reads the file. It takes Secret's options.
 func OptionalSecret(key Key, opts ...SecretOption) (value masked.Secret, ok bool, err error) {
 	return Source{}.OptionalSecret(key, opts...)
 }
@@ -151,9 +152,9 @@ func (s Source) readSecret(r secretRead, required bool) (value masked.Secret, so
 func (r secretRead) fromEnv(v string, required bool) (masked.Secret, SecretSource, bool, error) {
 	switch {
 	case r.fileOnly && !required:
-		return masked.Secret{}, SecretSourceNone, false, &classifiedError{class: ErrBlankSecret, msg: "secret from " +
-			string(r.fileKey()) + ": " + string(r.key) + " is set but empty, and this secret is read from " + string(r.fileKey()) +
-			" only; unset " + string(r.key) + " to leave the secret out, or set " + string(r.fileKey()) + " to the secret file's path"}
+		return masked.Secret{}, SecretSourceNone, false, r.fail(ErrBlankSecret,
+			string(r.key)+" is set but empty, and this secret is read from "+string(r.fileKey())+" only",
+			"unset "+string(r.key)+" to leave the secret out, or set "+string(r.fileKey())+" to the secret file's path")
 	case r.fileOnly:
 		return masked.Secret{}, SecretSourceNone, false, &MissingError{Key: r.fileKey(), fix: "set " + string(r.fileKey())}
 	case v == "" && !required:

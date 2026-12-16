@@ -17,7 +17,7 @@ envx now writes the warning that a set `KEY` was ignored for `KEY_FILE`, as the 
 1. Rename every `envx.ErrBlankSecretFile` to `envx.ErrBlankSecret`. It also matches a `KEY` with no visible character, and a file holding only whitespace, format characters such as a byte-order mark, or variation selectors.
 2. Take three values from `SecretWithSource`, where it returned four: drop `keySet`, and delete your own warning that `KEY` was ignored for `KEY_FILE`, since envx logs it.
 3. Check each deployment for a secret `KEY` set to only spaces, tabs or other invisible characters. Such a value now fails start with `ErrBlankSecret`, where it was returned as the secret. Set the real secret, or unset the variable where the secret is optional and read it with `OptionalSecret`.
-4. Where your app reads the secret through `Secret` or `OptionalSecret` and refuses an inline `KEY` itself, because the secret must not sit in the environment, delete that check and pass `envx.FileOnly()`. A set `KEY` then fails start with an error telling the operator to use `KEY_FILE`. An app that reads `KEY_FILE` itself through `SecretFilePath` keeps its own check.
+4. Where your app reads the secret through `Secret` or `OptionalSecret` and refuses an inline `KEY` itself, because the secret must not sit in the environment, delete that check and pass `envx.FileOnly()`. A set `KEY` then fails start with an error telling the operator to use `KEY_FILE`. An empty `KEY` beside a readable `KEY_FILE` is not refused: the file is read, as a set `KEY_FILE` wins. An app that reads `KEY_FILE` itself through `SecretFilePath` keeps its own check.
 5. Change a test that matches a secret error's whole text to the new text, which ends with the fix.
 
 ## Upgrading to v3.0.0-dev.13

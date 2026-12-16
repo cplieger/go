@@ -4,7 +4,6 @@ import (
 	"errors"
 	"io/fs"
 	"path/filepath"
-	"strings"
 	"testing"
 	"testing/fstest"
 )
@@ -21,9 +20,11 @@ func TestOptionalSecret_outcomes(t *testing.T) {
 		ok    bool
 	}
 	absent := want{}
+	fileOnly := []SecretOption{FileOnly()}
 	cases := []struct {
 		name    string
 		env     map[string]string
+		opts    []SecretOption
 		openErr error
 		want    want
 	}{
@@ -39,6 +40,12 @@ func TestOptionalSecret_outcomes(t *testing.T) {
 		{name: "KEY_FILE a space", env: map[string]string{"ENVX_OPT_FILE": " "}, want: want{err: ErrBlankSecretFilePath}},
 		{name: "KEY set, KEY_FILE empty", env: map[string]string{"ENVX_OPT": "from-env", "ENVX_OPT_FILE": ""}, want: want{err: ErrBlankSecretFilePath}},
 		{name: "KEY_FILE a rejected path", env: map[string]string{"ENVX_OPT_FILE": "../token"}, want: want{err: ErrSecretFilePathRejected}},
+		{name: "FileOnly: both unset", env: map[string]string{}, opts: fileOnly, want: absent},
+		{name: "FileOnly: KEY empty", env: map[string]string{"ENVX_OPT": ""}, opts: fileOnly, want: want{err: ErrBlankSecret}},
+		{name: "FileOnly: KEY_FILE empty", env: map[string]string{"ENVX_OPT_FILE": ""}, opts: fileOnly, want: want{err: ErrBlankSecretFilePath}},
+		{name: "FileOnly: KEY_FILE a space", env: map[string]string{"ENVX_OPT_FILE": " "}, opts: fileOnly, want: want{err: ErrBlankSecretFilePath}},
+		{name: "FileOnly: KEY_FILE names a missing file", env: map[string]string{"ENVX_OPT_FILE": "nope"}, opts: fileOnly, want: want{err: ErrSecretFileUnreadable}},
+		{name: "FileOnly: KEY empty, KEY_FILE names a secret", env: map[string]string{"ENVX_OPT": "", "ENVX_OPT_FILE": "token"}, opts: fileOnly, want: want{value: "s3cret", ok: true}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -46,7 +53,7 @@ func TestOptionalSecret_outcomes(t *testing.T) {
 			if tc.openErr != nil {
 				o.openErr = func(string) error { return tc.openErr }
 			}
-			v, ok, err := Source{Lookup: mapLookup(tc.env), Open: o.Open}.OptionalSecret(key)
+			v, ok, err := Source{Lookup: mapLookup(tc.env), Open: o.Open}.OptionalSecret(key, tc.opts...)
 			assertSecretErr(t, err, tc.want.err)
 			if v.Reveal() != tc.want.value || ok != tc.want.ok {
 				t.Errorf("OptionalSecret = (%q, %v), want (%q, %v)", v.Reveal(), ok, tc.want.value, tc.want.ok)
@@ -128,36 +135,33 @@ func TestOptionalSecret_agrees_with_Secret(t *testing.T) {
 // TestOptionalSecret_compose_unset_interpolation pins the case the fail-closed
 // rule is for: compose sets AUTH_PASSWORD_FILE: ${UNSET} to the empty string,
 // through the package-level call over the process environment. An app that
-// turns authentication off on absence must see an error, never (zero, false).
+// turns authentication off on absence must see the error, never (zero, false).
 func TestOptionalSecret_compose_unset_interpolation(t *testing.T) {
 	const key Key = "ENVX_OPT_COMPOSE"
-	for name, set := range map[string]func(){
-		"KEY_FILE empty":           func() { unsetEnv(t, string(key)); t.Setenv(string(key)+"_FILE", "") },
-		"KEY empty":                func() { t.Setenv(string(key), ""); unsetEnv(t, string(key)+"_FILE") },
-		"KEY_FILE empty, FileOnly": func() { unsetEnv(t, string(key)); t.Setenv(string(key)+"_FILE", "") },
-		"KEY empty, FileOnly":      func() { t.Setenv(string(key), ""); unsetEnv(t, string(key)+"_FILE") },
-		"both empty":               func() { t.Setenv(string(key), ""); t.Setenv(string(key)+"_FILE", "") },
-	} {
-		t.Run(name, func(t *testing.T) {
-			set()
-			var opts []SecretOption
-			if strings.HasSuffix(name, ", FileOnly") {
-				opts = append(opts, FileOnly())
-			}
-			v, ok, err := OptionalSecret(key, opts...)
-			if err == nil || ok || !v.IsZero() {
-				t.Errorf("OptionalSecret = (%q, %v, %v), want (zero, false, an error)", v.Reveal(), ok, err)
-			}
-			if _, missing := errors.AsType[*MissingError](err); missing {
-				t.Errorf("err = %v is a *MissingError, which a caller reads as absent", err)
+	type vars struct{ key, file envVar }
+	cases := []struct {
+		name string
+		env  vars
+		opts []SecretOption
+		want error // nil: absent
+	}{
+		{name: "KEY_FILE empty", env: vars{file: present("")}, want: ErrBlankSecretFilePath},
+		{name: "KEY empty", env: vars{key: present("")}, want: ErrBlankSecret},
+		{name: "both empty", env: vars{key: present(""), file: present("")}, want: ErrBlankSecretFilePath},
+		{name: "KEY_FILE empty, FileOnly", env: vars{file: present("")}, opts: []SecretOption{FileOnly()}, want: ErrBlankSecretFilePath},
+		{name: "KEY empty, FileOnly", env: vars{key: present("")}, opts: []SecretOption{FileOnly()}, want: ErrBlankSecret},
+		{name: "both unset"},
+		{name: "both unset, FileOnly", opts: []SecretOption{FileOnly()}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.env.key.apply(t, key)
+			tc.env.file.apply(t, secretFileKey(key))
+			v, ok, err := OptionalSecret(key, tc.opts...)
+			assertSecretErr(t, err, tc.want)
+			if ok || !v.IsZero() {
+				t.Errorf("OptionalSecret = (%q, %v), want (zero, false)", v.Reveal(), ok)
 			}
 		})
 	}
-	t.Run("both unset", func(t *testing.T) {
-		unsetEnv(t, string(key))
-		unsetEnv(t, string(key)+"_FILE")
-		if v, ok, err := OptionalSecret(key); err != nil || ok || !v.IsZero() {
-			t.Errorf("OptionalSecret = (%q, %v, %v), want (zero, false, nil)", v.Reveal(), ok, err)
-		}
-	})
 }
