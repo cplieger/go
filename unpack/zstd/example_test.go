@@ -40,7 +40,7 @@ func ExampleDecode() {
 
 func ExampleDecode_maxDict() {
 	big := compressed(strings.Repeat("hello ", 1<<20)) // 6 MiB of content keeps the window above 1 MiB
-	rc, err := zstd.Decode(bytes.NewReader(big), 1<<20)
+	rc, err := zstd.Decode(context.Background(), bytes.NewReader(big), 1<<20)
 	if err != nil {
 		fmt.Println(err)
 		return

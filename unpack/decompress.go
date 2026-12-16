@@ -2,23 +2,24 @@ package unpack
 
 import (
 	"bufio"
-	"cmp"
 	"compress/bzip2"
 	"compress/gzip"
 	"context"
 	"errors"
 	"io"
 	"math"
+
+	"github.com/cplieger/go/unpack/internal/ingress"
 )
 
 // Decompress returns the content of src, a single-file stream in format f (Raw, Gz, Bz2, Xz or Zstd), read up to
 // maxOut bytes. A read past maxOut fails with a [*LimitError] whose Limit is [MaxBytes], never a short stream; a
 // corrupt stream fails with an error that is not one. The stream is whole, its checks included, only once a Read has
-// returned io.EOF, and once a Read has returned an error every later Read returns that error. Gz reads every member,
-// as gzip -d does, and ignores trailing zero padding. Xz and Zstd need a [Decoder] from [WithDecoder], which is given
-// maxOut as its maxDict, raised to 4096, the smallest dictionary an LZMA2 decoder holds, and capped at
-// [math.MaxUint32] and at [math.MaxInt]. Reads fail once ctx is done. The caller must call Close, which closes the
-// decoder.
+// returned io.EOF, and the first Read result that is not data, io.EOF included, is every later result. Gz reads every
+// member, as gzip -d does, and ignores trailing zero padding. Xz and Zstd need a [Decoder] from [WithDecoder], which
+// is given ctx and maxOut as its maxDict, raised to 4096, the smallest dictionary an LZMA2 decoder holds, and capped
+// at [math.MaxUint32] and at [math.MaxInt]. Reads fail once ctx is done. The caller must call Close, which closes the
+// decoder; a Read during or after Close fails as closed, unless the stream had already ended.
 func Decompress(ctx context.Context, src io.Reader, f Format, maxOut int64, opts ...Option) (io.ReadCloser, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -33,81 +34,57 @@ func Decompress(ctx context.Context, src io.Reader, f Format, maxOut int64, opts
 	if err != nil {
 		return nil, err
 	}
-	b := &budget{ctxErr: ctx.Err, maxBytes: maxOut, f: f}
-	r, closer, err := decode(ctx, b, b.input(src), uint32(min(max(maxOut, minDict), math.MaxUint32, math.MaxInt)), o)
-	if err != nil {
+	s := &stream{ctxErr: ctx.Err, f: f, maxOut: maxOut, room: maxOut, maxDict: uint32(min(max(maxOut, minDict), math.MaxUint32, math.MaxInt))}
+	s.in = ingress.New(src, s.halted, corrupt(f))
+	if err := s.open(ctx, s.in, o); err != nil {
+		s.state.Store(stopped) // a Decoder that started reading before it failed reads no more
 		return nil, err
 	}
-	return &decompressed{Reader: b.stream(r), close: closer}, nil
+	return s, nil
 }
 
 // minDict is the maxDict floor Decompress gives a Decoder, so a small maxOut does not refuse every xz block.
 const minDict = 4096
 
-// decompressed is Decompress's stream. It keeps the first error a Read returned, io.EOF included, so no decoder, the
-// standard library's bzip2 among them, and no source is read again after it failed or ended. A limit is kept as a
-// copy and handed out as a new one, so a caller that changes the one it got does not change the verdict.
-type decompressed struct {
-	io.Reader
-	close func() error
-	err   error
-}
-
-func (d *decompressed) Read(p []byte) (int, error) {
-	if d.err != nil {
-		return 0, again(d.err)
-	}
-	n, err := d.Reader.Read(p)
-	if err != nil {
-		d.err = again(err)
-	}
-	return n, err
-}
-
-// again is err to keep or return once more: a copy when it is a *LimitError, else err itself.
-func again(err error) error {
-	if le, ok := err.(*LimitError); ok && le != nil { //nolint:errorlint // the package's own value, never wrapped
-		c := *le
-		return &c
-	}
-	return err
-}
-
-func (d *decompressed) Close() error { return d.close() }
-
-// decode returns b's stream, decoded from src (already b's input) by b's format, before any metering, and the
-// function that releases it.
-func decode(ctx context.Context, b *budget, src io.Reader, maxDict uint32, o *options) (io.Reader, func() error, error) {
-	nop := func() error { return nil }
-	switch b.f {
+// open sets s to decode in, the caller's source behind its boundary, in s's format; ctx goes to a Decoder.
+func (s *stream) open(ctx context.Context, in io.Reader, o *options) error {
+	switch s.f {
 	case Raw:
-		return src, nop, nil
+		s.src = in
 	case Gz:
-		r, err := gunzip(src)
+		r, err := gunzip(in)
 		if err != nil {
-			return nil, nil, b.project(err)
+			return s.refusal(err)
 		}
-		return r, nop, nil
+		s.src = r
 	case Bz2:
-		return bzip2.NewReader(src), nop, nil
+		s.src = bzip2.NewReader(in)
+	default:
+		d, err := o.decoder(s.f)
+		if err != nil {
+			return err
+		}
+		rc, err := d(ctx, in, s.maxDict)
+		if err != nil {
+			return s.refusal(err)
+		}
+		if rc == nil {
+			return errors.New("unpack: the Decoder returned no stream and no error")
+		}
+		s.src, s.dec = rc, rc
 	}
-	d, err := o.decoder(b.f)
-	if err != nil {
-		return nil, nil, err
-	}
-	rc, err := d(src, maxDict)
-	if err != nil {
-		return nil, nil, b.refusal(maxDict, err)
-	}
-	if rc == nil {
-		return nil, nil, errors.New("unpack: the Decoder returned no stream and no error")
-	}
-	w := watch(ctx, b, maxDict, rc)
-	return w, w.Close, nil
+	return nil
 }
+
+// flagReserved holds the FLG bits RFC 1952 section 2.3.1.2 reserves and tells a reader to refuse; compress/gzip
+// ignores them.
+const flagReserved = 0xE0
 
 func gunzip(src io.Reader) (io.Reader, error) {
 	b := bufio.NewReader(src)
+	if err := reserved(b); err != nil {
+		return nil, err
+	}
 	z, err := gzip.NewReader(b)
 	if err != nil {
 		return nil, err
@@ -116,26 +93,33 @@ func gunzip(src io.Reader) (io.Reader, error) {
 	return &gzipMembers{z: z, src: b}, nil
 }
 
+// reserved refuses the member header that starts b when its FLG byte sets a reserved bit. A header too short to hold
+// FLG is left to compress/gzip, which refuses it.
+func reserved(b *bufio.Reader) error {
+	if h, err := b.Peek(4); err == nil && h[3]&flagReserved != 0 {
+		return errors.New("gzip: a reserved header flag is set")
+	}
+	return nil
+}
+
 // gzipMembers reads every gzip member in src, as gzip -d does, and ends the stream at zero bytes running to the end,
-// the padding gzip -d ignores. Any other byte after padding is refused. What follows a member is read only by the
-// next Read, so a member's last bytes reach the meter, and the caller, while src has sent nothing more.
+// the padding gzip -d ignores. Any other byte after padding is refused. What follows a member is inspected only by the
+// next Read, so a member's last bytes reach the caller while src has sent nothing more.
 type gzipMembers struct {
 	z     *gzip.Reader
 	src   *bufio.Reader
-	end   error // sticky: io.ReadFull drops an error sent with the bytes it wanted
-	ended bool  // the current member ended with its CRC and length checked
+	ended bool // the current member ended with its CRC and length checked
 }
 
 func (g *gzipMembers) Read(p []byte) (int, error) {
-	if g.end != nil {
-		return 0, g.end
-	}
 	for {
 		if g.ended {
 			more, err := g.next()
-			if err != nil || !more {
-				g.end = cmp.Or(err, io.EOF)
-				return 0, g.end
+			if err != nil {
+				return 0, err
+			}
+			if !more {
+				return 0, io.EOF
 			}
 			g.ended = false
 		}
@@ -167,6 +151,9 @@ func (g *gzipMembers) next() (bool, error) {
 			return false, errors.New("gzip: data after the trailing padding")
 		}
 		if err := g.src.UnreadByte(); err != nil {
+			return false, err
+		}
+		if err := reserved(g.src); err != nil {
 			return false, err
 		}
 		if err := g.z.Reset(g.src); err != nil {

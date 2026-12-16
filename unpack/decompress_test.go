@@ -10,6 +10,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -143,8 +144,8 @@ func TestDecompress_MaxOut(t *testing.T) {
 // caller value, and no panic, comes out of a call set up wrong.
 func TestDecompress_Refusals(t *testing.T) {
 	t.Parallel()
-	dec := func(r io.Reader, _ uint32) (io.ReadCloser, error) { return io.NopCloser(r), nil }
-	noStream := func(io.Reader, uint32) (io.ReadCloser, error) { return nil, nil }
+	dec := func(_ context.Context, r io.Reader, _ uint32) (io.ReadCloser, error) { return io.NopCloser(r), nil }
+	noStream := func(context.Context, io.Reader, uint32) (io.ReadCloser, error) { return nil, nil }
 	cases := map[string]struct {
 		f      Format
 		maxOut int64
@@ -178,7 +179,7 @@ func TestDecompress_PassesMaxDict(t *testing.T) {
 	t.Parallel()
 	for maxOut, want := range map[int64]uint32{5: minDict, minDict + 1: minDict + 1, math.MaxInt64: min(math.MaxUint32, math.MaxInt)} {
 		var got uint32
-		dec := func(r io.Reader, maxDict uint32) (io.ReadCloser, error) {
+		dec := func(_ context.Context, r io.Reader, maxDict uint32) (io.ReadCloser, error) {
 			got = maxDict
 			return io.NopCloser(r), nil
 		}
@@ -281,22 +282,87 @@ func TestDecompress_FirstErrorIsLast(t *testing.T) {
 	_ = r.Close()
 }
 
-// TestMeter_NeverWraps pins the meter at the largest limit: a total one short of math.MaxInt64 takes one more byte
-// and refuses the next without wrapping.
-func TestMeter_NeverWraps(t *testing.T) {
+// TestStream_MeterNeverWraps pins the meter at the largest limit: with one byte of room left under math.MaxInt64 a
+// read takes that byte, and a read of more refuses without wrapping.
+func TestStream_MeterNeverWraps(t *testing.T) {
 	t.Parallel()
-	b := &budget{ctxErr: func() error { return nil }, maxBytes: math.MaxInt64, f: Raw}
-	total := int64(math.MaxInt64 - 1)
-	m := &meter{r: strings.NewReader("abc"), b: b, total: &total, at: math.MaxInt64, limit: MaxBytes}
-	p := make([]byte, 8)
-	n, err := m.Read(p)
-	if !isLimit(err, MaxBytes, math.MaxInt64) || n != 0 || total != math.MaxInt64-1 {
-		t.Errorf("Read = %d, %v, total %d; want the limit with the total unchanged", n, err, total)
+	live := func() error { return nil }
+	s := &stream{ctxErr: live, src: strings.NewReader("abc"), f: Raw, maxOut: math.MaxInt64, room: 1}
+	if n, err := s.Read(make([]byte, 8)); !isLimit(err, MaxBytes, math.MaxInt64) || n != 0 || s.room != 1 {
+		t.Errorf("Read = %d, %v, room %d; want the limit with the room unchanged", n, err, s.room)
 	}
-	total = math.MaxInt64 - 1
-	m = &meter{r: strings.NewReader("a"), b: &budget{ctxErr: b.ctxErr, maxBytes: math.MaxInt64, f: Raw}, total: &total, at: math.MaxInt64, limit: MaxBytes}
-	if n, err := m.Read(p); n != 1 || err != nil || total != math.MaxInt64 {
-		t.Errorf("Read = %d, %v, total %d; want 1 byte up to the limit", n, err, total)
+	s = &stream{ctxErr: live, src: strings.NewReader("a"), f: Raw, maxOut: math.MaxInt64, room: 1}
+	if n, err := s.Read(make([]byte, 8)); n != 1 || err != nil || s.room != 0 {
+		t.Errorf("Read = %d, %v, room %d; want 1 byte up to the limit", n, err, s.room)
+	}
+}
+
+// failAt serves data, then fails every read with err, counting the reads made after the first failure.
+type failAt struct {
+	data  []byte
+	err   error
+	after int
+	fail  bool
+}
+
+func (f *failAt) Read(p []byte) (int, error) {
+	if f.fail {
+		f.after++
+		return 0, f.err
+	}
+	if len(f.data) == 0 {
+		f.fail = true
+		return 0, f.err
+	}
+	n := copy(p, f.data[:min(len(f.data), 7)])
+	f.data = f.data[n:]
+	return n, nil
+}
+
+// TestDecompress_FailedSourceIsNotReadAgain pins the source boundary at every cut point of a bzip2 and a gzip
+// stream: once the source has failed, nothing reads it again, though bzip2's bit reader keeps parsing a block past a
+// failed read inside one Read.
+func TestDecompress_FailedSourceIsNotReadAgain(t *testing.T) {
+	t.Parallel()
+	bz, err := os.ReadFile(filepath.Join("testdata", "hello.bz2"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for f, data := range map[Format][]byte{Bz2: bz, Gz: gzipOf(t, []byte("hello, world\n"))} {
+		for cut := range data {
+			src := &failAt{data: data[:cut], err: errors.New("network down")}
+			r, err := Decompress(t.Context(), src, f, 1<<20)
+			if err == nil {
+				_, err = io.ReadAll(r)
+				_ = r.Close()
+			}
+			if err == nil || src.after != 0 {
+				t.Errorf("%s cut at %d: err %v, %d source reads after it failed; want an error and none", f.name(), cut, err, src.after)
+			}
+		}
+	}
+}
+
+// TestDecompress_GzipReservedFlags pins RFC 1952 section 2.3.1.2: a member whose FLG byte sets a reserved bit is
+// refused, as the first member and as a later one, though its content and checks are intact.
+func TestDecompress_GzipReservedFlags(t *testing.T) {
+	t.Parallel()
+	one := gzipOf(t, []byte("hello"))
+	for bit := range 3 {
+		bad := slices.Clone(one)
+		bad[3] |= 0x20 << bit
+		for name, src := range map[string][]byte{
+			"first member": bad,
+			"later member": slices.Concat(one, bad),
+		} {
+			got, err := decompress(t, src, Gz, 1<<20)
+			if err != corrupt(Gz) { //nolint:errorlint // the package's own value
+				t.Errorf("%s, FLG bit %d: Decompress = %q, %v; want a corrupt gz stream", name, 5+bit, got, err)
+			}
+		}
+	}
+	if got, err := decompress(t, slices.Concat(one, one), Gz, 1<<20); err != nil || string(got) != "hellohello" {
+		t.Errorf("two clean members = %q, %v; want hellohello", got, err)
 	}
 }
 

@@ -2,6 +2,7 @@ package zstd_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -17,7 +18,7 @@ import (
 
 // decode reads all of src through Decode.
 func decode(src []byte, maxDict uint32) ([]byte, error) {
-	r, err := zstd.Decode(bytes.NewReader(src), maxDict)
+	r, err := zstd.Decode(context.Background(), bytes.NewReader(src), maxDict)
 	if err != nil {
 		return nil, err
 	}
@@ -142,6 +143,17 @@ func TestDecode_MaxDict(t *testing.T) {
 	}
 }
 
+// TestDecode_LargestSkippableFrame pins the skip at its widest, which a 32-bit build must still hold: the gate passes
+// payload bytes that would be refused as a frame magic and reports the payload cut short.
+func TestDecode_LargestSkippableFrame(t *testing.T) {
+	t.Parallel()
+	src := binary.LittleEndian.AppendUint32(binary.LittleEndian.AppendUint32(nil, 0x184D2A50), 1<<32-1)
+	src = append(src, bytes.Repeat([]byte{0xFF}, 64)...)
+	if _, err := decode(src, 1<<20); err == nil || err.Error() != "zstd: stream is cut short" {
+		t.Errorf("Decode = %v, want the stream cut short inside the skippable frame", err)
+	}
+}
+
 // TestDecode_HeaderFields reads frame headers with no block after them: a header whose window is above maxDict is a
 // *LimitError, and one within it ends cut short.
 func TestDecode_HeaderFields(t *testing.T) {
@@ -168,6 +180,9 @@ func TestDecode_HeaderFields(t *testing.T) {
 		{"two-byte dictionary id", frame(0x62, 0, 0, 0x00, 0x03), 1000, true},
 		{"four-byte dictionary id", frame(0x63, 0, 0, 0, 0, 0x00, 0x03), 1000, true},
 		{"reserved bit before a huge window", frame(0x08, 0xFF), 1024, false},
+		// The widest fields, which a 32-bit build must still hold: a 2^41-byte window and the largest content size.
+		{"largest window", frame(0x00, 0xFF), 1<<32 - 1, true},
+		{"largest content size", frame(0xE0, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF), 1<<32 - 1, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -232,7 +247,7 @@ func (r errReader) Read([]byte) (int, error) { return 0, r.err }
 func TestDecode_ReadErrorIsPathFree(t *testing.T) {
 	t.Parallel()
 	cause := errors.New("read /srv/secret/file.zst: input/output error")
-	r, err := zstd.Decode(io.MultiReader(bytes.NewReader(stream(t, content)[:20]), errReader{cause}), 1<<20)
+	r, err := zstd.Decode(t.Context(), io.MultiReader(bytes.NewReader(stream(t, content)[:20]), errReader{cause}), 1<<20)
 	if err == nil {
 		_, err = io.ReadAll(r)
 	}
@@ -257,7 +272,7 @@ func TestDecode_CloseWhileReading(t *testing.T) {
 	t.Parallel()
 	pr, pw := io.Pipe()
 	src := &entering{r: pr, entered: make(chan struct{})}
-	r, err := zstd.Decode(src, 1<<20)
+	r, err := zstd.Decode(t.Context(), src, 1<<20)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -342,7 +357,7 @@ func (f *failsWithData) Read(p []byte) (int, error) {
 func TestDecode_BytesWithAFailureAreNotUsed(t *testing.T) {
 	t.Parallel()
 	for name, serr := range map[string]error{"wrapped EOF": fmt.Errorf("read: %w", io.EOF), "unexpected EOF": io.ErrUnexpectedEOF} {
-		r, err := zstd.Decode(&failsWithData{data: single(t, []byte("hello world")), err: serr}, 1<<20)
+		r, err := zstd.Decode(t.Context(), &failsWithData{data: single(t, []byte("hello world")), err: serr}, 1<<20)
 		var got []byte
 		if err == nil {
 			got, err = io.ReadAll(r)
@@ -357,7 +372,7 @@ func TestDecode_BytesWithAFailureAreNotUsed(t *testing.T) {
 // TestDecode_LimitVerdictIsACopy pins that a caller that changes the *LimitError it got reads the same verdict again.
 func TestDecode_LimitVerdictIsACopy(t *testing.T) {
 	t.Parallel()
-	r, err := zstd.Decode(bytes.NewReader(stream(t, content, kzstd.WithWindowSize(1<<16))), 1<<16-1)
+	r, err := zstd.Decode(t.Context(), bytes.NewReader(stream(t, content, kzstd.WithWindowSize(1<<16))), 1<<16-1)
 	if err == nil {
 		_, err = r.Read(make([]byte, 64))
 	}
@@ -369,5 +384,48 @@ func TestDecode_LimitVerdictIsACopy(t *testing.T) {
 	_, err = r.Read(make([]byte, 64))
 	if le, ok := errors.AsType[*unpack.LimitError](err); !ok || le.Limit != unpack.MaxDict || le.At != 1<<16-1 {
 		t.Errorf("Read after a changed verdict = %v, want *LimitError{MaxDict, 64 KiB - 1}", err)
+	}
+}
+
+// TestDecode_StopsWhenCancelled pins that a cancelled context fails the next Read, though decoded output is still
+// buffered, and every Read after it.
+func TestDecode_StopsWhenCancelled(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	r, err := zstd.Decode(ctx, bytes.NewReader(stream(t, content)), 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	if n, err := r.Read(make([]byte, 16)); n == 0 || err != nil {
+		t.Fatalf("first Read = %d, %v; want data", n, err)
+	}
+	cancel()
+	for range 2 {
+		if n, err := r.Read(make([]byte, 16)); n != 0 || !errors.Is(err, context.Canceled) {
+			t.Errorf("Read after cancel = %d, %v; want 0, context.Canceled", n, err)
+		}
+	}
+}
+
+// TestDecode_FirstErrorIsLast pins the reader's own latch: after a failure every Read returns that same error and the
+// backend is not asked again.
+func TestDecode_FirstErrorIsLast(t *testing.T) {
+	t.Parallel()
+	bad := stream(t, content)
+	bad[len(bad)/2] ^= 1
+	r, err := zstd.Decode(t.Context(), bytes.NewReader(bad), 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	_, first := io.ReadAll(r)
+	if first == nil {
+		t.Fatal("ReadAll = nil, want the corrupt block")
+	}
+	for range 2 {
+		if n, again := r.Read(make([]byte, 16)); n != 0 || again != first { //nolint:errorlint // the latched value itself
+			t.Errorf("Read after %v = %d, %v; want 0 and the same error", first, n, again)
+		}
 	}
 }

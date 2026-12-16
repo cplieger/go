@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"cmp"
+	"context"
 	"crypto/sha256"
 	"encoding/binary"
 	"hash"
@@ -14,6 +15,7 @@ import (
 	"slices"
 
 	"github.com/cplieger/go/unpack"
+	"github.com/cplieger/go/unpack/internal/ingress"
 	"github.com/ulikunitz/xz/lzma"
 )
 
@@ -31,22 +33,24 @@ var (
 	crc64ECMA = crc64.MakeTable(crc64.ECMA)
 )
 
-// Decode returns the content of the xz stream read from r, concatenated streams and stream padding included, as
-// xz -d reads them. Every block must hold a lone LZMA2 filter with a check of none, CRC32, CRC64 or SHA-256. A block
-// whose dictionary is above maxDict fails with an [*unpack.LimitError] whose Limit is [unpack.MaxDict], before its
-// decoder exists. That dictionary is the smaller of the one its header declares and the content size it declares,
-// raised to the decoder's 4096-byte floor, so a maxDict below 4096 refuses every block. Any other failure is a
-// corrupt stream. Decode reads the first stream header before it returns, and Close returns nil.
-func Decode(r io.Reader, maxDict uint32) (io.ReadCloser, error) {
-	x := &reader{src: &source{r: bufio.NewReader(&gate{r: r})}, maxDict: maxDict}
+// Decode returns the content of the xz stream read from r, concatenated streams and stream padding included, as xz -d
+// reads them. Every block must hold a lone LZMA2 filter with a check of none, CRC32, CRC64 or SHA-256. A block whose
+// dictionary is above maxDict fails with an [*unpack.LimitError] whose Limit is [unpack.MaxDict], before its decoder
+// exists. That dictionary is the smaller of the one its header declares and the content size it declares, raised to the
+// decoder's 4096-byte floor, so a maxDict below 4096 refuses every block. Any other failure is a corrupt stream. Once
+// ctx is done, r is not read again and the stream fails with the context's error. Decode reads the first stream header
+// before it returns, and Close returns nil.
+func Decode(ctx context.Context, r io.Reader, maxDict uint32) (io.ReadCloser, error) {
+	x := &reader{src: &source{r: bufio.NewReader(ingress.New(r, ctx.Err, errRead))}, ctxErr: ctx.Err, maxDict: maxDict}
 	if err := x.streamHeader(); err != nil {
-		return nil, err
+		return nil, x.fail(err)
 	}
 	return io.NopCloser(x), nil
 }
 
 type reader struct {
 	err     error // sticky
+	ctxErr  func() error
 	index   records
 	src     *source
 	blk     *block
@@ -72,26 +76,36 @@ func (x *reader) Read(p []byte) (int, error) {
 	if x.err != nil {
 		return 0, again(x.err)
 	}
+	if cerr := x.ctxErr(); cerr != nil {
+		return 0, x.fail(cerr)
+	}
 	if len(p) == 0 {
 		return 0, nil
 	}
 	for {
 		if x.blk == nil {
 			if err := x.advance(); err != nil {
-				x.err = again(err)
-				return 0, err
+				return 0, x.fail(err)
 			}
 			continue
 		}
 		n, err := x.read(p)
 		if err != nil {
-			x.err = again(err)
-			return n, err
+			return n, x.fail(err)
 		}
 		if n > 0 {
 			return n, nil
 		}
 	}
+}
+
+// fail keeps err, or the context's error once it is done, as every later result, and returns it.
+func (x *reader) fail(err error) error {
+	if cerr := x.ctxErr(); cerr != nil {
+		err = cerr
+	}
+	x.err = err
+	return again(err)
 }
 
 // again is err to keep or return once more: a copy when it is an [*unpack.LimitError], so a caller that changes the
@@ -425,34 +439,10 @@ func vli(r io.ByteReader) (int64, error) {
 
 var errVLI = &corrupt{what: "integer is invalid"}
 
-// gate is the caller's reader beneath the buffer. It returns io.EOF itself and turns every other error into errRead
-// with no bytes, so the buffer never holds a byte that came with a failure and no error of the caller's reader is
-// inspected or kept past this point. Its first error is its last: the caller's reader is not read again.
-type gate struct {
-	r   io.Reader
-	err error
-}
-
-func (g *gate) Read(p []byte) (int, error) {
-	if g.err != nil {
-		return 0, g.err
-	}
-	n, err := g.r.Read(p)
-	switch {
-	case err == nil:
-		return n, nil
-	case end(err):
-		g.err = io.EOF
-		return n, io.EOF
-	}
-	g.err = errRead
-	return 0, errRead
-}
-
 var errRead = &corrupt{what: "input could not be read"}
 
 // source counts the bytes read from the buffered input, which places block padding and the index size. Its errors
-// are the gate's: io.EOF itself or errRead.
+// are the boundary's beneath the buffer: io.EOF itself, errRead, or the context's error.
 type source struct {
 	r *bufio.Reader
 	n int64
@@ -525,7 +515,7 @@ func cut(err error) error {
 	case end(err), err == io.ErrUnexpectedEOF: //nolint:errorlint // io.ReadFull's own sentinel, never wrapped
 		return &corrupt{what: "stream is cut short"}
 	}
-	return errRead // the gate has already reduced every other error to it
+	return errRead // the boundary has already reduced every other error to errRead or the context's, which fail replaces
 }
 
 // corrupt is every failure but a dictionary refusal: fixed text and no cause, since an input's read error or the

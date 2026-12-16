@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -45,10 +46,9 @@ func FuzzFormatOf(f *testing.F) {
 	})
 }
 
-// FuzzDecompressGz holds Decompress to compress/gzip over the same bytes: a stream gzip's multistream reader decodes
-// whole within maxOut is decoded the same, the MaxBytes refusal comes exactly when that reader decodes past maxOut,
-// and what Decompress returns in full is what that reader decodes before it stops. Only trailing zero padding, which
-// gzip -d ignores and that reader refuses, may end cleanly where the reference fails.
+// FuzzDecompressGz holds Decompress to gzipReference over the same bytes: a stream the reference decodes whole within
+// maxOut is decoded the same, the MaxBytes refusal comes exactly when the reference decodes past maxOut, a stream the
+// reference refuses within maxOut is refused, and what Decompress returns in full is what the reference decodes.
 func FuzzDecompressGz(f *testing.F) {
 	const maxOut = 4096
 	one := gzipOf(f, []byte("hello, world\n"))
@@ -58,19 +58,49 @@ func FuzzDecompressGz(f *testing.F) {
 	f.Add(append(append(bytes.Clone(one), 0, 0), 'x'))
 	f.Add(one[:len(one)-3])
 	f.Add(gzipOf(f, bytes.Repeat([]byte("z"), maxOut+1)))
+	reserved := bytes.Clone(one)
+	reserved[3] |= 0x80
+	f.Add(append(bytes.Clone(one), reserved...))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		got, err := decompressFuzzed(t, data, Gz, maxOut)
 		assertMaxOut(t, err, maxOut)
-		var ref []byte
-		rerr := io.ErrUnexpectedEOF
-		if zr, zerr := gzip.NewReader(bytes.NewReader(data)); zerr == nil {
-			ref, rerr = io.ReadAll(io.LimitReader(zr, maxOut+1))
-		}
-		holdToReference(t, got, err, ref, rerr, maxOut, false)
-		if err == nil && !bytes.Equal(got, ref) {
-			t.Fatalf("decoded %d bytes; compress/gzip decodes %d others", len(got), len(ref))
-		}
+		ref, rerr := gzipReference(data, maxOut)
+		holdToReference(t, got, err, ref, rerr, maxOut)
 	})
+}
+
+// gzipReference decodes data as gzip -d does, member by member with compress/gzip, up to maxOut+1 bytes: it ends
+// cleanly at the end of the input or at zero bytes running to it, and refuses a member whose FLG byte sets a bit RFC
+// 1952 reserves, which compress/gzip ignores. compress/gzip reads a bytes.Reader, an io.ByteReader, with no read-ahead,
+// so each member starts where the last one's trailer ended.
+func gzipReference(data []byte, maxOut int64) ([]byte, error) {
+	br := bytes.NewReader(data)
+	var out []byte
+	var zr *gzip.Reader
+	for {
+		rest := data[len(data)-br.Len():]
+		if zr != nil && !slices.ContainsFunc(rest, func(b byte) bool { return b != 0 }) {
+			return out, nil
+		}
+		if len(rest) >= 4 && rest[3]&0xE0 != 0 {
+			return out, errors.New("reserved flag")
+		}
+		var err error
+		if zr == nil {
+			zr, err = gzip.NewReader(br)
+		} else {
+			err = zr.Reset(br)
+		}
+		if err != nil {
+			return out, err
+		}
+		zr.Multistream(false)
+		b, err := io.ReadAll(io.LimitReader(zr, maxOut+1-int64(len(out))))
+		out = append(out, b...)
+		if int64(len(out)) > maxOut || err != nil {
+			return out, err
+		}
+	}
 }
 
 // FuzzDecompressBz2 holds Decompress to compress/bzip2 over the same bytes, as FuzzDecompressGz does for gzip, and
@@ -90,14 +120,14 @@ func FuzzDecompressBz2(f *testing.F) {
 		got, err := decompressFuzzed(t, data, Bz2, maxOut)
 		assertMaxOut(t, err, maxOut)
 		ref, rerr := io.ReadAll(io.LimitReader(bzip2.NewReader(bytes.NewReader(data)), maxOut+1))
-		holdToReference(t, got, err, ref, rerr, maxOut, true)
+		holdToReference(t, got, err, ref, rerr, maxOut)
 	})
 }
 
 // holdToReference fails unless Decompress's result, got and err, agrees with the reference decoder's first maxOut+1
 // bytes, ref, and its error, rerr: past maxOut it is the MaxBytes limit; a reference that ends cleanly within maxOut
-// is decoded byte for byte with no error; with failsToo, a reference that fails within maxOut fails as well.
-func holdToReference(t *testing.T, got []byte, err error, ref []byte, rerr error, maxOut int64, failsToo bool) {
+// is decoded byte for byte with no error; a reference that fails within maxOut fails as well.
+func holdToReference(t *testing.T, got []byte, err error, ref []byte, rerr error, maxOut int64) {
 	t.Helper()
 	_, limited := errors.AsType[*LimitError](err)
 	switch {
@@ -109,7 +139,7 @@ func holdToReference(t *testing.T, got []byte, err error, ref []byte, rerr error
 		if err != nil || !bytes.Equal(got, ref) {
 			t.Fatalf("got %d bytes, %v; the reference decodes %d bytes cleanly", len(got), err, len(ref))
 		}
-	case failsToo && (err == nil || limited):
+	case err == nil || limited:
 		t.Fatalf("got %d bytes, %v; the reference fails with %v after %d bytes", len(got), err, rerr, len(ref))
 	}
 }

@@ -27,7 +27,7 @@ func FuzzDecode_matchesReference(f *testing.F) {
 		f.Add(src[:len(src)/2])
 	}
 	f.Fuzz(func(t *testing.T, src []byte) {
-		r, err := zstd.Decode(iotest.OneByteReader(bytes.NewReader(src)), maxDict)
+		r, err := zstd.Decode(t.Context(), iotest.OneByteReader(bytes.NewReader(src)), maxDict)
 		if err != nil {
 			t.Fatalf("Decode = %v, want it to defer every failure to Read", err)
 		}

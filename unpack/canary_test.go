@@ -192,7 +192,7 @@ func TestCanary_SourceFailures(t *testing.T) {
 			}
 			what := fmt.Sprintf("%s.Decode, %s", dname, name)
 			clean(t, what, noPanic(t, what, func() error {
-				r, err := d(&failing{data: data, err: serr}, 1<<20)
+				r, err := d(t.Context(), &failing{data: data, err: serr}, 1<<20)
 				if err != nil {
 					return err
 				}
@@ -242,7 +242,7 @@ func (s *canaryStream) Close() error {
 	return nil
 }
 
-func (d canaryDecoder) decode(io.Reader, uint32) (io.ReadCloser, error) {
+func (d canaryDecoder) decode(context.Context, io.Reader, uint32) (io.ReadCloser, error) {
 	switch d.at {
 	case "construction":
 		return nil, errors.New("decoder could not start: " + canary)

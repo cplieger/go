@@ -44,17 +44,18 @@ func TestMain(m *testing.M) {
 // childDecoder is a Decoder running this test binary in mode as a child process, the shape a caller's xz or zstd
 // command takes. cmds collects every child it starts, so a test can check each was reaped.
 type childDecoder struct {
+	last *child // the stream of the last child started
 	mode string
 	mu   sync.Mutex
 	cmds []*exec.Cmd
 }
 
-func (c *childDecoder) decode(r io.Reader, _ uint32) (io.ReadCloser, error) {
+func (c *childDecoder) decode(ctx context.Context, r io.Reader, _ uint32) (io.ReadCloser, error) {
 	out, w, err := os.Pipe()
 	if err != nil {
 		return nil, err
 	}
-	cmd := exec.Command(os.Args[0])
+	cmd := exec.CommandContext(ctx, os.Args[0]) // a cancelled call kills the child, which ends a pending Read
 	cmd.Env = append(os.Environ(), decoderEnv+"="+c.mode)
 	cmd.Stdin = r
 	cmd.Stdout = w
@@ -65,10 +66,12 @@ func (c *childDecoder) decode(r io.Reader, _ uint32) (io.ReadCloser, error) {
 		_ = out.Close()
 		return nil, err
 	}
+	ch := &child{cmd: cmd, out: out, entered: make(chan struct{})}
 	c.mu.Lock()
 	c.cmds = append(c.cmds, cmd)
+	c.last = ch
 	c.mu.Unlock()
-	return &child{cmd: cmd, out: out}, nil
+	return ch, nil
 }
 
 // reaped reports whether every child started has been waited for.
@@ -87,12 +90,15 @@ func (c *childDecoder) reaped(t *testing.T) {
 }
 
 type child struct {
-	cmd   *exec.Cmd
-	out   *os.File
-	ended atomic.Bool
+	cmd     *exec.Cmd
+	out     *os.File
+	entered chan struct{} // closed when the first Read starts
+	in      sync.Once
+	ended   atomic.Bool
 }
 
 func (c *child) Read(p []byte) (int, error) {
+	c.in.Do(func() { close(c.entered) })
 	n, err := c.out.Read(p)
 	if errors.Is(err, io.EOF) {
 		c.ended.Store(true)
@@ -121,8 +127,8 @@ func TestDecoder_ChildCompletes(t *testing.T) {
 	c.reaped(t)
 }
 
-// TestDecoder_ChildCancelled pins that a cancelled context stops a child that never writes, the call returning the
-// context's error and the child reaped by the time Close returns.
+// TestDecoder_ChildCancelled pins that a cancelled context stops a child that never writes, through the context the
+// Decoder is given, the call returning the context's error and the child reaped by the time Close returns.
 func TestDecoder_ChildCancelled(t *testing.T) {
 	t.Parallel()
 	c := &childDecoder{mode: "hang"}
@@ -131,12 +137,12 @@ func TestDecoder_ChildCancelled(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	time.AfterFunc(50*time.Millisecond, cancel)
-	done := make(chan error, 1)
-	go func() {
-		_, err := io.ReadAll(r)
-		done <- err
-	}()
+	done := readAllAsync(r)
+	c.mu.Lock()
+	ch := c.last
+	c.mu.Unlock()
+	<-ch.entered // the Read is pending in the child's output
+	cancel()
 	select {
 	case err = <-done:
 	case <-time.After(10 * time.Second):
@@ -197,7 +203,7 @@ func (c *closeCounter) Close() error {
 // failingDecoder returns a Decoder whose stream holds "data" and whose Close fails.
 func failingDecoder() (*closeCounter, Option) {
 	cc := &closeCounter{Reader: strings.NewReader("data")}
-	return cc, WithDecoder(Zstd, func(io.Reader, uint32) (io.ReadCloser, error) { return cc, nil })
+	return cc, WithDecoder(Zstd, func(context.Context, io.Reader, uint32) (io.ReadCloser, error) { return cc, nil })
 }
 
 // TestDecoder_ClosedOnceAtEnd pins that a stream read to its end closes the decoder once, and that the Close error
@@ -238,45 +244,244 @@ func TestDecoder_ClosedEarly(t *testing.T) {
 	}
 }
 
-// eofOnClose is a decoder stream whose pending Read ends with io.EOF once Close runs, as a killed child's pipe can.
-// entered is closed when the first Read starts.
-type eofOnClose struct {
+// blockedEOF is a decoder stream whose pending Read ends with io.EOF once ctx is done or Close runs, as a killed
+// child's pipe can. entered is closed when the first Read starts.
+type blockedEOF struct {
+	ctx     context.Context //nolint:containedctx // the test decoder's own call context, as a Decoder may keep it
 	closed  chan struct{}
 	entered chan struct{}
 	once    sync.Once
 	in      sync.Once
 }
 
-func (e *eofOnClose) Read([]byte) (int, error) {
+func newBlockedEOF(ctx context.Context) *blockedEOF {
+	return &blockedEOF{ctx: ctx, closed: make(chan struct{}), entered: make(chan struct{})}
+}
+
+func (e *blockedEOF) Read([]byte) (int, error) {
 	e.in.Do(func() { close(e.entered) })
-	<-e.closed
+	select {
+	case <-e.closed:
+	case <-e.ctx.Done():
+	}
 	return 0, io.EOF
 }
 
-func (e *eofOnClose) Close() error {
+func (e *blockedEOF) Close() error {
 	e.once.Do(func() { close(e.closed) })
-	return errors.New("signal: killed")
+	return nil
 }
 
-// TestDecoder_CancelEndingInEOF pins that a stream ended by the cancellation's Close is the context's error and no
-// complete stream, so Close does not report the killed decoder.
+// readAllAsync reads r to its end on another goroutine and sends ReadAll's error.
+func readAllAsync(r io.Reader) <-chan error {
+	done := make(chan error, 1)
+	go func() {
+		_, err := io.ReadAll(r)
+		done <- err
+	}()
+	return done
+}
+
+// TestDecoder_CancelEndingInEOF pins that a stream a cancellation ended with io.EOF is the context's error and no
+// complete stream, and that Close does not report the stopped decoder.
 func TestDecoder_CancelEndingInEOF(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithCancel(t.Context())
-	d := &eofOnClose{closed: make(chan struct{}), entered: make(chan struct{})}
-	r, err := Decompress(ctx, strings.NewReader("x"), Zstd, 1<<20, WithDecoder(Zstd, func(io.Reader, uint32) (io.ReadCloser, error) { return d, nil }))
+	var d *blockedEOF
+	r, err := Decompress(ctx, strings.NewReader("x"), Zstd, 1<<20, WithDecoder(Zstd, func(ctx context.Context, _ io.Reader, _ uint32) (io.ReadCloser, error) {
+		d = newBlockedEOF(ctx)
+		return d, nil
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	go func() {
-		<-d.entered // the Read is pending in the decoder
-		cancel()
-	}()
-	if _, err := io.ReadAll(r); !errors.Is(err, context.Canceled) {
+	done := readAllAsync(r)
+	<-d.entered // the Read is pending in the decoder
+	cancel()
+	if err := <-done; !errors.Is(err, context.Canceled) {
 		t.Errorf("ReadAll = %v, want context.Canceled", err)
 	}
 	if err := r.Close(); err != nil {
-		t.Errorf("Close = %v, want nil for a decoder the cancellation closed", err)
+		t.Errorf("Close = %v, want nil for a decoder the cancellation stopped", err)
+	}
+}
+
+// TestDecoder_CloseDuringReadIsNoEnd pins the lifecycle: a Read pending when the caller's Close runs, and ended by
+// that Close with io.EOF, fails as closed and never as a complete stream.
+func TestDecoder_CloseDuringReadIsNoEnd(t *testing.T) {
+	t.Parallel()
+	d := newBlockedEOF(t.Context())
+	r, err := Decompress(t.Context(), strings.NewReader("x"), Zstd, 1<<20, WithDecoder(Zstd, func(context.Context, io.Reader, uint32) (io.ReadCloser, error) { return d, nil }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := readAllAsync(r)
+	<-d.entered
+	if err := r.Close(); err != nil {
+		t.Errorf("Close = %v, want nil mid-stream", err)
+	}
+	if err := <-done; err != errClosed { //nolint:errorlint // the package's own value
+		t.Errorf("ReadAll = %v, want the closed-stream error", err)
+	}
+	if n, err := r.Read(make([]byte, 8)); n != 0 || err != errClosed { //nolint:errorlint // the package's own value
+		t.Errorf("Read after Close = %d, %v; want 0 and the closed-stream error", n, err)
+	}
+}
+
+// blockingFinish is a decoder stream holding "data" whose Close, at the end of the stream, waits for ctx, as a
+// decoder waiting for its child to exit does, and then returns err.
+type blockingFinish struct {
+	io.Reader
+	ctx     context.Context //nolint:containedctx // the test decoder's own call context, as a Decoder may keep it
+	err     error
+	closing chan struct{}
+}
+
+func (b *blockingFinish) Close() error {
+	close(b.closing)
+	<-b.ctx.Done()
+	return b.err
+}
+
+// TestDecoder_CancelReachesTheFinalClose pins that the context the Decoder is given ends a Close that blocks at the
+// end of the stream, and that the call then reports the context's error, from the final Read and from Close, whether
+// that Close fails or returns nil.
+func TestDecoder_CancelReachesTheFinalClose(t *testing.T) {
+	t.Parallel()
+	for name, cerr := range map[string]error{"failing": errors.New("signal: killed"), "quiet": nil} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithCancel(t.Context())
+			d := &blockingFinish{Reader: strings.NewReader("data"), err: cerr, closing: make(chan struct{})}
+			r, err := Decompress(ctx, strings.NewReader("x"), Zstd, 1<<20, WithDecoder(Zstd, func(ctx context.Context, _ io.Reader, _ uint32) (io.ReadCloser, error) {
+				d.ctx = ctx
+				return d, nil
+			}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			done := readAllAsync(r)
+			<-d.closing // the final Read is in the decoder's Close
+			cancel()
+			if err := <-done; !errors.Is(err, context.Canceled) {
+				t.Errorf("ReadAll = %v, want context.Canceled", err)
+			}
+			if err := r.Close(); !errors.Is(err, context.Canceled) {
+				t.Errorf("Close = %v, want the final Read's context.Canceled", err)
+			}
+		})
+	}
+}
+
+// countingSource serves data and counts its reads; with fail set, every read fails once data is gone.
+type countingSource struct {
+	data  []byte
+	reads atomic.Int32
+	fail  bool
+}
+
+func (c *countingSource) Read(p []byte) (int, error) {
+	c.reads.Add(1)
+	if len(c.data) == 0 {
+		if c.fail {
+			return 0, errors.New("network down")
+		}
+		return 0, io.EOF
+	}
+	n := copy(p, c.data)
+	c.data = c.data[n:]
+	return n, nil
+}
+
+// swallower is a Decoder that reads its whole input and drops the read's error, as an adapter that loses its copy
+// error does, then reports "data" and a clean end. It keeps its input, to read it again after the end.
+type swallower struct {
+	io.Reader
+	in io.Reader
+}
+
+func (s *swallower) Close() error { return nil }
+
+func swallow(_ context.Context, r io.Reader, _ uint32) (io.ReadCloser, error) {
+	_, _ = io.ReadAll(r)
+	return &swallower{Reader: strings.NewReader("data"), in: r}, nil
+}
+
+// TestDecoder_SourceFailureBeatsAnEnd pins that an end a Decoder reports after its source failed is a corrupt stream,
+// from the final Read and from Close.
+func TestDecoder_SourceFailureBeatsAnEnd(t *testing.T) {
+	t.Parallel()
+	src := &countingSource{data: []byte("compressed"), fail: true}
+	r, err := Decompress(t.Context(), src, Zstd, 1<<20, WithDecoder(Zstd, swallow))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, rerr := io.ReadAll(r)
+	cerr := r.Close()
+	if rerr != corrupt(Zstd) || cerr != corrupt(Zstd) { //nolint:errorlint // the package's own value
+		t.Errorf("ReadAll = %v, Close = %v; want both a corrupt zst stream", rerr, cerr)
+	}
+}
+
+// TestDecoder_InputSealed pins that a Decoder that has not read all its input, such as a worker still copying it,
+// reads it no more once the stream has ended, or once its own setup failed: the boundary answers closed and the
+// caller's source is not read.
+func TestDecoder_InputSealed(t *testing.T) {
+	t.Parallel()
+	var d *swallower
+	src := &countingSource{data: []byte("compressed")}
+	r, err := Decompress(t.Context(), src, Zstd, 1<<20, WithDecoder(Zstd, func(_ context.Context, in io.Reader, _ uint32) (io.ReadCloser, error) {
+		if _, err := io.ReadFull(in, make([]byte, 4)); err != nil { // part of its input, as a worker still copying has
+			return nil, err
+		}
+		d = &swallower{Reader: strings.NewReader("data"), in: in}
+		return d, nil
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, err := io.ReadAll(r); err != nil || string(b) != "data" {
+		t.Fatalf("ReadAll = %q, %v; want data", b, err)
+	}
+	reads := src.reads.Load()
+	if n, err := d.in.Read(make([]byte, 8)); n != 0 || err != errClosed { //nolint:errorlint // the package's own value
+		t.Errorf("input Read after the end = %d, %v; want 0 and the closed-stream error", n, err)
+	}
+	if got := src.reads.Load(); got != reads {
+		t.Errorf("the source was read %d more times after the end", got-reads)
+	}
+	_ = r.Close()
+
+	var in io.Reader
+	src = &countingSource{data: []byte("compressed")}
+	_, err = Decompress(t.Context(), src, Zstd, 1<<20, WithDecoder(Zstd, func(_ context.Context, r io.Reader, _ uint32) (io.ReadCloser, error) {
+		in = r
+		return nil, errors.New("setup failed")
+	}))
+	if err == nil {
+		t.Fatal("Decompress = nil, want the setup failure")
+	}
+	if n, err := in.Read(make([]byte, 8)); n != 0 || err != errClosed || src.reads.Load() != 0 { //nolint:errorlint // the package's own value
+		t.Errorf("input Read after a failed setup = %d, %v with %d source reads; want 0, closed, none", n, err, src.reads.Load())
+	}
+}
+
+// TestDecoder_CloseKeepsTheFinalVerdict pins that Close reports the verdict the final Read reached from the decoder's
+// Close, which a later cancellation does not change.
+func TestDecoder_CloseKeepsTheFinalVerdict(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	_, opt := failingDecoder()
+	r, err := Decompress(ctx, strings.NewReader("x"), Zstd, 1<<20, opt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, rerr := io.ReadAll(r)
+	cancel()
+	cerr := r.Close()
+	want := corrupt(Zstd)
+	if rerr != want || cerr != want { //nolint:errorlint // the package's own value
+		t.Errorf("ReadAll = %v, Close = %v; want both %v", rerr, cerr, want)
 	}
 }
 
@@ -309,7 +514,7 @@ func TestDecoder_OverrunBeatsADictionaryRefusal(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			d := &overAndRefused{n: 20, atClose: atClose}
-			dec := func(io.Reader, uint32) (io.ReadCloser, error) { return d, nil }
+			dec := func(context.Context, io.Reader, uint32) (io.ReadCloser, error) { return d, nil }
 			got, err := decompress(t, []byte("x"), Zstd, 10, WithDecoder(Zstd, dec))
 			if !isLimit(err, MaxBytes, 10) || len(got) > 10 {
 				t.Errorf("Decompress = %d bytes, %v; want at most 10 and *LimitError{MaxBytes, 10}", len(got), err)

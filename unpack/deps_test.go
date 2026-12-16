@@ -7,8 +7,8 @@ import (
 	"testing"
 )
 
-// TestRootImportsOnlyTheStandardLibrary holds the root package to the standard library, so a binary links a
-// third-party decoder only by importing a subpackage.
+// TestRootImportsOnlyTheStandardLibrary holds the root package, with the source boundary it shares with the
+// subpackages, to the standard library, so a binary links a third-party decoder only by importing a subpackage.
 func TestRootImportsOnlyTheStandardLibrary(t *testing.T) {
 	t.Parallel()
 	gobin, err := exec.LookPath("go")
@@ -22,7 +22,7 @@ func TestRootImportsOnlyTheStandardLibrary(t *testing.T) {
 		t.Fatalf("go list: %v", err)
 	}
 	for line := range strings.Lines(string(out)) {
-		if p := strings.TrimSpace(line); p != "" && p != "github.com/cplieger/go/unpack" {
+		if p := strings.TrimSpace(line); p != "" && p != "github.com/cplieger/go/unpack" && p != "github.com/cplieger/go/unpack/internal/ingress" {
 			t.Errorf("the root package depends on %s, want the standard library only", p)
 		}
 	}

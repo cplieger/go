@@ -33,7 +33,7 @@ func FuzzDecode_matchesReference(f *testing.F) {
 		f.Add(append(append(bytes.Clone(b), 0, 0, 0, 0), b...))
 	}
 	f.Fuzz(func(t *testing.T, src []byte) {
-		r, err := xz.Decode(iotest.OneByteReader(bytes.NewReader(src)), maxOut)
+		r, err := xz.Decode(t.Context(), iotest.OneByteReader(bytes.NewReader(src)), maxOut)
 		if err != nil {
 			return
 		}

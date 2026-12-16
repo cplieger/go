@@ -3,6 +3,7 @@ package unpack
 import (
 	"context"
 	"errors"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -18,7 +19,7 @@ import (
 func TestErrorsAreBuiltFromConstants(t *testing.T) {
 	t.Parallel()
 	fset := token.NewFileSet()
-	for _, dir := range []string{".", "xz", "zstd"} {
+	for _, dir := range []string{".", "xz", "zstd", filepath.Join("internal", "ingress")} {
 		names, err := filepath.Glob(filepath.Join(dir, "*.go"))
 		if err != nil || len(names) == 0 {
 			t.Fatalf("no Go files in %s: %v", dir, err)
@@ -84,29 +85,32 @@ func render(e ast.Expr) string {
 	return "a call"
 }
 
-// TestProject_DropsTheError pins the projection: the context's error wins, then the limit the budget raised, and
-// anything else is a corrupt stream that keeps nothing of err, a *LimitError a decoder or source built included.
-func TestProject_DropsTheError(t *testing.T) {
+// TestRefusal_DropsTheError pins the projection: the context's error wins, then a decoder's dictionary refusal
+// rebuilt with the maxDict it was given, and anything else is a corrupt stream that keeps nothing of err, another
+// *LimitError a decoder or source built included.
+func TestRefusal_DropsTheError(t *testing.T) {
 	t.Parallel()
 	var cancelled error
-	b := &budget{ctxErr: func() error { return cancelled }, maxBytes: 9, f: Xz}
-	foreign := errors.Join(errors.New("decoder at /secret/path"), &LimitError{Limit: MaxDict, At: 9})
-	if err := b.project(foreign); err.Error() != "unpack: corrupt or unreadable xz stream" || errors.Unwrap(err) != nil {
-		t.Errorf("project = %#v, want a corrupt xz stream with no cause", err)
+	s := &stream{ctxErr: func() error { return cancelled }, f: Xz, maxDict: 4096}
+	for name, err := range map[string]error{
+		"foreign":         errors.Join(errors.New("decoder at /secret/path"), &LimitError{Limit: MaxDict, At: 9}),
+		"another limit":   &LimitError{Limit: MaxBytes, At: 9},
+		"a typed nil":     (*LimitError)(nil),
+		"a wrapped limit": fmt.Errorf("x: %w", &LimitError{Limit: MaxDict, At: 9}),
+	} {
+		if got := s.refusal(err); got != corrupt(Xz) || errors.Unwrap(got) != nil { //nolint:errorlint // the package's own value
+			t.Errorf("%s: refusal = %#v, want a corrupt xz stream with no cause", name, got)
+		}
 	}
-	b.limit(MaxBytes, 9)
-	b.limit(MaxDict, 1) // the first limit raised wins
-	err := b.project(foreign)
-	if !isLimit(err, MaxBytes, 9) {
-		t.Errorf("project = %#v, want the raised *LimitError{MaxBytes, 9}", err)
+	if got := s.refusal(&LimitError{Limit: MaxDict, At: 9}); !isLimit(got, MaxDict, 4096) {
+		t.Errorf("refusal = %#v, want *LimitError{MaxDict, 4096}", got)
 	}
-	err.(*LimitError).At = 1 //nolint:errorlint,forcetypeassert // checked just above
-	if !isLimit(b.project(foreign), MaxBytes, 9) {
-		t.Error("project returned the recorded limit itself, which the caller changed")
+	if got := s.refusal(nil); got != nil {
+		t.Errorf("refusal(nil) = %v, want nil", got)
 	}
 	cancelled = context.Canceled
-	if err := b.project(foreign); err != context.Canceled { //nolint:errorlint // the context's own value
-		t.Errorf("project = %v, want context.Canceled", err)
+	if got := s.refusal(errors.New("x")); got != context.Canceled { //nolint:errorlint // the context's own value
+		t.Errorf("refusal = %v, want context.Canceled", got)
 	}
 }
 

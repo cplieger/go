@@ -2,11 +2,13 @@ package zstd
 
 import (
 	"bufio"
+	"context"
 	"encoding/binary"
 	"io"
 	"sync"
 
 	"github.com/cplieger/go/unpack"
+	"github.com/cplieger/go/unpack/internal/ingress"
 	"github.com/klauspost/compress/zstd"
 )
 
@@ -20,13 +22,15 @@ const (
 	rleBlock       = 1
 )
 
-// Decode returns the content of the zstd frames read from r, skippable frames included, as zstd -d reads them. A
-// frame whose window, or for a single-segment frame the content size it declares, is above maxDict fails with an
-// [*unpack.LimitError] whose Limit is [unpack.MaxDict] before the decoder reads the end of the frame's header; any other
-// failure is a corrupt stream, input holding no frame included. Close releases the decoder; run while a Read is
-// pending, it waits for that Read to return.
-func Decode(r io.Reader, maxDict uint32) (io.ReadCloser, error) {
-	g := &gate{src: bufio.NewReader(&source{r: r}), maxDict: maxDict, part: magicPart, want: 4}
+// Decode returns the content of the zstd frames read from r, skippable frames included, as zstd -d reads them. A frame
+// whose window, or for a single-segment frame the content size it declares, is above maxDict fails with an
+// [*unpack.LimitError] whose Limit is [unpack.MaxDict] before the decoder reads the end of the frame's header. The
+// decoder holds at least 1 KiB, zstd's smallest window, so a maxDict under that bounds the headers accepted, not the
+// window held. Any other failure is a corrupt stream, input holding no frame included. Once ctx is done, r is not read
+// again and the stream fails with the context's error. The first error a Read returns is every later result. Close
+// releases the decoder; run while a Read is pending, it waits for that Read to return.
+func Decode(ctx context.Context, r io.Reader, maxDict uint32) (io.ReadCloser, error) {
+	g := &gate{src: bufio.NewReader(ingress.New(r, ctx.Err, errRead)), maxDict: maxDict, part: magicPart, want: 4}
 	// v1.21.0 returns ErrWindowSizeExceeded both for a frame window over these bounds and for a block larger than its
 	// window (blockdec.go), so the gate decides the limit and these bounds only back it. One decoder keeps it on the
 	// calling goroutine, and the gate hides any Len and Bytes methods of r, through which MaxMemory caps the output.
@@ -36,34 +40,57 @@ func Decode(r io.Reader, maxDict uint32) (io.ReadCloser, error) {
 	if err != nil {
 		return nil, &corrupt{what: "decoder could not start"}
 	}
-	return &reader{d: d, g: g}, nil
+	return &reader{d: d, g: g, ctxErr: ctx.Err}, nil
 }
 
 // reader serializes the decoder's Read and Close, which klauspost/compress does not make safe to run together.
 type reader struct {
-	d  *zstd.Decoder
-	g  *gate
-	mu sync.Mutex
+	err    error // the first failure or the end, sticky
+	ctxErr func() error
+	d      *zstd.Decoder
+	g      *gate
+	mu     sync.Mutex
 }
 
 // Read returns the bytes the decoder produced together with any failure, so a meter above counts them before it
-// looks at the failure. The gate's sticky limit is handed out as a new copy each time, so a caller that changes the
-// one it got does not change the verdict.
+// looks at the failure. The context's error wins over any other result, then the gate's, which the decoder may have
+// translated. The kept limit is handed out as a new copy each time, so a caller that changes the one it got does not
+// change the verdict.
 func (z *reader) Read(p []byte) (int, error) {
 	z.mu.Lock()
 	defer z.mu.Unlock()
+	if z.err != nil {
+		return 0, again(z.err)
+	}
+	if err := z.ctxErr(); err != nil {
+		z.err = err
+		return 0, err
+	}
 	n, err := z.d.Read(p)
 	switch {
 	case z.g.err != nil:
-		if le, ok := z.g.err.(*unpack.LimitError); ok { //nolint:errorlint // the gate's own value, never wrapped
-			c := *le
-			return n, &c
-		}
-		return n, z.g.err
-	case err == nil, end(err):
-		return n, err
+		err = z.g.err
+	case err == nil:
+		return n, nil
+	case end(err):
+		err = io.EOF
+	default:
+		err = &corrupt{what: "frame data is invalid"}
 	}
-	return n, &corrupt{what: "frame data is invalid"}
+	if cerr := z.ctxErr(); cerr != nil {
+		err = cerr
+	}
+	z.err = err
+	return n, again(err)
+}
+
+// again is err to hand out: a new copy when it is an [*unpack.LimitError].
+func again(err error) error {
+	if le, ok := err.(*unpack.LimitError); ok && le != nil { //nolint:errorlint // the gate's own value, never wrapped
+		c := *le
+		return &c
+	}
+	return err
 }
 
 func (z *reader) Close() error {
@@ -219,30 +246,6 @@ func (g *gate) window(h []byte) uint64 {
 		v += 256
 	}
 	return v
-}
-
-// source is the caller's reader beneath the buffer. It returns io.EOF itself and turns every other error into
-// errRead with no bytes, so the buffer never holds a byte that came with a failure and no error of the caller's
-// reader is inspected or kept past this point. Its first error is its last: the caller's reader is not read again.
-type source struct {
-	r   io.Reader
-	err error
-}
-
-func (s *source) Read(p []byte) (int, error) {
-	if s.err != nil {
-		return 0, s.err
-	}
-	n, err := s.r.Read(p)
-	switch {
-	case err == nil:
-		return n, nil
-	case end(err):
-		s.err = io.EOF
-		return n, io.EOF
-	}
-	s.err = errRead
-	return 0, errRead
 }
 
 var errRead = &corrupt{what: "input could not be read"}

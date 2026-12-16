@@ -1,18 +1,21 @@
 package unpack
 
 import (
+	"context"
 	"errors"
 	"io"
 )
 
 // Decoder decodes one xz or zstd stream read from r, allocating at most maxDict bytes of dictionary or window. It
 // refuses a stream whose header asks for more with a [*LimitError] whose Limit is [MaxDict], not wrapped; every other
-// error is reported as a corrupt stream, its text and value dropped. Once the call's context is done, reads of r fail.
+// error is reported as a corrupt stream, its text and value dropped. Once ctx, the call's context, is done, reads of r
+// fail, and a Read or Close that waits on work of the Decoder's own, such as a child process, must return.
 //
-// Close is called exactly once: at the end of the stream, when the caller is done, or when the context is done. It
-// may run during a Read, and a Decoder whose Read can block on work of its own, such as a child process, must make
-// that Read return there. A Close error after the stream ended is reported as a corrupt stream.
-type Decoder func(r io.Reader, maxDict uint32) (io.ReadCloser, error)
+// Close is called exactly once: by the Read that reaches the end of the stream, or by the caller's Close. The caller's
+// Close may run during a Read, which it should make return; once that Read returns it fails as closed, whatever the
+// Decoder returned. A Read blocked in the caller's source returns only when the source does. A Close error after the
+// stream ended is reported as a corrupt stream, and so is an end the Decoder reports after its source failed.
+type Decoder func(ctx context.Context, r io.Reader, maxDict uint32) (io.ReadCloser, error)
 
 // Option configures one [Decompress] call.
 type Option func(*options)

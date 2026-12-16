@@ -1,6 +1,7 @@
 package unpack
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -36,10 +37,11 @@ func (c *closable) Close() error {
 }
 
 // TestDecoder_EndIsSticky pins that once a Decoder stream has returned io.EOF, and was closed for it, every later
-// Read returns io.EOF without touching the closed decoder, and that Close racing the final Read is safe.
+// Read returns io.EOF without touching the closed decoder, and that Close racing the final Read leaves one verdict:
+// the whole stream or a closed one.
 func TestDecoder_EndIsSticky(t *testing.T) {
 	t.Parallel()
-	dec := func(r io.Reader, _ uint32) (io.ReadCloser, error) { return &closable{r: r}, nil }
+	dec := func(_ context.Context, r io.Reader, _ uint32) (io.ReadCloser, error) { return &closable{r: r}, nil }
 	rc, err := Decompress(t.Context(), strings.NewReader("content"), Zstd, 100, WithDecoder(Zstd, dec))
 	if err != nil {
 		t.Fatal(err)
@@ -55,15 +57,24 @@ func TestDecoder_EndIsSticky(t *testing.T) {
 	if err := rc.Close(); err != nil {
 		t.Errorf("Close = %v, want nil", err)
 	}
-	for range 20 {
-		rc, err := Decompress(t.Context(), strings.NewReader("content"), Zstd, 100, WithDecoder(Zstd, dec))
-		if err != nil {
-			t.Fatal(err)
+	for _, f := range []Format{Raw, Zstd} {
+		for range 50 {
+			cl := &closable{r: strings.NewReader("content")}
+			rc, err := Decompress(t.Context(), strings.NewReader("content"), f, 100, WithDecoder(Zstd, func(context.Context, io.Reader, uint32) (io.ReadCloser, error) { return cl, nil }))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var b []byte
+			var rerr, cerr error
+			var wg sync.WaitGroup
+			wg.Go(func() { b, rerr = io.ReadAll(rc) })
+			wg.Go(func() { cerr = rc.Close() })
+			wg.Wait()
+			// Either the Read claimed the end first and the stream is whole, or Close stopped it first.
+			if cerr != nil || (rerr == nil && string(b) != "content") || (rerr != nil && rerr != errClosed) { //nolint:errorlint // the package's own value
+				t.Errorf("%s: ReadAll = %q, %v and Close = %v; want the whole content or the closed-stream error, and a nil Close", f.name(), b, rerr, cerr)
+			}
 		}
-		var wg sync.WaitGroup
-		wg.Go(func() { _, _ = io.ReadAll(rc) })
-		wg.Go(func() { _ = rc.Close() })
-		wg.Wait()
 	}
 }
 
@@ -108,7 +119,9 @@ func TestDecoder_LimitIsRebuilt(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			dec := func(io.Reader, uint32) (io.ReadCloser, error) { return io.NopCloser(errSource{tc.derr}), nil }
+			dec := func(context.Context, io.Reader, uint32) (io.ReadCloser, error) {
+				return io.NopCloser(errSource{tc.derr}), nil
+			}
 			rc, err := Decompress(t.Context(), strings.NewReader("x"), Zstd, 5000, WithDecoder(Zstd, dec))
 			if err != nil {
 				t.Fatal(err)
@@ -120,7 +133,7 @@ func TestDecoder_LimitIsRebuilt(t *testing.T) {
 			if !tc.limit {
 				assertNotLimit(t, err)
 			}
-			dec = func(io.Reader, uint32) (io.ReadCloser, error) { return nil, tc.derr }
+			dec = func(context.Context, io.Reader, uint32) (io.ReadCloser, error) { return nil, tc.derr }
 			_, err = Decompress(t.Context(), strings.NewReader("x"), Zstd, 5000, WithDecoder(Zstd, dec))
 			if tc.limit != isLimit(err, MaxDict, 5000) {
 				t.Errorf("Decompress = %#v, want a limit: %t", err, tc.limit)

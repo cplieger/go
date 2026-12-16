@@ -34,6 +34,16 @@ type LimitError struct {
 
 func (e *LimitError) Error() string { return "unpack: input exceeds " + e.Limit.String() }
 
+// again is err to hand out: a new copy when it is a *LimitError, so a caller that changes the one it got does not
+// change the verdict kept.
+func again(err error) error {
+	if le, ok := err.(*LimitError); ok && le != nil { //nolint:errorlint // the package's own value, never wrapped
+		c := *le
+		return &c
+	}
+	return err
+}
+
 // corrupt is a stream in format f that is corrupt or could not be read. Its text is the format alone: no error it
 // builds carries a decoder's text, an input value or the caller's path.
 type corrupt Format

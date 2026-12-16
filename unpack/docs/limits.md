@@ -19,9 +19,15 @@ The bytes a decoder produces are counted before unpack looks at a failure that c
 
 A read past a limit fails. No call returns a shortened stream. The error is a `*LimitError`. Its `Limit` field names the crossed limit, such as `unpack.MaxBytes`, and `At` holds the value you set. `Limit.String` gives `max_bytes` for a log field. No other failure is a `*LimitError`, so an error that is not one means a corrupt or unreadable input. Once a read has failed, every later read returns the same error.
 
+## Gzip headers
+
+unpack reads gzip members with `compress/gzip`, which holds a member's name or comment in a 512-byte buffer with its closing zero byte. So a name or comment of 512 bytes or more is refused as corrupt. A member whose header sets a flag bit that RFC 1952 reserves is refused too, as `gzip -d` refuses it.
+
 ## The dictionary checks
 
-The xz decoder reads each block header and takes the dictionary the header declares, or the block's declared content size when that is smaller. The decoder never holds less than 4096 bytes, so that floor counts too. It refuses a block whose dictionary is over `MaxDict` before the block's decoder exists. On a 32-bit build it also refuses a dictionary an `int` cannot hold, and the error's `At` is then that largest `int`. It reads no more of a block than the compressed size its header declares. The zstd decoder does the same with each frame's window, or with the content size a single-segment frame declares.
+The xz decoder reads each block header and takes the dictionary the header declares, or the block's declared content size when that is smaller. The decoder never holds less than 4096 bytes, so that floor counts too. It refuses a block whose dictionary is over `MaxDict` before the block's decoder exists. On a 32-bit build it also refuses a dictionary an `int` cannot hold, and the error's `At` is then that largest `int`. It passes LZMA2 no more of a block than the compressed size its header declares.
+
+The zstd decoder does the same with each frame's window, or with the content size a single-segment frame declares. It still holds at least 1 KiB, the smallest window zstd defines. So a `maxDict` under 1 KiB limits the frame headers it accepts, not that floor.
 
 ## The dictionary limit in Decompress
 
@@ -29,4 +35,10 @@ The xz decoder reads each block header and takes the dictionary the header decla
 
 ## Cancellation
 
-Every read checks the call's context before and after it, so cancellation is seen between reads. Once the context is done, the call returns the context's error. unpack also closes the decoder at that moment. The `xz` and `zstd` subpackages decode in the reading goroutine, so their Close does not cut short a read in progress, which ends after one buffer of output. A decoder of your own that can block on work of its own, such as a child process, must make a pending read return when it is closed. A read already blocked in your source returns only when your source does, so give a source that can stall its own deadline, such as a response body read under the request's context.
+Every read checks the call's context before and after it, so cancellation is seen between reads. Once the context is done, the call returns the context's error, and every read of your source fails.
+
+The decoder is given the call's context. The `xz` and `zstd` subpackages decode in the reading goroutine, so a read in progress ends after one buffer of output. A decoder of your own that waits on work of its own, such as a child process, must stop waiting once the context is done.
+
+A read already blocked in your source returns only when your source does. So give a source that can stall its own deadline, such as a response body read under the request's context.
+
+Closing the stream during a read makes that read fail as a closed stream, and every later read fails too. The `zstd` decoder's Close waits for its read in progress, which can be blocked in your source. So to stop a read blocked in a source you own, close or cancel that source first, then close the stream.

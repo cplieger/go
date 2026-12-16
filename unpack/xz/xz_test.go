@@ -2,6 +2,7 @@ package xz_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -29,7 +30,7 @@ func read(t *testing.T, name string) []byte {
 
 // decode reads all of src through Decode.
 func decode(src []byte, maxDict uint32) ([]byte, error) {
-	r, err := xz.Decode(bytes.NewReader(src), maxDict)
+	r, err := xz.Decode(context.Background(), bytes.NewReader(src), maxDict)
 	if err != nil {
 		return nil, err
 	}
@@ -171,7 +172,7 @@ func TestDecode_ReadErrorIsPathFree(t *testing.T) {
 	t.Parallel()
 	cause := errors.New("read /srv/secret/file.xz: input/output error")
 	src := io.MultiReader(bytes.NewReader(read(t, "sample-none.srt.xz")[:100]), errReader{cause})
-	r, err := xz.Decode(src, 16<<20)
+	r, err := xz.Decode(t.Context(), src, 16<<20)
 	if err == nil {
 		_, err = io.ReadAll(r)
 	}
@@ -335,7 +336,7 @@ func (f *failsWithData) Read(p []byte) (int, error) {
 func TestDecode_BytesWithAFailureAreNotUsed(t *testing.T) {
 	t.Parallel()
 	for name, serr := range map[string]error{"wrapped EOF": fmt.Errorf("read: %w", io.EOF), "unexpected EOF": io.ErrUnexpectedEOF} {
-		r, err := xz.Decode(&failsWithData{data: read(t, "sample-crc32.srt.xz"), err: serr}, 1<<20)
+		r, err := xz.Decode(t.Context(), &failsWithData{data: read(t, "sample-crc32.srt.xz"), err: serr}, 1<<20)
 		var got []byte
 		if err == nil {
 			got, err = io.ReadAll(r)
@@ -459,7 +460,7 @@ func TestDecode_ReadsNoFurtherThanTheDeclaredCompressedSize(t *testing.T) {
 	const streamHeader = 12
 	blockHeader := (int(src[streamHeader]) + 1) * 4
 	o := &oneByte{src: src}
-	r, err := xz.Decode(o, 1<<16)
+	r, err := xz.Decode(t.Context(), o, 1<<16)
 	if err == nil {
 		_, err = io.ReadAll(r)
 	}
@@ -483,7 +484,7 @@ func TestDecode_BytesBeforeAnInvalidChunkComeWithTheError(t *testing.T) {
 		t.Fatal("the LZMA2 data does not end with its end marker")
 	}
 	src[i+len(data)-1] = 0x03 // the end marker becomes a control byte LZMA2 does not define
-	r, err := xz.Decode(bytes.NewReader(src), 1<<16)
+	r, err := xz.Decode(t.Context(), bytes.NewReader(src), 1<<16)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -496,7 +497,7 @@ func TestDecode_BytesBeforeAnInvalidChunkComeWithTheError(t *testing.T) {
 // TestDecode_LimitVerdictIsACopy pins that a caller that changes the *LimitError it got reads the same verdict again.
 func TestDecode_LimitVerdictIsACopy(t *testing.T) {
 	t.Parallel()
-	r, err := xz.Decode(bytes.NewReader(read(t, "sample-dict24.srt.xz")), 16<<20)
+	r, err := xz.Decode(t.Context(), bytes.NewReader(read(t, "sample-dict24.srt.xz")), 16<<20)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -526,5 +527,26 @@ func TestDecode_DictionaryAnIntCannotHold(t *testing.T) {
 	_, err := decode(stream(t, []part{{fields, []byte("x")}}, nil, 0), math.MaxUint32)
 	if le, ok := errors.AsType[*unpack.LimitError](err); !ok || le.Limit != unpack.MaxDict || le.At != math.MaxInt {
 		t.Errorf("Decode = %v, want *LimitError{MaxDict, math.MaxInt}", err)
+	}
+}
+
+// TestDecode_StopsWhenCancelled pins that a cancelled context fails the next Read, though decoded output is still
+// buffered, and every Read after it.
+func TestDecode_StopsWhenCancelled(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	r, err := xz.Decode(ctx, bytes.NewReader(read(t, "sample-crc32.srt.xz")), 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	if n, err := r.Read(make([]byte, 16)); n == 0 || err != nil {
+		t.Fatalf("first Read = %d, %v; want data", n, err)
+	}
+	cancel()
+	for range 2 {
+		if n, err := r.Read(make([]byte, 16)); n != 0 || !errors.Is(err, context.Canceled) {
+			t.Errorf("Read after cancel = %d, %v; want 0, context.Canceled", n, err)
+		}
 	}
 }
