@@ -6,13 +6,13 @@ This page covers the `admit` package, an in-memory queue for an app that runs it
 
 A job moves through three calls:
 
-1. `Reserve` reserves the job. Only `Config.Coalesce` sees it: `Take`, `Wait` and `Cancel` do not, and nothing runs it.
+1. `Reserve` reserves the job. It counts toward `MaxQueued` unless `Exempt` marks it, and `Config.Coalesce` can join a later job to it, but `Take`, `Wait` and `Cancel` do not see it, and nothing runs it.
 2. The app commits what the job reads, such as a manifest entry or a database row.
 3. `Publish` makes the job runnable, or `Release` drops it without trace when the commit failed.
 
 `Enqueue` is `Reserve` and `Publish` in one call, for a job with nothing to commit first.
 
-The app then starts each published job with `Take`, in the order it chooses. `Take` marks the job running and hands over its context, and the `done` function it returns ends the job with the body's error. An app may hold several taken jobs at once.
+The app then starts each published job with `Take`, in the order it chooses. `Take` marks the job running and hands over its context. The `done` function it returns ends the job: `Cancelled` when `Cancel` came first, else `Failed` with the body's error, or `Done`. An app may hold several taken jobs at once.
 
 The payload is a type parameter, and the queue never logs it or puts it in an error. Nothing is stored. After a restart, the queue starts empty, and the app's own durable state decides what to queue again.
 
@@ -47,4 +47,4 @@ q, err := admit.New(admit.Config[syncJob]{
 
 ## Waiting for a job
 
-`Wait` blocks until a job ends, or answers `ctx.Err()` when its context ends first. A job that has already ended wins over a done context. An id never published, or ended and no longer kept, is `ErrUnknownJob`. `Config.Finished` sets how many ended jobs are kept, the newest. With zero, only a `Wait` that found the job before it ended gets its end.
+`Wait` blocks until a job ends. When its context ends first, it answers `ctx.Err()` unless the job has ended by the time it looks again, so a job that had already ended answers its view even with a done context. An id never published, or ended and no longer kept, is `ErrUnknownJob`. `Config.Finished` sets how many ended jobs are kept, the newest. With zero, only a `Wait` that found the job before it ended gets its end.

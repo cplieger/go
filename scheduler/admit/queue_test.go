@@ -35,6 +35,26 @@ func newQueue(t *testing.T, c admit.Config[string]) *admit.Queue[string] {
 	return q
 }
 
+// enqueue enqueues the new job j, failing the test on a refusal or a join.
+func enqueue(t *testing.T, q *admit.Queue[string], j string) admit.View[string] {
+	t.Helper()
+	v, joined, err := q.Enqueue(j)
+	if err != nil || joined || v.ID == "" {
+		t.Fatalf("Enqueue(%s) = %q joined %v %v, want a new job", j, v.ID, joined, err)
+	}
+	return v
+}
+
+// reserve reserves the new job j, failing the test on a refusal or a join.
+func reserve(t *testing.T, q *admit.Queue[string], j string) admit.ID {
+	t.Helper()
+	id, joined, wait, err := q.Reserve(j)
+	if err != nil || joined || wait != nil || id == "" {
+		t.Fatalf("Reserve(%s) = %q joined %v wait %v %v, want a new reservation", j, id, joined, wait != nil, err)
+	}
+	return id
+}
+
 // take takes the published job id, failing the test when Take refuses it.
 func take(t *testing.T, q *admit.Queue[string], id admit.ID) (context.Context, func(error)) {
 	t.Helper()
@@ -89,7 +109,7 @@ func TestAReservationIsUnseenUntilPublished(t *testing.T) {
 
 func TestReleaseDropsAReservationWithoutTrace(t *testing.T) {
 	q := newQueue(t, admit.Config[string]{MaxQueued: 1, Finished: 1})
-	held, _, _, _ := q.Reserve("held")
+	held := reserve(t, q, "held")
 	q.Release(held)
 	if v := q.Publish(held); v.ID != "" {
 		t.Errorf("Publish after Release = %+v, want the zero View", v)
@@ -129,7 +149,7 @@ func TestReserveJoinsByTheCallersRule(t *testing.T) {
 	})
 	t.Run("a running job is never joined", func(t *testing.T) {
 		q := newQueue(t, admit.Config[string]{Coalesce: executor})
-		v, _, _ := q.Enqueue("sync")
+		v := enqueue(t, q, "sync")
 		take(t, q, v.ID)
 		if got, joined, err := q.Enqueue("sync"); err != nil || joined || got.ID == "" || got.ID == v.ID {
 			t.Errorf("Enqueue = %q joined %v %v, want a new job beside the running one", got.ID, joined, err)
@@ -137,7 +157,7 @@ func TestReserveJoinsByTheCallersRule(t *testing.T) {
 	})
 	t.Run("toolbelt never joins a reserved job", func(t *testing.T) {
 		q := newQueue(t, admit.Config[string]{Coalesce: toolbelt})
-		held, _, _, _ := q.Reserve("reconcile")
+		held := reserve(t, q, "reconcile")
 		id, joined, wait, err := q.Reserve("reconcile")
 		if err != nil || joined || wait != nil || id == held {
 			t.Errorf("Reserve = %q joined %v wait %v %v, want a new reservation", id, joined, wait != nil, err)
@@ -146,7 +166,7 @@ func TestReserveJoinsByTheCallersRule(t *testing.T) {
 	for _, end := range []string{"published", "released"} {
 		t.Run("a reserved job answers a wait until "+end, func(t *testing.T) {
 			q := newQueue(t, admit.Config[string]{Coalesce: executor})
-			held, _, _, _ := q.Reserve("sync")
+			held := reserve(t, q, "sync")
 			id, joined, wait, err := q.Reserve("sync")
 			if err != nil || joined || wait == nil || id != held {
 				t.Fatalf("Reserve = %q joined %v wait %v %v, want %q and a wait", id, joined, wait != nil, err, held)
@@ -185,7 +205,7 @@ func TestEnqueueBehindAReservedJobAsksAgainWhenItSettles(t *testing.T) {
 		t.Run(end, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				q := newQueue(t, admit.Config[string]{Coalesce: executor})
-				held, _, _, _ := q.Reserve("sync")
+				held := reserve(t, q, "sync")
 				type answer struct {
 					v      admit.View[string]
 					joined bool
@@ -244,7 +264,7 @@ func TestMaxQueuedCountsReservationsAndSkipsExemptJobs(t *testing.T) {
 		t.Errorf("a job after one was taken = %v, want room: a running job is not queued", err)
 	}
 	joining := newQueue(t, admit.Config[string]{MaxQueued: 1, Coalesce: func(queued string, _ bool, arriving string) bool { return queued == arriving }})
-	held, _, _, _ := joining.Reserve("a")
+	held := reserve(t, joining, "a")
 	if id, _, wait, err := joining.Reserve("a"); err != nil || wait == nil || id != held {
 		t.Errorf("a join at capacity = %q wait %v %v, want the held job", id, wait != nil, err)
 	}
@@ -260,8 +280,8 @@ func TestMaxQueuedCountsReservationsAndSkipsExemptJobs(t *testing.T) {
 func TestCancel(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		q := newQueue(t, admit.Config[string]{Finished: 4})
-		run, _, _ := q.Enqueue("running")
-		queued, _, _ := q.Enqueue("queued")
+		run := enqueue(t, q, "running")
+		queued := enqueue(t, q, "queued")
 		ctx, done := take(t, q, run.ID)
 		if !q.Cancel(queued.ID) || !q.Cancel(run.ID) {
 			t.Fatal("Cancel did not find a queued or running job")
@@ -301,8 +321,8 @@ func TestCancel(t *testing.T) {
 
 func TestTake(t *testing.T) {
 	q := newQueue(t, admit.Config[string]{Finished: 3})
-	a, _, _ := q.Enqueue("a")
-	b, _, _ := q.Enqueue("b")
+	a := enqueue(t, q, "a")
+	b := enqueue(t, q, "b")
 	ctxA, doneA := take(t, q, a.ID)
 	ctxB, doneB := take(t, q, b.ID) // a Take caller may hold several running jobs
 	if _, _, err := q.Take(a.ID); !errors.Is(err, admit.ErrUnknownJob) {
@@ -318,11 +338,11 @@ func TestTake(t *testing.T) {
 	}
 	own := errors.New("own failure")
 	doneB(own)
-	if v, _ := q.Wait(t.Context(), a.ID); v.State != admit.Done || v.Err != nil || v.StartedAt.IsZero() || v.EndedAt.Before(v.StartedAt) {
-		t.Errorf("a = %s %v started %v ended %v, want done once", stateName(v.State), v.Err, v.StartedAt, v.EndedAt)
+	if v, err := q.Wait(t.Context(), a.ID); err != nil || v.State != admit.Done || v.Err != nil || v.StartedAt.IsZero() || v.EndedAt.Before(v.StartedAt) {
+		t.Errorf("a = %s %v (Wait %v) started %v ended %v, want done once", stateName(v.State), v.Err, err, v.StartedAt, v.EndedAt)
 	}
-	if v, _ := q.Wait(t.Context(), b.ID); v.State != admit.Failed || !errors.Is(v.Err, own) {
-		t.Errorf("b = %s %v, want failed with its error", stateName(v.State), v.Err)
+	if v, err := q.Wait(t.Context(), b.ID); err != nil || v.State != admit.Failed || !errors.Is(v.Err, own) {
+		t.Errorf("b = %s %v (Wait %v), want failed with its error", stateName(v.State), v.Err, err)
 	}
 	if _, _, err := q.Take("never"); !errors.Is(err, admit.ErrUnknownJob) {
 		t.Errorf("Take of an unknown id = %v, want ErrUnknownJob", err)
@@ -332,9 +352,9 @@ func TestTake(t *testing.T) {
 func TestWait(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		q := newQueue(t, admit.Config[string]{Finished: 2})
-		a, _, _ := q.Enqueue("a")
-		b, _, _ := q.Enqueue("b")
-		c, _, _ := q.Enqueue("c")
+		a := enqueue(t, q, "a")
+		b := enqueue(t, q, "b")
+		c := enqueue(t, q, "c")
 		waited := make(chan admit.View[string], 1)
 		go func() {
 			got, _ := q.Wait(t.Context(), a.ID)
@@ -379,7 +399,7 @@ func TestWait(t *testing.T) {
 func TestWaitWithNoFinishedKept(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		q := newQueue(t, admit.Config[string]{})
-		v, _, _ := q.Enqueue("a")
+		v := enqueue(t, q, "a")
 		waited := make(chan admit.View[string], 1)
 		go func() {
 			got, _ := q.Wait(t.Context(), v.ID)
@@ -411,14 +431,14 @@ func TestNewIDMustNotRepeatAHeldID(t *testing.T) {
 		next = admit.ID(state)
 		switch state {
 		case "reserved":
-			q.Reserve(state)
+			reserve(t, q, state)
 		case "queued":
-			q.Enqueue(state)
+			enqueue(t, q, state)
 		case "running":
-			q.Enqueue(state)
+			enqueue(t, q, state)
 			take(t, q, next)
 		case "ended":
-			q.Enqueue(state)
+			enqueue(t, q, state)
 			_, done := take(t, q, next)
 			done(nil)
 		}
@@ -444,14 +464,12 @@ func TestNewIDMustNotRepeatAHeldID(t *testing.T) {
 
 func TestIDs(t *testing.T) {
 	q := newQueue(t, admit.Config[string]{})
-	a, _, errA := q.Enqueue("a")
-	b, _, errB := q.Enqueue("b")
-	if errA != nil || errB != nil || a.ID == "" || b.ID == "" || a.ID == b.ID {
-		t.Errorf("default ids %q and %q (%v, %v), want two distinct ids", a.ID, b.ID, errA, errB)
+	if a, b := enqueue(t, q, "a"), enqueue(t, q, "b"); a.ID == b.ID {
+		t.Errorf("default ids %q and %q, want two distinct ids", a.ID, b.ID)
 	}
 	n := 0
 	q = newQueue(t, admit.Config[string]{NewID: func() admit.ID { n++; return admit.ID("tj-" + string(rune('0'+n))) }})
-	if v, _, _ := q.Enqueue("a"); v.ID != "tj-1" {
+	if v := enqueue(t, q, "a"); v.ID != "tj-1" {
 		t.Errorf("custom id %q, want tj-1", v.ID)
 	}
 }
@@ -461,9 +479,7 @@ func TestDefaultIDsDifferAcrossQueuesStartedInDistinctMilliseconds(t *testing.T)
 		first := newQueue(t, admit.Config[string]{})
 		time.Sleep(time.Millisecond)
 		second := newQueue(t, admit.Config[string]{})
-		a, _, _ := first.Enqueue("a")
-		b, _, _ := second.Enqueue("a")
-		if a.ID == b.ID {
+		if a, b := enqueue(t, first, "a"), enqueue(t, second, "a"); a.ID == b.ID {
 			t.Errorf("queues a millisecond apart answered the same first id %q", a.ID)
 		}
 	})

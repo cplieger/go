@@ -54,8 +54,8 @@ type View[J any] struct {
 var (
 	// ErrQueueFull refuses a job past Config.MaxQueued.
 	ErrQueueFull = errors.New("admit: queue is full")
-	// ErrUnknownJob answers an id that is not in the state a call needs:
-	// never published, already taken, or ended and no longer kept.
+	// ErrUnknownJob answers an id that is not in the state a call needs;
+	// [Queue.Take] and [Queue.Wait] each name the states they accept.
 	ErrUnknownJob = errors.New("admit: unknown job")
 )
 
@@ -124,13 +124,13 @@ func New[J any](c Config[J]) (*Queue[J], error) {
 	}, nil
 }
 
-// Reserve reserves j. Coalesce sees the reservation, but Take, Wait and
-// Cancel do not until Publish. When j joins a
-// published queued job, Reserve answers that job's id with joined true and
-// reserves nothing. When it joins a reserved one, it answers that id with
-// joined false and wait, closed once that job is published or released;
-// reserving nothing, the caller then asks again. It refuses with
-// ErrQueueFull.
+// Reserve reserves j. The reservation counts toward MaxQueued unless Exempt
+// marks it, and Coalesce can join a later job to it, but Take, Wait and
+// Cancel do not see it until Publish. When j joins a published queued job,
+// Reserve answers that job's id with joined true and reserves nothing. When
+// it joins a reserved one, it answers that id with joined false and wait,
+// closed once that job is published or released; reserving nothing, the
+// caller then asks again. It refuses with ErrQueueFull.
 func (q *Queue[J]) Reserve(j J) (id ID, joined bool, wait <-chan struct{}, err error) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
@@ -184,7 +184,7 @@ func (q *Queue[J]) fullLocked(j J) bool {
 func (q *Queue[J]) exempt(j J) bool { return q.cfg.Exempt != nil && q.cfg.Exempt(j) }
 
 // newIDLocked answers the next id. Only a Config.NewID can answer one the
-// queue holds: the default counter never repeats.
+// queue holds: the default counter repeats only after 2^64 ids.
 func (q *Queue[J]) newIDLocked() ID {
 	if q.cfg.NewID == nil {
 		q.seq++
@@ -282,9 +282,10 @@ func (q *Queue[J]) Cancel(id ID) bool {
 	return true
 }
 
-// Wait blocks until the job id ends and answers its last view, or ctx.Err()
-// when ctx ends first; a job that has ended wins over a done ctx. An id never
-// published, or ended and no longer kept, is ErrUnknownJob.
+// Wait blocks until the job id ends and answers its last view. When ctx ends
+// first, it answers ctx.Err() unless the job has ended by the time it looks
+// again, so a job that had already ended answers its view even with a done
+// ctx. An id never published, or ended and no longer kept, is ErrUnknownJob.
 func (q *Queue[J]) Wait(ctx context.Context, id ID) (View[J], error) {
 	q.mu.Lock()
 	e := q.findLocked(id)
@@ -307,10 +308,11 @@ func (q *Queue[J]) Wait(ctx context.Context, id ID) (View[J], error) {
 }
 
 // Take marks the published queued job id running, for a caller that orders
-// the queue itself, and hands over its context; done ends the job with its
-// body's error, and a later call does nothing. It takes only the queue's own
-// lock and calls nothing of the caller's, so a caller may call it while it
-// holds a lock of its own. An id that is not a published queued job is
+// the queue itself, and hands over its context. done ends the job: Cancelled
+// when a Cancel came first, whatever err is, else Failed on a non-nil err,
+// else Done; a later call does nothing. It takes only the queue's own lock
+// and calls nothing of the caller's, so a caller may call it while it holds
+// a lock of its own. An id that is not a published queued job is
 // ErrUnknownJob.
 func (q *Queue[J]) Take(id ID) (ctx context.Context, done func(err error), err error) {
 	ctx, cancel := context.WithCancel(context.Background())
