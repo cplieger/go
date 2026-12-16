@@ -497,7 +497,7 @@ The app's `TestMain` builds the binary and mints the credentials. An app with a 
 
 A test from outside meets the same router, checks and listener a client meets.
 
-- Rests on: the [OpenAPI Responses Object][oasResponses], which declares each status's answer, and Go's [`json.Unmarshal`][jsonUnmarshal] for what strict decoding does not check.
+- Rests on: the [OpenAPI Responses Object][oasResponses], which declares each status's answer, and the forms Go's `encoding/json` writes and reads ([`json.Unmarshal`][jsonUnmarshal]) for what strict decoding does not check.
 - API: none for the run against the built binary in this release. [`httpwiretest.Contract`][Contract] checks an in-process API's answers against its rows (13.3).
 
 ### 13.3 Run httpwire's checks on the app's table

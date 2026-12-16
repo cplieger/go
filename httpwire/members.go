@@ -4,10 +4,12 @@ import (
 	"cmp"
 	"encoding"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"maps"
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"unicode"
 )
 
@@ -30,12 +32,108 @@ type JSONField[S comparable] struct {
 	// Exported and Embedded are the field's own: an embedded field is
 	// declared by its type alone.
 	Exported, Embedded bool
-	// Marshals: the field's type, through one pointer, or a pointer to it
-	// has a MarshalJSON or MarshalText method, which writes the value's own
-	// form. Unmarshals: a pointer to that type has an UnmarshalJSON or
-	// UnmarshalText method, which reads it. A ",string" option does not
-	// apply on the side a method takes.
-	Marshals, Unmarshals bool
+	// Codecs is how encoding/json writes and reads the field's type,
+	// through one pointer: ClassifyJSON's answer for it.
+	Codecs JSONCodecs
+}
+
+// Codec is how encoding/json writes or reads a type on one side.
+type Codec uint8
+
+const (
+	// CodecKind is a side no method takes, so the type's kind does: a
+	// struct by its members, a list by its items and a scalar as itself,
+	// where a ",string" option quotes a boolean, number or string.
+	CodecKind Codec = iota
+	// CodecText is AppendText or MarshalText writing the type, or
+	// UnmarshalText reading it, as a JSON string.
+	CodecText
+	// CodecJSON is MarshalJSONTo or MarshalJSON writing the type, or
+	// UnmarshalJSONFrom or UnmarshalJSON reading it, in a form of its own.
+	CodecJSON
+)
+
+// Side is the way a JSON value travels: SideRead, a request the binder
+// decodes, or SideWrite, an answer encoding/json writes.
+type Side uint8
+
+const (
+	// SideRead is a request the binder decodes.
+	SideRead Side = iota
+	// SideWrite is an answer encoding/json writes.
+	SideWrite
+)
+
+// JSONCodecs is a type's codec on each side. WriteNeedsAddress: the method
+// that writes it is on its pointer receiver alone, which encoding/json
+// calls only for an addressable value, writing any other value by the
+// next form it has, so a value held where it is not addressable (a map
+// value, or a member or array item reached by value) is written two ways.
+type JSONCodecs struct {
+	Read, Write       Codec
+	WriteNeedsAddress bool
+}
+
+// On is c's codec on side.
+func (c JSONCodecs) On(side Side) Codec {
+	if side == SideWrite {
+		return c.Write
+	}
+	return c.Read
+}
+
+// JSONMethod names a method through which encoding/json writes or reads a
+// type, with the standard signature of its interface.
+type JSONMethod string
+
+// The methods, each with its interface's signature: json/v2's MarshalerTo
+// and UnmarshalerFrom, json's Marshaler and Unmarshaler, encoding's
+// TextAppender, TextMarshaler and TextUnmarshaler.
+const (
+	MethodMarshalJSONTo     JSONMethod = "MarshalJSONTo"
+	MethodMarshalJSON       JSONMethod = "MarshalJSON"
+	MethodAppendText        JSONMethod = "AppendText"
+	MethodMarshalText       JSONMethod = "MarshalText"
+	MethodUnmarshalJSONFrom JSONMethod = "UnmarshalJSONFrom"
+	MethodUnmarshalJSON     JSONMethod = "UnmarshalJSON"
+	MethodUnmarshalText     JSONMethod = "UnmarshalText"
+)
+
+// jsonMethodCodec is a method and the codec it gives its side.
+type jsonMethodCodec struct {
+	m JSONMethod
+	c Codec
+}
+
+// jsonWrites and jsonReads are each side's methods in the order the
+// default Go 1.27 encoding/json tries them.
+var (
+	jsonWrites = []jsonMethodCodec{{MethodMarshalJSONTo, CodecJSON}, {MethodMarshalJSON, CodecJSON}, {MethodAppendText, CodecText}, {MethodMarshalText, CodecText}}
+	jsonReads  = []jsonMethodCodec{{MethodUnmarshalJSONFrom, CodecJSON}, {MethodUnmarshalJSON, CodecJSON}, {MethodUnmarshalText, CodecText}}
+)
+
+// ClassifyJSON answers the codecs of the type named name in the package
+// at pkgPath ("" for an unnamed type) from has, which reports whether the
+// type's value has method m (onValue) and whether a pointer to it has m
+// (onPointer, true too when onValue). encoding/json reads into an
+// addressable value, so a pointer's method reads; a value it writes may
+// not be addressable, so only a value's method surely writes. json.Number
+// is CodecKind on both sides: its methods write and read a JSON number,
+// quoted under a ",string" option.
+func ClassifyJSON(pkgPath, name string, has func(m JSONMethod) (onValue, onPointer bool)) JSONCodecs {
+	if pkgPath == "encoding/json" && name == "Number" {
+		return JSONCodecs{}
+	}
+	pick := func(order []jsonMethodCodec, valueOnly bool) Codec {
+		for _, mc := range order {
+			if v, p := has(mc.m); v || p && !valueOnly {
+				return mc.c
+			}
+		}
+		return CodecKind
+	}
+	write := pick(jsonWrites, false)
+	return JSONCodecs{Read: pick(jsonReads, false), Write: write, WriteNeedsAddress: write != pick(jsonWrites, true)}
 }
 
 // JSONMember is a member of a struct as encoding/json reads and writes it.
@@ -53,15 +151,22 @@ type JSONMember struct {
 	// Omittable: an omitzero option, or omitempty on a kind it can find
 	// empty, which a struct never is and an array is only at length zero.
 	Omittable bool
-	// StringOption: the field has a ",string" option. Quoted: encoding/json
-	// writes the member inside a JSON string under it, a boolean, number or
-	// string under at most one pointer whose type has no marshaler.
-	// ReadQuoted: it reads the member from inside one, the same with no
-	// unmarshaler.
-	StringOption, Quoted, ReadQuoted bool
+	// StringOption: the field has a ",string" option. Quotable: the option
+	// applies to its kind, a boolean, number or string under at most one
+	// pointer. Codecs is its type's, through that pointer; QuotedOn says on
+	// which side the option quotes it.
+	StringOption, Quotable bool
+	Codecs                 JSONCodecs
 	// Pointer: the field's type is a pointer. ViaPointer: an embedded
 	// pointer promotes it, and encoding/json skips it when that is nil.
 	Pointer, ViaPointer bool
+}
+
+// QuotedOn reports whether encoding/json writes (SideWrite) or reads
+// (SideRead) m inside a JSON string: a quotable member under a ",string"
+// option, on a side no method of its type takes.
+func (m JSONMember) QuotedOn(side Side) bool {
+	return m.Quotable && m.Codecs.On(side) == CodecKind
 }
 
 // RequestOptional reports whether the binder lets a request leave m out:
@@ -96,7 +201,8 @@ func JSONMembers(t reflect.Type) map[string]JSONMember {
 // root is at depth 0, and the fields of a struct an unnamed field flattens
 // one deeper. An embedded struct with no json name flattens, and so does a
 // struct field whose tag has no json name and the embed option; an
-// unexported field is// skipped unless it embeds a struct. The shallowest field of a name is the
+// unexported field is
+// skipped unless it embeds a struct. The shallowest field of a name is the
 // member, a tagged one over untagged ones at its depth; two at that depth,
 // both tagged or both not, drop the name. A struct reached twice at one
 // depth gives each of its fields twice there, as two candidates. fields
@@ -185,11 +291,10 @@ func memberOf[S comparable](f JSONField[S], name, opts string) JSONMember {
 	}
 	m := JSONMember{
 		Name: cmp.Or(name, f.Name), Tagged: name != "", BadName: name != "" && !validJSONName(name),
-		StringOption: hasOption(opts, "string"), Pointer: f.Kind == reflect.Pointer,
+		StringOption: hasOption(opts, "string"), Pointer: f.Kind == reflect.Pointer, Codecs: f.Codecs,
 		Omittable: hasOption(opts, "omitzero") || hasOption(opts, "omitempty") && f.Kind != reflect.Struct && (f.Kind != reflect.Array || f.Len == 0),
 	}
-	m.Quoted = m.StringOption && quotableKind(kind) && !f.Marshals
-	m.ReadQuoted = m.StringOption && quotableKind(kind) && !f.Unmarshals
+	m.Quotable = m.StringOption && quotableKind(kind)
 	return m
 }
 
@@ -237,24 +342,39 @@ func reflectFields(t reflect.Type) []JSONField[reflect.Type] {
 		if target.Kind() == reflect.Struct && (jf.Kind != reflect.Pointer || f.Type.Name() == "") {
 			jf.Struct = target
 		}
-		jf.Marshals, jf.Unmarshals = implementsAny(target, marshalerTypes), implementsAny(target, unmarshalerTypes)
+		jf.Codecs = codecsOf(target)
 		out = append(out, jf)
 	}
 	return out
 }
 
-// marshalerTypes and unmarshalerTypes are the methods through which
-// encoding/json writes and reads a value's own form.
-var (
-	marshalerTypes   = []reflect.Type{reflect.TypeFor[json.Marshaler](), reflect.TypeFor[encoding.TextMarshaler]()}
-	unmarshalerTypes = []reflect.Type{reflect.TypeFor[json.Unmarshaler](), reflect.TypeFor[encoding.TextUnmarshaler]()}
-)
+// jsonMethodTypes is each JSONMethod's interface.
+var jsonMethodTypes = map[JSONMethod]reflect.Type{
+	MethodMarshalJSONTo:     reflect.TypeFor[jsonv2.MarshalerTo](),
+	MethodMarshalJSON:       reflect.TypeFor[json.Marshaler](),
+	MethodAppendText:        reflect.TypeFor[encoding.TextAppender](),
+	MethodMarshalText:       reflect.TypeFor[encoding.TextMarshaler](),
+	MethodUnmarshalJSONFrom: reflect.TypeFor[jsonv2.UnmarshalerFrom](),
+	MethodUnmarshalJSON:     reflect.TypeFor[json.Unmarshaler](),
+	MethodUnmarshalText:     reflect.TypeFor[encoding.TextUnmarshaler](),
+}
 
-// implementsAny reports whether t or a pointer to it implements one of is.
-func implementsAny(t reflect.Type, is []reflect.Type) bool {
-	return slices.ContainsFunc(is, func(i reflect.Type) bool {
-		return t.Implements(i) || reflect.PointerTo(t).Implements(i)
+// codecs holds codecsOf's answer for each type it has classified.
+var codecs sync.Map
+
+// codecsOf is how encoding/json writes and reads t.
+func codecsOf(t reflect.Type) JSONCodecs {
+	if v, ok := codecs.Load(t); ok {
+		if c, ok := v.(JSONCodecs); ok {
+			return c
+		}
+	}
+	c := ClassifyJSON(t.PkgPath(), t.Name(), func(m JSONMethod) (onValue, onPointer bool) {
+		i := jsonMethodTypes[m]
+		return t.Implements(i), reflect.PointerTo(t).Implements(i)
 	})
+	codecs.Store(t, c)
+	return c
 }
 
 // quotableKind reports whether encoding/json's ",string" option applies to

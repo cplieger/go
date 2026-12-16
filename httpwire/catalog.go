@@ -1,9 +1,11 @@
 package httpwire
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -380,6 +382,11 @@ func checkSpec(code errcode.Code, s Spec) error {
 	if err := checkLine(s.Remediation); err != nil {
 		return fmt.Errorf("httpwire: code %q: %w", code, err)
 	}
+	if s.Detail != nil {
+		if ps := answerProblems(s.Detail, map[reflect.Type]bool{}); len(ps) > 0 {
+			return fmt.Errorf("httpwire: code %q: detail: %s", code, ps[0])
+		}
+	}
 	return checkDelay(code, s)
 }
 
@@ -563,7 +570,9 @@ func (c *Catalog) encodeDetail(e *Error) (detail json.RawMessage, problem string
 	case got != want:
 		return nil, fmt.Sprintf("the detail is a %s, not the code's %s", got, want)
 	}
-	b, err := json.Marshal(e.Detail)
+	var buf bytes.Buffer
+	err := jsonv2.MarshalWrite(&buf, e.Detail, answerOptions)
+	b := buf.Bytes()
 	if err != nil {
 		return nil, fmt.Sprintf("the detail does not encode (%T)", err)
 	}

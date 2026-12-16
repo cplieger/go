@@ -164,8 +164,8 @@ func (s *setSorter) holdsSet(t reflect.Type) bool {
 	}
 	s.reaches[t] = false
 	r := false
-	if !ownsJSON(t) {
-		r = isSet(t) || slices.ContainsFunc(reached(t), s.holdsSet)
+	if codecsOf(t).Read == CodecKind {
+		r = isSet(t) || slices.ContainsFunc(reached(t, SideRead), s.holdsSet)
 	}
 	s.reaches[t] = r
 	return r

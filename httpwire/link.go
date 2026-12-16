@@ -35,7 +35,7 @@ func init() {
 		if f := wireJSON(body, t); f != nil {
 			refused = append(refused, *f)
 		} else {
-			_, refused, _ = decodeAs(t, body, true)
+			_, refused, _ = decodeAs(t, body, SideWrite)
 		}
 		out := make([]string, len(refused))
 		for i, f := range refused {

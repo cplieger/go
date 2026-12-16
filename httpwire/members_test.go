@@ -275,15 +275,21 @@ func (s *selfDecoded) UnmarshalJSON(b []byte) error {
 }
 
 // Derive refuses a request type with a member encoding/json cannot read
-// back as it writes it.
+// back as it writes it, and an answer type with a field encoding/json
+// writes two ways; a request's tagged unexported pointer embed, which
+// decoding cannot allocate, is no answer's problem.
 func TestDeriveRefusesAMemberEncodingJSONCannotReadBack(t *testing.T) {
 	for name, tc := range map[string]struct {
 		typ  reflect.Type
 		want string
+		// inAnswer: the answer check writes the shape two ways too; it
+		// decodes no answer into its Go type, so an embed only decoding
+		// cannot allocate is taken there.
+		inAnswer bool
 	}{
-		"a tagged unexported pointer embed": {reflect.TypeFor[taggedPrivatePointer](), `member "inner"`},
-		"a map under the embed option":      {reflect.TypeFor[embedFallback](), "field Rest"},
-		"a map the winning member hides":    {reflect.TypeFor[hiddenFallback](), "field Rest"},
+		"a tagged unexported pointer embed": {reflect.TypeFor[taggedPrivatePointer](), `member "inner"`, false},
+		"a map under the embed option":      {reflect.TypeFor[embedFallback](), "field Rest", true},
+		"a map the winning member hides":    {reflect.TypeFor[hiddenFallback](), "field Rest", true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			tb := fixtureTable(t)
@@ -293,8 +299,9 @@ func TestDeriveRefusesAMemberEncodingJSONCannotReadBack(t *testing.T) {
 			}
 			tb = fixtureTable(t)
 			row(tb, "jobs.get").Response = tc.typ
-			if _, err := httpwire.Derive(described(tb), guardCodes); err == nil || !strings.Contains(err.Error(), tc.want) {
-				t.Errorf("Derive = %v, want %s refused in an answer", err, tc.want)
+			_, err := httpwire.Derive(described(tb), guardCodes)
+			if refused := err != nil && strings.Contains(err.Error(), tc.want); refused != tc.inAnswer {
+				t.Errorf("Derive = %v, want %s refused in an answer: %v", err, tc.want, tc.inAnswer)
 			}
 		})
 	}
@@ -343,6 +350,9 @@ type memberFacts struct {
 	*PromotedBase
 }
 
+// textBoth is the codecs of a type that writes and reads its own text.
+var textBoth = httpwire.JSONCodecs{Read: httpwire.CodecText, Write: httpwire.CodecText}
+
 // JSONMembers reads each member's facts from its field: its path, its omit
 // option where it applies, its ",string" option and whether it applies, a
 // pointer and an embedded pointer promoting it.
@@ -354,11 +364,11 @@ func TestJSONMembersReadEachField(t *testing.T) {
 		"zero":     {Name: "zero", Path: []int{3}, Tagged: true, Omittable: true},
 		"no_array": {Name: "no_array", Path: []int{4}, Tagged: true, Omittable: true},
 		"array":    {Name: "array", Path: []int{5}, Tagged: true},
-		"count":    {Name: "count", Path: []int{6}, Tagged: true, StringOption: true, Quoted: true, ReadQuoted: true, Pointer: true},
+		"count":    {Name: "count", Path: []int{6}, Tagged: true, StringOption: true, Quotable: true, Pointer: true},
 		"tags":     {Name: "tags", Path: []int{7}, Tagged: true, StringOption: true},
-		"word":     {Name: "word", Path: []int{8}, Tagged: true, StringOption: true},
-		"digits":   {Name: "digits", Path: []int{9}, Tagged: true, StringOption: true, ReadQuoted: true},
-		"reads":    {Name: "reads", Path: []int{10}, Tagged: true, StringOption: true, Quoted: true},
+		"word":     {Name: "word", Path: []int{8}, Tagged: true, StringOption: true, Quotable: true, Codecs: textBoth},
+		"digits":   {Name: "digits", Path: []int{9}, Tagged: true, StringOption: true, Quotable: true, Codecs: httpwire.JSONCodecs{Write: httpwire.CodecText}},
+		"reads":    {Name: "reads", Path: []int{10}, Tagged: true, StringOption: true, Quotable: true, Codecs: httpwire.JSONCodecs{Read: httpwire.CodecText}},
 		"id":       {Name: "id", Path: []int{11, 0}, Tagged: true, ViaPointer: true},
 		"name":     {Name: "name", Path: []int{11, 1}, Tagged: true, ViaPointer: true},
 	}
@@ -371,6 +381,13 @@ func TestJSONMembersReadEachField(t *testing.T) {
 	} {
 		if m := got[name]; m.RequestOptional() != tc.request || m.AnswerOptional() != tc.answer {
 			t.Errorf("%s: RequestOptional %v, AnswerOptional %v, want %v, %v", name, m.RequestOptional(), m.AnswerOptional(), tc.request, tc.answer)
+		}
+	}
+	for name, tc := range map[string]struct{ read, write bool }{
+		"count": {true, true}, "tags": {false, false}, "word": {false, false}, "digits": {true, false}, "reads": {false, true},
+	} {
+		if m := got[name]; m.QuotedOn(httpwire.SideRead) != tc.read || m.QuotedOn(httpwire.SideWrite) != tc.write {
+			t.Errorf("%s: QuotedOn read %v, write %v, want %v, %v", name, m.QuotedOn(httpwire.SideRead), m.QuotedOn(httpwire.SideWrite), tc.read, tc.write)
 		}
 	}
 	if httpwire.JSONMembers(reflect.TypeFor[int]()) != nil {
@@ -391,13 +408,13 @@ func TestSelectJSONTakesAnyHandle(t *testing.T) {
 		},
 		"a": {{Name: "X", Exported: true, Kind: reflect.Int}, {Name: "W", Exported: true, Kind: reflect.Bool}},
 		"b": {{Name: "X", Exported: true, Kind: reflect.Int}},
-		"c": {{Name: "V", Tag: `json:"v,string"`, Exported: true, Kind: reflect.Bool, Marshals: true, Unmarshals: true}},
+		"c": {{Name: "V", Tag: `json:"v,string"`, Exported: true, Kind: reflect.Bool, Codecs: textBoth}},
 	}
 	members, ambiguous := httpwire.SelectJSON("root", func(s string) []httpwire.JSONField[string] { return structs[s] })
 	want := []httpwire.JSONMember{
 		{Name: "W", Path: []int{0, 1}},
 		{Name: "y", Path: []int{2}, Tagged: true, Omittable: true},
-		{Name: "v", Path: []int{3, 0}, Tagged: true, StringOption: true},
+		{Name: "v", Path: []int{3, 0}, Tagged: true, StringOption: true, Quotable: true, Codecs: textBoth},
 		{Name: "d", Path: []int{4}, Tagged: true},
 	}
 	if !reflect.DeepEqual(members, want) || !slices.Equal(ambiguous, []string{"X"}) {

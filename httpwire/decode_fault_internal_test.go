@@ -73,7 +73,7 @@ func TestJSONErrorPathIsTheFaultPath(t *testing.T) {
 		if got := jsonErrorPath(err, ty); got != want.path {
 			t.Errorf("%s: jsonErrorPath %q, want %q", body, got, want.path)
 		}
-		_, refused, _ := decodeAs(ty, []byte(body), false)
+		_, refused, _ := decodeAs(ty, []byte(body), SideRead)
 		malformed := slices.IndexFunc(refused, func(f errcode.Field) bool { return f.Code == errcode.FieldMalformed })
 		if malformed < 0 || refused[malformed].Path != want.field {
 			t.Errorf("%s: refused %v, want %q malformed", body, refused, want.field)

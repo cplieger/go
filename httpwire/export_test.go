@@ -49,14 +49,14 @@ func ParseIdempotencyKey(v string) (string, bool) {
 // CheckBodyAs answers the refusals the binder's typed stage finds in body
 // for a request of type t.
 func CheckBodyAs(t reflect.Type, body []byte) []errcode.Field {
-	_, refused, _ := decodeAs(t, body, false)
+	_, refused, _ := decodeAs(t, body, SideRead)
 	return refused
 }
 
-// CheckAnswerAs answers the refusals the open walk an answer is read with
-// finds in body for type t.
+// CheckAnswerAs answers the refusals the answer check finds in body, held
+// to the form encoding/json writes for type t.
 func CheckAnswerAs(t reflect.Type, body []byte) []errcode.Field {
-	_, refused, _ := decodeAs(t, body, true)
+	_, refused, _ := decodeAs(t, body, SideWrite)
 	return refused
 }
 
@@ -67,7 +67,7 @@ func RequestTypeProblems(t reflect.Type) []string { return refusalProblems(t, ma
 // DecodeBodyAs answers the value the binder's typed stage decodes from body
 // for a request of type t, or its refusals.
 func DecodeBodyAs(t reflect.Type, body []byte) (any, []errcode.Field) {
-	v, refused, _ := decodeAs(t, body, false)
+	v, refused, _ := decodeAs(t, body, SideRead)
 	return v, refused
 }
 

@@ -553,7 +553,7 @@ func (c *tableChecker) textParts(ep *Endpoint, at string) {
 	answers := map[reflect.Type]bool{}
 	for _, t := range append([]reflect.Type{ep.Response}, successTypes(ep)...) {
 		if t != nil {
-			c.failEach(at+": ", answerRangeProblems(t, answers))
+			c.failEach(at+": ", answerProblems(t, answers))
 		}
 	}
 }
@@ -567,7 +567,7 @@ func (c *tableChecker) refusalCodes(ep *Endpoint, at string) {
 		if t == nil {
 			continue
 		}
-		c.failEach(at+": ", typeProblems(t, seen, func(t reflect.Type) []string {
+		c.failEach(at+": ", typeProblems(t, SideRead, seen, func(t reflect.Type) []string {
 			r, ok := methodOf[refuser](t)
 			if !ok {
 				return nil

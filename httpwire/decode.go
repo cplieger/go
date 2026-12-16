@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"encoding"
+	"encoding/base64"
 	"encoding/json"
 	"encoding/json/jsontext"
 	"errors"
@@ -358,7 +359,7 @@ func wireJSON(b []byte, t reflect.Type) *errcode.Field {
 // bound methods. The decoder's own error stays in a DEBUG line, since its
 // text names Go types.
 func (a *API) decodeBody(ctx context.Context, b []byte, ep *Endpoint) (any, *Error) {
-	v, refused, err := decodeAs(ep.Request, b, false)
+	v, refused, err := decodeAs(ep.Request, b, SideRead)
 	if len(refused) > 0 {
 		if err != nil {
 			a.log().DebugContext(ctx, "httpwire: a request body did not decode", "row", ep.Name, "error_type", errType(err))
@@ -368,14 +369,18 @@ func (a *API) decodeBody(ctx context.Context, b []byte, ep *Endpoint) (any, *Err
 	return v, nil
 }
 
-// decodeAs decodes b, one JSON value, into a new t and holds it to t's
-// types, answering the value or every refusal, with encoding/json's own
-// error. An open walk admits members t lacks and leaves a pointer member
-// optional only under an omit option, as an answer is read.
-func decodeAs(t reflect.Type, b []byte, open bool) (v any, refused []errcode.Field, err error) {
+// decodeAs holds b, one JSON value, to t's types on side. On SideRead it
+// decodes b into a new t, answering the value or every refusal, with
+// encoding/json's own error. On SideWrite it decodes no t: it holds b to
+// the form encoding/json writes for t, admitting members t lacks, decoding
+// only a member whose type also reads its own form, and answering a nil
+// value or every refusal.
+func decodeAs(t reflect.Type, b []byte, side Side) (v any, refused []errcode.Field, err error) {
 	ptr := reflect.New(t)
-	err = json.Unmarshal(b, ptr.Interface())
-	w := boundWalk{refusals: map[string]errcode.Code{}, open: open, own: err != nil}
+	if side == SideRead {
+		err = json.Unmarshal(b, ptr.Interface())
+	}
+	w := boundWalk{refusals: map[string]errcode.Code{}, side: side, own: err != nil}
 	if !w.walk(t, b) {
 		// The walk read no value of b; encoding/json's error alone answers,
 		// and a body it accepted is refused rather than left unchecked.
@@ -388,6 +393,9 @@ func decodeAs(t reflect.Type, b []byte, open bool) (v any, refused []errcode.Fie
 	if len(w.out) > 0 {
 		w.applyRefusals()
 		return nil, w.out, err
+	}
+	if side == SideWrite {
+		return nil, nil, nil
 	}
 	(&setSorter{reaches: map[reflect.Type]bool{}}).sort(ptr.Elem())
 	return ptr.Elem().Interface(), nil, nil
@@ -518,7 +526,7 @@ func typedPath(t reflect.Type, tokens []string, isList func(level int) bool) str
 }
 
 // reachable is t with its pointers removed, or nil where a path cannot
-// follow it: nil, an interface or a type decoding its own JSON.
+// follow it: nil, an interface or a type that reads its own JSON form.
 func reachable(t reflect.Type) reflect.Type {
 	if t == nil {
 		return nil
@@ -527,7 +535,7 @@ func reachable(t reflect.Type) reflect.Type {
 	if elem, ok := nullElem(t); ok {
 		return reachable(elem)
 	}
-	if t.Kind() == reflect.Interface || reflect.PointerTo(t).Implements(jsonUnmarshalerType) {
+	if t.Kind() == reflect.Interface || codecsOf(t).Read == CodecJSON {
 		return nil
 	}
 	return t
@@ -563,13 +571,16 @@ func memberType(t reflect.Type, name string) reflect.Type {
 	return m.t
 }
 
-// boundWalk reads a body's JSON tokens against the Go types it decodes
-// into: each member a struct declares, by its exact name, present unless
-// optional and null only where Go holds nil off a request's pointer member,
-// each union's case, each own decoder's verdict, and the bound and Values
-// methods. It notes the Refusal code each path's type names. It reads the
-// JSON text, so a TextUnmarshaler's bound is held on the text it parses, and
-// it holds no decoded copy of the body.
+// boundWalk reads a body's JSON tokens against the Go types of its side:
+// on SideRead the types it decodes into, through the methods that read
+// them, and on SideWrite the form encoding/json writes for them, through
+// the methods that write them. It holds each member a struct declares, by
+// its exact name, present unless optional and null only where Go holds nil
+// off a request's pointer member, each union's case, each own decoder's
+// verdict on SideRead, and the bound and Values methods. It notes the
+// Refusal code each path's type names. It reads the JSON text, so a text
+// type's bound is held on its text, and it holds no decoded copy of the
+// body.
 type boundWalk struct {
 	err      error
 	refusals map[string]errcode.Code
@@ -581,7 +592,9 @@ type boundWalk struct {
 	fields []errcode.Field
 	out    []errcode.Field
 	segs   []segment
-	open   bool
+	// side is the side b crosses: SideRead holds a request to the methods
+	// that read each type, SideWrite an answer to those that write it.
+	side Side
 	// own runs each own JSON decoder the walk meets: encoding/json ran
 	// every one it reached, so only its failure, which names no path, or a
 	// union case it never decoded needs them run again.
@@ -726,13 +739,23 @@ func (w *boundWalk) applyRefusals() {
 	}
 }
 
+// codec is t's codec on the walk's side.
+func (w *boundWalk) codec(t reflect.Type) Codec { return codecsOf(t).On(w.side) }
+
 func (w *boundWalk) value(t reflect.Type, path string) {
 	kind := w.peek()
-	if kind == 'n' && !nilable(t) && !ownsJSON(t) {
+	if kind == 'n' && !nilable(t) && w.codec(t) != CodecJSON {
 		// encoding/json leaves a zero value for null, skipping every
 		// required member below it.
 		w.add(path, errcode.FieldRequired)
 		w.skip()
+		return
+	}
+	if kind == 'n' && t.Kind() == reflect.Pointer {
+		// encoding/json writes a nil pointer as null and reads null into
+		// one as nil, calling no method of the type it points to.
+		w.skip()
+		w.null(deref(t), path)
 		return
 	}
 	t = deref(t)
@@ -747,13 +770,13 @@ func (w *boundWalk) value(t reflect.Type, path string) {
 	if r, ok := methodOf[refuser](t); ok {
 		w.refusals[path] = errcode.Code(r.Refusal())
 	}
-	switch {
-	case ownsJSON(t):
+	switch c := w.codec(t); {
+	case c == CodecJSON:
 		w.ownJSON(t, path)
 	case kind == 'n':
 		w.skip()
 		w.null(t, path)
-	case isTextType(t):
+	case c == CodecText:
 		w.text(t, kind, path)
 	case t == jsonNumberType:
 		w.number(kind, path)
@@ -772,6 +795,8 @@ func (w *boundWalk) typed(t reflect.Type, kind jsontext.Kind, path string) {
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64, reflect.Uint, reflect.Uint8, reflect.Uint16,
 		reflect.Uint32, reflect.Uint64:
 		w.integer(t, path)
+	case reflect.Float32, reflect.Float64:
+		w.float(t, path)
 	case reflect.Slice, reflect.Array:
 		w.list(t, path)
 	case reflect.Map:
@@ -783,8 +808,6 @@ func (w *boundWalk) typed(t reflect.Type, kind jsontext.Kind, path string) {
 	}
 }
 
-func ownsJSON(t reflect.Type) bool { return reflect.PointerTo(t).Implements(jsonUnmarshalerType) }
-
 // kindFits reports whether a JSON value of kind is one t reads, as a union
 // case's json.RawMessage member need not be.
 func kindFits(t reflect.Type, kind jsontext.Kind) bool {
@@ -793,6 +816,8 @@ func kindFits(t reflect.Type, kind jsontext.Kind) bool {
 		return kind == '"'
 	case reflect.Bool:
 		return kind == 't' || kind == 'f'
+	case reflect.Float32, reflect.Float64:
+		return kind == '0'
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64, reflect.Uint, reflect.Uint8, reflect.Uint16,
 		reflect.Uint32, reflect.Uint64:
 		return kind == '0'
@@ -810,16 +835,22 @@ func kindFits(t reflect.Type, kind jsontext.Kind) bool {
 	}
 }
 
-// ownJSON runs t's own JSON decoder on the value when w.own, since
-// encoding/json reports its refusal without a path; else it skips it.
+// ownJSON holds a value whose type has its own form. On SideRead it runs
+// the type's decoder when w.own, since encoding/json reports its refusal
+// without a path. On SideWrite a type that also reads its own form is
+// held to that reader, which defines the form (time.Time's RFC 3339
+// text); one that only writes its JSON is held to the JSON grammar alone.
 func (w *boundWalk) ownJSON(t reflect.Type, path string) {
-	if !w.own {
+	check := w.own
+	if w.side == SideWrite {
+		check = codecsOf(t).Read == CodecJSON
+	}
+	if !check {
 		w.skip()
 		return
 	}
 	b := w.readValue()
-	u, _ := reflect.TypeAssert[json.Unmarshaler](reflect.New(t))
-	if w.err == nil && u.UnmarshalJSON(b) != nil {
+	if w.err == nil && json.Unmarshal(b, reflect.New(t).Interface()) != nil {
 		w.add(path, errcode.FieldMalformed)
 	}
 }
@@ -843,7 +874,8 @@ func (w *boundWalk) text(t reflect.Type, kind jsontext.Kind, path string) {
 	tok := w.read()
 	b, bounded := methodOf[byteBound](t)
 	e, listed := methodOf[enumerated](t)
-	if w.err != nil || !bounded && !listed && !isTextType(t) {
+	text := w.codec(t) == CodecText
+	if w.err != nil || !bounded && !listed && !text {
 		return
 	}
 	s := tok.String()
@@ -857,15 +889,48 @@ func (w *boundWalk) text(t reflect.Type, kind jsontext.Kind, path string) {
 		w.add(path, errcode.FieldEnum)
 		return
 	}
+	// A text type that reads its own text is held to that reader on both
+	// sides, as ownJSON holds a JSON form.
+	if !text || codecsOf(t).Read != CodecText {
+		return
+	}
 	if u, ok := reflect.TypeAssert[encoding.TextUnmarshaler](reflect.New(t)); ok && u.UnmarshalText([]byte(s)) != nil {
 		w.add(path, errcode.FieldMalformed)
 	}
 }
 
+// bytes holds a byte slice's JSON string to base64 text, the form
+// encoding/json writes and reads.
+func (w *boundWalk) bytes(path string) {
+	tok := w.read()
+	if _, err := base64.StdEncoding.DecodeString(tok.String()); w.err == nil && err != nil {
+		w.add(path, errcode.FieldMalformed)
+	}
+}
+
+// integer holds an integer's JSON number to t's range. encoding/json
+// refuses a fraction or an exponent on SideRead; on SideWrite the walk
+// does, as encoding/json never writes one.
 func (w *boundWalk) integer(t reflect.Type, path string) {
 	tok := w.read()
-	if w.err == nil {
+	switch {
+	case w.err != nil:
+	case w.side == SideWrite && !isDecimalInteger(tok.String()):
+		w.add(path, errcode.FieldMalformed)
+	default:
 		w.integerText(t, tok.String(), path)
+	}
+}
+
+// float holds a float's JSON number to t's size on SideWrite, as
+// encoding/json does on SideRead.
+func (w *boundWalk) float(t reflect.Type, path string) {
+	tok := w.read()
+	if w.err != nil || w.side == SideRead {
+		return
+	}
+	if _, err := strconv.ParseFloat(tok.String(), t.Bits()); err != nil {
+		w.add(path, errcode.FieldMalformed)
 	}
 }
 
@@ -899,10 +964,12 @@ func kindBounds(t reflect.Type) (lo, hi *big.Int) {
 	return big.NewInt(-1 << (t.Bits() - 1)), big.NewInt(1<<(t.Bits()-1) - 1)
 }
 
-// list walks an array's items, its Count refusal ahead of theirs.
+// list walks an array's items, its Count refusal ahead of theirs: a
+// byte slice's base64 text, and on SideWrite an array's every item, which
+// encoding/json writes.
 func (w *boundWalk) list(t reflect.Type, path string) {
 	if t.Kind() == reflect.Slice && t.Elem().Kind() == reflect.Uint8 {
-		w.skip()
+		w.bytes(path)
 		return
 	}
 	w.read()
@@ -923,6 +990,9 @@ func (w *boundWalk) list(t reflect.Type, path string) {
 		members[jsonMemberText(t.Elem(), raw)] = true
 	}
 	w.read()
+	if t.Kind() == reflect.Array && w.side == SideWrite && n != t.Len() {
+		w.add(path, errcode.FieldMalformed)
+	}
 	if set {
 		n = len(members)
 	}
@@ -935,8 +1005,8 @@ func (w *boundWalk) list(t reflect.Type, path string) {
 }
 
 // object walks struct t's members by their exact JSON name, an embedded
-// struct's as t's own, refusing a member the struct lacks, since
-// encoding/json would match it without case, unless the walk is open.
+// struct's as t's own, refusing a member the struct lacks on SideRead,
+// since encoding/json would match it without case.
 func (w *boundWalk) object(t reflect.Type, path string) {
 	members := w.membersOf(t)
 	if u, ok := methodOf[unioned](t); ok {
@@ -954,7 +1024,7 @@ func (w *boundWalk) object(t reflect.Type, path string) {
 			w.member(f, memberPath(path, name))
 		} else {
 			group = 0
-			if !w.open {
+			if w.side == SideRead {
 				w.add(memberPath(path, name), errcode.FieldUnknown)
 			}
 			w.skip()
@@ -1005,7 +1075,7 @@ func (w *boundWalk) union(u unioned, members map[string]jsonMember, path string)
 		case m.name == tag || inCase:
 		case known:
 			w.add(memberPath(path, m.name), errcode.FieldUnion)
-		case !w.open:
+		case w.side == SideRead:
 			w.add(memberPath(path, m.name), errcode.FieldUnknown)
 		}
 	}
@@ -1043,12 +1113,12 @@ func (w *boundWalk) register(f jsonMember, at string) {
 	}
 }
 
-// absent refuses f left out unless a request may leave it out, or the walk
-// is open and an answer may.
+// absent refuses f left out unless a request may leave it out, or on
+// SideWrite an answer may.
 func (w *boundWalk) absent(f jsonMember, at string) {
 	w.register(f, at)
 	optional := f.RequestOptional()
-	if w.open {
+	if w.side == SideWrite {
 		optional = f.AnswerOptional()
 	}
 	if !optional {
@@ -1056,22 +1126,19 @@ func (w *boundWalk) absent(f jsonMember, at string) {
 	}
 }
 
-// member walks f's value, a ",string" one read inside its string, after
-// refusing a null f does not take. A request's pointer member is
-// omit-only, since encoding/json reads its null as absent, except a *Null,
-// whose null and absence mean the same; a member whose type decodes itself
-// is handed its null.
+// member walks f's value, a ",string" one inside its string on a side
+// that quotes it, after refusing a null f does not take. A request's
+// pointer member is omit-only, since encoding/json reads its null as
+// absent, except a *Null, whose null and absence mean the same; a member
+// whose type has its own form on the side may be null.
 func (w *boundWalk) member(f jsonMember, at string) {
 	w.register(f, at)
-	kind, quoted := w.peek(), f.ReadQuoted
-	if w.open {
-		quoted = f.Quoted
-	}
+	kind, quoted := w.peek(), f.QuotedOn(w.side)
 	switch {
-	case kind == 'n' && f.Pointer && !w.open && !isNull(deref(f.t)):
+	case kind == 'n' && f.Pointer && w.side == SideRead && !isNull(deref(f.t)):
 		w.add(at, errcode.FieldMalformed)
 		w.skip()
-	case kind == 'n' && !nilable(f.t) && !ownsJSON(f.t):
+	case kind == 'n' && !nilable(f.t) && w.codec(f.t) != CodecJSON:
 		w.add(at, errcode.FieldRequired)
 		w.skip()
 	case kind == 'n' || !quoted:
@@ -1173,6 +1240,8 @@ func (w *boundWalk) mapMembers(t reflect.Type, path string) {
 // answers its integer, true, once it names one.
 func (w *boundWalk) mapKey(kt reflect.Type, k, at string) (string, bool) {
 	switch {
+	case textKey(kt, w.side):
+		return "", false
 	case isIntegerKind(kt) || isUnsignedKind(kt):
 	case kt.Kind() == reflect.String:
 		if e, ok := methodOf[enumerated](kt); ok && !slices.Contains(e.Values(), k) {
@@ -1190,6 +1259,17 @@ func (w *boundWalk) mapKey(kt reflect.Type, k, at string) (string, bool) {
 	}
 	w.integerText(kt, k, at)
 	return n.String(), true
+}
+
+// textKey reports whether encoding/json carries a map key of type kt on
+// side through a text method, whose text the walk does not read: it
+// writes a string key as itself and any other through AppendText or
+// MarshalText, and reads any key through UnmarshalText first.
+func textKey(kt reflect.Type, side Side) bool {
+	if side == SideRead {
+		return reflect.PointerTo(kt).Implements(jsonMethodTypes[MethodUnmarshalText])
+	}
+	return kt.Kind() != reflect.String && (kt.Implements(jsonMethodTypes[MethodAppendText]) || kt.Implements(jsonMethodTypes[MethodMarshalText]))
 }
 
 // jsonMembers is struct t's members by name, as SelectJSON selects them,
@@ -1216,15 +1296,16 @@ func (w *boundWalk) number(kind jsontext.Kind, path string) {
 	w.skip()
 }
 
-// decodeProblem names a field of struct t encoding/json cannot read back
-// as it writes it: an exported field of t or of a struct it flattens with
-// no json name and the embed option on a type that is no struct, which the
-// default Go 1.27 build reads as the struct's unknown members (a map or a
-// jsontext.Value) or refuses, and a member that is a tagged embedded
-// pointer to an unexported struct, which decoding cannot allocate. A type
-// that decodes itself is left to its decoder.
-func decodeProblem(t reflect.Type) string {
-	if t.Kind() != reflect.Struct || ownsJSON(t) {
+// decodeProblem names a field of struct t encoding/json cannot carry on
+// side as it does on the other: an exported field of t or of a struct it
+// flattens with no json name and the embed option on a type that is no
+// struct, which the default Go 1.27 build carries as the struct's unknown
+// members (a map or a jsontext.Value) or refuses, and on SideRead a member
+// that is a tagged embedded pointer to an unexported struct, which
+// decoding cannot allocate. A type with its own form on side is left to
+// its method.
+func decodeProblem(t reflect.Type, side Side) string {
+	if t.Kind() != reflect.Struct || codecsOf(t).On(side) != CodecKind {
 		return ""
 	}
 	var problem string
@@ -1238,7 +1319,7 @@ func decodeProblem(t reflect.Type) string {
 		}
 		return fs
 	})
-	if problem != "" {
+	if problem != "" || side == SideWrite {
 		return problem
 	}
 	for _, m := range members {

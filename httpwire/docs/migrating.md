@@ -2,6 +2,16 @@
 
 This page lists, newest first, the steps each change to httpwire asks of you. To see the steps between two pins, run `git diff httpwire/v1.0.0-dev.<old>..httpwire/v1.0.0-dev.<new> -- httpwire/docs/migrating.md`.
 
+## An answer is checked as encoding/json writes it
+
+### Wire
+
+1. The binder reads a request member through the method that reads its type, and the answer check reads an answer member through the method that writes its type, in `encoding/json`'s order on each side: `UnmarshalJSONFrom`, `UnmarshalJSON`, then `UnmarshalText` to read; `MarshalJSONTo`, `MarshalJSON`, `AppendText`, then `MarshalText` to write. A `,string` option applies only on a side no method takes. A type with only `AppendText`, `MarshalJSONTo` or `UnmarshalJSONFrom` now crosses as that method writes or reads it.
+2. The answer check no longer decodes an answer into its Go type: it holds the answer to the form `encoding/json` writes, and decodes only a member whose type also reads its own form, through that reader. A type that writes its own JSON with no JSON reader is held to the JSON grammar alone, a type that writes text with no text reader to a JSON string within its bounds and `Values`, and one that writes and reads by the same kind of method to its reader (a `time.Time` to RFC 3339 text). A float is a JSON number within its size, an integer one decimal spelling, an array exactly its length, and a byte slice base64 text. A correct answer of a type that writes or reads only one side of its form, which the check refused, now passes.
+3. `Derive` and `NewCatalog` refuse an answer or error detail type that holds a type whose marshal method is on the pointer receiver alone as a member, an array item or a map value that is no pointer, and an answer of such a type by value: `encoding/json` calls that method only for an addressable value, so it writes the value two ways. Declare the method on the value receiver, or hold a pointer.
+4. `Derive` refuses a union whose case gives a member a `,string` option the union type does not, which reads or writes that member in another form. Give both the same option.
+5. `Derive` checks only the types `encoding/json` carries: the type of a `json:"-"` field, and the members of a type with its own form on that side, are no longer held to the row's rules.
+
 ## A Keyed run's log line names the client's id client_request_id
 
 ### Operations
@@ -13,14 +23,14 @@ This page lists, newest first, the steps each change to httpwire asks of you. To
 ### Wire
 
 1. A `,string` boolean, float or `json.Number` member is read inside its JSON string, as `encoding/json` writes it (`"true"`, `"1.25"`); the binder refused it before, and refuses its bare value now. A `json.Number` member with no option is read as a JSON number, which the binder refused before.
-2. A `,string` member whose type has an `UnmarshalJSON` or `UnmarshalText` method is read as that type reads itself, and an answer member whose type has a `MarshalJSON` or `MarshalText` method is checked as that type writes itself, since `encoding/json` ignores the option on the side a method takes. A bare value for a type with `UnmarshalText` is refused, as `encoding/json` reads that type from a JSON string alone. A `,string` string member refuses a quoted `null`, which `encoding/json` reads as the empty string or a nil pointer: send the string's own JSON string literal.
+2. A `,string` member whose type has a method that reads it is read as that type reads itself, and an answer member whose type has a method that writes it is checked as that type writes itself, since `encoding/json` ignores the option on the side a method takes. A bare value for a type with `UnmarshalText` is refused, as `encoding/json` reads that type from a JSON string alone. A `,string` string member refuses a quoted `null`, which `encoding/json` reads as the empty string or a nil pointer: send the string's own JSON string literal.
 3. A tagged unexported embedded struct is one member, a struct field whose json tag has no name and the `embed` option is flattened, as the default Go 1.27 build reads it, and a struct reached twice at one depth no longer drops the members of the structs it embeds, as `encoding/json` reads both; the binder answered `unknown` for them before. A request type whose members change this way now takes the members its Go clients send.
 4. An answer check takes an answer that leaves out the members a nil embedded pointer promotes, as `encoding/json` writes it. A request still sends them unless their own field is a pointer or under an omit option that applies (`omitempty` never omits a struct): promotion adds no optionality.
-5. `JSONMembers` answers each member's path, presence and quoting, and `SelectJSON` selects the members of a struct any reader describes by its fields.
+5. `JSONMembers` answers each member's path, presence and quoting on each side (`QuotedOn`), `SelectJSON` selects the members of a struct any reader describes by its fields, and `ClassifyJSON` answers a type's `Codec` on each side from the methods it has.
 
 ### Table
 
-1. `Derive` refuses a request or answer type with a tagged embedded pointer to an unexported struct, which `encoding/json` cannot allocate and panics decoding, and one with the `embed` option and no json name on a field that is no struct, which `encoding/json` versions read differently. Export the type or embed it by value, and drop the option. A type that decodes itself with `UnmarshalJSON` is left to its decoder.
+1. `Derive` refuses a request type with a tagged embedded pointer to an unexported struct, which `encoding/json` cannot allocate and panics decoding, and a request or answer type with the `embed` option and no json name on a field that is no struct, which `encoding/json` versions carry differently. Export the type or embed it by value, and drop the option. A type with its own form on that side is left to its method.
 
 ## Derive refuses Cases on a type that decodes its own JSON
 

@@ -47,7 +47,6 @@ const (
 
 var (
 	textUnmarshalerType = reflect.TypeFor[encoding.TextUnmarshaler]()
-	jsonUnmarshalerType = reflect.TypeFor[json.Unmarshaler]()
 	rawMessageType      = reflect.TypeFor[json.RawMessage]()
 )
 
@@ -433,12 +432,16 @@ func valuesProblem(t reflect.Type) string {
 	return ""
 }
 
-// ownJSONProblem refuses a type that decodes its own JSON and also declares
-// a rule the binder's walk would check: the walk hands such a type to its
-// UnmarshalJSON and checks nothing more.
-func ownJSONProblem(t reflect.Type) string {
-	if !reflect.PointerTo(t).Implements(jsonUnmarshalerType) {
+// ownJSONProblem refuses a type with its own JSON form on side that also
+// declares a rule the binder's walk would check: the walk hands such a
+// type to its method and checks nothing more.
+func ownJSONProblem(t reflect.Type, side Side) string {
+	if codecsOf(t).On(side) != CodecJSON {
 		return ""
+	}
+	verb := "decodes"
+	if side == SideWrite {
+		verb = "encodes"
 	}
 	for _, m := range []struct {
 		name string
@@ -452,7 +455,33 @@ func ownJSONProblem(t reflect.Type) string {
 		{"Set", hasMethod[setMarked](t)},
 	} {
 		if m.has {
-			return fmt.Sprintf("type %s decodes its own JSON, so its %s is never checked; check it in UnmarshalJSON and drop the method", t, m.name)
+			return fmt.Sprintf("type %s %s its own JSON, so its %s is never checked; check it in that method and drop %s", t, verb, m.name, m.name)
+		}
+	}
+	return ""
+}
+
+// addressProblem refuses a value t holds where encoding/json may not
+// address it, a struct member or an array item that is no pointer, or a
+// map value, of a type whose marshal method is on its pointer receiver
+// alone: encoding/json calls that method only for an addressable value, so
+// it writes the type two ways there. A slice's items are addressed.
+func addressProblem(t reflect.Type) string {
+	var held []reflect.Type
+	switch t.Kind() {
+	case reflect.Struct:
+		members, _ := SelectJSON(t, reflectFields)
+		for _, m := range members {
+			held = append(held, t.FieldByIndex(m.Path).Type)
+		}
+	case reflect.Map, reflect.Array:
+		held = append(held, t.Elem())
+	default:
+		// A slice's items are addressed, and a scalar holds none.
+	}
+	for _, h := range held {
+		if h.Kind() != reflect.Pointer && codecsOf(h).WriteNeedsAddress {
+			return fmt.Sprintf("type %s holds %s by value, whose marshal method is on the pointer receiver alone, which encoding/json calls only for an addressable value, so it writes it two ways; declare the method on the value receiver or hold a pointer", t, h)
 		}
 	}
 	return ""
@@ -461,6 +490,25 @@ func ownJSONProblem(t reflect.Type) string {
 func hasMethod[I any](t reflect.Type) bool {
 	_, ok := methodOf[I](t)
 	return ok
+}
+
+// caseMemberProblem says why union t's case v cannot take its member name,
+// m, as t's own members decode it, or "".
+func caseMemberProblem(t reflect.Type, v, tag, name string, members map[string]jsonMember, m jsonMember) string {
+	own, ok := members[name]
+	switch {
+	case name == tag:
+		return fmt.Sprintf("type %s has case %q with member %q, its tag", t, v, name)
+	case !ok:
+		return fmt.Sprintf("type %s has case %q with member %q, which it does not decode", t, v, name)
+	case deref(own.t) == rawMessageType:
+		return ""
+	case deref(own.t) != deref(m.t):
+		return fmt.Sprintf("type %s has case %q with member %q of type %s, but it decodes %s", t, v, name, m.t, own.t)
+	case own.QuotedOn(SideRead) != m.QuotedOn(SideRead) || own.QuotedOn(SideWrite) != m.QuotedOn(SideWrite):
+		return fmt.Sprintf("type %s has case %q with member %q, whose ,string option differs from its own, so the case reads or writes it in another form; give both the same option", t, v, name)
+	}
+	return ""
 }
 
 // unionProblem says why t's Cases cannot be checked: a tag that is no
@@ -486,14 +534,8 @@ func unionProblem(t reflect.Type) string {
 		}
 		cm := jsonMembers(ct)
 		for _, name := range slices.Sorted(maps.Keys(cm)) {
-			own, ok := members[name]
-			switch {
-			case name == tag:
-				return fmt.Sprintf("type %s has case %q with member %q, its tag", t, v, name)
-			case !ok:
-				return fmt.Sprintf("type %s has case %q with member %q, which it does not decode", t, v, name)
-			case deref(own.t) != deref(cm[name].t) && deref(own.t) != rawMessageType:
-				return fmt.Sprintf("type %s has case %q with member %q of type %s, but it decodes %s", t, v, name, cm[name].t, own.t)
+			if p := caseMemberProblem(t, v, tag, name, members, cm[name]); p != "" {
+				return p
 			}
 		}
 	}
@@ -508,11 +550,11 @@ func deref(t reflect.Type) reflect.Type {
 }
 
 func refusalProblems(t reflect.Type, seen map[reflect.Type]bool) []string {
-	return typeProblems(t, seen, func(t reflect.Type) []string {
+	return typeProblems(t, SideRead, seen, func(t reflect.Type) []string {
 		var out []string
 		for _, p := range []string{
-			refusalProblem(t), typeRangeProblem(t), typeSizeProblem(t), setProblem(t), ambiguousProblem(t), decodeProblem(t), valuesProblem(t),
-			unionProblem(t), ownJSONProblem(t),
+			refusalProblem(t), typeRangeProblem(t), typeSizeProblem(t), setProblem(t), ambiguousProblem(t), decodeProblem(t, SideRead), valuesProblem(t),
+			unionProblem(t), ownJSONProblem(t, SideRead),
 		} {
 			if p != "" {
 				out = append(out, p)
@@ -522,23 +564,31 @@ func refusalProblems(t reflect.Type, seen map[reflect.Type]bool) []string {
 	})
 }
 
-// answerRangeProblems is every bound an answer type t reaches that its type
-// cannot hold, which a generator would publish.
-func answerRangeProblems(t reflect.Type, seen map[reflect.Type]bool) []string {
-	return typeProblems(t, seen, func(t reflect.Type) []string {
+// answerProblems is every rule an answer type t reaches that its type
+// cannot hold or encoding/json does not write one way, which a generator
+// would publish.
+func answerProblems(t reflect.Type, seen map[reflect.Type]bool) []string {
+	var out []string
+	if t.Kind() != reflect.Pointer && codecsOf(t).WriteNeedsAddress {
+		out = append(out, fmt.Sprintf("type %s is answered by value, but its marshal method is on the pointer receiver alone, which encoding/json calls only for an addressable value; declare the method on the value receiver or answer a pointer", t))
+	}
+	return append(out, typeProblems(t, SideWrite, seen, func(t reflect.Type) []string {
 		var out []string
-		for _, p := range []string{typeRangeProblem(t), typeSizeProblem(t), setProblem(t), decodeProblem(t), valuesProblem(t), unionProblem(t)} {
+		for _, p := range []string{
+			typeRangeProblem(t), typeSizeProblem(t), setProblem(t), decodeProblem(t, SideWrite), valuesProblem(t), unionProblem(t),
+			ownJSONProblem(t, SideWrite), addressProblem(t),
+		} {
 			if p != "" {
 				out = append(out, p)
 			}
 		}
 		return out
-	})
+	})...)
 }
 
-// typeProblems is check's problems of every type t reaches through its
-// exported and embedded fields and its elements, each type once.
-func typeProblems(t reflect.Type, seen map[reflect.Type]bool, check func(reflect.Type) []string) []string {
+// typeProblems is check's problems of every type t reaches on side, each
+// type once.
+func typeProblems(t reflect.Type, side Side, seen map[reflect.Type]bool, check func(reflect.Type) []string) []string {
 	for t != nil && t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
@@ -547,22 +597,30 @@ func typeProblems(t reflect.Type, seen map[reflect.Type]bool, check func(reflect
 	}
 	seen[t] = true
 	out := check(t)
-	for _, next := range reached(t) {
-		out = append(out, typeProblems(next, seen, check)...)
+	for _, next := range reached(t, side) {
+		out = append(out, typeProblems(next, side, seen, check)...)
 	}
 	return out
 }
 
-// reached is the types t's values hold: its exported and embedded fields'
-// types, its element type, and its union cases' structs.
-func reached(t reflect.Type) []reflect.Type {
+// reached is the types encoding/json carries t's values through on side:
+// its JSON members' types, as SelectJSON selects them, its key and element
+// types, its union cases' structs, and a Null's T; none for another type
+// with its own form on side, whose method carries it.
+func reached(t reflect.Type, side Side) []reflect.Type {
+	if elem, ok := nullElem(t); ok {
+		// Null[T]'s methods carry T as encoding/json carries it.
+		return []reflect.Type{elem}
+	}
+	if codecsOf(t).On(side) != CodecKind {
+		return nil
+	}
 	var out []reflect.Type
 	switch t.Kind() {
 	case reflect.Struct:
-		for f := range t.Fields() {
-			if f.IsExported() || f.Anonymous {
-				out = append(out, f.Type)
-			}
+		members, _ := SelectJSON(t, reflectFields)
+		for _, m := range members {
+			out = append(out, t.FieldByIndex(m.Path).Type)
 		}
 	case reflect.Map:
 		out = append(out, t.Key(), t.Elem())
