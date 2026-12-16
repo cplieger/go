@@ -71,7 +71,7 @@ type Manifest struct {
 // Shortcut is one jump-list, Dock-menu, launcher or long-press entry.
 type Shortcut struct {
 	Name string // required: 1 to 45 runes
-	URL  string // required: a root-relative path, at most 512 bytes
+	URL  string // required: a root-relative URL, at most 512 bytes once a raw '|' or '^' of its path is written %7C or %5E
 	Icon string // required: a @cplieger/ui icon name, such as "library"
 }
 
