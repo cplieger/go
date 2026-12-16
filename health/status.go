@@ -44,8 +44,8 @@ type Status struct {
 	// verdict is read without mu, so a reader never waits on a writer.
 	verdict atomic.Pointer[verdict]
 	// lines holds the lines the call under mu notes; locked hands them to
-	// that call, which writes them once mu is released. A pointer keeps
-	// Status comparable, as it was in v2.0.1.
+	// that call, which writes them once mu is released. A pointer, not a
+	// slice, keeps Status comparable.
 	lines    *[]slog.Record
 	mu       sync.Mutex
 	draining bool
