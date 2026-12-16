@@ -75,13 +75,15 @@ The remediation is empty here because `has_dependents` is the app's own code, ou
 | `host_not_allowed` | 403 | yes | `HostPolicy`, the ops listener, the gates |
 | `timeout` | 503 | no | `RouteTimeout`, whose handler may still commit after the 503 |
 | `ui_unbuilt` | 503 | no | `SPA` with no bundle |
-| `cross_origin_refused` | 403 | yes | `CrossOrigin` |
+| `cross_origin_refused` | 403 | yes | `CrossOrigin`, the gates |
 | `precondition_failed` | 412 | yes | `SPA`, `OutagePage`, for an `If-Match` the file does not hold |
 | `auth_https_required` | 403 | yes | the gates |
 | `forwarded_proto_required` | 400 | yes | the gates |
 | `non_canonical_path` | 400 | yes | `CanonicalPaths`, the gates |
 
 `invalid_error_code` is not in the map, because no writer in the package passes a malformed code.
+
+`PreRouteCodes()` returns the codes the whole-listener gates write before any handler runs: `host_not_allowed`, `loopback_only`, `non_canonical_path`, `auth_https_required`, `forwarded_proto_required` and `cross_origin_refused`. They are what `HTTPSGate`, `HTTPGate`, `HostPolicy`, `LoopbackOnly` and `CanonicalPaths` answer at their defaults, the gates' cross-origin check included, so a client of any route behind them can receive each one. A wire layer builds every route's list of answerable codes from it. A code set with `WithLoopbackError` is your own and not listed, and neither is a code written inside a handler, such as `MethodNotAllowed`'s, or by middleware you mount on some routes only, such as `RateLimiter`. The slice is a copy.
 
 `HostRefusalSpecs(setting)` returns `host_not_allowed` in the same shape, with the remediation that names the app's host setting, `Add this request's host name to ALLOWED_HOSTS, or use a host name it lists.`, for a catalog that writes the refusal itself. A `HostPolicy` from `ParseHostSetting`, and the ops listener with `HostsSetting`, answer that sentence when they write the refusal through `WriteError`.
 
