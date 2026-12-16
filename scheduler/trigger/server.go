@@ -1,6 +1,7 @@
 package trigger
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -32,12 +33,16 @@ const (
 	// eventWriteTimeout bounds each status write, so a dead client cannot
 	// block a handler.
 	eventWriteTimeout = 10 * time.Second
-	// maxRequestBytes caps one request line. The largest known payload is a
-	// forwarded environ, kernel-bounded to ~2 MiB per exec, so 8 MiB is
-	// generous headroom; anything larger is a bug or abuse and is rejected as
-	// undecodable.
+	// maxRequestBytes caps one request line, its newline included. The
+	// largest known payload is a forwarded environ, kernel-bounded to ~2 MiB
+	// per exec, so 8 MiB is generous headroom; anything larger is a bug or
+	// abuse and is rejected as undecodable.
 	maxRequestBytes = 8 << 20
 )
+
+// errRequestTooLarge is readFrame's answer to a request line past
+// maxRequestBytes. It only routes the request to the undecodable rejection.
+var errRequestTooLarge = errors.New("trigger: request line over the cap")
 
 // Server accepts run requests and bridges them onto the queue.
 //
@@ -147,13 +152,35 @@ func (s *Server[P]) serve(ln net.Listener) {
 	}
 }
 
-// decodeRequest reads one request off conn, answering returned false when the
-// payload type's UnmarshalJSON panicked. Whether Decode returned chooses the
-// path, never the recovered value, which holds the client's own request data
-// and so reaches neither a log line nor the wire.
+// readFrame reads one request frame off r: the bytes up to and including the
+// first newline, or to the end of the stream when the client sent no
+// newline. It answers io.EOF when nothing was sent and errRequestTooLarge
+// when maxRequestBytes pass with no newline. Bytes after the newline are
+// ignored.
+func readFrame(r io.Reader) ([]byte, error) {
+	frame, err := bufio.NewReader(io.LimitReader(r, maxRequestBytes+1)).ReadBytes('\n')
+	switch {
+	case len(frame) > maxRequestBytes:
+		return nil, errRequestTooLarge
+	case errors.Is(err, io.EOF) && len(frame) > 0:
+		return frame, nil
+	}
+	return frame, err
+}
+
+// decodeRequest reads one request frame off conn and decodes it as exactly
+// one JSON value, so a frame with anything but white space after the value
+// is refused. returned is false when the payload type's UnmarshalJSON
+// panicked. Whether the decode returned chooses the path, never the
+// recovered value, which holds the client's own request data and so reaches
+// neither a log line nor the wire.
 func decodeRequest[P any](conn net.Conn) (payload P, returned bool, err error) {
+	frame, err := readFrame(conn)
+	if err != nil {
+		return payload, true, err
+	}
 	defer func() { _ = recover() }()
-	err = json.NewDecoder(io.LimitReader(conn, maxRequestBytes)).Decode(&payload)
+	err = json.Unmarshal(frame, &payload)
 	return payload, true, err
 }
 
@@ -165,8 +192,8 @@ func (s *Server[P]) handle(conn net.Conn) {
 		// A bare io.EOF means nothing was sent: a second start's liveness probe
 		// (ownersock.Listen dials a contested path) and a client killed before
 		// its write both connect and close without writing. Nothing was lost, so
-		// it is not a rejection. A request cut short reports
-		// io.ErrUnexpectedEOF, so it keeps the warning and the answer.
+		// it is not a rejection. A request cut short is a frame that fails to
+		// decode, so it keeps the warning and the answer.
 		if errors.Is(err, io.EOF) {
 			s.log().Debug("trigger connection closed without sending a request")
 			return

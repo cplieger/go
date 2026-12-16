@@ -65,7 +65,7 @@ Give the socket a private directory of its own, such as `/run/myapp` for `/run/m
 
 ownersock runs on Linux. A trigger subcommand must run as the daemon's user: `docker exec` runs as the container's user (the image's `USER`, or the `--user` the container was started with) unless you pass `--user`.
 
-A request line is capped at 8 MiB, and a client has 30 seconds after connecting to send it. A connection that closes without sending a request gets no event and is logged at DEBUG.
+A request is one line holding one JSON value, capped at 8 MiB with its newline, and a client has 30 seconds after connecting to send it. A line with anything but white space after the value, or one past the cap, is refused as undecodable. The server ignores anything after the newline. A connection that closes without sending a request gets no event and is logged at DEBUG.
 
 ## Client errors
 

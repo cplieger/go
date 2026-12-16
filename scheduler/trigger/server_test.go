@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net"
 	"path/filepath"
@@ -665,9 +666,9 @@ func TestServer_ConnectionThatSendsNoRequestIsNotWarnedAbout(t *testing.T) {
 
 // TestServer_LostRequestBytesStayWarned is the other half: every decode failure
 // that DID consume request bytes keeps its warning and its done{ok:false}, so
-// the silence above cannot widen into a lost trigger. A truncated write reports
-// io.ErrUnexpectedEOF, a different sentinel from the probe's bare io.EOF, and
-// it half-closes so the client can still read its answer.
+// the silence above cannot widen into a lost trigger. A truncated write is a
+// frame that fails to decode, unlike the probe's empty stream, and it
+// half-closes so the client can still read its answer.
 // Not parallel: captureLogs swaps the process-wide slog default.
 func TestServer_LostRequestBytesStayWarned(t *testing.T) {
 	for _, tc := range []struct {
@@ -1009,5 +1010,88 @@ func TestAcceptFailureLogsAnUnknownErrnoAsGosText(t *testing.T) {
 	})
 	if want := "errno 7654321"; reason != want {
 		t.Errorf("accept warning reason = %q, want %q", reason, want)
+	}
+}
+
+// TestReadFrame pins the request frame: the bytes through the first newline,
+// or to the end of a stream with none, at most maxRequestBytes with the
+// newline, and io.EOF for an empty stream.
+func TestReadFrame(t *testing.T) {
+	t.Parallel()
+	body := func(n int) string { return strings.Repeat("a", n) }
+	for _, tc := range []struct {
+		err  error
+		name string
+		in   string
+		want string
+	}{
+		{name: "empty stream", err: io.EOF},
+		{name: "one line", in: "{}\n", want: "{}\n"},
+		{name: "no newline before the end", in: "{}", want: "{}"},
+		{name: "bytes after the newline", in: "{}\n{}\n", want: "{}\n"},
+		{name: "a line at the cap", in: body(maxRequestBytes-1) + "\n", want: body(maxRequestBytes-1) + "\n"},
+		{name: "a line past the cap", in: body(maxRequestBytes) + "\n", err: errRequestTooLarge},
+		{name: "the cap with no newline", in: body(maxRequestBytes), want: body(maxRequestBytes)},
+		{name: "past the cap with no newline", in: body(maxRequestBytes + 1), err: errRequestTooLarge},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := readFrame(strings.NewReader(tc.in))
+			if !errors.Is(err, tc.err) || (tc.err == nil && err != nil) {
+				t.Errorf("readFrame err = %v, want %v", err, tc.err)
+			}
+			if string(got) != tc.want {
+				t.Errorf("readFrame = %d bytes, want %d", len(got), len(tc.want))
+			}
+		})
+	}
+}
+
+// TestServer_RefusesMoreThanOneValueOnTheLine pins the decode of a frame: a
+// line with anything but white space after its first value is refused as
+// undecodable, before anything is queued.
+func TestServer_RefusesMoreThanOneValueOnTheLine(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ name, send string }{
+		{name: "stray text", send: `{"repos":["a"]} junk` + "\n"},
+		{name: "a second value", send: "{} {}\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			sock := startTestServer(t, runOK)
+			conn, err := net.DialTimeout("unix", sock, time.Second)
+			if err != nil {
+				t.Fatalf("dial: %v", err)
+			}
+			t.Cleanup(func() { _ = conn.Close() })
+			if _, err := conn.Write([]byte(tc.send)); err != nil {
+				t.Fatalf("write request: %v", err)
+			}
+			if ev := nextEvent(t, json.NewDecoder(conn)); ev.Kind != EventDone || ev.OK || ev.Reason != "undecodable request" {
+				t.Errorf("first event = %+v, want done ok=false with reason %q", ev, "undecodable request")
+			}
+		})
+	}
+}
+
+// TestServer_AcceptsARequestEndedByTheStream pins the other frame end: a
+// client that sends its value with no newline and closes its write side is
+// still queued.
+func TestServer_AcceptsARequestEndedByTheStream(t *testing.T) {
+	t.Parallel()
+	sock := startTestServer(t, runOK)
+	conn, err := net.DialTimeout("unix", sock, time.Second)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	if _, err := conn.Write([]byte("{}")); err != nil {
+		t.Fatalf("write request: %v", err)
+	}
+	if err := conn.(*net.UnixConn).CloseWrite(); err != nil {
+		t.Fatalf("half-close: %v", err)
+	}
+	if ev := nextEvent(t, json.NewDecoder(conn)); ev.Kind != EventQueued {
+		t.Errorf("first event = %+v, want queued", ev)
 	}
 }
