@@ -150,7 +150,8 @@ type Event struct {
 }
 
 // pathTemplate is path with each placeholder's name dropped, so two paths
-// that match the same requests compare equal.
+// whose literal segments are spelled alike compare equal; it compares the
+// spelling, never the unescaped text.
 func pathTemplate(path string) string {
 	var b strings.Builder
 	for rest := path; rest != ""; {

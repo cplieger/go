@@ -131,6 +131,12 @@ func TestWellKnownRows(t *testing.T) {
 			},
 			want: []string{`row "meta.change_password" and row "meta.change_password_post" both declare /.well-known/change-password: a table declares each /.well-known/ suffix once`},
 		},
+		"one suffix in two spellings": {
+			edit: func(tb *httpwire.Table) {
+				tb.Endpoints = append(tb.Endpoints, wellKnownRow("meta.change_password_post", http.MethodPost, "/.well-known/change%2Dpassword"))
+			},
+			want: []string{`row "meta.change_password" and row "meta.change_password_post" both declare /.well-known/change%2Dpassword`},
+		},
 		"an app row and an adapter's": {
 			edit: func(tb *httpwire.Table) {
 				tb.Endpoints = append(tb.Endpoints, wellKnownRow("access.passkeys_app", http.MethodPost, "/.well-known/passkey-endpoints"))

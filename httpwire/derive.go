@@ -285,7 +285,7 @@ func (c *tableChecker) table() {
 	}
 	switch {
 	case gatesRefusePath(t.Prefix):
-		c.fail("the Prefix has a segment %s, so no row under it could be served", gatesRule)
+		c.fail("the Prefix has a segment %s, so the listener refuses every request under it as declared", gatesRule)
 	case !validPrefix(t.Prefix):
 		c.fail("Prefix %q is neither empty nor a path of literal segments with no trailing slash", t.Prefix)
 	}
@@ -1396,23 +1396,39 @@ func isLiteralSegment(seg string) bool {
 // of every route. A refusal names the rule, never the segment's bytes, and is
 // checked before any check whose error quotes the path, so no error quotes a
 // path holding such a segment.
-const gatesRule = `httpserver's CanonicalPaths refuses (".", "..", either written or percent-encoded, or a percent-encoded "/" or "\")`
+const gatesRule = `httpserver's CanonicalPaths refuses (".", "..", either written or percent-encoded, a "\", or a percent-encoded "/" or "\")`
+
+// encodedDots are the segments that percent-decode to "." or "..", compared
+// without case, as httpserver's canonicalPath lists them.
+var encodedDots = [...]string{"%2e", "%2e%2e", ".%2e", "%2e."}
 
 // gatesRefuse reports whether the listener's gates refuse a request whose
-// path holds the segment seg: one that is, or percent-decodes once to, "."
-// or "..", or that decodes to a string holding "/" or "\". So "%252F", which
-// decodes to the text "%2F", passes, as it does at the gates. A segment with
-// a malformed escape is no request path at all; isLiteralSegment refuses it.
+// path holds the segment seg, by httpserver's canonicalPath rule on its
+// escaped bytes, whatever else the segment holds: "." or "..", one of
+// encodedDots, or a segment holding "\" (EscapedPath writes it %5C) or %2F
+// or %5C in either case. In "%252F" the escape is %25 and "2F" is literal,
+// so it passes, as it does at the gates.
 func gatesRefuse(seg string) bool {
-	v, err := url.PathUnescape(seg)
-	return err == nil && (v == "." || v == ".." || strings.ContainsAny(v, `/\`))
+	if seg == "." || seg == ".." || strings.Contains(seg, `\`) ||
+		slices.ContainsFunc(encodedDots[:], func(d string) bool { return strings.EqualFold(seg, d) }) {
+		return true
+	}
+	for i := 0; i+2 < len(seg); i++ {
+		if e := seg[i+1 : i+3]; seg[i] == '%' && (strings.EqualFold(e, "2f") || strings.EqualFold(e, "5c")) {
+			return true
+		}
+	}
+	return false
 }
 
-// gatesRefusePath reports whether the gates refuse a segment of p, rooted or
-// not.
+// gatesRefusePath reports whether the gates refuse a segment of p.
 func gatesRefusePath(p string) bool {
-	rest, _ := strings.CutPrefix(p, "/")
-	return p != "" && slices.ContainsFunc(strings.Split(rest, "/"), gatesRefuse)
+	for seg := range strings.SplitSeq(p, "/") {
+		if gatesRefuse(seg) {
+			return true
+		}
+	}
+	return false
 }
 
 func isHex(b byte) bool { return b >= '0' && b <= '9' || b >= 'a' && b <= 'f' || b >= 'A' && b <= 'F' }
@@ -1423,7 +1439,7 @@ func isHex(b byte) bool { return b >= '0' && b <= '9' || b >= 'a' && b <= 'f' ||
 // it.
 func pathWildcards(path string) ([]string, error) {
 	if gatesRefusePath(path) {
-		return nil, errors.New("path has a segment " + gatesRule + ", so the row could never be served")
+		return nil, errors.New("path has a segment " + gatesRule + ", so the listener refuses every request to the row as declared")
 	}
 	rest, ok := strings.CutPrefix(path, "/")
 	if !ok {

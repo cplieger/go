@@ -30,8 +30,8 @@ type Endpoint struct {
 	// Path is relative to the table's Prefix, which New prepends: "/" then
 	// literal segments and whole-segment {name} wildcards, with no literal
 	// segment httpserver's CanonicalPaths refuses (one that is or decodes to
-	// "." or "..", or holds a percent-encoded "/" or "\"), since no request
-	// could reach it. A Path under /.well-known/ is absolute (RFC 8615): one
+	// "." or "..", or holds a "\" or a percent-encoded "/" or "\"), since the
+	// listener refuses every request spelling it so. A Path under /.well-known/ is absolute (RFC 8615): one
 	// literal suffix segment, on a Public row, each suffix declared once in
 	// the table. Table.Path answers the path the row is served at.
 	Path string

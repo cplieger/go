@@ -440,9 +440,9 @@ func TestDeriveListsEveryCaseInOneError(t *testing.T) {
 // The refusal of a segment the listener's gates refuse names the row and the
 // rule, never the segment's bytes.
 const (
-	gatesRule       = `httpserver's CanonicalPaths refuses (".", "..", either written or percent-encoded, or a percent-encoded "/" or "\")`
-	pathGatesRule   = "path has a segment " + gatesRule + ", so the row could never be served"
-	prefixGatesRule = "the Prefix has a segment " + gatesRule + ", so no row under it could be served"
+	gatesRule       = `httpserver's CanonicalPaths refuses (".", "..", either written or percent-encoded, a "\", or a percent-encoded "/" or "\")`
+	pathGatesRule   = "path has a segment " + gatesRule + ", so the listener refuses every request to the row as declared"
+	prefixGatesRule = "the Prefix has a segment " + gatesRule + ", so the listener refuses every request under it as declared"
 )
 
 // Derive refuses a segment the listener's gates refuse wherever a route is
@@ -473,6 +473,9 @@ func TestDeriveRefusesSegmentsTheGatesRefuse(t *testing.T) {
 		"well-known suffix and a second segment": {addRow(httpwire.Endpoint{
 			Name: "meta.dots", Method: http.MethodGet, Path: "/.well-known/v%2F1/x", Access: httpwire.Access{Class: httpwire.Public},
 		}), `row "meta.dots": ` + pathGatesRule},
+		"a malformed escape beside a refused one": {edit("jobs.all", func(e *httpwire.Endpoint) { e.Path = "/jobs/v%2F1%zz" }), `row "jobs.all": ` + pathGatesRule},
+		"prefix with a malformed escape":          {func(tb *httpwire.Table) { tb.Prefix = "/v%2F1%z" }, prefixGatesRule},
+		"a backslash":                             {edit("jobs.all", func(e *httpwire.Endpoint) { e.Path = "/jobs/v%2F1\\x" }), `row "jobs.all": ` + pathGatesRule},
 		"well-known row not Public": {addRow(httpwire.Endpoint{
 			Name: "meta.dots", Method: http.MethodGet, Path: "/.well-known/v%2F1", Access: httpwire.Access{Class: httpwire.Session},
 		}), `row "meta.dots": ` + pathGatesRule},
@@ -555,7 +558,7 @@ func TestDeriveRefusesTableShape(t *testing.T) {
 		"prefix trailing slash": {func(tb *httpwire.Table) { tb.Prefix = "/api/" }, []string{"Prefix"}},
 		"prefix wildcard":       {func(tb *httpwire.Table) { tb.Prefix = "/{v}" }, []string{"Prefix"}},
 		// httpserver's CanonicalPaths refuses these segments in front of
-		// every route, so no row under such a Prefix could be served.
+		// every route, so it refuses every request under such a Prefix.
 		"prefix encoded slash":       {func(tb *httpwire.Table) { tb.Prefix = "/a%2Fb" }, []string{prefixGatesRule}},
 		"prefix encoded backslash":   {func(tb *httpwire.Table) { tb.Prefix = "/a%5cb" }, []string{prefixGatesRule}},
 		"prefix dot segment":         {func(tb *httpwire.Table) { tb.Prefix = "/api/." }, []string{prefixGatesRule}},
@@ -628,9 +631,10 @@ func TestDeriveRefusesNamesMethodsAndPaths(t *testing.T) {
 		"wildcard twice":       {edit("jobs.get", func(e *httpwire.Endpoint) { e.Path = "/{id}/jobs/{id}" }), []string{`row "jobs.get"`, "path"}},
 		"bad escape":           {edit("jobs.all", func(e *httpwire.Endpoint) { e.Path = "/jobs%2" }), []string{`row "jobs.all"`, "path"}},
 		// httpserver's CanonicalPaths refuses these segments in front of
-		// every route, so the row could never be served.
+		// every route, so it refuses every request to the row as declared.
 		"encoded slash":       {edit("jobs.all", func(e *httpwire.Endpoint) { e.Path = "/jobs/a%2Fb" }), []string{`row "jobs.all": ` + pathGatesRule}},
 		"encoded backslash":   {edit("jobs.all", func(e *httpwire.Endpoint) { e.Path = "/jobs/a%5Cb" }), []string{`row "jobs.all": ` + pathGatesRule}},
+		"backslash":           {edit("jobs.all", func(e *httpwire.Endpoint) { e.Path = `/jobs/a\b` }), []string{`row "jobs.all": ` + pathGatesRule}},
 		"dot segment":         {edit("jobs.all", func(e *httpwire.Endpoint) { e.Path = "/jobs/../all" }), []string{`row "jobs.all": ` + pathGatesRule}},
 		"single dot segment":  {edit("jobs.all", func(e *httpwire.Endpoint) { e.Path = "/jobs/." }), []string{`row "jobs.all": ` + pathGatesRule}},
 		"encoded dot segment": {edit("jobs.all", func(e *httpwire.Endpoint) { e.Path = "/jobs/.%2e" }), []string{`row "jobs.all": ` + pathGatesRule}},

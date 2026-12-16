@@ -1,6 +1,9 @@
 package httpwire
 
-import "strings"
+import (
+	"net/url"
+	"strings"
+)
 
 const wellKnownRoot = "/.well-known/"
 
@@ -34,17 +37,23 @@ func (c *tableChecker) wellKnown(ep *Endpoint, at string) {
 
 // wellKnownOnce refuses two rows declaring one /.well-known/ suffix, whatever
 // their methods or sources, since each suffix names one registered resource.
-// A path the gates refuse is shape's to report.
+// Suffixes compare once unescaped, as ServeMux matches them, so "%61" and
+// "a" are one suffix. A path the gates refuse or one shape refuses is
+// shape's to report.
 func (c *tableChecker) wellKnownOnce(refs []*Endpoint) {
 	by := map[string]*Endpoint{}
 	for _, ep := range refs {
 		if !isWellKnown(ep.Path) || gatesRefusePath(ep.Path) {
 			continue
 		}
-		if prev := by[ep.Path]; prev != nil {
+		suffix, err := url.PathUnescape(ep.Path)
+		if err != nil {
+			continue
+		}
+		if prev := by[suffix]; prev != nil {
 			c.fail("%s and %s both declare %s: a table declares each %s suffix once", rowAt(prev), rowAt(ep), ep.Path, wellKnownRoot)
 			continue
 		}
-		by[ep.Path] = ep
+		by[suffix] = ep
 	}
 }
