@@ -212,9 +212,10 @@ func (t *Table) CredentialNames() httpserver.CredentialNames {
 	return n
 }
 
-// gateChecksWrites reports whether the gate checks t's writes for
+// gateChecksWrites reports whether t needs the gate to check its writes for
 // cross-origin, and so whether a write row's union holds
-// cross_origin_refused and the binder refuses an ungated write.
+// cross_origin_refused and the binder refuses a write no covering gate
+// checked.
 func gateChecksWrites(t *Table) bool {
 	n := t.CredentialNames()
 	return len(n.Cookies) > 0 || n.EveryWrite
@@ -222,9 +223,10 @@ func gateChecksWrites(t *Table) bool {
 
 // gated answers internal_not_run to a write the gate did not check for
 // cross-origin over every credential the table names: one no gate passed,
-// or one whose gate's GateConfig.CredentialNames leave a name out. Each
-// case is logged once for ep, the second naming the first credential the
-// gate does not cover.
+// or one whose gate's check does not cover the names (httpserver's
+// CrossOriginCovers: a gate whose names set EveryWrite covers every table).
+// Each case is logged once for ep, the second naming the first credential
+// the gate does not cover.
 func (a *API) gated(ep *Endpoint, next http.Handler) http.Handler {
 	names := a.table.CredentialNames()
 	var ungated, uncovered sync.Once

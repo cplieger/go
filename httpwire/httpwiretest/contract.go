@@ -159,7 +159,7 @@ func (c *checker) admit(cs Case) (ep *httpwire.Endpoint, body []byte, ok bool) {
 	}
 	if c.gateChecked && ep.Method != http.MethodGet && ep.Method != http.MethodHead {
 		if !httpserver.CrossOriginCovers(cs.Request, c.table.CredentialNames()) {
-			c.t.Errorf("httpwiretest: row %q: the case's write passed no gate covering the table's credential names, so it answers internal_not_run and no handler runs; build its request under httpserver.WithTestAuthorityCovering(ctx, host, table.CredentialNames())", cs.Row)
+			c.t.Errorf("httpwiretest: row %q: the case's write passed no gate covering the table's credential names, so the binder would answer internal_not_run with no handler run and the case is not served; build its request under httpserver.WithTestAuthorityCovering(ctx, host, table.CredentialNames())", cs.Row)
 			return nil, nil, false
 		}
 	}

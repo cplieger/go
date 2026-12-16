@@ -232,7 +232,10 @@ func (m *matrix) cell(ep *httpwire.Endpoint, c Credential) {
 // names its account.
 func (m *matrix) request(ep *httpwire.Endpoint, c Credential) *http.Request {
 	path := wildcard.ReplaceAllString(m.table.Path(ep), "x")
-	r := c.Apply(httptest.NewRequestWithContext(httpserver.WithTestAuthorityCovering(m.t.Context(), "example.com", m.table.CredentialNames()), ep.Method, "https://example.com"+path, nil))
+	r := c.Apply(httptest.NewRequestWithContext(m.t.Context(), ep.Method, "https://example.com"+path, nil))
+	// The mark goes on the request Apply answered, which may carry its own
+	// context.
+	r = r.WithContext(httpserver.WithTestAuthorityCovering(r.Context(), "example.com", m.table.CredentialNames()))
 	m.accountExpect(ep, c, r)
 	return r
 }

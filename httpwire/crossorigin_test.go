@@ -96,8 +96,8 @@ func TestCredentialNames(t *testing.T) {
 
 // A write row of a table the gate checks lists cross_origin_refused, and,
 // reached with no gate in front, answers internal_not_run (nothing ran),
-// logged once per row; under a gate it runs. A read, and any row of a table the gate does
-// not check, runs either way.
+// logged once per row; under a gate covering every write it runs. A read,
+// and any row of a table the gate does not check, runs either way.
 func TestWriteNeedsTheGate(t *testing.T) {
 	for name, c := range gateTables {
 		t.Run(name, func(t *testing.T) {
@@ -144,8 +144,8 @@ func TestWriteNeedsTheGate(t *testing.T) {
 
 // A write whose gate matched but whose cross-origin check leaves out a
 // credential the table names answers internal_not_run, logged once per row
-// with the uncovered credential, and runs under a gate covering the table's
-// own names.
+// with the uncovered credential, beside the once-per-row line of a write no
+// gate passed, and runs under a gate covering the table's own names.
 func TestWriteNeedsAGateCoveringTheTable(t *testing.T) {
 	for name, c := range map[string]struct {
 		schemes []httpwire.Scheme
@@ -169,6 +169,9 @@ func TestWriteNeedsAGateCoveringTheTable(t *testing.T) {
 				if rec := answer(api, under(c.short)); rec.Code != http.StatusInternalServerError || envelopeOf(t, rec).Code != "internal_not_run" {
 					t.Fatalf("a write under a gate short of the table's names answered %d %q, want 500 internal_not_run", rec.Code, rec.Body.String())
 				}
+				if rec := answer(api, exportWrite("Ungated", "1")); rec.Code != http.StatusInternalServerError || envelopeOf(t, rec).Code != "internal_not_run" {
+					t.Fatalf("a write no gate passed answered %d %q, want 500 internal_not_run", rec.Code, rec.Body.String())
+				}
 			}
 			if rec := answer(api, under(tc.tb.CredentialNames())); rec.Code != http.StatusOK {
 				t.Errorf("a write under a gate covering the table's names answered %d %q, want 200", rec.Code, rec.Body.String())
@@ -179,8 +182,10 @@ func TestWriteNeedsAGateCoveringTheTable(t *testing.T) {
 					logged = append(logged, line)
 				}
 			}
-			if len(logged) != 1 || !strings.Contains(logged[0], c.want) {
-				t.Errorf("logged %q for archive.export, want one line holding %s", logged, c.want)
+			short := slices.IndexFunc(logged, func(l string) bool { return strings.Contains(l, c.want) })
+			ungated := slices.IndexFunc(logged, func(l string) bool { return strings.Contains(l, "no HTTPSGate or HTTPGate") })
+			if len(logged) != 2 || short < 0 || ungated < 0 {
+				t.Errorf("logged %q for archive.export, want one line holding %s and one for the write no gate passed", logged, c.want)
 			}
 		})
 	}
