@@ -51,7 +51,7 @@ func NewStamp(path string) *Stamp {
 
 // Record replaces the stamp with the current time and ok as the last
 // completed run. Single writer by contract: no lock, no fsync. A failure is
-// an *Error whose Path() answers the stamp's path.
+// an *Error; its message names no path.
 func (s *Stamp) Record(ok bool) error {
 	outcome := "failed"
 	if ok {
@@ -59,7 +59,7 @@ func (s *Stamp) Record(ok bool) error {
 	}
 	line := time.Now().UTC().Format(time.RFC3339Nano) + " " + outcome + "\n"
 	if err := os.WriteFile(s.path, []byte(line), 0o600); err != nil {
-		return pathFault("write stamp file", s.path, err)
+		return fileFault("write stamp file", err)
 	}
 	return nil
 }

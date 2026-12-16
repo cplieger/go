@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -88,8 +89,8 @@ func TestExclusiveRunFree(t *testing.T) {
 }
 
 // TestExclusiveRunMissingDirOmitsPath pins the returned error's contract: a
-// directory that cannot hold the lock file fails Run with an *Error whose
-// message names no path, while Path and the cause stay reachable.
+// directory that cannot hold the lock file fails Run with an *Error that
+// names the lock file and no path, its cause reduced to the errno.
 func TestExclusiveRunMissingDirOmitsPath(t *testing.T) {
 	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "run", "secrets", "tok3n-abc123", "cycle")
@@ -100,7 +101,24 @@ func TestExclusiveRunMissingDirOmitsPath(t *testing.T) {
 	if out != OutcomeNone {
 		t.Errorf("Run outcome = %s, want none", out)
 	}
-	wantPathError(t, err, filepath.Join(dir, ExclusiveLockName), fs.ErrNotExist)
+	wantDerivedError(t, err, ExclusiveLockName, syscall.ENOENT, fs.ErrNotExist)
+}
+
+// TestExclusivePendingQueueErrorOmitsPath pins the same contract on the queue
+// file: a queue file that cannot be opened fails Pending with an *Error that
+// names the queue file and no path. A folder at the file's name refuses the
+// open for root too.
+func TestExclusivePendingQueueErrorOmitsPath(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(t.TempDir(), "tok3n-abc123")
+	if err := os.MkdirAll(filepath.Join(dir, ExclusiveQueueName), 0o700); err != nil {
+		t.Fatalf("setup: %v", err)
+	}
+	if _, err := NewExclusive(dir).Pending(); err == nil {
+		t.Fatal("Pending with a folder at the queue file err = nil, want an error")
+	} else {
+		wantDerivedError(t, err, ExclusiveQueueName, syscall.EISDIR)
+	}
 }
 
 func TestExclusiveRunJobErrorPassthrough(t *testing.T) {

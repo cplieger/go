@@ -178,6 +178,14 @@ func (e *Exclusive) log() *slog.Logger {
 func (e *Exclusive) lockPath() string  { return filepath.Join(e.dir, ExclusiveLockName) }
 func (e *Exclusive) queuePath() string { return filepath.Join(e.dir, ExclusiveQueueName) }
 
+// tryLock is TryLock on the cycle lock. A failure's Op names the lock file
+// and its cause is reduced to the errno, since the file's path is this
+// package's, not the caller's.
+func (e *Exclusive) tryLock() (*Lock, bool, error) {
+	lock, ok, err := TryLock(e.lockPath())
+	return lock, ok, derivedFault(err, ExclusiveLockName)
+}
+
 // Run executes job under the cycle lock, queueing the request when a run is
 // already in flight — queue mode, for a demand-driven caller whose request must
 // be satisfied by a run that starts after it arrived. Each Outcome constant
@@ -187,7 +195,7 @@ func (e *Exclusive) queuePath() string { return filepath.Join(e.dir, ExclusiveQu
 // the request being recorded. A failed run does not stop queued demand: every
 // queued request is owed a run, succeed or fail, bounded by the rerun cap.
 func (e *Exclusive) Run(job func() error) (Outcome, error) {
-	lock, ok, err := TryLock(e.lockPath())
+	lock, ok, err := e.tryLock()
 	if err != nil {
 		return OutcomeNone, err
 	}
@@ -215,7 +223,7 @@ func (e *Exclusive) Run(job func() error) (Outcome, error) {
 	// the next tick. Taking the lock now turns this requester into the runner
 	// serving its own demand; a busy lock means an active runner whose
 	// end-of-job consume loop (or post-release re-check) picks the request up.
-	relock, ok, err := TryLock(e.lockPath())
+	relock, ok, err := e.tryLock()
 	if err != nil {
 		return OutcomeQueued, err
 	}
@@ -234,7 +242,7 @@ func (e *Exclusive) Run(job func() error) (Outcome, error) {
 // its interval) and returns OutcomeSkipped. When the lock is free it behaves
 // exactly like Run's acquired path, queued reruns included.
 func (e *Exclusive) RunOrSkip(job func() error) (Outcome, error) {
-	lock, ok, err := TryLock(e.lockPath())
+	lock, ok, err := e.tryLock()
 	if err != nil {
 		return OutcomeNone, err
 	}
@@ -337,7 +345,7 @@ func (e *Exclusive) reacquireForPending(st *runState) (relock *Lock, again bool,
 		e.log().Warn("rerun cap reached; deferring queued demand",
 			"pending", pending, "cap", maxCoalescedReruns)
 	default:
-		l, ok, lockErr := TryLock(e.lockPath())
+		l, ok, lockErr := e.tryLock()
 		if lockErr != nil {
 			return nil, false, lockErr
 		}
@@ -437,7 +445,7 @@ func (e *Exclusive) mutateQueue(fn func(int) int) (before int, err error) {
 		}
 		return []byte(strconv.Itoa(after) + "\n")
 	})
-	return parseCount(string(raw)), err
+	return parseCount(string(raw)), derivedFault(err, ExclusiveQueueName)
 }
 
 // parseCount interprets the queue counter's content, treating anything

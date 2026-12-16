@@ -1,0 +1,5 @@
+# The path-free error change: scheduler.Error and trigger.Error drop Path(),
+# since an error answers no path the caller passed. The steps are in
+# docs/migrating.md.
+github.com/cplieger/go/scheduler/v3: (*Error).Path: removed
+github.com/cplieger/go/scheduler/v3/trigger: (*Error).Path: removed

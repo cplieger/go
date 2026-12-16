@@ -69,7 +69,7 @@ A request line is capped at 8 MiB, and a client has 30 seconds after connecting 
 
 ## Client errors
 
-`Submit` blocks for the whole queue wait plus the run, and has no read deadline. Cancel its context to stop waiting. A non-nil error is the context's own error, or an `*Error` that wraps one of these values. Its message names the operation and the operating system's reason, never the socket path, which `Error.Path()` answers:
+`Submit` blocks for the whole queue wait plus the run, and has no read deadline. Cancel its context to stop waiting. A non-nil error is the context's own error, or an `*Error` that wraps one of these values. Its message names the operation and the operating system's reason, never the socket path. `errors.As` reaches the `*net.OpError`, whose address is the socket path you passed:
 
 - `ErrUnreachable` means no daemon accepted within 5 seconds. The container may be down, or the exec user cannot open the socket's private directory.
 - `ErrSend` means the request could not be written.

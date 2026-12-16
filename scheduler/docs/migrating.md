@@ -2,6 +2,13 @@
 
 This page lists, newest first, each change of scheduler that asks you to make an edit, and the edit. A section is named by its change, not by a release. To read the steps between the version you pin and the one you move to, run `git diff scheduler/<old tag>..scheduler/<new tag> -- scheduler/docs/migrating.md` in a clone of cplieger/go; a change not listed asks nothing of you.
 
+## Errors answer no path
+
+`scheduler.Error` and `trigger.Error` no longer have a `Path()` method. A `TryLock`, `SlotFile.Mutate` or `Stamp.Record` failure still wraps the operating system's error whole, so `errors.As` to the `*fs.PathError` reaches the path you passed. An `Exclusive` failure on its lock or queue file now names the file in its message, as in `scheduler: open lock file cycle.lock: no such file or directory`, and its cause is the errno alone: `errors.Is(err, fs.ErrNotExist)` and `errors.Is(err, syscall.ENOENT)` still match, and `errors.As` finds no `*fs.PathError`. A `trigger.Submit` failure still wraps the `*net.OpError`, whose address is the socket path you passed. Make these edits:
+
+1. Replace each call to `Path()` on a `*scheduler.Error` or a `*trigger.Error` with the path you passed to the call that failed. For an `Exclusive`, that is `filepath.Join(dir, scheduler.ExclusiveLockName)` or `filepath.Join(dir, scheduler.ExclusiveQueueName)`.
+2. Change a test that matches an `Exclusive` file error's whole text to the new text, which names the file after the operation.
+
 ## Errno reasons read Go's own text and panic stacks list base names
 
 The operating system's reason in an `*Error` message, a `*trigger.Error` message and a log line's `reason` is now Go's own text for the errno, read through `slogx.Reason`. On Linux, every errno scheduler named before reads the same. An errno it did not name read `operating system error` and now reads Go's text: `no such device or address` for ENXIO, for example, and `errno N` with N in decimal for a number Go has no name for either.

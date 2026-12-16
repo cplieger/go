@@ -48,7 +48,7 @@ default:
 - `OutcomeNone` with an error means the lock or queue file failed, and nothing ran or queued.
 - `OutcomeQueued` with an error means the request was recorded but the check after it failed. The queued request still stands.
 
-A lock, queue or slot file failure is an `*Error`. Its message names the operation and the operating system's reason, never the file's path, which `Error.Path()` answers. `errors.Is(err, fs.ErrNotExist)` and `errors.As` to the `*fs.PathError` still match the cause.
+A lock, queue or slot file failure is an `*Error`. Its message names the operation and the operating system's reason, never the file's path, and `errors.Is(err, fs.ErrNotExist)` still matches the cause. A `TryLock`, `SlotFile.Mutate` or `Stamp.Record` failure keeps the `*fs.PathError` whole, for `errors.As`, since its path is the one you passed. An `Exclusive` failure names its file, `cycle.lock` or `cycle.queued`, in the operation and keeps only the errno, since Exclusive built that path itself.
 
 The lock is a `flock(2)` on `cycle.lock` in the directory, so the kernel releases it when the holding process dies. A crashed run never blocks the scheduler, and a queue counter left by a crash is cleared at the next acquisition. `Pending` reports the queued request count, and `ReadHolder` on `ExclusiveLockName` reports when the current cycle started.
 
