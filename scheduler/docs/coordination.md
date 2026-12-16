@@ -16,7 +16,7 @@ With `TryLock` alone, a trigger that arrives mid-run is refused. `Exclusive` que
 
 `Exclusive` runs at most one cycle at a time per app instance, across every entry point. Entry points include the daemon's tick and a subcommand that an operator or an external scheduler runs with `docker exec`. A request that arrives during a run does not wait. It records a rerun request in a counter file and returns at once, and the active runner runs the queued request when its current run finishes.
 
-A request checks the lock and records itself under the counter file's lock. The runner holds that lock too for its last check and its release, so a request either reaches that check or finds the lock free and runs.
+A request checks the lock and records itself under the counter file's lock. The runner holds that lock too for its last check and its release, so a request either reaches that check or finds the lock free and takes it.
 
 The queue holds 1 request by default, set with `WithQueueCapacity`. Requests beyond it are discarded, because the queued rerun already starts after they arrived.
 
@@ -48,10 +48,13 @@ default:
 
 - `OutcomeRan` or `OutcomeRanQueued` with an error means the job ran. The error joins the job's own errors across reruns and any lock or queue failure met from acquiring the lock through the last queue check, so a job that succeeded can still come back with a queue file's `*Error`.
 - `OutcomeNone` with an error means the lock or queue file failed, and nothing ran or queued.
+- `OutcomeSkipped` or `OutcomeGated` with an error means the queue file failed, and nothing ran.
 
 A lock, queue or slot file failure is an `*Error`. Its message names the operation and the operating system's reason, never the file's path, and `errors.Is(err, fs.ErrNotExist)` still matches the cause. A `TryLock`, `SlotFile.Mutate` or `Stamp.Record` failure keeps the `*fs.PathError` whole, for `errors.As`, since its path is the one you passed. An `Exclusive` failure names its file, `cycle.lock` or `cycle.queued`, in the operation and keeps only the errno, since Exclusive built that path itself.
 
-The lock is a `flock(2)` on `cycle.lock` in the directory, so the kernel releases it when the holding process dies. A crashed run never blocks the scheduler, and a queue counter left by a crash is cleared at the next acquisition. A panic in the job or the gate releases the lock before it reaches your code, and every request not yet run stays queued. `Pending` reports the queued request count, and `ReadHolder` on `ExclusiveLockName` reports when the current cycle started.
+The lock is a `flock(2)` on `cycle.lock` in the directory, so the kernel releases it when the holding process dies. A crashed run never blocks the scheduler, and the next run to start clears a queue counter left by a crash.
+
+A panic in the job or the gate releases the lock before it reaches your code, and every request not yet run stays queued. A panic or a queue file failure can leave requests queued with no run in flight. The next call that runs covers them. `Pending` reports the queued request count, and `ReadHolder` on `ExclusiveLockName` reports when the current cycle started.
 
 The directory must exist. Both files stay in it for good, because deleting a locked file would let a second opener lock a different file. The same symlink caution as `TryLock` applies to the directory.
 
@@ -60,7 +63,7 @@ The directory must exist. Both files stay in it for good, because deleting a loc
 Three rules are deliberate. A deferred request stays in the counter for the next run. Only a crash or an I/O failure that tears the counter write can drop it, and the next scheduled run then covers that demand.
 
 - A failed run does not stop queued demand. Each queued request is owed a run, succeed or fail, up to the rerun cap below.
-- `WithGate(func() bool)` puts your shutdown signal, usually a check of the shutdown context's `Err`, in front of every run start. A closed gate makes a first run return `OutcomeGated`, and queued demand behind it is deferred. A run in flight is never interrupted. The gate is checked as each run start is decided, inside the counter file's lock and after any wait for it, so it must return at once and must not call the `Exclusive`. Requests still queue while it is closed.
+- `WithGate(func() bool)` puts your shutdown signal, usually a check of the shutdown context's `Err`, in front of every run start. A closed gate makes a first run return `OutcomeGated` and adds no request, and queued demand behind it is deferred. A run in flight is never interrupted. The gate is read once as each run start is decided, inside the counter file's lock and after any wait for it, so a start it allowed goes ahead. It must return at once. It must not use the directory's files through any `Exclusive` or `SlotFile`, because it would wait on its own lock. Requests still queue while it is closed.
 - One holder runs at most 8 queued reruns per acquisition. Past that cap it stops and defers the rest, so a constant stream of triggers cannot hold one runner forever.
 
 ## Log lines
@@ -73,7 +76,7 @@ Three rules are deliberate. A deferred request stays in the counter for the next
 | `cycle lock busy; rerun already queued; discarding request` | INFO | `Run` found the queue full and discarded the request |
 | `cycle lock busy; skipping tick` | WARN | `RunOrSkip` found a run in flight |
 | `running queued cycle request` | INFO | A holder starts a queued rerun. The `attempt` attribute counts from 1 |
-| `stale queued-run marker cleared at startup` | WARN | A fresh holder found requests left by a crash, the rerun cap or a closed gate. Its run covers them |
+| `stale queued-run marker cleared at startup` | WARN | A fresh holder found requests that an earlier run left. Its run covers them |
 | `rerun cap reached; deferring queued demand` | WARN | A holder ran 8 reruns and left the rest queued |
 | `cycle gate closed; skipping run` | INFO | The gate was closed when a run was about to start |
 | `cycle gate closed; deferring queued demand` | INFO | The gate closed with requests still queued |

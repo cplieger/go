@@ -26,7 +26,8 @@ const (
 // first, then the outcome — OutcomeRan with an error means the job ran, and
 // the error joins its failures with any lock or counter failure met around
 // it; OutcomeNone with an error means an infrastructure failure prevented the
-// request from running or queueing at all.
+// request from running or queueing at all; OutcomeSkipped or OutcomeGated
+// with an error means the counter file failed and nothing ran.
 type Outcome int
 
 const (
@@ -102,14 +103,14 @@ func WithQueueCapacity(n int) ExclusiveOption {
 	return func(e *Exclusive) { e.capacity = max(n, 1) }
 }
 
-// WithGate installs a pre-run gate consulted each time the runner is about
-// to START the job: on acquisition and before each queued rerun. It runs
-// inside the counter file's transaction, after any wait for that file, so it
-// must return at once and must not call the Exclusive. A false return skips
-// an initial run (OutcomeGated) and defers queued demand to the next run; a
-// run in flight is never interrupted. Wire it to the shutdown signal
-// (typically the shutdown context's Err). Requests are still recorded while
-// the gate is closed: the gate decides what runs, not what queues.
+// WithGate installs a gate read once as each start is decided: on
+// acquisition and before each queued rerun. It runs inside the counter
+// file's lock, so it must return at once and must not use the directory's
+// files through any Exclusive or SlotFile, which would deadlock. False skips
+// an initial run (OutcomeGated, adding no request) and defers queued demand;
+// a start already decided goes ahead. Wire it to the shutdown signal,
+// typically the shutdown context's Err. Requests still queue while it is
+// closed: the gate decides what runs, not what queues.
 func WithGate(gate func() bool) ExclusiveOption {
 	return func(e *Exclusive) { e.gate = gate }
 }
@@ -210,11 +211,11 @@ func (e *Exclusive) Pending() (int, error) {
 // run is Run in queue mode and RunOrSkip otherwise: acquire, then the held
 // runs.
 func (e *Exclusive) run(job func() error, queue bool) (Outcome, error) {
-	lock, out, err := e.acquire(queue)
+	lock, cleared, out, err := e.acquire(queue)
 	if lock == nil {
 		return out, err
 	}
-	out, runErr := e.runHolding(lock, job)
+	out, runErr := e.runHolding(lock, cleared, job)
 	return out, errors.Join(err, runErr)
 }
 
@@ -231,28 +232,25 @@ type entry struct {
 // acquire takes the cycle lock, or settles a request the busy lock refuses:
 // queued in queue mode while there is room, discarded when the queue is
 // full, skipped in skip mode. It decides inside a counter transaction, which
-// a holder also takes for its last check and its release (see next), so a
-// request recorded behind a busy lock is always seen by the run in flight.
-// Taking the lock clears the counter, which the run about to start satisfies.
+// a holder also takes for its last check and its release (see next). Taking
+// the lock clears the counter; cleared is what the run about to start covers.
 // Without a usable counter the decision rests on the lock alone: a run can
 // start, a request cannot be recorded. A nil lock comes with its Outcome.
-func (e *Exclusive) acquire(queue bool) (*Lock, Outcome, error) {
+func (e *Exclusive) acquire(queue bool) (lock *Lock, cleared int, out Outcome, err error) {
 	var d entry
-	_, err := e.mutateQueue(func(n int) int { return e.decide(&d, queue, n) })
+	_, err = e.mutateQueue(func(n int) int { return e.decide(&d, queue, n) })
 	if !d.decided {
 		e.decide(&d, queue, -1)
 	}
 	switch {
 	case d.lockErr != nil:
-		return nil, OutcomeNone, errors.Join(err, d.lockErr)
+		return nil, 0, OutcomeNone, errors.Join(err, d.lockErr)
+	case d.lock != nil && err != nil:
+		return d.lock, 0, OutcomeRan, err
 	case d.lock != nil:
-		if d.count > 0 && err == nil {
-			e.log().Warn("stale queued-run marker cleared at startup",
-				"pending", d.count)
-		}
-		return d.lock, OutcomeRan, err
+		return d.lock, d.count, OutcomeRan, nil
 	case d.out == OutcomeQueued && err != nil:
-		return nil, OutcomeNone, err
+		return nil, 0, OutcomeNone, err
 	}
 	switch d.out {
 	case OutcomeQueued:
@@ -266,7 +264,7 @@ func (e *Exclusive) acquire(queue bool) (*Lock, Outcome, error) {
 	case OutcomeGated:
 		e.log().Info("cycle gate closed; skipping run")
 	}
-	return nil, d.out, err
+	return nil, 0, d.out, err
 }
 
 // decide is acquire's decision on counter n, or on the lock alone when n is
@@ -316,11 +314,14 @@ func (h *holding) release() {
 // runHolding runs job under lock, then one queued rerun at a time while the
 // gate is open and the rerun budget lasts, each taken in the transaction that
 // would otherwise release the lock (see next). It releases the lock, also
-// when the job or the gate panics. Errors are joined; the Outcome reflects
-// what actually ran.
-func (e *Exclusive) runHolding(lock *Lock, job func() error) (Outcome, error) {
+// when the job, the gate or a log handler panics. Errors are joined; the
+// Outcome reflects what actually ran.
+func (e *Exclusive) runHolding(lock *Lock, cleared int, job func() error) (Outcome, error) {
 	h := &holding{lock: lock}
 	defer h.release()
+	if cleared > 0 {
+		e.log().Warn("stale queued-run marker cleared at startup", "pending", cleared)
+	}
 	outcome := OutcomeRan
 	var errs []error
 	for attempt := 1; ; attempt++ {
@@ -344,12 +345,18 @@ func (e *Exclusive) runHolding(lock *Lock, job func() error) (Outcome, error) {
 // releases the cycle lock. A requester checks the lock and records its
 // request inside the same transaction (see acquire), so it either lands
 // before this check or finds the lock free. Demand left at a closed gate or
-// at the budget is logged once and waits for the next run. A counter
-// failure releases the lock and ends the call.
+// at the budget is logged once and waits for the next run. A gate panic
+// also releases the lock inside the transaction. A counter failure releases
+// it and ends the call.
 func (e *Exclusive) next(h *holding, mayRerun bool) (again bool, err error) {
 	var deferred int
 	var gated bool
 	_, err = e.mutateQueue(func(n int) int {
+		defer func() {
+			if !again {
+				h.release()
+			}
+		}()
 		switch {
 		case n == 0:
 		case !mayRerun:
@@ -360,7 +367,6 @@ func (e *Exclusive) next(h *holding, mayRerun bool) (again bool, err error) {
 			again = true
 			return n - 1
 		}
-		h.release()
 		return n
 	})
 	if err != nil {
@@ -381,8 +387,8 @@ func (e *Exclusive) next(h *holding, mayRerun bool) (again bool, err error) {
 // mutateQueue applies fn to the queued-request counter and returns the count
 // fn saw. The counter rides SlotFile's flock'd read-modify-write transaction,
 // so a blocking lock keeps requesters effectively non-blocking (the critical
-// section is one short line) while making the counter race-free across
-// processes. Torn or garbage content (a crash mid-write) parses as zero,
+// section is a lock probe, the gate and one short write) while making the
+// counter race-free across processes. Torn or garbage content (a crash mid-write) parses as zero,
 // which self-heals: the worst case is dropped rerun demand that the next
 // scheduled run satisfies.
 func (e *Exclusive) mutateQueue(fn func(int) int) (before int, err error) {

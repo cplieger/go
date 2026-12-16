@@ -3,6 +3,7 @@ package scheduler
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -732,9 +733,11 @@ func TestExclusiveReportsPostRunQueueError(t *testing.T) {
 	if out != OutcomeRan || runs != 1 {
 		t.Errorf("Run = (%s, %d runs), want (ran, 1 run)", out, runs)
 	}
-	if _, ok, lerr := TryLock(filepath.Join(dir, ExclusiveLockName)); lerr != nil || !ok {
-		t.Errorf("TryLock after the failed check = (ok=%v, err=%v), want the lock released", ok, lerr)
+	l, ok, lerr := TryLock(filepath.Join(dir, ExclusiveLockName))
+	if lerr != nil || !ok {
+		t.Fatalf("TryLock after the failed check = (ok=%v, err=%v), want the lock released", ok, lerr)
 	}
+	l.Unlock()
 }
 
 // TestExclusiveNilLoggerUsesDefault pins the nil-logger fallback. It swaps
@@ -910,6 +913,18 @@ func recovered(f func()) (v any) {
 	return nil
 }
 
+// onLog is a log handler that calls f with each record, from inside the
+// logging call.
+type onLog struct {
+	slog.Handler
+	f func(slog.Record)
+}
+
+func (h onLog) Handle(_ context.Context, r slog.Record) error {
+	h.f(r)
+	return nil
+}
+
 // wantFreeWith fails the test unless dir's counter holds pending requests
 // and the cycle lock is free: a fresh runner acquires it and runs once.
 func wantFreeWith(t *testing.T, dir string, pending int) {
@@ -925,9 +940,9 @@ func wantFreeWith(t *testing.T, dir string, pending int) {
 }
 
 // TestExclusivePanicReleasesLock pins the unwind: a panic in the job, in the
-// gate at acquisition or in the gate at a rerun releases the cycle lock
-// before it reaches the caller, so the next run is not refused, and every
-// request not yet run stays queued.
+// gate at acquisition or at a rerun, or in the log handler at the stale
+// clear releases the cycle lock before it reaches the caller, so the next
+// run is not refused, and every request not yet run stays queued.
 func TestExclusivePanicReleasesLock(t *testing.T) {
 	t.Parallel()
 	queueOne := func(t *testing.T, dir string) {
@@ -948,6 +963,23 @@ func TestExclusivePanicReleasesLock(t *testing.T) {
 			t.Errorf("recovered %v, want the job's panic", v)
 		}
 		wantFreeWith(t, dir, 1)
+	})
+	t.Run("log handler at the stale clear", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, ExclusiveQueueName), []byte("2\n"), 0o600); err != nil {
+			t.Fatalf("seeding the counter: %v", err)
+		}
+		panicOnWarn := onLog{silentLogger().Handler(), func(r slog.Record) {
+			if r.Level >= slog.LevelWarn {
+				panic("log")
+			}
+		}}
+		e := NewExclusive(dir, WithLogger(slog.New(panicOnWarn)))
+		if v := recovered(func() { _, _ = e.Run(failIfRun(t)) }); v != "log" {
+			t.Errorf("recovered %v, want the handler's panic", v)
+		}
+		wantFreeWith(t, dir, 0)
 	})
 	t.Run("gate at acquisition", func(t *testing.T) {
 		t.Parallel()
@@ -987,11 +1019,15 @@ func TestExclusivePanicReleasesLock(t *testing.T) {
 // decided: the gate runs while the counter file is locked, after any wait
 // for it, both at acquisition and at a rerun, so a gate that closes while a
 // runner waits for the counter still stops that start. The gate probes the
-// counter's lock from a descriptor of its own.
+// counter's lock from a descriptor of its own; the seeded counter lets the
+// probe open it on any gate order.
 func TestExclusiveGateRunsInsideTheCounterTransaction(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	counter := filepath.Join(dir, ExclusiveQueueName)
+	if err := os.WriteFile(counter, []byte("0\n"), 0o600); err != nil {
+		t.Fatalf("seeding the counter: %v", err)
+	}
 	calls, unlocked := 0, 0
 	e := NewExclusive(dir, WithLogger(silentLogger()), WithGate(func() bool {
 		calls++
@@ -1001,9 +1037,12 @@ func TestExclusiveGateRunsInsideTheCounterTransaction(t *testing.T) {
 			return true
 		}
 		defer func() { _ = f.Close() }()
-		if syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) == nil {
+		switch err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); {
+		case err == nil:
 			unlocked++
 			_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+		case !errors.Is(err, syscall.EWOULDBLOCK):
+			t.Errorf("probing the counter's lock: %v", err)
 		}
 		return true
 	}))
@@ -1024,5 +1063,93 @@ func TestExclusiveGateRunsInsideTheCounterTransaction(t *testing.T) {
 	}
 	if calls != 2 || unlocked != 0 {
 		t.Errorf("gate ran %d times, %d of them with the counter unlocked; want 2 and 0", calls, unlocked)
+	}
+}
+
+// TestExclusiveCounterFailureBesideSkipAndGate pins the two outcomes that
+// now read the counter: a busy skip and a closed gate on a free lock still
+// answer their outcome, beside the counter file's error, and nothing runs.
+func TestExclusiveCounterFailureBesideSkipAndGate(t *testing.T) {
+	t.Parallel()
+	blocked := func(t *testing.T) string {
+		dir := t.TempDir()
+		if err := os.Mkdir(filepath.Join(dir, ExclusiveQueueName), 0o750); err != nil {
+			t.Fatalf("blocking the counter path: %v", err)
+		}
+		return dir
+	}
+	t.Run("busy skip", func(t *testing.T) {
+		t.Parallel()
+		dir := blocked(t)
+		holder, ok, err := TryLock(filepath.Join(dir, ExclusiveLockName))
+		if err != nil || !ok {
+			t.Fatalf("seed TryLock = (ok=%v, err=%v), want (true, nil)", ok, err)
+		}
+		defer holder.Unlock()
+		e := NewExclusive(dir, WithLogger(silentLogger()))
+		if out, err := e.RunOrSkip(failIfRun(t)); err == nil || out != OutcomeSkipped {
+			t.Errorf("RunOrSkip = (%s, %v), want skipped with the counter's error", out, err)
+		}
+	})
+	t.Run("closed gate", func(t *testing.T) {
+		t.Parallel()
+		dir := blocked(t)
+		e := NewExclusive(dir, WithLogger(silentLogger()), WithGate(func() bool { return false }))
+		if out, err := e.Run(failIfRun(t)); err == nil || out != OutcomeGated {
+			t.Errorf("Run = (%s, %v), want gated with the counter's error", out, err)
+		}
+		l, ok, err := TryLock(filepath.Join(dir, ExclusiveLockName))
+		if err != nil || !ok {
+			t.Fatalf("TryLock after the gated call = (ok=%v, err=%v), want the lock released", ok, err)
+		}
+		l.Unlock()
+	})
+}
+
+// TestExclusiveReleasesBeforeItsDeferralLine pins the release handshake: a
+// holder that defers queued demand at a closed gate has freed the cycle lock
+// before it logs the deferral, so a request sent from that line takes the
+// lock and runs instead of meeting a lock about to be released.
+func TestExclusiveReleasesBeforeItsDeferralLine(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	requester := NewExclusive(dir, WithLogger(silentLogger()))
+	sent := false
+	logger := slog.New(onLog{silentLogger().Handler(), func(r slog.Record) {
+		if sent || r.Message != "cycle gate closed; deferring queued demand" {
+			return
+		}
+		sent = true
+		res := make(chan Outcome, 1)
+		go func() {
+			out, err := requester.Run(func() error { return nil })
+			if err != nil {
+				t.Errorf("request from the deferral line: %v", err)
+			}
+			res <- out
+		}()
+		select {
+		case out := <-res:
+			if out != OutcomeRan {
+				t.Errorf("request from the deferral line = %s, want ran (the lock was still held)", out)
+			}
+		case <-time.After(5 * time.Second):
+			t.Error("request from the deferral line did not return: the line was logged under the counter lock")
+		}
+	}})
+	gateOpen := true
+	e := NewExclusive(dir, WithLogger(logger), WithGate(func() bool {
+		open := gateOpen
+		gateOpen = false
+		return open
+	}))
+	out, err := e.Run(func() error {
+		if qOut, qErr := requester.Run(failIfRun(t)); qErr != nil || qOut != OutcomeQueued {
+			t.Errorf("mid-run request = (%s, %v), want (queued, nil)", qOut, qErr)
+		}
+		return nil
+	})
+	if err != nil || out != OutcomeRan || !sent {
+		t.Errorf("Run = (%s, %v), deferral logged %v; want (ran, nil), true", out, err, sent)
 	}
 }
