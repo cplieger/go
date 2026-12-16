@@ -42,7 +42,7 @@ func RunLoop(ctx context.Context, job func(ctx context.Context), opts LoopOption
 	last := opts.Last
 	for {
 		now := time.Now()
-		next := opts.Cadence.next(last, true, opts.Jitter)
+		next := opts.Cadence.Next(last, true, opts.Jitter)
 		if next.Before(now) {
 			next = now
 		}

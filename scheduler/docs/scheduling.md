@@ -43,6 +43,8 @@ No `ParseInterval` warning renders the value it was given. The interval field ca
 
 `JitteredDelay(interval, fraction)` is the jitter calculation on its own, for code and tests that need the same spread.
 
+`Cadence.Next(from, done, jitter)` and `Cadence.Anchor(at)` are the cadence arithmetic `RunLoop` and the executor use, for code that arms a timer or a deadline of its own on a `Cadence`. `Next` answers the next wake after an end or base, with `done` saying whether the end's work was done, so a `Retry` wait applies. `Anchor` answers the instant a deadline counts from: `at` itself, or for `Daily` the most recent due instant at or before it. A `TriggerOnly` cadence has no wake, so check `Every` first.
+
 ## Restart-aware startup runs
 
 A loop with no `Last` runs the job as soon as the container starts. A container that is recreated often, such as one that tracks a fast-moving upstream image, then repeats work the previous container finished minutes earlier. `Stamp` records when a scheduled run last completed, in a file on a persisted volume, and `LastRun` answers that time for `LoopOptions.Last`, so the startup run happens only when it is due and later runs keep the previous container's schedule:

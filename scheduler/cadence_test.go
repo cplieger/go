@@ -179,22 +179,22 @@ func TestDaily(t *testing.T) {
 
 	t.Run("no jitter", func(t *testing.T) {
 		for range 20 {
-			if got, want := c.next(at(time.March, 10, 12, 0), true, 0.5), at(time.March, 11, 1, 30); !got.Equal(want) {
-				t.Fatalf("next(10 Mar 12:00Z, done, jitter 0.5) = %v, want exactly %v", got, want)
+			if got, want := c.Next(at(time.March, 10, 12, 0), true, 0.5), at(time.March, 11, 1, 30); !got.Equal(want) {
+				t.Fatalf("Next(10 Mar 12:00Z, done, jitter 0.5) = %v, want exactly %v", got, want)
 			}
 		}
 	})
 
 	t.Run("Retry never moves the anchor", func(t *testing.T) {
 		end := at(time.March, 10, 1, 40)
-		if got, want := c.Retry(15*time.Minute).next(end, false, 0), at(time.March, 10, 1, 55); !got.Equal(want) {
-			t.Errorf("Retry(15m).next(failed end 01:40Z) = %v, want %v", got, want)
+		if got, want := c.Retry(15*time.Minute).Next(end, false, 0), at(time.March, 10, 1, 55); !got.Equal(want) {
+			t.Errorf("Retry(15m).Next(failed end 01:40Z) = %v, want %v", got, want)
 		}
-		if got, want := c.Retry(24*time.Hour).next(end, false, 0), at(time.March, 11, 1, 30); !got.Equal(want) {
-			t.Errorf("Retry(24h).next(failed end 01:40Z) = %v, want the next due instant %v", got, want)
+		if got, want := c.Retry(24*time.Hour).Next(end, false, 0), at(time.March, 11, 1, 30); !got.Equal(want) {
+			t.Errorf("Retry(24h).Next(failed end 01:40Z) = %v, want the next due instant %v", got, want)
 		}
-		if got, want := c.Retry(15*time.Minute).next(end, true, 0), at(time.March, 11, 1, 30); !got.Equal(want) {
-			t.Errorf("Retry(15m).next(done end 01:40Z) = %v, want %v", got, want)
+		if got, want := c.Retry(15*time.Minute).Next(end, true, 0), at(time.March, 11, 1, 30); !got.Equal(want) {
+			t.Errorf("Retry(15m).Next(done end 01:40Z) = %v, want %v", got, want)
 		}
 	})
 
@@ -205,13 +205,38 @@ func TestDaily(t *testing.T) {
 			"before the day's instant": {at(time.March, 10, 1, 0), at(time.March, 9, 1, 30)},
 			"after the spring gap":     {at(time.March, 26, 1, 10), at(time.March, 26, 1, 0)},
 		} {
-			if got := c.anchor(tc.at); !got.Equal(tc.want) {
-				t.Errorf("%s: anchor(%v) = %v, want %v", name, tc.at, got, tc.want)
+			if got := c.Anchor(tc.at); !got.Equal(tc.want) {
+				t.Errorf("%s: Anchor(%v) = %v, want %v", name, tc.at, got, tc.want)
 			}
 		}
 		x := at(time.March, 10, 1, 40)
-		if got := Scheduled(time.Hour).anchor(x); !got.Equal(x) {
-			t.Errorf("Scheduled(1h).anchor(%v) = %v, want it unchanged", x, got)
+		if got := Scheduled(time.Hour).Anchor(x); !got.Equal(x) {
+			t.Errorf("Scheduled(1h).Anchor(%v) = %v, want it unchanged", x, got)
 		}
 	})
+}
+
+// TestCadenceNextOnAnInterval pins Next and Anchor on an interval cadence and
+// on TriggerOnly, the arithmetic a timer of the caller's own reads.
+func TestCadenceNextOnAnInterval(t *testing.T) {
+	t.Parallel()
+	x := time.Date(2026, time.March, 10, 1, 40, 0, 0, time.UTC)
+	c := Scheduled(time.Hour)
+	if got, want := c.Next(x, true, 0), x.Add(time.Hour); !got.Equal(want) {
+		t.Errorf("Scheduled(1h).Next(x, done, 0) = %v, want %v", got, want)
+	}
+	if got, want := c.Retry(10*time.Minute).Next(x, false, 0), x.Add(10*time.Minute); !got.Equal(want) {
+		t.Errorf("Retry(10m).Next(x, not done, 0) = %v, want %v", got, want)
+	}
+	for range 50 {
+		if got := c.Next(x, true, 0.1); got.Before(x.Add(54*time.Minute)) || !got.Before(x.Add(66*time.Minute)) {
+			t.Fatalf("Scheduled(1h).Next(x, done, 0.1) = %v, want within [x+54m, x+66m)", got)
+		}
+	}
+	if got := TriggerOnly().Next(x, true, 0.5); !got.Equal(x) {
+		t.Errorf("TriggerOnly().Next(x) = %v, want x, since it has no wake", got)
+	}
+	if got := TriggerOnly().Anchor(x); !got.Equal(x) {
+		t.Errorf("TriggerOnly().Anchor(x) = %v, want x", got)
+	}
 }

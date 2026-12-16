@@ -72,10 +72,12 @@ func (c Cadence) wait(done bool) time.Duration {
 	return c.every
 }
 
-// next is the instant of the next wake after from, an end (done reports
-// whether its work was done) or a base; jitter spreads an interval wait and
-// never a Daily one.
-func (c Cadence) next(from time.Time, done bool, jitter float64) time.Time {
+// Next is the instant of the next wake after from, an end (done reports
+// whether its work was done) or a base: Retry's wait after a not-done end
+// where it is set, else the interval, or Daily's next due instant. jitter is
+// JitteredDelay's fraction and spreads an interval wait, never a Daily one. A
+// TriggerOnly cadence has no wake and answers from; check Every first.
+func (c Cadence) Next(from time.Time, done bool, jitter float64) time.Time {
 	if c.loc == nil {
 		return from.Add(JitteredDelay(c.wait(done), jitter))
 	}
@@ -88,9 +90,9 @@ func (c Cadence) next(from time.Time, done bool, jitter float64) time.Time {
 	return due
 }
 
-// anchor is the instant a deadline counts from for an end or base at at: at
+// Anchor is the instant a deadline counts from for an end or base at at: at
 // itself, or for Daily the most recent due instant at or before it.
-func (c Cadence) anchor(at time.Time) time.Time {
+func (c Cadence) Anchor(at time.Time) time.Time {
 	if c.loc == nil {
 		return at
 	}
