@@ -3,6 +3,8 @@ package jsonx_test
 import (
 	"encoding/json"
 	"fmt"
+	"reflect"
+	"strings"
 
 	"github.com/cplieger/go/jsonx"
 )
@@ -61,4 +63,26 @@ func ExampleClassify() {
 	// 14         quoted=false numeric=true  value=14
 	// "14"       quoted=true  numeric=true  value=14
 	// "unknown"  quoted=true  numeric=false value=0
+}
+
+// ExampleFault renders an encoding/json failure for a log line: the map key
+// the document sent stays out of the text unless the hook names it.
+func ExampleFault() {
+	type item struct {
+		Tags map[string]int `json:"tags"`
+	}
+	type doc struct {
+		Items []item `json:"items"`
+	}
+	err := json.Unmarshal([]byte(`{"items":[{"tags":{"private":"x"}}]}`), new(doc))
+	f, ok := jsonx.Fault(err, reflect.TypeFor[doc]())
+	fmt.Println(ok)
+	fmt.Println(f)
+	fmt.Println(f.Path(func(key string) (string, bool) { return "len " + fmt.Sprint(len(key)), true }))
+	fmt.Println(strings.Contains(f.Error(), "private"))
+	// Output:
+	// true
+	// jsonx: value does not fit its Go type at byte 32 in items[0].tags[*]: want number, got string
+	// items[0].tags[len 7]
+	// false
 }

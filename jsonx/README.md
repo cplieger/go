@@ -84,6 +84,7 @@ The runnable examples on pkg.go.dev show each case, and `go test` keeps them tru
 - Bounded whole-value decode: `Unmarshal(data, v, lim)` with `Limits`, `DefaultLimits()`, `LimitError` with its `Kind` constants, `OffsetError` and `ConfigError`.
 - Interoperability bound: `MaxSafeInteger`, 2^53-1, the largest integer every JSON reader keeps exactly (RFC 7493 section 2.2).
 - Capped decoding: `Decoder` from `NewDecoder` with `Next` for a paginated budget, its helpers `Array`, `Map`, `Object` and `Skip`, the token walk `Open`, `More`, `Key`, `Decode`, `Close`, `End` and `Elements`, and `Preflight`.
+- Decode-failure rendering: `Fault(err, dst)` returns a `*DecodeFault` with its `Class`, `Offset`, `Want`, `Got` and `Path(mapKey)`. `ErrWrongKind` is its class for a value its Go type refuses.
 
 Every result is an `int64`. For an `int32` or a non-negative id, set the policy's `MinValue` and `MaxValue`, then convert. The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/jsonx).
 
@@ -143,6 +144,7 @@ err := jsonx.Unmarshal(body, &rep, jsonx.Limits{MaxBytes: 8 << 20, MaxElements: 
 - With `RefuseUnknownFields` set, an object member that names no field of the struct it decodes into is refused at any depth, as `Decoder.DisallowUnknownFields` judges it, so a misspelt member in a request body is an error rather than a silently dropped value. A map or `any` destination has no unknown members.
 - `LimitError` names the bound that fired. `ErrLimit`, `ErrNoDestination`, `ErrTrailingData`, `ErrMalformed`, `ErrDuplicateKey`, `ErrInvalidUTF8`, `ErrUnknownField` and `ErrInvalidLimits` match with `errors.Is`.
 - A refusal at a position in the document is an `*OffsetError`: from `Unmarshal`, `ErrMalformed`, `ErrInvalidUTF8`, `ErrDuplicateKey`, `ErrTrailingData` or `ErrUnknownField`, and from `Preflight` or `Decoder.End`, `ErrDuplicateKey` or `ErrTrailingData`. Read its byte `Offset` with `errors.AsType[*jsonx.OffsetError](err)` instead of parsing the error text.
+- `Fault(err, dst)` renders a decode failure of `Unmarshal`, `encoding/json` or `encoding/json/v2` for a log line or a third-party body, with no document bytes: its class, byte offset, field path through your type, such as `items[2].tags[*]`, and the JSON kinds. A map key renders as `[*]` unless a hook you pass to `Path` names it. `encoding/json` returns the error of a type's own decode method, such as a `time.Time` that does not parse, bare with no field and no offset, so `Fault` answers false for it; `encoding/json/v2` reports it with its path.
 
 For a shape you walk yourself, a `Decoder` reads the token stream and refuses the element that would cross your cap before it is allocated, while matching `json.Unmarshal` on well-formed input.
 

@@ -10,6 +10,8 @@
 // semantics, and [Preflight] refuses a repeated object key before any decode.
 // Unmarshal's positioned refusals, Preflight's ErrDuplicateKey and
 // [Decoder.End]'s ErrTrailingData are an [*OffsetError]; a Decoder syntax
-// error stays encoding/json's. docs/how-it-works.md and
-// docs/capped-decoding.md have the rules in full.
+// error stays encoding/json's. [Fault] renders a decode failure of
+// Unmarshal, encoding/json or encoding/json/v2 as a [*DecodeFault] with no
+// document bytes. docs/how-it-works.md and docs/capped-decoding.md have the
+// rules in full.
 package jsonx
