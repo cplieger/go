@@ -408,7 +408,7 @@ console.log(JSON.stringify({
 
 // TestEndpointSpecShape holds each fixture row's request() to the transport
 // module's EndpointSpec, member by member: answers per 2xx status (none on
-// a redirect row), route as the row's method and prefixed path pattern,
+// a redirect row), route as the row's method and served path pattern,
 // ifNoneMatch only from the validator argument, noEffect and preLookup as
 // the catalog's flags in union order, replay as a Keyed row's PolicyOf
 // window in milliseconds, and no setsAccount, since no row here is

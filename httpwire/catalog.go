@@ -138,7 +138,9 @@ const (
 	// CodeForwardedProtoRequired answers a proxied request without one
 	// X-Forwarded-Proto.
 	CodeForwardedProtoRequired errcode.Code = "forwarded_proto_required"
-	// CodeNonCanonicalPath answers a path with an empty, "." or ".." segment.
+	// CodeNonCanonicalPath answers httpserver's CanonicalPaths refusal of a
+	// path with an empty, "." or ".." segment, written or percent-encoded, or
+	// a percent-encoded "/" or "\" inside a segment.
 	CodeNonCanonicalPath errcode.Code = "non_canonical_path"
 	// CodeTimeout answers a route past its timeout; it may have run.
 	CodeTimeout errcode.Code = "timeout"

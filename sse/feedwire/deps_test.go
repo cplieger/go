@@ -1,6 +1,8 @@
 package feedwire
 
 import (
+	"bytes"
+	"os"
 	"os/exec"
 	"strings"
 	"testing"
@@ -10,25 +12,48 @@ import (
 // and jsonx, the module that holds the largest integer a JSON reader keeps
 // exactly. wiregen imports feedwire for the feed's names and limits, so a
 // generator that emits a feed client links no server code. The check reads
-// the whole production package graph, so a dependency jsonx gains fails it.
+// the whole production package graph for each target system, so a dependency
+// jsonx gains fails it, and it refuses a production file a build constraint
+// leaves out, since an import in that file would pass unseen.
 func TestBuildsOnStdlibAndJSONX(t *testing.T) {
-	out, err := exec.CommandContext(t.Context(), "go", "list", "-deps",
-		"-f", "{{if not .Standard}}{{.ImportPath}}{{end}}", ".").Output()
-	if err != nil {
-		t.Fatalf("go list -deps: %v", err)
-	}
 	allowed := map[string]bool{
 		"github.com/cplieger/go/jsonx":           true,
 		"github.com/cplieger/go/sse/v3/feedwire": true,
 	}
-	seen := 0
-	for dep := range strings.FieldsSeq(string(out)) {
-		seen++
-		if !allowed[dep] {
-			t.Errorf("the feedwire package depends on %s", dep)
+	for _, goos := range []string{"linux", "darwin", "windows"} {
+		seen := 0
+		for dep := range strings.FieldsSeq(goList(t, goos, "-deps", "{{if not .Standard}}{{.ImportPath}}{{end}}")) {
+			seen++
+			if !allowed[dep] {
+				t.Errorf("GOOS=%s: the feedwire package depends on %s", goos, dep)
+			}
+		}
+		if seen == 0 {
+			t.Fatalf("GOOS=%s: go list -deps named no package; the check read nothing", goos)
+		}
+		if left := strings.TrimSpace(goList(t, goos, "", "{{range .IgnoredGoFiles}}{{.}} {{end}}")); left != "" {
+			t.Errorf("GOOS=%s: a build constraint leaves out %s, so this check cannot read its imports", goos, left)
 		}
 	}
-	if seen == 0 {
-		t.Fatal("go list -deps named no package; the check read nothing")
+}
+
+// goList runs go list over this package for goos with a fixed environment:
+// no GOFLAGS and no go.work, so a caller's settings cannot change the answer.
+// A failure reports go's own error output.
+func goList(t *testing.T, goos, flag, format string) string {
+	t.Helper()
+	args := []string{"list"}
+	if flag != "" {
+		args = append(args, flag)
 	}
+	args = append(args, "-f", format, ".")
+	cmd := exec.CommandContext(t.Context(), "go", args...)
+	cmd.Env = append(os.Environ(), "GOFLAGS=", "GOWORK=off", "GOOS="+goos, "GOARCH=amd64", "CGO_ENABLED=0")
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("go %s with GOOS=%s: %v\n%s", strings.Join(args, " "), goos, err, stderr.String())
+	}
+	return string(out)
 }

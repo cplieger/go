@@ -299,7 +299,7 @@ func publishPolicies(t testing.TB, doc []byte, tb *httpwire.Table) []byte {
 			continue
 		}
 		window := cmp.Or(ep.Window, tb.Window, 10*time.Minute)
-		op := d["paths"].(map[string]any)[tb.Prefix+ep.Path].(map[string]any)[strings.ToLower(ep.Method)].(map[string]any)
+		op := d["paths"].(map[string]any)[tb.Path(&ep)].(map[string]any)[strings.ToLower(ep.Method)].(map[string]any)
 		op["x-idempotency"] = map[string]any{"window_s": int(window / time.Second)}
 	}
 	b, err := json.Marshal(d)

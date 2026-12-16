@@ -35,8 +35,9 @@ type Owner struct {
 
 // OwnerCode maps one sentinel, matched with errors.Is, or one error type,
 // matched with errors.As, to the code it answers. Exactly one of Err and
-// Type is set. The code speaks for the whole request, so it holds only while
-// nothing earlier in the request had an effect.
+// Type is set. The code describes only the call that returned the matched
+// error, so a handler returns that error unchanged only while nothing earlier
+// in the request had an effect.
 type OwnerCode struct {
 	Err  error
 	Type reflect.Type

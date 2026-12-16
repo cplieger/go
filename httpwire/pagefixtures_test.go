@@ -151,9 +151,10 @@ func pageAnswer(t *testing.T, m *httpserver.PageMatcher, target string) pageCase
 	t.Helper()
 	c := pageCase{Path: target, ServerOnly: dotSegment(target)}
 	reached := false
-	refusal := ""
-	errs := func(_ http.ResponseWriter, _ *http.Request, status int, code errcode.Code, _ string) {
-		refusal = fmt.Sprintf("%d %s", status, code)
+	var refusals []string
+	errs := func(w http.ResponseWriter, _ *http.Request, status int, code errcode.Code, _ string) {
+		refusals = append(refusals, fmt.Sprintf("%d %s", status, code))
+		w.WriteHeader(status)
 	}
 	h := httpserver.CanonicalPaths(errs)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		reached = true
@@ -161,14 +162,15 @@ func pageAnswer(t *testing.T, m *httpserver.PageMatcher, target string) pageCase
 			c.Name, c.Params, c.Redirect = got.Name, got.Params, got.Redirect
 		}
 	}))
-	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, target, nil))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, target, nil))
 	want := fmt.Sprintf("%d %s", http.StatusBadRequest, httpwire.CodeNonCanonicalPath)
 	switch {
-	case reached && refusal == "":
-	case !reached && refusal == want:
+	case reached && len(refusals) == 0:
+	case !reached && len(refusals) == 1 && refusals[0] == want && rec.Code == http.StatusBadRequest:
 		c.Refused = true
 	default:
-		t.Fatalf("%s: CanonicalPaths reached the handler: %t, answered %q; want the handler or %q", target, reached, refusal, want)
+		t.Fatalf("%s: CanonicalPaths reached the handler: %t, answered %q with status %d; want the handler or one %q", target, reached, refusals, rec.Code, want)
 	}
 	return c
 }
