@@ -35,7 +35,6 @@ type CrossOriginConfig struct {
 	EveryWrite bool
 }
 
-// codeCrossOriginRefused is CrossOrigin's refusal code.
 const codeCrossOriginRefused errcode.Code = "cross_origin_refused"
 
 // CrossOrigin serves next, refusing a write it checks that does not prove it

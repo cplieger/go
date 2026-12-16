@@ -1,21 +1,6 @@
 package httpserver
 
-import (
-	"slices"
-
-	"github.com/cplieger/go/errcode"
-)
-
-// preRouteCodes are the codes the whole-listener gates write at their
-// defaults before any handler runs.
-var preRouteCodes = [...]errcode.Code{
-	hostRefusalCode,
-	loopbackRefusalCode,
-	codeNonCanonicalPath,
-	codeAuthHTTPSRequired,
-	codeForwardedProtoRequired,
-	codeCrossOriginRefused,
-}
+import "github.com/cplieger/go/errcode"
 
 // PreRouteCodes returns the codes httpserver's whole-listener gates write
 // before any handler runs, each at its default: HostPolicy's, LoopbackOnly's,
@@ -25,5 +10,12 @@ var preRouteCodes = [...]errcode.Code{
 // by middleware an app mounts on some routes only. The slice is the caller's
 // own.
 func PreRouteCodes() []errcode.Code {
-	return slices.Clone(preRouteCodes[:])
+	return []errcode.Code{
+		hostRefusalCode,
+		loopbackRefusalCode,
+		codeNonCanonicalPath,
+		codeAuthHTTPSRequired,
+		codeForwardedProtoRequired,
+		codeCrossOriginRefused,
+	}
 }
