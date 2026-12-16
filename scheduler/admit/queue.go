@@ -66,9 +66,9 @@ var (
 	ErrUnknownJob = errors.New("admit: unknown job")
 	// ErrShuttingDown refuses a job once [Queue.Run]'s context has ended.
 	ErrShuttingDown = errors.New("admit: queue is shutting down")
-	// ErrTimeout is the Err of a job [Queue.Run] ran whose deadline ended its
-	// context first. It wraps context.DeadlineExceeded; a body's own error is
-	// kept as returned.
+	// ErrTimeout is the Err of a job whose deadline ended its context first.
+	// It wraps context.DeadlineExceeded; a body's own error is kept as
+	// returned.
 	ErrTimeout = fmt.Errorf("admit: job outlived Config.Timeout: %w", context.DeadlineExceeded)
 )
 
@@ -76,7 +76,7 @@ var (
 // panic, from its body or from Config.Moved.
 var errRunPanicked = errors.New("admit: Run ended on a panic")
 
-// The other causes a running job's context can record, besides ErrTimeout.
+// Besides ErrTimeout, a running job's context can record these causes.
 // Each wraps context.Canceled.
 var (
 	errCancelled = fmt.Errorf("admit: job cancelled: %w", context.Canceled)
@@ -161,9 +161,8 @@ type halt struct {
 	cancel   context.CancelCauseFunc // ends the job context and releases its timer
 }
 
-// newHalt answers a job's context under base and its stop record. A
-// nonzero deadline gives the context a timer that ends it with the cause
-// ErrTimeout.
+// newHalt creates the job's context and stop record. A nonzero deadline
+// sets ErrTimeout as the deadline cause.
 func newHalt(base context.Context, deadline time.Time) (context.Context, *halt) {
 	ctx, cancel := context.WithCancelCause(base)
 	h := &halt{deadline: deadline, cancel: cancel}
