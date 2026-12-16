@@ -242,7 +242,7 @@ func tableDoc(t testing.TB, tb *httpwire.Table) []byte {
 	t.Helper()
 	paths := map[string]map[string]any{}
 	for _, ep := range tb.Endpoints {
-		p := tb.Prefix + ep.Path
+		p := tb.Path(&ep)
 		if paths[p] == nil {
 			paths[p] = map[string]any{}
 		}

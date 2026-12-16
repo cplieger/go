@@ -39,7 +39,7 @@ func APICatalogBinding(name string) Binding {
 }
 
 func apiCatalogProblem(ep *Endpoint) string {
-	if ep.Kind == Raw && ep.Method == http.MethodGet && ep.Path == APICatalogPath && !ep.Conditional && primaryStatus(ep) == http.StatusOK &&
+	if ep.Kind == Raw && ep.Method == http.MethodGet && ep.Path == APICatalogPath && !ep.Conditional && ep.Status == http.StatusOK &&
 		len(ep.Successes) == 0 && len(ep.ContentTypes) == 1 && mediaOf(ep.ContentTypes[0]) == mediaLinkset {
 		return ""
 	}

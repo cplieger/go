@@ -84,7 +84,7 @@ const sends = (): number => sent;
 // for the dot segments).
 func TestSpecRoute(t *testing.T) {
 	d := derivedTable(t, withRowsNamed("notes.list", "notes.save", "notes.delete", "notes.recent", "jobs.import", "notes.import",
-		"archive.export", "keys.rotate", "session.sign_in", "session.callback", "session.ticket"))
+		"archive.export", "keys.rotate", "session.sign_in", "session.callback", "session.ticket", "document.api_catalog"))
 	doc := tableDoc(t, d)
 	want := map[string]any{}
 	for _, ep := range tableRows(d) {
@@ -92,8 +92,8 @@ func TestSpecRoute(t *testing.T) {
 		if op == nil {
 			t.Fatalf("the document has no operation %s", ep.Name)
 		}
-		if path != d.Prefix+ep.Path {
-			t.Fatalf("the document lists %s under %q, want %q", ep.Name, path, d.Prefix+ep.Path)
+		if path != d.Path(&ep) {
+			t.Fatalf("the document lists %s under %q, want %q", ep.Name, path, d.Path(&ep))
 		}
 		want[ep.Name] = ep.Method + " " + path
 	}

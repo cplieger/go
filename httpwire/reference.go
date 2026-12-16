@@ -42,7 +42,7 @@ func WithReference(page []byte) Option {
 }
 
 func referenceProblem(ep *Endpoint) string {
-	if ep.Kind == Raw && ep.Method == http.MethodGet && !ep.Conditional && primaryStatus(ep) == http.StatusOK && len(ep.Successes) == 0 &&
+	if ep.Kind == Raw && ep.Method == http.MethodGet && !ep.Conditional && ep.Status == http.StatusOK && len(ep.Successes) == 0 &&
 		len(ep.ContentTypes) == 1 && mediaOf(ep.ContentTypes[0]) == mediaHTML {
 		return ""
 	}

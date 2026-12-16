@@ -23,7 +23,8 @@ import (
 	"github.com/cplieger/go/slogx"
 )
 
-// API serves one checked table under its Prefix. It is safe for concurrent
+// API serves one checked table, each row at its Table.Path: under the
+// Prefix, or at the root for a /.well-known/ row. It is safe for concurrent
 // use.
 type API struct {
 	table  *Table

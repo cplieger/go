@@ -428,7 +428,7 @@ func TestEndpointSpecShape(t *testing.T) {
 	replay := map[string]any{}
 	route := map[string]any{}
 	for _, ep := range tableRows(d) {
-		route[ep.Name] = ep.Method + " " + d.Prefix + ep.Path
+		route[ep.Name] = ep.Method + " " + d.Path(&ep)
 		if p, ok := httpwire.PolicyOf(&ep); ok {
 			replay[ep.Name] = map[string]any{"windowMs": float64(p.WindowS * 1000)}
 		}

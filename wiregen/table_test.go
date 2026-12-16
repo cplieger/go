@@ -124,20 +124,6 @@ func refName(schema map[string]any) string {
 	return name
 }
 
-// primaryStatus is the row's primary status by httpwire.Endpoint.Status's
-// documented rule.
-func primaryStatus(ep *httpwire.Endpoint) int {
-	switch {
-	case ep.Status != 0:
-		return ep.Status
-	case ep.Kind == httpwire.Redirect:
-		return http.StatusFound
-	case ep.Kind == httpwire.JSON && ep.Response == nil:
-		return http.StatusNoContent
-	}
-	return http.StatusOK
-}
-
 type wantParam struct {
 	name     string
 	required bool
@@ -202,18 +188,21 @@ func camel(name string) string {
 }
 
 func TestTableRowsOneToOne(t *testing.T) {
-	d := derivedTable(t)
+	d := derivedTable(t, withRowsNamed("document.api_catalog"))
 	doc := tableDoc(t, d)
+	if path, op := operationAt(doc, &httpwire.Endpoint{Name: "document.api_catalog", Method: http.MethodGet}); op == nil || path != "/.well-known/api-catalog" {
+		t.Errorf("the catalog row is listed at %q, want /.well-known/api-catalog, outside the Prefix %s", path, d.Prefix)
+	}
 	for _, ep := range tableRows(d) {
 		t.Run(ep.Name, func(t *testing.T) {
 			path, op := operationAt(doc, &ep)
 			if op == nil {
 				t.Fatalf("no %s operation %s", ep.Method, ep.Name)
 			}
-			// A row's Path is relative to the table's Prefix, which New
-			// prepends.
-			if path != d.Prefix+ep.Path {
-				t.Errorf("the operation's path = %s, want %s", path, d.Prefix+ep.Path)
+			// The document lists a row at the path the router serves it
+			// at, which Table.Path answers.
+			if path != d.Path(&ep) {
+				t.Errorf("the operation's path = %s, want %s", path, d.Path(&ep))
 			}
 			if op["operationId"] != ep.Name || op["summary"] != ep.Summary || op["description"] != ep.Description {
 				t.Errorf("operationId, summary, description = %v, %v, %v; want %s, %s, %s", op["operationId"], op["summary"], op["description"], ep.Name, ep.Summary, ep.Description)
@@ -238,7 +227,7 @@ func TestTableRowsOneToOne(t *testing.T) {
 			case ep.Request != nil && (refName(body) != ep.Request.Name() || obj(op["requestBody"])["required"] != true):
 				t.Errorf("requestBody = %v, want a required %s", op["requestBody"], ep.Request.Name())
 			}
-			want := map[int]reflect.Type{primaryStatus(&ep): ep.Response}
+			want := map[int]reflect.Type{ep.Status: ep.Response}
 			for _, s := range ep.Successes {
 				want[s.Status] = s.Response
 			}
@@ -270,11 +259,11 @@ func checkSuccessBody(t *testing.T, doc map[string]any, ep *httpwire.Endpoint, s
 	t.Helper()
 	content := obj(resp["content"])
 	switch {
-	case ep.Kind == httpwire.Raw && status == primaryStatus(ep):
+	case ep.Kind == httpwire.Raw && status == ep.Status:
 		if got := slices.Sorted(maps.Keys(content)); !slices.Equal(got, slices.Sorted(slices.Values(ep.ContentTypes))) {
 			t.Errorf("%d content = %v, want one entry per ContentTypes value %v", status, got, ep.ContentTypes)
 		}
-	case ep.Kind == httpwire.Stream && status == primaryStatus(ep):
+	case ep.Kind == httpwire.Stream && status == ep.Status:
 		if _, ok := content["text/event-stream"]; !ok {
 			t.Errorf("%d content = %v, want text/event-stream", status, content)
 		}

@@ -66,7 +66,7 @@ type errorRef struct {
 // Status, or no body when Response is zero.
 type success struct {
 	Response Type // zero: no body
-	Status   int  // zero on the first entry only: the kind's default
+	Status   int  // the first entry's is the row's Status, which Derive fills
 	Array    bool // the body is a JSON array of Response
 	NullElem bool // with Array: an element may be null, a []*T's nil
 }

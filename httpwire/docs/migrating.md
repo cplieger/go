@@ -2,6 +2,12 @@
 
 This page lists, newest first, the steps each change to httpwire asks of you. To see the steps between two pins, run `git diff httpwire/v1.0.0-dev.<old>..httpwire/v1.0.0-dev.<new> -- httpwire/docs/migrating.md`.
 
+## Derive writes each row's default status
+
+### Source
+
+1. `Derive`, `New` and `API.Table` answer every row with its `Status` set: the status the row names, else 200, 204 for a JSON row with no `Response`, or 302 for a `Redirect`. Code that reads a zero `Status` as the kind's default reads `Status` itself.
+
 ## Page fixtures record the gates' path refusals
 
 ### Testing

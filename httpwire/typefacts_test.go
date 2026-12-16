@@ -1,7 +1,9 @@
 package httpwire_test
 
 import (
+	"maps"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/cplieger/go/httpwire"
@@ -166,31 +168,45 @@ func (*ucPointerShape) Cases() (string, map[string]reflect.Type) {
 
 // UnionCases answers Cases by EnumValues' rule.
 func TestUnionCasesFollowsTheSelectorRule(t *testing.T) {
+	declared := map[string]reflect.Type{"circle": reflect.TypeFor[ucCircle](), "square": reflect.TypeFor[ucSquare]()}
 	for name, tc := range map[string]struct {
 		typ   reflect.Type
-		cases int // 0 for none read
+		cases map[string]reflect.Type // nil for none read
 	}{
-		"declared on the type":                 {reflect.TypeFor[ucShape](), 2},
-		"on the pointer receiver only":         {reflect.TypeFor[ucPointerShape](), 0},
-		"a pointer type":                       {reflect.TypeFor[*ucShape](), 0},
-		"promoted through an embedded value":   {reflect.TypeFor[ucPromoted](), 2},
-		"promoted through an embedded pointer": {reflect.TypeFor[ucOverPointer](), 0},
-		"no type":                              {nil, 0},
+		"declared on the type":                 {reflect.TypeFor[ucShape](), declared},
+		"on the pointer receiver only":         {reflect.TypeFor[ucPointerShape](), nil},
+		"a pointer type":                       {reflect.TypeFor[*ucShape](), nil},
+		"promoted through an embedded value":   {reflect.TypeFor[ucPromoted](), declared},
+		"promoted through an embedded pointer": {reflect.TypeFor[ucOverPointer](), nil},
+		"no type":                              {nil, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			tag, cases, ok := httpwire.UnionCases(tc.typ)
-			if ok != (tc.cases > 0) || len(cases) != tc.cases || ok && tag != "kind" {
-				t.Errorf("UnionCases(%v) answers %q %v %v, want %d cases tagged kind", tc.typ, tag, cases, ok, tc.cases)
+			if ok != (tc.cases != nil) || !maps.Equal(cases, tc.cases) || ok && tag != "kind" {
+				t.Errorf("UnionCases(%v) answers %q %v %v, want %v tagged kind", tc.typ, tag, cases, ok, tc.cases)
 			}
 		})
 	}
 }
 
-// The binder refuses a tag value outside the cases UnionCases answers.
+// The binder holds a body to the case UnionCases answers for its tag: each
+// case takes its own member and refuses another case's, and a tag outside
+// the cases is refused.
 func TestUnionCasesAreWhatTheBinderChecks(t *testing.T) {
 	shape := reflect.TypeFor[ucShape]()
-	if got := httpwire.CheckBodyAs(shape, []byte(`{"kind":"circle","radius":1}`)); len(got) != 0 {
-		t.Errorf("a listed case is refused: %+v", got)
+	_, cases, _ := httpwire.UnionCases(shape)
+	own := map[string]string{"circle": `"radius":1`, "square": `"side":1`}
+	other := map[string]string{"circle": `"side":1`, "square": `"radius":1`}
+	if len(cases) != len(own) {
+		t.Fatalf("UnionCases answers %v, want the cases %v", cases, slices.Sorted(maps.Keys(own)))
+	}
+	for tag := range cases {
+		if got := httpwire.CheckBodyAs(shape, []byte(`{"kind":"`+tag+`",`+own[tag]+`}`)); len(got) != 0 {
+			t.Errorf("case %s refuses its own member: %+v", tag, got)
+		}
+		if got := httpwire.CheckBodyAs(shape, []byte(`{"kind":"`+tag+`",`+other[tag]+`}`)); len(got) == 0 {
+			t.Errorf("case %s accepts another case's member", tag)
+		}
 	}
 	if got := httpwire.CheckBodyAs(shape, []byte(`{"kind":"triangle"}`)); len(got) == 0 {
 		t.Error("a tag outside the cases UnionCases answers is accepted")

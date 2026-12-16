@@ -6,7 +6,7 @@ Each breaking release of wiregen v3 lists here what to change before upgrading t
 
 ### Wire
 
-1. Regenerate your document, client and reference. A row under `/.well-known/`, such as the API catalog row, is now named at the path the API serves it at, `/.well-known/api-catalog`, rather than under the table's `Prefix` (`/api/.well-known/api-catalog`, which nothing served). wiregen reads each row's path from httpwire's `Table.Path`. Nothing else in the output moves; for a table with such a row, `WIRE_VERSION` moves.
+1. Regenerate your document, client and reference. A row under `/.well-known/`, such as the API catalog row, is now named at the path the API serves it at, `/.well-known/api-catalog`, rather than under the table's `Prefix` (`/api/.well-known/api-catalog`, which nothing served). wiregen reads each row's path from httpwire's `Table.Path`. Only a table with such a row and a nonempty `Prefix` sees a change: that row's path and `WIRE_VERSION` move, and nothing else in the output does.
 
 ## NoEffect and PreLookup on httpserver's pre-handler refusals
 

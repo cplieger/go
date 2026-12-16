@@ -208,6 +208,26 @@ func TestDeriveAcceptsFixtureTable(t *testing.T) {
 	}
 }
 
+// Derive writes each row's default Status, as it fills Errors and MaxBody,
+// and keeps a Status the row sets.
+func TestDeriveWritesTheDefaultStatus(t *testing.T) {
+	got, err := httpwire.Derive(described(fixtureTable(t)), guardCodes)
+	if err != nil {
+		t.Fatalf("Derive: %v", err)
+	}
+	for name, want := range map[string]int{
+		"jobs.all":       http.StatusOK,
+		"archive.export": http.StatusOK,
+		"settings.save":  http.StatusNoContent,
+		"auth.sso":       http.StatusFound,
+		"jobs.start":     http.StatusAccepted,
+	} {
+		if st := row(got, name).Status; st != want {
+			t.Errorf("%s: Status = %d, want %d", name, st, want)
+		}
+	}
+}
+
 func TestDeriveKeepsAnExplicitMaxBody(t *testing.T) {
 	tb := fixtureTable(t)
 	tb.MaxBody = 1 << 20

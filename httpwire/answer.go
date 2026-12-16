@@ -23,7 +23,7 @@ import (
 func (a *API) writeAnswer(w http.ResponseWriter, r *http.Request, ep *Endpoint, d *decoded, rep reply) {
 	code, body := rep.code, rep.body
 	if code == 0 {
-		code = primaryStatus(ep)
+		code = ep.Status
 	}
 	declared, hasBody := declaredStatus(ep, code)
 	if !declared {
@@ -106,7 +106,7 @@ func isOriginPath(loc string) bool {
 // declaredStatus reports whether ep declares code and whether that status
 // carries a body.
 func declaredStatus(ep *Endpoint, code int) (declared, body bool) {
-	if code == primaryStatus(ep) {
+	if code == ep.Status {
 		return true, ep.Response != nil
 	}
 	for _, s := range ep.Successes {

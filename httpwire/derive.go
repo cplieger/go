@@ -439,7 +439,7 @@ var reservedVerbs = map[string]struct {
 		return ep.Method == http.MethodGet && !ep.List && (ep.Kind == JSON || ep.Kind == Raw)
 	}, "a JSON or Raw GET row that is not a List"},
 	verbCreate: {func(ep *Endpoint, _ *Catalog) bool {
-		return ep.Method == http.MethodPost && ep.Kind == JSON && primaryStatus(ep) == http.StatusCreated && len(ep.Successes) == 0
+		return ep.Method == http.MethodPost && ep.Kind == JSON && ep.Status == http.StatusCreated && len(ep.Successes) == 0
 	}, "a JSON POST row whose one success is 201 with a Location"},
 	"save":   {func(ep *Endpoint, _ *Catalog) bool { return ep.Method == http.MethodPut && ep.IfMatch }, "a PUT row under If-Match"},
 	"delete": {func(ep *Endpoint, _ *Catalog) bool { return ep.Method == http.MethodDelete }, "a DELETE row"},
@@ -448,7 +448,7 @@ var reservedVerbs = map[string]struct {
 			return true
 		}
 		spec, ok := cat.Lookup(codeJobRunning)
-		return ep.Method == http.MethodPost && primaryStatus(ep) == http.StatusAccepted &&
+		return ep.Method == http.MethodPost && ep.Status == http.StatusAccepted &&
 			slices.Contains(ep.Errors, codeJobRunning) && ok && spec.Status == http.StatusConflict
 	}, "a POST row answering 202, with 409 job_running in its union"},
 	"cancel": {func(ep *Endpoint, _ *Catalog) bool { return ep.Method == http.MethodPost }, "a POST row"},
@@ -617,7 +617,7 @@ func (c *tableChecker) kindAndStatus(ep *Endpoint, at string) {
 	if ep.IfMatch && ep.Kind != JSON {
 		c.fail("%s: an IfMatch row is a JSON row, whose handler receives the tag in its Call", at)
 	}
-	primary := primaryStatus(ep)
+	primary := ep.Status
 	if p := statusProblem(ep, primary); p != "" {
 		c.fail("%s: status %d %s", at, primary, p)
 	}
@@ -732,6 +732,8 @@ func mediaOf(t string) string {
 	return strings.ToLower(strings.TrimSpace(base))
 }
 
+// primaryStatus is ep's Status, else its kind's default; row writes it
+// into Status, so every later reader reads Status.
 func primaryStatus(ep *Endpoint) int {
 	switch {
 	case ep.Status != 0:
