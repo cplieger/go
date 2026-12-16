@@ -78,7 +78,7 @@ The package examples on pkg.go.dev show a first start, a rotation and its retire
 - Sealers: `New` and `NewEphemeral`, and on `Sealer`, `Seal`, `Open`, `SealAtRest`, `OpenAtRest` and `KeyIDs`, with the `Purpose` and `KeyIDs` types.
 - Derived keys: `Derive`, `MAC` and `VerifyMAC` on `Sealer`, by `Label`.
 - Sizes: `MaxPayload`, `MaxAtRestPayload`, `ExpiringLen` and `AtRestLen`.
-- Key-file errors: `Error` and its `Path()`.
+- Key-file errors: `Error`, with its `Class` and `File`.
 - Errors for `errors.Is`: `ErrNoKey`, `ErrInvalid`, `ErrExpired`, `ErrTooLarge`, `ErrShortTTL`, `ErrLongTTL`, `ErrKeyExists`, `ErrKeyFileChanged`, `ErrNotDurable`, `ErrKeyFileInUse`, `ErrKeyFileFormat` and `ErrUnsafeKeyFile`. For the key changes: `ErrMisuse`, `ErrUnopenable`, `ErrRotationUnknown`, `ErrRetireUnfinished`, `ErrCopyMismatch`, `ErrResealIncomplete`, `ErrNoRotation`, `ErrRotationIncomplete`, `ErrRetireWait` and `ErrValuesPending`.
 
 The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/sealed/v2).

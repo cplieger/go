@@ -2,6 +2,13 @@
 
 This page lists, newest first, each change of sealed that asks you to make an edit, and the edit. A section is named by its change, not by a release. To read the steps between the version you pin and the one you move to, run `git diff sealed/<old tag>..sealed/<new tag> -- sealed/docs/migrating.md` in a clone of cplieger/go; a change not listed asks nothing of you. Every release reads the key files earlier releases wrote and opens the values they sealed, as [Versioning](format.md#versioning) promises, so no upgrade migrates a key or a value.
 
+## Key-file errors hand back no path
+
+`Error.Path` is removed. Each derived file's path is a fixed function of the key file's, and `File` names which file failed. The operating system's error at the lock file, the rotation directory and its files, or a write's temporary file is reduced to its sentinels and errno, so `errors.As` no longer reaches its `*fs.PathError` or `*os.LinkError`, and `filesafe.FailedName` finds no name in it. `errors.Is` matches every class, sentinel and errno as before. Make these edits:
+
+1. Where the app reads `Path()` from a `*sealed.Error`, log its own key-path setting's name and the error's `File` instead, such as `KEY_PATH` and `lock file`.
+2. Where the app reaches an `*fs.PathError`, an `*os.LinkError` or a filesafe error type through a sealed error at a file other than the key file and its directory, match the errno or sentinel with `errors.Is` instead, such as `errors.Is(err, syscall.EROFS)`.
+
 ## Upgrading to v2.0.0-dev.6
 
 Key-file errors no longer hold a path in their text. Each is a `*sealed.Error` whose message is the class, the file and the operating system's reason, with the path behind `Path()`. `errors.Is` and `errors.As` match as before, so error-matching code needs no change.

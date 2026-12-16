@@ -5,6 +5,8 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"strings"
+	"syscall"
 
 	"github.com/cplieger/go/filesafe"
 	"github.com/cplieger/go/slogx"
@@ -154,24 +156,13 @@ const (
 // Error is a key file operation that failed. Its message holds the class,
 // the file it concerns and a reason, never a path or a foreign error's own
 // text, so it is safe to log as is; log the setting that named the path
-// beside it.
+// beside it, and File, which names the file each derived path is a fixed
+// function of (docs/key-file.md).
 type Error struct {
-	Class  error   // the failure's sentinel, such as ErrUnsafeKeyFile; nil where it has none
-	cause  *cause  // behind Unwrap, so no rendering of this struct carries it
-	path   *string // behind Path(), so no rendering of this struct carries it
-	File   string  // "key file", "lock file", "key directory" or "rotation directory"
+	Class  error  // the failure's sentinel, such as ErrUnsafeKeyFile; nil where it has none
+	cause  *cause // behind Unwrap, so no rendering of this struct carries it
+	File   string // "key file", "lock file", "key directory" or "rotation directory"
 	detail string
-}
-
-// Path returns the path of the file the failure concerns: the key file
-// setting, its directory, its lock file, the rotation directory (the key
-// file's path plus ".rotation") or a file in that directory. It is never in
-// the message.
-func (e *Error) Path() string {
-	if e.path == nil {
-		return ""
-	}
-	return *e.path
 }
 
 func (e *Error) Error() string {
@@ -193,7 +184,11 @@ func (e *Error) Error() string {
 }
 
 // Unwrap returns the class and the cause, so errors.Is matches the class and
-// the cause's sentinels, and errors.As reaches the *fs.PathError.
+// the cause's sentinels and errno. errors.As reaches the operating system's
+// error only where it names the caller's own path, the key file's or its
+// directory's: a cause naming a path sealed derived, the lock file, the
+// rotation directory and its files or a write's temporary file, is reduced
+// to its sentinels and errno (reduce).
 func (e *Error) Unwrap() []error {
 	out := make([]error, 0, 2)
 	if e.Class != nil {
@@ -218,21 +213,34 @@ func causeOf(c *cause) error {
 	return c.err
 }
 
-// place is a file an Error concerns: its kind, its path and, inside the
-// rotation directory, its name there ("record", "copy before-<id>"), which
-// opens the detail.
+// place is a file an Error concerns: its kind, its path, inside the
+// rotation directory its name there ("record", "copy before-<id>"), which
+// opens the detail, and whether a cause there can name a path sealed
+// derived rather than the caller's own.
 type place struct {
-	file string
-	item string
-	path string
+	file    string
+	item    string
+	path    string
+	derived bool
 }
 
 func keyFileAt(path string) place  { return place{file: fileKey, path: path} }
-func lockFileAt(path string) place { return place{file: fileLock, path: path} }
+func lockFileAt(path string) place { return place{file: fileLock, path: path, derived: true} }
 func keyDirAt(path string) place   { return place{file: fileKeyDir, path: path} }
 
+// rotationAt is the rotation directory, or the file in it named item, at
+// path: a path sealed derived from the key file's.
+func rotationAt(path, item string) place {
+	return place{file: fileRotation, item: item, path: path, derived: true}
+}
+
+// keyWriteAt is the key file at path as a write reaches it: through a
+// temporary file filesafe names beside it and a rename, so its OS errors
+// name a derived path.
+func keyWriteAt(path string) place { return place{file: fileKey, path: path, derived: true} }
+
 // err is the *Error for a failure at p: class, sealed's own detail, and the
-// cause, either of the last two empty.
+// cause, either of the last two empty. A derived place's cause is reduced.
 func (p place) err(class error, detail string, err error) *Error {
 	switch {
 	case p.item != "" && detail != "":
@@ -240,12 +248,66 @@ func (p place) err(class error, detail string, err error) *Error {
 	case p.item != "":
 		detail = p.item
 	}
-	e := &Error{Class: class, File: p.file, path: &p.path, detail: detail}
+	if p.derived {
+		err = reduce(err)
+	}
+	e := &Error{Class: class, File: p.file, detail: detail}
 	if err != nil {
 		e.cause = &cause{err: err}
 	}
 	return e
 }
+
+// kept is every sentinel a reduced cause can still match: each of the
+// filesafe release go.mod pins (a filesafe bump adds its new ones here), the
+// io/fs, io and context ones its operations wrap, and sealed's own causes.
+var kept = []error{
+	filesafe.ErrEmptyPath, filesafe.ErrUnsafePath,
+	filesafe.ErrInvalidArgument, filesafe.ErrFileTooLarge, filesafe.ErrSymlinkTarget,
+	filesafe.ErrRaced, filesafe.ErrNotRegular, filesafe.ErrNotDirectory,
+	filesafe.ErrNotOwned, filesafe.ErrModeTooOpen, filesafe.ErrLeaseHeld,
+	filesafe.ErrModeNotStored, filesafe.ErrParentNotSynced, filesafe.ErrAborted,
+	filesafe.ErrFileBusy, filesafe.ErrModeUnsupported,
+	fs.ErrNotExist, fs.ErrPermission, fs.ErrExist, fs.ErrClosed,
+	io.ErrUnexpectedEOF, context.Canceled, context.DeadlineExceeded,
+	errClosed, errOtherDir,
+}
+
+// reduce cuts err, a cause that can name a path sealed derived, to the
+// sentinels of kept it matches and its first syscall.Errno, so errors.Is
+// still matches each while neither errors.As nor filesafe.FailedName reaches
+// the path (security.md "Secrets"). A nil err, or one matching none, is nil.
+func reduce(err error) error {
+	if err == nil {
+		return nil
+	}
+	var r reduced
+	for _, s := range kept {
+		if errors.Is(err, s) {
+			r = append(r, s)
+		}
+	}
+	if errno, ok := errors.AsType[syscall.Errno](err); ok {
+		r = append(r, errno)
+	}
+	if len(r) == 0 {
+		return nil
+	}
+	return r
+}
+
+// reduced is a cause cut to its sentinels and errno, each a fixed text.
+type reduced []error
+
+func (r reduced) Error() string {
+	texts := make([]string, len(r))
+	for i, err := range r {
+		texts[i] = err.Error()
+	}
+	return strings.Join(texts, ": ")
+}
+
+func (r reduced) Unwrap() []error { return r }
 
 // reasons are fixed phrases for the causes whose class an errno beside them
 // would hide: filesafe's verdicts on what a path names come first.

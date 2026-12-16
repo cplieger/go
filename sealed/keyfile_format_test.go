@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
-	"slices"
 	"strings"
 	"testing"
 )
@@ -138,8 +137,8 @@ func TestKeyFileGrammar(t *testing.T) {
 			if want := fmt.Sprintf("%s: line %d: ", ErrKeyFileFormat, c.line); !strings.HasPrefix(msg, want) {
 				t.Errorf("%q does not start %q", msg, want)
 			}
-			if got := errorPaths(err); !slices.Equal(got, []string{testKeyPath}) || strings.Contains(msg, testKeyPath) {
-				t.Errorf("%q holds the paths %q, want %s behind Path alone", msg, got, testKeyPath)
+			if _, ok := errors.AsType[*Error](err); !ok || strings.Contains(msg, testKeyPath) {
+				t.Errorf("%q: errors.As *Error = %v; want one, and the message without %s", msg, ok, testKeyPath)
 			}
 			if !strings.Contains(msg, c.says) {
 				t.Errorf("%q does not say %q", msg, c.says)

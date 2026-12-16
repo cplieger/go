@@ -13,7 +13,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -309,8 +308,9 @@ func checkRefusal(t *testing.T, f *KeyFile, err error, name string, is, isNot []
 }
 
 // checkErr checks that err matches each of is and none of isNot, holds an
-// *Error whose Path is path, and that its text holds neither path nor a hex
-// run a key line's id or key would leave.
+// *Error, reaches no derived path, and that its text holds neither path, the
+// path of the file the failure concerns, nor a hex run a key line's id or key
+// would leave.
 func checkErr(t *testing.T, err error, path string, is, isNot []error) {
 	t.Helper()
 	if err == nil {
@@ -326,9 +326,10 @@ func checkErr(t *testing.T, err error, path string, is, isNot []error) {
 			t.Errorf("%v matches %v", err, not)
 		}
 	}
-	if !slices.Contains(errorPaths(err), path) {
-		t.Errorf("%v holds the paths %q, want %s", err, errorPaths(err), path)
+	if _, ok := errors.AsType[*Error](err); !ok {
+		t.Errorf("%v holds no *Error", err)
 	}
+	checkNoDerivedPath(t, err)
 	if strings.Contains(err.Error(), path) {
 		t.Errorf("%q names the path %s", err, path)
 	}

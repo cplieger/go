@@ -330,7 +330,9 @@ func unlessGone(path string, err, mapped error) error {
 // name on the way to it is missing or not a directory (noDir): nil where it
 // is a private directory, ErrKeyFileChanged wrapping err where its path
 // names nothing, else the check's error, so only a verified directory
-// shows a key file absent.
+// shows a key file absent. err names the file the step reached, such as the
+// lock file or a write's temporary file, not the directory, so it is reduced
+// to its sentinels and errno.
 func keyDirGone(path string, err error) error {
 	dir := filepath.Dir(path)
 	derr := checkPrivateDir(dir)
@@ -338,7 +340,7 @@ func keyDirGone(path string, err error) error {
 	case derr == nil:
 		return nil
 	case noDir(derr):
-		return keyDirAt(dir).err(ErrKeyFileChanged, "gone", err)
+		return keyDirAt(dir).err(ErrKeyFileChanged, "gone", reduce(err))
 	}
 	return pathErr(keyDirAt(dir), derr)
 }
@@ -522,16 +524,17 @@ func (b *keyBytes) mode() os.FileMode {
 func publish(ctx context.Context, root *os.Root, path string, data []byte, mode os.FileMode, again bool) (written bool, at os.FileInfo, err error) {
 	name := filepath.Base(path)
 	res, err := writeFileInRoot(ctx, root, name, data, filesafe.WithMode(mode), quietFS)
+	w := keyWriteAt(path)
 	var we *filesafe.WriteError
 	switch {
 	case errors.As(err, &we) && we.Phase == filesafe.PhaseRename:
-		err = keyFileAt(path).err(ErrNotDurable, "", err)
+		err = w.err(ErrNotDurable, "", err)
 	case err != nil && again:
-		return false, nil, keyFileAt(path).err(ErrNotDurable, "", err)
+		return false, nil, w.err(ErrNotDurable, "", err)
 	case err != nil:
-		return false, nil, keyFileAt(path).err(nil, "", err)
+		return false, nil, w.err(nil, "", err)
 	case !res.Durable:
-		err = keyFileAt(path).err(ErrNotDurable, "", nil)
+		err = w.err(ErrNotDurable, "", nil)
 	}
 	at, _ = lstatInRoot(root, name) // a failed Lstat leaves nil: unknown
 	if err == nil {
@@ -552,8 +555,8 @@ func leaseErr(lockPath string, err error) error {
 	if errors.Is(err, filesafe.ErrLeaseHeld) {
 		return lockFileAt(lockPath).err(ErrKeyFileInUse, "", err)
 	}
-	if derr := dirRefusal(filepath.Dir(lockPath), err); derr != nil {
-		return derr
+	if derr := dirRefusal(filepath.Dir(lockPath), reduce(err)); derr != nil {
+		return derr // the key directory's, so err, the lock file's, is reduced first
 	}
 	return pathErr(lockFileAt(lockPath), err)
 }

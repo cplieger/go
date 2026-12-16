@@ -11,7 +11,7 @@ This page says what sealed protects, what it assumes and where its limits are, f
 - The key file is refused when another user could read or replace it, and it is written at 0600 in a private directory.
 - Keys are held in memory as `masked` secrets, so no `fmt` verb, `log/slog` handler or JSON encoder shows one. No field holds a cipher. A `Sealer` from `Derive` keeps the key it derived in a field, as a `masked` secret. A later call replaces it once the parent's key changes, and it is dropped once the parent holds none.
 - Every `Sealer` call derives its purpose and `MAC` keys into new memory, which the module never zeroes. So those bytes stay in memory until the garbage collector reuses it.
-- A key-file error names the file it concerns, a line number and the operating system's reason, never the path, a key, a line's text or a purpose. The path comes from the app's own setting, so the error's `Path()` hands it back and no message, `fmt` verb, `log/slog` handler or JSON encoder shows it.
+- A key-file error names the file it concerns, a line number and the operating system's reason, never the path, a key, a line's text or a purpose. The path comes from the app's own setting, so the app logs that setting's name and the error's `File`. No message, `fmt` verb, `log/slog` handler or JSON encoder shows a path, and no error hands back one sealed derived: the operating system's error at the lock file, the rotation directory and its files, or a write's temporary file keeps only its sentinels and errno.
 - Key ids and MAC tags are not secret. An id is an HKDF output of its key and reveals nothing of it.
 
 ## What it assumes
