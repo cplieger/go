@@ -346,8 +346,8 @@ func (e *Exclusive) runHolding(lock *Lock, cleared int, job func() error) (Outco
 // request inside the same transaction (see acquire), so it either lands
 // before this check or finds the lock free. Demand left at a closed gate or
 // at the budget is logged once and waits for the next run. A gate panic
-// also releases the lock inside the transaction. A counter failure releases
-// it and ends the call.
+// also releases the lock inside the transaction. A counter failure ends the
+// call, and runHolding releases the lock.
 func (e *Exclusive) next(h *holding, mayRerun bool) (again bool, err error) {
 	var deferred int
 	var gated bool
@@ -370,7 +370,6 @@ func (e *Exclusive) next(h *holding, mayRerun bool) (again bool, err error) {
 		return n
 	})
 	if err != nil {
-		h.release()
 		return false, err
 	}
 	switch {
