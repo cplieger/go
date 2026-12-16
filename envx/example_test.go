@@ -5,9 +5,20 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/cplieger/go/envx/v3"
+)
+
+// An app declares its keys once, as package variables, so every name it
+// reads is written in code.
+var (
+	listenKey   = envx.K("APP_LISTEN")
+	debugKey    = envx.K("APP_DEBUG")
+	intervalKey = envx.K("APP_INTERVAL")
+	retriesKey  = envx.K("APP_RETRIES")
+	tokenKey    = envx.K("AUTH_TOKEN")
 )
 
 func Example() {
@@ -19,9 +30,9 @@ func Example() {
 	// String takes no fallback, so there is no argument order to get wrong;
 	// cmp.Or composes the default, and treats an empty value as absent
 	// exactly as the parsing getters do.
-	addr := cmp.Or(envx.String("APP_LISTEN"), ":8080")
-	debug := envx.Bool("APP_DEBUG", false)
-	interval := envx.Duration("APP_INTERVAL", 6*time.Hour)
+	addr := cmp.Or(envx.String(listenKey), ":8080")
+	debug := envx.Bool(debugKey, false)
+	interval := envx.Duration(intervalKey, 6*time.Hour)
 
 	fmt.Println(addr, debug, interval)
 	// Output: :9090 true 6h0m0s
@@ -30,11 +41,10 @@ func Example() {
 func ExampleRequire() {
 	// Collect every missing variable, then fail once.
 	var missing []error
-	if _, err := envx.Require("APP_TOKEN_UNSET_A"); err != nil {
-		missing = append(missing, err)
-	}
-	if _, err := envx.Require("APP_TOKEN_UNSET_B"); err != nil {
-		missing = append(missing, err)
+	for _, key := range []envx.Key{envx.K("APP_TOKEN_UNSET_A"), envx.K("APP_TOKEN_UNSET_B")} {
+		if _, err := envx.Require(key); err != nil {
+			missing = append(missing, err)
+		}
 	}
 	fmt.Println(len(missing), "missing")
 	// Output: 2 missing
@@ -47,7 +57,7 @@ func ExampleSource() {
 	// process environment.
 	run := func(lookupenv func(string) (string, bool)) (int, time.Duration) {
 		env := envx.Source{Lookup: lookupenv}
-		return env.Int("APP_RETRIES", 3), env.Duration("APP_INTERVAL", 6*time.Hour)
+		return env.Int(retriesKey, 3), env.Duration(intervalKey, 6*time.Hour)
 	}
 
 	fake := map[string]string{"APP_RETRIES": "5"}
@@ -63,10 +73,22 @@ func ExampleSource_Secret() {
 	fake := map[string]string{"AUTH_TOKEN": "fallback", "AUTH_TOKEN_FILE": ""}
 	env := envx.Source{Lookup: func(name string) (string, bool) { v, ok := fake[name]; return v, ok }}
 
-	_, err := env.Secret("AUTH_TOKEN")
+	_, err := env.Secret(tokenKey)
 	fmt.Println(errors.Is(err, envx.ErrBlankSecretFilePath))
 	fmt.Println(err)
 	// Output:
 	// true
 	// secret AUTH_TOKEN from AUTH_TOKEN_FILE: secret file path is blank; set AUTH_TOKEN_FILE to the secret file's path, or unset it to use AUTH_TOKEN
+}
+
+func ExampleKeyOf() {
+	// One secret per configured provider: the prefix is code, the name is
+	// configuration, bounded to 32 bytes of [A-Za-z0-9_].
+	for _, provider := range []string{"github", "gitea.local"} {
+		key, err := envx.KeyOf("SECRET_", strings.ToUpper(provider))
+		fmt.Println(key, err)
+	}
+	// Output:
+	// SECRET_GITHUB <nil>
+	//  envx: KeyOf takes a name of 1 to 32 bytes of [A-Za-z0-9_] that completes the prefix into an environment variable name
 }

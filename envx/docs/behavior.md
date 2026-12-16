@@ -4,15 +4,17 @@ This page lists the guarantees envx gives a caller, for a developer deciding how
 
 ## Keys
 
-Every getter takes the variable's name as a `Key`. A plain `string` variable in a key position does not compile. An untyped string literal converts to `Key` without a cast, so at a literal call site the guard is a check on first use.
+Every getter takes the variable as a `Key`, and a `Key` names something a developer wrote. `envx.K("APP_LISTEN")` takes only a Go constant. Its parameter type is unexported, so a `string` variable does not convert to it. `Key.String` returns the name, for an app's own log line.
 
-That check panics when a `Key` is not an environment-variable name. The grammar is `[A-Za-z_][A-Za-z0-9_]*`, never empty. The panic message gives the key's length in bytes and the position of its first byte outside the grammar, counted from 1, and never the key itself, since a badly built key can carry a value such as a credential. An empty key has its own message. For the key `APP LISTEN`:
+`envx.KeyOf(prefix, name)` takes a constant prefix and a name from configuration, such as one secret per configured provider, as in `envx.KeyOf("SECRET_", strings.ToUpper(provider))`. The name must be 1 to 32 bytes of `[A-Za-z0-9_]`, and the whole key a variable name. Otherwise `KeyOf` returns an error that holds neither the prefix nor the name. So every error, panic and log line names code or a short, bounded configuration name, never a value read at run time.
+
+`K` panics when its name is not an environment-variable name. The grammar is `[A-Za-z_][A-Za-z0-9_]*`, never empty. A key is usually a package variable, so the panic comes when the package loads. The panic message gives the name's length in bytes and the position of its first byte outside the grammar, counted from 1, and never the name itself, since a pasted credential is name-shaped too. An empty name has its own message. For the name `APP LISTEN`:
 
 ```text
 panic: envx: a Key of 10 bytes is not an environment variable name: byte 4 breaks [A-Za-z_][A-Za-z0-9_]*
 ```
 
-The grammar is narrower than what an operating system accepts, on purpose. A typo such as `APP LISTEN` or `app.listen`, or a badly built dynamic name, then fails the first time it is read, usually at startup. Without the panic, it would read as a variable no deployment sets, and the getter would return its default forever.
+The grammar is narrower than what an operating system accepts, on purpose. A typo such as `APP LISTEN` or `app.listen` then fails where the key is made. Without the panic, it would read as a variable no deployment sets, and the getter would return its default forever. The zero `Key{}` panics in every getter, before anything is read.
 
 The value of a variable never causes a panic. Only the name can, and the name comes from the code. An injected `Source` can panic too, as [Injected environment](#injected-environment) says.
 
@@ -29,7 +31,7 @@ The value of a variable never causes a panic. Only the name can, and the name co
 
 No warning or error carries a malformed value, or any part of one. An operator can set a token on the wrong variable, and envx cannot tell a secret from a setting. So it names the variable and the form it wants, in fixed words. The operator reads the value where it is set.
 
-A tolerant getter returns its default for a malformed value and logs one warning through `slog.Default()`, the event `envx.value.malformed` listed under [Log events](#log-events). The warning carries the `key`, the `reason` and the `fallback` used, so a deployment typo shows in the logs instead of silently changing behavior. A malformed value never stops the program. `Secret` never goes through this warning.
+A tolerant getter returns its default for a malformed value and logs one warning through `slog.Default()`, the event `envx.value.malformed` listed under [Log events](#log-events). The warning carries the `key` and the `reason`, so a deployment typo shows in the logs instead of silently changing behavior. It does not carry the default, which an app can build from data. The app's own docs list its defaults. A malformed value never stops the program. `Secret` never goes through this warning.
 
 The strict getters hand the result to the caller and never log:
 
@@ -93,7 +95,7 @@ So an app logs or returns the error as it is, with no remediation text of its ow
 
 `ErrSecretFileUnreadable` keeps the operating system's reason reachable with `errors.Is`. That reason is the first `syscall.Errno` in the failed call's error, and each of `fs.ErrNotExist`, `fs.ErrPermission`, `fs.ErrExist`, `fs.ErrInvalid`, `fs.ErrClosed` and `os.ErrDeadlineExceeded` it matches. Nothing else of that error is kept, not its text, its fields or its type. So `errors.As` finds no `*fs.PathError` and no other error type an injected opener returned.
 
-What stays observable is the class, the standard reasons and each `syscall.Errno` value as it was returned. `errors.As` finds the `Errno`, and one the platform does not name shows as its number in the message. An injected opener must therefore return genuine reason codes, never one derived from the path or the content. For a FIFO, a directory or a device the message reads `not a regular file (mode ...)`.
+What stays observable is the class, the standard reasons and each `syscall.Errno` value as it was returned. `errors.As` finds the `Errno`, and one the platform does not name shows as its number in the message. An injected opener must therefore return genuine reason codes, never one derived from the path or the content. For a FIFO, a directory or a device the message reads `not a regular file`, with no mode bits.
 
 `SecretWithSource` also returns the channel that answered, `SecretSourceFile`, `SecretSourceEnv` or `SecretSourceNone`, on the error paths too.
 
@@ -121,9 +123,9 @@ A set `KEY` fails the call before anything is opened, since an operator who set 
 
 A refusal from `build` names the key behind it. `Proxy` calls `build` again with one value at a time, in the order above, and the first value refused alone gives `environment variable https_proxy: <reason>`. So `build` must have no side effects, as `httpclient.ProxyFunc` has none.
 
-A refusal no single value causes names every key that supplied a value (`environment variable http_proxy, NO_PROXY: <reason>`), and one with no key set reads `outbound proxy settings: <reason>`. It never shows `build`'s error text, since a proxy URL can carry a password and a parser's text can echo it in any spelling. `<reason>` is what `build`'s error answers through a `ProxyReason() string` method, copied unchanged. The method is found with `errors.As` through wrapped and joined errors. An error with no such method, or an empty answer, reads `not a valid proxy setting`.
+A refusal no single value causes names every key that supplied a value (`environment variable http_proxy, NO_PROXY: not a valid proxy setting`), and one with no key set reads `outbound proxy settings: not a valid proxy setting`. `Proxy` never reads `build`'s error, neither its text nor any reason it declares, since a proxy URL can carry a password and a parser can echo it in any spelling. Call the parser directly for its own reason, such as `httpclient.ProxyError`'s `Reason`.
 
-A parser's `ProxyReason` must answer a fixed text that holds no setting, as `httpclient.ProxyError`'s does, since envx shows it as it is. The refusal wraps nothing, and `Proxy` returns the zero value with it: log the refusal or return it as it is. `Source.Proxy` reads through the injected `Lookup`, so a test passes a map.
+The refusal wraps nothing, and `Proxy` returns the zero value with it: log the refusal or return it as it is. A panic in `build` is raised again as `envx: Proxy's build panicked`. `Source.Proxy` reads through the injected `Lookup`, so a test passes a map.
 
 ## Injected environment
 
@@ -135,9 +137,9 @@ A secret call reads `KEY` and `KEY_FILE` once each, both before it opens anythin
 
 `Open` replaces the opener the secret calls use, such as with a test's in-memory files. A nil `Open` opens the file read-only without waiting. It returns a file or an error, as `fs.FS.Open` does. A `Source` with a `Lookup` never reads the process environment, and one with an `Open` never opens a file any other way.
 
-envx recovers no panic from `Lookup`, `Open` or the file `Open` returned, so a panic there reaches the caller.
+envx recovers a panic in `Lookup` or `Open`, in a method of the file or `FileInfo` they return, or in an `Is` or `Unwrap` method of their errors. It raises it again as its own fixed text naming the callback, such as `envx: Source.Open panicked`. A panic payload is app data that can hold a value, so neither it nor a `[recovered]` chain holding it is printed. The crash output then lacks the callback's own stack. Reproduce the panic in the callback's own test to see it.
 
-envx reads their errors with `errors.Is` and `errors.As`. So a typed nil pointer error, such as a nil `*fs.PathError`, panics when its `Is` or `Unwrap` method dereferences it. An error whose `Unwrap` loops back on itself does not return. Both happen as anywhere else those functions meet such an error.
+envx reads the callbacks' errors with `errors.Is` and `errors.As`. So a typed nil pointer error, such as a nil `*fs.PathError`, panics when its `Is` or `Unwrap` method dereferences it, and envx raises `envx: an error's Is or Unwrap panicked`. An error whose `Unwrap` loops back on itself does not return, as anywhere else those functions meet such an error.
 
 The zero `Source` reads the process environment and opens files through the operating system. The package-level functions are the zero `Source`'s methods, so both forms run the same parsers, trim rules, warnings and key checks.
 
@@ -147,7 +149,7 @@ envx logs two events, through `slog.Default()`. Each message is the event name, 
 
 | Event | Level | Fields | When |
 | --- | --- | --- | --- |
-| `envx.value.malformed` | WARN | `key`, `reason`, `fallback` | `Bool`, `Int` or `Duration` read a malformed value and returned the default |
+| `envx.value.malformed` | WARN | `key`, `reason` | `Bool`, `Int` or `Duration` read a malformed value and returned the default |
 | `envx.secret.key_ignored` | WARN | `key`, `file_key` | A secret call found `KEY` and `KEY_FILE` both set and reads the file instead, once per call |
 
 ## State

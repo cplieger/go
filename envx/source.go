@@ -11,10 +11,12 @@ import (
 // environment, so a run(os.Args, os.LookupEnv) test seam keeps every getter
 // and the secret calls, as envx.Source{Lookup: lookupenv}. The zero Source
 // reads the process environment and the operating system's files, and every
-// package-level function is its method. A panic in Lookup, Open or the file
-// Open returns propagates, as does one in an Is or Unwrap method of their
-// errors, such as a nil *fs.PathError's; [ErrSecretFileUnreadable] says what
-// envx keeps of those errors.
+// package-level function is its method. A panic in Lookup, Open, a method of
+// the file or FileInfo they return, or an Is or Unwrap method of their errors
+// is recovered and raised again as envx's own fixed text naming the
+// callback, such as "envx: Source.Open panicked", so the payload, which can
+// hold a value, is never printed; the crash output then lacks the callback's
+// own stack. [ErrSecretFileUnreadable] says what envx keeps of those errors.
 type Source struct {
 	// Lookup returns the named variable's value and whether it is present, as
 	// os.LookupEnv does; a value with ok false panics. nil means os.LookupEnv.
@@ -37,16 +39,32 @@ type Source struct {
 // or the os.LookupEnv contract, whose ok false comes with an empty value
 // (https://pkg.go.dev/os#LookupEnv): a secret call would otherwise read a
 // KEY_FILE so reported as absent and fall through to KEY.
-func (s Source) lookup(key Key) (string, bool) {
+func (s Source) lookup(key Key) (v string, ok bool) {
 	key.validate()
 	if s.Lookup == nil {
-		return os.LookupEnv(string(key))
+		return os.LookupEnv(key.name)
 	}
-	v, ok := s.Lookup(string(key))
+	guard("Source.Lookup", func() { v, ok = s.Lookup(key.name) })
 	if !ok && v != "" {
-		panic("envx: Source.Lookup answered " + string(key) + " with a value and ok false; answer ok true for a present variable, as os.LookupEnv does")
+		panic("envx: Source.Lookup answered " + key.name + " with a value and ok false; answer ok true for a present variable, as os.LookupEnv does")
 	}
 	return v, ok
+}
+
+// guard runs call, an app callback, and turns its panic into envx's own
+// fixed one naming callback, raised once call's frame has unwound, so
+// neither the payload nor a "[recovered]" chain holding it is printed.
+func guard(callback string, call func()) {
+	if panicked(call) {
+		panic("envx: " + callback + " panicked")
+	}
+}
+
+// panicked runs call and reports whether it panicked.
+func panicked(call func()) (did bool) {
+	defer func() { did = recover() != nil }()
+	call()
+	return false
 }
 
 // getenv is lookup without presence, for the getters where empty is unset.
@@ -73,7 +91,7 @@ func (s Source) Require(key Key) (string, error) {
 func (s Source) Bool(key Key, fallback bool) bool {
 	b, ok, err := s.parseEnv(key, parseBool)
 	if err != nil {
-		warnMalformed(key, boolForm, err, fallback)
+		warnMalformed(key, boolForm, err)
 		return fallback
 	}
 	if !ok {
@@ -86,7 +104,7 @@ func (s Source) Bool(key Key, fallback bool) bool {
 func (s Source) Int(key Key, fallback int) int {
 	n, ok, err := s.parseEnv(key, strconv.Atoi)
 	if err != nil {
-		warnMalformed(key, intForm, err, fallback)
+		warnMalformed(key, intForm, err)
 		return fallback
 	}
 	if !ok {
@@ -99,7 +117,7 @@ func (s Source) Int(key Key, fallback int) int {
 func (s Source) Duration(key Key, fallback time.Duration) time.Duration {
 	d, ok, err := s.parseEnv(key, time.ParseDuration)
 	if err != nil {
-		warnMalformed(key, durationForm, err, fallback)
+		warnMalformed(key, durationForm, err)
 		return fallback
 	}
 	if !ok {

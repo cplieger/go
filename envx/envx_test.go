@@ -121,7 +121,7 @@ func TestString(t *testing.T) {
 			if tt.set {
 				t.Setenv("ENVX_TEST_STRING", tt.value)
 			}
-			if got := cmp.Or(String("ENVX_TEST_STRING"), tt.fallback); got != tt.want {
+			if got := cmp.Or(String(K("ENVX_TEST_STRING")), tt.fallback); got != tt.want {
 				t.Errorf("cmp.Or(String(), %q) = %q, want %q", tt.fallback, got, tt.want)
 			}
 		})
@@ -160,7 +160,7 @@ func TestBool(t *testing.T) {
 			if tt.set {
 				t.Setenv("ENVX_TEST_BOOL", tt.value)
 			}
-			if got := Bool("ENVX_TEST_BOOL", tt.fallback); got != tt.want {
+			if got := Bool(K("ENVX_TEST_BOOL"), tt.fallback); got != tt.want {
 				t.Errorf("Bool() = %v, want %v", got, tt.want)
 			}
 			if warned := rec.count("envx.value.malformed") > 0; warned != tt.wantWarn {
@@ -194,7 +194,7 @@ func TestInt(t *testing.T) {
 			if tt.set {
 				t.Setenv("ENVX_TEST_INT", tt.value)
 			}
-			if got := Int("ENVX_TEST_INT", tt.fallback); got != tt.want {
+			if got := Int(K("ENVX_TEST_INT"), tt.fallback); got != tt.want {
 				t.Errorf("Int() = %d, want %d", got, tt.want)
 			}
 			if warned := rec.count("envx.value.malformed") > 0; warned != tt.wantWarn {
@@ -228,7 +228,7 @@ func TestDuration(t *testing.T) {
 			if tt.set {
 				t.Setenv("ENVX_TEST_DUR", tt.value)
 			}
-			if got := Duration("ENVX_TEST_DUR", tt.fallback); got != tt.want {
+			if got := Duration(K("ENVX_TEST_DUR"), tt.fallback); got != tt.want {
 				t.Errorf("Duration() = %v, want %v", got, tt.want)
 			}
 			if warned := rec.count("envx.value.malformed") > 0; warned != tt.wantWarn {
@@ -243,40 +243,40 @@ func TestDuration(t *testing.T) {
 func TestWarnCarriesKey(t *testing.T) {
 	rec := captureWarns(t)
 	t.Setenv("ENVX_TEST_KEYATTR", "junk")
-	Bool("ENVX_TEST_KEYATTR", false)
+	Bool(K("ENVX_TEST_KEYATTR"), false)
 	if len(rec.keys) != 1 || rec.keys[0] != "ENVX_TEST_KEYATTR" {
 		t.Errorf("warn key attrs = %v, want [ENVX_TEST_KEYATTR]", rec.keys)
 	}
 }
 
 // TestWarn_names_the_reason_never_the_value pins the tolerant getters' Warn:
-// the key, the reason in fixed words and the fallback, and no attribute
-// carrying any part of the value, which may be a secret wired to the wrong
-// key. Each value holds a canary no fixed text contains.
+// the key and the reason in fixed words, and no attribute carrying any part
+// of the value, which may be a secret wired to the wrong key, or of the
+// fallback, which the app may have built from data. Each value holds a
+// canary no fixed text contains.
 func TestWarn_names_the_reason_never_the_value(t *testing.T) {
 	const key, canary = "ENVX_TEST_WARN", "c4n4ry"
 	for name, tc := range map[string]struct {
-		value    string
-		read     func(Source, Key)
-		reason   string
-		fallback string
+		value  string
+		read   func(Source, Key)
+		reason string
 	}{
-		"a bool":              {canary, func(s Source, k Key) { s.Bool(k, true) }, "want true/1/yes/on or false/0/no/off", "true"},
-		"an int":              {" 5" + canary + "\t", func(s Source, k Key) { s.Int(k, 7) }, "want a base-10 integer such as 8080", "7"},
-		"an int out of range": {"9999999999999999999999", func(s Source, k Key) { s.Int(k, 7) }, "out of range for an integer", "7"},
-		"a duration":          {"5" + canary, func(s Source, k Key) { s.Duration(k, time.Minute) }, "want a Go duration such as 30s or 1h30m", "1m0s"},
-		"a line break":        {canary + "\n2", func(s Source, k Key) { s.Int(k, 7) }, "want a base-10 integer such as 8080", "7"},
+		"a bool":              {canary, func(s Source, k Key) { s.Bool(k, true) }, "want true/1/yes/on or false/0/no/off"},
+		"an int":              {" 5" + canary + "\t", func(s Source, k Key) { s.Int(k, 7) }, "want a base-10 integer such as 8080"},
+		"an int out of range": {"9999999999999999999999", func(s Source, k Key) { s.Int(k, 7) }, "out of range for an integer"},
+		"a duration":          {"5" + canary, func(s Source, k Key) { s.Duration(k, time.Minute) }, "want a Go duration such as 30s or 1h30m"},
+		"a line break":        {canary + "\n2", func(s Source, k Key) { s.Int(k, 7) }, "want a base-10 integer such as 8080"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			rec := captureWarns(t)
-			tc.read(Source{Lookup: mapLookup(map[string]string{key: tc.value})}, key)
+			tc.read(Source{Lookup: mapLookup(map[string]string{key: tc.value})}, K(key))
 			if len(rec.attrs) != 1 {
 				t.Fatalf("records = %d, want one Warn", len(rec.attrs))
 			}
 			if got := rec.levels[0]; got != slog.LevelWarn {
 				t.Errorf("Warn level = %v, want WARN", got)
 			}
-			want := map[string]string{"key": key, "reason": tc.reason, "fallback": tc.fallback}
+			want := map[string]string{"key": key, "reason": tc.reason}
 			if got := rec.attrs[0]; !maps.Equal(got, want) {
 				t.Errorf("Warn attrs = %q, want %q", got, want)
 			}

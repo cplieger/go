@@ -13,7 +13,7 @@ import (
 // (value, true, nil); and a KEY_FILE that is set but unusable is still an
 // error, so a configured mount that fails never reads as "none".
 func TestOptionalSecret_outcomes(t *testing.T) {
-	const key Key = "ENVX_OPT"
+	key := K("ENVX_OPT")
 	type want struct {
 		err   error
 		value string
@@ -57,26 +57,26 @@ func TestOptionalSecret_outcomes(t *testing.T) {
 // process environment and the real filesystem: unset is absent, a file is
 // read, and a KEY_FILE naming a file that does not exist is an error.
 func TestOptionalSecret_reads_the_process(t *testing.T) {
-	const key Key = "ENVX_OPT_PROC"
+	key := K("ENVX_OPT_PROC")
 	t.Run("unset", func(t *testing.T) {
-		unsetEnv(t, string(key))
-		unsetEnv(t, string(key)+"_FILE")
+		unsetEnv(t, key.String())
+		unsetEnv(t, key.String()+"_FILE")
 		v, ok, err := OptionalSecret(key)
 		if err != nil || ok || !v.IsZero() {
 			t.Errorf("OptionalSecret = (%q, %v, %v), want (zero, false, nil)", v.Reveal(), ok, err)
 		}
 	})
 	t.Run("a file", func(t *testing.T) {
-		unsetEnv(t, string(key))
-		t.Setenv(string(key)+"_FILE", writeSecretFile(t, t.TempDir(), "secret", "from-file\n"))
+		unsetEnv(t, key.String())
+		t.Setenv(key.String()+"_FILE", writeSecretFile(t, t.TempDir(), "secret", "from-file\n"))
 		v, ok, err := OptionalSecret(key)
 		if err != nil || !ok || v.Reveal() != "from-file" {
 			t.Errorf("OptionalSecret = (%q, %v, %v), want (%q, true, nil)", v.Reveal(), ok, err, "from-file")
 		}
 	})
 	t.Run("a missing file", func(t *testing.T) {
-		unsetEnv(t, string(key))
-		t.Setenv(string(key)+"_FILE", filepath.Join(t.TempDir(), "nope"))
+		unsetEnv(t, key.String())
+		t.Setenv(key.String()+"_FILE", filepath.Join(t.TempDir(), "nope"))
 		v, ok, err := OptionalSecret(key)
 		assertSecretErr(t, err, ErrSecretFileUnreadable)
 		if !errors.Is(err, fs.ErrNotExist) || ok || !v.IsZero() {
@@ -89,7 +89,7 @@ func TestOptionalSecret_reads_the_process(t *testing.T) {
 // Secret's": in each state but absence, OptionalSecret answers Secret's value
 // and error, with ok true exactly when Secret succeeds.
 func TestOptionalSecret_agrees_with_Secret(t *testing.T) {
-	const key Key = "ENVX_OPT_AGREE"
+	key := K("ENVX_OPT_AGREE")
 	for state, apply := range secretStates(t) {
 		t.Run(state, func(t *testing.T) {
 			apply(t, key)

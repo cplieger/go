@@ -45,7 +45,7 @@ func present(v string) envVar { return envVar{value: v, ok: true} }
 // addTo records v under key in m when it is present.
 func (v envVar) addTo(m map[string]string, key Key) {
 	if v.ok {
-		m[string(key)] = v.value
+		m[key.String()] = v.value
 	}
 }
 
@@ -53,10 +53,10 @@ func (v envVar) addTo(m map[string]string, key Key) {
 func (v envVar) apply(t *testing.T, key Key) {
 	t.Helper()
 	if v.ok {
-		t.Setenv(string(key), v.value)
+		t.Setenv(key.String(), v.value)
 		return
 	}
-	unsetEnv(t, string(key))
+	unsetEnv(t, key.String())
 }
 
 // errMissing stands for a *MissingError in a table of wanted errors.

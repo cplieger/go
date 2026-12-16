@@ -32,7 +32,7 @@ func (f form) reason(err error) string {
 // the key and fixed words only, so no rendering and no unwrapped error can
 // carry the value, which may be a secret wired to the wrong key.
 func malformed(key Key, f form, err error) error {
-	return errors.New("environment variable " + string(key) + ": malformed value: " + f.reason(err))
+	return errors.New("environment variable " + key.name + ": malformed value: " + f.reason(err))
 }
 
 // BoolStrict returns the boolean value of the environment variable key with

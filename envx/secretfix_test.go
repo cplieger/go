@@ -63,7 +63,7 @@ func TestSecret_errors_end_with_their_fix(t *testing.T) {
 	for name, tc := range fixCases() {
 		t.Run(name, func(t *testing.T) {
 			o := &fakeOpener{files: fixFiles(), read: tc.read}
-			_, err := Source{Lookup: mapLookup(tc.env), Open: o.Open}.Secret("ENVX_FIX")
+			_, err := Source{Lookup: mapLookup(tc.env), Open: o.Open}.Secret(K("ENVX_FIX"))
 			if err == nil {
 				t.Fatal("err = nil, want an error")
 			}
@@ -88,11 +88,11 @@ func TestSecretFilePath_errors_name_KEY_FILE_alone(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			env := map[string]string{"ENVX_FIX": "canary-env", "ENVX_FIX_FILE": tc.keyFile}
-			_, _, err := Source{Lookup: mapLookup(env)}.SecretFilePath("ENVX_FIX")
+			_, _, err := Source{Lookup: mapLookup(env)}.SecretFilePath(K("ENVX_FIX"))
 			if err == nil || err.Error() != tc.want {
 				t.Fatalf("err = %v, want %q", err, tc.want)
 			}
-			assertNamesKEYFILEAlone(t, err.Error(), "ENVX_FIX")
+			assertNamesKEYFILEAlone(t, err.Error(), K("ENVX_FIX"))
 		})
 	}
 }
@@ -101,7 +101,7 @@ func TestSecretFilePath_errors_name_KEY_FILE_alone(t *testing.T) {
 // KEY_FILE.
 func assertNamesKEYFILEAlone(t *testing.T, text string, key Key) {
 	t.Helper()
-	if strings.Contains(strings.ReplaceAll(text, string(secretFileKey(key)), ""), string(key)) {
+	if strings.Contains(strings.ReplaceAll(text, key.file().String(), ""), key.String()) {
 		t.Errorf("err = %q names %s, which this read does not accept", text, key)
 	}
 }
@@ -138,7 +138,7 @@ func TestSecret_file_read_stops_at_the_cap(t *testing.T) {
 				read += len(p)
 				return len(p), nil
 			}}
-			_, err := Source{Lookup: mapLookup(map[string]string{"ENVX_CAP_FILE": file.path}), Open: o.Open}.Secret("ENVX_CAP")
+			_, err := Source{Lookup: mapLookup(map[string]string{"ENVX_CAP_FILE": file.path}), Open: o.Open}.Secret(K("ENVX_CAP"))
 			if !errors.Is(err, file.want) {
 				t.Fatalf("err = %v, want %v", err, file.want)
 			}

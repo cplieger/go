@@ -17,18 +17,18 @@ import (
 func TestRequire(t *testing.T) {
 	t.Run("set returns value", func(t *testing.T) {
 		t.Setenv("ENVX_TEST_REQ", "v")
-		got, err := Require("ENVX_TEST_REQ")
+		got, err := Require(K("ENVX_TEST_REQ"))
 		if err != nil || got != "v" {
 			t.Errorf("Require() = (%q, %v), want (v, nil)", got, err)
 		}
 	})
 	t.Run("unset returns MissingError", func(t *testing.T) {
-		_, err := Require("ENVX_TEST_REQ_UNSET")
+		_, err := Require(K("ENVX_TEST_REQ_UNSET"))
 		me, ok := errors.AsType[*MissingError](err)
 		if !ok {
 			t.Fatalf("Require() error = %v, want *MissingError", err)
 		}
-		if me.Key != "ENVX_TEST_REQ_UNSET" {
+		if me.Key != K("ENVX_TEST_REQ_UNSET") {
 			t.Errorf("MissingError.Key = %q", me.Key)
 		}
 		if !strings.Contains(me.Error(), "ENVX_TEST_REQ_UNSET") {
@@ -37,7 +37,7 @@ func TestRequire(t *testing.T) {
 	})
 	t.Run("empty returns MissingError", func(t *testing.T) {
 		t.Setenv("ENVX_TEST_REQ", "")
-		if _, err := Require("ENVX_TEST_REQ"); err == nil {
+		if _, err := Require(K("ENVX_TEST_REQ")); err == nil {
 			t.Error("Require() on empty = nil error, want *MissingError")
 		}
 	})
@@ -53,7 +53,7 @@ func TestSecret(t *testing.T) {
 	t.Run("plain env value", func(t *testing.T) {
 		t.Setenv("ENVX_TEST_SEC", "s3cret")
 		unsetEnv(t, "ENVX_TEST_SEC_FILE")
-		got, err := Secret("ENVX_TEST_SEC")
+		got, err := Secret(K("ENVX_TEST_SEC"))
 		if err != nil || !got.Equal(masked.NewSecret("s3cret")) {
 			t.Errorf("Secret() = (%d bytes, %v), want (s3cret, nil)", len(got.Reveal()), err)
 		}
@@ -61,7 +61,7 @@ func TestSecret(t *testing.T) {
 	t.Run("unset returns MissingError", func(t *testing.T) {
 		unsetEnv(t, "ENVX_TEST_SEC_UNSET")
 		unsetEnv(t, "ENVX_TEST_SEC_UNSET_FILE")
-		_, err := Secret("ENVX_TEST_SEC_UNSET")
+		_, err := Secret(K("ENVX_TEST_SEC_UNSET"))
 		if _, ok := errors.AsType[*MissingError](err); !ok {
 			t.Fatalf("Secret() error = %v, want *MissingError", err)
 		}
@@ -73,7 +73,7 @@ func TestSecret(t *testing.T) {
 		}
 		t.Setenv("ENVX_TEST_SEC", "from-env")
 		t.Setenv("ENVX_TEST_SEC_FILE", p)
-		got, err := Secret("ENVX_TEST_SEC")
+		got, err := Secret(K("ENVX_TEST_SEC"))
 		if err != nil || got.Reveal() != "from-file" {
 			t.Errorf("Secret() = (%q, %v), want the file content minus its line ending", got.Reveal(), err)
 		}
@@ -81,7 +81,7 @@ func TestSecret(t *testing.T) {
 	t.Run("missing file is an error naming KEY_FILE, never its path", func(t *testing.T) {
 		p := filepath.Join(t.TempDir(), "canary-nope")
 		t.Setenv("ENVX_TEST_SEC_FILE", p)
-		_, err := Secret("ENVX_TEST_SEC")
+		_, err := Secret(K("ENVX_TEST_SEC"))
 		if err == nil {
 			t.Fatal("Secret() = nil error for missing file")
 		}
@@ -96,13 +96,13 @@ func TestSecret(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Setenv("ENVX_TEST_SEC_FILE", p)
-		if _, err := Secret("ENVX_TEST_SEC"); err == nil {
+		if _, err := Secret(K("ENVX_TEST_SEC")); err == nil {
 			t.Error("Secret() = nil error for whitespace-only file")
 		}
 	})
 	t.Run("traversal path rejected", func(t *testing.T) {
 		t.Setenv("ENVX_TEST_SEC_FILE", "/run/secrets/../../etc/passwd")
-		if _, err := Secret("ENVX_TEST_SEC"); err == nil {
+		if _, err := Secret(K("ENVX_TEST_SEC")); err == nil {
 			t.Error("Secret() = nil error for traversal path")
 		}
 	})
@@ -112,7 +112,7 @@ func TestSecret(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Setenv("ENVX_TEST_SEC_FILE", p)
-		_, err := Secret("ENVX_TEST_SEC")
+		_, err := Secret(K("ENVX_TEST_SEC"))
 		if err == nil {
 			t.Fatal("Secret() = nil error for oversized file")
 		}
@@ -127,7 +127,7 @@ func TestSecret(t *testing.T) {
 		}
 		t.Setenv("ENVX_TEST_SEC", "canary-value")
 		t.Setenv("ENVX_TEST_SEC_FILE", p)
-		_, err := Secret("ENVX_TEST_SEC")
+		_, err := Secret(K("ENVX_TEST_SEC"))
 		assertErrorOmits(t, err, "canary-")
 	})
 }
@@ -149,7 +149,7 @@ func TestSecret_file_exactly_at_the_size_limit_is_read_whole(t *testing.T) {
 	t.Setenv("ENVX_TEST_SEC", "from-env")
 	t.Setenv("ENVX_TEST_SEC_FILE", p)
 
-	got, err := Secret("ENVX_TEST_SEC")
+	got, err := Secret(K("ENVX_TEST_SEC"))
 	if err != nil {
 		t.Fatalf("Secret() for a %d byte file = %v, want the content: the limit is a ceiling, not an exclusive bound", MaxSecretFileBytes, err)
 	}
@@ -205,7 +205,7 @@ func TestSecret_failure_classes_are_nameable(t *testing.T) {
 			t.Setenv("ENVX_TEST_SEC", "from-env")
 			t.Setenv("ENVX_TEST_SEC_FILE", tc.path)
 
-			v, err := Secret("ENVX_TEST_SEC")
+			v, err := Secret(K("ENVX_TEST_SEC"))
 			if err == nil {
 				t.Fatalf("Secret() = %q, nil; want an error", v)
 			}
@@ -250,7 +250,7 @@ func TestSecret_secret_file_path_rule(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Setenv("ENVX_TEST_PATHRULE_FILE", p)
-		got, err := Secret("ENVX_TEST_PATHRULE")
+		got, err := Secret(K("ENVX_TEST_PATHRULE"))
 		if err != nil {
 			t.Fatalf("Secret() = %v, want the file read: %q is a directory name, not a traversal", err, "..extras")
 		}
@@ -278,7 +278,7 @@ func TestSecret_secret_file_path_rule(t *testing.T) {
 		t.Run("refused: "+name, func(t *testing.T) {
 			t.Setenv("ENVX_TEST_PATHRULE", "from-env")
 			t.Setenv("ENVX_TEST_PATHRULE_FILE", path)
-			v, err := Secret("ENVX_TEST_PATHRULE")
+			v, err := Secret(K("ENVX_TEST_PATHRULE"))
 			if err == nil {
 				t.Fatalf("Secret() = %q, nil for %q; want the path rule to refuse it", v, path)
 			}
@@ -302,7 +302,7 @@ func assertDottedNamesAreRead(t *testing.T, dir string, names ...string) {
 			t.Fatal(err)
 		}
 		t.Setenv("ENVX_TEST_PATHRULE_FILE", p)
-		got, err := Secret("ENVX_TEST_PATHRULE")
+		got, err := Secret(K("ENVX_TEST_PATHRULE"))
 		if err != nil {
 			t.Errorf("Secret() for %q = %v; %q is an ordinary filename, not a traversal", name, err, name)
 			continue
@@ -333,7 +333,7 @@ func TestSecret_stream_longer_than_its_stat_size(t *testing.T) {
 	t.Setenv("ENVX_TEST_SEC", "from-env")
 	t.Setenv("ENVX_TEST_SEC_FILE", path)
 
-	v, err := Secret("ENVX_TEST_SEC")
+	v, err := Secret(K("ENVX_TEST_SEC"))
 	if err == nil {
 		t.Fatalf("Secret() = %q, nil; want the size-limit refusal rather than truncated content", v)
 	}
@@ -370,7 +370,7 @@ func TestSecret_non_regular_file_is_refused_at_once(t *testing.T) {
 			t.Setenv("ENVX_TEST_SEC", "from-env")
 			t.Setenv("ENVX_TEST_SEC_FILE", path)
 			done := make(chan error, 1)
-			go func() { _, err := Secret("ENVX_TEST_SEC"); done <- err }()
+			go func() { _, err := Secret(K("ENVX_TEST_SEC")); done <- err }()
 			select {
 			case err := <-done:
 				if !errors.Is(err, ErrSecretFileUnreadable) {
@@ -435,7 +435,7 @@ func TestSecret_follows_a_Kubernetes_secret_volume(t *testing.T) {
 		t.Run("through "+filepath.Base(filepath.Dir(p)), func(t *testing.T) {
 			t.Setenv("ENVX_TEST_SEC", "from-env")
 			t.Setenv("ENVX_TEST_SEC_FILE", p)
-			if v, err := Secret("ENVX_TEST_SEC"); err != nil || v.Reveal() != "first" {
+			if v, err := Secret(K("ENVX_TEST_SEC")); err != nil || v.Reveal() != "first" {
 				t.Errorf("Secret() = (%q, %v), want (first, nil)", v.Reveal(), err)
 			}
 		})
@@ -443,7 +443,7 @@ func TestSecret_follows_a_Kubernetes_secret_volume(t *testing.T) {
 	t.Run("an update is read at the next call", func(t *testing.T) {
 		t.Setenv("ENVX_TEST_SEC_FILE", filepath.Join(dir, "token"))
 		publish("..2026_12_01_11_00_00.000000002", "second\n")
-		if v, err := Secret("ENVX_TEST_SEC"); err != nil || v.Reveal() != "second" {
+		if v, err := Secret(K("ENVX_TEST_SEC")); err != nil || v.Reveal() != "second" {
 			t.Errorf("Secret() after the swap = (%q, %v), want (second, nil)", v.Reveal(), err)
 		}
 	})
@@ -467,7 +467,7 @@ func TestSecret_relative_KEY_FILE_is_read_from_the_working_directory(t *testing.
 		path, want := tc.path, tc.want
 		t.Run(name, func(t *testing.T) {
 			t.Setenv("ENVX_TEST_SEC_FILE", path)
-			if v, err := Secret("ENVX_TEST_SEC"); err != nil || v.Reveal() != want {
+			if v, err := Secret(K("ENVX_TEST_SEC")); err != nil || v.Reveal() != want {
 				t.Errorf("Secret() = (%q, %v), want (%q, nil)", v.Reveal(), err, want)
 			}
 		})
@@ -487,7 +487,7 @@ func TestSecret_file_content_is_returned_byte_for_byte(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv("ENVX_TEST_SEC_FILE", writeSecretFile(t, t.TempDir(), "secret", tc.content))
-			v, err := Secret("ENVX_TEST_SEC")
+			v, err := Secret(K("ENVX_TEST_SEC"))
 			if err != nil || v.Reveal() != tc.want {
 				t.Errorf("Secret() = (%q, %v), want (%q, nil)", v.Reveal(), err, tc.want)
 			}

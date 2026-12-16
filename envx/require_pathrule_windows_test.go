@@ -16,7 +16,7 @@ func TestSecret_trailing_dot_alias_of_a_directory_is_refused(t *testing.T) {
 	t.Setenv("ENVX_TEST_PATHRULE", "from-env")
 	t.Setenv("ENVX_TEST_PATHRULE_FILE", p)
 
-	v, err := Secret("ENVX_TEST_PATHRULE")
+	v, err := Secret(K("ENVX_TEST_PATHRULE"))
 	if errors.Is(err, ErrSecretFilePathRejected) {
 		t.Fatalf("Secret() = %v for %q; the rule judges the spelling, and \"...\" is a name, not a \"..\" component", err, p)
 	}
@@ -54,7 +54,7 @@ func TestSecretFilePath_Windows_spellings(t *testing.T) {
 		path, want := tc.path, tc.want
 		t.Run(name, func(t *testing.T) {
 			src := Source{Lookup: mapLookup(map[string]string{"ENVX_WIN_FILE": path})}
-			got, ok, err := src.SecretFilePath("ENVX_WIN")
+			got, ok, err := src.SecretFilePath(K("ENVX_WIN"))
 			assertSecretErr(t, err, want)
 			if want == nil && (got != path || !ok) {
 				t.Errorf("SecretFilePath = (%q, %v), want (%q, true)", got, ok, path)

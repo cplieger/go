@@ -20,8 +20,8 @@ A helper such as `WithPrefix("APP_")` saves a few characters per call and makes 
 
 ## Panic on a missing variable
 
-envx has no `MustX` variants. `Require` returns an error, so startup can report every missing variable at once instead of stopping at the first. A value never causes a panic. The one panic of envx's own is the key name check below. An injected `Source` whose `Lookup` breaks `os.LookupEnv`'s contract panics too.
+envx has no `MustX` variants. `Require` returns an error, so startup can report every missing variable at once instead of stopping at the first. A value never causes a panic. The panics of envx's own are the key name check below and the zero `Key`. An injected `Source` whose `Lookup` breaks `os.LookupEnv`'s contract panics too.
 
 ## Accepting malformed key names
 
-A `Key` outside `[A-Za-z_][A-Za-z0-9_]*` panics at its first read. That is usually at startup, and later for a key the app reads lazily. Key names are literals written in the code, and the panic turns a typo into a failure that happens every time. A warning instead would let a mistyped key read as unset forever and return a default nobody chose.
+A name outside `[A-Za-z_][A-Za-z0-9_]*` panics in `K`, usually when the package loads. Key names are constants written in the code, and the panic turns a typo into a failure that happens every time. A warning instead would let a mistyped key read as unset forever and return a default nobody chose.

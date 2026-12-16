@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"strings"
 	"testing"
 )
 
@@ -64,38 +63,35 @@ func TestProxyReadsTheProcessEnvironment(t *testing.T) {
 	}
 }
 
-// reasoned is a parser error that declares a fixed reason, as
-// httpclient.ProxyError does.
+// reasoned is a parser error that declares a reason, as httpclient.ProxyError
+// does. Proxy never reads it: its reason, like its text, is the parser's.
 type reasoned struct{ reason, text string }
 
 func (e *reasoned) Error() string       { return e.text }
 func (e *reasoned) ProxyReason() string { return e.reason }
 
 // TestProxyRefusal checks the refusal: it names the key whose value alone is
-// refused, shows the parser's declared reason or the fixed sentence, never
-// the parser's text, and wraps nothing.
+// refused with the fixed reason, never the parser's text or a reason it
+// declares, and wraps nothing.
 func TestProxyRefusal(t *testing.T) {
 	const value = "http://bob:p@ss#w/rd@proxy:3128\n"
 	// The error url.Parse gives a value with a control character, which
 	// quotes the value with its password.
 	parseErr := &url.Error{Op: "parse", URL: "http://bob:p@ss@proxy:3128\n", Err: errors.New("net/url: invalid control character in URL")}
 	env := map[string]string{"https_proxy": value, "NO_PROXY": "internal"}
-	for name, tc := range map[string]struct {
-		err  error
-		want string
-	}{
-		"a declared reason":              {&reasoned{reason: "path not allowed", text: "bad " + value}, "environment variable https_proxy: path not allowed"},
-		"a declared reason, wrapped":     {&url.Error{Op: "proxy", URL: value, Err: &reasoned{reason: "scheme not allowed", text: value}}, "environment variable https_proxy: scheme not allowed"},
-		"url.Parse's error":              {parseErr, "environment variable https_proxy: not a valid proxy setting"},
-		"free text holding the password": {errors.New("rejected password p@ss#w/rd"), "environment variable https_proxy: not a valid proxy setting"},
-		"a declared reason, joined":      {errors.Join(errors.New("free "+value), &reasoned{reason: "host not allowed", text: value}), "environment variable https_proxy: host not allowed"},
-		"a declared reason, two levels":  {fmt.Errorf("outer: %w", fmt.Errorf("inner %s: %w", value, &reasoned{reason: "port not allowed", text: value})), "environment variable https_proxy: port not allowed"},
-		"an empty declared reason":       {&reasoned{reason: "", text: value}, "environment variable https_proxy: not a valid proxy setting"},
+	const want = "environment variable https_proxy: not a valid proxy setting"
+	for name, buildErr := range map[string]error{
+		"a declared reason holding the password": &reasoned{reason: "bad p@ss", text: "bad " + value},
+		"a declared reason, wrapped":             &url.Error{Op: "proxy", URL: value, Err: &reasoned{reason: "scheme p@ss", text: value}},
+		"url.Parse's error":                      parseErr,
+		"free text holding the password":         errors.New("rejected password p@ss#w/rd"),
+		"a declared reason, joined":              errors.Join(errors.New("free "+value), &reasoned{reason: "host p@ss", text: value}),
+		"a declared reason, two levels":          fmt.Errorf("outer: %w", fmt.Errorf("inner %s: %w", value, &reasoned{reason: "port p@ss", text: value})),
 	} {
 		t.Run(name, func(t *testing.T) {
-			v, err := Source{Lookup: mapLookup(env)}.Proxy(func(string, string, string) (int, error) { return 7, tc.err })
-			if err == nil || err.Error() != tc.want {
-				t.Errorf("Proxy error = %q, want %q", err, tc.want)
+			v, err := Source{Lookup: mapLookup(env)}.Proxy(func(string, string, string) (int, error) { return 7, buildErr })
+			if err == nil || err.Error() != want {
+				t.Errorf("Proxy error = %q, want %q", err, want)
 			}
 			if v != 0 {
 				t.Errorf("Proxy value = %d on a refusal, want the zero value", v)
@@ -105,17 +101,14 @@ func TestProxyRefusal(t *testing.T) {
 	}
 	t.Run("the refused key among valid ones", func(t *testing.T) {
 		env := map[string]string{"HTTP_PROXY": "http://ok:1", "https_proxy": "bad:3128", "no_proxy": "internal"}
-		build := func(h, hs, _ string) (int, error) {
-			switch {
-			case hs == "bad:3128" && h != "": // the joint call's reason differs from the alone call's
-				return 0, &reasoned{reason: "joint", text: hs}
-			case hs == "bad:3128":
-				return 0, &reasoned{reason: "no_scheme", text: hs}
+		build := func(_, hs, _ string) (int, error) {
+			if hs == "bad:3128" {
+				return 0, errors.New("no scheme")
 			}
 			return 1, nil
 		}
 		_, err := Source{Lookup: mapLookup(env)}.Proxy(build)
-		if want := "environment variable https_proxy: no_scheme"; err == nil || err.Error() != want {
+		if err == nil || err.Error() != want {
 			t.Errorf("Proxy error = %q, want %q", err, want)
 		}
 	})
@@ -123,12 +116,12 @@ func TestProxyRefusal(t *testing.T) {
 		env := map[string]string{"HTTP_PROXY": "http://a:1", "https_proxy": "http://b:1"}
 		build := func(h, hs, _ string) (int, error) {
 			if h != "" && hs != "" {
-				return 7, &reasoned{reason: "conflict", text: h + hs}
+				return 7, errors.New("conflict")
 			}
 			return 1, nil
 		}
 		v, err := Source{Lookup: mapLookup(env)}.Proxy(build)
-		if want := "environment variable HTTP_PROXY, https_proxy: conflict"; err == nil || err.Error() != want {
+		if want := "environment variable HTTP_PROXY, https_proxy: not a valid proxy setting"; err == nil || err.Error() != want {
 			t.Errorf("Proxy error = %q, want %q", err, want)
 		}
 		if v != 0 {
@@ -137,16 +130,9 @@ func TestProxyRefusal(t *testing.T) {
 	})
 	t.Run("no key set", func(t *testing.T) {
 		var got proxyArgs
-		_, err := Source{Lookup: mapLookup(map[string]string{})}.Proxy(recordProxy(&got, errors.New("bad")))
-		if err == nil || err.Error() != "outbound proxy settings: not a valid proxy setting" || strings.Contains(err.Error(), "bad") {
+		_, err := Source{Lookup: mapLookup(map[string]string{})}.Proxy(recordProxy(&got, &reasoned{reason: "bad", text: "bad"}))
+		if err == nil || err.Error() != "outbound proxy settings: not a valid proxy setting" {
 			t.Errorf("Proxy error = %q", err)
-		}
-	})
-	t.Run("no key set, a declared reason", func(t *testing.T) {
-		var got proxyArgs
-		_, err := Source{Lookup: mapLookup(map[string]string{})}.Proxy(recordProxy(&got, &reasoned{reason: "no_scheme", text: "bad"}))
-		if want := "outbound proxy settings: no_scheme"; err == nil || err.Error() != want {
-			t.Errorf("Proxy error = %q, want %q", err, want)
 		}
 		assertErrorOmits(t, err, "bad")
 	})

@@ -63,7 +63,7 @@ func TestBoolStrict(t *testing.T) {
 			if tt.set {
 				t.Setenv("ENVX_TEST_BOOLSTRICT", tt.value)
 			}
-			got, ok, err := BoolStrict("ENVX_TEST_BOOLSTRICT")
+			got, ok, err := BoolStrict(K("ENVX_TEST_BOOLSTRICT"))
 			if got != tt.want || ok != tt.wantOK || (err != nil) != tt.wantErr {
 				t.Errorf("BoolStrict() = (%v, %v, %v), want (%v, %v, err=%v)",
 					got, ok, err, tt.want, tt.wantOK, tt.wantErr)
@@ -89,7 +89,7 @@ func TestBoolStrictNeverLogs(t *testing.T) {
 			rec := captureWarns(t)
 			t.Setenv("ENVX_TEST_BOOLSTRICT_QUIET", value)
 
-			_, _, err := BoolStrict("ENVX_TEST_BOOLSTRICT_QUIET")
+			_, _, err := BoolStrict(K("ENVX_TEST_BOOLSTRICT_QUIET"))
 
 			if len(rec.msgs) != 0 {
 				t.Errorf("BoolStrict logged %d record(s): %v", len(rec.msgs), rec.msgs)
@@ -114,7 +114,7 @@ func TestBoolStrictErrorContract(t *testing.T) {
 	rec := captureWarns(t)
 	t.Setenv("ENVX_TEST_BOOLSTRICT_ERR", "ture")
 
-	_, ok, err := BoolStrict("ENVX_TEST_BOOLSTRICT_ERR")
+	_, ok, err := BoolStrict(K("ENVX_TEST_BOOLSTRICT_ERR"))
 	if ok || err == nil {
 		t.Fatalf("BoolStrict() = (_, %v, %v), want (_, false, error)", ok, err)
 	}
@@ -147,14 +147,14 @@ func TestBoolAndBoolStrictAgree(t *testing.T) {
 			captureWarns(t) // Bool must not warn on a well-formed value
 			t.Setenv("ENVX_TEST_BOOL_AGREE", value)
 
-			strict, ok, err := BoolStrict("ENVX_TEST_BOOL_AGREE")
+			strict, ok, err := BoolStrict(K("ENVX_TEST_BOOL_AGREE"))
 			if !ok || err != nil {
 				t.Fatalf("BoolStrict(%q) = (_, %v, %v), want ok", value, ok, err)
 			}
-			if got := Bool("ENVX_TEST_BOOL_AGREE", true); got != strict {
+			if got := Bool(K("ENVX_TEST_BOOL_AGREE"), true); got != strict {
 				t.Errorf("Bool(fallback=true) = %v, BoolStrict = %v for %q", got, strict, value)
 			}
-			if got := Bool("ENVX_TEST_BOOL_AGREE", false); got != strict {
+			if got := Bool(K("ENVX_TEST_BOOL_AGREE"), false); got != strict {
 				t.Errorf("Bool(fallback=false) = %v, BoolStrict = %v for %q", got, strict, value)
 			}
 		})
@@ -170,13 +170,13 @@ func TestBoolAndBoolStrictAgreeOnMalformed(t *testing.T) {
 			rec := captureWarns(t)
 			t.Setenv("ENVX_TEST_BOOL_AGREE_BAD", value)
 
-			if _, ok, err := BoolStrict("ENVX_TEST_BOOL_AGREE_BAD"); ok || err == nil {
+			if _, ok, err := BoolStrict(K("ENVX_TEST_BOOL_AGREE_BAD")); ok || err == nil {
 				t.Fatalf("BoolStrict(%q) = (_, %v, %v), want an error", value, ok, err)
 			}
-			if got := Bool("ENVX_TEST_BOOL_AGREE_BAD", true); !got {
+			if got := Bool(K("ENVX_TEST_BOOL_AGREE_BAD"), true); !got {
 				t.Errorf("Bool did not fall back to true for %q", value)
 			}
-			if got := Bool("ENVX_TEST_BOOL_AGREE_BAD", false); got {
+			if got := Bool(K("ENVX_TEST_BOOL_AGREE_BAD"), false); got {
 				t.Errorf("Bool did not fall back to false for %q", value)
 			}
 			if n := rec.count("envx.value.malformed"); n != 2 || len(rec.msgs) != 2 {
@@ -213,7 +213,7 @@ func TestIntStrict(t *testing.T) {
 			if tt.set {
 				t.Setenv("ENVX_TEST_INTSTRICT", tt.value)
 			}
-			got, ok, err := IntStrict("ENVX_TEST_INTSTRICT")
+			got, ok, err := IntStrict(K("ENVX_TEST_INTSTRICT"))
 			if got != tt.want || ok != tt.wantOK || (err != nil) != tt.wantErr {
 				t.Errorf("IntStrict() = (%d, %v, %v), want (%d, %v, err=%v)",
 					got, ok, err, tt.want, tt.wantOK, tt.wantErr)
@@ -254,7 +254,7 @@ func TestDurationStrict(t *testing.T) {
 			if tt.set {
 				t.Setenv("ENVX_TEST_DURSTRICT", tt.value)
 			}
-			got, ok, err := DurationStrict("ENVX_TEST_DURSTRICT")
+			got, ok, err := DurationStrict(K("ENVX_TEST_DURSTRICT"))
 			if got != tt.want || ok != tt.wantOK || (err != nil) != tt.wantErr {
 				t.Errorf("DurationStrict() = (%v, %v, %v), want (%v, %v, err=%v)",
 					got, ok, err, tt.want, tt.wantOK, tt.wantErr)
@@ -280,14 +280,14 @@ const (
 
 // malformedMessage is the message a strict getter gives key's malformed value.
 func malformedMessage(key Key, reason string) string {
-	return "environment variable " + string(key) + ": malformed value: " + reason
+	return "environment variable " + key.String() + ": malformed value: " + reason
 }
 
 // TestStrictErrorMessage pins each strict getter's message for a rejected
 // value: exactly the key and the reason, so the value, a padded one
 // included, appears nowhere.
 func TestStrictErrorMessage(t *testing.T) {
-	const key = "ENVX_TEST_STRICT_MSG"
+	key := K("ENVX_TEST_STRICT_MSG")
 	boolStrict := func(s Source) error { _, _, err := s.BoolStrict(key); return err }
 	intStrict := func(s Source) error { _, _, err := s.IntStrict(key); return err }
 	durationStrict := func(s Source) error { _, _, err := s.DurationStrict(key); return err }
@@ -311,7 +311,7 @@ func TestStrictErrorMessage(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			rec := captureWarns(t)
-			err := tc.read(Source{Lookup: mapLookup(map[string]string{key: tc.value})})
+			err := tc.read(Source{Lookup: mapLookup(map[string]string{key.String(): tc.value})})
 			if err == nil {
 				t.Fatalf("%q accepted, want an error", tc.value)
 			}
@@ -332,9 +332,9 @@ func TestStrictErrorMessage(t *testing.T) {
 // fixed text contains.
 func TestStrictErrorCarriesNoValue(t *testing.T) {
 	const key, canary = "ENVX_TEST_STRICT_NOVALUE", "c4n4ry"
-	boolStrict := func(s Source) error { _, _, err := s.BoolStrict(key); return err }
-	intStrict := func(s Source) error { _, _, err := s.IntStrict(key); return err }
-	durationStrict := func(s Source) error { _, _, err := s.DurationStrict(key); return err }
+	boolStrict := func(s Source) error { _, _, err := s.BoolStrict(K(key)); return err }
+	intStrict := func(s Source) error { _, _, err := s.IntStrict(K(key)); return err }
+	durationStrict := func(s Source) error { _, _, err := s.DurationStrict(K(key)); return err }
 	for name, tc := range map[string]struct {
 		value string
 		read  func(Source) error
