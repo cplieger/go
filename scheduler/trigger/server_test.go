@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -1015,7 +1016,7 @@ func TestAcceptFailureLogsAnUnknownErrnoAsGosText(t *testing.T) {
 
 // TestReadFrame pins the request frame: the bytes through the first newline,
 // or to the end of a stream with none, at most maxRequestBytes with the
-// newline, and io.EOF for an empty stream.
+// newline, and errNoRequest for an empty stream.
 func TestReadFrame(t *testing.T) {
 	t.Parallel()
 	body := func(n int) string { return strings.Repeat("a", n) }
@@ -1025,7 +1026,7 @@ func TestReadFrame(t *testing.T) {
 		in   string
 		want string
 	}{
-		{name: "empty stream", err: io.EOF},
+		{name: "empty stream", err: errNoRequest},
 		{name: "one line", in: "{}\n", want: "{}\n"},
 		{name: "no newline before the end", in: "{}", want: "{}"},
 		{name: "bytes after the newline", in: "{}\n{}\n", want: "{}\n"},
@@ -1047,14 +1048,15 @@ func TestReadFrame(t *testing.T) {
 	}
 }
 
-// TestServer_RefusesMoreThanOneValueOnTheLine pins the decode of a frame: a
-// line with anything but white space after its first value is refused as
-// undecodable, before anything is queued.
-func TestServer_RefusesMoreThanOneValueOnTheLine(t *testing.T) {
+// TestServer_RefusesAnUndecodableLine pins the decode of a frame: a line
+// with anything but white space after its first value, or with invalid
+// UTF-8, is refused as undecodable, before anything is queued.
+func TestServer_RefusesAnUndecodableLine(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct{ name, send string }{
 		{name: "stray text", send: `{"repos":["a"]} junk` + "\n"},
 		{name: "a second value", send: "{} {}\n"},
+		{name: "invalid UTF-8", send: "{\"repos\":[\"a\xffb\"]}\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -1093,5 +1095,69 @@ func TestServer_AcceptsARequestEndedByTheStream(t *testing.T) {
 	}
 	if ev := nextEvent(t, json.NewDecoder(conn)); ev.Kind != EventQueued {
 		t.Errorf("first event = %+v, want queued", ev)
+	}
+}
+
+// TestServer_CapsTheRequestLineWithItsNewline pins the cap at the socket: a
+// request line of exactly 8 MiB with its newline is queued, and one a byte
+// longer is refused as undecodable.
+func TestServer_CapsTheRequestLineWithItsNewline(t *testing.T) {
+	t.Parallel()
+	const documentedCap = 8 << 20
+	// line is a valid request of n bytes, its newline included.
+	line := func(n int) []byte {
+		const shell = `{"repos":[""]}` + "\n"
+		return []byte(`{"repos":["` + strings.Repeat("a", n-len(shell)) + `"]}` + "\n")
+	}
+	for _, tc := range []struct {
+		name   string
+		n      int
+		queued bool
+	}{
+		{name: "at the cap", n: documentedCap, queued: true},
+		{name: "a byte over", n: documentedCap + 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			sock := startTestServer(t, runOK)
+			conn, err := net.DialTimeout("unix", sock, time.Second)
+			if err != nil {
+				t.Fatalf("dial: %v", err)
+			}
+			t.Cleanup(func() { _ = conn.Close() })
+			if _, err := conn.Write(line(tc.n)); err != nil {
+				t.Fatalf("write request: %v", err)
+			}
+			ev := nextEvent(t, json.NewDecoder(conn))
+			switch {
+			case tc.queued && ev.Kind != EventQueued:
+				t.Errorf("first event = %+v, want queued", ev)
+			case !tc.queued && (ev.Kind != EventDone || ev.OK || ev.Reason != "undecodable request"):
+				t.Errorf("first event = %+v, want done ok=false with reason %q", ev, "undecodable request")
+			}
+		})
+	}
+}
+
+// eofPayload is a payload type whose decode fails with a wrapped io.EOF, as
+// a nested decoder given an empty value can.
+type eofPayload struct{}
+
+func (*eofPayload) UnmarshalJSON([]byte) error { return fmt.Errorf("nested: %w", io.EOF) }
+
+// TestServer_RefusesADecoderEOF pins that only a connection that sent nothing
+// goes unanswered: a payload decode that fails with io.EOF is refused as
+// undecodable.
+func TestServer_RefusesADecoderEOF(t *testing.T) {
+	t.Parallel()
+	ln, sock := listenTestSocket(t)
+	served := serveBackground(&Server[eofPayload]{Queue: NewQueue[eofPayload](1)}, ln)
+	t.Cleanup(func() {
+		_ = ln.Close()
+		<-served
+	})
+	dec := rawRequest(t, sock, struct{}{})
+	if ev := nextEvent(t, dec); ev.Kind != EventDone || ev.OK || ev.Reason != "undecodable request" {
+		t.Errorf("first event = %+v, want done ok=false with reason %q", ev, "undecodable request")
 	}
 }

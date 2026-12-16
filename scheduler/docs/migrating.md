@@ -4,10 +4,10 @@ This page lists, newest first, each change of scheduler that asks you to make an
 
 ## A trigger request is one line holding one JSON value
 
-`trigger.Server` now reads the request line on its own and decodes exactly one JSON value from it. A line with more after the value, such as a second value or stray text, is refused as an undecodable request, where the server used to run the first value and ignore the rest.
+`trigger.Server` now reads the request line on its own and decodes exactly one JSON value from it. A line with more after the value, such as a second value or stray text, is refused as an undecodable request, where the server used to run the first value and ignore the rest. The 8 MiB cap now counts the whole line with its newline. A line with invalid UTF-8 is refused, where the server used to replace each bad byte. Make these edits:
 
-1. A client that sends its request with `trigger.Submit` needs no change.
-2. A client of your own that writes to the socket sends one JSON value and a newline, and nothing else on that line.
+1. A client that sends its request with `trigger.Submit` needs no change unless its payload encodes to exactly 8 MiB. `Submit` adds a newline, which now counts toward the cap, so keep the encoded payload under 8 MiB.
+2. A client of your own that writes to the socket sends one JSON value in valid UTF-8 and a newline, and nothing else on that line. Without a newline, it closes its write side after the value. A client that does neither waits out the 30-second read deadline and its request is refused.
 
 ## SlotFile refuses a payload past 64 KiB and gives its function a copy
 

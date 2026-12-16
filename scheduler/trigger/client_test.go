@@ -224,12 +224,13 @@ func TestSubmit_CancelledDialReportsTheCancellation(t *testing.T) {
 // SEND arm, the harder half: cancellation reaches an in-flight write by
 // closing the connection, so the write fails with net.ErrClosed and its chain
 // carries no context error; only consulting ctx.Err() identifies it. The
-// listener accepts and never reads, so a payload larger than the socket send
-// buffer leaves Submit blocked inside Encode when the cancellation lands.
+// listener reads one byte, so Submit is inside its write, then no more, so a
+// payload larger than the socket send buffer keeps it blocked there when the
+// cancellation lands.
 func TestSubmit_CancelledSendReportsTheCancellation(t *testing.T) {
 	ln, sock := listenTestSocket(t)
 
-	accepted := make(chan struct{})
+	writing := make(chan struct{})
 	release := make(chan struct{})
 	t.Cleanup(func() { close(release) })
 	go func() {
@@ -237,8 +238,9 @@ func TestSubmit_CancelledSendReportsTheCancellation(t *testing.T) {
 		if err != nil {
 			return
 		}
-		close(accepted)
-		<-release // never read: the client's write must fill the buffer and block
+		_, _ = conn.Read(make([]byte, 1))
+		close(writing)
+		<-release // read no more: the rest of the write fills the buffer and blocks
 		_ = conn.Close()
 	}()
 
@@ -250,7 +252,7 @@ func TestSubmit_CancelledSendReportsTheCancellation(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(t.Context())
 	go func() {
-		<-accepted // the dial has returned, so a cancellation now lands on the write
+		<-writing // Submit is inside its write, so the cancellation lands there
 		cancel()
 	}()
 

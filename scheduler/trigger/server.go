@@ -12,6 +12,7 @@ import (
 	"os"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/cplieger/go/slogx"
 )
@@ -33,16 +34,21 @@ const (
 	// eventWriteTimeout bounds each status write, so a dead client cannot
 	// block a handler.
 	eventWriteTimeout = 10 * time.Second
-	// maxRequestBytes caps one request line, its newline included. The
-	// largest known payload is a forwarded environ, kernel-bounded to ~2 MiB
-	// per exec, so 8 MiB is generous headroom; anything larger is a bug or
-	// abuse and is rejected as undecodable.
+	// maxRequestBytes caps one request frame, its newline included. A
+	// forwarded environment is the largest known payload, and 8 MiB leaves
+	// headroom for one encoded as JSON; a larger frame is a bug or abuse and
+	// is refused as undecodable.
 	maxRequestBytes = 8 << 20
 )
 
-// errRequestTooLarge is readFrame's answer to a request line past
-// maxRequestBytes. It only routes the request to the undecodable rejection.
-var errRequestTooLarge = errors.New("trigger: request line over the cap")
+// The frame errors only route a request: errNoRequest to a quiet close, as
+// for ownersock.Listen's liveness probe, since no request was lost, and the
+// others to the undecodable rejection.
+var (
+	errNoRequest       = errors.New("trigger: connection closed without a request")
+	errRequestTooLarge = errors.New("trigger: request frame over the cap")
+	errNotUTF8         = errors.New("trigger: request frame not valid UTF-8")
+)
 
 // Server accepts run requests and bridges them onto the queue.
 //
@@ -137,8 +143,7 @@ func (s *Server[P]) serve(ln net.Listener) {
 				return
 			}
 			s.log().Warn("trigger socket accept failed", "reason", socketReason(err))
-			// Pace a persistent accept error, such as fd exhaustion, to one
-			// warning a second; ln.Close still ends the loop within the pause.
+			// Pace a persistent error, such as fd exhaustion, to one warning a second.
 			time.Sleep(time.Second)
 			continue
 		}
@@ -151,30 +156,35 @@ func (s *Server[P]) serve(ln net.Listener) {
 
 // readFrame reads one request frame off r: the bytes up to and including the
 // first newline, or to the end of the stream when the client sent no
-// newline. It answers io.EOF when nothing was sent and errRequestTooLarge
-// when maxRequestBytes pass with no newline. Bytes after the newline are
-// ignored.
+// newline. A frame larger than maxRequestBytes, its newline included,
+// answers errRequestTooLarge, and a stream that ends before its first byte
+// answers errNoRequest. Bytes after the newline are ignored.
 func readFrame(r io.Reader) ([]byte, error) {
 	frame, err := bufio.NewReader(io.LimitReader(r, maxRequestBytes+1)).ReadBytes('\n')
 	switch {
 	case len(frame) > maxRequestBytes:
 		return nil, errRequestTooLarge
-	case errors.Is(err, io.EOF) && len(frame) > 0:
-		return frame, nil
+	case !errors.Is(err, io.EOF):
+		return frame, err
+	case len(frame) == 0:
+		return nil, errNoRequest
 	}
-	return frame, err
+	return frame, nil
 }
 
 // decodeRequest reads one request frame off conn and decodes it as exactly
-// one JSON value, so a frame with anything but white space after the value
-// is refused. returned is false when the payload type's UnmarshalJSON
-// panicked. Whether the decode returned chooses the path, never the
-// recovered value, which holds the client's own request data and so reaches
-// neither a log line nor the wire.
+// one JSON value in valid UTF-8, so a frame with anything but white space
+// after the value is refused. returned is false when the payload type's
+// UnmarshalJSON panicked. Whether the decode returned chooses the path,
+// never the recovered value, which may hold the client's own request data
+// and so reaches neither a log line nor the wire.
 func decodeRequest[P any](conn net.Conn) (payload P, returned bool, err error) {
 	frame, err := readFrame(conn)
 	if err != nil {
 		return payload, true, err
+	}
+	if !utf8.Valid(frame) {
+		return payload, true, errNotUTF8
 	}
 	defer func() { _ = recover() }()
 	err = json.Unmarshal(frame, &payload)
@@ -186,9 +196,7 @@ func (s *Server[P]) handle(conn net.Conn) {
 	_ = conn.SetReadDeadline(time.Now().Add(requestReadTimeout))
 	payload, returned, err := decodeRequest[P](conn)
 	if !returned || err != nil {
-		// io.EOF means nothing was sent, as from ownersock.Listen's liveness
-		// probe: no request was lost, so it is not a rejection.
-		if errors.Is(err, io.EOF) {
+		if errors.Is(err, errNoRequest) {
 			s.log().Debug("trigger connection closed without sending a request")
 			return
 		}
