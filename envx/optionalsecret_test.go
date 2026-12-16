@@ -105,13 +105,6 @@ func TestOptionalSecret_agrees_with_Secret(t *testing.T) {
 			want, wantErr := Secret(key)
 			got, ok, err := OptionalSecret(key)
 			if _, missing := errors.AsType[*MissingError](wantErr); missing {
-				if state == "KEY empty" { // set but empty fails closed here only
-					assertSecretErr(t, err, ErrBlankSecret)
-					if ok || !got.IsZero() {
-						t.Errorf("OptionalSecret = (%q, %v), want (zero, false)", got.Reveal(), ok)
-					}
-					return
-				}
 				if err != nil || ok || !got.IsZero() {
 					t.Errorf("OptionalSecret = (%q, %v, %v), want (zero, false, nil) where Secret is a *MissingError", got.Reveal(), ok, err)
 				}

@@ -132,7 +132,7 @@ func TestSecretWithSource_resolves_every_KEY_FILE_state(t *testing.T) {
 		want want
 	}{
 		{name: "KEY absent", want: want{source: SecretSourceNone, err: errMissing}},
-		{name: "KEY empty", key: present(""), want: want{source: SecretSourceNone, err: errMissing}},
+		{name: "KEY empty", key: present(""), want: want{source: SecretSourceEnv, err: ErrBlankSecret}},
 		{name: "KEY set", key: present("from-env"), want: want{value: "from-env", source: SecretSourceEnv}},
 	}
 	blankPath := want{source: SecretSourceFile, err: ErrBlankSecretFilePath}
@@ -460,26 +460,42 @@ func TestSecret_calls_log_only_an_ignored_KEY(t *testing.T) {
 
 // TestSecret_missing_names_KEY pins the absence answer a caller aggregates
 // into one startup failure: a *MissingError whose Key is KEY, not KEY_FILE,
-// for KEY absent or empty with KEY_FILE absent, in the process and through an
-// injected Source.
+// for KEY and KEY_FILE both unset, in the process and through an injected
+// Source.
 func TestSecret_missing_names_KEY(t *testing.T) {
 	const key Key = "ENVX_ABSENT"
-	for name, k := range map[string]envVar{"KEY absent": {}, "KEY empty": present("")} {
-		for _, mode := range secretModes {
-			t.Run(mode+": "+name, func(t *testing.T) {
-				got := resolveIn(t, mode, key, secretCase{key: k})
-				miss, ok := errors.AsType[*MissingError](got.err)
-				if !ok {
-					t.Fatalf("err = %v, want *MissingError", got.err)
-				}
-				if miss.Key != key {
-					t.Errorf("MissingError.Key = %q, want %q", miss.Key, key)
-				}
-				if want := "required environment variable is missing: ENVX_ABSENT; set ENVX_ABSENT or ENVX_ABSENT_FILE"; got.err.Error() != want {
-					t.Errorf("Error() = %q, want %q", got.err, want)
-				}
-			})
-		}
+	for _, mode := range secretModes {
+		t.Run(mode, func(t *testing.T) {
+			got := resolveIn(t, mode, key, secretCase{})
+			miss, ok := errors.AsType[*MissingError](got.err)
+			if !ok {
+				t.Fatalf("err = %v, want *MissingError", got.err)
+			}
+			if miss.Key != key {
+				t.Errorf("MissingError.Key = %q, want %q", miss.Key, key)
+			}
+			if want := "required environment variable is missing: ENVX_ABSENT; set ENVX_ABSENT or ENVX_ABSENT_FILE"; got.err.Error() != want {
+				t.Errorf("Error() = %q, want %q", got.err, want)
+			}
+		})
+	}
+}
+
+// TestSecret_empty_KEY_is_blank pins that a KEY set to the empty string with
+// KEY_FILE unset is ErrBlankSecret, never a *MissingError, so an app that
+// reads a *MissingError as "no secret" never takes compose's AUTH_TOKEN:
+// ${UNSET} for an absent secret. It holds in the process and through an
+// injected Source.
+func TestSecret_empty_KEY_is_blank(t *testing.T) {
+	const key Key = "ENVX_EMPTY"
+	for _, mode := range secretModes {
+		t.Run(mode, func(t *testing.T) {
+			got := resolveIn(t, mode, key, secretCase{key: present("")})
+			assertSecretErr(t, got.err, ErrBlankSecret)
+			if want := "secret ENVX_EMPTY: secret is blank (no visible character); set ENVX_EMPTY to the secret, or ENVX_EMPTY_FILE to its file's path"; got.err == nil || got.err.Error() != want {
+				t.Errorf("Error() = %v, want %q", got.err, want)
+			}
+		})
 	}
 }
 

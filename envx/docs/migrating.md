@@ -2,11 +2,13 @@
 
 This page lists, newest first, each change of envx that asks you to make an edit, and the edit. A section is named by its change, not by a release. To read the steps between the version you pin and the one you move to, run `git diff envx/<old tag>..envx/<new tag> -- envx/docs/migrating.md` in a clone of cplieger/go; a change not listed asks nothing of you. Do the edits of every section between your version and the new one, oldest first.
 
-## Optional secrets fail closed on an empty variable
+## Secrets fail closed on a set but empty variable
 
-`OptionalSecret` read `KEY` and `KEY_FILE` set to the empty string as an absent secret, so compose's `AUTH_PASSWORD_FILE: ${UNSET}` started an app with the secret's feature off. Only both variables unset are absent now. An empty `KEY_FILE` is `ErrBlankSecretFilePath`, and an empty `KEY` with `KEY_FILE` unset is `ErrBlankSecret`, with or without `FileOnly()`. `Secret` and `SecretWithSource` are unchanged. Make this edit:
+The secret calls read a variable set to the empty string as an absent secret: `OptionalSecret` for `KEY` and `KEY_FILE`, and `Secret` and `SecretWithSource` for `KEY`, as a `*MissingError`. So compose's `AUTH_PASSWORD_FILE: ${UNSET}` started an app with the secret's feature off. Only both variables unset are absent now, and a `*MissingError` from a secret call means exactly that. An empty `KEY_FILE` is `ErrBlankSecretFilePath`, and an empty `KEY` with `KEY_FILE` unset is `ErrBlankSecret`, with or without `FileOnly()`. Make these edits:
 
-1. Where a deployment sets an optional secret's `KEY` or `KEY_FILE` to empty to leave it out, unset the variable instead: delete its compose line, or leave it out of the env file.
+1. Where a deployment sets a secret's `KEY` or `KEY_FILE` to empty to leave it out, unset the variable instead: delete its compose line, or leave it out of the env file.
+2. Where your app reads an optional secret through `Secret` or `SecretWithSource` and treats a `*MissingError` as "no secret", replace that helper with `OptionalSecret`, which answers `(zero, false, nil)` for both variables unset.
+3. Change a test that expects a `*MissingError` for an empty `KEY` to expect `ErrBlankSecret`.
 
 ## Optional and file-only secrets, blank values refused
 

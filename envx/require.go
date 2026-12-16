@@ -14,8 +14,9 @@ import (
 )
 
 // MissingError reports a required environment variable that is unset or
-// empty. It carries the key so a caller can aggregate several missing
-// variables into one startup failure.
+// empty; from a secret call, both KEY and KEY_FILE unset, since a set but
+// empty secret variable is an error of its own. It carries the key so a
+// caller can aggregate several missing variables into one startup failure.
 type MissingError struct {
 	fix string // the variables to set, from a secret call; empty from Require
 	// Key is the environment variable name that was required.
@@ -170,9 +171,9 @@ func reasonsIn(err error) []error {
 // is sent. A present KEY_FILE wins: the secret is the file it names, capped at
 // MaxSecretFileBytes, minus one trailing line ending, and a set KEY beside it
 // logs envx.secret.key_ignored at WARN. With KEY_FILE unset it is KEY as set,
-// and an unset or empty KEY is a *MissingError, the only absence. A present
-// but blank KEY_FILE is ErrBlankSecretFilePath, and a value with no visible
-// character ErrBlankSecret.
+// and an unset KEY is a *MissingError, the only absence. A present but blank
+// KEY_FILE is ErrBlankSecretFilePath, and a value with no visible character,
+// an empty KEY included, ErrBlankSecret.
 // Errors return the zero Secret and end with their fix, never naming the path
 // or the content. [FileOnly] reads KEY_FILE alone.
 func Secret(key Key, opts ...SecretOption) (masked.Secret, error) {
