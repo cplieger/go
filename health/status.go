@@ -31,10 +31,8 @@ func since(t time.Time) time.Duration { return now().Sub(t).Round(time.Milliseco
 // Status is a service's health verdict, kept in memory. It starts unhealthy.
 // Set records a verdict, BeginDrain makes it unhealthy for good, and Healthy
 // and Fresh read it without blocking on a write. With WithMarker, every write
-// is mirrored to a marker file for RunProbe. It logs each change of verdict
-// once the write's lock is released, each line stamped at its change: a log
-// write that blocks holds back no reader and no other write's verdict
-// (docs/status.md, "Logging").
+// is mirrored to a marker file for RunProbe. Each call logs its changes of
+// verdict after it releases the lock (docs/status.md, "Logging").
 //
 // The zero Status is ready to use, with no marker and slog.Default. A Status
 // is safe for concurrent use and must not be copied after first use.
@@ -94,10 +92,10 @@ func WithLogger(l *slog.Logger) StatusOption {
 // healthcheck runs RunProbe on the same path. Set(true) creates the marker or
 // refreshes its modification time, so RunProbe with WithMaxAge measures the
 // age Fresh does unless the wall clock steps; Set(false) and BeginDrain remove
-// it outside degraded mode. A failed write is logged and leaves the verdict unchanged. A symlink at
-// path when NewStatus runs is degraded mode; one planted later fails the write
-// and, where the platform has O_NOFOLLOW, is not followed. NewStatus panics on
-// an empty path. Give each Status its own path.
+// it unless the marker stays in degraded mode. A failed write leaves the
+// verdict unchanged and warns once per distinct error in a run of failures;
+// docs/file-marker.md covers symlinks. NewStatus panics on an empty path.
+// Give each Status its own path.
 func WithMarker(path string) StatusOption {
 	return func(s *Status) {
 		if path == "" {
@@ -152,9 +150,9 @@ func (s *Status) set(ok bool) {
 // healthy Set is dropped. Call it when shutdown begins, before waiting for
 // work in flight, so work that finishes during the drain cannot report the
 // service healthy. It is safe to call more than once. The verdict changes,
-// and outside degraded mode the marker removal is tried, before BeginDrain
-// writes its line, so a log write that blocks delays the call's return but
-// not what readers see.
+// and the marker removal is tried unless the marker stays in degraded mode,
+// before BeginDrain writes its line, so a log write that blocks delays the
+// call's return but not what readers see.
 func (s *Status) BeginDrain() {
 	s.emit(s.locked(s.drain))
 }

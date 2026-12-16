@@ -4,7 +4,7 @@ This page is for a Go developer whose service opens no port by default, so its h
 
 ## How it works
 
-The long-running process creates its Status with `WithMarker`, and every write is mirrored to a file. `Set(true)` creates the marker or refreshes its modification time, and `Set(false)` and `BeginDrain` remove it. The healthcheck is the same binary, started by Docker with a `health` argument. It runs `RunProbe` on the same path and exits. Kubernetes can run the same subcommand as an exec liveness probe.
+The long-running process creates its Status with `WithMarker`, and every write is mirrored to a file. `Set(true)` creates the marker or refreshes its modification time, and `Set(false)` and `BeginDrain` remove it. In [degraded mode](#degraded-mode) a write first checks whether the marker can be written again, and changes nothing until it can. A write that fails is logged as [write failures](#write-failures) describes. The healthcheck is the same binary, started by Docker with a `health` argument. It runs `RunProbe` on the same path and exits. Kubernetes can run the same subcommand as an exec liveness probe.
 
 ```go
 func main() {

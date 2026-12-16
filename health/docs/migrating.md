@@ -4,9 +4,11 @@ This page lists, newest first, each change of health that asks you to make an ed
 
 ## Status lines of overlapping calls can arrive out of order
 
-The Status now writes its `health state changed` lines, and the marker's, after it releases its lock, so a blocked log write no longer holds back a verdict. When two calls overlap, their lines can reach the log in either order. Each line's own time still keeps the order of the changes. Make this edit:
+The Status now writes its `health state changed` lines, and the marker's, after it releases its lock, so a blocked log write no longer holds back a verdict. When two calls overlap, their lines can reach the log in either order. Where an alert or a script takes the newest `health state changed` line by arrival as the current verdict, make these edits:
 
-1. Where an alert or a script takes the newest `health state changed` line by arrival as the current verdict, read the verdict from `/healthz` or the health probe instead, or order the lines by the time each record carries, and check that your log pipeline keeps that time as the entry's timestamp.
+1. For the current verdict, query `/healthz` served by `CheckHandler` over the Status. Do not read it from the marker file: in degraded mode, or after a failed removal, the marker reads healthy while the verdict is not.
+2. For the history of changes, use a handler that writes each record's own time, as `slog.NewJSONHandler` and `slog.NewTextHandler` do in `time`. The default logger before `slog.SetDefault` stamps a line when it writes it, so its times follow arrival.
+3. Have your log pipeline keep that `time` as the entry's timestamp, and order the lines by it. Two lines can carry the same time, and a wall clock that steps back can reverse two, so treat a tie or a reversal as unordered.
 
 ## `Fresh` returns its own `Signal` type
 

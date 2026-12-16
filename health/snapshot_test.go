@@ -186,37 +186,15 @@ func TestCheckHandler_snapshotConcurrent(t *testing.T) {
 	}
 }
 
-// blockingWriter holds its first Write until release is closed, and keeps
-// every line.
-type blockingWriter struct {
-	entered chan struct{}
-	release chan struct{}
-	buf     bytes.Buffer
-	once    sync.Once
-	mu      sync.Mutex
-}
-
-func (w *blockingWriter) Write(p []byte) (int, error) {
-	first := false
-	w.once.Do(func() { first = true })
-	if first {
-		close(w.entered)
-		<-w.release
-	}
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return w.buf.Write(p)
-}
-
 // TestLoopsSetsTheVerdictBeforeItLogs pins that the owner publishes a tick's
 // verdict before it writes that tick's stall lines, so a log write that
 // blocks never holds an unhealthy verdict back.
 func TestLoopsSetsTheVerdictBeforeItLogs(t *testing.T) {
 	c := useClock(t)
-	w := &blockingWriter{entered: make(chan struct{}), release: make(chan struct{})}
+	loopH := newGatedHandler()
 	st := NewStatus(WithLogger(discard))
 	st.Set(true)
-	l, err := NewLoops(st, LoopsOptions{Logger: slog.New(slog.NewJSONHandler(w, nil))})
+	l, err := NewLoops(st, LoopsOptions{Logger: slog.New(loopH)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -228,65 +206,14 @@ func TestLoopsSetsTheVerdictBeforeItLogs(t *testing.T) {
 	lp.Beat()
 	c.advance(time.Minute)
 	var wg sync.WaitGroup
-	release := sync.OnceFunc(func() { close(w.release) })
-	t.Cleanup(func() {
-		release()
-		wg.Wait()
-	})
+	t.Cleanup(wg.Wait) // after the gate opens: cleanups run last first
+	t.Cleanup(loopH.openAll)
+	stall := loopH.arm()
 	wg.Go(func() { l.set([]*Loop{lp}, make([]time.Time, 1)) })
-	select {
-	case <-w.entered:
-	case <-time.After(10 * time.Second):
-		t.Fatal("the owner wrote no stall line")
-	}
+	waitClosed(t, stall.entered, "the owner wrote no stall line")
 	if st.Healthy() {
 		t.Error("the verdict is still healthy while the stall line is blocked")
 	}
-}
-
-// gatedWriter holds Write number n (from 1) while gates[n] is open, after
-// closing entered[n], and keeps every line.
-type gatedWriter struct {
-	gates   map[int]chan struct{}
-	entered map[int]chan struct{}
-	buf     bytes.Buffer
-	mu      sync.Mutex
-	n       int
-}
-
-func newGatedWriter(ns ...int) *gatedWriter {
-	w := &gatedWriter{gates: map[int]chan struct{}{}, entered: map[int]chan struct{}{}}
-	for _, n := range ns {
-		w.gates[n], w.entered[n] = make(chan struct{}), make(chan struct{})
-	}
-	return w
-}
-
-func (w *gatedWriter) Write(p []byte) (int, error) {
-	w.mu.Lock()
-	w.n++
-	n := w.n
-	w.mu.Unlock()
-	if g, ok := w.gates[n]; ok {
-		close(w.entered[n])
-		<-g
-	}
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return w.buf.Write(p)
-}
-
-// open releases every gate once, for cleanup.
-func (w *gatedWriter) open(t *testing.T) {
-	t.Cleanup(func() {
-		for n, g := range w.gates {
-			select {
-			case <-g:
-			default:
-				close(w.gates[n])
-			}
-		}
-	})
 }
 
 func waitClosed(t *testing.T, ch <-chan struct{}, what string) {
@@ -304,10 +231,10 @@ func waitClosed(t *testing.T, ch <-chan struct{}, what string) {
 func TestLoopsLogsPastABlockedStatusLogger(t *testing.T) {
 	c := useClock(t)
 	var wg sync.WaitGroup
-	t.Cleanup(wg.Wait) // after the gates open: cleanups run last first
-	w := newGatedWriter(2)
-	w.open(t)
-	st := NewStatus(WithLogger(slog.New(slog.NewJSONHandler(w, nil))))
+	t.Cleanup(wg.Wait) // after the gate opens: cleanups run last first
+	statusH := newGatedHandler()
+	t.Cleanup(statusH.openAll)
+	st := NewStatus(WithLogger(slog.New(statusH)))
 	st.Set(true)
 	loopLog, buf := jsonLog()
 	var mu sync.Mutex
@@ -322,8 +249,9 @@ func TestLoopsLogsPastABlockedStatusLogger(t *testing.T) {
 	t.Cleanup(lp.ticker.Stop)
 	lp.Beat()
 	c.advance(time.Minute)
+	change := statusH.arm()
 	wg.Go(func() { l.set([]*Loop{lp}, make([]time.Time, 1)) })
-	waitClosed(t, w.entered[2], "the Status wrote no change line")
+	waitClosed(t, change.entered, "the Status wrote no change line")
 	mu.Lock()
 	snap := bytes.NewBuffer(slices.Clone(buf.Bytes()))
 	mu.Unlock()
