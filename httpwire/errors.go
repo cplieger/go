@@ -9,7 +9,11 @@ import (
 
 // Owner is the error-code table of a package whose sentinels and error
 // types a handler may return: each answers its code, or is named in Outside
-// or Through with the reason it answers no code of its own.
+// or Through with the reason it answers no code of its own. An entry's code
+// describes only the call that returned the matched error, and a NoEffect
+// code tells the client the request changed nothing. So a handler returns an
+// owner's error unchanged only when nothing earlier in the request had an
+// effect; after a write has committed, it answers its own code.
 type Owner struct {
 	// Sentinels holds every exported Err* variable the owner package
 	// declares, by name; httpwiretest.Sentinels holds it to the source.
@@ -31,7 +35,8 @@ type Owner struct {
 
 // OwnerCode maps one sentinel, matched with errors.Is, or one error type,
 // matched with errors.As, to the code it answers. Exactly one of Err and
-// Type is set.
+// Type is set. The code speaks for the whole request, so it holds only while
+// nothing earlier in the request had an effect.
 type OwnerCode struct {
 	Err  error
 	Type reflect.Type

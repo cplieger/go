@@ -275,8 +275,10 @@ type SchemeKind uint8
 const (
 	SchemeAPIKeyCookie SchemeKind = iota + 1 // apiKey in a cookie
 	SchemeAPIKeyHeader                       // apiKey in a header
-	SchemeBearer                             // http bearer (RFC 6750)
-	SchemeMutualTLS                          // a client certificate
+	// SchemeBearer is http bearer (RFC 6750). An app's Guard reads its
+	// credential with textsafe.BearerCredential(r.Header).
+	SchemeBearer
+	SchemeMutualTLS // a client certificate
 	// SchemeNone is an admission OpenAPI has no type for, a socket peer or
 	// a token in the body: a row accepting it alone requires no scheme in
 	// the document.
