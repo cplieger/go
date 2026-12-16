@@ -201,7 +201,7 @@ func tableEndpoint(t *httpwire.Table, schemes map[string]httpwire.Scheme, row *h
 		return endpoint{}, err
 	}
 	e := endpoint{
-		Name: row.Name, Method: row.Method, Path: t.Prefix + row.Path, ContentTypes: row.ContentTypes, RequestTypes: row.RequestTypes,
+		Name: row.Name, Method: row.Method, Path: t.Path(row), ContentTypes: row.ContentTypes, RequestTypes: row.RequestTypes,
 		Summary: row.Summary, Description: row.Description, Kind: tableKinds[row.Kind],
 		Params: TypeOf(row.Params), Query: TypeOf(row.Query), Request: TypeOf(row.Request),
 		Successes:   []success{tableSuccess(row.Status, row.Response)},

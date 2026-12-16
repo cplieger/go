@@ -16,10 +16,6 @@ func init() {
 		a, _ := v.(*API)
 		return wirelink.Built{Guard: a.o.guard, Version: a.version}
 	}
-	wirelink.FullPath = func(prefix string, v any) string {
-		ep, _ := v.(*Endpoint)
-		return fullPath(prefix, ep)
-	}
 	wirelink.OwnerProblems = func(v any) []error {
 		o, _ := v.(*Owner)
 		c := &tableChecker{t: &Table{}, owners: map[*Owner]bool{}}

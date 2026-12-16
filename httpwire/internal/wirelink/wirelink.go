@@ -21,9 +21,6 @@ type Built struct {
 var (
 	// Inspect answers what an *httpwire.API was built with.
 	Inspect func(api any) Built
-	// FullPath answers the path an *httpwire.Endpoint is served at under a
-	// table's Prefix.
-	FullPath func(prefix string, ep any) string
 	// OwnerProblems answers every refusal Derive makes of an *httpwire.Owner
 	// on its own, the catalog check aside.
 	OwnerProblems func(owner any) []error

@@ -104,7 +104,7 @@ type checker struct {
 	catalog *httpwire.Catalog
 	rows    map[string]*httpwire.Endpoint
 	mux     *http.ServeMux
-	prefix  string
+	table   *httpwire.Table
 	order   []*httpwire.Endpoint
 	// gateChecked is whether the binder refuses a write no gate passed.
 	gateChecked bool
@@ -113,14 +113,14 @@ type checker struct {
 func newChecker(t testing.TB, api *httpwire.API) *checker {
 	b := wirelink.Inspect(api)
 	tb := api.Table()
-	c := &checker{t: t, api: api, catalog: tb.Catalog, rows: map[string]*httpwire.Endpoint{}, mux: http.NewServeMux(), prefix: tb.Prefix}
+	c := &checker{t: t, api: api, catalog: tb.Catalog, rows: map[string]*httpwire.Endpoint{}, mux: http.NewServeMux(), table: tb}
 	c.guard, _ = b.Guard.(httpwire.Guard)
 	n := api.CredentialNames()
 	c.gateChecked = len(n.Cookies) > 0 || n.EveryWrite
 	add := func(ep *httpwire.Endpoint) {
 		c.rows[ep.Name] = ep
 		c.order = append(c.order, ep)
-		c.mux.Handle(pattern(tb.Prefix, ep), http.NotFoundHandler())
+		c.mux.Handle(pattern(tb, ep), http.NotFoundHandler())
 	}
 	for i := range tb.Endpoints {
 		add(&tb.Endpoints[i])
@@ -176,11 +176,11 @@ func (c *checker) admit(cs Case) (ep *httpwire.Endpoint, body []byte, ok bool) {
 // row's path never reaches a parameter row beside it.
 func (c *checker) reaches(ep *httpwire.Endpoint, r *http.Request) bool {
 	_, got := c.mux.Handler(r)
-	return got == pattern(c.prefix, ep)
+	return got == pattern(c.table, ep)
 }
 
-func pattern(prefix string, ep *httpwire.Endpoint) string {
-	return ep.Method + " " + wirelink.FullPath(prefix, ep)
+func pattern(table *httpwire.Table, ep *httpwire.Endpoint) string {
+	return ep.Method + " " + table.Path(ep)
 }
 
 // withBody is a copy of r reading body.

@@ -69,9 +69,9 @@ func (c *newChecker) descriptions(bound map[string]*Binding) string {
 		switch b := bound[ep.Name]; {
 		case b == nil:
 		case b.document:
-			desc = append(desc, catalogLink{Href: fullPath(c.t.Prefix, ep), Type: mediaJSON})
+			desc = append(desc, catalogLink{Href: c.t.Path(ep), Type: mediaJSON})
 		case b.reference:
-			doc = append(doc, catalogLink{Href: fullPath(c.t.Prefix, ep), Type: mediaHTML})
+			doc = append(doc, catalogLink{Href: c.t.Path(ep), Type: mediaHTML})
 		case b.catalog:
 			catalogs = append(catalogs, ep.Name)
 		}

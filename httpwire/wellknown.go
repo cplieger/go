@@ -6,13 +6,14 @@ const wellKnownRoot = "/.well-known/"
 
 func isWellKnown(path string) bool { return strings.HasPrefix(path, wellKnownRoot) }
 
-// fullPath is the path ep is served at: a /.well-known/ row's own, else
-// the table's Prefix then the row's Path.
-func fullPath(prefix string, ep *Endpoint) string {
+// Path is the path the router serves ep at: a /.well-known/ row's own Path
+// (RFC 8615), else the table's Prefix then the row's Path. wiregen names
+// each row in the document and client by it.
+func (t *Table) Path(ep *Endpoint) string {
 	if isWellKnown(ep.Path) {
 		return ep.Path
 	}
-	return prefix + ep.Path
+	return t.Prefix + ep.Path
 }
 
 func (c *tableChecker) wellKnown(ep *Endpoint, at string) {

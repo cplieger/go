@@ -77,7 +77,7 @@ func New(t *Table, bs []Binding, opts ...Option) (*API, error) {
 	}
 	for i := range d.Endpoints {
 		ep := &d.Endpoints[i]
-		a.mux.Handle(pattern(d.Prefix, ep), &route{Handler: a.rowHandler(ep, bound[ep.Name]), ep: ep, own: ownCodes(ep)})
+		a.mux.Handle(pattern(d, ep), &route{Handler: a.rowHandler(ep, bound[ep.Name]), ep: ep, own: ownCodes(ep)})
 	}
 	return a, nil
 }

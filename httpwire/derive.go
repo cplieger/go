@@ -1227,13 +1227,13 @@ func (c *tableChecker) patterns(refs []*Endpoint) {
 		if _, err := pathWildcards(ep.Path); err != nil || !isRowMethod(ep.Method) {
 			continue
 		}
-		if err := register(mux, c.t.Prefix, ep); err != nil {
+		if err := register(mux, c.t, ep); err != nil {
 			c.overlap(done, ep, err)
 			continue
 		}
 		for _, other := range done {
-			if other.Method == ep.Method && pathsMeet(fullPath(c.t.Prefix, other), fullPath(c.t.Prefix, ep)) {
-				c.fail("rows %q and %q: %s and %s overlap, so a request built for one could reach the other", other.Name, ep.Name, pattern(c.t.Prefix, other), pattern(c.t.Prefix, ep))
+			if other.Method == ep.Method && pathsMeet(c.t.Path(other), c.t.Path(ep)) {
+				c.fail("rows %q and %q: %s and %s overlap, so a request built for one could reach the other", other.Name, ep.Name, pattern(c.t, other), pattern(c.t, ep))
 			}
 		}
 		done = append(done, ep)
@@ -1267,10 +1267,10 @@ func (c *tableChecker) overlap(done []*Endpoint, ep *Endpoint, err error) {
 	found := false
 	for _, other := range done {
 		m := http.NewServeMux()
-		_ = register(m, c.t.Prefix, other)
-		if register(m, c.t.Prefix, ep) != nil {
+		_ = register(m, c.t, other)
+		if register(m, c.t, ep) != nil {
 			found = true
-			c.fail("rows %q and %q: %s and %s overlap, so one request would match both", other.Name, ep.Name, pattern(c.t.Prefix, other), pattern(c.t.Prefix, ep))
+			c.fail("rows %q and %q: %s and %s overlap, so one request would match both", other.Name, ep.Name, pattern(c.t, other), pattern(c.t, ep))
 		}
 	}
 	if !found {
@@ -1278,18 +1278,18 @@ func (c *tableChecker) overlap(done []*Endpoint, ep *Endpoint, err error) {
 	}
 }
 
-func register(mux *http.ServeMux, prefix string, ep *Endpoint) (err error) {
+func register(mux *http.ServeMux, t *Table, ep *Endpoint) (err error) {
 	defer func() {
 		if p := recover(); p != nil {
 			err = fmt.Errorf("%v", p)
 		}
 	}()
-	mux.Handle(pattern(prefix, ep), http.NotFoundHandler())
+	mux.Handle(pattern(t, ep), http.NotFoundHandler())
 	return nil
 }
 
 // pattern is ep's ServeMux pattern: its method and its full path.
-func pattern(prefix string, ep *Endpoint) string { return ep.Method + " " + fullPath(prefix, ep) }
+func pattern(t *Table, ep *Endpoint) string { return ep.Method + " " + t.Path(ep) }
 
 func isRowMethod(m string) bool {
 	switch m {

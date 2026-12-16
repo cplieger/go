@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="wire-version" content="dfb0fc8e091b8bb5">
+<meta name="wire-version" content="ba5c96e0ac471a45">
 <meta name="generator" content="wiregen">
 <title>Fixture 1.0.0</title>
 <!-- [html-validate-disable-next no-style-tag] -->
@@ -61,7 +61,7 @@ footer { margin-top: 3rem; color: var(--muted); }
 <h1>Fixture 1.0.0</h1>
 <dl>
 <dt>Wire version</dt>
-<dd><code>dfb0fc8e091b8bb5</code></dd>
+<dd><code>ba5c96e0ac471a45</code></dd>
 <dt>Client version header</dt>
 <dd><code>Fixture-Version</code></dd>
 </dl>
@@ -90,6 +90,11 @@ footer { margin-top: 3rem; color: var(--muted); }
 <li><a href="#areaCovers">Area <code>covers</code></a>
 <ul>
 <li><a href="#opCoversGet"><code>GET /api/covers/{id}</code> covers.get</a></li>
+</ul>
+</li>
+<li><a href="#areaDocument">Area <code>document</code></a>
+<ul>
+<li><a href="#opDocumentApiCatalog"><code>GET /.well-known/api-catalog</code> document.api_catalog</a></li>
 </ul>
 </li>
 <li><a href="#areaEvents">Area <code>events</code></a>
@@ -289,6 +294,51 @@ footer { margin-top: 3rem; color: var(--muted); }
 <tr><td>400</td><td><code>upgrade_required</code></td><td>yes</td><td>yes</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Install the client release the message names.</td></tr>
 <tr><td>403</td><td><code>host_not_allowed</code></td><td>yes</td><td>yes</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Use one of the server&#39;s configured host names.</td></tr>
 <tr><td>404</td><td><code>invalid_path</code></td><td>yes</td><td>no</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Check the path&#39;s values; nothing is served at them.</td></tr>
+<tr><td>404</td><td><code>not_found</code></td><td>yes</td><td>no</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Check the path; nothing is served at it.</td></tr>
+<tr><td>405</td><td><code>method_not_allowed</code></td><td>no</td><td>no</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Resend with a method the Allow header lists.</td></tr>
+<tr><td>426</td><td><code>http11_required</code></td><td>yes</td><td>yes</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Retry over HTTP/1.1 or HTTP/2.</td></tr>
+<tr><td>500</td><td><code>internal_error</code></td><td>no</td><td>no</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>The request may have run: check its result before sending it again; if it fails again, report its request id.</td></tr>
+<tr><td>500</td><td><code>internal_not_run</code></td><td>yes</td><td>yes</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>The server failed before running the request, and nothing ran. Retry it; if it fails again, report its request id.</td></tr>
+</tbody>
+</table>
+</section>
+<section aria-labelledby="areaDocument">
+<h2 id="areaDocument">Area <code>document</code></h2>
+<p>The document rows.</p>
+<h3 id="opDocumentApiCatalog"><code>GET /.well-known/api-catalog</code> document.api_catalog</h3>
+<p>Read the API catalog</p>
+<p>Answers the RFC 9727 API catalog, which links this API&#39;s document and reference.</p>
+<dl>
+<dt>Access</dt>
+<dd>public: no credential</dd>
+</dl>
+<table>
+<caption>Parameters of document.api_catalog</caption>
+<thead>
+<tr><th scope="col">Name</th><th scope="col">In</th><th scope="col">Required</th><th scope="col">Type</th><th scope="col">Constraints</th><th scope="col">Description</th></tr>
+</thead>
+<tbody>
+<tr><td><code>Fixture-Version</code></td><td>header</td><td>no</td><td>string</td><td>pattern <code>&#34;^[\\x20-\\x7E]*$&#34;</code></td><td></td></tr>
+</tbody>
+</table>
+<table>
+<caption>Answers of document.api_catalog</caption>
+<thead>
+<tr><th scope="col">Status</th><th scope="col">Answer</th></tr>
+</thead>
+<tbody>
+<tr><td>200 OK</td><td>bytes of <code>application/linkset&#43;json</code></td></tr>
+</tbody>
+</table>
+<table>
+<caption>Errors of document.api_catalog</caption>
+<thead>
+<tr><th scope="col">Status</th><th scope="col">Code</th><th scope="col">No effect</th><th scope="col">Before lookup</th><th scope="col">Adapter</th><th scope="col">Body</th><th scope="col">Remediation</th></tr>
+</thead>
+<tbody>
+<tr><td>400</td><td><code>idempotency_key_unsupported</code></td><td>yes</td><td>yes</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Resend without the Idempotency-Key header; this endpoint does not take one.</td></tr>
+<tr><td>400</td><td><code>upgrade_required</code></td><td>yes</td><td>yes</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Install the client release the message names.</td></tr>
+<tr><td>403</td><td><code>host_not_allowed</code></td><td>yes</td><td>yes</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Use one of the server&#39;s configured host names.</td></tr>
 <tr><td>404</td><td><code>not_found</code></td><td>yes</td><td>no</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Check the path; nothing is served at it.</td></tr>
 <tr><td>405</td><td><code>method_not_allowed</code></td><td>no</td><td>no</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Resend with a method the Allow header lists.</td></tr>
 <tr><td>426</td><td><code>http11_required</code></td><td>yes</td><td>yes</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Retry over HTTP/1.1 or HTTP/2.</td></tr>
@@ -756,7 +806,7 @@ footer { margin-top: 3rem; color: var(--muted); }
 </section>
 </main>
 <footer>
-<p>Generated by wiregen from the OpenAPI document; wire version <code>dfb0fc8e091b8bb5</code>.</p>
+<p>Generated by wiregen from the OpenAPI document; wire version <code>ba5c96e0ac471a45</code>.</p>
 </footer>
 </body>
 </html>

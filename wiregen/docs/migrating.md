@@ -2,6 +2,12 @@
 
 Each breaking release of wiregen v3 lists here what to change before upgrading to it, newest first, in three parts: your source, the wire, and stored state. An additive release lists what it lets you do. To see the steps between two pins, run `git diff wiregen/v3.0.0-dev.<old>..wiregen/v3.0.0-dev.<new> -- wiregen/docs/migrating.md`.
 
+## A /.well-known/ row is named at the path it is served at
+
+### Wire
+
+1. Regenerate your document, client and reference. A row under `/.well-known/`, such as the API catalog row, is now named at the path the API serves it at, `/.well-known/api-catalog`, rather than under the table's `Prefix` (`/api/.well-known/api-catalog`, which nothing served). wiregen reads each row's path from httpwire's `Table.Path`. Nothing else in the output moves; for a table with such a row, `WIRE_VERSION` moves.
+
 ## NoEffect and PreLookup on httpserver's pre-handler refusals
 
 This change requires httpserver/v3 `v3.0.0-dev.43`. Take httpwire's own steps for this change, "NoEffect and PreLookup on httpserver's pre-handler refusals" in its `docs/migrating.md`, first.

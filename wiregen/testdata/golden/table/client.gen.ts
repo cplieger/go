@@ -175,6 +175,53 @@ export function coversGet(args: CoversGetArgs, ifNoneMatch?: string, opts?: Clie
   return noDetail(clientRequest<globalThis.Blob, CoversGetError, 200>(buildSpec(() => coversGetEndpoint.request(args, ifNoneMatch)), coversGetEndpoint.decode, opts));
 }
 
+const documentApiCatalogCodes = ["http11_required", "idempotency_key_unsupported", "upgrade_required", "host_not_allowed", "internal_error", "internal_not_run", "not_found", "method_not_allowed"] as const;
+
+export type DocumentApiCatalogError = (typeof documentApiCatalogCodes)[number];
+
+export type DocumentApiCatalogFieldCode = DocumentApiCatalogError | "malformed" | "required" | "unknown" | "enum" | "union" | "range" | "pattern" | "duplicate";
+
+/**
+ * Read the API catalog
+ *
+ * Answers the RFC 9727 API catalog, which links this API's document and reference.
+ */
+export const documentApiCatalogEndpoint = {
+  name: "document.api_catalog",
+  method: "GET",
+  path: "/.well-known/api-catalog",
+  codes: documentApiCatalogCodes,
+  statuses: [200],
+  request(): EndpointSpec<200, "GET"> {
+    return {
+      method: "GET",
+      path: "/.well-known/api-catalog",
+      operation: "document.api_catalog",
+      route: "GET /.well-known/api-catalog",
+      wire: WIRE_VERSION,
+      answers: { 200: { body: "bytes", types: ["application/linkset+json"] } },
+      codes: documentApiCatalogCodes,
+      noEffect: ["http11_required", "idempotency_key_unsupported", "upgrade_required", "host_not_allowed", "internal_not_run", "not_found"],
+      preLookup: ["http11_required", "idempotency_key_unsupported", "upgrade_required", "host_not_allowed", "internal_not_run"],
+    };
+  },
+  decode: (v: unknown, status: number): globalThis.Blob => {
+    if (status !== 200) {
+      throw new globalThis.TypeError(`$: expected status 200, got ${status}`);
+    }
+    return decodeBlob(v);
+  },
+} as const;
+
+/**
+ * Read the API catalog
+ *
+ * Answers the RFC 9727 API catalog, which links this API's document and reference.
+ */
+export function documentApiCatalog(opts?: ClientOpts): globalThis.Promise<ClientResult<globalThis.Blob, DocumentApiCatalogError, 200>> {
+  return noDetail(clientRequest<globalThis.Blob, DocumentApiCatalogError, 200>(buildSpec(() => documentApiCatalogEndpoint.request()), documentApiCatalogEndpoint.decode, opts));
+}
+
 const eventsStreamCodes = ["idempotency_key_unsupported", "upgrade_required", "auth_required", "host_not_allowed", "internal_error", "internal_not_run", "not_found", "method_not_allowed", "account_mismatch"] as const;
 
 export type EventsStreamError = (typeof eventsStreamCodes)[number];
@@ -436,6 +483,7 @@ export function usersRegister(args: UsersRegisterArgs, opts?: ClientOpts): globa
 export const ENDPOINTS = {
   "auth.sso": authSsoEndpoint,
   "covers.get": coversGetEndpoint,
+  "document.api_catalog": documentApiCatalogEndpoint,
   "events.stream": eventsStreamEndpoint,
   "files.get": filesGetEndpoint,
   "jobs.start": jobsStartEndpoint,
@@ -491,7 +539,7 @@ export const CHANGES = {
 } as const;
 
 /** The wire version of this client's document, which the transport compares with each answer's Wire-Version. */
-export const WIRE_VERSION = "dfb0fc8e091b8bb5";
+export const WIRE_VERSION = "ba5c96e0ac471a45";
 
 /** The change feed's frame format, the feed row's x-feed version, which createFeed checks against its parser's. */
 export const FEED_VERSION = 1;

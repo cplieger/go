@@ -95,7 +95,7 @@ func AccessMatrix(t testing.TB, table *httpwire.Table, guard httpwire.Guard, cre
 		return
 	}
 	tb := api.Table()
-	m.api, m.catalog, m.prefix, m.guard = api, tb.Catalog, table.Prefix, guard
+	m.api, m.catalog, m.table, m.guard = api, tb.Catalog, tb, guard
 	for i := range tb.Endpoints {
 		for _, c := range creds {
 			m.cell(&tb.Endpoints[i], c)
@@ -132,7 +132,7 @@ type matrix struct {
 	guard   httpwire.Guard
 	want    Expect
 	ran     *ranRow // set by markGuard when the guard admits, reset before each request
-	prefix  string
+	table   *httpwire.Table
 }
 
 type ranRow struct {
@@ -229,7 +229,7 @@ func (m *matrix) cell(ep *httpwire.Endpoint, c Credential) {
 // httpserver's gate, so a write of a cookie or mutual-TLS table reaches
 // the guard, and a session's write names its account.
 func (m *matrix) request(ep *httpwire.Endpoint, c Credential) *http.Request {
-	path := wildcard.ReplaceAllString(wirelink.FullPath(m.prefix, ep), "x")
+	path := wildcard.ReplaceAllString(m.table.Path(ep), "x")
 	r := c.Apply(httptest.NewRequestWithContext(httpserver.WithTestAuthority(m.t.Context(), "example.com"), ep.Method, "https://example.com"+path, nil))
 	m.accountExpect(ep, c, r)
 	return r

@@ -30,7 +30,8 @@ type Endpoint struct {
 	// Path is relative to the table's Prefix, which New prepends: "/" then
 	// literal segments and whole-segment {name} wildcards. A Path under
 	// /.well-known/ is absolute (RFC 8615): one literal suffix segment, on a
-	// Public row, each suffix declared once in the table.
+	// Public row, each suffix declared once in the table. Table.Path
+	// answers the path the row is served at.
 	Path string
 	// Summary is one line of at most 200 bytes, required: the row's entry in
 	// the reference and in every OpenAPI viewer. Description is wiregen's
@@ -208,8 +209,8 @@ type Table struct {
 	// derivedAs is the table Derive returned, so a copy of it reads as
 	// underived.
 	derivedAs *Table
-	// Prefix starts every row's full path, Prefix then Path: "/api", "/v1",
-	// or "" for rows at the root.
+	// Prefix starts every row's full path but a /.well-known/ row's, Prefix
+	// then Path (Table.Path): "/api", "/v1", or "" for rows at the root.
 	Prefix string
 	// ClientHeader is the header a client version floor reads, never one
 	// httpwire or the platform owns (docs/binder.md); "" is no floor.

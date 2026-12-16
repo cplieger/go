@@ -39,6 +39,44 @@ func passkeyAdapter() *httpwire.Adapter {
 	}
 }
 
+// Table.Path is the path the router serves a row at: a /.well-known/ row's
+// own Path, else the Prefix then the row's Path.
+func TestTablePath(t *testing.T) {
+	for _, c := range []struct{ prefix, path, want string }{
+		{"/api", "/items/{id}", "/api/items/{id}"},
+		{"/api", httpwire.APICatalogPath, httpwire.APICatalogPath},
+		{"/api", "/.well-known/change-password", "/.well-known/change-password"},
+		{"", "/items", "/items"},
+		{"", "/.well-known/change-password", "/.well-known/change-password"},
+	} {
+		tb := &httpwire.Table{Prefix: c.prefix}
+		if got := tb.Path(&httpwire.Endpoint{Path: c.path}); got != c.want {
+			t.Errorf("Table{Prefix: %q}.Path(%q) = %q, want %q", c.prefix, c.path, got, c.want)
+		}
+	}
+	// Each row of a built API answers at the path Table.Path names.
+	tb := documentTable("/api")
+	tb.Endpoints = append(tb.Endpoints, wellKnownRow("meta.change_password", http.MethodGet, "/.well-known/change-password"))
+	bs := append(documentBindings(), bindHandler("meta.change_password", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, "{}")
+	})))
+	api, err := httpwire.New(described(tb), bs, httpwire.WithSchema(documentDoc("/api")))
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	d := api.Table()
+	for i := range d.Endpoints {
+		ep := &d.Endpoints[i]
+		if strings.Contains(ep.Path, "{") {
+			continue
+		}
+		if rec := serve(api, ep.Method, d.Path(ep), ""); rec.Code == http.StatusNotFound || rec.Code == http.StatusMethodNotAllowed {
+			t.Errorf("%s %s (row %s) = %d, want the row's answer", ep.Method, d.Path(ep), ep.Name, rec.Code)
+		}
+	}
+}
+
 // A row under /.well-known/ (RFC 8615) is served at its own path, outside
 // the Prefix, is Public, and is declared once per suffix in a table.
 func TestWellKnownRows(t *testing.T) {

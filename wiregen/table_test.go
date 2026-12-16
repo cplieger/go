@@ -918,10 +918,12 @@ func TestHTTPWireTypesTakeBareNames(t *testing.T) {
 
 // TestGolden_Table pins every file one Generate writes for the fixture table
 // in one directory, so the golden client imports the decoders, validators
-// and types generated beside it and the set type-checks as a module.
+// and types generated beside it and the set type-checks as a module. The
+// table gains the API catalog row, which the document and client name at
+// the path served, outside the Prefix.
 func TestGolden_Table(t *testing.T) {
 	pinGoldenTarget(t)
-	r := tableRegistry(t, derivedTable(t))
+	r := tableRegistry(t, derivedTable(t, withRowsNamed("document.api_catalog")))
 	out := t.TempDir()
 	// The document is the one this Generate wrote, so a written file that
 	// differs from a fresh render shows here.
