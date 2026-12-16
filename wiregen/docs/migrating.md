@@ -2,6 +2,26 @@
 
 Each breaking release of wiregen v3 lists here what to change before upgrading to it, newest first, in three parts: your source, the wire, and stored state. An additive release lists what it lets you do. To see the steps between two pins, run `git diff wiregen/v3.0.0-dev.<old>..wiregen/v3.0.0-dev.<new> -- wiregen/docs/migrating.md`.
 
+## A request sends a member an embedded pointer promotes
+
+Take httpwire's own steps for this change, "The binder reads every member encoding/json writes" in its `docs/migrating.md`, first.
+
+### Source
+
+1. A union whose `Required` lists a member an embedded pointer promotes is refused, since an answer leaves that member out when the pointer is nil. Move the field into the case struct, or embed its owner by value.
+2. A field whose json tag has the `embed` option and no name is refused, since the default Go 1.27 build flattens it and classic `encoding/json` keeps it one member. Embed the field, or drop the option.
+3. A type with a tagged embedded pointer to an unexported struct is refused, since `encoding/json` cannot allocate it to decode into. Export the type, or embed it by value.
+4. In a request, the `,string` option on a type with a marshaler or an unmarshaler without the other is refused, since `encoding/json` applies the option on one side only. Drop the option, or give the type both methods.
+
+### Client
+
+1. A request form now requires a member an embedded pointer promotes, unless its own field is a pointer or under an omit option that applies (`omitempty` never omits a struct), as httpwire's binder always did: a call that left it out compiled and was refused with `invalid_body` and the field code `required`. Send it.
+2. A request type's members follow httpwire's selection: a tagged unexported embedded struct is one member, and a struct reached twice at one depth keeps the members of the struct it embeds. Two fields sharing a name at one depth across embedded subtrees drop the name, as `encoding/json` does.
+
+### Wire
+
+1. Regenerate your document, client and reference. A request schema's `required` lists gain the members an embedded pointer promotes, and `WIRE_VERSION` moves where they change.
+
 ## The document names Wire-Passive
 
 Decided by vote R-1 (ruling 15305).

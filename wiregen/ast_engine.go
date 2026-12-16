@@ -16,7 +16,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"unicode"
 
 	"github.com/cplieger/go/httpwire"
 	"golang.org/x/tools/go/gcexportdata"
@@ -71,7 +70,6 @@ type fieldInfo struct {
 	// InRefusals are why encoding/json cannot decode this field, which
 	// refuse it only in a type a request carries.
 	InRefusals []string
-	Depth      int
 	// Ptrs counts the pointer levels above the value, each of which can be
 	// nil. presence.go derives every null and absence rule from it.
 	Ptrs int
@@ -90,8 +88,7 @@ type fieldInfo struct {
 	CaseRequired bool
 	// Null: an httpwire.Null of the value, whose null is a value in both
 	// directions; presence.go derives its rules.
-	Null   bool
-	Tagged bool // wire name came from an explicit json tag
+	Null bool
 }
 
 // wireKind is the one wire form encoding/json gives a value.
@@ -128,12 +125,11 @@ type astEngine struct {
 	// expanding holds the named slices and scalars being planned inline, so
 	// one that reaches itself is refused rather than expanded without end.
 	expanding map[string]bool
-	// selected are the fields encoding/json selects in the struct being
-	// resolved, chosen before any field's type is: a shadowed field's type
-	// never crosses the wire, so it is neither registered nor checked.
-	selected map[*types.Var]bool
-	gen      *generator
-	forms    *inputs // requestForms' answer, once types are planned
+	// keys are the struct types the member selection has read, each its
+	// handle there (typeKey).
+	keys  []types.Type
+	gen   *generator
+	forms *inputs // requestForms' answer, once types are planned
 	// sizes is the target's, from the loaded packages: int, uint and
 	// uintptr are 32 or 64 bits by GOARCH.
 	sizes types.Sizes
@@ -841,9 +837,7 @@ func (e *astEngine) resolveType(wt Type, allPkgs map[string]*packages.Package) (
 		e.resolveMapTypeInfo(ti, mp, full)
 		return ti, nil
 	}
-	e.selected = selectedFields(st)
-	ti.Fields = e.resolveStructFields(st, pkg, allPkgs, 0, nil)
-	e.selected = nil
+	ti.Fields = e.resolveStructFields(t, st, pkg, allPkgs)
 	for i := range ti.Fields {
 		for _, why := range ti.Fields[i].Refusals {
 			e.refusals = append(e.refusals, full+"."+ti.Fields[i].GoName+": "+why)
@@ -908,179 +902,147 @@ func (e *astEngine) resolveMapTypeInfo(ti *typeInfo, named *types.Named, full st
 	ti.Map = &fi
 }
 
-func (e *astEngine) resolveStructFields(st *types.Struct, pkg *packages.Package, allPkgs map[string]*packages.Package, depth int, visited map[*types.Struct]bool) []fieldInfo {
-	if visited == nil {
-		visited = make(map[*types.Struct]bool)
+// resolveStructFields plans struct type t's JSON members, as httpwire
+// selects them for its binder, in field order.
+func (e *astEngine) resolveStructFields(t types.Type, st *types.Struct, pkg *packages.Package, allPkgs map[string]*packages.Package) []fieldInfo {
+	members, _ := httpwire.SelectJSON(e.typeKey(t), e.jsonFields)
+	fields := make([]fieldInfo, 0, len(members))
+	for _, m := range members {
+		fields = append(fields, e.resolveMember(st, m, pkg, allPkgs))
 	}
-	if visited[st] {
-		return nil
-	}
-	visited[st] = true
-	// Scope visited to the current ancestry path: a struct on its own path is
-	// a real cycle (skipped above), but a common base reached via two sibling
-	// embeds (diamond) must be walked on both paths so its duplicated fields
-	// collide at equal depth and drop in dedupJSONFields (encoding/json behavior).
-	defer delete(visited, st)
+	return fields
+}
 
-	var raw []fieldInfo
+// resolveMember plans member m of struct st: the field at the end of m's
+// path, then each embedded field on the path that promotes it, innermost
+// first.
+func (e *astEngine) resolveMember(st *types.Struct, m httpwire.JSONMember, pkg *packages.Package, allPkgs map[string]*packages.Package) fieldInfo {
+	type embed struct {
+		f      *types.Var
+		target types.Type
+		tag    string
+	}
+	embeds := make([]embed, 0, len(m.Path)-1)
+	for _, i := range m.Path[:len(m.Path)-1] {
+		f := st.Field(i)
+		target := types.Unalias(f.Type())
+		if p, ok := target.(*types.Pointer); ok {
+			target = types.Unalias(p.Elem())
+		}
+		embeds = append(embeds, embed{f, target, st.Tag(i)})
+		// SelectJSON flattens a field only when it names a struct, as
+		// itself or through an unnamed pointer.
+		st, _ = target.Underlying().(*types.Struct)
+	}
+	leaf := m.Path[len(m.Path)-1]
+	f := st.Field(leaf)
+	fi := e.resolveNamedField(f, m, st.Tag(leaf), pkg, allPkgs)
+	fi.ViaEmbedPtr = m.ViaPointer
+	if p, ok := types.Unalias(f.Type()).(*types.Pointer); ok && f.Anonymous() && !f.Exported() {
+		fi.Refusals = append(fi.Refusals, "is the embedded pointer to unexported "+p.Elem().String()+", which encoding/json cannot allocate to decode into; export the type or embed it by value")
+	}
+	for _, em := range slices.Backward(embeds) {
+		_, viaPtr := types.Unalias(em.f.Type()).(*types.Pointer)
+		_, tagged := reflect.StructTag(em.tag).Lookup("wiregen")
+		promote(&fi, em.f, em.target, viaPtr, tagged)
+	}
+	return fi
+}
+
+// embedOptionWhy is why a field the json embed option marks is refused.
+const embedOptionWhy = "has the json embed option and no json name, which encoding/json versions read differently: the default Go 1.27 build flattens the field or reads the struct's unknown members into it, and classic encoding/json keeps it one member; embed the field or drop the option"
+
+// embedOption reports whether struct tag tag gives no json name and has the
+// embed option.
+func embedOption(tag string) bool {
+	name, opts, _ := strings.Cut(reflect.StructTag(tag).Get("json"), ",")
+	return name == "" && slices.Contains(strings.Split(opts, ","), "embed")
+}
+
+// jsonFields lists struct type t's fields for httpwire.SelectJSON, a
+// struct a field names by its key, and refuses a field the embed option
+// marks, whether or not it gives a member.
+func (e *astEngine) jsonFields(t types.Type) []httpwire.JSONField[types.Type] {
+	// SelectJSON passes the root, a struct, and the structs fields flatten.
+	st, _ := t.Underlying().(*types.Struct)
+	out := make([]httpwire.JSONField[types.Type], 0, st.NumFields())
 	for i := range st.NumFields() {
 		f := st.Field(i)
-		tag := parseJSONTag(st.Tag(i))
-		if f.Anonymous() {
-			raw = append(raw, e.resolveEmbeddedField(f, tag, depth, pkg, allPkgs, visited)...)
-			continue
+		jf := httpwire.JSONField[types.Type]{Name: f.Name(), Tag: reflect.StructTag(st.Tag(i)), Exported: f.Exported(), Embedded: f.Anonymous(), Kind: reflectKind(f.Type())}
+		target := types.Unalias(f.Type())
+		switch u := target.Underlying().(type) {
+		case *types.Pointer:
+			target = types.Unalias(u.Elem())
+			jf.Elem = reflectKind(target)
+		case *types.Array:
+			jf.Len = int(u.Len())
 		}
-		if f.Exported() && !tag.skip && e.selects(f) {
-			raw = append(raw, e.resolveNamedField(f, tag, depth, pkg, allPkgs))
+		// encoding/json flattens a struct or an unnamed pointer to one.
+		_, unnamed := types.Unalias(f.Type()).(*types.Pointer)
+		if _, isStruct := target.Underlying().(*types.Struct); isStruct && (jf.Kind != reflect.Pointer || unnamed) {
+			jf.Struct = e.typeKey(target)
 		}
+		jf.Marshals, jf.Unmarshals = marshalCodec(target) != codecPlain, unmarshals(target)
+		if embedOption(st.Tag(i)) {
+			e.refuseOnce(t.String() + "." + f.Name() + ": " + embedOptionWhy)
+		}
+		out = append(out, jf)
 	}
-	return dedupJSONFields(raw)
+	return out
 }
 
-// selects reports whether f is among the selected fields.
-func (e *astEngine) selects(f *types.Var) bool { return e.selected == nil || e.selected[f] }
-
-// selectedFields are the named fields of st, promoted ones included, that
-// survive encoding/json's selection as resolveStructFields applies it,
-// decided from names, depths and tags alone.
-func selectedFields(st *types.Struct) map[*types.Var]bool {
-	var sel fieldSelector
-	kept := sel.walk(st, 0, map[*types.Struct]bool{})
-	selected := make(map[*types.Var]bool, len(kept))
-	for i := range kept {
-		n, _ := strconv.Atoi(kept[i].GoName)
-		selected[sel.vars[n]] = true
-	}
-	return selected
-}
-
-// fieldSelector walks a struct's fields as resolveStructFields does,
-// standing each in for a fieldInfo whose GoName is its index into vars.
-type fieldSelector struct{ vars []*types.Var }
-
-func (s *fieldSelector) walk(st *types.Struct, depth int, visited map[*types.Struct]bool) []fieldInfo {
-	if visited[st] {
-		return nil
-	}
-	visited[st] = true
-	defer delete(visited, st)
-	var raw []fieldInfo
-	for i := range st.NumFields() {
-		f := st.Field(i)
-		tag := parseJSONTag(st.Tag(i))
-		embSt, isStruct := embeddedStruct(f)
-		switch {
-		case tag.skip, !f.Anonymous() && !f.Exported(), f.Anonymous() && !f.Exported() && !isStruct:
-		case f.Anonymous() && tag.name == "" && tag.badName == "" && isStruct:
-			raw = append(raw, s.walk(embSt, depth+1, visited)...)
-		default:
-			s.vars = append(s.vars, f)
-			raw = append(raw, fieldInfo{WireName: cmp.Or(tag.name, f.Name()), Tagged: tag.name != "", Depth: depth, GoName: strconv.Itoa(len(s.vars) - 1)})
+// typeKey is t's one handle for the member selection: the first type seen
+// identical to it, since go/types may build an instantiation twice.
+func (e *astEngine) typeKey(t types.Type) types.Type {
+	for _, k := range e.keys {
+		if types.Identical(k, t) {
+			return k
 		}
 	}
-	return dedupJSONFields(raw)
-}
-
-// embeddedStruct is the struct embedded field f flattens, through one
-// pointer, and whether its type is a struct.
-func embeddedStruct(f *types.Var) (*types.Struct, bool) {
-	t := types.Unalias(f.Type())
-	if p, ok := t.(*types.Pointer); ok {
-		t = types.Unalias(p.Elem())
-	}
-	st, ok := t.Underlying().(*types.Struct)
-	return st, ok
-}
-
-// jsonTag is a struct field's json tag as encoding/json's typeFields reads
-// it, and its wiregen tag.
-type jsonTag struct {
-	name       string // "" when absent or not a valid key name
-	badName    string // a name isValidJSONName refuses
-	wiregen    string
-	skip       bool // json:"-"
-	omitEmpty  bool
-	omitZero   bool
-	quoted     bool // the ,string option is present
-	hasWiregen bool // tells an empty wiregen tag from none
-}
-
-func parseJSONTag(tag string) jsonTag {
-	v := reflect.StructTag(tag).Get("json")
-	wg, hasWG := reflect.StructTag(tag).Lookup("wiregen")
-	if v == "-" {
-		return jsonTag{skip: true}
-	}
-	name, opts, _ := strings.Cut(v, ",")
-	t := jsonTag{name: name, wiregen: wg, hasWiregen: hasWG}
-	if name != "" && !isValidJSONName(name) {
-		t.name, t.badName = "", name
-	}
-	for o := range strings.SplitSeq(opts, ",") {
-		switch o {
-		case "omitempty":
-			t.omitEmpty = true
-		case "omitzero":
-			t.omitZero = true
-		case "string":
-			t.quoted = true
-		}
-	}
+	e.keys = append(e.keys, t)
 	return t
 }
 
-// isValidJSONName is encoding/json's v1 isValidTag
-// (https://cs.opensource.google/go/go/+/refs/tags/go1.27.2:src/encoding/json/encode.go;l=946).
-// v1 ignores a name outside this set and keeps the Go name, while the
-// encoder Go 1.27 builds by default (GOEXPERIMENT=jsonv2) reads it up to a
-// reserved character, so Generate refuses such a name.
-func isValidJSONName(s string) bool {
-	if s == "" {
-		return false
+// reflectKind is the reflect.Kind of a value of type t.
+func reflectKind(t types.Type) reflect.Kind {
+	switch u := t.Underlying().(type) {
+	case *types.Basic:
+		return basicKinds[u.Kind()]
+	case *types.Pointer:
+		return reflect.Pointer
+	case *types.Struct:
+		return reflect.Struct
+	case *types.Array:
+		return reflect.Array
+	case *types.Slice:
+		return reflect.Slice
+	case *types.Map:
+		return reflect.Map
+	case *types.Interface:
+		return reflect.Interface
+	case *types.Signature:
+		return reflect.Func
+	case *types.Chan:
+		return reflect.Chan
+	default:
+		return reflect.Invalid
 	}
-	for _, c := range s {
-		if !strings.ContainsRune("!#$%&()*+-./:;<=>?@[]^_{|}~ ", c) && !unicode.IsLetter(c) && !unicode.IsDigit(c) {
-			return false
-		}
-	}
-	return true
 }
 
-// resolveEmbeddedField applies encoding/json's typeFields rules to an
-// embedded field: an untagged struct embed, exported or not, is flattened
-// into the parent; an unexported non-struct embed is skipped; any other embed
-// is a field named by its tag or its type name.
-func (e *astEngine) resolveEmbeddedField(f *types.Var, tag jsonTag, depth int, pkg *packages.Package, allPkgs map[string]*packages.Package, visited map[*types.Struct]bool) []fieldInfo {
-	declared := f.Type()
-	ptr, viaPtr := types.Unalias(declared).(*types.Pointer)
-	if viaPtr {
-		declared = ptr.Elem()
-	}
-	embType := types.Unalias(declared)
-	embSt, isStruct := embType.Underlying().(*types.Struct)
-	if (!f.Exported() && !isStruct) || tag.skip {
-		return nil
-	}
-	if tag.name != "" || tag.badName != "" || !isStruct {
-		if !e.selects(f) {
-			return nil
-		}
-		return []fieldInfo{e.resolveNamedField(f, tag, depth, pkg, allPkgs)}
-	}
-	promoted := e.resolveStructFields(embSt, pkg, allPkgs, depth+1, visited)
-	for i := range promoted {
-		promote(&promoted[i], f, embType, viaPtr, tag.hasWiregen)
-	}
-	return promoted
+// basicKinds are the reflect kinds of the typed basic types.
+var basicKinds = map[types.BasicKind]reflect.Kind{
+	types.Bool: reflect.Bool, types.String: reflect.String, types.UnsafePointer: reflect.UnsafePointer,
+	types.Int: reflect.Int, types.Int8: reflect.Int8, types.Int16: reflect.Int16, types.Int32: reflect.Int32, types.Int64: reflect.Int64,
+	types.Uint: reflect.Uint, types.Uint8: reflect.Uint8, types.Uint16: reflect.Uint16, types.Uint32: reflect.Uint32, types.Uint64: reflect.Uint64,
+	types.Uintptr: reflect.Uintptr, types.Float32: reflect.Float32, types.Float64: reflect.Float64,
+	types.Complex64: reflect.Complex64, types.Complex128: reflect.Complex128,
 }
 
 // promote applies to p, promoted through embedded field f of type embType,
-// what the embed changes: its selector, its absence through a pointer, and
-// the refusals of a wiregen tag on the embed and of a pointer encoding/json
-// cannot allocate.
+// what the embed changes: its selector, and the refusals of a wiregen tag on
+// the embed and of a pointer encoding/json cannot allocate.
 func promote(p *fieldInfo, f *types.Var, embType types.Type, viaPtr, tagged bool) {
 	p.GoName = f.Name() + "." + p.GoName
-	p.ViaEmbedPtr = p.ViaEmbedPtr || viaPtr
 	if tagged {
 		p.refuse("the wiregen tag on embedded " + f.Name() + " pins no field; tag the field itself")
 	}
@@ -1092,10 +1054,14 @@ func promote(p *fieldInfo, f *types.Var, embType types.Type, viaPtr, tagged bool
 	}
 }
 
-func (e *astEngine) resolveNamedField(f *types.Var, tag jsonTag, depth int, pkg *packages.Package, allPkgs map[string]*packages.Package) fieldInfo {
-	quoted := tag.quoted && quotable(f.Type())
-	fi := e.resolveFieldType(f.Type(), depth)
-	fi.WireName = cmp.Or(tag.name, f.Name())
+// resolveNamedField plans field f as member m, under its struct tag.
+func (e *astEngine) resolveNamedField(f *types.Var, m httpwire.JSONMember, tag string, pkg *packages.Package, allPkgs map[string]*packages.Package) fieldInfo {
+	quoted := m.Quoted
+	fi := e.resolveFieldType(f.Type())
+	if m.Quoted != m.ReadQuoted {
+		fi.InRefusals = append(fi.InRefusals, "has a marshaler or an unmarshaler without the other, so encoding/json applies its ,string option on one side only")
+	}
+	fi.WireName = m.Name
 	if b := libraryBounds(f, fi.WireName); b != nil && fi.Bounds == nil {
 		fi.Bounds = b
 	}
@@ -1103,21 +1069,20 @@ func (e *astEngine) resolveNamedField(f *types.Var, tag jsonTag, depth int, pkg 
 		fi.quote()
 	}
 	fi.refuseWide()
-	fi.Tagged = tag.name != ""
 	fi.GoName = f.Name()
 	fi.Doc = findFieldDoc(f, pkg, allPkgs)
-	fi.Omittable = tag.omitZero || (tag.omitEmpty && omitemptyApplies(f.Type()))
-	if tag.badName != "" {
-		fi.Refusals = append(fi.Refusals, fmt.Sprintf("json tag name %q has a character outside letters, digits and !#$%%&()*+-./:;<=>?@[]^_{|}~ and space, which encoding/json versions read differently", tag.badName))
+	fi.Omittable = m.Omittable
+	if m.BadName {
+		fi.Refusals = append(fi.Refusals, fmt.Sprintf("json tag name %q has a character outside letters, digits and !#$%%&()*+-./:;<=>?@[]^_{|}~ and space, which encoding/json versions read differently", m.Name))
 	}
-	if tag.quoted && !quoted {
+	if m.StringOption && !quoted {
 		fi.Refusals = append(fi.Refusals, "the ,string option applies only to a boolean, number or string with no marshaler, under at most one pointer; encoding/json ignores it here")
 	}
-	if !fi.Tagged && e.gen.o.requireJSONTags {
+	if !m.Tagged && e.gen.o.requireJSONTags {
 		fi.Refusals = append(fi.Refusals, "no json tag names it")
 	}
-	if tag.hasWiregen {
-		e.applyConst(tag.wiregen, &fi)
+	if wg, ok := reflect.StructTag(tag).Lookup("wiregen"); ok {
+		e.applyConst(wg, &fi)
 	}
 	return fi
 }
@@ -1201,89 +1166,22 @@ var quotedPatterns = map[wireKind]string{
 	kindBool:   httpwire.PatternJSONBool,
 }
 
-// quotable reports whether encoding/json applies the ,string option to a
-// field of type t: a boolean, number or string under at most one unnamed
-// pointer, encoded without a marshaler.
-func quotable(t types.Type) bool {
-	t = types.Unalias(t)
-	if p, ok := t.(*types.Pointer); ok {
-		t = types.Unalias(p.Elem())
-	}
-	b, ok := t.Underlying().(*types.Basic)
-	return ok && b.Info()&(types.IsBoolean|types.IsInteger|types.IsFloat|types.IsString) != 0 &&
-		b.Info()&types.IsUntyped == 0 && marshalCodec(t) == codecPlain
+// unmarshals reports whether a pointer to t has an UnmarshalJSON or
+// UnmarshalText method, httpwire's JSONField.Unmarshals.
+func unmarshals(t types.Type) bool {
+	ptr := types.NewPointer(t)
+	return types.Implements(ptr, jsonUnmarshaler) || types.Implements(ptr, textUnmarshaler)
 }
 
-// omitemptyApplies reports whether encoding/json's omitempty can ever find a
-// value of type t empty: never a struct, and an array only of length 0.
-func omitemptyApplies(t types.Type) bool {
-	switch u := t.Underlying().(type) {
-	case *types.Struct:
-		return false
-	case *types.Array:
-		return u.Len() == 0
-	}
-	return true
-}
-
-// dedupJSONFields applies encoding/json's field-selection semantics to the raw
-// promoted fields: for each wire name the shallowest depth wins, and a wire
-// name tied at its shallowest depth by more than one field is dropped
-// (ambiguous promotion). Declaration order is preserved.
-func dedupJSONFields(raw []fieldInfo) []fieldInfo {
-	type entry struct {
-		field fieldInfo
-		count int
-	}
-	best := make(map[string]*entry, len(raw))
-	for i := range raw {
-		fi := raw[i]
-		ent, ok := best[fi.WireName]
-		if !ok {
-			best[fi.WireName] = &entry{field: fi, count: 1}
-			continue
-		}
-		if fi.Depth < ent.field.Depth {
-			ent.field = fi
-			ent.count = 1
-		} else if fi.Depth == ent.field.Depth {
-			ent.field, ent.count = equalDepthWinner(&ent.field, ent.count, &fi)
-		}
-	}
-
-	seen := make(map[string]bool, len(best))
-	var result []fieldInfo
-	for i := range raw {
-		wireName := raw[i].WireName
-		if seen[wireName] {
-			continue
-		}
-		seen[wireName] = true
-		if best[wireName].count == 1 {
-			result = append(result, best[wireName].field)
-		}
-	}
-	return result
-}
-
-// equalDepthWinner applies encoding/json's equal-depth promotion
-// tiebreak: a tagged field dominates an untagged one; two fields that
-// are both tagged or both untagged at the same depth are an ambiguous
-// promotion (count is bumped so the caller drops the wire name).
-// Returns the winning field and its updated tie count.
-func equalDepthWinner(cur *fieldInfo, curCount int, cand *fieldInfo) (winner fieldInfo, count int) {
-	switch {
-	case cand.Tagged && !cur.Tagged:
-		return *cand, 1 // tagged field dominates at equal depth
-	case !cand.Tagged && cur.Tagged:
-		return *cur, curCount // keep the tagged winner; not a real collision
-	default:
-		return *cur, curCount + 1
+// refuseOnce adds refusal r, unless an earlier struct read already has.
+func (e *astEngine) refuseOnce(r string) {
+	if !slices.Contains(e.refusals, r) {
+		e.refusals = append(e.refusals, r)
 	}
 }
 
-func (e *astEngine) resolveFieldType(t types.Type, depth int) fieldInfo {
-	fi := fieldInfo{Depth: depth}
+func (e *astEngine) resolveFieldType(t types.Type) fieldInfo {
+	var fi fieldInfo
 	e.resolveInto(t, &fi)
 	return fi
 }
@@ -1630,7 +1528,7 @@ func (e *astEngine) resolveSliceType(ut *types.Slice, fi *fieldInfo) {
 		fi.Kind, fi.TSType = kindBytes, tsString
 		return
 	}
-	elemFI := e.resolveFieldType(elem, 0)
+	elemFI := e.resolveFieldType(elem)
 	elemFI.refuseWide()
 	ts := elemFI.memberTS()
 	if elemFI.nullable() {
@@ -1641,7 +1539,7 @@ func (e *astEngine) resolveSliceType(ut *types.Slice, fi *fieldInfo) {
 }
 
 func (e *astEngine) resolveMapType(ut *types.Map, fi *fieldInfo) {
-	valFI := e.resolveFieldType(ut.Elem(), 0)
+	valFI := e.resolveFieldType(ut.Elem())
 	valFI.refuseWide()
 	fi.Kind, fi.TSType, fi.Elem = kindMap, "{ [key: string]: "+valFI.memberTS()+" }", &valFI
 	fi.inheritRefusals("map value", &valFI)

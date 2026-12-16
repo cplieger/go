@@ -1,16 +1,27 @@
 package wiregen
 
+import "github.com/cplieger/go/httpwire"
+
 // These derive every null and absence rule from what encoding/json writes and
 // reads for a field, or from a union case's Required, which overrides both;
 // the TS types, decoders, arbitraries and OpenAPI schemas all read them.
 
-// optional reports whether encoding/json can leave the key out. The TS
-// member is `key?:`, and the decoder reads an absent key or null as absent.
-func (f *fieldInfo) optional() bool { return !f.CaseRequired && (f.Omittable || f.ViaEmbedPtr) }
+// optional reports whether encoding/json can leave the key out of an
+// answer, as httpwire's AnswerOptional reads the member: an omit option, or
+// an embedded pointer promoting it that is nil. The TS member is `key?:`,
+// and the decoder reads an absent key or null as absent.
+func (f *fieldInfo) optional() bool { return !f.CaseRequired && f.member().AnswerOptional() }
 
-// optionalIn reports whether a request may leave the key out: encoding/json
-// also leaves an absent pointer nil.
-func (f *fieldInfo) optionalIn() bool { return !f.CaseRequired && (f.Ptrs > 0 || f.optional()) }
+// optionalIn reports whether a request may leave the key out, as
+// httpwire's RequestOptional reads the member: an omit option, or a pointer
+// encoding/json leaves nil. Promotion through an embedded pointer adds no
+// optionality, as the binder reads it.
+func (f *fieldInfo) optionalIn() bool { return !f.CaseRequired && f.member().RequestOptional() }
+
+// member is f's presence as httpwire reads a JSON member.
+func (f *fieldInfo) member() httpwire.JSONMember {
+	return httpwire.JSONMember{Omittable: f.Omittable, Pointer: f.Ptrs > 0, ViaPointer: f.ViaEmbedPtr}
+}
 
 // nullOut reports whether encoding/json can write null for the key: a nil
 // pointer or collection no omit option drops, anything nil under a non-nil

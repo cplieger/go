@@ -582,10 +582,9 @@ func checkCases(u *Union) error {
 }
 
 // checkCase holds case v of u to ct, the struct its type's Cases names:
-// the same member names besides the payload, each member present as the
-// union type's is (its omit option, pointer depth and quoting) unless u.Required
-// lists it for v, which ct must then require, and the payload member typed
-// as u.PayloadTypes gives it.
+// the same member names besides the payload, each with the union type's
+// quoting, pointer depth and presence, or required where u.Required lists
+// it for v, and the payload member typed as u.PayloadTypes gives it.
 func checkCase(u *Union, v string, ct reflect.Type) error {
 	if ct == nil || ct.Kind() != reflect.Struct {
 		return fmt.Errorf("case %q is %v in its Cases method, which is no struct", v, ct)
@@ -609,16 +608,17 @@ func checkCase(u *Union, v string, ct reflect.Type) error {
 		return fmt.Errorf("case %q has no PayloadTypes entry, but %v carries the payload %q", v, ct, u.Payload)
 	case pt != (Type{}) && !carries:
 		return fmt.Errorf("case %q has the payload type %s, but %v carries no %q", v, pt.Name, ct, u.Payload)
-	case pt != (Type{}) && !samePayload(TypeOf(payload.Type), u.PayloadTypes[v]):
-		return fmt.Errorf("case %q has the payload type %s, but %v carries %q as %v", v, pt.Name, ct, u.Payload, payload.Type)
+	case pt != (Type{}) && !samePayload(TypeOf(memberType(ct, payload)), u.PayloadTypes[v]):
+		return fmt.Errorf("case %q has the payload type %s, but %v carries %q as %v", v, pt.Name, ct, u.Payload, memberType(ct, payload))
 	}
 	return nil
 }
 
-// checkPresence holds each of case v's members to what httpwire's binder
-// reads from ct: a member u.Required lists for v is required there, with
-// no omit option and no pointer, and any other is present and quoted as
-// the union type's member of that name is.
+// checkPresence holds each of case v's members to the union type's member
+// of that name, as httpwire reads both: the same quoting, and the same
+// pointer depth and presence in a request and in an answer, except that a
+// member u.Required lists for v is required in both, with or without the
+// union member's pointer.
 func checkPresence(u *Union, v string, ct reflect.Type, members map[string]httpwire.JSONMember, payload httpwire.JSONMember, carries bool) error {
 	own := httpwire.JSONMembers(u.Type.rt)
 	required := u.Required[v]
@@ -628,42 +628,62 @@ func checkPresence(u *Union, v string, ct reflect.Type, members map[string]httpw
 	for _, name := range slices.Sorted(maps.Keys(members)) {
 		m := members[name]
 		o, ok := own[name]
-		switch {
-		case !ok:
+		if !ok {
 			return fmt.Errorf("case %q member %q is no member of %v", v, name, u.Type.rt)
+		}
+		mt, ot := memberType(ct, m), memberType(u.Type.rt, o)
+		switch {
+		case m.Quoted != o.Quoted || m.ReadQuoted != o.ReadQuoted:
+			return fmt.Errorf("case %q member %q is %s in %v but %s in %v", v, name, quoting(o), u.Type.rt, quoting(m), ct)
 		case slices.Contains(required, name):
 			if !requiredMember(m) {
 				return fmt.Errorf("case %q requires %q, but %v leaves it optional", v, name, ct)
 			}
-		case m.Omittable != o.Omittable:
+		case pointerDepth(mt) != pointerDepth(ot):
+			return fmt.Errorf("case %q member %q is %v in %v but %v in %v", v, name, ot, u.Type.rt, mt, ct)
+		case presence(m) != presence(o):
 			return fmt.Errorf("case %q member %q is %s in %v but %s in %v", v, name, presence(o), u.Type.rt, presence(m), ct)
-		case pointerDepth(m.Type) != pointerDepth(o.Type):
-			return fmt.Errorf("case %q member %q is %v in %v but %v in %v", v, name, o.Type, u.Type.rt, m.Type, ct)
-		case m.Quoted != o.Quoted:
-			return fmt.Errorf("case %q member %q is %s in %v but %s in %v", v, name, quoting(o), u.Type.rt, quoting(m), ct)
 		}
 	}
 	return nil
 }
 
 // requiredMember reports whether httpwire's binder refuses m absent from a
-// request: its tag lets it be left out and it is no pointer.
+// request and encoding/json writes it in every answer.
 func requiredMember(m httpwire.JSONMember) bool {
-	return !m.Omittable && m.Type.Kind() != reflect.Pointer
+	return !m.RequestOptional() && !m.AnswerOptional()
 }
 
+// presence names where m may be left out: in a request, in an answer.
 func presence(m httpwire.JSONMember) string {
-	if m.Omittable {
+	switch request, answer := m.RequestOptional(), m.AnswerOptional(); {
+	case request && answer:
 		return "optional"
+	case request:
+		return "optional in a request only"
+	case answer:
+		return "optional in an answer only"
+	default:
+		return "required"
 	}
-	return "required"
+}
+
+// memberType is the type of struct t's field that member m names.
+func memberType(t reflect.Type, m httpwire.JSONMember) reflect.Type {
+	return t.FieldByIndex(m.Path).Type
 }
 
 func quoting(m httpwire.JSONMember) string {
-	if m.Quoted {
+	switch {
+	case m.Quoted && m.ReadQuoted:
 		return "quoted by ,string"
+	case m.Quoted:
+		return "quoted by ,string when written"
+	case m.ReadQuoted:
+		return "quoted by ,string when read"
+	default:
+		return "unquoted"
 	}
-	return "unquoted"
 }
 
 func pointerDepth(t reflect.Type) int {

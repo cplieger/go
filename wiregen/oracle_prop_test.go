@@ -1,9 +1,9 @@
 package wiregen_test
 
 import (
-	"cmp"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
 	"math/rand/v2"
 	"reflect"
@@ -126,7 +126,7 @@ func (o *oracleRun) checkAll(tb testing.TB, rng *rand.Rand, n int) []string {
 		schema := compiled(tb, o.raw, "#/components/schemas/"+o.component(t, true))
 		at := o.schemaOf(tb, o.component(t, true))
 		for range n {
-			body := clientJSON(tb, t, marshalDrawn(tb, gen, t))
+			body := clientJSON(tb, t, marshalRequest(tb, gen, t))
 			if err := validates(tb, schema, body); err != nil {
 				fails = append(fails, fmt.Sprintf("%s: the request schema refuses encoding/json's %s: %v", t.Name(), body, err))
 			}
@@ -352,6 +352,79 @@ func marshalDrawn(tb testing.TB, gen *valueGen, t reflect.Type) string {
 	return mustMarshal(tb, v.Interface())
 }
 
+// marshalRequest draws a t as a client sends it: each embedded pointer on
+// the path of a member the request must send set, since httpwire's binder
+// requires it.
+func marshalRequest(tb testing.TB, gen *valueGen, t reflect.Type) string {
+	tb.Helper()
+	v := reflect.New(t)
+	gen.fill(v.Elem())
+	setEmbeds(gen, v.Elem())
+	return mustMarshal(tb, v.Interface())
+}
+
+// setEmbeds draws each nil embedded pointer on the path of a member a
+// request must send, as httpwire.JSONMembers selects the members, in v and
+// what its members, pointers, slices, arrays and map values hold: first
+// every such pointer of a struct, then what its members hold, in path and
+// key order, so one seed draws one request.
+func setEmbeds(gen *valueGen, v reflect.Value) {
+	switch v.Kind() {
+	case reflect.Pointer:
+		if !v.IsNil() {
+			setEmbeds(gen, v.Elem())
+		}
+	case reflect.Slice, reflect.Array:
+		for i := range v.Len() {
+			setEmbeds(gen, v.Index(i))
+		}
+	case reflect.Map:
+		keys := v.MapKeys()
+		slices.SortFunc(keys, func(a, b reflect.Value) int { return strings.Compare(fmt.Sprint(a), fmt.Sprint(b)) })
+		for _, k := range keys {
+			e := reflect.New(v.Type().Elem()).Elem()
+			e.Set(v.MapIndex(k))
+			setEmbeds(gen, e)
+			v.SetMapIndex(k, e)
+		}
+	case reflect.Struct:
+		members := slices.SortedFunc(maps.Values(httpwire.JSONMembers(v.Type())), func(a, b httpwire.JSONMember) int { return slices.Compare(a.Path, b.Path) })
+		for _, m := range members {
+			if !m.RequestOptional() {
+				memberValue(gen, v, m, true)
+			}
+		}
+		for _, m := range members {
+			if f, ok := memberValue(gen, v, m, false); ok && f.CanSet() {
+				setEmbeds(gen, f)
+			}
+		}
+	default:
+		// No other kind holds an embedded pointer a request member reaches.
+	}
+}
+
+// memberValue is member m of struct v, each nil embedded pointer on its
+// path drawn when draw is set and the pointer can be set; false when a nil
+// one is left.
+func memberValue(gen *valueGen, v reflect.Value, m httpwire.JSONMember, draw bool) (reflect.Value, bool) {
+	for _, i := range m.Path[:len(m.Path)-1] {
+		v = v.Field(i)
+		if v.Kind() != reflect.Pointer {
+			continue
+		}
+		if v.IsNil() {
+			if !draw || !v.CanSet() {
+				return reflect.Value{}, false
+			}
+			v.Set(reflect.New(v.Type().Elem()))
+			gen.fill(v.Elem())
+		}
+		v = v.Elem()
+	}
+	return v.Field(m.Path[len(m.Path)-1]), true
+}
+
 // clientJSON is body, encoding/json's writing of a t, as a client sends it:
 // each null member whose Go field is a pointer left out, since httpwire's
 // binder refuses null on a pointer request member.
@@ -368,7 +441,7 @@ func clientJSON(tb testing.TB, t reflect.Type, body string) string {
 }
 
 // dropNullPointers deletes from v, t's JSON, each null member of a pointer
-// field, the shallowest field of a JSON name standing for it.
+// field, as httpwire.JSONMembers selects the members.
 func dropNullPointers(t reflect.Type, v any) {
 	for t.Kind() == reflect.Pointer {
 		t = t.Elem()
@@ -387,23 +460,12 @@ func dropNullPointers(t reflect.Type, v any) {
 				dropNullPointers(t.Elem(), e)
 			}
 		case reflect.Struct:
-			fields := reflect.VisibleFields(t)
-			slices.SortStableFunc(fields, func(a, b reflect.StructField) int { return len(a.Index) - len(b.Index) })
-			seen := map[string]bool{}
-			for _, f := range fields {
-				tag, _, _ := strings.Cut(f.Tag.Get("json"), ",")
-				if tag == "-" || f.Anonymous && tag == "" || !f.IsExported() && !f.Anonymous {
-					continue
-				}
-				name := cmp.Or(tag, f.Name)
-				if seen[name] {
-					continue
-				}
-				seen[name] = true
-				if e, ok := x[name]; ok && e == nil && f.Type.Kind() == reflect.Pointer {
+			for name, m := range httpwire.JSONMembers(t) {
+				switch e, ok := x[name]; {
+				case ok && e == nil && m.Pointer:
 					delete(x, name)
-				} else if ok {
-					dropNullPointers(f.Type, e)
+				case ok:
+					dropNullPointers(t.FieldByIndex(m.Path).Type, e)
 				}
 			}
 		default:
@@ -466,6 +528,32 @@ func TestOracle_acceptedOrRefusedByField(t *testing.T) {
 				t.Error(fail)
 			}
 		})
+	}
+}
+
+// A member an embedded pointer promotes is required in a request and may
+// be absent from an answer: a body with that pointer nil passes the
+// response schema, and the request schema refuses it, as httpwire's binder
+// does (its TestAMemberAnEmbeddedPointerPromotes).
+func TestOracle_aPromotedMemberIsRequiredInARequest(t *testing.T) {
+	typ := reflect.TypeFor[oracle.Req]()
+	o, err := startOracle(t, newOracleCase(t, []reflect.Type{typ}, []reflect.Type{typ}))
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	gen := newValueGen(rand.New(rand.NewPCG(3, 5)))
+	for range 16 {
+		v := reflect.New(typ)
+		gen.fill(v.Elem())
+		v.Elem().FieldByName("Extra").SetZero()
+		answer := mustMarshal(t, v.Interface())
+		if err := validates(t, compiled(t, o.raw, "#/components/schemas/"+o.component(typ, false)), answer); err != nil {
+			t.Errorf("the response schema refuses %s: %v", answer, err)
+		}
+		request := clientJSON(t, typ, answer)
+		if err := validates(t, compiled(t, o.raw, "#/components/schemas/"+o.component(typ, true)), request); err == nil || !strings.Contains(err.Error(), "'e'") {
+			t.Errorf("the request schema answered %v for %s, want e missing", err, request)
+		}
 	}
 }
 

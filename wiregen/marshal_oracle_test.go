@@ -9,10 +9,14 @@ package wiregen
 
 import (
 	"encoding/json"
+	"maps"
 	"reflect"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/wiregen/v3/testdata/basic"
 	"github.com/cplieger/go/wiregen/v3/testdata/edges"
 )
@@ -62,6 +66,10 @@ var oracleSpecimens = []any{
 	&edges.NestedOptPtr{},
 	&edges.HasOptEnum{},
 	&edges.HasPrivateEmbed{},
+	&edges.HasEmbedPtr{},
+	&edges.TieAcrossSubtrees{},
+	&edges.DeepDiamond{},
+	&edges.TaggedPrivateEmbed{},
 }
 
 func TestMarshalOracle(t *testing.T) {
@@ -134,6 +142,88 @@ func TestMarshalOracle(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestSelectionIsTheBinders holds the engine's members of each specimen to
+// the binder's, which httpwire selects from the same rule: the same names,
+// and each left out of a request or an answer exactly when httpwire lets it.
+// The marshal oracle above holds both to what encoding/json writes.
+func TestSelectionIsTheBinders(t *testing.T) {
+	specimens := append(slices.Clone(oracleSpecimens), &edges.QuotedNumber{})
+	reg := &Registry{}
+	for _, s := range specimens {
+		st := reflect.TypeOf(s).Elem()
+		reg.Types = append(reg.Types, Type{PkgPath: st.PkgPath(), Name: st.Name()})
+	}
+	engine, err := newASTEngine(t.Context(), mustGenerator(t, reg))
+	if err != nil {
+		t.Fatalf("newASTEngine: %v", err)
+	}
+	for _, s := range specimens {
+		st := reflect.TypeOf(s).Elem()
+		t.Run(st.Name(), func(t *testing.T) {
+			ti := engine.byType[Type{PkgPath: st.PkgPath(), Name: st.Name()}]
+			if ti == nil {
+				t.Fatalf("engine resolved no typeInfo for %s", st.Name())
+			}
+			members := httpwire.JSONMembers(st)
+			fields := map[string]*fieldInfo{}
+			for i := range ti.Fields {
+				fields[ti.Fields[i].WireName] = &ti.Fields[i]
+			}
+			if got, want := slices.Sorted(maps.Keys(fields)), slices.Sorted(maps.Keys(members)); !slices.Equal(got, want) {
+				t.Fatalf("members %v, the binder's %v", got, want)
+			}
+			for name, m := range members {
+				f := fields[name]
+				if f.optionalIn() != m.RequestOptional() || f.optional() != m.AnswerOptional() {
+					t.Errorf("%s: a request may leave it out: %v, an answer: %v; httpwire: %v, %v", name, f.optionalIn(), f.optional(), m.RequestOptional(), m.AnswerOptional())
+				}
+				if quoted := f.Kind == kindQuoted; quoted != m.Quoted {
+					t.Errorf("%s: quoted %v; httpwire: %v", name, quoted, m.Quoted)
+				}
+			}
+		})
+	}
+}
+
+// Generate refuses the embed option, whether or not it gives a member, a
+// ",string" option a marshaler ignores, and a tagged embedded pointer to
+// an unexported struct, which encoding/json cannot allocate; in a request,
+// it refuses a ",string" option an unmarshaler ignores.
+func TestTheSelectionRefusesWhatEncodingJSONReadsTwoWays(t *testing.T) {
+	reg := &Registry{}
+	for _, st := range []reflect.Type{
+		reflect.TypeFor[edges.EmbedOption](), reflect.TypeFor[edges.EmbedNamedPtr](), reflect.TypeFor[edges.EmbedHidden](),
+		reflect.TypeFor[edges.QuotedCodecs](), reflect.TypeFor[edges.TaggedPrivatePtr](),
+	} {
+		reg.Types = append(reg.Types, Type{PkgPath: st.PkgPath(), Name: st.Name()})
+	}
+	_, err := newASTEngine(t.Context(), mustGenerator(t, reg))
+	for _, want := range []string{
+		"EmbedOption.Child: has the json embed option", "EmbedNamedPtr.Child: has the json embed option",
+		"EmbedHidden.Child: has the json embed option",
+		"QuotedCodecs.Word: the ,string option", "QuotedCodecs.Ptr: the ,string option",
+		"TaggedPrivatePtr.taggedPrivate: is the embedded pointer to unexported",
+	} {
+		if err == nil || !strings.Contains(err.Error(), "edges."+want) {
+			t.Errorf("newASTEngine = %v, want a refusal of %s", err, want)
+		}
+	}
+	if err != nil && strings.Count(err.Error(), "EmbedOption.Child: ") != 1 {
+		t.Errorf("newASTEngine = %v, want EmbedOption.Child refused once", err)
+	}
+	st := reflect.TypeFor[edges.QuotedReads]()
+	key := Type{PkgPath: st.PkgPath(), Name: st.Name()}
+	engine, err := newASTEngine(t.Context(), mustGenerator(t, &Registry{Types: []Type{key}}))
+	if err != nil {
+		t.Fatalf("newASTEngine: %v", err)
+	}
+	f := engine.byType[key].Fields
+	if len(f) != 1 || f[0].Kind != kindQuoted || len(f[0].Refusals) != 0 ||
+		!slices.ContainsFunc(f[0].InRefusals, func(r string) bool { return strings.Contains(r, "one side only") }) {
+		t.Errorf("fields %+v, want a quoted read with one request refusal naming the one-sided option", f)
 	}
 }
 

@@ -136,9 +136,10 @@ type PlainName struct {
 	Name string
 }
 
-// TaggedName promotes a tagged field whose wire name is also "Name".
+// TaggedName promotes a tagged field whose wire name is also "Name", an
+// integer where PlainName's is a string, so the winner shows in its type.
 type TaggedName struct {
-	Renamed string `json:"Name"`
+	Renamed int32 `json:"Name"`
 }
 
 // TaggedDominatesA embeds the tagged struct first; both promote wire "Name"
