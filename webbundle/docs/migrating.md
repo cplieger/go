@@ -8,25 +8,25 @@ This page lists, newest first, what each breaking release of webbundle asks you 
 
 1. Search your bundle program and its tests for a match on `Src is not a directory`. Where it means a missing folder, match `Src does not exist` instead; where it means one that cannot be read, use `errors.Is` against the `fs` sentinel or `syscall` errno you need.
 
-## Upgrading to v1.0.0-dev.60
+## `Build` errors name no absolute path
 
 `Build` and `BuildStyle` errors no longer hold an absolute path. A file is named by its path under `Src` or `Out`, a link leaving `Src` by its path from `Src` (`../outside.css`), and an operating-system failure by its reason alone, such as `webbundle: Config.Brand.Mark brand/mark.svg: permission denied`. `Config.Src`, `Config.Out` and `Stylesheet.Src` are named by field, without their value. `errors.As` no longer reaches an `*fs.PathError`, `*os.LinkError` or `*os.SyscallError`; `errors.Is` still matches `fs.ErrNotExist`, `fs.ErrPermission` and the `syscall` errno.
 
 1. Search your bundle program and its tests for `errors.As` on a `Build` or `BuildStyle` error and for a match on an error's text that holds a path, such as `Config.Out "`, `is a link to /` or `open /`. Replace an `errors.As` for a `*fs.PathError` with `errors.Is` against the `fs` sentinel or `syscall` errno you need, and match a path under `Src` or `Out` instead of an absolute one.
 
-## Upgrading to v1.0.0-dev.55
+## `Build` refuses a property set both as an attribute and in its style
 
 `Build` refuses an element of the mark, a tile, the maskable or monochrome art, or a shortcut's icon that sets one property both as an attribute and inside its `style` attribute, such as `fill="currentColor"` beside `style="fill:none"`. The PNGs and the SVG tab icon could draw such an element differently.
 
 1. If `Build` fails with `sets <property> both as an attribute and in its style`, open the named file and element, keep the `style` declaration (the value a browser shows), and delete the matching attribute.
 
-## Upgrading to v1.0.0-dev.54
+## The tab icon is the `any` tile in vector form
 
 The tab's SVG icon is now the `any` tile in vector form, `assets/icon-any-<hash>.svg`, so it reads on a dark tab strip; the mark no longer ships as `assets/<mark name>-<hash>.svg`.
 
 1. Search your app's code, tests and service worker for the mark's served file name, such as `/assets/mark-`, and drop each use: `Build` writes the tab SVG's URL into every shell's head. A test that reads the tab icon reads the `rel="icon"` `type="image/svg+xml"` link instead.
 
-## Upgrading to v1.0.0-dev.45
+## Every icon comes from one SVG mark, and the manifest and head block from Go fields
 
 `Build` now draws every icon from one SVG mark, writes the manifest from Go fields, writes the head block into every shell and can open the service worker entry with `CP_BUILD`. `Config.Brand`, `Config.ThemeColor` and `Config.Manifest` are required on every build. `Config.Icon`, `Config.IconPNGs`, `IconPNG`, `IconPurpose`, `PurposeAny`, `PurposeMaskable` and `PurposeMonochrome` are gone, and `Config.Manifest` is a struct instead of a file name, so a bundle program that sets any of them stops compiling until these edits are done, in this order:
 
@@ -39,10 +39,10 @@ The tab's SVG icon is now the `any` tile in vector form, `assets/icon-any-<hash>
 
 `ThemeColor` holds one shell and page colour per colour scheme. Under `prefers-contrast: more`, `@cplieger/ui` draws its header darker, while the browser bar keeps the normal-contrast shell colour: this is a known limit, and `Build` writes no extra metas for it.
 
-## Upgrading to v1.0.0-dev.27
+## `webbundle.Page` replaces `httpserver.Page`
 
 webbundle now builds on `github.com/cplieger/go/httpserver/v3`, and its page table is a type of its own. `Config.Pages`, `RenderPages` and `RenderPageCorpus` take `[]webbundle.Page` instead of `[]httpserver.Page`. `webbundle.Page` has the same `Name`, `Pattern` and `Shell` fields, so one edit covers it:
 
 1. In your bundle program, convert the UI package's `[]httpserver.Page` before you pass it to webbundle, each page with `webbundle.Page(p)`, as the README's usage example does in `webPages`. A literal page table written for webbundle alone changes `httpserver.Page{...}` to `webbundle.Page{...}`.
 
-Your app's own `httpserver.SPA` call keeps its `[]httpserver.Page` and may stay on `httpserver/v2`; webbundle no longer ties it to a major. To move it to `httpserver/v3`, follow that module's [upgrading steps](../../httpserver/docs/migrating.md#upgrading-to-v300-dev1).
+Your app's own `httpserver.SPA` call keeps its `[]httpserver.Page` and may stay on `httpserver/v2`; webbundle no longer ties it to a major. To move it to `httpserver/v3`, follow the steps of that module's [docs/migrating.md](../../httpserver/docs/migrating.md) up to `httpserver/v3`.
