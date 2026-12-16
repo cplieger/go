@@ -8,7 +8,7 @@ require (
 	github.com/cplieger/go/httpserver/v3 v3.0.0-dev.38
 	github.com/cplieger/go/httpwire v1.0.0-dev.58
 	github.com/cplieger/go/masked v1.1.0-dev.3
-	github.com/cplieger/go/slogx v1.2.0-dev.5
+	github.com/cplieger/go/slogx v1.2.0-dev.6
 	github.com/cplieger/go/urlform v1.3.0-dev.2
 )
 
