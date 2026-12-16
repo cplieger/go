@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"context"
+	"math"
 	"math/rand/v2"
 	"time"
 )
@@ -10,8 +11,8 @@ import (
 // Jitter and Scheduled are optional.
 type LoopOptions struct {
 	// Last is when the last run that counts ended, zero for none: pass
-	// Stamp.LastRun so a restart keeps the schedule, or time.Now() to wait a
-	// whole cadence before the first run. RunLoop does not cap a future Last.
+	// Stamp.LastRun so a restart keeps the schedule, or time.Now() to wait for
+	// the cadence's next instant after now. RunLoop does not cap a future Last.
 	Last time.Time
 	// Scheduled, when set, is called with the time the job will run each time
 	// RunLoop arms its timer, on RunLoop's goroutine after the arm, so a
@@ -70,16 +71,17 @@ func RunLoop(ctx context.Context, job func(ctx context.Context), opts LoopOption
 // JitteredDelay returns a delay drawn uniformly from
 // [interval−fraction×interval, interval+fraction×interval), RunLoop's jitter.
 // A fraction that is not positive (NaN included) or a non-positive interval
-// returns interval; a fraction of 1 or more uses [0, 2×interval).
+// returns interval; a fraction of 1 or more uses [0, 2×interval). The band's
+// top is cut at the largest Duration.
 func JitteredDelay(interval time.Duration, fraction float64) time.Duration {
 	if !(fraction > 0) || interval <= 0 {
 		return interval
 	}
-	if fraction > 1 {
-		fraction = 1
+	spread := interval
+	if f := fraction * float64(interval); f < float64(interval) {
+		spread = time.Duration(f)
 	}
-	spread := time.Duration(fraction * float64(interval))
-	span := max(2*spread, 1)
+	span := max(spread+min(spread, math.MaxInt64-interval), 1)
 	// #nosec G404 -- scheduling jitter, not a security-sensitive value.
 	return interval - spread + rand.N(span)
 }

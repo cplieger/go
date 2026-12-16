@@ -209,6 +209,16 @@ func TestDaily(t *testing.T) {
 				t.Errorf("%s: Anchor(%v) = %v, want %v", name, tc.at, got, tc.want)
 			}
 		}
+		stJohns, err := time.LoadLocation("America/St_Johns")
+		if err != nil {
+			t.Fatalf("LoadLocation(America/St_Johns) = %v", err)
+		}
+		// 2009-11-01: midnight passed at 02:30Z, then at 00:01 local the
+		// clock went back to 23:01 on 31 October.
+		rolled := time.Date(2009, time.November, 1, 3, 0, 0, 0, time.UTC)
+		if got, want := Daily(0, 0, stJohns).Anchor(rolled), time.Date(2009, time.November, 1, 2, 30, 0, 0, time.UTC); !got.Equal(want) {
+			t.Errorf("Anchor(%v) after a rollback across midnight = %v, want %v", rolled, got, want)
+		}
 		x := at(time.March, 10, 1, 40)
 		if got := Scheduled(time.Hour).Anchor(x); !got.Equal(x) {
 			t.Errorf("Scheduled(1h).Anchor(%v) = %v, want it unchanged", x, got)

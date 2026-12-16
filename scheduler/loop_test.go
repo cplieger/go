@@ -327,3 +327,23 @@ func TestJitteredDelayClampsFractionAboveOne(t *testing.T) {
 		}
 	})
 }
+
+// TestJitteredDelayCutsTheBandAtTheLargestDuration pins the arithmetic at the
+// top of the range: an interval whose doubled spread overflows still draws
+// from a band of its own, cut at the largest Duration, not from one point.
+func TestJitteredDelayCutsTheBandAtTheLargestDuration(t *testing.T) {
+	t.Parallel()
+	for _, interval := range []time.Duration{200 * 365 * 24 * time.Hour, math.MaxInt64} {
+		seen := map[time.Duration]bool{}
+		for range 8 {
+			got := JitteredDelay(interval, 1)
+			if got < 0 {
+				t.Fatalf("JitteredDelay(%d, 1) = %d, want within [0, MaxInt64)", interval, got)
+			}
+			seen[got] = true
+		}
+		if len(seen) < 2 {
+			t.Errorf("JitteredDelay(%d, 1) drew %d distinct values in 8 draws, want a band", interval, len(seen))
+		}
+	}
+}
