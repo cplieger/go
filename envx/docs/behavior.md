@@ -18,7 +18,7 @@ The value of a variable never causes a panic. Only the name can, and the name co
 
 ## Values
 
-- Empty equals unset. Compose files and CI matrices often write `KEY=` for a setting left blank, and every getter treats that as absent. Use `os.LookupEnv` when the difference matters. The one blank value envx reports on its own is a blank `KEY_FILE`, described under [Secrets](#secrets).
+- Empty equals unset. Compose files and CI matrices often write `KEY=` for a setting left blank, and every getter treats that as absent. Use `os.LookupEnv` when the difference matters. The blank values envx reports on its own are a blank `KEY_FILE` and a secret with no visible character, both described under [Secrets](#secrets).
 - `String` returns the value, empty when the variable is unset. It takes no default, so there is no argument order to get wrong. Compose the default with `cmp.Or(envx.String("K"), "default")`. It does not trim, because whitespace can matter in a free-form string, so a whitespace-only value counts as set.
 - `Bool`, `Int` and `Duration` take a default whose type differs from the key's, so a swapped call does not compile.
 - `Bool` accepts `true`, `1`, `yes`, `on`, `false`, `0`, `no` and `off`, in any letter case, after trimming surrounding whitespace.
@@ -61,28 +61,57 @@ A tolerant getter and its strict variant share one parser, so they accept exactl
 
 `Secret` follows the Docker secrets convention. When `KEY_FILE` is present in the environment, even empty, the secret comes from the file that variable names, or the call fails, whatever `KEY` holds. Otherwise it returns `KEY`, or a `*MissingError` when `KEY` is unset or empty too. It reads `KEY` and then `KEY_FILE`, once each, before it opens anything.
 
+When `KEY` and `KEY_FILE` are both set, `KEY` is ignored, and each call logs `envx.secret.key_ignored` once at WARN, naming both variables and never a value. The event is listed under [Log events](#log-events).
+
 The value comes back as a [`masked.Secret`](https://github.com/cplieger/go/tree/main/masked), never a `string`, so no `fmt` verb, `slog` handler or `encoding/json` shows it. Hold the `masked.Secret` and call `Reveal()` only where the value is sent, such as in an `Authorization` header. Every error path returns the zero `Secret`, so handle the error before the value. Only a `*MissingError` means the secret is absent, with `SecretSourceNone` from `SecretWithSource`. A zero `Secret` also comes back for a blank `KEY_FILE` or an unreadable file, so `IsZero()` alone never means absent.
 
 - A `KEY_FILE` that is present but empty or only whitespace returns `ErrBlankSecretFilePath`, whatever `KEY` holds, and no file is opened. Compose writes an empty value for an unset variable it interpolates, so `AUTH_TOKEN_FILE: ${TOKEN_PATH}` with `TOKEN_PATH` unset reaches the app as a blank `AUTH_TOKEN_FILE`. Reading `KEY` instead would start the app on a value the operator did not choose, or with no secret at all. That matters where a missing secret means an open endpoint.
 - The file is opened once, without waiting, then checked and read through that handle, so replacing the path cannot redirect the read. The content is returned only after the file closes cleanly, so a failed close returns an error and no secret.
-- Only a regular file is read. A FIFO, a directory or a device is refused at once as unreadable, so a FIFO with no writer cannot hang startup. Symlinks are followed, so a Kubernetes secret's link reaches its file. The read is capped at 1 MiB. A file that grows past the cap during the read is refused rather than cut short.
+- Only a regular file is read. A FIFO, a directory or a device is refused at once as unreadable, so a FIFO with no writer cannot hang startup. Symlinks are followed, so a Kubernetes secret's link reaches its file. The read is capped at `MaxSecretFileBytes`, 1 MiB. A file that grows past the cap during the read is refused rather than cut short.
 - The path must already be clean and must have no `..` component, a rule from [pathinside](https://github.com/cplieger/go/tree/main/pathinside). Two dots inside a name, as in `/run/secrets/key..v2`, are allowed.
-- `KEY` comes back exactly as set. The file's content comes back with at most one trailing line ending removed, `\n` or `\r\n`. That is because `echo` or an editor writes one after the value.
+- A secret with no visible character returns `ErrBlankSecret`, from either channel. Such a value holds only whitespace, format characters such as a byte-order mark or a zero-width space, and variation selectors. It is a broken mount or a paste nobody can type, not a secret. A blank `KEY` is refused too, so `KEY="   "` no longer starts the app.
+- A secret with a visible character comes back verbatim, padding and invisible characters included, so a caller's own check on edge whitespace still sees them. `KEY` comes back exactly as set. The file's content comes back with at most one trailing line ending removed, `\n` or `\r\n`. That is because `echo` or an editor writes one after the value.
 - Edge spaces, tabs, non-breaking spaces and a second trailing newline are part of the secret and stay. So a secret that itself ends in a newline is written to the file with a second one. A secret that ends in a lone `\r` is written with no line ending after it, or with a full `\r\n`. A `\n` alone after it would make one `\r\n` that is removed whole. Written so, a credential gets the same answer from either channel.
-- A file whose content is empty or only whitespace returns `ErrBlankSecretFile`, because that is a broken mount rather than a secret. A caller's allow-empty policy can then treat a blank file and a blank `KEY` alike.
-- Errors name the key and `KEY_FILE`, never the file path or the secret value. That holds for `Error()`, every `fmt` verb, `slog` output and every error `errors.Unwrap` or `errors.As` reaches. It holds given an injected opener's errno values are genuine reason codes, as below.
+- Errors name variables, never the file path or the secret value. That holds for `Error()`, every `fmt` verb, `slog` output and every error `errors.Unwrap` or `errors.As` reaches. It holds given an injected opener's errno values are genuine reason codes, as below.
 
-  An operator can set `KEY_FILE` to the secret itself by mistake, and a path in the error would then put the secret in the log. For a refused open, stat, read or close, the message names the step and the reasons envx keeps. An example is `secret AUTH_TOKEN from AUTH_TOKEN_FILE: secret file could not be read: open: permission denied`. The message names `unrecognized reason` when envx keeps none.
+  An operator can set `KEY_FILE` to the secret itself by mistake, and a path in the error would then put the secret in the log. For a refused open, stat, read or close, the message names the step and the reasons envx keeps. The message names `unrecognized reason` when envx keeps none.
 
-Each way a present `KEY_FILE` can be unusable has its own error value, matched with `errors.Is`: `ErrBlankSecretFilePath`, `ErrSecretFilePathRejected`, `ErrSecretFileTooLarge`, `ErrSecretFileGrew`, `ErrSecretFileUnreadable` and `ErrBlankSecretFile`. A caller can report why the file failed without matching error text.
+Each error ends with its fix, naming the variables the operator changes and only the ones the read accepts:
+
+| Failure | Error value | Message |
+| --- | --- | --- |
+| Neither variable set | `*MissingError` | `required environment variable is missing: KEY; set KEY or KEY_FILE` |
+| Blank `KEY_FILE` | `ErrBlankSecretFilePath` | `secret KEY from KEY_FILE: secret file path is blank; set KEY_FILE to the secret file's path, or unset it to use KEY` |
+| Unclean path | `ErrSecretFilePathRejected` | `secret KEY from KEY_FILE: secret file path rejected (must be clean and contain no ".." path component); set KEY_FILE to a clean path` |
+| Open, stat, read or close refused, or not a regular file | `ErrSecretFileUnreadable` | `secret KEY from KEY_FILE: secret file could not be read: open: permission denied; point KEY_FILE at a readable regular file` |
+| Over the cap | `ErrSecretFileTooLarge` | `secret KEY from KEY_FILE: secret file is N bytes, exceeds 1048576 byte limit; point KEY_FILE at the secret's own file` |
+| Grew past the cap | `ErrSecretFileGrew` | `secret KEY from KEY_FILE: secret file grew past the 1048576 byte limit during read; point KEY_FILE at a file nothing is writing to` |
+| Blank file | `ErrBlankSecret` | `secret KEY from KEY_FILE: secret file is blank (no visible character); point KEY_FILE at a file holding the secret` |
+| Blank `KEY` | `ErrBlankSecret` | `secret KEY: secret is blank (no visible character); set KEY to the secret, or KEY_FILE to its file's path` |
+
+So an app logs or returns the error as it is, with no remediation text of its own. Each error value is matched with `errors.Is`, so a caller can report why the secret failed without matching error text. `Require`'s `*MissingError` reads `required environment variable is missing: KEY`, with no fix.
 
 `ErrSecretFileUnreadable` keeps the operating system's reason reachable with `errors.Is`. That reason is the first `syscall.Errno` in the failed call's error, and each of `fs.ErrNotExist`, `fs.ErrPermission`, `fs.ErrExist`, `fs.ErrInvalid`, `fs.ErrClosed` and `os.ErrDeadlineExceeded` it matches. Nothing else of that error is kept, not its text, its fields or its type. So `errors.As` finds no `*fs.PathError` and no other error type an injected opener returned.
 
 What stays observable is the class, the standard reasons and each `syscall.Errno` value as it was returned. `errors.As` finds the `Errno`, and one the platform does not name shows as its number in the message. An injected opener must therefore return genuine reason codes, never one derived from the path or the content. For a FIFO, a directory or a device the message reads `not a regular file (mode ...)`.
 
-`SecretWithSource` also returns the channel that answered, `SecretSourceFile`, `SecretSourceEnv` or `SecretSourceNone`. It returns `keySet` too, which is true when `KEY` is present in the environment, as `os.LookupEnv` reports it, even when empty. It reports both on the error paths too. So a caller can warn that a `KEY` it also set was ignored in favor of `KEY_FILE` without reading the environment again.
+`SecretWithSource` also returns the channel that answered, `SecretSourceFile`, `SecretSourceEnv` or `SecretSourceNone`, on the error paths too.
 
-`SecretFilePath` returns the path `KEY_FILE` names, for an app that reads the file itself, such as on every use to follow a rotated secret. It applies the blank and path checks above with the same errors, opens nothing, and returns `("", false, nil)` when `KEY_FILE` is absent.
+### Optional secrets
+
+`OptionalSecret(key)` returns `(masked.Secret, bool, error)` for a secret a deployment may leave out. `KEY` and `KEY_FILE` both unset or empty is `(zero, false, nil)`; that is the only absence. Every other outcome is `Secret`'s, with `true` on success. So a `KEY_FILE` naming a missing or unreadable file is still an error, a whitespace-only `KEY_FILE`, or an empty one beside a set `KEY`, is `ErrBlankSecretFilePath`, and a secret with no visible character is `ErrBlankSecret`.
+
+### File-only secrets
+
+`Secret` and `OptionalSecret` and their `Source` forms take options after the key. `FileOnly()` reads the secret from `KEY_FILE` alone, for a secret that must not sit in the environment, where `docker inspect` and every child process see it:
+
+```go
+key, err := envx.Secret("GITHUB_APP_PRIVATE_KEY", envx.FileOnly())
+```
+
+A set `KEY` fails the call before anything is opened, since an operator who set it believes it is in effect: `secret from KEY_FILE: KEY is set, but this secret is read from KEY_FILE only; unset KEY and use KEY_FILE`. An unset `KEY_FILE` is a `*MissingError` whose `Key` is `KEY_FILE` (`required environment variable is missing: KEY_FILE; set KEY_FILE`), and `OptionalSecret` answers `(zero, false, nil)` for it. Every other error names `KEY_FILE` alone: its message opens `secret from KEY_FILE:`, and a blank `KEY_FILE`'s fix drops `or unset it to use KEY`. The zero `SecretOption` changes nothing.
+
+`SecretFilePath` returns the path `KEY_FILE` names, for an app that reads the file itself, such as on every use to follow a rotated secret. It applies the blank and path checks above with the same error values, opens nothing, and returns `("", false, nil)` when `KEY_FILE` is absent. It reads `KEY_FILE` alone, so its errors name `KEY_FILE` alone, as a file-only read's do.
 
 ## Outbound proxy
 
@@ -98,7 +127,7 @@ A parser's `ProxyReason` must answer a fixed text that holds no setting, as `htt
 
 ## Injected environment
 
-`Source{Lookup: lookupenv}` carries every getter, the strict getters, `Require` and the secret calls as methods over the lookup you inject. An example is the `lookupenv` of a `run(os.Args, os.LookupEnv)` main. `os.LookupEnv` fits `Lookup` as it is, and a map fits as `func(k string) (string, bool) { v, ok := m[k]; return v, ok }`. `Lookup` reports presence, which the secret calls need to tell an absent `KEY_FILE` from a blank one.
+`Source{Lookup: lookupenv}` carries every getter, the strict getters, `Require` and the secret calls, `OptionalSecret` included, as methods over the lookup you inject. An example is the `lookupenv` of a `run(os.Args, os.LookupEnv)` main. `os.LookupEnv` fits `Lookup` as it is, and a map fits as `func(k string) (string, bool) { v, ok := m[k]; return v, ok }`. `Lookup` reports presence, which the secret calls need to tell an absent `KEY_FILE` from a blank one.
 
 `Lookup` must keep `os.LookupEnv`'s contract. A value reported with `ok` false panics on first use, naming the variable and never the value. Reading it as absent would let a configured `KEY_FILE` fall through to `KEY`.
 
@@ -114,11 +143,12 @@ The zero `Source` reads the process environment and opens files through the oper
 
 ## Log events
 
-envx logs one event, through `slog.Default()`. Its message is the event name, and an alert or a log query can key on it.
+envx logs two events, through `slog.Default()`. Each message is the event name, and an alert or a log query can key on it. Neither carries a value.
 
 | Event | Level | Fields | When |
 | --- | --- | --- | --- |
 | `envx.value.malformed` | WARN | `key`, `reason`, `fallback` | `Bool`, `Int` or `Duration` read a malformed value and returned the default |
+| `envx.secret.key_ignored` | WARN | `key`, `file_key` | A secret call found `KEY` and `KEY_FILE` both set and reads the file instead, once per call |
 
 ## State
 

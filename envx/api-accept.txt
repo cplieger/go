@@ -1,0 +1,10 @@
+# The secret layer's decided changes: ErrBlankSecretFile becomes
+# ErrBlankSecret, which also covers a KEY with no visible character;
+# SecretWithSource drops keySet, since envx logs the ignored-KEY warning
+# itself; Secret takes the FileOnly option. The steps are in
+# docs/migrating.md.
+github.com/cplieger/go/envx/v3: ErrBlankSecretFile: removed
+github.com/cplieger/go/envx/v3: Secret: changed from func(Key) (github.com/cplieger/go/masked.Secret, error) to func(Key, ...SecretOption) (github.com/cplieger/go/masked.Secret, error)
+github.com/cplieger/go/envx/v3: SecretWithSource: changed from func(Key) (github.com/cplieger/go/masked.Secret, SecretSource, bool, error) to func(Key) (github.com/cplieger/go/masked.Secret, SecretSource, error)
+github.com/cplieger/go/envx/v3: Source.Secret: changed from func(Key) (github.com/cplieger/go/masked.Secret, error) to func(Key, ...SecretOption) (github.com/cplieger/go/masked.Secret, error)
+github.com/cplieger/go/envx/v3: Source.SecretWithSource: changed from func(Key) (github.com/cplieger/go/masked.Secret, SecretSource, bool, error) to func(Key) (github.com/cplieger/go/masked.Secret, SecretSource, error)

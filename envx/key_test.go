@@ -98,8 +98,9 @@ func TestMalformedKeyPanicsInEveryGetter(t *testing.T) {
 		"DurationStrict":        func(k Key) { _, _, _ = DurationStrict(k) },
 		"Require":               func(k Key) { _, _ = Require(k) },
 		"Secret":                func(k Key) { _, _ = Secret(k) },
-		"SecretWithSource":      func(k Key) { _, _, _, _ = SecretWithSource(k) },
+		"SecretWithSource":      func(k Key) { _, _, _ = SecretWithSource(k) },
 		"SecretFilePath":        func(k Key) { _, _, _ = SecretFilePath(k) },
+		"OptionalSecret":        func(k Key) { _, _, _ = OptionalSecret(k) },
 		"Source.String":         func(k Key) { Source{}.String(k) },
 		"Source.Bool":           func(k Key) { Source{}.Bool(k, false) },
 		"Source.Int":            func(k Key) { Source{}.Int(k, 0) },
@@ -109,9 +110,10 @@ func TestMalformedKeyPanicsInEveryGetter(t *testing.T) {
 		"Source.DurationStrict": func(k Key) { _, _, _ = Source{}.DurationStrict(k) },
 		"Source.Secret":         func(k Key) { _, _ = Source{}.Secret(k) },
 		"Source.SecretWithSource": func(k Key) {
-			_, _, _, _ = Source{}.SecretWithSource(k)
+			_, _, _ = Source{}.SecretWithSource(k)
 		},
 		"Source.SecretFilePath": func(k Key) { _, _, _ = Source{}.SecretFilePath(k) },
+		"Source.OptionalSecret": func(k Key) { _, _, _ = Source{}.OptionalSecret(k) },
 	}
 	for name, get := range getters {
 		for _, k := range []Key{"127.0.0.1:7681", ""} {

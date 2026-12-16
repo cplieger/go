@@ -106,22 +106,27 @@ func TestSource_secret_calls_agree_with_the_package_level(t *testing.T) {
 	type answer struct {
 		value, source, err, class string
 		path, pathErr, pathClass  string
-		keySet, pathOK            bool
+		opt, optErr, optClass     string
+		pathOK, optOK             bool
 	}
-	answerOf := func(sws func(Key) (masked.Secret, SecretSource, bool, error), sfp func(Key) (string, bool, error)) answer {
-		v, src, keySet, err := sws(key)
+	answerOf := func(sws func(Key) (masked.Secret, SecretSource, error), sfp func(Key) (string, bool, error),
+		opt func(Key) (masked.Secret, bool, error),
+	) answer {
+		v, src, err := sws(key)
 		path, ok, pathErr := sfp(key)
+		o, optOK, optErr := opt(key)
 		return answer{
-			value: v.Reveal(), source: string(src), err: errText(err), class: classOf(err), keySet: keySet,
+			value: v.Reveal(), source: string(src), err: errText(err), class: classOf(err),
 			path: path, pathOK: ok, pathErr: errText(pathErr), pathClass: classOf(pathErr),
+			opt: o.Reveal(), optOK: optOK, optErr: errText(optErr), optClass: classOf(optErr),
 		}
 	}
 	for state, apply := range secretStates(t) {
 		for name, src := range sources {
 			t.Run(state+": "+name, func(t *testing.T) {
 				apply(t, key)
-				want := answerOf(SecretWithSource, SecretFilePath)
-				if got := answerOf(src.SecretWithSource, src.SecretFilePath); got != want {
+				want := answerOf(SecretWithSource, SecretFilePath, func(k Key) (masked.Secret, bool, error) { return OptionalSecret(k) })
+				if got := answerOf(src.SecretWithSource, src.SecretFilePath, func(k Key) (masked.Secret, bool, error) { return src.OptionalSecret(k) }); got != want {
 					t.Errorf("Source = %+v, package level = %+v", got, want)
 				}
 			})
@@ -267,7 +272,6 @@ type sourceAnswers struct {
 	numOK      bool
 	durOK      bool
 	required   bool
-	keySet     bool
 	pathOK     bool
 }
 
@@ -301,11 +305,11 @@ func readEverything(t *testing.T, src Source) sourceAnswers {
 	}
 	_, err = src.Require("ISO_STR")
 	a.required = err == nil
-	v, source, keySet, err := src.SecretWithSource("ISO_SEC")
+	v, source, err := src.SecretWithSource("ISO_SEC")
 	if _, missing := errors.AsType[*MissingError](err); err != nil && !missing {
 		t.Errorf("SecretWithSource err = %v, want nil or *MissingError", err)
 	}
-	a.secret, a.source, a.keySet = v.Reveal(), source, keySet
+	a.secret, a.source = v.Reveal(), source
 	a.secretPath, a.pathOK, err = src.SecretFilePath("ISO_SEC")
 	if err != nil {
 		t.Errorf("SecretFilePath err = %v, want nil", err)
@@ -332,7 +336,7 @@ func TestSource_injected_environment_never_reads_the_process(t *testing.T) {
 	t.Run("the zero Source reads the process", func(t *testing.T) {
 		want := sourceAnswers{
 			str: "process", boolean: true, boolOK: true, num: 101, numOK: true, dur: 101 * time.Second, durOK: true,
-			required: true, secret: "from-process-file", source: SecretSourceFile, keySet: true, secretPath: procFile, pathOK: true,
+			required: true, secret: "from-process-file", source: SecretSourceFile, secretPath: procFile, pathOK: true,
 		}
 		if got := readEverything(t, Source{}); got != want {
 			t.Errorf("Source{} = %+v, want %+v", got, want)
@@ -357,7 +361,7 @@ func TestSource_injected_environment_never_reads_the_process(t *testing.T) {
 		}
 		want := sourceAnswers{
 			str: "202", boolean: false, boolOK: true, num: 202, numOK: true, dur: 202 * time.Second, durOK: true,
-			required: true, secret: "from-injected-file", source: SecretSourceFile, keySet: true,
+			required: true, secret: "from-injected-file", source: SecretSourceFile,
 			secretPath: "iso", pathOK: true,
 		}
 		if got := readEverything(t, Source{Lookup: mapLookup(env), Open: o.Open}); got != want {
@@ -404,8 +408,9 @@ func TestSource_secret_calls_read_each_variable_once(t *testing.T) {
 		readsKey bool
 	}{
 		"Secret":           {call: func(s Source) { _, _ = s.Secret(key) }, readsKey: true},
-		"SecretWithSource": {call: func(s Source) { _, _, _, _ = s.SecretWithSource(key) }, readsKey: true},
+		"SecretWithSource": {call: func(s Source) { _, _, _ = s.SecretWithSource(key) }, readsKey: true},
 		"SecretFilePath":   {call: func(s Source) { _, _, _ = s.SecretFilePath(key) }},
+		"OptionalSecret":   {call: func(s Source) { _, _, _ = s.OptionalSecret(key) }, readsKey: true},
 	}
 	for state, env := range states {
 		for name, c := range calls {
@@ -468,7 +473,7 @@ func TestSource_Lookup_breaking_the_LookupEnv_contract_panics(t *testing.T) {
 		})
 	}
 	for name, read := range map[string]func(Source){
-		"SecretWithSource": func(s Source) { _, _, _, _ = s.SecretWithSource("ENVX_LIE") },
+		"SecretWithSource": func(s Source) { _, _, _ = s.SecretWithSource("ENVX_LIE") },
 		"String":           func(s Source) { _ = s.String("ENVX_LIE") },
 		"Require":          func(s Source) { _, _ = s.Require("ENVX_LIE") },
 	} {
