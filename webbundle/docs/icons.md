@@ -126,6 +126,6 @@ Four members are the app's:
 | `Manifest.Name` | 1 to 45 runes, shown in install dialogs |
 | `Manifest.ShortName` | 1 to 12 runes, shown under the icon and in launchers, which truncate a longer one |
 | `Manifest.Description` | 1 to 300 runes, shown in Chromium's install dialog |
-| `Manifest.Shortcuts` | at most 3, each with a `Name` of 1 to 45 runes, a root-relative `URL` of at most 512 bytes, and a ui `Icon` |
+| `Manifest.Shortcuts` | at most 3, each with a `Name` of 1 to 45 runes, a root-relative `URL` of at most 512 bytes as written, and a ui `Icon`. A raw vertical bar or caret in the URL's path is written `%7C` or `%5E`, which `httpserver.CanonicalPaths` requires; an escape, the query and the fragment are written as given |
 
 Each text is valid UTF-8 with no control character and no white space at either end. Every other member is `Build`'s: an app cannot set `display_override`, `orientation`, `categories`, `screenshots`, `share_target`, `protocol_handlers`, `file_handlers` or any other.

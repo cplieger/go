@@ -55,16 +55,8 @@ func checkShortcut(at string, s *Shortcut) error {
 	if err := checkText(at+".Name", s.Name, maxName); err != nil {
 		return err
 	}
-	var err error
-	if r, ok := control(s.URL); ok {
-		err = fmt.Errorf("holds the control character %U", r)
-	} else if len(s.URL) > maxShortcutURL {
-		err = fmt.Errorf("is %d bytes, over %d", len(s.URL), maxShortcutURL)
-	} else {
-		err = rootRelative(s.URL)
-	}
-	if err != nil {
-		return fmt.Errorf("webbundle: %s.URL %q %w", at, s.URL, err)
+	if err := checkShortcutURL(s.URL); err != nil {
+		return fmt.Errorf("webbundle: %s.URL %w", at, err)
 	}
 	if !uiIconName.MatchString(s.Icon) {
 		return fmt.Errorf(`webbundle: %s.Icon %q is not a @cplieger/ui icon name such as "library"`, at, s.Icon)
@@ -107,21 +99,52 @@ func control(s string) (rune, bool) {
 	return 0, false
 }
 
-// rootRelative refuses a URL that is not a path from the origin's root: a
-// browser resolves "//host" and "/\host" to another host.
-func rootRelative(s string) error {
+// checkShortcutURL refuses a shortcut URL that is not a valid path from the
+// origin's root: a browser resolves "//host" and "/\host" to another host,
+// and a JSON encoder writes invalid UTF-8 as U+FFFD, so the manifest would
+// hold another URL. Its reasons never quote the URL, which can carry a
+// credential.
+func checkShortcutURL(s string) error {
+	if !utf8.ValidString(s) {
+		return errors.New("is not valid UTF-8")
+	}
+	if r, ok := control(s); ok {
+		return fmt.Errorf("holds the control character %U", r)
+	}
+	if n := len(pathEncoded(s)); n > maxShortcutURL {
+		return fmt.Errorf("is %d bytes as written to the manifest, over %d", n, maxShortcutURL)
+	}
 	if !strings.HasPrefix(s, "/") || strings.HasPrefix(s, "//") || strings.ContainsRune(s, '\\') {
 		return errors.New(`is not a root-relative URL such as "/app/"`)
 	}
-	u, err := url.Parse(s)
-	if err != nil {
-		return fmt.Errorf("is no URL: %w", err)
+	// PathUnescape reads every escape, the query's and fragment's too.
+	if _, err := url.PathUnescape(s); err != nil {
+		return errors.New(`holds a "%" that two hex digits do not follow`)
 	}
-	if dotSegment(u.EscapedPath()) {
+	if dotSegment(s[:pathEnd(s)]) {
 		return errors.New("holds a dot segment")
 	}
 	return nil
 }
+
+// pathEncoded is the root-relative URL s with each raw '|' and '^' of its
+// path written %7C and %5E, which httpserver.CanonicalPaths requires and a
+// browser does not do for it. Its escapes, query and fragment are left as
+// written.
+func pathEncoded(s string) string {
+	end := pathEnd(s)
+	return pathReserved.Replace(s[:end]) + s[end:]
+}
+
+// pathEnd is the length of the URL s's path, up to its query or fragment.
+func pathEnd(s string) int {
+	if end := strings.IndexAny(s, "?#"); end >= 0 {
+		return end
+	}
+	return len(s)
+}
+
+var pathReserved = strings.NewReplacer("|", "%7C", "^", "%5E")
 
 // webManifest is the manifest Build writes, its members in this order.
 type webManifest struct {
@@ -181,7 +204,7 @@ func (b *build) writeManifest(t *tree, icons []webIcon, shortcutIcons map[string
 		Icons:           icons,
 	}
 	for _, s := range b.manifest.Shortcuts {
-		m.Shortcuts = append(m.Shortcuts, webShortcut{Name: s.Name, URL: s.URL, Icons: []webIcon{pngIcon(shortcutIcons[s.Icon], smallIcon, "")}})
+		m.Shortcuts = append(m.Shortcuts, webShortcut{Name: s.Name, URL: pathEncoded(s.URL), Icons: []webIcon{pngIcon(shortcutIcons[s.Icon], smallIcon, "")}})
 	}
 	var body bytes.Buffer
 	enc := json.NewEncoder(&body)
