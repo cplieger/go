@@ -33,7 +33,7 @@ func since(t time.Time) time.Duration { return now().Sub(t).Round(time.Milliseco
 // is mirrored to a marker file for RunProbe. It logs each change of verdict:
 // Info when it turns healthy, Warn when it turns unhealthy. Lines are written
 // after the write's lock is released, in the order of the changes, so a log
-// write that blocks delays neither BeginDrain nor a reader.
+// write that blocks delays no reader and no other write's verdict.
 //
 // The zero Status is ready to use, with no marker and slog.Default. A Status
 // is safe for concurrent use and must not be copied after first use.
@@ -45,8 +45,7 @@ type Status struct {
 	// verdict is read without mu, so a reader never waits on a writer.
 	verdict atomic.Pointer[verdict]
 	// pending holds the lines a write queued under mu; flush writes them
-	// after mu is released, under logMu, in the order they were queued, so
-	// a log write that blocks never holds up BeginDrain or a reader.
+	// after mu is released, under logMu, in the order they were queued.
 	pending  []logLine
 	logMu    sync.Mutex
 	mu       sync.Mutex
@@ -128,10 +127,14 @@ func (s *Status) log() *slog.Logger {
 // healthy. After BeginDrain a healthy Set is dropped and an unhealthy one
 // still lands. Set may be called from any goroutine. A Status with a marker
 // writes it under the same lock, so the file follows the order of the calls.
+// A Set that logs returns once its line is written.
 func (s *Status) Set(ok bool) {
-	s.mu.Lock()
-	defer s.flush()
-	defer s.mu.Unlock()
+	if s.locked(func() { s.set(ok) }) {
+		s.flush()
+	}
+}
+
+func (s *Status) set(ok bool) {
 	if s.draining && ok {
 		return
 	}
@@ -144,7 +147,7 @@ func (s *Status) Set(ok bool) {
 	if s.mirror != nil {
 		s.mirror.write(ok)
 	}
-	if wasHealthy := prev != nil && prev.healthy; wasHealthy != ok {
+	if wasHealthy := prev.isHealthy(); wasHealthy != ok {
 		s.logChange(ok)
 	}
 }
@@ -152,14 +155,18 @@ func (s *Status) Set(ok bool) {
 // BeginDrain makes the verdict unhealthy at once and for good: every later
 // healthy Set is dropped. Call it when shutdown begins, before waiting for
 // work in flight, so work that finishes during the drain cannot report the
-// service healthy. It is safe to call more than once.
+// service healthy. It is safe to call more than once. The verdict and the
+// marker change before BeginDrain writes its line, so a log write that blocks
+// delays the call's return but not what readers see.
 func (s *Status) BeginDrain() {
-	s.mu.Lock()
-	defer s.flush()
-	defer s.mu.Unlock()
+	if s.locked(s.drain) {
+		s.flush()
+	}
+}
+
+func (s *Status) drain() {
 	s.draining = true
-	prev := s.verdict.Load()
-	wasHealthy := prev != nil && prev.healthy
+	wasHealthy := s.verdict.Load().isHealthy()
 	if wasHealthy {
 		s.verdict.Store(&verdict{})
 	}
@@ -169,6 +176,15 @@ func (s *Status) BeginDrain() {
 	if wasHealthy {
 		s.logChange(false, "draining", true)
 	}
+}
+
+// locked runs f under mu and reports whether f queued a line.
+func (s *Status) locked(f func()) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := len(s.pending)
+	f()
+	return len(s.pending) > n
 }
 
 // logChange queues the line for a change of verdict. The healthy line
@@ -187,44 +203,45 @@ func (s *Status) logChange(healthy bool, attrs ...any) {
 	s.note(slog.LevelInfo, "health state changed", attrs...)
 }
 
-// queued reports whether a line waits for flush.
-func (s *Status) queued() bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return len(s.pending) > 0
-}
-
 // note queues a line for flush, with its attributes read now. Caller holds
 // mu, or is NewStatus before the Status is shared.
 func (s *Status) note(level slog.Level, msg string, attrs ...any) {
 	s.pending = append(s.pending, logLine{msg: msg, attrs: attrs, level: level})
 }
 
-// flush writes the queued lines, once mu is released. logMu keeps them in
-// the order they were queued: a write that queued a line waits here for the
-// lines before it, while mu stays free. A write that queued none, or whose
-// line a flush already took, returns at once.
+// flush writes queued lines, one at a time and in queue order, until none is
+// left, holding logMu but not mu. A caller that queued a line waits here, so
+// it returns once a flush, its own or one before it, wrote that line. A line
+// is removed from the queue only as it is written, so a panic a handler
+// raises, once recovered, leaves the later lines queued.
 func (s *Status) flush() {
-	if !s.queued() {
-		return
-	}
 	s.logMu.Lock()
 	defer s.logMu.Unlock()
-	s.mu.Lock()
-	lines := s.pending
-	s.pending = nil
-	s.mu.Unlock()
-	l := s.log()
-	for _, ln := range lines {
-		l.Log(context.Background(), ln.level, ln.msg, ln.attrs...)
+	for {
+		ln, ok := s.next()
+		if !ok {
+			return
+		}
+		s.log().Log(context.Background(), ln.level, ln.msg, ln.attrs...)
 	}
+}
+
+// next removes and returns the first queued line.
+func (s *Status) next() (logLine, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.pending) == 0 {
+		return logLine{}, false
+	}
+	ln := s.pending[0]
+	s.pending[0] = logLine{}
+	s.pending = s.pending[1:]
+	return ln, true
 }
 
 // Healthy reports the verdict. It reads memory only, never the marker. A nil
 // *Status is unhealthy.
 func (s *Status) Healthy() bool { return s != nil && s.verdict.Load().isHealthy() }
-
-func (s *Status) healthyIn(r *reading) bool { return s != nil && r.verdict(s).isHealthy() }
 
 func (v *verdict) isHealthy() bool { return v != nil && v.healthy }
 
@@ -244,15 +261,15 @@ type fresh struct {
 }
 
 func (f fresh) Healthy() bool {
-	return f.s == nil || f.s.verdict.Load().freshAt(now(), f.d)
-}
-
-func (f fresh) healthyIn(r *reading) bool {
-	return f.s == nil || r.verdict(f.s).freshAt(r.at, f.d)
+	if f.s == nil {
+		return true
+	}
+	v := f.s.verdict.Load()
+	return !v.isHealthy() || !stale(now().Sub(v.at), f.d)
 }
 
 // freshAt reports whether v passes a Fresh of d at the time at: an
 // unhealthy or missing verdict does.
 func (v *verdict) freshAt(at time.Time, d time.Duration) bool {
-	return v == nil || !v.healthy || !stale(at.Sub(v.at), d)
+	return !v.isHealthy() || !stale(at.Sub(v.at), d)
 }

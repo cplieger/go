@@ -28,7 +28,7 @@ The handler answers 200 while every check is healthy, and 503 otherwise, listing
 {"status":"unhealthy","reasons":["the store is not writable"]}
 ```
 
-One response reads one snapshot of this package's signals. It reads each Status's verdict once, so a Status and its `Fresh` never answer from two verdicts, and it reads the clock once for every `Fresh` and `Loop` lease. A signal of your own is read through its `Healthy`, once per check.
+One response reads one snapshot of this package's own signals: a `*Status`, the `Signal` that `Fresh` returns, and a `*Loop`. It loads each one's state once and then reads the clock once, so a Status and its `Fresh` never answer from two verdicts, and every lease is measured at one time. Any other signal, including a type of yours that embeds a `*Status`, is read through its own `Healthy`, once per check.
 
 Both carry `Content-Type: application/json`, `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`, and no timestamp: the `Date` header carries the time. Registered as `GET /healthz`, the route also answers `HEAD`, and 405 to every other method. A nil `Signal` is unhealthy, and an empty `Reason` reads as "the app reports itself unhealthy".
 
@@ -117,7 +117,7 @@ for {
   - A lease `Add` refuses.
   - An `Add` or `AddAll` after `Run` began, or a second `Run`.
 
-`Loops` logs a loop's lease running out and its return through `LoopsOptions.Logger`, or `slog.Default()` at the time of each line. Its events are part of the module's API: an alert may key on them, so a rename waits for a major release.
+`Loops` logs a loop's lease running out and its return through `LoopsOptions.Logger`, or `slog.Default()` at the time of each line. It writes them after it sets the Status on that tick, so a log write that blocks never holds the verdict back. Its events are part of the module's API: an alert may key on them, so a rename waits for a major release.
 
 | `msg` | Level | Attributes |
 | --- | --- | --- |
@@ -153,4 +153,4 @@ A `Set` that repeats the verdict logs nothing, and so does a first `Set(false)`,
 
 Lines go to the logger passed with `NewStatus(health.WithLogger(l))`, or to `slog.Default()` at the time of each line. The marker's own lines are on the [marker file](file-marker.md) page.
 
-The Status writes its lines after it releases its lock, in the order of the changes. A log write that blocks, such as a full container log pipe, delays the call that waits to write its line, but not `BeginDrain`'s verdict or a reader.
+The Status writes its lines after it releases its lock, in the order of the changes, and a call that logs returns once its line is written. A log write that blocks, such as a full container log pipe, delays that call's return, but not `BeginDrain`'s verdict, another write's verdict or a reader.
