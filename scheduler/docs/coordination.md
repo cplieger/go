@@ -44,7 +44,7 @@ default:
 
 `OutcomeQueued` and `OutcomeDiscarded` are success for the requesting process, so it can log and exit 0. The outcome stays meaningful beside an error:
 
-- `OutcomeRan` with an error means the job ran. The error joins the job's own errors across reruns and any lock or queue failure met between them, so a job that succeeded can still come back with a queue file's `*Error`.
+- `OutcomeRan` or `OutcomeRanQueued` with an error means the job ran. The error joins the job's own errors across reruns and any lock or queue failure met from acquiring the lock through the last queue check, so a job that succeeded can still come back with a queue file's `*Error`.
 - `OutcomeNone` with an error means the lock or queue file failed, and nothing ran or queued.
 - `OutcomeQueued` with an error means the request was recorded but the check after it failed. The queued request still stands.
 

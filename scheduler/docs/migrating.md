@@ -8,7 +8,7 @@ This page lists, newest first, each change of scheduler that asks you to make an
 
 1. Replace each call to `Path()` on a `*scheduler.Error` or a `*trigger.Error` with the path you passed to the call that failed. For an `Exclusive`, that is `filepath.Join(dir, scheduler.ExclusiveLockName)` or `filepath.Join(dir, scheduler.ExclusiveQueueName)`.
 2. Change a test that matches an `Exclusive` file error's whole text to the new text, which names the file after the operation.
-3. Where you match a `Command.Start` failure with `errors.As` to an `*fs.PathError`, match `errors.Is` against the errno or `fs.ErrNotExist` instead. `Start` now answers an `*Error` with the operation `start command` whose cause is the errno, since the path `os/exec` found through `PATH` is not one you passed. A command not found is still `exec.ErrNotFound`, and the context's own end is still its error.
+3. Where you match a `Command.Start` failure with `errors.As` to an `*fs.PathError`, match `errors.Is` against the errno or `fs.ErrNotExist` instead. `Start` now answers an `*Error` with the operation `start command` whose cause is the errno, since the path `os/exec` found through `PATH` is not one you passed. A command not found still matches `exec.ErrNotFound` with `errors.Is`, one found only through a relative `PATH` entry still matches `exec.ErrDot`, and the context's own end is still its error.
 
 ## Errno reasons read Go's own text and panic stacks list base names
 

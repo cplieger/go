@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"os/exec"
 	"syscall"
 	"time"
 
@@ -160,8 +161,8 @@ func (e *Error) Error() string {
 }
 
 // Unwrap returns the class and the cause, so errors.Is matches the class and
-// the cause's sentinels, and errors.As reaches the *fs.PathError of a file
-// the caller named.
+// the cause's sentinels. Where the cause is kept whole for a file the caller
+// named, errors.As reaches its *fs.PathError.
 func (e *Error) Unwrap() []error {
 	out := make([]error, 0, 2)
 	if e.Class != nil {
@@ -198,6 +199,10 @@ func reasonOf(err error) string {
 		return "canceled"
 	case errors.Is(err, context.DeadlineExceeded):
 		return "context deadline exceeded"
+	case errors.Is(err, exec.ErrNotFound):
+		return "executable not found"
+	case errors.Is(err, exec.ErrDot):
+		return "executable found only through a relative PATH entry"
 	case errors.Is(err, fs.ErrNotExist):
 		return "not found"
 	case errors.Is(err, fs.ErrPermission):
