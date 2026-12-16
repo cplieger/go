@@ -7,8 +7,7 @@ import (
 	"syscall"
 )
 
-// slotFileMaxBytes bounds a slot's payload, read and written. A slot holds a
-// short line written only under the slot's own flock; the cap is hygiene
+// slotFileMaxBytes bounds the bytes one transaction reads or writes: hygiene
 // against an externally scribbled file, not an expected size.
 const slotFileMaxBytes = 1 << 16
 
@@ -30,17 +29,13 @@ func NewSlotFile(path string) *SlotFile {
 	return &SlotFile{path: path}
 }
 
-// Mutate applies fn to the slot's current content under an exclusive flock and
-// returns the content fn saw. fn receives the current bytes (empty on first
-// use) and returns the bytes to store; returning them byte-equal leaves the
-// file untouched, so a read is a Mutate whose fn returns its argument, and a
-// nil return clears the slot. The lock is BLOCKING and fn runs under it, so
-// keep fn small and non-blocking. fn gets its own copy, so it may edit the
-// bytes in place and return them. A payload holds at most 64 KiB: a larger
-// file fails the read and a larger return fails the write, both matching
-// syscall.EFBIG and leaving the file as it was. before stays meaningful beside
-// a non-nil error when the failure happened after the read. A failure is an
-// *Error; its message names no path.
+// Mutate runs fn on a copy of the slot's bytes (empty on first use, which
+// creates the file) under a BLOCKING exclusive flock, so keep fn small, and
+// stores what fn returns unless it is byte-equal; nil clears the slot. It
+// returns the bytes fn saw, also beside an error met after the read. More
+// than 64 KiB read or returned fails with an *Error matching syscall.EFBIG
+// and leaves the file's bytes as they were. A failure is an *Error naming no
+// path.
 func (s *SlotFile) Mutate(fn func(before []byte) []byte) (before []byte, err error) {
 	f, err := os.OpenFile(s.path, os.O_CREATE|os.O_RDWR, 0o644) // #nosec G304 -- caller-supplied trusted slot path
 	if err != nil {

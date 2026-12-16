@@ -4,9 +4,10 @@ This page lists, newest first, each change of scheduler that asks you to make an
 
 ## SlotFile refuses a payload past 64 KiB and gives its function a copy
 
-`SlotFile.Mutate` now hands its function its own copy of the bytes, so an edit made in place and returned is written. Before, that edit compared equal to the bytes read and was dropped. A payload holds at most 64 KiB: a file past the cap fails the read and a return past it fails the write, both with an `*Error` matching `syscall.EFBIG`, and the file stays as it was. Before, the read kept only the first 64 KiB of the file and the write stored the whole return. Make this edit:
+`SlotFile.Mutate` now hands its function its own copy of the bytes, so an edit made in place and returned is written. Before, that edit compared equal to the bytes read and was dropped. A payload holds at most 64 KiB: a file past the cap fails the read and a return past it fails the write, both with an `*Error` matching `syscall.EFBIG`, and the file stays as it was. Before, the read kept only the first 64 KiB of the file and the write stored the whole return. `ReadHolder` and `Stamp.Last` likewise answer unknown for a file longer than the line they write, where they used to parse its start. Make these edits:
 
-1. Where your function can return more than 64 KiB, keep the payload under the cap, for example by storing the data in a file of its own and keeping its name in the slot.
+1. Before upgrading, stop every process that uses a slot whose file is over 64 KiB, and rewrite that file in the payload format you move to.
+2. Where your function can return more than 64 KiB, keep the payload under the cap, for example by storing the data in a file of its own and keeping its name in the slot.
 
 ## Errors answer no path
 
