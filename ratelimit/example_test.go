@@ -26,6 +26,9 @@ func Example() {
 			fmt.Println("refused on", refused.Dimension)
 			continue
 		}
+		if err != nil {
+			panic(err)
+		}
 		r.Fail() // the password was wrong
 		fmt.Println("checked the password")
 	}

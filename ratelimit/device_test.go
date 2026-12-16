@@ -20,7 +20,7 @@ func newDevice() Device {
 // as an untrusted client.
 func TestDeviceBucketNeedsAnAccount(t *testing.T) {
 	t.Parallel()
-	cfg := testConfig()
+	cfg := DefaultConfig()
 	cfg.IP = Rate{Limit: 1, Window: time.Hour}
 	l, _ := newTest(t, cfg)
 	src := ipOf("192.0.2.1")
@@ -36,7 +36,7 @@ func TestDeviceBucketNeedsAnAccount(t *testing.T) {
 // bucket, so a device another account names starts empty.
 func TestDeviceBucketPerAccount(t *testing.T) {
 	t.Parallel()
-	cfg := testConfig()
+	cfg := DefaultConfig()
 	cfg.Device = Rate{Limit: 1, Window: time.Hour}
 	l, _ := newTest(t, cfg)
 	d := newDevice()

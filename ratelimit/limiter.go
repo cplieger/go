@@ -17,9 +17,11 @@ type Rate struct {
 
 // Config configures a Limiter. Start from DefaultConfig.
 type Config struct {
-	// Evicted receives each Eviction from the prune goroutine, after it
-	// releases the Limiter's locks, so a slow Evicted never stalls
-	// admission; nil drops them. The Limiter logs nothing itself.
+	// Evicted receives each Eviction on the prune goroutine, every Prune and
+	// once more as Shutdown stops it, after the Limiter's locks are released,
+	// so a slow Evicted never stalls admission. Shutdown waits for it, so it
+	// must return promptly and never call that Limiter's Shutdown. nil drops
+	// the reports. The Limiter logs nothing itself.
 	Evicted func(Eviction)
 	// IP bounds failed attempts per IP key.
 	IP Rate
@@ -237,7 +239,7 @@ func (l *Limiter) reserve(r *Reservation) error {
 	}
 	l.lastID++
 	r.id = l.lastID
-	e := entry{at: now, id: r.id}
+	e := entry{at: now, id: r.id, pending: true}
 	if !r.ipOmitted {
 		l.ip.add(r.ip, e)
 	}
@@ -320,6 +322,9 @@ func (l *Limiter) pruneAll() {
 // keys at their limit since the last report. It calls Evicted after
 // releasing both locks, so a slow Evicted never stalls admission.
 func (l *Limiter) reportEvictions() {
+	if l.evicted == nil {
+		return
+	}
 	counts := make([]Eviction, 0, 4)
 	l.mu.Lock()
 	counts = append(counts, Eviction{l.ip.name, l.ip.drain()}, Eviction{l.account.name, l.account.drain()}, Eviction{l.device.name, l.device.drain()})
@@ -327,9 +332,6 @@ func (l *Limiter) reportEvictions() {
 	l.requestMu.Lock()
 	counts = append(counts, Eviction{l.request.name, l.request.drain()})
 	l.requestMu.Unlock()
-	if l.evicted == nil {
-		return
-	}
 	for _, c := range counts {
 		if c.Keys > 0 {
 			l.evicted(c)

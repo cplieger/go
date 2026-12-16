@@ -2,7 +2,7 @@
 
 [![Go Reference](https://pkg.go.dev/badge/github.com/cplieger/go/ratelimit.svg)](https://pkg.go.dev/github.com/cplieger/go/ratelimit) [![Go version](https://img.shields.io/github/go-mod/go-version/cplieger/go?filename=ratelimit%2Fgo.mod)](https://github.com/cplieger/go/blob/main/ratelimit/go.mod)
 
-ratelimit caps how many wrong passwords your Go app checks per client, per account and per known device. A guessing attack runs out of tries long before it runs out of guesses.
+ratelimit caps how many wrong passwords your Go app checks per client, per account and per known device, for the keys it tracks. A guessing attack runs out of tries long before it runs out of guesses.
 
 It replaces a hand-written map of failure counters next to a sign-in handler. It uses only the standard library and is licensed under Apache-2.0.
 
@@ -13,7 +13,7 @@ ratelimit is built for an app that checks a password, an API key or a one-time c
 - An attempt reserves its slot before you check the secret, so concurrent guesses cannot all slip past the count. An unsettled reservation still counts.
 - Failures count per client address, per account and per device that signed in before, so a locked account still works from its owner's device, as [OWASP's device-cookie protocol](https://owasp.org/www-community/Slow_Down_Online_Guessing_Attacks_with_Device_Cookies) describes.
 - IPv6 clients count per /64 by default, so one host cannot rotate through its own addresses.
-- Every account key has one fixed size, so megabyte usernames cost no more memory than short ones.
+- Every account key it keeps has one fixed size, so megabyte usernames cost no more memory than short ones once hashed.
 - A refusal says how long until it frees, for a `Retry-After` header.
 - `Bucket` is one token bucket for a loop that owns it, such as a websocket's read loop.
 
@@ -49,6 +49,9 @@ if refused, ok := errors.AsType[*ratelimit.RefusedError](err); ok {
     http.Error(w, "too many attempts", http.StatusTooManyRequests)
     return
 }
+if err != nil {
+    return err
+}
 if !passwordMatches {
     r.Fail()
     return
@@ -60,7 +63,7 @@ r.Succeed()
 
 `Cancel` takes an attempt back without counting it, for a refusal before any secret was checked. `Request` counts a call on a route that needs no sign-in.
 
-ratelimit logs nothing. When a dimension holds more keys than `MaxEntries` and forgets one still at its limit, it hands you an `Eviction` through `Config.Evicted`, at most once per `Prune` for each dimension. Log it as a warning. It means a spray of keys is wider than your limiter remembers.
+ratelimit logs nothing. When a dimension holds more keys than `MaxEntries` and forgets one still at its limit, it hands you an `Eviction` through `Config.Evicted`, at most once per `Prune` for each dimension and once more at `Shutdown`. Log it as a warning, since it means a spray of keys is wider than your limiter remembers. `Evicted` runs on the limiter's own goroutine, so keep it quick.
 
 `Example` on pkg.go.dev is runnable, and `go test` keeps it true.
 

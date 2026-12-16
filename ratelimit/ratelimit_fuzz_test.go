@@ -2,9 +2,11 @@ package ratelimit
 
 import (
 	"encoding/binary"
+	"errors"
 	"net/netip"
 	"strings"
 	"testing"
+	"time"
 )
 
 func addr6(hi, lo uint64) netip.Addr {
@@ -57,6 +59,107 @@ func FuzzAccountKeys(f *testing.F) {
 		}
 		if len(a) > 0 && IdentityKey(a, b) == IdentityKey(a[:len(a)-1], a[len(a)-1:]+b) {
 			t.Fatalf("IdentityKey(%q, %q) equals the key of another split of the same bytes", a, b)
+		}
+	})
+}
+
+// FuzzWindowModel checks Attempt against a model of the sliding window:
+// admitted while fewer than Limit uncancelled entries are younger than
+// Window, refused with RetryAfter until the oldest of them ages out. The
+// script's first two bytes pick the limit and the window; each later pair is
+// one step's gap and whether it first cancels the oldest live reservation.
+func FuzzWindowModel(f *testing.F) {
+	for _, seed := range [][]byte{
+		{0, 0, 0, 0, 0, 0},
+		{2, 9, 3, 0, 3, 0, 3, 1, 25, 0, 0, 0, 0, 1},
+		{4, 59, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 120, 1, 7, 0, 60, 1, 1, 0},
+		{1, 99, 200, 1, 150, 0, 0, 1, 0, 0, 10, 1, 199, 0},
+	} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, script []byte) {
+		if len(script) < 2 {
+			return
+		}
+		limit := 1 + int(script[0])%5
+		win := time.Duration(1+int(script[1])%100) * time.Second
+		cfg := DefaultConfig()
+		cfg.IP = Rate{Limit: limit, Window: win}
+		l, clk := newTest(t, cfg)
+		type held struct {
+			r  *Reservation
+			at time.Time
+		}
+		var live []held
+		a := Attempt{IP: ipOf("192.0.2.1")}
+		for i := 2; i+1 < len(script); i += 2 {
+			clk.advance(time.Duration(int(script[i])%(2*int(win/time.Second)+1)) * time.Second)
+			now := clk.now()
+			kept := live[:0]
+			for _, h := range live {
+				if now.Before(h.at.Add(win)) {
+					kept = append(kept, h)
+				}
+			}
+			live = kept
+			if len(live) > 0 && script[i+1]&1 == 1 {
+				live[0].r.Cancel()
+				live = live[1:]
+			}
+			r, err := l.Attempt(a)
+			if len(live) < limit {
+				if err != nil {
+					t.Fatalf("step %d: refused with %d of %d live: %v", i/2, len(live), limit, err)
+				}
+				live = append(live, held{r, now})
+				continue
+			}
+			ref, ok := errors.AsType[*RefusedError](err)
+			if !ok {
+				t.Fatalf("step %d: admitted with %d of %d live", i/2, len(live), limit)
+			}
+			if want := live[0].at.Add(win).Sub(now); ref.RetryAfter != want {
+				t.Fatalf("step %d: RetryAfter %v, want %v", i/2, ref.RetryAfter, want)
+			}
+		}
+	})
+}
+
+// FuzzBucketModel checks Take against the token-count statement of a
+// bucket: the tokens grow by elapsed/every since the last take, capped at
+// burst, and a take needs one whole token. The model counts in nanoseconds
+// of credit, every nanoseconds to a token, so it is exact. The script's
+// first two bytes pick every and burst; each later byte is one step's gap.
+func FuzzBucketModel(f *testing.F) {
+	for _, seed := range [][]byte{
+		{0, 0, 0, 0, 0},
+		{9, 2, 0, 0, 0, 10, 5, 5, 30, 0, 0},
+		{99, 7, 0, 0, 0, 0, 0, 0, 0, 0, 250, 0, 0, 1, 100, 99},
+		{3, 0, 4, 3, 2, 1, 0, 8, 8, 8},
+	} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, script []byte) {
+		if len(script) < 2 {
+			return
+		}
+		every := time.Duration(1 + int(script[0])%100)
+		burst := 1 + int(script[1])%8
+		b := NewBucket(every, burst)
+		ceiling := time.Duration(burst) * every
+		credit := ceiling
+		now := t0
+		for i, g := range script[2:] {
+			gap := time.Duration(int(g) % int(3*every+1))
+			now = now.Add(gap)
+			credit = min(credit+gap, ceiling)
+			want := credit >= every
+			if want {
+				credit -= every
+			}
+			if got := b.Take(now); got != want {
+				t.Fatalf("step %d: Take = %v, want %v (credit %v of %v)", i, got, want, credit, ceiling)
+			}
 		}
 	})
 }

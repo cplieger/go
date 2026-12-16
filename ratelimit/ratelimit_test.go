@@ -2,6 +2,7 @@ package ratelimit
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"maps"
@@ -15,8 +16,6 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
-
-	"pgregory.net/rapid"
 )
 
 var t0 = time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
@@ -36,10 +35,6 @@ func (c *testClock) advance(d time.Duration) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.at = c.at.Add(d)
-}
-
-func testConfig() Config {
-	return DefaultConfig()
 }
 
 func newTest(t *testing.T, cfg Config) (*Limiter, *testClock) {
@@ -128,7 +123,7 @@ func TestNewRefusesInvalidConfig(t *testing.T) {
 	for field, edit := range cases {
 		t.Run(field, func(t *testing.T) {
 			t.Parallel()
-			cfg := testConfig()
+			cfg := DefaultConfig()
 			edit(&cfg)
 			_, err := New(t.Context(), cfg)
 			var ce *ConfigError
@@ -139,7 +134,7 @@ func TestNewRefusesInvalidConfig(t *testing.T) {
 	}
 	t.Run("IPv6Prefix 129", func(t *testing.T) {
 		t.Parallel()
-		cfg := testConfig()
+		cfg := DefaultConfig()
 		cfg.IPv6Prefix = 129
 		if _, err := New(t.Context(), cfg); !errors.Is(err, ErrConfigInvalid) {
 			t.Errorf("New = %v, want ErrConfigInvalid", err)
@@ -148,7 +143,7 @@ func TestNewRefusesInvalidConfig(t *testing.T) {
 	for _, bits := range []int{48, 128} {
 		t.Run(fmt.Sprintf("IPv6Prefix %d accepted", bits), func(t *testing.T) {
 			t.Parallel()
-			cfg := testConfig()
+			cfg := DefaultConfig()
 			cfg.IPv6Prefix = bits
 			l, err := New(t.Context(), cfg)
 			if err != nil {
@@ -164,7 +159,7 @@ func TestNewRefusesInvalidConfig(t *testing.T) {
 func TestAttemptConcurrentExact(t *testing.T) {
 	t.Parallel()
 	const limit, n = 10, 500
-	cfg := testConfig()
+	cfg := DefaultConfig()
 	cfg.IP = Rate{Limit: limit, Window: time.Hour}
 	cfg.Account = Rate{Limit: limit, Window: time.Hour}
 	cfg.Device = Rate{Limit: limit, Window: time.Hour}
@@ -218,7 +213,7 @@ func TestAttemptConcurrentExact(t *testing.T) {
 
 func TestAbandonedReservationCounts(t *testing.T) {
 	t.Parallel()
-	cfg := testConfig()
+	cfg := DefaultConfig()
 	cfg.IP = Rate{Limit: 3, Window: time.Hour}
 	settles := map[string]func(*Reservation){
 		"never settled": func(*Reservation) {},
@@ -239,7 +234,7 @@ func TestAbandonedReservationCounts(t *testing.T) {
 
 func TestSettleOnce(t *testing.T) {
 	t.Parallel()
-	cfg := testConfig()
+	cfg := DefaultConfig()
 	cfg.IP = Rate{Limit: 2, Window: time.Hour}
 	cfg.Account = Rate{Limit: 2, Window: time.Hour}
 	alice := func(ip string) Attempt { return Attempt{IP: ipOf(ip), Account: AccountKey("alice")} }
@@ -287,7 +282,7 @@ func TestSettleOnce(t *testing.T) {
 
 func TestCancelDoesNotCount(t *testing.T) {
 	t.Parallel()
-	cfg := testConfig()
+	cfg := DefaultConfig()
 	cfg.IP = Rate{Limit: 1, Window: time.Hour}
 	cfg.Account = Rate{Limit: 1, Window: time.Hour}
 	cfg.Device = Rate{Limit: 1, Window: time.Hour}
@@ -333,7 +328,7 @@ func TestCancelDoesNotCount(t *testing.T) {
 
 func TestSucceedKeepsOtherAccounts(t *testing.T) {
 	t.Parallel()
-	cfg := testConfig()
+	cfg := DefaultConfig()
 	cfg.IP = Rate{Limit: 10, Window: time.Hour}
 	cfg.Account = Rate{Limit: 3, Window: time.Hour}
 	shared := ipOf("192.0.2.1")
@@ -374,6 +369,35 @@ func TestSucceedKeepsOtherAccounts(t *testing.T) {
 	})
 }
 
+// TestSucceedKeepsPendingAttempts: a reservation counts as a failure until
+// it is settled, so a sign-in that succeeds meanwhile forgives only the
+// failures already settled, in both the account and the device bucket.
+func TestSucceedKeepsPendingAttempts(t *testing.T) {
+	t.Parallel()
+	cookie := newDevice()
+	for name, attempt := range map[string]func(ip string) Attempt{
+		"account": func(ip string) Attempt { return Attempt{IP: ipOf(ip), Account: AccountKey("alice")} },
+		"device":  func(ip string) Attempt { return Attempt{IP: ipOf(ip), Account: AccountKey("alice"), Device: cookie} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			cfg := DefaultConfig()
+			cfg.Account = Rate{Limit: 3, Window: time.Hour}
+			cfg.Device = Rate{Limit: 3, Window: time.Hour}
+			l, _ := newTest(t, cfg)
+			admit(t, l, attempt("192.0.2.1")).Fail()
+			pending := admit(t, l, attempt("192.0.2.2"))
+			admit(t, l, attempt("192.0.2.3")).Succeed()
+			// Left: pending alone, so two more fit and the next is refused.
+			admit(t, l, attempt("192.0.2.4")).Fail()
+			admit(t, l, attempt("192.0.2.5")).Fail()
+			refuseIn(t, l, attempt("192.0.2.6"), name)
+			pending.Fail()
+			refuseIn(t, l, attempt("192.0.2.7"), name)
+		})
+	}
+}
+
 func TestIPv6Slash64(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -396,7 +420,7 @@ func TestIPv6Slash64(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			cfg := testConfig()
+			cfg := DefaultConfig()
 			cfg.IP = Rate{Limit: 1, Window: time.Hour}
 			cfg.Request = Rate{Limit: 1, Window: time.Hour}
 			cfg.IPv6Prefix = tc.prefix
@@ -460,7 +484,7 @@ func TestAccountKeys(t *testing.T) {
 	})
 	t.Run("a raw name counts on an account of its own", func(t *testing.T) {
 		t.Parallel()
-		cfg := testConfig()
+		cfg := DefaultConfig()
 		cfg.Account = Rate{Limit: 1, Window: time.Hour}
 		l, _ := newTest(t, cfg)
 		admit(t, l, Attempt{IP: ipOf("192.0.2.1"), Account: RawAccountKey("alice ")}).Fail()
@@ -491,6 +515,10 @@ func TestIdentityKey(t *testing.T) {
 		if IdentityKey("https://idp.example.com", "alice") == IdentityKey("https://other.example.com", "alice") {
 			t.Error("one subject at two issuers shares a key")
 		}
+		framed := string(binary.AppendUvarint(nil, uint64(len("https://idp.example.com")))) + "https://idp.example.com" + "alice"
+		if k := IdentityKey("https://idp.example.com", "alice"); AccountKey(framed) == k || RawAccountKey(framed) == k {
+			t.Error("an account key of the identity's framed bytes equals the identity's key")
+		}
 	})
 	t.Run("never a username's key", func(t *testing.T) {
 		t.Parallel()
@@ -503,7 +531,7 @@ func TestIdentityKey(t *testing.T) {
 	})
 	t.Run("counted apart from the username", func(t *testing.T) {
 		t.Parallel()
-		cfg := testConfig()
+		cfg := DefaultConfig()
 		cfg.Account = Rate{Limit: 1, Window: time.Hour}
 		l, _ := newTest(t, cfg)
 		admit(t, l, Attempt{IP: ipOf("192.0.2.1"), Account: IdentityKey("https://idp.example.com", "alice")}).Fail()
@@ -515,7 +543,7 @@ func TestIdentityKey(t *testing.T) {
 // TestLongNameCostsOneFixedEntry is not parallel: it reads the heap, which
 // a concurrent test's allocations would move.
 func TestLongNameCostsOneFixedEntry(t *testing.T) {
-	cfg := testConfig()
+	cfg := DefaultConfig()
 	l, _ := newTest(t, cfg)
 	const names, nameLen = 16, 1 << 20
 	var before, after runtime.MemStats
@@ -540,7 +568,7 @@ func TestLongNameCostsOneFixedEntry(t *testing.T) {
 
 func TestDeviceBucketIsolation(t *testing.T) {
 	t.Parallel()
-	cfg := testConfig()
+	cfg := DefaultConfig()
 	cfg.IP = Rate{Limit: 1000, Window: time.Hour}
 	cfg.Account = Rate{Limit: 3, Window: time.Hour}
 	cfg.Device = Rate{Limit: 3, Window: time.Hour}
@@ -612,7 +640,7 @@ func TestDeviceBucketIsolation(t *testing.T) {
 
 func TestEvictionKeepsTarget(t *testing.T) {
 	t.Parallel()
-	cfg := testConfig()
+	cfg := DefaultConfig()
 	cfg.IP = Rate{Limit: 1 << 20, Window: time.Hour}
 	cfg.Account = Rate{Limit: 100, Window: time.Hour}
 	cfg.MaxEntries = 50
@@ -698,7 +726,7 @@ func TestEvictionForgetsLeastRecent(t *testing.T) {
 
 func TestNewKeyNeverRefusedAtCapacity(t *testing.T) {
 	t.Parallel()
-	cfg := testConfig()
+	cfg := DefaultConfig()
 	cfg.IP = Rate{Limit: 1, Window: time.Hour}
 	cfg.Account = Rate{Limit: 1, Window: time.Hour}
 	cfg.Request = Rate{Limit: 1, Window: time.Hour}
@@ -736,7 +764,7 @@ func TestNewKeyNeverRefusedAtCapacity(t *testing.T) {
 
 func TestTouchRefreshesRecency(t *testing.T) {
 	t.Parallel()
-	cfg := testConfig()
+	cfg := DefaultConfig()
 	cfg.IP = Rate{Limit: 1 << 20, Window: time.Hour}
 	cfg.Account = Rate{Limit: 2, Window: time.Hour}
 	cfg.MaxEntries = 2
@@ -839,7 +867,7 @@ func checkKept[K comparable](t *testing.T, dim string, before, after dimState[K]
 
 func TestRefusedAttemptAddsNothing(t *testing.T) {
 	t.Parallel()
-	cfg := testConfig()
+	cfg := DefaultConfig()
 	cfg.IP = Rate{Limit: 1 << 20, Window: time.Hour}
 	cfg.Account = Rate{Limit: 1 << 20, Window: time.Hour}
 	cfg.Device = Rate{Limit: 1 << 20, Window: time.Hour}
@@ -902,7 +930,7 @@ func TestRetryAfterExact(t *testing.T) {
 	t.Parallel()
 	t.Run("the oldest live failure sets RetryAfter", func(t *testing.T) {
 		t.Parallel()
-		cfg := testConfig()
+		cfg := DefaultConfig()
 		cfg.IP = Rate{Limit: 3, Window: 15 * time.Minute}
 		l, clk := newTest(t, cfg)
 		a := Attempt{IP: ipOf("192.0.2.1")}
@@ -932,7 +960,7 @@ func TestRetryAfterExact(t *testing.T) {
 	})
 	t.Run("the longest wait names the dimension", func(t *testing.T) {
 		t.Parallel()
-		cfg := testConfig()
+		cfg := DefaultConfig()
 		cfg.IP = Rate{Limit: 1, Window: 10 * time.Minute}
 		cfg.Account = Rate{Limit: 1, Window: 50 * time.Minute}
 		l, _ := newTest(t, cfg)
@@ -953,7 +981,7 @@ func TestRetryAfterExact(t *testing.T) {
 
 func TestRequest(t *testing.T) {
 	t.Parallel()
-	cfg := testConfig()
+	cfg := DefaultConfig()
 	cfg.Request = Rate{Limit: 2, Window: time.Minute}
 	cfg.IP = Rate{Limit: 2, Window: time.Minute}
 	l, clk := newTest(t, cfg)
@@ -1008,7 +1036,7 @@ func TestRequest(t *testing.T) {
 func TestRequestConcurrentExact(t *testing.T) {
 	t.Parallel()
 	const limit, n, keys = 10, 500, 8
-	cfg := testConfig()
+	cfg := DefaultConfig()
 	cfg.Request = Rate{Limit: limit, Window: time.Hour}
 	l, _ := newTest(t, cfg)
 	// One race on one key interleaves too rarely to catch a lock split
@@ -1046,7 +1074,7 @@ func TestRequestConcurrentExact(t *testing.T) {
 
 func TestPrune(t *testing.T) {
 	t.Parallel()
-	cfg := testConfig()
+	cfg := DefaultConfig()
 	cfg.Device = Rate{Limit: 10, Window: 2 * time.Hour}
 	l, clk := newTest(t, cfg)
 	stale := Attempt{IP: ipOf("192.0.2.1"), Account: AccountKey("stale")}
@@ -1087,7 +1115,7 @@ func TestPrune(t *testing.T) {
 func TestPruneLoop(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		cfg := testConfig()
+		cfg := DefaultConfig()
 		cfg.IP = Rate{Limit: 10, Window: 30 * time.Second}
 		cfg.Prune = time.Minute
 		l, err := New(t.Context(), cfg)
@@ -1113,7 +1141,7 @@ func TestShutdown(t *testing.T) {
 	t.Parallel()
 	t.Run("waits and repeats", func(t *testing.T) {
 		t.Parallel()
-		l, err := New(t.Context(), testConfig())
+		l, err := New(t.Context(), DefaultConfig())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1131,7 +1159,7 @@ func TestShutdown(t *testing.T) {
 	t.Run("the New context stops the goroutine", func(t *testing.T) {
 		t.Parallel()
 		ctx, cancel := context.WithCancel(t.Context())
-		l, err := New(ctx, testConfig())
+		l, err := New(ctx, DefaultConfig())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1150,7 +1178,7 @@ func TestShutdown(t *testing.T) {
 				<-release
 				return time.Now()
 			}
-			cfg := testConfig()
+			cfg := DefaultConfig()
 			l, err := newLimiter(t.Context(), &cfg, now)
 			if err != nil {
 				t.Fatal(err)
@@ -1197,7 +1225,7 @@ func evictAtLimit(t *testing.T, l *Limiter) {
 }
 
 func evictionConfig(evicted func(Eviction)) Config {
-	cfg := testConfig()
+	cfg := DefaultConfig()
 	cfg.Evicted = evicted
 	cfg.MaxEntries = 1
 	cfg.Account = Rate{Limit: 1, Window: time.Hour}
@@ -1206,17 +1234,28 @@ func evictionConfig(evicted func(Eviction)) Config {
 
 func TestEvicted(t *testing.T) {
 	t.Parallel()
-	t.Run("a nil Evicted drops the report", func(t *testing.T) {
+	t.Run("each Prune tick reports, before Shutdown", func(t *testing.T) {
 		t.Parallel()
-		l, _ := newTest(t, evictionConfig(nil))
-		evictAtLimit(t, l)
-		l.tick()
-		l.mu.Lock()
-		left := l.account.evictedAtLimit
-		l.mu.Unlock()
-		if left != 0 {
-			t.Errorf("%d evictions still counted after a tick with no Evicted, want 0", left)
-		}
+		synctest.Test(t, func(t *testing.T) {
+			rec := &evictions{}
+			cfg := evictionConfig(rec.record)
+			cfg.Prune = time.Minute
+			l, err := New(t.Context(), cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for tick := range 2 {
+				evictAtLimit(t, l)
+				time.Sleep(time.Minute)
+				synctest.Wait()
+				if got, want := len(rec.all()), tick+1; got != want {
+					t.Fatalf("%d reports after %d Prune ticks, want %d", got, tick+1, want)
+				}
+			}
+			if err := l.Shutdown(t.Context()); err != nil {
+				t.Errorf("Shutdown: %v", err)
+			}
+		})
 	})
 	t.Run("Shutdown reports what the last tick did not", func(t *testing.T) {
 		t.Parallel()
@@ -1306,67 +1345,8 @@ func TestEvictedDoesNotBlockAdmission(t *testing.T) {
 	<-ticked
 }
 
-// TestWindowModel checks Attempt against a model of the sliding window:
-// admitted while fewer than Limit uncancelled entries are younger than
-// Window, refused with RetryAfter until the oldest of them ages out.
-func TestWindowModel(t *testing.T) {
-	t.Parallel()
-	rapid.Check(t, func(rt *rapid.T) {
-		limit := rapid.IntRange(1, 5).Draw(rt, "limit")
-		win := time.Duration(rapid.IntRange(1, 100).Draw(rt, "window")) * time.Second
-		cfg := testConfig()
-		cfg.IP = Rate{Limit: limit, Window: win}
-		clk := &testClock{at: t0}
-		l, err := newLimiter(t.Context(), &cfg, clk.now)
-		if err != nil {
-			rt.Fatal(err)
-		}
-		defer func() {
-			if err := l.Shutdown(t.Context()); err != nil {
-				rt.Errorf("Shutdown: %v", err)
-			}
-		}()
-		type held struct {
-			r  *Reservation
-			at time.Time
-		}
-		var live []held
-		a := Attempt{IP: ipOf("192.0.2.1")}
-		for i := range rapid.IntRange(1, 60).Draw(rt, "steps") {
-			clk.advance(time.Duration(rapid.IntRange(0, 2*int(win/time.Second)).Draw(rt, fmt.Sprintf("gap%d", i))) * time.Second)
-			now := clk.now()
-			kept := live[:0]
-			for _, h := range live {
-				if now.Before(h.at.Add(win)) {
-					kept = append(kept, h)
-				}
-			}
-			live = kept
-			if len(live) > 0 && rapid.Bool().Draw(rt, fmt.Sprintf("cancel%d", i)) {
-				live[0].r.Cancel()
-				live = live[1:]
-			}
-			r, err := l.Attempt(a)
-			if len(live) < limit {
-				if err != nil {
-					rt.Fatalf("step %d: refused with %d of %d live: %v", i, len(live), limit, err)
-				}
-				live = append(live, held{r, now})
-				continue
-			}
-			var ref *RefusedError
-			if !errors.As(err, &ref) {
-				rt.Fatalf("step %d: admitted with %d of %d live", i, len(live), limit)
-			}
-			if want := live[0].at.Add(win).Sub(now); ref.RetryAfter != want {
-				rt.Fatalf("step %d: RetryAfter %v, want %v", i, ref.RetryAfter, want)
-			}
-		}
-	})
-}
-
 func BenchmarkAttempt(b *testing.B) {
-	cfg := testConfig()
+	cfg := DefaultConfig()
 	cfg.IP = Rate{Limit: 1 << 30, Window: time.Hour}
 	l, err := New(b.Context(), cfg)
 	if err != nil {
@@ -1394,7 +1374,7 @@ func BenchmarkAttempt(b *testing.B) {
 
 func TestAttemptOmitIP(t *testing.T) {
 	t.Parallel()
-	cfg := testConfig()
+	cfg := DefaultConfig()
 	cfg.IP = Rate{Limit: 1, Window: time.Hour}
 	cfg.Account = Rate{Limit: 1, Window: time.Hour}
 	cfg.Device = Rate{Limit: 1, Window: time.Hour}
@@ -1463,7 +1443,7 @@ func TestUnknownIPSharesOneKey(t *testing.T) {
 	if unknown != (IP{}) {
 		t.Errorf("IPKey(zero Addr) = %+v, want the zero IP", unknown)
 	}
-	cfg := testConfig()
+	cfg := DefaultConfig()
 	cfg.IP = Rate{Limit: 1, Window: time.Hour}
 	cfg.Request = Rate{Limit: 1, Window: time.Hour}
 	l, _ := newTest(t, cfg)

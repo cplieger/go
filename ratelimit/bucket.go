@@ -13,9 +13,10 @@ type Bucket struct {
 	// full is when the bucket next holds burst tokens; a time before now
 	// means it is full. Each Take moves it one every later, so the bucket
 	// holds burst - ceil((full-now)/every) tokens.
-	full  time.Time
-	every time.Duration
-	span  time.Duration // burst * every, the most full may lead now by
+	full   time.Time
+	every  time.Duration
+	span   time.Duration // burst * every, the most full may lead now by
+	primed bool          // full holds a time: false until the first Take
 }
 
 // NewBucket returns a full Bucket of burst tokens that gains one token
@@ -31,10 +32,10 @@ func NewBucket(every time.Duration, burst int) *Bucket {
 // Take spends one token at now and reports whether there was one. A refused
 // Take spends nothing. now comes from the owner's clock, time.Now in use.
 func (b *Bucket) Take(now time.Time) bool {
-	if b.full.Before(now) {
-		b.full = now
+	if !b.primed || b.full.Before(now) {
+		b.full, b.primed = now, true
 	}
-	if b.full.Sub(now)+b.every > b.span {
+	if b.full.Sub(now) > b.span-b.every {
 		return false
 	}
 	b.full = b.full.Add(b.every)

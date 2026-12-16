@@ -4,8 +4,6 @@ import (
 	"math"
 	"testing"
 	"time"
-
-	"pgregory.net/rapid"
 )
 
 func TestBucket(t *testing.T) {
@@ -45,6 +43,19 @@ func TestBucket(t *testing.T) {
 			t.Errorf("%d takes after 100 everys idle, want %d", got, burst)
 		}
 	})
+	t.Run("the largest span refuses a second take", func(t *testing.T) {
+		t.Parallel()
+		b := NewBucket(time.Duration(math.MaxInt64/2+1), 1)
+		if !b.Take(t0) || b.Take(t0) {
+			t.Error("a one-token bucket of the largest every did not give exactly one take")
+		}
+	})
+	t.Run("a clock before the zero Time starts full", func(t *testing.T) {
+		t.Parallel()
+		if !NewBucket(every, burst).Take(time.Time{}.Add(-time.Hour)) {
+			t.Error("the first take before the zero Time was refused")
+		}
+	})
 	t.Run("a refused take spends nothing", func(t *testing.T) {
 		t.Parallel()
 		b := NewBucket(every, 1)
@@ -80,31 +91,4 @@ func TestNewBucketPanics(t *testing.T) {
 			NewBucket(args.every, args.burst)
 		})
 	}
-}
-
-// TestBucketModel checks Take against the token-count statement of a
-// bucket: the tokens grow by elapsed/every since the last take, capped at
-// burst, and a take needs one whole token. The model counts in nanoseconds
-// of credit, every nanoseconds to a token, so it is exact.
-func TestBucketModel(t *testing.T) {
-	t.Parallel()
-	rapid.Check(t, func(rt *rapid.T) {
-		every := time.Duration(rapid.Int64Range(1, 1000).Draw(rt, "every"))
-		burst := rapid.IntRange(1, 8).Draw(rt, "burst")
-		b := NewBucket(every, burst)
-		credit, ceiling := time.Duration(burst)*every, time.Duration(burst)*every
-		now := t0
-		for i := range rapid.IntRange(1, 100).Draw(rt, "steps") {
-			gap := time.Duration(rapid.Int64Range(0, 3*int64(every)).Draw(rt, "gap"))
-			now = now.Add(gap)
-			credit = min(credit+gap, ceiling)
-			want := credit >= every
-			if want {
-				credit -= every
-			}
-			if got := b.Take(now); got != want {
-				rt.Fatalf("step %d: Take = %v, want %v (credit %v of %v)", i, got, want, credit, ceiling)
-			}
-		}
-	})
 }
