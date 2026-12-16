@@ -16,9 +16,12 @@ func (t *Table) Path(ep *Endpoint) string {
 	return t.Prefix + ep.Path
 }
 
+// wellKnown holds a /.well-known/ row to one literal suffix segment and the
+// Public class. A path the gates refuse is left to shape, whose error does not
+// quote it.
 func (c *tableChecker) wellKnown(ep *Endpoint, at string) {
 	suffix, ok := strings.CutPrefix(ep.Path, wellKnownRoot)
-	if !ok {
+	if !ok || gatesRefusePath(ep.Path) {
 		return
 	}
 	if strings.Contains(suffix, "/") || !isLiteralSegment(suffix) {
@@ -31,10 +34,11 @@ func (c *tableChecker) wellKnown(ep *Endpoint, at string) {
 
 // wellKnownOnce refuses two rows declaring one /.well-known/ suffix, whatever
 // their methods or sources, since each suffix names one registered resource.
+// A path the gates refuse is shape's to report.
 func (c *tableChecker) wellKnownOnce(refs []*Endpoint) {
 	by := map[string]*Endpoint{}
 	for _, ep := range refs {
-		if !isWellKnown(ep.Path) {
+		if !isWellKnown(ep.Path) || gatesRefusePath(ep.Path) {
 			continue
 		}
 		if prev := by[ep.Path]; prev != nil {

@@ -447,8 +447,10 @@ const (
 
 // Derive refuses a segment the listener's gates refuse wherever a route is
 // built from text: the Prefix, an app row's path, a mounted adapter row's
-// path and a /.well-known/ suffix. Its error never holds the segment, and a
-// percent-encoded "%" before "2F" is literal text the gates pass.
+// path and a /.well-known/ suffix. Its error never holds the segment, even
+// where the path breaks another rule whose error quotes it, nor reports a
+// wildcard problem the path does not have; a percent-encoded "%" before "2F"
+// is literal text the gates pass.
 func TestDeriveRefusesSegmentsTheGatesRefuse(t *testing.T) {
 	for name, tc := range map[string]struct {
 		edit func(*httpwire.Table)
@@ -464,6 +466,16 @@ func TestDeriveRefusesSegmentsTheGatesRefuse(t *testing.T) {
 		"well-known suffix": {addRow(httpwire.Endpoint{
 			Name: "meta.dots", Method: http.MethodGet, Path: "/.well-known/v%2F1", Access: httpwire.Access{Class: httpwire.Public},
 		}), `row "meta.dots": ` + pathGatesRule},
+		"prefix with a trailing slash":  {func(tb *httpwire.Table) { tb.Prefix = "/v%2F1/" }, prefixGatesRule},
+		"row after a malformed segment": {edit("jobs.all", func(e *httpwire.Endpoint) { e.Path = "/jo bs/v%2F1" }), `row "jobs.all": ` + pathGatesRule},
+		"row with no leading slash":     {edit("jobs.all", func(e *httpwire.Endpoint) { e.Path = "jobs/v%2F1" }), `row "jobs.all": ` + pathGatesRule},
+		"row with a wildcard":           {edit("jobs.get", func(e *httpwire.Endpoint) { e.Path = "/jobs/v%2F1/{id}" }), `row "jobs.get": ` + pathGatesRule},
+		"well-known suffix and a second segment": {addRow(httpwire.Endpoint{
+			Name: "meta.dots", Method: http.MethodGet, Path: "/.well-known/v%2F1/x", Access: httpwire.Access{Class: httpwire.Public},
+		}), `row "meta.dots": ` + pathGatesRule},
+		"well-known row not Public": {addRow(httpwire.Endpoint{
+			Name: "meta.dots", Method: http.MethodGet, Path: "/.well-known/v%2F1", Access: httpwire.Access{Class: httpwire.Session},
+		}), `row "meta.dots": ` + pathGatesRule},
 	} {
 		t.Run(name, func(t *testing.T) {
 			tb := fixtureTable(t)
@@ -477,6 +489,9 @@ func TestDeriveRefusesSegmentsTheGatesRefuse(t *testing.T) {
 			}
 			if strings.Contains(err.Error(), "v%2F1") {
 				t.Errorf("error %q names the refused segment", err)
+			}
+			if strings.Contains(err.Error(), "wildcard") {
+				t.Errorf("error %q reports a wildcard problem the path does not have", err)
 			}
 		})
 	}
