@@ -48,8 +48,17 @@ func TestStopAndDeadlineAgree(t *testing.T) {
 				} else {
 					q.Cancel(v.ID)
 				}
-				if got := context.Cause(b.ctx("job")); got != tc.ctxCause {
+				synctest.Wait() // a deadline that won ends the context through its own timer
+				jctx := b.ctx("job")
+				if got := context.Cause(jctx); got != tc.ctxCause {
 					t.Errorf("the held body's context cause = %v, want %v", got, tc.ctxCause)
+				}
+				wantErr := context.Canceled
+				if tc.ctxCause == admit.ErrTimeout {
+					wantErr = context.DeadlineExceeded
+				}
+				if got := jctx.Err(); got != wantErr {
+					t.Errorf("the held body's ctx.Err() = %v, want %v", got, wantErr)
 				}
 				b.release["job"] <- nil
 				got := wait(t, q, v.ID)
@@ -270,13 +279,25 @@ func TestPublishAfterRunReturns(t *testing.T) {
 // TestSnapshotKeepsReservationOrder pins Snapshot's run order when jobs
 // are published in the reverse of their reservations.
 func TestSnapshotKeepsReservationOrder(t *testing.T) {
-	q := newQueue(t, admit.Config[string]{Run: newBodies().run})
+	s := &sink{}
+	q := newQueue(t, admit.Config[string]{Run: newBodies().run, Moved: s.moved})
 	first, second := reserve(t, q, "first"), reserve(t, q, "second")
 	if active, queued, _ := q.Snapshot(); active != nil || len(queued) != 0 {
 		t.Errorf("Snapshot with only reservations = %v %v, want none", active, queued)
 	}
+	q.Touch(first) // a reservation: no view
 	q.Publish(second)
 	q.Publish(first)
+	q.Touch(second)
+	s.mu.Lock()
+	var got []string
+	for _, v := range s.views {
+		got = append(got, v.Job+" "+stateName(v.State))
+	}
+	s.mu.Unlock()
+	if want := []string{"second queued", "first queued", "second queued"}; !slices.Equal(got, want) {
+		t.Errorf("views %v, want %v", got, want)
+	}
 	active, queued, _ := q.Snapshot()
 	if active == nil || active.ID != first || len(queued) != 2 || queued[0].ID != first || queued[1].ID != second {
 		t.Errorf("Snapshot = %v %v, want first then second", active, queued)

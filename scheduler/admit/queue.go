@@ -395,14 +395,10 @@ func (q *Queue[J]) Cancel(id ID) bool {
 // stopLocked is the one place a running job's stop is decided. It ends the
 // job's context and records cause only when that cancel is what ended it:
 // a cause recorded first wins, and so does the deadline once it has come,
-// even before its timer ends the context, so the body and the job's view
-// always agree on the winner.
+// whose own timer then ends the context with context.DeadlineExceeded and
+// ErrTimeout, so the body and the job's view agree on the winner.
 func (q *Queue[J]) stopLocked(e *entry[J], cause Cause) {
-	if e.view.Cause != 0 || e.ctx == nil {
-		return
-	}
-	if e.timedOut() {
-		e.cancel(ErrTimeout)
+	if e.view.Cause != 0 || e.ctx == nil || e.timedOut() {
 		return
 	}
 	e.cancel(context.Canceled)

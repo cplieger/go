@@ -151,8 +151,8 @@ func (q *Queue[J]) startRunLocked(e *entry[J], base context.Context) {
 }
 
 // serve runs e's body and ends e. Its last look under the lock before the
-// body is the start commitment: a cause, or a Timeout that already ended the
-// job's context, skips the body. A cancel can still land after it, before
+// body is the start commitment: a cause, or a deadline the clock has
+// reached, even with its timer still pending, skips the body. A cancel can still land after it, before
 // the body's first step. A panic out of the body takes abandon's path, and
 // the panic goes on.
 func (q *Queue[J]) serve(e *entry[J]) {
