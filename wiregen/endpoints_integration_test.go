@@ -58,9 +58,9 @@ const rows: Readonly<Record<string, GeneratedEndpoint<unknown>>> = ENDPOINTS;
 const last = () => recorded[recorded.length - 1];
 
 respondWith((spec) => marked(json(spec.path.startsWith("/api/items/") && spec.method === "GET"
-  ? { status: 200, body: { id: "a/b", name: "n" } }
+  ? { status: 200, body: { id: "a?b", name: "n" } }
   : { status: 200, body: [{ id: "1", name: "x" }] })));
-log("getItem", await getItem({ id: "a/b" }, { timeoutMs: 5000 }));
+log("getItem", await getItem({ id: "a?b" }, { timeoutMs: 5000 }));
 log("getItem.spec", owned(last()));
 log("getItem.added", owned({ ...last(), later: 1 }));
 log("getItem.removed", owned({ ...last(), raw: true }));
@@ -190,10 +190,10 @@ func TestClientAgainstTransport(t *testing.T) {
 	// the catalog's no_effect and pre_lookup codes in union order.
 	codes, flags := specCodes(t, r.Table)
 	want := strings.Join([]string{
-		`getItem {"ok":true,"status":200,"data":{"id":"a/b","name":"n"},"headers":{}}`,
-		`getItem.spec {"method":"GET","path":"/api/items/a%2Fb","operation":"get.item","route":"GET /api/items/{id}","answers":{"200":{"body":"json"}}` + flags("get.item") + `}`,
-		`getItem.added {"method":"GET","path":"/api/items/a%2Fb","operation":"get.item","route":"GET /api/items/{id}","answers":{"200":{"body":"json"}}` + flags("get.item") + `}`,
-		`getItem.removed {"method":"GET","path":"/api/items/a%2Fb","operation":"get.item","route":"GET /api/items/{id}","answers":{"200":{"body":"json"}}` + flags("get.item") + `,"raw":true}`,
+		`getItem {"ok":true,"status":200,"data":{"id":"a?b","name":"n"},"headers":{}}`,
+		`getItem.spec {"method":"GET","path":"/api/items/a%3Fb","operation":"get.item","route":"GET /api/items/{id}","answers":{"200":{"body":"json"}}` + flags("get.item") + `}`,
+		`getItem.added {"method":"GET","path":"/api/items/a%3Fb","operation":"get.item","route":"GET /api/items/{id}","answers":{"200":{"body":"json"}}` + flags("get.item") + `}`,
+		`getItem.removed {"method":"GET","path":"/api/items/a%3Fb","operation":"get.item","route":"GET /api/items/{id}","answers":{"200":{"body":"json"}}` + flags("get.item") + `,"raw":true}`,
 		`getItem.opts {"timeoutMs":5000}`,
 		`listItems {"ok":true,"status":200,"data":[{"id":"1","name":"x"}],"headers":{}}`,
 		`listItems.spec {"method":"GET","path":"/api/items?kind=movie&limit=5","operation":"list.items","route":"GET /api/items","answers":{"200":{"body":"json"}}` + flags("list.items") + `}`,
@@ -389,7 +389,7 @@ const specShapeMain = `import {
 
 console.log(JSON.stringify({
   "notes.list": notesListEndpoint.request({ limit: 2 }),
-  "notes.read": notesReadEndpoint.request({ id: "n/1" }),
+  "notes.read": notesReadEndpoint.request({ id: "n?1" }),
   "notes.save": notesSaveEndpoint.request({ id: "n1", body: { text: "t" }, ifMatch: "0000000000000000.1" }),
   "notes.delete": notesDeleteEndpoint.request({ id: "n1" }),
   "notes.recent": notesRecentEndpoint.request(),
@@ -447,7 +447,7 @@ func TestEndpointSpecShape(t *testing.T) {
 	bytes200 := func(types string) string { return `{"200": {"body": "bytes", "types": ` + types + `}}` }
 	want := map[string]string{
 		"notes.list":     `{"method": "GET", "path": "/api/notes?limit=2", "answers": ` + json200 + `}`,
-		"notes.read":     `{"method": "GET", "path": "/api/notes/n%2F1", "answers": ` + json200 + `}`,
+		"notes.read":     `{"method": "GET", "path": "/api/notes/n%3F1", "answers": ` + json200 + `}`,
 		"notes.save":     `{"method": "PUT", "path": "/api/notes/n1", "headers": {"If-Match": "\"0000000000000000.1\""}, "body": {"kind": "json", "value": {"text": "t"}}, "answers": ` + json200 + `}`,
 		"notes.delete":   `{"method": "DELETE", "path": "/api/notes/n1", "answers": {"204": {"body": "none"}}}`,
 		"notes.recent":   `{"method": "GET", "path": "/api/recent", "answers": {"200": {"body": "json"}, "204": {"body": "none"}}}`,

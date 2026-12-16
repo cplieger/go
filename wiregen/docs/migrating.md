@@ -2,6 +2,12 @@
 
 Each breaking release of wiregen v3 lists here what to change before upgrading to it, newest first, in three parts: your source, the wire, and stored state. An additive release lists what it lets you do. To see the steps between two pins, run `git diff wiregen/v3.0.0-dev.<old>..wiregen/v3.0.0-dev.<new> -- wiregen/docs/migrating.md`.
 
+## A path argument holding / or \ is refused locally
+
+### Client
+
+1. A path argument holding `/` or `\` is refused locally as an invalid argument: the descriptor's `request()` answers `undefined` and the call answers `invalid` with nothing sent. It previously reached the listener and got `400 non_canonical_path`. A caller that matched that code for such a value matches `invalid` instead. Literal `%2F` text is still escaped and sent.
+
 ## Every row lists non_canonical_path
 
 Take httpwire's own steps for this change, "Every row lists non_canonical_path" in its `docs/migrating.md`, first.

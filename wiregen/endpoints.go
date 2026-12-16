@@ -664,9 +664,11 @@ func (g *generator) generateClient(w *strings.Builder, args map[string]*endpoint
 	if st.segments {
 		// WHATWG URL parsing drops a "." segment and pops a ".." one, and an
 		// empty segment routes to another path: none can name the argument.
-		// encodeURIComponent throws on a lone surrogate (ECMA-262 Encode).
+		// A "/" or "\" is encoded as %2F or %5C, which the listener's gates
+		// refuse in front of every route. encodeURIComponent throws on a
+		// lone surrogate (ECMA-262 Encode).
 		w.WriteString("function unsafeSegment(v: string): boolean {\n")
-		w.WriteString("  return v === \"\" || v === \".\" || v === \"..\" || /\\p{Cs}/u.test(v);\n")
+		w.WriteString("  return v === \"\" || v === \".\" || v === \"..\" || v.includes(\"/\") || v.includes(\"\\\\\") || /\\p{Cs}/u.test(v);\n")
 		w.WriteString("}\n\n")
 	}
 	if st.blob {

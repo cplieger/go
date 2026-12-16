@@ -24,7 +24,7 @@ function buildSpec<S>(build: () => S): S | undefined {
 }
 
 function unsafeSegment(v: string): boolean {
-  return v === "" || v === "." || v === ".." || /\p{Cs}/u.test(v);
+  return v === "" || v === "." || v === ".." || v.includes("/") || v.includes("\\") || /\p{Cs}/u.test(v);
 }
 
 function decodeBlob(v: unknown): globalThis.Blob {

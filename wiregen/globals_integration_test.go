@@ -164,12 +164,12 @@ func TestGenerated_typeNamedAfterAGlobal(t *testing.T) {
 	)
 	out := runHTTPWireTS(t, r, map[string]string{"api-client.ts": transportTS(t), "main.ts": `import { json, marked, respondWith } from "./api-client.js";
 import { getItem, startJob } from "./client.gen.js";
-respondWith((spec) => marked(json(spec.method === "GET" ? { status: 200, body: { id: "a/b", name: "n" } } : { status: 202, body: { id: "j" } })));
-console.log("getItem " + JSON.stringify(await getItem({ id: "a/b" })));
+respondWith((spec) => marked(json(spec.method === "GET" ? { status: 200, body: { id: "a?b", name: "n" } } : { status: 202, body: { id: "j" } })));
+console.log("getItem " + JSON.stringify(await getItem({ id: "a?b" })));
 console.log("startJob " + JSON.stringify(await startJob({ body: { item: "a" } })));
 `})
 	for _, want := range []string{
-		`getItem {"ok":true,"status":200,"data":{"id":"a/b","name":"n"},"headers":{}}`,
+		`getItem {"ok":true,"status":200,"data":{"id":"a?b","name":"n"},"headers":{}}`,
 		`startJob {"ok":true,"status":202,"data":{"id":"j"},"headers":{}}`,
 	} {
 		if !strings.Contains(out, want) {

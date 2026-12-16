@@ -32,9 +32,11 @@ const signIn = sessionSignInEndpoint.request({ body: { name: "n" } })!;
 const cases: [string, Parameters<typeof clientRequest>[0]][] = [
   ["a read", read],
   ["a query", notesListEndpoint.request({ limit: 2 })!],
-  ["an encoded slash in an argument", notesReadEndpoint.request({ id: "a/b" })!],
+  ["a literal %2F in an argument", notesReadEndpoint.request({ id: "a%2Fb" })!],
   ["a write", signIn],
   ["the HEAD of a GET row", { ...read, method: "HEAD", answers: { 200: { body: "none" } } }],
+  ["a slash in an argument", notesReadEndpoint.request({ id: "a/b" })],
+  ["a backslash in an argument", notesReadEndpoint.request({ id: "a\\b" })],
   ["a dot-segment path", { ...read, path: "/api/notes/x/../../files/a.txt" }],
   ["an encoded dot-segment path", { ...read, path: "/api/notes/%2E%2e/files/a.txt" }],
   ["another row's route", { ...file, route: read.route }],
@@ -81,7 +83,9 @@ const sends = (): number => sent;
 // sends a spec only when its method and the path as URL parsing resolves it,
 // dot segments included, match that route (a HEAD its GET row's), and
 // answers invalid with nothing sent otherwise (WHATWG URL's path parser
-// for the dot segments).
+// for the dot segments). A path argument holding "/" or "\" has no spec,
+// since the gates refuse its encoding, while the literal text "%2F" is
+// escaped and sent.
 func TestSpecRoute(t *testing.T) {
 	d := derivedTable(t, withRowsNamed("notes.list", "notes.save", "notes.delete", "notes.recent", "jobs.import", "notes.import",
 		"archive.export", "keys.rotate", "session.sign_in", "session.callback", "session.ticket", "document.api_catalog"))
@@ -97,9 +101,9 @@ func TestSpecRoute(t *testing.T) {
 		}
 		want[ep.Name] = ep.Method + " " + path
 	}
-	sent := []string{"a read", "a query", "an encoded slash in an argument", "a write", "the HEAD of a GET row"}
+	sent := []string{"a read", "a query", "a literal %2F in an argument", "a write", "the HEAD of a GET row"}
 	invalid := []string{
-		"a dot-segment path", "an encoded dot-segment path", "another row's route", "another row's path",
+		"a slash in an argument", "a backslash in an argument", "a dot-segment path", "an encoded dot-segment path", "another row's route", "another row's path",
 		"a method its route does not name", "a HEAD on a write's route", "an empty argument segment", "an extra segment",
 		"a path off the origin", "a path with userinfo", "no route", "a route without a path",
 	}
