@@ -12,7 +12,9 @@ import (
 
 // routeMain prints every ENDPOINTS row's spec route, then sends each case
 // through clientRequest and prints whether it went out ("sent") or was
-// refused before sending ("invalid"), and last how many requests went out.
+// refused before sending ("invalid"), then how many requests went out, and
+// last the spec path of a literal "%2F" argument and the specs of a "/" and
+// a "\" one.
 // It follows a per-transport prelude defining sends().
 const routeMain = `import { ENDPOINTS, filesGetEndpoint, notesListEndpoint, notesReadEndpoint, sessionSignInEndpoint } from "./client.gen.ts";
 
@@ -56,6 +58,11 @@ for (const [name, spec] of cases) {
   console.log(name, !r.ok && r.failure === "invalid" ? "invalid" : "sent");
 }
 console.log(sends() - before);
+console.log(JSON.stringify([
+  notesReadEndpoint.request({ id: "a%2Fb" })?.path ?? null,
+  notesReadEndpoint.request({ id: "a/b" }) ?? null,
+  notesReadEndpoint.request({ id: "a\\b" }) ?? null,
+]));
 `
 
 // routePreludes set up each testdata transport for routeMain, answering
@@ -85,7 +92,7 @@ const sends = (): number => sent;
 // answers invalid with nothing sent otherwise (WHATWG URL's path parser
 // for the dot segments). A path argument holding "/" or "\" has no spec,
 // since the gates refuse its encoding, while the literal text "%2F" is
-// escaped and sent.
+// escaped to "%252F" and sent.
 func TestSpecRoute(t *testing.T) {
 	d := derivedTable(t, withRowsNamed("notes.list", "notes.save", "notes.delete", "notes.recent", "jobs.import", "notes.import",
 		"archive.export", "keys.rotate", "session.sign_in", "session.callback", "session.ticket", "document.api_catalog"))
@@ -114,7 +121,7 @@ func TestSpecRoute(t *testing.T) {
 	for _, c := range invalid {
 		lines = append(lines, c+" invalid")
 	}
-	lines = append(lines, "5")
+	lines = append(lines, "5", `["/api/notes/a%252Fb",null,null]`)
 	for _, transport := range transportFiles {
 		t.Run(transport, func(t *testing.T) {
 			_, out := transportClient(t, tableRegistry(t, d), transport, routePreludes[transport]+routeMain)

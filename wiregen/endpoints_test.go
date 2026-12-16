@@ -192,8 +192,8 @@ func TestTSNameSnake(t *testing.T) {
 }
 
 // TestNumberPathArgumentUnchecked: a number's string form is never "", "."
-// or ".." (ECMA-262 Number::toString), so a number placeholder adds no
-// refusal and request() always answers a spec.
+// or "..", and holds no "/" or "\" (ECMA-262 Number::toString), so a number
+// placeholder adds no refusal and request() always answers a spec.
 func TestNumberPathArgumentUnchecked(t *testing.T) {
 	e := get("users.read", "/api/users/{key}")
 	e.Params, e.Response = typ[client.RequiredQuery](), typ[client.Item]()
