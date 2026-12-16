@@ -44,8 +44,9 @@ type Status struct {
 	// verdict is read without mu, so a reader never waits on a writer.
 	verdict atomic.Pointer[verdict]
 	// lines holds the lines the call under mu notes; locked hands them to
-	// that call, which writes them once mu is released.
-	lines    []slog.Record
+	// that call, which writes them once mu is released. A pointer keeps
+	// Status comparable, as it was in v2.0.1.
+	lines    *[]slog.Record
 	mu       sync.Mutex
 	draining bool
 }
@@ -178,7 +179,10 @@ func (s *Status) locked(f func()) []slog.Record {
 		s.mu.Unlock()
 	}()
 	f()
-	return s.lines
+	if s.lines == nil {
+		return nil
+	}
+	return *s.lines
 }
 
 // logChange notes the line for a change of verdict. The healthy line
@@ -205,7 +209,10 @@ func (s *Status) note(level slog.Level, msg string, attrs ...any) {
 	runtime.Callers(2, pcs[:])
 	r := slog.NewRecord(now(), level, msg, pcs[0])
 	r.Add(attrs...)
-	s.lines = append(s.lines, r)
+	if s.lines == nil {
+		s.lines = new([]slog.Record)
+	}
+	*s.lines = append(*s.lines, r)
 }
 
 // emit hands lines in order to the handler of the logger in effect at each
