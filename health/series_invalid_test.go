@@ -63,12 +63,12 @@ func TestSeriesInvalidIDWarnsOncePerCall(t *testing.T) {
 	configured := map[string][]string{"connection": {"Owner/tok3n-one", "Owner/tok3n-two"}}
 	active := []Condition{{Code: "connection_failing", ID: "Owner/tok3n-three"}}
 
-	invalidCodes.Series(active, configured)
-	if n := invalidWarns(buf.String(), "connection_failing"); n != 1 {
-		t.Fatalf("after one call with three invalid ids: %d WARNs, want 1:\n%s", n, buf)
-	}
-	invalidCodes.Series(active, configured)
-	if n := invalidWarns(buf.String(), "connection_failing"); n != 2 {
-		t.Errorf("after a second call: %d WARNs, want 2:\n%s", n, buf)
+	for call := range 2 {
+		buf.Reset()
+		invalidCodes.Series(active, configured)
+		lines := strings.Split(strings.TrimSuffix(buf.String(), "\n"), "\n")
+		if len(lines) != 1 || !strings.HasSuffix(lines[0], " level=WARN msg=health.series.invalid_id code=connection_failing") {
+			t.Errorf("call %d logged %q, want one WARN with code=connection_failing alone", call+1, buf)
+		}
 	}
 }

@@ -14,16 +14,13 @@ type Series struct {
 }
 
 // Series turns the derived conditions into the family's series, every code
-// seeded. A code with no Subject yields the one series id "", which an
-// active condition of that code sets whatever its ID. A code with a
-// Subject yields one series for each id in configured[Subject], so a
-// configured instance sits at 0 and its series goes when the instance does.
-// An active condition is emitted active even when its id is not configured;
-// one whose code is not in the list is dropped. An id that is not a ValidID,
-// configured or active, is emitted as the id "invalid", and each call logs
-// health.series.invalid_id at WARN once for each code that had one, naming
-// the code and never the id. The result is sorted by code, then id, one entry
-// per pair, active if any condition for it is.
+// seeded: a code with no Subject as the one id "", whatever ID its active
+// conditions carry, and a code with one as each id in configured[Subject].
+// An active condition is emitted even when its id is not configured; one of
+// a code not in the list is dropped. On a code with a Subject, an id that is
+// not a ValidID becomes "invalid", and each call logs health.series.invalid_id
+// at WARN once for each such code, never with the id. The result is sorted by
+// code, then id, one entry per pair, active if any condition for it is.
 func (cs Codes) Series(active []Condition, configured map[string][]string) []Series {
 	state := make(map[Series]bool)
 	subject := make(map[string]string, len(cs))
@@ -76,8 +73,6 @@ func (s *seriesIDs) of(code, id string) string {
 	return invalidID
 }
 
-// warn logs eventInvalidID once for each code that had an invalid id, in
-// the order the codes first had one, naming the code and never the id.
 func (s *seriesIDs) warn() {
 	for _, code := range s.invalid {
 		slog.Warn(eventInvalidID, "code", code)

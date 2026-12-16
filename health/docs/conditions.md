@@ -160,7 +160,7 @@ Its errors name the code and the fact, never an `id` or a fact's value. A produc
 - A code with a subject yields one series per id your read lists as configured for that subject. So a configured item's series sits at 0, and disappears when the item goes. With no configured id and no active condition, the code yields no series.
 - An active condition is emitted at 1, even when its id is not configured.
 - A condition whose code is not in the list is dropped.
-- An id that is not a `ValidID`, configured or active, is emitted as the id `invalid`, and the call logs `health.series.invalid_id` at WARN once for each code that had one, with the attribute `code` and never the id. `Check` in your tests catches such an id first.
+- On a code with a subject, an id that is not a `ValidID`, configured or active, is emitted as the id `invalid`, and the call logs `health.series.invalid_id` at WARN once for each code that had one, with the attribute `code` and never the id. `Check` in your tests catches such an id in a derived condition, and `ValidID` at your setting's read catches it in a configured one.
 
 The result is sorted by code, then id, with one entry per pair. Prometheus drops a label whose value is empty, so a code with no subject shows no `id` label on the page.
 
