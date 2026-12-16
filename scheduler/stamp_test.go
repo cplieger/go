@@ -78,6 +78,7 @@ func TestStampLastMalformed(t *testing.T) {
 		{name: "unknown_outcome", content: "2026-09-02T12:00:00Z done\n"},
 		{name: "extra_field", content: "2026-09-02T12:00:00Z ok trailing-junk\n"},
 		{name: "bad_time", content: "yesterday ok\n"},
+		{name: "valid_prefix_past_the_cap", content: "2026-09-02T12:00:00Z ok\n" + strings.Repeat(" ", stampMaxBytes)},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

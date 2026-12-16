@@ -52,9 +52,9 @@ func (l *Lock) Unlock() {
 }
 
 // ReadHolder reads the acquisition timestamp the current holder recorded in the
-// lock file. known is false when the timestamp could not be read — the holder
-// had not written it yet, the line was torn mid-write, or the file is
-// absent — in which case since is the zero time. The value is
+// lock file. known is false, and since the zero time, when it could not be
+// read: the holder had not written it yet, the line was torn mid-write, the
+// file is longer than a holder line, or the file is absent. The value is
 // observability-only (a contender reporting how long the holder has run) and
 // never affects locking correctness; it is meaningful only while the lock is
 // actually held.
@@ -65,9 +65,9 @@ func ReadHolder(path string) (since time.Time, known bool) {
 	}
 	defer func() { _ = f.Close() }()
 
-	buf := make([]byte, 64)
+	buf := make([]byte, holderMaxBytes+1)
 	n, rerr := f.ReadAt(buf, 0)
-	if rerr != nil && !errors.Is(rerr, io.EOF) {
+	if (rerr != nil && !errors.Is(rerr, io.EOF)) || n > holderMaxBytes {
 		return time.Time{}, false
 	}
 	t, perr := time.Parse(time.RFC3339Nano, strings.TrimSpace(string(buf[:n])))
@@ -76,6 +76,10 @@ func ReadHolder(path string) (since time.Time, known bool) {
 	}
 	return t, true
 }
+
+// holderMaxBytes bounds a holder line; a longer file is not one writeHolder
+// wrote, so its prefix is never parsed.
+const holderMaxBytes = 64
 
 // writeHolder records the current UTC time as the lock-acquisition timestamp.
 // Best-effort: a failure only degrades the holder age a later contender can
