@@ -77,12 +77,12 @@ func markSlot(r *http.Request) { markOf(r).set(stageSlot) }
 // lookup may still run.
 func markRan(r *http.Request) { markOf(r).set(stageRan) }
 
-// strip answers a copy of r without the credentials the platform and the
-// table's schemes carry: no Cookie line, no Authorization or
-// Proxy-Authorization, no table scheme's header, and no form or replayable
-// body a middleware left, so identity comes only from PrincipalOf. Every
-// cookie goes, not only the schemes': apps on one host share cookies
-// across ports (RFC 6265 section 8.5).
+// strip answers a copy of r with these fields cleared: every Cookie line,
+// Authorization, Proxy-Authorization, each table header scheme's header,
+// and a form or replayable body a middleware left, so the handler reads
+// identity from PrincipalOf. Every cookie goes, not only the schemes':
+// apps on one host share cookies across ports (RFC 6265 section 8.5). The
+// rest stays, the connection's TLS state included.
 func (a *API) strip(r *http.Request) *http.Request {
 	r = r.Clone(r.Context())
 	for _, name := range []string{"Cookie", headerAuthorization, "Proxy-Authorization"} {

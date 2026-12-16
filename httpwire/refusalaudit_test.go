@@ -1,6 +1,7 @@
 package httpwire_test
 
 import (
+	"cmp"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -194,8 +195,9 @@ func TestTheAuditorReadsOnlyTheProjectedRequest(t *testing.T) {
 	r.Response = &http.Response{Header: http.Header{"Set-Cookie": {"sid=t6"}}}
 	r = withClientCertificate(r)
 	r.TLS.ServerName = "ticket.example"
+	r.RemoteAddr, r.Close, r.TransferEncoding = "198.51.100.7:4321", true, []string{"chunked"}
 	c.mustBuild(t).ServeHTTP(rec, r)
-	want := []refusalCall{{row: "jobs.get", code: codeNotOwned, kind: httpwire.ShapeSession}}
+	want := []refusalCall{{row: "jobs.get", code: codeNotOwned, kind: httpwire.ShapeSession, method: http.MethodGet, remote: "198.51.100.7:4321"}}
 	if rec.Code != http.StatusForbidden || !slices.EqualFunc(*calls, want, equalCall) {
 		t.Fatalf("answered %d %s; Refused saw %+v, want %+v", rec.Code, rec.Body, *calls, want)
 	}
@@ -506,17 +508,14 @@ func TestTheAuditorsCopyIsItsOwn(t *testing.T) {
 }
 
 // equalCall compares a call with the one wanted: its row, code, principal
-// and, when wanted, message, on a request holding the method and the
-// client's address and nothing beyond the projection, before the answer's
-// status went out.
+// and, when wanted, message, method and socket peer (httptest's by
+// default), on a request holding nothing beyond the projection, before the
+// answer's status went out.
 func equalCall(got, want refusalCall) bool {
 	return got.row == want.row && got.code == want.code && got.kind == want.kind &&
-		(want.message == "" || got.message == want.message) && got.method != "" && got.remote == remoteAddr &&
-		len(got.extra) == 0 && !got.sent
+		(want.message == "" || got.message == want.message) && (got.method == want.method || want.method == "" && got.method != "") &&
+		got.remote == cmp.Or(want.remote, "192.0.2.1:1234") && len(got.extra) == 0 && !got.sent
 }
-
-// remoteAddr is httptest.NewRequest's client address.
-const remoteAddr = "192.0.2.1:1234"
 
 // beyondProjection names each part of r the auditor's request must not
 // have: anything but its method, its client address and its context.
@@ -526,7 +525,7 @@ func beyondProjection(r *http.Request) []string {
 		"URL":        r.URL == nil || *r.URL != url.URL{},
 		"RequestURI": r.RequestURI != "",
 		"Host":       r.Host != "",
-		"Header":     len(r.Header) != 0,
+		"Header":     r.Header == nil || len(r.Header) != 0,
 		"TLS":        r.TLS != nil,
 		"Body":       r.Body != http.NoBody || r.GetBody != nil || r.ContentLength != 0 || r.TransferEncoding != nil,
 		"Trailer":    r.Trailer != nil,

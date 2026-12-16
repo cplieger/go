@@ -60,19 +60,21 @@ type PersonGuard interface {
 // admission and are the request log's and the guard's own.
 type RefusalAuditor interface {
 	// Refused records e, the refusal about to answer r on row. r holds
-	// only the request's method, the client's socket address
-	// (RemoteAddr) and the handler's context: its URL is empty, and it
-	// has no host, header, TLS state, body, trailer or form, so a
+	// only the request's method, its socket peer's address (RemoteAddr,
+	// a proxy's behind one) and the handler's context: its URL is empty,
+	// and it has no host, header, TLS state, body, trailer or form, so a
 	// credential the request carried in its target, its headers, its
-	// connection or its body never reaches the auditor. The row's name
-	// stands for the target. The context is the handler's, holding the
-	// admitted principal (PrincipalOf answers Anonymous() on a Public
-	// row), but it reaches neither KeepAnswer nor the row's writer. e is
-	// a copy the auditor may edit, its Detail shared and read only.
-	// Record e's code, the row and the principal, never e's Message,
-	// field paths or Upstream as written: they can hold what the request
-	// or another service sent. A panic in Refused is logged by its type
-	// and the answer still goes out.
+	// connection or its body never reaches the auditor through r's
+	// fields. The row's name stands for the target. The context is the
+	// handler's, its values included (among them the request id
+	// httpserver read from X-Request-Id), and holds the admitted principal
+	// (PrincipalOf answers Anonymous() on a Public row), but it reaches
+	// neither KeepAnswer nor the row's writer. e is a copy the auditor may
+	// edit, its Detail shared and read only. Record e's code, the row and
+	// the principal, never e's Message, field paths or Upstream as
+	// written: they can hold what the request or another service sent. A
+	// panic in Refused is logged by its type and the answer still goes
+	// out.
 	Refused(r *http.Request, row string, e *Error)
 }
 
