@@ -70,7 +70,7 @@ Nothing here imports a cplieger repository outside this one.
 
 | Module | What it does |
 | --- | --- |
-| [`apptest`](apptest) | Checks from your Go app's own tests that its packages import only what your import rules allow, and that its shipped Prometheus and Loki alert rules still read the metrics, condition codes and log lines the app writes. |
+| [`apptest`](apptest) | Checks from your Go app's own tests that its packages import only what your import rules allow, and that its shipped Prometheus and Loki alert rules still read the metrics, condition codes and log lines the app writes, and holds recorded upstream answers for client tests. |
 
 ## Disclaimer
 
