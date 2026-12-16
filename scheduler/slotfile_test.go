@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -161,5 +162,68 @@ func TestSlotFileGarbageReachesParserVerbatim(t *testing.T) {
 	}
 	if !bytes.Equal(before, garbage) {
 		t.Errorf("before = %q, want the garbage bytes", before)
+	}
+}
+
+// TestSlotFileInPlaceEditIsWritten pins the copy fn gets: editing it in place
+// and returning it is a change, written and reported against the old bytes.
+func TestSlotFileInPlaceEditIsWritten(t *testing.T) {
+	t.Parallel()
+	s := NewSlotFile(filepath.Join(t.TempDir(), ".slot"))
+	if _, err := s.Mutate(func([]byte) []byte { return []byte("a") }); err != nil {
+		t.Fatalf("seed Mutate err = %v", err)
+	}
+	before, err := s.Mutate(func(cur []byte) []byte {
+		cur[0] = 'b'
+		return cur
+	})
+	if err != nil || string(before) != "a" {
+		t.Fatalf("in-place Mutate = (%q, %v), want (a, nil)", before, err)
+	}
+	got, err := s.Mutate(func(cur []byte) []byte { return cur })
+	if err != nil || string(got) != "b" {
+		t.Errorf("stored content = (%q, %v), want (b, nil)", got, err)
+	}
+}
+
+// TestSlotFileOverCapWriteIsRefused pins the write side of the 64 KiB cap:
+// the transaction fails with EFBIG and the stored payload stays.
+func TestSlotFileOverCapWriteIsRefused(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), ".slot")
+	s := NewSlotFile(path)
+	if _, err := s.Mutate(func([]byte) []byte { return []byte("keep") }); err != nil {
+		t.Fatalf("seed Mutate err = %v", err)
+	}
+	before, err := s.Mutate(func([]byte) []byte { return bytes.Repeat([]byte("x"), slotFileMaxBytes+1) })
+	if !errors.Is(err, syscall.EFBIG) || string(before) != "keep" {
+		t.Errorf("over-cap Mutate = (%q, %v), want (keep, EFBIG)", before, err)
+	}
+	if raw, rerr := os.ReadFile(path); rerr != nil || string(raw) != "keep" {
+		t.Errorf("content after a refused write = (%q, %v), want (keep, nil)", raw, rerr)
+	}
+	if _, err := s.Mutate(func([]byte) []byte { return bytes.Repeat([]byte("x"), slotFileMaxBytes) }); err != nil {
+		t.Errorf("Mutate at exactly the cap = %v, want nil", err)
+	}
+}
+
+// TestSlotFileOverCapFileIsRefused pins the read side of the cap: a file
+// past it fails before fn runs, and is left as it was, never read as a prefix.
+func TestSlotFileOverCapFileIsRefused(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), ".slot")
+	big := bytes.Repeat([]byte("y"), slotFileMaxBytes+1)
+	if err := os.WriteFile(path, big, 0o644); err != nil {
+		t.Fatalf("seeding: %v", err)
+	}
+	_, err := NewSlotFile(path).Mutate(func(cur []byte) []byte {
+		t.Errorf("fn ran on a %d-byte prefix, want no call", len(cur))
+		return nil
+	})
+	if !errors.Is(err, syscall.EFBIG) {
+		t.Errorf("Mutate on an over-cap file = %v, want EFBIG", err)
+	}
+	if raw, rerr := os.ReadFile(path); rerr != nil || !bytes.Equal(raw, big) {
+		t.Errorf("over-cap file changed (len %d, %v), want it left as it was", len(raw), rerr)
 	}
 }

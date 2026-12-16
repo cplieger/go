@@ -2,6 +2,12 @@
 
 This page lists, newest first, each change of scheduler that asks you to make an edit, and the edit. A section is named by its change, not by a release. To read the steps between the version you pin and the one you move to, run `git diff scheduler/<old tag>..scheduler/<new tag> -- scheduler/docs/migrating.md` in a clone of cplieger/go; a change not listed asks nothing of you.
 
+## SlotFile refuses a payload past 64 KiB and gives its function a copy
+
+`SlotFile.Mutate` now hands its function its own copy of the bytes, so an edit made in place and returned is written. Before, that edit compared equal to the bytes read and was dropped. A payload holds at most 64 KiB: a file past the cap fails the read and a return past it fails the write, both with an `*Error` matching `syscall.EFBIG`, and the file stays as it was. Before, the read kept only the first 64 KiB of the file and the write stored the whole return. Make this edit:
+
+1. Where your function can return more than 64 KiB, keep the payload under the cap, for example by storing the data in a file of its own and keeping its name in the slot.
+
 ## Errors answer no path
 
 `scheduler.Error` and `trigger.Error` no longer have a `Path()` method. A `TryLock`, `SlotFile.Mutate` or `Stamp.Record` failure still wraps the operating system's error whole, so `errors.As` to the `*fs.PathError` reaches the path you passed. An `Exclusive` failure on its lock or queue file now names the file in its message, as in `scheduler: open lock file cycle.lock: no such file or directory`, and its cause is the errno alone: `errors.Is(err, fs.ErrNotExist)` and `errors.Is(err, syscall.ENOENT)` still match, and `errors.As` finds no `*fs.PathError`. A `trigger.Submit` failure still wraps the `*net.OpError`, whose address is the socket path you passed. Make these edits:

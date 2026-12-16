@@ -7,9 +7,9 @@ import (
 	"syscall"
 )
 
-// slotFileMaxBytes bounds one slot read. A slot holds a short line written
-// only under the slot's own flock; the cap is hygiene against an externally
-// scribbled file, not an expected size.
+// slotFileMaxBytes bounds a slot's payload, read and written. A slot holds a
+// short line written only under the slot's own flock; the cap is hygiene
+// against an externally scribbled file, not an expected size.
 const slotFileMaxBytes = 1 << 16
 
 // SlotFile is a single-slot byte payload shared across processes through one
@@ -35,9 +35,12 @@ func NewSlotFile(path string) *SlotFile {
 // use) and returns the bytes to store; returning them byte-equal leaves the
 // file untouched, so a read is a Mutate whose fn returns its argument, and a
 // nil return clears the slot. The lock is BLOCKING and fn runs under it, so
-// keep fn small and non-blocking. before stays meaningful beside a non-nil
-// error when the failure happened after the read. A failure is an *Error;
-// its message names no path.
+// keep fn small and non-blocking. fn gets its own copy, so it may edit the
+// bytes in place and return them. A payload holds at most 64 KiB: a larger
+// file fails the read and a larger return fails the write, both matching
+// syscall.EFBIG and leaving the file as it was. before stays meaningful beside
+// a non-nil error when the failure happened after the read. A failure is an
+// *Error; its message names no path.
 func (s *SlotFile) Mutate(fn func(before []byte) []byte) (before []byte, err error) {
 	f, err := os.OpenFile(s.path, os.O_CREATE|os.O_RDWR, 0o644) // #nosec G304 -- caller-supplied trusted slot path
 	if err != nil {
@@ -49,13 +52,19 @@ func (s *SlotFile) Mutate(fn func(before []byte) []byte) (before []byte, err err
 	}
 	defer func() { _ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN) }()
 
-	before, err = io.ReadAll(io.LimitReader(f, slotFileMaxBytes))
+	before, err = io.ReadAll(io.LimitReader(f, slotFileMaxBytes+1))
 	if err != nil {
 		return nil, fileFault("read slot file", err)
 	}
-	after := fn(before)
+	if len(before) > slotFileMaxBytes {
+		return nil, fileFault("read slot file", syscall.EFBIG)
+	}
+	after := fn(bytes.Clone(before))
 	if bytes.Equal(before, after) {
 		return before, nil
+	}
+	if len(after) > slotFileMaxBytes {
+		return before, fileFault("write slot file", syscall.EFBIG)
 	}
 	if truncErr := f.Truncate(0); truncErr != nil {
 		return before, fileFault("truncate slot file", truncErr)
