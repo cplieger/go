@@ -73,11 +73,11 @@ type Lease struct {
 // AcquireLease takes an exclusive lease on the lock file at the absolute
 // path, creating it at 0600 when absent (never a directory, never removed),
 // retrying every 50 ms until it is free or ctx is done. No attempt starts
-// once ctx is done, and a ctx done at the call returns ctx.Err(). A wait ctx
-// ends wraps ctx.Err() in ErrLeaseHeld, or in ErrRaced when the lock file
-// was last found replaced. It refuses a bad path, a symlink
-// (ErrSymlinkTarget), ErrNotRegular, ErrNotOwned, ErrModeTooOpen and, for a
-// created file lacking 0600, ErrModeNotStored.
+// once ctx is done; one done at the call returns ctx.Err(), and one that ends
+// the wait wraps it in ErrLeaseHeld, or in ErrRaced when the lock file was
+// last found replaced. The lock file is data: only a bad path, a symlink
+// (ErrSymlinkTarget), ErrNotRegular and ErrNotOwned refuse, as for
+// CheckDataFile, never its mode or reach (docs/leases.md).
 func AcquireLease(ctx context.Context, path string) (*Lease, error) {
 	t, err := pathLeaseTarget(path)
 	if err != nil {

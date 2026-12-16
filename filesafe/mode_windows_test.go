@@ -14,7 +14,7 @@ import (
 // its content.
 func TestModeOptionsRefuse(t *testing.T) {
 	t.Parallel()
-	opts := map[string]WriteOption{"WithMode": WithMode(0o600), "WithMkdirMode": WithMkdirMode(0o700)}
+	opts := map[string]WriteOption{"WithMode": WithMode(0o600), "WithDataMode": WithDataMode(0o644), "WithMkdirMode": WithMkdirMode(0o700)}
 
 	for _, form := range writeForms() {
 		for optName, opt := range opts {
@@ -106,6 +106,48 @@ func TestModeOptionsRefuse(t *testing.T) {
 		t.Parallel()
 		if err := CheckPrivateDir(t.TempDir()); !errors.Is(err, ErrModeUnsupported) {
 			t.Fatalf("CheckPrivateDir = %v, want ErrModeUnsupported", err)
+		}
+	})
+
+	t.Run("CheckPrivateFile", func(t *testing.T) {
+		t.Parallel()
+		f, err := os.Create(filepath.Join(t.TempDir(), "key"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		if err := CheckPrivateFile(f); !errors.Is(err, ErrModeUnsupported) {
+			t.Fatalf("CheckPrivateFile = %v, want ErrModeUnsupported", err)
+		}
+	})
+
+	t.Run("CheckDataDir", func(t *testing.T) {
+		t.Parallel()
+		if reach, err := CheckDataDir(t.TempDir()); !errors.Is(err, ErrModeUnsupported) || reach != nil {
+			t.Fatalf("CheckDataDir = (%v, %v), want (nil, ErrModeUnsupported)", reach, err)
+		}
+	})
+
+	t.Run("EnsureDataDir", func(t *testing.T) {
+		t.Parallel()
+		dir := filepath.Join(t.TempDir(), "data")
+		if reach, err := EnsureDataDir(dir); !errors.Is(err, ErrModeUnsupported) || reach != nil {
+			t.Fatalf("EnsureDataDir = (%v, %v), want (nil, ErrModeUnsupported)", reach, err)
+		}
+		if _, statErr := os.Lstat(dir); !errors.Is(statErr, fs.ErrNotExist) {
+			t.Errorf("Lstat(data) = %v, want fs.ErrNotExist (nothing created)", statErr)
+		}
+	})
+
+	t.Run("CheckDataFile", func(t *testing.T) {
+		t.Parallel()
+		f, err := os.Create(filepath.Join(t.TempDir(), "data"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		if reach, err := CheckDataFile(f); !errors.Is(err, ErrModeUnsupported) || reach != nil {
+			t.Fatalf("CheckDataFile = (%v, %v), want (nil, ErrModeUnsupported)", reach, err)
 		}
 	})
 

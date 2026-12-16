@@ -2,6 +2,15 @@
 
 This page lists, newest first, each change of filesafe that asks you to edit your code, and the edits. To find the steps between your pin and the new one, run `git diff filesafe/<your version>..filesafe/<new version> -- filesafe/docs/migrating.md` in a clone of cplieger/go, such as `git diff filesafe/v1.3.0-dev.1..filesafe/v1.3.0-dev.4 -- filesafe/docs/migrating.md`, and do the edits it adds oldest first. A release whose diff adds no step needs no change on your side.
 
+## Key paths refuse access-control grants and data paths report their reach
+
+The private checks now read the access-control list as well as the mode, the lease treats its lock file as data, and new data forms report who else can reach a folder or file instead of refusing it ([File modes](file-modes.md#key-material-and-data)).
+
+1. Match a too-open refusal with `errors.Is(err, filesafe.ErrModeTooOpen)`. Its text changed from `filesafe: mode grants group or other access` to `filesafe: wider access than a private file or directory allows`. A list that could not be read or decoded arrives as a `*NameError` of that class, not a `*ModeTooOpenError`.
+2. Before taking this version, check the access-control lists of every folder you pass to `CheckPrivateDir`, `CheckPrivateDirInRoot` or `EnsurePrivateDir`, with `nfs4xdr_getfacl` on OpenZFS or `getfacl` for POSIX.1e, and remove any entry granting another user, a group or everyone more than read-attributes, read-named-attributes, read-ACL and synchronize. Those calls now refuse such a folder with `ErrModeTooOpen`. They, and writes under `WithMode`, refuse the same way on a filesystem whose list filesafe cannot read or decode, such as an NFS client mount serving string principals. A folder `EnsurePrivateDir` creates and a file written under `WithMode` have their inherited entries dropped, so they pass.
+3. Delete handling of `ErrModeTooOpen` and `ErrModeNotStored` from your lease calls. The lease refuses only a symlink, the wrong type and another owner, so a 0644 lock file, an access-control grant on it and a created lock file whose 0600 was not stored are all leased. If no other user may hold your lease, keep the lock file's folder closed to them, or check the lock file with `CheckDataFile` and raise its reach.
+4. Move a data folder from `CheckPrivateDir` or `EnsurePrivateDir` to `CheckDataDir` or `EnsureDataDir`, a data file you opened to `CheckDataFile`, and a data write from `WithMode` to `WithDataMode`, then raise a non-nil `*Reach` (or `Result.Reach`) as a warning. Keep key material, and any folder holding a socket, on the private checks and `WithMode`.
+
 ## Upgrading to v1.3.0-dev.4
 
 The refused name moved off every filesafe error type's exported `Name` field: `NameError`, `WriteError`, `NotRegularError`, `ModeTooOpenError`, `NotDirectoryError`, `NotOwnedError` and `ModeNotStoredError`. The cause moved off the exported `Err` field of `NameError` and `WriteError`, because the `*fs.PathError` or `*os.LinkError` it holds names the path. `json.Marshal`, `%#v` and a copied struct of these errors no longer render the path. Their other fields stay.

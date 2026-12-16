@@ -496,54 +496,89 @@ func TestAcquireLease_RefusesAFIFO(t *testing.T) {
 	}
 }
 
-func TestAcquireLease_RefusesAWideMode(t *testing.T) {
-	for _, form := range allLeaseForms {
-		t.Run(form.name, func(t *testing.T) {
-			path := newLockFile(t)
-			if err := os.Chmod(path, 0o644); err != nil {
-				t.Fatalf("chmod: %v", err)
-			}
-			if l, err := form.take(t.Context(), path); !errors.Is(err, ErrModeTooOpen) {
-				closeIfLease(l)
-				t.Errorf("err = %v, want ErrModeTooOpen", err)
-			}
-			fi, err := os.Lstat(path)
-			if err != nil {
-				t.Fatalf("Lstat: %v", err)
-			}
-			if got := fi.Mode().Perm(); got != 0o644 {
-				t.Errorf("mode after the refusal = %#o, want 0644 unchanged", got)
-			}
-		})
+// The lock file is data: a wider mode is the operator's call, so every form
+// takes the lease and leaves the mode as it found it.
+func TestAcquireLease_TakesTheLeaseOnAWideMode(t *testing.T) {
+	for _, mode := range []os.FileMode{0o644, 0o640, 0o604} {
+		for _, form := range allLeaseForms {
+			t.Run(fmt.Sprintf("%s/%#o", form.name, mode), func(t *testing.T) {
+				path := newLockFile(t)
+				if err := os.Chmod(path, mode); err != nil {
+					t.Fatalf("chmod: %v", err)
+				}
+				l, err := form.take(t.Context(), path)
+				if err != nil {
+					t.Fatalf("err = %v, want a lease", err)
+				}
+				if err := l.Close(); err != nil {
+					t.Fatalf("Close: %v", err)
+				}
+				fi, err := os.Lstat(path)
+				if err != nil {
+					t.Fatalf("Lstat: %v", err)
+				}
+				if got := fi.Mode().Perm(); got != mode {
+					t.Errorf("mode after the lease = %#o, want %#o unchanged", got, mode)
+				}
+			})
+		}
 	}
 }
 
-func TestModeTooOpenError_CarriesTheModeEachLeaseFormRead(t *testing.T) {
-	for _, form := range allLeaseForms {
-		t.Run(form.name, func(t *testing.T) {
-			path := newLockFile(t)
-			if err := os.Chmod(path, 0o604); err != nil {
-				t.Fatalf("chmod: %v", err)
-			}
-			l, err := form.take(t.Context(), path)
-			closeIfLease(l)
-			assertModeTooOpen(t, err, path, path, 0o604)
-		})
-	}
-}
-
-func TestAcquireLease_ReportsAModeTheFilesystemDidNotStore(t *testing.T) {
+func TestAcquireLease_LeasesACreatedLockFileWhoseModeWasNotStored(t *testing.T) {
 	for _, form := range exclusiveLeaseForms {
 		t.Run(form.name, func(t *testing.T) {
-			stubEnforceMode(t)
+			asked := stubEnforceMode(t)
 			dir := t.TempDir()
 			path := filepath.Join(dir, "app.lock")
-			if l, err := form.take(t.Context(), path); !errors.Is(err, ErrModeNotStored) {
-				closeIfLease(l)
-				t.Errorf("err = %v, want ErrModeNotStored", err)
+			l, err := form.take(t.Context(), path)
+			if err != nil {
+				t.Fatalf("err = %v, want a lease", err)
 			}
-			if _, err := os.Lstat(path); !errors.Is(err, fs.ErrNotExist) {
-				t.Errorf("Lstat(lock file) = %v, want fs.ErrNotExist: a file whose mode failed never appears", err)
+			if err := l.Close(); err != nil {
+				t.Fatalf("Close: %v", err)
+			}
+			if got := asked(); len(got) != 1 || got[0] != lockFileMode {
+				t.Errorf("modes asked = %v, want one request for %#o", got, lockFileMode)
+			}
+			if _, err := os.Lstat(path); err != nil {
+				t.Errorf("Lstat(lock file) = %v, want it in place", err)
+			}
+			assertNoTempLeak(t, dir)
+		})
+	}
+}
+
+// EPERM on the chmod of the created lock file is a filesystem refusing the
+// mode, which is leased like a mode not stored.
+func TestAcquireLease_LeasesACreatedLockFileWhoseChmodGotEPERM(t *testing.T) {
+	for _, form := range exclusiveLeaseForms {
+		t.Run(form.name, func(t *testing.T) {
+			stubChmodErrno(t, syscall.EPERM)
+			dir := t.TempDir()
+			l, err := form.take(t.Context(), filepath.Join(dir, "app.lock"))
+			if err != nil {
+				t.Fatalf("err = %v, want a lease", err)
+			}
+			if err := l.Close(); err != nil {
+				t.Fatalf("Close: %v", err)
+			}
+			assertNoTempLeak(t, dir)
+		})
+	}
+}
+
+func TestAcquireLease_RefusesAnotherChmodFailure(t *testing.T) {
+	for _, form := range exclusiveLeaseForms {
+		t.Run(form.name, func(t *testing.T) {
+			stubChmodErrno(t, syscall.EIO)
+			dir := t.TempDir()
+			l, err := form.take(t.Context(), filepath.Join(dir, "app.lock"))
+			if !errors.Is(err, syscall.EIO) {
+				if l != nil {
+					_ = l.Close()
+				}
+				t.Fatalf("err = %v, want EIO", err)
 			}
 			assertNoTempLeak(t, dir)
 		})

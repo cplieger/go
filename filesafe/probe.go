@@ -123,11 +123,10 @@ func (r ProbeResult) Writable() bool {
 // (create a TempName file, write and flush a byte, close, unlink) and reports
 // the first failed phase in the ProbeResult; a non-nil error means the probe
 // could not start (empty dir, done ctx, a refused mode option). dir may be
-// relative; a missing dir fails at ProbePhaseCreate unless WithMkdirMode or
-// WithMkdirAll creates it, through the same chain a write uses. WithMode
-// makes it prove an owner-only staging file; on Windows either mode option
-// with a nonzero mode returns ErrModeUnsupported. ctx is checked once, a
-// started probe always cleans up, and CleanupStaleTemps reclaims a leftover.
+// relative; a missing dir fails at ProbePhaseCreate unless a mkdir option
+// creates it. The mode options act as on a write, and WithDataMode reports no
+// reach. ctx is checked once, a started probe always cleans up, and
+// CleanupStaleTemps reclaims a leftover.
 func ProbeWritable(ctx context.Context, dir string, opts ...WriteOption) (ProbeResult, error) {
 	c := buildWriteCfg(opts)
 	if dir == "" {

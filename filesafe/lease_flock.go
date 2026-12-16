@@ -34,7 +34,7 @@ var leaseLeafOpenHook func(base string)
 // once and works through it, so a swapped ancestor cannot redirect the lock,
 // its temp or its cleanup, and the open of the lock file itself refuses a
 // symlink at the name in the kernel rather than resolving it. Only then does
-// it judge the descriptor's type, owner and mode, flock it, and confirm that
+// it judge the descriptor's type and owner, flock it, and confirm that
 // the file it locked is still the one the caller's name reaches.
 func takeLease(t leaseTarget, shared bool) (*Lease, error) {
 	a, closeDir, resolveErr := resolveLeaseAttempt(t)
@@ -247,7 +247,7 @@ func (a leaseAttempt) openExisting(flag int, before os.FileInfo) (*os.File, erro
 // read there, which every caller of this path has. A final link is
 // ErrSymlinkTarget, whichever errno a kernel picks for one. For any other
 // refusal the identity comes first: a name that no longer holds the file the
-// attempt read is ErrRaced, because a type, owner or mode verdict about a
+// attempt read is ErrRaced, because a type or owner verdict about a
 // foreign file is not a verdict about the caller's lock file.
 func (a leaseAttempt) openRefusal(err error, before os.FileInfo) error {
 	fi, lerr := a.dir.Lstat(a.base)
@@ -303,18 +303,18 @@ func (a leaseAttempt) leafErr(err error) error {
 // create makes the lock file at a package temp name in the attempt's own
 // directory, sets lockFileMode on it, since the umask may have narrowed it or
 // an inherited ACL widened it, and only then links it to base, so nobody opens
-// it there at another mode. The bool reports that another creator linked first.
-// The later Link and Remove name that temp again, so a cooperating writer must
-// leave the staging name alone for the whole attempt (docs/leases.md). A
-// mode-storage failure on the temp names the temp, since that is the file it
-// is about.
+// it there at another mode. A mode the filesystem did not store is kept, as
+// any lock file's reach is. The bool reports that another creator linked
+// first. The later Link and Remove name that temp again, so a cooperating
+// writer must leave the staging name alone for the whole attempt
+// (docs/leases.md).
 func (a leaseAttempt) create() (*os.File, bool, error) {
 	f, tmp, err := a.createTemp()
 	if err != nil {
 		return nil, false, &NameError{name: new(a.name), Detail: "create the lock file", cause: holdCause(err)}
 	}
 	defer func() { _ = a.dir.Remove(tmp) }()
-	if _, err = enforceMode(f, lockFileMode); err != nil {
+	if _, err = setDataMode(f, lockFileMode); err != nil {
 		_ = f.Close()
 		return nil, false, a.leafErr(err)
 	}
@@ -343,11 +343,11 @@ func (a leaseAttempt) createTemp() (*os.File, string, error) {
 }
 
 // confirm confirms the descriptor holds the file the attempt read at the name,
-// and only then that it is a regular file owned by the effective uid with no
-// group or other access. Identity comes first, so a file swapped into the name
-// between the read and the open is ErrRaced, which a retry cures, rather than
-// a type, owner or mode verdict reported about the caller's lock file. before
-// is nil only when this attempt created the file.
+// and only then judges it as a data file: a regular file owned by the
+// effective uid, whatever its reach. Identity comes first, so a file swapped
+// into the name between the read and the open is ErrRaced, which a retry
+// cures, rather than a type or owner verdict reported about the caller's lock
+// file. before is nil only when this attempt created the file.
 func (a leaseAttempt) confirm(f *os.File, before os.FileInfo) (os.FileInfo, error) {
 	fi, err := f.Stat()
 	if err != nil {
@@ -356,13 +356,10 @@ func (a leaseAttempt) confirm(f *os.File, before os.FileInfo) (os.FileInfo, erro
 	if before != nil && !os.SameFile(before, fi) {
 		return nil, a.raced("the lock file was replaced", nil)
 	}
-	if !fi.Mode().IsRegular() {
-		return nil, notRegular(a.name, fi.Mode())
-	}
-	if err := ownerErr(fi, a.name); err != nil {
+	if _, err := checkDataFileHandle(f, fi, a.name); err != nil {
 		return nil, err
 	}
-	return fi, privateModeErr(fi, a.name)
+	return fi, nil
 }
 
 // lock takes the flock. Contention is reported about the caller's name only

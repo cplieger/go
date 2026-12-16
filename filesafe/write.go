@@ -15,6 +15,11 @@ import (
 
 // Result reports the outcome of an atomic write that reached its final path.
 type Result struct {
+	// Reach is the published file's reach, as CheckDataFile reports it, read
+	// from the staged file before the rename. It is set only under
+	// WithDataMode, where nil means the owner alone can reach the file;
+	// without WithDataMode it is always nil.
+	Reach *Reach
 	// Path is the cleaned final path the data was written to. It is
 	// absolute for the package-level write functions; for the *InRoot
 	// functions it is root.Name() joined with the cleaned relative name.
@@ -124,41 +129,65 @@ func deepestExistingDir(dir string) (base, rel string, err error) {
 
 // finalizeTempFile runs the temp-side barrier on a staged temp: check a
 // WithMaxBytes cap against the fstat size (so bytes staged outside the
-// streaming interfaces cannot publish), enforce WithMode's mode when given,
-// fsync, then closeTempBeforeRename. On an error it closes the file; the
-// caller removes the temp. dest is the destination every failure reports
-// (WriteError.Name).
-func finalizeTempFile(ctx context.Context, tmp *os.File, dest string, c *cfg) error {
+// streaming interfaces cannot publish), set WithMode's mode (proved) or
+// WithDataMode's (read back as the reach it returns) when given, fsync, then
+// closeTempBeforeRename. On an error it closes the file; the caller removes
+// the temp. dest is the destination every failure reports (WriteError.Name).
+func finalizeTempFile(ctx context.Context, tmp *os.File, dest string, c *cfg) (*Reach, error) {
 	if err := ctx.Err(); err != nil {
 		tmp.Close()
-		return fmt.Errorf("filesafe: %w", err)
+		return nil, fmt.Errorf("filesafe: %w", err)
 	}
 	if c.maxBytes > 0 {
 		fi, err := tmp.Stat()
 		if err != nil {
 			tmp.Close()
-			return &NameError{name: new(dest), Detail: "stat the staged file for the WithMaxBytes check", cause: holdCause(err)}
+			return nil, &NameError{name: new(dest), Detail: "stat the staged file for the WithMaxBytes check", cause: holdCause(err)}
 		}
 		if fi.Size() > c.maxBytes {
 			tmp.Close()
-			return &FileTooLargeError{Size: fi.Size(), Limit: c.maxBytes}
+			return nil, &FileTooLargeError{Size: fi.Size(), Limit: c.maxBytes}
 		}
 	}
-	if c.modeSet {
-		if _, err := enforceMode(tmp, c.mode); err != nil {
-			tmp.Close()
-			return &WriteError{Phase: PhaseTempChmod, name: new(dest), cause: holdCause(err)}
-		}
+	reach, modeErr := finalTempMode(tmp, dest, c)
+	if modeErr != nil {
+		tmp.Close()
+		return nil, modeErr
 	}
 	if err := tmp.Sync(); err != nil {
 		tmp.Close()
-		return &WriteError{Phase: PhaseTempSync, name: new(dest), cause: holdCause(err)}
+		return nil, &WriteError{Phase: PhaseTempSync, name: new(dest), cause: holdCause(err)}
 	}
 	if err := ctx.Err(); err != nil {
 		tmp.Close()
-		return fmt.Errorf("filesafe: %w", err)
+		return nil, fmt.Errorf("filesafe: %w", err)
 	}
-	return closeTempBeforeRename(tmp, dest)
+	if err := closeTempBeforeRename(tmp, dest); err != nil {
+		return nil, err
+	}
+	return reach, nil
+}
+
+// finalTempMode sets the staged temp's final mode: WithMode's, proved, or
+// WithDataMode's, read back as the reach it returns.
+func finalTempMode(tmp *os.File, dest string, c *cfg) (*Reach, error) {
+	switch {
+	case c.dataMode:
+		stored, err := setDataMode(tmp, c.mode)
+		if err != nil {
+			return nil, &WriteError{Phase: PhaseTempChmod, name: new(dest), cause: holdCause(err)}
+		}
+		reach, err := stagedReach(tmp, stored)
+		if err != nil {
+			return nil, &NameError{name: new(dest), Detail: "stat the staged file for its reach", cause: holdCause(err)}
+		}
+		return reach, nil
+	case c.modeSet:
+		if _, err := enforceMode(tmp, c.mode); err != nil {
+			return nil, &WriteError{Phase: PhaseTempChmod, name: new(dest), cause: holdCause(err)}
+		}
+	}
+	return nil, nil
 }
 
 // writeAtomic adapts an absolute-path write onto the root-confined engine:
@@ -456,8 +485,8 @@ func (p *PendingFile) closeOwnedRoot() {
 	p.root.Close()
 }
 
-// Commit runs the durability barrier (WithMaxBytes size check, WithMode
-// enforcement, fsync) and publishes the temp at the target as WriteFile does.
+// Commit runs the durability barrier (WithMaxBytes size check, WithMode or
+// WithDataMode, fsync) and publishes the temp at the target as WriteFile does.
 // It is idempotent; after Cleanup it returns ErrAborted, and after it Cleanup
 // is a no-op. A ctx cancelled before the rename aborts and removes the temp;
 // on Windows it also ends the retry of a busy target with ErrFileBusy.
@@ -481,7 +510,8 @@ func (p *PendingFile) commit(ctx context.Context) (Result, error) {
 			removeTempInRoot(p.root, p.tmpName, p.cfg.logger)
 		}
 	}()
-	if fErr := finalizeTempFile(ctx, p.File, p.path, p.cfg); fErr != nil {
+	reach, fErr := finalizeTempFile(ctx, p.File, p.path, p.cfg)
+	if fErr != nil {
 		return Result{}, fErr
 	}
 	committed = true
@@ -489,7 +519,7 @@ func (p *PendingFile) commit(ctx context.Context) (Result, error) {
 	if cErr != nil {
 		return Result{}, cErr
 	}
-	return Result{Path: p.path, Durable: durable && !p.dirSyncFailed}, nil
+	return Result{Path: p.path, Reach: reach, Durable: durable && !p.dirSyncFailed}, nil
 }
 
 // Close aborts the pending write exactly as Cleanup does and returns

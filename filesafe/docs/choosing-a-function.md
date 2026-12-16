@@ -20,6 +20,12 @@ This page maps each job to the filesafe call that does it and lists every option
 | Create a directory only your user can enter (not on Windows) | `EnsurePrivateDir` |
 | Prove a directory is private without creating it (not on Windows) | `CheckPrivateDir` |
 | Re-check a directory you hold open as an `os.Root` (not on Windows) | `CheckPrivateDirInRoot` |
+| Prove a key file you opened is owner-only, by mode and access-control list (not on Windows) | `CheckPrivateFile` |
+| Check a data directory and report who else can reach it, never refusing for that (not on Windows) | `CheckDataDir` |
+| Create a data directory if absent and report its reach (not on Windows) | `EnsureDataDir` |
+| Check a data file you opened and report its reach (not on Windows) | `CheckDataFile` |
+| Refuse a directory another user could modify or redirect, ancestors and symlinks included (Linux only) | `Trust.CheckCustody` |
+| Refuse a file or directory another user could modify (Linux only) | `Trust.CheckCustodyEntry` |
 | Let one process at a time work on a file (not on Windows) | `AcquireLease`, or `TryLease` to give up at once |
 | Let many readers in while no writer holds the file (not on Windows) | `AcquireSharedLease`, or `TrySharedLease` to give up at once |
 | Hold any of those four on a directory you pinned with `os.OpenRoot` (Linux only) | `AcquireLeaseInRoot`, `TryLeaseInRoot`, `AcquireSharedLeaseInRoot`, `TrySharedLeaseInRoot` |
@@ -86,7 +92,8 @@ Writes and probes take `WriteOption` values, sweeps take `SweepOption` values an
 
 | Option | Applies to | Effect |
 | --- | --- | --- |
-| `WithMode(mode)` | writes, probes | Stages the file proven owner-only and proves the final file holds `mode`, or fails with `ErrModeNotStored`. The last call wins. A zero `mode` fails with `ErrInvalidArgument` on every platform. On Windows a nonzero `mode` fails with `ErrModeUnsupported` |
+| `WithMode(mode)` | writes, probes | Stages the file owner-only, with its inherited access-control entries dropped, and proves the final file holds `mode`, or fails with `ErrModeNotStored`. The last call wins. A zero `mode` fails with `ErrInvalidArgument` on every platform. On Windows a nonzero `mode` fails with `ErrModeUnsupported` |
+| `WithDataMode(mode)` | writes, probes | Creates the staging file at `mode`, keeps the access-control entries it inherits, sets `mode` again before the rename and reports the published file's reach in `Result.Reach`. A mode the filesystem did not store is not an error; the reach then says `ReachUnproven`. It and `WithMode` replace each other; the last call wins. A zero `mode` fails with `ErrInvalidArgument` on every platform. On Windows a nonzero `mode` fails with `ErrModeUnsupported` |
 | `WithMkdirMode(mode)` | writes, probes | Creates missing parent directories at `mode`, proven on each, and syncs each one's parent. Without it or `WithMkdirAll(true)` a missing parent is an error. A zero `mode` fails with `ErrInvalidArgument` on every platform. On Windows a nonzero `mode` fails with `ErrModeUnsupported` |
 | `WithMkdirAll(create)` | writes, probes | `true` creates missing parent directories as `os.MkdirAll` does, at 0777 through the umask, and syncs each one's parent where the platform syncs directories. It sets and checks no mode, so it works on Windows too. `false` creates nothing. It and `WithMkdirMode` replace each other; the last call wins |
 | `WithMaxBytes(n)` | writes, probes | Caps staged content at `n` bytes, checked while staging and before the rename. Over-cap writes match `ErrFileTooLarge`. `n <= 0` means no cap. A probe stages one byte, so no cap refuses it |

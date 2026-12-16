@@ -1,8 +1,6 @@
 package filesafe
 
 import (
-	"bytes"
-	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -124,52 +122,4 @@ func readHandle(t *testing.T, f *os.File) string {
 		t.Fatalf("read %q through its open handle = %v", f.Name(), err)
 	}
 	return string(b)
-}
-
-// writeForm is one atomic-write entry point, writing data to name inside dir;
-// root is dir opened as an *os.Root.
-type writeForm struct {
-	write func(ctx context.Context, root *os.Root, dir, name string, data []byte, opts ...WriteOption) (Result, error)
-	name  string
-}
-
-// writeForms returns the six atomic-write entry points.
-func writeForms() []writeForm {
-	return []writeForm{
-		{name: "WriteFile", write: func(ctx context.Context, _ *os.Root, dir, name string, data []byte, opts ...WriteOption) (Result, error) {
-			return WriteFile(ctx, filepath.Join(dir, name), data, opts...)
-		}},
-		{name: "WriteReader", write: func(ctx context.Context, _ *os.Root, dir, name string, data []byte, opts ...WriteOption) (Result, error) {
-			return WriteReader(ctx, filepath.Join(dir, name), bytes.NewReader(data), opts...)
-		}},
-		{name: "PendingFile", write: func(ctx context.Context, _ *os.Root, dir, name string, data []byte, opts ...WriteOption) (Result, error) {
-			pf, err := NewPendingFile(ctx, filepath.Join(dir, name), opts...)
-			if err != nil {
-				return Result{}, err
-			}
-			return commitPending(ctx, pf, data)
-		}},
-		{name: "WriteFileInRoot", write: func(ctx context.Context, root *os.Root, _, name string, data []byte, opts ...WriteOption) (Result, error) {
-			return WriteFileInRoot(ctx, root, name, data, opts...)
-		}},
-		{name: "WriteReaderInRoot", write: func(ctx context.Context, root *os.Root, _, name string, data []byte, opts ...WriteOption) (Result, error) {
-			return WriteReaderInRoot(ctx, root, name, bytes.NewReader(data), opts...)
-		}},
-		{name: "PendingFileInRoot", write: func(ctx context.Context, root *os.Root, _, name string, data []byte, opts ...WriteOption) (Result, error) {
-			pf, err := NewPendingFileInRoot(ctx, root, name, opts...)
-			if err != nil {
-				return Result{}, err
-			}
-			return commitPending(ctx, pf, data)
-		}},
-	}
-}
-
-// commitPending writes data to pf and commits it, cleaning up on a failed write.
-func commitPending(ctx context.Context, pf *PendingFile, data []byte) (Result, error) {
-	if _, err := pf.Write(data); err != nil {
-		_ = pf.Cleanup()
-		return Result{}, err
-	}
-	return pf.Commit(ctx)
 }
