@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"slices"
+	"time"
 )
 
 // The health body's status values.
@@ -37,15 +38,19 @@ type body struct {
 // check is healthy, and 503 {"status":"unhealthy","reasons":[...]} listing the
 // Reason of each failing check in order. It sets Content-Type:
 // application/json, Cache-Control: no-store and X-Content-Type-Options:
-// nosniff, and reads each Signal on every request. With no checks it answers
-// 200. Register it as "GET /healthz": an http.ServeMux then also answers HEAD,
-// and 405 to every other method.
+// nosniff, and reads each Signal on every request. One response reads one
+// snapshot of this package's signals: each Status's verdict once, so a Status
+// and its Fresh answer from the same verdict, and one clock reading for every
+// Fresh and Loop lease. With no checks it answers 200. Register it as
+// "GET /healthz": an http.ServeMux then also answers HEAD, and 405 to every
+// other method.
 func CheckHandler(checks ...Check) http.Handler {
 	checks = slices.Clone(checks)
 	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		r := &reading{at: now()}
 		var reasons []string
 		for _, c := range checks {
-			if c.Signal == nil || !c.Signal.Healthy() {
+			if !healthyIn(c.Signal, r) {
 				reasons = append(reasons, cmp.Or(c.Reason, reasonUnhealthy))
 			}
 		}
@@ -60,4 +65,52 @@ func CheckHandler(checks ...Check) http.Handler {
 		w.WriteHeader(code)
 		_ = json.NewEncoder(w).Encode(b)
 	})
+}
+
+// reading is one response's snapshot: the clock read once, and each Status's
+// verdict read the first time a check asks for it and kept for the rest.
+type reading struct {
+	at       time.Time
+	verdicts []readVerdict
+}
+
+type readVerdict struct {
+	s *Status
+	v *verdict
+}
+
+// verdict is s's verdict in r, loaded on first use.
+func (r *reading) verdict(s *Status) *verdict {
+	for _, rv := range r.verdicts {
+		if rv.s == s {
+			return rv.v
+		}
+	}
+	v := s.verdict.Load()
+	r.verdicts = append(r.verdicts, readVerdict{s: s, v: v})
+	return v
+}
+
+// snapshotSignal is a Signal of this package, which a response reads from
+// its reading.
+type snapshotSignal interface {
+	healthyIn(r *reading) bool
+}
+
+var (
+	_ snapshotSignal = (*Status)(nil)
+	_ snapshotSignal = fresh{}
+	_ snapshotSignal = (*Loop)(nil)
+)
+
+// healthyIn reads sig in r: a nil Signal is unhealthy, one of this package's
+// reads the snapshot, and any other its own Healthy.
+func healthyIn(sig Signal, r *reading) bool {
+	switch s := sig.(type) {
+	case nil:
+		return false
+	case snapshotSignal:
+		return s.healthyIn(r)
+	}
+	return sig.Healthy()
 }

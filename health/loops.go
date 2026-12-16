@@ -291,10 +291,15 @@ func (lp *Loop) arm(start time.Time) {
 // Healthy reports whether the loop's last Beat, or Run's start when that is
 // later, is within its lease. Before Run starts, a loop that has not beaten
 // is unhealthy, and so is a nil or zero Loop at any time.
-func (lp *Loop) Healthy() bool {
+func (lp *Loop) Healthy() bool { return lp.healthyAt(now()) }
+
+func (lp *Loop) healthyIn(r *reading) bool { return lp.healthyAt(r.at) }
+
+// healthyAt reports whether the loop holds its lease at the time at.
+func (lp *Loop) healthyAt(at time.Time) bool {
 	if lp == nil {
 		return false
 	}
 	last := lp.last.Load()
-	return last != nil && lp.lease > 0 && !stale(now().Sub(*last), lp.lease)
+	return last != nil && lp.lease > 0 && !stale(at.Sub(*last), lp.lease)
 }

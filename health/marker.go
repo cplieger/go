@@ -38,11 +38,12 @@ const (
 )
 
 // marker mirrors a Status's verdict to a file. Only the Status's writers use
-// it, under the Status's mu, so it has no lock of its own.
+// it, under the Status's mu, so it has no lock of its own. Its lines go to
+// note, which queues them for the Status to write once mu is released.
 type marker struct {
 	degradedSince  time.Time
 	failSince      time.Time
-	log            func() *slog.Logger
+	note           func(level slog.Level, msg string, attrs ...any)
 	path           string
 	loggedFailSigs []string
 	failed         bool
@@ -55,13 +56,13 @@ type marker struct {
 func (m *marker) open() {
 	if err := probeHealthDir(m.path); err != nil {
 		m.degrade()
-		m.log().Warn("health marker directory not writable, marker in degraded mode",
+		m.note(slog.LevelWarn, "health marker directory not writable, marker in degraded mode",
 			"reason", markerReason(err), "effect", degradedEffect, "hint", dirHint)
 		return
 	}
 	if err := markerWritable(m.path); err != nil {
 		m.degrade()
-		m.log().Warn("health marker not writable, marker in degraded mode",
+		m.note(slog.LevelWarn, "health marker not writable, marker in degraded mode",
 			"reason", markerReason(err), "effect", degradedEffect, "hint", markerHint)
 		return
 	}
@@ -85,7 +86,7 @@ func (m *marker) write(ok bool) {
 			return
 		}
 		m.degraded = false
-		m.log().Info("health marker writable again, leaving degraded mode",
+		m.note(slog.LevelInfo, "health marker writable again, leaving degraded mode",
 			"duration", since(m.degradedSince))
 	}
 	if msg, err := applyMarker(m.path, ok); err != nil {
@@ -93,7 +94,7 @@ func (m *marker) write(ok bool) {
 		return
 	}
 	if m.failed {
-		m.log().Info("health marker write recovered",
+		m.note(slog.LevelInfo, "health marker write recovered",
 			"healthy", ok, "duration", since(m.failSince))
 		m.failed = false
 	}
@@ -121,7 +122,7 @@ func (m *marker) fail(msg string, err error) {
 		return
 	}
 	m.loggedFailSigs = append(m.loggedFailSigs, sig)
-	m.log().Warn(msg, "reason", markerReason(err), "effect", writeFailEffect)
+	m.note(slog.LevelWarn, msg, "reason", markerReason(err), "effect", writeFailEffect)
 }
 
 // errSymlink is the error for a symlink at the marker path.

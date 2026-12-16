@@ -1,6 +1,7 @@
 package health
 
 import (
+	"context"
 	"log/slog"
 	"sync"
 	"sync/atomic"
@@ -30,7 +31,9 @@ func since(t time.Time) time.Duration { return now().Sub(t).Round(time.Milliseco
 // Set records a verdict, BeginDrain makes it unhealthy for good, and Healthy
 // and Fresh read it without blocking on a write. With WithMarker, every write
 // is mirrored to a marker file for RunProbe. It logs each change of verdict:
-// Info when it turns healthy, Warn when it turns unhealthy.
+// Info when it turns healthy, Warn when it turns unhealthy. Lines are written
+// after the write's lock is released, in the order of the changes, so a log
+// write that blocks delays neither BeginDrain nor a reader.
 //
 // The zero Status is ready to use, with no marker and slog.Default. A Status
 // is safe for concurrent use and must not be copied after first use.
@@ -40,9 +43,21 @@ type Status struct {
 	// mirror is written under mu, so the file follows the order of the calls.
 	mirror *marker
 	// verdict is read without mu, so a reader never waits on a writer.
-	verdict  atomic.Pointer[verdict]
+	verdict atomic.Pointer[verdict]
+	// pending holds the lines a write queued under mu; flush writes them
+	// after mu is released, under logMu, in the order they were queued, so
+	// a log write that blocks never holds up BeginDrain or a reader.
+	pending  []logLine
+	logMu    sync.Mutex
 	mu       sync.Mutex
 	draining bool
+}
+
+// logLine is one line a write queued while it held mu.
+type logLine struct {
+	msg   string
+	attrs []any
+	level slog.Level
 }
 
 var _ Signal = (*Status)(nil)
@@ -70,6 +85,7 @@ func NewStatus(opts ...StatusOption) *Status {
 	s.unhealthySince = now()
 	if s.mirror != nil {
 		s.mirror.open()
+		s.flush()
 	}
 	return s
 }
@@ -96,7 +112,7 @@ func WithMarker(path string) StatusOption {
 		if path == "" {
 			panic("health: WithMarker with an empty path")
 		}
-		s.mirror = &marker{path: path, log: s.log}
+		s.mirror = &marker{path: path, note: s.note}
 	}
 }
 
@@ -114,6 +130,7 @@ func (s *Status) log() *slog.Logger {
 // writes it under the same lock, so the file follows the order of the calls.
 func (s *Status) Set(ok bool) {
 	s.mu.Lock()
+	defer s.flush()
 	defer s.mu.Unlock()
 	if s.draining && ok {
 		return
@@ -138,6 +155,7 @@ func (s *Status) Set(ok bool) {
 // service healthy. It is safe to call more than once.
 func (s *Status) BeginDrain() {
 	s.mu.Lock()
+	defer s.flush()
 	defer s.mu.Unlock()
 	s.draining = true
 	prev := s.verdict.Load()
@@ -153,44 +171,88 @@ func (s *Status) BeginDrain() {
 	}
 }
 
-// logChange logs a change of verdict. The healthy line carries how long the
-// service was unhealthy, which a zero Status that never ran NewStatus cannot
-// know before its first write. Caller holds mu.
+// logChange queues the line for a change of verdict. The healthy line
+// carries how long the service was unhealthy, which a zero Status that never
+// ran NewStatus cannot know before its first write. Caller holds mu.
 func (s *Status) logChange(healthy bool, attrs ...any) {
 	if !healthy {
 		s.unhealthySince = now()
-		s.log().Warn("health state changed", append([]any{"healthy", false}, attrs...)...)
+		s.note(slog.LevelWarn, "health state changed", append([]any{"healthy", false}, attrs...)...)
 		return
 	}
 	attrs = append([]any{"healthy", true}, attrs...)
 	if !s.unhealthySince.IsZero() {
 		attrs = append(attrs, "duration", since(s.unhealthySince))
 	}
-	s.log().Info("health state changed", attrs...)
+	s.note(slog.LevelInfo, "health state changed", attrs...)
+}
+
+// queued reports whether a line waits for flush.
+func (s *Status) queued() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.pending) > 0
+}
+
+// note queues a line for flush, with its attributes read now. Caller holds
+// mu, or is NewStatus before the Status is shared.
+func (s *Status) note(level slog.Level, msg string, attrs ...any) {
+	s.pending = append(s.pending, logLine{msg: msg, attrs: attrs, level: level})
+}
+
+// flush writes the queued lines, once mu is released. logMu keeps them in
+// the order they were queued: a write that queued a line waits here for the
+// lines before it, while mu stays free. A write that queued none, or whose
+// line a flush already took, returns at once.
+func (s *Status) flush() {
+	if !s.queued() {
+		return
+	}
+	s.logMu.Lock()
+	defer s.logMu.Unlock()
+	s.mu.Lock()
+	lines := s.pending
+	s.pending = nil
+	s.mu.Unlock()
+	l := s.log()
+	for _, ln := range lines {
+		l.Log(context.Background(), ln.level, ln.msg, ln.attrs...)
+	}
 }
 
 // Healthy reports the verdict. It reads memory only, never the marker. A nil
 // *Status is unhealthy.
-func (s *Status) Healthy() bool {
-	if s == nil {
-		return false
-	}
-	v := s.verdict.Load()
-	return v != nil && v.healthy
-}
+func (s *Status) Healthy() bool { return s != nil && s.verdict.Load().isHealthy() }
+
+func (s *Status) healthyIn(r *reading) bool { return s != nil && r.verdict(s).isHealthy() }
+
+func (v *verdict) isHealthy() bool { return v != nil && v.healthy }
 
 // Fresh returns a Signal that fails only while the verdict is healthy and its
 // last healthy Set is older than d; a non-positive d never fails. An unhealthy
 // verdict passes it, so list Fresh beside the Status itself and each failure
 // gives its own reason: the Status's when the service reports a fault, Fresh's
-// when a work loop stopped refreshing a healthy verdict. Pass the d the
-// healthcheck gives WithMaxAge.
-func (s *Status) Fresh(d time.Duration) Signal {
-	return SignalFunc(func() bool {
-		if s == nil {
-			return true
-		}
-		v := s.verdict.Load()
-		return v == nil || !v.healthy || !stale(now().Sub(v.at), d)
-	})
+// when a work loop stopped refreshing a healthy verdict. CheckHandler reads
+// both from one verdict per request. Pass the d the healthcheck gives
+// WithMaxAge.
+func (s *Status) Fresh(d time.Duration) Signal { return fresh{s: s, d: d} }
+
+// fresh is the Signal Fresh returns.
+type fresh struct {
+	s *Status
+	d time.Duration
+}
+
+func (f fresh) Healthy() bool {
+	return f.s == nil || f.s.verdict.Load().freshAt(now(), f.d)
+}
+
+func (f fresh) healthyIn(r *reading) bool {
+	return f.s == nil || r.verdict(f.s).freshAt(r.at, f.d)
+}
+
+// freshAt reports whether v passes a Fresh of d at the time at: an
+// unhealthy or missing verdict does.
+func (v *verdict) freshAt(at time.Time, d time.Duration) bool {
+	return v == nil || !v.healthy || !stale(at.Sub(v.at), d)
 }

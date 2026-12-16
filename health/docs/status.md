@@ -28,6 +28,8 @@ The handler answers 200 while every check is healthy, and 503 otherwise, listing
 {"status":"unhealthy","reasons":["the store is not writable"]}
 ```
 
+One response reads one snapshot of this package's signals. It reads each Status's verdict once, so a Status and its `Fresh` never answer from two verdicts, and it reads the clock once for every `Fresh` and `Loop` lease. A signal of your own is read through its `Healthy`, once per check.
+
 Both carry `Content-Type: application/json`, `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`, and no timestamp: the `Date` header carries the time. Registered as `GET /healthz`, the route also answers `HEAD`, and 405 to every other method. A nil `Signal` is unhealthy, and an empty `Reason` reads as "the app reports itself unhealthy".
 
 Write each reason where you wire the check, never from an error's text. The endpoint answers without authentication, and error text can carry paths, hosts or tokens.
@@ -150,3 +152,5 @@ The Status logs one line for each change of verdict, with the message `health st
 A `Set` that repeats the verdict logs nothing, and so does a first `Set(false)`, because a Status starts unhealthy. A lease that lapses under `Fresh` changes no recorded verdict, so it logs nothing either: `/healthz` names it. The first healthy line after start carries how long the service took to turn healthy. A zero `Status` that never ran `NewStatus` has no start time, so its first healthy line has no `duration`.
 
 Lines go to the logger passed with `NewStatus(health.WithLogger(l))`, or to `slog.Default()` at the time of each line. The marker's own lines are on the [marker file](file-marker.md) page.
+
+The Status writes its lines after it releases its lock, in the order of the changes. A log write that blocks, such as a full container log pipe, delays the call that waits to write its line, but not `BeginDrain`'s verdict or a reader.
