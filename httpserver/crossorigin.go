@@ -19,8 +19,8 @@ type CrossOriginConfig struct {
 	Origins func() []string
 	// Hosts, when active, also admits an Origin equal to the request's own
 	// origin (https over TLS, else http, with Host's host and port) when Hosts
-	// lists Host's name or, by WithIPLiteralHosts, admits it as an IP address.
-	// WithLoopbackExempt does not apply.
+	// lists Host's name or, by WithDirectHosts, admits it as an IP address or
+	// localhost. WithLoopbackExempt does not apply.
 	Hosts *HostPolicy
 	// CredentialCookies names the cookies that authenticate a request, each an
 	// RFC 6265 cookie-name, matched case-insensitively on every raw Cookie

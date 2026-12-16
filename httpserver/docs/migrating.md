@@ -2,6 +2,13 @@
 
 This page lists, newest first, what each breaking change of httpserver changed and the edits a consumer makes for it. To find the steps between your pin and the new one, run `git diff httpserver/<your version>..httpserver/<new version> -- httpserver/docs/migrating.md` in a clone of cplieger/go, such as `git diff httpserver/v3.0.0-dev.39..httpserver/v3.0.0-dev.42 -- httpserver/docs/migrating.md`, and do the edits it adds oldest first. The move from v1 is the README's [Moving from v1](../README.md#moving-from-v1) list.
 
+## WithDirectHosts replaces WithIPLiteralHosts
+
+`WithDirectHosts(true)` admits a `Host` that is an IP address, as `WithIPLiteralHosts(true)` did, and also the name `localhost`. These are the names a client uses to reach a listener directly rather than by a configured name, and the product ports' policy from `NewAuthorities` already admitted both. `WithIPLiteralHosts` is gone. A policy that set it now admits `localhost` too, and `Size()` does not count it. Edits:
+
+1. Rename every `WithIPLiteralHosts(...)` call to `WithDirectHosts(...)`.
+2. If you list `localhost` in a host setting, or add it to the list in code, beside the option, drop that entry. The option admits it.
+
 ## CanonicalPaths judges the path as the request spells it
 
 `CanonicalPaths`, and both gates with it, now answers 400 `non_canonical_path` to a path holding a byte Go would escape, such as `{`, `}`, `|`, `^`, a backtick, `"`, `<`, `>`, `#` or a non-ASCII byte, sent without percent-encoding. A raw `[` or `]` still passes. Go routes such a path rebuilt from its decoded form, so `/files/a%2Fb{` reached a route as `/files/a/b%7B`, past the encoded-slash refusal. The same bytes percent-encoded, such as `/files/a%7Bb`, still pass. Edits:

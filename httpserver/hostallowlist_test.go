@@ -243,9 +243,9 @@ func TestLoopbackRequest(t *testing.T) {
 // by every admission rule, while the same address in a list entry is accepted.
 func TestHostPolicyRefusesABareIPv6Host(t *testing.T) {
 	policies := map[string]*httpserver.HostPolicy{
-		"listed":     hostPolicy(t, []string{"2001:db8::1", "::1"}),
-		"IP literal": hostPolicy(t, nil, httpserver.WithIPLiteralHosts(true)),
-		"loopback":   hostPolicy(t, []string{"app.example"}, httpserver.WithLoopbackExempt(true)),
+		"listed":   hostPolicy(t, []string{"2001:db8::1", "::1"}),
+		"direct":   hostPolicy(t, nil, httpserver.WithDirectHosts(true)),
+		"loopback": hostPolicy(t, []string{"app.example"}, httpserver.WithLoopbackExempt(true)),
 	}
 	for name, p := range policies {
 		t.Run(name, func(t *testing.T) {
@@ -283,28 +283,6 @@ func TestLoopbackRequestRefusesABareIPv6Host(t *testing.T) {
 		req.RemoteAddr = "[::1]:5000"
 		if got := httpserver.LoopbackRequest(req); got != want {
 			t.Errorf("LoopbackRequest(Host %q) = %v, want %v", host, got, want)
-		}
-	}
-}
-
-// TestHostPolicyLocalhostByItself pins the unexported localhost rule: the name
-// localhost, in any spelling CanonicalHost folds, from any peer, and nothing
-// that only starts with it.
-func TestHostPolicyLocalhostByItself(t *testing.T) {
-	with := hostPolicy(t, nil, httpserver.WithLocalhost())
-	without := hostPolicy(t, nil)
-	for host, want := range map[string]bool{
-		"localhost": true, "localhost:8443": true, "LOCALHOST.": true,
-		"localhost.example": false, "127.0.0.1": false, "xlocalhost": false,
-	} {
-		req := httptest.NewRequest(http.MethodGet, "http://placeholder/", http.NoBody)
-		req.Host = host
-		req.RemoteAddr = "203.0.113.9:5000"
-		if got := with.Allows(req); got != want {
-			t.Errorf("with the rule, Allows(Host %q) = %v, want %v", host, got, want)
-		}
-		if without.Allows(req) {
-			t.Errorf("without the rule, Allows(Host %q) = true, want false", host)
 		}
 	}
 }
@@ -818,11 +796,12 @@ func ownNonLoopbackIPv4(t *testing.T) net.IP {
 	return nil
 }
 
-// WithIPLiteralHosts admits a Host that is an IP address beside the allowlist:
-// IPv4 or IPv6, bracketed IPv6 optionally with a zone as net/netip parses one,
-// and a port wherever CanonicalHost takes one. A name stays under the
-// allowlist, so a rebound page, whose Host is the attacker's name, is refused.
-func TestHostPolicyIPLiteralHosts(t *testing.T) {
+// WithDirectHosts admits a Host that is an IP address or localhost beside the
+// allowlist: IPv4 or IPv6, bracketed IPv6 optionally with a zone as net/netip
+// parses one, and a port wherever CanonicalHost takes one. Any other name stays
+// under the allowlist, so a rebound page, whose Host is the attacker's name, is
+// refused, and Size counts only the listed name.
+func TestHostPolicyDirectHosts(t *testing.T) {
 	cases := []struct {
 		name, host string
 		want       bool
@@ -838,10 +817,18 @@ func TestHostPolicyIPLiteralHosts(t *testing.T) {
 		{"ipv6 with a zone and a port", "[fe80::1%eth0]:8080", true},
 		{"ipv6 with a percent-encoded zone", "[fe80::1%25eth0]:8080", true},
 		{"listed name still passes", "app.example:8080", true},
+		{"localhost", "localhost", true},
+		{"localhost with a port", "localhost:8080", true},
+		{"localhost in capitals with a trailing dot and a port", "LOCALHOST.:8080", true},
 
 		{"name refused", "attacker.evil", false},
 		{"name with a port refused", "attacker.evil:8080", false},
 		{"ip-shaped name refused", "192.0.2.7.attacker.evil", false},
+		{"a name under localhost refused", "app.localhost", false},
+		{"a name ending in localhost refused", "xlocalhost", false},
+		{"a name starting with localhost refused", "localhost.attacker.evil:8080", false},
+		{"bracketed localhost refused", "[localhost]:8080", false},
+		{"localhost with a bad port refused", "localhost:garbage", false},
 		{"bracketed ipv4 refused (brackets are ipv6-only)", "[192.0.2.7]", false},
 		{"bracketed ipv4 with a zone refused", "[192.0.2.7%eth0]", false},
 		{"bracketed name refused", "[attacker.evil]:8080", false},
@@ -861,9 +848,12 @@ func TestHostPolicyIPLiteralHosts(t *testing.T) {
 		return req
 	}
 	p, invalid := httpserver.ParseHostEntries([]string{"app.example"},
-		httpserver.WithIPLiteralHosts(true), httpserver.WithHostAllowlistLogger(discardLogger()))
+		httpserver.WithDirectHosts(true), httpserver.WithHostAllowlistLogger(discardLogger()))
 	if len(invalid) != 0 {
 		t.Fatalf("unexpected invalid entry indexes: %v", invalid)
+	}
+	if got := p.Size(); got != 1 {
+		t.Errorf("Size() = %d, want 1: the option adds no entry", got)
 	}
 	h := p.Middleware()(okHandler())
 	for _, tc := range cases {
@@ -886,30 +876,30 @@ func TestHostPolicyIPLiteralHosts(t *testing.T) {
 
 // The option is off by default, false means the same as leaving it out, and
 // the last call wins.
-func TestHostPolicyIPLiteralHostsOffByDefaultAndLastWins(t *testing.T) {
+func TestHostPolicyDirectHostsOffByDefaultAndLastWins(t *testing.T) {
 	cases := []struct {
 		name string
 		opts []httpserver.HostAllowlistOption
 		want bool
 	}{
 		{"option omitted", nil, false},
-		{"false", []httpserver.HostAllowlistOption{httpserver.WithIPLiteralHosts(false)}, false},
-		{"true", []httpserver.HostAllowlistOption{httpserver.WithIPLiteralHosts(true)}, true},
+		{"false", []httpserver.HostAllowlistOption{httpserver.WithDirectHosts(false)}, false},
+		{"true", []httpserver.HostAllowlistOption{httpserver.WithDirectHosts(true)}, true},
 		{
 			"true then false closes it",
-			[]httpserver.HostAllowlistOption{httpserver.WithIPLiteralHosts(true), httpserver.WithIPLiteralHosts(false)},
+			[]httpserver.HostAllowlistOption{httpserver.WithDirectHosts(true), httpserver.WithDirectHosts(false)},
 			false,
 		},
 		{
 			"false then true opens it",
-			[]httpserver.HostAllowlistOption{httpserver.WithIPLiteralHosts(false), httpserver.WithIPLiteralHosts(true)},
+			[]httpserver.HostAllowlistOption{httpserver.WithDirectHosts(false), httpserver.WithDirectHosts(true)},
 			true,
 		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			p, _ := httpserver.ParseHostEntries([]string{"app.example"}, tc.opts...)
-			for _, host := range []string{"192.0.2.7:8080", "[2001:db8::7]:8080", "[fe80::1%eth0]:8080"} {
+			for _, host := range []string{"192.0.2.7:8080", "[2001:db8::7]:8080", "[fe80::1%eth0]:8080", "localhost:8080"} {
 				req := httptest.NewRequest(http.MethodGet, "http://placeholder/x", http.NoBody)
 				req.Host = host
 				req.RemoteAddr = "203.0.113.9:5000"

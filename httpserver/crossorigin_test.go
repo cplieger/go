@@ -294,7 +294,7 @@ func TestCrossOriginHostsAdmitsSelfOrigin(t *testing.T) {
 		{"default port", "http://terminal.lan/api", []string{"terminal.lan"}, nil, nil, []string{"Origin", "http://terminal.lan:80"}},
 		{"https request", "https://192.168.1.10:8443/api", []string{"192.168.1.10"}, nil, nil, []string{"Origin", "https://192.168.1.10:8443"}},
 		{"IPv6 address", "http://[2001:db8::10]:8080/api", []string{"[2001:db8::10]"}, nil, nil, []string{"Origin", "http://[2001:db8::10]:8080"}},
-		{"IP literal the policy admits", "http://192.168.1.20:8080/api", []string{"terminal.lan"}, []httpserver.HostAllowlistOption{httpserver.WithIPLiteralHosts(true)}, nil, []string{"Origin", "http://192.168.1.20:8080"}},
+		{"IP literal the policy admits", "http://192.168.1.20:8080/api", []string{"terminal.lan"}, []httpserver.HostAllowlistOption{httpserver.WithDirectHosts(true)}, nil, []string{"Origin", "http://192.168.1.20:8080"}},
 		{"exact Origins entry", "http://192.168.1.10:8080/api", []string{"192.168.1.10"}, nil, []string{"https://terminal.example"}, []string{"Origin", "https://terminal.example"}},
 		{"same-origin", "http://192.168.1.10:8080/api", []string{"192.168.1.10"}, nil, nil, []string{"Sec-Fetch-Site", "same-origin"}},
 	}
