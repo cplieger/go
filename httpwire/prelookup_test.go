@@ -346,30 +346,14 @@ func TestReadRowGuardCode(t *testing.T) {
 }
 
 // not_found stays a code a handler answers for its own lookup miss: an
-// unkeyed write's handler answers 404 not_found, never internal_error, and
-// a Keyed row's keeps it, so a resend under the key replays it unrun.
+// unkeyed write's handler answers 404 not_found, never internal_error.
+// TestAKeyedHandlersOwnCheckIsKept holds a Keyed row's.
 func TestAWritesHandlerAnswersNotFound(t *testing.T) {
-	for name, tc := range map[string]struct {
-		keyed bool
-		key   string
-		runs  int
-	}{
-		"an unkeyed write": {key: "", runs: 2},
-		"a Keyed write":    {keyed: true, key: testKey("nf"), runs: 1},
-	} {
-		t.Run(name, func(t *testing.T) {
-			kf := newKeyed(t, httpwire.IdempotencyOptions{}, func(tb *httpwire.Table) { row(tb, "jobs.quick").Keyed = tc.keyed })
-			kf.quick = func(context.Context, httpwire.Call[noP, noQ, jobBody, noH]) (jobAnswer, error) {
-				return jobAnswer{}, &httpwire.Error{Code: httpwire.CodeNotFound, Message: "no such job"}
-			}
-			for range 2 {
-				if rec := kf.quickJob(tc.key); rec.Code != http.StatusNotFound || string(codeOf(t, rec)) != "not_found" {
-					t.Errorf("answered %d %s, want 404 not_found", rec.Code, rec.Body)
-				}
-			}
-			if n := kf.runsOf("jobs.quick"); n != tc.runs {
-				t.Errorf("the handler ran %d times over two sends, want %d", n, tc.runs)
-			}
-		})
+	kf := newKeyed(t, httpwire.IdempotencyOptions{}, func(tb *httpwire.Table) { row(tb, "jobs.quick").Keyed = false })
+	kf.quick = func(context.Context, httpwire.Call[noP, noQ, jobBody, noH]) (jobAnswer, error) {
+		return jobAnswer{}, &httpwire.Error{Code: httpwire.CodeNotFound, Message: "no such job"}
+	}
+	if rec := kf.quickJob(""); rec.Code != http.StatusNotFound || string(codeOf(t, rec)) != "not_found" || kf.runsOf("jobs.quick") != 1 {
+		t.Errorf("answered %d %s after %d runs, want 404 not_found after one", rec.Code, rec.Body, kf.runsOf("jobs.quick"))
 	}
 }

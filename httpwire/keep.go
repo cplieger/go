@@ -129,11 +129,14 @@ func keepable(c *Catalog, ep *Endpoint, ans *KeptAnswer, typed bool) bool {
 	return slices.Contains(ep.Errors, ans.Code) && !isLibraryCode(ans.Code) && !c.PreLookup(ans.Code)
 }
 
-// handlerLibraryCodes are the library codes a handler decides itself and
-// that are kept: an IfMatch row's handler finds the tag stale, a handler
-// finds no such item, and a handler finds an earlier act unresolved, each
-// before any effect.
-var handlerLibraryCodes = []errcode.Code{CodeStaleVersion, CodeNotFound, CodeActionUnresolved}
+// handlerLibraryCodes are the library codes a handler may answer and that
+// are kept: each is NoEffect and not PreLookup, and a handler decides it
+// before any effect (a stale tag, no such item, a field, query or header
+// check of its own, an earlier act unresolved). invalid_path is not one,
+// since Derive refuses it as a handler's code.
+var handlerLibraryCodes = []errcode.Code{
+	CodeStaleVersion, CodeNotFound, CodeInvalidBody, CodeBadQuery, CodeBadHeader, CodeActionUnresolved,
+}
 
 var serverCodes = httpserver.CodeSpecs()
 

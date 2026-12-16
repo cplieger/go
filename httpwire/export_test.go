@@ -16,6 +16,9 @@ func CatalogCodes(c *Catalog) []errcode.Code {
 	return slices.Sorted(maps.Keys(c.specs))
 }
 
+// HandlerLibraryCodes are the library codes a handler's refusal keeps.
+var HandlerLibraryCodes = handlerLibraryCodes
+
 // ServerPreLookup is httpwire's PreLookup classification of httpserver's
 // codes.
 var ServerPreLookup = serverPreLookup

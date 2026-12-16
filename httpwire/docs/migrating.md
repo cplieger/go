@@ -2,11 +2,11 @@
 
 This page lists, newest first, the steps each change to httpwire asks of you. To see the steps between two pins, run `git diff httpwire/v1.0.0-dev.<old>..httpwire/v1.0.0-dev.<new> -- httpwire/docs/migrating.md`.
 
-## A Keyed handler's not_found is kept
+## A Keyed handler's lookup miss and own field checks are kept
 
 ### Wire
 
-1. A `Keyed` row whose handler answers `not_found` now answers 404 `not_found` and replays it to a resend, where it answered 502 `outcome_unknown`. The binder keeps it as it keeps `stale_version`, since `not_found` is `NoEffect`: the handler commits nothing for it.
+1. A `Keyed` row whose handler answers `not_found`, `invalid_body`, `bad_query` or `bad_header` now answers that code and replays it to a resend under the key, where it answered 502 `outcome_unknown`. The binder keeps each as it keeps `stale_version`, since each is `NoEffect`: the handler commits nothing for it.
 
 ## NoEffect and PreLookup on httpserver's pre-handler refusals
 
