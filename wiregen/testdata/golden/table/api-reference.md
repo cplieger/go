@@ -1,6 +1,6 @@
 # Fixture 1.0.0
 
-Wire version\: `ba5c96e0ac471a45`
+Wire version\: `bbed2de43c1fc0f9`
 
 Client version header\: `Fixture-Version`
 
@@ -193,6 +193,7 @@ Errors of auth.sso
 | Status | Code | No effect | Before lookup | Adapter | Body | Remediation |
 | --- | --- | --- | --- | --- | --- | --- |
 | 400 | `idempotency_key_unsupported` | yes | yes | | [the error envelope](#the-error-envelope) | Resend without the Idempotency-Key header; this endpoint does not take one. |
+| 400 | `non_canonical_path` | yes | yes | | [the error envelope](#the-error-envelope) | Resend the path exactly as the API documents it, with no empty, "." or ".." segment, written or percent-encoded, and no percent-encoded "/" or "\\" inside a segment. |
 | 400 | `upgrade_required` | yes | yes | | [the error envelope](#the-error-envelope) | Install the client release the message names. |
 | 403 | `host_not_allowed` | yes | yes | | [the error envelope](#the-error-envelope) | Use one of the server's configured host names. |
 | 404 | `not_found` | yes | no | | [the error envelope](#the-error-envelope) | Check the path; nothing is served at it. |
@@ -232,6 +233,7 @@ Errors of covers.get
 | Status | Code | No effect | Before lookup | Adapter | Body | Remediation |
 | --- | --- | --- | --- | --- | --- | --- |
 | 400 | `idempotency_key_unsupported` | yes | yes | | [the error envelope](#the-error-envelope) | Resend without the Idempotency-Key header; this endpoint does not take one. |
+| 400 | `non_canonical_path` | yes | yes | | [the error envelope](#the-error-envelope) | Resend the path exactly as the API documents it, with no empty, "." or ".." segment, written or percent-encoded, and no percent-encoded "/" or "\\" inside a segment. |
 | 400 | `upgrade_required` | yes | yes | | [the error envelope](#the-error-envelope) | Install the client release the message names. |
 | 403 | `host_not_allowed` | yes | yes | | [the error envelope](#the-error-envelope) | Use one of the server's configured host names. |
 | 404 | `invalid_path` | yes | no | | [the error envelope](#the-error-envelope) | Check the path's values; nothing is served at them. |
@@ -270,6 +272,7 @@ Errors of document.api\_catalog
 | Status | Code | No effect | Before lookup | Adapter | Body | Remediation |
 | --- | --- | --- | --- | --- | --- | --- |
 | 400 | `idempotency_key_unsupported` | yes | yes | | [the error envelope](#the-error-envelope) | Resend without the Idempotency-Key header; this endpoint does not take one. |
+| 400 | `non_canonical_path` | yes | yes | | [the error envelope](#the-error-envelope) | Resend the path exactly as the API documents it, with no empty, "." or ".." segment, written or percent-encoded, and no percent-encoded "/" or "\\" inside a segment. |
 | 400 | `upgrade_required` | yes | yes | | [the error envelope](#the-error-envelope) | Install the client release the message names. |
 | 403 | `host_not_allowed` | yes | yes | | [the error envelope](#the-error-envelope) | Use one of the server's configured host names. |
 | 404 | `not_found` | yes | no | | [the error envelope](#the-error-envelope) | Check the path; nothing is served at it. |
@@ -319,6 +322,7 @@ Errors of events.stream
 | Status | Code | No effect | Before lookup | Adapter | Body | Remediation |
 | --- | --- | --- | --- | --- | --- | --- |
 | 400 | `idempotency_key_unsupported` | yes | yes | | [the error envelope](#the-error-envelope) | Resend without the Idempotency-Key header; this endpoint does not take one. |
+| 400 | `non_canonical_path` | yes | yes | | [the error envelope](#the-error-envelope) | Resend the path exactly as the API documents it, with no empty, "." or ".." segment, written or percent-encoded, and no percent-encoded "/" or "\\" inside a segment. |
 | 400 | `upgrade_required` | yes | yes | | [the error envelope](#the-error-envelope) | Install the client release the message names. |
 | 401 | `auth_required` | yes | yes | | [the error envelope](#the-error-envelope) | Sign in, then retry. |
 | 403 | `host_not_allowed` | yes | yes | | [the error envelope](#the-error-envelope) | Use one of the server's configured host names. |
@@ -360,6 +364,7 @@ Errors of files.get
 | Status | Code | No effect | Before lookup | Adapter | Body | Remediation |
 | --- | --- | --- | --- | --- | --- | --- |
 | 400 | `idempotency_key_unsupported` | yes | yes | | [the error envelope](#the-error-envelope) | Resend without the Idempotency-Key header; this endpoint does not take one. |
+| 400 | `non_canonical_path` | yes | yes | | [the error envelope](#the-error-envelope) | Resend the path exactly as the API documents it, with no empty, "." or ".." segment, written or percent-encoded, and no percent-encoded "/" or "\\" inside a segment. |
 | 400 | `upgrade_required` | yes | yes | | [the error envelope](#the-error-envelope) | Install the client release the message names. |
 | 401 | `auth_required` | yes | yes | | [the error envelope](#the-error-envelope) | Sign in, then retry. |
 | 403 | `auth_forbidden` | yes | yes | | [the error envelope](#the-error-envelope) | Use a key with the scope this needs. |
@@ -414,6 +419,7 @@ Errors of jobs.start
 | 400 | `idempotency_key_invalid` | yes | yes | | [the error envelope](#the-error-envelope) | Send the key as a quoted string\: Idempotency-Key\: "\<key\>". |
 | 400 | `idempotency_key_required` | yes | yes | | [the error envelope](#the-error-envelope) | Resend with an Idempotency-Key header\: Idempotency-Key\: "\<key\>". |
 | 400 | `invalid_body` | yes | no | | [the error envelope](#the-error-envelope) | Fix the fields the error names, then send the request again. |
+| 400 | `non_canonical_path` | yes | yes | | [the error envelope](#the-error-envelope) | Resend the path exactly as the API documents it, with no empty, "." or ".." segment, written or percent-encoded, and no percent-encoded "/" or "\\" inside a segment. |
 | 400 | `upgrade_required` | yes | yes | | [the error envelope](#the-error-envelope) | Install the client release the message names. |
 | 401 | `auth_required` | yes | yes | | [the error envelope](#the-error-envelope) | Sign in, then retry. |
 | 403 | `auth_forbidden` | yes | yes | | [the error envelope](#the-error-envelope) | Use a key with the scope this needs. |
@@ -469,6 +475,7 @@ Errors of notes.read
 | Status | Code | No effect | Before lookup | Adapter | Body | Remediation |
 | --- | --- | --- | --- | --- | --- | --- |
 | 400 | `idempotency_key_unsupported` | yes | yes | | [the error envelope](#the-error-envelope) | Resend without the Idempotency-Key header; this endpoint does not take one. |
+| 400 | `non_canonical_path` | yes | yes | | [the error envelope](#the-error-envelope) | Resend the path exactly as the API documents it, with no empty, "." or ".." segment, written or percent-encoded, and no percent-encoded "/" or "\\" inside a segment. |
 | 400 | `upgrade_required` | yes | yes | | [the error envelope](#the-error-envelope) | Install the client release the message names. |
 | 401 | `auth_required` | yes | yes | | [the error envelope](#the-error-envelope) | Sign in, then retry. |
 | 403 | `host_not_allowed` | yes | yes | | [the error envelope](#the-error-envelope) | Use one of the server's configured host names. |
@@ -516,6 +523,7 @@ Errors of users.register
 | 400 | `bad_body` | yes | yes | | [the error envelope](#the-error-envelope) | Fix the request body as the fields describe, then resend it. |
 | 400 | `idempotency_key_unsupported` | yes | yes | | [the error envelope](#the-error-envelope) | Resend without the Idempotency-Key header; this endpoint does not take one. |
 | 400 | `invalid_body` | yes | no | | [the error envelope](#the-error-envelope) | Fix the fields the error names, then send the request again. |
+| 400 | `non_canonical_path` | yes | yes | | [the error envelope](#the-error-envelope) | Resend the path exactly as the API documents it, with no empty, "." or ".." segment, written or percent-encoded, and no percent-encoded "/" or "\\" inside a segment. |
 | 400 | `upgrade_required` | yes | yes | | [the error envelope](#the-error-envelope) | Install the client release the message names. |
 | 403 | `cross_origin_refused` | yes | yes | | [the error envelope](#the-error-envelope) | Send the request from a page served by this server's own origin. |
 | 403 | `host_not_allowed` | yes | yes | | [the error envelope](#the-error-envelope) | Use one of the server's configured host names. |
@@ -681,4 +689,4 @@ Members of User
 | `id` | string | yes | |
 | `name` | string | yes | |
 
-Generated by wiregen from the OpenAPI document; wire version `ba5c96e0ac471a45`.
+Generated by wiregen from the OpenAPI document; wire version `bbed2de43c1fc0f9`.

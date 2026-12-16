@@ -2,6 +2,12 @@
 
 This page lists, newest first, the steps each change to jobhttp asks of you. To see the steps between two pins, run `git diff jobhttp/v1.0.0-dev.<old>..jobhttp/v1.0.0-dev.<new> -- jobhttp/docs/migrating.md`.
 
+## Every row lists non_canonical_path
+
+### Wire
+
+1. Regenerate your document, client and reference with wiregen. Every job row's error codes gain `non_canonical_path`, which httpserver's gates answer in front of every route, so the document's wire version moves.
+
 ## Built on httpserver v3.0.0-dev.43
 
 This change requires httpserver/v3 `v3.0.0-dev.43`; take httpwire's steps for "NoEffect and PreLookup on httpserver's pre-handler refusals" first.

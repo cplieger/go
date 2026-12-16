@@ -691,7 +691,8 @@
                         "job_invalid",
                         "bad_body",
                         "invalid_body",
-                        "idempotency_key_unsupported"
+                        "idempotency_key_unsupported",
+                        "non_canonical_path"
                       ],
                       "type": "string"
                     },
@@ -735,7 +736,7 @@
                 }
               }
             },
-            "description": "Bad Request: job_invalid, bad_body, invalid_body, idempotency_key_unsupported",
+            "description": "Bad Request: job_invalid, bad_body, invalid_body, idempotency_key_unsupported, non_canonical_path",
             "x-error-codes": {
               "bad_body": {
                 "no_effect": true,
@@ -758,6 +759,12 @@
                 "adapter": "jobhttp",
                 "no_effect": true,
                 "remediation": "Change the request so it asks for a job its kind accepts, then send it again.",
+                "status": 400
+              },
+              "non_canonical_path": {
+                "no_effect": true,
+                "pre_lookup": true,
+                "remediation": "Resend the path exactly as the API documents it, with no empty, \".\" or \"..\" segment, written or percent-encoded, and no percent-encoded \"/\" or \"\\\" inside a segment.",
                 "status": 400
               }
             }
@@ -1531,7 +1538,8 @@
                       "enum": [
                         "bad_query",
                         "cursor_invalid",
-                        "idempotency_key_unsupported"
+                        "idempotency_key_unsupported",
+                        "non_canonical_path"
                       ],
                       "type": "string"
                     },
@@ -1575,7 +1583,7 @@
                 }
               }
             },
-            "description": "Bad Request: bad_query, cursor_invalid, idempotency_key_unsupported",
+            "description": "Bad Request: bad_query, cursor_invalid, idempotency_key_unsupported, non_canonical_path",
             "x-error-codes": {
               "bad_query": {
                 "no_effect": true,
@@ -1592,6 +1600,12 @@
                 "no_effect": true,
                 "pre_lookup": true,
                 "remediation": "Resend without the Idempotency-Key header; this endpoint does not take one.",
+                "status": 400
+              },
+              "non_canonical_path": {
+                "no_effect": true,
+                "pre_lookup": true,
+                "remediation": "Resend the path exactly as the API documents it, with no empty, \".\" or \"..\" segment, written or percent-encoded, and no percent-encoded \"/\" or \"\\\" inside a segment.",
                 "status": 400
               }
             }
@@ -2143,7 +2157,8 @@
                         "job_cursor_stale",
                         "bad_query",
                         "cursor_invalid",
-                        "idempotency_key_unsupported"
+                        "idempotency_key_unsupported",
+                        "non_canonical_path"
                       ],
                       "type": "string"
                     },
@@ -2187,7 +2202,7 @@
                 }
               }
             },
-            "description": "Bad Request: job_cursor_stale, bad_query, cursor_invalid, idempotency_key_unsupported",
+            "description": "Bad Request: job_cursor_stale, bad_query, cursor_invalid, idempotency_key_unsupported, non_canonical_path",
             "x-error-codes": {
               "bad_query": {
                 "no_effect": true,
@@ -2210,6 +2225,12 @@
                 "adapter": "jobhttp",
                 "no_effect": true,
                 "remediation": "Read the history again from its first page, without a cursor.",
+                "status": 400
+              },
+              "non_canonical_path": {
+                "no_effect": true,
+                "pre_lookup": true,
+                "remediation": "Resend the path exactly as the API documents it, with no empty, \".\" or \"..\" segment, written or percent-encoded, and no percent-encoded \"/\" or \"\\\" inside a segment.",
                 "status": 400
               }
             }
@@ -2730,7 +2751,8 @@
                   "properties": {
                     "code": {
                       "enum": [
-                        "idempotency_key_unsupported"
+                        "idempotency_key_unsupported",
+                        "non_canonical_path"
                       ],
                       "type": "string"
                     },
@@ -2774,12 +2796,18 @@
                 }
               }
             },
-            "description": "Bad Request: idempotency_key_unsupported",
+            "description": "Bad Request: idempotency_key_unsupported, non_canonical_path",
             "x-error-codes": {
               "idempotency_key_unsupported": {
                 "no_effect": true,
                 "pre_lookup": true,
                 "remediation": "Resend without the Idempotency-Key header; this endpoint does not take one.",
+                "status": 400
+              },
+              "non_canonical_path": {
+                "no_effect": true,
+                "pre_lookup": true,
+                "remediation": "Resend the path exactly as the API documents it, with no empty, \".\" or \"..\" segment, written or percent-encoded, and no percent-encoded \"/\" or \"\\\" inside a segment.",
                 "status": 400
               }
             }
@@ -3321,7 +3349,8 @@
                   "properties": {
                     "code": {
                       "enum": [
-                        "idempotency_key_unsupported"
+                        "idempotency_key_unsupported",
+                        "non_canonical_path"
                       ],
                       "type": "string"
                     },
@@ -3365,12 +3394,18 @@
                 }
               }
             },
-            "description": "Bad Request: idempotency_key_unsupported",
+            "description": "Bad Request: idempotency_key_unsupported, non_canonical_path",
             "x-error-codes": {
               "idempotency_key_unsupported": {
                 "no_effect": true,
                 "pre_lookup": true,
                 "remediation": "Resend without the Idempotency-Key header; this endpoint does not take one.",
+                "status": 400
+              },
+              "non_canonical_path": {
+                "no_effect": true,
+                "pre_lookup": true,
+                "remediation": "Resend the path exactly as the API documents it, with no empty, \".\" or \"..\" segment, written or percent-encoded, and no percent-encoded \"/\" or \"\\\" inside a segment.",
                 "status": 400
               }
             }
@@ -4022,7 +4057,8 @@
                   "properties": {
                     "code": {
                       "enum": [
-                        "idempotency_key_unsupported"
+                        "idempotency_key_unsupported",
+                        "non_canonical_path"
                       ],
                       "type": "string"
                     },
@@ -4066,12 +4102,18 @@
                 }
               }
             },
-            "description": "Bad Request: idempotency_key_unsupported",
+            "description": "Bad Request: idempotency_key_unsupported, non_canonical_path",
             "x-error-codes": {
               "idempotency_key_unsupported": {
                 "no_effect": true,
                 "pre_lookup": true,
                 "remediation": "Resend without the Idempotency-Key header; this endpoint does not take one.",
+                "status": 400
+              },
+              "non_canonical_path": {
+                "no_effect": true,
+                "pre_lookup": true,
+                "remediation": "Resend the path exactly as the API documents it, with no empty, \".\" or \"..\" segment, written or percent-encoded, and no percent-encoded \"/\" or \"\\\" inside a segment.",
                 "status": 400
               }
             }
@@ -4713,7 +4755,8 @@
                   "properties": {
                     "code": {
                       "enum": [
-                        "idempotency_key_unsupported"
+                        "idempotency_key_unsupported",
+                        "non_canonical_path"
                       ],
                       "type": "string"
                     },
@@ -4757,12 +4800,18 @@
                 }
               }
             },
-            "description": "Bad Request: idempotency_key_unsupported",
+            "description": "Bad Request: idempotency_key_unsupported, non_canonical_path",
             "x-error-codes": {
               "idempotency_key_unsupported": {
                 "no_effect": true,
                 "pre_lookup": true,
                 "remediation": "Resend without the Idempotency-Key header; this endpoint does not take one.",
+                "status": 400
+              },
+              "non_canonical_path": {
+                "no_effect": true,
+                "pre_lookup": true,
+                "remediation": "Resend the path exactly as the API documents it, with no empty, \".\" or \"..\" segment, written or percent-encoded, and no percent-encoded \"/\" or \"\\\" inside a segment.",
                 "status": 400
               }
             }
@@ -5406,7 +5455,8 @@
                         "job_invalid",
                         "bad_body",
                         "invalid_body",
-                        "idempotency_key_unsupported"
+                        "idempotency_key_unsupported",
+                        "non_canonical_path"
                       ],
                       "type": "string"
                     },
@@ -5450,7 +5500,7 @@
                 }
               }
             },
-            "description": "Bad Request: job_invalid, bad_body, invalid_body, idempotency_key_unsupported",
+            "description": "Bad Request: job_invalid, bad_body, invalid_body, idempotency_key_unsupported, non_canonical_path",
             "x-error-codes": {
               "bad_body": {
                 "no_effect": true,
@@ -5473,6 +5523,12 @@
                 "adapter": "jobhttp",
                 "no_effect": true,
                 "remediation": "Change the request so it asks for a job its kind accepts, then send it again.",
+                "status": 400
+              },
+              "non_canonical_path": {
+                "no_effect": true,
+                "pre_lookup": true,
+                "remediation": "Resend the path exactly as the API documents it, with no empty, \".\" or \"..\" segment, written or percent-encoded, and no percent-encoded \"/\" or \"\\\" inside a segment.",
                 "status": 400
               }
             }

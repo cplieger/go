@@ -2,6 +2,12 @@
 
 This page lists, newest first, the steps each change to httpwire asks of you. To see the steps between two pins, run `git diff httpwire/v1.0.0-dev.<old>..httpwire/v1.0.0-dev.<new> -- httpwire/docs/migrating.md`.
 
+## Every row lists non_canonical_path
+
+### Wire
+
+1. Every row's union, and so its `x-error-codes` and a generated client's codes, gains `non_canonical_path` (400, `NoEffect`, `PreLookup`), which httpserver's `CanonicalPaths` answers in front of every route. Every document's `Wire-Version` moves: regenerate the document and the client.
+
 ## A table answers its credential names
 
 ### Source

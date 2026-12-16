@@ -251,7 +251,7 @@ var driveTargets = map[string]rowTarget{
 // notDriven are the codes of a row's union no request to the binder can
 // draw, each with why the union still holds it.
 var notDriven = map[string]map[errcode.Code]string{
-	"*": {"host_not_allowed": "httpserver's host check answers it in front of the API"},
+	"*": {"host_not_allowed": "httpserver's host check answers it in front of the API", "non_canonical_path": "httpserver's CanonicalPaths answers it in front of the API"},
 	"jobs.start": {
 		"internal_error":       "a Keyed row settles every fault after its handler ran as outcome_unknown; the code is every row's",
 		"cross_origin_refused": gateAnswers,

@@ -321,7 +321,8 @@
                     "code": {
                       "enum": [
                         "idempotency_key_unsupported",
-                        "upgrade_required"
+                        "upgrade_required",
+                        "non_canonical_path"
                       ],
                       "type": "string"
                     },
@@ -365,12 +366,18 @@
                 }
               }
             },
-            "description": "Bad Request: idempotency_key_unsupported, upgrade_required",
+            "description": "Bad Request: idempotency_key_unsupported, upgrade_required, non_canonical_path",
             "x-error-codes": {
               "idempotency_key_unsupported": {
                 "no_effect": true,
                 "pre_lookup": true,
                 "remediation": "Resend without the Idempotency-Key header; this endpoint does not take one.",
+                "status": 400
+              },
+              "non_canonical_path": {
+                "no_effect": true,
+                "pre_lookup": true,
+                "remediation": "Resend the path exactly as the API documents it, with no empty, \".\" or \"..\" segment, written or percent-encoded, and no percent-encoded \"/\" or \"\\\" inside a segment.",
                 "status": 400
               },
               "upgrade_required": {
@@ -743,7 +750,8 @@
                     "code": {
                       "enum": [
                         "idempotency_key_unsupported",
-                        "upgrade_required"
+                        "upgrade_required",
+                        "non_canonical_path"
                       ],
                       "type": "string"
                     },
@@ -787,12 +795,18 @@
                 }
               }
             },
-            "description": "Bad Request: idempotency_key_unsupported, upgrade_required",
+            "description": "Bad Request: idempotency_key_unsupported, upgrade_required, non_canonical_path",
             "x-error-codes": {
               "idempotency_key_unsupported": {
                 "no_effect": true,
                 "pre_lookup": true,
                 "remediation": "Resend without the Idempotency-Key header; this endpoint does not take one.",
+                "status": 400
+              },
+              "non_canonical_path": {
+                "no_effect": true,
+                "pre_lookup": true,
+                "remediation": "Resend the path exactly as the API documents it, with no empty, \".\" or \"..\" segment, written or percent-encoded, and no percent-encoded \"/\" or \"\\\" inside a segment.",
                 "status": 400
               },
               "upgrade_required": {
@@ -1128,7 +1142,8 @@
                     "code": {
                       "enum": [
                         "idempotency_key_unsupported",
-                        "upgrade_required"
+                        "upgrade_required",
+                        "non_canonical_path"
                       ],
                       "type": "string"
                     },
@@ -1172,12 +1187,18 @@
                 }
               }
             },
-            "description": "Bad Request: idempotency_key_unsupported, upgrade_required",
+            "description": "Bad Request: idempotency_key_unsupported, upgrade_required, non_canonical_path",
             "x-error-codes": {
               "idempotency_key_unsupported": {
                 "no_effect": true,
                 "pre_lookup": true,
                 "remediation": "Resend without the Idempotency-Key header; this endpoint does not take one.",
+                "status": 400
+              },
+              "non_canonical_path": {
+                "no_effect": true,
+                "pre_lookup": true,
+                "remediation": "Resend the path exactly as the API documents it, with no empty, \".\" or \"..\" segment, written or percent-encoded, and no percent-encoded \"/\" or \"\\\" inside a segment.",
                 "status": 400
               },
               "upgrade_required": {
@@ -1565,7 +1586,8 @@
                     "code": {
                       "enum": [
                         "idempotency_key_unsupported",
-                        "upgrade_required"
+                        "upgrade_required",
+                        "non_canonical_path"
                       ],
                       "type": "string"
                     },
@@ -1609,12 +1631,18 @@
                 }
               }
             },
-            "description": "Bad Request: idempotency_key_unsupported, upgrade_required",
+            "description": "Bad Request: idempotency_key_unsupported, upgrade_required, non_canonical_path",
             "x-error-codes": {
               "idempotency_key_unsupported": {
                 "no_effect": true,
                 "pre_lookup": true,
                 "remediation": "Resend without the Idempotency-Key header; this endpoint does not take one.",
+                "status": 400
+              },
+              "non_canonical_path": {
+                "no_effect": true,
+                "pre_lookup": true,
+                "remediation": "Resend the path exactly as the API documents it, with no empty, \".\" or \"..\" segment, written or percent-encoded, and no percent-encoded \"/\" or \"\\\" inside a segment.",
                 "status": 400
               },
               "upgrade_required": {
@@ -2060,7 +2088,8 @@
                     "code": {
                       "enum": [
                         "idempotency_key_unsupported",
-                        "upgrade_required"
+                        "upgrade_required",
+                        "non_canonical_path"
                       ],
                       "type": "string"
                     },
@@ -2104,12 +2133,18 @@
                 }
               }
             },
-            "description": "Bad Request: idempotency_key_unsupported, upgrade_required",
+            "description": "Bad Request: idempotency_key_unsupported, upgrade_required, non_canonical_path",
             "x-error-codes": {
               "idempotency_key_unsupported": {
                 "no_effect": true,
                 "pre_lookup": true,
                 "remediation": "Resend without the Idempotency-Key header; this endpoint does not take one.",
+                "status": 400
+              },
+              "non_canonical_path": {
+                "no_effect": true,
+                "pre_lookup": true,
+                "remediation": "Resend the path exactly as the API documents it, with no empty, \".\" or \"..\" segment, written or percent-encoded, and no percent-encoded \"/\" or \"\\\" inside a segment.",
                 "status": 400
               },
               "upgrade_required": {
@@ -2742,7 +2777,8 @@
                         "invalid_body",
                         "idempotency_key_invalid",
                         "idempotency_key_required",
-                        "upgrade_required"
+                        "upgrade_required",
+                        "non_canonical_path"
                       ],
                       "type": "string"
                     },
@@ -2786,7 +2822,7 @@
                 }
               }
             },
-            "description": "Bad Request: bad_body, invalid_body, idempotency_key_invalid, idempotency_key_required, upgrade_required",
+            "description": "Bad Request: bad_body, invalid_body, idempotency_key_invalid, idempotency_key_required, upgrade_required, non_canonical_path",
             "x-error-codes": {
               "bad_body": {
                 "no_effect": true,
@@ -2809,6 +2845,12 @@
               "invalid_body": {
                 "no_effect": true,
                 "remediation": "Fix the fields the error names, then send the request again.",
+                "status": 400
+              },
+              "non_canonical_path": {
+                "no_effect": true,
+                "pre_lookup": true,
+                "remediation": "Resend the path exactly as the API documents it, with no empty, \".\" or \"..\" segment, written or percent-encoded, and no percent-encoded \"/\" or \"\\\" inside a segment.",
                 "status": 400
               },
               "upgrade_required": {
@@ -3664,7 +3706,8 @@
                     "code": {
                       "enum": [
                         "idempotency_key_unsupported",
-                        "upgrade_required"
+                        "upgrade_required",
+                        "non_canonical_path"
                       ],
                       "type": "string"
                     },
@@ -3708,12 +3751,18 @@
                 }
               }
             },
-            "description": "Bad Request: idempotency_key_unsupported, upgrade_required",
+            "description": "Bad Request: idempotency_key_unsupported, upgrade_required, non_canonical_path",
             "x-error-codes": {
               "idempotency_key_unsupported": {
                 "no_effect": true,
                 "pre_lookup": true,
                 "remediation": "Resend without the Idempotency-Key header; this endpoint does not take one.",
+                "status": 400
+              },
+              "non_canonical_path": {
+                "no_effect": true,
+                "pre_lookup": true,
+                "remediation": "Resend the path exactly as the API documents it, with no empty, \".\" or \"..\" segment, written or percent-encoded, and no percent-encoded \"/\" or \"\\\" inside a segment.",
                 "status": 400
               },
               "upgrade_required": {
@@ -4232,7 +4281,8 @@
                         "bad_body",
                         "invalid_body",
                         "idempotency_key_unsupported",
-                        "upgrade_required"
+                        "upgrade_required",
+                        "non_canonical_path"
                       ],
                       "type": "string"
                     },
@@ -4276,7 +4326,7 @@
                 }
               }
             },
-            "description": "Bad Request: bad_body, invalid_body, idempotency_key_unsupported, upgrade_required",
+            "description": "Bad Request: bad_body, invalid_body, idempotency_key_unsupported, upgrade_required, non_canonical_path",
             "x-error-codes": {
               "bad_body": {
                 "no_effect": true,
@@ -4293,6 +4343,12 @@
               "invalid_body": {
                 "no_effect": true,
                 "remediation": "Fix the fields the error names, then send the request again.",
+                "status": 400
+              },
+              "non_canonical_path": {
+                "no_effect": true,
+                "pre_lookup": true,
+                "remediation": "Resend the path exactly as the API documents it, with no empty, \".\" or \"..\" segment, written or percent-encoded, and no percent-encoded \"/\" or \"\\\" inside a segment.",
                 "status": 400
               },
               "upgrade_required": {

@@ -268,7 +268,7 @@ func TestDeriveLeavesItsInputAlone(t *testing.T) {
 	}
 }
 
-var everyRow = []errcode.Code{"host_not_allowed", "internal_error", "internal_not_run", "not_found", "method_not_allowed", "account_mismatch"}
+var everyRow = []errcode.Code{"host_not_allowed", "internal_error", "internal_not_run", "non_canonical_path", "not_found", "method_not_allowed", "account_mismatch"}
 
 var keyedCodes = []errcode.Code{
 	"idempotency_key_invalid", "idempotency_key_required", "idempotency_key_reused", "idempotency_in_flight",

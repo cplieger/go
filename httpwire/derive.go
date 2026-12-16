@@ -36,13 +36,13 @@ var (
 		CodeIdempotencyStoreFull, CodeIdempotencyCredentialChanged, CodeStoreUnavailable, CodeOutcomeUnknown,
 	}
 	ifMatchUnion  = []errcode.Code{CodeIfMatchRequired, CodeIfMatchInvalid, CodeStaleVersion}
-	everyRowUnion = []errcode.Code{CodeHostNotAllowed, CodeInternalError, CodeInternalNotRun, CodeNotFound, CodeMethodNotAllowed}
+	everyRowUnion = []errcode.Code{CodeHostNotAllowed, CodeInternalError, CodeInternalNotRun, CodeNonCanonicalPath, CodeNotFound, CodeMethodNotAllowed}
 )
 
 // Derive runs every table check that needs no binding and returns a copy of
 // t with each listed adapter folded in, each row's Errors filled and its
-// Status and MaxBody defaulted. Its error lists every refusal at once, each naming its
-// row, owner, adapter, source or kind. guardCodes answers the guard's codes
+// Status and MaxBody defaulted. Its error lists every refusal at once, each
+// naming its row, owner, adapter, source or kind. guardCodes answers the guard's codes
 // for an Access; nil is no guard, which only a table of Public rows takes.
 func Derive(t *Table, guardCodes func(Access) []errcode.Code) (*Table, error) {
 	if t == nil {
