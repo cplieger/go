@@ -7,10 +7,10 @@ import "strconv"
 // untyped literal converts.
 //
 // A Key that is not a variable name ([A-Za-z_][A-Za-z0-9_]*, never empty)
-// panics on first use, because it would otherwise read as unset and return a
-// default forever. The panic names the key's length and where its first byte
-// outside the grammar sits, never the key, since a mis-built key can carry a
-// value.
+// panics on first use, so a typo fails at once instead of reading a variable
+// no deployment sets. The panic names the key's length and the position of its
+// first byte outside the grammar, counted from 1, never the key, since a
+// mis-built key can carry a value; an empty key has its own message.
 type Key string
 
 // validate panics when k is not a variable name. Every getter calls it before

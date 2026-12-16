@@ -45,8 +45,8 @@ func mustPanicWith(t *testing.T, want string, fn func()) {
 
 // TestMalformedKeyPanicMessage pins the diagnostic for a key that is not a
 // variable name: a typo, or a dynamically built name that came out wrong.
-// Without the panic such a key reads as permanently unset and the caller gets
-// its default forever.
+// Without the panic such a key reads a variable no deployment sets, and the
+// caller gets its default forever.
 func TestMalformedKeyPanicMessage(t *testing.T) {
 	const want = "envx: a Key of 14 bytes is not an environment variable name: byte 1 breaks [A-Za-z_][A-Za-z0-9_]*"
 	mustPanicWith(t, want, func() { String("127.0.0.1:7681") })

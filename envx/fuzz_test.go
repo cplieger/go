@@ -58,19 +58,19 @@ func FuzzKeyValidation(f *testing.F) {
 			r := recover()
 			if oracle.MatchString(s) {
 				if r != nil {
-					t.Fatalf("String(%q) panicked on a valid name: %v", s, r)
+					t.Fatalf("String of a valid %d-byte name panicked (%T)", len(s), r)
 				}
 				return
 			}
 			if r == nil {
-				t.Fatalf("String(%q) did not panic on an invalid name", s)
+				t.Fatalf("String of an invalid %d-byte key did not panic", len(s))
 			}
 			msg, ok := r.(string)
 			if !ok {
-				t.Fatalf("panic value = %v (%T), want a string message", r, r)
+				t.Fatalf("panic value is a %T, want a string message", r)
 			}
 			if want := wantKeyPanic(Key(s)); msg != want {
-				t.Fatalf("String(%q) panicked with %q, want %q", s, msg, want)
+				t.Fatalf("String of an invalid %d-byte key panicked with a %d-byte message, want %q", len(s), len(msg), want)
 			}
 		}()
 		_ = String(Key(s))
