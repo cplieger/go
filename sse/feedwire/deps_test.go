@@ -39,10 +39,11 @@ func TestBuildsOnStdlibAndJSONX(t *testing.T) {
 	}
 }
 
-// goList runs go list over this package for goos with a fixed environment:
-// no go.work and GOFLAGS set to a blank, which go reads as no flags (an empty
-// value would fall back to the flags "go env -w" saved), so a caller's
-// settings cannot change the answer. A failure reports go's own error output.
+// goList runs go list over this package for goos with no go.work and
+// GOFLAGS set to a blank, which go reads as no flags (an empty value would
+// fall back to the flags "go env -w" saved), so a caller's workspace and
+// flags cannot change the package graph it reads. A failure reports go's own
+// error output.
 func goList(t *testing.T, goos, flag, format string) string {
 	t.Helper()
 	args := []string{"list"}

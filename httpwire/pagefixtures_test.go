@@ -144,9 +144,9 @@ func matchedFixture(t *testing.T, tb pageSet) pageFixture {
 // pageAnswer runs target through httpserver.CanonicalPaths and, past it, the
 // page matcher, in a listener's order. The request is built from the raw
 // target, since a decoded URL.Path loses the RawPath that holds a %2F. The
-// gate either passes the request on or answers 400 non_canonical_path; any
-// other answer fails the test, so a fixture never records another refusal as
-// the gates' one.
+// gate either passes the request on with nothing written or answers one 400
+// non_canonical_path without passing it on; any other answer fails the test,
+// so a fixture never records another refusal as the gates' one.
 func pageAnswer(t *testing.T, m *httpserver.PageMatcher, target string) pageCase {
 	t.Helper()
 	c := pageCase{Path: target, ServerOnly: dotSegment(target)}
@@ -166,8 +166,8 @@ func pageAnswer(t *testing.T, m *httpserver.PageMatcher, target string) pageCase
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, target, nil))
 	want := fmt.Sprintf("%d %s", http.StatusBadRequest, httpwire.CodeNonCanonicalPath)
 	switch {
-	case reached && len(refusals) == 0:
-	case !reached && len(refusals) == 1 && refusals[0] == want && rec.Code == http.StatusBadRequest:
+	case reached && len(refusals) == 0 && rec.Code == http.StatusOK && rec.Body.Len() == 0:
+	case !reached && len(refusals) == 1 && refusals[0] == want && rec.Code == http.StatusBadRequest && rec.Body.Len() == 0:
 		c.Refused = true
 	default:
 		t.Fatalf("%s: CanonicalPaths reached the handler: %t, answered %q with status %d; want the handler or one %q", target, reached, refusals, rec.Code, want)
