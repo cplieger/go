@@ -70,8 +70,7 @@ const stampMaxBytes = 96
 
 // Last reads the most recent record. known is false when no run was ever
 // recorded, or the record is unreadable, torn, malformed or longer than a
-// record — all of which
-// LastRun answers as no run.
+// record, all of which LastRun answers as no run.
 func (s *Stamp) Last() (rec RunRecord, known bool) {
 	f, err := os.Open(s.path) // #nosec G304 -- caller-supplied trusted stamp path
 	if err != nil {
