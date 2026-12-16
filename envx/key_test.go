@@ -1,23 +1,28 @@
 package envx
 
 import (
-	"runtime"
+	"regexp"
 	"strconv"
-	"strings"
 	"testing"
 	"time"
 )
 
-// wantKeyPanic is the exact message validate emits for a malformed key; the
-// tests build it the same way so a wording change is a deliberate edit here,
-// not an accident there.
+// namePrefix is the longest prefix of a string that the name grammar admits,
+// the oracle wantKeyPanic counts the breaking byte with.
+var namePrefix = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*`)
+
+// wantKeyPanic is the exact message validate emits for a malformed key, built
+// from the grammar's regexp rather than from validate's own scan.
 func wantKeyPanic(k Key) string {
-	return "envx: " + strconv.Quote(string(k)) + " is not an environment variable name"
+	if k == "" {
+		return "envx: an empty Key is not an environment variable name"
+	}
+	return "envx: a Key of " + strconv.Itoa(len(k)) + " bytes is not an environment variable name: byte " +
+		strconv.Itoa(len(namePrefix.FindString(string(k)))+1) + " breaks [A-Za-z_][A-Za-z0-9_]*"
 }
 
-// mustPanicWith asserts fn panics with exactly the wanted message. The exact
-// match matters: the message IS the diagnostic contract, so it must name the
-// offending string.
+// mustPanicWith asserts fn panics with exactly the wanted message, the
+// diagnostic contract a caller reads.
 func mustPanicWith(t *testing.T, want string, fn func()) {
 	t.Helper()
 	defer func() {
@@ -41,35 +46,19 @@ func mustPanicWith(t *testing.T, want string, fn func()) {
 // TestMalformedKeyPanicMessage pins the diagnostic for a key that is not a
 // variable name: a typo, or a dynamically built name that came out wrong.
 // Without the panic such a key reads as permanently unset and the caller gets
-// its default forever, which is the silent failure the validation exists to
-// convert into a deterministic one.
+// its default forever.
 func TestMalformedKeyPanicMessage(t *testing.T) {
-	const want = `envx: "127.0.0.1:7681" is not an environment variable name`
+	const want = "envx: a Key of 14 bytes is not an environment variable name: byte 1 breaks [A-Za-z_][A-Za-z0-9_]*"
 	mustPanicWith(t, want, func() { String("127.0.0.1:7681") })
 }
 
-// TestMalformedKeyPanicEchoIsBounded checks both echo rules where they meet: a
-// key whose quote fits keyEchoMax exactly is named in full, and a longer one by
-// the longest quoted prefix that fits with the ellipsis, so both echoes are
-// keyEchoMax bytes wide.
-func TestMalformedKeyPanicEchoIsBounded(t *testing.T) {
-	for name, tc := range map[string]struct {
-		key  Key
-		want string
-	}{
-		"quoted_form_exactly_fills_the_budget": {
-			key:  "/run/secrets/production/postgres/appdb/password/current/tokens",
-			want: `envx: "/run/secrets/production/postgres/appdb/password/current/tokens" is not an environment variable name`,
-		},
-		"quoted_form_over_the_budget": {
-			key:  "postgres://user:password@db.internal.example.com:5432/appdb?sslmode=require",
-			want: `envx: "postgres://user:password@db.internal.example.com:5432/appdb..." is not an environment variable name`,
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			mustPanicWith(t, tc.want, func() { String(tc.key) })
-		})
-	}
+// TestMalformedKeyPanicOmitsTheKey pins that a key built from a value, here a
+// credential-bearing address, never reaches the panic message, which can end
+// up in a log store.
+func TestMalformedKeyPanicOmitsTheKey(t *testing.T) {
+	const k = Key("postgres://user:tok3n-pass@db.internal.example.com:5432/appdb?sslmode=require")
+	const want = "envx: a Key of 77 bytes is not an environment variable name: byte 9 breaks [A-Za-z_][A-Za-z0-9_]*"
+	mustPanicWith(t, want, func() { String(k) })
 }
 
 // TestStringTakesNoFallback fails to compile if String gains a fallback string,
@@ -171,30 +160,4 @@ func TestKeyNameGrammar(t *testing.T) {
 			_ = String(k)
 		})
 	}
-}
-
-// TestKeyPanic_allocates_independently_of_the_key pins that an invalid key's
-// panic costs what its 64-byte echo costs, however long the key:
-// strconv.Quote of the whole key would allocate in proportion to a name a
-// caller can build as long as it likes.
-func TestKeyPanic_allocates_independently_of_the_key(t *testing.T) {
-	huge := Key(strings.Repeat("\xff", 1<<20)) // each byte quotes as four
-	panicOn := func() { defer func() { _ = recover() }(); huge.validate() }
-	if got := bytesAllocatedPerCall(panicOn); got > 64<<10 {
-		t.Errorf("the panic for a %d byte key allocated %d bytes a call, want at most 64 KiB", len(huge), got)
-	}
-}
-
-// bytesAllocatedPerCall is the heap f allocates, averaged over a few calls
-// (https://pkg.go.dev/runtime#MemStats, TotalAlloc).
-func bytesAllocatedPerCall(f func()) uint64 {
-	const calls = 8
-	f()
-	var before, after runtime.MemStats
-	runtime.ReadMemStats(&before)
-	for range calls {
-		f()
-	}
-	runtime.ReadMemStats(&after)
-	return (after.TotalAlloc - before.TotalAlloc) / calls
 }

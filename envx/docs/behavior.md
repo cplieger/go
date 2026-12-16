@@ -6,10 +6,10 @@ This page lists the guarantees envx gives a caller, for a developer deciding how
 
 Every getter takes the variable's name as a `Key`. A plain `string` variable in a key position does not compile. An untyped string literal converts to `Key` without a cast, so at a literal call site the guard is a check on first use.
 
-That check panics when a `Key` is not an environment-variable name. The grammar is `[A-Za-z_][A-Za-z0-9_]*`, never empty, and the panic message quotes the name, capped at 64 bytes:
+That check panics when a `Key` is not an environment-variable name. The grammar is `[A-Za-z_][A-Za-z0-9_]*`, never empty. The panic message gives the key's length and the position of its first byte outside the grammar, never the key itself, since a badly built key can carry a value such as a credential. The panic's stack names the call:
 
 ```text
-panic: envx: "APP LISTEN" is not an environment variable name
+panic: envx: a Key of 10 bytes is not an environment variable name: byte 4 breaks [A-Za-z_][A-Za-z0-9_]*
 ```
 
 The grammar is narrower than what an operating system accepts, on purpose. A typo such as `APP LISTEN` or `app.listen`, or a badly built dynamic name, then fails the first time it is read, usually at startup. Without the panic, it would read as a variable nobody can set, and the getter would return its default forever.
