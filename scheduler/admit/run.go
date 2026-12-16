@@ -152,10 +152,10 @@ func (q *Queue[J]) startRunLocked(base context.Context, e *entry[J]) context.Con
 // serve runs e's body under ctx and ends e. Its last look under the lock
 // before the body is the start commitment: a stop that has reached e by
 // then, its deadline included, skips the body. A stop just after it reaches
-// the body through ctx. The body's return or panic is e's own stop, made
-// before the queue's lock, so contention on that lock never turns a timely
-// end into a timeout. A panic out of the body takes abandon's path, and the
-// panic goes on.
+// the body through ctx. The worker tries e's own stop, the body's return or
+// panic, before it takes the queue's lock, so waiting on that lock never
+// turns a timely end into a timeout. A panic out of the body takes
+// abandon's path, and the panic goes on.
 func (q *Queue[J]) serve(ctx context.Context, e *entry[J]) {
 	q.mu.Lock()
 	n := len(q.notes)

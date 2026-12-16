@@ -47,8 +47,9 @@ var at = map[string]time.Duration{
 // TestFirstStopWins pins one winner for every stop that meets Timeout,
 // before, at and after the deadline: Cancel's answer, the context's Err and
 // Cause, and the job's view all name it. At the deadline, the stop and the
-// deadline's own timer are ready at one instant and either can run first,
-// and each order must give the deadline the tie. The case repeats in fresh
+// deadline's own timer are ready at one instant and either can run first;
+// a stop that checks the clock at the deadline never ends the context, so
+// either order gives the deadline the tie. The case repeats in fresh
 // bubbles as stress coverage of both orders; no run waits to see either.
 func TestFirstStopWins(t *testing.T) {
 	timedOut := ended{ctxErr: context.DeadlineExceeded, timeout: true, state: admit.Failed, err: admit.ErrTimeout}

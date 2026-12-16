@@ -123,10 +123,12 @@ type Config[J any] struct {
 	Finished int
 	// Timeout is how long Run lets a job run, counted from its StartedAt.
 	// Then the job's context ends with context.DeadlineExceeded and the cause
-	// ErrTimeout, unless another stop came first. A job whose deadline came
-	// before its last look never runs its body; a body past that look runs,
-	// must return or panic on its own, and the job ends Failed with ErrTimeout
-	// once it does. 0 sets none.
+	// ErrTimeout, unless another stop ended it first. The first stop to end
+	// the job's context wins, even if that stop checked the clock before the
+	// deadline and reached the context after it; a stop that checks the clock
+	// at or after the deadline never ends the context itself. When the
+	// deadline wins, the job ends Failed with ErrTimeout, after the body
+	// returns or panics if it started. 0 sets none.
 	Timeout time.Duration
 }
 
@@ -144,13 +146,13 @@ func (e *entry[J]) reserved() bool { return e.settled != nil }
 // ended reports whether e has reached a final state.
 func (e *entry[J]) ended() bool { return e.view.State > Running }
 
-// halt is a running job's stop record. The job's context is the record:
-// the first stop to reach it ends it, under the context's own lock, and its
-// cause names that stop for good. A stop is judged when it reaches the
-// context, not when its caller started: a stop delayed past the deadline
-// that still reaches the context before the deadline's timer wins. The
-// context's Err and Cause, Cancel's effect and the job's end all follow
-// that one stop.
+// halt is a running job's stop record. The job's context is the record: it
+// keeps the first stop to end it, under the context's own lock, and its
+// cause names that stop for good. The first stop to end the job's context
+// wins, even if that stop checked the clock before the deadline and reached
+// the context after it; a stop that checks the clock at or after the
+// deadline never ends the context itself. The context's Err and Cause,
+// Cancel's effect and the job's end all follow that one stop.
 type halt struct {
 	deadline time.Time               // zero with no Timeout
 	done     <-chan struct{}         // the job context's Done
@@ -176,11 +178,10 @@ func newHalt(base context.Context, deadline time.Time) (context.Context, *halt) 
 	return ctx, h
 }
 
-// stopped reports whether a stop has ended the job's context. Once the
-// deadline has come, the deadline is that stop: stopped waits for the
-// context to end, by its own timer, which is due by then or within the
-// scheduling delay its setup met, or by a stop already on its way. So a stop
-// that looks at or after the deadline never wins, and a tie goes to it.
+// stopped reports whether a stop has ended the job's context. At or after
+// the deadline it waits for the context to end, by the deadline's own timer,
+// due by then or within the scheduling delay its setup met, or by a stop
+// already on its way, and returns true whichever stop ended it.
 func (h *halt) stopped() bool {
 	select {
 	case <-h.done:
@@ -194,14 +195,16 @@ func (h *halt) stopped() bool {
 	return true
 }
 
-// stop ends the job's context with cause unless a stop has ended it first,
-// and reports whether this stop is the one that did. It takes no queue lock.
+// stop answers false when stopped reports true. Otherwise it ends the job's
+// context with cause and reports whether the context kept that cause, as
+// another stop may reach it first. It takes no queue lock. Callers make one
+// call per cause at a time, since two at once could both answer true.
 func (h *halt) stop(cause error) bool {
 	if h.stopped() {
 		return false
 	}
 	h.cancel(cause)
-	return h.cause() == cause // the timer may have reached the context first
+	return h.cause() == cause
 }
 
 // phase is where a queue is in Run's life.
