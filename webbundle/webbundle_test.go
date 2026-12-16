@@ -789,3 +789,39 @@ func TestBuildRefusesOutAliasingSrcByCase(t *testing.T) {
 		t.Errorf("a refused build removed Src's index.html: %v", err)
 	}
 }
+
+// TestBuildRefusesAnOutputEsbuildLinksUnescaped holds that a chunk or an
+// asset whose name holds a '|' or '^', which esbuild writes as is in the
+// import or url() naming it, is refused with the file it would be.
+func TestBuildRefusesAnOutputEsbuildLinksUnescaped(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		extra files
+		want  string
+	}{
+		{
+			name: "Chunk",
+			extra: files{
+				"src/app.ts":   "import(\"./la|zy\").then((m) => m.go());\n",
+				"src/la|zy.ts": "export function go() { console.log(\"lazy\"); }\n",
+			},
+			want: "assets/chunks/la|zy-",
+		},
+		{
+			name: "Asset",
+			extra: files{
+				"src/app.css": ".a { background: url(\"./i^c.svg\"); }\n",
+				"src/i^c.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 1 1\"><path d=\"M0 0h1v1z\"/></svg>\n",
+			},
+			want: "assets/i^c-",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			c := newFixture(t, tc.extra)
+			buildRefused(t, c, tc.want, "rename its source file")
+			unbuilt(t, c.Out)
+		})
+	}
+}

@@ -125,6 +125,11 @@ func (r *built) entryFile(p string) (name string, body []byte, ok bool) {
 	return name, r.outputs[i].contents, true
 }
 
+// unlinkable are the characters esbuild writes unescaped in the URL of an
+// output it links, a chunk's import or an asset's url(), and a browser
+// sends as written, while httpserver.CanonicalPaths refuses them in a path.
+const unlinkable = "|^"
+
 // runBuild runs opts; style says whether its entries are stylesheets, since
 // a script build that emits CSS (a script importing a stylesheet) would ship
 // a file no shell links.
@@ -143,6 +148,9 @@ func runBuild(opts *api.BuildOptions, what string, style bool) (built, error) {
 			return built{}, fmt.Errorf("webbundle: %s: esbuild wrote %s, outside the tree", what, fromDir(opts.Outdir, f.Path))
 		}
 		rel = filepath.ToSlash(rel)
+		if strings.ContainsAny(rel, unlinkable) {
+			return built{}, fmt.Errorf("webbundle: %s: esbuild wrote %s, whose name holds a '|' or '^': esbuild links it unescaped and httpserver.CanonicalPaths refuses that request path, so rename its source file", what, rel)
+		}
 		if !style && path.Ext(rel) == cssExt {
 			return built{}, fmt.Errorf("webbundle: %s imports CSS, emitted as %s; a Style entry builds a stylesheet", what, rel)
 		}

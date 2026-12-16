@@ -2,6 +2,13 @@
 
 This page lists, newest first, what each breaking release of webbundle asks you to change. Do the edits of every release between your version and the new one, oldest first. To see the sections added between your tag and a newer one, run `git diff webbundle/<your tag>..webbundle/<new tag> -- webbundle/docs/migrating.md`.
 
+## A `|` or `^` in a served path is escaped or refused
+
+`httpserver.CanonicalPaths` refuses a request path holding a raw `|` or `^`, which a browser sends as written. `Build` now writes a shortcut URL's `|` and `^` as `%7C` and `%5E` in its path, leaving its escapes, query and fragment as given, and counts the 512-byte limit on that written form. It refuses a chunk or an asset whose name holds either character, since esbuild links it unescaped. A refused shortcut URL's error names the field and the reason, without the URL.
+
+1. If `Build` fails with `whose name holds a '|' or '^'`, rename the source file it names the chunk or asset of, and its imports or `url()`s.
+2. Search your bundle program's tests for a match on a shortcut URL error that holds the URL, such as `Shortcuts[0].URL "`, and match the field and reason instead.
+
 ## A refused source folder names its reason
 
 `Build` and `BuildStyle` say why `Config.Src` or `Stylesheet.Src` is refused, where every refusal read `is not a directory`. A folder that does not exist reads `webbundle: Config.Src does not exist`. One that cannot be read gives the operating-system reason, such as `webbundle: Config.Src: permission denied`, and `errors.Is` matches the `fs` sentinel and the `syscall` errno. `is not a directory` now means the path is a file. A `Forbid` or `Allow` item that is a path under `Src` also fails the build when `node_modules/<its first segment>` cannot be read, naming that path and the reason, where `Build` took it as no package.

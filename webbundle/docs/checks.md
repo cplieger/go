@@ -49,6 +49,7 @@ Run `go generate` to write both files again. [Pages](pages.md) describes them.
 It also refuses:
 
 - a script entry that imports CSS. The error names the build, a classic entry's or the module entries', and the CSS file it emitted
+- a chunk or an asset whose name holds a `|` or `^`, such as the chunk of `import("./a|b")` or the image of `url("./a^b.svg")`. esbuild writes its URL as is in the import or `url()`, a browser sends it so, and `httpserver.CanonicalPaths` refuses it. The error names the build and the file it would be
 - a module entry, or a chunk it loads, that reads `BUNDLE_URLS` other than by a classic entry's name, and a classic entry that reads `BUNDLE_URLS` at all. `BUNDLE_URLS.<name>` is the documented read, and esbuild resolves `BUNDLE_URLS["<name>"]` and `BUNDLE_URLS?.<name>` to the same one URL. A computed key, a whole-object read such as `Object.values(BUNDLE_URLS)`, a spread and a name no classic entry has fail. The error names the entry and the reads it may use
 
 `Packages`, `Forbid` and `Allow` judge only the files whose code an entry ships: those that put a byte in the entry's built file or in a file it loads, such as a shared chunk or the chunk of a dynamic `import()`, and the fonts and images its `url()` and imports write as assets. A file the entry imports but whose code esbuild drops, such as a module whose exports go unused or one that only passes another's exports on, counts for nothing, and its notice is not copied.
@@ -96,5 +97,5 @@ After `Out` is cleared, while drawing, `Build` fails on:
 - a `Manifest.Name` or a shortcut `Name` that is empty or over 45 runes, a `Manifest.ShortName` empty or over 12, or a `Manifest.Description` empty or over 300
 - one of those that is not valid UTF-8, holds a control character (U+0000 to U+001F, U+007F to U+009F), or starts or ends with white space
 - more than 3 `Manifest.Shortcuts`
-- a shortcut `URL` that is empty, over 512 bytes, holds a control character, is not root-relative (such as `//host`, `/\host` or `library`) or holds a dot segment, encoded or not
+- a shortcut `URL` that is empty, over 512 bytes as written to the manifest, holds a control character, is not root-relative (such as `//host`, `/\host` or `library`), is not a valid URL (such as `/a%zz`) or holds a dot segment, encoded or not. The error names the field and the reason, not the URL
 - a shortcut `Icon` that is not lower-case letters and digits in words joined by single hyphens, such as `library` or `arrow-left`

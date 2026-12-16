@@ -55,16 +55,17 @@ func checkShortcut(at string, s *Shortcut) error {
 	if err := checkText(at+".Name", s.Name, maxName); err != nil {
 		return err
 	}
+	// The error names the field and a fixed reason, never the URL.
 	var err error
 	if r, ok := control(s.URL); ok {
 		err = fmt.Errorf("holds the control character %U", r)
-	} else if len(s.URL) > maxShortcutURL {
-		err = fmt.Errorf("is %d bytes, over %d", len(s.URL), maxShortcutURL)
+	} else if n := len(pathEncoded(s.URL)); n > maxShortcutURL {
+		err = fmt.Errorf("is %d bytes as written to the manifest, over %d", n, maxShortcutURL)
 	} else {
 		err = rootRelative(s.URL)
 	}
 	if err != nil {
-		return fmt.Errorf("webbundle: %s.URL %q %w", at, s.URL, err)
+		return fmt.Errorf("webbundle: %s.URL %w", at, err)
 	}
 	if !uiIconName.MatchString(s.Icon) {
 		return fmt.Errorf(`webbundle: %s.Icon %q is not a @cplieger/ui icon name such as "library"`, at, s.Icon)
@@ -115,13 +116,27 @@ func rootRelative(s string) error {
 	}
 	u, err := url.Parse(s)
 	if err != nil {
-		return fmt.Errorf("is no URL: %w", err)
+		return errors.New("is not a valid URL")
 	}
 	if dotSegment(u.EscapedPath()) {
 		return errors.New("holds a dot segment")
 	}
 	return nil
 }
+
+// pathEncoded is the root-relative URL s with each raw '|' and '^' of its
+// path written %7C and %5E, which httpserver.CanonicalPaths requires and a
+// browser does not do for it. Its escapes, query and fragment are left as
+// written.
+func pathEncoded(s string) string {
+	end := strings.IndexAny(s, "?#")
+	if end < 0 {
+		end = len(s)
+	}
+	return pathReserved.Replace(s[:end]) + s[end:]
+}
+
+var pathReserved = strings.NewReplacer("|", "%7C", "^", "%5E")
 
 // webManifest is the manifest Build writes, its members in this order.
 type webManifest struct {
@@ -181,7 +196,7 @@ func (b *build) writeManifest(t *tree, icons []webIcon, shortcutIcons map[string
 		Icons:           icons,
 	}
 	for _, s := range b.manifest.Shortcuts {
-		m.Shortcuts = append(m.Shortcuts, webShortcut{Name: s.Name, URL: s.URL, Icons: []webIcon{pngIcon(shortcutIcons[s.Icon], smallIcon, "")}})
+		m.Shortcuts = append(m.Shortcuts, webShortcut{Name: s.Name, URL: pathEncoded(s.URL), Icons: []webIcon{pngIcon(shortcutIcons[s.Icon], smallIcon, "")}})
 	}
 	var body bytes.Buffer
 	enc := json.NewEncoder(&body)
