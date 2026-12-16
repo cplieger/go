@@ -76,7 +76,7 @@ func TestDeriveRefusesParamsAndQueryFields(t *testing.T) {
 	runRefusals(t, map[string]refusal{
 		"a wildcard with no Params field": {params(reflect.TypeFor[struct {
 			Other jobID `json:"other"`
-		}]()), []string{`row "jobs.get": path wildcard {id} has no Params field`, `Params field "other" names no path wildcard`}},
+		}]()), []string{`row "jobs.get": Path segment 2's wildcard has no Params field`, `Params field "other" names no path wildcard`}},
 		"a Params field named by its Go name only": {params(reflect.TypeFor[struct{ ID jobID }]()), []string{`Params field "ID" names no path wildcard`}},
 		"a Params field outside the binder set": {params(reflect.TypeFor[struct {
 			ID string `json:"id"`

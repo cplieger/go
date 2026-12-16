@@ -481,17 +481,28 @@ func (c *tableChecker) verb(ep *Endpoint, at string) {
 	}
 }
 
+// path holds ep's Path to scanRoute, then a /.well-known/ row to wellKnown's
+// rules, and refuses, under no Prefix, a first wildcard segment that would
+// serve paths under /.well-known/.
+func (c *tableChecker) path(ep *Endpoint, at string) {
+	switch wildcards, f := pathWildcards(ep.Path); {
+	case f != nil:
+		c.fail("%s: Path %s", at, f)
+	case c.t.Prefix == "" && strings.HasPrefix(ep.Path, "/{") && strings.Count(ep.Path, "/") > 1:
+		c.fail("%s: Path segment 1 is a wildcard on a table with no Prefix, so the row would serve paths under %s", at, wellKnownRoot)
+	default:
+		c.wellKnown(ep, at)
+		if (len(wildcards) > 0) != (ep.Params != nil) {
+			c.fail("%s: Params is set exactly when the path has wildcards", at)
+		}
+	}
+}
+
 func (c *tableChecker) shape(ep *Endpoint, at string) {
 	if !isRowMethod(ep.Method) {
-		c.fail("%s: method %q is not GET, POST, PUT or DELETE", at, ep.Method)
+		c.fail("%s: the method is not GET, POST, PUT or DELETE", at)
 	}
-	wildcards, f := pathWildcards(ep.Path)
-	c.wellKnown(ep, at)
-	if f != nil {
-		c.fail("%s: Path %s", at, f)
-	} else if (len(wildcards) > 0) != (ep.Params != nil) {
-		c.fail("%s: Params is set exactly when the path has wildcards", at)
-	}
+	c.path(ep, at)
 	for _, f := range []struct {
 		t    reflect.Type
 		name string
@@ -582,7 +593,7 @@ func (c *tableChecker) pathParams(ep *Endpoint, at string) {
 	fields, problems := textFields(ep.Params)
 	for _, name := range wildcards {
 		if !slices.ContainsFunc(fields, func(f textField) bool { return f.name == name }) {
-			c.fail("%s: path wildcard {%s} has no Params field", at, name)
+			c.fail("%s: Path segment %d's wildcard has no Params field", at, wildcardSeg(ep.Path, name))
 		}
 	}
 	for _, f := range fields {
@@ -596,6 +607,13 @@ func (c *tableChecker) pathParams(ep *Endpoint, at string) {
 		}
 	}
 	c.failEach(at+": Params ", problems)
+}
+
+// wildcardSeg answers the number of the segment of path declaring the
+// wildcard name, counted as a routeFault counts.
+func wildcardSeg(path, name string) int {
+	segs := strings.Split(strings.TrimPrefix(path, "/"), "/")
+	return slices.Index(segs, "{"+name+"}") + 1
 }
 
 func (c *tableChecker) failEach(prefix string, problems []string) {
@@ -1355,12 +1373,10 @@ func isToken(s string) bool {
 	return s != ""
 }
 
-// isLiteralSegment reports whether seg is a non-empty run of RFC 3986 pchar:
-// unreserved, sub-delims, ":" and "@", or a complete percent-encoding.
+// isLiteralSegment reports whether seg, which segmentFault has found
+// non-empty, is a run of RFC 3986 pchar: unreserved, sub-delims, ":" and "@",
+// or a complete percent-encoding.
 func isLiteralSegment(seg string) bool {
-	if seg == "" {
-		return false
-	}
 	for i := 0; i < len(seg); i++ {
 		switch b := seg[i]; {
 		case b == '%':
@@ -1433,21 +1449,24 @@ const (
 )
 
 // scanRoute checks p, a Prefix or a row's Path, and answers its wildcard
-// names in order, or the first fault it finds. A Prefix is empty or "/" then
-// literal segments; a Path is "/" then one or more segments, each a literal
-// or a whole {name} used once.
+// names in order, or its fault: the first segment the gates refuse, else the
+// first other fault. A Prefix is empty or "/" then literal segments; a Path
+// is "/" then one or more segments, each a literal or a whole {name} used
+// once.
 func scanRoute(p string, prefix bool) ([]string, *routeFault) {
 	if prefix && p == "" {
 		return nil, nil
 	}
-	rest, ok := strings.CutPrefix(p, "/")
-	if !ok {
+	segs := strings.Split(strings.TrimPrefix(p, "/"), "/")
+	if i := slices.IndexFunc(segs, gatesRefuse); i >= 0 {
+		return nil, &routeFault{reason: faultGates, seg: i + 1}
+	}
+	if !strings.HasPrefix(p, "/") {
 		return nil, &routeFault{reason: faultRoot}
 	}
 	var names []string
-	n := 0
-	for seg := range strings.SplitSeq(rest, "/") {
-		n++
+	for i, seg := range segs {
+		n := i + 1
 		reason, name := segmentFault(seg, n == 1, prefix, names)
 		if reason != "" {
 			return nil, &routeFault{reason: reason, seg: n}
@@ -1459,13 +1478,11 @@ func scanRoute(p string, prefix bool) ([]string, *routeFault) {
 	return names, nil
 }
 
-// segmentFault answers why seg cannot be a segment of a Prefix (prefix) or
-// of a Path, or the name of the wildcard it declares: no segment is empty or
-// one the gates refuse, and only a Path's is a wildcard.
+// segmentFault answers why seg, which the gates pass, cannot be a segment of
+// a Prefix (prefix) or of a Path, or the name of the wildcard it declares: no
+// segment is empty, and only a Path's is a wildcard.
 func segmentFault(seg string, first, prefix bool, names []string) (reason, wildcard string) {
 	switch {
-	case gatesRefuse(seg):
-		return faultGates, ""
 	case seg == "":
 		return faultEmpty, ""
 	case strings.HasPrefix(seg, "{") && !prefix:
@@ -1482,9 +1499,11 @@ func segmentFault(seg string, first, prefix bool, names []string) (reason, wildc
 	return "", ""
 }
 
-// rootFault refuses a first segment that would serve rows under
-// /.well-known/ past wellKnown's checks: a Prefix's, however spelled, and a
-// Path's spelled other than as written.
+// rootFault refuses a first segment that spells /.well-known/ other than
+// as a row's own Path writes it: a Prefix's, however spelled, which would
+// serve the table's rows under /.well-known/ past wellKnown's checks, and a
+// Path's percent-encoded, which under no Prefix serves the row there and
+// under one reads as a /.well-known/ row it is not.
 func rootFault(seg string, prefix bool) string {
 	decoded, _ := url.PathUnescape(seg)
 	switch {

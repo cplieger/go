@@ -254,7 +254,7 @@ func (g *generator) checkEndpoints(taken map[string]string) error {
 // claimed one only in placeholder names, which OpenAPI forbids
 // (https://spec.openapis.org/oas/v3.1.0#paths-object) and Derive takes on
 // rows of two methods. The refusal names both rows, never a path, as
-// Derive's do.
+// Derive's route refusals do.
 func claimPath(e *endpoint, paths map[string]*endpoint) error {
 	template := pathTemplate(e.Path)
 	if prev, ok := paths[template]; ok && prev.Path != e.Path {

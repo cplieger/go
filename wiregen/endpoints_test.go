@@ -57,10 +57,14 @@ func TestEndpointTSNames(t *testing.T) {
 // differ only in placeholder names, which Derive takes, are refused, since
 // OpenAPI forbids such paths (OAS 3.1.0 section 4.8.8).
 func TestPathsDifferOnlyInPlaceholders(t *testing.T) {
-	read := get("items.read", "/api/{id}")
+	read := get("items.read", "/zq9canary/{id}")
 	read.Params = typ[client.ItemParams]()
-	drop := httpwire.Endpoint{Name: "items.delete", Method: http.MethodDelete, Path: "/api/{other}", Params: typ[client.OtherParams]()}
-	requireGenerateError(t, newEndpointRegistry(t, read, drop), `rows "items.delete" and "items.read" have paths that differ only in placeholder names`)
+	drop := httpwire.Endpoint{Name: "items.delete", Method: http.MethodDelete, Path: "/zq9canary/{other}", Params: typ[client.OtherParams]()}
+	err := newEndpointRegistry(t, read, drop).generate(t.Context(), t.TempDir())
+	const want = `wiregen: rows "items.delete" and "items.read" have paths that differ only in placeholder names, which OpenAPI forbids (https://spec.openapis.org/oas/v3.1.0#paths-object)`
+	if err == nil || err.Error() != want {
+		t.Errorf("Generate() = %v, want exactly %q, naming the rows and no path", err, want)
+	}
 }
 
 // TestEndpointFieldCodes: a row's field code is one of errcode's eight or a

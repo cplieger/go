@@ -35,8 +35,10 @@ type Endpoint struct {
 	// /.well-known/, its first segment written so and never percent-encoded,
 	// is absolute (RFC 8615): one literal suffix segment, on a Public row, each
 	// suffix declared once in the table. Table.Path answers the path the row
-	// is served at. Derive's refusals name the row, the field and the segment's
-	// number, never the path's text.
+	// is served at. Under no Prefix, a Path's first segment is a wildcard
+	// only when it is the Path's one segment. Derive's refusals name the row,
+	// the field and, for one segment's fault, the segment's number, never the
+	// path's text.
 	Path string
 	// Summary is one line of at most 200 bytes, required: the row's entry in
 	// the reference and in every OpenAPI viewer. Description is wiregen's

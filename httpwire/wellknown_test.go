@@ -172,3 +172,35 @@ func TestWellKnownRows(t *testing.T) {
 		})
 	}
 }
+
+// A wildcard suffix is refused as one, and a literal suffix spelling the
+// same text percent-encoded is not its duplicate: only valid literal
+// suffixes are keyed.
+func TestWellKnownKeysOnlyLiteralSuffixes(t *testing.T) {
+	tb := documentTable("/api")
+	wild := wellKnownRow("meta.wild", http.MethodGet, "/.well-known/{a}")
+	wild.Params = paramsType
+	tb.Endpoints = append(tb.Endpoints, wild, wellKnownRow("meta.literal", http.MethodPost, "/.well-known/%7Ba%7D"))
+	_, err := httpwire.Derive(described(tb), nil)
+	if err == nil || !strings.Contains(err.Error(), `row "meta.wild": Path is under /.well-known/, so it is /.well-known/ then one literal suffix segment`) {
+		t.Fatalf("Derive = %v, want the wildcard suffix refused", err)
+	}
+	if strings.Contains(err.Error(), "meta.literal") || strings.Contains(err.Error(), "declare one") {
+		t.Errorf("Derive = %v, want no refusal of the literal row and no duplicate", err)
+	}
+}
+
+// Under no Prefix, a one-segment wildcard row (a POST, beside the table's
+// GET rows) serves no path under
+// /.well-known/ and is accepted beside a /.well-known/ row.
+func TestWellKnownBesideARootWildcard(t *testing.T) {
+	tb := documentTable("")
+	any := wellKnownRow("meta.any", http.MethodPost, "/{a}")
+	any.Params = reflect.TypeFor[struct {
+		A userName `json:"a"`
+	}]()
+	tb.Endpoints = append(tb.Endpoints, any, wellKnownRow("meta.change_password", http.MethodPost, "/.well-known/change-password"))
+	if _, err := httpwire.Derive(described(tb), nil); err != nil {
+		t.Errorf("Derive = %v, want /{a} accepted beside a /.well-known/ row", err)
+	}
+}

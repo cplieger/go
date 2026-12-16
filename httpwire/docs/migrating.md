@@ -32,8 +32,8 @@ Decided by vote R-1 (ruling 15305).
 ### Table
 
 1. `Derive` refuses a `Prefix` or row `Path` with a literal segment that is, or percent-decodes to, `.` or `..`, or that holds a `\`, `%2F` or `%5C`: httpserver's `CanonicalPaths` answers every request that spells such a path as declared `400 non_canonical_path`. Rename the segment.
-2. `Derive` refuses a `Prefix` whose first segment is `.well-known`, written or percent-encoded, and a row `Path` whose first segment percent-decodes to `.well-known` without being written so (`/%2Ewell-known/a`): both served a row under `/.well-known/` past the one-suffix and `Public` checks. Declare such a row with its own `Path` `/.well-known/<suffix>`.
-3. A `Derive` refusal of a `Prefix`, a row `Path` or two overlapping rows names the rows, the field and the segment's number (`row "jobs.get": Path segment 2 is empty`), never the path's text. A test that matched a path in the error text matches the row name and the reason instead.
+2. `Derive` refuses three spellings that served a row under `/.well-known/` past the one-suffix and `Public` checks: a `Prefix` whose first segment is `.well-known`, written or percent-encoded; a row `Path` whose first segment percent-decodes to `.well-known` without being written so (`/%2Ewell-known/a`); and, on a table with no `Prefix`, a `Path` of two or more segments whose first is a wildcard (`/{group}/info`). A row meant for the root `/.well-known/` declares its own `Path` `/.well-known/<suffix>`, outside the `Prefix`. A row meant to stay below its `Prefix` renames the segment. A table under `/.well-known/` moves its `Prefix`. A table with no `Prefix` gives such a wildcard row a literal first segment.
+3. A `Derive` refusal of a `Prefix`, a row `Path` or two overlapping rows names the rows, the field and, for one segment's fault, the segment's number (`row "jobs.get": Path segment 2 is empty`), never the path's text. A segment the gates refuse is reported before any other fault of the same field. A test that matched a path in the error text matches the row name and the reason instead.
 
 ## Every row lists non_canonical_path
 

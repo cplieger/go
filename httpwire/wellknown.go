@@ -22,13 +22,10 @@ func (t *Table) Path(ep *Endpoint) string {
 	return t.Prefix + ep.Path
 }
 
-// wellKnown holds a /.well-known/ row to one literal suffix segment and the
-// Public class. A Path scanRoute refuses is shape's to report.
+// wellKnown holds a /.well-known/ row, whose Path scanRoute passed, to one
+// literal suffix segment and the Public class.
 func (c *tableChecker) wellKnown(ep *Endpoint, at string) {
 	if !isWellKnown(ep.Path) {
-		return
-	}
-	if _, f := pathWildcards(ep.Path); f != nil {
 		return
 	}
 	if _, ok := wellKnownSuffix(ep.Path); !ok {
@@ -41,23 +38,24 @@ func (c *tableChecker) wellKnown(ep *Endpoint, at string) {
 
 // wellKnownSuffix answers the suffix of a /.well-known/ path scanRoute
 // passed, unescaped as ServeMux matches it, when it is one literal segment.
-// The literal is valid percent-encoding with no encoded "/", so one unescape
-// gives the segment ServeMux compares: "%61" and "a" are one suffix, and
-// "%252F" stays the text "%2F".
+// scanRoute passed the literal as complete percent-encodings with no encoded
+// "/", so one unescape gives the segment ServeMux compares: "%61" and "a"
+// are one suffix, and "%252F" stays the text "%2F".
 func wellKnownSuffix(path string) (string, bool) {
 	suffix, _ := strings.CutPrefix(path, wellKnownRoot)
 	if strings.Contains(suffix, "/") || strings.HasPrefix(suffix, "{") {
 		return "", false
 	}
-	decoded, err := url.PathUnescape(suffix)
-	return decoded, err == nil
+	decoded, _ := url.PathUnescape(suffix)
+	return decoded, true
 }
 
 // wellKnownOnce refuses two rows declaring one /.well-known/ suffix, whatever
 // their methods or sources, since each suffix names one registered resource.
 // Only a valid literal suffix is keyed; shape and wellKnown report the rest.
-// scanRoute refuses every other spelling of the root, so these rows are every
-// row the router serves under /.well-known/.
+// scanRoute refuses every other spelling of the root, and shape a first
+// wildcard segment under no Prefix, so these rows are every row the router
+// serves under /.well-known/.
 func (c *tableChecker) wellKnownOnce(refs []*Endpoint) {
 	by := map[string]*Endpoint{}
 	for _, ep := range refs {

@@ -462,23 +462,32 @@ func TestDeriveNamesNoPathText(t *testing.T) {
 		edit func(*httpwire.Table)
 		want string
 	}{
-		"prefix, a gates segment":        {func(tb *httpwire.Table) { tb.Prefix = "/" + canary + "/v%2F1" }, "Prefix segment 2 " + gates},
-		"prefix, a trailing slash":       {func(tb *httpwire.Table) { tb.Prefix = "/" + canary + "/" }, "Prefix segment 2 is empty"},
-		"prefix, an empty segment":       {func(tb *httpwire.Table) { tb.Prefix = "/" + canary + "//x" }, "Prefix segment 2 is empty"},
-		"prefix, no leading slash":       {func(tb *httpwire.Table) { tb.Prefix = canary }, `Prefix does not start with "/"`},
-		"prefix, a wildcard":             {func(tb *httpwire.Table) { tb.Prefix = "/" + canary + "/{id}" }, "Prefix segment 2 is not a literal"},
-		"prefix, a malformed escape":     {func(tb *httpwire.Table) { tb.Prefix = "/" + canary + "/v%2F1%z" }, "Prefix segment 2 " + gates},
-		"prefix under /.well-known/":     {func(tb *httpwire.Table) { tb.Prefix = "/.well-known/" + canary }, `Prefix segment 1 is ".well-known" once decoded`},
-		"prefix under an encoded root":   {func(tb *httpwire.Table) { tb.Prefix = "/%2Ewell-known/" + canary }, `Prefix segment 1 is ".well-known" once decoded`},
-		"row, a gates segment":           {edit("jobs.all", func(e *httpwire.Endpoint) { e.Path = "/" + canary + "/v%2F1" }), `row "jobs.all": Path segment 2 ` + gates},
-		"row, a backslash":               {edit("jobs.all", func(e *httpwire.Endpoint) { e.Path = "/" + canary + `\x` }), `row "jobs.all": Path segment 1 ` + gates},
-		"row, a malformed segment first": {edit("jobs.all", func(e *httpwire.Endpoint) { e.Path = "/jo bs/" + canary + "/v%2F1" }), `row "jobs.all": Path segment 1 is not a literal`},
-		"row, no leading slash":          {edit("jobs.all", func(e *httpwire.Endpoint) { e.Path = canary + "/v%2F1" }), `row "jobs.all": Path does not start with "/"`},
-		"row, an empty segment":          {edit("jobs.all", func(e *httpwire.Endpoint) { e.Path = "/" + canary + "//x" }), `row "jobs.all": Path segment 2 is empty`},
-		"row, a trailing slash":          {edit("jobs.all", func(e *httpwire.Endpoint) { e.Path = "/" + canary + "/" }), `row "jobs.all": Path segment 2 is empty`},
-		"row, a wildcard used twice":     {edit("jobs.get", func(e *httpwire.Endpoint) { e.Path = "/jobs/{id}/" + canary + "/{id}" }), `row "jobs.get": Path segment 4 is not a whole {name} wildcard`},
-		"row, a rest wildcard":           {edit("jobs.get", func(e *httpwire.Endpoint) { e.Path = "/" + canary + "/{id...}" }), `row "jobs.get": Path segment 2 is not a whole {name} wildcard`},
-		"row, an encoded well-known":     {edit("jobs.all", func(e *httpwire.Endpoint) { e.Path = "/%2Ewell-known/" + canary }), `row "jobs.all": Path segment 1 decodes to ".well-known"`},
+		"prefix, a gates segment":                   {func(tb *httpwire.Table) { tb.Prefix = "/" + canary + "/v%2F1" }, "Prefix segment 2 " + gates},
+		"prefix, a trailing slash":                  {func(tb *httpwire.Table) { tb.Prefix = "/" + canary + "/" }, "Prefix segment 2 is empty"},
+		"prefix, an empty segment":                  {func(tb *httpwire.Table) { tb.Prefix = "/" + canary + "//x" }, "Prefix segment 2 is empty"},
+		"prefix, no leading slash":                  {func(tb *httpwire.Table) { tb.Prefix = canary }, `Prefix does not start with "/"`},
+		"prefix, a wildcard":                        {func(tb *httpwire.Table) { tb.Prefix = "/" + canary + "/{id}" }, "Prefix segment 2 is not a literal"},
+		"prefix, a malformed escape":                {func(tb *httpwire.Table) { tb.Prefix = "/" + canary + "/v%2F1%z" }, "Prefix segment 2 " + gates},
+		"prefix, an empty segment then a gates one": {func(tb *httpwire.Table) { tb.Prefix = "/" + canary + "//x%2F" }, "Prefix segment 3 " + gates},
+		"prefix under /.well-known/":                {func(tb *httpwire.Table) { tb.Prefix = "/.well-known/" + canary }, `Prefix segment 1 is ".well-known" once decoded`},
+		"prefix under an encoded root":              {func(tb *httpwire.Table) { tb.Prefix = "/%2Ewell-known/" + canary }, `Prefix segment 1 is ".well-known" once decoded`},
+		"row, a gates segment":                      {edit("jobs.all", func(e *httpwire.Endpoint) { e.Path = "/" + canary + "/v%2F1" }), `row "jobs.all": Path segment 2 ` + gates},
+		"row, a backslash":                          {edit("jobs.all", func(e *httpwire.Endpoint) { e.Path = "/" + canary + `\x` }), `row "jobs.all": Path segment 1 ` + gates},
+		"row, a malformed segment first":            {edit("jobs.all", func(e *httpwire.Endpoint) { e.Path = "/jo bs/" + canary + "/v%2F1" }), `row "jobs.all": Path segment 3 ` + gates},
+		"row, no leading slash":                     {edit("jobs.all", func(e *httpwire.Endpoint) { e.Path = canary + "/v%2F1" }), `row "jobs.all": Path segment 2 ` + gates},
+		"row, no leading slash only":                {edit("jobs.all", func(e *httpwire.Endpoint) { e.Path = canary + "/x" }), `row "jobs.all": Path does not start with "/"`},
+		"row, an empty segment then a gates one":    {edit("jobs.all", func(e *httpwire.Endpoint) { e.Path = "/" + canary + "//x%2F" }), `row "jobs.all": Path segment 3 ` + gates},
+		"row, a method":                             {edit("jobs.all", func(e *httpwire.Endpoint) { e.Method = "GET /" + canary }), `row "jobs.all": the method is not GET, POST, PUT or DELETE`},
+		"row, a wildcard with no Params field":      {edit("jobs.get", func(e *httpwire.Endpoint) { e.Path = "/jobs/{" + canary + "}" }), `row "jobs.get": Path segment 2's wildcard has no Params field`},
+		"row, a root wildcard under no Prefix": {func(tb *httpwire.Table) {
+			tb.Prefix = ""
+			row(tb, "jobs.get").Path = "/{" + canary + "}/info"
+		}, `row "jobs.get": Path segment 1 is a wildcard on a table with no Prefix, so the row would serve paths under /.well-known/`},
+		"row, an empty segment":      {edit("jobs.all", func(e *httpwire.Endpoint) { e.Path = "/" + canary + "//x" }), `row "jobs.all": Path segment 2 is empty`},
+		"row, a trailing slash":      {edit("jobs.all", func(e *httpwire.Endpoint) { e.Path = "/" + canary + "/" }), `row "jobs.all": Path segment 2 is empty`},
+		"row, a wildcard used twice": {edit("jobs.get", func(e *httpwire.Endpoint) { e.Path = "/jobs/{id}/" + canary + "/{id}" }), `row "jobs.get": Path segment 4 is not a whole {name} wildcard`},
+		"row, a rest wildcard":       {edit("jobs.get", func(e *httpwire.Endpoint) { e.Path = "/" + canary + "/{id...}" }), `row "jobs.get": Path segment 2 is not a whole {name} wildcard`},
+		"row, an encoded well-known": {edit("jobs.all", func(e *httpwire.Endpoint) { e.Path = "/%2Ewell-known/" + canary }), `row "jobs.all": Path segment 1 decodes to ".well-known"`},
 		"adapter row, an empty segment": {func(tb *httpwire.Table) {
 			a := toastAdapter()
 			a.Endpoints[0].Path = "/toasts//" + canary
@@ -632,7 +641,7 @@ func TestDeriveRefusesNamesMethodsAndPaths(t *testing.T) {
 		"name punctuation":     {edit("jobs.all", func(e *httpwire.Endpoint) { e.Name = "jobs.all-all" }), []string{`row "jobs.all-all"`, "name"}},
 		"name twice":           {edit("jobs.get", func(e *httpwire.Endpoint) { e.Name = "jobs.all" }), []string{`row "jobs.all"`, "twice"}},
 		"method HEAD":          {edit("jobs.all", func(e *httpwire.Endpoint) { e.Method = http.MethodHead }), []string{`row "jobs.all"`, "method"}},
-		"method PATCH":         {edit("settings.save", func(e *httpwire.Endpoint) { e.Method = http.MethodPatch }), []string{`row "settings.save"`, `method "PATCH" is not GET, POST, PUT or DELETE`}},
+		"method PATCH":         {edit("settings.save", func(e *httpwire.Endpoint) { e.Method = http.MethodPatch }), []string{`row "settings.save"`, "the method is not GET, POST, PUT or DELETE"}},
 		"path with no slash":   {edit("jobs.all", func(e *httpwire.Endpoint) { e.Path = "jobs" }), []string{`row "jobs.all"`, "Path"}},
 		"empty segment":        {edit("jobs.all", func(e *httpwire.Endpoint) { e.Path = "//jobs" }), []string{`row "jobs.all"`, "Path"}},
 		"partial wildcard":     {edit("jobs.get", func(e *httpwire.Endpoint) { e.Path = "/jobs/x{id}" }), []string{`row "jobs.get"`, "Path"}},
