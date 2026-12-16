@@ -1,6 +1,6 @@
 # What a build refuses
 
-This page lists every case `Build` refuses, for a developer reading one of its errors. Each error starts with `webbundle:` and names the field, entry, shell, file or package at fault. A refusal under [The configuration](#the-configuration), [Pages](#pages), [Icons](#icons) or [Manifest](#manifest), or of a shell as it is read, leaves `Out` as it was, but for the draw-time failures [Icons](#icons) names. `Build` then clears `Out` and writes into it, so a later refusal leaves `Out` partly written and without `bundle.json`, which `httpserver.SPA` needs: fix the cause and build again.
+This page lists every case `Build` refuses, for a developer reading one of its errors. Each error starts with `webbundle:` and names the field, entry, shell, file or package at fault. An error may quote a value of the configuration, such as a brand path or an icon name, but never one that can carry a credential, so it never quotes an entry's or a shortcut's `URL`. A refusal under [The configuration](#the-configuration), [Pages](#pages), [Icons](#icons) or [Manifest](#manifest), or of a shell as it is read, leaves `Out` as it was, but for the draw-time failures [Icons](#icons) names. `Build` then clears `Out` and writes into it, so a later refusal leaves `Out` partly written and without `bundle.json`, which `httpserver.SPA` needs: fix the cause and build again.
 
 ## The configuration
 
@@ -10,7 +10,7 @@ This page lists every case `Build` refuses, for a developer reading one of its e
 - more than 32 entries, or two entries with one logical path, such as two module entries named `app`
 - an entry with no name, or a name that is not a lower-case letter followed by lower-case letters, digits and `_`, the identifier form `BUNDLE_URLS.<name>` reads
 - an entry whose file is not a regular file under `Src`, or is a symbolic link to a file outside `Src`, a style entry that is not a `.css` file, a module or classic entry that is, or an unknown kind
-- a `URL` on an entry that is not classic, a `URL` that is not `/<file>.js` with a file name of ASCII letters, digits, `-`, `.`, `_` and `~` not starting with `.`, or a `URL` that is, ignoring case, another entry's `URL` or logical path. The first two errors name the entry and the rule, not the URL
+- a `URL` on an entry that is not classic, a `URL` that is not `/<file>.js` with a file name of ASCII letters, digits, `-`, `.`, `_` and `~` not starting with `.`, or a `URL` that is, ignoring case, another entry's `URL` or logical path. The errors name the entry and the rule
 - a `Forbid` or `Allow` item that can match nothing, as [Forbid and Allow](configuration.md#forbid-and-allow) lists
 - `Precache` on an entry that is not classic or whose `URL` is not `/sw.js`
 - a `Define` value that is not JSON, or a `Define` of `BUNDLE_URLS` or `CP_BUILD`, or under either
@@ -97,5 +97,5 @@ After `Out` is cleared, while drawing, `Build` fails on:
 - a `Manifest.Name` or a shortcut `Name` that is empty or over 45 runes, a `Manifest.ShortName` empty or over 12, or a `Manifest.Description` empty or over 300
 - one of those that is not valid UTF-8, holds a control character (U+0000 to U+001F, U+007F to U+009F), or starts or ends with white space
 - more than 3 `Manifest.Shortcuts`
-- a shortcut `URL` that is empty, over 512 bytes as written to the manifest, holds a control character, is not root-relative (such as `//host`, `/\host` or `library`), is not a valid URL (such as `/a%zz`) or holds a dot segment, encoded or not. The error names the field and the reason, not the URL
+- a shortcut `URL` that is empty, is not valid UTF-8, holds a control character, is over 512 bytes as written to the manifest, is not root-relative (such as `//host`, `/\host` or `library`), holds a `%` that two hex digits do not follow, in its path, query or fragment (such as `/a?q=%zz`), or holds a dot segment in its path, encoded or not. The error names the field and the reason
 - a shortcut `Icon` that is not lower-case letters and digits in words joined by single hyphens, such as `library` or `arrow-left`

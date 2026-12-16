@@ -4,10 +4,11 @@ This page lists, newest first, what each breaking release of webbundle asks you 
 
 ## A `|` or `^` in a served path is escaped or refused
 
-`httpserver.CanonicalPaths` refuses a request path holding a raw `|` or `^`, which a browser sends as written. `Build` now writes a shortcut URL's `|` and `^` as `%7C` and `%5E` in its path, leaving its escapes, query and fragment as given, and counts the 512-byte limit on that written form. It refuses a chunk or an asset whose name holds either character, since esbuild links it unescaped. A refused shortcut URL's error names the field and the reason, without the URL, and so does a classic entry's `URL` refused for its shape or for its entry's kind.
+`httpserver.CanonicalPaths` refuses a request path holding a raw `|` or `^`, which a browser sends as written. `Build` now writes a shortcut URL's `|` and `^` as `%7C` and `%5E` in its path, leaving its escapes, query and fragment as given, and counts the 512-byte limit on that written form. It refuses a chunk or an asset whose name holds either character, since esbuild links it unescaped. It also refuses a shortcut URL that is not valid UTF-8 or holds a `%` that two hex digits do not follow, in its query or fragment too. No error quotes an entry's or a shortcut's URL any more: it names the field or entry and a fixed reason.
 
 1. If `Build` fails with `whose name holds a '|' or '^'`, rename the source file it names the chunk or asset of, and its imports or `url()`s.
-2. Search your bundle program's tests for a match on a shortcut or entry URL error that holds the URL, such as `Shortcuts[0].URL "` or `has URL "`, and match the field and reason instead, such as `has a URL that is not`.
+2. If `Build` fails with `is not valid UTF-8` or `holds a "%" that two hex digits do not follow` on a shortcut URL, write the URL in UTF-8 and write a literal `%` as `%25`.
+3. Search your bundle program's tests for a match on a shortcut or entry URL error that holds the URL, such as `Shortcuts[0].URL "`, `has URL "` or `at URL "/worker.js"`, and match the field and reason instead, such as `has a URL that is not` or `has a URL that is, ignoring case,`.
 
 ## A refused source folder names its reason
 

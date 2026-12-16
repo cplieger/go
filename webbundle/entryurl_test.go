@@ -152,14 +152,16 @@ func TestBuildRefusesEntryURL(t *testing.T) {
 				{Name: "worker", Path: "src/sw.js", Kind: webbundle.Classic, URL: "/service.js"},
 				{Name: "other", Path: "src/sw.js", Kind: webbundle.Classic, URL: "/Service.js"},
 			},
-			want: []string{`"other"`, "/Service.js", `the URL of classic entry "worker"`},
+			want:    []string{`classic entry "other" has a URL that is, ignoring case, the URL of classic entry "worker"`},
+			unnamed: "ervice.js",
 		},
-		{name: "AnotherEntrysLogicalPath", extra: []webbundle.Entry{sw("/app.js")}, want: []string{`"sw"`, "/app.js", `module entry "app"`}},
-		{name: "AnotherEntrysLogicalPathInOtherCase", extra: []webbundle.Entry{sw("/Prepaint.js")}, want: []string{`"sw"`, "/Prepaint.js", `classic entry "prepaint"`}},
+		{name: "AnotherEntrysLogicalPath", extra: []webbundle.Entry{sw("/app.js")}, want: []string{`classic entry "sw" has a URL that is, ignoring case, the logical path of module entry "app"`}, unnamed: "app.js"},
+		{name: "AnotherEntrysLogicalPathInOtherCase", extra: []webbundle.Entry{sw("/Prepaint.js")}, want: []string{`classic entry "sw" has a URL that is, ignoring case, the logical path of classic entry "prepaint"`}, unnamed: "repaint.js"},
 		{
-			name:  "AnotherEntrysName",
-			extra: []webbundle.Entry{sw(""), {Name: "worker", Path: "src/sw.js", Kind: webbundle.Classic, URL: "/sw.js"}},
-			want:  []string{`"worker"`, "/sw.js", `classic entry "sw"`},
+			name:    "AnotherEntrysName",
+			extra:   []webbundle.Entry{sw(""), {Name: "worker", Path: "src/sw.js", Kind: webbundle.Classic, URL: "/sw.js"}},
+			want:    []string{`classic entry "worker" has a URL that is, ignoring case, the logical path of classic entry "sw"`},
+			unnamed: "sw.js",
 		},
 	}
 	for _, tc := range cases {

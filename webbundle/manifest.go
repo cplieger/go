@@ -55,16 +55,7 @@ func checkShortcut(at string, s *Shortcut) error {
 	if err := checkText(at+".Name", s.Name, maxName); err != nil {
 		return err
 	}
-	// The error names the field and a fixed reason, never the URL.
-	var err error
-	if r, ok := control(s.URL); ok {
-		err = fmt.Errorf("holds the control character %U", r)
-	} else if n := len(pathEncoded(s.URL)); n > maxShortcutURL {
-		err = fmt.Errorf("is %d bytes as written to the manifest, over %d", n, maxShortcutURL)
-	} else {
-		err = rootRelative(s.URL)
-	}
-	if err != nil {
+	if err := checkShortcutURL(s.URL); err != nil {
 		return fmt.Errorf("webbundle: %s.URL %w", at, err)
 	}
 	if !uiIconName.MatchString(s.Icon) {
@@ -108,17 +99,29 @@ func control(s string) (rune, bool) {
 	return 0, false
 }
 
-// rootRelative refuses a URL that is not a path from the origin's root: a
-// browser resolves "//host" and "/\host" to another host.
-func rootRelative(s string) error {
+// checkShortcutURL refuses a shortcut URL that is not a valid path from the
+// origin's root: a browser resolves "//host" and "/\host" to another host,
+// and a JSON encoder writes invalid UTF-8 as U+FFFD, so the manifest would
+// hold another URL. Its reasons never quote the URL, which can carry a
+// credential.
+func checkShortcutURL(s string) error {
+	if !utf8.ValidString(s) {
+		return errors.New("is not valid UTF-8")
+	}
+	if r, ok := control(s); ok {
+		return fmt.Errorf("holds the control character %U", r)
+	}
+	if n := len(pathEncoded(s)); n > maxShortcutURL {
+		return fmt.Errorf("is %d bytes as written to the manifest, over %d", n, maxShortcutURL)
+	}
 	if !strings.HasPrefix(s, "/") || strings.HasPrefix(s, "//") || strings.ContainsRune(s, '\\') {
 		return errors.New(`is not a root-relative URL such as "/app/"`)
 	}
-	u, err := url.Parse(s)
-	if err != nil {
-		return errors.New("is not a valid URL")
+	// PathUnescape reads every escape, the query's and fragment's too.
+	if _, err := url.PathUnescape(s); err != nil {
+		return errors.New(`holds a "%" that two hex digits do not follow`)
 	}
-	if dotSegment(u.EscapedPath()) {
+	if dotSegment(s[:pathEnd(s)]) {
 		return errors.New("holds a dot segment")
 	}
 	return nil
@@ -129,11 +132,16 @@ func rootRelative(s string) error {
 // browser does not do for it. Its escapes, query and fragment are left as
 // written.
 func pathEncoded(s string) string {
-	end := strings.IndexAny(s, "?#")
-	if end < 0 {
-		end = len(s)
-	}
+	end := pathEnd(s)
 	return pathReserved.Replace(s[:end]) + s[end:]
+}
+
+// pathEnd is the length of the URL s's path, up to its query or fragment.
+func pathEnd(s string) int {
+	if end := strings.IndexAny(s, "?#"); end >= 0 {
+		return end
+	}
+	return len(s)
 }
 
 var pathReserved = strings.NewReplacer("|", "%7C", "^", "%5E")
