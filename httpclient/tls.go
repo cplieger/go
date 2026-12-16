@@ -12,18 +12,16 @@ import (
 	"github.com/cplieger/go/filesafe"
 )
 
-// ErrNoCertsInPEM is returned by CATransport when the supplied PEM data
-// contains no parseable certificates. A misconfigured or empty CA file
-// therefore fails loudly rather than silently producing a transport that
-// trusts nothing (which would reject every connection with an opaque error).
+// ErrNoCertsInPEM is returned by CertPool, CATransport and ReadCAFile when
+// the PEM data holds no certificate that parses, so an empty or broken CA file
+// fails at once instead of yielding a pool that refuses every host.
 var ErrNoCertsInPEM = errors.New("httpclient: no PEM-encoded certificates found")
 
-// caCertPool builds an *x509.CertPool trusting ONLY the CA certificate(s) in
-// pem (pinning — the pool holds no other anchors). It returns ErrNoCertsInPEM
-// when pem yields no certificates, so an empty or malformed cert file is a
-// loud error rather than a silently-empty pool. It is the internal primitive
-// CATransport is built on.
-func caCertPool(pem []byte) (*x509.CertPool, error) {
+// CertPool returns a pool trusting only the CA certificates in pem, with no
+// other anchor, for a tls.Config of your own, such as one that presents a
+// client certificate. It returns ErrNoCertsInPEM when pem yields no
+// certificate. CATransport uses the same pool.
+func CertPool(pem []byte) (*x509.CertPool, error) {
 	pool := x509.NewCertPool()
 	if !pool.AppendCertsFromPEM(pem) {
 		return nil, ErrNoCertsInPEM
@@ -54,7 +52,7 @@ func Transport(opts ...TransportOption) *http.Transport {
 // verification on. A host not chaining to those CAs is rejected, public-CA
 // hosts included. It returns ErrNoCertsInPEM when pem yields no certificate.
 func CATransport(pem []byte, opts ...TransportOption) (*http.Transport, error) {
-	pool, err := caCertPool(pem)
+	pool, err := CertPool(pem)
 	if err != nil {
 		return nil, err
 	}
@@ -82,7 +80,7 @@ func ReadCAFile(setting, path string) ([]byte, error) {
 		reason, cause := caFileReason(err)
 		return nil, &caFileError{setting: setting, reason: reason, cause: cause}
 	}
-	if _, err := caCertPool(pemBytes); err != nil {
+	if _, err := CertPool(pemBytes); err != nil {
 		return nil, &caFileError{setting: setting, reason: "the CA file holds no PEM certificate", cause: err}
 	}
 	return pemBytes, nil

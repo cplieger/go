@@ -2,7 +2,10 @@ package httpclient_test
 
 import (
 	"context"
+	"crypto/tls"
+	"encoding/pem"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"time"
@@ -27,6 +30,33 @@ func ExampleGetBytes() {
 	}
 	fmt.Println(string(body))
 	// Output: hello
+}
+
+// CertPool gives a tls.Config of your own the pool CATransport trusts. A
+// client certificate would go in the config's Certificates.
+func ExampleCertPool() {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, "pinned")
+	}))
+	defer srv.Close()
+	caPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw})
+
+	pool, err := httpclient.CertPool(caPEM)
+	if err != nil {
+		fmt.Println("error:", err)
+		return
+	}
+	tr := httpclient.Transport()
+	tr.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
+	resp, err := (&http.Client{Transport: tr}).Get(srv.URL)
+	if err != nil {
+		fmt.Println("error:", err)
+		return
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	fmt.Println(string(body))
+	// Output: pinned
 }
 
 func ExampleDo() {

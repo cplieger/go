@@ -51,8 +51,8 @@ func TestSelfSignedCA(t *testing.T) {
 		t.Errorf("NotAfter = %v, want a time after now (%v)", cert.NotAfter, now)
 	}
 
-	// The core use case: the PEM must load into a pool (what caCertPool /
-	// CATransport do under the hood).
+	// The core use case: the PEM must load into a pool, as CertPool and
+	// CATransport load it.
 	if pool := x509.NewCertPool(); !pool.AppendCertsFromPEM(pemBytes) {
 		t.Error("AppendCertsFromPEM rejected the generated CA")
 	}
