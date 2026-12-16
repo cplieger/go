@@ -163,13 +163,11 @@ func TestSubmit_ReasonAndDurationReachTheClient(t *testing.T) {
 
 // TestSubmit_CancellationAbortsTheWait pins the capability the context
 // parameter exists for: a triggered run is synchronous by contract and has no
-// read deadline, so before ctx a caller had no way to stop waiting on a daemon
-// that had accepted the job and gone quiet. The subcommand shape this serves is
-// signal.NotifyContext, where an operator's Ctrl-C must unwind rather than kill
-// the process with the connection half-open.
-//
-// The server here starts the job and never finishes it, so the only way Submit
-// returns is cancellation.
+// read deadline, so without ctx a caller could not stop waiting on a daemon
+// gone quiet. The subcommand shape this serves is signal.NotifyContext, where
+// an operator's Ctrl-C must unwind rather than kill the process with the
+// connection half-open. The server here starts the job and never finishes it,
+// so only cancellation returns Submit.
 func TestSubmit_CancellationAbortsTheWait(t *testing.T) {
 	t.Parallel()
 
@@ -223,18 +221,16 @@ func TestSubmit_CancelledDialReportsTheCancellation(t *testing.T) {
 }
 
 // TestSubmit_CancelledSendReportsTheCancellation pins the same clause on the
-// SEND arm, which is the harder half: cancellation reaches an in-flight write
-// by closing the connection, so the write fails with net.ErrClosed and its
-// chain carries no context error at all. No errors.Is test over the documented
-// taxonomy could identify it, and unlike the dial arm no reordering in the
-// caller reaches it — only consulting ctx.Err() does.
-//
-// The listener accepts and never reads, so a payload larger than the socket
-// send buffer leaves Submit blocked inside Encode when the cancellation lands.
+// SEND arm, the harder half: cancellation reaches an in-flight write by
+// closing the connection, so the write fails with net.ErrClosed and its chain
+// carries no context error; only consulting ctx.Err() identifies it. The
+// listener reads one byte, so Submit is inside its write, then no more, so a
+// payload larger than the socket send buffer keeps it blocked there when the
+// cancellation lands.
 func TestSubmit_CancelledSendReportsTheCancellation(t *testing.T) {
 	ln, sock := listenTestSocket(t)
 
-	accepted := make(chan struct{})
+	writing := make(chan struct{})
 	release := make(chan struct{})
 	t.Cleanup(func() { close(release) })
 	go func() {
@@ -242,8 +238,9 @@ func TestSubmit_CancelledSendReportsTheCancellation(t *testing.T) {
 		if err != nil {
 			return
 		}
-		close(accepted)
-		<-release // never read: the client's write must fill the buffer and block
+		_, _ = conn.Read(make([]byte, 1))
+		close(writing)
+		<-release // read no more: the rest of the write fills the buffer and blocks
 		_ = conn.Close()
 	}()
 
@@ -255,7 +252,7 @@ func TestSubmit_CancelledSendReportsTheCancellation(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(t.Context())
 	go func() {
-		<-accepted // the dial has returned, so a cancellation now lands on the write
+		<-writing // Submit is inside its write, so the cancellation lands there
 		cancel()
 	}()
 

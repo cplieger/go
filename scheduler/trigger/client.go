@@ -51,10 +51,8 @@ func Submit[P any](ctx context.Context, socketPath string, payload P, onEvent fu
 	}
 	defer func() { _ = conn.Close() }()
 
-	// A context has no way to interrupt a blocking socket read, so closing the
-	// connection is what unblocks awaitDone. Without this, ctx would bound the
-	// dial only — and the dial is the one part of Submit that is already
-	// bounded, by dialTimeout.
+	// A context cannot interrupt a blocking socket read: closing the
+	// connection is what unblocks awaitDone.
 	stopOnCancel := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stopOnCancel()
 

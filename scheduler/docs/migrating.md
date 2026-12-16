@@ -2,6 +2,13 @@
 
 This page lists, newest first, each change of scheduler that asks you to make an edit, and the edit. A section is named by its change, not by a release. To read the steps between the version you pin and the one you move to, run `git diff scheduler/<old tag>..scheduler/<new tag> -- scheduler/docs/migrating.md` in a clone of cplieger/go; a change not listed asks nothing of you.
 
+## A trigger request is one line holding one JSON value
+
+`trigger.Server` now reads the request line on its own and decodes exactly one JSON value from it. A line with more after the value, such as a second value or stray text, is refused as an undecodable request, where the server used to run the first value and ignore the rest. The 8 MiB cap now counts the whole line with its newline. A line with invalid UTF-8 is refused, where the server used to replace each bad byte. Make these edits:
+
+1. A client that sends its request with `trigger.Submit` needs no change unless its payload encodes to exactly 8 MiB. `Submit` adds a newline, which now counts toward the cap, so keep the encoded payload under 8 MiB.
+2. A client of your own that writes to the socket sends one JSON value in valid UTF-8 and a newline, and nothing else on that line. Without a newline, it closes its write side after the value. A client that does neither waits out the 30-second read deadline and its request is refused.
+
 ## SlotFile refuses a payload past 64 KiB and gives its function a copy
 
 `SlotFile.Mutate` now hands its function its own copy of the bytes, so an edit made in place and returned is written. Before, that edit compared equal to the bytes read and was dropped. A payload holds at most 64 KiB: a file past the cap fails the read and a return past it fails the write, both with an `*Error` matching `syscall.EFBIG`, and the file stays as it was. Before, the read kept only the first 64 KiB of the file and the write stored the whole return. `ReadHolder` and `Stamp.Last` likewise answer unknown for a file longer than the line they write, where they used to parse its start. Make these edits:
