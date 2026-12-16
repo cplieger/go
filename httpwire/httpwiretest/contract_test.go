@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/httpwire/httpwiretest"
 	"github.com/cplieger/go/httpwire/internal/wirelink"
@@ -179,6 +180,9 @@ func TestContractFailsACaseItCannotCheck(t *testing.T) {
 		},
 		"no request":             {httpwiretest.Case{Row: "probe.get"}, []string{`row "probe.get"`, "no Request"}},
 		"a write no gate passed": {ungated(t, runJob(t, `"_____________________k2"`)), []string{`row "jobs.run"`, "WithTestAuthorityCovering"}},
+		"a write under a gate covering nothing": {
+			underBareAuthority(t, runJob(t, `"_____________________k3"`)), []string{`row "jobs.run"`, "WithTestAuthorityCovering"},
+		},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -222,6 +226,13 @@ func runJob(t testing.TB, key string) httpwiretest.Case {
 // ungated is c with its request's gate authority dropped.
 func ungated(t testing.TB, c httpwiretest.Case) httpwiretest.Case {
 	c.Request = c.Request.WithContext(t.Context())
+	return c
+}
+
+// underBareAuthority is c under httpserver.WithTestAuthority, which marks a
+// gate that checks no credential for cross-origin.
+func underBareAuthority(t testing.TB, c httpwiretest.Case) httpwiretest.Case {
+	c.Request = c.Request.WithContext(httpserver.WithTestAuthority(t.Context(), "example.com"))
 	return c
 }
 

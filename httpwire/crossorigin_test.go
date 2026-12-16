@@ -1,12 +1,17 @@
 package httpwire_test
 
 import (
+	"context"
+	"crypto/tls"
 	"log/slog"
 	"net/http"
+	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/httpwire"
@@ -149,6 +154,7 @@ func TestWriteNeedsAGateCoveringTheTable(t *testing.T) {
 	}{
 		"a cookie table":     {gateTables["a cookie table"].schemes, httpserver.CredentialNames{Cookies: []string{"other"}}, "credential=cookie sid"},
 		"a mutual-TLS table": {gateTables["a mutual-TLS table"].schemes, httpserver.CredentialNames{Cookies: []string{"sid"}}, "credential=every write"},
+		"a two-cookie table": {twoCookies, httpserver.CredentialNames{Cookies: []string{"sid"}}, "credential=cookie dev"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			tc := gateCase(t, c.schemes)
@@ -175,6 +181,65 @@ func TestWriteNeedsAGateCoveringTheTable(t *testing.T) {
 			}
 			if len(logged) != 1 || !strings.Contains(logged[0], c.want) {
 				t.Errorf("logged %q for archive.export, want one line holding %s", logged, c.want)
+			}
+		})
+	}
+}
+
+// twoCookies are the schemes of a table whose writes accept either of two
+// cookies.
+var twoCookies = []httpwire.Scheme{
+	{Name: "session", Kind: httpwire.SchemeAPIKeyCookie, Param: "sid"},
+	{Name: "device", Kind: httpwire.SchemeAPIKeyCookie, Param: "dev"},
+}
+
+// Below httpserver's own HTTPSGate, a write to a table with two cookie
+// schemes runs only when the gate's CredentialNames name both: a gate naming
+// one answers internal_not_run before the handler runs.
+func TestWriteUnderTheHTTPSGate(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("OpenCerts needs a private directory, which filesafe refuses on Windows")
+	}
+	quiet := slog.New(slog.DiscardHandler)
+	dir := t.TempDir()
+	authorities, _ := httpserver.NewAuthorities([]string{"https://example.com"}, nil)
+	// The renewal loop must outlive t.Context, which ends before cleanup.
+	certs, err := httpserver.OpenCerts(context.Background(), httpserver.CertConfig{
+		Dir: filepath.Join(dir, "keys"), TrustBundleFile: filepath.Join(dir, "bundle.pem"), FixedName: "app.test", Logger: quiet,
+	}, authorities)
+	if err != nil {
+		t.Fatalf("OpenCerts: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := certs.Close(); err != nil {
+			t.Errorf("Close: %v", err)
+		}
+	})
+	trusted, _ := httpserver.NewTrustedProxies(t.Context(), nil, quiet)
+	tc := gateCase(t, twoCookies)
+	tc.opts["logger"] = httpwire.WithLogger(quiet)
+	api := tc.mustBuild(t)
+	for name, c := range map[string]struct {
+		names httpserver.CredentialNames
+		want  int
+	}{
+		"a gate naming one of the cookies": {httpserver.CredentialNames{Cookies: []string{"sid"}}, http.StatusInternalServerError},
+		"a gate naming the table's names":  {tc.tb.CredentialNames(), http.StatusOK},
+	} {
+		t.Run(name, func(t *testing.T) {
+			gate, err := httpserver.HTTPSGate(httpserver.GateConfig{
+				Certs: certs, Trusted: trusted, Logger: quiet,
+				CredentialNames: func() httpserver.CredentialNames { return c.names },
+				HSTS:            httpserver.HSTS{MaxAge: 365 * 24 * time.Hour},
+			})
+			if err != nil {
+				t.Fatalf("HTTPSGate: %v", err)
+			}
+			r := exportWrite("Ungated", "1", "Sec-Fetch-Site", "same-origin", "Cookie", "sid=s1")
+			r.TLS = &tls.ConnectionState{HandshakeComplete: true}
+			rec := answer(gate(api), r)
+			if rec.Code != c.want || (c.want != http.StatusOK && envelopeOf(t, rec).Code != "internal_not_run") {
+				t.Errorf("the write answered %d %q, want %d", rec.Code, rec.Body.String(), c.want)
 			}
 		})
 	}
