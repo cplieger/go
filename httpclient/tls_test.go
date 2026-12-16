@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -14,37 +15,44 @@ import (
 	"github.com/cplieger/go/httpclient/v2/certtest"
 )
 
-// TestCACertPool exercises the internal caCertPool primitive directly (this is
-// an in-package test so it can reach the unexported builder).
-func TestCACertPool(t *testing.T) {
-	t.Run("valid PEM builds a pool", func(t *testing.T) {
-		pool, err := caCertPool(certtest.SelfSignedCA(t))
+func TestCertPool(t *testing.T) {
+	t.Run("the pool holds the given CA and no other anchor", func(t *testing.T) {
+		caPEM := certtest.SelfSignedCA(t)
+		pool, err := CertPool(caPEM)
 		if err != nil {
-			t.Fatalf("caCertPool: %v", err)
+			t.Fatalf("CertPool: %v", err)
 		}
-		if pool == nil {
-			t.Fatal("pool is nil")
+		want := x509.NewCertPool()
+		want.AddCert(parseCert(t, caPEM))
+		if !pool.Equal(want) {
+			t.Error("the pool is not exactly the given CA")
 		}
 	})
 
 	t.Run("no certs is a loud error", func(t *testing.T) {
 		for _, bad := range [][]byte{nil, {}, []byte("not a pem"), []byte("-----BEGIN CERTIFICATE-----\nnonsense\n-----END CERTIFICATE-----\n")} {
-			pool, err := caCertPool(bad)
+			pool, err := CertPool(bad)
 			if !errors.Is(err, ErrNoCertsInPEM) {
-				t.Errorf("caCertPool(%q) err = %v, want ErrNoCertsInPEM", bad, err)
+				t.Errorf("CertPool(%q) err = %v, want ErrNoCertsInPEM", bad, err)
 			}
 			if pool != nil {
-				t.Errorf("caCertPool(%q) pool = non-nil, want nil on error", bad)
+				t.Errorf("CertPool(%q) pool = non-nil, want nil on error", bad)
 			}
 		}
 	})
 
-	t.Run("valid cert alongside a junk block still builds", func(t *testing.T) {
-		// AppendCertsFromPEM returns true if it parsed at least one cert, so a
-		// valid cert followed by an unparseable block yields a usable pool.
-		mixed := append(certtest.SelfSignedCA(t), "\n-----BEGIN CERTIFICATE-----\nnotvalidbase64\n-----END CERTIFICATE-----\n"...)
-		if pool, err := caCertPool(mixed); err != nil || pool == nil {
-			t.Errorf("caCertPool(valid+junk) = (%v, %v), want (pool, nil)", pool, err)
+	t.Run("a junk block between two certificates is skipped", func(t *testing.T) {
+		first, second := certtest.SelfSignedCA(t), certtest.SelfSignedCA(t)
+		mixed := slices.Concat(first, []byte("\n-----BEGIN CERTIFICATE-----\nnotvalidbase64\n-----END CERTIFICATE-----\n"), second)
+		pool, err := CertPool(mixed)
+		if err != nil {
+			t.Fatalf("CertPool: %v", err)
+		}
+		want := x509.NewCertPool()
+		want.AddCert(parseCert(t, first))
+		want.AddCert(parseCert(t, second))
+		if !pool.Equal(want) {
+			t.Error("the pool is not exactly the two certificates")
 		}
 	})
 }
@@ -109,7 +117,7 @@ func TestCATransport_verification(t *testing.T) {
 	}
 
 	// A transport pinning an unrelated CA must reject the server with a
-	// certificate/authority error — proving the pin is enforced, not bypassed.
+	// certificate/authority error, proving the pin is enforced, not bypassed.
 	wrong, err := CATransport(certtest.SelfSignedCA(t))
 	if err != nil {
 		t.Fatalf("CATransport(wrongCA): %v", err)
@@ -125,19 +133,38 @@ func TestCATransport_verification(t *testing.T) {
 	}
 }
 
-func FuzzCACertPool(f *testing.F) {
+// parseCert parses the one certificate in pemBytes.
+func parseCert(t *testing.T, pemBytes []byte) *x509.Certificate {
+	t.Helper()
+	block, _ := pem.Decode(pemBytes)
+	if block == nil {
+		t.Fatal("no PEM block")
+	}
+	cert, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cert
+}
+
+func FuzzCertPool(f *testing.F) {
+	f.Add(certtest.SelfSignedCA(f))
 	f.Add([]byte(""))
 	f.Add([]byte("garbage"))
 	f.Add([]byte("-----BEGIN CERTIFICATE-----\nnotbase64\n-----END CERTIFICATE-----\n"))
 	f.Fuzz(func(t *testing.T, pemBytes []byte) {
-		pool, err := caCertPool(pemBytes)
-		// Contract: exactly one of (pool, err) is set — never a nil pool with a
-		// nil error, and never a pool alongside an error.
-		if (err == nil) == (pool == nil) {
-			t.Errorf("caCertPool invariant violated: pool=%v err=%v", pool, err)
+		pool, err := CertPool(pemBytes)
+		// The ballot's reference: the standard library's PEM loading into a
+		// fresh pool.
+		ref := x509.NewCertPool()
+		if !ref.AppendCertsFromPEM(pemBytes) {
+			if pool != nil || !errors.Is(err, ErrNoCertsInPEM) {
+				t.Fatalf("CertPool = (%v, %v), want (nil, ErrNoCertsInPEM)", pool, err)
+			}
+			return
 		}
-		if err != nil && !errors.Is(err, ErrNoCertsInPEM) {
-			t.Errorf("unexpected error type: %v", err)
+		if err != nil || !pool.Equal(ref) {
+			t.Fatalf("CertPool = (%v, %v), want the reference pool", pool, err)
 		}
 	})
 }
