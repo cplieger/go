@@ -22,6 +22,9 @@
     {"status": 506, "httpclient": "proxy_refused", "ssrf": "refused", "cause": "unknown", "transient": false},
     {"status": 508, "httpclient": "proxy_refused", "ssrf": "refused", "cause": "unknown", "transient": false},
     {"status": 510, "httpclient": "proxy_refused", "ssrf": "refused", "cause": "unknown", "transient": false},
+    {"status": 408, "httpclient": "proxy_refused", "ssrf": "refused", "cause": "unknown", "transient": false},
+    {"status": 429, "httpclient": "proxy_refused", "ssrf": "refused", "cause": "unknown", "transient": false},
+    {"status": 600, "httpclient": "proxy_refused", "ssrf": "refused", "cause": "unknown", "transient": false},
     {"status": 511, "httpclient": "proxy_refused", "ssrf": "refused", "cause": "unknown", "transient": false}
   ],
   "unretryable_5xx": [501, 505, 506, 508, 510, 511],

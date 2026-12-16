@@ -4,7 +4,7 @@ This page lists, newest first, each change of httpclient that asks you to edit y
 
 ## A CONNECT 5xx that a retry cannot change is refused
 
-1. A proxy's `CONNECT` answer of 501, 505, 506, 508, 510 or 511 is now `proxy_refused`, and `IsTransient` refuses it, where it was `proxy_unavailable` and retried. These are the 5xx codes `IsRetryableStatus` refuses, whose answer repeats, so a retry could never succeed. Every other 5xx is still `proxy_unavailable` and retried. ssrf's `ProxyRefused` already answers the same six, so the two libraries agree. Code that retried on `proxy_unavailable` and counted on those six reaching it should treat them as refusals.
+1. A proxy's `CONNECT` answer of 501, 505, 506, 508, 510 or 511 is now `proxy_refused`, and `IsTransient` returns false for it, where it was `proxy_unavailable` and `IsTransient` returned true. These are the 5xx codes `IsRetryableStatus` refuses: their answer repeats, so a retry cannot change it. Every other 5xx stays `proxy_unavailable`, and `IsTransient` returns true for it. ssrf's `ProxyRefused` already answers the same six, so the two libraries agree. Code that branches on `ProxyUnavailable` handles these six in its `ProxyRefused` branch.
 
 ## Followed redirect hops carry no Referer
 

@@ -170,7 +170,6 @@ func proxyConnectResponse(_ context.Context, _ *url.URL, _ *http.Request, resp *
 	case resp.StatusCode == http.StatusProxyAuthRequired:
 		return &ProxyConnectError{reason: ProxyAuthRequired}
 	case resp.StatusCode/100 == 5 && IsRetryableStatus(resp.StatusCode):
-		// A 5xx whose answer repeats, such as 501, is refused like a 4xx.
 		return &ProxyConnectError{reason: ProxyUnavailable}
 	}
 	return &ProxyConnectError{reason: ProxyRefused}
