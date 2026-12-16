@@ -40,7 +40,8 @@ type wireWriter struct {
 	committed http.Header         // a held answer's header, taken at its final status
 	pre       http.Header         // the header before the row's handler ran
 	hint      *hintCell
-	report    *hintReport // a SetsCredential producer's, nil elsewhere
+	report    *hintReport  // a SetsCredential producer's, nil elsewhere
+	refusal   *owedRefusal // the RefusalAuditor's, handed when its answer is sent
 	a         *API
 	r         *http.Request
 	ep        *Endpoint
@@ -209,12 +210,19 @@ func (w *wireWriter) out(p []byte) (int, error) {
 }
 
 // send writes the final headers once: a held answer's as taken, then the
-// owned fields.
+// owned fields. The refusal this answer carries is handed to the guard's
+// RefusalAuditor first.
 func (w *wireWriter) send() {
 	if w.sent {
 		return
 	}
 	w.sent = true
+	if f := w.refusal; f != nil {
+		w.refusal = nil
+		if f.status == w.status {
+			f.hand()
+		}
+	}
 	h := w.w.Header()
 	if w.committed != nil {
 		clear(h)

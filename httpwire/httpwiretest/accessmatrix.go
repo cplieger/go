@@ -187,8 +187,9 @@ type personAuditMarkGuard struct {
 	personMarkGuard
 }
 
-// markedGuard answers mg with the optional parts guard has, so the binder
-// hands a PersonGuard and a RefusalAuditor what it would in production.
+// markedGuard answers mg with the two optional parts it forwards when guard
+// has them, PersonGuard and RefusalAuditor, so the binder hands each what
+// it would in production. ShapeGuard is mg's own.
 func markedGuard(guard httpwire.Guard, mg markGuard) httpwire.Guard {
 	pg, person := guard.(httpwire.PersonGuard)
 	ra, audit := guard.(httpwire.RefusalAuditor)

@@ -46,21 +46,30 @@ type PersonGuard interface {
 }
 
 // RefusalAuditor is the optional part of a Guard that records a 401 or 403
-// the guard did not decide itself: the app's own answer about the caller,
-// never an upstream's (an upstream's refusal answers neither status). The
-// binder calls Refused once, synchronously, before it writes the answer,
-// for every answer whose code's Spec status is 401 or 403 that neither
-// Admit nor PersonGuard.Person produced: a binding's own *Error, such as a
-// job another caller owns, and the binder's person_required for a key. It
-// runs only after admission, since the gates' and Admit's refusals are the
-// request log's and the guard's own. A replay of a kept refusal answers the
-// same request again and is not handed again.
+// the guard did not decide itself: the app's own answer about the caller.
+// The binder selects by status alone, so an app answers another service's
+// refusal with a code of another status. It calls Refused once,
+// synchronously, just before it sends an answer of status 401 or 403
+// carrying the code of the *Error the catalog wrote, for every such answer
+// after admission that neither Admit nor PersonGuard.Person returned: a
+// binding's own *Error, such as a job another caller owns, a hold's, and
+// the binder's person_required for a key. An answer the writer replaces
+// before it is sent, and one a Keyed run prepared but did not send, are
+// not handed; a replay of a kept refusal answers the same request again
+// and is not handed again. The gates' and Admit's refusals come before
+// admission and are the request log's and the guard's own.
 type RefusalAuditor interface {
-	// Refused records e, the refusal about to answer r on row. r carries
-	// no credential: no Cookie, Authorization or Proxy-Authorization and
-	// no table scheme's header, as a handler's request; its context holds
-	// the admitted principal, PrincipalOf answering Anonymous() on a
-	// Public row. e is a copy of the refusal.
+	// Refused records e, the refusal about to answer r on row. r is the
+	// handler's request with no body or trailer: no Cookie, Authorization
+	// or Proxy-Authorization and no table scheme's header (a SchemeNone
+	// credential travels in no header), its TLS state kept. Its context is
+	// the handler's, holding the admitted principal (PrincipalOf answers
+	// Anonymous() on a Public row), but it reaches neither KeepAnswer nor
+	// the row's writer. e is a copy the auditor may edit, its Detail shared
+	// and read only. Record e's code, the row and the principal, never
+	// e's Message, field paths or Upstream as written: they can hold what
+	// the request or another service sent. A panic in Refused is logged by
+	// its type and the answer still goes out.
 	Refused(r *http.Request, row string, e *Error)
 }
 

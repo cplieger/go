@@ -673,7 +673,7 @@ func (a *API) hold(ep *Endpoint, next http.Handler) http.Handler {
 		release, e := a.o.hold(bodiless(r))
 		if e != nil {
 			if !a.holdMayAnswer(ep, e.Code) {
-				a.log().ErrorContext(r.Context(), "httpwire: the hold refused with a code the row may not answer from it, answered internal_not_run", append([]any{"row", ep.Name}, a.table.Catalog.codeAttr(e.Code)...)...)
+				a.log().ErrorContext(r.Context(), "httpwire: the hold refused with a code the row may not answer from it, answered internal_not_run", append([]any{attrRow, ep.Name}, a.table.Catalog.codeAttr(e.Code)...)...)
 				e = &Error{Code: CodeInternalNotRun}
 			}
 			a.table.Catalog.WriteError(w, r, e)

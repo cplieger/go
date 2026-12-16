@@ -17,12 +17,14 @@ import (
 func RequirePerson(ctx context.Context, action string) error {
 	s := scopeOf(ctx)
 	if s == nil {
-		slog.Default().ErrorContext(ctx, "httpwire: RequirePerson called outside a request the binder serves", "action", action)
+		slog.Default().ErrorContext(ctx, "httpwire: RequirePerson called outside a request the binder serves", "action_bytes", len(action))
 		return &Error{Code: CodeInternalError}
 	}
 	a, ep := s.api, s.ep
 	if !slices.Contains(ep.PersonActions, action) {
-		a.log().ErrorContext(ctx, "httpwire: RequirePerson called with an action its row does not list in PersonActions", "row", ep.Name, "action", action)
+		// An unlisted action may come from the request, so only its length
+		// is logged.
+		a.log().ErrorContext(ctx, "httpwire: RequirePerson called with an action its row does not list in PersonActions", "row", ep.Name, "action_bytes", len(action))
 		return &Error{Code: CodeInternalError}
 	}
 	if e := s.person(ctx, action); e != nil {
@@ -53,9 +55,8 @@ func (s *scope) person(ctx context.Context, action string) *Error {
 	case e.Code == CodePersonRequired:
 		refusal := *e
 		refusal.Reason = action
-		personRefused(ctx, e.Code, byGuard)
-		return &refusal
+		e = &refusal
 	}
-	personRefused(ctx, e.Code, byGuard)
+	personRefused(ctx, e, byGuard)
 	return e
 }

@@ -290,8 +290,9 @@ const (
 	SchemeBearer
 	SchemeMutualTLS // a client certificate
 	// SchemeNone is an admission OpenAPI has no type for, a socket peer or
-	// a token in the body: a row accepting it alone requires no scheme in
-	// the document.
+	// a token in the body: a credential in no header field, since the
+	// binder strips only the other kinds' headers before a handler. A row
+	// accepting it alone requires no scheme in the document.
 	SchemeNone
 )
 

@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/slogx"
 )
 
 // markStage is where a request stands against its row's handler. Before
@@ -29,14 +30,15 @@ type handlerMark struct {
 	// guard's RefusalAuditor.
 	admitted *scope
 	// person is the code RequirePerson refused with, which the row's
-	// handler answers before any effect; guardPerson is that code when the
-	// guard's PersonGuard decided it.
-	person, guardPerson errcode.Code
-	own                 []errcode.Code // the routed row's handler and owner codes
-	mu                  sync.Mutex
-	stage               markStage
-	unkeyed             bool // the routed row is one the binder does not key
-	audited             bool // the RefusalAuditor had the request's refusal
+	// handler answers before any effect.
+	person errcode.Code
+	// decided are the refusals the guard's PersonGuard returned, each the
+	// *Error RequirePerson answered, so the auditor is handed none of them.
+	decided []*Error
+	own     []errcode.Code // the routed row's handler and owner codes
+	mu      sync.Mutex
+	stage   markStage
+	unkeyed bool // the routed row is one the binder does not key
 }
 
 type markKey struct{}
@@ -127,14 +129,14 @@ func (m *handlerMark) mayHaveRun(c *Catalog, code errcode.Code) bool {
 	return slices.Contains(typedStageCodes, code) && !slices.Contains(m.own, code)
 }
 
-// personRefused records the code RequirePerson refused ctx's request with,
-// byGuard when the guard's PersonGuard decided it.
-func personRefused(ctx context.Context, code errcode.Code, byGuard bool) {
+// personRefused records e, the refusal RequirePerson answers ctx's request
+// with, byGuard when the guard's PersonGuard decided it.
+func personRefused(ctx context.Context, e *Error, byGuard bool) {
 	if m := markIn(ctx); m != nil {
 		m.mu.Lock()
-		m.person = code
+		m.person = e.Code
 		if byGuard {
-			m.guardPerson = code
+			m.decided = append(m.decided, e)
 		}
 		m.mu.Unlock()
 	}
@@ -150,30 +152,99 @@ func (m *handlerMark) admit(s *scope) {
 	m.mu.Unlock()
 }
 
-// audit hands the guard's RefusalAuditor e, about to answer r with
-// status and code, once per request: a 401 or 403 after admission that the
-// guard's PersonGuard did not decide (Admit's refusals come before
-// admission), and only when the answer is e's own code. r goes stripped of
-// its credentials and body, under the admitted scope.
-func (m *handlerMark) audit(r *http.Request, status int, code errcode.Code, e *Error) {
+// owedRefusal is a refusal the guard's RefusalAuditor is handed when the
+// answer that carries it is sent, and never when that answer is replaced.
+type owedRefusal struct {
+	auditor RefusalAuditor
+	api     *API
+	r       *http.Request // stripped, bodiless, under the admitted scope
+	e       *Error        // the auditor's own copy
+	row     string
+	status  int
+}
+
+// owed is the refusal the auditor is owed for e, about to answer r with
+// status and code: a 401 or 403 after admission whose code is e's own,
+// that the guard's PersonGuard did not return. Else it is nil.
+func (m *handlerMark) owed(r *http.Request, status int, code errcode.Code, e *Error) *owedRefusal {
 	if m == nil || e == nil || code != e.Code || status != http.StatusUnauthorized && status != http.StatusForbidden {
-		return
+		return nil
 	}
 	m.mu.Lock()
-	s := m.admitted
-	skip := s == nil || m.audited || m.guardPerson != "" && e.Code == m.guardPerson
-	m.audited = m.audited || !skip
+	s, decided := m.admitted, slices.Contains(m.decided, e)
 	m.mu.Unlock()
-	if skip {
-		return
+	if s == nil || decided {
+		return nil
 	}
 	ra, ok := s.api.o.guard.(RefusalAuditor)
 	if !ok {
+		return nil
+	}
+	return &owedRefusal{auditor: ra, api: s.api, r: auditRequest(s, r), e: auditCopy(e), row: s.ep.Name, status: status}
+}
+
+// auditRequest is r as the auditor reads it: a handler's request, bodiless,
+// under the admitted scope. Its context reaches neither the run's
+// KeepAnswer nor the row's writer, since the auditor is no handler.
+func auditRequest(s *scope, r *http.Request) *http.Request {
+	ctx := context.WithValue(r.Context(), scopeKey{}, s)
+	ctx = context.WithValue(ctx, idemCallKey{}, (*keyedRun)(nil))
+	ctx = context.WithValue(ctx, markKey{}, (*handlerMark)(nil))
+	return bodiless(s.api.strip(r.WithContext(ctx)))
+}
+
+// auditCopy is a copy of e the auditor may edit: its Fields, their Range
+// bounds and its Upstream are its own. Detail is shared and read only.
+func auditCopy(e *Error) *Error {
+	c := *e
+	c.Fields = slices.Clone(e.Fields)
+	for i := range c.Fields {
+		if rg := c.Fields[i].Range; rg != nil {
+			cp := *rg
+			cp.Min, cp.Max = clonePtr(rg.Min), clonePtr(rg.Max)
+			c.Fields[i].Range = &cp
+		}
+	}
+	if e.Upstream != nil {
+		u := *e.Upstream
+		c.Upstream = &u
+	}
+	return &c
+}
+
+func clonePtr[T any](p *T) *T {
+	if p == nil {
+		return nil
+	}
+	v := *p
+	return &v
+}
+
+// owe leaves f, the refusal of the answer WriteError is about to write
+// through w, for the send that answers it: on the answerBuffer under w,
+// whose settlement picks the answer sent, else on the row's writer aw. A
+// nil f clears what an answer this one replaces left.
+func owe(w http.ResponseWriter, aw *wireWriter, f *owedRefusal) {
+	if b, ok := bufferOf(w); ok {
+		if b.status == 0 {
+			b.refusal = f
+		}
 		return
 	}
-	refusal := *e
-	refusal.Fields = slices.Clone(e.Fields)
-	ra.Refused(bodiless(s.api.strip(r.WithContext(context.WithValue(r.Context(), scopeKey{}, s)))), s.ep.Name, &refusal)
+	if aw != nil && !aw.dropped {
+		aw.refusal = f
+	}
+}
+
+// hand gives f to the auditor, just before its answer is sent. A panic
+// in the auditor is logged by its type and the answer still goes out.
+func (f *owedRefusal) hand() {
+	defer func() {
+		if v := recover(); v != nil {
+			f.api.log().ErrorContext(f.r.Context(), "httpwire: the guard's RefusalAuditor panicked; the refusal is sent", logArgs(slogx.PanicAttrs(v), attrRow, f.row)...)
+		}
+	}()
+	f.auditor.Refused(f.r, f.row, f.e)
 }
 
 // notRun reports whether code, about to be written for r through c, must

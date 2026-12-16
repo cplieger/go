@@ -18,13 +18,16 @@ import (
 // keyedRun is one admitted Keyed run, which KeepAnswer reads from the
 // handler's context.
 type keyedRun struct {
-	a    *API
-	ep   *Endpoint
-	r    *http.Request
-	d    *decoded
-	call IdempotencyCall
-	cred [32]byte // credentialSum of the admitted principal
-	kept atomic.Bool
+	a  *API
+	ep *Endpoint
+	r  *http.Request
+	d  *decoded
+	// keptAnswer is the buffer of the answer KeepAnswer kept, which
+	// settlement may send in place of the one the handler returned.
+	keptAnswer atomic.Pointer[answerBuffer]
+	call       IdempotencyCall
+	cred       [32]byte // credentialSum of the admitted principal
+	kept       atomic.Bool
 	// tooLarge latches KeepAnswer's ErrAnswerTooLarge, so the run settles
 	// as internal_not_run whatever its handler returns.
 	tooLarge atomic.Bool
@@ -43,16 +46,17 @@ var ErrAnswerTooLarge = errors.New("httpwire: the answer is larger than MaxAnswe
 // passes the bound or meets an ended context latches it: every later
 // write fails and its answer is never kept; over marks the bound.
 type answerBuffer struct {
-	ctx    context.Context
-	run    *keyedRun
-	header http.Header
-	code   errcode.Code // the code of a refusal the catalog wrote
-	body   bytes.Buffer
-	status int
-	limit  int
-	over   bool
-	failed bool
-	typed  bool // the typed stage's refusal, kept though its code is a library one
+	ctx     context.Context
+	run     *keyedRun
+	header  http.Header
+	code    errcode.Code // the code of a refusal the catalog wrote
+	refusal *owedRefusal // the RefusalAuditor's, for the refusal the catalog wrote
+	body    bytes.Buffer
+	status  int
+	limit   int
+	over    bool
+	failed  bool
+	typed   bool // the typed stage's refusal, kept though its code is a library one
 }
 
 func newAnswerBuffer(ctx context.Context, run *keyedRun) *answerBuffer {
@@ -146,9 +150,11 @@ func isLibraryCode(code errcode.Code) bool {
 	return (lib || srv) && !slices.Contains(handlerLibraryCodes, code)
 }
 
+// runOf is the Keyed run ctx's handler serves; a RefusalAuditor's context
+// holds a nil one.
 func runOf(ctx context.Context) (*keyedRun, bool) {
-	kr, ok := ctx.Value(idemCallKey{}).(*keyedRun)
-	return kr, ok
+	kr, _ := ctx.Value(idemCallKey{}).(*keyedRun)
+	return kr, kr != nil
 }
 
 func (kr *keyedRun) keepOnce() {
@@ -189,7 +195,21 @@ func KeepAnswer(ctx context.Context, resp any, err error) (ans KeptAnswer, kept 
 	if ans, ok = b.answer(); !ok || !keepable(kr.a.table.Catalog, kr.ep, &ans, false) {
 		return KeptAnswer{}, false, nil
 	}
+	kr.keptAnswer.Store(b)
 	return ans, true, nil
+}
+
+// owedFor is the refusal the auditor is owed for rec, the record a first
+// run sends: the one of the answer the handler returned, else of the one
+// KeepAnswer kept, whichever wrote rec's body. A record neither wrote is
+// no answer of this run.
+func (kr *keyedRun) owedFor(rec *KeptAnswer, buf *answerBuffer) *owedRefusal {
+	for _, b := range []*answerBuffer{buf, kr.keptAnswer.Load()} {
+		if b != nil && b.refusal != nil && bytes.Equal(rec.Body, b.body.Bytes()) {
+			return b.refusal
+		}
+	}
+	return nil
 }
 
 // bufferOf finds the answerBuffer under w through each wrapper's Unwrap.

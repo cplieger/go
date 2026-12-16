@@ -777,3 +777,53 @@ func (g schemeWatchGuard) Admit(r *http.Request, row string, a httpwire.Access, 
 	}
 	return g.matrixGuard.Admit(r, row, a, holds)
 }
+
+// refusalCount is a RefusalAuditor counting each code it is handed.
+type refusalCount struct {
+	codes *[]errcode.Code
+}
+
+func (c refusalCount) Refused(_ *http.Request, _ string, e *httpwire.Error) {
+	*c.codes = append(*c.codes, e.Code)
+}
+
+type auditMatrixGuard struct {
+	matrixGuard
+	refusalCount
+}
+
+type auditStepUpGuard struct {
+	stepUpGuard
+	refusalCount
+}
+
+// AccessMatrix keeps the guard's RefusalAuditor, with and without a
+// PersonGuard: a hold's refusal after admission reaches it, and the
+// guard's own refusals, a Person step-up included, do not.
+func TestAccessMatrixKeepsTheRefusalAuditor(t *testing.T) {
+	for name, person := range map[string]bool{"without a PersonGuard": false, "with a PersonGuard": true} {
+		t.Run(name, func(t *testing.T) {
+			tb := matrixTable(t)
+			i := slices.IndexFunc(tb.Endpoints, func(ep httpwire.Endpoint) bool { return ep.Name == "items.all" })
+			tb.Endpoints[i].Held = true
+			var codes []errcode.Code
+			var g httpwire.Guard = auditMatrixGuard{matrixGuard: newMatrixGuard(), refusalCount: refusalCount{&codes}}
+			if person {
+				j := slices.IndexFunc(tb.Endpoints, func(ep httpwire.Endpoint) bool { return ep.Name == "security.edit" })
+				tb.Endpoints[j].PersonActions = []string{"security_save"}
+				g = auditStepUpGuard{stepUpGuard: stepUpGuard{newMatrixGuard()}, refusalCount: refusalCount{&codes}}
+			}
+			hold := httpwire.WithHold(func(*http.Request) (func(), *httpwire.Error) {
+				return nil, &httpwire.Error{Code: codeForbidden, Message: "held"}
+			})
+			creds := matrixCredentials()
+			cells := []httpwiretest.Credential{creds[cellOf(t, "the session")], creds[cellOf(t, "the stepped-up session")]}
+			record(t, func(rt testing.TB) {
+				httpwiretest.AccessMatrix(rt, described(tb), g, cells, matrixExpect, append(matrixOptions(t), hold)...)
+			})
+			if len(codes) == 0 || slices.ContainsFunc(codes, func(c errcode.Code) bool { return c != codeForbidden }) {
+				t.Errorf("Refused was handed %v, want only the hold's %s", codes, codeForbidden)
+			}
+		})
+	}
+}

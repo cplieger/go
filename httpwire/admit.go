@@ -31,7 +31,7 @@ func (a *API) admit(ep *Endpoint, next http.Handler) http.Handler {
 		}
 		if !eligible(ep.Access, adm.p, adm.scheme) {
 			a.log().ErrorContext(r.Context(), "httpwire: the guard admitted a principal the row does not admit, or by a scheme it does not accept, answered internal_not_run",
-				"row", ep.Name, "kind", adm.p.kind, "scheme", adm.scheme)
+				append([]any{attrRow, ep.Name, "kind", adm.p.kind}, a.schemeAttr(adm.scheme)...)...)
 			a.table.Catalog.WriteError(w, r, &Error{Code: CodeInternalNotRun})
 			return
 		}
@@ -84,7 +84,7 @@ func (a *API) refuse(w http.ResponseWriter, r *http.Request, ep *Endpoint, codes
 	spec, _ := a.table.Catalog.Lookup(e.Code)
 	switch {
 	case !slices.Contains(codes, e.Code):
-		a.log().ErrorContext(r.Context(), "httpwire: the guard refused with a code outside Guard.Codes for the row's Access, answered internal_not_run", append([]any{"row", ep.Name}, a.table.Catalog.codeAttr(e.Code)...)...)
+		a.log().ErrorContext(r.Context(), "httpwire: the guard refused with a code outside Guard.Codes for the row's Access, answered internal_not_run", append([]any{attrRow, ep.Name}, a.table.Catalog.codeAttr(e.Code)...)...)
 		e = &Error{Code: CodeInternalNotRun}
 	case spec.Status == http.StatusUnauthorized && adm.challenge == "":
 		// RFC 9110 section 15.5.2: a 401 carries WWW-Authenticate.
@@ -117,11 +117,20 @@ func eligible(a Access, p Principal, scheme string) bool {
 // and so runs only under a non-nil admission context.
 func rowHolds(ep *Endpoint) bool { return ep.Held || ep.Kind == Stream }
 
-// bodiless is the copy of r Admit sees: its edits reach no other request,
-// and it reads no body.
+// schemeAttr names scheme in a log line when the table declares it, else
+// only its length: a name no table scheme holds may come from the request.
+func (a *API) schemeAttr(scheme string) []any {
+	if slices.ContainsFunc(a.table.Schemes, func(s Scheme) bool { return s.Name == scheme }) {
+		return []any{"scheme", scheme}
+	}
+	return []any{"scheme_bytes", len(scheme)}
+}
+
+// bodiless is the copy of r Admit, the hold and the RefusalAuditor see:
+// its edits reach no other request, and it has no body or trailer.
 func bodiless(r *http.Request) *http.Request {
 	c := r.Clone(r.Context())
-	c.Body, c.GetBody, c.ContentLength = http.NoBody, nil, 0
+	c.Body, c.GetBody, c.ContentLength, c.Trailer = http.NoBody, nil, 0, nil
 	return c
 }
 

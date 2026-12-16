@@ -5,35 +5,63 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
 )
 
-// codeNotOwned is a binding's own 403, as jobhttp's job_not_owned is.
-const codeNotOwned errcode.Code = "fixture_not_owned"
+const (
+	// codeNotOwned is a binding's own 403, as jobhttp's job_not_owned is.
+	codeNotOwned errcode.Code = "fixture_not_owned"
+	// codeSignedOut is a binding's own 401.
+	codeSignedOut errcode.Code = "fixture_signed_out"
+	// codeHeldOff is a hold's 403.
+	codeHeldOff errcode.Code = "fixture_held_off"
+)
 
 // refusalCall is one Refused call as the auditor saw it.
 type refusalCall struct {
 	row     string
 	code    errcode.Code
+	message string
 	kind    httpwire.ShapeKind
 	seen    []string // seenCredentials of the request it was handed
-	body    bool     // the request still had a body to read
-	written bool     // the answer had started when it was called
+	body    bool     // the request still had a body or a trailer to read
+	tls     bool     // the request kept its TLS state
+	sent    bool     // the answer's status had gone out when it was called
+}
+
+// sentWatch is a recorder that notes when the answer's status goes out.
+type sentWatch struct {
+	*httptest.ResponseRecorder
+	sent bool
+}
+
+func (w *sentWatch) WriteHeader(code int) {
+	w.sent = true
+	w.ResponseRecorder.WriteHeader(code)
+}
+
+func (w *sentWatch) Write(p []byte) (int, error) {
+	w.sent = true
+	return w.ResponseRecorder.Write(p)
 }
 
 // auditingGuard is the fixture guard with a RefusalAuditor recording each
-// call, and a Person that answers person's refusal when set.
+// call, a Person that answers person's refusal when set, and hook, run
+// inside each call when set.
 type auditingGuard struct {
 	fixtureGuard
 	calls  *[]refusalCall
-	rec    *httptest.ResponseRecorder
+	rec    *sentWatch
 	person *httpwire.Error
+	hook   func(*http.Request, *httpwire.Error)
 }
 
 func (g auditingGuard) Person(context.Context, string) error {
@@ -45,29 +73,41 @@ func (g auditingGuard) Person(context.Context, string) error {
 
 func (g auditingGuard) Refused(r *http.Request, row string, e *httpwire.Error) {
 	*g.calls = append(*g.calls, refusalCall{
-		row: row, code: e.Code, kind: httpwire.PrincipalOf(r.Context()).Kind(), seen: seenCredentials(r),
-		body: r.Body != nil && r.Body != http.NoBody, written: g.rec.Body.Len() > 0,
+		row: row, code: e.Code, message: e.Message, kind: httpwire.PrincipalOf(r.Context()).Kind(), seen: seenCredentials(r),
+		body: r.Body != nil && r.Body != http.NoBody || r.Trailer != nil, tls: r.TLS != nil, sent: g.rec.sent,
 	})
-	// The auditor's edits reach no answer.
+	// The auditor's edits reach neither the answer nor the refusal.
 	e.Message = "edited by the auditor"
+	for i := range e.Fields {
+		if rg := e.Fields[i].Range; rg != nil && rg.Max != nil {
+			*rg.Max = 0
+		}
+	}
 	e.Fields = append(e.Fields[:0], errcode.Field{Path: "edited", Code: errcode.FieldMalformed})
+	if g.hook != nil {
+		g.hook(r, e)
+	}
 }
 
 // auditCase is the fixture with archive.export under access, its producer
 // answering do's outcome, and an auditing guard.
-func auditCase(t *testing.T, access httpwire.Access, do func(context.Context) error) (*apiCase, *[]refusalCall, *httptest.ResponseRecorder) {
+func auditCase(t *testing.T, access httpwire.Access, do func(context.Context) error) (*apiCase, *[]refusalCall, *sentWatch) {
 	t.Helper()
 	c := newCase(t)
 	acceptKey(t, c)
-	c.tb.Schemes = append(c.tb.Schemes, headerKey, httpwire.Scheme{Name: "cert", Kind: httpwire.SchemeMutualTLS})
-	row(c.tb, "jobs.get").Access.Schemes = []string{"session", "key", "hkey", "cert"}
-	c.tb.Catalog = fixtureCatalog(t, map[errcode.Code]httpwire.Spec{codeNotOwned: {Status: http.StatusForbidden, Remediation: "Ask the job's starter."}})
+	c.tb.Schemes = append(c.tb.Schemes, headerKey, httpwire.Scheme{Name: "cert", Kind: httpwire.SchemeMutualTLS}, httpwire.Scheme{Name: "enrol", Kind: httpwire.SchemeNone})
+	row(c.tb, "jobs.get").Access.Schemes = []string{"session", "key", "hkey", "cert", "enrol"}
+	c.tb.Catalog = fixtureCatalog(t, map[errcode.Code]httpwire.Spec{
+		codeNotOwned:  {Status: http.StatusForbidden, Remediation: "Ask the job's starter.", NoEffect: true},
+		codeSignedOut: {Status: http.StatusUnauthorized, Remediation: "Sign in again."},
+		codeHeldOff:   {Status: http.StatusForbidden, Remediation: "Wait for the hold.", NoEffect: true, PreLookup: true},
+	})
 	ep := row(c.tb, "archive.export")
-	ep.Access, ep.Codes, ep.PersonActions = access, []errcode.Code{codeNotOwned}, nil
+	ep.Access, ep.Codes, ep.PersonActions = access, []errcode.Code{codeNotOwned, codeSignedOut}, nil
 	if access.Class != httpwire.Public {
 		ep.PersonActions = []string{"accounts_archive"}
 	}
-	calls, rec := &[]refusalCall{}, httptest.NewRecorder()
+	calls, rec := &[]refusalCall{}, &sentWatch{ResponseRecorder: httptest.NewRecorder()}
 	c.opts["guard"] = httpwire.WithGuard(auditingGuard{calls: calls, rec: rec})
 	catalog := c.tb.Catalog
 	c.binds["archive.export"] = httpwire.BindProducer("archive.export", func(w http.ResponseWriter, r *http.Request) error {
@@ -89,9 +129,10 @@ func notOwned(context.Context) error {
 	return &httpwire.Error{Code: codeNotOwned, Message: "another caller started the job", Fields: []errcode.Field{{Path: "id", Code: errcode.FieldRequired}}}
 }
 
-// A binding's own 403 reaches the guard's RefusalAuditor once, before the
-// answer is written, with the row, a copy of the refusal and a request
-// carrying no credential of any scheme kind under the admitted principal.
+// A binding's own 403 reaches the guard's RefusalAuditor once, just before
+// the answer is sent, with the row, a copy of the refusal and a request
+// carrying no credential of any scheme kind, no body and no trailer,
+// under the admitted principal.
 func TestARowsOwnRefusalReachesTheAuditor(t *testing.T) {
 	cookie := []string{"Cookie", "sid=s1; theme=dark", "Proxy-Authorization", "Basic cDpw", "Scheme", "session"}
 	keyed := func(scheme string) httpwire.Access {
@@ -99,25 +140,28 @@ func TestARowsOwnRefusalReachesTheAuditor(t *testing.T) {
 	}
 	for name, tc := range map[string]struct {
 		access httpwire.Access
+		body   string
 		header []string
 		tls    bool
 		kind   httpwire.ShapeKind
 	}{
-		"a session cookie":              {session, cookie, false, httpwire.ShapeSession},
-		"a bearer token":                {keyed("key"), []string{"Authorization", "Bearer k1", "Cookie", "other_sid=o1", "Scheme", "key"}, false, httpwire.ShapeKey},
-		"a header key":                  {keyed("hkey"), []string{"X-Api-Key", "k2", "Cookie", "other_sid=o1", "Scheme", "hkey", "Kind", "key", "No-Expect", "1"}, false, httpwire.ShapeKey},
-		"a client certificate":          {keyed("cert"), []string{"Authorization", "Basic cDpw", "Scheme", "cert", "Kind", "key", "No-Expect", "1"}, true, httpwire.ShapeKey},
-		"no credential on a Public row": {public, cookie, false, httpwire.ShapeAnonymous},
+		"a session cookie":              {session, `{"secret":1}`, cookie, false, httpwire.ShapeSession},
+		"a bearer token":                {keyed("key"), `{"secret":1}`, []string{"Authorization", "Bearer k1", "Cookie", "other_sid=o1", "Scheme", "key"}, false, httpwire.ShapeKey},
+		"a header key":                  {keyed("hkey"), `{"secret":1}`, []string{"X-Api-Key", "k2", "Cookie", "other_sid=o1", "Scheme", "hkey", "Kind", "key", "No-Expect", "1"}, false, httpwire.ShapeKey},
+		"a client certificate":          {keyed("cert"), `{"secret":1}`, []string{"Authorization", "Basic cDpw", "Scheme", "cert", "Kind", "key", "No-Expect", "1"}, true, httpwire.ShapeKey},
+		"a token in the body":           {keyed("enrol"), `{"token":"t1"}`, []string{"Scheme", "enrol", "Kind", "key", "No-Expect", "1"}, false, httpwire.ShapeKey},
+		"no credential on a Public row": {public, `{"secret":1}`, cookie, false, httpwire.ShapeAnonymous},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c, calls, rec := auditCase(t, tc.access, notOwned)
-			r := parsedBefore(request(http.MethodPost, "/api/archive", `{"secret":1}`, tc.header...))
+			r := parsedBefore(request(http.MethodPost, "/api/archive", tc.body, tc.header...))
+			r.Trailer = http.Header{"Checksum": nil}
 			if tc.tls {
 				r = withClientCertificate(r)
 			}
 			c.mustBuild(t).ServeHTTP(rec, r)
-			env := envelopeOf(t, rec)
-			want := []refusalCall{{row: "archive.export", code: codeNotOwned, kind: tc.kind}}
+			env := envelopeOf(t, rec.ResponseRecorder)
+			want := []refusalCall{{row: "archive.export", code: codeNotOwned, message: "another caller started the job", kind: tc.kind, tls: tc.tls}}
 			if rec.Code != http.StatusForbidden || !slices.EqualFunc(*calls, want, equalCall) {
 				t.Fatalf("answered %d %s; Refused saw %+v, want %+v", rec.Code, rec.Body, *calls, want)
 			}
@@ -130,8 +174,9 @@ func TestARowsOwnRefusalReachesTheAuditor(t *testing.T) {
 
 // Only a 401 or 403 the guard did not decide reaches the auditor: its own
 // Admit and Person refusals, any other status and a refusal the writer
-// turns into internal_error do not, and the binder's person_required for
-// a key does.
+// turns into internal_error do not; the binder's person_required for a
+// key, a binding's own 401, and a binding's own refusal with the code a
+// Person refusal used earlier do.
 func TestOnlyTheGuardsUndecidedRefusalsReachTheAuditor(t *testing.T) {
 	mixed := httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session", "key"}, Scope: "read"}
 	requirePerson := func(ctx context.Context) error { return httpwire.RequirePerson(ctx, "accounts_archive") }
@@ -148,9 +193,29 @@ func TestOnlyTheGuardsUndecidedRefusalsReachTheAuditor(t *testing.T) {
 			do: requirePerson, person: &httpwire.Error{Code: "auth_recent_auth_required", Message: "sign in again"},
 			status: http.StatusForbidden,
 		},
+		"Person's refusal of the binding's code": {
+			do: requirePerson, person: &httpwire.Error{Code: codeNotOwned, Message: "the guard's"},
+			status: http.StatusForbidden,
+		},
+		"a binding's own refusal after Person's of the same code": {
+			do: func(ctx context.Context) error {
+				if err := httpwire.RequirePerson(ctx, "accounts_archive"); err == nil {
+					return errors.New("Person passed")
+				}
+				return &httpwire.Error{Code: codeNotOwned, Message: "the binding's own"}
+			},
+			person: &httpwire.Error{Code: codeNotOwned, Message: "the guard's"},
+			status: http.StatusForbidden,
+			want:   []refusalCall{{row: "archive.export", code: codeNotOwned, message: "the binding's own", kind: httpwire.ShapeSession}},
+		},
 		"person_required for a key": {
 			do: requirePerson, header: []string{"Scheme", "key"}, status: http.StatusForbidden,
 			want: []refusalCall{{row: "archive.export", code: httpwire.CodePersonRequired, kind: httpwire.ShapeKey}},
+		},
+		"a binding's own 401": {
+			do:     func(context.Context) error { return &httpwire.Error{Code: codeSignedOut, Message: "the session ended"} },
+			status: http.StatusUnauthorized,
+			want:   []refusalCall{{row: "archive.export", code: codeSignedOut, message: "the session ended", kind: httpwire.ShapeSession}},
 		},
 		"a 404": {
 			do:     func(context.Context) error { return &httpwire.Error{Code: "job_missing"} },
@@ -167,7 +232,7 @@ func TestOnlyTheGuardsUndecidedRefusalsReachTheAuditor(t *testing.T) {
 				s.RecentAuth = httpwire.RecentStepUp
 				row(c.tb, "archive.export").Access = s
 			}
-			row(c.tb, "archive.export").Codes = []errcode.Code{codeNotOwned, "job_missing"}
+			row(c.tb, "archive.export").Codes = []errcode.Code{codeNotOwned, codeSignedOut, "job_missing"}
 			c.opts["guard"] = httpwire.WithGuard(auditingGuard{calls: calls, rec: rec, person: tc.person})
 			c.mustBuild(t).ServeHTTP(rec, request(http.MethodPost, "/api/archive", "", tc.header...))
 			if rec.Code != tc.status || !slices.EqualFunc(*calls, tc.want, equalCall) {
@@ -203,10 +268,197 @@ func TestABoundRowsRefusalReachesTheAuditor(t *testing.T) {
 	}
 }
 
-// equalCall compares a call with the one wanted: its row, code and
-// principal, with no credential and no body seen, before the answer.
+// The auditor is handed the refusal the writer sends, however the
+// producer reaches the catalog, and nothing for a refusal the writer
+// replaces before it is sent: a Redirect row's answer is held whole until
+// its producer returns, so a failure replaces it.
+func TestTheAuditorIsHandedTheRefusalTheWriterSends(t *testing.T) {
+	refusal := func() *httpwire.Error { return &httpwire.Error{Code: codeNotOwned, Message: "not yours"} }
+	sent := []refusalCall{{row: "archive.export", code: codeNotOwned, message: "not yours", kind: httpwire.ShapeSession}}
+	for name, tc := range map[string]struct {
+		produce func(c *httpwire.Catalog, w http.ResponseWriter, r *http.Request) error
+		row     string
+		status  int
+		want    []refusalCall
+	}{
+		"WriteError with no request": {
+			produce: func(c *httpwire.Catalog, w http.ResponseWriter, _ *http.Request) error {
+				c.WriteError(w, nil, refusal())
+				return nil
+			},
+			row: "archive.export", status: http.StatusForbidden, want: sent,
+		},
+		"a writer behind an opaque wrapper": {
+			produce: func(c *httpwire.Catalog, w http.ResponseWriter, r *http.Request) error {
+				c.WriteError(opaqueWriter{w: w}, r, refusal())
+				return nil
+			},
+			row: "archive.export", status: http.StatusForbidden, want: sent,
+		},
+		"a held refusal sent": {
+			produce: func(c *httpwire.Catalog, w http.ResponseWriter, r *http.Request) error {
+				c.WriteError(w, r, refusal())
+				return nil
+			},
+			row: "auth.sso", status: http.StatusForbidden,
+			want: []refusalCall{{row: "auth.sso", code: codeNotOwned, message: "not yours", kind: httpwire.ShapeAnonymous}},
+		},
+		"a held refusal the producer's failure replaces": {
+			produce: func(c *httpwire.Catalog, w http.ResponseWriter, r *http.Request) error {
+				c.WriteError(w, r, refusal())
+				return errors.New("the sign-in failed after its answer")
+			},
+			row: "auth.sso", status: http.StatusInternalServerError,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, calls, rec := auditCase(t, session, notOwned)
+			row(c.tb, "auth.sso").Codes = []errcode.Code{codeNotOwned}
+			catalog := c.tb.Catalog
+			c.binds[tc.row] = httpwire.BindProducer(tc.row, func(w http.ResponseWriter, r *http.Request) error {
+				return tc.produce(catalog, w, r)
+			})
+			r := request(http.MethodPost, "/api/archive", "", "Cookie", "sid=s1")
+			if tc.row == "auth.sso" {
+				r = request(http.MethodGet, "/api/sso", "")
+			}
+			c.mustBuild(t).ServeHTTP(rec, r)
+			if rec.Code != tc.status || !slices.EqualFunc(*calls, tc.want, equalCall) {
+				t.Errorf("answered %d %s; Refused saw %+v, want %+v", rec.Code, rec.Body, *calls, tc.want)
+			}
+		})
+	}
+}
+
+// A hold's refusal reaches the auditor. An auditor that panics is logged
+// by the panic's type only, and the refusal still goes out: the hold runs
+// before the row's own recovery.
+func TestAHoldsRefusalReachesTheAuditor(t *testing.T) {
+	for name, panics := range map[string]bool{"an auditor that records": false, "an auditor that panics": true} {
+		t.Run(name, func(t *testing.T) {
+			c, calls, rec := auditCase(t, session, notOwned)
+			row(c.tb, "events.wait").Codes = []errcode.Code{codeHeldOff}
+			c.opts["hold"] = httpwire.WithHold(func(*http.Request) (func(), *httpwire.Error) {
+				return nil, &httpwire.Error{Code: codeHeldOff, Message: "held off"}
+			})
+			g := auditingGuard{calls: calls, rec: rec}
+			if panics {
+				g.hook = func(*http.Request, *httpwire.Error) { panic("secret-in-panic") }
+			}
+			c.opts["guard"] = httpwire.WithGuard(g)
+			sink := &logSink{}
+			c.opts["logger"] = httpwire.WithLogger(slog.New(sink))
+			c.mustBuild(t).ServeHTTP(rec, request(http.MethodGet, "/api/events/wait", "", "Cookie", "sid=s1"))
+			want := []refusalCall{{row: "events.wait", code: codeHeldOff, message: "held off", kind: httpwire.ShapeSession}}
+			if rec.Code != http.StatusForbidden || !slices.EqualFunc(*calls, want, equalCall) {
+				t.Fatalf("answered %d %s; Refused saw %+v, want %+v", rec.Code, rec.Body, *calls, want)
+			}
+			logged := strings.Join(sink.all(), "\n")
+			if panicked := sink.has("ERROR", "RefusalAuditor panicked", "row=events.wait"); panicked != panics || strings.Contains(logged, "secret-in-panic") {
+				t.Errorf("panics %v; logged %q", panics, logged)
+			}
+		})
+	}
+}
+
+// keyedAudit is auditCase with jobs.start's handler answering run.
+func keyedAudit(t *testing.T, run func(ctx context.Context, store committer) error) (*apiCase, *[]refusalCall, *sentWatch) {
+	t.Helper()
+	c, calls, rec := auditCase(t, session, notOwned)
+	row(c.tb, "jobs.start").Codes = []errcode.Code{"job_running", codeNotOwned}
+	c.binds["jobs.start"] = httpwire.Bind("jobs.start", func(ctx context.Context, _ httpwire.Call[noP, noQ, startRequest, noH]) (job, error) {
+		return job{}, run(ctx, c.store)
+	})
+	return c, calls, rec
+}
+
+// startJob is a jobs.start request with key, naming api's Wire-Version.
+func startJob(api http.Handler, key string) *http.Request {
+	read := httptest.NewRecorder()
+	api.ServeHTTP(read, request(http.MethodGet, "/api/jobs", ""))
+	return request(http.MethodPost, "/api/jobs", `{"kind":"x"}`, "Idempotency-Key", testKey(key), "Wire-Version", read.Header().Get("Wire-Version"))
+}
+
+// A Keyed run hands the auditor the refusal it sends, once: the one
+// settlement picks, never one KeepAnswer prepared that the run did not
+// send, nothing when the run cannot settle, and nothing on a replay.
+func TestAKeyedRunHandsTheRefusalItSends(t *testing.T) {
+	first := &httpwire.Error{Code: codeNotOwned, Message: "first"}
+	second := &httpwire.Error{Code: codeNotOwned, Message: "second"}
+	t.Run("a refusal KeepAnswer prepared, then another returned", func(t *testing.T) {
+		c, calls, rec := keyedAudit(t, func(ctx context.Context, _ committer) error {
+			_, _, _ = httpwire.KeepAnswer(ctx, nil, first)
+			return second
+		})
+		api := c.mustBuild(t)
+		api.ServeHTTP(rec, startJob(api, "a"))
+		want := []refusalCall{{row: "jobs.start", code: codeNotOwned, message: "second", kind: httpwire.ShapeSession}}
+		if rec.Code != http.StatusForbidden || !slices.EqualFunc(*calls, want, equalCall) {
+			t.Errorf("answered %d %s; Refused saw %+v, want %+v", rec.Code, rec.Body, *calls, want)
+		}
+	})
+	t.Run("a kept refusal and its replay", func(t *testing.T) {
+		c, calls, _ := keyedAudit(t, func(ctx context.Context, store committer) error { return keepRefusal(ctx, store, first) })
+		api := c.mustBuild(t)
+		for range 2 {
+			rec := httptest.NewRecorder()
+			api.ServeHTTP(rec, startJob(api, "b"))
+			if rec.Code != http.StatusForbidden {
+				t.Fatalf("answered %d %s, want the kept 403", rec.Code, rec.Body)
+			}
+		}
+		want := []refusalCall{{row: "jobs.start", code: codeNotOwned, message: "first", kind: httpwire.ShapeSession}}
+		if !slices.EqualFunc(*calls, want, func(got, want refusalCall) bool { return got.code == want.code && got.message == want.message }) {
+			t.Errorf("Refused saw %+v, want the first run's refusal once", *calls)
+		}
+	})
+	t.Run("a refusal whose run cannot settle", func(t *testing.T) {
+		c, calls, rec := keyedAudit(t, func(context.Context, committer) error { return first })
+		c.opts["idempotency"] = httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: &faultStore{memStore: newMemStore(), confirm: errors.New("disk full")}})
+		api := c.mustBuild(t)
+		api.ServeHTTP(rec, startJob(api, "c"))
+		if rec.Code == http.StatusForbidden || len(*calls) != 0 {
+			t.Errorf("answered %d %s; Refused saw %+v, want no call", rec.Code, rec.Body, *calls)
+		}
+	})
+	t.Run("an auditor calling KeepAnswer", func(t *testing.T) {
+		c, calls, rec := keyedAudit(t, func(context.Context, committer) error { return first })
+		var keptByAuditor bool
+		c.opts["guard"] = httpwire.WithGuard(auditingGuard{calls: calls, rec: rec, hook: func(r *http.Request, e *httpwire.Error) {
+			_, keptByAuditor, _ = httpwire.KeepAnswer(r.Context(), nil, e)
+		}})
+		api := c.mustBuild(t)
+		api.ServeHTTP(rec, startJob(api, "d"))
+		if rec.Code != http.StatusForbidden || len(*calls) != 1 || keptByAuditor {
+			t.Errorf("answered %d %s; Refused saw %+v; the auditor's KeepAnswer kept %v, want false", rec.Code, rec.Body, *calls, keptByAuditor)
+		}
+	})
+}
+
+// The auditor's edits to its copy, a field's range bound included, reach
+// neither the answer nor the producer's refusal.
+func TestTheAuditorsCopyIsItsOwn(t *testing.T) {
+	lo, hi := int64(1), int64(9)
+	orig := &httpwire.Error{Code: codeNotOwned, Message: "not yours", Fields: []errcode.Field{{Path: "size", Code: errcode.FieldRange, Range: &errcode.Range{Min: &lo, Max: &hi, Of: errcode.RangeValue}}}}
+	c, calls, rec := auditCase(t, session, func(context.Context) error { return orig })
+	c.mustBuild(t).ServeHTTP(rec, request(http.MethodPost, "/api/archive", "", "Cookie", "sid=s1"))
+	env := envelopeOf(t, rec.ResponseRecorder)
+	switch {
+	case len(*calls) != 1:
+		t.Fatalf("Refused saw %+v, want one call", *calls)
+	case orig.Message != "not yours" || len(orig.Fields) != 1 || orig.Fields[0].Path != "size" || hi != 9 || *orig.Fields[0].Range.Max != 9:
+		t.Errorf("the auditor's edits reached the producer's refusal: %+v (max %d)", orig, hi)
+	case env.Message != "not yours" || len(env.Fields) != 1 || env.Fields[0].Range == nil || *env.Fields[0].Range.Max != 9:
+		t.Errorf("the auditor's edits reached the answer: %+v", env)
+	}
+}
+
+// equalCall compares a call with the one wanted: its row, code, principal,
+// TLS state and, when wanted, message, with no credential, body or
+// trailer seen, before the answer's status went out.
 func equalCall(got, want refusalCall) bool {
-	return got.row == want.row && got.code == want.code && got.kind == want.kind && len(got.seen) == 0 && !got.body && !got.written
+	return got.row == want.row && got.code == want.code && got.kind == want.kind && got.tls == want.tls &&
+		(want.message == "" || got.message == want.message) && len(got.seen) == 0 && !got.body && !got.sent
 }
 
 // withClientCertificate is r over TLS with a client certificate, as a
