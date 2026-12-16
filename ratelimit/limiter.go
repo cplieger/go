@@ -181,7 +181,8 @@ func newLimiter(ctx context.Context, cfg *Config, now func() time.Time) (*Limite
 type Attempt struct {
 	IP IP
 	// Device is the device the caller verified for Account; zero for none.
-	// It counts only with a non-zero Account.
+	// It counts only when Account is a UserKey: on any other key the
+	// attempt is untrusted.
 	Device Device
 	// Account is zero for an IP-only attempt, one that names no account.
 	Account Account
@@ -197,7 +198,7 @@ var errNoDimension = errors.New("ratelimit: an Attempt with OmitIP needs an Acco
 // Attempt reserves one failure slot in every applicable dimension under the
 // lock and refuses with *RefusedError when any is full: the IP dimension
 // unless OmitIP, then the device bucket for an attempt naming both a Device
-// and an Account, else the account's untrusted bucket. An OmitIP attempt
+// and a UserKey Account, else the account's untrusted bucket. An OmitIP attempt
 // with no Account is an error that is not a *RefusedError. A reservation is
 // a recorded failure until Succeed or Cancel, so an abandoned one never
 // leaks a free attempt.
@@ -206,7 +207,7 @@ func (l *Limiter) Attempt(a Attempt) (*Reservation, error) { //nolint:gocritic /
 		return nil, errNoDimension
 	}
 	r := &Reservation{l: l, ip: a.IP.bucket(l.ipv6Prefix), account: a.Account, ipOmitted: a.OmitIP}
-	if !a.Account.isZero() && a.Device != (Device{}) {
+	if a.Account.user && a.Device != (Device{}) {
 		r.device, r.trusted = deviceKey{acct: a.Account, id: a.Device}, true
 	}
 	if err := l.reserve(r); err != nil {
@@ -251,6 +252,20 @@ func (l *Limiter) reserve(r *Reservation) error {
 		l.device.add(r.device, e)
 	case !r.account.isZero():
 		l.account.add(r.account, e)
+	}
+	return nil
+}
+
+// CheckIP refuses with *RefusedError when ip's failure window is full, and
+// reserves nothing: a sign-in calls it before it looks up the typed name's
+// user, so a client the IP dimension refuses costs no lookup. The Attempt
+// that follows checks the window again.
+func (l *Limiter) CheckIP(ip IP) error {
+	key := ip.bucket(l.ipv6Prefix)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if wait := l.ip.check(key, l.now()); wait > 0 {
+		return &RefusedError{Dimension: l.ip.name, RetryAfter: wait}
 	}
 	return nil
 }

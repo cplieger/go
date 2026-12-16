@@ -21,7 +21,7 @@ func Example() {
 
 	client := ratelimit.IPKey(netip.MustParseAddr("192.0.2.1"))
 	for range 3 {
-		r, err := limiter.Attempt(ratelimit.Attempt{IP: client, Account: ratelimit.AccountKey("alice")})
+		r, err := limiter.Attempt(ratelimit.Attempt{IP: client, Account: ratelimit.UserKey(42)})
 		if refused, ok := errors.AsType[*ratelimit.RefusedError](err); ok {
 			fmt.Println("refused on", refused.Dimension)
 			continue

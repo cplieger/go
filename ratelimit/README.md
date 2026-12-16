@@ -37,13 +37,19 @@ if err != nil {
 defer limiter.Shutdown(context.Background())
 ```
 
-Reserve the attempt before you check the secret, then settle it:
+Check the IP window before you look up the user, then reserve the attempt and settle it once the secret is checked:
 
 ```go
-r, err := limiter.Attempt(ratelimit.Attempt{
-    IP:      ratelimit.IPKey(clientAddr),
-    Account: ratelimit.AccountKey(canonicalName),
-})
+client := ratelimit.IPKey(clientAddr)
+if err := limiter.CheckIP(client); err != nil {
+    tooMany(w, err) // the 429 answer below
+    return
+}
+account := ratelimit.NameKey(canonicalName) // no user holds the name
+if user, found := users.ByName(canonicalName); found {
+    account = ratelimit.UserKey(user.ID)
+}
+r, err := limiter.Attempt(ratelimit.Attempt{IP: client, Account: account})
 if refused, ok := errors.AsType[*ratelimit.RefusedError](err); ok {
     w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(refused.RetryAfter.Seconds()))))
     http.Error(w, "too many attempts", http.StatusTooManyRequests)
@@ -60,11 +66,11 @@ if !passwordMatches {
 r.Succeed()
 ```
 
-`AccountKey` takes the name after your app's own normalization, so every spelling of one account shares one key. A name your normalization refuses goes through `RawAccountKey`, which keys it apart from every accepted name, so a refused name still runs out of tries. An attempt on an OpenID Connect identity uses `IdentityKey(issuer, subject)`.
+`UserKey` keys a known user by its ID. Your IDs must never change or be reused, so a rename moves no failures or trusted devices to a new user. A name no user holds counts on `NameKey` after your normalization, and a name it refuses on `RawNameKey`. `IdentityKey(issuer, subject)` keys an OpenID Connect identity. A `Device` counts only with a `UserKey`.
 
 `Cancel` takes an attempt back without counting it, for a refusal before any secret was checked. `Request` counts a call on a route that needs no sign-in.
 
-ratelimit logs nothing. A new key that arrives at a dimension already holding `MaxEntries` keys drops the key used longest ago. If that key was still at its limit, the limiter hands you an `Eviction` through `Config.Evicted`, one per such dimension after each `Prune` and once more when it stops. Log it as a warning, since it means a spray of keys is wider than your limiter remembers. `Evicted` runs on the limiter's own goroutine, so keep it quick.
+ratelimit logs nothing. Past `MaxEntries` keys, a new key drops the key used longest ago. A dropped key still at its limit reaches `Config.Evicted` as an `Eviction`, once per dimension after each `Prune` and at stop. Log it as a warning, since a spray of keys is wider than the limiter remembers. Keep `Evicted` quick, because it runs on the limiter's own goroutine.
 
 `Example` on pkg.go.dev is runnable, and `go test` keeps it true.
 
@@ -72,8 +78,9 @@ ratelimit logs nothing. A new key that arrives at a dimension already holding `M
 
 - `New(ctx, cfg)` returns a `*Limiter` whose prune loop runs until ctx ends or `Shutdown`. `DefaultConfig()` gives 10 failures per 15 minutes per IP, 100 per hour per account, 10 per hour per device, 60 requests per minute per IP, an IPv6 /64 and 10,000 keys per dimension.
 - `(*Limiter).Attempt(Attempt)` returns a `*Reservation`, settled by `Succeed`, `Fail` or `Cancel`. `Reservation.Trusted()` reports whether the attempt counted on a device's own bucket.
+- `(*Limiter).CheckIP(IP)` refuses when the IP's failure window is full and reserves nothing.
 - `(*Limiter).Request(IP)` counts one call on an anonymous route.
-- `IPKey(addr)`, `AccountKey(canonical)`, `RawAccountKey(raw)` and `IdentityKey(issuer, subject)` build the keys. `Device` is a 16-byte id your app gives a device it verified, and the zero `Device` is none.
+- `IPKey(addr)`, `UserKey(id)`, `NameKey(canonical)`, `RawNameKey(raw)` and `IdentityKey(issuer, subject)` build the keys. `Device` is a 16-byte id your app gives a device it verified, and the zero `Device` is none.
 - `*RefusedError` carries `Dimension` and `RetryAfter` and matches `ErrRefused`. `*ConfigError` names the `Config` field `New` refused and matches `ErrConfigInvalid`.
 - `NewBucket(every, burst)` returns a full `*Bucket`, and `Take(now)` spends one token.
 

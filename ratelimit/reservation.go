@@ -8,11 +8,11 @@ import (
 // Cancel acts; every later call does nothing. Use it through the pointer
 // Attempt returns: a copy settles apart from the original.
 type Reservation struct {
-	ip        netip.Addr
 	l         *Limiter
+	ip        netip.Addr
+	id        uint64
 	account   Account
 	device    deviceKey // set only when trusted
-	id        uint64
 	trusted   bool
 	settled   bool
 	ipOmitted bool // the Attempt's OmitIP: r added no IP entry

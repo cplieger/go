@@ -39,23 +39,30 @@ func FuzzIPKey(f *testing.F) {
 	})
 }
 
-// FuzzAccountKeys checks the key kinds' rules on any text: a raw key covers
-// only its first 256 bytes, no two kinds share a key, and an identity's key
-// is its issuer and subject pair, never their concatenation.
+// FuzzAccountKeys checks the key kinds' rules on any text and user ID: a raw
+// key covers only its first 256 bytes, no two kinds share a key, an
+// identity's key is its issuer and subject pair, never their concatenation,
+// and two user IDs share a key only when they are one.
 func FuzzAccountKeys(f *testing.F) {
 	for _, s := range []string{"admin", "ＡｄＭｉＮ", "a b", "", "\x00", "日本語", strings.Repeat("é", 300), strings.Repeat("a", 257) + " "} {
-		f.Add(s, s)
+		f.Add(s, s, int64(len(s)), int64(1))
 	}
-	f.Add("https://a.example", "bc")
-	f.Fuzz(func(t *testing.T, a, b string) {
-		if RawAccountKey(a) != RawAccountKey(a[:min(len(a), maxRawAccountKey)]) {
-			t.Fatalf("RawAccountKey(%q) depends on bytes past 256", a)
+	f.Add("https://a.example", "bc", int64(0), int64(-1))
+	f.Fuzz(func(t *testing.T, a, b string, u, v int64) {
+		if (u == v) != (UserKey(u) == UserKey(v)) {
+			t.Fatalf("UserKey(%d) == UserKey(%d) is %v", u, v, u != v)
 		}
-		if AccountKey(a) == RawAccountKey(b) || AccountKey(a+b) == IdentityKey(a, b) || RawAccountKey(a+b) == IdentityKey(a, b) {
+		if k := UserKey(u); k == NameKey(a) || k == RawNameKey(a) || k == IdentityKey(a, b) || k.isZero() {
+			t.Fatalf("UserKey(%d) shares a key with another kind for %q, %q, or is the zero Account", u, a, b)
+		}
+		if RawNameKey(a) != RawNameKey(a[:min(len(a), maxRawNameKey)]) {
+			t.Fatalf("RawNameKey(%q) depends on bytes past 256", a)
+		}
+		if NameKey(a) == RawNameKey(b) || NameKey(a+b) == IdentityKey(a, b) || RawNameKey(a+b) == IdentityKey(a, b) {
 			t.Fatalf("two kinds of key share a key for %q, %q", a, b)
 		}
-		if (a == b) != (AccountKey(a) == AccountKey(b)) {
-			t.Fatalf("AccountKey(%q) == AccountKey(%q) is %v", a, b, a != b)
+		if (a == b) != (NameKey(a) == NameKey(b)) {
+			t.Fatalf("NameKey(%q) == NameKey(%q) is %v", a, b, a != b)
 		}
 		if len(a) > 0 && IdentityKey(a, b) == IdentityKey(a[:len(a)-1], a[len(a)-1:]+b) {
 			t.Fatalf("IdentityKey(%q, %q) equals the key of another split of the same bytes", a, b)

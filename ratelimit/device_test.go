@@ -40,7 +40,7 @@ func TestDeviceBucketPerAccount(t *testing.T) {
 	cfg.Device = Rate{Limit: 1, Window: time.Hour}
 	l, _ := newTest(t, cfg)
 	d := newDevice()
-	alice, bob := AccountKey("alice"), AccountKey("bob")
+	alice, bob := UserKey(1), UserKey(2)
 	admit(t, l, Attempt{IP: ipOf("192.0.2.1"), Account: alice, Device: d}).Fail()
 	refuseIn(t, l, Attempt{IP: ipOf("192.0.2.2"), Account: alice, Device: d}, "device")
 	if r := admit(t, l, Attempt{IP: ipOf("192.0.2.3"), Account: bob, Device: d}); !r.Trusted() {
