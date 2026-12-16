@@ -1,17 +1,15 @@
 package health
 
-// maxID is the longest condition id, in bytes.
-const maxID = 128
+import "strconv"
 
-// idGrammar is ValidID's grammar, as an error names it.
-const idGrammar = "1 to 128 bytes of a-z, 0-9, '.', '_', ':' or '-'"
+const (
+	maxID          = 128
+	invalidID      = "invalid"
+	eventInvalidID = "health.series.invalid_id"
+)
 
-// invalidID is the id Series emits in place of one outside the grammar.
-const invalidID = "invalid"
-
-// eventInvalidID is the event Series logs for a code that had an id outside
-// the grammar.
-const eventInvalidID = "health.series.invalid_id"
+// idGrammar is ValidID's grammar, as Check's refusal names it.
+var idGrammar = "1 to " + strconv.Itoa(maxID) + " bytes of a-z, 0-9, '.', '_', ':' or '-'"
 
 // ValidID reports whether id is a condition id: 1 to 128 bytes of a-z, 0-9,
 // '.', '_', ':' and '-'. The empty id is not one. A setting that names an id

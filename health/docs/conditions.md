@@ -96,6 +96,8 @@ A library that owns codes exports them as a `health.Codes` of its own, and your 
 
 Every condition id is 1 to 128 bytes of lowercase ASCII letters, digits, `.`, `_`, `:` and `-`, and the empty id is never one. `health.ValidID(id)` reports whether `id` is one. An id is a fixed name, such as `github` or `data_dir:folder`, never a path or a user's value. When a setting names the ids your conditions carry, check each one with `ValidID` where the setting is read, and refuse the setting with its fix named, so a bad id fails start instead of reaching a condition.
 
+`Series` emits an id outside the grammar that reaches it anyway as the id `invalid`, so never name an instance `invalid`: its series would be set by another instance's bad id. It logs `health.series.invalid_id` at WARN, naming the code and never the id, when a code first has such an id, and again only after the fault has cleared, so a fault that lasts warns once rather than on every scrape.
+
 ## The shared data_reach_wide code
 
 `health.DataReachWide()` is the one code for a data path that principals other than its owner can reach, or whose reach cannot be proven. Every library derives it for its own data paths and every app for its own data folders, so one status page never shows two kinds for this fault. Each call returns a fresh `Code`, so changing one answer leaves the next unchanged.
@@ -138,7 +140,7 @@ Run every condition your derive tests produce through `Check`. It refuses:
 
 - An unknown code.
 - An `id` set on a code with no subject, or missing on one with a subject.
-- An `id` that is not a `ValidID`.
+- An `id` that is not a `ValidID`, on a code with a subject. A code with no subject takes no `id`, so its empty `id` is the one Check expects.
 - A level other than the code's.
 - A zero `since`, or a `seen` on a code that keeps none.
 - A `since` or `seen` not in UTC with whole seconds.
@@ -154,8 +156,8 @@ Its errors name the code and the fact, never an `id` or a fact's value. A produc
 
 `Series` turns the derived conditions into the series of `<prefix>_condition{code, id}`, every code seeded at 0:
 
-- A code with no subject yields one series with `id=""`.
-- A code with a subject yields one series per id your read lists as configured for that subject. So a configured item's series sits at 0, and disappears when the item goes.
+- A code with no subject yields one series with `id=""`, whatever `id` an active condition of it carries.
+- A code with a subject yields one series per id your read lists as configured for that subject. So a configured item's series sits at 0, and disappears when the item goes. With no configured id and no active condition, the code yields no series.
 - An active condition is emitted at 1, even when its id is not configured.
 - A condition whose code is not in the list is dropped.
 - An id that is not a `ValidID`, configured or active, is emitted as the id `invalid`, and the call logs `health.series.invalid_id` at WARN once for each code that had one, with the attribute `code` and never the id. `Check` in your tests catches such an id first.

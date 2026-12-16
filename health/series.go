@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"log/slog"
 	"slices"
+	"sync"
 )
 
 // Series is one sample of an app's <prefix>_condition{code, id} gauge
@@ -20,10 +21,12 @@ type Series struct {
 // configured instance sits at 0 and its series goes when the instance does.
 // An active condition is emitted active even when its id is not configured;
 // one whose code is not in the list is dropped. An id that is not a ValidID,
-// configured or active, is emitted as the id "invalid", and the call logs
-// health.series.invalid_id at WARN once for each code that had one, naming
-// the code and never the id. The result is sorted by code, then id, one entry
-// per pair, active if any condition for it is.
+// configured or active, is emitted as the id "invalid". Series logs
+// health.series.invalid_id at WARN, naming the code and never the id, when a
+// code first has such an id, and again only after a call in which it had
+// none, so a fault that persists across scrapes warns once. The result is
+// sorted by code, then id, one entry per pair, active if any condition for it
+// is.
 func (cs Codes) Series(active []Condition, configured map[string][]string) []Series {
 	state := make(map[Series]bool)
 	subject := make(map[string]string, len(cs))
@@ -49,7 +52,7 @@ func (cs Codes) Series(active []Condition, configured map[string][]string) []Ser
 		}
 		state[Series{Code: c.Code, ID: id}] = true
 	}
-	ids.warn()
+	ids.warn(cs)
 	out := make([]Series, 0, len(state))
 	for s, on := range state {
 		s.Active = on
@@ -76,10 +79,28 @@ func (s *seriesIDs) of(code, id string) string {
 	return invalidID
 }
 
-// warn logs eventInvalidID once for each code that had an invalid id, naming
-// the code and never the id.
-func (s *seriesIDs) warn() {
-	for _, code := range s.invalid {
-		slog.Warn(eventInvalidID, "code", code)
+// warnedInvalid holds each code Series has warned about whose last call
+// still had an invalid id. It is process-wide because Codes is a plain list
+// with no state of its own, rebuilt on every scrape.
+var warnedInvalid = struct {
+	codes map[string]bool
+	sync.Mutex
+}{codes: make(map[string]bool)}
+
+// warn logs eventInvalidID for each code of cs that has an invalid id now and
+// had none at its last call, naming the code and never the id, and forgets
+// each code of cs that has none now.
+func (s *seriesIDs) warn(cs Codes) {
+	warnedInvalid.Lock()
+	defer warnedInvalid.Unlock()
+	for _, c := range cs {
+		if !slices.Contains(s.invalid, c.Name) {
+			delete(warnedInvalid.codes, c.Name)
+			continue
+		}
+		if !warnedInvalid.codes[c.Name] {
+			warnedInvalid.codes[c.Name] = true
+			slog.Warn(eventInvalidID, "code", c.Name)
+		}
 	}
 }

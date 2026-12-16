@@ -4,10 +4,11 @@ This page lists, newest first, each change of health that asks you to make an ed
 
 ## Every condition id follows one grammar
 
-`Codes.Check` now refuses an id outside 1 to 128 bytes of `[a-z0-9._:-]` on every code with a subject, where it held only `data_reach_wide` to it, and `Codes.Series` emits such an id as `invalid`, logging `health.series.invalid_id` at WARN once for each code that had one. `health.ValidID` is new. Make these edits:
+`Codes.Check` now refuses an id outside 1 to 128 bytes of `[a-z0-9._:-]` on every code with a subject, where it held only `data_reach_wide` to it, and `Codes.Series` emits such an id as `invalid`, logging `health.series.invalid_id` at WARN once when a code first has one. `health.ValidID` is new. Make these edits:
 
 1. Run your derive tests. Where `Check` now refuses an id, change the id your code derives to a fixed name in the grammar, such as a lowercase slug, and update any alert or dashboard that matches the old id.
-2. Where a setting names the ids your conditions carry, check each one with `health.ValidID` where the setting is read, and refuse the setting with its fix named.
+2. Where a setting names the ids your conditions carry, check each one with `health.ValidID` where the setting is read, and refuse the setting with its fix named. Your derive tests never see the ids an operator configures, so `Check` alone does not catch them.
+3. Rename any configured instance named `invalid`: `Series` now uses that id for ids outside the grammar.
 
 ## Loops.Add words its refusals anew, beside AddAll
 

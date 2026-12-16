@@ -1,6 +1,7 @@
 package health_test
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 
@@ -23,4 +24,20 @@ func TestValidID(t *testing.T) {
 			t.Errorf("ValidID(%q) = true, want false", id)
 		}
 	}
+}
+
+// validIDPattern is the grammar written independently of ValidID's byte loop,
+// so widening the loop to an untested byte fails FuzzValidID.
+var validIDPattern = regexp.MustCompile(`\A[a-z0-9._:-]{1,128}\z`)
+
+// FuzzValidID holds ValidID to the anchored pattern on arbitrary input.
+func FuzzValidID(f *testing.F) {
+	for _, seed := range []string{"", "a", "data_dir:folder", "A", "a/b", "a\n", strings.Repeat("a", 129), "f\xc3\xb6"} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, id string) {
+		if got, want := health.ValidID(id), validIDPattern.MatchString(id); got != want {
+			t.Errorf("ValidID(%q) = %v, want %v", id, got, want)
+		}
+	})
 }
