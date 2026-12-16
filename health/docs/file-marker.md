@@ -40,7 +40,7 @@ Pass the service's own name, the same constant on both sides. `MarkerPath` panic
 Any process there can also put something at the marker path first, as another user. What happens then depends on what it put there:
 
 - The service cannot open what it finds, or it is not a regular file the service can refresh. Such a file is a directory, a FIFO, or a symlink, which the marker never follows, so nothing the link names is written. That is degraded mode. `RunProbe` reports healthy however old the file gets, with or without a lease, for as long as it stays.
-- The service can open the file but not remove it, which is the case for a world-writable file in a sticky folder such as `/dev/shm`. Every unhealthy write logs a warning. With an armed lease, `RunProbe` reports healthy until the lease expires after refreshing stops. With no lease, it reports healthy for as long as the file stays.
+- The service can open the file but not remove it, which is the case for a world-writable file in a sticky folder such as `/dev/shm`. An unhealthy write logs a warning, once per distinct error in a run of failures. With an armed lease, `RunProbe` reports healthy until the lease expires after refreshing stops. With no lease, it reports healthy for as long as the file stays.
 
 So a neighbour that plants a symlink or a file pins the probe healthy. A service that must not trust its IPC namespace keeps its marker on its own tmpfs. Where `/dev/shm` is shared, pass a path on a tmpfs the container owns to `WithMarker` and `RunProbe` instead. An example is `/tmp/<name>.healthy` with a tmpfs mounted at `/tmp`:
 

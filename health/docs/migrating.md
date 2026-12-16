@@ -2,6 +2,12 @@
 
 This page lists, newest first, each change of health that asks you to make an edit, and the edit. A section is named by its change, not by a release. To read the steps between the version you pin and the one you move to, run `git diff health/<old tag>..health/<new tag> -- health/docs/migrating.md` in a clone of cplieger/go; a change not listed asks nothing of you.
 
+## Status lines of overlapping calls can arrive out of order
+
+The Status now writes its `health state changed` lines, and the marker's, after it releases its lock, so a blocked log write no longer holds back a verdict. When two calls overlap, their lines can reach the log in either order. Each line's own time still keeps the order of the changes. Make this edit:
+
+1. Where an alert or a script takes the newest `health state changed` line by arrival as the current verdict, read the verdict from `/healthz` or the health probe instead, or order the lines by the time each record carries, and check that your log pipeline keeps that time as the entry's timestamp.
+
 ## `Fresh` returns its own `Signal` type
 
 `Status.Fresh` returns a `Signal` of an unexported type, no longer a `SignalFunc`, so `CheckHandler` can read a Status and its `Fresh` from one verdict. Calling `Healthy` on it, or listing it in a `Check`, works as before. Make this edit:

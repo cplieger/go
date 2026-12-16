@@ -131,9 +131,11 @@ func TestCheckHandler_nilAndZeroBuiltIns(t *testing.T) {
 		"zero Loop":        {&Loop{}, http.StatusServiceUnavailable},
 		"zero Status":      {&Status{}, http.StatusServiceUnavailable},
 	} {
-		if code, got := reasons(t, CheckHandler(Check{Signal: tc.sig, Reason: name})); code != tc.code {
-			t.Errorf("%s: %d %q, want %d", name, code, got, tc.code)
-		}
+		t.Run(name, func(t *testing.T) {
+			if code, got := reasons(t, CheckHandler(Check{Signal: tc.sig, Reason: name})); code != tc.code {
+				t.Errorf("%d %q, want %d", code, got, tc.code)
+			}
+		})
 	}
 }
 
@@ -323,8 +325,9 @@ func TestLoopsLogsPastABlockedStatusLogger(t *testing.T) {
 	wg.Go(func() { l.set([]*Loop{lp}, make([]time.Time, 1)) })
 	waitClosed(t, w.entered[2], "the Status wrote no change line")
 	mu.Lock()
-	got := withMsg(t, buf, eventLoopStalled)
+	snap := bytes.NewBuffer(slices.Clone(buf.Bytes()))
 	mu.Unlock()
+	got := withMsg(t, snap, eventLoopStalled)
 	if len(got) != 1 {
 		t.Errorf("%d %s lines while the Status logger is blocked, want 1", len(got), eventLoopStalled)
 	}

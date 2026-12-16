@@ -3,6 +3,7 @@ package health
 import (
 	"context"
 	"log/slog"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -30,12 +31,10 @@ func since(t time.Time) time.Duration { return now().Sub(t).Round(time.Milliseco
 // Status is a service's health verdict, kept in memory. It starts unhealthy.
 // Set records a verdict, BeginDrain makes it unhealthy for good, and Healthy
 // and Fresh read it without blocking on a write. With WithMarker, every write
-// is mirrored to a marker file for RunProbe. It logs each change of verdict:
-// Info when it turns healthy, Warn when it turns unhealthy. Each call writes
-// its own lines after it releases the write's lock, each stamped with the
-// time of its change, so a log write that blocks delays only the call that
-// writes it. Lines of calls that overlap can reach the log out of order;
-// their times keep the order of the changes.
+// is mirrored to a marker file for RunProbe. It logs each change of verdict
+// once the write's lock is released, each line stamped at its change: a log
+// write that blocks holds back no reader and no other write's verdict
+// (docs/status.md, "Logging").
 //
 // The zero Status is ready to use, with no marker and slog.Default. A Status
 // is safe for concurrent use and must not be copied after first use.
@@ -95,7 +94,7 @@ func WithLogger(l *slog.Logger) StatusOption {
 // healthcheck runs RunProbe on the same path. Set(true) creates the marker or
 // refreshes its modification time, so RunProbe with WithMaxAge measures the
 // age Fresh does unless the wall clock steps; Set(false) and BeginDrain remove
-// it. A failed write is logged and leaves the verdict unchanged. A symlink at
+// it outside degraded mode. A failed write is logged and leaves the verdict unchanged. A symlink at
 // path when NewStatus runs is degraded mode; one planted later fails the write
 // and, where the platform has O_NOFOLLOW, is not followed. NewStatus panics on
 // an empty path. Give each Status its own path.
@@ -152,9 +151,10 @@ func (s *Status) set(ok bool) {
 // BeginDrain makes the verdict unhealthy at once and for good: every later
 // healthy Set is dropped. Call it when shutdown begins, before waiting for
 // work in flight, so work that finishes during the drain cannot report the
-// service healthy. It is safe to call more than once. The verdict changes
-// and the marker removal is tried before BeginDrain writes its line, so a log
-// write that blocks delays the call's return but not what readers see.
+// service healthy. It is safe to call more than once. The verdict changes,
+// and outside degraded mode the marker removal is tried, before BeginDrain
+// writes its line, so a log write that blocks delays the call's return but
+// not what readers see.
 func (s *Status) BeginDrain() {
 	s.emit(s.locked(s.drain))
 }
@@ -199,17 +199,21 @@ func (s *Status) logChange(healthy bool, attrs ...any) {
 	s.note(slog.LevelInfo, "health state changed", attrs...)
 }
 
-// note keeps a line for the call in progress, stamped now, with its
-// attributes read now. Caller holds mu.
+// note keeps a line for the call in progress, stamped now and with its
+// attributes read now. Its source is note's caller, as Logger.Log would
+// record it there. Caller holds mu.
 func (s *Status) note(level slog.Level, msg string, attrs ...any) {
-	r := slog.NewRecord(time.Now(), level, msg, 0)
+	var pcs [1]uintptr
+	runtime.Callers(2, pcs[:])
+	r := slog.NewRecord(now(), level, msg, pcs[0])
 	r.Add(attrs...)
 	s.lines = append(s.lines, r)
 }
 
-// emit writes lines in order, each through the logger in effect when it is
-// written, as Logger.Log would: a level the handler does not enable is
-// skipped.
+// emit hands lines in order to the handler of the logger in effect at each
+// line, as Logger.Log would: a level the handler does not enable is skipped.
+// It returns once the handler calls return; what the handler does with a
+// record after that is its own.
 func (s *Status) emit(lines []slog.Record) {
 	ctx := context.Background()
 	for i := range lines {

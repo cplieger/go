@@ -45,7 +45,7 @@ st.BeginDrain()
 // wait for work in flight; a Set(true) from it is dropped
 ```
 
-`BeginDrain` makes the verdict unhealthy at once and for good. After it, a healthy `Set` is dropped and an unhealthy one still lands. One lock covers the drain check and the write, so shutdown wins a race with a completion. Calling it twice is safe. With a marker, `BeginDrain` also tries to remove the file; a removal that fails is logged, as the [marker file](file-marker.md) page describes.
+`BeginDrain` makes the verdict unhealthy at once and for good. After it, a healthy `Set` is dropped and an unhealthy one still lands. One lock covers the drain check and the write, so shutdown wins a race with a completion. Calling it twice is safe. With a marker outside degraded mode, `BeginDrain` also tries to remove the file; a removal that fails is logged, once per distinct error in a run of failures, as the [marker file](file-marker.md) page describes.
 
 ## A work loop that stops
 
@@ -117,7 +117,7 @@ for {
   - A lease `Add` refuses.
   - An `Add` or `AddAll` after `Run` began, or a second `Run`.
 
-`Loops` logs a loop's lease running out and its return through `LoopsOptions.Logger`, or `slog.Default()` at the time of each line. It writes them after it sets the Status on that tick, so a log write that blocks never holds the verdict back. Its events are part of the module's API: an alert may key on them, so a rename waits for a major release.
+`Loops` logs a loop's lease running out and its return through `LoopsOptions.Logger`, or `slog.Default()` at the time of each line. It writes them after it sets the Status on that tick, so a log write that blocks never holds the verdict back. It does hold back the owner's next tick, and `Run`'s return after its context ends, until the write returns. Its events are part of the module's API: an alert may key on them, so a rename waits for a major release.
 
 | `msg` | Level | Attributes |
 | --- | --- | --- |
@@ -153,4 +153,4 @@ A `Set` that repeats the verdict logs no change line, and neither does a first `
 
 Lines go to the logger passed with `NewStatus(health.WithLogger(l))`, or to `slog.Default()` at the time of each line. The marker's own lines are on the [marker file](file-marker.md) page.
 
-Each call writes its own lines after it releases the Status's lock, and returns once they are written. Each line carries the time of its change. `BeginDrain` changes the verdict and tries the marker removal before it writes its line. A log write that blocks, such as a full container log pipe, delays only the call that writes it: not `BeginDrain`'s verdict, another call's verdict or lines, or a reader. So when calls overlap, their lines can reach the log out of order, and their times still keep the order of the changes. A handler that panics ends its own call's remaining lines, and the panic reaches that call.
+Each call hands its own lines to the logger's handler after it releases the Status's lock, and returns once those handler calls return. Each line carries the time of its change and, with `AddSource`, a source inside this package. `BeginDrain` changes the verdict, and tries the marker removal outside degraded mode, before it writes its line. A log write that blocks, such as a full container log pipe, never holds back a verdict or a reader. It delays the call that writes it, and a handler or pipe that two calls share can delay both, after their verdicts have landed. So when calls overlap, their lines can reach the log out of order, and their times still keep the order of the changes. A handler that panics ends its own call's remaining lines, and the panic reaches that call.
