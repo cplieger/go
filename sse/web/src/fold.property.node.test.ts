@@ -149,9 +149,9 @@ describe("profile fold", () => {
     );
   });
 
-  // The two longest properties take about 2 s alone, and a loaded host stretches them past the
-  // 5 s default. fc-strict-setup's 10 s interrupt is the binding limit, so this sits just above it.
-  it("hidden exactly when the last visible tab leaves by any route", { timeout: 12_000 }, () => {
+  // The two longest properties take up to about 1.4 s on one loaded CPU, past a tenth of vitest's
+  // 5 s default, so each sets its own timeout of about ten times that. The run count is the budget.
+  it("hidden exactly when the last visible tab leaves by any route", { timeout: 15_000 }, () => {
     fc.assert(
       fc.property(sequenceArb, ([seed, inputs]) => {
         const steps = run(seed, inputs);
@@ -204,7 +204,7 @@ describe("profile fold", () => {
 
   it(
     "online/offline exactly when the latest report flips the seeded value",
-    { timeout: 12_000 },
+    { timeout: 15_000 },
     () => {
       fc.assert(
         fc.property(sequenceArb, ([seed, inputs]) => {
