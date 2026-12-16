@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/wiregen/v3"
 	"github.com/cplieger/go/wiregen/v3/testdata/strict"
 )
@@ -266,5 +267,27 @@ func TestStrictReadsTheJSONV2Writers(t *testing.T) {
 	}
 	if !strings.Contains(string(ts), "appended: string") {
 		t.Errorf("types.gen.ts does not plan the AppendText field as a string:\n%s", ts)
+	}
+}
+
+// A request type reads in the form it writes, which the client sends: a
+// type that writes its plain shape or its text but reads through
+// UnmarshalJSON is refused where a request carries it, and only there.
+func TestStrictRefusesAReaderOfAnotherForm(t *testing.T) {
+	write := withRows(t, newTestRegistry(), httpwire.Endpoint{Name: "write.readers", Method: "POST", Path: "/api/readers", Request: typ[strict.HoldsOtherReaders]()})
+	wantRefusals(t, generateErr(t, write), "ReadsJSON", "HoldsOtherReaders.Text")
+	read := withRows(t, newTestRegistry(), httpwire.Endpoint{Name: "read.readers", Method: "GET", Path: "/api/readers", Response: typ[strict.HoldsOtherReaders]()})
+	if err := read.generate(t.Context(), t.TempDir()); err != nil {
+		t.Errorf("an answer carrying them is refused: %v", err)
+	}
+}
+
+// A stream method is read through an alias of its jsontext parameter, as
+// Go's method sets read it.
+func TestStrictReadsAStreamMethodThroughAnAlias(t *testing.T) {
+	err := generateErr(t, strictReg(nil, wiregen.TypeRef[strict.HoldsAliasStreamed]()))
+	wantRefusals(t, err, "HoldsAliasStreamed.Streamed")
+	if err != nil && !strings.Contains(err.Error(), "MarshalerTo") {
+		t.Errorf("the MarshalJSONTo refusal does not name the method:\n%v", err)
 	}
 }

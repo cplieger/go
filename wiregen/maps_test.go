@@ -10,6 +10,7 @@ import (
 	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/wiregen/v3"
+	"github.com/cplieger/go/wiregen/v3/testdata/edges"
 	"github.com/cplieger/go/wiregen/v3/testdata/maps"
 )
 
@@ -212,7 +213,10 @@ func TestMapType_Refusals(t *testing.T) {
 		}, pkg + ".Counted: declares Count, which bounds a slice type"},
 		{"a key a request cannot decode", func(r *testRegistry) {
 			r.Table.Endpoints[0].Request = typ[maps.Keyed]()
-		}, pkg + ".Keyed: map key " + pkg + ".Key writes through MarshalText but has no UnmarshalText, so encoding/json reads it back as a decimal integer, which MarshalText need not write, and a request carries it"},
+		}, pkg + ".Keyed: map key " + pkg + ".Key writes through MarshalText or AppendText but has no UnmarshalText, so encoding/json reads it back as a decimal integer, which that method need not write, and a request carries it"},
+		{"a key written through AppendText alone", func(r *testRegistry) {
+			r.Table.Endpoints[0].Request = typ[maps.ByAppended]()
+		}, pkg + ".ByAppended: map key " + pkg + ".Appended writes through MarshalText or AppendText but has no UnmarshalText, so encoding/json reads it back as a decimal integer, which that method need not write, and a request carries it"},
 		{"a string key read through UnmarshalText", func(r *testRegistry) {
 			r.Table.Endpoints[0].Request = typ[maps.ByPrefixed]()
 		}, pkg + ".ByPrefixed: map key " + pkg + ".Prefixed is written as its string but read through UnmarshalText, which reads MarshalText's form, and a request carries it"},
@@ -225,6 +229,12 @@ func TestMapType_Refusals(t *testing.T) {
 		{"a map body read only from a JSON string", func(r *testRegistry) {
 			r.Table.Endpoints[0].Request = typ[maps.TextMap]()
 		}, pkg + ".TextMap: " + pkg + ".TextMap reads through UnmarshalText alone, so encoding/json reads it only from a JSON string, through a method that need not read the form it writes, and a request carries it"},
+		{"a tagged embedded pointer to an unexported struct", func(r *testRegistry) {
+			r.Table.Endpoints[0].Request = typ[edges.TaggedPrivatePtr]()
+		}, "which encoding/json cannot allocate to decode into; export the type or embed it by value, and a request carries it"},
+		{"a plain type read through UnmarshalJSON beside UnmarshalText", func(r *testRegistry) {
+			r.Table.Endpoints[0].Request = typ[maps.HasCoded]()
+		}, pkg + ".HasCoded.Coded: " + pkg + ".Coded writes its plain shape but reads through json.Unmarshaler or json/v2's UnmarshalerFrom, which need not read that shape, and a request carries it"},
 		{"a decimal key read through a pointer UnmarshalText", func(r *testRegistry) {
 			r.Table.Endpoints[0].Request = typ[maps.ByPtrID]()
 		}, pkg + ".ByPtrID: map key " + pkg + ".PtrID is written as a decimal integer but read through UnmarshalText, which need not accept it, and a request carries it"},
@@ -362,8 +372,8 @@ func TestMapType_NullByUse(t *testing.T) {
 	}
 }
 
-// A string type or key read through UnmarshalText, and a type with
-// UnmarshalJSON beside UnmarshalText, are decodable request shapes.
+// A string type or key read through UnmarshalText is a decodable request
+// shape.
 func TestMapType_TextDecodersAccepted(t *testing.T) {
 	r := mapReg(t)
 	r.Table.Endpoints[0].Request = typ[maps.Accepted]()

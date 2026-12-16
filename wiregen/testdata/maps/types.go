@@ -217,7 +217,8 @@ type Tag string
 func (t *Tag) UnmarshalText(b []byte) error { *t = Tag(b); return nil }
 
 // Coded is an int read through its pointer UnmarshalJSON, which wins over
-// UnmarshalText.
+// UnmarshalText, so a request refuses it: encoding/json writes its
+// decimal, which that method need not read.
 type Coded int32
 
 // UnmarshalText is never called: UnmarshalJSON wins.
@@ -233,8 +234,12 @@ func (c *Coded) UnmarshalJSON(b []byte) error {
 // Accepted carries the text decoders a request accepts.
 type Accepted struct {
 	Tag   Tag            `json:"tag"`
-	Coded Coded          `json:"coded"`
 	ByTag map[Tag]string `json:"byTag"`
+}
+
+// HasCoded carries a Coded.
+type HasCoded struct {
+	Coded Coded `json:"coded"`
 }
 
 // Blob is written as base64 text and read through its pointer UnmarshalText,
@@ -285,3 +290,15 @@ type commandCreate struct {
 func (Command) Cases() (string, map[string]reflect.Type) {
 	return "type", map[string]reflect.Type{"create": reflect.TypeFor[commandCreate]()}
 }
+
+// Appended is a map key written through AppendText alone, as "a" and its
+// digits, which encoding/json reads back as a decimal.
+type Appended int
+
+// AppendText writes the key as a and its digits.
+func (a Appended) AppendText(b []byte) ([]byte, error) {
+	return append(b, "a"+strconv.Itoa(int(a))...), nil
+}
+
+// ByAppended is keyed by Appended.
+type ByAppended map[Appended]string

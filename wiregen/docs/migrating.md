@@ -9,10 +9,12 @@ Take httpwire's own steps for this change, "An answer is checked as encoding/jso
 ### Source
 
 1. A type with `MarshalJSONTo` is refused where a `MarshalJSON` one is, since `encoding/json` writes that method's output, whose shape is unchecked; a pointer-receiver `AppendText` is refused as a pointer-receiver `MarshalText` is. Drop the method.
+2. A type that writes its plain shape or its text but reads through `UnmarshalJSON` or `UnmarshalJSONFrom` is refused where a request carries it: the client sends the form `encoding/json` writes, which that method need not read. Drop the reader, or move the type out of the request.
 
 ### Client
 
 1. A type that writes its text through `AppendText` alone is a string, as `encoding/json` writes it, where it was planned by its kind. A type that reads through `UnmarshalJSONFrom` counts as one that decodes itself.
+2. A map key written through `AppendText` is its text, not a decimal integer, so its keys carry no decimal pattern; a request carrying one with no `UnmarshalText` is refused, as a `MarshalText` key is.
 
 ## A request sends a member an embedded pointer promotes
 

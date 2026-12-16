@@ -823,7 +823,7 @@ func (e *astEngine) resolveType(wt Type, allPkgs map[string]*packages.Package) (
 	ti.Doc = commentToJSDoc(typeDoc(pkg, declaredName(wt)))
 	// A type with a marshaler is refused for it below, and is written as
 	// its marshaler's output, so only a plain one is checked here.
-	if why := textOnlyDecoder(t); why != "" && marshalCodec(t) == codecPlain {
+	if why := plainReadRefusal(t); why != "" && marshalCodec(t) == codecPlain {
 		ti.InRefusals = append(ti.InRefusals, why)
 	}
 
@@ -1379,10 +1379,12 @@ func (e *astEngine) applyBounds(t *types.Named, fullName string, fi *fieldInfo) 
 	}
 }
 
-// needDecoder records an InRefusal when encoding/json cannot decode what
-// it encodes for t: a marshaler's output needs the matching unmarshaler on
-// *t (json.Unmarshaler, or encoding.TextUnmarshaler for text), and a plain
-// shape needs a decoder that is not text-only (textOnlyDecoder).
+// needDecoder records an InRefusal when encoding/json reads t in another
+// form than the one it writes, which the client plans and sends: a
+// marshaler's output needs the unmarshaler of its own kind on *t
+// (json.Unmarshaler or json/v2's UnmarshalerFrom for JSON,
+// encoding.TextUnmarshaler for text), and a plain shape needs a plain read
+// or, for a string type alone, UnmarshalText (plainReadRefusal).
 func (fi *fieldInfo) needDecoder(t types.Type) {
 	read := jsonCodecs(t).Read
 	switch marshalCodec(t) {
@@ -1391,11 +1393,15 @@ func (fi *fieldInfo) needDecoder(t types.Type) {
 			fi.InRefusals = append(fi.InRefusals, t.String()+" implements json.Marshaler or json/v2's MarshalerTo but neither json.Unmarshaler nor json/v2's UnmarshalerFrom, so encoding/json cannot decode it")
 		}
 	case codecText:
-		if read == httpwire.CodecKind {
+		switch read {
+		case httpwire.CodecKind:
 			fi.InRefusals = append(fi.InRefusals, t.String()+" implements encoding.TextMarshaler or encoding.TextAppender but no unmarshaler, so encoding/json cannot decode it")
+		case httpwire.CodecJSON:
+			fi.InRefusals = append(fi.InRefusals, t.String()+" writes its text through encoding.TextMarshaler or encoding.TextAppender but reads through json.Unmarshaler or json/v2's UnmarshalerFrom, which need not read that text")
+		case httpwire.CodecText:
 		}
 	case codecPlain:
-		if why := textOnlyDecoder(t); why != "" {
+		if why := plainReadRefusal(t); why != "" {
 			fi.InRefusals = append(fi.InRefusals, why)
 		}
 	case codecPtrText:
@@ -1403,14 +1409,17 @@ func (fi *fieldInfo) needDecoder(t types.Type) {
 	}
 }
 
-// textOnlyDecoder explains why encoding/json cannot read back a type it
-// writes in its plain shape, or returns "": a pointer UnmarshalText with no
-// UnmarshalJSON is called only for a JSON string, and for a type that is not
-// a string that string, if any, holds base64 or decimal text the method need
-// not read.
-func textOnlyDecoder(t types.Type) string {
+// plainReadRefusal explains why encoding/json cannot read back a type it
+// writes in its plain shape, or returns "": a JSON reader need not read that
+// shape, and a pointer UnmarshalText with no JSON reader is called only for
+// a JSON string, which for a type that is not a string holds base64 or
+// decimal text the method need not read, if the type writes one at all.
+func plainReadRefusal(t types.Type) string {
 	b, basic := t.Underlying().(*types.Basic)
-	if jsonCodecs(t).Read != httpwire.CodecText || (basic && b.Info()&types.IsString != 0) {
+	switch read := jsonCodecs(t).Read; {
+	case read == httpwire.CodecJSON:
+		return t.String() + " writes its plain shape but reads through json.Unmarshaler or json/v2's UnmarshalerFrom, which need not read that shape"
+	case read == httpwire.CodecKind || basic && b.Info()&types.IsString != 0:
 		return ""
 	}
 	return t.String() + " reads through UnmarshalText alone, so encoding/json reads it only from a JSON string, through a method that need not read the form it writes"
@@ -1532,14 +1541,20 @@ func jsonCodecs(t types.Type) httpwire.JSONCodecs {
 	if n, ok := t.(*types.Named); ok && n.Obj().Pkg() != nil {
 		pkgPath, name = n.Obj().Pkg().Path(), n.Obj().Name()
 	}
+	return httpwire.ClassifyJSON(pkgPath, name, methodsOf(t))
+}
+
+// methodsOf reports whether t's value, and a pointer to it, has a method
+// with its standard signature.
+func methodsOf(t types.Type) func(m httpwire.JSONMethod) (onValue, onPointer bool) {
 	ptr := types.NewPointer(t)
-	return httpwire.ClassifyJSON(pkgPath, name, func(m httpwire.JSONMethod) (onValue, onPointer bool) {
+	return func(m httpwire.JSONMethod) (onValue, onPointer bool) {
 		if iface, ok := jsonMethodIfaces[m]; ok {
 			return types.Implements(t, iface), types.Implements(ptr, iface)
 		}
 		param := jsontextParams[m]
 		return hasStreamMethod(t, string(m), param), hasStreamMethod(ptr, string(m), param)
-	})
+	}
 }
 
 // jsonMethodIfaces is the interface of each byte-slice method; the stream
@@ -1604,39 +1619,48 @@ func (e *astEngine) resolveMapType(ut *types.Map, fi *fieldInfo) {
 	e.planMapKey(ut.Key(), fi)
 }
 
-// planMapKey applies encoding/json's map key rules to fi: a string key is used
-// as is, then MarshalText, then an integer's decimal text, and a key is read
-// back through UnmarshalText when it has one, else by the same rules.
+// planMapKey applies encoding/json's map key rules (httpwire.ClassifyJSONKey)
+// to fi: a string key is written as is, any other through AppendText or
+// MarshalText, else as an integer's decimal text, and a key is read back
+// through UnmarshalText when it has one, else by its kind.
 func (e *astEngine) planMapKey(key types.Type, fi *fieldInfo) {
 	b, basic := key.Underlying().(*types.Basic)
 	isString := basic && b.Info()&types.IsString != 0
 	isInt := basic && b.Info()&types.IsInteger != 0
-	marshals := types.Implements(key, textMarshaler)
-	unmarshals := types.Implements(types.NewPointer(key), textUnmarshaler)
+	has := methodsOf(key)
+	c := httpwire.ClassifyJSONKey(isString, has)
 	switch {
-	case isString && unmarshals && types.Implements(types.NewPointer(key), textMarshaler):
+	case isString && c.Read == httpwire.CodecText && hasTextWriter(has):
 		// encoding/json writes a string key as is, but reads it back through
-		// UnmarshalText, which reads MarshalText's form. A key with only
+		// UnmarshalText, which reads the text writer's form. A key with only
 		// UnmarshalText is read as a string field of its type is.
 		fi.InRefusals = append(fi.InRefusals, "map key "+key.String()+" is written as its string but read through UnmarshalText, which reads MarshalText's form")
 	case isString:
-	case isInt && !marshals:
-		// A map key is not addressable, so a pointer receiver's MarshalText
+	case isInt && c.Write == httpwire.CodecKind:
+		// A map key is not addressable, so a pointer receiver's text writer
 		// is never called, but its UnmarshalText reads the key back, and need
 		// not accept the decimal written.
 		fi.KeyRange = decimalText(e.integerRange(b.Kind()), b.Info()&types.IsUnsigned != 0)
-		if unmarshals {
+		if c.Read == httpwire.CodecText {
 			fi.InRefusals = append(fi.InRefusals, "map key "+key.String()+" is written as a decimal integer but read through UnmarshalText, which need not accept it")
 		}
-	case !marshals:
-		fi.Refusals = append(fi.Refusals, "map key "+key.String()+" is not a string, an integer or an encoding.TextMarshaler")
-	case unmarshals:
+	case c.Write == httpwire.CodecKind:
+		fi.Refusals = append(fi.Refusals, "map key "+key.String()+" is not a string, an integer or an encoding.TextMarshaler or encoding.TextAppender")
+	case c.Read == httpwire.CodecText:
 	case isInt:
 		// With no UnmarshalText, encoding/json reads it back as a decimal.
-		fi.InRefusals = append(fi.InRefusals, "map key "+key.String()+" writes through MarshalText but has no UnmarshalText, so encoding/json reads it back as a decimal integer, which MarshalText need not write")
+		fi.InRefusals = append(fi.InRefusals, "map key "+key.String()+" writes through MarshalText or AppendText but has no UnmarshalText, so encoding/json reads it back as a decimal integer, which that method need not write")
 	default:
-		fi.InRefusals = append(fi.InRefusals, "map key "+key.String()+" implements encoding.TextMarshaler but not encoding.TextUnmarshaler, so encoding/json cannot decode it")
+		fi.InRefusals = append(fi.InRefusals, "map key "+key.String()+" implements encoding.TextMarshaler or encoding.TextAppender but not encoding.TextUnmarshaler, so encoding/json cannot decode it")
 	}
+}
+
+// hasTextWriter reports whether a type, or a pointer to it, has AppendText
+// or MarshalText.
+func hasTextWriter(has func(m httpwire.JSONMethod) (onValue, onPointer bool)) bool {
+	a, ap := has(httpwire.MethodAppendText)
+	m, mp := has(httpwire.MethodMarshalText)
+	return a || ap || m || mp
 }
 
 // integerRange is kindRange for the target's width of a machine-sized kind.

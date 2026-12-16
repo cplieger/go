@@ -247,3 +247,46 @@ type V2Methods struct {
 type HoldsAppended struct {
 	Appended Appended `json:"appended"`
 }
+
+// encoder stands for jsontext.Encoder in AliasStreamed's signature.
+type encoder = jsontext.Encoder
+
+// AliasStreamed writes its own form through MarshalJSONTo alone, its
+// parameter named through an alias.
+type AliasStreamed int32
+
+// MarshalJSONTo implements json/v2's MarshalerTo.
+func (s AliasStreamed) MarshalJSONTo(e *encoder) error { return e.WriteToken(jsontext.String("s")) }
+
+// HoldsAliasStreamed holds an AliasStreamed.
+type HoldsAliasStreamed struct {
+	Streamed AliasStreamed `json:"streamed"`
+}
+
+// ReadsJSON writes its plain shape and reads through UnmarshalJSON, which
+// need not read that shape.
+type ReadsJSON struct {
+	A string `json:"a"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (r *ReadsJSON) UnmarshalJSON(b []byte) error {
+	type plain ReadsJSON
+	return json.Unmarshal(b, (*plain)(r))
+}
+
+// TextReadsJSON writes its text through MarshalText and reads through
+// UnmarshalJSON.
+type TextReadsJSON int
+
+// MarshalText implements encoding.TextMarshaler.
+func (TextReadsJSON) MarshalText() ([]byte, error) { return []byte("t"), nil }
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (t *TextReadsJSON) UnmarshalJSON([]byte) error { *t = 1; return nil }
+
+// HoldsOtherReaders holds a ReadsJSON and a TextReadsJSON.
+type HoldsOtherReaders struct {
+	Plain ReadsJSON     `json:"plain"`
+	Text  TextReadsJSON `json:"text"`
+}
