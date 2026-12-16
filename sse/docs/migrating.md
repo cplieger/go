@@ -2,6 +2,10 @@
 
 This page lists, newest first, what each release of sse asks you to change. A release not listed here needs no change on your side. To see the steps between two pins, run `git diff sse/v3.0.0-dev.<old>..sse/v3.0.0-dev.<new> -- sse/docs/migrating.md`.
 
+## A feed option refusal names the option, never its value
+
+1. `createFeed`'s `RangeError` for a bad `stream.worker`, `stream.path`, `logged` name or `kinds` entry, and `watch`'s for an undeclared kind, name the option (`stream.worker`, `logged[1]`, `kinds entry 0`) and the rule, never the value, since a worker URL can carry credentials. The feed worker's refusal of its `stream` query parameter names the parameter only. A test that matched the value in the message matches the option instead.
+
 ## A feed marks the reads it starts on its own passive
 
 Decided by vote R-1 (ruling 15305).

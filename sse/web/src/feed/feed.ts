@@ -98,20 +98,21 @@ type SharedWorkerCtor = new (
 ) => SharedWorkerLike;
 
 // webbundle writes neither a fragment nor a stream parameter, so either means a misconfigured
-// entry URL; refused rather than repaired.
+// entry URL; refused rather than repaired. Every option refusal names the option and its rule,
+// never its value: a URL can carry credentials, and a name outside its grammar is unchecked text.
 function checkWorker(worker: string): void {
   let url: URL;
   try {
     url = new URL(worker, ENTRY_CHECK_BASE);
   } catch {
-    throw new RangeError(`createFeed: stream worker "${worker}" is not a URL`);
+    throw new RangeError("createFeed: stream.worker is not a URL");
   }
   // An empty fragment leaves `hash` empty.
   if (url.href.includes("#")) {
-    throw new RangeError(`createFeed: stream worker "${worker}" has a fragment`);
+    throw new RangeError("createFeed: stream.worker has a fragment");
   }
   if (url.searchParams.has("stream")) {
-    throw new RangeError(`createFeed: stream worker "${worker}" has its own "stream" parameter`);
+    throw new RangeError('createFeed: stream.worker has its own "stream" parameter');
   }
 }
 
@@ -154,8 +155,9 @@ function attachStream(s: FeedStream, onFrame: (frame: Frame) => boolean): TabAtt
  * Builds the change feed of one tab. Throws `FeedVersionMismatch` when `o.feedVersion` is not
  * `FEED_VERSION`, then `RangeError` for a `coalesceMs` outside 0 to 1,000, a kind, source or
  * logged name outside its grammar, a `stream.path` that is not root-relative, or a `stream.worker`
- * that is not a URL or has a fragment or its own `stream` parameter. With `stream`, it attaches the
- * tab before it returns.
+ * that is not a URL or has a fragment or its own `stream` parameter; the error names the option
+ * (a `logged` index, a `kinds` entry's index in `Object.entries` order), never its value. With
+ * `stream`, it attaches the tab before it returns.
  */
 export function createFeed<R extends Record<string, unknown>>(o: FeedOptions<R>): Feed<R> {
   type CatchUpResult = Awaited<ReturnType<CatchUp<R>>>;
@@ -167,25 +169,25 @@ export function createFeed<R extends Record<string, unknown>>(o: FeedOptions<R>)
     throw new RangeError(`createFeed: coalesceMs ${String(coalesceMs)} is not 0 to 1,000`);
   }
   if (o.stream !== undefined && !rootPath(o.stream.path)) {
-    throw new RangeError(`createFeed: stream path "${o.stream.path}" is not a root-relative path`);
+    throw new RangeError("createFeed: stream.path is not a root-relative path");
   }
   if (o.stream !== undefined) {
     checkWorker(o.stream.worker);
   }
-  for (const name of o.logged) {
+  for (const [i, name] of o.logged.entries()) {
     if (!validSource(name)) {
-      throw new RangeError(`createFeed: logged source "${name}" is not a source name`);
+      throw new RangeError(`createFeed: logged[${String(i)}] is not a source name`);
     }
   }
   const logged = new Set(o.logged);
   const sources = new Map<string, Src>();
   const kindSource = new Map<string, Src>();
-  for (const [kind, source] of Object.entries(o.kinds)) {
+  for (const [i, [kind, source]] of Object.entries(o.kinds).entries()) {
     if (!validKind(kind)) {
-      throw new RangeError(`createFeed: kind "${kind}" is not a kind name`);
+      throw new RangeError(`createFeed: kinds entry ${String(i)} is not a kind name`);
     }
     if (!validSource(source)) {
-      throw new RangeError(`createFeed: kind "${kind}" names "${source}", not a source name`);
+      throw new RangeError(`createFeed: kinds entry ${String(i)} names no source name`);
     }
     let src = sources.get(source);
     if (src === undefined) {
@@ -790,7 +792,7 @@ export function createFeed<R extends Record<string, unknown>>(o: FeedOptions<R>)
     watch(kind, sink): Subscription {
       const src = kindSource.get(kind);
       if (src === undefined) {
-        throw new RangeError(`createFeed: kind "${kind}" is not declared`);
+        throw new RangeError("createFeed: watch names a kind the feed does not declare");
       }
       const sub: Sub = {
         kind,
