@@ -84,8 +84,8 @@ func main() { os.Exit(run(os.Args, os.LookupEnv)) }
 
 func run(args []string, lookupenv func(string) (string, bool)) int {
 	env := envx.Source{Lookup: lookupenv}
-	timeout := env.Duration("DUMP_TIMEOUT", 5*time.Minute)
-	token, err := env.Secret("AUTH_TOKEN") // AUTH_TOKEN_FILE is read through the same lookup
+	timeout := env.Duration(envx.K("DUMP_TIMEOUT"), 5*time.Minute)
+	token, err := env.Secret(envx.K("AUTH_TOKEN")) // AUTH_TOKEN_FILE is read through the same lookup
 	// ...
 }
 ```

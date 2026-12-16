@@ -38,9 +38,9 @@ func Int(key Key, fallback int) int {
 
 // Duration returns the value of the environment variable key parsed with
 // time.ParseDuration ("30s", "6h", "1h30m"), or fallback when it is unset or
-// empty. A malformed value, including a bare number with no unit, logs one Warn
-// through slog's default logger, never carrying the value, and returns
-// fallback.
+// empty. A malformed value, including a bare number with no unit other than
+// "0", logs one Warn through slog's default logger, never carrying the value,
+// and returns fallback.
 func Duration(key Key, fallback time.Duration) time.Duration {
 	return Source{}.Duration(key, fallback)
 }

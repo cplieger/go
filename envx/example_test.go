@@ -86,9 +86,13 @@ func ExampleKeyOf() {
 	// configuration, bounded to 32 bytes of [A-Za-z0-9_].
 	for _, provider := range []string{"github", "gitea.local"} {
 		key, err := envx.KeyOf("SECRET_", strings.ToUpper(provider))
-		fmt.Println(key, err)
+		if err != nil {
+			fmt.Println(err)
+			continue
+		}
+		fmt.Println(key)
 	}
 	// Output:
-	// SECRET_GITHUB <nil>
-	//  envx: KeyOf takes a name of 1 to 32 bytes of [A-Za-z0-9_] that completes the prefix into an environment variable name
+	// SECRET_GITHUB
+	// envx: KeyOf takes a name of 1 to 32 bytes of [A-Za-z0-9_] that completes the prefix into an environment variable name
 }

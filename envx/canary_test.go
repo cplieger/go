@@ -48,9 +48,12 @@ func (h teeHandler) WithGroup(string) slog.Handler      { return h }
 // case states its outcome, so a branch that stops failing fails the test.
 func TestNoInputReachesAnyDiagnostic(t *testing.T) {
 	var logs bytes.Buffer
-	prev := slog.Default()
-	slog.SetDefault(slog.New(teeHandler{slog.NewTextHandler(&logs, nil), slog.NewJSONHandler(&logs, nil)}))
-	t.Cleanup(func() { slog.SetDefault(prev) })
+	installDefaultLogger(t, teeHandler{slog.NewTextHandler(&logs, nil), slog.NewJSONHandler(&logs, nil)})
+	// The package-level calls read the process environment.
+	t.Setenv("C_PKG_BOOL", canary)
+	t.Setenv("C_PKG", canary)
+	t.Setenv("C_PKG_FILE", "../"+canary)
+	t.Setenv("https_proxy", "http://"+canary+"@proxy:3128")
 
 	dir := t.TempDir()
 	if err := os.Mkdir(filepath.Join(dir, canary), 0o700); err != nil {
@@ -59,11 +62,12 @@ func TestNoInputReachesAnyDiagnostic(t *testing.T) {
 	files := fstest.MapFS{
 		"blank": {Data: []byte(" \t\n")},
 		"big":   {Data: []byte(strings.Repeat(canary, MaxSecretFileBytes/len(canary)+1))},
+		"small": {Data: []byte(canary)},
 	}
 	pathErr := &fs.PathError{Op: "open", Path: canary, Err: errors.New(canary)}
 	env := map[string]string{
 		"C_BOOL": canary, "C_INT": "5" + canary, "C_DUR": "5" + canary,
-		"C_KEY": canary, "C_KEY_FILE": "big",
+		"C_KEY": canary, "C_KEY_FILE": "big", "C_SMALL_FILE": "small",
 		"C_REJ_FILE": "../" + canary, "C_BLANKPATH_FILE": " ", "C_BLANK_FILE": "blank",
 		"C_DIR_FILE": filepath.Join(dir, canary), "C_GONE_FILE": filepath.Join(dir, canary, "gone"),
 		"C_INVISIBLE": "\u200b", "C_FO": canary,
@@ -72,7 +76,7 @@ func TestNoInputReachesAnyDiagnostic(t *testing.T) {
 	mem := Source{Lookup: mapLookup(env), Open: (&fakeOpener{files: files}).Open}
 	osFiles := Source{Lookup: mapLookup(env)}
 	failing := func(o *fakeOpener) Source {
-		o.files = fstest.MapFS{"big": files["big"]}
+		o.files = fstest.MapFS{"big": files["big"], "small": files["small"]}
 		return Source{Lookup: mapLookup(env), Open: o.Open}
 	}
 	secret := func(s Source, k string, opts ...SecretOption) func() error {
@@ -109,8 +113,8 @@ func TestNoInputReachesAnyDiagnostic(t *testing.T) {
 		"a stat error":                        {secret(failing(&fakeOpener{statErr: func(string) error { return pathErr }}), "C_KEY"), anError},
 		"a read error": {secret(failing(&fakeOpener{read: func(string, []byte) (int, error) {
 			return 0, fmt.Errorf("%s: %w", canary, pathErr)
-		}}), "C_KEY"), anError},
-		"a close error":    {secret(failing(&fakeOpener{closeErr: pathErr}), "C_KEY"), anError},
+		}}), "C_SMALL"), anError},
+		"a close error":    {secret(failing(&fakeOpener{closeErr: pathErr}), "C_SMALL"), anError},
 		"OptionalSecret":   {func() error { _, _, err := mem.OptionalSecret(K("C_REJ")); return err }, anError},
 		"SecretWithSource": {func() error { _, _, err := mem.SecretWithSource(K("C_INVISIBLE")); return err }, anError},
 		"SecretFilePath":   {func() error { _, _, err := mem.SecretFilePath(K("C_REJ")); return err }, anError},
@@ -121,6 +125,20 @@ func TestNoInputReachesAnyDiagnostic(t *testing.T) {
 			return err
 		}, anError},
 		"KeyOf": {func() error { _, err := KeyOf("C_", canary+"-"); return err }, anError},
+		"a KeyOf key": {func() error {
+			k, err := KeyOf("C_", "OF")
+			if err != nil {
+				return err
+			}
+			_, err = mem.Require(k)
+			return err
+		}, anError},
+		"package Bool":   {func() error { Bool(K("C_PKG_BOOL"), true); return nil }, aWarn},
+		"package Secret": {func() error { _, err := Secret(K("C_PKG")); return err }, anError},
+		"package Proxy": {func() error {
+			_, err := Proxy(func(h, hs, n string) (int, error) { return 0, errors.New(canary + h + hs + n) })
+			return err
+		}, anError},
 		"a lying Lookup": {func() error {
 			Source{Lookup: func(string) (string, bool) { return canary, false }}.String(K("C_LIE"))
 			return nil
@@ -134,6 +152,27 @@ func TestNoInputReachesAnyDiagnostic(t *testing.T) {
 			return nil
 		}, aPanic},
 	} {
+		// What a row's diagnostic must also be: its class, and text naming the
+		// failed step or the key, so a row that fails earlier than it claims
+		// fails the test.
+		check := map[string]struct {
+			is  error
+			has string
+		}{
+			"an open error":                       {ErrSecretFileUnreadable, ": open: "},
+			"a stat error":                        {ErrSecretFileUnreadable, ": stat: "},
+			"a read error":                        {ErrSecretFileUnreadable, ": read: "},
+			"a close error":                       {ErrSecretFileUnreadable, ": close: "},
+			"a too large file, KEY set beside it": {ErrSecretFileTooLarge, "envx.secret.key_ignored"},
+			"a rejected path":                     {ErrSecretFilePathRejected, ""},
+			"package Secret":                      {ErrSecretFilePathRejected, "envx.secret.key_ignored"},
+			"a KeyOf key":                         {nil, "C_OF"},
+			"KeyOf":                               {errKeyOfName, ""},
+			"Bool":                                {nil, "C_BOOL"},
+			"package Bool":                        {nil, "C_PKG_BOOL"},
+			"Proxy":                               {nil, proxyReason},
+			"package Proxy":                       {nil, proxyReason},
+		}[name]
 		t.Run(name, func(t *testing.T) {
 			logs.Reset()
 			var err error
@@ -153,8 +192,24 @@ func TestNoInputReachesAnyDiagnostic(t *testing.T) {
 					t.Errorf("panic %q carries the input", msg)
 				}
 			case aWarn:
-				if logs.Len() == 0 {
-					t.Fatal("no Warn")
+				// One record per handler, text and JSON, naming no fallback.
+				if got := strings.Count(logs.String(), "envx.value.malformed"); got != 2 {
+					t.Fatalf("logs %q hold %d envx.value.malformed, want 2", logs.String(), got)
+				}
+				if strings.Contains(logs.String(), "fallback") {
+					t.Errorf("logs %q carry a fallback attribute", logs.String())
+				}
+			}
+			if check.is != nil && !errors.Is(err, check.is) {
+				t.Errorf("err = %v, want errors.Is %v", err, check.is)
+			}
+			if check.has != "" {
+				text := logs.String()
+				if err != nil {
+					text += err.Error()
+				}
+				if !strings.Contains(text, check.has) {
+					t.Errorf("diagnostics %q lack %q", text, check.has)
 				}
 			}
 			if recovered != nil && tc.want != aPanic {

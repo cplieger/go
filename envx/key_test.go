@@ -160,8 +160,11 @@ func TestKeyNameGrammar(t *testing.T) {
 			t.Errorf("K(%q).String() = %q, want the name", n, k.String())
 		}
 	}
-	if got := (Key{}).String(); got != "" {
-		t.Errorf("the zero Key's String = %q, want empty", got)
+	// The zero Key is refused where it is rendered, as in every getter.
+	mustPanicWith(t, zeroKeyPanic, func() { _ = (Key{}).String() })
+	mustPanicWith(t, zeroKeyPanic, func() { _ = (&MissingError{}).Error() })
+	if got := (&MissingError{Key: K("APP_TOKEN")}).Error(); got != "required environment variable is missing: APP_TOKEN" {
+		t.Errorf("an app's MissingError = %q, want the plain message", got)
 	}
 }
 
@@ -202,7 +205,7 @@ func TestKeyOf(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			k, err := KeyOf(tc.prefix, tc.name)
 			if !errors.Is(err, errKeyOfName) || k != (Key{}) {
-				t.Fatalf("KeyOf = %q, %v, want the zero Key and the refusal", k.String(), err)
+				t.Fatalf("KeyOf = %q, %v, want the zero Key and the refusal", k.name, err)
 			}
 			if strings.Contains(err.Error(), canary) {
 				t.Errorf("refusal %q holds the input", err)
@@ -218,4 +221,30 @@ func TestKeyOf(t *testing.T) {
 	if got := String(k); got != "v" {
 		t.Errorf("String(KeyOf) = %q, want v", got)
 	}
+}
+
+// keyOfName is the grammar KeyOf takes a configuration name in, written
+// apart from KeyOf's own byte scan as the fuzz oracle.
+var keyOfName = regexp.MustCompile(`^[A-Za-z0-9_]{1,32}$`)
+
+// FuzzKeyOf checks KeyOf against the regexp grammar for any name: it accepts
+// exactly the names the grammar admits after a constant prefix, answers the
+// prefix and name joined, and refuses every other one with errKeyOfName and
+// the zero Key.
+func FuzzKeyOf(f *testing.F) {
+	for _, seed := range []string{"GITHUB", "0", "", "a-b", "é", strings.Repeat("a", 32), strings.Repeat("a", 33)} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, name string) {
+		for _, prefix := range []keyName{"SECRET_", ""} {
+			k, err := KeyOf(prefix, name)
+			want := keyOfName.MatchString(name) && namePrefix.FindString(string(prefix)+name) == string(prefix)+name
+			switch {
+			case want && (err != nil || k.name != string(prefix)+name):
+				t.Fatalf("KeyOf(%q, %q) = %q, %v, want the joined key", prefix, name, k.name, err)
+			case !want && (!errors.Is(err, errKeyOfName) || k != (Key{})):
+				t.Fatalf("KeyOf(%q, %q) = %q, %v, want the refusal", prefix, name, k.name, err)
+			}
+		}
+	})
 }

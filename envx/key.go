@@ -62,8 +62,13 @@ func KeyOf(prefix keyName, name string) (Key, error) {
 	return k, nil
 }
 
-// String returns the variable's name, for an app's own log or error.
-func (k Key) String() string { return k.name }
+// String returns the variable's name, for an app's own log or error: K's
+// constant, or KeyOf's prefix and name. The zero Key panics, as in every
+// getter.
+func (k Key) String() string {
+	k.validate()
+	return k.name
+}
 
 // file is k's companion KEY_FILE.
 func (k Key) file() Key { return Key{name: k.name + "_FILE"} }
@@ -80,7 +85,8 @@ func (k Key) check() {
 }
 
 // validate panics on the zero Key, the only Key K and KeyOf cannot make.
-// Every getter calls it before reading anything.
+// Every getter calls it before reading anything, as do String and
+// MissingError's Error.
 func (k Key) validate() {
 	if k.name == "" {
 		panic("envx: the zero Key names no environment variable; make a Key with K or KeyOf")

@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -139,7 +140,8 @@ func FuzzBoolStrict(f *testing.F) {
 	})
 }
 
-// FuzzInt asserts Int never panics and unparseable input returns the fallback.
+// FuzzInt checks Int against strconv.Atoi on the trimmed input: the parsed
+// number when it parses, else the fallback.
 func FuzzInt(f *testing.F) {
 	silenceWarns(f)
 	for _, s := range []string{"", "0", "-1", "9999999999999999999999", "1.5", "1e3", " 7 ", "\xff"} {
@@ -150,12 +152,18 @@ func FuzzInt(f *testing.F) {
 			t.Skip() // setenv rejects NUL
 		}
 		t.Setenv("ENVX_FUZZ_INT", v)
-		_ = Int(K("ENVX_FUZZ_INT"), 42)
+		want := 42
+		if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil {
+			want = n
+		}
+		if got := Int(K("ENVX_FUZZ_INT"), 42); got != want {
+			t.Errorf("Int(%q) = %d, want %d", v, got, want)
+		}
 	})
 }
 
-// FuzzDuration asserts Duration never panics and never returns a value that
-// time.ParseDuration would not have produced for the trimmed input.
+// FuzzDuration checks Duration against time.ParseDuration on the trimmed
+// input: the parsed duration when it parses, else the fallback.
 func FuzzDuration(f *testing.F) {
 	silenceWarns(f)
 	for _, s := range []string{"", "30s", "-1h", "1h30m", "30", "s", "999999h", "\t5m\n"} {
@@ -166,12 +174,12 @@ func FuzzDuration(f *testing.F) {
 			t.Skip() // setenv rejects NUL
 		}
 		t.Setenv("ENVX_FUZZ_DUR", v)
-		got := Duration(K("ENVX_FUZZ_DUR"), time.Minute)
-		if got != time.Minute {
-			// A non-fallback return must round-trip through ParseDuration.
-			if _, err := time.ParseDuration(got.String()); err != nil {
-				t.Errorf("Duration returned unparseable %v for %q", got, v)
-			}
+		want := time.Minute
+		if d, err := time.ParseDuration(strings.TrimSpace(v)); err == nil {
+			want = d
+		}
+		if got := Duration(K("ENVX_FUZZ_DUR"), time.Minute); got != want {
+			t.Errorf("Duration(%q) = %v, want %v", v, got, want)
 		}
 	})
 }

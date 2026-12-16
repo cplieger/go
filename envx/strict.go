@@ -54,8 +54,8 @@ func IntStrict(key Key) (value int, ok bool, err error) {
 }
 
 // DurationStrict returns the value of the environment variable key parsed with
-// time.ParseDuration, leaving a malformed value, a bare number included, to the
-// caller instead of logging: unset or empty is (0, false, nil), malformed
+// time.ParseDuration, leaving a malformed value, a bare number other than "0"
+// included, to the caller instead of logging: unset or empty is (0, false, nil), malformed
 // (0, false, err), valid (d, true, nil). The error names the key and the
 // accepted form, never the value.
 func DurationStrict(key Key) (value time.Duration, ok bool, err error) {

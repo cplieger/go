@@ -4,8 +4,9 @@ import (
 	"cmp"
 	"errors"
 	"io/fs"
-	"maps"
 	"os"
+	"os/exec"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -428,21 +429,18 @@ func TestSource_secret_calls_read_each_variable_once(t *testing.T) {
 				}
 				c.call(Source{Lookup: lookup, Open: open})
 
-				want := map[string]int{"read ENVX_ONCE_FILE": 1}
+				// KEY, then KEY_FILE, then the open when a usable path is set;
+				// SecretFilePath reads KEY_FILE alone and opens nothing.
+				var want []string
 				if c.readsKey {
-					want["read ENVX_ONCE"] = 1
+					want = append(want, "read ENVX_ONCE")
 				}
-				got := map[string]int{}
-				for _, e := range events {
-					if e != "open" {
-						got[e]++
-					}
+				want = append(want, "read ENVX_ONCE_FILE")
+				if c.readsKey && (state == "a readable file" || state == "an absent file") {
+					want = append(want, "open")
 				}
-				if !maps.Equal(got, want) {
-					t.Errorf("reads = %v, want %v", got, want)
-				}
-				if i := slices.Index(events, "open"); i >= 0 && i < len(want) {
-					t.Errorf("events = %q, want every read before the open", events)
+				if !slices.Equal(events, want) {
+					t.Errorf("events = %q, want %q", events, want)
 				}
 			})
 		}
@@ -516,11 +514,31 @@ func TestCallbackPanicsAreEnvxText(t *testing.T) {
 		}}), "envx: the secret file's Close panicked"},
 		"Close's error": {
 			secret(Source{Lookup: env, Open: opener(&fakeOpener{closeErr: panicError{}})}),
-			"envx: an error's Is or Unwrap panicked",
+			"envx: an error's Is, As or Unwrap panicked",
 		},
 		"an error's Unwrap": {
 			secret(Source{Lookup: env, Open: func(string) (fs.File, error) { return nil, panicError{} }}),
-			"envx: an error's Is or Unwrap panicked",
+			"envx: an error's Is, As or Unwrap panicked",
+		},
+		"an error's As": {
+			secret(Source{Lookup: env, Open: func(string) (fs.File, error) { return nil, panicAsError{} }}),
+			"envx: an error's Is, As or Unwrap panicked",
+		},
+		"an error's Is": {
+			secret(Source{Lookup: env, Open: func(string) (fs.File, error) { return nil, panicIsError{} }}),
+			"envx: an error's Is, As or Unwrap panicked",
+		},
+		"Mode": {
+			secret(Source{Lookup: env, Open: infoOpener(files, panicInfo{panicMode: true})}),
+			"envx: the secret file's Mode panicked",
+		},
+		"Size": {
+			secret(Source{Lookup: env, Open: infoOpener(files, panicInfo{panicSize: true})}),
+			"envx: the secret file's Size panicked",
+		},
+		"panic(nil)": {
+			secret(Source{Lookup: func(string) (string, bool) { panic(nil) }}),
+			"envx: Source.Lookup panicked",
 		},
 		"Proxy's build": {func() {
 			_, _ = Source{Lookup: env}.Proxy(func(string, string, string) (int, error) { panic(payload) })
@@ -531,6 +549,153 @@ func TestCallbackPanicsAreEnvxText(t *testing.T) {
 		})
 	}
 }
+
+// TestNonRegularFileSizeIsNeverRead pins the order of the FileInfo calls: a
+// file that is not regular is refused before Size, so an app FileInfo whose
+// Size is broken for a directory still gets ErrSecretFileUnreadable.
+func TestNonRegularFileSizeIsNeverRead(t *testing.T) {
+	files := fstest.MapFS{"token": {Data: []byte("s3cret\n")}}
+	src := Source{
+		Lookup: mapLookup(map[string]string{"ENVX_DIR_FILE": "token"}),
+		Open:   infoOpener(files, panicInfo{mode: fs.ModeDir, panicSize: true}),
+	}
+	_, err := src.Secret(K("ENVX_DIR"))
+	if !errors.Is(err, ErrSecretFileUnreadable) || !strings.Contains(err.Error(), "not a regular file") {
+		t.Errorf("err = %v, want ErrSecretFileUnreadable for a file that is not regular", err)
+	}
+}
+
+// TestCallbackGoexitEndsOnlyItsGoroutine pins that a runtime.Goexit in a
+// callback ends the calling goroutine as Go does, with no envx panic and no
+// return to the getter.
+func TestCallbackGoexitEndsOnlyItsGoroutine(t *testing.T) {
+	done, returned := make(chan struct{}), false
+	go func() {
+		defer close(done)
+		Source{Lookup: func(string) (string, bool) { runtime.Goexit(); return "", false }}.String(K("ENVX_GOEXIT"))
+		returned = true
+	}()
+	<-done
+	if returned {
+		t.Error("the getter returned after its Lookup called runtime.Goexit")
+	}
+}
+
+// crashCase names the subprocess case of TestCrashOutputHoldsNoPayload.
+const crashCase = "ENVX_TEST_CRASH_CASE"
+
+// TestCrashOutputHoldsNoPayload runs callback panics nobody recovers in a
+// subprocess and reads its crash output, which an in-test recover cannot
+// see: the fixed envx texts appear, and no payload does, not even through a
+// "[recovered]" chain. A Read panic whose deferred Close also panics prints
+// both fixed texts; a panic(nil) under GODEBUG=panicnil=1 still counts as a
+// panic.
+func TestCrashOutputHoldsNoPayload(t *testing.T) {
+	files := fstest.MapFS{"token": {Data: []byte("s3cret\n")}}
+	cases := map[string]struct {
+		run     func()
+		godebug string
+		want    []string
+	}{
+		"read-and-close": {
+			run: func() {
+				_, _ = Source{
+					Lookup: mapLookup(map[string]string{"ENVX_CRASH_FILE": "token"}),
+					Open: func(name string) (fs.File, error) {
+						f, err := files.Open(name)
+						return panicReadCloseFile{f}, err
+					},
+				}.Secret(K("ENVX_CRASH"))
+			},
+			want: []string{"envx: the secret file's Read panicked", "envx: the secret file's Close panicked"},
+		},
+		"panicnil": {
+			run: func() {
+				Source{Lookup: func(string) (string, bool) { panic(nil) }}.String(K("ENVX_CRASH"))
+			},
+			godebug: "panicnil=1",
+			want:    []string{"envx: Source.Lookup panicked"},
+		},
+	}
+	if name := os.Getenv(crashCase); name != "" {
+		cases[name].run()
+		return
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			cmd := exec.Command(os.Args[0], "-test.run=^TestCrashOutputHoldsNoPayload$", "-test.count=1")
+			cmd.Env = append(os.Environ(), crashCase+"="+name, "GODEBUG="+tc.godebug)
+			out, err := cmd.CombinedOutput()
+			if err == nil {
+				t.Fatalf("the subprocess did not crash:\n%s", out)
+			}
+			for _, w := range tc.want {
+				if !strings.Contains(string(out), w) {
+					t.Errorf("crash output lacks %q:\n%s", w, out)
+				}
+			}
+			if strings.Contains(string(out), "c4n4ry") {
+				t.Errorf("crash output carries a payload:\n%s", out)
+			}
+		})
+	}
+}
+
+// panicReadCloseFile is an app file whose Read and Close both panic, each
+// with its own payload.
+type panicReadCloseFile struct{ fs.File }
+
+func (panicReadCloseFile) Read([]byte) (int, error) { panic("c4n4ry-read") }
+func (panicReadCloseFile) Close() error             { panic("c4n4ry-close") }
+
+// panicInfo is an app FileInfo of mode whose Mode or Size can panic.
+type panicInfo struct {
+	fs.FileInfo
+	mode                 fs.FileMode
+	panicMode, panicSize bool
+}
+
+func (i panicInfo) Mode() fs.FileMode {
+	if i.panicMode {
+		panic("c4n4ry-payload")
+	}
+	return i.mode
+}
+
+func (i panicInfo) Size() int64 {
+	if i.panicSize {
+		panic("c4n4ry-payload")
+	}
+	return 1
+}
+
+// infoFile is an app file whose Stat answers info.
+type infoFile struct {
+	fs.File
+	info fs.FileInfo
+}
+
+func (f infoFile) Stat() (fs.FileInfo, error) { return f.info, nil }
+
+// infoOpener opens files' entries as infoFiles answering info.
+func infoOpener(files fs.FS, info fs.FileInfo) func(string) (fs.File, error) {
+	return func(name string) (fs.File, error) {
+		f, err := files.Open(name)
+		return infoFile{f, info}, err
+	}
+}
+
+// panicAsError is an app error whose As panics.
+type panicAsError struct{}
+
+func (panicAsError) Error() string { return "panic as error" }
+func (panicAsError) As(any) bool   { panic("c4n4ry-payload") }
+
+// panicIsError is an app error whose Is panics.
+type panicIsError struct{}
+
+func (panicIsError) Error() string { return "panic is error" }
+func (panicIsError) Is(error) bool { panic("c4n4ry-payload") }
 
 // panicCloseFile is an app file whose Close panics.
 type panicCloseFile struct{ fs.File }

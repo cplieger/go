@@ -16,11 +16,11 @@ No app using envx reads these types from the environment. A getter is added when
 
 ## Prefix namespacing
 
-A helper such as `WithPrefix("APP_")` saves a few characters per call and makes key names harder to find. Without it, every key name appears in the code exactly as the operator writes it.
+A helper such as `WithPrefix("APP_")` saves a few characters per call and makes key names harder to find. Without it, every key name appears in the code exactly as the operator writes it, or, for a `KeyOf` key, its prefix does.
 
 ## Panic on a missing variable
 
-envx has no `MustX` variants. `Require` returns an error, so startup can report every missing variable at once instead of stopping at the first. A value never causes a panic. The panics of envx's own are the key name check below and the zero `Key`. An injected `Source` whose `Lookup` breaks `os.LookupEnv`'s contract panics too.
+envx has no `MustX` variants. `Require` returns an error, so startup can report every missing variable at once instead of stopping at the first. A value never causes a panic. The panics of envx's own are the key name check below and the zero `Key`. An injected `Source` whose `Lookup` breaks `os.LookupEnv`'s contract panics too, and a panic in an app callback is raised again as envx's own fixed text naming the callback.
 
 ## Accepting malformed key names
 

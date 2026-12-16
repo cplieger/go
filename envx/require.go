@@ -25,15 +25,18 @@ type MissingError struct {
 // missingFix is which variables a MissingError tells the operator to set.
 type missingFix int
 
+// The zero missingFix is Require's, or that of a MissingError an app built:
+// no fix beyond the name.
 const (
-	fixNone   missingFix = iota // Require, or a MissingError an app built
-	fixEither                   // a secret call: KEY or KEY_FILE
-	fixKey                      // a file-only secret call, whose Key is KEY_FILE
+	fixEither missingFix = iota + 1 // a secret call: KEY or KEY_FILE
+	fixKey                          // a file-only secret call, whose Key is KEY_FILE
 )
 
 // Error implements the error interface. From a secret call it ends with the
-// variables the call reads, as "; set API_KEY or API_KEY_FILE".
+// variables the call reads, as "; set API_KEY or API_KEY_FILE". A zero Key
+// panics, as in every getter.
 func (e *MissingError) Error() string {
+	e.Key.validate()
 	msg := "required environment variable is missing: " + e.Key.name
 	switch e.fix {
 	case fixEither:
@@ -146,7 +149,7 @@ func (r secretRead) pointFile(file string) string {
 // and the reasons err holds, as "open: permission denied".
 func (r secretRead) unreadable(step string, err error) error {
 	var reasons []error
-	guard("an error's Is or Unwrap", func() { reasons = reasonsIn(err) })
+	guard("an error's Is, As or Unwrap", func() { reasons = reasonsIn(err) })
 	text := "unrecognized reason"
 	if len(reasons) > 0 {
 		texts := make([]string, len(reasons))
@@ -205,7 +208,7 @@ func (s Source) openSecretFile(path string) (fs.File, error) {
 	// followed, so a Kubernetes secret's ..data link still reaches its file.
 	// checkPath refused any path Clean would rewrite, so Clean is a no-op
 	// backstop that gosec does not count as a G703 sanitizer, hence the nosec.
-	f, err := os.OpenFile(filepath.Clean(path), os.O_RDONLY|openFlagNonblock, 0) // #nosec G703 -- checkPath refuses a non-canonical path or a ".." component, so no traversal is reachable
+	f, err := os.OpenFile(filepath.Clean(path), os.O_RDONLY|openFlagNonblock, 0) // #nosec G703 -- KEY_FILE is operator configuration; checkPath refuses a path Clean would rewrite or one with a ".." component, while absolute paths and symlinks are accepted on purpose
 	if err != nil {
 		return nil, err
 	}
@@ -231,17 +234,13 @@ func (s Source) readSecretFile(r secretRead, path string) (data []byte, err erro
 			data, err = nil, r.unreadable("close", closeErr)
 		}
 	}()
-	var regular bool
-	var size int64
-	guard("the secret file's Stat", func() {
-		var info fs.FileInfo
-		if info, err = f.Stat(); err == nil {
-			regular, size = info.Mode().IsRegular(), info.Size()
-		}
-	})
+	var info fs.FileInfo
+	guard("the secret file's Stat", func() { info, err = f.Stat() })
 	if err != nil {
 		return nil, r.unreadable("stat", err)
 	}
+	var regular bool
+	guard("the secret file's Mode", func() { regular = info.Mode().IsRegular() })
 	if secretStatHook != nil {
 		secretStatHook()
 	}
@@ -249,6 +248,8 @@ func (s Source) readSecretFile(r secretRead, path string) (data []byte, err erro
 		return nil, r.fail(ErrSecretFileUnreadable, "secret file could not be read: not a regular file",
 			r.pointFile("a readable regular file"))
 	}
+	var size int64
+	guard("the secret file's Size", func() { size = info.Size() })
 	if size > MaxSecretFileBytes {
 		return nil, r.fail(ErrSecretFileTooLarge,
 			"secret file is "+strconv.FormatInt(size, 10)+" bytes, exceeds "+strconv.Itoa(MaxSecretFileBytes)+" byte limit",

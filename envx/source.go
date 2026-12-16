@@ -12,7 +12,7 @@ import (
 // and the secret calls, as envx.Source{Lookup: lookupenv}. The zero Source
 // reads the process environment and the operating system's files, and every
 // package-level function is its method. A panic in Lookup, Open, a method of
-// the file or FileInfo they return, or an Is or Unwrap method of their errors
+// the file or FileInfo they return, or an Is, As or Unwrap method of their errors
 // is recovered and raised again as envx's own fixed text naming the
 // callback, such as "envx: Source.Open panicked", so the payload, which can
 // hold a value, is never printed; the crash output then lacks the callback's
@@ -30,8 +30,10 @@ type Source struct {
 	// does. nil opens it read-only without blocking on a FIFO. Of an error
 	// from Open or the file, envx keeps only what ErrSecretFileUnreadable
 	// lists, so no path or file byte in its text, fields or type reaches the
-	// caller. A syscall.Errno is kept as its value, so Open must return only
-	// genuine reason codes, never one derived from the path or the content.
+	// caller. A syscall.Errno is kept as its value and shown in the message,
+	// and envx cannot tell a genuine one from a made-up one, so Open and its
+	// file must return only reason codes the operating system gave, never one
+	// derived from the path or the content.
 	Open func(string) (fs.File, error)
 }
 
@@ -60,9 +62,13 @@ func guard(callback string, call func()) {
 	}
 }
 
-// panicked runs call and reports whether it panicked.
+// panicked runs call and reports whether it panicked. did starts true and is
+// cleared only once call returns, so a panic(nil), which recover answers as
+// nil under GODEBUG=panicnil=1, still counts; a runtime.Goexit in call runs
+// this defer and never returns here.
 func panicked(call func()) (did bool) {
-	defer func() { did = recover() != nil }()
+	did = true
+	defer func() { _ = recover() }()
 	call()
 	return false
 }

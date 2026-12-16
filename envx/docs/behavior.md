@@ -21,11 +21,11 @@ The value of a variable never causes a panic. Only the name can, and the name co
 ## Values
 
 - Empty equals unset. Compose files and CI matrices often write `KEY=` for a setting left blank, and every getter treats that as absent. Use `os.LookupEnv` when the difference matters. The blank values envx reports on its own are a blank `KEY_FILE` and a secret with no visible character, both described under [Secrets](#secrets).
-- `String` returns the value, empty when the variable is unset. It takes no default, so there is no argument order to get wrong. Compose the default with `cmp.Or(envx.String("K"), "default")`. It does not trim, because whitespace can matter in a free-form string, so a whitespace-only value counts as set.
+- `String` returns the value, empty when the variable is unset. It takes no default, so there is no argument order to get wrong. Compose the default with `cmp.Or(envx.String(envx.K("APP_NAME")), "default")`. It does not trim, because whitespace can matter in a free-form string, so a whitespace-only value counts as set.
 - `Bool`, `Int` and `Duration` take a default whose type differs from the key's, so a swapped call does not compile.
 - `Bool` accepts `true`, `1`, `yes`, `on`, `false`, `0`, `no` and `off`, in any letter case, after trimming surrounding whitespace.
 - `Int` parses the trimmed value with `strconv.Atoi`.
-- `Duration` parses the trimmed value with `time.ParseDuration`, so `30s`, `6h` and `1h30m` work. A bare number without a unit is rejected, because `30` means seconds in one tool and minutes in another.
+- `Duration` parses the trimmed value with `time.ParseDuration`, so `30s`, `6h` and `1h30m` work. A bare number without a unit is rejected, because `30` means seconds in one tool and minutes in another; `0` alone is accepted, as `time.ParseDuration` accepts it.
 
 ## Malformed values
 
@@ -63,7 +63,7 @@ A tolerant getter and its strict variant share one parser, so they accept exactl
 
 `Secret` follows the Docker secrets convention. When `KEY_FILE` is present in the environment, even empty, the secret comes from the file that variable names, or the call fails, whatever `KEY` holds. Otherwise it returns `KEY`, or a `*MissingError` when `KEY` is unset or empty too. It reads `KEY` and then `KEY_FILE`, once each, before it opens anything.
 
-When `KEY` and `KEY_FILE` are both set, `KEY` is ignored, and each call logs `envx.secret.key_ignored` once at WARN, naming both variables and never a value. The event is listed under [Log events](#log-events).
+When `KEY` and `KEY_FILE` are both set and non-empty, `KEY` is ignored, and each call logs `envx.secret.key_ignored` once at WARN, naming both variables and never a value. The warning comes before the path is checked or the file read, so it is logged even when the file then fails. The event is listed under [Log events](#log-events).
 
 The value comes back as a [`masked.Secret`](https://github.com/cplieger/go/tree/main/masked), never a `string`, so no `fmt` verb, `slog` handler or `encoding/json` shows it. Hold the `masked.Secret` and call `Reveal()` only where the value is sent, such as in an `Authorization` header. Every error path returns the zero `Secret`, so handle the error before the value. Only a `*MissingError` means the secret is absent, with `SecretSourceNone` from `SecretWithSource`. A zero `Secret` also comes back for a blank `KEY_FILE` or an unreadable file, so `IsZero()` alone never means absent.
 
@@ -108,7 +108,7 @@ What stays observable is the class, the standard reasons and each `syscall.Errno
 `Secret` and `OptionalSecret` and their `Source` forms take options after the key. `FileOnly()` reads the secret from `KEY_FILE` alone, for a secret that must not sit in the environment, where `docker inspect` and every child process see it:
 
 ```go
-key, err := envx.Secret("GITHUB_APP_PRIVATE_KEY", envx.FileOnly())
+key, err := envx.Secret(envx.K("GITHUB_APP_PRIVATE_KEY"), envx.FileOnly())
 ```
 
 A set `KEY` fails the call before anything is opened, since an operator who set it believes it is in effect: `secret from KEY_FILE: KEY is set, but this secret is read from KEY_FILE only; unset KEY and use KEY_FILE`. An unset `KEY_FILE` is a `*MissingError` whose `Key` is `KEY_FILE` (`required environment variable is missing: KEY_FILE; set KEY_FILE`), and `OptionalSecret` answers `(zero, false, nil)` for it. Every other error names `KEY_FILE` alone: its message opens `secret from KEY_FILE:`, and a blank `KEY_FILE`'s fix drops `or unset it to use KEY`. The zero `SecretOption` changes nothing.
@@ -121,7 +121,7 @@ A set `KEY` fails the call before anything is opened, since an operator who set 
 
 `Proxy` passes the three values to `build`, an unset one as an empty string, and when `build` succeeds returns what it returns. The envx package parses no proxy URL. Pass `httpclient.ProxyFunc`, which validates the values and returns the chooser `http.Transport.Proxy` takes. So an app's wiring is `proxy, err := envx.Proxy(httpclient.ProxyFunc)`.
 
-A refusal from `build` names the key behind it. `Proxy` calls `build` again with one value at a time, in the order above, and the first value refused alone gives `environment variable https_proxy: <reason>`. So `build` must have no side effects, as `httpclient.ProxyFunc` has none.
+A refusal from `build` names the key behind it. `Proxy` calls `build` again with one value at a time, in the order above, and the first value refused alone gives `environment variable https_proxy: not a valid proxy setting`. So `build` must have no side effects, as `httpclient.ProxyFunc` has none.
 
 A refusal no single value causes names every key that supplied a value (`environment variable http_proxy, NO_PROXY: not a valid proxy setting`), and one with no key set reads `outbound proxy settings: not a valid proxy setting`. `Proxy` never reads `build`'s error, neither its text nor any reason it declares, since a proxy URL can carry a password and a parser can echo it in any spelling. Call the parser directly for its own reason, such as `httpclient.ProxyError`'s `Reason`.
 
@@ -131,15 +131,15 @@ The refusal wraps nothing, and `Proxy` returns the zero value with it: log the r
 
 `Source{Lookup: lookupenv}` carries every getter, the strict getters, `Require` and the secret calls, `OptionalSecret` included, as methods over the lookup you inject. An example is the `lookupenv` of a `run(os.Args, os.LookupEnv)` main. `os.LookupEnv` fits `Lookup` as it is, and a map fits as `func(k string) (string, bool) { v, ok := m[k]; return v, ok }`. `Lookup` reports presence, which the secret calls need to tell an absent `KEY_FILE` from a blank one.
 
-`Lookup` must keep `os.LookupEnv`'s contract. A value reported with `ok` false panics on first use, naming the variable and never the value. Reading it as absent would let a configured `KEY_FILE` fall through to `KEY`.
+`Lookup` must keep `os.LookupEnv`'s contract. A value reported with `ok` false panics whenever envx reads it so, naming the variable and never the value. Reading it as absent would let a configured `KEY_FILE` fall through to `KEY`.
 
 A secret call reads `KEY` and `KEY_FILE` once each, both before it opens anything. So `Lookup` must answer from one stable environment while the call runs. The process environment is stable unless the app calls `os.Setenv` at the same time.
 
 `Open` replaces the opener the secret calls use, such as with a test's in-memory files. A nil `Open` opens the file read-only without waiting. It returns a file or an error, as `fs.FS.Open` does. A `Source` with a `Lookup` never reads the process environment, and one with an `Open` never opens a file any other way.
 
-envx recovers a panic in `Lookup` or `Open`, in a method of the file or `FileInfo` they return, or in an `Is` or `Unwrap` method of their errors. It raises it again as its own fixed text naming the callback, such as `envx: Source.Open panicked`. A panic payload is app data that can hold a value, so neither it nor a `[recovered]` chain holding it is printed. The crash output then lacks the callback's own stack. Reproduce the panic in the callback's own test to see it.
+envx recovers a panic in `Lookup` or `Open`, in a method of the file or `FileInfo` they return, or in an `Is`, `As` or `Unwrap` method of their errors. It raises it again as its own fixed text naming the callback, such as `envx: Source.Open panicked`. A panic payload is app data that can hold a value, so neither it nor a `[recovered]` chain holding it is printed. The crash output then lacks the callback's own stack. Reproduce the panic in the callback's own test to see it.
 
-envx reads the callbacks' errors with `errors.Is` and `errors.As`. So a typed nil pointer error, such as a nil `*fs.PathError`, panics when its `Is` or `Unwrap` method dereferences it, and envx raises `envx: an error's Is or Unwrap panicked`. An error whose `Unwrap` loops back on itself does not return, as anywhere else those functions meet such an error.
+envx reads the callbacks' errors with `errors.Is` and `errors.As`. So a typed nil pointer error, such as a nil `*fs.PathError`, panics when its `Is`, `As` or `Unwrap` method dereferences it, and envx raises `envx: an error's Is, As or Unwrap panicked`. An error whose `Unwrap` loops back on itself does not return, as anywhere else those functions meet such an error.
 
 The zero `Source` reads the process environment and opens files through the operating system. The package-level functions are the zero `Source`'s methods, so both forms run the same parsers, trim rules, warnings and key checks.
 
@@ -150,7 +150,7 @@ envx logs two events, through `slog.Default()`. Each message is the event name, 
 | Event | Level | Fields | When |
 | --- | --- | --- | --- |
 | `envx.value.malformed` | WARN | `key`, `reason` | `Bool`, `Int` or `Duration` read a malformed value and returned the default |
-| `envx.secret.key_ignored` | WARN | `key`, `file_key` | A secret call found `KEY` and `KEY_FILE` both set and reads the file instead, once per call |
+| `envx.secret.key_ignored` | WARN | `key`, `file_key` | A secret call found `KEY` and `KEY_FILE` both non-empty and reads the file instead, once per call, before the file is checked |
 
 ## State
 
