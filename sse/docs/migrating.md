@@ -4,6 +4,8 @@ This page lists, newest first, what each release of sse asks you to change. A re
 
 ## A feed marks the reads it starts on its own passive
 
+Decided by vote R-1 (ruling 15305).
+
 1. `FeedSink.read` takes a third argument, `{ passive: boolean }`: false for `watch`'s first read and for `reread()`, true for every read the feed starts on its own. Send a passive read with httpwire's `Wire-Passive: ?1` (`PASSIVE_HEADER` from `@cplieger/httpwire`), and send every `catchUp` request with it, so a server that tracks a person's activity counts these reads as polls. A sink that ignores the argument still type-checks, and its reads count as activity.
 
 ## Upgrading to v3.0.0-dev.6

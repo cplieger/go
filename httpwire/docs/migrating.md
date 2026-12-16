@@ -4,15 +4,19 @@ This page lists, newest first, the steps each change to httpwire asks of you. To
 
 ## A write's gate must check the table's credential names
 
+Decided by vote 13227 (ruling 15144).
+
 ### Source
 
-1. On a table with a cookie or mutual-TLS scheme, a write passes only below a gate whose cross-origin check covers every name `Table.CredentialNames` answers (`httpserver.CrossOriginCovers`), not below any gate. A gate whose `GateConfig.CredentialNames` leaves one out answers `internal_not_run`, logged once per row with the uncovered credential: build each port's names from `table.CredentialNames()` of every table it serves, merged with your own.
+1. On a table with a cookie or mutual-TLS scheme, a write passes only below a gate whose cross-origin check covers every name `Table.CredentialNames` answers (`httpserver.CrossOriginCovers`), not below any gate. The binder answers `internal_not_run` to a write below a gate whose `GateConfig.CredentialNames` leaves one out, as it does to one with no gate in front, and logs each of the two cases once per row, the first naming the uncovered credential: build each port's names from `table.CredentialNames()` of every table it serves, merged with your own.
 
 ### Testing
 
 1. Mark a test's write as gated with `httpserver.WithTestAuthorityCovering(ctx, host, table.CredentialNames())`, in place of `httpserver.WithTestAuthority(ctx, host)`, which now answers `internal_not_run` on such a table. `httpwiretest.Contract` fails a write case not marked that way, and `httpwiretest.AccessMatrix` marks its requests that way itself.
 
 ## Wire-Passive marks a read the client starts on its own
+
+Decided by vote R-1 (ruling 15305).
 
 ### Table
 
@@ -36,6 +40,8 @@ This page lists, newest first, the steps each change to httpwire asks of you. To
 1. Every row's union, and so its `x-error-codes` and a generated client's codes, gains `non_canonical_path` (400, `NoEffect`, `PreLookup`), which httpserver's `CanonicalPaths` answers in front of every route. Every document's `Wire-Version` moves: regenerate the document and the client. The gates write that answer without `Wire-Version`, so a generated client reads it as `unexpected`.
 
 ## A table answers its credential names
+
+Decided by vote 15311.
 
 ### Source
 

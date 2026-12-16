@@ -139,8 +139,9 @@ const (
 	// X-Forwarded-Proto.
 	CodeForwardedProtoRequired errcode.Code = "forwarded_proto_required"
 	// CodeNonCanonicalPath answers httpserver's CanonicalPaths refusal of a
-	// path with an empty, "." or ".." segment, written or percent-encoded, or
-	// a percent-encoded "/" or "\" inside a segment.
+	// path the router would not serve as written (see CanonicalPaths): one
+	// ServeMux would clean, or with a segment that percent-decodes to "." or
+	// "..", or holds a percent-encoded "/" or "\".
 	CodeNonCanonicalPath errcode.Code = "non_canonical_path"
 	// CodeTimeout answers a route past its timeout; it may have run.
 	CodeTimeout errcode.Code = "timeout"

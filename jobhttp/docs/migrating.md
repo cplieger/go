@@ -2,7 +2,17 @@
 
 This page lists, newest first, the steps each change to jobhttp asks of you. To see the steps between two pins, run `git diff jobhttp/v1.0.0-dev.<old>..jobhttp/v1.0.0-dev.<new> -- jobhttp/docs/migrating.md`.
 
+## A write's gate must check the table's credential names
+
+Take httpwire's own steps for this change, "A write's gate must check the table's credential names" in its `docs/migrating.md`, first (vote 13227, ruling 15144).
+
+### Testing
+
+1. A test that serves the job rows in process marks each write with `httpserver.WithTestAuthorityCovering(ctx, host, table.CredentialNames())`, in place of `httpserver.WithTestAuthority(ctx, host)`, under which a job write on a table with a cookie or mutual-TLS scheme now answers `internal_not_run`.
+
 ## The document names Wire-Passive
+
+Decided by vote R-1 (ruling 15305).
 
 ### Wire
 

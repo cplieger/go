@@ -4,6 +4,8 @@ Each breaking release of wiregen v3 lists here what to change before upgrading t
 
 ## The document names Wire-Passive
 
+Decided by vote R-1 (ruling 15305).
+
 Take httpwire's own steps for this change, "Wire-Passive marks a read the client starts on its own" in its `docs/migrating.md`, first.
 
 ### Wire
@@ -14,7 +16,7 @@ Take httpwire's own steps for this change, "Wire-Passive marks a read the client
 
 ### Client
 
-1. A path argument holding `/` or `\` is refused locally as an invalid argument: the descriptor's `request()` answers `undefined` and the call answers `invalid` with nothing sent. It previously reached the listener and got `400 non_canonical_path`. A caller that matched that code for such a value matches `invalid` instead. Literal `%2F` text is still escaped and sent.
+1. A path argument holding `/` or `\` is refused locally as an invalid argument: the descriptor's `request()` answers `undefined` and the call answers `invalid` with nothing sent. It previously reached the listener, which answered `400 non_canonical_path` without `Wire-Version`, so the call answered `unexpected`. A caller that handled `unexpected` for such a value handles `invalid` instead. Literal `%2F` text is still escaped and sent.
 
 ## Every row lists non_canonical_path
 
