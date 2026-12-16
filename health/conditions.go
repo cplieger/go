@@ -309,11 +309,10 @@ func snakeCase(s string) bool {
 }
 
 // Check holds one derived condition to its code: the code is listed, ID is
-// set exactly when the code has a Subject (for data_reach_wide, 1 to 128
-// bytes of [a-z0-9._:-]), Level is the code's, Since is set and Seen zero
-// unless Code.Seen, both UTC whole seconds, and the facts are exactly the
-// declared ones (an Optional one may be absent), each of its kind and inside
-// its Values. It returns every problem joined, naming the code and the fact,
+// set exactly when the code has a Subject and is then a ValidID, Level is the
+// code's, Since is set and Seen zero unless Code.Seen, both UTC whole seconds,
+// and the facts are exactly the declared ones (an Optional one may be
+// absent), each of its kind and inside its Values. It returns every problem joined, naming the code and the fact,
 // never an ID or a value. An app's derive tests run each condition through it.
 func (cs Codes) Check(c Condition) error { //nolint:gocritic // hugeParam: a value lets a test check a condition literal inline
 	i := slices.IndexFunc(cs, func(code Code) bool { return code.Name == c.Code })
@@ -326,8 +325,8 @@ func (cs Codes) Check(c Condition) error { //nolint:gocritic // hugeParam: a val
 	switch {
 	case (code.Subject == "") != (c.ID == ""):
 		errs = append(errs, fmt.Errorf("%s: id must be set exactly when the code has a subject", at))
-	case c.Code == dataReachWide && !reachID(c.ID):
-		errs = append(errs, fmt.Errorf("%s: id is not 1 to %d bytes of a-z, 0-9, '.', '_', ':' or '-'", at, maxReachID))
+	case c.ID != "" && !ValidID(c.ID):
+		errs = append(errs, fmt.Errorf("%s: id is not %s", at, idGrammar))
 	}
 	if c.Level != code.Level {
 		errs = append(errs, fmt.Errorf("%s: level is not the code's level %s", at, code.Level))

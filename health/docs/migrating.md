@@ -2,6 +2,14 @@
 
 This page lists, newest first, each change of health that asks you to make an edit, and the edit. A section is named by its change, not by a release. To read the steps between the version you pin and the one you move to, run `git diff health/<old tag>..health/<new tag> -- health/docs/migrating.md` in a clone of cplieger/go; a change not listed asks nothing of you.
 
+## Every condition id follows one grammar
+
+`Codes.Check` now refuses an id outside 1 to 128 bytes of `[a-z0-9._:-]` on every code with a subject. It used to hold only `data_reach_wide` to that grammar. `Codes.Series` emits such an id as `invalid` and logs `health.series.invalid_id` at WARN once per call for each code that has one. `health.ValidID` is new. Make these edits:
+
+1. Run your derive tests. Where `Check` now refuses an id, change the id your code derives to a fixed name in the grammar, such as a lowercase slug, and update any alert or dashboard that matches the old id.
+2. Where a setting names the ids your conditions carry, check each one with `health.ValidID` where the setting is read, and refuse the setting with its fix named. Your derive tests never see the ids an operator configures, so `Check` alone does not catch them.
+3. Rename any configured instance named `invalid`: `Series` now uses that id for ids outside the grammar.
+
 ## Loops.Add words its refusals anew, beside AddAll
 
 `Add` is now `AddAll` of one spec, so its refusals read as `AddAll`'s. A test or a match that reads the old text no longer matches. Update each to the new text:
