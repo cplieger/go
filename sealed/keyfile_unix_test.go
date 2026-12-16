@@ -13,7 +13,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -308,9 +307,27 @@ func checkRefusal(t *testing.T, f *KeyFile, err error, name string, is, isNot []
 	checkErr(t, err, name, is, isNot)
 }
 
+// ownNames are the names a caller passed for the fixture whose failure
+// concerns path, which is its key file, its key directory, its lock file or
+// a rotation file: the key file and its directory, as the caller gave them
+// and as the directory's os.Root names them. Every test's key file ends in
+// .key, and a test that passes the directory names its key file sealing.key.
+func ownNames(path string) []string {
+	key := path
+	if i := strings.Index(key, rotationSuffix); i >= 0 {
+		key = key[:i]
+	}
+	key = strings.TrimSuffix(key, lockSuffix)
+	if !strings.HasSuffix(key, ".key") {
+		key = filepath.Join(key, "sealing.key")
+	}
+	return []string{key, filepath.Dir(key), filepath.Base(key), "."}
+}
+
 // checkErr checks that err matches each of is and none of isNot, holds an
-// *Error whose Path is path, and that its text holds neither path nor a hex
-// run a key line's id or key would leave.
+// *Error, reaches no derived path, and that its text holds neither path, the
+// path of the file the failure concerns, nor a hex run a key line's id or key
+// would leave.
 func checkErr(t *testing.T, err error, path string, is, isNot []error) {
 	t.Helper()
 	if err == nil {
@@ -326,9 +343,10 @@ func checkErr(t *testing.T, err error, path string, is, isNot []error) {
 			t.Errorf("%v matches %v", err, not)
 		}
 	}
-	if !slices.Contains(errorPaths(err), path) {
-		t.Errorf("%v holds the paths %q, want %s", err, errorPaths(err), path)
+	if _, ok := errors.AsType[*Error](err); !ok {
+		t.Errorf("%v holds no *Error", err)
 	}
+	checkOwnPaths(t, err, ownNames(path)...)
 	if strings.Contains(err.Error(), path) {
 		t.Errorf("%q names the path %s", err, path)
 	}

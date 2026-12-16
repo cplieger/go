@@ -243,7 +243,7 @@ func (f *KeyFile) openRotationDir(create bool) (*rotationDir, error) {
 		return nil, err
 	}
 	path := f.path + rotationSuffix
-	at := place{file: fileRotation, path: path}
+	at := rotationAt(path, "")
 	name := filepath.Base(path)
 	err := checkPrivateDirInRoot(st.root, name)
 	if noDir(err) {
@@ -413,7 +413,7 @@ func (d *rotationDir) at(name string) place {
 	if name == recordName {
 		item = name
 	}
-	return place{file: fileRotation, item: item, path: filepath.Join(d.path, name)}
+	return rotationAt(filepath.Join(d.path, name), item)
 }
 
 // keyFileBytes returns the bytes of the file f installed and its key IDs,
