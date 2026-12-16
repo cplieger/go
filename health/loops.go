@@ -208,19 +208,22 @@ func (l *Loops) Run(ctx context.Context) error {
 	}
 }
 
-// set reads every loop and Also signal, logs each loop that stalled or
-// resumed since the last read, and sets the Status. stalled[i] is when loop
-// i was first read stale, zero while it holds its lease.
+// set reads every loop and Also signal, records the Status's verdict, logs
+// each loop that stalled or resumed since the last read, and then writes the
+// Status's own lines, so a log write that blocks never holds this tick's
+// verdict back. stalled[i] is when loop i was first read stale, zero while it holds
+// its lease.
 func (l *Loops) set(loops []*Loop, stalled []time.Time) {
 	ok := true
+	var events []loopEvent
 	for i, lp := range loops {
 		healthy := lp.Healthy()
 		switch {
 		case !healthy && stalled[i].IsZero():
 			stalled[i] = now()
-			l.log().Warn(eventLoopStalled, "loop_id", lp.id, "code", codeLoopStalled)
+			events = append(events, loopEvent{id: lp.id})
 		case healthy && !stalled[i].IsZero():
-			l.log().Info(eventLoopResumed, "loop_id", lp.id, "duration", since(stalled[i]))
+			events = append(events, loopEvent{id: lp.id, resumed: true, after: since(stalled[i])})
 			stalled[i] = time.Time{}
 		}
 		ok = ok && healthy
@@ -230,7 +233,22 @@ func (l *Loops) set(loops []*Loop, stalled []time.Time) {
 			ok = false
 		}
 	}
-	l.status.Set(ok)
+	lines := l.status.record(ok)
+	for _, e := range events {
+		if e.resumed {
+			l.log().Info(eventLoopResumed, "loop_id", e.id, "duration", e.after)
+		} else {
+			l.log().Warn(eventLoopStalled, "loop_id", e.id, "code", codeLoopStalled)
+		}
+	}
+	l.status.emit(lines)
+}
+
+// loopEvent is a loop's stall, or its resume after a stall that lasted after.
+type loopEvent struct {
+	id      string
+	after   time.Duration
+	resumed bool
 }
 
 func (l *Loops) log() *slog.Logger {
@@ -297,4 +315,10 @@ func (lp *Loop) Healthy() bool {
 	}
 	last := lp.last.Load()
 	return last != nil && lp.lease > 0 && !stale(now().Sub(*last), lp.lease)
+}
+
+// heldAt reports whether lp, whose last beat was last, holds its lease at
+// the time at.
+func (lp *Loop) heldAt(last *time.Time, at time.Time) bool {
+	return lp != nil && last != nil && lp.lease > 0 && !stale(at.Sub(*last), lp.lease)
 }

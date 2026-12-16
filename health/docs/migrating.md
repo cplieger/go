@@ -2,6 +2,20 @@
 
 This page lists, newest first, each change of health that asks you to make an edit, and the edit. A section is named by its change, not by a release. To read the steps between the version you pin and the one you move to, run `git diff health/<old tag>..health/<new tag> -- health/docs/migrating.md` in a clone of cplieger/go; a change not listed asks nothing of you.
 
+## Status lines of overlapping calls can arrive out of order
+
+The Status now writes its `health state changed` lines, and the marker's, after it releases its lock, so a blocked log write no longer holds back a verdict. When two calls overlap, their lines can reach the log in either order. Where an alert or a script takes the newest `health state changed` line by arrival as the current verdict, make these edits:
+
+1. For the current verdict, query `/healthz` served by `CheckHandler` over the Status. Do not read it from the marker file: in degraded mode, or after a failed removal, the marker reads healthy while the verdict is not.
+2. For the history of changes, use a handler that writes each record's own time, as `slog.NewJSONHandler` and `slog.NewTextHandler` do in `time`. The default logger before `slog.SetDefault` stamps a line when it writes it, so its times follow arrival.
+3. Have your log pipeline keep that `time` as the entry's timestamp, and order the lines by it. Two lines can carry the same time, and a wall clock that steps back can reverse two, so treat a tie or a reversal as unordered.
+
+## `Fresh` returns its own `Signal` type
+
+`Status.Fresh` returns a `Signal` of an unexported type, no longer a `SignalFunc`, so `CheckHandler` can read a Status and its `Fresh` from one verdict. Calling `Healthy` on it, or listing it in a `Check`, works as before. Make this edit:
+
+1. Where your code asserts `st.Fresh(d).(health.SignalFunc)`, keep the `Signal` instead, or wrap its method where a function value is needed: `health.SignalFunc(st.Fresh(d).Healthy)`.
+
 ## Every condition id follows one grammar
 
 `Codes.Check` now refuses an id outside 1 to 128 bytes of `[a-z0-9._:-]` on every code with a subject. It used to hold only `data_reach_wide` to that grammar. `Codes.Series` emits such an id as `invalid` and logs `health.series.invalid_id` at WARN once per call for each code that has one. `health.ValidID` is new. Make these edits:
