@@ -313,31 +313,40 @@ func TestBuildTakesColouredOverrides(t *testing.T) {
 // an escape, the query and the fragment are written as given.
 func TestBuildWritesShortcutURLsPathEncoded(t *testing.T) {
 	t.Parallel()
-	c := newFixture(t, nil)
-	withUI(t, c.Src)
-	cases := []struct{ url, want string }{
-		{"/a|b^c", "/a%7Cb%5Ec"},
-		{"/a%7Cb%5Ec%41", "/a%7Cb%5Ec%41"},
-		{"/a|b?q=x|y^z#f|g", "/a%7Cb?q=x|y^z#f|g"},
-	}
-	for _, tc := range cases {
-		c.Manifest.Shortcuts = append(c.Manifest.Shortcuts, webbundle.Shortcut{Name: "Inbox", URL: tc.url, Icon: "mail"})
-	}
-	mustBuild(t, c)
-	manifests := listed(readBundle(t, c.Out), stemmed("manifest", ".webmanifest"))
-	if len(manifests) != 1 {
-		t.Fatalf("listed manifests %q, want one", manifests)
-	}
-	var m struct{ Shortcuts []struct{ URL string } }
-	if err := json.Unmarshal(readFile(t, c.Out, manifests[0]), &m); err != nil {
-		t.Fatal(err)
-	}
-	if len(m.Shortcuts) != len(cases) {
-		t.Fatalf("the manifest has %d shortcuts, want %d", len(m.Shortcuts), len(cases))
-	}
-	for i, tc := range cases {
-		if got := m.Shortcuts[i].URL; got != tc.want {
-			t.Errorf("shortcut URL %q is written %q, want %q", tc.url, got, tc.want)
+	// A manifest holds at most 3 shortcuts, so the cases go in two builds.
+	for _, cases := range [][]struct{ url, want string }{
+		{
+			{"/a|b^c", "/a%7Cb%5Ec"},
+			{"/a%7Cb%5Ec%41", "/a%7Cb%5Ec%41"},
+			{"/a|b?q=x|y^z#f|g", "/a%7Cb?q=x|y^z#f|g"},
+		},
+		{
+			{"/a%7C|b", "/a%7C%7Cb"},
+			{"/a^b#f^g", "/a%5Eb#f^g"},
+			{"/" + repeat(508) + "|", "/" + repeat(508) + "%7C"},
+		},
+	} {
+		c := newFixture(t, nil)
+		withUI(t, c.Src)
+		for _, tc := range cases {
+			c.Manifest.Shortcuts = append(c.Manifest.Shortcuts, webbundle.Shortcut{Name: "Inbox", URL: tc.url, Icon: "mail"})
+		}
+		mustBuild(t, c)
+		manifests := listed(readBundle(t, c.Out), stemmed("manifest", ".webmanifest"))
+		if len(manifests) != 1 {
+			t.Fatalf("listed manifests %q, want one", manifests)
+		}
+		var m struct{ Shortcuts []struct{ URL string } }
+		if err := json.Unmarshal(readFile(t, c.Out, manifests[0]), &m); err != nil {
+			t.Fatal(err)
+		}
+		if len(m.Shortcuts) != len(cases) {
+			t.Fatalf("the manifest has %d shortcuts, want %d", len(m.Shortcuts), len(cases))
+		}
+		for i, tc := range cases {
+			if got := m.Shortcuts[i].URL; got != tc.want {
+				t.Errorf("shortcut URL %q is written %q, want %q", tc.url, got, tc.want)
+			}
 		}
 	}
 }
@@ -354,7 +363,7 @@ func TestBuildRefusesAShortcutURLWithoutEchoingIt(t *testing.T) {
 		if err == nil {
 			t.Fatalf("Build took the shortcut URL %q", u)
 		}
-		if msg := err.Error(); !strings.Contains(msg, "Config.Manifest.Shortcuts[0].URL") || strings.Contains(msg, "evil") {
+		if msg := err.Error(); !strings.Contains(msg, "Config.Manifest.Shortcuts[0].URL") || strings.Contains(msg, "evil") || strings.Contains(msg, "%zz") {
 			t.Errorf("the error for %q is %q, want the field and no part of the URL", u, msg)
 		}
 	}

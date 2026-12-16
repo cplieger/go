@@ -10,7 +10,7 @@ This page lists every case `Build` refuses, for a developer reading one of its e
 - more than 32 entries, or two entries with one logical path, such as two module entries named `app`
 - an entry with no name, or a name that is not a lower-case letter followed by lower-case letters, digits and `_`, the identifier form `BUNDLE_URLS.<name>` reads
 - an entry whose file is not a regular file under `Src`, or is a symbolic link to a file outside `Src`, a style entry that is not a `.css` file, a module or classic entry that is, or an unknown kind
-- a `URL` on an entry that is not classic, a `URL` that is not `/<file>.js` with a file name of ASCII letters, digits, `-`, `.`, `_` and `~` not starting with `.`, or a `URL` that is, ignoring case, another entry's `URL` or logical path
+- a `URL` on an entry that is not classic, a `URL` that is not `/<file>.js` with a file name of ASCII letters, digits, `-`, `.`, `_` and `~` not starting with `.`, or a `URL` that is, ignoring case, another entry's `URL` or logical path. The first two errors name the entry and the rule, not the URL
 - a `Forbid` or `Allow` item that can match nothing, as [Forbid and Allow](configuration.md#forbid-and-allow) lists
 - `Precache` on an entry that is not classic or whose `URL` is not `/sw.js`
 - a `Define` value that is not JSON, or a `Define` of `BUNDLE_URLS` or `CP_BUILD`, or under either

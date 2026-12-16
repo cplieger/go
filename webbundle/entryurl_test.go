@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/cplieger/go/httpserver/v3"
@@ -118,29 +119,33 @@ func TestBuildRefusesEntryURL(t *testing.T) {
 	sw := func(url string) webbundle.Entry {
 		return webbundle.Entry{Name: "sw", Path: "src/sw.js", Kind: webbundle.Classic, URL: url}
 	}
+	// A URL that is not "/<file>.js" is refused by the rule, never echoed.
+	notAFile := []string{`classic entry "sw" has a URL that is not "/<file>.js"`}
 	cases := []struct {
-		name  string
-		extra []webbundle.Entry
-		want  []string
+		name    string
+		extra   []webbundle.Entry
+		want    []string
+		unnamed string // a part of the URL the error must not hold
 	}{
-		{name: "OnAModule", extra: []webbundle.Entry{{Name: "sw", Path: "src/sw.js", Kind: webbundle.Module, URL: "/sw.js"}}, want: []string{`"sw"`, "/sw.js", "classic"}},
-		{name: "OnAStyle", extra: []webbundle.Entry{{Name: "theme", Path: "src/app.css", Kind: webbundle.Style, URL: "/theme.js"}}, want: []string{`"theme"`, "/theme.js", "classic"}},
-		{name: "NoLeadingSlash", extra: []webbundle.Entry{sw("sw.js")}, want: []string{`"sw"`, `"sw.js"`}},
-		{name: "UnderAssets", extra: []webbundle.Entry{sw("/assets/sw.js")}, want: []string{"/assets/sw.js"}},
-		{name: "Nested", extra: []webbundle.Entry{sw("/a/sw.js")}, want: []string{"/a/sw.js"}},
-		{name: "NotJS", extra: []webbundle.Entry{sw("/sw.mjs")}, want: []string{"/sw.mjs"}},
-		{name: "Stylesheet", extra: []webbundle.Entry{sw("/sw.css")}, want: []string{"/sw.css"}},
-		{name: "Shell", extra: []webbundle.Entry{sw("/index.html")}, want: []string{"/index.html"}},
-		{name: "DotFile", extra: []webbundle.Entry{sw("/.sw.js")}, want: []string{"/.sw.js"}},
-		{name: "NoStem", extra: []webbundle.Entry{sw("/.js")}, want: []string{`"/.js"`}},
-		{name: "Root", extra: []webbundle.Entry{sw("/")}, want: []string{`"/"`}},
-		{name: "Query", extra: []webbundle.Entry{sw("/sw.js?v=1")}, want: []string{"/sw.js?v=1"}},
-		{name: "Fragment", extra: []webbundle.Entry{sw("/sw.js#a")}, want: []string{"/sw.js#a"}},
-		{name: "Space", extra: []webbundle.Entry{sw("/s w.js")}, want: []string{"/s w.js"}},
-		{name: "PercentEncoded", extra: []webbundle.Entry{sw("/s%20w.js")}, want: []string{"/s%20w.js"}},
-		{name: "NotASCII", extra: []webbundle.Entry{sw("/é.js")}, want: []string{"/é.js"}},
-		{name: "Backslash", extra: []webbundle.Entry{sw(`/a\sw.js`)}, want: []string{`a\\sw.js`}},
-		{name: "DoubleSlash", extra: []webbundle.Entry{sw("//sw.js")}, want: []string{"//sw.js"}},
+		{name: "OnAModule", extra: []webbundle.Entry{{Name: "sw", Path: "src/sw.js", Kind: webbundle.Module, URL: "/sw.js"}}, want: []string{`module entry "sw" has a URL;`, "classic"}, unnamed: "/sw.js"},
+		{name: "OnAStyle", extra: []webbundle.Entry{{Name: "theme", Path: "src/app.css", Kind: webbundle.Style, URL: "/theme.js"}}, want: []string{`style entry "theme" has a URL;`, "classic"}, unnamed: "/theme.js"},
+		{name: "NoLeadingSlash", extra: []webbundle.Entry{sw("sw.js")}, want: notAFile, unnamed: "sw.js"},
+		{name: "UnderAssets", extra: []webbundle.Entry{sw("/assets/sw.js")}, want: notAFile, unnamed: "/assets/sw.js"},
+		{name: "Nested", extra: []webbundle.Entry{sw("/a/sw.js")}, want: notAFile, unnamed: "/a/sw.js"},
+		{name: "NotJS", extra: []webbundle.Entry{sw("/sw.mjs")}, want: notAFile, unnamed: "/sw.mjs"},
+		{name: "Stylesheet", extra: []webbundle.Entry{sw("/sw.css")}, want: notAFile, unnamed: "/sw.css"},
+		{name: "Shell", extra: []webbundle.Entry{sw("/index.html")}, want: notAFile, unnamed: "/index.html"},
+		{name: "DotFile", extra: []webbundle.Entry{sw("/.sw.js")}, want: notAFile, unnamed: "/.sw.js"},
+		{name: "NoStem", extra: []webbundle.Entry{sw("/.js")}, want: notAFile, unnamed: `"/.js"`},
+		{name: "Root", extra: []webbundle.Entry{sw("/")}, want: notAFile, unnamed: `"/"`},
+		{name: "Query", extra: []webbundle.Entry{sw("/sw.js?v=1")}, want: notAFile, unnamed: "/sw.js?v=1"},
+		{name: "Fragment", extra: []webbundle.Entry{sw("/sw.js#a")}, want: notAFile, unnamed: "/sw.js#a"},
+		{name: "Space", extra: []webbundle.Entry{sw("/s w.js")}, want: notAFile, unnamed: "/s w.js"},
+		{name: "PercentEncoded", extra: []webbundle.Entry{sw("/s%20w.js")}, want: notAFile, unnamed: "%20"},
+		{name: "NotASCII", extra: []webbundle.Entry{sw("/é.js")}, want: notAFile, unnamed: "é"},
+		{name: "Backslash", extra: []webbundle.Entry{sw(`/a\sw.js`)}, want: notAFile, unnamed: `a\sw.js`},
+		{name: "DoubleSlash", extra: []webbundle.Entry{sw("//sw.js")}, want: notAFile, unnamed: "//sw.js"},
+		{name: "Pipe", extra: []webbundle.Entry{sw("/s|w.js")}, want: notAFile, unnamed: "s|w"},
 		{
 			name: "TwoURLsDifferingInCase",
 			extra: []webbundle.Entry{
@@ -163,6 +168,9 @@ func TestBuildRefusesEntryURL(t *testing.T) {
 			c := newFixture(t, files{"src/sw.js": "self.addEventListener(\"fetch\", () => {});\n"})
 			c.Entries = append(c.Entries, tc.extra...)
 			buildRefused(t, c, tc.want...)
+			if _, err := webbundle.Build(c); tc.unnamed != "" && strings.Contains(err.Error(), tc.unnamed) {
+				t.Errorf("Build error %q names the URL's %q", err, tc.unnamed)
+			}
 			outMissing(t, c.Out)
 		})
 	}

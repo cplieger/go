@@ -799,14 +799,24 @@ func TestBuildRefusesAnOutputEsbuildLinksUnescaped(t *testing.T) {
 		name  string
 		extra files
 		want  string
+		pipe  bool // Windows refuses a '|' in a file name
 	}{
 		{
 			name: "Chunk",
+			extra: files{
+				"src/app.ts":   "import(\"./la^zy\").then((m) => m.go());\n",
+				"src/la^zy.ts": "export function go() { console.log(\"lazy\"); }\n",
+			},
+			want: "assets/chunks/la^zy-",
+		},
+		{
+			name: "ChunkPipe",
 			extra: files{
 				"src/app.ts":   "import(\"./la|zy\").then((m) => m.go());\n",
 				"src/la|zy.ts": "export function go() { console.log(\"lazy\"); }\n",
 			},
 			want: "assets/chunks/la|zy-",
+			pipe: true,
 		},
 		{
 			name: "Asset",
@@ -819,9 +829,26 @@ func TestBuildRefusesAnOutputEsbuildLinksUnescaped(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
+			if tc.pipe && runtime.GOOS == "windows" {
+				t.Skip("Windows refuses a '|' in a file name")
+			}
 			c := newFixture(t, tc.extra)
 			buildRefused(t, c, tc.want, "rename its source file")
 			unbuilt(t, c.Out)
 		})
+	}
+}
+
+// TestBuildStyleTakesAStylesheetNamedWithACaret holds that BuildStyle,
+// which only returns the stylesheet's bytes, does not refuse its name.
+func TestBuildStyleTakesAStylesheetNamedWithACaret(t *testing.T) {
+	t.Parallel()
+	c := newFixture(t, files{"src/theme^dark.css": ".a { color: rgb(1 2 3); }\n"})
+	css, err := webbundle.BuildStyle(webbundle.Stylesheet{Src: c.Src, Path: "src/theme^dark.css"})
+	if err != nil {
+		t.Fatalf("BuildStyle: %v", err)
+	}
+	if !bytes.Contains(css, []byte("rgb(1 2 3)")) && !bytes.Contains(css, []byte("#010203")) {
+		t.Errorf("BuildStyle gave %q, want the stylesheet's rule", css)
 	}
 }

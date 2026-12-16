@@ -4,10 +4,10 @@ This page lists, newest first, what each breaking release of webbundle asks you 
 
 ## A `|` or `^` in a served path is escaped or refused
 
-`httpserver.CanonicalPaths` refuses a request path holding a raw `|` or `^`, which a browser sends as written. `Build` now writes a shortcut URL's `|` and `^` as `%7C` and `%5E` in its path, leaving its escapes, query and fragment as given, and counts the 512-byte limit on that written form. It refuses a chunk or an asset whose name holds either character, since esbuild links it unescaped. A refused shortcut URL's error names the field and the reason, without the URL.
+`httpserver.CanonicalPaths` refuses a request path holding a raw `|` or `^`, which a browser sends as written. `Build` now writes a shortcut URL's `|` and `^` as `%7C` and `%5E` in its path, leaving its escapes, query and fragment as given, and counts the 512-byte limit on that written form. It refuses a chunk or an asset whose name holds either character, since esbuild links it unescaped. A refused shortcut URL's error names the field and the reason, without the URL, and so does a classic entry's `URL` refused for its shape or for its entry's kind.
 
 1. If `Build` fails with `whose name holds a '|' or '^'`, rename the source file it names the chunk or asset of, and its imports or `url()`s.
-2. Search your bundle program's tests for a match on a shortcut URL error that holds the URL, such as `Shortcuts[0].URL "`, and match the field and reason instead.
+2. Search your bundle program's tests for a match on a shortcut or entry URL error that holds the URL, such as `Shortcuts[0].URL "` or `has URL "`, and match the field and reason instead, such as `has a URL that is not`.
 
 ## A refused source folder names its reason
 

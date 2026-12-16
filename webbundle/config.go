@@ -258,10 +258,10 @@ func checkEntryURLs(entries []Entry) error {
 			continue
 		}
 		if e.Kind != Classic {
-			return fmt.Errorf("webbundle: %s entry %q has URL %q; only a classic entry, a script with its whole closure, is written at a URL of its own", e.Kind, e.Name, e.URL)
+			return fmt.Errorf("webbundle: %s entry %q has a URL; only a classic entry, a script with its whole closure, is written at a URL of its own", e.Kind, e.Name)
 		}
 		if !rootScriptURL(e.URL) {
-			return fmt.Errorf("webbundle: classic entry %q has URL %q; a URL is \"/<file>.js\" at the root, the file name of ASCII letters, digits, '-', '.', '_' and '~', not starting with '.'", e.Name, e.URL)
+			return fmt.Errorf("webbundle: classic entry %q has a URL that is not \"/<file>.js\" at the root, the file name of ASCII letters, digits, '-', '.', '_' and '~', not starting with '.'", e.Name)
 		}
 		key := strings.ToLower(e.URL)
 		if other, ok := taken[key]; ok && key != strings.ToLower(logicalPath(&e)) {
