@@ -4,7 +4,7 @@ This page lists, newest first, each change of health that asks you to make an ed
 
 ## Status lines of overlapping calls can arrive out of order
 
-The Status now writes its `health state changed` lines, and the marker's, after it releases its lock, so a blocked log write no longer holds back a verdict. When two calls overlap, their lines can reach the log in either order. Where an alert or a script takes the newest `health state changed` line by arrival as the current verdict, make these edits:
+The Status now writes its `health state changed` lines, and the marker's, after it releases its lock. A blocked log write now delays only the call that writes it. The new verdict is already published, and readers and other goroutines are not held back. When two calls overlap, their lines can reach the log in either order. Where an alert or a script takes the newest `health state changed` line by arrival as the current verdict, make these edits:
 
 1. For the current verdict, query `/healthz` served by `CheckHandler` over the Status. Do not read it from the marker file: in degraded mode, or after a failed removal, the marker reads healthy while the verdict is not.
 2. For the history of changes, use a handler that writes each record's own time, as `slog.NewJSONHandler` and `slog.NewTextHandler` do in `time`. The default logger before `slog.SetDefault` stamps a line when it writes it, so its times follow arrival.

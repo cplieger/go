@@ -211,8 +211,8 @@ func (l *Loops) Run(ctx context.Context) error {
 // set reads every loop and Also signal, records the Status's verdict, logs
 // each loop that stalled or resumed since the last read, and then writes the
 // Status's own lines, so a log write that blocks never holds this tick's
-// verdict back. stalled[i] is when loop i was first read stale, zero while it holds
-// its lease.
+// verdict back. stalled[i] is when loop i was first read stale, zero while
+// it holds its lease.
 func (l *Loops) set(loops []*Loop, stalled []time.Time) {
 	ok := true
 	var events []loopEvent
