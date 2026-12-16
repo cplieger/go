@@ -2,6 +2,14 @@
 
 This page lists, newest first, what each breaking change of httpserver changed and the edits a consumer makes for it. To find the steps between your pin and the new one, run `git diff httpserver/<your version>..httpserver/<new version> -- httpserver/docs/migrating.md` in a clone of cplieger/go, such as `git diff httpserver/v3.0.0-dev.39..httpserver/v3.0.0-dev.42 -- httpserver/docs/migrating.md`, and do the edits it adds oldest first. The move from v1 is the README's [Moving from v1](../README.md#moving-from-v1) list.
 
+## WithDirectHosts replaces WithIPLiteralHosts
+
+`WithDirectHosts(true)` admits a `Host` that is an IP address, as `WithIPLiteralHosts(true)` did, and also the name `localhost`. These are the names a client uses to reach a listener directly rather than by a configured name, and the product ports' policy from `NewAuthorities` already admitted both. `WithIPLiteralHosts` is gone, and a policy that turned it on now admits `localhost` too. One edit:
+
+1. Rename every `WithIPLiteralHosts(...)` call to `WithDirectHosts(...)`.
+
+A `localhost` entry you list beside an option that is always on is now redundant, and you can drop it.
+
 ## OutagePage names each file by its setting and draws no command
 
 The outage page goes to any browser before anyone signs in, so it no longer draws a file's path or the commands that recover it. `OutageFile.Name` is now `OutageFile.Setting`, which must be a setting name such as `ACCOUNTS_PATH` (an upper-case letter, then upper-case letters, digits or `_`). `OutageConfig.Commands` and the `OutageCommand` type are gone, and the closing line now sends the operator to the server log. A refusal names a file by its position, `outage file 2`, where it quoted the file. Edits:

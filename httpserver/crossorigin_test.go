@@ -294,7 +294,8 @@ func TestCrossOriginHostsAdmitsSelfOrigin(t *testing.T) {
 		{"default port", "http://terminal.lan/api", []string{"terminal.lan"}, nil, nil, []string{"Origin", "http://terminal.lan:80"}},
 		{"https request", "https://192.168.1.10:8443/api", []string{"192.168.1.10"}, nil, nil, []string{"Origin", "https://192.168.1.10:8443"}},
 		{"IPv6 address", "http://[2001:db8::10]:8080/api", []string{"[2001:db8::10]"}, nil, nil, []string{"Origin", "http://[2001:db8::10]:8080"}},
-		{"IP literal the policy admits", "http://192.168.1.20:8080/api", []string{"terminal.lan"}, []httpserver.HostAllowlistOption{httpserver.WithIPLiteralHosts(true)}, nil, []string{"Origin", "http://192.168.1.20:8080"}},
+		{"IP literal the policy admits", "http://192.168.1.20:8080/api", []string{"terminal.lan"}, []httpserver.HostAllowlistOption{httpserver.WithDirectHosts(true)}, nil, []string{"Origin", "http://192.168.1.20:8080"}},
+		{"localhost the policy admits", "http://localhost:8080/api", []string{"terminal.lan"}, []httpserver.HostAllowlistOption{httpserver.WithDirectHosts(true)}, nil, []string{"Origin", "http://localhost:8080"}},
 		{"exact Origins entry", "http://192.168.1.10:8080/api", []string{"192.168.1.10"}, nil, []string{"https://terminal.example"}, []string{"Origin", "https://terminal.example"}},
 		{"same-origin", "http://192.168.1.10:8080/api", []string{"192.168.1.10"}, nil, nil, []string{"Sec-Fetch-Site", "same-origin"}},
 	}
@@ -319,6 +320,7 @@ func TestCrossOriginHostsRefusesOtherOrigin(t *testing.T) {
 	}{
 		{"rebound name", "http://evil.example:8080/api", []string{"Origin", "http://evil.example:8080"}},
 		{"unlisted address", "http://192.168.1.20:8080/api", []string{"Origin", "http://192.168.1.20:8080"}},
+		{"localhost without the option", "http://localhost:8080/api", []string{"Origin", "http://localhost:8080"}},
 		{"https Origin to a plain request", self + "/api", []string{"Origin", "https://192.168.1.10:8080"}},
 		{"http Origin to a TLS request", "https://192.168.1.10:8080/api", []string{"Origin", self}},
 		{"another port", self + "/api", []string{"Origin", "http://192.168.1.10:9090"}},
