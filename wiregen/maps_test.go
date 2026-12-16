@@ -218,13 +218,13 @@ func TestMapType_Refusals(t *testing.T) {
 		}, pkg + ".ByPrefixed: map key " + pkg + ".Prefixed is written as its string but read through UnmarshalText, which reads MarshalText's form, and a request carries it"},
 		{"a field read only from a JSON string", func(r *testRegistry) {
 			r.Table.Endpoints[0].Request = typ[maps.HasLevel]()
-		}, pkg + ".HasLevel.Level: " + pkg + ".Level has a pointer UnmarshalText and no UnmarshalJSON, so encoding/json reads it only from a JSON string, through a method that need not read the form it writes, and a request carries it"},
+		}, pkg + ".HasLevel.Level: " + pkg + ".Level reads through UnmarshalText alone, so encoding/json reads it only from a JSON string, through a method that need not read the form it writes, and a request carries it"},
 		{"a base64 field read through UnmarshalText", func(r *testRegistry) {
 			r.Table.Endpoints[0].Request = typ[maps.HasBlob]()
-		}, pkg + ".HasBlob.Blob: " + pkg + ".Blob has a pointer UnmarshalText and no UnmarshalJSON"},
+		}, pkg + ".HasBlob.Blob: " + pkg + ".Blob reads through UnmarshalText alone"},
 		{"a map body read only from a JSON string", func(r *testRegistry) {
 			r.Table.Endpoints[0].Request = typ[maps.TextMap]()
-		}, pkg + ".TextMap: " + pkg + ".TextMap has a pointer UnmarshalText and no UnmarshalJSON, so encoding/json reads it only from a JSON string, through a method that need not read the form it writes, and a request carries it"},
+		}, pkg + ".TextMap: " + pkg + ".TextMap reads through UnmarshalText alone, so encoding/json reads it only from a JSON string, through a method that need not read the form it writes, and a request carries it"},
 		{"a decimal key read through a pointer UnmarshalText", func(r *testRegistry) {
 			r.Table.Endpoints[0].Request = typ[maps.ByPtrID]()
 		}, pkg + ".ByPtrID: map key " + pkg + ".PtrID is written as a decimal integer but read through UnmarshalText, which need not accept it, and a request carries it"},

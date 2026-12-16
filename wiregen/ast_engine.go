@@ -939,7 +939,7 @@ func (e *astEngine) resolveMember(st *types.Struct, m httpwire.JSONMember, pkg *
 	fi := e.resolveNamedField(f, m, st.Tag(leaf), pkg, allPkgs)
 	fi.ViaEmbedPtr = m.ViaPointer
 	if p, ok := types.Unalias(f.Type()).(*types.Pointer); ok && f.Anonymous() && !f.Exported() {
-		fi.Refusals = append(fi.Refusals, "is the embedded pointer to unexported "+p.Elem().String()+", which encoding/json cannot allocate to decode into; export the type or embed it by value")
+		fi.InRefusals = append(fi.InRefusals, "is the embedded pointer to unexported "+p.Elem().String()+", which encoding/json cannot allocate to decode into; export the type or embed it by value")
 	}
 	for _, em := range slices.Backward(embeds) {
 		_, viaPtr := types.Unalias(em.f.Type()).(*types.Pointer)
@@ -982,7 +982,7 @@ func (e *astEngine) jsonFields(t types.Type) []httpwire.JSONField[types.Type] {
 		if _, isStruct := target.Underlying().(*types.Struct); isStruct && (jf.Kind != reflect.Pointer || unnamed) {
 			jf.Struct = e.typeKey(target)
 		}
-		jf.Marshals, jf.Unmarshals = marshalCodec(target) != codecPlain, unmarshals(target)
+		jf.Codecs = jsonCodecs(target)
 		if embedOption(st.Tag(i)) {
 			e.refuseOnce(t.String() + "." + f.Name() + ": " + embedOptionWhy)
 		}
@@ -1056,9 +1056,9 @@ func promote(p *fieldInfo, f *types.Var, embType types.Type, viaPtr, tagged bool
 
 // resolveNamedField plans field f as member m, under its struct tag.
 func (e *astEngine) resolveNamedField(f *types.Var, m httpwire.JSONMember, tag string, pkg *packages.Package, allPkgs map[string]*packages.Package) fieldInfo {
-	quoted := m.Quoted
+	quoted := m.QuotedOn(httpwire.SideWrite)
 	fi := e.resolveFieldType(f.Type())
-	if m.Quoted != m.ReadQuoted {
+	if quoted != m.QuotedOn(httpwire.SideRead) {
 		fi.InRefusals = append(fi.InRefusals, "has a marshaler or an unmarshaler without the other, so encoding/json applies its ,string option on one side only")
 	}
 	fi.WireName = m.Name
@@ -1164,13 +1164,6 @@ var quotedPatterns = map[wireKind]string{
 	kindInt:    httpwire.PatternJSONInt,
 	kindUint:   httpwire.PatternJSONUint,
 	kindBool:   httpwire.PatternJSONBool,
-}
-
-// unmarshals reports whether a pointer to t has an UnmarshalJSON or
-// UnmarshalText method, httpwire's JSONField.Unmarshals.
-func unmarshals(t types.Type) bool {
-	ptr := types.NewPointer(t)
-	return types.Implements(ptr, jsonUnmarshaler) || types.Implements(ptr, textUnmarshaler)
 }
 
 // refuseOnce adds refusal r, unless an earlier struct read already has.
@@ -1391,15 +1384,15 @@ func (e *astEngine) applyBounds(t *types.Named, fullName string, fi *fieldInfo) 
 // *t (json.Unmarshaler, or encoding.TextUnmarshaler for text), and a plain
 // shape needs a decoder that is not text-only (textOnlyDecoder).
 func (fi *fieldInfo) needDecoder(t types.Type) {
-	ptr := types.NewPointer(t)
+	read := jsonCodecs(t).Read
 	switch marshalCodec(t) {
 	case codecJSON:
-		if !types.Implements(ptr, jsonUnmarshaler) {
-			fi.InRefusals = append(fi.InRefusals, t.String()+" implements json.Marshaler but not json.Unmarshaler, so encoding/json cannot decode it")
+		if read != httpwire.CodecJSON {
+			fi.InRefusals = append(fi.InRefusals, t.String()+" implements json.Marshaler or json/v2's MarshalerTo but neither json.Unmarshaler nor json/v2's UnmarshalerFrom, so encoding/json cannot decode it")
 		}
 	case codecText:
-		if !types.Implements(ptr, jsonUnmarshaler) && !types.Implements(ptr, textUnmarshaler) {
-			fi.InRefusals = append(fi.InRefusals, t.String()+" implements encoding.TextMarshaler but not encoding.TextUnmarshaler, so encoding/json cannot decode it")
+		if read == httpwire.CodecKind {
+			fi.InRefusals = append(fi.InRefusals, t.String()+" implements encoding.TextMarshaler or encoding.TextAppender but no unmarshaler, so encoding/json cannot decode it")
 		}
 	case codecPlain:
 		if why := textOnlyDecoder(t); why != "" {
@@ -1416,12 +1409,11 @@ func (fi *fieldInfo) needDecoder(t types.Type) {
 // a string that string, if any, holds base64 or decimal text the method need
 // not read.
 func textOnlyDecoder(t types.Type) string {
-	ptr := types.NewPointer(t)
 	b, basic := t.Underlying().(*types.Basic)
-	if !types.Implements(ptr, textUnmarshaler) || types.Implements(ptr, jsonUnmarshaler) || (basic && b.Info()&types.IsString != 0) {
+	if jsonCodecs(t).Read != httpwire.CodecText || (basic && b.Info()&types.IsString != 0) {
 		return ""
 	}
-	return t.String() + " has a pointer UnmarshalText and no UnmarshalJSON, so encoding/json reads it only from a JSON string, through a method that need not read the form it writes"
+	return t.String() + " reads through UnmarshalText alone, so encoding/json reads it only from a JSON string, through a method that need not read the form it writes"
 }
 
 // stdlibWireType resolves the standard-library types encoding/json encodes
@@ -1457,19 +1449,19 @@ type codec uint8
 
 const (
 	codecPlain   codec = iota
-	codecText          // a value-receiver MarshalText: a JSON string
-	codecJSON          // MarshalJSON on either receiver: any shape
-	codecPtrText       // MarshalText on the pointer receiver only
+	codecText          // a value-receiver AppendText or MarshalText: a JSON string
+	codecJSON          // MarshalJSONTo or MarshalJSON on either receiver: any shape
+	codecPtrText       // AppendText or MarshalText on the pointer receiver only
 )
 
 func (c codec) why() string {
 	switch c {
 	case codecText:
-		return "implements encoding.TextMarshaler, so encoding/json writes it as a string, not its fields"
+		return "implements encoding.TextMarshaler or encoding.TextAppender, so encoding/json writes it as a string, not its fields"
 	case codecJSON:
-		return "implements json.Marshaler, so encoding/json writes its MarshalJSON output, whose shape is unchecked"
+		return "implements json.Marshaler or json/v2's MarshalerTo, so encoding/json writes that method's output, whose shape is unchecked"
 	case codecPtrText:
-		return "has a pointer-receiver MarshalText, which encoding/json calls only for addressable values, so one field encodes two ways"
+		return "has a pointer-receiver MarshalText or AppendText, which encoding/json calls only for addressable values, so one field encodes two ways"
 	case codecPlain:
 		return ""
 	}
@@ -1488,6 +1480,16 @@ func marshalerIface(name string) *types.Interface {
 	return types.NewInterfaceType([]*types.Func{types.NewFunc(token.NoPos, nil, name, sig)}, nil).Complete()
 }
 
+// appenderIface is encoding.TextAppender's interface, one
+// `AppendText([]byte) ([]byte, error)` method.
+func appenderIface() *types.Interface {
+	bytes := types.NewSlice(types.Typ[types.Byte])
+	params := types.NewTuple(types.NewVar(token.NoPos, nil, "", bytes))
+	results := types.NewTuple(types.NewVar(token.NoPos, nil, "", bytes), types.NewVar(token.NoPos, nil, "", types.Universe.Lookup("error").Type()))
+	sig := types.NewSignatureType(nil, nil, nil, params, results, false)
+	return types.NewInterfaceType([]*types.Func{types.NewFunc(token.NoPos, nil, "AppendText", sig)}, nil).Complete()
+}
+
 // unmarshalerIface is the interface of one `name([]byte) error` method,
 // which json.Unmarshaler and encoding.TextUnmarshaler each are.
 func unmarshalerIface(name string) *types.Interface {
@@ -1500,24 +1502,80 @@ func unmarshalerIface(name string) *types.Interface {
 var (
 	jsonMarshaler   = marshalerIface("MarshalJSON")
 	textMarshaler   = marshalerIface("MarshalText")
+	textAppender    = appenderIface()
 	jsonUnmarshaler = unmarshalerIface("UnmarshalJSON")
 	textUnmarshaler = unmarshalerIface("UnmarshalText")
 )
 
-// marshalCodec classifies t by encoding/json's marshaler precedence
-// (newTypeEncoder): json.Marshaler on the value or pointer receiver first,
-// then encoding.TextMarshaler. Promoted methods count, as they do there.
+// marshalCodec is the plan httpwire's write codec for t gives: its own
+// JSON form (on either receiver), a text form a value-receiver method
+// writes, a text form only an addressable value gets, or its plain shape.
 func marshalCodec(t types.Type) codec {
-	ptr := types.NewPointer(t)
+	c := jsonCodecs(t)
 	switch {
-	case types.Implements(t, jsonMarshaler) || types.Implements(ptr, jsonMarshaler):
+	case c.Write == httpwire.CodecJSON:
 		return codecJSON
-	case types.Implements(t, textMarshaler):
-		return codecText
-	case types.Implements(ptr, textMarshaler):
+	case c.WriteNeedsAddress:
 		return codecPtrText
+	case c.Write == httpwire.CodecText:
+		return codecText
 	}
 	return codecPlain
+}
+
+// jsonCodecs is httpwire.ClassifyJSON's answer for t, read from t's and
+// *t's method sets with each method's standard signature; promoted methods
+// count, as they do for encoding/json.
+func jsonCodecs(t types.Type) httpwire.JSONCodecs {
+	t = types.Unalias(t)
+	var pkgPath, name string
+	if n, ok := t.(*types.Named); ok && n.Obj().Pkg() != nil {
+		pkgPath, name = n.Obj().Pkg().Path(), n.Obj().Name()
+	}
+	ptr := types.NewPointer(t)
+	return httpwire.ClassifyJSON(pkgPath, name, func(m httpwire.JSONMethod) (onValue, onPointer bool) {
+		if iface, ok := jsonMethodIfaces[m]; ok {
+			return types.Implements(t, iface), types.Implements(ptr, iface)
+		}
+		param := jsontextParams[m]
+		return hasStreamMethod(t, string(m), param), hasStreamMethod(ptr, string(m), param)
+	})
+}
+
+// jsonMethodIfaces is the interface of each byte-slice method; the stream
+// methods name jsontext's types, matched by hasStreamMethod.
+var jsonMethodIfaces = map[httpwire.JSONMethod]*types.Interface{
+	httpwire.MethodMarshalJSON:   jsonMarshaler,
+	httpwire.MethodAppendText:    textAppender,
+	httpwire.MethodMarshalText:   textMarshaler,
+	httpwire.MethodUnmarshalJSON: jsonUnmarshaler,
+	httpwire.MethodUnmarshalText: textUnmarshaler,
+}
+
+// jsontextParams is the jsontext type each stream method takes a pointer
+// to.
+var jsontextParams = map[httpwire.JSONMethod]string{
+	httpwire.MethodMarshalJSONTo:     "Encoder",
+	httpwire.MethodUnmarshalJSONFrom: "Decoder",
+}
+
+// hasStreamMethod reports whether t's method set has the method name of
+// signature func(*jsontext.<param>) error.
+func hasStreamMethod(t types.Type, name, param string) bool {
+	sel := types.NewMethodSet(t).Lookup(nil, name)
+	if sel == nil {
+		return false
+	}
+	sig, _ := sel.Type().(*types.Signature)
+	if sig == nil || sig.Params().Len() != 1 || sig.Results().Len() != 1 || !types.Identical(types.Unalias(sig.Results().At(0).Type()), types.Universe.Lookup("error").Type()) {
+		return false
+	}
+	p, ok := types.Unalias(sig.Params().At(0).Type()).(*types.Pointer)
+	if !ok {
+		return false
+	}
+	n, ok := types.Unalias(p.Elem()).(*types.Named)
+	return ok && n.Obj().Pkg() != nil && n.Obj().Pkg().Path() == "encoding/json/jsontext" && n.Obj().Name() == param
 }
 
 // A slice of a uint8 kind without a marshaler is base64 text, as in

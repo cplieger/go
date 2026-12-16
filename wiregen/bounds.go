@@ -271,8 +271,7 @@ func setMembersRefusal(t *types.Named) string {
 		return ""
 	}
 	elem := st.Elem()
-	if marshalCodec(elem) != codecPlain || types.Implements(types.NewPointer(elem), textUnmarshaler) ||
-		types.Implements(types.NewPointer(elem), jsonUnmarshaler) {
+	if c := jsonCodecs(elem); c.Write != httpwire.CodecKind || c.Read != httpwire.CodecKind {
 		return why
 	}
 	b, ok := elem.Underlying().(*types.Basic)

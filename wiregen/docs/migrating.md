@@ -2,6 +2,18 @@
 
 Each breaking release of wiregen v3 lists here what to change before upgrading to it, newest first, in three parts: your source, the wire, and stored state. An additive release lists what it lets you do. To see the steps between two pins, run `git diff wiregen/v3.0.0-dev.<old>..wiregen/v3.0.0-dev.<new> -- wiregen/docs/migrating.md`.
 
+## wiregen reads the json/v2 and TextAppender methods
+
+Take httpwire's own steps for this change, "An answer is checked as encoding/json writes it" in its `docs/migrating.md`, first.
+
+### Source
+
+1. A type with `MarshalJSONTo` is refused where a `MarshalJSON` one is, since `encoding/json` writes that method's output, whose shape is unchecked; a pointer-receiver `AppendText` is refused as a pointer-receiver `MarshalText` is. Drop the method.
+
+### Client
+
+1. A type that writes its text through `AppendText` alone is a string, as `encoding/json` writes it, where it was planned by its kind. A type that reads through `UnmarshalJSONFrom` counts as one that decodes itself.
+
 ## A request sends a member an embedded pointer promotes
 
 Take httpwire's own steps for this change, "The binder reads every member encoding/json writes" in its `docs/migrating.md`, first.

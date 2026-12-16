@@ -633,7 +633,7 @@ func checkPresence(u *Union, v string, ct reflect.Type, members map[string]httpw
 		}
 		mt, ot := memberType(ct, m), memberType(u.Type.rt, o)
 		switch {
-		case m.Quoted != o.Quoted || m.ReadQuoted != o.ReadQuoted:
+		case m.QuotedOn(httpwire.SideWrite) != o.QuotedOn(httpwire.SideWrite) || m.QuotedOn(httpwire.SideRead) != o.QuotedOn(httpwire.SideRead):
 			return fmt.Errorf("case %q member %q is %s in %v but %s in %v", v, name, quoting(o), u.Type.rt, quoting(m), ct)
 		case slices.Contains(required, name):
 			if !requiredMember(m) {
@@ -674,12 +674,13 @@ func memberType(t reflect.Type, m httpwire.JSONMember) reflect.Type {
 }
 
 func quoting(m httpwire.JSONMember) string {
+	write, read := m.QuotedOn(httpwire.SideWrite), m.QuotedOn(httpwire.SideRead)
 	switch {
-	case m.Quoted && m.ReadQuoted:
+	case write && read:
 		return "quoted by ,string"
-	case m.Quoted:
+	case write:
 		return "quoted by ,string when written"
-	case m.ReadQuoted:
+	case read:
 		return "quoted by ,string when read"
 	default:
 		return "unquoted"

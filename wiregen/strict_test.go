@@ -3,6 +3,7 @@ package wiregen_test
 import (
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -240,5 +241,30 @@ func TestStrictEnumCodecs(t *testing.T) {
 				t.Errorf("Generate = %v, want the enum refused for its marshaler", err)
 			}
 		})
+	}
+}
+
+// Generate reads the methods the default Go 1.27 encoding/json writes
+// through: an AppendText type is a string, and a MarshalJSONTo type writes
+// a form of its own, refused like a MarshalJSON one.
+func TestStrictReadsTheJSONV2Writers(t *testing.T) {
+	err := generateErr(t, strictReg(nil, wiregen.TypeRef[strict.V2Methods]()))
+	wantRefusals(t, err, "V2Methods.Streamed")
+	if err != nil && !strings.Contains(err.Error(), "MarshalerTo") {
+		t.Errorf("the MarshalJSONTo refusal does not name the method:\n%v", err)
+	}
+	if err != nil && strings.Contains(err.Error(), "V2Methods.Appended") {
+		t.Errorf("the AppendText field is refused:\n%v", err)
+	}
+	dir := t.TempDir()
+	if err := strictReg(nil, wiregen.TypeRef[strict.HoldsAppended]()).generate(t.Context(), dir); err != nil {
+		t.Fatal(err)
+	}
+	ts, err := os.ReadFile(filepath.Join(dir, "types.gen.ts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(ts), "appended: string") {
+		t.Errorf("types.gen.ts does not plan the AppendText field as a string:\n%s", ts)
 	}
 }

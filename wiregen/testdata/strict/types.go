@@ -223,3 +223,27 @@ func (Loud) Values() []string {
 
 // Values lists Coded's members.
 func (Coded) Values() []string { return []string{"one"} }
+
+// Appended writes its text through AppendText alone, which encoding/json
+// calls before MarshalText.
+type Appended int
+
+// AppendText implements encoding.TextAppender.
+func (a Appended) AppendText(b []byte) ([]byte, error) { return fmt.Appendf(b, "a%d", int(a)), nil }
+
+// Streamed writes its own form through MarshalJSONTo alone.
+type Streamed int32
+
+// MarshalJSONTo implements json/v2's MarshalerTo.
+func (s Streamed) MarshalJSONTo(e *jsontext.Encoder) error { return e.WriteToken(jsontext.String("s")) }
+
+// V2Methods holds a field of each json/v2 and TextAppender writer.
+type V2Methods struct {
+	Appended Appended `json:"appended"`
+	Streamed Streamed `json:"streamed"`
+}
+
+// HoldsAppended holds an AppendText type alone, which generates.
+type HoldsAppended struct {
+	Appended Appended `json:"appended"`
+}
