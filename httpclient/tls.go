@@ -12,15 +12,15 @@ import (
 	"github.com/cplieger/go/filesafe"
 )
 
-// ErrNoCertsInPEM is returned by CertPool, CATransport and ReadCAFile when
-// the PEM data holds no certificate that parses, so an empty or broken CA file
-// fails at once instead of yielding a pool that refuses every host.
+// ErrNoCertsInPEM reports PEM data holding no certificate that parses.
 var ErrNoCertsInPEM = errors.New("httpclient: no PEM-encoded certificates found")
 
-// CertPool returns a pool trusting only the CA certificates in pem, with no
-// other anchor, for a tls.Config of your own, such as one that presents a
-// client certificate. It returns ErrNoCertsInPEM when pem yields no
-// certificate. CATransport uses the same pool.
+// CertPool returns a fresh pool holding the certificates in pem that parse,
+// skipping a block that does not, with no other anchor, for a tls.Config of
+// your own, such as one that presents a client certificate. With none it
+// returns a nil pool and ErrNoCertsInPEM: check the error before setting
+// RootCAs, since a nil RootCAs trusts the system roots. CATransport uses the
+// same pool.
 func CertPool(pem []byte) (*x509.CertPool, error) {
 	pool := x509.NewCertPool()
 	if !pool.AppendCertsFromPEM(pem) {

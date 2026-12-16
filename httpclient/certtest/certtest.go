@@ -31,7 +31,7 @@ import (
 )
 
 // SelfSignedCA generates a throwaway self-signed CA certificate and returns it
-// PEM-encoded. Use it to build an httpclient.CertPool or CATransport in
+// PEM-encoded. Pass it to httpclient.CertPool or httpclient.CATransport in
 // tests without touching disk or the system trust store. A fresh key is
 // generated on every call, so certificates from separate calls are distinct and
 // mutually untrusted (handy for asserting that a pin is actually enforced). It
