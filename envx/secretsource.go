@@ -35,16 +35,18 @@ func secretFileKey(key Key) Key {
 	return key + "_FILE"
 }
 
-// SecretSource reports which channel a secret value came from.
+// SecretSource reports which channel a secret call read: the one its value
+// came from, or on a failure the one that failed.
 type SecretSource string
 
 // The secret delivery channels SecretWithSource distinguishes.
 const (
-	// SecretSourceNone means no value was found in either channel.
+	// SecretSourceNone means no channel was read: both variables are unset.
 	SecretSourceNone SecretSource = "none"
-	// SecretSourceEnv means the value came from KEY itself.
+	// SecretSourceEnv means KEY itself was read, KEY_FILE being unset.
 	SecretSourceEnv SecretSource = "env"
-	// SecretSourceFile means the value came from the file named by KEY_FILE.
+	// SecretSourceFile means the file KEY_FILE names was read, or KEY_FILE was
+	// refused.
 	SecretSourceFile SecretSource = "file"
 )
 
@@ -85,11 +87,12 @@ type SecretOption struct {
 
 // FileOnly reads the secret from KEY_FILE alone, for a secret that must not
 // sit in the environment, where docker inspect and every child process see
-// it. A set KEY fails the call with an error naming KEY and telling the
-// operator to use KEY_FILE, since an operator who set it believes it is in
-// effect. Both variables unset is, from Secret, a *MissingError whose Key is
-// KEY_FILE, and from OptionalSecret, absence; an empty KEY beside an unset
-// KEY_FILE is ErrBlankSecret.
+// it. The checks run in this order: a non-empty KEY fails the call with an
+// error naming KEY and telling the operator to use KEY_FILE, since an
+// operator who set it believes it is in effect; then a set KEY_FILE decides,
+// so an empty KEY beside it is ignored with a warning; then an empty KEY is
+// ErrBlankSecret. Both variables unset is, from Secret, a *MissingError whose
+// Key is KEY_FILE, and from OptionalSecret, absence.
 func FileOnly() SecretOption {
 	return SecretOption{fileOnly: true}
 }
@@ -133,7 +136,7 @@ func (s Source) readSecret(r secretRead, required bool) (value masked.Secret, so
 		return masked.Secret{}, SecretSourceNone, false, errors.New("secret from " + string(r.fileKey()) + ": " + string(r.key) +
 			" is set, but this secret is read from " + string(r.fileKey()) + " only; unset " + string(r.key) + " and use " + string(r.fileKey()))
 	}
-	if v != "" && path != "" {
+	if keySet && pathSet {
 		warnKeyIgnored(r.key)
 	}
 	switch {
@@ -152,7 +155,8 @@ func (s Source) readSecret(r secretRead, required bool) (value masked.Secret, so
 
 // fromEnv answers r from KEY's value v, KEY being set and KEY_FILE absent. A
 // KEY with no visible character, the empty string included, is
-// ErrBlankSecret, never absence, with one text for every secret call.
+// ErrBlankSecret, never absence. The text depends on FileOnly alone, so
+// Secret, SecretWithSource and OptionalSecret answer the same error.
 func (r secretRead) fromEnv(v string) (masked.Secret, SecretSource, bool, error) {
 	switch {
 	case r.fileOnly: // v is empty: readSecret refused any other KEY first

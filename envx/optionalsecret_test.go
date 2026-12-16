@@ -45,6 +45,7 @@ func TestOptionalSecret_outcomes(t *testing.T) {
 		{name: "FileOnly: KEY_FILE empty", env: map[string]string{"ENVX_OPT_FILE": ""}, opts: fileOnly, want: want{err: ErrBlankSecretFilePath}},
 		{name: "FileOnly: KEY_FILE a space", env: map[string]string{"ENVX_OPT_FILE": " "}, opts: fileOnly, want: want{err: ErrBlankSecretFilePath}},
 		{name: "FileOnly: KEY_FILE names a missing file", env: map[string]string{"ENVX_OPT_FILE": "nope"}, opts: fileOnly, want: want{err: ErrSecretFileUnreadable}},
+		{name: "FileOnly: KEY_FILE a rejected path", env: map[string]string{"ENVX_OPT_FILE": "../token"}, opts: fileOnly, want: want{err: ErrSecretFilePathRejected}},
 		{name: "FileOnly: KEY empty, KEY_FILE names a secret", env: map[string]string{"ENVX_OPT": "", "ENVX_OPT_FILE": "token"}, opts: fileOnly, want: want{value: "s3cret", ok: true}},
 	}
 	for _, tc := range cases {
