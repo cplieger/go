@@ -42,7 +42,9 @@ func WithStaticCacheControl(fn func(assetPath string) string) StaticOption {
 // then hashes no file. A named file answers its tag and its gzip body the tag
 // plus "-gz"; an unnamed file is served with no ETag, Cache-Control or gzip
 // body. A nil map names no file. StaticHandler refuses a path naming no file
-// and a tag that is not a strong entity-tag (RFC 9110 section 8.8.3).
+// and a tag that is not a strong entity-tag (RFC 9110 section 8.8.3), naming
+// the refused entry by its place among the map's paths in sorted order, from
+// 1, never its path or tag.
 func WithStaticETags(tags map[string]string) StaticOption {
 	return func(c *staticConfig) {
 		c.tags = maps.Clone(tags)
@@ -136,12 +138,18 @@ type staticFile struct {
 func buildStaticFiles(fsys fs.FS, c *staticConfig) (map[string]staticFile, error) {
 	files := make(map[string]staticFile)
 	err := fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, walkErr error) error {
-		if walkErr != nil || d.IsDir() {
-			return walkErr
+		if walkErr != nil {
+			return fsError("httpserver: StaticHandler cannot list its tree", walkErr)
+		}
+		if d.IsDir() {
+			return nil
 		}
 		f, err := readStaticFile(fsys, p, c)
 		files[p] = f
-		return err
+		if err != nil {
+			return fsError("httpserver: StaticHandler cannot read a file in its tree", err)
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, err
@@ -174,12 +182,12 @@ func readStaticFile(fsys fs.FS, p string, c *staticConfig) (staticFile, error) {
 }
 
 func checkStaticTags(files map[string]staticFile, tags map[string]string) error {
-	for _, p := range slices.Sorted(maps.Keys(tags)) {
+	for i, p := range slices.Sorted(maps.Keys(tags)) {
 		if _, ok := files[p]; !ok {
-			return fmt.Errorf("httpserver: WithStaticETags names %q, which is no file in the tree", p)
+			return fmt.Errorf("httpserver: WithStaticETags entry %d in path order names no file in the tree", i+1)
 		}
 		if !strongEntityTag(tags[p]) {
-			return fmt.Errorf("httpserver: WithStaticETags tag %q for %q is not a quoted strong entity-tag", tags[p], p)
+			return fmt.Errorf("httpserver: WithStaticETags entry %d in path order: its tag is not a quoted strong entity-tag", i+1)
 		}
 	}
 	return nil
@@ -226,8 +234,8 @@ func gzipETag(etag string) string {
 }
 
 // serveGzip writes the precompressed representation of an asset and reports
-// true when it handled the response. It returns false — leaving the caller to
-// fall back to the identity http.FileServer — for Range requests, non-GET/HEAD
+// true when it handled the response. It returns false, leaving the caller to
+// fall back to the identity http.FileServer, for Range requests, non-GET/HEAD
 // methods, or clients that do not offer gzip.
 func serveGzip(w http.ResponseWriter, r *http.Request, etag string, gz gzAsset) bool {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {

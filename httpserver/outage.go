@@ -217,7 +217,7 @@ func outageStyle(b Bundle, style string) (string, error) {
 			}
 		}
 	}
-	return "", fmt.Errorf("httpserver: %s builds no style entry %q for the outage page", BundlePath, style)
+	return "", errors.New("httpserver: OutageConfig.Style must name a style entry " + BundlePath + " lists")
 }
 
 type outagePage struct {

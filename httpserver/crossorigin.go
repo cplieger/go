@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -45,9 +46,9 @@ func CrossOrigin(next http.Handler, errs ErrorResponder, cfg CrossOriginConfig) 
 	if len(cfg.CredentialCookies) == 0 && !cfg.EveryWrite {
 		panic("httpserver: CrossOrigin needs a credential cookie name or EveryWrite")
 	}
-	for _, name := range cfg.CredentialCookies {
+	for i, name := range cfg.CredentialCookies {
 		if !isToken(name) {
-			panic("httpserver: CrossOrigin credential cookie name " + quoteForPanic(name) + " is not an HTTP token")
+			panic("httpserver: CrossOrigin CredentialCookies[" + strconv.Itoa(i) + "] is not an HTTP token")
 		}
 	}
 	if errs == nil {
