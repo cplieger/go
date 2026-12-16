@@ -302,9 +302,9 @@ A `Public` row cannot check the session that started the flow, so the step that 
 
 ### 5.4 Let the gates check cross-origin writes
 
-The app's `HTTPSGate` and `HTTPGate` are the one cross-origin check, under [security standard rule 11.3][std]: a write carrying a credential a browser attaches by itself, a cookie or a client certificate, passes only from the app's own origin. The app MUST build `GateConfig.CredentialNames` from `api.CredentialNames()` of each table the port serves, merged with its own names, so a table's cookie scheme or mutual-TLS scheme reaches that check. httpwire mounts no check of its own. A write row of a table with a `SchemeAPIKeyCookie` or `SchemeMutualTLS` scheme lists `cross_origin_refused`, which the gate answers, and answers `internal_not_run`, logged at Error once per row, when it is reached with no gate in front, since then nothing checked it. A table with neither scheme leaves `cross_origin_refused` out of its write rows.
+The app's `HTTPSGate` and `HTTPGate` are the one cross-origin check, under [security standard rule 11.3][std]: a write carrying a credential a browser attaches by itself, a cookie or a client certificate, passes only from the app's own origin. The app MUST build `GateConfig.CredentialNames` from `table.CredentialNames()` of each table the port serves, merged with its own names, so a table's cookie scheme or mutual-TLS scheme reaches that check. httpwire mounts no check of its own. A write row of a table with a `SchemeAPIKeyCookie` or `SchemeMutualTLS` scheme lists `cross_origin_refused`, which the gate answers, and answers `internal_not_run`, logged at Error once per row, when it is reached with no gate in front, since then nothing checked it. A table with neither scheme leaves `cross_origin_refused` out of its write rows.
 
-- API: [`httpwire.API.CredentialNames`][CredentialNames] answers every cookie scheme's `Param` as `Cookies` and `EveryWrite` when the table has a mutual-TLS scheme; go/httpserver's [`GateConfig`][GateConfig] takes it as `CredentialNames`, and [`HTTPSGate`][HTTPSGate] and `HTTPGate` apply it. The refusal is `cross_origin_refused` (403).
+- API: [`httpwire.Table.CredentialNames`][CredentialNames] answers every cookie scheme's `Param` as `Cookies` and `EveryWrite` when the table has a mutual-TLS scheme; go/httpserver's [`GateConfig`][GateConfig] takes it as `CredentialNames`, and [`HTTPSGate`][HTTPSGate] and `HTTPGate` apply it. The refusal is `cross_origin_refused` (403).
 
 ## 6. Host-only acts
 
@@ -523,7 +523,7 @@ An unkeyed write whose store commit is unknown answers `outcome_unknown` through
 - Each row declares its route kind; a whole-row person action sets `PersonOnly` and a `RecentAuth` form, a mixed row lists `PersonActions` and calls `RequirePerson`, and a person-only row says why (5.1).
 - The app serves the HTTPS port and the HTTP port. Each trusted-proxy entry is one address only the proxy sends from, never a range or a gateway, and never loopback in an app that runs jobs or commands for a person; an entry equal to the app's default gateway, compared unmapped, is refused at each save, and at start or after an interface change makes the whole setting broken, so no proxy is trusted. On the HTTP port a credential counts only from a trusted peer with one `X-Forwarded-Proto: https` field, save a protocol surface's own credential from a direct private or loopback peer (8.2), any other credential is refused, a `GET` or `HEAD` from a direct peer with no body, no `Authorization`, none of the app's cookies and no credential query parameter is redirected with 308 to the matched authority-list entry at the HTTPS port, a request from a trusted peer that counts as plain gets 400 naming the `X-Forwarded-Proto` fix, no answer to a plain request carries HSTS, a plain write gets 403 `auth_https_required`, every other request is refused, and the app's documentation describes both proxy setups and the break-glass fingerprint check (5.2).
 - A third party's return, other than access's sign-on callback, is a `Public` `GET` landing plus a same-origin `POST` (5.3).
-- Each port's `GateConfig.CredentialNames` holds `CredentialNames()` of every table it serves, merged with the app's own names, so the gates check every cookie or mutual-TLS write for cross-origin (5.4).
+- Each port's `GateConfig.CredentialNames` holds `table.CredentialNames()` of every table it serves, merged with the app's own names, so the gates check every cookie or mutual-TLS write for cross-origin (5.4).
 - Host-only acts are rows of a socket table, account verbs run as `account.OutOfBand`, the socket API is built before `Listen`, served through `httpserver.Run` with `ownersock.ConnContext` and finite timeouts, kept private, and refuses a request with no verified peer (6.1, 6.2).
 - No row writes a reconciler's object, and secret responses follow the standard (7).
 - Everything the UI does is a row with its real principal, the only surfaces outside the tables are those 8.1 lists, and each offline command says why it is offline (8.1).
@@ -642,7 +642,7 @@ An unkeyed write whose store commit is unknown answers `outcome_unknown` through
 [HTTPSGate]: https://pkg.go.dev/github.com/cplieger/go/httpserver/v3#HTTPSGate
 [HTTPGate]: https://pkg.go.dev/github.com/cplieger/go/httpserver/v3#HTTPGate
 [GateConfig]: https://pkg.go.dev/github.com/cplieger/go/httpserver/v3#GateConfig
-[CredentialNames]: https://pkg.go.dev/github.com/cplieger/go/httpwire#API.CredentialNames
+[CredentialNames]: https://pkg.go.dev/github.com/cplieger/go/httpwire#Table.CredentialNames
 [listener]: ../../httpserver/docs/listener.md
 [httpserverRun]: https://pkg.go.dev/github.com/cplieger/go/httpserver/v3#Run
 [WithTeardown]: https://pkg.go.dev/github.com/cplieger/go/httpserver/v3#WithTeardown

@@ -45,23 +45,45 @@ var gateTables = map[string]struct {
 }
 
 // CredentialNames names every cookie scheme's cookie and asks the gate to
-// check every write of a table with a mutual-TLS scheme.
+// check every write of a table with a mutual-TLS scheme, the same on the
+// table an app writes and on the one New serves.
 func TestCredentialNames(t *testing.T) {
 	for name, c := range gateTables {
 		t.Run(name, func(t *testing.T) {
 			tc := gateCase(t, c.schemes)
-			if got := tc.mustBuild(t).CredentialNames(); !reflect.DeepEqual(got, c.names) {
-				t.Errorf("CredentialNames %+v, want %+v", got, c.names)
+			if got := tc.tb.CredentialNames(); !reflect.DeepEqual(got, c.names) {
+				t.Errorf("before New: CredentialNames %+v, want %+v", got, c.names)
+			}
+			if got := tc.mustBuild(t).Table().CredentialNames(); !reflect.DeepEqual(got, c.names) {
+				t.Errorf("after New: CredentialNames %+v, want %+v", got, c.names)
 			}
 		})
 	}
+	t.Run("each scheme kind alone", func(t *testing.T) {
+		for kind, want := range map[httpwire.SchemeKind]httpserver.CredentialNames{
+			httpwire.SchemeAPIKeyCookie: {Cookies: []string{"p"}},
+			httpwire.SchemeAPIKeyHeader: {},
+			httpwire.SchemeBearer:       {},
+			httpwire.SchemeMutualTLS:    {EveryWrite: true},
+			httpwire.SchemeNone:         {},
+		} {
+			param := ""
+			if kind == httpwire.SchemeAPIKeyCookie || kind == httpwire.SchemeAPIKeyHeader {
+				param = "p"
+			}
+			tb := &httpwire.Table{Schemes: []httpwire.Scheme{{Name: "s", Kind: kind, Param: param}}}
+			if got := tb.CredentialNames(); !reflect.DeepEqual(got, want) {
+				t.Errorf("kind %d: CredentialNames %+v, want %+v", kind, got, want)
+			}
+		}
+	})
 	t.Run("two cookie schemes", func(t *testing.T) {
 		tc := newCase(t)
 		acceptKey(t, tc)
 		tc.tb.Schemes = append(tc.tb.Schemes, httpwire.Scheme{Name: "device", Kind: httpwire.SchemeAPIKeyCookie, Param: "dev"})
 		row(tc.tb, "jobs.get").Access.Schemes = []string{"session", "key", "device"}
 		want := httpserver.CredentialNames{Cookies: []string{"sid", "dev"}}
-		if got := tc.mustBuild(t).CredentialNames(); !reflect.DeepEqual(got, want) {
+		if got := tc.tb.CredentialNames(); !reflect.DeepEqual(got, want) {
 			t.Errorf("CredentialNames %+v, want %+v", got, want)
 		}
 	})

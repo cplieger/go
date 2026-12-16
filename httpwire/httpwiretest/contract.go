@@ -115,7 +115,7 @@ func newChecker(t testing.TB, api *httpwire.API) *checker {
 	tb := api.Table()
 	c := &checker{t: t, api: api, catalog: tb.Catalog, rows: map[string]*httpwire.Endpoint{}, mux: http.NewServeMux(), table: tb}
 	c.guard, _ = b.Guard.(httpwire.Guard)
-	n := api.CredentialNames()
+	n := tb.CredentialNames()
 	c.gateChecked = len(n.Cookies) > 0 || n.EveryWrite
 	add := func(ep *httpwire.Endpoint) {
 		c.rows[ep.Name] = ep

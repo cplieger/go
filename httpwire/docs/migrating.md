@@ -2,6 +2,12 @@
 
 This page lists, newest first, the steps each change to httpwire asks of you. To see the steps between two pins, run `git diff httpwire/v1.0.0-dev.<old>..httpwire/v1.0.0-dev.<new> -- httpwire/docs/migrating.md`.
 
+## A table answers its credential names
+
+### Source
+
+1. Build `GateConfig.CredentialNames` from `table.CredentialNames()`, the `*Table` you pass to `New`, where you called `api.CredentialNames()`: `(*API).CredentialNames` is removed. It answers the same names and is callable before `New`, so a port's gate config no longer waits for the API. An app that kept its own copy of the rule deletes it and calls the method: grelot v2 deletes its `credentialNames` copy, subflux drops its test copy, and access edits `docs/fleet.md` and `fleet/README.md` to name `table.CredentialNames()`.
+
 ## Derive writes each row's default status
 
 ### Source

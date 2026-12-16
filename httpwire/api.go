@@ -192,16 +192,13 @@ func (a *API) allowed(r *http.Request) string {
 	return strings.Join(allow, ", ")
 }
 
-// CredentialNames names the credentials a browser attaches to the table's
-// requests by itself: every SchemeAPIKeyCookie scheme's cookie, in table
-// order, and EveryWrite when the table has a SchemeMutualTLS scheme. An app
-// merges it with its own names into httpserver's GateConfig.CredentialNames,
-// so the gate checks those writes for cross-origin.
-func (a *API) CredentialNames() httpserver.CredentialNames {
-	return credentialNames(a.table)
-}
-
-func credentialNames(t *Table) httpserver.CredentialNames {
+// CredentialNames names the credentials a browser attaches to t's requests
+// by itself: every SchemeAPIKeyCookie scheme's cookie, in table order, and
+// EveryWrite when t has a SchemeMutualTLS scheme. It reads only t's Schemes,
+// so it answers the same before and after New. An app merges it with its own
+// names into httpserver's GateConfig.CredentialNames, so the gate checks
+// those writes for cross-origin.
+func (t *Table) CredentialNames() httpserver.CredentialNames {
 	var n httpserver.CredentialNames
 	for _, s := range t.Schemes {
 		switch s.Kind {
@@ -219,7 +216,7 @@ func credentialNames(t *Table) httpserver.CredentialNames {
 // cross-origin, and so whether a write row's union holds
 // cross_origin_refused and the binder refuses an ungated write.
 func gateChecksWrites(t *Table) bool {
-	n := credentialNames(t)
+	n := t.CredentialNames()
 	return len(n.Cookies) > 0 || n.EveryWrite
 }
 
