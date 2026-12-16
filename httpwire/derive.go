@@ -283,11 +283,8 @@ func (c *tableChecker) table() {
 	if t.Catalog == nil {
 		c.fail("the table has no Catalog")
 	}
-	switch {
-	case gatesRefusePath(t.Prefix):
-		c.fail("the Prefix has a segment %s, so the listener refuses every request under it as declared", gatesRule)
-	case !validPrefix(t.Prefix):
-		c.fail("Prefix %q is neither empty nor a path of literal segments with no trailing slash", t.Prefix)
+	if _, f := scanRoute(t.Prefix, true); f != nil {
+		c.fail("Prefix %s", f)
 	}
 	if t.MaxBody < 0 {
 		c.fail("the table's MaxBody is negative: %d", t.MaxBody)
@@ -488,10 +485,10 @@ func (c *tableChecker) shape(ep *Endpoint, at string) {
 	if !isRowMethod(ep.Method) {
 		c.fail("%s: method %q is not GET, POST, PUT or DELETE", at, ep.Method)
 	}
-	wildcards, err := pathWildcards(ep.Path)
+	wildcards, f := pathWildcards(ep.Path)
 	c.wellKnown(ep, at)
-	if err != nil {
-		c.fail("%s: %v", at, err)
+	if f != nil {
+		c.fail("%s: Path %s", at, f)
 	} else if (len(wildcards) > 0) != (ep.Params != nil) {
 		c.fail("%s: Params is set exactly when the path has wildcards", at)
 	}
@@ -578,8 +575,8 @@ func (c *tableChecker) refusalCodes(ep *Endpoint, at string) {
 // path pathWildcards refuses has no wildcards to hold them to; shape reports
 // it.
 func (c *tableChecker) pathParams(ep *Endpoint, at string) {
-	wildcards, err := pathWildcards(ep.Path)
-	if err != nil {
+	wildcards, f := pathWildcards(ep.Path)
+	if f != nil {
 		return
 	}
 	fields, problems := textFields(ep.Params)
@@ -1226,24 +1223,24 @@ func (c *tableChecker) reasons(ep *Endpoint, at string) {
 // patterns registers every row whose method and path passed on one
 // ServeMux, the router New builds, so two rows the mux would refuse
 // together (one method and pattern, or two patterns neither more specific)
-// are refused here, naming both.
+// are refused here, naming both rows and the method, never a path.
 func (c *tableChecker) patterns(refs []*Endpoint) {
-	if !validPrefix(c.t.Prefix) || gatesRefusePath(c.t.Prefix) {
+	if _, f := scanRoute(c.t.Prefix, true); f != nil {
 		return
 	}
 	mux := http.NewServeMux()
 	var done []*Endpoint
 	for _, ep := range refs {
-		if _, err := pathWildcards(ep.Path); err != nil || !isRowMethod(ep.Method) {
+		if _, f := pathWildcards(ep.Path); f != nil || !isRowMethod(ep.Method) {
 			continue
 		}
-		if err := register(mux, c.t, ep); err != nil {
-			c.overlap(done, ep, err)
+		if !register(mux, c.t, ep) {
+			c.overlap(done, ep)
 			continue
 		}
 		for _, other := range done {
 			if other.Method == ep.Method && pathsMeet(c.t.Path(other), c.t.Path(ep)) {
-				c.fail("rows %q and %q: %s and %s overlap, so a request built for one could reach the other", other.Name, ep.Name, pattern(c.t, other), pattern(c.t, ep))
+				c.fail("%s and %s: their %s paths overlap, so a request built for one could reach the other", rowAt(other), rowAt(ep), ep.Method)
 			}
 		}
 		done = append(done, ep)
@@ -1272,30 +1269,32 @@ func pathsMeet(a, b string) bool {
 	return true
 }
 
-// overlap names each registered row ep's pattern conflicts with.
-func (c *tableChecker) overlap(done []*Endpoint, ep *Endpoint, err error) {
+// overlap names each registered row ep's pattern conflicts with. The mux's
+// own refusal quotes both patterns, so it is never passed on.
+func (c *tableChecker) overlap(done []*Endpoint, ep *Endpoint) {
 	found := false
 	for _, other := range done {
 		m := http.NewServeMux()
 		_ = register(m, c.t, other)
-		if register(m, c.t, ep) != nil {
+		if !register(m, c.t, ep) {
 			found = true
-			c.fail("rows %q and %q: %s and %s overlap, so one request would match both", other.Name, ep.Name, pattern(c.t, other), pattern(c.t, ep))
+			c.fail("%s and %s: their %s patterns overlap, so one request would match both", rowAt(other), rowAt(ep), ep.Method)
 		}
 	}
 	if !found {
-		c.fail("row %q: %v", ep.Name, err)
+		c.fail("%s: the router refuses its %s pattern", rowAt(ep), ep.Method)
 	}
 }
 
-func register(mux *http.ServeMux, t *Table, ep *Endpoint) (err error) {
+// register reports whether mux took ep's pattern.
+func register(mux *http.ServeMux, t *Table, ep *Endpoint) (ok bool) {
 	defer func() {
-		if p := recover(); p != nil {
-			err = fmt.Errorf("%v", p)
+		if recover() != nil {
+			ok = false
 		}
 	}()
 	mux.Handle(pattern(t, ep), http.NotFoundHandler())
-	return nil
+	return true
 }
 
 // pattern is ep's ServeMux pattern: its method and its full path.
@@ -1356,22 +1355,6 @@ func isToken(s string) bool {
 	return s != ""
 }
 
-func validPrefix(p string) bool {
-	if p == "" {
-		return true
-	}
-	rest, ok := strings.CutPrefix(p, "/")
-	if !ok {
-		return false
-	}
-	for seg := range strings.SplitSeq(rest, "/") {
-		if !isLiteralSegment(seg) {
-			return false
-		}
-	}
-	return true
-}
-
 // isLiteralSegment reports whether seg is a non-empty run of RFC 3986 pchar:
 // unreserved, sub-delims, ":" and "@", or a complete percent-encoding.
 func isLiteralSegment(seg string) bool {
@@ -1393,9 +1376,7 @@ func isLiteralSegment(seg string) bool {
 }
 
 // gatesRule names the segments httpserver's CanonicalPaths refuses in front
-// of every route. A refusal names the rule, never the segment's bytes, and is
-// checked before any check whose error quotes the path, so no error quotes a
-// path holding such a segment.
+// of every route.
 const gatesRule = `httpserver's CanonicalPaths refuses (".", "..", either written or percent-encoded, a "\", or a percent-encoded "/" or "\")`
 
 // encodedDots are the segments that percent-decode to "." or "..", compared
@@ -1421,47 +1402,104 @@ func gatesRefuse(seg string) bool {
 	return false
 }
 
-// gatesRefusePath reports whether the gates refuse a segment of p.
-func gatesRefusePath(p string) bool {
-	for seg := range strings.SplitSeq(p, "/") {
-		if gatesRefuse(seg) {
-			return true
-		}
-	}
-	return false
-}
-
 func isHex(b byte) bool { return b >= '0' && b <= '9' || b >= 'a' && b <= 'f' || b >= 'A' && b <= 'F' }
 
-// pathWildcards checks that path is "/" then one or more segments, each a
-// literal or a whole {name}, names unique, and answers the wildcard names in
-// path order. A segment the gates refuse is refused first, so no error quotes
-// it.
-func pathWildcards(path string) ([]string, error) {
-	if gatesRefusePath(path) {
-		return nil, errors.New("path has a segment " + gatesRule + ", so the listener refuses every request to the row as declared")
+// A routeFault is why Derive refuses a Prefix or a row's Path: a fixed
+// reason and the segment it is about, counted from 1 after the leading "/",
+// or 0 for the text as a whole. It holds none of the text, so no diagnostic
+// built from it quotes a path, whatever the path breaks.
+type routeFault struct {
+	reason string
+	seg    int
+}
+
+// String renders the fault after the field's name: `segment 2 is empty`.
+func (f *routeFault) String() string {
+	if f.seg == 0 {
+		return f.reason
 	}
-	rest, ok := strings.CutPrefix(path, "/")
+	return fmt.Sprintf("segment %d %s", f.seg, f.reason)
+}
+
+// The reasons a routeFault gives.
+const (
+	faultRoot       = `does not start with "/"`
+	faultEmpty      = "is empty"
+	faultGates      = "is one " + gatesRule + ", so the listener refuses every request spelling it"
+	faultLiteral    = "is not a literal of URL path characters"
+	faultWildcard   = "is not a whole {name} wildcard used once"
+	faultSpelling   = `decodes to ".well-known"; a path under /.well-known/ spells it so`
+	faultPrefixRoot = `is ".well-known" once decoded; a table's rows sit under /.well-known/ only through their own Path`
+)
+
+// scanRoute checks p, a Prefix or a row's Path, and answers its wildcard
+// names in order, or the first fault it finds. A Prefix is empty or "/" then
+// literal segments; a Path is "/" then one or more segments, each a literal
+// or a whole {name} used once.
+func scanRoute(p string, prefix bool) ([]string, *routeFault) {
+	if prefix && p == "" {
+		return nil, nil
+	}
+	rest, ok := strings.CutPrefix(p, "/")
 	if !ok {
-		return nil, fmt.Errorf("path %q does not start with \"/\"", path)
+		return nil, &routeFault{reason: faultRoot}
 	}
 	var names []string
+	n := 0
 	for seg := range strings.SplitSeq(rest, "/") {
-		name, wild := strings.CutPrefix(seg, "{")
-		if !wild {
-			if !isLiteralSegment(seg) {
-				return nil, fmt.Errorf("path %q has segment %q, which is empty or not a literal of URL path characters", path, seg)
-			}
-			continue
+		n++
+		reason, name := segmentFault(seg, n == 1, prefix, names)
+		if reason != "" {
+			return nil, &routeFault{reason: reason, seg: n}
 		}
-		name, closed := strings.CutSuffix(name, "}")
-		if !closed || !isIdent(name) || slices.Contains(names, name) {
-			return nil, fmt.Errorf("path %q has segment %q, which is not a whole {name} wildcard used once", path, seg)
+		if name != "" {
+			names = append(names, name)
 		}
-		names = append(names, name)
 	}
 	return names, nil
 }
+
+// segmentFault answers why seg cannot be a segment of a Prefix (prefix) or
+// of a Path, or the name of the wildcard it declares: no segment is empty or
+// one the gates refuse, and only a Path's is a wildcard.
+func segmentFault(seg string, first, prefix bool, names []string) (reason, wildcard string) {
+	switch {
+	case gatesRefuse(seg):
+		return faultGates, ""
+	case seg == "":
+		return faultEmpty, ""
+	case strings.HasPrefix(seg, "{") && !prefix:
+		ident, closed := strings.CutSuffix(seg[1:], "}")
+		if !closed || !isIdent(ident) || slices.Contains(names, ident) {
+			return faultWildcard, ""
+		}
+		return "", ident
+	case !isLiteralSegment(seg):
+		return faultLiteral, ""
+	case first:
+		return rootFault(seg, prefix), ""
+	}
+	return "", ""
+}
+
+// rootFault refuses a first segment that would serve rows under
+// /.well-known/ past wellKnown's checks: a Prefix's, however spelled, and a
+// Path's spelled other than as written.
+func rootFault(seg string, prefix bool) string {
+	decoded, _ := url.PathUnescape(seg)
+	switch {
+	case decoded != wellKnownName:
+		return ""
+	case prefix:
+		return faultPrefixRoot
+	case seg != wellKnownName:
+		return faultSpelling
+	}
+	return ""
+}
+
+// pathWildcards checks a row's Path and answers its wildcard names in order.
+func pathWildcards(path string) ([]string, *routeFault) { return scanRoute(path, false) }
 
 func isIdent(s string) bool {
 	for i := range len(s) {

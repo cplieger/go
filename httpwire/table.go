@@ -31,9 +31,12 @@ type Endpoint struct {
 	// literal segments and whole-segment {name} wildcards, with no literal
 	// segment httpserver's CanonicalPaths refuses (one that is or decodes to
 	// "." or "..", or holds a "\" or a percent-encoded "/" or "\"), since the
-	// listener refuses every request spelling it so. A Path under /.well-known/ is absolute (RFC 8615): one
-	// literal suffix segment, on a Public row, each suffix declared once in
-	// the table. Table.Path answers the path the row is served at.
+	// listener refuses every request spelling it so. A Path under
+	// /.well-known/, its first segment written so and never percent-encoded,
+	// is absolute (RFC 8615): one literal suffix segment, on a Public row, each
+	// suffix declared once in the table. Table.Path answers the path the row
+	// is served at. Derive's refusals name the row, the field and the segment's
+	// number, never the path's text.
 	Path string
 	// Summary is one line of at most 200 bytes, required: the row's entry in
 	// the reference and in every OpenAPI viewer. Description is wiregen's
@@ -213,7 +216,9 @@ type Table struct {
 	derivedAs *Table
 	// Prefix starts every row's full path but a /.well-known/ row's, Prefix
 	// then Path (Table.Path): "/api", "/v1", or "" for rows at the root. Its
-	// segments are literal ones a Path may hold.
+	// segments are literal ones a Path may hold, the first never ".well-known"
+	// however spelled: a row sits under /.well-known/ only through its own
+	// Path.
 	Prefix string
 	// ClientHeader is the header a client version floor reads, never one
 	// httpwire or the platform owns (docs/binder.md); "" is no floor.

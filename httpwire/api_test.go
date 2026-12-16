@@ -301,7 +301,7 @@ func TestNewIncludesDeriveRefusals(t *testing.T) {
 			dup.Name = "jobs.again"
 			c.tb.Endpoints = append(c.tb.Endpoints, dup)
 			c.binds["jobs.again"] = httpwire.Bind("jobs.again", func(context.Context, httpwire.Call[jobParams, noQ, noB, noH]) (job, error) { return job{}, nil })
-		}, []string{`rows "jobs.get" and "jobs.again"`}},
+		}, []string{`row "jobs.get" and row "jobs.again"`}},
 	})
 }
 

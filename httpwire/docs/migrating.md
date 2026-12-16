@@ -31,7 +31,9 @@ Decided by vote R-1 (ruling 15305).
 
 ### Table
 
-1. `Derive` refuses a `Prefix` or row `Path` with a literal segment that is, or percent-decodes to, `.` or `..`, or that holds a `\`, `%2F` or `%5C`: httpserver's `CanonicalPaths` answers every request that spells such a path as declared `400 non_canonical_path`. Rename the segment. The error names the row and the rule, not the segment.
+1. `Derive` refuses a `Prefix` or row `Path` with a literal segment that is, or percent-decodes to, `.` or `..`, or that holds a `\`, `%2F` or `%5C`: httpserver's `CanonicalPaths` answers every request that spells such a path as declared `400 non_canonical_path`. Rename the segment.
+2. `Derive` refuses a `Prefix` whose first segment is `.well-known`, written or percent-encoded, and a row `Path` whose first segment percent-decodes to `.well-known` without being written so (`/%2Ewell-known/a`): both served a row under `/.well-known/` past the one-suffix and `Public` checks. Declare such a row with its own `Path` `/.well-known/<suffix>`.
+3. A `Derive` refusal of a `Prefix`, a row `Path` or two overlapping rows names the rows, the field and the segment's number (`row "jobs.get": Path segment 2 is empty`), never the path's text. A test that matched a path in the error text matches the row name and the reason instead.
 
 ## Every row lists non_canonical_path
 
@@ -41,7 +43,7 @@ Decided by vote R-1 (ruling 15305).
 
 ## A table answers its credential names
 
-Decided by the credential-names vote of 15 Dec (A 13/13), asked for in 15311.
+Decided by vote 15311 (A 13/13, closed 15 Dec).
 
 ### Source
 

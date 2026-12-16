@@ -231,7 +231,7 @@ const (
 // transport cannot carry, and claims each endpoint's TS names in taken on a
 // run writing TS.
 func (g *generator) checkEndpoints(taken map[string]string) error {
-	paths, tsNames := map[string]string{}, map[string]string{}
+	paths, tsNames := map[string]*endpoint{}, map[string]string{}
 	for i := range g.endpoints {
 		e := &g.endpoints[i]
 		if err := claimPath(e, paths); err != nil {
@@ -253,13 +253,14 @@ func (g *generator) checkEndpoints(taken map[string]string) error {
 // claimPath claims e's path template, refusing a path differing from a
 // claimed one only in placeholder names, which OpenAPI forbids
 // (https://spec.openapis.org/oas/v3.1.0#paths-object) and Derive takes on
-// rows of two methods.
-func claimPath(e *endpoint, paths map[string]string) error {
+// rows of two methods. The refusal names both rows, never a path, as
+// Derive's do.
+func claimPath(e *endpoint, paths map[string]*endpoint) error {
 	template := pathTemplate(e.Path)
-	if prev, ok := paths[template]; ok && prev != e.Path {
-		return fmt.Errorf("wiregen: paths %s and %s differ only in placeholder names, which OpenAPI forbids (https://spec.openapis.org/oas/v3.1.0#paths-object)", prev, e.Path)
+	if prev, ok := paths[template]; ok && prev.Path != e.Path {
+		return fmt.Errorf("wiregen: rows %q and %q have paths that differ only in placeholder names, which OpenAPI forbids (https://spec.openapis.org/oas/v3.1.0#paths-object)", prev.Name, e.Name)
 	}
-	paths[template] = e.Path
+	paths[template] = e
 	return nil
 }
 
@@ -664,7 +665,8 @@ func (g *generator) generateClient(w *strings.Builder, args map[string]*endpoint
 	}
 	if st.segments {
 		// WHATWG URL parsing drops a "." segment and pops a ".." one, and an
-		// empty segment routes to another path: none can name the argument.
+		// empty value leaves an empty segment, which fills no {name}
+		// wildcard: none can name the argument.
 		// A "/" or "\" is encoded as %2F or %5C, which the listener's gates
 		// refuse in front of every route. encodeURIComponent throws on a
 		// lone surrogate (ECMA-262 Encode).

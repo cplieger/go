@@ -102,47 +102,61 @@ func TestWellKnownRows(t *testing.T) {
 		t.Errorf("GET /api/.well-known/change-password reached the row, which sits outside the Prefix")
 	}
 
-	const suffixRule = "is under /.well-known/, so it is /.well-known/ then one literal suffix segment (RFC 8615)"
+	const suffixRule = "Path is under /.well-known/, so it is /.well-known/ then one literal suffix segment (RFC 8615)"
 	for name, tc := range map[string]struct {
 		edit func(*httpwire.Table)
 		want []string
 	}{
 		"a Session row": {
 			edit: func(tb *httpwire.Table) { tb.Endpoints[2].Access = session },
-			want: []string{`row "meta.change_password": path "/.well-known/change-password" is outside the Prefix, under /.well-known/, so the row is Public`},
+			want: []string{`row "meta.change_password": Path is under /.well-known/, outside the Prefix, so the row is Public`},
 		},
 		"no suffix": {
 			edit: func(tb *httpwire.Table) { tb.Endpoints[2].Path = "/.well-known/" },
-			want: []string{`row "meta.change_password": path "/.well-known/" ` + suffixRule},
+			want: []string{`row "meta.change_password": Path segment 2 is empty`},
 		},
 		"two segments": {
 			edit: func(tb *httpwire.Table) { tb.Endpoints[2].Path = "/.well-known/a/b" },
-			want: []string{`row "meta.change_password": path "/.well-known/a/b" ` + suffixRule},
+			want: []string{`row "meta.change_password": ` + suffixRule},
 		},
 		"a wildcard suffix": {
 			edit: func(tb *httpwire.Table) {
 				tb.Endpoints[2].Path, tb.Endpoints[2].Params = "/.well-known/{a}", paramsType
 			},
-			want: []string{`row "meta.change_password": path "/.well-known/{a}" ` + suffixRule},
+			want: []string{`row "meta.change_password": ` + suffixRule},
 		},
 		"one suffix twice": {
 			edit: func(tb *httpwire.Table) {
 				tb.Endpoints = append(tb.Endpoints, wellKnownRow("meta.change_password_post", http.MethodPost, "/.well-known/change-password"))
 			},
-			want: []string{`row "meta.change_password" and row "meta.change_password_post" both declare /.well-known/change-password: a table declares each /.well-known/ suffix once`},
+			want: []string{`row "meta.change_password" and row "meta.change_password_post" declare one /.well-known/ suffix: a table declares each once`},
 		},
 		"one suffix in two spellings": {
 			edit: func(tb *httpwire.Table) {
 				tb.Endpoints = append(tb.Endpoints, wellKnownRow("meta.change_password_post", http.MethodPost, "/.well-known/change%2Dpassword"))
 			},
-			want: []string{`row "meta.change_password" and row "meta.change_password_post" both declare /.well-known/change%2Dpassword`},
+			want: []string{`row "meta.change_password" and row "meta.change_password_post" declare one /.well-known/ suffix`},
+		},
+		"one suffix through an encoded root": {
+			edit: func(tb *httpwire.Table) {
+				tb.Prefix = ""
+				tb.Endpoints = append(tb.Endpoints, wellKnownRow("meta.change_password_post", http.MethodPost, "/%2Ewell-known/change-password"))
+			},
+			want: []string{`row "meta.change_password_post": Path segment 1 decodes to ".well-known"`},
+		},
+		"one suffix through the Prefix": {
+			edit: func(tb *httpwire.Table) {
+				tb.Prefix = "/.well-known"
+				tb.Endpoints = append(tb.Endpoints, wellKnownRow("meta.change_password_post", http.MethodPost, "/change-password"))
+			},
+			want: []string{`Prefix segment 1 is ".well-known" once decoded`},
 		},
 		"an app row and an adapter's": {
 			edit: func(tb *httpwire.Table) {
 				tb.Endpoints = append(tb.Endpoints, wellKnownRow("access.passkeys_app", http.MethodPost, "/.well-known/passkey-endpoints"))
 				tb.Adapters = []httpwire.AdapterUse{{Adapter: passkeyAdapter(), Mount: []string{"access.passkeys"}}}
 			},
-			want: []string{`row "access.passkeys_app"`, `row "access.passkeys" (adapter "accesshttp")`, "both declare /.well-known/passkey-endpoints"},
+			want: []string{`row "access.passkeys_app"`, `row "access.passkeys" (adapter "accesshttp")`, "declare one /.well-known/ suffix"},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

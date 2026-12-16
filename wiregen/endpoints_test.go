@@ -60,7 +60,7 @@ func TestPathsDifferOnlyInPlaceholders(t *testing.T) {
 	read := get("items.read", "/api/{id}")
 	read.Params = typ[client.ItemParams]()
 	drop := httpwire.Endpoint{Name: "items.delete", Method: http.MethodDelete, Path: "/api/{other}", Params: typ[client.OtherParams]()}
-	requireGenerateError(t, newEndpointRegistry(t, read, drop), "paths /api/{other} and /api/{id} differ only in placeholder names")
+	requireGenerateError(t, newEndpointRegistry(t, read, drop), `rows "items.delete" and "items.read" have paths that differ only in placeholder names`)
 }
 
 // TestEndpointFieldCodes: a row's field code is one of errcode's eight or a

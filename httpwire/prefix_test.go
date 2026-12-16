@@ -82,7 +82,7 @@ func TestDeriveRefusesARowPathOffThePattern(t *testing.T) {
 			tb := prefixTable()
 			tb.Endpoints[0].Path = path
 			_, err := httpwire.Derive(described(tb), nil)
-			if err == nil || !strings.Contains(err.Error(), `row "notes.read"`) || !strings.Contains(err.Error(), "path") {
+			if err == nil || !strings.Contains(err.Error(), `row "notes.read": Path `) {
 				t.Fatalf("Derive with Path %q = %v, want a refusal of row notes.read's path", path, err)
 			}
 		})

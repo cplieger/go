@@ -5,7 +5,10 @@ import (
 	"strings"
 )
 
-const wellKnownRoot = "/.well-known/"
+// wellKnownName is the first segment of an RFC 8615 path, as written.
+const wellKnownName = ".well-known"
+
+const wellKnownRoot = "/" + wellKnownName + "/"
 
 func isWellKnown(path string) bool { return strings.HasPrefix(path, wellKnownRoot) }
 
@@ -20,38 +23,56 @@ func (t *Table) Path(ep *Endpoint) string {
 }
 
 // wellKnown holds a /.well-known/ row to one literal suffix segment and the
-// Public class. A path the gates refuse is left to shape, whose error does not
-// quote it.
+// Public class. A Path scanRoute refuses is shape's to report.
 func (c *tableChecker) wellKnown(ep *Endpoint, at string) {
-	suffix, ok := strings.CutPrefix(ep.Path, wellKnownRoot)
-	if !ok || gatesRefusePath(ep.Path) {
+	if !isWellKnown(ep.Path) {
 		return
 	}
-	if strings.Contains(suffix, "/") || !isLiteralSegment(suffix) {
-		c.fail("%s: path %q is under %s, so it is %s then one literal suffix segment (RFC 8615)", at, ep.Path, wellKnownRoot, wellKnownRoot)
+	if _, f := pathWildcards(ep.Path); f != nil {
+		return
+	}
+	if _, ok := wellKnownSuffix(ep.Path); !ok {
+		c.fail("%s: Path is under %s, so it is %s then one literal suffix segment (RFC 8615)", at, wellKnownRoot, wellKnownRoot)
 	}
 	if ep.Access.Class != Public {
-		c.fail("%s: path %q is outside the Prefix, under %s, so the row is Public", at, ep.Path, wellKnownRoot)
+		c.fail("%s: Path is under %s, outside the Prefix, so the row is Public", at, wellKnownRoot)
 	}
+}
+
+// wellKnownSuffix answers the suffix of a /.well-known/ path scanRoute
+// passed, unescaped as ServeMux matches it, when it is one literal segment.
+// The literal is valid percent-encoding with no encoded "/", so one unescape
+// gives the segment ServeMux compares: "%61" and "a" are one suffix, and
+// "%252F" stays the text "%2F".
+func wellKnownSuffix(path string) (string, bool) {
+	suffix, _ := strings.CutPrefix(path, wellKnownRoot)
+	if strings.Contains(suffix, "/") || strings.HasPrefix(suffix, "{") {
+		return "", false
+	}
+	decoded, err := url.PathUnescape(suffix)
+	return decoded, err == nil
 }
 
 // wellKnownOnce refuses two rows declaring one /.well-known/ suffix, whatever
 // their methods or sources, since each suffix names one registered resource.
-// Suffixes compare once unescaped, as ServeMux matches them, so "%61" and
-// "a" are one suffix. A path the gates refuse or one shape refuses is
-// shape's to report.
+// Only a valid literal suffix is keyed; shape and wellKnown report the rest.
+// scanRoute refuses every other spelling of the root, so these rows are every
+// row the router serves under /.well-known/.
 func (c *tableChecker) wellKnownOnce(refs []*Endpoint) {
 	by := map[string]*Endpoint{}
 	for _, ep := range refs {
-		if !isWellKnown(ep.Path) || gatesRefusePath(ep.Path) {
+		if !isWellKnown(ep.Path) {
 			continue
 		}
-		suffix, err := url.PathUnescape(ep.Path)
-		if err != nil {
+		if _, f := pathWildcards(ep.Path); f != nil {
+			continue
+		}
+		suffix, ok := wellKnownSuffix(ep.Path)
+		if !ok {
 			continue
 		}
 		if prev := by[suffix]; prev != nil {
-			c.fail("%s and %s both declare %s: a table declares each %s suffix once", rowAt(prev), rowAt(ep), ep.Path, wellKnownRoot)
+			c.fail("%s and %s declare one %s suffix: a table declares each once", rowAt(prev), rowAt(ep), wellKnownRoot)
 			continue
 		}
 		by[suffix] = ep
