@@ -5,7 +5,8 @@
 // No wall-clock interrupt: a property's budget is its run count, so a loaded
 // host slows a run instead of failing it with no counter-example; vitest fails
 // a property that runs past its timeout.
-// endOnFailure false: always shrink to the minimal counter-example.
+// endOnFailure false: a failure is shrunk, as far as its arbitraries'
+// shrinkers reach, before it is reported.
 
 import fc from "fast-check";
 

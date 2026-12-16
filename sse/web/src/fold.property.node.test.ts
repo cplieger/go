@@ -150,7 +150,7 @@ describe("profile fold", () => {
   });
 
   // The two longest properties take up to about 1.4 s on one loaded CPU, past a tenth of vitest's
-  // 5 s default, so each sets its own timeout of about ten times that. The run count is the budget.
+  // 5 s default, so each sets its own timeout. The run count is the budget.
   it("hidden exactly when the last visible tab leaves by any route", { timeout: 15_000 }, () => {
     fc.assert(
       fc.property(sequenceArb, ([seed, inputs]) => {

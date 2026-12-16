@@ -31,15 +31,18 @@ func TestBuildsOnStdlibAndJSONX(t *testing.T) {
 		if seen == 0 {
 			t.Fatalf("GOOS=%s: go list -deps named no package; the check read nothing", goos)
 		}
-		if left := strings.TrimSpace(goList(t, goos, "", "{{range .IgnoredGoFiles}}{{.}} {{end}}")); left != "" {
-			t.Errorf("GOOS=%s: a build constraint leaves out %s, so this check cannot read its imports", goos, left)
+		for file := range strings.FieldsSeq(goList(t, goos, "", "{{range .IgnoredGoFiles}}{{.}} {{end}}")) {
+			if !strings.HasSuffix(file, "_test.go") {
+				t.Errorf("GOOS=%s: a build constraint leaves out %s, so this check cannot read its imports", goos, file)
+			}
 		}
 	}
 }
 
 // goList runs go list over this package for goos with a fixed environment:
-// no GOFLAGS and no go.work, so a caller's settings cannot change the answer.
-// A failure reports go's own error output.
+// no go.work and GOFLAGS set to a blank, which go reads as no flags (an empty
+// value would fall back to the flags "go env -w" saved), so a caller's
+// settings cannot change the answer. A failure reports go's own error output.
 func goList(t *testing.T, goos, flag, format string) string {
 	t.Helper()
 	args := []string{"list"}
@@ -48,7 +51,7 @@ func goList(t *testing.T, goos, flag, format string) string {
 	}
 	args = append(args, "-f", format, ".")
 	cmd := exec.CommandContext(t.Context(), "go", args...)
-	cmd.Env = append(os.Environ(), "GOFLAGS=", "GOWORK=off", "GOOS="+goos, "GOARCH=amd64", "CGO_ENABLED=0")
+	cmd.Env = append(os.Environ(), "GOFLAGS= ", "GOWORK=off", "GOOS="+goos, "GOARCH=amd64", "CGO_ENABLED=0")
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

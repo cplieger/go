@@ -247,8 +247,8 @@ describe("reducer properties", () => {
     );
   });
 
-  // About 0.6 s on one loaded CPU, past a tenth of vitest's 5 s default: its own timeout is ten
-  // times that.
+  // About 0.6 s on one loaded CPU, past a tenth of vitest's 5 s default, so it takes its own
+  // timeout.
   it(
     "stop aborts, disarms everything, and stopped absorbs all but start",
     { timeout: 10_000 },
