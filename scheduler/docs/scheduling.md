@@ -43,7 +43,7 @@ No `ParseInterval` warning renders the value it was given. The interval field ca
 
 `JitteredDelay(interval, fraction)` is the jitter calculation on its own, for code and tests that need the same spread.
 
-`Cadence.Next(from, done, jitter)` and `Cadence.Anchor(at)` are the cadence arithmetic `RunLoop` and the executor use, for code that arms a timer or a deadline of its own on a `Cadence`. `Next` answers the next wake after an end or base, with `done` saying whether the end's work was done, so a `Retry` wait applies. `Anchor` answers the instant a deadline counts from: `at` itself, or for `Daily` the most recent due instant at or before it. A `TriggerOnly` cadence has no wake, so check `Every` first.
+For a timer of your own on a `Cadence`, `Cadence.Next(from, done, jitter)` computes the next wake with the executor's arithmetic. Pass `done` true for a startup or settings-change base, and false after an end whose work was not done, which takes the `Retry` wait. A `TriggerOnly` cadence has no wake, so arm a timer only when `Every` reports one. For a deadline, add your lease to `Cadence.Anchor(at)`, the instant it counts from.
 
 ## Restart-aware startup runs
 

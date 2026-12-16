@@ -216,8 +216,8 @@ func TestDaily(t *testing.T) {
 	})
 }
 
-// TestCadenceNextOnAnInterval pins Next and Anchor on an interval cadence and
-// on TriggerOnly, the arithmetic a timer of the caller's own reads.
+// TestCadenceNextOnAnInterval pins Next and Anchor on an interval cadence, a
+// Daily retry that its due instant beats, and TriggerOnly.
 func TestCadenceNextOnAnInterval(t *testing.T) {
 	t.Parallel()
 	x := time.Date(2026, time.March, 10, 1, 40, 0, 0, time.UTC)
@@ -228,10 +228,9 @@ func TestCadenceNextOnAnInterval(t *testing.T) {
 	if got, want := c.Retry(10*time.Minute).Next(x, false, 0), x.Add(10*time.Minute); !got.Equal(want) {
 		t.Errorf("Retry(10m).Next(x, not done, 0) = %v, want %v", got, want)
 	}
-	for range 50 {
-		if got := c.Next(x, true, 0.1); got.Before(x.Add(54*time.Minute)) || !got.Before(x.Add(66*time.Minute)) {
-			t.Fatalf("Scheduled(1h).Next(x, done, 0.1) = %v, want within [x+54m, x+66m)", got)
-		}
+	daily := Daily(2, 0, time.UTC).Retry(30 * time.Minute)
+	if got, want := daily.Next(x, false, 0.5), x.Add(20*time.Minute); !got.Equal(want) {
+		t.Errorf("Daily(2:00).Retry(30m).Next(01:40, not done, 0.5) = %v, want the due instant %v, unjittered", got, want)
 	}
 	if got := TriggerOnly().Next(x, true, 0.5); !got.Equal(x) {
 		t.Errorf("TriggerOnly().Next(x) = %v, want x, since it has no wake", got)

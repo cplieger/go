@@ -414,8 +414,9 @@ func (e *Executor[P]) keepEndLocked(key ScheduledScope, end LastEnd) {
 
 // wake submits a scheduled scope's timer request, then arms the next wake
 // unless an end or a change armed it while Start ran. A refusal wakes as a
-// not-done end would at the refusal (Cadence.Next): a refusal code's
-// Retry-After is for an API caller and never sets this timer.
+// not-done end would at the refusal (Cadence.Next), except a RecentError,
+// which wakes at its Until: a refusal code's Retry-After is for an API caller
+// and never sets this timer.
 func (e *Executor[P]) wake(key ScheduledScope, t *timed, gen uint64) {
 	j := Job[P]{Kind: key.Kind, Scope: key.Scope, Trigger: TriggerSchedule}
 	e.mu.Lock()
