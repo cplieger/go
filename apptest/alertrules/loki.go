@@ -201,9 +201,8 @@ type pushed struct {
 }
 
 // merge joins the streams that share labels into copies, each entry at the
-// time Loki receives, and sorts each stream's entries by time, keeping the
-// given order among entries of one time. It refuses what Loki would refuse
-// or change.
+// time Loki receives, and orders them. It refuses what Loki would refuse or
+// change.
 func merge(streams []Stream) ([]pushed, error) {
 	var out []pushed
 	at := map[string]int{}
@@ -211,11 +210,9 @@ func merge(streams []Stream) ([]pushed, error) {
 		if err := checkStream(s); err != nil {
 			return nil, fmt.Errorf("stream %d %w", si, err)
 		}
-		if _, named := s.Labels["service_name"]; si > 0 {
-			if _, first := streams[0].Labels["service_name"]; named != first {
-				return nil, fmt.Errorf("streams 0 and %d differ in setting service_name, which Loki may add "+
-					"and so make them one stream: set it on every stream or on none", si)
-			}
+		if _, named := s.Labels["service_name"]; named != hasServiceName(streams[0]) {
+			return nil, fmt.Errorf("streams 0 and %d differ in setting service_name, which Loki may add "+
+				"and so make them one stream: set it on every stream or on none", si)
 		}
 		key := labelKey(s.Labels)
 		i, ok := at[key]
@@ -228,22 +225,37 @@ func merge(streams []Stream) ([]pushed, error) {
 			out[i].entries = append(out[i].entries, Entry{Time: time.Unix(0, e.Time.UnixNano()).UTC(), Line: e.Line})
 		}
 	}
-	if len(out) == 0 {
-		return nil, nil
+	if err := order(out); err != nil {
+		return nil, err
 	}
-	oldest, newest := out[0].entries[0].Time, out[0].entries[0].Time
-	for i := range out {
-		es := out[i].entries
+	return out, nil
+}
+
+func hasServiceName(s Stream) bool {
+	_, ok := s.Labels["service_name"]
+	return ok
+}
+
+// order sorts each stream's entries by time, keeping the given order among
+// entries of one time, and refuses a repeated entry or a span longer than
+// lokiMaxSpan.
+func order(streams []pushed) error {
+	if len(streams) == 0 {
+		return nil
+	}
+	oldest, newest := streams[0].entries[0].Time, streams[0].entries[0].Time
+	for i := range streams {
+		es := streams[i].entries
 		slices.SortStableFunc(es, func(a, b Entry) int { return a.Time.Compare(b.Time) })
 		if repeats(es) {
-			return nil, fmt.Errorf("stream %d repeats an entry's time and line, which Loki keeps once", out[i].arg)
+			return fmt.Errorf("stream %d repeats an entry's time and line, which Loki keeps once", streams[i].arg)
 		}
 		oldest, newest = minTime(oldest, es[0].Time), maxTime(newest, es[len(es)-1].Time)
 	}
 	if newest.Sub(oldest) > lokiMaxSpan {
-		return nil, errors.New("the entries span more than a year, which the test Loki cannot read back at once")
+		return errors.New("the entries span more than a year, which the test Loki cannot read back at once")
 	}
-	return out, nil
+	return nil
 }
 
 // checkStream returns what Push refuses in s, as the rest of a sentence
@@ -488,20 +500,28 @@ func (tn *Tenant) query(ctx context.Context, expr string, at time.Time, quote bo
 	}
 	out := make([]Sample, len(*a.Data.Result))
 	for i, r := range *a.Data.Result {
-		labels, ok := metric(r.Metric)
-		var ts *float64
-		var text *string
-		if !ok || len(r.Value) != 2 || json.Unmarshal(r.Value[0], &ts) != nil || ts == nil ||
-			json.Unmarshal(r.Value[1], &text) != nil || text == nil {
-			return nil, fmt.Errorf("series %d is not a metric with a time and a value", i)
+		if out[i], err = r.sample(); err != nil {
+			return nil, fmt.Errorf("series %d %w", i, err)
 		}
-		f, err := strconv.ParseFloat(*text, 64)
-		if err != nil {
-			return nil, fmt.Errorf("series %d value is not a number", i)
-		}
-		out[i] = Sample{Labels: labels, Value: f}
 	}
 	return out, nil
+}
+
+// sample reads one series of a vector, refusing a JSON null where Loki
+// writes a time, a label value or a sample value.
+func (r *lokiSeries) sample() (Sample, error) {
+	labels, ok := metric(r.Metric)
+	var ts *float64
+	var text *string
+	if !ok || len(r.Value) != 2 || json.Unmarshal(r.Value[0], &ts) != nil || ts == nil ||
+		json.Unmarshal(r.Value[1], &text) != nil || text == nil {
+		return Sample{}, errors.New("is not a metric with a time and a value")
+	}
+	f, err := strconv.ParseFloat(*text, 64)
+	if err != nil {
+		return Sample{}, errors.New("value is not a number")
+	}
+	return Sample{Labels: labels, Value: f}, nil
 }
 
 // metric returns a series' labels, refusing a missing metric or a label

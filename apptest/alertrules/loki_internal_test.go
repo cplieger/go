@@ -58,7 +58,11 @@ func TestLokiTimeoutCoversTheBody(t *testing.T) {
 		t.Fatal(err)
 	}
 	tn := &Tenant{base: base, id: "apptest-stall"}
+	start := time.Now()
 	_, err = tn.query(t.Context(), "vector(1)", time.Now(), true)
+	if took := time.Since(start); took > lokiClient.Timeout/2 {
+		t.Errorf("the request took %s: the client's backstop, not the request timeout, ended it", took)
+	}
 	select {
 	case <-flushed:
 	default:
