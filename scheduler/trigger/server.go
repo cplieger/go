@@ -1,6 +1,7 @@
 package trigger
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"os"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/cplieger/go/slogx"
 )
@@ -32,11 +34,20 @@ const (
 	// eventWriteTimeout bounds each status write, so a dead client cannot
 	// block a handler.
 	eventWriteTimeout = 10 * time.Second
-	// maxRequestBytes caps one request line. The largest known payload is a
-	// forwarded environ, kernel-bounded to ~2 MiB per exec, so 8 MiB is
-	// generous headroom; anything larger is a bug or abuse and is rejected as
-	// undecodable.
+	// maxRequestBytes caps one request frame, its newline included. A
+	// forwarded environment is the largest known payload, and 8 MiB leaves
+	// headroom for one encoded as JSON; a larger frame is a bug or abuse and
+	// is refused as undecodable.
 	maxRequestBytes = 8 << 20
+)
+
+// The frame errors only route a request: errNoRequest to a quiet close, as
+// for ownersock.Listen's liveness probe, since no request was lost, and the
+// others to the undecodable rejection.
+var (
+	errNoRequest       = errors.New("trigger: connection closed without a request")
+	errRequestTooLarge = errors.New("trigger: request frame over the cap")
+	errNotUTF8         = errors.New("trigger: request frame not valid UTF-8")
 )
 
 // Server accepts run requests and bridges them onto the queue.
@@ -79,8 +90,7 @@ func (s *Server[P]) Serve(ctx context.Context, ln net.Listener) error {
 	stop := context.AfterFunc(ctx, func() { _ = ln.Close() })
 	defer stop()
 	s.serve(ln)
-	// Read before the drain, so a ctx that ends while handlers finish does
-	// not turn a listener closed first into a clean return.
+	// Read before the drain: a ctx ending during it keeps a closed ln an error.
 	ctxEnded := ctx.Err() != nil
 	s.handlers.Wait()
 	if ctxEnded {
@@ -133,10 +143,7 @@ func (s *Server[P]) serve(ln net.Listener) {
 				return
 			}
 			s.log().Warn("trigger socket accept failed", "reason", socketReason(err))
-			// A persistent accept error (e.g. fd exhaustion) must not
-			// hot-spin: pace retries so the log gets one warn per second, not
-			// a flood. Shutdown still exits promptly: ln.Close() makes the
-			// next Accept return net.ErrClosed after at most this pause.
+			// Pace a persistent error, such as fd exhaustion, to one warning a second.
 			time.Sleep(time.Second)
 			continue
 		}
@@ -147,13 +154,40 @@ func (s *Server[P]) serve(ln net.Listener) {
 	}
 }
 
-// decodeRequest reads one request off conn, answering returned false when the
-// payload type's UnmarshalJSON panicked. Whether Decode returned chooses the
-// path, never the recovered value, which holds the client's own request data
+// readFrame reads one request frame off r: the bytes up to and including the
+// first newline, or to the end of the stream when the client sent no
+// newline. A frame larger than maxRequestBytes, its newline included,
+// answers errRequestTooLarge, and a stream that ends before its first byte
+// answers errNoRequest. Bytes after the newline are ignored.
+func readFrame(r io.Reader) ([]byte, error) {
+	frame, err := bufio.NewReader(io.LimitReader(r, maxRequestBytes+1)).ReadBytes('\n')
+	switch {
+	case len(frame) > maxRequestBytes:
+		return nil, errRequestTooLarge
+	case !errors.Is(err, io.EOF):
+		return frame, err
+	case len(frame) == 0:
+		return nil, errNoRequest
+	}
+	return frame, nil
+}
+
+// decodeRequest reads one request frame off conn and decodes it as exactly
+// one JSON value in valid UTF-8, so a frame with anything but white space
+// after the value is refused. returned is false when the payload type's
+// UnmarshalJSON panicked. Whether the decode returned chooses the path,
+// never the recovered value, which may hold the client's own request data
 // and so reaches neither a log line nor the wire.
 func decodeRequest[P any](conn net.Conn) (payload P, returned bool, err error) {
+	frame, err := readFrame(conn)
+	if err != nil {
+		return payload, true, err
+	}
+	if !utf8.Valid(frame) {
+		return payload, true, errNotUTF8
+	}
 	defer func() { _ = recover() }()
-	err = json.NewDecoder(io.LimitReader(conn, maxRequestBytes)).Decode(&payload)
+	err = json.Unmarshal(frame, &payload)
 	return payload, true, err
 }
 
@@ -162,12 +196,7 @@ func (s *Server[P]) handle(conn net.Conn) {
 	_ = conn.SetReadDeadline(time.Now().Add(requestReadTimeout))
 	payload, returned, err := decodeRequest[P](conn)
 	if !returned || err != nil {
-		// A bare io.EOF means nothing was sent: a second start's liveness probe
-		// (ownersock.Listen dials a contested path) and a client killed before
-		// its write both connect and close without writing. Nothing was lost, so
-		// it is not a rejection. A request cut short reports
-		// io.ErrUnexpectedEOF, so it keeps the warning and the answer.
-		if errors.Is(err, io.EOF) {
+		if errors.Is(err, errNoRequest) {
 			s.log().Debug("trigger connection closed without sending a request")
 			return
 		}
@@ -207,10 +236,8 @@ func relayEvents[P any](l *slog.Logger, conn net.Conn, j *Job[P]) {
 			started = nil // block this case from now on; wait for the result
 		case out := <-j.Result():
 			if started != nil {
-				// Both channels can be ready in one select round (a fast
-				// run), so drain the start signal first: the wire order the
-				// protocol documents (queued -> started -> done) must hold
-				// for a run that actually started.
+				// Both can be ready in one round: send started first, so a
+				// run that started keeps the order queued, started, done.
 				select {
 				case <-started:
 					writeEvent(l, conn, Event{Kind: EventStarted})

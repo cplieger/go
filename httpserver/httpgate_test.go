@@ -175,9 +175,9 @@ func TestHTTPGateRefusesItsWiringErrors(t *testing.T) {
 		want string
 		port int
 	}{
-		{name: "port 0", port: 0, want: "0"},
-		{name: "port -1", port: -1, want: "-1"},
-		{name: "port 65536", port: 65536, want: "65536"},
+		{name: "port 0", port: 0, want: "httpsPort is outside 1 to 65535"},
+		{name: "port -1", port: -1, want: "httpsPort is outside 1 to 65535"},
+		{name: "port 65536", port: 65536, want: "httpsPort is outside 1 to 65535"},
 		{name: "a nil Certs", port: 443, edit: func(g *httpserver.GateConfig) { g.Certs = nil }, want: "GateConfig.Certs"},
 		{name: "a nil Trusted", port: 443, edit: func(g *httpserver.GateConfig) { g.Trusted = nil }, want: "GateConfig.Trusted"},
 		{name: "an HSTS policy under one year", port: 443, edit: func(g *httpserver.GateConfig) { g.HSTS.MaxAge = gateYear / 2 }, want: "GateConfig.HSTS"},

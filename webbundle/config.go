@@ -237,7 +237,7 @@ func (b *build) checkEntries(entries []Entry) error {
 func checkPrecache(entries []Entry) error {
 	for _, e := range entries {
 		if e.Precache && e.URL != precacheURL {
-			return fmt.Errorf("webbundle: %s entry %q at URL %q has Precache; the precache entry is a classic entry at URL %q, the URL ui's controller registers", e.Kind, e.Name, e.URL, precacheURL)
+			return fmt.Errorf("webbundle: %s entry %q has Precache; the precache entry is a classic entry at URL %q, the URL ui's controller registers", e.Kind, e.Name, precacheURL)
 		}
 	}
 	return nil
@@ -251,21 +251,21 @@ func checkPrecache(entries []Entry) error {
 func checkEntryURLs(entries []Entry) error {
 	taken := map[string]string{}
 	for _, e := range entries {
-		taken[strings.ToLower(logicalPath(&e))] = fmt.Sprintf("%s entry %q", e.Kind, e.Name)
+		taken[strings.ToLower(logicalPath(&e))] = fmt.Sprintf("the logical path of %s entry %q", e.Kind, e.Name)
 	}
 	for _, e := range entries {
 		if e.URL == "" {
 			continue
 		}
 		if e.Kind != Classic {
-			return fmt.Errorf("webbundle: %s entry %q has URL %q; only a classic entry, a script with its whole closure, is written at a URL of its own", e.Kind, e.Name, e.URL)
+			return fmt.Errorf("webbundle: %s entry %q has a URL; only a classic entry, a script with its whole closure, is written at a URL of its own", e.Kind, e.Name)
 		}
 		if !rootScriptURL(e.URL) {
-			return fmt.Errorf("webbundle: classic entry %q has URL %q; a URL is \"/<file>.js\" at the root, the file name of ASCII letters, digits, '-', '.', '_' and '~', not starting with '.'", e.Name, e.URL)
+			return fmt.Errorf("webbundle: classic entry %q has a URL that is not \"/<file>.js\" at the root, the file name of ASCII letters, digits, '-', '.', '_' and '~', not starting with '.'", e.Name)
 		}
 		key := strings.ToLower(e.URL)
 		if other, ok := taken[key]; ok && key != strings.ToLower(logicalPath(&e)) {
-			return fmt.Errorf("webbundle: classic entry %q has URL %q, which is also %s", e.Name, e.URL, other)
+			return fmt.Errorf("webbundle: classic entry %q has a URL that is, ignoring case, %s", e.Name, other)
 		}
 		taken[key] = fmt.Sprintf("the URL of classic entry %q", e.Name)
 	}

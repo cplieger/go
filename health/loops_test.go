@@ -446,8 +446,15 @@ func TestLoopsRunKeepsABeatFromItsStart(t *testing.T) {
 		return t0
 	}
 	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	go func() { _ = l.Run(ctx) }()
+	ran := make(chan struct{})
+	go func() {
+		_ = l.Run(ctx)
+		close(ran)
+	}()
+	t.Cleanup(func() { // before useClock's restores now: cleanups run last first
+		cancel()
+		waitClosed(t, ran, "Run did not return after its context ended")
+	})
 	for deadline := time.Now().Add(5 * time.Second); !st.Healthy() && time.Now().Before(deadline); {
 		time.Sleep(time.Millisecond)
 	}

@@ -4,6 +4,8 @@ package httpserver
 
 import (
 	"bytes"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -125,11 +127,14 @@ func TestOpenCertsCreatesTheBundleDirectory(t *testing.T) {
 
 func TestOpenCertsCreatesOnlyTheBundlesOwnDirectory(t *testing.T) {
 	f := newCertsFixture(t)
-	missing := filepath.Join(f.dir, "missing")
+	missing := filepath.Join(f.dir, "missing-canary7Q")
 	f.bundle = filepath.Join(missing, "tls-public", "bundle.pem")
 	_, err := f.open(t)
-	if err == nil || !strings.HasPrefix(err.Error(), "httpserver: the directory of CertConfig.TrustBundleFile cannot be resolved: ") {
-		t.Errorf("error %v, want the bundle directory's resolve error", err)
+	if want := "httpserver: the directory of CertConfig.TrustBundleFile cannot be resolved: " + syscall.ENOENT.Error(); err == nil || err.Error() != want {
+		t.Errorf("error %v, want %q", err, want)
+	}
+	if _, ok := errors.AsType[*fs.PathError](err); ok || !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("error %v holds an *fs.PathError or lost the not-exist class", err)
 	}
 	if _, err := os.Lstat(missing); !os.IsNotExist(err) {
 		t.Errorf("an ancestor of the bundle's directory was created: %v", err)

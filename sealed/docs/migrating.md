@@ -2,6 +2,13 @@
 
 This page lists, newest first, each change of sealed that asks you to make an edit, and the edit. A section is named by its change, not by a release. To read the steps between the version you pin and the one you move to, run `git diff sealed/<old tag>..sealed/<new tag> -- sealed/docs/migrating.md` in a clone of cplieger/go; a change not listed asks nothing of you. Every release reads the key files earlier releases wrote and opens the values they sealed, as [Versioning](format.md#versioning) promises, so no upgrade migrates a key or a value.
 
+## `Error.Path` removed, derived causes reduced
+
+`Error.Path` is removed. `File` names which file failed, and the lock file (`<key>.lock`) and the rotation directory (`<key>.rotation`) sit at fixed paths beside the key file. An operating system error at a path the app did not pass is reduced to its sentinels and errnos: the lock file's, the rotation directory's and its files', a write's temporary file and rename, and the key directory's parent. `errors.As` no longer reaches its `*fs.PathError`, `*os.LinkError` or filesafe error type, and `filesafe.FailedName` finds no name in it. An error at the key file's or the key directory's own path keeps its `*fs.PathError`. `errors.Is` matches every class, sentinel and errno as before. Make these edits:
+
+1. Where the app reads `Path()` from a `*sealed.Error`, log its own key-path setting's name and the error's `File` instead, such as `KEY_PATH` and `lock file`.
+2. Where the app reaches an `*fs.PathError`, an `*os.LinkError` or a filesafe error type through a sealed error that can come from one of those reduced causes, match the errno or sentinel with `errors.Is` instead, such as `errors.Is(err, syscall.EROFS)`. `File` does not tell the causes apart: a failed write's temporary file or rename reads `key file`, and a lock file refused for permission can read `key directory`.
+
 ## Upgrading to v2.0.0-dev.6
 
 Key-file errors no longer hold a path in their text. Each is a `*sealed.Error` whose message is the class, the file and the operating system's reason, with the path behind `Path()`. `errors.Is` and `errors.As` match as before, so error-matching code needs no change.

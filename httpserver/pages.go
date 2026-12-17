@@ -1,6 +1,7 @@
 package httpserver
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -37,81 +38,74 @@ func (p Page) shell() string {
 // that is not a valid ServeMux pattern, names a method or a host, or conflicts
 // with another as ServeMux judges conflicts (two patterns that each match a
 // path the other does, neither more specific, a repeated pattern included);
-// and a shell that is not an .html file name at the root.
+// and a shell that is not an .html file name at the root. The error names a
+// page by its place in pages, never its name, pattern or shell.
 func CheckPages(pages []Page) error {
 	if len(pages) > maxPages {
 		return fmt.Errorf("httpserver: %d pages, more than %d", len(pages), maxPages)
 	}
-	names := make(map[string]bool, len(pages))
+	names := make(map[string]int, len(pages)) // name to its page's place
 	shells := make(map[string]bool)
-	for _, p := range pages {
-		if !asciiIdentifier(p.Name) {
-			return fmt.Errorf("httpserver: page name %q is not an ASCII identifier", p.Name)
+	for i, p := range pages {
+		page := fmt.Sprintf("httpserver: page %d", i+1)
+		switch {
+		case !asciiIdentifier(p.Name):
+			return errors.New(page + "'s name is not an ASCII identifier")
+		case names[p.Name] != 0:
+			return fmt.Errorf("%s's name is page %d's too", page, names[p.Name])
+		case !shellName(p.shell()):
+			return errors.New(page + "'s shell is not an .html file name at the bundle's root")
+		case !strings.HasPrefix(p.Pattern, "/"):
+			return errors.New(page + "'s pattern is not a path with no method and no host")
+		case !register(http.NewServeMux(), p.Pattern):
+			return errors.New(page + "'s pattern is not a valid ServeMux pattern")
 		}
-		if names[p.Name] {
-			return fmt.Errorf("httpserver: page name %q is used twice", p.Name)
-		}
-		names[p.Name] = true
-		if err := checkShellName(p.shell()); err != nil {
-			return fmt.Errorf("httpserver: page %q: %w", p.Name, err)
-		}
+		names[p.Name] = i + 1
 		shells[p.shell()] = true
-		if err := checkPattern(p.Pattern); err != nil {
-			return fmt.Errorf("httpserver: page %q: %w", p.Name, err)
-		}
 	}
 	if len(shells) > maxShells {
 		return fmt.Errorf("httpserver: %d shells, more than %d", len(shells), maxShells)
 	}
 	mux := http.NewServeMux()
 	for i, p := range pages {
-		if register(mux, p.Pattern) != nil {
-			return conflictError(pages[:i], p)
+		if !register(mux, p.Pattern) {
+			return conflictError(pages, i)
 		}
 	}
 	return nil
 }
 
-func checkShellName(s string) error {
-	if strings.Contains(s, "/") || strings.HasPrefix(s, ".") || path.Ext(s) != htmlExt || len(s) == len(htmlExt) {
-		return fmt.Errorf("shell %q is not an .html file name at the bundle's root", s)
-	}
-	return nil
+func shellName(s string) bool {
+	return !strings.Contains(s, "/") && !strings.HasPrefix(s, ".") && path.Ext(s) == htmlExt
 }
 
-func checkPattern(pattern string) error {
-	if !strings.HasPrefix(pattern, "/") {
-		return fmt.Errorf("pattern %q is a path with no method and no host", pattern)
-	}
-	if err := register(http.NewServeMux(), pattern); err != nil {
-		return fmt.Errorf("pattern %q: %w", pattern, err)
-	}
-	return nil
-}
-
-// register adds pattern to mux, turning ServeMux's registration panic into an
-// error.
-func register(mux *http.ServeMux, pattern string) (err error) {
+// register reports whether mux takes pattern. ServeMux refuses a pattern by
+// panicking with text that quotes the patterns and the files that registered
+// them, so the panic value is dropped.
+func register(mux *http.ServeMux, pattern string) (ok bool) {
 	defer func() {
-		if r := recover(); r != nil {
-			err = fmt.Errorf("%v", r)
+		if recover() != nil {
+			ok = false
 		}
 	}()
 	mux.Handle(pattern, http.NotFoundHandler())
-	return nil
+	return true
 }
 
-// conflictError names the earlier page p conflicts with, found by pairing p
-// with each in turn on a fresh mux.
-func conflictError(earlier []Page, p Page) error {
-	for _, e := range earlier {
+// conflictError names, by place, the earlier page that pages[i] conflicts
+// with, found by pairing it with each in turn on a fresh mux. ServeMux judges
+// conflicts pair by pair, so when no page before the last earlier one
+// conflicts, the last one does.
+func conflictError(pages []Page, i int) error {
+	j := 0
+	for ; j < i-1; j++ {
 		mux := http.NewServeMux()
-		_ = register(mux, e.Pattern)
-		if register(mux, p.Pattern) != nil {
-			return fmt.Errorf("httpserver: page %q pattern %q conflicts with page %q pattern %q: both match some path and neither is more specific", p.Name, p.Pattern, e.Name, e.Pattern)
+		mux.Handle(pages[j].Pattern, http.NotFoundHandler())
+		if !register(mux, pages[i].Pattern) {
+			break
 		}
 	}
-	return fmt.Errorf("httpserver: page %q pattern %q conflicts with an earlier page", p.Name, p.Pattern)
+	return fmt.Errorf("httpserver: page %d's pattern conflicts with page %d's: both match some path and neither is more specific", i+1, j+1)
 }
 
 func asciiIdentifier(s string) bool {
@@ -155,9 +149,9 @@ func NewPageMatcher(pages []Page, apiPrefix string) (*PageMatcher, error) {
 		return nil, err
 	}
 	m := &PageMatcher{mux: http.NewServeMux(), apiPrefix: apiPrefix}
-	for _, p := range pages {
+	for i, p := range pages {
 		if underPrefix(patternLiteral(p.Pattern), apiPrefix) {
-			return nil, fmt.Errorf("httpserver: page %q pattern %q is at or under the API prefix %q", p.Name, p.Pattern, apiPrefix)
+			return nil, fmt.Errorf("httpserver: page %d's pattern is at or under the API prefix", i+1)
 		}
 		m.mux.Handle(p.Pattern, pageHandler(p))
 	}
@@ -167,7 +161,7 @@ func NewPageMatcher(pages []Page, apiPrefix string) (*PageMatcher, error) {
 func checkAPIPrefix(p string) error {
 	if p == "" || p == "/" || !strings.HasPrefix(p, "/") || strings.HasSuffix(p, "/") ||
 		path.Clean(p) != p || strings.ContainsAny(p, "{}?#%") {
-		return fmt.Errorf("httpserver: API prefix %q is not a clean path such as \"/api\"", p)
+		return errors.New(`httpserver: the API prefix is not a clean path such as "/api"`)
 	}
 	return nil
 }

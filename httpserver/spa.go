@@ -8,6 +8,7 @@ import (
 	"maps"
 	"net/http"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -103,31 +104,31 @@ func readSPAFile(fsys fs.FS, name, contentType, cacheControl, etag string) (*spa
 
 func (s *spaServer) load(fsys fs.FS, b Bundle, pages []Page) error {
 	byPath := make(map[string]*spaFile)
-	shellFor := func(name string) (*spaFile, error) {
+	shellFor := func(name, which string) (*spaFile, error) {
 		if sh, ok := byPath[name]; ok {
 			return sh, nil
 		}
 		hash, ok := b.Files[name]
 		if !ok {
-			return nil, fmt.Errorf("httpserver: %s does not list the shell %q", BundlePath, name)
+			return nil, fmt.Errorf("httpserver: %s does not list %s", BundlePath, which)
 		}
 		sh, err := readSPAFile(fsys, name, contentTypes[htmlExt], "no-cache", policyETag(hash, s.policy))
 		if err != nil {
-			return nil, err
+			return nil, fsError("httpserver: "+which+" does not read", err)
 		}
 		if err := CheckShell(sh.body); err != nil {
-			return nil, fmt.Errorf("httpserver: shell %q %w", name, err)
+			return nil, fmt.Errorf("httpserver: %s %w", which, err)
 		}
 		byPath[name] = sh
 		return sh, nil
 	}
 	var err error
-	if s.notFound, err = shellFor(DefaultShell); err != nil {
+	if s.notFound, err = shellFor(DefaultShell, "the default shell "+DefaultShell); err != nil {
 		return err
 	}
 	s.shells = make(map[string]*spaFile, len(pages))
-	for _, p := range pages {
-		if s.shells[p.Name], err = shellFor(p.shell()); err != nil {
+	for i, p := range pages {
+		if s.shells[p.Name], err = shellFor(p.shell(), fmt.Sprintf("page %d's shell", i+1)); err != nil {
 			return err
 		}
 	}
@@ -147,13 +148,13 @@ func (s *spaServer) loadFiles(fsys fs.FS, b Bundle) error {
 	}
 	s.refused = map[string]bool{BundlePath: true}
 	s.notices = make(map[string]*spaFile)
-	for name, hash := range b.Files {
+	for i, name := range slices.Sorted(maps.Keys(b.Files)) {
 		switch {
 		case s.assets[name] != nil:
 		case !strings.Contains(name, "/"):
 			s.refused[name] = true
 		case strings.HasPrefix(name, "licenses/"):
-			if err := s.loadNotice(fsys, name, hash); err != nil {
+			if err := s.loadNotice(fsys, i, name, b.Files[name]); err != nil {
 				return err
 			}
 		}
@@ -174,7 +175,8 @@ func bundleAssets(fsys fs.FS, b Bundle, policy string) (map[string]*spaFile, err
 		}
 	}
 	assets := make(map[string]*spaFile)
-	for name, hash := range b.Files {
+	for i, name := range slices.Sorted(maps.Keys(b.Files)) {
+		hash := b.Files[name]
 		cacheControl, etag := immutableCache, `"`+hash+`"`
 		switch {
 		case !stable[name] && (!strings.HasPrefix(name, "assets/") || contentTypes[path.Ext(name)] == ""):
@@ -184,17 +186,20 @@ func bundleAssets(fsys fs.FS, b Bundle, policy string) (map[string]*spaFile, err
 		}
 		f, err := readSPAFile(fsys, name, contentTypeOf(name), cacheControl, etag)
 		if err != nil {
-			return nil, err
+			return nil, fsError(bundleFile(i)+" does not read", err)
 		}
 		assets[name] = f
 	}
 	return assets, nil
 }
 
-func (s *spaServer) loadNotice(fsys fs.FS, name, hash string) error {
+func (s *spaServer) loadNotice(fsys fs.FS, i int, name, hash string) error {
 	f, err := readSPAFile(fsys, name, contentTypes[".txt"], "no-cache", policyETag(hash, s.policy))
+	if err != nil {
+		return fsError(bundleFile(i)+" does not read", err)
+	}
 	s.notices[name] = f
-	return err
+	return nil
 }
 
 // CheckShell refuses a shell SPA's policy would block, read as html.Parse
