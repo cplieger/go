@@ -242,19 +242,10 @@ func (w *wireWriter) send() {
 	w.w.WriteHeader(w.status)
 }
 
-// stamp removes every spelling of the owned fields, as headers and as
-// trailers, before setting them.
+// stamp sets the owned fields after clearOwned removed every spelling a
+// handler or a writer before it set.
 func (w *wireWriter) stamp(h http.Header) {
-	for k, v := range h {
-		switch name, trailer := cutFold(k, http.TrailerPrefix); {
-		case trailer && isOwned(name):
-			delete(h, k)
-		case strings.EqualFold(k, "Trailer"):
-			h[k] = declaredTrailers(v)
-		case isOwned(k):
-			delete(h, k)
-		}
-	}
+	clearOwned(h)
 	h.Set(headerWireVersion, w.version)
 	h.Set(httpserver.HeaderRequestID, w.id)
 	hint, ok := w.hint.current()
@@ -267,6 +258,21 @@ func (w *wireWriter) stamp(h http.Header) {
 	h.Set("Cache-Control", "no-store")
 	if w.link != "" {
 		h.Add("Link", w.link)
+	}
+}
+
+// clearOwned removes every spelling of the owned fields from h, as headers
+// and as trailers, and their names from its Trailer declaration.
+func clearOwned(h http.Header) {
+	for k, v := range h {
+		switch name, trailer := cutFold(k, http.TrailerPrefix); {
+		case trailer && isOwned(name):
+			delete(h, k)
+		case strings.EqualFold(k, "Trailer"):
+			h[k] = declaredTrailers(v)
+		case isOwned(k):
+			delete(h, k)
+		}
 	}
 }
 

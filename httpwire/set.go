@@ -160,8 +160,9 @@ var setHolders sync.Map
 // holdsSet reports whether a value of t can hold a set the binder sorts: t
 // is one, read by its kind, or a type encoding/json reads t's values
 // through holds one. It searches the whole graph below t, which a recursive
-// type reaches again before its first visit ends, once per type for the
-// process, and remembers only that complete answer.
+// type reaches again before its first visit ends, and keeps only that
+// complete answer for the process, so a later call reads it. Two first
+// calls at once may both search; each stores the same answer.
 func holdsSet(t reflect.Type) bool {
 	t = deref(t)
 	if v, ok := setHolders.Load(t); ok {

@@ -182,6 +182,10 @@ func TestAListenerResponderPicksTheCleanedPathsAPI(t *testing.T) {
 			"/b/../x/jobs": rv,
 			"/bee":         rv,
 			"/":            rv,
+			// ServeMux keeps an escaped "/" inside its segment, so the
+			// segment is "b/x", under no Prefix but the root's.
+			"/b%2Fx/jobs": rv,
+			"/b%2F/jobs":  rv,
 		} {
 			t.Run(target, func(t *testing.T) {
 				rec := httptest.NewRecorder()
@@ -232,6 +236,11 @@ func TestAListenerResponderRefusesTwoAPIsServingOnePath(t *testing.T) {
 		"one /.well-known/ path": func(t *testing.T) []*httpwire.API {
 			return []*httpwire.API{changePasswordAPI(t, "/a"), changePasswordAPI(t, "/c")}
 		},
+		// ServeMux unescapes each segment before it matches, so "/%62"
+		// and "/b" serve the same requests.
+		"two spellings of one Prefix": func(t *testing.T) []*httpwire.API {
+			return []*httpwire.API{documentAPI(t, "/b", documentDoc("/b")), documentAPI(t, "/%62", documentDoc("/%62"))}
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			list := apis(t)
@@ -241,6 +250,60 @@ func TestAListenerResponderRefusesTwoAPIsServingOnePath(t *testing.T) {
 				}
 			}()
 			httpwire.ListenerResponder(list[0].Table().Catalog, list...)
+		})
+	}
+}
+
+// A listener refusal clears every spelling of the owned fields a writer
+// set before, as headers and as trailers, and drops them from the Trailer
+// declaration, as a row's answer does; the request's id is the one kept.
+func TestAListenerResponderClearsTheOwnedFields(t *testing.T) {
+	b := documentAPI(t, "/b", documentDoc("/b"))
+	bv := versionOf(t, b, "/b")
+	for _, tc := range []struct {
+		target, ctxID, setID, wantID, version string
+	}{
+		{target: "/b/jobs", ctxID: "req-ctx", setID: "req-set", wantID: "req-ctx", version: bv},
+		{target: "/elsewhere", ctxID: "req-ctx", setID: "req-set", wantID: "req-ctx"},
+		{target: "/b/jobs", setID: "req-set", wantID: "req-set", version: bv},
+		{target: "/elsewhere", setID: "req-set", wantID: "req-set"},
+	} {
+		t.Run(tc.target+" "+tc.wantID, func(t *testing.T) {
+			r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, tc.target, nil)
+			if tc.ctxID != "" {
+				r = r.WithContext(httpserver.WithRequestID(r.Context(), tc.ctxID))
+			}
+			rec := httptest.NewRecorder()
+			h := rec.Header()
+			h["wire-version"] = []string{"stale"}
+			h["Trailer"] = []string{"Wire-Version, X-Other", "account-hint"}
+			h[http.TrailerPrefix+"Wire-Version"] = []string{"stale"}
+			h[http.TrailerPrefix+"x-request-id"] = []string{"stale"}
+			h["Account-Hint"] = []string{"stale"}
+			h["account-hint"] = []string{"stale"}
+			h["x-request-id"] = []string{"stale"}
+			h.Set(httpserver.HeaderRequestID, tc.setID)
+			h.Set("Cache-Control", "public")
+			b.Responder()(rec, r, http.StatusTeapot, httpwire.CodeHostNotAllowed, "not served")
+			checkListenerAnswer(t, b.Table().Catalog, rec, httpwire.CodeHostNotAllowed, tc.version)
+			want := map[string][]string{
+				"Trailer": {"X-Other"},
+				http.CanonicalHeaderKey(httpserver.HeaderRequestID): {tc.wantID},
+				"Cache-Control": {"no-store"},
+			}
+			if tc.version != "" {
+				want["Wire-Version"] = []string{tc.version}
+			}
+			for k, vs := range rec.Header() {
+				name, _ := strings.CutPrefix(k, http.TrailerPrefix)
+				owned := slices.ContainsFunc([]string{"Wire-Version", httpserver.HeaderRequestID, "Account-Hint", "Cache-Control"}, func(o string) bool { return strings.EqualFold(o, name) })
+				if w, ok := want[k]; ok && !slices.Equal(vs, w) || !ok && (owned || k == "Trailer") {
+					t.Errorf("%s: %q, want %q", k, vs, w)
+				}
+			}
+			if got := rec.Header()["Trailer"]; !slices.Equal(got, want["Trailer"]) {
+				t.Errorf("Trailer %q, want %q", got, want["Trailer"])
+			}
 		})
 	}
 }
