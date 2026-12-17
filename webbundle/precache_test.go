@@ -281,13 +281,15 @@ func TestBuildRefusesPrecache(t *testing.T) {
 		shell string
 		edit  func(*webbundle.Config)
 		want  []string
+		// unnamed is a URL of the config the error must not hold.
+		unnamed string
 	}{
 		{name: "Module", edit: withEntry(moved(func(e *webbundle.Entry) { e.Kind, e.URL = webbundle.Module, "" })), want: []string{`entry "sw"`, "Precache", `"/sw.js"`}},
 		{name: "HashedURL", edit: withEntry(moved(func(e *webbundle.Entry) { e.URL = "" })), want: []string{`entry "sw"`, "Precache", `"/sw.js"`}},
-		{name: "OtherURL", edit: withEntry(moved(func(e *webbundle.Entry) { e.URL = "/worker.js" })), want: []string{`entry "sw"`, "Precache", `"/worker.js"`}},
+		{name: "OtherURL", edit: withEntry(moved(func(e *webbundle.Entry) { e.URL = "/worker.js" })), want: []string{`entry "sw" has Precache`, `at URL "/sw.js"`}, unnamed: "worker.js"},
 		{name: "TwoEntries", edit: func(c *webbundle.Config) {
 			c.Entries = append(c.Entries, moved(func(e *webbundle.Entry) { e.Name = "sw2" }))
-		}, want: []string{`"sw"`, `"sw2"`, `"/sw.js"`}},
+		}, want: []string{`classic entry "sw2" has a URL that is, ignoring case, the URL of classic entry "sw"`}, unnamed: "sw.js"},
 		{name: "ShellNamesIt", shell: strings.Replace(fixtureShell, "</body>", "<script src=\"/sw.js\"></script>\n</body>", 1), want: []string{"shell index.html", `precache entry "sw"`}},
 		{name: "DefineCPBuild", edit: func(c *webbundle.Config) { c.Define = map[string]string{"CP_BUILD": "{}"} }, want: []string{"define CP_BUILD", "Build's own"}},
 		{name: "DefineCPBuildMember", edit: func(c *webbundle.Config) { c.Define = map[string]string{"CP_BUILD.id": `"x"`} }, want: []string{"define CP_BUILD.id", "Build's own"}},
@@ -303,6 +305,9 @@ func TestBuildRefusesPrecache(t *testing.T) {
 				tc.edit(&c)
 			}
 			buildRefused(t, c, tc.want...)
+			if _, err := webbundle.Build(c); tc.unnamed != "" && strings.Contains(err.Error(), tc.unnamed) {
+				t.Errorf("Build error %q names the URL's %q", err, tc.unnamed)
+			}
 			outMissing(t, c.Out)
 		})
 	}

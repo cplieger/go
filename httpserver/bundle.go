@@ -51,6 +51,9 @@ type BundleEntry struct {
 // no dot segment: a root .html shell, a stable entry's root .js file, or a
 // file under assets/ or licenses/. Each entry's logical
 // path is unique and its Path is a listed file, under assets/ unless Stable.
+// The error names a listed file by its place among all files keys in sorted
+// order and an entry by its place in Entries, both from 1, never a path, a
+// name or a hash.
 func ReadBundle(fsys fs.FS) (Bundle, bool, error) {
 	if fsys == nil {
 		return Bundle{}, false, nil
@@ -60,13 +63,13 @@ func ReadBundle(fsys fs.FS) (Bundle, bool, error) {
 		return Bundle{}, false, nil
 	}
 	if err != nil {
-		return Bundle{}, false, fmt.Errorf("httpserver: read %s: %w", BundlePath, err)
+		return Bundle{}, false, fsError("httpserver: "+BundlePath+" does not read", err)
 	}
 	var b Bundle
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&b); err != nil {
-		return Bundle{}, false, fmt.Errorf("httpserver: decode %s: %w", BundlePath, err)
+		return Bundle{}, false, fmt.Errorf("httpserver: %s does not decode as a manifest", BundlePath)
 	}
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 		return Bundle{}, false, fmt.Errorf("httpserver: %s holds data after its object", BundlePath)
@@ -100,22 +103,29 @@ func stablePath(p string) bool {
 }
 
 func checkBundleFiles(fsys fs.FS, files map[string]string, stable map[string]bool) error {
-	for _, p := range slices.Sorted(maps.Keys(files)) {
+	for i, p := range slices.Sorted(maps.Keys(files)) {
+		file := bundleFile(i)
 		if err := checkBundlePath(p, stable[p]); err != nil {
-			return fmt.Errorf("httpserver: %s lists %q: %w", BundlePath, p, err)
+			return fmt.Errorf("%s: %w", file, err)
 		}
 		if !sha256Hex(files[p]) {
-			return fmt.Errorf("httpserver: %s gives %q the hash %q, not a lowercase hex SHA-256", BundlePath, p, files[p])
+			return errors.New(file + ": its hash is not a lowercase hex SHA-256")
 		}
 		info, err := fs.Stat(fsys, p)
 		if err != nil {
-			return fmt.Errorf("httpserver: %s lists %q: %w", BundlePath, p, err)
+			return fsError(file+" does not stat", err)
 		}
 		if !info.Mode().IsRegular() {
-			return fmt.Errorf("httpserver: %s lists %q, which is not a regular file", BundlePath, p)
+			return errors.New(file + " is not a regular file")
 		}
 	}
 	return nil
+}
+
+// bundleFile names the file at index i of all the manifest's files keys in
+// sorted order, counted from 1.
+func bundleFile(i int) string {
+	return fmt.Sprintf("httpserver: %s file %d in path order", BundlePath, i+1)
 }
 
 func checkBundlePath(p string, stable bool) error {
@@ -129,7 +139,7 @@ func checkBundlePath(p string, stable bool) error {
 	switch {
 	case !nested:
 		if path.Ext(p) != htmlExt && (!stable || !stablePath(p)) {
-			return errors.New("a file at the root is a shell, an .html file, or a stable entry's .js file")
+			return errors.New("a file at the root must be an .html shell or a stable entry's .js file")
 		}
 	case top != "assets" && top != "licenses":
 		return errors.New("a nested file is under assets/ or licenses/")
@@ -138,8 +148,9 @@ func checkBundlePath(p string, stable bool) error {
 }
 
 func checkBundleEntries(b Bundle) error {
-	seen := make(map[string]bool, len(b.Entries))
-	for _, e := range b.Entries {
+	seen := make(map[string]int, len(b.Entries)) // logical path to its entry's place
+	for i, e := range b.Entries {
+		entry := fmt.Sprintf("httpserver: %s entry %d", BundlePath, i+1)
 		var logical string
 		switch e.Kind {
 		case BundleModule, BundleClassic:
@@ -147,22 +158,22 @@ func checkBundleEntries(b Bundle) error {
 		case BundleStyle:
 			logical = "/" + e.Name + ".css"
 		default:
-			return fmt.Errorf("httpserver: %s entry %q has kind %q", BundlePath, e.Name, e.Kind)
+			return errors.New(entry + ": its kind is not module, classic or style")
 		}
 		switch {
 		case e.Name == "":
-			return fmt.Errorf("httpserver: %s has an entry with no name", BundlePath)
-		case seen[logical]:
-			return fmt.Errorf("httpserver: %s names %s twice", BundlePath, logical)
+			return errors.New(entry + " has no name")
+		case seen[logical] != 0:
+			return fmt.Errorf("%s builds the same logical path as entry %d", entry, seen[logical])
 		case e.Stable && !stablePath(e.Path):
-			return fmt.Errorf("httpserver: %s entry %s is stable, so its path is one .js file at the root, not %q", BundlePath, logical, e.Path)
+			return errors.New(entry + " is stable, so its path must be one .js file at the root")
 		case !e.Stable && !strings.HasPrefix(e.Path, "assets/"):
-			return fmt.Errorf("httpserver: %s entry %s is at %q, outside assets/", BundlePath, logical, e.Path)
+			return errors.New(entry + " is not stable, so its path must be under assets/")
 		}
 		if _, ok := b.Files[e.Path]; !ok {
-			return fmt.Errorf("httpserver: %s entry %s is at %q, which it does not list", BundlePath, logical, e.Path)
+			return errors.New(entry + "'s path is not a file the manifest lists")
 		}
-		seen[logical] = true
+		seen[logical] = i + 1
 	}
 	return nil
 }

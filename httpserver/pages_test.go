@@ -27,10 +27,8 @@ func TestCheckPagesRefusesConflict(t *testing.T) {
 	if err == nil {
 		t.Fatal("CheckPages accepted /a/{x} beside /{y}/b")
 	}
-	for _, want := range []string{"/a/{x}", "/{y}/b"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("error %q does not name %s", err, want)
-		}
+	if want := "httpserver: page 2's pattern conflicts with page 1's: both match some path and neither is more specific"; err.Error() != want {
+		t.Errorf("error %q, want %q", err, want)
 	}
 	if err := httpserver.CheckPages(testPages); err != nil {
 		t.Errorf("CheckPages refused the test table: %v", err)

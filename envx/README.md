@@ -105,7 +105,7 @@ The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/
 
 ## Behavior contract
 
-- Every getter treats an empty variable as unset. Use `os.LookupEnv` when the difference matters. The one exception is `KEY_FILE`: present but blank, it fails rather than fall through to `KEY`, except that `OptionalSecret` reads an empty `KEY_FILE` beside an unset or empty `KEY` as absent.
+- Every getter treats an empty variable as unset. Use `os.LookupEnv` when the difference matters. The exceptions are the secret calls: a present but blank `KEY_FILE` fails rather than fall through to `KEY`, and an empty `KEY` with `KEY_FILE` unset is `ErrBlankSecret`, so `Secret`, `SecretWithSource` and `OptionalSecret` read only both variables unset as an absent secret.
 - A value never causes a panic or an exit. Only a malformed name in `K` and the zero `Key` panic, and a `Lookup` that answers a value with `ok` false. A callback's panic is raised again as envx's own fixed text, never its payload.
 - A tolerant getter and its strict variant share one parser, so they accept exactly the same values.
 - `Bool`, `Int`, `Duration` and the strict getters trim surrounding whitespace. `String` returns the value as set.

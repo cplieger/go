@@ -16,6 +16,14 @@ A `Key` is now made only by `envx.K`, from a Go constant, or by `envx.KeyOf`, fr
 8. Update a test that expects a callback's panic to reach it unchanged. That covers an injected `Lookup`, `Open`, file or error, and a `Proxy` parser. envx now raises its own fixed text naming the callback, such as `envx: Source.Open panicked`.
 9. Update a test that matches `not a regular file (mode ...)` to match `not a regular file`.
 
+## Secrets fail closed on a set but empty variable
+
+The secret calls read a variable set to the empty string as an absent secret: `OptionalSecret` read an empty `KEY_FILE` beside an unset or empty `KEY`, and an empty `KEY` beside an unset `KEY_FILE`, as absent, and `Secret` and `SecretWithSource` answered a `*MissingError` for an empty `KEY` beside an unset `KEY_FILE`. So compose's `AUTH_PASSWORD_FILE: ${UNSET}` started an app with the secret's feature off. Only both variables unset are absent now, and a `*MissingError` from a secret call means exactly that. An empty `KEY_FILE` is `ErrBlankSecretFilePath`, and an empty `KEY` with `KEY_FILE` unset is `ErrBlankSecret`, with or without `FileOnly()`. Make these edits:
+
+1. Where a deployment sets a secret's `KEY` or `KEY_FILE` to empty to leave it out, unset the variable instead: delete its compose line, or leave it out of the env file.
+2. Where your app reads an optional secret through `Secret` and treats a `*MissingError` as "no secret", replace that helper with `OptionalSecret`, which answers `(zero, false, nil)` for both variables unset. Handle its error before its `ok`: `v, ok, err := envx.OptionalSecret(key); if err != nil { return err }; if !ok { /* the feature is off */ }`. Where you need the channel, keep `SecretWithSource` and its `*MissingError` check, which now means both variables unset. Where your app gives a blank secret a policy of its own, such as an opt-in empty password, match `ErrBlankSecret` for it: an empty `KEY` now reaches that branch, where it was a `*MissingError`.
+3. Change a test that expects a `*MissingError` for an empty `KEY` to expect `ErrBlankSecret`.
+
 ## Optional and file-only secrets, blank values refused
 
 envx now writes the warning that a set `KEY` was ignored for `KEY_FILE`, as the event `envx.secret.key_ignored`, and refuses a secret with no visible character from either channel. Each secret error now ends with its fix by variable name, such as `; set API_KEY or API_KEY_FILE`. New, with no edit needed: `OptionalSecret`, the `FileOnly()` option and `MaxSecretFileBytes`. Make these edits in order:
@@ -23,7 +31,7 @@ envx now writes the warning that a set `KEY` was ignored for `KEY_FILE`, as the 
 1. Rename every `envx.ErrBlankSecretFile` to `envx.ErrBlankSecret`. It also matches a `KEY` with no visible character, and a file holding only whitespace, format characters such as a byte-order mark, or variation selectors.
 2. Take three values from `SecretWithSource`, where it returned four: drop `keySet`, and delete your own warning that `KEY` was ignored for `KEY_FILE`, since envx logs it.
 3. Check each deployment for a secret `KEY` set to only spaces, tabs or other invisible characters. Such a value now fails start with `ErrBlankSecret`, where it was returned as the secret. Set the real secret, or unset the variable where the secret is optional and read it with `OptionalSecret`.
-4. Where your app refuses an inline `KEY` itself, because the secret must not sit in the environment, delete that check and pass `envx.FileOnly()` to `Secret` or `OptionalSecret`. A set `KEY` then fails start with an error telling the operator to use `KEY_FILE`.
+4. Where your app reads the secret through `Secret` or `OptionalSecret` and refuses an inline `KEY` itself, because the secret must not sit in the environment, delete that check and pass `envx.FileOnly()`. A non-empty `KEY` then fails start with an error telling the operator to use `KEY_FILE`. An empty `KEY` beside a set `KEY_FILE` is not refused: the file is read and the call logs `envx.secret.key_ignored`. Keep your own check where your policy refuses a `KEY` that is set at all, empty included. An app that reads `KEY_FILE` itself through `SecretFilePath` keeps its own check.
 5. Change a test that matches a secret error's whole text to the new text, which ends with the fix.
 
 ## The malformed-value warning renamed

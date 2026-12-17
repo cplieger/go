@@ -213,9 +213,15 @@ func TestCheckCodeSpecs(t *testing.T) {
 		}
 	})
 	t.Run("a directory with no source is fatal", func(t *testing.T) {
-		r := record(t, func(tb testing.TB) { CheckCodeSpecs(tb, t.TempDir(), nil) })
-		if r.fatal == "" {
-			t.Error("no fatal failure for an empty directory")
+		// The fixture is its own module, so go list judges the directory itself.
+		t.Setenv("GOWORK", "off")
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module empty\n\ngo 1.27\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		r := record(t, func(tb testing.TB) { CheckCodeSpecs(tb, dir, nil) })
+		if want := "CheckCodeSpecs: go list in " + dir + ": no Go files in "; !strings.HasPrefix(r.fatal, want) {
+			t.Errorf("fatal = %q, want it to start %q", r.fatal, want)
 		}
 	})
 }

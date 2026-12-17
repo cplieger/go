@@ -2,7 +2,6 @@ package httpserver
 
 import (
 	"errors"
-	"fmt"
 	"net/netip"
 	"sync"
 	"time"
@@ -130,7 +129,7 @@ func (l FailureLimits) validate() error {
 	case l.TrustPerGroup <= 0 || l.TrustWindow <= 0:
 		return errors.New("httpserver: FailureLimits.TrustPerGroup and TrustWindow must be positive")
 	case l.IPv6Prefix < 0 || l.IPv6Prefix > 128:
-		return fmt.Errorf("httpserver: FailureLimits.IPv6Prefix %d is not 0 to 128", l.IPv6Prefix)
+		return errors.New("httpserver: FailureLimits.IPv6Prefix is not 0 to 128")
 	}
 	return nil
 }

@@ -260,14 +260,28 @@ func (g *Gate) Bind(ctx context.Context, credential masked.Secret) *Binding {
 // answers. It never blocks.
 func (b *Binding) Release() { b.released.Store(true) }
 
-// State returns the service's state now: a disabled credential first, then a
-// cooldown, the credential's wait, the latest hold and the time cap, and
-// each pool's row. A stored disable shows from the Bind that checked it, so
-// a gate built after a restart reports it before any call. It calls
-// Config.Budget with no gate lock held.
+// State returns the service's state now for the newest binding's credential:
+// a disabled credential first, then a cooldown, the credential's wait, the
+// latest hold and the time cap, and each pool's row. A stored disable shows
+// from the Bind that checked it, so a gate built after a restart reports it
+// before any call. [Binding.State] answers for another binding's credential.
+// It calls Config.Budget with no gate lock held.
 func (g *Gate) State() State {
 	g.mu.Lock()
-	s, budget := g.stateAt(time.Now()), g.cfg.Budget
+	s, budget := g.stateAt(time.Now(), g.latest), g.cfg.Budget
+	g.mu.Unlock()
+	return s.withBudget(budgetOf(budget))
+}
+
+// State returns [Gate.State] worked out for b's credential instead of the
+// newest binding's, in the same order, and keeps answering after Release.
+// A credential the gate no longer remembers among its four answers as one
+// with no record until a call or a Bind of it reloads the stored records.
+// It calls Config.Budget with no gate lock held.
+func (b *Binding) State() State {
+	g := b.g
+	g.mu.Lock()
+	s, budget := g.stateAt(time.Now(), b.key), g.cfg.Budget
 	g.mu.Unlock()
 	return s.withBudget(budgetOf(budget))
 }
@@ -337,9 +351,9 @@ func (g *Gate) setDisabled(key [32]byte, on bool, cause disableCause) {
 	}
 }
 
-// stateAt is the state now, its pool rows without Budget's; g.mu is held.
-func (g *Gate) stateAt(now time.Time) State {
-	s := g.summaryAt(now)
+// stateAt is key's state now, its pool rows without Budget's; g.mu is held.
+func (g *Gate) stateAt(now time.Time, key [32]byte) State {
+	s := g.summaryAt(now, key)
 	s.rest = g.poolRow(now, "")
 	var names []string
 	for p, u := range g.holds {
@@ -386,22 +400,23 @@ func (g *Gate) poolRow(now time.Time, pool string) PoolState {
 	return PoolState{Name: pool, Health: HealthOK}
 }
 
-// summaryAt is the worst state now; g.mu is held.
-func (g *Gate) summaryAt(now time.Time) State {
-	latest := g.lookup(g.latest)
-	switch s := g.unstored[g.latest]; {
+// summaryAt is the worst state now for key's credential; g.mu is held. It
+// reads with lookup, since a State call must not evict a remembered credential.
+func (g *Gate) summaryAt(now time.Time, key [32]byte) State {
+	cred := g.lookup(key)
+	switch s := g.unstored[key]; {
 	case s != nil:
 		reason := s.cause.text()
 		if s.failed {
 			reason += " (not stored)"
 		}
 		return State{Health: HealthDisabled, Code: StateCredentialDisabled, Reason: reason, Disable: s.cause.reason, Status: s.cause.status}
-	case latest != nil && latest.disabled:
-		return State{Health: HealthDisabled, Code: StateCredentialDisabled, Reason: latest.cause.text(), Disable: latest.cause.reason, Status: latest.cause.status}
+	case cred != nil && cred.disabled:
+		return State{Health: HealthDisabled, Code: StateCredentialDisabled, Reason: cred.cause.text(), Disable: cred.cause.reason, Status: cred.cause.status}
 	case g.cool.until.After(now):
 		return State{Health: HealthDegraded, Code: StateUnreachable, Until: g.cool.until, Reason: g.cool.reason(g.cfg.Service)}
-	case latest != nil && latest.authUntil.After(now):
-		return State{Health: HealthDegraded, Code: StateCredentialWait, Until: latest.authUntil, Reason: "the credential was refused; retrying after a wait", Status: latest.waitStatus}
+	case cred != nil && cred.authUntil.After(now):
+		return State{Health: HealthDegraded, Code: StateCredentialWait, Until: cred.authUntil, Reason: "the credential was refused; retrying after a wait", Status: cred.waitStatus}
 	}
 	pool, until := g.latestHold(now)
 	if gu := g.groupHold(now); !gu.IsZero() && !gu.Before(until) {
@@ -423,7 +438,7 @@ func (g *Gate) summaryAt(now time.Time) State {
 // publish queues the state for the observer when it changed; g.mu is held,
 // and unlock delivers it.
 func (g *Gate) publish(now time.Time) {
-	s := g.stateAt(now)
+	s := g.stateAt(now, g.latest)
 	if sameState(&s, &g.published) {
 		return
 	}

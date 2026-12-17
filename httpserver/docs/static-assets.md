@@ -46,7 +46,7 @@ The default is `no-cache` for every asset. With a content-hash ETag, revalidatio
 
 - A named file answers its tag, and its gzip copy the tag plus `-gz`.
 - A file the map does not name is served with its content type only: no ETag, no `Cache-Control`, no `Vary` and no gzip copy.
-- Each tag must be a quoted strong entity-tag, such as `"3f2a"` (RFC 9110 section 8.8.3). A malformed tag, or a path that names no file in the tree, is an error naming the path.
+- Each tag must be a quoted strong entity-tag, such as `"3f2a"` (RFC 9110 section 8.8.3). A malformed tag, or a path that names no file in the tree, is an error naming the entry by its place among the map's paths in sorted order, counted from 1, never its path or its tag.
 - A nil map names no file.
 
 The gzip and revalidation behaviour is not configurable.

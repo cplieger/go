@@ -35,13 +35,10 @@ var outageClassList = []httpserver.OutageClass{
 }
 
 const (
-	reloadLine  = "Reload this page once the command finishes."
-	restartLine = "Run the command above or restart the container, then reload this page."
+	reloadLine  = "The steps that recover the files are in the server log. Reload this page once they are done."
+	restartLine = "The steps that recover the files are in the server log. Follow them or restart the container, then reload this page."
 	outageTitle = "seadex-scout cannot start"
-	accountsRow = "ACCOUNTS_PATH, /config/accounts.db"
-	restoreCmd  = "docker exec seadex-scout seadex-scout accounts restore <archive>"
-	resetCmd    = "docker exec seadex-scout seadex-scout accounts reset"
-	restoreNote = "Restores the accounts file from an export archive."
+	accountsSet = "ACCOUNTS_PATH"
 	noticeLine  = "Sign-in is off until the accounts file opens."
 )
 
@@ -52,9 +49,8 @@ func outageConfig(t *testing.T) httpserver.OutageConfig {
 		Style:     "app.css",
 		Title:     outageTitle,
 		App:       "seadex-scout",
-		Files:     []httpserver.OutageFile{{Name: accountsRow, Class: httpserver.OutageKey}},
+		Files:     []httpserver.OutageFile{{Setting: accountsSet, Class: httpserver.OutageKey}},
 		Notice:    noticeLine,
-		Commands:  []httpserver.OutageCommand{{Run: restoreCmd, Note: restoreNote}, {Run: resetCmd}},
 		APIPrefix: "/api",
 	}
 }
@@ -181,24 +177,24 @@ func TestOutagePageWritesEachClassSentence(t *testing.T) {
 	for class, sentence := range outageSentences {
 		t.Run(string(class), func(t *testing.T) {
 			c := outageConfig(t)
-			c.Files = []httpserver.OutageFile{{Name: accountsRow, Class: class}}
+			c.Files = []httpserver.OutageFile{{Setting: accountsSet, Class: class}}
 			text := pageText(spaServe(newOutage(t, c), http.MethodGet, "/").Body.String())
-			i := slices.Index(text, accountsRow)
+			i := slices.Index(text, accountsSet)
 			if i < 0 || i+1 >= len(text) || text[i+1] != sentence {
-				t.Errorf("page text %q does not write %q then %q", text, accountsRow, sentence)
+				t.Errorf("page text %q does not write %q then %q", text, accountsSet, sentence)
 			}
 		})
 	}
 	t.Run("every failed file in order", func(t *testing.T) {
 		c := outageConfig(t)
 		c.Files = []httpserver.OutageFile{
-			{Name: accountsRow, Class: httpserver.OutageKey},
-			{Name: "SETTINGS_PATH, /config/settings.db", Class: httpserver.OutageNewer},
+			{Setting: accountsSet, Class: httpserver.OutageKey},
+			{Setting: "SETTINGS_PATH", Class: httpserver.OutageNewer},
 		}
 		text := strings.Join(pageText(spaServe(newOutage(t, c), http.MethodGet, "/").Body.String()), "\n")
 		want := strings.Join([]string{
-			accountsRow, outageSentences[httpserver.OutageKey],
-			"SETTINGS_PATH, /config/settings.db", outageSentences[httpserver.OutageNewer],
+			accountsSet, outageSentences[httpserver.OutageKey],
+			"SETTINGS_PATH", outageSentences[httpserver.OutageNewer],
 		}, "\n")
 		if !strings.Contains(text, want) {
 			t.Errorf("page text %q does not hold %q", text, want)
@@ -215,11 +211,11 @@ func TestOutagePageWritesNoErrorText(t *testing.T) {
 		var want []string
 		want = append(want, outageTitle, outageTitle)
 		for _, class := range outageClassList {
-			name := "FILE_" + strings.ToUpper(string(class)) + ", /config/" + string(class) + ".db"
-			c.Files = append(c.Files, httpserver.OutageFile{Name: name, Class: class})
-			want = append(want, name, outageSentences[class])
+			setting := "FILE_" + strings.ToUpper(string(class))
+			c.Files = append(c.Files, httpserver.OutageFile{Setting: setting, Class: class})
+			want = append(want, setting, outageSentences[class])
 		}
-		want = append(want, noticeLine, restoreCmd, restoreNote, resetCmd, reloadLine)
+		want = append(want, noticeLine, reloadLine)
 		got := pageText(spaServe(newOutage(t, c), http.MethodGet, "/").Body.String())
 		if !slices.Equal(got, want) {
 			t.Errorf("page text = %q, want %q", got, want)
@@ -227,9 +223,13 @@ func TestOutagePageWritesNoErrorText(t *testing.T) {
 	})
 	t.Run("an error string as a class is refused", func(t *testing.T) {
 		c := outageConfig(t)
-		c.Files = []httpserver.OutageFile{{Name: accountsRow, Class: "open /config/accounts.db: key id 3f2a does not match"}}
-		if h, err := httpserver.OutagePage(c); err == nil || h != nil {
-			t.Errorf("OutagePage = %v, %v; want a nil handler and an error", h, err)
+		c.Files = []httpserver.OutageFile{{Setting: accountsSet, Class: "open /config/accounts.db: key id 3f2a does not match"}}
+		h, err := httpserver.OutagePage(c)
+		if err == nil || h != nil {
+			t.Fatalf("OutagePage = %v, %v; want a nil handler and an error", h, err)
+		}
+		if strings.Contains(err.Error(), "/config") || strings.Contains(err.Error(), "3f2a") {
+			t.Errorf("error %q quotes the refused class", err)
 		}
 	})
 }
@@ -238,13 +238,16 @@ func TestOutagePageRefusesUnknownClass(t *testing.T) {
 	for _, class := range []httpserver.OutageClass{"", "Damaged", "corrupt", "locked", " key", "Unwritable", "unwritable ", "unwriteable", "full", "upgrade-blocked", "Upgrade_Blocked", "upgrade"} {
 		t.Run(strconv.Quote(string(class)), func(t *testing.T) {
 			c := outageConfig(t)
-			c.Files = []httpserver.OutageFile{{Name: "DATA_PATH, /config/data.db", Class: httpserver.OutageDamaged}, {Name: accountsRow, Class: class}}
+			c.Files = []httpserver.OutageFile{{Setting: "DATA_PATH", Class: httpserver.OutageDamaged}, {Setting: accountsSet, Class: class}}
 			h, err := httpserver.OutagePage(c)
 			if err == nil || h != nil {
 				t.Fatalf("OutagePage = %v, %v; want a nil handler and an error", h, err)
 			}
-			if !strings.Contains(err.Error(), accountsRow) {
-				t.Errorf("error %q does not name the file %q", err, accountsRow)
+			if !strings.HasPrefix(err.Error(), "httpserver: outage file 2 has no outage class; want ") || strings.Contains(err.Error(), accountsSet) {
+				t.Errorf("error %q does not name the file by its position 2 alone", err)
+			}
+			if class != "" && strings.Contains(err.Error(), strconv.Quote(string(class))) {
+				t.Errorf("error %q quotes the refused class", err)
 			}
 			_, want, ok := strings.Cut(err.Error(), "; want ")
 			if !ok {
@@ -276,17 +279,8 @@ func TestOutagePageRefusesBadConfig(t *testing.T) {
 		"a style that is a script entry": func(c *httpserver.OutageConfig) {
 			c.Style = "worker.css"
 		},
-		"a file with no name": func(c *httpserver.OutageConfig) {
+		"a file with no setting": func(c *httpserver.OutageConfig) {
 			c.Files = []httpserver.OutageFile{{Class: httpserver.OutageKey}}
-		},
-		"a file name that cleans to blank": func(c *httpserver.OutageConfig) {
-			c.Files = []httpserver.OutageFile{{Name: " \r\n\t", Class: httpserver.OutageKey}}
-		},
-		"a command with no run": func(c *httpserver.OutageConfig) {
-			c.Commands = []httpserver.OutageCommand{{Run: restoreCmd}, {Note: restoreNote}}
-		},
-		"a command run that cleans to blank": func(c *httpserver.OutageConfig) {
-			c.Commands = []httpserver.OutageCommand{{Run: "\r\n", Note: restoreNote}}
 		},
 		"a broken bundle": func(c *httpserver.OutageConfig) {
 			c.Assets = bundleTree(t, spaFiles(), append(slices.Clone(spaListed), "missing.html"), spaEntries)
@@ -302,60 +296,27 @@ func TestOutagePageRefusesBadConfig(t *testing.T) {
 	}
 }
 
-var listItem = regexp.MustCompile(`(?s)<li>(.*?)</li>`)
-
-func TestOutagePageWritesNoticeAndCommands(t *testing.T) {
-	t.Run("the notice above the commands, each note under its command", func(t *testing.T) {
-		body := spaServe(newOutage(t, outageConfig(t)), http.MethodGet, "/").Body.String()
-		text := pageText(body)
-		want := []string{noticeLine, restoreCmd, restoreNote, resetCmd, reloadLine}
-		if len(text) < len(want) || !slices.Equal(text[len(text)-len(want):], want) {
-			t.Errorf("page text %q does not end %q", text, want)
-		}
-		var items [][]string
-		for _, m := range listItem.FindAllStringSubmatch(body, -1) {
-			items = append(items, pageText(m[1]))
-		}
-		if want := [][]string{{restoreCmd, restoreNote}, {resetCmd}}; !slices.EqualFunc(items, want, slices.Equal) {
-			t.Errorf("command items = %q, want %q", items, want)
-		}
-		if !strings.Contains(body, "&lt;archive&gt;") {
-			t.Errorf("body %q does not escape the command's placeholder", body)
+func TestOutagePageWritesNotice(t *testing.T) {
+	t.Run("the notice under the files, before the closing line", func(t *testing.T) {
+		text := pageText(spaServe(newOutage(t, outageConfig(t)), http.MethodGet, "/").Body.String())
+		want := []string{outageTitle, outageTitle, accountsSet, outageSentences[httpserver.OutageKey], noticeLine, reloadLine}
+		if !slices.Equal(text, want) {
+			t.Errorf("page text = %q, want %q", text, want)
 		}
 	})
 	none := outageConfig(t)
 	none.Notice = ""
-	none.Commands[0].Note = ""
 	noneBody := spaServe(newOutage(t, none), http.MethodGet, "/").Body.String()
-	t.Run("no notice and no notes draw none", func(t *testing.T) {
-		text := pageText(noneBody)
-		want := []string{outageTitle, outageTitle, accountsRow, outageSentences[httpserver.OutageKey], restoreCmd, resetCmd, reloadLine}
-		if !slices.Equal(text, want) {
-			t.Errorf("page text = %q, want %q", text, want)
-		}
+	t.Run("no notice draws none", func(t *testing.T) {
 		if got, want := strings.Count(noneBody, "<p>"), len(none.Files)+1; got != want {
 			t.Errorf("body %q holds %d paragraphs, want %d (each file and the closing line)", noneBody, got, want)
 		}
-		for _, m := range listItem.FindAllStringSubmatch(noneBody, -1) {
-			if strings.Contains(m[1], "<br>") {
-				t.Errorf("command item %q draws a note line", m[1])
-			}
-		}
 	})
-	t.Run("a notice and a note that clean to blank draw none", func(t *testing.T) {
+	t.Run("a notice that cleans to blank draws none", func(t *testing.T) {
 		c := outageConfig(t)
-		c.Notice = "\n "
-		c.Commands[0].Note = " \x1b"
+		c.Notice = "\n \x1b"
 		if body := spaServe(newOutage(t, c), http.MethodGet, "/").Body.String(); body != noneBody {
-			t.Errorf("body = %q, want the page with no notice and no notes %q", body, noneBody)
-		}
-	})
-	t.Run("a notice with no commands", func(t *testing.T) {
-		c := outageConfig(t)
-		c.Commands = nil
-		text := pageText(spaServe(newOutage(t, c), http.MethodGet, "/").Body.String())
-		if want := []string{noticeLine, reloadLine}; !slices.Equal(text[len(text)-2:], want) {
-			t.Errorf("page text %q does not end %q", text, want)
+			t.Errorf("body = %q, want the page with no notice %q", body, noneBody)
 		}
 	})
 }
@@ -370,7 +331,6 @@ func TestOutagePageClosingLine(t *testing.T) {
 	t.Run("restart when Restart is set", func(t *testing.T) {
 		c := outageConfig(t)
 		c.Restart = true
-		c.Commands = []httpserver.OutageCommand{{Run: "docker exec seadex-scout seadex-scout import resolve"}}
 		text := pageText(spaServe(newOutage(t, c), http.MethodGet, "/").Body.String())
 		if text[len(text)-1] != restartLine || slices.Contains(text, reloadLine) {
 			t.Errorf("page text %q, want it to end %q with no reload line", text, restartLine)
@@ -378,40 +338,86 @@ func TestOutagePageClosingLine(t *testing.T) {
 	})
 }
 
-func TestOutagePageCleansEveryDrawnField(t *testing.T) {
+func TestOutagePageCleansTheNotice(t *testing.T) {
 	t.Run("one line with no control or bidi rune", func(t *testing.T) {
 		c := outageConfig(t)
-		c.Files = []httpserver.OutageFile{{Name: "ACCOUNTS_PATH, /config/\u202eaccounts.db\nforged line", Class: httpserver.OutageKey}}
-		c.Notice = "Sign-in is off\u2028forged notice"
-		c.Commands = []httpserver.OutageCommand{{Run: "docker exec seadex-scout\r\nseadex-scout accounts reset\x1b[2J", Note: "Starts\u2066 over\u0085empty"}}
+		c.Notice = "Sign-in is off\u2028forged\u202e notice\r\n\x1b[2J\u2066\u0085line"
 		body := spaServe(newOutage(t, c), http.MethodGet, "/").Body.String()
-		for _, bad := range []string{"\u202e", "\nforged", "\r", "\x1b", "\u2028", "\u2066", "\u0085"} {
+		for _, bad := range []string{"\u202e", "\r", "\n\x1b", "\x1b", "\u2028", "\u2066", "\u0085"} {
 			if strings.Contains(body, bad) {
 				t.Errorf("body %q holds %q", body, bad)
 			}
 		}
-		text := pageText(body)
-		for _, want := range []string{
-			"ACCOUNTS_PATH, /config/ accounts.db forged line",
-			"Sign-in is off forged notice",
-			"docker exec seadex-scout  seadex-scout accounts reset [2J",
-			"Starts  over empty",
-		} {
-			if !slices.Contains(text, want) {
-				t.Errorf("page text %q does not hold the cleaned line %q", text, want)
-			}
+		if text := pageText(body); !slices.Contains(text, "Sign-in is off forged  notice   [2J  line") {
+			t.Errorf("page text %q does not hold the cleaned notice", text)
 		}
 	})
-	t.Run("each cut at 512 bytes", func(t *testing.T) {
+	t.Run("cut at 512 bytes", func(t *testing.T) {
 		long := strings.Repeat("a", 600)
 		c := outageConfig(t)
-		c.Files = []httpserver.OutageFile{{Name: "N" + long, Class: httpserver.OutageKey}}
 		c.Notice = "B" + long
-		c.Commands = []httpserver.OutageCommand{{Run: "R" + long, Note: "T" + long}}
 		text := pageText(spaServe(newOutage(t, c), http.MethodGet, "/").Body.String())
-		for _, lead := range []string{"N", "B", "R", "T"} {
-			if want := lead + long[:511] + "..."; !slices.Contains(text, want) {
-				t.Errorf("page text holds no %q line cut at 512 bytes", lead)
+		if want := "B" + long[:511] + "..."; !slices.Contains(text, want) {
+			t.Errorf("page text holds no notice cut at 512 bytes")
+		}
+	})
+}
+
+// The page goes to any browser before any sign-in, so what an app knows about
+// its files, a path, a container name or a command that recovers them, never
+// reaches it, and a refusal of a Setting quotes nothing of it.
+func TestOutagePageShowsNoServerData(t *testing.T) {
+	t.Run("a setting that carries more than a name is refused unquoted", func(t *testing.T) {
+		for _, setting := range []string{
+			"ACCOUNTS_PATH, /config/accounts.db", "/config/accounts.db", "ACCOUNTS_PATH=/config/accounts.db",
+			"docker exec seadex-scout seadex-scout accounts restore <archive>", "accounts_path", "Accounts_Path",
+			"_ACCOUNTS", "1ACCOUNTS", "ACCOUNTS-PATH", "ACCOUNTS PATH", "ACCOUNTS_PATH\n", " ACCOUNTS_PATH", "ACCÖUNTS",
+			"A" + strings.Repeat("B", 128),
+		} {
+			t.Run(strconv.Quote(setting), func(t *testing.T) {
+				c := outageConfig(t)
+				c.Files = []httpserver.OutageFile{{Setting: "DATA_PATH", Class: httpserver.OutageDamaged}, {Setting: setting, Class: httpserver.OutageKey}}
+				h, err := httpserver.OutagePage(c)
+				if err == nil || h != nil {
+					t.Fatalf("OutagePage = %v, %v; want a nil handler and an error", h, err)
+				}
+				const want = "httpserver: outage file 2 needs a Setting such as ACCOUNTS_PATH: an upper-case letter, then upper-case letters, digits or _, 1 to 128 bytes"
+				if err.Error() != want {
+					t.Errorf("error = %q, want exactly %q", err, want)
+				}
+			})
+		}
+	})
+	t.Run("the shortest and the longest setting names are drawn whole", func(t *testing.T) {
+		longest := "A" + strings.Repeat("_9", 63) + "Z"
+		c := outageConfig(t)
+		c.Files = []httpserver.OutageFile{{Setting: "A", Class: httpserver.OutageKey}, {Setting: longest, Class: httpserver.OutageDamaged}}
+		text := pageText(spaServe(newOutage(t, c), http.MethodGet, "/").Body.String())
+		if !slices.Contains(text, "A") || !slices.Contains(text, longest) {
+			t.Errorf("page text %q does not draw %q and the 128-byte %q whole", text, "A", longest)
+		}
+	})
+	t.Run("a style the bundle does not build is refused unquoted", func(t *testing.T) {
+		c := outageConfig(t)
+		c.Style = "/srv/marker-path/app.css"
+		_, err := httpserver.OutagePage(c)
+		if err == nil || strings.Contains(err.Error(), "marker-path") {
+			t.Errorf("OutagePage error = %v, want a refusal that quotes no Style", err)
+		}
+	})
+	t.Run("the page holds the title, settings, sentences, notice and closing line only", func(t *testing.T) {
+		c := outageConfig(t)
+		c.Restart = true
+		rec := spaServe(newOutage(t, c), http.MethodGet, "/srv/marker-path?run=marker-command&host=marker-container")
+		wantOutagePage(t, rec)
+		body := rec.Body.String()
+		want := []string{outageTitle, outageTitle, accountsSet, outageSentences[httpserver.OutageKey], noticeLine, restartLine}
+		if got := pageText(body); !slices.Equal(got, want) {
+			t.Errorf("page text = %q, want %q", got, want)
+		}
+		for _, leak := range []string{"marker-path", "marker-command", "marker-container", "/config", "docker exec"} {
+			if strings.Contains(body, leak) || strings.Contains(html.UnescapeString(body), leak) {
+				t.Errorf("body %q holds %q", body, leak)
 			}
 		}
 	})
@@ -445,7 +451,7 @@ var classAttr = regexp.MustCompile(`\sclass="([^"]*)"`)
 
 func TestOutagePageHasNoInlineScriptOrStyle(t *testing.T) {
 	c := outageConfig(t)
-	c.Files = append(c.Files, httpserver.OutageFile{Name: "DATA_PATH, /config/data.db", Class: httpserver.OutageDamaged})
+	c.Files = append(c.Files, httpserver.OutageFile{Setting: "DATA_PATH", Class: httpserver.OutageDamaged})
 	for name, cfg := range map[string]httpserver.OutageConfig{"styled": c, "unstyled": func() httpserver.OutageConfig { u := c; u.Assets = nil; return u }()} {
 		t.Run(name, func(t *testing.T) {
 			body := spaServe(newOutage(t, cfg), http.MethodGet, "/").Body.String()

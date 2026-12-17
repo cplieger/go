@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"encoding/binary"
 	"testing"
 	"time"
 	// Europe/Paris must load on a host with no zoneinfo.
@@ -209,6 +210,27 @@ func TestDaily(t *testing.T) {
 				t.Errorf("%s: Anchor(%v) = %v, want %v", name, tc.at, got, tc.want)
 			}
 		}
+		stJohns, err := time.LoadLocation("America/St_Johns")
+		if err != nil {
+			t.Fatalf("LoadLocation(America/St_Johns) = %v", err)
+		}
+		// 2009-11-01: midnight passed at 02:30Z, then at 00:01 local the
+		// clock went back to 23:01 on 31 October.
+		rolled := time.Date(2009, time.November, 1, 3, 0, 0, 0, time.UTC)
+		if got, want := Daily(0, 0, stJohns).Anchor(rolled), time.Date(2009, time.November, 1, 2, 30, 0, 0, time.UTC); !got.Equal(want) {
+			t.Errorf("Anchor(%v) after a rollback across midnight = %v, want %v", rolled, got, want)
+		}
+		// A rollback from +14:00 to -12:00 at 11:00Z on 2 November 2030 takes
+		// the clock from 3 November 01:00 back to 1 November 23:00, after 3
+		// November's midnight came at 10:00Z.
+		wide := Daily(0, 0, oneTransition(t, time.Date(2030, time.November, 2, 11, 0, 0, 0, time.UTC), 14*3600, -12*3600))
+		late := time.Date(2030, time.November, 2, 11, 30, 0, 0, time.UTC)
+		if got, want := wide.Anchor(late), time.Date(2030, time.November, 2, 10, 0, 0, 0, time.UTC); !got.Equal(want) {
+			t.Errorf("Anchor(%v) after a 26-hour rollback = %v, want %v", late, got, want)
+		}
+		if got := wide.Next(wide.Anchor(late), true, 0); !got.After(late) {
+			t.Errorf("Next(Anchor(%v)) = %v, want after it", late, got)
+		}
 		x := at(time.March, 10, 1, 40)
 		if got := Scheduled(time.Hour).Anchor(x); !got.Equal(x) {
 			t.Errorf("Scheduled(1h).Anchor(%v) = %v, want it unchanged", x, got)
@@ -238,4 +260,27 @@ func TestCadenceNextOnAnInterval(t *testing.T) {
 	if got := TriggerOnly().Anchor(x); !got.Equal(x) {
 		t.Errorf("TriggerOnly().Anchor(x) = %v, want x", got)
 	}
+}
+
+// oneTransition is a zone that changes once, at at, from offset before to
+// offset after (seconds east of UTC), built as version-1 TZif data.
+func oneTransition(t *testing.T, at time.Time, before, after int32) *time.Location {
+	t.Helper()
+	data := []byte("TZif")
+	data = append(data, make([]byte, 16)...)
+	for _, n := range []uint32{0, 0, 0, 1, 2, 4} { // isut, isstd, leap, times, types, chars
+		data = binary.BigEndian.AppendUint32(data, n)
+	}
+	data = binary.BigEndian.AppendUint32(data, uint32(int32(at.Unix())))
+	data = append(data, 1)
+	data = binary.BigEndian.AppendUint32(data, uint32(before))
+	data = append(data, 0, 0)
+	data = binary.BigEndian.AppendUint32(data, uint32(after))
+	data = append(data, 0, 2)
+	data = append(data, "A\x00B\x00"...)
+	loc, err := time.LoadLocationFromTZData("Test/OneTransition", data)
+	if err != nil {
+		t.Fatalf("LoadLocationFromTZData = %v", err)
+	}
+	return loc
 }

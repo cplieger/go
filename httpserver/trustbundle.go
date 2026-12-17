@@ -29,11 +29,11 @@ const (
 func resolveBundle(dir, bundle string) (string, error) {
 	dirInfo, err := os.Stat(dir)
 	if err != nil {
-		return "", fmt.Errorf("httpserver: CertConfig.Dir cannot be resolved: %w", err)
+		return "", fsError("httpserver: CertConfig.Dir cannot be resolved", err)
 	}
 	abs, err := filepath.Abs(bundle)
 	if err != nil {
-		return "", fmt.Errorf("httpserver: CertConfig.TrustBundleFile cannot be resolved: %w", err)
+		return "", fsError("httpserver: CertConfig.TrustBundleFile cannot be resolved", err)
 	}
 	if mkErr := makeBundleDir(filepath.Dir(abs)); mkErr != nil {
 		return "", mkErr
@@ -44,7 +44,7 @@ func resolveBundle(dir, bundle string) (string, error) {
 		parentInfo, err = os.Stat(parent)
 	}
 	if err != nil {
-		return "", fmt.Errorf("httpserver: the directory of CertConfig.TrustBundleFile cannot be resolved: %w", err)
+		return "", fsError("httpserver: the directory of CertConfig.TrustBundleFile cannot be resolved", err)
 	}
 	base := filepath.Base(abs)
 	if os.SameFile(dirInfo, parentInfo) {
@@ -70,7 +70,7 @@ func makeBundleDir(dir string) error {
 		err = os.Chmod(dir, bundleDirMode)
 	}
 	if err != nil {
-		return fmt.Errorf("httpserver: the directory of CertConfig.TrustBundleFile cannot be created: %w", err)
+		return fsError("httpserver: the directory of CertConfig.TrustBundleFile cannot be created", err)
 	}
 	return nil
 }

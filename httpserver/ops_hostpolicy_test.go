@@ -91,13 +91,13 @@ func TestListenOpsHostPolicyFollowsASwap(t *testing.T) {
 	wantOpsAnswer(t, addr, "b.example", http.StatusOK)
 }
 
-func TestListenOpsHostPolicyIPLiteralHosts(t *testing.T) {
+func TestListenOpsHostPolicyDirectHosts(t *testing.T) {
 	for name, tc := range map[string]struct {
 		opts   []httpserver.HostAllowlistOption
 		status int
 	}{
-		"admitted with WithIPLiteralHosts(true)": {opts: []httpserver.HostAllowlistOption{httpserver.WithIPLiteralHosts(true)}, status: http.StatusOK},
-		"refused without it":                     {status: http.StatusForbidden},
+		"admitted with WithDirectHosts(true)": {opts: []httpserver.HostAllowlistOption{httpserver.WithDirectHosts(true)}, status: http.StatusOK},
+		"refused without it":                  {status: http.StatusForbidden},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var live atomic.Pointer[httpserver.HostPolicy]
@@ -120,8 +120,8 @@ func TestListenOpsHostPolicyFromNoEntryChecks(t *testing.T) {
 		opts      []httpserver.HostAllowlistOption
 		ipLiteral int
 	}{
-		"with WithIPLiteralHosts(true)": {opts: []httpserver.HostAllowlistOption{httpserver.WithIPLiteralHosts(true)}, ipLiteral: http.StatusOK},
-		"without it":                    {ipLiteral: http.StatusForbidden},
+		"with WithDirectHosts(true)": {opts: []httpserver.HostAllowlistOption{httpserver.WithDirectHosts(true)}, ipLiteral: http.StatusOK},
+		"without it":                 {ipLiteral: http.StatusForbidden},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var live atomic.Pointer[httpserver.HostPolicy]

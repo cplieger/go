@@ -1,7 +1,7 @@
 package httpserver
 
 import (
-	"fmt"
+	"errors"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -18,7 +18,7 @@ import (
 // error is a wiring error in c or a port outside 1 to 65535.
 func HTTPGate(c GateConfig, httpsPort int) (Middleware, error) { //nolint:gocritic // hugeParam: read once at construction, and a value keeps the caller's config unshared
 	if httpsPort < 1 || httpsPort > 65535 {
-		return nil, fmt.Errorf("httpserver: HTTPGate: httpsPort %d is outside 1 to 65535", httpsPort)
+		return nil, errors.New("httpserver: HTTPGate: httpsPort is outside 1 to 65535")
 	}
 	port := strconv.Itoa(httpsPort)
 	return newGate(&c, gateSpec{name: "HTTPGate", forHTTP: true, direct: func(g *gate, w http.ResponseWriter, r *http.Request, a admitted) {

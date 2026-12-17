@@ -2,6 +2,10 @@
 
 This page lists, newest first, each change of httpclient that asks you to edit your code, and the edits. To find the steps between your pin and the new one, run `git diff httpclient/<your version>..httpclient/<new version> -- httpclient/docs/migrating.md` in a clone of cplieger/go, such as `git diff httpclient/v2.0.0-dev.12..httpclient/v2.0.0-dev.14 -- httpclient/docs/migrating.md`, and do the edits it adds oldest first. A release whose diff adds no step needs no change on your side.
 
+## A CONNECT 5xx that a retry cannot change is refused
+
+1. A proxy's `CONNECT` answer of 501, 505, 506, 508, 510 or 511 is now `proxy_refused`, and `IsTransient` returns false for it, where it was `proxy_unavailable` and `IsTransient` returned true. These are the 5xx codes `IsRetryableStatus` refuses: their answer repeats, so a retry cannot change it. Every other 5xx stays `proxy_unavailable`, and `IsTransient` returns true for it. ssrf's `ProxyRefused` already answers the same six, so the two libraries agree. Code that branches on `ProxyUnavailable` handles these six in its `ProxyRefused` branch.
+
 ## Followed redirect hops carry no Referer
 
 1. `DefaultRedirectPolicy` and every `RedirectPolicy` delete the `Referer` header from each hop they follow, same origin included, a `Referer` you set on the request as well. net/http filled it with the previous URL, path and query included. A server that read `Referer` on a redirected request no longer receives it. Code that deleted it in its own `CheckRedirect` around a shipped policy can drop that line.

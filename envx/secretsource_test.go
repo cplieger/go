@@ -132,8 +132,9 @@ func TestSecretWithSource_resolves_every_KEY_FILE_state(t *testing.T) {
 		want want
 	}{
 		{name: "KEY absent", want: want{source: SecretSourceNone, err: errMissing}},
-		{name: "KEY empty", key: present(""), want: want{source: SecretSourceNone, err: errMissing}},
+		{name: "KEY empty", key: present(""), want: want{source: SecretSourceEnv, err: ErrBlankSecret}},
 		{name: "KEY set", key: present("from-env"), want: want{value: "from-env", source: SecretSourceEnv}},
+		{name: "KEY blank", key: present(" \ufeff"), want: want{source: SecretSourceEnv, err: ErrBlankSecret}},
 	}
 	blankPath := want{source: SecretSourceFile, err: ErrBlankSecretFilePath}
 	presentFile := []struct {
@@ -394,19 +395,21 @@ func secretStates(t *testing.T) map[string]func(t *testing.T, key Key) {
 		}
 	}
 	return map[string]func(*testing.T, Key){
-		"KEY set":            set(present("from-env"), envVar{}),
-		"neither set":        set(envVar{}, envVar{}),
-		"KEY empty":          set(present(""), envVar{}),
-		"a readable file":    set(present("from-env"), present(readable)),
-		"a blank KEY_FILE":   set(present("from-env"), present(" ")),
-		"an empty KEY_FILE":  set(present("from-env"), present("")),
-		"a rejected path":    set(present("from-env"), present("/run/secrets/../token")),
-		"an absent file":     set(present("from-env"), present(filepath.Join(dir, "nope"))),
-		"a directory":        set(present("from-env"), present(dir)),
-		"a blank file":       set(present("from-env"), present(blank)),
-		"a blank KEY":        set(present(" \ufeff"), envVar{}),
-		"a file over 1 MiB":  set(present("from-env"), present(big)),
-		"KEY_FILE alone set": set(envVar{}, present(readable)),
+		"KEY set":                          set(present("from-env"), envVar{}),
+		"neither set":                      set(envVar{}, envVar{}),
+		"KEY empty":                        set(present(""), envVar{}),
+		"a readable file":                  set(present("from-env"), present(readable)),
+		"a blank KEY_FILE":                 set(present("from-env"), present(" ")),
+		"an empty KEY_FILE":                set(present("from-env"), present("")),
+		"a rejected path":                  set(present("from-env"), present("/run/secrets/../token")),
+		"an absent file":                   set(present("from-env"), present(filepath.Join(dir, "nope"))),
+		"a directory":                      set(present("from-env"), present(dir)),
+		"a blank file":                     set(present("from-env"), present(blank)),
+		"a blank KEY":                      set(present(" \ufeff"), envVar{}),
+		"a file over 1 MiB":                set(present("from-env"), present(big)),
+		"KEY_FILE alone set":               set(envVar{}, present(readable)),
+		"KEY empty beside a readable file": set(present(""), present(readable)),
+		"both empty":                       set(present(""), present("")),
 	}
 }
 
@@ -434,10 +437,11 @@ func TestSecret_calls_log_only_an_ignored_KEY(t *testing.T) {
 		for name, c := range calls {
 			t.Run(state+": "+name, func(t *testing.T) {
 				apply(t, key)
-				keyValue, fileValue := os.Getenv(key.String()), os.Getenv(key.String()+"_FILE")
+				_, keySet := os.LookupEnv(key.String())
+				_, fileSet := os.LookupEnv(key.String() + "_FILE")
 				rec := captureWarns(t)
 				c.call(key)
-				if !c.readsKey || keyValue == "" || fileValue == "" {
+				if !c.readsKey || !keySet || !fileSet {
 					if len(rec.msgs) != 0 {
 						t.Errorf("%s logged %q, want nothing logged", name, rec.msgs)
 					}
@@ -460,26 +464,54 @@ func TestSecret_calls_log_only_an_ignored_KEY(t *testing.T) {
 
 // TestSecret_missing_names_KEY pins the absence answer a caller aggregates
 // into one startup failure: a *MissingError whose Key is KEY, not KEY_FILE,
-// for KEY absent or empty with KEY_FILE absent, in the process and through an
-// injected Source.
+// for KEY and KEY_FILE both unset, in the process and through an injected
+// Source.
 func TestSecret_missing_names_KEY(t *testing.T) {
 	key := K("ENVX_ABSENT")
-	for name, k := range map[string]envVar{"KEY absent": {}, "KEY empty": present("")} {
-		for _, mode := range secretModes {
-			t.Run(mode+": "+name, func(t *testing.T) {
-				got := resolveIn(t, mode, key, secretCase{key: k})
-				miss, ok := errors.AsType[*MissingError](got.err)
-				if !ok {
-					t.Fatalf("err = %v, want *MissingError", got.err)
+	for _, mode := range secretModes {
+		t.Run(mode, func(t *testing.T) {
+			got := resolveIn(t, mode, key, secretCase{})
+			miss, ok := errors.AsType[*MissingError](got.err)
+			if !ok {
+				t.Fatalf("err = %v, want *MissingError", got.err)
+			}
+			if miss.Key != key {
+				t.Errorf("MissingError.Key = %q, want %q", miss.Key, key)
+			}
+			if want := "required environment variable is missing: ENVX_ABSENT; set ENVX_ABSENT or ENVX_ABSENT_FILE"; got.err.Error() != want {
+				t.Errorf("Error() = %q, want %q", got.err, want)
+			}
+		})
+	}
+}
+
+// TestSecret_empty_KEY_is_blank pins that a KEY set to the empty string with
+// KEY_FILE unset is ErrBlankSecret, never a *MissingError, so an app that
+// reads a *MissingError as "no secret" never takes compose's AUTH_TOKEN:
+// ${UNSET} for an absent secret. It holds in the process and through an
+// injected Source.
+func TestSecret_empty_KEY_is_blank(t *testing.T) {
+	key := K("ENVX_EMPTY")
+	for _, mode := range secretModes {
+		t.Run(mode, func(t *testing.T) {
+			const want = "secret ENVX_EMPTY: secret is blank (no visible character); set ENVX_EMPTY to the secret, or ENVX_EMPTY_FILE to its file's path"
+			got := resolveIn(t, mode, key, secretCase{key: present("")})
+			src := Source{Lookup: mapLookup(map[string]string{key.String(): ""})}
+			if mode == "process" {
+				src = Source{} // resolveIn set KEY empty and KEY_FILE unset
+			}
+			_, serr := src.Secret(key)
+			_, ok, oerr := src.OptionalSecret(key)
+			for name, err := range map[string]error{"SecretWithSource": got.err, "Secret": serr, "OptionalSecret": oerr} {
+				assertSecretErr(t, err, ErrBlankSecret)
+				if err == nil || err.Error() != want {
+					t.Errorf("%s Error() = %v, want %q", name, err, want)
 				}
-				if miss.Key != key {
-					t.Errorf("MissingError.Key = %q, want %q", miss.Key, key)
-				}
-				if want := "required environment variable is missing: ENVX_ABSENT; set ENVX_ABSENT or ENVX_ABSENT_FILE"; got.err.Error() != want {
-					t.Errorf("Error() = %q, want %q", got.err, want)
-				}
-			})
-		}
+			}
+			if ok {
+				t.Error("OptionalSecret ok = true, want false")
+			}
+		})
 	}
 }
 
