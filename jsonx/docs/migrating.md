@@ -2,13 +2,6 @@
 
 This page lists, newest first, each change of jsonx that asks you to edit your code, and the edits. To find the steps between your pin and the new one, run `git diff jsonx/<your version>..jsonx/<new version> -- jsonx/docs/migrating.md` in a clone of cplieger/go, such as `git diff jsonx/v1.2.0-dev.6..jsonx/v1.2.0-dev.8 -- jsonx/docs/migrating.md`, and do the edits it adds oldest first. A release whose diff adds no step needs no change on your side.
 
-## Fault ends an encoding/json path at a map of objects or lists
-
-`Fault` no longer splits a map key from `encoding/json`'s dotted `Field`, which made its cost grow with the cube of a key's dots and could read a key's digits as an array index. The API is unchanged. For a failure of `encoding/json` or `Unmarshal`, the path now ends at a map whose values hold members or elements, such as `map[string]item` or `map[string][]int`. Under a map of values with no members, such as `map[string]int`, it still names the element. `encoding/json/v2` paths are unchanged.
-
-1. If a test pins such a path, such as `by_name[*].n`, expect the path to end at the map: `by_name`.
-2. If you pass `Path` a hook only to stop the path before a map key, because a split key could be wrong, you can drop it: `Fault` no longer gives a split key.
-
 ## Fault renders a decode failure without document bytes
 
 `Fault(err, dst)` and its `*DecodeFault` are new, with the class `ErrWrongKind`. Nothing breaks and no existing text changes. If your code renders a decode failure of `encoding/json`, `encoding/json/v2` or `Unmarshal` itself, from a class word, a JSON kind word or a field path, replace that rendering:

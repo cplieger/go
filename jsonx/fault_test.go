@@ -2,6 +2,7 @@ package jsonx_test
 
 import (
 	"encoding/json"
+	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
@@ -69,6 +70,38 @@ type (
 	}
 )
 
+// Shapes a dotted Field or a pointer can misplace a fault in.
+type (
+	keyBeside struct {
+		A map[int]string `json:"a"`
+		B []int          `json:"a.key"`
+	}
+	tagOptions struct {
+		Items []int                     `json:"items,case:strict"`
+		Extra map[string]map[string]int `json:",embed"`
+	}
+	droppedName struct {
+		embedA
+		embedB
+		AB int `json:"ab"`
+	}
+	embedA    struct{ Ab int }
+	embedB    struct{ Ab int }
+	byDefault struct {
+		M map[string]defaulted `json:"m"`
+	}
+	defaulted struct {
+		Next *defaulted `json:"next"`
+	}
+	pastTheEnd struct {
+		A [0]float64 `json:"a"`
+		B any        `json:"a.0"`
+	}
+)
+
+// UnmarshalJSONFrom hands every value back to the default decoder.
+func (*defaulted) UnmarshalJSONFrom(*jsontext.Decoder) error { return errors.ErrUnsupported }
+
 var faultDocType = reflect.TypeFor[faultDoc]()
 
 // nameKey names every map key as sent, the hook a caller answering the
@@ -79,6 +112,13 @@ func v1Err(doc string) error { return json.Unmarshal([]byte(doc), new(faultDoc))
 
 func v2Err(doc string, opts ...jsonv2.Options) error {
 	return jsonv2.Unmarshal([]byte(doc), new(faultDoc), opts...)
+}
+
+// jsontextErr is the error jsontext gives reading doc, which follows the
+// document alone.
+func jsontextErr(doc string) error {
+	_, err := jsontext.NewDecoder(strings.NewReader(doc)).ReadValue()
+	return err
 }
 
 func mustFault(t *testing.T, err error) *jsonx.DecodeFault {
@@ -122,6 +162,12 @@ func TestFaultPaths(t *testing.T) {
 		{name: "v1 dotted declared name beside a map a has no path", err: json.Unmarshal([]byte(`{"a.b":"x"}`), new(dotMap)), dst: reflect.TypeFor[dotMap](), class: jsonx.ErrWrongKind, want: "number", got: "string"},
 		{name: "v2 dotted declared name", err: jsonv2.Unmarshal([]byte(`{"a.b":"x"}`), new(dotMap)), dst: reflect.TypeFor[dotMap](), class: jsonx.ErrWrongKind, path: "a.b", named: "a.b", want: "number", got: "string"},
 		{name: "v1 map key error stops at the map", err: v1Err(`{"codes":{"x":"a"}}`), class: jsonx.ErrWrongKind, path: "codes", named: "codes", want: "number", got: "number"},
+		{name: "v1 refused key beside a dotted list has no path", err: json.Unmarshal([]byte(`{"a":{"key.123":"ok"}}`), new(keyBeside)), dst: reflect.TypeFor[keyBeside](), class: jsonx.ErrWrongKind, want: "number", got: "number"},
+		{name: "v1 key under values that can decode by default ends at the map", err: json.Unmarshal([]byte(`{"m":{"k":{"next":[]}}}`), new(byDefault)), dst: reflect.TypeFor[byDefault](), class: jsonx.ErrWrongKind, path: "m", named: "m", got: "array"},
+		{name: "v1 interface beside an index past an array's end", err: json.Unmarshal([]byte(`{"a.0":1e1000}`), new(pastTheEnd)), dst: reflect.TypeFor[pastTheEnd](), class: jsonx.ErrWrongKind, path: "a.0", named: "a.0", want: "number", got: "number"},
+		{name: "v1 name two embedded fields drop takes its folded match", err: json.Unmarshal([]byte(`{"Ab":"x"}`), new(droppedName)), dst: reflect.TypeFor[droppedName](), class: jsonx.ErrWrongKind, path: "ab", named: "ab", want: "number", got: "string"},
+		{name: "v1 case and embed options end the path", err: json.Unmarshal([]byte(`{"ITEMS":{"123":"x"}}`), new(tagOptions)), dst: reflect.TypeFor[tagOptions](), class: jsonx.ErrWrongKind, want: "number", got: "string"},
+		{name: "v2 case and embed options end the path", err: jsonv2.Unmarshal([]byte(`{"ITEMS":{"123":"x"}}`), new(tagOptions)), dst: reflect.TypeFor[tagOptions](), class: jsonx.ErrWrongKind, want: "number", got: "string"},
 		{name: "v1 json.Number takes no one kind", err: v1Err(`{"num":"nope"}`), class: jsonx.ErrWrongKind, got: "string"},
 		{name: "v1 []byte takes no one kind", err: v1Err(`{"raw":1}`), class: jsonx.ErrWrongKind, path: "raw", named: "raw", got: "number"},
 		{name: "v1 inside a self-decoding type has no path", err: v1Err(`{"own":{"n":"x"}}`), class: jsonx.ErrWrongKind, want: "number", got: "string"},
@@ -134,7 +180,9 @@ func TestFaultPaths(t *testing.T) {
 		{name: "v2 unknown member ends the path", err: v2Err(`{"ptr":{"zz":1}}`, jsonv2.RejectUnknownMembers(true)), class: jsonx.ErrUnknownField, path: "ptr", named: "ptr"},
 		{name: "v2 case-variant unknown member at the top", err: v2Err(`{"NAME":"a"}`, jsonv2.RejectUnknownMembers(true)), class: jsonx.ErrUnknownField},
 		{name: "v2 case-variant unknown member is placed at its object", err: v2Err(`{"ptr":{"N":1}}`, jsonv2.RejectUnknownMembers(true)), class: jsonx.ErrUnknownField, path: "ptr", named: "ptr"},
-		{name: "jsontext duplicate", err: v2Err(`{"items":[{"n":1,"n":2}]}`), class: jsonx.ErrDuplicateKey, path: "items[0].n", named: "items[0].n"},
+		{name: "jsontext duplicate ends before an index", err: v2Err(`{"items":[{"n":1,"n":2}]}`), class: jsonx.ErrDuplicateKey, path: "items", named: "items"},
+		{name: "jsontext object where a list is declared ends before the key", err: jsontextErr(`{"items":{"123":{"n":1,"n":2}}}`), class: jsonx.ErrDuplicateKey, path: "items", named: "items"},
+		{name: "jsontext duplicate under a map", err: v2Err(`{"by_name":{"k":{"n":1,"n":2}}}`), class: jsonx.ErrDuplicateKey, path: "by_name[*].n", named: "by_name[k].n"},
 		{name: "jsontext under an interface ends the path", err: v2Err(`{"any":{"x":{"a":1,"a":2}}}`), class: jsonx.ErrDuplicateKey, path: "any", named: "any"},
 		{name: "jsontext under an undeclared member has no path", err: v2Err(`{"extra":{"a":1,"a":2}}`), class: jsonx.ErrDuplicateKey},
 		{name: "jsontext malformed", err: v2Err(`{"name" 1}`), class: jsonx.ErrMalformed, path: "name", named: "name"},
@@ -250,7 +298,6 @@ func TestFaultInputFree(t *testing.T) {
 		v1Err(`{"by_name":{"` + s + `":{"n":"` + s + `"}}}`),
 		v1Err(`{"items":[{"tags":{"` + s + `.x":"` + s + `"}}]}`),
 		v1Err(`{"items":{"` + s + `":1}}`),
-		v1Err(`{"lists":{"` + s + `.123":[]}}`),
 		v1Err(`{"items":[{"n":"` + s + `"}],"` + s + `":`),
 		v2Err(`{"times":{"` + s + `":"` + s + `"}}`),
 		v2Err(`{"ptr":{"`+s+`":1}}`, jsonv2.RejectUnknownMembers(true)),

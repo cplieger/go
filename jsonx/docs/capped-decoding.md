@@ -219,15 +219,16 @@ The class for one document can depend on the decoder: `Unmarshal` reports invali
 - A struct member renders by its declared JSON name, dot-joined, so a member sent as `NAME` that fills the field `name` renders `name`.
 - An array or slice index renders as `[n]`.
 - A map element renders as `[*]`, because its key is document text. Pass a hook, `func(key string) (string, bool)`, to name a key you are allowed to show: it is given each key in turn and answers the text to write between the brackets, or false to end the path before that element.
-- The path ends at the first token `dst` does not declare: anything under an interface such as `any`, and anything inside a type that decodes its own JSON. An unknown member's path is the object holding it, so a member sent as `Hosts` where only `hosts` is declared, refused by `encoding/json/v2`'s case-sensitive match, is placed at its object and never at `hosts`.
+- The path ends at the first token `dst` does not declare: anything under an interface such as `any`, anything inside a type that decodes its own JSON, and anything inside a struct with a field tagged with a `case:` or `embed` option, which change the field a name fills. An unknown member's path is the object holding it, so a member sent as `Hosts` where only `hosts` is declared, refused by `encoding/json/v2`'s case-sensitive match, is placed at its object and never at `hosts`.
 - `encoding/json` names in `Struct` the type a field is relative to. `Fault` places its error only when `Struct` names `dst`'s type, because an error raised inside a type's own decode names a field relative to that type. The check compares bare type names, so an inner type sharing `dst`'s name can give a path from the wrong root.
+- A `jsontext` syntax error's pointer follows the document alone, which can hold an object where `dst` has a list, so its path ends before an index.
 - The path is empty when the failure is at the top-level value or cannot be placed.
 
 `encoding/json` joins `Field` with dots, writes `~` and `/` in each name as `~0` and `~1`, and writes an index as digits. `Fault` undoes the escapes, so a hook is handed a key as the document sent it, such as `a/b`. `Field` does not say where a map key holding a dot ends, so `Fault` never splits a key and never reads its digits as an index:
 
 - Under a map of values with no members or elements, such as `map[string]int` or `map[string]time.Time`, the key is the rest of the field.
-- Under any other map, such as `map[string]item` or `map[string][]int`, the path ends at the map.
-- A declared name can hold a dot too. `Fault` tries each run of tokens up to the most dots a declared name of that struct holds, and keeps the run whose remainder walks to the Go type the error names. Where more than one run does, such as a field `a.b` beside a map field `a`, the path ends before them, so a hook is never handed a wrong key.
+- Under any other map, such as `map[string]item`, `map[string][]int` or `map[string]any`, the path ends at the map. So does a key the map's key type refuses, such as `x` for a `map[int]string`.
+- A declared name can hold a dot too. `Fault` tries each run of tokens up to the most dots a declared name of that struct holds, and keeps the run whose remainder can hold the failure: it walks to the Go type the error names, or ends at a map, an interface or a type that decodes itself. Where more than one run can, such as a field `a.b` beside a map field `a`, the path ends before them, so a hook is never handed a wrong key.
 
 The walk's cost grows with the length of `Field` and no faster. `encoding/json/v2` and `jsontext` name each token exactly, so their paths go below any map.
 

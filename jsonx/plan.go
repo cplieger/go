@@ -36,6 +36,9 @@ type plan struct {
 	// skips the rest unread.
 	arrayLen int
 	array    bool
+	// vague marks a struct with a field tagged with a case or embed option,
+	// which change the field a name fills in ways the plan does not follow.
+	vague bool
 }
 
 // unresolved is the plan of a destination the walk cannot see into.
@@ -167,6 +170,7 @@ func structPlan(t reflect.Type) *plan {
 		names := map[string]fieldName{}
 		var next []embed
 		for _, e := range level {
+			p.vague = p.vague || unfollowedTags(e.t)
 			next = e.addFields(names, next, visited)
 		}
 		for name, fn := range names {
@@ -183,6 +187,20 @@ func structPlan(t reflect.Type) *plan {
 		}
 	}
 	return p
+}
+
+// unfollowedTags reports a struct t with a field whose json tag holds a case
+// or embed option.
+func unfollowedTags(t reflect.Type) bool {
+	for sf := range t.Fields() {
+		_, opts, _ := strings.Cut(sf.Tag.Get("json"), ",")
+		for opt := range strings.SplitSeq(opts, ",") {
+			if opt == "embed" || strings.HasPrefix(opt, "case:") {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // fieldName is every field one embedding depth gives a name: the type of the

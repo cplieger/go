@@ -6,7 +6,6 @@ import (
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"reflect"
-	"slices"
 	"strconv"
 	"strings"
 )
@@ -136,15 +135,15 @@ func Fault(err error, dst reflect.Type) (*DecodeFault, bool) {
 		if errors.Is(se, jsonv2.ErrUnknownName) {
 			// The pointer ends at the unknown name, which a fold could
 			// match to a declared member.
-			return &DecodeFault{Class: ErrUnknownField, Offset: se.ByteOffset, path: pointerPath(dst, se.JSONPointer.Parent())}, true
+			return &DecodeFault{Class: ErrUnknownField, Offset: se.ByteOffset, path: pointerPath(dst, se.JSONPointer.Parent(), false)}, true
 		}
 		return &DecodeFault{
-			Class: ErrWrongKind, Offset: se.ByteOffset, path: pointerPath(dst, se.JSONPointer),
+			Class: ErrWrongKind, Offset: se.ByteOffset, path: pointerPath(dst, se.JSONPointer, false),
 			Want: wantKind(se.GoType), Got: kindWord(se.JSONKind),
 		}, true
 	}
 	if se, ok := errors.AsType[*jsontext.SyntacticError](err); ok {
-		f := &DecodeFault{Class: ErrMalformed, Offset: se.ByteOffset, path: pointerPath(dst, se.JSONPointer)}
+		f := &DecodeFault{Class: ErrMalformed, Offset: se.ByteOffset, path: pointerPath(dst, se.JSONPointer, true)}
 		if errors.Is(se, jsontext.ErrDuplicateName) {
 			f.Class = ErrDuplicateKey
 		}
@@ -179,10 +178,24 @@ func structName(t reflect.Type) string {
 	return ""
 }
 
-// pointerPath walks p's tokens, each exact, through t.
-func pointerPath(t reflect.Type, p jsontext.Pointer) *faultPath {
-	w := pathWalk{tokens: slices.Collect(p.Tokens())}
-	return &faultPath{segs: w.walk(0, t).segs}
+// pointerPath walks p's tokens, each exact, through t. A syntax error's
+// pointer follows the document alone, which can hold an object where t has a
+// list, so its path ends before an index.
+func pointerPath(t reflect.Type, p jsontext.Pointer, syntax bool) *faultPath {
+	var segs []segment
+	for tok := range p.Tokens() {
+		u, ok := through(t)
+		if !ok {
+			break
+		}
+		seg, next, ok := step(u, tok)
+		if !ok || (syntax && seg.kind == segIndex) {
+			break
+		}
+		segs = append(segs, seg)
+		t = next
+	}
+	return &faultPath{segs: segs}
 }
 
 // fieldUnescaper undoes the RFC 6901 escapes encoding/json writes in each
@@ -196,19 +209,26 @@ func fieldPath(t reflect.Type, field string, at reflect.Type) *faultPath {
 	for i, tok := range tokens {
 		tokens[i] = fieldUnescaper.Replace(tok)
 	}
-	w := pathWalk{tokens: tokens, dotted: true, at: at, done: map[walkStep]walked{}}
-	return &faultPath{segs: w.walk(0, t).segs}
+	w := pathWalk{tokens: tokens, at: at, done: map[walkStep]walked{}}
+	var segs []segment
+	for n := w.walk(0, t).path; n != nil; n = n.next {
+		s := n.seg
+		if s.kind == segKey {
+			s.name = strings.Join(tokens[n.from:], ".")
+		}
+		segs = append(segs, s)
+	}
+	return &faultPath{segs: segs}
 }
 
-// pathWalk resolves one error's tokens against a destination type.
+// pathWalk resolves a dot-joined Field's tokens against a destination type.
 type pathWalk struct {
-	// at is the Go type the error names, which a dotted walk must reach.
+	// at is the Go type the error names, which a walk must reach.
 	at reflect.Type
-	// done memoizes each dotted walk from a token under a type, so trying
-	// each run of tokens as a declared name stays linear in the tokens.
+	// done memoizes the walk from each token under each type, so each is
+	// walked once.
 	done   map[walkStep]walked
 	tokens []string
-	dotted bool
 }
 
 type walkStep struct {
@@ -216,41 +236,62 @@ type walkStep struct {
 	i int
 }
 
-// walked is a walk's segments and how many ways, capped at two, its tokens
-// resolve whole; the segments stop at the first token not resolved. A map
-// element a dotted walk cannot place counts as one way.
+// walked is a walk's path, which stops at the first token it does not
+// resolve, and how many ways, capped at two, the fault can lie along it. A
+// walk that reaches a value of type at is one way, and so is one that ends
+// at a value it cannot see into, such as an interface, a map whose key is
+// not split, or a type that decodes itself.
 type walked struct {
-	segs []segment
+	path *pathNode
 	ways int
 }
 
-// walk resolves tokens[i:] under t, a dotted walk ending at a value of type
-// at.
+// pathNode is one segment of a walked path, shared by every path through
+// it. A map key's name is tokens[from:], joined once the path is chosen.
+type pathNode struct {
+	next *pathNode
+	seg  segment
+	from int
+}
+
+// walk resolves tokens[i:] under t, memoized.
 func (w *pathWalk) walk(i int, t reflect.Type) walked {
+	at := walkStep{t, i}
+	r, ok := w.done[at]
+	if !ok {
+		r = w.resolve(i, t)
+		w.done[at] = r
+	}
+	return r
+}
+
+// resolve is walk unmemoized.
+func (w *pathWalk) resolve(i int, t reflect.Type) walked {
 	if i == len(w.tokens) {
-		if !w.dotted || sameType(t, w.at) {
+		if sameType(t, w.at) || dynamic(t) {
 			return walked{ways: 1}
 		}
 		return walked{}
 	}
-	t, ok := through(t)
-	if !ok {
-		return walked{}
+	u, ok := through(t)
+	if !ok || dynamic(u) {
+		return walked{ways: 1}
 	}
-	if w.dotted {
-		switch t.Kind() {
-		case reflect.Struct:
-			return w.dottedMember(i, t)
-		case reflect.Map:
-			return w.dottedKey(i, t.Elem())
+	switch u.Kind() {
+	case reflect.Struct:
+		if planFor(u).vague {
+			return walked{ways: 1}
 		}
+		return w.member(i, u)
+	case reflect.Map:
+		return w.key(i, u)
 	}
-	seg, next, ok := step(t, w.tokens[i])
+	seg, next, ok := step(u, w.tokens[i])
 	if !ok {
 		return walked{}
 	}
 	rest := w.walk(i+1, next)
-	return walked{segs: append([]segment{seg}, rest.segs...), ways: rest.ways}
+	return walked{path: &pathNode{seg: seg, next: rest.path}, ways: rest.ways}
 }
 
 // step is the segment one exact token takes under t and the type below it,
@@ -262,7 +303,7 @@ func step(t reflect.Type, tok string) (segment, reflect.Type, bool) {
 		return segment{kind: segMember, name: name}, ft, found
 	case reflect.Slice, reflect.Array:
 		n, err := strconv.Atoi(tok)
-		if err != nil || n < 0 {
+		if err != nil || n < 0 || strconv.Itoa(n) != tok || (t.Kind() == reflect.Array && n >= t.Len()) {
 			return segment{}, nil, false
 		}
 		return segment{kind: segIndex, index: n}, t.Elem(), true
@@ -273,23 +314,12 @@ func step(t reflect.Type, tok string) (segment, reflect.Type, bool) {
 	}
 }
 
-// rest is w.walk(i, t), memoized.
-func (w *pathWalk) rest(i int, t reflect.Type) walked {
-	step := walkStep{t, i}
-	r, ok := w.done[step]
-	if !ok {
-		r = w.walk(i, t)
-		w.done[step] = r
-	}
-	return r
-}
-
-// dottedMember resolves a member of struct t under a dot-joined Field, where
-// a declared name can hold dots: the one run of tokens naming a member whose
-// remainder walks to at or, where none does, the one run naming a member.
-// Where several do, the path ends before the member. A run is never longer
+// member resolves a member of struct t, whose declared names can hold dots
+// a Field does not tell from a nesting: the one run of tokens naming a member
+// the fault can lie along or, where none can, the one run naming a member.
+// Where several can, the path ends before the member. A run is never longer
 // than t's most dotted declared name.
-func (w *pathWalk) dottedMember(i int, t reflect.Type) walked {
+func (w *pathWalk) member(i int, t reflect.Type) walked {
 	var reached, named walked
 	reaching, found := 0, 0
 	last := min(len(w.tokens), i+1+planFor(t).dots)
@@ -298,8 +328,8 @@ func (w *pathWalk) dottedMember(i int, t reflect.Type) walked {
 		if !ok {
 			continue
 		}
-		rest := w.rest(j, ft)
-		named = walked{segs: append([]segment{{kind: segMember, name: name}}, rest.segs...), ways: rest.ways}
+		rest := w.walk(j, ft)
+		named = walked{path: &pathNode{seg: segment{kind: segMember, name: name}, next: rest.path}, ways: rest.ways}
 		found++
 		if rest.ways > 0 {
 			reached = named
@@ -318,21 +348,47 @@ func (w *pathWalk) dottedMember(i int, t reflect.Type) walked {
 	}
 }
 
-// dottedKey resolves a map element under a dot-joined Field, which does not
-// say where a key holding a dot ends, so a key is never split or read as an
-// index. Under a value with no members or elements the key is the rest of
-// the Field; under any other value the path ends before the element.
-func (w *pathWalk) dottedKey(i int, elem reflect.Type) walked {
-	if t, ok := through(elem); ok {
-		switch t.Kind() {
-		case reflect.Struct, reflect.Map, reflect.Slice, reflect.Array:
-			return walked{ways: 1}
-		}
-	}
-	if !sameType(elem, w.at) {
+// key resolves the element of map m that tokens[i:] start in. A Field does
+// not say where a key holding a dot ends, so a key is never split or read as
+// an index: under a leaf value of the type the error names, the key is the
+// rest of the Field. A refused key, or any other value, ends the path at the
+// map.
+func (w *pathWalk) key(i int, m reflect.Type) walked {
+	k := m.Key()
+	refusable := k.Kind() != reflect.String || decodesItself(k)
+	switch {
+	case !leaf(m.Elem()) || (refusable && sameType(k, w.at)):
+		return walked{ways: 1}
+	case sameType(m.Elem(), w.at):
+		return walked{path: &pathNode{seg: segment{kind: segKey}, from: i}, ways: 1}
+	default:
 		return walked{}
 	}
-	return walked{segs: []segment{{kind: segKey, name: strings.Join(w.tokens[i:], ".")}}, ways: 1}
+}
+
+// leaf reports a value no fault can lie below: one of a kind with no members
+// or elements, or one that decodes itself with no UnmarshalJSONFrom, the
+// method that can hand a value back to the default decoder.
+func leaf(t reflect.Type) bool {
+	t = pointee(t)
+	if t == nil {
+		return false
+	}
+	switch t.Kind() {
+	case reflect.Interface:
+		return false
+	case reflect.Struct, reflect.Map, reflect.Slice, reflect.Array:
+		return decodesItself(t) && !t.Implements(unmarshalerFromType) && !reflect.PointerTo(t).Implements(unmarshalerFromType)
+	default:
+		return true
+	}
+}
+
+// dynamic reports an interface, pointers aside, whose value's type a path
+// cannot know.
+func dynamic(t reflect.Type) bool {
+	t = pointee(t)
+	return t != nil && t.Kind() == reflect.Interface
 }
 
 // through is t with its pointers followed, false where a path cannot go
@@ -365,10 +421,14 @@ func sameType(t, at reflect.Type) bool {
 }
 
 // declared returns the declared name and type of struct t's field the member
-// key fills, by the plan's exact-then-folded match, false where it fills none.
+// key fills, by the plan's exact-then-folded match, false where it fills none
+// or the plan cannot say.
 func declared(t reflect.Type, key string) (string, reflect.Type, bool) {
 	p := planFor(t)
-	if ft, ok := p.exact[key]; ok {
+	if p.vague {
+		return "", nil, false
+	}
+	if ft, ok := p.exact[key]; ok && !p.dropped[key] {
 		return key, ft, ft != nil
 	}
 	seen := foldKey(key)
