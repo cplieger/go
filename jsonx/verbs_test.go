@@ -11,10 +11,12 @@ import (
 	"github.com/cplieger/go/jsonx/v2"
 )
 
-// verbs are the fmt verbs a log line can apply to an error value. %s and %q
-// are bad verbs for a pointer, under which fmt prints the pointer's target
-// from depth 0.
-var verbs = []string{"%v", "%+v", "%#v", "%s", "%q", "%d", "%x", "%t"}
+// verbs are the fmt verbs a log line can apply to an error value, and
+// errorVerbs the ones for which fmt calls an error's Error method.
+var (
+	verbs      = []string{"%v", "%+v", "%#v", "%s", "%q", "%d", "%x", "%X", "%t"}
+	errorVerbs = map[string]bool{"%v": true, "%+v": true, "%s": true, "%q": true, "%x": true, "%X": true}
+)
 
 // keyedDoc decodes a refused value under a map key, which is document text.
 type keyedDoc struct {
@@ -39,7 +41,8 @@ type heldValue struct {
 
 // holdsSecret reports s holding secretText as sent or as %x writes it.
 func holdsSecret(s string) bool {
-	return strings.Contains(s, secretText) || strings.Contains(s, hex.EncodeToString([]byte(secretText)))
+	h := hex.EncodeToString([]byte(secretText))
+	return strings.Contains(s, secretText) || strings.Contains(s, h) || strings.Contains(s, strings.ToUpper(h))
 }
 
 func TestDecodeFaultPrintsNoMapKeyAtAnyVerb(t *testing.T) {
@@ -52,16 +55,19 @@ func TestDecodeFaultPrintsNoMapKeyAtAnyVerb(t *testing.T) {
 		t.Fatalf("Path(hook) = %q, want the key the fault holds", named)
 	}
 	for _, verb := range verbs {
-		for what, v := range map[string]any{
-			"the fault":            f,
-			"a copy":               *f,
-			"a copy in a field":    heldFault{val: *f},
-			"a pointer in a field": heldFault{ptr: f},
-		} {
-			if s := fmt.Sprintf(verb, v); holdsSecret(s) {
-				t.Errorf("%s of %s = %q, want no map key", verb, what, s)
+		t.Run(verb, func(t *testing.T) {
+			t.Parallel()
+			for what, v := range map[string]any{
+				"the fault":            f,
+				"a copy":               *f,
+				"a copy in a field":    heldFault{val: *f},
+				"a pointer in a field": heldFault{ptr: f},
+			} {
+				if s := fmt.Sprintf(verb, v); holdsSecret(s) {
+					t.Errorf("%s of %s = %q, want no map key", verb, what, s)
+				}
 			}
-		}
+		})
 	}
 }
 
@@ -75,20 +81,33 @@ func TestValueErrorPrintsDocumentTextOnlyThroughError(t *testing.T) {
 		t.Fatalf("Error() = %q, want encoding/json's text, which names the key", ve.Error())
 	}
 	for _, verb := range verbs {
-		forms := map[string]any{
-			"a copy":               *ve,
-			"a copy in a field":    heldValue{val: *ve},
-			"a pointer in a field": heldValue{ptr: ve},
-		}
-		// fmt calls Error for these verbs on the error itself, whose text can
-		// quote the document by contract.
-		if !strings.ContainsAny(verb, "vsqx") || verb == "%#v" {
-			forms["the error"] = ve
-		}
-		for what, v := range forms {
-			if s := fmt.Sprintf(verb, v); holdsSecret(s) {
-				t.Errorf("%s of %s = %q, want no document text", verb, what, s)
+		t.Run(verb, func(t *testing.T) {
+			t.Parallel()
+			forms := map[string]any{
+				"a copy":               *ve,
+				"a copy in a field":    heldValue{val: *ve},
+				"a pointer in a field": heldValue{ptr: ve},
 			}
-		}
+			// The error's own text can quote the document by contract.
+			if !errorVerbs[verb] {
+				forms["the error"] = ve
+			}
+			for what, v := range forms {
+				if s := fmt.Sprintf(verb, v); holdsSecret(s) {
+					t.Errorf("%s of %s = %q, want no document text", verb, what, s)
+				}
+			}
+		})
+	}
+}
+
+func TestZeroValueErrorIsNoFailure(t *testing.T) {
+	t.Parallel()
+	var ve jsonx.ValueError
+	if err := ve.Unwrap(); err != nil {
+		t.Errorf("Unwrap() = %v, want nil", err)
+	}
+	if f, ok := jsonx.Fault(&ve, reflect.TypeFor[keyedDoc]()); ok {
+		t.Errorf("Fault = %v, true, want false", f)
 	}
 }

@@ -48,15 +48,22 @@ type DecodeFault struct { //nolint:errname // named for Fault, which builds it f
 var _ error = (*DecodeFault)(nil)
 
 // box holds a value two pointers away from the error that holds it. Under a
-// verb that does not fit a pointer, such as %s or %t, fmt prints the target
-// of any pointer it meets inside the error from depth 0, so a value one
-// pointer away would print field by field. The second pointer prints as an
-// address.
+// verb that does not fit a pointer, such as %s or %t, fmt prints any pointer
+// it meets inside the error again with %v from depth 0, which expands a
+// pointer to a struct, array, slice or map; the inner pointer then prints as
+// an address.
 type box[T any] struct{ v *T }
 
 func boxOf[T any](v T) *box[T] { return &box[T]{v: &v} }
 
-func (b *box[T]) get() T { return *b.v }
+// get reads b's value, the zero value for no box.
+func (b *box[T]) get() T {
+	if b == nil {
+		var zero T
+		return zero
+	}
+	return *b.v
+}
 
 // segment is one step of a fault's path: a declared member, an array index,
 // or a map element whose key is document text.
@@ -110,9 +117,6 @@ func (f *DecodeFault) Unwrap() error { return f.Class }
 // object holding it. The path is "" for the top-level value or a failure
 // Fault could not place.
 func (f *DecodeFault) Path(mapKey func(key string) (string, bool)) string {
-	if f.path == nil {
-		return ""
-	}
 	var b strings.Builder
 	for _, s := range f.path.get() {
 		switch s.kind {
