@@ -56,7 +56,7 @@ q, err := admit.New(admit.Config[syncJob]{
 
 `Run(ctx)` runs until `ctx` ends. Each job's context keeps the values of `ctx` and ends only at the job's first stop. A running job has four kinds of stop: its deadline at `Config.Timeout`, a `Cancel`, `Run`'s shutdown, and its own end, when its body returns or panics.
 
-- The first stop decides how the job ends. The deadline ends it `Failed` with `ErrTimeout`. A `Cancel` ends it `Cancelled` with `CauseCaller`, and the shutdown ends it `Cancelled` with `CauseShutdown`. When the body's end comes first, the job keeps the body's own result. A later stop changes nothing, and a later `Cancel` still answers true while the job runs.
+- The first stop decides how the job ends, even when the body then returns nil. The deadline ends it `Failed` with `ErrTimeout` itself, and the body's own returned error is not kept in `View.Err`. A `Cancel` ends it `Cancelled` with `CauseCaller`, and the shutdown ends it `Cancelled` with `CauseShutdown`. When the body's end comes first, the job keeps the body's own result. A later stop changes nothing, and a later `Cancel` still answers true while the job runs.
 - The first stop to end the job's context wins, even if that stop checked the clock before the deadline and reached the context after it. A stop that checks the clock at or after the deadline never ends the context itself. It waits for the context to end, and the stop that ended it decides.
 - When the body returns or panics, the worker tries to end the job's context before it takes the queue's lock to finish the job, so waiting on a busy queue never turns a timely end into a timeout.
 - The job's context names the same stop. For the deadline, `ctx.Err()` is `context.DeadlineExceeded` and `context.Cause` is `ErrTimeout`. For any other stop, `ctx.Err()` is `context.Canceled`, and the cause wraps it.
@@ -67,7 +67,7 @@ q, err := admit.New(admit.Config[syncJob]{
 When `ctx` ends, the queue shuts down at once, even if no call is made:
 
 1. `Reserve` and `Enqueue` refuse new jobs with `ErrShuttingDown`. An `Enqueue` waiting on a reservation it joined answers the same.
-2. The running job is stopped. When the shutdown is its first stop, `CauseShutdown` is recorded and the job's context ends. It stays `Running` until its body returns.
+2. The running job is stopped the way `Cancel` stops it. When the shutdown is its first stop, `CauseShutdown` is recorded and the job's context ends. It stays `Running` until its body returns.
 3. Every published job still queued ends `Cancelled` with `CauseShutdown`, and its `Wait` returns.
 4. A reservation stays. Its `Publish` answers the job ended `Cancelled` with `CauseShutdown`, and `Release` drops it.
 
