@@ -31,7 +31,7 @@ Take httpwire's own steps for this change, "An answer is checked as encoding/jso
 ### Client
 
 1. A type that writes its text through `AppendText` alone is a string, as `encoding/json` writes it, where it was planned by its kind. A type that reads through `UnmarshalJSONFrom` counts as one that decodes itself.
-2. A map key written through `AppendText` is its text, not a decimal integer, so its keys carry no decimal pattern; a request carrying one with no `UnmarshalText` is refused, as a `MarshalText` key is.
+2. A map key written through `AppendText` is its text, not a decimal integer, so its keys carry no decimal pattern. (A request carrying one with no `UnmarshalText` is refused at generation: Source item 3.)
 3. A signed decimal key's names, and a `,string` signed integer, carry the pattern `^(?:0|-?[1-9][0-9]*)$`, which refuses `-0`, in the document and in the client's checks.
 
 ## A request sends a member an embedded pointer promotes
